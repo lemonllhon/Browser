@@ -87,6 +87,9 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 				a.launchServer.SetActiveProfile(runningSnapshot)
 			}
 			a.emitBrowserInstanceStarted(runningSnapshot, true)
+			if runningSnapshot.DebugReady && runningSnapshot.DebugPort > 0 {
+				a.startBrowserPageMonitor(profileId, runningSnapshot.DebugPort)
+			}
 			go a.applyBrowserInstanceIdentityMarker(identity)
 			return runningSnapshot, nil
 		}
@@ -420,6 +423,7 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 				logger.F("args", strings.Join(args, " ")),
 			)
 			a.emitBrowserInstanceStarted(startedSnapshot, false)
+			a.startBrowserPageMonitor(profileId, stableDebugPort)
 			go a.applyBrowserInstanceIdentityMarker(identity)
 
 			go a.waitBrowserProcess(profileId, monitor)
@@ -821,6 +825,7 @@ func (a *App) waitBrowserProcess(profileId string, monitor *browserProcessMonito
 					logger.F("profile_id", profileId),
 					logger.F("debug_port", debugPort),
 				)
+				a.startBrowserPageMonitor(profileId, debugPort)
 				a.emitBrowserInstanceUpdated(snapshot)
 				if identity, ok := a.browserInstanceIdentityForProfileID(profileId); ok {
 					go a.applyBrowserInstanceIdentityMarker(identity)
@@ -1028,6 +1033,7 @@ func (a *App) markProfileStoppedLocked(profileId string, profile *BrowserProfile
 	profile.RuntimeWarning = ""
 	profile.LastStopAt = time.Now().Format(time.RFC3339)
 	delete(a.browserMgr.BrowserProcesses, profileId)
+	a.stopBrowserPageMonitor(profileId)
 	a.releaseProfileXrayBridge(profileId)
 	a.releaseProfileClashBridge(profileId)
 	a.releaseProfileSwitchBridge(profileId)

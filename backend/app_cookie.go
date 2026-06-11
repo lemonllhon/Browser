@@ -126,7 +126,8 @@ func cdpBrowserCall(debugPort int, method string, params map[string]any) error {
 }
 
 func cdpBrowserCallResult(debugPort int, method string, params map[string]any) (map[string]any, error) {
-	resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/json/version", debugPort))
+	client := &http.Client{Timeout: 3 * time.Second}
+	resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/json/version", debugPort))
 	if err != nil {
 		return nil, fmt.Errorf("CDP /json/version 请求失败: %w", err)
 	}

@@ -34,6 +34,7 @@ func (a *App) reconcileBrowserProfileRuntimeStates() {
 
 	changed := false
 	stoppedProfileIDs := make([]string, 0)
+	pageMonitorStarts := make(map[string]int)
 	for profileID, profile := range a.browserMgr.Profiles {
 		if profile == nil {
 			continue
@@ -83,6 +84,9 @@ func (a *App) reconcileBrowserProfileRuntimeStates() {
 			profile.LastError = ""
 			changed = true
 		}
+		if debugReady && state.DebugPort > 0 {
+			pageMonitorStarts[profileID] = state.DebugPort
+		}
 	}
 
 	if changed && a.launchServer != nil {
@@ -95,6 +99,9 @@ func (a *App) reconcileBrowserProfileRuntimeStates() {
 	}
 	a.browserMgr.Mutex.Unlock()
 
+	for profileID, debugPort := range pageMonitorStarts {
+		a.startBrowserPageMonitor(profileID, debugPort)
+	}
 	for _, profileID := range stoppedProfileIDs {
 		a.handleWindowSyncProfileStopped(profileID, "runtime-reconcile")
 	}
@@ -229,6 +236,7 @@ func (a *App) refreshBrowserProfileSharedRuntimeOverlay() {
 	a.browserMgr.InitData()
 
 	var activeSnapshot *BrowserProfile
+	pageMonitorStarts := make(map[string]int)
 	a.browserMgr.Mutex.Lock()
 	for profileID, profile := range a.browserMgr.Profiles {
 		if profile == nil {
@@ -259,9 +267,15 @@ func (a *App) refreshBrowserProfileSharedRuntimeOverlay() {
 		if activeSnapshot == nil && profile.DebugReady && profile.DebugPort > 0 {
 			activeSnapshot = copyBrowserProfileSnapshot(profile)
 		}
+		if profile.DebugReady && profile.DebugPort > 0 {
+			pageMonitorStarts[profileID] = profile.DebugPort
+		}
 	}
 	a.browserMgr.Mutex.Unlock()
 
+	for profileID, debugPort := range pageMonitorStarts {
+		a.startBrowserPageMonitor(profileID, debugPort)
+	}
 	if activeSnapshot != nil && a.launchServer != nil {
 		a.launchServer.SetActiveProfile(activeSnapshot)
 	}
@@ -286,8 +300,14 @@ func browserRuntimeStateLive(state *browserProfileRuntimeState) bool {
 	if state == nil || !state.Running {
 		return false
 	}
-	if state.DebugPort > 0 && canConnectDebugPort(state.DebugPort, 250*time.Millisecond) {
-		return true
+	if state.DebugPort > 0 {
+		hasPages, err := browserDebugPortHasPageTargets(state.DebugPort, browserDebugProbeTimeout)
+		if err == nil {
+			return hasPages
+		}
+		if canConnectDebugPort(state.DebugPort, 250*time.Millisecond) {
+			return true
+		}
 	}
 	if state.PID > 0 && isProcessAlive(state.PID) {
 		return true

@@ -69,6 +69,9 @@ type App struct {
 	maintenanceMu            sync.Mutex // 维护类操作（初始化/导入/导出）互斥锁
 	profileOpMu              sync.Mutex
 	profileOpLocks           map[string]*sync.Mutex
+	browserPageMonitorMu     sync.Mutex
+	browserPageMonitors      map[string]browserPageMonitorState
+	browserPageMonitorSeq    atomic.Int64
 	bridgeMu                 sync.Mutex
 	xrayBridgeRefs           map[string]string
 	clashBridgeRefs          map[string]string
@@ -122,6 +125,7 @@ func NewApp(appRoot string, appVersion ...string) *App {
 		version:             version,
 		platformRuntime:     platform.DefaultRuntime(),
 		profileOpLocks:      make(map[string]*sync.Mutex),
+		browserPageMonitors: make(map[string]browserPageMonitorState),
 		xrayBridgeRefs:      make(map[string]string),
 		clashBridgeRefs:     make(map[string]string),
 		switchBridgeRefs:    make(map[string]*switchingProxyBridge),

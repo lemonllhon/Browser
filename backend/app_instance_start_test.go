@@ -413,6 +413,43 @@ func TestWaitBrowserProcessKeepsRunningWhileDebugPortAlive(t *testing.T) {
 	}
 }
 
+func TestBrowserPageMonitorStopsWhenAllPageTargetsClosed(t *testing.T) {
+	server := startDevToolsServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/json", "/json/list":
+			_, _ = w.Write([]byte(`[]`))
+		case "/json/version":
+			_, _ = w.Write([]byte(`{"Browser":"Chrome/142.0","webSocketDebuggerUrl":"ws://127.0.0.1:9/devtools/browser/test"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	app := NewApp("")
+	app.browserMgr = browser.NewManager(config.DefaultConfig(), "")
+	app.browserMgr.Profiles = map[string]*BrowserProfile{
+		"profile-no-pages": {
+			ProfileId:   "profile-no-pages",
+			ProfileName: "No Pages Browser",
+			Running:     true,
+			DebugPort:   server.port,
+			DebugReady:  true,
+		},
+	}
+	app.browserMgr.BrowserProcesses = make(map[string]*exec.Cmd)
+
+	app.startBrowserPageMonitor("profile-no-pages", server.port)
+
+	waitForCondition(t, 4*time.Second, func() bool {
+		app.browserMgr.Mutex.Lock()
+		defer app.browserMgr.Mutex.Unlock()
+
+		profile := app.browserMgr.Profiles["profile-no-pages"]
+		return profile != nil && !profile.Running && profile.DebugPort == 0 && profile.Pid == 0
+	})
+}
+
 func TestWaitForBrowserDebugReadyMarksProfileReady(t *testing.T) {
 	t.Parallel()
 

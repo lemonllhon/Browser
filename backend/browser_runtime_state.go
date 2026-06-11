@@ -173,6 +173,7 @@ func (a *App) waitBrowserDebugReadyAsync(profileId string, debugPort int, timeou
 		logger.F("profile_id", profileId),
 		logger.F("debug_port", debugPort),
 	)
+	a.startBrowserPageMonitor(profileId, debugPort)
 	a.emitBrowserInstanceUpdated(snapshot)
 	if identity, ok := a.browserInstanceIdentityForProfileID(profileId); ok {
 		go a.applyBrowserInstanceIdentityMarker(identity)
@@ -187,8 +188,14 @@ func isBrowserProfileLive(profile *BrowserProfile, trackedCmd *exec.Cmd) bool {
 	if profile == nil || !profile.Running {
 		return false
 	}
-	if profile.DebugPort > 0 && canConnectDebugPort(profile.DebugPort, 250*time.Millisecond) {
-		return true
+	if profile.DebugPort > 0 {
+		hasPages, err := browserDebugPortHasPageTargets(profile.DebugPort, browserDebugProbeTimeout)
+		if err == nil {
+			return hasPages
+		}
+		if canConnectDebugPort(profile.DebugPort, 250*time.Millisecond) {
+			return true
+		}
 	}
 	if profile.Pid > 0 && isProcessAlive(profile.Pid) {
 		return true
