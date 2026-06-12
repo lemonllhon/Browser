@@ -108,6 +108,33 @@ func (a *App) CloudSyncCreateProfileTransferShare(input ProfileTransferShareCrea
 		a.cloudSyncEmitBackupTypeProgress(cloudSyncBackupTypeProfileTransfer, "error", 100, err.Error())
 		return ProfileTransferShareCreateResult{}, err
 	}
+	a.maintenanceMu.Unlock()
+
+	if input.IncludeCookies && input.IncludePlainCookiesWhenRunning {
+		a.cloudSyncEmitBackupTypeProgress(cloudSyncBackupTypeProfileTransfer, "preparing", 4, "正在生成跨平台 Cookie 快照...")
+		exportInput.PlainCookiesByProfileID = a.exportPlainCookiesForTransferProfiles(profiles)
+		exportInput.IncludePlainCookiesWhenRunning = len(exportInput.PlainCookiesByProfileID) > 0
+	}
+
+	a.maintenanceMu.Lock()
+	if err := a.refreshConfigCacheFromDiskIfPresent(); err != nil {
+		a.maintenanceMu.Unlock()
+		a.cloudSyncEmitBackupTypeProgress(cloudSyncBackupTypeProfileTransfer, "error", 100, fmt.Sprintf("重载浏览器配置失败: %v", err))
+		return ProfileTransferShareCreateResult{}, fmt.Errorf("重载浏览器配置失败: %w", err)
+	}
+	profiles = a.selectProfilesForBackup(exportInput)
+	if len(profiles) == 0 {
+		a.maintenanceMu.Unlock()
+		err := fmt.Errorf("没有可分享的实例")
+		a.cloudSyncEmitBackupTypeProgress(cloudSyncBackupTypeProfileTransfer, "error", 100, err.Error())
+		return ProfileTransferShareCreateResult{}, err
+	}
+	if running := runningProfileNames(profiles); len(running) > 0 {
+		a.maintenanceMu.Unlock()
+		err := fmt.Errorf("生成分享前实例被重新启动，请先停止：%s", strings.Join(running, "、"))
+		a.cloudSyncEmitBackupTypeProgress(cloudSyncBackupTypeProfileTransfer, "error", 100, err.Error())
+		return ProfileTransferShareCreateResult{}, err
+	}
 	a.cloudSyncEmitBackupTypeProgress(cloudSyncBackupTypeProfileTransfer, "preparing", 6, "正在生成实例流转包...")
 	profileResult, err := a.writeProfileBackupZip(zipPath, profiles, exportInput)
 	a.maintenanceMu.Unlock()
@@ -338,6 +365,40 @@ func validateProfileTransferShareBackup(backup cloudsync.BackupItem) error {
 		return fmt.Errorf("该分享包已加密，无法跨账号接收")
 	}
 	return nil
+}
+
+func (a *App) exportPlainCookiesForTransferProfiles(profiles []BrowserProfile) map[string]string {
+	out := make(map[string]string)
+	for i, profile := range profiles {
+		profileID := strings.TrimSpace(profile.ProfileId)
+		if profileID == "" {
+			continue
+		}
+		meta := &profileBackupProgressMeta{
+			ProfileID:   profile.ProfileId,
+			ProfileName: profile.ProfileName,
+			Index:       i + 1,
+			Total:       len(profiles),
+		}
+		a.emitProfileBackupProgress("preparing", 2+int(float64(i)/float64(len(profiles))*3), fmt.Sprintf("正在导出明文 Cookie 快照：%s", profileBackupDisplayName(profile.ProfileName, profile.ProfileId)), meta)
+		content, err := a.exportPlainCookiesForTransferProfile(profileID)
+		if err != nil || !profileBackupPlainCookieHasEntries(content) {
+			continue
+		}
+		out[profileID] = content
+	}
+	return out
+}
+
+func (a *App) exportPlainCookiesForTransferProfile(profileID string) (string, error) {
+	started, err := a.browserInstanceStartInternal(profileID, profileBackupPlainCookieReplayLaunchArgs(), []string{"about:blank"}, true, false)
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		_, _ = a.BrowserInstanceStop(profileID)
+	}()
+	return a.BrowserExportCookies(started.ProfileId)
 }
 
 func runningProfileNames(profiles []BrowserProfile) []string {

@@ -65,7 +65,7 @@ func TestProfileBackupZipIncludesProfilesAndCookieBundle(t *testing.T) {
 	expected := map[string]bool{
 		"manifest.json":         true,
 		"payload/profiles.json": true,
-		path.Join("payload", "cookies", "profile-1", "Local State"):                     true,
+		path.Join("payload", "cookies", "profile-1", "Local State"):                       true,
 		path.Join("payload", "cookies", "profile-1", "Default", "Network", "Cookies"):     true,
 		path.Join("payload", "cookies", "profile-1", "Default", "Network", "Cookies-wal"): true,
 		path.Join("payload", "cookies", "profile-1", "cookie-meta.json"):                  true,
@@ -121,6 +121,61 @@ func TestProfileBackupFindsCookiesInNonDefaultChromeProfile(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("backup zip missing non-default profile cookie database")
+	}
+}
+
+func TestProfileBackupIncludesProvidedPlainCookieSnapshot(t *testing.T) {
+	root := t.TempDir()
+	cfg := config.DefaultConfig()
+	app := NewApp(root)
+	app.config = cfg
+	app.browserMgr = browser.NewManager(cfg, root)
+
+	profile := BrowserProfile{
+		ProfileId:   "profile-plain",
+		ProfileName: "Plain Profile",
+		UserDataDir: "profile-plain",
+	}
+	plainCookies := "# Netscape HTTP Cookie File\n.example.com\tTRUE\t/\tFALSE\t1893456000\tsid\tabc123\n"
+	zipPath := filepath.Join(root, "instances.zip")
+	result, err := app.writeProfileBackupZip(zipPath, []BrowserProfile{profile}, ProfileBackupExportRequest{
+		IncludeCookies:          true,
+		PlainCookiesByProfileID: map[string]string{"profile-plain": plainCookies},
+	})
+	if err != nil {
+		t.Fatalf("writeProfileBackupZip failed: %v", err)
+	}
+	if result.CookieProfileCount != 1 {
+		t.Fatalf("expected plain cookie snapshot to count as cookie data: %#v", result)
+	}
+
+	reader, err := zip.OpenReader(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+
+	cookieRoot := profileBackupCookieArchiveRoot("profile-plain")
+	content, hasPlain, warnings := readProfileBackupPlainCookies(&reader.Reader, profileBackupProfile{ProfileID: "profile-plain"})
+	if !hasPlain || content != plainCookies {
+		t.Fatalf("expected plain cookie snapshot, hasPlain=%v content=%q warnings=%v", hasPlain, content, warnings)
+	}
+
+	var meta profileBackupCookieMeta
+	if err := readProfileBackupJSON(&reader.Reader, path.Join(cookieRoot, "cookie-meta.json"), &meta); err != nil {
+		t.Fatal(err)
+	}
+	if !meta.PlainCookiesIncluded || meta.PlainCookiesPath == "" {
+		t.Fatalf("plain cookie metadata missing: %#v", meta)
+	}
+}
+
+func TestProfileBackupPlainCookieHeaderOnlyIsEmpty(t *testing.T) {
+	if profileBackupPlainCookieHasEntries("# Netscape HTTP Cookie File\n# Generated\n\n") {
+		t.Fatalf("header-only Netscape cookie file should not be treated as cookie data")
+	}
+	if !profileBackupPlainCookieHasEntries("# Netscape HTTP Cookie File\n.example.com\tTRUE\t/\tFALSE\t1893456000\tsid\tabc123\n") {
+		t.Fatalf("expected Netscape cookie entry to be detected")
 	}
 }
 

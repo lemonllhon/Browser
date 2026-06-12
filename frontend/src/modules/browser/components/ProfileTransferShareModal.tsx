@@ -43,7 +43,7 @@ export function ProfileTransferShareModal({
   const [tab, setTab] = useState<'share' | 'receive'>('share')
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [includeCookies, setIncludeCookies] = useState(true)
-  const [includePlainCookies, setIncludePlainCookies] = useState(false)
+  const [includePlainCookies, setIncludePlainCookies] = useState(true)
   const [restoreCookies, setRestoreCookies] = useState(true)
   const [busy, setBusy] = useState(false)
   const [progress, setProgress] = useState<BrowserProfileBackupProgress | null>(null)
@@ -72,7 +72,7 @@ export function ProfileTransferShareModal({
     setTab(incomingShareText ? 'receive' : 'share')
     setSelectedIds(new Set(initialSelected))
     setIncludeCookies(true)
-    setIncludePlainCookies(false)
+    setIncludePlainCookies(true)
     setRestoreCookies(true)
     setBusy(false)
     setProgress(null)
@@ -342,8 +342,20 @@ export function ProfileTransferShareModal({
             <div className="space-y-3">
               <div className="rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-3 space-y-2">
                 <div className="text-sm font-medium text-[var(--color-text-primary)]">分享范围</div>
-                <CheckboxRow checked={includeCookies} onChange={setIncludeCookies} label="包含非无痕持久 Cookie" />
-                <CheckboxRow checked={includePlainCookies} onChange={setIncludePlainCookies} label="运行中实例额外导出明文 Cookie 快照" />
+                <CheckboxRow
+                  checked={includeCookies}
+                  onChange={checked => {
+                    setIncludeCookies(checked)
+                    setIncludePlainCookies(checked)
+                  }}
+                  label="包含非无痕持久 Cookie"
+                />
+                <CheckboxRow
+                  checked={includePlainCookies}
+                  onChange={setIncludePlainCookies}
+                  label="额外生成跨平台 Cookie 快照"
+                  disabled={!includeCookies}
+                />
               </div>
 
               <div className="rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-3 space-y-2">
@@ -491,13 +503,14 @@ function SegmentButton({ active, label, onClick }: { active: boolean; label: str
   )
 }
 
-function CheckboxRow({ checked, onChange, label }: { checked: boolean; onChange: (checked: boolean) => void; label: string }) {
+function CheckboxRow({ checked, onChange, label, disabled = false }: { checked: boolean; onChange: (checked: boolean) => void; label: string; disabled?: boolean }) {
   return (
-    <label className="flex items-center gap-2 text-sm text-[var(--color-text-primary)] cursor-pointer">
+    <label className={`flex items-center gap-2 text-sm text-[var(--color-text-primary)] ${disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}>
       <input
         type="checkbox"
         className="w-4 h-4 accent-[var(--color-accent)]"
         checked={checked}
+        disabled={disabled}
         onChange={event => onChange(event.target.checked)}
       />
       <span>{label}</span>

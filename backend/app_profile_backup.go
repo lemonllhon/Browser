@@ -24,10 +24,11 @@ const (
 )
 
 type ProfileBackupExportRequest struct {
-	Scope                          string   `json:"scope"`
-	ProfileIDs                     []string `json:"profileIds"`
-	IncludeCookies                 bool     `json:"includeCookies"`
-	IncludePlainCookiesWhenRunning bool     `json:"includePlainCookiesWhenRunning"`
+	Scope                          string            `json:"scope"`
+	ProfileIDs                     []string          `json:"profileIds"`
+	IncludeCookies                 bool              `json:"includeCookies"`
+	IncludePlainCookiesWhenRunning bool              `json:"includePlainCookiesWhenRunning"`
+	PlainCookiesByProfileID        map[string]string `json:"-"`
 }
 
 type ProfileBackupImportRequest struct {
@@ -155,6 +156,14 @@ type profileBackupProgressMeta struct {
 	Total       int
 }
 
+type profileBackupPlainCookieReplayTask struct {
+	SourceProfileID   string
+	SourceProfileName string
+	TargetProfileID   string
+	TargetProfileName string
+	Content           string
+}
+
 func (a *App) BrowserProfilesBackupExport(input ProfileBackupExportRequest) (ProfileBackupActionResult, error) {
 	a.maintenanceMu.Lock()
 	defer a.maintenanceMu.Unlock()
@@ -250,37 +259,47 @@ func (a *App) BrowserProfilesBackupChooseImportPackage() (ProfileBackupActionRes
 
 func (a *App) BrowserProfilesBackupImport(input ProfileBackupImportRequest) (ProfileBackupActionResult, error) {
 	a.maintenanceMu.Lock()
-	defer a.maintenanceMu.Unlock()
+	result, plainCookieTasks, err := a.browserProfilesBackupImportLocked(input)
+	a.maintenanceMu.Unlock()
+	if err != nil {
+		return result, err
+	}
+	if input.RestoreCookies && len(plainCookieTasks) > 0 {
+		a.replayProfileBackupPlainCookieTasks(&result, plainCookieTasks)
+	}
+	return result, nil
+}
 
+func (a *App) browserProfilesBackupImportLocked(input ProfileBackupImportRequest) (ProfileBackupActionResult, []profileBackupPlainCookieReplayTask, error) {
 	if a == nil || a.browserMgr == nil {
-		return ProfileBackupActionResult{}, fmt.Errorf("浏览器实例服务尚未初始化")
+		return ProfileBackupActionResult{}, nil, fmt.Errorf("浏览器实例服务尚未初始化")
 	}
 	if err := a.refreshConfigCacheFromDiskIfPresent(); err != nil {
 		a.emitProfileBackupProgress("error", 100, fmt.Sprintf("重载浏览器配置失败: %v", err), nil)
-		return ProfileBackupActionResult{}, fmt.Errorf("重载浏览器配置失败: %w", err)
+		return ProfileBackupActionResult{}, nil, fmt.Errorf("重载浏览器配置失败: %w", err)
 	}
 	zipPath := strings.TrimSpace(input.ZipPath)
 	if zipPath == "" {
-		return ProfileBackupActionResult{}, fmt.Errorf("实例备份包路径不能为空")
+		return ProfileBackupActionResult{}, nil, fmt.Errorf("实例备份包路径不能为空")
 	}
 	a.emitProfileBackupProgress("preparing", 5, "正在校验实例备份包...", nil)
 
 	reader, err := zip.OpenReader(zipPath)
 	if err != nil {
 		a.emitProfileBackupProgress("error", 100, fmt.Sprintf("打开实例备份包失败: %v", err), nil)
-		return ProfileBackupActionResult{}, fmt.Errorf("打开实例备份包失败: %w", err)
+		return ProfileBackupActionResult{}, nil, fmt.Errorf("打开实例备份包失败: %w", err)
 	}
 	defer reader.Close()
 
 	manifest, err := readProfileBackupManifestFromZip(&reader.Reader)
 	if err != nil {
 		a.emitProfileBackupProgress("error", 100, fmt.Sprintf("读取实例备份清单失败: %v", err), nil)
-		return ProfileBackupActionResult{}, err
+		return ProfileBackupActionResult{}, nil, err
 	}
 	payload, err := readProfileBackupPayloadFromZip(&reader.Reader)
 	if err != nil {
 		a.emitProfileBackupProgress("error", 100, fmt.Sprintf("读取实例配置失败: %v", err), nil)
-		return ProfileBackupActionResult{}, err
+		return ProfileBackupActionResult{}, nil, err
 	}
 
 	originalTotal := len(payload.Profiles)
@@ -291,9 +310,9 @@ func (a *App) BrowserProfilesBackupImport(input ProfileBackupImportRequest) (Pro
 	total := len(payload.Profiles)
 	if total == 0 {
 		if originalTotal > 0 && len(selectedIDs) > 0 {
-			return ProfileBackupActionResult{}, fmt.Errorf("未在备份包中找到勾选的实例")
+			return ProfileBackupActionResult{}, nil, fmt.Errorf("未在备份包中找到勾选的实例")
 		}
-		return ProfileBackupActionResult{}, fmt.Errorf("实例备份包中没有实例配置")
+		return ProfileBackupActionResult{}, nil, fmt.Errorf("实例备份包中没有实例配置")
 	}
 
 	a.refreshBrowserProfileConfigCacheFromStore()
@@ -306,6 +325,8 @@ func (a *App) BrowserProfilesBackupImport(input ProfileBackupImportRequest) (Pro
 	failed := 0
 	cookieProfiles := 0
 	warnings := make([]ProfileBackupWarning, 0)
+	plainCookieTasks := make([]profileBackupPlainCookieReplayTask, 0)
+	crossPlatformCookieRestore := profileBackupIsCrossPlatformSource(manifest.SourceOS)
 
 	for i, item := range payload.Profiles {
 		meta := &profileBackupProgressMeta{
@@ -334,6 +355,27 @@ func (a *App) BrowserProfilesBackupImport(input ProfileBackupImportRequest) (Pro
 		}
 
 		if input.RestoreCookies && created != nil {
+			plainCookies, hasPlainCookies, plainWarnings := readProfileBackupPlainCookies(&reader.Reader, item)
+			for _, warning := range plainWarnings {
+				warnings = append(warnings, ProfileBackupWarning{ProfileID: item.ProfileID, ProfileName: item.ProfileName, Message: warning})
+			}
+			if crossPlatformCookieRestore && hasPlainCookies {
+				plainCookieTasks = append(plainCookieTasks, profileBackupPlainCookieReplayTask{
+					SourceProfileID:   item.ProfileID,
+					SourceProfileName: item.ProfileName,
+					TargetProfileID:   created.ProfileId,
+					TargetProfileName: created.ProfileName,
+					Content:           plainCookies,
+				})
+				continue
+			}
+			if crossPlatformCookieRestore && !hasPlainCookies {
+				warnings = append(warnings, ProfileBackupWarning{
+					ProfileID:   item.ProfileID,
+					ProfileName: item.ProfileName,
+					Message:     "跨平台恢复缺少明文 Cookie 快照，将尝试恢复加密 Cookie 文件；目标系统可能无法读取",
+				})
+			}
 			restored, cookieWarnings := a.restoreProfileBackupCookies(&reader.Reader, item, created)
 			if restored {
 				cookieProfiles++
@@ -341,16 +383,24 @@ func (a *App) BrowserProfilesBackupImport(input ProfileBackupImportRequest) (Pro
 			for _, warning := range cookieWarnings {
 				warnings = append(warnings, ProfileBackupWarning{ProfileID: item.ProfileID, ProfileName: item.ProfileName, Message: warning})
 			}
+			if !restored && hasPlainCookies {
+				plainCookieTasks = append(plainCookieTasks, profileBackupPlainCookieReplayTask{
+					SourceProfileID:   item.ProfileID,
+					SourceProfileName: item.ProfileName,
+					TargetProfileID:   created.ProfileId,
+					TargetProfileName: created.ProfileName,
+					Content:           plainCookies,
+				})
+			}
 		}
 	}
 
-	a.emitProfileBackupProgress("done", 100, fmt.Sprintf("实例恢复完成：成功 %d，失败 %d", imported, failed), nil)
 	a.emitProfileDataUpdated()
 	a.emitGroupDataUpdated()
 
 	summary := profileBackupSummaryFromManifest(manifest, zipPath)
 	profiles := profileBackupProfileSummariesFromPayload(&reader.Reader, payload)
-	return ProfileBackupActionResult{
+	result := ProfileBackupActionResult{
 		Cancelled:          false,
 		Message:            fmt.Sprintf("实例恢复完成：成功 %d，失败 %d", imported, failed),
 		ZipPath:            zipPath,
@@ -363,7 +413,11 @@ func (a *App) BrowserProfilesBackupImport(input ProfileBackupImportRequest) (Pro
 		Summary:            summary,
 		Warnings:           warnings,
 		Profiles:           profiles,
-	}, nil
+	}
+	if len(plainCookieTasks) == 0 {
+		a.emitProfileBackupProgress("done", 100, result.Message, nil)
+	}
+	return result, plainCookieTasks, nil
 }
 
 func (a *App) selectProfilesForBackup(input ProfileBackupExportRequest) []BrowserProfile {
@@ -424,7 +478,11 @@ func (a *App) writeProfileBackupZip(zipPath string, profiles []BrowserProfile, i
 			payloadProfiles = append(payloadProfiles, profileBackupProfileFromBrowser(profile))
 
 			if input.IncludeCookies {
-				restored, cookieWarnings, err := a.writeProfileCookiesToBackup(w, profile, input.IncludePlainCookiesWhenRunning)
+				plainCookies := ""
+				if input.PlainCookiesByProfileID != nil {
+					plainCookies = input.PlainCookiesByProfileID[profile.ProfileId]
+				}
+				restored, cookieWarnings, err := a.writeProfileCookiesToBackup(w, profile, input.IncludePlainCookiesWhenRunning, plainCookies)
 				if err != nil {
 					warnings = append(warnings, ProfileBackupWarning{ProfileID: profile.ProfileId, ProfileName: profile.ProfileName, Message: err.Error()})
 					manifestWarnings = append(manifestWarnings, fmt.Sprintf("%s: %s", profileBackupDisplayName(profile.ProfileName, profile.ProfileId), err.Error()))
@@ -521,7 +579,7 @@ func (a *App) writeProfileBackupZip(zipPath string, profiles []BrowserProfile, i
 	}, nil
 }
 
-func (a *App) writeProfileCookiesToBackup(w *zip.Writer, profile BrowserProfile, includePlain bool) (bool, []string, error) {
+func (a *App) writeProfileCookiesToBackup(w *zip.Writer, profile BrowserProfile, includePlain bool, plainCookies string) (bool, []string, error) {
 	cookieRoot := profileBackupCookieArchiveRoot(profile.ProfileId)
 	userDataDir := a.browserMgr.ResolveUserDataDir(&profile)
 	meta := profileBackupCookieMeta{
@@ -554,22 +612,25 @@ func (a *App) writeProfileCookiesToBackup(w *zip.Writer, profile BrowserProfile,
 		})
 	}
 
-	if !profileBackupCookieMetaHasCookieData(meta) {
-		meta.Warnings = append(meta.Warnings, "未找到非无痕持久 Cookie 文件")
-	}
-
-	if includePlain && profile.Running && profile.DebugReady {
-		if content, err := a.BrowserExportCookies(profile.ProfileId); err == nil && strings.TrimSpace(content) != "" {
-			plainPath := path.Join(cookieRoot, "plain-cookies.txt")
-			if err := profileBackupZipWriteString(w, plainPath, content); err == nil {
-				meta.PlainCookiesIncluded = true
-				meta.PlainCookiesPath = plainPath
-			} else {
-				meta.Warnings = append(meta.Warnings, fmt.Sprintf("明文 Cookie 快照写入失败: %v", err))
-			}
-		} else if err != nil {
+	content := plainCookies
+	if strings.TrimSpace(content) == "" && includePlain && profile.Running && profile.DebugReady {
+		var err error
+		content, err = a.BrowserExportCookies(profile.ProfileId)
+		if err != nil {
 			meta.Warnings = append(meta.Warnings, fmt.Sprintf("运行中明文 Cookie 快照导出失败: %v", err))
 		}
+	}
+	if profileBackupPlainCookieHasEntries(content) {
+		plainPath := path.Join(cookieRoot, "plain-cookies.txt")
+		if err := profileBackupZipWriteString(w, plainPath, content); err == nil {
+			meta.PlainCookiesIncluded = true
+			meta.PlainCookiesPath = plainPath
+		} else {
+			meta.Warnings = append(meta.Warnings, fmt.Sprintf("明文 Cookie 快照写入失败: %v", err))
+		}
+	}
+	if !profileBackupCookieMetaHasCookieData(meta) {
+		meta.Warnings = append(meta.Warnings, "未找到非无痕持久 Cookie 文件")
 	}
 
 	if err := profileBackupZipWriteJSON(w, path.Join(cookieRoot, "cookie-meta.json"), meta); err != nil {
@@ -636,6 +697,116 @@ func (a *App) restoreProfileBackupCookies(reader *zip.Reader, source profileBack
 	}
 	warnings = append(warnings, meta.Warnings...)
 	return restored && restoredCookieData, warnings
+}
+
+func readProfileBackupPlainCookies(reader *zip.Reader, source profileBackupProfile) (string, bool, []string) {
+	metaPath := path.Join(profileBackupCookieArchiveRoot(source.ProfileID), "cookie-meta.json")
+	var meta profileBackupCookieMeta
+	if err := readProfileBackupJSON(reader, metaPath, &meta); err != nil {
+		return "", false, nil
+	}
+	if !meta.PlainCookiesIncluded {
+		return "", false, nil
+	}
+
+	archivePath := path.Clean(strings.TrimSpace(meta.PlainCookiesPath))
+	if archivePath == "." || archivePath == "" {
+		archivePath = path.Join(profileBackupCookieArchiveRoot(source.ProfileID), "plain-cookies.txt")
+	}
+	cookieRoot := profileBackupCookieArchiveRoot(source.ProfileID)
+	if archivePath != cookieRoot && !strings.HasPrefix(archivePath, cookieRoot+"/") {
+		return "", false, []string{fmt.Sprintf("跳过不安全明文 Cookie 路径 %s", archivePath)}
+	}
+
+	content, err := readProfileBackupZipString(reader, archivePath, 16*1024*1024)
+	if err != nil {
+		return "", false, []string{fmt.Sprintf("读取明文 Cookie 快照失败: %v", err)}
+	}
+	if !profileBackupPlainCookieHasEntries(content) {
+		return "", false, []string{"明文 Cookie 快照为空"}
+	}
+	return content, true, nil
+}
+
+func (a *App) replayProfileBackupPlainCookieTasks(result *ProfileBackupActionResult, tasks []profileBackupPlainCookieReplayTask) {
+	if result == nil || len(tasks) == 0 {
+		return
+	}
+	replayed := 0
+	for i, task := range tasks {
+		meta := &profileBackupProgressMeta{
+			ProfileID:   task.TargetProfileID,
+			ProfileName: task.TargetProfileName,
+			Index:       i + 1,
+			Total:       len(tasks),
+		}
+		progress := 88 + int(float64(i)/float64(len(tasks))*10)
+		a.emitProfileBackupProgress("importing", progress, fmt.Sprintf("正在重放 Cookie %d/%d：%s", i+1, len(tasks), profileBackupDisplayName(task.TargetProfileName, task.TargetProfileID)), meta)
+		restored, replayWarnings := a.replayPlainCookiesIntoProfile(task)
+		if restored {
+			replayed++
+			a.emitBrowserCookiesUpdated(task.TargetProfileID)
+		}
+		for _, warning := range replayWarnings {
+			result.Warnings = append(result.Warnings, ProfileBackupWarning{
+				ProfileID:   task.SourceProfileID,
+				ProfileName: task.SourceProfileName,
+				Message:     warning,
+			})
+		}
+	}
+	result.CookieProfileCount += replayed
+	a.emitProfileBackupProgress("done", 100, result.Message, nil)
+}
+
+func (a *App) replayPlainCookiesIntoProfile(task profileBackupPlainCookieReplayTask) (bool, []string) {
+	content := strings.TrimSpace(task.Content)
+	if content == "" {
+		return false, []string{"明文 Cookie 快照为空，已跳过重放"}
+	}
+	started, err := a.browserInstanceStartInternal(task.TargetProfileID, profileBackupPlainCookieReplayLaunchArgs(), []string{"about:blank"}, true, false)
+	if err != nil {
+		return false, []string{fmt.Sprintf("明文 Cookie 重放启动实例失败: %v", err)}
+	}
+
+	warnings := make([]string, 0)
+	restored := false
+	if result, err := a.BrowserImportCookies(started.ProfileId, task.Content); err != nil {
+		warnings = append(warnings, fmt.Sprintf("明文 Cookie 重放失败: %v", err))
+	} else if result.Imported > 0 {
+		restored = true
+		if result.Skipped > 0 {
+			warnings = append(warnings, fmt.Sprintf("明文 Cookie 已导入 %d 条，跳过 %d 条", result.Imported, result.Skipped))
+		}
+	} else {
+		warnings = append(warnings, "明文 Cookie 快照未导入任何条目")
+	}
+
+	if _, stopErr := a.BrowserInstanceStop(task.TargetProfileID); stopErr != nil {
+		warnings = append(warnings, fmt.Sprintf("明文 Cookie 重放后停止实例失败: %v", stopErr))
+	}
+	return restored, warnings
+}
+
+func profileBackupPlainCookieReplayLaunchArgs() []string {
+	return []string{
+		"--headless=new",
+		"--disable-gpu",
+		"--disable-background-networking",
+		"--disable-sync",
+		"--no-first-run",
+	}
+}
+
+func profileBackupPlainCookieHasEntries(content string) bool {
+	for _, raw := range strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		return true
+	}
+	return false
 }
 
 func (a *App) profileBackupBuildCreateInput(item profileBackupProfile, coreIDs, proxyIDs, groupIDs map[string]struct{}, usedNames map[string]struct{}) (BrowserProfileInput, []string) {
@@ -904,6 +1075,26 @@ func readProfileBackupJSON(reader *zip.Reader, name string, target interface{}) 
 	return nil
 }
 
+func readProfileBackupZipString(reader *zip.Reader, name string, limit int64) (string, error) {
+	file := profileBackupFindZipFile(reader, name)
+	if file == nil {
+		return "", fmt.Errorf("备份包缺少文件 %s", name)
+	}
+	rc, err := file.Open()
+	if err != nil {
+		return "", err
+	}
+	defer rc.Close()
+	data, err := io.ReadAll(io.LimitReader(rc, limit+1))
+	if err != nil {
+		return "", err
+	}
+	if int64(len(data)) > limit {
+		return "", fmt.Errorf("文件 %s 超过大小限制", name)
+	}
+	return string(data), nil
+}
+
 func profileBackupFindZipFile(reader *zip.Reader, name string) *zip.File {
 	name = path.Clean(strings.TrimSpace(name))
 	for _, file := range reader.File {
@@ -912,6 +1103,11 @@ func profileBackupFindZipFile(reader *zip.Reader, name string) *zip.File {
 		}
 	}
 	return nil
+}
+
+func profileBackupIsCrossPlatformSource(sourceOS string) bool {
+	sourceOS = strings.ToLower(strings.TrimSpace(sourceOS))
+	return sourceOS != "" && sourceOS != strings.ToLower(goruntime.GOOS)
 }
 
 func profileBackupZipWriteJSON(w *zip.Writer, archivePath string, value interface{}) error {
