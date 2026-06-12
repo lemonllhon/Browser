@@ -57,13 +57,13 @@ export function BrowserProfileActions({
   onDelete,
 }: BrowserProfileActionsProps) {
   const compact = mode === 'table'
-  const iconClass = compact ? 'w-3.5 h-3.5' : 'w-4 h-4 mr-1.5'
-  const iconOnlyClass = compact ? 'w-3.5 h-3.5' : 'w-4 h-4'
-  const actionClass = compact ? 'h-8 w-8 px-0 shrink-0' : 'shrink-0'
+  const iconClass = compact ? 'w-4 h-4' : 'w-4 h-4 mr-1.5'
+  const iconOnlyClass = 'w-4 h-4'
+  const actionClass = compact ? 'h-9 w-9 px-0 shrink-0' : 'shrink-0'
   const ghostClass = compact ? actionClass : 'px-3 shrink-0'
 
   return (
-    <div className={compact ? 'flex justify-end gap-1' : 'flex items-center gap-1 flex-wrap'}>
+    <div className={compact ? 'flex justify-end gap-0.5' : 'flex items-center gap-1 flex-wrap'}>
       {record.running ? (
         <Button size="sm" variant="secondary" className={actionClass} onClick={() => onStop(record.profileId)} title={disabledBySync ? '同步状态下无法修改主控窗口' : (isStopping ? '停止中' : '停止')} loading={isStopping} disabled={disabledBySync}>
           {!isStopping && <Square className={iconClass} />}
