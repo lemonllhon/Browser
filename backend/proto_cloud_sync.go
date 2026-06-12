@@ -213,7 +213,7 @@ func (a *App) handleProtoCloudSyncProfileTransferShareResolve(ctx context.Contex
 	}
 	result, err := a.CloudSyncResolveProfileTransferShare(input)
 	if err != nil {
-		return nil, protoBrowserOperationError("解析实例流转分享失败", err)
+		return nil, protoCloudSyncTransferError("解析实例流转分享失败", err)
 	}
 	return encodeCloudSyncJSONResult(result)
 }
@@ -225,9 +225,25 @@ func (a *App) handleProtoCloudSyncProfileTransferSharePrepare(ctx context.Contex
 	}
 	result, err := a.CloudSyncPrepareProfileTransferShareRestore(input)
 	if err != nil {
-		return nil, protoBrowserOperationError("接收实例流转分享失败", err)
+		return nil, protoCloudSyncTransferError("接收实例流转分享失败", err)
 	}
 	return encodeCloudSyncJSONResult(result)
+}
+
+func protoCloudSyncTransferError(prefix string, err error) *protoipc.RPCError {
+	detail := ""
+	if err != nil {
+		detail = strings.TrimSpace(err.Error())
+	}
+	message := strings.TrimSpace(prefix)
+	if detail != "" && !strings.Contains(message, detail) {
+		message = message + "：" + detail
+	}
+	return &protoipc.RPCError{
+		Code:    protoipc.ErrorCodeBadRequest,
+		Message: message,
+		Details: detail,
+	}
 }
 
 func encodeCloudSyncStatus(status CloudSyncStatus) ([]byte, *protoipc.RPCError) {

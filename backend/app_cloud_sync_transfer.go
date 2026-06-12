@@ -2,10 +2,12 @@ package backend
 
 import (
 	"ant-chrome/backend/internal/cloudsync"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -55,6 +57,9 @@ type profileTransferShareTarget struct {
 	ServerURL string
 	Code      string
 }
+
+var profileTransferShareURLPattern = regexp.MustCompile(`(?i)(?:trace-browser:[^\s<>"'，。；、]+|https?://[^\s<>"'，。；、]+)`)
+var profileTransferShareCodePattern = regexp.MustCompile(`(?i)\bTB-[A-Z0-9]+(?:-[A-Z0-9]+)+\b`)
 
 func (a *App) CloudSyncCreateProfileTransferShare(input ProfileTransferShareCreateInput) (ProfileTransferShareCreateResult, error) {
 	if a == nil || a.browserMgr == nil {
@@ -177,12 +182,18 @@ func (a *App) CloudSyncCreateProfileTransferShare(input ProfileTransferShareCrea
 		a.cloudSyncEmitBackupTypeProgress(cloudSyncBackupTypeProfileTransfer, "error", 100, fmt.Sprintf("生成流转分享失败: %v", err))
 		return ProfileTransferShareCreateResult{}, err
 	}
+	shareURL := share.ShareURL
+	if status, statusErr := manager.GetStatus(); statusErr == nil {
+		if deepLink := buildProfileTransferShareDeepLink(status.ServerURL, share.Code); deepLink != "" {
+			shareURL = deepLink
+		}
+	}
 	a.cloudSyncEmitBackupTypeProgress(cloudSyncBackupTypeProfileTransfer, "done", 100, "实例流转分享已生成")
 	return ProfileTransferShareCreateResult{
 		Share:         share.Share,
 		Backup:        share.Backup,
 		Code:          share.Code,
-		ShareURL:      share.ShareURL,
+		ShareURL:      shareURL,
 		DirectURL:     share.DirectURL,
 		ExpiresAt:     share.ExpiresAt,
 		LocalPath:     zipPath,
@@ -204,6 +215,9 @@ func (a *App) CloudSyncResolveProfileTransferShare(input ProfileTransferShareRes
 		Code:      target.Code,
 	})
 	if err != nil {
+		return ProfileTransferShareResolveResult{}, profileTransferShareReceiveError(err)
+	}
+	if err := validateProfileTransferShareState(resolved.Share); err != nil {
 		return ProfileTransferShareResolveResult{}, err
 	}
 	if err := validateProfileTransferShareBackup(resolved.Backup); err != nil {
@@ -230,13 +244,31 @@ func (a *App) CloudSyncPrepareProfileTransferShareRestore(input ProfileTransferS
 		a.cloudSyncEmitBackupTypeProgress(cloudSyncBackupTypeProfileTransfer, "error", 100, err.Error())
 		return ProfileBackupActionResult{}, err
 	}
+	resolved, err := manager.ResolveBackupShare(ctx, cloudsync.BackupShareResolveInput{
+		ServerURL: target.ServerURL,
+		Code:      target.Code,
+	})
+	if err != nil {
+		receiveErr := profileTransferShareReceiveError(err)
+		a.cloudSyncEmitBackupTypeProgress(cloudSyncBackupTypeProfileTransfer, "error", 100, receiveErr.Error())
+		return ProfileBackupActionResult{}, receiveErr
+	}
+	if err := validateProfileTransferShareState(resolved.Share); err != nil {
+		a.cloudSyncEmitBackupTypeProgress(cloudSyncBackupTypeProfileTransfer, "error", 100, err.Error())
+		return ProfileBackupActionResult{}, err
+	}
+	if err := validateProfileTransferShareBackup(resolved.Backup); err != nil {
+		a.cloudSyncEmitBackupTypeProgress(cloudSyncBackupTypeProfileTransfer, "error", 100, err.Error())
+		return ProfileBackupActionResult{}, err
+	}
 	download, err := manager.DownloadBackupShare(ctx, cloudsync.BackupShareDownloadInput{
 		ServerURL: target.ServerURL,
 		Code:      target.Code,
 	}, a.cloudSyncTransferBackupTypeProgress(cloudSyncBackupTypeProfileTransfer, "downloading", 5, 82, "正在下载实例流转包"))
 	if err != nil {
-		a.cloudSyncEmitBackupTypeProgress(cloudSyncBackupTypeProfileTransfer, "error", 100, fmt.Sprintf("下载实例流转包失败: %v", err))
-		return ProfileBackupActionResult{}, err
+		receiveErr := profileTransferShareReceiveError(err)
+		a.cloudSyncEmitBackupTypeProgress(cloudSyncBackupTypeProfileTransfer, "error", 100, receiveErr.Error())
+		return ProfileBackupActionResult{}, receiveErr
 	}
 	if err := validateProfileTransferShareBackup(download.Backup); err != nil {
 		a.cloudSyncEmitBackupTypeProgress(cloudSyncBackupTypeProfileTransfer, "error", 100, err.Error())
@@ -275,9 +307,21 @@ func (a *App) resolveProfileTransferShareTarget(shareText string, fallbackServer
 	if text == "" {
 		return profileTransferShareTarget{}, fmt.Errorf("请粘贴流转分享链接或授权码")
 	}
-	if target, ok, err := parseProfileTransferShareURL(text); ok || err != nil {
+	var parseErr error
+	serverURLFromText := ""
+	for _, candidate := range profileTransferShareCandidates(text) {
+		target, ok, err := parseProfileTransferShareURL(candidate)
 		if err != nil {
-			return profileTransferShareTarget{}, err
+			if parseErr == nil {
+				parseErr = err
+			}
+			continue
+		}
+		if !ok {
+			if serverURLFromText == "" {
+				serverURLFromText = profileTransferServerURLCandidate(candidate)
+			}
+			continue
 		}
 		if strings.TrimSpace(target.ServerURL) == "" {
 			target.ServerURL = strings.TrimSpace(fallbackServerURL)
@@ -286,60 +330,268 @@ func (a *App) resolveProfileTransferShareTarget(shareText string, fallbackServer
 	}
 	serverURL := strings.TrimSpace(fallbackServerURL)
 	if serverURL == "" {
+		serverURL = serverURLFromText
+	}
+	if serverURL == "" {
 		status, _ := a.ensureCloudSyncManager().GetStatus()
 		serverURL = strings.TrimSpace(status.ServerURL)
 	}
+	code := extractProfileTransferShareCode(text)
+	if code == "" {
+		if parseErr != nil {
+			return profileTransferShareTarget{}, parseErr
+		}
+		code = text
+	}
 	return normalizeProfileTransferShareTarget(profileTransferShareTarget{
 		ServerURL: serverURL,
-		Code:      text,
+		Code:      code,
 	})
 }
 
 func parseProfileTransferShareURL(text string) (profileTransferShareTarget, bool, error) {
-	parsed, err := url.Parse(strings.TrimSpace(text))
+	parsed, err := url.Parse(normalizeProfileTransferShareCandidate(text))
 	if err != nil || parsed.Scheme == "" {
 		return profileTransferShareTarget{}, false, nil
 	}
-	if parsed.Scheme == "trace-browser" {
-		query := parsed.Query()
+	if strings.EqualFold(parsed.Scheme, "trace-browser") {
+		if !isProfileTransferURLAction(parsed) {
+			return profileTransferShareTarget{}, false, nil
+		}
+		query := profileTransferURLValues(parsed)
 		return profileTransferShareTarget{
-			ServerURL: query.Get("server"),
-			Code:      query.Get("code"),
+			ServerURL: profileTransferQueryValue(query, "server", "serverURL", "serverUrl", "server_url"),
+			Code:      profileTransferQueryValue(query, "code", "shareCode", "share_code", "ticket"),
 		}, true, nil
 	}
 	if parsed.Scheme != "http" && parsed.Scheme != "https" {
 		return profileTransferShareTarget{}, false, nil
 	}
-	query := parsed.Query()
-	if strings.TrimSpace(query.Get("code")) != "" {
-		serverURL := query.Get("server")
+	query := profileTransferURLValues(parsed)
+	if code := profileTransferQueryValue(query, "code", "shareCode", "share_code", "ticket"); code != "" {
+		serverURL := profileTransferQueryValue(query, "server", "serverURL", "serverUrl", "server_url")
 		if strings.TrimSpace(serverURL) == "" {
-			serverURL = parsed.Scheme + "://" + parsed.Host
+			serverURL = profileTransferURLBase(*parsed, "")
 		}
-		return profileTransferShareTarget{ServerURL: serverURL, Code: query.Get("code")}, true, nil
+		return profileTransferShareTarget{ServerURL: serverURL, Code: code}, true, nil
 	}
-	marker := "/v1/sync/shares/"
-	pathValue := parsed.EscapedPath()
-	idx := strings.Index(pathValue, marker)
-	if idx < 0 {
-		return profileTransferShareTarget{}, true, fmt.Errorf("分享链接格式不正确")
+	if target, ok, err := parseProfileTransferSharePath(*parsed, parsed.Path); ok || err != nil {
+		return target, ok, err
 	}
-	rest := strings.TrimPrefix(pathValue[idx+len(marker):], "/")
-	if rest == "" {
-		return profileTransferShareTarget{}, true, fmt.Errorf("分享链接缺少授权码")
+	if target, ok, err := parseProfileTransferShareFragmentPath(*parsed); ok || err != nil {
+		return target, ok, err
 	}
-	codePart := strings.Split(rest, "/")[0]
-	code, err := url.PathUnescape(codePart)
-	if err != nil {
-		return profileTransferShareTarget{}, true, err
+	return profileTransferShareTarget{}, false, nil
+}
+
+func buildProfileTransferShareDeepLink(serverURL string, code string) string {
+	code = strings.TrimSpace(code)
+	serverURL = strings.TrimSpace(serverURL)
+	if code == "" || serverURL == "" {
+		return ""
 	}
-	parsed.Path = strings.TrimRight(parsed.Path[:idx], "/")
+	if normalized, err := cloudsync.NormalizeServerURL(serverURL); err == nil {
+		serverURL = normalized
+	}
+	deepLink := url.URL{Scheme: "trace-browser", Host: "profile-transfer"}
+	query := deepLink.Query()
+	query.Set("code", code)
+	query.Set("server", serverURL)
+	deepLink.RawQuery = query.Encode()
+	return deepLink.String()
+}
+
+func profileTransferShareCandidates(text string) []string {
+	seen := make(map[string]struct{})
+	out := make([]string, 0, 4)
+	add := func(value string) {
+		value = normalizeProfileTransferShareCandidate(value)
+		if value == "" {
+			return
+		}
+		if _, ok := seen[value]; ok {
+			return
+		}
+		seen[value] = struct{}{}
+		out = append(out, value)
+	}
+	add(text)
+	for _, match := range profileTransferShareURLPattern.FindAllString(text, -1) {
+		add(match)
+	}
+	for _, line := range strings.FieldsFunc(text, func(r rune) bool {
+		return r == '\r' || r == '\n' || r == '\t'
+	}) {
+		add(line)
+	}
+	for _, field := range strings.Fields(text) {
+		add(field)
+	}
+	return out
+}
+
+func normalizeProfileTransferShareCandidate(value string) string {
+	return strings.Trim(strings.TrimSpace(value), " \t\r\n\"'`<>[]{}()（）【】「」『』，,。.;；")
+}
+
+func isProfileTransferURLAction(parsed *url.URL) bool {
+	if parsed == nil {
+		return false
+	}
+	action := strings.Trim(strings.TrimSpace(parsed.Host+parsed.Path), "/")
+	if action == "" && parsed.Opaque != "" {
+		action = parsed.Opaque
+		if idx := strings.IndexAny(action, "?#"); idx >= 0 {
+			action = action[:idx]
+		}
+		action = strings.Trim(action, "/")
+	}
+	return strings.EqualFold(action, "profile-transfer")
+}
+
+func profileTransferURLValues(parsed *url.URL) url.Values {
+	values := url.Values{}
+	if parsed == nil {
+		return values
+	}
+	for key, list := range parsed.Query() {
+		for _, value := range list {
+			values.Add(key, value)
+		}
+	}
+	fragment := strings.TrimSpace(parsed.Fragment)
+	if fragment == "" {
+		return values
+	}
+	if fragmentParsed, err := url.Parse(fragment); err == nil {
+		for key, list := range fragmentParsed.Query() {
+			for _, value := range list {
+				values.Add(key, value)
+			}
+		}
+	}
+	if idx := strings.Index(fragment, "?"); idx >= 0 && idx+1 < len(fragment) {
+		if query, err := url.ParseQuery(fragment[idx+1:]); err == nil {
+			for key, list := range query {
+				for _, value := range list {
+					values.Add(key, value)
+				}
+			}
+		}
+	} else if strings.Contains(fragment, "=") {
+		if query, err := url.ParseQuery(fragment); err == nil {
+			for key, list := range query {
+				for _, value := range list {
+					values.Add(key, value)
+				}
+			}
+		}
+	}
+	return values
+}
+
+func profileTransferQueryValue(values url.Values, keys ...string) string {
+	for _, key := range keys {
+		if value := strings.TrimSpace(values.Get(key)); value != "" {
+			return value
+		}
+	}
+	for actualKey, list := range values {
+		for _, expectedKey := range keys {
+			if !strings.EqualFold(actualKey, expectedKey) {
+				continue
+			}
+			for _, value := range list {
+				if trimmed := strings.TrimSpace(value); trimmed != "" {
+					return trimmed
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func parseProfileTransferSharePath(parsed url.URL, pathValue string) (profileTransferShareTarget, bool, error) {
+	pathValue = strings.TrimSpace(pathValue)
+	if pathValue == "" {
+		return profileTransferShareTarget{}, false, nil
+	}
+	markers := []string{
+		"/v1/sync/shares/",
+		"/sync/shares/",
+		"/profile-transfer/",
+		"/shares/",
+		"/share/",
+	}
+	lowerPath := strings.ToLower(pathValue)
+	for _, marker := range markers {
+		idx := strings.Index(lowerPath, marker)
+		if idx < 0 {
+			continue
+		}
+		rest := strings.TrimPrefix(pathValue[idx+len(marker):], "/")
+		if rest == "" {
+			return profileTransferShareTarget{}, true, fmt.Errorf("分享链接缺少授权码")
+		}
+		codePart := strings.Split(rest, "/")[0]
+		code, err := url.PathUnescape(codePart)
+		if err != nil {
+			return profileTransferShareTarget{}, true, err
+		}
+		return profileTransferShareTarget{
+			ServerURL: profileTransferURLBase(parsed, pathValue[:idx]),
+			Code:      code,
+		}, true, nil
+	}
+	return profileTransferShareTarget{}, false, nil
+}
+
+func parseProfileTransferShareFragmentPath(parsed url.URL) (profileTransferShareTarget, bool, error) {
+	fragment := strings.TrimSpace(parsed.Fragment)
+	if fragment == "" {
+		return profileTransferShareTarget{}, false, nil
+	}
+	pathValue := fragment
+	if idx := strings.Index(pathValue, "?"); idx >= 0 {
+		pathValue = pathValue[:idx]
+	}
+	pathValue = strings.TrimPrefix(pathValue, "#")
+	if !strings.HasPrefix(pathValue, "/") {
+		pathValue = "/" + pathValue
+	}
+	return parseProfileTransferSharePath(parsed, pathValue)
+}
+
+func profileTransferURLBase(parsed url.URL, basePath string) string {
+	parsed.Path = strings.TrimRight(basePath, "/")
+	parsed.RawPath = ""
 	parsed.RawQuery = ""
 	parsed.Fragment = ""
-	return profileTransferShareTarget{
-		ServerURL: parsed.String(),
-		Code:      code,
-	}, true, nil
+	return strings.TrimRight(parsed.String(), "/")
+}
+
+func profileTransferServerURLCandidate(text string) string {
+	parsed, err := url.Parse(normalizeProfileTransferShareCandidate(text))
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return ""
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return ""
+	}
+	return profileTransferURLBase(*parsed, parsed.Path)
+}
+
+func extractProfileTransferShareCode(text string) string {
+	for _, candidate := range profileTransferShareCandidates(text) {
+		if code := profileTransferShareCodePattern.FindString(candidate); code != "" {
+			return code
+		}
+	}
+	trimmed := normalizeProfileTransferShareCandidate(text)
+	if trimmed == "" || strings.Contains(trimmed, "://") || strings.ContainsAny(trimmed, " \t\r\n") {
+		return ""
+	}
+	return trimmed
 }
 
 func normalizeProfileTransferShareTarget(target profileTransferShareTarget) (profileTransferShareTarget, error) {
@@ -365,6 +617,131 @@ func validateProfileTransferShareBackup(backup cloudsync.BackupItem) error {
 		return fmt.Errorf("该分享包已加密，无法跨账号接收")
 	}
 	return nil
+}
+
+func validateProfileTransferShareState(share cloudsync.BackupShareItem) error {
+	status := normalizeProfileTransferShareStatus(share.EffectiveStatus)
+	if status == "" {
+		status = normalizeProfileTransferShareStatus(share.Status)
+	}
+	switch status {
+	case "", "active", "ready", "valid", "available", "unused", "pending":
+		if strings.TrimSpace(share.RevokedAt) != "" {
+			return fmt.Errorf("流转分享已被撤销，请让分享方重新生成分享")
+		}
+		if strings.TrimSpace(share.UsedAt) != "" {
+			return fmt.Errorf("流转分享次数已消耗完，请让分享方重新生成分享")
+		}
+		if profileTransferShareExpired(share.ExpiresAt) {
+			return fmt.Errorf("流转分享已失效%s，请让分享方重新生成分享", profileTransferShareTimeSuffix("，过期时间", share.ExpiresAt))
+		}
+		return nil
+	case "expired", "expire", "timeout", "timed_out":
+		return fmt.Errorf("流转分享已失效%s，请让分享方重新生成分享", profileTransferShareTimeSuffix("，过期时间", share.ExpiresAt))
+	case "used", "consumed", "downloaded", "exhausted", "limit_exceeded", "download_limit_reached", "max_downloads_reached":
+		return fmt.Errorf("流转分享次数已消耗完%s，请让分享方重新生成分享", profileTransferShareTimeSuffix("，使用时间", share.UsedAt))
+	case "revoked", "recalled", "cancelled", "canceled", "disabled":
+		return fmt.Errorf("流转分享已被撤销%s，请让分享方重新生成分享", profileTransferShareTimeSuffix("，撤销时间", share.RevokedAt))
+	case "deleted", "removed":
+		return fmt.Errorf("流转分享已删除或不存在，请确认授权码是否正确")
+	default:
+		if strings.Contains(status, "expire") {
+			return fmt.Errorf("流转分享已失效%s，请让分享方重新生成分享", profileTransferShareTimeSuffix("，过期时间", share.ExpiresAt))
+		}
+		if strings.Contains(status, "used") || strings.Contains(status, "consume") || strings.Contains(status, "limit") || strings.Contains(status, "exhaust") {
+			return fmt.Errorf("流转分享次数已消耗完%s，请让分享方重新生成分享", profileTransferShareTimeSuffix("，使用时间", share.UsedAt))
+		}
+		if strings.Contains(status, "revoke") || strings.Contains(status, "cancel") || strings.Contains(status, "disable") {
+			return fmt.Errorf("流转分享已被撤销%s，请让分享方重新生成分享", profileTransferShareTimeSuffix("，撤销时间", share.RevokedAt))
+		}
+		return fmt.Errorf("流转分享当前不可用（状态：%s），请让分享方重新生成分享", status)
+	}
+}
+
+func profileTransferShareReceiveError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var apiErr *cloudsync.APIError
+	if errors.As(err, &apiErr) {
+		if message := profileTransferShareUserMessage(apiErr.Message, apiErr.StatusCode); message != "" {
+			return errors.New(message)
+		}
+	}
+	if message := profileTransferShareUserMessage(err.Error(), 0); message != "" {
+		return errors.New(message)
+	}
+	return err
+}
+
+func profileTransferShareUserMessage(message string, statusCode int) string {
+	normalized := strings.ToLower(strings.TrimSpace(message))
+	switch {
+	case normalized == "" && statusCode == 404:
+		return "流转分享不存在或授权码不正确，请确认分享链接是否完整"
+	case normalized == "":
+		return ""
+	case strings.Contains(normalized, "expired") || strings.Contains(normalized, "expire") || strings.Contains(normalized, "过期") || strings.Contains(normalized, "失效"):
+		return "流转分享已失效或已过期，请让分享方重新生成分享"
+	case strings.Contains(normalized, "already used") ||
+		strings.Contains(normalized, "used") ||
+		strings.Contains(normalized, "consumed") ||
+		strings.Contains(normalized, "download limit") ||
+		strings.Contains(normalized, "limit exceeded") ||
+		strings.Contains(normalized, "exhausted") ||
+		strings.Contains(normalized, "已使用") ||
+		strings.Contains(normalized, "次数") ||
+		strings.Contains(normalized, "消耗"):
+		return "流转分享次数已消耗完，每个分享只能接收一次，请让分享方重新生成分享"
+	case strings.Contains(normalized, "revoked") || strings.Contains(normalized, "recalled") || strings.Contains(normalized, "cancel") || strings.Contains(normalized, "撤销") || strings.Contains(normalized, "取消"):
+		return "流转分享已被撤销，请让分享方重新生成分享"
+	case strings.Contains(normalized, "not found") || strings.Contains(normalized, "404") || strings.Contains(normalized, "不存在"):
+		return "流转分享不存在或授权码不正确，请确认分享链接是否完整"
+	case strings.Contains(normalized, "invalid") || strings.Contains(normalized, "bad code") || strings.Contains(normalized, "无效"):
+		return "流转分享授权码无效，请确认分享链接是否完整"
+	default:
+		return "sync-server 返回：" + strings.TrimSpace(message)
+	}
+}
+
+func normalizeProfileTransferShareStatus(value string) string {
+	value = strings.TrimSpace(strings.ToLower(value))
+	value = strings.ReplaceAll(value, "-", "_")
+	value = strings.ReplaceAll(value, " ", "_")
+	return value
+}
+
+func profileTransferShareExpired(value string) bool {
+	t, ok := parseProfileTransferShareTime(value)
+	return ok && time.Now().After(t)
+}
+
+func profileTransferShareTimeSuffix(label string, value string) string {
+	t, ok := parseProfileTransferShareTime(value)
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf("%s：%s", label, t.Local().Format("2006-01-02 15:04"))
+}
+
+func parseProfileTransferShareTime(value string) (time.Time, bool) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return time.Time{}, false
+	}
+	layouts := []string{
+		time.RFC3339Nano,
+		time.RFC3339,
+		"2006-01-02T15:04:05",
+		"2006-01-02 15:04:05",
+		"2006-01-02 15:04",
+	}
+	for _, layout := range layouts {
+		if t, err := time.Parse(layout, value); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
 }
 
 func (a *App) exportPlainCookiesForTransferProfiles(profiles []BrowserProfile) map[string]string {

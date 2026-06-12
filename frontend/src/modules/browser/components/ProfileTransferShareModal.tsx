@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { CheckCircle2, Clipboard, Cloud, Search, Share2, Upload } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { AlertTriangle, CheckCircle2, Clipboard, Cloud, Search, Share2, Upload } from 'lucide-react'
 import { Button, Modal, Progress, toast } from '../../../shared/components'
 import {
   createProfileTransferShare,
@@ -54,6 +54,8 @@ export function ProfileTransferShareModal({
   const [preview, setPreview] = useState<BrowserProfileBackupActionResult | null>(null)
   const [restoreProfileIds, setRestoreProfileIds] = useState<Set<string>>(new Set())
   const [restoreCompleted, setRestoreCompleted] = useState(false)
+  const [receiveFeedback, setReceiveFeedback] = useState<{ tone: 'success' | 'error'; text: string } | null>(null)
+  const openSessionKeyRef = useRef('')
 
   const stoppedProfiles = useMemo(() => profiles.filter(profile => !profile.running), [profiles])
   const runningCount = profiles.length - stoppedProfiles.length
@@ -65,8 +67,14 @@ export function ProfileTransferShareModal({
   const canRestore = !!preview && !restoreCompleted && (restoreProfiles.length === 0 || restoreProfileIds.size > 0)
 
   useEffect(() => {
-    if (!open) return
+    if (!open) {
+      openSessionKeyRef.current = ''
+      return
+    }
     const incomingShareText = (initialShareText || '').trim()
+    const sessionKey = incomingShareText ? `receive:${incomingShareText}` : 'share'
+    if (openSessionKeyRef.current === sessionKey) return
+    openSessionKeyRef.current = sessionKey
     const stoppedSet = new Set(stoppedProfiles.map(profile => profile.profileId))
     const initialSelected = selectedProfileIds.filter(profileId => stoppedSet.has(profileId))
     setTab(incomingShareText ? 'receive' : 'share')
@@ -83,17 +91,21 @@ export function ProfileTransferShareModal({
     setPreview(null)
     setRestoreProfileIds(new Set())
     setRestoreCompleted(false)
-  }, [initialShareText, open, selectedProfileIds, stoppedProfiles])
+    setReceiveFeedback(null)
+  }, [initialShareText, open])
 
   useEffect(() => {
     if (!open) return
     const incomingShareText = (initialShareText || '').trim()
     if (!incomingShareText) return
+    if (openSessionKeyRef.current === `receive:${incomingShareText}`) return
+    openSessionKeyRef.current = `receive:${incomingShareText}`
     setTab('receive')
     setShareText(incomingShareText)
     setResolvedShare(null)
     setPreview(null)
     setRestoreCompleted(false)
+    setReceiveFeedback(null)
   }, [initialShareText, open])
 
   useEffect(() => {
@@ -154,7 +166,7 @@ export function ProfileTransferShareModal({
         expiresInHours: 24,
       })
       setCreatedShare(result)
-      toast.success(`流转分享已生成：${result.profileBackup?.profileCount || selectedIds.size} 个实例`)
+      setProgress({ phase: 'done', progress: 100, message: `流转分享已生成：${result.profileBackup?.profileCount || selectedIds.size} 个实例` })
     } catch (error: unknown) {
       toast.error(resolveActionErrorMessage(error, '创建实例流转分享失败'))
     } finally {
@@ -173,14 +185,18 @@ export function ProfileTransferShareModal({
     setResolvedShare(null)
     setPreview(null)
     setRestoreCompleted(false)
+    setReceiveFeedback(null)
     try {
       const result = await resolveProfileTransferShare(shareText)
       setResolvedShare(result)
       setProgress({ phase: 'done', progress: 100, message: '流转分享解析通过' })
+      setReceiveFeedback({ tone: 'success', text: '流转分享可接收。下载并校验后，一次性授权码会被消耗。' })
       toast.success('流转分享解析通过')
     } catch (error: unknown) {
-      toast.error(resolveActionErrorMessage(error, '流转分享解析失败'))
-      setProgress({ phase: 'error', progress: 100, message: '流转分享解析失败' })
+      const message = resolveProfileTransferReceiveError(error, '流转分享解析失败')
+      toast.error(message)
+      setReceiveFeedback({ tone: 'error', text: message })
+      setProgress({ phase: 'error', progress: 100, message })
     } finally {
       setBusy(false)
     }
@@ -196,13 +212,18 @@ export function ProfileTransferShareModal({
     setLogs([])
     setPreview(null)
     setRestoreCompleted(false)
+    setReceiveFeedback(null)
     try {
       const result = await prepareProfileTransferShareRestore(shareText)
       setPreview(result)
       setRestoreProfileIds(new Set((result.profiles || []).map(item => item.profileId).filter(Boolean)))
+      setReceiveFeedback({ tone: 'success', text: '流转分享包已下载并校验通过。可以选择实例开始恢复。' })
       toast.success('流转分享已下载并校验通过')
     } catch (error: unknown) {
-      toast.error(resolveActionErrorMessage(error, '接收实例流转分享失败'))
+      const message = resolveProfileTransferReceiveError(error, '接收实例流转分享失败')
+      toast.error(message)
+      setReceiveFeedback({ tone: 'error', text: message })
+      setProgress({ phase: 'error', progress: 100, message })
     } finally {
       setBusy(false)
     }
@@ -370,35 +391,62 @@ export function ProfileTransferShareModal({
                 </div>
               </div>
 
-              {createdShare && (
-                <div className="rounded-md border border-emerald-300/60 bg-emerald-50 p-3 space-y-3 text-emerald-900">
-                  <div className="flex items-center gap-2 text-sm font-medium">
-                    <CheckCircle2 className="w-4 h-4" />
-                    分享已生成，{formatDate(createdShare.expiresAt)} 前有效
-                  </div>
-                  <div>
-                    <div className="text-xs font-medium mb-1">短授权码</div>
-                    <div className="flex items-center gap-2">
-                      <code className="min-w-0 flex-1 rounded border border-emerald-200 bg-white px-2 py-1 text-sm font-semibold text-emerald-950">{createdShare.code}</code>
-                      <Button type="button" size="sm" variant="secondary" onClick={() => copyText(createdShare.code, '授权码')}>
-                        <Clipboard className="w-4 h-4" />
-                      </Button>
+              {(busy || progress || createdShare) && (
+                <div className={`rounded-md border p-3 space-y-3 ${
+                  createdShare
+                    ? 'border-emerald-300/60 bg-emerald-50 text-emerald-900'
+                    : 'border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] text-[var(--color-text-primary)]'
+                }`}>
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-2 text-sm font-medium">
+                      {createdShare ? <CheckCircle2 className="h-4 w-4 shrink-0" /> : <Cloud className="h-4 w-4 shrink-0" />}
+                      <span className="truncate">{createdShare ? '分享已生成' : '生成进度'}</span>
                     </div>
+                    <span className="shrink-0 text-xs opacity-75">{Math.round(progress?.progress || (createdShare ? 100 : 0))}%</span>
                   </div>
-                  <div>
-                    <div className="text-xs font-medium mb-1">分享链接</div>
-                    <textarea
-                      readOnly
-                      value={createdShare.shareUrl || createdShare.directUrl}
-                      className="h-16 w-full resize-none rounded-md border border-emerald-200 bg-white px-2 py-1 text-xs text-emerald-950 outline-none"
-                    />
-                    <div className="mt-2 flex justify-end">
-                      <Button type="button" size="sm" variant="secondary" onClick={() => copyText(createdShare.shareUrl || createdShare.directUrl, '分享链接')}>
-                        <Clipboard className="w-4 h-4" />
-                        复制
-                      </Button>
+                  <Progress percent={progress?.progress || (createdShare ? 100 : 0)} status={progressStatus} />
+                  <div className="text-xs leading-5 opacity-80">
+                    {createdShare
+                      ? `有效期至 ${formatDate(createdShare.expiresAt)}`
+                      : progress?.message || '正在准备生成实例流转分享...'}
+                  </div>
+                  {createdShare && (
+                    <>
+                      <div>
+                        <div className="mb-1 text-xs font-medium">短授权码</div>
+                        <div className="flex items-center gap-2">
+                          <code className="min-w-0 flex-1 rounded border border-emerald-200 bg-white px-2 py-1 text-sm font-semibold text-emerald-950">{createdShare.code}</code>
+                          <Button type="button" size="sm" variant="secondary" onClick={() => copyText(createdShare.code, '授权码')}>
+                            <Clipboard className="w-4 h-4" />
+                          </Button>
+                        </div>
+                      </div>
+                      <div>
+                        <div className="mb-1 text-xs font-medium">分享链接</div>
+                        <textarea
+                          readOnly
+                          value={createdShare.shareUrl || createdShare.directUrl}
+                          className="h-16 w-full resize-none rounded-md border border-emerald-200 bg-white px-2 py-1 text-xs text-emerald-950 outline-none"
+                        />
+                        <div className="mt-2 flex justify-end">
+                          <Button type="button" size="sm" variant="secondary" onClick={() => copyText(createdShare.shareUrl || createdShare.directUrl, '分享链接')}>
+                            <Clipboard className="w-4 h-4" />
+                            复制
+                          </Button>
+                        </div>
+                      </div>
+                    </>
+                  )}
+                  {!createdShare && logs.length > 0 && (
+                    <div className="max-h-20 overflow-y-auto space-y-1 text-xs text-[var(--color-text-muted)]">
+                      {logs.slice(-4).map(log => (
+                        <div key={log.id} className="flex gap-2">
+                          <span className="shrink-0 tabular-nums">{log.time}</span>
+                          <span className="min-w-0 truncate">{log.text}</span>
+                        </div>
+                      ))}
                     </div>
-                  </div>
+                  )}
                 </div>
               )}
             </div>
@@ -414,16 +462,31 @@ export function ProfileTransferShareModal({
                   setResolvedShare(null)
                   setPreview(null)
                   setRestoreCompleted(false)
+                  setReceiveFeedback(null)
                 }}
                 placeholder="粘贴 trace-browser://profile-transfer?... 分享链接、/v1/sync/shares/... 地址或短授权码"
                 className="h-24 w-full resize-none rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-3 py-2 text-sm text-[var(--color-text-primary)] outline-none focus:border-[var(--color-accent)]"
               />
             </div>
 
+            {receiveFeedback && (
+              <div className={`flex items-start gap-2 rounded-md border px-3 py-2 text-sm ${
+                receiveFeedback.tone === 'error'
+                  ? 'border-rose-300/70 bg-rose-50 text-rose-800'
+                  : 'border-emerald-300/70 bg-emerald-50 text-emerald-800'
+              }`}>
+                {receiveFeedback.tone === 'error'
+                  ? <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                  : <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />}
+                <span className="min-w-0 leading-5">{receiveFeedback.text}</span>
+              </div>
+            )}
+
             {resolvedShare && (
               <div className="rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-3">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
                   <InfoItem label="备份名称" value={resolvedShare.backup.name || resolvedShare.backup.id} />
+                  <InfoItem label="分享状态" value={formatShareStatus(resolvedShare.share)} />
                   <InfoItem label="同步服务" value={resolvedShare.serverURL} />
                   <InfoItem label="文件大小" value={formatFileSize(resolvedShare.backup.sizeBytes)} />
                   <InfoItem label="过期时间" value={formatDate(resolvedShare.share.expiresAt)} />
@@ -466,7 +529,7 @@ export function ProfileTransferShareModal({
           </div>
         )}
 
-        {progress && (
+        {progress && tab !== 'share' && (
           <div className="rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-3">
             <div className="flex items-center justify-between gap-3 mb-2">
               <div className="min-w-0 text-sm text-[var(--color-text-primary)] truncate">{progress.message || progress.phase}</div>
@@ -560,4 +623,46 @@ function formatFileSize(bytes: number): string {
     index++
   }
   return `${value.toFixed(index === 0 ? 0 : 1)} ${units[index]}`
+}
+
+function formatShareStatus(share: CloudSyncProfileTransferShareResolveResult['share']): string {
+  const status = String(share.effectiveStatus || share.status || '').trim().toLowerCase()
+  if (!status || ['active', 'ready', 'valid', 'available', 'unused', 'pending'].includes(status)) return '可接收'
+  if (status.includes('expire')) return '已失效'
+  if (status.includes('used') || status.includes('consume') || status.includes('limit') || status.includes('exhaust')) return '次数已消耗完'
+  if (status.includes('revoke') || status.includes('cancel') || status.includes('disable')) return '已撤销'
+  if (status.includes('delete') || status.includes('remove')) return '已删除'
+  return status
+}
+
+function resolveProfileTransferReceiveError(error: unknown, fallback: string): string {
+  const message = resolveActionErrorMessage(error, fallback)
+  const details = error && typeof error === 'object' && 'details' in error
+    ? String((error as { details?: unknown }).details || '').trim()
+    : ''
+  const combined = details && !message.includes(details) ? `${message}：${details}` : message
+  const normalized = combined.toLowerCase()
+  if (normalized.includes('expired') || normalized.includes('expire') || combined.includes('已失效') || combined.includes('过期')) {
+    return combined.includes('已失效') ? combined : `${fallback}：流转分享已失效或已过期，请让分享方重新生成分享`
+  }
+  if (
+    normalized.includes('already used') ||
+    normalized.includes('used') ||
+    normalized.includes('consumed') ||
+    normalized.includes('download limit') ||
+    normalized.includes('limit exceeded') ||
+    normalized.includes('exhausted') ||
+    combined.includes('次数') ||
+    combined.includes('已使用') ||
+    combined.includes('消耗')
+  ) {
+    return combined.includes('次数已消耗完') ? combined : `${fallback}：流转分享次数已消耗完，请让分享方重新生成分享`
+  }
+  if (normalized.includes('revoked') || normalized.includes('recalled') || normalized.includes('cancel') || combined.includes('撤销')) {
+    return combined.includes('撤销') ? combined : `${fallback}：流转分享已被撤销，请让分享方重新生成分享`
+  }
+  if (normalized.includes('not found') || normalized.includes('404') || combined.includes('不存在')) {
+    return combined.includes('不存在') ? combined : `${fallback}：流转分享不存在或授权码不正确`
+  }
+  return combined
 }
