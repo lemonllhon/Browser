@@ -545,6 +545,25 @@ func TestSanitizeManagedLaunchArgsKeepsUnmanagedFlags(t *testing.T) {
 	}
 }
 
+func TestSanitizeManagedLaunchArgsRemovesFingerprintOverrides(t *testing.T) {
+	t.Parallel()
+
+	got, removed := sanitizeManagedLaunchArgs([]string{
+		"--fingerprint=old-seed",
+		"--fingerprint-platform=windows",
+		"--fingerprint-canvas-noise=true",
+		"--disable-sync",
+	})
+
+	wantArgs := []string{"--disable-sync"}
+	if !reflect.DeepEqual(got, wantArgs) {
+		t.Fatalf("sanitizeManagedLaunchArgs args mismatch: got=%v want=%v", got, wantArgs)
+	}
+	if len(removed) != 1 || removed[0] != "--fingerprint" {
+		t.Fatalf("expected fingerprint overrides to be reported once, got=%v", removed)
+	}
+}
+
 func mustListenLoopback(t *testing.T) net.Listener {
 	t.Helper()
 

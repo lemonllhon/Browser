@@ -52,12 +52,22 @@ func sanitizeManagedLaunchArgs(args []string) ([]string, []string) {
 }
 
 func matchManagedLaunchArg(arg string) (managedLaunchArgSpec, bool) {
+	if isManagedFingerprintLaunchArg(arg) {
+		return managedLaunchArgSpec{prefix: "--fingerprint", takesValue: true}, true
+	}
 	for _, spec := range managedLaunchArgSpecs {
 		if strings.EqualFold(arg, spec.prefix) || strings.HasPrefix(strings.ToLower(arg), strings.ToLower(spec.prefix)+"=") {
 			return spec, true
 		}
 	}
 	return managedLaunchArgSpec{}, false
+}
+
+func isManagedFingerprintLaunchArg(arg string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(arg))
+	return normalized == "--fingerprint" ||
+		strings.HasPrefix(normalized, "--fingerprint=") ||
+		strings.HasPrefix(normalized, "--fingerprint-")
 }
 
 func logManagedLaunchArgOverrides(log *logger.Logger, profileId string, source string, managedArgs []string) {

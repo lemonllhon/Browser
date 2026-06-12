@@ -18,8 +18,15 @@ import { getBrowserSharedDataSnapshot, refreshBrowserSharedData, useBrowserShare
 const fallbackLowLaunchArgs = ['--disable-sync', '--no-first-run']
 const incognitoArg = '--incognito'
 
+function isFingerprintLaunchArg(arg: string): boolean {
+  const normalized = arg.trim().toLowerCase()
+  return normalized === '--fingerprint'
+    || normalized.startsWith('--fingerprint=')
+    || normalized.startsWith('--fingerprint-')
+}
+
 function normalizeLaunchArgs(args: string[]): string[] {
-  return (args || []).map(item => item.trim()).filter(Boolean)
+  return (args || []).map(item => item.trim()).filter(Boolean).filter(arg => !isFingerprintLaunchArg(arg))
 }
 
 function resolveDefaultLaunchArgs(args: string[]): string[] {
@@ -574,6 +581,9 @@ export function BrowserEditPage() {
           {isCreate && (
             <p className="text-xs text-[var(--color-text-muted)]">这里默认就是轻量参数模板；需要更复杂的参数，直接在此基础上修改。</p>
           )}
+          <p className="text-xs text-[var(--color-text-muted)]">
+            <span className="font-mono">--fingerprint*</span> 参数由上方指纹配置统一管理，保存时会从启动参数中移除。
+          </p>
         </div>
       </Card>
 
