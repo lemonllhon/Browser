@@ -228,10 +228,10 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          zip_path="publish/output/TraceBrowser-${VERSION}-macos-${{ matrix.arch }}.zip"
-          test -f "$zip_path"
+          dmg_path="publish/output/TraceBrowser-${VERSION}-macos-${{ matrix.arch }}.dmg"
+          test -f "$dmg_path"
           checksum_path="publish/output/TraceBrowser-${VERSION}-macos-${{ matrix.arch }}.sha256.txt"
-          shasum -a 256 "$zip_path" | sed 's#publish/output/##' > "$checksum_path"
+          shasum -a 256 "$dmg_path" | sed 's#publish/output/##' > "$checksum_path"
           cat "$checksum_path"
 
       - name: Upload macOS artifacts
@@ -240,7 +240,7 @@ jobs:
           name: trace-browser-macos-${{ matrix.arch }}-${{ steps.version.outputs.version }}
           if-no-files-found: error
           path: |
-            publish/output/TraceBrowser-*-macos-${{ matrix.arch }}.zip
+            publish/output/TraceBrowser-*-macos-${{ matrix.arch }}.dmg
             publish/output/TraceBrowser-*-macos-${{ matrix.arch }}.sha256.txt
 
       - name: Checkout public release repository
@@ -278,7 +278,7 @@ jobs:
           name: Trace Browser ${{ steps.version.outputs.version }}
           fail_on_unmatched_files: true
           files: |
-            publish/output/TraceBrowser-*-macos-${{ matrix.arch }}.zip
+            publish/output/TraceBrowser-*-macos-${{ matrix.arch }}.dmg
             publish/output/TraceBrowser-*-macos-${{ matrix.arch }}.sha256.txt
 
       - name: Upload macOS packages to public release repository
@@ -292,5 +292,5 @@ jobs:
           name: Trace Browser ${{ steps.version.outputs.version }}
           fail_on_unmatched_files: true
           files: |
-            publish/output/TraceBrowser-*-macos-${{ matrix.arch }}.zip
+            publish/output/TraceBrowser-*-macos-${{ matrix.arch }}.dmg
             publish/output/TraceBrowser-*-macos-${{ matrix.arch }}.sha256.txt

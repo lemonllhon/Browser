@@ -101,7 +101,7 @@ macOS is not difficult because of Wails alone. The real complexity comes from fo
 Target:
 
 - `darwin/arm64` first
-- output `.app` and `.zip`
+- output `.app` and `.dmg`
 - unsigned build is acceptable for internal testing
 
 Why:
@@ -115,7 +115,7 @@ Why:
 Target:
 
 - signed `.app`
-- notarized `.zip` or `.dmg`
+- notarized `.dmg`
 - optional `darwin/amd64` or universal build
 
 Why:
@@ -212,13 +212,13 @@ Recommended responsibilities:
 4. build frontend
 5. run the native Wails3 build on a matching macOS host (`wails3 build`)
 6. place runtime binaries into the app bundle
-7. optionally archive to `.zip`
+7. create a `.dmg` installer image
 8. optionally sign and notarize when environment variables are provided
 
 Current scaffold status:
 
 - implemented as an unsigned internal-build script
-- outputs `.app` plus `.zip`
+- outputs `.app` plus `.dmg`
 - requires a native macOS host
 - intentionally does not attempt notarization yet
 
@@ -280,7 +280,7 @@ The macOS work should not be considered complete until all items below are verif
 
 - build completes on native macOS
 - output `.app` exists
-- output `.zip` or `.dmg` exists
+- output `.dmg` exists
 - bundled helper binaries are executable
 
 ### First Launch
@@ -345,7 +345,7 @@ The safest first milestone is:
 - macOS `arm64`
 - native build on a real Mac
 - unsigned `.app`
-- zipped artifact for internal testing
+- DMG artifact for internal testing
 - detached writable state under `~/Library/Application Support/ant-browser`
 - bundled `xray` and `sing-box`
 

@@ -84,6 +84,8 @@ type wailsUpdateRuntime struct {
 	owner            string
 	repo             string
 	checksumAsset    string
+	platform         string
+	arch             string
 	initialized      bool
 	eventsRegistered bool
 }
@@ -119,10 +121,7 @@ func (a *App) checkAppUpdateFromOfficialWailsRuntime(ctx context.Context, curren
 		return nil, fmt.Errorf("Wails3 官方 updater 检查失败: %w", err)
 	}
 	distributionKind := a.currentUpdateDistributionKind()
-	recommendedPackageKind := appUpdatePackageInstaller
-	if shouldUseManualPackageUpdate(distributionKind) {
-		recommendedPackageKind = appUpdatePackageManual
-	}
+	recommendedPackageKind := recommendedAppUpdatePackageKind(distributionKind)
 	if result == nil {
 		return &AppUpdateInfo{
 			CurrentVersion:         currentVersion,
@@ -141,9 +140,7 @@ func (a *App) checkAppUpdateFromOfficialWailsRuntime(ctx context.Context, curren
 		latestVersion = normalizeVersion(currentVersion)
 	}
 	asset := appUpdateAssetFromOfficialRelease(result)
-	if shouldUseManualPackageUpdate(distributionKind) {
-		asset = nil
-	}
+	canApplyInApp := canApplyOfficialUpdateInApp(recommendedPackageKind)
 	info := &AppUpdateInfo{
 		CurrentVersion:         currentVersion,
 		LatestVersion:          latestVersion,
@@ -153,19 +150,21 @@ func (a *App) checkAppUpdateFromOfficialWailsRuntime(ctx context.Context, curren
 		Body:                   strings.TrimSpace(result.Notes),
 		HasUpdate:              appReleaseVersionsDiffer(latestVersion, currentVersion),
 		Asset:                  asset,
-		InstallerAsset:         asset,
+		InstallerAsset:         assetForInAppUpdate(asset, canApplyInApp),
 		DistributionKind:       distributionKind,
 		RecommendedPackageKind: recommendedPackageKind,
-		CanSelfUpdatePortable:  false,
+		CanSelfUpdatePortable:  recommendedPackageKind == appUpdatePackageSelfUpdate,
 	}
 	if !info.HasUpdate {
 		info.Message = "当前已是最新版本"
-	} else if shouldUseManualPackageUpdate(distributionKind) {
-		info.Message = manualPackageUpdateMessage(distributionKind)
 	} else if asset == nil {
-		info.Message = "检测到新版本，但没有找到官方安装版 EXE"
+		info.Message = "检测到新版本，但没有找到适用于当前系统的更新包"
+	} else if recommendedPackageKind == appUpdatePackageManual {
+		info.Message = manualPackageUpdateMessage(distributionKind, asset.Name)
+	} else if recommendedPackageKind == appUpdatePackageSelfUpdate {
+		info.Message = "检测到新版本，可下载当前平台更新包并重启应用完成更新"
 	} else {
-		info.Message = "检测到新版本，可下载官方安装包进行更新"
+		info.Message = "检测到新版本，可下载当前平台安装包进行更新"
 	}
 	return info, nil
 }
@@ -235,6 +234,8 @@ func (a *App) officialWailsUpdateRuntime(ctx context.Context) (*wailsUpdateRunti
 	if checksumAsset == "" {
 		checksumAsset = defaultWailsChecksumAssetName
 	}
+	platform := currentUpdatePlatform()
+	arch := currentUpdateArch()
 
 	a.updateRuntimeMu.Lock()
 	defer a.updateRuntimeMu.Unlock()
@@ -242,7 +243,11 @@ func (a *App) officialWailsUpdateRuntime(ctx context.Context) (*wailsUpdateRunti
 		return nil, fmt.Errorf("Wails3 官方 updater 尚未初始化")
 	}
 	if a.updateRuntime.initialized &&
-		a.updateRuntime.owner == owner && a.updateRuntime.repo == repo && a.updateRuntime.checksumAsset == checksumAsset {
+		a.updateRuntime.owner == owner &&
+		a.updateRuntime.repo == repo &&
+		a.updateRuntime.checksumAsset == checksumAsset &&
+		a.updateRuntime.platform == platform &&
+		a.updateRuntime.arch == arch {
 		return a.updateRuntime, nil
 	}
 
@@ -250,7 +255,7 @@ func (a *App) officialWailsUpdateRuntime(ctx context.Context) (*wailsUpdateRunti
 		Repository:    owner + "/" + repo,
 		Token:         strings.TrimSpace(os.Getenv("TRACE_BROWSER_UPDATE_TOKEN")),
 		ChecksumAsset: checksumAsset,
-		AssetMatcher:  matchOfficialInstallerAsset,
+		AssetMatcher:  matchOfficialPlatformAsset,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("初始化 Wails3 GitHub updater provider 失败: %w", err)
@@ -258,6 +263,8 @@ func (a *App) officialWailsUpdateRuntime(ctx context.Context) (*wailsUpdateRunti
 	if err := a.updateRuntime.app.Updater.Init(updater.Config{
 		Providers:      []updater.Provider{provider},
 		CurrentVersion: normalizeVersion(a.appVersion()),
+		Platform:       platform,
+		Arch:           arch,
 		Window:         updater.WindowNone,
 	}); err != nil {
 		return nil, fmt.Errorf("初始化 Wails3 官方 updater 失败: %w", err)
@@ -269,6 +276,8 @@ func (a *App) officialWailsUpdateRuntime(ctx context.Context) (*wailsUpdateRunti
 	a.updateRuntime.owner = owner
 	a.updateRuntime.repo = repo
 	a.updateRuntime.checksumAsset = checksumAsset
+	a.updateRuntime.platform = platform
+	a.updateRuntime.arch = arch
 	a.updateRuntime.initialized = true
 	return a.updateRuntime, nil
 }
@@ -302,21 +311,26 @@ func (a *App) OpenAppReleasePage(url string) error {
 }
 
 func (a *App) DownloadAppUpdate(info AppUpdateInfo, installOnRestart bool) (*AppUpdateDownloadResult, error) {
-	if shouldUseManualPackageUpdate(a.currentUpdateDistributionKind()) {
-		return nil, fmt.Errorf("当前为解压版或开发版，请打开官方下载页手动下载并解压")
-	}
-	if !isOfficialInstallablePackageKind(info.RecommendedPackageKind) {
+	kind := strings.ToLower(strings.TrimSpace(info.RecommendedPackageKind))
+	if !isOfficialInstallablePackageKind(kind) {
 		return nil, fmt.Errorf("当前版本不走应用内更新，请打开官方下载页手动下载并解压/安装")
 	}
-	return a.downloadOfficialInstallerUpdate(info, installOnRestart)
+	switch kind {
+	case appUpdatePackageInstaller:
+		return a.downloadOfficialInstallerUpdate(info, installOnRestart)
+	case appUpdatePackageSelfUpdate:
+		return a.downloadOfficialSelfUpdate(info, installOnRestart)
+	default:
+		return nil, fmt.Errorf("不支持的更新包类型: %s", kind)
+	}
 }
 
 func (a *App) downloadOfficialInstallerUpdate(info AppUpdateInfo, installOnRestart bool) (*AppUpdateDownloadResult, error) {
-	if shouldUseManualPackageUpdate(a.currentUpdateDistributionKind()) {
-		return nil, fmt.Errorf("当前为解压版或开发版，请打开官方下载页手动下载并解压")
+	if goruntime.GOOS != "windows" && goruntime.GOOS != "darwin" {
+		return nil, fmt.Errorf("当前平台不使用安装包更新")
 	}
 	if installOnRestart {
-		return nil, fmt.Errorf("官方安装包更新不支持保留下次启动安装，请选择立即下载并应用更新")
+		return nil, fmt.Errorf("当前平台安装包更新不支持保留下次启动安装，请选择立即下载并应用更新")
 	}
 	runtime, err := a.officialWailsUpdateRuntime(context.Background())
 	if err != nil {
@@ -327,31 +341,64 @@ func (a *App) downloadOfficialInstallerUpdate(info AppUpdateInfo, installOnResta
 			return nil, fmt.Errorf("官方 updater 刷新版本信息失败: %w", err)
 		}
 	}
-	a.emitAppUpdateDownloadProgress("starting", 0, "准备通过官方 updater 下载安装包...")
+	a.emitAppUpdateDownloadProgress("starting", 0, "准备下载当前平台安装包...")
 	if err := runtime.app.Updater.DownloadAndInstall(context.Background()); err != nil {
 		a.emitAppUpdateDownloadProgress("error", 0, err.Error())
-		return nil, fmt.Errorf("官方安装包下载或校验失败: %w", err)
+		return nil, fmt.Errorf("当前平台安装包下载或校验失败: %w", err)
 	}
 	installerPath, err := a.officialDownloadedInstallerPath("")
 	if err != nil {
 		a.emitAppUpdateDownloadProgress("error", 0, err.Error())
 		return nil, err
 	}
-	a.emitAppUpdateDownloadProgress("done", 100, "官方安装包已下载，等待启动安装程序")
+	a.emitAppUpdateDownloadProgress("done", 100, "当前平台安装包已下载，等待打开安装程序")
 	return &AppUpdateDownloadResult{
-		Message:       "官方安装包已下载，正在启动安装程序",
+		Message:       "当前平台安装包已下载，正在打开安装程序",
 		Version:       resolveUpdateVersion(info),
 		InstallerPath: installerPath,
 		PackageKind:   appUpdatePackageInstaller,
 	}, nil
 }
 
+func (a *App) downloadOfficialSelfUpdate(info AppUpdateInfo, installOnRestart bool) (*AppUpdateDownloadResult, error) {
+	if installOnRestart {
+		return nil, fmt.Errorf("当前平台更新不支持保留下次启动安装，请选择立即下载并应用更新")
+	}
+	runtime, err := a.officialWailsUpdateRuntime(context.Background())
+	if err != nil {
+		return nil, err
+	}
+	if normalizeVersion(info.LatestVersion) != "" {
+		if _, err := runtime.app.Updater.Check(context.Background()); err != nil {
+			return nil, fmt.Errorf("官方 updater 刷新版本信息失败: %w", err)
+		}
+	}
+	a.emitAppUpdateDownloadProgress("starting", 0, "准备下载当前平台更新包...")
+	if err := runtime.app.Updater.DownloadAndInstall(context.Background()); err != nil {
+		a.emitAppUpdateDownloadProgress("error", 0, err.Error())
+		return nil, fmt.Errorf("当前平台更新包下载或校验失败: %w", err)
+	}
+	packagePath, err := a.officialDownloadedUpdatePath("", appUpdatePackageSelfUpdate)
+	if err != nil {
+		a.emitAppUpdateDownloadProgress("error", 0, err.Error())
+		return nil, err
+	}
+	a.emitAppUpdateDownloadProgress("done", 100, "当前平台更新包已下载，等待重启应用完成更新")
+	return &AppUpdateDownloadResult{
+		Message:     "当前平台更新包已下载，正在重启应用完成更新",
+		Version:     resolveUpdateVersion(info),
+		PackagePath: packagePath,
+		PackageKind: appUpdatePackageSelfUpdate,
+	}, nil
+}
+
 func (a *App) DownloadAndExtractPortableUpdate(info AppUpdateInfo) (*AppUpdateDownloadResult, error) {
-	if err := a.OpenAppReleasePage(info.ReleaseURL); err != nil {
+	target := firstNonEmpty(updateAssetDownloadURL(info.Asset), info.ReleaseURL)
+	if err := a.OpenAppReleasePage(target); err != nil {
 		return nil, err
 	}
 	return &AppUpdateDownloadResult{
-		Message:     "已打开官方下载页，请下载 ZIP 解压版并自行解压",
+		Message:     "已打开当前平台更新包下载页，请手动安装或解压",
 		Version:     resolveUpdateVersion(info),
 		PackageKind: appUpdatePackageManual,
 	}, nil
@@ -377,10 +424,18 @@ func (a *App) InstallDownloadedAppUpdate(installerPath string) error {
 }
 
 func (a *App) installOfficialDownloadedInstallerUpdate(installerPath string) error {
-	if shouldUseManualPackageUpdate(a.currentUpdateDistributionKind()) {
-		return fmt.Errorf("当前为解压版或开发版，请打开官方下载页手动下载并解压")
+	switch recommendedAppUpdatePackageKind(a.currentUpdateDistributionKind()) {
+	case appUpdatePackageInstaller:
+		return a.launchOfficialDownloadedInstallerUpdate(installerPath)
+	case appUpdatePackageSelfUpdate:
+		return a.restartIntoOfficialDownloadedSelfUpdate(installerPath)
+	default:
+		return fmt.Errorf("当前平台需要手动安装更新包")
 	}
-	target, err := a.officialDownloadedInstallerPath(installerPath)
+}
+
+func (a *App) launchOfficialDownloadedInstallerUpdate(installerPath string) error {
+	target, err := a.officialDownloadedUpdatePath(installerPath, appUpdatePackageInstaller)
 	if err != nil {
 		return err
 	}
@@ -389,10 +444,10 @@ func (a *App) installOfficialDownloadedInstallerUpdate(installerPath string) err
 			"version": "",
 			"error":   err.Error(),
 		})
-		return fmt.Errorf("启动官方安装包失败: %w", err)
+		return fmt.Errorf("打开当前平台安装包失败: %w", err)
 	}
 	a.clearPendingAppUpdate()
-	a.emitAppUpdateDownloadProgress("done", 100, "官方安装包已启动，应用即将退出")
+	a.emitAppUpdateDownloadProgress("done", 100, "当前平台安装包已打开，应用即将退出")
 	a.setQuitMode(quitModeFull)
 	go func(ctx context.Context) {
 		time.Sleep(600 * time.Millisecond)
@@ -406,7 +461,43 @@ func (a *App) installOfficialDownloadedInstallerUpdate(installerPath string) err
 	return nil
 }
 
+func (a *App) restartIntoOfficialDownloadedSelfUpdate(packagePath string) error {
+	target, err := a.officialDownloadedUpdatePath(packagePath, appUpdatePackageSelfUpdate)
+	if err != nil {
+		return err
+	}
+	if !looksLikeOfficialSelfUpdatePath(target) {
+		return fmt.Errorf("当前平台更新包格式无效: %s", filepath.Base(target))
+	}
+	a.clearPendingAppUpdate()
+	a.emitAppUpdateDownloadProgress("done", 100, "当前平台更新包已准备好，应用即将重启完成更新")
+	if a.ctx != nil {
+		if err := a.saveCurrentWindowState(a.ctx); err != nil {
+			logger.New("App").Warn("保存窗口尺寸失败", logger.F("error", err.Error()))
+		}
+	}
+	a.setQuitMode(quitModeFull)
+	a.updateRuntimeMu.Lock()
+	runtime := a.updateRuntime
+	a.updateRuntimeMu.Unlock()
+	if runtime == nil || runtime.app == nil || !runtime.initialized {
+		return fmt.Errorf("官方 updater 尚未初始化")
+	}
+	if err := runtime.app.Updater.Restart(context.Background()); err != nil {
+		a.emitAppUpdatePendingEvent("app:update:pending:install-failed", map[string]interface{}{
+			"version": "",
+			"error":   err.Error(),
+		})
+		return fmt.Errorf("重启应用完成更新失败: %w", err)
+	}
+	return nil
+}
+
 func (a *App) officialDownloadedInstallerPath(installerPath string) (string, error) {
+	return a.officialDownloadedUpdatePath(installerPath, appUpdatePackageInstaller)
+}
+
+func (a *App) officialDownloadedUpdatePath(updatePath string, packageKind string) (string, error) {
 	if a == nil {
 		return "", fmt.Errorf("app is nil")
 	}
@@ -417,19 +508,19 @@ func (a *App) officialDownloadedInstallerPath(installerPath string) (string, err
 		return "", fmt.Errorf("官方 updater 尚未下载更新")
 	}
 	stagedPath := strings.TrimSpace(runtime.app.Updater.DownloadedPath())
-	target := strings.TrimSpace(installerPath)
+	target := strings.TrimSpace(updatePath)
 	if target == "" {
 		target = stagedPath
 	}
 	if target == "" {
-		return "", fmt.Errorf("官方安装包尚未下载")
+		return "", fmt.Errorf("当前平台安装包尚未下载")
 	}
 	targetAbs, err := filepath.Abs(target)
 	if err != nil {
 		return "", err
 	}
 	if stagedPath == "" {
-		return "", fmt.Errorf("官方安装包尚未下载")
+		return "", fmt.Errorf("当前平台安装包尚未下载")
 	}
 	stagedAbs, err := filepath.Abs(stagedPath)
 	if err != nil {
@@ -438,8 +529,15 @@ func (a *App) officialDownloadedInstallerPath(installerPath string) (string, err
 	if !sameUpdatePath(targetAbs, stagedAbs) {
 		return "", fmt.Errorf("安装包路径不是官方 updater 本次下载的文件")
 	}
-	if !looksLikeOfficialInstallerAsset(filepath.Base(targetAbs)) {
-		return "", fmt.Errorf("官方安装版更新包必须是 TraceBrowser-Setup-*.exe")
+	switch strings.ToLower(strings.TrimSpace(packageKind)) {
+	case appUpdatePackageInstaller:
+		if !looksLikeOfficialInstallerPath(targetAbs) {
+			return "", fmt.Errorf("当前平台安装包格式无效: %s", filepath.Base(targetAbs))
+		}
+	case appUpdatePackageSelfUpdate:
+		if !looksLikeOfficialSelfUpdatePath(targetAbs) {
+			return "", fmt.Errorf("当前平台更新包格式无效: %s", filepath.Base(targetAbs))
+		}
 	}
 	return targetAbs, nil
 }
@@ -466,7 +564,7 @@ func (a *App) registerOfficialWailsUpdateEvents(wailsApp *application.App) {
 		return
 	}
 	wailsApp.Event.On(updater.EventDownloadStarted, func(event *application.CustomEvent) {
-		a.emitAppUpdateDownloadProgress("started", 0, "官方 updater 已开始下载安装包")
+		a.emitAppUpdateDownloadProgress("started", 0, "官方 updater 已开始下载当前平台更新包")
 	})
 	wailsApp.Event.On(updater.EventDownloadProgress, func(event *application.CustomEvent) {
 		written, total := officialProgressBytes(event)
@@ -477,35 +575,21 @@ func (a *App) registerOfficialWailsUpdateEvents(wailsApp *application.App) {
 		a.emitAppUpdateDownloadProgress("downloading", progress, formatDownloadProgress(written, total))
 	})
 	wailsApp.Event.On(updater.EventDownloadComplete, func(event *application.CustomEvent) {
-		a.emitAppUpdateDownloadProgress("downloaded", 100, "官方安装包下载完成")
+		a.emitAppUpdateDownloadProgress("downloaded", 100, "当前平台更新包下载完成")
 	})
 	wailsApp.Event.On(updater.EventError, func(event *application.CustomEvent) {
 		a.emitAppUpdateDownloadProgress("error", 0, firstNonEmpty(officialEventMessage(event), "官方 updater 更新失败"))
 	})
 }
 
-func matchOfficialInstallerAsset(req updater.CheckRequest, assets []updatergithub.ReleaseAsset) int {
+func matchOfficialPlatformAsset(req updater.CheckRequest, assets []updatergithub.ReleaseAsset) int {
 	if len(assets) == 0 {
 		return -1
 	}
-	platform := strings.ToLower(strings.TrimSpace(req.Platform))
-	arch := strings.ToLower(strings.TrimSpace(req.Arch))
-	if platform == "" {
-		platform = goruntime.GOOS
-	}
-	if arch == "" {
-		arch = goruntime.GOARCH
-	}
-	platformAliases := []string{platform}
-	if platform == "windows" {
-		platformAliases = append(platformAliases, "win")
-	} else if platform == "darwin" {
-		platformAliases = append(platformAliases, "macos", "mac")
-	}
-	archAliases := []string{arch}
-	if arch == "amd64" {
-		archAliases = append(archAliases, "x64", "x86_64")
-	}
+	platform := normalizeUpdatePlatform(req.Platform)
+	arch := normalizeUpdateArch(req.Arch)
+	platformAliases := updatePlatformAliases(platform)
+	archAliases := updateArchAliases(arch)
 
 	bestIndex := -1
 	bestScore := 0
@@ -514,12 +598,7 @@ func matchOfficialInstallerAsset(req updater.CheckRequest, assets []updatergithu
 		if shouldSkipOfficialUpdateAsset(name) {
 			continue
 		}
-		score := 0
-		if platform == "windows" {
-			score = windowsInstallerAssetScore(name, archAliases)
-		} else {
-			score = platformInstallerAssetScore(name, platformAliases, archAliases)
-		}
+		score := platformUpdateAssetScore(name, platform, platformAliases, archAliases)
 		if score > bestScore {
 			bestScore = score
 			bestIndex = i
@@ -542,6 +621,19 @@ func shouldSkipOfficialUpdateAsset(name string) bool {
 		strings.HasSuffix(name, ".asc")
 }
 
+func platformUpdateAssetScore(name string, platform string, platformAliases []string, archAliases []string) int {
+	if platform == "windows" {
+		return windowsInstallerAssetScore(name, archAliases)
+	}
+	if platform == "darwin" {
+		return darwinUpdateAssetScore(name, platformAliases, archAliases)
+	}
+	if platform == "linux" {
+		return linuxUpdateAssetScore(name, platformAliases, archAliases)
+	}
+	return platformArchiveAssetScore(name, platformAliases, archAliases)
+}
+
 func windowsInstallerAssetScore(name string, archAliases []string) int {
 	if !looksLikeOfficialInstallerAsset(name) {
 		return 0
@@ -562,13 +654,39 @@ func windowsInstallerAssetScore(name string, archAliases []string) int {
 	return score
 }
 
-func platformInstallerAssetScore(name string, platformAliases []string, archAliases []string) int {
-	if strings.Contains(name, "portable") || strings.Contains(name, "selfupdate") || strings.Contains(name, "self-update") {
+func darwinUpdateAssetScore(name string, platformAliases []string, archAliases []string) int {
+	if packageAssetNameDisallowed(name) {
+		return 0
+	}
+	if !strings.HasSuffix(name, ".dmg") {
+		return 0
+	}
+	score := platformArchTokenScore(name, platformAliases, archAliases)
+	score += 70
+	return score
+}
+
+func linuxUpdateAssetScore(name string, platformAliases []string, archAliases []string) int {
+	score := platformArchiveAssetScore(name, platformAliases, archAliases)
+	if strings.HasSuffix(name, ".tar.gz") || strings.HasSuffix(name, ".tgz") {
+		score += 35
+	} else if strings.HasSuffix(name, ".deb") {
+		score += 15
+	}
+	return score
+}
+
+func platformArchiveAssetScore(name string, platformAliases []string, archAliases []string) int {
+	if packageAssetNameDisallowed(name) {
 		return 0
 	}
 	if !(strings.HasSuffix(name, ".zip") || strings.HasSuffix(name, ".tar.gz") || strings.HasSuffix(name, ".tgz") || strings.HasSuffix(name, ".appimage") || strings.HasSuffix(name, ".deb") || strings.HasSuffix(name, ".rpm")) {
 		return 0
 	}
+	return platformArchTokenScore(name, platformAliases, archAliases)
+}
+
+func platformArchTokenScore(name string, platformAliases []string, archAliases []string) int {
 	score := 0
 	for _, alias := range platformAliases {
 		if alias != "" && strings.Contains(name, alias) {
@@ -585,12 +703,16 @@ func platformInstallerAssetScore(name string, platformAliases []string, archAlia
 	return score
 }
 
+func packageAssetNameDisallowed(name string) bool {
+	return strings.Contains(name, "portable") || strings.Contains(name, "selfupdate") || strings.Contains(name, "self-update")
+}
+
 func looksLikeOfficialInstallerAsset(name string) bool {
 	name = strings.ToLower(strings.TrimSpace(name))
 	if !strings.HasSuffix(name, ".exe") {
 		return false
 	}
-	if strings.Contains(name, "portable") || strings.Contains(name, "selfupdate") || strings.Contains(name, "self-update") {
+	if packageAssetNameDisallowed(name) {
 		return false
 	}
 	compact := strings.NewReplacer("-", "", "_", "", " ", "").Replace(name)
@@ -598,6 +720,150 @@ func looksLikeOfficialInstallerAsset(name string) bool {
 		return false
 	}
 	return strings.Contains(name, "setup") || strings.Contains(name, "installer")
+}
+
+func looksLikeOfficialDarwinInstallerAsset(name string) bool {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if !strings.HasSuffix(name, ".dmg") {
+		return false
+	}
+	if packageAssetNameDisallowed(name) {
+		return false
+	}
+	compact := strings.NewReplacer("-", "", "_", "", " ", "").Replace(name)
+	return strings.Contains(compact, "tracebrowser")
+}
+
+func looksLikeOfficialInstallerPath(path string) bool {
+	name := filepath.Base(strings.TrimSpace(path))
+	switch goruntime.GOOS {
+	case "windows":
+		return looksLikeOfficialInstallerAsset(name)
+	case "darwin":
+		return looksLikeOfficialDarwinInstallerAsset(name)
+	default:
+		return false
+	}
+}
+
+func looksLikeOfficialSelfUpdatePath(path string) bool {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return false
+	}
+	switch goruntime.GOOS {
+	case "darwin":
+		return strings.HasSuffix(strings.ToLower(path), ".app")
+	case "linux":
+		info, err := os.Stat(path)
+		if err != nil {
+			return false
+		}
+		return !info.IsDir()
+	default:
+		return false
+	}
+}
+
+func updateAssetDownloadURL(asset *AppUpdateAsset) string {
+	if asset == nil {
+		return ""
+	}
+	return strings.TrimSpace(asset.DownloadURL)
+}
+
+func assetForInAppUpdate(asset *AppUpdateAsset, canApply bool) *AppUpdateAsset {
+	if !canApply {
+		return nil
+	}
+	return asset
+}
+
+func recommendedAppUpdatePackageKind(distributionKind string) string {
+	if shouldUseManualPackageUpdate(distributionKind) {
+		return appUpdatePackageManual
+	}
+	switch goruntime.GOOS {
+	case "windows":
+		return appUpdatePackageInstaller
+	case "darwin":
+		return appUpdatePackageInstaller
+	default:
+		return appUpdatePackageManual
+	}
+}
+
+func canApplyOfficialUpdateInApp(packageKind string) bool {
+	switch strings.ToLower(strings.TrimSpace(packageKind)) {
+	case appUpdatePackageInstaller, appUpdatePackageSelfUpdate:
+		return true
+	default:
+		return false
+	}
+}
+
+func currentUpdatePlatform() string {
+	return normalizeUpdatePlatform(goruntime.GOOS)
+}
+
+func currentUpdateArch() string {
+	return normalizeUpdateArch(goruntime.GOARCH)
+}
+
+func normalizeUpdatePlatform(platform string) string {
+	platform = strings.ToLower(strings.TrimSpace(platform))
+	switch platform {
+	case "win", "win32", "windows":
+		return "windows"
+	case "mac", "macos", "osx", "darwin":
+		return "darwin"
+	case "linux":
+		return "linux"
+	default:
+		if platform == "" {
+			return goruntime.GOOS
+		}
+		return platform
+	}
+}
+
+func normalizeUpdateArch(arch string) string {
+	arch = strings.ToLower(strings.TrimSpace(arch))
+	switch arch {
+	case "x64", "x86_64", "amd64":
+		return "amd64"
+	case "aarch64", "arm64":
+		return "arm64"
+	default:
+		if arch == "" {
+			return goruntime.GOARCH
+		}
+		return arch
+	}
+}
+
+func updatePlatformAliases(platform string) []string {
+	switch normalizeUpdatePlatform(platform) {
+	case "windows":
+		return []string{"windows", "win"}
+	case "darwin":
+		return []string{"darwin", "macos", "mac"}
+	case "linux":
+		return []string{"linux"}
+	default:
+		return []string{strings.ToLower(strings.TrimSpace(platform))}
+	}
+}
+
+func updateArchAliases(arch string) []string {
+	switch normalizeUpdateArch(arch) {
+	case "amd64":
+		return []string{"amd64", "x64", "x86_64"}
+	case "arm64":
+		return []string{"arm64", "aarch64"}
+	default:
+		return []string{strings.ToLower(strings.TrimSpace(arch))}
+	}
 }
 
 func sameUpdatePath(a string, b string) bool {
@@ -775,11 +1041,33 @@ func isOfficialInstallablePackageKind(kind string) bool {
 	}
 }
 
-func manualPackageUpdateMessage(distributionKind string) string {
+func manualPackageUpdateMessage(distributionKind string, assetName string) string {
 	if strings.EqualFold(strings.TrimSpace(distributionKind), "portable") {
 		return "检测到新版本，当前为解压版，请打开官方下载页下载 ZIP 后自行解压"
 	}
-	return "检测到新版本，请打开官方下载页手动下载发布包"
+	label := updatePackageDisplayName(assetName)
+	if label == "" {
+		label = "发布包"
+	}
+	return "检测到新版本，请打开官方下载页手动下载" + label
+}
+
+func updatePackageDisplayName(assetName string) string {
+	name := strings.ToLower(strings.TrimSpace(assetName))
+	switch {
+	case strings.HasSuffix(name, ".dmg"):
+		return "DMG 安装包"
+	case strings.HasSuffix(name, ".exe"):
+		return "EXE 安装包"
+	case strings.HasSuffix(name, ".deb"):
+		return "DEB 安装包"
+	case strings.HasSuffix(name, ".tar.gz"), strings.HasSuffix(name, ".tgz"):
+		return "TAR.GZ 发布包"
+	case strings.HasSuffix(name, ".zip"):
+		return "ZIP 发布包"
+	default:
+		return ""
+	}
 }
 
 func (a *App) isSourceCheckoutRoot() bool {

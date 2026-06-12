@@ -100,6 +100,7 @@ require_cmd() {
 
 require_cmd python3
 require_cmd ditto
+require_cmd hdiutil
 require_cmd wails3
 
 if [[ -z "$VERSION" ]]; then
@@ -112,10 +113,11 @@ APP_BINARY="$APP_BIN_DIR/trace-browser"
 APP_ICON_SRC="$ROOT_DIR/build/appicon.png"
 CHROME_README_SRC="$ROOT_DIR/chrome/README.md"
 CONFIG_INIT_SRC="$ROOT_DIR/publish/config.init.mac.yaml"
-ZIP_NAME="TraceBrowser-${VERSION}-macos-${ARCH}.zip"
+DMG_NAME="TraceBrowser-${VERSION}-macos-${ARCH}.dmg"
 APP_EXPORT="$OUTPUT_DIR/TraceBrowser-${VERSION}-macos-${ARCH}.app"
 STAGE_DIR="$STAGING_ROOT/$TARGET"
 APP_STAGE="$STAGE_DIR/Trace Browser.app"
+DMG_ROOT="$STAGE_DIR/dmg-root"
 
 find_built_app_bundle() {
   python3 -c 'from pathlib import Path; import sys; roots = [Path(arg) for arg in sys.argv[1:]]; candidates = []; seen = set(); [candidates.append(p) for root in roots if root.is_dir() for p in root.rglob("*.app") if p.is_dir() and not (str(p) in seen or seen.add(str(p)))]; candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True); print(candidates[0] if candidates else "")' "$APP_BIN_DIR" "$ROOT_DIR/build"
@@ -313,13 +315,13 @@ else
 fi
 
 if [[ "$SKIP_BUILD" -ne 1 ]]; then
-  echo "[1/4] Installing frontend dependencies..."
+  echo "[1/5] Installing frontend dependencies..."
   (cd "$ROOT_DIR/frontend" && npm ci --prefer-offline --no-audit --no-fund)
 
-  echo "[2/4] Building frontend assets..."
+  echo "[2/5] Building frontend assets..."
   (cd "$ROOT_DIR/frontend" && npm run build)
 
-  echo "[3/4] Building macOS app bundle with Wails3..."
+  echo "[3/5] Building macOS app bundle with Wails3..."
   (
     cd "$ROOT_DIR"
     TRACE_BROWSER_VERSION="$VERSION" VERSION="$VERSION" wails3 build
@@ -330,7 +332,7 @@ fi
 
 APP_SOURCE="$(find_built_app_bundle)"
 
-echo "[4/4] Assembling macOS app bundle..."
+echo "[4/5] Assembling macOS app bundle..."
 rm -rf "$APP_STAGE" "$APP_EXPORT"
 mkdir -p "$STAGE_DIR" "$OUTPUT_DIR"
 if [[ -n "$APP_SOURCE" && -d "$APP_SOURCE" ]]; then
@@ -357,15 +359,26 @@ if [[ -f "$CHROME_README_SRC" ]]; then
 fi
 
 ditto "$APP_STAGE" "$APP_EXPORT"
-rm -f "$OUTPUT_DIR/$ZIP_NAME"
-ditto -c -k --sequesterRsrc --keepParent "$APP_EXPORT" "$OUTPUT_DIR/$ZIP_NAME"
+
+echo "[5/5] Creating macOS DMG..."
+rm -rf "$DMG_ROOT"
+mkdir -p "$DMG_ROOT"
+ditto "$APP_EXPORT" "$DMG_ROOT/Trace Browser.app"
+ln -s /Applications "$DMG_ROOT/Applications"
+rm -f "$OUTPUT_DIR/$DMG_NAME"
+hdiutil create \
+  -volname "Trace Browser ${VERSION}" \
+  -srcfolder "$DMG_ROOT" \
+  -ov \
+  -format UDZO \
+  "$OUTPUT_DIR/$DMG_NAME"
 
 echo "Artifacts generated:"
 echo "  - $APP_EXPORT"
-echo "  - $OUTPUT_DIR/$ZIP_NAME"
+echo "  - $OUTPUT_DIR/$DMG_NAME"
 
 if [[ "$KEEP_STAGING" -ne 1 ]]; then
-  rm -rf "$APP_STAGE"
+  rm -rf "$APP_STAGE" "$DMG_ROOT"
 fi
 
 echo "Done."

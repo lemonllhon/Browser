@@ -226,8 +226,8 @@ function useAutoUpdateCheck() {
           type: 'info',
           title: '发现新版本',
           message: manual
-            ? `Trace Browser ${info.latestVersion} 已发布，可打开下载页手动下载解压版`
-            : `Trace Browser ${info.latestVersion} 已发布，可下载官方安装包更新`,
+            ? `Trace Browser ${info.latestVersion} 已发布，可打开下载页手动下载当前平台发布包`
+            : `Trace Browser ${info.latestVersion} 已发布，可下载当前平台安装包更新`,
         })
       } catch (error) {
         console.warn('Auto update check failed', error)
@@ -277,15 +277,15 @@ function useAutoUpdateCheck() {
     setUpdateProgress({
       phase: 'starting',
       progress: 0,
-      message: '准备通过官方 updater 下载安装包...',
+      message: '准备下载当前平台安装包...',
     })
     setAction('download-now')
     try {
       const res = await downloadAppUpdate(updateInfo, installOnRestart)
       addNotification({
         type: 'success',
-        title: '官方安装包已下载',
-        message: '安装程序即将启动，应用会自动退出',
+        title: '当前平台安装包已下载',
+        message: '安装程序即将打开，应用会自动退出',
       })
       await installDownloadedAppUpdate(res?.installerPath || '')
     } catch (error) {
@@ -359,12 +359,12 @@ function useAutoUpdateCheck() {
             </p>
             {updateInfo?.asset ? (
               <div className="space-y-1 text-xs text-[var(--color-text-muted)]">
-                {updateInfo.installerAsset && <p>安装包：{updateInfo.installerAsset.name}</p>}
+                {updateInfo.installerAsset && <p>当前平台安装包：{updateInfo.installerAsset.name}</p>}
               </div>
             ) : !isManualUpdate ? (
               <p className="text-xs text-[var(--color-warning)]">未匹配到当前系统安装包，可打开下载页手动下载。</p>
             ) : (
-              <p className="text-xs text-[var(--color-warning)]">当前为解压版，请打开下载页手动下载 ZIP 并自行解压。</p>
+              <p className="text-xs text-[var(--color-warning)]">当前为解压版，请打开下载页手动下载适合当前平台的发布包。</p>
             )}
           </>
         )}
@@ -372,8 +372,8 @@ function useAutoUpdateCheck() {
           {pendingUpdate
             ? '安装程序启动后应用会自动退出，方便更新文件完成替换。'
             : isManualUpdate
-              ? '解压版不在应用内自动下载或替换文件，下载 ZIP 后自行解压即可。'
-              : '当前为安装版：下载官方 Setup EXE 后会启动安装程序，并自动退出当前应用。'}
+              ? '解压版不在应用内自动下载或替换文件，请下载适合当前平台的发布包后手动安装或解压。'
+              : '当前为安装版：下载当前平台安装包后会打开安装程序，并自动退出当前应用。'}
         </p>
         {updateProgress && (
           <div className="rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-3 py-2 space-y-2">

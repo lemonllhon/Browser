@@ -301,11 +301,11 @@ export function SettingsPage() {
       await openAppReleasePage(updateInfo.releaseUrl || appConfig.projectGithubUrl)
       return
     }
-    setUpdateProgress({ phase: 'starting', progress: 0, message: '准备通过官方 updater 下载安装包...' })
+    setUpdateProgress({ phase: 'starting', progress: 0, message: '准备下载当前平台安装包...' })
     setUpdateAction('download-now')
     try {
       const res = await downloadAppUpdate(updateInfo, installOnRestart)
-      toast.success(res.message || '官方安装包已下载')
+      toast.success(res.message || '当前平台安装包已下载')
       await installDownloadedAppUpdate(res.installerPath || '')
     } catch (error: any) {
       toast.error(error?.message || '更新失败')
@@ -817,7 +817,7 @@ export function SettingsPage() {
             <div className="space-y-1 text-xs text-[var(--color-text-muted)] mt-2">
               {updateInfo?.installerAsset && (
                 <p>
-                  安装包：{updateInfo.installerAsset.name}
+                  当前平台安装包：{updateInfo.installerAsset.name}
                   {updateInfo.installerAsset.size > 0 ? `（${(updateInfo.installerAsset.size / 1024 / 1024).toFixed(1)} MB）` : ''}
                 </p>
               )}
@@ -825,8 +825,8 @@ export function SettingsPage() {
           </div>
           <p className="text-xs text-[var(--color-text-muted)]">
             {isManualUpdate
-              ? '当前为解压版或开发版，请打开下载页手动下载 ZIP 解压包并自行解压使用。'
-              : '当前为安装版：下载官方 Setup EXE 后会启动安装程序，并自动退出当前应用。'}
+              ? '当前为解压版或开发版，请打开下载页手动下载适合当前平台的发布包并自行安装或解压使用。'
+              : '当前为安装版：下载当前平台安装包后会打开安装程序，并自动退出当前应用。'}
           </p>
           {updateInfo?.body && (
             <div className="max-h-36 overflow-y-auto rounded border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] px-3 py-2 text-xs whitespace-pre-wrap">
