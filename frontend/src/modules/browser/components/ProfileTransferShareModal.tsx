@@ -32,6 +32,8 @@ type ProgressLog = {
   time: string
 }
 
+type OperationScope = 'share' | 'receive'
+
 export function ProfileTransferShareModal({
   open,
   initialShareText,
@@ -55,7 +57,10 @@ export function ProfileTransferShareModal({
   const [restoreProfileIds, setRestoreProfileIds] = useState<Set<string>>(new Set())
   const [restoreCompleted, setRestoreCompleted] = useState(false)
   const [receiveFeedback, setReceiveFeedback] = useState<{ tone: 'success' | 'error'; text: string } | null>(null)
-  const openSessionKeyRef = useRef('')
+  const [operationScope, setOperationScopeState] = useState<OperationScope>('share')
+  const operationScopeRef = useRef<OperationScope>('share')
+  const wasOpenRef = useRef(false)
+  const lastInitialShareTextRef = useRef('')
 
   const stoppedProfiles = useMemo(() => profiles.filter(profile => !profile.running), [profiles])
   const runningCount = profiles.length - stoppedProfiles.length
@@ -65,52 +70,55 @@ export function ProfileTransferShareModal({
   )
   const restoreProfiles = preview?.profiles || []
   const canRestore = !!preview && !restoreCompleted && (restoreProfiles.length === 0 || restoreProfileIds.size > 0)
+  const shareProgress = operationScope === 'share' ? progress : null
+  const receiveProgress = operationScope === 'receive' ? progress : null
+  const hasReceiveStatus = !!receiveFeedback || !!receiveProgress || !!resolvedShare || !!preview
+
+  const setOperationScope = (scope: OperationScope) => {
+    operationScopeRef.current = scope
+    setOperationScopeState(scope)
+  }
 
   useEffect(() => {
     if (!open) {
-      openSessionKeyRef.current = ''
+      wasOpenRef.current = false
+      lastInitialShareTextRef.current = ''
       return
     }
     const incomingShareText = (initialShareText || '').trim()
-    const sessionKey = incomingShareText ? `receive:${incomingShareText}` : 'share'
-    if (openSessionKeyRef.current === sessionKey) return
-    openSessionKeyRef.current = sessionKey
+    const justOpened = !wasOpenRef.current
+    const incomingChanged = incomingShareText && incomingShareText !== lastInitialShareTextRef.current
+    wasOpenRef.current = true
+    if (!justOpened && !incomingChanged) return
+    lastInitialShareTextRef.current = incomingShareText
+    const nextTab = incomingShareText ? 'receive' : 'share'
     const stoppedSet = new Set(stoppedProfiles.map(profile => profile.profileId))
     const initialSelected = selectedProfileIds.filter(profileId => stoppedSet.has(profileId))
-    setTab(incomingShareText ? 'receive' : 'share')
-    setSelectedIds(new Set(initialSelected))
-    setIncludeCookies(true)
-    setIncludePlainCookies(true)
-    setRestoreCookies(true)
-    setBusy(false)
-    setProgress(null)
-    setLogs([])
-    setCreatedShare(null)
-    setShareText(incomingShareText)
+    setTab(nextTab)
+    setOperationScope(nextTab)
+    if (justOpened) {
+      setSelectedIds(new Set(initialSelected))
+      setIncludeCookies(true)
+      setIncludePlainCookies(true)
+      setRestoreCookies(true)
+      setBusy(false)
+      setProgress(null)
+      setLogs([])
+      setCreatedShare(null)
+    }
+    if (incomingShareText) setShareText(incomingShareText)
+    else if (justOpened) setShareText('')
     setResolvedShare(null)
     setPreview(null)
     setRestoreProfileIds(new Set())
     setRestoreCompleted(false)
     setReceiveFeedback(null)
-  }, [initialShareText, open])
-
-  useEffect(() => {
-    if (!open) return
-    const incomingShareText = (initialShareText || '').trim()
-    if (!incomingShareText) return
-    if (openSessionKeyRef.current === `receive:${incomingShareText}`) return
-    openSessionKeyRef.current = `receive:${incomingShareText}`
-    setTab('receive')
-    setShareText(incomingShareText)
-    setResolvedShare(null)
-    setPreview(null)
-    setRestoreCompleted(false)
-    setReceiveFeedback(null)
-  }, [initialShareText, open])
+  }, [initialShareText, open, selectedProfileIds, stoppedProfiles])
 
   useEffect(() => {
     if (!open) return
     const applyProgress = (item: BrowserProfileBackupProgress) => {
+      setOperationScopeState(operationScopeRef.current)
       setProgress(item)
       setLogs(prev => [
         ...prev.slice(-39),
@@ -155,6 +163,7 @@ export function ProfileTransferShareModal({
       return
     }
     setBusy(true)
+    setOperationScope('share')
     setProgress({ phase: 'starting', progress: 0, message: '准备创建实例流转分享...' })
     setLogs([])
     setCreatedShare(null)
@@ -180,6 +189,7 @@ export function ProfileTransferShareModal({
       return
     }
     setBusy(true)
+    setOperationScope('receive')
     setProgress({ phase: 'starting', progress: 0, message: '正在解析流转分享...' })
     setLogs([])
     setResolvedShare(null)
@@ -208,6 +218,7 @@ export function ProfileTransferShareModal({
       return
     }
     setBusy(true)
+    setOperationScope('receive')
     setProgress({ phase: 'starting', progress: 0, message: '准备接收实例流转分享...' })
     setLogs([])
     setPreview(null)
@@ -236,6 +247,7 @@ export function ProfileTransferShareModal({
       return
     }
     setBusy(true)
+    setOperationScope('receive')
     setProgress(null)
     setLogs([])
     try {
@@ -287,6 +299,7 @@ export function ProfileTransferShareModal({
     : progress?.phase === 'done'
       ? 'success'
       : 'normal'
+  const implicitCloseLocked = busy || !!createdShare || !!resolvedShare || !!preview || !!receiveFeedback || restoreCompleted
 
   return (
     <Modal
@@ -296,7 +309,7 @@ export function ProfileTransferShareModal({
       }}
       title="接收流转分享"
       width="820px"
-      closable={!busy}
+      closable={!implicitCloseLocked}
       footer={(
         <>
           <Button variant="secondary" onClick={onClose} disabled={busy}>关闭</Button>
@@ -391,7 +404,7 @@ export function ProfileTransferShareModal({
                 </div>
               </div>
 
-              {(busy || progress || createdShare) && (
+              {((busy && operationScope === 'share') || shareProgress || createdShare) && (
                 <div className={`rounded-md border p-3 space-y-3 ${
                   createdShare
                     ? 'border-emerald-300/60 bg-emerald-50 text-emerald-900'
@@ -402,13 +415,13 @@ export function ProfileTransferShareModal({
                       {createdShare ? <CheckCircle2 className="h-4 w-4 shrink-0" /> : <Cloud className="h-4 w-4 shrink-0" />}
                       <span className="truncate">{createdShare ? '分享已生成' : '生成进度'}</span>
                     </div>
-                    <span className="shrink-0 text-xs opacity-75">{Math.round(progress?.progress || (createdShare ? 100 : 0))}%</span>
+                    <span className="shrink-0 text-xs opacity-75">{Math.round(shareProgress?.progress || (createdShare ? 100 : 0))}%</span>
                   </div>
-                  <Progress percent={progress?.progress || (createdShare ? 100 : 0)} status={progressStatus} />
+                  <Progress percent={shareProgress?.progress || (createdShare ? 100 : 0)} status={progressStatus} />
                   <div className="text-xs leading-5 opacity-80">
                     {createdShare
                       ? `有效期至 ${formatDate(createdShare.expiresAt)}`
-                      : progress?.message || '正在准备生成实例流转分享...'}
+                      : shareProgress?.message || '正在准备生成实例流转分享...'}
                   </div>
                   {createdShare && (
                     <>
@@ -469,81 +482,89 @@ export function ProfileTransferShareModal({
               />
             </div>
 
-            {receiveFeedback && (
-              <div className={`flex items-start gap-2 rounded-md border px-3 py-2 text-sm ${
-                receiveFeedback.tone === 'error'
+            {hasReceiveStatus && (
+              <div className={`rounded-md border p-3 space-y-3 ${
+                receiveFeedback?.tone === 'error'
                   ? 'border-rose-300/70 bg-rose-50 text-rose-800'
-                  : 'border-emerald-300/70 bg-emerald-50 text-emerald-800'
+                  : preview
+                    ? 'border-emerald-300/70 bg-emerald-50 text-emerald-900'
+                    : 'border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] text-[var(--color-text-primary)]'
               }`}>
-                {receiveFeedback.tone === 'error'
-                  ? <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                  : <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />}
-                <span className="min-w-0 leading-5">{receiveFeedback.text}</span>
-              </div>
-            )}
-
-            {resolvedShare && (
-              <div className="rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-3">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-                  <InfoItem label="备份名称" value={resolvedShare.backup.name || resolvedShare.backup.id} />
-                  <InfoItem label="分享状态" value={formatShareStatus(resolvedShare.share)} />
-                  <InfoItem label="同步服务" value={resolvedShare.serverURL} />
-                  <InfoItem label="文件大小" value={formatFileSize(resolvedShare.backup.sizeBytes)} />
-                  <InfoItem label="过期时间" value={formatDate(resolvedShare.share.expiresAt)} />
-                </div>
-              </div>
-            )}
-
-            {preview && (
-              <div className="rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-3 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <div className="text-sm font-medium text-[var(--color-text-primary)]">待恢复实例</div>
-                    <div className="text-xs text-[var(--color-text-muted)] mt-0.5">
-                      已选 {restoreProfileIds.size} / {restoreProfiles.length || preview.profileCount}，Cookie 实例 {preview.cookieProfileCount}
-                    </div>
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-2 text-sm font-medium">
+                    {receiveFeedback?.tone === 'error'
+                      ? <AlertTriangle className="h-4 w-4 shrink-0" />
+                      : preview
+                        ? <CheckCircle2 className="h-4 w-4 shrink-0" />
+                        : <Cloud className="h-4 w-4 shrink-0" />}
+                    <span className="truncate">{preview ? '下载校验完成' : resolvedShare ? '流转分享可接收' : '接收进度'}</span>
                   </div>
-                  <CheckboxRow checked={restoreCookies} onChange={setRestoreCookies} label="恢复 Cookie 数据" />
+                  {receiveProgress && <span className="shrink-0 text-xs opacity-75">{Math.round(receiveProgress.progress || 0)}%</span>}
                 </div>
-                {restoreProfiles.length > 0 && (
-                  <div className="max-h-48 overflow-y-auto space-y-1 pr-1">
-                    {restoreProfiles.map(profile => (
-                      <label
-                        key={profile.profileId}
-                        className="flex items-center gap-2 rounded px-2 py-1.5 text-sm text-[var(--color-text-primary)] hover:bg-[var(--color-bg-muted)] cursor-pointer"
-                      >
-                        <input
-                          type="checkbox"
-                          className="w-4 h-4 accent-[var(--color-accent)]"
-                          checked={restoreProfileIds.has(profile.profileId)}
-                          onChange={() => toggleRestoreProfile(profile.profileId)}
-                        />
-                        <span className="min-w-0 flex-1 truncate">{profile.profileName || profile.profileId}</span>
-                        <span className="text-xs text-[var(--color-text-muted)] shrink-0">{profile.hasCookies ? '含 Cookie' : '无 Cookie'}</span>
-                      </label>
+
+                {receiveProgress && (
+                  <Progress percent={receiveProgress.progress || 0} status={progressStatus} />
+                )}
+
+                {(receiveFeedback || receiveProgress) && (
+                  <div className="text-xs leading-5 opacity-85">
+                    {receiveFeedback?.text || receiveProgress?.message || '正在处理流转分享...'}
+                  </div>
+                )}
+
+                {logs.length > 0 && receiveProgress && receiveProgress.phase !== 'done' && (
+                  <div className="max-h-20 overflow-y-auto space-y-1 text-xs text-[var(--color-text-muted)]">
+                    {logs.slice(-4).map(log => (
+                      <div key={log.id} className="flex gap-2">
+                        <span className="shrink-0 tabular-nums">{log.time}</span>
+                        <span className="min-w-0 truncate">{log.text}</span>
+                      </div>
                     ))}
                   </div>
                 )}
-              </div>
-            )}
-          </div>
-        )}
 
-        {progress && tab !== 'share' && (
-          <div className="rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-3">
-            <div className="flex items-center justify-between gap-3 mb-2">
-              <div className="min-w-0 text-sm text-[var(--color-text-primary)] truncate">{progress.message || progress.phase}</div>
-              <div className="text-xs text-[var(--color-text-muted)] shrink-0">{progress.timestamp}</div>
-            </div>
-            <Progress percent={progress.progress || 0} status={progressStatus} />
-            {logs.length > 0 && (
-              <div className="mt-3 max-h-24 overflow-y-auto space-y-1 text-xs text-[var(--color-text-muted)]">
-                {logs.slice(-6).map(log => (
-                  <div key={log.id} className="flex gap-2">
-                    <span className="shrink-0 tabular-nums">{log.time}</span>
-                    <span className="min-w-0 truncate">{log.text}</span>
+                {resolvedShare && (
+                  <div className="grid grid-cols-1 gap-3 border-t border-current/10 pt-3 text-sm sm:grid-cols-2">
+                    <InfoItem label="备份名称" value={resolvedShare.backup.name || resolvedShare.backup.id} />
+                    <InfoItem label="分享状态" value={formatShareStatus(resolvedShare.share)} />
+                    <InfoItem label="同步服务" value={resolvedShare.serverURL} />
+                    <InfoItem label="文件大小" value={formatFileSize(resolvedShare.backup.sizeBytes)} />
+                    <InfoItem label="过期时间" value={formatDate(resolvedShare.share.expiresAt)} />
                   </div>
-                ))}
+                )}
+
+                {preview && (
+                  <div className="space-y-3 border-t border-current/10 pt-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-sm font-medium">待恢复实例</div>
+                        <div className="mt-0.5 text-xs opacity-75">
+                          已选 {restoreProfileIds.size} / {restoreProfiles.length || preview.profileCount}，Cookie 实例 {preview.cookieProfileCount}
+                        </div>
+                      </div>
+                      <CheckboxRow checked={restoreCookies} onChange={setRestoreCookies} label="恢复 Cookie 数据" />
+                    </div>
+                    {restoreProfiles.length > 0 && (
+                      <div className="max-h-48 overflow-y-auto space-y-1 pr-1">
+                        {restoreProfiles.map(profile => (
+                          <label
+                            key={profile.profileId}
+                            className="flex items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-white/40 cursor-pointer"
+                          >
+                            <input
+                              type="checkbox"
+                              className="w-4 h-4 accent-[var(--color-accent)]"
+                              checked={restoreProfileIds.has(profile.profileId)}
+                              onChange={() => toggleRestoreProfile(profile.profileId)}
+                            />
+                            <span className="min-w-0 flex-1 truncate">{profile.profileName || profile.profileId}</span>
+                            <span className="shrink-0 text-xs opacity-75">{profile.hasCookies ? '含 Cookie' : '无 Cookie'}</span>
+                          </label>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>
