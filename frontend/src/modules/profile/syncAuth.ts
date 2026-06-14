@@ -79,6 +79,17 @@ export async function fetchSyncAuthSession(): Promise<SyncAuthSession | null> {
   return session
 }
 
+export async function refreshSyncAuthSessionIfLoggedIn(): Promise<SyncAuthSession | null> {
+  const current = loadSyncAuthSession()
+  if (!current?.authorized || current.authState === 'invalid') {
+    return current
+  }
+  const status = await refreshCloudSyncStatus()
+  const session = status.configured || status.authorized ? status : null
+  notify(session)
+  return session
+}
+
 export async function loginAndBindSyncServer(input: LoginInput): Promise<SyncAuthSession> {
   const status = await loginBindCloudSync(input)
   notify(status)

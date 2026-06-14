@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Edit2, Star, Trash2 } from 'lucide-react'
 import { Badge, Button, Card, Table } from '../../../shared/components'
@@ -35,7 +35,7 @@ import {
   takeStoredProfileTransferDeepLink,
   type ProfileTransferDeepLinkPayload,
 } from '../profileTransferDeepLink'
-import { canShareProfileTransfer, fetchSyncAuthSession, isSyncSessionOnline, loadSyncAuthSession, SYNC_AUTH_CHANGED_EVENT, type SyncAuthSession } from '../../profile/syncAuth'
+import { canShareProfileTransfer, fetchSyncAuthSession, loadSyncAuthSession, refreshSyncAuthSessionIfLoggedIn, SYNC_AUTH_CHANGED_EVENT, type SyncAuthSession } from '../../profile/syncAuth'
 import { formatInstanceMarkerLabel, formatTime, getCookieActionTitle, resolveProfileStatus } from '../utils/browserListFormat'
 import { filterAndSortBrowserProfiles, getBrowserProfileCoreLabel, resolveBrowserProfileCore } from '../utils/browserListFilters'
 import { getBrowserProfileProxyDisplayName } from '../utils/browserListProxyDisplay'
@@ -92,8 +92,8 @@ export function BrowserListPage() {
   const [backupModalOpen, setBackupModalOpen] = useState(false)
   const [profileTransferModalOpen, setProfileTransferModalOpen] = useState(false)
   const [profileTransferInitialShareText, setProfileTransferInitialShareText] = useState('')
+  const [profileTransferOpening, setProfileTransferOpening] = useState(false)
   const [cloudSyncSession, setCloudSyncSession] = useState<SyncAuthSession | null>(() => loadSyncAuthSession())
-  const [cloudSyncOnline, setCloudSyncOnline] = useState(() => isSyncSessionOnline(loadSyncAuthSession()))
   const [profileTransferShareAllowed, setProfileTransferShareAllowed] = useState(() => canShareProfileTransfer(loadSyncAuthSession()))
   const [backupDemoTab, setBackupDemoTab] = useState<BackupRestoreDemoTab | null>(null)
   const [batchRandomModalOpen, setBatchRandomModalOpen] = useState(false)
@@ -159,12 +159,38 @@ export function BrowserListPage() {
     setWindowSyncLayout,
   })
 
+  const applyCloudSyncSession = useCallback((session: SyncAuthSession | null) => {
+    setCloudSyncSession(session)
+    setProfileTransferShareAllowed(canShareProfileTransfer(session))
+  }, [])
+
+  const openProfileTransferModal = useCallback(async (initialShareText = '') => {
+    if (profileTransferOpening) return
+    setProfileTransferOpening(true)
+    try {
+      const current = loadSyncAuthSession()
+      if (current?.authorized && current.authState !== 'invalid') {
+        try {
+          applyCloudSyncSession(await refreshSyncAuthSessionIfLoggedIn())
+        } catch {
+          applyCloudSyncSession(loadSyncAuthSession())
+          setProfileTransferShareAllowed(false)
+        }
+      } else {
+        applyCloudSyncSession(current)
+      }
+      setProfileTransferInitialShareText(initialShareText)
+      setProfileTransferModalOpen(true)
+    } finally {
+      setProfileTransferOpening(false)
+    }
+  }, [applyCloudSyncSession, profileTransferOpening])
+
   useEffect(() => {
     const openProfileTransferDeepLink = (payload: ProfileTransferDeepLinkPayload | null) => {
       const text = profileTransferShareText(payload)
       if (!text) return
-      setProfileTransferInitialShareText(text)
-      setProfileTransferModalOpen(true)
+      void openProfileTransferModal(text)
     }
 
     openProfileTransferDeepLink(takeStoredProfileTransferDeepLink())
@@ -177,7 +203,7 @@ export function BrowserListPage() {
     return () => {
       window.removeEventListener(PROFILE_TRANSFER_DEEP_LINK_EVENT, handleProfileTransferDeepLink)
     }
-  }, [])
+  }, [openProfileTransferModal])
 
   useEffect(() => {
     const handleBackupDemo = (event: Event) => {
@@ -201,17 +227,13 @@ export function BrowserListPage() {
     let mounted = true
     const applySession = (session: SyncAuthSession | null) => {
       if (mounted) {
-        setCloudSyncSession(session)
-        setCloudSyncOnline(isSyncSessionOnline(session))
-        setProfileTransferShareAllowed(canShareProfileTransfer(session))
+        applyCloudSyncSession(session)
       }
     }
     applySession(loadSyncAuthSession())
     void fetchSyncAuthSession().then(applySession).catch(() => {
       if (mounted) {
-        setCloudSyncSession(null)
-        setCloudSyncOnline(false)
-        setProfileTransferShareAllowed(false)
+        applyCloudSyncSession(null)
       }
     })
     const handleSyncAuthChanged = (event: Event) => {
@@ -222,7 +244,7 @@ export function BrowserListPage() {
       mounted = false
       window.removeEventListener(SYNC_AUTH_CHANGED_EVENT, handleSyncAuthChanged)
     }
-  }, [])
+  }, [applyCloudSyncSession])
 
   const runningCount = useMemo(() => profiles.filter(p => p.running).length, [profiles])
   const allTags = useMemo(() => {
@@ -546,11 +568,11 @@ export function BrowserListPage() {
           setBackupDemoTab(null)
           setBackupModalOpen(true)
         }}
-        onOpenProfileTransfer={() => setProfileTransferModalOpen(true)}
+        onOpenProfileTransfer={() => { void openProfileTransferModal() }}
         onOpenWindowSync={handleOpenWindowSyncModal}
         onOpenSettings={handleOpenSettings}
         onOpenExpand={() => setExpandModalOpen(true)}
-        cloudSyncOnline={cloudSyncOnline}
+        profileTransferOpening={profileTransferOpening}
         onViewModeChange={setViewMode}
         onToggleColumn={toggleVisibleColumn}
         onFiltersChange={setFilters}

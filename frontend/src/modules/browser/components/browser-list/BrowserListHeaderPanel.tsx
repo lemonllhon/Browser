@@ -26,7 +26,7 @@ interface BrowserListHeaderPanelProps {
   onOpenWindowSync: () => void
   onOpenSettings: () => void
   onOpenExpand: () => void
-  cloudSyncOnline?: boolean
+  profileTransferOpening?: boolean
   onViewModeChange: (viewMode: 'card' | 'table') => void
   onToggleColumn: (key: string) => void
   onFiltersChange: (filters: InstanceFilters) => void
@@ -52,7 +52,7 @@ export function BrowserListHeaderPanel({
   onOpenWindowSync,
   onOpenSettings,
   onOpenExpand,
-  cloudSyncOnline = false,
+  profileTransferOpening = false,
   onViewModeChange,
   onToggleColumn,
   onFiltersChange,
@@ -74,9 +74,7 @@ export function BrowserListHeaderPanel({
           <Button variant="secondary" size="sm" className="shrink-0 whitespace-nowrap" onClick={onOpenBackup}><Download className="w-4 h-4" />实例备份与恢复</Button>
           <Button variant="secondary" size="sm" className="shrink-0 whitespace-nowrap" onClick={onOpenWindowSync}><MonitorUp className="w-4 h-4" />窗口同步</Button>
           <Button variant="secondary" size="sm" className="shrink-0 whitespace-nowrap" onClick={onOpenSettings}><Sliders className="w-4 h-4" />基础配置</Button>
-          {cloudSyncOnline && (
-            <Button variant="secondary" size="sm" className="shrink-0 whitespace-nowrap" onClick={onOpenProfileTransfer}><Share2 className="w-4 h-4" />接收流转分享</Button>
-          )}
+          <Button variant="secondary" size="sm" className="shrink-0 whitespace-nowrap" loading={profileTransferOpening} onClick={onOpenProfileTransfer}><Share2 className="w-4 h-4" />接收流转分享</Button>
           <Button variant="secondary" size="sm" onClick={onOpenExpand} className="shrink-0 whitespace-nowrap text-[var(--color-primary)] border-[var(--color-primary)] hover:bg-[var(--color-primary)]/10">
             <Plus className="w-4 h-4" />扩容情况
           </Button>
