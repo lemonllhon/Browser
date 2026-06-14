@@ -8,8 +8,13 @@ const navTargets = navLinks.map(link => {
 });
 const revealItems = Array.from(document.querySelectorAll('.reveal'));
 const carousel = document.querySelector('[data-gallery-carousel]');
+const caseSwitcher = document.querySelector('[data-case-switcher]');
+const featureSwitcher = document.querySelector('[data-feature-switcher]');
+const logoStage = document.querySelector('[data-logo-stage]');
+const logoMark = document.querySelector('.hero-title-logo-mark');
 const AUTOPLAY_MS = 5600;
 let scrollTicking = false;
+let logoMeasureTicking = false;
 
 function updateHeaderState() {
   if (!header) return;
@@ -54,6 +59,61 @@ if (navToggle && nav) {
     nav.classList.toggle('is-open', nextOpen);
     navToggle.setAttribute('aria-expanded', String(nextOpen));
   });
+}
+
+function setupHeroLogoMotion() {
+  if (!logoStage || !logoMark) return;
+
+  const targetKeys = ['you', 't', 'a', 'b', 'w', 'r'];
+  const targets = targetKeys.reduce((map, key) => {
+    map[key] = document.querySelector(`[data-logo-target="${key}"]`);
+    return map;
+  }, {});
+
+  function measure() {
+    const stageRect = logoStage.getBoundingClientRect();
+    const markWidth = logoMark.offsetWidth;
+    const markHeight = logoMark.offsetHeight;
+    if (!stageRect.width || !markWidth || !markHeight) return;
+
+    const points = {};
+    for (const key of targetKeys) {
+      const target = targets[key];
+      if (!target) return;
+
+      const rect = target.getBoundingClientRect();
+      points[key] = {
+        x: rect.left - stageRect.left + rect.width / 2 - markWidth / 2,
+        y: rect.top - stageRect.top - markHeight * 0.86
+      };
+    }
+
+    for (const [key, point] of Object.entries(points)) {
+      logoMark.style.setProperty(`--logo-${key}-x`, `${point.x.toFixed(2)}px`);
+      logoMark.style.setProperty(`--logo-${key}-y`, `${point.y.toFixed(2)}px`);
+    }
+  }
+
+  function scheduleMeasure() {
+    if (logoMeasureTicking) return;
+    logoMeasureTicking = true;
+    window.requestAnimationFrame(() => {
+      measure();
+      logoMeasureTicking = false;
+    });
+  }
+
+  measure();
+  window.addEventListener('resize', scheduleMeasure, { passive: true });
+
+  if (document.fonts?.ready) {
+    document.fonts.ready.then(scheduleMeasure);
+  }
+
+  if ('ResizeObserver' in window) {
+    const observer = new ResizeObserver(scheduleMeasure);
+    observer.observe(logoStage);
+  }
 }
 
 for (const link of navLinks) {
@@ -217,8 +277,71 @@ function setupGalleryCarousel() {
   syncAutoplay();
 }
 
+function setupFeatureSwitcher() {
+  if (!featureSwitcher) return;
+
+  const tabs = Array.from(document.querySelectorAll('[data-feature-tab]'));
+  const panels = Array.from(featureSwitcher.querySelectorAll('[data-feature-panel]'));
+  if (tabs.length === 0 || panels.length === 0) return;
+
+  function setActiveFeature(index) {
+    tabs.forEach(tab => {
+      const active = Number(tab.dataset.featureTab) === index;
+      tab.classList.toggle('is-active', active);
+      tab.setAttribute('aria-selected', String(active));
+    });
+
+    panels.forEach(panel => {
+      const active = Number(panel.dataset.featurePanel) === index;
+      panel.classList.toggle('is-active', active);
+      panel.hidden = !active;
+    });
+  }
+
+  tabs.forEach(tab => {
+    tab.addEventListener('click', () => {
+      setActiveFeature(Number(tab.dataset.featureTab));
+    });
+  });
+
+  setActiveFeature(0);
+}
+
+function setupCaseSwitcher() {
+  if (!caseSwitcher) return;
+
+  const tabs = Array.from(document.querySelectorAll('[data-case-tab]'));
+  const panels = Array.from(caseSwitcher.querySelectorAll('[data-case-panel]'));
+  if (tabs.length === 0 || panels.length === 0) return;
+
+  function setActiveCase(index) {
+    tabs.forEach(tab => {
+      const active = Number(tab.dataset.caseTab) === index;
+      tab.classList.toggle('is-active', active);
+      tab.setAttribute('aria-selected', String(active));
+    });
+
+    panels.forEach(panel => {
+      const active = Number(panel.dataset.casePanel) === index;
+      panel.classList.toggle('is-active', active);
+      panel.hidden = !active;
+    });
+  }
+
+  tabs.forEach(tab => {
+    tab.addEventListener('click', () => {
+      setActiveCase(Number(tab.dataset.caseTab));
+    });
+  });
+
+  setActiveCase(0);
+}
+
 window.addEventListener('scroll', scheduleScrollWork, { passive: true });
 
 updateHeaderState();
 setActiveLink();
+setupHeroLogoMotion();
+setupCaseSwitcher();
+setupFeatureSwitcher();
 setupGalleryCarousel();
