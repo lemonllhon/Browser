@@ -57,6 +57,9 @@ func (a *App) handleProtoBrowserCookieExport(ctx context.Context, request protoi
 			Details: err.Error(),
 		}
 	}
+	if err := a.ensureCookieExportAllowedBySync(); err != nil {
+		return nil, protoBrowserOperationError("导出浏览器实例 Cookie 失败", err)
+	}
 	content, err := a.BrowserExportCookies(strings.TrimSpace(input.ProfileID))
 	if err != nil {
 		return nil, protoBrowserOperationError("导出浏览器实例 Cookie 失败", err)

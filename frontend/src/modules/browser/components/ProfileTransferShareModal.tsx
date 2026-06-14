@@ -22,6 +22,7 @@ interface Props {
   onClose: () => void
   profiles: BrowserProfile[]
   selectedProfileIds: string[]
+  canShare: boolean
   onRestored: () => void
 }
 
@@ -40,6 +41,7 @@ export function ProfileTransferShareModal({
   onClose,
   profiles,
   selectedProfileIds,
+  canShare,
   onRestored,
 }: Props) {
   const [tab, setTab] = useState<'share' | 'receive'>('share')
@@ -91,7 +93,7 @@ export function ProfileTransferShareModal({
     wasOpenRef.current = true
     if (!justOpened && !incomingChanged) return
     lastInitialShareTextRef.current = incomingShareText
-    const nextTab = incomingShareText ? 'receive' : 'share'
+    const nextTab = incomingShareText || !canShare ? 'receive' : 'share'
     const stoppedSet = new Set(stoppedProfiles.map(profile => profile.profileId))
     const initialSelected = selectedProfileIds.filter(profileId => stoppedSet.has(profileId))
     setTab(nextTab)
@@ -113,7 +115,14 @@ export function ProfileTransferShareModal({
     setRestoreProfileIds(new Set())
     setRestoreCompleted(false)
     setReceiveFeedback(null)
-  }, [initialShareText, open, selectedProfileIds, stoppedProfiles])
+  }, [canShare, initialShareText, open, selectedProfileIds, stoppedProfiles])
+
+  useEffect(() => {
+    if (open && !canShare && tab === 'share') {
+      setTab('receive')
+      setOperationScope('receive')
+    }
+  }, [canShare, open, tab])
 
   useEffect(() => {
     if (!open) return
@@ -266,7 +275,7 @@ export function ProfileTransferShareModal({
     }
   }
 
-  const footerAction = tab === 'share'
+  const footerAction = tab === 'share' && canShare
     ? (
       <Button onClick={handleCreateShare} loading={busy} disabled={selectedIds.size === 0 || !!createdShare}>
         <Share2 className="w-4 h-4" />
@@ -307,7 +316,7 @@ export function ProfileTransferShareModal({
       onClose={() => {
         if (!busy) onClose()
       }}
-      title="接收流转分享"
+      title={canShare ? '实例流转' : '接收流转分享'}
       width="820px"
       closable={!implicitCloseLocked}
       footer={(
@@ -319,15 +328,15 @@ export function ProfileTransferShareModal({
     >
       <div className="space-y-4">
         <div className="inline-flex rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-1 shadow-inner">
-          <SegmentButton active={tab === 'share'} label="分享实例" onClick={() => setTab('share')} />
+          {canShare && <SegmentButton active={tab === 'share'} label="分享实例" onClick={() => setTab('share')} />}
           <SegmentButton active={tab === 'receive'} label="接收恢复" onClick={() => setTab('receive')} />
         </div>
 
-        <div className="rounded-md border border-sky-300/50 bg-sky-50 px-3 py-2 text-xs leading-5 text-sky-800">
+        {canShare && tab === 'share' && <div className="rounded-md border border-sky-300/50 bg-sky-50 px-3 py-2 text-xs leading-5 text-sky-800">
           流转分享会上传未加密的实例备份包，并由 24 小时一次性授权码保护。请只发给可信接收方。
-        </div>
+        </div>}
 
-        {tab === 'share' ? (
+        {tab === 'share' && canShare ? (
           <div className="grid grid-cols-1 lg:grid-cols-[1.1fr_0.9fr] gap-4">
             <div className="rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-3 space-y-3">
               <div className="flex items-center justify-between gap-2">

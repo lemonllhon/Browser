@@ -184,20 +184,22 @@ func (s *Session) Status() Status {
 		authState = "invalid"
 		online = false
 	}
+	canShareProfileTransfer := s.User.CanShareProfileTransfer || s.Device.CanShareProfileTransfer
 	return Status{
-		Configured:      strings.TrimSpace(s.ServerURL) != "",
-		Authorized:      strings.TrimSpace(s.AccessToken) != "" && authState != "invalid",
-		AuthState:       authState,
-		ServerURL:       s.ServerURL,
-		ServerInstance:  s.ServerInstanceID,
-		ExpiresAt:       s.ExpiresAt,
-		ConnectedAt:     s.ConnectedAt,
-		LastHeartbeatAt: s.LastHeartbeatAt,
-		ServerTime:      s.ServerTime,
-		Online:          online,
-		User:            s.User,
-		Device:          s.Device,
-		Error:           s.LastError,
+		Configured:              strings.TrimSpace(s.ServerURL) != "",
+		Authorized:              strings.TrimSpace(s.AccessToken) != "" && authState != "invalid",
+		AuthState:               authState,
+		ServerURL:               s.ServerURL,
+		ServerInstance:          s.ServerInstanceID,
+		ExpiresAt:               s.ExpiresAt,
+		ConnectedAt:             s.ConnectedAt,
+		LastHeartbeatAt:         s.LastHeartbeatAt,
+		ServerTime:              s.ServerTime,
+		Online:                  online,
+		CanShareProfileTransfer: canShareProfileTransfer,
+		User:                    s.User,
+		Device:                  s.Device,
+		Error:                   s.LastError,
 	}
 }
 

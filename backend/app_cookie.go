@@ -440,3 +440,17 @@ func (a *App) BrowserExportCookies(profileId string) (string, error) {
 	}
 	return sb.String(), nil
 }
+
+func (a *App) ensureCookieExportAllowedBySync() error {
+	if a == nil {
+		return nil
+	}
+	status, err := a.ensureCloudSyncManager().GetStatus()
+	if err != nil {
+		return nil
+	}
+	if status.Configured && status.Authorized && !status.CanShareProfileTransfer {
+		return fmt.Errorf("当前账号或设备未开通实例流转分享权限，无法导出 Cookie")
+	}
+	return nil
+}

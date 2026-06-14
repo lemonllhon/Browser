@@ -36,6 +36,8 @@ export type ProtoCloudSyncUser = {
   username: string
   nickname: string
   role: string
+  allowProfileTransferShare: boolean
+  canShareProfileTransfer: boolean
 }
 
 export type ProtoCloudSyncDevice = {
@@ -48,6 +50,8 @@ export type ProtoCloudSyncDevice = {
   os: string
   appVersion: string
   clientVersion: string
+  allowProfileTransferShare: boolean
+  canShareProfileTransfer: boolean
   bindingId: string
   status: string
   online: boolean
@@ -68,6 +72,7 @@ export type ProtoCloudSyncStatus = {
   lastHeartbeatAt: string
   serverTime: string
   online: boolean
+  canShareProfileTransfer: boolean
   user: ProtoCloudSyncUser
   device: ProtoCloudSyncDevice
   encryption: ProtoCloudSyncEncryptionStatus
@@ -461,11 +466,14 @@ function emptyCloudSyncStatus(): ProtoCloudSyncStatus {
     lastHeartbeatAt: '',
     serverTime: '',
     online: false,
+    canShareProfileTransfer: false,
     user: {
       id: '',
       username: '',
       nickname: '',
       role: '',
+      allowProfileTransferShare: false,
+      canShareProfileTransfer: false,
     },
     device: {
       id: '',
@@ -477,6 +485,8 @@ function emptyCloudSyncStatus(): ProtoCloudSyncStatus {
       os: '',
       appVersion: '',
       clientVersion: '',
+      allowProfileTransferShare: false,
+      canShareProfileTransfer: false,
       bindingId: '',
       status: '',
       online: false,

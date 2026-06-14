@@ -12,6 +12,8 @@ interface Props {
   profileName: string
   running: boolean
   ready: boolean
+  canExportCookies?: boolean
+  exportDisabledReason?: string
 }
 
 type ProfileRuntimeEventPayload = {
@@ -23,7 +25,7 @@ const formatExpires = (expires: number) => {
   return new Date(expires * 1000).toLocaleString('zh-CN')
 }
 
-export function CookieManagerCard({ profileId, profileName, running, ready }: Props) {
+export function CookieManagerCard({ profileId, profileName, running, ready, canExportCookies = true, exportDisabledReason = '' }: Props) {
   const [cookies, setCookies] = useState<CookieInfo[]>([])
   const [filterDomain, setFilterDomain] = useState('')
   const [loading, setLoading] = useState(false)
@@ -88,6 +90,10 @@ export function CookieManagerCard({ profileId, profileName, running, ready }: Pr
   }
 
   const handleExport = async () => {
+    if (!canExportCookies) {
+      toast.warning(exportDisabledReason || '当前账号或设备未开通实例流转分享权限，无法导出 Cookie')
+      return
+    }
     try {
       const content = await exportBrowserCookies(profileId)
       const date = new Date().toISOString().slice(0, 10)
@@ -206,7 +212,13 @@ export function CookieManagerCard({ profileId, profileName, running, ready }: Pr
                 <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
                 刷新
               </Button>
-              <Button size="sm" variant="ghost" onClick={handleExport}>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={handleExport}
+                disabled={!canExportCookies}
+                title={!canExportCookies ? exportDisabledReason : '导出 Netscape'}
+              >
                 <Download className="w-4 h-4" />
                 导出 Netscape
               </Button>

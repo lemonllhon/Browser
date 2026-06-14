@@ -1,46 +1,51 @@
 package cloudsync
 
 type User struct {
-	ID       string `json:"id"`
-	Username string `json:"username"`
-	Nickname string `json:"nickname"`
-	Role     string `json:"role"`
+	ID                        string `json:"id"`
+	Username                  string `json:"username"`
+	Nickname                  string `json:"nickname"`
+	Role                      string `json:"role"`
+	AllowProfileTransferShare bool   `json:"allowProfileTransferShare"`
+	CanShareProfileTransfer   bool   `json:"canShareProfileTransfer"`
 }
 
 type Device struct {
-	ID                      string `json:"id"`
-	UserID                  string `json:"userId"`
-	WorkspaceID             string `json:"workspaceId"`
-	DeviceName              string `json:"deviceName"`
-	DeviceFingerprint       string `json:"deviceFingerprint,omitempty"`
-	DeviceFingerprintDigest string `json:"deviceFingerprintDigest,omitempty"`
-	OS                      string `json:"os"`
-	AppVersion              string `json:"appVersion"`
-	ClientVersion           string `json:"clientVersion"`
-	BindingID               string `json:"bindingId"`
-	Status                  string `json:"status"`
-	Online                  bool   `json:"online"`
-	LastSeenAt              string `json:"lastSeenAt"`
-	RevokedAt               string `json:"revokedAt"`
-	CreatedAt               string `json:"createdAt"`
-	UpdatedAt               string `json:"updatedAt"`
+	ID                        string `json:"id"`
+	UserID                    string `json:"userId"`
+	WorkspaceID               string `json:"workspaceId"`
+	DeviceName                string `json:"deviceName"`
+	DeviceFingerprint         string `json:"deviceFingerprint,omitempty"`
+	DeviceFingerprintDigest   string `json:"deviceFingerprintDigest,omitempty"`
+	OS                        string `json:"os"`
+	AppVersion                string `json:"appVersion"`
+	ClientVersion             string `json:"clientVersion"`
+	AllowProfileTransferShare bool   `json:"allowProfileTransferShare"`
+	CanShareProfileTransfer   bool   `json:"canShareProfileTransfer"`
+	BindingID                 string `json:"bindingId"`
+	Status                    string `json:"status"`
+	Online                    bool   `json:"online"`
+	LastSeenAt                string `json:"lastSeenAt"`
+	RevokedAt                 string `json:"revokedAt"`
+	CreatedAt                 string `json:"createdAt"`
+	UpdatedAt                 string `json:"updatedAt"`
 }
 
 type Status struct {
-	Configured      bool             `json:"configured"`
-	Authorized      bool             `json:"authorized"`
-	AuthState       string           `json:"authState"`
-	ServerURL       string           `json:"serverURL"`
-	ServerInstance  string           `json:"serverInstanceId"`
-	ExpiresAt       string           `json:"expiresAt"`
-	ConnectedAt     string           `json:"connectedAt"`
-	LastHeartbeatAt string           `json:"lastHeartbeatAt"`
-	ServerTime      string           `json:"serverTime"`
-	Online          bool             `json:"online"`
-	User            User             `json:"user"`
-	Device          Device           `json:"device"`
-	Encryption      EncryptionStatus `json:"encryption"`
-	Error           string           `json:"error,omitempty"`
+	Configured              bool             `json:"configured"`
+	Authorized              bool             `json:"authorized"`
+	AuthState               string           `json:"authState"`
+	ServerURL               string           `json:"serverURL"`
+	ServerInstance          string           `json:"serverInstanceId"`
+	ExpiresAt               string           `json:"expiresAt"`
+	ConnectedAt             string           `json:"connectedAt"`
+	LastHeartbeatAt         string           `json:"lastHeartbeatAt"`
+	ServerTime              string           `json:"serverTime"`
+	Online                  bool             `json:"online"`
+	CanShareProfileTransfer bool             `json:"canShareProfileTransfer"`
+	User                    User             `json:"user"`
+	Device                  Device           `json:"device"`
+	Encryption              EncryptionStatus `json:"encryption"`
+	Error                   string           `json:"error,omitempty"`
 }
 
 type TransferProgress struct {

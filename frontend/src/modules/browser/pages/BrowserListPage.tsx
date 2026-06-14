@@ -35,7 +35,7 @@ import {
   takeStoredProfileTransferDeepLink,
   type ProfileTransferDeepLinkPayload,
 } from '../profileTransferDeepLink'
-import { fetchSyncAuthSession, isSyncSessionOnline, loadSyncAuthSession, SYNC_AUTH_CHANGED_EVENT, type SyncAuthSession } from '../../profile/syncAuth'
+import { canShareProfileTransfer, fetchSyncAuthSession, isSyncSessionOnline, loadSyncAuthSession, SYNC_AUTH_CHANGED_EVENT, type SyncAuthSession } from '../../profile/syncAuth'
 import { formatInstanceMarkerLabel, formatTime, getCookieActionTitle, resolveProfileStatus } from '../utils/browserListFormat'
 import { filterAndSortBrowserProfiles, getBrowserProfileCoreLabel, resolveBrowserProfileCore } from '../utils/browserListFilters'
 import { getBrowserProfileProxyDisplayName } from '../utils/browserListProxyDisplay'
@@ -92,7 +92,9 @@ export function BrowserListPage() {
   const [backupModalOpen, setBackupModalOpen] = useState(false)
   const [profileTransferModalOpen, setProfileTransferModalOpen] = useState(false)
   const [profileTransferInitialShareText, setProfileTransferInitialShareText] = useState('')
+  const [cloudSyncSession, setCloudSyncSession] = useState<SyncAuthSession | null>(() => loadSyncAuthSession())
   const [cloudSyncOnline, setCloudSyncOnline] = useState(() => isSyncSessionOnline(loadSyncAuthSession()))
+  const [profileTransferShareAllowed, setProfileTransferShareAllowed] = useState(() => canShareProfileTransfer(loadSyncAuthSession()))
   const [backupDemoTab, setBackupDemoTab] = useState<BackupRestoreDemoTab | null>(null)
   const [batchRandomModalOpen, setBatchRandomModalOpen] = useState(false)
 
@@ -199,12 +201,18 @@ export function BrowserListPage() {
     let mounted = true
     const applySession = (session: SyncAuthSession | null) => {
       if (mounted) {
+        setCloudSyncSession(session)
         setCloudSyncOnline(isSyncSessionOnline(session))
+        setProfileTransferShareAllowed(canShareProfileTransfer(session))
       }
     }
     applySession(loadSyncAuthSession())
     void fetchSyncAuthSession().then(applySession).catch(() => {
-      if (mounted) setCloudSyncOnline(false)
+      if (mounted) {
+        setCloudSyncSession(null)
+        setCloudSyncOnline(false)
+        setProfileTransferShareAllowed(false)
+      }
     })
     const handleSyncAuthChanged = (event: Event) => {
       applySession((event as CustomEvent<SyncAuthSession | null>).detail || null)
@@ -449,8 +457,12 @@ export function BrowserListPage() {
         const isBusy = isProfileBusy(record.profileId)
         const isSyncMaster = isWindowSyncMaster(record.profileId)
         const disabledBySync = isSyncMaster
-        const canExportCookies = record.running && record.debugReady
+        const cookieExportBlockedBySharePermission = Boolean(cloudSyncSession?.authorized && !profileTransferShareAllowed)
+        const canExportCookies = record.running && record.debugReady && !cookieExportBlockedBySharePermission
         const canClearCookies = !record.running || record.debugReady
+        const exportCookieTitle = cookieExportBlockedBySharePermission
+          ? '当前账号或设备未开通实例流转分享权限，无法导出 Cookie'
+          : getCookieActionTitle(record, 'export')
 
         return (
           <BrowserProfileActions
@@ -466,7 +478,7 @@ export function BrowserListPage() {
             isBusy={isBusy}
             canExportCookies={canExportCookies}
             canClearCookies={canClearCookies}
-            exportCookieTitle={getCookieActionTitle(record, 'export')}
+            exportCookieTitle={exportCookieTitle}
             clearCookieTitle={getCookieActionTitle(record, 'clear')}
             onStart={handleStart}
             onStop={handleStop}
@@ -590,8 +602,12 @@ export function BrowserListPage() {
                 const isBusy = isProfileBusy(record.profileId)
                 const isSyncMaster = isWindowSyncMaster(record.profileId)
                 const disabledBySync = isSyncMaster
-                const canExportCookies = record.running && record.debugReady
+                const cookieExportBlockedBySharePermission = Boolean(cloudSyncSession?.authorized && !profileTransferShareAllowed)
+                const canExportCookies = record.running && record.debugReady && !cookieExportBlockedBySharePermission
                 const canClearCookies = !record.running || record.debugReady
+                const exportCookieTitle = cookieExportBlockedBySharePermission
+                  ? '当前账号或设备未开通实例流转分享权限，无法导出 Cookie'
+                  : getCookieActionTitle(record, 'export')
 
                 return (
                   <div
@@ -658,7 +674,7 @@ export function BrowserListPage() {
                         isBusy={isBusy}
                         canExportCookies={canExportCookies}
                         canClearCookies={canClearCookies}
-                        exportCookieTitle={getCookieActionTitle(record, 'export')}
+                        exportCookieTitle={exportCookieTitle}
                         clearCookieTitle={getCookieActionTitle(record, 'clear')}
                         onStart={handleStart}
                         onStop={handleStop}
@@ -734,6 +750,7 @@ export function BrowserListPage() {
         }}
         profiles={profiles}
         selectedProfileIds={selectedProfileIds}
+        canShare={profileTransferShareAllowed}
         onRestored={() => {
           void loadProfiles({ silent: true, syncRuntimeState: true })
           void loadGroups()

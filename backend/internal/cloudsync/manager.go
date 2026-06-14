@@ -248,6 +248,9 @@ func (m *Manager) CreateBackupShare(ctx context.Context, input BackupShareCreate
 	if input.BackupID == "" {
 		return BackupShareCreateResult{}, errors.New("backup id missing")
 	}
+	if !session.User.CanShareProfileTransfer && !session.Device.CanShareProfileTransfer {
+		return BackupShareCreateResult{}, errors.New("当前账号或设备未开通实例流转分享权限")
+	}
 	var result BackupShareCreateResult
 	err = m.withTokenRefresh(ctx, session, func() error {
 		next, err := m.client.CreateBackupShare(ctx, session, input)

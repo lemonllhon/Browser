@@ -76,6 +76,21 @@ func (a *App) CloudSyncCreateProfileTransferShare(input ProfileTransferShareCrea
 	}
 
 	manager := a.ensureCloudSyncManager()
+	status, statusErr := manager.GetStatus()
+	if statusErr != nil {
+		a.cloudSyncEmitBackupTypeProgress(cloudSyncBackupTypeProfileTransfer, "error", 100, statusErr.Error())
+		return ProfileTransferShareCreateResult{}, statusErr
+	}
+	if !status.Authorized {
+		err := fmt.Errorf("请先授权登录同步服务后再分享实例")
+		a.cloudSyncEmitBackupTypeProgress(cloudSyncBackupTypeProfileTransfer, "error", 100, err.Error())
+		return ProfileTransferShareCreateResult{}, err
+	}
+	if !status.CanShareProfileTransfer {
+		err := fmt.Errorf("当前账号或设备未开通实例流转分享权限")
+		a.cloudSyncEmitBackupTypeProgress(cloudSyncBackupTypeProfileTransfer, "error", 100, err.Error())
+		return ProfileTransferShareCreateResult{}, err
+	}
 	ctx, cancel := a.operationContext(10 * time.Minute)
 	defer cancel()
 	a.cloudSyncEmitBackupTypeProgress(cloudSyncBackupTypeProfileTransfer, "starting", 0, "准备创建实例流转分享...")

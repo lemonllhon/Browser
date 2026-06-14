@@ -53,6 +53,16 @@ export function isSyncSessionOnline(session: SyncAuthSession | null): boolean {
   return Boolean(session?.online && session?.authorized && session.authState !== 'invalid')
 }
 
+export function canShareProfileTransfer(session: SyncAuthSession | null): boolean {
+  return Boolean(
+    session?.authorized &&
+      session.authState !== 'invalid' &&
+      (session.canShareProfileTransfer ||
+        session.user?.canShareProfileTransfer ||
+        session.device?.canShareProfileTransfer),
+  )
+}
+
 export function formatSyncUserDisplayName(session: SyncAuthSession | null, fallback = 'Admin'): string {
   const username = session?.user?.username?.trim() || ''
   const nickname = session?.user?.nickname?.trim() || ''

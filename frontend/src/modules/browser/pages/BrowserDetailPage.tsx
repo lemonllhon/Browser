@@ -18,6 +18,7 @@ import { CookieManagerCard } from '../components/CookieManagerCard'
 import { SnapshotTab } from '../components/SnapshotTab'
 import { resolveActionErrorMessage, resolveActionFeedback } from '../utils/actionErrors'
 import { getBrowserSharedDataSnapshot, refreshBrowserSharedData, useBrowserSharedData } from '../stores/browserSharedDataStore'
+import { canShareProfileTransfer, fetchSyncAuthSession, loadSyncAuthSession, SYNC_AUTH_CHANGED_EVENT, type SyncAuthSession } from '../../profile/syncAuth'
 
 const resolveRuntimeStatus = (running: boolean, debugReady: boolean) => {
   if (!running) return { variant: 'warning' as const, label: '已停止' }
@@ -69,6 +70,8 @@ export function BrowserDetailPage() {
   const [targetUrl, setTargetUrl] = useState('https://example.com')
   const [activeTab, setActiveTab] = useState<TabKey>('overview')
   const [pendingAction, setPendingAction] = useState<'starting' | 'stopping' | 'restarting' | 'switchingProxy' | null>(null)
+  const [syncSession, setSyncSession] = useState<SyncAuthSession | null>(() => loadSyncAuthSession())
+  const [profileTransferShareAllowed, setProfileTransferShareAllowed] = useState(() => canShareProfileTransfer(loadSyncAuthSession()))
   const sharedData = useBrowserSharedData(['profiles', 'proxies'])
 
   const proxyNames = useMemo(() => {
@@ -96,6 +99,28 @@ export function BrowserDetailPage() {
 
   useEffect(() => { void loadProfile() }, [id])
   useEffect(() => { void loadTabs() }, [id])
+  useEffect(() => {
+    let mounted = true
+    const applySession = (session: SyncAuthSession | null) => {
+      if (!mounted) return
+      setSyncSession(session)
+      setProfileTransferShareAllowed(canShareProfileTransfer(session))
+    }
+    applySession(loadSyncAuthSession())
+    void fetchSyncAuthSession().then(applySession).catch(() => {
+      if (!mounted) return
+      setSyncSession(null)
+      setProfileTransferShareAllowed(false)
+    })
+    const handleSyncAuthChanged = (event: Event) => {
+      applySession((event as CustomEvent<SyncAuthSession | null>).detail || null)
+    }
+    window.addEventListener(SYNC_AUTH_CHANGED_EVENT, handleSyncAuthChanged)
+    return () => {
+      mounted = false
+      window.removeEventListener(SYNC_AUTH_CHANGED_EVENT, handleSyncAuthChanged)
+    }
+  }, [])
   useEffect(() => {
     if (!sharedData.loaded.profiles) return
     setProfile(sharedData.profiles.find(item => item.profileId === id) || null)
@@ -247,6 +272,8 @@ export function BrowserDetailPage() {
   const isSwitchingProxy = pendingAction === 'switchingProxy'
   const isBusy = pendingAction !== null
   const runtimeStatus = resolveRuntimeStatus(profile.running, profile.debugReady)
+  const cookieExportBlockedBySharePermission = Boolean(syncSession?.authorized && !profileTransferShareAllowed)
+  const cookieExportDisabledReason = '当前账号或设备未开通实例流转分享权限，无法导出 Cookie'
   const currentSwitchProxyName = profile.autoProxySwitchLastProxyId ? proxyNames[profile.autoProxySwitchLastProxyId] || profile.autoProxySwitchLastProxyId : ''
 
   return (
@@ -455,6 +482,8 @@ export function BrowserDetailPage() {
             profileName={profile.profileName}
             running={profile.running}
             ready={profile.running && profile.debugReady}
+            canExportCookies={!cookieExportBlockedBySharePermission}
+            exportDisabledReason={cookieExportDisabledReason}
           />
         </div>
       )}
