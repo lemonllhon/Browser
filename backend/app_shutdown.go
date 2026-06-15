@@ -44,6 +44,10 @@ func (a *App) stopRuntimeServices() {
 			a.speedScheduler.Stop()
 			a.speedScheduler = nil
 		}
+		if a.ipHealthScheduler != nil {
+			a.ipHealthScheduler.Stop()
+			a.ipHealthScheduler = nil
+		}
 
 		a.updateRuntimeMu.Lock()
 		updateRuntime := a.updateRuntime

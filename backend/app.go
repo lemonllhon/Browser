@@ -46,6 +46,7 @@ type App struct {
 	launchCodeSvc      *launchcode.LaunchCodeService
 	launchServer       *launchcode.LaunchServer
 	speedScheduler     *browser.ProxySpeedScheduler
+	ipHealthScheduler  *proxyIPHealthScheduler
 	cloudSync          *cloudsync.Manager
 	platformRuntime    platform.Runtime
 	protoEventMu       sync.RWMutex
@@ -348,6 +349,8 @@ func (a *App) startup(ctx context.Context) {
 		a.emitBrowserProxiesUpdated,
 	)
 	a.speedScheduler.Start()
+	a.ipHealthScheduler = newProxyIPHealthScheduler(a, 15*time.Minute, proxyIPHealthFreshFor, 3)
+	a.ipHealthScheduler.Start()
 
 	go a.runPostStartupLocalDiscovery()
 	a.cloudSync.Start(ctx)
@@ -1876,6 +1879,7 @@ func (a *App) SaveBrowserProxies(proxies []BrowserProxy) error {
 		a.reconcileProfileProxyBindings()
 		a.emitBrowserProxiesUpdated()
 		a.emitProfileDataUpdated()
+		a.queueProxyIPHealthMaintenance()
 		return nil
 	}
 
@@ -1887,6 +1891,7 @@ func (a *App) SaveBrowserProxies(proxies []BrowserProxy) error {
 	a.reconcileProfileProxyBindings()
 	a.emitBrowserProxiesUpdated()
 	a.emitProfileDataUpdated()
+	a.queueProxyIPHealthMaintenance()
 	return nil
 }
 

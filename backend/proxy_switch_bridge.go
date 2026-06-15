@@ -251,14 +251,12 @@ func (b *switchingProxyBridge) ensureSwitchProxyReady(next config.BrowserProxy, 
 	if b == nil || b.app == nil || strings.TrimSpace(next.ProxyId) == "" || isDirectBrowserProxy(BrowserProxy(next)) {
 		return next
 	}
-	proxies := b.app.getLatestProxies()
-	checked := config.BrowserProxy(b.app.ensureProxyLaunchIPHealth(BrowserProxy(next), proxies))
-	if !isBrowserProxyKnownFailed(BrowserProxy(checked)) {
-		return checked
+	if !isBrowserProxyKnownFailed(BrowserProxy(next)) {
+		return next
 	}
 
-	attempted := map[string]struct{}{strings.TrimSpace(checked.ProxyId): {}}
-	current := checked
+	attempted := map[string]struct{}{strings.TrimSpace(next.ProxyId): {}}
+	current := next
 	for len(attempted) < len(candidates) {
 		remaining := make([]config.BrowserProxy, 0, len(candidates)-len(attempted))
 		for _, item := range candidates {
@@ -280,17 +278,17 @@ func (b *switchingProxyBridge) ensureSwitchProxyReady(next config.BrowserProxy, 
 		ordered := chooseSwitchProxyCandidates(remaining, current, true)
 		candidate := ordered[b.rng.Intn(len(ordered))]
 		attempted[strings.TrimSpace(candidate.ProxyId)] = struct{}{}
-		current = config.BrowserProxy(b.app.ensureProxyLaunchIPHealth(BrowserProxy(candidate), proxies))
+		current = candidate
 		if !isBrowserProxyKnownFailed(BrowserProxy(current)) {
-			logger.New("ProxySwitch").Warn("代理池节点健康检查失败，已降级切换候选",
+			logger.New("ProxySwitch").Warn("代理池节点缓存标记失败，已降级切换候选",
 				logger.F("profile_id", b.profileID),
-				logger.F("failed_proxy_id", checked.ProxyId),
+				logger.F("failed_proxy_id", next.ProxyId),
 				logger.F("fallback_proxy_id", current.ProxyId),
 			)
 			return current
 		}
 	}
-	return checked
+	return next
 }
 
 func (b *switchingProxyBridge) pickNextGroupCandidates(candidates []config.BrowserProxy, currentGroup string) []config.BrowserProxy {

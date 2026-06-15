@@ -93,6 +93,43 @@ func TestManagerDeleteDefaultCorePromotesRemainingDAOCore(t *testing.T) {
 	}
 }
 
+func TestSQLiteProxyDAOUpsertClearsProbeCacheWhenConfigChanges(t *testing.T) {
+	db := newSQLiteBrowserTestDB(t)
+	dao := NewSQLiteProxyDAO(db.GetConn())
+
+	if err := dao.Upsert(Proxy{ProxyId: "proxy-1", ProxyName: "Proxy 1", ProxyConfig: "http://127.0.0.1:1000"}); err != nil {
+		t.Fatalf("保存代理失败: %v", err)
+	}
+	if err := dao.UpdateSpeedResult("proxy-1", true, 123, "2026-01-01T00:00:00Z"); err != nil {
+		t.Fatalf("保存测速结果失败: %v", err)
+	}
+	if err := dao.UpdateIPHealthResult("proxy-1", `{"ok":true,"country":"US"}`); err != nil {
+		t.Fatalf("保存 IP 健康结果失败: %v", err)
+	}
+
+	if err := dao.Upsert(Proxy{ProxyId: "proxy-1", ProxyName: "Proxy 1", ProxyConfig: "http://127.0.0.1:1000"}); err != nil {
+		t.Fatalf("同配置更新代理失败: %v", err)
+	}
+	list, err := dao.List()
+	if err != nil {
+		t.Fatalf("查询代理失败: %v", err)
+	}
+	if len(list) != 1 || list[0].LastLatencyMs != 123 || !list[0].LastTestOk || list[0].LastIPHealthJSON == "" {
+		t.Fatalf("同配置更新不应清理缓存: %#v", list)
+	}
+
+	if err := dao.Upsert(Proxy{ProxyId: "proxy-1", ProxyName: "Proxy 1", ProxyConfig: "http://127.0.0.1:2000"}); err != nil {
+		t.Fatalf("变更配置更新代理失败: %v", err)
+	}
+	list, err = dao.List()
+	if err != nil {
+		t.Fatalf("再次查询代理失败: %v", err)
+	}
+	if len(list) != 1 || list[0].LastLatencyMs != -1 || list[0].LastTestOk || list[0].LastTestedAt != "" || list[0].LastIPHealthJSON != "" {
+		t.Fatalf("配置变化应清理测速/IP 健康缓存: %#v", list)
+	}
+}
+
 func TestSQLiteGroupDAODeleteMovesChildrenAndProfilesInTransaction(t *testing.T) {
 	db := newSQLiteBrowserTestDB(t)
 	groupDAO := NewSQLiteGroupDAO(db.GetConn())

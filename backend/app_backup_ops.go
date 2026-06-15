@@ -423,6 +423,10 @@ func (a *App) backupStopRuntimeForMaintenance() {
 		a.speedScheduler.Stop()
 		a.speedScheduler = nil
 	}
+	if a.ipHealthScheduler != nil {
+		a.ipHealthScheduler.Stop()
+		a.ipHealthScheduler = nil
+	}
 }
 
 func (a *App) backupReloadAfterMutation() error {
@@ -477,6 +481,8 @@ func (a *App) backupReloadAfterMutation() error {
 			a.emitBrowserProxiesUpdated,
 		)
 		a.speedScheduler.Start()
+		a.ipHealthScheduler = newProxyIPHealthScheduler(a, 15*time.Minute, proxyIPHealthFreshFor, 3)
+		a.ipHealthScheduler.Start()
 	}
 	return nil
 }

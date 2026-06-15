@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const launchIPHealthFreshFor = 30 * time.Minute
+const proxyIPHealthFreshFor = 30 * time.Minute
 
 func (a *App) prepareProfileProxyForLaunch(profile *BrowserProfile, proxies []BrowserProxy) {
 	if a == nil || profile == nil || profile.AutoProxySwitchEnabled {
@@ -25,7 +25,6 @@ func (a *App) prepareProfileProxyForLaunch(profile *BrowserProfile, proxies []Br
 		return
 	}
 
-	current = a.ensureProxyLaunchIPHealth(current, proxies)
 	if !isBrowserProxyKnownFailed(current) {
 		return
 	}
@@ -78,16 +77,15 @@ func (a *App) profileLaunchProxyCountry(profile *BrowserProfile, proxies []Brows
 	if !ok {
 		return ""
 	}
-	item = a.ensureProxyLaunchIPHealth(item, proxies)
 	return proxyHealthCountryCode(item)
 }
 
-func (a *App) ensureProxyLaunchIPHealth(item BrowserProxy, proxies []BrowserProxy) BrowserProxy {
+func (a *App) refreshProxyIPHealthIfStale(item BrowserProxy, proxies []BrowserProxy) (BrowserProxy, bool) {
 	if a == nil || strings.TrimSpace(item.ProxyId) == "" || isDirectBrowserProxy(item) {
-		return item
+		return item, false
 	}
-	if hasFreshProxyIPHealth(item, launchIPHealthFreshFor) {
-		return item
+	if hasFreshProxyIPHealth(item, proxyIPHealthFreshFor) {
+		return item, false
 	}
 	previousCountry := proxyLastKnownCountryCode(item)
 	data, err := proxy.FetchIPPureInfoWithClash(item.ProxyId, proxies, a.xrayMgr, a.singboxMgr, a.clashBridgeMgr)
@@ -103,10 +101,7 @@ func (a *App) ensureProxyLaunchIPHealth(item BrowserProxy, proxies []BrowserProx
 	if marshalErr == nil && a.updateProxyIPHealthCache(item.ProxyId, string(payload)) {
 		changed = true
 	}
-	if changed {
-		a.emitBrowserProxiesUpdated()
-	}
-	return item
+	return item, changed
 }
 
 func (a *App) updateProxyIPHealthCache(proxyID string, payload string) bool {
@@ -114,15 +109,17 @@ func (a *App) updateProxyIPHealthCache(proxyID string, payload string) bool {
 		return false
 	}
 	changed := false
-	for i := range a.config.Browser.Proxies {
-		if strings.EqualFold(strings.TrimSpace(a.config.Browser.Proxies[i].ProxyId), strings.TrimSpace(proxyID)) {
-			if a.config.Browser.Proxies[i].LastIPHealthJSON != payload {
-				a.config.Browser.Proxies[i].LastIPHealthJSON = payload
-				changed = true
+	if a.config != nil {
+		for i := range a.config.Browser.Proxies {
+			if strings.EqualFold(strings.TrimSpace(a.config.Browser.Proxies[i].ProxyId), strings.TrimSpace(proxyID)) {
+				if a.config.Browser.Proxies[i].LastIPHealthJSON != payload {
+					a.config.Browser.Proxies[i].LastIPHealthJSON = payload
+					changed = true
+				}
 			}
 		}
 	}
-	if a.browserMgr != nil {
+	if a.browserMgr != nil && a.browserMgr.Config != nil {
 		for i := range a.browserMgr.Config.Browser.Proxies {
 			if strings.EqualFold(strings.TrimSpace(a.browserMgr.Config.Browser.Proxies[i].ProxyId), strings.TrimSpace(proxyID)) {
 				if a.browserMgr.Config.Browser.Proxies[i].LastIPHealthJSON != payload {
