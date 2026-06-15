@@ -11,7 +11,7 @@ import { BrowserCoreEditModal } from '../components/browser-list/BrowserCoreEdit
 import { BrowserWindowSyncLayoutModal, BrowserWindowSyncModal, BrowserWindowSyncSettingsModal } from '../components/browser-list/BrowserWindowSyncModals'
 import { BrowserListFeedbackModals } from '../components/browser-list/BrowserListFeedbackModals'
 import { CopyProfileNameButton, KeywordInlineRow, LaunchCodeCell } from '../components/browser-list/BrowserListCells'
-import { BrowserListPagination } from '../components/browser-list/BrowserListPagination'
+import { BrowserListPagination, normalizeBrowserListPageSize } from '../components/browser-list/BrowserListPagination'
 import { BrowserBatchToolbar } from '../components/browser-list/BrowserBatchToolbar'
 import { BrowserProfileActions } from '../components/browser-list/BrowserProfileActions'
 import { useBrowserProfileOrderDnD } from '../hooks/useBrowserProfileOrderDnD'
@@ -40,6 +40,17 @@ import { canShareProfileTransfer, fetchSyncAuthSession, loadSyncAuthSession, ref
 import { formatInstanceMarkerLabel, formatTime, getCookieActionTitle, resolveProfileStatus } from '../utils/browserListFormat'
 import { filterAndSortBrowserProfiles, getBrowserProfileCoreLabel, resolveBrowserProfileCore } from '../utils/browserListFilters'
 import { getBrowserProfileProxyDisplayName } from '../utils/browserListProxyDisplay'
+
+const BROWSER_LIST_PAGE_SIZE_STORAGE_KEY = 'browser:listPageSize:v1'
+
+const readStoredBrowserListPageSize = () => {
+  try {
+    return normalizeBrowserListPageSize(Number(localStorage.getItem(BROWSER_LIST_PAGE_SIZE_STORAGE_KEY)))
+  } catch {
+    return 5
+  }
+}
+
 export function BrowserListPage() {
   const {
     viewMode,
@@ -99,7 +110,15 @@ export function BrowserListPage() {
   const [backupDemoTab, setBackupDemoTab] = useState<BackupRestoreDemoTab | null>(null)
   const [batchRandomModalOpen, setBatchRandomModalOpen] = useState(false)
   const [currentPage, setCurrentPage] = useState(1)
-  const [pageSize, setPageSize] = useState(5)
+  const [pageSize, setPageSizeState] = useState(readStoredBrowserListPageSize)
+
+  const setPageSize = useCallback((nextPageSize: number) => {
+    const normalized = normalizeBrowserListPageSize(nextPageSize)
+    setPageSizeState(normalized)
+    try {
+      localStorage.setItem(BROWSER_LIST_PAGE_SIZE_STORAGE_KEY, String(normalized))
+    } catch { /* ignore */ }
+  }, [])
 
   // 关键字弹窗
   const [kwModal, setKwModal] = useState<{ open: boolean; profile: BrowserProfile | null }>({ open: false, profile: null })
@@ -480,7 +499,12 @@ export function BrowserListPage() {
       key: 'keywords',
       title: '关键字',
       width: 200,
-      render: (value) => <KeywordInlineRow keywords={Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []} />,
+      render: (value, record) => (
+        <KeywordInlineRow
+          keywords={Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []}
+          onDoubleClick={() => openKwModal(record)}
+        />
+      ),
     },
     {
       key: 'updatedAt',
@@ -757,7 +781,7 @@ export function BrowserListPage() {
                     <div className="border-t border-[var(--color-border-muted)]/50 pt-2 flex items-start gap-2 flex-1 min-h-0">
                       <span className="text-xs font-medium text-[var(--color-text-primary)] shrink-0 pt-0.5">系统关键字</span>
                       <div className="flex-1 min-h-0 overflow-y-auto pr-1">
-                        <KeywordInlineRow keywords={record.keywords || []} />
+                        <KeywordInlineRow keywords={record.keywords || []} onDoubleClick={() => openKwModal(record)} />
                       </div>
                     </div>
                   </div>

@@ -465,7 +465,7 @@ export function BrowserEditPage() {
           </div>
           {formData.autoProxySwitchEnabled && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
-              <FormItem label="轮询代理池分组" hint="留空则从全部代理池节点中随机切换">
+              <FormItem label="轮询代理池分组" hint="留空为全部代理池节点；按代理分组切换仅在全部节点时可用">
                 <Select
                   value={formData.autoProxySwitchGroupName || ''}
                   onChange={e => handleAutoProxySwitchGroupChange(e.target.value)}
@@ -501,7 +501,7 @@ export function BrowserEditPage() {
                 <div className="md:col-span-2 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-primary)] p-3">
                   <div>
                     <p className="text-sm font-medium text-[var(--color-text-primary)]">按代理分组切换</p>
-                    <p className="text-xs text-[var(--color-text-muted)] mt-1">启用后每次切换都会先换到另一个代理分组，再从该分组内随机选择节点。</p>
+                    <p className="text-xs text-[var(--color-text-muted)] mt-1">仅适用于全部代理池节点；启用后每次切换都会先换到另一个代理分组，再从该分组内随机选择节点。</p>
                   </div>
                   <Button
                     type="button"

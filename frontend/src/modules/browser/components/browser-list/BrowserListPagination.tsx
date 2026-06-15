@@ -9,7 +9,11 @@ interface BrowserListPaginationProps {
   onPageSizeChange: (pageSize: number) => void
 }
 
-const PAGE_SIZE_OPTIONS = [5, 10, 15, 20]
+export const BROWSER_LIST_PAGE_SIZE_OPTIONS = [5, 10, 15, 20, 50, 100]
+
+export function normalizeBrowserListPageSize(value: number) {
+  return BROWSER_LIST_PAGE_SIZE_OPTIONS.includes(value) ? value : 5
+}
 
 export function BrowserListPagination({
   currentPage,
@@ -29,8 +33,8 @@ export function BrowserListPagination({
         <span className="text-xs text-[var(--color-text-muted)]">每页</span>
         <Select
           value={String(pageSize)}
-          onChange={event => onPageSizeChange(Number(event.target.value) || 5)}
-          options={PAGE_SIZE_OPTIONS.map(value => ({ value: String(value), label: `${value} 条` }))}
+          onChange={event => onPageSizeChange(normalizeBrowserListPageSize(Number(event.target.value)))}
+          options={BROWSER_LIST_PAGE_SIZE_OPTIONS.map(value => ({ value: String(value), label: `${value} 条` }))}
           className="w-24"
         />
         <span className="text-xs text-[var(--color-text-muted)]">共 {total} 条</span>

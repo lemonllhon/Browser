@@ -90,7 +90,7 @@ export function CopyProfileNameButton({ name }: { name: string }) {
   )
 }
 
-export function KeywordInlineRow({ keywords }: { keywords: string[] }) {
+export function KeywordInlineRow({ keywords, onDoubleClick }: { keywords: string[]; onDoubleClick?: () => void }) {
   const [expanded, setExpanded] = useState(false)
   const cRef = useRef<HTMLDivElement | null>(null)
   const [isOverflowing, setIsOverflowing] = useState(false)
@@ -102,11 +102,23 @@ export function KeywordInlineRow({ keywords }: { keywords: string[] }) {
   }, [cRef, keywords])
 
   if (!keywords?.length) {
-    return <span className="text-xs text-[var(--color-text-muted)] italic">暂无关键字</span>
+    return (
+      <span
+        className={`text-xs text-[var(--color-text-muted)] italic ${onDoubleClick ? 'cursor-pointer' : ''}`}
+        title={onDoubleClick ? '双击编辑关键字' : undefined}
+        onDoubleClick={onDoubleClick}
+      >
+        暂无关键字
+      </span>
+    )
   }
 
   return (
-    <div className="flex items-start gap-4 w-full">
+    <div
+      className={`flex items-start gap-4 w-full ${onDoubleClick ? 'cursor-pointer' : ''}`}
+      title={onDoubleClick ? '双击编辑关键字' : undefined}
+      onDoubleClick={onDoubleClick}
+    >
       <div
         ref={cRef}
         className={`flex flex-wrap gap-2 flex-1 transition-all duration-300 ${expanded ? '' : 'overflow-hidden max-h-[32px]'}`}
@@ -126,7 +138,11 @@ export function KeywordInlineRow({ keywords }: { keywords: string[] }) {
       </div>
       {isOverflowing && (
         <button
-          onClick={() => setExpanded(!expanded)}
+          onClick={(event) => {
+            event.stopPropagation()
+            setExpanded(!expanded)
+          }}
+          onDoubleClick={event => event.stopPropagation()}
           className="shrink-0 flex items-center gap-1 text-xs font-medium text-[var(--color-accent)] hover:text-indigo-400 mt-1 focus:outline-none"
         >
           {expanded ? (

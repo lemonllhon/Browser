@@ -148,6 +148,127 @@ func TestStartProfileSwitchBridgePersistsInitialProxy(t *testing.T) {
 	}
 }
 
+func TestStartProfileSwitchBridgeReusesLastHealthyProxy(t *testing.T) {
+	app := newRuntimeStateTestApp(t.TempDir())
+	profileID := "profile-switch-reuse"
+	profile := &BrowserProfile{
+		ProfileId:                    profileID,
+		ProfileName:                  "Switch Reuse",
+		AutoProxySwitchEnabled:       true,
+		AutoProxySwitchMode:          "manual",
+		AutoProxySwitchIntervalM:     5,
+		AutoProxySwitchLastProxyId:   "p1",
+		AutoProxySwitchRotateByGroup: false,
+	}
+	app.browserMgr.Profiles[profileID] = profile
+	profileDAO := &profileDAOListStub{profiles: []*BrowserProfile{profile}}
+	app.browserMgr.ProfileDAO = profileDAO
+	app.browserMgr.ProxyDAO = &proxyDAOListStub{proxies: []BrowserProxy{
+		{ProxyId: "p1", ProxyName: "Proxy 1", ProxyConfig: "http://127.0.0.1:18080", LastTestOk: true, LastIPHealthJSON: testProxyHealthJSON(true, "US")},
+		{ProxyId: "p2", ProxyName: "Proxy 2", ProxyConfig: "http://127.0.0.1:18081", LastTestOk: true, LastIPHealthJSON: testProxyHealthJSON(true, "US")},
+	}}
+
+	proxyURL, err := app.startProfileSwitchBridge(profile)
+	if err != nil {
+		t.Fatalf("startProfileSwitchBridge returned error: %v", err)
+	}
+	defer app.releaseProfileSwitchBridge(profileID)
+	if !strings.HasPrefix(proxyURL, "http://127.0.0.1:") {
+		t.Fatalf("unexpected switch proxy url: %s", proxyURL)
+	}
+	if profile.AutoProxySwitchLastProxyId != "p1" {
+		t.Fatalf("expected profile snapshot to reuse p1, got %q", profile.AutoProxySwitchLastProxyId)
+	}
+	persisted, err := profileDAO.GetById(profileID)
+	if err != nil {
+		t.Fatalf("expected persisted profile: %v", err)
+	}
+	if persisted.AutoProxySwitchLastProxyId != "p1" {
+		t.Fatalf("expected persisted proxy p1, got %q", persisted.AutoProxySwitchLastProxyId)
+	}
+}
+
+func TestStartProfileSwitchBridgeFallsBackFromFailedLastProxyByCountry(t *testing.T) {
+	app := newRuntimeStateTestApp(t.TempDir())
+	profileID := "profile-switch-fallback"
+	profile := &BrowserProfile{
+		ProfileId:                    profileID,
+		ProfileName:                  "Switch Fallback",
+		AutoProxySwitchEnabled:       true,
+		AutoProxySwitchMode:          "manual",
+		AutoProxySwitchIntervalM:     5,
+		AutoProxySwitchLastProxyId:   "failed-us",
+		AutoProxySwitchRotateByGroup: false,
+	}
+	app.browserMgr.Profiles[profileID] = profile
+	profileDAO := &profileDAOListStub{profiles: []*BrowserProfile{profile}}
+	app.browserMgr.ProfileDAO = profileDAO
+	app.browserMgr.ProxyDAO = &proxyDAOListStub{proxies: []BrowserProxy{
+		{ProxyId: "failed-us", ProxyName: "US Failed", ProxyConfig: "http://127.0.0.1:18080", LastTestedAt: time.Now().Format(time.RFC3339), LastTestOk: false, LastIPHealthJSON: testProxyHealthJSON(true, "US")},
+		{ProxyId: "us-ok", ProxyName: "US OK", ProxyConfig: "http://127.0.0.1:18081", LastTestOk: true, LastIPHealthJSON: testProxyHealthJSON(true, "US")},
+		{ProxyId: "jp-ok", ProxyName: "JP OK", ProxyConfig: "http://127.0.0.1:18082", LastTestOk: true, LastIPHealthJSON: testProxyHealthJSON(true, "JP")},
+	}}
+
+	proxyURL, err := app.startProfileSwitchBridge(profile)
+	if err != nil {
+		t.Fatalf("startProfileSwitchBridge returned error: %v", err)
+	}
+	defer app.releaseProfileSwitchBridge(profileID)
+	if !strings.HasPrefix(proxyURL, "http://127.0.0.1:") {
+		t.Fatalf("unexpected switch proxy url: %s", proxyURL)
+	}
+	if profile.AutoProxySwitchLastProxyId != "us-ok" {
+		t.Fatalf("expected same-country fallback us-ok, got %q", profile.AutoProxySwitchLastProxyId)
+	}
+	persisted, err := profileDAO.GetById(profileID)
+	if err != nil {
+		t.Fatalf("expected persisted profile: %v", err)
+	}
+	if persisted.AutoProxySwitchLastProxyId != "us-ok" {
+		t.Fatalf("expected persisted proxy us-ok, got %q", persisted.AutoProxySwitchLastProxyId)
+	}
+}
+
+func TestStartProfileSwitchBridgeRotateByGroupDoesNotReuseLastProxy(t *testing.T) {
+	app := newRuntimeStateTestApp(t.TempDir())
+	profileID := "profile-switch-rotate-group"
+	profile := &BrowserProfile{
+		ProfileId:                    profileID,
+		ProfileName:                  "Switch Rotate Group",
+		AutoProxySwitchEnabled:       true,
+		AutoProxySwitchMode:          "manual",
+		AutoProxySwitchIntervalM:     5,
+		AutoProxySwitchLastProxyId:   "p1",
+		AutoProxySwitchRotateByGroup: true,
+	}
+	app.browserMgr.Profiles[profileID] = profile
+	profileDAO := &profileDAOListStub{profiles: []*BrowserProfile{profile}}
+	app.browserMgr.ProfileDAO = profileDAO
+	app.browserMgr.ProxyDAO = &proxyDAOListStub{proxies: []BrowserProxy{
+		{ProxyId: "p1", ProxyName: "Proxy 1", ProxyConfig: "http://127.0.0.1:18080", GroupName: "A", LastTestOk: true},
+		{ProxyId: "p2", ProxyName: "Proxy 2", ProxyConfig: "http://127.0.0.1:18081", GroupName: "B", LastTestOk: true},
+	}}
+
+	proxyURL, err := app.startProfileSwitchBridge(profile)
+	if err != nil {
+		t.Fatalf("startProfileSwitchBridge returned error: %v", err)
+	}
+	defer app.releaseProfileSwitchBridge(profileID)
+	if !strings.HasPrefix(proxyURL, "http://127.0.0.1:") {
+		t.Fatalf("unexpected switch proxy url: %s", proxyURL)
+	}
+	if profile.AutoProxySwitchLastProxyId != "p2" {
+		t.Fatalf("expected rotate-by-group startup to select p2, got %q", profile.AutoProxySwitchLastProxyId)
+	}
+	persisted, err := profileDAO.GetById(profileID)
+	if err != nil {
+		t.Fatalf("expected persisted profile: %v", err)
+	}
+	if persisted.AutoProxySwitchLastProxyId != "p2" {
+		t.Fatalf("expected persisted proxy p2, got %q", persisted.AutoProxySwitchLastProxyId)
+	}
+}
+
 func TestApplyAutoLocaleFingerprintArgsUsesProxyCountry(t *testing.T) {
 	got := applyAutoLocaleFingerprintArgs([]string{"--fingerprint=123"}, "United States")
 	if !containsLaunchArg(got, "--lang=en-US") {

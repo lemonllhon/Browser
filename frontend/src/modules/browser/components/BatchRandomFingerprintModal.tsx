@@ -409,7 +409,7 @@ export function BatchRandomFingerprintModal({
           )}
           {proxyMode === 'autoSwitch' && (
             <>
-              <FormItem label="轮询代理池分组" hint="留空为全部节点">
+              <FormItem label="轮询代理池分组" hint="留空为全部节点；按代理分组轮换仅在全部节点时可用">
                 <Select
                   value={autoProxySwitchGroupName}
                   onChange={event => {
@@ -448,7 +448,7 @@ export function BatchRandomFingerprintModal({
                     checked={autoProxySwitchRotateByGroup}
                     onChange={event => setAutoProxySwitchRotateByGroup(event.target.checked)}
                   />
-                  按代理分组轮换
+                  按代理分组轮换（仅全部节点）
                 </label>
               )}
             </>

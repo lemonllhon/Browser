@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Plus, Trash2 } from 'lucide-react'
+import { Copy, Plus, Trash2 } from 'lucide-react'
 import { Button, Input, Modal, toast } from '../../../shared/components'
 import { setProfileKeywords } from '../api'
 
@@ -30,6 +30,21 @@ export function KeywordsModal({ profileId, profileName, initialKeywords, open, o
   const removeItem = (i: number) =>
     setItems(prev => prev.length === 1 ? [''] : prev.filter((_, idx) => idx !== i))
 
+  const copyableKeywords = items.map(s => s.trim()).filter(Boolean)
+
+  const handleCopyKeywords = async () => {
+    if (copyableKeywords.length === 0) {
+      toast.error('暂无可复制关键字')
+      return
+    }
+    try {
+      await navigator.clipboard.writeText(copyableKeywords.join('\n'))
+      toast.success('关键字已复制')
+    } catch {
+      toast.error('复制失败')
+    }
+  }
+
   const handleSave = async () => {
     const keywords = items.map(s => s.trim()).filter(Boolean)
     setSaving(true)
@@ -53,6 +68,10 @@ export function KeywordsModal({ profileId, profileName, initialKeywords, open, o
       width="420px"
       footer={
         <>
+          <Button variant="secondary" onClick={handleCopyKeywords} disabled={copyableKeywords.length === 0}>
+            <Copy className="w-4 h-4" />
+            复制全部
+          </Button>
           <Button variant="secondary" onClick={onClose}>取消</Button>
           <Button onClick={handleSave} loading={saving}>保存</Button>
         </>

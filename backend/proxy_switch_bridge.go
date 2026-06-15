@@ -207,12 +207,15 @@ func (b *switchingProxyBridge) pickSwitchProxyCandidate(candidates []config.Brow
 		currentForSelection = current
 		hasCurrentForSelection = true
 	} else if lastProxyID != "" {
-		for _, item := range b.app.getLatestProxies() {
+		for _, item := range candidates {
 			if strings.EqualFold(strings.TrimSpace(item.ProxyId), lastProxyID) {
 				currentID = item.ProxyId
 				currentConfig = item.ProxyConfig
 				currentForSelection = item
 				hasCurrentForSelection = true
+				if !b.rotateByGroup && !isBrowserProxyKnownFailed(BrowserProxy(item)) {
+					return item, currentID, currentConfig, true
+				}
 				break
 			}
 		}
