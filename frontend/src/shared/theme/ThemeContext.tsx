@@ -19,7 +19,7 @@ export function ThemeProvider({ children, defaultTheme = DEFAULT_THEME }: ThemeP
   const [theme, setThemeState] = useState<ThemeType>(() => {
     // 从 localStorage 读取保存的主题
     const saved = localStorage.getItem(THEME_STORAGE_KEY)
-    if (saved && ['dark', 'light', 'cream', 'mint', 'ocean'].includes(saved)) {
+    if (saved && ['dark', 'light', 'cream', 'mint', 'ocean', 'cinnabar', 'inkpurple'].includes(saved)) {
       return saved as ThemeType
     }
     return defaultTheme

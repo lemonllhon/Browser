@@ -1,0 +1,31 @@
+/* 烟墨紫 - 沉静雅致的紫 */
+
+[data-theme='inkpurple'] {
+  --color-bg-base: #141019;
+  --color-bg-surface: #1f1828;
+  --color-bg-elevated: #2b2235;
+  --color-bg-muted: #342942;
+  --color-bg-subtle: #1b1523;
+
+  --color-border-default: #3f344b;
+  --color-border-muted: #30263c;
+  --color-border-strong: #5b4b6b;
+
+  --color-text-primary: #f5effa;
+  --color-text-secondary: #c9bbd8;
+  --color-text-muted: #9484a3;
+  --color-text-inverse: #17111e;
+
+  --color-accent: #a78bfa;
+  --color-accent-hover: #c4b5fd;
+  --color-accent-muted: #2f2540;
+
+  --color-success: #6ee7b7;
+  --color-warning: #f6c453;
+  --color-error: #fb7185;
+  --color-info: #93c5fd;
+
+  --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.42);
+  --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.5);
+  --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.62);
+}

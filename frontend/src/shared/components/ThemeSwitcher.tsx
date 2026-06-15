@@ -12,6 +12,8 @@ const themePreview: Record<ThemeType, { bg: string; sidebar: string; accent: str
   cream: { bg: '#faf7f2', sidebar: '#fffdf8', accent: '#8b7355' },
   mint: { bg: '#f1f7ed', sidebar: '#fbfff8', accent: '#3f7f45' },
   ocean: { bg: '#eef7ff', sidebar: '#f8fcff', accent: '#1479b8' },
+  cinnabar: { bg: '#fff3ef', sidebar: '#fffaf7', accent: '#b83a2f' },
+  inkpurple: { bg: '#141019', sidebar: '#1f1828', accent: '#a78bfa' },
 }
 
 export function ThemeSwitcher({ className }: ThemeSwitcherProps) {
@@ -19,7 +21,7 @@ export function ThemeSwitcher({ className }: ThemeSwitcherProps) {
 
   return (
     <div className={clsx('space-y-4', className)}>
-      <div className="grid grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3">
         {themeConfigs.map((config) => {
           const isActive = theme === config.id
           const preview = themePreview[config.id]

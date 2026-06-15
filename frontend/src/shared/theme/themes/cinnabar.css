@@ -1,0 +1,31 @@
+/* 朱砂红 - 温润有力的红 */
+
+[data-theme='cinnabar'] {
+  --color-bg-base: #fff3ef;
+  --color-bg-surface: #fffaf7;
+  --color-bg-elevated: #ffffff;
+  --color-bg-muted: #ffe2da;
+  --color-bg-subtle: #fff6f2;
+
+  --color-border-default: #efb7ab;
+  --color-border-muted: #f8d7cf;
+  --color-border-strong: #dc8072;
+
+  --color-text-primary: #3e1f1a;
+  --color-text-secondary: #6a3b32;
+  --color-text-muted: #9b746c;
+  --color-text-inverse: #ffffff;
+
+  --color-accent: #b83a2f;
+  --color-accent-hover: #9c2f27;
+  --color-accent-muted: #ffe2da;
+
+  --color-success: #3f7f45;
+  --color-warning: #b7791f;
+  --color-error: #b83a2f;
+  --color-info: #526ab3;
+
+  --shadow-sm: 0 1px 2px 0 rgb(62 31 26 / 0.05);
+  --shadow-md: 0 4px 6px -1px rgb(62 31 26 / 0.08);
+  --shadow-lg: 0 10px 15px -3px rgb(62 31 26 / 0.1);
+}
