@@ -29,6 +29,7 @@ type switchingProxyBridge struct {
 	mode          string
 	interval      time.Duration
 	rotateByGroup bool
+	lastProxyID   string
 	proxyURL      string
 	controlToken  string
 
@@ -36,6 +37,7 @@ type switchingProxyBridge struct {
 	listener net.Listener
 
 	mu          sync.RWMutex
+	switchMu    sync.Mutex
 	current     config.BrowserProxy
 	hasCurrent  bool
 	generation  uint64
@@ -62,6 +64,7 @@ func newSwitchingProxyBridge(app *App, profile *BrowserProfile) *switchingProxyB
 		mode:          normalizeProxySwitchMode(profile.AutoProxySwitchMode),
 		interval:      time.Duration(intervalM) * time.Minute,
 		rotateByGroup: profile.AutoProxySwitchRotateByGroup && strings.TrimSpace(profile.AutoProxySwitchGroupName) == "",
+		lastProxyID:   strings.TrimSpace(profile.AutoProxySwitchLastProxyId),
 		controlToken:  newSwitchProxyControlToken(),
 		stopped:       make(chan struct{}),
 		rng:           rand.New(rand.NewSource(time.Now().UnixNano())),
@@ -124,26 +127,106 @@ func (b *switchingProxyBridge) switchNow() error {
 		return fmt.Errorf("代理池分组 %q 没有可用代理", b.groupName)
 	}
 
-	b.mu.Lock()
+	b.switchMu.Lock()
+	defer b.switchMu.Unlock()
 
-	currentID := ""
-	currentConfig := ""
+	next, currentID, currentConfig, ok := b.pickSwitchProxyCandidate(candidates)
+	if !ok {
+		return fmt.Errorf("代理池分组 %q 没有可用代理", b.groupName)
+	}
+	next = b.ensureSwitchProxyReady(next, candidates)
+
+	b.mu.Lock()
+	if !b.hasCurrent && b.lastProxyID != "" && currentID == "" {
+		currentID = b.lastProxyID
+	}
 	if b.hasCurrent {
 		currentID = b.current.ProxyId
 		currentConfig = b.current.ProxyConfig
 	}
+	b.current = next
+	b.hasCurrent = true
+	b.lastProxyID = next.ProxyId
+	changed := currentID != "" && (currentID != next.ProxyId || strings.TrimSpace(currentConfig) != strings.TrimSpace(next.ProxyConfig))
+	shouldSync := next.ProxyId != "" && (currentID == "" || currentID != next.ProxyId || strings.TrimSpace(currentConfig) != strings.TrimSpace(next.ProxyConfig))
+	closeBeforeGeneration := b.generation
+	if changed {
+		b.generation++
+		closeBeforeGeneration = b.generation
+	}
+	if currentID != "" {
+		b.recent = append(b.recent, currentID)
+		limit := len(candidates) - 1
+		if limit > 20 {
+			limit = 20
+		}
+		if limit < 1 {
+			limit = 1
+		}
+		if len(b.recent) > limit {
+			b.recent = b.recent[len(b.recent)-limit:]
+		}
+	}
+	b.mu.Unlock()
+
+	logger.New("ProxySwitch").Info("代理自动切换出口已更新",
+		logger.F("profile_id", b.profileID),
+		logger.F("proxy_id", next.ProxyId),
+		logger.F("proxy_name", next.ProxyName),
+		logger.F("group", b.groupName),
+		logger.F("mode", b.mode),
+	)
+	if changed {
+		b.closeConnectionsBefore("代理出口切换", closeBeforeGeneration)
+	}
+	if shouldSync {
+		b.syncCurrentProxyToProfile(next.ProxyId)
+	}
+	return nil
+}
+
+func (b *switchingProxyBridge) pickSwitchProxyCandidate(candidates []config.BrowserProxy) (config.BrowserProxy, string, string, bool) {
+	if b == nil || len(candidates) == 0 {
+		return config.BrowserProxy{}, "", "", false
+	}
+
+	b.mu.RLock()
+	hasCurrent := b.hasCurrent
+	current := b.current
+	lastProxyID := b.lastProxyID
+	recentItems := append([]string{}, b.recent...)
+	b.mu.RUnlock()
+
+	currentID := ""
+	currentConfig := ""
+	currentForSelection := config.BrowserProxy{}
+	hasCurrentForSelection := false
+	if hasCurrent {
+		currentID = current.ProxyId
+		currentConfig = current.ProxyConfig
+		currentForSelection = current
+		hasCurrentForSelection = true
+	} else if lastProxyID != "" {
+		for _, item := range b.app.getLatestProxies() {
+			if strings.EqualFold(strings.TrimSpace(item.ProxyId), lastProxyID) {
+				currentID = item.ProxyId
+				currentConfig = item.ProxyConfig
+				currentForSelection = item
+				hasCurrentForSelection = true
+				break
+			}
+		}
+	}
 	if b.rotateByGroup && b.groupName == "" {
-		candidates = b.pickNextGroupCandidates(candidates)
+		candidates = b.pickNextGroupCandidates(candidates, strings.TrimSpace(currentForSelection.GroupName))
 	}
-	if b.mode == proxySwitchModeInterval {
-		candidates = preferHealthyProxyCandidates(candidates)
-	}
+	candidates = chooseSwitchProxyCandidates(candidates, currentForSelection, hasCurrentForSelection)
 	filtered := make([]config.BrowserProxy, 0, len(candidates))
-	recent := make(map[string]struct{}, len(b.recent)+1)
+	recent := make(map[string]struct{}, len(recentItems)+1)
 	if currentID != "" {
 		recent[currentID] = struct{}{}
 	}
-	for _, id := range b.recent {
+	for _, id := range recentItems {
 		recent[id] = struct{}{}
 	}
 	for _, item := range candidates {
@@ -161,51 +244,58 @@ func (b *switchingProxyBridge) switchNow() error {
 	if len(filtered) == 0 {
 		filtered = candidates
 	}
-	next := filtered[b.rng.Intn(len(filtered))]
-	if b.hasCurrent && b.current.ProxyId != "" {
-		b.recent = append(b.recent, b.current.ProxyId)
-		limit := len(candidates) - 1
-		if limit > 20 {
-			limit = 20
-		}
-		if limit < 1 {
-			limit = 1
-		}
-		if len(b.recent) > limit {
-			b.recent = b.recent[len(b.recent)-limit:]
-		}
-	}
-	b.current = next
-	b.hasCurrent = true
-	changed := currentID != "" && (currentID != next.ProxyId || strings.TrimSpace(currentConfig) != strings.TrimSpace(next.ProxyConfig))
-	closeBeforeGeneration := b.generation
-	if changed {
-		b.generation++
-		closeBeforeGeneration = b.generation
-	}
-	b.mu.Unlock()
-
-	logger.New("ProxySwitch").Info("代理自动切换出口已更新",
-		logger.F("profile_id", b.profileID),
-		logger.F("proxy_id", next.ProxyId),
-		logger.F("proxy_name", next.ProxyName),
-		logger.F("group", b.groupName),
-		logger.F("mode", b.mode),
-	)
-	if changed {
-		b.closeConnectionsBefore("代理出口切换", closeBeforeGeneration)
-		b.syncCurrentProxyToProfile(next.ProxyId)
-	}
-	return nil
+	return filtered[b.rng.Intn(len(filtered))], currentID, currentConfig, true
 }
 
-func (b *switchingProxyBridge) pickNextGroupCandidates(candidates []config.BrowserProxy) []config.BrowserProxy {
+func (b *switchingProxyBridge) ensureSwitchProxyReady(next config.BrowserProxy, candidates []config.BrowserProxy) config.BrowserProxy {
+	if b == nil || b.app == nil || strings.TrimSpace(next.ProxyId) == "" || isDirectBrowserProxy(BrowserProxy(next)) {
+		return next
+	}
+	proxies := b.app.getLatestProxies()
+	checked := config.BrowserProxy(b.app.ensureProxyLaunchIPHealth(BrowserProxy(next), proxies))
+	if !isBrowserProxyKnownFailed(BrowserProxy(checked)) {
+		return checked
+	}
+
+	attempted := map[string]struct{}{strings.TrimSpace(checked.ProxyId): {}}
+	current := checked
+	for len(attempted) < len(candidates) {
+		remaining := make([]config.BrowserProxy, 0, len(candidates)-len(attempted))
+		for _, item := range candidates {
+			proxyID := strings.TrimSpace(item.ProxyId)
+			if proxyID == "" {
+				continue
+			}
+			if _, ok := attempted[proxyID]; ok {
+				continue
+			}
+			if isBrowserProxyKnownFailed(BrowserProxy(item)) {
+				continue
+			}
+			remaining = append(remaining, item)
+		}
+		if len(remaining) == 0 {
+			break
+		}
+		ordered := chooseSwitchProxyCandidates(remaining, current, true)
+		candidate := ordered[b.rng.Intn(len(ordered))]
+		attempted[strings.TrimSpace(candidate.ProxyId)] = struct{}{}
+		current = config.BrowserProxy(b.app.ensureProxyLaunchIPHealth(BrowserProxy(candidate), proxies))
+		if !isBrowserProxyKnownFailed(BrowserProxy(current)) {
+			logger.New("ProxySwitch").Warn("代理池节点健康检查失败，已降级切换候选",
+				logger.F("profile_id", b.profileID),
+				logger.F("failed_proxy_id", checked.ProxyId),
+				logger.F("fallback_proxy_id", current.ProxyId),
+			)
+			return current
+		}
+	}
+	return checked
+}
+
+func (b *switchingProxyBridge) pickNextGroupCandidates(candidates []config.BrowserProxy, currentGroup string) []config.BrowserProxy {
 	if b == nil || len(candidates) == 0 {
 		return candidates
-	}
-	currentGroup := ""
-	if b.hasCurrent {
-		currentGroup = strings.TrimSpace(b.current.GroupName)
 	}
 	grouped := make(map[string][]config.BrowserProxy)
 	groups := make([]string, 0)
@@ -713,19 +803,6 @@ func shouldRetryProxyRequest(r *http.Request) bool {
 	default:
 		return false
 	}
-}
-
-func preferHealthyProxyCandidates(candidates []config.BrowserProxy) []config.BrowserProxy {
-	healthy := make([]config.BrowserProxy, 0, len(candidates))
-	for _, item := range candidates {
-		if item.LastTestOk {
-			healthy = append(healthy, item)
-		}
-	}
-	if len(healthy) == 0 {
-		return candidates
-	}
-	return healthy
 }
 
 const (

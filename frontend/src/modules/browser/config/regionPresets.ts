@@ -206,7 +206,7 @@ export const REGION_PRESETS: RegionPreset[] = [
 ]
 
 export const REGION_OPTIONS = [
-  { value: '', label: '自动/手动设置语言和时区' },
+  { value: '', label: '自动' },
   ...REGION_PRESETS.map(item => ({
     value: item.code,
     label: `${item.name} (${item.lang}, ${regionTimezoneLabel(item)})`,

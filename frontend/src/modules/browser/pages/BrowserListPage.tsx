@@ -11,6 +11,7 @@ import { BrowserCoreEditModal } from '../components/browser-list/BrowserCoreEdit
 import { BrowserWindowSyncLayoutModal, BrowserWindowSyncModal, BrowserWindowSyncSettingsModal } from '../components/browser-list/BrowserWindowSyncModals'
 import { BrowserListFeedbackModals } from '../components/browser-list/BrowserListFeedbackModals'
 import { CopyProfileNameButton, KeywordInlineRow, LaunchCodeCell } from '../components/browser-list/BrowserListCells'
+import { BrowserListPagination } from '../components/browser-list/BrowserListPagination'
 import { BrowserBatchToolbar } from '../components/browser-list/BrowserBatchToolbar'
 import { BrowserProfileActions } from '../components/browser-list/BrowserProfileActions'
 import { useBrowserProfileOrderDnD } from '../hooks/useBrowserProfileOrderDnD'
@@ -97,6 +98,8 @@ export function BrowserListPage() {
   const [profileTransferShareAllowed, setProfileTransferShareAllowed] = useState(() => canShareProfileTransfer(loadSyncAuthSession()))
   const [backupDemoTab, setBackupDemoTab] = useState<BackupRestoreDemoTab | null>(null)
   const [batchRandomModalOpen, setBatchRandomModalOpen] = useState(false)
+  const [currentPage, setCurrentPage] = useState(1)
+  const [pageSize, setPageSize] = useState(5)
 
   // 关键字弹窗
   const [kwModal, setKwModal] = useState<{ open: boolean; profile: BrowserProfile | null }>({ open: false, profile: null })
@@ -313,6 +316,20 @@ export function BrowserListPage() {
     cores,
     defaultCore,
   }), [profiles, filters, defaultCore, cores, profileOrder])
+  const totalPages = Math.max(1, Math.ceil(filteredProfiles.length / pageSize))
+  const pagedProfiles = useMemo(() => {
+    const safePage = Math.min(Math.max(1, currentPage), totalPages)
+    const start = (safePage - 1) * pageSize
+    return filteredProfiles.slice(start, start + pageSize)
+  }, [currentPage, filteredProfiles, pageSize, totalPages])
+
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [filters])
+
+  useEffect(() => {
+    setCurrentPage(prev => Math.min(Math.max(1, prev), totalPages))
+  }, [totalPages])
 
   const selectedProfileIds = useMemo(() => Array.from(selectedIds), [selectedIds])
   const filteredProfileIds = useMemo(() => filteredProfiles.map(item => item.profileId), [filteredProfiles])
@@ -362,8 +379,13 @@ export function BrowserListPage() {
           <input
             type="checkbox"
             className="w-4 h-4 rounded cursor-pointer accent-[var(--color-accent)]"
-            checked={selectedIds.size > 0 && selectedIds.size === filteredProfiles.length}
-            ref={(input) => { if (input) input.indeterminate = selectedIds.size > 0 && selectedIds.size < filteredProfiles.length }}
+            checked={filteredProfiles.length > 0 && filteredProfiles.every(item => selectedIds.has(item.profileId))}
+            ref={(input) => {
+              if (input) {
+                const selectedFilteredCount = filteredProfiles.filter(item => selectedIds.has(item.profileId)).length
+                input.indeterminate = selectedFilteredCount > 0 && selectedFilteredCount < filteredProfiles.length
+              }
+            }}
             onChange={(e) => {
               if (e.target.checked) handleSelectAll()
               else handleDeselectAll()
@@ -600,18 +622,18 @@ export function BrowserListPage() {
           ) : viewMode === 'table' ? (
             <Table
               columns={columns}
-              data={filteredProfiles}
+              data={pagedProfiles}
               rowKey="profileId"
               getRowProps={(record) => ({
                 onDragOver: (event) => handleProfileDragOver(event, record.profileId, 'table'),
                 onDragLeave: (event) => handleProfileDragLeave(event, record.profileId),
-                onDrop: (event) => handleProfileDrop(event, record.profileId, 'table', filteredProfiles),
+                onDrop: (event) => handleProfileDrop(event, record.profileId, 'table', pagedProfiles),
                 className: getProfileDragClassName(record.profileId),
               })}
             />
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 min-h-[500px] p-4 items-start content-start">
-              {filteredProfiles.map((record) => {
+              {pagedProfiles.map((record) => {
                 const isSelected = selectedIds.has(record.profileId)
                 const core = resolveProfileCore(record)
                 const status = getProfileStatus(record)
@@ -636,7 +658,7 @@ export function BrowserListPage() {
                     key={record.profileId}
                     onDragOver={(event) => handleProfileDragOver(event, record.profileId, 'card')}
                     onDragLeave={(event) => handleProfileDragLeave(event, record.profileId)}
-                    onDrop={(event) => handleProfileDrop(event, record.profileId, 'card', filteredProfiles)}
+                    onDrop={(event) => handleProfileDrop(event, record.profileId, 'card', pagedProfiles)}
                     className={`flex flex-col border rounded-xl bg-[var(--color-bg-surface)] p-3 shadow-[0_1px_4px_rgba(0,0,0,0.08)] transition-all duration-200 h-[320px] overflow-hidden
                         ${isSelected ? 'border-[var(--color-accent)] ring-1 ring-[var(--color-accent)]/20' : 'border-[var(--color-border-default)] hover:border-[var(--color-accent)]'}
                         ${getProfileDragClassName(record.profileId)}
@@ -744,6 +766,16 @@ export function BrowserListPage() {
             </div>
           )}
         </div>
+        <BrowserListPagination
+          currentPage={currentPage}
+          pageSize={pageSize}
+          total={filteredProfiles.length}
+          onPageChange={setCurrentPage}
+          onPageSizeChange={(nextPageSize) => {
+            setPageSize(nextPageSize)
+            setCurrentPage(1)
+          }}
+        />
       </Card>
 
       <InstanceBackupRestoreModal

@@ -1660,7 +1660,7 @@ func buildProxyIPHealthResult(proxyId string, data map[string]interface{}, err e
 }
 
 func (a *App) persistProxyIPHealthResult(result ProxyIPHealthResult) bool {
-	if a.browserMgr.ProxyDAO == nil {
+	if a == nil || a.browserMgr == nil || a.browserMgr.ProxyDAO == nil {
 		return false
 	}
 	payload, err := json.Marshal(result)

@@ -528,7 +528,7 @@ export function BrowserEditPage() {
       <Card title="指纹配置" subtitle="配置浏览器指纹参数">
         <div className="mb-4 rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-4">
           <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_auto] gap-3 items-end">
-            <FormItem label="地区国家" hint="选择后自动写入语言和时区；多时区国家会随机选择候选时区">
+            <FormItem label="地区国家" hint="选择后自动写入语言和时区，多时区国家会随机选择候选时区；留空为自动">
               <Select
                 value={selectedRegionCode}
                 onChange={e => handleRegionChange(e.target.value)}
@@ -543,12 +543,14 @@ export function BrowserEditPage() {
               </div>
             )}
           </div>
-          <div className="text-xs text-[var(--color-text-muted)] mt-2">
-            会自动更新 <span className="font-mono">--lang</span> 与 <span className="font-mono">--timezone</span>
-            {selectedRegionTimezones.length > 1 && (
-              <span>，当前国家含 {selectedRegionTimezones.length} 个候选时区</span>
-            )}
-          </div>
+          {selectedRegionCode && (
+            <div className="text-xs text-[var(--color-text-muted)] mt-2">
+              会自动更新 <span className="font-mono">--lang</span> 与 <span className="font-mono">--timezone</span>
+              {selectedRegionTimezones.length > 1 && (
+                <span>，当前国家含 {selectedRegionTimezones.length} 个候选时区</span>
+              )}
+            </div>
+          )}
         </div>
         <FingerprintPanel
           value={formData.fingerprintArgs}

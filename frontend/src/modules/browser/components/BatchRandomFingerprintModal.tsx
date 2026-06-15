@@ -472,11 +472,11 @@ export function BatchRandomFingerprintModal({
             <FormItem label="指纹生成策略">
               <Select value={fingerprintMode} onChange={event => setFingerprintMode(event.target.value as FingerprintBatchMode)} options={FINGERPRINT_BATCH_OPTIONS} />
             </FormItem>
-            <FormItem label="地区国家">
+            <FormItem label="地区国家" hint="选择后自动写入语言和时区，多时区国家会随机选择候选时区；留空为自动">
               <Select value={selectedRegionCode} onChange={event => handleRegionChange(event.target.value)} options={REGION_OPTIONS} />
             </FormItem>
           </div>
-          {selectedRegionTimezones.length > 1 && (
+          {selectedRegionCode && selectedRegionTimezones.length > 1 && (
             <Button type="button" size="sm" variant="secondary" onClick={() => handleRegionChange(selectedRegionCode)}>
               随机当前国家时区
             </Button>

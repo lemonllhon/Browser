@@ -1,0 +1,70 @@
+import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { Button, Select } from '../../../../shared/components'
+
+interface BrowserListPaginationProps {
+  currentPage: number
+  pageSize: number
+  total: number
+  onPageChange: (page: number) => void
+  onPageSizeChange: (pageSize: number) => void
+}
+
+const PAGE_SIZE_OPTIONS = [5, 10, 15, 20]
+
+export function BrowserListPagination({
+  currentPage,
+  pageSize,
+  total,
+  onPageChange,
+  onPageSizeChange,
+}: BrowserListPaginationProps) {
+  const totalPages = Math.max(1, Math.ceil(total / pageSize))
+  const safePage = Math.min(Math.max(1, currentPage), totalPages)
+  const start = total === 0 ? 0 : (safePage - 1) * pageSize + 1
+  const end = total === 0 ? 0 : Math.min(total, safePage * pageSize)
+
+  return (
+    <div className="flex flex-col gap-3 border-t border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-4 py-3 text-sm text-[var(--color-text-secondary)] md:flex-row md:items-center md:justify-between">
+      <div className="flex items-center gap-2">
+        <span className="text-xs text-[var(--color-text-muted)]">每页</span>
+        <Select
+          value={String(pageSize)}
+          onChange={event => onPageSizeChange(Number(event.target.value) || 5)}
+          options={PAGE_SIZE_OPTIONS.map(value => ({ value: String(value), label: `${value} 条` }))}
+          className="w-24"
+        />
+        <span className="text-xs text-[var(--color-text-muted)]">共 {total} 条</span>
+      </div>
+      <div className="flex items-center justify-between gap-3 md:justify-end">
+        <span className="text-xs text-[var(--color-text-muted)]">
+          {start}-{end} / {total}
+        </span>
+        <div className="flex items-center gap-1.5">
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            disabled={safePage <= 1}
+            onClick={() => onPageChange(safePage - 1)}
+            title="上一页"
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </Button>
+          <span className="inline-flex h-8 min-w-[4.5rem] items-center justify-center rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-2 text-xs font-medium text-[var(--color-text-primary)]">
+            {safePage} / {totalPages}
+          </span>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            disabled={safePage >= totalPages}
+            onClick={() => onPageChange(safePage + 1)}
+            title="下一页"
+          >
+            <ChevronRight className="h-4 w-4" />
+          </Button>
+        </div>
+      </div>
+    </div>
+  )
+}

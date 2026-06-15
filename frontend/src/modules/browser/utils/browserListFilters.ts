@@ -1,6 +1,7 @@
 import type { InstanceFilters } from '../components/InstanceFilterBar'
 import type { BrowserCore, BrowserProfile } from '../types'
 import { naturalCompareText } from './browserListFormat'
+import { browserProfileHasProxyAssignment, getBrowserProfileEffectiveProxyId } from './browserListProxyDisplay'
 
 export const resolveBrowserProfileCore = (
   profile: BrowserProfile,
@@ -57,8 +58,8 @@ export const filterAndSortBrowserProfiles = ({
     if (keyword && !profile.profileName.toLowerCase().includes(keyword)) return false
     if (filters.status === 'running' && !profile.running) return false
     if (filters.status === 'stopped' && profile.running) return false
-    if (filters.proxyId === '__none__' && (profile.proxyId || profile.proxyConfig)) return false
-    if (filters.proxyId && filters.proxyId !== '__none__' && profile.proxyId !== filters.proxyId) return false
+    if (filters.proxyId === '__none__' && browserProfileHasProxyAssignment(profile)) return false
+    if (filters.proxyId && filters.proxyId !== '__none__' && getBrowserProfileEffectiveProxyId(profile) !== filters.proxyId) return false
     if (filters.coreId) {
       const effectiveCore = resolveBrowserProfileCore(profile, cores, defaultCore)
       if (!effectiveCore || effectiveCore.coreId !== filters.coreId) return false

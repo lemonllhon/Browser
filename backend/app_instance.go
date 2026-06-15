@@ -135,6 +135,8 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 	}
 
 	proxies := a.getLatestProxies()
+	a.prepareProfileProxyForLaunch(profile, proxies)
+	proxies = a.getLatestProxies()
 	acquiredXrayBridgeKey := ""
 	acquiredClashBridgeKey := ""
 	releaseXrayBridge := false
@@ -319,7 +321,8 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 		"--disable-session-crashed-bubble",
 	}
 
-	effectiveFingerprintArgs := resolveFingerprintArgsForLaunch(profile.FingerprintArgs)
+	localeCountry := a.profileLaunchProxyCountry(profile, proxies)
+	effectiveFingerprintArgs := resolveFingerprintArgsForLaunch(applyAutoLocaleFingerprintArgs(profile.FingerprintArgs, localeCountry))
 	hasFingerprint := false
 	for _, arg := range effectiveFingerprintArgs {
 		if strings.HasPrefix(arg, "--fingerprint=") {
