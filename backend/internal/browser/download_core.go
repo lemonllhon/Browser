@@ -160,7 +160,7 @@ func (m *Manager) DownloadAndExtractCore(ctx context.Context, coreName string, t
 	sendEvent("downloading", 0, "开始分析下载链接(检测多线程支持)...")
 
 	_, err = downloader.DownloadToFile(ctx, client, targetUrl, tempFile, downloader.Options{
-		MaxWorkers: 8,
+		MaxWorkers: 16,
 		Progress: func(progress downloader.Progress) {
 			sendDownloadProgress(sendEvent, progress)
 		},

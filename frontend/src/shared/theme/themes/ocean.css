@@ -1,31 +1,31 @@
-/* 海洋主题 - 沉稳深邃的蓝 */
+/* 天空蓝 - 明快通透的蓝 */
 
 [data-theme='ocean'] {
-  --color-bg-base: #f5f8fa;
-  --color-bg-surface: #fafcfd;
+  --color-bg-base: #eef7ff;
+  --color-bg-surface: #f8fcff;
   --color-bg-elevated: #ffffff;
-  --color-bg-muted: #edf2f6;
-  --color-bg-subtle: #f5f8fa;
+  --color-bg-muted: #dff2ff;
+  --color-bg-subtle: #f1f8ff;
 
-  --color-border-default: #d5dde5;
-  --color-border-muted: #e6ebf0;
-  --color-border-strong: #bec9d4;
+  --color-border-default: #b7dcf5;
+  --color-border-muted: #d8ecfa;
+  --color-border-strong: #7bbce5;
 
-  --color-text-primary: #1c2a36;
-  --color-text-secondary: #3a4d5c;
-  --color-text-muted: #758999;
+  --color-text-primary: #102d44;
+  --color-text-secondary: #24506e;
+  --color-text-muted: #5f88a3;
   --color-text-inverse: #ffffff;
 
-  --color-accent: #3a5068;
-  --color-accent-hover: #2d4256;
-  --color-accent-muted: #edf2f6;
+  --color-accent: #1479b8;
+  --color-accent-hover: #0c6098;
+  --color-accent-muted: #dff2ff;
 
-  --color-success: #3d6b52;
-  --color-warning: #9a7b32;
-  --color-error: #9b4a42;
-  --color-info: #3a5068;
+  --color-success: #2f8a5f;
+  --color-warning: #b7791f;
+  --color-error: #b64040;
+  --color-info: #1479b8;
 
-  --shadow-sm: 0 1px 2px 0 rgb(28 42 54 / 0.04);
-  --shadow-md: 0 4px 6px -1px rgb(28 42 54 / 0.06);
-  --shadow-lg: 0 10px 15px -3px rgb(28 42 54 / 0.08);
+  --shadow-sm: 0 1px 2px 0 rgb(16 45 68 / 0.05);
+  --shadow-md: 0 4px 6px -1px rgb(16 45 68 / 0.08);
+  --shadow-lg: 0 10px 15px -3px rgb(16 45 68 / 0.1);
 }

@@ -81,7 +81,7 @@ export type ProtoAppUpdatePendingInstallFailed = {
 }
 
 export async function checkAppUpdate(): Promise<ProtoAppUpdateInfo> {
-  const payload = await updateProtoClient.request(METHOD_APP_UPDATE_CHECK, new Uint8Array(), 30000)
+  const payload = await updateProtoClient.request(METHOD_APP_UPDATE_CHECK, new Uint8Array(), 60000)
   return decodeAppUpdateInfo(payload)
 }
 

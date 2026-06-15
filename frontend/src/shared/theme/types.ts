@@ -8,11 +8,11 @@ export interface ThemeConfig {
 }
 
 export const themeConfigs: ThemeConfig[] = [
-  { id: 'dark', name: '深色主题', description: '沉稳专业的深色风格' },
-  { id: 'light', name: '浅色主题', description: '简洁明亮的浅色风格' },
-  { id: 'cream', name: '奶油主题', description: '温暖柔和的奶油色调' },
-  { id: 'mint', name: '薄荷主题', description: '清新自然的浅绿风格' },
-  { id: 'ocean', name: '海洋主题', description: '深邃宁静的蓝色风格' },
+  { id: 'dark', name: '暗夜黑', description: '沉稳专业的深黑风格' },
+  { id: 'light', name: '草木灰', description: '清爽克制的浅灰风格' },
+  { id: 'cream', name: '落晖黄', description: '温暖柔和的暖黄色调' },
+  { id: 'mint', name: '远山绿', description: '清新自然的山绿色调' },
+  { id: 'ocean', name: '天空蓝', description: '明快通透的蓝色风格' },
 ]
 
 export const DEFAULT_THEME: ThemeType = 'light'

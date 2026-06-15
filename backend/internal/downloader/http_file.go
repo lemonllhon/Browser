@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	defaultMaxWorkers  = 8
+	defaultMaxWorkers  = 16
 	defaultMinPartSize = int64(4 * 1024 * 1024)
 	defaultMaxRetries  = 3
 	defaultBufferSize  = 256 * 1024

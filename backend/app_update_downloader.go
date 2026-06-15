@@ -51,7 +51,7 @@ func (p *concurrentOfficialUpdateProvider) Download(ctx context.Context, rel *up
 
 	p.emitProgress("downloading", 0, "正在检测服务器分片下载能力...")
 	result, err := downloader.DownloadToFile(ctx, officialUpdateHTTPClient(), target, tempFile, downloader.Options{
-		MaxWorkers: 8,
+		MaxWorkers: 16,
 		Headers:    headers,
 		Progress: func(progress downloader.Progress) {
 			p.emitDownloadProgress(progress)

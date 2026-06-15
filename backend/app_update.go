@@ -104,9 +104,16 @@ func (a *App) ConfigureOfficialWailsUpdater(wailsApp *application.App) {
 
 func (a *App) CheckAppUpdate() (*AppUpdateInfo, error) {
 	currentVersion := a.appVersion()
-	info, err := a.checkAppUpdateFromOfficialWailsRuntime(context.Background(), currentVersion)
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	info, err := a.checkAppUpdateFromOfficialWailsRuntime(ctx, currentVersion)
 	if err != nil {
-		return nil, err
+		logger.New("App").Warn("官方 updater 检查失败，尝试备用 GitHub Releases 检查", logger.F("error", err.Error()))
+		fallback, fallbackErr := a.checkAppUpdateFromGithubRelease(context.Background(), currentVersion)
+		if fallbackErr == nil {
+			return fallback, nil
+		}
+		return nil, fmt.Errorf("%w；备用检查失败: %v", err, fallbackErr)
 	}
 	return info, nil
 }

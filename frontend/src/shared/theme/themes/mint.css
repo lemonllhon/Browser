@@ -1,31 +1,31 @@
-/* 薄荷主题 - 沉稳内敛的绿 */
+/* 远山绿 - 清新自然的山绿 */
 
 [data-theme='mint'] {
-  --color-bg-base: #f6f9f8;
-  --color-bg-surface: #fbfdfc;
+  --color-bg-base: #f1f7ed;
+  --color-bg-surface: #fbfff8;
   --color-bg-elevated: #ffffff;
-  --color-bg-muted: #eef3f1;
-  --color-bg-subtle: #f6f9f8;
+  --color-bg-muted: #e5f2df;
+  --color-bg-subtle: #f4faef;
 
-  --color-border-default: #d8e0dc;
-  --color-border-muted: #e8eeeb;
-  --color-border-strong: #c2cdc7;
+  --color-border-default: #bfd8ad;
+  --color-border-muted: #dbead2;
+  --color-border-strong: #8fb478;
 
-  --color-text-primary: #1f2d27;
-  --color-text-secondary: #3d4f45;
-  --color-text-muted: #7a8b82;
+  --color-text-primary: #1d3321;
+  --color-text-secondary: #385840;
+  --color-text-muted: #70866d;
   --color-text-inverse: #ffffff;
 
-  --color-accent: #3d5a4c;
-  --color-accent-hover: #2f4a3d;
-  --color-accent-muted: #eef3f1;
+  --color-accent: #3f7f45;
+  --color-accent-hover: #326b37;
+  --color-accent-muted: #e5f2df;
 
-  --color-success: #3d6b52;
-  --color-warning: #9a7b32;
-  --color-error: #9b4a42;
-  --color-info: #4a6b8a;
+  --color-success: #2f8a5f;
+  --color-warning: #a87816;
+  --color-error: #a8453f;
+  --color-info: #4b7288;
 
-  --shadow-sm: 0 1px 2px 0 rgb(31 45 39 / 0.04);
-  --shadow-md: 0 4px 6px -1px rgb(31 45 39 / 0.06);
-  --shadow-lg: 0 10px 15px -3px rgb(31 45 39 / 0.08);
+  --shadow-sm: 0 1px 2px 0 rgb(29 51 33 / 0.05);
+  --shadow-md: 0 4px 6px -1px rgb(29 51 33 / 0.08);
+  --shadow-lg: 0 10px 15px -3px rgb(29 51 33 / 0.1);
 }

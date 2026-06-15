@@ -10,8 +10,8 @@ const themePreview: Record<ThemeType, { bg: string; sidebar: string; accent: str
   dark: { bg: '#0c0c0e', sidebar: '#18181b', accent: '#fafafa' },
   light: { bg: '#f8fafc', sidebar: '#ffffff', accent: '#1e293b' },
   cream: { bg: '#faf7f2', sidebar: '#fffdf8', accent: '#8b7355' },
-  mint: { bg: '#f6f9f8', sidebar: '#fbfdfc', accent: '#3d5a4c' },
-  ocean: { bg: '#f5f8fa', sidebar: '#fafcfd', accent: '#3a5068' },
+  mint: { bg: '#f1f7ed', sidebar: '#fbfff8', accent: '#3f7f45' },
+  ocean: { bg: '#eef7ff', sidebar: '#f8fcff', accent: '#1479b8' },
 }
 
 export function ThemeSwitcher({ className }: ThemeSwitcherProps) {
