@@ -90,7 +90,7 @@ export function CopyProfileNameButton({ name }: { name: string }) {
   )
 }
 
-export function KeywordInlineRow({ keywords, onDoubleClick }: { keywords: string[]; onDoubleClick?: () => void }) {
+export function KeywordInlineRow({ keywords, onOpen }: { keywords: string[]; onOpen?: () => void }) {
   const [expanded, setExpanded] = useState(false)
   const cRef = useRef<HTMLDivElement | null>(null)
   const [isOverflowing, setIsOverflowing] = useState(false)
@@ -101,12 +101,20 @@ export function KeywordInlineRow({ keywords, onDoubleClick }: { keywords: string
     }
   }, [cRef, keywords])
 
+  const handleCopyKeyword = (event: MouseEvent, keyword: string) => {
+    event.stopPropagation()
+    if (!keyword) return
+    navigator.clipboard.writeText(keyword)
+      .then(() => toast.success('关键字已复制'))
+      .catch(() => toast.error('复制失败'))
+  }
+
   if (!keywords?.length) {
     return (
       <span
-        className={`text-xs text-[var(--color-text-muted)] italic ${onDoubleClick ? 'cursor-pointer' : ''}`}
-        title={onDoubleClick ? '双击编辑关键字' : undefined}
-        onDoubleClick={onDoubleClick}
+        className={`text-xs text-[var(--color-text-muted)] italic ${onOpen ? 'cursor-pointer' : ''}`}
+        title={onOpen ? '单击编辑关键字' : undefined}
+        onClick={onOpen}
       >
         暂无关键字
       </span>
@@ -115,25 +123,27 @@ export function KeywordInlineRow({ keywords, onDoubleClick }: { keywords: string
 
   return (
     <div
-      className={`flex items-start gap-4 w-full ${onDoubleClick ? 'cursor-pointer' : ''}`}
-      title={onDoubleClick ? '双击编辑关键字' : undefined}
-      onDoubleClick={onDoubleClick}
+      className={`flex items-start gap-4 w-full ${onOpen ? 'cursor-pointer' : ''}`}
+      title={onOpen ? '单击编辑关键字' : undefined}
+      onClick={onOpen}
     >
       <div
         ref={cRef}
         className={`flex flex-wrap gap-2 flex-1 transition-all duration-300 ${expanded ? '' : 'overflow-hidden max-h-[32px]'}`}
       >
         {keywords.map((kw, i) => (
-          <span
+          <button
+            type="button"
             key={i}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs text-left
               bg-[var(--color-bg-surface)] border border-[var(--color-border-default)]
-              text-[var(--color-text-secondary)] max-w-[200px]"
-            title={kw}
+              text-[var(--color-text-secondary)] max-w-[200px] hover:text-[var(--color-accent)] hover:border-[var(--color-accent)]/40 transition-colors"
+            title={`复制关键字：${kw}`}
+            onClick={event => handleCopyKeyword(event, kw)}
           >
             <span className="text-[var(--color-text-muted)] font-mono shrink-0">{i + 1}.</span>
             <span className="truncate">{kw}</span>
-          </span>
+          </button>
         ))}
       </div>
       {isOverflowing && (

@@ -502,7 +502,7 @@ export function BrowserListPage() {
       render: (value, record) => (
         <KeywordInlineRow
           keywords={Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []}
-          onDoubleClick={() => openKwModal(record)}
+          onOpen={() => openKwModal(record)}
         />
       ),
     },
@@ -781,7 +781,7 @@ export function BrowserListPage() {
                     <div className="border-t border-[var(--color-border-muted)]/50 pt-2 flex items-start gap-2 flex-1 min-h-0">
                       <span className="text-xs font-medium text-[var(--color-text-primary)] shrink-0 pt-0.5">系统关键字</span>
                       <div className="flex-1 min-h-0 overflow-y-auto pr-1">
-                        <KeywordInlineRow keywords={record.keywords || []} onDoubleClick={() => openKwModal(record)} />
+                        <KeywordInlineRow keywords={record.keywords || []} onOpen={() => openKwModal(record)} />
                       </div>
                     </div>
                   </div>
