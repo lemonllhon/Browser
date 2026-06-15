@@ -260,8 +260,13 @@ func (a *App) officialWailsUpdateRuntime(ctx context.Context) (*wailsUpdateRunti
 	if err != nil {
 		return nil, fmt.Errorf("初始化 Wails3 GitHub updater provider 失败: %w", err)
 	}
+	wrappedProvider := &concurrentOfficialUpdateProvider{
+		delegate: provider,
+		token:    strings.TrimSpace(os.Getenv("TRACE_BROWSER_UPDATE_TOKEN")),
+		emit:     a.emitAppUpdateDownloadProgress,
+	}
 	if err := a.updateRuntime.app.Updater.Init(updater.Config{
-		Providers:      []updater.Provider{provider},
+		Providers:      []updater.Provider{wrappedProvider},
 		CurrentVersion: normalizeVersion(a.appVersion()),
 		Platform:       platform,
 		Arch:           arch,
