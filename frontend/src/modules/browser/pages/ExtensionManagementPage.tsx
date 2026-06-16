@@ -20,7 +20,7 @@ const bindingModeText: Record<string, string> = {
   exclusive: '独享',
 }
 
-const DEFAULT_EXTENSION_STORE_QUERY = '清理'
+const DEFAULT_EXTENSION_STORE_QUERY = ''
 const EXTENSION_STORE_SEARCH_LIMIT = 20
 
 const sensitiveExtensionPermissions = new Set([
@@ -448,9 +448,6 @@ export function ExtensionManagementPage() {
 
   const openStoreModal = () => {
     setStoreOpen(true)
-    if (!storeSearched && !storeLoading) {
-      void runStoreSearch(storeSearchInput || DEFAULT_EXTENSION_STORE_QUERY)
-    }
   }
 
   const runStoreSearch = async (query = storeSearchInput) => {
@@ -1106,7 +1103,7 @@ export function ExtensionManagementPage() {
                 {storeLoading && storeResults.length === 0 ? (
                   <div className="flex h-full min-h-[360px] items-center justify-center text-sm text-[var(--color-text-muted)]">正在搜索插件...</div>
                 ) : !storeSearched ? (
-                  <div className="flex h-full min-h-[360px] items-center justify-center text-sm text-[var(--color-text-muted)]">打开后会自动搜索默认关键词</div>
+                  <div className="flex h-full min-h-[360px] items-center justify-center text-sm text-[var(--color-text-muted)]">输入关键词后搜索官方插件</div>
                 ) : storeResults.length === 0 ? (
                   <div className="flex h-full min-h-[360px] items-center justify-center text-sm text-[var(--color-text-muted)]">没有找到匹配插件</div>
                 ) : (
