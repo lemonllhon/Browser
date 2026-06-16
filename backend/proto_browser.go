@@ -68,6 +68,7 @@ func registerProtoHandlers(app *App, dispatcher *protoipc.Dispatcher) {
 	dispatcher.Register(protoipc.MethodBrowserExtensionChooseDirectory, app.handleProtoBrowserExtensionChooseDirectory)
 	dispatcher.Register(protoipc.MethodBrowserExtensionImportArchive, app.handleProtoBrowserExtensionImportArchive)
 	dispatcher.Register(protoipc.MethodBrowserExtensionImportDirectory, app.handleProtoBrowserExtensionImportDirectory)
+	dispatcher.Register(protoipc.MethodBrowserExtensionImportURL, app.handleProtoBrowserExtensionImportURL)
 	dispatcher.Register(protoipc.MethodBrowserExtensionListProfileBindings, app.handleProtoBrowserExtensionListProfileBindings)
 	dispatcher.Register(protoipc.MethodBrowserExtensionListForProfile, app.handleProtoBrowserExtensionListForProfile)
 	dispatcher.Register(protoipc.MethodBrowserExtensionAssignProfiles, app.handleProtoBrowserExtensionAssignProfiles)

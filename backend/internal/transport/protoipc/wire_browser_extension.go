@@ -14,6 +14,7 @@ const (
 	MethodBrowserExtensionChooseDirectory     = "trace.browser.ExtensionChooseDirectory"
 	MethodBrowserExtensionImportArchive       = "trace.browser.ExtensionImportArchive"
 	MethodBrowserExtensionImportDirectory     = "trace.browser.ExtensionImportDirectory"
+	MethodBrowserExtensionImportURL           = "trace.browser.ExtensionImportURL"
 	MethodBrowserExtensionListProfileBindings = "trace.browser.ExtensionListProfileBindings"
 	MethodBrowserExtensionListForProfile      = "trace.browser.ExtensionListForProfile"
 	MethodBrowserExtensionAssignProfiles      = "trace.browser.ExtensionAssignProfiles"

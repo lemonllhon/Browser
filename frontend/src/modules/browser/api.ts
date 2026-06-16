@@ -1,4 +1,4 @@
-import type { BrowserProfile, BrowserProfileInput, BrowserTab, BrowserSettings, BrowserCore, BrowserCoreInput, BrowserCoreValidateResult, BrowserProxy, BrowserCoreExtended, BrowserExtension, BrowserExtensionAssignInput, BrowserExtensionAutoBindInput, BrowserExtensionBinding, BrowserExtensionImportInput, BrowserExtensionImportResult, BrowserExtensionSyncDataInput, BrowserExtensionUnassignInput, CookieInfo, CookieImportResult, SnapshotInfo, BrowserBookmark, BrowserStartURL, BrowserGroup, BrowserGroupInput, BrowserGroupWithCount, ProxyIPHealthResult, DefaultContentRule, WindowSyncActionResult, WindowSyncBatchInputDifferentItem, WindowSyncBatchInputResult, WindowSyncCandidate, WindowSyncLayoutSettings, WindowSyncSettings, WindowSyncStartInput, WindowSyncState } from './types'
+import type { BrowserProfile, BrowserProfileInput, BrowserTab, BrowserSettings, BrowserCore, BrowserCoreInput, BrowserCoreValidateResult, BrowserProxy, BrowserCoreExtended, BrowserExtension, BrowserExtensionAssignInput, BrowserExtensionAutoBindInput, BrowserExtensionBinding, BrowserExtensionImportInput, BrowserExtensionImportResult, BrowserExtensionStoreDetailResult, BrowserExtensionStoreItem, BrowserExtensionStoreSearchResult, BrowserExtensionSyncDataInput, BrowserExtensionUnassignInput, CookieInfo, CookieImportResult, SnapshotInfo, BrowserBookmark, BrowserStartURL, BrowserGroup, BrowserGroupInput, BrowserGroupWithCount, ProxyIPHealthResult, DefaultContentRule, WindowSyncActionResult, WindowSyncBatchInputDifferentItem, WindowSyncBatchInputResult, WindowSyncCandidate, WindowSyncLayoutSettings, WindowSyncSettings, WindowSyncStartInput, WindowSyncState } from './types'
 import {
   applyWindowSyncLayout as applyWindowSyncLayoutProto,
   batchRemoveBrowserProfileTags as batchRemoveBrowserProfileTagsProto,
@@ -36,6 +36,7 @@ import {
   getBrowserExtension as getBrowserExtensionProto,
   importBrowserExtensionArchive as importBrowserExtensionArchiveProto,
   importBrowserExtensionDirectory as importBrowserExtensionDirectoryProto,
+  importBrowserExtensionURL as importBrowserExtensionURLProto,
   importBrowserProfileBackup as importBrowserProfileBackupProto,
   importBrowserCookies as importBrowserCookiesProto,
   listCloudSyncBackups as listCloudSyncBackupsProto,
@@ -444,6 +445,48 @@ export function onBrowserCoreDownloadProgress(callback: (progress: { phase: stri
 // Extension API
 // ============================================================================
 
+const EXTENSION_STORE_BASE_URL = 'https://crx.lemon.vin'
+
+function extensionStoreErrorMessage(payload: unknown, fallback: string) {
+  if (payload && typeof payload === 'object') {
+    const record = payload as { error?: unknown; message?: unknown }
+    if (typeof record.error === 'string' && record.error.trim()) return record.error
+    if (typeof record.message === 'string' && record.message.trim()) return record.message
+  }
+  return fallback
+}
+
+async function readExtensionStoreJson<T>(response: Response, fallback: string): Promise<T> {
+  const payload = await response.json().catch(() => null)
+  if (!response.ok) {
+    throw new Error(extensionStoreErrorMessage(payload, fallback))
+  }
+  return payload as T
+}
+
+export async function searchBrowserExtensionStore(query: string, limit: number = 20): Promise<BrowserExtensionStoreItem[]> {
+  const keyword = query.trim()
+  if (!keyword) return []
+  const url = new URL('/chrome/search', EXTENSION_STORE_BASE_URL)
+  url.searchParams.set('q', keyword)
+  url.searchParams.set('limit', String(limit))
+  const payload = await readExtensionStoreJson<BrowserExtensionStoreSearchResult>(
+    await fetch(url.toString(), { method: 'GET' }),
+    '搜索插件市场失败',
+  )
+  return Array.isArray(payload.results) ? payload.results : []
+}
+
+export async function fetchBrowserExtensionStoreDetail(addonId: string): Promise<BrowserExtensionStoreItem | null> {
+  const id = addonId.trim()
+  if (!id) return null
+  const payload = await readExtensionStoreJson<BrowserExtensionStoreDetailResult>(
+    await fetch(`${EXTENSION_STORE_BASE_URL}/chrome/detail/${encodeURIComponent(id)}`, { method: 'GET' }),
+    '加载插件详情失败',
+  )
+  return payload.detail || null
+}
+
 export async function fetchBrowserExtensions(): Promise<BrowserExtension[]> {
   return await listBrowserExtensionsProto()
 }
@@ -470,6 +513,10 @@ export async function importBrowserExtensionArchive(input: BrowserExtensionImpor
 
 export async function importBrowserExtensionDirectory(input: BrowserExtensionImportInput): Promise<BrowserExtensionImportResult> {
   return await importBrowserExtensionDirectoryProto(input)
+}
+
+export async function importBrowserExtensionURL(input: BrowserExtensionImportInput): Promise<BrowserExtensionImportResult> {
+  return await importBrowserExtensionURLProto(input)
 }
 
 export async function fetchBrowserExtensionProfileBindings(extensionId: string): Promise<BrowserExtensionBinding[]> {

@@ -3,10 +3,13 @@ package backend
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -14,6 +17,7 @@ import (
 	"time"
 
 	"ant-chrome/backend/internal/browser"
+	"ant-chrome/backend/internal/downloader"
 	"ant-chrome/backend/internal/platform"
 
 	"github.com/google/uuid"
@@ -214,6 +218,72 @@ func (a *App) BrowserExtensionImportArchive(input BrowserExtensionImportInput) (
 		return nil, fmt.Errorf("扩展压缩包超过限制: %.0f MB", float64(extensionImportMaxArchiveBytes)/1024/1024)
 	}
 
+	return a.importExtensionArchiveFile(absArchive, "", "", input)
+}
+
+// BrowserExtensionImportURL 从远程地址下载 ZIP/CRX 扩展包后导入。
+func (a *App) BrowserExtensionImportURL(input BrowserExtensionImportInput) (*BrowserExtensionImportResult, error) {
+	rawURL := strings.TrimSpace(input.Path)
+	if rawURL == "" {
+		return nil, fmt.Errorf("扩展下载地址不能为空")
+	}
+	parsed, err := url.Parse(rawURL)
+	if err != nil || parsed == nil || parsed.Host == "" {
+		return nil, fmt.Errorf("扩展下载地址无效")
+	}
+	switch strings.ToLower(parsed.Scheme) {
+	case "http", "https":
+	default:
+		return nil, fmt.Errorf("仅支持 HTTP/HTTPS 扩展下载地址")
+	}
+	if err := os.MkdirAll(a.extensionTempRoot(), 0755); err != nil {
+		return nil, fmt.Errorf("创建扩展临时目录失败: %w", err)
+	}
+
+	suffix := strings.ToLower(filepath.Ext(parsed.Path))
+	if suffix != ".zip" && suffix != ".crx" {
+		suffix = ".crx"
+	}
+	tmpFile, err := os.CreateTemp(a.extensionTempRoot(), "extension-download-*"+suffix)
+	if err != nil {
+		return nil, fmt.Errorf("创建扩展临时文件失败: %w", err)
+	}
+	tmpPath := tmpFile.Name()
+	defer os.Remove(tmpPath)
+
+	headers := http.Header{}
+	headers.Set("User-Agent", "TraceBrowser Extension Importer")
+	headers.Set("Accept", "application/x-chrome-extension,application/zip,application/octet-stream,*/*")
+	result, downloadErr := downloader.DownloadToFile(context.Background(), extensionImportHTTPClient(), rawURL, tmpFile, downloader.Options{
+		MaxWorkers:  8,
+		MinPartSize: 2 * 1024 * 1024,
+		Headers:     headers,
+	})
+	closeErr := tmpFile.Close()
+	if downloadErr != nil {
+		return nil, fmt.Errorf("下载扩展插件失败: %w", downloadErr)
+	}
+	if closeErr != nil {
+		return nil, fmt.Errorf("保存扩展插件下载文件失败: %w", closeErr)
+	}
+	if result.Written <= 0 {
+		return nil, fmt.Errorf("下载扩展插件为空")
+	}
+	info, err := os.Stat(tmpPath)
+	if err != nil {
+		return nil, fmt.Errorf("读取下载扩展插件失败: %w", err)
+	}
+	if info.Size() <= 0 {
+		return nil, fmt.Errorf("下载扩展插件为空")
+	}
+	if info.Size() > extensionImportMaxArchiveBytes {
+		return nil, fmt.Errorf("扩展压缩包超过限制: %.0f MB", float64(extensionImportMaxArchiveBytes)/1024/1024)
+	}
+
+	return a.importExtensionArchiveFile(tmpPath, "url", rawURL, input)
+}
+
+func (a *App) importExtensionArchiveFile(absArchive string, sourceTypeOverride string, sourceURL string, input BrowserExtensionImportInput) (*BrowserExtensionImportResult, error) {
 	tmpRoot := filepath.Join(a.extensionTempRoot(), "archive-"+uuid.NewString())
 	defer os.RemoveAll(tmpRoot)
 	if err := os.MkdirAll(tmpRoot, 0755); err != nil {
@@ -232,7 +302,19 @@ func (a *App) BrowserExtensionImportArchive(input BrowserExtensionImportInput) (
 	if ext == ".crx" {
 		sourceType = "crx"
 	}
-	return a.importExtensionFromDirectory(extensionDir, sourceType, "", absArchive, input)
+	if trimmed := strings.TrimSpace(sourceTypeOverride); trimmed != "" {
+		sourceType = trimmed
+	}
+	return a.importExtensionFromDirectory(extensionDir, sourceType, strings.TrimSpace(sourceURL), absArchive, input)
+}
+
+func extensionImportHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout: 5 * time.Minute,
+		Transport: &http.Transport{
+			Proxy: http.ProxyFromEnvironment,
+		},
+	}
 }
 
 // BrowserExtensionAssignProfiles 将扩展绑定到一个或多个实例。

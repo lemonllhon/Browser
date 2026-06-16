@@ -6,6 +6,7 @@ import {
   METHOD_BROWSER_EXTENSION_GET,
   METHOD_BROWSER_EXTENSION_IMPORT_ARCHIVE,
   METHOD_BROWSER_EXTENSION_IMPORT_DIRECTORY,
+  METHOD_BROWSER_EXTENSION_IMPORT_URL,
   METHOD_BROWSER_EXTENSION_LIST,
   METHOD_BROWSER_EXTENSION_LIST_FOR_PROFILE,
   METHOD_BROWSER_EXTENSION_LIST_PROFILE_BINDINGS,
@@ -129,6 +130,11 @@ export async function importBrowserExtensionArchive(input: ProtoBrowserExtension
 
 export async function importBrowserExtensionDirectory(input: ProtoBrowserExtensionImportInput): Promise<ProtoBrowserExtensionImportResult> {
   const payload = await browserExtensionProtoClient.request(METHOD_BROWSER_EXTENSION_IMPORT_DIRECTORY, encodeBrowserExtensionImportRequest(input))
+  return decodeBrowserExtensionImportResult(payload)
+}
+
+export async function importBrowserExtensionURL(input: ProtoBrowserExtensionImportInput): Promise<ProtoBrowserExtensionImportResult> {
+  const payload = await browserExtensionProtoClient.request(METHOD_BROWSER_EXTENSION_IMPORT_URL, encodeBrowserExtensionImportRequest(input))
   return decodeBrowserExtensionImportResult(payload)
 }
 

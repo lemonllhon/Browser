@@ -69,6 +69,7 @@ export const METHOD_BROWSER_EXTENSION_CHOOSE_ARCHIVE = 'trace.browser.ExtensionC
 export const METHOD_BROWSER_EXTENSION_CHOOSE_DIRECTORY = 'trace.browser.ExtensionChooseDirectory'
 export const METHOD_BROWSER_EXTENSION_IMPORT_ARCHIVE = 'trace.browser.ExtensionImportArchive'
 export const METHOD_BROWSER_EXTENSION_IMPORT_DIRECTORY = 'trace.browser.ExtensionImportDirectory'
+export const METHOD_BROWSER_EXTENSION_IMPORT_URL = 'trace.browser.ExtensionImportURL'
 export const METHOD_BROWSER_EXTENSION_LIST_PROFILE_BINDINGS = 'trace.browser.ExtensionListProfileBindings'
 export const METHOD_BROWSER_EXTENSION_LIST_FOR_PROFILE = 'trace.browser.ExtensionListForProfile'
 export const METHOD_BROWSER_EXTENSION_ASSIGN_PROFILES = 'trace.browser.ExtensionAssignProfiles'

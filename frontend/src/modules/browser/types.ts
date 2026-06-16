@@ -185,6 +185,57 @@ export interface BrowserExtensionImportResult {
   extension?: BrowserExtension | null
 }
 
+export interface BrowserExtensionStoreItem {
+  addonId: string
+  storeType: 'chrome' | string
+  name: string
+  publisher: string
+  verifiedPublisher: boolean
+  rating: number | null
+  ratingCount: number | null
+  activeInstallCount: number | null
+  description: string
+  category: string | null
+  version: string
+  manifestVersion: number | null
+  permissions: string[]
+  hostPermissions: string[]
+  lastUpdatedAt: string
+  icon: string
+  iconProxy?: string
+  iconOriginal?: string
+  thumbnail: string
+  thumbnailProxy?: string
+  thumbnailOriginal?: string
+  storeUrl: string
+  detailUrl: string
+  downloadUrl: string
+  dlink: string
+  manifestJson?: string
+  screenshots?: Array<{
+    url: string
+    proxyUrl?: string
+    originalUrl?: string
+  }>
+}
+
+export interface BrowserExtensionStoreSearchResult {
+  ok: boolean
+  code: number
+  storeType: 'chrome' | string
+  query: string
+  count: number
+  sourceUrl: string
+  results: BrowserExtensionStoreItem[]
+}
+
+export interface BrowserExtensionStoreDetailResult {
+  ok: boolean
+  code: number
+  storeType: 'chrome' | string
+  detail: BrowserExtensionStoreItem
+}
+
 export interface BrowserExtensionAssignInput {
   extensionId: string
   profileIds: string[]

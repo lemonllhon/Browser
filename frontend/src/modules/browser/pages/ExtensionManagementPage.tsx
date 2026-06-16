@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react'
-import { Archive, Eye, EyeOff, FileCode2, FolderOpen, Link2, RefreshCw, Settings2, Trash2, UploadCloud } from 'lucide-react'
+import { useEffect, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
+import { Archive, BadgeCheck, DownloadCloud, ExternalLink, Eye, EyeOff, FileCode2, FolderOpen, ImageOff, Info, Link2, PackageCheck, RefreshCw, Search, Settings2, ShieldCheck, Star, Store, Trash2, UploadCloud } from 'lucide-react'
 import { Badge, Button, Card, ConfirmModal, FormItem, Input, Modal, Select, Switch, Table, toast } from '../../../shared/components'
 import type { TableColumn } from '../../../shared/components/Table'
-import type { BrowserExtension, BrowserExtensionBinding, BrowserExtensionImportResult, BrowserProfile } from '../types'
-import { assignBrowserExtensionProfiles, chooseBrowserExtensionArchive, chooseBrowserExtensionDirectory, deleteBrowserExtension, fetchBrowserExtension, fetchBrowserExtensionProfileBindings, importBrowserExtensionArchive, importBrowserExtensionDirectory, setBrowserExtensionAutoBind, syncBrowserExtensionData, unassignBrowserExtensionProfiles } from '../api'
-import { clearRuntimeFileDrop, onRuntimeEvent, onRuntimeFileDrop } from '../../../shared/backend/runtime'
+import type { BrowserExtension, BrowserExtensionBinding, BrowserExtensionImportResult, BrowserExtensionStoreItem, BrowserProfile } from '../types'
+import { assignBrowserExtensionProfiles, chooseBrowserExtensionArchive, chooseBrowserExtensionDirectory, deleteBrowserExtension, fetchBrowserExtension, fetchBrowserExtensionProfileBindings, fetchBrowserExtensionStoreDetail, importBrowserExtensionArchive, importBrowserExtensionDirectory, importBrowserExtensionURL, searchBrowserExtensionStore, setBrowserExtensionAutoBind, syncBrowserExtensionData, unassignBrowserExtensionProfiles } from '../api'
+import { clearRuntimeFileDrop, onRuntimeEvent, onRuntimeFileDrop, openExternalURL } from '../../../shared/backend/runtime'
 import { useVisibleRefresh } from '../hooks/useVisibleRefresh'
 import { getBrowserSharedDataSnapshot, refreshBrowserSharedData, useBrowserSharedData } from '../stores/browserSharedDataStore'
 
@@ -19,6 +19,21 @@ const bindingModeText: Record<string, string> = {
   shared: '共享',
   exclusive: '独享',
 }
+
+const DEFAULT_EXTENSION_STORE_QUERY = '清理'
+const EXTENSION_STORE_SEARCH_LIMIT = 20
+
+const sensitiveExtensionPermissions = new Set([
+  '<all_urls>',
+  'activeTab',
+  'browsingData',
+  'cookies',
+  'history',
+  'scripting',
+  'tabs',
+  'webRequest',
+  'webRequestBlocking',
+])
 
 type AutoDataSyncPayload = {
   extensionId?: string
@@ -40,6 +55,96 @@ function sourceLabel(value: string) {
 
 function bindingModeLabel(value: string) {
   return bindingModeText[value] || value || '-'
+}
+
+function formatStoreCount(value: number | null | undefined) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
+  if (value >= 10000) return `${Math.floor(value / 10000)}万+`
+  if (value >= 1000) return `${Math.floor(value / 1000)}千+`
+  return String(value)
+}
+
+function formatStoreRating(value: number | null | undefined) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '0.0'
+  return value.toFixed(1)
+}
+
+function formatStoreDate(value: string | undefined) {
+  if (!value) return '-'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  return date.toLocaleDateString()
+}
+
+function storePermissionRiskCount(item: BrowserExtensionStoreItem | null | undefined) {
+  if (!item) return 0
+  const values = [...(item.permissions || []), ...(item.hostPermissions || [])]
+  return values.filter(value => sensitiveExtensionPermissions.has(value)).length
+}
+
+function storeImageSource(item: BrowserExtensionStoreItem | null | undefined) {
+  if (!item) return ''
+  return item.iconProxy || item.icon || item.thumbnailProxy || item.thumbnail || ''
+}
+
+function storeScreenshotSource(item: NonNullable<BrowserExtensionStoreItem['screenshots']>[number]) {
+  return item.proxyUrl || item.url || ''
+}
+
+function storeDownloadURL(item: BrowserExtensionStoreItem | null | undefined) {
+  if (!item) return ''
+  const record = item as BrowserExtensionStoreItem & {
+    dlink?: unknown
+    downloadUrl?: unknown
+  }
+  const fields = [record.dlink, record.downloadUrl]
+  for (const field of fields) {
+    if (typeof field === 'string' && field.trim()) return field.trim()
+    if (field && typeof field === 'object') {
+      const nested = field as Record<string, unknown>
+      const candidate = nested.offline || nested.online || nested.downloadUrl || nested.url
+      if (typeof candidate === 'string' && candidate.trim()) return candidate.trim()
+    }
+  }
+  return ''
+}
+
+function storePublisherLabel(item: BrowserExtensionStoreItem | null | undefined) {
+  return item?.publisher?.trim() || 'Chrome Web Store'
+}
+
+function storeCategoryLabel(value: string | null | undefined) {
+  return value ? value.replace(/\//g, ' / ') : '-'
+}
+
+function storeItemNameVersionKey(name: string, version: string) {
+  return `${name.trim().toLocaleLowerCase()}::${version.trim()}`
+}
+
+function findInstalledExtensionForStoreItem(item: BrowserExtensionStoreItem, extensions: BrowserExtension[]) {
+  const addonId = item.addonId.trim()
+  const sourceHint = storeDownloadURL(item) || (typeof item.storeUrl === 'string' ? item.storeUrl.trim() : '')
+  const nameVersionKey = storeItemNameVersionKey(item.name || '', item.version || '')
+  return extensions.find(extension => {
+    const sourceUrl = extension.sourceUrl || ''
+    if (addonId && sourceUrl.includes(addonId)) return true
+    if (sourceHint && sourceUrl === sourceHint) return true
+    if (extension.name && extension.version && nameVersionKey !== '::') {
+      return storeItemNameVersionKey(extension.name, extension.version) === nameVersionKey
+    }
+    return false
+  }) || null
+}
+
+function mergeStoreItem(summary: BrowserExtensionStoreItem, detail: BrowserExtensionStoreItem | null) {
+  if (!detail) return summary
+  return {
+    ...summary,
+    ...detail,
+    screenshots: detail.screenshots || summary.screenshots,
+    icon: detail.icon || summary.icon,
+    thumbnail: detail.thumbnail || summary.thumbnail,
+  }
 }
 
 function importTypeFromPath(path: string): 'archive' | 'directory' {
@@ -92,6 +197,17 @@ export function ExtensionManagementPage() {
   const [importPath, setImportPath] = useState('')
   const [importing, setImporting] = useState(false)
   const [duplicateResult, setDuplicateResult] = useState<BrowserExtensionImportResult | null>(null)
+  const [storeOpen, setStoreOpen] = useState(false)
+  const [storeSearchInput, setStoreSearchInput] = useState(DEFAULT_EXTENSION_STORE_QUERY)
+  const [storeQuery, setStoreQuery] = useState('')
+  const [storeResults, setStoreResults] = useState<BrowserExtensionStoreItem[]>([])
+  const [storeLoading, setStoreLoading] = useState(false)
+  const [storeSearched, setStoreSearched] = useState(false)
+  const [storeSelectedItem, setStoreSelectedItem] = useState<BrowserExtensionStoreItem | null>(null)
+  const [storeDetailLoading, setStoreDetailLoading] = useState(false)
+  const [storeInstallingAddonId, setStoreInstallingAddonId] = useState('')
+  const [storeDuplicateResult, setStoreDuplicateResult] = useState<BrowserExtensionImportResult | null>(null)
+  const [storeDuplicateItem, setStoreDuplicateItem] = useState<BrowserExtensionStoreItem | null>(null)
   const [dragActive, setDragActive] = useState(false)
   const [profiles, setProfiles] = useState<BrowserProfile[]>([])
   const [bindings, setBindings] = useState<BrowserExtensionBinding[]>([])
@@ -328,6 +444,104 @@ export function ExtensionManagementPage() {
     setImportPath('')
     setDuplicateResult(null)
     setImportModalOpen(true)
+  }
+
+  const openStoreModal = () => {
+    setStoreOpen(true)
+    if (!storeSearched && !storeLoading) {
+      void runStoreSearch(storeSearchInput || DEFAULT_EXTENSION_STORE_QUERY)
+    }
+  }
+
+  const runStoreSearch = async (query = storeSearchInput) => {
+    const keyword = query.trim()
+    if (!keyword) {
+      toast.warning('请输入要搜索的插件关键词')
+      return
+    }
+    setStoreLoading(true)
+    setStoreSearched(true)
+    setStoreQuery(keyword)
+    setStoreDuplicateResult(null)
+    setStoreDuplicateItem(null)
+    try {
+      const list = await searchBrowserExtensionStore(keyword, EXTENSION_STORE_SEARCH_LIMIT)
+      setStoreResults(list)
+      if (list.length > 0) {
+        await loadStoreDetail(list[0])
+      } else {
+        setStoreSelectedItem(null)
+      }
+    } catch (error: unknown) {
+      toast.error(errorMessage(error, '搜索插件市场失败'), 6000)
+    } finally {
+      setStoreLoading(false)
+    }
+  }
+
+  const handleStoreSearchSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    void runStoreSearch()
+  }
+
+  const loadStoreDetail = async (item: BrowserExtensionStoreItem) => {
+    setStoreSelectedItem(item)
+    setStoreDetailLoading(true)
+    try {
+      const detail = await fetchBrowserExtensionStoreDetail(item.addonId)
+      setStoreSelectedItem(mergeStoreItem(item, detail))
+      setStoreResults(prev => prev.map(record => (
+        record.addonId === item.addonId ? mergeStoreItem(record, detail) : record
+      )))
+    } catch (error: unknown) {
+      toast.error(errorMessage(error, '加载插件详情失败'), 6000)
+    } finally {
+      setStoreDetailLoading(false)
+    }
+  }
+
+  const runStoreInstall = async (item: BrowserExtensionStoreItem, mode: 'ask' | 'overwrite' | 'new' | 'cancel' = 'ask') => {
+    const downloadURL = storeDownloadURL(item)
+    if (!downloadURL) {
+      toast.warning('当前插件没有可用下载地址')
+      return
+    }
+    if (mode === 'cancel') {
+      setStoreDuplicateResult(null)
+      setStoreDuplicateItem(null)
+      toast.info('已取消导入')
+      return
+    }
+    setStoreDuplicateResult(null)
+    setStoreDuplicateItem(null)
+    setStoreInstallingAddonId(item.addonId)
+    try {
+      const result = await importBrowserExtensionURL({ path: downloadURL, mode })
+      if (result.duplicate) {
+        setStoreDuplicateResult(result)
+        setStoreDuplicateItem(item)
+        toast.info('发现重复扩展，请选择处理方式')
+        return
+      }
+      if (result.cancelled) {
+        toast.info(result.message || '已取消导入')
+        setStoreDuplicateResult(null)
+        setStoreDuplicateItem(null)
+        return
+      }
+      toast.success(result.message || '扩展插件导入成功')
+      setStoreDuplicateResult(null)
+      setStoreDuplicateItem(null)
+      await loadData(true)
+      if (result.extension) {
+        setSelectedExtension(result.extension)
+        setDetailOpen(true)
+      }
+    } catch (error: unknown) {
+      toast.error(errorMessage(error, '下载导入扩展插件失败'), 6000)
+    } finally {
+      setStoreInstallingAddonId('')
+    }
   }
 
   const handleChooseImportPath = async () => {
@@ -763,6 +977,14 @@ export function ExtensionManagementPage() {
     },
   ], [selectedExtension?.extensionId])
 
+  const selectedStoreInstalledExtension = storeSelectedItem ? findInstalledExtensionForStoreItem(storeSelectedItem, extensions) : null
+  const selectedStoreRiskCount = storePermissionRiskCount(storeSelectedItem)
+  const selectedStoreDownloadURL = storeDownloadURL(storeSelectedItem)
+  const selectedStoreInstalling = storeSelectedItem ? storeInstallingAddonId === storeSelectedItem.addonId : false
+  const selectedStoreScreenshots = (storeSelectedItem?.screenshots || [])
+    .map(storeScreenshotSource)
+    .filter(Boolean)
+
   return (
     <div
       className="relative space-y-5 animate-fade-in"
@@ -803,7 +1025,11 @@ export function ExtensionManagementPage() {
           <h1 className="text-xl font-semibold text-[var(--color-text-primary)]">扩展插件管理</h1>
           <p className="text-sm text-[var(--color-text-muted)] mt-1">管理已登记的浏览器扩展插件，支持拖拽 ZIP、CRX 或扩展目录导入</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Button size="sm" variant="secondary" onClick={openStoreModal}>
+            <Store className="w-4 h-4" />
+            插件应用市场
+          </Button>
           <Button size="sm" variant="secondary" onClick={() => openImportModal('directory')}>
             <FolderOpen className="w-4 h-4" />
             导入目录
@@ -831,6 +1057,276 @@ export function ExtensionManagementPage() {
           tableMinWidth="1060px"
         />
       </Card>
+
+      <Modal
+        open={storeOpen}
+        onClose={() => {
+          if (!storeInstallingAddonId) setStoreOpen(false)
+        }}
+        title="插件应用市场"
+        width="1180px"
+        footer={
+          <div className="flex w-full flex-wrap items-center justify-between gap-3">
+            <span className="text-xs text-[var(--color-text-muted)]">Chrome Web Store / crx.lemon.vin</span>
+            <Button variant="secondary" onClick={() => setStoreOpen(false)} disabled={Boolean(storeInstallingAddonId)}>关闭</Button>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <form onSubmit={handleStoreSearchSubmit} className="grid grid-cols-[minmax(220px,1fr)_auto] gap-2">
+            <div className="relative min-w-0">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--color-text-muted)]" />
+              <Input
+                value={storeSearchInput}
+                onChange={(event) => setStoreSearchInput(event.target.value)}
+                placeholder="搜索 Chrome 插件，例如：清理、代理、翻译"
+                className="pl-9"
+                disabled={storeLoading || Boolean(storeInstallingAddonId)}
+              />
+            </div>
+            <Button type="submit" loading={storeLoading} disabled={Boolean(storeInstallingAddonId)}>
+              {!storeLoading && <Search className="w-4 h-4" />}
+              搜索
+            </Button>
+          </form>
+
+          <div className="grid min-h-[580px] grid-cols-1 gap-4 lg:grid-cols-[390px_minmax(0,1fr)]">
+            <div className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-surface)]">
+              <div className="flex items-center justify-between gap-3 border-b border-[var(--color-border-default)] bg-[var(--color-bg-muted)] px-3 py-2">
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-[var(--color-text-primary)]">搜索结果</p>
+                  <p className="mt-0.5 truncate text-xs text-[var(--color-text-muted)]">
+                    {storeSearched ? `关键词：${storeQuery || storeSearchInput}，${storeResults.length} 个结果` : '输入关键词后从官方商店解析'}
+                  </p>
+                </div>
+                {storeLoading && <Badge variant="info">搜索中</Badge>}
+              </div>
+
+              <div className="min-h-0 flex-1 overflow-auto divide-y divide-[var(--color-border-default)]">
+                {storeLoading && storeResults.length === 0 ? (
+                  <div className="flex h-full min-h-[360px] items-center justify-center text-sm text-[var(--color-text-muted)]">正在搜索插件...</div>
+                ) : !storeSearched ? (
+                  <div className="flex h-full min-h-[360px] items-center justify-center text-sm text-[var(--color-text-muted)]">打开后会自动搜索默认关键词</div>
+                ) : storeResults.length === 0 ? (
+                  <div className="flex h-full min-h-[360px] items-center justify-center text-sm text-[var(--color-text-muted)]">没有找到匹配插件</div>
+                ) : (
+                  storeResults.map(item => {
+                    const installed = findInstalledExtensionForStoreItem(item, extensions)
+                    const selected = storeSelectedItem?.addonId === item.addonId
+                    const installing = storeInstallingAddonId === item.addonId
+                    const downloadURL = storeDownloadURL(item)
+                    const riskCount = storePermissionRiskCount(item)
+                    return (
+                      <div
+                        key={item.addonId}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => {
+                          if (!storeInstallingAddonId) void loadStoreDetail(item)
+                        }}
+                        className={`grid cursor-pointer grid-cols-[48px_minmax(0,1fr)_auto] gap-3 border-l-2 px-3 py-3 transition-colors ${
+                          selected
+                            ? 'border-l-[var(--color-accent)] bg-[var(--color-accent)]/10'
+                            : 'border-l-transparent hover:bg-[var(--color-bg-muted)]'
+                        }`}
+                      >
+                        <StoreImage
+                          src={storeImageSource(item)}
+                          alt={item.name}
+                          className="h-12 w-12 rounded-lg object-cover"
+                          fallbackClassName="h-12 w-12 rounded-lg"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <p className="truncate text-sm font-semibold text-[var(--color-text-primary)]" title={item.name}>{item.name || item.addonId}</p>
+                            {item.verifiedPublisher && (
+                              <BadgeCheck className="h-3.5 w-3.5 shrink-0 text-[var(--color-success)]" />
+                            )}
+                          </div>
+                          <p className="mt-0.5 truncate text-xs text-[var(--color-text-muted)]">{storePublisherLabel(item)}</p>
+                          {item.description && (
+                            <p className="mt-1 text-xs text-[var(--color-text-secondary)] line-clamp-2">{item.description}</p>
+                          )}
+                          <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--color-text-muted)]">
+                            <span className="inline-flex items-center gap-1">
+                              <Star className="h-3 w-3 text-[var(--color-warning)]" />
+                              {formatStoreRating(item.rating)}
+                            </span>
+                            <span>{formatStoreCount(item.activeInstallCount)} 用户</span>
+                            {item.version && <span>v{item.version}</span>}
+                            {item.manifestVersion && <Badge size="sm">MV{item.manifestVersion}</Badge>}
+                            {riskCount > 0 && <Badge size="sm" variant="warning">{riskCount} 项敏感</Badge>}
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 flex-col items-end justify-between gap-2">
+                          {installed ? <Badge size="sm" variant="success">已导入</Badge> : <span />}
+                          <Button
+                            size="sm"
+                            variant={installed ? 'secondary' : 'primary'}
+                            loading={installing}
+                            disabled={!downloadURL || Boolean(storeInstallingAddonId && !installing)}
+                            onClick={(event) => {
+                              event.stopPropagation()
+                              void runStoreInstall(item)
+                            }}
+                          >
+                            {!installing && <DownloadCloud className="w-4 h-4" />}
+                            {installed ? '重新导入' : '导入'}
+                          </Button>
+                        </div>
+                      </div>
+                    )
+                  })
+                )}
+              </div>
+            </div>
+
+            <div className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-surface)]">
+              {storeSelectedItem ? (
+                <>
+                  <div className="border-b border-[var(--color-border-default)] p-4">
+                    <div className="flex flex-wrap items-start justify-between gap-4">
+                      <div className="flex min-w-0 gap-3">
+                        <StoreImage
+                          src={storeImageSource(storeSelectedItem)}
+                          alt={storeSelectedItem.name}
+                          className="h-14 w-14 rounded-lg object-cover"
+                          fallbackClassName="h-14 w-14 rounded-lg"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex min-w-0 flex-wrap items-center gap-2">
+                            <h3 className="max-w-[520px] truncate text-base font-semibold text-[var(--color-text-primary)]" title={storeSelectedItem.name}>
+                              {storeSelectedItem.name || storeSelectedItem.addonId}
+                            </h3>
+                            {storeSelectedItem.verifiedPublisher && <Badge variant="success">已验证发布者</Badge>}
+                            {selectedStoreInstalledExtension && <Badge variant="info">已导入</Badge>}
+                          </div>
+                          <p className="mt-1 text-xs text-[var(--color-text-muted)]">
+                            {storePublisherLabel(storeSelectedItem)} / {storeSelectedItem.addonId}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={!storeSelectedItem.storeUrl}
+                          onClick={() => openExternalURL(storeSelectedItem.storeUrl)}
+                        >
+                          <ExternalLink className="w-4 h-4" />
+                          官方页面
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant={selectedStoreInstalledExtension ? 'secondary' : 'primary'}
+                          loading={selectedStoreInstalling}
+                          disabled={!selectedStoreDownloadURL || Boolean(storeInstallingAddonId && !selectedStoreInstalling)}
+                          onClick={() => void runStoreInstall(storeSelectedItem)}
+                        >
+                          {!selectedStoreInstalling && <DownloadCloud className="w-4 h-4" />}
+                          {selectedStoreInstalledExtension ? '重新导入' : '导入到扩展库'}
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="min-h-0 flex-1 overflow-auto p-4">
+                    <div className="space-y-4">
+                      {storeDetailLoading && (
+                        <div className="rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-muted)] px-3 py-2 text-xs text-[var(--color-text-muted)]">
+                          正在刷新插件详情...
+                        </div>
+                      )}
+
+                      {storeDuplicateResult?.existing && storeDuplicateItem && (
+                        <div className="rounded-lg border border-[var(--color-warning)]/30 bg-[var(--color-warning)]/10 p-3">
+                          <div className="flex items-start gap-2">
+                            <Info className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-warning)]" />
+                            <div className="min-w-0 flex-1">
+                              <p className="text-sm font-semibold text-[var(--color-text-primary)]">发现同名同版本扩展</p>
+                              <p className="mt-1 text-xs text-[var(--color-text-muted)]">
+                                已有扩展：{storeDuplicateResult.existing.name || storeDuplicateResult.existing.extensionId} / {storeDuplicateResult.existing.version || '-'}
+                              </p>
+                              <div className="mt-3 flex flex-wrap items-center gap-2">
+                                <Button size="sm" variant="secondary" onClick={() => void runStoreInstall(storeDuplicateItem, 'cancel')} disabled={Boolean(storeInstallingAddonId)}>取消导入</Button>
+                                <Button size="sm" variant="secondary" onClick={() => void runStoreInstall(storeDuplicateItem, 'new')} loading={storeInstallingAddonId === storeDuplicateItem.addonId}>作为新扩展导入</Button>
+                                <Button size="sm" onClick={() => void runStoreInstall(storeDuplicateItem, 'overwrite')} loading={storeInstallingAddonId === storeDuplicateItem.addonId}>覆盖已有扩展</Button>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+                        <StoreMetric icon={<Star className="h-4 w-4" />} label="评分" value={`${formatStoreRating(storeSelectedItem.rating)} (${formatStoreCount(storeSelectedItem.ratingCount)})`} />
+                        <StoreMetric icon={<PackageCheck className="h-4 w-4" />} label="用户" value={formatStoreCount(storeSelectedItem.activeInstallCount)} />
+                        <StoreMetric icon={<ShieldCheck className="h-4 w-4" />} label="权限风险" value={selectedStoreRiskCount > 0 ? `${selectedStoreRiskCount} 项敏感` : '常规'} />
+                        <StoreMetric icon={<Store className="h-4 w-4" />} label="版本" value={storeSelectedItem.version ? `v${storeSelectedItem.version}` : '-'} />
+                      </div>
+
+                      <div>
+                        <p className="mb-2 text-xs font-medium text-[var(--color-text-muted)]">简介</p>
+                        <p className="rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-muted)] p-3 text-sm text-[var(--color-text-secondary)]">
+                          {storeSelectedItem.description || '暂无简介'}
+                        </p>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+                        <DetailItem label="分类" value={storeCategoryLabel(storeSelectedItem.category)} />
+                        <DetailItem label="更新时间" value={formatStoreDate(storeSelectedItem.lastUpdatedAt)} />
+                        <DetailItem label="Manifest 版本" value={storeSelectedItem.manifestVersion ? `MV${storeSelectedItem.manifestVersion}` : '-'} />
+                        <DetailItem label="下载地址" value={selectedStoreDownloadURL || '-'} />
+                      </div>
+
+                      <div>
+                        <div className="mb-2 flex items-center justify-between gap-2">
+                          <p className="text-xs font-medium text-[var(--color-text-muted)]">截图与图标</p>
+                          <span className="text-xs text-[var(--color-text-muted)]">{selectedStoreScreenshots.length} 张</span>
+                        </div>
+                        {selectedStoreScreenshots.length > 0 ? (
+                          <div className="grid max-h-56 grid-cols-2 gap-2 overflow-auto pr-1 xl:grid-cols-3">
+                            {selectedStoreScreenshots.map((src, index) => (
+                              <StoreImage
+                                key={`${src}-${index}`}
+                                src={src}
+                                alt={`${storeSelectedItem.name || '插件'} 截图 ${index + 1}`}
+                                className="h-28 w-full rounded-lg object-cover"
+                                fallbackClassName="h-28 w-full rounded-lg"
+                              />
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="flex h-24 items-center justify-center rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-muted)] text-sm text-[var(--color-text-muted)]">
+                            暂无截图
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+                        <StoreTokenList title="权限" items={storeSelectedItem.permissions || []} />
+                        <StoreTokenList title="站点权限" items={storeSelectedItem.hostPermissions || []} />
+                      </div>
+
+                      {storeSelectedItem.manifestJson && (
+                        <div>
+                          <p className="mb-2 text-xs font-medium text-[var(--color-text-muted)]">Manifest 快照</p>
+                          <pre className="max-h-40 overflow-auto rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-muted)] p-3 text-xs text-[var(--color-text-secondary)] whitespace-pre-wrap break-words selectable-text">
+                            {storeSelectedItem.manifestJson}
+                          </pre>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div className="flex min-h-[420px] flex-1 items-center justify-center text-sm text-[var(--color-text-muted)]">
+                  选择左侧插件查看详情
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </Modal>
 
       <Modal
         open={detailOpen}
@@ -1231,6 +1727,80 @@ function DetailItem({ label, value, wide = false }: { label: string; value: stri
     <div className={wide ? 'md:col-span-2' : undefined}>
       <p className="text-xs text-[var(--color-text-muted)] mb-1">{label}</p>
       <p className="text-sm text-[var(--color-text-primary)] break-words">{value}</p>
+    </div>
+  )
+}
+
+function StoreImage({
+  src,
+  alt,
+  className,
+  fallbackClassName,
+}: {
+  src: string
+  alt: string
+  className: string
+  fallbackClassName: string
+}) {
+  const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    setFailed(false)
+  }, [src])
+
+  if (!src || failed) {
+    return (
+      <div className={`flex shrink-0 items-center justify-center border border-[var(--color-border-default)] bg-[var(--color-bg-muted)] text-[var(--color-text-muted)] ${fallbackClassName}`}>
+        <ImageOff className="h-5 w-5" />
+      </div>
+    )
+  }
+
+  return (
+    <img
+      src={src}
+      alt={alt}
+      className={`shrink-0 border border-[var(--color-border-default)] bg-[var(--color-bg-muted)] ${className}`}
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+    />
+  )
+}
+
+function StoreMetric({ icon, label, value }: { icon: ReactNode; label: string; value: string }) {
+  return (
+    <div className="rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-muted)] p-3">
+      <div className="flex items-center gap-2 text-xs text-[var(--color-text-muted)]">
+        <span className="text-[var(--color-accent)]">{icon}</span>
+        {label}
+      </div>
+      <p className="mt-2 truncate text-sm font-semibold text-[var(--color-text-primary)]" title={value}>{value}</p>
+    </div>
+  )
+}
+
+function StoreTokenList({ title, items }: { title: string; items: string[] }) {
+  return (
+    <div className="rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-muted)] p-3">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <p className="text-xs font-medium text-[var(--color-text-muted)]">{title}</p>
+        <span className="text-xs text-[var(--color-text-muted)]">{items.length}</span>
+      </div>
+      {items.length === 0 ? (
+        <p className="text-xs text-[var(--color-text-muted)]">无</p>
+      ) : (
+        <div className="flex max-h-28 flex-wrap gap-1.5 overflow-auto">
+          {items.map(item => {
+            const sensitive = sensitiveExtensionPermissions.has(item)
+            return (
+              <Badge key={item} size="sm" variant={sensitive ? 'warning' : 'default'} className="max-w-full">
+                <span className="truncate" title={item}>{item}</span>
+              </Badge>
+            )
+          })}
+        </div>
+      )}
     </div>
   )
 }

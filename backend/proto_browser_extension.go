@@ -100,6 +100,21 @@ func (a *App) handleProtoBrowserExtensionImportDirectory(ctx context.Context, re
 	return protoipc.EncodeBrowserExtensionImportResult(browserExtensionImportResultToProto(result)), nil
 }
 
+func (a *App) handleProtoBrowserExtensionImportURL(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	if rpcErr := a.ensureProtoBrowserReady(ctx); rpcErr != nil {
+		return nil, rpcErr
+	}
+	input, err := protoipc.DecodeBrowserExtensionImportRequest(request.Payload)
+	if err != nil {
+		return nil, protoDecodeError("BrowserExtensionImportRequest 解码失败", err)
+	}
+	result, err := a.BrowserExtensionImportURL(browserExtensionImportInputFromProto(input))
+	if err != nil {
+		return nil, protoBrowserOperationError("下载导入扩展插件失败", err)
+	}
+	return protoipc.EncodeBrowserExtensionImportResult(browserExtensionImportResultToProto(result)), nil
+}
+
 func (a *App) handleProtoBrowserExtensionListProfileBindings(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
 	if rpcErr := a.ensureProtoBrowserReady(ctx); rpcErr != nil {
 		return nil, rpcErr
