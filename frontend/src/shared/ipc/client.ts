@@ -10,6 +10,7 @@ export { getBrowserSettings, saveBrowserSettings } from './browserSettings'
 export { createCloudSyncProfileTransferShare, deleteCloudSyncBackup, disableCloudSyncEncryption, downloadCloudSyncBackup, getCloudSyncStatus, listCloudSyncBackups, loginBindCloudSync, logoutCloudSync, onCloudSyncBackupProgress, prepareCloudSyncProfileBackupRestore, prepareCloudSyncProfileTransferShareRestore, refreshCloudSyncStatus, resolveCloudSyncProfileTransferShare, restoreCloudSyncBackup, setupCloudSyncEncryption, startCloudSyncOAuth, unlockCloudSyncEncryption, uploadCloudSyncFullBackup, uploadCloudSyncProfileBackup } from './cloudSync'
 export { applyWindowSyncLayout, getWindowSyncLayoutSettings, getWindowSyncSettings, getWindowSyncState, listWindowSyncCandidates, onWindowSyncStateChanged, pauseWindowSync, resizeWindowSyncToolbar, resumeWindowSync, saveWindowSyncLayoutSettings, saveWindowSyncSettings, showAllWindowSyncWindows, startWindowSync, stopWindowSync, windowSyncBatchInputDifferent, windowSyncBatchInputSame, windowSyncCloseBlankTabs, windowSyncCloseCurrentTab, windowSyncCloseOtherTabs, windowSyncOpenUrls } from './windowSync'
 export { getRpaElementSelectorResult, openRpaDesignerWindow, startRpaDesignerSession, startRpaElementSelector, stopRpaElementSelector } from './rpaDesigner'
+export { createRpaTask, createRpaWorkflow, deleteRpaTask, listRpaTasks, listRpaWorkflows, setRpaTaskEnabled, updateRpaTask } from './rpa'
 
 export const protoIpcClient = new ProtoIpcClient()
 

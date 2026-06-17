@@ -76,6 +76,7 @@ func registerProtoHandlers(app *App, dispatcher *protoipc.Dispatcher) {
 	dispatcher.Register(protoipc.MethodBrowserExtensionUnassignProfiles, app.handleProtoBrowserExtensionUnassignProfiles)
 	dispatcher.Register(protoipc.MethodBrowserExtensionSyncData, app.handleProtoBrowserExtensionSyncData)
 	registerProtoWindowSyncHandlers(app, dispatcher)
+	registerProtoRpaHandlers(app, dispatcher)
 	registerProtoRpaDesignerHandlers(app, dispatcher)
 	registerProtoAppHandlers(app, dispatcher)
 	registerProtoProxyHandlers(app, dispatcher)

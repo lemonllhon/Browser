@@ -1,0 +1,76 @@
+package backend
+
+import (
+	"ant-chrome/backend/internal/rpa"
+	"fmt"
+)
+
+func (a *App) ensureRpaDAO() (*rpa.SQLiteDAO, error) {
+	if a == nil {
+		return nil, fmt.Errorf("应用尚未初始化")
+	}
+	if a.rpaDAO != nil {
+		return a.rpaDAO, nil
+	}
+	if a.db == nil {
+		return nil, fmt.Errorf("数据库尚未初始化")
+	}
+	a.rpaDAO = rpa.NewSQLiteDAO(a.db.GetConn())
+	return a.rpaDAO, nil
+}
+
+func (a *App) RpaWorkflowList() ([]rpa.Workflow, error) {
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return nil, err
+	}
+	return dao.ListWorkflows()
+}
+
+func (a *App) RpaWorkflowCreate(input rpa.WorkflowInput) (*rpa.Workflow, error) {
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return nil, err
+	}
+	return dao.CreateWorkflow(input)
+}
+
+func (a *App) RpaTaskList() ([]rpa.Task, error) {
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return nil, err
+	}
+	return dao.ListTasks()
+}
+
+func (a *App) RpaTaskCreate(input rpa.TaskInput) (*rpa.Task, error) {
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return nil, err
+	}
+	return dao.CreateTask(input)
+}
+
+func (a *App) RpaTaskUpdate(taskID string, input rpa.TaskInput) (*rpa.Task, error) {
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return nil, err
+	}
+	return dao.UpdateTask(taskID, input)
+}
+
+func (a *App) RpaTaskDelete(taskID string) error {
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return err
+	}
+	return dao.DeleteTask(taskID)
+}
+
+func (a *App) RpaTaskSetEnabled(taskID string, enabled bool) (*rpa.Task, error) {
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return nil, err
+	}
+	return dao.SetTaskEnabled(taskID, enabled)
+}

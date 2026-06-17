@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { FormEvent, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowLeft,
@@ -21,14 +21,17 @@ import {
   Workflow,
   type LucideIcon,
 } from 'lucide-react'
-import { Badge, Button, Card, FormItem, Input, Select, toast } from '../../../shared/components'
+import { Badge, Button, Card, FormItem, Input, Modal, Select, Textarea, toast } from '../../../shared/components'
 import {
+  createRpaWorkflow,
   getRpaElementSelectorResult,
+  listRpaWorkflows,
   startRpaDesignerSession,
   startRpaElementSelector,
   stopRpaElementSelector,
   type ProtoRpaDesignerSessionInfo,
   type ProtoRpaElementSelectorResult,
+  type ProtoRpaWorkflow,
 } from '../../../shared/backend/client'
 import { useBrowserSharedData } from '../stores/browserSharedDataStore'
 
@@ -51,34 +54,47 @@ const designerTabs: DesignerTab[] = [
   { key: 'elementSelector', label: '元素选择器', description: '页面元素拾取和选择器', icon: MousePointer2 },
 ]
 
-const workflowRows = [
-  { id: 'wf-login-check', name: '登录状态检查', status: '草稿', updatedAt: '刚刚' },
-  { id: 'wf-product-sync', name: '商品数据采集', status: '可运行', updatedAt: '今天' },
-  { id: 'wf-message-reply', name: '站内信自动回复', status: '可运行', updatedAt: '昨天' },
-]
-
-const packageRows = [
-  { name: 'Browser Core Blocks', count: 15, status: '内置' },
-  { name: 'Interaction Blocks', count: 14, status: '内置' },
-  { name: 'Data Transform Blocks', count: 9, status: '内置' },
-]
-
-const planRows = [
-  { name: '每日登录巡检', type: '循环任务', nextRun: '08:30' },
-  { name: '库存页面采集', type: '定时任务', nextRun: '明天' },
-]
-
-const logRows = [
-  { level: 'success', title: 'Designer 窗口已启动', time: '刚刚' },
-  { level: 'success', title: '元素选择器 CDP runner 已接入', time: '刚刚' },
-  { level: 'info', title: '工作流 Dashboard 已就绪', time: '刚刚' },
-]
+const EMPTY_WORKFLOW_DEFINITION = JSON.stringify({
+  schemaVersion: 1,
+  nodes: [],
+  edges: [],
+  table: [],
+  variables: {},
+  globalData: {},
+  settings: {},
+})
 
 export function RpaDesignerPage() {
   const navigate = useNavigate()
   const { workflowId } = useParams()
   const [activeTab, setActiveTab] = useState<DesignerTabKey>('workflows')
+  const [workflows, setWorkflows] = useState<ProtoRpaWorkflow[]>([])
+  const [workflowsLoading, setWorkflowsLoading] = useState(true)
+  const [workflowModalOpen, setWorkflowModalOpen] = useState(false)
   const activeTabMeta = useMemo(() => designerTabs.find(tab => tab.key === activeTab) || designerTabs[0], [activeTab])
+
+  useEffect(() => {
+    void loadWorkflows()
+  }, [])
+
+  async function loadWorkflows(showToast = false) {
+    setWorkflowsLoading(true)
+    try {
+      const nextWorkflows = await listRpaWorkflows()
+      setWorkflows(nextWorkflows)
+      if (showToast) toast.success('工作流列表已刷新')
+    } catch (error) {
+      toast.error(errorToMessage(error, '加载工作流列表失败'))
+    } finally {
+      setWorkflowsLoading(false)
+    }
+  }
+
+  function handleWorkflowCreated(workflow: ProtoRpaWorkflow) {
+    setWorkflows(prev => [workflow, ...prev.filter(item => item.workflowId !== workflow.workflowId)])
+    setWorkflowModalOpen(false)
+    navigate(`/browser/rpa/designer/${encodeURIComponent(workflow.workflowId)}`)
+  }
 
   return (
     <div className="space-y-5 animate-fade-in">
@@ -108,11 +124,11 @@ export function RpaDesignerPage() {
             {workflowId ? <Badge variant="default">当前工作流：{workflowId}</Badge> : null}
           </div>
           <div className="flex items-center justify-start gap-2 lg:justify-end">
-            <Button size="sm" variant="secondary">
+            <Button size="sm" variant="secondary" onClick={() => toast.info('真实试运行将在工作流画布和 runner 接入后启用')}>
               <Play className="h-3.5 w-3.5" />
               试运行
             </Button>
-            <Button size="sm">
+            <Button size="sm" onClick={() => setWorkflowModalOpen(true)}>
               <Plus className="h-3.5 w-3.5" />
               新建工作流
             </Button>
@@ -160,7 +176,14 @@ export function RpaDesignerPage() {
           </div>
 
           <div className="p-5">
-            {activeTab === 'workflows' ? <WorkflowsPanel workflowId={workflowId} /> : null}
+            {activeTab === 'workflows' ? (
+              <WorkflowsPanel
+                workflowId={workflowId}
+                workflows={workflows}
+                loading={workflowsLoading}
+                onRefresh={() => void loadWorkflows(true)}
+              />
+            ) : null}
             {activeTab === 'packages' ? <PackagesPanel /> : null}
             {activeTab === 'plans' ? <PlansPanel /> : null}
             {activeTab === 'storage' ? <StoragePanel /> : null}
@@ -170,20 +193,62 @@ export function RpaDesignerPage() {
           </div>
         </section>
       </div>
+
+      <WorkflowCreateModal
+        open={workflowModalOpen}
+        onClose={() => setWorkflowModalOpen(false)}
+        onCreated={handleWorkflowCreated}
+      />
     </div>
   )
 }
 
-function WorkflowsPanel({ workflowId }: { workflowId?: string }) {
+function WorkflowsPanel({
+  workflowId,
+  workflows,
+  loading,
+  onRefresh,
+}: {
+  workflowId?: string
+  workflows: ProtoRpaWorkflow[]
+  loading: boolean
+  onRefresh: () => void
+}) {
+  if (loading) {
+    return (
+      <EmptyDashboardState
+        icon={<RefreshCw className="h-5 w-5 animate-spin" />}
+        title="正在加载工作流"
+        description="正在读取 SQLite 中的 RPA 工作流目录。"
+      />
+    )
+  }
+
+  if (workflows.length === 0) {
+    return (
+      <EmptyDashboardState
+        icon={<Workflow className="h-5 w-5" />}
+        title="暂无工作流"
+        description="点击右上角“新建工作流”创建真实工作流目录项。"
+      />
+    )
+  }
+
   return (
     <div className="space-y-3">
-      {workflowRows.map(row => (
+      <div className="flex justify-end">
+        <Button size="sm" variant="ghost" onClick={onRefresh}>
+          <RefreshCw className="h-3.5 w-3.5" />
+          刷新
+        </Button>
+      </div>
+      {workflows.map(row => (
         <DashboardRow
-          key={row.id}
+          key={row.workflowId}
           icon={<Workflow className="h-4 w-4" />}
           title={row.name}
-          meta={`${row.id} / ${row.updatedAt}`}
-          right={<Badge variant={workflowId === row.id ? 'info' : row.status === '可运行' ? 'success' : 'default'}>{workflowId === row.id ? '当前定位' : row.status}</Badge>}
+          meta={`${row.workflowId} / ${formatDesignerDateTime(row.updatedAt)}`}
+          right={<Badge variant={workflowId === row.workflowId ? 'info' : 'default'}>{workflowId === row.workflowId ? '当前定位' : '草稿'}</Badge>}
         />
       ))}
     </div>
@@ -192,27 +257,21 @@ function WorkflowsPanel({ workflowId }: { workflowId?: string }) {
 
 function PackagesPanel() {
   return (
-    <div className="grid gap-3 md:grid-cols-3">
-      {packageRows.map(row => (
-        <MetricPanel key={row.name} label={row.name} value={`${row.count}`} hint={row.status} icon={<Package className="h-4 w-4" />} />
-      ))}
-    </div>
+    <EmptyDashboardState
+      icon={<Package className="h-5 w-5" />}
+      title="暂无包数据"
+      description="包管理将在流程设计器画布和 block registry 接入后读取真实数据。"
+    />
   )
 }
 
 function PlansPanel() {
   return (
-    <div className="space-y-3">
-      {planRows.map(row => (
-        <DashboardRow
-          key={row.name}
-          icon={<Clock className="h-4 w-4" />}
-          title={row.name}
-          meta={`${row.type} / 下次：${row.nextRun}`}
-          right={<Badge variant="warning">{row.type}</Badge>}
-        />
-      ))}
-    </div>
+    <EmptyDashboardState
+      icon={<Clock className="h-5 w-5" />}
+      title="暂无计划数据"
+      description="计划页面将在调度器接入后展示真实定时和循环任务。"
+    />
   )
 }
 
@@ -228,17 +287,11 @@ function StoragePanel() {
 
 function LogsPanel() {
   return (
-    <div className="space-y-3">
-      {logRows.map(row => (
-        <DashboardRow
-          key={row.title}
-          icon={<FileText className="h-4 w-4" />}
-          title={row.title}
-          meta={row.time}
-          right={<Badge variant={row.level === 'success' ? 'success' : 'info'}>{row.level}</Badge>}
-        />
-      ))}
-    </div>
+    <EmptyDashboardState
+      icon={<FileText className="h-5 w-5" />}
+      title="暂无运行日志"
+      description="真实执行日志将在 runner 接入后由后端生成。"
+    />
   )
 }
 
@@ -250,6 +303,81 @@ function SettingsPanel() {
       <SettingLine label="Automa JSON" value="兼容导入/导出" />
       <SettingLine label="AI Builder" value="待接入" />
     </div>
+  )
+}
+
+function WorkflowCreateModal({
+  open,
+  onClose,
+  onCreated,
+}: {
+  open: boolean
+  onClose: () => void
+  onCreated: (workflow: ProtoRpaWorkflow) => void
+}) {
+  const [name, setName] = useState('')
+  const [remark, setRemark] = useState('')
+  const [error, setError] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+
+  useEffect(() => {
+    if (!open) return
+    setName('')
+    setRemark('')
+    setError('')
+  }, [open])
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!name.trim()) {
+      setError('请填写工作流名称')
+      return
+    }
+    setSubmitting(true)
+    try {
+      const workflow = await createRpaWorkflow({
+        name: name.trim(),
+        remark: remark.trim(),
+        definitionJson: EMPTY_WORKFLOW_DEFINITION,
+      })
+      if (workflow) {
+        toast.success('工作流已创建')
+        onCreated(workflow)
+      }
+    } catch (error) {
+      setError(errorToMessage(error, '创建工作流失败'))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="新建工作流"
+      width="560px"
+      footer={
+        <>
+          <Button type="button" variant="secondary" onClick={onClose}>取消</Button>
+          <Button type="submit" form="rpa-workflow-create-form" loading={submitting}>创建</Button>
+        </>
+      }
+    >
+      <form id="rpa-workflow-create-form" className="space-y-4" onSubmit={handleSubmit}>
+        {error ? (
+          <div className="rounded-lg border border-[var(--color-error)]/30 bg-[var(--color-error)]/10 px-3 py-2 text-sm text-[var(--color-error)]">
+            {error}
+          </div>
+        ) : null}
+        <FormItem label="工作流名称" required>
+          <Input value={name} onChange={event => setName(event.target.value)} placeholder="例如：订单状态检查" />
+        </FormItem>
+        <FormItem label="备注">
+          <Textarea value={remark} onChange={event => setRemark(event.target.value)} rows={3} placeholder="记录该流程的目标或业务说明" />
+        </FormItem>
+      </form>
+    </Modal>
   )
 }
 
@@ -475,6 +603,18 @@ function ElementSelectorPanel() {
   )
 }
 
+function EmptyDashboardState({ icon, title, description }: { icon: ReactNode; title: string; description: string }) {
+  return (
+    <div className="rounded-lg border border-dashed border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-4 py-10 text-center">
+      <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--color-accent-muted)] text-[var(--color-accent)]">
+        {icon}
+      </div>
+      <div className="mt-3 text-sm font-semibold text-[var(--color-text-primary)]">{title}</div>
+      <div className="mt-1 text-sm text-[var(--color-text-muted)]">{description}</div>
+    </div>
+  )
+}
+
 function SelectorStatusItem({ label, value, badge }: { label: string; value: string; badge: ReactNode }) {
   return (
     <div className="rounded-lg border border-[var(--color-border-muted)] px-4 py-3">
@@ -592,6 +732,13 @@ function FlowLine({ label, value }: { label: string; value: string }) {
 function formatRectValue(value: number | string): string {
   if (typeof value === 'number') return Number.isInteger(value) ? String(value) : value.toFixed(2)
   return String(value)
+}
+
+function formatDesignerDateTime(value: string) {
+  if (!value) return '-'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  return date.toLocaleString('zh-CN', { hour12: false })
 }
 
 function errorToMessage(error: unknown, fallback: string): string {

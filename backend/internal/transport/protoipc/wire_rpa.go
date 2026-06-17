@@ -1,0 +1,611 @@
+package protoipc
+
+import (
+	"fmt"
+
+	"google.golang.org/protobuf/encoding/protowire"
+)
+
+const (
+	MethodRpaWorkflowList   = "trace.rpa.WorkflowList"
+	MethodRpaWorkflowCreate = "trace.rpa.WorkflowCreate"
+	MethodRpaTaskList       = "trace.rpa.TaskList"
+	MethodRpaTaskCreate     = "trace.rpa.TaskCreate"
+	MethodRpaTaskUpdate     = "trace.rpa.TaskUpdate"
+	MethodRpaTaskDelete     = "trace.rpa.TaskDelete"
+	MethodRpaTaskEnabledSet = "trace.rpa.TaskEnabledSet"
+)
+
+type RpaWorkflow struct {
+	WorkflowID     string
+	Name           string
+	Remark         string
+	DefinitionJSON string
+	CreatedAt      string
+	UpdatedAt      string
+}
+
+type RpaWorkflowInput struct {
+	Name           string
+	Remark         string
+	DefinitionJSON string
+}
+
+type RpaWorkflowListResponse struct {
+	Workflows []RpaWorkflow
+}
+
+type RpaWorkflowCreateRequest struct {
+	Workflow RpaWorkflowInput
+}
+
+type RpaWorkflowResponse struct {
+	Workflow RpaWorkflow
+}
+
+type RpaTask struct {
+	TaskID          string
+	TaskName        string
+	WorkflowID      string
+	Remark          string
+	TaskType        string
+	StartTime       string
+	Status          string
+	Enabled         bool
+	ProfileIDs      []string
+	InstanceRunMode string
+	IntervalValue   int32
+	IntervalUnit    string
+	CreatedAt       string
+	UpdatedAt       string
+	LastRunAt       string
+	RunCount        int32
+}
+
+type RpaTaskInput struct {
+	TaskName        string
+	WorkflowID      string
+	Remark          string
+	TaskType        string
+	StartTime       string
+	ProfileIDs      []string
+	InstanceRunMode string
+	IntervalValue   int32
+	IntervalUnit    string
+}
+
+type RpaTaskListResponse struct {
+	Tasks []RpaTask
+}
+
+type RpaTaskCreateRequest struct {
+	Task RpaTaskInput
+}
+
+type RpaTaskUpdateRequest struct {
+	TaskID string
+	Task   RpaTaskInput
+}
+
+type RpaTaskIDRequest struct {
+	TaskID string
+}
+
+type RpaTaskEnabledSetRequest struct {
+	TaskID  string
+	Enabled bool
+}
+
+type RpaTaskResponse struct {
+	Task RpaTask
+}
+
+func EncodeRpaWorkflowListResponse(message RpaWorkflowListResponse) []byte {
+	var out []byte
+	for _, workflow := range message.Workflows {
+		out = appendBytesField(out, 1, EncodeRpaWorkflow(workflow))
+	}
+	return out
+}
+
+func DecodeRpaWorkflowListResponse(payload []byte) (RpaWorkflowListResponse, error) {
+	var result RpaWorkflowListResponse
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			data, err := consumeBytesValue(wireType, value)
+			if err != nil {
+				return err
+			}
+			workflow, err := DecodeRpaWorkflow(data)
+			if err != nil {
+				return err
+			}
+			result.Workflows = append(result.Workflows, workflow)
+			return nil
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaWorkflowListResponse{}, fmt.Errorf("decode rpa workflow list response: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaWorkflowCreateRequest(message RpaWorkflowCreateRequest) []byte {
+	var out []byte
+	out = appendBytesField(out, 1, EncodeRpaWorkflowInput(message.Workflow))
+	return out
+}
+
+func DecodeRpaWorkflowCreateRequest(payload []byte) (RpaWorkflowCreateRequest, error) {
+	var result RpaWorkflowCreateRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			data, err := consumeBytesValue(wireType, value)
+			if err != nil {
+				return err
+			}
+			workflow, err := DecodeRpaWorkflowInput(data)
+			result.Workflow = workflow
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaWorkflowCreateRequest{}, fmt.Errorf("decode rpa workflow create request: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaWorkflowResponse(message RpaWorkflowResponse) []byte {
+	var out []byte
+	out = appendBytesField(out, 1, EncodeRpaWorkflow(message.Workflow))
+	return out
+}
+
+func DecodeRpaWorkflowResponse(payload []byte) (RpaWorkflowResponse, error) {
+	var result RpaWorkflowResponse
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			data, err := consumeBytesValue(wireType, value)
+			if err != nil {
+				return err
+			}
+			workflow, err := DecodeRpaWorkflow(data)
+			result.Workflow = workflow
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaWorkflowResponse{}, fmt.Errorf("decode rpa workflow response: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaTaskListResponse(message RpaTaskListResponse) []byte {
+	var out []byte
+	for _, task := range message.Tasks {
+		out = appendBytesField(out, 1, EncodeRpaTask(task))
+	}
+	return out
+}
+
+func DecodeRpaTaskListResponse(payload []byte) (RpaTaskListResponse, error) {
+	var result RpaTaskListResponse
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			data, err := consumeBytesValue(wireType, value)
+			if err != nil {
+				return err
+			}
+			task, err := DecodeRpaTask(data)
+			if err != nil {
+				return err
+			}
+			result.Tasks = append(result.Tasks, task)
+			return nil
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaTaskListResponse{}, fmt.Errorf("decode rpa task list response: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaTaskCreateRequest(message RpaTaskCreateRequest) []byte {
+	var out []byte
+	out = appendBytesField(out, 1, EncodeRpaTaskInput(message.Task))
+	return out
+}
+
+func DecodeRpaTaskCreateRequest(payload []byte) (RpaTaskCreateRequest, error) {
+	var result RpaTaskCreateRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			data, err := consumeBytesValue(wireType, value)
+			if err != nil {
+				return err
+			}
+			task, err := DecodeRpaTaskInput(data)
+			result.Task = task
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaTaskCreateRequest{}, fmt.Errorf("decode rpa task create request: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaTaskUpdateRequest(message RpaTaskUpdateRequest) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.TaskID)
+	out = appendBytesField(out, 2, EncodeRpaTaskInput(message.Task))
+	return out
+}
+
+func DecodeRpaTaskUpdateRequest(payload []byte) (RpaTaskUpdateRequest, error) {
+	var result RpaTaskUpdateRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.TaskID = text
+			return err
+		case 2:
+			data, err := consumeBytesValue(wireType, value)
+			if err != nil {
+				return err
+			}
+			task, err := DecodeRpaTaskInput(data)
+			result.Task = task
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaTaskUpdateRequest{}, fmt.Errorf("decode rpa task update request: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaTaskIDRequest(message RpaTaskIDRequest) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.TaskID)
+	return out
+}
+
+func DecodeRpaTaskIDRequest(payload []byte) (RpaTaskIDRequest, error) {
+	var result RpaTaskIDRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.TaskID = text
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaTaskIDRequest{}, fmt.Errorf("decode rpa task id request: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaTaskEnabledSetRequest(message RpaTaskEnabledSetRequest) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.TaskID)
+	out = appendBoolField(out, 2, message.Enabled)
+	return out
+}
+
+func DecodeRpaTaskEnabledSetRequest(payload []byte) (RpaTaskEnabledSetRequest, error) {
+	var result RpaTaskEnabledSetRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.TaskID = text
+			return err
+		case 2:
+			value, err := consumeBoolValue(wireType, value)
+			result.Enabled = value
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaTaskEnabledSetRequest{}, fmt.Errorf("decode rpa task enabled set request: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaTaskResponse(message RpaTaskResponse) []byte {
+	var out []byte
+	out = appendBytesField(out, 1, EncodeRpaTask(message.Task))
+	return out
+}
+
+func DecodeRpaTaskResponse(payload []byte) (RpaTaskResponse, error) {
+	var result RpaTaskResponse
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			data, err := consumeBytesValue(wireType, value)
+			if err != nil {
+				return err
+			}
+			task, err := DecodeRpaTask(data)
+			result.Task = task
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaTaskResponse{}, fmt.Errorf("decode rpa task response: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaWorkflowInput(message RpaWorkflowInput) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.Name)
+	out = appendStringField(out, 2, message.Remark)
+	out = appendStringField(out, 3, message.DefinitionJSON)
+	return out
+}
+
+func DecodeRpaWorkflowInput(payload []byte) (RpaWorkflowInput, error) {
+	var result RpaWorkflowInput
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.Name = text
+			return err
+		case 2:
+			text, err := consumeStringValue(wireType, value)
+			result.Remark = text
+			return err
+		case 3:
+			text, err := consumeStringValue(wireType, value)
+			result.DefinitionJSON = text
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaWorkflowInput{}, fmt.Errorf("decode rpa workflow input: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaWorkflow(message RpaWorkflow) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.WorkflowID)
+	out = appendStringField(out, 2, message.Name)
+	out = appendStringField(out, 3, message.Remark)
+	out = appendStringField(out, 4, message.DefinitionJSON)
+	out = appendStringField(out, 5, message.CreatedAt)
+	out = appendStringField(out, 6, message.UpdatedAt)
+	return out
+}
+
+func DecodeRpaWorkflow(payload []byte) (RpaWorkflow, error) {
+	var result RpaWorkflow
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.WorkflowID = text
+			return err
+		case 2:
+			text, err := consumeStringValue(wireType, value)
+			result.Name = text
+			return err
+		case 3:
+			text, err := consumeStringValue(wireType, value)
+			result.Remark = text
+			return err
+		case 4:
+			text, err := consumeStringValue(wireType, value)
+			result.DefinitionJSON = text
+			return err
+		case 5:
+			text, err := consumeStringValue(wireType, value)
+			result.CreatedAt = text
+			return err
+		case 6:
+			text, err := consumeStringValue(wireType, value)
+			result.UpdatedAt = text
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaWorkflow{}, fmt.Errorf("decode rpa workflow: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaTaskInput(message RpaTaskInput) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.TaskName)
+	out = appendStringField(out, 2, message.WorkflowID)
+	out = appendStringField(out, 3, message.Remark)
+	out = appendStringField(out, 4, message.TaskType)
+	out = appendStringField(out, 5, message.StartTime)
+	out = appendRepeatedStringField(out, 6, message.ProfileIDs)
+	out = appendStringField(out, 7, message.InstanceRunMode)
+	out = appendInt32Field(out, 8, message.IntervalValue)
+	out = appendStringField(out, 9, message.IntervalUnit)
+	return out
+}
+
+func DecodeRpaTaskInput(payload []byte) (RpaTaskInput, error) {
+	var result RpaTaskInput
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.TaskName = text
+			return err
+		case 2:
+			text, err := consumeStringValue(wireType, value)
+			result.WorkflowID = text
+			return err
+		case 3:
+			text, err := consumeStringValue(wireType, value)
+			result.Remark = text
+			return err
+		case 4:
+			text, err := consumeStringValue(wireType, value)
+			result.TaskType = text
+			return err
+		case 5:
+			text, err := consumeStringValue(wireType, value)
+			result.StartTime = text
+			return err
+		case 6:
+			text, err := consumeStringValue(wireType, value)
+			result.ProfileIDs = append(result.ProfileIDs, text)
+			return err
+		case 7:
+			text, err := consumeStringValue(wireType, value)
+			result.InstanceRunMode = text
+			return err
+		case 8:
+			number, err := consumeVarintValue(wireType, value)
+			result.IntervalValue = int32(number)
+			return err
+		case 9:
+			text, err := consumeStringValue(wireType, value)
+			result.IntervalUnit = text
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaTaskInput{}, fmt.Errorf("decode rpa task input: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaTask(message RpaTask) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.TaskID)
+	out = appendStringField(out, 2, message.TaskName)
+	out = appendStringField(out, 3, message.WorkflowID)
+	out = appendStringField(out, 4, message.Remark)
+	out = appendStringField(out, 5, message.TaskType)
+	out = appendStringField(out, 6, message.StartTime)
+	out = appendStringField(out, 7, message.Status)
+	out = appendBoolField(out, 8, message.Enabled)
+	out = appendRepeatedStringField(out, 9, message.ProfileIDs)
+	out = appendStringField(out, 10, message.InstanceRunMode)
+	out = appendInt32Field(out, 11, message.IntervalValue)
+	out = appendStringField(out, 12, message.IntervalUnit)
+	out = appendStringField(out, 13, message.CreatedAt)
+	out = appendStringField(out, 14, message.UpdatedAt)
+	out = appendStringField(out, 15, message.LastRunAt)
+	out = appendInt32Field(out, 16, message.RunCount)
+	return out
+}
+
+func DecodeRpaTask(payload []byte) (RpaTask, error) {
+	var result RpaTask
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.TaskID = text
+			return err
+		case 2:
+			text, err := consumeStringValue(wireType, value)
+			result.TaskName = text
+			return err
+		case 3:
+			text, err := consumeStringValue(wireType, value)
+			result.WorkflowID = text
+			return err
+		case 4:
+			text, err := consumeStringValue(wireType, value)
+			result.Remark = text
+			return err
+		case 5:
+			text, err := consumeStringValue(wireType, value)
+			result.TaskType = text
+			return err
+		case 6:
+			text, err := consumeStringValue(wireType, value)
+			result.StartTime = text
+			return err
+		case 7:
+			text, err := consumeStringValue(wireType, value)
+			result.Status = text
+			return err
+		case 8:
+			value, err := consumeBoolValue(wireType, value)
+			result.Enabled = value
+			return err
+		case 9:
+			text, err := consumeStringValue(wireType, value)
+			result.ProfileIDs = append(result.ProfileIDs, text)
+			return err
+		case 10:
+			text, err := consumeStringValue(wireType, value)
+			result.InstanceRunMode = text
+			return err
+		case 11:
+			number, err := consumeVarintValue(wireType, value)
+			result.IntervalValue = int32(number)
+			return err
+		case 12:
+			text, err := consumeStringValue(wireType, value)
+			result.IntervalUnit = text
+			return err
+		case 13:
+			text, err := consumeStringValue(wireType, value)
+			result.CreatedAt = text
+			return err
+		case 14:
+			text, err := consumeStringValue(wireType, value)
+			result.UpdatedAt = text
+			return err
+		case 15:
+			text, err := consumeStringValue(wireType, value)
+			result.LastRunAt = text
+			return err
+		case 16:
+			number, err := consumeVarintValue(wireType, value)
+			result.RunCount = int32(number)
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaTask{}, fmt.Errorf("decode rpa task: %w", err)
+	}
+	return result, nil
+}

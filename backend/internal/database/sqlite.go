@@ -211,6 +211,53 @@ var migrations = []migration{
 			`ALTER TABLE browser_profiles ADD COLUMN auto_proxy_switch_rotate_by_group INTEGER NOT NULL DEFAULT 0`,
 		},
 	},
+	{
+		version: 13,
+		desc:    "添加 RPA 工作流与任务表",
+		stmts: []string{
+			`CREATE TABLE IF NOT EXISTS rpa_workflows (
+				workflow_id     TEXT PRIMARY KEY,
+				name            TEXT NOT NULL DEFAULT '',
+				remark          TEXT NOT NULL DEFAULT '',
+				definition_json TEXT NOT NULL DEFAULT '{}',
+				created_at      TEXT NOT NULL,
+				updated_at      TEXT NOT NULL
+			)`,
+			`CREATE INDEX IF NOT EXISTS idx_rpa_workflows_updated_at ON rpa_workflows(updated_at)`,
+			`CREATE TABLE IF NOT EXISTS rpa_tasks (
+				task_id           TEXT PRIMARY KEY,
+				task_name         TEXT NOT NULL,
+				workflow_id       TEXT NOT NULL,
+				remark            TEXT NOT NULL DEFAULT '',
+				task_type         TEXT NOT NULL,
+				start_time        TEXT NOT NULL DEFAULT '',
+				status            TEXT NOT NULL DEFAULT 'pending',
+				enabled           INTEGER NOT NULL DEFAULT 1,
+				instance_run_mode TEXT NOT NULL DEFAULT 'sequential',
+				interval_value    INTEGER NOT NULL DEFAULT 10,
+				interval_unit     TEXT NOT NULL DEFAULT 'minute',
+				last_run_at       TEXT NOT NULL DEFAULT '',
+				run_count         INTEGER NOT NULL DEFAULT 0,
+				created_at        TEXT NOT NULL,
+				updated_at        TEXT NOT NULL,
+				FOREIGN KEY(workflow_id) REFERENCES rpa_workflows(workflow_id) ON DELETE RESTRICT
+			)`,
+			`CREATE INDEX IF NOT EXISTS idx_rpa_tasks_workflow_id ON rpa_tasks(workflow_id)`,
+			`CREATE INDEX IF NOT EXISTS idx_rpa_tasks_updated_at ON rpa_tasks(updated_at)`,
+			`CREATE INDEX IF NOT EXISTS idx_rpa_tasks_enabled ON rpa_tasks(enabled)`,
+			`CREATE TABLE IF NOT EXISTS rpa_task_instances (
+				id         INTEGER PRIMARY KEY AUTOINCREMENT,
+				task_id    TEXT NOT NULL,
+				profile_id TEXT NOT NULL,
+				sort_order INTEGER NOT NULL DEFAULT 0,
+				created_at TEXT NOT NULL,
+				UNIQUE(task_id, profile_id),
+				FOREIGN KEY(task_id) REFERENCES rpa_tasks(task_id) ON DELETE CASCADE
+			)`,
+			`CREATE INDEX IF NOT EXISTS idx_rpa_task_instances_task_id ON rpa_task_instances(task_id)`,
+			`CREATE INDEX IF NOT EXISTS idx_rpa_task_instances_profile_id ON rpa_task_instances(profile_id)`,
+		},
+	},
 	// ── 新版本在此追加，格式：
 	// {
 	//     version: 4,

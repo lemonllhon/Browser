@@ -10,6 +10,7 @@ import (
 	"ant-chrome/backend/internal/logger"
 	"ant-chrome/backend/internal/platform"
 	"ant-chrome/backend/internal/proxy"
+	"ant-chrome/backend/internal/rpa"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -39,6 +40,7 @@ type App struct {
 	db                 *database.DB
 	interceptor        *logger.MethodInterceptor
 	browserMgr         *browser.Manager
+	rpaDAO             *rpa.SQLiteDAO
 	xrayMgr            *proxy.XrayManager
 	clashMgr           *proxy.ClashManager
 	clashBridgeMgr     *proxy.ClashBridgeManager
@@ -291,6 +293,7 @@ func (a *App) startup(ctx context.Context) {
 	a.browserMgr.BookmarkDAO = browser.NewSQLiteBookmarkDAO(conn)
 	a.browserMgr.GroupDAO = browser.NewSQLiteGroupDAO(conn)
 	a.browserMgr.ExtensionDAO = browser.NewSQLiteExtensionDAO(conn)
+	a.rpaDAO = rpa.NewSQLiteDAO(conn)
 
 	// 一次性迁移：若 SQLite 表为空则从旧文件导入
 	a.migrateToSQLite()

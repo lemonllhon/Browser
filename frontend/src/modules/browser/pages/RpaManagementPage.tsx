@@ -1,4 +1,4 @@
-import { FormEvent, useMemo, useState } from 'react'
+import { FormEvent, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Clock,
@@ -16,54 +16,32 @@ import {
 } from 'lucide-react'
 import { Badge, Button, Card, ConfirmModal, FormItem, Input, Modal, Select, Table, Textarea, toast } from '../../../shared/components'
 import type { TableColumn } from '../../../shared/components/Table'
-import { isProtoIpcAvailable, openRpaDesignerWindow as openRpaDesignerNativeWindow } from '../../../shared/backend/client'
+import {
+  createRpaTask,
+  deleteRpaTask as deleteRpaTaskById,
+  isProtoIpcAvailable,
+  listRpaTasks,
+  listRpaWorkflows,
+  openRpaDesignerWindow as openRpaDesignerNativeWindow,
+  setRpaTaskEnabled,
+  updateRpaTask,
+  type ProtoRpaInstanceRunMode,
+  type ProtoRpaIntervalUnit,
+  type ProtoRpaTask,
+  type ProtoRpaTaskInput,
+  type ProtoRpaTaskType,
+  type ProtoRpaWorkflow,
+} from '../../../shared/backend/client'
 import type { BrowserProfile } from '../types'
 import { refreshBrowserSharedData, useBrowserSharedData } from '../stores/browserSharedDataStore'
 
-type RpaTaskType = 'immediate' | 'scheduled' | 'loop'
-type RpaTaskStatus = 'pending' | 'success' | 'failed'
+type RpaTaskType = ProtoRpaTaskType
 type RpaDisplayStatus = 'pending' | 'executed' | 'disabled'
-type RpaInstanceRunMode = 'sequential' | 'parallel'
-type RpaIntervalUnit = 'minute' | 'hour' | 'day'
+type RpaInstanceRunMode = ProtoRpaInstanceRunMode
+type RpaIntervalUnit = ProtoRpaIntervalUnit
 
-type RpaWorkflowOption = {
-  workflowId: string
-  name: string
-  remark: string
-}
-
-type RpaRunRecord = {
-  runId: string
-  taskName: string
-  workflowId: string
-  triggerType: 'manual' | 'scheduled' | 'loop'
-  instanceRunMode: RpaInstanceRunMode
-  profileIds: string[]
-  status: 'success' | 'failed'
-  startedAt: string
-  endedAt: string
-  durationMs: number
-}
-
-type RpaTask = {
-  taskId: string
-  taskName: string
-  workflowId: string
-  remark: string
-  taskType: RpaTaskType
-  startTime: string
-  status: RpaTaskStatus
-  enabled: boolean
-  profileIds: string[]
-  instanceRunMode: RpaInstanceRunMode
-  intervalValue: number
-  intervalUnit: RpaIntervalUnit
-  createdAt: string
-  updatedAt: string
-  lastRunAt: string
-  runCount: number
-  runs: RpaRunRecord[]
-}
+type RpaWorkflowOption = ProtoRpaWorkflow
+type RpaTask = ProtoRpaTask
 
 type RpaTaskForm = {
   taskName: string
@@ -83,25 +61,7 @@ type RpaTaskModalState = {
   task: RpaTask | null
 }
 
-const RPA_TASK_STORAGE_KEY = 'trace:rpa:tasks:v1'
-
-const WORKFLOW_OPTIONS: RpaWorkflowOption[] = [
-  {
-    workflowId: 'wf-login-check',
-    name: '登录状态检查',
-    remark: '打开目标站点并检查账号是否仍保持登录',
-  },
-  {
-    workflowId: 'wf-product-sync',
-    name: '商品数据采集',
-    remark: '打开商品页、读取页面字段并导出数据',
-  },
-  {
-    workflowId: 'wf-message-reply',
-    name: '站内信自动回复',
-    remark: '读取待处理消息并按模板回复',
-  },
-]
+const LEGACY_RPA_TASK_STORAGE_KEY = 'trace:rpa:tasks:v1'
 
 const taskTypeOptions = [
   { value: 'all', label: '全部类型' },
@@ -123,7 +83,7 @@ const taskTypeText: Record<RpaTaskType, string> = {
   loop: '循环任务',
 }
 
-function createEmptyForm(workflowId = WORKFLOW_OPTIONS[0]?.workflowId || ''): RpaTaskForm {
+function createEmptyForm(workflowId = ''): RpaTaskForm {
   return {
     taskName: '',
     workflowId,
@@ -135,28 +95,6 @@ function createEmptyForm(workflowId = WORKFLOW_OPTIONS[0]?.workflowId || ''): Rp
     intervalValue: '10',
     intervalUnit: 'minute',
   }
-}
-
-function createId(prefix: string) {
-  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
-    return `${prefix}-${crypto.randomUUID()}`
-  }
-  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-}
-
-function readStoredTasks(): RpaTask[] {
-  try {
-    const raw = localStorage.getItem(RPA_TASK_STORAGE_KEY)
-    if (!raw) return []
-    const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed : []
-  } catch {
-    return []
-  }
-}
-
-function writeStoredTasks(tasks: RpaTask[]) {
-  localStorage.setItem(RPA_TASK_STORAGE_KEY, JSON.stringify(tasks))
 }
 
 function formatDateTime(value: string) {
@@ -186,8 +124,8 @@ function profileDisplayLabel(profile: BrowserProfile | undefined, fallbackId: st
   return profile.profileName || profile.profileId || fallbackId
 }
 
-function getWorkflowName(workflowId: string) {
-  return WORKFLOW_OPTIONS.find(workflow => workflow.workflowId === workflowId)?.name || workflowId
+function getWorkflowName(workflowId: string, workflowsById: Map<string, RpaWorkflowOption>) {
+  return workflowsById.get(workflowId)?.name || workflowId
 }
 
 function getDisplayStatus(task: RpaTask): RpaDisplayStatus {
@@ -210,14 +148,19 @@ function formFromTask(task: RpaTask): RpaTaskForm {
   }
 }
 
-function taskMatchesSearch(task: RpaTask, search: string, profilesById: Map<string, BrowserProfile>) {
+function taskMatchesSearch(
+  task: RpaTask,
+  search: string,
+  profilesById: Map<string, BrowserProfile>,
+  workflowsById: Map<string, RpaWorkflowOption>,
+) {
   const query = search.trim().toLocaleLowerCase()
   if (!query) return true
   const profileLabels = task.profileIds.map(profileId => profileDisplayLabel(profilesById.get(profileId), profileId)).join(' ')
   const text = [
     task.taskName,
     task.workflowId,
-    getWorkflowName(task.workflowId),
+    getWorkflowName(task.workflowId, workflowsById),
     task.remark,
     profileLabels,
   ].join(' ').toLocaleLowerCase()
@@ -229,7 +172,9 @@ export function RpaManagementPage() {
   const sharedData = useBrowserSharedData(['profiles'])
   const profiles = sharedData.profiles
   const profilesLoading = sharedData.loading.profiles && !sharedData.loaded.profiles
-  const [tasks, setTasksState] = useState<RpaTask[]>(() => readStoredTasks())
+  const [tasks, setTasksState] = useState<RpaTask[]>([])
+  const [workflows, setWorkflows] = useState<RpaWorkflowOption[]>([])
+  const [rpaLoading, setRpaLoading] = useState(true)
   const [search, setSearch] = useState('')
   const [typeFilter, setTypeFilter] = useState('all')
   const [statusFilter, setStatusFilter] = useState('all')
@@ -239,6 +184,8 @@ export function RpaManagementPage() {
   const [deleteTarget, setDeleteTarget] = useState<RpaTask | null>(null)
   const [recordsTarget, setRecordsTarget] = useState<RpaTask | null>(null)
   const [refreshing, setRefreshing] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+  const [actionTaskId, setActionTaskId] = useState('')
   const [designerLaunching, setDesignerLaunching] = useState(false)
 
   const sortedProfiles = useMemo(() => {
@@ -253,13 +200,17 @@ export function RpaManagementPage() {
     return new Map(profiles.map(profile => [profile.profileId, profile]))
   }, [profiles])
 
+  const workflowsById = useMemo(() => {
+    return new Map(workflows.map(workflow => [workflow.workflowId, workflow]))
+  }, [workflows])
+
   const filteredTasks = useMemo(() => {
     return tasks.filter(task => {
       if (typeFilter !== 'all' && task.taskType !== typeFilter) return false
       if (statusFilter !== 'all' && getDisplayStatus(task) !== statusFilter) return false
-      return taskMatchesSearch(task, search, profilesById)
+      return taskMatchesSearch(task, search, profilesById, workflowsById)
     })
-  }, [profilesById, search, statusFilter, tasks, typeFilter])
+  }, [profilesById, search, statusFilter, tasks, typeFilter, workflowsById])
 
   const stats = useMemo(() => {
     const disabled = tasks.filter(task => !task.enabled).length
@@ -268,12 +219,26 @@ export function RpaManagementPage() {
     return { total: tasks.length, disabled, executed, pending }
   }, [tasks])
 
-  function setTasks(next: RpaTask[] | ((prev: RpaTask[]) => RpaTask[])) {
-    setTasksState(prev => {
-      const resolved = typeof next === 'function' ? next(prev) : next
-      writeStoredTasks(resolved)
-      return resolved
-    })
+  useEffect(() => {
+    localStorage.removeItem(LEGACY_RPA_TASK_STORAGE_KEY)
+    void loadRpaData()
+  }, [])
+
+  async function loadRpaData(showToast = false) {
+    setRpaLoading(true)
+    try {
+      const [nextWorkflows, nextTasks] = await Promise.all([
+        listRpaWorkflows(),
+        listRpaTasks(),
+      ])
+      setWorkflows(nextWorkflows)
+      setTasksState(nextTasks)
+      if (showToast) toast.success('RPA 任务列表已刷新')
+    } catch (error) {
+      toast.error(errorToMessage(error, '加载 RPA 数据失败'))
+    } finally {
+      setRpaLoading(false)
+    }
   }
 
   function updateForm<K extends keyof RpaTaskForm>(key: K, value: RpaTaskForm[K]) {
@@ -282,7 +247,7 @@ export function RpaManagementPage() {
   }
 
   function openCreateModal() {
-    setForm(createEmptyForm())
+    setForm(createEmptyForm(workflows[0]?.workflowId || ''))
     setFormError('')
     setTaskModal({ open: true, mode: 'create', task: null })
   }
@@ -371,6 +336,7 @@ export function RpaManagementPage() {
 
   function validateForm() {
     if (!form.taskName.trim()) return '请填写任务名称'
+    if (workflows.length === 0) return '暂无可用工作流，请先点击“进入流程设计”创建工作流'
     if (!form.workflowId.trim()) return '请选择工作流 ID'
     if (form.profileIds.length === 0) return '请至少绑定一个实例'
     if ((form.taskType === 'scheduled' || form.taskType === 'loop') && !form.startTime) return '请选择开始时间'
@@ -382,7 +348,7 @@ export function RpaManagementPage() {
     return ''
   }
 
-  function handleSubmitTask(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmitTask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const error = validateForm()
     if (error) {
@@ -390,11 +356,10 @@ export function RpaManagementPage() {
       return
     }
 
-    const now = new Date().toISOString()
     const startTime = form.taskType === 'immediate' ? '' : fromLocalInputValue(form.startTime)
     const intervalValue = Math.max(1, Math.round(Number(form.intervalValue) || 10))
     const profileIds = form.profileIds
-    const base = {
+    const input: ProtoRpaTaskInput = {
       taskName: form.taskName.trim(),
       workflowId: form.workflowId,
       remark: form.remark.trim(),
@@ -404,40 +369,59 @@ export function RpaManagementPage() {
       instanceRunMode: profileIds.length > 1 ? form.instanceRunMode : 'sequential',
       intervalValue,
       intervalUnit: form.intervalUnit,
-      updatedAt: now,
     }
 
-    if (taskModal.mode === 'edit' && taskModal.task) {
-      setTasks(prev => prev.map(task => task.taskId === taskModal.task?.taskId ? { ...task, ...base } : task))
-      toast.success('RPA 任务已修改')
-    } else {
-      const task: RpaTask = {
-        taskId: createId('rpa-task'),
-        ...base,
-        status: 'pending',
-        enabled: true,
-        createdAt: now,
-        lastRunAt: '',
-        runCount: 0,
-        runs: [],
+    setSubmitting(true)
+    try {
+      if (taskModal.mode === 'edit' && taskModal.task) {
+        const updated = await updateRpaTask(taskModal.task.taskId, input)
+        if (updated) {
+          setTasksState(prev => prev.map(task => task.taskId === updated.taskId ? updated : task))
+        }
+        toast.success('RPA 任务已修改')
+      } else {
+        const created = await createRpaTask(input)
+        if (created) {
+          setTasksState(prev => [created, ...prev])
+        }
+        toast.success('RPA 任务已创建')
       }
-      setTasks(prev => [task, ...prev])
-      toast.success('RPA 任务已创建')
+      closeTaskModal()
+    } catch (error) {
+      setFormError(errorToMessage(error, '保存 RPA 任务失败'))
+    } finally {
+      setSubmitting(false)
     }
-    closeTaskModal()
   }
 
-  function deleteTask(task: RpaTask) {
-    setTasks(prev => prev.filter(item => item.taskId !== task.taskId))
-    toast.success('RPA 任务已删除')
+  async function deleteTask(task: RpaTask) {
+    setActionTaskId(task.taskId)
+    try {
+      const ok = await deleteRpaTaskById(task.taskId)
+      if (ok) {
+        setTasksState(prev => prev.filter(item => item.taskId !== task.taskId))
+        toast.success('RPA 任务已删除')
+      }
+    } catch (error) {
+      toast.error(errorToMessage(error, '删除 RPA 任务失败'))
+    } finally {
+      setActionTaskId('')
+    }
   }
 
-  function toggleTaskEnabled(task: RpaTask) {
-    setTasks(prev => prev.map(item => {
-      if (item.taskId !== task.taskId) return item
-      return { ...item, enabled: !item.enabled, updatedAt: new Date().toISOString() }
-    }))
-    toast.success(task.enabled ? '任务已禁用' : '任务已启用')
+  async function toggleTaskEnabled(task: RpaTask) {
+    setActionTaskId(task.taskId)
+    try {
+      const updated = await setRpaTaskEnabled(task.taskId, !task.enabled)
+      if (updated) {
+        setTasksState(prev => prev.map(item => item.taskId === updated.taskId ? updated : item))
+      }
+      toast.success(task.enabled ? '任务已禁用' : '任务已启用')
+    } catch (error) {
+      toast.error(errorToMessage(error, '更新 RPA 任务状态失败'))
+    } finally {
+      setActionTaskId('')
+    }
   }
 
   function runTaskNow(task: RpaTask) {
@@ -449,42 +433,16 @@ export function RpaManagementPage() {
       toast.error('任务未绑定实例，无法运行')
       return
     }
-    const started = new Date()
-    const durationMs = 680 + task.profileIds.length * 180
-    const ended = new Date(started.getTime() + durationMs)
-    const run: RpaRunRecord = {
-      runId: createId('rpa-run'),
-      taskName: task.taskName,
-      workflowId: task.workflowId,
-      triggerType: 'manual',
-      instanceRunMode: task.instanceRunMode,
-      profileIds: task.profileIds,
-      status: 'success',
-      startedAt: started.toISOString(),
-      endedAt: ended.toISOString(),
-      durationMs,
-    }
-
-    setTasks(prev => prev.map(item => {
-      if (item.taskId !== task.taskId) return item
-      return {
-        ...item,
-        status: 'success',
-        lastRunAt: run.startedAt,
-        runCount: item.runCount + 1,
-        updatedAt: run.startedAt,
-        runs: [run, ...item.runs].slice(0, 20),
-      }
-    }))
-    toast.success(`已触发「${task.taskName}」`)
+    toast.info('真实运行器将在 Phase 3 接入，当前已停止模拟执行数据')
   }
 
   async function handleRefresh() {
     setRefreshing(true)
     try {
-      await refreshBrowserSharedData(['profiles'], { silent: false })
-      setTasksState(readStoredTasks())
-      toast.success('RPA 任务列表已刷新')
+      await Promise.all([
+        refreshBrowserSharedData(['profiles'], { silent: false }),
+        loadRpaData(true),
+      ])
     } finally {
       setRefreshing(false)
     }
@@ -542,7 +500,9 @@ export function RpaManagementPage() {
       render: (_, record) => (
         <div className="min-w-0">
           <div className="truncate font-mono text-xs text-[var(--color-text-primary)]" title={record.workflowId}>{record.workflowId}</div>
-          <div className="mt-1 truncate text-xs text-[var(--color-text-muted)]" title={getWorkflowName(record.workflowId)}>{getWorkflowName(record.workflowId)}</div>
+          <div className="mt-1 truncate text-xs text-[var(--color-text-muted)]" title={getWorkflowName(record.workflowId, workflowsById)}>
+            {getWorkflowName(record.workflowId, workflowsById)}
+          </div>
         </div>
       ),
     },
@@ -587,7 +547,7 @@ export function RpaManagementPage() {
       align: 'right',
       render: (_, record) => (
         <div className="flex flex-wrap items-center justify-end gap-1.5">
-          <Button size="sm" variant="ghost" className="px-2" title="立即运行" onClick={() => runTaskNow(record)}>
+          <Button size="sm" variant="ghost" className="px-2" title="立即运行" onClick={() => runTaskNow(record)} disabled={actionTaskId === record.taskId}>
             <Play className="h-3.5 w-3.5" />
             运行
           </Button>
@@ -599,8 +559,15 @@ export function RpaManagementPage() {
             <ExternalLink className="h-3.5 w-3.5" />
             工作流
           </Button>
-          <Button size="sm" variant="ghost" className="px-2" title={record.enabled ? '禁用任务' : '启用任务'} onClick={() => toggleTaskEnabled(record)}>
-            {record.enabled ? <PowerOff className="h-3.5 w-3.5" /> : <Power className="h-3.5 w-3.5" />}
+          <Button
+            size="sm"
+            variant="ghost"
+            className="px-2"
+            title={record.enabled ? '禁用任务' : '启用任务'}
+            onClick={() => void toggleTaskEnabled(record)}
+            loading={actionTaskId === record.taskId}
+          >
+            {actionTaskId !== record.taskId ? (record.enabled ? <PowerOff className="h-3.5 w-3.5" /> : <Power className="h-3.5 w-3.5" />) : null}
             {record.enabled ? '禁用' : '启用'}
           </Button>
           <Button size="sm" variant="ghost" className="px-2" title="修改" onClick={() => openEditModal(record)}>
@@ -616,7 +583,7 @@ export function RpaManagementPage() {
     },
   ]
 
-  const selectedWorkflow = WORKFLOW_OPTIONS.find(workflow => workflow.workflowId === form.workflowId)
+  const selectedWorkflow = workflowsById.get(form.workflowId)
 
   return (
     <div className="space-y-5 animate-fade-in">
@@ -646,7 +613,7 @@ export function RpaManagementPage() {
         <RpaStat label="已禁用" value={stats.disabled} />
       </div>
 
-      <Card title="RPA 任务列表" subtitle="第一阶段使用本地状态保存，后续接入 SQLite 和调度器">
+      <Card title="RPA 任务列表" subtitle="任务配置已接入 SQLite 持久化；真实执行器和调度器将在后续阶段接入">
         <div className="mb-4 grid gap-3 lg:grid-cols-[minmax(260px,1fr)_160px_160px_auto]">
           <div className="relative min-w-0">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--color-text-muted)]" />
@@ -669,7 +636,7 @@ export function RpaManagementPage() {
           columns={columns}
           data={filteredTasks}
           rowKey="taskId"
-          emptyText="暂无 RPA 任务。点击左上角“新建 RPA 任务”开始配置。"
+          emptyText={rpaLoading ? '正在加载 RPA 任务...' : '暂无 RPA 任务。点击左上角“新建 RPA 任务”开始配置。'}
           tableLayout="fixed"
           tableMinWidth="1440px"
           maxHeight="calc(100vh - 390px)"
@@ -684,7 +651,7 @@ export function RpaManagementPage() {
         footer={
           <>
             <Button type="button" variant="secondary" onClick={closeTaskModal}>取消</Button>
-            <Button type="submit" form="rpa-task-form">{taskModal.mode === 'edit' ? '保存修改' : '创建任务'}</Button>
+            <Button type="submit" form="rpa-task-form" loading={submitting}>{taskModal.mode === 'edit' ? '保存修改' : '创建任务'}</Button>
           </>
         }
       >
@@ -704,12 +671,18 @@ export function RpaManagementPage() {
                 value={form.workflowId}
                 onChange={event => updateForm('workflowId', event.target.value)}
                 options={[
-                  { value: '', label: '请选择工作流' },
-                  ...WORKFLOW_OPTIONS.map(workflow => ({ value: workflow.workflowId, label: `${workflow.workflowId} / ${workflow.name}` })),
+                  { value: '', label: workflows.length > 0 ? '请选择工作流' : '暂无工作流，请先进入流程设计创建' },
+                  ...workflows.map(workflow => ({ value: workflow.workflowId, label: `${workflow.workflowId} / ${workflow.name}` })),
                 ]}
               />
             </FormItem>
           </div>
+
+          {workflows.length === 0 ? (
+            <div className="rounded-lg border border-[var(--color-warning)]/30 bg-[var(--color-warning)]/10 px-3 py-2 text-xs text-[var(--color-text-secondary)]">
+              暂无可绑定工作流。请先点击左上角“进入流程设计”，在 Lemon-like Designer 中创建工作流目录项。
+            </div>
+          ) : null}
 
           {selectedWorkflow ? (
             <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3 py-2 text-xs text-[var(--color-text-muted)]">
@@ -863,29 +836,9 @@ export function RpaManagementPage() {
               <div className="text-sm font-medium text-[var(--color-text-primary)]">{recordsTarget.taskName}</div>
               <div className="mt-1 text-xs text-[var(--color-text-muted)]">工作流 ID：{recordsTarget.workflowId}</div>
             </div>
-            {recordsTarget.runs.length === 0 ? (
-              <div className="py-10 text-center text-sm text-[var(--color-text-muted)]">暂无执行记录，可以在操作栏点击“运行”。</div>
-            ) : (
-              <div className="space-y-2">
-                {recordsTarget.runs.map(run => {
-                  const labels = run.profileIds.map(profileId => profileDisplayLabel(profilesById.get(profileId), profileId))
-                  return (
-                    <div key={run.runId} className="rounded-lg border border-[var(--color-border-muted)] px-3 py-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <Badge variant={run.status === 'success' ? 'success' : 'error'}>{run.status === 'success' ? '成功' : '失败'}</Badge>
-                          <span className="text-sm text-[var(--color-text-primary)]">{formatDateTime(run.startedAt)}</span>
-                        </div>
-                        <span className="text-xs text-[var(--color-text-muted)]">{run.durationMs} ms</span>
-                      </div>
-                      <div className="mt-2 text-xs text-[var(--color-text-muted)]">
-                        {run.instanceRunMode === 'parallel' ? '并发运行' : '顺序运行'} / {labels.join('、')}
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-            )}
+            <div className="py-10 text-center text-sm text-[var(--color-text-muted)]">
+              暂无真实执行记录。运行记录将在 Phase 3 接入 RPA runner 后由后端生成。
+            </div>
           </div>
         ) : null}
       </Modal>
@@ -897,7 +850,7 @@ export function RpaManagementPage() {
           if (deleteTarget) deleteTask(deleteTarget)
         }}
         title="删除 RPA 任务"
-        content={deleteTarget ? `确定删除「${deleteTarget.taskName}」吗？删除后本地执行记录也会一并移除。` : ''}
+        content={deleteTarget ? `确定删除「${deleteTarget.taskName}」吗？删除后无法恢复。` : ''}
         confirmText="删除"
         danger
       />
@@ -915,4 +868,14 @@ function RpaStat({ label, value }: { label: string; value: number }) {
       <div className="mt-2 text-2xl font-semibold text-[var(--color-text-primary)]">{value}</div>
     </div>
   )
+}
+
+function errorToMessage(error: unknown, fallback: string): string {
+  const details = error && typeof error === 'object' && 'details' in error
+    ? String((error as { details?: unknown }).details || '').trim()
+    : ''
+  if (details) return details
+  if (error instanceof Error && error.message) return error.message
+  if (typeof error === 'string' && error.trim()) return error
+  return fallback
 }
