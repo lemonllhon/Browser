@@ -1,4 +1,4 @@
-import { DragEvent as ReactDragEvent, FormEvent, PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { DragEvent as ReactDragEvent, FormEvent, PointerEvent as ReactPointerEvent, WheelEvent as ReactWheelEvent, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowLeft,
@@ -86,7 +86,7 @@ type WorkflowNode = {
   label: string
   x: number
   y: number
-  config: Record<string, string>
+  config: WorkflowNodeConfig
 }
 
 type WorkflowEdge = {
@@ -102,6 +102,8 @@ type WorkflowDefinition = {
   variables: Record<string, string>
   settings: Record<string, string>
 }
+
+type WorkflowNodeConfig = Record<string, unknown>
 
 type DragState = {
   nodeId: string
@@ -127,7 +129,7 @@ type BlockTemplate = {
   group: BlockGroupKey
   icon: LucideIcon
   description: string
-  defaultConfig: Record<string, string>
+  defaultConfig: WorkflowNodeConfig
 }
 
 type RenderedEdge = WorkflowEdge & {
@@ -137,6 +139,21 @@ type RenderedEdge = WorkflowEdge & {
   endY: number
   midX: number
   midY: number
+}
+
+type WorkflowTriggerItem = {
+  id: string
+  type: string
+  data: WorkflowNodeConfig | null
+}
+
+type WorkflowParameterItem = {
+  name: string
+  type: string
+  description: string
+  defaultValue: unknown
+  placeholder: string
+  data: WorkflowNodeConfig
 }
 
 const designerTabs: DesignerTab[] = [
@@ -158,9 +175,151 @@ const workflowNodeHeight = 108
 const workflowNodeOutputX = 214
 const workflowNodeInputX = -4
 const workflowNodePortY = 54
+const minCanvasZoom = 0.5
+const maxCanvasZoom = 1.8
+const canvasZoomStep = 0.1
+const triggerConfigKeys = [
+  'type',
+  'interval',
+  'delay',
+  'fixedDelay',
+  'date',
+  'time',
+  'url',
+  'shortcut',
+  'activeInInput',
+  'isUrlRegex',
+  'days',
+  'contextMenuName',
+  'contextTypes',
+  'parameters',
+  'preferParamsInTab',
+  'observeElement',
+  'triggers',
+]
+const workflowTriggerTypes = [
+  { value: 'interval', label: 'Interval', onlyOne: false, data: { interval: 60, delay: 5, fixedDelay: false } },
+  { value: 'cron-job', label: 'Cron job', onlyOne: false, data: { expression: '' } },
+  { value: 'context-menu', label: 'Context menu', onlyOne: true, data: { contextMenuName: '', contextTypes: [] } },
+  { value: 'date', label: 'Date', onlyOne: false, data: { date: '', time: '00:00' } },
+  { value: 'specific-day', label: 'Specific day', onlyOne: false, data: { days: [], time: '00:00' } },
+  { value: 'on-startup', label: 'On startup', onlyOne: true, data: null },
+  { value: 'visit-web', label: 'Visit web', onlyOne: false, data: { url: '', isUrlRegex: false, supportSPA: false } },
+  { value: 'keyboard-shortcut', label: 'Keyboard shortcut', onlyOne: false, data: { shortcut: '', activeInInput: false } },
+]
+const workflowParameterTypes = [
+  { value: 'string', label: 'Input (string)' },
+  { value: 'number', label: 'Input (number)' },
+  { value: 'json', label: 'Input (JSON)' },
+  { value: 'checkbox', label: 'Checkbox' },
+]
+const weekDays = [
+  { value: 0, label: 'Sunday' },
+  { value: 1, label: 'Monday' },
+  { value: 2, label: 'Tuesday' },
+  { value: 3, label: 'Wednesday' },
+  { value: 4, label: 'Thursday' },
+  { value: 5, label: 'Friday' },
+  { value: 6, label: 'Saturday' },
+]
+const contextMenuTypes = ['audio', 'editable', 'image', 'link', 'page', 'password', 'selection', 'video']
+
+const defaultTriggerConfig: WorkflowNodeConfig = {
+  type: 'manual',
+  interval: 60,
+  delay: 5,
+  date: '',
+  time: '00:00',
+  url: '',
+  shortcut: '',
+  activeInInput: false,
+  isUrlRegex: false,
+  days: [],
+  contextMenuName: '',
+  contextTypes: [],
+  parameters: [],
+  preferParamsInTab: false,
+  observeElement: {
+    selector: '',
+    baseSelector: '',
+    matchPattern: '',
+    targetOptions: {
+      subtree: false,
+      childList: true,
+      attributes: false,
+      attributeFilter: [],
+      characterData: false,
+    },
+    baseElOptions: {
+      subtree: false,
+      childList: true,
+      attributes: false,
+      attributeFilter: [],
+      characterData: false,
+    },
+  },
+}
+
+const automaBlockDefaults: Record<string, WorkflowNodeConfig> = {
+  trigger: defaultTriggerConfig,
+  'execute-workflow': { disableBlock: false, executeId: '', workflowId: '', globalData: '', description: '', insertAllVars: false, insertAllGlobalData: false },
+  delay: { disableBlock: false, time: 500 },
+  'export-data': { disableBlock: false, name: '', refKey: '', type: 'json', description: '', variableName: '', csvDelimiter: ',', addBOMHeader: true, onConflict: 'uniquify', dataToExport: 'data-columns' },
+  webhook: { disableBlock: false, description: '', url: '', body: '{}', headers: [], method: 'POST', timeout: 10000, dataPath: '', contentType: 'json', variableName: '', assignVariable: false, saveData: false, dataColumn: '', responseType: 'json' },
+  'blocks-group': { disableBlock: false, name: '', blocks: [] },
+  clipboard: { disableBlock: false, description: '', type: 'get', assignVariable: false, variableName: '', saveData: true, dataColumn: '', dataToCopy: '', copySelectedText: false },
+  'wait-connections': { disableBlock: false, description: '', timeout: 10000, specificFlow: false, flowBlockId: '' },
+  notification: { disableBlock: false, description: '', message: '', iconUrl: '', imageUrl: '', title: 'Hello world!' },
+  note: { disableBlock: false, note: '', drawing: false, width: 280, height: 168, color: 'white', fontSize: 'regular' },
+  'workflow-state': { disableBlock: false, description: '', type: 'stop-current', exceptCurrent: false, workflowsToStop: [], throwError: false, errorMessage: '' },
+  'parameter-prompt': { disableBlock: false, description: '', timeout: 60000, parameters: [] },
+  'active-tab': { disableBlock: false },
+  'new-tab': { disableBlock: false, description: '', url: '', userAgent: '', active: true, tabZoom: 1, inGroup: false, waitTabLoaded: false, updatePrevTab: false, customUserAgent: false },
+  'switch-tab': { disableBlock: false, description: '', url: '', tabIndex: 0, tabTitle: '', matchPattern: '', activeTab: true, createIfNoMatch: false, findTabBy: 'match-patterns' },
+  'new-window': { disableBlock: false, description: '', top: 0, left: 0, width: 0, url: '', height: 0, type: 'normal', incognito: false, windowState: 'normal' },
+  'go-back': { disableBlock: false },
+  'forward-page': { disableBlock: false },
+  'close-tab': { disableBlock: false, url: '', description: '', activeTab: true, closeType: 'tab', allWindows: false },
+  'take-screenshot': { description: '', disableBlock: false, fileName: '', ext: 'png', quality: 100, dataColumn: '', variableName: '', selector: '', fullPage: false, saveToColumn: false, saveToComputer: true, assignVariable: false, captureActiveTab: true },
+  'browser-event': { disableBlock: false, description: '', timeout: 10000, eventName: 'tab:loaded', setAsActiveTab: true, activeTabLoaded: true, tabLoadedUrl: '', tabUrl: '', fileQuery: '' },
+  'handle-dialog': { disableBlock: false, description: '', accept: true, promptText: '' },
+  'handle-download': { disableBlock: false, description: '', filename: '', timeout: 20000, onConflict: 'uniquify', waitForDownload: true, dataColumn: '', saveData: true, assignVariable: false, variableName: '', downloadId: '' },
+  'reload-tab': { disableBlock: false },
+  'tab-url': { disableBlock: false, description: '', type: 'active-tab', dataColumn: '', saveData: true, assignVariable: false, variableName: '', qTitle: '', qMatchPatterns: '' },
+  cookie: { disableBlock: false, description: '', type: 'get', jsonCode: '{\n\n}', useJson: false, getAll: false, domain: '', expirationDate: '', path: '', sameSite: '', name: '', url: '', value: '', httpOnly: false, secure: false, session: false, assignVariable: false, variableName: '', saveData: true, dataColumn: '' },
+  'event-click': { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false },
+  'get-text': { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, regex: '', prefixText: '', suffixText: '', regexExp: [], dataColumn: '', saveData: true, includeTags: false, addExtraRow: false, assignVariable: false, useTextContent: false, variableName: '', extraRowValue: '', extraRowDataColumn: '' },
+  'element-scroll': { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: 'html', markEl: false, multiple: false, scrollY: 0, scrollX: 0, incX: false, incY: false, smooth: false, scrollIntoView: false },
+  link: { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, disableMultiple: true, openInNewTab: false },
+  'attribute-value': { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, attributeValue: '', attributeName: '', assignVariable: false, variableName: '', dataColumn: '', saveData: true, action: 'get', addExtraRow: false, extraRowValue: '', extraRowDataColumn: '' },
+  forms: { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, selected: true, clearValue: true, getValue: false, saveData: false, dataColumn: '', selectOptionBy: 'value', optionPosition: '1', assignVariable: false, variableName: '', type: 'text-field', value: '', delay: 0, events: [] },
+  'javascript-code': { disableBlock: false, description: '', timeout: 20000, context: 'website', code: 'console.log("Hello world!");\nautomaNextBlock()', preloadScripts: [], everyNewTab: false, runBeforeLoad: false },
+  'trigger-event': { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: 'html', markEl: false, multiple: false, eventName: '', eventType: '', eventParams: { bubbles: true, cancelable: false } },
+  'switch-to': { disableBlock: false, findBy: 'cssSelector', selector: '', windowType: 'main-window' },
+  'upload-file': { disableBlock: false, findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', filePaths: [] },
+  'hover-element': { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false },
+  'save-assets': { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, type: 'element', url: '', filename: '', saveDownloadIds: false, onConflict: 'uniquify', dataColumn: '', saveData: true, assignVariable: false, variableName: '', saveToGDrive: false },
+  'press-key': { disableBlock: false, keys: '', selector: '', pressTime: '0', description: '', keysToPress: '', action: 'press-key' },
+  'create-element': { disableBlock: false, description: '', javascript: '', html: '', css: '', preloadScripts: [], findBy: 'cssSelector', insertAt: 'after', runBeforeLoad: false, waitForSelector: false, waitSelectorTimeout: 5000, selector: 'body' },
+  'repeat-task': { disableBlock: false, repeatFor: '1' },
+  conditions: { description: '', disableBlock: false, conditions: [], retryConditions: false, retryCount: 10, retryTimeout: 1000 },
+  'element-exists': { disableBlock: false, description: '', findBy: 'cssSelector', selector: '', tryCount: 1, timeout: 500, markEl: false, throwError: false },
+  'while-loop': { disableBlock: false, description: '', conditions: null },
+  'loop-data': { disableBlock: false, loopId: '', maxLoop: 0, toNumber: 10, fromNumber: 1, startIndex: 0, loopData: '[]', description: '', variableName: '', referenceKey: '', reverseLoop: false, elementSelector: '', waitForSelector: false, waitSelectorTimeout: 5000, resumeLastWorkflow: false, loopThrough: 'data-columns' },
+  'loop-elements': { disableBlock: false, loopId: '', selector: '', maxLoop: '0', description: '', reverseLoop: false, actionElSelector: '', findBy: 'cssSelector', actionElMaxWaitTime: 5, actionPageMaxWaitTime: 10, loadMoreAction: 'none', scrollToBottom: true, waitForSelector: false, waitSelectorTimeout: 5000 },
+  'loop-breakpoint': { disableBlock: false, loopId: '', clearLoop: false },
+  'insert-data': { disableBlock: false, description: '', dataList: [] },
+  'delete-data': { disableBlock: false, description: '', deleteList: [] },
+  'log-data': { disableBlock: false, description: '', workflowId: '', dataColumn: '', saveData: true, assignVariable: false, variableName: '' },
+  'slice-variable': { disableBlock: false, description: '', endIdxEnabled: false, startIdxEnabled: true, endIndex: 0, startIndex: 0, variableName: '' },
+  'increase-variable': { disableBlock: false, description: '', increaseBy: 1, variableName: '' },
+  'regex-variable': { disableBlock: false, method: 'match', replaceVal: '', description: '', expression: '', flag: [] },
+  'data-mapping': { disableBlock: false, description: '', dataSource: 'table', sources: [], varSourceName: '', dataColumn: '', saveData: false, assignVariable: false, variableName: '' },
+  'sort-data': { disableBlock: false, description: '', sortByProperty: false, itemProperties: [], dataSource: 'table', varSourceName: '', dataColumn: '', saveData: false, assignVariable: false, variableName: '' },
+}
 
 const blockTemplates: BlockTemplate[] = [
-  defineBlock('trigger', '触发器', '通用', Play, '工作流入口节点', { triggerType: 'manual' }),
+  defineBlock('trigger', '触发器', '通用', Play, '工作流入口节点', defaultTriggerConfig),
   defineBlock('execute-workflow', '执行工作流', '通用', Workflow, '调用另一个 workflow', { workflowId: '', executeId: '' }),
   defineBlock('delay', '延迟', '通用', Timer, '执行下一个模块前等待', { time: '500' }),
   defineBlock('export-data', '导出数据', '通用', Download, '导出工作流数据', { type: 'json', dataToExport: 'data-columns' }),
@@ -239,7 +398,7 @@ function defineBlock(
   group: BlockGroupKey,
   icon: LucideIcon,
   description: string,
-  defaultConfig: Record<string, string> = {},
+  defaultConfig: WorkflowNodeConfig = {},
 ): BlockTemplate {
   return {
     type,
@@ -248,8 +407,7 @@ function defineBlock(
     icon,
     description,
     defaultConfig: {
-      disableBlock: 'false',
-      description: '',
+      ...cloneConfig(automaBlockDefaults[type] || { disableBlock: false, description: '' }),
       ...defaultConfig,
     },
   }
@@ -750,6 +908,7 @@ function DesignerCanvas({
   const [connectDrag, setConnectDrag] = useState<ConnectDragState | null>(null)
   const [blockSearch, setBlockSearch] = useState('')
   const [collapsedBlockGroups, setCollapsedBlockGroups] = useState<Set<BlockGroupKey>>(() => new Set())
+  const [canvasZoom, setCanvasZoom] = useState(1)
   const [selectedEdgeId, setSelectedEdgeId] = useState('')
   const [editingNodeId, setEditingNodeId] = useState('')
   const groupedBlocks = useMemo(() => {
@@ -840,7 +999,7 @@ function DesignerCanvas({
     if (editingNodeId === nodeId) setEditingNodeId('')
   }
 
-  function updateNodeConfig(nodeId: string, key: string, value: string) {
+  function updateNodeConfig(nodeId: string, key: string, value: unknown) {
     onDefinitionChange(current => ({
       ...current,
       nodes: current.nodes.map(node => node.id === nodeId
@@ -857,7 +1016,34 @@ function DesignerCanvas({
   }
 
   function toggleNodeEnabled(node: WorkflowNode) {
-    updateNodeConfig(node.id, 'disableBlock', isNodeDisabled(node) ? 'false' : 'true')
+    updateNodeConfig(node.id, 'disableBlock', !isNodeDisabled(node))
+  }
+
+  function updateCanvasZoom(nextZoom: number, anchor?: { clientX: number; clientY: number }) {
+    const canvas = canvasRef.current
+    const next = roundZoom(clamp(nextZoom, minCanvasZoom, maxCanvasZoom))
+    if (!canvas || !anchor) {
+      setCanvasZoom(next)
+      return
+    }
+
+    const rect = canvas.getBoundingClientRect()
+    const anchorX = anchor.clientX - rect.left
+    const anchorY = anchor.clientY - rect.top
+    const logicalX = (anchorX + canvas.scrollLeft) / canvasZoom
+    const logicalY = (anchorY + canvas.scrollTop) / canvasZoom
+    setCanvasZoom(next)
+    window.requestAnimationFrame(() => {
+      canvas.scrollLeft = logicalX * next - anchorX
+      canvas.scrollTop = logicalY * next - anchorY
+    })
+  }
+
+  function handleCanvasWheel(event: ReactWheelEvent<HTMLDivElement>) {
+    if (!event.ctrlKey) return
+    event.preventDefault()
+    const direction = event.deltaY > 0 ? -1 : 1
+    updateCanvasZoom(canvasZoom + direction * canvasZoomStep, { clientX: event.clientX, clientY: event.clientY })
   }
 
   function toggleBlockGroup(group: BlockGroupKey) {
@@ -877,8 +1063,8 @@ function DesignerCanvas({
     if (!canvas) return { x: 0, y: 0 }
     const rect = canvas.getBoundingClientRect()
     return {
-      x: clientX - rect.left + canvas.scrollLeft,
-      y: clientY - rect.top + canvas.scrollTop,
+      x: (clientX - rect.left + canvas.scrollLeft) / canvasZoom,
+      y: (clientY - rect.top + canvas.scrollTop) / canvasZoom,
     }
   }
 
@@ -993,8 +1179,8 @@ function DesignerCanvas({
   function handleNodePointerMove(event: ReactPointerEvent<HTMLDivElement>) {
     const drag = dragStateRef.current
     if (!drag || drag.pointerId !== event.pointerId) return
-    const dx = event.clientX - drag.startX
-    const dy = event.clientY - drag.startY
+    const dx = (event.clientX - drag.startX) / canvasZoom
+    const dy = (event.clientY - drag.startY) / canvasZoom
     onDefinitionChange(current => ({
       ...current,
       nodes: current.nodes.map(node => node.id === drag.nodeId ? {
@@ -1092,6 +1278,7 @@ function DesignerCanvas({
           onPointerMove={handleConnectPointerMove}
           onPointerUp={handleConnectPointerUp}
           onPointerCancel={handleConnectPointerCancel}
+          onWheel={handleCanvasWheel}
           onClick={event => {
             if (event.target === canvasRef.current) {
               onSelectNode('')
@@ -1099,149 +1286,170 @@ function DesignerCanvas({
             }
           }}
         >
-          <svg className="absolute left-0 top-0 h-[900px] w-[1320px]" aria-hidden="true">
-            {renderedEdges.map(edge => (
-              <g key={edge.id}>
-                <path
-                  d={`M ${edge.startX} ${edge.startY} C ${edge.midX} ${edge.startY}, ${edge.midX} ${edge.endY}, ${edge.endX} ${edge.endY}`}
-                  fill="none"
-                  stroke="transparent"
-                  strokeWidth="12"
-                  strokeLinecap="round"
-                  className="cursor-pointer"
+          <div className="pointer-events-none absolute left-3 top-3 z-30 inline-flex rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-2 py-1 text-[11px] font-medium text-[var(--color-text-muted)] shadow-sm">
+            {Math.round(canvasZoom * 100)}%
+          </div>
+          <div style={{ width: canvasWidth * canvasZoom, height: canvasHeight * canvasZoom }}>
+            <div
+              className="relative"
+              style={{
+                width: canvasWidth,
+                height: canvasHeight,
+                transform: `scale(${canvasZoom})`,
+                transformOrigin: '0 0',
+              }}
+              onClick={event => {
+                if (event.target === event.currentTarget) {
+                  onSelectNode('')
+                  setSelectedEdgeId('')
+                }
+              }}
+            >
+              <svg className="absolute left-0 top-0" width={canvasWidth} height={canvasHeight} aria-hidden="true">
+                {renderedEdges.map(edge => (
+                  <g key={edge.id}>
+                    <path
+                      d={`M ${edge.startX} ${edge.startY} C ${edge.midX} ${edge.startY}, ${edge.midX} ${edge.endY}, ${edge.endX} ${edge.endY}`}
+                      fill="none"
+                      stroke="transparent"
+                      strokeWidth="12"
+                      strokeLinecap="round"
+                      className="cursor-pointer"
+                      onClick={event => {
+                        event.stopPropagation()
+                        setSelectedEdgeId(edge.id)
+                        onSelectNode('')
+                      }}
+                    />
+                    <path
+                      d={`M ${edge.startX} ${edge.startY} C ${edge.midX} ${edge.startY}, ${edge.midX} ${edge.endY}, ${edge.endX} ${edge.endY}`}
+                      fill="none"
+                      stroke={selectedEdgeId === edge.id ? 'var(--color-warning)' : 'var(--color-accent)'}
+                      strokeWidth={selectedEdgeId === edge.id ? 3 : 2}
+                      strokeLinecap="round"
+                      className="pointer-events-none"
+                    />
+                  </g>
+                ))}
+                {previewEdge ? (
+                  <path
+                    d={`M ${previewEdge.startX} ${previewEdge.startY} C ${previewEdge.midX} ${previewEdge.startY}, ${previewEdge.midX} ${previewEdge.currentY}, ${previewEdge.currentX} ${previewEdge.currentY}`}
+                    fill="none"
+                    stroke="var(--color-warning)"
+                    strokeDasharray="6 5"
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                    className="pointer-events-none"
+                  />
+                ) : null}
+              </svg>
+
+              {renderedEdges.map(edge => selectedEdgeId === edge.id ? (
+                <button
+                  key={`delete-${edge.id}`}
+                  type="button"
+                  className="absolute z-20 flex h-7 w-7 items-center justify-center rounded-full border border-red-200 bg-[var(--color-bg-surface)] text-red-500 shadow-sm hover:bg-red-50"
+                  style={{ left: edge.midX - 14, top: edge.midY - 14 }}
                   onClick={event => {
                     event.stopPropagation()
-                    setSelectedEdgeId(edge.id)
-                    onSelectNode('')
+                    deleteEdge(edge.id)
                   }}
-                />
-                <path
-                  d={`M ${edge.startX} ${edge.startY} C ${edge.midX} ${edge.startY}, ${edge.midX} ${edge.endY}, ${edge.endX} ${edge.endY}`}
-                  fill="none"
-                  stroke={selectedEdgeId === edge.id ? 'var(--color-warning)' : 'var(--color-accent)'}
-                  strokeWidth={selectedEdgeId === edge.id ? 3 : 2}
-                  strokeLinecap="round"
-                  className="pointer-events-none"
-                />
-              </g>
-            ))}
-            {previewEdge ? (
-              <path
-                d={`M ${previewEdge.startX} ${previewEdge.startY} C ${previewEdge.midX} ${previewEdge.startY}, ${previewEdge.midX} ${previewEdge.currentY}, ${previewEdge.currentX} ${previewEdge.currentY}`}
-                fill="none"
-                stroke="var(--color-warning)"
-                strokeDasharray="6 5"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-                className="pointer-events-none"
-              />
-            ) : null}
-          </svg>
+                  title="删除连线"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              ) : null)}
 
-          {renderedEdges.map(edge => selectedEdgeId === edge.id ? (
-            <button
-              key={`delete-${edge.id}`}
-              type="button"
-              className="absolute z-20 flex h-7 w-7 items-center justify-center rounded-full border border-red-200 bg-[var(--color-bg-surface)] text-red-500 shadow-sm hover:bg-red-50"
-              style={{ left: edge.midX - 14, top: edge.midY - 14 }}
-              onClick={event => {
-                event.stopPropagation()
-                deleteEdge(edge.id)
-              }}
-              title="删除连线"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
-          ) : null)}
+              {definition.nodes.map(node => {
+                const template = blockTemplateFor(node.type)
+                const Icon = template.icon
+                const selected = node.id === selectedNodeId
+                const disabled = isNodeDisabled(node)
+                const note = nodeNote(node)
+                return (
+                  <div
+                    key={node.id}
+                    role="button"
+                    tabIndex={0}
+                    onPointerDown={event => handleNodePointerDown(event, node)}
+                    onPointerMove={handleNodePointerMove}
+                    onPointerUp={handleNodePointerUp}
+                    onDoubleClick={() => {
+                      setEditingNodeId(node.id)
+                    }}
+                    className={[
+                      'absolute flex min-h-[108px] w-[218px] cursor-grab select-none flex-col rounded-lg border bg-[var(--color-bg-surface)] px-3 py-2.5 text-left shadow-sm active:cursor-grabbing',
+                      selected ? 'border-[var(--color-accent)] shadow-[0_0_0_2px_var(--color-accent-muted)]' : 'border-[var(--color-border-default)]',
+                      connectSourceId === node.id ? 'ring-2 ring-[var(--color-warning)]' : '',
+                      disabled ? 'opacity-60' : '',
+                    ].join(' ')}
+                    style={{ left: node.x, top: node.y }}
+                    title="拖动移动，双击编辑配置"
+                  >
+                    <span
+                      className={[
+                        'absolute -left-2 top-11 z-10 h-4 w-4 rounded-full border bg-[var(--color-bg-surface)] hover:border-[var(--color-accent)]',
+                        connectSourceId && connectSourceId !== node.id ? 'border-[var(--color-warning)] ring-2 ring-[var(--color-warning)]/30' : 'border-[var(--color-border-default)]',
+                      ].join(' ')}
+                      role="button"
+                      tabIndex={0}
+                      title={connectSourceId ? '连接到此节点' : '输入端口'}
+                      data-rpa-input-node-id={node.id}
+                      onPointerDown={event => event.stopPropagation()}
+                      onPointerUp={event => handleConnectPointerUp(event, node.id)}
+                      onClick={event => handleInputPortClick(event, node.id)}
+                    />
+                    <span
+                      className="absolute -right-2 top-11 z-10 h-4 w-4 cursor-crosshair rounded-full border border-[var(--color-accent)] bg-[var(--color-accent)] shadow-sm"
+                      role="button"
+                      tabIndex={0}
+                      title="从此节点开始连线"
+                      data-rpa-output-node-id={node.id}
+                      onPointerDown={event => startConnectDrag(event, node.id)}
+                      onPointerMove={handleConnectPointerMove}
+                      onPointerUp={handleConnectPointerUp}
+                      onPointerCancel={handleConnectPointerCancel}
+                    />
 
-          {definition.nodes.map(node => {
-            const template = blockTemplateFor(node.type)
-            const Icon = template.icon
-            const selected = node.id === selectedNodeId
-            const disabled = isNodeDisabled(node)
-            const note = nodeNote(node)
-            return (
-              <div
-                key={node.id}
-                role="button"
-                tabIndex={0}
-                onPointerDown={event => handleNodePointerDown(event, node)}
-                onPointerMove={handleNodePointerMove}
-                onPointerUp={handleNodePointerUp}
-                onDoubleClick={() => {
-                  setEditingNodeId(node.id)
-                }}
-                className={[
-                  'absolute flex min-h-[108px] w-[218px] cursor-grab select-none flex-col rounded-lg border bg-[var(--color-bg-surface)] px-3 py-2.5 text-left shadow-sm active:cursor-grabbing',
-                  selected ? 'border-[var(--color-accent)] shadow-[0_0_0_2px_var(--color-accent-muted)]' : 'border-[var(--color-border-default)]',
-                  connectSourceId === node.id ? 'ring-2 ring-[var(--color-warning)]' : '',
-                  disabled ? 'opacity-60' : '',
-                ].join(' ')}
-                style={{ left: node.x, top: node.y }}
-                title="拖动移动，双击编辑配置"
-              >
-                <span
-                  className={[
-                    'absolute -left-2 top-11 z-10 h-4 w-4 rounded-full border bg-[var(--color-bg-surface)] hover:border-[var(--color-accent)]',
-                    connectSourceId && connectSourceId !== node.id ? 'border-[var(--color-warning)] ring-2 ring-[var(--color-warning)]/30' : 'border-[var(--color-border-default)]',
-                  ].join(' ')}
-                  role="button"
-                  tabIndex={0}
-                  title={connectSourceId ? '连接到此节点' : '输入端口'}
-                  data-rpa-input-node-id={node.id}
-                  onPointerDown={event => event.stopPropagation()}
-                  onPointerUp={event => handleConnectPointerUp(event, node.id)}
-                  onClick={event => handleInputPortClick(event, node.id)}
-                />
-                <span
-                  className="absolute -right-2 top-11 z-10 h-4 w-4 cursor-crosshair rounded-full border border-[var(--color-accent)] bg-[var(--color-accent)] shadow-sm"
-                  role="button"
-                  tabIndex={0}
-                  title="从此节点开始连线"
-                  data-rpa-output-node-id={node.id}
-                  onPointerDown={event => startConnectDrag(event, node.id)}
-                  onPointerMove={handleConnectPointerMove}
-                  onPointerUp={handleConnectPointerUp}
-                  onPointerCancel={handleConnectPointerCancel}
-                />
+                    {note ? (
+                      <span className="mb-2 block max-h-12 overflow-hidden rounded-md bg-[var(--color-warning)]/10 px-2 py-1 text-[11px] leading-4 text-[var(--color-text-secondary)]">
+                        {note}
+                      </span>
+                    ) : null}
 
-                {note ? (
-                  <span className="mb-2 block max-h-12 overflow-hidden rounded-md bg-[var(--color-warning)]/10 px-2 py-1 text-[11px] leading-4 text-[var(--color-text-secondary)]">
-                    {note}
-                  </span>
-                ) : null}
+                    <span className="flex w-full items-start gap-3">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--color-accent-muted)] text-[var(--color-accent)]">
+                        <Icon className="h-4 w-4" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-semibold text-[var(--color-text-primary)]">{node.label}</span>
+                        <span className="mt-1 block truncate text-xs text-[var(--color-text-muted)]">{template.description}</span>
+                        <span className="mt-1 block truncate font-mono text-[11px] text-[var(--color-text-muted)]">{node.type}</span>
+                      </span>
+                    </span>
 
-                <span className="flex w-full items-start gap-3">
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--color-accent-muted)] text-[var(--color-accent)]">
-                    <Icon className="h-4 w-4" />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-semibold text-[var(--color-text-primary)]">{node.label}</span>
-                    <span className="mt-1 block truncate text-xs text-[var(--color-text-muted)]">{template.description}</span>
-                    <span className="mt-1 block truncate font-mono text-[11px] text-[var(--color-text-muted)]">{node.type}</span>
-                  </span>
-                </span>
-
-                <span className="mt-2 flex w-full items-center justify-between gap-1 border-t border-[var(--color-border-muted)] pt-2">
-                  <span className="text-[10px] text-[var(--color-text-muted)]">{disabled ? '已禁用' : '已启用'}</span>
-                  <span className="flex items-center gap-1">
-                    <NodeToolButton title="设置" onPointerDown={event => event.stopPropagation()} onClick={() => setEditingNodeId(node.id)}>
-                      <Settings className="h-3.5 w-3.5" />
-                    </NodeToolButton>
-                    <NodeToolButton title={disabled ? '启用' : '禁用'} onPointerDown={event => event.stopPropagation()} onClick={() => toggleNodeEnabled(node)}>
-                      {disabled ? <CheckCircle2 className="h-3.5 w-3.5" /> : <Power className="h-3.5 w-3.5" />}
-                    </NodeToolButton>
-                    <NodeToolButton title="运行当前节点" onPointerDown={event => event.stopPropagation()} onClick={() => toast.info('单节点运行将在 Designer Runner 接入后启用')}>
-                      <Play className="h-3.5 w-3.5" />
-                    </NodeToolButton>
-                    <NodeToolButton title="删除" danger onPointerDown={event => event.stopPropagation()} onClick={() => deleteNode(node.id)}>
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </NodeToolButton>
-                  </span>
-                </span>
-              </div>
-            )
-          })}
+                    <span className="mt-2 flex w-full items-center justify-between gap-1 border-t border-[var(--color-border-muted)] pt-2">
+                      <span className="text-[10px] text-[var(--color-text-muted)]">{disabled ? '已禁用' : '已启用'}</span>
+                      <span className="flex items-center gap-1">
+                        <NodeToolButton title="设置" onPointerDown={event => event.stopPropagation()} onClick={() => setEditingNodeId(node.id)}>
+                          <Settings className="h-3.5 w-3.5" />
+                        </NodeToolButton>
+                        <NodeToolButton title={disabled ? '启用' : '禁用'} onPointerDown={event => event.stopPropagation()} onClick={() => toggleNodeEnabled(node)}>
+                          {disabled ? <CheckCircle2 className="h-3.5 w-3.5" /> : <Power className="h-3.5 w-3.5" />}
+                        </NodeToolButton>
+                        <NodeToolButton title="运行当前节点" onPointerDown={event => event.stopPropagation()} onClick={() => toast.info('单节点运行将在 Designer Runner 接入后启用')}>
+                          <Play className="h-3.5 w-3.5" />
+                        </NodeToolButton>
+                        <NodeToolButton title="删除" danger onPointerDown={event => event.stopPropagation()} onClick={() => deleteNode(node.id)}>
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </NodeToolButton>
+                      </span>
+                    </span>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
 
           <NodeEditModal
             node={editingNode}
@@ -1300,7 +1508,7 @@ function NodeEditModal({
   node: WorkflowNode | null
   onClose: () => void
   onUpdateLabel: (nodeId: string, value: string) => void
-  onUpdateConfig: (nodeId: string, key: string, value: string) => void
+  onUpdateConfig: (nodeId: string, key: string, value: unknown) => void
   onDelete: (nodeId: string) => void
   onToggleEnabled: (node: WorkflowNode) => void
 }) {
@@ -1308,13 +1516,15 @@ function NodeEditModal({
   const disabled = isNodeDisabled(node)
   const template = blockTemplateFor(node.type)
   const noteKey = node.type === 'note' ? 'note' : 'description'
+  const modalWidth = node.type === 'trigger' ? '860px' : '680px'
+  const skippedConfigKeys = node.type === 'trigger' ? ['disableBlock', noteKey, ...triggerConfigKeys] : ['disableBlock', noteKey]
 
   return (
     <Modal
       open={Boolean(node)}
       onClose={onClose}
       title={`编辑 ${node.label || template.label}`}
-      width="680px"
+      width={modalWidth}
       footer={
         <>
           <Button type="button" variant="secondary" onClick={() => onToggleEnabled(node)}>
@@ -1342,17 +1552,506 @@ function NodeEditModal({
         </FormItem>
         <FormItem label="卡片注释">
           <Textarea
-            value={node.config[noteKey] || ''}
+            value={configToText(node.config[noteKey])}
             onChange={event => onUpdateConfig(node.id, noteKey, event.target.value)}
             rows={3}
             placeholder="显示在节点卡片上方"
           />
         </FormItem>
+        {node.type === 'trigger' ? (
+          <TriggerBlockEditor node={node} onUpdateConfig={(key, value) => onUpdateConfig(node.id, key, value)} />
+        ) : null}
         <div className="grid gap-3 md:grid-cols-2">
-          <ConfigFields node={node} skipKeys={['disableBlock', noteKey]} onChange={(key, value) => onUpdateConfig(node.id, key, value)} />
+          <ConfigFields node={node} skipKeys={skippedConfigKeys} onChange={(key, value) => onUpdateConfig(node.id, key, value)} />
         </div>
       </div>
     </Modal>
+  )
+}
+
+function TriggerBlockEditor({
+  node,
+  onUpdateConfig,
+}: {
+  node: WorkflowNode
+  onUpdateConfig: (key: string, value: unknown) => void
+}) {
+  const [triggerTypeToAdd, setTriggerTypeToAdd] = useState(workflowTriggerTypes[0]?.value || 'interval')
+  const triggers = configArray<WorkflowTriggerItem>(node.config.triggers).map(normalizeWorkflowTrigger)
+  const parameters = configArray<WorkflowParameterItem>(node.config.parameters).map(normalizeWorkflowParameter)
+  const preferParamsInTab = configToBool(node.config.preferParamsInTab)
+
+  function saveTriggers(nextTriggers: WorkflowTriggerItem[]) {
+    onUpdateConfig('triggers', nextTriggers)
+  }
+
+  function saveParameters(nextParameters: WorkflowParameterItem[]) {
+    onUpdateConfig('parameters', nextParameters)
+  }
+
+  function addTrigger() {
+    const meta = workflowTriggerTypes.find(item => item.value === triggerTypeToAdd) || workflowTriggerTypes[0]
+    if (!meta) return
+    if (meta.onlyOne && triggers.some(trigger => trigger.type === meta.value)) {
+      toast.info('该 trigger 类型只能添加一次')
+      return
+    }
+    saveTriggers([...triggers, {
+      id: makeShortID('trigger'),
+      type: meta.value,
+      data: cloneConfig(meta.data),
+    }])
+  }
+
+  function updateTrigger(index: number, patch: WorkflowNodeConfig | null) {
+    saveTriggers(triggers.map((trigger, triggerIndex) => triggerIndex === index
+      ? { ...trigger, data: patch === null ? null : { ...(trigger.data || {}), ...patch } }
+      : trigger))
+  }
+
+  function deleteTrigger(index: number) {
+    saveTriggers(triggers.filter((_, triggerIndex) => triggerIndex !== index))
+  }
+
+  function addParameter() {
+    saveParameters([...parameters, {
+      name: 'param',
+      type: 'string',
+      description: '',
+      defaultValue: '',
+      placeholder: 'Text',
+      data: { required: false, masks: [], useMask: false, unmaskValue: false },
+    }])
+  }
+
+  function updateParameter(index: number, patch: Partial<WorkflowParameterItem>) {
+    saveParameters(parameters.map((parameter, parameterIndex) => parameterIndex === index
+      ? normalizeWorkflowParameter({ ...parameter, ...patch })
+      : parameter))
+  }
+
+  function deleteParameter(index: number) {
+    saveParameters(parameters.filter((_, parameterIndex) => parameterIndex !== index))
+  }
+
+  return (
+    <div className="space-y-4">
+      <section className="rounded-lg border border-[var(--color-border-muted)] p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="text-sm font-semibold text-[var(--color-text-primary)]">Edit Triggers</div>
+            <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{triggers.length} trigger</div>
+          </div>
+          <div className="flex items-center gap-2">
+            <Select
+              className="h-8 min-w-[150px] text-xs"
+              value={triggerTypeToAdd}
+              onChange={event => setTriggerTypeToAdd(event.target.value)}
+              options={workflowTriggerTypes.map(item => ({ value: item.value, label: item.label }))}
+            />
+            <Button size="sm" variant="secondary" onClick={addTrigger}>
+              <Plus className="h-3.5 w-3.5" />
+              Add trigger
+            </Button>
+          </div>
+        </div>
+
+        <div className="mt-3 space-y-2">
+          {triggers.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-3 py-6 text-center text-sm text-[var(--color-text-muted)]">
+              No triggers
+            </div>
+          ) : triggers.map((trigger, index) => {
+            const triggerLabel = workflowTriggerTypes.find(item => item.value === trigger.type)?.label || trigger.type
+            return (
+              <div key={trigger.id || `${trigger.type}-${index}`} className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)]">
+                <div className="flex items-center justify-between gap-3 border-b border-[var(--color-border-muted)] px-3 py-2">
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-medium text-[var(--color-text-primary)]">{triggerLabel}</div>
+                    <div className="truncate font-mono text-[10px] text-[var(--color-text-muted)]">{trigger.type}</div>
+                  </div>
+                  <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => deleteTrigger(index)}>
+                    <Trash2 className="h-3.5 w-3.5" />
+                    删除
+                  </Button>
+                </div>
+                <div className="p-3">
+                  <WorkflowTriggerForm
+                    trigger={trigger}
+                    onChange={patch => updateTrigger(index, patch)}
+                  />
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </section>
+
+      <section className="rounded-lg border border-[var(--color-border-muted)] p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="text-sm font-semibold text-[var(--color-text-primary)]">Parameters</div>
+            <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{parameters.length} parameter</div>
+          </div>
+          <div className="flex items-center gap-2">
+            <Select
+              className="h-8 min-w-[140px] text-xs"
+              value={preferParamsInTab ? 'true' : 'false'}
+              onChange={event => onUpdateConfig('preferParamsInTab', event.target.value === 'true')}
+              options={[
+                { value: 'false', label: 'Prefer modal' },
+                { value: 'true', label: 'Prefer in tab' },
+              ]}
+            />
+            <Button size="sm" variant="secondary" onClick={addParameter}>
+              <Plus className="h-3.5 w-3.5" />
+              Add parameter
+            </Button>
+          </div>
+        </div>
+
+        <div className="mt-3 space-y-3">
+          {parameters.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-3 py-6 text-center text-sm text-[var(--color-text-muted)]">
+              No parameters
+            </div>
+          ) : parameters.map((parameter, index) => (
+            <div key={`${parameter.name}-${index}`} className="rounded-lg border border-[var(--color-border-muted)] p-3">
+              <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_150px_minmax(0,1fr)]">
+                <FormItem label="Name">
+                  <Input value={parameter.name} onChange={event => updateParameter(index, { name: event.target.value.replace(/\s/g, '_') })} />
+                </FormItem>
+                <FormItem label="Type">
+                  <Select
+                    value={parameter.type}
+                    onChange={event => updateParameter(index, { type: event.target.value, data: defaultParameterData(event.target.value) })}
+                    options={workflowParameterTypes.map(item => ({ value: item.value, label: item.label }))}
+                  />
+                </FormItem>
+                <FormItem label="Placeholder">
+                  <Input value={parameter.placeholder} onChange={event => updateParameter(index, { placeholder: event.target.value })} />
+                </FormItem>
+              </div>
+              <div className="mt-3 grid gap-3 md:grid-cols-[minmax(0,1fr)_130px]">
+                <FormItem label="Default Value">
+                  {parameter.type === 'checkbox' ? (
+                    <Select
+                      value={configToBool(parameter.defaultValue) ? 'true' : 'false'}
+                      onChange={event => updateParameter(index, { defaultValue: event.target.value === 'true' })}
+                      options={[
+                        { value: 'false', label: 'false' },
+                        { value: 'true', label: 'true' },
+                      ]}
+                    />
+                  ) : (
+                    <Input
+                      value={configToText(parameter.defaultValue)}
+                      type={parameter.type === 'number' ? 'number' : 'text'}
+                      onChange={event => updateParameter(index, { defaultValue: parameter.type === 'number' ? Number(event.target.value || 0) : event.target.value })}
+                    />
+                  )}
+                </FormItem>
+                <FormItem label="Required">
+                  <Select
+                    value={configToBool(parameter.data?.required) ? 'true' : 'false'}
+                    onChange={event => updateParameter(index, { data: { ...parameter.data, required: event.target.value === 'true' } })}
+                    options={[
+                      { value: 'false', label: 'false' },
+                      { value: 'true', label: 'true' },
+                    ]}
+                  />
+                </FormItem>
+              </div>
+              <div className="mt-3 grid gap-3 md:grid-cols-[minmax(0,1fr)_90px]">
+                <FormItem label="Description">
+                  <Textarea value={parameter.description} rows={2} onChange={event => updateParameter(index, { description: event.target.value })} />
+                </FormItem>
+                <div className="flex items-end">
+                  <Button size="sm" variant="ghost" className="mb-1 text-red-500 hover:text-red-600" onClick={() => deleteParameter(index)}>
+                    <Trash2 className="h-3.5 w-3.5" />
+                    删除
+                  </Button>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  )
+}
+
+function WorkflowTriggerForm({
+  trigger,
+  onChange,
+}: {
+  trigger: WorkflowTriggerItem
+  onChange: (patch: WorkflowNodeConfig | null) => void
+}) {
+  const data = trigger.data || {}
+
+  if (trigger.type === 'interval') {
+    const fixedDelay = configToBool(data.fixedDelay)
+    return (
+      <div className="grid gap-3 md:grid-cols-3">
+        <FormItem label="Interval">
+          <Input type="number" min={1} max={360} value={configToText(data.interval || 60)} onChange={event => onChange({ interval: clamp(Number(event.target.value || 1), 1, 360) })} />
+        </FormItem>
+        {!fixedDelay ? (
+          <FormItem label="Delay">
+            <Input type="number" min={0} max={20} value={configToText(data.delay || 5)} onChange={event => onChange({ delay: clamp(Number(event.target.value || 0), 0, 20) })} />
+          </FormItem>
+        ) : null}
+        <FormItem label="Fixed Delay">
+          <Select
+            value={fixedDelay ? 'true' : 'false'}
+            onChange={event => onChange({ fixedDelay: event.target.value === 'true' })}
+            options={[
+              { value: 'false', label: 'false' },
+              { value: 'true', label: 'true' },
+            ]}
+          />
+        </FormItem>
+      </div>
+    )
+  }
+
+  if (trigger.type === 'cron-job') {
+    return (
+      <FormItem label="Cron Expression">
+        <Input value={configToText(data.expression)} placeholder="0 15 10 ? * *" onChange={event => onChange({ expression: event.target.value })} />
+      </FormItem>
+    )
+  }
+
+  if (trigger.type === 'context-menu') {
+    const selectedTypes = configArray<string>(data.contextTypes)
+    return (
+      <div className="space-y-3">
+        <FormItem label="Context Name">
+          <Input value={configToText(data.contextMenuName)} onChange={event => onChange({ contextMenuName: event.target.value })} />
+        </FormItem>
+        <div>
+          <div className="mb-2 text-xs font-medium text-[var(--color-text-muted)]">Appear In</div>
+          <div className="flex flex-wrap gap-2">
+            {contextMenuTypes.map(type => (
+              <ToggleChip
+                key={type}
+                active={selectedTypes.includes(type)}
+                label={type}
+                onClick={() => onChange({ contextTypes: toggleArrayValue(selectedTypes, type) })}
+              />
+            ))}
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  if (trigger.type === 'date') {
+    return (
+      <div className="grid gap-3 md:grid-cols-2">
+        <FormItem label="Date">
+          <Input type="date" value={configToText(data.date)} onChange={event => onChange({ date: event.target.value })} />
+        </FormItem>
+        <FormItem label="Time">
+          <Input type="time" step={1} value={configToText(data.time || '00:00')} onChange={event => onChange({ time: event.target.value || '00:00' })} />
+        </FormItem>
+      </div>
+    )
+  }
+
+  if (trigger.type === 'specific-day') {
+    const days = normalizeSpecificDays(data.days)
+    return (
+      <div className="space-y-3">
+        <div>
+          <div className="mb-2 text-xs font-medium text-[var(--color-text-muted)]">Days</div>
+          <div className="flex flex-wrap gap-2">
+            {weekDays.map(day => (
+              <ToggleChip
+                key={day.value}
+                active={days.some(item => item.id === day.value)}
+                label={day.label}
+                onClick={() => onChange({ days: toggleSpecificDay(days, day.value, configToText(data.time || '00:00')) })}
+              />
+            ))}
+          </div>
+        </div>
+        <FormItem label="Time">
+          <Input type="time" step={1} value={configToText(data.time || '00:00')} onChange={event => onChange({ time: event.target.value || '00:00' })} />
+        </FormItem>
+      </div>
+    )
+  }
+
+  if (trigger.type === 'visit-web') {
+    return (
+      <div className="space-y-3">
+        <FormItem label="URL">
+          <Input value={configToText(data.url)} onChange={event => onChange({ url: event.target.value })} />
+        </FormItem>
+        <div className="grid gap-3 md:grid-cols-2">
+          <FormItem label="Use Regex">
+            <Select
+              value={configToBool(data.isUrlRegex) ? 'true' : 'false'}
+              onChange={event => onChange({ isUrlRegex: event.target.value === 'true' })}
+              options={[
+                { value: 'false', label: 'false' },
+                { value: 'true', label: 'true' },
+              ]}
+            />
+          </FormItem>
+          <FormItem label="Support SPA website">
+            <Select
+              value={configToBool(data.supportSPA) ? 'true' : 'false'}
+              onChange={event => onChange({ supportSPA: event.target.value === 'true' })}
+              options={[
+                { value: 'false', label: 'false' },
+                { value: 'true', label: 'true' },
+              ]}
+            />
+          </FormItem>
+        </div>
+      </div>
+    )
+  }
+
+  if (trigger.type === 'keyboard-shortcut') {
+    return (
+      <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_180px]">
+        <FormItem label="Shortcut">
+          <Input value={configToText(data.shortcut)} placeholder="Ctrl+Shift+K" onChange={event => onChange({ shortcut: event.target.value })} />
+        </FormItem>
+        <FormItem label="Active In Input">
+          <Select
+            value={configToBool(data.activeInInput) ? 'true' : 'false'}
+            onChange={event => onChange({ activeInInput: event.target.value === 'true' })}
+            options={[
+              { value: 'false', label: 'false' },
+              { value: 'true', label: 'true' },
+            ]}
+          />
+        </FormItem>
+      </div>
+    )
+  }
+
+  return (
+    <div className="rounded-lg bg-[var(--color-bg-secondary)] px-3 py-3 text-xs text-[var(--color-text-muted)]">
+      无附加配置
+    </div>
+  )
+}
+
+function ToggleChip({ active, label, onClick }: { active: boolean; label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      className={[
+        'rounded-md border px-2.5 py-1 text-xs transition-colors',
+        active
+          ? 'border-[var(--color-accent)] bg-[var(--color-accent-muted)] text-[var(--color-accent)]'
+          : 'border-[var(--color-border-muted)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)]',
+      ].join(' ')}
+      onClick={event => {
+        event.stopPropagation()
+        onClick()
+      }}
+    >
+      {label}
+    </button>
+  )
+}
+
+function WorkflowParametersField({
+  value,
+  onChange,
+}: {
+  value: unknown
+  onChange: (value: WorkflowParameterItem[]) => void
+}) {
+  const parameters = configArray<WorkflowParameterItem>(value).map(normalizeWorkflowParameter)
+
+  function addParameter() {
+    onChange([...parameters, {
+      name: 'param',
+      type: 'string',
+      description: '',
+      defaultValue: '',
+      placeholder: 'Text',
+      data: defaultParameterData('string'),
+    }])
+  }
+
+  function updateParameter(index: number, patch: Partial<WorkflowParameterItem>) {
+    onChange(parameters.map((parameter, parameterIndex) => parameterIndex === index
+      ? normalizeWorkflowParameter({ ...parameter, ...patch })
+      : parameter))
+  }
+
+  function deleteParameter(index: number) {
+    onChange(parameters.filter((_, parameterIndex) => parameterIndex !== index))
+  }
+
+  return (
+    <div className="space-y-2 md:col-span-2">
+      {parameters.length === 0 ? (
+        <div className="rounded-lg border border-dashed border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-3 py-4 text-center text-xs text-[var(--color-text-muted)]">
+          No parameters
+        </div>
+      ) : parameters.map((parameter, index) => (
+        <div key={`${parameter.name}-${index}`} className="rounded-lg border border-[var(--color-border-muted)] p-3">
+          <div className="grid gap-2 md:grid-cols-[minmax(0,1fr)_140px]">
+            <Input value={parameter.name} placeholder="Parameter name" onChange={event => updateParameter(index, { name: event.target.value.replace(/\s/g, '_') })} />
+            <Select
+              value={parameter.type}
+              onChange={event => updateParameter(index, { type: event.target.value, data: defaultParameterData(event.target.value), defaultValue: defaultParameterValue(event.target.value) })}
+              options={workflowParameterTypes.map(item => ({ value: item.value, label: item.label }))}
+            />
+          </div>
+          <div className="mt-2 grid gap-2 md:grid-cols-2">
+            <Input value={parameter.placeholder} placeholder="Placeholder" onChange={event => updateParameter(index, { placeholder: event.target.value })} />
+            {parameter.type === 'checkbox' ? (
+              <Select
+                value={configToBool(parameter.defaultValue) ? 'true' : 'false'}
+                onChange={event => updateParameter(index, { defaultValue: event.target.value === 'true' })}
+                options={[
+                  { value: 'false', label: 'Default false' },
+                  { value: 'true', label: 'Default true' },
+                ]}
+              />
+            ) : (
+              <Input
+                value={configToText(parameter.defaultValue)}
+                type={parameter.type === 'number' ? 'number' : 'text'}
+                placeholder="Default value"
+                onChange={event => updateParameter(index, { defaultValue: parameter.type === 'number' ? Number(event.target.value || 0) : event.target.value })}
+              />
+            )}
+          </div>
+          <div className="mt-2 grid gap-2 md:grid-cols-[minmax(0,1fr)_110px_80px]">
+            <Textarea value={parameter.description} rows={2} placeholder="Description" onChange={event => updateParameter(index, { description: event.target.value })} />
+            <Select
+              value={configToBool(parameter.data?.required) ? 'true' : 'false'}
+              onChange={event => updateParameter(index, { data: { ...parameter.data, required: event.target.value === 'true' } })}
+              options={[
+                { value: 'false', label: 'Optional' },
+                { value: 'true', label: 'Required' },
+              ]}
+            />
+            <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => deleteParameter(index)}>
+              <Trash2 className="h-3.5 w-3.5" />
+              删除
+            </Button>
+          </div>
+        </div>
+      ))}
+      <Button size="sm" variant="secondary" onClick={addParameter}>
+        <Plus className="h-3.5 w-3.5" />
+        Add parameter
+      </Button>
+    </div>
   )
 }
 
@@ -1379,7 +2078,7 @@ function NodeConfigPanel({
     setRemark(workflow?.remark || '')
   }, [workflow?.name, workflow?.remark, workflow?.workflowId])
 
-  function updateNodeConfig(key: string, value: string) {
+  function updateNodeConfig(key: string, value: unknown) {
     if (!node) return
     onDefinitionChange(current => ({
       ...current,
@@ -1467,7 +2166,7 @@ function ConfigFields({
 }: {
   node: WorkflowNode
   skipKeys?: string[]
-  onChange: (key: string, value: string) => void
+  onChange: (key: string, value: unknown) => void
 }) {
   const keys = Object.keys({ ...blockTemplateFor(node.type).defaultConfig, ...node.config }).filter(key => !skipKeys.includes(key))
   if (keys.length === 0) {
@@ -1477,9 +2176,20 @@ function ConfigFields({
     <>
       {keys.map(key => (
         <FormItem key={key} label={configLabel(key)}>
-          {key === 'method' ? (
+          {key === 'parameters' ? (
+            <WorkflowParametersField value={node.config[key]} onChange={value => onChange(key, value)} />
+          ) : typeof node.config[key] === 'boolean' ? (
             <Select
-              value={node.config[key] || 'GET'}
+              value={configToBool(node.config[key]) ? 'true' : 'false'}
+              onChange={event => onChange(key, event.target.value === 'true')}
+              options={[
+                { value: 'false', label: 'false' },
+                { value: 'true', label: 'true' },
+              ]}
+            />
+          ) : key === 'method' ? (
+            <Select
+              value={configToText(node.config[key] || 'GET')}
               onChange={event => onChange(key, event.target.value)}
               options={[
                 { value: 'GET', label: 'GET' },
@@ -1488,10 +2198,10 @@ function ConfigFields({
                 { value: 'DELETE', label: 'DELETE' },
               ]}
             />
-          ) : key === 'expression' || key === 'value' ? (
-            <Textarea value={node.config[key] || ''} onChange={event => onChange(key, event.target.value)} rows={3} />
+          ) : key === 'expression' || key === 'value' || Array.isArray(node.config[key]) || isPlainObject(node.config[key]) ? (
+            <Textarea value={configToText(node.config[key])} onChange={event => onChange(key, parseConfigTextareaValue(event.target.value, node.config[key]))} rows={3} />
           ) : (
-            <Input value={node.config[key] || ''} onChange={event => onChange(key, event.target.value)} />
+            <Input value={configToText(node.config[key])} onChange={event => onChange(key, event.target.value)} />
           )}
         </FormItem>
       ))}
@@ -2004,7 +2714,7 @@ function normalizeNode(value: unknown): WorkflowNode | null {
     label: typeof raw.label === 'string' && raw.label ? raw.label : blockTemplateFor(type).label,
     x: typeof raw.x === 'number' ? raw.x : 120,
     y: typeof raw.y === 'number' ? raw.y : 120,
-    config: { ...blockTemplateFor(type).defaultConfig, ...toStringRecord(raw.config) },
+    config: { ...cloneConfig(blockTemplateFor(type).defaultConfig), ...toConfigRecord(raw.config) },
   }
 }
 
@@ -2044,23 +2754,146 @@ function nodeLabel(definition: WorkflowDefinition, nodeId: string): string {
 }
 
 function isNodeDisabled(node: WorkflowNode): boolean {
-  return node.config.disableBlock === 'true'
+  return configToBool(node.config.disableBlock)
 }
 
 function nodeNote(node: WorkflowNode): string {
-  return (node.type === 'note' ? node.config.note : node.config.description || node.config.note || '').trim()
+  return configToText(node.type === 'note' ? node.config.note : node.config.description || node.config.note || '').trim()
 }
 
 function makeNodeID(type: string): string {
   return `${type.replace(/[^a-zA-Z0-9]/g, '-')}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
 }
 
+function makeShortID(prefix: string): string {
+  return `${prefix}-${Math.random().toString(36).slice(2, 7)}`
+}
+
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value))
 }
 
+function roundZoom(value: number): number {
+  return Math.round(value * 100) / 100
+}
+
 function dataTransferHasType(dataTransfer: DataTransfer, type: string): boolean {
   return Array.from(dataTransfer.types).includes(type)
+}
+
+function cloneConfig<T>(value: T): T {
+  if (value === null || value === undefined) return value
+  try {
+    return JSON.parse(JSON.stringify(value)) as T
+  } catch {
+    return value
+  }
+}
+
+function toConfigRecord(value: unknown): WorkflowNodeConfig {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  return { ...(value as WorkflowNodeConfig) }
+}
+
+function configToText(value: unknown): string {
+  if (value === null || value === undefined) return ''
+  if (typeof value === 'string') return value
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  try {
+    return JSON.stringify(value, null, 2)
+  } catch {
+    return String(value)
+  }
+}
+
+function configToBool(value: unknown): boolean {
+  if (typeof value === 'boolean') return value
+  if (typeof value === 'number') return value !== 0
+  if (typeof value === 'string') return value === 'true' || value === '1'
+  return false
+}
+
+function configArray<T>(value: unknown): T[] {
+  if (Array.isArray(value)) return value as T[]
+  if (typeof value !== 'string' || !value.trim()) return []
+  try {
+    const parsed = JSON.parse(value)
+    return Array.isArray(parsed) ? parsed as T[] : []
+  } catch {
+    return []
+  }
+}
+
+function parseConfigTextareaValue(value: string, previousValue: unknown): unknown {
+  if (!Array.isArray(previousValue) && !isPlainObject(previousValue)) return value
+  try {
+    return JSON.parse(value)
+  } catch {
+    return value
+  }
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function normalizeWorkflowTrigger(value: unknown): WorkflowTriggerItem {
+  const raw = isPlainObject(value) ? value : {}
+  const type = typeof raw.type === 'string' && raw.type ? raw.type : 'interval'
+  const meta = workflowTriggerTypes.find(item => item.value === type)
+  return {
+    id: typeof raw.id === 'string' && raw.id ? raw.id : makeShortID('trigger'),
+    type,
+    data: raw.data === null ? null : { ...(cloneConfig(meta?.data || {}) || {}), ...toConfigRecord(raw.data) },
+  }
+}
+
+function normalizeWorkflowParameter(value: unknown): WorkflowParameterItem {
+  const raw = isPlainObject(value) ? value : {}
+  const type = typeof raw.type === 'string' && raw.type ? raw.type : 'string'
+  return {
+    name: typeof raw.name === 'string' && raw.name ? raw.name : 'param',
+    type,
+    description: typeof raw.description === 'string' ? raw.description : '',
+    defaultValue: raw.defaultValue ?? defaultParameterValue(type),
+    placeholder: typeof raw.placeholder === 'string' ? raw.placeholder : (type === 'string' ? 'Text' : ''),
+    data: { ...defaultParameterData(type), ...toConfigRecord(raw.data) },
+  }
+}
+
+function defaultParameterValue(type: string): unknown {
+  if (type === 'number') return 0
+  if (type === 'checkbox') return false
+  if (type === 'json') return '{}'
+  return ''
+}
+
+function defaultParameterData(type: string): WorkflowNodeConfig {
+  if (type === 'string') return { required: false, masks: [], useMask: false, unmaskValue: false }
+  return { required: false }
+}
+
+function toggleArrayValue<T>(values: T[], value: T): T[] {
+  return values.includes(value) ? values.filter(item => item !== value) : [...values, value]
+}
+
+function normalizeSpecificDays(value: unknown): Array<{ id: number; times: string[] }> {
+  const rawDays = configArray<unknown>(value)
+  return rawDays.map(day => {
+    if (typeof day === 'number') return { id: day, times: ['00:00'] }
+    if (isPlainObject(day)) {
+      return {
+        id: Number(day.id ?? 0),
+        times: configArray<string>(day.times).length > 0 ? configArray<string>(day.times) : ['00:00'],
+      }
+    }
+    return null
+  }).filter(Boolean) as Array<{ id: number; times: string[] }>
+}
+
+function toggleSpecificDay(days: Array<{ id: number; times: string[] }>, dayId: number, time: string): Array<{ id: number; times: string[] }> {
+  if (days.some(day => day.id === dayId)) return days.filter(day => day.id !== dayId)
+  return [...days, { id: dayId, times: [time || '00:00'] }]
 }
 
 function toStringRecord(value: unknown): Record<string, string> {
