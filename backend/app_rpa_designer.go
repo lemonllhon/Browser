@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
@@ -53,6 +54,7 @@ type rpaDesignerTargetSession struct {
 	ProfileName    string
 	DebugPort      int
 	Target         windowSyncTarget
+	TargetURL      string
 	SelectorActive bool
 }
 
@@ -118,6 +120,7 @@ func (a *App) RpaDesignerSessionStart(input RpaDesignerSessionStartInput) (*RpaD
 		ProfileName:    profile.ProfileName,
 		DebugPort:      debugPort,
 		Target:         target,
+		TargetURL:      targetURL,
 		SelectorActive: false,
 	}
 	storeRpaDesignerSession(session)
@@ -129,12 +132,20 @@ func (a *App) RpaDesignerSelectorStart(input RpaDesignerProfileInput) (*RpaDesig
 	if err != nil {
 		return nil, err
 	}
-	if _, err := cdpCallWebSocket(session.Target.WebSocketURL, "Runtime.evaluate", map[string]any{
-		"expression":    rpaElementSelectorInjectionScript(),
-		"awaitPromise":  false,
-		"returnByValue": true,
-	}); err != nil {
+	session, err = a.ensureRpaDesignerInjectableTarget(session)
+	if err != nil {
 		return nil, err
+	}
+	if _, err := cdpEvaluateRpaDesignerScript(session.Target.WebSocketURL, rpaElementSelectorInjectionScript()); err != nil {
+		invalidatePageWebSocketTargets(session.DebugPort)
+		refreshed, refreshErr := a.ensureRpaDesignerInjectableTarget(session)
+		if refreshErr != nil {
+			return nil, fmt.Errorf("选择器脚本注入失败，且刷新目标页失败：%v；原始错误：%w", refreshErr, err)
+		}
+		session = refreshed
+		if _, retryErr := cdpEvaluateRpaDesignerScript(session.Target.WebSocketURL, rpaElementSelectorInjectionScript()); retryErr != nil {
+			return nil, fmt.Errorf("选择器脚本注入失败（target=%s）：%w", session.Target.Url, retryErr)
+		}
 	}
 	session.SelectorActive = true
 	storeRpaDesignerSession(session)
@@ -197,6 +208,7 @@ func (a *App) rpaDesignerSessionForProfile(profileID string) (rpaDesignerTargetS
 		ProfileID: profileID,
 		DebugPort: debugPort,
 		Target:    target,
+		TargetURL: target.Url,
 	}
 	storeRpaDesignerSession(session)
 	return session, nil
@@ -234,15 +246,6 @@ func rpaDesignerTargetForURL(debugPort int, targetURL string) (windowSyncTarget,
 				}
 				return target, nil
 			}
-			if isWindowSyncBlankURL(targetURL) {
-				_, target := activeWindowSyncTarget(targets)
-				if strings.TrimSpace(target.Id) != "" {
-					if err := activateWindowSyncTarget(debugPort, target); err != nil {
-						return windowSyncTarget{}, err
-					}
-					return target, nil
-				}
-			}
 		}
 		invalidatePageWebSocketTargets(debugPort)
 		time.Sleep(150 * time.Millisecond)
@@ -259,6 +262,103 @@ func rpaDesignerTargetForURL(debugPort int, targetURL string) (windowSyncTarget,
 		return windowSyncTarget{}, err
 	}
 	return target, nil
+}
+
+func (a *App) ensureRpaDesignerInjectableTarget(session rpaDesignerTargetSession) (rpaDesignerTargetSession, error) {
+	if session.DebugPort <= 0 {
+		return session, fmt.Errorf("CDP debug port 无效")
+	}
+	if rpaDesignerTargetInjectable(session.Target) && strings.TrimSpace(session.Target.WebSocketURL) != "" {
+		storeRpaDesignerSession(session)
+		return session, nil
+	}
+
+	targetURL := strings.TrimSpace(session.TargetURL)
+	if targetURL == "" || !rpaDesignerURLInjectable(targetURL) {
+		targetURL = "about:blank"
+	}
+	target, err := rpaDesignerTargetForURL(session.DebugPort, targetURL)
+	if err != nil {
+		return session, err
+	}
+	if !rpaDesignerTargetInjectable(target) {
+		target, err = createWindowSyncTarget(session.DebugPort, "about:blank")
+		if err != nil {
+			return session, err
+		}
+		if err := activateWindowSyncTarget(session.DebugPort, target); err != nil {
+			return session, err
+		}
+	}
+	session.Target = target
+	session.TargetURL = targetURL
+	storeRpaDesignerSession(session)
+	return session, nil
+}
+
+func cdpEvaluateRpaDesignerScript(wsURL string, expression string) (map[string]any, error) {
+	result, err := cdpCallWebSocket(wsURL, "Runtime.evaluate", map[string]any{
+		"expression":    expression,
+		"awaitPromise":  false,
+		"returnByValue": true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if details, ok := result["exceptionDetails"]; ok {
+		return nil, fmt.Errorf("页面脚本执行异常：%s", rpaDesignerExceptionDetailsText(details))
+	}
+	return result, nil
+}
+
+func rpaDesignerExceptionDetailsText(details any) string {
+	raw, ok := details.(map[string]any)
+	if !ok {
+		data, _ := json.Marshal(details)
+		return string(data)
+	}
+	if exception, ok := raw["exception"].(map[string]any); ok {
+		if description := strings.TrimSpace(stringFromAny(exception["description"])); description != "" {
+			return description
+		}
+		if text := strings.TrimSpace(stringFromAny(exception["value"])); text != "" {
+			return text
+		}
+	}
+	if text := strings.TrimSpace(stringFromAny(raw["text"])); text != "" {
+		return text
+	}
+	data, _ := json.Marshal(raw)
+	return string(data)
+}
+
+func rpaDesignerTargetInjectable(target windowSyncTarget) bool {
+	return strings.TrimSpace(target.Id) != "" &&
+		strings.TrimSpace(target.WebSocketURL) != "" &&
+		rpaDesignerURLInjectable(target.Url)
+}
+
+func rpaDesignerURLInjectable(rawURL string) bool {
+	value := strings.TrimSpace(strings.ToLower(rawURL))
+	if value == "" {
+		return false
+	}
+	blockedPrefixes := []string{
+		"chrome://",
+		"edge://",
+		"brave://",
+		"vivaldi://",
+		"opera://",
+		"devtools://",
+		"chrome-extension://",
+		"chrome-search://",
+	}
+	for _, prefix := range blockedPrefixes {
+		if strings.HasPrefix(value, prefix) {
+			return false
+		}
+	}
+	return true
 }
 
 func normalizeRpaDesignerURL(rawURL string) string {
