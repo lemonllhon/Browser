@@ -1,4 +1,4 @@
-import { FormEvent, PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { DragEvent as ReactDragEvent, FormEvent, PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowLeft,
@@ -7,6 +7,8 @@ import {
   Bell,
   Braces,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Clipboard as ClipboardIcon,
   Clock,
   Code2,
@@ -110,6 +112,15 @@ type DragState = {
   nodeY: number
 }
 
+type ConnectDragState = {
+  sourceId: string
+  pointerId: number
+  startX: number
+  startY: number
+  currentX: number
+  currentY: number
+}
+
 type BlockTemplate = {
   type: RpaBlockType
   label: string
@@ -139,6 +150,14 @@ const designerTabs: DesignerTab[] = [
 ]
 
 const blockGroupOrder: BlockGroupKey[] = ['通用', '浏览器', 'Web 点击互动', '控制流', '数据']
+const canvasDropBlockMime = 'application/x-rpa-block'
+const canvasWidth = 1320
+const canvasHeight = 900
+const workflowNodeWidth = 218
+const workflowNodeHeight = 108
+const workflowNodeOutputX = 214
+const workflowNodeInputX = -4
+const workflowNodePortY = 54
 
 const blockTemplates: BlockTemplate[] = [
   defineBlock('trigger', '触发器', '通用', Play, '工作流入口节点', { triggerType: 'manual' }),
@@ -728,7 +747,9 @@ function DesignerCanvas({
 }) {
   const canvasRef = useRef<HTMLDivElement | null>(null)
   const dragStateRef = useRef<DragState | null>(null)
+  const [connectDrag, setConnectDrag] = useState<ConnectDragState | null>(null)
   const [blockSearch, setBlockSearch] = useState('')
+  const [collapsedBlockGroups, setCollapsedBlockGroups] = useState<Set<BlockGroupKey>>(() => new Set())
   const [selectedEdgeId, setSelectedEdgeId] = useState('')
   const [editingNodeId, setEditingNodeId] = useState('')
   const groupedBlocks = useMemo(() => {
@@ -746,10 +767,10 @@ function DesignerCanvas({
     const source = definition.nodes.find(node => node.id === edge.source)
     const target = definition.nodes.find(node => node.id === edge.target)
     if (!source || !target) return null
-    const startX = source.x + 214
-    const startY = source.y + 54
-    const endX = target.x - 4
-    const endY = target.y + 54
+    const startX = source.x + workflowNodeOutputX
+    const startY = source.y + workflowNodePortY
+    const endX = target.x + workflowNodeInputX
+    const endY = target.y + workflowNodePortY
     const midX = Math.max(startX + 36, (startX + endX) / 2)
     return {
       ...edge,
@@ -765,15 +786,25 @@ function DesignerCanvas({
     () => definition.nodes.find(node => node.id === editingNodeId) || null,
     [definition.nodes, editingNodeId],
   )
+  const previewEdge = connectDrag ? {
+    ...connectDrag,
+    midX: Math.max(connectDrag.startX + 36, (connectDrag.startX + connectDrag.currentX) / 2),
+  } : null
 
-  function addNode(template: BlockTemplate) {
+  function addNode(template: BlockTemplate, position?: { x: number; y: number }) {
     const offset = definition.nodes.length * 24
+    const x = position
+      ? clamp(position.x - workflowNodeWidth / 2, 16, canvasWidth - workflowNodeWidth - 16)
+      : 160 + (offset % 260)
+    const y = position
+      ? clamp(position.y - workflowNodePortY, 16, canvasHeight - workflowNodeHeight - 16)
+      : 150 + (offset % 220)
     const node: WorkflowNode = {
       id: makeNodeID(template.type),
       type: template.type,
       label: template.label,
-      x: 160 + (offset % 260),
-      y: 150 + (offset % 220),
+      x,
+      y,
       config: { ...template.defaultConfig },
     }
     onDefinitionChange(current => ({ ...current, nodes: [...current.nodes, node] }))
@@ -829,12 +860,115 @@ function DesignerCanvas({
     updateNodeConfig(node.id, 'disableBlock', isNodeDisabled(node) ? 'false' : 'true')
   }
 
-  function handleOutputPortClick(event: ReactPointerEvent<HTMLElement>, nodeId: string) {
-    event.stopPropagation()
-    onConnectSourceChange(connectSourceId === nodeId ? '' : nodeId)
+  function toggleBlockGroup(group: BlockGroupKey) {
+    setCollapsedBlockGroups(current => {
+      const next = new Set(current)
+      if (next.has(group)) {
+        next.delete(group)
+      } else {
+        next.add(group)
+      }
+      return next
+    })
   }
 
-  function handleInputPortClick(event: ReactPointerEvent<HTMLElement>, nodeId: string) {
+  function canvasPointFromClient(clientX: number, clientY: number) {
+    const canvas = canvasRef.current
+    if (!canvas) return { x: 0, y: 0 }
+    const rect = canvas.getBoundingClientRect()
+    return {
+      x: clientX - rect.left + canvas.scrollLeft,
+      y: clientY - rect.top + canvas.scrollTop,
+    }
+  }
+
+  function inputNodeIdFromPoint(clientX: number, clientY: number): string {
+    const element = document.elementFromPoint(clientX, clientY)
+    if (!element) return ''
+    return element.closest<HTMLElement>('[data-rpa-input-node-id]')?.dataset.rpaInputNodeId || ''
+  }
+
+  function handleBlockDragStart(event: ReactDragEvent<HTMLButtonElement>, template: BlockTemplate) {
+    event.dataTransfer.effectAllowed = 'copy'
+    event.dataTransfer.setData(canvasDropBlockMime, template.type)
+    event.dataTransfer.setData('text/plain', template.type)
+  }
+
+  function handleCanvasDragOver(event: ReactDragEvent<HTMLDivElement>) {
+    if (!dataTransferHasType(event.dataTransfer, canvasDropBlockMime)) return
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'copy'
+  }
+
+  function handleCanvasDrop(event: ReactDragEvent<HTMLDivElement>) {
+    if (!dataTransferHasType(event.dataTransfer, canvasDropBlockMime)) return
+    const blockType = event.dataTransfer.getData(canvasDropBlockMime) || event.dataTransfer.getData('text/plain')
+    const template = blockTemplates.find(item => item.type === normalizeBlockType(blockType))
+    if (!template) return
+    event.preventDefault()
+    event.stopPropagation()
+    addNode(template, canvasPointFromClient(event.clientX, event.clientY))
+  }
+
+  function startConnectDrag(event: ReactPointerEvent<HTMLElement>, nodeId: string) {
+    if (event.button !== 0) return
+    event.stopPropagation()
+    const node = definition.nodes.find(item => item.id === nodeId)
+    const fallbackPoint = canvasPointFromClient(event.clientX, event.clientY)
+    const startX = node ? node.x + workflowNodeOutputX : fallbackPoint.x
+    const startY = node ? node.y + workflowNodePortY : fallbackPoint.y
+    setConnectDrag({
+      sourceId: nodeId,
+      pointerId: event.pointerId,
+      startX,
+      startY,
+      currentX: fallbackPoint.x,
+      currentY: fallbackPoint.y,
+    })
+    onConnectSourceChange(nodeId)
+    event.currentTarget.setPointerCapture(event.pointerId)
+  }
+
+  function handleConnectPointerMove(event: ReactPointerEvent<HTMLElement>) {
+    if (!connectDrag || connectDrag.pointerId !== event.pointerId) return
+    const point = canvasPointFromClient(event.clientX, event.clientY)
+    setConnectDrag(current => current && current.pointerId === event.pointerId ? {
+      ...current,
+      currentX: point.x,
+      currentY: point.y,
+    } : current)
+  }
+
+  function handleConnectPointerUp(event: ReactPointerEvent<HTMLElement>, explicitTargetId?: string) {
+    if (!connectDrag || connectDrag.pointerId !== event.pointerId) return
+    event.stopPropagation()
+    const targetId = explicitTargetId || inputNodeIdFromPoint(event.clientX, event.clientY)
+    const point = canvasPointFromClient(event.clientX, event.clientY)
+    const movement = Math.hypot(point.x - connectDrag.startX, point.y - connectDrag.startY)
+    if (targetId && targetId !== connectDrag.sourceId) {
+      addEdge(connectDrag.sourceId, targetId)
+      onConnectSourceChange('')
+    } else if (movement < 6) {
+      onConnectSourceChange(connectSourceId === connectDrag.sourceId ? '' : connectDrag.sourceId)
+    } else {
+      onConnectSourceChange('')
+    }
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    }
+    setConnectDrag(null)
+  }
+
+  function handleConnectPointerCancel(event: ReactPointerEvent<HTMLElement>) {
+    if (!connectDrag || connectDrag.pointerId !== event.pointerId) return
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    }
+    setConnectDrag(null)
+    onConnectSourceChange('')
+  }
+
+  function handleInputPortClick(event: { stopPropagation: () => void }, nodeId: string) {
     event.stopPropagation()
     if (connectSourceId && connectSourceId !== nodeId) {
       addEdge(connectSourceId, nodeId)
@@ -865,8 +999,8 @@ function DesignerCanvas({
       ...current,
       nodes: current.nodes.map(node => node.id === drag.nodeId ? {
         ...node,
-        x: clamp(drag.nodeX + dx, 16, 1120),
-        y: clamp(drag.nodeY + dy, 16, 760),
+        x: clamp(drag.nodeX + dx, 16, canvasWidth - workflowNodeWidth - 16),
+        y: clamp(drag.nodeY + dy, 16, canvasHeight - workflowNodeHeight - 16),
       } : node),
     }))
   }
@@ -909,30 +1043,42 @@ function DesignerCanvas({
           <div className="max-h-[510px] space-y-3 overflow-auto pr-1">
             {groupedBlocks.map(group => (
               <div key={group.group}>
-                <div className="mb-1.5 flex items-center justify-between px-1.5 text-[11px] font-medium text-[var(--color-text-muted)]">
-                  <span>{group.group}</span>
+                <button
+                  type="button"
+                  className="mb-1.5 flex w-full items-center justify-between rounded-md px-1.5 py-1 text-left text-[11px] font-medium text-[var(--color-text-muted)] hover:bg-[var(--color-bg-muted)]"
+                  onClick={() => toggleBlockGroup(group.group)}
+                  title={collapsedBlockGroups.has(group.group) ? '展开分类' : '折叠分类'}
+                >
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    {collapsedBlockGroups.has(group.group) ? <ChevronRight className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                    <span className="truncate">{group.group}</span>
+                  </span>
                   <span>{group.blocks.length}</span>
-                </div>
-                <div className="space-y-1">
-                  {group.blocks.map(template => {
-                    const Icon = template.icon
-                    return (
-                      <button
-                        key={template.type}
-                        type="button"
-                        onClick={() => addNode(template)}
-                        className="flex w-full items-start gap-2 rounded-lg border border-[var(--color-border-muted)] px-2 py-2 text-left hover:bg-[var(--color-bg-muted)]"
-                        title={`${template.label}\n${template.type}\n${template.description}`}
-                      >
-                        <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" />
-                        <span className="min-w-0">
-                          <span className="block truncate text-xs font-medium text-[var(--color-text-primary)]">{template.label}</span>
-                          <span className="mt-0.5 block truncate font-mono text-[10px] text-[var(--color-text-muted)]">{template.type}</span>
-                        </span>
-                      </button>
-                    )
-                  })}
-                </div>
+                </button>
+                {!collapsedBlockGroups.has(group.group) ? (
+                  <div className="space-y-1">
+                    {group.blocks.map(template => {
+                      const Icon = template.icon
+                      return (
+                        <button
+                          key={template.type}
+                          type="button"
+                          draggable
+                          onDragStart={event => handleBlockDragStart(event, template)}
+                          onClick={() => addNode(template)}
+                          className="flex w-full cursor-grab items-start gap-2 rounded-lg border border-[var(--color-border-muted)] px-2 py-2 text-left hover:bg-[var(--color-bg-muted)] active:cursor-grabbing"
+                          title={`${template.label}\n${template.type}\n${template.description}\n拖拽到画布可指定位置，点击可快速添加。`}
+                        >
+                          <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" />
+                          <span className="min-w-0">
+                            <span className="block truncate text-xs font-medium text-[var(--color-text-primary)]">{template.label}</span>
+                            <span className="mt-0.5 block truncate font-mono text-[10px] text-[var(--color-text-muted)]">{template.type}</span>
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                ) : null}
               </div>
             ))}
           </div>
@@ -941,6 +1087,11 @@ function DesignerCanvas({
         <div
           ref={canvasRef}
           className="relative min-h-[584px] overflow-auto bg-[radial-gradient(circle_at_1px_1px,var(--color-border-muted)_1px,transparent_0)] [background-size:24px_24px]"
+          onDragOver={handleCanvasDragOver}
+          onDrop={handleCanvasDrop}
+          onPointerMove={handleConnectPointerMove}
+          onPointerUp={handleConnectPointerUp}
+          onPointerCancel={handleConnectPointerCancel}
           onClick={event => {
             if (event.target === canvasRef.current) {
               onSelectNode('')
@@ -974,6 +1125,17 @@ function DesignerCanvas({
                 />
               </g>
             ))}
+            {previewEdge ? (
+              <path
+                d={`M ${previewEdge.startX} ${previewEdge.startY} C ${previewEdge.midX} ${previewEdge.startY}, ${previewEdge.midX} ${previewEdge.currentY}, ${previewEdge.currentX} ${previewEdge.currentY}`}
+                fill="none"
+                stroke="var(--color-warning)"
+                strokeDasharray="6 5"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                className="pointer-events-none"
+              />
+            ) : null}
           </svg>
 
           {renderedEdges.map(edge => selectedEdgeId === edge.id ? (
@@ -1019,18 +1181,28 @@ function DesignerCanvas({
                 title="拖动移动，双击编辑配置"
               >
                 <span
-                  className="absolute -left-2 top-11 z-10 h-4 w-4 rounded-full border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] hover:border-[var(--color-accent)]"
+                  className={[
+                    'absolute -left-2 top-11 z-10 h-4 w-4 rounded-full border bg-[var(--color-bg-surface)] hover:border-[var(--color-accent)]',
+                    connectSourceId && connectSourceId !== node.id ? 'border-[var(--color-warning)] ring-2 ring-[var(--color-warning)]/30' : 'border-[var(--color-border-default)]',
+                  ].join(' ')}
                   role="button"
                   tabIndex={0}
                   title={connectSourceId ? '连接到此节点' : '输入端口'}
-                  onPointerDown={event => handleInputPortClick(event, node.id)}
+                  data-rpa-input-node-id={node.id}
+                  onPointerDown={event => event.stopPropagation()}
+                  onPointerUp={event => handleConnectPointerUp(event, node.id)}
+                  onClick={event => handleInputPortClick(event, node.id)}
                 />
                 <span
-                  className="absolute -right-2 top-11 z-10 h-4 w-4 rounded-full border border-[var(--color-accent)] bg-[var(--color-accent)] shadow-sm"
+                  className="absolute -right-2 top-11 z-10 h-4 w-4 cursor-crosshair rounded-full border border-[var(--color-accent)] bg-[var(--color-accent)] shadow-sm"
                   role="button"
                   tabIndex={0}
                   title="从此节点开始连线"
-                  onPointerDown={event => handleOutputPortClick(event, node.id)}
+                  data-rpa-output-node-id={node.id}
+                  onPointerDown={event => startConnectDrag(event, node.id)}
+                  onPointerMove={handleConnectPointerMove}
+                  onPointerUp={handleConnectPointerUp}
+                  onPointerCancel={handleConnectPointerCancel}
                 />
 
                 {note ? (
@@ -1885,6 +2057,10 @@ function makeNodeID(type: string): string {
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value))
+}
+
+function dataTransferHasType(dataTransfer: DataTransfer, type: string): boolean {
+  return Array.from(dataTransfer.types).includes(type)
 }
 
 function toStringRecord(value: unknown): Record<string, string> {
