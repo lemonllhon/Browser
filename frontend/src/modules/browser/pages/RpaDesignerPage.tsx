@@ -1,4 +1,4 @@
-import { DragEvent as ReactDragEvent, FormEvent, PointerEvent as ReactPointerEvent, WheelEvent as ReactWheelEvent, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { DragEvent as ReactDragEvent, FormEvent, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, WheelEvent as ReactWheelEvent, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowLeft,
@@ -105,6 +105,19 @@ type WorkflowDefinition = {
 
 type WorkflowNodeConfig = Record<string, unknown>
 
+type DefinitionChangeOptions = {
+  recordHistory?: boolean
+  historySnapshot?: WorkflowDefinition
+  forceHistory?: boolean
+}
+
+type DefinitionChangeHandler = (updater: (current: WorkflowDefinition) => WorkflowDefinition, options?: DefinitionChangeOptions) => void
+
+type DefinitionHistoryState = {
+  past: WorkflowDefinition[]
+  future: WorkflowDefinition[]
+}
+
 type DragState = {
   nodeId: string
   pointerId: number
@@ -112,6 +125,9 @@ type DragState = {
   startY: number
   nodeX: number
   nodeY: number
+  startDefinition: WorkflowDefinition
+  moved: boolean
+  nodePositions?: Record<string, { x: number; y: number }>
 }
 
 type CanvasPanState = {
@@ -120,6 +136,28 @@ type CanvasPanState = {
   startY: number
   scrollLeft: number
   scrollTop: number
+}
+
+type CanvasSelectionState = {
+  pointerId: number
+  startX: number
+  startY: number
+  currentX: number
+  currentY: number
+}
+
+type CanvasViewportState = {
+  scrollLeft: number
+  scrollTop: number
+  clientWidth: number
+  clientHeight: number
+}
+
+type CanvasRect = {
+  left: number
+  top: number
+  right: number
+  bottom: number
 }
 
 type ConnectDragState = {
@@ -162,6 +200,15 @@ type WorkflowParameterItem = {
   defaultValue: unknown
   placeholder: string
   data: WorkflowNodeConfig
+}
+
+type SelectorValueKind = 'cssSelector' | 'xpath'
+
+type SelectorWriteTarget = {
+  key: string
+  label: string
+  findByKey?: string
+  patch?: WorkflowNodeConfig
 }
 
 type ConfigFieldKind = 'text' | 'textarea' | 'number' | 'boolean' | 'select' | 'json' | 'parameters' | 'string-list' | 'object-list'
@@ -1096,12 +1143,18 @@ export function RpaDesignerPage() {
   const [deleteTarget, setDeleteTarget] = useState<ProtoRpaWorkflow | null>(null)
   const [search, setSearch] = useState('')
   const [definition, setDefinition] = useState<WorkflowDefinition>(() => createStarterDefinition())
+  const [definitionHistory, setDefinitionHistory] = useState<DefinitionHistoryState>({ past: [], future: [] })
+  const definitionRef = useRef(definition)
   const [selectedNodeId, setSelectedNodeId] = useState('')
   const [connectSourceId, setConnectSourceId] = useState('')
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle')
   const [actionBusy, setActionBusy] = useState('')
   const [designerNavCollapsed, setDesignerNavCollapsed] = useState(false)
   const activeTabMeta = useMemo(() => designerTabs.find(tab => tab.key === activeTab) || designerTabs[0], [activeTab])
+
+  useEffect(() => {
+    definitionRef.current = definition
+  }, [definition])
 
   useEffect(() => {
     void loadWorkflows()
@@ -1117,6 +1170,7 @@ export function RpaDesignerPage() {
   useEffect(() => {
     if (!workflowId) {
       setDefinition(createStarterDefinition())
+      setDefinitionHistory({ past: [], future: [] })
       setSelectedNodeId('')
       setSaveStatus('idle')
       setDesignerNavCollapsed(false)
@@ -1126,6 +1180,7 @@ export function RpaDesignerPage() {
     if (!activeWorkflow) return
     const parsed = parseWorkflowDefinition(activeWorkflow.definitionJson)
     setDefinition(parsed)
+    setDefinitionHistory({ past: [], future: [] })
     setSelectedNodeId(parsed.nodes[0]?.id || '')
     setSaveStatus('saved')
   }, [activeWorkflow, workflowId])
@@ -1143,9 +1198,59 @@ export function RpaDesignerPage() {
     }
   }
 
-  function updateDefinition(updater: (current: WorkflowDefinition) => WorkflowDefinition) {
-    setDefinition(current => updater(current))
-    setSaveStatus('dirty')
+  function updateDefinition(updater: (current: WorkflowDefinition) => WorkflowDefinition, options: DefinitionChangeOptions = {}) {
+    const recordHistory = options.recordHistory ?? true
+    setDefinition(current => {
+      const next = updater(current)
+      if (!options.forceHistory && stringifyWorkflowDefinition(next) === stringifyWorkflowDefinition(current)) return current
+      if (recordHistory) {
+        const historyEntry = cloneConfig(options.historySnapshot || current)
+        setDefinitionHistory(history => ({
+          past: [...history.past.slice(-49), historyEntry],
+          future: [],
+        }))
+      }
+      setSaveStatus('dirty')
+      return next
+    })
+  }
+
+  function undoDefinitionChange() {
+    setDefinitionHistory(history => {
+      const previous = history.past[history.past.length - 1]
+      if (!previous) return history
+      const currentDefinition = definitionRef.current
+      setDefinition(() => {
+        setSaveStatus('dirty')
+        return cloneConfig(previous)
+      })
+      definitionRef.current = cloneConfig(previous)
+      setSelectedNodeId(resolveSelectedNodeAfterHistory(previous, selectedNodeId))
+      setConnectSourceId('')
+      return {
+        past: history.past.slice(0, -1),
+        future: [cloneConfig(currentDefinition), ...history.future.slice(0, 49)],
+      }
+    })
+  }
+
+  function redoDefinitionChange() {
+    setDefinitionHistory(history => {
+      const next = history.future[0]
+      if (!next) return history
+      const currentDefinition = definitionRef.current
+      setDefinition(() => {
+        setSaveStatus('dirty')
+        return cloneConfig(next)
+      })
+      definitionRef.current = cloneConfig(next)
+      setSelectedNodeId(resolveSelectedNodeAfterHistory(next, selectedNodeId))
+      setConnectSourceId('')
+      return {
+        past: [...history.past.slice(-49), cloneConfig(currentDefinition)],
+        future: history.future.slice(1),
+      }
+    })
   }
 
   function handleWorkflowCreated(workflow: ProtoRpaWorkflow) {
@@ -1299,6 +1404,12 @@ export function RpaDesignerPage() {
                   <Badge variant={saveStatus === 'dirty' ? 'warning' : saveStatus === 'saving' ? 'info' : 'success'}>
                     {saveStatusText(saveStatus)}
                   </Badge>
+                  <Button size="sm" variant="secondary" onClick={undoDefinitionChange} disabled={definitionHistory.past.length === 0}>
+                    撤销
+                  </Button>
+                  <Button size="sm" variant="secondary" onClick={redoDefinitionChange} disabled={definitionHistory.future.length === 0}>
+                    重做
+                  </Button>
                   <Button size="sm" variant="secondary" onClick={() => toast.info('Designer 试运行将在 Phase 5 接入')}>
                     <Play className="h-3.5 w-3.5" />
                     试运行
@@ -1332,6 +1443,8 @@ export function RpaDesignerPage() {
                 onDuplicate={workflow => void duplicateWorkflow(workflow)}
                 onDelete={workflow => setDeleteTarget(workflow)}
                 onDefinitionChange={updateDefinition}
+                onUndo={undoDefinitionChange}
+                onRedo={redoDefinitionChange}
                 onSelectNode={setSelectedNodeId}
                 onConnectSourceChange={setConnectSourceId}
                 onSaveMeta={saveWorkflow}
@@ -1342,7 +1455,12 @@ export function RpaDesignerPage() {
             {activeTab === 'storage' ? <StoragePanel definition={definition} /> : null}
             {activeTab === 'logs' ? <LogsPanel /> : null}
             {activeTab === 'settings' ? <SettingsPanel /> : null}
-            {activeTab === 'elementSelector' ? <ElementSelectorPanel /> : null}
+            {activeTab === 'elementSelector' ? (
+              <ElementSelectorPanel
+                selectedNode={selectedNode}
+                onDefinitionChange={updateDefinition}
+              />
+            ) : null}
           </div>
         </section>
       </div>
@@ -1382,6 +1500,8 @@ function WorkflowsPanel({
   onDuplicate,
   onDelete,
   onDefinitionChange,
+  onUndo,
+  onRedo,
   onSelectNode,
   onConnectSourceChange,
   onSaveMeta,
@@ -1398,7 +1518,9 @@ function WorkflowsPanel({
   onCreate: () => void
   onDuplicate: (workflow: ProtoRpaWorkflow) => void
   onDelete: (workflow: ProtoRpaWorkflow) => void
-  onDefinitionChange: (updater: (current: WorkflowDefinition) => WorkflowDefinition) => void
+  onDefinitionChange: DefinitionChangeHandler
+  onUndo: () => void
+  onRedo: () => void
   onSelectNode: (nodeId: string) => void
   onConnectSourceChange: (nodeId: string) => void
   onSaveMeta: (input?: Partial<ProtoRpaWorkflowInput>) => Promise<void>
@@ -1424,6 +1546,8 @@ function WorkflowsPanel({
         selectedNodeId={selectedNodeId}
         connectSourceId={connectSourceId}
         onDefinitionChange={onDefinitionChange}
+        onUndo={onUndo}
+        onRedo={onRedo}
         onSelectNode={onSelectNode}
         onConnectSourceChange={onConnectSourceChange}
       />
@@ -1540,6 +1664,8 @@ function DesignerCanvas({
   selectedNodeId,
   connectSourceId,
   onDefinitionChange,
+  onUndo,
+  onRedo,
   onSelectNode,
   onConnectSourceChange,
 }: {
@@ -1547,18 +1673,25 @@ function DesignerCanvas({
   definition: WorkflowDefinition
   selectedNodeId: string
   connectSourceId: string
-  onDefinitionChange: (updater: (current: WorkflowDefinition) => WorkflowDefinition) => void
+  onDefinitionChange: DefinitionChangeHandler
+  onUndo: () => void
+  onRedo: () => void
   onSelectNode: (nodeId: string) => void
   onConnectSourceChange: (nodeId: string) => void
 }) {
   const canvasRef = useRef<HTMLDivElement | null>(null)
   const dragStateRef = useRef<DragState | null>(null)
   const panStateRef = useRef<CanvasPanState | null>(null)
+  const selectionStateRef = useRef<CanvasSelectionState | null>(null)
+  const suppressSelectedNodeSyncRef = useRef(false)
   const [connectDrag, setConnectDrag] = useState<ConnectDragState | null>(null)
   const [blockSearch, setBlockSearch] = useState('')
   const [collapsedBlockGroups, setCollapsedBlockGroups] = useState<Set<BlockGroupKey>>(() => new Set())
   const [canvasZoom, setCanvasZoom] = useState(1)
   const [isCanvasPanning, setIsCanvasPanning] = useState(false)
+  const [selectionBox, setSelectionBox] = useState<CanvasSelectionState | null>(null)
+  const [selectedNodeIds, setSelectedNodeIds] = useState<Set<string>>(() => new Set())
+  const [canvasViewport, setCanvasViewport] = useState<CanvasViewportState>({ scrollLeft: 0, scrollTop: 0, clientWidth: 0, clientHeight: 0 })
   const [selectedEdgeId, setSelectedEdgeId] = useState('')
   const [editingNodeId, setEditingNodeId] = useState('')
   const groupedBlocks = useMemo(() => {
@@ -1599,6 +1732,46 @@ function DesignerCanvas({
     ...connectDrag,
     midX: Math.max(connectDrag.startX + 36, (connectDrag.startX + connectDrag.currentX) / 2),
   } : null
+  const selectedEdge = useMemo(
+    () => renderedEdges.find(edge => edge.id === selectedEdgeId) || null,
+    [renderedEdges, selectedEdgeId],
+  )
+
+  function syncCanvasViewport() {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    setCanvasViewport({
+      scrollLeft: canvas.scrollLeft,
+      scrollTop: canvas.scrollTop,
+      clientWidth: canvas.clientWidth,
+      clientHeight: canvas.clientHeight,
+    })
+  }
+
+  function clearCanvasSelection() {
+    suppressSelectedNodeSyncRef.current = false
+    setSelectedNodeIds(new Set())
+    onSelectNode('')
+    setSelectedEdgeId('')
+  }
+
+  useEffect(() => {
+    syncCanvasViewport()
+    window.addEventListener('resize', syncCanvasViewport)
+    return () => window.removeEventListener('resize', syncCanvasViewport)
+  }, [workflow?.workflowId, canvasZoom])
+
+  useEffect(() => {
+    if (suppressSelectedNodeSyncRef.current) {
+      suppressSelectedNodeSyncRef.current = false
+      return
+    }
+    if (selectedNodeId) {
+      setSelectedNodeIds(current => current.has(selectedNodeId) && current.size === 1 ? current : new Set([selectedNodeId]))
+      return
+    }
+    setSelectedNodeIds(current => current.size === 0 ? current : new Set())
+  }, [selectedNodeId])
 
   function addNode(template: BlockTemplate, position?: { x: number; y: number }) {
     const offset = definition.nodes.length * 24
@@ -1647,6 +1820,25 @@ function DesignerCanvas({
     }))
     if (selectedNodeId === nodeId) onSelectNode('')
     if (editingNodeId === nodeId) setEditingNodeId('')
+    setSelectedNodeIds(current => {
+      if (!current.has(nodeId)) return current
+      const next = new Set(current)
+      next.delete(nodeId)
+      return next
+    })
+  }
+
+  function deleteNodes(nodeIds: Set<string>) {
+    if (nodeIds.size === 0) return
+    onDefinitionChange(current => ({
+      ...current,
+      nodes: current.nodes.filter(node => !nodeIds.has(node.id)),
+      edges: current.edges.filter(edge => !nodeIds.has(edge.source) && !nodeIds.has(edge.target)),
+    }))
+    if (selectedNodeId && nodeIds.has(selectedNodeId)) onSelectNode('')
+    if (editingNodeId && nodeIds.has(editingNodeId)) setEditingNodeId('')
+    setSelectedNodeIds(new Set())
+    setSelectedEdgeId('')
   }
 
   function updateNodeConfig(nodeId: string, key: string, value: unknown) {
@@ -1686,6 +1878,7 @@ function DesignerCanvas({
     window.requestAnimationFrame(() => {
       canvas.scrollLeft = logicalX * next - anchorX
       canvas.scrollTop = logicalY * next - anchorY
+      syncCanvasViewport()
     })
   }
 
@@ -1747,7 +1940,17 @@ function DesignerCanvas({
   }
 
   function canStartCanvasPan(event: ReactPointerEvent<HTMLDivElement>): boolean {
-    if (event.button !== 0 || connectDrag) return false
+    if (event.button !== 0 || connectDrag || event.shiftKey) return false
+    const target = event.target
+    if (!(target instanceof Element)) return false
+    if (target.closest('[data-rpa-node-id], [data-rpa-output-node-id], [data-rpa-input-node-id], [data-rpa-edge-action], button, input, textarea, select')) {
+      return false
+    }
+    return Boolean(target.closest('[data-rpa-pan-surface]') || target === canvasRef.current)
+  }
+
+  function canStartCanvasSelection(event: ReactPointerEvent<HTMLDivElement>): boolean {
+    if (event.button !== 0 || connectDrag || !event.shiftKey) return false
     const target = event.target
     if (!(target instanceof Element)) return false
     if (target.closest('[data-rpa-node-id], [data-rpa-output-node-id], [data-rpa-input-node-id], [data-rpa-edge-action], button, input, textarea, select')) {
@@ -1757,12 +1960,27 @@ function DesignerCanvas({
   }
 
   function handleCanvasPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (canStartCanvasSelection(event)) {
+      const point = canvasPointFromClient(event.clientX, event.clientY)
+      const nextSelection: CanvasSelectionState = {
+        pointerId: event.pointerId,
+        startX: point.x,
+        startY: point.y,
+        currentX: point.x,
+        currentY: point.y,
+      }
+      event.preventDefault()
+      clearCanvasSelection()
+      selectionStateRef.current = nextSelection
+      setSelectionBox(nextSelection)
+      event.currentTarget.setPointerCapture(event.pointerId)
+      return
+    }
     if (!canStartCanvasPan(event)) return
     const canvas = canvasRef.current
     if (!canvas) return
     event.preventDefault()
-    onSelectNode('')
-    setSelectedEdgeId('')
+    clearCanvasSelection()
     panStateRef.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
@@ -1775,12 +1993,22 @@ function DesignerCanvas({
   }
 
   function handleCanvasPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    const selection = selectionStateRef.current
+    if (selection && selection.pointerId === event.pointerId) {
+      event.preventDefault()
+      const point = canvasPointFromClient(event.clientX, event.clientY)
+      const nextSelection = { ...selection, currentX: point.x, currentY: point.y }
+      selectionStateRef.current = nextSelection
+      setSelectionBox(nextSelection)
+      return
+    }
     const pan = panStateRef.current
     const canvas = canvasRef.current
     if (!pan || !canvas || pan.pointerId !== event.pointerId) return
     event.preventDefault()
     canvas.scrollLeft = pan.scrollLeft - (event.clientX - pan.startX)
     canvas.scrollTop = pan.scrollTop - (event.clientY - pan.startY)
+    syncCanvasViewport()
   }
 
   function stopCanvasPan(event: ReactPointerEvent<HTMLDivElement>) {
@@ -1788,6 +2016,28 @@ function DesignerCanvas({
     if (!pan || pan.pointerId !== event.pointerId) return
     panStateRef.current = null
     setIsCanvasPanning(false)
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    }
+  }
+
+  function stopCanvasSelection(event: ReactPointerEvent<HTMLDivElement>) {
+    const selection = selectionStateRef.current
+    if (!selection || selection.pointerId !== event.pointerId) return
+    const rect = normalizeSelectionRect(selection)
+    const nextSelectedIds = new Set(definition.nodes
+      .filter(node => rectsIntersect(
+        rect,
+        { left: node.x, top: node.y, right: node.x + workflowNodeWidth, bottom: node.y + workflowNodeHeight },
+      ))
+      .map(node => node.id))
+    selectionStateRef.current = null
+    setSelectionBox(null)
+    setSelectedNodeIds(nextSelectedIds)
+    const firstSelectedNodeId = Array.from(nextSelectedIds)[0] || ''
+    suppressSelectedNodeSyncRef.current = nextSelectedIds.size > 1
+    onSelectNode(firstSelectedNodeId)
+    if (nextSelectedIds.size > 0) setSelectedEdgeId('')
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId)
     }
@@ -1861,7 +2111,13 @@ function DesignerCanvas({
 
   function handleNodePointerDown(event: ReactPointerEvent<HTMLDivElement>, node: WorkflowNode) {
     if (event.button !== 0) return
+    setSelectedEdgeId('')
+    const dragNodeIds = selectedNodeIds.has(node.id) && selectedNodeIds.size > 1
+      ? selectedNodeIds
+      : new Set([node.id])
+    suppressSelectedNodeSyncRef.current = dragNodeIds.size > 1
     onSelectNode(node.id)
+    setSelectedNodeIds(dragNodeIds)
     dragStateRef.current = {
       nodeId: node.id,
       pointerId: event.pointerId,
@@ -1869,6 +2125,11 @@ function DesignerCanvas({
       startY: event.clientY,
       nodeX: node.x,
       nodeY: node.y,
+      startDefinition: cloneConfig(definition),
+      moved: false,
+      nodePositions: Object.fromEntries(definition.nodes
+        .filter(item => dragNodeIds.has(item.id))
+        .map(item => [item.id, { x: item.x, y: item.y }])),
     }
     event.currentTarget.setPointerCapture(event.pointerId)
   }
@@ -1878,20 +2139,79 @@ function DesignerCanvas({
     if (!drag || drag.pointerId !== event.pointerId) return
     const dx = (event.clientX - drag.startX) / canvasZoom
     const dy = (event.clientY - drag.startY) / canvasZoom
+    drag.moved = true
     onDefinitionChange(current => ({
       ...current,
-      nodes: current.nodes.map(node => node.id === drag.nodeId ? {
-        ...node,
-        x: clamp(drag.nodeX + dx, 16, canvasWidth - workflowNodeWidth - 16),
-        y: clamp(drag.nodeY + dy, 16, canvasHeight - workflowNodeHeight - 16),
-      } : node),
-    }))
+      nodes: current.nodes.map(node => {
+        const startPosition = drag.nodePositions?.[node.id]
+        if (!startPosition) return node
+        return {
+          ...node,
+          x: clamp(startPosition.x + dx, 16, canvasWidth - workflowNodeWidth - 16),
+          y: clamp(startPosition.y + dy, 16, canvasHeight - workflowNodeHeight - 16),
+        }
+      }),
+    }), { recordHistory: false })
   }
 
   function handleNodePointerUp(event: ReactPointerEvent<HTMLDivElement>) {
     const drag = dragStateRef.current
     if (!drag || drag.pointerId !== event.pointerId) return
     dragStateRef.current = null
+    if (drag.moved) {
+      onDefinitionChange(current => current, {
+        historySnapshot: drag.startDefinition,
+        forceHistory: true,
+      })
+    }
+  }
+
+  function handleCanvasKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    const target = event.target
+    if (target instanceof Element && target.closest('input, textarea, select, [contenteditable="true"]')) return
+
+    const key = event.key.toLowerCase()
+    if ((event.ctrlKey || event.metaKey) && key === 'z') {
+      event.preventDefault()
+      event.stopPropagation()
+      if (event.shiftKey) {
+        onRedo()
+      } else {
+        onUndo()
+      }
+      return
+    }
+    if ((event.ctrlKey || event.metaKey) && key === 'y') {
+      event.preventDefault()
+      event.stopPropagation()
+      onRedo()
+      return
+    }
+
+    if (event.key !== 'Delete' && event.key !== 'Backspace') return
+    if (!selectedEdgeId && !selectedNodeId && selectedNodeIds.size === 0) return
+
+    event.preventDefault()
+    event.stopPropagation()
+    if (selectedEdgeId) {
+      deleteEdge(selectedEdgeId)
+      return
+    }
+    if (selectedNodeIds.size > 1) {
+      deleteNodes(selectedNodeIds)
+      return
+    }
+    if (selectedNodeId) {
+      deleteNode(selectedNodeId)
+    }
+  }
+
+  function jumpCanvasTo(logicalX: number, logicalY: number) {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    canvas.scrollLeft = clamp(logicalX * canvasZoom - canvas.clientWidth / 2, 0, canvas.scrollWidth - canvas.clientWidth)
+    canvas.scrollTop = clamp(logicalY * canvasZoom - canvas.clientHeight / 2, 0, canvas.scrollHeight - canvas.clientHeight)
+    syncCanvasViewport()
   }
 
   if (!workflow) {
@@ -1912,6 +2232,7 @@ function DesignerCanvas({
         <div className="flex items-center gap-1.5">
           <Badge variant="default">{definition.nodes.length} 节点</Badge>
           <Badge variant="default">{definition.edges.length} 连线</Badge>
+          {selectedNodeIds.size > 1 ? <Badge variant="info">已选 {selectedNodeIds.size} 个节点</Badge> : null}
           {connectSourceId ? <Badge variant="info">连线源：{nodeLabel(definition, connectSourceId)}</Badge> : null}
         </div>
       </div>
@@ -1969,36 +2290,61 @@ function DesignerCanvas({
 
         <div
           ref={canvasRef}
+          tabIndex={0}
           className={[
-            'relative min-h-[584px] overflow-auto bg-[radial-gradient(circle_at_1px_1px,var(--color-border-muted)_1px,transparent_0)] [background-size:24px_24px]',
+            'relative min-h-[584px] overflow-auto bg-[radial-gradient(circle_at_1px_1px,var(--color-border-muted)_1px,transparent_0)] outline-none [background-size:24px_24px] focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]/30',
             isCanvasPanning ? 'cursor-grabbing' : 'cursor-grab',
           ].join(' ')}
           onDragOver={handleCanvasDragOver}
           onDrop={handleCanvasDrop}
+          onKeyDown={handleCanvasKeyDown}
           onPointerDown={handleCanvasPointerDown}
           onPointerMove={event => {
             handleCanvasPointerMove(event)
             handleConnectPointerMove(event)
           }}
           onPointerUp={event => {
+            stopCanvasSelection(event)
             stopCanvasPan(event)
             handleConnectPointerUp(event)
           }}
           onPointerCancel={event => {
+            stopCanvasSelection(event)
             stopCanvasPan(event)
             handleConnectPointerCancel(event)
           }}
           onWheel={handleCanvasWheel}
+          onScroll={syncCanvasViewport}
           onClick={event => {
             if (event.target === canvasRef.current) {
-              onSelectNode('')
-              setSelectedEdgeId('')
+              clearCanvasSelection()
             }
           }}
         >
           <div className="pointer-events-none absolute left-3 top-3 z-30 inline-flex rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-2 py-1 text-[11px] font-medium text-[var(--color-text-muted)] shadow-sm">
-            {Math.round(canvasZoom * 100)}%
+            {Math.round(canvasZoom * 100)}% · Shift 拖拽框选
           </div>
+          {selectedEdge ? (
+            <div className="absolute right-3 top-3 z-30 w-64 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3 text-xs shadow-lg">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <span className="font-semibold text-[var(--color-text-primary)]">连线</span>
+                <Button size="sm" variant="ghost" className="h-7 px-2 text-red-500 hover:text-red-600" onClick={() => deleteEdge(selectedEdge.id)}>
+                  <Trash2 className="h-3.5 w-3.5" />
+                  删除
+                </Button>
+              </div>
+              <div className="space-y-1.5 text-[var(--color-text-muted)]">
+                <div className="flex items-center justify-between gap-2">
+                  <span>从</span>
+                  <span className="truncate font-medium text-[var(--color-text-primary)]">{nodeLabel(definition, selectedEdge.source)}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span>到</span>
+                  <span className="truncate font-medium text-[var(--color-text-primary)]">{nodeLabel(definition, selectedEdge.target)}</span>
+                </div>
+              </div>
+            </div>
+          ) : null}
           <div style={{ width: canvasWidth * canvasZoom, height: canvasHeight * canvasZoom }}>
             <div
               className="relative"
@@ -2011,8 +2357,7 @@ function DesignerCanvas({
               }}
               onClick={event => {
                 if (event.target === event.currentTarget) {
-                  onSelectNode('')
-                  setSelectedEdgeId('')
+                  clearCanvasSelection()
                 }
               }}
             >
@@ -2056,6 +2401,13 @@ function DesignerCanvas({
                 ) : null}
               </svg>
 
+              {selectionBox ? (
+                <div
+                  className="pointer-events-none absolute z-30 rounded border border-[var(--color-accent)] bg-[var(--color-accent)]/10"
+                  style={selectionBoxStyle(selectionBox)}
+                />
+              ) : null}
+
               {renderedEdges.map(edge => selectedEdgeId === edge.id ? (
                 <button
                   key={`delete-${edge.id}`}
@@ -2076,7 +2428,7 @@ function DesignerCanvas({
               {definition.nodes.map(node => {
                 const template = blockTemplateFor(node.type)
                 const Icon = template.icon
-                const selected = node.id === selectedNodeId
+                const selected = node.id === selectedNodeId || selectedNodeIds.has(node.id)
                 const disabled = isNodeDisabled(node)
                 const note = nodeNote(node)
                 return (
@@ -2173,6 +2525,14 @@ function DesignerCanvas({
             onDelete={deleteNode}
             onToggleEnabled={toggleNodeEnabled}
           />
+          <CanvasMiniMap
+            definition={definition}
+            selectedNodeIds={selectedNodeIds}
+            selectedNodeId={selectedNodeId}
+            viewport={canvasViewport}
+            zoom={canvasZoom}
+            onJump={jumpCanvasTo}
+          />
         </div>
       </div>
     </div>
@@ -2208,6 +2568,106 @@ function NodeToolButton({
     >
       {children}
     </button>
+  )
+}
+
+function CanvasMiniMap({
+  definition,
+  selectedNodeIds,
+  selectedNodeId,
+  viewport,
+  zoom,
+  onJump,
+}: {
+  definition: WorkflowDefinition
+  selectedNodeIds: Set<string>
+  selectedNodeId: string
+  viewport: CanvasViewportState
+  zoom: number
+  onJump: (x: number, y: number) => void
+}) {
+  const mapWidth = 184
+  const mapHeight = 126
+  const scaleX = mapWidth / canvasWidth
+  const scaleY = mapHeight / canvasHeight
+  const viewportRect = {
+    left: clamp((viewport.scrollLeft / zoom) * scaleX, 0, mapWidth),
+    top: clamp((viewport.scrollTop / zoom) * scaleY, 0, mapHeight),
+    width: clamp((viewport.clientWidth / zoom) * scaleX, 8, mapWidth),
+    height: clamp((viewport.clientHeight / zoom) * scaleY, 8, mapHeight),
+  }
+
+  function jumpFromPointer(event: ReactPointerEvent<HTMLDivElement>) {
+    const rect = event.currentTarget.getBoundingClientRect()
+    const x = clamp((event.clientX - rect.left) / scaleX, 0, canvasWidth)
+    const y = clamp((event.clientY - rect.top) / scaleY, 0, canvasHeight)
+    onJump(x, y)
+  }
+
+  function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.button !== 0) return
+    jumpFromPointer(event)
+  }
+
+  return (
+    <div className="absolute bottom-3 right-3 z-30 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-2 shadow-lg">
+      <div className="mb-1.5 flex items-center justify-between gap-3 text-[10px] font-medium text-[var(--color-text-muted)]">
+        <span>迷你地图</span>
+        <span>{definition.nodes.length} 节点</span>
+      </div>
+      <div
+        className="relative cursor-crosshair overflow-hidden rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)]"
+        style={{ width: mapWidth, height: mapHeight }}
+        onPointerDown={handlePointerDown}
+        onPointerMove={event => {
+          if (event.buttons !== 1) return
+          jumpFromPointer(event)
+        }}
+      >
+        {definition.edges.map(edge => {
+          const source = definition.nodes.find(node => node.id === edge.source)
+          const target = definition.nodes.find(node => node.id === edge.target)
+          if (!source || !target) return null
+          const startX = (source.x + workflowNodeOutputX) * scaleX
+          const startY = (source.y + workflowNodePortY) * scaleY
+          const endX = (target.x + workflowNodeInputX) * scaleX
+          const endY = (target.y + workflowNodePortY) * scaleY
+          return (
+            <svg key={edge.id} className="pointer-events-none absolute inset-0" width={mapWidth} height={mapHeight} aria-hidden="true">
+              <path
+                d={`M ${startX} ${startY} C ${(startX + endX) / 2} ${startY}, ${(startX + endX) / 2} ${endY}, ${endX} ${endY}`}
+                fill="none"
+                stroke="var(--color-border-default)"
+                strokeWidth="1"
+              />
+            </svg>
+          )
+        })}
+        {definition.nodes.map(node => {
+          const selected = selectedNodeIds.has(node.id) || selectedNodeId === node.id
+          return (
+            <div
+              key={node.id}
+              className={[
+                'absolute rounded-sm border',
+                selected ? 'border-[var(--color-warning)] bg-[var(--color-warning)]' : 'border-[var(--color-accent)] bg-[var(--color-accent)]/60',
+              ].join(' ')}
+              style={{
+                left: node.x * scaleX,
+                top: node.y * scaleY,
+                width: Math.max(workflowNodeWidth * scaleX, 8),
+                height: Math.max(workflowNodeHeight * scaleY, 6),
+              }}
+              title={node.label}
+            />
+          )
+        })}
+        <div
+          className="pointer-events-none absolute rounded-sm border border-[var(--color-warning)] bg-[var(--color-warning)]/10"
+          style={viewportRect}
+        />
+      </div>
+    </div>
   )
 }
 
@@ -2763,7 +3223,7 @@ function NodeConfigPanel({
   definition: WorkflowDefinition
   node: WorkflowNode | null
   onSaveMeta: (input?: Partial<ProtoRpaWorkflowInput>) => Promise<void>
-  onDefinitionChange: (updater: (current: WorkflowDefinition) => WorkflowDefinition) => void
+  onDefinitionChange: DefinitionChangeHandler
   onSelectNode: (nodeId: string) => void
 }) {
   const [name, setName] = useState('')
@@ -3320,13 +3780,21 @@ function WorkflowCreateModal({
   )
 }
 
-function ElementSelectorPanel() {
+function ElementSelectorPanel({
+  selectedNode,
+  onDefinitionChange,
+}: {
+  selectedNode: WorkflowNode | null
+  onDefinitionChange: DefinitionChangeHandler
+}) {
   const { profiles, loading } = useBrowserSharedData(['profiles'])
   const [profileId, setProfileId] = useState('')
   const [targetUrl, setTargetUrl] = useState('about:blank')
   const [session, setSession] = useState<ProtoRpaDesignerSessionInfo | null>(null)
   const [result, setResult] = useState<ProtoRpaElementSelectorResult | null>(null)
   const [busyAction, setBusyAction] = useState<'connect' | 'start' | 'stop' | 'refresh' | null>(null)
+  const selectorTargets = useMemo(() => selectorWriteTargetsForNode(selectedNode), [selectedNode])
+  const [selectedTargetKey, setSelectedTargetKey] = useState('')
 
   const profileOptions = useMemo(() => [
     { value: '', label: profiles.length > 0 ? '选择 RPA 专用实例' : '暂无实例' },
@@ -3351,6 +3819,10 @@ function ElementSelectorPanel() {
     setSession(null)
     setResult(null)
   }, [profileId])
+
+  useEffect(() => {
+    setSelectedTargetKey(selectorTargets[0]?.key || '')
+  }, [selectorTargets])
 
   useEffect(() => {
     if (!session?.selectorActive || !session.profileId) return
@@ -3440,9 +3912,41 @@ function ElementSelectorPanel() {
     }
   }
 
+  const handleApplySelector = (kind: SelectorValueKind) => {
+    if (!selectedNode || !selectorResult) {
+      toast.warning('请先选择节点并拾取元素')
+      return
+    }
+    const target = selectorTargets.find(item => item.key === selectedTargetKey) || selectorTargets[0]
+    if (!target) {
+      toast.warning('当前节点没有可回填的 selector 字段')
+      return
+    }
+    const selectorValue = kind === 'xpath' ? selectorResult.xpath : selectorResult.cssSelector
+    if (!selectorValue) {
+      toast.warning(kind === 'xpath' ? '当前结果没有 XPath' : '当前结果没有 CSS Selector')
+      return
+    }
+
+    onDefinitionChange(current => ({
+      ...current,
+      nodes: current.nodes.map(node => node.id === selectedNode.id ? {
+        ...node,
+        config: {
+          ...node.config,
+          ...(target.patch || {}),
+          [target.key]: selectorValue,
+          ...(target.findByKey ? { [target.findByKey]: kind === 'xpath' ? 'xpath' : 'cssSelector' } : {}),
+        },
+      } : node),
+    }))
+    toast.success(`已回填到「${selectedNode.label || blockTemplateFor(selectedNode.type).label}」`)
+  }
+
   const connected = !!session?.connected
   const selectorActive = !!session?.selectorActive
   const selectorResult = result?.picked ? result : null
+  const selectedTarget = selectorTargets.find(item => item.key === selectedTargetKey) || selectorTargets[0] || null
 
   return (
     <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
@@ -3511,7 +4015,15 @@ function ElementSelectorPanel() {
           />
         </div>
 
-        <SelectorResultPanel result={selectorResult} onCopy={handleCopy} />
+        <SelectorResultPanel
+          result={selectorResult}
+          selectedNode={selectedNode}
+          targets={selectorTargets}
+          selectedTargetKey={selectedTarget?.key || ''}
+          onTargetChange={setSelectedTargetKey}
+          onCopy={handleCopy}
+          onApplySelector={handleApplySelector}
+        />
       </div>
 
       <div className="space-y-3">
@@ -3568,10 +4080,20 @@ function SelectorStatusItem({ label, value, badge }: { label: string; value: str
 
 function SelectorResultPanel({
   result,
+  selectedNode,
+  targets,
+  selectedTargetKey,
+  onTargetChange,
   onCopy,
+  onApplySelector,
 }: {
   result: ProtoRpaElementSelectorResult | null
+  selectedNode: WorkflowNode | null
+  targets: SelectorWriteTarget[]
+  selectedTargetKey: string
+  onTargetChange: (key: string) => void
   onCopy: (value: string, label: string) => Promise<void>
+  onApplySelector: (kind: SelectorValueKind) => void
 }) {
   if (!result) {
     return (
@@ -3598,6 +4120,15 @@ function SelectorResultPanel({
         <Badge variant="success">已拾取</Badge>
       </div>
 
+      <SelectorWriteBackPanel
+        result={result}
+        selectedNode={selectedNode}
+        targets={targets}
+        selectedTargetKey={selectedTargetKey}
+        onTargetChange={onTargetChange}
+        onApplySelector={onApplySelector}
+      />
+
       <SelectorCopyLine label="CSS Selector" value={result.cssSelector} onCopy={onCopy} />
       <SelectorCopyLine label="XPath" value={result.xpath} onCopy={onCopy} />
 
@@ -3612,6 +4143,66 @@ function SelectorResultPanel({
         <KeyValueList title="属性" entries={attributeEntries} />
         <KeyValueList title="位置" entries={rectEntries.map(([key, value]) => [key, formatRectValue(value)] as [string, string])} />
       </div>
+    </div>
+  )
+}
+
+function SelectorWriteBackPanel({
+  result,
+  selectedNode,
+  targets,
+  selectedTargetKey,
+  onTargetChange,
+  onApplySelector,
+}: {
+  result: ProtoRpaElementSelectorResult
+  selectedNode: WorkflowNode | null
+  targets: SelectorWriteTarget[]
+  selectedTargetKey: string
+  onTargetChange: (key: string) => void
+  onApplySelector: (kind: SelectorValueKind) => void
+}) {
+  const selectedTarget = targets.find(target => target.key === selectedTargetKey) || targets[0] || null
+  const targetOptions = targets.map(target => ({ value: target.key, label: target.label }))
+
+  return (
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="text-xs font-medium text-[var(--color-text-secondary)]">回填到当前节点</div>
+          <div className="mt-1 truncate text-sm font-semibold text-[var(--color-text-primary)]">
+            {selectedNode ? `${selectedNode.label || blockTemplateFor(selectedNode.type).label} / ${selectedNode.type}` : '未选择节点'}
+          </div>
+        </div>
+        {selectedNode && selectedTarget ? <Badge variant="info">{selectedTarget.label}</Badge> : <Badge variant="warning">待选择</Badge>}
+      </div>
+
+      {selectedNode && selectedTarget ? (
+        <div className="mt-3 space-y-3">
+          {targets.length > 1 ? (
+            <FormItem label="写入字段">
+              <Select value={selectedTarget.key} onChange={event => onTargetChange(event.target.value)} options={targetOptions} />
+            </FormItem>
+          ) : null}
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Button size="sm" variant="secondary" onClick={() => onApplySelector('cssSelector')} disabled={!result.cssSelector}>
+              <MousePointer2 className="h-3.5 w-3.5" />
+              回填 CSS Selector
+            </Button>
+            <Button size="sm" variant="secondary" onClick={() => onApplySelector('xpath')} disabled={!result.xpath}>
+              <Code2 className="h-3.5 w-3.5" />
+              回填 XPath
+            </Button>
+          </div>
+          <div className="text-xs leading-5 text-[var(--color-text-muted)]">
+            回填后会更新节点的 selector 字段；选择 XPath 时同步把查找方式切到 XPath。
+          </div>
+        </div>
+      ) : (
+        <div className="mt-3 rounded-md border border-dashed border-[var(--color-border-default)] px-3 py-3 text-xs leading-5 text-[var(--color-text-muted)]">
+          请先回到工作流画布选择一个带选择器配置的节点，例如点击元素、获取文本、表单、悬停元素、上传文件、元素存在或循环元素。
+        </div>
+      )}
     </div>
   )
 }
@@ -3746,6 +4337,11 @@ function blockTemplateFor(type: RpaBlockType): BlockTemplate {
   return blockTemplates.find(template => template.type === normalizeBlockType(type)) || blockTemplates[0]
 }
 
+function resolveSelectedNodeAfterHistory(definition: WorkflowDefinition, selectedNodeId: string): string {
+  if (selectedNodeId && definition.nodes.some(node => node.id === selectedNodeId)) return selectedNodeId
+  return definition.nodes[0]?.id || ''
+}
+
 function normalizeBlockType(value: unknown): RpaBlockType {
   const rawType = typeof value === 'string' ? value : ''
   const aliased = legacyBlockTypeAliases[rawType] || rawType
@@ -3778,6 +4374,29 @@ function clamp(value: number, min: number, max: number): number {
 
 function roundZoom(value: number): number {
   return Math.round(value * 100) / 100
+}
+
+function normalizeSelectionRect(selection: CanvasSelectionState): CanvasRect {
+  return {
+    left: Math.min(selection.startX, selection.currentX),
+    top: Math.min(selection.startY, selection.currentY),
+    right: Math.max(selection.startX, selection.currentX),
+    bottom: Math.max(selection.startY, selection.currentY),
+  }
+}
+
+function selectionBoxStyle(selection: CanvasSelectionState): CSSProperties {
+  const rect = normalizeSelectionRect(selection)
+  return {
+    left: rect.left,
+    top: rect.top,
+    width: Math.max(1, rect.right - rect.left),
+    height: Math.max(1, rect.bottom - rect.top),
+  }
+}
+
+function rectsIntersect(a: CanvasRect, b: CanvasRect): boolean {
+  return a.left <= b.right && a.right >= b.left && a.top <= b.bottom && a.bottom >= b.top
 }
 
 function dataTransferHasType(dataTransfer: DataTransfer, type: string): boolean {
@@ -3994,6 +4613,46 @@ function stringifyConfigValue(value: unknown): string {
   } catch {
     return String(value)
   }
+}
+
+function selectorWriteTargetsForNode(node: WorkflowNode | null): SelectorWriteTarget[] {
+  if (!node) return []
+  const targets: SelectorWriteTarget[] = []
+  const findByKey = 'findBy' in node.config ? 'findBy' : undefined
+  const selectorPatch: Record<string, WorkflowNodeConfig> = {
+    'take-screenshot': { type: 'element' },
+    'save-assets': { type: 'element' },
+    'switch-to': { windowType: 'iframe' },
+  }
+  const selectorLabels: Record<string, string> = {
+    'take-screenshot': '截图元素选择器',
+    'save-assets': '资源元素选择器',
+    'switch-to': 'iframe 选择器',
+    'press-key': '目标元素',
+    'create-element': '目标选择器',
+  }
+
+  if ('selector' in node.config) {
+    targets.push({
+      key: 'selector',
+      label: selectorLabels[node.type] || '主选择器',
+      findByKey,
+      patch: selectorPatch[node.type],
+    })
+  }
+  if ('elementSelector' in node.config) {
+    targets.push({
+      key: 'elementSelector',
+      label: '循环元素选择器',
+      findByKey,
+      patch: node.type === 'loop-data' ? { loopThrough: 'elements' } : undefined,
+    })
+  }
+  if ('actionElSelector' in node.config) {
+    targets.push({ key: 'actionElSelector', label: '加载更多动作元素', findByKey, patch: { loadMoreAction: 'click' } })
+  }
+
+  return targets
 }
 
 function configLabel(key: string): string {
