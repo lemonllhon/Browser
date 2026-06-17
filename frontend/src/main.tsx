@@ -54,6 +54,18 @@ function notifyWailsRuntimeReadyFallback() {
   }
 }
 
+function applyRpaDesignerBootstrapRoute(searchParams: URLSearchParams) {
+  if (searchParams.get('rpaDesigner') !== '1') {
+    return
+  }
+
+  const workflowId = searchParams.get('workflowId')?.trim() || ''
+  const designerPath = workflowId
+    ? `/browser/rpa/designer/${encodeURIComponent(workflowId)}`
+    : '/browser/rpa/designer'
+  window.history.replaceState(null, '', designerPath)
+}
+
 async function bootstrap() {
   await loadWails3Runtime()
 
@@ -62,6 +74,11 @@ async function bootstrap() {
   const searchParams = new URLSearchParams(window.location.search)
   const isWindowSyncToolbar = searchParams.get('toolbar') === '1'
   const isWindowSyncPrompt = searchParams.get('windowSyncPrompt') === 'master-closed'
+  const isRpaDesigner = searchParams.get('rpaDesigner') === '1'
+
+  if (!isWindowSyncToolbar && !isWindowSyncPrompt && isRpaDesigner) {
+    applyRpaDesignerBootstrapRoute(searchParams)
+  }
 
   ReactDOM.createRoot(document.getElementById('root')!).render(
     isWindowSyncToolbar ? (

@@ -285,11 +285,13 @@ func (a *wails3RpaDesignerWindowAdapter) OpenRpaDesignerWindow(workflowID string
 }
 
 func rpaDesignerWindowURL(workflowID string) string {
+	values := url.Values{}
+	values.Set("rpaDesigner", "1")
 	workflowID = strings.TrimSpace(workflowID)
-	if workflowID == "" {
-		return "/browser/rpa/designer"
+	if workflowID != "" {
+		values.Set("workflowId", workflowID)
 	}
-	return "/browser/rpa/designer/" + url.PathEscape(workflowID)
+	return "/?" + values.Encode()
 }
 
 func (a *wails3WindowSyncPromptAdapter) ShowMasterClosedPrompt(app *backend.App, prompt backend.WindowSyncMasterClosedPrompt) bool {
