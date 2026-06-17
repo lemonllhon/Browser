@@ -10,10 +10,22 @@ func registerProtoRpaDesignerHandlers(app *App, dispatcher *protoipc.Dispatcher)
 	if app == nil || dispatcher == nil {
 		return
 	}
+	dispatcher.Register(protoipc.MethodRpaDesignerWindowOpen, app.handleProtoRpaDesignerWindowOpen)
 	dispatcher.Register(protoipc.MethodRpaDesignerSessionStart, app.handleProtoRpaDesignerSessionStart)
 	dispatcher.Register(protoipc.MethodRpaDesignerSelectorStart, app.handleProtoRpaDesignerSelectorStart)
 	dispatcher.Register(protoipc.MethodRpaDesignerSelectorResultGet, app.handleProtoRpaDesignerSelectorResultGet)
 	dispatcher.Register(protoipc.MethodRpaDesignerSelectorStop, app.handleProtoRpaDesignerSelectorStop)
+}
+
+func (a *App) handleProtoRpaDesignerWindowOpen(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	input, err := protoipc.DecodeRpaDesignerWindowOpenRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerWindowOpenRequest 解码失败", err)
+	}
+	if err := a.RpaDesignerWindowOpen(RpaDesignerWindowOpenInput{WorkflowID: input.WorkflowID}); err != nil {
+		return nil, protoRpaDesignerOperationError("打开 Lemon-like Designer 独立窗口失败", err)
+	}
+	return protoipc.EncodeBrowserActionResponse(protoipc.BrowserActionResponse{OK: true}), nil
 }
 
 func (a *App) handleProtoRpaDesignerSessionStart(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {

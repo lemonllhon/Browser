@@ -16,6 +16,14 @@ type RpaDesignerProfileInput struct {
 	ProfileID string `json:"profileId"`
 }
 
+type RpaDesignerWindowOpenInput struct {
+	WorkflowID string `json:"workflowId"`
+}
+
+type RpaDesignerWindowAdapter interface {
+	OpenRpaDesignerWindow(workflowID string) error
+}
+
 type RpaDesignerSessionInfo struct {
 	ProfileID      string `json:"profileId"`
 	ProfileName    string `json:"profileName"`
@@ -53,6 +61,28 @@ var rpaDesignerSessions = struct {
 	sessions map[string]rpaDesignerTargetSession
 }{
 	sessions: make(map[string]rpaDesignerTargetSession),
+}
+
+func (a *App) SetRpaDesignerWindowAdapter(adapter RpaDesignerWindowAdapter) {
+	if a == nil {
+		return
+	}
+	a.rpaDesignerWindowMu.Lock()
+	a.rpaDesignerWindowAdapter = adapter
+	a.rpaDesignerWindowMu.Unlock()
+}
+
+func (a *App) RpaDesignerWindowOpen(input RpaDesignerWindowOpenInput) error {
+	if a == nil {
+		return fmt.Errorf("应用尚未初始化")
+	}
+	a.rpaDesignerWindowMu.RLock()
+	adapter := a.rpaDesignerWindowAdapter
+	a.rpaDesignerWindowMu.RUnlock()
+	if adapter == nil {
+		return fmt.Errorf("Lemon-like Designer 窗口适配器尚未初始化")
+	}
+	return adapter.OpenRpaDesignerWindow(input.WorkflowID)
 }
 
 func (a *App) RpaDesignerSessionStart(input RpaDesignerSessionStartInput) (*RpaDesignerSessionInfo, error) {

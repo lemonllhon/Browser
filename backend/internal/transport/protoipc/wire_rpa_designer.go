@@ -7,11 +7,16 @@ import (
 )
 
 const (
+	MethodRpaDesignerWindowOpen        = "trace.rpa.DesignerWindowOpen"
 	MethodRpaDesignerSessionStart      = "trace.rpa.DesignerSessionStart"
 	MethodRpaDesignerSelectorStart     = "trace.rpa.DesignerSelectorStart"
 	MethodRpaDesignerSelectorResultGet = "trace.rpa.DesignerSelectorResultGet"
 	MethodRpaDesignerSelectorStop      = "trace.rpa.DesignerSelectorStop"
 )
+
+type RpaDesignerWindowOpenRequest struct {
+	WorkflowID string
+}
 
 type RpaDesignerSessionStartRequest struct {
 	ProfileID string
@@ -44,6 +49,30 @@ type RpaElementSelectorResult struct {
 	PageURL          string
 	PageTitle        string
 	BoundingRectJSON string
+}
+
+func EncodeRpaDesignerWindowOpenRequest(message RpaDesignerWindowOpenRequest) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.WorkflowID)
+	return out
+}
+
+func DecodeRpaDesignerWindowOpenRequest(payload []byte) (RpaDesignerWindowOpenRequest, error) {
+	var result RpaDesignerWindowOpenRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.WorkflowID = text
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaDesignerWindowOpenRequest{}, fmt.Errorf("decode rpa designer window open request: %w", err)
+	}
+	return result, nil
 }
 
 func EncodeRpaDesignerSessionStartRequest(message RpaDesignerSessionStartRequest) []byte {

@@ -95,6 +95,7 @@ export const METHOD_WINDOW_SYNC_CLOSE_CURRENT_TAB = 'trace.windowSync.CloseCurre
 export const METHOD_WINDOW_SYNC_CLOSE_BLANK_TABS = 'trace.windowSync.CloseBlankTabs'
 export const METHOD_WINDOW_SYNC_OPEN_URLS = 'trace.windowSync.OpenUrls'
 export const METHOD_WINDOW_SYNC_TOOLBAR_RESIZE = 'trace.windowSync.ToolbarResize'
+export const METHOD_RPA_DESIGNER_WINDOW_OPEN = 'trace.rpa.DesignerWindowOpen'
 export const METHOD_RPA_DESIGNER_SESSION_START = 'trace.rpa.DesignerSessionStart'
 export const METHOD_RPA_DESIGNER_SELECTOR_START = 'trace.rpa.DesignerSelectorStart'
 export const METHOD_RPA_DESIGNER_SELECTOR_RESULT_GET = 'trace.rpa.DesignerSelectorResultGet'

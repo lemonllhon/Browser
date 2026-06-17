@@ -88,6 +88,8 @@ type App struct {
 	windowSyncToolbarAdapter WindowSyncToolbarAdapter
 	windowSyncPromptMu       sync.RWMutex
 	windowSyncPromptAdapter  WindowSyncPromptAdapter
+	rpaDesignerWindowMu      sync.RWMutex
+	rpaDesignerWindowAdapter RpaDesignerWindowAdapter
 	windowSyncUpdateMu       sync.Mutex
 	windowSyncStateEmitTimer *time.Timer
 	windowSyncToolbarTimer   *time.Timer

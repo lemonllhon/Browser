@@ -3,6 +3,7 @@ import {
   METHOD_RPA_DESIGNER_SELECTOR_START,
   METHOD_RPA_DESIGNER_SELECTOR_STOP,
   METHOD_RPA_DESIGNER_SESSION_START,
+  METHOD_RPA_DESIGNER_WINDOW_OPEN,
 } from './envelope'
 import {
   WireType,
@@ -12,6 +13,7 @@ import {
   encodeStringField,
   readFields,
 } from './protobuf'
+import { decodeBrowserActionResponse } from './browser'
 import { ProtoIpcClient } from './transport'
 
 const rpaDesignerProtoClient = new ProtoIpcClient()
@@ -23,6 +25,10 @@ export type ProtoRpaDesignerSessionStartInput = {
 
 export type ProtoRpaDesignerProfileInput = {
   profileId: string
+}
+
+export type ProtoRpaDesignerWindowOpenInput = {
+  workflowId: string
 }
 
 export type ProtoRpaDesignerSessionInfo = {
@@ -47,6 +53,14 @@ export type ProtoRpaElementSelectorResult = {
   pageUrl: string
   pageTitle: string
   boundingRect: Record<string, number | string>
+}
+
+export async function openRpaDesignerWindow(workflowId = ''): Promise<boolean> {
+  const payload = await rpaDesignerProtoClient.request(
+    METHOD_RPA_DESIGNER_WINDOW_OPEN,
+    encodeRpaDesignerWindowOpenRequest({ workflowId }),
+  )
+  return decodeBrowserActionResponse(payload).ok
 }
 
 export async function startRpaDesignerSession(input: ProtoRpaDesignerSessionStartInput): Promise<ProtoRpaDesignerSessionInfo> {
@@ -80,6 +94,10 @@ export async function stopRpaElementSelector(profileId: string): Promise<ProtoRp
     encodeRpaDesignerProfileRequest({ profileId }),
   )
   return decodeRpaDesignerSessionInfo(payload)
+}
+
+export function encodeRpaDesignerWindowOpenRequest(message: ProtoRpaDesignerWindowOpenInput): Uint8Array {
+  return encodeStringField(1, message.workflowId)
 }
 
 export function encodeRpaDesignerSessionStartRequest(message: ProtoRpaDesignerSessionStartInput): Uint8Array {

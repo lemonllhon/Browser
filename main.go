@@ -196,6 +196,11 @@ const (
 	wails3WindowSyncPromptName            = "window-sync-master-closed-prompt"
 	wails3WindowSyncPromptWidth           = 480
 	wails3WindowSyncPromptHeight          = 330
+	wails3RpaDesignerWindowName           = "rpa-lemon-like-designer"
+	wails3RpaDesignerWindowWidth          = 1360
+	wails3RpaDesignerWindowHeight         = 900
+	wails3RpaDesignerWindowMinWidth       = 1100
+	wails3RpaDesignerWindowMinHeight      = 720
 )
 
 type wails3WindowSyncToolbarAdapter struct {
@@ -214,6 +219,77 @@ type wails3WindowSyncPromptAdapter struct {
 	protoIPC            *backend.Wails3ProtoIPC
 	window              application.Window
 	startupDebugEnabled bool
+}
+
+type wails3RpaDesignerWindowAdapter struct {
+	mu                  sync.Mutex
+	wailsApp            *application.App
+	protoIPC            *backend.Wails3ProtoIPC
+	window              application.Window
+	startupDebugEnabled bool
+}
+
+func (a *wails3RpaDesignerWindowAdapter) OpenRpaDesignerWindow(workflowID string) error {
+	if a == nil || a.wailsApp == nil {
+		return fmt.Errorf("wails3 application is not initialized")
+	}
+	if a.protoIPC == nil {
+		return fmt.Errorf("wails3 proto ipc is not initialized")
+	}
+
+	designerURL := rpaDesignerWindowURL(workflowID)
+
+	a.mu.Lock()
+	if a.window != nil {
+		window := a.window
+		a.mu.Unlock()
+		window.SetURL(designerURL)
+		window.Show()
+		window.Focus()
+		scheduleProtoConfigInjection(window, a.protoIPC, wails3RpaDesignerWindowName, a.startupDebugEnabled)
+		return nil
+	}
+
+	designerWindow := a.wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
+		Name:             wails3RpaDesignerWindowName,
+		Title:            "Lemon-like Designer",
+		Width:            wails3RpaDesignerWindowWidth,
+		Height:           wails3RpaDesignerWindowHeight,
+		MinWidth:         wails3RpaDesignerWindowMinWidth,
+		MinHeight:        wails3RpaDesignerWindowMinHeight,
+		BackgroundType:   application.BackgroundTypeSolid,
+		BackgroundColour: application.NewRGBA(245, 247, 250, 255),
+		InitialPosition:  application.WindowCentered,
+		URL:              designerURL,
+		JS:               a.protoIPC.ConfigScript(),
+	})
+	designerWindow.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
+		a.mu.Lock()
+		if a.window == designerWindow {
+			a.window = nil
+		}
+		a.mu.Unlock()
+	})
+	registerProtoConfigInjection(designerWindow, a.protoIPC, wails3RpaDesignerWindowName, a.startupDebugEnabled)
+	a.window = designerWindow
+	a.mu.Unlock()
+
+	designerWindow.Center()
+	designerWindow.Show()
+	designerWindow.Focus()
+	scheduleProtoConfigInjection(designerWindow, a.protoIPC, wails3RpaDesignerWindowName, a.startupDebugEnabled)
+	if a.startupDebugEnabled {
+		log.Printf("Wails3 Lemon-like Designer 已创建为独立多窗口: %s", wails3RpaDesignerWindowName)
+	}
+	return nil
+}
+
+func rpaDesignerWindowURL(workflowID string) string {
+	workflowID = strings.TrimSpace(workflowID)
+	if workflowID == "" {
+		return "/browser/rpa/designer"
+	}
+	return "/browser/rpa/designer/" + url.PathEscape(workflowID)
 }
 
 func (a *wails3WindowSyncPromptAdapter) ShowMasterClosedPrompt(app *backend.App, prompt backend.WindowSyncMasterClosedPrompt) bool {
@@ -658,6 +734,11 @@ func main() {
 		startupDebugEnabled: startupDebugEnabled,
 	})
 	app.SetWindowSyncPromptAdapter(&wails3WindowSyncPromptAdapter{
+		wailsApp:            wailsApp,
+		protoIPC:            protoIPC,
+		startupDebugEnabled: startupDebugEnabled,
+	})
+	app.SetRpaDesignerWindowAdapter(&wails3RpaDesignerWindowAdapter{
 		wailsApp:            wailsApp,
 		protoIPC:            protoIPC,
 		startupDebugEnabled: startupDebugEnabled,

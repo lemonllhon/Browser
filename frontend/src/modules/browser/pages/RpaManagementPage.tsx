@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 import { Badge, Button, Card, ConfirmModal, FormItem, Input, Modal, Select, Table, Textarea, toast } from '../../../shared/components'
 import type { TableColumn } from '../../../shared/components/Table'
+import { isProtoIpcAvailable, openRpaDesignerWindow as openRpaDesignerNativeWindow } from '../../../shared/backend/client'
 import type { BrowserProfile } from '../types'
 import { refreshBrowserSharedData, useBrowserSharedData } from '../stores/browserSharedDataStore'
 
@@ -286,17 +287,12 @@ export function RpaManagementPage() {
     setTaskModal({ open: true, mode: 'create', task: null })
   }
 
-  function openDesignerWindow(workflowId?: string) {
-    const path = workflowId ? `/browser/rpa/designer/${workflowId}` : '/browser/rpa/designer'
-    const url = `${window.location.origin}${path}`
-    setDesignerLaunching(true)
+  function openDesignerFallback(path: string) {
     const designerWindow = window.open(
-      url,
+      path,
       'trace-lemon-like-designer',
       'width=1360,height=900,menubar=no,toolbar=no,location=no,status=no'
     )
-
-    window.setTimeout(() => setDesignerLaunching(false), 500)
 
     if (designerWindow) {
       designerWindow.focus()
@@ -306,6 +302,32 @@ export function RpaManagementPage() {
 
     toast.warning('弹出窗口被拦截，已在当前窗口打开 Designer')
     navigate(path)
+  }
+
+  async function openDesignerWindow(workflowId?: string) {
+    const path = workflowId ? `/browser/rpa/designer/${workflowId}` : '/browser/rpa/designer'
+    const hasNativeIPC = isProtoIpcAvailable()
+    setDesignerLaunching(true)
+    try {
+      if (hasNativeIPC) {
+        const opened = await openRpaDesignerNativeWindow(workflowId || '')
+        if (!opened) {
+          throw new Error('后端未确认 Designer 窗口已打开')
+        }
+        toast.success('已打开 Lemon-like Designer 独立窗口')
+        return
+      }
+      openDesignerFallback(path)
+    } catch (error) {
+      console.warn('打开 Lemon-like Designer 独立窗口失败:', error)
+      if (hasNativeIPC) {
+        toast.error('打开 Lemon-like Designer 独立窗口失败，请稍后重试')
+        return
+      }
+      openDesignerFallback(path)
+    } finally {
+      setDesignerLaunching(false)
+    }
   }
 
   function openEditModal(task: RpaTask) {
