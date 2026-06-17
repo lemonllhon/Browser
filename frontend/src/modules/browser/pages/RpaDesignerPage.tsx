@@ -2,30 +2,50 @@ import { FormEvent, PointerEvent as ReactPointerEvent, useEffect, useMemo, useRe
 import { useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowLeft,
+  ArrowLeftRight,
   Blocks,
+  Bell,
+  Braces,
   CheckCircle2,
+  Clipboard as ClipboardIcon,
   Clock,
+  Code2,
   Copy,
+  Cookie,
   Database,
+  Download,
+  Eye,
   FileText,
+  FileUp,
   GitBranch,
   Globe2,
+  History,
   Keyboard,
   Link2,
+  MessageSquare,
   MousePointer2,
   Package,
   Pencil,
   Play,
   Plus,
+  Power,
   RefreshCw,
+  Repeat2,
+  RotateCw,
   Save,
+  ScrollText,
   Search,
   Settings,
+  SlidersHorizontal,
   Sparkles,
   Square,
+  Table2,
   Timer,
   Trash2,
+  UploadCloud,
+  Variable,
   Workflow,
+  X,
   type LucideIcon,
 } from 'lucide-react'
 import { Badge, Button, ConfirmModal, FormItem, Input, Modal, Select, Textarea, toast } from '../../../shared/components'
@@ -55,16 +75,8 @@ type DesignerTab = {
   icon: LucideIcon
 }
 
-type RpaBlockType =
-  | 'trigger.start'
-  | 'browser.openUrl'
-  | 'event.click'
-  | 'form.input'
-  | 'wait.time'
-  | 'data.extractText'
-  | 'logic.condition'
-  | 'http.request'
-  | 'screenshot.capture'
+type RpaBlockType = string
+type BlockGroupKey = '通用' | '浏览器' | 'Web 点击互动' | '控制流' | '数据'
 
 type WorkflowNode = {
   id: string
@@ -101,10 +113,19 @@ type DragState = {
 type BlockTemplate = {
   type: RpaBlockType
   label: string
-  group: string
+  group: BlockGroupKey
   icon: LucideIcon
   description: string
   defaultConfig: Record<string, string>
+}
+
+type RenderedEdge = WorkflowEdge & {
+  startX: number
+  startY: number
+  endX: number
+  endY: number
+  midX: number
+  midY: number
 }
 
 const designerTabs: DesignerTab[] = [
@@ -117,80 +138,103 @@ const designerTabs: DesignerTab[] = [
   { key: 'elementSelector', label: '元素选择器', description: '页面元素拾取和选择器', icon: MousePointer2 },
 ]
 
+const blockGroupOrder: BlockGroupKey[] = ['通用', '浏览器', 'Web 点击互动', '控制流', '数据']
+
 const blockTemplates: BlockTemplate[] = [
-  {
-    type: 'trigger.start',
-    label: '开始',
-    group: '触发器',
-    icon: Play,
-    description: '工作流入口节点',
-    defaultConfig: {},
-  },
-  {
-    type: 'browser.openUrl',
-    label: '打开网页',
-    group: '浏览器',
-    icon: Globe2,
-    description: '打开或切换到指定 URL',
-    defaultConfig: { url: 'https://example.com' },
-  },
-  {
-    type: 'event.click',
-    label: '点击元素',
-    group: '页面事件',
-    icon: MousePointer2,
-    description: '按 CSS Selector 点击页面元素',
-    defaultConfig: { selector: '', timeoutMs: '10000' },
-  },
-  {
-    type: 'form.input',
-    label: '输入文本',
-    group: '页面事件',
-    icon: Keyboard,
-    description: '向输入框填充文本',
-    defaultConfig: { selector: '', value: '', timeoutMs: '10000' },
-  },
-  {
-    type: 'wait.time',
-    label: '等待',
-    group: '控制流',
-    icon: Timer,
-    description: '等待固定毫秒数',
-    defaultConfig: { durationMs: '1000' },
-  },
-  {
-    type: 'data.extractText',
-    label: '获取文本',
-    group: '数据',
-    icon: FileText,
-    description: '读取页面元素文本并写入变量',
-    defaultConfig: { selector: '', variableName: 'text' },
-  },
-  {
-    type: 'logic.condition',
-    label: '条件判断',
-    group: '控制流',
-    icon: GitBranch,
-    description: '根据表达式决定下一步',
-    defaultConfig: { expression: '' },
-  },
-  {
-    type: 'http.request',
-    label: 'HTTP 请求',
-    group: '网络',
-    icon: Link2,
-    description: '发送 HTTP 请求并读取响应',
-    defaultConfig: { method: 'GET', url: '' },
-  },
-  {
-    type: 'screenshot.capture',
-    label: '截图',
-    group: '浏览器',
-    icon: Square,
-    description: '保存当前页面截图',
-    defaultConfig: { fullPage: 'true' },
-  },
+  defineBlock('trigger', '触发器', '通用', Play, '工作流入口节点', { triggerType: 'manual' }),
+  defineBlock('execute-workflow', '执行工作流', '通用', Workflow, '调用另一个 workflow', { workflowId: '', executeId: '' }),
+  defineBlock('delay', '延迟', '通用', Timer, '执行下一个模块前等待', { time: '500' }),
+  defineBlock('export-data', '导出数据', '通用', Download, '导出工作流数据', { type: 'json', dataToExport: 'data-columns' }),
+  defineBlock('webhook', 'HTTP 请求', '通用', Link2, '发起 HTTP 请求', { method: 'POST', url: '', body: '{}', timeout: '10000' }),
+  defineBlock('blocks-group', '模块组', '通用', Blocks, '分组复用多个模块', { groupName: '' }),
+  defineBlock('clipboard', '剪切板', '通用', ClipboardIcon, '读取或写入剪切板文本', { action: 'get', text: '' }),
+  defineBlock('wait-connections', '等待连接', '通用', ArrowLeftRight, '等待所有连接到达后继续', { timeout: '10000', specificFlow: 'false' }),
+  defineBlock('notification', '通知', '通用', Bell, '显示系统通知', { title: 'Hello world!', message: '' }),
+  defineBlock('note', '注释', '通用', MessageSquare, '在画布上记录说明', { note: '', color: 'white' }),
+  defineBlock('workflow-state', '工作流状态', '通用', SlidersHorizontal, '停止或控制工作流状态', { action: 'stop-current' }),
+  defineBlock('parameter-prompt', '参数提醒', '通用', Sparkles, '运行前提示输入参数', { timeout: '60000' }),
+
+  defineBlock('active-tab', '活动标签页', '浏览器', Square, '设置当前标签页为活动标签页'),
+  defineBlock('new-tab', '新建标签页', '浏览器', Globe2, '创建并打开新标签页', { url: '', active: 'true', waitTabLoaded: 'false' }),
+  defineBlock('switch-tab', '切换标签页', '浏览器', ArrowLeftRight, '按匹配规则切换标签页', { matchPattern: '', createIfNoMatch: 'false' }),
+  defineBlock('new-window', '新建窗口', '浏览器', Square, '创建新浏览器窗口', { url: '', windowState: 'normal', incognito: 'false' }),
+  defineBlock('go-back', '返回', '浏览器', ArrowLeft, '返回上一页'),
+  defineBlock('forward-page', '前进', '浏览器', History, '前进到下一页'),
+  defineBlock('close-tab', '关闭标签页/窗口', '浏览器', X, '关闭活动标签页或窗口', { closeType: 'tab', activeTab: 'true' }),
+  defineBlock('take-screenshot', '截屏', '浏览器', Square, '截取当前页面或元素', { type: 'page', fullPage: 'false', fileName: '' }),
+  defineBlock('browser-event', '浏览器事件', '浏览器', Bell, '等待标签页加载等浏览器事件', { eventName: 'tab:loaded', timeout: '10000' }),
+  defineBlock('handle-dialog', '处理对话框', '浏览器', MessageSquare, '接受或取消页面对话框', { accept: 'true', promptText: '' }),
+  defineBlock('handle-download', '处理下载', '浏览器', FileUp, '等待并处理下载文件', { timeout: '20000', filename: '' }),
+  defineBlock('reload-tab', '重新加载标签页', '浏览器', RotateCw, '刷新当前活动标签页'),
+  defineBlock('tab-url', '获取标签页 URL', '浏览器', Link2, '读取标签页 URL', { type: 'active-tab', variableName: '' }),
+  defineBlock('cookie', 'Cookies', '浏览器', Cookie, '获取、设置或移除 cookies', { action: 'get', name: '', value: '', url: '' }),
+
+  defineBlock('event-click', '点击元素', 'Web 点击互动', MousePointer2, '按 selector 点击页面元素', { selector: '', findBy: 'cssSelector', waitSelectorTimeout: '5000' }),
+  defineBlock('get-text', '获取文本', 'Web 点击互动', FileText, '读取元素文本', { selector: '', variableName: '', includeTags: 'false' }),
+  defineBlock('element-scroll', '滚动元素', 'Web 点击互动', ScrollText, '滚动指定元素或页面', { selector: 'html', scrollY: '0', scrollX: '0' }),
+  defineBlock('link', '链接', 'Web 点击互动', Link2, '打开链接元素', { selector: '', openInNewTab: 'false' }),
+  defineBlock('attribute-value', '属性值', 'Web 点击互动', Braces, '读取或设置元素属性', { selector: '', attributeName: '', action: 'get' }),
+  defineBlock('forms', '表单', 'Web 点击互动', Keyboard, '输入、选择、勾选或读取表单', { selector: '', value: '', type: 'text-field' }),
+  defineBlock('javascript-code', 'JavaScript 代码', 'Web 点击互动', Code2, '在网页或后台执行 JS', { context: 'website', code: 'console.log("Hello world!");' }),
+  defineBlock('trigger-event', '触发器事件', 'Web 点击互动', Sparkles, '触发鼠标、键盘、输入等事件', { selector: 'html', eventName: '' }),
+  defineBlock('switch-to', '切换框架', 'Web 点击互动', Blocks, '在主页面和 iframe 之间切换', { selector: '', target: 'iframe' }),
+  defineBlock('upload-file', '上传文件', 'Web 点击互动', UploadCloud, '上传文件到 input[type=file]', { selector: '', filePath: '' }),
+  defineBlock('hover-element', '悬停元素', 'Web 点击互动', MousePointer2, '鼠标悬停到元素', { selector: '' }),
+  defineBlock('save-assets', '保存资源', 'Web 点击互动', Download, '保存元素或 URL 资源', { selector: '', url: '', filename: '' }),
+  defineBlock('press-key', '按键', 'Web 点击互动', Keyboard, '发送按键或组合键', { selector: '', keys: '' }),
+  defineBlock('create-element', '创建元素', 'Web 点击互动', Code2, '创建并插入页面元素', { selector: 'body', html: '', css: '' }),
+
+  defineBlock('repeat-task', '重复任务', '控制流', Repeat2, '从指定节点重复执行', { repeatFor: '1' }),
+  defineBlock('conditions', '条件', '控制流', GitBranch, '根据条件分支执行', { expression: '' }),
+  defineBlock('element-exists', '元素存在', '控制流', Eye, '判断元素是否存在', { selector: '', timeout: '500' }),
+  defineBlock('while-loop', 'While 循环', '控制流', RotateCw, '条件成立时循环执行', { expression: '' }),
+  defineBlock('loop-data', '循环数据', '控制流', Table2, '遍历表格、变量或自定义数据', { loopData: '', maxLoop: '0' }),
+  defineBlock('loop-elements', '循环元素', '控制流', Repeat2, '遍历页面元素', { selector: '', action: 'none' }),
+  defineBlock('loop-breakpoint', '循环断点', '控制流', Power, '告诉循环在哪里停止'),
+
+  defineBlock('insert-data', '插入数据', '数据', Database, '写入表格或变量', { dataSource: 'table', value: '' }),
+  defineBlock('delete-data', '删除数据', '数据', Trash2, '删除表格或变量数据', { deleteList: '' }),
+  defineBlock('log-data', '获取日志数据', '数据', FileText, '读取工作流最新日志', { variableName: '' }),
+  defineBlock('slice-variable', '切片变量', '数据', Variable, '提取变量值的一段', { variableName: '', startIndex: '0', endIndex: '' }),
+  defineBlock('increase-variable', '增加变量', '数据', Variable, '按数值增加变量', { variableName: '', increaseBy: '1' }),
+  defineBlock('regex-variable', 'RegEx 变量', '数据', Braces, '对变量应用正则匹配', { variableName: '', expression: '', method: 'match' }),
+  defineBlock('data-mapping', '数据映射', '数据', GitBranch, '映射变量或表格数据', { dataSource: 'table', variableName: '' }),
+  defineBlock('sort-data', '排序数据', '数据', Table2, '对数据项排序', { dataSource: 'table', sortByProperty: 'false' }),
 ]
+
+const legacyBlockTypeAliases: Record<string, RpaBlockType> = {
+  'trigger.start': 'trigger',
+  'browser.openUrl': 'new-tab',
+  'event.click': 'event-click',
+  'form.input': 'forms',
+  'wait.time': 'delay',
+  'data.extractText': 'get-text',
+  'logic.condition': 'conditions',
+  'http.request': 'webhook',
+  'screenshot.capture': 'take-screenshot',
+}
+
+function defineBlock(
+  type: RpaBlockType,
+  label: string,
+  group: BlockGroupKey,
+  icon: LucideIcon,
+  description: string,
+  defaultConfig: Record<string, string> = {},
+): BlockTemplate {
+  return {
+    type,
+    label,
+    group,
+    icon,
+    description,
+    defaultConfig: {
+      disableBlock: 'false',
+      description: '',
+      ...defaultConfig,
+    },
+  }
+}
 
 const defaultDefinition: WorkflowDefinition = {
   schemaVersion: 1,
@@ -205,12 +249,12 @@ function createStarterDefinition(): WorkflowDefinition {
     ...defaultDefinition,
     nodes: [
       {
-        id: makeNodeID('trigger.start'),
-        type: 'trigger.start',
-        label: '开始',
+        id: makeNodeID('trigger'),
+        type: 'trigger',
+        label: '触发器',
         x: 120,
         y: 160,
-        config: {},
+        config: { ...blockTemplateFor('trigger').defaultConfig },
       },
     ],
     edges: [],
@@ -231,6 +275,7 @@ export function RpaDesignerPage() {
   const [connectSourceId, setConnectSourceId] = useState('')
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle')
   const [actionBusy, setActionBusy] = useState('')
+  const [designerNavCollapsed, setDesignerNavCollapsed] = useState(false)
   const activeTabMeta = useMemo(() => designerTabs.find(tab => tab.key === activeTab) || designerTabs[0], [activeTab])
 
   useEffect(() => {
@@ -249,8 +294,10 @@ export function RpaDesignerPage() {
       setDefinition(createStarterDefinition())
       setSelectedNodeId('')
       setSaveStatus('idle')
+      setDesignerNavCollapsed(false)
       return
     }
+    setDesignerNavCollapsed(true)
     if (!activeWorkflow) return
     const parsed = parseWorkflowDefinition(activeWorkflow.definitionJson)
     setDefinition(parsed)
@@ -376,8 +423,16 @@ export function RpaDesignerPage() {
         </div>
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-[238px_minmax(0,1fr)]">
+      <div className={['grid gap-4', designerNavCollapsed ? 'xl:grid-cols-[64px_minmax(0,1fr)]' : 'xl:grid-cols-[238px_minmax(0,1fr)]'].join(' ')}>
         <nav className="rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-2">
+          <button
+            type="button"
+            onClick={() => setDesignerNavCollapsed(value => !value)}
+            className="mb-2 flex w-full items-center justify-center rounded-lg px-2 py-2 text-[var(--color-text-muted)] hover:bg-[var(--color-bg-muted)]"
+            title={designerNavCollapsed ? '展开流程设计菜单' : '收起流程设计菜单'}
+          >
+            <ArrowLeft className={['h-4 w-4 transition-transform', designerNavCollapsed ? 'rotate-180' : ''].join(' ')} />
+          </button>
           {designerTabs.map(tab => {
             const Icon = tab.icon
             const active = activeTab === tab.key
@@ -386,18 +441,22 @@ export function RpaDesignerPage() {
                 key={tab.key}
                 type="button"
                 onClick={() => setActiveTab(tab.key)}
+                title={designerNavCollapsed ? `${tab.label}：${tab.description}` : undefined}
                 className={[
                   'flex w-full items-start gap-3 rounded-lg px-3 py-3 text-left transition-colors',
+                  designerNavCollapsed ? 'justify-center px-2' : '',
                   active
                     ? 'bg-[var(--color-accent-muted)] text-[var(--color-accent)]'
                     : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)]',
                 ].join(' ')}
               >
                 <Icon className="mt-0.5 h-4 w-4 shrink-0" />
-                <span className="min-w-0">
-                  <span className="block text-sm font-medium">{tab.label}</span>
-                  <span className="mt-0.5 block text-xs opacity-75">{tab.description}</span>
-                </span>
+                {!designerNavCollapsed ? (
+                  <span className="min-w-0">
+                    <span className="block text-sm font-medium">{tab.label}</span>
+                    <span className="mt-0.5 block text-xs opacity-75">{tab.description}</span>
+                  </span>
+                ) : null}
               </button>
             )
           })}
@@ -524,7 +583,7 @@ function WorkflowsPanel({
   }
 
   return (
-    <div className="grid min-h-[640px] gap-4 2xl:grid-cols-[300px_minmax(0,1fr)_320px]">
+    <div className="grid min-h-[640px] gap-4 2xl:grid-cols-[238px_minmax(0,1fr)_300px]">
       <WorkflowListPanel
         workflows={workflows}
         activeWorkflow={activeWorkflow}
@@ -599,35 +658,45 @@ function WorkflowListPanel({
       <div className="max-h-[584px] overflow-auto p-2">
         {workflows.map(workflow => {
           const active = activeWorkflow?.workflowId === workflow.workflowId
-          const definition = parseWorkflowDefinition(workflow.definitionJson)
+          const detailTitle = [
+            `工作流 ID: ${workflow.workflowId}`,
+            `备注: ${workflow.remark || '-'}`,
+            `创建时间: ${formatDesignerDateTime(workflow.createdAt)}`,
+            `更新时间: ${formatDesignerDateTime(workflow.updatedAt)}`,
+          ].join('\n')
           return (
             <div
               key={workflow.workflowId}
               className={[
-                'mb-2 rounded-lg border px-3 py-3 transition-colors',
+                'mb-2 rounded-lg border px-2.5 py-2.5 transition-colors',
                 active
                   ? 'border-[var(--color-accent)] bg-[var(--color-accent-muted)]'
                   : 'border-[var(--color-border-muted)] hover:bg-[var(--color-bg-muted)]',
               ].join(' ')}
             >
-              <button type="button" className="block w-full min-w-0 text-left" onClick={() => onOpenWorkflow(workflow)}>
-                <span className="block truncate text-sm font-medium text-[var(--color-text-primary)]">{workflow.name}</span>
-                <span className="mt-1 block truncate font-mono text-xs text-[var(--color-text-muted)]">{workflow.workflowId}</span>
-              </button>
-              <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-[var(--color-text-muted)]">
-                <Badge size="sm" variant={active ? 'info' : 'default'}>{definition.nodes.length} 节点</Badge>
-                <span>{formatDesignerDateTime(workflow.updatedAt)}</span>
+              <div className="flex items-start gap-2">
+                <button type="button" className="min-w-0 flex-1 text-left" onClick={() => onOpenWorkflow(workflow)}>
+                  <span className="block truncate text-sm font-medium text-[var(--color-text-primary)]">{workflow.name}</span>
+                  <span className="mt-1 block truncate text-xs text-[var(--color-text-muted)]">{formatDesignerDateTime(workflow.updatedAt)}</span>
+                </button>
+                <button
+                  type="button"
+                  className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--color-text-muted)] hover:bg-[var(--color-bg-surface)] hover:text-[var(--color-text-primary)]"
+                  title={detailTitle}
+                >
+                  <Eye className="h-3.5 w-3.5" />
+                </button>
               </div>
               <div className="mt-2 flex items-center gap-1">
-                <Button size="sm" variant="ghost" className="px-2" onClick={() => onOpenWorkflow(workflow)}>
+                <Button size="sm" variant="ghost" className="px-1.5" onClick={() => onOpenWorkflow(workflow)}>
                   <Pencil className="h-3.5 w-3.5" />
                   打开
                 </Button>
-                <Button size="sm" variant="ghost" className="px-2" onClick={() => onDuplicate(workflow)} loading={actionBusy === `duplicate:${workflow.workflowId}`}>
+                <Button size="sm" variant="ghost" className="px-1.5" onClick={() => onDuplicate(workflow)} loading={actionBusy === `duplicate:${workflow.workflowId}`}>
                   {actionBusy !== `duplicate:${workflow.workflowId}` ? <Copy className="h-3.5 w-3.5" /> : null}
                   复制
                 </Button>
-                <Button size="sm" variant="ghost" className="px-2 text-red-500 hover:text-red-600" onClick={() => onDelete(workflow)}>
+                <Button size="sm" variant="ghost" className="px-1.5 text-red-500 hover:text-red-600" onClick={() => onDelete(workflow)}>
                   <Trash2 className="h-3.5 w-3.5" />
                   删除
                 </Button>
@@ -659,6 +728,43 @@ function DesignerCanvas({
 }) {
   const canvasRef = useRef<HTMLDivElement | null>(null)
   const dragStateRef = useRef<DragState | null>(null)
+  const [blockSearch, setBlockSearch] = useState('')
+  const [selectedEdgeId, setSelectedEdgeId] = useState('')
+  const [editingNodeId, setEditingNodeId] = useState('')
+  const groupedBlocks = useMemo(() => {
+    const query = blockSearch.trim().toLowerCase()
+    return blockGroupOrder.map(group => ({
+      group,
+      blocks: blockTemplates.filter(template => {
+        if (template.group !== group) return false
+        if (!query) return true
+        return [template.label, template.type, template.description].join(' ').toLowerCase().includes(query)
+      }),
+    })).filter(item => item.blocks.length > 0)
+  }, [blockSearch])
+  const renderedEdges = useMemo(() => definition.edges.map(edge => {
+    const source = definition.nodes.find(node => node.id === edge.source)
+    const target = definition.nodes.find(node => node.id === edge.target)
+    if (!source || !target) return null
+    const startX = source.x + 214
+    const startY = source.y + 54
+    const endX = target.x - 4
+    const endY = target.y + 54
+    const midX = Math.max(startX + 36, (startX + endX) / 2)
+    return {
+      ...edge,
+      startX,
+      startY,
+      endX,
+      endY,
+      midX,
+      midY: (startY + endY) / 2,
+    }
+  }).filter(Boolean) as RenderedEdge[], [definition.edges, definition.nodes])
+  const editingNode = useMemo(
+    () => definition.nodes.find(node => node.id === editingNodeId) || null,
+    [definition.nodes, editingNodeId],
+  )
 
   function addNode(template: BlockTemplate) {
     const offset = definition.nodes.length * 24
@@ -685,7 +791,58 @@ function DesignerCanvas({
     })
   }
 
-  function handleNodePointerDown(event: ReactPointerEvent<HTMLButtonElement>, node: WorkflowNode) {
+  function deleteEdge(edgeId: string) {
+    onDefinitionChange(current => ({
+      ...current,
+      edges: current.edges.filter(edge => edge.id !== edgeId),
+    }))
+    if (selectedEdgeId === edgeId) setSelectedEdgeId('')
+  }
+
+  function deleteNode(nodeId: string) {
+    onDefinitionChange(current => ({
+      ...current,
+      nodes: current.nodes.filter(node => node.id !== nodeId),
+      edges: current.edges.filter(edge => edge.source !== nodeId && edge.target !== nodeId),
+    }))
+    if (selectedNodeId === nodeId) onSelectNode('')
+    if (editingNodeId === nodeId) setEditingNodeId('')
+  }
+
+  function updateNodeConfig(nodeId: string, key: string, value: string) {
+    onDefinitionChange(current => ({
+      ...current,
+      nodes: current.nodes.map(node => node.id === nodeId
+        ? { ...node, config: { ...node.config, [key]: value } }
+        : node),
+    }))
+  }
+
+  function updateNodeLabel(nodeId: string, value: string) {
+    onDefinitionChange(current => ({
+      ...current,
+      nodes: current.nodes.map(node => node.id === nodeId ? { ...node, label: value } : node),
+    }))
+  }
+
+  function toggleNodeEnabled(node: WorkflowNode) {
+    updateNodeConfig(node.id, 'disableBlock', isNodeDisabled(node) ? 'false' : 'true')
+  }
+
+  function handleOutputPortClick(event: ReactPointerEvent<HTMLElement>, nodeId: string) {
+    event.stopPropagation()
+    onConnectSourceChange(connectSourceId === nodeId ? '' : nodeId)
+  }
+
+  function handleInputPortClick(event: ReactPointerEvent<HTMLElement>, nodeId: string) {
+    event.stopPropagation()
+    if (connectSourceId && connectSourceId !== nodeId) {
+      addEdge(connectSourceId, nodeId)
+      onConnectSourceChange('')
+    }
+  }
+
+  function handleNodePointerDown(event: ReactPointerEvent<HTMLDivElement>, node: WorkflowNode) {
     if (event.button !== 0) return
     onSelectNode(node.id)
     dragStateRef.current = {
@@ -699,7 +856,7 @@ function DesignerCanvas({
     event.currentTarget.setPointerCapture(event.pointerId)
   }
 
-  function handleNodePointerMove(event: ReactPointerEvent<HTMLButtonElement>) {
+  function handleNodePointerMove(event: ReactPointerEvent<HTMLDivElement>) {
     const drag = dragStateRef.current
     if (!drag || drag.pointerId !== event.pointerId) return
     const dx = event.clientX - drag.startX
@@ -714,7 +871,7 @@ function DesignerCanvas({
     }))
   }
 
-  function handleNodePointerUp(event: ReactPointerEvent<HTMLButtonElement>) {
+  function handleNodePointerUp(event: ReactPointerEvent<HTMLDivElement>) {
     const drag = dragStateRef.current
     if (!drag || drag.pointerId !== event.pointerId) return
     dragStateRef.current = null
@@ -742,28 +899,42 @@ function DesignerCanvas({
         </div>
       </div>
 
-      <div className="grid min-h-[584px] grid-cols-[178px_minmax(0,1fr)]">
+      <div className="grid min-h-[584px] grid-cols-[210px_minmax(0,1fr)]">
         <div className="border-r border-[var(--color-border-muted)] p-2">
           <div className="px-2 py-2 text-xs font-medium text-[var(--color-text-muted)]">Block Library</div>
-          <div className="space-y-1.5">
-            {blockTemplates.map(template => {
-              const Icon = template.icon
-              return (
-                <button
-                  key={template.type}
-                  type="button"
-                  onClick={() => addNode(template)}
-                  className="flex w-full items-start gap-2 rounded-lg border border-[var(--color-border-muted)] px-2 py-2 text-left hover:bg-[var(--color-bg-muted)]"
-                  title={template.description}
-                >
-                  <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" />
-                  <span className="min-w-0">
-                    <span className="block truncate text-xs font-medium text-[var(--color-text-primary)]">{template.label}</span>
-                    <span className="mt-0.5 block truncate text-[11px] text-[var(--color-text-muted)]">{template.group}</span>
-                  </span>
-                </button>
-              )
-            })}
+          <div className="relative mb-2">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--color-text-muted)]" />
+            <Input className="h-8 pl-8 text-xs" placeholder="搜索 block" value={blockSearch} onChange={event => setBlockSearch(event.target.value)} />
+          </div>
+          <div className="max-h-[510px] space-y-3 overflow-auto pr-1">
+            {groupedBlocks.map(group => (
+              <div key={group.group}>
+                <div className="mb-1.5 flex items-center justify-between px-1.5 text-[11px] font-medium text-[var(--color-text-muted)]">
+                  <span>{group.group}</span>
+                  <span>{group.blocks.length}</span>
+                </div>
+                <div className="space-y-1">
+                  {group.blocks.map(template => {
+                    const Icon = template.icon
+                    return (
+                      <button
+                        key={template.type}
+                        type="button"
+                        onClick={() => addNode(template)}
+                        className="flex w-full items-start gap-2 rounded-lg border border-[var(--color-border-muted)] px-2 py-2 text-left hover:bg-[var(--color-bg-muted)]"
+                        title={`${template.label}\n${template.type}\n${template.description}`}
+                      >
+                        <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" />
+                        <span className="min-w-0">
+                          <span className="block truncate text-xs font-medium text-[var(--color-text-primary)]">{template.label}</span>
+                          <span className="mt-0.5 block truncate font-mono text-[10px] text-[var(--color-text-muted)]">{template.type}</span>
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            ))}
           </div>
         </div>
 
@@ -771,73 +942,245 @@ function DesignerCanvas({
           ref={canvasRef}
           className="relative min-h-[584px] overflow-auto bg-[radial-gradient(circle_at_1px_1px,var(--color-border-muted)_1px,transparent_0)] [background-size:24px_24px]"
           onClick={event => {
-            if (event.target === canvasRef.current) onSelectNode('')
+            if (event.target === canvasRef.current) {
+              onSelectNode('')
+              setSelectedEdgeId('')
+            }
           }}
         >
-          <svg className="pointer-events-none absolute left-0 top-0 h-[900px] w-[1280px]" aria-hidden="true">
-            {definition.edges.map(edge => {
-              const source = definition.nodes.find(node => node.id === edge.source)
-              const target = definition.nodes.find(node => node.id === edge.target)
-              if (!source || !target) return null
-              const startX = source.x + 210
-              const startY = source.y + 42
-              const endX = target.x
-              const endY = target.y + 42
-              const midX = Math.max(startX + 32, (startX + endX) / 2)
-              return (
+          <svg className="absolute left-0 top-0 h-[900px] w-[1320px]" aria-hidden="true">
+            {renderedEdges.map(edge => (
+              <g key={edge.id}>
                 <path
-                  key={edge.id}
-                  d={`M ${startX} ${startY} C ${midX} ${startY}, ${midX} ${endY}, ${endX} ${endY}`}
+                  d={`M ${edge.startX} ${edge.startY} C ${edge.midX} ${edge.startY}, ${edge.midX} ${edge.endY}, ${edge.endX} ${edge.endY}`}
                   fill="none"
-                  stroke="var(--color-accent)"
-                  strokeWidth="2"
+                  stroke="transparent"
+                  strokeWidth="12"
                   strokeLinecap="round"
+                  className="cursor-pointer"
+                  onClick={event => {
+                    event.stopPropagation()
+                    setSelectedEdgeId(edge.id)
+                    onSelectNode('')
+                  }}
                 />
-              )
-            })}
+                <path
+                  d={`M ${edge.startX} ${edge.startY} C ${edge.midX} ${edge.startY}, ${edge.midX} ${edge.endY}, ${edge.endX} ${edge.endY}`}
+                  fill="none"
+                  stroke={selectedEdgeId === edge.id ? 'var(--color-warning)' : 'var(--color-accent)'}
+                  strokeWidth={selectedEdgeId === edge.id ? 3 : 2}
+                  strokeLinecap="round"
+                  className="pointer-events-none"
+                />
+              </g>
+            ))}
           </svg>
+
+          {renderedEdges.map(edge => selectedEdgeId === edge.id ? (
+            <button
+              key={`delete-${edge.id}`}
+              type="button"
+              className="absolute z-20 flex h-7 w-7 items-center justify-center rounded-full border border-red-200 bg-[var(--color-bg-surface)] text-red-500 shadow-sm hover:bg-red-50"
+              style={{ left: edge.midX - 14, top: edge.midY - 14 }}
+              onClick={event => {
+                event.stopPropagation()
+                deleteEdge(edge.id)
+              }}
+              title="删除连线"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          ) : null)}
 
           {definition.nodes.map(node => {
             const template = blockTemplateFor(node.type)
             const Icon = template.icon
             const selected = node.id === selectedNodeId
+            const disabled = isNodeDisabled(node)
+            const note = nodeNote(node)
             return (
-              <button
+              <div
                 key={node.id}
-                type="button"
+                role="button"
+                tabIndex={0}
                 onPointerDown={event => handleNodePointerDown(event, node)}
                 onPointerMove={handleNodePointerMove}
                 onPointerUp={handleNodePointerUp}
                 onDoubleClick={() => {
-                  if (connectSourceId && connectSourceId !== node.id) {
-                    addEdge(connectSourceId, node.id)
-                    onConnectSourceChange('')
-                  } else {
-                    onConnectSourceChange(node.id)
-                  }
+                  setEditingNodeId(node.id)
                 }}
                 className={[
-                  'absolute flex h-[84px] w-[210px] cursor-grab select-none items-start gap-3 rounded-lg border bg-[var(--color-bg-surface)] px-3 py-3 text-left shadow-sm active:cursor-grabbing',
+                  'absolute flex min-h-[108px] w-[218px] cursor-grab select-none flex-col rounded-lg border bg-[var(--color-bg-surface)] px-3 py-2.5 text-left shadow-sm active:cursor-grabbing',
                   selected ? 'border-[var(--color-accent)] shadow-[0_0_0_2px_var(--color-accent-muted)]' : 'border-[var(--color-border-default)]',
                   connectSourceId === node.id ? 'ring-2 ring-[var(--color-warning)]' : '',
+                  disabled ? 'opacity-60' : '',
                 ].join(' ')}
                 style={{ left: node.x, top: node.y }}
-                title="拖动移动，双击开始/完成连线"
+                title="拖动移动，双击编辑配置"
               >
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--color-accent-muted)] text-[var(--color-accent)]">
-                  <Icon className="h-4 w-4" />
+                <span
+                  className="absolute -left-2 top-11 z-10 h-4 w-4 rounded-full border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] hover:border-[var(--color-accent)]"
+                  role="button"
+                  tabIndex={0}
+                  title={connectSourceId ? '连接到此节点' : '输入端口'}
+                  onPointerDown={event => handleInputPortClick(event, node.id)}
+                />
+                <span
+                  className="absolute -right-2 top-11 z-10 h-4 w-4 rounded-full border border-[var(--color-accent)] bg-[var(--color-accent)] shadow-sm"
+                  role="button"
+                  tabIndex={0}
+                  title="从此节点开始连线"
+                  onPointerDown={event => handleOutputPortClick(event, node.id)}
+                />
+
+                {note ? (
+                  <span className="mb-2 block max-h-12 overflow-hidden rounded-md bg-[var(--color-warning)]/10 px-2 py-1 text-[11px] leading-4 text-[var(--color-text-secondary)]">
+                    {note}
+                  </span>
+                ) : null}
+
+                <span className="flex w-full items-start gap-3">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--color-accent-muted)] text-[var(--color-accent)]">
+                    <Icon className="h-4 w-4" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-semibold text-[var(--color-text-primary)]">{node.label}</span>
+                    <span className="mt-1 block truncate text-xs text-[var(--color-text-muted)]">{template.description}</span>
+                    <span className="mt-1 block truncate font-mono text-[11px] text-[var(--color-text-muted)]">{node.type}</span>
+                  </span>
                 </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-semibold text-[var(--color-text-primary)]">{node.label}</span>
-                  <span className="mt-1 block truncate text-xs text-[var(--color-text-muted)]">{template.description}</span>
-                  <span className="mt-1 block truncate font-mono text-[11px] text-[var(--color-text-muted)]">{node.type}</span>
+
+                <span className="mt-2 flex w-full items-center justify-between gap-1 border-t border-[var(--color-border-muted)] pt-2">
+                  <span className="text-[10px] text-[var(--color-text-muted)]">{disabled ? '已禁用' : '已启用'}</span>
+                  <span className="flex items-center gap-1">
+                    <NodeToolButton title="设置" onPointerDown={event => event.stopPropagation()} onClick={() => setEditingNodeId(node.id)}>
+                      <Settings className="h-3.5 w-3.5" />
+                    </NodeToolButton>
+                    <NodeToolButton title={disabled ? '启用' : '禁用'} onPointerDown={event => event.stopPropagation()} onClick={() => toggleNodeEnabled(node)}>
+                      {disabled ? <CheckCircle2 className="h-3.5 w-3.5" /> : <Power className="h-3.5 w-3.5" />}
+                    </NodeToolButton>
+                    <NodeToolButton title="运行当前节点" onPointerDown={event => event.stopPropagation()} onClick={() => toast.info('单节点运行将在 Designer Runner 接入后启用')}>
+                      <Play className="h-3.5 w-3.5" />
+                    </NodeToolButton>
+                    <NodeToolButton title="删除" danger onPointerDown={event => event.stopPropagation()} onClick={() => deleteNode(node.id)}>
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </NodeToolButton>
+                  </span>
                 </span>
-              </button>
+              </div>
             )
           })}
+
+          <NodeEditModal
+            node={editingNode}
+            onClose={() => setEditingNodeId('')}
+            onUpdateLabel={updateNodeLabel}
+            onUpdateConfig={updateNodeConfig}
+            onDelete={deleteNode}
+            onToggleEnabled={toggleNodeEnabled}
+          />
         </div>
       </div>
     </div>
+  )
+}
+
+function NodeToolButton({
+  title,
+  danger,
+  children,
+  onClick,
+  onPointerDown,
+}: {
+  title: string
+  danger?: boolean
+  children: ReactNode
+  onClick: () => void
+  onPointerDown?: (event: ReactPointerEvent<HTMLButtonElement>) => void
+}) {
+  return (
+    <button
+      type="button"
+      className={[
+        'flex h-6 w-6 items-center justify-center rounded-md hover:bg-[var(--color-bg-muted)]',
+        danger ? 'text-red-500 hover:text-red-600' : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]',
+      ].join(' ')}
+      title={title}
+      onPointerDown={onPointerDown}
+      onClick={event => {
+        event.stopPropagation()
+        onClick()
+      }}
+    >
+      {children}
+    </button>
+  )
+}
+
+function NodeEditModal({
+  node,
+  onClose,
+  onUpdateLabel,
+  onUpdateConfig,
+  onDelete,
+  onToggleEnabled,
+}: {
+  node: WorkflowNode | null
+  onClose: () => void
+  onUpdateLabel: (nodeId: string, value: string) => void
+  onUpdateConfig: (nodeId: string, key: string, value: string) => void
+  onDelete: (nodeId: string) => void
+  onToggleEnabled: (node: WorkflowNode) => void
+}) {
+  if (!node) return null
+  const disabled = isNodeDisabled(node)
+  const template = blockTemplateFor(node.type)
+  const noteKey = node.type === 'note' ? 'note' : 'description'
+
+  return (
+    <Modal
+      open={Boolean(node)}
+      onClose={onClose}
+      title={`编辑 ${node.label || template.label}`}
+      width="680px"
+      footer={
+        <>
+          <Button type="button" variant="secondary" onClick={() => onToggleEnabled(node)}>
+            {disabled ? <CheckCircle2 className="h-4 w-4" /> : <Power className="h-4 w-4" />}
+            {disabled ? '启用节点' : '禁用节点'}
+          </Button>
+          <Button type="button" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => {
+            onDelete(node.id)
+            onClose()
+          }}>
+            <Trash2 className="h-4 w-4" />
+            删除
+          </Button>
+          <Button type="button" onClick={onClose}>完成</Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3 py-2">
+          <div className="text-xs text-[var(--color-text-muted)]">Block ID</div>
+          <div className="mt-1 font-mono text-xs text-[var(--color-text-primary)]">{node.type}</div>
+        </div>
+        <FormItem label="节点名称">
+          <Input value={node.label} onChange={event => onUpdateLabel(node.id, event.target.value)} />
+        </FormItem>
+        <FormItem label="卡片注释">
+          <Textarea
+            value={node.config[noteKey] || ''}
+            onChange={event => onUpdateConfig(node.id, noteKey, event.target.value)}
+            rows={3}
+            placeholder="显示在节点卡片上方"
+          />
+        </FormItem>
+        <div className="grid gap-3 md:grid-cols-2">
+          <ConfigFields node={node} skipKeys={['disableBlock', noteKey]} onChange={(key, value) => onUpdateConfig(node.id, key, value)} />
+        </div>
+      </div>
+    </Modal>
   )
 }
 
@@ -945,8 +1288,16 @@ function NodeConfigPanel({
   )
 }
 
-function ConfigFields({ node, onChange }: { node: WorkflowNode; onChange: (key: string, value: string) => void }) {
-  const keys = Object.keys({ ...blockTemplateFor(node.type).defaultConfig, ...node.config })
+function ConfigFields({
+  node,
+  skipKeys = [],
+  onChange,
+}: {
+  node: WorkflowNode
+  skipKeys?: string[]
+  onChange: (key: string, value: string) => void
+}) {
+  const keys = Object.keys({ ...blockTemplateFor(node.type).defaultConfig, ...node.config }).filter(key => !skipKeys.includes(key))
   if (keys.length === 0) {
     return <div className="rounded-lg bg-[var(--color-bg-secondary)] px-3 py-3 text-xs text-[var(--color-text-muted)]">该节点暂无配置项。</div>
   }
@@ -1474,7 +1825,7 @@ function parseWorkflowDefinition(value: string): WorkflowDefinition {
 function normalizeNode(value: unknown): WorkflowNode | null {
   if (!value || typeof value !== 'object') return null
   const raw = value as Partial<WorkflowNode>
-  const type = blockTemplates.some(template => template.type === raw.type) ? raw.type as RpaBlockType : 'browser.openUrl'
+  const type = normalizeBlockType(raw.type)
   return {
     id: typeof raw.id === 'string' && raw.id ? raw.id : makeNodeID(type),
     type,
@@ -1507,11 +1858,25 @@ function stringifyWorkflowDefinition(definition: WorkflowDefinition): string {
 }
 
 function blockTemplateFor(type: RpaBlockType): BlockTemplate {
-  return blockTemplates.find(template => template.type === type) || blockTemplates[1]
+  return blockTemplates.find(template => template.type === normalizeBlockType(type)) || blockTemplates[0]
+}
+
+function normalizeBlockType(value: unknown): RpaBlockType {
+  const rawType = typeof value === 'string' ? value : ''
+  const aliased = legacyBlockTypeAliases[rawType] || rawType
+  return blockTemplates.some(template => template.type === aliased) ? aliased : 'new-tab'
 }
 
 function nodeLabel(definition: WorkflowDefinition, nodeId: string): string {
   return definition.nodes.find(node => node.id === nodeId)?.label || nodeId
+}
+
+function isNodeDisabled(node: WorkflowNode): boolean {
+  return node.config.disableBlock === 'true'
+}
+
+function nodeNote(node: WorkflowNode): string {
+  return (node.type === 'note' ? node.config.note : node.config.description || node.config.note || '').trim()
 }
 
 function makeNodeID(type: string): string {
@@ -1541,14 +1906,51 @@ function stringifyConfigValue(value: unknown): string {
 function configLabel(key: string): string {
   const labels: Record<string, string> = {
     url: 'URL',
-    selector: 'CSS Selector',
-    timeoutMs: '超时毫秒',
-    value: '输入值',
-    durationMs: '等待毫秒',
-    variableName: '变量名',
+    body: 'Body',
+    code: '代码',
+    action: '动作',
+    active: '设为活动',
+    accept: '接受',
+    closeType: '关闭类型',
+    color: '颜色',
+    context: '上下文',
+    createIfNoMatch: '无匹配时创建',
+    css: 'CSS',
+    dataSource: '数据源',
+    dataToExport: '导出数据源',
+    deleteList: '删除列表',
+    disableBlock: '禁用节点',
+    eventName: '事件名称',
     expression: '表达式',
-    method: 'Method',
+    fileName: '文件名',
+    filename: '文件名',
+    filePath: '文件路径',
+    findBy: '查找方式',
     fullPage: '整页截图',
+    groupName: '组名',
+    html: 'HTML',
+    increaseBy: '增加值',
+    matchPattern: '匹配模式',
+    message: '消息',
+    method: 'Method',
+    name: '名称',
+    note: '注释',
+    promptText: '提示文本',
+    selector: 'CSS Selector',
+    sortByProperty: '按属性排序',
+    specificFlow: '指定流程',
+    target: '目标',
+    text: '文本',
+    time: '时间毫秒',
+    title: '标题',
+    triggerType: '触发类型',
+    type: '类型',
+    value: '输入值',
+    variableName: '变量名',
+    waitTabLoaded: '等待标签页加载',
+    waitSelectorTimeout: '选择器超时',
+    timeoutMs: '超时毫秒',
+    durationMs: '等待毫秒',
   }
   return labels[key] || key
 }
