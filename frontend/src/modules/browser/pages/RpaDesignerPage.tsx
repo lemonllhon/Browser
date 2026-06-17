@@ -114,6 +114,14 @@ type DragState = {
   nodeY: number
 }
 
+type CanvasPanState = {
+  pointerId: number
+  startX: number
+  startY: number
+  scrollLeft: number
+  scrollTop: number
+}
+
 type ConnectDragState = {
   sourceId: string
   pointerId: number
@@ -154,6 +162,44 @@ type WorkflowParameterItem = {
   defaultValue: unknown
   placeholder: string
   data: WorkflowNodeConfig
+}
+
+type ConfigFieldKind = 'text' | 'textarea' | 'number' | 'boolean' | 'select' | 'json' | 'parameters' | 'string-list' | 'object-list'
+
+type ConfigFieldOption = {
+  value: string
+  label: string
+}
+
+type ConfigObjectFieldDefinition = {
+  key: string
+  label: string
+  kind?: 'text' | 'number' | 'boolean' | 'select'
+  placeholder?: string
+  options?: ConfigFieldOption[]
+}
+
+type ConfigFieldDefinition = {
+  key: string
+  label?: string
+  kind?: ConfigFieldKind
+  placeholder?: string
+  required?: boolean
+  hint?: string
+  rows?: number
+  min?: number
+  max?: number
+  span?: 'full' | 'half'
+  options?: ConfigFieldOption[]
+  visible?: (config: WorkflowNodeConfig, node: WorkflowNode) => boolean
+  objectFields?: ConfigObjectFieldDefinition[]
+  addLabel?: string
+}
+
+type ConfigFieldSection = {
+  title: string
+  description?: string
+  fields: ConfigFieldDefinition[]
 }
 
 const designerTabs: DesignerTab[] = [
@@ -198,31 +244,633 @@ const triggerConfigKeys = [
   'triggers',
 ]
 const workflowTriggerTypes = [
-  { value: 'interval', label: 'Interval', onlyOne: false, data: { interval: 60, delay: 5, fixedDelay: false } },
-  { value: 'cron-job', label: 'Cron job', onlyOne: false, data: { expression: '' } },
-  { value: 'context-menu', label: 'Context menu', onlyOne: true, data: { contextMenuName: '', contextTypes: [] } },
-  { value: 'date', label: 'Date', onlyOne: false, data: { date: '', time: '00:00' } },
-  { value: 'specific-day', label: 'Specific day', onlyOne: false, data: { days: [], time: '00:00' } },
-  { value: 'on-startup', label: 'On startup', onlyOne: true, data: null },
-  { value: 'visit-web', label: 'Visit web', onlyOne: false, data: { url: '', isUrlRegex: false, supportSPA: false } },
-  { value: 'keyboard-shortcut', label: 'Keyboard shortcut', onlyOne: false, data: { shortcut: '', activeInInput: false } },
+  { value: 'interval', label: '间隔触发', onlyOne: false, data: { interval: 60, delay: 5, fixedDelay: false } },
+  { value: 'cron-job', label: 'Cron 定时触发', onlyOne: false, data: { expression: '' } },
+  { value: 'context-menu', label: '右键菜单触发', onlyOne: true, data: { contextMenuName: '', contextTypes: [] } },
+  { value: 'date', label: '指定日期触发', onlyOne: false, data: { date: '', time: '00:00' } },
+  { value: 'specific-day', label: '指定星期触发', onlyOne: false, data: { days: [], time: '00:00' } },
+  { value: 'on-startup', label: '启动时触发', onlyOne: true, data: null },
+  { value: 'visit-web', label: '访问网页触发', onlyOne: false, data: { url: '', isUrlRegex: false, supportSPA: false } },
+  { value: 'keyboard-shortcut', label: '快捷键触发', onlyOne: false, data: { shortcut: '', activeInInput: false } },
 ]
 const workflowParameterTypes = [
-  { value: 'string', label: 'Input (string)' },
-  { value: 'number', label: 'Input (number)' },
-  { value: 'json', label: 'Input (JSON)' },
-  { value: 'checkbox', label: 'Checkbox' },
+  { value: 'string', label: '文本输入' },
+  { value: 'number', label: '数字输入' },
+  { value: 'json', label: 'JSON 输入' },
+  { value: 'checkbox', label: '勾选框' },
 ]
 const weekDays = [
-  { value: 0, label: 'Sunday' },
-  { value: 1, label: 'Monday' },
-  { value: 2, label: 'Tuesday' },
-  { value: 3, label: 'Wednesday' },
-  { value: 4, label: 'Thursday' },
-  { value: 5, label: 'Friday' },
-  { value: 6, label: 'Saturday' },
+  { value: 0, label: '周日' },
+  { value: 1, label: '周一' },
+  { value: 2, label: '周二' },
+  { value: 3, label: '周三' },
+  { value: 4, label: '周四' },
+  { value: 5, label: '周五' },
+  { value: 6, label: '周六' },
 ]
-const contextMenuTypes = ['audio', 'editable', 'image', 'link', 'page', 'password', 'selection', 'video']
+const contextMenuTypes = [
+  { value: 'audio', label: '音频' },
+  { value: 'editable', label: '可编辑区域' },
+  { value: 'image', label: '图片' },
+  { value: 'link', label: '链接' },
+  { value: 'page', label: '页面' },
+  { value: 'password', label: '密码框' },
+  { value: 'selection', label: '选中文本' },
+  { value: 'video', label: '视频' },
+]
+const booleanOptions = [
+  { value: 'false', label: '否' },
+  { value: 'true', label: '是' },
+]
+const selectorFindOptions = [
+  { value: 'cssSelector', label: 'CSS Selector' },
+  { value: 'xpath', label: 'XPath' },
+]
+const onConflictOptions = [
+  { value: 'uniquify', label: '自动重命名' },
+  { value: 'overwrite', label: '覆盖' },
+  { value: 'prompt', label: '弹窗询问' },
+]
+const dataExportOptions = [
+  { value: 'json', label: 'JSON' },
+  { value: 'csv', label: 'CSV' },
+  { value: 'plain-text', label: '纯文本' },
+]
+const dataToExportOptions = [
+  { value: 'data-columns', label: '数据列' },
+  { value: 'google-sheets', label: 'Google 表格' },
+  { value: 'variable', label: '变量' },
+]
+const httpMethodOptions = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'].map(value => ({ value, label: value }))
+const contentTypeOptions = [
+  { value: 'text', label: 'text/plain' },
+  { value: 'json', label: 'application/json' },
+  { value: 'form-data', label: 'multipart/form-data' },
+  { value: 'form', label: 'application/x-www-form-urlencoded' },
+]
+const responseTypeOptions = [
+  { value: 'json', label: 'JSON' },
+  { value: 'text', label: '文本' },
+  { value: 'base64', label: 'Base64' },
+]
+const saveTargetFields: ConfigFieldDefinition[] = [
+  { key: 'assignVariable', label: '分配到变量', kind: 'boolean' },
+  { key: 'variableName', label: '变量名', kind: 'text', placeholder: 'variableName', required: true, visible: configFieldVisibleBool('assignVariable') },
+  { key: 'saveData', label: '保存到表格列', kind: 'boolean' },
+  { key: 'dataColumn', label: '数据列', kind: 'text', placeholder: 'column_name', visible: configFieldVisibleBool('saveData') },
+]
+const extraRowFields: ConfigFieldDefinition[] = [
+  { key: 'addExtraRow', label: '添加额外行', kind: 'boolean' },
+  { key: 'extraRowValue', label: '额外行值', kind: 'text', placeholder: 'Text', visible: configFieldVisibleBool('addExtraRow') },
+  { key: 'extraRowDataColumn', label: '额外行数据列', kind: 'text', visible: configFieldVisibleBool('addExtraRow') },
+]
+const selectorBaseFields: ConfigFieldDefinition[] = [
+  { key: 'findBy', label: '查找方式', kind: 'select', options: selectorFindOptions },
+  { key: 'selector', label: '选择器', kind: 'textarea', placeholder: '.element 或 //element', rows: 2, span: 'full', required: true },
+  { key: 'waitForSelector', label: '等待元素出现', kind: 'boolean' },
+  { key: 'waitSelectorTimeout', label: '等待超时毫秒', kind: 'number', min: 0, visible: configFieldVisibleBool('waitForSelector') },
+  { key: 'multiple', label: '匹配多个元素', kind: 'boolean' },
+  { key: 'markEl', label: '标记元素', kind: 'boolean', visible: configFieldVisibleEquals('findBy', 'cssSelector') },
+]
+const browserEventOptions = [
+  { value: 'tab:close', label: '标签页关闭' },
+  { value: 'tab:loaded', label: '标签页加载完成' },
+  { value: 'tab:create', label: '标签页创建' },
+  { value: 'window:create', label: '窗口创建' },
+  { value: 'window:close', label: '窗口关闭' },
+]
+const domEventOptions = [
+  { value: 'click', label: '点击' },
+  { value: 'dblclick', label: '双击' },
+  { value: 'mouseup', label: '鼠标抬起' },
+  { value: 'mousedown', label: '鼠标按下' },
+  { value: 'mouseenter', label: '鼠标进入' },
+  { value: 'mouseleave', label: '鼠标离开' },
+  { value: 'mouseover', label: '鼠标悬停进入' },
+  { value: 'mouseout', label: '鼠标悬停离开' },
+  { value: 'mousemove', label: '鼠标移动' },
+  { value: 'focus', label: '获得焦点' },
+  { value: 'blur', label: '失去焦点' },
+  { value: 'input', label: '输入' },
+  { value: 'change', label: '变更' },
+  { value: 'keydown', label: '按键按下' },
+  { value: 'keyup', label: '按键抬起' },
+  { value: 'submit', label: '提交' },
+  { value: 'wheel', label: '滚轮' },
+]
+const uiTextTranslations: Record<string, string> = {
+  'Global Data': '全局数据',
+  'Global Data JSON': '全局数据 JSON',
+  'Delay time (millisecond)': '延迟时间（毫秒）',
+  'Data to export': '导出数据来源',
+  'Google Sheets refKey': 'Google 表格引用 Key',
+  'Export as': '导出格式',
+  'CSV BOM Header': 'CSV BOM 头',
+  'CSV Delimiter': 'CSV 分隔符',
+  Method: '请求方法',
+  URL: '网址',
+  'URL (optional)': '网址（可选）',
+  'Content type': '内容类型',
+  'Timeout (0 禁用)': '超时（0 表示禁用）',
+  Timeout: '超时',
+  Headers: '请求头',
+  Header: '请求头',
+  Value: '值',
+  Body: '请求体',
+  'Response type': '响应类型',
+  'Data path': '数据路径',
+  'Blocks JSON': '模块 JSON',
+  'Get text': '读取文本',
+  'Insert text': '写入文本',
+  'Flow block ID': '流程节点 ID',
+  'Icon URL': '图标 URL',
+  'Image URL': '图片 URL',
+  Small: '小',
+  Regular: '常规',
+  Large: '大',
+  Action: '动作',
+  'Stop all workflows': '停止全部工作流',
+  'Stop current workflow': '停止当前工作流',
+  'Stop specific workflows': '停止指定工作流',
+  'Timeout (millisecond, 0 禁用)': '超时（毫秒，0 表示禁用）',
+  Parameters: '参数',
+  'Tab zoom': '标签页缩放',
+  'Find tab by': '查找标签页方式',
+  'Match patterns': '匹配模式',
+  'Tab title': '标签页标题',
+  'Next tab': '下一个标签页',
+  'Previous tab': '上一个标签页',
+  'Tab index': '标签页序号',
+  'Match pattern': '匹配模式',
+  Index: '序号',
+  Type: '类型',
+  'Window state': '窗口状态',
+  normal: '普通',
+  popup: '弹窗',
+  panel: '面板',
+  minimized: '最小化',
+  maximized: '最大化',
+  fullscreen: '全屏',
+  Close: '关闭目标',
+  tab: '标签页',
+  window: '窗口',
+  Page: '页面',
+  'Full page': '完整页面',
+  Element: '元素',
+  Events: '事件',
+  'Filter URL or Regex': 'URL 或正则过滤',
+  'Prompt text': '提示文本',
+  'Download ID': '下载 ID',
+  'Active tab': '活动标签页',
+  'All tabs': '全部标签页',
+  'Query match patterns': '查询匹配模式',
+  'Query tab title': '查询标签页标题',
+  Cookies: 'Cookies',
+  Get: '获取',
+  Set: '设置',
+  Remove: '移除',
+  'Get all': '获取全部',
+  'JSON Code': 'JSON 代码',
+  Name: '名称',
+  Path: '路径',
+  Domain: '域名',
+  'expirationDate (seconds)': '过期时间（秒）',
+  Regex: '正则',
+  'Regex flags': '正则标记',
+  'Scroll X': '横向滚动',
+  'Scroll Y': '纵向滚动',
+  'Text field': '文本框',
+  Select: '下拉选择',
+  Checkbox: '复选框',
+  Radio: '单选框',
+  'Select option by': '选择选项方式',
+  'The value': '按值',
+  'First option': '第一个选项',
+  'Last option': '最后一个选项',
+  'Custom position': '自定义位置',
+  'Option position': '选项位置',
+  Context: '执行上下文',
+  Website: '网页',
+  Background: '后台',
+  'Every new tab': '每个新标签页',
+  'Run before page loaded': '页面加载前运行',
+  'Preload scripts': '预加载脚本',
+  'Script URL': '脚本 URL',
+  'Event params': '事件参数',
+  'Window type': '窗口类型',
+  'Main window': '主窗口',
+  IFrame: 'iframe',
+  'Press key': '按下按键',
+  'Multiple keys': '多个按键',
+  Key: '按键',
+  Keys: '按键列表',
+  Script: '脚本',
+  Style: '样式',
+  'Repeat for': '重复次数',
+  'Conditions JSON': '条件 JSON',
+  'Try for': '尝试次数',
+  'Loop ID': '循环 ID',
+  'Loop through': '循环来源',
+  'Data columns': '数据列',
+  Numbers: '数字范围',
+  'Google Sheets': 'Google 表格',
+  'Custom data': '自定义数据',
+  'Custom data JSON': '自定义数据 JSON',
+  Elements: '元素',
+  From: '起始值',
+  To: '结束值',
+  'Max loop': '最大循环次数',
+  'Start index': '开始索引',
+  'End index': '结束索引',
+  'Load more action': '加载更多动作',
+  None: '无',
+  Scroll: '滚动',
+  Click: '点击',
+  'Data list': '数据列表',
+  'Delete list': '删除列表',
+  'Column / Variable': '列 / 变量',
+  'Workflow ID': '工作流 ID',
+  Expression: '表达式',
+  Match: '匹配',
+  Replace: '替换',
+  Flags: '标记',
+  'Replace value': '替换值',
+  'Data source': '数据源',
+  Table: '表格',
+  Variable: '变量',
+  Sources: '来源',
+  Source: '来源',
+  Text: '文本',
+  before: '目标前方',
+  after: '目标后方',
+  'prev-sibling': '上一个同级位置',
+  'next-sibling': '下一个同级位置',
+  replace: '替换目标',
+  white: '白色',
+  yellow: '黄色',
+  blue: '蓝色',
+  green: '绿色',
+  red: '红色',
+  style: '样式',
+  script: '脚本',
+  'CSS Selector': 'CSS 选择器',
+  'CSS Selector or XPath': 'CSS 选择器或 XPath',
+  XPath: 'XPath',
+  Top: '顶部',
+  Left: '左侧',
+  Height: '高度',
+  Width: '宽度',
+  'Download IDs': '下载 ID',
+  '保存 Download IDs': '保存下载 ID',
+  sameSite: 'SameSite 策略',
+  httpOnly: '仅 HTTP',
+  secure: '安全 Cookie',
+  session: '会话 Cookie',
+  '添加 Header': '添加请求头',
+  '添加 Script': '添加脚本',
+  '添加 flag': '添加标记',
+  '插入全部 Global Data': '插入全部全局数据',
+  '创建时 URL': '创建时网址',
+  '从上次 workflow 继续': '从上次工作流继续',
+  '自定义 User-Agent': '自定义 User-Agent',
+  '包含 HTML 标签': '包含 HTML 标签',
+  '使用 JSON 配置': '使用 JSON 配置',
+  '使用 textContent': '使用 textContent',
+  '文件路径 / URL / base64': '文件路径 / 网址 / Base64',
+  'DOM 事件': 'DOM 事件',
+  'While 条件': 'While 条件',
+  'RegEx 变量': '正则变量',
+  'JPEG 质量': 'JPEG 质量',
+  '对应 Automa EditExecuteWorkflow 的 workflow 选择、执行 ID 和变量传入。': '对应 Automa 执行工作流编辑器的工作流选择、执行 ID 和变量传入。',
+}
+
+function displayText(value: string): string {
+  return uiTextTranslations[value] || value
+}
+
+function displayOptions(options: ConfigFieldOption[]): ConfigFieldOption[] {
+  return options.map(option => ({ ...option, label: displayText(option.label) }))
+}
+
+const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
+  'execute-workflow': [
+    {
+      title: '执行目标',
+      description: '对应 Automa EditExecuteWorkflow 的 workflow 选择、执行 ID 和变量传入。',
+      fields: [
+        { key: 'workflowId', label: '工作流 ID', kind: 'text', placeholder: 'workflow-id', required: true },
+        { key: 'executeId', label: '执行 ID', kind: 'text', placeholder: 'abc123' },
+        { key: 'insertAllVars', label: '插入全部变量', kind: 'boolean' },
+        { key: 'insertVars', label: '指定变量', kind: 'text', placeholder: 'varA,varB,varC', span: 'full', visible: configFieldVisibleNotBool('insertAllVars') },
+      ],
+    },
+    {
+      title: 'Global Data',
+      fields: [
+        { key: 'insertAllGlobalData', label: '插入全部 Global Data', kind: 'boolean' },
+        { key: 'globalData', label: 'Global Data JSON', kind: 'json', rows: 7, span: 'full', placeholder: '{\n  "key": "value"\n}' },
+      ],
+    },
+  ],
+  delay: [
+    { title: '延迟', fields: [{ key: 'time', label: 'Delay time (millisecond)', kind: 'number', min: 0, required: true }] },
+  ],
+  'export-data': [
+    {
+      title: '导出数据',
+      fields: [
+        { key: 'dataToExport', label: 'Data to export', kind: 'select', options: dataToExportOptions },
+        { key: 'refKey', label: 'Google Sheets refKey', kind: 'text', visible: configFieldVisibleEquals('dataToExport', 'google-sheets') },
+        { key: 'variableName', label: '变量名', kind: 'text', required: true, visible: configFieldVisibleEquals('dataToExport', 'variable') },
+        { key: 'name', label: '文件名', kind: 'text', placeholder: 'unnamed' },
+        { key: 'onConflict', label: '冲突处理', kind: 'select', options: onConflictOptions },
+        { key: 'type', label: 'Export as', kind: 'select', options: dataExportOptions },
+        { key: 'addBOMHeader', label: 'CSV BOM Header', kind: 'boolean', visible: configFieldVisibleEquals('type', 'csv') },
+        { key: 'csvDelimiter', label: 'CSV Delimiter', kind: 'text', placeholder: ',', visible: configFieldVisibleEquals('type', 'csv') },
+      ],
+    },
+  ],
+  webhook: [
+    {
+      title: '请求',
+      fields: [
+        { key: 'method', label: 'Method', kind: 'select', options: httpMethodOptions },
+        { key: 'url', label: 'URL', kind: 'textarea', rows: 2, span: 'full', placeholder: 'http://api.example.com', required: true },
+        { key: 'contentType', label: 'Content type', kind: 'select', options: contentTypeOptions },
+        { key: 'timeout', label: 'Timeout (0 禁用)', kind: 'number', min: 0 },
+        { key: 'headers', label: 'Headers', kind: 'object-list', span: 'full', addLabel: '添加 Header', objectFields: [
+          { key: 'name', label: 'Header', placeholder: 'Authorization' },
+          { key: 'value', label: 'Value', placeholder: 'Bearer ...' },
+        ] },
+        { key: 'body', label: 'Body', kind: 'json', rows: 7, span: 'full', visible: configFieldVisibleNotIn('method', ['GET', 'HEAD']) },
+      ],
+    },
+    {
+      title: '响应',
+      fields: [
+        { key: 'responseType', label: 'Response type', kind: 'select', options: responseTypeOptions },
+        { key: 'dataPath', label: 'Data path', kind: 'text', placeholder: 'path.to.data', visible: configFieldVisibleEquals('responseType', 'json') },
+        ...saveTargetFields,
+      ],
+    },
+  ],
+  'blocks-group': [
+    { title: '模块组', fields: [{ key: 'name', label: '组名', kind: 'text' }, { key: 'blocks', label: 'Blocks JSON', kind: 'json', rows: 6, span: 'full' }] },
+  ],
+  clipboard: [
+    {
+      title: '剪切板',
+      fields: [
+        { key: 'type', label: '动作', kind: 'select', options: [{ value: 'get', label: 'Get text' }, { value: 'insert', label: 'Insert text' }] },
+        { key: 'copySelectedText', label: '复制选中文本', kind: 'boolean', visible: configFieldVisibleEquals('type', 'insert') },
+        { key: 'dataToCopy', label: '要复制的文本', kind: 'textarea', rows: 4, span: 'full', visible: configFieldsAll(configFieldVisibleEquals('type', 'insert'), configFieldVisibleNotBool('copySelectedText')) },
+        ...saveTargetFields.map(field => ({ ...field, visible: field.visible ? configFieldsAll(configFieldVisibleEquals('type', 'get'), field.visible) : configFieldVisibleEquals('type', 'get') })),
+      ],
+    },
+  ],
+  'wait-connections': [
+    { title: '等待连接', fields: [{ key: 'timeout', label: 'Timeout', kind: 'number', min: 0 }, { key: 'specificFlow', label: '指定连接流', kind: 'boolean' }, { key: 'flowBlockId', label: 'Flow block ID', kind: 'text', visible: configFieldVisibleBool('specificFlow') }] },
+  ],
+  notification: [
+    { title: '通知', fields: [{ key: 'title', label: '标题', kind: 'text', placeholder: 'Hello world!', required: true }, { key: 'message', label: '消息', kind: 'textarea', rows: 3, span: 'full' }, { key: 'iconUrl', label: 'Icon URL', kind: 'text', placeholder: 'https://example.com/icon.png' }, { key: 'imageUrl', label: 'Image URL', kind: 'text', placeholder: 'https://example.com/image.png' }] },
+  ],
+  note: [
+    { title: '注释卡片', fields: [{ key: 'drawing', label: '绘制模式', kind: 'boolean' }, { key: 'color', label: '颜色', kind: 'select', options: ['white', 'yellow', 'blue', 'green', 'red'].map(value => ({ value, label: value })) }, { key: 'fontSize', label: '字体大小', kind: 'select', options: [{ value: 'small', label: 'Small' }, { value: 'regular', label: 'Regular' }, { value: 'large', label: 'Large' }] }, { key: 'width', label: '宽度', kind: 'number', min: 120 }, { key: 'height', label: '高度', kind: 'number', min: 80 }] },
+  ],
+  'workflow-state': [
+    {
+      title: '工作流状态',
+      fields: [
+        { key: 'type', label: 'Action', kind: 'select', options: [{ value: 'stop-all', label: 'Stop all workflows' }, { value: 'stop-current', label: 'Stop current workflow' }, { value: 'stop-specific', label: 'Stop specific workflows' }] },
+        { key: 'exceptCurrent', label: '排除当前工作流', kind: 'boolean', visible: configFieldVisibleEquals('type', 'stop-all') },
+        { key: 'throwError', label: '停止当前时抛出错误', kind: 'boolean', visible: configFieldVisibleEquals('type', 'stop-current') },
+        { key: 'errorMessage', label: '错误信息', kind: 'text', visible: configFieldsAll(configFieldVisibleEquals('type', 'stop-current'), configFieldVisibleBool('throwError')) },
+        { key: 'workflowsToStop', label: '指定工作流 ID 列表', kind: 'string-list', span: 'full', addLabel: '添加工作流 ID', visible: configFieldVisibleEquals('type', 'stop-specific') },
+      ],
+    },
+  ],
+  'parameter-prompt': [
+    { title: '参数提醒', fields: [{ key: 'timeout', label: 'Timeout (millisecond, 0 禁用)', kind: 'number', min: 0 }, { key: 'parameters', label: 'Parameters', kind: 'parameters', span: 'full' }] },
+  ],
+  'new-tab': [
+    {
+      title: '新建标签页',
+      fields: [
+        { key: 'url', label: 'URL', kind: 'text', placeholder: 'https://example.com/' },
+        { key: 'active', label: '设为活动标签页', kind: 'boolean' },
+        { key: 'waitTabLoaded', label: '等待标签页加载', kind: 'boolean' },
+        { key: 'updatePrevTab', label: '更新前一个标签页引用', kind: 'boolean' },
+        { key: 'inGroup', label: '加入标签页组', kind: 'boolean' },
+        { key: 'customUserAgent', label: '自定义 User-Agent', kind: 'boolean' },
+        { key: 'userAgent', label: 'User-Agent', kind: 'textarea', rows: 2, span: 'full', visible: configFieldVisibleBool('customUserAgent') },
+        { key: 'tabZoom', label: 'Tab zoom', kind: 'number', min: 0.25, max: 4.5 },
+      ],
+    },
+  ],
+  'switch-tab': [
+    {
+      title: '切换标签页',
+      fields: [
+        { key: 'findTabBy', label: 'Find tab by', kind: 'select', options: [{ value: 'match-patterns', label: 'Match patterns' }, { value: 'tab-title', label: 'Tab title' }, { value: 'next-tab', label: 'Next tab' }, { value: 'prev-tab', label: 'Previous tab' }, { value: 'tab-index', label: 'Tab index' }] },
+        { key: 'matchPattern', label: 'Match pattern', kind: 'text', placeholder: 'https://example.com/*', required: true, visible: configFieldVisibleEquals('findTabBy', 'match-patterns') },
+        { key: 'tabTitle', label: 'Tab title', kind: 'text', visible: configFieldVisibleEquals('findTabBy', 'tab-title') },
+        { key: 'tabIndex', label: 'Index', kind: 'number', min: 0, visible: configFieldVisibleEquals('findTabBy', 'tab-index') },
+        { key: 'createIfNoMatch', label: '无匹配时创建', kind: 'boolean', visible: configFieldVisibleIn('findTabBy', ['match-patterns', 'tab-title']) },
+        { key: 'url', label: '创建时 URL', kind: 'text', placeholder: 'https://example.com', visible: configFieldsAll(configFieldVisibleIn('findTabBy', ['match-patterns', 'tab-title']), configFieldVisibleBool('createIfNoMatch')) },
+        { key: 'activeTab', label: '设为活动标签页', kind: 'boolean' },
+      ],
+    },
+  ],
+  'new-window': [
+    {
+      title: '新建窗口',
+      fields: [
+        { key: 'type', label: 'Type', kind: 'select', options: ['normal', 'popup', 'panel'].map(value => ({ value, label: value })) },
+        { key: 'url', label: 'URL (optional)', kind: 'text', placeholder: 'https://example.com' },
+        { key: 'windowState', label: 'Window state', kind: 'select', options: ['normal', 'minimized', 'maximized', 'fullscreen'].map(value => ({ value, label: value })) },
+        { key: 'incognito', label: '无痕窗口', kind: 'boolean' },
+        { key: 'top', label: 'Top', kind: 'number', visible: configFieldVisibleEquals('windowState', 'normal') },
+        { key: 'left', label: 'Left', kind: 'number', visible: configFieldVisibleEquals('windowState', 'normal') },
+        { key: 'height', label: 'Height', kind: 'number', visible: configFieldVisibleEquals('windowState', 'normal') },
+        { key: 'width', label: 'Width', kind: 'number', visible: configFieldVisibleEquals('windowState', 'normal') },
+      ],
+    },
+  ],
+  'close-tab': [
+    { title: '关闭标签页/窗口', fields: [{ key: 'closeType', label: 'Close', kind: 'select', options: [{ value: 'tab', label: 'tab' }, { value: 'window', label: 'window' }] }, { key: 'activeTab', label: '关闭活动标签页', kind: 'boolean', visible: configFieldVisibleEquals('closeType', 'tab') }, { key: 'url', label: 'Match pattern', kind: 'text', placeholder: 'http://example.com/*', visible: configFieldsAll(configFieldVisibleEquals('closeType', 'tab'), configFieldVisibleNotBool('activeTab')) }, { key: 'allWindows', label: '全部窗口', kind: 'boolean', visible: configFieldVisibleEquals('closeType', 'window') }] },
+  ],
+  'take-screenshot': [
+    {
+      title: '截图',
+      fields: [
+        { key: 'type', label: '截图类型', kind: 'select', options: [{ value: 'page', label: 'Page' }, { value: 'fullpage', label: 'Full page' }, { value: 'element', label: 'Element' }] },
+        { key: 'selector', label: '元素选择器', kind: 'text', placeholder: '.element', required: true, visible: configFieldVisibleEquals('type', 'element') },
+        { key: 'captureActiveTab', label: '捕获活动标签页', kind: 'boolean' },
+        { key: 'saveToComputer', label: '保存到电脑', kind: 'boolean' },
+        { key: 'fileName', label: '文件名', kind: 'text', visible: configFieldVisibleBool('saveToComputer') },
+        { key: 'ext', label: '图片类型', kind: 'select', options: [{ value: 'png', label: 'PNG' }, { value: 'jpeg', label: 'JPEG' }], visible: configFieldVisibleBool('saveToComputer') },
+        { key: 'quality', label: 'JPEG 质量', kind: 'number', min: 0, max: 100, visible: configFieldVisibleEquals('ext', 'jpeg') },
+        { key: 'saveToColumn', label: '保存到表格列', kind: 'boolean' },
+        { key: 'dataColumn', label: '数据列', kind: 'text', visible: configFieldVisibleBool('saveToColumn') },
+        { key: 'assignVariable', label: '分配到变量', kind: 'boolean' },
+        { key: 'variableName', label: '变量名', kind: 'text', visible: configFieldVisibleBool('assignVariable') },
+      ],
+    },
+  ],
+  'browser-event': [
+    {
+      title: '浏览器事件',
+      fields: [
+        { key: 'timeout', label: 'Timeout', kind: 'number', min: 0 },
+        { key: 'eventName', label: 'Events', kind: 'select', options: browserEventOptions },
+        { key: 'activeTabLoaded', label: '活动标签页加载完成', kind: 'boolean', visible: configFieldVisibleEquals('eventName', 'tab:loaded') },
+        { key: 'tabLoadedUrl', label: 'Match pattern', kind: 'text', placeholder: 'https://example.org/*', visible: configFieldsAll(configFieldVisibleEquals('eventName', 'tab:loaded'), configFieldVisibleNotBool('activeTabLoaded')) },
+        { key: 'tabUrl', label: 'Filter URL or Regex', kind: 'text', visible: configFieldVisibleIn('eventName', ['tab:create', 'window:create']) },
+        { key: 'setAsActiveTab', label: '设为活动标签页', kind: 'boolean', visible: configFieldVisibleIn('eventName', ['tab:create', 'window:create']) },
+      ],
+    },
+  ],
+  'handle-dialog': [
+    { title: '处理对话框', fields: [{ key: 'accept', label: '接受对话框', kind: 'boolean' }, { key: 'promptText', label: 'Prompt text', kind: 'text', placeholder: 'Text', visible: configFieldVisibleBool('accept') }] },
+  ],
+  'handle-download': [
+    {
+      title: '处理下载',
+      fields: [
+        { key: 'timeout', label: 'Timeout', kind: 'number', min: 0 },
+        { key: 'downloadId', label: 'Download ID', kind: 'text', placeholder: '0' },
+        { key: 'filename', label: '文件名（可选）', kind: 'text', placeholder: 'file', visible: configFieldVisibleEmpty('downloadId') },
+        { key: 'onConflict', label: '冲突处理', kind: 'select', options: onConflictOptions, visible: configFieldVisibleEmpty('downloadId') },
+        { key: 'waitForDownload', label: '等待文件下载完成', kind: 'boolean' },
+        ...saveTargetFields.map(field => ({ ...field, visible: field.visible ? configFieldsAll(configFieldVisibleBool('waitForDownload'), field.visible) : configFieldVisibleBool('waitForDownload') })),
+      ],
+    },
+  ],
+  'tab-url': [
+    { title: '获取标签页 URL', fields: [{ key: 'type', label: '标签页范围', kind: 'select', options: [{ value: 'active-tab', label: 'Active tab' }, { value: 'all', label: 'All tabs' }] }, { key: 'qMatchPatterns', label: 'Query match patterns', kind: 'text', placeholder: 'https://example.com/*', visible: configFieldVisibleEquals('type', 'all') }, { key: 'qTitle', label: 'Query tab title', kind: 'text', visible: configFieldVisibleEquals('type', 'all') }, ...saveTargetFields] },
+  ],
+  cookie: [
+    {
+      title: 'Cookies',
+      fields: [
+        { key: 'type', label: '动作', kind: 'select', options: [{ value: 'get', label: 'Get' }, { value: 'set', label: 'Set' }, { value: 'remove', label: 'Remove' }] },
+        { key: 'getAll', label: 'Get all', kind: 'boolean', visible: configFieldVisibleEquals('type', 'get') },
+        { key: 'useJson', label: '使用 JSON 配置', kind: 'boolean' },
+        { key: 'jsonCode', label: 'JSON Code', kind: 'json', rows: 7, span: 'full', visible: configFieldVisibleBool('useJson') },
+        { key: 'url', label: 'URL', kind: 'text', placeholder: 'https://example.com/', visible: configFieldVisibleNotBool('useJson') },
+        { key: 'name', label: 'Name', kind: 'text', placeholder: 'site-cookie', visible: configFieldVisibleNotBool('useJson') },
+        { key: 'value', label: 'Value', kind: 'text', visible: configFieldsAll(configFieldVisibleEquals('type', 'set'), configFieldVisibleNotBool('useJson')) },
+        { key: 'path', label: 'Path', kind: 'text', placeholder: '/', visible: configFieldVisibleNotBool('useJson') },
+        { key: 'domain', label: 'Domain', kind: 'text', placeholder: '.example.com', visible: configFieldsAll(configFieldVisibleIn('type', ['get', 'set']), configFieldVisibleNotBool('useJson')) },
+        { key: 'sameSite', label: 'sameSite', kind: 'text', placeholder: 'lax', visible: configFieldsAll(configFieldVisibleEquals('type', 'set'), configFieldVisibleNotBool('useJson')) },
+        { key: 'expirationDate', label: 'expirationDate (seconds)', kind: 'text', visible: configFieldsAll(configFieldVisibleEquals('type', 'set'), configFieldVisibleNotBool('useJson')) },
+        { key: 'httpOnly', label: 'httpOnly', kind: 'boolean', visible: configFieldVisibleEquals('type', 'set') },
+        { key: 'secure', label: 'secure', kind: 'boolean', visible: configFieldVisibleIn('type', ['get', 'set']) },
+        ...saveTargetFields.map(field => ({ ...field, visible: field.visible ? configFieldsAll(configFieldVisibleEquals('type', 'get'), field.visible) : configFieldVisibleEquals('type', 'get') })),
+      ],
+    },
+  ],
+  'event-click': [
+    { title: '查找元素', fields: selectorBaseFields },
+  ],
+  'get-text': [
+    { title: '查找元素', fields: selectorBaseFields },
+    { title: '提取文本', fields: [{ key: 'regex', label: 'Regex', kind: 'text' }, { key: 'regexExp', label: 'Regex flags', kind: 'string-list', addLabel: '添加 flag' }, { key: 'prefixText', label: '前缀文本', kind: 'text' }, { key: 'suffixText', label: '后缀文本', kind: 'text' }, { key: 'includeTags', label: '包含 HTML 标签', kind: 'boolean' }, { key: 'useTextContent', label: '使用 textContent', kind: 'boolean' }] },
+    { title: '保存结果', fields: [...saveTargetFields, ...extraRowFields] },
+  ],
+  'element-scroll': [
+    { title: '查找元素', fields: selectorBaseFields.filter(field => field.key !== 'multiple') },
+    { title: '滚动', fields: [{ key: 'scrollIntoView', label: '滚动到可视区域', kind: 'boolean' }, { key: 'scrollX', label: 'Scroll X', kind: 'number', visible: configFieldVisibleNotBool('scrollIntoView') }, { key: 'scrollY', label: 'Scroll Y', kind: 'number', visible: configFieldVisibleNotBool('scrollIntoView') }, { key: 'smooth', label: '平滑滚动', kind: 'boolean' }, { key: 'incX', label: '增量 X', kind: 'boolean', visible: configFieldVisibleNotBool('scrollIntoView') }, { key: 'incY', label: '增量 Y', kind: 'boolean', visible: configFieldVisibleNotBool('scrollIntoView') }] },
+  ],
+  link: [
+    { title: '查找链接元素', fields: selectorBaseFields.filter(field => field.key !== 'multiple') },
+    { title: '打开方式', fields: [{ key: 'openInNewTab', label: '新标签页打开', kind: 'boolean' }] },
+  ],
+  'attribute-value': [
+    { title: '查找元素', fields: selectorBaseFields },
+    { title: '属性', fields: [{ key: 'action', label: '动作', kind: 'select', options: [{ value: 'get', label: 'Get' }, { value: 'set', label: 'Set' }] }, { key: 'attributeName', label: '属性名', kind: 'text', placeholder: 'name', required: true }, { key: 'attributeValue', label: '属性值', kind: 'text', placeholder: 'value', visible: configFieldVisibleEquals('action', 'set') }] },
+    { title: '保存结果', fields: [...saveTargetFields, ...extraRowFields].map(field => ({ ...field, visible: field.visible ? configFieldsAll(configFieldVisibleEquals('action', 'get'), field.visible) : configFieldVisibleEquals('action', 'get') })) },
+  ],
+  forms: [
+    { title: '查找元素', fields: selectorBaseFields },
+    { title: '表单动作', fields: [{ key: 'getValue', label: '获取表单值', kind: 'boolean' }, { key: 'type', label: '表单类型', kind: 'select', options: [{ value: 'text-field', label: 'Text field' }, { value: 'select', label: 'Select' }, { value: 'checkbox', label: 'Checkbox' }, { value: 'radio', label: 'Radio' }], visible: configFieldVisibleNotBool('getValue') }, { key: 'selected', label: '选中', kind: 'boolean', visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleIn('type', ['checkbox', 'radio'])) }, { key: 'value', label: '输入值', kind: 'textarea', rows: 3, span: 'full', visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleIn('type', ['text-field', 'select'])) }, { key: 'clearValue', label: '输入前清空', kind: 'boolean', visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleIn('type', ['text-field', 'select'])) }, { key: 'selectOptionBy', label: 'Select option by', kind: 'select', options: [{ value: 'value', label: 'The value' }, { value: 'first-option', label: 'First option' }, { value: 'last-option', label: 'Last option' }, { value: 'custom-position', label: 'Custom position' }], visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleEquals('type', 'select')) }, { key: 'optionPosition', label: 'Option position', kind: 'text', visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleEquals('type', 'select'), configFieldVisibleEquals('selectOptionBy', 'custom-position')) }, { key: 'delay', label: '输入延迟毫秒', kind: 'number', min: 0, visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleEquals('type', 'text-field')) }] },
+    { title: '保存结果', fields: saveTargetFields.map(field => ({ ...field, visible: field.visible ? configFieldsAll(configFieldVisibleBool('getValue'), field.visible) : configFieldVisibleBool('getValue') })) },
+  ],
+  'javascript-code': [
+    { title: '执行上下文', fields: [{ key: 'timeout', label: 'Timeout', kind: 'number', min: 0, visible: configFieldVisibleNotBool('everyNewTab') }, { key: 'context', label: 'Context', kind: 'select', options: [{ value: 'website', label: 'Website' }, { value: 'background', label: 'Background' }], visible: configFieldVisibleNotBool('everyNewTab') }, { key: 'everyNewTab', label: 'Every new tab', kind: 'boolean' }, { key: 'runBeforeLoad', label: 'Run before page loaded', kind: 'boolean' }] },
+    { title: '代码', fields: [{ key: 'code', label: 'JavaScript', kind: 'textarea', rows: 12, span: 'full', required: true }, { key: 'preloadScripts', label: 'Preload scripts', kind: 'object-list', span: 'full', addLabel: '添加 Script', objectFields: [{ key: 'src', label: 'Script URL', placeholder: 'http://example.com/script.js' }, { key: 'removeAfterExec', label: '执行后移除', kind: 'boolean' }] }] },
+  ],
+  'trigger-event': [
+    { title: '查找元素', fields: selectorBaseFields },
+    { title: 'DOM 事件', fields: [{ key: 'eventName', label: '事件', kind: 'select', options: domEventOptions, required: true }, { key: 'eventType', label: '事件类型', kind: 'text' }, { key: 'eventParams', label: 'Event params', kind: 'json', rows: 6, span: 'full' }] },
+  ],
+  'switch-to': [
+    { title: '切换框架', fields: [{ key: 'windowType', label: 'Window type', kind: 'select', options: [{ value: 'main-window', label: 'Main window' }, { value: 'iframe', label: 'IFrame' }] }, { key: 'findBy', label: '查找方式', kind: 'select', options: selectorFindOptions, visible: configFieldVisibleEquals('windowType', 'iframe') }, { key: 'selector', label: 'iframe 选择器', kind: 'text', placeholder: 'CSS Selector or XPath', visible: configFieldVisibleEquals('windowType', 'iframe'), required: true }] },
+  ],
+  'upload-file': [
+    { title: '查找上传控件', fields: selectorBaseFields.filter(field => field.key !== 'multiple') },
+    { title: '文件', fields: [{ key: 'filePaths', label: '文件路径 / URL / base64', kind: 'string-list', span: 'full', addLabel: '添加文件' }] },
+  ],
+  'hover-element': [
+    { title: '查找元素', fields: selectorBaseFields },
+  ],
+  'save-assets': [
+    { title: '资源来源', fields: [{ key: 'type', label: '内容类型', kind: 'select', options: [{ value: 'element', label: 'Element' }, { value: 'url', label: 'URL' }] }, ...selectorBaseFields.map(field => ({ ...field, visible: configFieldVisibleEquals('type', 'element') })), { key: 'url', label: 'URL', kind: 'text', placeholder: 'https://example.com/picture.png', required: true, visible: configFieldVisibleEquals('type', 'url') }] },
+    { title: '下载', fields: [{ key: 'filename', label: '文件名', kind: 'text', placeholder: 'image.jpeg' }, { key: 'onConflict', label: '冲突处理', kind: 'select', options: onConflictOptions }, { key: 'saveDownloadIds', label: '保存 Download IDs', kind: 'boolean' }, ...saveTargetFields.map(field => ({ ...field, visible: field.visible ? configFieldsAll(configFieldVisibleBool('saveDownloadIds'), field.visible) : configFieldVisibleBool('saveDownloadIds') }))] },
+  ],
+  'press-key': [
+    { title: '按键', fields: [{ key: 'selector', label: '目标元素（可选）', kind: 'text', placeholder: 'CSS Selector or XPath' }, { key: 'action', label: '动作', kind: 'select', options: [{ value: 'press-key', label: 'Press key' }, { value: 'multiple-keys', label: 'Multiple keys' }] }, { key: 'keys', label: 'Key', kind: 'text', placeholder: 'Enter, Esc, Ctrl+K', visible: configFieldVisibleEquals('action', 'press-key') }, { key: 'keysToPress', label: 'Keys', kind: 'textarea', rows: 4, span: 'full', visible: configFieldVisibleEquals('action', 'multiple-keys') }, { key: 'pressTime', label: '按下时长毫秒', kind: 'number', min: 0 }] },
+  ],
+  'create-element': [
+    { title: '插入位置', fields: [{ key: 'findBy', label: '查找方式', kind: 'select', options: selectorFindOptions }, { key: 'selector', label: '目标选择器', kind: 'text', placeholder: 'body', required: true }, { key: 'insertAt', label: '插入方式', kind: 'select', options: ['before', 'after', 'prev-sibling', 'next-sibling', 'replace'].map(value => ({ value, label: value })) }, { key: 'runBeforeLoad', label: 'Run before page loaded', kind: 'boolean' }, { key: 'waitForSelector', label: '等待目标元素', kind: 'boolean' }, { key: 'waitSelectorTimeout', label: '等待超时毫秒', kind: 'number', min: 0, visible: configFieldVisibleBool('waitForSelector') }] },
+    { title: '内容', fields: [{ key: 'html', label: 'HTML', kind: 'textarea', rows: 6, span: 'full' }, { key: 'css', label: 'CSS', kind: 'textarea', rows: 6, span: 'full' }, { key: 'javascript', label: 'JavaScript', kind: 'textarea', rows: 6, span: 'full' }, { key: 'preloadScripts', label: 'Preload scripts', kind: 'object-list', span: 'full', addLabel: '添加预加载资源', objectFields: [{ key: 'type', label: 'Type', kind: 'select', options: [{ value: 'script', label: 'Script' }, { value: 'style', label: 'Style' }] }, { key: 'src', label: 'URL', placeholder: 'https://example.com/script.js' }] }] },
+  ],
+  'repeat-task': [
+    { title: '重复任务', fields: [{ key: 'repeatFor', label: 'Repeat for', kind: 'number', min: 1, required: true }] },
+  ],
+  conditions: [
+    { title: '条件路径', fields: [{ key: 'conditions', label: 'Conditions JSON', kind: 'json', rows: 8, span: 'full' }, { key: 'retryConditions', label: '重试条件', kind: 'boolean' }, { key: 'retryCount', label: '重试次数', kind: 'number', min: 1, visible: configFieldVisibleBool('retryConditions') }, { key: 'retryTimeout', label: '重试间隔毫秒', kind: 'number', min: 200, visible: configFieldVisibleBool('retryConditions') }] },
+  ],
+  'element-exists': [
+    { title: '元素存在', fields: [{ key: 'findBy', label: '查找方式', kind: 'select', options: selectorFindOptions }, { key: 'selector', label: '选择器', kind: 'text', placeholder: '.element 或 //element', required: true }, { key: 'tryCount', label: 'Try for', kind: 'number', min: 1 }, { key: 'timeout', label: 'Timeout', kind: 'number', min: 200 }, { key: 'markEl', label: '标记元素', kind: 'boolean' }, { key: 'throwError', label: '不存在时抛出错误', kind: 'boolean' }] },
+  ],
+  'while-loop': [
+    { title: 'While 条件', fields: [{ key: 'conditions', label: 'Conditions JSON', kind: 'json', rows: 8, span: 'full' }] },
+  ],
+  'loop-data': [
+    { title: '循环数据', fields: [{ key: 'loopId', label: 'Loop ID', kind: 'text', required: true }, { key: 'loopThrough', label: 'Loop through', kind: 'select', options: [{ value: 'data-columns', label: 'Data columns' }, { value: 'numbers', label: 'Numbers' }, { value: 'google-sheets', label: 'Google Sheets' }, { value: 'variable', label: 'Variable' }, { value: 'custom-data', label: 'Custom data' }, { value: 'elements', label: 'Elements' }] }, { key: 'referenceKey', label: 'Google Sheets refKey', kind: 'text', visible: configFieldVisibleEquals('loopThrough', 'google-sheets') }, { key: 'variableName', label: '变量名', kind: 'text', visible: configFieldVisibleEquals('loopThrough', 'variable') }, { key: 'elementSelector', label: '元素选择器', kind: 'text', visible: configFieldVisibleEquals('loopThrough', 'elements') }, { key: 'loopData', label: 'Custom data JSON', kind: 'json', rows: 8, span: 'full', visible: configFieldVisibleEquals('loopThrough', 'custom-data') }, { key: 'fromNumber', label: 'From', kind: 'number', visible: configFieldVisibleEquals('loopThrough', 'numbers') }, { key: 'toNumber', label: 'To', kind: 'number', visible: configFieldVisibleEquals('loopThrough', 'numbers') }, { key: 'maxLoop', label: 'Max loop', kind: 'number', min: 0, visible: configFieldVisibleNotEquals('loopThrough', 'numbers') }, { key: 'startIndex', label: 'Start index', kind: 'number', min: 0, visible: configFieldsAll(configFieldVisibleNotEquals('loopThrough', 'numbers'), configFieldVisibleNotBool('resumeLastWorkflow')) }, { key: 'resumeLastWorkflow', label: '从上次 workflow 继续', kind: 'boolean', visible: configFieldVisibleNotEquals('loopThrough', 'numbers') }, { key: 'reverseLoop', label: '反向循环', kind: 'boolean', visible: configFieldVisibleNotEquals('loopThrough', 'numbers') }, { key: 'waitForSelector', label: '等待元素', kind: 'boolean', visible: configFieldVisibleEquals('loopThrough', 'elements') }, { key: 'waitSelectorTimeout', label: '等待超时毫秒', kind: 'number', visible: configFieldsAll(configFieldVisibleEquals('loopThrough', 'elements'), configFieldVisibleBool('waitForSelector')) }] },
+  ],
+  'loop-elements': [
+    { title: '循环元素', fields: [{ key: 'loopId', label: 'Loop ID', kind: 'text', required: true }, { key: 'findBy', label: '查找方式', kind: 'select', options: selectorFindOptions }, { key: 'selector', label: '元素选择器', kind: 'text', required: true }, { key: 'maxLoop', label: 'Max loop', kind: 'number', min: 0 }, { key: 'reverseLoop', label: '反向循环', kind: 'boolean' }, { key: 'loadMoreAction', label: 'Load more action', kind: 'select', options: [{ value: 'none', label: 'None' }, { value: 'scroll', label: 'Scroll' }, { value: 'click', label: 'Click' }] }, { key: 'scrollToBottom', label: '滚动到底部', kind: 'boolean' }, { key: 'actionElSelector', label: '动作元素选择器', kind: 'text', visible: configFieldVisibleEquals('loadMoreAction', 'click') }, { key: 'actionElMaxWaitTime', label: '动作元素等待秒', kind: 'number', min: 0 }, { key: 'actionPageMaxWaitTime', label: '页面等待秒', kind: 'number', min: 0 }, { key: 'waitForSelector', label: '等待元素', kind: 'boolean' }, { key: 'waitSelectorTimeout', label: '等待超时毫秒', kind: 'number', visible: configFieldVisibleBool('waitForSelector') }] },
+  ],
+  'loop-breakpoint': [
+    { title: '循环断点', fields: [{ key: 'loopId', label: 'Loop ID', kind: 'text' }, { key: 'clearLoop', label: '清除循环状态', kind: 'boolean' }] },
+  ],
+  'insert-data': [
+    { title: '插入数据', fields: [{ key: 'dataList', label: 'Data list', kind: 'object-list', span: 'full', addLabel: '添加数据', objectFields: [{ key: 'name', label: 'Column / Variable' }, { key: 'value', label: 'Value' }] }] },
+  ],
+  'delete-data': [
+    { title: '删除数据', fields: [{ key: 'deleteList', label: 'Delete list', kind: 'object-list', span: 'full', addLabel: '添加删除项', objectFields: [{ key: 'name', label: 'Column / Variable' }, { key: 'type', label: 'Type' }] }] },
+  ],
+  'log-data': [
+    { title: '获取日志数据', fields: [{ key: 'workflowId', label: 'Workflow ID', kind: 'text' }, ...saveTargetFields] },
+  ],
+  'slice-variable': [
+    { title: '切片变量', fields: [{ key: 'variableName', label: '变量名', kind: 'text', required: true }, { key: 'startIdxEnabled', label: '启用开始索引', kind: 'boolean' }, { key: 'startIndex', label: 'Start index', kind: 'number', visible: configFieldVisibleBool('startIdxEnabled') }, { key: 'endIdxEnabled', label: '启用结束索引', kind: 'boolean' }, { key: 'endIndex', label: 'End index', kind: 'number', visible: configFieldVisibleBool('endIdxEnabled') }] },
+  ],
+  'increase-variable': [
+    { title: '增加变量', fields: [{ key: 'variableName', label: '变量名', kind: 'text', required: true }, { key: 'increaseBy', label: '增加值', kind: 'number', required: true }] },
+  ],
+  'regex-variable': [
+    { title: 'RegEx 变量', fields: [{ key: 'variableName', label: '变量名', kind: 'text', required: true }, { key: 'method', label: 'Method', kind: 'select', options: [{ value: 'match', label: 'Match' }, { value: 'replace', label: 'Replace' }] }, { key: 'expression', label: 'Expression', kind: 'text', required: true }, { key: 'flag', label: 'Flags', kind: 'string-list', addLabel: '添加 flag' }, { key: 'replaceVal', label: 'Replace value', kind: 'text', visible: configFieldVisibleEquals('method', 'replace') }] },
+  ],
+  'data-mapping': [
+    { title: '数据映射', fields: [{ key: 'dataSource', label: 'Data source', kind: 'select', options: [{ value: 'table', label: 'Table' }, { value: 'variable', label: 'Variable' }] }, { key: 'varSourceName', label: '变量源', kind: 'text', visible: configFieldVisibleEquals('dataSource', 'variable') }, { key: 'sources', label: 'Sources', kind: 'object-list', span: 'full', addLabel: '添加映射', objectFields: [{ key: 'name', label: 'Source' }, { key: 'path', label: 'Path' }] }, ...saveTargetFields] },
+  ],
+  'sort-data': [
+    { title: '排序数据', fields: [{ key: 'dataSource', label: 'Data source', kind: 'select', options: [{ value: 'table', label: 'Table' }, { value: 'variable', label: 'Variable' }] }, { key: 'varSourceName', label: '变量源', kind: 'text', visible: configFieldVisibleEquals('dataSource', 'variable') }, { key: 'sortByProperty', label: '按属性排序', kind: 'boolean' }, { key: 'itemProperties', label: '属性列表', kind: 'string-list', span: 'full', addLabel: '添加属性', visible: configFieldVisibleBool('sortByProperty') }, ...saveTargetFields] },
+  ],
+}
 
 const defaultTriggerConfig: WorkflowNodeConfig = {
   type: 'manual',
@@ -905,10 +1553,12 @@ function DesignerCanvas({
 }) {
   const canvasRef = useRef<HTMLDivElement | null>(null)
   const dragStateRef = useRef<DragState | null>(null)
+  const panStateRef = useRef<CanvasPanState | null>(null)
   const [connectDrag, setConnectDrag] = useState<ConnectDragState | null>(null)
   const [blockSearch, setBlockSearch] = useState('')
   const [collapsedBlockGroups, setCollapsedBlockGroups] = useState<Set<BlockGroupKey>>(() => new Set())
   const [canvasZoom, setCanvasZoom] = useState(1)
+  const [isCanvasPanning, setIsCanvasPanning] = useState(false)
   const [selectedEdgeId, setSelectedEdgeId] = useState('')
   const [editingNodeId, setEditingNodeId] = useState('')
   const groupedBlocks = useMemo(() => {
@@ -1096,6 +1746,53 @@ function DesignerCanvas({
     addNode(template, canvasPointFromClient(event.clientX, event.clientY))
   }
 
+  function canStartCanvasPan(event: ReactPointerEvent<HTMLDivElement>): boolean {
+    if (event.button !== 0 || connectDrag) return false
+    const target = event.target
+    if (!(target instanceof Element)) return false
+    if (target.closest('[data-rpa-node-id], [data-rpa-output-node-id], [data-rpa-input-node-id], [data-rpa-edge-action], button, input, textarea, select')) {
+      return false
+    }
+    return Boolean(target.closest('[data-rpa-pan-surface]') || target === canvasRef.current)
+  }
+
+  function handleCanvasPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!canStartCanvasPan(event)) return
+    const canvas = canvasRef.current
+    if (!canvas) return
+    event.preventDefault()
+    onSelectNode('')
+    setSelectedEdgeId('')
+    panStateRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      scrollLeft: canvas.scrollLeft,
+      scrollTop: canvas.scrollTop,
+    }
+    setIsCanvasPanning(true)
+    event.currentTarget.setPointerCapture(event.pointerId)
+  }
+
+  function handleCanvasPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    const pan = panStateRef.current
+    const canvas = canvasRef.current
+    if (!pan || !canvas || pan.pointerId !== event.pointerId) return
+    event.preventDefault()
+    canvas.scrollLeft = pan.scrollLeft - (event.clientX - pan.startX)
+    canvas.scrollTop = pan.scrollTop - (event.clientY - pan.startY)
+  }
+
+  function stopCanvasPan(event: ReactPointerEvent<HTMLDivElement>) {
+    const pan = panStateRef.current
+    if (!pan || pan.pointerId !== event.pointerId) return
+    panStateRef.current = null
+    setIsCanvasPanning(false)
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    }
+  }
+
   function startConnectDrag(event: ReactPointerEvent<HTMLElement>, nodeId: string) {
     if (event.button !== 0) return
     event.stopPropagation()
@@ -1272,12 +1969,25 @@ function DesignerCanvas({
 
         <div
           ref={canvasRef}
-          className="relative min-h-[584px] overflow-auto bg-[radial-gradient(circle_at_1px_1px,var(--color-border-muted)_1px,transparent_0)] [background-size:24px_24px]"
+          className={[
+            'relative min-h-[584px] overflow-auto bg-[radial-gradient(circle_at_1px_1px,var(--color-border-muted)_1px,transparent_0)] [background-size:24px_24px]',
+            isCanvasPanning ? 'cursor-grabbing' : 'cursor-grab',
+          ].join(' ')}
           onDragOver={handleCanvasDragOver}
           onDrop={handleCanvasDrop}
-          onPointerMove={handleConnectPointerMove}
-          onPointerUp={handleConnectPointerUp}
-          onPointerCancel={handleConnectPointerCancel}
+          onPointerDown={handleCanvasPointerDown}
+          onPointerMove={event => {
+            handleCanvasPointerMove(event)
+            handleConnectPointerMove(event)
+          }}
+          onPointerUp={event => {
+            stopCanvasPan(event)
+            handleConnectPointerUp(event)
+          }}
+          onPointerCancel={event => {
+            stopCanvasPan(event)
+            handleConnectPointerCancel(event)
+          }}
           onWheel={handleCanvasWheel}
           onClick={event => {
             if (event.target === canvasRef.current) {
@@ -1292,6 +2002,7 @@ function DesignerCanvas({
           <div style={{ width: canvasWidth * canvasZoom, height: canvasHeight * canvasZoom }}>
             <div
               className="relative"
+              data-rpa-pan-surface="true"
               style={{
                 width: canvasWidth,
                 height: canvasHeight,
@@ -1309,6 +2020,7 @@ function DesignerCanvas({
                 {renderedEdges.map(edge => (
                   <g key={edge.id}>
                     <path
+                      data-rpa-edge-action="true"
                       d={`M ${edge.startX} ${edge.startY} C ${edge.midX} ${edge.startY}, ${edge.midX} ${edge.endY}, ${edge.endX} ${edge.endY}`}
                       fill="none"
                       stroke="transparent"
@@ -1348,6 +2060,7 @@ function DesignerCanvas({
                 <button
                   key={`delete-${edge.id}`}
                   type="button"
+                  data-rpa-edge-action="true"
                   className="absolute z-20 flex h-7 w-7 items-center justify-center rounded-full border border-red-200 bg-[var(--color-bg-surface)] text-red-500 shadow-sm hover:bg-red-50"
                   style={{ left: edge.midX - 14, top: edge.midY - 14 }}
                   onClick={event => {
@@ -1369,6 +2082,7 @@ function DesignerCanvas({
                 return (
                   <div
                     key={node.id}
+                    data-rpa-node-id={node.id}
                     role="button"
                     tabIndex={0}
                     onPointerDown={event => handleNodePointerDown(event, node)}
@@ -1544,7 +2258,7 @@ function NodeEditModal({
     >
       <div className="space-y-4">
         <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3 py-2">
-          <div className="text-xs text-[var(--color-text-muted)]">Block ID</div>
+          <div className="text-xs text-[var(--color-text-muted)]">节点类型 ID</div>
           <div className="mt-1 font-mono text-xs text-[var(--color-text-primary)]">{node.type}</div>
         </div>
         <FormItem label="节点名称">
@@ -1593,7 +2307,7 @@ function TriggerBlockEditor({
     const meta = workflowTriggerTypes.find(item => item.value === triggerTypeToAdd) || workflowTriggerTypes[0]
     if (!meta) return
     if (meta.onlyOne && triggers.some(trigger => trigger.type === meta.value)) {
-      toast.info('该 trigger 类型只能添加一次')
+      toast.info('该触发类型只能添加一次')
       return
     }
     saveTriggers([...triggers, {
@@ -1619,7 +2333,7 @@ function TriggerBlockEditor({
       type: 'string',
       description: '',
       defaultValue: '',
-      placeholder: 'Text',
+      placeholder: '文本',
       data: { required: false, masks: [], useMask: false, unmaskValue: false },
     }])
   }
@@ -1639,8 +2353,8 @@ function TriggerBlockEditor({
       <section className="rounded-lg border border-[var(--color-border-muted)] p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <div className="text-sm font-semibold text-[var(--color-text-primary)]">Edit Triggers</div>
-            <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{triggers.length} trigger</div>
+            <div className="text-sm font-semibold text-[var(--color-text-primary)]">编辑触发器</div>
+            <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{triggers.length} 个触发器</div>
           </div>
           <div className="flex items-center gap-2">
             <Select
@@ -1651,7 +2365,7 @@ function TriggerBlockEditor({
             />
             <Button size="sm" variant="secondary" onClick={addTrigger}>
               <Plus className="h-3.5 w-3.5" />
-              Add trigger
+              添加触发器
             </Button>
           </div>
         </div>
@@ -1659,7 +2373,7 @@ function TriggerBlockEditor({
         <div className="mt-3 space-y-2">
           {triggers.length === 0 ? (
             <div className="rounded-lg border border-dashed border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-3 py-6 text-center text-sm text-[var(--color-text-muted)]">
-              No triggers
+              暂无触发器
             </div>
           ) : triggers.map((trigger, index) => {
             const triggerLabel = workflowTriggerTypes.find(item => item.value === trigger.type)?.label || trigger.type
@@ -1690,8 +2404,8 @@ function TriggerBlockEditor({
       <section className="rounded-lg border border-[var(--color-border-muted)] p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <div className="text-sm font-semibold text-[var(--color-text-primary)]">Parameters</div>
-            <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{parameters.length} parameter</div>
+            <div className="text-sm font-semibold text-[var(--color-text-primary)]">参数</div>
+            <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{parameters.length} 个参数</div>
           </div>
           <div className="flex items-center gap-2">
             <Select
@@ -1699,13 +2413,13 @@ function TriggerBlockEditor({
               value={preferParamsInTab ? 'true' : 'false'}
               onChange={event => onUpdateConfig('preferParamsInTab', event.target.value === 'true')}
               options={[
-                { value: 'false', label: 'Prefer modal' },
-                { value: 'true', label: 'Prefer in tab' },
+                { value: 'false', label: '优先弹框' },
+                { value: 'true', label: '优先页面内' },
               ]}
             />
             <Button size="sm" variant="secondary" onClick={addParameter}>
               <Plus className="h-3.5 w-3.5" />
-              Add parameter
+              添加参数
             </Button>
           </div>
         </div>
@@ -1713,35 +2427,32 @@ function TriggerBlockEditor({
         <div className="mt-3 space-y-3">
           {parameters.length === 0 ? (
             <div className="rounded-lg border border-dashed border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-3 py-6 text-center text-sm text-[var(--color-text-muted)]">
-              No parameters
+              暂无参数
             </div>
           ) : parameters.map((parameter, index) => (
             <div key={`${parameter.name}-${index}`} className="rounded-lg border border-[var(--color-border-muted)] p-3">
               <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_150px_minmax(0,1fr)]">
-                <FormItem label="Name">
+                <FormItem label="名称">
                   <Input value={parameter.name} onChange={event => updateParameter(index, { name: event.target.value.replace(/\s/g, '_') })} />
                 </FormItem>
-                <FormItem label="Type">
+                <FormItem label="类型">
                   <Select
                     value={parameter.type}
                     onChange={event => updateParameter(index, { type: event.target.value, data: defaultParameterData(event.target.value) })}
                     options={workflowParameterTypes.map(item => ({ value: item.value, label: item.label }))}
                   />
                 </FormItem>
-                <FormItem label="Placeholder">
+                <FormItem label="占位提示">
                   <Input value={parameter.placeholder} onChange={event => updateParameter(index, { placeholder: event.target.value })} />
                 </FormItem>
               </div>
               <div className="mt-3 grid gap-3 md:grid-cols-[minmax(0,1fr)_130px]">
-                <FormItem label="Default Value">
+                <FormItem label="默认值">
                   {parameter.type === 'checkbox' ? (
                     <Select
                       value={configToBool(parameter.defaultValue) ? 'true' : 'false'}
                       onChange={event => updateParameter(index, { defaultValue: event.target.value === 'true' })}
-                      options={[
-                        { value: 'false', label: 'false' },
-                        { value: 'true', label: 'true' },
-                      ]}
+                      options={booleanOptions}
                     />
                   ) : (
                     <Input
@@ -1751,19 +2462,16 @@ function TriggerBlockEditor({
                     />
                   )}
                 </FormItem>
-                <FormItem label="Required">
+                <FormItem label="是否必填">
                   <Select
                     value={configToBool(parameter.data?.required) ? 'true' : 'false'}
                     onChange={event => updateParameter(index, { data: { ...parameter.data, required: event.target.value === 'true' } })}
-                    options={[
-                      { value: 'false', label: 'false' },
-                      { value: 'true', label: 'true' },
-                    ]}
+                    options={booleanOptions}
                   />
                 </FormItem>
               </div>
               <div className="mt-3 grid gap-3 md:grid-cols-[minmax(0,1fr)_90px]">
-                <FormItem label="Description">
+                <FormItem label="说明">
                   <Textarea value={parameter.description} rows={2} onChange={event => updateParameter(index, { description: event.target.value })} />
                 </FormItem>
                 <div className="flex items-end">
@@ -1794,22 +2502,19 @@ function WorkflowTriggerForm({
     const fixedDelay = configToBool(data.fixedDelay)
     return (
       <div className="grid gap-3 md:grid-cols-3">
-        <FormItem label="Interval">
+        <FormItem label="间隔秒数">
           <Input type="number" min={1} max={360} value={configToText(data.interval || 60)} onChange={event => onChange({ interval: clamp(Number(event.target.value || 1), 1, 360) })} />
         </FormItem>
         {!fixedDelay ? (
-          <FormItem label="Delay">
+          <FormItem label="随机延迟秒数">
             <Input type="number" min={0} max={20} value={configToText(data.delay || 5)} onChange={event => onChange({ delay: clamp(Number(event.target.value || 0), 0, 20) })} />
           </FormItem>
         ) : null}
-        <FormItem label="Fixed Delay">
+        <FormItem label="固定延迟">
           <Select
             value={fixedDelay ? 'true' : 'false'}
             onChange={event => onChange({ fixedDelay: event.target.value === 'true' })}
-            options={[
-              { value: 'false', label: 'false' },
-              { value: 'true', label: 'true' },
-            ]}
+            options={booleanOptions}
           />
         </FormItem>
       </div>
@@ -1818,7 +2523,7 @@ function WorkflowTriggerForm({
 
   if (trigger.type === 'cron-job') {
     return (
-      <FormItem label="Cron Expression">
+      <FormItem label="Cron 表达式">
         <Input value={configToText(data.expression)} placeholder="0 15 10 ? * *" onChange={event => onChange({ expression: event.target.value })} />
       </FormItem>
     )
@@ -1828,18 +2533,18 @@ function WorkflowTriggerForm({
     const selectedTypes = configArray<string>(data.contextTypes)
     return (
       <div className="space-y-3">
-        <FormItem label="Context Name">
+        <FormItem label="右键菜单名称">
           <Input value={configToText(data.contextMenuName)} onChange={event => onChange({ contextMenuName: event.target.value })} />
         </FormItem>
         <div>
-          <div className="mb-2 text-xs font-medium text-[var(--color-text-muted)]">Appear In</div>
+          <div className="mb-2 text-xs font-medium text-[var(--color-text-muted)]">显示位置</div>
           <div className="flex flex-wrap gap-2">
             {contextMenuTypes.map(type => (
               <ToggleChip
-                key={type}
-                active={selectedTypes.includes(type)}
-                label={type}
-                onClick={() => onChange({ contextTypes: toggleArrayValue(selectedTypes, type) })}
+                key={type.value}
+                active={selectedTypes.includes(type.value)}
+                label={type.label}
+                onClick={() => onChange({ contextTypes: toggleArrayValue(selectedTypes, type.value) })}
               />
             ))}
           </div>
@@ -1851,10 +2556,10 @@ function WorkflowTriggerForm({
   if (trigger.type === 'date') {
     return (
       <div className="grid gap-3 md:grid-cols-2">
-        <FormItem label="Date">
+        <FormItem label="日期">
           <Input type="date" value={configToText(data.date)} onChange={event => onChange({ date: event.target.value })} />
         </FormItem>
-        <FormItem label="Time">
+        <FormItem label="时间">
           <Input type="time" step={1} value={configToText(data.time || '00:00')} onChange={event => onChange({ time: event.target.value || '00:00' })} />
         </FormItem>
       </div>
@@ -1866,7 +2571,7 @@ function WorkflowTriggerForm({
     return (
       <div className="space-y-3">
         <div>
-          <div className="mb-2 text-xs font-medium text-[var(--color-text-muted)]">Days</div>
+          <div className="mb-2 text-xs font-medium text-[var(--color-text-muted)]">星期</div>
           <div className="flex flex-wrap gap-2">
             {weekDays.map(day => (
               <ToggleChip
@@ -1878,7 +2583,7 @@ function WorkflowTriggerForm({
             ))}
           </div>
         </div>
-        <FormItem label="Time">
+        <FormItem label="时间">
           <Input type="time" step={1} value={configToText(data.time || '00:00')} onChange={event => onChange({ time: event.target.value || '00:00' })} />
         </FormItem>
       </div>
@@ -1888,28 +2593,22 @@ function WorkflowTriggerForm({
   if (trigger.type === 'visit-web') {
     return (
       <div className="space-y-3">
-        <FormItem label="URL">
+        <FormItem label="网址">
           <Input value={configToText(data.url)} onChange={event => onChange({ url: event.target.value })} />
         </FormItem>
         <div className="grid gap-3 md:grid-cols-2">
-          <FormItem label="Use Regex">
+          <FormItem label="使用正则">
             <Select
               value={configToBool(data.isUrlRegex) ? 'true' : 'false'}
               onChange={event => onChange({ isUrlRegex: event.target.value === 'true' })}
-              options={[
-                { value: 'false', label: 'false' },
-                { value: 'true', label: 'true' },
-              ]}
+              options={booleanOptions}
             />
           </FormItem>
-          <FormItem label="Support SPA website">
+          <FormItem label="支持 SPA 页面">
             <Select
               value={configToBool(data.supportSPA) ? 'true' : 'false'}
               onChange={event => onChange({ supportSPA: event.target.value === 'true' })}
-              options={[
-                { value: 'false', label: 'false' },
-                { value: 'true', label: 'true' },
-              ]}
+              options={booleanOptions}
             />
           </FormItem>
         </div>
@@ -1920,17 +2619,14 @@ function WorkflowTriggerForm({
   if (trigger.type === 'keyboard-shortcut') {
     return (
       <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_180px]">
-        <FormItem label="Shortcut">
+        <FormItem label="快捷键">
           <Input value={configToText(data.shortcut)} placeholder="Ctrl+Shift+K" onChange={event => onChange({ shortcut: event.target.value })} />
         </FormItem>
-        <FormItem label="Active In Input">
+        <FormItem label="输入框内生效">
           <Select
             value={configToBool(data.activeInInput) ? 'true' : 'false'}
             onChange={event => onChange({ activeInInput: event.target.value === 'true' })}
-            options={[
-              { value: 'false', label: 'false' },
-              { value: 'true', label: 'true' },
-            ]}
+            options={booleanOptions}
           />
         </FormItem>
       </div>
@@ -1979,7 +2675,7 @@ function WorkflowParametersField({
       type: 'string',
       description: '',
       defaultValue: '',
-      placeholder: 'Text',
+      placeholder: '文本',
       data: defaultParameterData('string'),
     }])
   }
@@ -1998,12 +2694,12 @@ function WorkflowParametersField({
     <div className="space-y-2 md:col-span-2">
       {parameters.length === 0 ? (
         <div className="rounded-lg border border-dashed border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-3 py-4 text-center text-xs text-[var(--color-text-muted)]">
-          No parameters
+          暂无参数
         </div>
       ) : parameters.map((parameter, index) => (
         <div key={`${parameter.name}-${index}`} className="rounded-lg border border-[var(--color-border-muted)] p-3">
           <div className="grid gap-2 md:grid-cols-[minmax(0,1fr)_140px]">
-            <Input value={parameter.name} placeholder="Parameter name" onChange={event => updateParameter(index, { name: event.target.value.replace(/\s/g, '_') })} />
+            <Input value={parameter.name} placeholder="参数名称" onChange={event => updateParameter(index, { name: event.target.value.replace(/\s/g, '_') })} />
             <Select
               value={parameter.type}
               onChange={event => updateParameter(index, { type: event.target.value, data: defaultParameterData(event.target.value), defaultValue: defaultParameterValue(event.target.value) })}
@@ -2011,33 +2707,33 @@ function WorkflowParametersField({
             />
           </div>
           <div className="mt-2 grid gap-2 md:grid-cols-2">
-            <Input value={parameter.placeholder} placeholder="Placeholder" onChange={event => updateParameter(index, { placeholder: event.target.value })} />
+            <Input value={parameter.placeholder} placeholder="占位提示" onChange={event => updateParameter(index, { placeholder: event.target.value })} />
             {parameter.type === 'checkbox' ? (
               <Select
                 value={configToBool(parameter.defaultValue) ? 'true' : 'false'}
                 onChange={event => updateParameter(index, { defaultValue: event.target.value === 'true' })}
                 options={[
-                  { value: 'false', label: 'Default false' },
-                  { value: 'true', label: 'Default true' },
+                  { value: 'false', label: '默认否' },
+                  { value: 'true', label: '默认是' },
                 ]}
               />
             ) : (
               <Input
                 value={configToText(parameter.defaultValue)}
                 type={parameter.type === 'number' ? 'number' : 'text'}
-                placeholder="Default value"
+                placeholder="默认值"
                 onChange={event => updateParameter(index, { defaultValue: parameter.type === 'number' ? Number(event.target.value || 0) : event.target.value })}
               />
             )}
           </div>
           <div className="mt-2 grid gap-2 md:grid-cols-[minmax(0,1fr)_110px_80px]">
-            <Textarea value={parameter.description} rows={2} placeholder="Description" onChange={event => updateParameter(index, { description: event.target.value })} />
+            <Textarea value={parameter.description} rows={2} placeholder="说明" onChange={event => updateParameter(index, { description: event.target.value })} />
             <Select
               value={configToBool(parameter.data?.required) ? 'true' : 'false'}
               onChange={event => updateParameter(index, { data: { ...parameter.data, required: event.target.value === 'true' } })}
               options={[
-                { value: 'false', label: 'Optional' },
-                { value: 'true', label: 'Required' },
+                { value: 'false', label: '可选' },
+                { value: 'true', label: '必填' },
               ]}
             />
             <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => deleteParameter(index)}>
@@ -2049,7 +2745,7 @@ function WorkflowParametersField({
       ))}
       <Button size="sm" variant="secondary" onClick={addParameter}>
         <Plus className="h-3.5 w-3.5" />
-        Add parameter
+        添加参数
       </Button>
     </div>
   )
@@ -2168,44 +2864,351 @@ function ConfigFields({
   skipKeys?: string[]
   onChange: (key: string, value: unknown) => void
 }) {
-  const keys = Object.keys({ ...blockTemplateFor(node.type).defaultConfig, ...node.config }).filter(key => !skipKeys.includes(key))
-  if (keys.length === 0) {
+  const config = { ...blockTemplateFor(node.type).defaultConfig, ...node.config }
+  const layout = blockEditLayouts[node.type]
+  const allKeys = Object.keys(config).filter(key => !skipKeys.includes(key))
+  if (allKeys.length === 0 && !layout) {
     return <div className="rounded-lg bg-[var(--color-bg-secondary)] px-3 py-3 text-xs text-[var(--color-text-muted)]">该节点暂无配置项。</div>
   }
+
+  const handledKeys = new Set<string>()
+  const visibleSections = (layout || []).map(section => ({
+    ...section,
+    fields: section.fields.filter(field => {
+      handledKeys.add(field.key)
+      return !skipKeys.includes(field.key) && (!field.visible || field.visible(config, node))
+    }),
+  })).filter(section => section.fields.length > 0)
+  const advancedKeys = allKeys.filter(key => !handledKeys.has(key))
+  const advancedFields = advancedKeys.map(key => defaultConfigField(key, config[key]))
+
   return (
-    <>
-      {keys.map(key => (
-        <FormItem key={key} label={configLabel(key)}>
-          {key === 'parameters' ? (
-            <WorkflowParametersField value={node.config[key]} onChange={value => onChange(key, value)} />
-          ) : typeof node.config[key] === 'boolean' ? (
-            <Select
-              value={configToBool(node.config[key]) ? 'true' : 'false'}
-              onChange={event => onChange(key, event.target.value === 'true')}
-              options={[
-                { value: 'false', label: 'false' },
-                { value: 'true', label: 'true' },
-              ]}
-            />
-          ) : key === 'method' ? (
-            <Select
-              value={configToText(node.config[key] || 'GET')}
-              onChange={event => onChange(key, event.target.value)}
-              options={[
-                { value: 'GET', label: 'GET' },
-                { value: 'POST', label: 'POST' },
-                { value: 'PUT', label: 'PUT' },
-                { value: 'DELETE', label: 'DELETE' },
-              ]}
-            />
-          ) : key === 'expression' || key === 'value' || Array.isArray(node.config[key]) || isPlainObject(node.config[key]) ? (
-            <Textarea value={configToText(node.config[key])} onChange={event => onChange(key, parseConfigTextareaValue(event.target.value, node.config[key]))} rows={3} />
-          ) : (
-            <Input value={configToText(node.config[key])} onChange={event => onChange(key, event.target.value)} />
-          )}
-        </FormItem>
+    <div className="space-y-3 md:col-span-2">
+      {visibleSections.length > 0 ? visibleSections.map(section => (
+        <ConfigFieldSectionView
+          key={section.title}
+          section={section}
+          config={config}
+          onChange={onChange}
+        />
+      )) : null}
+
+      {advancedFields.length > 0 ? (
+        <ConfigFieldSectionView
+          section={{
+            title: visibleSections.length > 0 ? '高级字段' : '配置字段',
+            description: visibleSections.length > 0 ? '暂未专用化的 Automa data 字段保留在这里，避免丢失兼容信息。' : undefined,
+            fields: advancedFields,
+          }}
+          config={config}
+          onChange={onChange}
+        />
+      ) : null}
+    </div>
+  )
+}
+
+function ConfigFieldSectionView({
+  section,
+  config,
+  onChange,
+}: {
+  section: ConfigFieldSection
+  config: WorkflowNodeConfig
+  onChange: (key: string, value: unknown) => void
+}) {
+  return (
+    <section className="rounded-lg border border-[var(--color-border-muted)] p-3">
+      <div className="mb-3">
+        <div className="text-sm font-semibold text-[var(--color-text-primary)]">{displayText(section.title)}</div>
+        {section.description ? <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{displayText(section.description)}</div> : null}
+      </div>
+      <div className="grid gap-3 md:grid-cols-2">
+        {section.fields.map(field => (
+          <ConfigFieldView
+            key={field.key}
+            field={field}
+            value={config[field.key]}
+            onChange={onChange}
+          />
+        ))}
+      </div>
+    </section>
+  )
+}
+
+function ConfigFieldView({
+  field,
+  value,
+  onChange,
+}: {
+  field: ConfigFieldDefinition
+  value: unknown
+  onChange: (key: string, value: unknown) => void
+}) {
+  const kind = field.kind || inferConfigFieldKind(field.key, value)
+  const error = validateConfigField(field, value)
+  const className = field.span === 'full' || kind === 'parameters' || kind === 'json' || kind === 'object-list' || kind === 'string-list'
+    ? 'md:col-span-2'
+    : undefined
+
+  return (
+    <FormItem
+      label={displayText(field.label || configLabel(field.key))}
+      required={field.required}
+      hint={field.hint ? displayText(field.hint) : undefined}
+      error={error}
+      className={className}
+    >
+      {renderConfigControl({ field: { ...field, kind }, value, onChange, hasError: Boolean(error) })}
+    </FormItem>
+  )
+}
+
+function renderConfigControl({
+  field,
+  value,
+  onChange,
+  hasError,
+}: {
+  field: ConfigFieldDefinition
+  value: unknown
+  onChange: (key: string, value: unknown) => void
+  hasError: boolean
+}) {
+  const kind = field.kind || 'text'
+
+  if (kind === 'parameters') {
+    return <WorkflowParametersField value={value} onChange={next => onChange(field.key, next)} />
+  }
+
+  if (kind === 'boolean') {
+    return (
+      <Select
+        value={configToBool(value) ? 'true' : 'false'}
+        onChange={event => onChange(field.key, event.target.value === 'true')}
+        options={booleanOptions}
+        error={hasError}
+      />
+    )
+  }
+
+  if (kind === 'select') {
+    const options = field.options || []
+    const valueText = configToText(value || options[0]?.value || '')
+    return (
+      <Select
+        value={valueText}
+        onChange={event => onChange(field.key, event.target.value)}
+        options={options.length > 0 ? displayOptions(options) : [{ value: valueText, label: displayText(valueText || '-') }]}
+        error={hasError}
+      />
+    )
+  }
+
+  if (kind === 'number') {
+    return (
+      <Input
+        value={configToText(value)}
+        type="number"
+        min={field.min}
+        max={field.max}
+        placeholder={field.placeholder ? displayText(field.placeholder) : undefined}
+        error={hasError}
+        onChange={event => onChange(field.key, parseNumberConfigValue(event.target.value, field))}
+      />
+    )
+  }
+
+  if (kind === 'json') {
+    return (
+      <Textarea
+        value={configToText(value)}
+        rows={field.rows || 4}
+        placeholder={field.placeholder ? displayText(field.placeholder) : undefined}
+        error={hasError}
+        onChange={event => onChange(field.key, parseJsonConfigValue(event.target.value))}
+      />
+    )
+  }
+
+  if (kind === 'textarea') {
+    return (
+      <Textarea
+        value={configToText(value)}
+        rows={field.rows || 3}
+        placeholder={field.placeholder ? displayText(field.placeholder) : undefined}
+        error={hasError}
+        onChange={event => onChange(field.key, event.target.value)}
+      />
+    )
+  }
+
+  if (kind === 'string-list') {
+    return (
+      <StringListField
+        value={value}
+        placeholder={field.placeholder}
+        addLabel={field.addLabel ? displayText(field.addLabel) : undefined}
+        onChange={next => onChange(field.key, next)}
+      />
+    )
+  }
+
+  if (kind === 'object-list') {
+    return (
+      <ObjectListField
+        value={value}
+        fields={field.objectFields || [{ key: 'name', label: 'Name' }, { key: 'value', label: 'Value' }]}
+        addLabel={field.addLabel ? displayText(field.addLabel) : undefined}
+        onChange={next => onChange(field.key, next)}
+      />
+    )
+  }
+
+  return (
+    <Input
+      value={configToText(value)}
+      placeholder={field.placeholder ? displayText(field.placeholder) : undefined}
+      error={hasError}
+      onChange={event => onChange(field.key, event.target.value)}
+    />
+  )
+}
+
+function StringListField({
+  value,
+  placeholder,
+  addLabel = '添加',
+  onChange,
+}: {
+  value: unknown
+  placeholder?: string
+  addLabel?: string
+  onChange: (value: string[]) => void
+}) {
+  const items = configArray<string>(value)
+
+  function updateItem(index: number, nextValue: string) {
+    onChange(items.map((item, itemIndex) => itemIndex === index ? nextValue : item))
+  }
+
+  function deleteItem(index: number) {
+    onChange(items.filter((_, itemIndex) => itemIndex !== index))
+  }
+
+  return (
+    <div className="space-y-2">
+      {items.length === 0 ? (
+        <div className="rounded-lg border border-dashed border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-3 py-4 text-center text-xs text-[var(--color-text-muted)]">
+          暂无条目
+        </div>
+      ) : items.map((item, index) => (
+        <div key={`${item}-${index}`} className="grid gap-2 md:grid-cols-[minmax(0,1fr)_72px]">
+          <Input value={item} placeholder={placeholder ? displayText(placeholder) : undefined} onChange={event => updateItem(index, event.target.value)} />
+          <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => deleteItem(index)}>
+            <Trash2 className="h-3.5 w-3.5" />
+            删除
+          </Button>
+        </div>
       ))}
-    </>
+      <Button size="sm" variant="secondary" onClick={() => onChange([...items, ''])}>
+        <Plus className="h-3.5 w-3.5" />
+        {addLabel}
+      </Button>
+    </div>
+  )
+}
+
+function ObjectListField({
+  value,
+  fields,
+  addLabel = '添加',
+  onChange,
+}: {
+  value: unknown
+  fields: ConfigObjectFieldDefinition[]
+  addLabel?: string
+  onChange: (value: WorkflowNodeConfig[]) => void
+}) {
+  const rows = configArray<unknown>(value).map(row => isPlainObject(row) ? row : {})
+  const blankRow = Object.fromEntries(fields.map(field => [field.key, field.kind === 'boolean' ? false : '']))
+
+  function updateRow(index: number, key: string, nextValue: unknown) {
+    onChange(rows.map((row, rowIndex) => rowIndex === index ? { ...row, [key]: nextValue } : row))
+  }
+
+  function deleteRow(index: number) {
+    onChange(rows.filter((_, rowIndex) => rowIndex !== index))
+  }
+
+  return (
+    <div className="space-y-2">
+      {rows.length === 0 ? (
+        <div className="rounded-lg border border-dashed border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-3 py-4 text-center text-xs text-[var(--color-text-muted)]">
+          暂无条目
+        </div>
+      ) : rows.map((row, index) => (
+        <div key={index} className="rounded-lg border border-[var(--color-border-muted)] p-2">
+          <div className="grid gap-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_72px]">
+            {fields.map(field => (
+              <ObjectListCell
+                key={field.key}
+                field={field}
+                value={row[field.key]}
+                onChange={nextValue => updateRow(index, field.key, nextValue)}
+              />
+            ))}
+            <Button size="sm" variant="ghost" className="self-end text-red-500 hover:text-red-600" onClick={() => deleteRow(index)}>
+              <Trash2 className="h-3.5 w-3.5" />
+              删除
+            </Button>
+          </div>
+        </div>
+      ))}
+      <Button size="sm" variant="secondary" onClick={() => onChange([...rows, blankRow])}>
+        <Plus className="h-3.5 w-3.5" />
+        {addLabel}
+      </Button>
+    </div>
+  )
+}
+
+function ObjectListCell({
+  field,
+  value,
+  onChange,
+}: {
+  field: ConfigObjectFieldDefinition
+  value: unknown
+  onChange: (value: unknown) => void
+}) {
+  if (field.kind === 'boolean') {
+    return (
+      <FormItem label={displayText(field.label)}>
+        <Select value={configToBool(value) ? 'true' : 'false'} onChange={event => onChange(event.target.value === 'true')} options={booleanOptions} />
+      </FormItem>
+    )
+  }
+
+  if (field.kind === 'select') {
+    const options = field.options || []
+    return (
+      <FormItem label={displayText(field.label)}>
+        <Select value={configToText(value || options[0]?.value || '')} onChange={event => onChange(event.target.value)} options={options.length > 0 ? displayOptions(options) : [{ value: '', label: '-' }]} />
+      </FormItem>
+    )
+  }
+
+  return (
+    <FormItem label={displayText(field.label)}>
+      <Input
+        type={field.kind === 'number' ? 'number' : 'text'}
+        value={configToText(value)}
+        placeholder={field.placeholder ? displayText(field.placeholder) : undefined}
+        onChange={event => onChange(field.kind === 'number' ? Number(event.target.value || 0) : event.target.value)}
+      />
+    </FormItem>
   )
 }
 
@@ -2824,13 +3827,94 @@ function configArray<T>(value: unknown): T[] {
   }
 }
 
-function parseConfigTextareaValue(value: string, previousValue: unknown): unknown {
-  if (!Array.isArray(previousValue) && !isPlainObject(previousValue)) return value
+function parseJsonConfigValue(value: string): unknown {
+  if (!value.trim()) return ''
   try {
     return JSON.parse(value)
   } catch {
     return value
   }
+}
+
+function parseNumberConfigValue(value: string, field: ConfigFieldDefinition): number | string {
+  if (value === '') return ''
+  const numeric = Number(value)
+  if (Number.isNaN(numeric)) return value
+  const min = typeof field.min === 'number' ? field.min : -Number.MAX_SAFE_INTEGER
+  const max = typeof field.max === 'number' ? field.max : Number.MAX_SAFE_INTEGER
+  return clamp(numeric, min, max)
+}
+
+function inferConfigFieldKind(key: string, value: unknown): ConfigFieldKind {
+  if (key === 'parameters') return 'parameters'
+  if (typeof value === 'boolean') return 'boolean'
+  if (typeof value === 'number') return 'number'
+  if (Array.isArray(value) || isPlainObject(value)) return 'json'
+  if (['body', 'code', 'css', 'html', 'description', 'expression', 'value', 'javascript', 'loopData'].includes(key)) return 'textarea'
+  if (['timeout', 'time', 'delay', 'startIndex', 'endIndex', 'increaseBy', 'height', 'width', 'top', 'left', 'quality', 'tabZoom'].includes(key)) return 'number'
+  if (key === 'method') return 'select'
+  return 'text'
+}
+
+function defaultConfigField(key: string, value: unknown): ConfigFieldDefinition {
+  if (key === 'parameters') return { key, label: configLabel(key), kind: 'parameters', span: 'full' }
+  if (key === 'method') return { key, label: configLabel(key), kind: 'select', options: httpMethodOptions }
+  if (Array.isArray(value) || isPlainObject(value)) return { key, label: configLabel(key), kind: 'json', rows: 4, span: 'full' }
+  return { key, label: configLabel(key), kind: inferConfigFieldKind(key, value) }
+}
+
+function validateConfigField(field: ConfigFieldDefinition, value: unknown): string {
+  const text = configToText(value).trim()
+  if (field.required && !text) return '必填'
+  if (field.kind === 'number' && text) {
+    const numeric = Number(text)
+    if (Number.isNaN(numeric)) return '必须是数字'
+    if (typeof field.min === 'number' && numeric < field.min) return `不能小于 ${field.min}`
+    if (typeof field.max === 'number' && numeric > field.max) return `不能大于 ${field.max}`
+  }
+  if (field.kind === 'json' && text) {
+    try {
+      JSON.parse(text)
+    } catch {
+      return 'JSON 格式不正确'
+    }
+  }
+  return ''
+}
+
+function configFieldVisibleEquals(key: string, expected: string | number | boolean) {
+  return (config: WorkflowNodeConfig) => {
+    if (typeof expected === 'boolean') return configToBool(config[key]) === expected
+    return configToText(config[key]) === String(expected)
+  }
+}
+
+function configFieldVisibleNotEquals(key: string, expected: string | number | boolean) {
+  return (config: WorkflowNodeConfig) => !configFieldVisibleEquals(key, expected)(config)
+}
+
+function configFieldVisibleIn(key: string, expected: string[]) {
+  return (config: WorkflowNodeConfig) => expected.includes(configToText(config[key]))
+}
+
+function configFieldVisibleNotIn(key: string, expected: string[]) {
+  return (config: WorkflowNodeConfig) => !expected.includes(configToText(config[key]))
+}
+
+function configFieldVisibleBool(key: string) {
+  return (config: WorkflowNodeConfig) => configToBool(config[key])
+}
+
+function configFieldVisibleNotBool(key: string) {
+  return (config: WorkflowNodeConfig) => !configToBool(config[key])
+}
+
+function configFieldVisibleEmpty(key: string) {
+  return (config: WorkflowNodeConfig) => !configToText(config[key]).trim()
+}
+
+function configFieldsAll(...predicates: Array<(config: WorkflowNodeConfig, node: WorkflowNode) => boolean>) {
+  return (config: WorkflowNodeConfig, node: WorkflowNode) => predicates.every(predicate => predicate(config, node))
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -2856,7 +3940,7 @@ function normalizeWorkflowParameter(value: unknown): WorkflowParameterItem {
     type,
     description: typeof raw.description === 'string' ? raw.description : '',
     defaultValue: raw.defaultValue ?? defaultParameterValue(type),
-    placeholder: typeof raw.placeholder === 'string' ? raw.placeholder : (type === 'string' ? 'Text' : ''),
+    placeholder: typeof raw.placeholder === 'string' ? raw.placeholder : (type === 'string' ? '文本' : ''),
     data: { ...defaultParameterData(type), ...toConfigRecord(raw.data) },
   }
 }
@@ -2918,46 +4002,165 @@ function configLabel(key: string): string {
     body: 'Body',
     code: '代码',
     action: '动作',
+    actionElMaxWaitTime: '动作元素等待秒',
+    actionElSelector: '动作元素选择器',
+    actionPageMaxWaitTime: '页面等待秒',
     active: '设为活动',
     accept: '接受',
+    activeTab: '设为活动标签页',
+    activeTabLoaded: '活动标签页加载完成',
+    addBOMHeader: 'CSV BOM 头',
+    addExtraRow: '添加额外行',
+    allWindows: '全部窗口',
+    assignVariable: '分配到变量',
+    attributeName: '属性名',
+    attributeValue: '属性值',
+    captureActiveTab: '捕获活动标签页',
+    clearLoop: '清除循环状态',
+    clearValue: '输入前清空',
     closeType: '关闭类型',
     color: '颜色',
+    contentType: '内容类型',
     context: '上下文',
+    copySelectedText: '复制选中文本',
     createIfNoMatch: '无匹配时创建',
     css: 'CSS',
+    csvDelimiter: 'CSV 分隔符',
+    dataColumn: '数据列',
+    dataList: '数据列表',
+    dataPath: '数据路径',
     dataSource: '数据源',
     dataToExport: '导出数据源',
+    dataToCopy: '要复制的文本',
     deleteList: '删除列表',
     disableBlock: '禁用节点',
+    downloadId: '下载 ID',
+    endIdxEnabled: '启用结束索引',
+    endIndex: '结束索引',
+    errorMessage: '错误信息',
+    eventParams: '事件参数',
+    eventType: '事件类型',
     eventName: '事件名称',
+    exceptCurrent: '排除当前工作流',
+    executeId: '执行 ID',
     expression: '表达式',
+    ext: '图片类型',
+    extraRowDataColumn: '额外行数据列',
+    extraRowValue: '额外行值',
+    filePaths: '文件路径',
+    fileQuery: '文件查询',
     fileName: '文件名',
     filename: '文件名',
     filePath: '文件路径',
     findBy: '查找方式',
+    findTabBy: '查找标签页方式',
+    flowBlockId: '流程节点 ID',
+    fontSize: '字体大小',
+    fromNumber: '起始数字',
     fullPage: '整页截图',
+    getAll: '获取全部',
+    getValue: '获取表单值',
+    globalData: '全局数据',
     groupName: '组名',
+    headers: '请求头',
+    height: '高度',
     html: 'HTML',
+    iconUrl: '图标 URL',
+    incognito: '无痕窗口',
+    includeTags: '包含 HTML 标签',
     increaseBy: '增加值',
+    inGroup: '加入标签页组',
+    insertAllGlobalData: '插入全部全局数据',
+    insertAllVars: '插入全部变量',
+    insertAt: '插入方式',
+    insertVars: '指定变量',
+    itemProperties: '属性列表',
+    jsonCode: 'JSON 代码',
+    keys: '按键',
+    keysToPress: '按键列表',
+    left: '左侧',
+    loadMoreAction: '加载更多动作',
+    loopData: '循环数据',
+    loopId: '循环 ID',
+    loopThrough: '循环来源',
     matchPattern: '匹配模式',
     message: '消息',
     method: 'Method',
+    multiple: '匹配多个元素',
     name: '名称',
     note: '注释',
+    onConflict: '冲突处理',
+    openInNewTab: '新标签页打开',
+    optionPosition: '选项位置',
+    pressTime: '按下时长毫秒',
+    preloadScripts: '预加载脚本',
+    prefixText: '前缀文本',
     promptText: '提示文本',
+    qMatchPatterns: '查询匹配模式',
+    qTitle: '查询标签页标题',
+    quality: '图片质量',
+    refKey: 'Google 表格引用 Key',
+    referenceKey: 'Google 表格引用 Key',
+    regex: '正则',
+    regexExp: '正则标记',
+    repeatFor: '重复次数',
+    replaceVal: '替换值',
+    responseType: '响应类型',
+    resumeLastWorkflow: '从上次工作流继续',
+    retryConditions: '重试条件',
+    retryCount: '重试次数',
+    retryTimeout: '重试间隔毫秒',
+    reverseLoop: '反向循环',
+    runBeforeLoad: '页面加载前运行',
+    saveData: '保存到表格列',
+    saveDownloadIds: '保存下载 ID',
+    saveToColumn: '保存到表格列',
+    saveToComputer: '保存到电脑',
+    saveToGDrive: '保存到 Google Drive',
+    scrollIntoView: '滚动到可视区域',
+    scrollToBottom: '滚动到底部',
+    scrollX: '横向滚动',
+    scrollY: '纵向滚动',
+    selectOptionBy: '选择选项方式',
+    selected: '选中',
     selector: 'CSS Selector',
+    setAsActiveTab: '设为活动标签页',
+    smooth: '平滑滚动',
     sortByProperty: '按属性排序',
     specificFlow: '指定流程',
+    startIdxEnabled: '启用开始索引',
+    startIndex: '开始索引',
+    suffixText: '后缀文本',
+    tabIndex: '标签页序号',
+    tabLoadedUrl: '标签页加载 URL',
+    tabTitle: '标签页标题',
+    tabUrl: '标签页网址',
+    tabZoom: '标签页缩放',
     target: '目标',
     text: '文本',
+    throwError: '抛出错误',
     time: '时间毫秒',
     title: '标题',
+    toNumber: '结束数字',
+    top: '顶部',
     triggerType: '触发类型',
     type: '类型',
+    updatePrevTab: '更新前一个标签页引用',
+    useJson: '使用 JSON 配置',
+    useTextContent: '使用 textContent',
+    userAgent: 'User-Agent',
     value: '输入值',
+    varSourceName: '变量源',
     variableName: '变量名',
     waitTabLoaded: '等待标签页加载',
+    waitForDownload: '等待文件下载完成',
+    waitForSelector: '等待元素出现',
     waitSelectorTimeout: '选择器超时',
+    width: '宽度',
+    windowState: '窗口状态',
+    windowType: '窗口类型',
+    workflowsToStop: '指定工作流 ID 列表',
+    workflowId: '工作流 ID',
     timeoutMs: '超时毫秒',
     durationMs: '等待毫秒',
   }
