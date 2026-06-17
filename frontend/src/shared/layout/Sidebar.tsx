@@ -19,6 +19,7 @@ import {
   Puzzle,
   FolderTree,
   Bot,
+  Workflow,
   type LucideIcon
 } from 'lucide-react'
 import clsx from 'clsx'
@@ -46,6 +47,7 @@ const iconMap: Record<string, LucideIcon> = {
   Puzzle,
   FolderTree,
   Bot,
+  Workflow,
 }
 
 function getIcon(iconName: string): LucideIcon {

@@ -1,6 +1,6 @@
 import { Suspense, lazy, useEffect, useState } from 'react'
-import type { ComponentType } from 'react'
-import { BrowserRouter as Router, Routes, Route, Navigate, useNavigate } from 'react-router-dom'
+import type { ComponentType, ReactNode } from 'react'
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { ThemeProvider } from './shared/theme'
 import { Layout } from './shared/layout'
 import { ToastContainer, Modal, Button, Loading, Progress, toast } from './shared/components'
@@ -64,6 +64,8 @@ const BrowserLogsPage = lazyNamed(() => import('./modules/browser/pages/BrowserL
 const ProxyPoolPage = lazyNamed(() => import('./modules/browser/pages/ProxyPoolPage'), 'ProxyPoolPage')
 const CoreManagementPage = lazyNamed(() => import('./modules/browser/pages/CoreManagementPage'), 'CoreManagementPage')
 const ExtensionManagementPage = lazyNamed(() => import('./modules/browser/pages/ExtensionManagementPage'), 'ExtensionManagementPage')
+const RpaManagementPage = lazyNamed(() => import('./modules/browser/pages/RpaManagementPage'), 'RpaManagementPage')
+const RpaDesignerPage = lazyNamed(() => import('./modules/browser/pages/RpaDesignerPage'), 'RpaDesignerPage')
 const LaunchApiDocsPage = lazyNamed(() => import('./modules/browser/pages/LaunchApiDocsPage'), 'LaunchApiDocsPage')
 const OrganizationManagementPage = lazyNamed(() => import('./modules/browser/pages/OrganizationManagementPage'), 'OrganizationManagementPage')
 const AutomationPage = lazyNamed(() => import('./modules/browser/pages/AutomationPage'), 'AutomationPage')
@@ -636,6 +638,56 @@ function WindowSyncMasterClosedModal() {
   )
 }
 
+function AppRoutes({ fallback }: { fallback: ReactNode }) {
+  const location = useLocation()
+  const isRpaDesigner = location.pathname.startsWith('/browser/rpa/designer')
+
+  if (isRpaDesigner) {
+    return (
+      <div className="h-screen overflow-auto bg-[var(--color-bg-base)] p-5">
+        <Suspense fallback={fallback}>
+          <Routes>
+            <Route path="/browser/rpa/designer" element={<RpaDesignerPage />} />
+            <Route path="/browser/rpa/designer/:workflowId" element={<RpaDesignerPage />} />
+          </Routes>
+        </Suspense>
+      </div>
+    )
+  }
+
+  return (
+    <Layout>
+      <Suspense fallback={fallback}>
+        <Routes>
+          <Route path="/" element={<DashboardPage />} />
+          <Route path="/charts" element={<ChartsPage />} />
+          <Route path="/settings" element={<SettingsPage />} />
+          <Route path="/profile" element={<ProfilePage />} />
+          <Route path="/admin/keygen" element={<AdminKeygenPage />} />
+          <Route path="/browser/list" element={<BrowserListPage />} />
+          <Route path="/browser/detail/:id" element={<BrowserDetailPage />} />
+          <Route path="/browser/edit/:id" element={<BrowserEditPage />} />
+          <Route path="/browser/copy/:id" element={<BrowserCopyPage />} />
+          <Route path="/browser/monitor" element={<Navigate to="/browser/list" replace />} />
+          <Route path="/browser/logs" element={<BrowserLogsPage />} />
+          <Route path="/browser/proxy-pool" element={<ProxyPoolPage />} />
+          <Route path="/browser/cores" element={<CoreManagementPage />} />
+          <Route path="/browser/extensions" element={<ExtensionManagementPage />} />
+          <Route path="/browser/rpa" element={<RpaManagementPage />} />
+          <Route path="/browser/bookmarks" element={<Navigate to="/browser/organization?tab=defaults" replace />} />
+          <Route path="/browser/start-urls" element={<Navigate to="/browser/organization?tab=defaults" replace />} />
+          <Route path="/browser/automation" element={<AutomationPage />} />
+          <Route path="/browser/launch-api" element={<LaunchApiDocsPage />} />
+          <Route path="/browser/organization" element={<OrganizationManagementPage />} />
+          <Route path="/browser/tags" element={<Navigate to="/browser/organization" replace />} />
+          <Route path="/browser/groups" element={<Navigate to="/browser/organization?tab=groups" replace />} />
+          <Route path="/system/tutorial" element={<UsageTutorialPage />} />
+        </Routes>
+      </Suspense>
+    </Layout>
+  )
+}
+
 function App() {
   useWailsNotifications()
   const autoUpdateModal = useAutoUpdateCheck()
@@ -683,34 +735,7 @@ function App() {
     <ThemeProvider>
       <Router>
         <ProfileTransferDeepLinkBridge />
-        <Layout>
-          <Suspense fallback={routeFallback}>
-            <Routes>
-              <Route path="/" element={<DashboardPage />} />
-              <Route path="/charts" element={<ChartsPage />} />
-              <Route path="/settings" element={<SettingsPage />} />
-              <Route path="/profile" element={<ProfilePage />} />
-              <Route path="/admin/keygen" element={<AdminKeygenPage />} />
-              <Route path="/browser/list" element={<BrowserListPage />} />
-              <Route path="/browser/detail/:id" element={<BrowserDetailPage />} />
-              <Route path="/browser/edit/:id" element={<BrowserEditPage />} />
-              <Route path="/browser/copy/:id" element={<BrowserCopyPage />} />
-              <Route path="/browser/monitor" element={<Navigate to="/browser/list" replace />} />
-              <Route path="/browser/logs" element={<BrowserLogsPage />} />
-              <Route path="/browser/proxy-pool" element={<ProxyPoolPage />} />
-              <Route path="/browser/cores" element={<CoreManagementPage />} />
-              <Route path="/browser/extensions" element={<ExtensionManagementPage />} />
-              <Route path="/browser/bookmarks" element={<Navigate to="/browser/organization?tab=defaults" replace />} />
-              <Route path="/browser/start-urls" element={<Navigate to="/browser/organization?tab=defaults" replace />} />
-              <Route path="/browser/automation" element={<AutomationPage />} />
-              <Route path="/browser/launch-api" element={<LaunchApiDocsPage />} />
-              <Route path="/browser/organization" element={<OrganizationManagementPage />} />
-              <Route path="/browser/tags" element={<Navigate to="/browser/organization" replace />} />
-              <Route path="/browser/groups" element={<Navigate to="/browser/organization?tab=groups" replace />} />
-              <Route path="/system/tutorial" element={<UsageTutorialPage />} />
-            </Routes>
-          </Suspense>
-        </Layout>
+        <AppRoutes fallback={routeFallback} />
         <ToastContainer />
         {autoUpdateModal}
         <CloseConfirmModal />

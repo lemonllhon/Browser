@@ -39,6 +39,7 @@ export const navigationConfig: NavSection[] = [
       { name: '组织管理', path: '/browser/organization', icon: 'FolderTree' },
       { name: '代理池管理', path: '/browser/proxy-pool', icon: 'Globe' },
       { name: '扩展插件管理', path: '/browser/extensions', icon: 'Puzzle' },
+      { name: 'RPA', path: '/browser/rpa', icon: 'Workflow' },
       { name: '自动化接口（实现）', path: '/browser/automation', icon: 'Bot' },
     ]
   },
