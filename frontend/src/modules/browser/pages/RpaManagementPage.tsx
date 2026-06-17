@@ -20,13 +20,17 @@ import {
   createRpaTask,
   deleteRpaTask as deleteRpaTaskById,
   isProtoIpcAvailable,
+  listRpaRuns,
   listRpaTasks,
   listRpaWorkflows,
   openRpaDesignerWindow as openRpaDesignerNativeWindow,
+  runRpaTaskNow,
   setRpaTaskEnabled,
   updateRpaTask,
   type ProtoRpaInstanceRunMode,
   type ProtoRpaIntervalUnit,
+  type ProtoRpaRun,
+  type ProtoRpaRunStatus,
   type ProtoRpaTask,
   type ProtoRpaTaskInput,
   type ProtoRpaTaskType,
@@ -81,6 +85,14 @@ const taskTypeText: Record<RpaTaskType, string> = {
   immediate: '立即执行',
   scheduled: '定时任务',
   loop: '循环任务',
+}
+
+const runStatusText: Record<ProtoRpaRunStatus, string> = {
+  running: '运行中',
+  success: '成功',
+  failed: '失败',
+  partial_failed: '部分失败',
+  cancelled: '已取消',
 }
 
 function createEmptyForm(workflowId = ''): RpaTaskForm {
@@ -183,6 +195,8 @@ export function RpaManagementPage() {
   const [formError, setFormError] = useState('')
   const [deleteTarget, setDeleteTarget] = useState<RpaTask | null>(null)
   const [recordsTarget, setRecordsTarget] = useState<RpaTask | null>(null)
+  const [runRecords, setRunRecords] = useState<ProtoRpaRun[]>([])
+  const [recordsLoading, setRecordsLoading] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [actionTaskId, setActionTaskId] = useState('')
@@ -424,7 +438,31 @@ export function RpaManagementPage() {
     }
   }
 
-  function runTaskNow(task: RpaTask) {
+  async function loadRunRecords(taskId: string) {
+    if (!taskId) return
+    setRecordsLoading(true)
+    try {
+      const runs = await listRpaRuns(taskId, 20)
+      setRunRecords(runs)
+    } catch (error) {
+      toast.error(errorToMessage(error, '加载 RPA 运行记录失败'))
+    } finally {
+      setRecordsLoading(false)
+    }
+  }
+
+  function openRecordsModal(task: RpaTask) {
+    setRecordsTarget(task)
+    setRunRecords([])
+    void loadRunRecords(task.taskId)
+  }
+
+  function closeRecordsModal() {
+    setRecordsTarget(null)
+    setRunRecords([])
+  }
+
+  async function runTaskNow(task: RpaTask) {
     if (!task.enabled) {
       toast.warning('任务已禁用，请启用后再运行')
       return
@@ -433,7 +471,30 @@ export function RpaManagementPage() {
       toast.error('任务未绑定实例，无法运行')
       return
     }
-    toast.info('真实运行器将在 Phase 3 接入，当前已停止模拟执行数据')
+    setActionTaskId(task.taskId)
+    try {
+      const result = await runRpaTaskNow(task.taskId)
+      if (result.task) {
+        setTasksState(prev => prev.map(item => item.taskId === result.task?.taskId ? result.task : item))
+        setRecordsTarget(prev => prev?.taskId === result.task?.taskId ? result.task : prev)
+      }
+      const run = result.run
+      if (run) {
+        setRunRecords(prev => {
+          if (recordsTarget?.taskId !== run.taskId) return prev
+          return [run, ...prev.filter(item => item.runId !== run.runId)]
+        })
+        if (run.status === 'success') {
+          toast.success(`已完成「${task.taskName}」`)
+        } else {
+          toast.warning(run.error || '运行记录已生成，任务未成功完成')
+        }
+      }
+    } catch (error) {
+      toast.error(errorToMessage(error, '运行 RPA 任务失败'))
+    } finally {
+      setActionTaskId('')
+    }
   }
 
   async function handleRefresh() {
@@ -547,11 +608,11 @@ export function RpaManagementPage() {
       align: 'right',
       render: (_, record) => (
         <div className="flex flex-wrap items-center justify-end gap-1.5">
-          <Button size="sm" variant="ghost" className="px-2" title="立即运行" onClick={() => runTaskNow(record)} disabled={actionTaskId === record.taskId}>
-            <Play className="h-3.5 w-3.5" />
+          <Button size="sm" variant="ghost" className="px-2" title="立即运行" onClick={() => void runTaskNow(record)} loading={actionTaskId === record.taskId}>
+            {actionTaskId !== record.taskId ? <Play className="h-3.5 w-3.5" /> : null}
             运行
           </Button>
-          <Button size="sm" variant="ghost" className="px-2" title="查看记录" onClick={() => setRecordsTarget(record)}>
+          <Button size="sm" variant="ghost" className="px-2" title="查看记录" onClick={() => openRecordsModal(record)}>
             <FileText className="h-3.5 w-3.5" />
             记录
           </Button>
@@ -825,20 +886,67 @@ export function RpaManagementPage() {
 
       <Modal
         open={Boolean(recordsTarget)}
-        onClose={() => setRecordsTarget(null)}
+        onClose={closeRecordsModal}
         title="执行记录"
         width="820px"
-        footer={<Button type="button" variant="secondary" onClick={() => setRecordsTarget(null)}>关闭</Button>}
+        footer={<Button type="button" variant="secondary" onClick={closeRecordsModal}>关闭</Button>}
       >
         {recordsTarget ? (
           <div className="space-y-4">
-            <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3 py-2">
-              <div className="text-sm font-medium text-[var(--color-text-primary)]">{recordsTarget.taskName}</div>
-              <div className="mt-1 text-xs text-[var(--color-text-muted)]">工作流 ID：{recordsTarget.workflowId}</div>
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3 py-2">
+              <div>
+                <div className="text-sm font-medium text-[var(--color-text-primary)]">{recordsTarget.taskName}</div>
+                <div className="mt-1 text-xs text-[var(--color-text-muted)]">工作流 ID：{recordsTarget.workflowId}</div>
+              </div>
+              <Button size="sm" variant="ghost" onClick={() => void loadRunRecords(recordsTarget.taskId)} loading={recordsLoading}>
+                {!recordsLoading ? <RefreshCw className="h-3.5 w-3.5" /> : null}
+                刷新
+              </Button>
             </div>
-            <div className="py-10 text-center text-sm text-[var(--color-text-muted)]">
-              暂无真实执行记录。运行记录将在 Phase 3 接入 RPA runner 后由后端生成。
-            </div>
+            {recordsLoading ? (
+              <div className="py-10 text-center text-sm text-[var(--color-text-muted)]">正在加载运行记录...</div>
+            ) : runRecords.length === 0 ? (
+              <div className="py-10 text-center text-sm text-[var(--color-text-muted)]">暂无运行记录，可以在操作栏点击“运行”。</div>
+            ) : (
+              <div className="space-y-3">
+                {runRecords.map(run => (
+                  <div key={run.runId} className="rounded-lg border border-[var(--color-border-muted)] px-3 py-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <Badge variant={runStatusVariant(run.status)}>{runStatusText[run.status] || run.status}</Badge>
+                        <span className="truncate text-sm text-[var(--color-text-primary)]">{formatDateTime(run.startedAt || run.createdAt)}</span>
+                      </div>
+                      <span className="text-xs text-[var(--color-text-muted)]">{run.durationMs} ms</span>
+                    </div>
+                    <div className="mt-2 text-xs text-[var(--color-text-muted)]">
+                      {run.instanceRunMode === 'parallel' ? '并发运行' : '顺序运行'} / {run.triggerType === 'manual' ? '手动触发' : run.triggerType}
+                    </div>
+                    {run.error ? (
+                      <div className="mt-2 rounded-md bg-[var(--color-bg-secondary)] px-2 py-1.5 text-xs text-[var(--color-warning)]">
+                        {run.error}
+                      </div>
+                    ) : null}
+                    <div className="mt-3 space-y-2">
+                      {run.instances.map(instance => {
+                        const profileLabel = profileDisplayLabel(profilesById.get(instance.profileId), instance.profileId)
+                        return (
+                          <div key={instance.runInstanceId} className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-[var(--color-bg-secondary)] px-2 py-2">
+                            <div className="min-w-0">
+                              <div className="truncate text-xs font-medium text-[var(--color-text-primary)]" title={profileLabel}>{profileLabel}</div>
+                              <div className="mt-0.5 truncate text-xs text-[var(--color-text-muted)]" title={instance.profileId}>{instance.profileId}</div>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <Badge size="sm" variant={runStatusVariant(instance.status)}>{runStatusText[instance.status] || instance.status}</Badge>
+                              <span className="text-xs text-[var(--color-text-muted)]">{instance.durationMs} ms</span>
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         ) : null}
       </Modal>
@@ -868,6 +976,14 @@ function RpaStat({ label, value }: { label: string; value: number }) {
       <div className="mt-2 text-2xl font-semibold text-[var(--color-text-primary)]">{value}</div>
     </div>
   )
+}
+
+function runStatusVariant(status: ProtoRpaRunStatus): 'default' | 'success' | 'error' | 'warning' | 'info' {
+  if (status === 'success') return 'success'
+  if (status === 'failed') return 'error'
+  if (status === 'partial_failed') return 'warning'
+  if (status === 'running') return 'info'
+  return 'default'
 }
 
 function errorToMessage(error: unknown, fallback: string): string {

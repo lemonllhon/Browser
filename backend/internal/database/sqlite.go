@@ -258,6 +258,44 @@ var migrations = []migration{
 			`CREATE INDEX IF NOT EXISTS idx_rpa_task_instances_profile_id ON rpa_task_instances(profile_id)`,
 		},
 	},
+	{
+		version: 14,
+		desc:    "添加 RPA 运行记录表",
+		stmts: []string{
+			`CREATE TABLE IF NOT EXISTS rpa_runs (
+				run_id            TEXT PRIMARY KEY,
+				task_id           TEXT NOT NULL,
+				task_name         TEXT NOT NULL DEFAULT '',
+				workflow_id       TEXT NOT NULL DEFAULT '',
+				trigger_type      TEXT NOT NULL DEFAULT 'manual',
+				instance_run_mode TEXT NOT NULL DEFAULT 'sequential',
+				status            TEXT NOT NULL DEFAULT 'running',
+				started_at        TEXT NOT NULL DEFAULT '',
+				ended_at          TEXT NOT NULL DEFAULT '',
+				duration_ms       INTEGER NOT NULL DEFAULT 0,
+				error             TEXT NOT NULL DEFAULT '',
+				created_at        TEXT NOT NULL,
+				FOREIGN KEY(task_id) REFERENCES rpa_tasks(task_id) ON DELETE CASCADE
+			)`,
+			`CREATE INDEX IF NOT EXISTS idx_rpa_runs_task_id ON rpa_runs(task_id)`,
+			`CREATE INDEX IF NOT EXISTS idx_rpa_runs_created_at ON rpa_runs(created_at)`,
+			`CREATE TABLE IF NOT EXISTS rpa_run_instances (
+				run_instance_id TEXT PRIMARY KEY,
+				run_id          TEXT NOT NULL,
+				profile_id      TEXT NOT NULL,
+				sort_order      INTEGER NOT NULL DEFAULT 0,
+				status          TEXT NOT NULL DEFAULT 'running',
+				started_at      TEXT NOT NULL DEFAULT '',
+				ended_at        TEXT NOT NULL DEFAULT '',
+				duration_ms     INTEGER NOT NULL DEFAULT 0,
+				error           TEXT NOT NULL DEFAULT '',
+				created_at      TEXT NOT NULL,
+				FOREIGN KEY(run_id) REFERENCES rpa_runs(run_id) ON DELETE CASCADE
+			)`,
+			`CREATE INDEX IF NOT EXISTS idx_rpa_run_instances_run_id ON rpa_run_instances(run_id)`,
+			`CREATE INDEX IF NOT EXISTS idx_rpa_run_instances_profile_id ON rpa_run_instances(profile_id)`,
+		},
+	},
 	// ── 新版本在此追加，格式：
 	// {
 	//     version: 4,

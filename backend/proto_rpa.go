@@ -14,11 +14,15 @@ func registerProtoRpaHandlers(app *App, dispatcher *protoipc.Dispatcher) {
 	}
 	dispatcher.Register(protoipc.MethodRpaWorkflowList, app.handleProtoRpaWorkflowList)
 	dispatcher.Register(protoipc.MethodRpaWorkflowCreate, app.handleProtoRpaWorkflowCreate)
+	dispatcher.Register(protoipc.MethodRpaWorkflowUpdate, app.handleProtoRpaWorkflowUpdate)
+	dispatcher.Register(protoipc.MethodRpaWorkflowDelete, app.handleProtoRpaWorkflowDelete)
 	dispatcher.Register(protoipc.MethodRpaTaskList, app.handleProtoRpaTaskList)
 	dispatcher.Register(protoipc.MethodRpaTaskCreate, app.handleProtoRpaTaskCreate)
 	dispatcher.Register(protoipc.MethodRpaTaskUpdate, app.handleProtoRpaTaskUpdate)
 	dispatcher.Register(protoipc.MethodRpaTaskDelete, app.handleProtoRpaTaskDelete)
 	dispatcher.Register(protoipc.MethodRpaTaskEnabledSet, app.handleProtoRpaTaskEnabledSet)
+	dispatcher.Register(protoipc.MethodRpaTaskRunNow, app.handleProtoRpaTaskRunNow)
+	dispatcher.Register(protoipc.MethodRpaRunList, app.handleProtoRpaRunList)
 }
 
 func (a *App) handleProtoRpaWorkflowList(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
@@ -47,6 +51,35 @@ func (a *App) handleProtoRpaWorkflowCreate(ctx context.Context, request protoipc
 		return nil, protoRpaOperationError("创建 RPA 工作流失败", err)
 	}
 	return encodeProtoRpaWorkflowResponse(workflow)
+}
+
+func (a *App) handleProtoRpaWorkflowUpdate(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	if rpcErr := a.ensureProtoRpaReady(ctx); rpcErr != nil {
+		return nil, rpcErr
+	}
+	input, err := protoipc.DecodeRpaWorkflowUpdateRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaInvalidPayload("RpaWorkflowUpdateRequest 解码失败", err)
+	}
+	workflow, err := a.RpaWorkflowUpdate(strings.TrimSpace(input.WorkflowID), rpaWorkflowInputFromProto(input.Workflow))
+	if err != nil {
+		return nil, protoRpaOperationError("更新 RPA 工作流失败", err)
+	}
+	return encodeProtoRpaWorkflowResponse(workflow)
+}
+
+func (a *App) handleProtoRpaWorkflowDelete(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	if rpcErr := a.ensureProtoRpaReady(ctx); rpcErr != nil {
+		return nil, rpcErr
+	}
+	input, err := protoipc.DecodeRpaWorkflowIDRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaInvalidPayload("RpaWorkflowIDRequest 解码失败", err)
+	}
+	if err := a.RpaWorkflowDelete(strings.TrimSpace(input.WorkflowID)); err != nil {
+		return nil, protoRpaOperationError("删除 RPA 工作流失败", err)
+	}
+	return protoipc.EncodeBrowserActionResponse(protoipc.BrowserActionResponse{OK: true}), nil
 }
 
 func (a *App) handleProtoRpaTaskList(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
@@ -119,6 +152,41 @@ func (a *App) handleProtoRpaTaskEnabledSet(ctx context.Context, request protoipc
 		return nil, protoRpaOperationError("更新 RPA 任务启用状态失败", err)
 	}
 	return encodeProtoRpaTaskResponse(task)
+}
+
+func (a *App) handleProtoRpaTaskRunNow(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	if rpcErr := a.ensureProtoRpaReady(ctx); rpcErr != nil {
+		return nil, rpcErr
+	}
+	input, err := protoipc.DecodeRpaTaskIDRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaInvalidPayload("RpaTaskIDRequest 解码失败", err)
+	}
+	result, err := a.rpaTaskRunNowWithContext(ctx, strings.TrimSpace(input.TaskID))
+	if err != nil {
+		return nil, protoRpaOperationError("运行 RPA 任务失败", err)
+	}
+	return protoipc.EncodeRpaTaskRunNowResponse(protoipc.RpaTaskRunNowResponse{
+		Task: rpaTaskToProto(result.Task),
+		Run:  rpaRunToProto(result.Run),
+	}), nil
+}
+
+func (a *App) handleProtoRpaRunList(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	if rpcErr := a.ensureProtoRpaReady(ctx); rpcErr != nil {
+		return nil, rpcErr
+	}
+	input, err := protoipc.DecodeRpaRunListRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaInvalidPayload("RpaRunListRequest 解码失败", err)
+	}
+	runs, err := a.RpaRunList(strings.TrimSpace(input.TaskID), int(input.Limit))
+	if err != nil {
+		return nil, protoRpaOperationError("获取 RPA 运行记录失败", err)
+	}
+	return protoipc.EncodeRpaRunListResponse(protoipc.RpaRunListResponse{
+		Runs: rpaRunsToProto(runs),
+	}), nil
 }
 
 func (a *App) ensureProtoRpaReady(ctx context.Context) *protoipc.RPCError {
@@ -209,6 +277,14 @@ func rpaTasksToProto(tasks []rpa.Task) []protoipc.RpaTask {
 	return out
 }
 
+func rpaRunsToProto(runs []rpa.Run) []protoipc.RpaRun {
+	out := make([]protoipc.RpaRun, 0, len(runs))
+	for _, run := range runs {
+		out = append(out, rpaRunToProto(run))
+	}
+	return out
+}
+
 func rpaWorkflowToProto(workflow rpa.Workflow) protoipc.RpaWorkflow {
 	return protoipc.RpaWorkflow{
 		WorkflowID:     workflow.WorkflowID,
@@ -239,6 +315,43 @@ func rpaTaskToProto(task rpa.Task) protoipc.RpaTask {
 		LastRunAt:       task.LastRunAt,
 		RunCount:        int32(task.RunCount),
 	}
+}
+
+func rpaRunToProto(run rpa.Run) protoipc.RpaRun {
+	return protoipc.RpaRun{
+		RunID:           run.RunID,
+		TaskID:          run.TaskID,
+		TaskName:        run.TaskName,
+		WorkflowID:      run.WorkflowID,
+		TriggerType:     run.TriggerType,
+		InstanceRunMode: run.InstanceRunMode,
+		Status:          run.Status,
+		StartedAt:       run.StartedAt,
+		EndedAt:         run.EndedAt,
+		DurationMs:      run.DurationMs,
+		Error:           run.Error,
+		CreatedAt:       run.CreatedAt,
+		Instances:       rpaRunInstancesToProto(run.Instances),
+	}
+}
+
+func rpaRunInstancesToProto(instances []rpa.RunInstance) []protoipc.RpaRunInstance {
+	out := make([]protoipc.RpaRunInstance, 0, len(instances))
+	for _, instance := range instances {
+		out = append(out, protoipc.RpaRunInstance{
+			RunInstanceID: instance.RunInstanceID,
+			RunID:         instance.RunID,
+			ProfileID:     instance.ProfileID,
+			SortOrder:     int32(instance.SortOrder),
+			Status:        instance.Status,
+			StartedAt:     instance.StartedAt,
+			EndedAt:       instance.EndedAt,
+			DurationMs:    instance.DurationMs,
+			Error:         instance.Error,
+			CreatedAt:     instance.CreatedAt,
+		})
+	}
+	return out
 }
 
 func protoRpaInvalidPayload(message string, err error) *protoipc.RPCError {

@@ -3,9 +3,13 @@ import {
   METHOD_RPA_TASK_DELETE,
   METHOD_RPA_TASK_ENABLED_SET,
   METHOD_RPA_TASK_LIST,
+  METHOD_RPA_TASK_RUN_NOW,
   METHOD_RPA_TASK_UPDATE,
+  METHOD_RPA_RUN_LIST,
   METHOD_RPA_WORKFLOW_CREATE,
+  METHOD_RPA_WORKFLOW_DELETE,
   METHOD_RPA_WORKFLOW_LIST,
+  METHOD_RPA_WORKFLOW_UPDATE,
 } from './envelope'
 import {
   WireType,
@@ -25,6 +29,8 @@ const rpaProtoClient = new ProtoIpcClient()
 
 export type ProtoRpaTaskType = 'immediate' | 'scheduled' | 'loop'
 export type ProtoRpaTaskStatus = 'pending' | 'success' | 'failed'
+export type ProtoRpaRunStatus = 'running' | 'success' | 'failed' | 'partial_failed' | 'cancelled'
+export type ProtoRpaRunTriggerType = 'manual' | 'scheduled' | 'loop'
 export type ProtoRpaInstanceRunMode = 'sequential' | 'parallel'
 export type ProtoRpaIntervalUnit = 'minute' | 'hour' | 'day'
 
@@ -74,6 +80,40 @@ export type ProtoRpaTaskInput = {
   intervalUnit: ProtoRpaIntervalUnit
 }
 
+export type ProtoRpaRunInstance = {
+  runInstanceId: string
+  runId: string
+  profileId: string
+  sortOrder: number
+  status: ProtoRpaRunStatus
+  startedAt: string
+  endedAt: string
+  durationMs: number
+  error: string
+  createdAt: string
+}
+
+export type ProtoRpaRun = {
+  runId: string
+  taskId: string
+  taskName: string
+  workflowId: string
+  triggerType: ProtoRpaRunTriggerType
+  instanceRunMode: ProtoRpaInstanceRunMode
+  status: ProtoRpaRunStatus
+  startedAt: string
+  endedAt: string
+  durationMs: number
+  error: string
+  createdAt: string
+  instances: ProtoRpaRunInstance[]
+}
+
+export type ProtoRpaTaskRunNowResult = {
+  task: ProtoRpaTask | null
+  run: ProtoRpaRun | null
+}
+
 export async function listRpaWorkflows(): Promise<ProtoRpaWorkflow[]> {
   const payload = await rpaProtoClient.request(METHOD_RPA_WORKFLOW_LIST, new Uint8Array())
   return decodeRpaWorkflowListResponse(payload).workflows
@@ -85,6 +125,19 @@ export async function createRpaWorkflow(input: ProtoRpaWorkflowInput): Promise<P
     encodeRpaWorkflowCreateRequest({ workflow: input }),
   )
   return decodeRpaWorkflowResponse(payload).workflow
+}
+
+export async function updateRpaWorkflow(workflowId: string, input: ProtoRpaWorkflowInput): Promise<ProtoRpaWorkflow | null> {
+  const payload = await rpaProtoClient.request(
+    METHOD_RPA_WORKFLOW_UPDATE,
+    encodeRpaWorkflowUpdateRequest({ workflowId, workflow: input }),
+  )
+  return decodeRpaWorkflowResponse(payload).workflow
+}
+
+export async function deleteRpaWorkflow(workflowId: string): Promise<boolean> {
+  const payload = await rpaProtoClient.request(METHOD_RPA_WORKFLOW_DELETE, encodeRpaWorkflowIDRequest({ workflowId }))
+  return decodeBrowserActionResponse(payload).ok
 }
 
 export async function listRpaTasks(): Promise<ProtoRpaTask[]> {
@@ -121,8 +174,29 @@ export async function setRpaTaskEnabled(taskId: string, enabled: boolean): Promi
   return decodeRpaTaskResponse(payload).task
 }
 
+export async function runRpaTaskNow(taskId: string): Promise<ProtoRpaTaskRunNowResult> {
+  const payload = await rpaProtoClient.request(METHOD_RPA_TASK_RUN_NOW, encodeRpaTaskIDRequest({ taskId }), 120000)
+  return decodeRpaTaskRunNowResponse(payload)
+}
+
+export async function listRpaRuns(taskId: string, limit = 20): Promise<ProtoRpaRun[]> {
+  const payload = await rpaProtoClient.request(METHOD_RPA_RUN_LIST, encodeRpaRunListRequest({ taskId, limit }))
+  return decodeRpaRunListResponse(payload).runs
+}
+
 export function encodeRpaWorkflowCreateRequest(message: { workflow: ProtoRpaWorkflowInput }): Uint8Array {
   return encodeBytesField(1, encodeRpaWorkflowInput(message.workflow))
+}
+
+export function encodeRpaWorkflowUpdateRequest(message: { workflowId: string; workflow: ProtoRpaWorkflowInput }): Uint8Array {
+  return concatBytes([
+    encodeStringField(1, message.workflowId),
+    encodeBytesField(2, encodeRpaWorkflowInput(message.workflow)),
+  ])
+}
+
+export function encodeRpaWorkflowIDRequest(message: { workflowId: string }): Uint8Array {
+  return encodeStringField(1, message.workflowId)
 }
 
 export function encodeRpaTaskCreateRequest(message: { task: ProtoRpaTaskInput }): Uint8Array {
@@ -144,6 +218,13 @@ export function encodeRpaTaskEnabledSetRequest(message: { taskId: string; enable
   return concatBytes([
     encodeStringField(1, message.taskId),
     encodeBoolField(2, message.enabled),
+  ])
+}
+
+export function encodeRpaRunListRequest(message: { taskId: string; limit?: number }): Uint8Array {
+  return concatBytes([
+    encodeStringField(1, message.taskId),
+    encodeInt32Field(2, message.limit ?? 20),
   ])
 }
 
@@ -207,6 +288,29 @@ export function decodeRpaTaskResponse(payload: Uint8Array): { task: ProtoRpaTask
     }
   }
   return { task }
+}
+
+export function decodeRpaRunListResponse(payload: Uint8Array): { runs: ProtoRpaRun[] } {
+  const runs: ProtoRpaRun[] = []
+  for (const field of readFields(payload)) {
+    if (field.fieldNumber === 1 && field.wireType === WireType.LengthDelimited) {
+      runs.push(decodeRpaRun(field.value))
+    }
+  }
+  return { runs }
+}
+
+export function decodeRpaTaskRunNowResponse(payload: Uint8Array): ProtoRpaTaskRunNowResult {
+  const result: ProtoRpaTaskRunNowResult = {
+    task: null,
+    run: null,
+  }
+  for (const field of readFields(payload)) {
+    if (field.wireType !== WireType.LengthDelimited) continue
+    if (field.fieldNumber === 1) result.task = decodeRpaTask(field.value)
+    if (field.fieldNumber === 2) result.run = decodeRpaRun(field.value)
+  }
+  return result
 }
 
 export function decodeRpaWorkflow(payload: Uint8Array): ProtoRpaWorkflow {
@@ -329,6 +433,132 @@ export function decodeRpaTask(payload: Uint8Array): ProtoRpaTask {
   }
 
   return task
+}
+
+export function decodeRpaRun(payload: Uint8Array): ProtoRpaRun {
+  const run: ProtoRpaRun = {
+    runId: '',
+    taskId: '',
+    taskName: '',
+    workflowId: '',
+    triggerType: 'manual',
+    instanceRunMode: 'sequential',
+    status: 'running',
+    startedAt: '',
+    endedAt: '',
+    durationMs: 0,
+    error: '',
+    createdAt: '',
+    instances: [],
+  }
+
+  for (const field of readFields(payload)) {
+    if (field.wireType === WireType.LengthDelimited) {
+      if (field.fieldNumber === 13) {
+        run.instances.push(decodeRpaRunInstance(field.value))
+        continue
+      }
+      const text = decodeString(field.value)
+      switch (field.fieldNumber) {
+        case 1:
+          run.runId = text
+          break
+        case 2:
+          run.taskId = text
+          break
+        case 3:
+          run.taskName = text
+          break
+        case 4:
+          run.workflowId = text
+          break
+        case 5:
+          run.triggerType = text as ProtoRpaRunTriggerType
+          break
+        case 6:
+          run.instanceRunMode = text as ProtoRpaInstanceRunMode
+          break
+        case 7:
+          run.status = text as ProtoRpaRunStatus
+          break
+        case 8:
+          run.startedAt = text
+          break
+        case 9:
+          run.endedAt = text
+          break
+        case 11:
+          run.error = text
+          break
+        case 12:
+          run.createdAt = text
+          break
+      }
+      continue
+    }
+
+    if (field.wireType === WireType.Varint && field.fieldNumber === 10) {
+      run.durationMs = Number(decodeVarintField(field.value))
+    }
+  }
+
+  return run
+}
+
+export function decodeRpaRunInstance(payload: Uint8Array): ProtoRpaRunInstance {
+  const instance: ProtoRpaRunInstance = {
+    runInstanceId: '',
+    runId: '',
+    profileId: '',
+    sortOrder: 0,
+    status: 'running',
+    startedAt: '',
+    endedAt: '',
+    durationMs: 0,
+    error: '',
+    createdAt: '',
+  }
+
+  for (const field of readFields(payload)) {
+    if (field.wireType === WireType.LengthDelimited) {
+      const text = decodeString(field.value)
+      switch (field.fieldNumber) {
+        case 1:
+          instance.runInstanceId = text
+          break
+        case 2:
+          instance.runId = text
+          break
+        case 3:
+          instance.profileId = text
+          break
+        case 5:
+          instance.status = text as ProtoRpaRunStatus
+          break
+        case 6:
+          instance.startedAt = text
+          break
+        case 7:
+          instance.endedAt = text
+          break
+        case 9:
+          instance.error = text
+          break
+        case 10:
+          instance.createdAt = text
+          break
+      }
+      continue
+    }
+
+    if (field.wireType === WireType.Varint) {
+      const number = Number(decodeVarintField(field.value))
+      if (field.fieldNumber === 4) instance.sortOrder = number
+      if (field.fieldNumber === 8) instance.durationMs = number
+    }
+  }
+
+  return instance
 }
 
 function encodeRepeatedStringFields(fieldNumber: number, values: string[]): Uint8Array[] {

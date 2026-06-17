@@ -2,6 +2,7 @@ package backend
 
 import (
 	"ant-chrome/backend/internal/rpa"
+	"context"
 	"fmt"
 )
 
@@ -33,6 +34,22 @@ func (a *App) RpaWorkflowCreate(input rpa.WorkflowInput) (*rpa.Workflow, error) 
 		return nil, err
 	}
 	return dao.CreateWorkflow(input)
+}
+
+func (a *App) RpaWorkflowUpdate(workflowID string, input rpa.WorkflowInput) (*rpa.Workflow, error) {
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return nil, err
+	}
+	return dao.UpdateWorkflow(workflowID, input)
+}
+
+func (a *App) RpaWorkflowDelete(workflowID string) error {
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return err
+	}
+	return dao.DeleteWorkflow(workflowID)
 }
 
 func (a *App) RpaTaskList() ([]rpa.Task, error) {
@@ -73,4 +90,25 @@ func (a *App) RpaTaskSetEnabled(taskID string, enabled bool) (*rpa.Task, error) 
 		return nil, err
 	}
 	return dao.SetTaskEnabled(taskID, enabled)
+}
+
+func (a *App) RpaTaskRunNow(taskID string) (*rpa.RunTaskResult, error) {
+	return a.rpaTaskRunNowWithContext(context.Background(), taskID)
+}
+
+func (a *App) rpaTaskRunNowWithContext(ctx context.Context, taskID string) (*rpa.RunTaskResult, error) {
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return nil, err
+	}
+	runner := rpa.NewTaskRunner(dao, appRpaWorkflowExecutor{app: a})
+	return runner.RunTask(ctx, taskID, rpa.RunTriggerManual)
+}
+
+func (a *App) RpaRunList(taskID string, limit int) ([]rpa.Run, error) {
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return nil, err
+	}
+	return dao.ListRunsByTask(taskID, limit)
 }
