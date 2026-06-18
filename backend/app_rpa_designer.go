@@ -51,16 +51,17 @@ type RpaDesignerSessionInfo struct {
 }
 
 type RpaElementSelectorResult struct {
-	Picked       bool              `json:"picked"`
-	TagName      string            `json:"tagName"`
-	Text         string            `json:"text"`
-	CSSSelector  string            `json:"cssSelector"`
-	XPath        string            `json:"xpath"`
-	Attributes   map[string]string `json:"attributes"`
-	FrameURL     string            `json:"frameUrl"`
-	PageURL      string            `json:"pageUrl"`
-	PageTitle    string            `json:"pageTitle"`
-	BoundingRect map[string]any    `json:"boundingRect"`
+	Picked             bool              `json:"picked"`
+	TagName            string            `json:"tagName"`
+	Text               string            `json:"text"`
+	CSSSelector        string            `json:"cssSelector"`
+	XPath              string            `json:"xpath"`
+	Attributes         map[string]string `json:"attributes"`
+	FrameURL           string            `json:"frameUrl"`
+	PageURL            string            `json:"pageUrl"`
+	PageTitle          string            `json:"pageTitle"`
+	BoundingRect       map[string]any    `json:"boundingRect"`
+	SelectorCandidates []map[string]any  `json:"selectorCandidates"`
 }
 
 type RpaDesignerRunResult struct {
@@ -170,6 +171,22 @@ func (a *App) RpaDesignerSessionStart(input RpaDesignerSessionStartInput) (*RpaD
 	}
 	targetURL := normalizeRpaDesignerURL(input.TargetURL)
 
+	if debugPort, err := a.getDebugPort(profileID); err == nil && debugPort > 0 {
+		target, targetErr := rpaDesignerReusableTargetForRunningProfile(debugPort, targetURL)
+		if targetErr != nil {
+			return nil, targetErr
+		}
+		session := rpaDesignerTargetSession{
+			ProfileID:      profileID,
+			DebugPort:      debugPort,
+			Target:         target,
+			TargetURL:      target.Url,
+			SelectorActive: false,
+		}
+		storeRpaDesignerSession(session)
+		return rpaDesignerSessionInfo(session), nil
+	}
+
 	profile, err := a.BrowserInstanceStartWithParams(profileID, nil, []string{targetURL}, true)
 	if err != nil {
 		return nil, err
@@ -242,7 +259,12 @@ func (a *App) RpaDesignerSelectorResultGet(input RpaDesignerProfileInput) (*RpaE
 		return nil, err
 	}
 	value, _ := runtimeEvaluateValue(result).(map[string]any)
-	return rpaElementSelectorResultFromMap(value), nil
+	selectorResult := rpaElementSelectorResultFromMap(value)
+	if selectorResult.Picked {
+		session.SelectorActive = false
+		storeRpaDesignerSession(session)
+	}
+	return selectorResult, nil
 }
 
 func (a *App) RpaDesignerSelectorStop(input RpaDesignerProfileInput) (*RpaDesignerSessionInfo, error) {
@@ -1491,7 +1513,12 @@ func (a *App) rpaDesignerSessionForProfile(profileID string) (rpaDesignerTargetS
 	session, ok := rpaDesignerSessions.sessions[profileID]
 	rpaDesignerSessions.mu.Unlock()
 	if ok && session.DebugPort > 0 && strings.TrimSpace(session.Target.WebSocketURL) != "" {
-		return session, nil
+		if canConnectDebugPort(session.DebugPort, 250*time.Millisecond) {
+			return session, nil
+		}
+		rpaDesignerSessions.mu.Lock()
+		delete(rpaDesignerSessions.sessions, profileID)
+		rpaDesignerSessions.mu.Unlock()
 	}
 
 	debugPort, err := a.getDebugPort(profileID)
@@ -1529,6 +1556,36 @@ func rpaDesignerSessionInfo(session rpaDesignerTargetSession) *RpaDesignerSessio
 		Connected:      session.DebugPort > 0 && strings.TrimSpace(session.Target.WebSocketURL) != "",
 		SelectorActive: session.SelectorActive,
 	}
+}
+
+func rpaDesignerReusableTargetForRunningProfile(debugPort int, targetURL string) (windowSyncTarget, error) {
+	if debugPort <= 0 {
+		return windowSyncTarget{}, fmt.Errorf("CDP debug port 无效")
+	}
+	targets, err := pageWebSocketTargets(debugPort)
+	if err != nil {
+		return windowSyncTarget{}, err
+	}
+	if rpaDesignerURLInjectable(targetURL) && targetURL != "about:blank" {
+		if target := findWindowSyncTargetByURL(targets, targetURL); strings.TrimSpace(target.Id) != "" {
+			if err := activateWindowSyncTarget(debugPort, target); err != nil {
+				return windowSyncTarget{}, err
+			}
+			return target, nil
+		}
+	}
+	if active, err := activeWindowSyncTargetForPort(debugPort); err == nil && rpaDesignerTargetInjectable(active) {
+		return active, nil
+	}
+	for _, target := range targets {
+		if rpaDesignerTargetInjectable(target) {
+			if err := activateWindowSyncTarget(debugPort, target); err != nil {
+				return windowSyncTarget{}, err
+			}
+			return target, nil
+		}
+	}
+	return windowSyncTarget{}, fmt.Errorf("运行中的实例没有可注入页面，请先在实例中打开一个普通网页")
 }
 
 func rpaDesignerTargetForURL(debugPort int, targetURL string) (windowSyncTarget, error) {
@@ -1686,16 +1743,17 @@ func rpaElementSelectorResultFromMap(value map[string]any) *RpaElementSelectorRe
 		return &RpaElementSelectorResult{Picked: false}
 	}
 	return &RpaElementSelectorResult{
-		Picked:       boolFromAny(value["picked"]),
-		TagName:      stringFromAny(value["tagName"]),
-		Text:         stringFromAny(value["text"]),
-		CSSSelector:  stringFromAny(value["cssSelector"]),
-		XPath:        stringFromAny(value["xpath"]),
-		Attributes:   stringMapFromAny(value["attributes"]),
-		FrameURL:     stringFromAny(value["frameUrl"]),
-		PageURL:      stringFromAny(value["pageUrl"]),
-		PageTitle:    stringFromAny(value["pageTitle"]),
-		BoundingRect: anyMapFromAny(value["boundingRect"]),
+		Picked:             boolFromAny(value["picked"]),
+		TagName:            stringFromAny(value["tagName"]),
+		Text:               stringFromAny(value["text"]),
+		CSSSelector:        stringFromAny(value["cssSelector"]),
+		XPath:              stringFromAny(value["xpath"]),
+		Attributes:         stringMapFromAny(value["attributes"]),
+		FrameURL:           stringFromAny(value["frameUrl"]),
+		PageURL:            stringFromAny(value["pageUrl"]),
+		PageTitle:          stringFromAny(value["pageTitle"]),
+		BoundingRect:       anyMapFromAny(value["boundingRect"]),
+		SelectorCandidates: anyMapSliceFromAny(value["selectorCandidates"]),
 	}
 }
 
@@ -1733,6 +1791,20 @@ func anyMapFromAny(value any) map[string]any {
 		return map[string]any{}
 	}
 	return raw
+}
+
+func anyMapSliceFromAny(value any) []map[string]any {
+	raw, ok := value.([]any)
+	if !ok {
+		return []map[string]any{}
+	}
+	out := make([]map[string]any, 0, len(raw))
+	for _, item := range raw {
+		if mapped, ok := item.(map[string]any); ok {
+			out = append(out, mapped)
+		}
+	}
+	return out
 }
 
 func rpaElementSelectorInjectionScript() string {
@@ -1846,6 +1918,127 @@ func rpaElementSelectorInjectionScript() string {
     return out;
   }
 
+  function uniqueValues(values) {
+    const seen = new Set();
+    return values.filter(value => {
+      const text = String(value || '').trim();
+      if (!text || seen.has(text)) return false;
+      seen.add(text);
+      return true;
+    });
+  }
+
+  function cssSelectorCandidates(el) {
+    if (!el || el.nodeType !== 1) return [];
+    const tag = el.tagName.toLowerCase();
+    const candidates = [];
+    if (el.id) candidates.push('#' + cssEscape(el.id));
+    for (const attr of ['data-testid', 'data-test', 'data-cy', 'name', 'aria-label', 'placeholder', 'role']) {
+      const value = el.getAttribute(attr);
+      if (value) {
+        const escaped = String(value).replace(/"/g, '\\"');
+        candidates.push(tag + '[' + attr + '="' + escaped + '"]');
+        candidates.push('[' + attr + '="' + escaped + '"]');
+      }
+    }
+    if (el.classList && el.classList.length > 0) {
+      const classes = Array.from(el.classList).slice(0, 3).map(cssEscape);
+      if (classes.length > 0) candidates.push(tag + '.' + classes.join('.'));
+    }
+    candidates.push(cssSelector(el));
+    return uniqueValues(candidates);
+  }
+
+  function xpathLiteral(value) {
+    const text = String(value || '');
+    if (!text.includes('"')) return '"' + text + '"';
+    if (!text.includes("'")) return "'" + text + "'";
+    return 'concat("' + text.replace(/"/g, '", ' + "'" + '"' + "'" + ', "') + '")';
+  }
+
+  function xpathCandidates(el) {
+    if (!el || el.nodeType !== 1) return [];
+    const candidates = [];
+    if (el.id) candidates.push('//*[@id=' + xpathLiteral(el.id) + ']');
+    for (const attr of ['data-testid', 'data-test', 'data-cy', 'name', 'aria-label', 'placeholder']) {
+      const value = el.getAttribute(attr);
+      if (value) candidates.push('//' + el.tagName.toLowerCase() + '[@' + attr + '=' + xpathLiteral(value) + ']');
+    }
+    candidates.push(xpath(el));
+    return uniqueValues(candidates);
+  }
+
+  function rectPayload(el, index) {
+    const rect = el.getBoundingClientRect();
+    return {
+      index,
+      x: rect.x,
+      y: rect.y,
+      width: rect.width,
+      height: rect.height,
+      top: rect.top,
+      left: rect.left,
+      right: rect.right,
+      bottom: rect.bottom,
+      centerX: rect.left + rect.width / 2,
+      centerY: rect.top + rect.height / 2,
+      pageX: rect.left + window.scrollX,
+      pageY: rect.top + window.scrollY,
+      text: textOf(el)
+    };
+  }
+
+  function cssMatches(selector) {
+    try {
+      const elements = Array.from(document.querySelectorAll(selector));
+      return {
+        count: elements.length,
+        rects: elements.slice(0, 8).map((item, index) => rectPayload(item, index + 1))
+      };
+    } catch (_) {
+      return { count: 0, rects: [] };
+    }
+  }
+
+  function xpathMatches(selector) {
+    try {
+      const snapshot = document.evaluate(selector, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+      const rects = [];
+      for (let index = 0; index < Math.min(snapshot.snapshotLength, 8); index += 1) {
+        const item = snapshot.snapshotItem(index);
+        if (item && item.nodeType === 1) rects.push(rectPayload(item, index + 1));
+      }
+      return { count: snapshot.snapshotLength, rects };
+    } catch (_) {
+      return { count: 0, rects: [] };
+    }
+  }
+
+  function selectorCandidates(el) {
+    const candidates = [];
+    for (const selector of cssSelectorCandidates(el).slice(0, 6)) {
+      const matches = cssMatches(selector);
+      candidates.push({
+        kind: 'cssSelector',
+        label: matches.count === 1 ? 'CSS 唯一匹配' : 'CSS 多匹配',
+        selector,
+        count: matches.count,
+        rects: matches.rects
+      });
+    }
+    for (const selector of xpathCandidates(el).slice(0, 4)) {
+      const matches = xpathMatches(selector);
+      candidates.push({
+        kind: 'xpath',
+        label: matches.count === 1 ? 'XPath 唯一匹配' : 'XPath 多匹配',
+        selector,
+        count: matches.count,
+        rects: matches.rects
+      });
+    }
+    return candidates.slice(0, 10);
+  }
+
   function moveOverlay(el) {
     if (!el || el === box || el === tip || el === style) return;
     const rect = el.getBoundingClientRect();
@@ -1888,8 +2081,13 @@ func rpaElementSelectorInjectionScript() string {
         top: rect.top,
         left: rect.left,
         right: rect.right,
-        bottom: rect.bottom
-      }
+        bottom: rect.bottom,
+        centerX: rect.left + rect.width / 2,
+        centerY: rect.top + rect.height / 2,
+        pageX: rect.left + window.scrollX,
+        pageY: rect.top + window.scrollY
+      },
+      selectorCandidates: selectorCandidates(el)
     };
     window.__lemonRpaSelectorStop();
   }

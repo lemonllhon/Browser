@@ -141,6 +141,10 @@ func rpaElementSelectorResultToProto(input *RpaElementSelectorResult) protoipc.R
 	if data, err := json.Marshal(input.BoundingRect); err == nil {
 		boundingRectJSON = string(data)
 	}
+	candidatesJSON := "[]"
+	if data, err := json.Marshal(input.SelectorCandidates); err == nil {
+		candidatesJSON = string(data)
+	}
 	return protoipc.RpaElementSelectorResult{
 		Picked:           input.Picked,
 		TagName:          input.TagName,
@@ -152,6 +156,7 @@ func rpaElementSelectorResultToProto(input *RpaElementSelectorResult) protoipc.R
 		PageURL:          input.PageURL,
 		PageTitle:        input.PageTitle,
 		BoundingRectJSON: boundingRectJSON,
+		CandidatesJSON:   candidatesJSON,
 	}
 }
 

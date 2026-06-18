@@ -62,6 +62,7 @@ type RpaElementSelectorResult struct {
 	PageURL          string
 	PageTitle        string
 	BoundingRectJSON string
+	CandidatesJSON   string
 }
 
 func EncodeRpaDesignerWindowOpenRequest(message RpaDesignerWindowOpenRequest) []byte {
@@ -282,6 +283,7 @@ func EncodeRpaElementSelectorResult(message RpaElementSelectorResult) []byte {
 	out = appendStringField(out, 8, message.PageURL)
 	out = appendStringField(out, 9, message.PageTitle)
 	out = appendStringField(out, 10, message.BoundingRectJSON)
+	out = appendStringField(out, 11, message.CandidatesJSON)
 	return out
 }
 
@@ -337,6 +339,10 @@ func DecodeRpaElementSelectorResult(payload []byte) (RpaElementSelectorResult, e
 		case 10:
 			text, err := consumeStringValue(wireType, value)
 			result.BoundingRectJSON = text
+			return err
+		case 11:
+			text, err := consumeStringValue(wireType, value)
+			result.CandidatesJSON = text
 			return err
 		default:
 			return nil

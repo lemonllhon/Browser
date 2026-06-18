@@ -229,6 +229,13 @@ type WorkflowParameterItem = {
   data: WorkflowNodeConfig
 }
 
+type ElementSelectorState = {
+  profileId: string
+  targetUrl: string
+  session: ProtoRpaDesignerSessionInfo | null
+  result: ProtoRpaElementSelectorResult | null
+}
+
 type SelectorValueKind = 'cssSelector' | 'xpath'
 
 type SelectorWriteTarget = {
@@ -1200,6 +1207,12 @@ export function RpaDesignerPage() {
   const [runProfileId, setRunProfileId] = useState('')
   const [runTargetUrl, setRunTargetUrl] = useState('about:blank')
   const [designerRun, setDesignerRun] = useState<ProtoRpaDesignerRunResult | null>(null)
+  const [elementSelector, setElementSelector] = useState<ElementSelectorState>({
+    profileId: '',
+    targetUrl: 'about:blank',
+    session: null,
+    result: null,
+  })
   const activeTabMeta = useMemo(() => designerTabs.find(tab => tab.key === activeTab) || designerTabs[0], [activeTab])
   const runProfileOptions = useMemo(() => [
     { value: '', label: profiles.length > 0 ? '选择运行实例' : '暂无实例' },
@@ -1222,6 +1235,24 @@ export function RpaDesignerPage() {
       setRunProfileId(profiles[0].profileId)
     }
   }, [profiles, runProfileId])
+
+  useEffect(() => {
+    if (!elementSelector.profileId && profiles.length > 0) {
+      setElementSelector(current => ({ ...current, profileId: profiles[0].profileId }))
+    }
+  }, [elementSelector.profileId, profiles])
+
+  useEffect(() => {
+    if (!elementSelector.session || elementSelector.session.profileId === elementSelector.profileId) return
+    setElementSelector(current => ({ ...current, session: null, result: null }))
+  }, [elementSelector.profileId, elementSelector.session])
+
+  useEffect(() => {
+    if (!elementSelector.session?.profileId) return
+    const profile = profiles.find(item => item.profileId === elementSelector.session?.profileId)
+    if (!profile || profile.running) return
+    setElementSelector(current => ({ ...current, session: null, result: null }))
+  }, [elementSelector.session?.profileId, profiles])
 
   const activeWorkflow = useMemo(() => workflows.find(item => item.workflowId === workflowId) || null, [workflowId, workflows])
   const filteredWorkflows = useMemo(() => {
@@ -1593,6 +1624,8 @@ export function RpaDesignerPage() {
             {activeTab === 'elementSelector' ? (
               <ElementSelectorPanel
                 selectedNode={selectedNode}
+                selectorState={elementSelector}
+                onSelectorStateChange={patch => setElementSelector(current => ({ ...current, ...patch }))}
                 onDefinitionChange={updateDefinition}
               />
             ) : null}
@@ -2535,7 +2568,6 @@ function DesignerCanvas({
                               </span>
                             </span>
                             <span className="mt-1 flex flex-wrap items-center gap-1">
-                              <span className="rounded bg-[var(--color-accent-muted)] px-1.5 py-0.5 text-[10px] text-[var(--color-accent)]">{template.registryStatus === 'aligned' ? 'Automa 已对齐' : '兼容映射'}</span>
                               <span className="rounded bg-[var(--color-bg-secondary)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-muted)]">{template.editComponent}</span>
                             </span>
                           </span>
@@ -4356,16 +4388,17 @@ function WorkflowCreateModal({
 
 function ElementSelectorPanel({
   selectedNode,
+  selectorState,
+  onSelectorStateChange,
   onDefinitionChange,
 }: {
   selectedNode: WorkflowNode | null
+  selectorState: ElementSelectorState
+  onSelectorStateChange: (patch: Partial<ElementSelectorState>) => void
   onDefinitionChange: DefinitionChangeHandler
 }) {
   const { profiles, loading } = useBrowserSharedData(['profiles'])
-  const [profileId, setProfileId] = useState('')
-  const [targetUrl, setTargetUrl] = useState('about:blank')
-  const [session, setSession] = useState<ProtoRpaDesignerSessionInfo | null>(null)
-  const [result, setResult] = useState<ProtoRpaElementSelectorResult | null>(null)
+  const { profileId, targetUrl, session, result } = selectorState
   const [busyAction, setBusyAction] = useState<'connect' | 'start' | 'stop' | 'refresh' | null>(null)
   const selectorTargets = useMemo(() => selectorWriteTargetsForNode(selectedNode), [selectedNode])
   const [selectedTargetKey, setSelectedTargetKey] = useState('')
@@ -4382,17 +4415,6 @@ function ElementSelectorPanel({
     () => profiles.find(profile => profile.profileId === profileId) || null,
     [profiles, profileId],
   )
-
-  useEffect(() => {
-    if (!profileId && profiles.length > 0) {
-      setProfileId(profiles[0].profileId)
-    }
-  }, [profileId, profiles])
-
-  useEffect(() => {
-    setSession(null)
-    setResult(null)
-  }, [profileId])
 
   useEffect(() => {
     setSelectedTargetKey(selectorTargets[0]?.key || '')
@@ -4412,7 +4434,7 @@ function ElementSelectorPanel({
       return null
     }
     const info = await startRpaDesignerSession({ profileId, targetUrl })
-    setSession(info)
+    onSelectorStateChange({ session: info })
     return info
   }
 
@@ -4434,8 +4456,7 @@ function ElementSelectorPanel({
       const currentSession = session?.connected ? session : await connectDesignerSession()
       if (!currentSession?.profileId) return
       const info = await startRpaElementSelector(currentSession.profileId)
-      setSession(info)
-      setResult(null)
+      onSelectorStateChange({ session: info, result: null })
       toast.info('元素拾取已启动')
     } catch (error) {
       toast.error(errorToMessage(error, '启动元素拾取失败'))
@@ -4450,7 +4471,7 @@ function ElementSelectorPanel({
     try {
       setBusyAction('stop')
       const info = await stopRpaElementSelector(activeProfileId)
-      setSession(info)
+      onSelectorStateChange({ session: info, result: null })
       toast.success('元素拾取已停止')
     } catch (error) {
       toast.error(errorToMessage(error, '停止元素拾取失败'))
@@ -4464,13 +4485,17 @@ function ElementSelectorPanel({
     try {
       if (!silent) setBusyAction('refresh')
       const nextResult = await getRpaElementSelectorResult(activeProfileId)
-      setResult(nextResult)
+      onSelectorStateChange({ result: nextResult })
       if (nextResult.picked) {
-        setSession(prev => prev ? { ...prev, selectorActive: false } : prev)
+        onSelectorStateChange({ session: session ? { ...session, selectorActive: false } : session })
         if (silent) toast.success('已拾取页面元素')
       }
     } catch (error) {
-      if (!silent) toast.error(errorToMessage(error, '获取拾取结果失败'))
+      const message = errorToMessage(error, '获取拾取结果失败')
+      if (message.includes('实例未运行') || message.includes('debug port') || message.includes('CDP')) {
+        onSelectorStateChange({ session: null, result: null })
+      }
+      if (!silent) toast.error(message)
     } finally {
       if (!silent) setBusyAction(null)
     }
@@ -4486,7 +4511,7 @@ function ElementSelectorPanel({
     }
   }
 
-  const handleApplySelector = (kind: SelectorValueKind) => {
+  const handleApplySelector = (kind: SelectorValueKind, overrideSelector = '') => {
     if (!selectedNode || !selectorResult) {
       toast.warning('请先选择节点并拾取元素')
       return
@@ -4496,7 +4521,7 @@ function ElementSelectorPanel({
       toast.warning('当前节点没有可回填的 selector 字段')
       return
     }
-    const selectorValue = kind === 'xpath' ? selectorResult.xpath : selectorResult.cssSelector
+    const selectorValue = overrideSelector || (kind === 'xpath' ? selectorResult.xpath : selectorResult.cssSelector)
     if (!selectorValue) {
       toast.warning(kind === 'xpath' ? '当前结果没有 XPath' : '当前结果没有 CSS Selector')
       return
@@ -4529,7 +4554,7 @@ function ElementSelectorPanel({
           <FormItem label="RPA 专用实例">
             <Select
               value={profileId}
-              onChange={event => setProfileId(event.target.value)}
+              onChange={event => onSelectorStateChange({ profileId: event.target.value, session: null, result: null })}
               disabled={loading.profiles || busyAction !== null}
               options={profileOptions}
             />
@@ -4538,7 +4563,7 @@ function ElementSelectorPanel({
             <div className="flex gap-2">
               <Input
                 value={targetUrl}
-                onChange={event => setTargetUrl(event.target.value)}
+                onChange={event => onSelectorStateChange({ targetUrl: event.target.value })}
                 placeholder="about:blank 或 https://example.com"
                 disabled={busyAction !== null || selectorActive}
               />
@@ -4667,7 +4692,7 @@ function SelectorResultPanel({
   selectedTargetKey: string
   onTargetChange: (key: string) => void
   onCopy: (value: string, label: string) => Promise<void>
-  onApplySelector: (kind: SelectorValueKind) => void
+  onApplySelector: (kind: SelectorValueKind, selector?: string) => void
 }) {
   if (!result) {
     return (
@@ -4705,6 +4730,7 @@ function SelectorResultPanel({
 
       <SelectorCopyLine label="CSS Selector" value={result.cssSelector} onCopy={onCopy} />
       <SelectorCopyLine label="XPath" value={result.xpath} onCopy={onCopy} />
+      <SelectorCandidateList candidates={result.selectorCandidates || []} onCopy={onCopy} onApplySelector={onApplySelector} />
 
       <div className="rounded-lg bg-[var(--color-bg-secondary)] p-3">
         <div className="text-xs font-medium text-[var(--color-text-secondary)]">文本</div>
@@ -4734,7 +4760,7 @@ function SelectorWriteBackPanel({
   targets: SelectorWriteTarget[]
   selectedTargetKey: string
   onTargetChange: (key: string) => void
-  onApplySelector: (kind: SelectorValueKind) => void
+  onApplySelector: (kind: SelectorValueKind, selector?: string) => void
 }) {
   const selectedTarget = targets.find(target => target.key === selectedTargetKey) || targets[0] || null
   const targetOptions = targets.map(target => ({ value: target.key, label: target.label }))
@@ -4777,6 +4803,69 @@ function SelectorWriteBackPanel({
           请先回到工作流画布选择一个带选择器配置的节点，例如点击元素、获取文本、表单、悬停元素、上传文件、元素存在或循环元素。
         </div>
       )}
+    </div>
+  )
+}
+
+function SelectorCandidateList({
+  candidates,
+  onCopy,
+  onApplySelector,
+}: {
+  candidates: ProtoRpaElementSelectorResult['selectorCandidates']
+  onCopy: (value: string, label: string) => Promise<void>
+  onApplySelector: (kind: SelectorValueKind, selector?: string) => void
+}) {
+  if (!candidates.length) return null
+
+  return (
+    <div className="rounded-lg border border-[var(--color-border-muted)] p-3">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <div>
+          <div className="text-xs font-medium text-[var(--color-text-secondary)]">候选选择器与坐标</div>
+          <div className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">用于页面重开后比对多个可能位置</div>
+        </div>
+        <Badge variant="info">{candidates.length} 个</Badge>
+      </div>
+      <div className="space-y-2">
+        {candidates.map((candidate, index) => {
+          const kind = selectorCandidateKind(candidate.kind)
+          return (
+            <div key={`${candidate.kind}-${candidate.selector}-${index}`} className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-2">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <Badge variant={candidate.count === 1 ? 'success' : 'warning'} size="sm">{candidate.count || 0} 个匹配</Badge>
+                    <span className="text-xs font-medium text-[var(--color-text-primary)]">{candidate.label || selectorKindText(kind)}</span>
+                  </div>
+                  <code className="mt-1 block max-h-16 overflow-auto break-all rounded bg-[var(--color-bg-surface)] px-2 py-1 text-[11px] text-[var(--color-text-primary)]">
+                    {candidate.selector}
+                  </code>
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  <Button size="sm" variant="ghost" onClick={() => void onCopy(candidate.selector, candidate.label || selectorKindText(kind))}>
+                    <Copy className="h-3.5 w-3.5" />
+                    复制
+                  </Button>
+                  <Button size="sm" variant="secondary" onClick={() => onApplySelector(kind, candidate.selector)}>
+                    <MousePointer2 className="h-3.5 w-3.5" />
+                    回填
+                  </Button>
+                </div>
+              </div>
+              <div className="mt-2 grid gap-1.5">
+                {candidate.rects.length > 0 ? candidate.rects.map((rect, rectIndex) => (
+                  <div key={rectIndex} className="rounded bg-[var(--color-bg-surface)] px-2 py-1 text-[11px] leading-5 text-[var(--color-text-muted)]">
+                    {selectorRectSummary(rect)}
+                  </div>
+                )) : (
+                  <div className="rounded bg-[var(--color-bg-surface)] px-2 py-1 text-[11px] text-[var(--color-text-muted)]">暂无可见坐标</div>
+                )}
+              </div>
+            </div>
+          )
+        })}
+      </div>
     </div>
   )
 }
@@ -5604,6 +5693,28 @@ function formatRectValue(value: number | string | boolean | null | undefined): s
   if (typeof value === 'number') return Number.isInteger(value) ? String(value) : value.toFixed(2)
   if (value === null || value === undefined) return ''
   return String(value)
+}
+
+function selectorCandidateKind(value: string): SelectorValueKind {
+  return value === 'xpath' ? 'xpath' : 'cssSelector'
+}
+
+function selectorKindText(value: SelectorValueKind): string {
+  return value === 'xpath' ? 'XPath' : 'CSS Selector'
+}
+
+function selectorRectSummary(rect: Record<string, number | string>): string {
+  const index = formatRectValue(rect.index ?? '')
+  const left = formatRectValue(rect.left ?? rect.x ?? '')
+  const top = formatRectValue(rect.top ?? rect.y ?? '')
+  const pageX = formatRectValue(rect.pageX ?? '')
+  const pageY = formatRectValue(rect.pageY ?? '')
+  const width = formatRectValue(rect.width ?? '')
+  const height = formatRectValue(rect.height ?? '')
+  const text = String(rect.text || '').trim()
+  const prefix = index ? `#${index} ` : ''
+  const position = `视口(${left}, ${top}) / 页面(${pageX || '-'}, ${pageY || '-'}) / ${width} x ${height}`
+  return text ? `${prefix}${position} / ${text}` : `${prefix}${position}`
 }
 
 function formatDesignerDateTime(value: string) {

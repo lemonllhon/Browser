@@ -62,6 +62,15 @@ export type ProtoRpaElementSelectorResult = {
   pageUrl: string
   pageTitle: string
   boundingRect: Record<string, number | string>
+  selectorCandidates: ProtoRpaElementSelectorCandidate[]
+}
+
+export type ProtoRpaElementSelectorCandidate = {
+  kind: 'cssSelector' | 'xpath' | string
+  label: string
+  selector: string
+  count: number
+  rects: Array<Record<string, number | string>>
 }
 
 export type ProtoRpaDesignerRunStatus = 'running' | 'success' | 'failed' | 'cancelled' | 'paused'
@@ -241,6 +250,7 @@ export function decodeRpaElementSelectorResult(payload: Uint8Array): ProtoRpaEle
     pageUrl: '',
     pageTitle: '',
     boundingRect: {},
+    selectorCandidates: [],
   }
 
   for (const field of readFields(payload)) {
@@ -281,6 +291,9 @@ export function decodeRpaElementSelectorResult(payload: Uint8Array): ProtoRpaEle
           break
         case 10:
           result.boundingRect = parseBoundingRect(text)
+          break
+        case 11:
+          result.selectorCandidates = parseSelectorCandidates(text)
           break
       }
     }
@@ -385,5 +398,27 @@ function parseBoundingRect(text: string): Record<string, number | string> {
     return value as Record<string, number | string>
   } catch {
     return {}
+  }
+}
+
+function parseSelectorCandidates(text: string): ProtoRpaElementSelectorCandidate[] {
+  if (!text) return []
+  try {
+    const value = JSON.parse(text)
+    if (!Array.isArray(value)) return []
+    return value.map(item => {
+      const raw = item && typeof item === 'object' ? item as Record<string, unknown> : {}
+      return {
+        kind: typeof raw.kind === 'string' ? raw.kind : '',
+        label: typeof raw.label === 'string' ? raw.label : '',
+        selector: typeof raw.selector === 'string' ? raw.selector : '',
+        count: Number(raw.count || 0),
+        rects: Array.isArray(raw.rects)
+          ? raw.rects.map(rect => rect && typeof rect === 'object' && !Array.isArray(rect) ? rect as Record<string, number | string> : {})
+          : [],
+      }
+    }).filter(item => item.selector)
+  } catch {
+    return []
   }
 }
