@@ -15,6 +15,7 @@ func registerProtoRpaDesignerHandlers(app *App, dispatcher *protoipc.Dispatcher)
 	dispatcher.Register(protoipc.MethodRpaDesignerSelectorStart, app.handleProtoRpaDesignerSelectorStart)
 	dispatcher.Register(protoipc.MethodRpaDesignerSelectorResultGet, app.handleProtoRpaDesignerSelectorResultGet)
 	dispatcher.Register(protoipc.MethodRpaDesignerSelectorStop, app.handleProtoRpaDesignerSelectorStop)
+	dispatcher.Register(protoipc.MethodRpaDesignerRun, app.handleProtoRpaDesignerRun)
 }
 
 func (a *App) handleProtoRpaDesignerWindowOpen(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
@@ -89,6 +90,31 @@ func (a *App) handleProtoRpaDesignerSelectorStop(ctx context.Context, request pr
 		return nil, protoRpaDesignerOperationError("停止元素拾取失败", err)
 	}
 	return protoipc.EncodeRpaDesignerSessionInfo(rpaDesignerSessionInfoToProto(session)), nil
+}
+
+func (a *App) handleProtoRpaDesignerRun(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	if rpcErr := a.ensureProtoBrowserReady(ctx); rpcErr != nil {
+		return nil, rpcErr
+	}
+	input, err := protoipc.DecodeRpaDesignerRunRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerRunRequest 解码失败", err)
+	}
+	result, err := a.RpaDesignerRun(ctx, RpaDesignerRunInput{
+		ProfileID:      input.ProfileID,
+		TargetURL:      input.TargetURL,
+		DefinitionJSON: input.DefinitionJSON,
+		StartNodeID:    input.StartNodeID,
+		RunMode:        input.RunMode,
+	})
+	if err != nil {
+		return nil, protoRpaDesignerOperationError("Designer 试运行失败", err)
+	}
+	resultJSON, err := json.Marshal(result)
+	if err != nil {
+		return nil, protoRpaDesignerOperationError("Designer 试运行结果编码失败", err)
+	}
+	return protoipc.EncodeRpaDesignerRunResponse(protoipc.RpaDesignerRunResponse{ResultJSON: string(resultJSON)}), nil
 }
 
 func rpaDesignerSessionInfoToProto(input *RpaDesignerSessionInfo) protoipc.RpaDesignerSessionInfo {

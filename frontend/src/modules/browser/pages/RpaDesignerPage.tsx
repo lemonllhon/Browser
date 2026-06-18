@@ -3,12 +3,14 @@ import { useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowLeft,
   ArrowLeftRight,
+  BookOpen,
   Blocks,
   Bell,
   Braces,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  CircleDot,
   Clipboard as ClipboardIcon,
   Clock,
   Code2,
@@ -28,6 +30,7 @@ import {
   MousePointer2,
   Package,
   Pencil,
+  Pin,
   Play,
   Plus,
   Power,
@@ -41,6 +44,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Square,
+  Star,
   Table2,
   Timer,
   Trash2,
@@ -56,11 +60,15 @@ import {
   deleteRpaWorkflow,
   getRpaElementSelectorResult,
   listRpaWorkflows,
+  runRpaDesignerWorkflow,
   startRpaDesignerSession,
   startRpaElementSelector,
   stopRpaElementSelector,
   updateRpaWorkflow,
   type ProtoRpaDesignerSessionInfo,
+  type ProtoRpaDesignerRunMode,
+  type ProtoRpaDesignerRunResult,
+  type ProtoRpaDesignerStepLog,
   type ProtoRpaElementSelectorResult,
   type ProtoRpaWorkflow,
   type ProtoRpaWorkflowInput,
@@ -93,6 +101,11 @@ type WorkflowEdge = {
   id: string
   source: string
   target: string
+  label?: string
+  condition?: string
+  edgeType?: WorkflowEdgeType
+  pathStrategy?: WorkflowEdgePathStrategy
+  description?: string
 }
 
 type WorkflowDefinition = {
@@ -176,6 +189,12 @@ type BlockTemplate = {
   icon: LucideIcon
   description: string
   defaultConfig: WorkflowNodeConfig
+  automaCategory: string
+  automaId: string
+  docsUrl: string
+  editComponent: string
+  runnerHandler: string
+  registryStatus: 'aligned' | 'compat'
 }
 
 type RenderedEdge = WorkflowEdge & {
@@ -185,6 +204,14 @@ type RenderedEdge = WorkflowEdge & {
   endY: number
   midX: number
   midY: number
+}
+
+type WorkflowEdgeType = 'normal' | 'success' | 'fallback' | 'condition-true' | 'condition-false'
+type WorkflowEdgePathStrategy = 'bezier' | 'straight' | 'step'
+
+type BlockLibraryPinnedState = {
+  favorites: string[]
+  pinned: string[]
 }
 
 type WorkflowTriggerItem = {
@@ -261,6 +288,7 @@ const designerTabs: DesignerTab[] = [
 
 const blockGroupOrder: BlockGroupKey[] = ['通用', '浏览器', 'Web 点击互动', '控制流', '数据']
 const canvasDropBlockMime = 'application/x-rpa-block'
+const blockLibraryStorageKey = 'trace:rpa-designer:block-library'
 const canvasWidth = 1320
 const canvasHeight = 900
 const workflowNodeWidth = 218
@@ -271,6 +299,18 @@ const workflowNodePortY = 54
 const minCanvasZoom = 0.5
 const maxCanvasZoom = 1.8
 const canvasZoomStep = 0.1
+const edgeTypeOptions = [
+  { value: 'normal', label: '普通连线' },
+  { value: 'success', label: '成功连线' },
+  { value: 'fallback', label: '失败 / fallback' },
+  { value: 'condition-true', label: '条件为真' },
+  { value: 'condition-false', label: '条件为假' },
+]
+const edgePathStrategyOptions = [
+  { value: 'bezier', label: '贝塞尔曲线' },
+  { value: 'straight', label: '直线' },
+  { value: 'step', label: '折线路径' },
+]
 const triggerConfigKeys = [
   'type',
   'interval',
@@ -1105,6 +1145,12 @@ function defineBlock(
       ...cloneConfig(automaBlockDefaults[type] || { disableBlock: false, description: '' }),
       ...defaultConfig,
     },
+    automaCategory: automaCategoryForGroup(group),
+    automaId: type,
+    docsUrl: automaDocsUrl(type),
+    editComponent: automaEditComponentName(type),
+    runnerHandler: automaRunnerHandlerName(type),
+    registryStatus: automaBlockDefaults[type] ? 'aligned' : 'compat',
   }
 }
 
@@ -1136,6 +1182,7 @@ function createStarterDefinition(): WorkflowDefinition {
 export function RpaDesignerPage() {
   const navigate = useNavigate()
   const { workflowId } = useParams()
+  const { profiles, loading: sharedLoading } = useBrowserSharedData(['profiles'])
   const [activeTab, setActiveTab] = useState<DesignerTabKey>('workflows')
   const [workflows, setWorkflows] = useState<ProtoRpaWorkflow[]>([])
   const [workflowsLoading, setWorkflowsLoading] = useState(true)
@@ -1150,7 +1197,17 @@ export function RpaDesignerPage() {
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle')
   const [actionBusy, setActionBusy] = useState('')
   const [designerNavCollapsed, setDesignerNavCollapsed] = useState(false)
+  const [runProfileId, setRunProfileId] = useState('')
+  const [runTargetUrl, setRunTargetUrl] = useState('about:blank')
+  const [designerRun, setDesignerRun] = useState<ProtoRpaDesignerRunResult | null>(null)
   const activeTabMeta = useMemo(() => designerTabs.find(tab => tab.key === activeTab) || designerTabs[0], [activeTab])
+  const runProfileOptions = useMemo(() => [
+    { value: '', label: profiles.length > 0 ? '选择运行实例' : '暂无实例' },
+    ...profiles.map(profile => ({
+      value: profile.profileId,
+      label: `${profile.profileName || profile.profileId}${profile.running ? ' / 运行中' : ' / 可启动'}`,
+    })),
+  ], [profiles])
 
   useEffect(() => {
     definitionRef.current = definition
@@ -1159,6 +1216,12 @@ export function RpaDesignerPage() {
   useEffect(() => {
     void loadWorkflows()
   }, [])
+
+  useEffect(() => {
+    if (!runProfileId && profiles.length > 0) {
+      setRunProfileId(profiles[0].profileId)
+    }
+  }, [profiles, runProfileId])
 
   const activeWorkflow = useMemo(() => workflows.find(item => item.workflowId === workflowId) || null, [workflowId, workflows])
   const filteredWorkflows = useMemo(() => {
@@ -1174,6 +1237,7 @@ export function RpaDesignerPage() {
       setSelectedNodeId('')
       setSaveStatus('idle')
       setDesignerNavCollapsed(false)
+      setDesignerRun(null)
       return
     }
     setDesignerNavCollapsed(true)
@@ -1183,6 +1247,7 @@ export function RpaDesignerPage() {
     setDefinitionHistory({ past: [], future: [] })
     setSelectedNodeId(parsed.nodes[0]?.id || '')
     setSaveStatus('saved')
+    setDesignerRun(null)
   }, [activeWorkflow, workflowId])
 
   async function loadWorkflows(showToast = false) {
@@ -1321,6 +1386,51 @@ export function RpaDesignerPage() {
     }
   }
 
+  async function runDesignerWorkflow(runMode: ProtoRpaDesignerRunMode = 'workflow', startNodeId = '') {
+    if (!activeWorkflow) {
+      toast.warning('请先创建或打开一个工作流')
+      return
+    }
+    if ((runMode === 'from-node' || runMode === 'single-node') && !startNodeId) {
+      toast.warning('请先选择要运行的节点')
+      return
+    }
+    if (!runProfileId) {
+      toast.warning('请选择 Designer 试运行实例')
+      return
+    }
+    setActionBusy('designer-run')
+    try {
+      const result = await runRpaDesignerWorkflow({
+        profileId: runProfileId,
+        targetUrl: runTargetUrl,
+        definitionJson: stringifyWorkflowDefinition(definition),
+        startNodeId,
+        runMode,
+      })
+      setDesignerRun(result)
+      setActiveTab('logs')
+      const failedStep = result.steps.find(step => step.status === 'failed')
+      const pausedStep = result.steps.find(step => step.status === 'paused')
+      if (failedStep?.nodeId) {
+        setSelectedNodeId(failedStep.nodeId)
+      } else if (pausedStep?.nodeId) {
+        setSelectedNodeId(pausedStep.nodeId)
+      }
+      if (result.status === 'success') {
+        toast.success(designerRunCompleteText(runMode))
+      } else if (result.status === 'paused') {
+        toast.warning(result.error || String(pausedStep?.output?.['reason'] || '') || 'Designer 已在断点暂停')
+      } else {
+        toast.error(result.error || failedStep?.error || 'Designer 试运行失败')
+      }
+    } catch (error) {
+      toast.error(errorToMessage(error, 'Designer 试运行失败'))
+    } finally {
+      setActionBusy('')
+    }
+  }
+
   const selectedNode = useMemo(
     () => definition.nodes.find(node => node.id === selectedNodeId) || null,
     [definition.nodes, selectedNodeId],
@@ -1410,7 +1520,27 @@ export function RpaDesignerPage() {
                   <Button size="sm" variant="secondary" onClick={redoDefinitionChange} disabled={definitionHistory.future.length === 0}>
                     重做
                   </Button>
-                  <Button size="sm" variant="secondary" onClick={() => toast.info('Designer 试运行将在 Phase 5 接入')}>
+                  <Select
+                    className="w-[180px]"
+                    value={runProfileId}
+                    onChange={event => setRunProfileId(event.target.value)}
+                    disabled={sharedLoading.profiles || actionBusy === 'designer-run'}
+                    options={runProfileOptions}
+                    title="Designer 试运行实例"
+                  />
+                  <Input
+                    className="w-[220px]"
+                    value={runTargetUrl}
+                    onChange={event => setRunTargetUrl(event.target.value)}
+                    placeholder="about:blank 或 https://example.com"
+                    disabled={actionBusy === 'designer-run'}
+                    title="试运行目标页面"
+                  />
+                  <Button size="sm" variant="secondary" onClick={() => void runDesignerWorkflow('from-node', selectedNodeId)} loading={actionBusy === 'designer-run'} disabled={!runProfileId || !selectedNodeId}>
+                    <Play className="h-3.5 w-3.5" />
+                    从当前节点
+                  </Button>
+                  <Button size="sm" variant="secondary" onClick={() => void runDesignerWorkflow()} loading={actionBusy === 'designer-run'} disabled={!runProfileId}>
                     <Play className="h-3.5 w-3.5" />
                     试运行
                   </Button>
@@ -1434,6 +1564,7 @@ export function RpaDesignerPage() {
                 loading={workflowsLoading}
                 activeWorkflow={activeWorkflow}
                 definition={definition}
+                designerRun={designerRun}
                 selectedNode={selectedNode}
                 selectedNodeId={selectedNodeId}
                 connectSourceId={connectSourceId}
@@ -1448,12 +1579,16 @@ export function RpaDesignerPage() {
                 onSelectNode={setSelectedNodeId}
                 onConnectSourceChange={setConnectSourceId}
                 onSaveMeta={saveWorkflow}
+                onRunNode={nodeId => void runDesignerWorkflow('single-node', nodeId)}
               />
             ) : null}
             {activeTab === 'packages' ? <PackagesPanel /> : null}
             {activeTab === 'plans' ? <PlansPanel /> : null}
             {activeTab === 'storage' ? <StoragePanel definition={definition} /> : null}
-            {activeTab === 'logs' ? <LogsPanel /> : null}
+            {activeTab === 'logs' ? <LogsPanel run={designerRun} onSelectNode={nodeId => {
+              setSelectedNodeId(nodeId)
+              setActiveTab('workflows')
+            }} /> : null}
             {activeTab === 'settings' ? <SettingsPanel /> : null}
             {activeTab === 'elementSelector' ? (
               <ElementSelectorPanel
@@ -1491,6 +1626,7 @@ function WorkflowsPanel({
   loading,
   activeWorkflow,
   definition,
+  designerRun,
   selectedNode,
   selectedNodeId,
   connectSourceId,
@@ -1505,11 +1641,13 @@ function WorkflowsPanel({
   onSelectNode,
   onConnectSourceChange,
   onSaveMeta,
+  onRunNode,
 }: {
   workflows: ProtoRpaWorkflow[]
   loading: boolean
   activeWorkflow: ProtoRpaWorkflow | null
   definition: WorkflowDefinition
+  designerRun: ProtoRpaDesignerRunResult | null
   selectedNode: WorkflowNode | null
   selectedNodeId: string
   connectSourceId: string
@@ -1524,6 +1662,7 @@ function WorkflowsPanel({
   onSelectNode: (nodeId: string) => void
   onConnectSourceChange: (nodeId: string) => void
   onSaveMeta: (input?: Partial<ProtoRpaWorkflowInput>) => Promise<void>
+  onRunNode: (nodeId: string) => void
 }) {
   if (loading) {
     return <EmptyDashboardState icon={<RefreshCw className="h-5 w-5 animate-spin" />} title="正在加载工作流" description="正在读取 SQLite 中的 RPA 工作流目录。" />
@@ -1543,6 +1682,7 @@ function WorkflowsPanel({
       <DesignerCanvas
         workflow={activeWorkflow}
         definition={definition}
+        designerRun={designerRun}
         selectedNodeId={selectedNodeId}
         connectSourceId={connectSourceId}
         onDefinitionChange={onDefinitionChange}
@@ -1550,6 +1690,7 @@ function WorkflowsPanel({
         onRedo={onRedo}
         onSelectNode={onSelectNode}
         onConnectSourceChange={onConnectSourceChange}
+        onRunNode={onRunNode}
       />
       <NodeConfigPanel
         workflow={activeWorkflow}
@@ -1661,6 +1802,7 @@ function WorkflowListPanel({
 function DesignerCanvas({
   workflow,
   definition,
+  designerRun,
   selectedNodeId,
   connectSourceId,
   onDefinitionChange,
@@ -1668,9 +1810,11 @@ function DesignerCanvas({
   onRedo,
   onSelectNode,
   onConnectSourceChange,
+  onRunNode,
 }: {
   workflow: ProtoRpaWorkflow | null
   definition: WorkflowDefinition
+  designerRun: ProtoRpaDesignerRunResult | null
   selectedNodeId: string
   connectSourceId: string
   onDefinitionChange: DefinitionChangeHandler
@@ -1678,6 +1822,7 @@ function DesignerCanvas({
   onRedo: () => void
   onSelectNode: (nodeId: string) => void
   onConnectSourceChange: (nodeId: string) => void
+  onRunNode: (nodeId: string) => void
 }) {
   const canvasRef = useRef<HTMLDivElement | null>(null)
   const dragStateRef = useRef<DragState | null>(null)
@@ -1687,24 +1832,26 @@ function DesignerCanvas({
   const [connectDrag, setConnectDrag] = useState<ConnectDragState | null>(null)
   const [blockSearch, setBlockSearch] = useState('')
   const [collapsedBlockGroups, setCollapsedBlockGroups] = useState<Set<BlockGroupKey>>(() => new Set())
+  const [blockLibraryPinned, setBlockLibraryPinned] = useState<BlockLibraryPinnedState>(() => loadBlockLibraryPinnedState())
   const [canvasZoom, setCanvasZoom] = useState(1)
   const [isCanvasPanning, setIsCanvasPanning] = useState(false)
   const [selectionBox, setSelectionBox] = useState<CanvasSelectionState | null>(null)
   const [selectedNodeIds, setSelectedNodeIds] = useState<Set<string>>(() => new Set())
   const [canvasViewport, setCanvasViewport] = useState<CanvasViewportState>({ scrollLeft: 0, scrollTop: 0, clientWidth: 0, clientHeight: 0 })
   const [selectedEdgeId, setSelectedEdgeId] = useState('')
+  const [editingEdgeId, setEditingEdgeId] = useState('')
   const [editingNodeId, setEditingNodeId] = useState('')
   const groupedBlocks = useMemo(() => {
     const query = blockSearch.trim().toLowerCase()
     return blockGroupOrder.map(group => ({
       group,
-      blocks: blockTemplates.filter(template => {
+      blocks: sortBlockTemplatesForLibrary(blockTemplates.filter(template => {
         if (template.group !== group) return false
         if (!query) return true
-        return [template.label, template.type, template.description].join(' ').toLowerCase().includes(query)
-      }),
+        return [template.label, template.type, template.description, template.automaCategory, template.editComponent, template.runnerHandler].join(' ').toLowerCase().includes(query)
+      }), blockLibraryPinned),
     })).filter(item => item.blocks.length > 0)
-  }, [blockSearch])
+  }, [blockLibraryPinned, blockSearch])
   const renderedEdges = useMemo(() => definition.edges.map(edge => {
     const source = definition.nodes.find(node => node.id === edge.source)
     const target = definition.nodes.find(node => node.id === edge.target)
@@ -1736,6 +1883,17 @@ function DesignerCanvas({
     () => renderedEdges.find(edge => edge.id === selectedEdgeId) || null,
     [renderedEdges, selectedEdgeId],
   )
+  const editingEdge = useMemo(
+    () => renderedEdges.find(edge => edge.id === editingEdgeId) || null,
+    [editingEdgeId, renderedEdges],
+  )
+  const runStepByNodeId = useMemo(() => {
+    const entries = new Map<string, ProtoRpaDesignerStepLog>()
+    for (const step of designerRun?.steps || []) {
+      if (step.nodeId) entries.set(step.nodeId, step)
+    }
+    return entries
+  }, [designerRun])
 
   function syncCanvasViewport() {
     const canvas = canvasRef.current
@@ -1799,7 +1957,7 @@ function DesignerCanvas({
       if (current.edges.some(edge => edge.source === source && edge.target === target)) return current
       return {
         ...current,
-        edges: [...current.edges, { id: `edge-${source}-${target}-${Date.now()}`, source, target }],
+        edges: [...current.edges, { id: `edge-${source}-${target}-${Date.now()}`, source, target, edgeType: 'normal', pathStrategy: 'bezier' }],
       }
     })
   }
@@ -1810,6 +1968,58 @@ function DesignerCanvas({
       edges: current.edges.filter(edge => edge.id !== edgeId),
     }))
     if (selectedEdgeId === edgeId) setSelectedEdgeId('')
+    if (editingEdgeId === edgeId) setEditingEdgeId('')
+  }
+
+  function updateEdge(edgeId: string, patch: Partial<WorkflowEdge>) {
+    onDefinitionChange(current => ({
+      ...current,
+      edges: current.edges.map(edge => edge.id === edgeId ? { ...edge, ...patch } : edge),
+    }))
+  }
+
+  function reconnectEdge(edgeId: string, source: string, target: string) {
+    if (!source || !target || source === target) {
+      toast.warning('连线起点和终点不能相同')
+      return
+    }
+    onDefinitionChange(current => {
+      const duplicate = current.edges.some(edge => edge.id !== edgeId && edge.source === source && edge.target === target)
+      if (duplicate) {
+        toast.warning('已存在相同起点和终点的连线')
+        return current
+      }
+      return {
+        ...current,
+        edges: current.edges.map(edge => edge.id === edgeId ? { ...edge, source, target } : edge),
+      }
+    })
+  }
+
+  function toggleBlockFavorite(type: string) {
+    setBlockLibraryPinned(current => {
+      const next = {
+        ...current,
+        favorites: toggleString(current.favorites, type),
+      }
+      saveBlockLibraryPinnedState(next)
+      return next
+    })
+  }
+
+  function toggleBlockPinned(type: string) {
+    setBlockLibraryPinned(current => {
+      const next = {
+        ...current,
+        pinned: toggleString(current.pinned, type),
+      }
+      saveBlockLibraryPinnedState(next)
+      return next
+    })
+  }
+
+  function openBlockDocs(template: BlockTemplate) {
+    window.open(template.docsUrl, '_blank', 'noopener,noreferrer')
   }
 
   function deleteNode(nodeId: string) {
@@ -1859,6 +2069,10 @@ function DesignerCanvas({
 
   function toggleNodeEnabled(node: WorkflowNode) {
     updateNodeConfig(node.id, 'disableBlock', !isNodeDisabled(node))
+  }
+
+  function toggleNodeBreakpoint(node: WorkflowNode) {
+    updateNodeConfig(node.id, 'debugBreakpoint', !isNodeBreakpoint(node))
   }
 
   function updateCanvasZoom(nextZoom: number, anchor?: { clientX: number; clientY: number }) {
@@ -1917,7 +2131,7 @@ function DesignerCanvas({
     return element.closest<HTMLElement>('[data-rpa-input-node-id]')?.dataset.rpaInputNodeId || ''
   }
 
-  function handleBlockDragStart(event: ReactDragEvent<HTMLButtonElement>, template: BlockTemplate) {
+  function handleBlockDragStart(event: ReactDragEvent<HTMLElement>, template: BlockTemplate) {
     event.dataTransfer.effectAllowed = 'copy'
     event.dataTransfer.setData(canvasDropBlockMime, template.type)
     event.dataTransfer.setData('text/plain', template.type)
@@ -2263,22 +2477,69 @@ function DesignerCanvas({
                   <div className="space-y-1">
                     {group.blocks.map(template => {
                       const Icon = template.icon
+                      const favorite = blockLibraryPinned.favorites.includes(template.type)
+                      const pinned = blockLibraryPinned.pinned.includes(template.type)
                       return (
-                        <button
+                        <div
                           key={template.type}
-                          type="button"
+                          role="button"
+                          tabIndex={0}
                           draggable
                           onDragStart={event => handleBlockDragStart(event, template)}
                           onClick={() => addNode(template)}
-                          className="flex w-full cursor-grab items-start gap-2 rounded-lg border border-[var(--color-border-muted)] px-2 py-2 text-left hover:bg-[var(--color-bg-muted)] active:cursor-grabbing"
-                          title={`${template.label}\n${template.type}\n${template.description}\n拖拽到画布可指定位置，点击可快速添加。`}
+                          onKeyDown={event => {
+                            if (event.key !== 'Enter' && event.key !== ' ') return
+                            event.preventDefault()
+                            addNode(template)
+                          }}
+                          className={[
+                            'flex w-full cursor-grab items-start gap-2 rounded-lg border px-2 py-2 text-left hover:bg-[var(--color-bg-muted)] active:cursor-grabbing',
+                            pinned ? 'border-[var(--color-warning)]/70 bg-[var(--color-warning)]/5' : 'border-[var(--color-border-muted)]',
+                          ].join(' ')}
+                          title={[
+                            template.label,
+                            template.type,
+                            template.description,
+                            `Automa 分类: ${template.automaCategory}`,
+                            `Edit 组件: ${template.editComponent}`,
+                            `Runner Handler: ${template.runnerHandler}`,
+                            `文档: ${template.docsUrl}`,
+                            '拖拽到画布可指定位置，点击可快速添加。',
+                          ].join('\n')}
                         >
                           <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" />
-                          <span className="min-w-0">
-                            <span className="block truncate text-xs font-medium text-[var(--color-text-primary)]">{template.label}</span>
-                            <span className="mt-0.5 block truncate font-mono text-[10px] text-[var(--color-text-muted)]">{template.type}</span>
+                          <span className="min-w-0 flex-1">
+                            <span className="flex min-w-0 items-start justify-between gap-1">
+                              <span className="min-w-0">
+                                <span className="block truncate text-xs font-medium text-[var(--color-text-primary)]">{template.label}</span>
+                                <span className="mt-0.5 block truncate font-mono text-[10px] text-[var(--color-text-muted)]">{template.type}</span>
+                              </span>
+                              <span className="flex shrink-0 items-center gap-0.5">
+                                <BlockLibraryIconButton
+                                  title={favorite ? '取消收藏' : '收藏'}
+                                  active={favorite}
+                                  onClick={() => toggleBlockFavorite(template.type)}
+                                >
+                                  <Star className="h-3 w-3" />
+                                </BlockLibraryIconButton>
+                                <BlockLibraryIconButton
+                                  title={pinned ? '取消置顶' : '置顶'}
+                                  active={pinned}
+                                  onClick={() => toggleBlockPinned(template.type)}
+                                >
+                                  <Pin className="h-3 w-3" />
+                                </BlockLibraryIconButton>
+                                <BlockLibraryIconButton title="打开 Automa 文档" onClick={() => openBlockDocs(template)}>
+                                  <BookOpen className="h-3 w-3" />
+                                </BlockLibraryIconButton>
+                              </span>
+                            </span>
+                            <span className="mt-1 flex flex-wrap items-center gap-1">
+                              <span className="rounded bg-[var(--color-accent-muted)] px-1.5 py-0.5 text-[10px] text-[var(--color-accent)]">{template.registryStatus === 'aligned' ? 'Automa 已对齐' : '兼容映射'}</span>
+                              <span className="rounded bg-[var(--color-bg-secondary)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-muted)]">{template.editComponent}</span>
+                            </span>
                           </span>
-                        </button>
+                        </div>
                       )
                     })}
                   </div>
@@ -2328,10 +2589,16 @@ function DesignerCanvas({
             <div className="absolute right-3 top-3 z-30 w-64 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3 text-xs shadow-lg">
               <div className="mb-2 flex items-center justify-between gap-2">
                 <span className="font-semibold text-[var(--color-text-primary)]">连线</span>
-                <Button size="sm" variant="ghost" className="h-7 px-2 text-red-500 hover:text-red-600" onClick={() => deleteEdge(selectedEdge.id)}>
-                  <Trash2 className="h-3.5 w-3.5" />
-                  删除
-                </Button>
+                <span className="flex items-center gap-1">
+                  <Button size="sm" variant="ghost" className="h-7 px-2" onClick={() => setEditingEdgeId(selectedEdge.id)}>
+                    <Settings className="h-3.5 w-3.5" />
+                    编辑
+                  </Button>
+                  <Button size="sm" variant="ghost" className="h-7 px-2 text-red-500 hover:text-red-600" onClick={() => deleteEdge(selectedEdge.id)}>
+                    <Trash2 className="h-3.5 w-3.5" />
+                    删除
+                  </Button>
+                </span>
               </div>
               <div className="space-y-1.5 text-[var(--color-text-muted)]">
                 <div className="flex items-center justify-between gap-2">
@@ -2342,6 +2609,20 @@ function DesignerCanvas({
                   <span>到</span>
                   <span className="truncate font-medium text-[var(--color-text-primary)]">{nodeLabel(definition, selectedEdge.target)}</span>
                 </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span>类型</span>
+                  <span className="truncate font-medium text-[var(--color-text-primary)]">{edgeTypeLabel(selectedEdge.edgeType)}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span>路径</span>
+                  <span className="truncate font-medium text-[var(--color-text-primary)]">{edgePathStrategyLabel(selectedEdge.pathStrategy)}</span>
+                </div>
+                {selectedEdge.condition ? (
+                  <div className="rounded-md bg-[var(--color-bg-secondary)] px-2 py-1.5">
+                    <div className="text-[10px] text-[var(--color-text-muted)]">条件表达式</div>
+                    <div className="mt-0.5 line-clamp-2 font-mono text-[11px] text-[var(--color-text-primary)]">{selectedEdge.condition}</div>
+                  </div>
+                ) : null}
               </div>
             </div>
           ) : null}
@@ -2366,7 +2647,7 @@ function DesignerCanvas({
                   <g key={edge.id}>
                     <path
                       data-rpa-edge-action="true"
-                      d={`M ${edge.startX} ${edge.startY} C ${edge.midX} ${edge.startY}, ${edge.midX} ${edge.endY}, ${edge.endX} ${edge.endY}`}
+                      d={edgePathD(edge)}
                       fill="none"
                       stroke="transparent"
                       strokeWidth="12"
@@ -2379,13 +2660,24 @@ function DesignerCanvas({
                       }}
                     />
                     <path
-                      d={`M ${edge.startX} ${edge.startY} C ${edge.midX} ${edge.startY}, ${edge.midX} ${edge.endY}, ${edge.endX} ${edge.endY}`}
+                      d={edgePathD(edge)}
                       fill="none"
-                      stroke={selectedEdgeId === edge.id ? 'var(--color-warning)' : 'var(--color-accent)'}
+                      stroke={selectedEdgeId === edge.id ? 'var(--color-warning)' : edgeStrokeColor(edge)}
                       strokeWidth={selectedEdgeId === edge.id ? 3 : 2}
+                      strokeDasharray={edgeStrokeDash(edge)}
                       strokeLinecap="round"
                       className="pointer-events-none"
                     />
+                    {edgeLabel(edge) ? (
+                      <text
+                        x={edge.midX}
+                        y={edge.midY - 8}
+                        textAnchor="middle"
+                        className="pointer-events-none fill-[var(--color-text-secondary)] text-[11px] font-medium"
+                      >
+                        {edgeLabel(edge)}
+                      </text>
+                    ) : null}
                   </g>
                 ))}
                 {previewEdge ? (
@@ -2430,7 +2722,9 @@ function DesignerCanvas({
                 const Icon = template.icon
                 const selected = node.id === selectedNodeId || selectedNodeIds.has(node.id)
                 const disabled = isNodeDisabled(node)
+                const breakpoint = isNodeBreakpoint(node)
                 const note = nodeNote(node)
+                const runStep = runStepByNodeId.get(node.id) || null
                 return (
                   <div
                     key={node.id}
@@ -2445,8 +2739,10 @@ function DesignerCanvas({
                     }}
                     className={[
                       'absolute flex min-h-[108px] w-[218px] cursor-grab select-none flex-col rounded-lg border bg-[var(--color-bg-surface)] px-3 py-2.5 text-left shadow-sm active:cursor-grabbing',
-                      selected ? 'border-[var(--color-accent)] shadow-[0_0_0_2px_var(--color-accent-muted)]' : 'border-[var(--color-border-default)]',
+                      runStep ? runStepNodeClass(runStep.status) : '',
+                      selected ? 'border-[var(--color-accent)] shadow-[0_0_0_2px_var(--color-accent-muted)]' : runStep ? '' : 'border-[var(--color-border-default)]',
                       connectSourceId === node.id ? 'ring-2 ring-[var(--color-warning)]' : '',
+                      breakpoint ? 'border-l-4 border-l-[var(--color-warning)]' : '',
                       disabled ? 'opacity-60' : '',
                     ].join(' ')}
                     style={{ left: node.x, top: node.y }}
@@ -2482,6 +2778,18 @@ function DesignerCanvas({
                         {note}
                       </span>
                     ) : null}
+                    {runStep ? (
+                      <span className="mb-2 flex items-center justify-between gap-2 rounded-md bg-[var(--color-bg-secondary)] px-2 py-1 text-[11px] leading-4">
+                        <span className={runStepTextClass(runStep.status)}>{designerStepStatusText(runStep.status)}</span>
+                        <span className="text-[var(--color-text-muted)]">{runStep.durationMs}ms</span>
+                      </span>
+                    ) : null}
+                    {breakpoint ? (
+                      <span className="mb-2 inline-flex w-fit items-center gap-1 rounded-md bg-[var(--color-warning)]/15 px-2 py-1 text-[11px] font-medium text-[var(--color-warning)]">
+                        <CircleDot className="h-3 w-3" />
+                        断点
+                      </span>
+                    ) : null}
 
                     <span className="flex w-full items-start gap-3">
                       <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--color-accent-muted)] text-[var(--color-accent)]">
@@ -2495,7 +2803,7 @@ function DesignerCanvas({
                     </span>
 
                     <span className="mt-2 flex w-full items-center justify-between gap-1 border-t border-[var(--color-border-muted)] pt-2">
-                      <span className="text-[10px] text-[var(--color-text-muted)]">{disabled ? '已禁用' : '已启用'}</span>
+                      <span className="text-[10px] text-[var(--color-text-muted)]">{disabled ? '已禁用' : '已启用'}{breakpoint ? ' · 断点' : ''}</span>
                       <span className="flex items-center gap-1">
                         <NodeToolButton title="设置" onPointerDown={event => event.stopPropagation()} onClick={() => setEditingNodeId(node.id)}>
                           <Settings className="h-3.5 w-3.5" />
@@ -2503,7 +2811,10 @@ function DesignerCanvas({
                         <NodeToolButton title={disabled ? '启用' : '禁用'} onPointerDown={event => event.stopPropagation()} onClick={() => toggleNodeEnabled(node)}>
                           {disabled ? <CheckCircle2 className="h-3.5 w-3.5" /> : <Power className="h-3.5 w-3.5" />}
                         </NodeToolButton>
-                        <NodeToolButton title="运行当前节点" onPointerDown={event => event.stopPropagation()} onClick={() => toast.info('单节点运行将在 Designer Runner 接入后启用')}>
+                        <NodeToolButton title={breakpoint ? '取消断点' : '设置断点'} active={breakpoint} onPointerDown={event => event.stopPropagation()} onClick={() => toggleNodeBreakpoint(node)}>
+                          <CircleDot className="h-3.5 w-3.5" />
+                        </NodeToolButton>
+                        <NodeToolButton title="运行当前节点" onPointerDown={event => event.stopPropagation()} onClick={() => onRunNode(node.id)}>
                           <Play className="h-3.5 w-3.5" />
                         </NodeToolButton>
                         <NodeToolButton title="删除" danger onPointerDown={event => event.stopPropagation()} onClick={() => deleteNode(node.id)}>
@@ -2524,6 +2835,15 @@ function DesignerCanvas({
             onUpdateConfig={updateNodeConfig}
             onDelete={deleteNode}
             onToggleEnabled={toggleNodeEnabled}
+            onToggleBreakpoint={toggleNodeBreakpoint}
+          />
+          <EdgeEditModal
+            edge={editingEdge}
+            nodes={definition.nodes}
+            onClose={() => setEditingEdgeId('')}
+            onUpdate={updateEdge}
+            onReconnect={reconnectEdge}
+            onDelete={deleteEdge}
           />
           <CanvasMiniMap
             definition={definition}
@@ -2542,12 +2862,14 @@ function DesignerCanvas({
 function NodeToolButton({
   title,
   danger,
+  active,
   children,
   onClick,
   onPointerDown,
 }: {
   title: string
   danger?: boolean
+  active?: boolean
   children: ReactNode
   onClick: () => void
   onPointerDown?: (event: ReactPointerEvent<HTMLButtonElement>) => void
@@ -2558,6 +2880,7 @@ function NodeToolButton({
       className={[
         'flex h-6 w-6 items-center justify-center rounded-md hover:bg-[var(--color-bg-muted)]',
         danger ? 'text-red-500 hover:text-red-600' : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]',
+        active ? 'bg-[var(--color-warning)]/15 text-[var(--color-warning)] hover:text-[var(--color-warning)]' : '',
       ].join(' ')}
       title={title}
       onPointerDown={onPointerDown}
@@ -2568,6 +2891,44 @@ function NodeToolButton({
     >
       {children}
     </button>
+  )
+}
+
+function BlockLibraryIconButton({
+  title,
+  active,
+  children,
+  onClick,
+}: {
+  title: string
+  active?: boolean
+  children: ReactNode
+  onClick: () => void
+}) {
+  return (
+    <span
+      role="button"
+      tabIndex={0}
+      className={[
+        'inline-flex h-5 w-5 items-center justify-center rounded text-[var(--color-text-muted)] hover:bg-[var(--color-bg-surface)] hover:text-[var(--color-text-primary)]',
+        active ? 'bg-[var(--color-warning)]/15 text-[var(--color-warning)]' : '',
+      ].join(' ')}
+      title={title}
+      onPointerDown={event => event.stopPropagation()}
+      onClick={event => {
+        event.preventDefault()
+        event.stopPropagation()
+        onClick()
+      }}
+      onKeyDown={event => {
+        if (event.key !== 'Enter' && event.key !== ' ') return
+        event.preventDefault()
+        event.stopPropagation()
+        onClick()
+      }}
+    >
+      {children}
+    </span>
   )
 }
 
@@ -2678,6 +3039,7 @@ function NodeEditModal({
   onUpdateConfig,
   onDelete,
   onToggleEnabled,
+  onToggleBreakpoint,
 }: {
   node: WorkflowNode | null
   onClose: () => void
@@ -2685,13 +3047,15 @@ function NodeEditModal({
   onUpdateConfig: (nodeId: string, key: string, value: unknown) => void
   onDelete: (nodeId: string) => void
   onToggleEnabled: (node: WorkflowNode) => void
+  onToggleBreakpoint: (node: WorkflowNode) => void
 }) {
   if (!node) return null
   const disabled = isNodeDisabled(node)
+  const breakpoint = isNodeBreakpoint(node)
   const template = blockTemplateFor(node.type)
   const noteKey = node.type === 'note' ? 'note' : 'description'
   const modalWidth = node.type === 'trigger' ? '860px' : '680px'
-  const skippedConfigKeys = node.type === 'trigger' ? ['disableBlock', noteKey, ...triggerConfigKeys] : ['disableBlock', noteKey]
+  const skippedConfigKeys = node.type === 'trigger' ? ['disableBlock', 'debugBreakpoint', noteKey, ...triggerConfigKeys] : ['disableBlock', 'debugBreakpoint', noteKey]
 
   return (
     <Modal
@@ -2701,6 +3065,10 @@ function NodeEditModal({
       width={modalWidth}
       footer={
         <>
+          <Button type="button" variant="secondary" onClick={() => onToggleBreakpoint(node)}>
+            <CircleDot className="h-4 w-4" />
+            {breakpoint ? '取消断点' : '设置断点'}
+          </Button>
           <Button type="button" variant="secondary" onClick={() => onToggleEnabled(node)}>
             {disabled ? <CheckCircle2 className="h-4 w-4" /> : <Power className="h-4 w-4" />}
             {disabled ? '启用节点' : '禁用节点'}
@@ -2724,6 +3092,16 @@ function NodeEditModal({
         <FormItem label="节点名称">
           <Input value={node.label} onChange={event => onUpdateLabel(node.id, event.target.value)} />
         </FormItem>
+        <FormItem label="调试断点">
+          <Select
+            value={breakpoint ? 'true' : 'false'}
+            onChange={event => onUpdateConfig(node.id, 'debugBreakpoint', event.target.value === 'true')}
+            options={[
+              { value: 'false', label: '关闭' },
+              { value: 'true', label: '开启，运行到此节点前暂停' },
+            ]}
+          />
+        </FormItem>
         <FormItem label="卡片注释">
           <Textarea
             value={configToText(node.config[noteKey])}
@@ -2738,6 +3116,110 @@ function NodeEditModal({
         <div className="grid gap-3 md:grid-cols-2">
           <ConfigFields node={node} skipKeys={skippedConfigKeys} onChange={(key, value) => onUpdateConfig(node.id, key, value)} />
         </div>
+      </div>
+    </Modal>
+  )
+}
+
+function EdgeEditModal({
+  edge,
+  nodes,
+  onClose,
+  onUpdate,
+  onReconnect,
+  onDelete,
+}: {
+  edge: RenderedEdge | null
+  nodes: WorkflowNode[]
+  onClose: () => void
+  onUpdate: (edgeId: string, patch: Partial<WorkflowEdge>) => void
+  onReconnect: (edgeId: string, source: string, target: string) => void
+  onDelete: (edgeId: string) => void
+}) {
+  if (!edge) return null
+  const nodeOptions = nodes.map(node => ({ value: node.id, label: `${node.label || blockTemplateFor(node.type).label} (${node.type})` }))
+
+  return (
+    <Modal
+      open={Boolean(edge)}
+      onClose={onClose}
+      title="编辑连线"
+      width="720px"
+      footer={
+        <>
+          <Button type="button" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => {
+            onDelete(edge.id)
+            onClose()
+          }}>
+            <Trash2 className="h-4 w-4" />
+            删除连线
+          </Button>
+          <Button type="button" onClick={onClose}>完成</Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <section className="rounded-lg border border-[var(--color-border-muted)] p-3">
+          <div className="mb-3 text-sm font-semibold text-[var(--color-text-primary)]">重连</div>
+          <div className="grid gap-3 md:grid-cols-2">
+            <FormItem label="起点节点">
+              <Select
+                value={edge.source}
+                onChange={event => onReconnect(edge.id, event.target.value, edge.target)}
+                options={nodeOptions}
+              />
+            </FormItem>
+            <FormItem label="终点节点">
+              <Select
+                value={edge.target}
+                onChange={event => onReconnect(edge.id, edge.source, event.target.value)}
+                options={nodeOptions}
+              />
+            </FormItem>
+          </div>
+        </section>
+
+        <section className="rounded-lg border border-[var(--color-border-muted)] p-3">
+          <div className="mb-3 text-sm font-semibold text-[var(--color-text-primary)]">边属性</div>
+          <div className="grid gap-3 md:grid-cols-2">
+            <FormItem label="连线标签">
+              <Input value={edge.label || ''} placeholder="例如 success / false / retry" onChange={event => onUpdate(edge.id, { label: event.target.value })} />
+            </FormItem>
+            <FormItem label="连线类型">
+              <Select
+                value={edge.edgeType || 'normal'}
+                onChange={event => onUpdate(edge.id, { edgeType: event.target.value as WorkflowEdgeType })}
+                options={edgeTypeOptions}
+              />
+            </FormItem>
+            <FormItem label="路径策略">
+              <Select
+                value={edge.pathStrategy || 'bezier'}
+                onChange={event => onUpdate(edge.id, { pathStrategy: event.target.value as WorkflowEdgePathStrategy })}
+                options={edgePathStrategyOptions}
+              />
+            </FormItem>
+            <FormItem label="连线 ID">
+              <Input value={edge.id} disabled />
+            </FormItem>
+            <FormItem label="条件表达式" className="md:col-span-2" hint="Phase 4 仅保存设计配置；Phase 5 runner 接入后解释执行。">
+              <Textarea
+                value={edge.condition || ''}
+                rows={4}
+                placeholder='例如 {{status}} === "ok"'
+                onChange={event => onUpdate(edge.id, { condition: event.target.value })}
+              />
+            </FormItem>
+            <FormItem label="备注" className="md:col-span-2">
+              <Textarea
+                value={edge.description || ''}
+                rows={3}
+                placeholder="说明这条边的用途、分支含义或失败路径。"
+                onChange={event => onUpdate(edge.id, { description: event.target.value })}
+              />
+            </FormItem>
+          </div>
+        </section>
       </div>
     </Modal>
   )
@@ -3690,8 +4172,100 @@ function StoragePanel({ definition }: { definition: WorkflowDefinition }) {
   )
 }
 
-function LogsPanel() {
-  return <EmptyDashboardState icon={<FileText className="h-5 w-5" />} title="暂无运行日志" description="Designer 试运行将在 Phase 5 写入节点级 step log。" />
+function LogsPanel({
+  run,
+  onSelectNode,
+}: {
+  run: ProtoRpaDesignerRunResult | null
+  onSelectNode: (nodeId: string) => void
+}) {
+  if (!run) {
+    return <EmptyDashboardState icon={<FileText className="h-5 w-5" />} title="暂无运行日志" description="点击工作流页的试运行后，会在这里显示 Designer 节点级 step log。" />
+  }
+
+  const successCount = run.steps.filter(step => step.status === 'success').length
+  const failedCount = run.steps.filter(step => step.status === 'failed').length
+  const skippedCount = run.steps.filter(step => step.status === 'skipped').length
+  const pausedCount = run.steps.filter(step => step.status === 'paused').length
+
+  return (
+    <div className="space-y-4">
+      <div className="grid gap-3 md:grid-cols-4">
+        <MetricPanel label="运行状态" value={designerRunStatusText(run.status)} hint={`${designerRunModeText(run.runMode)} / ${run.startNodeId || run.runId || '-'}`} icon={<Play className="h-4 w-4" />} />
+        <MetricPanel label="节点成功" value={String(successCount)} hint={`${failedCount} 失败 / ${skippedCount} 跳过 / ${pausedCount} 暂停`} icon={<CheckCircle2 className="h-4 w-4" />} />
+        <MetricPanel label="耗时" value={`${run.durationMs}ms`} hint={formatDesignerDateTime(run.endedAt || run.startedAt)} icon={<Timer className="h-4 w-4" />} />
+        <MetricPanel label="目标页面" value={run.targetUrl ? '已连接' : '-'} hint={run.targetUrl || run.profileId || '-'} icon={<Globe2 className="h-4 w-4" />} />
+      </div>
+
+      <div className="rounded-lg border border-[var(--color-border-muted)]">
+        <div className="flex items-center justify-between gap-3 border-b border-[var(--color-border-muted)] px-4 py-3">
+          <div>
+            <div className="text-sm font-semibold text-[var(--color-text-primary)]">Step Log</div>
+            <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{run.steps.length} 个节点步骤</div>
+          </div>
+          <Badge variant={run.status === 'success' ? 'success' : run.status === 'failed' ? 'error' : run.status === 'paused' ? 'warning' : 'info'}>
+            {designerRunStatusText(run.status)}
+          </Badge>
+        </div>
+        <div className="divide-y divide-[var(--color-border-muted)]">
+          {run.steps.length === 0 ? (
+            <div className="px-4 py-8">
+              <EmptyDashboardState icon={<FileText className="h-5 w-5" />} title="没有 step" description="后端没有返回节点执行步骤。" />
+            </div>
+          ) : run.steps.map((step, index) => (
+            <div key={`${step.stepId}-${index}`} className="grid gap-3 px-4 py-3 lg:grid-cols-[180px_minmax(0,1fr)_minmax(0,1fr)]">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <Badge variant={step.status === 'success' ? 'success' : step.status === 'failed' ? 'error' : step.status === 'paused' ? 'warning' : 'default'}>
+                    {designerStepStatusText(step.status)}
+                  </Badge>
+                  <span className="text-xs text-[var(--color-text-muted)]">{step.durationMs}ms</span>
+                </div>
+                <button
+                  type="button"
+                  className="mt-2 block max-w-full truncate text-left text-sm font-medium text-[var(--color-accent)] hover:underline"
+                  onClick={() => onSelectNode(step.nodeId)}
+                  title="回到画布定位节点"
+                >
+                  {step.nodeLabel || step.nodeId}
+                </button>
+                <div className="mt-1 truncate font-mono text-[11px] text-[var(--color-text-muted)]">{step.nodeType}</div>
+                {step.pageUrl ? <div className="mt-1 line-clamp-2 text-[11px] text-[var(--color-text-muted)]">{step.pageUrl}</div> : null}
+              </div>
+              <LogJsonBlock title="输出" value={step.output || {}} />
+              <div className="min-w-0 space-y-2">
+                {step.error ? (
+                  <div className="rounded-md border border-[var(--color-error)]/30 bg-[var(--color-error)]/10 px-3 py-2 text-xs text-[var(--color-error)]">
+                    {step.error}
+                  </div>
+                ) : null}
+                <LogJsonBlock title="输入" value={step.input || {}} compact />
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function LogJsonBlock({
+  title,
+  value,
+  compact,
+}: {
+  title: string
+  value: unknown
+  compact?: boolean
+}) {
+  return (
+    <div className="min-w-0 rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3 py-2">
+      <div className="mb-1 text-[11px] font-medium text-[var(--color-text-muted)]">{title}</div>
+      <pre className={['overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-5 text-[var(--color-text-secondary)]', compact ? 'max-h-28' : 'max-h-44'].join(' ')}>
+        {formatLogJson(value)}
+      </pre>
+    </div>
+  )
 }
 
 function SettingsPanel() {
@@ -4267,7 +4841,7 @@ function MetricPanel({ label, value, hint, icon }: { label: string; value: strin
         <span className="text-[var(--color-accent)]">{icon}</span>
       </div>
       <div className="mt-2 text-2xl font-semibold text-[var(--color-text-primary)]">{value}</div>
-      <div className="mt-1 text-xs text-[var(--color-text-muted)]">{hint}</div>
+      <div className="mt-1 break-words text-xs text-[var(--color-text-muted)]">{hint}</div>
     </div>
   )
 }
@@ -4279,6 +4853,65 @@ function SettingLine({ label, value }: { label: string; value: string }) {
       <span className="text-sm font-medium text-[var(--color-text-primary)]">{value}</span>
     </div>
   )
+}
+
+function designerRunStatusText(status: string): string {
+  if (status === 'success') return '成功'
+  if (status === 'failed') return '失败'
+  if (status === 'cancelled') return '已取消'
+  if (status === 'paused') return '已暂停'
+  if (status === 'running') return '运行中'
+  return status || '-'
+}
+
+function designerRunModeText(mode: string): string {
+  if (mode === 'from-node') return '从当前节点运行'
+  if (mode === 'single-node') return '运行当前节点'
+  return '完整试运行'
+}
+
+function designerRunCompleteText(mode: string): string {
+  if (mode === 'from-node') return '已从当前节点运行完成'
+  if (mode === 'single-node') return '当前节点运行完成'
+  return 'Designer 试运行完成'
+}
+
+function designerStepStatusText(status: string): string {
+  if (status === 'success') return '成功'
+  if (status === 'failed') return '失败'
+  if (status === 'skipped') return '跳过'
+  if (status === 'paused') return '暂停'
+  return status || '-'
+}
+
+function runStepNodeClass(status: string): string {
+  if (status === 'failed') return 'border-[var(--color-error)] bg-[var(--color-error)]/5'
+  if (status === 'paused') return 'border-[var(--color-warning)] bg-[var(--color-warning)]/5'
+  if (status === 'success') return 'border-[var(--color-success)] bg-[var(--color-success)]/5'
+  if (status === 'skipped') return 'border-[var(--color-border-strong)] bg-[var(--color-bg-secondary)]'
+  return ''
+}
+
+function runStepTextClass(status: string): string {
+  if (status === 'failed') return 'font-medium text-[var(--color-error)]'
+  if (status === 'paused') return 'font-medium text-[var(--color-warning)]'
+  if (status === 'success') return 'font-medium text-[var(--color-success)]'
+  return 'font-medium text-[var(--color-text-muted)]'
+}
+
+function formatLogJson(value: unknown): string {
+  try {
+    const text = JSON.stringify(value, (_, item) => {
+      if (typeof item === 'string' && item.length > 1200) {
+        return `${item.slice(0, 1200)}...（已截断 ${item.length} 字符）`
+      }
+      return item
+    }, 2)
+    if (text.length > 5000) return `${text.slice(0, 5000)}\n...（日志内容已截断）`
+    return text
+  } catch {
+    return String(value ?? '')
+  }
 }
 
 function parseWorkflowDefinition(value: string): WorkflowDefinition {
@@ -4320,6 +4953,11 @@ function normalizeEdge(value: unknown): WorkflowEdge | null {
     id: typeof raw.id === 'string' && raw.id ? raw.id : `edge-${raw.source}-${raw.target}`,
     source: raw.source,
     target: raw.target,
+    label: typeof raw.label === 'string' ? raw.label : '',
+    condition: typeof raw.condition === 'string' ? raw.condition : '',
+    edgeType: normalizeEdgeType(raw.edgeType),
+    pathStrategy: normalizeEdgePathStrategy(raw.pathStrategy),
+    description: typeof raw.description === 'string' ? raw.description : '',
   }
 }
 
@@ -4356,6 +4994,10 @@ function isNodeDisabled(node: WorkflowNode): boolean {
   return configToBool(node.config.disableBlock)
 }
 
+function isNodeBreakpoint(node: WorkflowNode): boolean {
+  return configToBool(node.config.debugBreakpoint)
+}
+
 function nodeNote(node: WorkflowNode): string {
   return configToText(node.type === 'note' ? node.config.note : node.config.description || node.config.note || '').trim()
 }
@@ -4374,6 +5016,57 @@ function clamp(value: number, min: number, max: number): number {
 
 function roundZoom(value: number): number {
   return Math.round(value * 100) / 100
+}
+
+function normalizeEdgeType(value: unknown): WorkflowEdgeType {
+  return edgeTypeOptions.some(option => option.value === value) ? value as WorkflowEdgeType : 'normal'
+}
+
+function normalizeEdgePathStrategy(value: unknown): WorkflowEdgePathStrategy {
+  return edgePathStrategyOptions.some(option => option.value === value) ? value as WorkflowEdgePathStrategy : 'bezier'
+}
+
+function edgePathD(edge: Pick<RenderedEdge, 'startX' | 'startY' | 'endX' | 'endY' | 'midX' | 'pathStrategy'>): string {
+  const strategy = edge.pathStrategy || 'bezier'
+  if (strategy === 'straight') {
+    return `M ${edge.startX} ${edge.startY} L ${edge.endX} ${edge.endY}`
+  }
+  if (strategy === 'step') {
+    return `M ${edge.startX} ${edge.startY} L ${edge.midX} ${edge.startY} L ${edge.midX} ${edge.endY} L ${edge.endX} ${edge.endY}`
+  }
+  return `M ${edge.startX} ${edge.startY} C ${edge.midX} ${edge.startY}, ${edge.midX} ${edge.endY}, ${edge.endX} ${edge.endY}`
+}
+
+function edgeStrokeColor(edge: WorkflowEdge): string {
+  if (edge.edgeType === 'success' || edge.edgeType === 'condition-true') return 'var(--color-success)'
+  if (edge.edgeType === 'fallback' || edge.edgeType === 'condition-false') return 'var(--color-warning)'
+  return 'var(--color-accent)'
+}
+
+function edgeStrokeDash(edge: WorkflowEdge): string | undefined {
+  if (edge.edgeType === 'fallback') return '7 5'
+  if (edge.edgeType === 'condition-false') return '4 4'
+  return undefined
+}
+
+function edgeLabel(edge: WorkflowEdge): string {
+  const explicit = (edge.label || '').trim()
+  if (explicit) return explicit
+  if (edge.edgeType === 'condition-true') return 'true'
+  if (edge.edgeType === 'condition-false') return 'false'
+  if (edge.edgeType === 'fallback') return 'fallback'
+  if (edge.edgeType === 'success') return 'success'
+  return ''
+}
+
+function edgeTypeLabel(value: unknown): string {
+  const normalized = normalizeEdgeType(value)
+  return edgeTypeOptions.find(option => option.value === normalized)?.label || normalized
+}
+
+function edgePathStrategyLabel(value: unknown): string {
+  const normalized = normalizeEdgePathStrategy(value)
+  return edgePathStrategyOptions.find(option => option.value === normalized)?.label || normalized
 }
 
 function normalizeSelectionRect(selection: CanvasSelectionState): CanvasRect {
@@ -4401,6 +5094,79 @@ function rectsIntersect(a: CanvasRect, b: CanvasRect): boolean {
 
 function dataTransferHasType(dataTransfer: DataTransfer, type: string): boolean {
   return Array.from(dataTransfer.types).includes(type)
+}
+
+function automaCategoryForGroup(group: BlockGroupKey): string {
+  const map: Record<BlockGroupKey, string> = {
+    通用: 'general',
+    浏览器: 'browser',
+    'Web 点击互动': 'web-interaction',
+    控制流: 'control-flow',
+    数据: 'data',
+  }
+  return map[group]
+}
+
+function automaDocsUrl(type: string): string {
+  return `https://docs.extension.automa.site/blocks/${encodeURIComponent(type)}.html`
+}
+
+function automaEditComponentName(type: string): string {
+  return `Edit${type.split('-').filter(Boolean).map(capitalizeText).join('') || 'Block'}`
+}
+
+function automaRunnerHandlerName(type: string): string {
+  const normalized = type.split('-').filter(Boolean).map((part, index) => index === 0 ? part : capitalizeText(part)).join('')
+  return normalized || 'block'
+}
+
+function capitalizeText(value: string): string {
+  return value ? `${value.charAt(0).toUpperCase()}${value.slice(1)}` : value
+}
+
+function loadBlockLibraryPinnedState(): BlockLibraryPinnedState {
+  try {
+    const raw = window.localStorage.getItem(blockLibraryStorageKey)
+    if (!raw) return { favorites: [], pinned: [] }
+    const parsed = JSON.parse(raw) as Partial<BlockLibraryPinnedState>
+    return {
+      favorites: Array.isArray(parsed.favorites) ? parsed.favorites.filter(isKnownBlockType) : [],
+      pinned: Array.isArray(parsed.pinned) ? parsed.pinned.filter(isKnownBlockType) : [],
+    }
+  } catch {
+    return { favorites: [], pinned: [] }
+  }
+}
+
+function saveBlockLibraryPinnedState(value: BlockLibraryPinnedState) {
+  try {
+    window.localStorage.setItem(blockLibraryStorageKey, JSON.stringify({
+      favorites: value.favorites.filter(isKnownBlockType),
+      pinned: value.pinned.filter(isKnownBlockType),
+    }))
+  } catch {
+    // 本地偏好保存失败不影响 workflow 设计。
+  }
+}
+
+function sortBlockTemplatesForLibrary(blocks: BlockTemplate[], pinnedState: BlockLibraryPinnedState): BlockTemplate[] {
+  return [...blocks].sort((a, b) => {
+    const aPinned = pinnedState.pinned.includes(a.type) ? 0 : 1
+    const bPinned = pinnedState.pinned.includes(b.type) ? 0 : 1
+    if (aPinned !== bPinned) return aPinned - bPinned
+    const aFavorite = pinnedState.favorites.includes(a.type) ? 0 : 1
+    const bFavorite = pinnedState.favorites.includes(b.type) ? 0 : 1
+    if (aFavorite !== bFavorite) return aFavorite - bFavorite
+    return blockTemplates.indexOf(a) - blockTemplates.indexOf(b)
+  })
+}
+
+function toggleString(values: string[], value: string): string[] {
+  return values.includes(value) ? values.filter(item => item !== value) : [...values, value]
+}
+
+function isKnownBlockType(value: unknown): value is string {
+  return typeof value === 'string' && blockTemplates.some(template => template.type === value)
 }
 
 function cloneConfig<T>(value: T): T {
@@ -4691,6 +5457,7 @@ function configLabel(key: string): string {
     dataSource: '数据源',
     dataToExport: '导出数据源',
     dataToCopy: '要复制的文本',
+    debugBreakpoint: '调试断点',
     deleteList: '删除列表',
     disableBlock: '禁用节点',
     downloadId: '下载 ID',

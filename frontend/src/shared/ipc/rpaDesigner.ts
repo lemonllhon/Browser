@@ -1,4 +1,5 @@
 import {
+  METHOD_RPA_DESIGNER_RUN,
   METHOD_RPA_DESIGNER_SELECTOR_RESULT_GET,
   METHOD_RPA_DESIGNER_SELECTOR_START,
   METHOD_RPA_DESIGNER_SELECTOR_STOP,
@@ -31,6 +32,14 @@ export type ProtoRpaDesignerWindowOpenInput = {
   workflowId: string
 }
 
+export type ProtoRpaDesignerRunInput = {
+  profileId: string
+  targetUrl: string
+  definitionJson: string
+  startNodeId?: string
+  runMode?: ProtoRpaDesignerRunMode
+}
+
 export type ProtoRpaDesignerSessionInfo = {
   profileId: string
   profileName: string
@@ -55,6 +64,42 @@ export type ProtoRpaElementSelectorResult = {
   boundingRect: Record<string, number | string>
 }
 
+export type ProtoRpaDesignerRunStatus = 'running' | 'success' | 'failed' | 'cancelled' | 'paused'
+
+export type ProtoRpaDesignerRunMode = 'workflow' | 'from-node' | 'single-node'
+
+export type ProtoRpaDesignerStepStatus = 'success' | 'failed' | 'skipped' | 'paused'
+
+export type ProtoRpaDesignerStepLog = {
+  stepId: string
+  nodeId: string
+  nodeType: string
+  nodeLabel: string
+  status: ProtoRpaDesignerStepStatus
+  startedAt: string
+  endedAt: string
+  durationMs: number
+  input?: Record<string, unknown>
+  output?: Record<string, unknown>
+  error?: string
+  pageUrl?: string
+}
+
+export type ProtoRpaDesignerRunResult = {
+  runId: string
+  status: ProtoRpaDesignerRunStatus
+  runMode: ProtoRpaDesignerRunMode
+  startNodeId: string
+  profileId: string
+  targetUrl: string
+  startedAt: string
+  endedAt: string
+  durationMs: number
+  error?: string
+  steps: ProtoRpaDesignerStepLog[]
+  variables?: Record<string, unknown>
+}
+
 export async function openRpaDesignerWindow(workflowId = ''): Promise<boolean> {
   const payload = await rpaDesignerProtoClient.request(
     METHOD_RPA_DESIGNER_WINDOW_OPEN,
@@ -70,6 +115,15 @@ export async function startRpaDesignerSession(input: ProtoRpaDesignerSessionStar
     30000,
   )
   return decodeRpaDesignerSessionInfo(payload)
+}
+
+export async function runRpaDesignerWorkflow(input: ProtoRpaDesignerRunInput): Promise<ProtoRpaDesignerRunResult> {
+  const payload = await rpaDesignerProtoClient.request(
+    METHOD_RPA_DESIGNER_RUN,
+    encodeRpaDesignerRunRequest(input),
+    120000,
+  )
+  return decodeRpaDesignerRunResult(payload)
 }
 
 export async function startRpaElementSelector(profileId: string): Promise<ProtoRpaDesignerSessionInfo> {
@@ -109,6 +163,16 @@ export function encodeRpaDesignerSessionStartRequest(message: ProtoRpaDesignerSe
 
 export function encodeRpaDesignerProfileRequest(message: ProtoRpaDesignerProfileInput): Uint8Array {
   return encodeStringField(1, message.profileId)
+}
+
+export function encodeRpaDesignerRunRequest(message: ProtoRpaDesignerRunInput): Uint8Array {
+  return concatBytes([
+    encodeStringField(1, message.profileId),
+    encodeStringField(2, message.targetUrl),
+    encodeStringField(3, message.definitionJson),
+    encodeStringField(4, message.startNodeId || ''),
+    encodeStringField(5, message.runMode || 'workflow'),
+  ])
 }
 
 export function decodeRpaDesignerSessionInfo(payload: Uint8Array): ProtoRpaDesignerSessionInfo {
@@ -225,6 +289,24 @@ export function decodeRpaElementSelectorResult(payload: Uint8Array): ProtoRpaEle
   return result
 }
 
+export function decodeRpaDesignerRunResult(payload: Uint8Array): ProtoRpaDesignerRunResult {
+  let resultJson = ''
+  for (const field of readFields(payload)) {
+    if (field.fieldNumber === 1 && field.wireType === WireType.LengthDelimited) {
+      resultJson = decodeString(field.value)
+    }
+  }
+  if (!resultJson) {
+    return emptyDesignerRunResult()
+  }
+  try {
+    const parsed = JSON.parse(resultJson) as Partial<ProtoRpaDesignerRunResult>
+    return normalizeDesignerRunResult(parsed)
+  } catch {
+    return emptyDesignerRunResult()
+  }
+}
+
 function decodeRpaStringMapEntry(payload: Uint8Array): { key: string; value: string } {
   const result = { key: '', value: '' }
   for (const field of readFields(payload)) {
@@ -234,6 +316,65 @@ function decodeRpaStringMapEntry(payload: Uint8Array): { key: string; value: str
     if (field.fieldNumber === 2) result.value = text
   }
   return result
+}
+
+function emptyDesignerRunResult(): ProtoRpaDesignerRunResult {
+  return {
+    runId: '',
+    status: 'failed',
+    runMode: 'workflow',
+    startNodeId: '',
+    profileId: '',
+    targetUrl: '',
+    startedAt: '',
+    endedAt: '',
+    durationMs: 0,
+    error: 'Designer 试运行结果为空或无法解析',
+    steps: [],
+    variables: {},
+  }
+}
+
+function normalizeDesignerRunResult(value: Partial<ProtoRpaDesignerRunResult>): ProtoRpaDesignerRunResult {
+  const status = value.status === 'success' || value.status === 'running' || value.status === 'cancelled' || value.status === 'paused' ? value.status : value.status === 'failed' ? 'failed' : 'failed'
+  const steps = Array.isArray(value.steps) ? value.steps.map(normalizeDesignerStepLog) : []
+  return {
+    runId: typeof value.runId === 'string' ? value.runId : '',
+    status,
+    runMode: normalizeDesignerRunMode(value.runMode),
+    startNodeId: typeof value.startNodeId === 'string' ? value.startNodeId : '',
+    profileId: typeof value.profileId === 'string' ? value.profileId : '',
+    targetUrl: typeof value.targetUrl === 'string' ? value.targetUrl : '',
+    startedAt: typeof value.startedAt === 'string' ? value.startedAt : '',
+    endedAt: typeof value.endedAt === 'string' ? value.endedAt : '',
+    durationMs: Number(value.durationMs || 0),
+    error: typeof value.error === 'string' ? value.error : '',
+    steps,
+    variables: value.variables && typeof value.variables === 'object' ? value.variables : {},
+  }
+}
+
+function normalizeDesignerRunMode(value: unknown): ProtoRpaDesignerRunMode {
+  if (value === 'from-node' || value === 'single-node') return value
+  return 'workflow'
+}
+
+function normalizeDesignerStepLog(value: Partial<ProtoRpaDesignerStepLog>): ProtoRpaDesignerStepLog {
+  const status = value.status === 'success' || value.status === 'skipped' || value.status === 'paused' ? value.status : value.status === 'failed' ? 'failed' : 'failed'
+  return {
+    stepId: typeof value.stepId === 'string' ? value.stepId : '',
+    nodeId: typeof value.nodeId === 'string' ? value.nodeId : '',
+    nodeType: typeof value.nodeType === 'string' ? value.nodeType : '',
+    nodeLabel: typeof value.nodeLabel === 'string' ? value.nodeLabel : '',
+    status,
+    startedAt: typeof value.startedAt === 'string' ? value.startedAt : '',
+    endedAt: typeof value.endedAt === 'string' ? value.endedAt : '',
+    durationMs: Number(value.durationMs || 0),
+    input: value.input && typeof value.input === 'object' ? value.input : undefined,
+    output: value.output && typeof value.output === 'object' ? value.output : undefined,
+    error: typeof value.error === 'string' ? value.error : '',
+    pageUrl: typeof value.pageUrl === 'string' ? value.pageUrl : '',
+  }
 }
 
 function parseBoundingRect(text: string): Record<string, number | string> {

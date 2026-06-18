@@ -100,6 +100,7 @@ export const METHOD_RPA_DESIGNER_SESSION_START = 'trace.rpa.DesignerSessionStart
 export const METHOD_RPA_DESIGNER_SELECTOR_START = 'trace.rpa.DesignerSelectorStart'
 export const METHOD_RPA_DESIGNER_SELECTOR_RESULT_GET = 'trace.rpa.DesignerSelectorResultGet'
 export const METHOD_RPA_DESIGNER_SELECTOR_STOP = 'trace.rpa.DesignerSelectorStop'
+export const METHOD_RPA_DESIGNER_RUN = 'trace.rpa.DesignerRun'
 export const METHOD_RPA_WORKFLOW_LIST = 'trace.rpa.WorkflowList'
 export const METHOD_RPA_WORKFLOW_CREATE = 'trace.rpa.WorkflowCreate'
 export const METHOD_RPA_WORKFLOW_UPDATE = 'trace.rpa.WorkflowUpdate'
