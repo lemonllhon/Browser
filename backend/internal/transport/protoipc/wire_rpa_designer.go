@@ -7,14 +7,32 @@ import (
 )
 
 const (
-	MethodRpaDesignerWindowOpen        = "trace.rpa.DesignerWindowOpen"
-	MethodRpaDesignerSessionStart      = "trace.rpa.DesignerSessionStart"
-	MethodRpaDesignerSelectorStart     = "trace.rpa.DesignerSelectorStart"
-	MethodRpaDesignerSelectorResultGet = "trace.rpa.DesignerSelectorResultGet"
-	MethodRpaDesignerSelectorStop      = "trace.rpa.DesignerSelectorStop"
-	MethodRpaDesignerRun               = "trace.rpa.DesignerRun"
-	MethodRpaDesignerRunCancel         = "trace.rpa.DesignerRunCancel"
-	EventRpaDesignerRun                = "rpa:designer:run-event"
+	MethodRpaDesignerWindowOpen            = "trace.rpa.DesignerWindowOpen"
+	MethodRpaDesignerSessionStart          = "trace.rpa.DesignerSessionStart"
+	MethodRpaDesignerSelectorStart         = "trace.rpa.DesignerSelectorStart"
+	MethodRpaDesignerSelectorResultGet     = "trace.rpa.DesignerSelectorResultGet"
+	MethodRpaDesignerSelectorStop          = "trace.rpa.DesignerSelectorStop"
+	MethodRpaDesignerRun                   = "trace.rpa.DesignerRun"
+	MethodRpaDesignerRunCancel             = "trace.rpa.DesignerRunCancel"
+	MethodRpaDesignerRunHistoryList        = "trace.rpa.DesignerRunHistoryList"
+	MethodRpaDesignerRunHistoryGet         = "trace.rpa.DesignerRunHistoryGet"
+	MethodRpaDesignerRunHistoryPrune       = "trace.rpa.DesignerRunHistoryPrune"
+	MethodRpaDesignerStorageSnapshotGet    = "trace.rpa.DesignerStorageSnapshotGet"
+	MethodRpaDesignerStorageSnapshotSave   = "trace.rpa.DesignerStorageSnapshotSave"
+	MethodRpaDesignerStorageVersionList    = "trace.rpa.DesignerStorageVersionList"
+	MethodRpaDesignerStorageVersionRestore = "trace.rpa.DesignerStorageVersionRestore"
+	MethodRpaDesignerStorageVersionPrune   = "trace.rpa.DesignerStorageVersionPrune"
+	MethodRpaDesignerSettingsGet           = "trace.rpa.DesignerSettingsGet"
+	MethodRpaDesignerSettingsSave          = "trace.rpa.DesignerSettingsSave"
+	MethodRpaDesignerPackageList           = "trace.rpa.DesignerPackageList"
+	MethodRpaDesignerPackageSave           = "trace.rpa.DesignerPackageSave"
+	MethodRpaDesignerPackageCopy           = "trace.rpa.DesignerPackageCopy"
+	MethodRpaDesignerPackageDelete         = "trace.rpa.DesignerPackageDelete"
+	MethodRpaDesignerPlanList              = "trace.rpa.DesignerPlanList"
+	MethodRpaDesignerPlanSave              = "trace.rpa.DesignerPlanSave"
+	MethodRpaDesignerPlanCopy              = "trace.rpa.DesignerPlanCopy"
+	MethodRpaDesignerPlanDelete            = "trace.rpa.DesignerPlanDelete"
+	EventRpaDesignerRun                    = "rpa:designer:run-event"
 )
 
 type RpaDesignerWindowOpenRequest struct {
@@ -47,6 +65,95 @@ type RpaDesignerRunResponse struct {
 
 type RpaDesignerRunCancelRequest struct {
 	RunID string
+}
+
+type RpaDesignerRunHistoryListRequest struct {
+	WorkflowID string
+	Limit      int32
+	Status     string
+	Keyword    string
+}
+
+type RpaDesignerRunHistoryGetRequest struct {
+	RunID string
+}
+
+type RpaDesignerRunHistoryPruneRequest struct {
+	WorkflowID string
+	Keep       int32
+}
+
+type RpaDesignerStorageSnapshotGetRequest struct {
+	WorkflowID string
+}
+
+type RpaDesignerStorageSnapshotSaveRequest struct {
+	WorkflowID  string
+	StorageJSON string
+	Source      string
+}
+
+type RpaDesignerStorageVersionListRequest struct {
+	WorkflowID string
+	Limit      int32
+}
+
+type RpaDesignerStorageVersionRestoreRequest struct {
+	WorkflowID string
+	VersionID  string
+}
+
+type RpaDesignerStorageVersionPruneRequest struct {
+	WorkflowID string
+	Keep       int32
+}
+
+type RpaDesignerSettingsGetRequest struct {
+	WorkflowID string
+}
+
+type RpaDesignerSettingsSaveRequest struct {
+	WorkflowID   string
+	SettingsJSON string
+}
+
+type RpaDesignerPackageListRequest struct {
+	WorkflowID string
+}
+
+type RpaDesignerPackageSaveRequest struct {
+	PackageID      string
+	WorkflowID     string
+	Name           string
+	Description    string
+	PackageType    string
+	DefinitionJSON string
+}
+
+type RpaDesignerPackageIDRequest struct {
+	PackageID string
+}
+
+type RpaDesignerPlanListRequest struct {
+	WorkflowID string
+}
+
+type RpaDesignerPlanSaveRequest struct {
+	PlanID      string
+	WorkflowID  string
+	Name        string
+	Description string
+	PlanStatus  string
+	TriggerType string
+	TriggerJSON string
+}
+
+type RpaDesignerPlanIDRequest struct {
+	PlanID string
+}
+
+type RpaDesignerJSONResponse struct {
+	ResultJSON string
 }
 
 type RpaDesignerRunEvent struct {
@@ -258,6 +365,519 @@ func DecodeRpaDesignerRunCancelRequest(payload []byte) (RpaDesignerRunCancelRequ
 	})
 	if err != nil {
 		return RpaDesignerRunCancelRequest{}, fmt.Errorf("decode rpa designer run cancel request: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaDesignerRunHistoryListRequest(message RpaDesignerRunHistoryListRequest) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.WorkflowID)
+	out = appendInt32Field(out, 2, message.Limit)
+	out = appendStringField(out, 3, message.Status)
+	out = appendStringField(out, 4, message.Keyword)
+	return out
+}
+
+func DecodeRpaDesignerRunHistoryListRequest(payload []byte) (RpaDesignerRunHistoryListRequest, error) {
+	var result RpaDesignerRunHistoryListRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.WorkflowID = text
+			return err
+		case 2:
+			number, err := consumeVarintValue(wireType, value)
+			result.Limit = int32(number)
+			return err
+		case 3:
+			text, err := consumeStringValue(wireType, value)
+			result.Status = text
+			return err
+		case 4:
+			text, err := consumeStringValue(wireType, value)
+			result.Keyword = text
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaDesignerRunHistoryListRequest{}, fmt.Errorf("decode rpa designer run history list request: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaDesignerRunHistoryPruneRequest(message RpaDesignerRunHistoryPruneRequest) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.WorkflowID)
+	out = appendInt32Field(out, 2, message.Keep)
+	return out
+}
+
+func DecodeRpaDesignerRunHistoryPruneRequest(payload []byte) (RpaDesignerRunHistoryPruneRequest, error) {
+	var result RpaDesignerRunHistoryPruneRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.WorkflowID = text
+			return err
+		case 2:
+			number, err := consumeVarintValue(wireType, value)
+			result.Keep = int32(number)
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaDesignerRunHistoryPruneRequest{}, fmt.Errorf("decode rpa designer run history prune request: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaDesignerRunHistoryGetRequest(message RpaDesignerRunHistoryGetRequest) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.RunID)
+	return out
+}
+
+func DecodeRpaDesignerRunHistoryGetRequest(payload []byte) (RpaDesignerRunHistoryGetRequest, error) {
+	var result RpaDesignerRunHistoryGetRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.RunID = text
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaDesignerRunHistoryGetRequest{}, fmt.Errorf("decode rpa designer run history get request: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaDesignerStorageSnapshotGetRequest(message RpaDesignerStorageSnapshotGetRequest) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.WorkflowID)
+	return out
+}
+
+func DecodeRpaDesignerStorageSnapshotGetRequest(payload []byte) (RpaDesignerStorageSnapshotGetRequest, error) {
+	var result RpaDesignerStorageSnapshotGetRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.WorkflowID = text
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaDesignerStorageSnapshotGetRequest{}, fmt.Errorf("decode rpa designer storage snapshot get request: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaDesignerStorageSnapshotSaveRequest(message RpaDesignerStorageSnapshotSaveRequest) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.WorkflowID)
+	out = appendStringField(out, 2, message.StorageJSON)
+	out = appendStringField(out, 3, message.Source)
+	return out
+}
+
+func DecodeRpaDesignerStorageSnapshotSaveRequest(payload []byte) (RpaDesignerStorageSnapshotSaveRequest, error) {
+	var result RpaDesignerStorageSnapshotSaveRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.WorkflowID = text
+			return err
+		case 2:
+			text, err := consumeStringValue(wireType, value)
+			result.StorageJSON = text
+			return err
+		case 3:
+			text, err := consumeStringValue(wireType, value)
+			result.Source = text
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaDesignerStorageSnapshotSaveRequest{}, fmt.Errorf("decode rpa designer storage snapshot save request: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaDesignerStorageVersionListRequest(message RpaDesignerStorageVersionListRequest) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.WorkflowID)
+	out = appendInt32Field(out, 2, message.Limit)
+	return out
+}
+
+func DecodeRpaDesignerStorageVersionListRequest(payload []byte) (RpaDesignerStorageVersionListRequest, error) {
+	var result RpaDesignerStorageVersionListRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.WorkflowID = text
+			return err
+		case 2:
+			number, err := consumeVarintValue(wireType, value)
+			result.Limit = int32(number)
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaDesignerStorageVersionListRequest{}, fmt.Errorf("decode rpa designer storage version list request: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaDesignerStorageVersionRestoreRequest(message RpaDesignerStorageVersionRestoreRequest) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.WorkflowID)
+	out = appendStringField(out, 2, message.VersionID)
+	return out
+}
+
+func DecodeRpaDesignerStorageVersionRestoreRequest(payload []byte) (RpaDesignerStorageVersionRestoreRequest, error) {
+	var result RpaDesignerStorageVersionRestoreRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.WorkflowID = text
+			return err
+		case 2:
+			text, err := consumeStringValue(wireType, value)
+			result.VersionID = text
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaDesignerStorageVersionRestoreRequest{}, fmt.Errorf("decode rpa designer storage version restore request: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaDesignerStorageVersionPruneRequest(message RpaDesignerStorageVersionPruneRequest) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.WorkflowID)
+	out = appendInt32Field(out, 2, message.Keep)
+	return out
+}
+
+func DecodeRpaDesignerStorageVersionPruneRequest(payload []byte) (RpaDesignerStorageVersionPruneRequest, error) {
+	var result RpaDesignerStorageVersionPruneRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.WorkflowID = text
+			return err
+		case 2:
+			number, err := consumeVarintValue(wireType, value)
+			result.Keep = int32(number)
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaDesignerStorageVersionPruneRequest{}, fmt.Errorf("decode rpa designer storage version prune request: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaDesignerSettingsGetRequest(message RpaDesignerSettingsGetRequest) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.WorkflowID)
+	return out
+}
+
+func DecodeRpaDesignerSettingsGetRequest(payload []byte) (RpaDesignerSettingsGetRequest, error) {
+	var result RpaDesignerSettingsGetRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.WorkflowID = text
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaDesignerSettingsGetRequest{}, fmt.Errorf("decode rpa designer settings get request: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaDesignerSettingsSaveRequest(message RpaDesignerSettingsSaveRequest) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.WorkflowID)
+	out = appendStringField(out, 2, message.SettingsJSON)
+	return out
+}
+
+func DecodeRpaDesignerSettingsSaveRequest(payload []byte) (RpaDesignerSettingsSaveRequest, error) {
+	var result RpaDesignerSettingsSaveRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.WorkflowID = text
+			return err
+		case 2:
+			text, err := consumeStringValue(wireType, value)
+			result.SettingsJSON = text
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaDesignerSettingsSaveRequest{}, fmt.Errorf("decode rpa designer settings save request: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaDesignerPackageListRequest(message RpaDesignerPackageListRequest) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.WorkflowID)
+	return out
+}
+
+func DecodeRpaDesignerPackageListRequest(payload []byte) (RpaDesignerPackageListRequest, error) {
+	var result RpaDesignerPackageListRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.WorkflowID = text
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaDesignerPackageListRequest{}, fmt.Errorf("decode rpa designer package list request: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaDesignerPackageSaveRequest(message RpaDesignerPackageSaveRequest) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.PackageID)
+	out = appendStringField(out, 2, message.WorkflowID)
+	out = appendStringField(out, 3, message.Name)
+	out = appendStringField(out, 4, message.Description)
+	out = appendStringField(out, 5, message.PackageType)
+	out = appendStringField(out, 6, message.DefinitionJSON)
+	return out
+}
+
+func DecodeRpaDesignerPackageSaveRequest(payload []byte) (RpaDesignerPackageSaveRequest, error) {
+	var result RpaDesignerPackageSaveRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.PackageID = text
+			return err
+		case 2:
+			text, err := consumeStringValue(wireType, value)
+			result.WorkflowID = text
+			return err
+		case 3:
+			text, err := consumeStringValue(wireType, value)
+			result.Name = text
+			return err
+		case 4:
+			text, err := consumeStringValue(wireType, value)
+			result.Description = text
+			return err
+		case 5:
+			text, err := consumeStringValue(wireType, value)
+			result.PackageType = text
+			return err
+		case 6:
+			text, err := consumeStringValue(wireType, value)
+			result.DefinitionJSON = text
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaDesignerPackageSaveRequest{}, fmt.Errorf("decode rpa designer package save request: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaDesignerPackageIDRequest(message RpaDesignerPackageIDRequest) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.PackageID)
+	return out
+}
+
+func DecodeRpaDesignerPackageIDRequest(payload []byte) (RpaDesignerPackageIDRequest, error) {
+	var result RpaDesignerPackageIDRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.PackageID = text
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaDesignerPackageIDRequest{}, fmt.Errorf("decode rpa designer package id request: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaDesignerPlanListRequest(message RpaDesignerPlanListRequest) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.WorkflowID)
+	return out
+}
+
+func DecodeRpaDesignerPlanListRequest(payload []byte) (RpaDesignerPlanListRequest, error) {
+	var result RpaDesignerPlanListRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.WorkflowID = text
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaDesignerPlanListRequest{}, fmt.Errorf("decode rpa designer plan list request: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaDesignerPlanSaveRequest(message RpaDesignerPlanSaveRequest) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.PlanID)
+	out = appendStringField(out, 2, message.WorkflowID)
+	out = appendStringField(out, 3, message.Name)
+	out = appendStringField(out, 4, message.Description)
+	out = appendStringField(out, 5, message.PlanStatus)
+	out = appendStringField(out, 6, message.TriggerType)
+	out = appendStringField(out, 7, message.TriggerJSON)
+	return out
+}
+
+func DecodeRpaDesignerPlanSaveRequest(payload []byte) (RpaDesignerPlanSaveRequest, error) {
+	var result RpaDesignerPlanSaveRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.PlanID = text
+			return err
+		case 2:
+			text, err := consumeStringValue(wireType, value)
+			result.WorkflowID = text
+			return err
+		case 3:
+			text, err := consumeStringValue(wireType, value)
+			result.Name = text
+			return err
+		case 4:
+			text, err := consumeStringValue(wireType, value)
+			result.Description = text
+			return err
+		case 5:
+			text, err := consumeStringValue(wireType, value)
+			result.PlanStatus = text
+			return err
+		case 6:
+			text, err := consumeStringValue(wireType, value)
+			result.TriggerType = text
+			return err
+		case 7:
+			text, err := consumeStringValue(wireType, value)
+			result.TriggerJSON = text
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaDesignerPlanSaveRequest{}, fmt.Errorf("decode rpa designer plan save request: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaDesignerPlanIDRequest(message RpaDesignerPlanIDRequest) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.PlanID)
+	return out
+}
+
+func DecodeRpaDesignerPlanIDRequest(payload []byte) (RpaDesignerPlanIDRequest, error) {
+	var result RpaDesignerPlanIDRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.PlanID = text
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaDesignerPlanIDRequest{}, fmt.Errorf("decode rpa designer plan id request: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaDesignerJSONResponse(message RpaDesignerJSONResponse) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.ResultJSON)
+	return out
+}
+
+func DecodeRpaDesignerJSONResponse(payload []byte) (RpaDesignerJSONResponse, error) {
+	var result RpaDesignerJSONResponse
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.ResultJSON = text
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaDesignerJSONResponse{}, fmt.Errorf("decode rpa designer json response: %w", err)
 	}
 	return result, nil
 }

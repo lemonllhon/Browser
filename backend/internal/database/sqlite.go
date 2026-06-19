@@ -296,6 +296,102 @@ var migrations = []migration{
 			`CREATE INDEX IF NOT EXISTS idx_rpa_run_instances_profile_id ON rpa_run_instances(profile_id)`,
 		},
 	},
+	{
+		version: 15,
+		desc:    "添加 RPA Designer 运行历史与存储快照",
+		stmts: []string{
+			`CREATE TABLE IF NOT EXISTS rpa_designer_runs (
+				run_id       TEXT PRIMARY KEY,
+				workflow_id  TEXT NOT NULL DEFAULT '',
+				run_mode     TEXT NOT NULL DEFAULT 'workflow',
+				start_node_id TEXT NOT NULL DEFAULT '',
+				profile_id   TEXT NOT NULL DEFAULT '',
+				target_url   TEXT NOT NULL DEFAULT '',
+				status       TEXT NOT NULL DEFAULT 'running',
+				started_at   TEXT NOT NULL DEFAULT '',
+				ended_at     TEXT NOT NULL DEFAULT '',
+				duration_ms  INTEGER NOT NULL DEFAULT 0,
+				error        TEXT NOT NULL DEFAULT '',
+				result_json  TEXT NOT NULL DEFAULT '{}',
+				storage_json TEXT NOT NULL DEFAULT '{}',
+				created_at   TEXT NOT NULL
+			)`,
+			`CREATE INDEX IF NOT EXISTS idx_rpa_designer_runs_workflow_id ON rpa_designer_runs(workflow_id)`,
+			`CREATE INDEX IF NOT EXISTS idx_rpa_designer_runs_created_at ON rpa_designer_runs(created_at)`,
+			`CREATE TABLE IF NOT EXISTS rpa_designer_storage (
+				workflow_id  TEXT PRIMARY KEY,
+				storage_json TEXT NOT NULL DEFAULT '{}',
+				updated_run_id TEXT NOT NULL DEFAULT '',
+				updated_at   TEXT NOT NULL DEFAULT ''
+			)`,
+			`CREATE INDEX IF NOT EXISTS idx_rpa_designer_storage_updated_at ON rpa_designer_storage(updated_at)`,
+		},
+	},
+	{
+		version: 16,
+		desc:    "添加 RPA Designer 存储版本记录",
+		stmts: []string{
+			`CREATE TABLE IF NOT EXISTS rpa_designer_storage_versions (
+				version_id   TEXT PRIMARY KEY,
+				workflow_id  TEXT NOT NULL DEFAULT '',
+				source       TEXT NOT NULL DEFAULT 'manual',
+				source_id    TEXT NOT NULL DEFAULT '',
+				storage_json TEXT NOT NULL DEFAULT '{}',
+				created_at   TEXT NOT NULL
+			)`,
+			`CREATE INDEX IF NOT EXISTS idx_rpa_designer_storage_versions_workflow_id ON rpa_designer_storage_versions(workflow_id)`,
+			`CREATE INDEX IF NOT EXISTS idx_rpa_designer_storage_versions_created_at ON rpa_designer_storage_versions(created_at)`,
+		},
+	},
+	{
+		version: 17,
+		desc:    "添加 RPA Designer 设置",
+		stmts: []string{
+			`CREATE TABLE IF NOT EXISTS rpa_designer_settings (
+				workflow_id   TEXT PRIMARY KEY,
+				settings_json TEXT NOT NULL DEFAULT '{}',
+				updated_at    TEXT NOT NULL DEFAULT ''
+			)`,
+			`CREATE INDEX IF NOT EXISTS idx_rpa_designer_settings_updated_at ON rpa_designer_settings(updated_at)`,
+		},
+	},
+	{
+		version: 18,
+		desc:    "添加 RPA Designer 包",
+		stmts: []string{
+			`CREATE TABLE IF NOT EXISTS rpa_designer_packages (
+				package_id      TEXT PRIMARY KEY,
+				workflow_id     TEXT NOT NULL DEFAULT '',
+				name            TEXT NOT NULL DEFAULT '',
+				description     TEXT NOT NULL DEFAULT '',
+				package_type    TEXT NOT NULL DEFAULT 'workflow-fragment',
+				definition_json TEXT NOT NULL DEFAULT '{}',
+				created_at      TEXT NOT NULL,
+				updated_at      TEXT NOT NULL
+			)`,
+			`CREATE INDEX IF NOT EXISTS idx_rpa_designer_packages_workflow_id ON rpa_designer_packages(workflow_id)`,
+			`CREATE INDEX IF NOT EXISTS idx_rpa_designer_packages_updated_at ON rpa_designer_packages(updated_at)`,
+		},
+	},
+	{
+		version: 19,
+		desc:    "添加 RPA Designer 计划",
+		stmts: []string{
+			`CREATE TABLE IF NOT EXISTS rpa_designer_plans (
+				plan_id      TEXT PRIMARY KEY,
+				workflow_id  TEXT NOT NULL DEFAULT '',
+				name         TEXT NOT NULL DEFAULT '',
+				description  TEXT NOT NULL DEFAULT '',
+				plan_status  TEXT NOT NULL DEFAULT 'draft',
+				trigger_type TEXT NOT NULL DEFAULT 'interval',
+				trigger_json TEXT NOT NULL DEFAULT '{}',
+				created_at   TEXT NOT NULL,
+				updated_at   TEXT NOT NULL
+			)`,
+			`CREATE INDEX IF NOT EXISTS idx_rpa_designer_plans_workflow_id ON rpa_designer_plans(workflow_id)`,
+			`CREATE INDEX IF NOT EXISTS idx_rpa_designer_plans_updated_at ON rpa_designer_plans(updated_at)`,
+		},
+	},
 	// ── 新版本在此追加，格式：
 	// {
 	//     version: 4,

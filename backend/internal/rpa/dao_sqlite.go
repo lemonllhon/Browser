@@ -335,6 +335,611 @@ func (d *SQLiteDAO) SetTaskEnabled(taskID string, enabled bool) (*Task, error) {
 	return d.GetTask(taskID)
 }
 
+func (d *SQLiteDAO) SaveDesignerRun(input DesignerRunInput) (*DesignerRunRecord, error) {
+	normalized, err := normalizeDesignerRunInput(input)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := d.db.Exec(`
+		INSERT INTO rpa_designer_runs
+			(run_id, workflow_id, run_mode, start_node_id, profile_id, target_url,
+			 status, started_at, ended_at, duration_ms, error, result_json, storage_json, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(run_id) DO UPDATE SET
+			workflow_id = excluded.workflow_id,
+			run_mode = excluded.run_mode,
+			start_node_id = excluded.start_node_id,
+			profile_id = excluded.profile_id,
+			target_url = excluded.target_url,
+			status = excluded.status,
+			started_at = excluded.started_at,
+			ended_at = excluded.ended_at,
+			duration_ms = excluded.duration_ms,
+			error = excluded.error,
+			result_json = excluded.result_json,
+			storage_json = excluded.storage_json`,
+		normalized.RunID,
+		normalized.WorkflowID,
+		normalized.RunMode,
+		normalized.StartNodeID,
+		normalized.ProfileID,
+		normalized.TargetURL,
+		normalized.Status,
+		normalized.StartedAt,
+		normalized.EndedAt,
+		normalized.DurationMs,
+		normalized.Error,
+		normalized.ResultJSON,
+		normalized.StorageJSON,
+		normalized.StartedAt,
+	); err != nil {
+		return nil, fmt.Errorf("保存 Designer 运行记录失败: %w", err)
+	}
+
+	if normalized.WorkflowID != "" {
+		updatedAt := normalized.EndedAt
+		if strings.TrimSpace(updatedAt) == "" {
+			updatedAt = normalized.StartedAt
+		}
+		if _, err := d.db.Exec(`
+			INSERT INTO rpa_designer_storage
+				(workflow_id, storage_json, updated_run_id, updated_at)
+			VALUES (?, ?, ?, ?)
+			ON CONFLICT(workflow_id) DO UPDATE SET
+				storage_json = excluded.storage_json,
+				updated_run_id = excluded.updated_run_id,
+				updated_at = excluded.updated_at`,
+			normalized.WorkflowID,
+			normalized.StorageJSON,
+			normalized.RunID,
+			updatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("保存 Designer 存储快照失败: %w", err)
+		}
+		if err := d.saveDesignerStorageVersion(DesignerStorageInput{
+			WorkflowID:   normalized.WorkflowID,
+			StorageJSON:  normalized.StorageJSON,
+			UpdatedRunID: normalized.RunID,
+			UpdatedAt:    updatedAt,
+			Source:       "run",
+		}); err != nil {
+			return nil, err
+		}
+	}
+
+	return d.GetDesignerRun(normalized.RunID)
+}
+
+func (d *SQLiteDAO) SaveDesignerStorageSnapshot(input DesignerStorageInput) (*DesignerStorageSnapshot, error) {
+	normalized, err := normalizeDesignerStorageInput(input)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := d.db.Exec(`
+		INSERT INTO rpa_designer_storage
+			(workflow_id, storage_json, updated_run_id, updated_at)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT(workflow_id) DO UPDATE SET
+			storage_json = excluded.storage_json,
+			updated_run_id = excluded.updated_run_id,
+			updated_at = excluded.updated_at`,
+		normalized.WorkflowID,
+		normalized.StorageJSON,
+		normalized.UpdatedRunID,
+		normalized.UpdatedAt,
+	); err != nil {
+		return nil, fmt.Errorf("保存 Designer 存储快照失败: %w", err)
+	}
+	if err := d.saveDesignerStorageVersion(normalized); err != nil {
+		return nil, err
+	}
+	return d.GetDesignerStorageSnapshot(normalized.WorkflowID)
+}
+
+func (d *SQLiteDAO) ListDesignerStorageVersions(workflowID string, limit int) ([]DesignerStorageVersionRecord, error) {
+	workflowID = strings.TrimSpace(workflowID)
+	if workflowID == "" {
+		return nil, fmt.Errorf("RPA 工作流 ID 不能为空")
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	rows, err := d.db.Query(`
+		SELECT version_id, workflow_id, source, source_id, storage_json, created_at
+		FROM rpa_designer_storage_versions
+		WHERE workflow_id = ?
+		ORDER BY created_at DESC
+		LIMIT ?`, workflowID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("查询 Designer 存储版本失败: %w", err)
+	}
+	defer rows.Close()
+
+	versions := []DesignerStorageVersionRecord{}
+	for rows.Next() {
+		version, err := scanDesignerStorageVersion(rows)
+		if err != nil {
+			return nil, err
+		}
+		versions = append(versions, *version)
+	}
+	return versions, rows.Err()
+}
+
+func (d *SQLiteDAO) RestoreDesignerStorageVersion(workflowID string, versionID string) (*DesignerStorageSnapshot, error) {
+	workflowID = strings.TrimSpace(workflowID)
+	versionID = strings.TrimSpace(versionID)
+	if workflowID == "" {
+		return nil, fmt.Errorf("RPA 工作流 ID 不能为空")
+	}
+	if versionID == "" {
+		return nil, fmt.Errorf("Designer 存储版本 ID 不能为空")
+	}
+	row := d.db.QueryRow(`
+		SELECT version_id, workflow_id, source, source_id, storage_json, created_at
+		FROM rpa_designer_storage_versions
+		WHERE workflow_id = ? AND version_id = ?`, workflowID, versionID)
+	version, err := scanDesignerStorageVersion(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("Designer 存储版本不存在: %s", versionID)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("查询 Designer 存储版本失败: %w", err)
+	}
+	return d.SaveDesignerStorageSnapshot(DesignerStorageInput{
+		WorkflowID:   workflowID,
+		StorageJSON:  version.StorageJSON,
+		UpdatedRunID: "restore-" + version.VersionID,
+		UpdatedAt:    time.Now().Format(time.RFC3339Nano),
+		Source:       "restore",
+	})
+}
+
+func (d *SQLiteDAO) PruneDesignerStorageVersions(workflowID string, keep int) (int64, error) {
+	workflowID = strings.TrimSpace(workflowID)
+	if workflowID == "" {
+		return 0, fmt.Errorf("RPA 工作流 ID 不能为空")
+	}
+	if keep <= 0 {
+		keep = 20
+	}
+	if keep > 200 {
+		keep = 200
+	}
+	result, err := d.db.Exec(`
+		DELETE FROM rpa_designer_storage_versions
+		WHERE workflow_id = ?
+		  AND version_id NOT IN (
+		    SELECT version_id
+		    FROM rpa_designer_storage_versions
+		    WHERE workflow_id = ?
+		    ORDER BY created_at DESC
+		    LIMIT ?
+		  )`, workflowID, workflowID, keep)
+	if err != nil {
+		return 0, fmt.Errorf("清理 Designer 存储版本失败: %w", err)
+	}
+	affected, _ := result.RowsAffected()
+	return affected, nil
+}
+
+func (d *SQLiteDAO) ListDesignerRuns(workflowID string, limit int) ([]DesignerRunRecord, error) {
+	return d.ListDesignerRunsFiltered(DesignerRunListFilter{WorkflowID: workflowID, Limit: limit})
+}
+
+func (d *SQLiteDAO) ListDesignerRunsFiltered(filter DesignerRunListFilter) ([]DesignerRunRecord, error) {
+	workflowID := strings.TrimSpace(filter.WorkflowID)
+	if workflowID == "" {
+		return nil, fmt.Errorf("RPA 工作流 ID 不能为空")
+	}
+	limit := filter.Limit
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	status := normalizeDesignerRunHistoryStatus(filter.Status)
+	keyword := strings.TrimSpace(filter.Keyword)
+	query := `
+		SELECT run_id, workflow_id, run_mode, start_node_id, profile_id, target_url,
+		       status, started_at, ended_at, duration_ms, error, result_json, storage_json, created_at
+		FROM rpa_designer_runs
+		WHERE workflow_id = ?`
+	args := []interface{}{workflowID}
+	if status != "" {
+		query += ` AND status = ?`
+		args = append(args, status)
+	}
+	if keyword != "" {
+		like := "%" + strings.ToLower(keyword) + "%"
+		query += ` AND (
+			lower(run_id) LIKE ?
+			OR lower(run_mode) LIKE ?
+			OR lower(start_node_id) LIKE ?
+			OR lower(profile_id) LIKE ?
+			OR lower(target_url) LIKE ?
+			OR lower(status) LIKE ?
+			OR lower(error) LIKE ?
+			OR lower(result_json) LIKE ?
+		)`
+		args = append(args, like, like, like, like, like, like, like, like)
+	}
+	query += `
+		ORDER BY created_at DESC, started_at DESC
+		LIMIT ?`
+	args = append(args, limit)
+	rows, err := d.db.Query(query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("查询 Designer 运行历史失败: %w", err)
+	}
+	defer rows.Close()
+
+	runs := []DesignerRunRecord{}
+	for rows.Next() {
+		run, err := scanDesignerRun(rows)
+		if err != nil {
+			return nil, err
+		}
+		runs = append(runs, *run)
+	}
+	return runs, rows.Err()
+}
+
+func (d *SQLiteDAO) PruneDesignerRuns(workflowID string, keep int) (int64, error) {
+	workflowID = strings.TrimSpace(workflowID)
+	if workflowID == "" {
+		return 0, fmt.Errorf("RPA 工作流 ID 不能为空")
+	}
+	if keep <= 0 {
+		keep = 50
+	}
+	if keep > 500 {
+		keep = 500
+	}
+	result, err := d.db.Exec(`
+		DELETE FROM rpa_designer_runs
+		WHERE workflow_id = ?
+		  AND run_id NOT IN (
+		    SELECT run_id
+		    FROM rpa_designer_runs
+		    WHERE workflow_id = ?
+		    ORDER BY created_at DESC, started_at DESC
+		    LIMIT ?
+		  )`, workflowID, workflowID, keep)
+	if err != nil {
+		return 0, fmt.Errorf("清理 Designer 运行历史失败: %w", err)
+	}
+	affected, _ := result.RowsAffected()
+	return affected, nil
+}
+
+func (d *SQLiteDAO) GetDesignerRun(runID string) (*DesignerRunRecord, error) {
+	runID = strings.TrimSpace(runID)
+	if runID == "" {
+		return nil, fmt.Errorf("Designer 运行 ID 不能为空")
+	}
+	row := d.db.QueryRow(`
+		SELECT run_id, workflow_id, run_mode, start_node_id, profile_id, target_url,
+		       status, started_at, ended_at, duration_ms, error, result_json, storage_json, created_at
+		FROM rpa_designer_runs
+		WHERE run_id = ?`, runID)
+	run, err := scanDesignerRun(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("Designer 运行记录不存在: %s", runID)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("查询 Designer 运行记录失败: %w", err)
+	}
+	return run, nil
+}
+
+func (d *SQLiteDAO) GetDesignerStorageSnapshot(workflowID string) (*DesignerStorageSnapshot, error) {
+	workflowID = strings.TrimSpace(workflowID)
+	if workflowID == "" {
+		return nil, fmt.Errorf("RPA 工作流 ID 不能为空")
+	}
+	row := d.db.QueryRow(`
+		SELECT workflow_id, storage_json, updated_run_id, updated_at
+		FROM rpa_designer_storage
+		WHERE workflow_id = ?`, workflowID)
+	var snapshot DesignerStorageSnapshot
+	if err := row.Scan(&snapshot.WorkflowID, &snapshot.StorageJSON, &snapshot.UpdatedRunID, &snapshot.UpdatedAt); errors.Is(err, sql.ErrNoRows) {
+		return &DesignerStorageSnapshot{WorkflowID: workflowID, StorageJSON: "{}"}, nil
+	} else if err != nil {
+		return nil, fmt.Errorf("查询 Designer 存储快照失败: %w", err)
+	}
+	return &snapshot, nil
+}
+
+func (d *SQLiteDAO) GetDesignerSettings(workflowID string) (*DesignerSettingsRecord, error) {
+	workflowID = strings.TrimSpace(workflowID)
+	if workflowID == "" {
+		return nil, fmt.Errorf("RPA 工作流 ID 不能为空")
+	}
+	row := d.db.QueryRow(`
+		SELECT workflow_id, settings_json, updated_at
+		FROM rpa_designer_settings
+		WHERE workflow_id = ?`, workflowID)
+	var record DesignerSettingsRecord
+	if err := row.Scan(&record.WorkflowID, &record.SettingsJSON, &record.UpdatedAt); errors.Is(err, sql.ErrNoRows) {
+		return &DesignerSettingsRecord{WorkflowID: workflowID, SettingsJSON: "{}"}, nil
+	} else if err != nil {
+		return nil, fmt.Errorf("查询 Designer 设置失败: %w", err)
+	}
+	return &record, nil
+}
+
+func (d *SQLiteDAO) SaveDesignerSettings(input DesignerSettingsInput) (*DesignerSettingsRecord, error) {
+	normalized, err := normalizeDesignerSettingsInput(input)
+	if err != nil {
+		return nil, err
+	}
+	_, err = d.db.Exec(`
+		INSERT INTO rpa_designer_settings (workflow_id, settings_json, updated_at)
+		VALUES (?, ?, ?)
+		ON CONFLICT(workflow_id) DO UPDATE SET
+			settings_json = excluded.settings_json,
+			updated_at = excluded.updated_at`,
+		normalized.WorkflowID,
+		normalized.SettingsJSON,
+		normalized.UpdatedAt,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("保存 Designer 设置失败: %w", err)
+	}
+	return d.GetDesignerSettings(normalized.WorkflowID)
+}
+
+func (d *SQLiteDAO) ListDesignerPackages(workflowID string) ([]DesignerPackageRecord, error) {
+	workflowID = strings.TrimSpace(workflowID)
+	if workflowID == "" {
+		return nil, fmt.Errorf("RPA 工作流 ID 不能为空")
+	}
+	rows, err := d.db.Query(`
+		SELECT package_id, workflow_id, name, description, package_type, definition_json, created_at, updated_at
+		FROM rpa_designer_packages
+		WHERE workflow_id = ?
+		ORDER BY updated_at DESC, created_at DESC`, workflowID)
+	if err != nil {
+		return nil, fmt.Errorf("查询 Designer 包失败: %w", err)
+	}
+	defer rows.Close()
+
+	packages := []DesignerPackageRecord{}
+	for rows.Next() {
+		pkg, err := scanDesignerPackage(rows)
+		if err != nil {
+			return nil, err
+		}
+		packages = append(packages, *pkg)
+	}
+	return packages, rows.Err()
+}
+
+func (d *SQLiteDAO) SaveDesignerPackage(input DesignerPackageInput) (*DesignerPackageRecord, error) {
+	normalized, err := normalizeDesignerPackageInput(input)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().Format(time.RFC3339Nano)
+	if strings.TrimSpace(normalized.PackageID) == "" {
+		normalized.PackageID = fmt.Sprintf("designer-package-%d", time.Now().UnixNano())
+		_, err = d.db.Exec(`
+			INSERT INTO rpa_designer_packages
+				(package_id, workflow_id, name, description, package_type, definition_json, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			normalized.PackageID,
+			normalized.WorkflowID,
+			normalized.Name,
+			normalized.Description,
+			normalized.PackageType,
+			normalized.DefinitionJSON,
+			now,
+			now,
+		)
+	} else {
+		_, err = d.db.Exec(`
+			INSERT INTO rpa_designer_packages
+				(package_id, workflow_id, name, description, package_type, definition_json, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(package_id) DO UPDATE SET
+				workflow_id = excluded.workflow_id,
+				name = excluded.name,
+				description = excluded.description,
+				package_type = excluded.package_type,
+				definition_json = excluded.definition_json,
+				updated_at = excluded.updated_at`,
+			normalized.PackageID,
+			normalized.WorkflowID,
+			normalized.Name,
+			normalized.Description,
+			normalized.PackageType,
+			normalized.DefinitionJSON,
+			now,
+			now,
+		)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("保存 Designer 包失败: %w", err)
+	}
+	return d.GetDesignerPackage(normalized.PackageID)
+}
+
+func (d *SQLiteDAO) GetDesignerPackage(packageID string) (*DesignerPackageRecord, error) {
+	packageID = strings.TrimSpace(packageID)
+	if packageID == "" {
+		return nil, fmt.Errorf("Designer 包 ID 不能为空")
+	}
+	row := d.db.QueryRow(`
+		SELECT package_id, workflow_id, name, description, package_type, definition_json, created_at, updated_at
+		FROM rpa_designer_packages
+		WHERE package_id = ?`, packageID)
+	pkg, err := scanDesignerPackage(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("Designer 包不存在: %s", packageID)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("查询 Designer 包失败: %w", err)
+	}
+	return pkg, nil
+}
+
+func (d *SQLiteDAO) CopyDesignerPackage(packageID string) (*DesignerPackageRecord, error) {
+	source, err := d.GetDesignerPackage(packageID)
+	if err != nil {
+		return nil, err
+	}
+	return d.SaveDesignerPackage(DesignerPackageInput{
+		WorkflowID:     source.WorkflowID,
+		Name:           source.Name + " 副本",
+		Description:    source.Description,
+		PackageType:    source.PackageType,
+		DefinitionJSON: source.DefinitionJSON,
+	})
+}
+
+func (d *SQLiteDAO) DeleteDesignerPackage(packageID string) error {
+	packageID = strings.TrimSpace(packageID)
+	if packageID == "" {
+		return fmt.Errorf("Designer 包 ID 不能为空")
+	}
+	result, err := d.db.Exec(`DELETE FROM rpa_designer_packages WHERE package_id = ?`, packageID)
+	if err != nil {
+		return fmt.Errorf("删除 Designer 包失败: %w", err)
+	}
+	affected, _ := result.RowsAffected()
+	if affected == 0 {
+		return fmt.Errorf("Designer 包不存在: %s", packageID)
+	}
+	return nil
+}
+
+func (d *SQLiteDAO) ListDesignerPlans(workflowID string) ([]DesignerPlanRecord, error) {
+	workflowID = strings.TrimSpace(workflowID)
+	if workflowID == "" {
+		return nil, fmt.Errorf("RPA 工作流 ID 不能为空")
+	}
+	rows, err := d.db.Query(`
+		SELECT plan_id, workflow_id, name, description, plan_status, trigger_type, trigger_json, created_at, updated_at
+		FROM rpa_designer_plans
+		WHERE workflow_id = ?
+		ORDER BY updated_at DESC, created_at DESC`, workflowID)
+	if err != nil {
+		return nil, fmt.Errorf("查询 Designer 计划失败: %w", err)
+	}
+	defer rows.Close()
+
+	plans := []DesignerPlanRecord{}
+	for rows.Next() {
+		plan, err := scanDesignerPlan(rows)
+		if err != nil {
+			return nil, err
+		}
+		plans = append(plans, *plan)
+	}
+	return plans, rows.Err()
+}
+
+func (d *SQLiteDAO) SaveDesignerPlan(input DesignerPlanInput) (*DesignerPlanRecord, error) {
+	normalized, err := normalizeDesignerPlanInput(input)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().Format(time.RFC3339Nano)
+	if strings.TrimSpace(normalized.PlanID) == "" {
+		normalized.PlanID = "designer-plan-" + uuid.NewString()
+		_, err = d.db.Exec(`
+			INSERT INTO rpa_designer_plans
+				(plan_id, workflow_id, name, description, plan_status, trigger_type, trigger_json, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			normalized.PlanID,
+			normalized.WorkflowID,
+			normalized.Name,
+			normalized.Description,
+			normalized.PlanStatus,
+			normalized.TriggerType,
+			normalized.TriggerJSON,
+			now,
+			now,
+		)
+	} else {
+		_, err = d.db.Exec(`
+			INSERT INTO rpa_designer_plans
+				(plan_id, workflow_id, name, description, plan_status, trigger_type, trigger_json, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(plan_id) DO UPDATE SET
+				workflow_id = excluded.workflow_id,
+				name = excluded.name,
+				description = excluded.description,
+				plan_status = excluded.plan_status,
+				trigger_type = excluded.trigger_type,
+				trigger_json = excluded.trigger_json,
+				updated_at = excluded.updated_at`,
+			normalized.PlanID,
+			normalized.WorkflowID,
+			normalized.Name,
+			normalized.Description,
+			normalized.PlanStatus,
+			normalized.TriggerType,
+			normalized.TriggerJSON,
+			now,
+			now,
+		)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("保存 Designer 计划失败: %w", err)
+	}
+	return d.GetDesignerPlan(normalized.PlanID)
+}
+
+func (d *SQLiteDAO) GetDesignerPlan(planID string) (*DesignerPlanRecord, error) {
+	planID = strings.TrimSpace(planID)
+	if planID == "" {
+		return nil, fmt.Errorf("Designer 计划 ID 不能为空")
+	}
+	row := d.db.QueryRow(`
+		SELECT plan_id, workflow_id, name, description, plan_status, trigger_type, trigger_json, created_at, updated_at
+		FROM rpa_designer_plans
+		WHERE plan_id = ?`, planID)
+	plan, err := scanDesignerPlan(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("Designer 计划不存在: %s", planID)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("查询 Designer 计划失败: %w", err)
+	}
+	return plan, nil
+}
+
+func (d *SQLiteDAO) CopyDesignerPlan(planID string) (*DesignerPlanRecord, error) {
+	source, err := d.GetDesignerPlan(planID)
+	if err != nil {
+		return nil, err
+	}
+	return d.SaveDesignerPlan(DesignerPlanInput{
+		WorkflowID:  source.WorkflowID,
+		Name:        source.Name + " 副本",
+		Description: source.Description,
+		PlanStatus:  source.PlanStatus,
+		TriggerType: source.TriggerType,
+		TriggerJSON: source.TriggerJSON,
+	})
+}
+
+func (d *SQLiteDAO) DeleteDesignerPlan(planID string) error {
+	planID = strings.TrimSpace(planID)
+	if planID == "" {
+		return fmt.Errorf("Designer 计划 ID 不能为空")
+	}
+	result, err := d.db.Exec(`DELETE FROM rpa_designer_plans WHERE plan_id = ?`, planID)
+	if err != nil {
+		return fmt.Errorf("删除 Designer 计划失败: %w", err)
+	}
+	affected, _ := result.RowsAffected()
+	if affected == 0 {
+		return fmt.Errorf("Designer 计划不存在: %s", planID)
+	}
+	return nil
+}
+
 func (d *SQLiteDAO) ListRunsByTask(taskID string, limit int) ([]Run, error) {
 	taskID = strings.TrimSpace(taskID)
 	if taskID == "" {
@@ -685,6 +1290,234 @@ func normalizeWorkflowInput(input WorkflowInput) (WorkflowInput, error) {
 	}, nil
 }
 
+func normalizeDesignerRunInput(input DesignerRunInput) (DesignerRunInput, error) {
+	runID := strings.TrimSpace(input.RunID)
+	if runID == "" {
+		return DesignerRunInput{}, fmt.Errorf("Designer 运行 ID 不能为空")
+	}
+	resultJSON := strings.TrimSpace(input.ResultJSON)
+	if resultJSON == "" {
+		resultJSON = "{}"
+	}
+	if !json.Valid([]byte(resultJSON)) {
+		return DesignerRunInput{}, fmt.Errorf("Designer 运行结果 JSON 无效")
+	}
+	storageJSON := strings.TrimSpace(input.StorageJSON)
+	if storageJSON == "" {
+		storageJSON = "{}"
+	}
+	if !json.Valid([]byte(storageJSON)) {
+		return DesignerRunInput{}, fmt.Errorf("Designer 存储快照 JSON 无效")
+	}
+	startedAt := strings.TrimSpace(input.StartedAt)
+	if startedAt == "" {
+		startedAt = time.Now().Format(time.RFC3339Nano)
+	}
+	runMode := strings.TrimSpace(input.RunMode)
+	if runMode == "" {
+		runMode = "workflow"
+	}
+	status := normalizeDesignerRunStatus(input.Status)
+	return DesignerRunInput{
+		RunID:       runID,
+		WorkflowID:  strings.TrimSpace(input.WorkflowID),
+		RunMode:     runMode,
+		StartNodeID: strings.TrimSpace(input.StartNodeID),
+		ProfileID:   strings.TrimSpace(input.ProfileID),
+		TargetURL:   strings.TrimSpace(input.TargetURL),
+		Status:      status,
+		StartedAt:   startedAt,
+		EndedAt:     strings.TrimSpace(input.EndedAt),
+		DurationMs:  input.DurationMs,
+		Error:       strings.TrimSpace(input.Error),
+		ResultJSON:  resultJSON,
+		StorageJSON: storageJSON,
+	}, nil
+}
+
+func normalizeDesignerStorageInput(input DesignerStorageInput) (DesignerStorageInput, error) {
+	workflowID := strings.TrimSpace(input.WorkflowID)
+	if workflowID == "" {
+		return DesignerStorageInput{}, fmt.Errorf("RPA 工作流 ID 不能为空")
+	}
+	storageJSON := strings.TrimSpace(input.StorageJSON)
+	if storageJSON == "" {
+		storageJSON = "{}"
+	}
+	if !json.Valid([]byte(storageJSON)) {
+		return DesignerStorageInput{}, fmt.Errorf("Designer 存储快照 JSON 无效")
+	}
+	updatedRunID := strings.TrimSpace(input.UpdatedRunID)
+	if updatedRunID == "" {
+		updatedRunID = fmt.Sprintf("manual-%d", time.Now().UnixNano())
+	}
+	updatedAt := strings.TrimSpace(input.UpdatedAt)
+	if updatedAt == "" {
+		updatedAt = time.Now().Format(time.RFC3339Nano)
+	}
+	source := strings.TrimSpace(input.Source)
+	switch source {
+	case "run", "manual", "restore", "import":
+	default:
+		source = "manual"
+	}
+	return DesignerStorageInput{
+		WorkflowID:   workflowID,
+		StorageJSON:  storageJSON,
+		UpdatedRunID: updatedRunID,
+		UpdatedAt:    updatedAt,
+		Source:       source,
+	}, nil
+}
+
+func normalizeDesignerSettingsInput(input DesignerSettingsInput) (DesignerSettingsInput, error) {
+	workflowID := strings.TrimSpace(input.WorkflowID)
+	if workflowID == "" {
+		return DesignerSettingsInput{}, fmt.Errorf("RPA 工作流 ID 不能为空")
+	}
+	settingsJSON := strings.TrimSpace(input.SettingsJSON)
+	if settingsJSON == "" {
+		settingsJSON = "{}"
+	}
+	if !json.Valid([]byte(settingsJSON)) {
+		return DesignerSettingsInput{}, fmt.Errorf("Designer 设置 JSON 无效")
+	}
+	updatedAt := strings.TrimSpace(input.UpdatedAt)
+	if updatedAt == "" {
+		updatedAt = time.Now().Format(time.RFC3339Nano)
+	}
+	return DesignerSettingsInput{
+		WorkflowID:   workflowID,
+		SettingsJSON: settingsJSON,
+		UpdatedAt:    updatedAt,
+	}, nil
+}
+
+func normalizeDesignerPackageInput(input DesignerPackageInput) (DesignerPackageInput, error) {
+	workflowID := strings.TrimSpace(input.WorkflowID)
+	if workflowID == "" {
+		return DesignerPackageInput{}, fmt.Errorf("RPA 工作流 ID 不能为空")
+	}
+	name := strings.TrimSpace(input.Name)
+	if name == "" {
+		return DesignerPackageInput{}, fmt.Errorf("Designer 包名称不能为空")
+	}
+	definitionJSON := strings.TrimSpace(input.DefinitionJSON)
+	if definitionJSON == "" {
+		definitionJSON = "{}"
+	}
+	if !json.Valid([]byte(definitionJSON)) {
+		return DesignerPackageInput{}, fmt.Errorf("Designer 包 definition JSON 无效")
+	}
+	packageType := strings.TrimSpace(input.PackageType)
+	switch packageType {
+	case "workflow-fragment", "blocks-group", "block-package":
+	default:
+		packageType = "workflow-fragment"
+	}
+	return DesignerPackageInput{
+		PackageID:      strings.TrimSpace(input.PackageID),
+		WorkflowID:     workflowID,
+		Name:           name,
+		Description:    strings.TrimSpace(input.Description),
+		PackageType:    packageType,
+		DefinitionJSON: definitionJSON,
+	}, nil
+}
+
+func normalizeDesignerPlanInput(input DesignerPlanInput) (DesignerPlanInput, error) {
+	workflowID := strings.TrimSpace(input.WorkflowID)
+	if workflowID == "" {
+		return DesignerPlanInput{}, fmt.Errorf("RPA 工作流 ID 不能为空")
+	}
+	name := strings.TrimSpace(input.Name)
+	if name == "" {
+		return DesignerPlanInput{}, fmt.Errorf("Designer 计划名称不能为空")
+	}
+	triggerJSON := strings.TrimSpace(input.TriggerJSON)
+	if triggerJSON == "" {
+		triggerJSON = "{}"
+	}
+	if !json.Valid([]byte(triggerJSON)) {
+		return DesignerPlanInput{}, fmt.Errorf("Designer 计划 trigger JSON 无效")
+	}
+	planStatus := strings.TrimSpace(input.PlanStatus)
+	switch planStatus {
+	case "draft", "ready", "disabled":
+	default:
+		planStatus = "draft"
+	}
+	triggerType := strings.TrimSpace(input.TriggerType)
+	switch triggerType {
+	case "interval", "cron-job", "date", "specific-day":
+	default:
+		triggerType = "interval"
+	}
+	return DesignerPlanInput{
+		PlanID:      strings.TrimSpace(input.PlanID),
+		WorkflowID:  workflowID,
+		Name:        name,
+		Description: strings.TrimSpace(input.Description),
+		PlanStatus:  planStatus,
+		TriggerType: triggerType,
+		TriggerJSON: triggerJSON,
+	}, nil
+}
+
+func (d *SQLiteDAO) saveDesignerStorageVersion(input DesignerStorageInput) error {
+	normalized, err := normalizeDesignerStorageInput(input)
+	if err != nil {
+		return err
+	}
+	versionID := "storage-version-" + uuid.NewString()
+	if _, err := d.db.Exec(`
+		INSERT INTO rpa_designer_storage_versions
+			(version_id, workflow_id, source, source_id, storage_json, created_at)
+		VALUES (?, ?, ?, ?, ?, ?)`,
+		versionID,
+		normalized.WorkflowID,
+		normalized.Source,
+		normalized.UpdatedRunID,
+		normalized.StorageJSON,
+		normalized.UpdatedAt,
+	); err != nil {
+		return fmt.Errorf("保存 Designer 存储版本失败: %w", err)
+	}
+	return nil
+}
+
+func normalizeDesignerRunStatus(value string) string {
+	switch strings.TrimSpace(value) {
+	case RunStatusSuccess:
+		return RunStatusSuccess
+	case RunStatusFailed:
+		return RunStatusFailed
+	case RunStatusCancelled:
+		return RunStatusCancelled
+	case "paused":
+		return "paused"
+	default:
+		return RunStatusRunning
+	}
+}
+
+func normalizeDesignerRunHistoryStatus(value string) string {
+	switch strings.TrimSpace(value) {
+	case RunStatusSuccess:
+		return RunStatusSuccess
+	case RunStatusFailed:
+		return RunStatusFailed
+	case RunStatusCancelled:
+		return RunStatusCancelled
+	case RunStatusRunning:
+		return RunStatusRunning
+	case "paused":
+		return "paused"
+	default:
+		return ""
+	}
+}
+
 func normalizeTaskType(value string) string {
 	switch strings.TrimSpace(value) {
 	case TaskTypeScheduled:
@@ -1001,6 +1834,83 @@ func scanRun(s scanner) (*Run, error) {
 		run.Instances = []RunInstance{}
 	}
 	return &run, nil
+}
+
+func scanDesignerRun(s scanner) (*DesignerRunRecord, error) {
+	var run DesignerRunRecord
+	err := s.Scan(
+		&run.RunID,
+		&run.WorkflowID,
+		&run.RunMode,
+		&run.StartNodeID,
+		&run.ProfileID,
+		&run.TargetURL,
+		&run.Status,
+		&run.StartedAt,
+		&run.EndedAt,
+		&run.DurationMs,
+		&run.Error,
+		&run.ResultJSON,
+		&run.StorageJSON,
+		&run.CreatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return &run, nil
+}
+
+func scanDesignerStorageVersion(s scanner) (*DesignerStorageVersionRecord, error) {
+	var version DesignerStorageVersionRecord
+	err := s.Scan(
+		&version.VersionID,
+		&version.WorkflowID,
+		&version.Source,
+		&version.SourceID,
+		&version.StorageJSON,
+		&version.CreatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return &version, nil
+}
+
+func scanDesignerPackage(s scanner) (*DesignerPackageRecord, error) {
+	var pkg DesignerPackageRecord
+	err := s.Scan(
+		&pkg.PackageID,
+		&pkg.WorkflowID,
+		&pkg.Name,
+		&pkg.Description,
+		&pkg.PackageType,
+		&pkg.DefinitionJSON,
+		&pkg.CreatedAt,
+		&pkg.UpdatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return &pkg, nil
+}
+
+func scanDesignerPlan(s scanner) (*DesignerPlanRecord, error) {
+	var plan DesignerPlanRecord
+	err := s.Scan(
+		&plan.PlanID,
+		&plan.WorkflowID,
+		&plan.Name,
+		&plan.Description,
+		&plan.PlanStatus,
+		&plan.TriggerType,
+		&plan.TriggerJSON,
+		&plan.CreatedAt,
+		&plan.UpdatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return &plan, nil
 }
 
 func scanRunInstance(s scanner) (*RunInstance, error) {

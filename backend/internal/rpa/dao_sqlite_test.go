@@ -201,6 +201,335 @@ func TestSQLiteDAOWorkflowUpdateDelete(t *testing.T) {
 	}
 }
 
+func TestSQLiteDAODesignerRunStoragePersistence(t *testing.T) {
+	dao := newTestRpaDAO(t)
+	workflow, err := dao.CreateWorkflow(WorkflowInput{
+		Name:           "Designer 持久化测试",
+		DefinitionJSON: `{"schemaVersion":1,"nodes":[{"id":"node-a","type":"delay"}],"edges":[]}`,
+	})
+	if err != nil {
+		t.Fatalf("create workflow: %v", err)
+	}
+
+	startedAt := time.Now().Add(-2 * time.Minute).UTC().Format(time.RFC3339Nano)
+	endedAt := time.Now().Add(-90 * time.Second).UTC().Format(time.RFC3339Nano)
+	record, err := dao.SaveDesignerRun(DesignerRunInput{
+		RunID:       "designer-run-1",
+		WorkflowID:  workflow.WorkflowID,
+		RunMode:     "workflow",
+		StartNodeID: "node-a",
+		ProfileID:   "profile-a",
+		TargetURL:   "https://example.test/a",
+		Status:      RunStatusSuccess,
+		StartedAt:   startedAt,
+		EndedAt:     endedAt,
+		DurationMs:  1234,
+		ResultJSON:  `{"runId":"designer-run-1","steps":[{"nodeId":"node-a","status":"success"}],"variables":{"foo":"bar"}}`,
+		StorageJSON: `{"variables":{"foo":"bar"},"allVariables":{"foo":"bar","__table":[{"sku":"A1"}]},"table":[{"sku":"A1"}]}`,
+	})
+	if err != nil {
+		t.Fatalf("save designer run: %v", err)
+	}
+	if record.RunID != "designer-run-1" || record.WorkflowID != workflow.WorkflowID || record.Status != RunStatusSuccess {
+		t.Fatalf("unexpected designer run record: %#v", record)
+	}
+	if !strings.Contains(record.ResultJSON, `"nodeId":"node-a"`) || !strings.Contains(record.StorageJSON, `"foo":"bar"`) {
+		t.Fatalf("designer run json was not persisted: result=%s storage=%s", record.ResultJSON, record.StorageJSON)
+	}
+
+	secondStartedAt := time.Now().Add(-30 * time.Second).UTC().Format(time.RFC3339Nano)
+	secondEndedAt := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := dao.SaveDesignerRun(DesignerRunInput{
+		RunID:       "designer-run-2",
+		WorkflowID:  workflow.WorkflowID,
+		RunMode:     "from-node",
+		StartNodeID: "node-a",
+		ProfileID:   "profile-a",
+		TargetURL:   "https://example.test/b",
+		Status:      RunStatusFailed,
+		StartedAt:   secondStartedAt,
+		EndedAt:     secondEndedAt,
+		DurationMs:  77,
+		Error:       "node failed",
+		ResultJSON:  `{"runId":"designer-run-2","steps":[{"nodeId":"node-a","status":"failed"}]}`,
+		StorageJSON: `{"variables":{"foo":"next"},"notifications":[{"message":"failed"}]}`,
+	}); err != nil {
+		t.Fatalf("save second designer run: %v", err)
+	}
+
+	runs, err := dao.ListDesignerRuns(workflow.WorkflowID, 10)
+	if err != nil {
+		t.Fatalf("list designer runs: %v", err)
+	}
+	if len(runs) != 2 || runs[0].RunID != "designer-run-2" || runs[1].RunID != "designer-run-1" {
+		t.Fatalf("unexpected designer run history order: %#v", runs)
+	}
+	failedRuns, err := dao.ListDesignerRunsFiltered(DesignerRunListFilter{
+		WorkflowID: workflow.WorkflowID,
+		Status:     RunStatusFailed,
+		Limit:      10,
+	})
+	if err != nil {
+		t.Fatalf("list failed designer runs: %v", err)
+	}
+	if len(failedRuns) != 1 || failedRuns[0].RunID != "designer-run-2" {
+		t.Fatalf("unexpected failed designer runs: %#v", failedRuns)
+	}
+	keywordRuns, err := dao.ListDesignerRunsFiltered(DesignerRunListFilter{
+		WorkflowID: workflow.WorkflowID,
+		Keyword:    "example.test/a",
+		Limit:      10,
+	})
+	if err != nil {
+		t.Fatalf("list designer runs by keyword: %v", err)
+	}
+	if len(keywordRuns) != 1 || keywordRuns[0].RunID != "designer-run-1" {
+		t.Fatalf("unexpected keyword designer runs: %#v", keywordRuns)
+	}
+
+	fetched, err := dao.GetDesignerRun("designer-run-2")
+	if err != nil {
+		t.Fatalf("get designer run: %v", err)
+	}
+	if fetched.Error != "node failed" || fetched.RunMode != "from-node" {
+		t.Fatalf("unexpected fetched designer run: %#v", fetched)
+	}
+
+	snapshot, err := dao.GetDesignerStorageSnapshot(workflow.WorkflowID)
+	if err != nil {
+		t.Fatalf("get designer storage snapshot: %v", err)
+	}
+	if snapshot.UpdatedRunID != "designer-run-2" || !strings.Contains(snapshot.StorageJSON, `"foo":"next"`) {
+		t.Fatalf("unexpected designer storage snapshot: %#v", snapshot)
+	}
+
+	manualSnapshot, err := dao.SaveDesignerStorageSnapshot(DesignerStorageInput{
+		WorkflowID:   workflow.WorkflowID,
+		StorageJSON:  `{"variables":{"foo":"manual"},"table":[{"sku":"M1"}]}`,
+		UpdatedRunID: "manual-edit",
+		UpdatedAt:    time.Now().UTC().Format(time.RFC3339Nano),
+	})
+	if err != nil {
+		t.Fatalf("save manual designer storage snapshot: %v", err)
+	}
+	if manualSnapshot.UpdatedRunID != "manual-edit" || !strings.Contains(manualSnapshot.StorageJSON, `"foo":"manual"`) {
+		t.Fatalf("unexpected manual designer storage snapshot: %#v", manualSnapshot)
+	}
+
+	versions, err := dao.ListDesignerStorageVersions(workflow.WorkflowID, 10)
+	if err != nil {
+		t.Fatalf("list designer storage versions: %v", err)
+	}
+	if len(versions) != 3 {
+		t.Fatalf("designer storage versions = %d, want 3: %#v", len(versions), versions)
+	}
+	if versions[0].Source != "manual" || versions[0].SourceID != "manual-edit" {
+		t.Fatalf("latest designer storage version should be manual edit: %#v", versions[0])
+	}
+
+	restored, err := dao.RestoreDesignerStorageVersion(workflow.WorkflowID, versions[2].VersionID)
+	if err != nil {
+		t.Fatalf("restore designer storage version: %v", err)
+	}
+	if !strings.Contains(restored.StorageJSON, `"foo":"bar"`) || !strings.HasPrefix(restored.UpdatedRunID, "restore-") {
+		t.Fatalf("unexpected restored designer storage snapshot: %#v", restored)
+	}
+
+	deleted, err := dao.PruneDesignerStorageVersions(workflow.WorkflowID, 2)
+	if err != nil {
+		t.Fatalf("prune designer storage versions: %v", err)
+	}
+	if deleted != 2 {
+		t.Fatalf("deleted storage versions = %d, want 2", deleted)
+	}
+	remainingVersions, err := dao.ListDesignerStorageVersions(workflow.WorkflowID, 10)
+	if err != nil {
+		t.Fatalf("list remaining designer storage versions: %v", err)
+	}
+	if len(remainingVersions) != 2 {
+		t.Fatalf("remaining storage versions = %d, want 2: %#v", len(remainingVersions), remainingVersions)
+	}
+	deletedRuns, err := dao.PruneDesignerRuns(workflow.WorkflowID, 1)
+	if err != nil {
+		t.Fatalf("prune designer runs: %v", err)
+	}
+	if deletedRuns != 1 {
+		t.Fatalf("deleted designer runs = %d, want 1", deletedRuns)
+	}
+	remainingRuns, err := dao.ListDesignerRuns(workflow.WorkflowID, 10)
+	if err != nil {
+		t.Fatalf("list remaining designer runs: %v", err)
+	}
+	if len(remainingRuns) != 1 || remainingRuns[0].RunID != "designer-run-2" {
+		t.Fatalf("remaining designer runs = %#v", remainingRuns)
+	}
+
+	settings, err := dao.GetDesignerSettings(workflow.WorkflowID)
+	if err != nil {
+		t.Fatalf("get empty designer settings: %v", err)
+	}
+	if settings.WorkflowID != workflow.WorkflowID || settings.SettingsJSON != "{}" {
+		t.Fatalf("unexpected empty designer settings: %#v", settings)
+	}
+	savedSettings, err := dao.SaveDesignerSettings(DesignerSettingsInput{
+		WorkflowID:   workflow.WorkflowID,
+		SettingsJSON: `{"runnerTimeoutMs":45000,"defaultProfileId":"profile-a","variableRestoreMode":"saved-storage"}`,
+	})
+	if err != nil {
+		t.Fatalf("save designer settings: %v", err)
+	}
+	if !strings.Contains(savedSettings.SettingsJSON, `"runnerTimeoutMs":45000`) || savedSettings.UpdatedAt == "" {
+		t.Fatalf("unexpected saved designer settings: %#v", savedSettings)
+	}
+	if _, err := dao.SaveDesignerSettings(DesignerSettingsInput{
+		WorkflowID:   workflow.WorkflowID,
+		SettingsJSON: `{bad-json`,
+	}); err == nil {
+		t.Fatalf("expected invalid designer settings json error")
+	}
+
+	packages, err := dao.ListDesignerPackages(workflow.WorkflowID)
+	if err != nil {
+		t.Fatalf("list empty designer packages: %v", err)
+	}
+	if len(packages) != 0 {
+		t.Fatalf("expected no designer packages, got %#v", packages)
+	}
+	pkg, err := dao.SaveDesignerPackage(DesignerPackageInput{
+		WorkflowID:     workflow.WorkflowID,
+		Name:           "登录模块",
+		Description:    "复用登录步骤",
+		PackageType:    "blocks-group",
+		DefinitionJSON: `{"schemaVersion":1,"nodes":[{"id":"node-a"}],"edges":[]}`,
+	})
+	if err != nil {
+		t.Fatalf("save designer package: %v", err)
+	}
+	if pkg.PackageID == "" || pkg.PackageType != "blocks-group" || !strings.Contains(pkg.DefinitionJSON, `"node-a"`) {
+		t.Fatalf("unexpected designer package: %#v", pkg)
+	}
+	updatedPackage, err := dao.SaveDesignerPackage(DesignerPackageInput{
+		PackageID:      pkg.PackageID,
+		WorkflowID:     workflow.WorkflowID,
+		Name:           "登录模块 V2",
+		Description:    "更新复用登录步骤",
+		PackageType:    "workflow-fragment",
+		DefinitionJSON: `{"schemaVersion":1,"nodes":[{"id":"node-b"}],"edges":[]}`,
+	})
+	if err != nil {
+		t.Fatalf("update designer package: %v", err)
+	}
+	if updatedPackage.Name != "登录模块 V2" || !strings.Contains(updatedPackage.DefinitionJSON, `"node-b"`) {
+		t.Fatalf("unexpected updated designer package: %#v", updatedPackage)
+	}
+	copiedPackage, err := dao.CopyDesignerPackage(pkg.PackageID)
+	if err != nil {
+		t.Fatalf("copy designer package: %v", err)
+	}
+	if copiedPackage.PackageID == pkg.PackageID || !strings.Contains(copiedPackage.Name, "副本") {
+		t.Fatalf("unexpected copied designer package: %#v", copiedPackage)
+	}
+	packages, err = dao.ListDesignerPackages(workflow.WorkflowID)
+	if err != nil {
+		t.Fatalf("list designer packages: %v", err)
+	}
+	if len(packages) != 2 {
+		t.Fatalf("designer package count = %d, want 2: %#v", len(packages), packages)
+	}
+	if err := dao.DeleteDesignerPackage(pkg.PackageID); err != nil {
+		t.Fatalf("delete designer package: %v", err)
+	}
+	packages, err = dao.ListDesignerPackages(workflow.WorkflowID)
+	if err != nil {
+		t.Fatalf("list designer packages after delete: %v", err)
+	}
+	if len(packages) != 1 || packages[0].PackageID != copiedPackage.PackageID {
+		t.Fatalf("remaining designer packages = %#v", packages)
+	}
+	if _, err := dao.SaveDesignerPackage(DesignerPackageInput{
+		WorkflowID:     workflow.WorkflowID,
+		Name:           "坏包",
+		DefinitionJSON: `{bad-json`,
+	}); err == nil {
+		t.Fatalf("expected invalid designer package json error")
+	}
+
+	plans, err := dao.ListDesignerPlans(workflow.WorkflowID)
+	if err != nil {
+		t.Fatalf("list empty designer plans: %v", err)
+	}
+	if len(plans) != 0 {
+		t.Fatalf("expected no designer plans, got %#v", plans)
+	}
+	plan, err := dao.SaveDesignerPlan(DesignerPlanInput{
+		WorkflowID:  workflow.WorkflowID,
+		Name:        "每日巡检",
+		Description: "Designer 内部计划草稿",
+		PlanStatus:  "ready",
+		TriggerType: "specific-day",
+		TriggerJSON: `{"days":[1,2,3,4,5],"time":"09:00"}`,
+	})
+	if err != nil {
+		t.Fatalf("save designer plan: %v", err)
+	}
+	if plan.PlanID == "" || plan.PlanStatus != "ready" || plan.TriggerType != "specific-day" {
+		t.Fatalf("unexpected designer plan: %#v", plan)
+	}
+	updatedPlan, err := dao.SaveDesignerPlan(DesignerPlanInput{
+		PlanID:      plan.PlanID,
+		WorkflowID:  workflow.WorkflowID,
+		Name:        "每日巡检 V2",
+		PlanStatus:  "disabled",
+		TriggerType: "cron-job",
+		TriggerJSON: `{"expression":"0 9 * * 1-5"}`,
+	})
+	if err != nil {
+		t.Fatalf("update designer plan: %v", err)
+	}
+	if updatedPlan.Name != "每日巡检 V2" || updatedPlan.PlanStatus != "disabled" || !strings.Contains(updatedPlan.TriggerJSON, `"expression"`) {
+		t.Fatalf("unexpected updated designer plan: %#v", updatedPlan)
+	}
+	copiedPlan, err := dao.CopyDesignerPlan(plan.PlanID)
+	if err != nil {
+		t.Fatalf("copy designer plan: %v", err)
+	}
+	if copiedPlan.PlanID == plan.PlanID || !strings.Contains(copiedPlan.Name, "副本") {
+		t.Fatalf("unexpected copied designer plan: %#v", copiedPlan)
+	}
+	plans, err = dao.ListDesignerPlans(workflow.WorkflowID)
+	if err != nil {
+		t.Fatalf("list designer plans: %v", err)
+	}
+	if len(plans) != 2 {
+		t.Fatalf("designer plan count = %d, want 2: %#v", len(plans), plans)
+	}
+	if err := dao.DeleteDesignerPlan(plan.PlanID); err != nil {
+		t.Fatalf("delete designer plan: %v", err)
+	}
+	plans, err = dao.ListDesignerPlans(workflow.WorkflowID)
+	if err != nil {
+		t.Fatalf("list designer plans after delete: %v", err)
+	}
+	if len(plans) != 1 || plans[0].PlanID != copiedPlan.PlanID {
+		t.Fatalf("remaining designer plans = %#v", plans)
+	}
+	if _, err := dao.SaveDesignerPlan(DesignerPlanInput{
+		WorkflowID:  workflow.WorkflowID,
+		Name:        "坏计划",
+		TriggerJSON: `{bad-json`,
+	}); err == nil {
+		t.Fatalf("expected invalid designer plan json error")
+	}
+
+	missingSnapshot, err := dao.GetDesignerStorageSnapshot("missing-workflow")
+	if err != nil {
+		t.Fatalf("get missing designer storage snapshot: %v", err)
+	}
+	if missingSnapshot.WorkflowID != "missing-workflow" || missingSnapshot.StorageJSON != "{}" {
+		t.Fatalf("unexpected missing designer storage snapshot: %#v", missingSnapshot)
+	}
+}
+
 func TestTaskRunnerSequentialAggregatesInstanceResults(t *testing.T) {
 	dao := newTestRpaDAO(t)
 	workflow, err := dao.CreateWorkflow(WorkflowInput{

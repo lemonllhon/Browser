@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"ant-chrome/backend/internal/rpa"
 	"ant-chrome/backend/internal/transport/protoipc"
 	"bytes"
 	"context"
@@ -46,6 +47,91 @@ type RpaDesignerRunCancelInput struct {
 	RunID string `json:"runId"`
 }
 
+type RpaDesignerRunHistoryInput struct {
+	WorkflowID string `json:"workflowId"`
+	Limit      int    `json:"limit"`
+	Status     string `json:"status"`
+	Keyword    string `json:"keyword"`
+}
+
+type RpaDesignerRunIDInput struct {
+	RunID string `json:"runId"`
+}
+
+type RpaDesignerRunHistoryPruneInput struct {
+	WorkflowID string `json:"workflowId"`
+	Keep       int    `json:"keep"`
+}
+
+type RpaDesignerStorageSnapshotInput struct {
+	WorkflowID string `json:"workflowId"`
+}
+
+type RpaDesignerStorageSnapshotSaveInput struct {
+	WorkflowID string                 `json:"workflowId"`
+	Storage    map[string]interface{} `json:"storage"`
+	Source     string                 `json:"source"`
+}
+
+type RpaDesignerStorageVersionListInput struct {
+	WorkflowID string `json:"workflowId"`
+	Limit      int    `json:"limit"`
+}
+
+type RpaDesignerStorageVersionRestoreInput struct {
+	WorkflowID string `json:"workflowId"`
+	VersionID  string `json:"versionId"`
+}
+
+type RpaDesignerStorageVersionPruneInput struct {
+	WorkflowID string `json:"workflowId"`
+	Keep       int    `json:"keep"`
+}
+
+type RpaDesignerSettingsInput struct {
+	WorkflowID string `json:"workflowId"`
+}
+
+type RpaDesignerSettingsSaveInput struct {
+	WorkflowID string                 `json:"workflowId"`
+	Settings   map[string]interface{} `json:"settings"`
+}
+
+type RpaDesignerPackageListInput struct {
+	WorkflowID string `json:"workflowId"`
+}
+
+type RpaDesignerPackageSaveInput struct {
+	PackageID      string `json:"packageId"`
+	WorkflowID     string `json:"workflowId"`
+	Name           string `json:"name"`
+	Description    string `json:"description"`
+	PackageType    string `json:"packageType"`
+	DefinitionJSON string `json:"definitionJson"`
+}
+
+type RpaDesignerPackageIDInput struct {
+	PackageID string `json:"packageId"`
+}
+
+type RpaDesignerPlanListInput struct {
+	WorkflowID string `json:"workflowId"`
+}
+
+type RpaDesignerPlanSaveInput struct {
+	PlanID      string                 `json:"planId"`
+	WorkflowID  string                 `json:"workflowId"`
+	Name        string                 `json:"name"`
+	Description string                 `json:"description"`
+	PlanStatus  string                 `json:"planStatus"`
+	TriggerType string                 `json:"triggerType"`
+	Trigger     map[string]interface{} `json:"trigger"`
+}
+
+type RpaDesignerPlanIDInput struct {
+	PlanID string `json:"planId"`
+}
+
 type RpaDesignerWindowOpenInput struct {
 	WorkflowID string `json:"workflowId"`
 }
@@ -81,6 +167,7 @@ type RpaElementSelectorResult struct {
 
 type RpaDesignerRunResult struct {
 	RunID        string                       `json:"runId"`
+	WorkflowID   string                       `json:"workflowId,omitempty"`
 	Status       string                       `json:"status"`
 	RunMode      string                       `json:"runMode"`
 	StartNode    string                       `json:"startNodeId"`
@@ -127,6 +214,95 @@ type RpaDesignerRunEvent struct {
 	Run       *RpaDesignerRunResult `json:"run,omitempty"`
 	Step      *RpaDesignerStepLog   `json:"step,omitempty"`
 	Error     string                `json:"error,omitempty"`
+}
+
+type RpaDesignerRunHistoryItem struct {
+	RunID       string `json:"runId"`
+	WorkflowID  string `json:"workflowId"`
+	RunMode     string `json:"runMode"`
+	StartNodeID string `json:"startNodeId"`
+	ProfileID   string `json:"profileId"`
+	TargetURL   string `json:"targetUrl"`
+	Status      string `json:"status"`
+	StartedAt   string `json:"startedAt"`
+	EndedAt     string `json:"endedAt"`
+	DurationMs  int64  `json:"durationMs"`
+	Error       string `json:"error,omitempty"`
+	StepCount   int    `json:"stepCount"`
+	CreatedAt   string `json:"createdAt"`
+}
+
+type RpaDesignerRunHistoryListResult struct {
+	Runs []RpaDesignerRunHistoryItem `json:"runs"`
+}
+
+type RpaDesignerRunHistoryPruneResult struct {
+	Deleted int64 `json:"deleted"`
+}
+
+type RpaDesignerStorageSnapshotResult struct {
+	WorkflowID   string                 `json:"workflowId"`
+	Storage      map[string]interface{} `json:"storage"`
+	UpdatedRunID string                 `json:"updatedRunId"`
+	UpdatedAt    string                 `json:"updatedAt"`
+}
+
+type RpaDesignerStorageVersionItem struct {
+	VersionID   string `json:"versionId"`
+	WorkflowID  string `json:"workflowId"`
+	Source      string `json:"source"`
+	SourceID    string `json:"sourceId"`
+	StorageSize int    `json:"storageSize"`
+	CreatedAt   string `json:"createdAt"`
+}
+
+type RpaDesignerStorageVersionListResult struct {
+	Versions []RpaDesignerStorageVersionItem `json:"versions"`
+}
+
+type RpaDesignerStorageVersionPruneResult struct {
+	Deleted int64 `json:"deleted"`
+}
+
+type RpaDesignerSettingsResult struct {
+	WorkflowID string                 `json:"workflowId"`
+	Settings   map[string]interface{} `json:"settings"`
+	UpdatedAt  string                 `json:"updatedAt"`
+}
+
+type RpaDesignerPackageItem struct {
+	PackageID      string `json:"packageId"`
+	WorkflowID     string `json:"workflowId"`
+	Name           string `json:"name"`
+	Description    string `json:"description"`
+	PackageType    string `json:"packageType"`
+	DefinitionJSON string `json:"definitionJson"`
+	NodeCount      int    `json:"nodeCount"`
+	EdgeCount      int    `json:"edgeCount"`
+	CreatedAt      string `json:"createdAt"`
+	UpdatedAt      string `json:"updatedAt"`
+}
+
+type RpaDesignerPackageListResult struct {
+	Packages []RpaDesignerPackageItem `json:"packages"`
+}
+
+type RpaDesignerPlanItem struct {
+	PlanID      string                 `json:"planId"`
+	WorkflowID  string                 `json:"workflowId"`
+	Name        string                 `json:"name"`
+	Description string                 `json:"description"`
+	PlanStatus  string                 `json:"planStatus"`
+	TriggerType string                 `json:"triggerType"`
+	Trigger     map[string]interface{} `json:"trigger"`
+	TriggerJSON string                 `json:"triggerJson"`
+	PreviewText string                 `json:"previewText"`
+	CreatedAt   string                 `json:"createdAt"`
+	UpdatedAt   string                 `json:"updatedAt"`
+}
+
+type RpaDesignerPlanListResult struct {
+	Plans []RpaDesignerPlanItem `json:"plans"`
 }
 
 type rpaDesignerWorkflowDefinition struct {
@@ -354,7 +530,12 @@ func (a *App) RpaDesignerRun(ctx context.Context, input RpaDesignerRunInput) (*R
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	workflowID := strings.TrimSpace(input.WorkflowID)
+	settings := a.rpaDesignerSettingsForWorkflow(workflowID)
 	profileID := strings.TrimSpace(input.ProfileID)
+	if profileID == "" {
+		profileID = strings.TrimSpace(stringFromAny(settings["defaultProfileId"]))
+	}
 	if profileID == "" {
 		return nil, fmt.Errorf("请选择用于 Designer 试运行的实例")
 	}
@@ -379,7 +560,13 @@ func (a *App) RpaDesignerRun(ctx context.Context, input RpaDesignerRunInput) (*R
 	if runID == "" {
 		runID = fmt.Sprintf("designer-run-%d", startedAt.UnixNano())
 	}
-	ctx, cancel := context.WithCancel(ctx)
+	timeoutMs := intFromAnyWithDefault(settings["runnerTimeoutMs"], 120000)
+	var cancel context.CancelFunc
+	if timeoutMs > 0 {
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(timeoutMs)*time.Millisecond)
+	} else {
+		ctx, cancel = context.WithCancel(ctx)
+	}
 	rpaDesignerActiveRuns.mu.Lock()
 	rpaDesignerActiveRuns.cancels[runID] = cancel
 	rpaDesignerActiveRuns.mu.Unlock()
@@ -391,14 +578,15 @@ func (a *App) RpaDesignerRun(ctx context.Context, input RpaDesignerRunInput) (*R
 	}()
 
 	result := &RpaDesignerRunResult{
-		RunID:     runID,
-		Status:    "running",
-		RunMode:   runMode,
-		ProfileID: profileID,
-		TargetURL: normalizeRpaDesignerURL(input.TargetURL),
-		StartedAt: startedAt.Format(time.RFC3339Nano),
-		Steps:     []RpaDesignerStepLog{},
-		Variables: map[string]interface{}{},
+		RunID:      runID,
+		WorkflowID: workflowID,
+		Status:     "running",
+		RunMode:    runMode,
+		ProfileID:  profileID,
+		TargetURL:  normalizeRpaDesignerURL(input.TargetURL),
+		StartedAt:  startedAt.Format(time.RFC3339Nano),
+		Steps:      []RpaDesignerStepLog{},
+		Variables:  map[string]interface{}{},
 	}
 	a.emitRpaDesignerRunEvent(RpaDesignerRunEvent{
 		RunID:     result.RunID,
@@ -427,7 +615,6 @@ func (a *App) RpaDesignerRun(ctx context.Context, input RpaDesignerRunInput) (*R
 	}
 
 	result.TargetURL = session.Target.Url
-	workflowID := strings.TrimSpace(input.WorkflowID)
 	runCtx := &rpaDesignerRunContext{
 		Variables:  map[string]interface{}{},
 		LastOutput: map[string]interface{}{},
@@ -437,6 +624,13 @@ func (a *App) RpaDesignerRun(ctx context.Context, input RpaDesignerRunInput) (*R
 	}
 	for key, value := range definition.Variables {
 		runCtx.Variables[key] = value
+	}
+	if stringFromAny(settings["variableRestoreMode"]) != "definition-only" {
+		if storedVariables, err := a.rpaDesignerInitialStorageVariables(workflowID); err == nil {
+			for key, value := range storedVariables {
+				runCtx.Variables[key] = value
+			}
+		}
 	}
 	if resumeContext != nil {
 		for key, value := range resumeContext.Variables {
@@ -580,6 +774,7 @@ func (a *App) RpaDesignerRun(ctx context.Context, input RpaDesignerRunInput) (*R
 	if status != "paused" {
 		result.PauseContext = nil
 	}
+	a.persistRpaDesignerRunResult(result)
 	a.emitRpaDesignerRunEvent(RpaDesignerRunEvent{
 		RunID:     result.RunID,
 		EventType: rpaDesignerRunFinalEventType(status),
@@ -599,6 +794,7 @@ func (a *App) finishRpaDesignerRunWithError(result *RpaDesignerRunResult, starte
 	result.Error = message
 	result.EndedAt = endedAt.Format(time.RFC3339Nano)
 	result.DurationMs = endedAt.Sub(startedAt).Milliseconds()
+	a.persistRpaDesignerRunResult(result)
 	a.emitRpaDesignerRunEvent(RpaDesignerRunEvent{
 		RunID:     result.RunID,
 		EventType: rpaDesignerRunFinalEventType(status),
@@ -606,6 +802,397 @@ func (a *App) finishRpaDesignerRunWithError(result *RpaDesignerRunResult, starte
 		Run:       result,
 		Error:     message,
 	})
+}
+
+func (a *App) persistRpaDesignerRunResult(result *RpaDesignerRunResult) {
+	if a == nil || result == nil || strings.TrimSpace(result.RunID) == "" {
+		return
+	}
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return
+	}
+	resultJSON := rpaDesignerMarshalJSON(result, "{}")
+	storageJSON := rpaDesignerMarshalJSON(rpaDesignerStorageFromVariables(result.Variables), "{}")
+	_, _ = dao.SaveDesignerRun(rpa.DesignerRunInput{
+		RunID:       result.RunID,
+		WorkflowID:  result.WorkflowID,
+		RunMode:     result.RunMode,
+		StartNodeID: result.StartNode,
+		ProfileID:   result.ProfileID,
+		TargetURL:   result.TargetURL,
+		Status:      result.Status,
+		StartedAt:   result.StartedAt,
+		EndedAt:     result.EndedAt,
+		DurationMs:  result.DurationMs,
+		Error:       result.Error,
+		ResultJSON:  resultJSON,
+		StorageJSON: storageJSON,
+	})
+}
+
+func (a *App) RpaDesignerRunHistoryList(input RpaDesignerRunHistoryInput) (*RpaDesignerRunHistoryListResult, error) {
+	workflowID := strings.TrimSpace(input.WorkflowID)
+	if workflowID == "" {
+		return nil, fmt.Errorf("工作流 ID 不能为空")
+	}
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return nil, err
+	}
+	records, err := dao.ListDesignerRunsFiltered(rpa.DesignerRunListFilter{
+		WorkflowID: workflowID,
+		Status:     input.Status,
+		Keyword:    input.Keyword,
+		Limit:      input.Limit,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]RpaDesignerRunHistoryItem, 0, len(records))
+	for _, record := range records {
+		out = append(out, rpaDesignerRunHistoryItemFromRecord(record))
+	}
+	return &RpaDesignerRunHistoryListResult{Runs: out}, nil
+}
+
+func (a *App) RpaDesignerRunHistoryPrune(input RpaDesignerRunHistoryPruneInput) (*RpaDesignerRunHistoryPruneResult, error) {
+	workflowID := strings.TrimSpace(input.WorkflowID)
+	if workflowID == "" {
+		return nil, fmt.Errorf("工作流 ID 不能为空")
+	}
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return nil, err
+	}
+	deleted, err := dao.PruneDesignerRuns(workflowID, input.Keep)
+	if err != nil {
+		return nil, err
+	}
+	return &RpaDesignerRunHistoryPruneResult{Deleted: deleted}, nil
+}
+
+func (a *App) RpaDesignerRunHistoryGet(input RpaDesignerRunIDInput) (*RpaDesignerRunResult, error) {
+	runID := strings.TrimSpace(input.RunID)
+	if runID == "" {
+		return nil, fmt.Errorf("Designer 运行 ID 不能为空")
+	}
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return nil, err
+	}
+	record, err := dao.GetDesignerRun(runID)
+	if err != nil {
+		return nil, err
+	}
+	var result RpaDesignerRunResult
+	if err := json.Unmarshal([]byte(record.ResultJSON), &result); err != nil {
+		return nil, fmt.Errorf("Designer 运行结果解析失败: %w", err)
+	}
+	if strings.TrimSpace(result.RunID) == "" {
+		result.RunID = record.RunID
+	}
+	if strings.TrimSpace(result.WorkflowID) == "" {
+		result.WorkflowID = record.WorkflowID
+	}
+	return &result, nil
+}
+
+func (a *App) RpaDesignerStorageSnapshotGet(input RpaDesignerStorageSnapshotInput) (*RpaDesignerStorageSnapshotResult, error) {
+	workflowID := strings.TrimSpace(input.WorkflowID)
+	if workflowID == "" {
+		return nil, fmt.Errorf("工作流 ID 不能为空")
+	}
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return nil, err
+	}
+	snapshot, err := dao.GetDesignerStorageSnapshot(workflowID)
+	if err != nil {
+		return nil, err
+	}
+	storage := map[string]interface{}{}
+	if strings.TrimSpace(snapshot.StorageJSON) != "" {
+		_ = json.Unmarshal([]byte(snapshot.StorageJSON), &storage)
+	}
+	return &RpaDesignerStorageSnapshotResult{
+		WorkflowID:   snapshot.WorkflowID,
+		Storage:      storage,
+		UpdatedRunID: snapshot.UpdatedRunID,
+		UpdatedAt:    snapshot.UpdatedAt,
+	}, nil
+}
+
+func (a *App) RpaDesignerStorageSnapshotSave(input RpaDesignerStorageSnapshotSaveInput) (*RpaDesignerStorageSnapshotResult, error) {
+	workflowID := strings.TrimSpace(input.WorkflowID)
+	if workflowID == "" {
+		return nil, fmt.Errorf("工作流 ID 不能为空")
+	}
+	storage := normalizeRpaDesignerStorage(input.Storage)
+	storageJSON := rpaDesignerMarshalJSON(storage, "{}")
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return nil, err
+	}
+	updatedRunID := fmt.Sprintf("manual-%d", time.Now().UnixNano())
+	if _, err := dao.SaveDesignerStorageSnapshot(rpa.DesignerStorageInput{
+		WorkflowID:   workflowID,
+		StorageJSON:  storageJSON,
+		UpdatedRunID: updatedRunID,
+		UpdatedAt:    time.Now().Format(time.RFC3339Nano),
+		Source:       input.Source,
+	}); err != nil {
+		return nil, err
+	}
+	return a.RpaDesignerStorageSnapshotGet(RpaDesignerStorageSnapshotInput{WorkflowID: workflowID})
+}
+
+func (a *App) RpaDesignerStorageVersionList(input RpaDesignerStorageVersionListInput) (*RpaDesignerStorageVersionListResult, error) {
+	workflowID := strings.TrimSpace(input.WorkflowID)
+	if workflowID == "" {
+		return nil, fmt.Errorf("工作流 ID 不能为空")
+	}
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return nil, err
+	}
+	records, err := dao.ListDesignerStorageVersions(workflowID, input.Limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]RpaDesignerStorageVersionItem, 0, len(records))
+	for _, record := range records {
+		out = append(out, rpaDesignerStorageVersionItemFromRecord(record))
+	}
+	return &RpaDesignerStorageVersionListResult{Versions: out}, nil
+}
+
+func (a *App) RpaDesignerStorageVersionRestore(input RpaDesignerStorageVersionRestoreInput) (*RpaDesignerStorageSnapshotResult, error) {
+	workflowID := strings.TrimSpace(input.WorkflowID)
+	versionID := strings.TrimSpace(input.VersionID)
+	if workflowID == "" {
+		return nil, fmt.Errorf("工作流 ID 不能为空")
+	}
+	if versionID == "" {
+		return nil, fmt.Errorf("存储版本 ID 不能为空")
+	}
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := dao.RestoreDesignerStorageVersion(workflowID, versionID); err != nil {
+		return nil, err
+	}
+	return a.RpaDesignerStorageSnapshotGet(RpaDesignerStorageSnapshotInput{WorkflowID: workflowID})
+}
+
+func (a *App) RpaDesignerStorageVersionPrune(input RpaDesignerStorageVersionPruneInput) (*RpaDesignerStorageVersionPruneResult, error) {
+	workflowID := strings.TrimSpace(input.WorkflowID)
+	if workflowID == "" {
+		return nil, fmt.Errorf("工作流 ID 不能为空")
+	}
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return nil, err
+	}
+	deleted, err := dao.PruneDesignerStorageVersions(workflowID, input.Keep)
+	if err != nil {
+		return nil, err
+	}
+	return &RpaDesignerStorageVersionPruneResult{Deleted: deleted}, nil
+}
+
+func (a *App) RpaDesignerSettingsGet(input RpaDesignerSettingsInput) (*RpaDesignerSettingsResult, error) {
+	workflowID := strings.TrimSpace(input.WorkflowID)
+	if workflowID == "" {
+		return nil, fmt.Errorf("工作流 ID 不能为空")
+	}
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return nil, err
+	}
+	record, err := dao.GetDesignerSettings(workflowID)
+	if err != nil {
+		return nil, err
+	}
+	settings := map[string]interface{}{}
+	if strings.TrimSpace(record.SettingsJSON) != "" {
+		_ = json.Unmarshal([]byte(record.SettingsJSON), &settings)
+	}
+	return &RpaDesignerSettingsResult{
+		WorkflowID: record.WorkflowID,
+		Settings:   normalizeRpaDesignerSettings(settings),
+		UpdatedAt:  record.UpdatedAt,
+	}, nil
+}
+
+func (a *App) RpaDesignerSettingsSave(input RpaDesignerSettingsSaveInput) (*RpaDesignerSettingsResult, error) {
+	workflowID := strings.TrimSpace(input.WorkflowID)
+	if workflowID == "" {
+		return nil, fmt.Errorf("工作流 ID 不能为空")
+	}
+	settings := normalizeRpaDesignerSettings(input.Settings)
+	settingsJSON := rpaDesignerMarshalJSON(settings, "{}")
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := dao.SaveDesignerSettings(rpa.DesignerSettingsInput{
+		WorkflowID:   workflowID,
+		SettingsJSON: settingsJSON,
+		UpdatedAt:    time.Now().Format(time.RFC3339Nano),
+	}); err != nil {
+		return nil, err
+	}
+	return a.RpaDesignerSettingsGet(RpaDesignerSettingsInput{WorkflowID: workflowID})
+}
+
+func (a *App) RpaDesignerPackageList(input RpaDesignerPackageListInput) (*RpaDesignerPackageListResult, error) {
+	workflowID := strings.TrimSpace(input.WorkflowID)
+	if workflowID == "" {
+		return nil, fmt.Errorf("工作流 ID 不能为空")
+	}
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return nil, err
+	}
+	records, err := dao.ListDesignerPackages(workflowID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]RpaDesignerPackageItem, 0, len(records))
+	for _, record := range records {
+		out = append(out, rpaDesignerPackageItemFromRecord(record))
+	}
+	return &RpaDesignerPackageListResult{Packages: out}, nil
+}
+
+func (a *App) RpaDesignerPackageSave(input RpaDesignerPackageSaveInput) (*RpaDesignerPackageItem, error) {
+	workflowID := strings.TrimSpace(input.WorkflowID)
+	if workflowID == "" {
+		return nil, fmt.Errorf("工作流 ID 不能为空")
+	}
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return nil, err
+	}
+	record, err := dao.SaveDesignerPackage(rpa.DesignerPackageInput{
+		PackageID:      input.PackageID,
+		WorkflowID:     workflowID,
+		Name:           input.Name,
+		Description:    input.Description,
+		PackageType:    input.PackageType,
+		DefinitionJSON: input.DefinitionJSON,
+	})
+	if err != nil {
+		return nil, err
+	}
+	item := rpaDesignerPackageItemFromRecord(*record)
+	return &item, nil
+}
+
+func (a *App) RpaDesignerPackageCopy(input RpaDesignerPackageIDInput) (*RpaDesignerPackageItem, error) {
+	packageID := strings.TrimSpace(input.PackageID)
+	if packageID == "" {
+		return nil, fmt.Errorf("Designer 包 ID 不能为空")
+	}
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return nil, err
+	}
+	record, err := dao.CopyDesignerPackage(packageID)
+	if err != nil {
+		return nil, err
+	}
+	item := rpaDesignerPackageItemFromRecord(*record)
+	return &item, nil
+}
+
+func (a *App) RpaDesignerPackageDelete(input RpaDesignerPackageIDInput) error {
+	packageID := strings.TrimSpace(input.PackageID)
+	if packageID == "" {
+		return fmt.Errorf("Designer 包 ID 不能为空")
+	}
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return err
+	}
+	return dao.DeleteDesignerPackage(packageID)
+}
+
+func (a *App) RpaDesignerPlanList(input RpaDesignerPlanListInput) (*RpaDesignerPlanListResult, error) {
+	workflowID := strings.TrimSpace(input.WorkflowID)
+	if workflowID == "" {
+		return nil, fmt.Errorf("工作流 ID 不能为空")
+	}
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return nil, err
+	}
+	records, err := dao.ListDesignerPlans(workflowID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]RpaDesignerPlanItem, 0, len(records))
+	for _, record := range records {
+		out = append(out, rpaDesignerPlanItemFromRecord(record))
+	}
+	return &RpaDesignerPlanListResult{Plans: out}, nil
+}
+
+func (a *App) RpaDesignerPlanSave(input RpaDesignerPlanSaveInput) (*RpaDesignerPlanItem, error) {
+	workflowID := strings.TrimSpace(input.WorkflowID)
+	if workflowID == "" {
+		return nil, fmt.Errorf("工作流 ID 不能为空")
+	}
+	triggerJSON := rpaDesignerMarshalJSON(input.Trigger, "{}")
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return nil, err
+	}
+	record, err := dao.SaveDesignerPlan(rpa.DesignerPlanInput{
+		PlanID:      input.PlanID,
+		WorkflowID:  workflowID,
+		Name:        input.Name,
+		Description: input.Description,
+		PlanStatus:  input.PlanStatus,
+		TriggerType: input.TriggerType,
+		TriggerJSON: triggerJSON,
+	})
+	if err != nil {
+		return nil, err
+	}
+	item := rpaDesignerPlanItemFromRecord(*record)
+	return &item, nil
+}
+
+func (a *App) RpaDesignerPlanCopy(input RpaDesignerPlanIDInput) (*RpaDesignerPlanItem, error) {
+	planID := strings.TrimSpace(input.PlanID)
+	if planID == "" {
+		return nil, fmt.Errorf("Designer 计划 ID 不能为空")
+	}
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return nil, err
+	}
+	record, err := dao.CopyDesignerPlan(planID)
+	if err != nil {
+		return nil, err
+	}
+	item := rpaDesignerPlanItemFromRecord(*record)
+	return &item, nil
+}
+
+func (a *App) RpaDesignerPlanDelete(input RpaDesignerPlanIDInput) error {
+	planID := strings.TrimSpace(input.PlanID)
+	if planID == "" {
+		return fmt.Errorf("Designer 计划 ID 不能为空")
+	}
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return err
+	}
+	return dao.DeleteDesignerPlan(planID)
 }
 
 func (a *App) emitRpaDesignerRunEvent(event RpaDesignerRunEvent) {
@@ -916,6 +1503,392 @@ func rpaDesignerStepSummaries(steps []RpaDesignerStepLog) []map[string]interface
 	return out
 }
 
+func rpaDesignerRunHistoryItemFromRecord(record rpa.DesignerRunRecord) RpaDesignerRunHistoryItem {
+	stepCount := 0
+	if strings.TrimSpace(record.ResultJSON) != "" {
+		var result RpaDesignerRunResult
+		if err := json.Unmarshal([]byte(record.ResultJSON), &result); err == nil {
+			stepCount = len(result.Steps)
+		}
+	}
+	return RpaDesignerRunHistoryItem{
+		RunID:       record.RunID,
+		WorkflowID:  record.WorkflowID,
+		RunMode:     record.RunMode,
+		StartNodeID: record.StartNodeID,
+		ProfileID:   record.ProfileID,
+		TargetURL:   record.TargetURL,
+		Status:      record.Status,
+		StartedAt:   record.StartedAt,
+		EndedAt:     record.EndedAt,
+		DurationMs:  record.DurationMs,
+		Error:       record.Error,
+		StepCount:   stepCount,
+		CreatedAt:   record.CreatedAt,
+	}
+}
+
+func rpaDesignerStorageVersionItemFromRecord(record rpa.DesignerStorageVersionRecord) RpaDesignerStorageVersionItem {
+	return RpaDesignerStorageVersionItem{
+		VersionID:   record.VersionID,
+		WorkflowID:  record.WorkflowID,
+		Source:      record.Source,
+		SourceID:    record.SourceID,
+		StorageSize: len(record.StorageJSON),
+		CreatedAt:   record.CreatedAt,
+	}
+}
+
+func rpaDesignerPackageItemFromRecord(record rpa.DesignerPackageRecord) RpaDesignerPackageItem {
+	nodeCount := 0
+	edgeCount := 0
+	if strings.TrimSpace(record.DefinitionJSON) != "" {
+		var definition rpaDesignerWorkflowDefinition
+		if err := json.Unmarshal([]byte(record.DefinitionJSON), &definition); err == nil {
+			nodeCount = len(definition.Nodes)
+			edgeCount = len(definition.Edges)
+		}
+	}
+	return RpaDesignerPackageItem{
+		PackageID:      record.PackageID,
+		WorkflowID:     record.WorkflowID,
+		Name:           record.Name,
+		Description:    record.Description,
+		PackageType:    record.PackageType,
+		DefinitionJSON: record.DefinitionJSON,
+		NodeCount:      nodeCount,
+		EdgeCount:      edgeCount,
+		CreatedAt:      record.CreatedAt,
+		UpdatedAt:      record.UpdatedAt,
+	}
+}
+
+func rpaDesignerPlanItemFromRecord(record rpa.DesignerPlanRecord) RpaDesignerPlanItem {
+	trigger := map[string]interface{}{}
+	if strings.TrimSpace(record.TriggerJSON) != "" {
+		_ = json.Unmarshal([]byte(record.TriggerJSON), &trigger)
+	}
+	return RpaDesignerPlanItem{
+		PlanID:      record.PlanID,
+		WorkflowID:  record.WorkflowID,
+		Name:        record.Name,
+		Description: record.Description,
+		PlanStatus:  record.PlanStatus,
+		TriggerType: record.TriggerType,
+		Trigger:     trigger,
+		TriggerJSON: record.TriggerJSON,
+		PreviewText: rpaDesignerPlanPreviewText(record.TriggerType, trigger),
+		CreatedAt:   record.CreatedAt,
+		UpdatedAt:   record.UpdatedAt,
+	}
+}
+
+func rpaDesignerPlanPreviewText(triggerType string, trigger map[string]interface{}) string {
+	switch strings.TrimSpace(triggerType) {
+	case "cron-job":
+		expression := strings.TrimSpace(rpaDesignerConfigString(trigger, "expression", ""))
+		if expression == "" {
+			return "Cron 表达式未填写"
+		}
+		return "Cron: " + expression
+	case "date":
+		date := strings.TrimSpace(rpaDesignerConfigString(trigger, "date", ""))
+		timeText := strings.TrimSpace(rpaDesignerConfigString(trigger, "time", "00:00"))
+		if date == "" {
+			return "指定日期未填写"
+		}
+		return fmt.Sprintf("%s %s 执行一次", date, timeText)
+	case "specific-day":
+		timeText := strings.TrimSpace(rpaDesignerConfigString(trigger, "time", "00:00"))
+		days := rpaDesignerPlanWeekdayText(anySliceFromAny(trigger["days"]))
+		if days == "" {
+			days = "未选择星期"
+		}
+		return fmt.Sprintf("%s %s 执行", days, timeText)
+	default:
+		interval := rpaDesignerConfigInt(trigger, "interval", rpaDesignerConfigInt(trigger, "intervalSeconds", 60))
+		delay := rpaDesignerConfigInt(trigger, "delay", rpaDesignerConfigInt(trigger, "delaySeconds", 0))
+		if delay > 0 {
+			return fmt.Sprintf("延迟 %d 秒后，每 %d 秒触发一次", delay, interval)
+		}
+		return fmt.Sprintf("每 %d 秒触发一次", interval)
+	}
+}
+
+func rpaDesignerPlanWeekdayText(values []interface{}) string {
+	if len(values) == 0 {
+		return ""
+	}
+	labels := []string{}
+	for _, value := range values {
+		day := intFromAnyWithDefault(value, -1)
+		switch day {
+		case 0:
+			labels = append(labels, "周日")
+		case 1:
+			labels = append(labels, "周一")
+		case 2:
+			labels = append(labels, "周二")
+		case 3:
+			labels = append(labels, "周三")
+		case 4:
+			labels = append(labels, "周四")
+		case 5:
+			labels = append(labels, "周五")
+		case 6:
+			labels = append(labels, "周六")
+		}
+	}
+	if len(labels) == 0 {
+		return ""
+	}
+	return strings.Join(labels, "、")
+}
+
+func rpaDesignerStorageFromVariables(variables map[string]interface{}) map[string]interface{} {
+	if variables == nil {
+		variables = map[string]interface{}{}
+	}
+	userVariables := map[string]interface{}{}
+	for key, value := range variables {
+		if strings.HasPrefix(key, "__") {
+			continue
+		}
+		userVariables[key] = value
+	}
+	storage := map[string]interface{}{
+		"variables":       userVariables,
+		"allVariables":    variables,
+		"table":           variables["__table"],
+		"loops":           variables["__loops"],
+		"workflows":       variables["__workflows"],
+		"notifications":   variables["__notifications"],
+		"waitConnections": variables["__waitConnections"],
+		"globalData":      variables["__globalData"],
+		"credentials":     variables["__credentials"],
+		"dataColumns":     variables["__dataColumns"],
+	}
+	return normalizeRpaDesignerStorage(storage)
+}
+
+func (a *App) rpaDesignerInitialStorageVariables(workflowID string) (map[string]interface{}, error) {
+	workflowID = strings.TrimSpace(workflowID)
+	if workflowID == "" {
+		return map[string]interface{}{}, nil
+	}
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return nil, err
+	}
+	snapshot, err := dao.GetDesignerStorageSnapshot(workflowID)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(snapshot.StorageJSON) == "" || strings.TrimSpace(snapshot.StorageJSON) == "{}" {
+		return map[string]interface{}{}, nil
+	}
+	storage := map[string]interface{}{}
+	if err := json.Unmarshal([]byte(snapshot.StorageJSON), &storage); err != nil {
+		return nil, fmt.Errorf("Designer 存储快照解析失败: %w", err)
+	}
+	return rpaDesignerVariablesFromStorage(storage), nil
+}
+
+func (a *App) rpaDesignerSettingsForWorkflow(workflowID string) map[string]interface{} {
+	workflowID = strings.TrimSpace(workflowID)
+	if workflowID == "" {
+		return normalizeRpaDesignerSettings(nil)
+	}
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return normalizeRpaDesignerSettings(nil)
+	}
+	record, err := dao.GetDesignerSettings(workflowID)
+	if err != nil {
+		return normalizeRpaDesignerSettings(nil)
+	}
+	settings := map[string]interface{}{}
+	if strings.TrimSpace(record.SettingsJSON) != "" {
+		_ = json.Unmarshal([]byte(record.SettingsJSON), &settings)
+	}
+	return normalizeRpaDesignerSettings(settings)
+}
+
+func rpaDesignerVariablesFromStorage(storage map[string]interface{}) map[string]interface{} {
+	normalized := normalizeRpaDesignerStorage(storage)
+	allVariables := anyMapFromAny(normalized["allVariables"])
+	out := map[string]interface{}{}
+	for key, value := range allVariables {
+		out[key] = value
+	}
+	return out
+}
+
+func normalizeRpaDesignerStorage(storage map[string]interface{}) map[string]interface{} {
+	if storage == nil {
+		storage = map[string]interface{}{}
+	}
+	allVariables := anyMapFromAny(storage["allVariables"])
+	userVariables := anyMapFromAny(storage["variables"])
+	cleanUserVariables := map[string]interface{}{}
+	for key, value := range userVariables {
+		if strings.TrimSpace(key) == "" || strings.HasPrefix(key, "__") {
+			continue
+		}
+		cleanUserVariables[key] = value
+	}
+	for key, value := range allVariables {
+		if strings.TrimSpace(key) == "" || strings.HasPrefix(key, "__") {
+			continue
+		}
+		if _, exists := cleanUserVariables[key]; !exists {
+			cleanUserVariables[key] = value
+		}
+	}
+
+	table := anySliceFromAny(storage["table"])
+	if len(table) == 0 {
+		table = anySliceFromAny(allVariables["__table"])
+	}
+	loops := anyMapFromAny(storage["loops"])
+	if len(loops) == 0 {
+		loops = anyMapFromAny(allVariables["__loops"])
+	}
+	workflows := anyMapFromAny(storage["workflows"])
+	if len(workflows) == 0 {
+		workflows = anyMapFromAny(allVariables["__workflows"])
+	}
+	notifications := anySliceFromAny(storage["notifications"])
+	if len(notifications) == 0 {
+		notifications = anySliceFromAny(allVariables["__notifications"])
+	}
+	waitConnections := anyMapFromAny(storage["waitConnections"])
+	if len(waitConnections) == 0 {
+		waitConnections = anyMapFromAny(allVariables["__waitConnections"])
+	}
+	globalData := anyMapFromAny(storage["globalData"])
+	if len(globalData) == 0 {
+		globalData = anyMapFromAny(allVariables["__globalData"])
+	}
+	credentials := anyMapFromAny(storage["credentials"])
+	if len(credentials) == 0 {
+		credentials = anyMapFromAny(allVariables["__credentials"])
+	}
+	dataColumns := anySliceFromAny(storage["dataColumns"])
+	if len(dataColumns) == 0 {
+		dataColumns = anySliceFromAny(allVariables["__dataColumns"])
+	}
+
+	combinedVariables := map[string]interface{}{}
+	for key, value := range allVariables {
+		if strings.HasPrefix(key, "__") {
+			combinedVariables[key] = value
+		}
+	}
+	for key, value := range cleanUserVariables {
+		combinedVariables[key] = value
+	}
+	combinedVariables["__table"] = table
+	combinedVariables["__loops"] = loops
+	combinedVariables["__workflows"] = workflows
+	combinedVariables["__notifications"] = notifications
+	combinedVariables["__waitConnections"] = waitConnections
+	combinedVariables["__globalData"] = globalData
+	combinedVariables["__credentials"] = credentials
+	combinedVariables["__dataColumns"] = dataColumns
+
+	return map[string]interface{}{
+		"variables":       cleanUserVariables,
+		"allVariables":    combinedVariables,
+		"table":           table,
+		"loops":           loops,
+		"workflows":       workflows,
+		"notifications":   notifications,
+		"waitConnections": waitConnections,
+		"globalData":      globalData,
+		"credentials":     credentials,
+		"dataColumns":     dataColumns,
+	}
+}
+
+func normalizeRpaDesignerSettings(settings map[string]interface{}) map[string]interface{} {
+	if settings == nil {
+		settings = map[string]interface{}{}
+	}
+	return map[string]interface{}{
+		"runnerTimeoutMs":         clampInt(intFromAnyWithDefault(settings["runnerTimeoutMs"], 120000), 5000, 1800000),
+		"defaultProfileId":        strings.TrimSpace(stringFromAny(settings["defaultProfileId"])),
+		"variableRestoreMode":     enumString(settings["variableRestoreMode"], "saved-storage", []string{"saved-storage", "definition-only"}),
+		"screenshotSaveMode":      enumString(settings["screenshotSaveMode"], "step-output", []string{"step-output", "downloads"}),
+		"downloadSaveMode":        enumString(settings["downloadSaveMode"], "browser-default", []string{"browser-default", "workflow-downloads"}),
+		"exportFormat":            enumString(settings["exportFormat"], "json", []string{"json", "csv", "plain-text"}),
+		"importConflictMode":      enumString(settings["importConflictMode"], "uniquify", []string{"uniquify", "overwrite", "skip"}),
+		"logRetention":            clampInt(intFromAnyWithDefault(settings["logRetention"], 50), 1, 500),
+		"storageVersionRetention": clampInt(intFromAnyWithDefault(settings["storageVersionRetention"], 20), 1, 200),
+	}
+}
+
+func enumString(value any, fallback string, allowed []string) string {
+	text := strings.TrimSpace(stringFromAny(value))
+	for _, item := range allowed {
+		if text == item {
+			return text
+		}
+	}
+	return fallback
+}
+
+func clampInt(value int, min int, max int) int {
+	if value < min {
+		return min
+	}
+	if value > max {
+		return max
+	}
+	return value
+}
+
+func intFromAnyWithDefault(value any, fallback int) int {
+	switch typed := value.(type) {
+	case int:
+		return typed
+	case int32:
+		return int(typed)
+	case int64:
+		return int(typed)
+	case float32:
+		return int(typed)
+	case float64:
+		return int(typed)
+	case json.Number:
+		if n, err := typed.Int64(); err == nil {
+			return int(n)
+		}
+	case string:
+		if n, err := strconv.Atoi(strings.TrimSpace(typed)); err == nil {
+			return n
+		}
+	}
+	return fallback
+}
+
+func anySliceFromAny(value any) []interface{} {
+	switch typed := value.(type) {
+	case []interface{}:
+		out := make([]interface{}, len(typed))
+		copy(out, typed)
+		return out
+	case []map[string]interface{}:
+		out := make([]interface{}, 0, len(typed))
+		for _, item := range typed {
+			out = append(out, item)
+		}
+		return out
+	default:
+		return []interface{}{}
+	}
+}
+
 func (a *App) rpaDesignerPausedStep(session *rpaDesignerTargetSession, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext, index int, reason string, resumeContext *RpaDesignerRunResumeContext) RpaDesignerStepLog {
 	startedAt := time.Now()
 	pageURL := ""
@@ -1013,7 +1986,7 @@ func (a *App) executeRpaDesignerNode(ctx context.Context, session *rpaDesignerTa
 		return a.rpaDesignerRunExecuteWorkflow(ctx, session, node.Config, runCtx)
 	case "export-data":
 		return rpaDesignerRunExportData(node.Config, runCtx)
-	case "blocks-group":
+	case "blocks-group", "block-package":
 		return a.rpaDesignerRunBlocksGroup(ctx, session, node, runCtx)
 	case "clipboard":
 		return a.rpaDesignerRunClipboard(ctx, session, node.Config, runCtx)
@@ -1245,7 +2218,10 @@ func (a *App) rpaDesignerRunBlocksGroup(ctx context.Context, session *rpaDesigne
 	if runCtx.InlineDepth >= 5 {
 		return nil, fmt.Errorf("模块组嵌套深度超过限制")
 	}
-	definition := rpaDesignerBlocksGroupDefinition(node.Config)
+	definition, packageMeta, err := a.rpaDesignerResolveBlocksGroupDefinition(node.Config, runCtx)
+	if err != nil {
+		return nil, err
+	}
 	if len(definition.Nodes) == 0 {
 		return map[string]interface{}{
 			"ok":      true,
@@ -1270,11 +2246,46 @@ func (a *App) rpaDesignerRunBlocksGroup(ctx context.Context, session *rpaDesigne
 		"steps":      rpaDesignerStepSummaries(steps),
 		"value":      cloneInterfaceMap(groupCtx.LastOutput),
 	}
+	for key, value := range packageMeta {
+		output[key] = value
+	}
 	if err != nil {
 		output["error"] = err.Error()
 		return output, err
 	}
 	return output, nil
+}
+
+func (a *App) rpaDesignerResolveBlocksGroupDefinition(config map[string]any, runCtx *rpaDesignerRunContext) (rpaDesignerWorkflowDefinition, map[string]interface{}, error) {
+	packageID := strings.TrimSpace(firstNonEmptyString(config["packageId"], config["packageID"], config["package"]))
+	if packageID == "" {
+		return rpaDesignerBlocksGroupDefinition(config), map[string]interface{}{"source": "inline"}, nil
+	}
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return rpaDesignerWorkflowDefinition{}, nil, err
+	}
+	pkg, err := dao.GetDesignerPackage(packageID)
+	if err != nil {
+		return rpaDesignerWorkflowDefinition{}, nil, fmt.Errorf("读取 Designer 包失败: %w", err)
+	}
+	workflowID := ""
+	if runCtx != nil {
+		workflowID = strings.TrimSpace(runCtx.WorkflowID)
+	}
+	if workflowID != "" && strings.TrimSpace(pkg.WorkflowID) != workflowID {
+		return rpaDesignerWorkflowDefinition{}, nil, fmt.Errorf("Designer 包不属于当前工作流: %s", packageID)
+	}
+	definition, err := parseRpaDesignerWorkflowDefinition(pkg.DefinitionJSON)
+	if err != nil {
+		return rpaDesignerWorkflowDefinition{}, nil, fmt.Errorf("Designer 包 definition 无效: %w", err)
+	}
+	return definition, map[string]interface{}{
+		"source":      "package",
+		"packageId":   pkg.PackageID,
+		"packageName": pkg.Name,
+		"packageType": pkg.PackageType,
+	}, nil
 }
 
 func (a *App) rpaDesignerRunClipboard(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
@@ -5854,6 +6865,14 @@ func rpaDesignerFirstConfiguredValue(values ...any) any {
 		return value
 	}
 	return ""
+}
+
+func rpaDesignerMarshalJSON(value any, fallback string) string {
+	data, err := json.Marshal(value)
+	if err != nil || len(data) == 0 {
+		return fallback
+	}
+	return string(data)
 }
 
 func rpaDesignerJSONLiteral(value any) string {

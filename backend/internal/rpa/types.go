@@ -106,3 +106,121 @@ type RunTaskResult struct {
 	Task Task
 	Run  Run
 }
+
+type DesignerRunRecord struct {
+	RunID       string
+	WorkflowID  string
+	RunMode     string
+	StartNodeID string
+	ProfileID   string
+	TargetURL   string
+	Status      string
+	StartedAt   string
+	EndedAt     string
+	DurationMs  int64
+	Error       string
+	ResultJSON  string
+	StorageJSON string
+	CreatedAt   string
+}
+
+type DesignerRunInput struct {
+	RunID       string
+	WorkflowID  string
+	RunMode     string
+	StartNodeID string
+	ProfileID   string
+	TargetURL   string
+	Status      string
+	StartedAt   string
+	EndedAt     string
+	DurationMs  int64
+	Error       string
+	ResultJSON  string
+	StorageJSON string
+}
+
+type DesignerRunListFilter struct {
+	WorkflowID string
+	Status     string
+	Keyword    string
+	Limit      int
+}
+
+type DesignerStorageSnapshot struct {
+	WorkflowID   string
+	StorageJSON  string
+	UpdatedRunID string
+	UpdatedAt    string
+}
+
+type DesignerStorageInput struct {
+	WorkflowID   string
+	StorageJSON  string
+	UpdatedRunID string
+	UpdatedAt    string
+	Source       string
+}
+
+type DesignerStorageVersionRecord struct {
+	VersionID   string
+	WorkflowID  string
+	Source      string
+	SourceID    string
+	StorageJSON string
+	CreatedAt   string
+}
+
+type DesignerSettingsRecord struct {
+	WorkflowID   string
+	SettingsJSON string
+	UpdatedAt    string
+}
+
+type DesignerSettingsInput struct {
+	WorkflowID   string
+	SettingsJSON string
+	UpdatedAt    string
+}
+
+type DesignerPackageRecord struct {
+	PackageID      string
+	WorkflowID     string
+	Name           string
+	Description    string
+	PackageType    string
+	DefinitionJSON string
+	CreatedAt      string
+	UpdatedAt      string
+}
+
+type DesignerPackageInput struct {
+	PackageID      string
+	WorkflowID     string
+	Name           string
+	Description    string
+	PackageType    string
+	DefinitionJSON string
+}
+
+type DesignerPlanRecord struct {
+	PlanID      string
+	WorkflowID  string
+	Name        string
+	Description string
+	PlanStatus  string
+	TriggerType string
+	TriggerJSON string
+	CreatedAt   string
+	UpdatedAt   string
+}
+
+type DesignerPlanInput struct {
+	PlanID      string
+	WorkflowID  string
+	Name        string
+	Description string
+	PlanStatus  string
+	TriggerType string
+	TriggerJSON string
+}

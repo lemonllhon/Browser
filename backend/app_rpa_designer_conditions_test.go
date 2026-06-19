@@ -1,7 +1,10 @@
 package backend
 
 import (
+	"ant-chrome/backend/internal/database"
+	"ant-chrome/backend/internal/rpa"
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -35,6 +38,62 @@ func TestRpaDesignerEvaluateConditionGroupsValueComparison(t *testing.T) {
 	}
 	if !result.Match {
 		t.Fatalf("expected condition group to match, details=%v", result.Details)
+	}
+}
+
+func TestNormalizeRpaDesignerStorageBuildsAllVariables(t *testing.T) {
+	storage := normalizeRpaDesignerStorage(map[string]interface{}{
+		"variables": map[string]interface{}{
+			"orderId": "A-100",
+			"__skip":  "internal",
+		},
+		"table": []interface{}{
+			map[string]interface{}{"sku": "SKU-1"},
+		},
+		"loops":       map[string]interface{}{"loop-a": map[string]interface{}{"index": 1}},
+		"globalData":  map[string]interface{}{"tenant": "demo"},
+		"credentials": map[string]interface{}{"apiToken": "secret"},
+		"dataColumns": []interface{}{
+			map[string]interface{}{"name": "sku"},
+		},
+	})
+
+	variables := anyMapFromAny(storage["variables"])
+	if variables["orderId"] != "A-100" {
+		t.Fatalf("variables not preserved: %#v", variables)
+	}
+	if _, ok := variables["__skip"]; ok {
+		t.Fatalf("internal variable should not be editable user variable: %#v", variables)
+	}
+	allVariables := anyMapFromAny(storage["allVariables"])
+	if allVariables["orderId"] != "A-100" {
+		t.Fatalf("allVariables missing user variable: %#v", allVariables)
+	}
+	if _, ok := allVariables["__table"].([]interface{}); !ok {
+		t.Fatalf("allVariables missing __table: %#v", allVariables)
+	}
+	if _, ok := allVariables["__loops"].(map[string]interface{}); !ok {
+		t.Fatalf("allVariables missing __loops: %#v", allVariables)
+	}
+	if globalData, ok := allVariables["__globalData"].(map[string]interface{}); !ok || globalData["tenant"] != "demo" {
+		t.Fatalf("allVariables missing __globalData: %#v", allVariables)
+	}
+	if credentials, ok := allVariables["__credentials"].(map[string]interface{}); !ok || credentials["apiToken"] != "secret" {
+		t.Fatalf("allVariables missing __credentials: %#v", allVariables)
+	}
+	if _, ok := allVariables["__dataColumns"].([]interface{}); !ok {
+		t.Fatalf("allVariables missing __dataColumns: %#v", allVariables)
+	}
+
+	restored := rpaDesignerVariablesFromStorage(storage)
+	if restored["orderId"] != "A-100" {
+		t.Fatalf("restored variables missing user variable: %#v", restored)
+	}
+	if _, ok := restored["__table"].([]interface{}); !ok {
+		t.Fatalf("restored variables missing __table: %#v", restored)
+	}
+	if globalData, ok := restored["__globalData"].(map[string]interface{}); !ok || globalData["tenant"] != "demo" {
+		t.Fatalf("restored variables missing __globalData: %#v", restored)
 	}
 }
 
@@ -437,6 +496,66 @@ func TestRpaDesignerBlocksGroupRunsInlineNodes(t *testing.T) {
 	}
 	if output["groupSteps"] != 2 {
 		t.Fatalf("expected two group steps, got %#v", output)
+	}
+}
+
+func TestRpaDesignerBlocksGroupRunsPackageDefinition(t *testing.T) {
+	db, err := database.NewDB(filepath.Join(t.TempDir(), "rpa-designer-package-test.db"))
+	if err != nil {
+		t.Fatalf("new db: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = db.Close()
+	})
+	if err := db.Migrate(); err != nil {
+		t.Fatalf("migrate db: %v", err)
+	}
+	dao := rpa.NewSQLiteDAO(db.GetConn())
+	workflow, err := dao.CreateWorkflow(rpa.WorkflowInput{
+		Name:           "package workflow",
+		DefinitionJSON: `{"schemaVersion":1,"nodes":[],"edges":[],"variables":{},"settings":{}}`,
+	})
+	if err != nil {
+		t.Fatalf("create workflow: %v", err)
+	}
+	pkg, err := dao.SaveDesignerPackage(rpa.DesignerPackageInput{
+		WorkflowID:     workflow.WorkflowID,
+		Name:           "登录模块",
+		PackageType:    "blocks-group",
+		DefinitionJSON: `{"schemaVersion":1,"nodes":[{"id":"note-1","type":"note","label":"注释","config":{}},{"id":"delay-1","type":"delay","label":"延迟","config":{"time":1}}],"edges":[{"id":"edge-1","source":"note-1","target":"delay-1","edgeType":"normal"}],"variables":{},"settings":{}}`,
+	})
+	if err != nil {
+		t.Fatalf("save package: %v", err)
+	}
+	app := &App{rpaDAO: dao}
+	runCtx := &rpaDesignerRunContext{
+		Variables:  map[string]interface{}{},
+		LastOutput: map[string]interface{}{},
+		LastOK:     true,
+		WorkflowID: workflow.WorkflowID,
+	}
+	node := rpaDesignerWorkflowNode{
+		ID:   "group",
+		Type: "blocks-group",
+		Config: map[string]any{
+			"packageId": pkg.PackageID,
+		},
+	}
+	output, err := app.rpaDesignerRunBlocksGroup(context.Background(), &rpaDesignerTargetSession{}, node, runCtx)
+	if err != nil {
+		t.Fatalf("blocks group package failed: %v", err)
+	}
+	if output["source"] != "package" || output["packageId"] != pkg.PackageID || output["groupSteps"] != 2 {
+		t.Fatalf("unexpected package output: %#v", output)
+	}
+
+	node.Type = "block-package"
+	output, err = app.rpaDesignerRunBlocksGroup(context.Background(), &rpaDesignerTargetSession{}, node, runCtx)
+	if err != nil {
+		t.Fatalf("block package failed: %v", err)
+	}
+	if output["source"] != "package" || output["packageId"] != pkg.PackageID {
+		t.Fatalf("unexpected block package output: %#v", output)
 	}
 }
 

@@ -1,4 +1,4 @@
-import { DragEvent as ReactDragEvent, FormEvent, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, WheelEvent as ReactWheelEvent, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { ChangeEvent as ReactChangeEvent, DragEvent as ReactDragEvent, FormEvent, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, WheelEvent as ReactWheelEvent, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowLeft,
@@ -24,6 +24,7 @@ import {
   GitBranch,
   Globe2,
   History,
+  Key,
   Keyboard,
   Link2,
   MessageSquare,
@@ -57,22 +58,48 @@ import {
 import { Badge, Button, ConfirmModal, FormItem, Input, Modal, Select, Textarea, toast } from '../../../shared/components'
 import {
   cancelRpaDesignerRun,
+  copyRpaDesignerPackage,
+  copyRpaDesignerPlan,
   createRpaWorkflow,
+  deleteRpaDesignerPackage,
+  deleteRpaDesignerPlan,
   deleteRpaWorkflow,
+  getRpaDesignerRunHistory,
+  getRpaDesignerSettings,
+  getRpaDesignerStorageSnapshot,
   getRpaElementSelectorResult,
+  listRpaDesignerPackages,
+  listRpaDesignerPlans,
+  listRpaDesignerRunHistory,
+  listRpaDesignerStorageVersions,
   listRpaWorkflows,
   onRpaDesignerRunEvent,
+  pruneRpaDesignerRunHistory,
+  pruneRpaDesignerStorageVersions,
+  restoreRpaDesignerStorageVersion,
   runRpaDesignerWorkflow,
+  saveRpaDesignerPackage,
+  saveRpaDesignerPlan,
+  saveRpaDesignerSettings,
+  saveRpaDesignerStorageSnapshot,
   startRpaDesignerSession,
   startRpaElementSelector,
   stopRpaElementSelector,
   updateRpaWorkflow,
+  type ProtoRpaDesignerPackage,
+  type ProtoRpaDesignerPlan,
+  type ProtoRpaDesignerPlanInput,
   type ProtoRpaDesignerSessionInfo,
+  type ProtoRpaDesignerSettings,
   type ProtoRpaDesignerResumeContext,
   type ProtoRpaDesignerRunEvent,
+  type ProtoRpaDesignerRunHistoryItem,
   type ProtoRpaDesignerRunMode,
   type ProtoRpaDesignerRunResult,
+  type ProtoRpaDesignerRunStatus,
   type ProtoRpaDesignerStepLog,
+  type ProtoRpaDesignerStorageSnapshot,
+  type ProtoRpaDesignerStorageVersionItem,
   type ProtoRpaElementSelectorResult,
   type ProtoRpaWorkflow,
   type ProtoRpaWorkflowInput,
@@ -81,9 +108,57 @@ import { useBrowserSharedData } from '../stores/browserSharedDataStore'
 
 type DesignerTabKey = 'workflows' | 'packages' | 'plans' | 'storage' | 'logs' | 'settings' | 'elementSelector'
 type SaveStatus = 'idle' | 'dirty' | 'saving' | 'saved'
+type DesignerPackageType = 'workflow-fragment' | 'blocks-group' | 'block-package'
+type DesignerPlanStatus = 'draft' | 'ready' | 'disabled'
+type DesignerPlanTriggerType = 'interval' | 'cron-job' | 'date' | 'specific-day'
+type DesignerSettingsForm = {
+  runnerTimeoutMs: number
+  defaultProfileId: string
+  variableRestoreMode: string
+  screenshotSaveMode: string
+  downloadSaveMode: string
+  exportFormat: string
+  importConflictMode: string
+  logRetention: number
+  storageVersionRetention: number
+}
 type RunDesignerOptions = {
   resumeContext?: ProtoRpaDesignerResumeContext
   targetUrl?: string
+}
+
+type DesignerPackageForm = {
+  packageId: string
+  name: string
+  description: string
+  packageType: DesignerPackageType
+  definitionJson: string
+}
+type DesignerPackageImportItem = {
+  name: string
+  description: string
+  packageType: DesignerPackageType
+  definitionJson: string
+}
+type DesignerWorkflowImportItem = {
+  name: string
+  remark: string
+  definitionJson: string
+}
+
+type DesignerPlanForm = {
+  planId: string
+  name: string
+  description: string
+  planStatus: DesignerPlanStatus
+  triggerType: DesignerPlanTriggerType
+  interval: number
+  delay: number
+  fixedDelay: boolean
+  expression: string
+  date: string
+  time: string
+  days: number[]
 }
 
 type DesignerTab = {
@@ -124,6 +199,12 @@ type WorkflowDefinition = {
   settings: Record<string, string>
 }
 
+type StorageVariableRow = {
+  id: string
+  key: string
+  valueText: string
+}
+
 type WorkflowNodeConfig = Record<string, unknown>
 
 type DefinitionChangeOptions = {
@@ -133,6 +214,7 @@ type DefinitionChangeOptions = {
 }
 
 type DefinitionChangeHandler = (updater: (current: WorkflowDefinition) => WorkflowDefinition, options?: DefinitionChangeOptions) => void
+type SaveWorkflowDefinitionHandler = (definition: WorkflowDefinition, successMessage?: string) => Promise<void>
 
 type DefinitionHistoryState = {
   past: WorkflowDefinition[]
@@ -253,7 +335,7 @@ type SelectorWriteTarget = {
   patch?: WorkflowNodeConfig
 }
 
-type ConfigFieldKind = 'text' | 'textarea' | 'number' | 'boolean' | 'select' | 'json' | 'parameters' | 'string-list' | 'object-list'
+type ConfigFieldKind = 'text' | 'textarea' | 'number' | 'boolean' | 'select' | 'json' | 'parameters' | 'string-list' | 'object-list' | 'package-select'
 
 type ConfigFieldOption = {
   value: string
@@ -326,6 +408,22 @@ const edgePathStrategyOptions = [
   { value: 'straight', label: '直线' },
   { value: 'step', label: '折线路径' },
 ]
+const designerPackageTypeOptions: Array<{ value: DesignerPackageType; label: string }> = [
+  { value: 'workflow-fragment', label: '工作流片段' },
+  { value: 'blocks-group', label: '模块组' },
+  { value: 'block-package', label: '节点包' },
+]
+const designerPlanStatusOptions: Array<{ value: DesignerPlanStatus; label: string }> = [
+  { value: 'draft', label: '草稿' },
+  { value: 'ready', label: '已准备' },
+  { value: 'disabled', label: '已禁用' },
+]
+const designerPlanTriggerOptions: Array<{ value: DesignerPlanTriggerType; label: string }> = [
+  { value: 'interval', label: '间隔计划' },
+  { value: 'cron-job', label: 'Cron 定时' },
+  { value: 'date', label: '指定日期' },
+  { value: 'specific-day', label: '指定星期' },
+]
 const triggerConfigKeys = [
   'type',
   'interval',
@@ -383,6 +481,42 @@ const contextMenuTypes = [
 const booleanOptions = [
   { value: 'false', label: '否' },
   { value: 'true', label: '是' },
+]
+const designerRunHistoryStatusOptions = [
+  { value: 'all', label: '全部状态' },
+  { value: 'success', label: '成功' },
+  { value: 'failed', label: '失败' },
+  { value: 'paused', label: '暂停' },
+  { value: 'cancelled', label: '已取消' },
+  { value: 'running', label: '运行中' },
+]
+const designerSettingsDefaults: DesignerSettingsForm = {
+  runnerTimeoutMs: 120000,
+  defaultProfileId: '',
+  variableRestoreMode: 'saved-storage',
+  screenshotSaveMode: 'step-output',
+  downloadSaveMode: 'browser-default',
+  exportFormat: 'json',
+  importConflictMode: 'uniquify',
+  logRetention: 50,
+  storageVersionRetention: 20,
+}
+const variableRestoreOptions = [
+  { value: 'saved-storage', label: '加载已保存存储' },
+  { value: 'definition-only', label: '仅使用流程定义变量' },
+]
+const screenshotSaveModeOptions = [
+  { value: 'step-output', label: '写入 Step 输出' },
+  { value: 'downloads', label: '保存到下载目录' },
+]
+const downloadSaveModeOptions = [
+  { value: 'browser-default', label: '浏览器默认策略' },
+  { value: 'workflow-downloads', label: '工作流下载目录' },
+]
+const importConflictModeOptions = [
+  { value: 'uniquify', label: '自动重命名' },
+  { value: 'overwrite', label: '覆盖同名配置' },
+  { value: 'skip', label: '跳过冲突项' },
 ]
 const selectorFindOptions = [
   { value: 'cssSelector', label: 'CSS Selector' },
@@ -717,7 +851,26 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
     },
   ],
   'blocks-group': [
-    { title: '模块组', fields: [{ key: 'name', label: '组名', kind: 'text' }, { key: 'blocks', label: 'Blocks JSON', kind: 'json', rows: 6, span: 'full' }] },
+    {
+      title: '模块组',
+      description: '可直接写入 Blocks JSON，也可引用包页面保存的模块组/节点包。',
+      fields: [
+        { key: 'name', label: '组名', kind: 'text' },
+        { key: 'packageId', label: '引用包', kind: 'package-select', span: 'full', hint: '选择包后运行时会展开包内 workflow definition；不选择则使用下方 Blocks JSON。' },
+        { key: 'blocks', label: 'Blocks JSON', kind: 'json', rows: 6, span: 'full', visible: configFieldVisibleEmpty('packageId') },
+      ],
+    },
+  ],
+  'block-package': [
+    {
+      title: '节点包',
+      description: '引用包页面保存的节点包或模块组，运行时会以内联 definition 执行。',
+      fields: [
+        { key: 'name', label: '名称', kind: 'text' },
+        { key: 'packageId', label: '引用包', kind: 'package-select', span: 'full', required: true },
+        { key: 'blocks', label: 'Blocks JSON', kind: 'json', rows: 6, span: 'full', visible: configFieldVisibleEmpty('packageId') },
+      ],
+    },
   ],
   clipboard: [
     {
@@ -1016,7 +1169,8 @@ const automaBlockDefaults: Record<string, WorkflowNodeConfig> = {
   delay: { disableBlock: false, time: 500 },
   'export-data': { disableBlock: false, name: '', refKey: '', type: 'json', description: '', variableName: '', csvDelimiter: ',', addBOMHeader: true, onConflict: 'uniquify', dataToExport: 'data-columns' },
   webhook: { disableBlock: false, description: '', url: '', body: '{}', headers: [], method: 'POST', timeout: 10000, dataPath: '', contentType: 'json', variableName: '', assignVariable: false, saveData: false, dataColumn: '', responseType: 'json' },
-  'blocks-group': { disableBlock: false, name: '', blocks: [] },
+  'blocks-group': { disableBlock: false, name: '', packageId: '', blocks: [] },
+  'block-package': { disableBlock: false, name: '', packageId: '', blocks: [] },
   clipboard: { disableBlock: false, description: '', type: 'get', assignVariable: false, variableName: '', saveData: true, dataColumn: '', dataToCopy: '', copySelectedText: false },
   'wait-connections': { disableBlock: false, description: '', timeout: 10000, specificFlow: false, flowBlockId: '' },
   notification: { disableBlock: false, description: '', message: '', iconUrl: '', imageUrl: '', title: 'Hello world!' },
@@ -1075,6 +1229,7 @@ const blockTemplates: BlockTemplate[] = [
   defineBlock('export-data', '导出数据', '通用', Download, '导出工作流数据', { type: 'json', dataToExport: 'data-columns' }),
   defineBlock('webhook', 'HTTP 请求', '通用', Link2, '发起 HTTP 请求', { method: 'POST', url: '', body: '{}', timeout: '10000' }),
   defineBlock('blocks-group', '模块组', '通用', Blocks, '分组复用多个模块', { groupName: '' }),
+  defineBlock('block-package', '节点包', '通用', Package, '引用包页面保存的节点包或模块组', { packageId: '' }),
   defineBlock('clipboard', '剪切板', '通用', ClipboardIcon, '读取或写入剪切板文本', { action: 'get', text: '' }),
   defineBlock('wait-connections', '等待连接', '通用', ArrowLeftRight, '等待所有连接到达后继续', { timeout: '10000', specificFlow: 'false' }),
   defineBlock('notification', '通知', '通用', Bell, '显示系统通知', { title: 'Hello world!', message: '' }),
@@ -1215,6 +1370,13 @@ export function RpaDesignerPage() {
   const [runProfileId, setRunProfileId] = useState('')
   const [runTargetUrl, setRunTargetUrl] = useState('about:blank')
   const [designerRun, setDesignerRun] = useState<ProtoRpaDesignerRunResult | null>(null)
+  const [designerRunHistory, setDesignerRunHistory] = useState<ProtoRpaDesignerRunHistoryItem[]>([])
+  const [designerHistoryStatusFilter, setDesignerHistoryStatusFilter] = useState<ProtoRpaDesignerRunStatus | 'all'>('all')
+  const [designerHistoryKeyword, setDesignerHistoryKeyword] = useState('')
+  const [designerHistoryLoading, setDesignerHistoryLoading] = useState(false)
+  const [designerStorage, setDesignerStorage] = useState<ProtoRpaDesignerStorageSnapshot | null>(null)
+  const [designerStorageLoading, setDesignerStorageLoading] = useState(false)
+  const [designerSettings, setDesignerSettings] = useState<DesignerSettingsForm>(designerSettingsDefaults)
   const [designerCancelling, setDesignerCancelling] = useState(false)
   const activeDesignerRunIdRef = useRef('')
   const [elementSelector, setElementSelector] = useState<ElementSelectorState>({
@@ -1295,6 +1457,9 @@ export function RpaDesignerPage() {
       setSaveStatus('idle')
       setDesignerNavCollapsed(false)
       setDesignerRun(null)
+      setDesignerRunHistory([])
+      setDesignerStorage(null)
+      setDesignerSettings(designerSettingsDefaults)
       setDesignerCancelling(false)
       activeDesignerRunIdRef.current = ''
       return
@@ -1307,6 +1472,9 @@ export function RpaDesignerPage() {
     setSelectedNodeId(parsed.nodes[0]?.id || '')
     setSaveStatus('saved')
     setDesignerRun(null)
+    void loadDesignerRunHistory(activeWorkflow.workflowId)
+    void loadDesignerStorageSnapshot(activeWorkflow.workflowId)
+    void loadDesignerSettings(activeWorkflow.workflowId)
     setDesignerCancelling(false)
     activeDesignerRunIdRef.current = ''
   }, [activeWorkflow, workflowId])
@@ -1321,6 +1489,91 @@ export function RpaDesignerPage() {
       toast.error(errorToMessage(error, '加载工作流列表失败'))
     } finally {
       setWorkflowsLoading(false)
+    }
+  }
+
+  async function loadDesignerRunHistory(
+    targetWorkflowId = activeWorkflow?.workflowId || '',
+    showToast = false,
+    filters: { status?: ProtoRpaDesignerRunStatus | 'all'; keyword?: string } = {},
+  ) {
+    if (!targetWorkflowId) {
+      setDesignerRunHistory([])
+      return
+    }
+    const status = filters.status ?? designerHistoryStatusFilter
+    const keyword = filters.keyword ?? designerHistoryKeyword
+    setDesignerHistoryLoading(true)
+    try {
+      const runs = await listRpaDesignerRunHistory(targetWorkflowId, { limit: 30, status, keyword })
+      setDesignerRunHistory(runs)
+      if (showToast) toast.success('运行历史已刷新')
+    } catch (error) {
+      toast.error(errorToMessage(error, '加载 Designer 运行历史失败'))
+    } finally {
+      setDesignerHistoryLoading(false)
+    }
+  }
+
+  async function loadDesignerStorageSnapshot(targetWorkflowId = activeWorkflow?.workflowId || '', showToast = false) {
+    if (!targetWorkflowId) {
+      setDesignerStorage(null)
+      return
+    }
+    setDesignerStorageLoading(true)
+    try {
+      const snapshot = await getRpaDesignerStorageSnapshot(targetWorkflowId)
+      setDesignerStorage(snapshot)
+      if (showToast) toast.success('存储快照已刷新')
+    } catch (error) {
+      toast.error(errorToMessage(error, '加载 Designer 存储快照失败'))
+    } finally {
+      setDesignerStorageLoading(false)
+    }
+  }
+
+  async function loadDesignerSettings(targetWorkflowId = activeWorkflow?.workflowId || '', showToast = false) {
+    if (!targetWorkflowId) {
+      setDesignerSettings(designerSettingsDefaults)
+      return
+    }
+    try {
+      const next = await getRpaDesignerSettings(targetWorkflowId)
+      setDesignerSettings(normalizeDesignerSettingsForm(next.settings))
+      if (showToast) toast.success('Designer 设置已刷新')
+    } catch (error) {
+      toast.error(errorToMessage(error, '加载 Designer 设置失败'))
+    }
+  }
+
+  async function pruneDesignerRunHistory(keep = designerSettings.logRetention) {
+    if (!activeWorkflow?.workflowId) return
+    const retention = clampNumber(keep, 1, 500)
+    setActionBusy('run-history:prune')
+    try {
+      const deleted = await pruneRpaDesignerRunHistory(activeWorkflow.workflowId, retention)
+      toast.success(deleted > 0 ? `已清理 ${deleted} 条旧日志，保留最近 ${retention} 条` : `没有需要清理的旧日志，当前保留最近 ${retention} 条`)
+      await loadDesignerRunHistory(activeWorkflow.workflowId)
+    } catch (error) {
+      toast.error(errorToMessage(error, '清理 Designer 运行历史失败'))
+    } finally {
+      setActionBusy('')
+    }
+  }
+
+  async function openDesignerHistoryRun(runId: string) {
+    if (!runId) return
+    setActionBusy(`history:${runId}`)
+    try {
+      const run = await getRpaDesignerRunHistory(runId)
+      if (run) {
+        setDesignerRun(run)
+        setActiveTab('logs')
+      }
+    } catch (error) {
+      toast.error(errorToMessage(error, '读取 Designer 运行详情失败'))
+    } finally {
+      setActionBusy('')
     }
   }
 
@@ -1386,7 +1639,7 @@ export function RpaDesignerPage() {
     navigate(`/browser/rpa/designer/${encodeURIComponent(workflow.workflowId)}`)
   }
 
-  async function saveWorkflow(nextInput?: Partial<ProtoRpaWorkflowInput>) {
+  async function saveWorkflow(nextInput?: Partial<ProtoRpaWorkflowInput>, options: { successMessage?: string } = {}) {
     if (!activeWorkflow) {
       toast.warning('请先创建或打开一个工作流')
       return
@@ -1402,7 +1655,7 @@ export function RpaDesignerPage() {
       if (updated) {
         setWorkflows(prev => prev.map(item => item.workflowId === updated.workflowId ? updated : item))
         setSaveStatus('saved')
-        toast.success('工作流已保存')
+        toast.success(options.successMessage || '工作流已保存')
       }
     } catch (error) {
       setSaveStatus('dirty')
@@ -1442,6 +1695,88 @@ export function RpaDesignerPage() {
       }
     } catch (error) {
       toast.error(errorToMessage(error, '删除工作流失败'))
+    } finally {
+      setActionBusy('')
+    }
+  }
+
+  function workflowForExport(workflow: ProtoRpaWorkflow): ProtoRpaWorkflow {
+    if (activeWorkflow?.workflowId !== workflow.workflowId) return workflow
+    return {
+      ...workflow,
+      definitionJson: stringifyWorkflowDefinition(definition),
+      updatedAt: new Date().toISOString(),
+    }
+  }
+
+  function exportWorkflow(workflow: ProtoRpaWorkflow) {
+    try {
+      const item = workflowForExport(workflow)
+      downloadJsonFile(`trace-rpa-workflow-${sanitizeFileSegment(item.name || item.workflowId)}.json`, designerWorkflowExportPayload([item], 'trace-rpa-designer-workflow'))
+      toast.success('工作流 JSON 已导出')
+    } catch (error) {
+      toast.error(errorToMessage(error, '导出工作流失败'))
+    }
+  }
+
+  function exportAllWorkflows() {
+    if (workflows.length === 0) {
+      toast.warning('暂无可导出的工作流')
+      return
+    }
+    try {
+      downloadJsonFile('trace-rpa-workflows.json', designerWorkflowExportPayload(workflows.map(workflowForExport), 'trace-rpa-designer-workflows'))
+      toast.success('工作流列表 JSON 已导出')
+    } catch (error) {
+      toast.error(errorToMessage(error, '导出工作流列表失败'))
+    }
+  }
+
+  async function importWorkflowsFile(file: File) {
+    setActionBusy('workflow-import')
+    try {
+      const parsed = JSON.parse(await file.text()) as unknown
+      const importedItems = designerWorkflowsFromImportFile(parsed)
+      if (importedItems.length === 0) {
+        toast.warning('导入文件中没有可用工作流')
+        return
+      }
+      const conflictMode = normalizeWorkflowImportConflictMode(designerSettings.importConflictMode)
+      const names = new Set(workflows.map(item => item.name.trim()).filter(Boolean))
+      const savedWorkflows: ProtoRpaWorkflow[] = []
+      let skippedCount = 0
+      for (const item of importedItems) {
+        const existing = workflows.find(workflow => workflow.name.trim() === item.name.trim()) || null
+        if (existing && conflictMode === 'skip') {
+          skippedCount += 1
+          continue
+        }
+        if (existing && conflictMode === 'overwrite') {
+          const updated = await updateRpaWorkflow(existing.workflowId, {
+            name: existing.name,
+            remark: item.remark,
+            definitionJson: item.definitionJson,
+          })
+          if (updated) savedWorkflows.push(updated)
+          continue
+        }
+        const name = names.has(item.name) ? uniqueDesignerWorkflowName(item.name, names) : item.name
+        names.add(name)
+        const created = await createRpaWorkflow({
+          name,
+          remark: item.remark,
+          definitionJson: item.definitionJson,
+        })
+        if (created) savedWorkflows.push(created)
+      }
+      setWorkflows(current => savedWorkflows.reduce((next, item) => upsertRpaWorkflow(next, item), current))
+      if (savedWorkflows[0]) {
+        navigate(`/browser/rpa/designer/${encodeURIComponent(savedWorkflows[0].workflowId)}`)
+      }
+      const skippedText = skippedCount > 0 ? `，跳过 ${skippedCount} 个同名工作流` : ''
+      toast.success(savedWorkflows.length > 0 ? `已导入 ${savedWorkflows.length} 个工作流${skippedText}` : `没有导入新的工作流${skippedText}`)
+    } catch (error) {
+      toast.error(errorToMessage(error, '导入工作流失败'))
     } finally {
       setActionBusy('')
     }
@@ -1513,6 +1848,8 @@ export function RpaDesignerPage() {
       } else {
         toast.error(result.error || failedStep?.error || 'Designer 试运行失败')
       }
+      void loadDesignerRunHistory(activeWorkflow.workflowId)
+      void loadDesignerStorageSnapshot(activeWorkflow.workflowId)
     } catch (error) {
       activeDesignerRunIdRef.current = ''
       setDesignerRun(current => current?.runId === runId ? {
@@ -1713,6 +2050,9 @@ export function RpaDesignerPage() {
                 onCreate={() => setWorkflowModalOpen(true)}
                 onDuplicate={workflow => void duplicateWorkflow(workflow)}
                 onDelete={workflow => setDeleteTarget(workflow)}
+                onExportWorkflow={exportWorkflow}
+                onExportAllWorkflows={exportAllWorkflows}
+                onImportWorkflows={importWorkflowsFile}
                 onDefinitionChange={updateDefinition}
                 onUndo={undoDefinitionChange}
                 onRedo={redoDefinitionChange}
@@ -1720,16 +2060,47 @@ export function RpaDesignerPage() {
                 onConnectSourceChange={setConnectSourceId}
                 onSaveMeta={saveWorkflow}
                 onRunNode={nodeId => void runDesignerWorkflow('single-node', nodeId)}
+                workflowImportBusy={actionBusy === 'workflow-import'}
               />
             ) : null}
-            {activeTab === 'packages' ? <PackagesPanel /> : null}
-            {activeTab === 'plans' ? <PlansPanel /> : null}
-            {activeTab === 'storage' ? <StoragePanel definition={definition} /> : null}
-            {activeTab === 'logs' ? <LogsPanel run={designerRun} onCancelRun={() => void cancelDesignerRun()} onResumeRun={resumeDesignerRun} cancelling={designerCancelling} onSelectNode={nodeId => {
-              setSelectedNodeId(nodeId)
-              setActiveTab('workflows')
-            }} /> : null}
-            {activeTab === 'settings' ? <SettingsPanel /> : null}
+            {activeTab === 'packages' ? <PackagesPanel workflowId={activeWorkflow?.workflowId || ''} definition={definition} /> : null}
+            {activeTab === 'plans' ? (
+              <PlansPanel
+                workflowId={activeWorkflow?.workflowId || ''}
+                definition={definition}
+                onDefinitionChange={updateDefinition}
+                onSaveDefinition={(nextDefinition, successMessage) => saveWorkflow({ definitionJson: stringifyWorkflowDefinition(nextDefinition) }, { successMessage })}
+              />
+            ) : null}
+            {activeTab === 'storage' ? <StoragePanel definition={definition} workflowId={activeWorkflow?.workflowId || ''} run={designerRun} snapshot={designerStorage} loading={designerStorageLoading} storageVersionRetention={designerSettings.storageVersionRetention} onRefresh={() => void loadDesignerStorageSnapshot(activeWorkflow?.workflowId || '', true)} onSaved={setDesignerStorage} /> : null}
+            {activeTab === 'logs' ? (
+              <LogsPanel
+                run={designerRun}
+                history={designerRunHistory}
+                historyLoading={designerHistoryLoading}
+                historyStatusFilter={designerHistoryStatusFilter}
+                historyKeyword={designerHistoryKeyword}
+                logRetention={designerSettings.logRetention}
+                actionBusy={actionBusy}
+                onOpenHistoryRun={runId => void openDesignerHistoryRun(runId)}
+                onRefreshHistory={() => void loadDesignerRunHistory(activeWorkflow?.workflowId || '', true)}
+                onHistoryStatusChange={status => {
+                  setDesignerHistoryStatusFilter(status)
+                  void loadDesignerRunHistory(activeWorkflow?.workflowId || '', false, { status })
+                }}
+                onHistoryKeywordChange={setDesignerHistoryKeyword}
+                onApplyHistoryFilter={() => void loadDesignerRunHistory(activeWorkflow?.workflowId || '', true)}
+                onPruneHistory={() => void pruneDesignerRunHistory()}
+                onCancelRun={() => void cancelDesignerRun()}
+                onResumeRun={resumeDesignerRun}
+                cancelling={designerCancelling}
+                onSelectNode={nodeId => {
+                  setSelectedNodeId(nodeId)
+                  setActiveTab('workflows')
+                }}
+              />
+            ) : null}
+            {activeTab === 'settings' ? <SettingsPanel workflowId={activeWorkflow?.workflowId || ''} profileOptions={runProfileOptions} onSettingsChange={setDesignerSettings} /> : null}
             {activeTab === 'elementSelector' ? (
               <ElementSelectorPanel
                 selectedNode={selectedNode}
@@ -1777,6 +2148,9 @@ function WorkflowsPanel({
   onCreate,
   onDuplicate,
   onDelete,
+  onExportWorkflow,
+  onExportAllWorkflows,
+  onImportWorkflows,
   onDefinitionChange,
   onUndo,
   onRedo,
@@ -1784,6 +2158,7 @@ function WorkflowsPanel({
   onConnectSourceChange,
   onSaveMeta,
   onRunNode,
+  workflowImportBusy,
 }: {
   workflows: ProtoRpaWorkflow[]
   loading: boolean
@@ -1798,6 +2173,9 @@ function WorkflowsPanel({
   onCreate: () => void
   onDuplicate: (workflow: ProtoRpaWorkflow) => void
   onDelete: (workflow: ProtoRpaWorkflow) => void
+  onExportWorkflow: (workflow: ProtoRpaWorkflow) => void
+  onExportAllWorkflows: () => void
+  onImportWorkflows: (file: File) => Promise<void>
   onDefinitionChange: DefinitionChangeHandler
   onUndo: () => void
   onRedo: () => void
@@ -1805,6 +2183,7 @@ function WorkflowsPanel({
   onConnectSourceChange: (nodeId: string) => void
   onSaveMeta: (input?: Partial<ProtoRpaWorkflowInput>) => Promise<void>
   onRunNode: (nodeId: string) => void
+  workflowImportBusy: boolean
 }) {
   if (loading) {
     return <EmptyDashboardState icon={<RefreshCw className="h-5 w-5 animate-spin" />} title="正在加载工作流" description="正在读取 SQLite 中的 RPA 工作流目录。" />
@@ -1820,6 +2199,10 @@ function WorkflowsPanel({
         onCreate={onCreate}
         onDuplicate={onDuplicate}
         onDelete={onDelete}
+        onExportWorkflow={onExportWorkflow}
+        onExportAllWorkflows={onExportAllWorkflows}
+        onImportWorkflows={onImportWorkflows}
+        importBusy={workflowImportBusy}
       />
       <DesignerCanvas
         workflow={activeWorkflow}
@@ -1854,6 +2237,10 @@ function WorkflowListPanel({
   onCreate,
   onDuplicate,
   onDelete,
+  onExportWorkflow,
+  onExportAllWorkflows,
+  onImportWorkflows,
+  importBusy,
 }: {
   workflows: ProtoRpaWorkflow[]
   activeWorkflow: ProtoRpaWorkflow | null
@@ -1862,30 +2249,71 @@ function WorkflowListPanel({
   onCreate: () => void
   onDuplicate: (workflow: ProtoRpaWorkflow) => void
   onDelete: (workflow: ProtoRpaWorkflow) => void
+  onExportWorkflow: (workflow: ProtoRpaWorkflow) => void
+  onExportAllWorkflows: () => void
+  onImportWorkflows: (file: File) => Promise<void>
+  importBusy: boolean
 }) {
+  const workflowImportInputRef = useRef<HTMLInputElement | null>(null)
+
+  async function handleWorkflowImport(event: ReactChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    await onImportWorkflows(file)
+  }
+
   if (workflows.length === 0) {
     return (
       <div className="rounded-lg border border-dashed border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-5">
         <EmptyDashboardState icon={<Workflow className="h-5 w-5" />} title="暂无工作流" description="创建一个工作流后即可进入画布。" />
-        <Button className="mt-4 w-full" onClick={onCreate}>
-          <Plus className="h-4 w-4" />
-          新建工作流
-        </Button>
+        <input
+          ref={workflowImportInputRef}
+          type="file"
+          accept="application/json,.json"
+          className="hidden"
+          onChange={event => void handleWorkflowImport(event)}
+        />
+        <div className="mt-4 grid gap-2">
+          <Button className="w-full" onClick={onCreate}>
+            <Plus className="h-4 w-4" />
+            新建工作流
+          </Button>
+          <Button className="w-full" variant="secondary" onClick={() => workflowImportInputRef.current?.click()} loading={importBusy}>
+            {!importBusy ? <UploadCloud className="h-4 w-4" /> : null}
+            导入 JSON
+          </Button>
+        </div>
       </div>
     )
   }
 
   return (
     <div className="rounded-lg border border-[var(--color-border-muted)]">
+      <input
+        ref={workflowImportInputRef}
+        type="file"
+        accept="application/json,.json"
+        className="hidden"
+        onChange={event => void handleWorkflowImport(event)}
+      />
       <div className="flex items-center justify-between gap-2 border-b border-[var(--color-border-muted)] px-3 py-3">
         <div>
           <div className="text-sm font-semibold text-[var(--color-text-primary)]">工作流目录</div>
           <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{workflows.length} 个 workflow</div>
         </div>
-        <Button size="sm" variant="ghost" onClick={onCreate}>
-          <Plus className="h-3.5 w-3.5" />
-          新建
-        </Button>
+        <div className="flex items-center gap-1">
+          <Button size="sm" variant="ghost" className="px-2" onClick={onExportAllWorkflows} title="导出全部工作流">
+            <Download className="h-3.5 w-3.5" />
+          </Button>
+          <Button size="sm" variant="ghost" className="px-2" onClick={() => workflowImportInputRef.current?.click()} loading={importBusy} title="导入工作流 JSON">
+            {!importBusy ? <UploadCloud className="h-3.5 w-3.5" /> : null}
+          </Button>
+          <Button size="sm" variant="ghost" onClick={onCreate}>
+            <Plus className="h-3.5 w-3.5" />
+            新建
+          </Button>
+        </div>
       </div>
       <div className="max-h-[584px] overflow-auto p-2">
         {workflows.map(workflow => {
@@ -1928,6 +2356,10 @@ function WorkflowListPanel({
                   {actionBusy !== `duplicate:${workflow.workflowId}` ? <Copy className="h-3.5 w-3.5" /> : null}
                   复制
                 </Button>
+                <Button size="sm" variant="ghost" className="px-1.5" onClick={() => onExportWorkflow(workflow)}>
+                  <Download className="h-3.5 w-3.5" />
+                  导出
+                </Button>
                 <Button size="sm" variant="ghost" className="px-1.5 text-red-500 hover:text-red-600" onClick={() => onDelete(workflow)}>
                   <Trash2 className="h-3.5 w-3.5" />
                   删除
@@ -1939,6 +2371,91 @@ function WorkflowListPanel({
       </div>
     </div>
   )
+}
+
+function designerWorkflowExportPayload(workflows: ProtoRpaWorkflow[], kind: 'trace-rpa-designer-workflow' | 'trace-rpa-designer-workflows') {
+  const items = workflows.map(item => ({
+    workflowId: item.workflowId,
+    name: item.name,
+    remark: item.remark,
+    definitionJson: item.definitionJson,
+    definition: parseWorkflowDefinition(item.definitionJson),
+    createdAt: item.createdAt,
+    updatedAt: item.updatedAt,
+  }))
+  const base = {
+    schemaVersion: 1,
+    kind,
+    exportedAt: new Date().toISOString(),
+  }
+  return kind === 'trace-rpa-designer-workflow'
+    ? { ...base, workflow: items[0] || null }
+    : { ...base, workflows: items }
+}
+
+function designerWorkflowsFromImportFile(value: unknown): DesignerWorkflowImportItem[] {
+  if (Array.isArray(value)) return value.map(normalizeDesignerWorkflowImportItem)
+  const root = recordFromUnknown(value)
+  if (Object.keys(root).length === 0) throw new Error('导入文件必须是 JSON 对象或工作流数组')
+  if (Array.isArray(root.workflows)) return root.workflows.map(normalizeDesignerWorkflowImportItem)
+  const workflowRecord = root.workflow && typeof root.workflow === 'object' && !Array.isArray(root.workflow)
+    ? root.workflow
+    : root
+  return [normalizeDesignerWorkflowImportItem(workflowRecord)]
+}
+
+function normalizeDesignerWorkflowImportItem(value: unknown): DesignerWorkflowImportItem {
+  const record = recordFromUnknown(value)
+  return {
+    name: stringFromUnknown(record.name) || stringFromUnknown(record.workflowName) || '导入工作流',
+    remark: stringFromUnknown(record.remark) || stringFromUnknown(record.description),
+    definitionJson: definitionJsonFromWorkflowImport(record),
+  }
+}
+
+function definitionJsonFromWorkflowImport(record: Record<string, unknown>): string {
+  if (typeof record.definitionJson === 'string' && record.definitionJson.trim()) {
+    return normalizeDesignerWorkflowDefinitionJson(record.definitionJson)
+  }
+  const definition = record.definition || record.workflowDefinition
+  if (definition && typeof definition === 'object' && !Array.isArray(definition)) {
+    return normalizeDesignerWorkflowDefinitionJson(JSON.stringify(definition))
+  }
+  throw new Error('导入工作流缺少 definitionJson 或 definition')
+}
+
+function normalizeDesignerWorkflowDefinitionJson(definitionJson: string): string {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(definitionJson)
+  } catch {
+    throw new Error('导入工作流的 definitionJson 不是合法 JSON')
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('导入工作流的 definitionJson 必须是对象 JSON')
+  }
+  return stringifyWorkflowDefinition(parseWorkflowDefinition(JSON.stringify(parsed)))
+}
+
+function uniqueDesignerWorkflowName(baseName: string, usedNames: Set<string>): string {
+  const base = baseName.trim() || '导入工作流'
+  if (!usedNames.has(base)) return base
+  const imported = `${base} 导入`
+  if (!usedNames.has(imported)) return imported
+  for (let index = 2; index < 1000; index += 1) {
+    const candidate = `${imported} ${index}`
+    if (!usedNames.has(candidate)) return candidate
+  }
+  return `${imported} ${Date.now()}`
+}
+
+function normalizeWorkflowImportConflictMode(value: string): 'uniquify' | 'overwrite' | 'skip' {
+  return importConflictModeOptions.some(option => option.value === value) ? value as 'uniquify' | 'overwrite' | 'skip' : 'uniquify'
+}
+
+function upsertRpaWorkflow(workflows: ProtoRpaWorkflow[], next: ProtoRpaWorkflow): ProtoRpaWorkflow[] {
+  const merged = [next, ...workflows.filter(item => item.workflowId !== next.workflowId)]
+  return merged.sort((left, right) => new Date(right.updatedAt || right.createdAt).getTime() - new Date(left.updatedAt || left.createdAt).getTime())
 }
 
 function DesignerCanvas({
@@ -3851,11 +4368,37 @@ function NodeConfigPanel({
 }) {
   const [name, setName] = useState('')
   const [remark, setRemark] = useState('')
+  const [packageOptions, setPackageOptions] = useState<ConfigFieldOption[]>([])
 
   useEffect(() => {
     setName(workflow?.name || '')
     setRemark(workflow?.remark || '')
   }, [workflow?.name, workflow?.remark, workflow?.workflowId])
+
+  useEffect(() => {
+    if (!workflow?.workflowId) {
+      setPackageOptions([])
+      return
+    }
+    const targetWorkflowId = workflow.workflowId
+    let cancelled = false
+    async function loadPackageOptions() {
+      try {
+        const packages = await listRpaDesignerPackages(targetWorkflowId)
+        if (cancelled) return
+        setPackageOptions(packages.map(item => ({
+          value: item.packageId,
+          label: `${item.name} / ${designerPackageTypeText(item.packageType)} / ${item.nodeCount} 节点`,
+        })))
+      } catch (error) {
+        if (!cancelled) toast.error(errorToMessage(error, '加载 Designer 包引用失败'))
+      }
+    }
+    void loadPackageOptions()
+    return () => {
+      cancelled = true
+    }
+  }, [workflow?.workflowId])
 
   function updateNodeConfig(key: string, value: unknown) {
     if (!node) return
@@ -3926,7 +4469,7 @@ function NodeConfigPanel({
             <FormItem label="节点名称">
               <Input value={node.label} onChange={event => updateNodeLabel(event.target.value)} />
             </FormItem>
-            <ConfigFields node={node} onChange={updateNodeConfig} />
+            <ConfigFields node={node} packageOptions={packageOptions} onChange={updateNodeConfig} />
           </div>
         ) : (
           <div className="mt-3 rounded-lg border border-dashed border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-3 py-8 text-center text-sm text-[var(--color-text-muted)]">
@@ -3941,10 +4484,12 @@ function NodeConfigPanel({
 function ConfigFields({
   node,
   skipKeys = [],
+  packageOptions = [],
   onChange,
 }: {
   node: WorkflowNode
   skipKeys?: string[]
+  packageOptions?: ConfigFieldOption[]
   onChange: (key: string, value: unknown) => void
 }) {
   const config = { ...blockTemplateFor(node.type).defaultConfig, ...node.config }
@@ -3972,6 +4517,7 @@ function ConfigFields({
           key={section.title}
           section={section}
           config={config}
+          packageOptions={packageOptions}
           onChange={onChange}
         />
       )) : null}
@@ -3984,6 +4530,7 @@ function ConfigFields({
             fields: advancedFields,
           }}
           config={config}
+          packageOptions={packageOptions}
           onChange={onChange}
         />
       ) : null}
@@ -3994,10 +4541,12 @@ function ConfigFields({
 function ConfigFieldSectionView({
   section,
   config,
+  packageOptions = [],
   onChange,
 }: {
   section: ConfigFieldSection
   config: WorkflowNodeConfig
+  packageOptions?: ConfigFieldOption[]
   onChange: (key: string, value: unknown) => void
 }) {
   return (
@@ -4012,6 +4561,7 @@ function ConfigFieldSectionView({
             key={field.key}
             field={field}
             value={config[field.key]}
+            packageOptions={packageOptions}
             onChange={onChange}
           />
         ))}
@@ -4023,10 +4573,12 @@ function ConfigFieldSectionView({
 function ConfigFieldView({
   field,
   value,
+  packageOptions = [],
   onChange,
 }: {
   field: ConfigFieldDefinition
   value: unknown
+  packageOptions?: ConfigFieldOption[]
   onChange: (key: string, value: unknown) => void
 }) {
   const kind = field.kind || inferConfigFieldKind(field.key, value)
@@ -4043,7 +4595,7 @@ function ConfigFieldView({
       error={error}
       className={className}
     >
-      {renderConfigControl({ field: { ...field, kind }, value, onChange, hasError: Boolean(error) })}
+      {renderConfigControl({ field: { ...field, kind }, value, packageOptions, onChange, hasError: Boolean(error) })}
     </FormItem>
   )
 }
@@ -4051,11 +4603,13 @@ function ConfigFieldView({
 function renderConfigControl({
   field,
   value,
+  packageOptions = [],
   onChange,
   hasError,
 }: {
   field: ConfigFieldDefinition
   value: unknown
+  packageOptions?: ConfigFieldOption[]
   onChange: (key: string, value: unknown) => void
   hasError: boolean
 }) {
@@ -4084,6 +4638,25 @@ function renderConfigControl({
         value={valueText}
         onChange={event => onChange(field.key, event.target.value)}
         options={options.length > 0 ? displayOptions(options) : [{ value: valueText, label: displayText(valueText || '-') }]}
+        error={hasError}
+      />
+    )
+  }
+
+  if (kind === 'package-select') {
+    const valueText = configToText(value)
+    const options = [
+      { value: '', label: packageOptions.length > 0 ? '不引用包，使用 Blocks JSON' : '暂无可引用包' },
+      ...packageOptions,
+    ]
+    if (valueText && !options.some(option => option.value === valueText)) {
+      options.push({ value: valueText, label: `未知包：${valueText}` })
+    }
+    return (
+      <Select
+        value={valueText}
+        onChange={event => onChange(field.key, event.target.value)}
+        options={options}
         error={hasError}
       />
     )
@@ -4295,39 +4868,1951 @@ function ObjectListCell({
   )
 }
 
-function PackagesPanel() {
-  return <EmptyDashboardState icon={<Package className="h-5 w-5" />} title="暂无包数据" description="包管理将在 block registry 接入后读取真实数据。" />
-}
+function PackagesPanel({
+  workflowId,
+  definition,
+}: {
+  workflowId: string
+  definition: WorkflowDefinition
+}) {
+  const [packages, setPackages] = useState<ProtoRpaDesignerPackage[]>([])
+  const [loading, setLoading] = useState(false)
+  const [busy, setBusy] = useState('')
+  const [modalOpen, setModalOpen] = useState(false)
+  const [form, setForm] = useState<DesignerPackageForm>(() => createDesignerPackageForm('', stringifyWorkflowDefinition(definition)))
+  const [deleteTarget, setDeleteTarget] = useState<ProtoRpaDesignerPackage | null>(null)
+  const packageImportInputRef = useRef<HTMLInputElement | null>(null)
+  const currentDefinitionJson = useMemo(() => stringifyWorkflowDefinition(definition), [definition])
+  const totalNodeCount = packages.reduce((total, item) => total + item.nodeCount, 0)
+  const totalEdgeCount = packages.reduce((total, item) => total + item.edgeCount, 0)
+  const latestUpdatedAt = packages.reduce((latest, item) => {
+    if (!item.updatedAt) return latest
+    if (!latest) return item.updatedAt
+    return new Date(item.updatedAt).getTime() > new Date(latest).getTime() ? item.updatedAt : latest
+  }, '')
 
-function PlansPanel() {
-  return <EmptyDashboardState icon={<Clock className="h-5 w-5" />} title="暂无计划数据" description="计划页面将在 Designer 完成后，再与 RPA 任务调度器联动。" />
-}
+  useEffect(() => {
+    if (!workflowId) {
+      setPackages([])
+      setLoading(false)
+      return
+    }
+    let cancelled = false
+    async function loadPackages() {
+      setLoading(true)
+      try {
+        const next = await listRpaDesignerPackages(workflowId)
+        if (!cancelled) setPackages(next)
+      } catch (error) {
+        if (!cancelled) toast.error(errorToMessage(error, '加载 Designer 包失败'))
+      } finally {
+        if (!cancelled) setLoading(false)
+      }
+    }
+    void loadPackages()
+    return () => {
+      cancelled = true
+    }
+  }, [workflowId])
 
-function StoragePanel({ definition }: { definition: WorkflowDefinition }) {
+  async function refreshPackages(showToast = false) {
+    if (!workflowId) {
+      setPackages([])
+      return
+    }
+    setLoading(true)
+    try {
+      const next = await listRpaDesignerPackages(workflowId)
+      setPackages(next)
+      if (showToast) toast.success('包列表已刷新')
+    } catch (error) {
+      toast.error(errorToMessage(error, '刷新 Designer 包失败'))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  function openCreateModal() {
+    if (!workflowId) {
+      toast.warning('请先打开一个工作流')
+      return
+    }
+    setForm(createDesignerPackageForm('', currentDefinitionJson))
+    setModalOpen(true)
+  }
+
+  function openEditModal(item: ProtoRpaDesignerPackage) {
+    setForm({
+      packageId: item.packageId,
+      name: item.name,
+      description: item.description,
+      packageType: normalizeDesignerPackageType(item.packageType),
+      definitionJson: item.definitionJson || currentDefinitionJson,
+    })
+    setModalOpen(true)
+  }
+
+  async function savePackage(nextForm: DesignerPackageForm) {
+    if (!workflowId) {
+      toast.warning('请先打开一个工作流')
+      return
+    }
+    const name = nextForm.name.trim()
+    if (!name) {
+      toast.warning('请填写包名称')
+      return
+    }
+    setBusy('save')
+    try {
+      const saved = await saveRpaDesignerPackage({
+        packageId: nextForm.packageId || undefined,
+        workflowId,
+        name,
+        description: nextForm.description.trim(),
+        packageType: nextForm.packageType,
+        definitionJson: nextForm.definitionJson || currentDefinitionJson,
+      })
+      setPackages(current => upsertDesignerPackage(current, saved))
+      setModalOpen(false)
+      toast.success(nextForm.packageId ? '包信息已保存' : '当前流程已保存为包')
+    } catch (error) {
+      toast.error(errorToMessage(error, '保存 Designer 包失败'))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function updatePackageDefinition(item: ProtoRpaDesignerPackage) {
+    if (!workflowId) return
+    setBusy(`update:${item.packageId}`)
+    try {
+      const saved = await saveRpaDesignerPackage({
+        packageId: item.packageId,
+        workflowId,
+        name: item.name,
+        description: item.description,
+        packageType: normalizeDesignerPackageType(item.packageType),
+        definitionJson: currentDefinitionJson,
+      })
+      setPackages(current => upsertDesignerPackage(current, saved))
+      toast.success('包内容已更新为当前画布')
+    } catch (error) {
+      toast.error(errorToMessage(error, '更新 Designer 包失败'))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function copyPackage(item: ProtoRpaDesignerPackage) {
+    setBusy(`copy:${item.packageId}`)
+    try {
+      const copied = await copyRpaDesignerPackage(item.packageId)
+      setPackages(current => upsertDesignerPackage(current, copied))
+      toast.success('包已复制')
+    } catch (error) {
+      toast.error(errorToMessage(error, '复制 Designer 包失败'))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function deletePackage() {
+    if (!deleteTarget) return
+    setBusy(`delete:${deleteTarget.packageId}`)
+    try {
+      await deleteRpaDesignerPackage(deleteTarget.packageId)
+      setPackages(current => current.filter(item => item.packageId !== deleteTarget.packageId))
+      setDeleteTarget(null)
+      toast.success('包已删除')
+    } catch (error) {
+      toast.error(errorToMessage(error, '删除 Designer 包失败'))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  function exportPackage(item: ProtoRpaDesignerPackage) {
+    downloadJsonFile(`designer-package-${sanitizeFileSegment(item.name || item.packageId)}.json`, designerPackageExportPayload(workflowId, [item], 'trace-rpa-designer-package'))
+    toast.success('包 JSON 已导出')
+  }
+
+  function exportAllPackages() {
+    if (packages.length === 0) {
+      toast.warning('暂无可导出的包')
+      return
+    }
+    downloadJsonFile(`designer-packages-${sanitizeFileSegment(workflowId)}.json`, designerPackageExportPayload(workflowId, packages, 'trace-rpa-designer-packages'))
+    toast.success('包列表 JSON 已导出')
+  }
+
+  async function importPackagesFile(event: ReactChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    if (!workflowId) {
+      toast.warning('请先打开一个工作流')
+      return
+    }
+    setBusy('import')
+    try {
+      const parsed = JSON.parse(await file.text()) as unknown
+      const importedItems = designerPackagesFromImportFile(parsed)
+      if (importedItems.length === 0) {
+        toast.warning('导入文件中没有可用包')
+        return
+      }
+      const names = new Set(packages.map(item => item.name.trim()).filter(Boolean))
+      const savedItems: ProtoRpaDesignerPackage[] = []
+      for (const item of importedItems) {
+        const name = uniqueDesignerPackageName(item.name, names)
+        names.add(name)
+        const saved = await saveRpaDesignerPackage({
+          workflowId,
+          name,
+          description: item.description,
+          packageType: item.packageType,
+          definitionJson: item.definitionJson,
+        })
+        savedItems.push(saved)
+      }
+      setPackages(current => savedItems.reduce((nextPackages, item) => upsertDesignerPackage(nextPackages, item), current))
+      toast.success(`已导入 ${savedItems.length} 个包`)
+    } catch (error) {
+      toast.error(errorToMessage(error, '导入 Designer 包失败'))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  if (!workflowId) {
+    return <EmptyDashboardState icon={<Package className="h-5 w-5" />} title="请选择工作流" description="打开一个工作流后，可保存当前流程为可复用包。" />
+  }
+
+  if (loading && packages.length === 0) {
+    return <EmptyDashboardState icon={<RefreshCw className="h-5 w-5 animate-spin" />} title="正在加载包" description="正在读取当前工作流的 Designer 包。" />
+  }
+
   return (
-    <div className="grid gap-3 md:grid-cols-3">
-      <MetricPanel label="变量" value={String(Object.keys(definition.variables || {}).length)} hint="workflow variables" icon={<Database className="h-4 w-4" />} />
-      <MetricPanel label="表格" value="0" hint="data tables" icon={<Blocks className="h-4 w-4" />} />
-      <MetricPanel label="凭据" value="0" hint="secure credentials" icon={<Settings className="h-4 w-4" />} />
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold text-[var(--color-text-primary)]">Designer 包</div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">
+            {packages.length > 0 ? `当前工作流已有 ${packages.length} 个包` : '保存当前流程后可在后续模块组、节点包中复用'}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            ref={packageImportInputRef}
+            type="file"
+            accept="application/json,.json"
+            className="hidden"
+            onChange={event => void importPackagesFile(event)}
+          />
+          <Button size="sm" variant="secondary" onClick={() => void refreshPackages(true)} loading={loading}>
+            {!loading ? <RefreshCw className="h-3.5 w-3.5" /> : null}
+            刷新
+          </Button>
+          <Button size="sm" variant="secondary" onClick={exportAllPackages} disabled={packages.length === 0 || busy === 'import'}>
+            <Download className="h-3.5 w-3.5" />
+            导出全部
+          </Button>
+          <Button size="sm" variant="secondary" onClick={() => packageImportInputRef.current?.click()} loading={busy === 'import'}>
+            {busy !== 'import' ? <UploadCloud className="h-3.5 w-3.5" /> : null}
+            导入 JSON
+          </Button>
+          <Button size="sm" onClick={openCreateModal} disabled={!workflowId}>
+            <Package className="h-3.5 w-3.5" />
+            保存当前流程为包
+          </Button>
+        </div>
+      </div>
+
+      <div className="grid gap-3 md:grid-cols-4">
+        <MetricPanel label="包数量" value={String(packages.length)} hint="当前工作流" icon={<Package className="h-4 w-4" />} />
+        <MetricPanel label="节点总数" value={String(totalNodeCount)} hint="包内 workflow nodes" icon={<Blocks className="h-4 w-4" />} />
+        <MetricPanel label="连线总数" value={String(totalEdgeCount)} hint="包内 workflow edges" icon={<GitBranch className="h-4 w-4" />} />
+        <MetricPanel label="最近更新" value={latestUpdatedAt ? formatDesignerDateTime(latestUpdatedAt).slice(0, 10) : '-'} hint={latestUpdatedAt ? formatDesignerDateTime(latestUpdatedAt) : '暂无记录'} icon={<Clock className="h-4 w-4" />} />
+      </div>
+
+      <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)]">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-border-muted)] px-4 py-3">
+          <div>
+            <div className="text-sm font-semibold text-[var(--color-text-primary)]">包列表</div>
+            <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{packages.length} 条记录</div>
+          </div>
+        </div>
+        {packages.length === 0 ? (
+          <div className="px-4 py-6">
+            <EmptyDashboardState icon={<Package className="h-5 w-5" />} title="暂无包" description="点击上方按钮把当前流程保存为包。" />
+          </div>
+        ) : (
+          <div className="divide-y divide-[var(--color-border-muted)]">
+            {packages.map(item => (
+              <div key={item.packageId} className="grid gap-3 px-4 py-3 xl:grid-cols-[minmax(220px,1fr)_minmax(160px,0.45fr)_minmax(160px,0.45fr)_auto]">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="truncate text-sm font-medium text-[var(--color-text-primary)]" title={item.name}>{item.name}</span>
+                    <Badge variant={designerPackageBadgeVariant(item.packageType)}>{designerPackageTypeText(item.packageType)}</Badge>
+                  </div>
+                  <div className="mt-1 truncate font-mono text-[11px] text-[var(--color-text-muted)]">{item.packageId}</div>
+                  {item.description ? <div className="mt-1 line-clamp-2 text-xs text-[var(--color-text-secondary)]">{item.description}</div> : null}
+                </div>
+                <div className="text-xs text-[var(--color-text-muted)]">
+                  <div>{item.nodeCount} 节点 / {item.edgeCount} 连线</div>
+                  <div className="mt-1 font-mono">{formatStorageBytes(item.definitionJson.length)}</div>
+                </div>
+                <div className="text-xs text-[var(--color-text-muted)]">
+                  <div>更新：{formatDesignerDateTime(item.updatedAt)}</div>
+                  <div className="mt-1">创建：{formatDesignerDateTime(item.createdAt)}</div>
+                </div>
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <Button size="sm" variant="secondary" onClick={() => void updatePackageDefinition(item)} loading={busy === `update:${item.packageId}`}>
+                    {busy !== `update:${item.packageId}` ? <Save className="h-3.5 w-3.5" /> : null}
+                    更新
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => openEditModal(item)}>
+                    <Pencil className="h-3.5 w-3.5" />
+                    编辑
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => void copyPackage(item)} loading={busy === `copy:${item.packageId}`}>
+                    {busy !== `copy:${item.packageId}` ? <Copy className="h-3.5 w-3.5" /> : null}
+                    复制
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => exportPackage(item)}>
+                    <Download className="h-3.5 w-3.5" />
+                    导出
+                  </Button>
+                  <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => setDeleteTarget(item)} disabled={busy === `delete:${item.packageId}`}>
+                    <Trash2 className="h-3.5 w-3.5" />
+                    删除
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <PackageSaveModal
+        open={modalOpen}
+        form={form}
+        saving={busy === 'save'}
+        onClose={() => setModalOpen(false)}
+        onChange={setForm}
+        onSubmit={savePackage}
+      />
+
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={() => void deletePackage()}
+        title="删除包"
+        content={deleteTarget ? `确定删除「${deleteTarget.name}」吗？` : ''}
+        confirmText="删除"
+        danger
+      />
+    </div>
+  )
+}
+
+function PackageSaveModal({
+  open,
+  form,
+  saving,
+  onClose,
+  onChange,
+  onSubmit,
+}: {
+  open: boolean
+  form: DesignerPackageForm
+  saving: boolean
+  onClose: () => void
+  onChange: (form: DesignerPackageForm) => void
+  onSubmit: (form: DesignerPackageForm) => Promise<void>
+}) {
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    if (open) setError('')
+  }, [open, form.packageId])
+
+  function patchForm(patch: Partial<DesignerPackageForm>) {
+    onChange({ ...form, ...patch })
+    setError('')
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!form.name.trim()) {
+      setError('请填写包名称')
+      return
+    }
+    await onSubmit(form)
+  }
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={form.packageId ? '编辑包' : '保存当前流程为包'}
+      width="560px"
+      footer={
+        <>
+          <Button type="button" variant="secondary" onClick={onClose} disabled={saving}>取消</Button>
+          <Button type="submit" form="rpa-designer-package-form" loading={saving}>保存</Button>
+        </>
+      }
+    >
+      <form id="rpa-designer-package-form" className="space-y-4" onSubmit={handleSubmit}>
+        {error ? (
+          <div className="rounded-lg border border-[var(--color-error)]/30 bg-[var(--color-error)]/10 px-3 py-2 text-sm text-[var(--color-error)]">
+            {error}
+          </div>
+        ) : null}
+        <FormItem label="包名称" required>
+          <Input value={form.name} onChange={event => patchForm({ name: event.target.value })} placeholder="例如：登录校验模块" />
+        </FormItem>
+        <FormItem label="类型">
+          <Select value={form.packageType} onChange={event => patchForm({ packageType: normalizeDesignerPackageType(event.target.value) })} options={designerPackageTypeOptions} />
+        </FormItem>
+        <FormItem label="备注">
+          <Textarea value={form.description} onChange={event => patchForm({ description: event.target.value })} rows={3} placeholder="记录包的业务用途或复用范围" />
+        </FormItem>
+      </form>
+    </Modal>
+  )
+}
+
+function createDesignerPackageForm(packageId: string, definitionJson: string): DesignerPackageForm {
+  return {
+    packageId,
+    name: '',
+    description: '',
+    packageType: 'workflow-fragment',
+    definitionJson,
+  }
+}
+
+function upsertDesignerPackage(packages: ProtoRpaDesignerPackage[], next: ProtoRpaDesignerPackage): ProtoRpaDesignerPackage[] {
+  const merged = [next, ...packages.filter(item => item.packageId !== next.packageId)]
+  return merged.sort((left, right) => new Date(right.updatedAt || right.createdAt).getTime() - new Date(left.updatedAt || left.createdAt).getTime())
+}
+
+function normalizeDesignerPackageType(value: string): DesignerPackageType {
+  return designerPackageTypeOptions.some(option => option.value === value) ? value as DesignerPackageType : 'workflow-fragment'
+}
+
+function designerPackageExportPayload(workflowId: string, packages: ProtoRpaDesignerPackage[], kind: 'trace-rpa-designer-package' | 'trace-rpa-designer-packages') {
+  const items = packages.map(item => ({
+    packageId: item.packageId,
+    workflowId: item.workflowId,
+    name: item.name,
+    description: item.description,
+    packageType: normalizeDesignerPackageType(item.packageType),
+    definitionJson: item.definitionJson,
+    nodeCount: item.nodeCount,
+    edgeCount: item.edgeCount,
+    createdAt: item.createdAt,
+    updatedAt: item.updatedAt,
+  }))
+  const base = {
+    schemaVersion: 1,
+    kind,
+    workflowId,
+    exportedAt: new Date().toISOString(),
+  }
+  return kind === 'trace-rpa-designer-package'
+    ? { ...base, package: items[0] || null }
+    : { ...base, packages: items }
+}
+
+function designerPackagesFromImportFile(value: unknown): DesignerPackageImportItem[] {
+  if (Array.isArray(value)) return value.map(normalizeDesignerPackageImportItem)
+  const root = recordFromUnknown(value)
+  if (Object.keys(root).length === 0) throw new Error('导入文件必须是 JSON 对象或包数组')
+  if (Array.isArray(root.packages)) return root.packages.map(normalizeDesignerPackageImportItem)
+  const packageRecord = root.package && typeof root.package === 'object' && !Array.isArray(root.package)
+    ? root.package
+    : root
+  return [normalizeDesignerPackageImportItem(packageRecord)]
+}
+
+function normalizeDesignerPackageImportItem(value: unknown): DesignerPackageImportItem {
+  const record = recordFromUnknown(value)
+  const name = stringFromUnknown(record.name) || '导入包'
+  return {
+    name,
+    description: stringFromUnknown(record.description),
+    packageType: normalizeDesignerPackageType(stringFromUnknown(record.packageType)),
+    definitionJson: definitionJsonFromPackageImport(record),
+  }
+}
+
+function definitionJsonFromPackageImport(record: Record<string, unknown>): string {
+  const definitionJson = typeof record.definitionJson === 'string' ? record.definitionJson.trim() : ''
+  if (definitionJson) {
+    validateDesignerPackageDefinition(definitionJson)
+    return definitionJson
+  }
+  const definition = record.definition || record.workflowDefinition
+  if (definition && typeof definition === 'object' && !Array.isArray(definition)) {
+    const text = JSON.stringify(definition)
+    validateDesignerPackageDefinition(text)
+    return text
+  }
+  throw new Error('导入包缺少 definitionJson 或 definition')
+}
+
+function validateDesignerPackageDefinition(definitionJson: string) {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(definitionJson)
+  } catch {
+    throw new Error('导入包的 definitionJson 不是合法 JSON')
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('导入包的 definitionJson 必须是对象 JSON')
+  }
+}
+
+function uniqueDesignerPackageName(baseName: string, usedNames: Set<string>): string {
+  const base = baseName.trim() || '导入包'
+  if (!usedNames.has(base)) return base
+  const imported = `${base} 导入`
+  if (!usedNames.has(imported)) return imported
+  for (let index = 2; index < 1000; index += 1) {
+    const candidate = `${imported} ${index}`
+    if (!usedNames.has(candidate)) return candidate
+  }
+  return `${imported} ${Date.now()}`
+}
+
+function designerPackageTypeText(value: string): string {
+  return designerPackageTypeOptions.find(option => option.value === value)?.label || '工作流片段'
+}
+
+function designerPackageBadgeVariant(value: string): 'default' | 'success' | 'error' | 'warning' | 'info' {
+  if (value === 'blocks-group') return 'info'
+  if (value === 'block-package') return 'warning'
+  return 'default'
+}
+
+function PlansPanel({
+  workflowId,
+  definition,
+  onDefinitionChange,
+  onSaveDefinition,
+}: {
+  workflowId: string
+  definition: WorkflowDefinition
+  onDefinitionChange: DefinitionChangeHandler
+  onSaveDefinition: SaveWorkflowDefinitionHandler
+}) {
+  const [plans, setPlans] = useState<ProtoRpaDesignerPlan[]>([])
+  const [loading, setLoading] = useState(false)
+  const [busy, setBusy] = useState('')
+  const [modalOpen, setModalOpen] = useState(false)
+  const [form, setForm] = useState<DesignerPlanForm>(() => createDesignerPlanForm())
+  const [deleteTarget, setDeleteTarget] = useState<ProtoRpaDesignerPlan | null>(null)
+  const triggerNode = useMemo(() => definition.nodes.find(node => node.type === 'trigger') || null, [definition.nodes])
+  const workflowTriggers = useMemo(() => configArray<WorkflowTriggerItem>(triggerNode?.config.triggers).map(normalizeWorkflowTrigger), [triggerNode])
+  const compatibleWorkflowTriggerCount = workflowTriggers.filter(trigger => isDesignerPlanTriggerType(trigger.type)).length
+  const syncedPlanIds = useMemo(() => new Set(workflowTriggers.map(trigger => configToText(trigger.data?.designerPlanId)).filter(Boolean)), [workflowTriggers])
+  const readyCount = plans.filter(plan => plan.planStatus === 'ready').length
+  const disabledCount = plans.filter(plan => plan.planStatus === 'disabled').length
+  const intervalCount = plans.filter(plan => plan.triggerType === 'interval').length
+  useEffect(() => {
+    if (!workflowId) {
+      setPlans([])
+      setLoading(false)
+      return
+    }
+    let cancelled = false
+    async function loadPlans() {
+      setLoading(true)
+      try {
+        const next = await listRpaDesignerPlans(workflowId)
+        if (!cancelled) setPlans(next)
+      } catch (error) {
+        if (!cancelled) toast.error(errorToMessage(error, '加载 Designer 计划失败'))
+      } finally {
+        if (!cancelled) setLoading(false)
+      }
+    }
+    void loadPlans()
+    return () => {
+      cancelled = true
+    }
+  }, [workflowId])
+
+  async function refreshPlans(showToast = false) {
+    if (!workflowId) {
+      setPlans([])
+      return
+    }
+    setLoading(true)
+    try {
+      const next = await listRpaDesignerPlans(workflowId)
+      setPlans(next)
+      if (showToast) toast.success('计划列表已刷新')
+    } catch (error) {
+      toast.error(errorToMessage(error, '刷新 Designer 计划失败'))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  function openCreateModal() {
+    if (!workflowId) {
+      toast.warning('请先打开一个工作流')
+      return
+    }
+    setForm(createDesignerPlanForm())
+    setModalOpen(true)
+  }
+
+  function openEditModal(plan: ProtoRpaDesignerPlan) {
+    setForm(designerPlanFormFromRecord(plan))
+    setModalOpen(true)
+  }
+
+  async function savePlan(nextForm: DesignerPlanForm) {
+    if (!workflowId) {
+      toast.warning('请先打开一个工作流')
+      return
+    }
+    const name = nextForm.name.trim()
+    if (!name) {
+      toast.warning('请填写计划名称')
+      return
+    }
+    setBusy('save')
+    try {
+      const saved = await saveRpaDesignerPlan({
+        planId: nextForm.planId || undefined,
+        workflowId,
+        name,
+        description: nextForm.description.trim(),
+        planStatus: nextForm.planStatus,
+        triggerType: nextForm.triggerType,
+        trigger: designerPlanTriggerFromForm(nextForm),
+      })
+      setPlans(current => upsertDesignerPlan(current, saved))
+      setModalOpen(false)
+      toast.success(nextForm.planId ? '计划已保存' : '计划草稿已创建')
+    } catch (error) {
+      toast.error(errorToMessage(error, '保存 Designer 计划失败'))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function copyPlan(plan: ProtoRpaDesignerPlan) {
+    setBusy(`copy:${plan.planId}`)
+    try {
+      const copied = await copyRpaDesignerPlan(plan.planId)
+      setPlans(current => upsertDesignerPlan(current, copied))
+      toast.success('计划已复制')
+    } catch (error) {
+      toast.error(errorToMessage(error, '复制 Designer 计划失败'))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function deletePlan() {
+    if (!deleteTarget) return
+    setBusy(`delete:${deleteTarget.planId}`)
+    try {
+      await deleteRpaDesignerPlan(deleteTarget.planId)
+      setPlans(current => current.filter(item => item.planId !== deleteTarget.planId))
+      setDeleteTarget(null)
+      toast.success('计划已删除')
+    } catch (error) {
+      toast.error(errorToMessage(error, '删除 Designer 计划失败'))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function syncPlanToTriggerNode(plan: ProtoRpaDesignerPlan) {
+    if (!workflowId) {
+      toast.warning('请先打开一个工作流')
+      return
+    }
+    if (plan.planStatus === 'disabled') {
+      toast.warning('已禁用计划不会写入触发器节点')
+      return
+    }
+    setBusy(`sync:${plan.planId}`)
+    try {
+      const nextDefinition = upsertDesignerPlanTriggerIntoDefinition(definition, plan)
+      onDefinitionChange(() => nextDefinition)
+      await onSaveDefinition(nextDefinition, `计划「${plan.name}」已同步到触发器节点`)
+    } catch (error) {
+      toast.error(errorToMessage(error, '同步计划到触发器节点失败'))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function syncAllPlansToTriggerNode() {
+    if (!workflowId) {
+      toast.warning('请先打开一个工作流')
+      return
+    }
+    const activePlans = plans.filter(plan => plan.planStatus !== 'disabled')
+    if (activePlans.length === 0) {
+      toast.warning('没有可同步的未禁用计划')
+      return
+    }
+    setBusy('sync-all')
+    try {
+      const nextDefinition = syncDesignerPlansToTriggerDefinition(definition, activePlans)
+      onDefinitionChange(() => nextDefinition)
+      await onSaveDefinition(nextDefinition, `已同步 ${activePlans.length} 个计划到触发器节点`)
+    } catch (error) {
+      toast.error(errorToMessage(error, '同步全部计划到触发器节点失败'))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function importPlansFromTriggerNode() {
+    if (!workflowId) {
+      toast.warning('请先打开一个工作流')
+      return
+    }
+    const importableTriggers = workflowTriggers.filter(trigger => isDesignerPlanTriggerType(trigger.type))
+    if (importableTriggers.length === 0) {
+      toast.warning('触发器节点中没有可导入的计划触发器')
+      return
+    }
+    setBusy('import-triggers')
+    try {
+      const savedPlans: ProtoRpaDesignerPlan[] = []
+      for (let index = 0; index < importableTriggers.length; index += 1) {
+        const input = designerPlanInputFromWorkflowTrigger(workflowId, importableTriggers[index], index, plans)
+        if (!input) continue
+        const saved = await saveRpaDesignerPlan(input)
+        savedPlans.push(saved)
+      }
+      setPlans(current => savedPlans.reduce((next, plan) => upsertDesignerPlan(next, plan), current))
+      toast.success(savedPlans.length > 0 ? `已从触发器节点导入 ${savedPlans.length} 个计划` : '没有可导入的计划触发器')
+    } catch (error) {
+      toast.error(errorToMessage(error, '从触发器节点导入计划失败'))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  if (!workflowId) {
+    return <EmptyDashboardState icon={<Clock className="h-5 w-5" />} title="请选择工作流" description="打开一个工作流后，可维护该流程的 Designer 内部计划草稿。" />
+  }
+
+  if (loading && plans.length === 0) {
+    return <EmptyDashboardState icon={<RefreshCw className="h-5 w-5 animate-spin" />} title="正在加载计划" description="正在读取当前工作流的 Designer 计划草稿。" />
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold text-[var(--color-text-primary)]">Designer 计划</div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">
+            计划当前只保存 Designer 内部草稿和触发器预览，不会自动调度 RPA 任务。
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="secondary" onClick={() => void refreshPlans(true)} loading={loading}>
+            {!loading ? <RefreshCw className="h-3.5 w-3.5" /> : null}
+            刷新
+          </Button>
+          <Button size="sm" variant="secondary" onClick={() => void importPlansFromTriggerNode()} loading={busy === 'import-triggers'} disabled={compatibleWorkflowTriggerCount === 0}>
+            {busy !== 'import-triggers' ? <Download className="h-3.5 w-3.5" /> : null}
+            从触发器导入
+          </Button>
+          <Button size="sm" variant="secondary" onClick={() => void syncAllPlansToTriggerNode()} loading={busy === 'sync-all'} disabled={plans.filter(plan => plan.planStatus !== 'disabled').length === 0}>
+            {busy !== 'sync-all' ? <UploadCloud className="h-3.5 w-3.5" /> : null}
+            同步到触发器
+          </Button>
+          <Button size="sm" onClick={openCreateModal} disabled={!workflowId}>
+            <Plus className="h-3.5 w-3.5" />
+            新建计划
+          </Button>
+        </div>
+      </div>
+
+      <div className="grid gap-3 md:grid-cols-4">
+        <MetricPanel label="计划数量" value={String(plans.length)} hint="当前工作流草稿" icon={<Clock className="h-4 w-4" />} />
+        <MetricPanel label="已准备" value={String(readyCount)} hint="仅 Designer 内部状态" icon={<CheckCircle2 className="h-4 w-4" />} />
+        <MetricPanel label="间隔计划" value={String(intervalCount)} hint={`${disabledCount} 个已禁用`} icon={<Repeat2 className="h-4 w-4" />} />
+        <MetricPanel label="触发器同步" value={String(compatibleWorkflowTriggerCount)} hint={triggerNode ? `${syncedPlanIds.size} 个来自计划` : '未找到触发器节点'} icon={<GitBranch className="h-4 w-4" />} />
+      </div>
+
+      <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)]">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-border-muted)] px-4 py-3">
+          <div>
+            <div className="text-sm font-semibold text-[var(--color-text-primary)]">计划列表</div>
+            <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{plans.length} 条记录</div>
+          </div>
+        </div>
+        {plans.length === 0 ? (
+          <div className="px-4 py-6">
+            <EmptyDashboardState icon={<Clock className="h-5 w-5" />} title="暂无计划" description="点击上方按钮创建 Designer 内部计划草稿。" />
+          </div>
+        ) : (
+          <div className="divide-y divide-[var(--color-border-muted)]">
+            {plans.map(plan => (
+              <div key={plan.planId} className="grid gap-3 px-4 py-3 xl:grid-cols-[minmax(220px,1fr)_minmax(220px,0.8fr)_minmax(160px,0.45fr)_auto]">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="truncate text-sm font-medium text-[var(--color-text-primary)]" title={plan.name}>{plan.name}</span>
+                    <Badge variant={designerPlanStatusBadgeVariant(plan.planStatus)}>{designerPlanStatusText(plan.planStatus)}</Badge>
+                    <Badge variant={designerPlanTriggerBadgeVariant(plan.triggerType)}>{designerPlanTriggerText(plan.triggerType)}</Badge>
+                  </div>
+                  <div className="mt-1 truncate font-mono text-[11px] text-[var(--color-text-muted)]">{plan.planId}</div>
+                  {plan.description ? <div className="mt-1 line-clamp-2 text-xs text-[var(--color-text-secondary)]">{plan.description}</div> : null}
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-[var(--color-text-primary)]">触发器预览</div>
+                  <div className="mt-1 line-clamp-2 text-xs text-[var(--color-text-secondary)]">{plan.previewText || designerPlanPreviewText(plan.triggerType, plan.trigger)}</div>
+                  <div className="mt-2 text-xs font-medium text-[var(--color-text-primary)]">下一次运行</div>
+                  <div className="mt-1 line-clamp-2 text-xs text-[var(--color-text-secondary)]">{designerPlanNextRunText(plan.triggerType, plan.trigger, plan.planStatus)}</div>
+                </div>
+                <div className="text-xs text-[var(--color-text-muted)]">
+                  <div>更新：{formatDesignerDateTime(plan.updatedAt)}</div>
+                  <div className="mt-1">创建：{formatDesignerDateTime(plan.createdAt)}</div>
+                </div>
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <Button size="sm" variant="ghost" onClick={() => openEditModal(plan)}>
+                    <Pencil className="h-3.5 w-3.5" />
+                    编辑
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => void copyPlan(plan)} loading={busy === `copy:${plan.planId}`}>
+                    {busy !== `copy:${plan.planId}` ? <Copy className="h-3.5 w-3.5" /> : null}
+                    复制
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => void syncPlanToTriggerNode(plan)} loading={busy === `sync:${plan.planId}`} disabled={plan.planStatus === 'disabled'}>
+                    {busy !== `sync:${plan.planId}` ? <UploadCloud className="h-3.5 w-3.5" /> : null}
+                    写入触发器
+                  </Button>
+                  <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => setDeleteTarget(plan)} disabled={busy === `delete:${plan.planId}`}>
+                    <Trash2 className="h-3.5 w-3.5" />
+                    删除
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <PlanSaveModal
+        open={modalOpen}
+        form={form}
+        saving={busy === 'save'}
+        onClose={() => setModalOpen(false)}
+        onChange={setForm}
+        onSubmit={savePlan}
+      />
+
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={() => void deletePlan()}
+        title="删除计划"
+        content={deleteTarget ? `确定删除「${deleteTarget.name}」吗？` : ''}
+        confirmText="删除"
+        danger
+      />
+    </div>
+  )
+}
+
+function PlanSaveModal({
+  open,
+  form,
+  saving,
+  onClose,
+  onChange,
+  onSubmit,
+}: {
+  open: boolean
+  form: DesignerPlanForm
+  saving: boolean
+  onClose: () => void
+  onChange: (form: DesignerPlanForm) => void
+  onSubmit: (form: DesignerPlanForm) => Promise<void>
+}) {
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    if (open) setError('')
+  }, [open, form.planId])
+
+  function patchForm(patch: Partial<DesignerPlanForm>) {
+    onChange({ ...form, ...patch })
+    setError('')
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!form.name.trim()) {
+      setError('请填写计划名称')
+      return
+    }
+    if (form.triggerType === 'cron-job' && !form.expression.trim()) {
+      setError('请填写 Cron 表达式')
+      return
+    }
+    if (form.triggerType === 'date' && !form.date.trim()) {
+      setError('请选择执行日期')
+      return
+    }
+    if (form.triggerType === 'specific-day' && form.days.length === 0) {
+      setError('请至少选择一个星期')
+      return
+    }
+    await onSubmit(form)
+  }
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={form.planId ? '编辑计划' : '新建计划'}
+      width="620px"
+      footer={
+        <>
+          <Button type="button" variant="secondary" onClick={onClose} disabled={saving}>取消</Button>
+          <Button type="submit" form="rpa-designer-plan-form" loading={saving}>保存</Button>
+        </>
+      }
+    >
+      <form id="rpa-designer-plan-form" className="space-y-4" onSubmit={handleSubmit}>
+        {error ? (
+          <div className="rounded-lg border border-[var(--color-error)]/30 bg-[var(--color-error)]/10 px-3 py-2 text-sm text-[var(--color-error)]">
+            {error}
+          </div>
+        ) : null}
+        <div className="grid gap-3 md:grid-cols-2">
+          <FormItem label="计划名称" required>
+            <Input value={form.name} onChange={event => patchForm({ name: event.target.value })} placeholder="例如：工作日上午巡检" />
+          </FormItem>
+          <FormItem label="草稿状态">
+            <Select value={form.planStatus} onChange={event => patchForm({ planStatus: normalizeDesignerPlanStatus(event.target.value) })} options={designerPlanStatusOptions} />
+          </FormItem>
+          <FormItem label="触发类型">
+            <Select value={form.triggerType} onChange={event => patchForm({ ...createDesignerPlanTriggerDefaults(normalizeDesignerPlanTriggerType(event.target.value)), triggerType: normalizeDesignerPlanTriggerType(event.target.value) })} options={designerPlanTriggerOptions} />
+          </FormItem>
+          {form.triggerType === 'interval' ? (
+            <FormItem label="固定延迟">
+              <Select value={form.fixedDelay ? 'true' : 'false'} onChange={event => patchForm({ fixedDelay: event.target.value === 'true' })} options={booleanOptions} />
+            </FormItem>
+          ) : null}
+        </div>
+
+        {form.triggerType === 'interval' ? (
+          <div className="grid gap-3 md:grid-cols-2">
+            <FormItem label="间隔秒数">
+              <Input type="number" min={1} step={1} value={String(form.interval)} onChange={event => patchForm({ interval: numberInputValue(event.target.value, 60) })} />
+            </FormItem>
+            <FormItem label="首次延迟秒数">
+              <Input type="number" min={0} step={1} value={String(form.delay)} onChange={event => patchForm({ delay: numberInputValue(event.target.value, 0) })} />
+            </FormItem>
+          </div>
+        ) : null}
+
+        {form.triggerType === 'cron-job' ? (
+          <FormItem label="Cron 表达式" required>
+            <Input value={form.expression} onChange={event => patchForm({ expression: event.target.value })} placeholder="例如：0 9 * * 1-5" />
+          </FormItem>
+        ) : null}
+
+        {form.triggerType === 'date' ? (
+          <div className="grid gap-3 md:grid-cols-2">
+            <FormItem label="执行日期" required>
+              <Input type="date" value={form.date} onChange={event => patchForm({ date: event.target.value })} />
+            </FormItem>
+            <FormItem label="执行时间">
+              <Input type="time" value={form.time} onChange={event => patchForm({ time: event.target.value })} />
+            </FormItem>
+          </div>
+        ) : null}
+
+        {form.triggerType === 'specific-day' ? (
+          <div className="space-y-3">
+            <FormItem label="执行星期" required>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {weekDays.map(day => {
+                  const active = form.days.includes(day.value)
+                  return (
+                    <button
+                      key={day.value}
+                      type="button"
+                      className={[
+                        'rounded-md border px-3 py-2 text-sm transition-colors',
+                        active ? 'border-[var(--color-accent)] bg-[var(--color-accent-muted)] text-[var(--color-accent)]' : 'border-[var(--color-border-muted)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)]',
+                      ].join(' ')}
+                      onClick={() => patchForm({ days: toggleDesignerPlanDay(form.days, day.value) })}
+                    >
+                      {day.label}
+                    </button>
+                  )
+                })}
+              </div>
+            </FormItem>
+            <FormItem label="执行时间">
+              <Input type="time" value={form.time} onChange={event => patchForm({ time: event.target.value })} />
+            </FormItem>
+          </div>
+        ) : null}
+
+        <FormItem label="触发器预览">
+          <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3 py-2 text-sm text-[var(--color-text-secondary)]">
+            {designerPlanPreviewFromForm(form)}
+          </div>
+        </FormItem>
+
+        <FormItem label="下一次运行预览">
+          <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3 py-2 text-sm text-[var(--color-text-secondary)]">
+            {designerPlanNextRunText(form.triggerType, designerPlanTriggerFromForm(form), form.planStatus)}
+          </div>
+        </FormItem>
+
+        <FormItem label="备注">
+          <Textarea value={form.description} onChange={event => patchForm({ description: event.target.value })} rows={3} placeholder="记录计划用途、业务窗口或后续调度注意事项" />
+        </FormItem>
+      </form>
+    </Modal>
+  )
+}
+
+function createDesignerPlanForm(): DesignerPlanForm {
+  return {
+    planId: '',
+    name: '',
+    description: '',
+    planStatus: 'draft',
+    triggerType: 'interval',
+    interval: 60,
+    delay: 0,
+    fixedDelay: false,
+    expression: '',
+    date: '',
+    time: '09:00',
+    days: [1, 2, 3, 4, 5],
+  }
+}
+
+function createDesignerPlanTriggerDefaults(triggerType: DesignerPlanTriggerType): Partial<DesignerPlanForm> {
+  if (triggerType === 'cron-job') return { expression: '0 9 * * 1-5', date: '', time: '09:00', days: [1, 2, 3, 4, 5] }
+  if (triggerType === 'date') return { date: '', time: '09:00', expression: '', days: [1, 2, 3, 4, 5] }
+  if (triggerType === 'specific-day') return { days: [1, 2, 3, 4, 5], time: '09:00', expression: '', date: '' }
+  return { interval: 60, delay: 0, fixedDelay: false, expression: '', date: '', time: '09:00', days: [1, 2, 3, 4, 5] }
+}
+
+function designerPlanFormFromRecord(plan: ProtoRpaDesignerPlan): DesignerPlanForm {
+  const trigger = plan.trigger || {}
+  const triggerType = normalizeDesignerPlanTriggerType(plan.triggerType)
+  return {
+    ...createDesignerPlanForm(),
+    planId: plan.planId,
+    name: plan.name,
+    description: plan.description,
+    planStatus: normalizeDesignerPlanStatus(plan.planStatus),
+    triggerType,
+    interval: numberFromUnknown(trigger.interval ?? trigger.intervalSeconds, 60),
+    delay: numberFromUnknown(trigger.delay ?? trigger.delaySeconds, 0),
+    fixedDelay: Boolean(trigger.fixedDelay),
+    expression: configToText(trigger.expression),
+    date: configToText(trigger.date),
+    time: configToText(trigger.time || '09:00'),
+    days: designerPlanDaysFromUnknown(trigger.days),
+  }
+}
+
+function designerPlanTriggerFromForm(form: DesignerPlanForm): Record<string, unknown> {
+  if (form.triggerType === 'cron-job') return { expression: form.expression.trim() }
+  if (form.triggerType === 'date') return { date: form.date, time: form.time || '00:00' }
+  if (form.triggerType === 'specific-day') return { days: [...form.days].sort((left, right) => left - right), time: form.time || '00:00' }
+  return { interval: Math.max(1, form.interval), delay: Math.max(0, form.delay), fixedDelay: form.fixedDelay }
+}
+
+function isDesignerPlanTriggerType(value: unknown): value is DesignerPlanTriggerType {
+  return typeof value === 'string' && designerPlanTriggerOptions.some(option => option.value === value)
+}
+
+function workflowTriggerFromDesignerPlan(plan: ProtoRpaDesignerPlan): WorkflowTriggerItem {
+  const trigger = plan.trigger || {}
+  return {
+    id: designerPlanTriggerId(plan.planId),
+    type: normalizeDesignerPlanTriggerType(plan.triggerType),
+    data: {
+      ...workflowTriggerDataFromDesignerPlan(plan.triggerType, trigger),
+      designerPlanId: plan.planId,
+      designerPlanName: plan.name,
+      designerPlanStatus: plan.planStatus,
+    },
+  }
+}
+
+function workflowTriggerDataFromDesignerPlan(triggerType: string, trigger: Record<string, unknown>): WorkflowNodeConfig {
+  if (triggerType === 'cron-job') return { expression: configToText(trigger.expression).trim() }
+  if (triggerType === 'date') return { date: configToText(trigger.date), time: configToText(trigger.time || '00:00') }
+  if (triggerType === 'specific-day') {
+    const time = configToText(trigger.time || '00:00')
+    return {
+      time,
+      days: designerPlanDaysFromUnknown(trigger.days).map(day => ({ id: day, times: [time] })),
+    }
+  }
+  return {
+    interval: Math.max(1, numberFromUnknown(trigger.interval ?? trigger.intervalSeconds, 60)),
+    delay: Math.max(0, numberFromUnknown(trigger.delay ?? trigger.delaySeconds, 0)),
+    fixedDelay: configToBool(trigger.fixedDelay),
+  }
+}
+
+function designerPlanTriggerId(planId: string): string {
+  return `designer-plan:${planId}`
+}
+
+function isDesignerPlanSyncedTrigger(trigger: WorkflowTriggerItem): boolean {
+  return trigger.id.startsWith('designer-plan:') || Boolean(configToText(trigger.data?.designerPlanId))
+}
+
+function upsertDesignerPlanTriggerIntoDefinition(definition: WorkflowDefinition, plan: ProtoRpaDesignerPlan): WorkflowDefinition {
+  const nextTrigger = workflowTriggerFromDesignerPlan(plan)
+  return updateTriggerNodeTriggers(definition, currentTriggers => {
+    const triggers = currentTriggers.filter(trigger => {
+      const triggerPlanId = configToText(trigger.data?.designerPlanId)
+      return trigger.id !== nextTrigger.id && triggerPlanId !== plan.planId
+    })
+    return [...triggers, nextTrigger]
+  })
+}
+
+function syncDesignerPlansToTriggerDefinition(definition: WorkflowDefinition, plans: ProtoRpaDesignerPlan[]): WorkflowDefinition {
+  const planTriggers = plans.map(workflowTriggerFromDesignerPlan)
+  return updateTriggerNodeTriggers(definition, currentTriggers => [
+    ...currentTriggers.filter(trigger => !isDesignerPlanSyncedTrigger(trigger)),
+    ...planTriggers,
+  ])
+}
+
+function updateTriggerNodeTriggers(definition: WorkflowDefinition, updater: (currentTriggers: WorkflowTriggerItem[]) => WorkflowTriggerItem[]): WorkflowDefinition {
+  const triggerIndex = definition.nodes.findIndex(node => node.type === 'trigger')
+  if (triggerIndex === -1) {
+    const triggerNode: WorkflowNode = {
+      id: makeNodeID('trigger'),
+      type: 'trigger',
+      label: '触发器',
+      x: 120,
+      y: 160,
+      config: {
+        ...cloneConfig(blockTemplateFor('trigger').defaultConfig),
+        triggers: updater([]),
+      },
+    }
+    return {
+      ...definition,
+      nodes: [triggerNode, ...definition.nodes],
+    }
+  }
+  return {
+    ...definition,
+    nodes: definition.nodes.map((node, index) => {
+      if (index !== triggerIndex) return node
+      const currentTriggers = configArray<WorkflowTriggerItem>(node.config.triggers).map(normalizeWorkflowTrigger)
+      return {
+        ...node,
+        config: {
+          ...node.config,
+          triggers: updater(currentTriggers),
+        },
+      }
+    }),
+  }
+}
+
+function designerPlanInputFromWorkflowTrigger(workflowId: string, trigger: WorkflowTriggerItem, index: number, currentPlans: ProtoRpaDesignerPlan[]): ProtoRpaDesignerPlanInput | null {
+  if (!isDesignerPlanTriggerType(trigger.type)) return null
+  const data = trigger.data || {}
+  const triggerType = trigger.type
+  const existingPlanId = configToText(data.designerPlanId).trim()
+  const existingPlan = currentPlans.find(plan => plan.planId === existingPlanId) || null
+  const fallbackName = `${designerPlanTriggerText(triggerType)} ${index + 1}`
+  const name = configToText(data.designerPlanName).trim() || existingPlan?.name || fallbackName
+  return {
+    planId: existingPlanId || undefined,
+    workflowId,
+    name,
+    description: existingPlan?.description || '从触发器节点导入的 Designer 计划。',
+    planStatus: normalizeDesignerPlanStatus(configToText(data.designerPlanStatus) || existingPlan?.planStatus || 'ready'),
+    triggerType,
+    trigger: designerPlanTriggerFromWorkflowTrigger(triggerType, data),
+  }
+}
+
+function designerPlanTriggerFromWorkflowTrigger(triggerType: DesignerPlanTriggerType, data: WorkflowNodeConfig): Record<string, unknown> {
+  if (triggerType === 'cron-job') return { expression: configToText(data.expression).trim() }
+  if (triggerType === 'date') return { date: configToText(data.date), time: configToText(data.time || '00:00') }
+  if (triggerType === 'specific-day') {
+    const time = designerPlanTimeFromSpecificDayData(data)
+    return {
+      days: designerPlanDaysFromUnknown(data.days),
+      time,
+    }
+  }
+  return {
+    interval: Math.max(1, numberFromUnknown(data.interval ?? data.intervalSeconds, 60)),
+    delay: Math.max(0, numberFromUnknown(data.delay ?? data.delaySeconds, 0)),
+    fixedDelay: configToBool(data.fixedDelay),
+  }
+}
+
+function designerPlanTimeFromSpecificDayData(data: WorkflowNodeConfig): string {
+  const directTime = configToText(data.time).trim()
+  if (directTime) return directTime
+  const rawDays = Array.isArray(data.days) ? data.days : []
+  for (const day of rawDays) {
+    if (!isPlainObject(day)) continue
+    const times = configArray<string>(day.times)
+    if (times[0]) return times[0]
+  }
+  return '00:00'
+}
+
+function upsertDesignerPlan(plans: ProtoRpaDesignerPlan[], next: ProtoRpaDesignerPlan): ProtoRpaDesignerPlan[] {
+  const merged = [next, ...plans.filter(item => item.planId !== next.planId)]
+  return merged.sort((left, right) => new Date(right.updatedAt || right.createdAt).getTime() - new Date(left.updatedAt || left.createdAt).getTime())
+}
+
+function normalizeDesignerPlanStatus(value: string): DesignerPlanStatus {
+  return designerPlanStatusOptions.some(option => option.value === value) ? value as DesignerPlanStatus : 'draft'
+}
+
+function normalizeDesignerPlanTriggerType(value: string): DesignerPlanTriggerType {
+  return designerPlanTriggerOptions.some(option => option.value === value) ? value as DesignerPlanTriggerType : 'interval'
+}
+
+function designerPlanStatusText(value: string): string {
+  return designerPlanStatusOptions.find(option => option.value === value)?.label || '草稿'
+}
+
+function designerPlanTriggerText(value: string): string {
+  return designerPlanTriggerOptions.find(option => option.value === value)?.label || '间隔计划'
+}
+
+function designerPlanStatusBadgeVariant(value: string): 'default' | 'success' | 'error' | 'warning' | 'info' {
+  if (value === 'ready') return 'success'
+  if (value === 'disabled') return 'warning'
+  return 'default'
+}
+
+function designerPlanTriggerBadgeVariant(value: string): 'default' | 'success' | 'error' | 'warning' | 'info' {
+  if (value === 'cron-job') return 'info'
+  if (value === 'date') return 'warning'
+  if (value === 'specific-day') return 'success'
+  return 'default'
+}
+
+function designerPlanPreviewFromForm(form: DesignerPlanForm): string {
+  return designerPlanPreviewText(form.triggerType, designerPlanTriggerFromForm(form))
+}
+
+function designerPlanPreviewText(triggerType: string, trigger: Record<string, unknown>): string {
+  if (triggerType === 'cron-job') {
+    const expression = configToText(trigger.expression).trim()
+    return expression ? `Cron: ${expression}` : 'Cron 表达式未填写'
+  }
+  if (triggerType === 'date') {
+    const date = configToText(trigger.date).trim()
+    const time = configToText(trigger.time || '00:00')
+    return date ? `${date} ${time} 执行一次` : '指定日期未填写'
+  }
+  if (triggerType === 'specific-day') {
+    const days = designerPlanWeekdaysText(designerPlanDaysFromUnknown(trigger.days))
+    const time = configToText(trigger.time || '00:00')
+    return days ? `${days} ${time} 执行` : '未选择星期'
+  }
+  const interval = numberFromUnknown(trigger.interval ?? trigger.intervalSeconds, 60)
+  const delay = numberFromUnknown(trigger.delay ?? trigger.delaySeconds, 0)
+  return delay > 0 ? `延迟 ${delay} 秒后，每 ${interval} 秒触发一次` : `每 ${interval} 秒触发一次`
+}
+
+function designerPlanNextRunText(triggerType: string, trigger: Record<string, unknown>, status = 'ready'): string {
+  if (status === 'disabled') return '已禁用，不会触发'
+  const now = new Date()
+  let nextRun: Date | null = null
+  let fallback = '暂不能预估'
+
+  if (triggerType === 'cron-job') {
+    const expression = configToText(trigger.expression).trim()
+    nextRun = expression ? nextRunFromCronExpression(expression, now) : null
+    fallback = expression ? '复杂 Cron 暂不能预估，后续由 scheduler 解析' : 'Cron 表达式未填写'
+  } else if (triggerType === 'date') {
+    nextRun = dateFromDesignerPlanDateTime(configToText(trigger.date), configToText(trigger.time || '00:00'))
+    fallback = nextRun ? '指定时间已过期' : '指定日期未填写'
+    if (nextRun && nextRun.getTime() <= now.getTime()) nextRun = null
+  } else if (triggerType === 'specific-day') {
+    nextRun = nextRunFromDesignerWeekdays(designerPlanDaysFromUnknown(trigger.days), configToText(trigger.time || '00:00'), now)
+    fallback = '未选择星期'
+  } else {
+    const delay = Math.max(0, numberFromUnknown(trigger.delay ?? trigger.delaySeconds, 0))
+    const interval = Math.max(1, numberFromUnknown(trigger.interval ?? trigger.intervalSeconds, 60))
+    nextRun = new Date(now.getTime() + (delay > 0 ? delay : interval) * 1000)
+  }
+
+  const text = nextRun ? formatDesignerDateTime(nextRun.toISOString()) : fallback
+  return status === 'draft' ? `草稿预览：${text}` : text
+}
+
+function dateFromDesignerPlanDateTime(dateText: string, timeText: string): Date | null {
+  const dateParts = dateText.trim().split('-').map(part => Number(part))
+  if (dateParts.length !== 3 || dateParts.some(part => !Number.isFinite(part))) return null
+  const [year, month, day] = dateParts
+  const [hour, minute] = parseDesignerPlanTime(timeText)
+  const date = new Date(year, month - 1, day, hour, minute, 0, 0)
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return null
+  return date
+}
+
+function parseDesignerPlanTime(timeText: string): [number, number] {
+  const parts = timeText.trim().split(':').map(part => Number(part))
+  const hour = clampNumber(parts[0] ?? 0, 0, 23)
+  const minute = clampNumber(parts[1] ?? 0, 0, 59)
+  return [hour, minute]
+}
+
+function nextRunFromDesignerWeekdays(days: number[], timeText: string, now: Date): Date | null {
+  if (days.length === 0) return null
+  const [hour, minute] = parseDesignerPlanTime(timeText)
+  for (let offset = 0; offset <= 7; offset += 1) {
+    const candidate = new Date(now)
+    candidate.setDate(now.getDate() + offset)
+    candidate.setHours(hour, minute, 0, 0)
+    if (candidate.getTime() > now.getTime() && days.includes(candidate.getDay())) return candidate
+  }
+  return null
+}
+
+function nextRunFromCronExpression(expression: string, now: Date): Date | null {
+  const parts = expression.trim().split(/\s+/)
+  if (parts.length < 5) return null
+  const [minutePart, hourPart, dayOfMonthPart, monthPart, dayOfWeekPart] = parts
+  if (dayOfMonthPart !== '*' || monthPart !== '*') return null
+  const minutes = parseDesignerCronField(minutePart, 0, 59)
+  const hours = parseDesignerCronField(hourPart, 0, 23)
+  const weekDays = parseDesignerCronField(dayOfWeekPart, 0, 7)?.map(day => day === 7 ? 0 : day)
+  if (!minutes || !hours || !weekDays) return null
+
+  const candidate = new Date(now)
+  candidate.setSeconds(0, 0)
+  candidate.setMinutes(candidate.getMinutes() + 1)
+  const maxMinutes = 366 * 24 * 60
+  for (let index = 0; index < maxMinutes; index += 1) {
+    if (minutes.includes(candidate.getMinutes()) && hours.includes(candidate.getHours()) && weekDays.includes(candidate.getDay())) {
+      return candidate
+    }
+    candidate.setMinutes(candidate.getMinutes() + 1)
+  }
+  return null
+}
+
+function parseDesignerCronField(value: string, min: number, max: number): number[] | null {
+  const text = value.trim()
+  if (!text) return null
+  const out = new Set<number>()
+  const pushRange = (start: number, end: number, step = 1) => {
+    if (!Number.isFinite(start) || !Number.isFinite(end) || step <= 0) return false
+    if (start < min || end > max || start > end) return false
+    for (let item = start; item <= end; item += step) out.add(item)
+    return true
+  }
+  for (const part of text.split(',')) {
+    const [rangePart, stepPart] = part.split('/')
+    const step = stepPart ? Number(stepPart) : 1
+    if (rangePart === '*') {
+      if (!pushRange(min, max, step)) return null
+      continue
+    }
+    if (rangePart.includes('-')) {
+      const [start, end] = rangePart.split('-').map(item => Number(item))
+      if (!pushRange(start, end, step)) return null
+      continue
+    }
+    const single = Number(rangePart)
+    if (!pushRange(single, single, step)) return null
+  }
+  return out.size > 0 ? Array.from(out).sort((left, right) => left - right) : null
+}
+
+function designerPlanDaysFromUnknown(value: unknown): number[] {
+  if (!Array.isArray(value)) return []
+  return value
+    .map(item => isPlainObject(item) ? numberFromUnknown(item.id, -1) : numberFromUnknown(item, -1))
+    .filter(day => day >= 0 && day <= 6)
+    .filter((day, index, list) => list.indexOf(day) === index)
+    .sort((left, right) => left - right)
+}
+
+function designerPlanWeekdaysText(days: number[]): string {
+  return days.map(day => weekDays.find(item => item.value === day)?.label || '').filter(Boolean).join('、')
+}
+
+function toggleDesignerPlanDay(days: number[], day: number): number[] {
+  if (days.includes(day)) return days.filter(item => item !== day)
+  return [...days, day].sort((left, right) => left - right)
+}
+
+function StoragePanel({
+  definition,
+  workflowId,
+  run,
+  snapshot,
+  loading,
+  storageVersionRetention,
+  onRefresh,
+  onSaved,
+}: {
+  definition: WorkflowDefinition
+  workflowId: string
+  run: ProtoRpaDesignerRunResult | null
+  snapshot: ProtoRpaDesignerStorageSnapshot | null
+  loading: boolean
+  storageVersionRetention: number
+  onRefresh: () => void
+  onSaved: (snapshot: ProtoRpaDesignerStorageSnapshot) => void
+}) {
+  const storage = useMemo(() => resolveDesignerStorage(snapshot, run), [snapshot, run])
+  const storageSeed = useMemo(() => {
+    const rawVariables = recordFromUnknown(storage.variables)
+    return {
+      variables: Object.keys(rawVariables).length > 0 ? rawVariables : definition.variables as Record<string, unknown>,
+      allVariables: recordFromUnknown(storage.allVariables),
+      table: arrayFromUnknown(storage.table),
+      loops: recordFromUnknown(storage.loops),
+      workflows: recordFromUnknown(storage.workflows),
+      notifications: arrayFromUnknown(storage.notifications),
+      waitConnections: recordFromUnknown(storage.waitConnections),
+      globalData: recordFromUnknown(storage.globalData),
+      credentials: recordFromUnknown(storage.credentials),
+      dataColumns: arrayFromUnknown(storage.dataColumns),
+    }
+  }, [definition.variables, storage])
+  const variables = storageSeed.variables
+  const allVariables = storageSeed.allVariables
+  const table = storageSeed.table
+  const loops = storageSeed.loops
+  const workflows = storageSeed.workflows
+  const notifications = storageSeed.notifications
+  const waitConnections = storageSeed.waitConnections
+  const globalData = storageSeed.globalData
+  const credentials = storageSeed.credentials
+  const dataColumns = storageSeed.dataColumns
+  const hasStorage = Boolean(snapshot?.updatedRunId || run?.variables)
+  const [variableRows, setVariableRows] = useState<StorageVariableRow[]>([])
+  const [tableJson, setTableJson] = useState('[]')
+  const [loopsJson, setLoopsJson] = useState('{}')
+  const [workflowsJson, setWorkflowsJson] = useState('{}')
+  const [notificationsJson, setNotificationsJson] = useState('[]')
+  const [waitConnectionsJson, setWaitConnectionsJson] = useState('{}')
+  const [globalDataJson, setGlobalDataJson] = useState('{}')
+  const [credentialsJson, setCredentialsJson] = useState('{}')
+  const [dataColumnsJson, setDataColumnsJson] = useState('[]')
+  const [storageDirty, setStorageDirty] = useState(false)
+  const [storageSaving, setStorageSaving] = useState(false)
+  const [storageError, setStorageError] = useState('')
+  const [storageVersions, setStorageVersions] = useState<ProtoRpaDesignerStorageVersionItem[]>([])
+  const [storageVersionsLoading, setStorageVersionsLoading] = useState(false)
+  const [storageVersionBusy, setStorageVersionBusy] = useState('')
+  const storageImportInputRef = useRef<HTMLInputElement | null>(null)
+  const [storageSaveSource, setStorageSaveSource] = useState<'manual' | 'import'>('manual')
+  const [storageImporting, setStorageImporting] = useState(false)
+
+  async function loadStorageVersions(showToast = false) {
+    if (!workflowId) {
+      setStorageVersions([])
+      return
+    }
+    setStorageVersionsLoading(true)
+    try {
+      const versions = await listRpaDesignerStorageVersions(workflowId, 50)
+      setStorageVersions(versions)
+      if (showToast) toast.success('存储版本已刷新')
+    } catch (error) {
+      toast.error(errorToMessage(error, '加载存储版本失败'))
+    } finally {
+      setStorageVersionsLoading(false)
+    }
+  }
+
+  function resetEditor() {
+    setVariableRows(storageVariableRowsFromRecord(variables))
+    setTableJson(formatStorageEditableJson(table))
+    setLoopsJson(formatStorageEditableJson(loops))
+    setWorkflowsJson(formatStorageEditableJson(workflows))
+    setNotificationsJson(formatStorageEditableJson(notifications))
+    setWaitConnectionsJson(formatStorageEditableJson(waitConnections))
+    setGlobalDataJson(formatStorageEditableJson(globalData))
+    setCredentialsJson(formatStorageEditableJson(credentials))
+    setDataColumnsJson(formatStorageEditableJson(dataColumns))
+    setStorageDirty(false)
+    setStorageSaveSource('manual')
+    setStorageError('')
+  }
+
+  useEffect(() => {
+    resetEditor()
+  }, [storageSeed])
+
+  useEffect(() => {
+    void loadStorageVersions()
+  }, [workflowId])
+
+  function updateVariableRow(rowId: string, patch: Partial<StorageVariableRow>) {
+    setVariableRows(rows => rows.map(row => row.id === rowId ? { ...row, ...patch } : row))
+    setStorageDirty(true)
+    setStorageSaveSource('manual')
+    setStorageError('')
+  }
+
+  function addVariableRow() {
+    setVariableRows(rows => [...rows, { id: makeShortID('storage-var'), key: '', valueText: '""' }])
+    setStorageDirty(true)
+    setStorageSaveSource('manual')
+    setStorageError('')
+  }
+
+  function deleteVariableRow(rowId: string) {
+    setVariableRows(rows => rows.filter(row => row.id !== rowId))
+    setStorageDirty(true)
+    setStorageSaveSource('manual')
+    setStorageError('')
+  }
+
+  function updateJsonEditor(setter: (value: string) => void, value: string) {
+    setter(value)
+    setStorageDirty(true)
+    setStorageSaveSource('manual')
+    setStorageError('')
+  }
+
+  function buildStorageFromEditor(): Record<string, unknown> {
+    return {
+      variables: storageVariablesFromRows(variableRows),
+      table: parseStorageJsonText(tableJson, '数据表', 'array'),
+      loops: parseStorageJsonText(loopsJson, '循环状态', 'object'),
+      workflows: parseStorageJsonText(workflowsJson, '子流程结果', 'object'),
+      notifications: parseStorageJsonText(notificationsJson, '通知记录', 'array'),
+      waitConnections: parseStorageJsonText(waitConnectionsJson, '等待连接', 'object'),
+      globalData: parseStorageJsonText(globalDataJson, '全局数据', 'object'),
+      credentials: parseStorageJsonText(credentialsJson, '凭据', 'object'),
+      dataColumns: parseStorageJsonText(dataColumnsJson, '数据列', 'array'),
+    }
+  }
+
+  function applyStorageToEditor(nextStorage: Record<string, unknown>, source: 'manual' | 'import') {
+    const normalized = normalizeStorageImportPayload(nextStorage)
+    setVariableRows(storageVariableRowsFromRecord(recordFromUnknown(normalized.variables)))
+    setTableJson(formatStorageEditableJson(arrayFromUnknown(normalized.table)))
+    setLoopsJson(formatStorageEditableJson(recordFromUnknown(normalized.loops)))
+    setWorkflowsJson(formatStorageEditableJson(recordFromUnknown(normalized.workflows)))
+    setNotificationsJson(formatStorageEditableJson(arrayFromUnknown(normalized.notifications)))
+    setWaitConnectionsJson(formatStorageEditableJson(recordFromUnknown(normalized.waitConnections)))
+    setGlobalDataJson(formatStorageEditableJson(recordFromUnknown(normalized.globalData)))
+    setCredentialsJson(formatStorageEditableJson(recordFromUnknown(normalized.credentials)))
+    setDataColumnsJson(formatStorageEditableJson(arrayFromUnknown(normalized.dataColumns)))
+    setStorageDirty(true)
+    setStorageSaveSource(source)
+    setStorageError('')
+  }
+
+  function exportStorage() {
+    if (!workflowId) {
+      toast.warning('请先打开一个工作流')
+      return
+    }
+    try {
+      const nextStorage = buildStorageFromEditor()
+      downloadJsonFile(`designer-storage-${sanitizeFileSegment(workflowId)}.json`, {
+        schemaVersion: 1,
+        kind: 'trace-rpa-designer-storage',
+        workflowId,
+        exportedAt: new Date().toISOString(),
+        storage: nextStorage,
+      })
+      toast.success('Designer 存储已导出')
+    } catch (error) {
+      const message = errorToMessage(error, '导出 Designer 存储失败')
+      setStorageError(message)
+      toast.error(message)
+    }
+  }
+
+  async function importStorageFile(event: ReactChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    setStorageImporting(true)
+    try {
+      const text = await file.text()
+      const parsed = JSON.parse(text) as unknown
+      applyStorageToEditor(storageFromImportFile(parsed), 'import')
+      toast.success('存储文件已载入，请确认后保存')
+    } catch (error) {
+      const message = errorToMessage(error, '导入 Designer 存储失败')
+      setStorageError(message)
+      toast.error(message)
+    } finally {
+      setStorageImporting(false)
+    }
+  }
+
+  async function saveStorage() {
+    if (!workflowId) {
+      toast.error('请先打开一个工作流')
+      return
+    }
+    setStorageSaving(true)
+    setStorageError('')
+    try {
+      const nextStorage = buildStorageFromEditor()
+      const saved = await saveRpaDesignerStorageSnapshot(workflowId, nextStorage, storageSaveSource)
+      onSaved(saved)
+      setStorageDirty(false)
+      setStorageSaveSource('manual')
+      void loadStorageVersions()
+      toast.success('Designer 存储已保存')
+    } catch (error) {
+      const message = errorToMessage(error, '保存 Designer 存储失败')
+      setStorageError(message)
+      toast.error(message)
+    } finally {
+      setStorageSaving(false)
+    }
+  }
+
+  async function restoreStorageVersion(versionId: string) {
+    if (!workflowId || !versionId) return
+    setStorageVersionBusy(`restore:${versionId}`)
+    try {
+      const restored = await restoreRpaDesignerStorageVersion(workflowId, versionId)
+      onSaved(restored)
+      setStorageDirty(false)
+      await loadStorageVersions()
+      toast.success('存储版本已回滚')
+    } catch (error) {
+      toast.error(errorToMessage(error, '回滚存储版本失败'))
+    } finally {
+      setStorageVersionBusy('')
+    }
+  }
+
+  async function pruneStorageVersions() {
+    if (!workflowId) return
+    const retention = clampNumber(storageVersionRetention, 1, 200)
+    setStorageVersionBusy('prune')
+    try {
+      const deleted = await pruneRpaDesignerStorageVersions(workflowId, retention)
+      await loadStorageVersions()
+      toast.success(deleted > 0 ? `已清理 ${deleted} 条旧版本，保留最近 ${retention} 条` : `没有需要清理的旧版本，当前保留最近 ${retention} 条`)
+    } catch (error) {
+      toast.error(errorToMessage(error, '清理存储版本失败'))
+    } finally {
+      setStorageVersionBusy('')
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold text-[var(--color-text-primary)]">Designer 存储</div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">
+            {snapshot?.updatedAt ? `最新快照：${formatDesignerDateTime(snapshot.updatedAt)} / ${snapshot.updatedRunId || '-'}` : '运行 workflow 或手动保存后会生成可持久化快照'}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            ref={storageImportInputRef}
+            type="file"
+            accept="application/json,.json"
+            className="hidden"
+            onChange={event => void importStorageFile(event)}
+          />
+          <Button size="sm" variant="secondary" onClick={exportStorage} disabled={!workflowId || storageSaving || storageImporting}>
+            <Download className="h-3.5 w-3.5" />
+            导出 JSON
+          </Button>
+          <Button size="sm" variant="secondary" onClick={() => storageImportInputRef.current?.click()} loading={storageImporting} disabled={!workflowId || storageSaving}>
+            {!storageImporting ? <UploadCloud className="h-3.5 w-3.5" /> : null}
+            导入 JSON
+          </Button>
+          <Button size="sm" variant="secondary" onClick={resetEditor} disabled={!storageDirty || storageSaving}>
+            <RotateCw className="h-3.5 w-3.5" />
+            重置
+          </Button>
+          <Button size="sm" variant="secondary" onClick={onRefresh} loading={loading} disabled={storageSaving}>
+            {!loading ? <RefreshCw className="h-3.5 w-3.5" /> : null}
+            刷新
+          </Button>
+          <Button size="sm" onClick={() => void saveStorage()} loading={storageSaving} disabled={!storageDirty || !workflowId}>
+            {!storageSaving ? <Save className="h-3.5 w-3.5" /> : null}
+            保存存储
+          </Button>
+        </div>
+      </div>
+
+      <div className="grid gap-3 md:grid-cols-3 xl:grid-cols-6">
+        <MetricPanel label="定义变量" value={String(Object.keys(definition.variables || {}).length)} hint="workflow variables" icon={<Database className="h-4 w-4" />} />
+        <MetricPanel label="运行变量" value={String(Object.keys(variables).length)} hint={`${Object.keys(allVariables).length} total`} icon={<Variable className="h-4 w-4" />} />
+        <MetricPanel label="表格行" value={String(table.length)} hint="variables.__table" icon={<Table2 className="h-4 w-4" />} />
+        <MetricPanel label="循环状态" value={String(Object.keys(loops).length)} hint="variables.__loops" icon={<Repeat2 className="h-4 w-4" />} />
+        <MetricPanel label="子流程" value={String(Object.keys(workflows).length)} hint="variables.__workflows" icon={<Workflow className="h-4 w-4" />} />
+        <MetricPanel label="通知/等待" value={`${notifications.length}/${Object.keys(waitConnections).length}`} hint="notifications / waits" icon={<Bell className="h-4 w-4" />} />
+        <MetricPanel label="全局/凭据" value={`${Object.keys(globalData).length}/${Object.keys(credentials).length}`} hint="global / credentials" icon={<Key className="h-4 w-4" />} />
+        <MetricPanel label="数据列" value={String(dataColumns.length)} hint="data columns" icon={<Braces className="h-4 w-4" />} />
+      </div>
+
+      <StorageVersionPanel
+        versions={storageVersions}
+        loading={storageVersionsLoading}
+        busy={storageVersionBusy}
+        retention={storageVersionRetention}
+        onRefresh={() => void loadStorageVersions(true)}
+        onRestore={versionId => void restoreStorageVersion(versionId)}
+        onPrune={() => void pruneStorageVersions()}
+      />
+
+      <div className="grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+        <StorageVariableEditor rows={variableRows} onAdd={addVariableRow} onDelete={deleteVariableRow} onChange={updateVariableRow} />
+        <div className="space-y-3">
+          <StorageEditableJsonPanel title="数据表" description="数组 JSON，写入 variables.__table" value={tableJson} onChange={value => updateJsonEditor(setTableJson, value)} />
+          <StorageEditableJsonPanel title="循环状态" description="对象 JSON，写入 variables.__loops" value={loopsJson} onChange={value => updateJsonEditor(setLoopsJson, value)} />
+          <StorageEditableJsonPanel title="子流程结果" description="对象 JSON，写入 variables.__workflows" value={workflowsJson} onChange={value => updateJsonEditor(setWorkflowsJson, value)} />
+          <StorageEditableJsonPanel title="全局数据" description="对象 JSON，写入 variables.__globalData" value={globalDataJson} onChange={value => updateJsonEditor(setGlobalDataJson, value)} />
+          <StorageEditableJsonPanel title="凭据" description="对象 JSON，写入 variables.__credentials；加密/脱敏策略后续接入" value={credentialsJson} onChange={value => updateJsonEditor(setCredentialsJson, value)} />
+          <StorageEditableJsonPanel title="数据列" description="数组 JSON，写入 variables.__dataColumns" value={dataColumnsJson} onChange={value => updateJsonEditor(setDataColumnsJson, value)} />
+          <StorageEditableJsonPanel title="通知记录" description="数组 JSON，写入 variables.__notifications" value={notificationsJson} onChange={value => updateJsonEditor(setNotificationsJson, value)} />
+          <StorageEditableJsonPanel title="等待连接" description="对象 JSON，写入 variables.__waitConnections" value={waitConnectionsJson} onChange={value => updateJsonEditor(setWaitConnectionsJson, value)} />
+        </div>
+      </div>
+
+      {storageError ? (
+        <div className="rounded-md border border-[var(--color-error)]/30 bg-[var(--color-error)]/10 px-3 py-2 text-xs text-[var(--color-error)]">
+          {storageError}
+        </div>
+      ) : null}
+
+      {!hasStorage ? (
+        <EmptyDashboardState icon={<Database className="h-5 w-5" />} title="暂无持久化快照" description="可以先编辑并保存变量/表格作为初始存储；下一次试运行会从这里读取。" />
+      ) : (
+        <div className="grid gap-3 xl:grid-cols-2">
+          <StorageJsonPanel title="运行变量" value={variables} />
+          <StorageJsonPanel title="数据表" value={table} />
+          <StorageJsonPanel title="循环状态" value={loops} />
+          <StorageJsonPanel title="子流程结果" value={workflows} />
+          <StorageJsonPanel title="全局数据" value={globalData} />
+          <StorageJsonPanel title="凭据" value={maskStorageCredentials(credentials)} />
+          <StorageJsonPanel title="数据列" value={dataColumns} />
+          <StorageJsonPanel title="通知记录" value={notifications} />
+          <StorageJsonPanel title="等待连接" value={waitConnections} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+function StorageVersionPanel({
+  versions,
+  loading,
+  busy,
+  retention,
+  onRefresh,
+  onRestore,
+  onPrune,
+}: {
+  versions: ProtoRpaDesignerStorageVersionItem[]
+  loading: boolean
+  busy: string
+  retention: number
+  onRefresh: () => void
+  onRestore: (versionId: string) => void
+  onPrune: () => void
+}) {
+  const retentionCount = clampNumber(retention, 1, 200)
+  return (
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)]">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-border-muted)] px-4 py-3">
+        <div>
+          <div className="text-sm font-semibold text-[var(--color-text-primary)]">存储版本</div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{versions.length} 条最近版本 / 清理时保留最近 {retentionCount} 条</div>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button size="sm" variant="secondary" onClick={onRefresh} loading={loading}>
+            {!loading ? <RefreshCw className="h-3.5 w-3.5" /> : null}
+            刷新
+          </Button>
+          <Button size="sm" variant="secondary" onClick={onPrune} loading={busy === 'prune'} disabled={versions.length === 0} title={`按设置保留最近 ${retentionCount} 条`}>
+            {busy !== 'prune' ? <Trash2 className="h-3.5 w-3.5" /> : null}
+            清理旧版本
+          </Button>
+        </div>
+      </div>
+      {versions.length === 0 ? (
+        <div className="px-4 py-6">
+          <EmptyDashboardState icon={<History className="h-5 w-5" />} title="暂无存储版本" description="保存或运行 workflow 后会自动生成版本。" />
+        </div>
+      ) : (
+        <div className="divide-y divide-[var(--color-border-muted)]">
+          {versions.slice(0, 8).map(version => (
+            <div key={version.versionId} className="flex flex-wrap items-center gap-3 px-4 py-3">
+              <div className="min-w-[180px] flex-1">
+                <div className="flex items-center gap-2">
+                  <Badge variant={storageVersionBadgeVariant(version.source)}>{storageVersionSourceText(version.source)}</Badge>
+                  <span className="font-mono text-[11px] text-[var(--color-text-muted)]">{formatStorageBytes(version.storageSize)}</span>
+                </div>
+                <div className="mt-1 truncate font-mono text-xs text-[var(--color-text-secondary)]">{version.sourceId || version.versionId}</div>
+              </div>
+              <div className="min-w-[160px] text-xs text-[var(--color-text-muted)]">{formatDesignerDateTime(version.createdAt)}</div>
+              <Button size="sm" variant="ghost" onClick={() => onRestore(version.versionId)} loading={busy === `restore:${version.versionId}`}>
+                {busy !== `restore:${version.versionId}` ? <RotateCw className="h-3.5 w-3.5" /> : null}
+                回滚
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function StorageVariableEditor({
+  rows,
+  onAdd,
+  onDelete,
+  onChange,
+}: {
+  rows: StorageVariableRow[]
+  onAdd: () => void
+  onDelete: (rowId: string) => void
+  onChange: (rowId: string, patch: Partial<StorageVariableRow>) => void
+}) {
+  return (
+    <div className="min-w-0 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)]">
+      <div className="flex items-center justify-between gap-3 border-b border-[var(--color-border-muted)] px-4 py-3">
+        <div>
+          <div className="text-sm font-semibold text-[var(--color-text-primary)]">变量</div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">保存后作为下一次试运行的初始变量</div>
+        </div>
+        <Button size="sm" variant="secondary" onClick={onAdd}>
+          <Plus className="h-3.5 w-3.5" />
+          添加变量
+        </Button>
+      </div>
+      <div className="max-h-[540px] space-y-3 overflow-auto px-4 py-3">
+        {rows.length === 0 ? (
+          <div className="rounded-md bg-[var(--color-bg-secondary)] px-3 py-6 text-center text-xs text-[var(--color-text-muted)]">暂无变量</div>
+        ) : rows.map(row => (
+          <div key={row.id} className="grid gap-2 rounded-md border border-[var(--color-border-muted)] p-3 lg:grid-cols-[minmax(120px,0.45fr)_minmax(0,1fr)_40px]">
+            <FormItem label="变量名">
+              <Input value={row.key} placeholder="例如 orderId" onChange={event => onChange(row.id, { key: event.target.value })} />
+            </FormItem>
+            <FormItem label="值（JSON）">
+              <Textarea className="min-h-[72px] font-mono text-xs" value={row.valueText} placeholder={`"文本"、123、true、{"key":"value"}`} onChange={event => onChange(row.id, { valueText: event.target.value })} />
+            </FormItem>
+            <Button size="sm" variant="ghost" className="self-end text-red-500 hover:text-red-600" onClick={() => onDelete(row.id)} title="删除变量">
+              <Trash2 className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function StorageEditableJsonPanel({
+  title,
+  description,
+  value,
+  onChange,
+}: {
+  title: string
+  description: string
+  value: string
+  onChange: (value: string) => void
+}) {
+  return (
+    <div className="min-w-0 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)]">
+      <div className="border-b border-[var(--color-border-muted)] px-4 py-3">
+        <div className="text-sm font-semibold text-[var(--color-text-primary)]">{title}</div>
+        <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{description}</div>
+      </div>
+      <Textarea className="min-h-[112px] rounded-none border-0 bg-transparent font-mono text-xs focus:border-transparent focus:ring-0" value={value} onChange={event => onChange(event.target.value)} spellCheck={false} />
+    </div>
+  )
+}
+
+function StorageJsonPanel({ title, value }: { title: string; value: unknown }) {
+  return (
+    <div className="min-w-0 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)]">
+      <div className="border-b border-[var(--color-border-muted)] px-4 py-3 text-sm font-semibold text-[var(--color-text-primary)]">{title}</div>
+      <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words px-4 py-3 font-mono text-[11px] leading-5 text-[var(--color-text-secondary)]">
+        {formatLogJson(value)}
+      </pre>
     </div>
   )
 }
 
 function LogsPanel({
   run,
+  history,
+  historyLoading,
+  historyStatusFilter,
+  historyKeyword,
+  logRetention,
+  actionBusy,
+  onOpenHistoryRun,
+  onRefreshHistory,
+  onHistoryStatusChange,
+  onHistoryKeywordChange,
+  onApplyHistoryFilter,
+  onPruneHistory,
   cancelling,
   onCancelRun,
   onResumeRun,
   onSelectNode,
 }: {
   run: ProtoRpaDesignerRunResult | null
+  history: ProtoRpaDesignerRunHistoryItem[]
+  historyLoading: boolean
+  historyStatusFilter: ProtoRpaDesignerRunStatus | 'all'
+  historyKeyword: string
+  logRetention: number
+  actionBusy: string
+  onOpenHistoryRun: (runId: string) => void
+  onRefreshHistory: () => void
+  onHistoryStatusChange: (status: ProtoRpaDesignerRunStatus | 'all') => void
+  onHistoryKeywordChange: (keyword: string) => void
+  onApplyHistoryFilter: () => void
+  onPruneHistory: () => void
   cancelling: boolean
   onCancelRun: () => void
   onResumeRun: () => void
   onSelectNode: (nodeId: string) => void
 }) {
   if (!run) {
-    return <EmptyDashboardState icon={<FileText className="h-5 w-5" />} title="暂无运行日志" description="点击工作流页的试运行后，会在这里显示 Designer 节点级 step log。" />
+    return (
+      <div className="space-y-4">
+        <DesignerRunHistoryList history={history} loading={historyLoading} activeRunId="" actionBusy={actionBusy} statusFilter={historyStatusFilter} keyword={historyKeyword} logRetention={logRetention} onOpenRun={onOpenHistoryRun} onRefresh={onRefreshHistory} onStatusChange={onHistoryStatusChange} onKeywordChange={onHistoryKeywordChange} onApplyFilter={onApplyHistoryFilter} onPrune={onPruneHistory} />
+        <EmptyDashboardState icon={<FileText className="h-5 w-5" />} title="暂无运行日志" description="点击工作流页的试运行，或从上方历史记录打开一次 Designer run。" />
+      </div>
+    )
   }
 
   const successCount = run.steps.filter(step => step.status === 'success').length
@@ -4339,6 +6824,8 @@ function LogsPanel({
 
   return (
     <div className="space-y-4">
+      <DesignerRunHistoryList history={history} loading={historyLoading} activeRunId={run.runId} actionBusy={actionBusy} statusFilter={historyStatusFilter} keyword={historyKeyword} logRetention={logRetention} onOpenRun={onOpenHistoryRun} onRefresh={onRefreshHistory} onStatusChange={onHistoryStatusChange} onKeywordChange={onHistoryKeywordChange} onApplyFilter={onApplyHistoryFilter} onPrune={onPruneHistory} />
+
       <div className="grid gap-3 md:grid-cols-4">
         <MetricPanel label="运行状态" value={designerRunStatusText(run.status)} hint={`${designerRunModeText(run.runMode)} / ${run.startNodeId || run.runId || '-'}`} icon={<Play className="h-4 w-4" />} />
         <MetricPanel label="节点成功" value={String(successCount)} hint={`${failedCount} 失败 / ${skippedCount} 跳过 / ${pausedCount} 暂停 / ${cancelledCount} 取消`} icon={<CheckCircle2 className="h-4 w-4" />} />
@@ -4365,6 +6852,10 @@ function LogsPanel({
                 停止
               </Button>
             ) : null}
+            <Button size="sm" variant="secondary" onClick={() => downloadDesignerRunLog(run)}>
+              <Download className="h-3.5 w-3.5" />
+              导出
+            </Button>
             <Badge variant={run.status === 'success' ? 'success' : run.status === 'failed' ? 'error' : run.status === 'paused' ? 'warning' : run.status === 'cancelled' ? 'warning' : 'info'}>
               {designerRunStatusText(run.status)}
             </Badge>
@@ -4412,6 +6903,112 @@ function LogsPanel({
   )
 }
 
+function DesignerRunHistoryList({
+  history,
+  loading,
+  activeRunId,
+  actionBusy,
+  statusFilter,
+  keyword,
+  logRetention,
+  onOpenRun,
+  onRefresh,
+  onStatusChange,
+  onKeywordChange,
+  onApplyFilter,
+  onPrune,
+}: {
+  history: ProtoRpaDesignerRunHistoryItem[]
+  loading: boolean
+  activeRunId: string
+  actionBusy: string
+  statusFilter: ProtoRpaDesignerRunStatus | 'all'
+  keyword: string
+  logRetention: number
+  onOpenRun: (runId: string) => void
+  onRefresh: () => void
+  onStatusChange: (status: ProtoRpaDesignerRunStatus | 'all') => void
+  onKeywordChange: (keyword: string) => void
+  onApplyFilter: () => void
+  onPrune: () => void
+}) {
+  const retentionCount = clampNumber(logRetention, 1, 500)
+  return (
+    <div className="rounded-lg border border-[var(--color-border-muted)]">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-border-muted)] px-4 py-3">
+        <div>
+          <div className="text-sm font-semibold text-[var(--color-text-primary)]">运行历史</div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{history.length} 条 Designer 试运行记录 / 清理时保留最近 {retentionCount} 条</div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Select
+            className="w-28"
+            value={statusFilter}
+            onChange={event => onStatusChange(event.target.value as ProtoRpaDesignerRunStatus | 'all')}
+            options={designerRunHistoryStatusOptions}
+          />
+          <div className="relative w-52 max-w-full">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--color-text-muted)]" />
+            <Input
+              className="pl-8"
+              placeholder="搜索日志"
+              value={keyword}
+              onChange={event => onKeywordChange(event.target.value)}
+              onKeyDown={event => {
+                if (event.key === 'Enter') onApplyFilter()
+              }}
+            />
+          </div>
+          <Button size="sm" variant="secondary" onClick={onApplyFilter} loading={loading}>
+            {!loading ? <Search className="h-3.5 w-3.5" /> : null}
+            筛选
+          </Button>
+          <Button size="sm" variant="secondary" onClick={onRefresh} loading={loading}>
+            {!loading ? <RefreshCw className="h-3.5 w-3.5" /> : null}
+            刷新
+          </Button>
+          <Button size="sm" variant="ghost" onClick={onPrune} loading={actionBusy === 'run-history:prune'} title={`按设置保留最近 ${retentionCount} 条`}>
+            {actionBusy !== 'run-history:prune' ? <Trash2 className="h-3.5 w-3.5" /> : null}
+            清理旧日志
+          </Button>
+        </div>
+      </div>
+      {history.length === 0 ? (
+        <div className="px-4 py-6">
+          <EmptyDashboardState icon={<History className="h-5 w-5" />} title="暂无历史记录" description="运行 workflow 后会自动保存 Designer run 和 step log。" />
+        </div>
+      ) : (
+        <div className="divide-y divide-[var(--color-border-muted)]">
+          {history.map(item => {
+            const active = item.runId === activeRunId
+            return (
+              <div key={item.runId} className={['flex flex-wrap items-center gap-3 px-4 py-3', active ? 'bg-[var(--color-accent)]/5' : ''].join(' ')}>
+                <div className="min-w-[160px] flex-1">
+                  <div className="flex items-center gap-2">
+                    <Badge variant={item.status === 'success' ? 'success' : item.status === 'failed' ? 'error' : item.status === 'paused' || item.status === 'cancelled' ? 'warning' : 'info'}>
+                      {designerRunStatusText(item.status)}
+                    </Badge>
+                    <span className="font-mono text-[11px] text-[var(--color-text-muted)]">{item.runMode}</span>
+                  </div>
+                  <div className="mt-1 truncate font-mono text-xs text-[var(--color-text-secondary)]">{item.runId}</div>
+                </div>
+                <div className="min-w-[140px] text-xs text-[var(--color-text-muted)]">
+                  <div>{formatDesignerDateTime(item.endedAt || item.startedAt || item.createdAt)}</div>
+                  <div className="mt-1">{item.stepCount} steps / {item.durationMs}ms</div>
+                </div>
+                <Button size="sm" variant={active ? 'secondary' : 'ghost'} onClick={() => onOpenRun(item.runId)} loading={actionBusy === `history:${item.runId}`}>
+                  {actionBusy !== `history:${item.runId}` ? <Eye className="h-3.5 w-3.5" /> : null}
+                  打开
+                </Button>
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function LogJsonBlock({
   title,
   value,
@@ -4431,13 +7028,129 @@ function LogJsonBlock({
   )
 }
 
-function SettingsPanel() {
+function SettingsPanel({
+  workflowId,
+  profileOptions,
+  onSettingsChange,
+}: {
+  workflowId: string
+  profileOptions: Array<{ value: string; label: string }>
+  onSettingsChange: (settings: DesignerSettingsForm) => void
+}) {
+  const [record, setRecord] = useState<ProtoRpaDesignerSettings | null>(null)
+  const [settings, setSettings] = useState<DesignerSettingsForm>(designerSettingsDefaults)
+  const [loading, setLoading] = useState(false)
+  const [saving, setSaving] = useState(false)
+
+  const defaultProfileOptions = useMemo(() => [
+    { value: '', label: '不指定默认实例' },
+    ...profileOptions.filter(option => option.value),
+  ], [profileOptions])
+
+  useEffect(() => {
+    if (!workflowId) {
+      setRecord(null)
+      setSettings(designerSettingsDefaults)
+      return
+    }
+    let cancelled = false
+    async function loadSettings() {
+      setLoading(true)
+      try {
+        const next = await getRpaDesignerSettings(workflowId)
+        if (cancelled) return
+        const normalized = normalizeDesignerSettingsForm(next.settings)
+        setRecord(next)
+        setSettings(normalized)
+        onSettingsChange(normalized)
+      } catch (error) {
+        if (!cancelled) toast.error(errorToMessage(error, '加载 Designer 设置失败'))
+      } finally {
+        if (!cancelled) setLoading(false)
+      }
+    }
+    void loadSettings()
+    return () => {
+      cancelled = true
+    }
+  }, [workflowId])
+
+  function updateSetting<K extends keyof DesignerSettingsForm>(key: K, value: DesignerSettingsForm[K]) {
+    setSettings(current => ({ ...current, [key]: value }))
+  }
+
+  async function saveSettings() {
+    if (!workflowId) return
+    setSaving(true)
+    try {
+      const saved = await saveRpaDesignerSettings(workflowId, settings)
+      const normalized = normalizeDesignerSettingsForm(saved.settings)
+      setRecord(saved)
+      setSettings(normalized)
+      onSettingsChange(normalized)
+      toast.success('Designer 设置已保存')
+    } catch (error) {
+      toast.error(errorToMessage(error, '保存 Designer 设置失败'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (!workflowId) {
+    return <EmptyDashboardState icon={<Settings className="h-5 w-5" />} title="请选择工作流" description="打开一个工作流后，可保存该流程的运行器和存储策略。" />
+  }
+
   return (
-    <div className="grid gap-3 md:grid-cols-2">
-      <SettingLine label="Designer Runtime" value="lemon-rpa-designer-runtime" />
-      <SettingLine label="Runner" value="Trace Browser CDP" />
-      <SettingLine label="Workflow Schema" value="nodes / edges / block config" />
-      <SettingLine label="AI Builder" value="后置接入" />
+    <div className="space-y-4">
+      <div className="grid gap-3 md:grid-cols-4">
+        <SettingLine label="Designer Runtime" value="lemon-rpa-designer-runtime" />
+        <SettingLine label="Runner" value="Trace Browser CDP" />
+        <SettingLine label="Workflow Schema" value="nodes / edges / block config" />
+        <SettingLine label="更新时间" value={record?.updatedAt ? formatDesignerDateTime(record.updatedAt) : '未保存'} />
+      </div>
+
+      <div className="rounded-lg border border-[var(--color-border-muted)]">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-border-muted)] px-4 py-3">
+          <div>
+            <div className="text-sm font-semibold text-[var(--color-text-primary)]">运行器设置</div>
+            <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">这些设置会影响当前工作流的 Designer 试运行。</div>
+          </div>
+          <Button size="sm" onClick={saveSettings} loading={saving || loading}>
+            {saving || loading ? null : <Save className="h-3.5 w-3.5" />}
+            保存设置
+          </Button>
+        </div>
+
+        <div className="grid gap-4 p-4 lg:grid-cols-2">
+          <FormItem label="默认运行实例">
+            <Select value={settings.defaultProfileId} onChange={event => updateSetting('defaultProfileId', event.target.value)} options={defaultProfileOptions} />
+          </FormItem>
+          <FormItem label="运行超时（毫秒）">
+            <Input type="number" min={5000} max={1800000} step={1000} value={String(settings.runnerTimeoutMs)} onChange={event => updateSetting('runnerTimeoutMs', numberInputValue(event.target.value, designerSettingsDefaults.runnerTimeoutMs))} />
+          </FormItem>
+          <FormItem label="变量恢复策略">
+            <Select value={settings.variableRestoreMode} onChange={event => updateSetting('variableRestoreMode', event.target.value)} options={variableRestoreOptions} />
+          </FormItem>
+          <FormItem label="截图保存策略">
+            <Select value={settings.screenshotSaveMode} onChange={event => updateSetting('screenshotSaveMode', event.target.value)} options={screenshotSaveModeOptions} />
+          </FormItem>
+          <FormItem label="下载保存策略">
+            <Select value={settings.downloadSaveMode} onChange={event => updateSetting('downloadSaveMode', event.target.value)} options={downloadSaveModeOptions} />
+          </FormItem>
+          <FormItem label="默认导出格式">
+            <Select value={settings.exportFormat} onChange={event => updateSetting('exportFormat', event.target.value)} options={dataExportOptions} />
+          </FormItem>
+          <FormItem label="导入冲突策略">
+            <Select value={settings.importConflictMode} onChange={event => updateSetting('importConflictMode', event.target.value)} options={importConflictModeOptions} />
+          </FormItem>
+          <FormItem label="日志保留数量">
+            <Input type="number" min={1} max={500} step={1} value={String(settings.logRetention)} onChange={event => updateSetting('logRetention', numberInputValue(event.target.value, designerSettingsDefaults.logRetention))} />
+          </FormItem>
+          <FormItem label="存储版本保留数量">
+            <Input type="number" min={1} max={200} step={1} value={String(settings.storageVersionRetention)} onChange={event => updateSetting('storageVersionRetention', numberInputValue(event.target.value, designerSettingsDefaults.storageVersionRetention))} />
+          </FormItem>
+        </div>
+      </div>
     </div>
   )
 }
@@ -5193,6 +7906,73 @@ function runStepTextClass(status: string): string {
   return 'font-medium text-[var(--color-text-muted)]'
 }
 
+function downloadDesignerRunLog(run: ProtoRpaDesignerRunResult) {
+  try {
+    downloadJsonFile(`designer-run-${sanitizeFileSegment(run.runId || 'log')}.json`, run)
+    toast.success('日志 JSON 已导出')
+  } catch (error) {
+    toast.error(errorToMessage(error, '导出日志失败'))
+  }
+}
+
+function downloadJsonFile(fileName: string, value: unknown) {
+  const data = JSON.stringify(value, null, 2)
+  const blob = new Blob([data], { type: 'application/json;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = fileName
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(url)
+}
+
+function sanitizeFileSegment(value: string): string {
+  return value.replace(/[\\/:*?"<>|]+/g, '-').slice(0, 80) || 'log'
+}
+
+function normalizeDesignerSettingsForm(value: Record<string, unknown> | undefined): DesignerSettingsForm {
+  const record = value || {}
+  return {
+    runnerTimeoutMs: clampNumber(numberFromUnknown(record.runnerTimeoutMs, designerSettingsDefaults.runnerTimeoutMs), 5000, 1800000),
+    defaultProfileId: stringFromUnknown(record.defaultProfileId),
+    variableRestoreMode: optionValue(record.variableRestoreMode, variableRestoreOptions, designerSettingsDefaults.variableRestoreMode),
+    screenshotSaveMode: optionValue(record.screenshotSaveMode, screenshotSaveModeOptions, designerSettingsDefaults.screenshotSaveMode),
+    downloadSaveMode: optionValue(record.downloadSaveMode, downloadSaveModeOptions, designerSettingsDefaults.downloadSaveMode),
+    exportFormat: optionValue(record.exportFormat, dataExportOptions, designerSettingsDefaults.exportFormat),
+    importConflictMode: optionValue(record.importConflictMode, importConflictModeOptions, designerSettingsDefaults.importConflictMode),
+    logRetention: clampNumber(numberFromUnknown(record.logRetention, designerSettingsDefaults.logRetention), 1, 500),
+    storageVersionRetention: clampNumber(numberFromUnknown(record.storageVersionRetention, designerSettingsDefaults.storageVersionRetention), 1, 200),
+  }
+}
+
+function optionValue(value: unknown, options: Array<{ value: string; label: string }>, fallback: string): string {
+  const text = stringFromUnknown(value)
+  return options.some(option => option.value === text) ? text : fallback
+}
+
+function numberInputValue(value: string, fallback: number): number {
+  return numberFromUnknown(value, fallback)
+}
+
+function numberFromUnknown(value: unknown, fallback: number): number {
+  if (typeof value === 'number' && Number.isFinite(value)) return Math.round(value)
+  if (typeof value === 'string') {
+    const parsed = Number(value)
+    if (Number.isFinite(parsed)) return Math.round(parsed)
+  }
+  return fallback
+}
+
+function stringFromUnknown(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+function clampNumber(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value))
+}
+
 function formatLogJson(value: unknown): string {
   try {
     const text = JSON.stringify(value, (_, item) => {
@@ -5206,6 +7986,166 @@ function formatLogJson(value: unknown): string {
   } catch {
     return String(value ?? '')
   }
+}
+
+function resolveDesignerStorage(snapshot: ProtoRpaDesignerStorageSnapshot | null, run: ProtoRpaDesignerRunResult | null): Record<string, unknown> {
+  const snapshotStorage = recordFromUnknown(snapshot?.storage)
+  if (Object.keys(snapshotStorage).length > 0) return snapshotStorage
+
+  const variables = recordFromUnknown(run?.variables)
+  if (Object.keys(variables).length === 0) return {}
+
+  const userVariables: Record<string, unknown> = {}
+  Object.entries(variables).forEach(([key, value]) => {
+    if (!key.startsWith('__')) userVariables[key] = value
+  })
+
+  return {
+    variables: userVariables,
+    allVariables: variables,
+    table: variables.__table,
+    loops: variables.__loops,
+    workflows: variables.__workflows,
+    notifications: variables.__notifications,
+    waitConnections: variables.__waitConnections,
+    globalData: variables.__globalData,
+    credentials: variables.__credentials,
+    dataColumns: variables.__dataColumns,
+  }
+}
+
+function maskStorageCredentials(credentials: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  Object.entries(credentials).forEach(([key, value]) => {
+    if (value && typeof value === 'object') {
+      out[key] = '[已隐藏]'
+      return
+    }
+    const text = String(value ?? '')
+    out[key] = text ? `${'*'.repeat(Math.min(8, Math.max(4, text.length)))} (${text.length} 字符)` : ''
+  })
+  return out
+}
+
+function storageVersionSourceText(source: string): string {
+  if (source === 'run') return '运行'
+  if (source === 'restore') return '回滚'
+  if (source === 'import') return '导入'
+  return '手动'
+}
+
+function storageVersionBadgeVariant(source: string): 'default' | 'success' | 'error' | 'warning' | 'info' {
+  if (source === 'run') return 'success'
+  if (source === 'restore') return 'warning'
+  if (source === 'import') return 'info'
+  return 'default'
+}
+
+function formatStorageBytes(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return '0 B'
+  if (value < 1024) return `${value} B`
+  const kb = value / 1024
+  if (kb < 1024) return `${kb.toFixed(kb >= 10 ? 0 : 1)} KB`
+  const mb = kb / 1024
+  return `${mb.toFixed(mb >= 10 ? 0 : 1)} MB`
+}
+
+function storageVariableRowsFromRecord(variables: Record<string, unknown>): StorageVariableRow[] {
+  return Object.entries(variables)
+    .filter(([key]) => key && !key.startsWith('__'))
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([key, value]) => ({
+      id: makeShortID('storage-var'),
+      key,
+      valueText: formatStorageEditableJson(value),
+    }))
+}
+
+function storageVariablesFromRows(rows: StorageVariableRow[]): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  const seen = new Set<string>()
+  rows.forEach((row, index) => {
+    const key = row.key.trim()
+    if (!key) throw new Error(`第 ${index + 1} 个变量缺少变量名`)
+    if (key.startsWith('__')) throw new Error(`变量 ${key} 是内部变量，请在对应 JSON 区域编辑`)
+    if (seen.has(key)) throw new Error(`变量名重复：${key}`)
+    seen.add(key)
+    out[key] = parseStorageJsonValue(row.valueText, `变量 ${key}`)
+  })
+  return out
+}
+
+function storageFromImportFile(value: unknown): Record<string, unknown> {
+  const root = recordFromUnknown(value)
+  if (Object.keys(root).length === 0) throw new Error('导入文件必须是 JSON 对象')
+  const storage = root.storage && typeof root.storage === 'object' && !Array.isArray(root.storage)
+    ? root.storage as Record<string, unknown>
+    : root
+  return normalizeStorageImportPayload(storage)
+}
+
+function normalizeStorageImportPayload(value: Record<string, unknown>): Record<string, unknown> {
+  const variables = recordFromUnknown(value.variables)
+  const allVariables = recordFromUnknown(value.allVariables)
+  const fallbackVariables = Object.fromEntries(Object.entries(allVariables).filter(([key]) => !key.startsWith('__')))
+  return {
+    variables: Object.keys(variables).length > 0 ? variables : fallbackVariables,
+    table: arrayFromUnknown(value.table),
+    loops: recordFromUnknown(value.loops),
+    workflows: recordFromUnknown(value.workflows),
+    notifications: arrayFromUnknown(value.notifications),
+    waitConnections: recordFromUnknown(value.waitConnections),
+    globalData: recordFromUnknown(value.globalData),
+    credentials: recordFromUnknown(value.credentials),
+    dataColumns: arrayFromUnknown(value.dataColumns),
+  }
+}
+
+function parseStorageJsonValue(value: string, label: string): unknown {
+  const text = value.trim()
+  if (!text) return ''
+  try {
+    return JSON.parse(text)
+  } catch {
+    throw new Error(`${label} 的值不是合法 JSON`)
+  }
+}
+
+function parseStorageJsonText(value: string, label: string, kind: 'array' | 'object'): unknown[] | Record<string, unknown> {
+  const text = value.trim()
+  const fallback = kind === 'array' ? [] : {}
+  if (!text) return fallback
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    throw new Error(`${label} 不是合法 JSON`)
+  }
+  if (kind === 'array') {
+    if (!Array.isArray(parsed)) throw new Error(`${label} 必须是数组 JSON`)
+    return parsed
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`${label} 必须是对象 JSON`)
+  }
+  return parsed as Record<string, unknown>
+}
+
+function formatStorageEditableJson(value: unknown): string {
+  try {
+    return JSON.stringify(value ?? (Array.isArray(value) ? [] : {}), null, 2)
+  } catch {
+    return 'null'
+  }
+}
+
+function recordFromUnknown(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  return value as Record<string, unknown>
+}
+
+function arrayFromUnknown(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : []
 }
 
 function parseWorkflowDefinition(value: string): WorkflowDefinition {

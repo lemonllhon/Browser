@@ -17,6 +17,24 @@ func registerProtoRpaDesignerHandlers(app *App, dispatcher *protoipc.Dispatcher)
 	dispatcher.Register(protoipc.MethodRpaDesignerSelectorStop, app.handleProtoRpaDesignerSelectorStop)
 	dispatcher.Register(protoipc.MethodRpaDesignerRun, app.handleProtoRpaDesignerRun)
 	dispatcher.Register(protoipc.MethodRpaDesignerRunCancel, app.handleProtoRpaDesignerRunCancel)
+	dispatcher.Register(protoipc.MethodRpaDesignerRunHistoryList, app.handleProtoRpaDesignerRunHistoryList)
+	dispatcher.Register(protoipc.MethodRpaDesignerRunHistoryGet, app.handleProtoRpaDesignerRunHistoryGet)
+	dispatcher.Register(protoipc.MethodRpaDesignerRunHistoryPrune, app.handleProtoRpaDesignerRunHistoryPrune)
+	dispatcher.Register(protoipc.MethodRpaDesignerStorageSnapshotGet, app.handleProtoRpaDesignerStorageSnapshotGet)
+	dispatcher.Register(protoipc.MethodRpaDesignerStorageSnapshotSave, app.handleProtoRpaDesignerStorageSnapshotSave)
+	dispatcher.Register(protoipc.MethodRpaDesignerStorageVersionList, app.handleProtoRpaDesignerStorageVersionList)
+	dispatcher.Register(protoipc.MethodRpaDesignerStorageVersionRestore, app.handleProtoRpaDesignerStorageVersionRestore)
+	dispatcher.Register(protoipc.MethodRpaDesignerStorageVersionPrune, app.handleProtoRpaDesignerStorageVersionPrune)
+	dispatcher.Register(protoipc.MethodRpaDesignerSettingsGet, app.handleProtoRpaDesignerSettingsGet)
+	dispatcher.Register(protoipc.MethodRpaDesignerSettingsSave, app.handleProtoRpaDesignerSettingsSave)
+	dispatcher.Register(protoipc.MethodRpaDesignerPackageList, app.handleProtoRpaDesignerPackageList)
+	dispatcher.Register(protoipc.MethodRpaDesignerPackageSave, app.handleProtoRpaDesignerPackageSave)
+	dispatcher.Register(protoipc.MethodRpaDesignerPackageCopy, app.handleProtoRpaDesignerPackageCopy)
+	dispatcher.Register(protoipc.MethodRpaDesignerPackageDelete, app.handleProtoRpaDesignerPackageDelete)
+	dispatcher.Register(protoipc.MethodRpaDesignerPlanList, app.handleProtoRpaDesignerPlanList)
+	dispatcher.Register(protoipc.MethodRpaDesignerPlanSave, app.handleProtoRpaDesignerPlanSave)
+	dispatcher.Register(protoipc.MethodRpaDesignerPlanCopy, app.handleProtoRpaDesignerPlanCopy)
+	dispatcher.Register(protoipc.MethodRpaDesignerPlanDelete, app.handleProtoRpaDesignerPlanDelete)
 }
 
 func (a *App) handleProtoRpaDesignerWindowOpen(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
@@ -130,6 +148,285 @@ func (a *App) handleProtoRpaDesignerRunCancel(ctx context.Context, request proto
 		return nil, protoRpaDesignerOperationError("取消 Designer 运行失败", err)
 	}
 	return protoipc.EncodeBrowserActionResponse(protoipc.BrowserActionResponse{OK: true}), nil
+}
+
+func (a *App) handleProtoRpaDesignerRunHistoryList(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	input, err := protoipc.DecodeRpaDesignerRunHistoryListRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerRunHistoryListRequest 解码失败", err)
+	}
+	result, err := a.RpaDesignerRunHistoryList(RpaDesignerRunHistoryInput{
+		WorkflowID: input.WorkflowID,
+		Limit:      int(input.Limit),
+		Status:     input.Status,
+		Keyword:    input.Keyword,
+	})
+	if err != nil {
+		return nil, protoRpaDesignerOperationError("查询 Designer 运行历史失败", err)
+	}
+	return encodeProtoRpaDesignerJSONResponse(result)
+}
+
+func (a *App) handleProtoRpaDesignerRunHistoryGet(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	input, err := protoipc.DecodeRpaDesignerRunHistoryGetRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerRunHistoryGetRequest 解码失败", err)
+	}
+	result, err := a.RpaDesignerRunHistoryGet(RpaDesignerRunIDInput{RunID: input.RunID})
+	if err != nil {
+		return nil, protoRpaDesignerOperationError("读取 Designer 运行详情失败", err)
+	}
+	return encodeProtoRpaDesignerJSONResponse(result)
+}
+
+func (a *App) handleProtoRpaDesignerRunHistoryPrune(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	input, err := protoipc.DecodeRpaDesignerRunHistoryPruneRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerRunHistoryPruneRequest 解码失败", err)
+	}
+	result, err := a.RpaDesignerRunHistoryPrune(RpaDesignerRunHistoryPruneInput{
+		WorkflowID: input.WorkflowID,
+		Keep:       int(input.Keep),
+	})
+	if err != nil {
+		return nil, protoRpaDesignerOperationError("清理 Designer 运行历史失败", err)
+	}
+	return encodeProtoRpaDesignerJSONResponse(result)
+}
+
+func (a *App) handleProtoRpaDesignerStorageSnapshotGet(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	input, err := protoipc.DecodeRpaDesignerStorageSnapshotGetRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerStorageSnapshotGetRequest 解码失败", err)
+	}
+	result, err := a.RpaDesignerStorageSnapshotGet(RpaDesignerStorageSnapshotInput{WorkflowID: input.WorkflowID})
+	if err != nil {
+		return nil, protoRpaDesignerOperationError("读取 Designer 存储快照失败", err)
+	}
+	return encodeProtoRpaDesignerJSONResponse(result)
+}
+
+func (a *App) handleProtoRpaDesignerStorageSnapshotSave(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	input, err := protoipc.DecodeRpaDesignerStorageSnapshotSaveRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerStorageSnapshotSaveRequest 解码失败", err)
+	}
+	storage := map[string]interface{}{}
+	if input.StorageJSON != "" {
+		if err := json.Unmarshal([]byte(input.StorageJSON), &storage); err != nil {
+			return nil, protoRpaDesignerInvalidPayload("Designer 存储快照 JSON 解析失败", err)
+		}
+	}
+	result, err := a.RpaDesignerStorageSnapshotSave(RpaDesignerStorageSnapshotSaveInput{
+		WorkflowID: input.WorkflowID,
+		Storage:    storage,
+		Source:     input.Source,
+	})
+	if err != nil {
+		return nil, protoRpaDesignerOperationError("保存 Designer 存储快照失败", err)
+	}
+	return encodeProtoRpaDesignerJSONResponse(result)
+}
+
+func (a *App) handleProtoRpaDesignerStorageVersionList(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	input, err := protoipc.DecodeRpaDesignerStorageVersionListRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerStorageVersionListRequest 解码失败", err)
+	}
+	result, err := a.RpaDesignerStorageVersionList(RpaDesignerStorageVersionListInput{
+		WorkflowID: input.WorkflowID,
+		Limit:      int(input.Limit),
+	})
+	if err != nil {
+		return nil, protoRpaDesignerOperationError("查询 Designer 存储版本失败", err)
+	}
+	return encodeProtoRpaDesignerJSONResponse(result)
+}
+
+func (a *App) handleProtoRpaDesignerStorageVersionRestore(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	input, err := protoipc.DecodeRpaDesignerStorageVersionRestoreRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerStorageVersionRestoreRequest 解码失败", err)
+	}
+	result, err := a.RpaDesignerStorageVersionRestore(RpaDesignerStorageVersionRestoreInput{
+		WorkflowID: input.WorkflowID,
+		VersionID:  input.VersionID,
+	})
+	if err != nil {
+		return nil, protoRpaDesignerOperationError("回滚 Designer 存储版本失败", err)
+	}
+	return encodeProtoRpaDesignerJSONResponse(result)
+}
+
+func (a *App) handleProtoRpaDesignerStorageVersionPrune(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	input, err := protoipc.DecodeRpaDesignerStorageVersionPruneRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerStorageVersionPruneRequest 解码失败", err)
+	}
+	result, err := a.RpaDesignerStorageVersionPrune(RpaDesignerStorageVersionPruneInput{
+		WorkflowID: input.WorkflowID,
+		Keep:       int(input.Keep),
+	})
+	if err != nil {
+		return nil, protoRpaDesignerOperationError("清理 Designer 存储版本失败", err)
+	}
+	return encodeProtoRpaDesignerJSONResponse(result)
+}
+
+func (a *App) handleProtoRpaDesignerSettingsGet(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	input, err := protoipc.DecodeRpaDesignerSettingsGetRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerSettingsGetRequest 解码失败", err)
+	}
+	result, err := a.RpaDesignerSettingsGet(RpaDesignerSettingsInput{WorkflowID: input.WorkflowID})
+	if err != nil {
+		return nil, protoRpaDesignerOperationError("读取 Designer 设置失败", err)
+	}
+	return encodeProtoRpaDesignerJSONResponse(result)
+}
+
+func (a *App) handleProtoRpaDesignerSettingsSave(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	input, err := protoipc.DecodeRpaDesignerSettingsSaveRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerSettingsSaveRequest 解码失败", err)
+	}
+	settings := map[string]interface{}{}
+	if input.SettingsJSON != "" {
+		if err := json.Unmarshal([]byte(input.SettingsJSON), &settings); err != nil {
+			return nil, protoRpaDesignerInvalidPayload("Designer 设置 JSON 解析失败", err)
+		}
+	}
+	result, err := a.RpaDesignerSettingsSave(RpaDesignerSettingsSaveInput{
+		WorkflowID: input.WorkflowID,
+		Settings:   settings,
+	})
+	if err != nil {
+		return nil, protoRpaDesignerOperationError("保存 Designer 设置失败", err)
+	}
+	return encodeProtoRpaDesignerJSONResponse(result)
+}
+
+func (a *App) handleProtoRpaDesignerPackageList(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	input, err := protoipc.DecodeRpaDesignerPackageListRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerPackageListRequest 解码失败", err)
+	}
+	result, err := a.RpaDesignerPackageList(RpaDesignerPackageListInput{WorkflowID: input.WorkflowID})
+	if err != nil {
+		return nil, protoRpaDesignerOperationError("查询 Designer 包失败", err)
+	}
+	return encodeProtoRpaDesignerJSONResponse(result)
+}
+
+func (a *App) handleProtoRpaDesignerPackageSave(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	input, err := protoipc.DecodeRpaDesignerPackageSaveRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerPackageSaveRequest 解码失败", err)
+	}
+	result, err := a.RpaDesignerPackageSave(RpaDesignerPackageSaveInput{
+		PackageID:      input.PackageID,
+		WorkflowID:     input.WorkflowID,
+		Name:           input.Name,
+		Description:    input.Description,
+		PackageType:    input.PackageType,
+		DefinitionJSON: input.DefinitionJSON,
+	})
+	if err != nil {
+		return nil, protoRpaDesignerOperationError("保存 Designer 包失败", err)
+	}
+	return encodeProtoRpaDesignerJSONResponse(result)
+}
+
+func (a *App) handleProtoRpaDesignerPackageCopy(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	input, err := protoipc.DecodeRpaDesignerPackageIDRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerPackageIDRequest 解码失败", err)
+	}
+	result, err := a.RpaDesignerPackageCopy(RpaDesignerPackageIDInput{PackageID: input.PackageID})
+	if err != nil {
+		return nil, protoRpaDesignerOperationError("复制 Designer 包失败", err)
+	}
+	return encodeProtoRpaDesignerJSONResponse(result)
+}
+
+func (a *App) handleProtoRpaDesignerPackageDelete(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	input, err := protoipc.DecodeRpaDesignerPackageIDRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerPackageIDRequest 解码失败", err)
+	}
+	if err := a.RpaDesignerPackageDelete(RpaDesignerPackageIDInput{PackageID: input.PackageID}); err != nil {
+		return nil, protoRpaDesignerOperationError("删除 Designer 包失败", err)
+	}
+	return protoipc.EncodeBrowserActionResponse(protoipc.BrowserActionResponse{OK: true}), nil
+}
+
+func (a *App) handleProtoRpaDesignerPlanList(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	input, err := protoipc.DecodeRpaDesignerPlanListRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerPlanListRequest 解码失败", err)
+	}
+	result, err := a.RpaDesignerPlanList(RpaDesignerPlanListInput{WorkflowID: input.WorkflowID})
+	if err != nil {
+		return nil, protoRpaDesignerOperationError("查询 Designer 计划失败", err)
+	}
+	return encodeProtoRpaDesignerJSONResponse(result)
+}
+
+func (a *App) handleProtoRpaDesignerPlanSave(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	input, err := protoipc.DecodeRpaDesignerPlanSaveRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerPlanSaveRequest 解码失败", err)
+	}
+	trigger := map[string]interface{}{}
+	if input.TriggerJSON != "" {
+		if err := json.Unmarshal([]byte(input.TriggerJSON), &trigger); err != nil {
+			return nil, protoRpaDesignerInvalidPayload("Designer 计划 trigger JSON 解析失败", err)
+		}
+	}
+	result, err := a.RpaDesignerPlanSave(RpaDesignerPlanSaveInput{
+		PlanID:      input.PlanID,
+		WorkflowID:  input.WorkflowID,
+		Name:        input.Name,
+		Description: input.Description,
+		PlanStatus:  input.PlanStatus,
+		TriggerType: input.TriggerType,
+		Trigger:     trigger,
+	})
+	if err != nil {
+		return nil, protoRpaDesignerOperationError("保存 Designer 计划失败", err)
+	}
+	return encodeProtoRpaDesignerJSONResponse(result)
+}
+
+func (a *App) handleProtoRpaDesignerPlanCopy(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	input, err := protoipc.DecodeRpaDesignerPlanIDRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerPlanIDRequest 解码失败", err)
+	}
+	result, err := a.RpaDesignerPlanCopy(RpaDesignerPlanIDInput{PlanID: input.PlanID})
+	if err != nil {
+		return nil, protoRpaDesignerOperationError("复制 Designer 计划失败", err)
+	}
+	return encodeProtoRpaDesignerJSONResponse(result)
+}
+
+func (a *App) handleProtoRpaDesignerPlanDelete(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	input, err := protoipc.DecodeRpaDesignerPlanIDRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerPlanIDRequest 解码失败", err)
+	}
+	if err := a.RpaDesignerPlanDelete(RpaDesignerPlanIDInput{PlanID: input.PlanID}); err != nil {
+		return nil, protoRpaDesignerOperationError("删除 Designer 计划失败", err)
+	}
+	return protoipc.EncodeBrowserActionResponse(protoipc.BrowserActionResponse{OK: true}), nil
+}
+
+func encodeProtoRpaDesignerJSONResponse(value any) ([]byte, *protoipc.RPCError) {
+	resultJSON, err := json.Marshal(value)
+	if err != nil {
+		return nil, protoRpaDesignerOperationError("Designer JSON 响应编码失败", err)
+	}
+	return protoipc.EncodeRpaDesignerJSONResponse(protoipc.RpaDesignerJSONResponse{ResultJSON: string(resultJSON)}), nil
 }
 
 func rpaDesignerSessionInfoToProto(input *RpaDesignerSessionInfo) protoipc.RpaDesignerSessionInfo {
