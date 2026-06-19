@@ -13,6 +13,8 @@ const (
 	MethodRpaDesignerSelectorResultGet = "trace.rpa.DesignerSelectorResultGet"
 	MethodRpaDesignerSelectorStop      = "trace.rpa.DesignerSelectorStop"
 	MethodRpaDesignerRun               = "trace.rpa.DesignerRun"
+	MethodRpaDesignerRunCancel         = "trace.rpa.DesignerRunCancel"
+	EventRpaDesignerRun                = "rpa:designer:run-event"
 )
 
 type RpaDesignerWindowOpenRequest struct {
@@ -29,15 +31,26 @@ type RpaDesignerProfileRequest struct {
 }
 
 type RpaDesignerRunRequest struct {
-	ProfileID      string
-	TargetURL      string
-	DefinitionJSON string
-	StartNodeID    string
-	RunMode        string
+	ProfileID         string
+	WorkflowID        string
+	TargetURL         string
+	DefinitionJSON    string
+	StartNodeID       string
+	RunMode           string
+	RunID             string
+	ResumeContextJSON string
 }
 
 type RpaDesignerRunResponse struct {
 	ResultJSON string
+}
+
+type RpaDesignerRunCancelRequest struct {
+	RunID string
+}
+
+type RpaDesignerRunEvent struct {
+	EventJSON string
 }
 
 type RpaDesignerSessionInfo struct {
@@ -149,6 +162,9 @@ func EncodeRpaDesignerRunRequest(message RpaDesignerRunRequest) []byte {
 	out = appendStringField(out, 3, message.DefinitionJSON)
 	out = appendStringField(out, 4, message.StartNodeID)
 	out = appendStringField(out, 5, message.RunMode)
+	out = appendStringField(out, 6, message.RunID)
+	out = appendStringField(out, 7, message.ResumeContextJSON)
+	out = appendStringField(out, 8, message.WorkflowID)
 	return out
 }
 
@@ -175,6 +191,18 @@ func DecodeRpaDesignerRunRequest(payload []byte) (RpaDesignerRunRequest, error) 
 		case 5:
 			text, err := consumeStringValue(wireType, value)
 			result.RunMode = text
+			return err
+		case 6:
+			text, err := consumeStringValue(wireType, value)
+			result.RunID = text
+			return err
+		case 7:
+			text, err := consumeStringValue(wireType, value)
+			result.ResumeContextJSON = text
+			return err
+		case 8:
+			text, err := consumeStringValue(wireType, value)
+			result.WorkflowID = text
 			return err
 		default:
 			return nil
@@ -206,6 +234,54 @@ func DecodeRpaDesignerRunResponse(payload []byte) (RpaDesignerRunResponse, error
 	})
 	if err != nil {
 		return RpaDesignerRunResponse{}, fmt.Errorf("decode rpa designer run response: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaDesignerRunCancelRequest(message RpaDesignerRunCancelRequest) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.RunID)
+	return out
+}
+
+func DecodeRpaDesignerRunCancelRequest(payload []byte) (RpaDesignerRunCancelRequest, error) {
+	var result RpaDesignerRunCancelRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.RunID = text
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaDesignerRunCancelRequest{}, fmt.Errorf("decode rpa designer run cancel request: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaDesignerRunEvent(message RpaDesignerRunEvent) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.EventJSON)
+	return out
+}
+
+func DecodeRpaDesignerRunEvent(payload []byte) (RpaDesignerRunEvent, error) {
+	var result RpaDesignerRunEvent
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.EventJSON = text
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaDesignerRunEvent{}, fmt.Errorf("decode rpa designer run event: %w", err)
 	}
 	return result, nil
 }

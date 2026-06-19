@@ -1,5 +1,6 @@
 import {
   METHOD_RPA_DESIGNER_RUN,
+  METHOD_RPA_DESIGNER_RUN_CANCEL,
   METHOD_RPA_DESIGNER_SELECTOR_RESULT_GET,
   METHOD_RPA_DESIGNER_SELECTOR_START,
   METHOD_RPA_DESIGNER_SELECTOR_STOP,
@@ -34,10 +35,13 @@ export type ProtoRpaDesignerWindowOpenInput = {
 
 export type ProtoRpaDesignerRunInput = {
   profileId: string
+  workflowId?: string
   targetUrl: string
   definitionJson: string
   startNodeId?: string
   runMode?: ProtoRpaDesignerRunMode
+  runId?: string
+  resumeContextJson?: string
 }
 
 export type ProtoRpaDesignerSessionInfo = {
@@ -77,7 +81,7 @@ export type ProtoRpaDesignerRunStatus = 'running' | 'success' | 'failed' | 'canc
 
 export type ProtoRpaDesignerRunMode = 'workflow' | 'from-node' | 'single-node'
 
-export type ProtoRpaDesignerStepStatus = 'success' | 'failed' | 'skipped' | 'paused'
+export type ProtoRpaDesignerStepStatus = 'success' | 'failed' | 'skipped' | 'paused' | 'cancelled'
 
 export type ProtoRpaDesignerStepLog = {
   stepId: string
@@ -107,6 +111,26 @@ export type ProtoRpaDesignerRunResult = {
   error?: string
   steps: ProtoRpaDesignerStepLog[]
   variables?: Record<string, unknown>
+  pauseContext?: ProtoRpaDesignerResumeContext
+}
+
+export type ProtoRpaDesignerResumeContext = {
+  currentNodeId: string
+  variables: Record<string, unknown>
+  lastOutput: Record<string, unknown>
+  lastOk: boolean
+  stepIndex: number
+  reason?: string
+  pausedAt?: string
+}
+
+export type ProtoRpaDesignerRunEvent = {
+  runId: string
+  eventType: 'started' | 'step' | 'completed' | 'failed' | 'cancelled' | 'paused' | 'cancel-requested' | string
+  status: ProtoRpaDesignerRunStatus
+  run?: ProtoRpaDesignerRunResult
+  step?: ProtoRpaDesignerStepLog
+  error?: string
 }
 
 export async function openRpaDesignerWindow(workflowId = ''): Promise<boolean> {
@@ -133,6 +157,18 @@ export async function runRpaDesignerWorkflow(input: ProtoRpaDesignerRunInput): P
     120000,
   )
   return decodeRpaDesignerRunResult(payload)
+}
+
+export async function cancelRpaDesignerRun(runId: string): Promise<boolean> {
+  const payload = await rpaDesignerProtoClient.request(
+    METHOD_RPA_DESIGNER_RUN_CANCEL,
+    encodeRpaDesignerRunCancelRequest({ runId }),
+  )
+  return decodeBrowserActionResponse(payload).ok
+}
+
+export function onRpaDesignerRunEvent(callback: (event: ProtoRpaDesignerRunEvent) => void): () => void {
+  return rpaDesignerProtoClient.onEvent('rpa:designer:run-event', event => callback(decodeRpaDesignerRunEvent(event.payload)))
 }
 
 export async function startRpaElementSelector(profileId: string): Promise<ProtoRpaDesignerSessionInfo> {
@@ -181,7 +217,14 @@ export function encodeRpaDesignerRunRequest(message: ProtoRpaDesignerRunInput): 
     encodeStringField(3, message.definitionJson),
     encodeStringField(4, message.startNodeId || ''),
     encodeStringField(5, message.runMode || 'workflow'),
+    encodeStringField(6, message.runId || ''),
+    encodeStringField(7, message.resumeContextJson || ''),
+    encodeStringField(8, message.workflowId || ''),
   ])
+}
+
+export function encodeRpaDesignerRunCancelRequest(message: { runId: string }): Uint8Array {
+  return encodeStringField(1, message.runId)
 }
 
 export function decodeRpaDesignerSessionInfo(payload: Uint8Array): ProtoRpaDesignerSessionInfo {
@@ -320,6 +363,24 @@ export function decodeRpaDesignerRunResult(payload: Uint8Array): ProtoRpaDesigne
   }
 }
 
+export function decodeRpaDesignerRunEvent(payload: Uint8Array): ProtoRpaDesignerRunEvent {
+  let eventJson = ''
+  for (const field of readFields(payload)) {
+    if (field.fieldNumber === 1 && field.wireType === WireType.LengthDelimited) {
+      eventJson = decodeString(field.value)
+    }
+  }
+  if (!eventJson) {
+    return emptyDesignerRunEvent()
+  }
+  try {
+    const parsed = JSON.parse(eventJson) as Partial<ProtoRpaDesignerRunEvent>
+    return normalizeDesignerRunEvent(parsed)
+  } catch {
+    return emptyDesignerRunEvent()
+  }
+}
+
 function decodeRpaStringMapEntry(payload: Uint8Array): { key: string; value: string } {
   const result = { key: '', value: '' }
   for (const field of readFields(payload)) {
@@ -345,11 +406,34 @@ function emptyDesignerRunResult(): ProtoRpaDesignerRunResult {
     error: 'Designer 试运行结果为空或无法解析',
     steps: [],
     variables: {},
+    pauseContext: undefined,
+  }
+}
+
+function emptyDesignerRunEvent(): ProtoRpaDesignerRunEvent {
+  return {
+    runId: '',
+    eventType: '',
+    status: 'failed',
+    error: 'Designer 运行事件为空或无法解析',
+  }
+}
+
+function normalizeDesignerRunEvent(value: Partial<ProtoRpaDesignerRunEvent>): ProtoRpaDesignerRunEvent {
+  const run = value.run && typeof value.run === 'object' ? normalizeDesignerRunResult(value.run) : undefined
+  const step = value.step && typeof value.step === 'object' ? normalizeDesignerStepLog(value.step) : undefined
+  return {
+    runId: typeof value.runId === 'string' ? value.runId : run?.runId || '',
+    eventType: typeof value.eventType === 'string' ? value.eventType : '',
+    status: normalizeDesignerRunStatus(value.status || run?.status),
+    run,
+    step,
+    error: typeof value.error === 'string' ? value.error : '',
   }
 }
 
 function normalizeDesignerRunResult(value: Partial<ProtoRpaDesignerRunResult>): ProtoRpaDesignerRunResult {
-  const status = value.status === 'success' || value.status === 'running' || value.status === 'cancelled' || value.status === 'paused' ? value.status : value.status === 'failed' ? 'failed' : 'failed'
+  const status = normalizeDesignerRunStatus(value.status)
   const steps = Array.isArray(value.steps) ? value.steps.map(normalizeDesignerStepLog) : []
   return {
     runId: typeof value.runId === 'string' ? value.runId : '',
@@ -364,7 +448,29 @@ function normalizeDesignerRunResult(value: Partial<ProtoRpaDesignerRunResult>): 
     error: typeof value.error === 'string' ? value.error : '',
     steps,
     variables: value.variables && typeof value.variables === 'object' ? value.variables : {},
+    pauseContext: normalizeDesignerResumeContext(value.pauseContext),
   }
+}
+
+function normalizeDesignerResumeContext(value: unknown): ProtoRpaDesignerResumeContext | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const raw = value as Partial<ProtoRpaDesignerResumeContext>
+  const currentNodeId = typeof raw.currentNodeId === 'string' ? raw.currentNodeId : ''
+  if (!currentNodeId) return undefined
+  return {
+    currentNodeId,
+    variables: raw.variables && typeof raw.variables === 'object' ? raw.variables : {},
+    lastOutput: raw.lastOutput && typeof raw.lastOutput === 'object' ? raw.lastOutput : {},
+    lastOk: typeof raw.lastOk === 'boolean' ? raw.lastOk : true,
+    stepIndex: Number(raw.stepIndex || 0),
+    reason: typeof raw.reason === 'string' ? raw.reason : '',
+    pausedAt: typeof raw.pausedAt === 'string' ? raw.pausedAt : '',
+  }
+}
+
+function normalizeDesignerRunStatus(value: unknown): ProtoRpaDesignerRunStatus {
+  if (value === 'success' || value === 'running' || value === 'cancelled' || value === 'paused') return value
+  return 'failed'
 }
 
 function normalizeDesignerRunMode(value: unknown): ProtoRpaDesignerRunMode {
@@ -373,7 +479,7 @@ function normalizeDesignerRunMode(value: unknown): ProtoRpaDesignerRunMode {
 }
 
 function normalizeDesignerStepLog(value: Partial<ProtoRpaDesignerStepLog>): ProtoRpaDesignerStepLog {
-  const status = value.status === 'success' || value.status === 'skipped' || value.status === 'paused' ? value.status : value.status === 'failed' ? 'failed' : 'failed'
+  const status = value.status === 'success' || value.status === 'skipped' || value.status === 'paused' || value.status === 'cancelled' ? value.status : value.status === 'failed' ? 'failed' : 'failed'
   return {
     stepId: typeof value.stepId === 'string' ? value.stepId : '',
     nodeId: typeof value.nodeId === 'string' ? value.nodeId : '',

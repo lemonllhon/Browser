@@ -56,16 +56,20 @@ import {
 } from 'lucide-react'
 import { Badge, Button, ConfirmModal, FormItem, Input, Modal, Select, Textarea, toast } from '../../../shared/components'
 import {
+  cancelRpaDesignerRun,
   createRpaWorkflow,
   deleteRpaWorkflow,
   getRpaElementSelectorResult,
   listRpaWorkflows,
+  onRpaDesignerRunEvent,
   runRpaDesignerWorkflow,
   startRpaDesignerSession,
   startRpaElementSelector,
   stopRpaElementSelector,
   updateRpaWorkflow,
   type ProtoRpaDesignerSessionInfo,
+  type ProtoRpaDesignerResumeContext,
+  type ProtoRpaDesignerRunEvent,
   type ProtoRpaDesignerRunMode,
   type ProtoRpaDesignerRunResult,
   type ProtoRpaDesignerStepLog,
@@ -77,6 +81,10 @@ import { useBrowserSharedData } from '../stores/browserSharedDataStore'
 
 type DesignerTabKey = 'workflows' | 'packages' | 'plans' | 'storage' | 'logs' | 'settings' | 'elementSelector'
 type SaveStatus = 'idle' | 'dirty' | 'saving' | 'saved'
+type RunDesignerOptions = {
+  resumeContext?: ProtoRpaDesignerResumeContext
+  targetUrl?: string
+}
 
 type DesignerTab = {
   key: DesignerTabKey
@@ -1207,6 +1215,8 @@ export function RpaDesignerPage() {
   const [runProfileId, setRunProfileId] = useState('')
   const [runTargetUrl, setRunTargetUrl] = useState('about:blank')
   const [designerRun, setDesignerRun] = useState<ProtoRpaDesignerRunResult | null>(null)
+  const [designerCancelling, setDesignerCancelling] = useState(false)
+  const activeDesignerRunIdRef = useRef('')
   const [elementSelector, setElementSelector] = useState<ElementSelectorState>({
     profileId: '',
     targetUrl: 'about:blank',
@@ -1225,6 +1235,22 @@ export function RpaDesignerPage() {
   useEffect(() => {
     definitionRef.current = definition
   }, [definition])
+
+  useEffect(() => {
+    return onRpaDesignerRunEvent(event => {
+      if (!event.runId) return
+      const activeRunId = activeDesignerRunIdRef.current
+      if (activeRunId && event.runId !== activeRunId) return
+      setDesignerRun(current => mergeDesignerRunEvent(current, event))
+      if (event.step?.nodeId && (event.step.status === 'failed' || event.step.status === 'paused' || event.step.status === 'cancelled')) {
+        setSelectedNodeId(event.step.nodeId)
+      }
+      if (isDesignerRunFinalEvent(event.eventType) || (event.eventType !== 'step' && isDesignerRunFinalStatus(event.status))) {
+        activeDesignerRunIdRef.current = ''
+        setDesignerCancelling(false)
+      }
+    })
+  }, [])
 
   useEffect(() => {
     void loadWorkflows()
@@ -1269,6 +1295,8 @@ export function RpaDesignerPage() {
       setSaveStatus('idle')
       setDesignerNavCollapsed(false)
       setDesignerRun(null)
+      setDesignerCancelling(false)
+      activeDesignerRunIdRef.current = ''
       return
     }
     setDesignerNavCollapsed(true)
@@ -1279,6 +1307,8 @@ export function RpaDesignerPage() {
     setSelectedNodeId(parsed.nodes[0]?.id || '')
     setSaveStatus('saved')
     setDesignerRun(null)
+    setDesignerCancelling(false)
+    activeDesignerRunIdRef.current = ''
   }, [activeWorkflow, workflowId])
 
   async function loadWorkflows(showToast = false) {
@@ -1417,7 +1447,7 @@ export function RpaDesignerPage() {
     }
   }
 
-  async function runDesignerWorkflow(runMode: ProtoRpaDesignerRunMode = 'workflow', startNodeId = '') {
+  async function runDesignerWorkflow(runMode: ProtoRpaDesignerRunMode = 'workflow', startNodeId = '', options: RunDesignerOptions = {}) {
     if (!activeWorkflow) {
       toast.warning('请先创建或打开一个工作流')
       return
@@ -1430,42 +1460,109 @@ export function RpaDesignerPage() {
       toast.warning('请选择 Designer 试运行实例')
       return
     }
+    const runId = createDesignerRunId()
+    const startedAt = new Date().toISOString()
+    const targetUrl = options.targetUrl || runTargetUrl
+    const initialRun: ProtoRpaDesignerRunResult = {
+      runId,
+      status: 'running',
+      runMode,
+      startNodeId,
+      profileId: runProfileId,
+      targetUrl,
+      startedAt,
+      endedAt: '',
+      durationMs: 0,
+      steps: [],
+      variables: options.resumeContext?.variables || {},
+    }
+    activeDesignerRunIdRef.current = runId
+    setDesignerCancelling(false)
+    setDesignerRun(initialRun)
+    setActiveTab('logs')
     setActionBusy('designer-run')
     try {
       const result = await runRpaDesignerWorkflow({
         profileId: runProfileId,
-        targetUrl: runTargetUrl,
+        workflowId: activeWorkflow.workflowId,
+        targetUrl,
         definitionJson: stringifyWorkflowDefinition(definition),
         startNodeId,
         runMode,
+        runId,
+        resumeContextJson: options.resumeContext ? JSON.stringify(options.resumeContext) : '',
       })
       setDesignerRun(result)
-      setActiveTab('logs')
+      activeDesignerRunIdRef.current = ''
       const failedStep = result.steps.find(step => step.status === 'failed')
       const pausedStep = result.steps.find(step => step.status === 'paused')
+      const cancelledStep = result.steps.find(step => step.status === 'cancelled')
       if (failedStep?.nodeId) {
         setSelectedNodeId(failedStep.nodeId)
       } else if (pausedStep?.nodeId) {
         setSelectedNodeId(pausedStep.nodeId)
+      } else if (cancelledStep?.nodeId) {
+        setSelectedNodeId(cancelledStep.nodeId)
       }
       if (result.status === 'success') {
-        toast.success(designerRunCompleteText(runMode))
+        toast.success(options.resumeContext ? '已从断点继续运行完成' : designerRunCompleteText(runMode))
       } else if (result.status === 'paused') {
         toast.warning(result.error || String(pausedStep?.output?.['reason'] || '') || 'Designer 已在断点暂停')
+      } else if (result.status === 'cancelled') {
+        toast.warning('Designer 运行已取消')
       } else {
         toast.error(result.error || failedStep?.error || 'Designer 试运行失败')
       }
     } catch (error) {
+      activeDesignerRunIdRef.current = ''
+      setDesignerRun(current => current?.runId === runId ? {
+        ...current,
+        status: 'failed',
+        endedAt: new Date().toISOString(),
+        durationMs: elapsedMs(current.startedAt),
+        error: errorToMessage(error, 'Designer 试运行失败'),
+      } : current)
       toast.error(errorToMessage(error, 'Designer 试运行失败'))
     } finally {
+      setDesignerCancelling(false)
       setActionBusy('')
     }
+  }
+
+  async function cancelDesignerRun() {
+    const runId = activeDesignerRunIdRef.current || designerRun?.runId || ''
+    if (!runId) {
+      toast.warning('没有正在运行的 Designer 任务')
+      return
+    }
+    setDesignerCancelling(true)
+    try {
+      await cancelRpaDesignerRun(runId)
+      toast.info('已发送停止请求')
+    } catch (error) {
+      setDesignerCancelling(false)
+      toast.error(errorToMessage(error, '停止 Designer 运行失败'))
+    }
+  }
+
+  function resumeDesignerRun() {
+    const resumeContext = designerRun?.pauseContext
+    if (!resumeContext?.currentNodeId) {
+      toast.warning('没有可继续的暂停上下文')
+      return
+    }
+    void runDesignerWorkflow('from-node', resumeContext.currentNodeId, {
+      resumeContext,
+      targetUrl: designerRun?.targetUrl || runTargetUrl,
+    })
   }
 
   const selectedNode = useMemo(
     () => definition.nodes.find(node => node.id === selectedNodeId) || null,
     [definition.nodes, selectedNodeId],
   )
+  const designerRunning = actionBusy === 'designer-run' || designerRun?.status === 'running'
+  const designerPaused = designerRun?.status === 'paused' && Boolean(designerRun.pauseContext?.currentNodeId)
 
   return (
     <div className="space-y-4 animate-fade-in">
@@ -1575,6 +1672,18 @@ export function RpaDesignerPage() {
                     <Play className="h-3.5 w-3.5" />
                     试运行
                   </Button>
+                  {designerPaused ? (
+                    <Button size="sm" variant="secondary" onClick={resumeDesignerRun} disabled={!runProfileId || actionBusy === 'designer-run'}>
+                      <RotateCw className="h-3.5 w-3.5" />
+                      继续
+                    </Button>
+                  ) : null}
+                  {designerRunning ? (
+                    <Button size="sm" variant="danger" onClick={() => void cancelDesignerRun()} loading={designerCancelling}>
+                      {designerCancelling ? null : <Square className="h-3.5 w-3.5" />}
+                      停止
+                    </Button>
+                  ) : null}
                   <Button size="sm" onClick={() => void saveWorkflow()} loading={actionBusy === 'save'} disabled={saveStatus !== 'dirty' && saveStatus !== 'idle'}>
                     {actionBusy !== 'save' ? <Save className="h-3.5 w-3.5" /> : null}
                     保存
@@ -1616,7 +1725,7 @@ export function RpaDesignerPage() {
             {activeTab === 'packages' ? <PackagesPanel /> : null}
             {activeTab === 'plans' ? <PlansPanel /> : null}
             {activeTab === 'storage' ? <StoragePanel definition={definition} /> : null}
-            {activeTab === 'logs' ? <LogsPanel run={designerRun} onSelectNode={nodeId => {
+            {activeTab === 'logs' ? <LogsPanel run={designerRun} onCancelRun={() => void cancelDesignerRun()} onResumeRun={resumeDesignerRun} cancelling={designerCancelling} onSelectNode={nodeId => {
               setSelectedNodeId(nodeId)
               setActiveTab('workflows')
             }} /> : null}
@@ -4206,9 +4315,15 @@ function StoragePanel({ definition }: { definition: WorkflowDefinition }) {
 
 function LogsPanel({
   run,
+  cancelling,
+  onCancelRun,
+  onResumeRun,
   onSelectNode,
 }: {
   run: ProtoRpaDesignerRunResult | null
+  cancelling: boolean
+  onCancelRun: () => void
+  onResumeRun: () => void
   onSelectNode: (nodeId: string) => void
 }) {
   if (!run) {
@@ -4219,13 +4334,15 @@ function LogsPanel({
   const failedCount = run.steps.filter(step => step.status === 'failed').length
   const skippedCount = run.steps.filter(step => step.status === 'skipped').length
   const pausedCount = run.steps.filter(step => step.status === 'paused').length
+  const cancelledCount = run.steps.filter(step => step.status === 'cancelled').length
+  const durationMs = run.status === 'running' ? elapsedMs(run.startedAt) : run.durationMs
 
   return (
     <div className="space-y-4">
       <div className="grid gap-3 md:grid-cols-4">
         <MetricPanel label="运行状态" value={designerRunStatusText(run.status)} hint={`${designerRunModeText(run.runMode)} / ${run.startNodeId || run.runId || '-'}`} icon={<Play className="h-4 w-4" />} />
-        <MetricPanel label="节点成功" value={String(successCount)} hint={`${failedCount} 失败 / ${skippedCount} 跳过 / ${pausedCount} 暂停`} icon={<CheckCircle2 className="h-4 w-4" />} />
-        <MetricPanel label="耗时" value={`${run.durationMs}ms`} hint={formatDesignerDateTime(run.endedAt || run.startedAt)} icon={<Timer className="h-4 w-4" />} />
+        <MetricPanel label="节点成功" value={String(successCount)} hint={`${failedCount} 失败 / ${skippedCount} 跳过 / ${pausedCount} 暂停 / ${cancelledCount} 取消`} icon={<CheckCircle2 className="h-4 w-4" />} />
+        <MetricPanel label="耗时" value={`${durationMs}ms`} hint={formatDesignerDateTime(run.endedAt || run.startedAt)} icon={<Timer className="h-4 w-4" />} />
         <MetricPanel label="目标页面" value={run.targetUrl ? '已连接' : '-'} hint={run.targetUrl || run.profileId || '-'} icon={<Globe2 className="h-4 w-4" />} />
       </div>
 
@@ -4235,20 +4352,34 @@ function LogsPanel({
             <div className="text-sm font-semibold text-[var(--color-text-primary)]">Step Log</div>
             <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{run.steps.length} 个节点步骤</div>
           </div>
-          <Badge variant={run.status === 'success' ? 'success' : run.status === 'failed' ? 'error' : run.status === 'paused' ? 'warning' : 'info'}>
-            {designerRunStatusText(run.status)}
-          </Badge>
+          <div className="flex items-center gap-2">
+            {run.status === 'paused' && run.pauseContext?.currentNodeId ? (
+              <Button size="sm" variant="secondary" onClick={onResumeRun}>
+                <RotateCw className="h-3.5 w-3.5" />
+                继续
+              </Button>
+            ) : null}
+            {run.status === 'running' ? (
+              <Button size="sm" variant="danger" onClick={onCancelRun} loading={cancelling}>
+                {cancelling ? null : <Square className="h-3.5 w-3.5" />}
+                停止
+              </Button>
+            ) : null}
+            <Badge variant={run.status === 'success' ? 'success' : run.status === 'failed' ? 'error' : run.status === 'paused' ? 'warning' : run.status === 'cancelled' ? 'warning' : 'info'}>
+              {designerRunStatusText(run.status)}
+            </Badge>
+          </div>
         </div>
         <div className="divide-y divide-[var(--color-border-muted)]">
           {run.steps.length === 0 ? (
             <div className="px-4 py-8">
-              <EmptyDashboardState icon={<FileText className="h-5 w-5" />} title="没有 step" description="后端没有返回节点执行步骤。" />
+              <EmptyDashboardState icon={<FileText className="h-5 w-5" />} title={run.status === 'running' ? '等待 step' : '没有 step'} description={run.status === 'running' ? 'Designer 正在启动实例或执行首个节点，step 会实时追加到这里。' : '后端没有返回节点执行步骤。'} />
             </div>
           ) : run.steps.map((step, index) => (
             <div key={`${step.stepId}-${index}`} className="grid gap-3 px-4 py-3 lg:grid-cols-[180px_minmax(0,1fr)_minmax(0,1fr)]">
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <Badge variant={step.status === 'success' ? 'success' : step.status === 'failed' ? 'error' : step.status === 'paused' ? 'warning' : 'default'}>
+                  <Badge variant={step.status === 'success' ? 'success' : step.status === 'failed' ? 'error' : step.status === 'paused' || step.status === 'cancelled' ? 'warning' : 'default'}>
                     {designerStepStatusText(step.status)}
                   </Badge>
                   <span className="text-xs text-[var(--color-text-muted)]">{step.durationMs}ms</span>
@@ -4944,6 +5075,79 @@ function SettingLine({ label, value }: { label: string; value: string }) {
   )
 }
 
+function createDesignerRunId(): string {
+  return `designer-run-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+}
+
+function mergeDesignerRunEvent(current: ProtoRpaDesignerRunResult | null, event: ProtoRpaDesignerRunEvent): ProtoRpaDesignerRunResult {
+  if (event.run) return event.run
+
+  const base: ProtoRpaDesignerRunResult = current && (!event.runId || current.runId === event.runId)
+    ? current
+    : {
+        runId: event.runId,
+        status: event.status === 'failed' || event.status === 'cancelled' || event.status === 'paused' ? event.status : 'running',
+        runMode: 'workflow',
+        startNodeId: '',
+        profileId: '',
+        targetUrl: '',
+        startedAt: new Date().toISOString(),
+        endedAt: '',
+        durationMs: 0,
+        steps: [],
+        variables: {},
+      }
+
+  if (event.runId && base.runId && event.runId !== base.runId) return base
+
+  const steps = event.step ? upsertDesignerStep(base.steps, event.step) : base.steps
+  const nextStatus = nextDesignerRunStatusFromEvent(base.status, event)
+  const final = isDesignerRunFinalStatus(nextStatus) || isDesignerRunFinalEvent(event.eventType)
+  const endedAt = final && !base.endedAt ? new Date().toISOString() : base.endedAt
+
+  return {
+    ...base,
+    status: nextStatus,
+    endedAt,
+    durationMs: final ? elapsedMs(base.startedAt) : base.durationMs,
+    error: event.error || base.error,
+    steps,
+  }
+}
+
+function upsertDesignerStep(steps: ProtoRpaDesignerStepLog[], step: ProtoRpaDesignerStepLog): ProtoRpaDesignerStepLog[] {
+  const index = steps.findIndex(item => item.stepId && item.stepId === step.stepId)
+  if (index < 0) return [...steps, step]
+  return steps.map((item, itemIndex) => itemIndex === index ? step : item)
+}
+
+function nextDesignerRunStatusFromEvent(current: ProtoRpaDesignerRunResult['status'], event: ProtoRpaDesignerRunEvent): ProtoRpaDesignerRunResult['status'] {
+  if (event.eventType === 'cancel-requested') return current
+  if (event.eventType === 'step') {
+    if (event.step?.status === 'paused') return 'paused'
+    if (event.step?.status === 'cancelled') return 'cancelled'
+    return current
+  }
+  if (event.status === 'success' || event.status === 'failed' || event.status === 'cancelled' || event.status === 'paused' || event.status === 'running') {
+    return event.status
+  }
+  return current
+}
+
+function isDesignerRunFinalStatus(status: string): boolean {
+  return status === 'success' || status === 'failed' || status === 'cancelled' || status === 'paused'
+}
+
+function isDesignerRunFinalEvent(eventType: string): boolean {
+  return eventType === 'completed' || eventType === 'failed' || eventType === 'cancelled' || eventType === 'paused'
+}
+
+function elapsedMs(startedAt: string): number {
+  const started = Date.parse(startedAt)
+  if (!Number.isFinite(started)) return 0
+  return Math.max(0, Date.now() - started)
+}
+
 function designerRunStatusText(status: string): string {
   if (status === 'success') return '成功'
   if (status === 'failed') return '失败'
@@ -4970,12 +5174,13 @@ function designerStepStatusText(status: string): string {
   if (status === 'failed') return '失败'
   if (status === 'skipped') return '跳过'
   if (status === 'paused') return '暂停'
+  if (status === 'cancelled') return '已取消'
   return status || '-'
 }
 
 function runStepNodeClass(status: string): string {
   if (status === 'failed') return 'border-[var(--color-error)] bg-[var(--color-error)]/5'
-  if (status === 'paused') return 'border-[var(--color-warning)] bg-[var(--color-warning)]/5'
+  if (status === 'paused' || status === 'cancelled') return 'border-[var(--color-warning)] bg-[var(--color-warning)]/5'
   if (status === 'success') return 'border-[var(--color-success)] bg-[var(--color-success)]/5'
   if (status === 'skipped') return 'border-[var(--color-border-strong)] bg-[var(--color-bg-secondary)]'
   return ''
@@ -4983,7 +5188,7 @@ function runStepNodeClass(status: string): string {
 
 function runStepTextClass(status: string): string {
   if (status === 'failed') return 'font-medium text-[var(--color-error)]'
-  if (status === 'paused') return 'font-medium text-[var(--color-warning)]'
+  if (status === 'paused' || status === 'cancelled') return 'font-medium text-[var(--color-warning)]'
   if (status === 'success') return 'font-medium text-[var(--color-success)]'
   return 'font-medium text-[var(--color-text-muted)]'
 }

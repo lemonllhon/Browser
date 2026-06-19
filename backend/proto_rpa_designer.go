@@ -16,6 +16,7 @@ func registerProtoRpaDesignerHandlers(app *App, dispatcher *protoipc.Dispatcher)
 	dispatcher.Register(protoipc.MethodRpaDesignerSelectorResultGet, app.handleProtoRpaDesignerSelectorResultGet)
 	dispatcher.Register(protoipc.MethodRpaDesignerSelectorStop, app.handleProtoRpaDesignerSelectorStop)
 	dispatcher.Register(protoipc.MethodRpaDesignerRun, app.handleProtoRpaDesignerRun)
+	dispatcher.Register(protoipc.MethodRpaDesignerRunCancel, app.handleProtoRpaDesignerRunCancel)
 }
 
 func (a *App) handleProtoRpaDesignerWindowOpen(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
@@ -101,11 +102,14 @@ func (a *App) handleProtoRpaDesignerRun(ctx context.Context, request protoipc.En
 		return nil, protoRpaDesignerInvalidPayload("RpaDesignerRunRequest 解码失败", err)
 	}
 	result, err := a.RpaDesignerRun(ctx, RpaDesignerRunInput{
-		ProfileID:      input.ProfileID,
-		TargetURL:      input.TargetURL,
-		DefinitionJSON: input.DefinitionJSON,
-		StartNodeID:    input.StartNodeID,
-		RunMode:        input.RunMode,
+		ProfileID:         input.ProfileID,
+		WorkflowID:        input.WorkflowID,
+		TargetURL:         input.TargetURL,
+		DefinitionJSON:    input.DefinitionJSON,
+		StartNodeID:       input.StartNodeID,
+		RunMode:           input.RunMode,
+		RunID:             input.RunID,
+		ResumeContextJSON: input.ResumeContextJSON,
 	})
 	if err != nil {
 		return nil, protoRpaDesignerOperationError("Designer 试运行失败", err)
@@ -115,6 +119,17 @@ func (a *App) handleProtoRpaDesignerRun(ctx context.Context, request protoipc.En
 		return nil, protoRpaDesignerOperationError("Designer 试运行结果编码失败", err)
 	}
 	return protoipc.EncodeRpaDesignerRunResponse(protoipc.RpaDesignerRunResponse{ResultJSON: string(resultJSON)}), nil
+}
+
+func (a *App) handleProtoRpaDesignerRunCancel(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	input, err := protoipc.DecodeRpaDesignerRunCancelRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerRunCancelRequest 解码失败", err)
+	}
+	if err := a.RpaDesignerRunCancel(RpaDesignerRunCancelInput{RunID: input.RunID}); err != nil {
+		return nil, protoRpaDesignerOperationError("取消 Designer 运行失败", err)
+	}
+	return protoipc.EncodeBrowserActionResponse(protoipc.BrowserActionResponse{OK: true}), nil
 }
 
 func rpaDesignerSessionInfoToProto(input *RpaDesignerSessionInfo) protoipc.RpaDesignerSessionInfo {
