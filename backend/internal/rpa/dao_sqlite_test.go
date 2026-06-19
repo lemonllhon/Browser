@@ -530,6 +530,127 @@ func TestSQLiteDAODesignerRunStoragePersistence(t *testing.T) {
 	}
 }
 
+func TestSQLiteDAODesignerFilteredPrune(t *testing.T) {
+	dao := newTestRpaDAO(t)
+	workflow, err := dao.CreateWorkflow(WorkflowInput{
+		Name:           "Designer 条件清理测试",
+		DefinitionJSON: `{"schemaVersion":1,"nodes":[],"edges":[]}`,
+	})
+	if err != nil {
+		t.Fatalf("create workflow: %v", err)
+	}
+
+	base := time.Date(2026, 6, 20, 1, 0, 0, 0, time.UTC)
+	saveRun := func(runID string, status string, offset time.Duration) {
+		t.Helper()
+		startedAt := base.Add(offset).Format(time.RFC3339Nano)
+		endedAt := base.Add(offset + time.Second).Format(time.RFC3339Nano)
+		if _, err := dao.SaveDesignerRun(DesignerRunInput{
+			RunID:       runID,
+			WorkflowID:  workflow.WorkflowID,
+			RunMode:     "workflow",
+			StartNodeID: "node-a",
+			ProfileID:   "profile-a",
+			TargetURL:   "https://example.test/" + runID,
+			Status:      status,
+			StartedAt:   startedAt,
+			EndedAt:     endedAt,
+			DurationMs:  100,
+			ResultJSON:  `{"runId":"` + runID + `"}`,
+			StorageJSON: `{"variables":{}}`,
+		}); err != nil {
+			t.Fatalf("save run %s: %v", runID, err)
+		}
+	}
+	saveRun("success-old", RunStatusSuccess, 0)
+	saveRun("failed-old", RunStatusFailed, time.Hour)
+	saveRun("failed-new", RunStatusFailed, 48*time.Hour)
+
+	before := base.Add(24 * time.Hour).Format(time.RFC3339Nano)
+	deleted, err := dao.PruneDesignerRunsFiltered(DesignerRunPruneFilter{
+		WorkflowID: workflow.WorkflowID,
+		Status:     RunStatusSuccess,
+		Before:     before,
+	})
+	if err != nil {
+		t.Fatalf("prune success before: %v", err)
+	}
+	if deleted != 1 {
+		t.Fatalf("deleted success runs = %d, want 1", deleted)
+	}
+	deleted, err = dao.PruneDesignerRunsFiltered(DesignerRunPruneFilter{
+		WorkflowID: workflow.WorkflowID,
+		Status:     RunStatusFailed,
+		Before:     before,
+	})
+	if err != nil {
+		t.Fatalf("prune failed before: %v", err)
+	}
+	if deleted != 1 {
+		t.Fatalf("deleted failed runs = %d, want 1", deleted)
+	}
+	remainingRuns, err := dao.ListDesignerRuns(workflow.WorkflowID, 10)
+	if err != nil {
+		t.Fatalf("list remaining runs: %v", err)
+	}
+	if len(remainingRuns) != 1 || remainingRuns[0].RunID != "failed-new" {
+		t.Fatalf("remaining runs = %#v, want only failed-new", remainingRuns)
+	}
+
+	storageWorkflow, err := dao.CreateWorkflow(WorkflowInput{
+		Name:           "Designer 存储条件清理测试",
+		DefinitionJSON: `{"schemaVersion":1,"nodes":[],"edges":[]}`,
+	})
+	if err != nil {
+		t.Fatalf("create storage workflow: %v", err)
+	}
+	saveVersion := func(source string, sourceID string, offset time.Duration) {
+		t.Helper()
+		if _, err := dao.SaveDesignerStorageSnapshot(DesignerStorageInput{
+			WorkflowID:   storageWorkflow.WorkflowID,
+			StorageJSON:  `{"variables":{"source":"` + sourceID + `"}}`,
+			UpdatedRunID: sourceID,
+			UpdatedAt:    base.Add(offset).Format(time.RFC3339Nano),
+			Source:       source,
+		}); err != nil {
+			t.Fatalf("save storage version %s: %v", sourceID, err)
+		}
+	}
+	saveVersion("manual", "manual-old", 0)
+	saveVersion("import", "import-old", time.Hour)
+	saveVersion("manual", "manual-new", 48*time.Hour)
+
+	deleted, err = dao.PruneDesignerStorageVersionsFiltered(DesignerStorageVersionPruneFilter{
+		WorkflowID: storageWorkflow.WorkflowID,
+		Source:     "manual",
+		Before:     before,
+	})
+	if err != nil {
+		t.Fatalf("prune manual storage versions: %v", err)
+	}
+	if deleted != 1 {
+		t.Fatalf("deleted manual storage versions = %d, want 1", deleted)
+	}
+	deleted, err = dao.PruneDesignerStorageVersionsFiltered(DesignerStorageVersionPruneFilter{
+		WorkflowID: storageWorkflow.WorkflowID,
+		Source:     "import",
+		Before:     before,
+	})
+	if err != nil {
+		t.Fatalf("prune import storage versions: %v", err)
+	}
+	if deleted != 1 {
+		t.Fatalf("deleted import storage versions = %d, want 1", deleted)
+	}
+	remainingVersions, err := dao.ListDesignerStorageVersions(storageWorkflow.WorkflowID, 10)
+	if err != nil {
+		t.Fatalf("list remaining storage versions: %v", err)
+	}
+	if len(remainingVersions) != 1 || remainingVersions[0].SourceID != "manual-new" {
+		t.Fatalf("remaining storage versions = %#v, want only manual-new", remainingVersions)
+	}
+}
+
 func TestTaskRunnerSequentialAggregatesInstanceResults(t *testing.T) {
 	dao := newTestRpaDAO(t)
 	workflow, err := dao.CreateWorkflow(WorkflowInput{

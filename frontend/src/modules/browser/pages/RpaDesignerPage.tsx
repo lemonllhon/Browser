@@ -95,11 +95,13 @@ import {
   type ProtoRpaDesignerRunEvent,
   type ProtoRpaDesignerRunHistoryItem,
   type ProtoRpaDesignerRunMode,
+  type ProtoRpaDesignerRunPruneFilter,
   type ProtoRpaDesignerRunResult,
   type ProtoRpaDesignerRunStatus,
   type ProtoRpaDesignerStepLog,
   type ProtoRpaDesignerStorageSnapshot,
   type ProtoRpaDesignerStorageVersionItem,
+  type ProtoRpaDesignerStorageVersionPruneFilter,
   type ProtoRpaElementSelectorResult,
   type ProtoRpaWorkflow,
   type ProtoRpaWorkflowInput,
@@ -111,6 +113,8 @@ type SaveStatus = 'idle' | 'dirty' | 'saving' | 'saved'
 type DesignerPackageType = 'workflow-fragment' | 'blocks-group' | 'block-package'
 type DesignerPlanStatus = 'draft' | 'ready' | 'disabled'
 type DesignerPlanTriggerType = 'interval' | 'cron-job' | 'date' | 'specific-day'
+type DesignerExportFormat = 'json' | 'csv' | 'plain-text'
+type DesignerPackageReuseScope = 'current-workflow' | 'export-import'
 type DesignerSettingsForm = {
   runnerTimeoutMs: number
   defaultProfileId: string
@@ -132,13 +136,22 @@ type DesignerPackageForm = {
   name: string
   description: string
   packageType: DesignerPackageType
+  packageVersion: string
+  dependenciesText: string
+  reuseScope: DesignerPackageReuseScope
   definitionJson: string
 }
 type DesignerPackageImportItem = {
   name: string
   description: string
   packageType: DesignerPackageType
+  packageMeta: DesignerPackageMeta
   definitionJson: string
+}
+type DesignerPackageMeta = {
+  version: string
+  dependencies: string[]
+  reuseScope: DesignerPackageReuseScope
 }
 type DesignerWorkflowImportItem = {
   name: string
@@ -490,6 +503,13 @@ const designerRunHistoryStatusOptions = [
   { value: 'cancelled', label: '已取消' },
   { value: 'running', label: '运行中' },
 ]
+const storageVersionSourceOptions = [
+  { value: 'all', label: '全部来源' },
+  { value: 'run', label: '运行' },
+  { value: 'manual', label: '手动' },
+  { value: 'import', label: '导入' },
+  { value: 'restore', label: '回滚' },
+]
 const designerSettingsDefaults: DesignerSettingsForm = {
   runnerTimeoutMs: 120000,
   defaultProfileId: '',
@@ -531,6 +551,10 @@ const dataExportOptions = [
   { value: 'json', label: 'JSON' },
   { value: 'csv', label: 'CSV' },
   { value: 'plain-text', label: '纯文本' },
+]
+const packageReuseScopeOptions = [
+  { value: 'current-workflow', label: '仅当前工作流' },
+  { value: 'export-import', label: '通过导入导出复用' },
 ]
 const dataToExportOptions = [
   { value: 'data-columns', label: '数据列' },
@@ -1546,13 +1570,24 @@ export function RpaDesignerPage() {
     }
   }
 
-  async function pruneDesignerRunHistory(keep = designerSettings.logRetention) {
+  async function pruneDesignerRunHistory(filter: ProtoRpaDesignerRunPruneFilter = {}) {
     if (!activeWorkflow?.workflowId) return
-    const retention = clampNumber(keep, 1, 500)
-    setActionBusy('run-history:prune')
+    const retention = clampNumber(filter.keep || designerSettings.logRetention, 1, 500)
+    const status = filter.status && filter.status !== 'all' ? filter.status : ''
+    const before = stringFromUnknown(filter.before)
+    const conditional = Boolean(status || before)
+    setActionBusy(conditional ? 'run-history:advanced-prune' : 'run-history:prune')
     try {
-      const deleted = await pruneRpaDesignerRunHistory(activeWorkflow.workflowId, retention)
-      toast.success(deleted > 0 ? `已清理 ${deleted} 条旧日志，保留最近 ${retention} 条` : `没有需要清理的旧日志，当前保留最近 ${retention} 条`)
+      const deleted = await pruneRpaDesignerRunHistory(activeWorkflow.workflowId, { keep: retention, status, before })
+      const conditionText = [
+        status ? `状态：${designerRunStatusText(status)}` : '',
+        before ? `早于：${formatDesignerDateTime(before)}` : '',
+      ].filter(Boolean).join(' / ')
+      toast.success(
+        conditional
+          ? (deleted > 0 ? `已按条件清理 ${deleted} 条日志（${conditionText}）` : `没有符合条件的日志（${conditionText}）`)
+          : (deleted > 0 ? `已清理 ${deleted} 条旧日志，保留最近 ${retention} 条` : `没有需要清理的旧日志，当前保留最近 ${retention} 条`),
+      )
       await loadDesignerRunHistory(activeWorkflow.workflowId)
     } catch (error) {
       toast.error(errorToMessage(error, '清理 Designer 运行历史失败'))
@@ -2081,6 +2116,7 @@ export function RpaDesignerPage() {
                 historyStatusFilter={designerHistoryStatusFilter}
                 historyKeyword={designerHistoryKeyword}
                 logRetention={designerSettings.logRetention}
+                logExportFormat={designerSettings.exportFormat}
                 actionBusy={actionBusy}
                 onOpenHistoryRun={runId => void openDesignerHistoryRun(runId)}
                 onRefreshHistory={() => void loadDesignerRunHistory(activeWorkflow?.workflowId || '', true)}
@@ -2090,7 +2126,7 @@ export function RpaDesignerPage() {
                 }}
                 onHistoryKeywordChange={setDesignerHistoryKeyword}
                 onApplyHistoryFilter={() => void loadDesignerRunHistory(activeWorkflow?.workflowId || '', true)}
-                onPruneHistory={() => void pruneDesignerRunHistory()}
+                onPruneHistory={filter => void pruneDesignerRunHistory(filter)}
                 onCancelRun={() => void cancelDesignerRun()}
                 onResumeRun={resumeDesignerRun}
                 cancelling={designerCancelling}
@@ -4942,11 +4978,15 @@ function PackagesPanel({
   }
 
   function openEditModal(item: ProtoRpaDesignerPackage) {
+    const packageMeta = designerPackageMetaFromDefinition(item.definitionJson)
     setForm({
       packageId: item.packageId,
       name: item.name,
       description: item.description,
       packageType: normalizeDesignerPackageType(item.packageType),
+      packageVersion: packageMeta.version,
+      dependenciesText: packageMeta.dependencies.join('\n'),
+      reuseScope: packageMeta.reuseScope,
       definitionJson: item.definitionJson || currentDefinitionJson,
     })
     setModalOpen(true)
@@ -4970,7 +5010,7 @@ function PackagesPanel({
         name,
         description: nextForm.description.trim(),
         packageType: nextForm.packageType,
-        definitionJson: nextForm.definitionJson || currentDefinitionJson,
+        definitionJson: definitionJsonWithDesignerPackageMeta(nextForm.definitionJson || currentDefinitionJson, packageMetaFromForm(nextForm)),
       })
       setPackages(current => upsertDesignerPackage(current, saved))
       setModalOpen(false)
@@ -4986,13 +5026,17 @@ function PackagesPanel({
     if (!workflowId) return
     setBusy(`update:${item.packageId}`)
     try {
+      const packageMeta = {
+        ...designerPackageMetaFromDefinition(item.definitionJson),
+        updatedAt: new Date().toISOString(),
+      }
       const saved = await saveRpaDesignerPackage({
         packageId: item.packageId,
         workflowId,
         name: item.name,
         description: item.description,
         packageType: normalizeDesignerPackageType(item.packageType),
-        definitionJson: currentDefinitionJson,
+        definitionJson: definitionJsonWithDesignerPackageMeta(currentDefinitionJson, packageMeta),
       })
       setPackages(current => upsertDesignerPackage(current, saved))
       toast.success('包内容已更新为当前画布')
@@ -5071,7 +5115,7 @@ function PackagesPanel({
           name,
           description: item.description,
           packageType: item.packageType,
-          definitionJson: item.definitionJson,
+          definitionJson: definitionJsonWithDesignerPackageMeta(item.definitionJson, item.packageMeta),
         })
         savedItems.push(saved)
       }
@@ -5148,12 +5192,15 @@ function PackagesPanel({
           </div>
         ) : (
           <div className="divide-y divide-[var(--color-border-muted)]">
-            {packages.map(item => (
-              <div key={item.packageId} className="grid gap-3 px-4 py-3 xl:grid-cols-[minmax(220px,1fr)_minmax(160px,0.45fr)_minmax(160px,0.45fr)_auto]">
+            {packages.map(item => {
+              const packageMeta = designerPackageMetaFromDefinition(item.definitionJson)
+              return (
+              <div key={item.packageId} className="grid gap-3 px-4 py-3 xl:grid-cols-[minmax(220px,1fr)_minmax(180px,0.5fr)_minmax(160px,0.45fr)_auto]">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="truncate text-sm font-medium text-[var(--color-text-primary)]" title={item.name}>{item.name}</span>
                     <Badge variant={designerPackageBadgeVariant(item.packageType)}>{designerPackageTypeText(item.packageType)}</Badge>
+                    <Badge variant="info">v{packageMeta.version}</Badge>
                   </div>
                   <div className="mt-1 truncate font-mono text-[11px] text-[var(--color-text-muted)]">{item.packageId}</div>
                   {item.description ? <div className="mt-1 line-clamp-2 text-xs text-[var(--color-text-secondary)]">{item.description}</div> : null}
@@ -5161,6 +5208,7 @@ function PackagesPanel({
                 <div className="text-xs text-[var(--color-text-muted)]">
                   <div>{item.nodeCount} 节点 / {item.edgeCount} 连线</div>
                   <div className="mt-1 font-mono">{formatStorageBytes(item.definitionJson.length)}</div>
+                  <div className="mt-1">{packageMeta.dependencies.length} 个依赖 / {designerPackageReuseScopeText(packageMeta.reuseScope)}</div>
                 </div>
                 <div className="text-xs text-[var(--color-text-muted)]">
                   <div>更新：{formatDesignerDateTime(item.updatedAt)}</div>
@@ -5189,7 +5237,8 @@ function PackagesPanel({
                   </Button>
                 </div>
               </div>
-            ))}
+              )
+            })}
           </div>
         )}
       </div>
@@ -5276,6 +5325,17 @@ function PackageSaveModal({
         <FormItem label="类型">
           <Select value={form.packageType} onChange={event => patchForm({ packageType: normalizeDesignerPackageType(event.target.value) })} options={designerPackageTypeOptions} />
         </FormItem>
+        <div className="grid gap-3 md:grid-cols-2">
+          <FormItem label="版本">
+            <Input value={form.packageVersion} onChange={event => patchForm({ packageVersion: event.target.value })} placeholder="例如 1.0.0" />
+          </FormItem>
+          <FormItem label="复用范围">
+            <Select value={form.reuseScope} onChange={event => patchForm({ reuseScope: normalizeDesignerPackageReuseScope(event.target.value) })} options={packageReuseScopeOptions} />
+          </FormItem>
+        </div>
+        <FormItem label="依赖包 ID">
+          <Textarea value={form.dependenciesText} onChange={event => patchForm({ dependenciesText: event.target.value })} rows={3} placeholder="每行一个依赖包 ID；运行时仍限制当前工作流引用" />
+        </FormItem>
         <FormItem label="备注">
           <Textarea value={form.description} onChange={event => patchForm({ description: event.target.value })} rows={3} placeholder="记录包的业务用途或复用范围" />
         </FormItem>
@@ -5285,11 +5345,15 @@ function PackageSaveModal({
 }
 
 function createDesignerPackageForm(packageId: string, definitionJson: string): DesignerPackageForm {
+  const packageMeta = designerPackageMetaFromDefinition(definitionJson)
   return {
     packageId,
     name: '',
     description: '',
     packageType: 'workflow-fragment',
+    packageVersion: packageMeta.version,
+    dependenciesText: packageMeta.dependencies.join('\n'),
+    reuseScope: packageMeta.reuseScope,
     definitionJson,
   }
 }
@@ -5303,6 +5367,65 @@ function normalizeDesignerPackageType(value: string): DesignerPackageType {
   return designerPackageTypeOptions.some(option => option.value === value) ? value as DesignerPackageType : 'workflow-fragment'
 }
 
+function normalizeDesignerPackageReuseScope(value: string): DesignerPackageReuseScope {
+  return packageReuseScopeOptions.some(option => option.value === value) ? value as DesignerPackageReuseScope : 'current-workflow'
+}
+
+function designerPackageReuseScopeText(value: string): string {
+  if (value === 'export-import') return '导入导出复用'
+  return '当前工作流'
+}
+
+function packageMetaFromForm(form: DesignerPackageForm): DesignerPackageMeta {
+  return {
+    version: stringFromUnknown(form.packageVersion) || '1.0.0',
+    dependencies: form.dependenciesText
+      .split(/\r?\n|,/)
+      .map(item => item.trim())
+      .filter(Boolean),
+    reuseScope: normalizeDesignerPackageReuseScope(form.reuseScope),
+  }
+}
+
+function designerPackageMetaFromDefinition(definitionJson: string): DesignerPackageMeta {
+  try {
+    const parsed = recordFromUnknown(JSON.parse(definitionJson || '{}'))
+    return normalizeDesignerPackageMeta(parsed.packageMeta)
+  } catch {
+    return normalizeDesignerPackageMeta(undefined)
+  }
+}
+
+function normalizeDesignerPackageMeta(value: unknown): DesignerPackageMeta {
+  const record = recordFromUnknown(value)
+  const dependencies = arrayFromUnknown(record.dependencies)
+    .map(item => stringFromUnknown(item))
+    .filter(Boolean)
+  return {
+    version: stringFromUnknown(record.version) || '1.0.0',
+    dependencies,
+    reuseScope: normalizeDesignerPackageReuseScope(stringFromUnknown(record.reuseScope)),
+  }
+}
+
+function definitionJsonWithDesignerPackageMeta(definitionJson: string, meta: DesignerPackageMeta & { updatedAt?: string }): string {
+  let parsed: Record<string, unknown>
+  try {
+    parsed = recordFromUnknown(JSON.parse(definitionJson || '{}'))
+  } catch {
+    parsed = recordFromUnknown(parseWorkflowDefinition(definitionJson))
+  }
+  return JSON.stringify({
+    ...parsed,
+    packageMeta: {
+      version: stringFromUnknown(meta.version) || '1.0.0',
+      dependencies: Array.isArray(meta.dependencies) ? meta.dependencies.map(item => stringFromUnknown(item)).filter(Boolean) : [],
+      reuseScope: normalizeDesignerPackageReuseScope(meta.reuseScope),
+      updatedAt: meta.updatedAt || new Date().toISOString(),
+    },
+  })
+}
+
 function designerPackageExportPayload(workflowId: string, packages: ProtoRpaDesignerPackage[], kind: 'trace-rpa-designer-package' | 'trace-rpa-designer-packages') {
   const items = packages.map(item => ({
     packageId: item.packageId,
@@ -5310,6 +5433,7 @@ function designerPackageExportPayload(workflowId: string, packages: ProtoRpaDesi
     name: item.name,
     description: item.description,
     packageType: normalizeDesignerPackageType(item.packageType),
+    packageMeta: designerPackageMetaFromDefinition(item.definitionJson),
     definitionJson: item.definitionJson,
     nodeCount: item.nodeCount,
     edgeCount: item.edgeCount,
@@ -5341,11 +5465,16 @@ function designerPackagesFromImportFile(value: unknown): DesignerPackageImportIt
 function normalizeDesignerPackageImportItem(value: unknown): DesignerPackageImportItem {
   const record = recordFromUnknown(value)
   const name = stringFromUnknown(record.name) || '导入包'
+  const definitionJson = definitionJsonFromPackageImport(record)
+  const packageMeta = record.packageMeta || record.meta
+    ? normalizeDesignerPackageMeta(record.packageMeta || record.meta)
+    : designerPackageMetaFromDefinition(definitionJson)
   return {
     name,
     description: stringFromUnknown(record.description),
     packageType: normalizeDesignerPackageType(stringFromUnknown(record.packageType)),
-    definitionJson: definitionJsonFromPackageImport(record),
+    packageMeta,
+    definitionJson,
   }
 }
 
@@ -6513,14 +6642,25 @@ function StoragePanel({
     }
   }
 
-  async function pruneStorageVersions() {
+  async function pruneStorageVersions(filter: ProtoRpaDesignerStorageVersionPruneFilter = {}) {
     if (!workflowId) return
-    const retention = clampNumber(storageVersionRetention, 1, 200)
-    setStorageVersionBusy('prune')
+    const retention = clampNumber(filter.keep || storageVersionRetention, 1, 200)
+    const source = filter.source && filter.source !== 'all' ? filter.source : ''
+    const before = stringFromUnknown(filter.before)
+    const conditional = Boolean(source || before)
+    setStorageVersionBusy(conditional ? 'advanced-prune' : 'prune')
     try {
-      const deleted = await pruneRpaDesignerStorageVersions(workflowId, retention)
+      const deleted = await pruneRpaDesignerStorageVersions(workflowId, { keep: retention, source, before })
       await loadStorageVersions()
-      toast.success(deleted > 0 ? `已清理 ${deleted} 条旧版本，保留最近 ${retention} 条` : `没有需要清理的旧版本，当前保留最近 ${retention} 条`)
+      const conditionText = [
+        source ? `来源：${storageVersionSourceText(source)}` : '',
+        before ? `早于：${formatDesignerDateTime(before)}` : '',
+      ].filter(Boolean).join(' / ')
+      toast.success(
+        conditional
+          ? (deleted > 0 ? `已按条件清理 ${deleted} 条存储版本（${conditionText}）` : `没有符合条件的存储版本（${conditionText}）`)
+          : (deleted > 0 ? `已清理 ${deleted} 条旧版本，保留最近 ${retention} 条` : `没有需要清理的旧版本，当前保留最近 ${retention} 条`),
+      )
     } catch (error) {
       toast.error(errorToMessage(error, '清理存储版本失败'))
     } finally {
@@ -6586,7 +6726,7 @@ function StoragePanel({
         retention={storageVersionRetention}
         onRefresh={() => void loadStorageVersions(true)}
         onRestore={versionId => void restoreStorageVersion(versionId)}
-        onPrune={() => void pruneStorageVersions()}
+        onPrune={filter => void pruneStorageVersions(filter)}
       />
 
       <div className="grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
@@ -6596,7 +6736,7 @@ function StoragePanel({
           <StorageEditableJsonPanel title="循环状态" description="对象 JSON，写入 variables.__loops" value={loopsJson} onChange={value => updateJsonEditor(setLoopsJson, value)} />
           <StorageEditableJsonPanel title="子流程结果" description="对象 JSON，写入 variables.__workflows" value={workflowsJson} onChange={value => updateJsonEditor(setWorkflowsJson, value)} />
           <StorageEditableJsonPanel title="全局数据" description="对象 JSON，写入 variables.__globalData" value={globalDataJson} onChange={value => updateJsonEditor(setGlobalDataJson, value)} />
-          <StorageEditableJsonPanel title="凭据" description="对象 JSON，写入 variables.__credentials；加密/脱敏策略后续接入" value={credentialsJson} onChange={value => updateJsonEditor(setCredentialsJson, value)} />
+          <StorageEditableJsonPanel title="凭据" description="对象 JSON，写入 variables.__credentials；保存时本地加密，运行历史脱敏落库" value={credentialsJson} onChange={value => updateJsonEditor(setCredentialsJson, value)} />
           <StorageEditableJsonPanel title="数据列" description="数组 JSON，写入 variables.__dataColumns" value={dataColumnsJson} onChange={value => updateJsonEditor(setDataColumnsJson, value)} />
           <StorageEditableJsonPanel title="通知记录" description="数组 JSON，写入 variables.__notifications" value={notificationsJson} onChange={value => updateJsonEditor(setNotificationsJson, value)} />
           <StorageEditableJsonPanel title="等待连接" description="对象 JSON，写入 variables.__waitConnections" value={waitConnectionsJson} onChange={value => updateJsonEditor(setWaitConnectionsJson, value)} />
@@ -6643,9 +6783,21 @@ function StorageVersionPanel({
   retention: number
   onRefresh: () => void
   onRestore: (versionId: string) => void
-  onPrune: () => void
+  onPrune: (filter?: ProtoRpaDesignerStorageVersionPruneFilter) => void
 }) {
   const retentionCount = clampNumber(retention, 1, 200)
+  const [pruneSource, setPruneSource] = useState('all')
+  const [pruneBefore, setPruneBefore] = useState('')
+
+  function pruneByCondition() {
+    const before = localDateTimeInputToISOString(pruneBefore)
+    if (pruneSource === 'all' && !before) {
+      onPrune()
+      return
+    }
+    onPrune({ keep: retentionCount, source: pruneSource, before })
+  }
+
   return (
     <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)]">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-border-muted)] px-4 py-3">
@@ -6658,11 +6810,24 @@ function StorageVersionPanel({
             {!loading ? <RefreshCw className="h-3.5 w-3.5" /> : null}
             刷新
           </Button>
-          <Button size="sm" variant="secondary" onClick={onPrune} loading={busy === 'prune'} disabled={versions.length === 0} title={`按设置保留最近 ${retentionCount} 条`}>
+          <Button size="sm" variant="secondary" onClick={() => onPrune()} loading={busy === 'prune'} disabled={versions.length === 0} title={`按设置保留最近 ${retentionCount} 条`}>
             {busy !== 'prune' ? <Trash2 className="h-3.5 w-3.5" /> : null}
             清理旧版本
           </Button>
         </div>
+      </div>
+      <div className="grid gap-2 border-b border-[var(--color-border-muted)] px-4 py-3 md:grid-cols-[140px_minmax(180px,240px)_auto]">
+        <Select value={pruneSource} onChange={event => setPruneSource(event.target.value)} options={storageVersionSourceOptions} />
+        <Input
+          type="datetime-local"
+          value={pruneBefore}
+          onChange={event => setPruneBefore(event.target.value)}
+          title="清理早于此时间的存储版本"
+        />
+        <Button size="sm" variant="secondary" className="justify-self-start" onClick={pruneByCondition} loading={busy === 'advanced-prune'} disabled={versions.length === 0}>
+          {busy !== 'advanced-prune' ? <Trash2 className="h-3.5 w-3.5" /> : null}
+          按条件清理
+        </Button>
       </div>
       {versions.length === 0 ? (
         <div className="px-4 py-6">
@@ -6776,6 +6941,7 @@ function LogsPanel({
   historyStatusFilter,
   historyKeyword,
   logRetention,
+  logExportFormat,
   actionBusy,
   onOpenHistoryRun,
   onRefreshHistory,
@@ -6794,18 +6960,25 @@ function LogsPanel({
   historyStatusFilter: ProtoRpaDesignerRunStatus | 'all'
   historyKeyword: string
   logRetention: number
+  logExportFormat: string
   actionBusy: string
   onOpenHistoryRun: (runId: string) => void
   onRefreshHistory: () => void
   onHistoryStatusChange: (status: ProtoRpaDesignerRunStatus | 'all') => void
   onHistoryKeywordChange: (keyword: string) => void
   onApplyHistoryFilter: () => void
-  onPruneHistory: () => void
+  onPruneHistory: (filter?: ProtoRpaDesignerRunPruneFilter) => void
   cancelling: boolean
   onCancelRun: () => void
   onResumeRun: () => void
   onSelectNode: (nodeId: string) => void
 }) {
+  const [exportFormat, setExportFormat] = useState<DesignerExportFormat>(normalizeDesignerLogExportFormat(logExportFormat))
+
+  useEffect(() => {
+    setExportFormat(normalizeDesignerLogExportFormat(logExportFormat))
+  }, [logExportFormat])
+
   if (!run) {
     return (
       <div className="space-y-4">
@@ -6852,7 +7025,13 @@ function LogsPanel({
                 停止
               </Button>
             ) : null}
-            <Button size="sm" variant="secondary" onClick={() => downloadDesignerRunLog(run)}>
+            <Select
+              className="w-28"
+              value={exportFormat}
+              onChange={event => setExportFormat(normalizeDesignerLogExportFormat(event.target.value))}
+              options={dataExportOptions}
+            />
+            <Button size="sm" variant="secondary" onClick={() => downloadDesignerRunLog(run, exportFormat)}>
               <Download className="h-3.5 w-3.5" />
               导出
             </Button>
@@ -6930,9 +7109,21 @@ function DesignerRunHistoryList({
   onStatusChange: (status: ProtoRpaDesignerRunStatus | 'all') => void
   onKeywordChange: (keyword: string) => void
   onApplyFilter: () => void
-  onPrune: () => void
+  onPrune: (filter?: ProtoRpaDesignerRunPruneFilter) => void
 }) {
   const retentionCount = clampNumber(logRetention, 1, 500)
+  const [pruneStatus, setPruneStatus] = useState<ProtoRpaDesignerRunStatus | 'all'>('all')
+  const [pruneBefore, setPruneBefore] = useState('')
+
+  function pruneByCondition() {
+    const before = localDateTimeInputToISOString(pruneBefore)
+    if (pruneStatus === 'all' && !before) {
+      onPrune()
+      return
+    }
+    onPrune({ keep: retentionCount, status: pruneStatus, before })
+  }
+
   return (
     <div className="rounded-lg border border-[var(--color-border-muted)]">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-border-muted)] px-4 py-3">
@@ -6967,11 +7158,28 @@ function DesignerRunHistoryList({
             {!loading ? <RefreshCw className="h-3.5 w-3.5" /> : null}
             刷新
           </Button>
-          <Button size="sm" variant="ghost" onClick={onPrune} loading={actionBusy === 'run-history:prune'} title={`按设置保留最近 ${retentionCount} 条`}>
+          <Button size="sm" variant="ghost" onClick={() => onPrune()} loading={actionBusy === 'run-history:prune'} title={`按设置保留最近 ${retentionCount} 条`}>
             {actionBusy !== 'run-history:prune' ? <Trash2 className="h-3.5 w-3.5" /> : null}
             清理旧日志
           </Button>
         </div>
+      </div>
+      <div className="grid gap-2 border-b border-[var(--color-border-muted)] px-4 py-3 md:grid-cols-[140px_minmax(180px,240px)_auto]">
+        <Select
+          value={pruneStatus}
+          onChange={event => setPruneStatus(event.target.value as ProtoRpaDesignerRunStatus | 'all')}
+          options={designerRunHistoryStatusOptions}
+        />
+        <Input
+          type="datetime-local"
+          value={pruneBefore}
+          onChange={event => setPruneBefore(event.target.value)}
+          title="清理早于此时间的日志"
+        />
+        <Button size="sm" variant="secondary" className="justify-self-start" onClick={pruneByCondition} loading={actionBusy === 'run-history:advanced-prune'}>
+          {actionBusy !== 'run-history:advanced-prune' ? <Trash2 className="h-3.5 w-3.5" /> : null}
+          按条件清理
+        </Button>
       </div>
       {history.length === 0 ? (
         <div className="px-4 py-6">
@@ -7906,18 +8114,179 @@ function runStepTextClass(status: string): string {
   return 'font-medium text-[var(--color-text-muted)]'
 }
 
-function downloadDesignerRunLog(run: ProtoRpaDesignerRunResult) {
+function downloadDesignerRunLog(run: ProtoRpaDesignerRunResult, format: DesignerExportFormat = 'json') {
   try {
-    downloadJsonFile(`designer-run-${sanitizeFileSegment(run.runId || 'log')}.json`, run)
+    const fileBase = `designer-run-${sanitizeFileSegment(run.runId || 'log')}`
+    if (format === 'csv') {
+      downloadTextFile(`${fileBase}.csv`, designerRunLogToCsv(run), 'text/csv;charset=utf-8')
+      toast.success('日志 CSV 已导出')
+      return
+    }
+    if (format === 'plain-text') {
+      downloadTextFile(`${fileBase}.txt`, designerRunLogToPlainText(run), 'text/plain;charset=utf-8')
+      toast.success('日志纯文本已导出')
+      return
+    }
+    downloadJsonFile(`${fileBase}.json`, designerRunLogPayload(run))
     toast.success('日志 JSON 已导出')
   } catch (error) {
     toast.error(errorToMessage(error, '导出日志失败'))
   }
 }
 
+function designerRunLogPayload(run: ProtoRpaDesignerRunResult) {
+  return {
+    schemaVersion: 1,
+    kind: 'trace-rpa-designer-run-log',
+    exportedAt: new Date().toISOString(),
+    run,
+    taskLog: designerRunTaskLogRecord(run),
+  }
+}
+
+function designerRunTaskLogRecord(run: ProtoRpaDesignerRunResult) {
+  return {
+    runId: run.runId,
+    workflowId: run.workflowId || '',
+    source: 'designer',
+    status: run.status,
+    runMode: run.runMode,
+    profileId: run.profileId,
+    targetUrl: run.targetUrl,
+    startedAt: run.startedAt,
+    endedAt: run.endedAt,
+    durationMs: run.durationMs,
+    error: run.error || '',
+    stepLogs: run.steps.map((step, index) => ({
+      index: index + 1,
+      stepId: step.stepId,
+      nodeId: step.nodeId,
+      nodeType: step.nodeType,
+      nodeLabel: step.nodeLabel,
+      status: step.status,
+      startedAt: step.startedAt,
+      endedAt: step.endedAt,
+      durationMs: step.durationMs,
+      pageUrl: step.pageUrl || '',
+      error: step.error || '',
+      input: step.input || {},
+      output: step.output || {},
+    })),
+  }
+}
+
+function designerRunLogToCsv(run: ProtoRpaDesignerRunResult): string {
+  const rows = [[
+    'runId',
+    'workflowId',
+    'status',
+    'runMode',
+    'profileId',
+    'targetUrl',
+    'startedAt',
+    'endedAt',
+    'durationMs',
+    'stepIndex',
+    'stepId',
+    'nodeId',
+    'nodeType',
+    'nodeLabel',
+    'stepStatus',
+    'stepStartedAt',
+    'stepEndedAt',
+    'stepDurationMs',
+    'pageUrl',
+    'error',
+    'input',
+    'output',
+  ]]
+  const steps = run.steps.length > 0 ? run.steps : [{
+    stepId: '',
+    nodeId: '',
+    nodeType: '',
+    nodeLabel: '',
+    status: run.status,
+    startedAt: run.startedAt,
+    endedAt: run.endedAt,
+    durationMs: run.durationMs,
+    input: {},
+    output: {},
+    error: run.error || '',
+    pageUrl: '',
+  } as ProtoRpaDesignerStepLog]
+  steps.forEach((step, index) => {
+    rows.push([
+      run.runId,
+      run.workflowId || '',
+      run.status,
+      run.runMode,
+      run.profileId,
+      run.targetUrl,
+      run.startedAt,
+      run.endedAt,
+      String(run.durationMs),
+      String(index + 1),
+      step.stepId,
+      step.nodeId,
+      step.nodeType,
+      step.nodeLabel,
+      step.status,
+      step.startedAt,
+      step.endedAt,
+      String(step.durationMs),
+      step.pageUrl || '',
+      step.error || '',
+      JSON.stringify(step.input || {}),
+      JSON.stringify(step.output || {}),
+    ])
+  })
+  return rows.map(row => row.map(csvCell).join(',')).join('\r\n')
+}
+
+function designerRunLogToPlainText(run: ProtoRpaDesignerRunResult): string {
+  const lines = [
+    `运行 ID: ${run.runId}`,
+    `工作流 ID: ${run.workflowId || '-'}`,
+    `状态: ${designerRunStatusText(run.status)}`,
+    `模式: ${designerRunModeText(run.runMode)}`,
+    `实例: ${run.profileId || '-'}`,
+    `目标页面: ${run.targetUrl || '-'}`,
+    `开始时间: ${formatDesignerDateTime(run.startedAt)}`,
+    `结束时间: ${formatDesignerDateTime(run.endedAt)}`,
+    `耗时: ${run.durationMs}ms`,
+  ]
+  if (run.error) lines.push(`错误: ${run.error}`)
+  lines.push('', 'Step Log:')
+  if (run.steps.length === 0) {
+    lines.push('  暂无 step')
+    return lines.join('\n')
+  }
+  run.steps.forEach((step, index) => {
+    lines.push(
+      '',
+      `${index + 1}. ${step.nodeLabel || step.nodeId || '-'} (${step.nodeType || '-'})`,
+      `   状态: ${designerStepStatusText(step.status)} / ${step.durationMs}ms`,
+      `   节点 ID: ${step.nodeId || '-'}`,
+      `   页面: ${step.pageUrl || '-'}`,
+    )
+    if (step.error) lines.push(`   错误: ${step.error}`)
+    lines.push(`   输入: ${formatLogJson(step.input || {})}`)
+    lines.push(`   输出: ${formatLogJson(step.output || {})}`)
+  })
+  return lines.join('\n')
+}
+
+function csvCell(value: string): string {
+  return `"${String(value ?? '').replace(/"/g, '""')}"`
+}
+
 function downloadJsonFile(fileName: string, value: unknown) {
   const data = JSON.stringify(value, null, 2)
-  const blob = new Blob([data], { type: 'application/json;charset=utf-8' })
+  downloadTextFile(fileName, data, 'application/json;charset=utf-8')
+}
+
+function downloadTextFile(fileName: string, data: string, contentType: string) {
+  const blob = new Blob([data], { type: contentType })
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
@@ -7930,6 +8299,19 @@ function downloadJsonFile(fileName: string, value: unknown) {
 
 function sanitizeFileSegment(value: string): string {
   return value.replace(/[\\/:*?"<>|]+/g, '-').slice(0, 80) || 'log'
+}
+
+function normalizeDesignerLogExportFormat(value: string): DesignerExportFormat {
+  if (value === 'csv' || value === 'plain-text') return value
+  return 'json'
+}
+
+function localDateTimeInputToISOString(value: string): string {
+  const text = value.trim()
+  if (!text) return ''
+  const date = new Date(text)
+  if (!Number.isFinite(date.getTime())) return text
+  return date.toISOString()
 }
 
 function normalizeDesignerSettingsForm(value: Record<string, unknown> | undefined): DesignerSettingsForm {

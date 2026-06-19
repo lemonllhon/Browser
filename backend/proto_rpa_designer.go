@@ -187,6 +187,8 @@ func (a *App) handleProtoRpaDesignerRunHistoryPrune(ctx context.Context, request
 	result, err := a.RpaDesignerRunHistoryPrune(RpaDesignerRunHistoryPruneInput{
 		WorkflowID: input.WorkflowID,
 		Keep:       int(input.Keep),
+		Status:     input.Status,
+		Before:     input.Before,
 	})
 	if err != nil {
 		return nil, protoRpaDesignerOperationError("清理 Designer 运行历史失败", err)
@@ -266,6 +268,8 @@ func (a *App) handleProtoRpaDesignerStorageVersionPrune(ctx context.Context, req
 	result, err := a.RpaDesignerStorageVersionPrune(RpaDesignerStorageVersionPruneInput{
 		WorkflowID: input.WorkflowID,
 		Keep:       int(input.Keep),
+		Source:     input.Source,
+		Before:     input.Before,
 	})
 	if err != nil {
 		return nil, protoRpaDesignerOperationError("清理 Designer 存储版本失败", err)

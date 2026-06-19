@@ -175,6 +175,12 @@ export type ProtoRpaDesignerRunHistoryFilter = {
   limit?: number
 }
 
+export type ProtoRpaDesignerRunPruneFilter = {
+  keep?: number
+  status?: ProtoRpaDesignerRunStatus | 'all' | ''
+  before?: string
+}
+
 export type ProtoRpaDesignerStorageSnapshot = {
   workflowId: string
   storage: Record<string, unknown>
@@ -189,6 +195,12 @@ export type ProtoRpaDesignerStorageVersionItem = {
   sourceId: string
   storageSize: number
   createdAt: string
+}
+
+export type ProtoRpaDesignerStorageVersionPruneFilter = {
+  keep?: number
+  source?: string
+  before?: string
 }
 
 export type ProtoRpaDesignerSettings = {
@@ -301,10 +313,11 @@ export async function getRpaDesignerRunHistory(runId: string): Promise<ProtoRpaD
   return parsed ? normalizeDesignerRunResult(parsed) : null
 }
 
-export async function pruneRpaDesignerRunHistory(workflowId: string, keep = 50): Promise<number> {
+export async function pruneRpaDesignerRunHistory(workflowId: string, filter: number | ProtoRpaDesignerRunPruneFilter = 50): Promise<number> {
+  const normalizedFilter = typeof filter === 'number' ? { keep: filter } : filter
   const payload = await rpaDesignerProtoClient.request(
     METHOD_RPA_DESIGNER_RUN_HISTORY_PRUNE,
-    encodeRpaDesignerRunHistoryPruneRequest({ workflowId, keep }),
+    encodeRpaDesignerRunHistoryPruneRequest({ workflowId, keep: normalizedFilter.keep || 50, status: normalizedFilter.status || '', before: normalizedFilter.before || '' }),
   )
   const parsed = parseDesignerJsonResponse<{ deleted?: number }>(payload, { deleted: 0 })
   return Number(parsed.deleted || 0)
@@ -343,10 +356,11 @@ export async function restoreRpaDesignerStorageVersion(workflowId: string, versi
   return normalizeDesignerStorageSnapshot(parseDesignerJsonResponse<Partial<ProtoRpaDesignerStorageSnapshot>>(payload, {}))
 }
 
-export async function pruneRpaDesignerStorageVersions(workflowId: string, keep = 20): Promise<number> {
+export async function pruneRpaDesignerStorageVersions(workflowId: string, filter: number | ProtoRpaDesignerStorageVersionPruneFilter = 20): Promise<number> {
+  const normalizedFilter = typeof filter === 'number' ? { keep: filter } : filter
   const payload = await rpaDesignerProtoClient.request(
     METHOD_RPA_DESIGNER_STORAGE_VERSION_PRUNE,
-    encodeRpaDesignerStorageVersionPruneRequest({ workflowId, keep }),
+    encodeRpaDesignerStorageVersionPruneRequest({ workflowId, keep: normalizedFilter.keep || 20, source: normalizedFilter.source || '', before: normalizedFilter.before || '' }),
   )
   const parsed = parseDesignerJsonResponse<{ deleted?: number }>(payload, { deleted: 0 })
   return Number(parsed.deleted || 0)
@@ -507,10 +521,12 @@ export function encodeRpaDesignerRunHistoryGetRequest(message: { runId: string }
   return encodeStringField(1, message.runId)
 }
 
-export function encodeRpaDesignerRunHistoryPruneRequest(message: { workflowId: string; keep: number }): Uint8Array {
+export function encodeRpaDesignerRunHistoryPruneRequest(message: { workflowId: string; keep: number; status?: string; before?: string }): Uint8Array {
   return concatBytes([
     encodeStringField(1, message.workflowId),
     encodeInt32Field(2, message.keep),
+    encodeStringField(3, message.status || ''),
+    encodeStringField(4, message.before || ''),
   ])
 }
 
@@ -540,10 +556,12 @@ export function encodeRpaDesignerStorageVersionRestoreRequest(message: { workflo
   ])
 }
 
-export function encodeRpaDesignerStorageVersionPruneRequest(message: { workflowId: string; keep: number }): Uint8Array {
+export function encodeRpaDesignerStorageVersionPruneRequest(message: { workflowId: string; keep: number; source?: string; before?: string }): Uint8Array {
   return concatBytes([
     encodeStringField(1, message.workflowId),
     encodeInt32Field(2, message.keep),
+    encodeStringField(3, message.source || ''),
+    encodeStringField(4, message.before || ''),
   ])
 }
 

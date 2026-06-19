@@ -5,6 +5,10 @@ import (
 	"ant-chrome/backend/internal/transport/protoipc"
 	"bytes"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	cryptorand "crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/csv"
 	"encoding/json"
@@ -61,6 +65,8 @@ type RpaDesignerRunIDInput struct {
 type RpaDesignerRunHistoryPruneInput struct {
 	WorkflowID string `json:"workflowId"`
 	Keep       int    `json:"keep"`
+	Status     string `json:"status"`
+	Before     string `json:"before"`
 }
 
 type RpaDesignerStorageSnapshotInput struct {
@@ -86,6 +92,8 @@ type RpaDesignerStorageVersionRestoreInput struct {
 type RpaDesignerStorageVersionPruneInput struct {
 	WorkflowID string `json:"workflowId"`
 	Keep       int    `json:"keep"`
+	Source     string `json:"source"`
+	Before     string `json:"before"`
 }
 
 type RpaDesignerSettingsInput struct {
@@ -336,6 +344,7 @@ type rpaDesignerRunContext struct {
 	LastOutput  map[string]interface{}
 	LastOK      bool
 	WorkflowID  string
+	Settings    map[string]interface{}
 	CallStack   []string
 	InlineDepth int
 }
@@ -620,6 +629,7 @@ func (a *App) RpaDesignerRun(ctx context.Context, input RpaDesignerRunInput) (*R
 		LastOutput: map[string]interface{}{},
 		LastOK:     true,
 		WorkflowID: workflowID,
+		Settings:   settings,
 		CallStack:  rpaDesignerInitialCallStack(workflowID),
 	}
 	for key, value := range definition.Variables {
@@ -812,8 +822,8 @@ func (a *App) persistRpaDesignerRunResult(result *RpaDesignerRunResult) {
 	if err != nil {
 		return
 	}
-	resultJSON := rpaDesignerMarshalJSON(result, "{}")
-	storageJSON := rpaDesignerMarshalJSON(rpaDesignerStorageFromVariables(result.Variables), "{}")
+	resultJSON := rpaDesignerMarshalJSON(rpaDesignerSanitizeCredentialValue(result), "{}")
+	storageJSON := rpaDesignerMarshalJSON(a.rpaDesignerProtectStorage(result.WorkflowID, rpaDesignerStorageFromVariables(result.Variables)), "{}")
 	_, _ = dao.SaveDesignerRun(rpa.DesignerRunInput{
 		RunID:       result.RunID,
 		WorkflowID:  result.WorkflowID,
@@ -865,7 +875,12 @@ func (a *App) RpaDesignerRunHistoryPrune(input RpaDesignerRunHistoryPruneInput) 
 	if err != nil {
 		return nil, err
 	}
-	deleted, err := dao.PruneDesignerRuns(workflowID, input.Keep)
+	deleted, err := dao.PruneDesignerRunsFiltered(rpa.DesignerRunPruneFilter{
+		WorkflowID: workflowID,
+		Keep:       input.Keep,
+		Status:     input.Status,
+		Before:     input.Before,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -915,6 +930,7 @@ func (a *App) RpaDesignerStorageSnapshotGet(input RpaDesignerStorageSnapshotInpu
 	if strings.TrimSpace(snapshot.StorageJSON) != "" {
 		_ = json.Unmarshal([]byte(snapshot.StorageJSON), &storage)
 	}
+	storage = a.rpaDesignerUnprotectStorage(workflowID, storage)
 	return &RpaDesignerStorageSnapshotResult{
 		WorkflowID:   snapshot.WorkflowID,
 		Storage:      storage,
@@ -929,7 +945,7 @@ func (a *App) RpaDesignerStorageSnapshotSave(input RpaDesignerStorageSnapshotSav
 		return nil, fmt.Errorf("工作流 ID 不能为空")
 	}
 	storage := normalizeRpaDesignerStorage(input.Storage)
-	storageJSON := rpaDesignerMarshalJSON(storage, "{}")
+	storageJSON := rpaDesignerMarshalJSON(a.rpaDesignerProtectStorage(workflowID, storage), "{}")
 	dao, err := a.ensureRpaDAO()
 	if err != nil {
 		return nil, err
@@ -995,7 +1011,12 @@ func (a *App) RpaDesignerStorageVersionPrune(input RpaDesignerStorageVersionPrun
 	if err != nil {
 		return nil, err
 	}
-	deleted, err := dao.PruneDesignerStorageVersions(workflowID, input.Keep)
+	deleted, err := dao.PruneDesignerStorageVersionsFiltered(rpa.DesignerStorageVersionPruneFilter{
+		WorkflowID: workflowID,
+		Keep:       input.Keep,
+		Source:     input.Source,
+		Before:     input.Before,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -1691,6 +1712,7 @@ func (a *App) rpaDesignerInitialStorageVariables(workflowID string) (map[string]
 	if err := json.Unmarshal([]byte(snapshot.StorageJSON), &storage); err != nil {
 		return nil, fmt.Errorf("Designer 存储快照解析失败: %w", err)
 	}
+	storage = a.rpaDesignerUnprotectStorage(workflowID, storage)
 	return rpaDesignerVariablesFromStorage(storage), nil
 }
 
@@ -1826,6 +1848,205 @@ func normalizeRpaDesignerSettings(settings map[string]interface{}) map[string]in
 		"logRetention":            clampInt(intFromAnyWithDefault(settings["logRetention"], 50), 1, 500),
 		"storageVersionRetention": clampInt(intFromAnyWithDefault(settings["storageVersionRetention"], 20), 1, 200),
 	}
+}
+
+func (a *App) rpaDesignerProtectStorage(workflowID string, storage map[string]interface{}) map[string]interface{} {
+	normalized := normalizeRpaDesignerStorage(storage)
+	credentials := anyMapFromAny(normalized["credentials"])
+	if len(credentials) == 0 {
+		return normalized
+	}
+	plain, err := json.Marshal(credentials)
+	if err != nil {
+		return normalized
+	}
+	protectedPayload, err := rpaDesignerEncryptLocalPayload(workflowID, plain)
+	if err != nil {
+		return normalized
+	}
+	protected := rpaDesignerDeepCloneMap(normalized)
+	keys := rpaDesignerCredentialKeys(credentials)
+	protected["credentials"] = map[string]interface{}{}
+	protected["protectedCredentials"] = protectedPayload
+	protected["credentialMeta"] = map[string]interface{}{
+		"protected": true,
+		"scheme":    "local-aes-gcm-v1",
+		"keys":      keys,
+		"count":     len(keys),
+	}
+	allVariables := anyMapFromAny(protected["allVariables"])
+	allVariables["__credentials"] = map[string]interface{}{
+		"protected": true,
+		"scheme":    "local-aes-gcm-v1",
+		"keys":      keys,
+		"count":     len(keys),
+	}
+	protected["allVariables"] = allVariables
+	return protected
+}
+
+func (a *App) rpaDesignerUnprotectStorage(workflowID string, storage map[string]interface{}) map[string]interface{} {
+	if storage == nil {
+		return normalizeRpaDesignerStorage(nil)
+	}
+	protected := anyMapFromAny(storage["protectedCredentials"])
+	if len(protected) == 0 {
+		return normalizeRpaDesignerStorage(storage)
+	}
+	plain, err := rpaDesignerDecryptLocalPayload(workflowID, protected)
+	if err != nil {
+		return normalizeRpaDesignerStorage(storage)
+	}
+	credentials := map[string]interface{}{}
+	if err := json.Unmarshal(plain, &credentials); err != nil {
+		return normalizeRpaDesignerStorage(storage)
+	}
+	unprotected := rpaDesignerDeepCloneMap(storage)
+	unprotected["credentials"] = credentials
+	allVariables := anyMapFromAny(unprotected["allVariables"])
+	allVariables["__credentials"] = credentials
+	unprotected["allVariables"] = allVariables
+	delete(unprotected, "protectedCredentials")
+	return normalizeRpaDesignerStorage(unprotected)
+}
+
+func rpaDesignerEncryptLocalPayload(workflowID string, plain []byte) (map[string]interface{}, error) {
+	block, err := aes.NewCipher(rpaDesignerLocalCredentialKey(workflowID))
+	if err != nil {
+		return nil, err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := io.ReadFull(cryptorand.Reader, nonce); err != nil {
+		return nil, err
+	}
+	ciphertext := gcm.Seal(nil, nonce, plain, nil)
+	return map[string]interface{}{
+		"version":    1,
+		"scheme":     "local-aes-gcm-v1",
+		"nonce":      base64.StdEncoding.EncodeToString(nonce),
+		"ciphertext": base64.StdEncoding.EncodeToString(ciphertext),
+	}, nil
+}
+
+func rpaDesignerDecryptLocalPayload(workflowID string, envelope map[string]interface{}) ([]byte, error) {
+	if strings.TrimSpace(stringFromAny(envelope["scheme"])) != "local-aes-gcm-v1" {
+		return nil, fmt.Errorf("不支持的凭据保护格式")
+	}
+	nonce, err := base64.StdEncoding.DecodeString(strings.TrimSpace(stringFromAny(envelope["nonce"])))
+	if err != nil {
+		return nil, err
+	}
+	ciphertext, err := base64.StdEncoding.DecodeString(strings.TrimSpace(stringFromAny(envelope["ciphertext"])))
+	if err != nil {
+		return nil, err
+	}
+	block, err := aes.NewCipher(rpaDesignerLocalCredentialKey(workflowID))
+	if err != nil {
+		return nil, err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	return gcm.Open(nil, nonce, ciphertext, nil)
+}
+
+func rpaDesignerLocalCredentialKey(workflowID string) []byte {
+	hostname, _ := os.Hostname()
+	configDir, _ := os.UserConfigDir()
+	seed := strings.Join([]string{
+		"trace-browser-rpa-designer-credentials-v1",
+		strings.TrimSpace(hostname),
+		strings.TrimSpace(configDir),
+		strings.TrimSpace(workflowID),
+	}, "|")
+	sum := sha256.Sum256([]byte(seed))
+	return sum[:]
+}
+
+func rpaDesignerCredentialKeys(credentials map[string]interface{}) []string {
+	keys := make([]string, 0, len(credentials))
+	for key := range credentials {
+		if strings.TrimSpace(key) != "" {
+			keys = append(keys, key)
+		}
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func rpaDesignerSanitizeCredentialValue(value interface{}) interface{} {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return value
+	}
+	var decoded interface{}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return value
+	}
+	return rpaDesignerSanitizeCredentialDecoded(decoded)
+}
+
+func rpaDesignerSanitizeCredentialDecoded(value interface{}) interface{} {
+	switch typed := value.(type) {
+	case map[string]interface{}:
+		out := map[string]interface{}{}
+		for key, entry := range typed {
+			if key == "credentials" || key == "__credentials" {
+				credentialMap := anyMapFromAny(entry)
+				out[key] = map[string]interface{}{
+					"protected": true,
+					"keys":      rpaDesignerCredentialKeys(credentialMap),
+					"count":     len(credentialMap),
+				}
+				continue
+			}
+			out[key] = rpaDesignerSanitizeCredentialDecoded(entry)
+		}
+		return out
+	case []interface{}:
+		out := make([]interface{}, 0, len(typed))
+		for _, item := range typed {
+			out = append(out, rpaDesignerSanitizeCredentialDecoded(item))
+		}
+		return out
+	default:
+		return value
+	}
+}
+
+func rpaDesignerDeepCloneMap(input map[string]interface{}) map[string]interface{} {
+	if input == nil {
+		return map[string]interface{}{}
+	}
+	data, err := json.Marshal(input)
+	if err != nil {
+		out := map[string]interface{}{}
+		for key, value := range input {
+			out[key] = value
+		}
+		return out
+	}
+	out := map[string]interface{}{}
+	if err := json.Unmarshal(data, &out); err != nil {
+		return map[string]interface{}{}
+	}
+	return out
+}
+
+func rpaDesignerSettingString(runCtx *rpaDesignerRunContext, key string, fallback string) string {
+	if runCtx == nil || runCtx.Settings == nil {
+		return fallback
+	}
+	value := strings.TrimSpace(stringFromAny(runCtx.Settings[key]))
+	if value == "" {
+		return fallback
+	}
+	return value
 }
 
 func enumString(value any, fallback string, allowed []string) string {
@@ -2019,7 +2240,7 @@ func (a *App) executeRpaDesignerNode(ctx context.Context, session *rpaDesignerTa
 	case "handle-dialog":
 		return a.rpaDesignerRunHandleDialog(ctx, session, node.Config)
 	case "handle-download":
-		return a.rpaDesignerRunHandleDownload(ctx, session, node.Config)
+		return a.rpaDesignerRunHandleDownload(ctx, session, node.Config, runCtx)
 	case "cookie":
 		return a.rpaDesignerRunCookie(ctx, session, node.Config)
 	case "event-click", "link":
@@ -2045,7 +2266,7 @@ func (a *App) executeRpaDesignerNode(ctx context.Context, session *rpaDesignerTa
 	case "hover-element":
 		return a.rpaDesignerRunHoverElement(ctx, session, node.Config)
 	case "save-assets":
-		return a.rpaDesignerRunSaveAssets(ctx, session, node.Config)
+		return a.rpaDesignerRunSaveAssets(ctx, session, node.Config, runCtx)
 	case "press-key":
 		return a.rpaDesignerRunPressKey(ctx, session, node.Config)
 	case "create-element":
@@ -2053,7 +2274,7 @@ func (a *App) executeRpaDesignerNode(ctx context.Context, session *rpaDesignerTa
 	case "webhook":
 		return rpaDesignerRunHTTP(ctx, node.Config)
 	case "take-screenshot":
-		return rpaDesignerRunScreenshot(session, node.Config)
+		return rpaDesignerRunScreenshot(session, node.Config, runCtx)
 	case "conditions":
 		return a.rpaDesignerRunConditions(ctx, session, node.Config, runCtx)
 	case "repeat-task":
@@ -2140,6 +2361,7 @@ func (a *App) rpaDesignerRunExecuteWorkflow(ctx context.Context, session *rpaDes
 		LastOutput:  map[string]interface{}{},
 		LastOK:      true,
 		WorkflowID:  workflowID,
+		Settings:    runCtx.Settings,
 		CallStack:   append(rpaDesignerCopyStringSlice(runCtx.CallStack), workflowID),
 		InlineDepth: runCtx.InlineDepth + 1,
 	}
@@ -2234,6 +2456,7 @@ func (a *App) rpaDesignerRunBlocksGroup(ctx context.Context, session *rpaDesigne
 		LastOutput:  cloneInterfaceMap(runCtx.LastOutput),
 		LastOK:      runCtx.LastOK,
 		WorkflowID:  runCtx.WorkflowID,
+		Settings:    runCtx.Settings,
 		CallStack:   rpaDesignerCopyStringSlice(runCtx.CallStack),
 		InlineDepth: runCtx.InlineDepth + 1,
 	}
@@ -2841,9 +3064,20 @@ func (a *App) rpaDesignerRunHandleDialog(ctx context.Context, session *rpaDesign
 	return output, nil
 }
 
-func (a *App) rpaDesignerRunHandleDownload(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any) (map[string]interface{}, error) {
+func (a *App) rpaDesignerRunHandleDownload(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	saveMode := rpaDesignerSettingString(runCtx, "downloadSaveMode", "browser-default")
+	if saveMode != "workflow-downloads" {
+		return map[string]interface{}{
+			"ok":          true,
+			"saveMode":    saveMode,
+			"waited":      false,
+			"saved":       false,
+			"message":     "当前设置使用浏览器默认下载策略；如需等待文件、重命名或输出路径，请在 Designer 设置中选择工作流下载目录。",
+			"browserMode": "default",
+		}, nil
 	}
 	downloadDir, err := rpaDesignerDownloadDir()
 	if err != nil {
@@ -2864,8 +3098,10 @@ func (a *App) rpaDesignerRunHandleDownload(ctx context.Context, session *rpaDesi
 	}
 	output := map[string]interface{}{
 		"ok":          true,
+		"saveMode":    saveMode,
 		"downloadDir": downloadDir,
 		"waited":      false,
+		"saved":       false,
 	}
 	if !rpaDesignerConfigBool(config, "waitForDownload", true) {
 		output["message"] = "已设置下载目录，未等待文件完成"
@@ -2888,6 +3124,7 @@ func (a *App) rpaDesignerRunHandleDownload(ctx context.Context, session *rpaDesi
 		finalPath = renamed
 	}
 	output["waited"] = true
+	output["saved"] = true
 	output["filePath"] = finalPath
 	output["filename"] = filepath.Base(finalPath)
 	variableName := strings.TrimSpace(rpaDesignerConfigString(config, "variableName", ""))
@@ -3184,7 +3421,7 @@ func (a *App) rpaDesignerRunHoverElement(ctx context.Context, session *rpaDesign
 	return output, nil
 }
 
-func (a *App) rpaDesignerRunSaveAssets(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any) (map[string]interface{}, error) {
+func (a *App) rpaDesignerRunSaveAssets(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
 	if strings.TrimSpace(rpaDesignerConfigString(config, "type", "element")) != "url" {
 		if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.Target.WebSocketURL, config); err != nil {
 			return nil, err
@@ -3208,6 +3445,20 @@ func (a *App) rpaDesignerRunSaveAssets(ctx context.Context, session *rpaDesigner
 	}
 	for key, val := range asset {
 		output[key] = val
+	}
+	output["saveMode"] = rpaDesignerSettingString(runCtx, "downloadSaveMode", "browser-default")
+	if output["saveMode"] == "workflow-downloads" {
+		fileName := strings.TrimSpace(rpaDesignerConfigString(config, "filename", ""))
+		if fileName == "" {
+			fileName = rpaDesignerFilenameFromURL(resourceURL, "asset")
+		}
+		savedPath, saveErr := rpaDesignerWriteBase64DownloadFile(stringFromAny(asset["dataBase64"]), fileName, stringFromAny(asset["contentType"]), rpaDesignerConfigString(config, "onConflict", "uniquify"))
+		if saveErr != nil {
+			return output, saveErr
+		}
+		output["savedToFile"] = true
+		output["filePath"] = savedPath
+		output["filename"] = filepath.Base(savedPath)
 	}
 	variableName := strings.TrimSpace(rpaDesignerConfigString(config, "variableName", ""))
 	if variableName != "" {
@@ -3315,7 +3566,7 @@ func rpaDesignerRunHTTP(ctx context.Context, config map[string]any) (map[string]
 	return output, nil
 }
 
-func rpaDesignerRunScreenshot(session *rpaDesignerTargetSession, config map[string]any) (map[string]interface{}, error) {
+func rpaDesignerRunScreenshot(session *rpaDesignerTargetSession, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
 	format := strings.ToLower(strings.TrimSpace(rpaDesignerConfigString(config, "ext", "png")))
 	if format == "jpg" {
 		format = "jpeg"
@@ -3335,8 +3586,32 @@ func rpaDesignerRunScreenshot(session *rpaDesignerTargetSession, config map[stri
 	output := map[string]interface{}{
 		"ok":          true,
 		"format":      format,
+		"saveMode":    rpaDesignerSettingString(runCtx, "screenshotSaveMode", "step-output"),
 		"base64Bytes": len(data),
 		"preview":     rpaDesignerTruncate(data, 120),
+	}
+	if output["saveMode"] == "downloads" {
+		name := strings.TrimSpace(rpaDesignerConfigString(config, "fileName", ""))
+		if name == "" {
+			name = fmt.Sprintf("screenshot-%d", time.Now().UnixNano())
+		}
+		ext := "." + format
+		if format == "jpeg" {
+			ext = ".jpg"
+		}
+		if !strings.HasSuffix(strings.ToLower(name), ext) {
+			name += ext
+		}
+		savedPath, saveErr := rpaDesignerWriteBase64DownloadFile(data, name, "image/"+format, rpaDesignerConfigString(config, "onConflict", "uniquify"))
+		if saveErr != nil {
+			return output, saveErr
+		}
+		output["savedToFile"] = true
+		output["filePath"] = savedPath
+		output["filename"] = filepath.Base(savedPath)
+		delete(output, "preview")
+	} else {
+		output["savedToFile"] = false
 	}
 	variableName := strings.TrimSpace(rpaDesignerConfigString(config, "variableName", ""))
 	if variableName != "" {
@@ -6150,6 +6425,78 @@ func rpaDesignerDownloadDir() (string, error) {
 		return "", fmt.Errorf("创建 RPA 下载目录失败: %w", err)
 	}
 	return dir, nil
+}
+
+func rpaDesignerWriteBase64DownloadFile(dataBase64 string, filename string, contentType string, onConflict string) (string, error) {
+	body, err := base64.StdEncoding.DecodeString(strings.TrimSpace(dataBase64))
+	if err != nil {
+		return "", fmt.Errorf("解码文件内容失败: %w", err)
+	}
+	dir, err := rpaDesignerDownloadDir()
+	if err != nil {
+		return "", err
+	}
+	filename = rpaDesignerSafeFilename(filename)
+	if filename == "" {
+		filename = fmt.Sprintf("rpa-file-%d", time.Now().UnixNano())
+	}
+	if filepath.Ext(filename) == "" {
+		filename += rpaDesignerExtensionFromContentType(contentType, ".bin")
+	}
+	target := filepath.Join(dir, filename)
+	if _, err := os.Stat(target); err == nil {
+		switch strings.TrimSpace(onConflict) {
+		case "overwrite":
+			if err := os.Remove(target); err != nil {
+				return "", err
+			}
+		default:
+			target = rpaDesignerUniquePath(target)
+		}
+	}
+	if err := os.WriteFile(target, body, 0644); err != nil {
+		return "", err
+	}
+	return target, nil
+}
+
+func rpaDesignerFilenameFromURL(rawURL string, fallback string) string {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err == nil {
+		name := rpaDesignerSafeFilename(filepath.Base(parsed.Path))
+		if name != "" && name != "." {
+			return name
+		}
+	}
+	if strings.TrimSpace(fallback) != "" {
+		return fallback
+	}
+	return fmt.Sprintf("asset-%d", time.Now().UnixNano())
+}
+
+func rpaDesignerExtensionFromContentType(contentType string, fallback string) string {
+	lower := strings.ToLower(strings.TrimSpace(strings.Split(contentType, ";")[0]))
+	switch lower {
+	case "image/png":
+		return ".png"
+	case "image/jpeg", "image/jpg":
+		return ".jpg"
+	case "image/webp":
+		return ".webp"
+	case "image/gif":
+		return ".gif"
+	case "text/html":
+		return ".html"
+	case "text/plain":
+		return ".txt"
+	case "application/json":
+		return ".json"
+	default:
+		if fallback != "" {
+			return fallback
+		}
+		return ".bin"
+	}
 }
 
 func rpaDesignerDownloadSnapshot(dir string) map[string]rpaDesignerDownloadFileInfo {

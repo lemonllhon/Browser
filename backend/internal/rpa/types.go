@@ -147,6 +147,13 @@ type DesignerRunListFilter struct {
 	Limit      int
 }
 
+type DesignerRunPruneFilter struct {
+	WorkflowID string
+	Keep       int
+	Status     string
+	Before     string
+}
+
 type DesignerStorageSnapshot struct {
 	WorkflowID   string
 	StorageJSON  string
@@ -160,6 +167,13 @@ type DesignerStorageInput struct {
 	UpdatedRunID string
 	UpdatedAt    string
 	Source       string
+}
+
+type DesignerStorageVersionPruneFilter struct {
+	WorkflowID string
+	Keep       int
+	Source     string
+	Before     string
 }
 
 type DesignerStorageVersionRecord struct {

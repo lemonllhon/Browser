@@ -496,10 +496,35 @@ func (d *SQLiteDAO) RestoreDesignerStorageVersion(workflowID string, versionID s
 }
 
 func (d *SQLiteDAO) PruneDesignerStorageVersions(workflowID string, keep int) (int64, error) {
-	workflowID = strings.TrimSpace(workflowID)
+	return d.PruneDesignerStorageVersionsFiltered(DesignerStorageVersionPruneFilter{WorkflowID: workflowID, Keep: keep})
+}
+
+func (d *SQLiteDAO) PruneDesignerStorageVersionsFiltered(filter DesignerStorageVersionPruneFilter) (int64, error) {
+	workflowID := strings.TrimSpace(filter.WorkflowID)
 	if workflowID == "" {
 		return 0, fmt.Errorf("RPA 工作流 ID 不能为空")
 	}
+	source := normalizeDesignerStorageVersionSource(filter.Source)
+	before := strings.TrimSpace(filter.Before)
+	if source != "" || before != "" {
+		query := `DELETE FROM rpa_designer_storage_versions WHERE workflow_id = ?`
+		args := []interface{}{workflowID}
+		if source != "" {
+			query += ` AND source = ?`
+			args = append(args, source)
+		}
+		if before != "" {
+			query += ` AND created_at < ?`
+			args = append(args, before)
+		}
+		result, err := d.db.Exec(query, args...)
+		if err != nil {
+			return 0, fmt.Errorf("按条件清理 Designer 存储版本失败: %w", err)
+		}
+		affected, _ := result.RowsAffected()
+		return affected, nil
+	}
+	keep := filter.Keep
 	if keep <= 0 {
 		keep = 20
 	}
@@ -584,10 +609,35 @@ func (d *SQLiteDAO) ListDesignerRunsFiltered(filter DesignerRunListFilter) ([]De
 }
 
 func (d *SQLiteDAO) PruneDesignerRuns(workflowID string, keep int) (int64, error) {
-	workflowID = strings.TrimSpace(workflowID)
+	return d.PruneDesignerRunsFiltered(DesignerRunPruneFilter{WorkflowID: workflowID, Keep: keep})
+}
+
+func (d *SQLiteDAO) PruneDesignerRunsFiltered(filter DesignerRunPruneFilter) (int64, error) {
+	workflowID := strings.TrimSpace(filter.WorkflowID)
 	if workflowID == "" {
 		return 0, fmt.Errorf("RPA 工作流 ID 不能为空")
 	}
+	status := normalizeDesignerRunHistoryStatus(filter.Status)
+	before := strings.TrimSpace(filter.Before)
+	if status != "" || before != "" {
+		query := `DELETE FROM rpa_designer_runs WHERE workflow_id = ?`
+		args := []interface{}{workflowID}
+		if status != "" {
+			query += ` AND status = ?`
+			args = append(args, status)
+		}
+		if before != "" {
+			query += ` AND created_at < ?`
+			args = append(args, before)
+		}
+		result, err := d.db.Exec(query, args...)
+		if err != nil {
+			return 0, fmt.Errorf("按条件清理 Designer 运行历史失败: %w", err)
+		}
+		affected, _ := result.RowsAffected()
+		return affected, nil
+	}
+	keep := filter.Keep
 	if keep <= 0 {
 		keep = 50
 	}
@@ -1513,6 +1563,15 @@ func normalizeDesignerRunHistoryStatus(value string) string {
 		return RunStatusRunning
 	case "paused":
 		return "paused"
+	default:
+		return ""
+	}
+}
+
+func normalizeDesignerStorageVersionSource(value string) string {
+	switch strings.TrimSpace(value) {
+	case "run", "manual", "restore", "import":
+		return strings.TrimSpace(value)
 	default:
 		return ""
 	}

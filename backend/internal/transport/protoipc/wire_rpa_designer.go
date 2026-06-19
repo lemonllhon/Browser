@@ -81,6 +81,8 @@ type RpaDesignerRunHistoryGetRequest struct {
 type RpaDesignerRunHistoryPruneRequest struct {
 	WorkflowID string
 	Keep       int32
+	Status     string
+	Before     string
 }
 
 type RpaDesignerStorageSnapshotGetRequest struct {
@@ -106,6 +108,8 @@ type RpaDesignerStorageVersionRestoreRequest struct {
 type RpaDesignerStorageVersionPruneRequest struct {
 	WorkflowID string
 	Keep       int32
+	Source     string
+	Before     string
 }
 
 type RpaDesignerSettingsGetRequest struct {
@@ -412,6 +416,8 @@ func EncodeRpaDesignerRunHistoryPruneRequest(message RpaDesignerRunHistoryPruneR
 	var out []byte
 	out = appendStringField(out, 1, message.WorkflowID)
 	out = appendInt32Field(out, 2, message.Keep)
+	out = appendStringField(out, 3, message.Status)
+	out = appendStringField(out, 4, message.Before)
 	return out
 }
 
@@ -426,6 +432,14 @@ func DecodeRpaDesignerRunHistoryPruneRequest(payload []byte) (RpaDesignerRunHist
 		case 2:
 			number, err := consumeVarintValue(wireType, value)
 			result.Keep = int32(number)
+			return err
+		case 3:
+			text, err := consumeStringValue(wireType, value)
+			result.Status = text
+			return err
+		case 4:
+			text, err := consumeStringValue(wireType, value)
+			result.Before = text
 			return err
 		default:
 			return nil
@@ -581,6 +595,8 @@ func EncodeRpaDesignerStorageVersionPruneRequest(message RpaDesignerStorageVersi
 	var out []byte
 	out = appendStringField(out, 1, message.WorkflowID)
 	out = appendInt32Field(out, 2, message.Keep)
+	out = appendStringField(out, 3, message.Source)
+	out = appendStringField(out, 4, message.Before)
 	return out
 }
 
@@ -595,6 +611,14 @@ func DecodeRpaDesignerStorageVersionPruneRequest(payload []byte) (RpaDesignerSto
 		case 2:
 			number, err := consumeVarintValue(wireType, value)
 			result.Keep = int32(number)
+			return err
+		case 3:
+			text, err := consumeStringValue(wireType, value)
+			result.Source = text
+			return err
+		case 4:
+			text, err := consumeStringValue(wireType, value)
+			result.Before = text
 			return err
 		default:
 			return nil

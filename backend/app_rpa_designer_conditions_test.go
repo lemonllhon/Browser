@@ -4,6 +4,7 @@ import (
 	"ant-chrome/backend/internal/database"
 	"ant-chrome/backend/internal/rpa"
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -94,6 +95,62 @@ func TestNormalizeRpaDesignerStorageBuildsAllVariables(t *testing.T) {
 	}
 	if globalData, ok := restored["__globalData"].(map[string]interface{}); !ok || globalData["tenant"] != "demo" {
 		t.Fatalf("restored variables missing __globalData: %#v", restored)
+	}
+}
+
+func TestRpaDesignerProtectStorageEncryptsAndRestoresCredentials(t *testing.T) {
+	app := &App{}
+	storage := normalizeRpaDesignerStorage(map[string]interface{}{
+		"variables": map[string]interface{}{
+			"orderId": "A-100",
+		},
+		"credentials": map[string]interface{}{
+			"apiToken": "secret-token",
+			"account": map[string]interface{}{
+				"password": "secret-password",
+			},
+		},
+	})
+
+	protected := app.rpaDesignerProtectStorage("workflow-credentials", storage)
+	protectedJSON, err := json.Marshal(protected)
+	if err != nil {
+		t.Fatalf("marshal protected storage: %v", err)
+	}
+	protectedText := string(protectedJSON)
+	if strings.Contains(protectedText, "secret-token") || strings.Contains(protectedText, "secret-password") {
+		t.Fatalf("protected storage leaked credential values: %s", protectedText)
+	}
+	if _, ok := protected["protectedCredentials"].(map[string]interface{}); !ok {
+		t.Fatalf("protected storage missing encrypted credential payload: %#v", protected)
+	}
+
+	restored := app.rpaDesignerUnprotectStorage("workflow-credentials", protected)
+	credentials := anyMapFromAny(restored["credentials"])
+	if credentials["apiToken"] != "secret-token" {
+		t.Fatalf("credential was not restored: %#v", credentials)
+	}
+	account := anyMapFromAny(credentials["account"])
+	if account["password"] != "secret-password" {
+		t.Fatalf("nested credential was not restored: %#v", credentials)
+	}
+
+	sanitized := rpaDesignerSanitizeCredentialValue(map[string]interface{}{
+		"variables": map[string]interface{}{
+			"__credentials": credentials,
+		},
+		"credentials": credentials,
+	})
+	sanitizedJSON, err := json.Marshal(sanitized)
+	if err != nil {
+		t.Fatalf("marshal sanitized storage: %v", err)
+	}
+	sanitizedText := string(sanitizedJSON)
+	if strings.Contains(sanitizedText, "secret-token") || strings.Contains(sanitizedText, "secret-password") {
+		t.Fatalf("sanitized value leaked credential values: %s", sanitizedText)
+	}
+	if !strings.Contains(sanitizedText, `"protected":true`) {
+		t.Fatalf("sanitized value should include protected marker: %s", sanitizedText)
 	}
 }
 
