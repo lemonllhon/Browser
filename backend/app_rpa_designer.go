@@ -4016,7 +4016,7 @@ func (a *App) executeRpaDesignerNode(ctx context.Context, session *rpaDesignerTa
 	case "forms":
 		return a.rpaDesignerRunForms(ctx, session, node.Config)
 	case "get-text":
-		return a.rpaDesignerRunGetText(ctx, session, node.Config)
+		return a.rpaDesignerRunGetText(ctx, session, node.Config, runCtx)
 	case "element-exists":
 		return a.rpaDesignerRunElementExists(ctx, session, node.Config)
 	case "element-scroll":
@@ -5198,8 +5198,48 @@ func (a *App) rpaDesignerRunForms(ctx context.Context, session *rpaDesignerTarge
 	return rpaDesignerAttachFrameAwareOutput(output, meta), nil
 }
 
-func (a *App) rpaDesignerRunGetText(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any) (map[string]interface{}, error) {
+func (a *App) rpaDesignerRunGetText(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
 	target, execConfig, meta := rpaDesignerExecutionTargetAndConfig(session, config)
+	if rpaDesignerListCaptureEnabled(execConfig) {
+		waitConfig := cloneAnyMap(execConfig)
+		listConfig := rpaDesignerMapFromAny(waitConfig["listCapture"])
+		if selector := strings.TrimSpace(stringFromAny(listConfig["itemSelector"])); selector != "" {
+			waitConfig["selector"] = selector
+		}
+		if findBy := strings.TrimSpace(stringFromAny(listConfig["itemFindBy"])); findBy != "" {
+			waitConfig["findBy"] = findBy
+		}
+		if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.DebugPort, target, waitConfig); err != nil {
+			return nil, err
+		}
+		value, err := rpaDesignerEvaluateValueOnTarget(session.DebugPort, target, rpaDesignerListCaptureExpression(execConfig), true)
+		if err != nil {
+			return nil, err
+		}
+		output := rpaDesignerMapFromAny(value)
+		if !rpaDesignerOutputOK(output) {
+			return nil, fmt.Errorf("%s", rpaDesignerOutputError(output, "列表采集失败"))
+		}
+		rows := rpaDesignerRowsFromAny(output["rows"])
+		outputMode := strings.TrimSpace(rpaDesignerConfigString(listConfig, "outputMode", "table"))
+		variableName := strings.TrimSpace(rpaDesignerConfigString(listConfig, "variableName", ""))
+		if variableName == "" {
+			variableName = strings.TrimSpace(rpaDesignerConfigString(listConfig, "listId", "items"))
+		}
+		if outputMode == "variable" || outputMode == "both" || rpaDesignerConfigBool(config, "assignVariable", false) {
+			output["variable:"+variableName] = rows
+		}
+		if outputMode == "table" || outputMode == "both" || rpaDesignerConfigBool(config, "saveData", false) {
+			table := rpaDesignerRunTable(runCtx)
+			for _, row := range rows {
+				table = append(table, row)
+			}
+			rpaDesignerSetRunTable(runCtx, table)
+			output["variable:__table"] = table
+			output["tableRows"] = len(table)
+		}
+		return rpaDesignerAttachFrameAwareOutput(output, meta), nil
+	}
 	if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.DebugPort, target, execConfig); err != nil {
 		return nil, err
 	}
@@ -5214,6 +5254,13 @@ func (a *App) rpaDesignerRunGetText(ctx context.Context, session *rpaDesignerTar
 	variableName := strings.TrimSpace(rpaDesignerConfigString(config, "variableName", ""))
 	if variableName != "" {
 		output["variable:"+variableName] = output["text"]
+	}
+	if rpaDesignerConfigBool(config, "saveData", false) {
+		column := strings.TrimSpace(rpaDesignerConfigString(config, "dataColumn", "text"))
+		table := rpaDesignerSaveHTTPDataToTable(runCtx, column, output["text"])
+		output["variable:__table"] = table
+		output["tableRows"] = len(table)
+		output["dataColumn"] = column
 	}
 	return rpaDesignerAttachFrameAwareOutput(output, meta), nil
 }
@@ -6047,6 +6094,29 @@ func rpaDesignerSaveHTTPDataToTable(runCtx *rpaDesignerRunContext, column string
 	table = append(table, map[string]interface{}{column: value})
 	rpaDesignerSetRunTable(runCtx, table)
 	return table
+}
+
+func rpaDesignerListCaptureEnabled(config map[string]any) bool {
+	listCapture := rpaDesignerMapFromAny(config["listCapture"])
+	if len(listCapture) == 0 {
+		return false
+	}
+	if enabled, ok := listCapture["enabled"]; ok {
+		return boolFromAny(enabled)
+	}
+	return strings.TrimSpace(stringFromAny(listCapture["itemSelector"])) != ""
+}
+
+func rpaDesignerRowsFromAny(value interface{}) []map[string]interface{} {
+	raw := anySliceFromAny(value)
+	out := make([]map[string]interface{}, 0, len(raw))
+	for _, item := range raw {
+		row := rpaDesignerMapFromAny(item)
+		if len(row) > 0 {
+			out = append(out, row)
+		}
+	}
+	return out
 }
 
 func rpaDesignerRunScreenshot(session *rpaDesignerTargetSession, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
@@ -9356,6 +9426,57 @@ func rpaDesignerGetTextExpression(config map[string]any) string {
   const texts = elements.map(el => includeTags ? el.outerHTML : textOf(el, Boolean(cfg.useTextContent)));
   const text = texts.join("\n");
   return { ok: true, selector: cfg.selector || "", count: elements.length, text, texts };
+})()`, rpaDesignerJSONLiteral(config), rpaDesignerDOMHelpersScript())
+}
+
+func rpaDesignerListCaptureExpression(config map[string]any) string {
+	return fmt.Sprintf(`(() => {
+  const cfg = %s;
+  %s
+  const capture = cfg.listCapture || {};
+  const itemSelector = String(capture.itemSelector || cfg.selector || "").trim();
+  if (!itemSelector) return { ok: false, error: "缺少列表项 selector" };
+  const itemCfg = Object.assign({}, cfg, { selector: itemSelector, findBy: capture.itemFindBy || cfg.findBy || "cssSelector" });
+  const items = findAll(itemCfg);
+  if (!items.length) return { ok: false, error: "未找到列表项", selector: itemSelector };
+  const fields = Array.isArray(capture.fields) ? capture.fields.filter(Boolean) : [];
+  if (!fields.length) return { ok: false, error: "缺少采集字段", selector: itemSelector, count: items.length };
+  function queryFieldInItem(item, field, rowIndex) {
+    const relativeSelector = String(field.relativeSelector || "").trim();
+    const selector = String(field.selector || "").trim();
+    const findBy = String(field.findBy || "cssSelector");
+    if (relativeSelector && relativeSelector !== ":scope") {
+      const found = queryOneInRoot(item, item.ownerDocument || document, relativeSelector, findBy);
+      if (found) return found;
+    }
+    if (relativeSelector === ":scope") return item;
+    if (selector) {
+      const inside = queryOneInRoot(item, item.ownerDocument || document, selector, findBy);
+      if (inside) return inside;
+      const all = queryAllInRoot(document, document, selector, findBy);
+      if (all[rowIndex]) return all[rowIndex];
+    }
+    return null;
+  }
+  const rows = items.map((item, rowIndex) => {
+    const row = {};
+    for (const field of fields) {
+      const name = String(field.dataColumn || field.name || "value").trim() || "value";
+      const target = queryFieldInItem(item, field, rowIndex);
+      if (!target) {
+        row[name] = "";
+        continue;
+      }
+      if (field.source === "attribute") {
+        const attr = String(field.attributeName || "").trim();
+        row[name] = attr ? String(target.getAttribute(attr) || "") : "";
+      } else {
+        row[name] = textOf(target, Boolean(cfg.useTextContent));
+      }
+    }
+    return row;
+  });
+  return { ok: true, selector: itemSelector, count: rows.length, rows, fields: fields.map(field => ({ name: field.name || "", dataColumn: field.dataColumn || field.name || "", selector: field.selector || "", relativeSelector: field.relativeSelector || "" })) };
 })()`, rpaDesignerJSONLiteral(config), rpaDesignerDOMHelpersScript())
 }
 

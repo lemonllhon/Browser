@@ -165,6 +165,17 @@ type RunDesignerOptions = {
 
 const defaultRunProfileOptionValue = '__trace-rpa-default-profile__'
 
+function createSelectorListCaptureDraft(): SelectorListCaptureDraft {
+  return {
+    listId: 'items',
+    itemSelector: '',
+    itemFindBy: 'cssSelector',
+    outputMode: 'table',
+    variableName: 'items',
+    fields: [],
+  }
+}
+
 type DesignerPackageForm = {
   packageId: string
   name: string
@@ -406,6 +417,27 @@ type ElementSelectorState = {
   result: ProtoRpaElementSelectorResult | null
   history: ProtoRpaElementSelectorResult[]
   repair: SelectorRepairCandidate | null
+  listCapture: SelectorListCaptureDraft
+}
+
+type SelectorListCaptureFieldDraft = {
+  id: string
+  name: string
+  dataColumn: string
+  selector: string
+  relativeSelector: string
+  findBy: SelectorValueKind
+  source: 'text' | 'attribute'
+  attributeName: string
+}
+
+type SelectorListCaptureDraft = {
+  listId: string
+  itemSelector: string
+  itemFindBy: SelectorValueKind
+  outputMode: 'table' | 'variable' | 'both'
+  variableName: string
+  fields: SelectorListCaptureFieldDraft[]
 }
 
 type RecorderState = {
@@ -1226,6 +1258,7 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
   'get-text': [
     { title: '查找元素', fields: selectorBaseFields },
     { title: '提取文本', fields: [{ key: 'regex', label: 'Regex', kind: 'text' }, { key: 'regexExp', label: 'Regex flags', kind: 'string-list', addLabel: '添加 flag' }, { key: 'prefixText', label: '前缀文本', kind: 'text' }, { key: 'suffixText', label: '后缀文本', kind: 'text' }, { key: 'includeTags', label: '包含 HTML 标签', kind: 'boolean' }, { key: 'useTextContent', label: '使用 textContent', kind: 'boolean' }] },
+    { title: '列表采集', description: '由元素选择器生成；列表项 selector + 字段 selector 批量写入变量或表格。', fields: [{ key: 'listCapture', label: '列表采集 JSON', kind: 'json', rows: 10, span: 'full' }] },
     { title: '保存结果', fields: [...saveTargetFields, ...extraRowFields] },
   ],
   'element-scroll': [
@@ -1387,7 +1420,7 @@ const automaBlockDefaults: Record<string, WorkflowNodeConfig> = {
   'tab-url': { disableBlock: false, description: '', type: 'active-tab', dataColumn: '', saveData: true, assignVariable: false, variableName: '', qTitle: '', qMatchPatterns: '' },
   cookie: { disableBlock: false, description: '', type: 'get', jsonCode: '{\n\n}', useJson: false, getAll: false, domain: '', expirationDate: '', path: '', sameSite: '', name: '', url: '', value: '', httpOnly: false, secure: false, session: false, assignVariable: false, variableName: '', saveData: true, dataColumn: '' },
   'event-click': { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false },
-  'get-text': { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, regex: '', prefixText: '', suffixText: '', regexExp: [], dataColumn: '', saveData: true, includeTags: false, addExtraRow: false, assignVariable: false, useTextContent: false, variableName: '', extraRowValue: '', extraRowDataColumn: '' },
+  'get-text': { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, regex: '', prefixText: '', suffixText: '', regexExp: [], dataColumn: '', saveData: true, includeTags: false, addExtraRow: false, assignVariable: false, useTextContent: false, variableName: '', extraRowValue: '', extraRowDataColumn: '', listCapture: {} },
   'element-scroll': { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: 'html', markEl: false, multiple: false, scrollY: 0, scrollX: 0, incX: false, incY: false, smooth: false, scrollIntoView: false },
   link: { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, disableMultiple: true, openInNewTab: false },
   'attribute-value': { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, attributeValue: '', attributeName: '', assignVariable: false, variableName: '', dataColumn: '', saveData: true, action: 'get', addExtraRow: false, extraRowValue: '', extraRowDataColumn: '' },
@@ -1671,6 +1704,7 @@ export function RpaDesignerPage() {
     result: null,
     history: [],
     repair: null,
+    listCapture: createSelectorListCaptureDraft(),
   })
   const [recorder, setRecorder] = useState<RecorderState>({
     profileId: '',
@@ -10593,7 +10627,7 @@ function ElementSelectorPanel({
   onDefinitionChange: DefinitionChangeHandler
 }) {
   const { profiles, loading } = useBrowserSharedData(['profiles'])
-  const { profileId, targetUrl, session, result, history, repair } = selectorState
+  const { profileId, targetUrl, session, result, history, repair, listCapture } = selectorState
   const [busyAction, setBusyAction] = useState<'connect' | 'start' | 'stop' | 'refresh' | null>(null)
   const selectorTargets = useMemo(() => selectorWriteTargetsForNode(selectedNode), [selectedNode])
   const [selectedTargetKey, setSelectedTargetKey] = useState('')
@@ -10739,6 +10773,113 @@ function ElementSelectorPanel({
     toast.success(repair ? `已修复并回填到「${selectedNode.label || blockTemplateFor(selectedNode.type).label}」` : `已回填到「${selectedNode.label || blockTemplateFor(selectedNode.type).label}」`)
   }
 
+  function patchListCapture(patch: Partial<SelectorListCaptureDraft>) {
+    onSelectorStateChange({ listCapture: { ...listCapture, ...patch } })
+  }
+
+  function usePickedAsList(kind: SelectorValueKind = 'cssSelector') {
+    if (!selectorResult) {
+      toast.warning('请先拾取列表中的一行或列表项')
+      return
+    }
+    const selector = kind === 'xpath' ? selectorResult.xpath : selectorResult.cssSelector
+    if (!selector) {
+      toast.warning(kind === 'xpath' ? '当前结果没有 XPath' : '当前结果没有 CSS Selector')
+      return
+    }
+    patchListCapture({ itemSelector: selector, itemFindBy: kind })
+    toast.success('已设置列表项选择器')
+  }
+
+  function addPickedListField(kind: SelectorValueKind = 'cssSelector') {
+    if (!selectorResult) {
+      toast.warning('请先拾取列表里的字段元素')
+      return
+    }
+    const selector = kind === 'xpath' ? selectorResult.xpath : selectorResult.cssSelector
+    if (!selector) {
+      toast.warning(kind === 'xpath' ? '当前结果没有 XPath' : '当前结果没有 CSS Selector')
+      return
+    }
+    const fallbackName = selectorListFieldName(selectorResult, listCapture.fields.length)
+    const field: SelectorListCaptureFieldDraft = {
+      id: makeShortID('field'),
+      name: fallbackName,
+      dataColumn: fallbackName,
+      selector,
+      relativeSelector: deriveRelativeSelector(listCapture.itemSelector, selector),
+      findBy: kind,
+      source: 'text',
+      attributeName: '',
+    }
+    patchListCapture({ fields: [...listCapture.fields, field] })
+    toast.success(`已添加字段：${fallbackName}`)
+  }
+
+  function updateListField(fieldId: string, patch: Partial<SelectorListCaptureFieldDraft>) {
+    patchListCapture({ fields: listCapture.fields.map(field => field.id === fieldId ? { ...field, ...patch } : field) })
+  }
+
+  function deleteListField(fieldId: string) {
+    patchListCapture({ fields: listCapture.fields.filter(field => field.id !== fieldId) })
+  }
+
+  function applyListCaptureToNode() {
+    if (!selectedNode) {
+      toast.warning('请先选择一个用于采集的节点')
+      return
+    }
+    if (selectedNode.type !== 'get-text') {
+      toast.warning('列表采集当前先回填到「获取文本」节点')
+      return
+    }
+    if (!listCapture.itemSelector.trim()) {
+      toast.warning('请先设置列表项选择器')
+      return
+    }
+    const fields = listCapture.fields.filter(field => field.name.trim() && field.selector.trim())
+    if (fields.length === 0) {
+      toast.warning('请至少添加一个字段')
+      return
+    }
+    const variableName = listCapture.variableName.trim() || listCapture.listId.trim() || 'items'
+    const normalizedFields = fields.map(field => ({
+      name: field.name.trim(),
+      dataColumn: field.dataColumn.trim() || field.name.trim(),
+      selector: field.selector.trim(),
+      relativeSelector: field.relativeSelector.trim(),
+      findBy: field.findBy,
+      source: field.source,
+      attributeName: field.attributeName.trim(),
+    }))
+    onDefinitionChange(current => ({
+      ...current,
+      nodes: current.nodes.map(node => node.id === selectedNode.id ? {
+        ...node,
+        config: {
+          ...node.config,
+          selector: listCapture.itemSelector.trim(),
+          findBy: listCapture.itemFindBy,
+          multiple: true,
+          saveData: listCapture.outputMode === 'table' || listCapture.outputMode === 'both',
+          assignVariable: listCapture.outputMode === 'variable' || listCapture.outputMode === 'both',
+          variableName,
+          dataColumn: '$assignColumns',
+          listCapture: {
+            enabled: true,
+            listId: listCapture.listId.trim() || variableName,
+            itemSelector: listCapture.itemSelector.trim(),
+            itemFindBy: listCapture.itemFindBy,
+            outputMode: listCapture.outputMode,
+            variableName,
+            fields: normalizedFields,
+          },
+        },
+      } : node),
+    }))
+    toast.success('列表采集配置已回填到获取文本节点')
+  }
+
   const connected = !!session?.connected
   const selectorActive = !!session?.selectorActive
   const selectorResult = result?.picked ? result : null
@@ -10821,6 +10962,18 @@ function ElementSelectorPanel({
           onTargetChange={setSelectedTargetKey}
           onCopy={handleCopy}
           onApplySelector={handleApplySelector}
+        />
+
+        <SelectorListCapturePanel
+          draft={listCapture}
+          selectorResult={selectorResult}
+          selectedNode={selectedNode}
+          onDraftChange={patchListCapture}
+          onUsePickedAsList={usePickedAsList}
+          onAddPickedField={addPickedListField}
+          onUpdateField={updateListField}
+          onDeleteField={deleteListField}
+          onApplyToNode={applyListCaptureToNode}
         />
       </div>
 
@@ -11032,6 +11185,120 @@ function SelectorWriteBackPanel({
           请先回到工作流画布选择一个带选择器配置的节点，例如点击元素、获取文本、表单、悬停元素、上传文件、元素存在或循环元素。
         </div>
       )}
+    </div>
+  )
+}
+
+function SelectorListCapturePanel({
+  draft,
+  selectorResult,
+  selectedNode,
+  onDraftChange,
+  onUsePickedAsList,
+  onAddPickedField,
+  onUpdateField,
+  onDeleteField,
+  onApplyToNode,
+}: {
+  draft: SelectorListCaptureDraft
+  selectorResult: ProtoRpaElementSelectorResult | null
+  selectedNode: WorkflowNode | null
+  onDraftChange: (patch: Partial<SelectorListCaptureDraft>) => void
+  onUsePickedAsList: (kind?: SelectorValueKind) => void
+  onAddPickedField: (kind?: SelectorValueKind) => void
+  onUpdateField: (fieldId: string, patch: Partial<SelectorListCaptureFieldDraft>) => void
+  onDeleteField: (fieldId: string) => void
+  onApplyToNode: () => void
+}) {
+  const outputOptions = [
+    { value: 'table', label: '写入表格' },
+    { value: 'variable', label: '写入变量' },
+    { value: 'both', label: '表格 + 变量' },
+  ]
+  const kindOptions = [
+    { value: 'cssSelector', label: 'CSS Selector' },
+    { value: 'xpath', label: 'XPath' },
+  ]
+  const sourceOptions = [
+    { value: 'text', label: '文本' },
+    { value: 'attribute', label: '属性' },
+  ]
+  const canApply = selectedNode?.type === 'get-text' && draft.itemSelector.trim() && draft.fields.length > 0
+
+  return (
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold text-[var(--color-text-primary)]">列表采集到存储</div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">先拾取一行作为列表项，再逐个拾取名称、销量等字段，写入变量数组或表格行。</div>
+        </div>
+        <Badge variant={selectedNode?.type === 'get-text' ? 'success' : 'warning'}>{selectedNode?.type === 'get-text' ? '可回填' : '请选择获取文本节点'}</Badge>
+      </div>
+
+      <div className="mt-4 grid gap-3 lg:grid-cols-4">
+        <FormItem label="列表名称">
+          <Input value={draft.listId} onChange={event => onDraftChange({ listId: event.target.value, variableName: draft.variableName || event.target.value })} placeholder="items" />
+        </FormItem>
+        <FormItem label="输出方式">
+          <Select value={draft.outputMode} onChange={event => onDraftChange({ outputMode: event.target.value as SelectorListCaptureDraft['outputMode'] })} options={outputOptions} />
+        </FormItem>
+        <FormItem label="变量名">
+          <Input value={draft.variableName} onChange={event => onDraftChange({ variableName: event.target.value })} placeholder="items" disabled={draft.outputMode === 'table'} />
+        </FormItem>
+        <FormItem label="列表定位方式">
+          <Select value={draft.itemFindBy} onChange={event => onDraftChange({ itemFindBy: event.target.value as SelectorValueKind })} options={kindOptions} />
+        </FormItem>
+      </div>
+
+      <div className="mt-3 grid gap-2 lg:grid-cols-[minmax(0,1fr)_auto_auto]">
+        <Input value={draft.itemSelector} onChange={event => onDraftChange({ itemSelector: event.target.value })} placeholder="列表项 selector，例如 .result-row" />
+        <Button size="sm" variant="secondary" onClick={() => onUsePickedAsList('cssSelector')} disabled={!selectorResult?.cssSelector}>
+          <MousePointer2 className="h-3.5 w-3.5" />
+          当前拾取作为列表
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => onUsePickedAsList('xpath')} disabled={!selectorResult?.xpath}>
+          XPath
+        </Button>
+      </div>
+
+      <div className="mt-4 rounded-lg border border-[var(--color-border-muted)]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border-muted)] px-3 py-2">
+          <div className="text-xs font-medium text-[var(--color-text-secondary)]">字段映射</div>
+          <div className="flex items-center gap-2">
+            <Button size="sm" variant="secondary" onClick={() => onAddPickedField('cssSelector')} disabled={!selectorResult?.cssSelector}>
+              <Plus className="h-3.5 w-3.5" />
+              添加当前字段
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => onAddPickedField('xpath')} disabled={!selectorResult?.xpath}>XPath 字段</Button>
+          </div>
+        </div>
+        {draft.fields.length === 0 ? (
+          <div className="px-3 py-5 text-xs text-[var(--color-text-muted)]">暂无字段。请在页面中拾取名称、销量等字段后点击“添加当前字段”。</div>
+        ) : (
+          <div className="divide-y divide-[var(--color-border-muted)]">
+            {draft.fields.map(field => (
+              <div key={field.id} className="grid gap-2 px-3 py-3 lg:grid-cols-[130px_130px_110px_minmax(0,1fr)_96px]">
+                <Input value={field.name} onChange={event => onUpdateField(field.id, { name: event.target.value })} placeholder="字段名" />
+                <Input value={field.dataColumn} onChange={event => onUpdateField(field.id, { dataColumn: event.target.value })} placeholder="表格列" disabled={draft.outputMode === 'variable'} />
+                <Select value={field.source} onChange={event => onUpdateField(field.id, { source: event.target.value as SelectorListCaptureFieldDraft['source'] })} options={sourceOptions} />
+                <Input value={field.source === 'attribute' ? field.attributeName : (field.relativeSelector || field.selector)} onChange={event => field.source === 'attribute' ? onUpdateField(field.id, { attributeName: event.target.value }) : onUpdateField(field.id, { relativeSelector: event.target.value })} placeholder={field.source === 'attribute' ? '属性名，如 href' : '字段相对 selector'} />
+                <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => onDeleteField(field.id)}>
+                  <Trash2 className="h-3.5 w-3.5" />
+                  删除
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="text-xs text-[var(--color-text-muted)]">回填后会在获取文本节点中启用批量列表采集，运行时追加到存储表格或变量。</div>
+        <Button size="sm" onClick={onApplyToNode} disabled={!canApply}>
+          <Save className="h-3.5 w-3.5" />
+          回填列表采集到节点
+        </Button>
+      </div>
     </div>
   )
 }
@@ -11727,6 +11994,25 @@ function selectorApplyConfigPatch(
     patch.selectorRepairHistory = selectorRepairHistory(node.config, record)
   }
   return patch
+}
+
+function selectorListFieldName(result: ProtoRpaElementSelectorResult, index: number): string {
+  const aria = stringFromUnknown(result.attributes?.['aria-label'])
+  const name = stringFromUnknown(result.attributes?.name)
+  const id = stringFromUnknown(result.attributes?.id)
+  const text = (result.text || '').trim().split(/\s+/).slice(0, 3).join('_')
+  const raw = aria || name || id || text || `field_${index + 1}`
+  return raw.replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || `field_${index + 1}`
+}
+
+function deriveRelativeSelector(parentSelector: string, childSelector: string): string {
+  const parent = parentSelector.trim()
+  const child = childSelector.trim()
+  if (!parent || !child) return child
+  if (child === parent) return ':scope'
+  if (child.startsWith(`${parent} > `)) return child.slice(parent.length + 3).trim()
+  if (child.startsWith(`${parent} `)) return child.slice(parent.length + 1).trim()
+  return child
 }
 
 function selectorPickSnapshot(
