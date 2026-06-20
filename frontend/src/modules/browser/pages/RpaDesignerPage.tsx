@@ -145,6 +145,7 @@ type DesignerPlanStatus = 'draft' | 'ready' | 'disabled'
 type DesignerPlanTriggerType = 'interval' | 'cron-job' | 'date' | 'specific-day'
 type DesignerExportFormat = 'json' | 'csv' | 'plain-text'
 type DesignerPackageReuseScope = 'current-workflow' | 'export-import'
+type DesignerStorageDetailKey = 'definitionVariables' | 'variables' | 'allVariables' | 'table' | 'loops' | 'workflows' | 'notifications' | 'waitConnections' | 'globalData' | 'credentials' | 'dataColumns'
 type DesignerSettingsForm = {
   runnerTimeoutMs: number
   defaultProfileId: string
@@ -1680,6 +1681,7 @@ export function RpaDesignerPage() {
     appliedEventIds: [],
   })
   const [recorderLoadedWorkflowId, setRecorderLoadedWorkflowId] = useState('')
+  const previousResolvedRunProfileIdRef = useRef('')
   const activeTabMeta = useMemo(() => designerTabs.find(tab => tab.key === activeTab) || designerTabs[0], [activeTab])
   const defaultRunProfile = useMemo(
     () => profiles.find(profile => profile.profileId === designerSettings.defaultProfileId) || null,
@@ -1729,10 +1731,19 @@ export function RpaDesignerPage() {
   }, [designerSettings.defaultProfileId, profiles, runProfileId])
 
   useEffect(() => {
-    if (!elementSelector.profileId && profiles.length > 0) {
-      setElementSelector(current => ({ ...current, profileId: profiles[0].profileId }))
+    const preferredProfileId = resolvedRunProfileId || profiles[0]?.profileId || ''
+    if (!preferredProfileId) return
+    const previousProfileId = previousResolvedRunProfileIdRef.current
+    previousResolvedRunProfileIdRef.current = resolvedRunProfileId
+    if (!elementSelector.profileId) {
+      setElementSelector(current => ({ ...current, profileId: preferredProfileId }))
+      return
     }
-  }, [elementSelector.profileId, profiles])
+    const canFollowRunProfile = !elementSelector.session?.connected && !elementSelector.session?.selectorActive
+    if (canFollowRunProfile && previousProfileId && elementSelector.profileId === previousProfileId && preferredProfileId !== previousProfileId) {
+      setElementSelector(current => ({ ...current, profileId: preferredProfileId }))
+    }
+  }, [elementSelector.profileId, elementSelector.session?.connected, elementSelector.session?.selectorActive, profiles, resolvedRunProfileId])
 
   useEffect(() => {
     if (!recorder.profileId && runProfileId) {
@@ -2567,7 +2578,6 @@ export function RpaDesignerPage() {
     activeDesignerRunIdRef.current = runId
     setDesignerCancelling(false)
     setDesignerRun(initialRun)
-    setActiveTab('logs')
     setActionBusy('designer-run')
     try {
       const result = await runRpaDesignerWorkflow({
@@ -2856,7 +2866,7 @@ export function RpaDesignerPage() {
                   <SearchableSelect
                     className="w-[180px]"
                     value={runProfileId}
-                    onChange={event => setRunProfileId(event.target.value)}
+                    onChange={setRunProfileId}
                     disabled={sharedLoading.profiles || actionBusy === 'designer-run'}
                     options={runProfileOptions}
                     searchPlaceholder="搜索实例"
@@ -8180,6 +8190,7 @@ function PlansPanel({
   const [modalOpen, setModalOpen] = useState(false)
   const [form, setForm] = useState<DesignerPlanForm>(() => createDesignerPlanForm())
   const [deleteTarget, setDeleteTarget] = useState<ProtoRpaDesignerPlan | null>(null)
+  const [selectedPlanId, setSelectedPlanId] = useState('')
   const triggerNode = useMemo(() => definition.nodes.find(node => node.type === 'trigger') || null, [definition.nodes])
   const workflowTriggers = useMemo(() => configArray<WorkflowTriggerItem>(triggerNode?.config.triggers).map(normalizeWorkflowTrigger), [triggerNode])
   const compatibleWorkflowTriggerCount = workflowTriggers.filter(trigger => isDesignerPlanTriggerType(trigger.type)).length
@@ -8189,9 +8200,12 @@ function PlansPanel({
   const intervalCount = plans.filter(plan => plan.triggerType === 'interval').length
   const runningCount = plans.filter(plan => schedulerStates[plan.planId]?.running).length
   const errorCount = plans.filter(plan => schedulerStates[plan.planId]?.lastError).length
+  const selectedPlan = plans.find(plan => plan.planId === selectedPlanId) || plans[0] || null
+  const selectedPlanSchedulerState = selectedPlan ? schedulerStates[selectedPlan.planId] : undefined
   useEffect(() => {
     if (!workflowId) {
       setPlans([])
+      setSelectedPlanId('')
       setLoading(false)
       return
     }
@@ -8218,6 +8232,16 @@ function PlansPanel({
       cancelled = true
     }
   }, [workflowId])
+
+  useEffect(() => {
+    if (plans.length === 0) {
+      if (selectedPlanId) setSelectedPlanId('')
+      return
+    }
+    if (!selectedPlanId || !plans.some(plan => plan.planId === selectedPlanId)) {
+      setSelectedPlanId(plans[0].planId)
+    }
+  }, [plans, selectedPlanId])
 
   async function refreshPlans(showToast = false) {
     if (!workflowId) {
@@ -8276,6 +8300,7 @@ function PlansPanel({
         trigger: designerPlanTriggerFromForm(nextForm),
       })
       setPlans(current => upsertDesignerPlan(current, saved))
+      setSelectedPlanId(saved.planId)
       setModalOpen(false)
       toast.success(nextForm.planId ? '计划已保存' : '计划草稿已创建')
     } catch (error) {
@@ -8290,6 +8315,7 @@ function PlansPanel({
     try {
       const copied = await copyRpaDesignerPlan(plan.planId)
       setPlans(current => upsertDesignerPlan(current, copied))
+      setSelectedPlanId(copied.planId)
       toast.success('计划已复制')
     } catch (error) {
       toast.error(errorToMessage(error, '复制 Designer 计划失败'))
@@ -8326,6 +8352,7 @@ function PlansPanel({
     try {
       await deleteRpaDesignerPlan(deleteTarget.planId)
       setPlans(current => current.filter(item => item.planId !== deleteTarget.planId))
+      if (selectedPlanId === deleteTarget.planId) setSelectedPlanId('')
       setDeleteTarget(null)
       toast.success('计划已删除')
     } catch (error) {
@@ -8452,6 +8479,10 @@ function PlansPanel({
         <MetricPanel label="触发器同步" value={String(compatibleWorkflowTriggerCount)} hint={triggerNode ? `${syncedPlanIds.size} 个来自计划` : '未找到触发器节点'} icon={<GitBranch className="h-4 w-4" />} />
       </div>
 
+      {selectedPlan ? (
+        <DesignerPlanDetailPanel plan={selectedPlan} schedulerState={selectedPlanSchedulerState} />
+      ) : null}
+
       <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)]">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-border-muted)] px-4 py-3">
           <div>
@@ -8467,8 +8498,20 @@ function PlansPanel({
           <div className="divide-y divide-[var(--color-border-muted)]">
             {plans.map(plan => {
               const schedulerState = schedulerStates[plan.planId]
+              const selected = plan.planId === selectedPlan?.planId
               return (
-              <div key={plan.planId} className="grid gap-3 px-4 py-3 xl:grid-cols-[minmax(220px,1fr)_minmax(240px,0.8fr)_minmax(180px,0.5fr)_auto]">
+              <div
+                key={plan.planId}
+                role="button"
+                tabIndex={0}
+                className={['grid cursor-pointer gap-3 px-4 py-3 transition-colors hover:bg-[var(--color-bg-muted)] xl:grid-cols-[minmax(220px,1fr)_minmax(240px,0.8fr)_minmax(180px,0.5fr)_auto]', selected ? 'bg-[var(--color-accent)]/5' : ''].join(' ')}
+                onClick={() => setSelectedPlanId(plan.planId)}
+                onKeyDown={event => {
+                  if (event.key !== 'Enter' && event.key !== ' ') return
+                  event.preventDefault()
+                  setSelectedPlanId(plan.planId)
+                }}
+              >
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="truncate text-sm font-medium text-[var(--color-text-primary)]" title={plan.name}>{plan.name}</span>
@@ -8546,6 +8589,53 @@ function PlansPanel({
         confirmText="删除"
         danger
       />
+    </div>
+  )
+}
+
+function DesignerPlanDetailPanel({ plan, schedulerState }: { plan: ProtoRpaDesignerPlan; schedulerState?: ProtoRpaSchedulerTargetState }) {
+  const detailPayload = {
+    plan: {
+      planId: plan.planId,
+      workflowId: plan.workflowId,
+      name: plan.name,
+      description: plan.description,
+      status: plan.planStatus,
+      triggerType: plan.triggerType,
+      preview: plan.previewText || designerPlanPreviewText(plan.triggerType, plan.trigger),
+      nextRun: schedulerState?.nextRunAt || designerPlanNextRunText(plan.triggerType, plan.trigger, plan.planStatus),
+      createdAt: plan.createdAt,
+      updatedAt: plan.updatedAt,
+    },
+    trigger: plan.trigger,
+    scheduler: schedulerState || {},
+  }
+
+  return (
+    <div className="grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+      <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm font-semibold text-[var(--color-text-primary)]">{plan.name}</span>
+          <Badge variant={designerPlanStatusBadgeVariant(plan.planStatus)}>{designerPlanStatusText(plan.planStatus)}</Badge>
+          <Badge variant={designerPlanTriggerBadgeVariant(plan.triggerType)}>{designerPlanTriggerText(plan.triggerType)}</Badge>
+          {schedulerState?.running ? <Badge variant="info" dot>运行中</Badge> : null}
+        </div>
+        <div className="mt-2 grid gap-2 text-xs text-[var(--color-text-secondary)] md:grid-cols-2">
+          <FlowLine label="计划 ID" value={plan.planId} />
+          <FlowLine label="下一次运行" value={schedulerState?.nextRunAt ? formatDesignerDateTime(schedulerState.nextRunAt) : designerPlanNextRunText(plan.triggerType, plan.trigger, plan.planStatus)} />
+          <FlowLine label="最近开始" value={formatDesignerDateTime(schedulerState?.lastStartedAt || '')} />
+          <FlowLine label="最近完成" value={formatDesignerDateTime(schedulerState?.lastFinishedAt || '')} />
+          <FlowLine label="重试次数" value={String(schedulerState?.retryCount || 0)} />
+          <FlowLine label="运行状态" value={schedulerState?.running ? '运行中' : '空闲'} />
+        </div>
+        {plan.description ? <div className="mt-3 rounded-md bg-[var(--color-bg-secondary)] px-3 py-2 text-xs text-[var(--color-text-secondary)]">{plan.description}</div> : null}
+        {schedulerState?.lastError ? (
+          <div className="mt-3 rounded-md border border-[var(--color-warning)]/30 bg-[var(--color-warning)]/10 px-3 py-2 text-xs text-[var(--color-warning)]">
+            {schedulerState.lastError}
+          </div>
+        ) : null}
+      </div>
+      <StorageJsonPanel title="计划详情" description="当前选中计划的 trigger、scheduler 和原始字段" value={detailPayload} />
     </div>
   )
 }
@@ -9169,9 +9259,24 @@ function StoragePanel({
   const [storageVersions, setStorageVersions] = useState<ProtoRpaDesignerStorageVersionItem[]>([])
   const [storageVersionsLoading, setStorageVersionsLoading] = useState(false)
   const [storageVersionBusy, setStorageVersionBusy] = useState('')
+  const [selectedStorageDetailKey, setSelectedStorageDetailKey] = useState<DesignerStorageDetailKey>('variables')
   const storageImportInputRef = useRef<HTMLInputElement | null>(null)
   const [storageSaveSource, setStorageSaveSource] = useState<'manual' | 'import'>('manual')
   const [storageImporting, setStorageImporting] = useState(false)
+  const storageDetails = useMemo(() => ({
+    definitionVariables: { title: '定义变量', description: 'workflow definition.variables', value: definition.variables || {} },
+    variables: { title: '运行变量', description: '当前运行变量，不含内部 __table 等专用区域', value: variables },
+    allVariables: { title: '全部变量', description: '运行上下文中的全部变量视图', value: allVariables },
+    table: { title: '表格行', description: 'variables.__table', value: table },
+    loops: { title: '循环状态', description: 'variables.__loops', value: loops },
+    workflows: { title: '子流程结果', description: 'variables.__workflows', value: workflows },
+    notifications: { title: '通知记录', description: 'variables.__notifications', value: notifications },
+    waitConnections: { title: '等待连接', description: 'variables.__waitConnections', value: waitConnections },
+    globalData: { title: '全局数据', description: 'variables.__globalData', value: globalData },
+    credentials: { title: '凭据', description: 'variables.__credentials（展示时脱敏）', value: maskStorageCredentials(credentials) },
+    dataColumns: { title: '数据列', description: 'variables.__dataColumns', value: dataColumns },
+  }), [allVariables, credentials, dataColumns, definition.variables, globalData, loops, notifications, table, variables, waitConnections, workflows])
+  const selectedStorageDetail = storageDetails[selectedStorageDetailKey]
 
   async function loadStorageVersions(showToast = false) {
     if (!workflowId) {
@@ -9419,15 +9524,19 @@ function StoragePanel({
       </div>
 
       <div className="grid gap-3 md:grid-cols-3 xl:grid-cols-6">
-        <MetricPanel label="定义变量" value={String(Object.keys(definition.variables || {}).length)} hint="workflow variables" icon={<Database className="h-4 w-4" />} />
-        <MetricPanel label="运行变量" value={String(Object.keys(variables).length)} hint={`${Object.keys(allVariables).length} total`} icon={<Variable className="h-4 w-4" />} />
-        <MetricPanel label="表格行" value={String(table.length)} hint="variables.__table" icon={<Table2 className="h-4 w-4" />} />
-        <MetricPanel label="循环状态" value={String(Object.keys(loops).length)} hint="variables.__loops" icon={<Repeat2 className="h-4 w-4" />} />
-        <MetricPanel label="子流程" value={String(Object.keys(workflows).length)} hint="variables.__workflows" icon={<Workflow className="h-4 w-4" />} />
-        <MetricPanel label="通知/等待" value={`${notifications.length}/${Object.keys(waitConnections).length}`} hint="notifications / waits" icon={<Bell className="h-4 w-4" />} />
-        <MetricPanel label="全局/凭据" value={`${Object.keys(globalData).length}/${Object.keys(credentials).length}`} hint="global / credentials" icon={<Key className="h-4 w-4" />} />
-        <MetricPanel label="数据列" value={String(dataColumns.length)} hint="data columns" icon={<Braces className="h-4 w-4" />} />
+        <MetricPanel label="定义变量" value={String(Object.keys(definition.variables || {}).length)} hint="workflow variables" icon={<Database className="h-4 w-4" />} active={selectedStorageDetailKey === 'definitionVariables'} onClick={() => setSelectedStorageDetailKey('definitionVariables')} />
+        <MetricPanel label="运行变量" value={String(Object.keys(variables).length)} hint={`${Object.keys(allVariables).length} total`} icon={<Variable className="h-4 w-4" />} active={selectedStorageDetailKey === 'variables'} onClick={() => setSelectedStorageDetailKey('variables')} />
+        <MetricPanel label="表格行" value={String(table.length)} hint="variables.__table" icon={<Table2 className="h-4 w-4" />} active={selectedStorageDetailKey === 'table'} onClick={() => setSelectedStorageDetailKey('table')} />
+        <MetricPanel label="循环状态" value={String(Object.keys(loops).length)} hint="variables.__loops" icon={<Repeat2 className="h-4 w-4" />} active={selectedStorageDetailKey === 'loops'} onClick={() => setSelectedStorageDetailKey('loops')} />
+        <MetricPanel label="子流程" value={String(Object.keys(workflows).length)} hint="variables.__workflows" icon={<Workflow className="h-4 w-4" />} active={selectedStorageDetailKey === 'workflows'} onClick={() => setSelectedStorageDetailKey('workflows')} />
+        <MetricPanel label="通知记录" value={String(notifications.length)} hint="variables.__notifications" icon={<Bell className="h-4 w-4" />} active={selectedStorageDetailKey === 'notifications'} onClick={() => setSelectedStorageDetailKey('notifications')} />
+        <MetricPanel label="等待连接" value={String(Object.keys(waitConnections).length)} hint="variables.__waitConnections" icon={<Link2 className="h-4 w-4" />} active={selectedStorageDetailKey === 'waitConnections'} onClick={() => setSelectedStorageDetailKey('waitConnections')} />
+        <MetricPanel label="全局数据" value={String(Object.keys(globalData).length)} hint="variables.__globalData" icon={<Globe2 className="h-4 w-4" />} active={selectedStorageDetailKey === 'globalData'} onClick={() => setSelectedStorageDetailKey('globalData')} />
+        <MetricPanel label="凭据" value={String(Object.keys(credentials).length)} hint="variables.__credentials" icon={<Key className="h-4 w-4" />} active={selectedStorageDetailKey === 'credentials'} onClick={() => setSelectedStorageDetailKey('credentials')} />
+        <MetricPanel label="数据列" value={String(dataColumns.length)} hint="data columns" icon={<Braces className="h-4 w-4" />} active={selectedStorageDetailKey === 'dataColumns'} onClick={() => setSelectedStorageDetailKey('dataColumns')} />
       </div>
+
+      <StorageJsonPanel title={selectedStorageDetail.title} description={selectedStorageDetail.description} value={selectedStorageDetail.value} />
 
       <StorageVersionPanel
         versions={storageVersions}
@@ -9461,19 +9570,7 @@ function StoragePanel({
 
       {!hasStorage ? (
         <EmptyDashboardState icon={<Database className="h-5 w-5" />} title="暂无持久化快照" description="可以先编辑并保存变量/表格作为初始存储；下一次试运行会从这里读取。" />
-      ) : (
-        <div className="grid gap-3 xl:grid-cols-2">
-          <StorageJsonPanel title="运行变量" value={variables} />
-          <StorageJsonPanel title="数据表" value={table} />
-          <StorageJsonPanel title="循环状态" value={loops} />
-          <StorageJsonPanel title="子流程结果" value={workflows} />
-          <StorageJsonPanel title="全局数据" value={globalData} />
-          <StorageJsonPanel title="凭据" value={maskStorageCredentials(credentials)} />
-          <StorageJsonPanel title="数据列" value={dataColumns} />
-          <StorageJsonPanel title="通知记录" value={notifications} />
-          <StorageJsonPanel title="等待连接" value={waitConnections} />
-        </div>
-      )}
+      ) : null}
     </div>
   )
 }
@@ -9633,10 +9730,13 @@ function StorageEditableJsonPanel({
   )
 }
 
-function StorageJsonPanel({ title, value }: { title: string; value: unknown }) {
+function StorageJsonPanel({ title, value, description = '' }: { title: string; value: unknown; description?: string }) {
   return (
     <div className="min-w-0 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)]">
-      <div className="border-b border-[var(--color-border-muted)] px-4 py-3 text-sm font-semibold text-[var(--color-text-primary)]">{title}</div>
+      <div className="border-b border-[var(--color-border-muted)] px-4 py-3">
+        <div className="text-sm font-semibold text-[var(--color-text-primary)]">{title}</div>
+        {description ? <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{description}</div> : null}
+      </div>
       <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words px-4 py-3 font-mono text-[11px] leading-5 text-[var(--color-text-secondary)]">
         {formatLogJson(value)}
       </pre>
@@ -9655,12 +9755,15 @@ function SearchableSelect({
 }: {
   options: Array<{ value: string; label: string }>
   value: string
-  onChange: (event: ReactChangeEvent<HTMLSelectElement>) => void
+  onChange: (value: string) => void
   disabled?: boolean
   className?: string
   searchPlaceholder?: string
   title?: string
 }) {
+  const rootRef = useRef<HTMLDivElement | null>(null)
+  const searchRef = useRef<HTMLInputElement | null>(null)
+  const [open, setOpen] = useState(false)
   const [keyword, setKeyword] = useState('')
   const query = keyword.trim().toLowerCase()
   const selectedOption = options.find(option => option.value === value)
@@ -9671,19 +9774,73 @@ function SearchableSelect({
     ? [selectedOption, ...filteredOptions]
     : filteredOptions
 
+  useEffect(() => {
+    if (!open) return
+    const timer = window.setTimeout(() => searchRef.current?.focus(), 0)
+    function handlePointerDown(event: PointerEvent) {
+      if (!rootRef.current || rootRef.current.contains(event.target as Node)) return
+      setOpen(false)
+    }
+    document.addEventListener('pointerdown', handlePointerDown)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('pointerdown', handlePointerDown)
+    }
+  }, [open])
+
+  function selectValue(nextValue: string) {
+    onChange(nextValue)
+    setKeyword('')
+    setOpen(false)
+  }
+
   return (
-    <div className={['grid gap-1', className || ''].join(' ')} title={title}>
-      <div className="relative">
-        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--color-text-muted)]" />
-        <Input
-          className="h-8 pl-8 text-xs"
-          value={keyword}
-          onChange={event => setKeyword(event.target.value)}
-          placeholder={searchPlaceholder}
-          disabled={disabled}
-        />
-      </div>
-      <Select value={value} onChange={onChange} disabled={disabled} options={visibleOptions.length > 0 ? visibleOptions : options} />
+    <div ref={rootRef} className={['relative', className || ''].join(' ')} title={title}>
+      <button
+        type="button"
+        className="flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 text-left text-sm text-[var(--color-text-primary)] transition-colors hover:border-[var(--color-border-strong)] disabled:cursor-not-allowed disabled:bg-[var(--color-bg-muted)] disabled:text-[var(--color-text-muted)]"
+        disabled={disabled}
+        onClick={() => setOpen(current => !current)}
+      >
+        <span className="min-w-0 truncate">{selectedOption?.label || options[0]?.label || '请选择'}</span>
+        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)]" />
+      </button>
+      {open ? (
+        <div className="absolute left-0 right-0 top-[calc(100%+4px)] z-50 rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-2 shadow-lg">
+          <div className="relative mb-2">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--color-text-muted)]" />
+            <input
+              ref={searchRef}
+              className="block h-8 w-full rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] pl-8 pr-3 text-xs text-[var(--color-text-primary)] transition-colors focus:border-[var(--color-border-strong)] focus:outline-none focus:ring-1 focus:ring-[var(--color-border-strong)]"
+              value={keyword}
+              onChange={event => setKeyword(event.target.value)}
+              onKeyDown={event => {
+                if (event.key === 'Escape') setOpen(false)
+                if (event.key === 'Enter' && visibleOptions[0]) selectValue(visibleOptions[0].value)
+              }}
+              placeholder={searchPlaceholder}
+            />
+          </div>
+          <div className="max-h-56 overflow-auto">
+            {visibleOptions.length > 0 ? visibleOptions.map(option => {
+              const selected = option.value === value
+              return (
+                <button
+                  key={option.value || '__empty__'}
+                  type="button"
+                  className={['flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-xs hover:bg-[var(--color-bg-muted)]', selected ? 'bg-[var(--color-accent)]/10 text-[var(--color-accent)]' : 'text-[var(--color-text-secondary)]'].join(' ')}
+                  onClick={() => selectValue(option.value)}
+                >
+                  <span className="min-w-0 truncate">{option.label}</span>
+                  {selected ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> : null}
+                </button>
+              )
+            }) : (
+              <div className="px-2.5 py-3 text-xs text-[var(--color-text-muted)]">没有匹配的实例</div>
+            )}
+          </div>
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -10243,7 +10400,7 @@ function SettingsPanel({
 
         <div className="grid gap-4 p-4 lg:grid-cols-2">
           <FormItem label="默认运行实例">
-            <SearchableSelect value={settings.defaultProfileId} onChange={event => updateSetting('defaultProfileId', event.target.value)} options={defaultProfileOptions} searchPlaceholder="搜索默认实例" />
+            <SearchableSelect value={settings.defaultProfileId} onChange={value => updateSetting('defaultProfileId', value)} options={defaultProfileOptions} searchPlaceholder="搜索默认实例" />
           </FormItem>
           <FormItem label="运行超时（毫秒）">
             <Input type="number" min={5000} max={1800000} step={1000} value={String(settings.runnerTimeoutMs)} onChange={event => updateSetting('runnerTimeoutMs', numberInputValue(event.target.value, designerSettingsDefaults.runnerTimeoutMs))} />
@@ -10592,11 +10749,12 @@ function ElementSelectorPanel({
       <div className="space-y-4">
         <div className="grid gap-3 lg:grid-cols-[minmax(220px,280px)_minmax(260px,1fr)]">
           <FormItem label="RPA 专用实例">
-            <Select
+            <SearchableSelect
               value={profileId}
-              onChange={event => onSelectorStateChange({ profileId: event.target.value, session: null, result: null, history: [], repair: null })}
+              onChange={value => onSelectorStateChange({ profileId: value, session: null, result: null, history: [], repair: null })}
               disabled={loading.profiles || busyAction !== null}
               options={profileOptions}
+              searchPlaceholder="搜索专用实例"
             />
           </FormItem>
           <FormItem label="目标页面">
@@ -11098,17 +11256,30 @@ function FlowLine({ label, value }: { label: string; value: string }) {
   )
 }
 
-function MetricPanel({ label, value, hint, icon }: { label: string; value: string; hint: string; icon: ReactNode }) {
-  return (
-    <div className="rounded-lg border border-[var(--color-border-muted)] px-4 py-3">
+function MetricPanel({ label, value, hint, icon, active = false, onClick }: { label: string; value: string; hint: string; icon: ReactNode; active?: boolean; onClick?: () => void }) {
+  const className = [
+    'rounded-lg border px-4 py-3 text-left transition-colors',
+    active ? 'border-[var(--color-accent)] bg-[var(--color-accent)]/5 shadow-[0_0_0_1px_var(--color-accent-muted)]' : 'border-[var(--color-border-muted)]',
+    onClick ? 'cursor-pointer hover:border-[var(--color-accent)]' : '',
+  ].join(' ')
+  const content = (
+    <>
       <div className="flex items-center justify-between gap-3">
         <span className="text-xs text-[var(--color-text-muted)]">{label}</span>
         <span className="text-[var(--color-accent)]">{icon}</span>
       </div>
       <div className="mt-2 text-2xl font-semibold text-[var(--color-text-primary)]">{value}</div>
       <div className="mt-1 break-words text-xs text-[var(--color-text-muted)]">{hint}</div>
-    </div>
+    </>
   )
+  if (onClick) {
+    return (
+      <button type="button" className={className} onClick={onClick}>
+        {content}
+      </button>
+    )
+  }
+  return <div className={className}>{content}</div>
 }
 
 function SettingLine({ label, value }: { label: string; value: string }) {
