@@ -99,3 +99,60 @@ func TestDesignerPlanNextRunCalculations(t *testing.T) {
 		t.Fatalf("cron next=%s ok=%v want=%s", next, ok, wantCron)
 	}
 }
+
+func TestRpaSchedulerRetryStateOverridesTaskSchedule(t *testing.T) {
+	now := time.Date(2026, 6, 20, 9, 0, 0, 0, time.UTC)
+	scheduler := newRpaScheduler(nil)
+	retryAt := now.Add(15 * time.Second)
+	task := rpa.Task{
+		TaskID:        "task-loop",
+		Enabled:       true,
+		TaskType:      rpa.TaskTypeLoop,
+		StartTime:     now.Add(-time.Hour).Format(time.RFC3339Nano),
+		LastRunAt:     now.Add(-time.Minute).Format(time.RFC3339Nano),
+		IntervalValue: 10,
+		IntervalUnit:  rpa.IntervalUnitMinute,
+	}
+	state := &rpa.SchedulerState{
+		TargetType:      rpa.SchedulerTargetRpaTask,
+		TargetID:        task.TaskID,
+		NextRunAt:       retryAt.Format(time.RFC3339Nano),
+		RetryCount:      1,
+		LastScheduleKey: "retry-key",
+	}
+	next, trigger, key, ok := scheduler.nextRpaTaskRunWithState(task, state, defaultRpaSchedulerPolicy(), now)
+	if !ok || !next.Equal(retryAt) || trigger != rpa.RunTriggerRetry || key != "retry-key" {
+		t.Fatalf("retry next=%s trigger=%s key=%s ok=%v", next, trigger, key, ok)
+	}
+}
+
+func TestRpaSchedulerMissedWindowAndConcurrencyPolicy(t *testing.T) {
+	now := time.Date(2026, 6, 20, 9, 0, 0, 0, time.UTC)
+	scheduler := newRpaScheduler(nil)
+	policy := defaultRpaSchedulerPolicy()
+	policy.CompensateMissedWindows = false
+	policy.MissedWindowGraceSeconds = 60
+	if !scheduler.rpaScheduleMissed(now.Add(-2*time.Minute), now, policy) {
+		t.Fatalf("expected window older than grace to be missed")
+	}
+	if scheduler.rpaScheduleMissed(now.Add(-30*time.Second), now, policy) {
+		t.Fatalf("expected window inside grace to be runnable")
+	}
+	policy.CompensateMissedWindows = true
+	if scheduler.rpaScheduleMissed(now.Add(-2*time.Minute), now, policy) {
+		t.Fatalf("compensation should keep missed window runnable")
+	}
+
+	limit := defaultRpaSchedulerPolicy()
+	limit.MaxConcurrentTasks = 1
+	if !scheduler.markTaskRunning("task-a", limit) {
+		t.Fatalf("first task should acquire scheduler slot")
+	}
+	if scheduler.markTaskRunning("task-b", limit) {
+		t.Fatalf("second task should be blocked by max concurrency")
+	}
+	scheduler.markTaskDone("task-a")
+	if !scheduler.markTaskRunning("task-b", limit) {
+		t.Fatalf("slot should be reusable after task done")
+	}
+}

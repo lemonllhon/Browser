@@ -85,6 +85,42 @@ func (s *rpaScheduler) Wake() {
 	}
 }
 
+func (s *rpaScheduler) TriggerDesignerPlanNow(planID string) (*rpa.SchedulerState, error) {
+	if s == nil || s.app == nil {
+		return nil, fmt.Errorf("RPA 调度器尚未初始化")
+	}
+	dao, err := s.app.ensureRpaDAO()
+	if err != nil {
+		return nil, err
+	}
+	planID = strings.TrimSpace(planID)
+	if planID == "" {
+		return nil, fmt.Errorf("Designer 计划 ID 不能为空")
+	}
+	plan, err := dao.GetDesignerPlan(planID)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(plan.PlanStatus) == "disabled" {
+		return nil, fmt.Errorf("Designer 计划已禁用，无法手动触发")
+	}
+	policy, err := dao.GetSchedulerPolicy()
+	if err != nil {
+		policy = defaultRpaSchedulerPolicy()
+	}
+	if !s.markPlanRunning(plan.PlanID, policy) {
+		s.saveSchedulerCapacityLimited(dao, rpa.SchedulerTargetDesignerPlan, plan.PlanID, s.nowTime(), "manual", policy.MaxConcurrentPlans)
+		return nil, fmt.Errorf("Designer 计划正在运行或达到最大计划并发限制")
+	}
+	s.saveSchedulerStarted(dao, rpa.SchedulerTargetDesignerPlan, plan.PlanID, s.nowTime(), "manual")
+	s.runDesignerPlan(*plan, false, policy, true)
+	state, err := dao.GetSchedulerState(rpa.SchedulerTargetDesignerPlan, plan.PlanID)
+	if err != nil {
+		return nil, err
+	}
+	return state, nil
+}
+
 func (s *rpaScheduler) loop() {
 	defer close(s.done)
 	for {
@@ -128,14 +164,19 @@ func (s *rpaScheduler) scan() time.Duration {
 	}
 
 	now := s.nowTime()
+	policy, err := dao.GetSchedulerPolicy()
+	if err != nil {
+		logger.New("RPA Scheduler").Error("读取 RPA 调度策略失败", logger.F("error", err.Error()))
+		policy = defaultRpaSchedulerPolicy()
+	}
 	nextAt := time.Time{}
 	if tasks, err := dao.ListTasks(); err == nil {
-		nextAt = earlierNonZero(nextAt, s.scanRpaTasks(tasks, now))
+		nextAt = earlierNonZero(nextAt, s.scanRpaTasks(dao, tasks, policy, now))
 	} else {
 		logger.New("RPA Scheduler").Error("扫描 RPA 任务失败", logger.F("error", err.Error()))
 	}
 	if plans, err := dao.ListReadyDesignerPlans(); err == nil {
-		nextAt = earlierNonZero(nextAt, s.scanDesignerPlans(plans, now))
+		nextAt = earlierNonZero(nextAt, s.scanDesignerPlans(dao, plans, policy, now))
 	} else {
 		logger.New("RPA Scheduler").Error("扫描 Designer 计划失败", logger.F("error", err.Error()))
 	}
@@ -145,54 +186,79 @@ func (s *rpaScheduler) scan() time.Duration {
 	return nextAt.Sub(now)
 }
 
-func (s *rpaScheduler) scanRpaTasks(tasks []rpa.Task, now time.Time) time.Time {
+func (s *rpaScheduler) scanRpaTasks(dao *rpa.SQLiteDAO, tasks []rpa.Task, policy rpa.SchedulerPolicy, now time.Time) time.Time {
 	nextAt := time.Time{}
 	for _, task := range tasks {
-		nextRun, triggerType, ok := nextRunForRpaTask(task, now)
+		state, _ := dao.GetSchedulerState(rpa.SchedulerTargetRpaTask, task.TaskID)
+		nextRun, triggerType, scheduleKey, ok := s.nextRpaTaskRunWithState(task, state, policy, now)
 		if !ok {
 			continue
 		}
 		if !nextRun.After(now) {
-			if s.markTaskRunning(task.TaskID) {
-				go s.runRpaTask(task.TaskID, triggerType)
+			if s.rpaScheduleMissed(nextRun, now, policy) && triggerType != rpa.RunTriggerRetry {
+				replacement := time.Time{}
+				if task.TaskType == rpa.TaskTypeLoop {
+					replacement = now.Add(rpaTaskIntervalDuration(task))
+				}
+				s.saveSchedulerMissed(dao, rpa.SchedulerTargetRpaTask, task.TaskID, nextRun, replacement, scheduleKey)
+				nextAt = earlierNonZero(nextAt, replacement)
+				continue
+			}
+			if s.markTaskRunning(task.TaskID, policy) {
+				s.saveSchedulerStarted(dao, rpa.SchedulerTargetRpaTask, task.TaskID, nextRun, scheduleKey)
+				go s.runRpaTask(task.TaskID, triggerType, policy)
+			} else {
+				s.saveSchedulerCapacityLimited(dao, rpa.SchedulerTargetRpaTask, task.TaskID, nextRun, scheduleKey, policy.MaxConcurrentTasks)
 			}
 			nextAt = earlierNonZero(nextAt, now.Add(time.Second))
 			continue
 		}
+		s.saveSchedulerNextRun(dao, rpa.SchedulerTargetRpaTask, task.TaskID, nextRun, scheduleKey, state)
 		nextAt = earlierNonZero(nextAt, nextRun)
 	}
 	return nextAt
 }
 
-func (s *rpaScheduler) scanDesignerPlans(plans []rpa.DesignerPlanRecord, now time.Time) time.Time {
+func (s *rpaScheduler) scanDesignerPlans(dao *rpa.SQLiteDAO, plans []rpa.DesignerPlanRecord, policy rpa.SchedulerPolicy, now time.Time) time.Time {
 	nextAt := time.Time{}
 	seen := make(map[string]bool, len(plans))
 	for _, plan := range plans {
 		seen[plan.PlanID] = true
-		nextRun, ok := s.nextDesignerPlanRun(plan, now)
+		state, _ := dao.GetSchedulerState(rpa.SchedulerTargetDesignerPlan, plan.PlanID)
+		nextRun, scheduleKey, ok := s.nextDesignerPlanRunWithState(plan, state, now)
 		if !ok {
 			continue
 		}
 		if !nextRun.After(now) {
-			if s.markPlanRunning(plan.PlanID) {
+			if (state == nil || state.RetryCount == 0) && s.rpaScheduleMissed(nextRun, now, policy) {
+				replacement := s.advanceDesignerPlanForMissed(plan, now)
+				s.saveSchedulerMissed(dao, rpa.SchedulerTargetDesignerPlan, plan.PlanID, nextRun, replacement, scheduleKey)
+				nextAt = earlierNonZero(nextAt, replacement)
+				continue
+			}
+			if s.markPlanRunning(plan.PlanID, policy) {
 				fixedDelay := designerPlanFixedDelay(plan)
 				if fixedDelay {
 					s.clearDesignerPlanNext(plan.PlanID)
 				} else {
 					s.advanceDesignerPlan(plan, now)
 				}
-				go s.runDesignerPlan(plan, fixedDelay)
+				s.saveSchedulerStarted(dao, rpa.SchedulerTargetDesignerPlan, plan.PlanID, nextRun, scheduleKey)
+				go s.runDesignerPlan(plan, fixedDelay, policy, false)
+			} else {
+				s.saveSchedulerCapacityLimited(dao, rpa.SchedulerTargetDesignerPlan, plan.PlanID, nextRun, scheduleKey, policy.MaxConcurrentPlans)
 			}
 			nextAt = earlierNonZero(nextAt, now.Add(time.Second))
 			continue
 		}
+		s.saveSchedulerNextRun(dao, rpa.SchedulerTargetDesignerPlan, plan.PlanID, nextRun, scheduleKey, state)
 		nextAt = earlierNonZero(nextAt, nextRun)
 	}
 	s.pruneDesignerPlanStates(seen)
 	return nextAt
 }
 
-func (s *rpaScheduler) runRpaTask(taskID string, triggerType string) {
+func (s *rpaScheduler) runRpaTask(taskID string, triggerType string, policy rpa.SchedulerPolicy) {
 	defer func() {
 		s.markTaskDone(taskID)
 		s.Wake()
@@ -204,7 +270,20 @@ func (s *rpaScheduler) runRpaTask(taskID string, triggerType string) {
 	if s.app != nil && s.app.ctx != nil {
 		ctx = s.app.ctx
 	}
-	if _, err := s.app.rpaTaskRunWithTrigger(ctx, taskID, triggerType); err != nil {
+	result, err := s.app.rpaTaskRunWithTrigger(ctx, taskID, triggerType)
+	runID := ""
+	status := rpa.RunStatusFailed
+	runError := ""
+	if result != nil {
+		runID = result.Run.RunID
+		status = result.Run.Status
+		runError = result.Run.Error
+	}
+	if err != nil {
+		runError = err.Error()
+	}
+	s.finishSchedulerTarget(rpa.SchedulerTargetRpaTask, taskID, runID, status, runError, policy, triggerType == rpa.RunTriggerRetry)
+	if err != nil {
 		logger.New("RPA Scheduler").Error("RPA 任务调度执行失败",
 			logger.F("task_id", taskID),
 			logger.F("trigger_type", triggerType),
@@ -213,10 +292,18 @@ func (s *rpaScheduler) runRpaTask(taskID string, triggerType string) {
 	}
 }
 
-func (s *rpaScheduler) runDesignerPlan(plan rpa.DesignerPlanRecord, fixedDelay bool) {
+func (s *rpaScheduler) runDesignerPlan(plan rpa.DesignerPlanRecord, fixedDelay bool, policy rpa.SchedulerPolicy, manual bool) {
 	defer func() {
-		if fixedDelay {
+		if fixedDelay && !manual && s.app != nil {
 			s.advanceDesignerPlan(plan, s.nowTime())
+			if dao, err := s.app.ensureRpaDAO(); err == nil {
+				current, _ := dao.GetSchedulerState(rpa.SchedulerTargetDesignerPlan, plan.PlanID)
+				if nextText := s.currentDesignerPlanNextRun(plan.PlanID); nextText != "" && (current == nil || current.RetryCount == 0) {
+					input := schedulerStateInputFromCurrent(rpa.SchedulerTargetDesignerPlan, plan.PlanID, current)
+					input.NextRunAt = nextText
+					_, _ = dao.SaveSchedulerState(input)
+				}
+			}
 		}
 		s.markPlanDone(plan.PlanID)
 		s.Wake()
@@ -226,6 +313,7 @@ func (s *rpaScheduler) runDesignerPlan(plan rpa.DesignerPlanRecord, fixedDelay b
 	}
 	dao, err := s.app.ensureRpaDAO()
 	if err != nil {
+		s.finishSchedulerTarget(rpa.SchedulerTargetDesignerPlan, plan.PlanID, "", rpa.RunStatusFailed, err.Error(), policy, false)
 		logger.New("RPA Scheduler").Error("Designer 计划执行获取 DAO 失败",
 			logger.F("plan_id", plan.PlanID),
 			logger.F("error", err.Error()),
@@ -234,6 +322,7 @@ func (s *rpaScheduler) runDesignerPlan(plan rpa.DesignerPlanRecord, fixedDelay b
 	}
 	workflow, err := dao.GetWorkflow(plan.WorkflowID)
 	if err != nil {
+		s.finishSchedulerTarget(rpa.SchedulerTargetDesignerPlan, plan.PlanID, "", rpa.RunStatusFailed, err.Error(), policy, false)
 		logger.New("RPA Scheduler").Error("Designer 计划读取工作流失败",
 			logger.F("plan_id", plan.PlanID),
 			logger.F("workflow_id", plan.WorkflowID),
@@ -272,6 +361,7 @@ func (s *rpaScheduler) runDesignerPlan(plan rpa.DesignerPlanRecord, fixedDelay b
 	})
 	if err != nil {
 		s.app.recordDesignerSchedulerFailure(workflow.WorkflowID, runID, "designer-plan", startNodeID, profileID, targetURL, err)
+		s.finishSchedulerTarget(rpa.SchedulerTargetDesignerPlan, plan.PlanID, runID, rpa.RunStatusFailed, err.Error(), policy, false)
 		logger.New("RPA Scheduler").Error("Designer 计划执行失败",
 			logger.F("plan_id", plan.PlanID),
 			logger.F("workflow_id", workflow.WorkflowID),
@@ -280,6 +370,14 @@ func (s *rpaScheduler) runDesignerPlan(plan rpa.DesignerPlanRecord, fixedDelay b
 		)
 		return
 	}
+	status := rpa.RunStatusFailed
+	runError := ""
+	if result != nil {
+		status = result.Status
+		runError = result.Error
+		runID = result.RunID
+	}
+	s.finishSchedulerTarget(rpa.SchedulerTargetDesignerPlan, plan.PlanID, runID, status, runError, policy, false)
 	if result != nil && result.Status != rpa.RunStatusSuccess {
 		logger.New("RPA Scheduler").Error("Designer 计划运行未成功",
 			logger.F("plan_id", plan.PlanID),
@@ -298,7 +396,191 @@ func (s *rpaScheduler) nowTime() time.Time {
 	return time.Now()
 }
 
-func (s *rpaScheduler) markTaskRunning(taskID string) bool {
+func (s *rpaScheduler) nextRpaTaskRunWithState(task rpa.Task, state *rpa.SchedulerState, policy rpa.SchedulerPolicy, now time.Time) (time.Time, string, string, bool) {
+	if state != nil && state.RetryCount > 0 {
+		if retryAt, ok := parseRpaSchedulerTime(state.NextRunAt); ok {
+			return retryAt, rpa.RunTriggerRetry, state.LastScheduleKey, true
+		}
+	}
+	nextRun, triggerType, ok := nextRunForRpaTask(task, now)
+	if !ok {
+		return time.Time{}, "", "", false
+	}
+	scheduleKey := rpaTaskScheduleKey(task, triggerType, nextRun)
+	if state != nil && state.LastScheduleKey == scheduleKey && strings.TrimSpace(state.NextRunAt) == "" {
+		return time.Time{}, "", "", false
+	}
+	if state != nil && state.LastScheduleKey == scheduleKey {
+		if override, ok := parseRpaSchedulerTime(state.NextRunAt); ok && override.After(now) {
+			return override, triggerType, scheduleKey, true
+		}
+	}
+	return nextRun, triggerType, scheduleKey, true
+}
+
+func (s *rpaScheduler) nextDesignerPlanRunWithState(plan rpa.DesignerPlanRecord, state *rpa.SchedulerState, now time.Time) (time.Time, string, bool) {
+	if state != nil && state.RetryCount > 0 {
+		if retryAt, ok := parseRpaSchedulerTime(state.NextRunAt); ok {
+			return retryAt, state.LastScheduleKey, true
+		}
+	}
+	nextRun, ok := s.nextDesignerPlanRun(plan, now)
+	if !ok {
+		return time.Time{}, "", false
+	}
+	scheduleKey := designerPlanScheduleKey(plan, nextRun)
+	return nextRun, scheduleKey, true
+}
+
+func (s *rpaScheduler) rpaScheduleMissed(nextRun time.Time, now time.Time, policy rpa.SchedulerPolicy) bool {
+	if policy.CompensateMissedWindows || nextRun.IsZero() || nextRun.After(now) {
+		return false
+	}
+	grace := time.Duration(policy.MissedWindowGraceSeconds) * time.Second
+	if grace <= 0 {
+		return false
+	}
+	return now.Sub(nextRun) > grace
+}
+
+func (s *rpaScheduler) saveSchedulerNextRun(dao *rpa.SQLiteDAO, targetType string, targetID string, nextRun time.Time, scheduleKey string, current *rpa.SchedulerState) {
+	if dao == nil || nextRun.IsZero() {
+		return
+	}
+	input := schedulerStateInputFromCurrent(targetType, targetID, current)
+	input.NextRunAt = nextRun.Format(time.RFC3339Nano)
+	input.Running = false
+	input.LastScheduleKey = scheduleKey
+	_, _ = dao.SaveSchedulerState(input)
+}
+
+func (s *rpaScheduler) saveSchedulerStarted(dao *rpa.SQLiteDAO, targetType string, targetID string, nextRun time.Time, scheduleKey string) {
+	if dao == nil {
+		return
+	}
+	current, _ := dao.GetSchedulerState(targetType, targetID)
+	input := schedulerStateInputFromCurrent(targetType, targetID, current)
+	input.Running = true
+	input.NextRunAt = nextRun.Format(time.RFC3339Nano)
+	input.LastStartedAt = s.nowTime().Format(time.RFC3339Nano)
+	input.LastError = ""
+	input.LastErrorAt = ""
+	input.LastScheduleKey = scheduleKey
+	_, _ = dao.SaveSchedulerState(input)
+}
+
+func (s *rpaScheduler) saveSchedulerCapacityLimited(dao *rpa.SQLiteDAO, targetType string, targetID string, nextRun time.Time, scheduleKey string, limit int) {
+	if dao == nil {
+		return
+	}
+	current, _ := dao.GetSchedulerState(targetType, targetID)
+	input := schedulerStateInputFromCurrent(targetType, targetID, current)
+	now := s.nowTime().Format(time.RFC3339Nano)
+	input.Running = false
+	input.NextRunAt = nextRun.Format(time.RFC3339Nano)
+	input.LastError = fmt.Sprintf("达到最大并发限制（%d），等待资源释放", limit)
+	input.LastErrorAt = now
+	input.LastScheduleKey = scheduleKey
+	_, _ = dao.SaveSchedulerState(input)
+}
+
+func (s *rpaScheduler) saveSchedulerMissed(dao *rpa.SQLiteDAO, targetType string, targetID string, missedAt time.Time, replacement time.Time, scheduleKey string) {
+	if dao == nil {
+		return
+	}
+	current, _ := dao.GetSchedulerState(targetType, targetID)
+	input := schedulerStateInputFromCurrent(targetType, targetID, current)
+	now := s.nowTime().Format(time.RFC3339Nano)
+	input.Running = false
+	input.NextRunAt = ""
+	if !replacement.IsZero() {
+		input.NextRunAt = replacement.Format(time.RFC3339Nano)
+	}
+	input.LastError = "已错过运行窗口，按策略跳过本次触发"
+	input.LastErrorAt = now
+	input.LastFinishedAt = now
+	input.RetryCount = 0
+	input.LastScheduleKey = scheduleKey
+	if missedAt.IsZero() {
+		input.LastScheduleKey = ""
+	}
+	_, _ = dao.SaveSchedulerState(input)
+}
+
+func (s *rpaScheduler) finishSchedulerTarget(targetType string, targetID string, runID string, status string, runError string, policy rpa.SchedulerPolicy, retryRun bool) {
+	if s == nil || s.app == nil {
+		return
+	}
+	dao, err := s.app.ensureRpaDAO()
+	if err != nil {
+		return
+	}
+	current, _ := dao.GetSchedulerState(targetType, targetID)
+	input := schedulerStateInputFromCurrent(targetType, targetID, current)
+	now := s.nowTime()
+	input.Running = false
+	input.LastFinishedAt = now.Format(time.RFC3339Nano)
+	input.LastRunID = strings.TrimSpace(runID)
+	failed := status != rpa.RunStatusSuccess
+	if !failed {
+		input.LastError = ""
+		input.LastErrorAt = ""
+		input.RetryCount = 0
+		input.NextRunAt = ""
+		if targetType == rpa.SchedulerTargetDesignerPlan {
+			input.NextRunAt = s.currentDesignerPlanNextRun(targetID)
+		}
+		_, _ = dao.SaveSchedulerState(input)
+		return
+	}
+	if strings.TrimSpace(runError) == "" {
+		runError = "调度运行失败"
+	}
+	input.LastError = strings.TrimSpace(runError)
+	input.LastErrorAt = input.LastFinishedAt
+	if input.RetryCount < policy.MaxRetryCount {
+		input.RetryCount++
+		input.NextRunAt = now.Add(time.Duration(policy.RetryBackoffSeconds) * time.Second).Format(time.RFC3339Nano)
+		_, _ = dao.SaveSchedulerState(input)
+		return
+	}
+	input.RetryCount = 0
+	if retryRun {
+		input.LastError = fmt.Sprintf("重试已达到上限：%s", input.LastError)
+	}
+	input.NextRunAt = ""
+	if targetType == rpa.SchedulerTargetDesignerPlan {
+		input.NextRunAt = s.currentDesignerPlanNextRun(targetID)
+	}
+	_, _ = dao.SaveSchedulerState(input)
+}
+
+func (s *rpaScheduler) currentDesignerPlanNextRun(planID string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	state, ok := s.planStates[strings.TrimSpace(planID)]
+	if !ok || state.NextRun.IsZero() {
+		return ""
+	}
+	return state.NextRun.Format(time.RFC3339Nano)
+}
+
+func (s *rpaScheduler) advanceDesignerPlanForMissed(plan rpa.DesignerPlanRecord, now time.Time) time.Time {
+	next, ok := designerPlanNextRunAfterTrigger(plan, now)
+	if !ok {
+		s.clearDesignerPlanNext(plan.PlanID)
+		return time.Time{}
+	}
+	s.mu.Lock()
+	s.planStates[strings.TrimSpace(plan.PlanID)] = rpaDesignerPlanScheduleState{
+		Signature: designerPlanSignature(plan),
+		NextRun:   next,
+	}
+	s.mu.Unlock()
+	return next
+}
+
+func (s *rpaScheduler) markTaskRunning(taskID string, policy rpa.SchedulerPolicy) bool {
 	taskID = strings.TrimSpace(taskID)
 	if taskID == "" {
 		return false
@@ -306,6 +588,9 @@ func (s *rpaScheduler) markTaskRunning(taskID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.taskRunning[taskID] {
+		return false
+	}
+	if len(s.taskRunning) >= policy.MaxConcurrentTasks {
 		return false
 	}
 	s.taskRunning[taskID] = true
@@ -318,7 +603,7 @@ func (s *rpaScheduler) markTaskDone(taskID string) {
 	s.mu.Unlock()
 }
 
-func (s *rpaScheduler) markPlanRunning(planID string) bool {
+func (s *rpaScheduler) markPlanRunning(planID string, policy rpa.SchedulerPolicy) bool {
 	planID = strings.TrimSpace(planID)
 	if planID == "" {
 		return false
@@ -326,6 +611,9 @@ func (s *rpaScheduler) markPlanRunning(planID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.planRunning[planID] {
+		return false
+	}
+	if len(s.planRunning) >= policy.MaxConcurrentPlans {
 		return false
 	}
 	s.planRunning[planID] = true
@@ -428,6 +716,61 @@ func nextRunForRpaTask(task rpa.Task, now time.Time) (time.Time, string, bool) {
 	default:
 		return time.Time{}, "", false
 	}
+}
+
+func defaultRpaSchedulerPolicy() rpa.SchedulerPolicy {
+	return rpa.SchedulerPolicy{
+		MaxConcurrentTasks:       2,
+		MaxConcurrentPlans:       2,
+		MaxRetryCount:            1,
+		RetryBackoffSeconds:      30,
+		MissedWindowGraceSeconds: 300,
+		CompensateMissedWindows:  true,
+	}
+}
+
+func schedulerStateInputFromCurrent(targetType string, targetID string, current *rpa.SchedulerState) rpa.SchedulerStateInput {
+	input := rpa.SchedulerStateInput{
+		TargetType: targetType,
+		TargetID:   targetID,
+	}
+	if current == nil {
+		return input
+	}
+	input.NextRunAt = current.NextRunAt
+	input.Running = current.Running
+	input.LastStartedAt = current.LastStartedAt
+	input.LastFinishedAt = current.LastFinishedAt
+	input.LastError = current.LastError
+	input.LastErrorAt = current.LastErrorAt
+	input.RetryCount = current.RetryCount
+	input.LastRunID = current.LastRunID
+	input.LastScheduleKey = current.LastScheduleKey
+	return input
+}
+
+func rpaTaskScheduleKey(task rpa.Task, triggerType string, nextRun time.Time) string {
+	if nextRun.IsZero() {
+		return ""
+	}
+	return strings.Join([]string{
+		strings.TrimSpace(task.TaskID),
+		strings.TrimSpace(task.TaskType),
+		strings.TrimSpace(triggerType),
+		nextRun.Format(time.RFC3339Nano),
+	}, "|")
+}
+
+func designerPlanScheduleKey(plan rpa.DesignerPlanRecord, nextRun time.Time) string {
+	if nextRun.IsZero() {
+		return ""
+	}
+	return strings.Join([]string{
+		strings.TrimSpace(plan.PlanID),
+		strings.TrimSpace(plan.TriggerType),
+		designerPlanSignature(plan),
+		nextRun.Format(time.RFC3339Nano),
+	}, "|")
 }
 
 func rpaTaskIntervalDuration(task rpa.Task) time.Duration {

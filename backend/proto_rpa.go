@@ -4,6 +4,7 @@ import (
 	"ant-chrome/backend/internal/rpa"
 	"ant-chrome/backend/internal/transport/protoipc"
 	"context"
+	"encoding/json"
 	"strings"
 	"time"
 )
@@ -23,6 +24,8 @@ func registerProtoRpaHandlers(app *App, dispatcher *protoipc.Dispatcher) {
 	dispatcher.Register(protoipc.MethodRpaTaskEnabledSet, app.handleProtoRpaTaskEnabledSet)
 	dispatcher.Register(protoipc.MethodRpaTaskRunNow, app.handleProtoRpaTaskRunNow)
 	dispatcher.Register(protoipc.MethodRpaRunList, app.handleProtoRpaRunList)
+	dispatcher.Register(protoipc.MethodRpaSchedulerGet, app.handleProtoRpaSchedulerGet)
+	dispatcher.Register(protoipc.MethodRpaSchedulerSave, app.handleProtoRpaSchedulerSave)
 }
 
 func (a *App) handleProtoRpaWorkflowList(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
@@ -189,6 +192,38 @@ func (a *App) handleProtoRpaRunList(ctx context.Context, request protoipc.Envelo
 	}), nil
 }
 
+func (a *App) handleProtoRpaSchedulerGet(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	if rpcErr := a.ensureProtoRpaReady(ctx); rpcErr != nil {
+		return nil, rpcErr
+	}
+	snapshot, err := a.RpaSchedulerSnapshot()
+	if err != nil {
+		return nil, protoRpaOperationError("获取 RPA 调度观测失败", err)
+	}
+	return encodeProtoRpaJSONResponse(snapshot)
+}
+
+func (a *App) handleProtoRpaSchedulerSave(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	if rpcErr := a.ensureProtoRpaReady(ctx); rpcErr != nil {
+		return nil, rpcErr
+	}
+	input, err := protoipc.DecodeRpaSchedulerPolicyRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaInvalidPayload("RpaSchedulerPolicyRequest 解码失败", err)
+	}
+	var policy RpaSchedulerPolicyInput
+	if strings.TrimSpace(input.PolicyJSON) != "" {
+		if err := json.Unmarshal([]byte(input.PolicyJSON), &policy); err != nil {
+			return nil, protoRpaInvalidPayload("RPA 调度策略 JSON 解析失败", err)
+		}
+	}
+	snapshot, err := a.RpaSchedulerPolicySave(policy)
+	if err != nil {
+		return nil, protoRpaOperationError("保存 RPA 调度策略失败", err)
+	}
+	return encodeProtoRpaJSONResponse(snapshot)
+}
+
 func (a *App) ensureProtoRpaReady(ctx context.Context) *protoipc.RPCError {
 	if err := ctx.Err(); err != nil {
 		return &protoipc.RPCError{
@@ -339,19 +374,31 @@ func rpaRunInstancesToProto(instances []rpa.RunInstance) []protoipc.RpaRunInstan
 	out := make([]protoipc.RpaRunInstance, 0, len(instances))
 	for _, instance := range instances {
 		out = append(out, protoipc.RpaRunInstance{
-			RunInstanceID: instance.RunInstanceID,
-			RunID:         instance.RunID,
-			ProfileID:     instance.ProfileID,
-			SortOrder:     int32(instance.SortOrder),
-			Status:        instance.Status,
-			StartedAt:     instance.StartedAt,
-			EndedAt:       instance.EndedAt,
-			DurationMs:    instance.DurationMs,
-			Error:         instance.Error,
-			CreatedAt:     instance.CreatedAt,
+			RunInstanceID:     instance.RunInstanceID,
+			RunID:             instance.RunID,
+			ProfileID:         instance.ProfileID,
+			SortOrder:         int32(instance.SortOrder),
+			Status:            instance.Status,
+			StartedAt:         instance.StartedAt,
+			EndedAt:           instance.EndedAt,
+			DurationMs:        instance.DurationMs,
+			Error:             instance.Error,
+			CreatedAt:         instance.CreatedAt,
+			DesignerRunID:     instance.DesignerRunID,
+			DesignerStatus:    instance.DesignerStatus,
+			DesignerStepCount: int32(instance.DesignerStepCount),
+			RetryCount:        int32(instance.RetryCount),
 		})
 	}
 	return out
+}
+
+func encodeProtoRpaJSONResponse(value any) ([]byte, *protoipc.RPCError) {
+	resultJSON, err := json.Marshal(value)
+	if err != nil {
+		return nil, protoRpaOperationError("RPA JSON 响应编码失败", err)
+	}
+	return protoipc.EncodeRpaDesignerJSONResponse(protoipc.RpaDesignerJSONResponse{ResultJSON: string(resultJSON)}), nil
 }
 
 func protoRpaInvalidPayload(message string, err error) *protoipc.RPCError {

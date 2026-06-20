@@ -5,6 +5,8 @@ import {
   METHOD_RPA_TASK_LIST,
   METHOD_RPA_TASK_RUN_NOW,
   METHOD_RPA_TASK_UPDATE,
+  METHOD_RPA_SCHEDULER_GET,
+  METHOD_RPA_SCHEDULER_SAVE,
   METHOD_RPA_RUN_LIST,
   METHOD_RPA_WORKFLOW_CREATE,
   METHOD_RPA_WORKFLOW_DELETE,
@@ -30,7 +32,7 @@ const rpaProtoClient = new ProtoIpcClient()
 export type ProtoRpaTaskType = 'immediate' | 'scheduled' | 'loop'
 export type ProtoRpaTaskStatus = 'pending' | 'success' | 'failed'
 export type ProtoRpaRunStatus = 'running' | 'success' | 'failed' | 'partial_failed' | 'cancelled'
-export type ProtoRpaRunTriggerType = 'manual' | 'scheduled' | 'loop'
+export type ProtoRpaRunTriggerType = 'manual' | 'scheduled' | 'loop' | 'retry'
 export type ProtoRpaInstanceRunMode = 'sequential' | 'parallel'
 export type ProtoRpaIntervalUnit = 'minute' | 'hour' | 'day'
 
@@ -91,6 +93,10 @@ export type ProtoRpaRunInstance = {
   durationMs: number
   error: string
   createdAt: string
+  designerRunId: string
+  designerStatus: string
+  designerStepCount: number
+  retryCount: number
 }
 
 export type ProtoRpaRun = {
@@ -112,6 +118,36 @@ export type ProtoRpaRun = {
 export type ProtoRpaTaskRunNowResult = {
   task: ProtoRpaTask | null
   run: ProtoRpaRun | null
+}
+
+export type ProtoRpaSchedulerPolicy = {
+  maxConcurrentTasks: number
+  maxConcurrentPlans: number
+  maxRetryCount: number
+  retryBackoffSeconds: number
+  missedWindowGraceSeconds: number
+  compensateMissedWindows: boolean
+  updatedAt: string
+}
+
+export type ProtoRpaSchedulerTargetState = {
+  targetType: 'rpa-task' | 'designer-plan' | string
+  targetId: string
+  nextRunAt: string
+  running: boolean
+  lastStartedAt: string
+  lastFinishedAt: string
+  lastError: string
+  lastErrorAt: string
+  retryCount: number
+  lastRunId: string
+  lastScheduleKey: string
+  updatedAt: string
+}
+
+export type ProtoRpaSchedulerSnapshot = {
+  policy: ProtoRpaSchedulerPolicy
+  states: ProtoRpaSchedulerTargetState[]
 }
 
 export async function listRpaWorkflows(): Promise<ProtoRpaWorkflow[]> {
@@ -184,6 +220,19 @@ export async function listRpaRuns(taskId: string, limit = 20): Promise<ProtoRpaR
   return decodeRpaRunListResponse(payload).runs
 }
 
+export async function getRpaSchedulerSnapshot(): Promise<ProtoRpaSchedulerSnapshot> {
+  const payload = await rpaProtoClient.request(METHOD_RPA_SCHEDULER_GET, new Uint8Array())
+  return normalizeRpaSchedulerSnapshot(parseRpaJsonResponse<Partial<ProtoRpaSchedulerSnapshot>>(payload, {}))
+}
+
+export async function saveRpaSchedulerPolicy(policy: Partial<ProtoRpaSchedulerPolicy>): Promise<ProtoRpaSchedulerSnapshot> {
+  const payload = await rpaProtoClient.request(
+    METHOD_RPA_SCHEDULER_SAVE,
+    encodeRpaSchedulerPolicyRequest({ policyJson: JSON.stringify(policy || {}) }),
+  )
+  return normalizeRpaSchedulerSnapshot(parseRpaJsonResponse<Partial<ProtoRpaSchedulerSnapshot>>(payload, {}))
+}
+
 export function encodeRpaWorkflowCreateRequest(message: { workflow: ProtoRpaWorkflowInput }): Uint8Array {
   return encodeBytesField(1, encodeRpaWorkflowInput(message.workflow))
 }
@@ -226,6 +275,10 @@ export function encodeRpaRunListRequest(message: { taskId: string; limit?: numbe
     encodeStringField(1, message.taskId),
     encodeInt32Field(2, message.limit ?? 20),
   ])
+}
+
+export function encodeRpaSchedulerPolicyRequest(message: { policyJson: string }): Uint8Array {
+  return encodeStringField(1, message.policyJson)
 }
 
 export function encodeRpaWorkflowInput(input: ProtoRpaWorkflowInput): Uint8Array {
@@ -517,6 +570,10 @@ export function decodeRpaRunInstance(payload: Uint8Array): ProtoRpaRunInstance {
     durationMs: 0,
     error: '',
     createdAt: '',
+    designerRunId: '',
+    designerStatus: '',
+    designerStepCount: 0,
+    retryCount: 0,
   }
 
   for (const field of readFields(payload)) {
@@ -547,6 +604,12 @@ export function decodeRpaRunInstance(payload: Uint8Array): ProtoRpaRunInstance {
         case 10:
           instance.createdAt = text
           break
+        case 11:
+          instance.designerRunId = text
+          break
+        case 12:
+          instance.designerStatus = text
+          break
       }
       continue
     }
@@ -555,10 +618,66 @@ export function decodeRpaRunInstance(payload: Uint8Array): ProtoRpaRunInstance {
       const number = Number(decodeVarintField(field.value))
       if (field.fieldNumber === 4) instance.sortOrder = number
       if (field.fieldNumber === 8) instance.durationMs = number
+      if (field.fieldNumber === 13) instance.designerStepCount = number
+      if (field.fieldNumber === 14) instance.retryCount = number
     }
   }
 
   return instance
+}
+
+function parseRpaJsonResponse<T>(payload: Uint8Array, fallback: T): T {
+  let resultJson = ''
+  for (const field of readFields(payload)) {
+    if (field.fieldNumber === 1 && field.wireType === WireType.LengthDelimited) {
+      resultJson = decodeString(field.value)
+      break
+    }
+  }
+  if (!resultJson) return fallback
+  try {
+    return JSON.parse(resultJson) as T
+  } catch {
+    return fallback
+  }
+}
+
+function normalizeRpaSchedulerSnapshot(value: Partial<ProtoRpaSchedulerSnapshot>): ProtoRpaSchedulerSnapshot {
+  const states = Array.isArray(value.states) ? value.states.map(normalizeRpaSchedulerTargetState) : []
+  return {
+    policy: normalizeRpaSchedulerPolicy(value.policy),
+    states,
+  }
+}
+
+function normalizeRpaSchedulerPolicy(value: unknown): ProtoRpaSchedulerPolicy {
+  const raw = value && typeof value === 'object' && !Array.isArray(value) ? value as Partial<ProtoRpaSchedulerPolicy> : {}
+  return {
+    maxConcurrentTasks: Number(raw.maxConcurrentTasks || 2),
+    maxConcurrentPlans: Number(raw.maxConcurrentPlans || 2),
+    maxRetryCount: Number(raw.maxRetryCount ?? 1),
+    retryBackoffSeconds: Number(raw.retryBackoffSeconds || 30),
+    missedWindowGraceSeconds: Number(raw.missedWindowGraceSeconds || 300),
+    compensateMissedWindows: raw.compensateMissedWindows !== false,
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
+  }
+}
+
+function normalizeRpaSchedulerTargetState(value: Partial<ProtoRpaSchedulerTargetState>): ProtoRpaSchedulerTargetState {
+  return {
+    targetType: typeof value.targetType === 'string' ? value.targetType : '',
+    targetId: typeof value.targetId === 'string' ? value.targetId : '',
+    nextRunAt: typeof value.nextRunAt === 'string' ? value.nextRunAt : '',
+    running: Boolean(value.running),
+    lastStartedAt: typeof value.lastStartedAt === 'string' ? value.lastStartedAt : '',
+    lastFinishedAt: typeof value.lastFinishedAt === 'string' ? value.lastFinishedAt : '',
+    lastError: typeof value.lastError === 'string' ? value.lastError : '',
+    lastErrorAt: typeof value.lastErrorAt === 'string' ? value.lastErrorAt : '',
+    retryCount: Number(value.retryCount || 0),
+    lastRunId: typeof value.lastRunId === 'string' ? value.lastRunId : '',
+    lastScheduleKey: typeof value.lastScheduleKey === 'string' ? value.lastScheduleKey : '',
+    updatedAt: typeof value.updatedAt === 'string' ? value.updatedAt : '',
+  }
 }
 
 function encodeRepeatedStringFields(fieldNumber: number, values: string[]): Uint8Array[] {

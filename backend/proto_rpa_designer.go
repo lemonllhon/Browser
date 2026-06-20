@@ -38,6 +38,7 @@ func registerProtoRpaDesignerHandlers(app *App, dispatcher *protoipc.Dispatcher)
 	dispatcher.Register(protoipc.MethodRpaDesignerPlanSave, app.handleProtoRpaDesignerPlanSave)
 	dispatcher.Register(protoipc.MethodRpaDesignerPlanCopy, app.handleProtoRpaDesignerPlanCopy)
 	dispatcher.Register(protoipc.MethodRpaDesignerPlanDelete, app.handleProtoRpaDesignerPlanDelete)
+	dispatcher.Register(protoipc.MethodRpaDesignerPlanRunNow, app.handleProtoRpaDesignerPlanRunNow)
 	dispatcher.Register(protoipc.MethodRpaDesignerWorkflowVersionList, app.handleProtoRpaDesignerWorkflowVersionList)
 	dispatcher.Register(protoipc.MethodRpaDesignerWorkflowVersionSave, app.handleProtoRpaDesignerWorkflowVersionSave)
 	dispatcher.Register(protoipc.MethodRpaDesignerWorkflowVersionRestore, app.handleProtoRpaDesignerWorkflowVersionRestore)
@@ -475,6 +476,18 @@ func (a *App) handleProtoRpaDesignerPlanDelete(ctx context.Context, request prot
 		return nil, protoRpaDesignerOperationError("删除 Designer 计划失败", err)
 	}
 	return protoipc.EncodeBrowserActionResponse(protoipc.BrowserActionResponse{OK: true}), nil
+}
+
+func (a *App) handleProtoRpaDesignerPlanRunNow(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	input, err := protoipc.DecodeRpaDesignerPlanIDRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerPlanIDRequest 解码失败", err)
+	}
+	result, err := a.RpaDesignerPlanRunNow(RpaDesignerPlanIDInput{PlanID: input.PlanID})
+	if err != nil {
+		return nil, protoRpaDesignerOperationError("手动触发 Designer 计划失败", err)
+	}
+	return encodeProtoRpaDesignerJSONResponse(result)
 }
 
 func (a *App) handleProtoRpaDesignerWorkflowVersionList(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {

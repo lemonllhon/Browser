@@ -414,6 +414,48 @@ var migrations = []migration{
 			`CREATE INDEX IF NOT EXISTS idx_rpa_designer_workflow_versions_status ON rpa_designer_workflow_versions(status)`,
 		},
 	},
+	{
+		version: 21,
+		desc:    "添加 RPA 调度观测状态与运行实例 Designer 关联",
+		stmts: []string{
+			`ALTER TABLE rpa_run_instances ADD COLUMN designer_run_id TEXT NOT NULL DEFAULT ''`,
+			`ALTER TABLE rpa_run_instances ADD COLUMN designer_status TEXT NOT NULL DEFAULT ''`,
+			`ALTER TABLE rpa_run_instances ADD COLUMN designer_step_count INTEGER NOT NULL DEFAULT 0`,
+			`ALTER TABLE rpa_run_instances ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0`,
+			`CREATE INDEX IF NOT EXISTS idx_rpa_run_instances_designer_run_id ON rpa_run_instances(designer_run_id)`,
+			`CREATE TABLE IF NOT EXISTS rpa_scheduler_states (
+				target_type       TEXT NOT NULL,
+				target_id         TEXT NOT NULL,
+				next_run_at       TEXT NOT NULL DEFAULT '',
+				running           INTEGER NOT NULL DEFAULT 0,
+				last_started_at   TEXT NOT NULL DEFAULT '',
+				last_finished_at  TEXT NOT NULL DEFAULT '',
+				last_error        TEXT NOT NULL DEFAULT '',
+				last_error_at     TEXT NOT NULL DEFAULT '',
+				retry_count       INTEGER NOT NULL DEFAULT 0,
+				last_run_id       TEXT NOT NULL DEFAULT '',
+				last_schedule_key TEXT NOT NULL DEFAULT '',
+				updated_at        TEXT NOT NULL,
+				PRIMARY KEY(target_type, target_id)
+			)`,
+			`CREATE INDEX IF NOT EXISTS idx_rpa_scheduler_states_next_run_at ON rpa_scheduler_states(next_run_at)`,
+			`CREATE INDEX IF NOT EXISTS idx_rpa_scheduler_states_running ON rpa_scheduler_states(running)`,
+			`CREATE TABLE IF NOT EXISTS rpa_scheduler_policy (
+				policy_id                    TEXT PRIMARY KEY,
+				max_concurrent_tasks         INTEGER NOT NULL DEFAULT 2,
+				max_concurrent_plans         INTEGER NOT NULL DEFAULT 2,
+				max_retry_count              INTEGER NOT NULL DEFAULT 1,
+				retry_backoff_seconds        INTEGER NOT NULL DEFAULT 30,
+				missed_window_grace_seconds  INTEGER NOT NULL DEFAULT 300,
+				compensate_missed_windows    INTEGER NOT NULL DEFAULT 1,
+				updated_at                   TEXT NOT NULL
+			)`,
+			`INSERT OR IGNORE INTO rpa_scheduler_policy
+				(policy_id, max_concurrent_tasks, max_concurrent_plans, max_retry_count,
+				 retry_backoff_seconds, missed_window_grace_seconds, compensate_missed_windows, updated_at)
+			VALUES ('global', 2, 2, 1, 30, 300, 1, CURRENT_TIMESTAMP)`,
+		},
+	},
 	// ── 新版本在此追加，格式：
 	// {
 	//     version: 4,

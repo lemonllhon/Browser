@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
+  AlertTriangle,
   Clock,
   ExternalLink,
   FileText,
@@ -11,6 +12,7 @@ import {
   PowerOff,
   RefreshCw,
   Search,
+  Settings2,
   Trash2,
   Workflow,
 } from 'lucide-react'
@@ -19,18 +21,25 @@ import type { TableColumn } from '../../../shared/components/Table'
 import {
   createRpaTask,
   deleteRpaTask as deleteRpaTaskById,
+  getRpaDesignerRunHistory,
+  getRpaSchedulerSnapshot,
   isProtoIpcAvailable,
   listRpaRuns,
   listRpaTasks,
   listRpaWorkflows,
   openRpaDesignerWindow as openRpaDesignerNativeWindow,
   runRpaTaskNow,
+  saveRpaSchedulerPolicy,
   setRpaTaskEnabled,
   updateRpaTask,
+  type ProtoRpaDesignerRunResult,
   type ProtoRpaInstanceRunMode,
   type ProtoRpaIntervalUnit,
   type ProtoRpaRun,
   type ProtoRpaRunStatus,
+  type ProtoRpaSchedulerPolicy,
+  type ProtoRpaSchedulerSnapshot,
+  type ProtoRpaSchedulerTargetState,
   type ProtoRpaTask,
   type ProtoRpaTaskInput,
   type ProtoRpaTaskType,
@@ -65,6 +74,15 @@ type RpaTaskModalState = {
   task: RpaTask | null
 }
 
+type RpaSchedulerPolicyForm = {
+  maxConcurrentTasks: string
+  maxConcurrentPlans: string
+  maxRetryCount: string
+  retryBackoffSeconds: string
+  missedWindowGraceSeconds: string
+  compensateMissedWindows: boolean
+}
+
 const LEGACY_RPA_TASK_STORAGE_KEY = 'trace:rpa:tasks:v1'
 
 const taskTypeOptions = [
@@ -95,6 +113,19 @@ const runStatusText: Record<ProtoRpaRunStatus, string> = {
   cancelled: '已取消',
 }
 
+const emptySchedulerSnapshot: ProtoRpaSchedulerSnapshot = {
+  policy: {
+    maxConcurrentTasks: 2,
+    maxConcurrentPlans: 2,
+    maxRetryCount: 1,
+    retryBackoffSeconds: 30,
+    missedWindowGraceSeconds: 300,
+    compensateMissedWindows: true,
+    updatedAt: '',
+  },
+  states: [],
+}
+
 function createEmptyForm(workflowId = ''): RpaTaskForm {
   return {
     taskName: '',
@@ -106,6 +137,17 @@ function createEmptyForm(workflowId = ''): RpaTaskForm {
     startTime: '',
     intervalValue: '10',
     intervalUnit: 'minute',
+  }
+}
+
+function schedulerPolicyFormFromPolicy(policy: ProtoRpaSchedulerPolicy): RpaSchedulerPolicyForm {
+  return {
+    maxConcurrentTasks: String(policy.maxConcurrentTasks || 2),
+    maxConcurrentPlans: String(policy.maxConcurrentPlans || 2),
+    maxRetryCount: String(policy.maxRetryCount ?? 1),
+    retryBackoffSeconds: String(policy.retryBackoffSeconds || 30),
+    missedWindowGraceSeconds: String(policy.missedWindowGraceSeconds || 300),
+    compensateMissedWindows: policy.compensateMissedWindows !== false,
   }
 }
 
@@ -186,6 +228,10 @@ export function RpaManagementPage() {
   const profilesLoading = sharedData.loading.profiles && !sharedData.loaded.profiles
   const [tasks, setTasksState] = useState<RpaTask[]>([])
   const [workflows, setWorkflows] = useState<RpaWorkflowOption[]>([])
+  const [schedulerSnapshot, setSchedulerSnapshot] = useState<ProtoRpaSchedulerSnapshot>(emptySchedulerSnapshot)
+  const [schedulerModalOpen, setSchedulerModalOpen] = useState(false)
+  const [schedulerForm, setSchedulerForm] = useState<RpaSchedulerPolicyForm>(() => schedulerPolicyFormFromPolicy(emptySchedulerSnapshot.policy))
+  const [schedulerSaving, setSchedulerSaving] = useState(false)
   const [rpaLoading, setRpaLoading] = useState(true)
   const [search, setSearch] = useState('')
   const [typeFilter, setTypeFilter] = useState('all')
@@ -197,6 +243,8 @@ export function RpaManagementPage() {
   const [recordsTarget, setRecordsTarget] = useState<RpaTask | null>(null)
   const [runRecords, setRunRecords] = useState<ProtoRpaRun[]>([])
   const [recordsLoading, setRecordsLoading] = useState(false)
+  const [designerRunDetails, setDesignerRunDetails] = useState<Record<string, ProtoRpaDesignerRunResult | null>>({})
+  const [designerLogsLoading, setDesignerLogsLoading] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [actionTaskId, setActionTaskId] = useState('')
@@ -218,6 +266,14 @@ export function RpaManagementPage() {
     return new Map(workflows.map(workflow => [workflow.workflowId, workflow]))
   }, [workflows])
 
+  const schedulerStatesByTarget = useMemo(() => {
+    const map = new Map<string, ProtoRpaSchedulerTargetState>()
+    schedulerSnapshot.states.forEach(state => {
+      map.set(`${state.targetType}:${state.targetId}`, state)
+    })
+    return map
+  }, [schedulerSnapshot.states])
+
   const filteredTasks = useMemo(() => {
     return tasks.filter(task => {
       if (typeFilter !== 'all' && task.taskType !== typeFilter) return false
@@ -230,23 +286,62 @@ export function RpaManagementPage() {
     const disabled = tasks.filter(task => !task.enabled).length
     const executed = tasks.filter(task => task.enabled && getDisplayStatus(task) === 'executed').length
     const pending = tasks.filter(task => task.enabled && getDisplayStatus(task) === 'pending').length
-    return { total: tasks.length, disabled, executed, pending }
-  }, [tasks])
+    const running = schedulerSnapshot.states.filter(state => state.targetType === 'rpa-task' && state.running).length
+    const errors = schedulerSnapshot.states.filter(state => state.targetType === 'rpa-task' && state.lastError).length
+    return { total: tasks.length, disabled, executed, pending, running, errors }
+  }, [schedulerSnapshot.states, tasks])
 
   useEffect(() => {
     localStorage.removeItem(LEGACY_RPA_TASK_STORAGE_KEY)
     void loadRpaData()
   }, [])
 
+  useEffect(() => {
+    const runIds = Array.from(new Set(
+      runRecords.flatMap(run => run.instances.map(instance => instance.designerRunId).filter(Boolean)),
+    ))
+    if (runIds.length === 0) {
+      setDesignerRunDetails({})
+      setDesignerLogsLoading(false)
+      return
+    }
+    let cancelled = false
+    async function loadDesignerRuns() {
+      setDesignerLogsLoading(true)
+      try {
+        const entries = await Promise.all(runIds.map(async runId => {
+          try {
+            const detail = await getRpaDesignerRunHistory(runId)
+            return [runId, detail] as const
+          } catch {
+            return [runId, null] as const
+          }
+        }))
+        if (!cancelled) {
+          setDesignerRunDetails(Object.fromEntries(entries))
+        }
+      } finally {
+        if (!cancelled) setDesignerLogsLoading(false)
+      }
+    }
+    void loadDesignerRuns()
+    return () => {
+      cancelled = true
+    }
+  }, [runRecords])
+
   async function loadRpaData(showToast = false) {
     setRpaLoading(true)
     try {
-      const [nextWorkflows, nextTasks] = await Promise.all([
+      const [nextWorkflows, nextTasks, nextScheduler] = await Promise.all([
         listRpaWorkflows(),
         listRpaTasks(),
+        getRpaSchedulerSnapshot(),
       ])
       setWorkflows(nextWorkflows)
       setTasksState(nextTasks)
+      setSchedulerSnapshot(nextScheduler)
+      setSchedulerForm(schedulerPolicyFormFromPolicy(nextScheduler.policy))
       if (showToast) toast.success('RPA 任务列表已刷新')
     } catch (error) {
       toast.error(errorToMessage(error, '加载 RPA 数据失败'))
@@ -258,6 +353,42 @@ export function RpaManagementPage() {
   function updateForm<K extends keyof RpaTaskForm>(key: K, value: RpaTaskForm[K]) {
     setForm(prev => ({ ...prev, [key]: value }))
     setFormError('')
+  }
+
+  function getTaskSchedulerState(taskId: string) {
+    return schedulerStatesByTarget.get(`rpa-task:${taskId}`) || null
+  }
+
+  function openSchedulerModal() {
+    setSchedulerForm(schedulerPolicyFormFromPolicy(schedulerSnapshot.policy))
+    setSchedulerModalOpen(true)
+  }
+
+  function updateSchedulerForm<K extends keyof RpaSchedulerPolicyForm>(key: K, value: RpaSchedulerPolicyForm[K]) {
+    setSchedulerForm(prev => ({ ...prev, [key]: value }))
+  }
+
+  async function handleSaveSchedulerPolicy(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const policy = {
+      maxConcurrentTasks: positiveIntFromText(schedulerForm.maxConcurrentTasks, 2),
+      maxConcurrentPlans: positiveIntFromText(schedulerForm.maxConcurrentPlans, 2),
+      maxRetryCount: nonNegativeIntFromText(schedulerForm.maxRetryCount, 1),
+      retryBackoffSeconds: positiveIntFromText(schedulerForm.retryBackoffSeconds, 30),
+      missedWindowGraceSeconds: positiveIntFromText(schedulerForm.missedWindowGraceSeconds, 300),
+      compensateMissedWindows: schedulerForm.compensateMissedWindows,
+    }
+    setSchedulerSaving(true)
+    try {
+      const snapshot = await saveRpaSchedulerPolicy(policy)
+      setSchedulerSnapshot(snapshot)
+      setSchedulerModalOpen(false)
+      toast.success('RPA 调度策略已保存')
+    } catch (error) {
+      toast.error(errorToMessage(error, '保存 RPA 调度策略失败'))
+    } finally {
+      setSchedulerSaving(false)
+    }
   }
 
   function openCreateModal() {
@@ -444,6 +575,8 @@ export function RpaManagementPage() {
     try {
       const runs = await listRpaRuns(taskId, 20)
       setRunRecords(runs)
+      const snapshot = await getRpaSchedulerSnapshot()
+      setSchedulerSnapshot(snapshot)
     } catch (error) {
       toast.error(errorToMessage(error, '加载 RPA 运行记录失败'))
     } finally {
@@ -490,6 +623,8 @@ export function RpaManagementPage() {
           toast.warning(run.error || '运行记录已生成，任务未成功完成')
         }
       }
+      const snapshot = await getRpaSchedulerSnapshot()
+      setSchedulerSnapshot(snapshot)
     } catch (error) {
       toast.error(errorToMessage(error, '运行 RPA 任务失败'))
     } finally {
@@ -537,6 +672,30 @@ export function RpaManagementPage() {
         ))}
         {hiddenCount > 0 ? (
           <span className="rounded-md bg-[var(--color-accent-muted)] px-2 py-1 text-xs text-[var(--color-accent)]">+{hiddenCount}</span>
+        ) : null}
+      </div>
+    )
+  }
+
+  function renderSchedulerState(task: RpaTask) {
+    const state = getTaskSchedulerState(task.taskId)
+    if (!state) {
+      return <span className="text-xs text-[var(--color-text-muted)]">暂无调度状态</span>
+    }
+    return (
+      <div className="min-w-0 text-xs">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Badge size="sm" variant={state.running ? 'info' : 'default'} dot>{state.running ? '运行中' : '空闲'}</Badge>
+          {state.retryCount > 0 ? <Badge size="sm" variant="warning">重试 {state.retryCount}</Badge> : null}
+        </div>
+        <div className="mt-1 truncate text-[var(--color-text-secondary)]" title={formatDateTime(state.nextRunAt)}>
+          下次：{formatDateTime(state.nextRunAt)}
+        </div>
+        {state.lastError ? (
+          <div className="mt-1 flex min-w-0 items-center gap-1 text-[var(--color-warning)]" title={state.lastError}>
+            <AlertTriangle className="h-3 w-3 shrink-0" />
+            <span className="truncate">{state.lastError}</span>
+          </div>
         ) : null}
       </div>
     )
@@ -602,6 +761,12 @@ export function RpaManagementPage() {
       render: (_, record) => renderProfiles(record),
     },
     {
+      key: 'scheduler',
+      title: '调度',
+      width: 210,
+      render: (_, record) => renderSchedulerState(record),
+    },
+    {
       key: 'actions',
       title: '操作',
       width: 360,
@@ -660,6 +825,10 @@ export function RpaManagementPage() {
             {!designerLaunching ? <Workflow className="h-4 w-4" /> : null}
             进入流程设计
           </Button>
+          <Button size="sm" variant="secondary" onClick={openSchedulerModal}>
+            <Settings2 className="h-4 w-4" />
+            调度策略
+          </Button>
           <Button size="sm" onClick={openCreateModal}>
             <Plus className="h-4 w-4" />
             新建 RPA 任务
@@ -667,11 +836,13 @@ export function RpaManagementPage() {
         </div>
       </div>
 
-      <div className="grid gap-3 md:grid-cols-4">
+      <div className="grid gap-3 md:grid-cols-6">
         <RpaStat label="任务总数" value={stats.total} />
         <RpaStat label="未开始" value={stats.pending} />
         <RpaStat label="已执行" value={stats.executed} />
         <RpaStat label="已禁用" value={stats.disabled} />
+        <RpaStat label="运行中" value={stats.running} />
+        <RpaStat label="调度错误" value={stats.errors} />
       </div>
 
       <Card title="RPA 任务列表" subtitle="任务配置、真实执行器和定时/循环调度已接入；运行日志会写入 RPA 记录并关联 Designer 日志">
@@ -699,10 +870,57 @@ export function RpaManagementPage() {
           rowKey="taskId"
           emptyText={rpaLoading ? '正在加载 RPA 任务...' : '暂无 RPA 任务。点击左上角“新建 RPA 任务”开始配置。'}
           tableLayout="fixed"
-          tableMinWidth="1440px"
+          tableMinWidth="1660px"
           maxHeight="calc(100vh - 390px)"
         />
       </Card>
+
+      <Modal
+        open={schedulerModalOpen}
+        onClose={() => setSchedulerModalOpen(false)}
+        title="RPA 调度策略"
+        width="680px"
+        footer={
+          <>
+            <Button type="button" variant="secondary" onClick={() => setSchedulerModalOpen(false)}>取消</Button>
+            <Button type="submit" form="rpa-scheduler-policy-form" loading={schedulerSaving}>保存策略</Button>
+          </>
+        }
+      >
+        <form id="rpa-scheduler-policy-form" className="space-y-4" onSubmit={handleSaveSchedulerPolicy}>
+          <div className="grid gap-4 md:grid-cols-2">
+            <FormItem label="RPA 任务最大并发">
+              <Input type="number" min={1} value={schedulerForm.maxConcurrentTasks} onChange={event => updateSchedulerForm('maxConcurrentTasks', event.target.value)} />
+            </FormItem>
+            <FormItem label="Designer 计划最大并发">
+              <Input type="number" min={1} value={schedulerForm.maxConcurrentPlans} onChange={event => updateSchedulerForm('maxConcurrentPlans', event.target.value)} />
+            </FormItem>
+            <FormItem label="失败最大重试次数">
+              <Input type="number" min={0} value={schedulerForm.maxRetryCount} onChange={event => updateSchedulerForm('maxRetryCount', event.target.value)} />
+            </FormItem>
+            <FormItem label="重试退避（秒）">
+              <Input type="number" min={1} value={schedulerForm.retryBackoffSeconds} onChange={event => updateSchedulerForm('retryBackoffSeconds', event.target.value)} />
+            </FormItem>
+            <FormItem label="错过窗口宽限（秒）">
+              <Input type="number" min={1} value={schedulerForm.missedWindowGraceSeconds} onChange={event => updateSchedulerForm('missedWindowGraceSeconds', event.target.value)} />
+            </FormItem>
+            <FormItem label="错过窗口补偿">
+              <label className="flex h-10 items-center gap-2 rounded-lg border border-[var(--color-border-default)] px-3 text-sm text-[var(--color-text-secondary)]">
+                <input
+                  type="checkbox"
+                  checked={schedulerForm.compensateMissedWindows}
+                  onChange={event => updateSchedulerForm('compensateMissedWindows', event.target.checked)}
+                  className="h-4 w-4 rounded border-[var(--color-border-default)]"
+                />
+                补跑宽限外错过的任务
+              </label>
+            </FormItem>
+          </div>
+          <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3 py-2 text-xs text-[var(--color-text-muted)]">
+            当前策略更新时间：{formatDateTime(schedulerSnapshot.policy.updatedAt)}
+          </div>
+        </form>
+      </Modal>
 
       <Modal
         open={taskModal.open}
@@ -929,16 +1147,56 @@ export function RpaManagementPage() {
                     <div className="mt-3 space-y-2">
                       {run.instances.map(instance => {
                         const profileLabel = profileDisplayLabel(profilesById.get(instance.profileId), instance.profileId)
+                        const designerRun = instance.designerRunId ? designerRunDetails[instance.designerRunId] : null
+                        const visibleSteps = designerRun?.steps.slice(0, 6) || []
                         return (
-                          <div key={instance.runInstanceId} className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-[var(--color-bg-secondary)] px-2 py-2">
-                            <div className="min-w-0">
-                              <div className="truncate text-xs font-medium text-[var(--color-text-primary)]" title={profileLabel}>{profileLabel}</div>
-                              <div className="mt-0.5 truncate text-xs text-[var(--color-text-muted)]" title={instance.profileId}>{instance.profileId}</div>
+                          <div key={instance.runInstanceId} className="rounded-md bg-[var(--color-bg-secondary)] px-2 py-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="truncate text-xs font-medium text-[var(--color-text-primary)]" title={profileLabel}>{profileLabel}</div>
+                                <div className="mt-0.5 truncate text-xs text-[var(--color-text-muted)]" title={instance.profileId}>{instance.profileId}</div>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <Badge size="sm" variant={runStatusVariant(instance.status)}>{runStatusText[instance.status] || instance.status}</Badge>
+                                <span className="text-xs text-[var(--color-text-muted)]">{instance.durationMs} ms</span>
+                              </div>
                             </div>
-                            <div className="flex items-center gap-2">
-                              <Badge size="sm" variant={runStatusVariant(instance.status)}>{runStatusText[instance.status] || instance.status}</Badge>
-                              <span className="text-xs text-[var(--color-text-muted)]">{instance.durationMs} ms</span>
-                            </div>
+                            {instance.designerRunId ? (
+                              <div className="mt-2 rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] px-2 py-2">
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                  <span className="font-mono text-[var(--color-text-secondary)]" title={instance.designerRunId}>{instance.designerRunId}</span>
+                                  <div className="flex items-center gap-2">
+                                    <Badge size="sm" variant={runStatusVariant((instance.designerStatus || instance.status) as ProtoRpaRunStatus)}>
+                                      {runStatusText[(instance.designerStatus || instance.status) as ProtoRpaRunStatus] || instance.designerStatus || instance.status}
+                                    </Badge>
+                                    <span className="text-[var(--color-text-muted)]">{instance.designerStepCount || designerRun?.steps.length || 0} steps</span>
+                                  </div>
+                                </div>
+                                {designerLogsLoading && !designerRun ? (
+                                  <div className="mt-2 text-xs text-[var(--color-text-muted)]">正在加载 Designer step log...</div>
+                                ) : visibleSteps.length > 0 ? (
+                                  <div className="mt-2 space-y-1">
+                                    {visibleSteps.map(step => (
+                                      <div key={step.stepId || `${step.nodeId}-${step.startedAt}`} className="grid gap-2 rounded bg-[var(--color-bg-secondary)] px-2 py-1.5 text-xs md:grid-cols-[90px_minmax(0,1fr)_70px]">
+                                        <Badge size="sm" variant={designerStepStatusVariant(step.status)}>{designerStepStatusText(step.status)}</Badge>
+                                        <span className="truncate text-[var(--color-text-primary)]" title={`${step.nodeLabel || step.nodeType} / ${step.nodeId}`}>
+                                          {step.nodeLabel || step.nodeType || step.nodeId}
+                                        </span>
+                                        <span className="text-right text-[var(--color-text-muted)]">{step.durationMs} ms</span>
+                                        {step.error ? <div className="md:col-span-3 truncate text-[var(--color-warning)]" title={step.error}>{step.error}</div> : null}
+                                      </div>
+                                    ))}
+                                    {designerRun && designerRun.steps.length > visibleSteps.length ? (
+                                      <div className="text-xs text-[var(--color-text-muted)]">还有 {designerRun.steps.length - visibleSteps.length} 个步骤，可在 Designer 日志页查看完整详情。</div>
+                                    ) : null}
+                                  </div>
+                                ) : (
+                                  <div className="mt-2 text-xs text-[var(--color-text-muted)]">暂无可展示的 Designer step log。</div>
+                                )}
+                              </div>
+                            ) : (
+                              <div className="mt-2 text-xs text-[var(--color-text-muted)]">未关联 Designer Run。</div>
+                            )}
                           </div>
                         )
                       })}
@@ -978,12 +1236,41 @@ function RpaStat({ label, value }: { label: string; value: number }) {
   )
 }
 
-function runStatusVariant(status: ProtoRpaRunStatus): 'default' | 'success' | 'error' | 'warning' | 'info' {
+function runStatusVariant(status: string): 'default' | 'success' | 'error' | 'warning' | 'info' {
   if (status === 'success') return 'success'
   if (status === 'failed') return 'error'
   if (status === 'partial_failed') return 'warning'
   if (status === 'running') return 'info'
   return 'default'
+}
+
+function designerStepStatusText(status: string): string {
+  if (status === 'success') return '成功'
+  if (status === 'failed') return '失败'
+  if (status === 'skipped') return '跳过'
+  if (status === 'paused') return '暂停'
+  if (status === 'cancelled') return '取消'
+  return status || '未知'
+}
+
+function designerStepStatusVariant(status: string): 'default' | 'success' | 'error' | 'warning' | 'info' {
+  if (status === 'success') return 'success'
+  if (status === 'failed') return 'error'
+  if (status === 'skipped' || status === 'paused') return 'warning'
+  if (status === 'cancelled') return 'default'
+  return 'info'
+}
+
+function positiveIntFromText(value: string, fallback: number): number {
+  const next = Math.round(Number(value))
+  if (!Number.isFinite(next) || next <= 0) return fallback
+  return next
+}
+
+function nonNegativeIntFromText(value: string, fallback: number): number {
+  const next = Math.round(Number(value))
+  if (!Number.isFinite(next) || next < 0) return fallback
+  return next
 }
 
 function errorToMessage(error: unknown, fallback: string): string {

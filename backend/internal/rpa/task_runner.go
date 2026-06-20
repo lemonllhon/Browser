@@ -18,8 +18,12 @@ type WorkflowExecutionInput struct {
 }
 
 type WorkflowExecutionResult struct {
-	Status string
-	Error  string
+	Status            string
+	Error             string
+	DesignerRunID     string
+	DesignerStatus    string
+	DesignerStepCount int
+	RetryCount        int
 }
 
 type WorkflowExecutor interface {
@@ -176,7 +180,9 @@ func (r *TaskRunner) executeRunInstance(ctx context.Context, task Task, workflow
 		Status:        status,
 		Error:         runError,
 	}
-	if err := r.dao.CompleteRunInstance(instance.RunInstanceID, status, startedAt, endedAt, runError); err != nil {
+	result.Status = status
+	result.Error = runError
+	if err := r.dao.CompleteRunInstanceWithResult(instance.RunInstanceID, status, startedAt, endedAt, runError, result); err != nil {
 		outcome.Status = RunStatusFailed
 		outcome.Error = fmt.Sprintf("保存实例运行结果失败: %v", err)
 		outcome.StoreError = err

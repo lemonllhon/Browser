@@ -359,6 +359,11 @@ type RpaDesignerPlanListResult struct {
 	Plans []RpaDesignerPlanItem `json:"plans"`
 }
 
+type RpaDesignerPlanRunNowResult struct {
+	Plan  RpaDesignerPlanItem    `json:"plan"`
+	State RpaSchedulerTargetView `json:"state"`
+}
+
 type RpaDesignerWorkflowVersionItem struct {
 	VersionID       string `json:"versionId"`
 	WorkflowID      string `json:"workflowId"`
@@ -2760,6 +2765,33 @@ func (a *App) RpaDesignerPlanDelete(input RpaDesignerPlanIDInput) error {
 	}
 	a.refreshRpaSchedulerSoon()
 	return nil
+}
+
+func (a *App) RpaDesignerPlanRunNow(input RpaDesignerPlanIDInput) (*RpaDesignerPlanRunNowResult, error) {
+	planID := strings.TrimSpace(input.PlanID)
+	if planID == "" {
+		return nil, fmt.Errorf("Designer 计划 ID 不能为空")
+	}
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return nil, err
+	}
+	plan, err := dao.GetDesignerPlan(planID)
+	if err != nil {
+		return nil, err
+	}
+	if a.rpaScheduler == nil {
+		a.rpaScheduler = newRpaScheduler(a)
+	}
+	state, err := a.rpaScheduler.TriggerDesignerPlanNow(planID)
+	if err != nil {
+		return nil, err
+	}
+	item := rpaDesignerPlanItemFromRecord(*plan)
+	return &RpaDesignerPlanRunNowResult{
+		Plan:  item,
+		State: rpaSchedulerStateToView(*state),
+	}, nil
 }
 
 func (a *App) RpaDesignerWorkflowVersionList(input RpaDesignerWorkflowVersionListInput) (*RpaDesignerWorkflowVersionListResult, error) {

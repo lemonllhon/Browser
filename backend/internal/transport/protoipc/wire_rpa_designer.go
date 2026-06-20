@@ -35,6 +35,7 @@ const (
 	MethodRpaDesignerPlanSave               = "trace.rpa.DesignerPlanSave"
 	MethodRpaDesignerPlanCopy               = "trace.rpa.DesignerPlanCopy"
 	MethodRpaDesignerPlanDelete             = "trace.rpa.DesignerPlanDelete"
+	MethodRpaDesignerPlanRunNow             = "trace.rpa.DesignerPlanRunNow"
 	MethodRpaDesignerWorkflowVersionList    = "trace.rpa.DesignerWorkflowVersionList"
 	MethodRpaDesignerWorkflowVersionSave    = "trace.rpa.DesignerWorkflowVersionSave"
 	MethodRpaDesignerWorkflowVersionRestore = "trace.rpa.DesignerWorkflowVersionRestore"

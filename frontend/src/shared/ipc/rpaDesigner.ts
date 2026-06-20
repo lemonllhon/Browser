@@ -11,6 +11,7 @@ import {
   METHOD_RPA_DESIGNER_PLAN_COPY,
   METHOD_RPA_DESIGNER_PLAN_DELETE,
   METHOD_RPA_DESIGNER_PLAN_LIST,
+  METHOD_RPA_DESIGNER_PLAN_RUN_NOW,
   METHOD_RPA_DESIGNER_PLAN_SAVE,
   METHOD_RPA_DESIGNER_RECORDER_RESULT_GET,
   METHOD_RPA_DESIGNER_RECORDER_START,
@@ -43,6 +44,7 @@ import {
 } from './protobuf'
 import { decodeBrowserActionResponse } from './browser'
 import { ProtoIpcClient } from './transport'
+import type { ProtoRpaSchedulerTargetState } from './rpa'
 
 const rpaDesignerProtoClient = new ProtoIpcClient()
 
@@ -337,6 +339,11 @@ export type ProtoRpaDesignerPlanInput = {
   trigger?: Record<string, unknown>
 }
 
+export type ProtoRpaDesignerPlanRunNowResult = {
+  plan: ProtoRpaDesignerPlan
+  state: ProtoRpaSchedulerTargetState
+}
+
 export type ProtoRpaDesignerWorkflowVersionStatus = 'draft' | 'published' | 'restored'
 
 export type ProtoRpaDesignerWorkflowVersionItem = {
@@ -568,6 +575,19 @@ export async function deleteRpaDesignerPlan(planId: string): Promise<boolean> {
     encodeRpaDesignerPlanIdRequest({ planId }),
   )
   return decodeBrowserActionResponse(payload).ok
+}
+
+export async function runRpaDesignerPlanNow(planId: string): Promise<ProtoRpaDesignerPlanRunNowResult> {
+  const payload = await rpaDesignerProtoClient.request(
+    METHOD_RPA_DESIGNER_PLAN_RUN_NOW,
+    encodeRpaDesignerPlanIdRequest({ planId }),
+    1810000,
+  )
+  const parsed = parseDesignerJsonResponse<Partial<ProtoRpaDesignerPlanRunNowResult>>(payload, {})
+  return {
+    plan: normalizeDesignerPlan(parsed.plan || {}),
+    state: normalizeSchedulerTargetState(parsed.state || {}),
+  }
 }
 
 export async function listRpaDesignerWorkflowVersions(workflowId: string, limit = 20): Promise<ProtoRpaDesignerWorkflowVersionItem[]> {
@@ -1171,6 +1191,23 @@ function normalizeDesignerPlan(value: Partial<ProtoRpaDesignerPlan>): ProtoRpaDe
     triggerJson: typeof value.triggerJson === 'string' ? value.triggerJson : '{}',
     previewText: typeof value.previewText === 'string' ? value.previewText : '',
     createdAt: typeof value.createdAt === 'string' ? value.createdAt : '',
+    updatedAt: typeof value.updatedAt === 'string' ? value.updatedAt : '',
+  }
+}
+
+function normalizeSchedulerTargetState(value: Partial<ProtoRpaSchedulerTargetState>): ProtoRpaSchedulerTargetState {
+  return {
+    targetType: typeof value.targetType === 'string' ? value.targetType : '',
+    targetId: typeof value.targetId === 'string' ? value.targetId : '',
+    nextRunAt: typeof value.nextRunAt === 'string' ? value.nextRunAt : '',
+    running: Boolean(value.running),
+    lastStartedAt: typeof value.lastStartedAt === 'string' ? value.lastStartedAt : '',
+    lastFinishedAt: typeof value.lastFinishedAt === 'string' ? value.lastFinishedAt : '',
+    lastError: typeof value.lastError === 'string' ? value.lastError : '',
+    lastErrorAt: typeof value.lastErrorAt === 'string' ? value.lastErrorAt : '',
+    retryCount: Number(value.retryCount || 0),
+    lastRunId: typeof value.lastRunId === 'string' ? value.lastRunId : '',
+    lastScheduleKey: typeof value.lastScheduleKey === 'string' ? value.lastScheduleKey : '',
     updatedAt: typeof value.updatedAt === 'string' ? value.updatedAt : '',
   }
 }

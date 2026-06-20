@@ -809,6 +809,53 @@ func TestTaskRunnerParallelRunsInstancesConcurrently(t *testing.T) {
 	}
 }
 
+func TestSQLiteDAOSchedulerPolicyAndState(t *testing.T) {
+	dao := newTestRpaDAO(t)
+	policy, err := dao.SaveSchedulerPolicy(SchedulerPolicyInput{
+		MaxConcurrentTasks:       3,
+		MaxConcurrentPlans:       4,
+		MaxRetryCount:            2,
+		RetryBackoffSeconds:      45,
+		MissedWindowGraceSeconds: 600,
+		CompensateMissedWindows:  false,
+	})
+	if err != nil {
+		t.Fatalf("save scheduler policy: %v", err)
+	}
+	if policy.MaxConcurrentTasks != 3 || policy.MaxConcurrentPlans != 4 || policy.MaxRetryCount != 2 {
+		t.Fatalf("unexpected policy: %#v", policy)
+	}
+	if policy.CompensateMissedWindows {
+		t.Fatalf("expected missed window compensation to be disabled")
+	}
+
+	saved, err := dao.SaveSchedulerState(SchedulerStateInput{
+		TargetType:      SchedulerTargetRpaTask,
+		TargetID:        "task-1",
+		NextRunAt:       time.Now().Add(time.Minute).Format(time.RFC3339Nano),
+		Running:         true,
+		LastStartedAt:   time.Now().Format(time.RFC3339Nano),
+		LastError:       "capacity limited",
+		LastErrorAt:     time.Now().Format(time.RFC3339Nano),
+		RetryCount:      1,
+		LastRunID:       "run-1",
+		LastScheduleKey: "schedule-key",
+	})
+	if err != nil {
+		t.Fatalf("save scheduler state: %v", err)
+	}
+	if saved == nil || !saved.Running || saved.RetryCount != 1 || saved.LastRunID != "run-1" {
+		t.Fatalf("unexpected saved scheduler state: %#v", saved)
+	}
+	states, err := dao.ListSchedulerStates()
+	if err != nil {
+		t.Fatalf("list scheduler states: %v", err)
+	}
+	if len(states) != 1 || states[0].TargetID != "task-1" {
+		t.Fatalf("unexpected scheduler states: %#v", states)
+	}
+}
+
 func newTestRpaDAO(t *testing.T) *SQLiteDAO {
 	t.Helper()
 	db, err := database.NewDB(filepath.Join(t.TempDir(), "rpa-test.db"))

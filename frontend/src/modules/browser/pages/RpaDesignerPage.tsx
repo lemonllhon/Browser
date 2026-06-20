@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowLeft,
   ArrowLeftRight,
+  AlertTriangle,
   BookOpen,
   Blocks,
   Bell,
@@ -75,12 +76,14 @@ import {
   listRpaDesignerRunHistory,
   listRpaDesignerStorageVersions,
   listRpaDesignerWorkflowVersions,
+  getRpaSchedulerSnapshot,
   listRpaWorkflows,
   onRpaDesignerRunEvent,
   pruneRpaDesignerRunHistory,
   pruneRpaDesignerStorageVersions,
   restoreRpaDesignerStorageVersion,
   restoreRpaDesignerWorkflowVersion,
+  runRpaDesignerPlanNow,
   runRpaDesignerWorkflow,
   saveRpaDesignerPackage,
   saveRpaDesignerPlan,
@@ -96,6 +99,7 @@ import {
   type ProtoRpaDesignerPackage,
   type ProtoRpaDesignerPlan,
   type ProtoRpaDesignerPlanInput,
+  type ProtoRpaSchedulerTargetState,
   type ProtoRpaDesignerRecorderEvent,
   type ProtoRpaDesignerSessionInfo,
   type ProtoRpaDesignerSettings,
@@ -8079,6 +8083,7 @@ function PlansPanel({
   onSaveDefinition: SaveWorkflowDefinitionHandler
 }) {
   const [plans, setPlans] = useState<ProtoRpaDesignerPlan[]>([])
+  const [schedulerStates, setSchedulerStates] = useState<Record<string, ProtoRpaSchedulerTargetState>>({})
   const [loading, setLoading] = useState(false)
   const [busy, setBusy] = useState('')
   const [modalOpen, setModalOpen] = useState(false)
@@ -8091,6 +8096,8 @@ function PlansPanel({
   const readyCount = plans.filter(plan => plan.planStatus === 'ready').length
   const disabledCount = plans.filter(plan => plan.planStatus === 'disabled').length
   const intervalCount = plans.filter(plan => plan.triggerType === 'interval').length
+  const runningCount = plans.filter(plan => schedulerStates[plan.planId]?.running).length
+  const errorCount = plans.filter(plan => schedulerStates[plan.planId]?.lastError).length
   useEffect(() => {
     if (!workflowId) {
       setPlans([])
@@ -8101,8 +8108,14 @@ function PlansPanel({
     async function loadPlans() {
       setLoading(true)
       try {
-        const next = await listRpaDesignerPlans(workflowId)
-        if (!cancelled) setPlans(next)
+        const [next, scheduler] = await Promise.all([
+          listRpaDesignerPlans(workflowId),
+          getRpaSchedulerSnapshot(),
+        ])
+        if (!cancelled) {
+          setPlans(next)
+          setSchedulerStates(schedulerStatesForDesignerPlans(scheduler.states))
+        }
       } catch (error) {
         if (!cancelled) toast.error(errorToMessage(error, '加载 Designer 计划失败'))
       } finally {
@@ -8122,8 +8135,12 @@ function PlansPanel({
     }
     setLoading(true)
     try {
-      const next = await listRpaDesignerPlans(workflowId)
+      const [next, scheduler] = await Promise.all([
+        listRpaDesignerPlans(workflowId),
+        getRpaSchedulerSnapshot(),
+      ])
       setPlans(next)
+      setSchedulerStates(schedulerStatesForDesignerPlans(scheduler.states))
       if (showToast) toast.success('计划列表已刷新')
     } catch (error) {
       toast.error(errorToMessage(error, '刷新 Designer 计划失败'))
@@ -8185,6 +8202,28 @@ function PlansPanel({
       toast.success('计划已复制')
     } catch (error) {
       toast.error(errorToMessage(error, '复制 Designer 计划失败'))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function runPlanNow(plan: ProtoRpaDesignerPlan) {
+    if (plan.planStatus === 'disabled') {
+      toast.warning('已禁用计划不能触发')
+      return
+    }
+    setBusy(`run:${plan.planId}`)
+    try {
+      const result = await runRpaDesignerPlanNow(plan.planId)
+      if (result.plan?.planId) {
+        setPlans(current => upsertDesignerPlan(current, result.plan))
+      }
+      if (result.state?.targetId) {
+        setSchedulerStates(current => ({ ...current, [result.state.targetId]: result.state }))
+      }
+      toast.success('Designer 计划已手动触发')
+    } catch (error) {
+      toast.error(errorToMessage(error, '手动触发 Designer 计划失败'))
     } finally {
       setBusy('')
     }
@@ -8313,10 +8352,12 @@ function PlansPanel({
         </div>
       </div>
 
-      <div className="grid gap-3 md:grid-cols-4">
+      <div className="grid gap-3 md:grid-cols-6">
         <MetricPanel label="计划数量" value={String(plans.length)} hint="当前工作流草稿" icon={<Clock className="h-4 w-4" />} />
         <MetricPanel label="已准备" value={String(readyCount)} hint="进入系统调度" icon={<CheckCircle2 className="h-4 w-4" />} />
         <MetricPanel label="间隔计划" value={String(intervalCount)} hint={`${disabledCount} 个已禁用`} icon={<Repeat2 className="h-4 w-4" />} />
+        <MetricPanel label="运行中" value={String(runningCount)} hint="系统调度状态" icon={<Play className="h-4 w-4" />} />
+        <MetricPanel label="调度错误" value={String(errorCount)} hint="最近错误" icon={<AlertTriangle className="h-4 w-4" />} />
         <MetricPanel label="触发器同步" value={String(compatibleWorkflowTriggerCount)} hint={triggerNode ? `${syncedPlanIds.size} 个来自计划` : '未找到触发器节点'} icon={<GitBranch className="h-4 w-4" />} />
       </div>
 
@@ -8333,13 +8374,16 @@ function PlansPanel({
           </div>
         ) : (
           <div className="divide-y divide-[var(--color-border-muted)]">
-            {plans.map(plan => (
-              <div key={plan.planId} className="grid gap-3 px-4 py-3 xl:grid-cols-[minmax(220px,1fr)_minmax(220px,0.8fr)_minmax(160px,0.45fr)_auto]">
+            {plans.map(plan => {
+              const schedulerState = schedulerStates[plan.planId]
+              return (
+              <div key={plan.planId} className="grid gap-3 px-4 py-3 xl:grid-cols-[minmax(220px,1fr)_minmax(240px,0.8fr)_minmax(180px,0.5fr)_auto]">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="truncate text-sm font-medium text-[var(--color-text-primary)]" title={plan.name}>{plan.name}</span>
                     <Badge variant={designerPlanStatusBadgeVariant(plan.planStatus)}>{designerPlanStatusText(plan.planStatus)}</Badge>
                     <Badge variant={designerPlanTriggerBadgeVariant(plan.triggerType)}>{designerPlanTriggerText(plan.triggerType)}</Badge>
+                    {schedulerState?.running ? <Badge variant="info" dot>运行中</Badge> : null}
                   </div>
                   <div className="mt-1 truncate font-mono text-[11px] text-[var(--color-text-muted)]">{plan.planId}</div>
                   {plan.description ? <div className="mt-1 line-clamp-2 text-xs text-[var(--color-text-secondary)]">{plan.description}</div> : null}
@@ -8348,13 +8392,27 @@ function PlansPanel({
                   <div className="text-xs font-medium text-[var(--color-text-primary)]">触发器预览</div>
                   <div className="mt-1 line-clamp-2 text-xs text-[var(--color-text-secondary)]">{plan.previewText || designerPlanPreviewText(plan.triggerType, plan.trigger)}</div>
                   <div className="mt-2 text-xs font-medium text-[var(--color-text-primary)]">下一次运行</div>
-                  <div className="mt-1 line-clamp-2 text-xs text-[var(--color-text-secondary)]">{designerPlanNextRunText(plan.triggerType, plan.trigger, plan.planStatus)}</div>
+                  <div className="mt-1 line-clamp-2 text-xs text-[var(--color-text-secondary)]">
+                    {schedulerState?.nextRunAt ? formatDesignerDateTime(schedulerState.nextRunAt) : designerPlanNextRunText(plan.triggerType, plan.trigger, plan.planStatus)}
+                  </div>
+                  {schedulerState?.lastError ? (
+                    <div className="mt-2 flex min-w-0 items-center gap-1 text-xs text-[var(--color-warning)]" title={schedulerState.lastError}>
+                      <AlertTriangle className="h-3 w-3 shrink-0" />
+                      <span className="truncate">{schedulerState.lastError}</span>
+                    </div>
+                  ) : null}
                 </div>
                 <div className="text-xs text-[var(--color-text-muted)]">
                   <div>更新：{formatDesignerDateTime(plan.updatedAt)}</div>
                   <div className="mt-1">创建：{formatDesignerDateTime(plan.createdAt)}</div>
+                  <div className="mt-1">最近完成：{formatDesignerDateTime(schedulerState?.lastFinishedAt || '')}</div>
+                  {schedulerState?.retryCount ? <div className="mt-1 text-[var(--color-warning)]">重试中：{schedulerState.retryCount}</div> : null}
                 </div>
                 <div className="flex flex-wrap items-center justify-end gap-2">
+                  <Button size="sm" variant="ghost" onClick={() => void runPlanNow(plan)} loading={busy === `run:${plan.planId}`} disabled={plan.planStatus === 'disabled' || schedulerState?.running}>
+                    {busy !== `run:${plan.planId}` ? <Play className="h-3.5 w-3.5" /> : null}
+                    触发
+                  </Button>
                   <Button size="sm" variant="ghost" onClick={() => openEditModal(plan)}>
                     <Pencil className="h-3.5 w-3.5" />
                     编辑
@@ -8373,7 +8431,8 @@ function PlansPanel({
                   </Button>
                 </div>
               </div>
-            ))}
+              )
+            })}
           </div>
         )}
       </div>
@@ -8758,6 +8817,14 @@ function designerPlanTimeFromSpecificDayData(data: WorkflowNodeConfig): string {
 function upsertDesignerPlan(plans: ProtoRpaDesignerPlan[], next: ProtoRpaDesignerPlan): ProtoRpaDesignerPlan[] {
   const merged = [next, ...plans.filter(item => item.planId !== next.planId)]
   return merged.sort((left, right) => new Date(right.updatedAt || right.createdAt).getTime() - new Date(left.updatedAt || left.createdAt).getTime())
+}
+
+function schedulerStatesForDesignerPlans(states: ProtoRpaSchedulerTargetState[]): Record<string, ProtoRpaSchedulerTargetState> {
+  return Object.fromEntries(
+    states
+      .filter(state => state.targetType === 'designer-plan' && state.targetId)
+      .map(state => [state.targetId, state]),
+  )
 }
 
 function uniqueDesignerPlanName(baseName: string, usedNames: Set<string>): string {

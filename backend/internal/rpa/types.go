@@ -18,6 +18,7 @@ const (
 	RunTriggerManual    = "manual"
 	RunTriggerScheduled = "scheduled"
 	RunTriggerLoop      = "loop"
+	RunTriggerRetry     = "retry"
 
 	InstanceRunModeSequential = "sequential"
 	InstanceRunModeParallel   = "parallel"
@@ -29,6 +30,9 @@ const (
 	DesignerWorkflowVersionStatusDraft     = "draft"
 	DesignerWorkflowVersionStatusPublished = "published"
 	DesignerWorkflowVersionStatusRestored  = "restored"
+
+	SchedulerTargetRpaTask      = "rpa-task"
+	SchedulerTargetDesignerPlan = "designer-plan"
 )
 
 type Workflow struct {
@@ -94,21 +98,73 @@ type Run struct {
 }
 
 type RunInstance struct {
-	RunInstanceID string
-	RunID         string
-	ProfileID     string
-	SortOrder     int
-	Status        string
-	StartedAt     string
-	EndedAt       string
-	DurationMs    int64
-	Error         string
-	CreatedAt     string
+	RunInstanceID     string
+	RunID             string
+	ProfileID         string
+	SortOrder         int
+	Status            string
+	StartedAt         string
+	EndedAt           string
+	DurationMs        int64
+	Error             string
+	CreatedAt         string
+	DesignerRunID     string
+	DesignerStatus    string
+	DesignerStepCount int
+	RetryCount        int
 }
 
 type RunTaskResult struct {
 	Task Task
 	Run  Run
+}
+
+type SchedulerPolicy struct {
+	MaxConcurrentTasks       int
+	MaxConcurrentPlans       int
+	MaxRetryCount            int
+	RetryBackoffSeconds      int
+	MissedWindowGraceSeconds int
+	CompensateMissedWindows  bool
+	UpdatedAt                string
+}
+
+type SchedulerPolicyInput struct {
+	MaxConcurrentTasks       int
+	MaxConcurrentPlans       int
+	MaxRetryCount            int
+	RetryBackoffSeconds      int
+	MissedWindowGraceSeconds int
+	CompensateMissedWindows  bool
+}
+
+type SchedulerState struct {
+	TargetType      string
+	TargetID        string
+	NextRunAt       string
+	Running         bool
+	LastStartedAt   string
+	LastFinishedAt  string
+	LastError       string
+	LastErrorAt     string
+	RetryCount      int
+	LastRunID       string
+	LastScheduleKey string
+	UpdatedAt       string
+}
+
+type SchedulerStateInput struct {
+	TargetType      string
+	TargetID        string
+	NextRunAt       string
+	Running         bool
+	LastStartedAt   string
+	LastFinishedAt  string
+	LastError       string
+	LastErrorAt     string
+	RetryCount      int
+	LastRunID       string
+	LastScheduleKey string
 }
 
 type DesignerRunRecord struct {

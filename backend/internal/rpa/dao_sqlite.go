@@ -1277,8 +1277,9 @@ func (d *SQLiteDAO) CreateTaskRun(task Task, triggerType string) (*Run, error) {
 	for index, profileID := range task.ProfileIDs {
 		if _, err := tx.Exec(`
 			INSERT INTO rpa_run_instances
-				(run_instance_id, run_id, profile_id, sort_order, status, started_at, ended_at, duration_ms, error, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				(run_instance_id, run_id, profile_id, sort_order, status, started_at, ended_at,
+				 duration_ms, error, created_at, designer_run_id, designer_status, designer_step_count, retry_count)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			"rpa-run-instance-"+uuid.NewString(),
 			runID,
 			profileID,
@@ -1289,6 +1290,10 @@ func (d *SQLiteDAO) CreateTaskRun(task Task, triggerType string) (*Run, error) {
 			0,
 			"",
 			startedAt,
+			"",
+			"",
+			0,
+			0,
 		); err != nil {
 			return nil, fmt.Errorf("创建 RPA 实例运行记录失败: %w", err)
 		}
@@ -1301,6 +1306,10 @@ func (d *SQLiteDAO) CreateTaskRun(task Task, triggerType string) (*Run, error) {
 }
 
 func (d *SQLiteDAO) CompleteRunInstance(runInstanceID string, status string, startedAt time.Time, endedAt time.Time, runError string) error {
+	return d.CompleteRunInstanceWithResult(runInstanceID, status, startedAt, endedAt, runError, WorkflowExecutionResult{})
+}
+
+func (d *SQLiteDAO) CompleteRunInstanceWithResult(runInstanceID string, status string, startedAt time.Time, endedAt time.Time, runError string, execution WorkflowExecutionResult) error {
 	runInstanceID = strings.TrimSpace(runInstanceID)
 	if runInstanceID == "" {
 		return fmt.Errorf("RPA 实例运行记录 ID 不能为空")
@@ -1318,13 +1327,25 @@ func (d *SQLiteDAO) CompleteRunInstance(runInstanceID string, status string, sta
 	}
 	result, err := d.db.Exec(`
 		UPDATE rpa_run_instances
-		SET status = ?, started_at = ?, ended_at = ?, duration_ms = ?, error = ?
+		SET status = ?,
+		    started_at = ?,
+		    ended_at = ?,
+		    duration_ms = ?,
+		    error = ?,
+		    designer_run_id = ?,
+		    designer_status = ?,
+		    designer_step_count = ?,
+		    retry_count = ?
 		WHERE run_instance_id = ?`,
 		status,
 		formatRunTimestamp(startedAt),
 		formatRunTimestamp(endedAt),
 		durationMs,
 		strings.TrimSpace(runError),
+		strings.TrimSpace(execution.DesignerRunID),
+		strings.TrimSpace(execution.DesignerStatus),
+		execution.DesignerStepCount,
+		execution.RetryCount,
 		runInstanceID,
 	)
 	if err != nil {
@@ -1333,6 +1354,150 @@ func (d *SQLiteDAO) CompleteRunInstance(runInstanceID string, status string, sta
 	affected, _ := result.RowsAffected()
 	if affected == 0 {
 		return fmt.Errorf("RPA 实例运行记录不存在: %s", runInstanceID)
+	}
+	return nil
+}
+
+func (d *SQLiteDAO) GetSchedulerPolicy() (SchedulerPolicy, error) {
+	row := d.db.QueryRow(`
+		SELECT max_concurrent_tasks, max_concurrent_plans, max_retry_count,
+		       retry_backoff_seconds, missed_window_grace_seconds,
+		       compensate_missed_windows, updated_at
+		FROM rpa_scheduler_policy
+		WHERE policy_id = 'global'`)
+	policy, err := scanSchedulerPolicy(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return d.SaveSchedulerPolicy(SchedulerPolicyInput{})
+	}
+	if err != nil {
+		return SchedulerPolicy{}, fmt.Errorf("查询 RPA 调度策略失败: %w", err)
+	}
+	return policy, nil
+}
+
+func (d *SQLiteDAO) SaveSchedulerPolicy(input SchedulerPolicyInput) (SchedulerPolicy, error) {
+	normalized := normalizeSchedulerPolicyInput(input)
+	now := time.Now().Format(time.RFC3339Nano)
+	if _, err := d.db.Exec(`
+		INSERT INTO rpa_scheduler_policy
+			(policy_id, max_concurrent_tasks, max_concurrent_plans, max_retry_count,
+			 retry_backoff_seconds, missed_window_grace_seconds, compensate_missed_windows, updated_at)
+		VALUES ('global', ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(policy_id) DO UPDATE SET
+			max_concurrent_tasks = excluded.max_concurrent_tasks,
+			max_concurrent_plans = excluded.max_concurrent_plans,
+			max_retry_count = excluded.max_retry_count,
+			retry_backoff_seconds = excluded.retry_backoff_seconds,
+			missed_window_grace_seconds = excluded.missed_window_grace_seconds,
+			compensate_missed_windows = excluded.compensate_missed_windows,
+			updated_at = excluded.updated_at`,
+		normalized.MaxConcurrentTasks,
+		normalized.MaxConcurrentPlans,
+		normalized.MaxRetryCount,
+		normalized.RetryBackoffSeconds,
+		normalized.MissedWindowGraceSeconds,
+		boolToInt(normalized.CompensateMissedWindows),
+		now,
+	); err != nil {
+		return SchedulerPolicy{}, fmt.Errorf("保存 RPA 调度策略失败: %w", err)
+	}
+	return d.GetSchedulerPolicy()
+}
+
+func (d *SQLiteDAO) GetSchedulerState(targetType string, targetID string) (*SchedulerState, error) {
+	targetType = normalizeSchedulerTargetType(targetType)
+	targetID = strings.TrimSpace(targetID)
+	if targetID == "" {
+		return nil, fmt.Errorf("调度目标 ID 不能为空")
+	}
+	row := d.db.QueryRow(`
+		SELECT target_type, target_id, next_run_at, running, last_started_at,
+		       last_finished_at, last_error, last_error_at, retry_count,
+		       last_run_id, last_schedule_key, updated_at
+		FROM rpa_scheduler_states
+		WHERE target_type = ? AND target_id = ?`, targetType, targetID)
+	state, err := scanSchedulerState(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("查询 RPA 调度状态失败: %w", err)
+	}
+	return state, nil
+}
+
+func (d *SQLiteDAO) ListSchedulerStates() ([]SchedulerState, error) {
+	rows, err := d.db.Query(`
+		SELECT target_type, target_id, next_run_at, running, last_started_at,
+		       last_finished_at, last_error, last_error_at, retry_count,
+		       last_run_id, last_schedule_key, updated_at
+		FROM rpa_scheduler_states
+		ORDER BY updated_at DESC`)
+	if err != nil {
+		return nil, fmt.Errorf("查询 RPA 调度状态列表失败: %w", err)
+	}
+	defer rows.Close()
+
+	states := []SchedulerState{}
+	for rows.Next() {
+		state, err := scanSchedulerState(rows)
+		if err != nil {
+			return nil, err
+		}
+		states = append(states, *state)
+	}
+	return states, rows.Err()
+}
+
+func (d *SQLiteDAO) SaveSchedulerState(input SchedulerStateInput) (*SchedulerState, error) {
+	normalized, err := normalizeSchedulerStateInput(input)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().Format(time.RFC3339Nano)
+	if _, err := d.db.Exec(`
+		INSERT INTO rpa_scheduler_states
+			(target_type, target_id, next_run_at, running, last_started_at,
+			 last_finished_at, last_error, last_error_at, retry_count,
+			 last_run_id, last_schedule_key, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(target_type, target_id) DO UPDATE SET
+			next_run_at = excluded.next_run_at,
+			running = excluded.running,
+			last_started_at = excluded.last_started_at,
+			last_finished_at = excluded.last_finished_at,
+			last_error = excluded.last_error,
+			last_error_at = excluded.last_error_at,
+			retry_count = excluded.retry_count,
+			last_run_id = excluded.last_run_id,
+			last_schedule_key = excluded.last_schedule_key,
+			updated_at = excluded.updated_at`,
+		normalized.TargetType,
+		normalized.TargetID,
+		normalized.NextRunAt,
+		boolToInt(normalized.Running),
+		normalized.LastStartedAt,
+		normalized.LastFinishedAt,
+		normalized.LastError,
+		normalized.LastErrorAt,
+		normalized.RetryCount,
+		normalized.LastRunID,
+		normalized.LastScheduleKey,
+		now,
+	); err != nil {
+		return nil, fmt.Errorf("保存 RPA 调度状态失败: %w", err)
+	}
+	return d.GetSchedulerState(normalized.TargetType, normalized.TargetID)
+}
+
+func (d *SQLiteDAO) DeleteSchedulerState(targetType string, targetID string) error {
+	targetType = normalizeSchedulerTargetType(targetType)
+	targetID = strings.TrimSpace(targetID)
+	if targetID == "" {
+		return fmt.Errorf("调度目标 ID 不能为空")
+	}
+	if _, err := d.db.Exec(`DELETE FROM rpa_scheduler_states WHERE target_type = ? AND target_id = ?`, targetType, targetID); err != nil {
+		return fmt.Errorf("删除 RPA 调度状态失败: %w", err)
 	}
 	return nil
 }
@@ -1842,6 +2007,8 @@ func normalizeRunTrigger(value string) string {
 		return RunTriggerScheduled
 	case RunTriggerLoop:
 		return RunTriggerLoop
+	case RunTriggerRetry:
+		return RunTriggerRetry
 	default:
 		return RunTriggerManual
 	}
@@ -1902,6 +2069,103 @@ func durationSinceRunStart(startedAt string, endedAt time.Time) int64 {
 		return 0
 	}
 	return endedAt.Sub(start).Milliseconds()
+}
+
+func normalizeSchedulerPolicyInput(input SchedulerPolicyInput) SchedulerPolicyInput {
+	policy := normalizeSchedulerPolicy(SchedulerPolicy{
+		MaxConcurrentTasks:       input.MaxConcurrentTasks,
+		MaxConcurrentPlans:       input.MaxConcurrentPlans,
+		MaxRetryCount:            input.MaxRetryCount,
+		RetryBackoffSeconds:      input.RetryBackoffSeconds,
+		MissedWindowGraceSeconds: input.MissedWindowGraceSeconds,
+		CompensateMissedWindows:  input.CompensateMissedWindows,
+	})
+	return SchedulerPolicyInput{
+		MaxConcurrentTasks:       policy.MaxConcurrentTasks,
+		MaxConcurrentPlans:       policy.MaxConcurrentPlans,
+		MaxRetryCount:            policy.MaxRetryCount,
+		RetryBackoffSeconds:      policy.RetryBackoffSeconds,
+		MissedWindowGraceSeconds: policy.MissedWindowGraceSeconds,
+		CompensateMissedWindows:  policy.CompensateMissedWindows,
+	}
+}
+
+func normalizeSchedulerPolicy(input SchedulerPolicy) SchedulerPolicy {
+	if input.MaxConcurrentTasks <= 0 {
+		input.MaxConcurrentTasks = 2
+	}
+	if input.MaxConcurrentTasks > 20 {
+		input.MaxConcurrentTasks = 20
+	}
+	if input.MaxConcurrentPlans <= 0 {
+		input.MaxConcurrentPlans = 2
+	}
+	if input.MaxConcurrentPlans > 20 {
+		input.MaxConcurrentPlans = 20
+	}
+	if input.MaxRetryCount < 0 {
+		input.MaxRetryCount = 0
+	}
+	if input.MaxRetryCount > 10 {
+		input.MaxRetryCount = 10
+	}
+	if input.RetryBackoffSeconds <= 0 {
+		input.RetryBackoffSeconds = 30
+	}
+	if input.RetryBackoffSeconds > 24*60*60 {
+		input.RetryBackoffSeconds = 24 * 60 * 60
+	}
+	if input.MissedWindowGraceSeconds < 0 {
+		input.MissedWindowGraceSeconds = 0
+	}
+	if input.MissedWindowGraceSeconds == 0 {
+		input.MissedWindowGraceSeconds = 300
+	}
+	if input.MissedWindowGraceSeconds > 30*24*60*60 {
+		input.MissedWindowGraceSeconds = 30 * 24 * 60 * 60
+	}
+	return input
+}
+
+func normalizeSchedulerStateInput(input SchedulerStateInput) (SchedulerStateInput, error) {
+	targetType := normalizeSchedulerTargetType(input.TargetType)
+	targetID := strings.TrimSpace(input.TargetID)
+	if targetID == "" {
+		return SchedulerStateInput{}, fmt.Errorf("调度目标 ID 不能为空")
+	}
+	retryCount := input.RetryCount
+	if retryCount < 0 {
+		retryCount = 0
+	}
+	return SchedulerStateInput{
+		TargetType:      targetType,
+		TargetID:        targetID,
+		NextRunAt:       strings.TrimSpace(input.NextRunAt),
+		Running:         input.Running,
+		LastStartedAt:   strings.TrimSpace(input.LastStartedAt),
+		LastFinishedAt:  strings.TrimSpace(input.LastFinishedAt),
+		LastError:       strings.TrimSpace(input.LastError),
+		LastErrorAt:     strings.TrimSpace(input.LastErrorAt),
+		RetryCount:      retryCount,
+		LastRunID:       strings.TrimSpace(input.LastRunID),
+		LastScheduleKey: strings.TrimSpace(input.LastScheduleKey),
+	}, nil
+}
+
+func normalizeSchedulerTargetType(value string) string {
+	switch strings.TrimSpace(value) {
+	case SchedulerTargetDesignerPlan:
+		return SchedulerTargetDesignerPlan
+	default:
+		return SchedulerTargetRpaTask
+	}
+}
+
+func boolToInt(value bool) int {
+	if value {
+		return 1
+	}
+	return 0
 }
 
 func replaceTaskInstances(tx *sql.Tx, taskID string, profileIDs []string, createdAt string) error {
@@ -1987,7 +2251,8 @@ func (d *SQLiteDAO) loadRunInstancesByTask(taskID string, runs []Run) error {
 	}
 	rows, err := d.db.Query(`
 		SELECT i.run_instance_id, i.run_id, i.profile_id, i.sort_order,
-		       i.status, i.started_at, i.ended_at, i.duration_ms, i.error, i.created_at
+		       i.status, i.started_at, i.ended_at, i.duration_ms, i.error, i.created_at,
+		       i.designer_run_id, i.designer_status, i.designer_step_count, i.retry_count
 		FROM rpa_run_instances i
 		INNER JOIN rpa_runs r ON r.run_id = i.run_id
 		WHERE r.task_id = ?
@@ -2012,7 +2277,8 @@ func (d *SQLiteDAO) loadRunInstancesByTask(taskID string, runs []Run) error {
 func (d *SQLiteDAO) listRunInstances(runID string) ([]RunInstance, error) {
 	rows, err := d.db.Query(`
 		SELECT run_instance_id, run_id, profile_id, sort_order,
-		       status, started_at, ended_at, duration_ms, error, created_at
+		       status, started_at, ended_at, duration_ms, error, created_at,
+		       designer_run_id, designer_status, designer_step_count, retry_count
 		FROM rpa_run_instances
 		WHERE run_id = ?
 		ORDER BY sort_order ASC`, runID)
@@ -2227,10 +2493,61 @@ func scanRunInstance(s scanner) (*RunInstance, error) {
 		&instance.DurationMs,
 		&instance.Error,
 		&instance.CreatedAt,
+		&instance.DesignerRunID,
+		&instance.DesignerStatus,
+		&instance.DesignerStepCount,
+		&instance.RetryCount,
 	)
 	if err != nil {
 		return nil, err
 	}
 	instance.Status = normalizeRunStatus(instance.Status)
 	return &instance, nil
+}
+
+func scanSchedulerPolicy(s scanner) (SchedulerPolicy, error) {
+	var policy SchedulerPolicy
+	var compensate int
+	err := s.Scan(
+		&policy.MaxConcurrentTasks,
+		&policy.MaxConcurrentPlans,
+		&policy.MaxRetryCount,
+		&policy.RetryBackoffSeconds,
+		&policy.MissedWindowGraceSeconds,
+		&compensate,
+		&policy.UpdatedAt,
+	)
+	if err != nil {
+		return SchedulerPolicy{}, err
+	}
+	policy.CompensateMissedWindows = compensate != 0
+	return normalizeSchedulerPolicy(policy), nil
+}
+
+func scanSchedulerState(s scanner) (*SchedulerState, error) {
+	var state SchedulerState
+	var running int
+	err := s.Scan(
+		&state.TargetType,
+		&state.TargetID,
+		&state.NextRunAt,
+		&running,
+		&state.LastStartedAt,
+		&state.LastFinishedAt,
+		&state.LastError,
+		&state.LastErrorAt,
+		&state.RetryCount,
+		&state.LastRunID,
+		&state.LastScheduleKey,
+		&state.UpdatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	state.TargetType = normalizeSchedulerTargetType(state.TargetType)
+	state.Running = running != 0
+	if state.RetryCount < 0 {
+		state.RetryCount = 0
+	}
+	return &state, nil
 }

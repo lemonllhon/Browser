@@ -18,6 +18,8 @@ const (
 	MethodRpaTaskEnabledSet = "trace.rpa.TaskEnabledSet"
 	MethodRpaTaskRunNow     = "trace.rpa.TaskRunNow"
 	MethodRpaRunList        = "trace.rpa.RunList"
+	MethodRpaSchedulerGet   = "trace.rpa.SchedulerGet"
+	MethodRpaSchedulerSave  = "trace.rpa.SchedulerSave"
 )
 
 type RpaWorkflow struct {
@@ -114,16 +116,20 @@ type RpaTaskResponse struct {
 }
 
 type RpaRunInstance struct {
-	RunInstanceID string
-	RunID         string
-	ProfileID     string
-	SortOrder     int32
-	Status        string
-	StartedAt     string
-	EndedAt       string
-	DurationMs    int64
-	Error         string
-	CreatedAt     string
+	RunInstanceID     string
+	RunID             string
+	ProfileID         string
+	SortOrder         int32
+	Status            string
+	StartedAt         string
+	EndedAt           string
+	DurationMs        int64
+	Error             string
+	CreatedAt         string
+	DesignerRunID     string
+	DesignerStatus    string
+	DesignerStepCount int32
+	RetryCount        int32
 }
 
 type RpaRun struct {
@@ -154,6 +160,10 @@ type RpaRunListResponse struct {
 type RpaTaskRunNowResponse struct {
 	Task RpaTask
 	Run  RpaRun
+}
+
+type RpaSchedulerPolicyRequest struct {
+	PolicyJSON string
 }
 
 func EncodeRpaWorkflowListResponse(message RpaWorkflowListResponse) []byte {
@@ -927,6 +937,10 @@ func EncodeRpaRunInstance(message RpaRunInstance) []byte {
 	out = appendInt64Field(out, 8, message.DurationMs)
 	out = appendStringField(out, 9, message.Error)
 	out = appendStringField(out, 10, message.CreatedAt)
+	out = appendStringField(out, 11, message.DesignerRunID)
+	out = appendStringField(out, 12, message.DesignerStatus)
+	out = appendInt32Field(out, 13, message.DesignerStepCount)
+	out = appendInt32Field(out, 14, message.RetryCount)
 	return out
 }
 
@@ -974,12 +988,52 @@ func DecodeRpaRunInstance(payload []byte) (RpaRunInstance, error) {
 			text, err := consumeStringValue(wireType, value)
 			result.CreatedAt = text
 			return err
+		case 11:
+			text, err := consumeStringValue(wireType, value)
+			result.DesignerRunID = text
+			return err
+		case 12:
+			text, err := consumeStringValue(wireType, value)
+			result.DesignerStatus = text
+			return err
+		case 13:
+			number, err := consumeVarintValue(wireType, value)
+			result.DesignerStepCount = int32(number)
+			return err
+		case 14:
+			number, err := consumeVarintValue(wireType, value)
+			result.RetryCount = int32(number)
+			return err
 		default:
 			return nil
 		}
 	})
 	if err != nil {
 		return RpaRunInstance{}, fmt.Errorf("decode rpa run instance: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaSchedulerPolicyRequest(message RpaSchedulerPolicyRequest) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.PolicyJSON)
+	return out
+}
+
+func DecodeRpaSchedulerPolicyRequest(payload []byte) (RpaSchedulerPolicyRequest, error) {
+	var result RpaSchedulerPolicyRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.PolicyJSON = text
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaSchedulerPolicyRequest{}, fmt.Errorf("decode rpa scheduler policy request: %w", err)
 	}
 	return result, nil
 }

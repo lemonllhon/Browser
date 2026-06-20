@@ -42,22 +42,42 @@ func (e appRpaWorkflowExecutor) ExecuteInstance(ctx context.Context, input rpa.W
 	})
 	if err != nil {
 		e.app.recordDesignerSchedulerFailure(input.Workflow.WorkflowID, designerRunID, "rpa-task", "", profileID, rpaWorkflowRunTargetURL(definitionJSON), err)
-		return rpa.WorkflowExecutionResult{Status: rpa.RunStatusFailed, Error: fmt.Sprintf("Designer 运行 %s 启动失败: %v", designerRunID, err)}
+		return rpa.WorkflowExecutionResult{
+			Status:         rpa.RunStatusFailed,
+			Error:          fmt.Sprintf("Designer 运行 %s 启动失败: %v", designerRunID, err),
+			DesignerRunID:  designerRunID,
+			DesignerStatus: rpa.RunStatusFailed,
+		}
 	}
 	if result == nil {
-		return rpa.WorkflowExecutionResult{Status: rpa.RunStatusFailed, Error: fmt.Sprintf("Designer 运行 %s 未返回结果", designerRunID)}
+		return rpa.WorkflowExecutionResult{
+			Status:         rpa.RunStatusFailed,
+			Error:          fmt.Sprintf("Designer 运行 %s 未返回结果", designerRunID),
+			DesignerRunID:  designerRunID,
+			DesignerStatus: rpa.RunStatusFailed,
+		}
+	}
+	base := rpa.WorkflowExecutionResult{
+		DesignerRunID:     result.RunID,
+		DesignerStatus:    result.Status,
+		DesignerStepCount: len(result.Steps),
 	}
 	switch result.Status {
 	case rpa.RunStatusSuccess:
-		return rpa.WorkflowExecutionResult{Status: rpa.RunStatusSuccess}
+		base.Status = rpa.RunStatusSuccess
+		return base
 	case rpa.RunStatusCancelled:
-		return rpa.WorkflowExecutionResult{Status: rpa.RunStatusCancelled, Error: firstNonEmpty(result.Error, "Designer 运行已取消") + fmt.Sprintf("（Designer Run: %s）", result.RunID)}
+		base.Status = rpa.RunStatusCancelled
+		base.Error = firstNonEmpty(result.Error, "Designer 运行已取消") + fmt.Sprintf("（Designer Run: %s）", result.RunID)
+		return base
 	default:
 		message := strings.TrimSpace(result.Error)
 		if message == "" {
 			message = "Designer 工作流执行失败"
 		}
-		return rpa.WorkflowExecutionResult{Status: rpa.RunStatusFailed, Error: fmt.Sprintf("%s（Designer Run: %s，步骤: %d）", message, result.RunID, len(result.Steps))}
+		base.Status = rpa.RunStatusFailed
+		base.Error = fmt.Sprintf("%s（Designer Run: %s，步骤: %d）", message, result.RunID, len(result.Steps))
+		return base
 	}
 }
 
