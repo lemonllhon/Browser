@@ -427,6 +427,7 @@ type rpaDesignerRunContext struct {
 	Variables   map[string]interface{}
 	LastOutput  map[string]interface{}
 	LastOK      bool
+	RunID       string
 	WorkflowID  string
 	Settings    map[string]interface{}
 	CallStack   []string
@@ -2195,6 +2196,7 @@ func (a *App) RpaDesignerRun(ctx context.Context, input RpaDesignerRunInput) (*R
 		Variables:  map[string]interface{}{},
 		LastOutput: map[string]interface{}{},
 		LastOK:     true,
+		RunID:      runID,
 		WorkflowID: workflowID,
 		Settings:   settings,
 		CallStack:  rpaDesignerInitialCallStack(workflowID),
@@ -3566,7 +3568,8 @@ func normalizeRpaDesignerSettings(settings map[string]interface{}) map[string]in
 		"defaultProfileId":        strings.TrimSpace(stringFromAny(settings["defaultProfileId"])),
 		"variableRestoreMode":     enumString(settings["variableRestoreMode"], "saved-storage", []string{"saved-storage", "definition-only"}),
 		"screenshotSaveMode":      enumString(settings["screenshotSaveMode"], "step-output", []string{"step-output", "downloads"}),
-		"downloadSaveMode":        enumString(settings["downloadSaveMode"], "browser-default", []string{"browser-default", "workflow-downloads"}),
+		"downloadSaveMode":        enumString(settings["downloadSaveMode"], "browser-default", []string{"browser-default", "workflow-downloads", "user-directory"}),
+		"downloadDirectory":       strings.TrimSpace(firstNonEmptyString(settings["downloadDirectory"], settings["downloadDir"])),
 		"exportFormat":            enumString(settings["exportFormat"], "json", []string{"json", "csv", "plain-text"}),
 		"importConflictMode":      enumString(settings["importConflictMode"], "uniquify", []string{"uniquify", "overwrite", "skip"}),
 		"logRetention":            clampInt(intFromAnyWithDefault(settings["logRetention"], 50), 1, 500),
@@ -3971,7 +3974,7 @@ func (a *App) executeRpaDesignerNode(ctx context.Context, session *rpaDesignerTa
 	case "execute-workflow":
 		return a.rpaDesignerRunExecuteWorkflow(ctx, session, node.Config, runCtx)
 	case "export-data":
-		return rpaDesignerRunExportData(node.Config, runCtx)
+		return a.rpaDesignerRunExportData(ctx, session, node.Config, runCtx)
 	case "blocks-group", "block-package":
 		return a.rpaDesignerRunBlocksGroup(ctx, session, node, runCtx)
 	case "clipboard":
@@ -3979,7 +3982,7 @@ func (a *App) executeRpaDesignerNode(ctx context.Context, session *rpaDesignerTa
 	case "wait-connections":
 		return rpaDesignerRunWaitConnections(ctx, node, runCtx)
 	case "notification":
-		return rpaDesignerRunNotification(node.Config, runCtx)
+		return a.rpaDesignerRunNotification(node.Config, runCtx)
 	case "parameter-prompt":
 		return rpaDesignerRunParameterPrompt(ctx, node.Config, runCtx)
 	case "active-tab":
@@ -4125,6 +4128,7 @@ func (a *App) rpaDesignerRunExecuteWorkflow(ctx context.Context, session *rpaDes
 		Variables:   childVariables,
 		LastOutput:  map[string]interface{}{},
 		LastOK:      true,
+		RunID:       runCtx.RunID,
 		WorkflowID:  workflowID,
 		Settings:    runCtx.Settings,
 		CallStack:   append(rpaDesignerCopyStringSlice(runCtx.CallStack), workflowID),
@@ -4162,7 +4166,7 @@ func (a *App) rpaDesignerRunExecuteWorkflow(ctx context.Context, session *rpaDes
 	return output, nil
 }
 
-func rpaDesignerRunExportData(config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
+func (a *App) rpaDesignerRunExportData(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
 	payload, source, err := rpaDesignerExportPayload(config, runCtx)
 	if err != nil {
 		return nil, err
@@ -4193,23 +4197,118 @@ func rpaDesignerRunExportData(config map[string]any, runCtx *rpaDesignerRunConte
 		"data":        text,
 		"dataBase64":  base64.StdEncoding.EncodeToString([]byte(text)),
 		"saved":       false,
-		"saveMode":    "workflow-downloads",
 	}
-	savedPath, saveErr := rpaDesignerWriteBase64DownloadFile(stringFromAny(output["dataBase64"]), filename, contentType, rpaDesignerConfigString(config, "onConflict", "uniquify"))
+	exportDir := strings.TrimSpace(firstNonEmptyString(
+		rpaDesignerConfigString(config, "exportDir", ""),
+		rpaDesignerConfigString(config, "exportDirectory", ""),
+	))
+	saveMode := rpaDesignerSettingString(runCtx, "downloadSaveMode", "browser-default")
+	output["saveMode"] = saveMode
+	if exportDir != "" {
+		output["saveMode"] = "node-export-dir"
+		if err := rpaDesignerPersistExportDataFile(output, filename, contentType, rpaDesignerConfigString(config, "onConflict", "uniquify"), exportDir); err != nil {
+			output["message"] = "Designer 已生成导出内容，但写入节点导出文件夹失败"
+			return output, err
+		}
+		output["message"] = "Designer 导出数据已写入节点导出文件夹"
+	} else {
+		switch saveMode {
+		case "browser-default":
+			if err := rpaDesignerTriggerBrowserDownload(ctx, session, filename, contentType, stringFromAny(output["dataBase64"])); err != nil {
+				output["message"] = "Designer 已生成导出内容，但触发实例浏览器下载失败"
+				return output, err
+			}
+			output["saved"] = true
+			output["savedToFile"] = false
+			output["browserDownload"] = true
+			output["message"] = "Designer 导出数据已交由实例浏览器下载"
+		case "user-directory":
+			targetDir, err := rpaDesignerDownloadDirForMode(runCtx, saveMode)
+			if err != nil {
+				output["message"] = "Designer 已生成导出内容，但未配置有效的用户选择下载保存目录"
+				return output, err
+			}
+			if err := rpaDesignerPersistExportDataFile(output, filename, contentType, rpaDesignerConfigString(config, "onConflict", "uniquify"), targetDir); err != nil {
+				output["message"] = "Designer 已生成导出内容，但写入用户选择目录失败"
+				return output, err
+			}
+			output["message"] = "Designer 导出数据已写入用户选择目录"
+		default:
+			if err := rpaDesignerPersistExportDataFile(output, filename, contentType, rpaDesignerConfigString(config, "onConflict", "uniquify"), ""); err != nil {
+				output["message"] = "Designer 已生成导出内容，但写入工作流下载目录失败"
+				return output, err
+			}
+			output["saveMode"] = "workflow-downloads"
+			output["message"] = "Designer 导出数据已写入工作流下载目录"
+		}
+	}
+	if variableName := strings.TrimSpace(rpaDesignerConfigString(config, "assignVariableName", "")); variableName != "" {
+		output["variable:"+variableName] = text
+	}
+	return output, nil
+}
+
+func rpaDesignerPersistExportDataFile(output map[string]interface{}, filename string, contentType string, onConflict string, targetDir string) error {
+	savedPath, saveErr := rpaDesignerWriteBase64DownloadFileToDir(stringFromAny(output["dataBase64"]), filename, contentType, onConflict, targetDir)
 	if saveErr != nil {
-		output["message"] = "Designer 已生成导出内容，但写入本地文件失败"
-		return output, saveErr
+		return saveErr
 	}
 	output["saved"] = true
 	output["savedToFile"] = true
 	output["filePath"] = savedPath
 	output["filename"] = filepath.Base(savedPath)
 	output["downloadDir"] = filepath.Dir(savedPath)
-	output["message"] = "Designer 导出数据已写入本地文件"
-	if variableName := strings.TrimSpace(rpaDesignerConfigString(config, "assignVariableName", "")); variableName != "" {
-		output["variable:"+variableName] = text
+	return nil
+}
+
+func rpaDesignerTriggerBrowserDownload(ctx context.Context, session *rpaDesignerTargetSession, filename string, contentType string, dataBase64 string) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	return output, nil
+	if session == nil {
+		return fmt.Errorf("Designer session 未初始化，无法触发实例浏览器下载")
+	}
+	filename = rpaDesignerSafeFilename(filename)
+	if filename == "" {
+		filename = fmt.Sprintf("rpa-export-%d.txt", time.Now().UnixNano())
+	}
+	if strings.TrimSpace(contentType) == "" {
+		contentType = "application/octet-stream"
+	}
+	expression := fmt.Sprintf(`(() => {
+  const filename = %s;
+  const contentType = %s;
+  const dataBase64 = %s;
+  try {
+    const binary = atob(dataBase64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    const blob = new Blob([bytes], { type: contentType || "application/octet-stream" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = filename || "rpa-export";
+    anchor.style.display = "none";
+    (document.body || document.documentElement).appendChild(anchor);
+    anchor.click();
+    setTimeout(() => {
+      try { URL.revokeObjectURL(url); } catch (_) {}
+      try { anchor.remove(); } catch (_) {}
+    }, 1000);
+    return { ok: true, filename };
+  } catch (error) {
+    return { ok: false, error: error && error.message ? error.message : String(error) };
+  }
+})()`, rpaDesignerJSONLiteral(filename), rpaDesignerJSONLiteral(contentType), rpaDesignerJSONLiteral(dataBase64))
+	value, err := rpaDesignerEvaluateValueOnTarget(session.DebugPort, session.Target, expression, false)
+	if err != nil {
+		return err
+	}
+	output := rpaDesignerMapFromAny(value)
+	if !rpaDesignerOutputOK(output) {
+		return fmt.Errorf("%s", rpaDesignerOutputError(output, "实例浏览器下载触发失败"))
+	}
+	return nil
 }
 
 func (a *App) rpaDesignerRunBlocksGroup(ctx context.Context, session *rpaDesignerTargetSession, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
@@ -4231,6 +4330,7 @@ func (a *App) rpaDesignerRunBlocksGroup(ctx context.Context, session *rpaDesigne
 		Variables:   runCtx.Variables,
 		LastOutput:  cloneInterfaceMap(runCtx.LastOutput),
 		LastOK:      runCtx.LastOK,
+		RunID:       runCtx.RunID,
 		WorkflowID:  runCtx.WorkflowID,
 		Settings:    runCtx.Settings,
 		CallStack:   rpaDesignerCopyStringSlice(runCtx.CallStack),
@@ -4297,14 +4397,9 @@ func (a *App) rpaDesignerRunClipboard(ctx context.Context, session *rpaDesignerT
 	}
 	switch action {
 	case "insert", "set", "copy":
-		text := ""
-		if rpaDesignerConfigBool(config, "copySelectedText", false) && session != nil && strings.TrimSpace(session.Target.WebSocketURL) != "" {
-			if value, err := rpaDesignerEvaluateValue(session.Target.WebSocketURL, `(() => String(window.getSelection ? window.getSelection().toString() : ""))()`, false); err == nil {
-				text = stringFromAny(value)
-			}
-		}
-		if text == "" {
-			text = rpaDesignerConditionComparableString(rpaDesignerRenderConditionTemplate(firstNonEmptyString(config["dataToCopy"], config["text"], config["value"]), runCtx))
+		text, sourceMeta, err := rpaDesignerClipboardInsertText(session, config, runCtx)
+		if err != nil {
+			return nil, err
 		}
 		rpaDesignerSetRuntimeValue(runCtx, "__clipboard", text)
 		if session != nil && strings.TrimSpace(session.Target.WebSocketURL) != "" {
@@ -4318,7 +4413,11 @@ func (a *App) rpaDesignerRunClipboard(ctx context.Context, session *rpaDesignerT
   return false;
 })()`, rpaDesignerJSONLiteral(text)), true)
 		}
-		return map[string]interface{}{"ok": true, "action": "insert", "data": text, "value": text, "variable:__clipboard": text}, nil
+		output := map[string]interface{}{"ok": true, "action": "insert", "data": text, "value": text, "variable:__clipboard": text}
+		for key, value := range sourceMeta {
+			output[key] = value
+		}
+		return output, nil
 	default:
 		text := rpaDesignerConditionComparableString(runCtx.Variables["__clipboard"])
 		if session != nil && strings.TrimSpace(session.Target.WebSocketURL) != "" {
@@ -4352,6 +4451,63 @@ func (a *App) rpaDesignerRunClipboard(ctx context.Context, session *rpaDesignerT
 	}
 }
 
+func rpaDesignerClipboardInsertText(session *rpaDesignerTargetSession, config map[string]any, runCtx *rpaDesignerRunContext) (string, map[string]interface{}, error) {
+	source := strings.TrimSpace(firstNonEmptyString(config["copySource"], config["clipboardSource"], config["sourceType"], config["source"]))
+	if rpaDesignerConfigBool(config, "copySelectedText", false) {
+		source = "selected-text"
+	}
+	if source == "" {
+		source = "text"
+	}
+	meta := map[string]interface{}{"source": source}
+	switch source {
+	case "selected-text", "selection":
+		text := ""
+		if session != nil && strings.TrimSpace(session.Target.WebSocketURL) != "" {
+			if value, err := rpaDesignerEvaluateValue(session.Target.WebSocketURL, `(() => String(window.getSelection ? window.getSelection().toString() : ""))()`, false); err == nil {
+				text = stringFromAny(value)
+			}
+		}
+		if text == "" {
+			text = rpaDesignerConditionComparableString(rpaDesignerRenderConditionTemplate(firstNonEmptyString(config["dataToCopy"], config["text"], config["value"]), runCtx))
+			meta["fallback"] = "text"
+		}
+		return text, meta, nil
+	case "variable":
+		name := strings.TrimSpace(firstNonEmptyString(config["sourceVariableName"], config["sourceVarName"], config["varSourceName"], config["variableSourceName"], config["variableName"]))
+		if name == "" {
+			return "", meta, fmt.Errorf("剪切板写入来源变量不能为空")
+		}
+		value, ok := rpaDesignerLookupRunValue(name, runCtx)
+		if !ok && !strings.HasPrefix(name, "variables.") {
+			value, ok = rpaDesignerLookupRunValue("variables."+name, runCtx)
+		}
+		if !ok {
+			return "", meta, fmt.Errorf("剪切板写入来源变量不存在: %s", name)
+		}
+		meta["sourceName"] = name
+		return rpaDesignerConditionComparableString(value), meta, nil
+	case "table-column", "data-column", "column":
+		column := strings.TrimSpace(firstNonEmptyString(config["sourceDataColumn"], config["sourceColumn"], config["dataColumnSource"]))
+		if column == "" {
+			return "", meta, fmt.Errorf("剪切板写入来源表格列不能为空")
+		}
+		table := rpaDesignerRunTable(runCtx)
+		for index := len(table) - 1; index >= 0; index-- {
+			if value, ok := table[index][column]; ok {
+				meta["sourceName"] = column
+				meta["rowIndex"] = index
+				return rpaDesignerConditionComparableString(value), meta, nil
+			}
+		}
+		return "", meta, fmt.Errorf("剪切板写入来源表格列不存在或表格为空: %s", column)
+	default:
+		text := rpaDesignerConditionComparableString(rpaDesignerRenderConditionTemplate(firstNonEmptyString(config["dataToCopy"], config["text"], config["value"]), runCtx))
+		meta["source"] = "text"
+		return text, meta, nil
+	}
+}
+
 func rpaDesignerRunWaitConnections(ctx context.Context, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -4377,25 +4533,40 @@ func rpaDesignerRunWaitConnections(ctx context.Context, node rpaDesignerWorkflow
 	}, nil
 }
 
-func rpaDesignerRunNotification(config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
+func (a *App) rpaDesignerRunNotification(config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
 	title := rpaDesignerConditionComparableString(rpaDesignerRenderConditionTemplate(rpaDesignerConfigString(config, "title", "通知"), runCtx))
 	message := rpaDesignerConditionComparableString(rpaDesignerRenderConditionTemplate(rpaDesignerConfigString(config, "message", ""), runCtx))
 	notification := map[string]interface{}{
-		"title":     title,
-		"message":   message,
-		"iconUrl":   rpaDesignerConfigString(config, "iconUrl", ""),
-		"imageUrl":  rpaDesignerConfigString(config, "imageUrl", ""),
-		"createdAt": time.Now().Format(time.RFC3339Nano),
+		"runId":      strings.TrimSpace(runCtx.RunID),
+		"workflowId": strings.TrimSpace(runCtx.WorkflowID),
+		"title":      title,
+		"message":    message,
+		"iconUrl":    rpaDesignerConfigString(config, "iconUrl", ""),
+		"imageUrl":   rpaDesignerConfigString(config, "imageUrl", ""),
+		"createdAt":  time.Now().Format(time.RFC3339Nano),
 	}
 	items := rpaDesignerNotificationList(runCtx)
 	items = append(items, notification)
 	runCtx.Variables["__notifications"] = items
+	a.emitRpaDesignerNotification(notification)
 	return map[string]interface{}{
 		"ok":                       true,
 		"notification":             notification,
+		"systemNotification":       true,
 		"variable:__notifications": items,
-		"message":                  "Designer 试运行已记录通知；系统级通知权限和展示放到后续设置中处理",
+		"message":                  "Designer 已记录通知并触发系统通知",
 	}, nil
+}
+
+func (a *App) emitRpaDesignerNotification(notification map[string]interface{}) {
+	if a == nil || len(notification) == 0 {
+		return
+	}
+	resultJSON, err := json.Marshal(notification)
+	if err != nil {
+		return
+	}
+	a.emitProtoEvent(protoipc.EventRpaDesignerNotification, protoipc.EncodeRpaDesignerJSONResponse(protoipc.RpaDesignerJSONResponse{ResultJSON: string(resultJSON)}))
 }
 
 func rpaDesignerRunParameterPrompt(ctx context.Context, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
@@ -4845,7 +5016,7 @@ func (a *App) rpaDesignerRunHandleDownload(ctx context.Context, session *rpaDesi
 		return nil, err
 	}
 	saveMode := rpaDesignerSettingString(runCtx, "downloadSaveMode", "browser-default")
-	if saveMode != "workflow-downloads" {
+	if saveMode == "browser-default" {
 		return map[string]interface{}{
 			"ok":          true,
 			"saveMode":    saveMode,
@@ -4855,7 +5026,7 @@ func (a *App) rpaDesignerRunHandleDownload(ctx context.Context, session *rpaDesi
 			"browserMode": "default",
 		}, nil
 	}
-	downloadDir, err := rpaDesignerDownloadDir()
+	downloadDir, err := rpaDesignerDownloadDirForMode(runCtx, saveMode)
 	if err != nil {
 		return nil, err
 	}
@@ -5319,18 +5490,23 @@ func (a *App) rpaDesignerRunSaveAssets(ctx context.Context, session *rpaDesigner
 		output[key] = val
 	}
 	output["saveMode"] = rpaDesignerSettingString(runCtx, "downloadSaveMode", "browser-default")
-	if output["saveMode"] == "workflow-downloads" {
+	if output["saveMode"] == "workflow-downloads" || output["saveMode"] == "user-directory" {
+		downloadDir, dirErr := rpaDesignerDownloadDirForMode(runCtx, stringFromAny(output["saveMode"]))
+		if dirErr != nil {
+			return output, dirErr
+		}
 		fileName := strings.TrimSpace(rpaDesignerConfigString(config, "filename", ""))
 		if fileName == "" {
 			fileName = rpaDesignerFilenameFromURL(resourceURL, "asset")
 		}
-		savedPath, saveErr := rpaDesignerWriteBase64DownloadFile(stringFromAny(asset["dataBase64"]), fileName, stringFromAny(asset["contentType"]), rpaDesignerConfigString(config, "onConflict", "uniquify"))
+		savedPath, saveErr := rpaDesignerWriteBase64DownloadFileToDir(stringFromAny(asset["dataBase64"]), fileName, stringFromAny(asset["contentType"]), rpaDesignerConfigString(config, "onConflict", "uniquify"), downloadDir)
 		if saveErr != nil {
 			return output, saveErr
 		}
 		output["savedToFile"] = true
 		output["filePath"] = savedPath
 		output["filename"] = filepath.Base(savedPath)
+		output["downloadDir"] = filepath.Dir(savedPath)
 	}
 	variableName := strings.TrimSpace(rpaDesignerConfigString(config, "variableName", ""))
 	if variableName != "" {
@@ -10243,14 +10419,68 @@ func rpaDesignerDownloadDir() (string, error) {
 	return dir, nil
 }
 
+func rpaDesignerDownloadDirForMode(runCtx *rpaDesignerRunContext, saveMode string) (string, error) {
+	switch strings.TrimSpace(saveMode) {
+	case "workflow-downloads", "":
+		return rpaDesignerDownloadDir()
+	case "user-directory":
+		dir := strings.TrimSpace(firstNonEmptyString(
+			rpaDesignerSettingString(runCtx, "downloadDirectory", ""),
+			rpaDesignerSettingString(runCtx, "downloadDir", ""),
+		))
+		if dir == "" {
+			return "", fmt.Errorf("下载保存策略为用户选择位置时，请先在 Designer 设置中选择下载保存目录")
+		}
+		absDir, err := filepath.Abs(dir)
+		if err != nil {
+			return "", fmt.Errorf("解析下载保存目录失败: %w", err)
+		}
+		if err := os.MkdirAll(absDir, 0755); err != nil {
+			return "", fmt.Errorf("创建下载保存目录失败: %w", err)
+		}
+		info, err := os.Stat(absDir)
+		if err != nil {
+			return "", fmt.Errorf("读取下载保存目录失败: %w", err)
+		}
+		if !info.IsDir() {
+			return "", fmt.Errorf("下载保存路径不是文件夹: %s", absDir)
+		}
+		return absDir, nil
+	default:
+		return "", fmt.Errorf("不支持的下载保存策略: %s", saveMode)
+	}
+}
+
 func rpaDesignerWriteBase64DownloadFile(dataBase64 string, filename string, contentType string, onConflict string) (string, error) {
+	return rpaDesignerWriteBase64DownloadFileToDir(dataBase64, filename, contentType, onConflict, "")
+}
+
+func rpaDesignerWriteBase64DownloadFileToDir(dataBase64 string, filename string, contentType string, onConflict string, targetDir string) (string, error) {
 	body, err := base64.StdEncoding.DecodeString(strings.TrimSpace(dataBase64))
 	if err != nil {
 		return "", fmt.Errorf("解码文件内容失败: %w", err)
 	}
-	dir, err := rpaDesignerDownloadDir()
-	if err != nil {
-		return "", err
+	dir := strings.TrimSpace(targetDir)
+	if dir == "" {
+		dir, err = rpaDesignerDownloadDir()
+		if err != nil {
+			return "", err
+		}
+	} else {
+		dir, err = filepath.Abs(dir)
+		if err != nil {
+			return "", fmt.Errorf("解析导出目录失败: %w", err)
+		}
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			return "", fmt.Errorf("创建导出目录失败: %w", err)
+		}
+		info, err := os.Stat(dir)
+		if err != nil {
+			return "", fmt.Errorf("读取导出目录失败: %w", err)
+		}
+		if !info.IsDir() {
+			return "", fmt.Errorf("导出路径不是文件夹: %s", dir)
+		}
 	}
 	filename = rpaDesignerSafeFilename(filename)
 	if filename == "" {

@@ -12,6 +12,7 @@ const (
 	MethodRpaDesignerSelectorStart          = "trace.rpa.DesignerSelectorStart"
 	MethodRpaDesignerSelectorResultGet      = "trace.rpa.DesignerSelectorResultGet"
 	MethodRpaDesignerSelectorStop           = "trace.rpa.DesignerSelectorStop"
+	MethodRpaDesignerExportDirectoryChoose  = "trace.rpa.DesignerExportDirectoryChoose"
 	MethodRpaDesignerRecorderStart          = "trace.rpa.DesignerRecorderStart"
 	MethodRpaDesignerRecorderResultGet      = "trace.rpa.DesignerRecorderResultGet"
 	MethodRpaDesignerRecorderStop           = "trace.rpa.DesignerRecorderStop"
@@ -41,6 +42,7 @@ const (
 	MethodRpaDesignerWorkflowVersionRestore = "trace.rpa.DesignerWorkflowVersionRestore"
 	MethodRpaDesignerWorkflowVersionDelete  = "trace.rpa.DesignerWorkflowVersionDelete"
 	EventRpaDesignerRun                     = "rpa:designer:run-event"
+	EventRpaDesignerNotification            = "rpa:designer:notification"
 )
 
 type RpaDesignerWindowOpenRequest struct {

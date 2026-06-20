@@ -13,6 +13,7 @@ import {
   METHOD_RPA_DESIGNER_PLAN_LIST,
   METHOD_RPA_DESIGNER_PLAN_RUN_NOW,
   METHOD_RPA_DESIGNER_PLAN_SAVE,
+  METHOD_RPA_DESIGNER_EXPORT_DIRECTORY_CHOOSE,
   METHOD_RPA_DESIGNER_RECORDER_RESULT_GET,
   METHOD_RPA_DESIGNER_RECORDER_START,
   METHOD_RPA_DESIGNER_RECORDER_STOP,
@@ -384,6 +385,21 @@ export type ProtoRpaDesignerWorkflowVersionRestoreResult = {
   version: ProtoRpaDesignerWorkflowVersionItem | null
 }
 
+export type ProtoRpaDesignerPathChoice = {
+  cancelled: boolean
+  path: string
+}
+
+export type ProtoRpaDesignerNotification = {
+  title: string
+  message: string
+  iconUrl: string
+  imageUrl: string
+  createdAt: string
+  workflowId?: string
+  runId?: string
+}
+
 export async function openRpaDesignerWindow(workflowId = ''): Promise<boolean> {
   const payload = await rpaDesignerProtoClient.request(
     METHOD_RPA_DESIGNER_WINDOW_OPEN,
@@ -399,6 +415,15 @@ export async function startRpaDesignerSession(input: ProtoRpaDesignerSessionStar
     30000,
   )
   return decodeRpaDesignerSessionInfo(payload)
+}
+
+export async function chooseRpaDesignerExportDirectory(): Promise<ProtoRpaDesignerPathChoice> {
+  const payload = await rpaDesignerProtoClient.request(METHOD_RPA_DESIGNER_EXPORT_DIRECTORY_CHOOSE, new Uint8Array())
+  const parsed = parseDesignerJsonResponse<Partial<ProtoRpaDesignerPathChoice>>(payload, {})
+  return {
+    cancelled: Boolean(parsed.cancelled),
+    path: typeof parsed.path === 'string' ? parsed.path : '',
+  }
 }
 
 export async function runRpaDesignerWorkflow(input: ProtoRpaDesignerRunInput): Promise<ProtoRpaDesignerRunResult> {
@@ -632,6 +657,13 @@ export async function deleteRpaDesignerWorkflowVersion(versionId: string): Promi
 
 export function onRpaDesignerRunEvent(callback: (event: ProtoRpaDesignerRunEvent) => void): () => void {
   return rpaDesignerProtoClient.onEvent('rpa:designer:run-event', event => callback(decodeRpaDesignerRunEvent(event.payload)))
+}
+
+export function onRpaDesignerNotificationEvent(callback: (notification: ProtoRpaDesignerNotification) => void): () => void {
+  return rpaDesignerProtoClient.onEvent('rpa:designer:notification', event => {
+    const parsed = parseDesignerJsonResponse<Partial<ProtoRpaDesignerNotification>>(event.payload, {})
+    callback(normalizeDesignerNotification(parsed))
+  })
 }
 
 export async function startRpaElementSelector(profileId: string): Promise<ProtoRpaDesignerSessionInfo> {
@@ -1365,6 +1397,18 @@ function parseDesignerJsonResponse<T>(payload: Uint8Array, fallback: T): T {
     return JSON.parse(resultJson) as T
   } catch {
     return fallback
+  }
+}
+
+function normalizeDesignerNotification(value: Partial<ProtoRpaDesignerNotification>): ProtoRpaDesignerNotification {
+  return {
+    title: typeof value.title === 'string' && value.title.trim() ? value.title : 'RPA 通知',
+    message: typeof value.message === 'string' ? value.message : '',
+    iconUrl: typeof value.iconUrl === 'string' ? value.iconUrl : '',
+    imageUrl: typeof value.imageUrl === 'string' ? value.imageUrl : '',
+    createdAt: typeof value.createdAt === 'string' ? value.createdAt : '',
+    workflowId: typeof value.workflowId === 'string' ? value.workflowId : '',
+    runId: typeof value.runId === 'string' ? value.runId : '',
   }
 }
 

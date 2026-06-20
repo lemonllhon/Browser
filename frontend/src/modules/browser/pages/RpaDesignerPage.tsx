@@ -35,6 +35,7 @@ import {
   Eye,
   FileText,
   FileUp,
+  FolderOpen,
   GitBranch,
   Globe2,
   History,
@@ -72,6 +73,7 @@ import {
 import {Badge, Button, ConfirmModal, FormItem, Input, Modal, Select, Textarea, toast} from '../../../shared/components'
 import {
   cancelRpaDesignerRun,
+  chooseRpaDesignerExportDirectory,
   copyRpaDesignerPackage,
   copyRpaDesignerPlan,
   createRpaWorkflow,
@@ -148,6 +150,7 @@ type DesignerSettingsForm = {
   variableRestoreMode: string
   screenshotSaveMode: string
   downloadSaveMode: string
+  downloadDirectory: string
   exportFormat: string
   importConflictMode: string
   logRetention: number
@@ -318,6 +321,8 @@ type CanvasSelectionState = {
   startY: number
   currentX: number
   currentY: number
+  append: boolean
+  baseNodeIds: string[]
 }
 
 type CanvasViewportState = {
@@ -437,7 +442,7 @@ type SelectorRepairCandidate = {
   error: string
 }
 
-type ConfigFieldKind = 'text' | 'textarea' | 'number' | 'boolean' | 'select' | 'json' | 'parameters' | 'string-list' | 'object-list' | 'package-select' | 'code' | 'condition-builder' | 'variable-ref' | 'selector-action' | 'file-list' | 'key-recorder' | 'table-column' | 'insert-data-list' | 'expression'
+type ConfigFieldKind = 'text' | 'textarea' | 'number' | 'boolean' | 'select' | 'json' | 'parameters' | 'string-list' | 'object-list' | 'package-select' | 'code' | 'condition-builder' | 'variable-ref' | 'selector-action' | 'file-list' | 'key-recorder' | 'table-column' | 'insert-data-list' | 'expression' | 'folder-path'
 
 type ConfigFieldOption = {
   value: string
@@ -614,6 +619,7 @@ const designerSettingsDefaults: DesignerSettingsForm = {
   variableRestoreMode: 'saved-storage',
   screenshotSaveMode: 'step-output',
   downloadSaveMode: 'browser-default',
+  downloadDirectory: '',
   exportFormat: 'json',
   importConflictMode: 'uniquify',
   logRetention: 50,
@@ -630,6 +636,7 @@ const screenshotSaveModeOptions = [
 const downloadSaveModeOptions = [
   { value: 'browser-default', label: '浏览器默认策略' },
   { value: 'workflow-downloads', label: '工作流下载目录' },
+  { value: 'user-directory', label: '用户选择位置' },
 ]
 const importConflictModeOptions = [
   { value: 'uniquify', label: '自动重命名' },
@@ -723,6 +730,11 @@ const saveTargetFields: ConfigFieldDefinition[] = [
   { key: 'variableName', label: '变量名', kind: 'variable-ref', placeholder: 'variableName', required: true, visible: configFieldVisibleBool('assignVariable') },
   { key: 'saveData', label: '保存到表格列', kind: 'boolean' },
   { key: 'dataColumn', label: '数据列', kind: 'table-column', placeholder: 'column_name', visible: configFieldVisibleBool('saveData') },
+]
+const clipboardCopySourceOptions = [
+  { value: 'text', label: '手动文本' },
+  { value: 'variable', label: '变量' },
+  { value: 'table-column', label: '表格列' },
 ]
 const extraRowFields: ConfigFieldDefinition[] = [
   { key: 'addExtraRow', label: '添加额外行', kind: 'boolean' },
@@ -989,6 +1001,7 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
         { key: 'refKey', label: 'Google Sheets refKey', kind: 'text', visible: configFieldVisibleEquals('dataToExport', 'google-sheets') },
         { key: 'variableName', label: '变量名', kind: 'variable-ref', required: true, visible: configFieldVisibleEquals('dataToExport', 'variable') },
         { key: 'name', label: '文件名', kind: 'text', placeholder: 'unnamed' },
+        { key: 'exportDir', label: '导出文件夹', kind: 'folder-path', span: 'full', placeholder: '不选择时使用默认 RPA 下载目录' },
         { key: 'onConflict', label: '冲突处理', kind: 'select', options: onConflictOptions },
         { key: 'type', label: 'Export as', kind: 'select', options: dataExportOptions },
         { key: 'addBOMHeader', label: 'CSV BOM Header', kind: 'boolean', visible: configFieldVisibleEquals('type', 'csv') },
@@ -1046,9 +1059,12 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
     {
       title: '剪切板',
       fields: [
-        { key: 'type', label: '动作', kind: 'select', options: [{ value: 'get', label: 'Get text' }, { value: 'insert', label: 'Insert text' }] },
-        { key: 'copySelectedText', label: '复制选中文本', kind: 'boolean', visible: configFieldVisibleEquals('type', 'insert') },
-        { key: 'dataToCopy', label: '要复制的文本', kind: 'textarea', rows: 4, span: 'full', visible: configFieldsAll(configFieldVisibleEquals('type', 'insert'), configFieldVisibleNotBool('copySelectedText')) },
+        { key: 'type', label: '动作', kind: 'select', options: [{ value: 'get', label: '读取剪切板' }, { value: 'insert', label: '写入剪切板' }] },
+        { key: 'copySelectedText', label: '复制页面选中文本', kind: 'boolean', visible: configFieldVisibleEquals('type', 'insert') },
+        { key: 'copySource', label: '写入来源', kind: 'select', options: clipboardCopySourceOptions, visible: configFieldsAll(configFieldVisibleEquals('type', 'insert'), configFieldVisibleNotBool('copySelectedText')) },
+        { key: 'dataToCopy', label: '要复制的文本', kind: 'textarea', rows: 4, span: 'full', visible: configFieldsAll(configFieldVisibleEquals('type', 'insert'), configFieldVisibleNotBool('copySelectedText'), configFieldVisibleEmptyOrEquals('copySource', 'text')) },
+        { key: 'sourceVariableName', label: '来源变量', kind: 'variable-ref', required: true, visible: configFieldsAll(configFieldVisibleEquals('type', 'insert'), configFieldVisibleNotBool('copySelectedText'), configFieldVisibleEquals('copySource', 'variable')) },
+        { key: 'sourceDataColumn', label: '来源表格列', kind: 'table-column', required: true, hint: '默认读取最后一行该列的值', visible: configFieldsAll(configFieldVisibleEquals('type', 'insert'), configFieldVisibleNotBool('copySelectedText'), configFieldVisibleEquals('copySource', 'table-column')) },
         ...saveTargetFields.map(field => ({ ...field, visible: field.visible ? configFieldsAll(configFieldVisibleEquals('type', 'get'), field.visible) : configFieldVisibleEquals('type', 'get') })),
       ],
     },
@@ -1337,11 +1353,11 @@ const automaBlockDefaults: Record<string, WorkflowNodeConfig> = {
   trigger: defaultTriggerConfig,
   'execute-workflow': { disableBlock: false, executeId: '', workflowId: '', globalData: '', description: '', insertAllVars: false, insertAllGlobalData: false },
   delay: { disableBlock: false, time: 500 },
-  'export-data': { disableBlock: false, name: '', refKey: '', type: 'json', description: '', variableName: '', csvDelimiter: ',', addBOMHeader: true, onConflict: 'uniquify', dataToExport: 'data-columns' },
+  'export-data': { disableBlock: false, name: '', exportDir: '', refKey: '', type: 'json', description: '', variableName: '', csvDelimiter: ',', addBOMHeader: true, onConflict: 'uniquify', dataToExport: 'data-columns' },
   webhook: { disableBlock: false, description: '', url: '', body: '{}', headers: [], method: 'POST', timeout: 10000, dataPath: '', contentType: 'json', variableName: '', assignVariable: false, saveData: false, dataColumn: '', responseType: 'json' },
   'blocks-group': { disableBlock: false, name: '', packageId: '', blocks: [] },
   'block-package': { disableBlock: false, name: '', packageId: '', blocks: [] },
-  clipboard: { disableBlock: false, description: '', type: 'get', assignVariable: false, variableName: '', saveData: true, dataColumn: '', dataToCopy: '', copySelectedText: false },
+  clipboard: { disableBlock: false, description: '', type: 'get', assignVariable: false, variableName: '', saveData: true, dataColumn: '', dataToCopy: '', copySource: 'text', sourceVariableName: '', sourceDataColumn: '', copySelectedText: false },
   'wait-connections': { disableBlock: false, description: '', timeout: 10000, specificFlow: false, flowBlockId: '' },
   notification: { disableBlock: false, description: '', message: '', iconUrl: '', imageUrl: '', title: 'Hello world!' },
   note: { disableBlock: false, note: '', drawing: false, width: 280, height: 168, color: 'white', fontSize: 'regular' },
@@ -4231,6 +4247,7 @@ function DesignerCanvas({
   const panStateRef = useRef<CanvasPanState | null>(null)
   const selectionStateRef = useRef<CanvasSelectionState | null>(null)
   const suppressSelectedNodeSyncRef = useRef(false)
+  const suppressCanvasClickClearRef = useRef(false)
   const [connectDrag, setConnectDrag] = useState<ConnectDragState | null>(null)
   const [blockSearch, setBlockSearch] = useState('')
   const [collapsedBlockGroups, setCollapsedBlockGroups] = useState<Set<BlockGroupKey>>(() => new Set())
@@ -4556,7 +4573,8 @@ function DesignerCanvas({
   }
 
   function canStartCanvasPan(event: ReactPointerEvent<HTMLDivElement>): boolean {
-    if (event.button !== 0 || connectDrag || event.shiftKey) return false
+    const wantsPan = event.button === 1 || (event.button === 0 && event.altKey)
+    if (!wantsPan || connectDrag) return false
     const target = event.target
     if (!(target instanceof Element)) return false
     if (target.closest('[data-rpa-node-id], [data-rpa-output-node-id], [data-rpa-input-node-id], [data-rpa-edge-action], button, input, textarea, select')) {
@@ -4566,7 +4584,7 @@ function DesignerCanvas({
   }
 
   function canStartCanvasSelection(event: ReactPointerEvent<HTMLDivElement>): boolean {
-    if (event.button !== 0 || connectDrag || !event.shiftKey) return false
+    if (event.button !== 0 || connectDrag || event.altKey) return false
     const target = event.target
     if (!(target instanceof Element)) return false
     if (target.closest('[data-rpa-node-id], [data-rpa-output-node-id], [data-rpa-input-node-id], [data-rpa-edge-action], button, input, textarea, select')) {
@@ -4584,9 +4602,15 @@ function DesignerCanvas({
         startY: point.y,
         currentX: point.x,
         currentY: point.y,
+        append: event.shiftKey || event.ctrlKey || event.metaKey,
+        baseNodeIds: Array.from(selectedNodeIds),
       }
       event.preventDefault()
-      clearCanvasSelection()
+      if (nextSelection.append) {
+        setSelectedEdgeId('')
+      } else {
+        clearCanvasSelection()
+      }
       selectionStateRef.current = nextSelection
       setSelectionBox(nextSelection)
       event.currentTarget.setPointerCapture(event.pointerId)
@@ -4596,7 +4620,7 @@ function DesignerCanvas({
     const canvas = canvasRef.current
     if (!canvas) return
     event.preventDefault()
-    clearCanvasSelection()
+    suppressCanvasClickClearRef.current = true
     panStateRef.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
@@ -4641,12 +4665,16 @@ function DesignerCanvas({
     const selection = selectionStateRef.current
     if (!selection || selection.pointerId !== event.pointerId) return
     const rect = normalizeSelectionRect(selection)
-    const nextSelectedIds = new Set(definition.nodes
+    const selectedInRect = definition.nodes
       .filter(node => rectsIntersect(
         rect,
         { left: node.x, top: node.y, right: node.x + workflowNodeWidth, bottom: node.y + workflowNodeHeight },
       ))
-      .map(node => node.id))
+      .map(node => node.id)
+    const nextSelectedIds = selection.append
+      ? new Set([...selection.baseNodeIds, ...selectedInRect])
+      : new Set(selectedInRect)
+    const moved = selectionMoved(selection)
     selectionStateRef.current = null
     setSelectionBox(null)
     setSelectedNodeIds(nextSelectedIds)
@@ -4654,6 +4682,7 @@ function DesignerCanvas({
     suppressSelectedNodeSyncRef.current = nextSelectedIds.size > 1
     onSelectNode(firstSelectedNodeId)
     if (nextSelectedIds.size > 0) setSelectedEdgeId('')
+    suppressCanvasClickClearRef.current = moved
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId)
     }
@@ -4779,6 +4808,9 @@ function DesignerCanvas({
         historySnapshot: drag.startDefinition,
         forceHistory: true,
       })
+    }
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
     }
   }
 
@@ -4956,7 +4988,7 @@ function DesignerCanvas({
             tabIndex={0}
             className={[
               'relative min-h-[584px] overflow-auto bg-[radial-gradient(circle_at_1px_1px,var(--color-border-muted)_1px,transparent_0)] outline-none [background-size:24px_24px] focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]/30',
-              isCanvasPanning ? 'cursor-grabbing' : 'cursor-grab',
+              isCanvasPanning ? 'cursor-grabbing' : 'cursor-crosshair',
             ].join(' ')}
             onDragOver={handleCanvasDragOver}
             onDrop={handleCanvasDrop}
@@ -4979,13 +5011,17 @@ function DesignerCanvas({
             onWheel={handleCanvasWheel}
             onScroll={syncCanvasViewport}
             onClick={event => {
+              if (suppressCanvasClickClearRef.current) {
+                suppressCanvasClickClearRef.current = false
+                return
+              }
               if (event.target === canvasRef.current) {
                 clearCanvasSelection()
               }
             }}
           >
           <div className="pointer-events-none absolute left-3 top-3 z-30 inline-flex rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-2 py-1 text-[11px] font-medium text-[var(--color-text-muted)] shadow-sm">
-            {Math.round(canvasZoom * 100)}% · Shift 拖拽框选
+            {Math.round(canvasZoom * 100)}% · 拖拽框选 · Alt/中键拖动画布
           </div>
           {selectedEdge ? (
             <div className="absolute right-3 top-3 z-30 w-64 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3 text-xs shadow-lg">
@@ -5039,6 +5075,10 @@ function DesignerCanvas({
                 transformOrigin: '0 0',
               }}
               onClick={event => {
+                if (suppressCanvasClickClearRef.current) {
+                  suppressCanvasClickClearRef.current = false
+                  return
+                }
                 if (event.target === event.currentTarget) {
                   clearCanvasSelection()
                 }
@@ -6341,7 +6381,7 @@ function ConfigFieldView({
 }) {
   const kind = field.kind || inferConfigFieldKind(field.key, value)
   const error = validateConfigField(field, value)
-  const className = field.span === 'full' || ['parameters', 'json', 'object-list', 'string-list', 'code', 'condition-builder', 'selector-action', 'file-list', 'insert-data-list'].includes(kind)
+  const className = field.span === 'full' || ['parameters', 'json', 'object-list', 'string-list', 'code', 'condition-builder', 'selector-action', 'file-list', 'insert-data-list', 'folder-path'].includes(kind)
     ? 'md:col-span-2'
     : undefined
 
@@ -6433,6 +6473,50 @@ function renderConfigControl({
         error={hasError}
         onChange={event => onChange(field.key, parseNumberConfigValue(event.target.value, field))}
       />
+    )
+  }
+
+  if (kind === 'folder-path') {
+    const pathText = configToText(value)
+    return (
+      <div className="grid gap-2 md:grid-cols-[minmax(0,1fr)_116px_72px]">
+        <Input
+          value={pathText}
+          placeholder={field.placeholder ? displayText(field.placeholder) : undefined}
+          error={hasError}
+          onChange={event => onChange(field.key, event.target.value)}
+        />
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          className="h-9"
+          onClick={async () => {
+            try {
+              const result = await chooseRpaDesignerExportDirectory()
+              if (!result.cancelled && result.path) {
+                onChange(field.key, result.path)
+              }
+            } catch (error) {
+              toast.error(errorToMessage(error, '选择导出文件夹失败'))
+            }
+          }}
+        >
+          <FolderOpen className="h-3.5 w-3.5" />
+          选择文件夹
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          className="h-9"
+          disabled={!pathText}
+          onClick={() => onChange(field.key, '')}
+        >
+          <X className="h-3.5 w-3.5" />
+          清空
+        </Button>
+      </div>
     )
   }
 
@@ -9987,8 +10071,23 @@ function SettingsPanel({
     setSettings(current => ({ ...current, [key]: value }))
   }
 
+  async function chooseDownloadDirectory() {
+    try {
+      const result = await chooseRpaDesignerExportDirectory()
+      if (!result.cancelled && result.path) {
+        updateSetting('downloadDirectory', result.path)
+      }
+    } catch (error) {
+      toast.error(errorToMessage(error, '选择下载保存目录失败'))
+    }
+  }
+
   async function saveSettings() {
     if (!workflowId) return
+    if (settings.downloadSaveMode === 'user-directory' && !settings.downloadDirectory.trim()) {
+      toast.error('请选择下载保存目录')
+      return
+    }
     setSaving(true)
     try {
       const saved = await saveRpaDesignerSettings(workflowId, settings)
@@ -10045,6 +10144,25 @@ function SettingsPanel({
           <FormItem label="下载保存策略">
             <Select value={settings.downloadSaveMode} onChange={event => updateSetting('downloadSaveMode', event.target.value)} options={downloadSaveModeOptions} />
           </FormItem>
+          {settings.downloadSaveMode === 'user-directory' ? (
+            <FormItem label="下载保存目录" hint="export-data 未指定导出文件夹时使用" className="lg:col-span-2">
+              <div className="grid gap-2 md:grid-cols-[minmax(0,1fr)_116px_72px]">
+                <Input
+                  value={settings.downloadDirectory}
+                  placeholder="请选择用于保存导出数据的文件夹"
+                  onChange={event => updateSetting('downloadDirectory', event.target.value)}
+                />
+                <Button type="button" size="sm" variant="secondary" className="h-9" onClick={chooseDownloadDirectory}>
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  选择文件夹
+                </Button>
+                <Button type="button" size="sm" variant="ghost" className="h-9" disabled={!settings.downloadDirectory} onClick={() => updateSetting('downloadDirectory', '')}>
+                  <X className="h-3.5 w-3.5" />
+                  清空
+                </Button>
+              </div>
+            </FormItem>
+          ) : null}
           <FormItem label="默认导出格式">
             <Select value={settings.exportFormat} onChange={event => updateSetting('exportFormat', event.target.value)} options={dataExportOptions} />
           </FormItem>
@@ -11177,6 +11295,7 @@ function normalizeDesignerSettingsForm(value: Record<string, unknown> | undefine
     variableRestoreMode: optionValue(record.variableRestoreMode, variableRestoreOptions, designerSettingsDefaults.variableRestoreMode),
     screenshotSaveMode: optionValue(record.screenshotSaveMode, screenshotSaveModeOptions, designerSettingsDefaults.screenshotSaveMode),
     downloadSaveMode: optionValue(record.downloadSaveMode, downloadSaveModeOptions, designerSettingsDefaults.downloadSaveMode),
+    downloadDirectory: stringFromUnknown(record.downloadDirectory),
     exportFormat: optionValue(record.exportFormat, dataExportOptions, designerSettingsDefaults.exportFormat),
     importConflictMode: optionValue(record.importConflictMode, importConflictModeOptions, designerSettingsDefaults.importConflictMode),
     logRetention: clampNumber(numberFromUnknown(record.logRetention, designerSettingsDefaults.logRetention), 1, 500),
@@ -12124,6 +12243,10 @@ function normalizeSelectionRect(selection: CanvasSelectionState): CanvasRect {
   }
 }
 
+function selectionMoved(selection: CanvasSelectionState): boolean {
+  return Math.abs(selection.currentX - selection.startX) > 3 || Math.abs(selection.currentY - selection.startY) > 3
+}
+
 function selectionBoxStyle(selection: CanvasSelectionState): CSSProperties {
   const rect = normalizeSelectionRect(selection)
   return {
@@ -12825,6 +12948,13 @@ function configFieldVisibleEquals(key: string, expected: string | number | boole
   return (config: WorkflowNodeConfig) => {
     if (typeof expected === 'boolean') return configToBool(config[key]) === expected
     return configToText(config[key]) === String(expected)
+  }
+}
+
+function configFieldVisibleEmptyOrEquals(key: string, expected: string | number | boolean) {
+  return (config: WorkflowNodeConfig) => {
+    const text = configToText(config[key]).trim()
+    return !text || text === String(expected)
   }
 }
 

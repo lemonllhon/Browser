@@ -3,6 +3,7 @@ package backend
 import (
 	"ant-chrome/backend/internal/database"
 	"ant-chrome/backend/internal/rpa"
+	"ant-chrome/backend/internal/transport/protoipc"
 	"archive/zip"
 	"context"
 	"encoding/json"
@@ -1316,12 +1317,14 @@ func TestRpaDesignerRegexVariableReplace(t *testing.T) {
 }
 
 func TestRpaDesignerExportDataJSONAndCSV(t *testing.T) {
+	app := &App{}
 	runCtx := &rpaDesignerRunContext{
 		Variables:  map[string]interface{}{"items": []interface{}{map[string]interface{}{"name": "Alice", "score": 7}}},
 		LastOutput: map[string]interface{}{},
 		LastOK:     true,
+		Settings:   map[string]interface{}{"downloadSaveMode": "workflow-downloads"},
 	}
-	jsonOutput, err := rpaDesignerRunExportData(map[string]any{
+	jsonOutput, err := app.rpaDesignerRunExportData(context.Background(), nil, map[string]any{
 		"dataToExport": "variable",
 		"variableName": "items",
 		"type":         "json",
@@ -1343,11 +1346,14 @@ func TestRpaDesignerExportDataJSONAndCSV(t *testing.T) {
 		t.Fatalf("json export file content mismatch: %s", string(jsonFile))
 	}
 
-	csvOutput, err := rpaDesignerRunExportData(map[string]any{
+	customExportDir := t.TempDir()
+	runCtx.Settings = map[string]interface{}{"downloadSaveMode": "browser-default"}
+	csvOutput, err := app.rpaDesignerRunExportData(context.Background(), nil, map[string]any{
 		"dataToExport": "variable",
 		"variableName": "items",
 		"type":         "csv",
 		"name":         "items",
+		"exportDir":    customExportDir,
 		"addBOMHeader": false,
 	}, runCtx)
 	if err != nil {
@@ -1358,13 +1364,84 @@ func TestRpaDesignerExportDataJSONAndCSV(t *testing.T) {
 	if !boolFromAny(csvOutput["saved"]) || !strings.HasSuffix(stringFromAny(csvOutput["filename"]), ".csv") || !strings.Contains(csvText, "name,score") || !strings.Contains(csvText, "Alice,7") || csvPath == "" {
 		t.Fatalf("unexpected csv export output: %#v", csvOutput)
 	}
-	t.Cleanup(func() { _ = os.Remove(csvPath) })
+	if filepath.Clean(filepath.Dir(csvPath)) != filepath.Clean(customExportDir) {
+		t.Fatalf("csv export should use custom exportDir: path=%q exportDir=%q output=%#v", csvPath, customExportDir, csvOutput)
+	}
+	if filepath.Clean(filepath.Dir(csvPath)) != filepath.Clean(stringFromAny(csvOutput["downloadDir"])) {
+		t.Fatalf("downloadDir should match exported file dir: output=%#v", csvOutput)
+	}
 	csvFile, err := os.ReadFile(csvPath)
 	if err != nil {
 		t.Fatalf("read csv export file: %v", err)
 	}
 	if !strings.Contains(string(csvFile), "Alice,7") {
 		t.Fatalf("csv export file content mismatch: %s", string(csvFile))
+	}
+
+	userDownloadDir := t.TempDir()
+	runCtx.Settings = map[string]interface{}{
+		"downloadSaveMode":  "user-directory",
+		"downloadDirectory": userDownloadDir,
+	}
+	userDirOutput, err := app.rpaDesignerRunExportData(context.Background(), nil, map[string]any{
+		"dataToExport": "variable",
+		"variableName": "items",
+		"type":         "json",
+		"name":         "items-user-dir",
+	}, runCtx)
+	if err != nil {
+		t.Fatalf("user directory export failed: %v", err)
+	}
+	userDirPath := stringFromAny(userDirOutput["filePath"])
+	if !boolFromAny(userDirOutput["saved"]) || filepath.Clean(filepath.Dir(userDirPath)) != filepath.Clean(userDownloadDir) {
+		t.Fatalf("user directory export should use settings downloadDirectory: output=%#v", userDirOutput)
+	}
+
+	runCtx.Settings = map[string]interface{}{"downloadSaveMode": "user-directory"}
+	missingDirOutput, err := app.rpaDesignerRunExportData(context.Background(), nil, map[string]any{
+		"dataToExport": "variable",
+		"variableName": "items",
+		"type":         "json",
+		"name":         "items-missing-dir",
+	}, runCtx)
+	if err == nil || boolFromAny(missingDirOutput["saved"]) {
+		t.Fatalf("user directory export without directory should fail without saving: output=%#v err=%v", missingDirOutput, err)
+	}
+}
+
+func TestRpaDesignerNotificationEmitsSystemNotificationEvent(t *testing.T) {
+	app := &App{}
+	var eventName string
+	var notification map[string]interface{}
+	app.setProtoEventSink(func(name string, payload []byte) {
+		eventName = name
+		response, err := protoipc.DecodeRpaDesignerJSONResponse(payload)
+		if err != nil {
+			t.Fatalf("decode notification event: %v", err)
+		}
+		if err := json.Unmarshal([]byte(response.ResultJSON), &notification); err != nil {
+			t.Fatalf("decode notification json: %v", err)
+		}
+	})
+	runCtx := &rpaDesignerRunContext{
+		Variables:  map[string]interface{}{"name": "Alice"},
+		LastOutput: map[string]interface{}{},
+		LastOK:     true,
+		RunID:      "run-1",
+		WorkflowID: "workflow-1",
+	}
+	output, err := app.rpaDesignerRunNotification(map[string]any{
+		"title":   "Hello {{variables.name}}",
+		"message": "导出完成",
+	}, runCtx)
+	if err != nil {
+		t.Fatalf("notification failed: %v", err)
+	}
+	if eventName != protoipc.EventRpaDesignerNotification || notification["title"] != "Hello Alice" || notification["message"] != "导出完成" {
+		t.Fatalf("unexpected notification event name=%q notification=%#v", eventName, notification)
+	}
+	if !boolFromAny(output["systemNotification"]) || len(rpaDesignerNotificationList(runCtx)) != 1 {
+		t.Fatalf("unexpected notification output=%#v variables=%#v", output, runCtx.Variables)
 	}
 }
 
@@ -1579,6 +1656,33 @@ func TestRpaDesignerClipboardAndParameterPromptUseRuntimeVariables(t *testing.T)
 	}
 	if clipboardOutput["value"] != "hello" || clipboardOutput["variable:copied"] != "hello" {
 		t.Fatalf("unexpected clipboard output: %#v", clipboardOutput)
+	}
+	runCtx.Variables["title"] = "from variable"
+	variableClipboard, err := app.rpaDesignerRunClipboard(context.Background(), &rpaDesignerTargetSession{}, map[string]any{
+		"type":               "insert",
+		"copySource":         "variable",
+		"sourceVariableName": "title",
+	}, runCtx)
+	if err != nil {
+		t.Fatalf("clipboard variable insert failed: %v", err)
+	}
+	if variableClipboard["value"] != "from variable" || runCtx.Variables["__clipboard"] != "from variable" || variableClipboard["source"] != "variable" {
+		t.Fatalf("unexpected clipboard variable insert output: %#v variables=%#v", variableClipboard, runCtx.Variables)
+	}
+	runCtx.Variables["__table"] = []interface{}{
+		map[string]interface{}{"copied_text": "first row"},
+		map[string]interface{}{"copied_text": "last row"},
+	}
+	columnClipboard, err := app.rpaDesignerRunClipboard(context.Background(), &rpaDesignerTargetSession{}, map[string]any{
+		"type":             "insert",
+		"copySource":       "table-column",
+		"sourceDataColumn": "copied_text",
+	}, runCtx)
+	if err != nil {
+		t.Fatalf("clipboard table column insert failed: %v", err)
+	}
+	if columnClipboard["value"] != "last row" || runCtx.Variables["__clipboard"] != "last row" || intFromAny(columnClipboard["rowIndex"]) != 1 {
+		t.Fatalf("unexpected clipboard table column insert output: %#v variables=%#v", columnClipboard, runCtx.Variables)
 	}
 
 	paramOutput, err := rpaDesignerRunParameterPrompt(context.Background(), map[string]any{

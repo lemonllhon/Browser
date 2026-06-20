@@ -15,6 +15,7 @@ func registerProtoRpaDesignerHandlers(app *App, dispatcher *protoipc.Dispatcher)
 	dispatcher.Register(protoipc.MethodRpaDesignerSelectorStart, app.handleProtoRpaDesignerSelectorStart)
 	dispatcher.Register(protoipc.MethodRpaDesignerSelectorResultGet, app.handleProtoRpaDesignerSelectorResultGet)
 	dispatcher.Register(protoipc.MethodRpaDesignerSelectorStop, app.handleProtoRpaDesignerSelectorStop)
+	dispatcher.Register(protoipc.MethodRpaDesignerExportDirectoryChoose, app.handleProtoRpaDesignerExportDirectoryChoose)
 	dispatcher.Register(protoipc.MethodRpaDesignerRecorderStart, app.handleProtoRpaDesignerRecorderStart)
 	dispatcher.Register(protoipc.MethodRpaDesignerRecorderResultGet, app.handleProtoRpaDesignerRecorderResultGet)
 	dispatcher.Register(protoipc.MethodRpaDesignerRecorderStop, app.handleProtoRpaDesignerRecorderStop)
@@ -117,6 +118,14 @@ func (a *App) handleProtoRpaDesignerSelectorStop(ctx context.Context, request pr
 		return nil, protoRpaDesignerOperationError("停止元素拾取失败", err)
 	}
 	return protoipc.EncodeRpaDesignerSessionInfo(rpaDesignerSessionInfoToProto(session)), nil
+}
+
+func (a *App) handleProtoRpaDesignerExportDirectoryChoose(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	result, err := a.RpaDesignerExportDirectoryChoose()
+	if err != nil {
+		return nil, protoRpaDesignerOperationError("选择导出数据文件夹失败", err)
+	}
+	return encodeProtoRpaDesignerJSONResponse(result)
 }
 
 func (a *App) handleProtoRpaDesignerRecorderStart(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {

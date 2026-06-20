@@ -7,7 +7,15 @@ import { ToastContainer, Modal, Button, Loading, Progress, toast } from './share
 import { AlertCircle } from 'lucide-react'
 import { useNotificationStore } from './store/notificationStore'
 import { useBackupStore } from './store/backupStore'
-import { consumePendingProfileTransferDeepLink, forceQuitApp, quitAppOnly, saveWindowState, stopBrowserInstance } from './shared/backend/client'
+import {
+  consumePendingProfileTransferDeepLink,
+  forceQuitApp,
+  onRpaDesignerNotificationEvent,
+  quitAppOnly,
+  saveWindowState,
+  stopBrowserInstance,
+  type ProtoRpaDesignerNotification,
+} from './shared/backend/client'
 import {
   checkAppUpdate,
   downloadAppUpdate,
@@ -152,14 +160,59 @@ function useWailsNotifications() {
       }
     )
 
+    const offRpaNotification = onRpaDesignerNotificationEvent((data) => {
+      const title = data.title || 'RPA 通知'
+      const message = data.message || 'RPA 工作流发出通知'
+      addNotification({
+        type: 'info',
+        title,
+        message,
+      })
+      void showSystemNotification(data).then((shown) => {
+        if (!shown) {
+          toast.warning('系统通知未显示，请检查系统通知权限')
+        }
+      })
+    })
+
     return () => {
       offCrashed?.()
       offBridgeFailed?.()
       offBridgeDied?.()
       offPendingUpdate?.()
       offPendingInstallFailed?.()
+      offRpaNotification?.()
     }
   }, [addNotification])
+}
+
+async function showSystemNotification(data: ProtoRpaDesignerNotification): Promise<boolean> {
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    return false
+  }
+  try {
+    const NotificationCtor = window.Notification
+    let permission = NotificationCtor.permission
+    if (permission === 'default') {
+      permission = await NotificationCtor.requestPermission()
+    }
+    if (permission !== 'granted') {
+      return false
+    }
+    const options: NotificationOptions & { image?: string } = {
+      body: data.message || undefined,
+      icon: data.iconUrl || undefined,
+      tag: data.runId || data.createdAt || undefined,
+    }
+    if (data.imageUrl) {
+      options.image = data.imageUrl
+    }
+    new NotificationCtor(data.title || 'RPA 通知', options)
+    return true
+  } catch (error) {
+    console.warn('RPA system notification failed', error)
+    return false
+  }
 }
 
 function ProfileTransferDeepLinkBridge() {
