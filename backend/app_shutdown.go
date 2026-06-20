@@ -18,6 +18,11 @@ func (a *App) stopRuntimeServices() {
 	a.stopServicesOnce.Do(func() {
 		log := logger.New("App")
 
+		if a.rpaScheduler != nil {
+			a.rpaScheduler.Stop()
+			a.rpaScheduler = nil
+		}
+
 		a.stopAllBrowserProcessesForExit(log)
 		a.clearProfileSwitchBridges()
 		a.clearProfileAuthProxyBridges()

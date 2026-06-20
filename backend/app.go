@@ -49,6 +49,7 @@ type App struct {
 	launchServer       *launchcode.LaunchServer
 	speedScheduler     *browser.ProxySpeedScheduler
 	ipHealthScheduler  *proxyIPHealthScheduler
+	rpaScheduler       *rpaScheduler
 	cloudSync          *cloudsync.Manager
 	platformRuntime    platform.Runtime
 	protoEventMu       sync.RWMutex
@@ -356,6 +357,8 @@ func (a *App) startup(ctx context.Context) {
 	a.speedScheduler.Start()
 	a.ipHealthScheduler = newProxyIPHealthScheduler(a, 15*time.Minute, proxyIPHealthFreshFor, 3)
 	a.ipHealthScheduler.Start()
+	a.rpaScheduler = newRpaScheduler(a)
+	a.rpaScheduler.Start()
 
 	go a.runPostStartupLocalDiscovery()
 	a.cloudSync.Start(ctx)

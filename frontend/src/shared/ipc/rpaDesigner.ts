@@ -180,7 +180,7 @@ export type ProtoRpaDesignerRecorderResult = {
 
 export type ProtoRpaDesignerRunStatus = 'running' | 'success' | 'failed' | 'cancelled' | 'paused'
 
-export type ProtoRpaDesignerRunMode = 'workflow' | 'from-node' | 'single-node'
+export type ProtoRpaDesignerRunMode = 'workflow' | 'from-node' | 'single-node' | 'designer-plan' | 'rpa-task'
 
 export type ProtoRpaDesignerStepStatus = 'success' | 'failed' | 'skipped' | 'paused' | 'cancelled'
 
@@ -1353,7 +1353,7 @@ function normalizeDesignerRunStatus(value: unknown): ProtoRpaDesignerRunStatus {
 }
 
 function normalizeDesignerRunMode(value: unknown): ProtoRpaDesignerRunMode {
-  if (value === 'from-node' || value === 'single-node') return value
+  if (value === 'from-node' || value === 'single-node' || value === 'designer-plan' || value === 'rpa-task') return value
   return 'workflow'
 }
 

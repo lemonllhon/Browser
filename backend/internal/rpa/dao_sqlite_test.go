@@ -545,6 +545,13 @@ func TestSQLiteDAODesignerRunStoragePersistence(t *testing.T) {
 	if plan.PlanID == "" || plan.PlanStatus != "ready" || plan.TriggerType != "specific-day" {
 		t.Fatalf("unexpected designer plan: %#v", plan)
 	}
+	readyPlans, err := dao.ListReadyDesignerPlans()
+	if err != nil {
+		t.Fatalf("list ready designer plans: %v", err)
+	}
+	if len(readyPlans) != 1 || readyPlans[0].PlanID != plan.PlanID {
+		t.Fatalf("ready designer plans = %#v, want only %s", readyPlans, plan.PlanID)
+	}
 	updatedPlan, err := dao.SaveDesignerPlan(DesignerPlanInput{
 		PlanID:      plan.PlanID,
 		WorkflowID:  workflow.WorkflowID,

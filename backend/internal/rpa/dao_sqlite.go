@@ -888,6 +888,28 @@ func (d *SQLiteDAO) ListDesignerPlans(workflowID string) ([]DesignerPlanRecord, 
 	return plans, rows.Err()
 }
 
+func (d *SQLiteDAO) ListReadyDesignerPlans() ([]DesignerPlanRecord, error) {
+	rows, err := d.db.Query(`
+		SELECT plan_id, workflow_id, name, description, plan_status, trigger_type, trigger_json, created_at, updated_at
+		FROM rpa_designer_plans
+		WHERE plan_status = 'ready'
+		ORDER BY updated_at DESC, created_at DESC`)
+	if err != nil {
+		return nil, fmt.Errorf("查询可调度 Designer 计划失败: %w", err)
+	}
+	defer rows.Close()
+
+	plans := []DesignerPlanRecord{}
+	for rows.Next() {
+		plan, err := scanDesignerPlan(rows)
+		if err != nil {
+			return nil, err
+		}
+		plans = append(plans, *plan)
+	}
+	return plans, rows.Err()
+}
+
 func (d *SQLiteDAO) SaveDesignerPlan(input DesignerPlanInput) (*DesignerPlanRecord, error) {
 	normalized, err := normalizeDesignerPlanInput(input)
 	if err != nil {

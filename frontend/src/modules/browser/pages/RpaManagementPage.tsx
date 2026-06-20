@@ -674,7 +674,7 @@ export function RpaManagementPage() {
         <RpaStat label="已禁用" value={stats.disabled} />
       </div>
 
-      <Card title="RPA 任务列表" subtitle="任务配置已接入 SQLite 持久化；真实执行器和调度器将在后续阶段接入">
+      <Card title="RPA 任务列表" subtitle="任务配置、真实执行器和定时/循环调度已接入；运行日志会写入 RPA 记录并关联 Designer 日志">
         <div className="mb-4 grid gap-3 lg:grid-cols-[minmax(260px,1fr)_160px_160px_auto]">
           <div className="relative min-w-0">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--color-text-muted)]" />

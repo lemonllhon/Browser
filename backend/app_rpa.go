@@ -65,7 +65,12 @@ func (a *App) RpaTaskCreate(input rpa.TaskInput) (*rpa.Task, error) {
 	if err != nil {
 		return nil, err
 	}
-	return dao.CreateTask(input)
+	task, err := dao.CreateTask(input)
+	if err != nil {
+		return nil, err
+	}
+	a.refreshRpaSchedulerSoon()
+	return task, nil
 }
 
 func (a *App) RpaTaskUpdate(taskID string, input rpa.TaskInput) (*rpa.Task, error) {
@@ -73,7 +78,12 @@ func (a *App) RpaTaskUpdate(taskID string, input rpa.TaskInput) (*rpa.Task, erro
 	if err != nil {
 		return nil, err
 	}
-	return dao.UpdateTask(taskID, input)
+	task, err := dao.UpdateTask(taskID, input)
+	if err != nil {
+		return nil, err
+	}
+	a.refreshRpaSchedulerSoon()
+	return task, nil
 }
 
 func (a *App) RpaTaskDelete(taskID string) error {
@@ -81,7 +91,11 @@ func (a *App) RpaTaskDelete(taskID string) error {
 	if err != nil {
 		return err
 	}
-	return dao.DeleteTask(taskID)
+	if err := dao.DeleteTask(taskID); err != nil {
+		return err
+	}
+	a.refreshRpaSchedulerSoon()
+	return nil
 }
 
 func (a *App) RpaTaskSetEnabled(taskID string, enabled bool) (*rpa.Task, error) {
@@ -89,7 +103,12 @@ func (a *App) RpaTaskSetEnabled(taskID string, enabled bool) (*rpa.Task, error) 
 	if err != nil {
 		return nil, err
 	}
-	return dao.SetTaskEnabled(taskID, enabled)
+	task, err := dao.SetTaskEnabled(taskID, enabled)
+	if err != nil {
+		return nil, err
+	}
+	a.refreshRpaSchedulerSoon()
+	return task, nil
 }
 
 func (a *App) RpaTaskRunNow(taskID string) (*rpa.RunTaskResult, error) {
@@ -97,12 +116,16 @@ func (a *App) RpaTaskRunNow(taskID string) (*rpa.RunTaskResult, error) {
 }
 
 func (a *App) rpaTaskRunNowWithContext(ctx context.Context, taskID string) (*rpa.RunTaskResult, error) {
+	return a.rpaTaskRunWithTrigger(ctx, taskID, rpa.RunTriggerManual)
+}
+
+func (a *App) rpaTaskRunWithTrigger(ctx context.Context, taskID string, triggerType string) (*rpa.RunTaskResult, error) {
 	dao, err := a.ensureRpaDAO()
 	if err != nil {
 		return nil, err
 	}
 	runner := rpa.NewTaskRunner(dao, appRpaWorkflowExecutor{app: a})
-	return runner.RunTask(ctx, taskID, rpa.RunTriggerManual)
+	return runner.RunTask(ctx, taskID, triggerType)
 }
 
 func (a *App) RpaRunList(taskID string, limit int) ([]rpa.Run, error) {

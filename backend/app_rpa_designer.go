@@ -2604,6 +2604,7 @@ func (a *App) RpaDesignerSettingsSave(input RpaDesignerSettingsSaveInput) (*RpaD
 	}); err != nil {
 		return nil, err
 	}
+	a.refreshRpaSchedulerSoon()
 	return a.RpaDesignerSettingsGet(RpaDesignerSettingsInput{WorkflowID: workflowID})
 }
 
@@ -2723,6 +2724,7 @@ func (a *App) RpaDesignerPlanSave(input RpaDesignerPlanSaveInput) (*RpaDesignerP
 		return nil, err
 	}
 	item := rpaDesignerPlanItemFromRecord(*record)
+	a.refreshRpaSchedulerSoon()
 	return &item, nil
 }
 
@@ -2740,6 +2742,7 @@ func (a *App) RpaDesignerPlanCopy(input RpaDesignerPlanIDInput) (*RpaDesignerPla
 		return nil, err
 	}
 	item := rpaDesignerPlanItemFromRecord(*record)
+	a.refreshRpaSchedulerSoon()
 	return &item, nil
 }
 
@@ -2752,7 +2755,11 @@ func (a *App) RpaDesignerPlanDelete(input RpaDesignerPlanIDInput) error {
 	if err != nil {
 		return err
 	}
-	return dao.DeleteDesignerPlan(planID)
+	if err := dao.DeleteDesignerPlan(planID); err != nil {
+		return err
+	}
+	a.refreshRpaSchedulerSoon()
+	return nil
 }
 
 func (a *App) RpaDesignerWorkflowVersionList(input RpaDesignerWorkflowVersionListInput) (*RpaDesignerWorkflowVersionListResult, error) {
@@ -2937,6 +2944,10 @@ func normalizeRpaDesignerRunMode(value string) string {
 		return "single-node"
 	case "from-node":
 		return "from-node"
+	case "designer-plan":
+		return "designer-plan"
+	case "rpa-task":
+		return "rpa-task"
 	default:
 		return "workflow"
 	}

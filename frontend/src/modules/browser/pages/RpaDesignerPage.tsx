@@ -420,17 +420,23 @@ type SelectorRepairCandidate = {
   error: string
 }
 
-type ConfigFieldKind = 'text' | 'textarea' | 'number' | 'boolean' | 'select' | 'json' | 'parameters' | 'string-list' | 'object-list' | 'package-select'
+type ConfigFieldKind = 'text' | 'textarea' | 'number' | 'boolean' | 'select' | 'json' | 'parameters' | 'string-list' | 'object-list' | 'package-select' | 'code' | 'condition-builder' | 'variable-ref' | 'selector-action' | 'file-list' | 'key-recorder' | 'table-column' | 'insert-data-list' | 'expression'
 
 type ConfigFieldOption = {
   value: string
   label: string
 }
 
+type ConfigEditorContext = {
+  variableNames: string[]
+  dataColumns: string[]
+  nodeOptions: ConfigFieldOption[]
+}
+
 type ConfigObjectFieldDefinition = {
   key: string
   label: string
-  kind?: 'text' | 'number' | 'boolean' | 'select'
+  kind?: 'text' | 'number' | 'boolean' | 'select' | 'textarea' | 'variable-ref' | 'table-column'
   placeholder?: string
   options?: ConfigFieldOption[]
 }
@@ -450,6 +456,8 @@ type ConfigFieldDefinition = {
   visible?: (config: WorkflowNodeConfig, node: WorkflowNode) => boolean
   objectFields?: ConfigObjectFieldDefinition[]
   addLabel?: string
+  language?: string
+  conditionScope?: 'paths' | 'groups'
 }
 
 type ConfigFieldSection = {
@@ -646,16 +654,63 @@ const responseTypeOptions = [
   { value: 'text', label: '文本' },
   { value: 'base64', label: 'Base64' },
 ]
+const insertDataFileActionOptions = [
+  { value: 'default', label: '自动识别' },
+  { value: 'text', label: '按文本读取' },
+  { value: 'base64', label: 'Base64' },
+  { value: 'json', label: 'JSON / CSV / xlsx 数组' },
+  { value: 'json-header', label: 'CSV / xlsx 首行作为字段' },
+]
+const conditionModeOptions = [
+  { value: 'compare', label: '值比较' },
+  { value: 'element', label: '元素状态' },
+  { value: 'data-exists', label: '数据存在' },
+  { value: 'code', label: '代码返回' },
+]
+const conditionLeftSourceOptions = [
+  { value: 'value', label: '固定值 / 模板' },
+  { value: 'variable', label: '变量' },
+  { value: 'last', label: '上一步输出' },
+  { value: 'element-text', label: '元素文本' },
+  { value: 'element-attribute', label: '元素属性' },
+]
+const conditionCompareOptions = [
+  { value: 'eq', label: '等于' },
+  { value: 'eqi', label: '等于（忽略大小写）' },
+  { value: 'nq', label: '不等于' },
+  { value: 'gt', label: '大于' },
+  { value: 'gte', label: '大于等于' },
+  { value: 'lt', label: '小于' },
+  { value: 'lte', label: '小于等于' },
+  { value: 'cnt', label: '包含' },
+  { value: 'cni', label: '包含（忽略大小写）' },
+  { value: 'nct', label: '不包含' },
+  { value: 'nci', label: '不包含（忽略大小写）' },
+  { value: 'stw', label: '开头是' },
+  { value: 'enw', label: '结尾是' },
+  { value: 'rgx', label: '匹配正则' },
+  { value: 'itr', label: '为真' },
+  { value: 'ifl', label: '为假' },
+]
+const conditionElementTypeOptions = [
+  { value: 'element#exists', label: '元素存在' },
+  { value: 'element#notExists', label: '元素不存在' },
+  { value: 'element#visible', label: '元素可见' },
+  { value: 'element#visibleScreen', label: '元素在屏幕内可见' },
+  { value: 'element#invisible', label: '元素不可见' },
+  { value: 'element#text', label: '元素文本' },
+  { value: 'element#attribute', label: '元素属性' },
+]
 const saveTargetFields: ConfigFieldDefinition[] = [
   { key: 'assignVariable', label: '分配到变量', kind: 'boolean' },
-  { key: 'variableName', label: '变量名', kind: 'text', placeholder: 'variableName', required: true, visible: configFieldVisibleBool('assignVariable') },
+  { key: 'variableName', label: '变量名', kind: 'variable-ref', placeholder: 'variableName', required: true, visible: configFieldVisibleBool('assignVariable') },
   { key: 'saveData', label: '保存到表格列', kind: 'boolean' },
-  { key: 'dataColumn', label: '数据列', kind: 'text', placeholder: 'column_name', visible: configFieldVisibleBool('saveData') },
+  { key: 'dataColumn', label: '数据列', kind: 'table-column', placeholder: 'column_name', visible: configFieldVisibleBool('saveData') },
 ]
 const extraRowFields: ConfigFieldDefinition[] = [
   { key: 'addExtraRow', label: '添加额外行', kind: 'boolean' },
   { key: 'extraRowValue', label: '额外行值', kind: 'text', placeholder: 'Text', visible: configFieldVisibleBool('addExtraRow') },
-  { key: 'extraRowDataColumn', label: '额外行数据列', kind: 'text', visible: configFieldVisibleBool('addExtraRow') },
+  { key: 'extraRowDataColumn', label: '额外行数据列', kind: 'table-column', visible: configFieldVisibleBool('addExtraRow') },
 ]
 const selectorBaseFields: ConfigFieldDefinition[] = [
   { key: 'findBy', label: '查找方式', kind: 'select', options: selectorFindOptions },
@@ -664,6 +719,7 @@ const selectorBaseFields: ConfigFieldDefinition[] = [
   { key: 'waitSelectorTimeout', label: '等待超时毫秒', kind: 'number', min: 0, visible: configFieldVisibleBool('waitForSelector') },
   { key: 'multiple', label: '匹配多个元素', kind: 'boolean' },
   { key: 'markEl', label: '标记元素', kind: 'boolean', visible: configFieldVisibleEquals('findBy', 'cssSelector') },
+  { key: 'selectorAction', label: 'Selector Action', kind: 'selector-action', span: 'full', visible: configFieldVisibleHasObject('selectorAction') },
 ]
 const browserEventOptions = [
   { value: 'tab:close', label: '标签页关闭' },
@@ -914,7 +970,7 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
       fields: [
         { key: 'dataToExport', label: 'Data to export', kind: 'select', options: dataToExportOptions },
         { key: 'refKey', label: 'Google Sheets refKey', kind: 'text', visible: configFieldVisibleEquals('dataToExport', 'google-sheets') },
-        { key: 'variableName', label: '变量名', kind: 'text', required: true, visible: configFieldVisibleEquals('dataToExport', 'variable') },
+        { key: 'variableName', label: '变量名', kind: 'variable-ref', required: true, visible: configFieldVisibleEquals('dataToExport', 'variable') },
         { key: 'name', label: '文件名', kind: 'text', placeholder: 'unnamed' },
         { key: 'onConflict', label: '冲突处理', kind: 'select', options: onConflictOptions },
         { key: 'type', label: 'Export as', kind: 'select', options: dataExportOptions },
@@ -1063,9 +1119,9 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
         { key: 'ext', label: '图片类型', kind: 'select', options: [{ value: 'png', label: 'PNG' }, { value: 'jpeg', label: 'JPEG' }], visible: configFieldVisibleBool('saveToComputer') },
         { key: 'quality', label: 'JPEG 质量', kind: 'number', min: 0, max: 100, visible: configFieldVisibleEquals('ext', 'jpeg') },
         { key: 'saveToColumn', label: '保存到表格列', kind: 'boolean' },
-        { key: 'dataColumn', label: '数据列', kind: 'text', visible: configFieldVisibleBool('saveToColumn') },
+        { key: 'dataColumn', label: '数据列', kind: 'table-column', visible: configFieldVisibleBool('saveToColumn') },
         { key: 'assignVariable', label: '分配到变量', kind: 'boolean' },
-        { key: 'variableName', label: '变量名', kind: 'text', visible: configFieldVisibleBool('assignVariable') },
+        { key: 'variableName', label: '变量名', kind: 'variable-ref', visible: configFieldVisibleBool('assignVariable') },
       ],
     },
   ],
@@ -1150,7 +1206,7 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
   ],
   'javascript-code': [
     { title: '执行上下文', fields: [{ key: 'timeout', label: 'Timeout', kind: 'number', min: 0, visible: configFieldVisibleNotBool('everyNewTab') }, { key: 'context', label: 'Context', kind: 'select', options: [{ value: 'website', label: 'Website' }, { value: 'background', label: 'Background' }], visible: configFieldVisibleNotBool('everyNewTab') }, { key: 'everyNewTab', label: 'Every new tab', kind: 'boolean' }, { key: 'runBeforeLoad', label: 'Run before page loaded', kind: 'boolean' }] },
-    { title: '代码', fields: [{ key: 'code', label: 'JavaScript', kind: 'textarea', rows: 12, span: 'full', required: true }, { key: 'preloadScripts', label: 'Preload scripts', kind: 'object-list', span: 'full', addLabel: '添加 Script', objectFields: [{ key: 'src', label: 'Script URL', placeholder: 'http://example.com/script.js' }, { key: 'removeAfterExec', label: '执行后移除', kind: 'boolean' }] }] },
+    { title: '代码', fields: [{ key: 'code', label: 'JavaScript', kind: 'code', language: 'javascript', rows: 14, span: 'full', required: true }, { key: 'preloadScripts', label: 'Preload scripts', kind: 'object-list', span: 'full', addLabel: '添加 Script', objectFields: [{ key: 'src', label: 'Script URL', placeholder: 'http://example.com/script.js' }, { key: 'removeAfterExec', label: '执行后移除', kind: 'boolean' }] }] },
   ],
   'trigger-event': [
     { title: '查找元素', fields: selectorBaseFields },
@@ -1161,7 +1217,7 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
   ],
   'upload-file': [
     { title: '查找上传控件', fields: selectorBaseFields.filter(field => field.key !== 'multiple') },
-    { title: '文件', fields: [{ key: 'filePaths', label: '文件路径 / URL / base64', kind: 'string-list', span: 'full', addLabel: '添加文件' }] },
+    { title: '文件', fields: [{ key: 'filePaths', label: '文件路径 / URL / base64', kind: 'file-list', span: 'full', addLabel: '添加文件' }] },
   ],
   'hover-element': [
     { title: '查找元素', fields: selectorBaseFields },
@@ -1171,26 +1227,26 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
     { title: '下载', fields: [{ key: 'filename', label: '文件名', kind: 'text', placeholder: 'image.jpeg' }, { key: 'onConflict', label: '冲突处理', kind: 'select', options: onConflictOptions }, { key: 'saveDownloadIds', label: '保存 Download IDs', kind: 'boolean' }, ...saveTargetFields.map(field => ({ ...field, visible: field.visible ? configFieldsAll(configFieldVisibleBool('saveDownloadIds'), field.visible) : configFieldVisibleBool('saveDownloadIds') }))] },
   ],
   'press-key': [
-    { title: '按键', fields: [{ key: 'selector', label: '目标元素（可选）', kind: 'text', placeholder: 'CSS Selector or XPath' }, { key: 'action', label: '动作', kind: 'select', options: [{ value: 'press-key', label: 'Press key' }, { value: 'multiple-keys', label: 'Multiple keys' }] }, { key: 'keys', label: 'Key', kind: 'text', placeholder: 'Enter, Esc, Ctrl+K', visible: configFieldVisibleEquals('action', 'press-key') }, { key: 'keysToPress', label: 'Keys', kind: 'textarea', rows: 4, span: 'full', visible: configFieldVisibleEquals('action', 'multiple-keys') }, { key: 'pressTime', label: '按下时长毫秒', kind: 'number', min: 0 }] },
+    { title: '按键', fields: [{ key: 'selector', label: '目标元素（可选）', kind: 'text', placeholder: 'CSS Selector or XPath' }, { key: 'action', label: '动作', kind: 'select', options: [{ value: 'press-key', label: 'Press key' }, { value: 'multiple-keys', label: 'Multiple keys' }] }, { key: 'keys', label: 'Key', kind: 'key-recorder', placeholder: 'Enter, Esc, Ctrl+K', visible: configFieldVisibleEquals('action', 'press-key') }, { key: 'keysToPress', label: 'Keys', kind: 'key-recorder', rows: 4, span: 'full', visible: configFieldVisibleEquals('action', 'multiple-keys') }, { key: 'pressTime', label: '按下时长毫秒', kind: 'number', min: 0 }] },
   ],
   'create-element': [
     { title: '插入位置', fields: [{ key: 'findBy', label: '查找方式', kind: 'select', options: selectorFindOptions }, { key: 'selector', label: '目标选择器', kind: 'text', placeholder: 'body', required: true }, { key: 'insertAt', label: '插入方式', kind: 'select', options: ['before', 'after', 'prev-sibling', 'next-sibling', 'replace'].map(value => ({ value, label: value })) }, { key: 'runBeforeLoad', label: 'Run before page loaded', kind: 'boolean' }, { key: 'waitForSelector', label: '等待目标元素', kind: 'boolean' }, { key: 'waitSelectorTimeout', label: '等待超时毫秒', kind: 'number', min: 0, visible: configFieldVisibleBool('waitForSelector') }] },
-    { title: '内容', fields: [{ key: 'html', label: 'HTML', kind: 'textarea', rows: 6, span: 'full' }, { key: 'css', label: 'CSS', kind: 'textarea', rows: 6, span: 'full' }, { key: 'javascript', label: 'JavaScript', kind: 'textarea', rows: 6, span: 'full' }, { key: 'preloadScripts', label: 'Preload scripts', kind: 'object-list', span: 'full', addLabel: '添加预加载资源', objectFields: [{ key: 'type', label: 'Type', kind: 'select', options: [{ value: 'script', label: 'Script' }, { value: 'style', label: 'Style' }] }, { key: 'src', label: 'URL', placeholder: 'https://example.com/script.js' }] }] },
+    { title: '内容', fields: [{ key: 'html', label: 'HTML', kind: 'code', language: 'html', rows: 7, span: 'full' }, { key: 'css', label: 'CSS', kind: 'code', language: 'css', rows: 7, span: 'full' }, { key: 'javascript', label: 'JavaScript', kind: 'code', language: 'javascript', rows: 7, span: 'full' }, { key: 'preloadScripts', label: 'Preload scripts', kind: 'object-list', span: 'full', addLabel: '添加预加载资源', objectFields: [{ key: 'type', label: 'Type', kind: 'select', options: [{ value: 'script', label: 'Script' }, { value: 'style', label: 'Style' }] }, { key: 'src', label: 'URL', placeholder: 'https://example.com/script.js' }] }] },
   ],
   'repeat-task': [
     { title: '重复任务', fields: [{ key: 'repeatFor', label: 'Repeat for', kind: 'number', min: 1, required: true }] },
   ],
   conditions: [
-    { title: '条件路径', fields: [{ key: 'conditions', label: 'Conditions JSON', kind: 'json', rows: 8, span: 'full' }, { key: 'retryConditions', label: '重试条件', kind: 'boolean' }, { key: 'retryCount', label: '重试次数', kind: 'number', min: 1, visible: configFieldVisibleBool('retryConditions') }, { key: 'retryTimeout', label: '重试间隔毫秒', kind: 'number', min: 200, visible: configFieldVisibleBool('retryConditions') }] },
+    { title: '条件路径', fields: [{ key: 'conditions', label: '条件构建器', kind: 'condition-builder', conditionScope: 'paths', rows: 8, span: 'full' }, { key: 'retryConditions', label: '重试条件', kind: 'boolean' }, { key: 'retryCount', label: '重试次数', kind: 'number', min: 1, visible: configFieldVisibleBool('retryConditions') }, { key: 'retryTimeout', label: '重试间隔毫秒', kind: 'number', min: 200, visible: configFieldVisibleBool('retryConditions') }] },
   ],
   'element-exists': [
     { title: '元素存在', fields: [{ key: 'findBy', label: '查找方式', kind: 'select', options: selectorFindOptions }, { key: 'selector', label: '选择器', kind: 'text', placeholder: '.element 或 //element', required: true }, { key: 'tryCount', label: 'Try for', kind: 'number', min: 1 }, { key: 'timeout', label: 'Timeout', kind: 'number', min: 200 }, { key: 'markEl', label: '标记元素', kind: 'boolean' }, { key: 'throwError', label: '不存在时抛出错误', kind: 'boolean' }] },
   ],
   'while-loop': [
-    { title: 'While 条件', fields: [{ key: 'conditions', label: 'Conditions JSON', kind: 'json', rows: 8, span: 'full' }] },
+    { title: 'While 条件', fields: [{ key: 'conditions', label: '条件构建器', kind: 'condition-builder', conditionScope: 'groups', rows: 8, span: 'full' }] },
   ],
   'loop-data': [
-    { title: '循环数据', fields: [{ key: 'loopId', label: 'Loop ID', kind: 'text', required: true }, { key: 'loopThrough', label: 'Loop through', kind: 'select', options: [{ value: 'data-columns', label: 'Data columns' }, { value: 'numbers', label: 'Numbers' }, { value: 'google-sheets', label: 'Google Sheets' }, { value: 'variable', label: 'Variable' }, { value: 'custom-data', label: 'Custom data' }, { value: 'elements', label: 'Elements' }] }, { key: 'referenceKey', label: 'Google Sheets refKey', kind: 'text', visible: configFieldVisibleEquals('loopThrough', 'google-sheets') }, { key: 'variableName', label: '变量名', kind: 'text', visible: configFieldVisibleEquals('loopThrough', 'variable') }, { key: 'elementSelector', label: '元素选择器', kind: 'text', visible: configFieldVisibleEquals('loopThrough', 'elements') }, { key: 'loopData', label: 'Custom data JSON', kind: 'json', rows: 8, span: 'full', visible: configFieldVisibleEquals('loopThrough', 'custom-data') }, { key: 'fromNumber', label: 'From', kind: 'number', visible: configFieldVisibleEquals('loopThrough', 'numbers') }, { key: 'toNumber', label: 'To', kind: 'number', visible: configFieldVisibleEquals('loopThrough', 'numbers') }, { key: 'maxLoop', label: 'Max loop', kind: 'number', min: 0, visible: configFieldVisibleNotEquals('loopThrough', 'numbers') }, { key: 'startIndex', label: 'Start index', kind: 'number', min: 0, visible: configFieldsAll(configFieldVisibleNotEquals('loopThrough', 'numbers'), configFieldVisibleNotBool('resumeLastWorkflow')) }, { key: 'resumeLastWorkflow', label: '从上次 workflow 继续', kind: 'boolean', visible: configFieldVisibleNotEquals('loopThrough', 'numbers') }, { key: 'reverseLoop', label: '反向循环', kind: 'boolean', visible: configFieldVisibleNotEquals('loopThrough', 'numbers') }, { key: 'waitForSelector', label: '等待元素', kind: 'boolean', visible: configFieldVisibleEquals('loopThrough', 'elements') }, { key: 'waitSelectorTimeout', label: '等待超时毫秒', kind: 'number', visible: configFieldsAll(configFieldVisibleEquals('loopThrough', 'elements'), configFieldVisibleBool('waitForSelector')) }] },
+    { title: '循环数据', fields: [{ key: 'loopId', label: 'Loop ID', kind: 'text', required: true }, { key: 'loopThrough', label: 'Loop through', kind: 'select', options: [{ value: 'data-columns', label: 'Data columns' }, { value: 'numbers', label: 'Numbers' }, { value: 'google-sheets', label: 'Google Sheets' }, { value: 'variable', label: 'Variable' }, { value: 'custom-data', label: 'Custom data' }, { value: 'elements', label: 'Elements' }] }, { key: 'referenceKey', label: 'Google Sheets refKey', kind: 'text', visible: configFieldVisibleEquals('loopThrough', 'google-sheets') }, { key: 'variableName', label: '变量名', kind: 'variable-ref', visible: configFieldVisibleEquals('loopThrough', 'variable') }, { key: 'elementSelector', label: '元素选择器', kind: 'text', visible: configFieldVisibleEquals('loopThrough', 'elements') }, { key: 'loopData', label: 'Custom data JSON', kind: 'json', rows: 8, span: 'full', visible: configFieldVisibleEquals('loopThrough', 'custom-data') }, { key: 'fromNumber', label: 'From', kind: 'number', visible: configFieldVisibleEquals('loopThrough', 'numbers') }, { key: 'toNumber', label: 'To', kind: 'number', visible: configFieldVisibleEquals('loopThrough', 'numbers') }, { key: 'maxLoop', label: 'Max loop', kind: 'number', min: 0, visible: configFieldVisibleNotEquals('loopThrough', 'numbers') }, { key: 'startIndex', label: 'Start index', kind: 'number', min: 0, visible: configFieldsAll(configFieldVisibleNotEquals('loopThrough', 'numbers'), configFieldVisibleNotBool('resumeLastWorkflow')) }, { key: 'resumeLastWorkflow', label: '从上次 workflow 继续', kind: 'boolean', visible: configFieldVisibleNotEquals('loopThrough', 'numbers') }, { key: 'reverseLoop', label: '反向循环', kind: 'boolean', visible: configFieldVisibleNotEquals('loopThrough', 'numbers') }, { key: 'waitForSelector', label: '等待元素', kind: 'boolean', visible: configFieldVisibleEquals('loopThrough', 'elements') }, { key: 'waitSelectorTimeout', label: '等待超时毫秒', kind: 'number', visible: configFieldsAll(configFieldVisibleEquals('loopThrough', 'elements'), configFieldVisibleBool('waitForSelector')) }] },
   ],
   'loop-elements': [
     { title: '循环元素', fields: [{ key: 'loopId', label: 'Loop ID', kind: 'text', required: true }, { key: 'findBy', label: '查找方式', kind: 'select', options: selectorFindOptions }, { key: 'selector', label: '元素选择器', kind: 'text', required: true }, { key: 'maxLoop', label: 'Max loop', kind: 'number', min: 0 }, { key: 'reverseLoop', label: '反向循环', kind: 'boolean' }, { key: 'loadMoreAction', label: 'Load more action', kind: 'select', options: [{ value: 'none', label: 'None' }, { value: 'scroll', label: 'Scroll' }, { value: 'click', label: 'Click' }] }, { key: 'scrollToBottom', label: '滚动到底部', kind: 'boolean' }, { key: 'actionElSelector', label: '动作元素选择器', kind: 'text', visible: configFieldVisibleEquals('loadMoreAction', 'click') }, { key: 'actionElMaxWaitTime', label: '动作元素等待秒', kind: 'number', min: 0 }, { key: 'actionPageMaxWaitTime', label: '页面等待秒', kind: 'number', min: 0 }, { key: 'waitForSelector', label: '等待元素', kind: 'boolean' }, { key: 'waitSelectorTimeout', label: '等待超时毫秒', kind: 'number', visible: configFieldVisibleBool('waitForSelector') }] },
@@ -1199,28 +1255,28 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
     { title: '循环断点', fields: [{ key: 'loopId', label: 'Loop ID', kind: 'text' }, { key: 'clearLoop', label: '清除循环状态', kind: 'boolean' }] },
   ],
   'insert-data': [
-    { title: '插入数据', fields: [{ key: 'dataList', label: 'Data list', kind: 'object-list', span: 'full', addLabel: '添加数据', objectFields: [{ key: 'name', label: 'Column / Variable' }, { key: 'value', label: 'Value' }] }] },
+    { title: '插入数据', fields: [{ key: 'dataList', label: 'Data list', kind: 'insert-data-list', span: 'full', addLabel: '添加数据' }] },
   ],
   'delete-data': [
-    { title: '删除数据', fields: [{ key: 'deleteList', label: 'Delete list', kind: 'object-list', span: 'full', addLabel: '添加删除项', objectFields: [{ key: 'name', label: 'Column / Variable' }, { key: 'type', label: 'Type' }] }] },
+    { title: '删除数据', fields: [{ key: 'deleteList', label: 'Delete list', kind: 'object-list', span: 'full', addLabel: '添加删除项', objectFields: [{ key: 'name', label: 'Column / Variable', kind: 'table-column' }, { key: 'type', label: 'Type', kind: 'select', options: [{ value: 'column', label: '数据列' }, { value: 'variable', label: '变量' }] }] }] },
   ],
   'log-data': [
     { title: '获取日志数据', fields: [{ key: 'workflowId', label: 'Workflow ID', kind: 'text' }, ...saveTargetFields] },
   ],
   'slice-variable': [
-    { title: '切片变量', fields: [{ key: 'variableName', label: '变量名', kind: 'text', required: true }, { key: 'startIdxEnabled', label: '启用开始索引', kind: 'boolean' }, { key: 'startIndex', label: 'Start index', kind: 'number', visible: configFieldVisibleBool('startIdxEnabled') }, { key: 'endIdxEnabled', label: '启用结束索引', kind: 'boolean' }, { key: 'endIndex', label: 'End index', kind: 'number', visible: configFieldVisibleBool('endIdxEnabled') }] },
+    { title: '切片变量', fields: [{ key: 'variableName', label: '变量名', kind: 'variable-ref', required: true }, { key: 'startIdxEnabled', label: '启用开始索引', kind: 'boolean' }, { key: 'startIndex', label: 'Start index', kind: 'number', visible: configFieldVisibleBool('startIdxEnabled') }, { key: 'endIdxEnabled', label: '启用结束索引', kind: 'boolean' }, { key: 'endIndex', label: 'End index', kind: 'number', visible: configFieldVisibleBool('endIdxEnabled') }] },
   ],
   'increase-variable': [
-    { title: '增加变量', fields: [{ key: 'variableName', label: '变量名', kind: 'text', required: true }, { key: 'increaseBy', label: '增加值', kind: 'number', required: true }] },
+    { title: '增加变量', fields: [{ key: 'variableName', label: '变量名', kind: 'variable-ref', required: true }, { key: 'increaseBy', label: '增加值', kind: 'number', required: true }] },
   ],
   'regex-variable': [
-    { title: 'RegEx 变量', fields: [{ key: 'variableName', label: '变量名', kind: 'text', required: true }, { key: 'method', label: 'Method', kind: 'select', options: [{ value: 'match', label: 'Match' }, { value: 'replace', label: 'Replace' }] }, { key: 'expression', label: 'Expression', kind: 'text', required: true }, { key: 'flag', label: 'Flags', kind: 'string-list', addLabel: '添加 flag' }, { key: 'replaceVal', label: 'Replace value', kind: 'text', visible: configFieldVisibleEquals('method', 'replace') }] },
+    { title: 'RegEx 变量', fields: [{ key: 'variableName', label: '变量名', kind: 'variable-ref', required: true }, { key: 'method', label: 'Method', kind: 'select', options: [{ value: 'match', label: 'Match' }, { value: 'replace', label: 'Replace' }] }, { key: 'expression', label: 'Expression', kind: 'expression', required: true }, { key: 'flag', label: 'Flags', kind: 'string-list', addLabel: '添加 flag' }, { key: 'replaceVal', label: 'Replace value', kind: 'text', visible: configFieldVisibleEquals('method', 'replace') }] },
   ],
   'data-mapping': [
-    { title: '数据映射', fields: [{ key: 'dataSource', label: 'Data source', kind: 'select', options: [{ value: 'table', label: 'Table' }, { value: 'variable', label: 'Variable' }] }, { key: 'varSourceName', label: '变量源', kind: 'text', visible: configFieldVisibleEquals('dataSource', 'variable') }, { key: 'sources', label: 'Sources', kind: 'object-list', span: 'full', addLabel: '添加映射', objectFields: [{ key: 'name', label: 'Source' }, { key: 'path', label: 'Path' }] }, ...saveTargetFields] },
+    { title: '数据映射', fields: [{ key: 'dataSource', label: 'Data source', kind: 'select', options: [{ value: 'table', label: 'Table' }, { value: 'variable', label: 'Variable' }] }, { key: 'varSourceName', label: '变量源', kind: 'variable-ref', visible: configFieldVisibleEquals('dataSource', 'variable') }, { key: 'sources', label: 'Sources', kind: 'object-list', span: 'full', addLabel: '添加映射', objectFields: [{ key: 'name', label: 'Source', kind: 'table-column' }, { key: 'path', label: 'Path' }] }, ...saveTargetFields] },
   ],
   'sort-data': [
-    { title: '排序数据', fields: [{ key: 'dataSource', label: 'Data source', kind: 'select', options: [{ value: 'table', label: 'Table' }, { value: 'variable', label: 'Variable' }] }, { key: 'varSourceName', label: '变量源', kind: 'text', visible: configFieldVisibleEquals('dataSource', 'variable') }, { key: 'sortByProperty', label: '按属性排序', kind: 'boolean' }, { key: 'itemProperties', label: '属性列表', kind: 'string-list', span: 'full', addLabel: '添加属性', visible: configFieldVisibleBool('sortByProperty') }, ...saveTargetFields] },
+    { title: '排序数据', fields: [{ key: 'dataSource', label: 'Data source', kind: 'select', options: [{ value: 'table', label: 'Table' }, { value: 'variable', label: 'Variable' }] }, { key: 'varSourceName', label: '变量源', kind: 'variable-ref', visible: configFieldVisibleEquals('dataSource', 'variable') }, { key: 'sortByProperty', label: '按属性排序', kind: 'boolean' }, { key: 'itemProperties', label: '属性列表', kind: 'string-list', span: 'full', addLabel: '添加属性', visible: configFieldVisibleBool('sortByProperty') }, ...saveTargetFields] },
   ],
 }
 
@@ -5225,6 +5281,7 @@ function DesignerCanvas({
 
           <NodeEditModal
             node={editingNode}
+            definition={definition}
             onClose={() => setEditingNodeId('')}
             onUpdateLabel={updateNodeLabel}
             onUpdateConfig={updateNodeConfig}
@@ -5429,6 +5486,7 @@ function CanvasMiniMap({
 
 function NodeEditModal({
   node,
+  definition,
   onClose,
   onUpdateLabel,
   onUpdateConfig,
@@ -5437,6 +5495,7 @@ function NodeEditModal({
   onToggleBreakpoint,
 }: {
   node: WorkflowNode | null
+  definition: WorkflowDefinition
   onClose: () => void
   onUpdateLabel: (nodeId: string, value: string) => void
   onUpdateConfig: (nodeId: string, key: string, value: unknown) => void
@@ -5509,7 +5568,7 @@ function NodeEditModal({
           <TriggerBlockEditor node={node} onUpdateConfig={(key, value) => onUpdateConfig(node.id, key, value)} />
         ) : null}
         <div className="grid gap-3 md:grid-cols-2">
-          <ConfigFields node={node} skipKeys={skippedConfigKeys} onChange={(key, value) => onUpdateConfig(node.id, key, value)} />
+          <ConfigFields node={node} definition={definition} skipKeys={skippedConfigKeys} onChange={(key, value) => onUpdateConfig(node.id, key, value)} />
         </div>
       </div>
     </Modal>
@@ -6206,7 +6265,7 @@ function NodeConfigPanel({
             <FormItem label="节点名称">
               <Input value={node.label} onChange={event => updateNodeLabel(event.target.value)} />
             </FormItem>
-            <ConfigFields node={node} packageOptions={packageOptions} onChange={updateNodeConfig} />
+            <ConfigFields node={node} definition={definition} packageOptions={packageOptions} onChange={updateNodeConfig} />
           </div>
         ) : (
           <div className="mt-3 rounded-lg border border-dashed border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-3 py-8 text-center text-sm text-[var(--color-text-muted)]">
@@ -6220,17 +6279,20 @@ function NodeConfigPanel({
 
 function ConfigFields({
   node,
+  definition,
   skipKeys = [],
   packageOptions = [],
   onChange,
 }: {
   node: WorkflowNode
+  definition?: WorkflowDefinition
   skipKeys?: string[]
   packageOptions?: ConfigFieldOption[]
   onChange: (key: string, value: unknown) => void
 }) {
   const config = { ...blockTemplateFor(node.type).defaultConfig, ...node.config }
   const layout = blockEditLayouts[node.type]
+  const editorContext = useMemo(() => createConfigEditorContext(definition, node), [definition, node])
   const allKeys = Object.keys(config).filter(key => !skipKeys.includes(key))
   if (allKeys.length === 0 && !layout) {
     return <div className="rounded-lg bg-[var(--color-bg-secondary)] px-3 py-3 text-xs text-[var(--color-text-muted)]">该节点暂无配置项。</div>
@@ -6254,6 +6316,7 @@ function ConfigFields({
           key={section.title}
           section={section}
           config={config}
+          editorContext={editorContext}
           packageOptions={packageOptions}
           onChange={onChange}
         />
@@ -6267,6 +6330,7 @@ function ConfigFields({
             fields: advancedFields,
           }}
           config={config}
+          editorContext={editorContext}
           packageOptions={packageOptions}
           onChange={onChange}
         />
@@ -6278,11 +6342,13 @@ function ConfigFields({
 function ConfigFieldSectionView({
   section,
   config,
+  editorContext,
   packageOptions = [],
   onChange,
 }: {
   section: ConfigFieldSection
   config: WorkflowNodeConfig
+  editorContext: ConfigEditorContext
   packageOptions?: ConfigFieldOption[]
   onChange: (key: string, value: unknown) => void
 }) {
@@ -6298,6 +6364,7 @@ function ConfigFieldSectionView({
             key={field.key}
             field={field}
             value={config[field.key]}
+            editorContext={editorContext}
             packageOptions={packageOptions}
             onChange={onChange}
           />
@@ -6310,17 +6377,19 @@ function ConfigFieldSectionView({
 function ConfigFieldView({
   field,
   value,
+  editorContext,
   packageOptions = [],
   onChange,
 }: {
   field: ConfigFieldDefinition
   value: unknown
+  editorContext: ConfigEditorContext
   packageOptions?: ConfigFieldOption[]
   onChange: (key: string, value: unknown) => void
 }) {
   const kind = field.kind || inferConfigFieldKind(field.key, value)
   const error = validateConfigField(field, value)
-  const className = field.span === 'full' || kind === 'parameters' || kind === 'json' || kind === 'object-list' || kind === 'string-list'
+  const className = field.span === 'full' || ['parameters', 'json', 'object-list', 'string-list', 'code', 'condition-builder', 'selector-action', 'file-list', 'insert-data-list'].includes(kind)
     ? 'md:col-span-2'
     : undefined
 
@@ -6332,7 +6401,7 @@ function ConfigFieldView({
       error={error}
       className={className}
     >
-      {renderConfigControl({ field: { ...field, kind }, value, packageOptions, onChange, hasError: Boolean(error) })}
+      {renderConfigControl({ field: { ...field, kind }, value, editorContext, packageOptions, onChange, hasError: Boolean(error) })}
     </FormItem>
   )
 }
@@ -6340,12 +6409,14 @@ function ConfigFieldView({
 function renderConfigControl({
   field,
   value,
+  editorContext,
   packageOptions = [],
   onChange,
   hasError,
 }: {
   field: ConfigFieldDefinition
   value: unknown
+  editorContext: ConfigEditorContext
   packageOptions?: ConfigFieldOption[]
   onChange: (key: string, value: unknown) => void
   hasError: boolean
@@ -6425,6 +6496,78 @@ function renderConfigControl({
     )
   }
 
+  if (kind === 'code' || kind === 'expression') {
+    return (
+      <CodeConfigField
+        value={value}
+        language={field.language || (kind === 'expression' ? 'expression' : 'text')}
+        rows={field.rows || (kind === 'expression' ? 4 : 8)}
+        placeholder={field.placeholder}
+        error={hasError}
+        onChange={next => onChange(field.key, next)}
+      />
+    )
+  }
+
+  if (kind === 'condition-builder') {
+    return <ConditionBuilderField value={value} scope={field.conditionScope || 'paths'} editorContext={editorContext} onChange={next => onChange(field.key, next)} />
+  }
+
+  if (kind === 'variable-ref') {
+    return (
+      <ReferenceInputField
+        value={value}
+        options={editorContext.variableNames}
+        placeholder={field.placeholder}
+        emptyText="暂无变量，可直接输入变量名"
+        onChange={next => onChange(field.key, next)}
+      />
+    )
+  }
+
+  if (kind === 'table-column') {
+    return (
+      <ReferenceInputField
+        value={value}
+        options={editorContext.dataColumns}
+        placeholder={field.placeholder}
+        emptyText="暂无数据列，可直接输入列名"
+        onChange={next => onChange(field.key, next)}
+      />
+    )
+  }
+
+  if (kind === 'selector-action') {
+    return <SelectorActionConfigField value={value} onChange={next => onChange(field.key, next)} />
+  }
+
+  if (kind === 'file-list') {
+    return (
+      <FileListField
+        value={value}
+        placeholder={field.placeholder}
+        addLabel={field.addLabel ? displayText(field.addLabel) : undefined}
+        onChange={next => onChange(field.key, next)}
+      />
+    )
+  }
+
+  if (kind === 'key-recorder') {
+    return (
+      <KeyRecorderField
+        value={value}
+        multiline={field.span === 'full'}
+        rows={field.rows || 4}
+        placeholder={field.placeholder}
+        onChange={next => onChange(field.key, next)}
+      />
+    )
+  }
+
+  if (kind === 'insert-data-list') {
+    return <InsertDataListField value={value} editorContext={editorContext} onChange={next => onChange(field.key, next)} />
+  }
+
   if (kind === 'textarea') {
     return (
       <Textarea
@@ -6453,6 +6596,7 @@ function renderConfigControl({
       <ObjectListField
         value={value}
         fields={field.objectFields || [{ key: 'name', label: 'Name' }, { key: 'value', label: 'Value' }]}
+        editorContext={editorContext}
         addLabel={field.addLabel ? displayText(field.addLabel) : undefined}
         onChange={next => onChange(field.key, next)}
       />
@@ -6516,11 +6660,13 @@ function StringListField({
 function ObjectListField({
   value,
   fields,
+  editorContext,
   addLabel = '添加',
   onChange,
 }: {
   value: unknown
   fields: ConfigObjectFieldDefinition[]
+  editorContext: ConfigEditorContext
   addLabel?: string
   onChange: (value: WorkflowNodeConfig[]) => void
 }) {
@@ -6549,6 +6695,7 @@ function ObjectListField({
                 key={field.key}
                 field={field}
                 value={row[field.key]}
+                editorContext={editorContext}
                 onChange={nextValue => updateRow(index, field.key, nextValue)}
               />
             ))}
@@ -6570,10 +6717,12 @@ function ObjectListField({
 function ObjectListCell({
   field,
   value,
+  editorContext,
   onChange,
 }: {
   field: ConfigObjectFieldDefinition
   value: unknown
+  editorContext: ConfigEditorContext
   onChange: (value: unknown) => void
 }) {
   if (field.kind === 'boolean') {
@@ -6593,6 +6742,47 @@ function ObjectListCell({
     )
   }
 
+  if (field.kind === 'textarea') {
+    return (
+      <FormItem label={displayText(field.label)}>
+        <Textarea
+          value={configToText(value)}
+          rows={3}
+          placeholder={field.placeholder ? displayText(field.placeholder) : undefined}
+          onChange={event => onChange(event.target.value)}
+        />
+      </FormItem>
+    )
+  }
+
+  if (field.kind === 'variable-ref') {
+    return (
+      <FormItem label={displayText(field.label)}>
+        <ReferenceInputField
+          value={value}
+          options={editorContext.variableNames}
+          placeholder={field.placeholder}
+          emptyText="暂无变量"
+          onChange={onChange}
+        />
+      </FormItem>
+    )
+  }
+
+  if (field.kind === 'table-column') {
+    return (
+      <FormItem label={displayText(field.label)}>
+        <ReferenceInputField
+          value={value}
+          options={editorContext.dataColumns}
+          placeholder={field.placeholder}
+          emptyText="暂无数据列"
+          onChange={onChange}
+        />
+      </FormItem>
+    )
+  }
+
   return (
     <FormItem label={displayText(field.label)}>
       <Input
@@ -6601,6 +6791,630 @@ function ObjectListCell({
         placeholder={field.placeholder ? displayText(field.placeholder) : undefined}
         onChange={event => onChange(field.kind === 'number' ? Number(event.target.value || 0) : event.target.value)}
       />
+    </FormItem>
+  )
+}
+
+type ConditionBuilderScope = 'paths' | 'groups'
+
+type ConditionDraftRule = {
+  id: string
+  mode: string
+  leftSource: string
+  leftValue: string
+  operator: string
+  rightValue: string
+  elementType: string
+  findBy: string
+  selector: string
+  attrName: string
+  dataPath: string
+  code: string
+  useTextContent: boolean
+}
+
+type ConditionDraftGroup = {
+  id: string
+  rules: ConditionDraftRule[]
+}
+
+type ConditionDraftPath = {
+  id: string
+  name: string
+  groups: ConditionDraftGroup[]
+}
+
+function CodeConfigField({
+  value,
+  language,
+  rows,
+  placeholder,
+  error,
+  onChange,
+}: {
+  value: unknown
+  language: string
+  rows: number
+  placeholder?: string
+  error?: boolean
+  onChange: (value: string) => void
+}) {
+  const text = configToText(value)
+  const lineCount = text ? text.split(/\r\n|\r|\n/).length : 1
+
+  function handleKeyDown(event: ReactKeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key !== 'Tab') return
+    event.preventDefault()
+    const target = event.currentTarget
+    const start = target.selectionStart
+    const end = target.selectionEnd
+    const nextValue = `${text.slice(0, start)}  ${text.slice(end)}`
+    onChange(nextValue)
+    window.requestAnimationFrame(() => {
+      target.selectionStart = start + 2
+      target.selectionEnd = start + 2
+    })
+  }
+
+  return (
+    <div className="overflow-hidden rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-surface)]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3 py-2">
+        <div className="flex items-center gap-2 text-xs text-[var(--color-text-secondary)]">
+          <Code2 className="h-3.5 w-3.5" />
+          <span className="font-mono uppercase">{language}</span>
+        </div>
+        <div className="text-[11px] text-[var(--color-text-muted)]">{lineCount} 行 / {text.length} 字符</div>
+      </div>
+      <Textarea
+        value={text}
+        rows={rows}
+        placeholder={placeholder ? displayText(placeholder) : undefined}
+        error={error}
+        spellCheck={false}
+        className="rounded-none border-0 font-mono text-xs leading-5 focus:border-transparent focus:ring-0"
+        onKeyDown={handleKeyDown}
+        onChange={event => onChange(event.target.value)}
+      />
+    </div>
+  )
+}
+
+function ReferenceInputField({
+  value,
+  options,
+  placeholder,
+  emptyText,
+  onChange,
+}: {
+  value: unknown
+  options: string[]
+  placeholder?: string
+  emptyText: string
+  onChange: (value: string) => void
+}) {
+  const text = configToText(value)
+  const visibleOptions = uniqueTextValues(options).slice(0, 12)
+  return (
+    <div className="space-y-2">
+      <Input
+        value={text}
+        placeholder={placeholder ? displayText(placeholder) : undefined}
+        onChange={event => onChange(event.target.value)}
+      />
+      <div className="flex max-h-20 flex-wrap gap-1 overflow-auto">
+        {visibleOptions.length > 0 ? visibleOptions.map(option => (
+          <button
+            key={option}
+            type="button"
+            className={[
+              'rounded-md border px-2 py-1 font-mono text-[11px] transition-colors',
+              option === text
+                ? 'border-[var(--color-accent)] bg-[var(--color-accent-muted)] text-[var(--color-accent)]'
+                : 'border-[var(--color-border-muted)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)]',
+            ].join(' ')}
+            onClick={() => onChange(option)}
+          >
+            {option}
+          </button>
+        )) : (
+          <span className="text-xs text-[var(--color-text-muted)]">{emptyText}</span>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function FileListField({
+  value,
+  placeholder,
+  addLabel = '添加文件',
+  onChange,
+}: {
+  value: unknown
+  placeholder?: string
+  addLabel?: string
+  onChange: (value: string[]) => void
+}) {
+  const items = configArray<string>(value)
+
+  function updateItem(index: number, nextValue: string) {
+    onChange(items.map((item, itemIndex) => itemIndex === index ? nextValue : item))
+  }
+
+  function deleteItem(index: number) {
+    onChange(items.filter((_, itemIndex) => itemIndex !== index))
+  }
+
+  return (
+    <div className="space-y-2">
+      <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
+        上传文件节点当前由 CDP 设置本地文件路径；请输入实例所在机器可访问的绝对路径。插入数据节点的文件导入请使用下方专用数据列表。
+      </div>
+      {items.length === 0 ? (
+        <div className="rounded-lg border border-dashed border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-3 py-4 text-center text-xs text-[var(--color-text-muted)]">
+          暂无文件路径
+        </div>
+      ) : items.map((item, index) => (
+        <div key={`${item}-${index}`} className="grid gap-2 md:grid-cols-[minmax(0,1fr)_72px]">
+          <Input value={item} placeholder={placeholder ? displayText(placeholder) : 'C:\\\\path\\\\file.txt'} onChange={event => updateItem(index, event.target.value)} />
+          <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => deleteItem(index)}>
+            <Trash2 className="h-3.5 w-3.5" />
+            删除
+          </Button>
+        </div>
+      ))}
+      <Button size="sm" variant="secondary" onClick={() => onChange([...items, ''])}>
+        <Plus className="h-3.5 w-3.5" />
+        {addLabel}
+      </Button>
+    </div>
+  )
+}
+
+function KeyRecorderField({
+  value,
+  multiline,
+  rows,
+  placeholder,
+  onChange,
+}: {
+  value: unknown
+  multiline?: boolean
+  rows: number
+  placeholder?: string
+  onChange: (value: string) => void
+}) {
+  const text = configToText(value)
+
+  function recordKey(event: ReactKeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) {
+    const combo = keyComboFromKeyboardEvent(event)
+    if (!combo) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (multiline) {
+      const next = text.trim() ? `${text.replace(/\s+$/g, '')}\n${combo}` : combo
+      onChange(next)
+      return
+    }
+    onChange(combo)
+  }
+
+  return (
+    <div className="space-y-2">
+      {multiline ? (
+        <Textarea
+          value={text}
+          rows={rows}
+          placeholder={placeholder ? displayText(placeholder) : '点击后按键录制，多组按键按行保存'}
+          onKeyDown={recordKey}
+          onChange={event => onChange(event.target.value)}
+        />
+      ) : (
+        <Input
+          value={text}
+          placeholder={placeholder ? displayText(placeholder) : '点击后按键录制'}
+          onKeyDown={recordKey}
+          onChange={event => onChange(event.target.value)}
+        />
+      )}
+      <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--color-text-muted)]">
+        <Keyboard className="h-3.5 w-3.5" />
+        <span>聚焦输入框后按下组合键会自动记录；也可以手动输入 Enter、Esc、Ctrl+K。</span>
+        {text ? (
+          <button type="button" className="text-[var(--color-accent)] hover:underline" onClick={() => onChange('')}>
+            清空
+          </button>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
+function SelectorActionConfigField({
+  value,
+  onChange,
+}: {
+  value: unknown
+  onChange: (value: WorkflowNodeConfig) => void
+}) {
+  const action = recordFromUnknown(value)
+  const clickPoint = recordFromUnknown(action.clickPoint)
+
+  function patchAction(patch: WorkflowNodeConfig) {
+    onChange({ ...action, ...patch })
+  }
+
+  function patchClickPoint(patch: WorkflowNodeConfig) {
+    patchAction({ clickPoint: { ...clickPoint, ...patch } })
+  }
+
+  return (
+    <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+      <div className="flex items-center gap-2 text-xs font-medium text-[var(--color-text-secondary)]">
+        <MousePointer2 className="h-3.5 w-3.5" />
+        元素拾取/录制回填的执行建议
+      </div>
+      <div className="grid gap-2 md:grid-cols-2">
+        <FormItem label="查找方式">
+          <Select value={configToText(action.findBy || 'cssSelector')} onChange={event => patchAction({ findBy: event.target.value })} options={selectorFindOptions} />
+        </FormItem>
+        <FormItem label="稳定性分数">
+          <Input type="number" min={0} max={100} value={configToText(action.stabilityScore)} onChange={event => patchAction({ stabilityScore: Number(event.target.value || 0) })} />
+        </FormItem>
+      </div>
+      <FormItem label="推荐选择器">
+        <Textarea rows={2} value={configToText(action.recommendedSelector)} onChange={event => patchAction({ recommendedSelector: event.target.value })} />
+      </FormItem>
+      <div className="grid gap-2 md:grid-cols-2">
+        <FormItem label="点击 X">
+          <Input type="number" value={configToText(clickPoint.x)} onChange={event => patchClickPoint({ x: Number(event.target.value || 0) })} />
+        </FormItem>
+        <FormItem label="点击 Y">
+          <Input type="number" value={configToText(clickPoint.y)} onChange={event => patchClickPoint({ y: Number(event.target.value || 0) })} />
+        </FormItem>
+      </div>
+      <FormItem label="动作提示">
+        <Input value={configToText(action.actionHint)} onChange={event => patchAction({ actionHint: event.target.value })} />
+      </FormItem>
+    </div>
+  )
+}
+
+function InsertDataListField({
+  value,
+  editorContext,
+  onChange,
+}: {
+  value: unknown
+  editorContext: ConfigEditorContext
+  onChange: (value: WorkflowNodeConfig[]) => void
+}) {
+  const rows = configArray<unknown>(value).map(row => isPlainObject(row) ? row : {})
+
+  function addRow() {
+    onChange([...rows, { type: 'column', name: '', value: '', isFile: false, action: 'default', filePath: '', xlsSheet: '', xlsRange: '' }])
+  }
+
+  function updateRow(index: number, patch: WorkflowNodeConfig) {
+    onChange(rows.map((row, rowIndex) => rowIndex === index ? { ...row, ...patch } : row))
+  }
+
+  function deleteRow(index: number) {
+    onChange(rows.filter((_, rowIndex) => rowIndex !== index))
+  }
+
+  return (
+    <div className="space-y-3">
+      {rows.length === 0 ? (
+        <div className="rounded-lg border border-dashed border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-3 py-4 text-center text-xs text-[var(--color-text-muted)]">
+          暂无插入数据
+        </div>
+      ) : rows.map((row, index) => {
+        const itemType = configToText(row.type || 'column')
+        const isFile = configToBool(row.isFile)
+        return (
+          <div key={index} className="rounded-lg border border-[var(--color-border-muted)] p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-medium text-[var(--color-text-secondary)]">数据项 {index + 1}</div>
+              <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => deleteRow(index)}>
+                <Trash2 className="h-3.5 w-3.5" />
+                删除
+              </Button>
+            </div>
+            <div className="mt-2 grid gap-3 md:grid-cols-[130px_minmax(0,1fr)_120px]">
+              <FormItem label="写入目标">
+                <Select value={itemType || 'column'} onChange={event => updateRow(index, { type: event.target.value })} options={[{ value: 'column', label: '数据列' }, { value: 'variable', label: '变量' }]} />
+              </FormItem>
+              <FormItem label={itemType === 'variable' ? '变量名' : '列名'}>
+                <ReferenceInputField
+                  value={row.name}
+                  options={itemType === 'variable' ? editorContext.variableNames : editorContext.dataColumns}
+                  placeholder={itemType === 'variable' ? 'variableName' : 'column_name'}
+                  emptyText={itemType === 'variable' ? '暂无变量' : '暂无数据列'}
+                  onChange={next => updateRow(index, { name: next })}
+                />
+              </FormItem>
+              <FormItem label="来源">
+                <Select value={isFile ? 'true' : 'false'} onChange={event => updateRow(index, { isFile: event.target.value === 'true' })} options={[{ value: 'false', label: '直接值' }, { value: 'true', label: '文件导入' }]} />
+              </FormItem>
+            </div>
+            {isFile ? (
+              <div className="mt-3 grid gap-3 md:grid-cols-[minmax(0,1fr)_160px]">
+                <FormItem label="文件路径 / URL / Data URL">
+                  <Input value={configToText(row.filePath)} placeholder="C:\\data.csv / https://... / data:..." onChange={event => updateRow(index, { filePath: event.target.value })} />
+                </FormItem>
+                <FormItem label="读取方式">
+                  <Select value={configToText(row.action || 'default')} onChange={event => updateRow(index, { action: event.target.value })} options={insertDataFileActionOptions} />
+                </FormItem>
+                <FormItem label="xlsx 工作表">
+                  <Input value={configToText(row.xlsSheet)} placeholder="Sheet1 或留空" onChange={event => updateRow(index, { xlsSheet: event.target.value })} />
+                </FormItem>
+                <FormItem label="xlsx 范围">
+                  <Input value={configToText(row.xlsRange)} placeholder="A1:C20 或留空" onChange={event => updateRow(index, { xlsRange: event.target.value })} />
+                </FormItem>
+              </div>
+            ) : (
+              <FormItem label="值" className="mt-3">
+                <Textarea rows={3} value={configToText(row.value)} placeholder='文本、JSON、{{variables.name}}' onChange={event => updateRow(index, { value: event.target.value })} />
+              </FormItem>
+            )}
+          </div>
+        )
+      })}
+      <Button size="sm" variant="secondary" onClick={addRow}>
+        <Plus className="h-3.5 w-3.5" />
+        添加数据
+      </Button>
+    </div>
+  )
+}
+
+function ConditionBuilderField({
+  value,
+  scope,
+  editorContext,
+  onChange,
+}: {
+  value: unknown
+  scope: ConditionBuilderScope
+  editorContext: ConfigEditorContext
+  onChange: (value: unknown) => void
+}) {
+  const paths = conditionDraftPathsFromValue(value, scope)
+
+  function save(nextPaths: ConditionDraftPath[]) {
+    onChange(scope === 'groups' ? conditionGroupsFromDraft(nextPaths[0]?.groups || []) : conditionPathsFromDraft(nextPaths))
+  }
+
+  function updatePath(pathIndex: number, patch: Partial<ConditionDraftPath>) {
+    save(paths.map((path, index) => index === pathIndex ? { ...path, ...patch } : path))
+  }
+
+  function addPath() {
+    save([...paths, createConditionDraftPath(`路径 ${paths.length + 1}`)])
+  }
+
+  function deletePath(pathIndex: number) {
+    const next = paths.filter((_, index) => index !== pathIndex)
+    save(next.length > 0 ? next : [createConditionDraftPath('默认路径')])
+  }
+
+  function updateGroups(pathIndex: number, groups: ConditionDraftGroup[]) {
+    updatePath(pathIndex, { groups })
+  }
+
+  return (
+    <div className="space-y-3">
+      {paths.map((path, pathIndex) => (
+        <div key={path.id} className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
+          {scope === 'paths' ? (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="grid min-w-0 flex-1 gap-2 md:grid-cols-[140px_minmax(0,1fr)]">
+                <FormItem label="路径 ID">
+                  <Input value={path.id} onChange={event => updatePath(pathIndex, { id: event.target.value || makeShortID('path') })} />
+                </FormItem>
+                <FormItem label="路径名称">
+                  <Input value={path.name} onChange={event => updatePath(pathIndex, { name: event.target.value })} />
+                </FormItem>
+              </div>
+              <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => deletePath(pathIndex)}>
+                <Trash2 className="h-3.5 w-3.5" />
+                删除路径
+              </Button>
+            </div>
+          ) : null}
+          <ConditionGroupEditor
+            groups={path.groups}
+            editorContext={editorContext}
+            onChange={groups => updateGroups(pathIndex, groups)}
+          />
+        </div>
+      ))}
+      {scope === 'paths' ? (
+        <Button size="sm" variant="secondary" onClick={addPath}>
+          <GitBranch className="h-3.5 w-3.5" />
+          添加条件路径
+        </Button>
+      ) : null}
+    </div>
+  )
+}
+
+function ConditionGroupEditor({
+  groups,
+  editorContext,
+  onChange,
+}: {
+  groups: ConditionDraftGroup[]
+  editorContext: ConfigEditorContext
+  onChange: (groups: ConditionDraftGroup[]) => void
+}) {
+  const normalizedGroups = groups.length > 0 ? groups : [createConditionDraftGroup()]
+
+  function updateGroup(index: number, patch: Partial<ConditionDraftGroup>) {
+    onChange(normalizedGroups.map((group, groupIndex) => groupIndex === index ? { ...group, ...patch } : group))
+  }
+
+  function addGroup() {
+    onChange([...normalizedGroups, createConditionDraftGroup()])
+  }
+
+  function deleteGroup(index: number) {
+    const next = normalizedGroups.filter((_, groupIndex) => groupIndex !== index)
+    onChange(next.length > 0 ? next : [createConditionDraftGroup()])
+  }
+
+  return (
+    <div className="space-y-3">
+      {normalizedGroups.map((group, groupIndex) => {
+        const rules = group.rules.length > 0 ? group.rules : [createConditionDraftRule()]
+        return (
+          <div key={group.id} className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-medium text-[var(--color-text-secondary)]">OR 分组 {groupIndex + 1} / 组内条件全部满足</div>
+              <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => deleteGroup(groupIndex)}>
+                <Trash2 className="h-3.5 w-3.5" />
+                删除分组
+              </Button>
+            </div>
+            <div className="space-y-2">
+              {rules.map((rule, ruleIndex) => (
+                <ConditionRuleEditor
+                  key={rule.id}
+                  rule={rule}
+                  editorContext={editorContext}
+                  onChange={nextRule => updateGroup(groupIndex, { rules: rules.map((item, index) => index === ruleIndex ? nextRule : item) })}
+                  onDelete={() => updateGroup(groupIndex, { rules: rules.filter((_, index) => index !== ruleIndex) })}
+                />
+              ))}
+            </div>
+            <Button size="sm" variant="secondary" className="mt-2" onClick={() => updateGroup(groupIndex, { rules: [...rules, createConditionDraftRule()] })}>
+              <Plus className="h-3.5 w-3.5" />
+              添加 AND 条件
+            </Button>
+          </div>
+        )
+      })}
+      <Button size="sm" variant="secondary" onClick={addGroup}>
+        <Plus className="h-3.5 w-3.5" />
+        添加 OR 分组
+      </Button>
+    </div>
+  )
+}
+
+function ConditionRuleEditor({
+  rule,
+  editorContext,
+  onChange,
+  onDelete,
+}: {
+  rule: ConditionDraftRule
+  editorContext: ConfigEditorContext
+  onChange: (rule: ConditionDraftRule) => void
+  onDelete: () => void
+}) {
+  const compareNeedsRight = !['itr', 'ifl'].includes(rule.operator)
+  return (
+    <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <Select className="w-40" value={rule.mode} onChange={event => onChange({ ...rule, mode: event.target.value })} options={conditionModeOptions} />
+        <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={onDelete}>
+          <Trash2 className="h-3.5 w-3.5" />
+          删除
+        </Button>
+      </div>
+      {rule.mode === 'compare' ? (
+        <div className="grid gap-3 md:grid-cols-[150px_minmax(0,1fr)]">
+          <FormItem label="左值来源">
+            <Select value={rule.leftSource} onChange={event => onChange({ ...rule, leftSource: event.target.value })} options={conditionLeftSourceOptions} />
+          </FormItem>
+          <ConditionLeftValueEditor rule={rule} editorContext={editorContext} onChange={onChange} />
+          <FormItem label="比较符">
+            <Select value={rule.operator} onChange={event => onChange({ ...rule, operator: event.target.value })} options={conditionCompareOptions} />
+          </FormItem>
+          {compareNeedsRight ? (
+            <FormItem label="右值">
+              <Input value={rule.rightValue} placeholder='文本、数字、{{variables.name}}' onChange={event => onChange({ ...rule, rightValue: event.target.value })} />
+            </FormItem>
+          ) : (
+            <div className="self-end rounded-md bg-[var(--color-bg-secondary)] px-3 py-2 text-xs text-[var(--color-text-muted)]">该比较符不需要右值</div>
+          )}
+        </div>
+      ) : null}
+      {rule.mode === 'element' ? (
+        <div className="grid gap-3 md:grid-cols-2">
+          <FormItem label="元素条件">
+            <Select value={rule.elementType} onChange={event => onChange({ ...rule, elementType: event.target.value })} options={conditionElementTypeOptions} />
+          </FormItem>
+          <FormItem label="查找方式">
+            <Select value={rule.findBy} onChange={event => onChange({ ...rule, findBy: event.target.value })} options={selectorFindOptions} />
+          </FormItem>
+          <FormItem label="选择器" className="md:col-span-2">
+            <Textarea rows={2} value={rule.selector} placeholder=".item 或 //div" onChange={event => onChange({ ...rule, selector: event.target.value })} />
+          </FormItem>
+          {rule.elementType === 'element#attribute' ? (
+            <FormItem label="属性名">
+              <Input value={rule.attrName} placeholder="href" onChange={event => onChange({ ...rule, attrName: event.target.value })} />
+            </FormItem>
+          ) : null}
+          {rule.elementType === 'element#text' ? (
+            <FormItem label="使用 textContent">
+              <Select value={rule.useTextContent ? 'true' : 'false'} onChange={event => onChange({ ...rule, useTextContent: event.target.value === 'true' })} options={booleanOptions} />
+            </FormItem>
+          ) : null}
+        </div>
+      ) : null}
+      {rule.mode === 'data-exists' ? (
+        <FormItem label="数据路径">
+          <Input value={rule.dataPath} placeholder="variables.name / last.value / table.0.name" onChange={event => onChange({ ...rule, dataPath: event.target.value })} />
+        </FormItem>
+      ) : null}
+      {rule.mode === 'code' ? (
+        <FormItem label="JavaScript 条件">
+          <CodeConfigField value={rule.code} language="javascript" rows={6} placeholder="return variables.count > 0" onChange={next => onChange({ ...rule, code: next })} />
+        </FormItem>
+      ) : null}
+    </div>
+  )
+}
+
+function ConditionLeftValueEditor({
+  rule,
+  editorContext,
+  onChange,
+}: {
+  rule: ConditionDraftRule
+  editorContext: ConfigEditorContext
+  onChange: (rule: ConditionDraftRule) => void
+}) {
+  if (rule.leftSource === 'variable') {
+    return (
+      <FormItem label="变量">
+        <ReferenceInputField value={rule.leftValue} options={editorContext.variableNames} emptyText="暂无变量" onChange={next => onChange({ ...rule, leftValue: next })} />
+      </FormItem>
+    )
+  }
+  if (rule.leftSource === 'element-text' || rule.leftSource === 'element-attribute') {
+    return (
+      <div className="grid gap-2 md:grid-cols-[120px_minmax(0,1fr)]">
+        <FormItem label="查找方式">
+          <Select value={rule.findBy} onChange={event => onChange({ ...rule, findBy: event.target.value })} options={selectorFindOptions} />
+        </FormItem>
+        <FormItem label="元素选择器">
+          <Input value={rule.selector} onChange={event => onChange({ ...rule, selector: event.target.value })} />
+        </FormItem>
+        {rule.leftSource === 'element-attribute' ? (
+          <FormItem label="属性名">
+            <Input value={rule.attrName} placeholder="href" onChange={event => onChange({ ...rule, attrName: event.target.value })} />
+          </FormItem>
+        ) : null}
+      </div>
+    )
+  }
+  return (
+    <FormItem label={rule.leftSource === 'last' ? '上一步输出路径' : '左值'}>
+      <Input value={rule.leftValue} placeholder={rule.leftSource === 'last' ? 'value 或 {{last.value}}' : '文本、数字或模板'} onChange={event => onChange({ ...rule, leftValue: event.target.value })} />
     </FormItem>
   )
 }
@@ -7476,7 +8290,7 @@ function PlansPanel({
         <div>
           <div className="text-sm font-semibold text-[var(--color-text-primary)]">Designer 计划</div>
           <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">
-            计划当前只保存 Designer 内部草稿和触发器预览，不会自动调度 RPA 任务。
+            已准备计划会进入系统调度并按当前工作流设置执行；草稿仅保存预览，禁用计划不会触发。
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -7501,7 +8315,7 @@ function PlansPanel({
 
       <div className="grid gap-3 md:grid-cols-4">
         <MetricPanel label="计划数量" value={String(plans.length)} hint="当前工作流草稿" icon={<Clock className="h-4 w-4" />} />
-        <MetricPanel label="已准备" value={String(readyCount)} hint="仅 Designer 内部状态" icon={<CheckCircle2 className="h-4 w-4" />} />
+        <MetricPanel label="已准备" value={String(readyCount)} hint="进入系统调度" icon={<CheckCircle2 className="h-4 w-4" />} />
         <MetricPanel label="间隔计划" value={String(intervalCount)} hint={`${disabledCount} 个已禁用`} icon={<Repeat2 className="h-4 w-4" />} />
         <MetricPanel label="触发器同步" value={String(compatibleWorkflowTriggerCount)} hint={triggerNode ? `${syncedPlanIds.size} 个来自计划` : '未找到触发器节点'} icon={<GitBranch className="h-4 w-4" />} />
       </div>
@@ -7515,7 +8329,7 @@ function PlansPanel({
         </div>
         {plans.length === 0 ? (
           <div className="px-4 py-6">
-            <EmptyDashboardState icon={<Clock className="h-5 w-5" />} title="暂无计划" description="点击上方按钮创建 Designer 内部计划草稿。" />
+            <EmptyDashboardState icon={<Clock className="h-5 w-5" />} title="暂无计划" description="点击上方按钮创建 Designer 计划；设为已准备后会进入系统调度。" />
           </div>
         ) : (
           <div className="divide-y divide-[var(--color-border-muted)]">
@@ -10103,12 +10917,16 @@ function designerWorkflowVersionBadgeVariant(status: string): 'default' | 'succe
 function designerRunModeText(mode: string): string {
   if (mode === 'from-node') return '从当前节点运行'
   if (mode === 'single-node') return '运行当前节点'
+  if (mode === 'designer-plan') return '计划调度运行'
+  if (mode === 'rpa-task') return 'RPA 任务运行'
   return '完整试运行'
 }
 
 function designerRunCompleteText(mode: string): string {
   if (mode === 'from-node') return '已从当前节点运行完成'
   if (mode === 'single-node') return '当前节点运行完成'
+  if (mode === 'designer-plan') return '计划调度运行完成'
+  if (mode === 'rpa-task') return 'RPA 任务运行完成'
   return 'Designer 试运行完成'
 }
 
@@ -11617,10 +12435,17 @@ function parseNumberConfigValue(value: string, field: ConfigFieldDefinition): nu
 
 function inferConfigFieldKind(key: string, value: unknown): ConfigFieldKind {
   if (key === 'parameters') return 'parameters'
+  if (['code', 'css', 'html', 'javascript'].includes(key)) return 'code'
+  if (key === 'expression') return 'expression'
+  if (key === 'selectorAction') return 'selector-action'
+  if (key === 'filePaths') return 'file-list'
+  if (key === 'dataList') return 'insert-data-list'
+  if (key === 'variableName' || key === 'varSourceName') return 'variable-ref'
+  if (key === 'dataColumn' || key === 'extraRowDataColumn') return 'table-column'
   if (typeof value === 'boolean') return 'boolean'
   if (typeof value === 'number') return 'number'
   if (Array.isArray(value) || isPlainObject(value)) return 'json'
-  if (['body', 'code', 'css', 'html', 'description', 'expression', 'value', 'javascript', 'loopData'].includes(key)) return 'textarea'
+  if (['body', 'description', 'value', 'loopData'].includes(key)) return 'textarea'
   if (['timeout', 'time', 'delay', 'startIndex', 'endIndex', 'increaseBy', 'height', 'width', 'top', 'left', 'quality', 'tabZoom'].includes(key)) return 'number'
   if (key === 'method') return 'select'
   return 'text'
@@ -11629,8 +12454,331 @@ function inferConfigFieldKind(key: string, value: unknown): ConfigFieldKind {
 function defaultConfigField(key: string, value: unknown): ConfigFieldDefinition {
   if (key === 'parameters') return { key, label: configLabel(key), kind: 'parameters', span: 'full' }
   if (key === 'method') return { key, label: configLabel(key), kind: 'select', options: httpMethodOptions }
+  if (key === 'selectorAction') return { key, label: configLabel(key), kind: 'selector-action', span: 'full' }
+  if (key === 'filePaths') return { key, label: configLabel(key), kind: 'file-list', span: 'full' }
+  if (key === 'keys' || key === 'keysToPress') return { key, label: configLabel(key), kind: 'key-recorder', span: key === 'keysToPress' ? 'full' : undefined }
+  if (key === 'dataList') return { key, label: configLabel(key), kind: 'insert-data-list', span: 'full' }
+  if (key === 'variableName' || key === 'varSourceName') return { key, label: configLabel(key), kind: 'variable-ref' }
+  if (key === 'dataColumn' || key === 'extraRowDataColumn') return { key, label: configLabel(key), kind: 'table-column' }
   if (Array.isArray(value) || isPlainObject(value)) return { key, label: configLabel(key), kind: 'json', rows: 4, span: 'full' }
   return { key, label: configLabel(key), kind: inferConfigFieldKind(key, value) }
+}
+
+function createConfigEditorContext(definition?: WorkflowDefinition, activeNode?: WorkflowNode): ConfigEditorContext {
+  const variableNames = new Set<string>()
+  const dataColumns = new Set<string>()
+  const nodes = definition?.nodes || []
+
+  Object.keys(definition?.variables || {}).forEach(key => {
+    if (key && !key.startsWith('__')) variableNames.add(key)
+  })
+  addDataColumnsFromUnknown(dataColumns, (definition?.variables as Record<string, unknown> | undefined)?.__dataColumns)
+
+  nodes.forEach(node => {
+    const config = node.config || {}
+    addSetValue(variableNames, config.variableName)
+    addSetValue(variableNames, config.varSourceName)
+    addSetValue(variableNames, config.loopId)
+    addSetValue(dataColumns, config.dataColumn)
+    addSetValue(dataColumns, config.extraRowDataColumn)
+    configArray<unknown>(config.parameters).forEach(parameter => {
+      addSetValue(variableNames, recordFromUnknown(parameter).name)
+    })
+    configArray<unknown>(config.dataList).forEach(item => {
+      const row = recordFromUnknown(item)
+      if (configToText(row.type) === 'variable') {
+        addSetValue(variableNames, row.name || row.variableName)
+      } else {
+        addSetValue(dataColumns, row.name || row.columnId)
+      }
+    })
+    configArray<unknown>(config.deleteList).forEach(item => {
+      const row = recordFromUnknown(item)
+      if (configToText(row.type) === 'variable') addSetValue(variableNames, row.name || row.variableName)
+      else addSetValue(dataColumns, row.name || row.columnId)
+    })
+    configArray<unknown>(config.sources).forEach(item => addSetValue(dataColumns, recordFromUnknown(item).name))
+  })
+
+  return {
+    variableNames: uniqueTextValues(Array.from(variableNames)),
+    dataColumns: uniqueTextValues(Array.from(dataColumns)),
+    nodeOptions: nodes.map(node => ({
+      value: node.id,
+      label: `${node.label || blockTemplateFor(node.type).label}${activeNode?.id === node.id ? ' / 当前' : ''}`,
+    })),
+  }
+}
+
+function addSetValue(target: Set<string>, value: unknown) {
+  const text = configToText(value).trim()
+  if (!text || text.startsWith('{{') || text.includes('\n')) return
+  target.add(text)
+}
+
+function addDataColumnsFromUnknown(target: Set<string>, value: unknown) {
+  if (Array.isArray(value)) {
+    value.forEach(item => {
+      if (typeof item === 'string') addSetValue(target, item)
+      else addSetValue(target, recordFromUnknown(item).name || recordFromUnknown(item).id || recordFromUnknown(item).key)
+    })
+    return
+  }
+  if (typeof value === 'string' && value.trim()) {
+    try {
+      addDataColumnsFromUnknown(target, JSON.parse(value))
+    } catch {
+      value.split(/[\r\n,]+/).forEach(item => addSetValue(target, item))
+    }
+  }
+}
+
+function uniqueTextValues(values: string[]): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  values.forEach(value => {
+    const text = value.trim()
+    if (!text || seen.has(text)) return
+    seen.add(text)
+    out.push(text)
+  })
+  return out.sort((left, right) => left.localeCompare(right, 'zh-CN'))
+}
+
+function keyComboFromKeyboardEvent(event: ReactKeyboardEvent<HTMLInputElement | HTMLTextAreaElement>): string {
+  const key = keyNameFromKeyboardEvent(event)
+  if (!key || ['Control', 'Alt', 'Shift', 'Meta'].includes(key)) return ''
+  const parts: string[] = []
+  if (event.ctrlKey) parts.push('Ctrl')
+  if (event.metaKey) parts.push('Meta')
+  if (event.altKey) parts.push('Alt')
+  if (event.shiftKey) parts.push('Shift')
+  parts.push(key)
+  return parts.join('+')
+}
+
+function keyNameFromKeyboardEvent(event: ReactKeyboardEvent<HTMLInputElement | HTMLTextAreaElement>): string {
+  const raw = event.key || event.code || ''
+  if (!raw) return ''
+  const aliases: Record<string, string> = {
+    Escape: 'Esc',
+    ' ': 'Space',
+    ArrowUp: 'Up',
+    ArrowDown: 'Down',
+    ArrowLeft: 'Left',
+    ArrowRight: 'Right',
+  }
+  if (aliases[raw]) return aliases[raw]
+  if (raw.length === 1) return raw.toUpperCase()
+  return raw.replace(/^Key/, '').replace(/^Digit/, '')
+}
+
+function createConditionDraftRule(): ConditionDraftRule {
+  return {
+    id: makeShortID('cond'),
+    mode: 'compare',
+    leftSource: 'value',
+    leftValue: '',
+    operator: 'eq',
+    rightValue: '',
+    elementType: 'element#exists',
+    findBy: 'cssSelector',
+    selector: '',
+    attrName: '',
+    dataPath: '',
+    code: 'return true',
+    useTextContent: false,
+  }
+}
+
+function createConditionDraftGroup(): ConditionDraftGroup {
+  return { id: makeShortID('group'), rules: [createConditionDraftRule()] }
+}
+
+function createConditionDraftPath(name = '默认路径'): ConditionDraftPath {
+  return { id: makeShortID('path'), name, groups: [createConditionDraftGroup()] }
+}
+
+function conditionDraftPathsFromValue(value: unknown, scope: ConditionBuilderScope): ConditionDraftPath[] {
+  if (scope === 'groups') {
+    return [{ ...createConditionDraftPath('While 条件'), id: 'while', groups: conditionDraftGroupsFromValue(value) }]
+  }
+  const rawPaths = configArray<unknown>(value)
+  if (rawPaths.length === 0) return [createConditionDraftPath('默认路径')]
+  return rawPaths.map((raw, index) => {
+    const record = recordFromUnknown(raw)
+    const path = createConditionDraftPath(configToText(record.name || `路径 ${index + 1}`))
+    path.id = configToText(record.id || path.id)
+    path.groups = record.conditions !== undefined
+      ? conditionDraftGroupsFromValue(record.conditions)
+      : [conditionDraftGroupFromLegacyPath(record)]
+    return path
+  })
+}
+
+function conditionDraftGroupsFromValue(value: unknown): ConditionDraftGroup[] {
+  const rawGroups = configArray<unknown>(value)
+  if (rawGroups.length === 0) return [createConditionDraftGroup()]
+  return rawGroups.map(raw => {
+    const groupRecord = recordFromUnknown(raw)
+    const andGroups = configArray<unknown>(groupRecord.conditions)
+    const group: ConditionDraftGroup = {
+      id: configToText(groupRecord.id || makeShortID('group')),
+      rules: andGroups.map(andGroup => conditionDraftRuleFromItems(configArray<unknown>(recordFromUnknown(andGroup).items))).filter(Boolean) as ConditionDraftRule[],
+    }
+    if (group.rules.length === 0) group.rules = [createConditionDraftRule()]
+    return group
+  })
+}
+
+function conditionDraftGroupFromLegacyPath(path: WorkflowNodeConfig): ConditionDraftGroup {
+  const rule = createConditionDraftRule()
+  rule.leftSource = 'value'
+  rule.leftValue = configToText(path.compareValue || '{{last.value}}')
+  rule.operator = normalizeConditionOperator(configToText(path.type || 'eq'))
+  rule.rightValue = configToText(path.value)
+  return { id: makeShortID('group'), rules: [rule] }
+}
+
+function conditionDraftRuleFromItems(items: unknown[]): ConditionDraftRule | null {
+  if (items.length === 0) return null
+  const first = recordFromUnknown(items[0])
+  if (items.length === 1) return conditionDraftRuleFromSingleItem(first)
+  const compare = recordFromUnknown(items.find(item => recordFromUnknown(item).category === 'compare') || items[1])
+  const right = recordFromUnknown(items[items.length - 1])
+  const rule = createConditionDraftRule()
+  rule.mode = 'compare'
+  conditionApplyLeftItem(rule, first)
+  rule.operator = normalizeConditionOperator(configToText(compare.type || 'eq'))
+  rule.rightValue = configToText(recordFromUnknown(right.data).value)
+  return rule
+}
+
+function conditionDraftRuleFromSingleItem(item: WorkflowNodeConfig): ConditionDraftRule {
+  const rule = createConditionDraftRule()
+  const itemType = configToText(item.type)
+  const data = recordFromUnknown(item.data)
+  if (itemType === 'data#exists') {
+    rule.mode = 'data-exists'
+    rule.dataPath = configToText(data.dataPath)
+    return rule
+  }
+  if (itemType.startsWith('code')) {
+    rule.mode = 'code'
+    rule.code = configToText(data.code || 'return true')
+    return rule
+  }
+  if (itemType.startsWith('element')) {
+    rule.mode = 'element'
+    rule.elementType = itemType || 'element#exists'
+    rule.findBy = configToText(data.findBy || 'cssSelector')
+    rule.selector = configToText(data.selector)
+    rule.attrName = configToText(data.attrName)
+    rule.useTextContent = configToBool(data.useTextContent)
+  }
+  return rule
+}
+
+function conditionApplyLeftItem(rule: ConditionDraftRule, item: WorkflowNodeConfig) {
+  const itemType = configToText(item.type)
+  const data = recordFromUnknown(item.data)
+  if (itemType === 'element#text') {
+    rule.leftSource = 'element-text'
+    rule.selector = configToText(data.selector)
+    rule.findBy = configToText(data.findBy || 'cssSelector')
+    rule.useTextContent = configToBool(data.useTextContent)
+    return
+  }
+  if (itemType === 'element#attribute') {
+    rule.leftSource = 'element-attribute'
+    rule.selector = configToText(data.selector)
+    rule.findBy = configToText(data.findBy || 'cssSelector')
+    rule.attrName = configToText(data.attrName)
+    return
+  }
+  const leftValue = configToText(data.value)
+  const variableMatch = leftValue.match(/^\{\{\s*variables\.([a-zA-Z0-9_.:@-]+)\s*\}\}$/)
+  if (variableMatch) {
+    rule.leftSource = 'variable'
+    rule.leftValue = variableMatch[1]
+    return
+  }
+  const lastMatch = leftValue.match(/^\{\{\s*last\.([a-zA-Z0-9_.:@-]+)\s*\}\}$/)
+  if (lastMatch) {
+    rule.leftSource = 'last'
+    rule.leftValue = lastMatch[1]
+    return
+  }
+  rule.leftSource = 'value'
+  rule.leftValue = leftValue
+}
+
+function conditionPathsFromDraft(paths: ConditionDraftPath[]): WorkflowNodeConfig[] {
+  return paths.map(path => ({
+    id: path.id || makeShortID('path'),
+    name: path.name || '默认路径',
+    conditions: conditionGroupsFromDraft(path.groups),
+  }))
+}
+
+function conditionGroupsFromDraft(groups: ConditionDraftGroup[]): WorkflowNodeConfig[] {
+  return groups.map(group => ({
+    id: group.id || makeShortID('group'),
+    conditions: group.rules.map(rule => ({
+      id: rule.id || makeShortID('cond'),
+      items: conditionRuleToItems(rule),
+    })),
+  }))
+}
+
+function conditionRuleToItems(rule: ConditionDraftRule): WorkflowNodeConfig[] {
+  if (rule.mode === 'data-exists') return [{ category: 'value', type: 'data#exists', data: { dataPath: rule.dataPath } }]
+  if (rule.mode === 'code') return [{ category: 'value', type: 'code', data: { code: rule.code || 'return true' } }]
+  if (rule.mode === 'element') {
+    return [{
+      category: 'element',
+      type: rule.elementType || 'element#exists',
+      data: {
+        findBy: rule.findBy || 'cssSelector',
+        selector: rule.selector,
+        attrName: rule.attrName,
+        useTextContent: rule.useTextContent,
+      },
+    }]
+  }
+  const items: WorkflowNodeConfig[] = [conditionLeftItemFromRule(rule), { category: 'compare', type: rule.operator || 'eq' }]
+  if (!['itr', 'ifl'].includes(rule.operator)) {
+    items.push({ category: 'value', type: 'value', data: { value: rule.rightValue } })
+  }
+  return items
+}
+
+function conditionLeftItemFromRule(rule: ConditionDraftRule): WorkflowNodeConfig {
+  if (rule.leftSource === 'variable') {
+    return { category: 'value', type: 'value', data: { value: rule.leftValue ? `{{variables.${rule.leftValue}}}` : '' } }
+  }
+  if (rule.leftSource === 'last') {
+    const value = rule.leftValue.startsWith('{{') ? rule.leftValue : `{{last.${rule.leftValue || 'value'}}}`
+    return { category: 'value', type: 'value', data: { value } }
+  }
+  if (rule.leftSource === 'element-text') {
+    return { category: 'element', type: 'element#text', data: { findBy: rule.findBy || 'cssSelector', selector: rule.selector, useTextContent: rule.useTextContent } }
+  }
+  if (rule.leftSource === 'element-attribute') {
+    return { category: 'element', type: 'element#attribute', data: { findBy: rule.findBy || 'cssSelector', selector: rule.selector, attrName: rule.attrName } }
+  }
+  return { category: 'value', type: 'value', data: { value: rule.leftValue } }
+}
+
+function normalizeConditionOperator(value: string): string {
+  if (value === '==') return 'eq'
+  if (value === '!=') return 'nq'
+  if (value === '>') return 'gt'
+  if (value === '>=') return 'gte'
+  if (value === '<') return 'lt'
+  if (value === '<=') return 'lte'
+  if (value === '()') return 'cnt'
+  return conditionCompareOptions.some(option => option.value === value) ? value : 'eq'
 }
 
 function validateConfigField(field: ConfigFieldDefinition, value: unknown): string {
@@ -11649,6 +12797,12 @@ function validateConfigField(field: ConfigFieldDefinition, value: unknown): stri
       return 'JSON 格式不正确'
     }
   }
+  if (field.kind === 'condition-builder') {
+    const paths = conditionDraftPathsFromValue(value, field.conditionScope || 'paths')
+    if ((field.conditionScope || 'paths') === 'paths' && paths.length === 0) return '至少需要一个条件路径'
+    if (paths.some(path => path.groups.length === 0 || path.groups.some(group => group.rules.length === 0))) return '条件分组不能为空'
+  }
+  if (field.kind === 'file-list' && field.required && configArray<string>(value).filter(item => item.trim()).length === 0) return '至少需要一个文件路径'
   return ''
 }
 
@@ -11681,6 +12835,10 @@ function configFieldVisibleNotBool(key: string) {
 
 function configFieldVisibleEmpty(key: string) {
   return (config: WorkflowNodeConfig) => !configToText(config[key]).trim()
+}
+
+function configFieldVisibleHasObject(key: string) {
+  return (config: WorkflowNodeConfig) => Object.keys(recordFromUnknown(config[key])).length > 0
 }
 
 function configFieldsAll(...predicates: Array<(config: WorkflowNodeConfig, node: WorkflowNode) => boolean>) {
@@ -11935,6 +13093,7 @@ function configLabel(key: string): string {
     selectOptionBy: '选择选项方式',
     selected: '选中',
     selector: 'CSS Selector',
+    selectorAction: 'Selector Action',
     setAsActiveTab: '设为活动标签页',
     smooth: '平滑滚动',
     sortByProperty: '按属性排序',
@@ -11972,6 +13131,8 @@ function configLabel(key: string): string {
     windowType: '窗口类型',
     workflowsToStop: '指定工作流 ID 列表',
     workflowId: '工作流 ID',
+    xlsRange: 'xlsx 范围',
+    xlsSheet: 'xlsx 工作表',
     timeoutMs: '超时毫秒',
     durationMs: '等待毫秒',
   }

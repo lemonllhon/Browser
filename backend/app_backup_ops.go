@@ -427,6 +427,10 @@ func (a *App) backupStopRuntimeForMaintenance() {
 		a.ipHealthScheduler.Stop()
 		a.ipHealthScheduler = nil
 	}
+	if a.rpaScheduler != nil {
+		a.rpaScheduler.Stop()
+		a.rpaScheduler = nil
+	}
 }
 
 func (a *App) backupReloadAfterMutation() error {
@@ -484,6 +488,8 @@ func (a *App) backupReloadAfterMutation() error {
 		a.ipHealthScheduler = newProxyIPHealthScheduler(a, 15*time.Minute, proxyIPHealthFreshFor, 3)
 		a.ipHealthScheduler.Start()
 	}
+	a.rpaScheduler = newRpaScheduler(a)
+	a.rpaScheduler.Start()
 	return nil
 }
 func (a *App) backupResolveDBPath(cfg *config.Config) string {

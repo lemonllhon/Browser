@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 )
 
 type appRpaWorkflowExecutor struct {
@@ -23,33 +24,40 @@ func (e appRpaWorkflowExecutor) ExecuteInstance(ctx context.Context, input rpa.W
 	if profileID == "" {
 		return rpa.WorkflowExecutionResult{Status: rpa.RunStatusFailed, Error: "绑定实例 ID 为空"}
 	}
-	profile, err := e.app.BrowserInstanceStartWithParams(profileID, nil, []string{"about:blank"}, true)
+	definitionJSON := strings.TrimSpace(input.Workflow.DefinitionJSON)
+	if definitionJSON == "" {
+		return rpa.WorkflowExecutionResult{Status: rpa.RunStatusFailed, Error: "工作流 definition_json 为空"}
+	}
+	designerRunID := "designer-rpa-task-" + strings.TrimSpace(input.Instance.RunInstanceID)
+	if strings.TrimSpace(input.Instance.RunInstanceID) == "" {
+		designerRunID = fmt.Sprintf("designer-rpa-task-%d", time.Now().UnixNano())
+	}
+	result, err := e.app.RpaDesignerRun(ctx, RpaDesignerRunInput{
+		ProfileID:      profileID,
+		WorkflowID:     input.Workflow.WorkflowID,
+		TargetURL:      rpaWorkflowRunTargetURL(definitionJSON),
+		DefinitionJSON: definitionJSON,
+		RunMode:        "rpa-task",
+		RunID:          designerRunID,
+	})
 	if err != nil {
-		return rpa.WorkflowExecutionResult{Status: rpa.RunStatusFailed, Error: fmt.Sprintf("启动绑定实例失败: %v", err)}
+		e.app.recordDesignerSchedulerFailure(input.Workflow.WorkflowID, designerRunID, "rpa-task", "", profileID, rpaWorkflowRunTargetURL(definitionJSON), err)
+		return rpa.WorkflowExecutionResult{Status: rpa.RunStatusFailed, Error: fmt.Sprintf("Designer 运行 %s 启动失败: %v", designerRunID, err)}
 	}
-	if profile == nil {
-		return rpa.WorkflowExecutionResult{Status: rpa.RunStatusFailed, Error: "启动绑定实例失败：未返回实例信息"}
+	if result == nil {
+		return rpa.WorkflowExecutionResult{Status: rpa.RunStatusFailed, Error: fmt.Sprintf("Designer 运行 %s 未返回结果", designerRunID)}
 	}
-
-	debugPort := profile.DebugPort
-	if debugPort <= 0 {
-		port, portErr := e.app.getDebugPort(profileID)
-		if portErr != nil {
-			return rpa.WorkflowExecutionResult{Status: rpa.RunStatusFailed, Error: portErr.Error()}
+	switch result.Status {
+	case rpa.RunStatusSuccess:
+		return rpa.WorkflowExecutionResult{Status: rpa.RunStatusSuccess}
+	case rpa.RunStatusCancelled:
+		return rpa.WorkflowExecutionResult{Status: rpa.RunStatusCancelled, Error: firstNonEmpty(result.Error, "Designer 运行已取消") + fmt.Sprintf("（Designer Run: %s）", result.RunID)}
+	default:
+		message := strings.TrimSpace(result.Error)
+		if message == "" {
+			message = "Designer 工作流执行失败"
 		}
-		debugPort = port
-	}
-	target, err := rpaRuntimeTargetForPort(debugPort)
-	if err != nil {
-		return rpa.WorkflowExecutionResult{Status: rpa.RunStatusFailed, Error: fmt.Sprintf("准备 CDP 页面失败: %v", err)}
-	}
-	if _, err := cdpEvaluateRpaDesignerScript(target.WebSocketURL, `(() => true)()`); err != nil {
-		return rpa.WorkflowExecutionResult{Status: rpa.RunStatusFailed, Error: fmt.Sprintf("CDP 通道验证失败: %v", err)}
-	}
-
-	return rpa.WorkflowExecutionResult{
-		Status: rpa.RunStatusFailed,
-		Error:  "工作流节点执行器尚未接入；已完成绑定实例启动和 CDP 通道验证",
+		return rpa.WorkflowExecutionResult{Status: rpa.RunStatusFailed, Error: fmt.Sprintf("%s（Designer Run: %s，步骤: %d）", message, result.RunID, len(result.Steps))}
 	}
 }
 
