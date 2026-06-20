@@ -4193,8 +4193,19 @@ func rpaDesignerRunExportData(config map[string]any, runCtx *rpaDesignerRunConte
 		"data":        text,
 		"dataBase64":  base64.StdEncoding.EncodeToString([]byte(text)),
 		"saved":       false,
-		"message":     "Designer 试运行已生成导出内容；真实落盘策略放到 Phase 6 设置/存储中处理",
+		"saveMode":    "workflow-downloads",
 	}
+	savedPath, saveErr := rpaDesignerWriteBase64DownloadFile(stringFromAny(output["dataBase64"]), filename, contentType, rpaDesignerConfigString(config, "onConflict", "uniquify"))
+	if saveErr != nil {
+		output["message"] = "Designer 已生成导出内容，但写入本地文件失败"
+		return output, saveErr
+	}
+	output["saved"] = true
+	output["savedToFile"] = true
+	output["filePath"] = savedPath
+	output["filename"] = filepath.Base(savedPath)
+	output["downloadDir"] = filepath.Dir(savedPath)
+	output["message"] = "Designer 导出数据已写入本地文件"
 	if variableName := strings.TrimSpace(rpaDesignerConfigString(config, "assignVariableName", "")); variableName != "" {
 		output["variable:"+variableName] = text
 	}

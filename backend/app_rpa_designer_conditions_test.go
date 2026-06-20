@@ -1330,8 +1330,17 @@ func TestRpaDesignerExportDataJSONAndCSV(t *testing.T) {
 	if err != nil {
 		t.Fatalf("json export failed: %v", err)
 	}
-	if jsonOutput["filename"] != "items.json" || !strings.Contains(stringFromAny(jsonOutput["data"]), `"name": "Alice"`) {
+	jsonPath := stringFromAny(jsonOutput["filePath"])
+	if !boolFromAny(jsonOutput["saved"]) || !strings.HasSuffix(stringFromAny(jsonOutput["filename"]), ".json") || !strings.Contains(stringFromAny(jsonOutput["data"]), `"name": "Alice"`) || jsonPath == "" {
 		t.Fatalf("unexpected json export output: %#v", jsonOutput)
+	}
+	t.Cleanup(func() { _ = os.Remove(jsonPath) })
+	jsonFile, err := os.ReadFile(jsonPath)
+	if err != nil {
+		t.Fatalf("read json export file: %v", err)
+	}
+	if !strings.Contains(string(jsonFile), `"name": "Alice"`) {
+		t.Fatalf("json export file content mismatch: %s", string(jsonFile))
 	}
 
 	csvOutput, err := rpaDesignerRunExportData(map[string]any{
@@ -1345,8 +1354,17 @@ func TestRpaDesignerExportDataJSONAndCSV(t *testing.T) {
 		t.Fatalf("csv export failed: %v", err)
 	}
 	csvText := stringFromAny(csvOutput["data"])
-	if csvOutput["filename"] != "items.csv" || !strings.Contains(csvText, "name,score") || !strings.Contains(csvText, "Alice,7") {
+	csvPath := stringFromAny(csvOutput["filePath"])
+	if !boolFromAny(csvOutput["saved"]) || !strings.HasSuffix(stringFromAny(csvOutput["filename"]), ".csv") || !strings.Contains(csvText, "name,score") || !strings.Contains(csvText, "Alice,7") || csvPath == "" {
 		t.Fatalf("unexpected csv export output: %#v", csvOutput)
+	}
+	t.Cleanup(func() { _ = os.Remove(csvPath) })
+	csvFile, err := os.ReadFile(csvPath)
+	if err != nil {
+		t.Fatalf("read csv export file: %v", err)
+	}
+	if !strings.Contains(string(csvFile), "Alice,7") {
+		t.Fatalf("csv export file content mismatch: %s", string(csvFile))
 	}
 }
 

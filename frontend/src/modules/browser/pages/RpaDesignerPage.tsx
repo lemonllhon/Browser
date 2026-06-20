@@ -3403,7 +3403,7 @@ function WorkflowListPanel({
   }
 
   return (
-    <div className="rounded-lg border border-[var(--color-border-muted)]">
+    <div className="min-w-0 overflow-hidden rounded-lg border border-[var(--color-border-muted)]">
       <input
         ref={workflowImportInputRef}
         type="file"
@@ -3418,23 +3418,23 @@ function WorkflowListPanel({
         className="hidden"
         onChange={event => void handleBundleImport(event)}
       />
-      <div className="flex items-center justify-between gap-2 border-b border-[var(--color-border-muted)] px-3 py-3">
-        <div>
-          <div className="text-sm font-semibold text-[var(--color-text-primary)]">工作流目录</div>
+      <div className="grid gap-2 border-b border-[var(--color-border-muted)] px-3 py-3">
+        <div className="min-w-0">
+          <div className="whitespace-nowrap text-sm font-semibold text-[var(--color-text-primary)]">工作流目录</div>
           <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{workflows.length} 个 workflow</div>
         </div>
-        <div className="flex items-center gap-1">
-          <Button size="sm" variant="ghost" onClick={() => setTransferModalOpen(true)} loading={importBusy || bundleBusy}>
+        <div className="grid grid-cols-2 gap-1">
+          <Button size="sm" variant="ghost" className="h-7 min-w-0 px-2 text-[11px]" onClick={() => setTransferModalOpen(true)} loading={importBusy || bundleBusy}>
             {!(importBusy || bundleBusy) ? <ArrowLeftRight className="h-3.5 w-3.5" /> : null}
             导入与导出
           </Button>
-          <Button size="sm" variant="ghost" onClick={onCreate}>
+          <Button size="sm" variant="ghost" className="h-7 min-w-0 px-2 text-[11px]" onClick={onCreate}>
             <Plus className="h-3.5 w-3.5" />
             新建
           </Button>
         </div>
       </div>
-      <div className="max-h-[584px] overflow-auto p-2">
+      <div className="max-h-[584px] overflow-y-auto overflow-x-hidden p-2">
         {workflows.map(workflow => {
           const active = activeWorkflow?.workflowId === workflow.workflowId
           const detailTitle = [
@@ -3447,7 +3447,7 @@ function WorkflowListPanel({
             <div
               key={workflow.workflowId}
               className={[
-                'mb-2 rounded-lg border px-2.5 py-2.5 transition-colors',
+                'mb-2 min-w-0 rounded-lg border px-2.5 py-2.5 transition-colors',
                 active
                   ? 'border-[var(--color-accent)] bg-[var(--color-accent-muted)]'
                   : 'border-[var(--color-border-muted)] hover:bg-[var(--color-bg-muted)]',
@@ -3466,20 +3466,20 @@ function WorkflowListPanel({
                   <Eye className="h-3.5 w-3.5" />
                 </button>
               </div>
-              <div className="mt-2 flex items-center gap-1">
-                <Button size="sm" variant="ghost" className="px-1.5" onClick={() => onOpenWorkflow(workflow)}>
+              <div className="mt-2 grid grid-cols-2 gap-1">
+                <Button size="sm" variant="ghost" className="h-7 min-w-0 justify-start px-2 text-[11px]" onClick={() => onOpenWorkflow(workflow)}>
                   <Pencil className="h-3.5 w-3.5" />
                   打开
                 </Button>
-                <Button size="sm" variant="ghost" className="px-1.5" onClick={() => onDuplicate(workflow)} loading={actionBusy === `duplicate:${workflow.workflowId}`}>
+                <Button size="sm" variant="ghost" className="h-7 min-w-0 justify-start px-2 text-[11px]" onClick={() => onDuplicate(workflow)} loading={actionBusy === `duplicate:${workflow.workflowId}`}>
                   {actionBusy !== `duplicate:${workflow.workflowId}` ? <Copy className="h-3.5 w-3.5" /> : null}
                   复制
                 </Button>
-                <Button size="sm" variant="ghost" className="px-1.5" onClick={() => onExportWorkflow(workflow)}>
+                <Button size="sm" variant="ghost" className="h-7 min-w-0 justify-start px-2 text-[11px]" onClick={() => onExportWorkflow(workflow)}>
                   <Download className="h-3.5 w-3.5" />
                   Trace
                 </Button>
-                <Button size="sm" variant="ghost" className="px-1.5 text-red-500 hover:text-red-600" onClick={() => onDelete(workflow)}>
+                <Button size="sm" variant="ghost" className="h-7 min-w-0 justify-start px-2 text-[11px] text-red-500 hover:text-red-600" onClick={() => onDelete(workflow)}>
                   <Trash2 className="h-3.5 w-3.5" />
                   删除
                 </Button>
@@ -4950,39 +4950,40 @@ function DesignerCanvas({
           </div>
         </div>
 
-        <div
-          ref={canvasRef}
-          tabIndex={0}
-          className={[
-            'relative min-h-[584px] overflow-auto bg-[radial-gradient(circle_at_1px_1px,var(--color-border-muted)_1px,transparent_0)] outline-none [background-size:24px_24px] focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]/30',
-            isCanvasPanning ? 'cursor-grabbing' : 'cursor-grab',
-          ].join(' ')}
-          onDragOver={handleCanvasDragOver}
-          onDrop={handleCanvasDrop}
-          onKeyDown={handleCanvasKeyDown}
-          onPointerDown={handleCanvasPointerDown}
-          onPointerMove={event => {
-            handleCanvasPointerMove(event)
-            handleConnectPointerMove(event)
-          }}
-          onPointerUp={event => {
-            stopCanvasSelection(event)
-            stopCanvasPan(event)
-            handleConnectPointerUp(event)
-          }}
-          onPointerCancel={event => {
-            stopCanvasSelection(event)
-            stopCanvasPan(event)
-            handleConnectPointerCancel(event)
-          }}
-          onWheel={handleCanvasWheel}
-          onScroll={syncCanvasViewport}
-          onClick={event => {
-            if (event.target === canvasRef.current) {
-              clearCanvasSelection()
-            }
-          }}
-        >
+        <div className="relative min-h-[584px]">
+          <div
+            ref={canvasRef}
+            tabIndex={0}
+            className={[
+              'relative min-h-[584px] overflow-auto bg-[radial-gradient(circle_at_1px_1px,var(--color-border-muted)_1px,transparent_0)] outline-none [background-size:24px_24px] focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]/30',
+              isCanvasPanning ? 'cursor-grabbing' : 'cursor-grab',
+            ].join(' ')}
+            onDragOver={handleCanvasDragOver}
+            onDrop={handleCanvasDrop}
+            onKeyDown={handleCanvasKeyDown}
+            onPointerDown={handleCanvasPointerDown}
+            onPointerMove={event => {
+              handleCanvasPointerMove(event)
+              handleConnectPointerMove(event)
+            }}
+            onPointerUp={event => {
+              stopCanvasSelection(event)
+              stopCanvasPan(event)
+              handleConnectPointerUp(event)
+            }}
+            onPointerCancel={event => {
+              stopCanvasSelection(event)
+              stopCanvasPan(event)
+              handleConnectPointerCancel(event)
+            }}
+            onWheel={handleCanvasWheel}
+            onScroll={syncCanvasViewport}
+            onClick={event => {
+              if (event.target === canvasRef.current) {
+                clearCanvasSelection()
+              }
+            }}
+          >
           <div className="pointer-events-none absolute left-3 top-3 z-30 inline-flex rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-2 py-1 text-[11px] font-medium text-[var(--color-text-muted)] shadow-sm">
             {Math.round(canvasZoom * 100)}% · Shift 拖拽框选
           </div>
@@ -5247,6 +5248,7 @@ function DesignerCanvas({
             onReconnect={reconnectEdge}
             onDelete={deleteEdge}
           />
+          </div>
           <CanvasMiniMap
             definition={definition}
             selectedNodeIds={selectedNodeIds}
