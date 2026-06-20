@@ -990,6 +990,162 @@ func (d *SQLiteDAO) DeleteDesignerPlan(planID string) error {
 	return nil
 }
 
+func (d *SQLiteDAO) ListDesignerWorkflowVersions(workflowID string, limit int) ([]DesignerWorkflowVersionRecord, error) {
+	workflowID = strings.TrimSpace(workflowID)
+	if workflowID == "" {
+		return nil, fmt.Errorf("RPA 工作流 ID 不能为空")
+	}
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	rows, err := d.db.Query(`
+		SELECT version_id, workflow_id, version_no, name, remark, status, definition_json, source_version_id, created_at
+		FROM rpa_designer_workflow_versions
+		WHERE workflow_id = ?
+		ORDER BY version_no DESC, created_at DESC
+		LIMIT ?`, workflowID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("查询 Designer 工作流版本失败: %w", err)
+	}
+	defer rows.Close()
+
+	versions := []DesignerWorkflowVersionRecord{}
+	for rows.Next() {
+		version, err := scanDesignerWorkflowVersion(rows)
+		if err != nil {
+			return nil, err
+		}
+		versions = append(versions, *version)
+	}
+	return versions, rows.Err()
+}
+
+func (d *SQLiteDAO) SaveDesignerWorkflowVersion(input DesignerWorkflowVersionInput) (*DesignerWorkflowVersionRecord, error) {
+	normalized, err := normalizeDesignerWorkflowVersionInput(input)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := d.GetWorkflow(normalized.WorkflowID); err != nil {
+		return nil, err
+	}
+
+	tx, err := d.db.Begin()
+	if err != nil {
+		return nil, fmt.Errorf("开启 Designer 工作流版本事务失败: %w", err)
+	}
+	defer tx.Rollback()
+
+	versionNo := 1
+	if err := tx.QueryRow(
+		`SELECT COALESCE(MAX(version_no), 0) + 1 FROM rpa_designer_workflow_versions WHERE workflow_id = ?`,
+		normalized.WorkflowID,
+	).Scan(&versionNo); err != nil {
+		return nil, fmt.Errorf("计算 Designer 工作流版本号失败: %w", err)
+	}
+
+	now := time.Now().Format(time.RFC3339Nano)
+	versionID := "designer-workflow-version-" + uuid.NewString()
+	name := strings.TrimSpace(normalized.Name)
+	if name == "" {
+		name = fmt.Sprintf("%s v%d", designerWorkflowVersionStatusText(normalized.Status), versionNo)
+	}
+
+	_, err = tx.Exec(`
+		INSERT INTO rpa_designer_workflow_versions
+			(version_id, workflow_id, version_no, name, remark, status, definition_json, source_version_id, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		versionID,
+		normalized.WorkflowID,
+		versionNo,
+		name,
+		normalized.Remark,
+		normalized.Status,
+		normalized.DefinitionJSON,
+		normalized.SourceVersionID,
+		now,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("保存 Designer 工作流版本失败: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("提交 Designer 工作流版本事务失败: %w", err)
+	}
+	return d.GetDesignerWorkflowVersion(versionID)
+}
+
+func (d *SQLiteDAO) GetDesignerWorkflowVersion(versionID string) (*DesignerWorkflowVersionRecord, error) {
+	versionID = strings.TrimSpace(versionID)
+	if versionID == "" {
+		return nil, fmt.Errorf("Designer 工作流版本 ID 不能为空")
+	}
+	row := d.db.QueryRow(`
+		SELECT version_id, workflow_id, version_no, name, remark, status, definition_json, source_version_id, created_at
+		FROM rpa_designer_workflow_versions
+		WHERE version_id = ?`, versionID)
+	version, err := scanDesignerWorkflowVersion(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("Designer 工作流版本不存在: %s", versionID)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("查询 Designer 工作流版本失败: %w", err)
+	}
+	return version, nil
+}
+
+func (d *SQLiteDAO) DeleteDesignerWorkflowVersion(versionID string) error {
+	versionID = strings.TrimSpace(versionID)
+	if versionID == "" {
+		return fmt.Errorf("Designer 工作流版本 ID 不能为空")
+	}
+	result, err := d.db.Exec(`DELETE FROM rpa_designer_workflow_versions WHERE version_id = ?`, versionID)
+	if err != nil {
+		return fmt.Errorf("删除 Designer 工作流版本失败: %w", err)
+	}
+	affected, _ := result.RowsAffected()
+	if affected == 0 {
+		return fmt.Errorf("Designer 工作流版本不存在: %s", versionID)
+	}
+	return nil
+}
+
+func (d *SQLiteDAO) RestoreDesignerWorkflowVersion(workflowID string, versionID string) (*Workflow, *DesignerWorkflowVersionRecord, error) {
+	workflowID = strings.TrimSpace(workflowID)
+	if workflowID == "" {
+		return nil, nil, fmt.Errorf("RPA 工作流 ID 不能为空")
+	}
+	version, err := d.GetDesignerWorkflowVersion(versionID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if version.WorkflowID != workflowID {
+		return nil, nil, fmt.Errorf("Designer 工作流版本不属于当前工作流")
+	}
+	current, err := d.GetWorkflow(workflowID)
+	if err != nil {
+		return nil, nil, err
+	}
+	workflow, err := d.UpdateWorkflow(workflowID, WorkflowInput{
+		Name:           current.Name,
+		Remark:         current.Remark,
+		DefinitionJSON: version.DefinitionJSON,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	restored, err := d.SaveDesignerWorkflowVersion(DesignerWorkflowVersionInput{
+		WorkflowID:      workflowID,
+		Name:            "回滚自 " + version.Name,
+		Remark:          current.Remark,
+		Status:          DesignerWorkflowVersionStatusRestored,
+		DefinitionJSON:  version.DefinitionJSON,
+		SourceVersionID: version.VersionID,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return workflow, restored, nil
+}
+
 func (d *SQLiteDAO) ListRunsByTask(taskID string, limit int) ([]Run, error) {
 	taskID = strings.TrimSpace(taskID)
 	if taskID == "" {
@@ -1514,6 +1670,28 @@ func normalizeDesignerPlanInput(input DesignerPlanInput) (DesignerPlanInput, err
 	}, nil
 }
 
+func normalizeDesignerWorkflowVersionInput(input DesignerWorkflowVersionInput) (DesignerWorkflowVersionInput, error) {
+	workflowID := strings.TrimSpace(input.WorkflowID)
+	if workflowID == "" {
+		return DesignerWorkflowVersionInput{}, fmt.Errorf("RPA 工作流 ID 不能为空")
+	}
+	definitionJSON := strings.TrimSpace(input.DefinitionJSON)
+	if definitionJSON == "" {
+		definitionJSON = "{}"
+	}
+	if !json.Valid([]byte(definitionJSON)) {
+		return DesignerWorkflowVersionInput{}, fmt.Errorf("Designer 工作流版本 definition JSON 无效")
+	}
+	return DesignerWorkflowVersionInput{
+		WorkflowID:      workflowID,
+		Name:            strings.TrimSpace(input.Name),
+		Remark:          strings.TrimSpace(input.Remark),
+		Status:          normalizeDesignerWorkflowVersionStatus(input.Status),
+		DefinitionJSON:  definitionJSON,
+		SourceVersionID: strings.TrimSpace(input.SourceVersionID),
+	}, nil
+}
+
 func (d *SQLiteDAO) saveDesignerStorageVersion(input DesignerStorageInput) error {
 	normalized, err := normalizeDesignerStorageInput(input)
 	if err != nil {
@@ -1548,6 +1726,28 @@ func normalizeDesignerRunStatus(value string) string {
 		return "paused"
 	default:
 		return RunStatusRunning
+	}
+}
+
+func normalizeDesignerWorkflowVersionStatus(value string) string {
+	switch strings.TrimSpace(value) {
+	case DesignerWorkflowVersionStatusPublished:
+		return DesignerWorkflowVersionStatusPublished
+	case DesignerWorkflowVersionStatusRestored:
+		return DesignerWorkflowVersionStatusRestored
+	default:
+		return DesignerWorkflowVersionStatusDraft
+	}
+}
+
+func designerWorkflowVersionStatusText(status string) string {
+	switch normalizeDesignerWorkflowVersionStatus(status) {
+	case DesignerWorkflowVersionStatusPublished:
+		return "发布版本"
+	case DesignerWorkflowVersionStatusRestored:
+		return "回滚版本"
+	default:
+		return "草稿版本"
 	}
 }
 
@@ -1970,6 +2170,26 @@ func scanDesignerPlan(s scanner) (*DesignerPlanRecord, error) {
 		return nil, err
 	}
 	return &plan, nil
+}
+
+func scanDesignerWorkflowVersion(s scanner) (*DesignerWorkflowVersionRecord, error) {
+	var version DesignerWorkflowVersionRecord
+	err := s.Scan(
+		&version.VersionID,
+		&version.WorkflowID,
+		&version.VersionNo,
+		&version.Name,
+		&version.Remark,
+		&version.Status,
+		&version.DefinitionJSON,
+		&version.SourceVersionID,
+		&version.CreatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	version.Status = normalizeDesignerWorkflowVersionStatus(version.Status)
+	return &version, nil
 }
 
 func scanRunInstance(s scanner) (*RunInstance, error) {

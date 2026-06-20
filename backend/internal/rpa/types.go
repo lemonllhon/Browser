@@ -25,6 +25,10 @@ const (
 	IntervalUnitMinute = "minute"
 	IntervalUnitHour   = "hour"
 	IntervalUnitDay    = "day"
+
+	DesignerWorkflowVersionStatusDraft     = "draft"
+	DesignerWorkflowVersionStatusPublished = "published"
+	DesignerWorkflowVersionStatusRestored  = "restored"
 )
 
 type Workflow struct {
@@ -237,4 +241,25 @@ type DesignerPlanInput struct {
 	PlanStatus  string
 	TriggerType string
 	TriggerJSON string
+}
+
+type DesignerWorkflowVersionRecord struct {
+	VersionID       string
+	WorkflowID      string
+	VersionNo       int
+	Name            string
+	Remark          string
+	Status          string
+	DefinitionJSON  string
+	SourceVersionID string
+	CreatedAt       string
+}
+
+type DesignerWorkflowVersionInput struct {
+	WorkflowID      string
+	Name            string
+	Remark          string
+	Status          string
+	DefinitionJSON  string
+	SourceVersionID string
 }

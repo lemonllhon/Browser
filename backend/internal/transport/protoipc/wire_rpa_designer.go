@@ -7,32 +7,39 @@ import (
 )
 
 const (
-	MethodRpaDesignerWindowOpen            = "trace.rpa.DesignerWindowOpen"
-	MethodRpaDesignerSessionStart          = "trace.rpa.DesignerSessionStart"
-	MethodRpaDesignerSelectorStart         = "trace.rpa.DesignerSelectorStart"
-	MethodRpaDesignerSelectorResultGet     = "trace.rpa.DesignerSelectorResultGet"
-	MethodRpaDesignerSelectorStop          = "trace.rpa.DesignerSelectorStop"
-	MethodRpaDesignerRun                   = "trace.rpa.DesignerRun"
-	MethodRpaDesignerRunCancel             = "trace.rpa.DesignerRunCancel"
-	MethodRpaDesignerRunHistoryList        = "trace.rpa.DesignerRunHistoryList"
-	MethodRpaDesignerRunHistoryGet         = "trace.rpa.DesignerRunHistoryGet"
-	MethodRpaDesignerRunHistoryPrune       = "trace.rpa.DesignerRunHistoryPrune"
-	MethodRpaDesignerStorageSnapshotGet    = "trace.rpa.DesignerStorageSnapshotGet"
-	MethodRpaDesignerStorageSnapshotSave   = "trace.rpa.DesignerStorageSnapshotSave"
-	MethodRpaDesignerStorageVersionList    = "trace.rpa.DesignerStorageVersionList"
-	MethodRpaDesignerStorageVersionRestore = "trace.rpa.DesignerStorageVersionRestore"
-	MethodRpaDesignerStorageVersionPrune   = "trace.rpa.DesignerStorageVersionPrune"
-	MethodRpaDesignerSettingsGet           = "trace.rpa.DesignerSettingsGet"
-	MethodRpaDesignerSettingsSave          = "trace.rpa.DesignerSettingsSave"
-	MethodRpaDesignerPackageList           = "trace.rpa.DesignerPackageList"
-	MethodRpaDesignerPackageSave           = "trace.rpa.DesignerPackageSave"
-	MethodRpaDesignerPackageCopy           = "trace.rpa.DesignerPackageCopy"
-	MethodRpaDesignerPackageDelete         = "trace.rpa.DesignerPackageDelete"
-	MethodRpaDesignerPlanList              = "trace.rpa.DesignerPlanList"
-	MethodRpaDesignerPlanSave              = "trace.rpa.DesignerPlanSave"
-	MethodRpaDesignerPlanCopy              = "trace.rpa.DesignerPlanCopy"
-	MethodRpaDesignerPlanDelete            = "trace.rpa.DesignerPlanDelete"
-	EventRpaDesignerRun                    = "rpa:designer:run-event"
+	MethodRpaDesignerWindowOpen             = "trace.rpa.DesignerWindowOpen"
+	MethodRpaDesignerSessionStart           = "trace.rpa.DesignerSessionStart"
+	MethodRpaDesignerSelectorStart          = "trace.rpa.DesignerSelectorStart"
+	MethodRpaDesignerSelectorResultGet      = "trace.rpa.DesignerSelectorResultGet"
+	MethodRpaDesignerSelectorStop           = "trace.rpa.DesignerSelectorStop"
+	MethodRpaDesignerRecorderStart          = "trace.rpa.DesignerRecorderStart"
+	MethodRpaDesignerRecorderResultGet      = "trace.rpa.DesignerRecorderResultGet"
+	MethodRpaDesignerRecorderStop           = "trace.rpa.DesignerRecorderStop"
+	MethodRpaDesignerRun                    = "trace.rpa.DesignerRun"
+	MethodRpaDesignerRunCancel              = "trace.rpa.DesignerRunCancel"
+	MethodRpaDesignerRunHistoryList         = "trace.rpa.DesignerRunHistoryList"
+	MethodRpaDesignerRunHistoryGet          = "trace.rpa.DesignerRunHistoryGet"
+	MethodRpaDesignerRunHistoryPrune        = "trace.rpa.DesignerRunHistoryPrune"
+	MethodRpaDesignerStorageSnapshotGet     = "trace.rpa.DesignerStorageSnapshotGet"
+	MethodRpaDesignerStorageSnapshotSave    = "trace.rpa.DesignerStorageSnapshotSave"
+	MethodRpaDesignerStorageVersionList     = "trace.rpa.DesignerStorageVersionList"
+	MethodRpaDesignerStorageVersionRestore  = "trace.rpa.DesignerStorageVersionRestore"
+	MethodRpaDesignerStorageVersionPrune    = "trace.rpa.DesignerStorageVersionPrune"
+	MethodRpaDesignerSettingsGet            = "trace.rpa.DesignerSettingsGet"
+	MethodRpaDesignerSettingsSave           = "trace.rpa.DesignerSettingsSave"
+	MethodRpaDesignerPackageList            = "trace.rpa.DesignerPackageList"
+	MethodRpaDesignerPackageSave            = "trace.rpa.DesignerPackageSave"
+	MethodRpaDesignerPackageCopy            = "trace.rpa.DesignerPackageCopy"
+	MethodRpaDesignerPackageDelete          = "trace.rpa.DesignerPackageDelete"
+	MethodRpaDesignerPlanList               = "trace.rpa.DesignerPlanList"
+	MethodRpaDesignerPlanSave               = "trace.rpa.DesignerPlanSave"
+	MethodRpaDesignerPlanCopy               = "trace.rpa.DesignerPlanCopy"
+	MethodRpaDesignerPlanDelete             = "trace.rpa.DesignerPlanDelete"
+	MethodRpaDesignerWorkflowVersionList    = "trace.rpa.DesignerWorkflowVersionList"
+	MethodRpaDesignerWorkflowVersionSave    = "trace.rpa.DesignerWorkflowVersionSave"
+	MethodRpaDesignerWorkflowVersionRestore = "trace.rpa.DesignerWorkflowVersionRestore"
+	MethodRpaDesignerWorkflowVersionDelete  = "trace.rpa.DesignerWorkflowVersionDelete"
+	EventRpaDesignerRun                     = "rpa:designer:run-event"
 )
 
 type RpaDesignerWindowOpenRequest struct {
@@ -156,6 +163,29 @@ type RpaDesignerPlanIDRequest struct {
 	PlanID string
 }
 
+type RpaDesignerWorkflowVersionListRequest struct {
+	WorkflowID string
+	Limit      int32
+}
+
+type RpaDesignerWorkflowVersionSaveRequest struct {
+	WorkflowID      string
+	Name            string
+	Remark          string
+	Status          string
+	DefinitionJSON  string
+	SourceVersionID string
+}
+
+type RpaDesignerWorkflowVersionRestoreRequest struct {
+	WorkflowID string
+	VersionID  string
+}
+
+type RpaDesignerWorkflowVersionIDRequest struct {
+	VersionID string
+}
+
 type RpaDesignerJSONResponse struct {
 	ResultJSON string
 }
@@ -173,20 +203,30 @@ type RpaDesignerSessionInfo struct {
 	Title          string
 	Connected      bool
 	SelectorActive bool
+	RecorderActive bool
 }
 
 type RpaElementSelectorResult struct {
-	Picked           bool
-	TagName          string
-	Text             string
-	CSSSelector      string
-	XPath            string
-	Attributes       map[string]string
-	FrameURL         string
-	PageURL          string
-	PageTitle        string
-	BoundingRectJSON string
-	CandidatesJSON   string
+	Picked             bool
+	TagName            string
+	Text               string
+	CSSSelector        string
+	XPath              string
+	Attributes         map[string]string
+	FrameURL           string
+	PageURL            string
+	PageTitle          string
+	BoundingRectJSON   string
+	CandidatesJSON     string
+	FramePathJSON      string
+	ShadowPathJSON     string
+	SelectorActionJSON string
+	StabilityScore     int32
+	TargetID           string
+	TargetURL          string
+	TargetTitle        string
+	TargetType         string
+	CoordinateSpace    string
 }
 
 func EncodeRpaDesignerWindowOpenRequest(message RpaDesignerWindowOpenRequest) []byte {
@@ -882,6 +922,137 @@ func DecodeRpaDesignerPlanIDRequest(payload []byte) (RpaDesignerPlanIDRequest, e
 	return result, nil
 }
 
+func EncodeRpaDesignerWorkflowVersionListRequest(message RpaDesignerWorkflowVersionListRequest) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.WorkflowID)
+	out = appendInt32Field(out, 2, message.Limit)
+	return out
+}
+
+func DecodeRpaDesignerWorkflowVersionListRequest(payload []byte) (RpaDesignerWorkflowVersionListRequest, error) {
+	var result RpaDesignerWorkflowVersionListRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.WorkflowID = text
+			return err
+		case 2:
+			number, err := consumeVarintValue(wireType, value)
+			result.Limit = int32(number)
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaDesignerWorkflowVersionListRequest{}, fmt.Errorf("decode rpa designer workflow version list request: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaDesignerWorkflowVersionSaveRequest(message RpaDesignerWorkflowVersionSaveRequest) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.WorkflowID)
+	out = appendStringField(out, 2, message.Name)
+	out = appendStringField(out, 3, message.Remark)
+	out = appendStringField(out, 4, message.Status)
+	out = appendStringField(out, 5, message.DefinitionJSON)
+	out = appendStringField(out, 6, message.SourceVersionID)
+	return out
+}
+
+func DecodeRpaDesignerWorkflowVersionSaveRequest(payload []byte) (RpaDesignerWorkflowVersionSaveRequest, error) {
+	var result RpaDesignerWorkflowVersionSaveRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.WorkflowID = text
+			return err
+		case 2:
+			text, err := consumeStringValue(wireType, value)
+			result.Name = text
+			return err
+		case 3:
+			text, err := consumeStringValue(wireType, value)
+			result.Remark = text
+			return err
+		case 4:
+			text, err := consumeStringValue(wireType, value)
+			result.Status = text
+			return err
+		case 5:
+			text, err := consumeStringValue(wireType, value)
+			result.DefinitionJSON = text
+			return err
+		case 6:
+			text, err := consumeStringValue(wireType, value)
+			result.SourceVersionID = text
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaDesignerWorkflowVersionSaveRequest{}, fmt.Errorf("decode rpa designer workflow version save request: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaDesignerWorkflowVersionRestoreRequest(message RpaDesignerWorkflowVersionRestoreRequest) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.WorkflowID)
+	out = appendStringField(out, 2, message.VersionID)
+	return out
+}
+
+func DecodeRpaDesignerWorkflowVersionRestoreRequest(payload []byte) (RpaDesignerWorkflowVersionRestoreRequest, error) {
+	var result RpaDesignerWorkflowVersionRestoreRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.WorkflowID = text
+			return err
+		case 2:
+			text, err := consumeStringValue(wireType, value)
+			result.VersionID = text
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaDesignerWorkflowVersionRestoreRequest{}, fmt.Errorf("decode rpa designer workflow version restore request: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaDesignerWorkflowVersionIDRequest(message RpaDesignerWorkflowVersionIDRequest) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.VersionID)
+	return out
+}
+
+func DecodeRpaDesignerWorkflowVersionIDRequest(payload []byte) (RpaDesignerWorkflowVersionIDRequest, error) {
+	var result RpaDesignerWorkflowVersionIDRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.VersionID = text
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaDesignerWorkflowVersionIDRequest{}, fmt.Errorf("decode rpa designer workflow version id request: %w", err)
+	}
+	return result, nil
+}
+
 func EncodeRpaDesignerJSONResponse(message RpaDesignerJSONResponse) []byte {
 	var out []byte
 	out = appendStringField(out, 1, message.ResultJSON)
@@ -940,6 +1111,7 @@ func EncodeRpaDesignerSessionInfo(message RpaDesignerSessionInfo) []byte {
 	out = appendStringField(out, 6, message.Title)
 	out = appendBoolField(out, 7, message.Connected)
 	out = appendBoolField(out, 8, message.SelectorActive)
+	out = appendBoolField(out, 9, message.RecorderActive)
 	return out
 }
 
@@ -979,6 +1151,10 @@ func DecodeRpaDesignerSessionInfo(payload []byte) (RpaDesignerSessionInfo, error
 			value, err := consumeBoolValue(wireType, value)
 			result.SelectorActive = value
 			return err
+		case 9:
+			value, err := consumeBoolValue(wireType, value)
+			result.RecorderActive = value
+			return err
 		default:
 			return nil
 		}
@@ -1004,6 +1180,15 @@ func EncodeRpaElementSelectorResult(message RpaElementSelectorResult) []byte {
 	out = appendStringField(out, 9, message.PageTitle)
 	out = appendStringField(out, 10, message.BoundingRectJSON)
 	out = appendStringField(out, 11, message.CandidatesJSON)
+	out = appendStringField(out, 12, message.FramePathJSON)
+	out = appendStringField(out, 13, message.ShadowPathJSON)
+	out = appendStringField(out, 14, message.SelectorActionJSON)
+	out = appendInt32Field(out, 15, message.StabilityScore)
+	out = appendStringField(out, 16, message.TargetID)
+	out = appendStringField(out, 17, message.TargetURL)
+	out = appendStringField(out, 18, message.TargetTitle)
+	out = appendStringField(out, 19, message.TargetType)
+	out = appendStringField(out, 20, message.CoordinateSpace)
 	return out
 }
 
@@ -1063,6 +1248,42 @@ func DecodeRpaElementSelectorResult(payload []byte) (RpaElementSelectorResult, e
 		case 11:
 			text, err := consumeStringValue(wireType, value)
 			result.CandidatesJSON = text
+			return err
+		case 12:
+			text, err := consumeStringValue(wireType, value)
+			result.FramePathJSON = text
+			return err
+		case 13:
+			text, err := consumeStringValue(wireType, value)
+			result.ShadowPathJSON = text
+			return err
+		case 14:
+			text, err := consumeStringValue(wireType, value)
+			result.SelectorActionJSON = text
+			return err
+		case 15:
+			number, err := consumeVarintValue(wireType, value)
+			result.StabilityScore = int32(number)
+			return err
+		case 16:
+			text, err := consumeStringValue(wireType, value)
+			result.TargetID = text
+			return err
+		case 17:
+			text, err := consumeStringValue(wireType, value)
+			result.TargetURL = text
+			return err
+		case 18:
+			text, err := consumeStringValue(wireType, value)
+			result.TargetTitle = text
+			return err
+		case 19:
+			text, err := consumeStringValue(wireType, value)
+			result.TargetType = text
+			return err
+		case 20:
+			text, err := consumeStringValue(wireType, value)
+			result.CoordinateSpace = text
 			return err
 		default:
 			return nil

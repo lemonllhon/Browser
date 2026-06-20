@@ -3,6 +3,7 @@ package backend
 import (
 	"ant-chrome/backend/internal/rpa"
 	"ant-chrome/backend/internal/transport/protoipc"
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/aes"
@@ -12,12 +13,16 @@ import (
 	"encoding/base64"
 	"encoding/csv"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
+	"mime/multipart"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -25,6 +30,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
+
+	"github.com/gorilla/websocket"
 )
 
 type RpaDesignerSessionStartInput struct {
@@ -140,6 +148,29 @@ type RpaDesignerPlanIDInput struct {
 	PlanID string `json:"planId"`
 }
 
+type RpaDesignerWorkflowVersionListInput struct {
+	WorkflowID string `json:"workflowId"`
+	Limit      int    `json:"limit"`
+}
+
+type RpaDesignerWorkflowVersionSaveInput struct {
+	WorkflowID      string `json:"workflowId"`
+	Name            string `json:"name"`
+	Remark          string `json:"remark"`
+	Status          string `json:"status"`
+	DefinitionJSON  string `json:"definitionJson"`
+	SourceVersionID string `json:"sourceVersionId"`
+}
+
+type RpaDesignerWorkflowVersionRestoreInput struct {
+	WorkflowID string `json:"workflowId"`
+	VersionID  string `json:"versionId"`
+}
+
+type RpaDesignerWorkflowVersionIDInput struct {
+	VersionID string `json:"versionId"`
+}
+
 type RpaDesignerWindowOpenInput struct {
 	WorkflowID string `json:"workflowId"`
 }
@@ -157,6 +188,7 @@ type RpaDesignerSessionInfo struct {
 	Title          string `json:"title"`
 	Connected      bool   `json:"connected"`
 	SelectorActive bool   `json:"selectorActive"`
+	RecorderActive bool   `json:"recorderActive"`
 }
 
 type RpaElementSelectorResult struct {
@@ -169,8 +201,22 @@ type RpaElementSelectorResult struct {
 	FrameURL           string            `json:"frameUrl"`
 	PageURL            string            `json:"pageUrl"`
 	PageTitle          string            `json:"pageTitle"`
+	TargetID           string            `json:"targetId"`
+	TargetURL          string            `json:"targetUrl"`
+	TargetTitle        string            `json:"targetTitle"`
+	TargetType         string            `json:"targetType"`
+	CoordinateSpace    string            `json:"coordinateSpace"`
 	BoundingRect       map[string]any    `json:"boundingRect"`
 	SelectorCandidates []map[string]any  `json:"selectorCandidates"`
+	FramePath          []map[string]any  `json:"framePath"`
+	ShadowPath         []map[string]any  `json:"shadowPath"`
+	SelectorAction     map[string]any    `json:"selectorAction"`
+	StabilityScore     int               `json:"stabilityScore"`
+}
+
+type RpaDesignerRecorderResult struct {
+	Active bool             `json:"active"`
+	Events []map[string]any `json:"events"`
 }
 
 type RpaDesignerRunResult struct {
@@ -313,6 +359,39 @@ type RpaDesignerPlanListResult struct {
 	Plans []RpaDesignerPlanItem `json:"plans"`
 }
 
+type RpaDesignerWorkflowVersionItem struct {
+	VersionID       string `json:"versionId"`
+	WorkflowID      string `json:"workflowId"`
+	VersionNo       int    `json:"versionNo"`
+	Name            string `json:"name"`
+	Remark          string `json:"remark"`
+	Status          string `json:"status"`
+	DefinitionJSON  string `json:"definitionJson"`
+	SourceVersionID string `json:"sourceVersionId"`
+	NodeCount       int    `json:"nodeCount"`
+	EdgeCount       int    `json:"edgeCount"`
+	DefinitionSize  int    `json:"definitionSize"`
+	CreatedAt       string `json:"createdAt"`
+}
+
+type RpaDesignerWorkflowVersionListResult struct {
+	Versions []RpaDesignerWorkflowVersionItem `json:"versions"`
+}
+
+type RpaDesignerWorkflowVersionRestoreResult struct {
+	Workflow RpaDesignerWorkflowSnapshot    `json:"workflow"`
+	Version  RpaDesignerWorkflowVersionItem `json:"version"`
+}
+
+type RpaDesignerWorkflowSnapshot struct {
+	WorkflowID     string `json:"workflowId"`
+	Name           string `json:"name"`
+	Remark         string `json:"remark"`
+	DefinitionJSON string `json:"definitionJson"`
+	CreatedAt      string `json:"createdAt"`
+	UpdatedAt      string `json:"updatedAt"`
+}
+
 type rpaDesignerWorkflowDefinition struct {
 	SchemaVersion int                       `json:"schemaVersion"`
 	Nodes         []rpaDesignerWorkflowNode `json:"nodes"`
@@ -350,12 +429,64 @@ type rpaDesignerRunContext struct {
 }
 
 type rpaDesignerTargetSession struct {
-	ProfileID      string
-	ProfileName    string
+	ProfileID             string
+	ProfileName           string
+	DebugPort             int
+	Target                windowSyncTarget
+	TargetURL             string
+	SelectorActive        bool
+	SelectorTargets       map[string]rpaDesignerSelectorTargetScript
+	RecorderActive        bool
+	RecorderScriptID      string
+	RecorderTargetScripts map[string]rpaDesignerRecorderTargetScript
+}
+
+type rpaDesignerSelectorTargetScript struct {
+	TargetID       string
+	TargetType     string
+	WebSocketURL   string
 	DebugPort      int
-	Target         windowSyncTarget
-	TargetURL      string
-	SelectorActive bool
+	BrowserSession bool
+	URL            string
+	Title          string
+}
+
+type rpaDesignerRecorderTargetScript struct {
+	TargetID       string
+	TargetType     string
+	WebSocketURL   string
+	DebugPort      int
+	BrowserSession bool
+	ScriptID       string
+	URL            string
+	Title          string
+}
+
+type rpaDesignerFrameViewportOffset struct {
+	Matched       bool
+	X             float64
+	Y             float64
+	Width         float64
+	Height        float64
+	ParentScrollX float64
+	ParentScrollY float64
+	FrameID       string
+	FrameURL      string
+	FrameTitle    string
+	ParentURL     string
+	ParentTitle   string
+	Selector      string
+	Src           string
+	Source        string
+}
+
+type rpaDesignerRecorderDownloadMonitor struct {
+	profileID   string
+	debugPort   int
+	cancel      context.CancelFunc
+	mu          sync.Mutex
+	events      []map[string]any
+	eventByGUID map[string]map[string]any
 }
 
 var rpaDesignerSessions = struct {
@@ -363,6 +494,13 @@ var rpaDesignerSessions = struct {
 	sessions map[string]rpaDesignerTargetSession
 }{
 	sessions: make(map[string]rpaDesignerTargetSession),
+}
+
+var rpaDesignerRecorderDownloadMonitors = struct {
+	mu       sync.Mutex
+	monitors map[string]*rpaDesignerRecorderDownloadMonitor
+}{
+	monitors: make(map[string]*rpaDesignerRecorderDownloadMonitor),
 }
 
 var rpaDesignerActiveRuns = struct {
@@ -459,14 +597,18 @@ func (a *App) RpaDesignerSelectorStart(input RpaDesignerProfileInput) (*RpaDesig
 	if err != nil {
 		return nil, err
 	}
-	if _, err := cdpEvaluateRpaDesignerScript(session.Target.WebSocketURL, rpaElementSelectorInjectionScript()); err != nil {
+	script := rpaElementSelectorInjectionScript()
+	if count, err := rpaDesignerSelectorSyncTargets(&session, script); err != nil || count == 0 {
 		invalidatePageWebSocketTargets(session.DebugPort)
 		refreshed, refreshErr := a.ensureRpaDesignerInjectableTarget(session)
 		if refreshErr != nil {
 			return nil, fmt.Errorf("选择器脚本注入失败，且刷新目标页失败：%v；原始错误：%w", refreshErr, err)
 		}
 		session = refreshed
-		if _, retryErr := cdpEvaluateRpaDesignerScript(session.Target.WebSocketURL, rpaElementSelectorInjectionScript()); retryErr != nil {
+		if retryCount, retryErr := rpaDesignerSelectorSyncTargets(&session, script); retryErr != nil || retryCount == 0 {
+			if retryErr == nil {
+				retryErr = fmt.Errorf("没有可注入 target")
+			}
 			return nil, fmt.Errorf("选择器脚本注入失败（target=%s）：%w", session.Target.Url, retryErr)
 		}
 	}
@@ -480,17 +622,12 @@ func (a *App) RpaDesignerSelectorResultGet(input RpaDesignerProfileInput) (*RpaE
 	if err != nil {
 		return nil, err
 	}
-	result, err := cdpCallWebSocket(session.Target.WebSocketURL, "Runtime.evaluate", map[string]any{
-		"expression":    `window.__lemonRpaSelectorResult || { picked: false }`,
-		"awaitPromise":  false,
-		"returnByValue": true,
-	})
-	if err != nil {
-		return nil, err
+	if session.SelectorActive {
+		_, _ = rpaDesignerSelectorSyncTargets(&session, rpaElementSelectorInjectionScript())
 	}
-	value, _ := runtimeEvaluateValue(result).(map[string]any)
-	selectorResult := rpaElementSelectorResultFromMap(value)
+	selectorResult := rpaDesignerSelectorCollectResult(&session)
 	if selectorResult.Picked {
+		rpaDesignerSelectorStopTargets(&session)
 		session.SelectorActive = false
 		storeRpaDesignerSession(session)
 	}
@@ -502,14 +639,1416 @@ func (a *App) RpaDesignerSelectorStop(input RpaDesignerProfileInput) (*RpaDesign
 	if err != nil {
 		return nil, err
 	}
-	_, _ = cdpCallWebSocket(session.Target.WebSocketURL, "Runtime.evaluate", map[string]any{
-		"expression":    `window.__lemonRpaSelectorStop && window.__lemonRpaSelectorStop(); true`,
-		"awaitPromise":  false,
-		"returnByValue": true,
-	})
+	rpaDesignerSelectorStopTargets(&session)
 	session.SelectorActive = false
 	storeRpaDesignerSession(session)
 	return rpaDesignerSessionInfo(session), nil
+}
+
+func rpaDesignerSelectorSyncTargets(session *rpaDesignerTargetSession, script string) (int, error) {
+	if session == nil || session.DebugPort <= 0 {
+		return 0, fmt.Errorf("CDP debug port 无效")
+	}
+	targets, err := rpaDesignerDiscoverInjectableTargets(session, true)
+	if err != nil {
+		return 0, err
+	}
+	count := 0
+	var lastErr error
+	for _, target := range targets {
+		if err := rpaDesignerSelectorInjectTarget(session, target, script); err != nil {
+			lastErr = err
+			continue
+		}
+		count++
+	}
+	if count == 0 && lastErr != nil {
+		return 0, lastErr
+	}
+	return count, nil
+}
+
+func rpaDesignerSelectorInjectTarget(session *rpaDesignerTargetSession, target windowSyncTarget, script string) error {
+	if session == nil {
+		return fmt.Errorf("选择器会话为空")
+	}
+	if !rpaDesignerTargetInjectable(target) {
+		return fmt.Errorf("target 不可注入: %s", target.Url)
+	}
+	key := rpaDesignerTargetKey(target)
+	if key == "" {
+		return fmt.Errorf("target ID 为空")
+	}
+	if session.SelectorTargets == nil {
+		session.SelectorTargets = make(map[string]rpaDesignerSelectorTargetScript)
+	}
+	if current, ok := session.SelectorTargets[key]; ok && current.BrowserSession == target.BrowserSession && strings.TrimSpace(current.WebSocketURL) == strings.TrimSpace(target.WebSocketURL) {
+		current.URL = target.Url
+		current.Title = target.Title
+		current.TargetType = target.Type
+		session.SelectorTargets[key] = current
+		return nil
+	}
+	if _, err := rpaDesignerEvaluateScriptOnTarget(session.DebugPort, target, script); err != nil {
+		return err
+	}
+	session.SelectorTargets[key] = rpaDesignerSelectorTargetScript{
+		TargetID:       strings.TrimSpace(target.Id),
+		TargetType:     strings.TrimSpace(target.Type),
+		WebSocketURL:   strings.TrimSpace(target.WebSocketURL),
+		DebugPort:      session.DebugPort,
+		BrowserSession: target.BrowserSession,
+		URL:            target.Url,
+		Title:          target.Title,
+	}
+	if target.Id == session.Target.Id || strings.TrimSpace(session.Target.Id) == "" {
+		session.Target = target
+		session.TargetURL = target.Url
+	}
+	return nil
+}
+
+func rpaDesignerSelectorCollectResult(session *rpaDesignerTargetSession) *RpaElementSelectorResult {
+	if session == nil {
+		return &RpaElementSelectorResult{}
+	}
+	if session.SelectorTargets == nil {
+		session.SelectorTargets = make(map[string]rpaDesignerSelectorTargetScript)
+	}
+	for key, target := range session.SelectorTargets {
+		result, err := rpaDesignerCallSelectorTargetScript(target, "Runtime.evaluate", map[string]any{
+			"expression":    `window.__lemonRpaSelectorResult || { picked: false }`,
+			"awaitPromise":  false,
+			"returnByValue": true,
+		})
+		if err != nil {
+			delete(session.SelectorTargets, key)
+			continue
+		}
+		value, _ := runtimeEvaluateValue(result).(map[string]any)
+		selectorResult := rpaElementSelectorResultFromMap(value)
+		if selectorResult.Picked {
+			selectorResult.TargetID = firstNonEmptyString(target.TargetID, key)
+			selectorResult.TargetURL = target.URL
+			selectorResult.TargetTitle = target.Title
+			selectorResult.TargetType = target.TargetType
+			if target.BrowserSession {
+				selectorResult.CoordinateSpace = "target-viewport"
+			}
+			if selectorResult.CoordinateSpace == "" {
+				selectorResult.CoordinateSpace = "page-viewport"
+			}
+			rpaDesignerSelectorSynthesizeFrameCoordinates(session, selectorResult, target)
+			return selectorResult
+		}
+	}
+	return &RpaElementSelectorResult{}
+}
+
+func rpaDesignerSelectorStopTargets(session *rpaDesignerTargetSession) {
+	if session == nil {
+		return
+	}
+	stopExpression := `window.__lemonRpaSelectorStop && window.__lemonRpaSelectorStop(); true`
+	for key, target := range session.SelectorTargets {
+		_, _ = rpaDesignerCallSelectorTargetScript(target, "Runtime.evaluate", map[string]any{
+			"expression":    stopExpression,
+			"awaitPromise":  false,
+			"returnByValue": true,
+		})
+		delete(session.SelectorTargets, key)
+	}
+	session.SelectorTargets = make(map[string]rpaDesignerSelectorTargetScript)
+}
+
+func (a *App) RpaDesignerRecorderStart(input RpaDesignerProfileInput) (*RpaDesignerSessionInfo, error) {
+	session, err := a.rpaDesignerSessionForProfile(input.ProfileID)
+	if err != nil {
+		return nil, err
+	}
+	session, err = a.ensureRpaDesignerInjectableTarget(session)
+	if err != nil {
+		return nil, err
+	}
+	script := rpaDesignerRecorderInjectionScript()
+	_, _ = rpaDesignerRecorderCollectFromTargets(&session, true)
+	rpaDesignerRecorderRemoveTargetScripts(&session)
+	if err := rpaDesignerRecorderInjectTarget(&session, session.Target, script); err != nil {
+		invalidatePageWebSocketTargets(session.DebugPort)
+		refreshed, refreshErr := a.ensureRpaDesignerInjectableTarget(session)
+		if refreshErr != nil {
+			return nil, fmt.Errorf("录制器脚本注入失败，且刷新目标页失败：%v；原始错误：%w", refreshErr, err)
+		}
+		session = refreshed
+		rpaDesignerRecorderRemoveTargetScripts(&session)
+		if retryErr := rpaDesignerRecorderInjectTarget(&session, session.Target, script); retryErr != nil {
+			return nil, fmt.Errorf("录制器脚本注入失败（target=%s）：%w", session.Target.Url, retryErr)
+		}
+	}
+	rpaDesignerRecorderSyncTargets(&session, script)
+	session.RecorderActive = true
+	rpaDesignerRecorderDownloadMonitorStart(session.ProfileID, session.DebugPort)
+	storeRpaDesignerSession(session)
+	return rpaDesignerSessionInfo(session), nil
+}
+
+func (a *App) RpaDesignerRecorderResultGet(input RpaDesignerProfileInput) (*RpaDesignerRecorderResult, error) {
+	session, err := a.rpaDesignerSessionForProfile(input.ProfileID)
+	if err != nil {
+		return nil, err
+	}
+	if session.RecorderActive {
+		rpaDesignerRecorderSyncTargets(&session, rpaDesignerRecorderInjectionScript())
+		rpaDesignerRecorderDownloadMonitorStart(session.ProfileID, session.DebugPort)
+	}
+	active, events := rpaDesignerRecorderCollectFromTargets(&session, false)
+	events = append(events, rpaDesignerRecorderDownloadMonitorEvents(session.ProfileID)...)
+	rpaDesignerRecorderSortEvents(events)
+	session.RecorderActive = active
+	storeRpaDesignerSession(session)
+	return &RpaDesignerRecorderResult{
+		Active: active,
+		Events: events,
+	}, nil
+}
+
+func (a *App) RpaDesignerRecorderStop(input RpaDesignerProfileInput) (*RpaDesignerRecorderResult, error) {
+	session, err := a.rpaDesignerSessionForProfile(input.ProfileID)
+	if err != nil {
+		return nil, err
+	}
+	if session.RecorderActive {
+		rpaDesignerRecorderSyncTargets(&session, rpaDesignerRecorderInjectionScript())
+	}
+	_, events := rpaDesignerRecorderCollectFromTargets(&session, true)
+	events = append(events, rpaDesignerRecorderDownloadMonitorStop(session.ProfileID)...)
+	rpaDesignerRecorderSortEvents(events)
+	rpaDesignerRecorderRemoveTargetScripts(&session)
+	session.RecorderActive = false
+	storeRpaDesignerSession(session)
+	return &RpaDesignerRecorderResult{
+		Active: false,
+		Events: events,
+	}, nil
+}
+
+func rpaDesignerRecorderSyncTargets(session *rpaDesignerTargetSession, script string) {
+	if session == nil || session.DebugPort <= 0 {
+		return
+	}
+	targets, err := rpaDesignerRecorderDiscoverTargets(session)
+	if err != nil {
+		return
+	}
+	for _, target := range targets {
+		if err := rpaDesignerRecorderInjectTarget(session, target, script); err != nil {
+			continue
+		}
+	}
+}
+
+func rpaDesignerRecorderDiscoverTargets(session *rpaDesignerTargetSession) ([]windowSyncTarget, error) {
+	return rpaDesignerDiscoverInjectableTargets(session, true)
+}
+
+func rpaDesignerDiscoverInjectableTargets(session *rpaDesignerTargetSession, includeIframes bool) ([]windowSyncTarget, error) {
+	if session == nil || session.DebugPort <= 0 {
+		return nil, fmt.Errorf("CDP debug port 无效")
+	}
+	invalidatePageWebSocketTargets(session.DebugPort)
+	targets, err := rpaDesignerFetchCDPTargets(session.DebugPort, includeIframes)
+	if err != nil {
+		if rpaDesignerTargetInjectable(session.Target) {
+			return []windowSyncTarget{session.Target}, nil
+		}
+		return nil, err
+	}
+	out := make([]windowSyncTarget, 0, len(targets)+1)
+	seen := make(map[string]bool, len(targets)+1)
+	appendTarget := func(target windowSyncTarget) {
+		if !rpaDesignerTargetInjectable(target) {
+			return
+		}
+		key := rpaDesignerTargetKey(target)
+		if key == "" || seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, target)
+	}
+	appendTarget(session.Target)
+	for _, target := range targets {
+		appendTarget(target)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("运行中的实例没有可录制页面")
+	}
+	if !rpaDesignerTargetInjectable(session.Target) || (strings.TrimSpace(session.Target.WebSocketURL) == "" && !session.Target.BrowserSession) {
+		selected := out[0]
+		for _, target := range out {
+			if strings.EqualFold(strings.TrimSpace(target.Type), "page") {
+				selected = target
+				break
+			}
+		}
+		session.Target = selected
+		session.TargetURL = selected.Url
+	}
+	return out, nil
+}
+
+func rpaDesignerRecorderInjectTarget(session *rpaDesignerTargetSession, target windowSyncTarget, script string) error {
+	if session == nil {
+		return fmt.Errorf("录制会话为空")
+	}
+	if !rpaDesignerTargetInjectable(target) {
+		return fmt.Errorf("target 不可注入: %s", target.Url)
+	}
+	key := rpaDesignerTargetKey(target)
+	if key == "" {
+		return fmt.Errorf("target ID 为空")
+	}
+	if session.RecorderTargetScripts == nil {
+		session.RecorderTargetScripts = make(map[string]rpaDesignerRecorderTargetScript)
+	}
+	if current, ok := session.RecorderTargetScripts[key]; ok && current.BrowserSession == target.BrowserSession && strings.TrimSpace(current.WebSocketURL) == strings.TrimSpace(target.WebSocketURL) {
+		current.URL = target.Url
+		current.Title = target.Title
+		current.TargetType = target.Type
+		session.RecorderTargetScripts[key] = current
+		return nil
+	}
+	if current, ok := session.RecorderTargetScripts[key]; ok && strings.TrimSpace(current.ScriptID) != "" && strings.TrimSpace(current.WebSocketURL) != "" {
+		_, _ = cdpCallWebSocket(current.WebSocketURL, "Page.removeScriptToEvaluateOnNewDocument", map[string]any{"identifier": current.ScriptID})
+	}
+	scriptID := ""
+	if result, err := rpaDesignerCallTarget(session.DebugPort, target, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": script}); err == nil {
+		scriptID = strings.TrimSpace(stringFromAny(result["identifier"]))
+	}
+	if _, err := rpaDesignerEvaluateScriptOnTarget(session.DebugPort, target, script); err != nil {
+		if scriptID != "" {
+			_, _ = rpaDesignerCallTarget(session.DebugPort, target, "Page.removeScriptToEvaluateOnNewDocument", map[string]any{"identifier": scriptID})
+		}
+		return err
+	}
+	session.RecorderTargetScripts[key] = rpaDesignerRecorderTargetScript{
+		TargetID:       strings.TrimSpace(target.Id),
+		TargetType:     strings.TrimSpace(target.Type),
+		WebSocketURL:   strings.TrimSpace(target.WebSocketURL),
+		DebugPort:      session.DebugPort,
+		BrowserSession: target.BrowserSession,
+		ScriptID:       scriptID,
+		URL:            target.Url,
+		Title:          target.Title,
+	}
+	if target.Id == session.Target.Id || strings.TrimSpace(session.Target.Id) == "" {
+		session.Target = target
+		session.TargetURL = target.Url
+		session.RecorderScriptID = scriptID
+	}
+	return nil
+}
+
+func rpaDesignerRecorderCollectFromTargets(session *rpaDesignerTargetSession, stop bool) (bool, []map[string]any) {
+	if session == nil {
+		return false, []map[string]any{}
+	}
+	if session.RecorderTargetScripts == nil {
+		session.RecorderTargetScripts = make(map[string]rpaDesignerRecorderTargetScript)
+	}
+	active := false
+	events := make([]map[string]any, 0)
+	for key, targetScript := range session.RecorderTargetScripts {
+		value, err := rpaDesignerRecorderEvaluateTarget(targetScript, stop)
+		if err != nil {
+			delete(session.RecorderTargetScripts, key)
+			continue
+		}
+		if boolFromAny(value["active"]) {
+			active = true
+		}
+		targetEvents := anyMapSliceFromAny(value["events"])
+		events = append(events, rpaDesignerRecorderDecorateEvents(targetEvents, key, targetScript)...)
+	}
+	rpaDesignerRecorderSortEvents(events)
+	if stop {
+		active = false
+	}
+	return active, events
+}
+
+func rpaDesignerRecorderEvaluateTarget(targetScript rpaDesignerRecorderTargetScript, stop bool) (map[string]any, error) {
+	expression := `window.__lemonRpaRecorderState ? { active: !!window.__lemonRpaRecorderState.active, events: window.__lemonRpaRecorderState.events || [] } : { active: false, events: [] }`
+	if stop {
+		expression = `(() => {
+  if (window.__lemonRpaRecorderStop) return window.__lemonRpaRecorderStop();
+  const state = window.__lemonRpaRecorderState;
+  return state ? { active: false, events: state.events || [] } : { active: false, events: [] };
+})()`
+	}
+	result, err := rpaDesignerCallTargetScript(targetScript, "Runtime.evaluate", map[string]any{
+		"expression":    expression,
+		"awaitPromise":  false,
+		"returnByValue": true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	value, _ := runtimeEvaluateValue(result).(map[string]any)
+	if value == nil {
+		value = map[string]any{"active": false, "events": []any{}}
+	}
+	return value, nil
+}
+
+func rpaDesignerRecorderDecorateEvents(events []map[string]any, targetKey string, targetScript rpaDesignerRecorderTargetScript) []map[string]any {
+	out := make([]map[string]any, 0, len(events))
+	frameOffset, hasFrameOffset := rpaDesignerFrameViewportOffset{}, false
+	if rpaDesignerTargetTypeIsIframe(targetScript.TargetType) {
+		frameOffset, hasFrameOffset = rpaDesignerFrameViewportOffsetForTarget(targetScript.DebugPort, targetScript.TargetID, targetScript.URL)
+	}
+	for _, event := range events {
+		if event == nil {
+			continue
+		}
+		cloned := make(map[string]any, len(event)+3)
+		for key, value := range event {
+			cloned[key] = value
+		}
+		targetID := strings.TrimSpace(targetScript.TargetID)
+		if targetID == "" {
+			targetID = targetKey
+		}
+		if eventID := strings.TrimSpace(stringFromAny(cloned["id"])); eventID != "" && !strings.HasPrefix(eventID, targetID+":") {
+			cloned["id"] = targetID + ":" + eventID
+		}
+		cloned["targetId"] = targetID
+		cloned["targetUrl"] = targetScript.URL
+		cloned["targetTitle"] = targetScript.Title
+		cloned["targetType"] = targetScript.TargetType
+		if hasFrameOffset {
+			rpaDesignerDecorateRecorderEventFrame(cloned, frameOffset)
+		}
+		out = append(out, cloned)
+	}
+	return out
+}
+
+func rpaDesignerSelectorSynthesizeFrameCoordinates(session *rpaDesignerTargetSession, result *RpaElementSelectorResult, target rpaDesignerSelectorTargetScript) {
+	if session == nil || result == nil || !result.Picked || !rpaDesignerTargetTypeIsIframe(target.TargetType) {
+		return
+	}
+	targetURL := firstNonEmptyString(target.URL, result.TargetURL, result.FrameURL)
+	offset, ok := rpaDesignerFrameViewportOffsetForTarget(session.DebugPort, target.TargetID, targetURL)
+	if !ok {
+		if result.CoordinateSpace == "" {
+			result.CoordinateSpace = "target-viewport"
+		}
+		return
+	}
+	rpaDesignerApplyFrameOffsetToSelectorResult(result, offset)
+}
+
+func rpaDesignerTargetTypeIsIframe(value string) bool {
+	return strings.EqualFold(strings.TrimSpace(value), "iframe")
+}
+
+func rpaDesignerFrameViewportOffsetForTarget(debugPort int, targetID string, targetURL string) (rpaDesignerFrameViewportOffset, bool) {
+	if debugPort <= 0 {
+		return rpaDesignerFrameViewportOffset{}, false
+	}
+	targets, err := rpaDesignerFetchCDPTargets(debugPort, false)
+	if err != nil {
+		return rpaDesignerFrameViewportOffset{}, false
+	}
+	targetID = strings.TrimSpace(targetID)
+	targetURL = strings.TrimSpace(targetURL)
+	for _, pageTarget := range targets {
+		if !strings.EqualFold(strings.TrimSpace(pageTarget.Type), "page") {
+			continue
+		}
+		if offset, ok := rpaDesignerFrameViewportOffsetFromPageTarget(debugPort, pageTarget, targetID, targetURL); ok {
+			return offset, true
+		}
+	}
+	return rpaDesignerFrameViewportOffset{}, false
+}
+
+func rpaDesignerFrameViewportOffsetFromPageTarget(debugPort int, pageTarget windowSyncTarget, targetID string, targetURL string) (rpaDesignerFrameViewportOffset, bool) {
+	if !rpaDesignerTargetInjectable(pageTarget) {
+		return rpaDesignerFrameViewportOffset{}, false
+	}
+	runtimeOffsets := rpaDesignerRuntimeFrameOffsets(debugPort, pageTarget)
+	runtimeMatch, hasRuntimeMatch := rpaDesignerMatchRuntimeFrameOffset(runtimeOffsets, targetURL)
+	if frameTreeResult, err := rpaDesignerCallTarget(debugPort, pageTarget, "Page.getFrameTree", nil); err == nil {
+		frameTree := anyMapFromAny(frameTreeResult["frameTree"])
+		if frame, ok := rpaDesignerFindCDPFrame(frameTree, targetID, targetURL); ok {
+			frameID := strings.TrimSpace(stringFromAny(frame["id"]))
+			if frameID != "" {
+				if offset, ok := rpaDesignerFrameOffsetByFrameID(debugPort, pageTarget, frameID); ok {
+					offset.Matched = true
+					offset.FrameID = frameID
+					offset.FrameURL = firstNonEmptyString(stringFromAny(frame["url"]), targetURL)
+					offset.FrameTitle = firstNonEmptyString(stringFromAny(frame["name"]), runtimeMatch.FrameTitle)
+					offset.ParentURL = firstNonEmptyString(pageTarget.Url, runtimeMatch.ParentURL)
+					offset.ParentTitle = firstNonEmptyString(pageTarget.Title, runtimeMatch.ParentTitle)
+					offset.Source = "cdp-frame-owner"
+					if hasRuntimeMatch {
+						offset.Selector = runtimeMatch.Selector
+						offset.Src = runtimeMatch.Src
+						offset.ParentScrollX = runtimeMatch.ParentScrollX
+						offset.ParentScrollY = runtimeMatch.ParentScrollY
+						if offset.Width == 0 {
+							offset.Width = runtimeMatch.Width
+						}
+						if offset.Height == 0 {
+							offset.Height = runtimeMatch.Height
+						}
+					}
+					return offset, true
+				}
+			}
+		}
+	}
+	if hasRuntimeMatch {
+		runtimeMatch.Matched = true
+		return runtimeMatch, true
+	}
+	return rpaDesignerFrameViewportOffset{}, false
+}
+
+func rpaDesignerFindCDPFrame(frameTree map[string]any, targetID string, targetURL string) (map[string]any, bool) {
+	if len(frameTree) == 0 {
+		return nil, false
+	}
+	frame := anyMapFromAny(frameTree["frame"])
+	if len(frame) > 0 && rpaDesignerFrameMatchesTarget(frame, targetID, targetURL) {
+		return frame, true
+	}
+	for _, child := range anySliceFromAny(frameTree["childFrames"]) {
+		childTree := anyMapFromAny(child)
+		if match, ok := rpaDesignerFindCDPFrame(childTree, targetID, targetURL); ok {
+			return match, true
+		}
+	}
+	return nil, false
+}
+
+func rpaDesignerFrameMatchesTarget(frame map[string]any, targetID string, targetURL string) bool {
+	frameID := strings.TrimSpace(stringFromAny(frame["id"]))
+	frameURL := strings.TrimSpace(stringFromAny(frame["url"]))
+	if targetID != "" && strings.EqualFold(frameID, targetID) {
+		return true
+	}
+	return rpaDesignerSameFrameURL(frameURL, targetURL)
+}
+
+func rpaDesignerSameFrameURL(left string, right string) bool {
+	left = strings.TrimSpace(left)
+	right = strings.TrimSpace(right)
+	if left == "" || right == "" {
+		return false
+	}
+	if left == right {
+		return true
+	}
+	normalize := func(value string) string {
+		parsed, err := url.Parse(value)
+		if err != nil {
+			return value
+		}
+		parsed.Fragment = ""
+		return parsed.String()
+	}
+	return normalize(left) == normalize(right)
+}
+
+func rpaDesignerFrameOffsetByFrameID(debugPort int, pageTarget windowSyncTarget, frameID string) (rpaDesignerFrameViewportOffset, bool) {
+	frameID = strings.TrimSpace(frameID)
+	if frameID == "" {
+		return rpaDesignerFrameViewportOffset{}, false
+	}
+	_, _ = rpaDesignerCallTarget(debugPort, pageTarget, "DOM.enable", nil)
+	owner, err := rpaDesignerCallTarget(debugPort, pageTarget, "DOM.getFrameOwner", map[string]any{"frameId": frameID})
+	if err != nil {
+		return rpaDesignerFrameViewportOffset{}, false
+	}
+	params := map[string]any{}
+	if backendNodeID := intFromAnyWithDefault(owner["backendNodeId"], 0); backendNodeID > 0 {
+		params["backendNodeId"] = backendNodeID
+	} else if nodeID := intFromAnyWithDefault(owner["nodeId"], 0); nodeID > 0 {
+		params["nodeId"] = nodeID
+	} else {
+		return rpaDesignerFrameViewportOffset{}, false
+	}
+	box, err := rpaDesignerCallTarget(debugPort, pageTarget, "DOM.getBoxModel", params)
+	if err != nil {
+		return rpaDesignerFrameViewportOffset{}, false
+	}
+	x, y, width, height, ok := rpaDesignerRectFromBoxModel(anyMapFromAny(box["model"]))
+	if !ok {
+		return rpaDesignerFrameViewportOffset{}, false
+	}
+	scrollX, scrollY := rpaDesignerPageScrollOffset(debugPort, pageTarget)
+	return rpaDesignerFrameViewportOffset{
+		Matched:       true,
+		X:             x,
+		Y:             y,
+		Width:         width,
+		Height:        height,
+		ParentScrollX: scrollX,
+		ParentScrollY: scrollY,
+		FrameID:       frameID,
+		ParentURL:     pageTarget.Url,
+		ParentTitle:   pageTarget.Title,
+		Source:        "cdp-frame-owner",
+	}, true
+}
+
+func rpaDesignerRectFromBoxModel(model map[string]any) (float64, float64, float64, float64, bool) {
+	points := anySliceFromAny(model["content"])
+	if len(points) < 8 {
+		points = anySliceFromAny(model["border"])
+	}
+	if len(points) < 8 {
+		return 0, 0, 0, 0, false
+	}
+	minX := floatFromAny(points[0])
+	maxX := minX
+	minY := floatFromAny(points[1])
+	maxY := minY
+	for index := 0; index+1 < len(points); index += 2 {
+		x := floatFromAny(points[index])
+		y := floatFromAny(points[index+1])
+		if x < minX {
+			minX = x
+		}
+		if x > maxX {
+			maxX = x
+		}
+		if y < minY {
+			minY = y
+		}
+		if y > maxY {
+			maxY = y
+		}
+	}
+	return minX, minY, maxX - minX, maxY - minY, true
+}
+
+func rpaDesignerPageScrollOffset(debugPort int, pageTarget windowSyncTarget) (float64, float64) {
+	result, err := rpaDesignerCallTarget(debugPort, pageTarget, "Runtime.evaluate", map[string]any{
+		"expression":    `({ x: window.scrollX || 0, y: window.scrollY || 0 })`,
+		"awaitPromise":  false,
+		"returnByValue": true,
+	})
+	if err != nil {
+		return 0, 0
+	}
+	value, _ := runtimeEvaluateValue(result).(map[string]any)
+	if value == nil {
+		return 0, 0
+	}
+	return floatFromAny(value["x"]), floatFromAny(value["y"])
+}
+
+func rpaDesignerRuntimeFrameOffsets(debugPort int, pageTarget windowSyncTarget) []rpaDesignerFrameViewportOffset {
+	script := `(() => {
+  const cssEscape = window.CSS && CSS.escape ? CSS.escape.bind(CSS) : (value) => String(value).replace(/[^a-zA-Z0-9_-]/g, '\\$&');
+  function nthOfType(el) {
+    let index = 1;
+    let node = el;
+    while ((node = node.previousElementSibling)) {
+      if (node.tagName === el.tagName) index += 1;
+    }
+    return index;
+  }
+  function cssSelector(el) {
+    if (!el || el.nodeType !== 1) return '';
+    if (el.id) return '#' + cssEscape(el.id);
+    const parts = [];
+    let node = el;
+    while (node && node.nodeType === 1 && node !== document.documentElement) {
+      let part = node.tagName.toLowerCase();
+      for (const attr of ['data-testid', 'data-test', 'data-cy', 'name', 'title']) {
+        const value = node.getAttribute(attr);
+        if (value) {
+          part += '[' + attr + '="' + String(value).replace(/"/g, '\\"') + '"]';
+          break;
+        }
+      }
+      const parent = node.parentElement;
+      if (parent) {
+        const same = Array.from(parent.children).filter(child => child.tagName === node.tagName);
+        if (same.length > 1) part += ':nth-of-type(' + nthOfType(node) + ')';
+      }
+      parts.unshift(part);
+      node = parent;
+    }
+    return parts.join(' > ');
+  }
+  return Array.from(document.querySelectorAll('iframe,frame')).map((frame, index) => {
+    const rect = frame.getBoundingClientRect();
+    return {
+      index,
+      x: rect.left,
+      y: rect.top,
+      width: rect.width,
+      height: rect.height,
+      parentScrollX: window.scrollX || 0,
+      parentScrollY: window.scrollY || 0,
+      parentUrl: String(window.location.href),
+      parentTitle: document.title || '',
+      selector: cssSelector(frame),
+      src: frame.getAttribute('src') || '',
+      frameUrl: frame.src || frame.getAttribute('src') || '',
+      frameTitle: frame.getAttribute('title') || frame.getAttribute('name') || '',
+      source: 'runtime-frame-scan'
+    };
+  });
+})()`
+	result, err := rpaDesignerCallTarget(debugPort, pageTarget, "Runtime.evaluate", map[string]any{
+		"expression":    script,
+		"awaitPromise":  false,
+		"returnByValue": true,
+	})
+	if err != nil {
+		return nil
+	}
+	rawItems := anySliceFromAny(runtimeEvaluateValue(result))
+	offsets := make([]rpaDesignerFrameViewportOffset, 0, len(rawItems))
+	for _, item := range rawItems {
+		raw := anyMapFromAny(item)
+		if len(raw) == 0 {
+			continue
+		}
+		offsets = append(offsets, rpaDesignerFrameViewportOffset{
+			Matched:       true,
+			X:             floatFromAny(raw["x"]),
+			Y:             floatFromAny(raw["y"]),
+			Width:         floatFromAny(raw["width"]),
+			Height:        floatFromAny(raw["height"]),
+			ParentScrollX: floatFromAny(raw["parentScrollX"]),
+			ParentScrollY: floatFromAny(raw["parentScrollY"]),
+			FrameURL:      stringFromAny(raw["frameUrl"]),
+			FrameTitle:    stringFromAny(raw["frameTitle"]),
+			ParentURL:     stringFromAny(raw["parentUrl"]),
+			ParentTitle:   stringFromAny(raw["parentTitle"]),
+			Selector:      stringFromAny(raw["selector"]),
+			Src:           stringFromAny(raw["src"]),
+			Source:        firstNonEmptyString(stringFromAny(raw["source"]), "runtime-frame-scan"),
+		})
+	}
+	return offsets
+}
+
+func rpaDesignerMatchRuntimeFrameOffset(offsets []rpaDesignerFrameViewportOffset, targetURL string) (rpaDesignerFrameViewportOffset, bool) {
+	targetURL = strings.TrimSpace(targetURL)
+	if targetURL == "" {
+		return rpaDesignerFrameViewportOffset{}, false
+	}
+	for _, offset := range offsets {
+		if rpaDesignerSameFrameURL(offset.FrameURL, targetURL) || rpaDesignerSameFrameURL(offset.Src, targetURL) {
+			return offset, true
+		}
+	}
+	return rpaDesignerFrameViewportOffset{}, false
+}
+
+func rpaDesignerApplyFrameOffsetToSelectorResult(result *RpaElementSelectorResult, offset rpaDesignerFrameViewportOffset) {
+	if result == nil || !offset.Matched {
+		return
+	}
+	framePath := rpaDesignerFramePathWithOffset(result.FramePath, offset)
+	result.FramePath = framePath
+	result.CoordinateSpace = "top-page-viewport"
+	if result.FrameURL == "" {
+		result.FrameURL = offset.FrameURL
+	}
+	if offset.ParentURL != "" {
+		result.PageURL = offset.ParentURL
+	}
+	if offset.ParentTitle != "" {
+		result.PageTitle = offset.ParentTitle
+	}
+	rpaDesignerApplyFrameOffsetToRect(result.BoundingRect, offset)
+	for _, candidate := range result.SelectorCandidates {
+		rects := anyMapSliceFromAny(candidate["rects"])
+		for _, rect := range rects {
+			rpaDesignerApplyFrameOffsetToRect(rect, offset)
+		}
+		if rects != nil {
+			candidate["rects"] = rects
+		}
+		action := anyMapFromAny(candidate["selectorAction"])
+		if len(action) > 0 {
+			rpaDesignerApplyFrameOffsetToSelectorAction(action, offset, framePath)
+			candidate["selectorAction"] = action
+		}
+		candidate["framePath"] = framePath
+		candidate["coordinateSpace"] = "top-page-viewport"
+	}
+	rpaDesignerApplyFrameOffsetToSelectorAction(result.SelectorAction, offset, framePath)
+}
+
+func rpaDesignerFramePathWithOffset(current []map[string]any, offset rpaDesignerFrameViewportOffset) []map[string]any {
+	segment := rpaDesignerFramePathSegmentFromOffset(offset)
+	if len(current) == 0 || rpaDesignerFramePathOnlyInaccessible(current) {
+		return []map[string]any{segment}
+	}
+	if offset.Selector == "" && offset.FrameURL == "" {
+		return current
+	}
+	if rpaDesignerFramePathContainsOffset(current, offset) {
+		return current
+	}
+	out := make([]map[string]any, 0, len(current)+1)
+	out = append(out, segment)
+	out = append(out, current...)
+	return out
+}
+
+func rpaDesignerFramePathOnlyInaccessible(path []map[string]any) bool {
+	if len(path) == 0 {
+		return true
+	}
+	for _, segment := range path {
+		if !boolFromAny(segment["inaccessible"]) {
+			return false
+		}
+		if strings.TrimSpace(stringFromAny(segment["selector"])) != "" || strings.TrimSpace(stringFromAny(segment["src"])) != "" || strings.TrimSpace(stringFromAny(segment["frameUrl"])) != "" {
+			return false
+		}
+	}
+	return true
+}
+
+func rpaDesignerFramePathContainsOffset(path []map[string]any, offset rpaDesignerFrameViewportOffset) bool {
+	for _, segment := range path {
+		if offset.Selector != "" && strings.TrimSpace(stringFromAny(segment["selector"])) == offset.Selector {
+			return true
+		}
+		if offset.FrameURL != "" && rpaDesignerSameFrameURL(stringFromAny(segment["frameUrl"]), offset.FrameURL) {
+			return true
+		}
+	}
+	return false
+}
+
+func rpaDesignerFramePathSegmentFromOffset(offset rpaDesignerFrameViewportOffset) map[string]any {
+	return map[string]any{
+		"selector":        offset.Selector,
+		"tagName":         "iframe",
+		"src":             offset.Src,
+		"frameId":         offset.FrameID,
+		"frameUrl":        offset.FrameURL,
+		"frameTitle":      offset.FrameTitle,
+		"parentUrl":       offset.ParentURL,
+		"parentTitle":     offset.ParentTitle,
+		"x":               offset.X,
+		"y":               offset.Y,
+		"width":           offset.Width,
+		"height":          offset.Height,
+		"coordinateSpace": "top-page-viewport",
+		"source":          offset.Source,
+	}
+}
+
+func rpaDesignerApplyFrameOffsetToRect(rect map[string]any, offset rpaDesignerFrameViewportOffset) {
+	if rect == nil || !offset.Matched {
+		return
+	}
+	if strings.EqualFold(stringFromAny(rect["coordinateSpace"]), "top-page-viewport") {
+		return
+	}
+	copyOriginal := func(sourceKey string, targetKey string) {
+		if _, exists := rect[targetKey]; exists {
+			return
+		}
+		if value, exists := rect[sourceKey]; exists {
+			rect[targetKey] = value
+		}
+	}
+	copyOriginal("x", "targetViewportX")
+	copyOriginal("y", "targetViewportY")
+	copyOriginal("left", "targetViewportLeft")
+	copyOriginal("top", "targetViewportTop")
+	copyOriginal("centerX", "targetViewportCenterX")
+	copyOriginal("centerY", "targetViewportCenterY")
+	for _, key := range []string{"x", "left", "right", "centerX"} {
+		if value, ok := rpaDesignerNumberFromAny(rect[key]); ok {
+			rect[key] = value + offset.X
+		}
+	}
+	for _, key := range []string{"y", "top", "bottom", "centerY"} {
+		if value, ok := rpaDesignerNumberFromAny(rect[key]); ok {
+			rect[key] = value + offset.Y
+		}
+	}
+	if left, ok := rpaDesignerNumberFromAny(rect["left"]); ok {
+		rect["pageX"] = left + offset.ParentScrollX
+	} else if x, ok := rpaDesignerNumberFromAny(rect["x"]); ok {
+		rect["pageX"] = x + offset.ParentScrollX
+	}
+	if top, ok := rpaDesignerNumberFromAny(rect["top"]); ok {
+		rect["pageY"] = top + offset.ParentScrollY
+	} else if y, ok := rpaDesignerNumberFromAny(rect["y"]); ok {
+		rect["pageY"] = y + offset.ParentScrollY
+	}
+	rect["coordinateSpace"] = "top-page-viewport"
+	rect["frameOffsetX"] = offset.X
+	rect["frameOffsetY"] = offset.Y
+	rect["frameOffsetSource"] = offset.Source
+}
+
+func rpaDesignerApplyFrameOffsetToSelectorAction(action map[string]any, offset rpaDesignerFrameViewportOffset, framePath []map[string]any) {
+	if action == nil || !offset.Matched {
+		return
+	}
+	clickPoint := anyMapFromAny(action["clickPoint"])
+	if len(clickPoint) > 0 && !strings.EqualFold(stringFromAny(clickPoint["coordinateSpace"]), "top-page-viewport") {
+		if value, ok := rpaDesignerNumberFromAny(clickPoint["x"]); ok {
+			clickPoint["targetViewportX"] = value
+			clickPoint["x"] = value + offset.X
+		}
+		if value, ok := rpaDesignerNumberFromAny(clickPoint["y"]); ok {
+			clickPoint["targetViewportY"] = value
+			clickPoint["y"] = value + offset.Y
+		}
+		if x, ok := rpaDesignerNumberFromAny(clickPoint["x"]); ok {
+			clickPoint["pageX"] = x + offset.ParentScrollX
+		}
+		if y, ok := rpaDesignerNumberFromAny(clickPoint["y"]); ok {
+			clickPoint["pageY"] = y + offset.ParentScrollY
+		}
+		clickPoint["coordinateSpace"] = "top-page-viewport"
+		action["clickPoint"] = clickPoint
+	}
+	action["needsFrameSwitch"] = true
+	action["coordinateSpace"] = "top-page-viewport"
+	action["frameOffset"] = rpaDesignerFrameOffsetMap(offset)
+	if len(framePath) > 0 {
+		action["framePath"] = framePath
+	}
+}
+
+func rpaDesignerDecorateRecorderEventFrame(event map[string]any, offset rpaDesignerFrameViewportOffset) {
+	if event == nil || !offset.Matched {
+		return
+	}
+	framePath := anyMapSliceFromAny(event["framePath"])
+	if len(framePath) == 0 || rpaDesignerFramePathOnlyInaccessible(framePath) {
+		event["framePath"] = []map[string]any{rpaDesignerFramePathSegmentFromOffset(offset)}
+	}
+	event["coordinateSpace"] = "top-page-viewport"
+	event["frameOffset"] = rpaDesignerFrameOffsetMap(offset)
+}
+
+func rpaDesignerFrameOffsetMap(offset rpaDesignerFrameViewportOffset) map[string]any {
+	return map[string]any{
+		"x":             offset.X,
+		"y":             offset.Y,
+		"width":         offset.Width,
+		"height":        offset.Height,
+		"parentScrollX": offset.ParentScrollX,
+		"parentScrollY": offset.ParentScrollY,
+		"frameId":       offset.FrameID,
+		"frameUrl":      offset.FrameURL,
+		"frameTitle":    offset.FrameTitle,
+		"parentUrl":     offset.ParentURL,
+		"parentTitle":   offset.ParentTitle,
+		"selector":      offset.Selector,
+		"src":           offset.Src,
+		"source":        offset.Source,
+	}
+}
+
+func rpaDesignerNumberFromAny(value any) (float64, bool) {
+	switch typed := value.(type) {
+	case int:
+		return float64(typed), true
+	case int32:
+		return float64(typed), true
+	case int64:
+		return float64(typed), true
+	case float32:
+		return float64(typed), true
+	case float64:
+		return typed, true
+	case json.Number:
+		number, err := typed.Float64()
+		return number, err == nil
+	case string:
+		number, err := strconv.ParseFloat(strings.TrimSpace(typed), 64)
+		return number, err == nil
+	default:
+		return 0, false
+	}
+}
+
+func rpaDesignerRecorderRemoveTargetScripts(session *rpaDesignerTargetSession) {
+	if session == nil {
+		return
+	}
+	if session.RecorderScriptID != "" && strings.TrimSpace(session.Target.WebSocketURL) != "" {
+		_, _ = cdpCallWebSocket(session.Target.WebSocketURL, "Page.removeScriptToEvaluateOnNewDocument", map[string]any{"identifier": session.RecorderScriptID})
+		session.RecorderScriptID = ""
+	} else if session.RecorderScriptID != "" && session.Target.BrowserSession {
+		_, _ = cdpCallBrowserTarget(session.DebugPort, session.Target.Id, "Page.removeScriptToEvaluateOnNewDocument", map[string]any{"identifier": session.RecorderScriptID})
+		session.RecorderScriptID = ""
+	}
+	for key, targetScript := range session.RecorderTargetScripts {
+		if strings.TrimSpace(targetScript.ScriptID) != "" && strings.TrimSpace(targetScript.WebSocketURL) != "" {
+			if targetScript.BrowserSession {
+				_, _ = cdpCallBrowserTarget(targetScript.DebugPort, targetScript.TargetID, "Page.removeScriptToEvaluateOnNewDocument", map[string]any{"identifier": targetScript.ScriptID})
+			} else {
+				_, _ = cdpCallWebSocket(targetScript.WebSocketURL, "Page.removeScriptToEvaluateOnNewDocument", map[string]any{"identifier": targetScript.ScriptID})
+			}
+		}
+		delete(session.RecorderTargetScripts, key)
+	}
+	session.RecorderTargetScripts = make(map[string]rpaDesignerRecorderTargetScript)
+}
+
+func rpaDesignerTargetKey(target windowSyncTarget) string {
+	if key := strings.TrimSpace(target.Id); key != "" {
+		return key
+	}
+	return strings.TrimSpace(target.WebSocketURL)
+}
+
+func rpaDesignerRecorderSortEvents(events []map[string]any) {
+	sort.SliceStable(events, func(i, j int) bool {
+		left := strings.TrimSpace(stringFromAny(events[i]["timestamp"]))
+		right := strings.TrimSpace(stringFromAny(events[j]["timestamp"]))
+		if left == right {
+			return strings.TrimSpace(stringFromAny(events[i]["id"])) < strings.TrimSpace(stringFromAny(events[j]["id"]))
+		}
+		return left < right
+	})
+}
+
+func rpaDesignerRecorderDownloadMonitorStart(profileID string, debugPort int) {
+	profileID = strings.TrimSpace(profileID)
+	if profileID == "" || debugPort <= 0 {
+		return
+	}
+	rpaDesignerRecorderDownloadMonitors.mu.Lock()
+	if current := rpaDesignerRecorderDownloadMonitors.monitors[profileID]; current != nil && current.debugPort == debugPort {
+		rpaDesignerRecorderDownloadMonitors.mu.Unlock()
+		return
+	} else if current != nil && current.cancel != nil {
+		current.cancel()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	monitor := &rpaDesignerRecorderDownloadMonitor{
+		profileID:   profileID,
+		debugPort:   debugPort,
+		cancel:      cancel,
+		eventByGUID: make(map[string]map[string]any),
+	}
+	rpaDesignerRecorderDownloadMonitors.monitors[profileID] = monitor
+	rpaDesignerRecorderDownloadMonitors.mu.Unlock()
+	go rpaDesignerRecorderDownloadMonitorRun(ctx, monitor)
+}
+
+func rpaDesignerRecorderDownloadMonitorStop(profileID string) []map[string]any {
+	profileID = strings.TrimSpace(profileID)
+	if profileID == "" {
+		return []map[string]any{}
+	}
+	rpaDesignerRecorderDownloadMonitors.mu.Lock()
+	monitor := rpaDesignerRecorderDownloadMonitors.monitors[profileID]
+	delete(rpaDesignerRecorderDownloadMonitors.monitors, profileID)
+	rpaDesignerRecorderDownloadMonitors.mu.Unlock()
+	if monitor == nil {
+		return []map[string]any{}
+	}
+	if monitor.cancel != nil {
+		monitor.cancel()
+	}
+	return monitor.snapshotEvents()
+}
+
+func rpaDesignerRecorderDownloadMonitorEvents(profileID string) []map[string]any {
+	profileID = strings.TrimSpace(profileID)
+	if profileID == "" {
+		return []map[string]any{}
+	}
+	rpaDesignerRecorderDownloadMonitors.mu.Lock()
+	monitor := rpaDesignerRecorderDownloadMonitors.monitors[profileID]
+	rpaDesignerRecorderDownloadMonitors.mu.Unlock()
+	if monitor == nil {
+		return []map[string]any{}
+	}
+	return monitor.snapshotEvents()
+}
+
+func rpaDesignerRecorderDownloadMonitorRun(ctx context.Context, monitor *rpaDesignerRecorderDownloadMonitor) {
+	if monitor == nil {
+		return
+	}
+	defer rpaDesignerRecorderDownloadMonitorForget(monitor)
+	wsURL, err := cdpBrowserWebSocketURL(monitor.debugPort)
+	if err != nil {
+		return
+	}
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	if err := conn.WriteJSON(cdpMessage{
+		Id:     1,
+		Method: "Browser.setDownloadBehavior",
+		Params: map[string]any{
+			"behavior":      "default",
+			"eventsEnabled": true,
+		},
+	}); err != nil {
+		return
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		default:
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+		message := map[string]any{}
+		if err := conn.ReadJSON(&message); err != nil {
+			if netErr, ok := err.(net.Error); ok && netErr.Timeout() {
+				continue
+			}
+			return
+		}
+		method := strings.TrimSpace(stringFromAny(message["method"]))
+		params, _ := message["params"].(map[string]any)
+		switch method {
+		case "Browser.downloadWillBegin":
+			monitor.recordDownloadWillBegin(params)
+		case "Browser.downloadProgress":
+			monitor.recordDownloadProgress(params)
+		}
+	}
+}
+
+func rpaDesignerRecorderDownloadMonitorForget(monitor *rpaDesignerRecorderDownloadMonitor) {
+	if monitor == nil {
+		return
+	}
+	rpaDesignerRecorderDownloadMonitors.mu.Lock()
+	if rpaDesignerRecorderDownloadMonitors.monitors[monitor.profileID] == monitor {
+		delete(rpaDesignerRecorderDownloadMonitors.monitors, monitor.profileID)
+	}
+	rpaDesignerRecorderDownloadMonitors.mu.Unlock()
+}
+
+func cdpBrowserWebSocketURL(debugPort int) (string, error) {
+	if debugPort <= 0 {
+		return "", fmt.Errorf("CDP debug port 无效")
+	}
+	client := &http.Client{Timeout: 3 * time.Second}
+	resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/json/version", debugPort))
+	if err != nil {
+		return "", fmt.Errorf("CDP /json/version 请求失败: %w", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	var version cdpBrowserVersion
+	if err := json.Unmarshal(body, &version); err != nil {
+		return "", fmt.Errorf("CDP browser target 解析失败: %w", err)
+	}
+	wsURL := strings.TrimSpace(version.WebSocketDebuggerUrl)
+	if wsURL == "" {
+		return "", fmt.Errorf("未找到浏览器级 WebSocket 调试地址")
+	}
+	return wsURL, nil
+}
+
+func cdpCallBrowserTarget(debugPort int, targetID string, method string, params map[string]any) (map[string]any, error) {
+	targetID = strings.TrimSpace(targetID)
+	if targetID == "" {
+		return nil, fmt.Errorf("CDP target ID 为空")
+	}
+	wsURL, err := cdpBrowserWebSocketURL(debugPort)
+	if err != nil {
+		return nil, err
+	}
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("浏览器级 WebSocket 连接失败: %w", err)
+	}
+	defer conn.Close()
+
+	nextID := 1
+	send := func(method string, params map[string]any, sessionID string) (map[string]any, error) {
+		id := nextID
+		nextID++
+		_ = conn.SetWriteDeadline(time.Now().Add(cdpPooledCommandTimeout))
+		if err := conn.WriteJSON(cdpMessage{Id: id, Method: method, Params: params, SessionID: sessionID}); err != nil {
+			return nil, fmt.Errorf("CDP 命令发送失败: %w", err)
+		}
+		deadline := time.Now().Add(cdpPooledCommandTimeout)
+		for {
+			_ = conn.SetReadDeadline(deadline)
+			var resp cdpResponse
+			if err := conn.ReadJSON(&resp); err != nil {
+				return nil, fmt.Errorf("CDP 响应读取失败: %w", err)
+			}
+			if resp.Id != id {
+				continue
+			}
+			if resp.Error != nil {
+				return nil, fmt.Errorf("CDP 错误: %s", resp.Error.Message)
+			}
+			return resp.Result, nil
+		}
+	}
+
+	attach, err := send("Target.attachToTarget", map[string]any{"targetId": targetID, "flatten": true}, "")
+	if err != nil {
+		return nil, err
+	}
+	sessionID := strings.TrimSpace(stringFromAny(attach["sessionId"]))
+	if sessionID == "" {
+		return nil, fmt.Errorf("CDP attach 未返回 sessionId")
+	}
+	defer func() {
+		_, _ = send("Target.detachFromTarget", map[string]any{"sessionId": sessionID}, "")
+	}()
+	return send(method, params, sessionID)
+}
+
+func rpaDesignerCallTarget(debugPort int, target windowSyncTarget, method string, params map[string]any) (map[string]any, error) {
+	if target.BrowserSession {
+		return cdpCallBrowserTarget(debugPort, target.Id, method, params)
+	}
+	return cdpCallWebSocket(target.WebSocketURL, method, params)
+}
+
+func rpaDesignerCallTargetScript(target rpaDesignerRecorderTargetScript, method string, params map[string]any) (map[string]any, error) {
+	if target.BrowserSession {
+		return cdpCallBrowserTarget(target.DebugPort, target.TargetID, method, params)
+	}
+	return cdpCallWebSocket(target.WebSocketURL, method, params)
+}
+
+func rpaDesignerCallSelectorTargetScript(target rpaDesignerSelectorTargetScript, method string, params map[string]any) (map[string]any, error) {
+	if target.BrowserSession {
+		return cdpCallBrowserTarget(target.DebugPort, target.TargetID, method, params)
+	}
+	return cdpCallWebSocket(target.WebSocketURL, method, params)
+}
+
+func rpaDesignerEvaluateScriptOnTarget(debugPort int, target windowSyncTarget, expression string) (map[string]any, error) {
+	result, err := rpaDesignerCallTarget(debugPort, target, "Runtime.evaluate", map[string]any{
+		"expression":    expression,
+		"awaitPromise":  false,
+		"returnByValue": true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if details, ok := result["exceptionDetails"]; ok {
+		return nil, fmt.Errorf("页面脚本执行异常：%s", rpaDesignerExceptionDetailsText(details))
+	}
+	return result, nil
+}
+
+func rpaDesignerFetchCDPTargets(debugPort int, includeIframes bool) ([]windowSyncTarget, error) {
+	if debugPort <= 0 {
+		return nil, fmt.Errorf("CDP debug port 无效")
+	}
+	out := make([]windowSyncTarget, 0)
+	seen := map[string]bool{}
+	appendTarget := func(target windowSyncTarget) {
+		if strings.TrimSpace(target.Id) == "" || seen[target.Id] {
+			return
+		}
+		if !rpaDesignerCDPTargetTypeAllowed(target.Type, includeIframes) {
+			return
+		}
+		seen[target.Id] = true
+		out = append(out, target)
+	}
+
+	client := &http.Client{Timeout: 3 * time.Second}
+	resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/json", debugPort))
+	if err == nil {
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		var targets []cdpTarget
+		if json.Unmarshal(body, &targets) == nil {
+			for _, target := range targets {
+				wsURL := strings.TrimSpace(target.WebSocketDebuggerUrl)
+				if wsURL == "" {
+					continue
+				}
+				appendTarget(windowSyncTarget{
+					Id:           strings.TrimSpace(target.Id),
+					Type:         strings.TrimSpace(target.Type),
+					Title:        strings.TrimSpace(target.Title),
+					Url:          strings.TrimSpace(target.Url),
+					Attached:     target.Attached,
+					WebSocketURL: wsURL,
+				})
+			}
+		}
+	}
+
+	if wsURL, err := cdpBrowserWebSocketURL(debugPort); err == nil {
+		if result, err := cdpCallWebSocket(wsURL, "Target.getTargets", nil); err == nil {
+			for _, item := range anySliceFromAny(result["targetInfos"]) {
+				raw := anyMapFromAny(item)
+				targetID := strings.TrimSpace(stringFromAny(raw["targetId"]))
+				if targetID == "" || seen[targetID] {
+					continue
+				}
+				targetType := strings.TrimSpace(stringFromAny(raw["type"]))
+				if !rpaDesignerCDPTargetTypeAllowed(targetType, includeIframes) {
+					continue
+				}
+				appendTarget(windowSyncTarget{
+					Id:             targetID,
+					Type:           targetType,
+					Title:          strings.TrimSpace(stringFromAny(raw["title"])),
+					Url:            strings.TrimSpace(stringFromAny(raw["url"])),
+					Attached:       boolFromAny(raw["attached"]),
+					BrowserSession: true,
+				})
+			}
+		}
+	}
+
+	if len(out) == 0 {
+		if err != nil {
+			return nil, fmt.Errorf("CDP targets 解析失败或为空: %w", err)
+		}
+		return nil, fmt.Errorf("CDP targets 解析失败或为空")
+	}
+	return out, nil
+}
+
+func rpaDesignerCDPTargetTypeAllowed(value string, includeIframes bool) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "page":
+		return true
+	case "iframe":
+		return includeIframes
+	default:
+		return false
+	}
+}
+
+func (monitor *rpaDesignerRecorderDownloadMonitor) recordDownloadWillBegin(params map[string]any) {
+	if monitor == nil || params == nil {
+		return
+	}
+	guid := strings.TrimSpace(stringFromAny(params["guid"]))
+	if guid == "" {
+		return
+	}
+	downloadURL := strings.TrimSpace(stringFromAny(params["url"]))
+	filename := strings.TrimSpace(stringFromAny(params["suggestedFilename"]))
+	event := map[string]any{
+		"id":             "cdp-download-" + guid,
+		"type":           "download-wait",
+		"timestamp":      time.Now().Format(time.RFC3339Nano),
+		"url":            downloadURL,
+		"title":          "浏览器下载",
+		"href":           downloadURL,
+		"downloadName":   filename,
+		"downloadGuid":   guid,
+		"downloadSource": "cdp",
+		"downloadState":  "started",
+	}
+	monitor.mu.Lock()
+	monitor.eventByGUID[guid] = event
+	monitor.events = append(monitor.events, event)
+	monitor.trimLocked()
+	monitor.mu.Unlock()
+}
+
+func (monitor *rpaDesignerRecorderDownloadMonitor) recordDownloadProgress(params map[string]any) {
+	if monitor == nil || params == nil {
+		return
+	}
+	guid := strings.TrimSpace(stringFromAny(params["guid"]))
+	if guid == "" {
+		return
+	}
+	state := strings.TrimSpace(stringFromAny(params["state"]))
+	monitor.mu.Lock()
+	event := monitor.eventByGUID[guid]
+	if event == nil {
+		event = map[string]any{
+			"id":             "cdp-download-" + guid,
+			"type":           "download-wait",
+			"timestamp":      time.Now().Format(time.RFC3339Nano),
+			"title":          "浏览器下载",
+			"downloadGuid":   guid,
+			"downloadSource": "cdp",
+		}
+		monitor.eventByGUID[guid] = event
+		monitor.events = append(monitor.events, event)
+	}
+	event["downloadState"] = state
+	event["receivedBytes"] = floatFromAny(params["receivedBytes"])
+	event["totalBytes"] = floatFromAny(params["totalBytes"])
+	if state == "completed" || state == "canceled" || state == "cancelled" {
+		event["completedAt"] = time.Now().Format(time.RFC3339Nano)
+	}
+	monitor.trimLocked()
+	monitor.mu.Unlock()
+}
+
+func (monitor *rpaDesignerRecorderDownloadMonitor) snapshotEvents() []map[string]any {
+	if monitor == nil {
+		return []map[string]any{}
+	}
+	monitor.mu.Lock()
+	defer monitor.mu.Unlock()
+	out := make([]map[string]any, 0, len(monitor.events))
+	for _, event := range monitor.events {
+		out = append(out, cloneAnyMap(event))
+	}
+	return out
+}
+
+func (monitor *rpaDesignerRecorderDownloadMonitor) trimLocked() {
+	if monitor == nil || len(monitor.events) <= 500 {
+		return
+	}
+	removeCount := len(monitor.events) - 500
+	for _, event := range monitor.events[:removeCount] {
+		guid := strings.TrimSpace(stringFromAny(event["downloadGuid"]))
+		if guid != "" {
+			delete(monitor.eventByGUID, guid)
+		}
+	}
+	monitor.events = monitor.events[removeCount:]
+}
+
+func floatFromAny(value any) float64 {
+	switch typed := value.(type) {
+	case float64:
+		return typed
+	case float32:
+		return float64(typed)
+	case int:
+		return float64(typed)
+	case int64:
+		return float64(typed)
+	case json.Number:
+		number, _ := typed.Float64()
+		return number
+	case string:
+		number, _ := strconv.ParseFloat(strings.TrimSpace(typed), 64)
+		return number
+	default:
+		return 0
+	}
 }
 
 func (a *App) RpaDesignerRunCancel(input RpaDesignerRunCancelInput) error {
@@ -1216,6 +2755,88 @@ func (a *App) RpaDesignerPlanDelete(input RpaDesignerPlanIDInput) error {
 	return dao.DeleteDesignerPlan(planID)
 }
 
+func (a *App) RpaDesignerWorkflowVersionList(input RpaDesignerWorkflowVersionListInput) (*RpaDesignerWorkflowVersionListResult, error) {
+	workflowID := strings.TrimSpace(input.WorkflowID)
+	if workflowID == "" {
+		return nil, fmt.Errorf("工作流 ID 不能为空")
+	}
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return nil, err
+	}
+	records, err := dao.ListDesignerWorkflowVersions(workflowID, input.Limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]RpaDesignerWorkflowVersionItem, 0, len(records))
+	for _, record := range records {
+		out = append(out, rpaDesignerWorkflowVersionItemFromRecord(record))
+	}
+	return &RpaDesignerWorkflowVersionListResult{Versions: out}, nil
+}
+
+func (a *App) RpaDesignerWorkflowVersionSave(input RpaDesignerWorkflowVersionSaveInput) (*RpaDesignerWorkflowVersionItem, error) {
+	workflowID := strings.TrimSpace(input.WorkflowID)
+	if workflowID == "" {
+		return nil, fmt.Errorf("工作流 ID 不能为空")
+	}
+	if _, err := parseRpaDesignerWorkflowDefinition(input.DefinitionJSON); err != nil {
+		return nil, err
+	}
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return nil, err
+	}
+	record, err := dao.SaveDesignerWorkflowVersion(rpa.DesignerWorkflowVersionInput{
+		WorkflowID:      workflowID,
+		Name:            input.Name,
+		Remark:          input.Remark,
+		Status:          input.Status,
+		DefinitionJSON:  input.DefinitionJSON,
+		SourceVersionID: input.SourceVersionID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	item := rpaDesignerWorkflowVersionItemFromRecord(*record)
+	return &item, nil
+}
+
+func (a *App) RpaDesignerWorkflowVersionRestore(input RpaDesignerWorkflowVersionRestoreInput) (*RpaDesignerWorkflowVersionRestoreResult, error) {
+	workflowID := strings.TrimSpace(input.WorkflowID)
+	versionID := strings.TrimSpace(input.VersionID)
+	if workflowID == "" {
+		return nil, fmt.Errorf("工作流 ID 不能为空")
+	}
+	if versionID == "" {
+		return nil, fmt.Errorf("Designer 工作流版本 ID 不能为空")
+	}
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return nil, err
+	}
+	workflow, version, err := dao.RestoreDesignerWorkflowVersion(workflowID, versionID)
+	if err != nil {
+		return nil, err
+	}
+	return &RpaDesignerWorkflowVersionRestoreResult{
+		Workflow: rpaDesignerWorkflowSnapshotFromRecord(*workflow),
+		Version:  rpaDesignerWorkflowVersionItemFromRecord(*version),
+	}, nil
+}
+
+func (a *App) RpaDesignerWorkflowVersionDelete(input RpaDesignerWorkflowVersionIDInput) error {
+	versionID := strings.TrimSpace(input.VersionID)
+	if versionID == "" {
+		return fmt.Errorf("Designer 工作流版本 ID 不能为空")
+	}
+	dao, err := a.ensureRpaDAO()
+	if err != nil {
+		return err
+	}
+	return dao.DeleteDesignerWorkflowVersion(versionID)
+}
+
 func (a *App) emitRpaDesignerRunEvent(event RpaDesignerRunEvent) {
 	if a == nil || strings.TrimSpace(event.RunID) == "" {
 		return
@@ -1601,6 +3222,43 @@ func rpaDesignerPlanItemFromRecord(record rpa.DesignerPlanRecord) RpaDesignerPla
 		PreviewText: rpaDesignerPlanPreviewText(record.TriggerType, trigger),
 		CreatedAt:   record.CreatedAt,
 		UpdatedAt:   record.UpdatedAt,
+	}
+}
+
+func rpaDesignerWorkflowVersionItemFromRecord(record rpa.DesignerWorkflowVersionRecord) RpaDesignerWorkflowVersionItem {
+	nodeCount := 0
+	edgeCount := 0
+	if strings.TrimSpace(record.DefinitionJSON) != "" {
+		var definition rpaDesignerWorkflowDefinition
+		if err := json.Unmarshal([]byte(record.DefinitionJSON), &definition); err == nil {
+			nodeCount = len(definition.Nodes)
+			edgeCount = len(definition.Edges)
+		}
+	}
+	return RpaDesignerWorkflowVersionItem{
+		VersionID:       record.VersionID,
+		WorkflowID:      record.WorkflowID,
+		VersionNo:       record.VersionNo,
+		Name:            record.Name,
+		Remark:          record.Remark,
+		Status:          record.Status,
+		DefinitionJSON:  record.DefinitionJSON,
+		SourceVersionID: record.SourceVersionID,
+		NodeCount:       nodeCount,
+		EdgeCount:       edgeCount,
+		DefinitionSize:  len(record.DefinitionJSON),
+		CreatedAt:       record.CreatedAt,
+	}
+}
+
+func rpaDesignerWorkflowSnapshotFromRecord(record rpa.Workflow) RpaDesignerWorkflowSnapshot {
+	return RpaDesignerWorkflowSnapshot{
+		WorkflowID:     record.WorkflowID,
+		Name:           record.Name,
+		Remark:         record.Remark,
+		DefinitionJSON: record.DefinitionJSON,
+		CreatedAt:      record.CreatedAt,
+		UpdatedAt:      record.UpdatedAt,
 	}
 }
 
@@ -2166,6 +3824,14 @@ func (a *App) runRpaDesignerNode(ctx context.Context, session *rpaDesignerTarget
 			pageURL = stringFromAny(value)
 		}
 	}
+	if stepErr != nil {
+		if output == nil {
+			output = map[string]interface{}{}
+		}
+		if hint := rpaDesignerSelectorRepairHint(node, stepErr, pageURL); len(hint) > 0 {
+			output["selectorRepair"] = hint
+		}
+	}
 	endedAt := time.Now()
 	step := RpaDesignerStepLog{
 		StepID:     fmt.Sprintf("step-%03d-%s", index+1, node.ID),
@@ -2187,6 +3853,39 @@ func (a *App) runRpaDesignerNode(ctx context.Context, session *rpaDesignerTarget
 		step.Error = stepErr.Error()
 	}
 	return step
+}
+
+func rpaDesignerSelectorRepairHint(node rpaDesignerWorkflowNode, err error, pageURL string) map[string]interface{} {
+	if err == nil {
+		return nil
+	}
+	selectorKey := ""
+	selector := ""
+	for _, key := range []string{"selector", "elementSelector", "actionElSelector"} {
+		value := strings.TrimSpace(rpaDesignerConfigString(node.Config, key, ""))
+		if value != "" {
+			selectorKey = key
+			selector = value
+			break
+		}
+	}
+	if selector == "" {
+		return nil
+	}
+	findBy := strings.TrimSpace(rpaDesignerConfigString(node.Config, "findBy", "cssSelector"))
+	if findBy == "" {
+		findBy = "cssSelector"
+	}
+	return map[string]interface{}{
+		"nodeId":      node.ID,
+		"nodeType":    node.Type,
+		"nodeLabel":   rpaDesignerNodeLabel(node),
+		"selectorKey": selectorKey,
+		"selector":    selector,
+		"findBy":      findBy,
+		"pageUrl":     pageURL,
+		"error":       err.Error(),
+	}
 }
 
 func (a *App) executeRpaDesignerNode(ctx context.Context, session *rpaDesignerTargetSession, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
@@ -2270,9 +3969,9 @@ func (a *App) executeRpaDesignerNode(ctx context.Context, session *rpaDesignerTa
 	case "press-key":
 		return a.rpaDesignerRunPressKey(ctx, session, node.Config)
 	case "create-element":
-		return a.rpaDesignerRunCreateElement(ctx, session, node.Config)
+		return a.rpaDesignerRunCreateElement(ctx, session, node.Config, runCtx)
 	case "webhook":
-		return rpaDesignerRunHTTP(ctx, node.Config)
+		return rpaDesignerRunHTTP(ctx, node.Config, runCtx)
 	case "take-screenshot":
 		return rpaDesignerRunScreenshot(session, node.Config, runCtx)
 	case "conditions":
@@ -3167,10 +4866,11 @@ func (a *App) rpaDesignerRunCookie(ctx context.Context, session *rpaDesignerTarg
 }
 
 func (a *App) rpaDesignerRunClick(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any) (map[string]interface{}, error) {
-	if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.Target.WebSocketURL, config); err != nil {
+	target, execConfig, meta := rpaDesignerExecutionTargetAndConfig(session, config)
+	if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.DebugPort, target, execConfig); err != nil {
 		return nil, err
 	}
-	value, err := rpaDesignerEvaluateValue(session.Target.WebSocketURL, rpaDesignerClickExpression(config), true)
+	value, err := rpaDesignerEvaluateValueOnTarget(session.DebugPort, target, rpaDesignerClickExpression(execConfig), true)
 	if err != nil {
 		return nil, err
 	}
@@ -3178,14 +4878,15 @@ func (a *App) rpaDesignerRunClick(ctx context.Context, session *rpaDesignerTarge
 	if !rpaDesignerOutputOK(output) {
 		return nil, fmt.Errorf("%s", rpaDesignerOutputError(output, "点击元素失败"))
 	}
-	return output, nil
+	return rpaDesignerAttachFrameAwareOutput(output, meta), nil
 }
 
 func (a *App) rpaDesignerRunForms(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any) (map[string]interface{}, error) {
-	if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.Target.WebSocketURL, config); err != nil {
+	target, execConfig, meta := rpaDesignerExecutionTargetAndConfig(session, config)
+	if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.DebugPort, target, execConfig); err != nil {
 		return nil, err
 	}
-	value, err := rpaDesignerEvaluateValue(session.Target.WebSocketURL, rpaDesignerFormsExpression(config), true)
+	value, err := rpaDesignerEvaluateValueOnTarget(session.DebugPort, target, rpaDesignerFormsExpression(execConfig), true)
 	if err != nil {
 		return nil, err
 	}
@@ -3207,14 +4908,15 @@ func (a *App) rpaDesignerRunForms(ctx context.Context, session *rpaDesignerTarge
 		case <-timer.C:
 		}
 	}
-	return output, nil
+	return rpaDesignerAttachFrameAwareOutput(output, meta), nil
 }
 
 func (a *App) rpaDesignerRunGetText(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any) (map[string]interface{}, error) {
-	if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.Target.WebSocketURL, config); err != nil {
+	target, execConfig, meta := rpaDesignerExecutionTargetAndConfig(session, config)
+	if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.DebugPort, target, execConfig); err != nil {
 		return nil, err
 	}
-	value, err := rpaDesignerEvaluateValue(session.Target.WebSocketURL, rpaDesignerGetTextExpression(config), true)
+	value, err := rpaDesignerEvaluateValueOnTarget(session.DebugPort, target, rpaDesignerGetTextExpression(execConfig), true)
 	if err != nil {
 		return nil, err
 	}
@@ -3226,7 +4928,7 @@ func (a *App) rpaDesignerRunGetText(ctx context.Context, session *rpaDesignerTar
 	if variableName != "" {
 		output["variable:"+variableName] = output["text"]
 	}
-	return output, nil
+	return rpaDesignerAttachFrameAwareOutput(output, meta), nil
 }
 
 func (a *App) rpaDesignerRunElementExists(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any) (map[string]interface{}, error) {
@@ -3240,8 +4942,9 @@ func (a *App) rpaDesignerRunElementExists(ctx context.Context, session *rpaDesig
 	}
 	var exists bool
 	var lastErr error
+	target, execConfig, meta := rpaDesignerExecutionTargetAndConfig(session, config)
 	for attempt := 0; attempt < tryCount; attempt++ {
-		exists, lastErr = rpaDesignerSelectorExists(ctx, session.Target.WebSocketURL, config, timeoutMS)
+		exists, lastErr = rpaDesignerSelectorExists(ctx, session.DebugPort, target, execConfig, timeoutMS)
 		if exists || lastErr == nil {
 			break
 		}
@@ -3253,14 +4956,15 @@ func (a *App) rpaDesignerRunElementExists(ctx context.Context, session *rpaDesig
 	if !exists && rpaDesignerConfigBool(config, "throwError", false) {
 		return output, fmt.Errorf("元素不存在: %s", rpaDesignerConfigString(config, "selector", ""))
 	}
-	return output, nil
+	return rpaDesignerAttachFrameAwareOutput(output, meta), nil
 }
 
 func (a *App) rpaDesignerRunElementScroll(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any) (map[string]interface{}, error) {
-	if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.Target.WebSocketURL, config); err != nil {
+	target, execConfig, meta := rpaDesignerExecutionTargetAndConfig(session, config)
+	if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.DebugPort, target, execConfig); err != nil {
 		return nil, err
 	}
-	value, err := rpaDesignerEvaluateValue(session.Target.WebSocketURL, rpaDesignerScrollExpression(config), true)
+	value, err := rpaDesignerEvaluateValueOnTarget(session.DebugPort, target, rpaDesignerScrollExpression(execConfig), true)
 	if err != nil {
 		return nil, err
 	}
@@ -3268,14 +4972,15 @@ func (a *App) rpaDesignerRunElementScroll(ctx context.Context, session *rpaDesig
 	if !rpaDesignerOutputOK(output) {
 		return nil, fmt.Errorf("%s", rpaDesignerOutputError(output, "滚动元素失败"))
 	}
-	return output, nil
+	return rpaDesignerAttachFrameAwareOutput(output, meta), nil
 }
 
 func (a *App) rpaDesignerRunAttributeValue(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any) (map[string]interface{}, error) {
-	if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.Target.WebSocketURL, config); err != nil {
+	target, execConfig, meta := rpaDesignerExecutionTargetAndConfig(session, config)
+	if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.DebugPort, target, execConfig); err != nil {
 		return nil, err
 	}
-	value, err := rpaDesignerEvaluateValue(session.Target.WebSocketURL, rpaDesignerAttributeValueExpression(config), true)
+	value, err := rpaDesignerEvaluateValueOnTarget(session.DebugPort, target, rpaDesignerAttributeValueExpression(execConfig), true)
 	if err != nil {
 		return nil, err
 	}
@@ -3287,7 +4992,7 @@ func (a *App) rpaDesignerRunAttributeValue(ctx context.Context, session *rpaDesi
 	if variableName != "" && output["value"] != nil {
 		output["variable:"+variableName] = output["value"]
 	}
-	return output, nil
+	return rpaDesignerAttachFrameAwareOutput(output, meta), nil
 }
 
 func (a *App) rpaDesignerRunJavaScriptCode(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
@@ -3303,6 +5008,7 @@ func (a *App) rpaDesignerRunJavaScriptCode(ctx context.Context, session *rpaDesi
 	if runCtx != nil {
 		payload["variables"] = runCtx.Variables
 		payload["last"] = runCtx.LastOutput
+		payload["refData"] = rpaDesignerJavaScriptRefData(runCtx)
 	}
 	value, err := rpaDesignerEvaluateValue(session.Target.WebSocketURL, rpaDesignerJavaScriptCodeExpression(payload), true)
 	if err != nil {
@@ -3317,14 +5023,102 @@ func (a *App) rpaDesignerRunJavaScriptCode(ctx context.Context, session *rpaDesi
 			output["variable:"+key] = val
 		}
 	}
+	workflowCalls, err := a.rpaDesignerRunJavaScriptWorkflowCalls(ctx, session, output["workflowCalls"], runCtx)
+	if len(workflowCalls) > 0 {
+		output["workflowCalls"] = workflowCalls
+		output["workflowCallCount"] = len(workflowCalls)
+		output["automaExecWorkflowMode"] = "post-node"
+		if runCtx != nil && runCtx.Variables != nil {
+			output["variable:__workflows"] = rpaDesignerWorkflowResultMap(runCtx)
+		}
+	}
+	if err != nil {
+		output["ok"] = false
+		output["error"] = err.Error()
+		return output, err
+	}
 	return output, nil
 }
 
+func rpaDesignerJavaScriptRefData(runCtx *rpaDesignerRunContext) map[string]interface{} {
+	refData := map[string]interface{}{
+		"variables":   map[string]interface{}{},
+		"last":        map[string]interface{}{},
+		"table":       []map[string]interface{}{},
+		"globalData":  map[string]interface{}{},
+		"dataColumns": []interface{}{},
+		"workflow":    map[string]interface{}{},
+	}
+	if runCtx == nil {
+		return refData
+	}
+	refData["variables"] = runCtx.Variables
+	refData["last"] = runCtx.LastOutput
+	refData["table"] = rpaDesignerRunTable(runCtx)
+	if runCtx.Variables != nil {
+		refData["globalData"] = rpaDesignerPlainMapFromAny(runCtx.Variables["__globalData"])
+		refData["dataColumns"] = anySliceFromAny(runCtx.Variables["__dataColumns"])
+		refData["workflows"] = rpaDesignerWorkflowResultMap(runCtx)
+		refData["loopData"] = rpaDesignerLoopDataRefMap(runCtx)
+	}
+	refData["workflow"] = map[string]interface{}{
+		"id":         runCtx.WorkflowID,
+		"workflowId": runCtx.WorkflowID,
+		"status":     "running",
+		"last":       runCtx.LastOutput,
+	}
+	return refData
+}
+
+func (a *App) rpaDesignerRunJavaScriptWorkflowCalls(ctx context.Context, session *rpaDesignerTargetSession, value any, runCtx *rpaDesignerRunContext) ([]map[string]interface{}, error) {
+	calls := rpaDesignerMapList(value)
+	if len(calls) == 0 {
+		return nil, nil
+	}
+	if runCtx == nil {
+		return nil, fmt.Errorf("JavaScript 子工作流调用缺少运行上下文")
+	}
+	results := make([]map[string]interface{}, 0, len(calls))
+	for index, call := range calls {
+		if err := ctx.Err(); err != nil {
+			return results, err
+		}
+		config := rpaDesignerWorkflowCallConfig(call)
+		result, err := a.rpaDesignerRunExecuteWorkflow(ctx, session, config, runCtx)
+		if result == nil {
+			result = map[string]interface{}{}
+		}
+		result["callIndex"] = index
+		result["options"] = call
+		results = append(results, result)
+		if err != nil {
+			return results, err
+		}
+	}
+	return results, nil
+}
+
+func rpaDesignerWorkflowCallConfig(call map[string]any) map[string]any {
+	out := cloneAnyMap(call)
+	workflowID := strings.TrimSpace(firstNonEmptyString(out["workflowId"], out["id"]))
+	if workflowID == "" {
+		workflowID = strings.TrimSpace(firstNonEmptyString(out["workflow"], out["flowId"], out["flowID"]))
+	}
+	out["workflowId"] = workflowID
+	if strings.TrimSpace(firstNonEmptyString(out["executeId"])) == "" {
+		if executeID := strings.TrimSpace(firstNonEmptyString(out["refKey"], out["name"])); executeID != "" {
+			out["executeId"] = executeID
+		}
+	}
+	return out
+}
+
 func (a *App) rpaDesignerRunTriggerEvent(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any) (map[string]interface{}, error) {
-	if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.Target.WebSocketURL, config); err != nil {
+	target, execConfig, meta := rpaDesignerExecutionTargetAndConfig(session, config)
+	if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.DebugPort, target, execConfig); err != nil {
 		return nil, err
 	}
-	value, err := rpaDesignerEvaluateValue(session.Target.WebSocketURL, rpaDesignerTriggerEventExpression(config), true)
+	value, err := rpaDesignerEvaluateValueOnTarget(session.DebugPort, target, rpaDesignerTriggerEventExpression(execConfig), true)
 	if err != nil {
 		return nil, err
 	}
@@ -3332,7 +5126,7 @@ func (a *App) rpaDesignerRunTriggerEvent(ctx context.Context, session *rpaDesign
 	if !rpaDesignerOutputOK(output) {
 		return nil, fmt.Errorf("%s", rpaDesignerOutputError(output, "触发事件失败"))
 	}
-	return output, nil
+	return rpaDesignerAttachFrameAwareOutput(output, meta), nil
 }
 
 func (a *App) rpaDesignerRunSwitchTo(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
@@ -3346,10 +5140,11 @@ func (a *App) rpaDesignerRunSwitchTo(ctx context.Context, session *rpaDesignerTa
 		}
 		return output, nil
 	}
-	if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.Target.WebSocketURL, config); err != nil {
+	target, execConfig, meta := rpaDesignerExecutionTargetAndConfig(session, config)
+	if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.DebugPort, target, execConfig); err != nil {
 		return nil, err
 	}
-	value, err := rpaDesignerEvaluateValue(session.Target.WebSocketURL, rpaDesignerSwitchToExpression(config), true)
+	value, err := rpaDesignerEvaluateValueOnTarget(session.DebugPort, target, rpaDesignerSwitchToExpression(execConfig), true)
 	if err != nil {
 		return nil, err
 	}
@@ -3359,8 +5154,9 @@ func (a *App) rpaDesignerRunSwitchTo(ctx context.Context, session *rpaDesignerTa
 	}
 	selector := strings.TrimSpace(rpaDesignerConfigString(config, "selector", ""))
 	output["variable:__lemonRpaFrameSelector"] = selector
-	output["frameAwareRunner"] = false
-	output["message"] = "已识别 iframe 并记录上下文；跨 iframe 内部执行将在 frame-aware runner 阶段继续增强"
+	output["frameAwareRunner"] = true
+	output["message"] = "已识别 iframe 并记录上下文；后续 Web 节点可通过 framePath/targetId 直接回放"
+	rpaDesignerAttachFrameAwareOutput(output, meta)
 	if runCtx != nil && runCtx.Variables != nil {
 		runCtx.Variables["__lemonRpaFrameSelector"] = selector
 	}
@@ -3368,7 +5164,8 @@ func (a *App) rpaDesignerRunSwitchTo(ctx context.Context, session *rpaDesignerTa
 }
 
 func (a *App) rpaDesignerRunUploadFile(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any) (map[string]interface{}, error) {
-	if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.Target.WebSocketURL, config); err != nil {
+	target, execConfig, meta := rpaDesignerExecutionTargetAndConfig(session, config)
+	if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.DebugPort, target, execConfig); err != nil {
 		return nil, err
 	}
 	files, err := rpaDesignerFilePathsFromConfig(config)
@@ -3379,9 +5176,9 @@ func (a *App) rpaDesignerRunUploadFile(ctx context.Context, session *rpaDesigner
 		return nil, fmt.Errorf("上传文件节点未配置文件路径")
 	}
 	marker := fmt.Sprintf("lemon-rpa-upload-%d", time.Now().UnixNano())
-	markConfig := cloneAnyMap(config)
+	markConfig := cloneAnyMap(execConfig)
 	markConfig["__uploadMarker"] = marker
-	value, err := rpaDesignerEvaluateValue(session.Target.WebSocketURL, rpaDesignerUploadFileMarkExpression(markConfig), true)
+	value, err := rpaDesignerEvaluateValueOnTarget(session.DebugPort, target, rpaDesignerUploadFileMarkExpression(markConfig), true)
 	if err != nil {
 		return nil, err
 	}
@@ -3389,28 +5186,25 @@ func (a *App) rpaDesignerRunUploadFile(ctx context.Context, session *rpaDesigner
 	if !rpaDesignerOutputOK(output) {
 		return nil, fmt.Errorf("%s", rpaDesignerOutputError(output, "上传文件元素定位失败"))
 	}
-	nodeID, err := rpaDesignerNodeIDForSelector(session.Target.WebSocketURL, fmt.Sprintf(`[data-lemon-rpa-upload="%s"]`, marker))
-	if err != nil {
+	objectConfig := cloneAnyMap(execConfig)
+	objectConfig["selector"] = fmt.Sprintf(`[data-lemon-rpa-upload="%s"]`, marker)
+	objectConfig["findBy"] = "cssSelector"
+	if err := rpaDesignerSetFileInputFilesOnTarget(session.DebugPort, target, rpaDesignerElementObjectExpression(objectConfig), files); err != nil {
 		return nil, err
 	}
-	if _, err := cdpCallWebSocket(session.Target.WebSocketURL, "DOM.setFileInputFiles", map[string]any{
-		"nodeId": nodeID,
-		"files":  files,
-	}); err != nil {
-		return nil, err
-	}
-	_, _ = rpaDesignerEvaluateValue(session.Target.WebSocketURL, rpaDesignerUploadFileAfterExpression(marker), true)
+	_, _ = rpaDesignerEvaluateValueOnTarget(session.DebugPort, target, rpaDesignerUploadFileAfterExpression(objectConfig, marker), true)
 	output["ok"] = true
 	output["files"] = files
 	output["fileCount"] = len(files)
-	return output, nil
+	return rpaDesignerAttachFrameAwareOutput(output, meta), nil
 }
 
 func (a *App) rpaDesignerRunHoverElement(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any) (map[string]interface{}, error) {
-	if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.Target.WebSocketURL, config); err != nil {
+	target, execConfig, meta := rpaDesignerExecutionTargetAndConfig(session, config)
+	if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.DebugPort, target, execConfig); err != nil {
 		return nil, err
 	}
-	value, err := rpaDesignerEvaluateValue(session.Target.WebSocketURL, rpaDesignerHoverElementExpression(config), true)
+	value, err := rpaDesignerEvaluateValueOnTarget(session.DebugPort, target, rpaDesignerHoverElementExpression(execConfig), true)
 	if err != nil {
 		return nil, err
 	}
@@ -3418,16 +5212,17 @@ func (a *App) rpaDesignerRunHoverElement(ctx context.Context, session *rpaDesign
 	if !rpaDesignerOutputOK(output) {
 		return nil, fmt.Errorf("%s", rpaDesignerOutputError(output, "悬停元素失败"))
 	}
-	return output, nil
+	return rpaDesignerAttachFrameAwareOutput(output, meta), nil
 }
 
 func (a *App) rpaDesignerRunSaveAssets(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
+	target, execConfig, meta := rpaDesignerExecutionTargetAndConfig(session, config)
 	if strings.TrimSpace(rpaDesignerConfigString(config, "type", "element")) != "url" {
-		if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.Target.WebSocketURL, config); err != nil {
+		if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.DebugPort, target, execConfig); err != nil {
 			return nil, err
 		}
 	}
-	value, err := rpaDesignerEvaluateValue(session.Target.WebSocketURL, rpaDesignerSaveAssetsExpression(config), true)
+	value, err := rpaDesignerEvaluateValueOnTarget(session.DebugPort, target, rpaDesignerSaveAssetsExpression(execConfig), true)
 	if err != nil {
 		return nil, err
 	}
@@ -3464,14 +5259,15 @@ func (a *App) rpaDesignerRunSaveAssets(ctx context.Context, session *rpaDesigner
 	if variableName != "" {
 		output["variable:"+variableName] = asset["dataBase64"]
 	}
-	return output, nil
+	return rpaDesignerAttachFrameAwareOutput(output, meta), nil
 }
 
 func (a *App) rpaDesignerRunPressKey(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any) (map[string]interface{}, error) {
-	if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.Target.WebSocketURL, config); err != nil {
+	target, execConfig, meta := rpaDesignerExecutionTargetAndConfig(session, config)
+	if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.DebugPort, target, execConfig); err != nil {
 		return nil, err
 	}
-	value, err := rpaDesignerEvaluateValue(session.Target.WebSocketURL, rpaDesignerFocusExpression(config), true)
+	value, err := rpaDesignerEvaluateValueOnTarget(session.DebugPort, target, rpaDesignerFocusExpression(execConfig), true)
 	if err != nil {
 		return nil, err
 	}
@@ -3485,25 +5281,29 @@ func (a *App) rpaDesignerRunPressKey(ctx context.Context, session *rpaDesignerTa
 	}
 	pressMS := rpaDesignerConfigInt(config, "pressTime", 0)
 	for _, sequence := range sequences {
-		stroke, ok := rpaDesignerParseKeySequence(sequence)
+		stroke, ok := rpaDesignerParseKeySequenceWithConfig(config, sequence)
 		if !ok {
 			return nil, fmt.Errorf("无法识别按键: %s", sequence)
 		}
-		if err := rpaDesignerDispatchKey(ctx, session.Target.WebSocketURL, stroke, pressMS); err != nil {
+		if err := rpaDesignerDispatchKey(ctx, session.DebugPort, target, stroke, pressMS); err != nil {
 			return nil, err
 		}
 	}
 	output["ok"] = true
 	output["keys"] = sequences
 	output["pressTime"] = pressMS
-	return output, nil
+	return rpaDesignerAttachFrameAwareOutput(output, meta), nil
 }
 
-func (a *App) rpaDesignerRunCreateElement(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any) (map[string]interface{}, error) {
-	if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.Target.WebSocketURL, config); err != nil {
+func (a *App) rpaDesignerRunCreateElement(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
+	target, execConfig, meta := rpaDesignerExecutionTargetAndConfig(session, config)
+	if runCtx != nil {
+		execConfig["__refData"] = rpaDesignerJavaScriptRefData(runCtx)
+	}
+	if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.DebugPort, target, execConfig); err != nil {
 		return nil, err
 	}
-	value, err := rpaDesignerEvaluateValue(session.Target.WebSocketURL, rpaDesignerCreateElementExpression(config), true)
+	value, err := rpaDesignerEvaluateValueOnTarget(session.DebugPort, target, rpaDesignerCreateElementExpression(execConfig), true)
 	if err != nil {
 		return nil, err
 	}
@@ -3511,13 +5311,35 @@ func (a *App) rpaDesignerRunCreateElement(ctx context.Context, session *rpaDesig
 	if !rpaDesignerOutputOK(output) {
 		return nil, fmt.Errorf("%s", rpaDesignerOutputError(output, "创建元素失败"))
 	}
-	return output, nil
+	for key, val := range rpaDesignerOptionalMapFromAny(output["assignedVariables"]) {
+		if strings.TrimSpace(key) != "" {
+			output["variable:"+key] = val
+		}
+	}
+	workflowCalls, err := a.rpaDesignerRunJavaScriptWorkflowCalls(ctx, session, output["workflowCalls"], runCtx)
+	if len(workflowCalls) > 0 {
+		output["workflowCalls"] = workflowCalls
+		output["workflowCallCount"] = len(workflowCalls)
+		output["automaExecWorkflowMode"] = "post-node"
+		if runCtx != nil && runCtx.Variables != nil {
+			output["variable:__workflows"] = rpaDesignerWorkflowResultMap(runCtx)
+		}
+	}
+	if err != nil {
+		output["ok"] = false
+		output["error"] = err.Error()
+		return rpaDesignerAttachFrameAwareOutput(output, meta), err
+	}
+	return rpaDesignerAttachFrameAwareOutput(output, meta), nil
 }
 
-func rpaDesignerRunHTTP(ctx context.Context, config map[string]any) (map[string]interface{}, error) {
-	targetURL := strings.TrimSpace(rpaDesignerConfigString(config, "url", ""))
+func rpaDesignerRunHTTP(ctx context.Context, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
+	targetURL := strings.TrimSpace(rpaDesignerConditionComparableString(rpaDesignerRenderConditionTemplate(config["url"], runCtx)))
 	if targetURL == "" {
 		return nil, fmt.Errorf("HTTP 请求 URL 不能为空")
+	}
+	if !strings.HasPrefix(strings.ToLower(targetURL), "http://") && !strings.HasPrefix(strings.ToLower(targetURL), "https://") {
+		return nil, fmt.Errorf("HTTP 请求 URL 必须以 http:// 或 https:// 开头")
 	}
 	method := strings.ToUpper(strings.TrimSpace(rpaDesignerConfigString(config, "method", "GET")))
 	if method == "" {
@@ -3527,21 +5349,19 @@ func rpaDesignerRunHTTP(ctx context.Context, config map[string]any) (map[string]
 	if timeoutMS <= 0 {
 		timeoutMS = 10000
 	}
-	bodyText := rpaDesignerConfigString(config, "body", "")
-	req, err := http.NewRequestWithContext(ctx, method, targetURL, bytes.NewBufferString(bodyText))
+	bodyReader, renderedBody, contentType, err := rpaDesignerHTTPBody(config, method, runCtx)
 	if err != nil {
 		return nil, err
 	}
-	for key, value := range rpaDesignerHeadersFromConfig(config["headers"]) {
+	req, err := http.NewRequestWithContext(ctx, method, targetURL, bodyReader)
+	if err != nil {
+		return nil, err
+	}
+	for key, value := range rpaDesignerHeadersFromConfig(config["headers"], runCtx) {
 		req.Header.Set(key, value)
 	}
-	if req.Header.Get("Content-Type") == "" && bodyText != "" {
-		contentType := strings.TrimSpace(rpaDesignerConfigString(config, "contentType", "json"))
-		if contentType == "json" {
-			req.Header.Set("Content-Type", "application/json")
-		} else if contentType != "" {
-			req.Header.Set("Content-Type", contentType)
-		}
+	if req.Header.Get("Content-Type") == "" && contentType != "" {
+		req.Header.Set("Content-Type", contentType)
 	}
 	client := &http.Client{Timeout: time.Duration(timeoutMS) * time.Millisecond}
 	resp, err := client.Do(req)
@@ -3550,20 +5370,391 @@ func rpaDesignerRunHTTP(ctx context.Context, config map[string]any) (map[string]
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
-	output := map[string]interface{}{
-		"ok":         resp.StatusCode >= 200 && resp.StatusCode < 400,
-		"statusCode": resp.StatusCode,
-		"status":     resp.Status,
-		"body":       string(body),
+	responseType := strings.ToLower(strings.TrimSpace(rpaDesignerConfigString(config, "responseType", "json")))
+	if responseType == "" {
+		responseType = "json"
 	}
-	variableName := strings.TrimSpace(rpaDesignerConfigString(config, "variableName", ""))
-	if variableName != "" {
-		output["variable:"+variableName] = string(body)
+	responseData, parseErr := rpaDesignerHTTPResponseData(body, responseType, resp.Header.Get("Content-Type"))
+	dataPath := strings.TrimSpace(rpaDesignerConditionComparableString(rpaDesignerRenderConditionTemplate(config["dataPath"], runCtx)))
+	responseObject := map[string]interface{}{
+		"ok":         resp.StatusCode >= 200 && resp.StatusCode < 400,
+		"url":        "",
+		"status":     resp.StatusCode,
+		"statusText": resp.Status,
+		"redirected": false,
+		"data":       responseData,
+	}
+	if resp.Request != nil && resp.Request.URL != nil {
+		responseObject["url"] = resp.Request.URL.String()
+		responseObject["redirected"] = resp.Request.URL.String() != targetURL
+	}
+	returnData := responseData
+	if parseErr == nil {
+		if strings.Contains(dataPath, "$response") {
+			if value, ok := rpaDesignerDataPathGet(map[string]interface{}{"$response": responseObject}, dataPath); ok {
+				returnData = value
+			} else {
+				returnData = nil
+			}
+		} else if dataPath != "" && responseType == "json" {
+			if value, ok := rpaDesignerDataPathGet(responseData, dataPath); ok {
+				returnData = value
+			} else {
+				returnData = nil
+			}
+		}
+	}
+	output := map[string]interface{}{
+		"ok":           resp.StatusCode >= 200 && resp.StatusCode < 400,
+		"statusCode":   resp.StatusCode,
+		"status":       resp.Status,
+		"statusText":   resp.Status,
+		"headers":      rpaDesignerHTTPResponseHeaders(resp.Header),
+		"body":         string(body),
+		"requestBody":  renderedBody,
+		"responseType": responseType,
+		"response":     responseObject,
+		"data":         returnData,
+		"value":        returnData,
+	}
+	if parseErr != nil {
+		output["parseError"] = parseErr.Error()
+	}
+	variableName := strings.TrimSpace(rpaDesignerConditionComparableString(rpaDesignerRenderConditionTemplate(config["variableName"], runCtx)))
+	if variableName != "" || rpaDesignerConfigBool(config, "assignVariable", false) {
+		if variableName == "" {
+			variableName = "response"
+		}
+		output["variable:"+variableName] = returnData
+	}
+	if rpaDesignerConfigBool(config, "saveData", false) {
+		column := strings.TrimSpace(rpaDesignerConfigString(config, "dataColumn", ""))
+		table := rpaDesignerSaveHTTPDataToTable(runCtx, column, returnData)
+		output["variable:__table"] = table
+		output["tableRows"] = len(table)
+		output["dataColumn"] = column
 	}
 	if resp.StatusCode >= 400 {
 		return output, fmt.Errorf("HTTP 请求失败: %s", resp.Status)
 	}
+	if parseErr != nil && responseType == "json" {
+		return output, parseErr
+	}
 	return output, nil
+}
+
+func rpaDesignerHTTPBody(config map[string]any, method string, runCtx *rpaDesignerRunContext) (io.Reader, string, string, error) {
+	method = strings.ToUpper(strings.TrimSpace(method))
+	if method == "GET" || method == "HEAD" {
+		return nil, "", "", nil
+	}
+	bodyText := rpaDesignerConditionComparableString(rpaDesignerRenderConditionTemplate(config["body"], runCtx))
+	if strings.TrimSpace(bodyText) == "" {
+		return nil, "", "", nil
+	}
+	contentType := strings.ToLower(strings.TrimSpace(rpaDesignerConfigString(config, "contentType", "json")))
+	switch contentType {
+	case "text", "plain", "text/plain":
+		return strings.NewReader(bodyText), bodyText, "text/plain", nil
+	case "form", "urlencoded", "application/x-www-form-urlencoded":
+		encoded, err := rpaDesignerHTTPFormURLEncoded(bodyText)
+		if err != nil {
+			return nil, "", "", err
+		}
+		return strings.NewReader(encoded), encoded, "application/x-www-form-urlencoded", nil
+	case "form-data", "multipart/form-data":
+		var buffer bytes.Buffer
+		writer := multipart.NewWriter(&buffer)
+		if err := rpaDesignerHTTPMultipartFields(writer, bodyText); err != nil {
+			_ = writer.Close()
+			return nil, "", "", err
+		}
+		if err := writer.Close(); err != nil {
+			return nil, "", "", err
+		}
+		return bytes.NewReader(buffer.Bytes()), bodyText, writer.FormDataContentType(), nil
+	default:
+		parsed, err := rpaDesignerParseJSONValue(bodyText)
+		if err != nil {
+			return nil, "", "", fmt.Errorf("HTTP 请求 body JSON 无效: %w", err)
+		}
+		data, err := json.Marshal(parsed)
+		if err != nil {
+			return nil, "", "", err
+		}
+		return bytes.NewReader(data), string(data), "application/json", nil
+	}
+}
+
+func rpaDesignerHTTPFormURLEncoded(bodyText string) (string, error) {
+	parsed, err := rpaDesignerParseJSONValue(bodyText)
+	if err != nil {
+		return "", fmt.Errorf("HTTP form body 必须是 JSON 对象或二维数组: %w", err)
+	}
+	values := url.Values{}
+	if err := rpaDesignerHTTPAppendFormValues(values, parsed); err != nil {
+		return "", err
+	}
+	return values.Encode(), nil
+}
+
+func rpaDesignerHTTPAppendFormValues(values url.Values, parsed any) error {
+	switch typed := parsed.(type) {
+	case map[string]interface{}:
+		for key, value := range typed {
+			values.Add(key, rpaDesignerConditionComparableString(value))
+		}
+	case []interface{}:
+		for _, item := range typed {
+			pair, ok := item.([]interface{})
+			if !ok || len(pair) < 2 {
+				return fmt.Errorf("HTTP form 数组项必须是 [name, value]")
+			}
+			values.Add(stringFromAny(pair[0]), rpaDesignerConditionComparableString(pair[1]))
+		}
+	default:
+		return fmt.Errorf("HTTP form body 必须是 JSON 对象或二维数组")
+	}
+	return nil
+}
+
+func rpaDesignerHTTPMultipartFields(writer *multipart.Writer, bodyText string) error {
+	parsed, err := rpaDesignerParseJSONValue(bodyText)
+	if err != nil {
+		return fmt.Errorf("HTTP multipart body 必须是 JSON 对象或二维数组: %w", err)
+	}
+	switch typed := parsed.(type) {
+	case map[string]interface{}:
+		for key, value := range typed {
+			if err := writer.WriteField(key, rpaDesignerConditionComparableString(value)); err != nil {
+				return err
+			}
+		}
+	case []interface{}:
+		for _, item := range typed {
+			if pair, ok := item.([]interface{}); ok {
+				if err := rpaDesignerHTTPMultipartArrayPart(writer, pair); err != nil {
+					return err
+				}
+				continue
+			}
+			if mapped, ok := rpaDesignerPlainMapFromAnyOK(item); ok {
+				if err := rpaDesignerHTTPMultipartMapPart(writer, mapped); err != nil {
+					return err
+				}
+				continue
+			}
+			return fmt.Errorf("HTTP multipart 数组项必须是 [name, pathOrText, filename?] 或对象")
+		}
+	default:
+		return fmt.Errorf("HTTP multipart body 必须是 JSON 对象或二维数组")
+	}
+	return nil
+}
+
+func rpaDesignerHTTPMultipartArrayPart(writer *multipart.Writer, pair []interface{}) error {
+	if len(pair) < 2 {
+		return fmt.Errorf("HTTP multipart 数组项必须是 [name, pathOrText, filename?]")
+	}
+	name := strings.TrimSpace(rpaDesignerConditionComparableString(pair[0]))
+	if name == "" {
+		return fmt.Errorf("HTTP multipart 数组项缺少字段名")
+	}
+	value := rpaDesignerConditionComparableString(pair[1])
+	filename := ""
+	if len(pair) >= 3 {
+		filename = strings.TrimSpace(rpaDesignerConditionComparableString(pair[2]))
+	}
+	return rpaDesignerHTTPMultipartWriteContent(writer, name, value, filename, true)
+}
+
+func rpaDesignerHTTPMultipartMapPart(writer *multipart.Writer, mapped map[string]interface{}) error {
+	name := strings.TrimSpace(firstNonEmptyString(mapped["name"], mapped["key"], mapped["field"]))
+	if name == "" {
+		return fmt.Errorf("HTTP multipart 对象缺少 name/key/field")
+	}
+	value := rpaDesignerFirstConfiguredValue(mapped["filePath"], mapped["path"], mapped["url"], mapped["value"])
+	text := rpaDesignerConditionComparableString(value)
+	filename := strings.TrimSpace(firstNonEmptyString(mapped["filename"], mapped["fileName"]))
+	isFile := rpaDesignerConfigBool(mapped, "isFile", false) || strings.TrimSpace(firstNonEmptyString(mapped["filePath"], mapped["path"], mapped["url"])) != ""
+	return rpaDesignerHTTPMultipartWriteContent(writer, name, text, filename, isFile)
+}
+
+func rpaDesignerHTTPMultipartWriteContent(writer *multipart.Writer, name string, value string, filename string, preferFile bool) error {
+	source := strings.TrimSpace(value)
+	if preferFile {
+		if data, detectedFilename, ok, err := rpaDesignerHTTPMultipartReadResource(source); err != nil {
+			return err
+		} else if ok {
+			if filename == "" {
+				filename = detectedFilename
+			}
+			if filename == "" {
+				filename = "blob"
+			}
+			part, err := writer.CreateFormFile(name, filename)
+			if err != nil {
+				return err
+			}
+			_, err = part.Write(data)
+			return err
+		}
+	}
+	if !preferFile {
+		return writer.WriteField(name, value)
+	}
+	if filename == "" {
+		filename = "blob"
+	}
+	part, err := writer.CreateFormFile(name, filename)
+	if err != nil {
+		return err
+	}
+	_, err = part.Write([]byte(value))
+	return err
+}
+
+func rpaDesignerHTTPMultipartReadResource(source string) ([]byte, string, bool, error) {
+	if source == "" {
+		return nil, "", false, nil
+	}
+	lower := strings.ToLower(source)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "data:") {
+		data, _, err := rpaDesignerReadInsertDataFileSource(source)
+		if err != nil {
+			return nil, "", false, fmt.Errorf("HTTP multipart 读取文件/URL 失败: %w", err)
+		}
+		return data, rpaDesignerHTTPMultipartFilename(source), true, nil
+	}
+	if info, err := os.Stat(source); err == nil && !info.IsDir() {
+		data, err := os.ReadFile(source)
+		if err != nil {
+			return nil, "", false, fmt.Errorf("HTTP multipart 读取文件失败: %w", err)
+		}
+		return data, rpaDesignerHTTPMultipartFilename(source), true, nil
+	}
+	if filepath.IsAbs(source) || strings.ContainsAny(source, `/\`) {
+		if _, err := os.Stat(source); err != nil {
+			return nil, "", false, fmt.Errorf("HTTP multipart 文件不存在: %s", source)
+		}
+	}
+	return nil, "", false, nil
+}
+
+func rpaDesignerHTTPMultipartFilename(source string) string {
+	source = strings.TrimSpace(source)
+	if source == "" {
+		return ""
+	}
+	if strings.HasPrefix(strings.ToLower(source), "data:") {
+		return "blob"
+	}
+	if parsed, err := url.Parse(source); err == nil && parsed.Path != "" {
+		source = parsed.Path
+	}
+	name := filepath.Base(source)
+	if name == "." || name == string(filepath.Separator) {
+		return ""
+	}
+	return name
+}
+
+func rpaDesignerHTTPResponseData(body []byte, responseType string, contentType string) (interface{}, error) {
+	switch strings.ToLower(strings.TrimSpace(responseType)) {
+	case "text":
+		return string(body), nil
+	case "base64":
+		mimeType := strings.TrimSpace(strings.Split(contentType, ";")[0])
+		if mimeType == "" {
+			mimeType = "application/octet-stream"
+		}
+		return "data:" + mimeType + ";base64," + base64.StdEncoding.EncodeToString(body), nil
+	default:
+		if len(bytes.TrimSpace(body)) == 0 {
+			return nil, nil
+		}
+		var parsed interface{}
+		if err := json.Unmarshal(body, &parsed); err != nil {
+			return nil, fmt.Errorf("HTTP 响应 JSON 解析失败: %w", err)
+		}
+		return parsed, nil
+	}
+}
+
+func rpaDesignerHTTPResponseHeaders(headers http.Header) map[string]interface{} {
+	out := map[string]interface{}{}
+	for key, values := range headers {
+		if len(values) == 1 {
+			out[key] = values[0]
+		} else {
+			items := make([]interface{}, 0, len(values))
+			for _, value := range values {
+				items = append(items, value)
+			}
+			out[key] = items
+		}
+	}
+	return out
+}
+
+func rpaDesignerDataPathGet(value any, path string) (any, bool) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return value, true
+	}
+	path = strings.TrimPrefix(path, ".")
+	current := value
+	for _, part := range strings.Split(path, ".") {
+		if part == "" {
+			continue
+		}
+		switch typed := current.(type) {
+		case map[string]interface{}:
+			next, ok := typed[part]
+			if !ok {
+				return nil, false
+			}
+			current = next
+		case []interface{}:
+			index, err := strconv.Atoi(part)
+			if err != nil || index < 0 || index >= len(typed) {
+				return nil, false
+			}
+			current = typed[index]
+		default:
+			return nil, false
+		}
+	}
+	return current, true
+}
+
+func rpaDesignerSaveHTTPDataToTable(runCtx *rpaDesignerRunContext, column string, value interface{}) []map[string]interface{} {
+	table := rpaDesignerRunTable(runCtx)
+	if column == "$assignColumns" {
+		for _, item := range rpaDesignerDataItemsFromValue(value) {
+			if mapped, ok := item.(map[string]interface{}); ok {
+				table = append(table, mapped)
+				continue
+			}
+			if mapped, ok := item.(map[string]any); ok {
+				row := map[string]interface{}{}
+				for key, val := range mapped {
+					row[key] = val
+				}
+				table = append(table, row)
+				continue
+			}
+			table = append(table, map[string]interface{}{"value": item})
+		}
+		rpaDesignerSetRunTable(runCtx, table)
+		return table
+	}
+	if strings.TrimSpace(column) == "" {
+		column = "response"
+	}
+	table = append(table, map[string]interface{}{column: value})
+	rpaDesignerSetRunTable(runCtx, table)
+	return table
 }
 
 func rpaDesignerRunScreenshot(session *rpaDesignerTargetSession, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
@@ -3726,21 +5917,25 @@ func (a *App) rpaDesignerRunLoopData(ctx context.Context, session *rpaDesignerTa
 	state["count"] = len(items)
 	state["current"] = item
 	rpaDesignerPutLoopState(runCtx, loopID, state)
+	loopData := map[string]interface{}{"data": item, "$index": index}
 	output["item"] = item
+	output["data"] = loopData
 	output["value"] = item
 	output["hasNext"] = index+1 < len(items)
 	output["variable:"+loopID] = item
 	output["variable:"+loopID+"Index"] = index
+	output["variable:"+loopID+"Data"] = loopData
 	return output, nil
 }
 
 func (a *App) rpaDesignerRunLoopElements(ctx context.Context, session *rpaDesignerTargetSession, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
-	if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.Target.WebSocketURL, node.Config); err != nil {
+	target, execConfig, meta := rpaDesignerExecutionTargetAndConfig(session, node.Config)
+	if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.DebugPort, target, execConfig); err != nil {
 		return nil, err
 	}
 	loopID := rpaDesignerLoopID(node)
 	state := rpaDesignerLoopState(runCtx, loopID)
-	items, err := a.rpaDesignerLoopElementItems(ctx, session, node.Config)
+	items, err := a.rpaDesignerLoopElementItems(ctx, session.DebugPort, target, execConfig)
 	if err != nil {
 		return nil, err
 	}
@@ -3764,12 +5959,15 @@ func (a *App) rpaDesignerRunLoopElements(ctx context.Context, session *rpaDesign
 	state["count"] = len(items)
 	state["current"] = item
 	rpaDesignerPutLoopState(runCtx, loopID, state)
+	loopData := map[string]interface{}{"data": item, "$index": index}
 	output["element"] = item
+	output["data"] = loopData
 	output["value"] = item
 	output["hasNext"] = index+1 < len(items)
 	output["variable:"+loopID] = item
 	output["variable:"+loopID+"Index"] = index
-	return output, nil
+	output["variable:"+loopID+"Data"] = loopData
+	return rpaDesignerAttachFrameAwareOutput(output, meta), nil
 }
 
 func (a *App) rpaDesignerRunLoopBreakpoint(ctx context.Context, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
@@ -4037,6 +6235,38 @@ func rpaDesignerLastLoopID(runCtx *rpaDesignerRunContext) string {
 	return strings.TrimSpace(stringFromAny(runCtx.Variables["__lastLoopId"]))
 }
 
+func rpaDesignerLoopDataRefMap(runCtx *rpaDesignerRunContext) map[string]interface{} {
+	out := map[string]interface{}{}
+	if runCtx == nil || runCtx.Variables == nil {
+		return out
+	}
+	loops, ok := runCtx.Variables["__loops"].(map[string]interface{})
+	if !ok {
+		if raw, ok := runCtx.Variables["__loops"].(map[string]any); ok {
+			loops = map[string]interface{}{}
+			for key, value := range raw {
+				loops[key] = value
+			}
+		}
+	}
+	for loopID, rawState := range loops {
+		state := anyMapFromAny(rawState)
+		if len(state) == 0 {
+			continue
+		}
+		current := state["current"]
+		index := intFromAny(state["index"]) - 1
+		if index < 0 {
+			index = 0
+		}
+		out[loopID] = map[string]interface{}{
+			"data":   current,
+			"$index": index,
+		}
+	}
+	return out
+}
+
 func (a *App) rpaDesignerLoopDataItems(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any, runCtx *rpaDesignerRunContext) ([]interface{}, error) {
 	loopThrough := strings.TrimSpace(rpaDesignerConfigString(config, "loopThrough", "data-columns"))
 	switch loopThrough {
@@ -4071,10 +6301,11 @@ func (a *App) rpaDesignerLoopDataItems(ctx context.Context, session *rpaDesigner
 		}
 		elementConfig := cloneAnyMap(config)
 		elementConfig["selector"] = selector
-		if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.Target.WebSocketURL, elementConfig); err != nil {
+		target, execConfig, _ := rpaDesignerExecutionTargetAndConfig(session, elementConfig)
+		if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.DebugPort, target, execConfig); err != nil {
 			return nil, err
 		}
-		items, err := a.rpaDesignerLoopElementItems(ctx, session, elementConfig)
+		items, err := a.rpaDesignerLoopElementItems(ctx, session.DebugPort, target, execConfig)
 		if err != nil {
 			return nil, err
 		}
@@ -4095,11 +6326,11 @@ func (a *App) rpaDesignerLoopDataItems(ctx context.Context, session *rpaDesigner
 	}
 }
 
-func (a *App) rpaDesignerLoopElementItems(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any) ([]interface{}, error) {
+func (a *App) rpaDesignerLoopElementItems(ctx context.Context, debugPort int, target windowSyncTarget, config map[string]any) ([]interface{}, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	value, err := rpaDesignerEvaluateValue(session.Target.WebSocketURL, rpaDesignerLoopElementsExpression(config), true)
+	value, err := rpaDesignerEvaluateValueOnTarget(debugPort, target, rpaDesignerLoopElementsExpression(config), true)
 	if err != nil {
 		return nil, err
 	}
@@ -4140,20 +6371,14 @@ func rpaDesignerApplyLoopBounds(items []interface{}, config map[string]any) []in
 
 func rpaDesignerDataInputValue(item map[string]any, runCtx *rpaDesignerRunContext) (interface{}, error) {
 	if rpaDesignerConfigBool(item, "isFile", false) {
-		path := strings.TrimSpace(rpaDesignerConfigString(item, "filePath", ""))
+		path := strings.TrimSpace(rpaDesignerConditionComparableString(rpaDesignerRenderConditionTemplate(item["filePath"], runCtx)))
 		if path == "" {
 			return "", nil
 		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return nil, fmt.Errorf("读取插入数据文件失败: %w", err)
-		}
-		switch strings.TrimSpace(rpaDesignerConfigString(item, "action", "default")) {
-		case "base64":
-			return base64.StdEncoding.EncodeToString(data), nil
-		default:
-			return string(data), nil
-		}
+		action := strings.TrimSpace(firstNonEmptyString(item["action"], item["csvAction"]))
+		sheetName := strings.TrimSpace(rpaDesignerConditionComparableString(rpaDesignerRenderConditionTemplate(item["xlsSheet"], runCtx)))
+		sheetRange := strings.TrimSpace(rpaDesignerConditionComparableString(rpaDesignerRenderConditionTemplate(item["xlsRange"], runCtx)))
+		return rpaDesignerInsertDataFileValue(path, action, sheetName, sheetRange)
 	}
 	value := rpaDesignerRenderConditionTemplate(item["value"], runCtx)
 	if text, ok := value.(string); ok {
@@ -4165,6 +6390,621 @@ func rpaDesignerDataInputValue(item map[string]any, runCtx *rpaDesignerRunContex
 		}
 	}
 	return value, nil
+}
+
+func rpaDesignerInsertDataFileValue(path string, action string, sheetName string, sheetRange string) (interface{}, error) {
+	data, contentType, err := rpaDesignerReadInsertDataFileSource(path)
+	if err != nil {
+		return nil, err
+	}
+	action = strings.ToLower(strings.TrimSpace(action))
+	if action == "" {
+		action = "default"
+	}
+	ext := rpaDesignerInsertDataSourceExt(path)
+	readAsJSON := strings.Contains(action, "json")
+	switch {
+	case action == "base64":
+		return base64.StdEncoding.EncodeToString(data), nil
+	case ext == ".json" || strings.Contains(strings.ToLower(contentType), "json"):
+		var parsed interface{}
+		if err := json.Unmarshal(data, &parsed); err != nil {
+			return nil, fmt.Errorf("插入数据 JSON 文件解析失败: %w", err)
+		}
+		return parsed, nil
+	case readAsJSON && (ext == ".csv" || strings.Contains(strings.ToLower(contentType), "csv")):
+		return rpaDesignerParseInsertDataCSV(data, strings.Contains(action, "header"))
+	case readAsJSON && (ext == ".xlsx" || strings.Contains(strings.ToLower(contentType), "spreadsheetml")):
+		return rpaDesignerParseInsertDataXLSX(data, sheetName, sheetRange, strings.Contains(action, "header"))
+	case readAsJSON && ext == ".xls":
+		return nil, fmt.Errorf("插入数据暂不支持旧版 .xls 文件 JSON 导入")
+	case readAsJSON:
+		if parsed, err := rpaDesignerParseInsertDataCSV(data, strings.Contains(action, "header")); err == nil {
+			return parsed, nil
+		}
+		return nil, fmt.Errorf("插入数据文件不是可识别的 JSON/CSV 内容")
+	default:
+		return string(data), nil
+	}
+}
+
+func rpaDesignerReadInsertDataFileSource(path string) ([]byte, string, error) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return []byte{}, "", nil
+	}
+	if strings.HasPrefix(strings.ToLower(path), "data:") {
+		body, contentType, err := rpaDesignerInsertDataDecodeDataURL(path)
+		if err != nil {
+			return nil, "", fmt.Errorf("读取插入数据 Data URL 失败: %w", err)
+		}
+		return body, contentType, nil
+	}
+	if parsed, err := url.Parse(path); err == nil {
+		scheme := strings.ToLower(parsed.Scheme)
+		if scheme == "http" || scheme == "https" {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, path, nil)
+			if err != nil {
+				return nil, "", fmt.Errorf("创建插入数据文件请求失败: %w", err)
+			}
+			req.Header.Set("User-Agent", "Trace-Browser-RPA/1.0")
+			resp, err := (&http.Client{Timeout: 20 * time.Second}).Do(req)
+			if err != nil {
+				return nil, "", fmt.Errorf("下载插入数据文件失败: %w", err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode >= 400 {
+				return nil, "", fmt.Errorf("下载插入数据文件失败: %s", resp.Status)
+			}
+			body, err := rpaDesignerReadLimitedInsertDataBody(resp.Body)
+			if err != nil {
+				return nil, "", err
+			}
+			return body, resp.Header.Get("Content-Type"), nil
+		}
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, "", fmt.Errorf("读取插入数据文件失败: %w", err)
+	}
+	return data, "", nil
+}
+
+func rpaDesignerReadLimitedInsertDataBody(reader io.Reader) ([]byte, error) {
+	const maxBytes = 16 * 1024 * 1024
+	body, err := io.ReadAll(io.LimitReader(reader, maxBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("读取插入数据文件内容失败: %w", err)
+	}
+	if len(body) > maxBytes {
+		return nil, fmt.Errorf("插入数据文件超过当前 Runner 限制 16MB")
+	}
+	return body, nil
+}
+
+func rpaDesignerInsertDataDecodeDataURL(value string) ([]byte, string, error) {
+	raw := strings.TrimPrefix(value, "data:")
+	parts := strings.SplitN(raw, ",", 2)
+	if len(parts) != 2 {
+		return nil, "", fmt.Errorf("Data URL 格式无效")
+	}
+	meta := parts[0]
+	contentType := "text/plain"
+	if prefix := strings.Split(meta, ";")[0]; strings.TrimSpace(prefix) != "" {
+		contentType = prefix
+	}
+	if strings.Contains(strings.ToLower(meta), ";base64") {
+		body, err := base64.StdEncoding.DecodeString(parts[1])
+		return body, contentType, err
+	}
+	decoded, err := url.QueryUnescape(parts[1])
+	if err != nil {
+		return nil, "", err
+	}
+	return []byte(decoded), contentType, nil
+}
+
+func rpaDesignerInsertDataSourceExt(path string) string {
+	path = strings.TrimSpace(path)
+	if parsed, err := url.Parse(path); err == nil && parsed.Path != "" {
+		scheme := strings.ToLower(parsed.Scheme)
+		if scheme == "http" || scheme == "https" {
+			path = parsed.Path
+		}
+	}
+	return strings.ToLower(filepath.Ext(path))
+}
+
+func rpaDesignerParseInsertDataCSV(data []byte, header bool) ([]interface{}, error) {
+	reader := csv.NewReader(bytes.NewReader(bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})))
+	reader.FieldsPerRecord = -1
+	reader.TrimLeadingSpace = true
+	records, err := reader.ReadAll()
+	if err != nil {
+		return nil, fmt.Errorf("插入数据 CSV 解析失败: %w", err)
+	}
+	if !header {
+		rows := make([]interface{}, 0, len(records))
+		for _, record := range records {
+			if rpaDesignerCSVRecordEmpty(record) {
+				continue
+			}
+			row := make([]interface{}, 0, len(record))
+			for _, value := range record {
+				row = append(row, value)
+			}
+			rows = append(rows, row)
+		}
+		return rows, nil
+	}
+	if len(records) == 0 {
+		return []interface{}{}, nil
+	}
+	headers := records[0]
+	rows := make([]interface{}, 0, len(records)-1)
+	for _, record := range records[1:] {
+		if rpaDesignerCSVRecordEmpty(record) {
+			continue
+		}
+		row := map[string]interface{}{}
+		for index, headerName := range headers {
+			name := strings.TrimSpace(headerName)
+			if name == "" {
+				name = fmt.Sprintf("column_%d", index+1)
+			}
+			value := ""
+			if index < len(record) {
+				value = record[index]
+			}
+			row[name] = value
+		}
+		rows = append(rows, row)
+	}
+	return rows, nil
+}
+
+func rpaDesignerCSVRecordEmpty(record []string) bool {
+	for _, value := range record {
+		if strings.TrimSpace(value) != "" {
+			return false
+		}
+	}
+	return true
+}
+
+type rpaDesignerXLSXSheetRef struct {
+	Name string
+	ID   string
+}
+
+func rpaDesignerParseInsertDataXLSX(data []byte, sheetName string, rangeRef string, header bool) ([]interface{}, error) {
+	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return nil, fmt.Errorf("插入数据 xlsx 文件打开失败: %w", err)
+	}
+	workbookData, err := rpaDesignerXLSXReadZipFile(reader, "xl/workbook.xml")
+	if err != nil {
+		return nil, err
+	}
+	sheets, err := rpaDesignerXLSXWorkbookSheets(workbookData)
+	if err != nil {
+		return nil, err
+	}
+	if len(sheets) == 0 {
+		return []interface{}{}, nil
+	}
+	relsData, err := rpaDesignerXLSXReadZipFile(reader, "xl/_rels/workbook.xml.rels")
+	if err != nil {
+		return nil, err
+	}
+	rels, err := rpaDesignerXLSXWorkbookRelationships(relsData)
+	if err != nil {
+		return nil, err
+	}
+	selected := sheets[0]
+	if strings.TrimSpace(sheetName) != "" {
+		for _, sheet := range sheets {
+			if sheet.Name == strings.TrimSpace(sheetName) {
+				selected = sheet
+				break
+			}
+		}
+	}
+	target := rels[selected.ID]
+	if target == "" {
+		return nil, fmt.Errorf("插入数据 xlsx 找不到工作表 %s", selected.Name)
+	}
+	sheetData, err := rpaDesignerXLSXReadZipFile(reader, rpaDesignerXLSXResolveTarget(target))
+	if err != nil {
+		return nil, err
+	}
+	sharedStrings := []string{}
+	if sharedData, err := rpaDesignerXLSXReadZipFile(reader, "xl/sharedStrings.xml"); err == nil {
+		sharedStrings, err = rpaDesignerXLSXSharedStrings(sharedData)
+		if err != nil {
+			return nil, err
+		}
+	}
+	rows, minRow, maxRow, minCol, maxCol, err := rpaDesignerXLSXWorksheetRows(sheetData, sharedStrings)
+	if err != nil {
+		return nil, err
+	}
+	minRow, maxRow, minCol, maxCol, err = rpaDesignerXLSXApplyRange(rangeRef, minRow, maxRow, minCol, maxCol)
+	if err != nil {
+		return nil, err
+	}
+	return rpaDesignerXLSXRowsToData(rows, minRow, maxRow, minCol, maxCol, header), nil
+}
+
+func rpaDesignerXLSXReadZipFile(reader *zip.Reader, name string) ([]byte, error) {
+	name = path.Clean(strings.TrimPrefix(strings.ReplaceAll(name, "\\", "/"), "/"))
+	for _, file := range reader.File {
+		if path.Clean(file.Name) != name {
+			continue
+		}
+		opened, err := file.Open()
+		if err != nil {
+			return nil, err
+		}
+		defer opened.Close()
+		return io.ReadAll(opened)
+	}
+	return nil, fmt.Errorf("xlsx 文件缺少 %s", name)
+}
+
+func rpaDesignerXLSXWorkbookSheets(data []byte) ([]rpaDesignerXLSXSheetRef, error) {
+	decoder := xml.NewDecoder(bytes.NewReader(data))
+	sheets := []rpaDesignerXLSXSheetRef{}
+	for {
+		token, err := decoder.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("xlsx workbook 解析失败: %w", err)
+		}
+		start, ok := token.(xml.StartElement)
+		if !ok || start.Name.Local != "sheet" {
+			continue
+		}
+		sheet := rpaDesignerXLSXSheetRef{}
+		for _, attr := range start.Attr {
+			switch attr.Name.Local {
+			case "name":
+				sheet.Name = attr.Value
+			case "id":
+				sheet.ID = attr.Value
+			}
+		}
+		if sheet.ID != "" {
+			sheets = append(sheets, sheet)
+		}
+	}
+	return sheets, nil
+}
+
+func rpaDesignerXLSXWorkbookRelationships(data []byte) (map[string]string, error) {
+	decoder := xml.NewDecoder(bytes.NewReader(data))
+	rels := map[string]string{}
+	for {
+		token, err := decoder.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("xlsx workbook relationships 解析失败: %w", err)
+		}
+		start, ok := token.(xml.StartElement)
+		if !ok || start.Name.Local != "Relationship" {
+			continue
+		}
+		id := ""
+		target := ""
+		for _, attr := range start.Attr {
+			switch attr.Name.Local {
+			case "Id":
+				id = attr.Value
+			case "Target":
+				target = attr.Value
+			}
+		}
+		if id != "" && target != "" {
+			rels[id] = target
+		}
+	}
+	return rels, nil
+}
+
+func rpaDesignerXLSXResolveTarget(target string) string {
+	target = strings.TrimSpace(strings.ReplaceAll(target, "\\", "/"))
+	if strings.HasPrefix(target, "/") {
+		return path.Clean(strings.TrimPrefix(target, "/"))
+	}
+	if strings.HasPrefix(target, "xl/") {
+		return path.Clean(target)
+	}
+	return path.Clean("xl/" + strings.TrimPrefix(target, "/"))
+}
+
+func rpaDesignerXLSXSharedStrings(data []byte) ([]string, error) {
+	decoder := xml.NewDecoder(bytes.NewReader(data))
+	out := []string{}
+	var builder strings.Builder
+	inSI := false
+	inText := false
+	for {
+		token, err := decoder.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("xlsx sharedStrings 解析失败: %w", err)
+		}
+		switch typed := token.(type) {
+		case xml.StartElement:
+			if typed.Name.Local == "si" {
+				inSI = true
+				builder.Reset()
+			} else if inSI && typed.Name.Local == "t" {
+				inText = true
+			}
+		case xml.CharData:
+			if inSI && inText {
+				builder.Write([]byte(typed))
+			}
+		case xml.EndElement:
+			if typed.Name.Local == "t" {
+				inText = false
+			} else if typed.Name.Local == "si" {
+				out = append(out, builder.String())
+				inSI = false
+			}
+		}
+	}
+	return out, nil
+}
+
+func rpaDesignerXLSXWorksheetRows(data []byte, sharedStrings []string) (map[int]map[int]interface{}, int, int, int, int, error) {
+	decoder := xml.NewDecoder(bytes.NewReader(data))
+	rows := map[int]map[int]interface{}{}
+	minRow, maxRow, minCol, maxCol := -1, -1, -1, -1
+	type currentCell struct {
+		ref       string
+		cellType  string
+		valueText string
+		inline    strings.Builder
+		inValue   bool
+		inText    bool
+	}
+	var cell *currentCell
+	for {
+		token, err := decoder.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, 0, 0, 0, 0, fmt.Errorf("xlsx worksheet 解析失败: %w", err)
+		}
+		switch typed := token.(type) {
+		case xml.StartElement:
+			switch typed.Name.Local {
+			case "c":
+				cell = &currentCell{}
+				for _, attr := range typed.Attr {
+					switch attr.Name.Local {
+					case "r":
+						cell.ref = attr.Value
+					case "t":
+						cell.cellType = attr.Value
+					}
+				}
+			case "v":
+				if cell != nil {
+					cell.inValue = true
+					cell.valueText = ""
+				}
+			case "t":
+				if cell != nil {
+					cell.inText = true
+				}
+			}
+		case xml.CharData:
+			if cell != nil {
+				if cell.inValue {
+					cell.valueText += string(typed)
+				}
+				if cell.inText {
+					cell.inline.Write([]byte(typed))
+				}
+			}
+		case xml.EndElement:
+			switch typed.Name.Local {
+			case "v":
+				if cell != nil {
+					cell.inValue = false
+				}
+			case "t":
+				if cell != nil {
+					cell.inText = false
+				}
+			case "c":
+				if cell == nil {
+					continue
+				}
+				col, row, ok := rpaDesignerXLSXCellRefIndexes(cell.ref)
+				if ok {
+					if rows[row] == nil {
+						rows[row] = map[int]interface{}{}
+					}
+					rows[row][col] = rpaDesignerXLSXCellValue(cell.cellType, cell.valueText, cell.inline.String(), sharedStrings)
+					minRow, maxRow = rpaDesignerMinMaxIndex(minRow, maxRow, row)
+					minCol, maxCol = rpaDesignerMinMaxIndex(minCol, maxCol, col)
+				}
+				cell = nil
+			}
+		}
+	}
+	return rows, minRow, maxRow, minCol, maxCol, nil
+}
+
+func rpaDesignerXLSXCellValue(cellType string, valueText string, inlineText string, sharedStrings []string) interface{} {
+	valueText = strings.TrimSpace(valueText)
+	switch strings.TrimSpace(cellType) {
+	case "s":
+		index, err := strconv.Atoi(valueText)
+		if err == nil && index >= 0 && index < len(sharedStrings) {
+			return sharedStrings[index]
+		}
+		return ""
+	case "inlineStr":
+		return inlineText
+	case "b":
+		return valueText == "1" || strings.EqualFold(valueText, "true")
+	case "str":
+		return valueText
+	default:
+		if valueText == "" {
+			return inlineText
+		}
+		if number, err := strconv.ParseFloat(valueText, 64); err == nil {
+			return number
+		}
+		return valueText
+	}
+}
+
+func rpaDesignerMinMaxIndex(minValue int, maxValue int, value int) (int, int) {
+	if minValue < 0 || value < minValue {
+		minValue = value
+	}
+	if maxValue < 0 || value > maxValue {
+		maxValue = value
+	}
+	return minValue, maxValue
+}
+
+func rpaDesignerXLSXApplyRange(rangeRef string, minRow int, maxRow int, minCol int, maxCol int) (int, int, int, int, error) {
+	rangeRef = strings.TrimSpace(rangeRef)
+	if rangeRef == "" {
+		if minRow < 0 || minCol < 0 {
+			return 0, -1, 0, -1, nil
+		}
+		return minRow, maxRow, minCol, maxCol, nil
+	}
+	parts := strings.Split(rangeRef, ":")
+	if len(parts) > 2 {
+		return 0, 0, 0, 0, fmt.Errorf("xlsx range 无效: %s", rangeRef)
+	}
+	startCol, startRow, ok := rpaDesignerXLSXCellRefIndexes(parts[0])
+	if !ok {
+		return 0, 0, 0, 0, fmt.Errorf("xlsx range 起点无效: %s", rangeRef)
+	}
+	endCol, endRow := startCol, startRow
+	if len(parts) == 2 {
+		var endOK bool
+		endCol, endRow, endOK = rpaDesignerXLSXCellRefIndexes(parts[1])
+		if !endOK {
+			return 0, 0, 0, 0, fmt.Errorf("xlsx range 终点无效: %s", rangeRef)
+		}
+	}
+	if endRow < startRow {
+		startRow, endRow = endRow, startRow
+	}
+	if endCol < startCol {
+		startCol, endCol = endCol, startCol
+	}
+	return startRow, endRow, startCol, endCol, nil
+}
+
+func rpaDesignerXLSXCellRefIndexes(ref string) (int, int, bool) {
+	ref = strings.TrimSpace(strings.TrimPrefix(ref, "$"))
+	if ref == "" {
+		return 0, 0, false
+	}
+	ref = strings.ReplaceAll(ref, "$", "")
+	col := 0
+	index := 0
+	for index < len(ref) {
+		ch := ref[index]
+		if ch >= 'a' && ch <= 'z' {
+			ch -= 'a' - 'A'
+		}
+		if ch < 'A' || ch > 'Z' {
+			break
+		}
+		col = col*26 + int(ch-'A'+1)
+		index++
+	}
+	if col == 0 || index >= len(ref) {
+		return 0, 0, false
+	}
+	rowNumber, err := strconv.Atoi(ref[index:])
+	if err != nil || rowNumber <= 0 {
+		return 0, 0, false
+	}
+	return col - 1, rowNumber - 1, true
+}
+
+func rpaDesignerXLSXRowsToData(rows map[int]map[int]interface{}, minRow int, maxRow int, minCol int, maxCol int, header bool) []interface{} {
+	if maxRow < minRow || maxCol < minCol {
+		return []interface{}{}
+	}
+	tableRows := make([][]interface{}, 0, maxRow-minRow+1)
+	for rowIndex := minRow; rowIndex <= maxRow; rowIndex++ {
+		row := make([]interface{}, 0, maxCol-minCol+1)
+		empty := true
+		for colIndex := minCol; colIndex <= maxCol; colIndex++ {
+			value := interface{}("")
+			if rows[rowIndex] != nil {
+				if cell, ok := rows[rowIndex][colIndex]; ok {
+					value = cell
+				}
+			}
+			if strings.TrimSpace(rpaDesignerConditionComparableString(value)) != "" {
+				empty = false
+			}
+			row = append(row, value)
+		}
+		if !empty {
+			tableRows = append(tableRows, row)
+		}
+	}
+	if !header {
+		out := make([]interface{}, 0, len(tableRows))
+		for _, row := range tableRows {
+			out = append(out, row)
+		}
+		return out
+	}
+	if len(tableRows) == 0 {
+		return []interface{}{}
+	}
+	headers := tableRows[0]
+	out := make([]interface{}, 0, len(tableRows)-1)
+	for _, row := range tableRows[1:] {
+		mapped := map[string]interface{}{}
+		empty := true
+		for index, rawHeader := range headers {
+			name := strings.TrimSpace(rpaDesignerConditionComparableString(rawHeader))
+			if name == "" {
+				name = fmt.Sprintf("column_%d", index+1)
+			}
+			value := interface{}("")
+			if index < len(row) {
+				value = row[index]
+			}
+			if strings.TrimSpace(rpaDesignerConditionComparableString(value)) != "" {
+				empty = false
+			}
+			mapped[name] = value
+		}
+		if !empty {
+			out = append(out, mapped)
+		}
+	}
+	return out
 }
 
 func rpaDesignerParseJSONValue(text string) (interface{}, error) {
@@ -4395,6 +7235,16 @@ func rpaDesignerChildWorkflowVariables(config map[string]any, runCtx *rpaDesigne
 	if runCtx == nil {
 		return out
 	}
+	for key, value := range rpaDesignerPlainMapFromAny(config["variables"]) {
+		if strings.TrimSpace(key) != "" {
+			out[key] = value
+		}
+	}
+	for key, value := range rpaDesignerPlainMapFromAny(config["data"]) {
+		if strings.TrimSpace(key) != "" {
+			out[key] = value
+		}
+	}
 	if rpaDesignerConfigBool(config, "insertAllVars", false) {
 		for key, value := range runCtx.Variables {
 			if strings.HasPrefix(key, "__") {
@@ -4425,6 +7275,11 @@ func rpaDesignerChildWorkflowVariables(config map[string]any, runCtx *rpaDesigne
 			for key, value := range parsed {
 				globalData[key] = value
 			}
+		}
+	}
+	for key, value := range rpaDesignerPlainMapFromAny(config["globalData"]) {
+		if strings.TrimSpace(key) != "" {
+			globalData[key] = value
 		}
 	}
 	if len(globalData) > 0 {
@@ -5034,6 +7889,15 @@ func rpaDesignerConditionItemList(value any) []map[string]any {
 }
 
 func rpaDesignerMapList(value any) []map[string]any {
+	if raw, ok := value.([]map[string]any); ok {
+		out := make([]map[string]any, 0, len(raw))
+		for _, item := range raw {
+			if item != nil {
+				out = append(out, item)
+			}
+		}
+		return out
+	}
 	raw, ok := value.([]any)
 	if !ok {
 		return []map[string]any{}
@@ -5470,7 +8334,7 @@ func rpaDesignerBranchValue(output map[string]interface{}) bool {
 	return false
 }
 
-func rpaDesignerWaitSelectorIfNeeded(ctx context.Context, wsURL string, config map[string]any) error {
+func rpaDesignerWaitSelectorIfNeeded(ctx context.Context, debugPort int, target windowSyncTarget, config map[string]any) error {
 	if !rpaDesignerConfigBool(config, "waitForSelector", false) {
 		selector := strings.TrimSpace(rpaDesignerConfigString(config, "selector", ""))
 		if selector == "" {
@@ -5482,7 +8346,7 @@ func rpaDesignerWaitSelectorIfNeeded(ctx context.Context, wsURL string, config m
 	if timeoutMS <= 0 {
 		timeoutMS = 5000
 	}
-	exists, err := rpaDesignerSelectorExists(ctx, wsURL, config, timeoutMS)
+	exists, err := rpaDesignerSelectorExists(ctx, debugPort, target, config, timeoutMS)
 	if err != nil {
 		return err
 	}
@@ -5492,7 +8356,7 @@ func rpaDesignerWaitSelectorIfNeeded(ctx context.Context, wsURL string, config m
 	return nil
 }
 
-func rpaDesignerSelectorExists(ctx context.Context, wsURL string, config map[string]any, timeoutMS int) (bool, error) {
+func rpaDesignerSelectorExists(ctx context.Context, debugPort int, target windowSyncTarget, config map[string]any, timeoutMS int) (bool, error) {
 	selector := strings.TrimSpace(rpaDesignerConfigString(config, "selector", ""))
 	if selector == "" {
 		return false, nil
@@ -5502,8 +8366,10 @@ func rpaDesignerSelectorExists(ctx context.Context, wsURL string, config map[str
 		if err := ctx.Err(); err != nil {
 			return false, err
 		}
-		value, err := rpaDesignerEvaluateValue(wsURL, rpaDesignerSelectorExistsExpression(config), false)
-		if err == nil && boolFromAny(value) {
+		value, err := rpaDesignerEvaluateValueOnTarget(debugPort, target, rpaDesignerSelectorProbeExpression(config), false)
+		output := rpaDesignerMapFromAny(value)
+		if err == nil && rpaDesignerOutputOK(output) && boolFromAny(output["found"]) {
+			rpaDesignerApplySelectorProbeMatch(config, output)
 			return true, nil
 		}
 		if time.Now().After(deadline) {
@@ -5513,6 +8379,427 @@ func rpaDesignerSelectorExists(ctx context.Context, wsURL string, config map[str
 			return false, nil
 		}
 		time.Sleep(120 * time.Millisecond)
+	}
+}
+
+func rpaDesignerApplySelectorProbeMatch(config map[string]any, output map[string]interface{}) {
+	if config == nil || output == nil {
+		return
+	}
+	selector := strings.TrimSpace(stringFromAny(output["selector"]))
+	if selector == "" {
+		return
+	}
+	findBy := strings.TrimSpace(stringFromAny(output["findBy"]))
+	if findBy == "" {
+		findBy = rpaDesignerConfigString(config, "findBy", "cssSelector")
+	}
+	originalSelector := strings.TrimSpace(rpaDesignerConfigString(config, "selector", ""))
+	if boolFromAny(output["fallbackUsed"]) && originalSelector != selector {
+		config["selectorFallbackOriginal"] = originalSelector
+		config["selectorFallbackUsed"] = true
+		config["selectorFallbackSource"] = stringFromAny(output["source"])
+		config["selectorFallbackIndex"] = intFromAnyWithDefault(output["candidateIndex"], -1)
+		config["selectorFallbackLabel"] = stringFromAny(output["candidateLabel"])
+	}
+	config["selector"] = selector
+	config["findBy"] = findBy
+	if _, ok := output["framePath"]; ok {
+		config["framePath"] = anyMapSliceFromAny(output["framePath"])
+	}
+	if _, ok := output["shadowPath"]; ok {
+		config["shadowPath"] = anyMapSliceFromAny(output["shadowPath"])
+	}
+	if action := anyMapFromAny(output["selectorAction"]); len(action) > 0 {
+		config["selectorAction"] = action
+	}
+}
+
+func rpaDesignerEvaluateValueOnTarget(debugPort int, target windowSyncTarget, expression string, awaitPromise bool) (any, error) {
+	result, err := rpaDesignerCallTarget(debugPort, target, "Runtime.evaluate", map[string]any{
+		"expression":    expression,
+		"awaitPromise":  awaitPromise,
+		"returnByValue": true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if details, ok := result["exceptionDetails"]; ok {
+		return nil, fmt.Errorf("页面脚本执行异常：%s", rpaDesignerExceptionDetailsText(details))
+	}
+	return runtimeEvaluateValue(result), nil
+}
+
+func rpaDesignerExecutionTargetAndConfig(session *rpaDesignerTargetSession, config map[string]any) (windowSyncTarget, map[string]any, map[string]interface{}) {
+	target := session.Target
+	execConfig := cloneAnyMap(config)
+	requestedTargetID := rpaDesignerSelectorTargetIDFromConfig(config)
+	requestedTargetURLs := rpaDesignerSelectorTargetURLCandidatesFromConfig(config)
+	requestedTargetURL := ""
+	if len(requestedTargetURLs) > 0 {
+		requestedTargetURL = requestedTargetURLs[0]
+	}
+	meta := map[string]interface{}{
+		"frameAware":           rpaDesignerConfigHasFrameContext(config),
+		"targetMatched":        "current",
+		"targetId":             target.Id,
+		"targetType":           target.Type,
+		"targetUrl":            target.Url,
+		"requestedTargetId":    requestedTargetID,
+		"requestedTargetUrl":   requestedTargetURL,
+		"targetUrlCandidates":  requestedTargetURLs,
+		"framePathDepth":       rpaDesignerConfigPathDepth(config, "framePath"),
+		"shadowPathDepth":      rpaDesignerConfigPathDepth(config, "shadowPath"),
+		"selectorTargetSource": rpaDesignerSelectorTargetSourceFromConfig(config),
+		"__execConfig":         execConfig,
+	}
+	if requestedTargetID == "" && len(requestedTargetURLs) == 0 {
+		return target, execConfig, meta
+	}
+	if requestedTargetID != "" && strings.TrimSpace(target.Id) == requestedTargetID {
+		meta["targetMatched"] = "current-target-id"
+		return target, execConfig, meta
+	}
+	if matchedURL, ok := rpaDesignerTargetMatchesAnyURL(target, requestedTargetURLs); ok {
+		meta["targetMatched"] = "current-target-url"
+		meta["targetMatchUrl"] = matchedURL
+		return target, execConfig, meta
+	}
+	targets, err := rpaDesignerFetchCDPTargets(session.DebugPort, true)
+	if err != nil {
+		meta["targetLookupError"] = err.Error()
+		return target, execConfig, meta
+	}
+	for _, candidate := range targets {
+		if requestedTargetID != "" && strings.TrimSpace(candidate.Id) == requestedTargetID {
+			meta["targetMatched"] = "target-id"
+			meta["targetId"] = candidate.Id
+			meta["targetType"] = candidate.Type
+			meta["targetUrl"] = candidate.Url
+			return candidate, rpaDesignerConfigForResolvedTarget(execConfig, candidate), meta
+		}
+	}
+	if candidate, matchedURL, ok := rpaDesignerFindTargetByURLCandidates(targets, requestedTargetURLs); ok {
+		meta["targetMatched"] = "target-url"
+		meta["targetMatchUrl"] = matchedURL
+		meta["targetId"] = candidate.Id
+		meta["targetType"] = candidate.Type
+		meta["targetUrl"] = candidate.Url
+		return candidate, rpaDesignerConfigForResolvedTarget(execConfig, candidate), meta
+	}
+	meta["targetMatched"] = "not-found"
+	return target, execConfig, meta
+}
+
+func rpaDesignerFindTargetByURLCandidates(targets []windowSyncTarget, candidates []string) (windowSyncTarget, string, bool) {
+	for _, target := range targets {
+		if matchedURL, ok := rpaDesignerTargetMatchesAnyURL(target, candidates); ok {
+			return target, matchedURL, true
+		}
+	}
+	return windowSyncTarget{}, "", false
+}
+
+func rpaDesignerTargetMatchesAnyURL(target windowSyncTarget, candidates []string) (string, bool) {
+	for _, candidate := range candidates {
+		if rpaDesignerSameFrameURL(target.Url, candidate) {
+			return candidate, true
+		}
+	}
+	return "", false
+}
+
+func rpaDesignerSelectorTargetURLCandidatesFromConfig(config map[string]any) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	appendURL := func(value any) {
+		text := strings.TrimSpace(stringFromAny(value))
+		if text == "" || seen[text] {
+			return
+		}
+		seen[text] = true
+		out = append(out, text)
+	}
+	appendFromRecord := func(value any, keys ...string) {
+		record := anyMapFromAny(value)
+		for _, key := range keys {
+			appendURL(record[key])
+		}
+	}
+	targetKeys := []string{"targetUrl", "frameUrl", "url", "pageUrl"}
+	appendFromRecord(config["selectorTarget"], targetKeys...)
+	appendFromRecord(config, "targetUrl", "frameUrl", "url")
+	for _, source := range rpaDesignerSelectorContextRecords(config) {
+		appendFromRecord(source.Value, targetKeys...)
+		appendFromRecord(anyMapFromAny(source.Value)["target"], targetKeys...)
+	}
+	for _, value := range []any{config, config["lastSelectorPick"], config["recordingProvenance"]} {
+		appendFromRecord(value, "targetUrl", "frameUrl", "url")
+	}
+	for _, segment := range rpaDesignerConfigAllPathSegments(config, "framePath") {
+		appendFromRecord(segment, "frameUrl", "src", "url")
+	}
+	return out
+}
+
+func rpaDesignerSelectorTargetSourceFromConfig(config map[string]any) string {
+	if rpaDesignerSelectorContextHasTarget(config["selectorTarget"]) {
+		return "selectorTarget"
+	}
+	for _, source := range rpaDesignerSelectorContextRecords(config) {
+		record := anyMapFromAny(source.Value)
+		if rpaDesignerSelectorContextHasTarget(record) || rpaDesignerSelectorContextHasTarget(record["target"]) || len(anyMapSliceFromAny(record["framePath"])) > 0 || len(anyMapSliceFromAny(record["shadowPath"])) > 0 {
+			return source.Source
+		}
+	}
+	return ""
+}
+
+func rpaDesignerConfigPathDepth(config map[string]any, key string) int {
+	return len(rpaDesignerConfigAllPathSegments(config, key))
+}
+
+func rpaDesignerConfigAllPathSegments(config map[string]any, key string) []map[string]any {
+	out := []map[string]any{}
+	appendPath := func(value any) {
+		if path := anyMapSliceFromAny(value); len(path) > 0 {
+			out = append(out, path...)
+		}
+	}
+	appendPath(config[key])
+	for _, source := range rpaDesignerSelectorContextRecords(config) {
+		appendPath(anyMapFromAny(source.Value)[key])
+	}
+	for _, list := range rpaDesignerSelectorCandidateListsFromConfig(config) {
+		for _, candidate := range anyMapSliceFromAny(list) {
+			appendPath(candidate[key])
+		}
+	}
+	return out
+}
+
+type rpaDesignerSelectorContextRecord struct {
+	Source string
+	Value  any
+}
+
+func rpaDesignerSelectorContextRecords(config map[string]any) []rpaDesignerSelectorContextRecord {
+	records := []rpaDesignerSelectorContextRecord{}
+	appendRecord := func(source string, value any) {
+		if len(anyMapFromAny(value)) > 0 {
+			records = append(records, rpaDesignerSelectorContextRecord{Source: source, Value: value})
+		}
+	}
+	appendRecord("lastSelectorPick", config["lastSelectorPick"])
+	appendRecord("selectorAction", config["selectorAction"])
+	appendRecord("recordingProvenance", config["recordingProvenance"])
+	appendRecord("recordedEvent", config["recordedEvent"])
+	appendRecord("lastSelectorRepair", config["lastSelectorRepair"])
+	lastRepair := anyMapFromAny(config["lastSelectorRepair"])
+	appendRecord("lastSelectorRepairPick", lastRepair["pick"])
+	for index, repair := range anyMapSliceFromAny(config["selectorRepairHistory"]) {
+		if index >= 5 {
+			break
+		}
+		source := fmt.Sprintf("selectorRepairHistory[%d]", index)
+		appendRecord(source, repair)
+		appendRecord(source+".pick", repair["pick"])
+	}
+	return records
+}
+
+func rpaDesignerSelectorCandidateListsFromConfig(config map[string]any) []any {
+	lists := []any{config["selectorCandidates"]}
+	for _, source := range rpaDesignerSelectorContextRecords(config) {
+		record := anyMapFromAny(source.Value)
+		lists = append(lists, record["selectorCandidates"])
+	}
+	return lists
+}
+
+func rpaDesignerSelectorContextHasTarget(value any) bool {
+	record := anyMapFromAny(value)
+	if len(record) == 0 {
+		return strings.TrimSpace(stringFromAny(value)) != ""
+	}
+	for _, key := range []string{"targetId", "targetUrl", "frameUrl", "url", "pageUrl"} {
+		if strings.TrimSpace(stringFromAny(record[key])) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func rpaDesignerConfigForResolvedTarget(config map[string]any, target windowSyncTarget) map[string]any {
+	if !rpaDesignerTargetTypeIsIframe(target.Type) {
+		return config
+	}
+	out := cloneAnyMap(config)
+	if path := anyMapSliceFromAny(out["framePath"]); len(path) > 0 {
+		out["framePath"] = rpaDesignerTrimResolvedTargetFramePath(path)
+	}
+	if candidates := rpaDesignerTrimResolvedTargetCandidateList(out["selectorCandidates"]); len(candidates) > 0 {
+		out["selectorCandidates"] = candidates
+	}
+	for _, key := range []string{"lastSelectorPick", "selectorAction", "recordingProvenance", "recordedEvent", "lastSelectorRepair"} {
+		if nested, changed := rpaDesignerTrimResolvedTargetContext(out[key]); changed {
+			out[key] = nested
+		}
+	}
+	if history := rpaDesignerTrimResolvedTargetRepairHistory(out["selectorRepairHistory"]); len(history) > 0 {
+		out["selectorRepairHistory"] = history
+	}
+	return out
+}
+
+func rpaDesignerTrimResolvedTargetContext(value any) (map[string]any, bool) {
+	nested := anyMapFromAny(value)
+	if len(nested) == 0 {
+		return nil, false
+	}
+	out := cloneAnyMap(nested)
+	changed := false
+	if path := anyMapSliceFromAny(out["framePath"]); len(path) > 0 {
+		out["framePath"] = rpaDesignerTrimResolvedTargetFramePath(path)
+		changed = true
+	}
+	if candidates := rpaDesignerTrimResolvedTargetCandidateList(out["selectorCandidates"]); len(candidates) > 0 {
+		out["selectorCandidates"] = candidates
+		changed = true
+	}
+	if pick, ok := rpaDesignerTrimResolvedTargetContext(out["pick"]); ok {
+		out["pick"] = pick
+		changed = true
+	}
+	return out, changed
+}
+
+func rpaDesignerTrimResolvedTargetCandidateList(value any) []map[string]any {
+	candidates := anyMapSliceFromAny(value)
+	if len(candidates) == 0 {
+		return nil
+	}
+	out := make([]map[string]any, 0, len(candidates))
+	changed := false
+	for _, candidate := range candidates {
+		next := cloneAnyMap(candidate)
+		if path := anyMapSliceFromAny(next["framePath"]); len(path) > 0 {
+			next["framePath"] = rpaDesignerTrimResolvedTargetFramePath(path)
+			changed = true
+		}
+		out = append(out, next)
+	}
+	if !changed {
+		return candidates
+	}
+	return out
+}
+
+func rpaDesignerTrimResolvedTargetRepairHistory(value any) []map[string]any {
+	history := anyMapSliceFromAny(value)
+	if len(history) == 0 {
+		return nil
+	}
+	out := make([]map[string]any, 0, len(history))
+	changed := false
+	for _, repair := range history {
+		if trimmed, ok := rpaDesignerTrimResolvedTargetContext(repair); ok {
+			out = append(out, trimmed)
+			changed = true
+			continue
+		}
+		out = append(out, repair)
+	}
+	if !changed {
+		return history
+	}
+	return out
+}
+
+func rpaDesignerTrimResolvedTargetFramePath(path []map[string]any) []map[string]any {
+	if len(path) == 0 {
+		return path
+	}
+	first := path[0]
+	source := strings.TrimSpace(stringFromAny(first["source"]))
+	if strings.HasPrefix(source, "cdp-") || strings.Contains(source, "iframe") || strings.EqualFold(stringFromAny(first["coordinateSpace"]), "top-page-viewport") {
+		return path[1:]
+	}
+	return path
+}
+
+func rpaDesignerConfigHasFrameContext(config map[string]any) bool {
+	if len(rpaDesignerConfigAllPathSegments(config, "framePath")) > 0 || len(rpaDesignerConfigAllPathSegments(config, "shadowPath")) > 0 {
+		return true
+	}
+	return rpaDesignerSelectorTargetIDFromConfig(config) != "" || rpaDesignerSelectorTargetURLFromConfig(config) != ""
+}
+
+func rpaDesignerSelectorTargetIDFromConfig(config map[string]any) string {
+	for _, value := range append([]any{config["selectorTarget"]}, rpaDesignerSelectorTargetRecordsFromConfig(config)...) {
+		record := anyMapFromAny(value)
+		if targetID := strings.TrimSpace(stringFromAny(record["targetId"])); targetID != "" {
+			return targetID
+		}
+	}
+	return ""
+}
+
+func rpaDesignerSelectorTargetRecordsFromConfig(config map[string]any) []any {
+	records := []any{}
+	for _, source := range rpaDesignerSelectorContextRecords(config) {
+		record := anyMapFromAny(source.Value)
+		records = append(records, record)
+		if target := anyMapFromAny(record["target"]); len(target) > 0 {
+			records = append(records, target)
+		}
+	}
+	return records
+}
+
+func rpaDesignerSelectorTargetURLFromConfig(config map[string]any) string {
+	if candidates := rpaDesignerSelectorTargetURLCandidatesFromConfig(config); len(candidates) > 0 {
+		return candidates[0]
+	}
+	return ""
+}
+
+func rpaDesignerAttachFrameAwareOutput(output map[string]interface{}, meta map[string]interface{}) map[string]interface{} {
+	if output == nil {
+		output = map[string]interface{}{}
+	}
+	if len(meta) > 0 {
+		cleanMeta := make(map[string]interface{}, len(meta))
+		for key, value := range meta {
+			if strings.HasPrefix(key, "__") {
+				continue
+			}
+			cleanMeta[key] = value
+		}
+		if execConfig := anyMapFromAny(meta["__execConfig"]); len(execConfig) > 0 {
+			if fallback := rpaDesignerSelectorFallbackSummary(execConfig); len(fallback) > 0 {
+				cleanMeta["selectorFallback"] = fallback
+			}
+		}
+		output["frameAware"] = cleanMeta
+	}
+	return output
+}
+
+func rpaDesignerSelectorFallbackSummary(config map[string]any) map[string]interface{} {
+	if config == nil || !boolFromAny(config["selectorFallbackUsed"]) {
+		return map[string]interface{}{}
+	}
+	return map[string]interface{}{
+		"used":             true,
+		"originalSelector": stringFromAny(config["selectorFallbackOriginal"]),
+		"selector":         rpaDesignerConfigString(config, "selector", ""),
+		"findBy":           rpaDesignerConfigString(config, "findBy", "cssSelector"),
+		"source":           stringFromAny(config["selectorFallbackSource"]),
+		"candidateIndex":   intFromAnyWithDefault(config["selectorFallbackIndex"], -1),
+		"candidateLabel":   stringFromAny(config["selectorFallbackLabel"]),
+		"framePathDepth":   len(anyMapSliceFromAny(config["framePath"])),
+		"shadowPathDepth":  len(anyMapSliceFromAny(config["shadowPath"])),
 	}
 }
 
@@ -5559,6 +8846,106 @@ func rpaDesignerSelectorExistsExpression(config map[string]any) string {
   const cfg = %s;
   %s
   return !!findOne(cfg);
+})()`, rpaDesignerJSONLiteral(config), rpaDesignerDOMHelpersScript())
+}
+
+func rpaDesignerSelectorProbeExpression(config map[string]any) string {
+	return fmt.Sprintf(`(() => {
+  const cfg = %s;
+  %s
+  function selectorProbeConfigs(base) {
+    const out = [];
+    const seen = new Set();
+    const push = (source, selector, findBy, candidate, index) => {
+      selector = String(selector || "").trim();
+      if (!selector) return;
+      findBy = String(findBy || (selector.startsWith("/") || selector.startsWith("(") ? "xpath" : "cssSelector"));
+      const key = findBy + "\n" + selector;
+      if (seen.has(key)) return;
+      seen.add(key);
+      const next = Object.assign({}, base || {});
+      next.selector = selector;
+      next.findBy = findBy;
+      if (candidate && Object.prototype.hasOwnProperty.call(candidate, "framePath")) {
+        next.framePath = Array.isArray(candidate.framePath) ? candidate.framePath : [];
+        next.__framePathOverride = true;
+      }
+      if (candidate && Object.prototype.hasOwnProperty.call(candidate, "shadowPath")) {
+        next.shadowPath = Array.isArray(candidate.shadowPath) ? candidate.shadowPath : [];
+        next.__shadowPathOverride = true;
+      }
+      if (candidate && candidate.selectorAction) next.selectorAction = candidate.selectorAction;
+      out.push({ source, selector, findBy, cfg: next, candidate: candidate || {}, index });
+    };
+    push("primary", base && base.selector, base && base.findBy, null, -1);
+    const pushSnapshot = (source, snapshot, index) => {
+      if (!snapshot) return;
+      push(source, snapshot.selector || snapshot.cssSelector, snapshot.findBy || "cssSelector", snapshot, index);
+      push(source, snapshot.xpath, "xpath", snapshot, index);
+    };
+    pushSnapshot("lastSelectorPick", base && base.lastSelectorPick, -1);
+    pushSnapshot("recordingProvenance", base && base.recordingProvenance, -1);
+    pushSnapshot("recordedEvent", base && base.recordedEvent, -1);
+    pushSnapshot("lastSelectorRepair", base && base.lastSelectorRepair, -1);
+    pushSnapshot("lastSelectorRepairPick", base && base.lastSelectorRepair && base.lastSelectorRepair.pick, -1);
+    if (Array.isArray(base && base.selectorRepairHistory)) {
+      base.selectorRepairHistory.slice(0, 5).forEach((repair, index) => {
+        pushSnapshot("selectorRepairHistory", repair, index);
+        pushSnapshot("selectorRepairHistoryPick", repair && repair.pick, index);
+      });
+    }
+    const sources = [
+      { source: "selectorCandidates", list: base && base.selectorCandidates },
+      { source: "lastSelectorPickCandidates", list: base && base.lastSelectorPick && base.lastSelectorPick.selectorCandidates },
+      { source: "recordingProvenanceCandidates", list: base && base.recordingProvenance && base.recordingProvenance.selectorCandidates },
+      { source: "lastSelectorRepairCandidates", list: base && base.lastSelectorRepair && base.lastSelectorRepair.selectorCandidates },
+      { source: "lastSelectorRepairPickCandidates", list: base && base.lastSelectorRepair && base.lastSelectorRepair.pick && base.lastSelectorRepair.pick.selectorCandidates }
+    ];
+    if (Array.isArray(base && base.selectorRepairHistory)) {
+      base.selectorRepairHistory.slice(0, 5).forEach((repair, index) => {
+        sources.push({ source: "selectorRepairHistoryCandidates[" + index + "]", list: repair && repair.selectorCandidates });
+        sources.push({ source: "selectorRepairHistoryPickCandidates[" + index + "]", list: repair && repair.pick && repair.pick.selectorCandidates });
+      });
+    }
+    for (const entry of sources) {
+      const list = entry && entry.list;
+      if (!Array.isArray(list)) continue;
+      list.forEach((candidate, index) => {
+        if (!candidate) return;
+        const rawKind = String(candidate.kind || candidate.findBy || "");
+        const selector = candidate.selector || candidate.cssSelector || candidate.xpath || "";
+        const findBy = rawKind === "xpath" || candidate.xpath === selector ? "xpath" : rawKind || (String(selector).startsWith("/") || String(selector).startsWith("(") ? "xpath" : "cssSelector");
+        push(entry.source || "candidate", selector, findBy, candidate, index);
+      });
+    }
+    return out;
+  }
+  let lastError = "";
+  for (const item of selectorProbeConfigs(cfg)) {
+    const ctx = rootContext(item.cfg || {});
+    if (!ctx.root) {
+      lastError = ctx.error || lastError;
+      continue;
+    }
+    const el = queryOneInRoot(ctx.root, ctx.doc, item.selector, item.findBy);
+    if (!el) continue;
+    const matchedFramePath = pathFromConfig(item.cfg || {}, "framePath");
+    const matchedShadowPath = pathFromConfig(item.cfg || {}, "shadowPath");
+    return {
+      ok: true,
+      found: true,
+      source: item.source,
+      selector: item.selector,
+      findBy: item.findBy,
+      fallbackUsed: item.source !== "primary",
+      candidateIndex: item.index,
+      candidateLabel: item.candidate && item.candidate.label || "",
+      framePath: matchedFramePath,
+      shadowPath: matchedShadowPath,
+      selectorAction: item.cfg.selectorAction || {}
+    };
+  }
+  return { ok: true, found: false, selector: cfg.selector || "", findBy: cfg.findBy || "cssSelector", error: lastError || "未找到元素" };
 })()`, rpaDesignerJSONLiteral(config), rpaDesignerDOMHelpersScript())
 }
 
@@ -5685,25 +9072,89 @@ func rpaDesignerJavaScriptCodeExpression(payload map[string]any) string {
   const payload = %s;
   const variables = payload.variables || {};
   const last = payload.last || {};
+  const refData = Object.assign({}, payload.refData || {}, { variables, last, $data: variables, $last: last });
   const assignedVariables = {};
   const nextCalls = [];
-  const ctx = Object.assign({}, variables, last, { variables, last, $data: variables, $last: last });
-  function automaNextBlock(value) {
-    nextCalls.push(value);
-    return value;
+  const workflowCalls = [];
+  const ctx = Object.assign({}, variables, last, {
+    variables,
+    last,
+    refData,
+    workflow: refData.workflow,
+    table: refData.table,
+    globalData: refData.globalData,
+    dataColumns: refData.dataColumns,
+    $data: variables,
+    $last: last
+  });
+  function findData(obj, path = "") {
+    const textPath = String(path == null ? "" : path);
+    const paths = textPath.split(".");
+    const isWhitespace = paths.length === 1 && !/\S/.test(paths[0]);
+    if (textPath.startsWith("$last") && Array.isArray(obj)) {
+      paths[0] = obj.length - 1;
+    }
+    if (paths.length === 0 || isWhitespace) return obj;
+    if (paths.length === 1) return obj == null ? undefined : obj[paths[0]];
+    let result = obj;
+    for (let index = 0; index < paths.length; index += 1) {
+      if (result == null || result[paths[index]] == undefined) return undefined;
+      result = result[paths[index]];
+    }
+    return result;
+  }
+  function automaNextBlock(data = {}, insert = true) {
+    const call = { data, insert: insert !== false };
+    nextCalls.push(call);
+    return call;
   }
   function automaSetVariable(name, value) {
     const key = String(name || "").trim();
-    if (key) assignedVariables[key] = value;
+    if (key) {
+      assignedVariables[key] = value;
+      variables[key] = value;
+      refData.variables = variables;
+      ctx[key] = value;
+    }
     return value;
   }
-  function automaRefData(keyword, path) {
-    const source = keyword === "last" ? last : variables;
-    if (!path) return source;
-    return String(path).split(".").reduce((current, part) => current == null ? undefined : current[part], source);
+  function automaRefData(keyword, path = "") {
+    const key = String(keyword || "").trim();
+    if (!key) return undefined;
+    const source = Object.prototype.hasOwnProperty.call(refData, key) ? refData[key] : variables[key];
+    if (!source) return undefined;
+    return findData(source, path);
   }
-  async function automaExecWorkflow() {
-    throw new Error("当前 Designer Runner 尚未支持在 JavaScript 节点内调用子工作流");
+  function automaResetTimeout() {
+    return true;
+  }
+  async function automaFetch(type, resource) {
+    const validType = new Set(["text", "json", "base64"]);
+    if (!validType.has(type)) throw new Error('The "type" must be "text", "json", or "base64"');
+    const request = resource && typeof resource === "object" ? Object.assign({}, resource) : { url: String(resource || "") };
+    const url = String(request.url || request.href || request.resource || "").trim();
+    if (!url) throw new Error("automaFetch resource.url is required");
+    delete request.url;
+    delete request.href;
+    delete request.resource;
+    const response = await fetch(url, request);
+    if (!response.ok) throw new Error(response.statusText || ("HTTP " + response.status));
+    if (type === "json") return await response.json();
+    if (type === "base64") {
+      const buffer = await response.arrayBuffer();
+      let binary = "";
+      const bytes = new Uint8Array(buffer);
+      for (let index = 0; index < bytes.byteLength; index += 1) binary += String.fromCharCode(bytes[index]);
+      return btoa(binary);
+    }
+    return await response.text();
+  }
+  async function automaExecWorkflow(options = {}) {
+    const raw = typeof options === "string" ? { id: options } : Object.assign({}, options || {});
+    const workflowId = String(raw.workflowId || raw.id || raw.workflow || "").trim();
+    const call = Object.assign({}, raw, { workflowId, id: workflowId, callIndex: workflowCalls.length });
+    workflowCalls.push(call);
+    return { ok: true, queued: true, workflowId, callIndex: call.callIndex, message: "Trace Designer 会在当前 JavaScript 节点结束后执行该子 workflow" };
   }
   try {
     const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
@@ -5718,18 +9169,22 @@ func rpaDesignerJavaScriptCodeExpression(payload map[string]any) string {
       "automaSetVariable",
       "automaRefData",
       "automaExecWorkflow",
+      "automaResetTimeout",
+      "automaFetch",
       "with (ctx) {\n" + source + "\n}"
-    )(ctx, variables, last, variables, last, automaNextBlock, automaSetVariable, automaRefData, automaExecWorkflow);
+    )(ctx, variables, last, variables, last, automaNextBlock, automaSetVariable, automaRefData, automaExecWorkflow, automaResetTimeout, automaFetch);
     return {
       ok: true,
       context: payload.context || "website",
-      value: result === undefined && nextCalls.length > 0 ? nextCalls[nextCalls.length - 1] : result,
+      value: result === undefined && nextCalls.length > 0 ? nextCalls[nextCalls.length - 1].data : result,
       nextCalled: nextCalls.length > 0,
-      nextPayloads: nextCalls,
-      assignedVariables
+      nextPayloads: nextCalls.map((item) => item.data),
+      nextBlocks: nextCalls,
+      assignedVariables,
+      workflowCalls
     };
   } catch (error) {
-    return { ok: false, error: String(error && error.message ? error.message : error), assignedVariables };
+    return { ok: false, error: String(error && error.message ? error.message : error), assignedVariables, nextPayloads: nextCalls.map((item) => item.data), nextBlocks: nextCalls, workflowCalls };
   }
 })()`, rpaDesignerJSONLiteral(payload))
 }
@@ -5817,16 +9272,26 @@ func rpaDesignerUploadFileMarkExpression(config map[string]any) string {
 })()`, rpaDesignerJSONLiteral(config), rpaDesignerDOMHelpersScript())
 }
 
-func rpaDesignerUploadFileAfterExpression(marker string) string {
+func rpaDesignerElementObjectExpression(config map[string]any) string {
 	return fmt.Sprintf(`(() => {
+  const cfg = %s;
+  %s
+  return findOne(cfg);
+})()`, rpaDesignerJSONLiteral(config), rpaDesignerDOMHelpersScript())
+}
+
+func rpaDesignerUploadFileAfterExpression(config map[string]any, marker string) string {
+	return fmt.Sprintf(`(() => {
+  const cfg = %s;
   const marker = %s;
-  const el = document.querySelector('[data-lemon-rpa-upload="' + marker.replace(/"/g, '\\"') + '"]');
+  %s
+  const el = findOne(Object.assign({}, cfg, { selector: '[data-lemon-rpa-upload="' + marker.replace(/"/g, '\\"') + '"]', findBy: 'cssSelector' }));
   if (!el) return { ok: false };
   el.dispatchEvent(new Event("input", { bubbles: true }));
   el.dispatchEvent(new Event("change", { bubbles: true }));
   el.removeAttribute("data-lemon-rpa-upload");
   return { ok: true };
-})()`, rpaDesignerJSONLiteral(marker))
+})()`, rpaDesignerJSONLiteral(config), rpaDesignerJSONLiteral(marker), rpaDesignerDOMHelpersScript())
 }
 
 func rpaDesignerHoverElementExpression(config map[string]any) string {
@@ -5913,6 +9378,49 @@ func rpaDesignerCreateElementExpression(config map[string]any) string {
   const css = String(cfg.css || "");
   const javascript = String(cfg.javascript || "");
   const preloadScripts = Array.isArray(cfg.preloadScripts) ? cfg.preloadScripts : [];
+  const refData = Object.assign({}, cfg.__refData || {});
+  const variables = refData.variables || {};
+  const assignedVariables = {};
+  const workflowCalls = [];
+  function findData(obj, path = "") {
+    const textPath = String(path == null ? "" : path);
+    const paths = textPath.split(".");
+    const isWhitespace = paths.length === 1 && !/\S/.test(paths[0]);
+    if (textPath.startsWith("$last") && Array.isArray(obj)) {
+      paths[0] = obj.length - 1;
+    }
+    if (paths.length === 0 || isWhitespace) return obj;
+    if (paths.length === 1) return obj == null ? undefined : obj[paths[0]];
+    let result = obj;
+    for (let index = 0; index < paths.length; index += 1) {
+      if (result == null || result[paths[index]] == undefined) return undefined;
+      result = result[paths[index]];
+    }
+    return result;
+  }
+  function automaSetVariable(name, value) {
+    const key = String(name || "").trim();
+    if (key) {
+      assignedVariables[key] = value;
+      variables[key] = value;
+      refData.variables = variables;
+    }
+    return value;
+  }
+  function automaRefData(keyword, path = "") {
+    const key = String(keyword || "").trim();
+    if (!key) return undefined;
+    const source = Object.prototype.hasOwnProperty.call(refData, key) ? refData[key] : variables[key];
+    if (!source) return undefined;
+    return findData(source, path);
+  }
+  function automaExecWorkflow(options = {}) {
+    const raw = typeof options === "string" ? { id: options } : Object.assign({}, options || {});
+    const workflowId = String(raw.workflowId || raw.id || raw.workflow || "").trim();
+    const call = Object.assign({}, raw, { workflowId, id: workflowId, callIndex: workflowCalls.length });
+    workflowCalls.push(call);
+    return { ok: true, queued: true, workflowId, callIndex: call.callIndex, message: "Trace Designer 会在当前创建元素节点结束后执行该子 workflow" };
+  }
   let insertedCount = 0;
   if (css) {
     const style = document.createElement("style");
@@ -5949,12 +9457,12 @@ func rpaDesignerCreateElementExpression(config map[string]any) string {
   }
   if (javascript) {
     try {
-      Function("target", "config", javascript)(target, cfg);
+      Function("target", "config", "automaSetVariable", "automaRefData", "automaExecWorkflow", javascript)(target, cfg, automaSetVariable, automaRefData, automaExecWorkflow);
     } catch (error) {
-      return { ok: false, error: String(error && error.message ? error.message : error), selector: cfg.selector || "" };
+      return { ok: false, error: String(error && error.message ? error.message : error), selector: cfg.selector || "", assignedVariables, workflowCalls };
     }
   }
-  return { ok: true, selector: cfg.selector || "", insertAt: cfg.insertAt || "after", insertedCount };
+  return { ok: true, selector: cfg.selector || "", insertAt: cfg.insertAt || "after", insertedCount, assignedVariables, workflowCalls };
 })()`, rpaDesignerJSONLiteral(config), rpaDesignerDOMHelpersScript())
 }
 
@@ -6052,36 +9560,163 @@ func rpaDesignerDOMHelpersScript() string {
     if (!el) return "";
     return String((useTextContent ? el.textContent : (el.innerText || el.textContent)) || "").replace(/\s+/g, " ").trim();
   }
+  function pathFromConfig(cfg, key) {
+    if (cfg && key === "framePath" && cfg.__framePathOverride && Array.isArray(cfg.framePath)) return cfg.framePath.filter(Boolean);
+    if (cfg && key === "shadowPath" && cfg.__shadowPathOverride && Array.isArray(cfg.shadowPath)) return cfg.shadowPath.filter(Boolean);
+    const sources = [
+      cfg && cfg[key],
+      cfg && cfg.lastSelectorPick && cfg.lastSelectorPick[key],
+      cfg && cfg.selectorAction && cfg.selectorAction[key],
+      cfg && cfg.recordingProvenance && cfg.recordingProvenance[key],
+      cfg && cfg.recordedEvent && cfg.recordedEvent[key],
+      cfg && cfg.lastSelectorRepair && cfg.lastSelectorRepair[key],
+      cfg && cfg.lastSelectorRepair && cfg.lastSelectorRepair.pick && cfg.lastSelectorRepair.pick[key]
+    ];
+    if (cfg && Array.isArray(cfg.selectorRepairHistory)) {
+      cfg.selectorRepairHistory.slice(0, 5).forEach(item => {
+        sources.push(item && item[key]);
+        sources.push(item && item.pick && item.pick[key]);
+      });
+    }
+    for (const source of sources) {
+      if (Array.isArray(source) && source.length > 0) return source.filter(Boolean);
+    }
+    return [];
+  }
+  function queryOneInRoot(root, doc, selector, findBy) {
+    const raw = String(selector || "").trim();
+    if (!raw) return null;
+    try {
+      if (findBy === "xpath" || raw.startsWith("/") || raw.startsWith("(")) {
+        return doc.evaluate(raw, root === doc ? doc : root, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+      }
+      return root && root.querySelector ? root.querySelector(raw) : doc.querySelector(raw);
+    } catch (error) {
+      return null;
+    }
+  }
+  function queryAllInRoot(root, doc, selector, findBy) {
+    const raw = String(selector || "").trim();
+    if (!raw) return [];
+    try {
+      if (findBy === "xpath" || raw.startsWith("/") || raw.startsWith("(")) {
+        const snapshot = doc.evaluate(raw, root === doc ? doc : root, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+        const out = [];
+        for (let index = 0; index < snapshot.snapshotLength; index += 1) out.push(snapshot.snapshotItem(index));
+        return out.filter(Boolean);
+      }
+      const queryRoot = root && root.querySelectorAll ? root : doc;
+      return Array.from(queryRoot.querySelectorAll(raw));
+    } catch (error) {
+      return [];
+    }
+  }
+  function absolutizeFrameUrl(value) {
+    const raw = String(value || "").trim();
+    if (!raw) return "";
+    try { return new URL(raw, location.href).href; } catch (_) { return raw; }
+  }
+  function sameFrameUrl(left, right) {
+    left = absolutizeFrameUrl(left);
+    right = absolutizeFrameUrl(right);
+    if (!left || !right) return false;
+    return left === right || left.split("#")[0] === right.split("#")[0];
+  }
+  function segmentLabel(segment) {
+    return String((segment && (segment.selector || segment.hostSelector || segment.src || segment.frameUrl || segment.tagName)) || "iframe");
+  }
+  function segmentNumber(segment, key) {
+    const value = segment && segment[key];
+    if (value === null || value === undefined || value === "") return -1;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : -1;
+  }
+  function findFrameElement(root, doc, segment) {
+    const selector = String((segment && (segment.selector || segment.hostSelector)) || "").trim();
+    if (selector) {
+      const found = queryOneInRoot(root, doc, selector, "cssSelector");
+      if (found) return found;
+    }
+    const frames = queryAllInRoot(root, doc, "iframe,frame", "cssSelector");
+    const frameUrl = String((segment && segment.frameUrl) || "").trim();
+    const src = String((segment && segment.src) || "").trim();
+    const frameId = String((segment && segment.frameId) || "").trim();
+    const domId = String((segment && (segment.id || segment.domId)) || "").trim();
+    const name = String((segment && (segment.name || segment.frameName)) || "").trim();
+    const title = String((segment && (segment.title || segment.frameTitle)) || "").trim();
+    const expectedIndex = segmentNumber(segment, "index");
+    let best = null;
+    let bestScore = 0;
+    frames.forEach((frame, index) => {
+      let score = 0;
+      const frameID = String(frame.id || "");
+      const frameName = String(frame.name || frame.getAttribute("name") || "");
+      const frameTitle = String(frame.title || frame.getAttribute("title") || "");
+      if (frameId && (frameID === frameId || frameName === frameId)) score = Math.max(score, 95);
+      if (domId && frameID === domId) score = Math.max(score, 90);
+      if (name && frameName === name) score = Math.max(score, 82);
+      if (title && frameTitle === title) score = Math.max(score, 68);
+      const frameSrc = frame.currentSrc || frame.src || frame.getAttribute("src") || "";
+      let childUrl = "";
+      try { childUrl = frame.contentWindow && frame.contentWindow.location ? String(frame.contentWindow.location.href || "") : ""; } catch (_) {}
+      if (sameFrameUrl(frameSrc, src) || sameFrameUrl(frameSrc, frameUrl) || sameFrameUrl(childUrl, frameUrl) || sameFrameUrl(childUrl, src)) score = Math.max(score, 78);
+      if (expectedIndex >= 0 && index === expectedIndex) score = Math.max(score, 35);
+      if (score > bestScore) {
+        best = frame;
+        bestScore = score;
+      }
+    });
+    return best;
+  }
+  function rootContext(cfg) {
+    let doc = document;
+    let root = document;
+    const framePath = pathFromConfig(cfg, "framePath");
+    for (const segment of framePath) {
+      if (!segment || segment.inaccessible) {
+        return { root: null, doc, error: "iframe 不可访问: " + segmentLabel(segment) };
+      }
+      const frame = findFrameElement(root, doc, segment);
+      if (!frame) return { root: null, doc, error: "未找到 iframe 路径: " + segmentLabel(segment) };
+      try {
+        const nextDoc = frame.contentDocument || (frame.contentWindow && frame.contentWindow.document);
+        if (!nextDoc) return { root: null, doc, error: "iframe 不可访问: " + segmentLabel(segment) };
+        doc = nextDoc;
+        root = nextDoc;
+      } catch (error) {
+        return { root: null, doc, error: "iframe 不可访问: " + segmentLabel(segment) };
+      }
+    }
+    const shadowPath = pathFromConfig(cfg, "shadowPath");
+    for (const segment of shadowPath) {
+      const selector = String((segment && (segment.hostSelector || segment.selector)) || "").trim();
+      if (!selector) continue;
+      const host = queryOneInRoot(root, doc, selector, "cssSelector");
+      if (!host) return { root: null, doc, error: "未找到 Shadow Host: " + selector };
+      if (!host.shadowRoot) return { root: null, doc, error: "ShadowRoot 未开放: " + selector };
+      root = host.shadowRoot;
+      doc = host.ownerDocument || doc;
+    }
+    return { root, doc, error: "" };
+  }
   function findOne(cfg) {
     const selector = String((cfg && cfg.selector) || "");
     if (!selector) return null;
     const findBy = String((cfg && cfg.findBy) || "cssSelector");
-    try {
-      if (findBy === "xpath" || selector.startsWith("/") || selector.startsWith("(")) {
-        return document.evaluate(selector, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
-      }
-      return document.querySelector(selector);
-    } catch (error) {
-      return null;
-    }
+    const ctx = rootContext(cfg || {});
+    if (!ctx.root) return null;
+    return queryOneInRoot(ctx.root, ctx.doc, selector, findBy);
   }
   function findAll(cfg) {
     const selector = String((cfg && cfg.selector) || "");
     if (!selector) return [];
     const findBy = String((cfg && cfg.findBy) || "cssSelector");
-    try {
-      if (findBy === "xpath" || selector.startsWith("/") || selector.startsWith("(")) {
-        const snapshot = document.evaluate(selector, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
-        const out = [];
-        for (let index = 0; index < snapshot.snapshotLength; index += 1) out.push(snapshot.snapshotItem(index));
-        return out.filter(Boolean);
-      }
-      return Array.from(document.querySelectorAll(selector));
-    } catch (error) {
-      return [];
-    }
+    const ctx = rootContext(cfg || {});
+    if (!ctx.root) return [];
+    return queryAllInRoot(ctx.root, ctx.doc, selector, findBy);
   }
   function dispatchInputEvents(el) {
+    if (!el) return;
     el.dispatchEvent(new Event("input", { bubbles: true }));
     el.dispatchEvent(new Event("change", { bubbles: true }));
     el.dispatchEvent(new Event("blur", { bubbles: true }));
@@ -6333,6 +9968,110 @@ func rpaDesignerNodeIDForSelector(wsURL string, selector string) (int, error) {
 		return 0, fmt.Errorf("未找到 DOM 节点: %s", selector)
 	}
 	return nodeID, nil
+}
+
+func rpaDesignerSetFileInputFilesOnTarget(debugPort int, target windowSyncTarget, expression string, files []string) error {
+	if target.BrowserSession {
+		return rpaDesignerSetFileInputFilesOnBrowserTarget(debugPort, target.Id, expression, files)
+	}
+	result, err := cdpCallWebSocket(target.WebSocketURL, "Runtime.evaluate", map[string]any{
+		"expression":    expression,
+		"awaitPromise":  true,
+		"returnByValue": false,
+	})
+	if err != nil {
+		return err
+	}
+	if details, ok := result["exceptionDetails"]; ok {
+		return fmt.Errorf("页面脚本执行异常：%s", rpaDesignerExceptionDetailsText(details))
+	}
+	objectID := rpaDesignerRemoteObjectID(result)
+	if objectID == "" {
+		return fmt.Errorf("未定位到可上传文件的 input 元素")
+	}
+	defer func() {
+		_, _ = cdpCallWebSocket(target.WebSocketURL, "Runtime.releaseObject", map[string]any{"objectId": objectID})
+	}()
+	_, err = cdpCallWebSocket(target.WebSocketURL, "DOM.setFileInputFiles", map[string]any{
+		"objectId": objectID,
+		"files":    files,
+	})
+	return err
+}
+
+func rpaDesignerSetFileInputFilesOnBrowserTarget(debugPort int, targetID string, expression string, files []string) error {
+	wsURL, err := cdpBrowserWebSocketURL(debugPort)
+	if err != nil {
+		return err
+	}
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil {
+		return fmt.Errorf("浏览器级 WebSocket 连接失败: %w", err)
+	}
+	defer conn.Close()
+	nextID := 1
+	send := func(method string, params map[string]any, sessionID string) (map[string]any, error) {
+		id := nextID
+		nextID++
+		_ = conn.SetWriteDeadline(time.Now().Add(cdpPooledCommandTimeout))
+		if err := conn.WriteJSON(cdpMessage{Id: id, Method: method, Params: params, SessionID: sessionID}); err != nil {
+			return nil, fmt.Errorf("CDP 命令发送失败: %w", err)
+		}
+		deadline := time.Now().Add(cdpPooledCommandTimeout)
+		for {
+			_ = conn.SetReadDeadline(deadline)
+			var resp cdpResponse
+			if err := conn.ReadJSON(&resp); err != nil {
+				return nil, fmt.Errorf("CDP 响应读取失败: %w", err)
+			}
+			if resp.Id != id {
+				continue
+			}
+			if resp.Error != nil {
+				return nil, fmt.Errorf("CDP 错误: %s", resp.Error.Message)
+			}
+			return resp.Result, nil
+		}
+	}
+	attach, err := send("Target.attachToTarget", map[string]any{"targetId": strings.TrimSpace(targetID), "flatten": true}, "")
+	if err != nil {
+		return err
+	}
+	sessionID := strings.TrimSpace(stringFromAny(attach["sessionId"]))
+	if sessionID == "" {
+		return fmt.Errorf("CDP attach 未返回 sessionId")
+	}
+	defer func() {
+		_, _ = send("Target.detachFromTarget", map[string]any{"sessionId": sessionID}, "")
+	}()
+	result, err := send("Runtime.evaluate", map[string]any{
+		"expression":    expression,
+		"awaitPromise":  true,
+		"returnByValue": false,
+	}, sessionID)
+	if err != nil {
+		return err
+	}
+	if details, ok := result["exceptionDetails"]; ok {
+		return fmt.Errorf("页面脚本执行异常：%s", rpaDesignerExceptionDetailsText(details))
+	}
+	objectID := rpaDesignerRemoteObjectID(result)
+	if objectID == "" {
+		return fmt.Errorf("未定位到可上传文件的 input 元素")
+	}
+	defer func() {
+		_, _ = send("Runtime.releaseObject", map[string]any{"objectId": objectID}, sessionID)
+	}()
+	_, err = send("DOM.setFileInputFiles", map[string]any{
+		"objectId": objectID,
+		"files":    files,
+	}, sessionID)
+	return err
+}
+
+func rpaDesignerRemoteObjectID(result map[string]any) string {
+	remote := anyMapFromAny(result["result"])
+	return strings.TrimSpace(stringFromAny(remote["objectId"]))
 }
 
 func rpaDesignerFetchAsset(ctx context.Context, assetURL string) (map[string]interface{}, error) {
@@ -6793,6 +10532,7 @@ type rpaDesignerKeyStroke struct {
 	Text      string
 	KeyCode   int
 	Modifiers int
+	Location  int
 }
 
 func rpaDesignerKeySequencesFromConfig(config map[string]any) []string {
@@ -6823,6 +10563,30 @@ func rpaDesignerParseKeySequence(sequence string) (rpaDesignerKeyStroke, bool) {
 	if sequence == "" {
 		return rpaDesignerKeyStroke{}, false
 	}
+	keyPart, modifiers := rpaDesignerKeySequenceParts(sequence)
+	if keyPart == "" {
+		return rpaDesignerKeyStroke{}, false
+	}
+	key, code, text, keyCode, ok := rpaDesignerKeyDefinition(keyPart, modifiers)
+	if !ok {
+		return rpaDesignerKeyStroke{}, false
+	}
+	location := 0
+	if strings.HasPrefix(code, "Numpad") {
+		location = 3
+	}
+	return rpaDesignerKeyStroke{
+		Sequence:  sequence,
+		Key:       key,
+		Code:      code,
+		Text:      text,
+		KeyCode:   keyCode,
+		Modifiers: modifiers,
+		Location:  location,
+	}, true
+}
+
+func rpaDesignerKeySequenceParts(sequence string) (string, int) {
 	parts := strings.Split(sequence, "+")
 	modifiers := 0
 	keyPart := ""
@@ -6847,18 +10611,91 @@ func rpaDesignerParseKeySequence(sequence string) (rpaDesignerKeyStroke, bool) {
 	if keyPart == "" {
 		keyPart = strings.TrimSpace(parts[len(parts)-1])
 	}
-	key, code, text, keyCode, ok := rpaDesignerKeyDefinition(keyPart, modifiers)
+	return keyPart, modifiers
+}
+
+func rpaDesignerKeyStrokeFromConfig(config map[string]any, sequence string) (rpaDesignerKeyStroke, bool) {
+	stroke, ok := rpaDesignerParseKeySequence(sequence)
 	if !ok {
-		return rpaDesignerKeyStroke{}, false
+		keyPart, modifiers := rpaDesignerKeySequenceParts(sequence)
+		code := strings.TrimSpace(rpaDesignerConfigString(config, "code", ""))
+		keyCode := rpaDesignerConfigInt(config, "keyCode", 0)
+		rawKey := strings.TrimSpace(rpaDesignerConfigString(config, "rawKey", ""))
+		if code == "" && keyCode <= 0 && rawKey == "" {
+			return rpaDesignerKeyStroke{}, false
+		}
+		key := rawKey
+		if key == "" {
+			key = strings.TrimSpace(keyPart)
+		}
+		if key == "" {
+			key = code
+		}
+		text := ""
+		if modifiers&7 == 0 && utf8.RuneCountInString(key) == 1 {
+			text = key
+		}
+		stroke = rpaDesignerKeyStroke{
+			Sequence:  strings.TrimSpace(sequence),
+			Key:       key,
+			Code:      code,
+			Text:      text,
+			KeyCode:   keyCode,
+			Modifiers: modifiers,
+		}
 	}
-	return rpaDesignerKeyStroke{
-		Sequence:  sequence,
-		Key:       key,
-		Code:      code,
-		Text:      text,
-		KeyCode:   keyCode,
-		Modifiers: modifiers,
-	}, true
+
+	code := strings.TrimSpace(rpaDesignerConfigString(config, "code", ""))
+	if code != "" {
+		stroke.Code = code
+	}
+	if keyCode := rpaDesignerConfigInt(config, "keyCode", 0); keyCode > 0 {
+		stroke.KeyCode = keyCode
+	}
+	location := rpaDesignerConfigInt(config, "keyLocation", stroke.Location)
+	if location > 0 {
+		stroke.Location = location
+	}
+	rawKey := strings.TrimSpace(rpaDesignerConfigString(config, "rawKey", ""))
+	if rawKey != "" && !rpaDesignerIsModifierKey(rawKey) {
+		stroke.Key = rawKey
+		if stroke.Modifiers&7 == 0 && utf8.RuneCountInString(rawKey) == 1 {
+			stroke.Text = rawKey
+		}
+	}
+	if strings.HasPrefix(stroke.Code, "Numpad") && stroke.Location == 0 {
+		stroke.Location = 3
+	}
+	return stroke, stroke.Key != "" || stroke.Code != "" || stroke.KeyCode > 0
+}
+
+func rpaDesignerIsModifierKey(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "shift", "shiftleft", "shiftright", "control", "ctrl", "controlleft", "controlright", "alt", "altleft", "altright", "meta", "metaleft", "metaright", "os":
+		return true
+	default:
+		return false
+	}
+}
+
+func rpaDesignerRecordedKeyConfigEnabled(config map[string]any) bool {
+	if config == nil {
+		return false
+	}
+	if strings.TrimSpace(rpaDesignerConfigString(config, "action", "press-key")) == "multiple-keys" {
+		return false
+	}
+	return strings.TrimSpace(rpaDesignerConfigString(config, "code", "")) != "" ||
+		strings.TrimSpace(rpaDesignerConfigString(config, "rawKey", "")) != "" ||
+		rpaDesignerConfigInt(config, "keyCode", 0) > 0 ||
+		rpaDesignerConfigInt(config, "keyLocation", 0) > 0
+}
+
+func rpaDesignerParseKeySequenceWithConfig(config map[string]any, sequence string) (rpaDesignerKeyStroke, bool) {
+	if rpaDesignerRecordedKeyConfigEnabled(config) {
+		return rpaDesignerKeyStrokeFromConfig(config, sequence)
+	}
+	return rpaDesignerParseKeySequence(sequence)
 }
 
 func rpaDesignerKeyDefinition(value string, modifiers int) (string, string, string, int, bool) {
@@ -6867,50 +10704,138 @@ func rpaDesignerKeyDefinition(value string, modifiers int) (string, string, stri
 		return "", "", "", 0, false
 	}
 	aliases := map[string]string{
-		"esc":    "Escape",
-		"escape": "Escape",
-		"enter":  "Enter",
-		"return": "Enter",
-		"space":  "Space",
-		"del":    "Delete",
-		"delete": "Delete",
-		"left":   "ArrowLeft",
-		"right":  "ArrowRight",
-		"up":     "ArrowUp",
-		"down":   "ArrowDown",
+		"esc":            "Escape",
+		"escape":         "Escape",
+		"enter":          "Enter",
+		"return":         "Enter",
+		"space":          "Space",
+		"spacebar":       "Space",
+		"del":            "Delete",
+		"delete":         "Delete",
+		"ins":            "Insert",
+		"insert":         "Insert",
+		"pgup":           "PageUp",
+		"pageup":         "PageUp",
+		"pgdn":           "PageDown",
+		"pagedown":       "PageDown",
+		"left":           "ArrowLeft",
+		"right":          "ArrowRight",
+		"up":             "ArrowUp",
+		"down":           "ArrowDown",
+		"printscreen":    "PrintScreen",
+		"prtsc":          "PrintScreen",
+		"prtscr":         "PrintScreen",
+		"pause":          "Pause",
+		"break":          "Pause",
+		"contextmenu":    "ContextMenu",
+		"context-menu":   "ContextMenu",
+		"menu":           "ContextMenu",
+		"apps":           "ContextMenu",
+		"caps":           "CapsLock",
+		"capslock":       "CapsLock",
+		"numlock":        "NumLock",
+		"scrolllock":     "ScrollLock",
+		"minus":          "Minus",
+		"dash":           "Minus",
+		"equal":          "Equal",
+		"equals":         "Equal",
+		"plus":           "Equal",
+		"comma":          "Comma",
+		"period":         "Period",
+		"dot":            "Period",
+		"slash":          "Slash",
+		"forwardslash":   "Slash",
+		"backslash":      "Backslash",
+		"semicolon":      "Semicolon",
+		"quote":          "Quote",
+		"apostrophe":     "Quote",
+		"backquote":      "Backquote",
+		"grave":          "Backquote",
+		"bracketleft":    "BracketLeft",
+		"leftbracket":    "BracketLeft",
+		"bracketright":   "BracketRight",
+		"rightbracket":   "BracketRight",
+		"numpadenter":    "NumpadEnter",
+		"numpadadd":      "NumpadAdd",
+		"numpadplus":     "NumpadAdd",
+		"numpadsubtract": "NumpadSubtract",
+		"numpadminus":    "NumpadSubtract",
+		"numpadmultiply": "NumpadMultiply",
+		"numpaddivide":   "NumpadDivide",
+		"numpaddecimal":  "NumpadDecimal",
 	}
 	if alias, ok := aliases[strings.ToLower(raw)]; ok {
 		raw = alias
 	}
 	special := map[string]struct {
-		key     string
-		code    string
-		text    string
-		keyCode int
+		key       string
+		code      string
+		text      string
+		shiftText string
+		keyCode   int
 	}{
-		"Enter":      {"Enter", "Enter", "\r", 13},
-		"Escape":     {"Escape", "Escape", "", 27},
-		"Backspace":  {"Backspace", "Backspace", "", 8},
-		"Tab":        {"Tab", "Tab", "\t", 9},
-		"Space":      {" ", "Space", " ", 32},
-		"Delete":     {"Delete", "Delete", "", 46},
-		"ArrowLeft":  {"ArrowLeft", "ArrowLeft", "", 37},
-		"ArrowUp":    {"ArrowUp", "ArrowUp", "", 38},
-		"ArrowRight": {"ArrowRight", "ArrowRight", "", 39},
-		"ArrowDown":  {"ArrowDown", "ArrowDown", "", 40},
-		"Home":       {"Home", "Home", "", 36},
-		"End":        {"End", "End", "", 35},
-		"PageUp":     {"PageUp", "PageUp", "", 33},
-		"PageDown":   {"PageDown", "PageDown", "", 34},
+		"Enter":          {"Enter", "Enter", "\r", "", 13},
+		"Escape":         {"Escape", "Escape", "", "", 27},
+		"Backspace":      {"Backspace", "Backspace", "", "", 8},
+		"Tab":            {"Tab", "Tab", "\t", "", 9},
+		"Space":          {" ", "Space", " ", "", 32},
+		"Delete":         {"Delete", "Delete", "", "", 46},
+		"Insert":         {"Insert", "Insert", "", "", 45},
+		"ArrowLeft":      {"ArrowLeft", "ArrowLeft", "", "", 37},
+		"ArrowUp":        {"ArrowUp", "ArrowUp", "", "", 38},
+		"ArrowRight":     {"ArrowRight", "ArrowRight", "", "", 39},
+		"ArrowDown":      {"ArrowDown", "ArrowDown", "", "", 40},
+		"Home":           {"Home", "Home", "", "", 36},
+		"End":            {"End", "End", "", "", 35},
+		"PageUp":         {"PageUp", "PageUp", "", "", 33},
+		"PageDown":       {"PageDown", "PageDown", "", "", 34},
+		"PrintScreen":    {"PrintScreen", "PrintScreen", "", "", 44},
+		"Pause":          {"Pause", "Pause", "", "", 19},
+		"ContextMenu":    {"ContextMenu", "ContextMenu", "", "", 93},
+		"CapsLock":       {"CapsLock", "CapsLock", "", "", 20},
+		"NumLock":        {"NumLock", "NumLock", "", "", 144},
+		"ScrollLock":     {"ScrollLock", "ScrollLock", "", "", 145},
+		"Minus":          {"-", "Minus", "-", "_", 189},
+		"Equal":          {"=", "Equal", "=", "+", 187},
+		"Comma":          {",", "Comma", ",", "<", 188},
+		"Period":         {".", "Period", ".", ">", 190},
+		"Slash":          {"/", "Slash", "/", "?", 191},
+		"Backslash":      {"\\", "Backslash", "\\", "|", 220},
+		"Semicolon":      {";", "Semicolon", ";", ":", 186},
+		"Quote":          {"'", "Quote", "'", "\"", 222},
+		"Backquote":      {"`", "Backquote", "`", "~", 192},
+		"BracketLeft":    {"[", "BracketLeft", "[", "{", 219},
+		"BracketRight":   {"]", "BracketRight", "]", "}", 221},
+		"NumpadEnter":    {"Enter", "NumpadEnter", "\r", "", 13},
+		"NumpadAdd":      {"+", "NumpadAdd", "+", "", 107},
+		"NumpadSubtract": {"-", "NumpadSubtract", "-", "", 109},
+		"NumpadMultiply": {"*", "NumpadMultiply", "*", "", 106},
+		"NumpadDivide":   {"/", "NumpadDivide", "/", "", 111},
+		"NumpadDecimal":  {".", "NumpadDecimal", ".", "", 110},
+	}
+	for number := 0; number <= 9; number++ {
+		key := fmt.Sprintf("Numpad%d", number)
+		special[key] = struct {
+			key       string
+			code      string
+			text      string
+			shiftText string
+			keyCode   int
+		}{strconv.Itoa(number), key, strconv.Itoa(number), "", 96 + number}
 	}
 	if def, ok := special[raw]; ok {
+		key := def.key
 		text := def.text
+		if modifiers&8 != 0 && def.shiftText != "" {
+			key = def.shiftText
+			text = def.shiftText
+		}
 		if modifiers&7 != 0 {
 			text = ""
 		}
-		return def.key, def.code, text, def.keyCode, true
+		return key, def.code, text, def.keyCode, true
 	}
-	if matched, _ := regexp.MatchString(`^F([1-9]|1[0-2])$`, raw); matched {
+	if matched, _ := regexp.MatchString(`^F([1-9]|1[0-9]|2[0-4])$`, raw); matched {
 		number, _ := strconv.Atoi(strings.TrimPrefix(raw, "F"))
 		return raw, raw, "", 111 + number, true
 	}
@@ -6956,7 +10881,7 @@ func rpaDesignerKeyDefinition(value string, modifiers int) (string, string, stri
 	return "", "", "", 0, false
 }
 
-func rpaDesignerDispatchKey(ctx context.Context, wsURL string, stroke rpaDesignerKeyStroke, pressMS int) error {
+func rpaDesignerDispatchKey(ctx context.Context, debugPort int, target windowSyncTarget, stroke rpaDesignerKeyStroke, pressMS int) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -6967,13 +10892,16 @@ func rpaDesignerDispatchKey(ctx context.Context, wsURL string, stroke rpaDesigne
 		"nativeVirtualKeyCode":  stroke.KeyCode,
 		"modifiers":             stroke.Modifiers,
 	}
+	if stroke.Location == 3 || strings.HasPrefix(stroke.Code, "Numpad") {
+		base["isKeypad"] = true
+	}
 	down := cloneAnyMap(base)
 	down["type"] = "rawKeyDown"
 	if stroke.Text != "" && stroke.Modifiers&7 == 0 {
 		down["text"] = stroke.Text
 		down["unmodifiedText"] = stroke.Text
 	}
-	if _, err := cdpCallWebSocket(wsURL, "Input.dispatchKeyEvent", down); err != nil {
+	if _, err := rpaDesignerCallTarget(debugPort, target, "Input.dispatchKeyEvent", down); err != nil {
 		return err
 	}
 	if pressMS > 0 {
@@ -6986,13 +10914,13 @@ func rpaDesignerDispatchKey(ctx context.Context, wsURL string, stroke rpaDesigne
 		charEvent["type"] = "char"
 		charEvent["text"] = stroke.Text
 		charEvent["unmodifiedText"] = stroke.Text
-		if _, err := cdpCallWebSocket(wsURL, "Input.dispatchKeyEvent", charEvent); err != nil {
+		if _, err := rpaDesignerCallTarget(debugPort, target, "Input.dispatchKeyEvent", charEvent); err != nil {
 			return err
 		}
 	}
 	up := cloneAnyMap(base)
 	up["type"] = "keyUp"
-	_, err := cdpCallWebSocket(wsURL, "Input.dispatchKeyEvent", up)
+	_, err := rpaDesignerCallTarget(debugPort, target, "Input.dispatchKeyEvent", up)
 	return err
 }
 
@@ -7171,22 +11099,25 @@ func rpaDesignerOutputError(output map[string]interface{}, fallback string) stri
 	return fallback
 }
 
-func rpaDesignerHeadersFromConfig(value any) map[string]string {
+func rpaDesignerHeadersFromConfig(value any, runCtx *rpaDesignerRunContext) map[string]string {
 	headers := map[string]string{}
-	items, ok := value.([]any)
-	if !ok {
+	if mapped, ok := rpaDesignerPlainMapFromAnyOK(value); ok {
+		for key, raw := range mapped {
+			name := strings.TrimSpace(key)
+			if name == "" {
+				continue
+			}
+			headers[name] = rpaDesignerConditionComparableString(rpaDesignerRenderConditionTemplate(raw, runCtx))
+		}
 		return headers
 	}
-	for _, item := range items {
-		raw, ok := item.(map[string]any)
-		if !ok {
+	items := rpaDesignerMapList(value)
+	for _, raw := range items {
+		key := strings.TrimSpace(firstNonEmptyString(raw["name"], raw["key"], raw["header"]))
+		if key == "" {
 			continue
 		}
-		key := strings.TrimSpace(firstNonEmptyString(raw["name"], raw["key"], raw["header"]))
-		val := firstNonEmptyString(raw["value"], raw["val"])
-		if key != "" {
-			headers[key] = val
-		}
+		headers[key] = rpaDesignerConditionComparableString(rpaDesignerRenderConditionTemplate(rpaDesignerFirstConfiguredValue(raw["value"], raw["val"]), runCtx))
 	}
 	return headers
 }
@@ -7261,7 +11192,7 @@ func (a *App) rpaDesignerSessionForProfile(profileID string) (rpaDesignerTargetS
 	rpaDesignerSessions.mu.Lock()
 	session, ok := rpaDesignerSessions.sessions[profileID]
 	rpaDesignerSessions.mu.Unlock()
-	if ok && session.DebugPort > 0 && strings.TrimSpace(session.Target.WebSocketURL) != "" {
+	if ok && session.DebugPort > 0 && (strings.TrimSpace(session.Target.WebSocketURL) != "" || session.Target.BrowserSession) {
 		if canConnectDebugPort(session.DebugPort, 250*time.Millisecond) {
 			return session, nil
 		}
@@ -7304,6 +11235,7 @@ func rpaDesignerSessionInfo(session rpaDesignerTargetSession) *RpaDesignerSessio
 		Title:          session.Target.Title,
 		Connected:      session.DebugPort > 0 && strings.TrimSpace(session.Target.WebSocketURL) != "",
 		SelectorActive: session.SelectorActive,
+		RecorderActive: session.RecorderActive,
 	}
 }
 
@@ -7437,8 +11369,9 @@ func rpaDesignerExceptionDetailsText(details any) string {
 }
 
 func rpaDesignerTargetInjectable(target windowSyncTarget) bool {
+	hasEndpoint := strings.TrimSpace(target.WebSocketURL) != "" || target.BrowserSession
 	return strings.TrimSpace(target.Id) != "" &&
-		strings.TrimSpace(target.WebSocketURL) != "" &&
+		hasEndpoint &&
 		rpaDesignerURLInjectable(target.Url)
 }
 
@@ -7501,8 +11434,17 @@ func rpaElementSelectorResultFromMap(value map[string]any) *RpaElementSelectorRe
 		FrameURL:           stringFromAny(value["frameUrl"]),
 		PageURL:            stringFromAny(value["pageUrl"]),
 		PageTitle:          stringFromAny(value["pageTitle"]),
+		TargetID:           stringFromAny(value["targetId"]),
+		TargetURL:          stringFromAny(value["targetUrl"]),
+		TargetTitle:        stringFromAny(value["targetTitle"]),
+		TargetType:         stringFromAny(value["targetType"]),
+		CoordinateSpace:    stringFromAny(value["coordinateSpace"]),
 		BoundingRect:       anyMapFromAny(value["boundingRect"]),
 		SelectorCandidates: anyMapSliceFromAny(value["selectorCandidates"]),
+		FramePath:          anyMapSliceFromAny(value["framePath"]),
+		ShadowPath:         anyMapSliceFromAny(value["shadowPath"]),
+		SelectorAction:     anyMapFromAny(value["selectorAction"]),
+		StabilityScore:     intFromAnyWithDefault(value["stabilityScore"], 0),
 	}
 }
 
@@ -7543,17 +11485,22 @@ func anyMapFromAny(value any) map[string]any {
 }
 
 func anyMapSliceFromAny(value any) []map[string]any {
-	raw, ok := value.([]any)
-	if !ok {
+	switch typed := value.(type) {
+	case []map[string]any:
+		out := make([]map[string]any, len(typed))
+		copy(out, typed)
+		return out
+	case []any:
+		out := make([]map[string]any, 0, len(typed))
+		for _, item := range typed {
+			if mapped, ok := item.(map[string]any); ok {
+				out = append(out, mapped)
+			}
+		}
+		return out
+	default:
 		return []map[string]any{}
 	}
-	out := make([]map[string]any, 0, len(raw))
-	for _, item := range raw {
-		if mapped, ok := item.(map[string]any); ok {
-			out = append(out, mapped)
-		}
-	}
-	return out
 }
 
 func rpaElementSelectorInjectionScript() string {
@@ -7595,6 +11542,7 @@ func rpaElementSelectorInjectionScript() string {
   tip.id = '__lemon-rpa-selector-tip';
   document.documentElement.appendChild(box);
   document.documentElement.appendChild(tip);
+  const selectorCleanups = [];
 
   const cssEscape = window.CSS && CSS.escape ? CSS.escape.bind(CSS) : (value) => String(value).replace(/[^a-zA-Z0-9_-]/g, '\\$&');
 
@@ -7611,12 +11559,34 @@ func rpaElementSelectorInjectionScript() string {
     return index;
   }
 
+  function queryRootFor(el) {
+    if (!el || !el.getRootNode) return document;
+    const root = el.getRootNode();
+    return root && root.querySelectorAll ? root : (el.ownerDocument || document);
+  }
+
+  function elementOwnerDocument(el) {
+    return (el && el.ownerDocument) || document;
+  }
+
+  function queryCount(root, selector) {
+    try {
+      return root.querySelectorAll(selector).length;
+    } catch (_) {
+      return 0;
+    }
+  }
+
   function cssSelector(el) {
     if (!el || el.nodeType !== 1) return '';
-    if (el.id) return '#' + cssEscape(el.id);
+    const root = queryRootFor(el);
+    if (el.id) {
+      const idSelector = '#' + cssEscape(el.id);
+      if (queryCount(root, idSelector) <= 1) return idSelector;
+    }
     const parts = [];
     let node = el;
-    while (node && node.nodeType === 1 && node !== document.documentElement) {
+    while (node && node.nodeType === 1 && node !== elementOwnerDocument(el).documentElement) {
       let part = node.tagName.toLowerCase();
       const stableAttrs = ['data-testid', 'data-test', 'data-cy', 'name', 'aria-label', 'placeholder', 'type'];
       for (const attr of stableAttrs) {
@@ -7637,7 +11607,7 @@ func rpaElementSelectorInjectionScript() string {
       parts.unshift(part);
       const candidate = parts.join(' > ');
       try {
-        if (document.querySelectorAll(candidate).length === 1) return candidate;
+        if (root.querySelectorAll(candidate).length === 1) return candidate;
       } catch (_) {}
       node = parent;
     }
@@ -7649,11 +11619,12 @@ func rpaElementSelectorInjectionScript() string {
     if (el.id) return '//*[@id="' + el.id.replace(/"/g, '\\"') + '"]';
     const parts = [];
     let node = el;
-    while (node && node.nodeType === 1) {
+    const doc = elementOwnerDocument(el);
+    while (node && node.nodeType === 1 && node !== doc.documentElement) {
       parts.unshift(node.tagName.toLowerCase() + '[' + nthOfType(node) + ']');
       node = node.parentElement;
     }
-    return '/' + parts.join('/');
+    return '/' + [doc.documentElement.tagName.toLowerCase(), ...parts].join('/');
   }
 
   function attributesOf(el) {
@@ -7719,27 +11690,46 @@ func rpaElementSelectorInjectionScript() string {
 
   function rectPayload(el, index) {
     const rect = el.getBoundingClientRect();
+    const offset = frameOffsetFor(elementOwnerDocument(el));
     return {
       index,
-      x: rect.x,
-      y: rect.y,
+      x: rect.x + offset.x,
+      y: rect.y + offset.y,
       width: rect.width,
       height: rect.height,
-      top: rect.top,
-      left: rect.left,
-      right: rect.right,
-      bottom: rect.bottom,
-      centerX: rect.left + rect.width / 2,
-      centerY: rect.top + rect.height / 2,
-      pageX: rect.left + window.scrollX,
-      pageY: rect.top + window.scrollY,
+      top: rect.top + offset.y,
+      left: rect.left + offset.x,
+      right: rect.right + offset.x,
+      bottom: rect.bottom + offset.y,
+      centerX: rect.left + rect.width / 2 + offset.x,
+      centerY: rect.top + rect.height / 2 + offset.y,
+      pageX: rect.left + offset.x + window.scrollX,
+      pageY: rect.top + offset.y + window.scrollY,
       text: textOf(el)
     };
   }
 
-  function cssMatches(selector) {
+  function frameOffsetFor(doc) {
+    let x = 0;
+    let y = 0;
     try {
-      const elements = Array.from(document.querySelectorAll(selector));
+      let currentWindow = doc && doc.defaultView;
+      let guard = 0;
+      while (currentWindow && currentWindow.frameElement && guard < 8) {
+        const rect = currentWindow.frameElement.getBoundingClientRect();
+        x += rect.left;
+        y += rect.top;
+        currentWindow = currentWindow.parent;
+        guard += 1;
+      }
+    } catch (_) {}
+    return { x, y };
+  }
+
+  function cssMatches(selector, root) {
+    try {
+      const queryRoot = root && root.querySelectorAll ? root : document;
+      const elements = Array.from(queryRoot.querySelectorAll(selector));
       return {
         count: elements.length,
         rects: elements.slice(0, 8).map((item, index) => rectPayload(item, index + 1))
@@ -7749,9 +11739,10 @@ func rpaElementSelectorInjectionScript() string {
     }
   }
 
-  function xpathMatches(selector) {
+  function xpathMatches(selector, doc) {
     try {
-      const snapshot = document.evaluate(selector, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+      const queryDoc = doc || document;
+      const snapshot = queryDoc.evaluate(selector, queryDoc, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
       const rects = [];
       for (let index = 0; index < Math.min(snapshot.snapshotLength, 8); index += 1) {
         const item = snapshot.snapshotItem(index);
@@ -7763,55 +11754,210 @@ func rpaElementSelectorInjectionScript() string {
     }
   }
 
+  function selectorStability(score) {
+    if (score >= 86) return 'high';
+    if (score >= 62) return 'medium';
+    return 'low';
+  }
+
+  function selectorScore(selector, kind, matches, el, root) {
+    let score = 50;
+    const reasons = [];
+    if (matches.count === 1) {
+      score += 28;
+      reasons.push('唯一匹配');
+    } else if (matches.count > 1) {
+      score -= Math.min(30, matches.count * 3);
+      reasons.push('多元素匹配');
+    } else {
+      score -= 35;
+      reasons.push('当前不可匹配');
+    }
+    if (selector.includes('#')) {
+      score += 16;
+      reasons.push('包含 ID');
+    }
+    if (/\[data-(testid|test|cy)=/.test(selector)) {
+      score += 18;
+      reasons.push('包含测试属性');
+    }
+    if (/\[(name|aria-label|placeholder)=/.test(selector)) {
+      score += 10;
+      reasons.push('包含语义属性');
+    }
+    if (selector.includes(':nth-of-type')) {
+      score -= 14;
+      reasons.push('依赖位置');
+    }
+    if (selector.split('>').length > 4 || selector.length > 140) {
+      score -= 10;
+      reasons.push('路径较长');
+    }
+    if (kind === 'xpath') {
+      score -= 6;
+      reasons.push('XPath 兼容路径');
+    }
+    if (root && root.host) {
+      score -= 8;
+      reasons.push('位于 Shadow DOM');
+    }
+    if (framePathFor(elementOwnerDocument(el)).length > 0) {
+      score -= 8;
+      reasons.push('位于 iframe');
+    }
+    return Math.max(1, Math.min(100, score));
+  }
+
+  function framePathFor(doc) {
+    const out = [];
+    try {
+      let currentWindow = doc && doc.defaultView;
+      let guard = 0;
+      while (currentWindow && currentWindow.frameElement && guard < 8) {
+        const frameEl = currentWindow.frameElement;
+        out.unshift({
+          selector: cssSelector(frameEl),
+          tagName: frameEl.tagName ? frameEl.tagName.toLowerCase() : 'iframe',
+          src: frameEl.getAttribute ? (frameEl.getAttribute('src') || '') : '',
+          frameUrl: currentWindow.location ? String(currentWindow.location.href) : ''
+        });
+        currentWindow = currentWindow.parent;
+        guard += 1;
+      }
+    } catch (_) {
+      out.push({ selector: '', tagName: 'iframe', src: '', frameUrl: '', inaccessible: true });
+    }
+    return out;
+  }
+
+  function shadowPathFor(el) {
+    const out = [];
+    let node = el;
+    let guard = 0;
+    while (node && node.getRootNode && guard < 8) {
+      const root = node.getRootNode();
+      if (!root || !root.host) break;
+      out.unshift({
+        hostSelector: cssSelector(root.host),
+        selector: cssSelector(node),
+        mode: root.mode || 'open'
+      });
+      node = root.host;
+      guard += 1;
+    }
+    return out;
+  }
+
+  function selectorActionFor(el, selector, kind, score) {
+    const rect = el.getBoundingClientRect();
+    const offset = frameOffsetFor(elementOwnerDocument(el));
+    const framePath = framePathFor(elementOwnerDocument(el));
+    const shadowPath = shadowPathFor(el);
+    return {
+      findBy: kind,
+      selector,
+      recommendedSelector: selector,
+      stabilityScore: score,
+      needsFrameSwitch: framePath.length > 0,
+      needsShadowPierce: shadowPath.length > 0,
+      framePath,
+      shadowPath,
+      clickPoint: {
+        x: rect.left + rect.width / 2 + offset.x,
+        y: rect.top + rect.height / 2 + offset.y,
+        pageX: rect.left + rect.width / 2 + offset.x + window.scrollX,
+        pageY: rect.top + rect.height / 2 + offset.y + window.scrollY
+      },
+      actionHint: el.tagName && /^(iframe|frame)$/i.test(el.tagName) ? 'switch-frame' : 'element'
+    };
+  }
+
   function selectorCandidates(el) {
     const candidates = [];
+    const root = queryRootFor(el);
+    const doc = elementOwnerDocument(el);
+    const framePath = framePathFor(doc);
+    const shadowPath = shadowPathFor(el);
     for (const selector of cssSelectorCandidates(el).slice(0, 6)) {
-      const matches = cssMatches(selector);
+      const matches = cssMatches(selector, root);
+      const score = selectorScore(selector, 'cssSelector', matches, el, root);
       candidates.push({
         kind: 'cssSelector',
         label: matches.count === 1 ? 'CSS 唯一匹配' : 'CSS 多匹配',
         selector,
         count: matches.count,
-        rects: matches.rects
+        rects: matches.rects,
+        score,
+        stability: selectorStability(score),
+        framePath,
+        shadowPath,
+        selectorAction: selectorActionFor(el, selector, 'cssSelector', score)
       });
     }
     for (const selector of xpathCandidates(el).slice(0, 4)) {
-      const matches = xpathMatches(selector);
+      const matches = xpathMatches(selector, doc);
+      const score = selectorScore(selector, 'xpath', matches, el, root);
       candidates.push({
         kind: 'xpath',
         label: matches.count === 1 ? 'XPath 唯一匹配' : 'XPath 多匹配',
         selector,
         count: matches.count,
-        rects: matches.rects
+        rects: matches.rects,
+        score,
+        stability: selectorStability(score),
+        framePath,
+        shadowPath,
+        selectorAction: selectorActionFor(el, selector, 'xpath', score)
       });
     }
-    return candidates.slice(0, 10);
+    return candidates.sort((left, right) => right.score - left.score).slice(0, 10);
+  }
+
+  function bestSelectorCandidate(el) {
+    return selectorCandidates(el)[0] || null;
   }
 
   function moveOverlay(el) {
     if (!el || el === box || el === tip || el === style) return;
     const rect = el.getBoundingClientRect();
+    const offset = frameOffsetFor(elementOwnerDocument(el));
     box.style.display = 'block';
-    box.style.left = rect.left + 'px';
-    box.style.top = rect.top + 'px';
+    box.style.left = (rect.left + offset.x) + 'px';
+    box.style.top = (rect.top + offset.y) + 'px';
     box.style.width = Math.max(rect.width, 1) + 'px';
     box.style.height = Math.max(rect.height, 1) + 'px';
     tip.style.display = 'block';
-    tip.style.left = Math.min(rect.left, window.innerWidth - 430) + 'px';
-    tip.style.top = Math.max(8, rect.top - 34) + 'px';
+    tip.style.left = Math.min(rect.left + offset.x, window.innerWidth - 430) + 'px';
+    tip.style.top = Math.max(8, rect.top + offset.y - 34) + 'px';
     tip.textContent = el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + '  ' + textOf(el);
   }
 
+  function actualEventTarget(event) {
+    if (event.composedPath) {
+      const path = event.composedPath();
+      for (const item of path) {
+        if (item && item.nodeType === 1 && item !== box && item !== tip && item !== style) return item;
+      }
+    }
+    return event.target;
+  }
+
   function onMouseOver(event) {
-    moveOverlay(event.target);
+    moveOverlay(actualEventTarget(event));
   }
 
   function onClick(event) {
-    const el = event.target;
+    const el = actualEventTarget(event);
     if (!el || el === box || el === tip || el === style) return;
     event.preventDefault();
     event.stopPropagation();
     const rect = el.getBoundingClientRect();
+    const offset = frameOffsetFor(elementOwnerDocument(el));
+    const candidates = selectorCandidates(el);
+    const bestCandidate = candidates[0] || null;
+    const framePath = framePathFor(elementOwnerDocument(el));
+    const shadowPath = shadowPathFor(el);
+    const action = bestCandidate ? bestCandidate.selectorAction : selectorActionFor(el, cssSelector(el), 'cssSelector', 1);
     window.__lemonRpaSelectorResult = {
       picked: true,
       tagName: el.tagName.toLowerCase(),
@@ -7823,35 +11969,650 @@ func rpaElementSelectorInjectionScript() string {
       pageUrl: window.location.href,
       pageTitle: document.title || '',
       boundingRect: {
-        x: rect.x,
-        y: rect.y,
+        x: rect.x + offset.x,
+        y: rect.y + offset.y,
         width: rect.width,
         height: rect.height,
-        top: rect.top,
-        left: rect.left,
-        right: rect.right,
-        bottom: rect.bottom,
-        centerX: rect.left + rect.width / 2,
-        centerY: rect.top + rect.height / 2,
-        pageX: rect.left + window.scrollX,
-        pageY: rect.top + window.scrollY
+        top: rect.top + offset.y,
+        left: rect.left + offset.x,
+        right: rect.right + offset.x,
+        bottom: rect.bottom + offset.y,
+        centerX: rect.left + rect.width / 2 + offset.x,
+        centerY: rect.top + rect.height / 2 + offset.y,
+        pageX: rect.left + offset.x + window.scrollX,
+        pageY: rect.top + offset.y + window.scrollY
       },
-      selectorCandidates: selectorCandidates(el)
+      selectorCandidates: candidates,
+      framePath,
+      shadowPath,
+      selectorAction: action,
+      stabilityScore: bestCandidate ? bestCandidate.score : 0
     };
     window.__lemonRpaSelectorStop();
   }
 
+  function addSelectorListeners(doc) {
+    if (!doc || doc.__lemonRpaSelectorListening) return;
+    try {
+      doc.addEventListener('mouseover', onMouseOver, true);
+      doc.addEventListener('click', onClick, true);
+      doc.__lemonRpaSelectorListening = true;
+      selectorCleanups.push(function() {
+        try {
+          doc.removeEventListener('mouseover', onMouseOver, true);
+          doc.removeEventListener('click', onClick, true);
+          doc.__lemonRpaSelectorListening = false;
+        } catch (_) {}
+      });
+    } catch (_) {}
+  }
+
+  function installSameOriginFrameListeners(doc, depth) {
+    if (!doc || depth > 4) return;
+    addSelectorListeners(doc);
+    try {
+      const frames = Array.from(doc.querySelectorAll('iframe,frame'));
+      for (const frame of frames) {
+        try {
+          if (frame.contentDocument) installSameOriginFrameListeners(frame.contentDocument, depth + 1);
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
   window.__lemonRpaSelectorStop = function() {
-    document.removeEventListener('mouseover', onMouseOver, true);
-    document.removeEventListener('click', onClick, true);
+    while (selectorCleanups.length > 0) {
+      const cleanup = selectorCleanups.pop();
+      try { cleanup && cleanup(); } catch (_) {}
+    }
     box.remove();
     tip.remove();
     style.remove();
     window.__lemonRpaSelectorStop = null;
   };
 
-  document.addEventListener('mouseover', onMouseOver, true);
-  document.addEventListener('click', onClick, true);
+  installSameOriginFrameListeners(document, 0);
+  return true;
+})()`
+}
+
+func rpaDesignerRecorderInjectionScript() string {
+	return `(() => {
+  if (window.__lemonRpaRecorderStop) {
+    try { window.__lemonRpaRecorderStop(); } catch (_) {}
+  }
+  const state = {
+    active: true,
+    startedAt: new Date().toISOString(),
+    events: [],
+    maxEvents: 500
+  };
+  window.__lemonRpaRecorderState = state;
+  const cleanups = [];
+  let eventIndex = 0;
+  let lastUrl = String(window.location.href);
+  let scrollTimer = null;
+  const cssEscape = window.CSS && CSS.escape ? CSS.escape.bind(CSS) : (value) => String(value).replace(/[^a-zA-Z0-9_-]/g, '\\$&');
+
+  function textOf(el) {
+    return (el && (el.innerText || el.textContent) ? String(el.innerText || el.textContent) : '').replace(/\s+/g, ' ').trim().slice(0, 160);
+  }
+
+  function elementOwnerDocument(el) {
+    return (el && el.ownerDocument) || document;
+  }
+
+  function queryRootFor(el) {
+    if (!el || !el.getRootNode) return elementOwnerDocument(el);
+    const root = el.getRootNode();
+    return root && root.querySelectorAll ? root : elementOwnerDocument(el);
+  }
+
+  function nthOfType(el) {
+    let index = 1;
+    let prev = el.previousElementSibling;
+    while (prev) {
+      if (prev.tagName === el.tagName) index += 1;
+      prev = prev.previousElementSibling;
+    }
+    return index;
+  }
+
+  function cssSelector(el) {
+    if (!el || el.nodeType !== 1) return '';
+    const root = queryRootFor(el);
+    if (el.id) {
+      const idSelector = '#' + cssEscape(el.id);
+      try {
+        if (root.querySelectorAll(idSelector).length <= 1) return idSelector;
+      } catch (_) {}
+    }
+    const parts = [];
+    let node = el;
+    const doc = elementOwnerDocument(el);
+    while (node && node.nodeType === 1 && node !== doc.documentElement) {
+      let part = node.tagName.toLowerCase();
+      const stableAttrs = ['data-testid', 'data-test', 'data-cy', 'name', 'aria-label', 'placeholder', 'type'];
+      for (const attr of stableAttrs) {
+        const value = node.getAttribute && node.getAttribute(attr);
+        if (value) {
+          part += '[' + attr + '="' + cssEscape(value) + '"]';
+          break;
+        }
+      }
+      const parent = node.parentElement;
+      if (parent) {
+        const sameTagSiblings = Array.from(parent.children).filter(child => child.tagName === node.tagName);
+        if (sameTagSiblings.length > 1 && !part.includes('[')) part += ':nth-of-type(' + nthOfType(node) + ')';
+      }
+      parts.unshift(part);
+      const candidate = parts.join(' > ');
+      try {
+        if (root.querySelectorAll(candidate).length === 1) return candidate;
+      } catch (_) {}
+      node = parent;
+    }
+    return parts.join(' > ');
+  }
+
+  function xpathSelector(el) {
+    if (!el || el.nodeType !== 1) return '';
+    if (el.id) return '//*[@id="' + String(el.id).replace(/"/g, '\\"') + '"]';
+    const parts = [];
+    const doc = elementOwnerDocument(el);
+    let node = el;
+    while (node && node.nodeType === 1 && node !== doc.documentElement) {
+      parts.unshift(node.tagName.toLowerCase() + '[' + nthOfType(node) + ']');
+      node = node.parentElement;
+    }
+    return '/' + [doc.documentElement.tagName.toLowerCase(), ...parts].join('/');
+  }
+
+  function framePathFor(doc) {
+    const out = [];
+    try {
+      let currentWindow = doc && doc.defaultView;
+      let guard = 0;
+      while (currentWindow && currentWindow.frameElement && guard < 8) {
+        const frameEl = currentWindow.frameElement;
+        out.unshift({
+          selector: cssSelector(frameEl),
+          tagName: frameEl.tagName ? frameEl.tagName.toLowerCase() : 'iframe',
+          src: frameEl.getAttribute ? (frameEl.getAttribute('src') || '') : '',
+          frameUrl: currentWindow.location ? String(currentWindow.location.href) : ''
+        });
+        currentWindow = currentWindow.parent;
+        guard += 1;
+      }
+    } catch (_) {
+      out.push({ selector: '', tagName: 'iframe', src: '', frameUrl: '', inaccessible: true });
+    }
+    return out;
+  }
+
+  function shadowPathFor(el) {
+    const out = [];
+    let node = el;
+    let guard = 0;
+    while (node && node.getRootNode && guard < 8) {
+      const root = node.getRootNode();
+      if (!root || !root.host) break;
+      out.unshift({
+        hostSelector: cssSelector(root.host),
+        selector: cssSelector(node),
+        mode: root.mode || 'open'
+      });
+      node = root.host;
+      guard += 1;
+    }
+    return out;
+  }
+
+  function frameOffsetFor(doc) {
+    let x = 0;
+    let y = 0;
+    try {
+      let currentWindow = doc && doc.defaultView;
+      let guard = 0;
+      while (currentWindow && currentWindow.frameElement && guard < 8) {
+        const rect = currentWindow.frameElement.getBoundingClientRect();
+        x += rect.left;
+        y += rect.top;
+        currentWindow = currentWindow.parent;
+        guard += 1;
+      }
+    } catch (_) {}
+    return { x, y };
+  }
+
+  function attributesOf(el) {
+    const out = {};
+    if (!el || !el.attributes) return out;
+    for (const attr of Array.from(el.attributes)) {
+      if (['id', 'class', 'name', 'type', 'href', 'src', 'role', 'aria-label', 'placeholder', 'data-testid', 'data-test', 'data-cy'].includes(attr.name)) {
+        out[attr.name] = attr.value;
+      }
+    }
+    return out;
+  }
+
+  function rectPayload(el, index) {
+    if (!el || !el.getBoundingClientRect) return {};
+    const doc = elementOwnerDocument(el);
+    const view = doc.defaultView || window;
+    const rect = el.getBoundingClientRect();
+    const offset = frameOffsetFor(doc);
+    return {
+      index,
+      x: rect.x + offset.x,
+      y: rect.y + offset.y,
+      width: rect.width,
+      height: rect.height,
+      top: rect.top + offset.y,
+      left: rect.left + offset.x,
+      right: rect.right + offset.x,
+      bottom: rect.bottom + offset.y,
+      centerX: rect.left + rect.width / 2 + offset.x,
+      centerY: rect.top + rect.height / 2 + offset.y,
+      pageX: rect.left + offset.x + (view.scrollX || 0),
+      pageY: rect.top + offset.y + (view.scrollY || 0),
+      text: textOf(el)
+    };
+  }
+
+  function cssMatches(selector, root) {
+    try {
+      const queryRoot = root && root.querySelectorAll ? root : document;
+      const elements = Array.from(queryRoot.querySelectorAll(selector));
+      return {
+        count: elements.length,
+        rects: elements.slice(0, 6).map((item, index) => rectPayload(item, index + 1))
+      };
+    } catch (_) {
+      return { count: 0, rects: [] };
+    }
+  }
+
+  function xpathMatches(selector, doc) {
+    try {
+      const queryDoc = doc || document;
+      const snapshot = queryDoc.evaluate(selector, queryDoc, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+      const rects = [];
+      for (let index = 0; index < Math.min(snapshot.snapshotLength, 6); index += 1) {
+        const item = snapshot.snapshotItem(index);
+        if (item && item.nodeType === 1) rects.push(rectPayload(item, index + 1));
+      }
+      return { count: snapshot.snapshotLength, rects };
+    } catch (_) {
+      return { count: 0, rects: [] };
+    }
+  }
+
+  function selectorScore(selector, kind, matches) {
+    let score = 50;
+    if (matches.count === 1) score += 28;
+    else if (matches.count > 1) score -= Math.min(30, matches.count * 3);
+    else score -= 35;
+    if (selector.includes('#')) score += 16;
+    if (/\[data-(testid|test|cy)=/.test(selector)) score += 18;
+    if (/\[(name|aria-label|placeholder)=/.test(selector)) score += 10;
+    if (selector.includes(':nth-of-type')) score -= 14;
+    if (kind === 'xpath') score -= 6;
+    return Math.max(1, Math.min(100, score));
+  }
+
+  function selectorStability(score) {
+    if (score >= 86) return 'high';
+    if (score >= 62) return 'medium';
+    return 'low';
+  }
+
+  function selectorCandidatesFor(el) {
+    if (!el || el.nodeType !== 1) return [];
+    const root = queryRootFor(el);
+    const doc = elementOwnerDocument(el);
+    const framePath = framePathFor(doc);
+    const shadowPath = shadowPathFor(el);
+    const selectors = [
+      { kind: 'cssSelector', selector: cssSelector(el), label: 'CSS 录制选择器' },
+      { kind: 'xpath', selector: xpathSelector(el), label: 'XPath 录制选择器' }
+    ].filter(item => item.selector);
+    const seen = new Set();
+    return selectors.filter(item => {
+      if (seen.has(item.kind + ':' + item.selector)) return false;
+      seen.add(item.kind + ':' + item.selector);
+      return true;
+    }).map(item => {
+      const matches = item.kind === 'xpath' ? xpathMatches(item.selector, doc) : cssMatches(item.selector, root);
+      const score = selectorScore(item.selector, item.kind, matches);
+      return {
+        kind: item.kind,
+        label: matches.count === 1 ? item.label + ' / 唯一匹配' : item.label,
+        selector: item.selector,
+        count: matches.count,
+        rects: matches.rects,
+        score,
+        stability: selectorStability(score),
+        framePath,
+        shadowPath,
+        selectorAction: selectorActionFor(el, item.selector, item.kind, score)
+      };
+    }).sort((left, right) => right.score - left.score);
+  }
+
+  function selectorActionFor(el, selector, kind, score) {
+    const rect = el && el.getBoundingClientRect ? el.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
+    const doc = elementOwnerDocument(el);
+    const view = doc.defaultView || window;
+    const offset = frameOffsetFor(doc);
+    const framePath = framePathFor(doc);
+    const shadowPath = shadowPathFor(el);
+    return {
+      findBy: kind,
+      selector,
+      recommendedSelector: selector,
+      stabilityScore: score,
+      needsFrameSwitch: framePath.length > 0,
+      needsShadowPierce: shadowPath.length > 0,
+      framePath,
+      shadowPath,
+      clickPoint: {
+        x: rect.left + rect.width / 2 + offset.x,
+        y: rect.top + rect.height / 2 + offset.y,
+        pageX: rect.left + rect.width / 2 + offset.x + (view.scrollX || 0),
+        pageY: rect.top + rect.height / 2 + offset.y + (view.scrollY || 0)
+      }
+    };
+  }
+
+  function targetFromEvent(event) {
+    if (event.composedPath) {
+      const path = event.composedPath();
+      for (const item of path) {
+        if (item && item.nodeType === 1) return item;
+      }
+    }
+    return event.target;
+  }
+
+  function elementPayload(el) {
+    const doc = elementOwnerDocument(el);
+    const css = cssSelector(el);
+    const xpath = xpathSelector(el);
+    const candidates = selectorCandidatesFor(el);
+    const best = candidates[0] || null;
+    return {
+      tagName: el && el.tagName ? el.tagName.toLowerCase() : '',
+      text: textOf(el),
+      selector: css,
+      cssSelector: css,
+      xpath,
+      findBy: 'cssSelector',
+      attributes: attributesOf(el),
+      boundingRect: rectPayload(el, 1),
+      selectorCandidates: candidates,
+      selectorAction: best ? best.selectorAction : selectorActionFor(el, css || xpath, css ? 'cssSelector' : 'xpath', 1),
+      framePath: framePathFor(doc),
+      shadowPath: shadowPathFor(el)
+    };
+  }
+
+  function closestAnchor(el) {
+    let node = el;
+    let guard = 0;
+    while (node && node.nodeType === 1 && guard < 8) {
+      if (node.tagName && node.tagName.toLowerCase() === 'a') return node;
+      node = node.parentElement;
+      guard += 1;
+    }
+    return null;
+  }
+
+  function likelyDownloadAnchor(anchor) {
+    if (!anchor || !anchor.getAttribute) return false;
+    if (anchor.hasAttribute('download')) return true;
+    const href = String(anchor.getAttribute('href') || anchor.href || '').toLowerCase();
+    if (!href || href.startsWith('#') || href.startsWith('javascript:')) return false;
+    return /\.(zip|rar|7z|exe|msi|dmg|pkg|pdf|csv|xlsx?|docx?|pptx?|png|jpe?g|gif|webp|mp4|mov|avi|mkv|txt|json|xml|apk)(\?|#|$)/i.test(href);
+  }
+
+  function downloadPayload(anchor) {
+    const payload = elementPayload(anchor);
+    return Object.assign(payload, {
+      href: String(anchor.getAttribute('href') || anchor.href || ''),
+      downloadName: String(anchor.getAttribute('download') || ''),
+      target: String(anchor.getAttribute('target') || ''),
+      __doc: elementOwnerDocument(anchor)
+    });
+  }
+
+  function keySequenceFromEvent(event) {
+    const key = event.key || '';
+    if (!key || key === 'Unidentified') return '';
+    const modifierParts = [];
+    if (event.ctrlKey) modifierParts.push('Ctrl');
+    if (event.altKey) modifierParts.push('Alt');
+    if (event.shiftKey) modifierParts.push('Shift');
+    if (event.metaKey) modifierParts.push('Meta');
+    const modifierKeys = ['Control', 'Shift', 'Alt', 'Meta', 'OS'];
+    if (modifierKeys.includes(key)) return '';
+    const aliases = {
+      ' ': 'Space',
+      Escape: 'Esc',
+      ArrowUp: 'ArrowUp',
+      ArrowDown: 'ArrowDown',
+      ArrowLeft: 'ArrowLeft',
+      ArrowRight: 'ArrowRight',
+      Enter: 'Enter',
+      Tab: 'Tab',
+      Backspace: 'Backspace',
+      Delete: 'Delete',
+      Insert: 'Insert',
+      Home: 'Home',
+      End: 'End',
+      PageUp: 'PageUp',
+      PageDown: 'PageDown',
+      PrintScreen: 'PrintScreen',
+      Pause: 'Pause',
+      ContextMenu: 'ContextMenu',
+      CapsLock: 'CapsLock',
+      NumLock: 'NumLock',
+      ScrollLock: 'ScrollLock'
+    };
+    const codeAliases = {
+      Minus: 'Minus',
+      Equal: 'Equal',
+      Comma: 'Comma',
+      Period: 'Period',
+      Slash: 'Slash',
+      Backslash: 'Backslash',
+      Semicolon: 'Semicolon',
+      Quote: 'Quote',
+      Backquote: 'Backquote',
+      BracketLeft: 'BracketLeft',
+      BracketRight: 'BracketRight',
+      Insert: 'Insert',
+      Delete: 'Delete',
+      Home: 'Home',
+      End: 'End',
+      PageUp: 'PageUp',
+      PageDown: 'PageDown',
+      ArrowUp: 'ArrowUp',
+      ArrowDown: 'ArrowDown',
+      ArrowLeft: 'ArrowLeft',
+      ArrowRight: 'ArrowRight',
+      PrintScreen: 'PrintScreen',
+      Pause: 'Pause',
+      ContextMenu: 'ContextMenu',
+      CapsLock: 'CapsLock',
+      NumLock: 'NumLock',
+      ScrollLock: 'ScrollLock'
+    };
+    let normalizedKey = aliases[key] || '';
+    if (!normalizedKey && /^F([1-9]|1[0-9]|2[0-4])$/.test(key)) normalizedKey = key;
+    if (!normalizedKey && /^Numpad([0-9]|Add|Subtract|Multiply|Divide|Decimal|Enter)$/.test(event.code || '')) normalizedKey = event.code;
+    if (!normalizedKey && modifierParts.length > 0 && codeAliases[event.code]) normalizedKey = codeAliases[event.code];
+    if (!normalizedKey) normalizedKey = key.length === 1 ? key.toUpperCase() : key;
+    const printableWithoutModifier = key.length === 1 && modifierParts.length === 0;
+    if (printableWithoutModifier) return '';
+    return [...modifierParts, normalizedKey].join('+');
+  }
+
+  function baseEvent(type, payload) {
+    const doc = payload && payload.__doc ? payload.__doc : document;
+    const view = doc.defaultView || window;
+    const event = {
+      id: 'rec-' + Date.now() + '-' + (++eventIndex),
+      type,
+      timestamp: new Date().toISOString(),
+      url: String(view.location ? view.location.href : window.location.href),
+      title: doc.title || document.title || ''
+    };
+    if (payload && payload.__doc) delete payload.__doc;
+    return Object.assign(event, payload || {});
+  }
+
+  function pushEvent(type, payload) {
+    if (!state.active) return;
+    const event = baseEvent(type, payload || {});
+    const last = state.events[state.events.length - 1];
+    if (last && event.type === 'input' && last.type === 'input' && last.selector === event.selector && Date.now() - Date.parse(last.timestamp || 0) < 1500) {
+      Object.assign(last, event, { id: last.id });
+      return;
+    }
+    state.events.push(event);
+    if (state.events.length > state.maxEvents) state.events.splice(0, state.events.length - state.maxEvents);
+  }
+
+  function onClick(event) {
+    const el = targetFromEvent(event);
+    if (!el || !el.tagName) return;
+    if (/^(input|textarea|select|option)$/i.test(el.tagName)) return;
+    const clickPayload = Object.assign(elementPayload(el), { __doc: elementOwnerDocument(el) });
+    pushEvent('click', clickPayload);
+    const anchor = closestAnchor(el);
+    if (likelyDownloadAnchor(anchor)) {
+      setTimeout(() => pushEvent('download-wait', downloadPayload(anchor)), 0);
+    }
+  }
+
+  function onInput(event) {
+    const el = targetFromEvent(event);
+    if (!el || !el.tagName) return;
+    const tag = el.tagName.toLowerCase();
+    if (!/^(input|textarea|select)$/i.test(el.tagName)) return;
+    const payload = Object.assign(elementPayload(el), {
+      __doc: elementOwnerDocument(el),
+      inputType: tag === 'select' ? 'select' : (el.type || tag),
+      value: el.type === 'password' ? '' : String(el.value || ''),
+      valueMasked: el.type === 'password',
+      checked: Boolean(el.checked),
+      selectedIndex: typeof el.selectedIndex === 'number' ? el.selectedIndex : -1
+    });
+    pushEvent(tag === 'select' || el.type === 'checkbox' || el.type === 'radio' ? 'change' : 'input', payload);
+  }
+
+  function onScroll(event) {
+    const doc = event.target && event.target.nodeType === 9 ? event.target : document;
+    const view = doc.defaultView || window;
+    if (scrollTimer) clearTimeout(scrollTimer);
+    scrollTimer = setTimeout(() => {
+      pushEvent('scroll', {
+        __doc: doc,
+        scrollX: Math.round(view.scrollX || 0),
+        scrollY: Math.round(view.scrollY || 0),
+        selector: 'html',
+        findBy: 'cssSelector'
+      });
+    }, 180);
+  }
+
+  function onKeyDown(event) {
+    if (event.repeat) return;
+    const sequence = keySequenceFromEvent(event);
+    if (!sequence) return;
+    const el = targetFromEvent(event);
+    if (sequence === 'PrintScreen') {
+      pushEvent('screenshot', { __doc: elementOwnerDocument(el), fullPage: false, captureActiveTab: true });
+      return;
+    }
+    pushEvent('key', Object.assign(elementPayload(el), {
+      __doc: elementOwnerDocument(el),
+      key: sequence,
+      code: String(event.code || ''),
+      location: Number(event.location || 0),
+      keyCode: Number(event.keyCode || event.which || 0),
+      rawKey: String(event.key || ''),
+      ctrlKey: Boolean(event.ctrlKey),
+      altKey: Boolean(event.altKey),
+      shiftKey: Boolean(event.shiftKey),
+      metaKey: Boolean(event.metaKey)
+    }));
+  }
+
+  function onPopState() {
+    const nextUrl = String(window.location.href);
+    if (nextUrl === lastUrl) return;
+    lastUrl = nextUrl;
+    pushEvent('url-change', { url: nextUrl, title: document.title || '' });
+  }
+
+  function patchHistoryMethod(name) {
+    const original = history[name];
+    if (typeof original !== 'function') return;
+    history[name] = function() {
+      const value = original.apply(this, arguments);
+      setTimeout(onPopState, 0);
+      return value;
+    };
+    cleanups.push(() => { history[name] = original; });
+  }
+
+  function addListeners(doc) {
+    if (!doc || doc.__lemonRpaRecorderListening) return;
+    try {
+      doc.addEventListener('click', onClick, true);
+      doc.addEventListener('input', onInput, true);
+      doc.addEventListener('change', onInput, true);
+      doc.addEventListener('keydown', onKeyDown, true);
+      doc.addEventListener('scroll', onScroll, true);
+      doc.__lemonRpaRecorderListening = true;
+      cleanups.push(() => {
+        try {
+          doc.removeEventListener('click', onClick, true);
+          doc.removeEventListener('input', onInput, true);
+          doc.removeEventListener('change', onInput, true);
+          doc.removeEventListener('keydown', onKeyDown, true);
+          doc.removeEventListener('scroll', onScroll, true);
+          doc.__lemonRpaRecorderListening = false;
+        } catch (_) {}
+      });
+      const frames = Array.from(doc.querySelectorAll('iframe,frame'));
+      for (const frame of frames) {
+        try {
+          if (frame.contentDocument) addListeners(frame.contentDocument);
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
+  addListeners(document);
+  patchHistoryMethod('pushState');
+  patchHistoryMethod('replaceState');
+  window.addEventListener('popstate', onPopState, true);
+  cleanups.push(() => window.removeEventListener('popstate', onPopState, true));
+  pushEvent('open-page', { url: String(window.location.href), title: document.title || '' });
+
+  window.__lemonRpaRecorderStop = function() {
+    state.active = false;
+    while (cleanups.length > 0) {
+      const cleanup = cleanups.pop();
+      try { cleanup && cleanup(); } catch (_) {}
+    }
+    const result = { active: false, events: state.events.slice() };
+    window.__lemonRpaRecorderStop = null;
+    return result;
+  };
   return true;
 })()`
 }

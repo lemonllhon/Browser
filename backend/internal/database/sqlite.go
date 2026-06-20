@@ -392,6 +392,28 @@ var migrations = []migration{
 			`CREATE INDEX IF NOT EXISTS idx_rpa_designer_plans_updated_at ON rpa_designer_plans(updated_at)`,
 		},
 	},
+	{
+		version: 20,
+		desc:    "添加 RPA Designer 工作流版本",
+		stmts: []string{
+			`CREATE TABLE IF NOT EXISTS rpa_designer_workflow_versions (
+				version_id        TEXT PRIMARY KEY,
+				workflow_id       TEXT NOT NULL DEFAULT '',
+				version_no        INTEGER NOT NULL DEFAULT 1,
+				name              TEXT NOT NULL DEFAULT '',
+				remark            TEXT NOT NULL DEFAULT '',
+				status            TEXT NOT NULL DEFAULT 'draft',
+				definition_json   TEXT NOT NULL DEFAULT '{}',
+				source_version_id TEXT NOT NULL DEFAULT '',
+				created_at        TEXT NOT NULL,
+				UNIQUE(workflow_id, version_no),
+				FOREIGN KEY(workflow_id) REFERENCES rpa_workflows(workflow_id) ON DELETE CASCADE
+			)`,
+			`CREATE INDEX IF NOT EXISTS idx_rpa_designer_workflow_versions_workflow_id ON rpa_designer_workflow_versions(workflow_id)`,
+			`CREATE INDEX IF NOT EXISTS idx_rpa_designer_workflow_versions_created_at ON rpa_designer_workflow_versions(created_at)`,
+			`CREATE INDEX IF NOT EXISTS idx_rpa_designer_workflow_versions_status ON rpa_designer_workflow_versions(status)`,
+		},
+	},
 	// ── 新版本在此追加，格式：
 	// {
 	//     version: 4,

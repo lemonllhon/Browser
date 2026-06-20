@@ -74,3 +74,42 @@ func TestPageWebSocketTargetsUsesShortCache(t *testing.T) {
 		t.Fatalf("expected invalidation to refetch, got %d requests", got)
 	}
 }
+
+func TestRpaDesignerFetchCDPTargetsIncludesIframeTargets(t *testing.T) {
+	server := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprint(w, `[
+				{"id":"page-1","type":"page","title":"Page","url":"https://example.com","webSocketDebuggerUrl":"ws://127.0.0.1/devtools/page/page-1"},
+				{"id":"frame-1","type":"iframe","title":"Frame","url":"https://pay.example.test","webSocketDebuggerUrl":"ws://127.0.0.1/devtools/page/frame-1"}
+			]`)
+		}),
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen failed: %v", err)
+	}
+	defer listener.Close()
+	go func() { _ = server.Serve(listener) }()
+	defer server.Close()
+
+	port := listener.Addr().(*net.TCPAddr).Port
+	targets, err := rpaDesignerFetchCDPTargets(port, true)
+	if err != nil {
+		t.Fatalf("designer target fetch failed: %v", err)
+	}
+	if len(targets) != 2 {
+		t.Fatalf("expected page and iframe targets, got %#v", targets)
+	}
+	if targets[1].Type != "iframe" || targets[1].Id != "frame-1" {
+		t.Fatalf("expected iframe target, got %#v", targets[1])
+	}
+
+	pageTargets, err := pageWebSocketTargets(port)
+	if err != nil {
+		t.Fatalf("page target fetch failed: %v", err)
+	}
+	if len(pageTargets) != 1 || pageTargets[0].Type != "page" {
+		t.Fatalf("expected pageWebSocketTargets to remain page-only, got %#v", pageTargets)
+	}
+}

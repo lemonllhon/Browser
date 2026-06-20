@@ -63,7 +63,9 @@ import {
   createRpaWorkflow,
   deleteRpaDesignerPackage,
   deleteRpaDesignerPlan,
+  deleteRpaDesignerWorkflowVersion,
   deleteRpaWorkflow,
+  getRpaDesignerRecorderResult,
   getRpaDesignerRunHistory,
   getRpaDesignerSettings,
   getRpaDesignerStorageSnapshot,
@@ -72,23 +74,29 @@ import {
   listRpaDesignerPlans,
   listRpaDesignerRunHistory,
   listRpaDesignerStorageVersions,
+  listRpaDesignerWorkflowVersions,
   listRpaWorkflows,
   onRpaDesignerRunEvent,
   pruneRpaDesignerRunHistory,
   pruneRpaDesignerStorageVersions,
   restoreRpaDesignerStorageVersion,
+  restoreRpaDesignerWorkflowVersion,
   runRpaDesignerWorkflow,
   saveRpaDesignerPackage,
   saveRpaDesignerPlan,
   saveRpaDesignerSettings,
   saveRpaDesignerStorageSnapshot,
+  saveRpaDesignerWorkflowVersion,
+  startRpaDesignerRecorder,
   startRpaDesignerSession,
   startRpaElementSelector,
+  stopRpaDesignerRecorder,
   stopRpaElementSelector,
   updateRpaWorkflow,
   type ProtoRpaDesignerPackage,
   type ProtoRpaDesignerPlan,
   type ProtoRpaDesignerPlanInput,
+  type ProtoRpaDesignerRecorderEvent,
   type ProtoRpaDesignerSessionInfo,
   type ProtoRpaDesignerSettings,
   type ProtoRpaDesignerResumeContext,
@@ -102,7 +110,9 @@ import {
   type ProtoRpaDesignerStorageSnapshot,
   type ProtoRpaDesignerStorageVersionItem,
   type ProtoRpaDesignerStorageVersionPruneFilter,
+  type ProtoRpaDesignerWorkflowVersionItem,
   type ProtoRpaElementSelectorResult,
+  type ProtoRpaElementSelectorPathSegment,
   type ProtoRpaWorkflow,
   type ProtoRpaWorkflowInput,
 } from '../../../shared/backend/client'
@@ -142,6 +152,7 @@ type DesignerPackageForm = {
   definitionJson: string
 }
 type DesignerPackageImportItem = {
+  sourcePackageId?: string
   name: string
   description: string
   packageType: DesignerPackageType
@@ -154,10 +165,40 @@ type DesignerPackageMeta = {
   reuseScope: DesignerPackageReuseScope
 }
 type DesignerWorkflowImportItem = {
+  sourceWorkflowId?: string
   name: string
   remark: string
   definitionJson: string
 }
+type DesignerWorkflowVersionImportItem = {
+  sourceVersionId?: string
+  workflowId?: string
+  versionNo: number
+  name: string
+  remark: string
+  status: ProtoRpaDesignerWorkflowVersionItem['status']
+  definitionJson: string
+  sourceOriginVersionId?: string
+  createdAt?: string
+}
+type DesignerPlanImportItem = {
+  sourcePlanId?: string
+  name: string
+  description: string
+  planStatus: DesignerPlanStatus
+  triggerType: DesignerPlanTriggerType
+  trigger: Record<string, unknown>
+}
+type DesignerBundleImportItem = DesignerWorkflowImportItem & {
+  packages: DesignerPackageImportItem[]
+  plans: DesignerPlanImportItem[]
+  versions: DesignerWorkflowVersionImportItem[]
+  storage: Record<string, unknown> | null
+  settings: Record<string, unknown> | null
+}
+type AutomaWorkflowImportRecord = Record<string, unknown>
+type AutomaDrawflowNodeRecord = Record<string, unknown>
+type AutomaDrawflowEdgeRecord = Record<string, unknown>
 
 type DesignerPlanForm = {
   planId: string
@@ -337,6 +378,24 @@ type ElementSelectorState = {
   targetUrl: string
   session: ProtoRpaDesignerSessionInfo | null
   result: ProtoRpaElementSelectorResult | null
+  history: ProtoRpaElementSelectorResult[]
+  repair: SelectorRepairCandidate | null
+}
+
+type RecorderState = {
+  profileId: string
+  session: ProtoRpaDesignerSessionInfo | null
+  active: boolean
+  restoreRequested: boolean
+  events: ProtoRpaDesignerRecorderEvent[]
+  appliedEventIds: string[]
+}
+
+type RecorderAppendResult = {
+  definition: WorkflowDefinition
+  addedCount: number
+  lastNodeId: string
+  appliedEventIds: string[]
 }
 
 type SelectorValueKind = 'cssSelector' | 'xpath'
@@ -346,6 +405,19 @@ type SelectorWriteTarget = {
   label: string
   findByKey?: string
   patch?: WorkflowNodeConfig
+}
+
+type SelectorRepairCandidate = {
+  selector: string
+  selectorKey: string
+  findBy: SelectorValueKind
+  pageUrl: string
+  runId: string
+  stepId: string
+  nodeId: string
+  nodeType: string
+  nodeLabel: string
+  error: string
 }
 
 type ConfigFieldKind = 'text' | 'textarea' | 'number' | 'boolean' | 'select' | 'json' | 'parameters' | 'string-list' | 'object-list' | 'package-select'
@@ -399,6 +471,7 @@ const designerTabs: DesignerTab[] = [
 const blockGroupOrder: BlockGroupKey[] = ['通用', '浏览器', 'Web 点击互动', '控制流', '数据']
 const canvasDropBlockMime = 'application/x-rpa-block'
 const blockLibraryStorageKey = 'trace:rpa-designer:block-library'
+const recorderStorageKeyPrefix = 'trace:rpa-designer:recorder'
 const canvasWidth = 1320
 const canvasHeight = 900
 const workflowNodeWidth = 218
@@ -1321,6 +1394,91 @@ const legacyBlockTypeAliases: Record<string, RpaBlockType> = {
   'screenshot.capture': 'take-screenshot',
 }
 
+const automaBlockTypeAliases: Record<string, RpaBlockType> = {
+  trigger: 'trigger',
+  'execute-workflow': 'execute-workflow',
+  'execute-workflow-block': 'execute-workflow',
+  'active-tab': 'active-tab',
+  'new-tab': 'new-tab',
+  'switch-tab': 'switch-tab',
+  'new-window': 'new-window',
+  'go-back': 'go-back',
+  'go-forward': 'forward-page',
+  'forward-page': 'forward-page',
+  'close-tab': 'close-tab',
+  'close-tab-window': 'close-tab',
+  'take-screenshot': 'take-screenshot',
+  screenshot: 'take-screenshot',
+  'browser-event': 'browser-event',
+  'handle-dialog': 'handle-dialog',
+  'handle-download': 'handle-download',
+  'reload-tab': 'reload-tab',
+  'tab-url': 'tab-url',
+  'get-tab-url': 'tab-url',
+  cookie: 'cookie',
+  cookies: 'cookie',
+  'click-element': 'event-click',
+  'event-click': 'event-click',
+  'get-text': 'get-text',
+  'scroll-element': 'element-scroll',
+  'element-scroll': 'element-scroll',
+  link: 'link',
+  'attribute-value': 'attribute-value',
+  forms: 'forms',
+  form: 'forms',
+  'javascript-code': 'javascript-code',
+  javascript: 'javascript-code',
+  'trigger-event': 'trigger-event',
+  'switch-to': 'switch-to',
+  'switch-frame': 'switch-to',
+  'upload-file': 'upload-file',
+  'hover-element': 'hover-element',
+  'save-assets': 'save-assets',
+  'save-resource': 'save-assets',
+  'press-key': 'press-key',
+  'create-element': 'create-element',
+  'repeat-task': 'repeat-task',
+  conditions: 'conditions',
+  condition: 'conditions',
+  'element-exists': 'element-exists',
+  'while-loop': 'while-loop',
+  'loop-data': 'loop-data',
+  'loop-elements': 'loop-elements',
+  'loop-breakpoint': 'loop-breakpoint',
+  'insert-data': 'insert-data',
+  'delete-data': 'delete-data',
+  'log-data': 'log-data',
+  'slice-variable': 'slice-variable',
+  'increase-variable': 'increase-variable',
+  'regex-variable': 'regex-variable',
+  'reg-ex-variable': 'regex-variable',
+  'data-mapping': 'data-mapping',
+  'sort-data': 'sort-data',
+  webhook: 'webhook',
+  'http-request': 'webhook',
+  'blocks-group': 'blocks-group',
+  'block-group': 'blocks-group',
+  'block-package': 'block-package',
+  package: 'block-package',
+  clipboard: 'clipboard',
+  'wait-connections': 'wait-connections',
+  notification: 'notification',
+  note: 'note',
+  'workflow-state': 'workflow-state',
+  'parameter-prompt': 'parameter-prompt',
+}
+
+const automaComponentBlockAliases: Record<string, RpaBlockType> = {
+  BlockDelay: 'delay',
+  BlockRepeatTask: 'repeat-task',
+  BlockConditions: 'conditions',
+  BlockElementExists: 'element-exists',
+  BlockLoopBreakpoint: 'loop-breakpoint',
+  BlockGroup: 'blocks-group',
+  BlockPackage: 'block-package',
+  BlockNote: 'note',
+}
+
 function defineBlock(
   type: RpaBlockType,
   label: string,
@@ -1401,14 +1559,28 @@ export function RpaDesignerPage() {
   const [designerStorage, setDesignerStorage] = useState<ProtoRpaDesignerStorageSnapshot | null>(null)
   const [designerStorageLoading, setDesignerStorageLoading] = useState(false)
   const [designerSettings, setDesignerSettings] = useState<DesignerSettingsForm>(designerSettingsDefaults)
+  const [workflowVersions, setWorkflowVersions] = useState<ProtoRpaDesignerWorkflowVersionItem[]>([])
+  const [workflowVersionsLoading, setWorkflowVersionsLoading] = useState(false)
   const [designerCancelling, setDesignerCancelling] = useState(false)
   const activeDesignerRunIdRef = useRef('')
+  const recorderRecoveryKeyRef = useRef('')
   const [elementSelector, setElementSelector] = useState<ElementSelectorState>({
     profileId: '',
     targetUrl: 'about:blank',
     session: null,
     result: null,
+    history: [],
+    repair: null,
   })
+  const [recorder, setRecorder] = useState<RecorderState>({
+    profileId: '',
+    session: null,
+    active: false,
+    restoreRequested: false,
+    events: [],
+    appliedEventIds: [],
+  })
+  const [recorderLoadedWorkflowId, setRecorderLoadedWorkflowId] = useState('')
   const activeTabMeta = useMemo(() => designerTabs.find(tab => tab.key === activeTab) || designerTabs[0], [activeTab])
   const runProfileOptions = useMemo(() => [
     { value: '', label: profiles.length > 0 ? '选择运行实例' : '暂无实例' },
@@ -1455,16 +1627,48 @@ export function RpaDesignerPage() {
   }, [elementSelector.profileId, profiles])
 
   useEffect(() => {
+    if (!recorder.profileId && runProfileId) {
+      setRecorder(current => ({ ...current, profileId: runProfileId }))
+    }
+  }, [recorder.profileId, runProfileId])
+
+  useEffect(() => {
     if (!elementSelector.session || elementSelector.session.profileId === elementSelector.profileId) return
-    setElementSelector(current => ({ ...current, session: null, result: null }))
+    setElementSelector(current => ({ ...current, session: null, result: null, history: [] }))
   }, [elementSelector.profileId, elementSelector.session])
 
   useEffect(() => {
     if (!elementSelector.session?.profileId) return
     const profile = profiles.find(item => item.profileId === elementSelector.session?.profileId)
     if (!profile || profile.running) return
-    setElementSelector(current => ({ ...current, session: null, result: null }))
+    setElementSelector(current => ({ ...current, session: null, result: null, history: [] }))
   }, [elementSelector.session?.profileId, profiles])
+
+  useEffect(() => {
+    if (!recorder.active || !recorder.profileId) return
+    let cancelled = false
+    async function pullRecorderEvents() {
+      try {
+        const result = await getRpaDesignerRecorderResult(recorder.profileId)
+        if (cancelled) return
+        setRecorder(current => current.profileId === recorder.profileId ? {
+          ...current,
+          active: result.active,
+          restoreRequested: false,
+          events: mergeRecorderEvents(current.events, result.events),
+          session: current.session ? { ...current.session, recorderActive: result.active } : current.session,
+        } : current)
+      } catch (error) {
+        if (!cancelled) toast.error(errorToMessage(error, '刷新录制事件失败'))
+      }
+    }
+    const timer = window.setInterval(() => void pullRecorderEvents(), 1200)
+    void pullRecorderEvents()
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [recorder.active, recorder.profileId])
 
   const activeWorkflow = useMemo(() => workflows.find(item => item.workflowId === workflowId) || null, [workflowId, workflows])
   const filteredWorkflows = useMemo(() => {
@@ -1484,7 +1688,11 @@ export function RpaDesignerPage() {
       setDesignerRunHistory([])
       setDesignerStorage(null)
       setDesignerSettings(designerSettingsDefaults)
+      setWorkflowVersions([])
+      setWorkflowVersionsLoading(false)
       setDesignerCancelling(false)
+      setRecorder(current => ({ ...current, active: false, restoreRequested: false, session: null, events: [], appliedEventIds: [] }))
+      setRecorderLoadedWorkflowId('')
       activeDesignerRunIdRef.current = ''
       return
     }
@@ -1499,9 +1707,73 @@ export function RpaDesignerPage() {
     void loadDesignerRunHistory(activeWorkflow.workflowId)
     void loadDesignerStorageSnapshot(activeWorkflow.workflowId)
     void loadDesignerSettings(activeWorkflow.workflowId)
+    void loadDesignerWorkflowVersions(activeWorkflow.workflowId)
     setDesignerCancelling(false)
+    setRecorder(loadStoredRecorderState(activeWorkflow.workflowId, runProfileId || profiles[0]?.profileId || ''))
+    setRecorderLoadedWorkflowId(activeWorkflow.workflowId)
     activeDesignerRunIdRef.current = ''
   }, [activeWorkflow, workflowId])
+
+  useEffect(() => {
+    if (!activeWorkflow?.workflowId || recorderLoadedWorkflowId !== activeWorkflow.workflowId) return
+    saveStoredRecorderState(activeWorkflow.workflowId, recorder)
+  }, [activeWorkflow?.workflowId, recorder, recorderLoadedWorkflowId])
+
+  useEffect(() => {
+    if (!activeWorkflow?.workflowId || recorderLoadedWorkflowId !== activeWorkflow.workflowId) return
+    const profileId = recorder.profileId || runProfileId
+    if (!profileId || recorder.active) return
+    const shouldRestoreScript = recorder.restoreRequested
+    const profile = profiles.find(item => item.profileId === profileId)
+    if (shouldRestoreScript && profile && !profile.running) return
+    const recoveryKey = `${activeWorkflow.workflowId}:${profileId}:${shouldRestoreScript ? 'restore' : 'probe'}:${profile?.running ? 'running' : 'unknown'}`
+    if (recorderRecoveryKeyRef.current === recoveryKey) return
+    recorderRecoveryKeyRef.current = recoveryKey
+    let cancelled = false
+
+    async function recoverRecorderSession() {
+      try {
+        const result = await getRpaDesignerRecorderResult(profileId)
+        if (cancelled) return
+        if (result.active) {
+          setRecorder(current => {
+            if (current.profileId && current.profileId !== profileId) return current
+            return {
+              ...current,
+              profileId,
+              active: true,
+              restoreRequested: false,
+              events: mergeRecorderEvents(current.events, result.events),
+              session: current.session ? { ...current.session, recorderActive: true } : current.session,
+            }
+          })
+          toast.success('已恢复正在运行的录制会话')
+          return
+        }
+        if (!shouldRestoreScript) return
+        const session = await startRpaDesignerRecorder(profileId)
+        if (cancelled) return
+        setRecorder(current => {
+          if (current.profileId && current.profileId !== profileId) return current
+          return {
+            ...current,
+            profileId,
+            active: true,
+            restoreRequested: false,
+            session: { ...session, recorderActive: true },
+          }
+        })
+        toast.success('已重新注入录制脚本，并保留当前录制草稿')
+      } catch {
+        // 静默探测，实例未运行或后端会话已结束时不打扰当前工作流。
+      }
+    }
+
+    void recoverRecorderSession()
+    return () => {
+      cancelled = true
+    }
+  }, [activeWorkflow?.workflowId, profiles, recorder.active, recorder.profileId, recorder.restoreRequested, recorderLoadedWorkflowId, runProfileId])
 
   async function loadWorkflows(showToast = false) {
     setWorkflowsLoading(true)
@@ -1567,6 +1839,23 @@ export function RpaDesignerPage() {
       if (showToast) toast.success('Designer 设置已刷新')
     } catch (error) {
       toast.error(errorToMessage(error, '加载 Designer 设置失败'))
+    }
+  }
+
+  async function loadDesignerWorkflowVersions(targetWorkflowId = activeWorkflow?.workflowId || '', showToast = false) {
+    if (!targetWorkflowId) {
+      setWorkflowVersions([])
+      return
+    }
+    setWorkflowVersionsLoading(true)
+    try {
+      const versions = await listRpaDesignerWorkflowVersions(targetWorkflowId, 20)
+      setWorkflowVersions(versions)
+      if (showToast) toast.success('工作流版本已刷新')
+    } catch (error) {
+      toast.error(errorToMessage(error, '加载工作流版本失败'))
+    } finally {
+      setWorkflowVersionsLoading(false)
     }
   }
 
@@ -1700,6 +1989,114 @@ export function RpaDesignerPage() {
     }
   }
 
+  async function saveWorkflowVersion(status: 'draft' | 'published') {
+    if (!activeWorkflow) {
+      toast.warning('请先创建或打开一个工作流')
+      return
+    }
+    const definitionJson = stringifyWorkflowDefinition(definition)
+    const nowText = formatDesignerDateTime(new Date().toISOString())
+    setActionBusy(status === 'published' ? 'workflow-version:publish' : 'workflow-version:draft')
+    try {
+      if (status === 'published') {
+        const updated = await updateRpaWorkflow(activeWorkflow.workflowId, {
+          name: activeWorkflow.name,
+          remark: activeWorkflow.remark,
+          definitionJson,
+        })
+        if (updated) {
+          setWorkflows(prev => prev.map(item => item.workflowId === updated.workflowId ? updated : item))
+          setSaveStatus('saved')
+        }
+      }
+      const version = await saveRpaDesignerWorkflowVersion({
+        workflowId: activeWorkflow.workflowId,
+        name: status === 'published' ? `发布版本 ${nowText}` : `草稿版本 ${nowText}`,
+        remark: activeWorkflow.remark,
+        status,
+        definitionJson,
+      })
+      setWorkflowVersions(current => [version, ...current.filter(item => item.versionId !== version.versionId)].slice(0, 20))
+      toast.success(status === 'published' ? '工作流已发布为版本快照' : '草稿版本已保存')
+    } catch (error) {
+      toast.error(errorToMessage(error, status === 'published' ? '发布工作流版本失败' : '保存草稿版本失败'))
+    } finally {
+      setActionBusy('')
+    }
+  }
+
+  async function restoreWorkflowVersion(version: ProtoRpaDesignerWorkflowVersionItem) {
+    if (!activeWorkflow) return
+    if (!window.confirm(`确定回滚到「${version.name || `v${version.versionNo}`}」吗？当前画布会被该版本的 definition 覆盖，并自动生成一条回滚版本记录。`)) return
+    setActionBusy(`workflow-version:restore:${version.versionId}`)
+    try {
+      const result = await restoreRpaDesignerWorkflowVersion(activeWorkflow.workflowId, version.versionId)
+      if (result.workflow) {
+        const restoredWorkflow: ProtoRpaWorkflow = {
+          workflowId: result.workflow.workflowId,
+          name: result.workflow.name,
+          remark: result.workflow.remark,
+          definitionJson: result.workflow.definitionJson,
+          createdAt: result.workflow.createdAt,
+          updatedAt: result.workflow.updatedAt,
+        }
+        setWorkflows(current => upsertRpaWorkflow(current, restoredWorkflow))
+        const restoredDefinition = parseWorkflowDefinition(restoredWorkflow.definitionJson)
+        setDefinition(restoredDefinition)
+        definitionRef.current = restoredDefinition
+        setDefinitionHistory({ past: [], future: [] })
+        setSelectedNodeId(restoredDefinition.nodes[0]?.id || '')
+        setConnectSourceId('')
+        setSaveStatus('saved')
+      }
+      if (result.version) {
+        setWorkflowVersions(current => [result.version as ProtoRpaDesignerWorkflowVersionItem, ...current.filter(item => item.versionId !== result.version?.versionId)].slice(0, 20))
+      }
+      await loadDesignerWorkflowVersions(activeWorkflow.workflowId)
+      toast.success('工作流已回滚到所选版本')
+    } catch (error) {
+      toast.error(errorToMessage(error, '回滚工作流版本失败'))
+    } finally {
+      setActionBusy('')
+    }
+  }
+
+  async function copyWorkflowVersion(version: ProtoRpaDesignerWorkflowVersionItem) {
+    if (!activeWorkflow) return
+    setActionBusy(`workflow-version:copy:${version.versionId}`)
+    try {
+      const created = await createRpaWorkflow({
+        name: `${activeWorkflow.name} ${version.name || `v${version.versionNo}`} 副本`,
+        remark: version.remark || activeWorkflow.remark,
+        definitionJson: version.definitionJson,
+      })
+      if (created) {
+        setWorkflows(prev => [created, ...prev])
+        toast.success('已从版本复制为新工作流')
+      }
+    } catch (error) {
+      toast.error(errorToMessage(error, '复制工作流版本失败'))
+    } finally {
+      setActionBusy('')
+    }
+  }
+
+  async function deleteWorkflowVersion(version: ProtoRpaDesignerWorkflowVersionItem) {
+    if (!window.confirm(`确定删除版本「${version.name || `v${version.versionNo}`}」吗？`)) return
+    setActionBusy(`workflow-version:delete:${version.versionId}`)
+    try {
+      const ok = await deleteRpaDesignerWorkflowVersion(version.versionId)
+      if (ok) {
+        setWorkflowVersions(current => current.filter(item => item.versionId !== version.versionId))
+        toast.success('工作流版本已删除')
+      }
+    } catch (error) {
+      toast.error(errorToMessage(error, '删除工作流版本失败'))
+    } finally {
+      setActionBusy('')
+    }
+  }
+
   async function duplicateWorkflow(workflow: ProtoRpaWorkflow) {
     setActionBusy(`duplicate:${workflow.workflowId}`)
     try {
@@ -1754,6 +2151,16 @@ export function RpaDesignerPage() {
     }
   }
 
+  function exportWorkflowAsAutoma(workflow: ProtoRpaWorkflow) {
+    try {
+      const item = workflowForExport(workflow)
+      downloadJsonFile(`${sanitizeFileSegment(item.name || item.workflowId)}.automa.json`, automaWorkflowExportPayload(item))
+      toast.success('Automa 兼容 JSON 已导出')
+    } catch (error) {
+      toast.error(errorToMessage(error, '导出 Automa JSON 失败'))
+    }
+  }
+
   function exportAllWorkflows() {
     if (workflows.length === 0) {
       toast.warning('暂无可导出的工作流')
@@ -1764,6 +2171,46 @@ export function RpaDesignerPage() {
       toast.success('工作流列表 JSON 已导出')
     } catch (error) {
       toast.error(errorToMessage(error, '导出工作流列表失败'))
+    }
+  }
+
+  function exportAllWorkflowsAsAutoma() {
+    if (workflows.length === 0) {
+      toast.warning('暂无可导出的工作流')
+      return
+    }
+    try {
+      downloadJsonFile('trace-rpa-workflows.automa.json', automaWorkflowCollectionExportPayload(workflows.map(workflowForExport)))
+      toast.success('Automa 兼容工作流列表已导出')
+    } catch (error) {
+      toast.error(errorToMessage(error, '导出 Automa 工作流列表失败'))
+    }
+  }
+
+  async function exportDesignerBundle() {
+    if (workflows.length === 0) {
+      toast.warning('暂无可导出的工作流')
+      return
+    }
+    setActionBusy('workflow-bundle-export')
+    try {
+      const items = await Promise.all(workflows.map(async workflow => {
+        const item = workflowForExport(workflow)
+        const [packages, plans, storage, settings, versions] = await Promise.all([
+          listRpaDesignerPackages(item.workflowId),
+          listRpaDesignerPlans(item.workflowId),
+          getRpaDesignerStorageSnapshot(item.workflowId),
+          getRpaDesignerSettings(item.workflowId),
+          listRpaDesignerWorkflowVersions(item.workflowId, 200),
+        ])
+        return designerBundleWorkflowExportRecord(item, packages, plans, storage, settings, versions)
+      }))
+      downloadJsonFile('trace-rpa-designer-bundle.json', designerBundleExportPayload(items))
+      toast.success(`已导出 ${items.length} 个工作流的整包`)
+    } catch (error) {
+      toast.error(errorToMessage(error, '导出 Trace RPA 整包失败'))
+    } finally {
+      setActionBusy('')
     }
   }
 
@@ -1812,6 +2259,160 @@ export function RpaDesignerPage() {
       toast.success(savedWorkflows.length > 0 ? `已导入 ${savedWorkflows.length} 个工作流${skippedText}` : `没有导入新的工作流${skippedText}`)
     } catch (error) {
       toast.error(errorToMessage(error, '导入工作流失败'))
+    } finally {
+      setActionBusy('')
+    }
+  }
+
+  async function importDesignerBundleFile(file: File) {
+    setActionBusy('workflow-bundle-import')
+    try {
+      const parsed = JSON.parse(await file.text()) as unknown
+      const importedItems = designerBundleFromImportFile(parsed)
+      if (importedItems.length === 0) {
+        toast.warning('整包文件中没有可用工作流')
+        return
+      }
+      const conflictMode = normalizeWorkflowImportConflictMode(designerSettings.importConflictMode)
+      const names = new Set(workflows.map(item => item.name.trim()).filter(Boolean))
+      const workflowIdMap: Record<string, string> = {}
+      const packageIdMap: Record<string, string> = {}
+      const versionIdMap: Record<string, string> = {}
+      const importedTargets: Array<{
+        source: DesignerBundleImportItem
+        workflow: ProtoRpaWorkflow
+        packagePairs: Array<{ source: DesignerPackageImportItem; saved: ProtoRpaDesignerPackage }>
+      }> = []
+      let skippedCount = 0
+      let importedVersionCount = 0
+
+      for (const item of importedItems) {
+        const existing = workflows.find(workflow => workflow.name.trim() === item.name.trim()) || null
+        if (existing && conflictMode === 'skip') {
+          skippedCount += 1
+          continue
+        }
+        let saved: ProtoRpaWorkflow | null = null
+        const initialDefinitionJson = remapDesignerJsonReferences(item.definitionJson, workflowIdMap, packageIdMap)
+        if (existing && conflictMode === 'overwrite') {
+          saved = await updateRpaWorkflow(existing.workflowId, {
+            name: existing.name,
+            remark: item.remark,
+            definitionJson: initialDefinitionJson,
+          })
+        } else {
+          const name = names.has(item.name) ? uniqueDesignerWorkflowName(item.name, names) : item.name
+          names.add(name)
+          saved = await createRpaWorkflow({
+            name,
+            remark: item.remark,
+            definitionJson: initialDefinitionJson,
+          })
+        }
+        if (!saved) continue
+        if (item.sourceWorkflowId) workflowIdMap[item.sourceWorkflowId] = saved.workflowId
+        importedTargets.push({ source: item, workflow: saved, packagePairs: [] })
+      }
+
+      for (const target of importedTargets) {
+        const existingPackages = await listRpaDesignerPackages(target.workflow.workflowId).catch(() => [])
+        const packageNames = new Set(existingPackages.map(item => item.name.trim()).filter(Boolean))
+        for (const pkg of target.source.packages) {
+          const name = uniqueDesignerPackageName(pkg.name, packageNames)
+          packageNames.add(name)
+          const savedPackage = await saveRpaDesignerPackage({
+            workflowId: target.workflow.workflowId,
+            name,
+            description: pkg.description,
+            packageType: pkg.packageType,
+            definitionJson: definitionJsonWithDesignerPackageMeta(
+              remapDesignerJsonReferences(pkg.definitionJson, workflowIdMap, packageIdMap),
+              pkg.packageMeta,
+            ),
+          })
+          if (pkg.sourcePackageId) packageIdMap[pkg.sourcePackageId] = savedPackage.packageId
+          target.packagePairs.push({ source: pkg, saved: savedPackage })
+        }
+      }
+
+      const savedWorkflows: ProtoRpaWorkflow[] = []
+      for (const target of importedTargets) {
+        const remappedDefinitionJson = remapDesignerJsonReferences(target.source.definitionJson, workflowIdMap, packageIdMap)
+        const updatedWorkflow = await updateRpaWorkflow(target.workflow.workflowId, {
+          name: target.workflow.name,
+          remark: target.source.remark,
+          definitionJson: remappedDefinitionJson,
+        })
+        savedWorkflows.push(updatedWorkflow || { ...target.workflow, definitionJson: remappedDefinitionJson })
+
+        for (const pair of target.packagePairs) {
+          await saveRpaDesignerPackage({
+            packageId: pair.saved.packageId,
+            workflowId: pair.saved.workflowId,
+            name: pair.saved.name,
+            description: pair.saved.description,
+            packageType: normalizeDesignerPackageType(pair.saved.packageType),
+            definitionJson: definitionJsonWithDesignerPackageMeta(
+              remapDesignerJsonReferences(pair.source.definitionJson, workflowIdMap, packageIdMap),
+              pair.source.packageMeta,
+            ),
+          })
+        }
+
+        const existingPlans = await listRpaDesignerPlans(target.workflow.workflowId).catch(() => [])
+        const planNames = new Set(existingPlans.map(item => item.name.trim()).filter(Boolean))
+        for (const plan of target.source.plans) {
+          const name = uniqueDesignerPlanName(plan.name, planNames)
+          planNames.add(name)
+          await saveRpaDesignerPlan({
+            workflowId: target.workflow.workflowId,
+            name,
+            description: plan.description,
+            planStatus: plan.planStatus,
+            triggerType: plan.triggerType,
+            trigger: remapDesignerValueReferences(plan.trigger, workflowIdMap, packageIdMap) as Record<string, unknown>,
+          })
+        }
+
+        if (target.source.storage) {
+          await saveRpaDesignerStorageSnapshot(
+            target.workflow.workflowId,
+            normalizeStorageImportPayload(remapDesignerValueReferences(target.source.storage, workflowIdMap, packageIdMap) as Record<string, unknown>),
+            'import',
+          )
+        }
+        if (target.source.settings) {
+          await saveRpaDesignerSettings(
+            target.workflow.workflowId,
+            remapDesignerValueReferences(target.source.settings, workflowIdMap, packageIdMap) as Record<string, unknown>,
+          )
+        }
+
+        const orderedVersions = [...target.source.versions].sort(compareDesignerWorkflowVersionImportItems)
+        for (const version of orderedVersions) {
+          const remappedSourceVersionId = remapDesignerReferenceString(version.sourceOriginVersionId || '', versionIdMap, {})
+          const savedVersion = await saveRpaDesignerWorkflowVersion({
+            workflowId: target.workflow.workflowId,
+            name: designerWorkflowVersionImportName(version),
+            remark: version.remark,
+            status: normalizeDesignerWorkflowVersionStatus(version.status),
+            definitionJson: remapDesignerJsonReferences(version.definitionJson, workflowIdMap, packageIdMap),
+            sourceVersionId: remappedSourceVersionId || version.sourceOriginVersionId,
+          })
+          if (version.sourceVersionId) versionIdMap[version.sourceVersionId] = savedVersion.versionId
+          importedVersionCount += 1
+        }
+      }
+
+      setWorkflows(current => savedWorkflows.reduce((next, item) => upsertRpaWorkflow(next, item), current))
+      if (savedWorkflows[0]) {
+        navigate(`/browser/rpa/designer/${encodeURIComponent(savedWorkflows[0].workflowId)}`)
+      }
+      const skippedText = skippedCount > 0 ? `，跳过 ${skippedCount} 个同名工作流` : ''
+      const versionText = importedVersionCount > 0 ? `，版本 ${importedVersionCount} 条` : ''
+      toast.success(savedWorkflows.length > 0 ? `已导入 ${savedWorkflows.length} 个工作流整包${versionText}${skippedText}` : `没有导入新的整包内容${skippedText}`)
+    } catch (error) {
+      toast.error(errorToMessage(error, '导入 Trace RPA 整包失败'))
     } finally {
       setActionBusy('')
     }
@@ -1927,6 +2528,121 @@ export function RpaDesignerPage() {
       resumeContext,
       targetUrl: designerRun?.targetUrl || runTargetUrl,
     })
+  }
+
+  async function startDesignerRecorder() {
+    if (!activeWorkflow) {
+      toast.warning('请先创建或打开一个工作流')
+      return
+    }
+    const profileId = runProfileId || recorder.profileId
+    if (!profileId) {
+      toast.warning('请选择录制实例')
+      return
+    }
+    setActionBusy('recorder-start')
+    try {
+      const session = await startRpaDesignerRecorder(profileId)
+      setRecorder(current => ({
+        profileId,
+        session,
+        active: true,
+        restoreRequested: false,
+        events: current.restoreRequested ? current.events : [],
+        appliedEventIds: current.restoreRequested ? current.appliedEventIds : [],
+      }))
+      toast.success('录制器已启动，请在实例页面中操作')
+    } catch (error) {
+      toast.error(errorToMessage(error, '启动录制器失败'))
+    } finally {
+      setActionBusy('')
+    }
+  }
+
+  async function refreshDesignerRecorder(showToast = false) {
+    const profileId = recorder.profileId || runProfileId
+    if (!profileId) return
+    try {
+      const result = await getRpaDesignerRecorderResult(profileId)
+      setRecorder(current => ({
+        ...current,
+        profileId,
+        active: result.active,
+        restoreRequested: result.active ? false : current.restoreRequested,
+        events: mergeRecorderEvents(current.events, result.events),
+        session: current.session ? { ...current.session, recorderActive: result.active } : current.session,
+      }))
+      if (showToast) toast.success(`已同步 ${result.events.length} 条录制事件`)
+    } catch (error) {
+      toast.error(errorToMessage(error, '刷新录制事件失败'))
+    }
+  }
+
+  async function stopDesignerRecorder() {
+    const profileId = recorder.profileId || runProfileId
+    if (!profileId) {
+      toast.warning('没有可停止的录制实例')
+      return
+    }
+    setActionBusy('recorder-stop')
+    try {
+      const result = await stopRpaDesignerRecorder(profileId)
+      setRecorder(current => ({
+        ...current,
+        profileId,
+        active: false,
+        restoreRequested: false,
+        events: mergeRecorderEvents(current.events, result.events),
+        session: current.session ? { ...current.session, recorderActive: false } : current.session,
+      }))
+      toast.success(`录制已停止，收集 ${result.events.length} 条事件`)
+    } catch (error) {
+      toast.error(errorToMessage(error, '停止录制器失败'))
+    } finally {
+      setActionBusy('')
+    }
+  }
+
+  function appendRecorderEventsToWorkflow() {
+    if (!activeWorkflow) {
+      toast.warning('请先创建或打开一个工作流')
+      return
+    }
+    const result = appendRecordedEventsToDefinition(definitionRef.current, recorder.events, new Set(recorder.appliedEventIds))
+    if (result.addedCount === 0) {
+      toast.warning('没有新的可追加录制事件')
+      return
+    }
+    const before = cloneConfig(definitionRef.current)
+    updateDefinition(() => result.definition, { historySnapshot: before, forceHistory: true })
+    if (result.lastNodeId) setSelectedNodeId(result.lastNodeId)
+    setRecorder(current => ({
+      ...current,
+      appliedEventIds: Array.from(new Set([...current.appliedEventIds, ...result.appliedEventIds])),
+    }))
+    setActiveTab('workflows')
+    toast.success(`已追加 ${result.addedCount} 个录制节点到画布`)
+  }
+
+  function openSelectorRepairFromStep(step: ProtoRpaDesignerStepLog) {
+    const repair = selectorRepairCandidateFromStep(step)
+    if (!repair) {
+      toast.warning('这个失败步骤没有可修复的选择器')
+      return
+    }
+    const repairContext = { ...repair, runId: designerRun?.runId || repair.runId }
+    const profileId = designerRun?.profileId || runProfileId || elementSelector.profileId
+    setSelectedNodeId(step.nodeId)
+    setElementSelector(current => ({
+      ...current,
+      profileId: profileId || current.profileId,
+      targetUrl: repairContext.pageUrl || step.pageUrl || runTargetUrl || current.targetUrl,
+      session: current.session && (!profileId || current.session.profileId === profileId) ? current.session : null,
+      result: null,
+      repair: repairContext,
+    }))
+    setActiveTab('elementSelector')
+    toast.info('已定位失败节点，请重新拾取元素后回填选择器')
   }
 
   const selectedNode = useMemo(
@@ -2077,6 +2793,8 @@ export function RpaDesignerPage() {
                 activeWorkflow={activeWorkflow}
                 definition={definition}
                 designerRun={designerRun}
+                workflowVersions={workflowVersions}
+                workflowVersionsLoading={workflowVersionsLoading}
                 selectedNode={selectedNode}
                 selectedNodeId={selectedNodeId}
                 connectSourceId={connectSourceId}
@@ -2086,8 +2804,18 @@ export function RpaDesignerPage() {
                 onDuplicate={workflow => void duplicateWorkflow(workflow)}
                 onDelete={workflow => setDeleteTarget(workflow)}
                 onExportWorkflow={exportWorkflow}
+                onExportWorkflowAsAutoma={exportWorkflowAsAutoma}
                 onExportAllWorkflows={exportAllWorkflows}
+                onExportAllWorkflowsAsAutoma={exportAllWorkflowsAsAutoma}
+                onExportDesignerBundle={() => void exportDesignerBundle()}
                 onImportWorkflows={importWorkflowsFile}
+                onImportDesignerBundle={importDesignerBundleFile}
+                onRefreshWorkflowVersions={() => void loadDesignerWorkflowVersions(activeWorkflow?.workflowId || '', true)}
+                onSaveWorkflowDraftVersion={() => void saveWorkflowVersion('draft')}
+                onPublishWorkflowVersion={() => void saveWorkflowVersion('published')}
+                onRestoreWorkflowVersion={version => void restoreWorkflowVersion(version)}
+                onCopyWorkflowVersion={version => void copyWorkflowVersion(version)}
+                onDeleteWorkflowVersion={version => void deleteWorkflowVersion(version)}
                 onDefinitionChange={updateDefinition}
                 onUndo={undoDefinitionChange}
                 onRedo={redoDefinitionChange}
@@ -2096,6 +2824,13 @@ export function RpaDesignerPage() {
                 onSaveMeta={saveWorkflow}
                 onRunNode={nodeId => void runDesignerWorkflow('single-node', nodeId)}
                 workflowImportBusy={actionBusy === 'workflow-import'}
+                recorder={recorder}
+                recorderBusy={actionBusy === 'recorder-start' || actionBusy === 'recorder-stop'}
+                onStartRecorder={() => void startDesignerRecorder()}
+                onStopRecorder={() => void stopDesignerRecorder()}
+                onRefreshRecorder={() => void refreshDesignerRecorder(true)}
+                onAppendRecorderEvents={appendRecorderEventsToWorkflow}
+                bundleBusy={actionBusy === 'workflow-bundle-export' || actionBusy === 'workflow-bundle-import'}
               />
             ) : null}
             {activeTab === 'packages' ? <PackagesPanel workflowId={activeWorkflow?.workflowId || ''} definition={definition} /> : null}
@@ -2134,6 +2869,7 @@ export function RpaDesignerPage() {
                   setSelectedNodeId(nodeId)
                   setActiveTab('workflows')
                 }}
+                onRepairSelector={openSelectorRepairFromStep}
               />
             ) : null}
             {activeTab === 'settings' ? <SettingsPanel workflowId={activeWorkflow?.workflowId || ''} profileOptions={runProfileOptions} onSettingsChange={setDesignerSettings} /> : null}
@@ -2176,6 +2912,8 @@ function WorkflowsPanel({
   activeWorkflow,
   definition,
   designerRun,
+  workflowVersions,
+  workflowVersionsLoading,
   selectedNode,
   selectedNodeId,
   connectSourceId,
@@ -2185,8 +2923,18 @@ function WorkflowsPanel({
   onDuplicate,
   onDelete,
   onExportWorkflow,
+  onExportWorkflowAsAutoma,
   onExportAllWorkflows,
+  onExportAllWorkflowsAsAutoma,
+  onExportDesignerBundle,
   onImportWorkflows,
+  onImportDesignerBundle,
+  onRefreshWorkflowVersions,
+  onSaveWorkflowDraftVersion,
+  onPublishWorkflowVersion,
+  onRestoreWorkflowVersion,
+  onCopyWorkflowVersion,
+  onDeleteWorkflowVersion,
   onDefinitionChange,
   onUndo,
   onRedo,
@@ -2195,12 +2943,21 @@ function WorkflowsPanel({
   onSaveMeta,
   onRunNode,
   workflowImportBusy,
+  recorder,
+  recorderBusy,
+  onStartRecorder,
+  onStopRecorder,
+  onRefreshRecorder,
+  onAppendRecorderEvents,
+  bundleBusy,
 }: {
   workflows: ProtoRpaWorkflow[]
   loading: boolean
   activeWorkflow: ProtoRpaWorkflow | null
   definition: WorkflowDefinition
   designerRun: ProtoRpaDesignerRunResult | null
+  workflowVersions: ProtoRpaDesignerWorkflowVersionItem[]
+  workflowVersionsLoading: boolean
   selectedNode: WorkflowNode | null
   selectedNodeId: string
   connectSourceId: string
@@ -2210,8 +2967,18 @@ function WorkflowsPanel({
   onDuplicate: (workflow: ProtoRpaWorkflow) => void
   onDelete: (workflow: ProtoRpaWorkflow) => void
   onExportWorkflow: (workflow: ProtoRpaWorkflow) => void
+  onExportWorkflowAsAutoma: (workflow: ProtoRpaWorkflow) => void
   onExportAllWorkflows: () => void
+  onExportAllWorkflowsAsAutoma: () => void
+  onExportDesignerBundle: () => void
   onImportWorkflows: (file: File) => Promise<void>
+  onImportDesignerBundle: (file: File) => Promise<void>
+  onRefreshWorkflowVersions: () => void
+  onSaveWorkflowDraftVersion: () => void
+  onPublishWorkflowVersion: () => void
+  onRestoreWorkflowVersion: (version: ProtoRpaDesignerWorkflowVersionItem) => void
+  onCopyWorkflowVersion: (version: ProtoRpaDesignerWorkflowVersionItem) => void
+  onDeleteWorkflowVersion: (version: ProtoRpaDesignerWorkflowVersionItem) => void
   onDefinitionChange: DefinitionChangeHandler
   onUndo: () => void
   onRedo: () => void
@@ -2220,47 +2987,269 @@ function WorkflowsPanel({
   onSaveMeta: (input?: Partial<ProtoRpaWorkflowInput>) => Promise<void>
   onRunNode: (nodeId: string) => void
   workflowImportBusy: boolean
+  recorder: RecorderState
+  recorderBusy: boolean
+  onStartRecorder: () => void
+  onStopRecorder: () => void
+  onRefreshRecorder: () => void
+  onAppendRecorderEvents: () => void
+  bundleBusy: boolean
 }) {
   if (loading) {
     return <EmptyDashboardState icon={<RefreshCw className="h-5 w-5 animate-spin" />} title="正在加载工作流" description="正在读取 SQLite 中的 RPA 工作流目录。" />
   }
 
   return (
-    <div className="grid min-h-[640px] gap-4 2xl:grid-cols-[238px_minmax(0,1fr)_300px]">
-      <WorkflowListPanel
-        workflows={workflows}
-        activeWorkflow={activeWorkflow}
-        actionBusy={actionBusy}
-        onOpenWorkflow={onOpenWorkflow}
-        onCreate={onCreate}
-        onDuplicate={onDuplicate}
-        onDelete={onDelete}
-        onExportWorkflow={onExportWorkflow}
-        onExportAllWorkflows={onExportAllWorkflows}
-        onImportWorkflows={onImportWorkflows}
-        importBusy={workflowImportBusy}
-      />
-      <DesignerCanvas
-        workflow={activeWorkflow}
-        definition={definition}
-        designerRun={designerRun}
-        selectedNodeId={selectedNodeId}
-        connectSourceId={connectSourceId}
-        onDefinitionChange={onDefinitionChange}
-        onUndo={onUndo}
-        onRedo={onRedo}
-        onSelectNode={onSelectNode}
-        onConnectSourceChange={onConnectSourceChange}
-        onRunNode={onRunNode}
-      />
-      <NodeConfigPanel
-        workflow={activeWorkflow}
-        definition={definition}
-        node={selectedNode}
-        onSaveMeta={onSaveMeta}
-        onDefinitionChange={onDefinitionChange}
-        onSelectNode={onSelectNode}
-      />
+    <div className="space-y-3">
+      {activeWorkflow ? (
+        <RecorderWorkflowPanel
+          recorder={recorder}
+          busy={recorderBusy}
+          onStart={onStartRecorder}
+          onStop={onStopRecorder}
+          onRefresh={onRefreshRecorder}
+          onAppend={onAppendRecorderEvents}
+        />
+      ) : null}
+      {activeWorkflow ? (
+        <WorkflowVersionPanel
+          versions={workflowVersions}
+          loading={workflowVersionsLoading}
+          actionBusy={actionBusy}
+          onRefresh={onRefreshWorkflowVersions}
+          onSaveDraft={onSaveWorkflowDraftVersion}
+          onPublish={onPublishWorkflowVersion}
+          onRestore={onRestoreWorkflowVersion}
+          onCopy={onCopyWorkflowVersion}
+          onDelete={onDeleteWorkflowVersion}
+        />
+      ) : null}
+      <div className="grid min-h-[640px] gap-4 2xl:grid-cols-[238px_minmax(0,1fr)_300px]">
+        <WorkflowListPanel
+          workflows={workflows}
+          activeWorkflow={activeWorkflow}
+          actionBusy={actionBusy}
+          onOpenWorkflow={onOpenWorkflow}
+          onCreate={onCreate}
+          onDuplicate={onDuplicate}
+          onDelete={onDelete}
+          onExportWorkflow={onExportWorkflow}
+          onExportWorkflowAsAutoma={onExportWorkflowAsAutoma}
+          onExportAllWorkflows={onExportAllWorkflows}
+          onExportAllWorkflowsAsAutoma={onExportAllWorkflowsAsAutoma}
+          onExportDesignerBundle={onExportDesignerBundle}
+          onImportWorkflows={onImportWorkflows}
+          onImportDesignerBundle={onImportDesignerBundle}
+          importBusy={workflowImportBusy}
+          bundleBusy={bundleBusy}
+        />
+        <DesignerCanvas
+          workflow={activeWorkflow}
+          definition={definition}
+          designerRun={designerRun}
+          selectedNodeId={selectedNodeId}
+          connectSourceId={connectSourceId}
+          onDefinitionChange={onDefinitionChange}
+          onUndo={onUndo}
+          onRedo={onRedo}
+          onSelectNode={onSelectNode}
+          onConnectSourceChange={onConnectSourceChange}
+          onRunNode={onRunNode}
+        />
+        <NodeConfigPanel
+          workflow={activeWorkflow}
+          definition={definition}
+          node={selectedNode}
+          onSaveMeta={onSaveMeta}
+          onDefinitionChange={onDefinitionChange}
+          onSelectNode={onSelectNode}
+        />
+      </div>
+    </div>
+  )
+}
+
+function RecorderWorkflowPanel({
+  recorder,
+  busy,
+  onStart,
+  onStop,
+  onRefresh,
+  onAppend,
+}: {
+  recorder: RecorderState
+  busy: boolean
+  onStart: () => void
+  onStop: () => void
+  onRefresh: () => void
+  onAppend: () => void
+}) {
+  const appliedIds = new Set(recorder.appliedEventIds)
+  const appendableEvents = recorder.events.filter((event, index) => !appliedIds.has(recordedEventId(event, index)) && workflowNodeDraftFromRecordedEvent(event))
+  const recentEvents = recorder.events.slice(-5).reverse()
+  const statusVariant = recorder.active ? 'info' : recorder.restoreRequested ? 'warning' : recorder.events.length > 0 ? 'success' : 'default'
+  const statusText = recorder.active ? '录制中' : recorder.restoreRequested ? '待恢复' : recorder.events.length > 0 ? '已停止' : '未录制'
+
+  return (
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <Badge variant={statusVariant} dot={recorder.active || recorder.restoreRequested}>
+            {statusText}
+          </Badge>
+          <span className="text-sm font-medium text-[var(--color-text-primary)]">浏览操作录制</span>
+          <span className="text-xs text-[var(--color-text-muted)]">{recorder.events.length} 条事件 / {appendableEvents.length} 个可追加节点</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="secondary" onClick={onRefresh} disabled={!recorder.profileId || busy}>
+            <RefreshCw className="h-3.5 w-3.5" />
+            同步
+          </Button>
+          {recorder.active ? (
+            <Button size="sm" variant="danger" onClick={onStop} loading={busy}>
+              {!busy ? <Square className="h-3.5 w-3.5" /> : null}
+              停止录制
+            </Button>
+          ) : (
+            <Button size="sm" variant="secondary" onClick={onStart} loading={busy}>
+              {!busy ? <CircleDot className="h-3.5 w-3.5" /> : null}
+              {recorder.restoreRequested ? '恢复录制' : '开始录制'}
+            </Button>
+          )}
+          <Button size="sm" onClick={onAppend} disabled={appendableEvents.length === 0}>
+            <Plus className="h-3.5 w-3.5" />
+            追加到画布
+          </Button>
+        </div>
+      </div>
+      {recentEvents.length > 0 ? (
+        <div className="mt-3 grid gap-2 lg:grid-cols-5">
+          {recentEvents.map((event, index) => (
+            <div key={event.id || `${event.type}-${index}`} className="min-w-0 rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-2 py-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate text-xs font-medium text-[var(--color-text-primary)]">{recorderEventTypeText(event.type)}</span>
+                <Badge variant={workflowNodeDraftFromRecordedEvent(event) ? 'success' : 'default'} size="sm">
+                  {workflowNodeDraftFromRecordedEvent(event) ? '可追加' : '记录'}
+                </Badge>
+              </div>
+              <div className="mt-1 truncate text-[11px] text-[var(--color-text-muted)]" title={event.text || event.selector || event.url}>
+                {event.text || event.selector || event.url || '-'}
+              </div>
+              <div className="mt-1 truncate text-[10px] text-[var(--color-text-muted)]" title={event.targetUrl || event.url}>
+                {recorderEventTargetText(event)}
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+function WorkflowVersionPanel({
+  versions,
+  loading,
+  actionBusy,
+  onRefresh,
+  onSaveDraft,
+  onPublish,
+  onRestore,
+  onCopy,
+  onDelete,
+}: {
+  versions: ProtoRpaDesignerWorkflowVersionItem[]
+  loading: boolean
+  actionBusy: string
+  onRefresh: () => void
+  onSaveDraft: () => void
+  onPublish: () => void
+  onRestore: (version: ProtoRpaDesignerWorkflowVersionItem) => void
+  onCopy: (version: ProtoRpaDesignerWorkflowVersionItem) => void
+  onDelete: (version: ProtoRpaDesignerWorkflowVersionItem) => void
+}) {
+  const recentVersions = versions.slice(0, 4)
+
+  return (
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <Badge variant={versions.some(item => item.status === 'published') ? 'success' : versions.length > 0 ? 'info' : 'default'} dot={loading}>
+            {loading ? '读取中' : `${versions.length} 个版本`}
+          </Badge>
+          <span className="text-sm font-medium text-[var(--color-text-primary)]">工作流版本</span>
+          <span className="text-xs text-[var(--color-text-muted)]">草稿 / 发布 / 回滚快照</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="secondary" onClick={onRefresh} loading={loading}>
+            {!loading ? <RefreshCw className="h-3.5 w-3.5" /> : null}
+            刷新
+          </Button>
+          <Button size="sm" variant="secondary" onClick={onSaveDraft} loading={actionBusy === 'workflow-version:draft'}>
+            {actionBusy !== 'workflow-version:draft' ? <History className="h-3.5 w-3.5" /> : null}
+            保存草稿
+          </Button>
+          <Button size="sm" onClick={onPublish} loading={actionBusy === 'workflow-version:publish'}>
+            {actionBusy !== 'workflow-version:publish' ? <CheckCircle2 className="h-3.5 w-3.5" /> : null}
+            发布版本
+          </Button>
+        </div>
+      </div>
+
+      {recentVersions.length > 0 ? (
+        <div className="mt-3 grid gap-2 xl:grid-cols-2 2xl:grid-cols-4">
+          {recentVersions.map(version => (
+            <div key={version.versionId} className="min-w-0 rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-2.5 py-2">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <Badge size="sm" variant={designerWorkflowVersionBadgeVariant(version.status)}>
+                      {designerWorkflowVersionStatusText(version.status)}
+                    </Badge>
+                    <span className="text-[11px] text-[var(--color-text-muted)]">v{version.versionNo}</span>
+                  </div>
+                  <div className="mt-1 truncate text-xs font-medium text-[var(--color-text-primary)]" title={version.name}>
+                    {version.name || `版本 v${version.versionNo}`}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--color-text-muted)] hover:bg-[var(--color-bg-muted)] hover:text-[var(--color-text-primary)]"
+                  title={[
+                    `版本 ID: ${version.versionId}`,
+                    `备注: ${version.remark || '-'}`,
+                    `节点: ${version.nodeCount}`,
+                    `连线: ${version.edgeCount}`,
+                    `创建时间: ${formatDesignerDateTime(version.createdAt)}`,
+                  ].join('\n')}
+                >
+                  <Eye className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <div className="mt-1 text-[11px] text-[var(--color-text-muted)]">
+                {formatDesignerDateTime(version.createdAt)} / {version.nodeCount} 节点 / {version.edgeCount} 连线
+              </div>
+              <div className="mt-2 flex flex-wrap items-center gap-1">
+                <Button size="sm" variant="ghost" className="px-1.5" onClick={() => onRestore(version)} loading={actionBusy === `workflow-version:restore:${version.versionId}`}>
+                  {actionBusy !== `workflow-version:restore:${version.versionId}` ? <RotateCw className="h-3.5 w-3.5" /> : null}
+                  回滚
+                </Button>
+                <Button size="sm" variant="ghost" className="px-1.5" onClick={() => onCopy(version)} loading={actionBusy === `workflow-version:copy:${version.versionId}`}>
+                  {actionBusy !== `workflow-version:copy:${version.versionId}` ? <Copy className="h-3.5 w-3.5" /> : null}
+                  复制
+                </Button>
+                <Button size="sm" variant="ghost" className="px-1.5 text-red-500 hover:text-red-600" onClick={() => onDelete(version)} loading={actionBusy === `workflow-version:delete:${version.versionId}`}>
+                  {actionBusy !== `workflow-version:delete:${version.versionId}` ? <Trash2 className="h-3.5 w-3.5" /> : null}
+                  删除
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="mt-3 rounded-md border border-dashed border-[var(--color-border-muted)] px-3 py-3 text-xs text-[var(--color-text-muted)]">
+          暂无版本快照。可先保存草稿版本，确认流程稳定后再发布版本。
+        </div>
+      )}
     </div>
   )
 }
@@ -2274,9 +3263,14 @@ function WorkflowListPanel({
   onDuplicate,
   onDelete,
   onExportWorkflow,
+  onExportWorkflowAsAutoma,
   onExportAllWorkflows,
+  onExportAllWorkflowsAsAutoma,
+  onExportDesignerBundle,
   onImportWorkflows,
+  onImportDesignerBundle,
   importBusy,
+  bundleBusy,
 }: {
   workflows: ProtoRpaWorkflow[]
   activeWorkflow: ProtoRpaWorkflow | null
@@ -2286,17 +3280,30 @@ function WorkflowListPanel({
   onDuplicate: (workflow: ProtoRpaWorkflow) => void
   onDelete: (workflow: ProtoRpaWorkflow) => void
   onExportWorkflow: (workflow: ProtoRpaWorkflow) => void
+  onExportWorkflowAsAutoma: (workflow: ProtoRpaWorkflow) => void
   onExportAllWorkflows: () => void
+  onExportAllWorkflowsAsAutoma: () => void
+  onExportDesignerBundle: () => void
   onImportWorkflows: (file: File) => Promise<void>
+  onImportDesignerBundle: (file: File) => Promise<void>
   importBusy: boolean
+  bundleBusy: boolean
 }) {
   const workflowImportInputRef = useRef<HTMLInputElement | null>(null)
+  const bundleImportInputRef = useRef<HTMLInputElement | null>(null)
 
   async function handleWorkflowImport(event: ReactChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0]
     event.target.value = ''
     if (!file) return
     await onImportWorkflows(file)
+  }
+
+  async function handleBundleImport(event: ReactChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    await onImportDesignerBundle(file)
   }
 
   if (workflows.length === 0) {
@@ -2306,9 +3313,16 @@ function WorkflowListPanel({
         <input
           ref={workflowImportInputRef}
           type="file"
-          accept="application/json,.json"
+          accept="application/json,.json,.automa.json"
           className="hidden"
           onChange={event => void handleWorkflowImport(event)}
+        />
+        <input
+          ref={bundleImportInputRef}
+          type="file"
+          accept="application/json,.json"
+          className="hidden"
+          onChange={event => void handleBundleImport(event)}
         />
         <div className="mt-4 grid gap-2">
           <Button className="w-full" onClick={onCreate}>
@@ -2317,7 +3331,11 @@ function WorkflowListPanel({
           </Button>
           <Button className="w-full" variant="secondary" onClick={() => workflowImportInputRef.current?.click()} loading={importBusy}>
             {!importBusy ? <UploadCloud className="h-4 w-4" /> : null}
-            导入 JSON
+            导入 Trace / Automa JSON
+          </Button>
+          <Button className="w-full" variant="secondary" onClick={() => bundleImportInputRef.current?.click()} loading={bundleBusy}>
+            {!bundleBusy ? <Database className="h-4 w-4" /> : null}
+            导入 Trace RPA 整包
           </Button>
         </div>
       </div>
@@ -2329,9 +3347,16 @@ function WorkflowListPanel({
       <input
         ref={workflowImportInputRef}
         type="file"
-        accept="application/json,.json"
+        accept="application/json,.json,.automa.json"
         className="hidden"
         onChange={event => void handleWorkflowImport(event)}
+      />
+      <input
+        ref={bundleImportInputRef}
+        type="file"
+        accept="application/json,.json"
+        className="hidden"
+        onChange={event => void handleBundleImport(event)}
       />
       <div className="flex items-center justify-between gap-2 border-b border-[var(--color-border-muted)] px-3 py-3">
         <div>
@@ -2339,11 +3364,20 @@ function WorkflowListPanel({
           <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{workflows.length} 个 workflow</div>
         </div>
         <div className="flex items-center gap-1">
-          <Button size="sm" variant="ghost" className="px-2" onClick={onExportAllWorkflows} title="导出全部工作流">
+          <Button size="sm" variant="ghost" className="px-2" onClick={onExportAllWorkflows} title="导出全部 Trace RPA 工作流">
             <Download className="h-3.5 w-3.5" />
           </Button>
-          <Button size="sm" variant="ghost" className="px-2" onClick={() => workflowImportInputRef.current?.click()} loading={importBusy} title="导入工作流 JSON">
+          <Button size="sm" variant="ghost" className="px-2" onClick={onExportAllWorkflowsAsAutoma} title="导出全部 Automa 兼容工作流">
+            <Braces className="h-3.5 w-3.5" />
+          </Button>
+          <Button size="sm" variant="ghost" className="px-2" onClick={onExportDesignerBundle} loading={bundleBusy} title="导出 Trace RPA 整包（工作流、包、计划、存储、设置）">
+            {!bundleBusy ? <Database className="h-3.5 w-3.5" /> : null}
+          </Button>
+          <Button size="sm" variant="ghost" className="px-2" onClick={() => workflowImportInputRef.current?.click()} loading={importBusy} title="导入 Trace / Automa 工作流 JSON">
             {!importBusy ? <UploadCloud className="h-3.5 w-3.5" /> : null}
+          </Button>
+          <Button size="sm" variant="ghost" className="px-2" onClick={() => bundleImportInputRef.current?.click()} loading={bundleBusy} title="导入 Trace RPA 整包">
+            {!bundleBusy ? <FileUp className="h-3.5 w-3.5" /> : null}
           </Button>
           <Button size="sm" variant="ghost" onClick={onCreate}>
             <Plus className="h-3.5 w-3.5" />
@@ -2394,7 +3428,11 @@ function WorkflowListPanel({
                 </Button>
                 <Button size="sm" variant="ghost" className="px-1.5" onClick={() => onExportWorkflow(workflow)}>
                   <Download className="h-3.5 w-3.5" />
-                  导出
+                  Trace
+                </Button>
+                <Button size="sm" variant="ghost" className="px-1.5" onClick={() => onExportWorkflowAsAutoma(workflow)}>
+                  <Braces className="h-3.5 w-3.5" />
+                  Automa
                 </Button>
                 <Button size="sm" variant="ghost" className="px-1.5 text-red-500 hover:text-red-600" onClick={() => onDelete(workflow)}>
                   <Trash2 className="h-3.5 w-3.5" />
@@ -2429,24 +3467,360 @@ function designerWorkflowExportPayload(workflows: ProtoRpaWorkflow[], kind: 'tra
     : { ...base, workflows: items }
 }
 
+function automaWorkflowExportPayload(workflow: ProtoRpaWorkflow) {
+  return automaWorkflowRecordFromDesignerWorkflow(workflow)
+}
+
+function automaWorkflowCollectionExportPayload(workflows: ProtoRpaWorkflow[]) {
+  return {
+    kind: 'trace-rpa-automa-workflows',
+    extVersion: 'trace-rpa-designer',
+    exportedAt: new Date().toISOString(),
+    workflows: workflows.map(automaWorkflowRecordFromDesignerWorkflow),
+  }
+}
+
+function designerBundleExportPayload(items: ReturnType<typeof designerBundleWorkflowExportRecord>[]) {
+  return {
+    schemaVersion: 1,
+    kind: 'trace-rpa-designer-bundle',
+    exportedAt: new Date().toISOString(),
+    workflows: items,
+    summary: {
+      workflowCount: items.length,
+      packageCount: items.reduce((total, item) => total + item.packages.length, 0),
+      planCount: items.reduce((total, item) => total + item.plans.length, 0),
+      versionCount: items.reduce((total, item) => total + item.versions.length, 0),
+      storageCount: items.filter(item => item.storage).length,
+      settingsCount: items.filter(item => item.settings).length,
+    },
+  }
+}
+
+function designerBundleWorkflowExportRecord(
+  workflow: ProtoRpaWorkflow,
+  packages: ProtoRpaDesignerPackage[],
+  plans: ProtoRpaDesignerPlan[],
+  storage: ProtoRpaDesignerStorageSnapshot,
+  settings: ProtoRpaDesignerSettings,
+  versions: ProtoRpaDesignerWorkflowVersionItem[],
+) {
+  return {
+    workflow: designerWorkflowExportRecord(workflow),
+    packages: packages.map(designerPackageExportRecord),
+    plans: plans.map(designerPlanExportRecord),
+    versions: versions.map(designerWorkflowVersionExportRecord),
+    storage: designerStorageExportRecord(storage),
+    settings: designerSettingsExportRecord(settings),
+  }
+}
+
+function designerWorkflowExportRecord(item: ProtoRpaWorkflow) {
+  return {
+    workflowId: item.workflowId,
+    name: item.name,
+    remark: item.remark,
+    definitionJson: item.definitionJson,
+    definition: parseWorkflowDefinition(item.definitionJson),
+    createdAt: item.createdAt,
+    updatedAt: item.updatedAt,
+  }
+}
+
+function designerPackageExportRecord(item: ProtoRpaDesignerPackage) {
+  return {
+    packageId: item.packageId,
+    workflowId: item.workflowId,
+    name: item.name,
+    description: item.description,
+    packageType: normalizeDesignerPackageType(item.packageType),
+    packageMeta: designerPackageMetaFromDefinition(item.definitionJson),
+    definitionJson: item.definitionJson,
+    nodeCount: item.nodeCount,
+    edgeCount: item.edgeCount,
+    createdAt: item.createdAt,
+    updatedAt: item.updatedAt,
+  }
+}
+
+function designerPlanExportRecord(item: ProtoRpaDesignerPlan) {
+  return {
+    planId: item.planId,
+    workflowId: item.workflowId,
+    name: item.name,
+    description: item.description,
+    planStatus: normalizeDesignerPlanStatus(item.planStatus),
+    triggerType: normalizeDesignerPlanTriggerType(item.triggerType),
+    trigger: cloneConfig(item.trigger || {}),
+    triggerJson: item.triggerJson,
+    previewText: item.previewText,
+    createdAt: item.createdAt,
+    updatedAt: item.updatedAt,
+  }
+}
+
+function designerWorkflowVersionExportRecord(item: ProtoRpaDesignerWorkflowVersionItem) {
+  return {
+    versionId: item.versionId,
+    workflowId: item.workflowId,
+    versionNo: item.versionNo,
+    name: item.name,
+    remark: item.remark,
+    status: normalizeDesignerWorkflowVersionStatus(item.status),
+    definitionJson: item.definitionJson,
+    definition: parseWorkflowDefinition(item.definitionJson),
+    sourceVersionId: item.sourceVersionId,
+    nodeCount: item.nodeCount,
+    edgeCount: item.edgeCount,
+    definitionSize: item.definitionSize,
+    createdAt: item.createdAt,
+  }
+}
+
+function designerStorageExportRecord(item: ProtoRpaDesignerStorageSnapshot) {
+  return {
+    workflowId: item.workflowId,
+    storage: cloneConfig(item.storage || {}),
+    updatedRunId: item.updatedRunId,
+    updatedAt: item.updatedAt,
+  }
+}
+
+function designerSettingsExportRecord(item: ProtoRpaDesignerSettings) {
+  return {
+    workflowId: item.workflowId,
+    settings: cloneConfig(item.settings || {}),
+    updatedAt: item.updatedAt,
+  }
+}
+
+function automaWorkflowRecordFromDesignerWorkflow(workflow: ProtoRpaWorkflow) {
+  const definition = parseWorkflowDefinition(workflow.definitionJson)
+  return {
+    name: workflow.name || 'Trace RPA Workflow',
+    description: workflow.remark || '',
+    extVersion: 'trace-rpa-designer',
+    version: 'trace-rpa-compat-1',
+    table: [],
+    dataColumns: [],
+    globalData: JSON.stringify(definition.variables || {}, null, 2),
+    settings: {
+      ...(definition.settings || {}),
+      traceRpaCompatibility: {
+        source: 'Trace-Browser Lemon-like Designer',
+        schemaVersion: 1,
+        workflowId: workflow.workflowId,
+        exportedAt: new Date().toISOString(),
+        definition,
+      },
+    },
+    drawflow: automaDrawflowFromDesignerDefinition(definition),
+  }
+}
+
+function automaDrawflowFromDesignerDefinition(definition: WorkflowDefinition) {
+  return {
+    nodes: definition.nodes.map(automaNodeFromDesignerNode),
+    edges: definition.edges.map(automaEdgeFromDesignerEdge),
+    x: 0,
+    y: 0,
+    zoom: 1,
+  }
+}
+
+function automaNodeFromDesignerNode(node: WorkflowNode): AutomaDrawflowNodeRecord {
+  const originalData = recordFromUnknown(node.config.automaOriginalData)
+  const originalLabel = stringFromUnknown(node.config.automaOriginalLabel)
+  const data = configToBool(node.config.automaUnsupported) && Object.keys(originalData).length > 0
+    ? cloneConfig(originalData)
+    : cloneConfig(node.config)
+  return {
+    id: node.id,
+    label: originalLabel || node.type,
+    type: automaBlockComponentForNode(node),
+    position: { x: node.x, y: node.y },
+    computedPosition: { x: node.x, y: node.y, z: 0 },
+    data,
+    events: {},
+    selected: false,
+    dragging: false,
+    resizing: false,
+    initialized: true,
+  }
+}
+
+function automaBlockComponentForNode(node: WorkflowNode): string {
+  const originalType = stringFromUnknown(node.config.automaOriginalType)
+  if (originalType) return originalType
+  if (node.type === 'note') return 'BlockNote'
+  return 'BlockBasic'
+}
+
+function automaEdgeFromDesignerEdge(edge: WorkflowEdge): AutomaDrawflowEdgeRecord {
+  const outputToken = automaOutputTokenFromDesignerEdge(edge)
+  const sourceHandle = `${edge.source}-output-${outputToken}`
+  const targetHandle = `${edge.target}-input-1`
+  return {
+    id: edge.id || `trace-rpa-edge-${edge.source}-${outputToken}-${edge.target}`,
+    source: edge.source,
+    target: edge.target,
+    sourceHandle,
+    targetHandle,
+    type: 'custom',
+    updatable: true,
+    selectable: true,
+    markerEnd: 'arrowclosed',
+    data: edge.condition ? { condition: edge.condition } : {},
+    events: {},
+  }
+}
+
+function automaOutputTokenFromDesignerEdge(edge: WorkflowEdge): string {
+  if (edge.edgeType === 'fallback' || edge.edgeType === 'condition-false') return 'fallback'
+  const condition = stringFromUnknown(edge.condition)
+  if (condition) return condition
+  return '1'
+}
+
 function designerWorkflowsFromImportFile(value: unknown): DesignerWorkflowImportItem[] {
-  if (Array.isArray(value)) return value.map(normalizeDesignerWorkflowImportItem)
+  if (Array.isArray(value)) return value.flatMap(normalizeDesignerWorkflowImportItems)
   const root = recordFromUnknown(value)
   if (Object.keys(root).length === 0) throw new Error('导入文件必须是 JSON 对象或工作流数组')
-  if (Array.isArray(root.workflows)) return root.workflows.map(normalizeDesignerWorkflowImportItem)
+  if (root.workflows !== undefined) {
+    const workflowRecords = workflowImportRecordsFromUnknown(root.workflows)
+    if (workflowRecords.length > 0) return workflowRecords.flatMap(normalizeDesignerWorkflowImportItems)
+  }
   const workflowRecord = root.workflow && typeof root.workflow === 'object' && !Array.isArray(root.workflow)
     ? root.workflow
     : root
-  return [normalizeDesignerWorkflowImportItem(workflowRecord)]
+  return normalizeDesignerWorkflowImportItems(workflowRecord)
+}
+
+function workflowImportRecordsFromUnknown(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value
+  if (typeof value === 'string' && value.trim()) {
+    try {
+      return workflowImportRecordsFromUnknown(JSON.parse(value) as unknown)
+    } catch {
+      throw new Error('workflows 字段不是合法 JSON')
+    }
+  }
+  const record = recordFromUnknown(value)
+  if (Object.keys(record).length === 0) return []
+  if (record.workflows !== undefined) return workflowImportRecordsFromUnknown(record.workflows)
+  if (record.workflow && typeof record.workflow === 'object' && !Array.isArray(record.workflow)) return [record.workflow]
+  if (hasDesignerWorkflowDefinition(record) || isAutomaWorkflowRecord(record)) return [record]
+  return Object.values(record).filter(item => {
+    const itemRecord = recordFromUnknown(item)
+    return Object.keys(itemRecord).length > 0
+  })
+}
+
+function designerBundleFromImportFile(value: unknown): DesignerBundleImportItem[] {
+  const root = recordFromUnknown(value)
+  if (Object.keys(root).length === 0) throw new Error('整包导入文件必须是 JSON 对象')
+  const kind = stringFromUnknown(root.kind)
+  if (kind && kind !== 'trace-rpa-designer-bundle') {
+    throw new Error('请选择 Trace RPA Designer 整包 JSON')
+  }
+  const workflowRecords = Array.isArray(root.workflows)
+    ? root.workflows
+    : root.workflow
+      ? [root]
+      : []
+  if (workflowRecords.length === 0) throw new Error('整包文件缺少 workflows')
+  return workflowRecords.map(normalizeDesignerBundleImportItem)
+}
+
+function normalizeDesignerBundleImportItem(value: unknown): DesignerBundleImportItem {
+  const record = recordFromUnknown(value)
+  const workflowRecord = record.workflow && typeof record.workflow === 'object' && !Array.isArray(record.workflow)
+    ? recordFromUnknown(record.workflow)
+    : record
+  const workflow = normalizeDesignerWorkflowImportItem(workflowRecord)
+  const sourceWorkflowId = stringFromUnknown(workflowRecord.workflowId) || workflow.sourceWorkflowId || ''
+  return {
+    ...workflow,
+    sourceWorkflowId,
+    packages: arrayFromUnknown(record.packages).map(normalizeDesignerPackageImportItem),
+    plans: arrayFromUnknown(record.plans).map(normalizeDesignerPlanImportItem),
+    versions: arrayFromUnknown(record.versions).map(normalizeDesignerWorkflowVersionImportItem),
+    storage: designerStorageFromBundleRecord(record.storage),
+    settings: designerSettingsFromBundleRecord(record.settings),
+  }
+}
+
+function designerStorageFromBundleRecord(value: unknown): Record<string, unknown> | null {
+  const record = recordFromUnknown(value)
+  if (Object.keys(record).length === 0) return null
+  if (record.storage !== undefined) return normalizeStorageImportPayload(recordFromUnknown(record.storage))
+  if (typeof record.storageJson === 'string' && record.storageJson.trim()) {
+    try {
+      return normalizeStorageImportPayload(recordFromUnknown(JSON.parse(record.storageJson)))
+    } catch {
+      throw new Error('整包中的 storageJson 不是合法 JSON')
+    }
+  }
+  return normalizeStorageImportPayload(record)
+}
+
+function designerSettingsFromBundleRecord(value: unknown): Record<string, unknown> | null {
+  const record = recordFromUnknown(value)
+  if (Object.keys(record).length === 0) return null
+  if (record.settings && typeof record.settings === 'object' && !Array.isArray(record.settings)) {
+    return recordFromUnknown(record.settings)
+  }
+  if (typeof record.settingsJson === 'string' && record.settingsJson.trim()) {
+    try {
+      return recordFromUnknown(JSON.parse(record.settingsJson))
+    } catch {
+      throw new Error('整包中的 settingsJson 不是合法 JSON')
+    }
+  }
+  return record
+}
+
+function normalizeDesignerWorkflowImportItems(value: unknown): DesignerWorkflowImportItem[] {
+  const record = recordFromUnknown(value)
+  const includedWorkflows = recordFromUnknown(record.includedWorkflows)
+  const includedItems = Object.values(includedWorkflows).flatMap(normalizeDesignerWorkflowImportItems)
+  return [...includedItems, normalizeDesignerWorkflowImportItem(record)]
 }
 
 function normalizeDesignerWorkflowImportItem(value: unknown): DesignerWorkflowImportItem {
   const record = recordFromUnknown(value)
+  if (!hasDesignerWorkflowDefinition(record) && isAutomaWorkflowRecord(record)) {
+    return normalizeAutomaWorkflowImportItem(record)
+  }
   return {
+    sourceWorkflowId: stringFromUnknown(record.workflowId),
     name: stringFromUnknown(record.name) || stringFromUnknown(record.workflowName) || '导入工作流',
     remark: stringFromUnknown(record.remark) || stringFromUnknown(record.description),
     definitionJson: definitionJsonFromWorkflowImport(record),
   }
+}
+
+function normalizeAutomaWorkflowImportItem(record: AutomaWorkflowImportRecord): DesignerWorkflowImportItem {
+  const definition = automaWorkflowDefinitionFromRecord(record)
+  const importedName = stringFromUnknown(record.name) || stringFromUnknown(record.workflowName) || 'Automa 导入工作流'
+  const description = stringFromUnknown(record.description) || stringFromUnknown(record.remark)
+  return {
+    sourceWorkflowId: stringFromUnknown(record.id) || stringFromUnknown(record.workflowId),
+    name: importedName,
+    remark: description ? `${description}\n\n来源: Automa JSON` : '来源: Automa JSON',
+    definitionJson: stringifyWorkflowDefinition(definition),
+  }
+}
+
+function hasDesignerWorkflowDefinition(record: Record<string, unknown>): boolean {
+  if (typeof record.definitionJson === 'string' && record.definitionJson.trim()) return true
+  const definition = record.definition || record.workflowDefinition
+  if (definition && typeof definition === 'object' && !Array.isArray(definition)) return true
+  return Array.isArray(record.nodes) && Array.isArray(record.edges) && (
+    record.schemaVersion !== undefined ||
+    record.variables !== undefined ||
+    record.settings !== undefined
+  )
 }
 
 function definitionJsonFromWorkflowImport(record: Record<string, unknown>): string {
@@ -2456,6 +3830,13 @@ function definitionJsonFromWorkflowImport(record: Record<string, unknown>): stri
   const definition = record.definition || record.workflowDefinition
   if (definition && typeof definition === 'object' && !Array.isArray(definition)) {
     return normalizeDesignerWorkflowDefinitionJson(JSON.stringify(definition))
+  }
+  if (Array.isArray(record.nodes) && Array.isArray(record.edges) && (
+    record.schemaVersion !== undefined ||
+    record.variables !== undefined ||
+    record.settings !== undefined
+  )) {
+    return normalizeDesignerWorkflowDefinitionJson(JSON.stringify(record))
   }
   throw new Error('导入工作流缺少 definitionJson 或 definition')
 }
@@ -2471,6 +3852,326 @@ function normalizeDesignerWorkflowDefinitionJson(definitionJson: string): string
     throw new Error('导入工作流的 definitionJson 必须是对象 JSON')
   }
   return stringifyWorkflowDefinition(parseWorkflowDefinition(JSON.stringify(parsed)))
+}
+
+function normalizeDesignerWorkflowVersionImportItem(value: unknown): DesignerWorkflowVersionImportItem {
+  const record = recordFromUnknown(value)
+  return {
+    sourceVersionId: stringFromUnknown(record.versionId),
+    workflowId: stringFromUnknown(record.workflowId),
+    versionNo: numberFromUnknown(record.versionNo, 0),
+    name: stringFromUnknown(record.name) || '导入版本',
+    remark: stringFromUnknown(record.remark),
+    status: normalizeDesignerWorkflowVersionStatus(stringFromUnknown(record.status)),
+    definitionJson: definitionJsonFromWorkflowImport(record),
+    sourceOriginVersionId: stringFromUnknown(record.sourceVersionId),
+    createdAt: stringFromUnknown(record.createdAt),
+  }
+}
+
+function compareDesignerWorkflowVersionImportItems(left: DesignerWorkflowVersionImportItem, right: DesignerWorkflowVersionImportItem): number {
+  const byVersion = left.versionNo - right.versionNo
+  if (byVersion !== 0) return byVersion
+  return new Date(left.createdAt || 0).getTime() - new Date(right.createdAt || 0).getTime()
+}
+
+function designerWorkflowVersionImportName(version: DesignerWorkflowVersionImportItem): string {
+  const name = version.name.trim()
+  if (name) return name
+  return version.versionNo > 0 ? `导入版本 v${version.versionNo}` : '导入版本'
+}
+
+function normalizeDesignerWorkflowVersionStatus(value: unknown): ProtoRpaDesignerWorkflowVersionItem['status'] {
+  if (value === 'published' || value === 'restored') return value
+  return 'draft'
+}
+
+function isAutomaWorkflowRecord(record: Record<string, unknown>): boolean {
+  return Boolean(automaDrawflowFromRecord(record))
+}
+
+function automaWorkflowDefinitionFromRecord(record: AutomaWorkflowImportRecord): WorkflowDefinition {
+  const drawflow = automaDrawflowFromRecord(record)
+  if (!drawflow) throw new Error('Automa JSON 缺少 drawflow.nodes/edges 或 drawflow.Home.data')
+  const nodes = automaArrayFromCollection(drawflow.nodes).map(normalizeAutomaNode).filter(Boolean) as WorkflowNode[]
+  const edges = automaArrayFromCollection(drawflow.edges).map(normalizeAutomaEdge).filter(Boolean) as WorkflowEdge[]
+  const globalData = automaGlobalDataFromRecord(record)
+  const table = record.table ?? record.dataColumns
+  const settings = {
+    ...toStringRecord(record.settings),
+    automaImportSource: 'automa-json',
+    automaId: stringFromUnknown(record.id),
+    automaFolderId: stringFromUnknown(record.folderId),
+    automaIcon: stringFromUnknown(record.icon),
+    automaCreatedAt: stringFromUnknown(record.createdAt),
+    automaUpdatedAt: stringFromUnknown(record.updatedAt),
+    automaVersion: stringFromUnknown(record.version),
+    automaExtVersion: stringFromUnknown(record.extVersion),
+    automaIsDisabled: stringifyConfigValue(record.isDisabled),
+    automaTrigger: configToText(record.trigger),
+    automaGlobalData: configToText(globalData),
+    automaTable: configToText(table),
+    automaDataColumns: configToText(record.dataColumns),
+  }
+  return {
+    schemaVersion: 1,
+    nodes,
+    edges,
+    variables: toStringRecord(globalData),
+    settings,
+  }
+}
+
+function automaDrawflowFromRecord(record: AutomaWorkflowImportRecord): Record<string, unknown> | null {
+  const rawDrawflow = record.drawflow !== undefined ? parseAutomaObject(record.drawflow) : null
+  if (rawDrawflow) {
+    const current = automaNormalizeCurrentDrawflow(rawDrawflow)
+    if (current) return current
+    const legacy = automaLegacyDrawflowToVueFlow(rawDrawflow)
+    if (legacy) return legacy
+  }
+  const current = automaNormalizeCurrentDrawflow(record)
+  if (current && !hasDesignerWorkflowDefinition(record)) return current
+  const legacy = automaLegacyDrawflowToVueFlow(record)
+  return legacy
+}
+
+function automaNormalizeCurrentDrawflow(drawflow: Record<string, unknown>): Record<string, unknown> | null {
+  const nodes = automaArrayFromCollection(drawflow.nodes)
+  const edges = automaArrayFromCollection(drawflow.edges)
+  if (nodes.length === 0) return null
+  return {
+    ...drawflow,
+    nodes,
+    edges,
+    x: finiteNumberFromUnknown(drawflow.x, 0),
+    y: finiteNumberFromUnknown(drawflow.y, 0),
+    zoom: finiteNumberFromUnknown(drawflow.zoom, 1),
+  }
+}
+
+function automaLegacyDrawflowToVueFlow(drawflow: Record<string, unknown>): Record<string, unknown> | null {
+  const home = automaLegacyHomeData(drawflow)
+  if (Object.keys(home).length === 0) return null
+  const nodes: AutomaDrawflowNodeRecord[] = []
+  const edges: AutomaDrawflowEdgeRecord[] = []
+  Object.entries(home).forEach(([blockKey, value]) => {
+    const block = recordFromUnknown(value)
+    const id = stringFromUnknown(block.id) || blockKey
+    nodes.push({
+      id,
+      label: stringFromUnknown(block.name) || stringFromUnknown(block.label) || 'unknown',
+      type: stringFromUnknown(block.html) || stringFromUnknown(block.type) || 'BlockBasic',
+      position: {
+        x: finiteNumberFromUnknown(block.pos_x, 120),
+        y: finiteNumberFromUnknown(block.pos_y, 120),
+      },
+      data: {
+        ...recordFromUnknown(block.data),
+        automaLegacyBlockKey: blockKey,
+      },
+    })
+    const outputs = recordFromUnknown(block.outputs)
+    Object.entries(outputs).forEach(([outputKey, outputValue]) => {
+      const output = recordFromUnknown(outputValue)
+      const outputToken = automaOutputTokenFromLegacyKey(outputKey)
+      arrayFromUnknown(output.connections).forEach((connection, connectionIndex) => {
+        const connectionRecord = recordFromUnknown(connection)
+        const target = stringFromUnknown(connectionRecord.node)
+        if (!target) return
+        edges.push({
+          id: `automa-legacy-edge-${id}-${outputToken}-${target}-${connectionIndex}`,
+          source: id,
+          target,
+          sourceHandle: `${id}-output-${outputToken}`,
+          targetHandle: `${target}-${stringFromUnknown(connectionRecord.input).replace('_', '-') || 'input-1'}`,
+        })
+      })
+    })
+  })
+  return { nodes, edges, x: finiteNumberFromUnknown(drawflow.x, 0), y: finiteNumberFromUnknown(drawflow.y, 0), zoom: finiteNumberFromUnknown(drawflow.zoom, 1) }
+}
+
+function automaLegacyHomeData(drawflow: Record<string, unknown>): Record<string, unknown> {
+  const candidates = [
+    recordFromUnknown(recordFromUnknown(recordFromUnknown(drawflow.drawflow).Home).data),
+    recordFromUnknown(recordFromUnknown(drawflow.Home).data),
+    recordFromUnknown(recordFromUnknown(recordFromUnknown(recordFromUnknown(drawflow.drawflow).drawflow).Home).data),
+  ]
+  return candidates.find(candidate => Object.keys(candidate).length > 0) || {}
+}
+
+function automaArrayFromCollection(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value
+  const record = recordFromUnknown(value)
+  return Object.entries(record).map(([key, item]) => {
+    const itemRecord = recordFromUnknown(item)
+    return Object.keys(itemRecord).length > 0 && itemRecord.id === undefined ? { ...itemRecord, id: key } : item
+  })
+}
+
+function automaGlobalDataFromRecord(record: AutomaWorkflowImportRecord): unknown {
+  const raw = record.globalData
+  if (typeof raw !== 'string') return raw
+  const trimmed = raw.trim()
+  if (!trimmed) return {}
+  try {
+    return JSON.parse(trimmed) as unknown
+  } catch {
+    return raw
+  }
+}
+
+function parseAutomaObject(value: unknown): Record<string, unknown> | null {
+  if (typeof value === 'string') {
+    try {
+      const parsed = JSON.parse(value) as unknown
+      return recordFromUnknown(parsed)
+    } catch {
+      throw new Error('Automa drawflow 不是合法 JSON')
+    }
+  }
+  const record = recordFromUnknown(value)
+  return Object.keys(record).length > 0 ? record : null
+}
+
+function normalizeAutomaNode(value: unknown): WorkflowNode | null {
+  const raw = recordFromUnknown(value)
+  if (Object.keys(raw).length === 0) return null
+  const data = toConfigRecord(raw.data)
+  const rawLabel = stringFromUnknown(raw.label) || stringFromUnknown(raw.name) || stringFromUnknown(data.type) || stringFromUnknown(data.blockType)
+  const rawComponent = stringFromUnknown(raw.type) || stringFromUnknown(raw.html)
+  const type = knownTraceBlockTypeFromAutomaNode(raw, data)
+  const position = recordFromUnknown(raw.position)
+  const computedPosition = recordFromUnknown(raw.computedPosition)
+  const x = finiteNumberFromUnknown(position.x, finiteNumberFromUnknown(computedPosition.x, finiteNumberFromUnknown(raw.pos_x, 120)))
+  const y = finiteNumberFromUnknown(position.y, finiteNumberFromUnknown(computedPosition.y, finiteNumberFromUnknown(raw.pos_y, 120)))
+  if (!type) {
+    return {
+      id: stringFromUnknown(raw.id) || makeNodeID('automa-unsupported'),
+      type: 'note',
+      label: rawLabel ? `未兼容: ${rawLabel}` : '未兼容 Automa 节点',
+      x,
+      y,
+      config: {
+        ...cloneConfig(blockTemplateFor('note').defaultConfig),
+        note: rawLabel ? `Automa 节点「${rawLabel}」暂未在 Trace RPA 中实现，原始配置已保留。` : 'Automa 节点暂未在 Trace RPA 中实现，原始配置已保留。',
+        color: 'yellow',
+        automaUnsupported: true,
+        automaOriginalLabel: rawLabel,
+        automaOriginalType: rawComponent,
+        automaOriginalNodeId: stringFromUnknown(raw.id),
+        automaOriginalData: data,
+      },
+    }
+  }
+  return {
+    id: stringFromUnknown(raw.id) || makeNodeID(type),
+    type,
+    label: blockTemplateFor(type).label,
+    x,
+    y,
+    config: {
+      ...cloneConfig(blockTemplateFor(type).defaultConfig),
+      ...data,
+      automaOriginalLabel: rawLabel,
+      automaOriginalType: rawComponent,
+      automaOriginalNodeId: stringFromUnknown(raw.id),
+    },
+  }
+}
+
+function normalizeAutomaEdge(value: unknown, index: number): WorkflowEdge | null {
+  const raw = recordFromUnknown(value)
+  const source = stringFromUnknown(raw.source)
+  const target = stringFromUnknown(raw.target)
+  if (!source || !target) return null
+  const outputToken = automaOutputTokenFromHandle(stringFromUnknown(raw.sourceHandle) || stringFromUnknown(raw.output) || stringFromUnknown(raw.outputName))
+  const edgeType = automaEdgeTypeFromOutputToken(outputToken)
+  return {
+    id: stringFromUnknown(raw.id) || `automa-edge-${source}-${outputToken || '1'}-${target}-${index}`,
+    source,
+    target,
+    label: stringFromUnknown(raw.label) || automaEdgeLabelFromOutputToken(outputToken),
+    condition: automaEdgeConditionFromOutputToken(outputToken) || stringFromUnknown(recordFromUnknown(raw.data).condition),
+    edgeType,
+    pathStrategy: 'bezier',
+    description: stringFromUnknown(raw.label) || '',
+  }
+}
+
+function knownTraceBlockTypeFromAutomaNode(raw: Record<string, unknown>, data: WorkflowNodeConfig): RpaBlockType | null {
+  const candidates = [
+    raw.label,
+    raw.name,
+    data.type,
+    data.blockType,
+    data.taskId,
+    data.taskID,
+    data.blockId,
+    data.blockID,
+    data.automaId,
+    data.automaID,
+    data.name,
+    data.label,
+  ]
+  for (const candidate of candidates) {
+    const type = knownTraceBlockTypeFromAutomaLabel(candidate)
+    if (type) return type
+  }
+  const component = stringFromUnknown(raw.type) || stringFromUnknown(raw.html) || stringFromUnknown(data.component)
+  return automaComponentBlockAliases[component] || null
+}
+
+function knownTraceBlockTypeFromAutomaLabel(value: unknown): RpaBlockType | null {
+  const raw = stringFromUnknown(value)
+  if (!raw) return null
+  const direct = legacyBlockTypeAliases[raw] || automaBlockTypeAliases[raw] || raw
+  if (isKnownBlockType(direct)) return direct
+  const normalized = normalizeAutomaBlockAliasKey(raw)
+  const aliased = legacyBlockTypeAliases[normalized] || automaBlockTypeAliases[normalized] || normalized
+  return isKnownBlockType(aliased) ? aliased : null
+}
+
+function normalizeAutomaBlockAliasKey(value: string): string {
+  return value
+    .trim()
+    .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
+    .replace(/[\s_./:()]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .toLowerCase()
+}
+
+function automaOutputTokenFromHandle(handle: string): string {
+  const normalized = handle.trim()
+  if (!normalized) return '1'
+  if (normalized === 'fallback') return 'fallback'
+  const match = /(?:^|[-_])output[-_](.+)$/.exec(normalized)
+  if (match?.[1]) return match[1]
+  if (/^output[-_]?/.test(normalized)) return automaOutputTokenFromLegacyKey(normalized)
+  return normalized
+}
+
+function automaOutputTokenFromLegacyKey(key: string): string {
+  return key.replace(/^output[_-]?/, '') || '1'
+}
+
+function automaEdgeTypeFromOutputToken(token: string): WorkflowEdgeType {
+  if (token === 'fallback' || token === '2') return 'fallback'
+  if (token && token !== '1') return 'condition-true'
+  return 'normal'
+}
+
+function automaEdgeLabelFromOutputToken(token: string): string {
+  if (token === 'fallback' || token === '2') return 'Fallback'
+  if (token && token !== '1') return token
+  return ''
+}
+
+function automaEdgeConditionFromOutputToken(token: string): string {
+  if (!token || token === '1' || token === '2' || token === 'fallback') return ''
+  return token
 }
 
 function uniqueDesignerWorkflowName(baseName: string, usedNames: Set<string>): string {
@@ -5470,6 +7171,7 @@ function normalizeDesignerPackageImportItem(value: unknown): DesignerPackageImpo
     ? normalizeDesignerPackageMeta(record.packageMeta || record.meta)
     : designerPackageMetaFromDefinition(definitionJson)
   return {
+    sourcePackageId: stringFromUnknown(record.packageId),
     name,
     description: stringFromUnknown(record.description),
     packageType: normalizeDesignerPackageType(stringFromUnknown(record.packageType)),
@@ -5515,6 +7217,30 @@ function uniqueDesignerPackageName(baseName: string, usedNames: Set<string>): st
     if (!usedNames.has(candidate)) return candidate
   }
   return `${imported} ${Date.now()}`
+}
+
+function normalizeDesignerPlanImportItem(value: unknown): DesignerPlanImportItem {
+  const record = recordFromUnknown(value)
+  const trigger = record.trigger && typeof record.trigger === 'object' && !Array.isArray(record.trigger)
+    ? recordFromUnknown(record.trigger)
+    : triggerFromPlanImportJson(record.triggerJson)
+  return {
+    sourcePlanId: stringFromUnknown(record.planId),
+    name: stringFromUnknown(record.name) || '导入计划',
+    description: stringFromUnknown(record.description),
+    planStatus: normalizeDesignerPlanStatus(stringFromUnknown(record.planStatus)),
+    triggerType: normalizeDesignerPlanTriggerType(stringFromUnknown(record.triggerType)),
+    trigger,
+  }
+}
+
+function triggerFromPlanImportJson(value: unknown): Record<string, unknown> {
+  if (typeof value !== 'string' || !value.trim()) return {}
+  try {
+    return recordFromUnknown(JSON.parse(value))
+  } catch {
+    throw new Error('导入计划的 triggerJson 不是合法 JSON')
+  }
 }
 
 function designerPackageTypeText(value: string): string {
@@ -6218,6 +7944,18 @@ function designerPlanTimeFromSpecificDayData(data: WorkflowNodeConfig): string {
 function upsertDesignerPlan(plans: ProtoRpaDesignerPlan[], next: ProtoRpaDesignerPlan): ProtoRpaDesignerPlan[] {
   const merged = [next, ...plans.filter(item => item.planId !== next.planId)]
   return merged.sort((left, right) => new Date(right.updatedAt || right.createdAt).getTime() - new Date(left.updatedAt || left.createdAt).getTime())
+}
+
+function uniqueDesignerPlanName(baseName: string, usedNames: Set<string>): string {
+  const base = baseName.trim() || '导入计划'
+  if (!usedNames.has(base)) return base
+  const imported = `${base} 导入`
+  if (!usedNames.has(imported)) return imported
+  for (let index = 2; index < 1000; index += 1) {
+    const candidate = `${imported} ${index}`
+    if (!usedNames.has(candidate)) return candidate
+  }
+  return `${imported} ${Date.now()}`
 }
 
 function normalizeDesignerPlanStatus(value: string): DesignerPlanStatus {
@@ -6953,6 +8691,7 @@ function LogsPanel({
   onCancelRun,
   onResumeRun,
   onSelectNode,
+  onRepairSelector,
 }: {
   run: ProtoRpaDesignerRunResult | null
   history: ProtoRpaDesignerRunHistoryItem[]
@@ -6972,6 +8711,7 @@ function LogsPanel({
   onCancelRun: () => void
   onResumeRun: () => void
   onSelectNode: (nodeId: string) => void
+  onRepairSelector: (step: ProtoRpaDesignerStepLog) => void
 }) {
   const [exportFormat, setExportFormat] = useState<DesignerExportFormat>(normalizeDesignerLogExportFormat(logExportFormat))
 
@@ -7045,37 +8785,57 @@ function LogsPanel({
             <div className="px-4 py-8">
               <EmptyDashboardState icon={<FileText className="h-5 w-5" />} title={run.status === 'running' ? '等待 step' : '没有 step'} description={run.status === 'running' ? 'Designer 正在启动实例或执行首个节点，step 会实时追加到这里。' : '后端没有返回节点执行步骤。'} />
             </div>
-          ) : run.steps.map((step, index) => (
-            <div key={`${step.stepId}-${index}`} className="grid gap-3 px-4 py-3 lg:grid-cols-[180px_minmax(0,1fr)_minmax(0,1fr)]">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <Badge variant={step.status === 'success' ? 'success' : step.status === 'failed' ? 'error' : step.status === 'paused' || step.status === 'cancelled' ? 'warning' : 'default'}>
-                    {designerStepStatusText(step.status)}
-                  </Badge>
-                  <span className="text-xs text-[var(--color-text-muted)]">{step.durationMs}ms</span>
-                </div>
-                <button
-                  type="button"
-                  className="mt-2 block max-w-full truncate text-left text-sm font-medium text-[var(--color-accent)] hover:underline"
-                  onClick={() => onSelectNode(step.nodeId)}
-                  title="回到画布定位节点"
-                >
-                  {step.nodeLabel || step.nodeId}
-                </button>
-                <div className="mt-1 truncate font-mono text-[11px] text-[var(--color-text-muted)]">{step.nodeType}</div>
-                {step.pageUrl ? <div className="mt-1 line-clamp-2 text-[11px] text-[var(--color-text-muted)]">{step.pageUrl}</div> : null}
-              </div>
-              <LogJsonBlock title="输出" value={step.output || {}} />
-              <div className="min-w-0 space-y-2">
-                {step.error ? (
-                  <div className="rounded-md border border-[var(--color-error)]/30 bg-[var(--color-error)]/10 px-3 py-2 text-xs text-[var(--color-error)]">
-                    {step.error}
+          ) : run.steps.map((step, index) => {
+            const repair = selectorRepairCandidateFromStep(step)
+            return (
+              <div key={`${step.stepId}-${index}`} className="grid gap-3 px-4 py-3 lg:grid-cols-[180px_minmax(0,1fr)_minmax(0,1fr)]">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <Badge variant={step.status === 'success' ? 'success' : step.status === 'failed' ? 'error' : step.status === 'paused' || step.status === 'cancelled' ? 'warning' : 'default'}>
+                      {designerStepStatusText(step.status)}
+                    </Badge>
+                    <span className="text-xs text-[var(--color-text-muted)]">{step.durationMs}ms</span>
                   </div>
-                ) : null}
-                <LogJsonBlock title="输入" value={step.input || {}} compact />
+                  <button
+                    type="button"
+                    className="mt-2 block max-w-full truncate text-left text-sm font-medium text-[var(--color-accent)] hover:underline"
+                    onClick={() => onSelectNode(step.nodeId)}
+                    title="回到画布定位节点"
+                  >
+                    {step.nodeLabel || step.nodeId}
+                  </button>
+                  <div className="mt-1 truncate font-mono text-[11px] text-[var(--color-text-muted)]">{step.nodeType}</div>
+                  <FrameAwareStepSummary step={step} />
+                  {step.pageUrl ? <div className="mt-1 line-clamp-2 text-[11px] text-[var(--color-text-muted)]">{step.pageUrl}</div> : null}
+                </div>
+                <LogJsonBlock title="输出" value={step.output || {}} />
+                <div className="min-w-0 space-y-2">
+                  {step.error ? (
+                    <div className="rounded-md border border-[var(--color-error)]/30 bg-[var(--color-error)]/10 px-3 py-2 text-xs text-[var(--color-error)]">
+                      {step.error}
+                    </div>
+                  ) : null}
+                  {repair ? (
+                    <div className="rounded-md border border-[var(--color-warning)]/30 bg-[var(--color-warning)]/10 px-3 py-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium text-[var(--color-text-primary)]">选择器需要修复</div>
+                          <div className="mt-1 truncate font-mono text-[11px] text-[var(--color-text-muted)]" title={repair.selector}>
+                            {repair.findBy} / {repair.selectorKey}: {repair.selector}
+                          </div>
+                        </div>
+                        <Button size="sm" variant="secondary" onClick={() => onRepairSelector(step)}>
+                          <MousePointer2 className="h-3.5 w-3.5" />
+                          修复选择器
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null}
+                  <LogJsonBlock title="输入" value={step.input || {}} compact />
+                </div>
               </div>
-            </div>
-          ))}
+            )
+          })}
         </div>
       </div>
     </div>
@@ -7215,6 +8975,117 @@ function DesignerRunHistoryList({
       )}
     </div>
   )
+}
+
+function FrameAwareStepSummary({ step }: { step: ProtoRpaDesignerStepLog }) {
+  const meta = recordFromUnknown(step.output?.frameAware)
+  if (Object.keys(meta).length === 0) return null
+
+  const targetUrl = stringFromUnknown(meta.targetUrl)
+  const requestedTargetUrl = stringFromUnknown(meta.requestedTargetUrl)
+  const targetId = stringFromUnknown(meta.targetId)
+  const requestedTargetId = stringFromUnknown(meta.requestedTargetId)
+  const targetType = stringFromUnknown(meta.targetType) || 'page'
+  const matched = stringFromUnknown(meta.targetMatched) || 'current'
+  const frameDepth = numberFromUnknown(meta.framePathDepth, 0)
+  const shadowDepth = numberFromUnknown(meta.shadowPathDepth, 0)
+  const lookupError = stringFromUnknown(meta.targetLookupError)
+  const urlCandidates = arrayFromUnknown(meta.targetUrlCandidates).map(stringFromUnknown).filter(Boolean)
+  const selectorFallback = recordFromUnknown(meta.selectorFallback)
+  const selectorFallbackUsed = configToBool(selectorFallback.used)
+  const showContext = configToBool(meta.frameAware) || matched !== 'current' || frameDepth > 0 || shadowDepth > 0 || requestedTargetId || requestedTargetUrl || selectorFallbackUsed
+  if (!showContext) return null
+
+  const targetLine = targetUrl || targetId || '当前页面'
+  const requestedLine = requestedTargetUrl || requestedTargetId || ''
+  const fallbackSelector = stringFromUnknown(selectorFallback.selector)
+  const fallbackOriginal = stringFromUnknown(selectorFallback.originalSelector)
+  const fallbackSource = stringFromUnknown(selectorFallback.source)
+  const fallbackIndex = numberFromUnknown(selectorFallback.candidateIndex, -1)
+  const fallbackLabel = stringFromUnknown(selectorFallback.candidateLabel)
+
+  return (
+    <div className="mt-2 rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-2 py-1.5 text-[11px] leading-5">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Badge variant={frameAwareMatchedBadgeVariant(matched)} size="sm">{frameAwareMatchedText(matched)}</Badge>
+        <span className="truncate text-[var(--color-text-secondary)]">{targetType}</span>
+      </div>
+      <div className="mt-1 truncate font-mono text-[var(--color-text-muted)]" title={targetLine}>
+        {targetLine}
+      </div>
+      {requestedLine && requestedLine !== targetLine ? (
+        <div className="truncate text-[var(--color-text-muted)]" title={requestedLine}>
+          请求：{requestedLine}
+        </div>
+      ) : null}
+      {frameDepth > 0 || shadowDepth > 0 ? (
+        <div className="text-[var(--color-text-muted)]">
+          Frame {frameDepth} / Shadow {shadowDepth}
+        </div>
+      ) : null}
+      {urlCandidates.length > 1 ? (
+        <div className="truncate text-[var(--color-text-muted)]" title={urlCandidates.join('\n')}>
+          URL 候选 {urlCandidates.length} 个
+        </div>
+      ) : null}
+      {selectorFallbackUsed ? (
+        <div className="mt-1 rounded border border-[var(--color-warning)]/30 bg-[var(--color-warning)]/10 px-2 py-1 text-[var(--color-text-secondary)]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Badge variant="warning" size="sm">选择器兜底</Badge>
+            <span className="truncate">{fallbackSource || 'candidate'}{fallbackIndex >= 0 ? ` #${fallbackIndex}` : ''}{fallbackLabel ? ` / ${fallbackLabel}` : ''}</span>
+          </div>
+          <div className="mt-1 truncate font-mono text-[var(--color-text-muted)]" title={fallbackSelector}>
+            {fallbackSelector || '-'}
+          </div>
+          {fallbackOriginal && fallbackOriginal !== fallbackSelector ? (
+            <div className="truncate font-mono text-[var(--color-text-muted)]" title={fallbackOriginal}>
+              原：{fallbackOriginal}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      {lookupError ? (
+        <div className="truncate text-[var(--color-error)]" title={lookupError}>
+          Target 查询失败
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+function frameAwareMatchedText(value: string): string {
+  switch (value) {
+    case 'current-target-id':
+      return '当前 targetId'
+    case 'current-target-url':
+      return '当前 URL'
+    case 'target-id':
+      return '命中 targetId'
+    case 'target-url':
+      return 'URL 兜底'
+    case 'not-found':
+      return '未命中'
+    case 'current':
+      return '当前页面'
+    default:
+      return value || '当前页面'
+  }
+}
+
+function frameAwareMatchedBadgeVariant(value: string): 'default' | 'success' | 'error' | 'warning' | 'info' {
+  switch (value) {
+    case 'target-id':
+    case 'target-url':
+    case 'current-target-id':
+    case 'current-target-url':
+      return 'success'
+    case 'not-found':
+      return 'warning'
+    case 'current':
+      return 'default'
+    default:
+      return 'info'
+  }
 }
 
 function LogJsonBlock({
@@ -7450,7 +9321,7 @@ function ElementSelectorPanel({
   onDefinitionChange: DefinitionChangeHandler
 }) {
   const { profiles, loading } = useBrowserSharedData(['profiles'])
-  const { profileId, targetUrl, session, result } = selectorState
+  const { profileId, targetUrl, session, result, history, repair } = selectorState
   const [busyAction, setBusyAction] = useState<'connect' | 'start' | 'stop' | 'refresh' | null>(null)
   const selectorTargets = useMemo(() => selectorWriteTargetsForNode(selectedNode), [selectedNode])
   const [selectedTargetKey, setSelectedTargetKey] = useState('')
@@ -7537,7 +9408,10 @@ function ElementSelectorPanel({
     try {
       if (!silent) setBusyAction('refresh')
       const nextResult = await getRpaElementSelectorResult(activeProfileId)
-      onSelectorStateChange({ result: nextResult })
+      onSelectorStateChange({
+        result: nextResult,
+        history: nextResult.picked ? appendSelectorHistory(history, nextResult) : history,
+      })
       if (nextResult.picked) {
         onSelectorStateChange({ session: session ? { ...session, selectorActive: false } : session })
         if (silent) toast.success('已拾取页面元素')
@@ -7585,13 +9459,12 @@ function ElementSelectorPanel({
         ...node,
         config: {
           ...node.config,
-          ...(target.patch || {}),
-          [target.key]: selectorValue,
-          ...(target.findByKey ? { [target.findByKey]: kind === 'xpath' ? 'xpath' : 'cssSelector' } : {}),
+          ...selectorApplyConfigPatch(node, target, kind, selectorValue, selectorResult, repair),
         },
       } : node),
     }))
-    toast.success(`已回填到「${selectedNode.label || blockTemplateFor(selectedNode.type).label}」`)
+    if (repair) onSelectorStateChange({ repair: null })
+    toast.success(repair ? `已修复并回填到「${selectedNode.label || blockTemplateFor(selectedNode.type).label}」` : `已回填到「${selectedNode.label || blockTemplateFor(selectedNode.type).label}」`)
   }
 
   const connected = !!session?.connected
@@ -7606,7 +9479,7 @@ function ElementSelectorPanel({
           <FormItem label="RPA 专用实例">
             <Select
               value={profileId}
-              onChange={event => onSelectorStateChange({ profileId: event.target.value, session: null, result: null })}
+              onChange={event => onSelectorStateChange({ profileId: event.target.value, session: null, result: null, history: [], repair: null })}
               disabled={loading.profiles || busyAction !== null}
               options={profileOptions}
             />
@@ -7669,6 +9542,7 @@ function ElementSelectorPanel({
         <SelectorResultPanel
           result={selectorResult}
           selectedNode={selectedNode}
+          repair={repair}
           targets={selectorTargets}
           selectedTargetKey={selectedTarget?.key || ''}
           onTargetChange={setSelectedTargetKey}
@@ -7700,6 +9574,12 @@ function ElementSelectorPanel({
             后续根据失败日志、截图和 DOM 摘要修复选择器，并写回工作流 block。
           </p>
         </div>
+
+        <SelectorHistoryPanel
+          history={history}
+          onUseResult={item => onSelectorStateChange({ result: item })}
+          onCopy={handleCopy}
+        />
       </div>
     </div>
   )
@@ -7732,6 +9612,7 @@ function SelectorStatusItem({ label, value, badge }: { label: string; value: str
 function SelectorResultPanel({
   result,
   selectedNode,
+  repair,
   targets,
   selectedTargetKey,
   onTargetChange,
@@ -7740,6 +9621,7 @@ function SelectorResultPanel({
 }: {
   result: ProtoRpaElementSelectorResult | null
   selectedNode: WorkflowNode | null
+  repair: SelectorRepairCandidate | null
   targets: SelectorWriteTarget[]
   selectedTargetKey: string
   onTargetChange: (key: string) => void
@@ -7763,10 +9645,20 @@ function SelectorResultPanel({
     <div className="space-y-3 rounded-lg border border-[var(--color-border-default)] p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <div className="text-sm font-semibold text-[var(--color-text-primary)]">{result.tagName || 'element'}</div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="text-sm font-semibold text-[var(--color-text-primary)]">{result.tagName || 'element'}</div>
+            <Badge variant={selectorStabilityBadgeVariant(selectorStabilityFromScore(result.stabilityScore))}>
+              {selectorStabilityText(selectorStabilityFromScore(result.stabilityScore))} {result.stabilityScore || 0}
+            </Badge>
+          </div>
           <div className="mt-1 max-w-full truncate text-xs text-[var(--color-text-muted)]" title={result.pageUrl}>
             {result.pageTitle || result.pageUrl || '-'}
           </div>
+          {result.targetId || result.coordinateSpace ? (
+            <div className="mt-1 max-w-full truncate text-[11px] text-[var(--color-text-muted)]" title={result.targetUrl || result.pageUrl}>
+              {result.targetType || 'page'} / {result.coordinateSpace || 'page-viewport'}{result.targetTitle ? ` / ${result.targetTitle}` : ''}
+            </div>
+          ) : null}
         </div>
         <Badge variant="success">已拾取</Badge>
       </div>
@@ -7774,6 +9666,7 @@ function SelectorResultPanel({
       <SelectorWriteBackPanel
         result={result}
         selectedNode={selectedNode}
+        repair={repair}
         targets={targets}
         selectedTargetKey={selectedTargetKey}
         onTargetChange={onTargetChange}
@@ -7782,6 +9675,9 @@ function SelectorResultPanel({
 
       <SelectorCopyLine label="CSS Selector" value={result.cssSelector} onCopy={onCopy} />
       <SelectorCopyLine label="XPath" value={result.xpath} onCopy={onCopy} />
+      <SelectorPathPanel title="Frame 路径" emptyText="主页面" segments={result.framePath || []} />
+      <SelectorPathPanel title="Shadow DOM 路径" emptyText="未进入 Shadow DOM" segments={result.shadowPath || []} />
+      <SelectorActionPanel action={result.selectorAction || {}} />
       <SelectorCandidateList candidates={result.selectorCandidates || []} onCopy={onCopy} onApplySelector={onApplySelector} />
 
       <div className="rounded-lg bg-[var(--color-bg-secondary)] p-3">
@@ -7802,6 +9698,7 @@ function SelectorResultPanel({
 function SelectorWriteBackPanel({
   result,
   selectedNode,
+  repair,
   targets,
   selectedTargetKey,
   onTargetChange,
@@ -7809,6 +9706,7 @@ function SelectorWriteBackPanel({
 }: {
   result: ProtoRpaElementSelectorResult
   selectedNode: WorkflowNode | null
+  repair: SelectorRepairCandidate | null
   targets: SelectorWriteTarget[]
   selectedTargetKey: string
   onTargetChange: (key: string) => void
@@ -7831,6 +9729,12 @@ function SelectorWriteBackPanel({
 
       {selectedNode && selectedTarget ? (
         <div className="mt-3 space-y-3">
+          {repair ? (
+            <div className="rounded-md border border-[var(--color-warning)]/30 bg-[var(--color-warning)]/10 px-3 py-2 text-xs leading-5 text-[var(--color-text-secondary)]">
+              <div className="font-medium text-[var(--color-text-primary)]">正在修复失败步骤：{repair.nodeLabel || repair.nodeId}</div>
+              <div className="mt-1 truncate" title={repair.selector}>原选择器：{repair.findBy} / {repair.selectorKey} / {repair.selector}</div>
+            </div>
+          ) : null}
           {targets.length > 1 ? (
             <FormItem label="写入字段">
               <Select value={selectedTarget.key} onChange={event => onTargetChange(event.target.value)} options={targetOptions} />
@@ -7888,6 +9792,9 @@ function SelectorCandidateList({
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <Badge variant={candidate.count === 1 ? 'success' : 'warning'} size="sm">{candidate.count || 0} 个匹配</Badge>
+                    <Badge variant={selectorStabilityBadgeVariant(candidate.stability || selectorStabilityFromScore(candidate.score))} size="sm">
+                      {selectorStabilityText(candidate.stability || selectorStabilityFromScore(candidate.score))} {candidate.score || 0}
+                    </Badge>
                     <span className="text-xs font-medium text-[var(--color-text-primary)]">{candidate.label || selectorKindText(kind)}</span>
                   </div>
                   <code className="mt-1 block max-h-16 overflow-auto break-all rounded bg-[var(--color-bg-surface)] px-2 py-1 text-[11px] text-[var(--color-text-primary)]">
@@ -7917,6 +9824,108 @@ function SelectorCandidateList({
             </div>
           )
         })}
+      </div>
+    </div>
+  )
+}
+
+function SelectorPathPanel({
+  title,
+  emptyText,
+  segments,
+}: {
+  title: string
+  emptyText: string
+  segments: ProtoRpaElementSelectorPathSegment[]
+}) {
+  return (
+    <div className="rounded-lg border border-[var(--color-border-muted)] p-3">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <span className="text-xs font-medium text-[var(--color-text-secondary)]">{title}</span>
+        <Badge variant={segments.length > 0 ? 'info' : 'default'} size="sm">{segments.length > 0 ? `${segments.length} 层` : emptyText}</Badge>
+      </div>
+      {segments.length > 0 ? (
+        <div className="space-y-1.5">
+          {segments.map((segment, index) => (
+            <div key={index} className="rounded bg-[var(--color-bg-secondary)] px-2 py-1.5 text-[11px] leading-5 text-[var(--color-text-muted)]">
+              {selectorPathSegmentSummary(segment)}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="rounded bg-[var(--color-bg-secondary)] px-2 py-1.5 text-[11px] text-[var(--color-text-muted)]">{emptyText}</div>
+      )}
+    </div>
+  )
+}
+
+function SelectorActionPanel({ action }: { action: Record<string, unknown> }) {
+  const entries = Object.entries(action || {})
+    .filter(([key]) => ['findBy', 'recommendedSelector', 'needsFrameSwitch', 'needsShadowPierce', 'actionHint', 'stabilityScore'].includes(key))
+    .map(([key, value]) => [selectorActionKeyText(key), String(value ?? '')] as [string, string])
+
+  return (
+    <div className="rounded-lg border border-[var(--color-border-muted)] p-3">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <span className="text-xs font-medium text-[var(--color-text-secondary)]">推荐执行信息</span>
+        <Badge variant={action.needsFrameSwitch || action.needsShadowPierce ? 'warning' : 'success'} size="sm">
+          {action.needsFrameSwitch || action.needsShadowPierce ? '需要上下文' : '可直接执行'}
+        </Badge>
+      </div>
+      <div className="space-y-1.5">
+        {(entries.length > 0 ? entries : [['状态', '暂无推荐信息']]).map(([key, value]) => (
+          <div key={key} className="grid grid-cols-[92px_minmax(0,1fr)] gap-2 rounded bg-[var(--color-bg-secondary)] px-2 py-1.5 text-[11px]">
+            <span className="truncate text-[var(--color-text-muted)]">{key}</span>
+            <span className="truncate text-[var(--color-text-primary)]" title={value}>{value}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function SelectorHistoryPanel({
+  history,
+  onUseResult,
+  onCopy,
+}: {
+  history: ProtoRpaElementSelectorResult[]
+  onUseResult: (item: ProtoRpaElementSelectorResult) => void
+  onCopy: (value: string, label: string) => Promise<void>
+}) {
+  const items = history.slice(0, 6)
+  return (
+    <div className="rounded-lg border border-[var(--color-border-muted)] p-4">
+      <div className="flex items-center justify-between gap-2">
+        <div className="text-sm font-medium text-[var(--color-text-primary)]">拾取历史</div>
+        <Badge variant={items.length > 0 ? 'info' : 'default'}>{items.length} 条</Badge>
+      </div>
+      <div className="mt-3 space-y-2">
+        {items.length > 0 ? items.map((item, index) => (
+          <div key={`${item.cssSelector}-${item.xpath}-${index}`} className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-2">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="truncate text-xs font-medium text-[var(--color-text-primary)]">{item.tagName || 'element'} / {selectorStabilityText(selectorStabilityFromScore(item.stabilityScore))} {item.stabilityScore || 0}</div>
+                <div className="mt-1 truncate text-[11px] text-[var(--color-text-muted)]" title={item.text || item.cssSelector}>{item.text || item.cssSelector || item.xpath || '-'}</div>
+              </div>
+              <Button size="sm" variant="ghost" onClick={() => onUseResult(item)}>
+                <Eye className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+            <div className="mt-2 flex flex-wrap gap-1">
+              <Button size="sm" variant="ghost" onClick={() => void onCopy(item.cssSelector, '历史 CSS Selector')} disabled={!item.cssSelector}>
+                <Copy className="h-3.5 w-3.5" />
+                CSS
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => void onCopy(item.xpath, '历史 XPath')} disabled={!item.xpath}>
+                <Copy className="h-3.5 w-3.5" />
+                XPath
+              </Button>
+            </div>
+          </div>
+        )) : (
+          <div className="rounded-md bg-[var(--color-bg-secondary)] px-3 py-6 text-center text-xs text-[var(--color-text-muted)]">暂无历史</div>
+        )}
       </div>
     </div>
   )
@@ -8076,6 +10085,19 @@ function designerRunStatusText(status: string): string {
   if (status === 'paused') return '已暂停'
   if (status === 'running') return '运行中'
   return status || '-'
+}
+
+function designerWorkflowVersionStatusText(status: string): string {
+  if (status === 'published') return '已发布'
+  if (status === 'restored') return '回滚'
+  return '草稿'
+}
+
+function designerWorkflowVersionBadgeVariant(status: string): 'default' | 'success' | 'warning' | 'info' {
+  if (status === 'published') return 'success'
+  if (status === 'restored') return 'warning'
+  if (status === 'draft') return 'info'
+  return 'default'
 }
 
 function designerRunModeText(mode: string): string {
@@ -8347,8 +10369,174 @@ function numberFromUnknown(value: unknown, fallback: number): number {
   return fallback
 }
 
+function finiteNumberFromUnknown(value: unknown, fallback: number): number {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string') {
+    const parsed = Number(value)
+    if (Number.isFinite(parsed)) return parsed
+  }
+  return fallback
+}
+
 function stringFromUnknown(value: unknown): string {
   return typeof value === 'string' ? value.trim() : ''
+}
+
+function selectorRepairCandidateFromStep(step: ProtoRpaDesignerStepLog): SelectorRepairCandidate | null {
+  if (step.status !== 'failed' && !step.error) return null
+  const output = recordFromUnknown(step.output)
+  const repair = recordFromUnknown(output.selectorRepair)
+  const input = recordFromUnknown(step.input)
+  const config = recordFromUnknown(input.config)
+  const fromRepairSelector = stringFromUnknown(repair.selector)
+  const fromConfig = selectorRepairSelectorFromConfig(config)
+  const selector = fromRepairSelector || fromConfig.selector
+  if (!selector) return null
+  return {
+    selector,
+    selectorKey: stringFromUnknown(repair.selectorKey) || fromConfig.selectorKey || 'selector',
+    findBy: selectorCandidateKind(stringFromUnknown(repair.findBy) || stringFromUnknown(config.findBy) || 'cssSelector'),
+    pageUrl: stringFromUnknown(repair.pageUrl) || step.pageUrl || '',
+    runId: '',
+    stepId: step.stepId,
+    nodeId: step.nodeId,
+    nodeType: step.nodeType,
+    nodeLabel: step.nodeLabel || '',
+    error: step.error || '',
+  }
+}
+
+function selectorApplyConfigPatch(
+  node: WorkflowNode,
+  target: SelectorWriteTarget,
+  kind: SelectorValueKind,
+  selectorValue: string,
+  result: ProtoRpaElementSelectorResult,
+  repair: SelectorRepairCandidate | null,
+): WorkflowNodeConfig {
+  const nextFindBy = kind === 'xpath' ? 'xpath' : 'cssSelector'
+  const pick = selectorPickSnapshot(target, nextFindBy, selectorValue, result)
+  const patch: WorkflowNodeConfig = {
+    ...(target.patch || {}),
+    [target.key]: selectorValue,
+    lastSelectorPick: pick,
+    selectorCandidates: selectorCandidateSnapshots(result.selectorCandidates || []),
+    selectorBoundingRect: cloneConfig(result.boundingRect || {}),
+    selectorTarget: selectorTargetSnapshot(result),
+    selectorCoordinateSpace: result.coordinateSpace || '',
+    selectorStabilityScore: result.stabilityScore || 0,
+  }
+  if (target.findByKey) patch[target.findByKey] = nextFindBy
+  if ((result.framePath || []).length > 0) patch.framePath = cloneConfig(result.framePath)
+  if ((result.shadowPath || []).length > 0) patch.shadowPath = cloneConfig(result.shadowPath)
+  if (Object.keys(result.selectorAction || {}).length > 0) patch.selectorAction = cloneConfig(result.selectorAction)
+  if (repair) {
+    const record = selectorRepairRecord(node, target, nextFindBy, selectorValue, result, repair, pick)
+    patch.lastSelectorRepair = record
+    patch.selectorRepairHistory = selectorRepairHistory(node.config, record)
+  }
+  return patch
+}
+
+function selectorPickSnapshot(
+  target: SelectorWriteTarget,
+  findBy: SelectorValueKind,
+  selectorValue: string,
+  result: ProtoRpaElementSelectorResult,
+): WorkflowNodeConfig {
+  return {
+    pickedAt: new Date().toISOString(),
+    selectorKey: target.key,
+    findBy,
+    selector: selectorValue,
+    cssSelector: result.cssSelector || '',
+    xpath: result.xpath || '',
+    tagName: result.tagName || '',
+    text: result.text || '',
+    attributes: cloneConfig(result.attributes || {}),
+    pageUrl: result.pageUrl || '',
+    pageTitle: result.pageTitle || '',
+    frameUrl: result.frameUrl || '',
+    coordinateSpace: result.coordinateSpace || '',
+    stabilityScore: result.stabilityScore || 0,
+    boundingRect: cloneConfig(result.boundingRect || {}),
+    framePath: cloneConfig(result.framePath || []),
+    shadowPath: cloneConfig(result.shadowPath || []),
+    selectorAction: cloneConfig(result.selectorAction || {}),
+    selectorCandidates: selectorCandidateSnapshots(result.selectorCandidates || []),
+    target: selectorTargetSnapshot(result),
+  }
+}
+
+function selectorRepairRecord(
+  node: WorkflowNode,
+  target: SelectorWriteTarget,
+  findBy: SelectorValueKind,
+  selectorValue: string,
+  result: ProtoRpaElementSelectorResult,
+  repair: SelectorRepairCandidate,
+  pick: WorkflowNodeConfig,
+): WorkflowNodeConfig {
+  return {
+    repairedAt: new Date().toISOString(),
+    source: 'failed-step',
+    runId: repair.runId,
+    stepId: repair.stepId,
+    nodeId: repair.nodeId || node.id,
+    nodeType: repair.nodeType || node.type,
+    nodeLabel: repair.nodeLabel || node.label,
+    error: repair.error,
+    selectorKey: target.key,
+    oldSelectorKey: repair.selectorKey,
+    oldSelector: repair.selector,
+    oldFindBy: repair.findBy,
+    newSelector: selectorValue,
+    newFindBy: findBy,
+    pageUrl: repair.pageUrl || result.pageUrl || '',
+    pick,
+  }
+}
+
+function selectorRepairHistory(config: WorkflowNodeConfig, record: WorkflowNodeConfig): WorkflowNodeConfig[] {
+  const current = arrayFromUnknown(config.selectorRepairHistory)
+    .map(item => recordFromUnknown(item))
+    .filter(item => Object.keys(item).length > 0)
+  return [record, ...current].slice(0, 10)
+}
+
+function selectorCandidateSnapshots(candidates: ProtoRpaElementSelectorResult['selectorCandidates']): WorkflowNodeConfig[] {
+  return candidates.slice(0, 10).map(candidate => ({
+    kind: candidate.kind || '',
+    label: candidate.label || '',
+    selector: candidate.selector || '',
+    count: candidate.count || 0,
+    score: candidate.score || 0,
+    stability: candidate.stability || '',
+    rects: cloneConfig(candidate.rects || []),
+    framePath: cloneConfig(candidate.framePath || []),
+    shadowPath: cloneConfig(candidate.shadowPath || []),
+    selectorAction: cloneConfig(candidate.selectorAction || {}),
+  }))
+}
+
+function selectorTargetSnapshot(result: ProtoRpaElementSelectorResult): WorkflowNodeConfig {
+  return {
+    targetId: result.targetId || '',
+    targetUrl: result.targetUrl || '',
+    targetTitle: result.targetTitle || '',
+    targetType: result.targetType || '',
+    frameUrl: result.frameUrl || '',
+    pageUrl: result.pageUrl || '',
+    pageTitle: result.pageTitle || '',
+  }
+}
+
+function selectorRepairSelectorFromConfig(config: Record<string, unknown>): { selector: string; selectorKey: string } {
+  for (const key of ['selector', 'elementSelector', 'actionElSelector']) {
+    const selector = stringFromUnknown(config[key])
+    if (selector) return { selector, selectorKey: key }
+  }
+  return { selector: '', selectorKey: '' }
 }
 
 function clampNumber(value: number, min: number, max: number): number {
@@ -8587,6 +10775,415 @@ function stringifyWorkflowDefinition(definition: WorkflowDefinition): string {
   })
 }
 
+function appendRecordedEventsToDefinition(definition: WorkflowDefinition, events: ProtoRpaDesignerRecorderEvent[], appliedIds: Set<string>): RecorderAppendResult {
+  const nodes = [...definition.nodes]
+  const edges = [...definition.edges]
+  const nextAppliedIds: string[] = []
+  let previousNodeId = nodes[nodes.length - 1]?.id || ''
+  let lastNodeId = ''
+  let addedCount = 0
+  let lastAcceptedEventTime = 0
+  const startX = clamp((nodes.reduce((max, node) => Math.max(max, node.x), 120) || 120) + 260, 16, canvasWidth - workflowNodeWidth - 16)
+
+  function appendDraftNode(draft: { type: RpaBlockType; label: string; config: WorkflowNodeConfig }, recordedEvent?: ProtoRpaDesignerRecorderEvent, recordedEventIdValue = '') {
+    const position = recordedNodePosition(startX, addedCount)
+    const template = blockTemplateFor(draft.type)
+    const recordedEventConfig = recordedEvent ? recordedEventConfigPatch(recordedEvent, recordedEventIdValue) : {}
+    const node: WorkflowNode = {
+      id: makeNodeID(draft.type),
+      type: draft.type,
+      label: draft.label || template.label,
+      x: position.x,
+      y: position.y,
+      config: {
+        ...cloneConfig(template.defaultConfig),
+        ...draft.config,
+        ...recordedEventConfig,
+      },
+    }
+    nodes.push(node)
+    if (previousNodeId && !edges.some(edge => edge.source === previousNodeId && edge.target === node.id)) {
+      edges.push({
+        id: `edge-${previousNodeId}-${node.id}-${Date.now()}-${addedCount}`,
+        source: previousNodeId,
+        target: node.id,
+        edgeType: 'normal',
+        pathStrategy: 'bezier',
+      })
+    }
+    previousNodeId = node.id
+    lastNodeId = node.id
+    addedCount += 1
+  }
+
+  events.forEach((event, eventIndex) => {
+    const eventId = recordedEventId(event, eventIndex)
+    if (appliedIds.has(eventId)) return
+    const draft = workflowNodeDraftFromRecordedEvent(event)
+    if (!draft) return
+    const eventTime = Date.parse(event.timestamp || '')
+    if (Number.isFinite(eventTime) && lastAcceptedEventTime > 0) {
+      const gapMs = eventTime - lastAcceptedEventTime
+      if (gapMs >= 1500) {
+        const waitMs = clamp(Math.round(gapMs / 100) * 100, 500, 60000)
+        appendDraftNode({
+          type: 'delay',
+          label: '录制等待',
+          config: {
+            time: waitMs,
+            description: `根据录制操作间隔自动生成，等待 ${waitMs} 毫秒。`,
+          },
+        })
+      }
+    }
+    appendDraftNode(draft, event, eventId)
+    if (Number.isFinite(eventTime)) lastAcceptedEventTime = eventTime
+    nextAppliedIds.push(eventId)
+  })
+
+  return {
+    definition: { ...definition, nodes, edges },
+    addedCount,
+    lastNodeId,
+    appliedEventIds: nextAppliedIds,
+  }
+}
+
+function recordedEventConfigPatch(event: ProtoRpaDesignerRecorderEvent, eventId: string): WorkflowNodeConfig {
+  const patch: WorkflowNodeConfig = {
+    recordedEvent: recordedEventSummary(event, eventId),
+    recordingProvenance: recordedEventProvenance(event, eventId),
+  }
+  const selector = recordedEventSelector(event)
+  if (selector.selector) {
+    patch.lastSelectorPick = recordedEventSelectorPickSnapshot(event, selector, eventId)
+    patch.selectorCandidates = selectorCandidateSnapshots(event.selectorCandidates || [])
+    patch.selectorBoundingRect = cloneConfig(event.boundingRect || {})
+    patch.selectorTarget = recordedEventTargetSnapshot(event)
+    patch.selectorCoordinateSpace = event.coordinateSpace || ''
+    if (Object.keys(event.selectorAction || {}).length > 0) patch.selectorAction = cloneConfig(event.selectorAction || {})
+  }
+  return patch
+}
+
+function recordedEventSummary(event: ProtoRpaDesignerRecorderEvent, eventId: string): WorkflowNodeConfig {
+  return {
+    id: eventId,
+    rawId: event.id || '',
+    type: event.type || '',
+    timestamp: event.timestamp || '',
+    url: event.url || '',
+    title: event.title || '',
+    targetId: event.targetId || '',
+    targetType: event.targetType || '',
+  }
+}
+
+function recordedEventProvenance(event: ProtoRpaDesignerRecorderEvent, eventId: string): WorkflowNodeConfig {
+  return {
+    id: eventId,
+    rawEventId: event.id || '',
+    source: 'recorder',
+    type: event.type || '',
+    timestamp: event.timestamp || '',
+    url: event.url || '',
+    title: event.title || '',
+    target: recordedEventTargetSnapshot(event),
+    coordinateSpace: event.coordinateSpace || '',
+    frameOffset: cloneConfig(event.frameOffset || {}),
+    framePath: cloneConfig(event.framePath || []),
+    shadowPath: cloneConfig(event.shadowPath || []),
+    selector: event.selector || event.cssSelector || '',
+    cssSelector: event.cssSelector || '',
+    xpath: event.xpath || '',
+    findBy: event.findBy || 'cssSelector',
+    attributes: cloneConfig(event.attributes || {}),
+    boundingRect: cloneConfig(event.boundingRect || {}),
+    selectorCandidates: selectorCandidateSnapshots(event.selectorCandidates || []),
+    selectorAction: cloneConfig(event.selectorAction || {}),
+  }
+}
+
+function recordedEventSelectorPickSnapshot(
+  event: ProtoRpaDesignerRecorderEvent,
+  selector: { selector: string; findBy: SelectorValueKind },
+  eventId: string,
+): WorkflowNodeConfig {
+  return {
+    pickedAt: event.timestamp || new Date().toISOString(),
+    source: 'recorder',
+    eventId,
+    selectorKey: 'selector',
+    findBy: selector.findBy,
+    selector: selector.selector,
+    cssSelector: event.cssSelector || event.selector || '',
+    xpath: event.xpath || '',
+    tagName: event.tagName || '',
+    text: event.text || '',
+    attributes: cloneConfig(event.attributes || {}),
+    pageUrl: event.url || '',
+    pageTitle: event.title || '',
+    frameUrl: event.url || '',
+    coordinateSpace: event.coordinateSpace || '',
+    boundingRect: cloneConfig(event.boundingRect || {}),
+    framePath: cloneConfig(event.framePath || []),
+    shadowPath: cloneConfig(event.shadowPath || []),
+    selectorAction: cloneConfig(event.selectorAction || {}),
+    selectorCandidates: selectorCandidateSnapshots(event.selectorCandidates || []),
+    target: recordedEventTargetSnapshot(event),
+  }
+}
+
+function recordedEventTargetSnapshot(event: ProtoRpaDesignerRecorderEvent): WorkflowNodeConfig {
+  return {
+    targetId: event.targetId || '',
+    targetUrl: event.targetUrl || '',
+    targetTitle: event.targetTitle || '',
+    targetType: event.targetType || '',
+    pageUrl: event.url || '',
+    pageTitle: event.title || '',
+  }
+}
+
+function recordedEventId(event: ProtoRpaDesignerRecorderEvent, index: number): string {
+  const targetPrefix = event.targetId ? `${event.targetId}:` : ''
+  return event.id || `${targetPrefix}${event.type || 'event'}-${event.timestamp || index}-${index}`
+}
+
+function mergeRecorderEvents(current: ProtoRpaDesignerRecorderEvent[], incoming: ProtoRpaDesignerRecorderEvent[]): ProtoRpaDesignerRecorderEvent[] {
+  const map = new Map<string, ProtoRpaDesignerRecorderEvent>()
+  current.forEach((event, index) => map.set(recordedEventId(event, index), event))
+  incoming.forEach((event, index) => map.set(recordedEventId(event, index), event))
+  return Array.from(map.values()).sort((left, right) => recorderEventTime(left) - recorderEventTime(right))
+}
+
+function recorderEventTime(event: ProtoRpaDesignerRecorderEvent): number {
+  const value = Date.parse(event.timestamp || '')
+  return Number.isFinite(value) ? value : 0
+}
+
+function recordedNodePosition(startX: number, index: number): { x: number; y: number } {
+  const columnStep = 260
+  const rowStep = 142
+  const usableWidth = canvasWidth - workflowNodeWidth - 32
+  const rawX = startX + index * columnStep
+  const wrap = Math.floor(Math.max(0, rawX - 16) / Math.max(1, usableWidth))
+  const x = clamp(16 + ((rawX - 16) % Math.max(1, usableWidth)), 16, canvasWidth - workflowNodeWidth - 16)
+  const y = clamp(160 + wrap * rowStep, 16, canvasHeight - workflowNodeHeight - 16)
+  return { x, y }
+}
+
+function workflowNodeDraftFromRecordedEvent(event: ProtoRpaDesignerRecorderEvent): { type: RpaBlockType; label: string; config: WorkflowNodeConfig } | null {
+  const type = event.type || ''
+  if (type === 'open-page' || type === 'url-change') {
+    const url = (event.url || '').trim()
+    if (!url || url === 'about:blank') return null
+    return {
+      type: 'new-tab',
+      label: type === 'url-change' ? '录制跳转' : '录制打开页面',
+      config: {
+        url,
+        active: true,
+        waitTabLoaded: true,
+        updatePrevTab: false,
+        description: recorderEventDescription(event),
+      },
+    }
+  }
+  if (type === 'click') {
+    const selector = recordedEventSelector(event)
+    if (!selector.selector) return null
+    return {
+      type: 'event-click',
+      label: '录制点击',
+      config: {
+        selector: selector.selector,
+        findBy: selector.findBy,
+        waitForSelector: true,
+        waitSelectorTimeout: 5000,
+        markEl: false,
+        multiple: false,
+        framePath: event.framePath || [],
+        shadowPath: event.shadowPath || [],
+        description: recorderEventDescription(event),
+      },
+    }
+  }
+  if (type === 'input' || type === 'change') {
+    const selector = recordedEventSelector(event)
+    if (!selector.selector) return null
+    const inputType = (event.inputType || '').toLowerCase()
+    const formType = inputType === 'checkbox' || inputType === 'radio'
+      ? inputType
+      : inputType === 'select'
+        ? 'select'
+        : 'text-field'
+    return {
+      type: 'forms',
+      label: formType === 'select' ? '录制选择' : formType === 'checkbox' || formType === 'radio' ? '录制勾选' : '录制输入',
+      config: {
+        selector: selector.selector,
+        findBy: selector.findBy,
+        waitForSelector: true,
+        waitSelectorTimeout: 5000,
+        type: formType,
+        value: event.valueMasked ? '' : event.value || '',
+        selected: event.checked,
+        clearValue: true,
+        selectOptionBy: formType === 'select' ? 'value' : 'value',
+        optionPosition: event.selectedIndex !== undefined && event.selectedIndex >= 0 ? String(event.selectedIndex + 1) : '1',
+        framePath: event.framePath || [],
+        shadowPath: event.shadowPath || [],
+        description: recorderEventDescription(event),
+      },
+    }
+  }
+  if (type === 'scroll') {
+    return {
+      type: 'element-scroll',
+      label: '录制滚动',
+      config: {
+        selector: 'html',
+        findBy: 'cssSelector',
+        waitForSelector: false,
+        scrollX: event.scrollX || 0,
+        scrollY: event.scrollY || 0,
+        incX: false,
+        incY: false,
+        smooth: true,
+        scrollIntoView: false,
+        description: recorderEventDescription(event),
+      },
+    }
+  }
+  if (type === 'key') {
+    const selector = recordedEventSelector(event)
+    const key = (event.key || '').trim()
+    if (!key) return null
+    return {
+      type: 'press-key',
+      label: '录制按键',
+      config: {
+        selector: selector.selector,
+        findBy: selector.findBy,
+        action: 'press-key',
+        keys: key,
+        pressTime: '0',
+        rawKey: event.rawKey || '',
+        code: event.code || '',
+        keyLocation: event.location || 0,
+        keyCode: event.keyCode || 0,
+        framePath: event.framePath || [],
+        shadowPath: event.shadowPath || [],
+        description: recorderEventDescription(event),
+      },
+    }
+  }
+  if (type === 'download-wait') {
+    return {
+      type: 'handle-download',
+      label: '录制等待下载',
+      config: {
+        filename: event.downloadName || '',
+        timeout: 20000,
+        onConflict: 'uniquify',
+        waitForDownload: true,
+        downloadId: event.downloadGuid || event.href || '',
+        description: recorderEventDescription(event),
+      },
+    }
+  }
+  if (type === 'screenshot') {
+    return {
+      type: 'take-screenshot',
+      label: '录制截屏',
+      config: {
+        fileName: '',
+        ext: 'png',
+        quality: 100,
+        fullPage: Boolean(event.fullPage),
+        saveToComputer: true,
+        captureActiveTab: event.captureActiveTab !== false,
+        description: recorderEventDescription(event),
+      },
+    }
+  }
+  return null
+}
+
+function recordedEventSelector(event: ProtoRpaDesignerRecorderEvent): { selector: string; findBy: SelectorValueKind } {
+  if (event.selector || event.cssSelector) {
+    return { selector: event.selector || event.cssSelector || '', findBy: 'cssSelector' }
+  }
+  if (event.xpath) {
+    return { selector: event.xpath, findBy: 'xpath' }
+  }
+  return { selector: '', findBy: 'cssSelector' }
+}
+
+function recorderEventDescription(event: ProtoRpaDesignerRecorderEvent): string {
+  const parts = [
+    `录制事件：${recorderEventTypeText(event.type)}`,
+    event.key ? `按键：${event.key}` : '',
+    event.rawKey && event.rawKey !== event.key ? `原始按键：${event.rawKey}` : '',
+    event.code ? `键位：${event.code}${event.location ? ` / location ${event.location}` : ''}` : '',
+    event.text ? `文本：${event.text}` : '',
+    event.href ? `下载链接：${event.href}` : '',
+    event.downloadName ? `下载文件名：${event.downloadName}` : '',
+    event.downloadGuid ? `下载 GUID：${event.downloadGuid}` : '',
+    event.downloadState ? `下载状态：${recorderDownloadStateText(event.downloadState)}` : '',
+    event.receivedBytes || event.totalBytes ? `下载大小：${formatRecorderDownloadBytes(event.receivedBytes || 0)} / ${event.totalBytes ? formatRecorderDownloadBytes(event.totalBytes) : '-'}` : '',
+    event.coordinateSpace ? `坐标空间：${event.coordinateSpace}` : '',
+    event.targetTitle || event.targetUrl ? recorderEventTargetText(event) : '',
+    event.url ? `页面：${event.url}` : '',
+  ].filter(Boolean)
+  return parts.join('\n')
+}
+
+function recorderDownloadStateText(state: string): string {
+  const labels: Record<string, string> = {
+    started: '已开始',
+    inProgress: '下载中',
+    completed: '已完成',
+    canceled: '已取消',
+    cancelled: '已取消',
+  }
+  return labels[state] || state
+}
+
+function formatRecorderDownloadBytes(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return '0 B'
+  if (value >= 1024 * 1024) return `${(value / 1024 / 1024).toFixed(1)} MB`
+  if (value >= 1024) return `${(value / 1024).toFixed(1)} KB`
+  return `${Math.round(value)} B`
+}
+
+function recorderEventTargetText(event: ProtoRpaDesignerRecorderEvent): string {
+  const title = (event.targetTitle || event.title || '').trim()
+  const url = (event.targetUrl || event.url || '').trim()
+  const targetType = event.targetType ? `${event.targetType} / ` : ''
+  if (title && url) return `来源：${targetType}${title}`
+  if (title) return `来源：${targetType}${title}`
+  if (url) return `来源：${targetType}${url}`
+  if (event.targetId) return `来源：${targetType}${event.targetId}`
+  return '来源：当前标签页'
+}
+
+function recorderEventTypeText(type: string): string {
+  const labels: Record<string, string> = {
+    'open-page': '打开页面',
+    'url-change': 'URL 变化',
+    click: '点击',
+    input: '输入',
+    change: '变更',
+    scroll: '滚动',
+    key: '按键',
+    'download-wait': '等待下载',
+    screenshot: '截屏',
+  }
+  return labels[type] || type || '未知'
+}
+
 function blockTemplateFor(type: RpaBlockType): BlockTemplate {
   return blockTemplates.find(template => template.type === normalizeBlockType(type)) || blockTemplates[0]
 }
@@ -8765,6 +11362,148 @@ function saveBlockLibraryPinnedState(value: BlockLibraryPinnedState) {
   }
 }
 
+function recorderStorageKey(workflowId: string): string {
+  return `${recorderStorageKeyPrefix}:${workflowId}`
+}
+
+function loadStoredRecorderState(workflowId: string, fallbackProfileId = ''): RecorderState {
+  const empty: RecorderState = {
+    profileId: fallbackProfileId,
+    session: null,
+    active: false,
+    restoreRequested: false,
+    events: [],
+    appliedEventIds: [],
+  }
+  if (!workflowId) return empty
+  try {
+    const raw = window.localStorage.getItem(recorderStorageKey(workflowId))
+    if (!raw) return empty
+    const parsed = recordFromUnknown(JSON.parse(raw))
+    const events = arrayFromUnknown(parsed.events)
+      .map(item => normalizeStoredRecorderEvent(item))
+      .filter(event => event.type)
+      .slice(-300)
+    const appliedEventIds = arrayFromUnknown(parsed.appliedEventIds)
+      .map(item => typeof item === 'string' ? item : '')
+      .filter(Boolean)
+      .slice(-300)
+    return {
+      profileId: stringFromUnknown(parsed.profileId) || fallbackProfileId,
+      session: null,
+      active: false,
+      restoreRequested: Boolean(parsed.active),
+      events,
+      appliedEventIds,
+    }
+  } catch {
+    return empty
+  }
+}
+
+function saveStoredRecorderState(workflowId: string, recorder: RecorderState) {
+  if (!workflowId) return
+  try {
+    window.localStorage.setItem(recorderStorageKey(workflowId), JSON.stringify({
+      profileId: recorder.profileId,
+      active: recorder.active || recorder.restoreRequested,
+      events: recorder.events.slice(-300),
+      appliedEventIds: recorder.appliedEventIds.slice(-300),
+      updatedAt: new Date().toISOString(),
+    }))
+  } catch {
+    // 录制草稿保存失败不影响当前工作台操作。
+  }
+}
+
+function normalizeStoredRecorderEvent(value: unknown): ProtoRpaDesignerRecorderEvent {
+  const raw = recordFromUnknown(value)
+  return {
+    id: stringFromUnknown(raw.id),
+    type: stringFromUnknown(raw.type),
+    timestamp: stringFromUnknown(raw.timestamp),
+    url: stringFromUnknown(raw.url),
+    title: stringFromUnknown(raw.title),
+    targetId: stringFromUnknown(raw.targetId),
+    targetUrl: stringFromUnknown(raw.targetUrl),
+    targetTitle: stringFromUnknown(raw.targetTitle),
+    targetType: stringFromUnknown(raw.targetType),
+    coordinateSpace: stringFromUnknown(raw.coordinateSpace),
+    frameOffset: recordFromUnknown(raw.frameOffset) as ProtoRpaElementSelectorPathSegment,
+    attributes: normalizeStoredStringRecord(raw.attributes),
+    boundingRect: normalizeStoredRect(raw.boundingRect),
+    selectorCandidates: normalizeStoredSelectorCandidates(raw.selectorCandidates),
+    selectorAction: recordFromUnknown(raw.selectorAction),
+    tagName: stringFromUnknown(raw.tagName),
+    text: stringFromUnknown(raw.text),
+    selector: stringFromUnknown(raw.selector),
+    cssSelector: stringFromUnknown(raw.cssSelector),
+    xpath: stringFromUnknown(raw.xpath),
+    findBy: stringFromUnknown(raw.findBy),
+    value: stringFromUnknown(raw.value),
+    valueMasked: Boolean(raw.valueMasked),
+    inputType: stringFromUnknown(raw.inputType),
+    checked: Boolean(raw.checked),
+    selectedIndex: raw.selectedIndex === undefined || raw.selectedIndex === null ? -1 : Number(raw.selectedIndex),
+    scrollX: Number(raw.scrollX || 0),
+    scrollY: Number(raw.scrollY || 0),
+    key: stringFromUnknown(raw.key),
+    code: stringFromUnknown(raw.code),
+    rawKey: stringFromUnknown(raw.rawKey),
+    location: Number(raw.location || 0),
+    keyCode: Number(raw.keyCode || 0),
+    ctrlKey: Boolean(raw.ctrlKey),
+    altKey: Boolean(raw.altKey),
+    shiftKey: Boolean(raw.shiftKey),
+    metaKey: Boolean(raw.metaKey),
+    href: stringFromUnknown(raw.href),
+    downloadName: stringFromUnknown(raw.downloadName),
+    downloadGuid: stringFromUnknown(raw.downloadGuid),
+    downloadSource: stringFromUnknown(raw.downloadSource),
+    downloadState: stringFromUnknown(raw.downloadState),
+    receivedBytes: Number(raw.receivedBytes || 0),
+    totalBytes: Number(raw.totalBytes || 0),
+    completedAt: stringFromUnknown(raw.completedAt),
+    target: stringFromUnknown(raw.target),
+    fullPage: Boolean(raw.fullPage),
+    captureActiveTab: raw.captureActiveTab === undefined ? true : Boolean(raw.captureActiveTab),
+    framePath: arrayFromUnknown(raw.framePath).map(item => recordFromUnknown(item)).filter(item => Object.keys(item).length > 0) as ProtoRpaElementSelectorPathSegment[],
+    shadowPath: arrayFromUnknown(raw.shadowPath).map(item => recordFromUnknown(item)).filter(item => Object.keys(item).length > 0) as ProtoRpaElementSelectorPathSegment[],
+  }
+}
+
+function normalizeStoredStringRecord(value: unknown): Record<string, string> {
+  const raw = recordFromUnknown(value)
+  return Object.fromEntries(Object.entries(raw).map(([key, item]) => [key, typeof item === 'string' ? item : String(item ?? '')]))
+}
+
+function normalizeStoredRect(value: unknown): Record<string, number | string> {
+  const raw = recordFromUnknown(value)
+  const out: Record<string, number | string> = {}
+  Object.entries(raw).forEach(([key, item]) => {
+    if (typeof item === 'number' || typeof item === 'string') out[key] = item
+  })
+  return out
+}
+
+function normalizeStoredSelectorCandidates(value: unknown): ProtoRpaElementSelectorResult['selectorCandidates'] {
+  return arrayFromUnknown(value).map(item => {
+    const raw = recordFromUnknown(item)
+    return {
+      kind: stringFromUnknown(raw.kind),
+      label: stringFromUnknown(raw.label),
+      selector: stringFromUnknown(raw.selector),
+      count: Number(raw.count || 0),
+      rects: arrayFromUnknown(raw.rects).map(rect => normalizeStoredRect(rect)),
+      score: Number(raw.score || 0),
+      stability: stringFromUnknown(raw.stability),
+      framePath: arrayFromUnknown(raw.framePath).map(segment => recordFromUnknown(segment)).filter(segment => Object.keys(segment).length > 0) as ProtoRpaElementSelectorPathSegment[],
+      shadowPath: arrayFromUnknown(raw.shadowPath).map(segment => recordFromUnknown(segment)).filter(segment => Object.keys(segment).length > 0) as ProtoRpaElementSelectorPathSegment[],
+      selectorAction: recordFromUnknown(raw.selectorAction),
+    }
+  }).filter(item => item.selector)
+}
+
 function sortBlockTemplatesForLibrary(blocks: BlockTemplate[], pinnedState: BlockLibraryPinnedState): BlockTemplate[] {
   return [...blocks].sort((a, b) => {
     const aPinned = pinnedState.pinned.includes(a.type) ? 0 : 1
@@ -8783,6 +11522,36 @@ function toggleString(values: string[], value: string): string[] {
 
 function isKnownBlockType(value: unknown): value is string {
   return typeof value === 'string' && blockTemplates.some(template => template.type === value)
+}
+
+function remapDesignerJsonReferences(definitionJson: string, workflowIdMap: Record<string, string>, packageIdMap: Record<string, string>): string {
+  try {
+    const parsed = JSON.parse(definitionJson || '{}') as unknown
+    return JSON.stringify(remapDesignerValueReferences(parsed, workflowIdMap, packageIdMap))
+  } catch {
+    return definitionJson
+  }
+}
+
+function remapDesignerValueReferences(value: unknown, workflowIdMap: Record<string, string>, packageIdMap: Record<string, string>): unknown {
+  if (typeof value === 'string') return remapDesignerReferenceString(value, workflowIdMap, packageIdMap)
+  if (Array.isArray(value)) return value.map(item => remapDesignerValueReferences(item, workflowIdMap, packageIdMap))
+  if (!value || typeof value !== 'object') return value
+  const out: Record<string, unknown> = {}
+  Object.entries(value as Record<string, unknown>).forEach(([key, item]) => {
+    const nextKey = remapDesignerReferenceString(key, workflowIdMap, packageIdMap)
+    out[nextKey] = remapDesignerValueReferences(item, workflowIdMap, packageIdMap)
+  })
+  return out
+}
+
+function remapDesignerReferenceString(value: string, workflowIdMap: Record<string, string>, packageIdMap: Record<string, string>): string {
+  let next = value
+  Object.entries({ ...workflowIdMap, ...packageIdMap }).forEach(([from, to]) => {
+    if (!from || !to || from === to) return
+    next = next.split(from).join(to)
+  })
+  return next
 }
 
 function cloneConfig<T>(value: T): T {
@@ -9228,6 +11997,63 @@ function selectorCandidateKind(value: string): SelectorValueKind {
 
 function selectorKindText(value: SelectorValueKind): string {
   return value === 'xpath' ? 'XPath' : 'CSS Selector'
+}
+
+function selectorStabilityFromScore(score: number): 'high' | 'medium' | 'low' {
+  if (score >= 86) return 'high'
+  if (score >= 62) return 'medium'
+  return 'low'
+}
+
+function selectorStabilityText(value: string): string {
+  if (value === 'high') return '高稳定'
+  if (value === 'medium') return '中稳定'
+  if (value === 'low') return '低稳定'
+  return value || '未评分'
+}
+
+function selectorStabilityBadgeVariant(value: string): 'default' | 'success' | 'error' | 'warning' | 'info' {
+  if (value === 'high') return 'success'
+  if (value === 'medium') return 'warning'
+  if (value === 'low') return 'error'
+  return 'default'
+}
+
+function selectorPathSegmentSummary(segment: ProtoRpaElementSelectorPathSegment): string {
+  const selector = formatRectValue(segment.selector || segment.hostSelector || '')
+  const hostSelector = formatRectValue(segment.hostSelector || '')
+  const tagName = formatRectValue(segment.tagName || '')
+  const src = formatRectValue(segment.src || '')
+  const frameUrl = formatRectValue(segment.frameUrl || '')
+  const mode = formatRectValue(segment.mode || '')
+  const parts = [
+    tagName ? `标签: ${tagName}` : '',
+    hostSelector ? `Host: ${hostSelector}` : '',
+    selector ? `Selector: ${selector}` : '',
+    src ? `src: ${src}` : '',
+    frameUrl ? `URL: ${frameUrl}` : '',
+    mode ? `mode: ${mode}` : '',
+  ].filter(Boolean)
+  return parts.join(' / ') || '-'
+}
+
+function selectorActionKeyText(key: string): string {
+  const labels: Record<string, string> = {
+    findBy: '查找方式',
+    recommendedSelector: '推荐选择器',
+    needsFrameSwitch: '需要切换框架',
+    needsShadowPierce: '需要穿透 Shadow',
+    actionHint: '动作提示',
+    stabilityScore: '稳定性分数',
+  }
+  return labels[key] || key
+}
+
+function appendSelectorHistory(history: ProtoRpaElementSelectorResult[], result: ProtoRpaElementSelectorResult): ProtoRpaElementSelectorResult[] {
+  if (!result.picked) return history
+  const key = `${result.pageUrl}|${result.cssSelector}|${result.xpath}`
+  const next = [result, ...history.filter(item => `${item.pageUrl}|${item.cssSelector}|${item.xpath}` !== key)]
+  return next.slice(0, 20)
 }
 
 function selectorRectSummary(rect: Record<string, number | string>): string {

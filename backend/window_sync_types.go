@@ -11,12 +11,14 @@ const (
 )
 
 type windowSyncTarget struct {
-	Id           string
-	Title        string
-	Url          string
-	Attached     bool
-	Index        int
-	WebSocketURL string
+	Id             string
+	Type           string
+	Title          string
+	Url            string
+	Attached       bool
+	Index          int
+	WebSocketURL   string
+	BrowserSession bool
 }
 
 type WindowSyncLayoutSettings struct {

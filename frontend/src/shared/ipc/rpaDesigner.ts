@@ -12,6 +12,9 @@ import {
   METHOD_RPA_DESIGNER_PLAN_DELETE,
   METHOD_RPA_DESIGNER_PLAN_LIST,
   METHOD_RPA_DESIGNER_PLAN_SAVE,
+  METHOD_RPA_DESIGNER_RECORDER_RESULT_GET,
+  METHOD_RPA_DESIGNER_RECORDER_START,
+  METHOD_RPA_DESIGNER_RECORDER_STOP,
   METHOD_RPA_DESIGNER_SETTINGS_GET,
   METHOD_RPA_DESIGNER_SETTINGS_SAVE,
   METHOD_RPA_DESIGNER_SELECTOR_RESULT_GET,
@@ -24,6 +27,10 @@ import {
   METHOD_RPA_DESIGNER_STORAGE_VERSION_PRUNE,
   METHOD_RPA_DESIGNER_STORAGE_VERSION_RESTORE,
   METHOD_RPA_DESIGNER_WINDOW_OPEN,
+  METHOD_RPA_DESIGNER_WORKFLOW_VERSION_DELETE,
+  METHOD_RPA_DESIGNER_WORKFLOW_VERSION_LIST,
+  METHOD_RPA_DESIGNER_WORKFLOW_VERSION_RESTORE,
+  METHOD_RPA_DESIGNER_WORKFLOW_VERSION_SAVE,
 } from './envelope'
 import {
   WireType,
@@ -72,6 +79,7 @@ export type ProtoRpaDesignerSessionInfo = {
   title: string
   connected: boolean
   selectorActive: boolean
+  recorderActive: boolean
 }
 
 export type ProtoRpaElementSelectorResult = {
@@ -84,8 +92,17 @@ export type ProtoRpaElementSelectorResult = {
   frameUrl: string
   pageUrl: string
   pageTitle: string
+  targetId: string
+  targetUrl: string
+  targetTitle: string
+  targetType: string
+  coordinateSpace: string
   boundingRect: Record<string, number | string>
   selectorCandidates: ProtoRpaElementSelectorCandidate[]
+  framePath: ProtoRpaElementSelectorPathSegment[]
+  shadowPath: ProtoRpaElementSelectorPathSegment[]
+  selectorAction: Record<string, unknown>
+  stabilityScore: number
 }
 
 export type ProtoRpaElementSelectorCandidate = {
@@ -94,6 +111,71 @@ export type ProtoRpaElementSelectorCandidate = {
   selector: string
   count: number
   rects: Array<Record<string, number | string>>
+  score: number
+  stability: 'high' | 'medium' | 'low' | string
+  framePath: ProtoRpaElementSelectorPathSegment[]
+  shadowPath: ProtoRpaElementSelectorPathSegment[]
+  selectorAction: Record<string, unknown>
+}
+
+export type ProtoRpaElementSelectorPathSegment = Record<string, number | string | boolean>
+
+export type ProtoRpaDesignerRecorderEvent = {
+  id: string
+  type: string
+  timestamp: string
+  url: string
+  title: string
+  targetId?: string
+  targetUrl?: string
+  targetTitle?: string
+  targetType?: string
+  coordinateSpace?: string
+  frameOffset?: ProtoRpaElementSelectorPathSegment
+  attributes?: Record<string, string>
+  boundingRect?: Record<string, number | string>
+  selectorCandidates?: ProtoRpaElementSelectorCandidate[]
+  selectorAction?: Record<string, unknown>
+  tagName?: string
+  text?: string
+  selector?: string
+  cssSelector?: string
+  xpath?: string
+  findBy?: string
+  value?: string
+  valueMasked?: boolean
+  inputType?: string
+  checked?: boolean
+  selectedIndex?: number
+  scrollX?: number
+  scrollY?: number
+  key?: string
+  code?: string
+  rawKey?: string
+  location?: number
+  keyCode?: number
+  ctrlKey?: boolean
+  altKey?: boolean
+  shiftKey?: boolean
+  metaKey?: boolean
+  href?: string
+  downloadName?: string
+  downloadGuid?: string
+  downloadSource?: string
+  downloadState?: string
+  receivedBytes?: number
+  totalBytes?: number
+  completedAt?: string
+  target?: string
+  fullPage?: boolean
+  captureActiveTab?: boolean
+  framePath?: ProtoRpaElementSelectorPathSegment[]
+  shadowPath?: ProtoRpaElementSelectorPathSegment[]
+}
+
+export type ProtoRpaDesignerRecorderResult = {
+  active: boolean
+  events: ProtoRpaDesignerRecorderEvent[]
 }
 
 export type ProtoRpaDesignerRunStatus = 'running' | 'success' | 'failed' | 'cancelled' | 'paused'
@@ -253,6 +335,46 @@ export type ProtoRpaDesignerPlanInput = {
   planStatus?: string
   triggerType?: string
   trigger?: Record<string, unknown>
+}
+
+export type ProtoRpaDesignerWorkflowVersionStatus = 'draft' | 'published' | 'restored'
+
+export type ProtoRpaDesignerWorkflowVersionItem = {
+  versionId: string
+  workflowId: string
+  versionNo: number
+  name: string
+  remark: string
+  status: ProtoRpaDesignerWorkflowVersionStatus
+  definitionJson: string
+  sourceVersionId: string
+  nodeCount: number
+  edgeCount: number
+  definitionSize: number
+  createdAt: string
+}
+
+export type ProtoRpaDesignerWorkflowVersionInput = {
+  workflowId: string
+  name?: string
+  remark?: string
+  status?: ProtoRpaDesignerWorkflowVersionStatus
+  definitionJson: string
+  sourceVersionId?: string
+}
+
+export type ProtoRpaDesignerWorkflowSnapshot = {
+  workflowId: string
+  name: string
+  remark: string
+  definitionJson: string
+  createdAt: string
+  updatedAt: string
+}
+
+export type ProtoRpaDesignerWorkflowVersionRestoreResult = {
+  workflow: ProtoRpaDesignerWorkflowSnapshot | null
+  version: ProtoRpaDesignerWorkflowVersionItem | null
 }
 
 export async function openRpaDesignerWindow(workflowId = ''): Promise<boolean> {
@@ -448,6 +570,46 @@ export async function deleteRpaDesignerPlan(planId: string): Promise<boolean> {
   return decodeBrowserActionResponse(payload).ok
 }
 
+export async function listRpaDesignerWorkflowVersions(workflowId: string, limit = 20): Promise<ProtoRpaDesignerWorkflowVersionItem[]> {
+  const payload = await rpaDesignerProtoClient.request(
+    METHOD_RPA_DESIGNER_WORKFLOW_VERSION_LIST,
+    encodeRpaDesignerWorkflowVersionListRequest({ workflowId, limit }),
+  )
+  const parsed = parseDesignerJsonResponse<{ versions?: Partial<ProtoRpaDesignerWorkflowVersionItem>[] }>(payload, { versions: [] })
+  return Array.isArray(parsed.versions) ? parsed.versions.map(normalizeDesignerWorkflowVersion) : []
+}
+
+export async function saveRpaDesignerWorkflowVersion(input: ProtoRpaDesignerWorkflowVersionInput): Promise<ProtoRpaDesignerWorkflowVersionItem> {
+  const payload = await rpaDesignerProtoClient.request(
+    METHOD_RPA_DESIGNER_WORKFLOW_VERSION_SAVE,
+    encodeRpaDesignerWorkflowVersionSaveRequest(input),
+  )
+  return normalizeDesignerWorkflowVersion(parseDesignerJsonResponse<Partial<ProtoRpaDesignerWorkflowVersionItem>>(payload, {}))
+}
+
+export async function restoreRpaDesignerWorkflowVersion(workflowId: string, versionId: string): Promise<ProtoRpaDesignerWorkflowVersionRestoreResult> {
+  const payload = await rpaDesignerProtoClient.request(
+    METHOD_RPA_DESIGNER_WORKFLOW_VERSION_RESTORE,
+    encodeRpaDesignerWorkflowVersionRestoreRequest({ workflowId, versionId }),
+  )
+  const parsed = parseDesignerJsonResponse<{
+    workflow?: Partial<ProtoRpaDesignerWorkflowSnapshot>
+    version?: Partial<ProtoRpaDesignerWorkflowVersionItem>
+  }>(payload, {})
+  return {
+    workflow: parsed.workflow ? normalizeDesignerWorkflowSnapshot(parsed.workflow) : null,
+    version: parsed.version ? normalizeDesignerWorkflowVersion(parsed.version) : null,
+  }
+}
+
+export async function deleteRpaDesignerWorkflowVersion(versionId: string): Promise<boolean> {
+  const payload = await rpaDesignerProtoClient.request(
+    METHOD_RPA_DESIGNER_WORKFLOW_VERSION_DELETE,
+    encodeRpaDesignerWorkflowVersionIdRequest({ versionId }),
+  )
+  return decodeBrowserActionResponse(payload).ok
+}
+
 export function onRpaDesignerRunEvent(callback: (event: ProtoRpaDesignerRunEvent) => void): () => void {
   return rpaDesignerProtoClient.onEvent('rpa:designer:run-event', event => callback(decodeRpaDesignerRunEvent(event.payload)))
 }
@@ -474,6 +636,30 @@ export async function stopRpaElementSelector(profileId: string): Promise<ProtoRp
     encodeRpaDesignerProfileRequest({ profileId }),
   )
   return decodeRpaDesignerSessionInfo(payload)
+}
+
+export async function startRpaDesignerRecorder(profileId: string): Promise<ProtoRpaDesignerSessionInfo> {
+  const payload = await rpaDesignerProtoClient.request(
+    METHOD_RPA_DESIGNER_RECORDER_START,
+    encodeRpaDesignerProfileRequest({ profileId }),
+  )
+  return decodeRpaDesignerSessionInfo(payload)
+}
+
+export async function getRpaDesignerRecorderResult(profileId: string): Promise<ProtoRpaDesignerRecorderResult> {
+  const payload = await rpaDesignerProtoClient.request(
+    METHOD_RPA_DESIGNER_RECORDER_RESULT_GET,
+    encodeRpaDesignerProfileRequest({ profileId }),
+  )
+  return normalizeRpaDesignerRecorderResult(parseDesignerJsonResponse<Partial<ProtoRpaDesignerRecorderResult>>(payload, { active: false, events: [] }))
+}
+
+export async function stopRpaDesignerRecorder(profileId: string): Promise<ProtoRpaDesignerRecorderResult> {
+  const payload = await rpaDesignerProtoClient.request(
+    METHOD_RPA_DESIGNER_RECORDER_STOP,
+    encodeRpaDesignerProfileRequest({ profileId }),
+  )
+  return normalizeRpaDesignerRecorderResult(parseDesignerJsonResponse<Partial<ProtoRpaDesignerRecorderResult>>(payload, { active: false, events: [] }))
 }
 
 export function encodeRpaDesignerWindowOpenRequest(message: ProtoRpaDesignerWindowOpenInput): Uint8Array {
@@ -615,6 +801,35 @@ export function encodeRpaDesignerPlanIdRequest(message: { planId: string }): Uin
   return encodeStringField(1, message.planId)
 }
 
+export function encodeRpaDesignerWorkflowVersionListRequest(message: { workflowId: string; limit: number }): Uint8Array {
+  return concatBytes([
+    encodeStringField(1, message.workflowId),
+    encodeInt32Field(2, message.limit),
+  ])
+}
+
+export function encodeRpaDesignerWorkflowVersionSaveRequest(message: ProtoRpaDesignerWorkflowVersionInput): Uint8Array {
+  return concatBytes([
+    encodeStringField(1, message.workflowId),
+    encodeStringField(2, message.name || ''),
+    encodeStringField(3, message.remark || ''),
+    encodeStringField(4, message.status || 'draft'),
+    encodeStringField(5, message.definitionJson),
+    encodeStringField(6, message.sourceVersionId || ''),
+  ])
+}
+
+export function encodeRpaDesignerWorkflowVersionRestoreRequest(message: { workflowId: string; versionId: string }): Uint8Array {
+  return concatBytes([
+    encodeStringField(1, message.workflowId),
+    encodeStringField(2, message.versionId),
+  ])
+}
+
+export function encodeRpaDesignerWorkflowVersionIdRequest(message: { versionId: string }): Uint8Array {
+  return encodeStringField(1, message.versionId)
+}
+
 export function decodeRpaDesignerSessionInfo(payload: Uint8Array): ProtoRpaDesignerSessionInfo {
   const result: ProtoRpaDesignerSessionInfo = {
     profileId: '',
@@ -625,6 +840,7 @@ export function decodeRpaDesignerSessionInfo(payload: Uint8Array): ProtoRpaDesig
     title: '',
     connected: false,
     selectorActive: false,
+    recorderActive: false,
   }
 
   for (const field of readFields(payload)) {
@@ -662,6 +878,9 @@ export function decodeRpaDesignerSessionInfo(payload: Uint8Array): ProtoRpaDesig
         case 8:
           result.selectorActive = value !== 0
           break
+        case 9:
+          result.recorderActive = value !== 0
+          break
       }
     }
   }
@@ -680,8 +899,17 @@ export function decodeRpaElementSelectorResult(payload: Uint8Array): ProtoRpaEle
     frameUrl: '',
     pageUrl: '',
     pageTitle: '',
+    targetId: '',
+    targetUrl: '',
+    targetTitle: '',
+    targetType: '',
+    coordinateSpace: '',
     boundingRect: {},
     selectorCandidates: [],
+    framePath: [],
+    shadowPath: [],
+    selectorAction: {},
+    stabilityScore: 0,
   }
 
   for (const field of readFields(payload)) {
@@ -726,7 +954,35 @@ export function decodeRpaElementSelectorResult(payload: Uint8Array): ProtoRpaEle
         case 11:
           result.selectorCandidates = parseSelectorCandidates(text)
           break
+        case 12:
+          result.framePath = parseSelectorPathSegments(text)
+          break
+        case 13:
+          result.shadowPath = parseSelectorPathSegments(text)
+          break
+        case 14:
+          result.selectorAction = parseJsonRecord(text)
+          break
+        case 16:
+          result.targetId = text
+          break
+        case 17:
+          result.targetUrl = text
+          break
+        case 18:
+          result.targetTitle = text
+          break
+        case 19:
+          result.targetType = text
+          break
+        case 20:
+          result.coordinateSpace = text
+          break
       }
+    }
+
+    if (field.fieldNumber === 15 && field.wireType === WireType.Varint) {
+      result.stabilityScore = Number(decodeVarintField(field.value))
     }
   }
 
@@ -919,6 +1175,146 @@ function normalizeDesignerPlan(value: Partial<ProtoRpaDesignerPlan>): ProtoRpaDe
   }
 }
 
+function normalizeDesignerWorkflowVersion(value: Partial<ProtoRpaDesignerWorkflowVersionItem>): ProtoRpaDesignerWorkflowVersionItem {
+  const status = value.status === 'published' || value.status === 'restored' ? value.status : 'draft'
+  return {
+    versionId: typeof value.versionId === 'string' ? value.versionId : '',
+    workflowId: typeof value.workflowId === 'string' ? value.workflowId : '',
+    versionNo: Number(value.versionNo || 0),
+    name: typeof value.name === 'string' ? value.name : '',
+    remark: typeof value.remark === 'string' ? value.remark : '',
+    status,
+    definitionJson: typeof value.definitionJson === 'string' ? value.definitionJson : '{}',
+    sourceVersionId: typeof value.sourceVersionId === 'string' ? value.sourceVersionId : '',
+    nodeCount: Number(value.nodeCount || 0),
+    edgeCount: Number(value.edgeCount || 0),
+    definitionSize: Number(value.definitionSize || 0),
+    createdAt: typeof value.createdAt === 'string' ? value.createdAt : '',
+  }
+}
+
+function normalizeDesignerWorkflowSnapshot(value: Partial<ProtoRpaDesignerWorkflowSnapshot>): ProtoRpaDesignerWorkflowSnapshot {
+  return {
+    workflowId: typeof value.workflowId === 'string' ? value.workflowId : '',
+    name: typeof value.name === 'string' ? value.name : '',
+    remark: typeof value.remark === 'string' ? value.remark : '',
+    definitionJson: typeof value.definitionJson === 'string' ? value.definitionJson : '{}',
+    createdAt: typeof value.createdAt === 'string' ? value.createdAt : '',
+    updatedAt: typeof value.updatedAt === 'string' ? value.updatedAt : '',
+  }
+}
+
+function normalizeRpaDesignerRecorderResult(value: Partial<ProtoRpaDesignerRecorderResult>): ProtoRpaDesignerRecorderResult {
+  const events = Array.isArray(value.events) ? value.events.map(normalizeRpaDesignerRecorderEvent).filter(event => event.type) : []
+  return {
+    active: Boolean(value.active),
+    events,
+  }
+}
+
+function normalizeRpaDesignerRecorderEvent(value: unknown): ProtoRpaDesignerRecorderEvent {
+  const raw = value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
+  return {
+    id: typeof raw.id === 'string' ? raw.id : '',
+    type: typeof raw.type === 'string' ? raw.type : '',
+    timestamp: typeof raw.timestamp === 'string' ? raw.timestamp : '',
+    url: typeof raw.url === 'string' ? raw.url : '',
+    title: typeof raw.title === 'string' ? raw.title : '',
+    targetId: typeof raw.targetId === 'string' ? raw.targetId : '',
+    targetUrl: typeof raw.targetUrl === 'string' ? raw.targetUrl : '',
+    targetTitle: typeof raw.targetTitle === 'string' ? raw.targetTitle : '',
+    targetType: typeof raw.targetType === 'string' ? raw.targetType : '',
+    coordinateSpace: typeof raw.coordinateSpace === 'string' ? raw.coordinateSpace : '',
+    frameOffset: raw.frameOffset && typeof raw.frameOffset === 'object' && !Array.isArray(raw.frameOffset)
+      ? raw.frameOffset as ProtoRpaElementSelectorPathSegment
+      : {},
+    attributes: normalizeRecorderAttributes(raw.attributes),
+    boundingRect: normalizeRecorderRect(raw.boundingRect),
+    selectorCandidates: normalizeRecorderSelectorCandidates(raw.selectorCandidates),
+    selectorAction: raw.selectorAction && typeof raw.selectorAction === 'object' && !Array.isArray(raw.selectorAction)
+      ? raw.selectorAction as Record<string, unknown>
+      : {},
+    tagName: typeof raw.tagName === 'string' ? raw.tagName : '',
+    text: typeof raw.text === 'string' ? raw.text : '',
+    selector: typeof raw.selector === 'string' ? raw.selector : '',
+    cssSelector: typeof raw.cssSelector === 'string' ? raw.cssSelector : '',
+    xpath: typeof raw.xpath === 'string' ? raw.xpath : '',
+    findBy: typeof raw.findBy === 'string' ? raw.findBy : '',
+    value: typeof raw.value === 'string' ? raw.value : '',
+    valueMasked: Boolean(raw.valueMasked),
+    inputType: typeof raw.inputType === 'string' ? raw.inputType : '',
+    checked: typeof raw.checked === 'boolean' ? raw.checked : false,
+    selectedIndex: raw.selectedIndex === undefined || raw.selectedIndex === null ? -1 : Number(raw.selectedIndex),
+    scrollX: Number(raw.scrollX || 0),
+    scrollY: Number(raw.scrollY || 0),
+    key: typeof raw.key === 'string' ? raw.key : '',
+    code: typeof raw.code === 'string' ? raw.code : '',
+    rawKey: typeof raw.rawKey === 'string' ? raw.rawKey : '',
+    location: Number(raw.location || 0),
+    keyCode: Number(raw.keyCode || 0),
+    ctrlKey: Boolean(raw.ctrlKey),
+    altKey: Boolean(raw.altKey),
+    shiftKey: Boolean(raw.shiftKey),
+    metaKey: Boolean(raw.metaKey),
+    href: typeof raw.href === 'string' ? raw.href : '',
+    downloadName: typeof raw.downloadName === 'string' ? raw.downloadName : '',
+    downloadGuid: typeof raw.downloadGuid === 'string' ? raw.downloadGuid : '',
+    downloadSource: typeof raw.downloadSource === 'string' ? raw.downloadSource : '',
+    downloadState: typeof raw.downloadState === 'string' ? raw.downloadState : '',
+    receivedBytes: Number(raw.receivedBytes || 0),
+    totalBytes: Number(raw.totalBytes || 0),
+    completedAt: typeof raw.completedAt === 'string' ? raw.completedAt : '',
+    target: typeof raw.target === 'string' ? raw.target : '',
+    fullPage: Boolean(raw.fullPage),
+    captureActiveTab: raw.captureActiveTab === undefined ? true : Boolean(raw.captureActiveTab),
+    framePath: Array.isArray(raw.framePath)
+      ? raw.framePath.map(item => item && typeof item === 'object' && !Array.isArray(item) ? item as ProtoRpaElementSelectorPathSegment : {}).filter(item => Object.keys(item).length > 0)
+      : [],
+    shadowPath: Array.isArray(raw.shadowPath)
+      ? raw.shadowPath.map(item => item && typeof item === 'object' && !Array.isArray(item) ? item as ProtoRpaElementSelectorPathSegment : {}).filter(item => Object.keys(item).length > 0)
+      : [],
+  }
+}
+
+function normalizeRecorderAttributes(value: unknown): Record<string, string> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, typeof item === 'string' ? item : String(item ?? '')]))
+}
+
+function normalizeRecorderRect(value: unknown): Record<string, number | string> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  const out: Record<string, number | string> = {}
+  Object.entries(value).forEach(([key, item]) => {
+    if (typeof item === 'number' || typeof item === 'string') out[key] = item
+  })
+  return out
+}
+
+function normalizeRecorderSelectorCandidates(value: unknown): ProtoRpaElementSelectorCandidate[] {
+  if (!Array.isArray(value)) return []
+  return value.map(item => {
+    const raw = item && typeof item === 'object' && !Array.isArray(item) ? item as Record<string, unknown> : {}
+    return {
+      kind: typeof raw.kind === 'string' ? raw.kind : '',
+      label: typeof raw.label === 'string' ? raw.label : '',
+      selector: typeof raw.selector === 'string' ? raw.selector : '',
+      count: Number(raw.count || 0),
+      rects: Array.isArray(raw.rects)
+        ? raw.rects.map(rect => normalizeRecorderRect(rect))
+        : [],
+      score: Number(raw.score || 0),
+      stability: typeof raw.stability === 'string' ? raw.stability : '',
+      framePath: Array.isArray(raw.framePath)
+        ? raw.framePath.map(item => item && typeof item === 'object' && !Array.isArray(item) ? item as ProtoRpaElementSelectorPathSegment : {})
+        : [],
+      shadowPath: Array.isArray(raw.shadowPath)
+        ? raw.shadowPath.map(item => item && typeof item === 'object' && !Array.isArray(item) ? item as ProtoRpaElementSelectorPathSegment : {})
+        : [],
+      selectorAction: raw.selectorAction && typeof raw.selectorAction === 'object' && !Array.isArray(raw.selectorAction) ? raw.selectorAction as Record<string, unknown> : {},
+    }
+  }).filter(item => item.selector)
+}
+
 function parseDesignerJsonResponse<T>(payload: Uint8Array, fallback: T): T {
   let resultJson = ''
   for (const field of readFields(payload)) {
@@ -990,6 +1386,30 @@ function parseBoundingRect(text: string): Record<string, number | string> {
   }
 }
 
+function parseJsonRecord(text: string): Record<string, unknown> {
+  if (!text) return {}
+  try {
+    const value = JSON.parse(text)
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+    return value as Record<string, unknown>
+  } catch {
+    return {}
+  }
+}
+
+function parseSelectorPathSegments(text: string): ProtoRpaElementSelectorPathSegment[] {
+  if (!text) return []
+  try {
+    const value = JSON.parse(text)
+    if (!Array.isArray(value)) return []
+    return value
+      .map(item => item && typeof item === 'object' && !Array.isArray(item) ? item as ProtoRpaElementSelectorPathSegment : {})
+      .filter(item => Object.keys(item).length > 0)
+  } catch {
+    return []
+  }
+}
+
 function parseSelectorCandidates(text: string): ProtoRpaElementSelectorCandidate[] {
   if (!text) return []
   try {
@@ -1005,6 +1425,15 @@ function parseSelectorCandidates(text: string): ProtoRpaElementSelectorCandidate
         rects: Array.isArray(raw.rects)
           ? raw.rects.map(rect => rect && typeof rect === 'object' && !Array.isArray(rect) ? rect as Record<string, number | string> : {})
           : [],
+        score: Number(raw.score || 0),
+        stability: typeof raw.stability === 'string' ? raw.stability : '',
+        framePath: Array.isArray(raw.framePath)
+          ? raw.framePath.map(item => item && typeof item === 'object' && !Array.isArray(item) ? item as ProtoRpaElementSelectorPathSegment : {})
+          : [],
+        shadowPath: Array.isArray(raw.shadowPath)
+          ? raw.shadowPath.map(item => item && typeof item === 'object' && !Array.isArray(item) ? item as ProtoRpaElementSelectorPathSegment : {})
+          : [],
+        selectorAction: raw.selectorAction && typeof raw.selectorAction === 'object' && !Array.isArray(raw.selectorAction) ? raw.selectorAction as Record<string, unknown> : {},
       }
     }).filter(item => item.selector)
   } catch {

@@ -868,6 +868,7 @@ func fetchPageWebSocketTargets(debugPort int) ([]windowSyncTarget, error) {
 		}
 		out = append(out, windowSyncTarget{
 			Id:           strings.TrimSpace(target.Id),
+			Type:         strings.TrimSpace(target.Type),
 			Title:        strings.TrimSpace(target.Title),
 			Url:          strings.TrimSpace(target.Url),
 			Attached:     target.Attached,
@@ -884,6 +885,7 @@ func fetchPageWebSocketTargets(debugPort int) ([]windowSyncTarget, error) {
 		}
 		out = append(out, windowSyncTarget{
 			Id:           strings.TrimSpace(target.Id),
+			Type:         strings.TrimSpace(target.Type),
 			Title:        strings.TrimSpace(target.Title),
 			Url:          strings.TrimSpace(target.Url),
 			Attached:     target.Attached,

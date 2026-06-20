@@ -3,8 +3,14 @@ package backend
 import (
 	"ant-chrome/backend/internal/database"
 	"ant-chrome/backend/internal/rpa"
+	"archive/zip"
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -39,6 +45,148 @@ func TestRpaDesignerEvaluateConditionGroupsValueComparison(t *testing.T) {
 	}
 	if !result.Match {
 		t.Fatalf("expected condition group to match, details=%v", result.Details)
+	}
+}
+
+func TestRpaDesignerWorkflowCallConfigMapsAutomaExecWorkflowOptions(t *testing.T) {
+	config := rpaDesignerWorkflowCallConfig(map[string]any{
+		"id":      "workflow-child",
+		"refKey":  "child-result",
+		"data":    map[string]any{"sku": "SKU-1"},
+		"ignored": "",
+	})
+
+	if got := stringFromAny(config["workflowId"]); got != "workflow-child" {
+		t.Fatalf("expected workflowId from id, got %q", got)
+	}
+	if got := stringFromAny(config["executeId"]); got != "child-result" {
+		t.Fatalf("expected executeId from refKey, got %q", got)
+	}
+	if data := anyMapFromAny(config["data"]); data["sku"] != "SKU-1" {
+		t.Fatalf("expected data payload to be preserved, got %#v", config["data"])
+	}
+}
+
+func TestRpaDesignerMapListAcceptsTypedMapSlice(t *testing.T) {
+	calls := rpaDesignerMapList([]map[string]any{
+		{"workflowId": "workflow-a"},
+		{"workflowId": "workflow-b"},
+	})
+
+	if len(calls) != 2 || stringFromAny(calls[1]["workflowId"]) != "workflow-b" {
+		t.Fatalf("expected typed workflow call slice to be preserved, got %#v", calls)
+	}
+}
+
+func TestRpaDesignerJavaScriptCodeExpressionSupportsAutomaFetchResourceObject(t *testing.T) {
+	script := rpaDesignerJavaScriptCodeExpression(map[string]any{
+		"code": "return automaFetch('json', { url: 'https://example.test/api', method: 'POST' })",
+	})
+
+	for _, needle := range []string{
+		"automaFetch resource.url is required",
+		"const response = await fetch(url, request)",
+		`validType.has(type)`,
+	} {
+		if !strings.Contains(script, needle) {
+			t.Fatalf("javascript code expression missing %q", needle)
+		}
+	}
+}
+
+func TestRpaDesignerJavaScriptCodeExpressionUsesAutomaRefDataAndNextBlockSemantics(t *testing.T) {
+	script := rpaDesignerJavaScriptCodeExpression(map[string]any{
+		"code": "automaNextBlock({ ok: true }, false); return automaRefData('last', '$last.total')",
+	})
+
+	for _, needle := range []string{
+		"function findData",
+		`textPath.startsWith("$last")`,
+		"nextPayloads: nextCalls.map((item) => item.data)",
+		"nextBlocks: nextCalls",
+		"insert: insert !== false",
+		"workflow: refData.workflow",
+		"globalData: refData.globalData",
+	} {
+		if !strings.Contains(script, needle) {
+			t.Fatalf("javascript code expression missing %q", needle)
+		}
+	}
+}
+
+func TestRpaDesignerJavaScriptRefDataIncludesAutomaReferenceDomains(t *testing.T) {
+	runCtx := &rpaDesignerRunContext{
+		WorkflowID: "workflow-main",
+		Variables: map[string]interface{}{
+			"keyword":       "phone",
+			"__globalData":  map[string]interface{}{"tenant": "cn"},
+			"__dataColumns": []interface{}{"name", "price"},
+			"__table":       []interface{}{map[string]interface{}{"name": "item-a"}},
+			"__workflows":   map[string]interface{}{"child": map[string]interface{}{"ok": true}},
+		},
+		LastOutput: map[string]interface{}{"total": 2},
+	}
+
+	refData := rpaDesignerJavaScriptRefData(runCtx)
+	if stringFromAny(anyMapFromAny(refData["workflow"])["workflowId"]) != "workflow-main" {
+		t.Fatalf("workflow refData missing workflow id: %#v", refData["workflow"])
+	}
+	if anyMapFromAny(refData["globalData"])["tenant"] != "cn" {
+		t.Fatalf("globalData refData missing tenant: %#v", refData["globalData"])
+	}
+	if len(anySliceFromAny(refData["dataColumns"])) != 2 {
+		t.Fatalf("dataColumns refData missing columns: %#v", refData["dataColumns"])
+	}
+	if len(rpaDesignerTableFromAny(refData["table"])) != 1 {
+		t.Fatalf("table refData missing rows: %#v", refData["table"])
+	}
+	if anyMapFromAny(refData["workflows"])["child"] == nil {
+		t.Fatalf("workflows refData missing child result: %#v", refData["workflows"])
+	}
+}
+
+func TestRpaDesignerCreateElementExpressionIncludesAutomaHelpers(t *testing.T) {
+	script := rpaDesignerCreateElementExpression(map[string]any{
+		"selector":   "body",
+		"javascript": "automaSetVariable('created', true); automaExecWorkflow({ id: 'child' })",
+		"__refData":  map[string]any{"variables": map[string]any{"seed": "ok"}},
+	})
+
+	for _, needle := range []string{
+		"function automaSetVariable",
+		"function automaRefData",
+		"function automaExecWorkflow",
+		"assignedVariables",
+		"workflowCalls",
+		`Function("target", "config", "automaSetVariable", "automaRefData", "automaExecWorkflow", javascript)`,
+		"Trace Designer 会在当前创建元素节点结束后执行该子 workflow",
+	} {
+		if !strings.Contains(script, needle) {
+			t.Fatalf("create element expression missing %q", needle)
+		}
+	}
+}
+
+func TestRpaDesignerChildWorkflowVariablesAcceptAutomaExecWorkflowPayload(t *testing.T) {
+	runCtx := &rpaDesignerRunContext{
+		Variables: map[string]interface{}{
+			"tenant":       "parent",
+			"__globalData": map[string]interface{}{"region": "us"},
+		},
+	}
+	vars := rpaDesignerChildWorkflowVariables(map[string]any{
+		"variables":           map[string]any{"orderId": "A-100"},
+		"data":                map[string]any{"sku": "SKU-1"},
+		"globalData":          map[string]any{"region": "cn", "locale": "zh-CN"},
+		"insertAllGlobalData": true,
+	}, runCtx)
+
+	if vars["orderId"] != "A-100" || vars["sku"] != "SKU-1" {
+		t.Fatalf("expected variables/data payload to be merged, got %#v", vars)
+	}
+	globalData := anyMapFromAny(vars["__globalData"])
+	if globalData["region"] != "cn" || globalData["locale"] != "zh-CN" {
+		t.Fatalf("expected explicit globalData to override parent values, got %#v", globalData)
 	}
 }
 
@@ -95,6 +243,453 @@ func TestNormalizeRpaDesignerStorageBuildsAllVariables(t *testing.T) {
 	}
 	if globalData, ok := restored["__globalData"].(map[string]interface{}); !ok || globalData["tenant"] != "demo" {
 		t.Fatalf("restored variables missing __globalData: %#v", restored)
+	}
+}
+
+func TestRpaDesignerFrameOffsetSynthesizesSelectorCoordinates(t *testing.T) {
+	result := &RpaElementSelectorResult{
+		Picked:          true,
+		FrameURL:        "https://pay.example.test/form",
+		PageURL:         "https://pay.example.test/form",
+		PageTitle:       "Frame",
+		CoordinateSpace: "target-viewport",
+		BoundingRect: map[string]any{
+			"x":       10.0,
+			"y":       20.0,
+			"left":    10.0,
+			"top":     20.0,
+			"right":   50.0,
+			"bottom":  70.0,
+			"centerX": 30.0,
+			"centerY": 45.0,
+		},
+		SelectorCandidates: []map[string]any{
+			{
+				"selector": ".pay",
+				"rects": []any{
+					map[string]any{
+						"left":    12.0,
+						"top":     22.0,
+						"right":   42.0,
+						"bottom":  62.0,
+						"centerX": 27.0,
+						"centerY": 42.0,
+					},
+				},
+				"selectorAction": map[string]any{
+					"clickPoint": map[string]any{"x": 27.0, "y": 42.0},
+				},
+			},
+		},
+		SelectorAction: map[string]any{
+			"clickPoint": map[string]any{"x": 30.0, "y": 45.0},
+		},
+	}
+	offset := rpaDesignerFrameViewportOffset{
+		Matched:       true,
+		X:             100,
+		Y:             200,
+		Width:         640,
+		Height:        480,
+		ParentScrollX: 5,
+		ParentScrollY: 7,
+		FrameID:       "frame-1",
+		FrameURL:      "https://pay.example.test/form",
+		ParentURL:     "https://shop.example.test/checkout",
+		ParentTitle:   "Checkout",
+		Selector:      "iframe[name=\"pay\"]",
+		Src:           "https://pay.example.test/form",
+		Source:        "test",
+	}
+
+	rpaDesignerApplyFrameOffsetToSelectorResult(result, offset)
+
+	if result.CoordinateSpace != "top-page-viewport" {
+		t.Fatalf("coordinate space not synthesized: %#v", result.CoordinateSpace)
+	}
+	if result.PageURL != "https://shop.example.test/checkout" || result.PageTitle != "Checkout" {
+		t.Fatalf("parent page metadata not applied: url=%s title=%s", result.PageURL, result.PageTitle)
+	}
+	if got := floatFromAny(result.BoundingRect["left"]); got != 110 {
+		t.Fatalf("expected synthesized left 110, got %v", got)
+	}
+	if got := floatFromAny(result.BoundingRect["pageX"]); got != 115 {
+		t.Fatalf("expected synthesized pageX 115, got %v", got)
+	}
+	if got := stringFromAny(result.BoundingRect["coordinateSpace"]); got != "top-page-viewport" {
+		t.Fatalf("bounding rect missing coordinate space: %#v", result.BoundingRect)
+	}
+	if len(result.FramePath) != 1 || stringFromAny(result.FramePath[0]["selector"]) != "iframe[name=\"pay\"]" {
+		t.Fatalf("frame path not synthesized: %#v", result.FramePath)
+	}
+	rects := anyMapSliceFromAny(result.SelectorCandidates[0]["rects"])
+	if len(rects) != 1 || floatFromAny(rects[0]["left"]) != 112 {
+		t.Fatalf("candidate rects not offset: %#v", rects)
+	}
+	action := anyMapFromAny(result.SelectorAction)
+	clickPoint := anyMapFromAny(action["clickPoint"])
+	if floatFromAny(clickPoint["x"]) != 130 || floatFromAny(clickPoint["pageX"]) != 135 {
+		t.Fatalf("selector action click point not offset: %#v", clickPoint)
+	}
+}
+
+func TestRpaDesignerExecutionConfigUsesSelectorTargetProvenance(t *testing.T) {
+	config := map[string]any{
+		"selector": ".pay",
+		"lastSelectorPick": map[string]any{
+			"target": map[string]any{
+				"targetId":  "iframe-target-1",
+				"targetUrl": "https://pay.example.test/form",
+			},
+		},
+	}
+
+	if got := rpaDesignerSelectorTargetIDFromConfig(config); got != "iframe-target-1" {
+		t.Fatalf("unexpected target id: %q", got)
+	}
+	if got := rpaDesignerSelectorTargetURLFromConfig(config); got != "https://pay.example.test/form" {
+		t.Fatalf("unexpected target url: %q", got)
+	}
+	if !rpaDesignerConfigHasFrameContext(config) {
+		t.Fatalf("selector target should be treated as frame-aware context")
+	}
+}
+
+func TestRpaDesignerTargetURLCandidatesIncludeFramePathFallback(t *testing.T) {
+	config := map[string]any{
+		"selectorTarget": map[string]any{
+			"targetUrl": "https://pay.example.test/form#step-1",
+			"pageUrl":   "https://shop.example.test/checkout",
+		},
+		"framePath": []map[string]any{
+			{"selector": "iframe[name='pay']", "frameUrl": "https://pay.example.test/form#step-2"},
+			{"selector": "iframe[name='inner']", "src": "https://inner.example.test/card"},
+		},
+	}
+
+	candidates := rpaDesignerSelectorTargetURLCandidatesFromConfig(config)
+	if len(candidates) < 3 {
+		t.Fatalf("expected target and frame path URL candidates, got %#v", candidates)
+	}
+	if candidates[0] != "https://pay.example.test/form#step-1" {
+		t.Fatalf("target URL should stay first, got %#v", candidates)
+	}
+	if candidates[1] != "https://shop.example.test/checkout" {
+		t.Fatalf("page URL should be preserved after target URL, got %#v", candidates)
+	}
+	if candidates[2] != "https://pay.example.test/form#step-2" {
+		t.Fatalf("frame path URL should be used as fallback, got %#v", candidates)
+	}
+}
+
+func TestRpaDesignerFindTargetByURLCandidatesHandlesStaleTargetId(t *testing.T) {
+	targets := []windowSyncTarget{
+		{Id: "page-1", Type: "page", Url: "https://shop.example.test/checkout"},
+		{Id: "iframe-new", Type: "iframe", Url: "https://pay.example.test/form#step-2", BrowserSession: true},
+	}
+	candidates := []string{"https://pay.example.test/form#step-1"}
+
+	target, matchedURL, ok := rpaDesignerFindTargetByURLCandidates(targets, candidates)
+	if !ok {
+		t.Fatalf("expected URL fallback to match target")
+	}
+	if target.Id != "iframe-new" || matchedURL != "https://pay.example.test/form#step-1" {
+		t.Fatalf("unexpected fallback target=%#v matchedURL=%s", target, matchedURL)
+	}
+}
+
+func TestRpaDesignerApplySelectorProbeMatchUsesCandidateFallback(t *testing.T) {
+	config := map[string]any{
+		"selector": "#old-pay-button",
+		"findBy":   "cssSelector",
+	}
+	output := map[string]interface{}{
+		"ok":             true,
+		"found":          true,
+		"selector":       "[data-testid='pay']",
+		"findBy":         "cssSelector",
+		"fallbackUsed":   true,
+		"source":         "candidate",
+		"candidateIndex": 2,
+		"candidateLabel": "data-testid",
+		"framePath": []any{
+			map[string]any{"selector": "iframe[name='checkout']", "frameUrl": "https://pay.example.test/frame"},
+		},
+		"shadowPath": []any{
+			map[string]any{"hostSelector": "payment-widget"},
+		},
+		"selectorAction": map[string]any{"actionHint": "click"},
+	}
+
+	rpaDesignerApplySelectorProbeMatch(config, output)
+
+	if got := stringFromAny(config["selector"]); got != "[data-testid='pay']" {
+		t.Fatalf("selector was not updated from fallback: %#v", config)
+	}
+	if got := stringFromAny(config["selectorFallbackOriginal"]); got != "#old-pay-button" {
+		t.Fatalf("original selector not preserved: %#v", config)
+	}
+	if !boolFromAny(config["selectorFallbackUsed"]) || intFromAny(config["selectorFallbackIndex"]) != 2 {
+		t.Fatalf("fallback metadata missing: %#v", config)
+	}
+	if len(anyMapSliceFromAny(config["framePath"])) != 1 || len(anyMapSliceFromAny(config["shadowPath"])) != 1 {
+		t.Fatalf("fallback path metadata not applied: %#v", config)
+	}
+	if stringFromAny(anyMapFromAny(config["selectorAction"])["actionHint"]) != "click" {
+		t.Fatalf("selector action not applied: %#v", config)
+	}
+}
+
+func TestRpaDesignerApplySelectorProbeMatchClearsStaleFramePath(t *testing.T) {
+	config := map[string]any{
+		"selector":  "#old",
+		"findBy":    "cssSelector",
+		"framePath": []map[string]any{{"selector": "iframe[name='stale']"}},
+	}
+	output := map[string]interface{}{
+		"ok":             true,
+		"found":          true,
+		"selector":       "[data-testid='top-level']",
+		"findBy":         "cssSelector",
+		"fallbackUsed":   true,
+		"source":         "lastSelectorRepairPick",
+		"candidateIndex": -1,
+		"framePath":      []any{},
+		"shadowPath":     []any{},
+	}
+
+	rpaDesignerApplySelectorProbeMatch(config, output)
+
+	if got := len(anyMapSliceFromAny(config["framePath"])); got != 0 {
+		t.Fatalf("stale frame path should be cleared by top-level fallback, got %#v", config["framePath"])
+	}
+	if got := len(anyMapSliceFromAny(config["shadowPath"])); got != 0 {
+		t.Fatalf("stale shadow path should be cleared by top-level fallback, got %#v", config["shadowPath"])
+	}
+	if stringFromAny(config["selectorFallbackSource"]) != "lastSelectorRepairPick" {
+		t.Fatalf("fallback source not preserved: %#v", config)
+	}
+}
+
+func TestRpaDesignerAttachFrameAwareOutputAddsSelectorFallbackSummary(t *testing.T) {
+	config := map[string]any{
+		"selector":                 "[data-testid='pay']",
+		"findBy":                   "cssSelector",
+		"selectorFallbackUsed":     true,
+		"selectorFallbackOriginal": "#old-pay-button",
+		"selectorFallbackSource":   "candidate",
+		"selectorFallbackIndex":    1,
+		"selectorFallbackLabel":    "data-testid",
+		"framePath":                []map[string]any{{"selector": "iframe[name='checkout']"}},
+	}
+	output := rpaDesignerAttachFrameAwareOutput(map[string]interface{}{"ok": true}, map[string]interface{}{
+		"frameAware":    true,
+		"targetMatched": "target-url",
+		"__execConfig":  config,
+	})
+	frameAware := anyMapFromAny(output["frameAware"])
+	if _, leaked := frameAware["__execConfig"]; leaked {
+		t.Fatalf("internal exec config leaked into frameAware output: %#v", frameAware)
+	}
+	fallback := anyMapFromAny(frameAware["selectorFallback"])
+	if !boolFromAny(fallback["used"]) || stringFromAny(fallback["originalSelector"]) != "#old-pay-button" {
+		t.Fatalf("selector fallback summary missing: %#v", frameAware)
+	}
+	if intFromAny(fallback["framePathDepth"]) != 1 {
+		t.Fatalf("fallback frame depth missing: %#v", fallback)
+	}
+}
+
+func TestRpaDesignerConfigForResolvedIframeTargetTrimsParentFramePath(t *testing.T) {
+	config := map[string]any{
+		"selector": "#pay",
+		"framePath": []map[string]any{
+			{"selector": "iframe[src*='pay']", "source": "cdp-frame-owner", "coordinateSpace": "top-page-viewport"},
+			{"selector": "iframe[name='inner']"},
+		},
+		"selectorCandidates": []map[string]any{
+			{
+				"selector": ".candidate",
+				"framePath": []map[string]any{
+					{"selector": "iframe[src*='pay']", "source": "cdp-frame-owner", "coordinateSpace": "top-page-viewport"},
+					{"selector": "iframe[name='inner']"},
+				},
+			},
+		},
+		"lastSelectorPick": map[string]any{
+			"framePath": []map[string]any{
+				{"selector": "iframe[src*='pay']", "source": "runtime-iframe-scan", "coordinateSpace": "top-page-viewport"},
+				{"selector": "iframe[name='inner']"},
+			},
+		},
+		"lastSelectorRepair": map[string]any{
+			"pick": map[string]any{
+				"framePath": []map[string]any{
+					{"selector": "iframe[src*='pay']", "source": "cdp-frame-owner", "coordinateSpace": "top-page-viewport"},
+					{"selector": "iframe[name='inner-repair']"},
+				},
+			},
+		},
+		"selectorRepairHistory": []map[string]any{
+			{
+				"pick": map[string]any{
+					"framePath": []map[string]any{
+						{"selector": "iframe[src*='pay']", "source": "cdp-frame-owner", "coordinateSpace": "top-page-viewport"},
+						{"selector": "iframe[name='inner-history']"},
+					},
+				},
+			},
+		},
+	}
+
+	trimmed := rpaDesignerConfigForResolvedTarget(config, windowSyncTarget{Type: "iframe"})
+	framePath := anyMapSliceFromAny(trimmed["framePath"])
+	if len(framePath) != 1 || stringFromAny(framePath[0]["selector"]) != "iframe[name='inner']" {
+		t.Fatalf("top-level iframe segment was not trimmed: %#v", framePath)
+	}
+	nested := anyMapFromAny(trimmed["lastSelectorPick"])
+	nestedPath := anyMapSliceFromAny(nested["framePath"])
+	if len(nestedPath) != 1 || stringFromAny(nestedPath[0]["selector"]) != "iframe[name='inner']" {
+		t.Fatalf("nested iframe segment was not trimmed: %#v", nestedPath)
+	}
+	candidates := anyMapSliceFromAny(trimmed["selectorCandidates"])
+	candidatePath := anyMapSliceFromAny(candidates[0]["framePath"])
+	if len(candidatePath) != 1 || stringFromAny(candidatePath[0]["selector"]) != "iframe[name='inner']" {
+		t.Fatalf("candidate frame path was not trimmed: %#v", candidatePath)
+	}
+	repairPick := anyMapFromAny(anyMapFromAny(trimmed["lastSelectorRepair"])["pick"])
+	repairPath := anyMapSliceFromAny(repairPick["framePath"])
+	if len(repairPath) != 1 || stringFromAny(repairPath[0]["selector"]) != "iframe[name='inner-repair']" {
+		t.Fatalf("repair pick frame path was not trimmed: %#v", repairPath)
+	}
+	history := anyMapSliceFromAny(trimmed["selectorRepairHistory"])
+	historyPick := anyMapFromAny(history[0]["pick"])
+	historyPath := anyMapSliceFromAny(historyPick["framePath"])
+	if len(historyPath) != 1 || stringFromAny(historyPath[0]["selector"]) != "iframe[name='inner-history']" {
+		t.Fatalf("repair history frame path was not trimmed: %#v", historyPath)
+	}
+}
+
+func TestRpaDesignerDOMHelpersIncludeFrameAndShadowResolvers(t *testing.T) {
+	script := rpaDesignerDOMHelpersScript()
+	for _, needle := range []string{"function rootContext", "framePath", "shadowPath", "findFrameElement", "host.shadowRoot", "segmentNumber", "bestScore", "lastSelectorRepair.pick", "selectorRepairHistory"} {
+		if !strings.Contains(script, needle) {
+			t.Fatalf("DOM helper missing %q", needle)
+		}
+	}
+}
+
+func TestRpaDesignerSelectorProbeExpressionIncludesCandidateFallback(t *testing.T) {
+	script := rpaDesignerSelectorProbeExpression(map[string]any{
+		"selector": "#old",
+		"selectorCandidates": []map[string]any{
+			{"kind": "cssSelector", "selector": "[data-testid='new']"},
+		},
+	})
+	for _, needle := range []string{"selectorProbeConfigs", "fallbackUsed", "candidateLabel", "rootContext", "selectorRepairHistory", "lastSelectorRepairPick", "hasOwnProperty.call(candidate, \"framePath\")", "__framePathOverride", "matchedFramePath", "selectorRepairHistoryPickCandidates"} {
+		if !strings.Contains(script, needle) {
+			t.Fatalf("selector probe expression missing %q", needle)
+		}
+	}
+}
+
+func TestRpaDesignerSelectorContextUsesRepairHistoryForTargetFallback(t *testing.T) {
+	config := map[string]any{
+		"selector": "#old",
+		"lastSelectorRepair": map[string]any{
+			"pick": map[string]any{
+				"selector": "#repair",
+				"target": map[string]any{
+					"targetId":  "repair-target",
+					"targetUrl": "https://pay.example.test/repaired#step-1",
+				},
+				"framePath": []map[string]any{
+					{"selector": "iframe[name='pay']", "frameUrl": "https://pay.example.test/repaired#step-2"},
+				},
+			},
+		},
+		"selectorRepairHistory": []map[string]any{
+			{
+				"pick": map[string]any{
+					"selector": "#history",
+					"target": map[string]any{
+						"targetUrl": "https://pay.example.test/history",
+					},
+					"selectorCandidates": []map[string]any{
+						{
+							"selector": "[data-testid='history']",
+							"framePath": []map[string]any{
+								{"selector": "iframe[name='history']", "frameUrl": "https://history.example.test/frame"},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	if got := rpaDesignerSelectorTargetIDFromConfig(config); got != "repair-target" {
+		t.Fatalf("repair target id should be used, got %q", got)
+	}
+	if got := rpaDesignerSelectorTargetSourceFromConfig(config); got != "lastSelectorRepairPick" {
+		t.Fatalf("repair pick should be reported as target source, got %q", got)
+	}
+	candidates := rpaDesignerSelectorTargetURLCandidatesFromConfig(config)
+	for _, want := range []string{
+		"https://pay.example.test/repaired#step-1",
+		"https://pay.example.test/repaired#step-2",
+		"https://pay.example.test/history",
+		"https://history.example.test/frame",
+	} {
+		if !stringSliceContains(candidates, want) {
+			t.Fatalf("missing URL candidate %s in %#v", want, candidates)
+		}
+	}
+	if !rpaDesignerConfigHasFrameContext(config) {
+		t.Fatalf("repair path should be treated as frame-aware context")
+	}
+}
+
+func TestRpaDesignerFrameOffsetDecoratesRecorderEvent(t *testing.T) {
+	event := map[string]any{
+		"type":      "click",
+		"framePath": []any{map[string]any{"inaccessible": true}},
+	}
+	offset := rpaDesignerFrameViewportOffset{
+		Matched:   true,
+		X:         80,
+		Y:         120,
+		FrameID:   "frame-rec",
+		FrameURL:  "https://frame.example.test",
+		Selector:  "#frame",
+		Source:    "test",
+		ParentURL: "https://parent.example.test",
+	}
+
+	rpaDesignerDecorateRecorderEventFrame(event, offset)
+
+	if stringFromAny(event["coordinateSpace"]) != "top-page-viewport" {
+		t.Fatalf("recorder event missing coordinate space: %#v", event)
+	}
+	framePath := anyMapSliceFromAny(event["framePath"])
+	if len(framePath) != 1 || stringFromAny(framePath[0]["selector"]) != "#frame" {
+		t.Fatalf("recorder frame path not synthesized: %#v", framePath)
+	}
+	frameOffset := anyMapFromAny(event["frameOffset"])
+	if floatFromAny(frameOffset["x"]) != 80 || stringFromAny(frameOffset["frameId"]) != "frame-rec" {
+		t.Fatalf("recorder frame offset not attached: %#v", frameOffset)
+	}
+}
+
+func TestRpaDesignerFrameOffsetHelpers(t *testing.T) {
+	if !rpaDesignerSameFrameURL("https://example.test/pay#step1", "https://example.test/pay#step2") {
+		t.Fatalf("expected frame URL comparison to ignore hash")
+	}
+	x, y, width, height, ok := rpaDesignerRectFromBoxModel(map[string]any{
+		"content": []any{10.0, 20.0, 110.0, 20.0, 110.0, 70.0, 10.0, 70.0},
+	})
+	if !ok || x != 10 || y != 20 || width != 100 || height != 50 {
+		t.Fatalf("unexpected box model rect: x=%v y=%v width=%v height=%v ok=%v", x, y, width, height, ok)
 	}
 }
 
@@ -315,6 +910,68 @@ func TestRpaDesignerParseKeySequenceWithModifiers(t *testing.T) {
 	}
 }
 
+func TestRpaDesignerParseKeySequenceExtendedKeyboard(t *testing.T) {
+	cases := []struct {
+		sequence string
+		key      string
+		code     string
+		keyCode  int
+		text     string
+	}{
+		{sequence: "F13", key: "F13", code: "F13", keyCode: 124, text: ""},
+		{sequence: "NumpadEnter", key: "Enter", code: "NumpadEnter", keyCode: 13, text: "\r"},
+		{sequence: "Ctrl+NumpadAdd", key: "+", code: "NumpadAdd", keyCode: 107, text: ""},
+		{sequence: "Ctrl+Slash", key: "/", code: "Slash", keyCode: 191, text: ""},
+		{sequence: "Shift+Slash", key: "?", code: "Slash", keyCode: 191, text: "?"},
+		{sequence: "ContextMenu", key: "ContextMenu", code: "ContextMenu", keyCode: 93, text: ""},
+	}
+	for _, item := range cases {
+		stroke, ok := rpaDesignerParseKeySequence(item.sequence)
+		if !ok {
+			t.Fatalf("expected %s to parse", item.sequence)
+		}
+		if stroke.Key != item.key || stroke.Code != item.code || stroke.KeyCode != item.keyCode || stroke.Text != item.text {
+			t.Fatalf("unexpected %s stroke: %+v", item.sequence, stroke)
+		}
+	}
+}
+
+func TestRpaDesignerParseKeySequenceUsesRecordedPhysicalFields(t *testing.T) {
+	config := map[string]any{
+		"keys":        "Ctrl+UnknownPhysicalKey",
+		"code":        "NumpadAdd",
+		"keyCode":     107,
+		"keyLocation": 3,
+		"rawKey":      "+",
+	}
+	stroke, ok := rpaDesignerParseKeySequenceWithConfig(config, "Ctrl+UnknownPhysicalKey")
+	if !ok {
+		t.Fatalf("expected recorded key config to parse")
+	}
+	if stroke.Key != "+" || stroke.Code != "NumpadAdd" || stroke.KeyCode != 107 || stroke.Location != 3 {
+		t.Fatalf("unexpected recorded stroke: %+v", stroke)
+	}
+	if stroke.Text != "" {
+		t.Fatalf("expected ctrl shortcut to suppress text, got %q", stroke.Text)
+	}
+}
+
+func TestRpaDesignerSelectorRepairHint(t *testing.T) {
+	node := rpaDesignerWorkflowNode{
+		ID:    "node-1",
+		Type:  "event-click",
+		Label: "点击提交",
+		Config: map[string]any{
+			"selector": "#submit",
+			"findBy":   "cssSelector",
+		},
+	}
+	hint := rpaDesignerSelectorRepairHint(node, fmt.Errorf("等待元素超时"), "https://example.com/form")
+	if hint["selector"] != "#submit" || hint["selectorKey"] != "selector" || hint["pageUrl"] != "https://example.com/form" {
+		t.Fatalf("unexpected selector repair hint: %+v", hint)
+	}
+}
+
 func TestRpaDesignerDecodeDataURL(t *testing.T) {
 	output, err := rpaDesignerDecodeDataURL("data:text/plain;base64,aGVsbG8=")
 	if err != nil {
@@ -388,6 +1045,195 @@ func TestRpaDesignerDataRunnerVariableOperations(t *testing.T) {
 	}
 }
 
+func TestRpaDesignerInsertDataImportsAutomaFileActions(t *testing.T) {
+	dir := t.TempDir()
+	jsonPath := filepath.Join(dir, "items.json")
+	csvPath := filepath.Join(dir, "items.csv")
+	csvArrayPath := filepath.Join(dir, "items-array.csv")
+	xlsxPath := filepath.Join(dir, "items.xlsx")
+
+	if err := os.WriteFile(jsonPath, []byte(`[{"sku":"A-1","qty":2}]`), 0644); err != nil {
+		t.Fatalf("write json fixture failed: %v", err)
+	}
+	if err := os.WriteFile(csvPath, []byte("sku,qty\nA-1,2\nB-2,3\n"), 0644); err != nil {
+		t.Fatalf("write csv fixture failed: %v", err)
+	}
+	if err := os.WriteFile(csvArrayPath, []byte("A-1,2\nB-2,3\n"), 0644); err != nil {
+		t.Fatalf("write csv array fixture failed: %v", err)
+	}
+	if err := writeRpaDesignerTestXLSX(xlsxPath); err != nil {
+		t.Fatalf("write xlsx fixture failed: %v", err)
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/csv")
+		_, _ = fmt.Fprint(w, "name,score\nAlice,9\n")
+	}))
+	defer server.Close()
+
+	runCtx := &rpaDesignerRunContext{
+		Variables:  map[string]interface{}{"jsonPath": jsonPath},
+		LastOutput: map[string]interface{}{},
+		LastOK:     true,
+	}
+	_, err := rpaDesignerRunInsertData(map[string]any{
+		"dataList": []any{
+			map[string]any{"type": "variable", "name": "jsonItems", "isFile": true, "filePath": "{{variables.jsonPath}}"},
+			map[string]any{"type": "variable", "name": "csvObjects", "isFile": true, "filePath": csvPath, "action": "json-header"},
+			map[string]any{"type": "variable", "name": "csvRows", "isFile": true, "filePath": csvArrayPath, "action": "json"},
+			map[string]any{"type": "variable", "name": "plainText", "isFile": true, "filePath": csvArrayPath, "action": "default"},
+			map[string]any{"type": "variable", "name": "base64Text", "isFile": true, "filePath": csvArrayPath, "action": "base64"},
+			map[string]any{"type": "variable", "name": "urlCsv", "isFile": true, "filePath": server.URL, "action": "json-header"},
+			map[string]any{"type": "variable", "name": "dataUrlCsv", "isFile": true, "filePath": "data:text/csv;base64,bmFtZSxzY29yZQpCb2IsOAo=", "action": "json-header"},
+			map[string]any{"type": "variable", "name": "xlsxObjects", "isFile": true, "filePath": xlsxPath, "action": "json-header", "xlsSheet": "Data", "xlsRange": "A1:C3"},
+			map[string]any{"type": "variable", "name": "xlsxRows", "isFile": true, "filePath": xlsxPath, "action": "json", "xlsSheet": "Data", "xlsRange": "A2:B3"},
+		},
+	}, runCtx)
+	if err != nil {
+		t.Fatalf("insert data file imports failed: %v", err)
+	}
+
+	jsonItems, ok := runCtx.Variables["jsonItems"].([]interface{})
+	if !ok || len(jsonItems) != 1 {
+		t.Fatalf("expected jsonItems array, got %#v", runCtx.Variables["jsonItems"])
+	}
+	jsonRow := anyMapFromAny(jsonItems[0])
+	if jsonRow["sku"] != "A-1" || jsonRow["qty"] != float64(2) {
+		t.Fatalf("unexpected json row: %#v", jsonRow)
+	}
+
+	csvObjects, ok := runCtx.Variables["csvObjects"].([]interface{})
+	if !ok || len(csvObjects) != 2 {
+		t.Fatalf("expected csvObjects array, got %#v", runCtx.Variables["csvObjects"])
+	}
+	csvObject := anyMapFromAny(csvObjects[0])
+	if csvObject["sku"] != "A-1" || csvObject["qty"] != "2" {
+		t.Fatalf("unexpected csv object row: %#v", csvObject)
+	}
+
+	csvRows, ok := runCtx.Variables["csvRows"].([]interface{})
+	if !ok || len(csvRows) != 2 {
+		t.Fatalf("expected csvRows array, got %#v", runCtx.Variables["csvRows"])
+	}
+	firstRow, ok := csvRows[0].([]interface{})
+	if !ok || len(firstRow) != 2 || firstRow[0] != "A-1" || firstRow[1] != "2" {
+		t.Fatalf("unexpected csv array row: %#v", csvRows[0])
+	}
+
+	if text := stringFromAny(runCtx.Variables["plainText"]); !strings.Contains(text, "A-1,2") {
+		t.Fatalf("expected plain file text, got %#v", runCtx.Variables["plainText"])
+	}
+	if encoded := stringFromAny(runCtx.Variables["base64Text"]); encoded != "QS0xLDIKQi0yLDMK" {
+		t.Fatalf("unexpected base64 import: %q", encoded)
+	}
+	urlRows, ok := runCtx.Variables["urlCsv"].([]interface{})
+	if !ok || len(urlRows) != 1 || anyMapFromAny(urlRows[0])["name"] != "Alice" {
+		t.Fatalf("unexpected url csv import: %#v", runCtx.Variables["urlCsv"])
+	}
+	dataURLRows, ok := runCtx.Variables["dataUrlCsv"].([]interface{})
+	if !ok || len(dataURLRows) != 1 || anyMapFromAny(dataURLRows[0])["name"] != "Bob" {
+		t.Fatalf("unexpected data URL csv import: %#v", runCtx.Variables["dataUrlCsv"])
+	}
+	xlsxObjects, ok := runCtx.Variables["xlsxObjects"].([]interface{})
+	if !ok || len(xlsxObjects) != 2 {
+		t.Fatalf("expected xlsxObjects array, got %#v", runCtx.Variables["xlsxObjects"])
+	}
+	xlsxObject := anyMapFromAny(xlsxObjects[0])
+	if xlsxObject["sku"] != "A-1" || xlsxObject["qty"] != float64(2) || xlsxObject["note"] != "hello" {
+		t.Fatalf("unexpected xlsx object row: %#v", xlsxObject)
+	}
+	xlsxRows, ok := runCtx.Variables["xlsxRows"].([]interface{})
+	if !ok || len(xlsxRows) != 2 {
+		t.Fatalf("expected xlsxRows array, got %#v", runCtx.Variables["xlsxRows"])
+	}
+	xlsxFirstRow, ok := xlsxRows[0].([]interface{})
+	if !ok || len(xlsxFirstRow) != 2 || xlsxFirstRow[0] != "A-1" || xlsxFirstRow[1] != float64(2) {
+		t.Fatalf("unexpected xlsx array row: %#v", xlsxRows[0])
+	}
+}
+
+func writeRpaDesignerTestXLSX(path string) error {
+	file, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	writer := zip.NewWriter(file)
+	defer writer.Close()
+	add := func(name string, text string) error {
+		entry, err := writer.Create(name)
+		if err != nil {
+			return err
+		}
+		_, err = entry.Write([]byte(text))
+		return err
+	}
+	if err := add("[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>
+</Types>`); err != nil {
+		return err
+	}
+	if err := add("xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    <sheet name="Sheet1" sheetId="1" r:id="rId1"/>
+    <sheet name="Data" sheetId="2" r:id="rId2"/>
+  </sheets>
+</workbook>`); err != nil {
+		return err
+	}
+	if err := add("xl/_rels/workbook.xml.rels", `<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>
+</Relationships>`); err != nil {
+		return err
+	}
+	if err := add("xl/sharedStrings.xml", `<?xml version="1.0" encoding="UTF-8"?>
+<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <si><t>sku</t></si>
+  <si><t>qty</t></si>
+  <si><t>note</t></si>
+  <si><t>A-1</t></si>
+  <si><t>B-2</t></si>
+  <si><t>bye</t></si>
+</sst>`); err != nil {
+		return err
+	}
+	if err := add("xl/worksheets/sheet1.xml", `<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row></sheetData>
+</worksheet>`); err != nil {
+		return err
+	}
+	return add("xl/worksheets/sheet2.xml", `<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>
+    <row r="1">
+      <c r="A1" t="s"><v>0</v></c>
+      <c r="B1" t="s"><v>1</v></c>
+      <c r="C1" t="s"><v>2</v></c>
+    </row>
+    <row r="2">
+      <c r="A2" t="s"><v>3</v></c>
+      <c r="B2"><v>2</v></c>
+      <c r="C2" t="inlineStr"><is><t>hello</t></is></c>
+    </row>
+    <row r="3">
+      <c r="A3" t="s"><v>4</v></c>
+      <c r="B3"><v>3.5</v></c>
+      <c r="C3" t="s"><v>5</v></c>
+    </row>
+  </sheetData>
+</worksheet>`)
+}
+
 func TestRpaDesignerLoopDataNumbersAndBreakpoint(t *testing.T) {
 	app := &App{}
 	runCtx := &rpaDesignerRunContext{
@@ -412,6 +1258,15 @@ func TestRpaDesignerLoopDataNumbersAndBreakpoint(t *testing.T) {
 	if !boolFromAny(first["conditionMet"]) || first["value"] != 1 {
 		t.Fatalf("unexpected first loop output: %#v", first)
 	}
+	firstData := anyMapFromAny(first["data"])
+	if firstData["data"] != 1 || intFromAny(firstData["$index"]) != 0 {
+		t.Fatalf("expected Automa loopData payload on first loop: %#v", first["data"])
+	}
+	refData := rpaDesignerJavaScriptRefData(runCtx)
+	loopRef := anyMapFromAny(anyMapFromAny(refData["loopData"])["numbers"])
+	if loopRef["data"] != 1 || intFromAny(loopRef["$index"]) != 0 {
+		t.Fatalf("expected loopData refData after first loop: %#v", refData["loopData"])
+	}
 	breakpoint, err := app.rpaDesignerRunLoopBreakpoint(context.Background(), map[string]any{"loopId": "numbers"}, runCtx)
 	if err != nil {
 		t.Fatalf("loop breakpoint failed: %v", err)
@@ -425,6 +1280,10 @@ func TestRpaDesignerLoopDataNumbersAndBreakpoint(t *testing.T) {
 	}
 	if !boolFromAny(second["conditionMet"]) || second["value"] != 2 {
 		t.Fatalf("unexpected second loop output: %#v", second)
+	}
+	secondRef := anyMapFromAny(anyMapFromAny(rpaDesignerJavaScriptRefData(runCtx)["loopData"])["numbers"])
+	if secondRef["data"] != 2 || intFromAny(secondRef["$index"]) != 1 {
+		t.Fatalf("expected loopData refData after second loop: %#v", secondRef)
 	}
 	done, err := app.rpaDesignerRunLoopBreakpoint(context.Background(), map[string]any{"loopId": "numbers"}, runCtx)
 	if err != nil {
@@ -488,6 +1347,194 @@ func TestRpaDesignerExportDataJSONAndCSV(t *testing.T) {
 	csvText := stringFromAny(csvOutput["data"])
 	if csvOutput["filename"] != "items.csv" || !strings.Contains(csvText, "name,score") || !strings.Contains(csvText, "Alice,7") {
 		t.Fatalf("unexpected csv export output: %#v", csvOutput)
+	}
+}
+
+func TestRpaDesignerRunHTTPExtractsJSONAndSavesData(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			t.Fatalf("unexpected method: %s", r.Method)
+		}
+		if r.Header.Get("X-Token") != "abc" {
+			t.Fatalf("header template was not rendered: %q", r.Header.Get("X-Token"))
+		}
+		var payload map[string]interface{}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Fatalf("decode request body: %v", err)
+		}
+		if payload["count"] != "2" {
+			t.Fatalf("body template was not rendered: %#v", payload)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"items":[{"name":"Alice","score":7},{"name":"Bob","score":8}],"meta":{"total":2}}`))
+	}))
+	defer server.Close()
+
+	runCtx := &rpaDesignerRunContext{
+		Variables:  map[string]interface{}{"token": "abc", "count": 2},
+		LastOutput: map[string]interface{}{},
+		LastOK:     true,
+	}
+	output, err := rpaDesignerRunHTTP(context.Background(), map[string]any{
+		"url":            server.URL,
+		"method":         "POST",
+		"contentType":    "json",
+		"body":           `{"count":"{{variables.count}}"}`,
+		"headers":        []any{map[string]any{"name": "X-Token", "value": "{{variables.token}}"}},
+		"responseType":   "json",
+		"dataPath":       "items",
+		"assignVariable": true,
+		"variableName":   "items",
+		"saveData":       true,
+		"dataColumn":     "$assignColumns",
+	}, runCtx)
+	if err != nil {
+		t.Fatalf("http runner failed: %v output=%#v", err, output)
+	}
+	items := anySliceFromAny(output["value"])
+	if len(items) != 2 {
+		t.Fatalf("expected extracted items, got %#v", output["value"])
+	}
+	if len(rpaDesignerRunTable(runCtx)) != 2 || output["tableRows"] != 2 {
+		t.Fatalf("expected response rows saved to table: output=%#v table=%#v", output, rpaDesignerRunTable(runCtx))
+	}
+	if len(anySliceFromAny(output["variable:items"])) != 2 {
+		t.Fatalf("expected extracted items variable: output=%#v", output)
+	}
+}
+
+func TestRpaDesignerRunHTTPFormBodyAndResponsePath(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Content-Type") != "application/x-www-form-urlencoded" {
+			t.Fatalf("unexpected content type: %s", r.Header.Get("Content-Type"))
+		}
+		if err := r.ParseForm(); err != nil {
+			t.Fatalf("parse form: %v", err)
+		}
+		if r.Form.Get("q") != "phone" || r.Form.Get("page") != "2" {
+			t.Fatalf("unexpected form body: %#v", r.Form)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer server.Close()
+
+	runCtx := &rpaDesignerRunContext{
+		Variables:  map[string]interface{}{"query": "phone"},
+		LastOutput: map[string]interface{}{},
+		LastOK:     true,
+	}
+	output, err := rpaDesignerRunHTTP(context.Background(), map[string]any{
+		"url":            server.URL,
+		"method":         "POST",
+		"contentType":    "form",
+		"body":           `{"q":"{{variables.query}}","page":2}`,
+		"responseType":   "json",
+		"dataPath":       "$response.status",
+		"assignVariable": true,
+		"variableName":   "status",
+	}, runCtx)
+	if err != nil {
+		t.Fatalf("http form runner failed: %v output=%#v", err, output)
+	}
+	if output["value"] != 200.0 && output["value"] != 200 {
+		t.Fatalf("expected $response.status extraction, got %#v", output["value"])
+	}
+	if output["variable:status"] != output["value"] {
+		t.Fatalf("expected status variable output to be assigned: %#v", output)
+	}
+}
+
+func TestRpaDesignerRunHTTPMultipartAutomaFileArray(t *testing.T) {
+	dir := t.TempDir()
+	filePath := filepath.Join(dir, "local.txt")
+	if err := os.WriteFile(filePath, []byte("local-data"), 0644); err != nil {
+		t.Fatalf("write upload fixture failed: %v", err)
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/asset.txt" {
+			_, _ = w.Write([]byte("remote-data"))
+			return
+		}
+		if !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+			t.Fatalf("unexpected content type: %s", r.Header.Get("Content-Type"))
+		}
+		if err := r.ParseMultipartForm(4 << 20); err != nil {
+			t.Fatalf("parse multipart form: %v", err)
+		}
+		assertFile := func(field string, filename string, expected string) {
+			t.Helper()
+			files := r.MultipartForm.File[field]
+			if len(files) != 1 {
+				t.Fatalf("expected one multipart file for %s, got %#v", field, files)
+			}
+			if files[0].Filename != filename {
+				t.Fatalf("unexpected filename for %s: %q", field, files[0].Filename)
+			}
+			opened, err := files[0].Open()
+			if err != nil {
+				t.Fatalf("open multipart file %s: %v", field, err)
+			}
+			defer opened.Close()
+			body, err := io.ReadAll(opened)
+			if err != nil {
+				t.Fatalf("read multipart file %s: %v", field, err)
+			}
+			if string(body) != expected {
+				t.Fatalf("unexpected multipart file %s body: %q", field, string(body))
+			}
+		}
+		assertFile("upload", "custom.txt", "local-data")
+		assertFile("remote", "asset.txt", "remote-data")
+		assertFile("note", "blob", "plain note")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer server.Close()
+
+	bodyData, _ := json.Marshal([][]string{
+		{"upload", filepath.ToSlash(filePath), "custom.txt"},
+		{"remote", server.URL + "/asset.txt"},
+		{"note", "plain note"},
+	})
+	output, err := rpaDesignerRunHTTP(context.Background(), map[string]any{
+		"url":          server.URL + "/upload",
+		"method":       "POST",
+		"contentType":  "form-data",
+		"body":         string(bodyData),
+		"responseType": "json",
+	}, &rpaDesignerRunContext{Variables: map[string]interface{}{}, LastOutput: map[string]interface{}{}, LastOK: true})
+	if err != nil {
+		t.Fatalf("http multipart runner failed: %v output=%#v", err, output)
+	}
+	if !boolFromAny(anyMapFromAny(output["data"])["ok"]) {
+		t.Fatalf("expected json ok response, got %#v", output["data"])
+	}
+}
+
+func TestRpaDesignerRunHTTPMultipartObjectFieldsRemainSupported(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseMultipartForm(1 << 20); err != nil {
+			t.Fatalf("parse multipart fields: %v", err)
+		}
+		if r.MultipartForm.Value["name"][0] != "Alice" || r.MultipartForm.Value["score"][0] != "7" {
+			t.Fatalf("unexpected multipart fields: %#v", r.MultipartForm.Value)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer server.Close()
+
+	output, err := rpaDesignerRunHTTP(context.Background(), map[string]any{
+		"url":          server.URL,
+		"method":       "POST",
+		"contentType":  "form-data",
+		"body":         `{"name":"Alice","score":7}`,
+		"responseType": "json",
+	}, &rpaDesignerRunContext{Variables: map[string]interface{}{}, LastOutput: map[string]interface{}{}, LastOK: true})
+	if err != nil {
+		t.Fatalf("http multipart fields failed: %v output=%#v", err, output)
 	}
 }
 

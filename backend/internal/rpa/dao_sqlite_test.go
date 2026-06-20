@@ -201,6 +201,76 @@ func TestSQLiteDAOWorkflowUpdateDelete(t *testing.T) {
 	}
 }
 
+func TestSQLiteDAODesignerWorkflowVersions(t *testing.T) {
+	dao := newTestRpaDAO(t)
+	workflow, err := dao.CreateWorkflow(WorkflowInput{
+		Name:           "版本工作流",
+		Remark:         "初始版本",
+		DefinitionJSON: `{"schemaVersion":1,"nodes":[{"id":"start"}],"edges":[]}`,
+	})
+	if err != nil {
+		t.Fatalf("create workflow: %v", err)
+	}
+
+	draft, err := dao.SaveDesignerWorkflowVersion(DesignerWorkflowVersionInput{
+		WorkflowID:     workflow.WorkflowID,
+		Name:           "草稿 A",
+		Remark:         "草稿备注",
+		Status:         DesignerWorkflowVersionStatusDraft,
+		DefinitionJSON: workflow.DefinitionJSON,
+	})
+	if err != nil {
+		t.Fatalf("save draft version: %v", err)
+	}
+	if draft.VersionNo != 1 || draft.Status != DesignerWorkflowVersionStatusDraft {
+		t.Fatalf("unexpected draft version: %#v", draft)
+	}
+
+	published, err := dao.SaveDesignerWorkflowVersion(DesignerWorkflowVersionInput{
+		WorkflowID:     workflow.WorkflowID,
+		Name:           "发布 A",
+		Remark:         "发布备注",
+		Status:         DesignerWorkflowVersionStatusPublished,
+		DefinitionJSON: `{"schemaVersion":1,"nodes":[{"id":"published"}],"edges":[]}`,
+	})
+	if err != nil {
+		t.Fatalf("save published version: %v", err)
+	}
+	if published.VersionNo != 2 || published.Status != DesignerWorkflowVersionStatusPublished {
+		t.Fatalf("unexpected published version: %#v", published)
+	}
+
+	versions, err := dao.ListDesignerWorkflowVersions(workflow.WorkflowID, 20)
+	if err != nil {
+		t.Fatalf("list versions: %v", err)
+	}
+	if len(versions) != 2 || versions[0].VersionID != published.VersionID || versions[1].VersionID != draft.VersionID {
+		t.Fatalf("unexpected versions order: %#v", versions)
+	}
+
+	restoredWorkflow, restoredVersion, err := dao.RestoreDesignerWorkflowVersion(workflow.WorkflowID, draft.VersionID)
+	if err != nil {
+		t.Fatalf("restore version: %v", err)
+	}
+	if restoredWorkflow.Name != workflow.Name || !strings.Contains(restoredWorkflow.DefinitionJSON, `"id":"start"`) {
+		t.Fatalf("workflow was not restored from draft: %#v", restoredWorkflow)
+	}
+	if restoredVersion.Status != DesignerWorkflowVersionStatusRestored || restoredVersion.SourceVersionID != draft.VersionID {
+		t.Fatalf("unexpected restored version: %#v", restoredVersion)
+	}
+
+	if err := dao.DeleteDesignerWorkflowVersion(published.VersionID); err != nil {
+		t.Fatalf("delete published version: %v", err)
+	}
+	versions, err = dao.ListDesignerWorkflowVersions(workflow.WorkflowID, 20)
+	if err != nil {
+		t.Fatalf("list versions after delete: %v", err)
+	}
+	if len(versions) != 2 {
+		t.Fatalf("expected draft + restore versions after delete, got %#v", versions)
+	}
+}
+
 func TestSQLiteDAODesignerRunStoragePersistence(t *testing.T) {
 	dao := newTestRpaDAO(t)
 	workflow, err := dao.CreateWorkflow(WorkflowInput{

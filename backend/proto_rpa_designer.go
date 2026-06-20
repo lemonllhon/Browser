@@ -15,6 +15,9 @@ func registerProtoRpaDesignerHandlers(app *App, dispatcher *protoipc.Dispatcher)
 	dispatcher.Register(protoipc.MethodRpaDesignerSelectorStart, app.handleProtoRpaDesignerSelectorStart)
 	dispatcher.Register(protoipc.MethodRpaDesignerSelectorResultGet, app.handleProtoRpaDesignerSelectorResultGet)
 	dispatcher.Register(protoipc.MethodRpaDesignerSelectorStop, app.handleProtoRpaDesignerSelectorStop)
+	dispatcher.Register(protoipc.MethodRpaDesignerRecorderStart, app.handleProtoRpaDesignerRecorderStart)
+	dispatcher.Register(protoipc.MethodRpaDesignerRecorderResultGet, app.handleProtoRpaDesignerRecorderResultGet)
+	dispatcher.Register(protoipc.MethodRpaDesignerRecorderStop, app.handleProtoRpaDesignerRecorderStop)
 	dispatcher.Register(protoipc.MethodRpaDesignerRun, app.handleProtoRpaDesignerRun)
 	dispatcher.Register(protoipc.MethodRpaDesignerRunCancel, app.handleProtoRpaDesignerRunCancel)
 	dispatcher.Register(protoipc.MethodRpaDesignerRunHistoryList, app.handleProtoRpaDesignerRunHistoryList)
@@ -35,6 +38,10 @@ func registerProtoRpaDesignerHandlers(app *App, dispatcher *protoipc.Dispatcher)
 	dispatcher.Register(protoipc.MethodRpaDesignerPlanSave, app.handleProtoRpaDesignerPlanSave)
 	dispatcher.Register(protoipc.MethodRpaDesignerPlanCopy, app.handleProtoRpaDesignerPlanCopy)
 	dispatcher.Register(protoipc.MethodRpaDesignerPlanDelete, app.handleProtoRpaDesignerPlanDelete)
+	dispatcher.Register(protoipc.MethodRpaDesignerWorkflowVersionList, app.handleProtoRpaDesignerWorkflowVersionList)
+	dispatcher.Register(protoipc.MethodRpaDesignerWorkflowVersionSave, app.handleProtoRpaDesignerWorkflowVersionSave)
+	dispatcher.Register(protoipc.MethodRpaDesignerWorkflowVersionRestore, app.handleProtoRpaDesignerWorkflowVersionRestore)
+	dispatcher.Register(protoipc.MethodRpaDesignerWorkflowVersionDelete, app.handleProtoRpaDesignerWorkflowVersionDelete)
 }
 
 func (a *App) handleProtoRpaDesignerWindowOpen(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
@@ -109,6 +116,51 @@ func (a *App) handleProtoRpaDesignerSelectorStop(ctx context.Context, request pr
 		return nil, protoRpaDesignerOperationError("停止元素拾取失败", err)
 	}
 	return protoipc.EncodeRpaDesignerSessionInfo(rpaDesignerSessionInfoToProto(session)), nil
+}
+
+func (a *App) handleProtoRpaDesignerRecorderStart(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	if rpcErr := a.ensureProtoBrowserReady(ctx); rpcErr != nil {
+		return nil, rpcErr
+	}
+	input, err := protoipc.DecodeRpaDesignerProfileRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerProfileRequest 解码失败", err)
+	}
+	session, err := a.RpaDesignerRecorderStart(RpaDesignerProfileInput{ProfileID: input.ProfileID})
+	if err != nil {
+		return nil, protoRpaDesignerOperationError("启动录制器失败", err)
+	}
+	return protoipc.EncodeRpaDesignerSessionInfo(rpaDesignerSessionInfoToProto(session)), nil
+}
+
+func (a *App) handleProtoRpaDesignerRecorderResultGet(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	if rpcErr := a.ensureProtoBrowserReady(ctx); rpcErr != nil {
+		return nil, rpcErr
+	}
+	input, err := protoipc.DecodeRpaDesignerProfileRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerProfileRequest 解码失败", err)
+	}
+	result, err := a.RpaDesignerRecorderResultGet(RpaDesignerProfileInput{ProfileID: input.ProfileID})
+	if err != nil {
+		return nil, protoRpaDesignerOperationError("获取录制结果失败", err)
+	}
+	return encodeProtoRpaDesignerJSONResponse(result)
+}
+
+func (a *App) handleProtoRpaDesignerRecorderStop(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	if rpcErr := a.ensureProtoBrowserReady(ctx); rpcErr != nil {
+		return nil, rpcErr
+	}
+	input, err := protoipc.DecodeRpaDesignerProfileRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerProfileRequest 解码失败", err)
+	}
+	result, err := a.RpaDesignerRecorderStop(RpaDesignerProfileInput{ProfileID: input.ProfileID})
+	if err != nil {
+		return nil, protoRpaDesignerOperationError("停止录制器失败", err)
+	}
+	return encodeProtoRpaDesignerJSONResponse(result)
 }
 
 func (a *App) handleProtoRpaDesignerRun(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
@@ -425,6 +477,66 @@ func (a *App) handleProtoRpaDesignerPlanDelete(ctx context.Context, request prot
 	return protoipc.EncodeBrowserActionResponse(protoipc.BrowserActionResponse{OK: true}), nil
 }
 
+func (a *App) handleProtoRpaDesignerWorkflowVersionList(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	input, err := protoipc.DecodeRpaDesignerWorkflowVersionListRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerWorkflowVersionListRequest 解码失败", err)
+	}
+	result, err := a.RpaDesignerWorkflowVersionList(RpaDesignerWorkflowVersionListInput{
+		WorkflowID: input.WorkflowID,
+		Limit:      int(input.Limit),
+	})
+	if err != nil {
+		return nil, protoRpaDesignerOperationError("查询 Designer 工作流版本失败", err)
+	}
+	return encodeProtoRpaDesignerJSONResponse(result)
+}
+
+func (a *App) handleProtoRpaDesignerWorkflowVersionSave(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	input, err := protoipc.DecodeRpaDesignerWorkflowVersionSaveRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerWorkflowVersionSaveRequest 解码失败", err)
+	}
+	result, err := a.RpaDesignerWorkflowVersionSave(RpaDesignerWorkflowVersionSaveInput{
+		WorkflowID:      input.WorkflowID,
+		Name:            input.Name,
+		Remark:          input.Remark,
+		Status:          input.Status,
+		DefinitionJSON:  input.DefinitionJSON,
+		SourceVersionID: input.SourceVersionID,
+	})
+	if err != nil {
+		return nil, protoRpaDesignerOperationError("保存 Designer 工作流版本失败", err)
+	}
+	return encodeProtoRpaDesignerJSONResponse(result)
+}
+
+func (a *App) handleProtoRpaDesignerWorkflowVersionRestore(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	input, err := protoipc.DecodeRpaDesignerWorkflowVersionRestoreRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerWorkflowVersionRestoreRequest 解码失败", err)
+	}
+	result, err := a.RpaDesignerWorkflowVersionRestore(RpaDesignerWorkflowVersionRestoreInput{
+		WorkflowID: input.WorkflowID,
+		VersionID:  input.VersionID,
+	})
+	if err != nil {
+		return nil, protoRpaDesignerOperationError("回滚 Designer 工作流版本失败", err)
+	}
+	return encodeProtoRpaDesignerJSONResponse(result)
+}
+
+func (a *App) handleProtoRpaDesignerWorkflowVersionDelete(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	input, err := protoipc.DecodeRpaDesignerWorkflowVersionIDRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerWorkflowVersionIDRequest 解码失败", err)
+	}
+	if err := a.RpaDesignerWorkflowVersionDelete(RpaDesignerWorkflowVersionIDInput{VersionID: input.VersionID}); err != nil {
+		return nil, protoRpaDesignerOperationError("删除 Designer 工作流版本失败", err)
+	}
+	return protoipc.EncodeBrowserActionResponse(protoipc.BrowserActionResponse{OK: true}), nil
+}
+
 func encodeProtoRpaDesignerJSONResponse(value any) ([]byte, *protoipc.RPCError) {
 	resultJSON, err := json.Marshal(value)
 	if err != nil {
@@ -446,6 +558,7 @@ func rpaDesignerSessionInfoToProto(input *RpaDesignerSessionInfo) protoipc.RpaDe
 		Title:          input.Title,
 		Connected:      input.Connected,
 		SelectorActive: input.SelectorActive,
+		RecorderActive: input.RecorderActive,
 	}
 }
 
@@ -461,18 +574,39 @@ func rpaElementSelectorResultToProto(input *RpaElementSelectorResult) protoipc.R
 	if data, err := json.Marshal(input.SelectorCandidates); err == nil {
 		candidatesJSON = string(data)
 	}
+	framePathJSON := "[]"
+	if data, err := json.Marshal(input.FramePath); err == nil {
+		framePathJSON = string(data)
+	}
+	shadowPathJSON := "[]"
+	if data, err := json.Marshal(input.ShadowPath); err == nil {
+		shadowPathJSON = string(data)
+	}
+	selectorActionJSON := "{}"
+	if data, err := json.Marshal(input.SelectorAction); err == nil {
+		selectorActionJSON = string(data)
+	}
 	return protoipc.RpaElementSelectorResult{
-		Picked:           input.Picked,
-		TagName:          input.TagName,
-		Text:             input.Text,
-		CSSSelector:      input.CSSSelector,
-		XPath:            input.XPath,
-		Attributes:       input.Attributes,
-		FrameURL:         input.FrameURL,
-		PageURL:          input.PageURL,
-		PageTitle:        input.PageTitle,
-		BoundingRectJSON: boundingRectJSON,
-		CandidatesJSON:   candidatesJSON,
+		Picked:             input.Picked,
+		TagName:            input.TagName,
+		Text:               input.Text,
+		CSSSelector:        input.CSSSelector,
+		XPath:              input.XPath,
+		Attributes:         input.Attributes,
+		FrameURL:           input.FrameURL,
+		PageURL:            input.PageURL,
+		PageTitle:          input.PageTitle,
+		TargetID:           input.TargetID,
+		TargetURL:          input.TargetURL,
+		TargetTitle:        input.TargetTitle,
+		TargetType:         input.TargetType,
+		CoordinateSpace:    input.CoordinateSpace,
+		BoundingRectJSON:   boundingRectJSON,
+		CandidatesJSON:     candidatesJSON,
+		FramePathJSON:      framePathJSON,
+		ShadowPathJSON:     shadowPathJSON,
+		SelectorActionJSON: selectorActionJSON,
+		StabilityScore:     int32(input.StabilityScore),
 	}
 }
 
