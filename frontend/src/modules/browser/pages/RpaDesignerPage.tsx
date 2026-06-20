@@ -1646,6 +1646,7 @@ export function RpaDesignerPage() {
   const [runProfileId, setRunProfileId] = useState('')
   const [runTargetUrl, setRunTargetUrl] = useState('about:blank')
   const [designerRun, setDesignerRun] = useState<ProtoRpaDesignerRunResult | null>(null)
+  const [designerLogFocusRequest, setDesignerLogFocusRequest] = useState(0)
   const [designerRunHistory, setDesignerRunHistory] = useState<ProtoRpaDesignerRunHistoryItem[]>([])
   const [designerHistoryStatusFilter, setDesignerHistoryStatusFilter] = useState<ProtoRpaDesignerRunStatus | 'all'>('all')
   const [designerHistoryKeyword, setDesignerHistoryKeyword] = useState('')
@@ -1987,6 +1988,10 @@ export function RpaDesignerPage() {
       if (run) {
         setDesignerRun(run)
         setActiveTab('logs')
+        setDesignerLogFocusRequest(request => request + 1)
+        if (run.steps.length === 0) toast.warning('已打开运行详情，但这次运行没有返回步骤日志')
+      } else {
+        toast.warning('没有读取到这次运行详情')
       }
     } catch (error) {
       toast.error(errorToMessage(error, '读取 Designer 运行详情失败'))
@@ -2921,6 +2926,7 @@ export function RpaDesignerPage() {
                 historyKeyword={designerHistoryKeyword}
                 logRetention={designerSettings.logRetention}
                 logExportFormat={designerSettings.exportFormat}
+                focusRequest={designerLogFocusRequest}
                 actionBusy={actionBusy}
                 onOpenHistoryRun={runId => void openDesignerHistoryRun(runId)}
                 onRefreshHistory={() => void loadDesignerRunHistory(activeWorkflow?.workflowId || '', true)}
@@ -9598,6 +9604,7 @@ function LogsPanel({
   historyKeyword,
   logRetention,
   logExportFormat,
+  focusRequest,
   actionBusy,
   onOpenHistoryRun,
   onRefreshHistory,
@@ -9618,6 +9625,7 @@ function LogsPanel({
   historyKeyword: string
   logRetention: number
   logExportFormat: string
+  focusRequest: number
   actionBusy: string
   onOpenHistoryRun: (runId: string) => void
   onRefreshHistory: () => void
@@ -9632,10 +9640,19 @@ function LogsPanel({
   onRepairSelector: (step: ProtoRpaDesignerStepLog) => void
 }) {
   const [exportFormat, setExportFormat] = useState<DesignerExportFormat>(normalizeDesignerLogExportFormat(logExportFormat))
+  const stepLogRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     setExportFormat(normalizeDesignerLogExportFormat(logExportFormat))
   }, [logExportFormat])
+
+  useEffect(() => {
+    if (!focusRequest || !run?.runId) return
+    const timer = window.setTimeout(() => {
+      stepLogRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }, 80)
+    return () => window.clearTimeout(timer)
+  }, [focusRequest, run?.runId])
 
   if (!run) {
     return (
@@ -9664,10 +9681,10 @@ function LogsPanel({
         <MetricPanel label="目标页面" value={run.targetUrl ? '已连接' : '-'} hint={run.targetUrl || run.profileId || '-'} icon={<Globe2 className="h-4 w-4" />} />
       </div>
 
-      <div className="rounded-lg border border-[var(--color-border-muted)]">
+      <div ref={stepLogRef} className="rounded-lg border border-[var(--color-border-muted)] scroll-mt-4">
         <div className="flex items-center justify-between gap-3 border-b border-[var(--color-border-muted)] px-4 py-3">
           <div>
-            <div className="text-sm font-semibold text-[var(--color-text-primary)]">Step Log</div>
+            <div className="text-sm font-semibold text-[var(--color-text-primary)]">步骤日志</div>
             <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{run.steps.length} 个节点步骤</div>
           </div>
           <div className="flex items-center gap-2">
@@ -9868,7 +9885,11 @@ function DesignerRunHistoryList({
           {history.map(item => {
             const active = item.runId === activeRunId
             return (
-              <div key={item.runId} className={['flex flex-wrap items-center gap-3 px-4 py-3', active ? 'bg-[var(--color-accent)]/5' : ''].join(' ')}>
+              <div
+                key={item.runId}
+                className={['flex flex-wrap items-center gap-3 px-4 py-3', active ? 'bg-[var(--color-accent)]/5' : ''].join(' ')}
+                onDoubleClick={() => onOpenRun(item.runId)}
+              >
                 <div className="min-w-[160px] flex-1">
                   <div className="flex items-center gap-2">
                     <Badge variant={item.status === 'success' ? 'success' : item.status === 'failed' ? 'error' : item.status === 'paused' || item.status === 'cancelled' ? 'warning' : 'info'}>
@@ -9882,9 +9903,9 @@ function DesignerRunHistoryList({
                   <div>{formatDesignerDateTime(item.endedAt || item.startedAt || item.createdAt)}</div>
                   <div className="mt-1">{item.stepCount} steps / {item.durationMs}ms</div>
                 </div>
-                <Button size="sm" variant={active ? 'secondary' : 'ghost'} onClick={() => onOpenRun(item.runId)} loading={actionBusy === `history:${item.runId}`}>
+                <Button size="sm" variant={active ? 'secondary' : 'ghost'} onClick={() => onOpenRun(item.runId)} loading={actionBusy === `history:${item.runId}`} title="查看这次运行的步骤日志">
                   {actionBusy !== `history:${item.runId}` ? <Eye className="h-3.5 w-3.5" /> : null}
-                  打开
+                  查看日志
                 </Button>
               </div>
             )
