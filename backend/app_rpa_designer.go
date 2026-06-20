@@ -4667,10 +4667,20 @@ func (a *App) rpaDesignerRunNewTab(ctx context.Context, session *rpaDesignerTarg
 	session.Target = target
 	session.TargetURL = targetURL
 	storeRpaDesignerSession(*session)
+	waited := false
 	if rpaDesignerConfigBool(config, "waitTabLoaded", false) {
-		_ = rpaDesignerWaitForPageReady(ctx, session.Target.WebSocketURL, 15000)
+		waited = true
+		if err := rpaDesignerWaitForTargetPageReady(ctx, session.DebugPort, target, rpaDesignerTabLoadTimeout(config)); err != nil {
+			return map[string]interface{}{"ok": false, "targetId": target.Id, "url": target.Url, "waitTabLoaded": true, "error": err.Error()}, err
+		}
+		if refreshed, refreshErr := rpaDesignerTargetByID(session.DebugPort, target.Id, targetURL); refreshErr == nil {
+			target = refreshed
+			session.Target = refreshed
+			session.TargetURL = refreshed.Url
+			storeRpaDesignerSession(*session)
+		}
 	}
-	return map[string]interface{}{"ok": true, "targetId": target.Id, "url": target.Url}, nil
+	return map[string]interface{}{"ok": true, "targetId": target.Id, "url": target.Url, "title": target.Title, "waitTabLoaded": waited}, nil
 }
 
 func (a *App) rpaDesignerRunSwitchTab(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any) (map[string]interface{}, error) {
@@ -4709,6 +4719,16 @@ func (a *App) rpaDesignerRunSwitchTab(ctx context.Context, session *rpaDesignerT
 	if strings.TrimSpace(target.Id) == "" {
 		return nil, fmt.Errorf("未找到匹配的标签页")
 	}
+	waited := false
+	if rpaDesignerConfigBool(config, "waitTabLoaded", false) {
+		waited = true
+		if err := rpaDesignerWaitForTargetPageReady(ctx, session.DebugPort, target, rpaDesignerTabLoadTimeout(config)); err != nil {
+			return map[string]interface{}{"ok": false, "targetId": target.Id, "url": target.Url, "created": created, "waitTabLoaded": true, "error": err.Error()}, err
+		}
+		if refreshed, refreshErr := rpaDesignerTargetByID(session.DebugPort, target.Id, target.Url); refreshErr == nil {
+			target = refreshed
+		}
+	}
 	activate := rpaDesignerConfigBool(config, "activeTab", true)
 	if activate {
 		if err := activateWindowSyncTarget(session.DebugPort, target); err != nil {
@@ -4726,6 +4746,7 @@ func (a *App) rpaDesignerRunSwitchTab(ctx context.Context, session *rpaDesignerT
 		"title":            target.Title,
 		"created":          created,
 		"active":           activate,
+		"waitTabLoaded":    waited,
 		"previousTargetId": activeTarget.Id,
 	}, nil
 }
@@ -4786,12 +4807,26 @@ func (a *App) rpaDesignerRunNewWindow(ctx context.Context, session *rpaDesignerT
 	session.Target = target
 	session.TargetURL = target.Url
 	storeRpaDesignerSession(*session)
+	waited := false
+	if rpaDesignerConfigBool(config, "waitTabLoaded", false) {
+		waited = true
+		if err := rpaDesignerWaitForTargetPageReady(ctx, session.DebugPort, target, rpaDesignerTabLoadTimeout(config)); err != nil {
+			return map[string]interface{}{"ok": false, "targetId": target.Id, "url": target.Url, "newWindow": true, "waitTabLoaded": true, "error": err.Error()}, err
+		}
+		if refreshed, refreshErr := rpaDesignerTargetByID(session.DebugPort, target.Id, targetURL); refreshErr == nil {
+			target = refreshed
+			session.Target = refreshed
+			session.TargetURL = refreshed.Url
+			storeRpaDesignerSession(*session)
+		}
+	}
 	return map[string]interface{}{
 		"ok":               true,
 		"targetId":         target.Id,
 		"url":              target.Url,
 		"title":            target.Title,
 		"newWindow":        true,
+		"waitTabLoaded":    waited,
 		"windowState":      windowState,
 		"incognito":        rpaDesignerConfigBool(config, "incognito", false),
 		"browserContextId": browserContextID,
@@ -4802,8 +4837,10 @@ func (a *App) rpaDesignerRunReloadTab(ctx context.Context, session *rpaDesignerT
 	if _, err := cdpCallWebSocket(session.Target.WebSocketURL, "Page.reload", map[string]any{"ignoreCache": false}); err != nil {
 		return nil, err
 	}
-	_ = rpaDesignerWaitForPageReady(ctx, session.Target.WebSocketURL, 15000)
-	return map[string]interface{}{"ok": true, "url": session.Target.Url}, nil
+	if err := rpaDesignerWaitForTargetPageReady(ctx, session.DebugPort, session.Target, 15000); err != nil {
+		return map[string]interface{}{"ok": false, "url": session.Target.Url, "waitTabLoaded": true, "error": err.Error()}, err
+	}
+	return map[string]interface{}{"ok": true, "url": session.Target.Url, "waitTabLoaded": true}, nil
 }
 
 func (a *App) rpaDesignerRunHistoryStep(ctx context.Context, session *rpaDesignerTargetSession, delta int) (map[string]interface{}, error) {
@@ -4825,8 +4862,10 @@ func (a *App) rpaDesignerRunHistoryStep(ctx context.Context, session *rpaDesigne
 	if _, err := cdpCallWebSocket(session.Target.WebSocketURL, "Page.navigateToHistoryEntry", map[string]any{"entryId": entryID}); err != nil {
 		return nil, err
 	}
-	_ = rpaDesignerWaitForPageReady(ctx, session.Target.WebSocketURL, 15000)
-	return map[string]interface{}{"ok": true, "entryId": entryID, "url": stringFromAny(entry["url"])}, nil
+	if err := rpaDesignerWaitForTargetPageReady(ctx, session.DebugPort, session.Target, 15000); err != nil {
+		return map[string]interface{}{"ok": false, "entryId": entryID, "url": stringFromAny(entry["url"]), "waitTabLoaded": true, "error": err.Error()}, err
+	}
+	return map[string]interface{}{"ok": true, "entryId": entryID, "url": stringFromAny(entry["url"]), "waitTabLoaded": true}, nil
 }
 
 func (a *App) rpaDesignerRunCloseTab(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any) (map[string]interface{}, error) {
@@ -9056,24 +9095,72 @@ func rpaDesignerSelectorFallbackSummary(config map[string]any) map[string]interf
 	}
 }
 
-func rpaDesignerWaitForPageReady(ctx context.Context, wsURL string, timeoutMS int) error {
+func rpaDesignerTabLoadTimeout(config map[string]any) int {
+	timeout := rpaDesignerConfigInt(config, "waitTabLoadedTimeout", 30000)
+	if timeout <= 0 {
+		timeout = rpaDesignerConfigInt(config, "timeout", 30000)
+	}
+	if timeout <= 0 {
+		timeout = 30000
+	}
+	return timeout
+}
+
+func rpaDesignerWaitForTargetPageReady(ctx context.Context, debugPort int, target windowSyncTarget, timeoutMS int) error {
+	if strings.TrimSpace(target.Id) == "" && strings.TrimSpace(target.WebSocketURL) == "" {
+		return fmt.Errorf("等待页面加载失败: target 为空")
+	}
 	if timeoutMS <= 0 {
 		timeoutMS = 15000
 	}
 	deadline := time.Now().Add(time.Duration(timeoutMS) * time.Millisecond)
+	var lastErr error
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		value, err := rpaDesignerEvaluateValue(wsURL, `document.readyState === "complete" || document.readyState === "interactive"`, false)
+		value, err := rpaDesignerEvaluateValueOnTarget(debugPort, target, `document.readyState === "complete"`, false)
 		if err == nil && boolFromAny(value) {
 			return nil
 		}
+		if err != nil {
+			lastErr = err
+		}
 		if time.Now().After(deadline) {
-			if err != nil {
-				return err
+			if lastErr != nil {
+				return lastErr
 			}
-			return fmt.Errorf("等待页面加载超时")
+			return fmt.Errorf("等待页面完全加载超时")
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+}
+
+func rpaDesignerWaitForPageReady(ctx context.Context, wsURL string, timeoutMS int) error {
+	if strings.TrimSpace(wsURL) == "" {
+		return fmt.Errorf("等待页面加载失败: WebSocket URL 为空")
+	}
+	if timeoutMS <= 0 {
+		timeoutMS = 15000
+	}
+	deadline := time.Now().Add(time.Duration(timeoutMS) * time.Millisecond)
+	var lastErr error
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		value, err := rpaDesignerEvaluateValue(wsURL, `document.readyState === "complete"`, false)
+		if err == nil && boolFromAny(value) {
+			return nil
+		}
+		if err != nil {
+			lastErr = err
+		}
+		if time.Now().After(deadline) {
+			if lastErr != nil {
+				return lastErr
+			}
+			return fmt.Errorf("等待页面完全加载超时")
 		}
 		time.Sleep(150 * time.Millisecond)
 	}
