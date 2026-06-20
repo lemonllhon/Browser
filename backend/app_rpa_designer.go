@@ -766,7 +766,13 @@ func rpaDesignerSelectorStopTargets(session *rpaDesignerTargetSession) {
 	session.SelectorTargets = make(map[string]rpaDesignerSelectorTargetScript)
 }
 
-func (a *App) RpaDesignerRecorderStart(input RpaDesignerProfileInput) (*RpaDesignerSessionInfo, error) {
+func (a *App) RpaDesignerRecorderStart(input RpaDesignerProfileInput) (result *RpaDesignerSessionInfo, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			result = nil
+			err = fmt.Errorf("启动录制器异常：%v", recovered)
+		}
+	}()
 	session, err := a.rpaDesignerSessionForProfile(input.ProfileID)
 	if err != nil {
 		return nil, err
@@ -797,7 +803,13 @@ func (a *App) RpaDesignerRecorderStart(input RpaDesignerProfileInput) (*RpaDesig
 	return rpaDesignerSessionInfo(session), nil
 }
 
-func (a *App) RpaDesignerRecorderResultGet(input RpaDesignerProfileInput) (*RpaDesignerRecorderResult, error) {
+func (a *App) RpaDesignerRecorderResultGet(input RpaDesignerProfileInput) (result *RpaDesignerRecorderResult, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			result = nil
+			err = fmt.Errorf("刷新录制事件异常：%v", recovered)
+		}
+	}()
 	session, err := a.rpaDesignerSessionForProfile(input.ProfileID)
 	if err != nil {
 		return nil, err
@@ -817,7 +829,13 @@ func (a *App) RpaDesignerRecorderResultGet(input RpaDesignerProfileInput) (*RpaD
 	}, nil
 }
 
-func (a *App) RpaDesignerRecorderStop(input RpaDesignerProfileInput) (*RpaDesignerRecorderResult, error) {
+func (a *App) RpaDesignerRecorderStop(input RpaDesignerProfileInput) (result *RpaDesignerRecorderResult, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			result = nil
+			err = fmt.Errorf("停止录制器异常：%v", recovered)
+		}
+	}()
 	session, err := a.rpaDesignerSessionForProfile(input.ProfileID)
 	if err != nil {
 		return nil, err
@@ -1693,6 +1711,11 @@ func rpaDesignerRecorderDownloadMonitorRun(ctx context.Context, monitor *rpaDesi
 	if monitor == nil {
 		return
 	}
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			fmt.Printf("RPA designer download monitor recovered: %v\n", recovered)
+		}
+	}()
 	defer rpaDesignerRecorderDownloadMonitorForget(monitor)
 	wsURL, err := cdpBrowserWebSocketURL(monitor.debugPort)
 	if err != nil {
@@ -12097,6 +12120,17 @@ func rpaDesignerRecorderInjectionScript() string {
   let scrollTimer = null;
   const cssEscape = window.CSS && CSS.escape ? CSS.escape.bind(CSS) : (value) => String(value).replace(/[^a-zA-Z0-9_-]/g, '\\$&');
 
+  function cssString(value) {
+    return String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\A ');
+  }
+
+  function xpathLiteral(value) {
+    const text = String(value);
+    if (!text.includes('"')) return '"' + text + '"';
+    if (!text.includes("'")) return "'" + text + "'";
+    return 'concat("' + text.replace(/"/g, '", \'"\', "') + '")';
+  }
+
   function textOf(el) {
     return (el && (el.innerText || el.textContent) ? String(el.innerText || el.textContent) : '').replace(/\s+/g, ' ').trim().slice(0, 160);
   }
@@ -12139,7 +12173,7 @@ func rpaDesignerRecorderInjectionScript() string {
       for (const attr of stableAttrs) {
         const value = node.getAttribute && node.getAttribute(attr);
         if (value) {
-          part += '[' + attr + '="' + cssEscape(value) + '"]';
+          part += '[' + attr + '="' + cssString(value) + '"]';
           break;
         }
       }
@@ -12160,7 +12194,7 @@ func rpaDesignerRecorderInjectionScript() string {
 
   function xpathSelector(el) {
     if (!el || el.nodeType !== 1) return '';
-    if (el.id) return '//*[@id="' + String(el.id).replace(/"/g, '\\"') + '"]';
+    if (el.id) return '//*[@id=' + xpathLiteral(el.id) + ']';
     const parts = [];
     const doc = elementOwnerDocument(el);
     let node = el;

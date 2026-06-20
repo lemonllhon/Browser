@@ -1,12 +1,25 @@
-import { ChangeEvent as ReactChangeEvent, DragEvent as ReactDragEvent, FormEvent, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, WheelEvent as ReactWheelEvent, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
 import {
+  ChangeEvent as ReactChangeEvent,
+  type CSSProperties,
+  DragEvent as ReactDragEvent,
+  FormEvent,
+  KeyboardEvent as ReactKeyboardEvent,
+  PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  WheelEvent as ReactWheelEvent
+} from 'react'
+import {useNavigate, useParams} from 'react-router-dom'
+import {
+  AlertTriangle,
   ArrowLeft,
   ArrowLeftRight,
-  AlertTriangle,
-  BookOpen,
-  Blocks,
   Bell,
+  Blocks,
+  BookOpen,
   Braces,
   CheckCircle2,
   ChevronDown,
@@ -15,8 +28,8 @@ import {
   Clipboard as ClipboardIcon,
   Clock,
   Code2,
-  Copy,
   Cookie,
+  Copy,
   Database,
   Download,
   Eye,
@@ -28,6 +41,7 @@ import {
   Key,
   Keyboard,
   Link2,
+  type LucideIcon,
   MessageSquare,
   MousePointer2,
   Package,
@@ -54,9 +68,8 @@ import {
   Variable,
   Workflow,
   X,
-  type LucideIcon,
 } from 'lucide-react'
-import { Badge, Button, ConfirmModal, FormItem, Input, Modal, Select, Textarea, toast } from '../../../shared/components'
+import {Badge, Button, ConfirmModal, FormItem, Input, Modal, Select, Textarea, toast} from '../../../shared/components'
 import {
   cancelRpaDesignerRun,
   copyRpaDesignerPackage,
@@ -71,14 +84,37 @@ import {
   getRpaDesignerSettings,
   getRpaDesignerStorageSnapshot,
   getRpaElementSelectorResult,
+  getRpaSchedulerSnapshot,
   listRpaDesignerPackages,
   listRpaDesignerPlans,
   listRpaDesignerRunHistory,
   listRpaDesignerStorageVersions,
   listRpaDesignerWorkflowVersions,
-  getRpaSchedulerSnapshot,
   listRpaWorkflows,
   onRpaDesignerRunEvent,
+  type ProtoRpaDesignerPackage,
+  type ProtoRpaDesignerPlan,
+  type ProtoRpaDesignerPlanInput,
+  type ProtoRpaDesignerRecorderEvent,
+  type ProtoRpaDesignerResumeContext,
+  type ProtoRpaDesignerRunEvent,
+  type ProtoRpaDesignerRunHistoryItem,
+  type ProtoRpaDesignerRunMode,
+  type ProtoRpaDesignerRunPruneFilter,
+  type ProtoRpaDesignerRunResult,
+  type ProtoRpaDesignerRunStatus,
+  type ProtoRpaDesignerSessionInfo,
+  type ProtoRpaDesignerSettings,
+  type ProtoRpaDesignerStepLog,
+  type ProtoRpaDesignerStorageSnapshot,
+  type ProtoRpaDesignerStorageVersionItem,
+  type ProtoRpaDesignerStorageVersionPruneFilter,
+  type ProtoRpaDesignerWorkflowVersionItem,
+  type ProtoRpaElementSelectorPathSegment,
+  type ProtoRpaElementSelectorResult,
+  type ProtoRpaSchedulerTargetState,
+  type ProtoRpaWorkflow,
+  type ProtoRpaWorkflowInput,
   pruneRpaDesignerRunHistory,
   pruneRpaDesignerStorageVersions,
   restoreRpaDesignerStorageVersion,
@@ -96,31 +132,8 @@ import {
   stopRpaDesignerRecorder,
   stopRpaElementSelector,
   updateRpaWorkflow,
-  type ProtoRpaDesignerPackage,
-  type ProtoRpaDesignerPlan,
-  type ProtoRpaDesignerPlanInput,
-  type ProtoRpaSchedulerTargetState,
-  type ProtoRpaDesignerRecorderEvent,
-  type ProtoRpaDesignerSessionInfo,
-  type ProtoRpaDesignerSettings,
-  type ProtoRpaDesignerResumeContext,
-  type ProtoRpaDesignerRunEvent,
-  type ProtoRpaDesignerRunHistoryItem,
-  type ProtoRpaDesignerRunMode,
-  type ProtoRpaDesignerRunPruneFilter,
-  type ProtoRpaDesignerRunResult,
-  type ProtoRpaDesignerRunStatus,
-  type ProtoRpaDesignerStepLog,
-  type ProtoRpaDesignerStorageSnapshot,
-  type ProtoRpaDesignerStorageVersionItem,
-  type ProtoRpaDesignerStorageVersionPruneFilter,
-  type ProtoRpaDesignerWorkflowVersionItem,
-  type ProtoRpaElementSelectorResult,
-  type ProtoRpaElementSelectorPathSegment,
-  type ProtoRpaWorkflow,
-  type ProtoRpaWorkflowInput,
 } from '../../../shared/backend/client'
-import { useBrowserSharedData } from '../stores/browserSharedDataStore'
+import {useBrowserSharedData} from '../stores/browserSharedDataStore'
 
 type DesignerTabKey = 'workflows' | 'packages' | 'plans' | 'storage' | 'logs' | 'settings' | 'elementSelector'
 type SaveStatus = 'idle' | 'dirty' | 'saving' | 'saved'
@@ -2211,16 +2224,6 @@ export function RpaDesignerPage() {
     }
   }
 
-  function exportWorkflowAsAutoma(workflow: ProtoRpaWorkflow) {
-    try {
-      const item = workflowForExport(workflow)
-      downloadJsonFile(`${sanitizeFileSegment(item.name || item.workflowId)}.automa.json`, automaWorkflowExportPayload(item))
-      toast.success('Automa 兼容 JSON 已导出')
-    } catch (error) {
-      toast.error(errorToMessage(error, '导出 Automa JSON 失败'))
-    }
-  }
-
   function exportAllWorkflows() {
     if (workflows.length === 0) {
       toast.warning('暂无可导出的工作流')
@@ -2231,19 +2234,6 @@ export function RpaDesignerPage() {
       toast.success('工作流列表 JSON 已导出')
     } catch (error) {
       toast.error(errorToMessage(error, '导出工作流列表失败'))
-    }
-  }
-
-  function exportAllWorkflowsAsAutoma() {
-    if (workflows.length === 0) {
-      toast.warning('暂无可导出的工作流')
-      return
-    }
-    try {
-      downloadJsonFile('trace-rpa-workflows.automa.json', automaWorkflowCollectionExportPayload(workflows.map(workflowForExport)))
-      toast.success('Automa 兼容工作流列表已导出')
-    } catch (error) {
-      toast.error(errorToMessage(error, '导出 Automa 工作流列表失败'))
     }
   }
 
@@ -2864,9 +2854,7 @@ export function RpaDesignerPage() {
                 onDuplicate={workflow => void duplicateWorkflow(workflow)}
                 onDelete={workflow => setDeleteTarget(workflow)}
                 onExportWorkflow={exportWorkflow}
-                onExportWorkflowAsAutoma={exportWorkflowAsAutoma}
                 onExportAllWorkflows={exportAllWorkflows}
-                onExportAllWorkflowsAsAutoma={exportAllWorkflowsAsAutoma}
                 onExportDesignerBundle={() => void exportDesignerBundle()}
                 onImportWorkflows={importWorkflowsFile}
                 onImportDesignerBundle={importDesignerBundleFile}
@@ -2983,9 +2971,7 @@ function WorkflowsPanel({
   onDuplicate,
   onDelete,
   onExportWorkflow,
-  onExportWorkflowAsAutoma,
   onExportAllWorkflows,
-  onExportAllWorkflowsAsAutoma,
   onExportDesignerBundle,
   onImportWorkflows,
   onImportDesignerBundle,
@@ -3027,9 +3013,7 @@ function WorkflowsPanel({
   onDuplicate: (workflow: ProtoRpaWorkflow) => void
   onDelete: (workflow: ProtoRpaWorkflow) => void
   onExportWorkflow: (workflow: ProtoRpaWorkflow) => void
-  onExportWorkflowAsAutoma: (workflow: ProtoRpaWorkflow) => void
   onExportAllWorkflows: () => void
-  onExportAllWorkflowsAsAutoma: () => void
   onExportDesignerBundle: () => void
   onImportWorkflows: (file: File) => Promise<void>
   onImportDesignerBundle: (file: File) => Promise<void>
@@ -3094,9 +3078,7 @@ function WorkflowsPanel({
           onDuplicate={onDuplicate}
           onDelete={onDelete}
           onExportWorkflow={onExportWorkflow}
-          onExportWorkflowAsAutoma={onExportWorkflowAsAutoma}
           onExportAllWorkflows={onExportAllWorkflows}
-          onExportAllWorkflowsAsAutoma={onExportAllWorkflowsAsAutoma}
           onExportDesignerBundle={onExportDesignerBundle}
           onImportWorkflows={onImportWorkflows}
           onImportDesignerBundle={onImportDesignerBundle}
@@ -3323,9 +3305,7 @@ function WorkflowListPanel({
   onDuplicate,
   onDelete,
   onExportWorkflow,
-  onExportWorkflowAsAutoma,
   onExportAllWorkflows,
-  onExportAllWorkflowsAsAutoma,
   onExportDesignerBundle,
   onImportWorkflows,
   onImportDesignerBundle,
@@ -3340,9 +3320,7 @@ function WorkflowListPanel({
   onDuplicate: (workflow: ProtoRpaWorkflow) => void
   onDelete: (workflow: ProtoRpaWorkflow) => void
   onExportWorkflow: (workflow: ProtoRpaWorkflow) => void
-  onExportWorkflowAsAutoma: (workflow: ProtoRpaWorkflow) => void
   onExportAllWorkflows: () => void
-  onExportAllWorkflowsAsAutoma: () => void
   onExportDesignerBundle: () => void
   onImportWorkflows: (file: File) => Promise<void>
   onImportDesignerBundle: (file: File) => Promise<void>
@@ -3351,12 +3329,14 @@ function WorkflowListPanel({
 }) {
   const workflowImportInputRef = useRef<HTMLInputElement | null>(null)
   const bundleImportInputRef = useRef<HTMLInputElement | null>(null)
+  const [transferModalOpen, setTransferModalOpen] = useState(false)
 
   async function handleWorkflowImport(event: ReactChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0]
     event.target.value = ''
     if (!file) return
     await onImportWorkflows(file)
+    setTransferModalOpen(false)
   }
 
   async function handleBundleImport(event: ReactChangeEvent<HTMLInputElement>) {
@@ -3364,41 +3344,61 @@ function WorkflowListPanel({
     event.target.value = ''
     if (!file) return
     await onImportDesignerBundle(file)
+    setTransferModalOpen(false)
   }
+
+  const transferModal = (
+    <WorkflowTransferModal
+      open={transferModalOpen}
+      hasWorkflows={workflows.length > 0}
+      importBusy={importBusy}
+      bundleBusy={bundleBusy}
+      onClose={() => setTransferModalOpen(false)}
+      onExportAllWorkflows={() => {
+        onExportAllWorkflows()
+        setTransferModalOpen(false)
+      }}
+      onExportDesignerBundle={() => {
+        onExportDesignerBundle()
+        setTransferModalOpen(false)
+      }}
+      onImportWorkflows={() => workflowImportInputRef.current?.click()}
+      onImportDesignerBundle={() => bundleImportInputRef.current?.click()}
+    />
+  )
 
   if (workflows.length === 0) {
     return (
-      <div className="rounded-lg border border-dashed border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-5">
-        <EmptyDashboardState icon={<Workflow className="h-5 w-5" />} title="暂无工作流" description="创建一个工作流后即可进入画布。" />
-        <input
-          ref={workflowImportInputRef}
-          type="file"
-          accept="application/json,.json,.automa.json"
-          className="hidden"
-          onChange={event => void handleWorkflowImport(event)}
-        />
-        <input
-          ref={bundleImportInputRef}
-          type="file"
-          accept="application/json,.json"
-          className="hidden"
-          onChange={event => void handleBundleImport(event)}
-        />
-        <div className="mt-4 grid gap-2">
-          <Button className="w-full" onClick={onCreate}>
-            <Plus className="h-4 w-4" />
-            新建工作流
-          </Button>
-          <Button className="w-full" variant="secondary" onClick={() => workflowImportInputRef.current?.click()} loading={importBusy}>
-            {!importBusy ? <UploadCloud className="h-4 w-4" /> : null}
-            导入 Trace / Automa JSON
-          </Button>
-          <Button className="w-full" variant="secondary" onClick={() => bundleImportInputRef.current?.click()} loading={bundleBusy}>
-            {!bundleBusy ? <Database className="h-4 w-4" /> : null}
-            导入 Trace RPA 整包
-          </Button>
+      <>
+        <div className="rounded-lg border border-dashed border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-5">
+          <EmptyDashboardState icon={<Workflow className="h-5 w-5" />} title="暂无工作流" description="创建一个工作流后即可进入画布。" />
+          <input
+            ref={workflowImportInputRef}
+            type="file"
+            accept="application/json,.json"
+            className="hidden"
+            onChange={event => void handleWorkflowImport(event)}
+          />
+          <input
+            ref={bundleImportInputRef}
+            type="file"
+            accept="application/json,.json"
+            className="hidden"
+            onChange={event => void handleBundleImport(event)}
+          />
+          <div className="mt-4 grid gap-2">
+            <Button className="w-full" onClick={onCreate}>
+              <Plus className="h-4 w-4" />
+              新建工作流
+            </Button>
+            <Button className="w-full" variant="secondary" onClick={() => setTransferModalOpen(true)} loading={importBusy || bundleBusy}>
+              {!(importBusy || bundleBusy) ? <ArrowLeftRight className="h-4 w-4" /> : null}
+              导入与导出
+            </Button>
+          </div>
         </div>
-      </div>
+        {transferModal}
+      </>
     )
   }
 
@@ -3407,7 +3407,7 @@ function WorkflowListPanel({
       <input
         ref={workflowImportInputRef}
         type="file"
-        accept="application/json,.json,.automa.json"
+        accept="application/json,.json"
         className="hidden"
         onChange={event => void handleWorkflowImport(event)}
       />
@@ -3424,20 +3424,9 @@ function WorkflowListPanel({
           <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{workflows.length} 个 workflow</div>
         </div>
         <div className="flex items-center gap-1">
-          <Button size="sm" variant="ghost" className="px-2" onClick={onExportAllWorkflows} title="导出全部 Trace RPA 工作流">
-            <Download className="h-3.5 w-3.5" />
-          </Button>
-          <Button size="sm" variant="ghost" className="px-2" onClick={onExportAllWorkflowsAsAutoma} title="导出全部 Automa 兼容工作流">
-            <Braces className="h-3.5 w-3.5" />
-          </Button>
-          <Button size="sm" variant="ghost" className="px-2" onClick={onExportDesignerBundle} loading={bundleBusy} title="导出 Trace RPA 整包（工作流、包、计划、存储、设置）">
-            {!bundleBusy ? <Database className="h-3.5 w-3.5" /> : null}
-          </Button>
-          <Button size="sm" variant="ghost" className="px-2" onClick={() => workflowImportInputRef.current?.click()} loading={importBusy} title="导入 Trace / Automa 工作流 JSON">
-            {!importBusy ? <UploadCloud className="h-3.5 w-3.5" /> : null}
-          </Button>
-          <Button size="sm" variant="ghost" className="px-2" onClick={() => bundleImportInputRef.current?.click()} loading={bundleBusy} title="导入 Trace RPA 整包">
-            {!bundleBusy ? <FileUp className="h-3.5 w-3.5" /> : null}
+          <Button size="sm" variant="ghost" onClick={() => setTransferModalOpen(true)} loading={importBusy || bundleBusy}>
+            {!(importBusy || bundleBusy) ? <ArrowLeftRight className="h-3.5 w-3.5" /> : null}
+            导入与导出
           </Button>
           <Button size="sm" variant="ghost" onClick={onCreate}>
             <Plus className="h-3.5 w-3.5" />
@@ -3490,10 +3479,6 @@ function WorkflowListPanel({
                   <Download className="h-3.5 w-3.5" />
                   Trace
                 </Button>
-                <Button size="sm" variant="ghost" className="px-1.5" onClick={() => onExportWorkflowAsAutoma(workflow)}>
-                  <Braces className="h-3.5 w-3.5" />
-                  Automa
-                </Button>
                 <Button size="sm" variant="ghost" className="px-1.5 text-red-500 hover:text-red-600" onClick={() => onDelete(workflow)}>
                   <Trash2 className="h-3.5 w-3.5" />
                   删除
@@ -3503,7 +3488,69 @@ function WorkflowListPanel({
           )
         })}
       </div>
+      {transferModal}
     </div>
+  )
+}
+
+function WorkflowTransferModal({
+  open,
+  hasWorkflows,
+  importBusy,
+  bundleBusy,
+  onClose,
+  onExportAllWorkflows,
+  onExportDesignerBundle,
+  onImportWorkflows,
+  onImportDesignerBundle,
+}: {
+  open: boolean
+  hasWorkflows: boolean
+  importBusy: boolean
+  bundleBusy: boolean
+  onClose: () => void
+  onExportAllWorkflows: () => void
+  onExportDesignerBundle: () => void
+  onImportWorkflows: () => void
+  onImportDesignerBundle: () => void
+}) {
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="导入与导出"
+      width="560px"
+      footer={<Button variant="secondary" onClick={onClose}>关闭</Button>}
+    >
+      <div className="grid gap-4">
+        <div>
+          <div className="text-sm font-semibold text-[var(--color-text-primary)]">导入</div>
+          <div className="mt-2 grid gap-2">
+            <Button variant="secondary" className="w-full justify-start" onClick={onImportWorkflows} loading={importBusy}>
+              {!importBusy ? <UploadCloud className="h-4 w-4" /> : null}
+              导入 Trace 工作流 JSON
+            </Button>
+            <Button variant="secondary" className="w-full justify-start" onClick={onImportDesignerBundle} loading={bundleBusy}>
+              {!bundleBusy ? <FileUp className="h-4 w-4" /> : null}
+              导入 Trace RPA 整包
+            </Button>
+          </div>
+        </div>
+        <div>
+          <div className="text-sm font-semibold text-[var(--color-text-primary)]">导出</div>
+          <div className="mt-2 grid gap-2">
+            <Button variant="secondary" className="w-full justify-start" onClick={onExportAllWorkflows} disabled={!hasWorkflows}>
+              <Download className="h-4 w-4" />
+              导出全部 Trace RPA 工作流
+            </Button>
+            <Button variant="secondary" className="w-full justify-start" onClick={onExportDesignerBundle} loading={bundleBusy} disabled={!hasWorkflows}>
+              {!bundleBusy ? <Database className="h-4 w-4" /> : null}
+              导出 Trace RPA 整包
+            </Button>
+          </div>
+        </div>
+      </div>
+    </Modal>
   )
 }
 
@@ -3525,19 +3572,6 @@ function designerWorkflowExportPayload(workflows: ProtoRpaWorkflow[], kind: 'tra
   return kind === 'trace-rpa-designer-workflow'
     ? { ...base, workflow: items[0] || null }
     : { ...base, workflows: items }
-}
-
-function automaWorkflowExportPayload(workflow: ProtoRpaWorkflow) {
-  return automaWorkflowRecordFromDesignerWorkflow(workflow)
-}
-
-function automaWorkflowCollectionExportPayload(workflows: ProtoRpaWorkflow[]) {
-  return {
-    kind: 'trace-rpa-automa-workflows',
-    extVersion: 'trace-rpa-designer',
-    exportedAt: new Date().toISOString(),
-    workflows: workflows.map(automaWorkflowRecordFromDesignerWorkflow),
-  }
 }
 
 function designerBundleExportPayload(items: ReturnType<typeof designerBundleWorkflowExportRecord>[]) {
@@ -3652,94 +3686,6 @@ function designerSettingsExportRecord(item: ProtoRpaDesignerSettings) {
     settings: cloneConfig(item.settings || {}),
     updatedAt: item.updatedAt,
   }
-}
-
-function automaWorkflowRecordFromDesignerWorkflow(workflow: ProtoRpaWorkflow) {
-  const definition = parseWorkflowDefinition(workflow.definitionJson)
-  return {
-    name: workflow.name || 'Trace RPA Workflow',
-    description: workflow.remark || '',
-    extVersion: 'trace-rpa-designer',
-    version: 'trace-rpa-compat-1',
-    table: [],
-    dataColumns: [],
-    globalData: JSON.stringify(definition.variables || {}, null, 2),
-    settings: {
-      ...(definition.settings || {}),
-      traceRpaCompatibility: {
-        source: 'Trace-Browser Lemon-like Designer',
-        schemaVersion: 1,
-        workflowId: workflow.workflowId,
-        exportedAt: new Date().toISOString(),
-        definition,
-      },
-    },
-    drawflow: automaDrawflowFromDesignerDefinition(definition),
-  }
-}
-
-function automaDrawflowFromDesignerDefinition(definition: WorkflowDefinition) {
-  return {
-    nodes: definition.nodes.map(automaNodeFromDesignerNode),
-    edges: definition.edges.map(automaEdgeFromDesignerEdge),
-    x: 0,
-    y: 0,
-    zoom: 1,
-  }
-}
-
-function automaNodeFromDesignerNode(node: WorkflowNode): AutomaDrawflowNodeRecord {
-  const originalData = recordFromUnknown(node.config.automaOriginalData)
-  const originalLabel = stringFromUnknown(node.config.automaOriginalLabel)
-  const data = configToBool(node.config.automaUnsupported) && Object.keys(originalData).length > 0
-    ? cloneConfig(originalData)
-    : cloneConfig(node.config)
-  return {
-    id: node.id,
-    label: originalLabel || node.type,
-    type: automaBlockComponentForNode(node),
-    position: { x: node.x, y: node.y },
-    computedPosition: { x: node.x, y: node.y, z: 0 },
-    data,
-    events: {},
-    selected: false,
-    dragging: false,
-    resizing: false,
-    initialized: true,
-  }
-}
-
-function automaBlockComponentForNode(node: WorkflowNode): string {
-  const originalType = stringFromUnknown(node.config.automaOriginalType)
-  if (originalType) return originalType
-  if (node.type === 'note') return 'BlockNote'
-  return 'BlockBasic'
-}
-
-function automaEdgeFromDesignerEdge(edge: WorkflowEdge): AutomaDrawflowEdgeRecord {
-  const outputToken = automaOutputTokenFromDesignerEdge(edge)
-  const sourceHandle = `${edge.source}-output-${outputToken}`
-  const targetHandle = `${edge.target}-input-1`
-  return {
-    id: edge.id || `trace-rpa-edge-${edge.source}-${outputToken}-${edge.target}`,
-    source: edge.source,
-    target: edge.target,
-    sourceHandle,
-    targetHandle,
-    type: 'custom',
-    updatable: true,
-    selectable: true,
-    markerEnd: 'arrowclosed',
-    data: edge.condition ? { condition: edge.condition } : {},
-    events: {},
-  }
-}
-
-function automaOutputTokenFromDesignerEdge(edge: WorkflowEdge): string {
-  if (edge.edgeType === 'fallback' || edge.edgeType === 'condition-false') return 'fallback'
-  const condition = stringFromUnknown(edge.condition)
-  if (condition) return condition
-  return '1'
 }
 
 function designerWorkflowsFromImportFile(value: unknown): DesignerWorkflowImportItem[] {
