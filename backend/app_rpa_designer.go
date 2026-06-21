@@ -7717,7 +7717,16 @@ func rpaDesignerExportPayload(config map[string]any, runCtx *rpaDesignerRunConte
 	}
 	switch source {
 	case "data-columns", "table":
-		return rpaDesignerRunTable(runCtx), source, nil
+		table := rpaDesignerRunTable(runCtx)
+		if len(table) == 0 {
+			name := strings.TrimSpace(rpaDesignerConfigString(config, "variableName", ""))
+			if name != "" && runCtx != nil && runCtx.Variables != nil {
+				if value, ok := runCtx.Variables[name]; ok && !rpaDesignerExportPayloadEmpty(value) {
+					return value, "variable:fallback", nil
+				}
+			}
+		}
+		return table, source, nil
 	case "variable":
 		name := strings.TrimSpace(rpaDesignerConfigString(config, "variableName", ""))
 		if name == "" {
@@ -7737,6 +7746,24 @@ func rpaDesignerExportPayload(config map[string]any, runCtx *rpaDesignerRunConte
 		return nil, source, fmt.Errorf("Designer Runner 暂未接入 Google Sheets 数据源")
 	default:
 		return nil, source, fmt.Errorf("暂不支持的导出数据源: %s", source)
+	}
+}
+
+func rpaDesignerExportPayloadEmpty(value interface{}) bool {
+	if value == nil {
+		return true
+	}
+	switch typed := value.(type) {
+	case string:
+		return strings.TrimSpace(typed) == ""
+	case []interface{}:
+		return len(typed) == 0
+	case []map[string]interface{}:
+		return len(typed) == 0
+	case map[string]interface{}:
+		return len(typed) == 0
+	default:
+		return false
 	}
 }
 

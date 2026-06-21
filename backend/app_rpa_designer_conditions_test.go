@@ -1346,6 +1346,21 @@ func TestRpaDesignerExportDataJSONAndCSV(t *testing.T) {
 		t.Fatalf("json export file content mismatch: %s", string(jsonFile))
 	}
 
+	fallbackOutput, err := app.rpaDesignerRunExportData(context.Background(), nil, map[string]any{
+		"dataToExport": "data-columns",
+		"variableName": "items",
+		"type":         "json",
+		"name":         "items-fallback",
+	}, runCtx)
+	if err != nil {
+		t.Fatalf("fallback export failed: %v", err)
+	}
+	fallbackPath := stringFromAny(fallbackOutput["filePath"])
+	if fallbackOutput["source"] != "variable:fallback" || !strings.Contains(stringFromAny(fallbackOutput["data"]), `"name": "Alice"`) || fallbackPath == "" {
+		t.Fatalf("table export should fall back to variable when table is empty: %#v", fallbackOutput)
+	}
+	t.Cleanup(func() { _ = os.Remove(fallbackPath) })
+
 	customExportDir := t.TempDir()
 	runCtx.Settings = map[string]interface{}{"downloadSaveMode": "browser-default"}
 	csvOutput, err := app.rpaDesignerRunExportData(context.Background(), nil, map[string]any{

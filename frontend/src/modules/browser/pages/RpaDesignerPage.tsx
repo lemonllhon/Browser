@@ -10848,7 +10848,10 @@ function ElementSelectorPanel({
   function confirmDetectedListField(name: string, source: 'text' | 'attribute', attributeName: string) {
     const pending = listCapture.pendingField
     if (!pending) return
-    const fieldName = normalizeSelectorListId(name) || selectorListFieldName(pending, listCapture.fields.length)
+    const fieldName = uniqueSelectorListFieldName(
+      normalizeSelectorListId(name) || selectorListFieldName(pending, listCapture.fields.length),
+      listCapture.fields,
+    )
     const selector = pending.cssSelector
     const detectedItemSelector = stringFromUnknown(pending.listData?.itemSelector)
     const itemSelector = listCapture.itemSelector.trim() || detectedItemSelector
@@ -10909,7 +10912,7 @@ function ElementSelectorPanel({
       toast.warning(kind === 'xpath' ? '当前结果没有 XPath' : '当前结果没有 CSS Selector')
       return
     }
-    const fallbackName = selectorListFieldName(selectorResult, listCapture.fields.length)
+    const fallbackName = uniqueSelectorListFieldName(selectorListFieldName(selectorResult, listCapture.fields.length), listCapture.fields)
     const field: SelectorListCaptureFieldDraft = {
       id: makeShortID('field'),
       name: fallbackName,
@@ -10956,7 +10959,7 @@ function ElementSelectorPanel({
     const variableName = listCapture.variableName.trim() || listCapture.listId.trim() || 'items'
     const normalizedFields = fields.map(field => ({
       name: field.name.trim(),
-      dataColumn: field.dataColumn.trim() || field.name.trim(),
+      dataColumn: listCapture.outputMode === 'variable' ? '' : (field.dataColumn.trim() || field.name.trim()),
       selector: field.selector.trim(),
       relativeSelector: field.relativeSelector.trim(),
       findBy: field.findBy,
@@ -11364,9 +11367,17 @@ function SelectorListCapturePanel({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="text-sm font-semibold text-[var(--color-text-primary)]">列表采集到存储</div>
-          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">先拾取一行作为列表项，再逐个拾取名称、销量等字段，写入变量数组或表格行。</div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">一个获取文本节点对应一个列表。先选列表项，再选字段；回填后可切换节点继续配置下一个列表。</div>
         </div>
-        <Badge variant={selectedNode?.type === 'get-text' ? 'success' : 'warning'}>{selectedNode?.type === 'get-text' ? '可回填' : '请选择获取文本节点'}</Badge>
+        <div className="flex flex-wrap items-center gap-2">
+          {draft.itemSelector || draft.fields.length > 0 ? (
+            <Button size="sm" variant="ghost" onClick={() => onDraftChange(createSelectorListCaptureDraft())}>
+              <RefreshCw className="h-3.5 w-3.5" />
+              配置下一个列表
+            </Button>
+          ) : null}
+          <Badge variant={selectedNode?.type === 'get-text' ? 'success' : 'warning'}>{selectedNode?.type === 'get-text' ? '可回填' : '请选择获取文本节点'}</Badge>
+        </div>
       </div>
 
       {draft.phase === 'naming' ? (
@@ -11458,7 +11469,10 @@ function SelectorListCapturePanel({
 
       <div className="mt-4 rounded-lg border border-[var(--color-border-muted)]">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border-muted)] px-3 py-2">
-          <div className="text-xs font-medium text-[var(--color-text-secondary)]">字段映射</div>
+          <div>
+            <div className="text-xs font-medium text-[var(--color-text-secondary)]">字段映射：JSON key -&gt; 采集值</div>
+            <div className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">例如 key -&gt; 拳拳赤子心，导出 JSON 中会生成 key 字段。</div>
+          </div>
           <div className="flex items-center gap-2">
             <Button size="sm" variant="secondary" onClick={() => onAddPickedField('cssSelector')}>
               <Plus className="h-3.5 w-3.5" />
@@ -11471,13 +11485,43 @@ function SelectorListCapturePanel({
           <div className="px-3 py-5 text-xs text-[var(--color-text-muted)]">暂无字段。请在页面中拾取名称、销量等字段后点击“添加当前字段”。</div>
         ) : (
           <div className="divide-y divide-[var(--color-border-muted)]">
-            {draft.fields.map(field => (
-              <div key={field.id} className="grid gap-2 px-3 py-3 lg:grid-cols-[130px_130px_110px_minmax(0,1fr)_96px]">
-                <Input value={field.name} onChange={event => onUpdateField(field.id, { name: event.target.value })} placeholder="字段名" />
-                <Input value={field.dataColumn} onChange={event => onUpdateField(field.id, { dataColumn: event.target.value })} placeholder="表格列" disabled={draft.outputMode === 'variable'} />
-                <Select value={field.source} onChange={event => onUpdateField(field.id, { source: event.target.value as SelectorListCaptureFieldDraft['source'] })} options={sourceOptions} />
-                <Input value={field.source === 'attribute' ? field.attributeName : (field.relativeSelector || field.selector)} onChange={event => field.source === 'attribute' ? onUpdateField(field.id, { attributeName: event.target.value }) : onUpdateField(field.id, { relativeSelector: event.target.value })} placeholder={field.source === 'attribute' ? '属性名，如 href' : '字段相对 selector'} />
-                <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => onDeleteField(field.id)}>
+            <div className="hidden gap-2 px-3 py-2 text-[11px] font-medium text-[var(--color-text-muted)] lg:grid lg:grid-cols-[150px_150px_110px_minmax(0,1fr)_96px]">
+              <div>JSON key / 变量字段名</div>
+              <div>表格列名</div>
+              <div>采集内容</div>
+              <div>字段相对选择器 / 属性名</div>
+              <div>操作</div>
+            </div>
+            {draft.fields.map((field, index) => (
+              <div key={field.id} className="grid gap-2 px-3 py-3 lg:grid-cols-[150px_150px_110px_minmax(0,1fr)_96px]">
+                <div className="space-y-1">
+                  <div className="text-[11px] text-[var(--color-text-muted)]">第 {index + 1} 列 · JSON key</div>
+                  <Input
+                    value={field.name}
+                    onChange={event => {
+                      const nextName = event.target.value
+                      onUpdateField(field.id, {
+                        name: nextName,
+                        dataColumn: field.dataColumn === field.name ? nextName : field.dataColumn,
+                      })
+                    }}
+                    placeholder="例如 key/title"
+                    title="导出 JSON 的 key；写入变量时主要使用这个字段"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <div className="text-[11px] text-[var(--color-text-muted)]">表格列名</div>
+                  <Input value={field.dataColumn} onChange={event => onUpdateField(field.id, { dataColumn: event.target.value })} placeholder="表格列名" disabled={draft.outputMode === 'variable'} title={draft.outputMode === 'variable' ? '写入变量时使用左侧 JSON key' : '写入表格时使用这个列名'} />
+                </div>
+                <div className="space-y-1">
+                  <div className="text-[11px] text-[var(--color-text-muted)]">采集内容</div>
+                  <Select value={field.source} onChange={event => onUpdateField(field.id, { source: event.target.value as SelectorListCaptureFieldDraft['source'] })} options={sourceOptions} />
+                </div>
+                <div className="space-y-1">
+                  <div className="text-[11px] text-[var(--color-text-muted)]">{field.source === 'attribute' ? '属性名' : '字段相对选择器'}</div>
+                  <Input value={field.source === 'attribute' ? field.attributeName : (field.relativeSelector || field.selector)} onChange={event => field.source === 'attribute' ? onUpdateField(field.id, { attributeName: event.target.value }) : onUpdateField(field.id, { relativeSelector: event.target.value })} placeholder={field.source === 'attribute' ? '属性名，如 href' : '字段相对 selector'} />
+                </div>
+                <Button size="sm" variant="ghost" className="self-end text-red-500 hover:text-red-600" onClick={() => onDeleteField(field.id)} title={`删除第 ${index + 1} 列`}>
                   <Trash2 className="h-3.5 w-3.5" />
                   删除
                 </Button>
@@ -12196,13 +12240,18 @@ function selectorApplyConfigPatch(
   return patch
 }
 
-function selectorListFieldName(result: ProtoRpaElementSelectorResult, index: number): string {
-  const aria = stringFromUnknown(result.attributes?.['aria-label'])
-  const name = stringFromUnknown(result.attributes?.name)
-  const id = stringFromUnknown(result.attributes?.id)
-  const text = (result.text || '').trim().split(/\s+/).slice(0, 3).join('_')
-  const raw = aria || name || id || text || `field_${index + 1}`
-  return raw.replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || `field_${index + 1}`
+function selectorListFieldName(_result: ProtoRpaElementSelectorResult, index: number): string {
+  const raw = index === 0 ? 'key' : `key${index + 1}`
+  return raw.replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || `key${index + 1}`
+}
+
+function uniqueSelectorListFieldName(name: string, fields: SelectorListCaptureFieldDraft[]): string {
+  const base = normalizeSelectorListId(name) || 'key'
+  const used = new Set(fields.map(field => field.name.trim()).filter(Boolean))
+  if (!used.has(base)) return base
+  let index = 2
+  while (used.has(`${base}${index}`)) index += 1
+  return `${base}${index}`
 }
 
 function normalizeSelectorListId(value: string): string {
