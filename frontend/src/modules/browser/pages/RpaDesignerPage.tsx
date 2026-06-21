@@ -11172,9 +11172,6 @@ function ElementSelectorPanel({
           onConfirmDetectedField={confirmDetectedListField}
           onConfigureNextList={openNextListModal}
           onSaveCurrentList={saveCurrentListToHistory}
-          onLoadSavedGroup={loadSavedListGroup}
-          onRenameSavedGroup={renameSavedListGroup}
-          onDeleteSavedGroup={deleteSavedListGroup}
         />
       </div>
 
@@ -11201,6 +11198,13 @@ function ElementSelectorPanel({
             后续根据失败日志、截图和 DOM 摘要修复选择器，并写回工作流 block。
           </p>
         </div>
+
+        <SelectorSavedListGroupsPanel
+          groups={listCaptureHistory}
+          onLoad={loadSavedListGroup}
+          onRename={renameSavedListGroup}
+          onDelete={deleteSavedListGroup}
+        />
 
         <SelectorHistoryPanel
           history={history}
@@ -11441,9 +11445,6 @@ function SelectorListCapturePanel({
   onConfirmDetectedField,
   onConfigureNextList,
   onSaveCurrentList,
-  onLoadSavedGroup,
-  onRenameSavedGroup,
-  onDeleteSavedGroup,
 }: {
   draft: SelectorListCaptureDraft
   savedGroups: SelectorListCaptureSavedGroup[]
@@ -11459,9 +11460,6 @@ function SelectorListCapturePanel({
   onConfirmDetectedField: (name: string, source: 'text' | 'attribute', attributeName: string) => void
   onConfigureNextList: () => void
   onSaveCurrentList: () => void
-  onLoadSavedGroup: (groupId: string) => void
-  onRenameSavedGroup: (groupId: string, name: string) => void
-  onDeleteSavedGroup: (groupId: string) => void
 }) {
   const [pendingName, setPendingName] = useState('')
   const [pendingSource, setPendingSource] = useState<'text' | 'attribute'>('text')
@@ -11695,13 +11693,6 @@ function SelectorListCapturePanel({
         )}
       </div>
 
-      <SelectorSavedListGroupsPanel
-        groups={savedGroups}
-        onLoad={onLoadSavedGroup}
-        onRename={onRenameSavedGroup}
-        onDelete={onDeleteSavedGroup}
-      />
-
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
         <div className="text-xs text-[var(--color-text-muted)]">回填后会在获取文本节点中启用批量列表采集，运行时按每组列表追加到存储表格或变量。</div>
         <Button
@@ -11730,7 +11721,7 @@ function SelectorSavedListGroupsPanel({
   onDelete: (groupId: string) => void
 }) {
   return (
-    <div className="mt-4 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)]">
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)]">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border-muted)] px-3 py-2">
         <div>
           <div className="text-xs font-medium text-[var(--color-text-secondary)]">列表拾取管理</div>
