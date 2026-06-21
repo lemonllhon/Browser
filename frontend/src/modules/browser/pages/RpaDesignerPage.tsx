@@ -10905,20 +10905,20 @@ function ElementSelectorPanel({
 
   function applyListCaptureToNode() {
     if (!selectedNode) {
-      toast.warning('请先选择一个用于采集的节点')
+      toast.warning('请先回到工作流画布，选择或新建一个「获取文本」节点后再回填列表采集')
       return
     }
     if (selectedNode.type !== 'get-text') {
-      toast.warning('列表采集当前先回填到「获取文本」节点')
+      toast.warning(`当前选中的是「${selectedNode.label || blockTemplateFor(selectedNode.type).label}」，列表采集只能回填到「获取文本」节点，请切换节点后再试`)
       return
     }
     if (!listCapture.itemSelector.trim()) {
-      toast.warning('请先设置列表项选择器')
+      toast.warning('请先完成列表拾取并保存 Element list ID，或手动填写列表项 selector')
       return
     }
     const fields = listCapture.fields.filter(field => field.name.trim() && field.selector.trim())
     if (fields.length === 0) {
-      toast.warning('请至少添加一个字段')
+      toast.warning('请先选择并保存至少一个列表字段，例如标题、价格或链接')
       return
     }
     const variableName = listCapture.variableName.trim() || listCapture.listId.trim() || 'items'
@@ -11319,7 +11319,7 @@ function SelectorListCapturePanel({
     { value: 'text', label: '文本' },
     { value: 'attribute', label: '属性' },
   ]
-  const canApply = selectedNode?.type === 'get-text' && draft.itemSelector.trim() && draft.fields.length > 0
+  const applyReady = selectedNode?.type === 'get-text' && draft.itemSelector.trim() && draft.fields.length > 0
   const pendingAttributes = Object.keys(draft.pendingField?.attributes || {})
 
   useEffect(() => {
@@ -11459,7 +11459,12 @@ function SelectorListCapturePanel({
 
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
         <div className="text-xs text-[var(--color-text-muted)]">回填后会在获取文本节点中启用批量列表采集，运行时追加到存储表格或变量。</div>
-        <Button size="sm" onClick={onApplyToNode} disabled={!canApply}>
+        <Button
+          size="sm"
+          variant={applyReady ? 'primary' : 'secondary'}
+          onClick={onApplyToNode}
+          title={applyReady ? '回填到当前获取文本节点' : '点击查看还需要完成哪一步'}
+        >
           <Save className="h-3.5 w-3.5" />
           回填列表采集到节点
         </Button>
