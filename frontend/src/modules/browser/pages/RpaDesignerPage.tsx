@@ -422,6 +422,7 @@ type ElementSelectorState = {
   repair: SelectorRepairCandidate | null
   listCapture: SelectorListCaptureDraft
 }
+type ElementSelectorStatePatch = Partial<ElementSelectorState> | ((current: ElementSelectorState) => Partial<ElementSelectorState>)
 
 type SelectorListCaptureFieldDraft = {
   id: string
@@ -3044,7 +3045,7 @@ export function RpaDesignerPage() {
               <ElementSelectorPanel
                 selectedNode={selectedNode}
                 selectorState={elementSelector}
-                onSelectorStateChange={patch => setElementSelector(current => ({ ...current, ...patch }))}
+                onSelectorStateChange={patch => setElementSelector(current => ({ ...current, ...(typeof patch === 'function' ? patch(current) : patch) }))}
                 onDefinitionChange={updateDefinition}
               />
             ) : null}
@@ -10631,7 +10632,7 @@ function ElementSelectorPanel({
 }: {
   selectedNode: WorkflowNode | null
   selectorState: ElementSelectorState
-  onSelectorStateChange: (patch: Partial<ElementSelectorState>) => void
+  onSelectorStateChange: (patch: ElementSelectorStatePatch) => void
   onDefinitionChange: DefinitionChangeHandler
 }) {
   const { profiles, loading } = useBrowserSharedData(['profiles'])
@@ -10652,6 +10653,7 @@ function ElementSelectorPanel({
     () => profiles.find(profile => profile.profileId === profileId) || null,
     [profiles, profileId],
   )
+  const selectedNodeListSelector = useMemo(() => getTextNodeListSelector(selectedNode), [selectedNode])
 
   useEffect(() => {
     setSelectedTargetKey(selectorTargets[0]?.key || '')
@@ -10692,13 +10694,25 @@ function ElementSelectorPanel({
       setBusyAction('start')
       const currentSession = session?.connected ? session : await connectDesignerSession()
       if (!currentSession?.profileId) return
-      if (mode === 'list-field' && !listCapture.itemSelector.trim()) {
-        toast.warning('请先完成列表范围拾取')
+      let fieldModeItemSelector = listCapture.itemSelector.trim()
+      let fieldModeFindBy = listCapture.itemFindBy
+      if (mode === 'list-field' && !fieldModeItemSelector) {
+        if (selectedNodeListSelector?.kind === 'cssSelector') {
+          fieldModeItemSelector = selectedNodeListSelector.selector
+          fieldModeFindBy = selectedNodeListSelector.kind
+          patchListCapture({ itemSelector: selectedNodeListSelector.selector, itemFindBy: selectedNodeListSelector.kind })
+        } else {
+          toast.warning('请先完成列表拾取，或选择一个已填写 CSS selector 的「获取文本」节点')
+          return
+        }
+      }
+      if (mode === 'list-field' && fieldModeFindBy !== 'cssSelector') {
+        toast.warning('字段识别需要 CSS Selector 作为列表项选择器；XPath 可以运行采集，但不能用于页面可视化字段识别')
         return
       }
       const selectorContext = mode === 'list-field'
         ? JSON.stringify({
-            itemSelector: listCapture.itemSelector.trim(),
+            itemSelector: fieldModeItemSelector,
             listId: listCapture.listId.trim() || 'items',
             fields: listCapture.fields.map(field => ({ relativeSelector: field.relativeSelector })),
           })
@@ -10814,8 +10828,11 @@ function ElementSelectorPanel({
     toast.success(repair ? `已修复并回填到「${selectedNode.label || blockTemplateFor(selectedNode.type).label}」` : `已回填到「${selectedNode.label || blockTemplateFor(selectedNode.type).label}」`)
   }
 
-  function patchListCapture(patch: Partial<SelectorListCaptureDraft>) {
-    onSelectorStateChange({ listCapture: { ...listCapture, ...patch } })
+  function patchListCapture(patch: Partial<SelectorListCaptureDraft> | ((current: SelectorListCaptureDraft) => Partial<SelectorListCaptureDraft>)) {
+    onSelectorStateChange(current => {
+      const nextPatch = typeof patch === 'function' ? patch(current.listCapture) : patch
+      return { listCapture: { ...current.listCapture, ...nextPatch } }
+    })
   }
 
   function saveDetectedListId() {
@@ -10833,7 +10850,9 @@ function ElementSelectorPanel({
     if (!pending) return
     const fieldName = normalizeSelectorListId(name) || selectorListFieldName(pending, listCapture.fields.length)
     const selector = pending.cssSelector
-    const relativeSelector = stringFromUnknown(pending.listData?.relativeSelector) || deriveRelativeSelector(listCapture.itemSelector, selector)
+    const detectedItemSelector = stringFromUnknown(pending.listData?.itemSelector)
+    const itemSelector = listCapture.itemSelector.trim() || detectedItemSelector
+    const relativeSelector = stringFromUnknown(pending.listData?.relativeSelector) || deriveRelativeSelector(itemSelector, selector)
     if (!relativeSelector) {
       toast.warning('没有识别到字段相对选择器，请重新选择字段')
       return
@@ -10852,18 +10871,28 @@ function ElementSelectorPanel({
       source,
       attributeName: attributeName.trim(),
     }
-    patchListCapture({ fields: [...listCapture.fields, field], pendingField: null, phase: 'fields' })
+    patchListCapture(current => ({
+      itemSelector: current.itemSelector || itemSelector,
+      fields: [...current.fields, field],
+      pendingField: null,
+      phase: 'fields',
+    }))
     toast.success(`字段「${fieldName}」已加入列表采集`)
   }
 
   function usePickedAsList(kind: SelectorValueKind = 'cssSelector') {
-    if (!selectorResult) {
-      toast.warning('请先拾取列表中的一行或列表项')
-      return
-    }
-    const selector = kind === 'xpath' ? selectorResult.xpath : selectorResult.cssSelector
+    const selector = selectorResult
+      ? (kind === 'xpath'
+          ? selectorResult.xpath
+          : (stringFromUnknown(selectorResult.listData?.itemSelector) || selectorResult.cssSelector))
+      : ''
     if (!selector) {
-      toast.warning(kind === 'xpath' ? '当前结果没有 XPath' : '当前结果没有 CSS Selector')
+      if (selectedNodeListSelector?.selector) {
+        patchListCapture({ itemSelector: selectedNodeListSelector.selector, itemFindBy: selectedNodeListSelector.kind })
+        toast.success(`已使用当前「获取文本」节点的 ${selectorKindText(selectedNodeListSelector.kind)} 作为列表项选择器`)
+        return
+      }
+      toast.warning('请先点击「列表拾取」选择一条列表项，或选择一个已填写 selector 的「获取文本」节点')
       return
     }
     patchListCapture({ itemSelector: selector, itemFindBy: kind })
@@ -10891,7 +10920,7 @@ function ElementSelectorPanel({
       source: 'text',
       attributeName: '',
     }
-    patchListCapture({ fields: [...listCapture.fields, field] })
+    patchListCapture(current => ({ fields: [...current.fields, field] }))
     toast.success(`已添加字段：${fallbackName}`)
   }
 
@@ -10912,8 +10941,11 @@ function ElementSelectorPanel({
       toast.warning(`当前选中的是「${selectedNode.label || blockTemplateFor(selectedNode.type).label}」，列表采集只能回填到「获取文本」节点，请切换节点后再试`)
       return
     }
-    if (!listCapture.itemSelector.trim()) {
-      toast.warning('请先完成列表拾取并保存 Element list ID，或手动填写列表项 selector')
+    const fallbackListSelector = selectedNodeListSelector?.selector || ''
+    const itemSelector = listCapture.itemSelector.trim() || fallbackListSelector
+    const itemFindBy = listCapture.itemSelector.trim() ? listCapture.itemFindBy : (selectedNodeListSelector?.kind || listCapture.itemFindBy)
+    if (!itemSelector) {
+      toast.warning('请先完成列表拾取，或让当前「获取文本」节点拥有一个列表项 selector')
       return
     }
     const fields = listCapture.fields.filter(field => field.name.trim() && field.selector.trim())
@@ -10937,8 +10969,8 @@ function ElementSelectorPanel({
         ...node,
         config: {
           ...node.config,
-          selector: listCapture.itemSelector.trim(),
-          findBy: listCapture.itemFindBy,
+          selector: itemSelector,
+          findBy: itemFindBy,
           multiple: true,
           saveData: listCapture.outputMode === 'table' || listCapture.outputMode === 'both',
           assignVariable: listCapture.outputMode === 'variable' || listCapture.outputMode === 'both',
@@ -10947,8 +10979,8 @@ function ElementSelectorPanel({
           listCapture: {
             enabled: true,
             listId: listCapture.listId.trim() || variableName,
-            itemSelector: listCapture.itemSelector.trim(),
-            itemFindBy: listCapture.itemFindBy,
+            itemSelector,
+            itemFindBy,
             outputMode: listCapture.outputMode,
             variableName,
             fields: normalizedFields,
@@ -10956,7 +10988,7 @@ function ElementSelectorPanel({
         },
       } : node),
     }))
-    toast.success('列表采集配置已回填到获取文本节点')
+    toast.success(listCapture.itemSelector.trim() ? '列表采集配置已回填到获取文本节点' : '已使用当前获取文本节点的 selector 作为列表项，并回填列表采集配置')
     if (session?.selectorActive) void handleStopSelector()
   }
 
@@ -11050,7 +11082,6 @@ function ElementSelectorPanel({
 
         <SelectorListCapturePanel
           draft={listCapture}
-          selectorResult={selectorResult}
           selectedNode={selectedNode}
           onDraftChange={patchListCapture}
           onUsePickedAsList={usePickedAsList}
@@ -11278,7 +11309,6 @@ function SelectorWriteBackPanel({
 
 function SelectorListCapturePanel({
   draft,
-  selectorResult,
   selectedNode,
   onDraftChange,
   onUsePickedAsList,
@@ -11291,7 +11321,6 @@ function SelectorListCapturePanel({
   onConfirmDetectedField,
 }: {
   draft: SelectorListCaptureDraft
-  selectorResult: ProtoRpaElementSelectorResult | null
   selectedNode: WorkflowNode | null
   onDraftChange: (patch: Partial<SelectorListCaptureDraft>) => void
   onUsePickedAsList: (kind?: SelectorValueKind) => void
@@ -11319,7 +11348,8 @@ function SelectorListCapturePanel({
     { value: 'text', label: '文本' },
     { value: 'attribute', label: '属性' },
   ]
-  const applyReady = selectedNode?.type === 'get-text' && draft.itemSelector.trim() && draft.fields.length > 0
+  const selectedNodeListSelector = getTextNodeListSelector(selectedNode)
+  const applyReady = selectedNode?.type === 'get-text' && Boolean(draft.itemSelector.trim() || selectedNodeListSelector?.selector) && draft.fields.length > 0
   const pendingAttributes = Object.keys(draft.pendingField?.attributes || {})
 
   useEffect(() => {
@@ -11365,7 +11395,7 @@ function SelectorListCapturePanel({
               <div className="text-sm font-medium text-[var(--color-text-primary)]">列表：{draft.listId || 'items'}</div>
               <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">蓝色虚线表示列表行；黄色表示当前候选；保存后的字段会以红色实线显示。</div>
             </div>
-            <Button size="sm" variant="secondary" onClick={onSelectField} disabled={!draft.itemSelector.trim() || draft.phase === 'field-review'}>
+            <Button size="sm" variant="secondary" onClick={onSelectField} disabled={draft.phase === 'field-review'} title={!draft.itemSelector.trim() && selectedNodeListSelector?.selector ? '使用当前获取文本节点 selector 进入字段识别' : undefined}>
               <MousePointer2 className="h-3.5 w-3.5" />
               选择列表字段
             </Button>
@@ -11416,12 +11446,12 @@ function SelectorListCapturePanel({
       </div>
 
       <div className="mt-3 grid gap-2 lg:grid-cols-[minmax(0,1fr)_auto_auto]">
-        <Input value={draft.itemSelector} onChange={event => onDraftChange({ itemSelector: event.target.value })} placeholder="列表项 selector，例如 .result-row" />
-        <Button size="sm" variant="secondary" onClick={() => onUsePickedAsList('cssSelector')} disabled={!selectorResult?.cssSelector}>
+        <Input value={draft.itemSelector} onChange={event => onDraftChange({ itemSelector: event.target.value })} placeholder="列表项选择器，例如 .result-row" />
+        <Button size="sm" variant="secondary" onClick={() => onUsePickedAsList('cssSelector')} title="优先使用列表拾取结果；没有拾取结果时使用当前获取文本节点 selector">
           <MousePointer2 className="h-3.5 w-3.5" />
           当前拾取作为列表
         </Button>
-        <Button size="sm" variant="ghost" onClick={() => onUsePickedAsList('xpath')} disabled={!selectorResult?.xpath}>
+        <Button size="sm" variant="ghost" onClick={() => onUsePickedAsList('xpath')} title="使用 XPath 作为运行时列表项选择器">
           XPath
         </Button>
       </div>
@@ -11430,11 +11460,11 @@ function SelectorListCapturePanel({
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border-muted)] px-3 py-2">
           <div className="text-xs font-medium text-[var(--color-text-secondary)]">字段映射</div>
           <div className="flex items-center gap-2">
-            <Button size="sm" variant="secondary" onClick={() => onAddPickedField('cssSelector')} disabled={!selectorResult?.cssSelector}>
+            <Button size="sm" variant="secondary" onClick={() => onAddPickedField('cssSelector')}>
               <Plus className="h-3.5 w-3.5" />
               添加当前字段
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => onAddPickedField('xpath')} disabled={!selectorResult?.xpath}>XPath 字段</Button>
+            <Button size="sm" variant="ghost" onClick={() => onAddPickedField('xpath')}>XPath 字段</Button>
           </div>
         </div>
         {draft.fields.length === 0 ? (
@@ -12191,6 +12221,16 @@ function deriveRelativeSelector(parentSelector: string, childSelector: string): 
   if (child.startsWith(`${parent} > `)) return child.slice(parent.length + 3).trim()
   if (child.startsWith(`${parent} `)) return child.slice(parent.length + 1).trim()
   return child
+}
+
+function getTextNodeListSelector(node: WorkflowNode | null): { selector: string; kind: SelectorValueKind } | null {
+  if (!node || node.type !== 'get-text') return null
+  const selector = stringFromUnknown(node.config.selector).trim()
+  if (!selector) return null
+  return {
+    selector,
+    kind: selectorCandidateKind(stringFromUnknown(node.config.findBy) || 'cssSelector'),
+  }
 }
 
 function selectorPickSnapshot(
