@@ -1734,6 +1734,7 @@ export function RpaDesignerPage() {
     appliedEventIds: [],
   })
   const [recorderLoadedWorkflowId, setRecorderLoadedWorkflowId] = useState('')
+  const recorderAutoStopNoticeRef = useRef('')
   const previousDefaultProfileIdRef = useRef('')
   const previousResolvedRunProfileIdRef = useRef('')
   const activeTabMeta = useMemo(() => designerTabs.find(tab => tab.key === activeTab) || designerTabs[0], [activeTab])
@@ -1838,6 +1839,32 @@ export function RpaDesignerPage() {
     setElementSelector(current => ({ ...current, session: null, result: null, history: [] }))
   }, [elementSelector.session?.profileId, profiles])
 
+  function finishRecorderLocally(profileId: string, message = '') {
+    setRecorder(current => {
+      if (profileId && current.profileId && current.profileId !== profileId) return current
+      return {
+        ...current,
+        active: false,
+        restoreRequested: false,
+        session: current.session ? { ...current.session, recorderActive: false } : current.session,
+      }
+    })
+    if (message) {
+      const noticeKey = `${profileId}:${message}`
+      if (recorderAutoStopNoticeRef.current !== noticeKey) {
+        recorderAutoStopNoticeRef.current = noticeKey
+        toast.info(message)
+      }
+    }
+  }
+
+  useEffect(() => {
+    if (!recorder.active || !recorder.profileId || profiles.length === 0) return
+    const profile = profiles.find(item => item.profileId === recorder.profileId)
+    if (profile?.running) return
+    finishRecorderLocally(recorder.profileId, '录制已自动结束：对应实例浏览器已关闭或连接中断')
+  }, [profiles, recorder.active, recorder.profileId])
+
   useEffect(() => {
     if (!recorder.active || !recorder.profileId) return
     let cancelled = false
@@ -1852,8 +1879,10 @@ export function RpaDesignerPage() {
           events: mergeRecorderEvents(current.events, result.events),
           session: current.session ? { ...current.session, recorderActive: result.active } : current.session,
         } : current)
-      } catch (error) {
-        if (!cancelled) toast.error(errorToMessage(error, '刷新录制事件失败'))
+      } catch {
+        if (!cancelled) {
+          finishRecorderLocally(recorder.profileId, '录制已自动结束：实例浏览器已关闭或连接中断')
+        }
       }
     }
     const timer = window.setInterval(() => void pullRecorderEvents(), 1200)
@@ -2745,6 +2774,7 @@ export function RpaDesignerPage() {
     setActionBusy('recorder-start')
     try {
       const session = await startRpaDesignerRecorder(profileId)
+      recorderAutoStopNoticeRef.current = ''
       setRecorder(current => ({
         profileId,
         session,
@@ -2800,6 +2830,38 @@ export function RpaDesignerPage() {
       toast.success(`录制已停止，收集 ${result.events.length} 条事件`)
     } catch (error) {
       toast.error(errorToMessage(error, '停止录制器失败'))
+    } finally {
+      setActionBusy('')
+    }
+  }
+
+  async function clearDesignerRecorder() {
+    const hasRecorderDraft = recorder.active || recorder.restoreRequested || recorder.events.length > 0 || recorder.appliedEventIds.length > 0
+    if (!hasRecorderDraft) {
+      toast.info('暂无可清空的录制内容')
+      return
+    }
+    const profileId = recorder.profileId || resolvedRunProfileId
+    setActionBusy('recorder-clear')
+    let stopFailed = false
+    try {
+      if (recorder.active && profileId) {
+        try {
+          await stopRpaDesignerRecorder(profileId)
+        } catch {
+          stopFailed = true
+        }
+      }
+      recorderAutoStopNoticeRef.current = ''
+      setRecorder(current => ({
+        ...current,
+        active: false,
+        restoreRequested: false,
+        events: [],
+        appliedEventIds: [],
+        session: current.session ? { ...current.session, recorderActive: false } : current.session,
+      }))
+      toast.success(stopFailed ? '录制内容已清空；实例连接已失效' : '录制内容已清空')
     } finally {
       setActionBusy('')
     }
@@ -3027,10 +3089,11 @@ export function RpaDesignerPage() {
                 onRunNode={nodeId => void runDesignerWorkflow('single-node', nodeId)}
                 workflowImportBusy={actionBusy === 'workflow-import'}
                 recorder={recorder}
-                recorderBusy={actionBusy === 'recorder-start' || actionBusy === 'recorder-stop'}
+                recorderBusy={actionBusy === 'recorder-start' || actionBusy === 'recorder-stop' || actionBusy === 'recorder-clear'}
                 onStartRecorder={() => void startDesignerRecorder()}
                 onStopRecorder={() => void stopDesignerRecorder()}
                 onRefreshRecorder={() => void refreshDesignerRecorder(true)}
+                onClearRecorder={() => void clearDesignerRecorder()}
                 onAppendRecorderEvents={appendRecorderEventsToWorkflow}
                 bundleBusy={actionBusy === 'workflow-bundle-export' || actionBusy === 'workflow-bundle-import'}
               />
@@ -3146,6 +3209,7 @@ function WorkflowsPanel({
   onStartRecorder,
   onStopRecorder,
   onRefreshRecorder,
+  onClearRecorder,
   onAppendRecorderEvents,
   bundleBusy,
 }: {
@@ -3189,6 +3253,7 @@ function WorkflowsPanel({
   onStartRecorder: () => void
   onStopRecorder: () => void
   onRefreshRecorder: () => void
+  onClearRecorder: () => void
   onAppendRecorderEvents: () => void
   bundleBusy: boolean
 }) {
@@ -3205,6 +3270,7 @@ function WorkflowsPanel({
           onStart={onStartRecorder}
           onStop={onStopRecorder}
           onRefresh={onRefreshRecorder}
+          onClear={onClearRecorder}
           onAppend={onAppendRecorderEvents}
         />
       ) : null}
@@ -3271,6 +3337,7 @@ function RecorderWorkflowPanel({
   onStart,
   onStop,
   onRefresh,
+  onClear,
   onAppend,
 }: {
   recorder: RecorderState
@@ -3278,6 +3345,7 @@ function RecorderWorkflowPanel({
   onStart: () => void
   onStop: () => void
   onRefresh: () => void
+  onClear: () => void
   onAppend: () => void
 }) {
   const appliedIds = new Set(recorder.appliedEventIds)
@@ -3285,6 +3353,7 @@ function RecorderWorkflowPanel({
   const recentEvents = recorder.events.slice(-5).reverse()
   const statusVariant = recorder.active ? 'info' : recorder.restoreRequested ? 'warning' : recorder.events.length > 0 ? 'success' : 'default'
   const statusText = recorder.active ? '录制中' : recorder.restoreRequested ? '待恢复' : recorder.events.length > 0 ? '已停止' : '未录制'
+  const hasRecorderDraft = recorder.active || recorder.restoreRequested || recorder.events.length > 0 || recorder.appliedEventIds.length > 0
 
   return (
     <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3 py-3">
@@ -3300,6 +3369,10 @@ function RecorderWorkflowPanel({
           <Button size="sm" variant="secondary" onClick={onRefresh} disabled={!recorder.profileId || busy}>
             <RefreshCw className="h-3.5 w-3.5" />
             同步
+          </Button>
+          <Button size="sm" variant="ghost" onClick={onClear} disabled={!hasRecorderDraft || busy} title="清空当前录制事件和可追加节点">
+            <Eraser className="h-3.5 w-3.5" />
+            清空录制
           </Button>
           {recorder.active ? (
             <Button size="sm" variant="danger" onClick={onStop} loading={busy}>
@@ -10744,6 +10817,16 @@ function ElementSelectorPanel({
     return info
   }
 
+  const ensureSelectorSession = async () => {
+    if (session?.connected && session.profileId === profileId) return session
+    const info = await connectDesignerSession()
+    if (!info) return null
+    if (!info.connected || !info.profileId) {
+      throw new Error('专用实例连接未完成，请稍后重试')
+    }
+    return info
+  }
+
   const handleConnect = async () => {
     try {
       setBusyAction('connect')
@@ -10759,7 +10842,7 @@ function ElementSelectorPanel({
   const handleStartSelector = async (mode: 'single' | 'list-root' | 'list-field' = 'single', listRootDraft?: SelectorListCaptureDraft) => {
     try {
       setBusyAction('start')
-      const currentSession = session?.connected ? session : await connectDesignerSession()
+      const currentSession = await ensureSelectorSession()
       if (!currentSession?.profileId) return
       let fieldModeItemSelector = listCapture.itemSelector.trim()
       let fieldModeFindBy = listCapture.itemFindBy
@@ -11162,11 +11245,11 @@ function ElementSelectorPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button onClick={() => void handleStartSelector('single')} loading={busyAction === 'start'} disabled={!profileId || selectorActive}>
+          <Button onClick={() => void handleStartSelector('single')} loading={busyAction === 'start'} disabled={!profileId || selectorActive} title={connected ? '开始元素拾取' : '未连接时会先自动连接，再开始元素拾取'}>
             <MousePointer2 className="h-4 w-4" />
             开始拾取
           </Button>
-          <Button variant="secondary" onClick={() => void handleStartSelector('list-root')} loading={busyAction === 'start'} disabled={!profileId || selectorActive}>
+          <Button variant="secondary" onClick={() => void handleStartSelector('list-root')} loading={busyAction === 'start'} disabled={!profileId || selectorActive} title={connected ? '开始列表拾取' : '未连接时会先自动连接，再开始列表拾取'}>
             <Table2 className="h-4 w-4" />
             列表拾取
           </Button>
