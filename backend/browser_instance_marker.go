@@ -447,10 +447,7 @@ func drawBrowserInstanceNumberBadge(img *image.RGBA, label string, bg color.RGBA
 	}
 	bounds := img.Bounds()
 	size := bounds.Dx()
-	diameter := maxInt(10, int(float64(size)*0.42))
-	if size <= 16 {
-		diameter = 11
-	}
+	diameter, inset := browserInstanceNumberBadgeMetrics(size)
 	if diameter > size-2 {
 		diameter = size - 2
 	}
@@ -475,10 +472,26 @@ func drawBrowserInstanceNumberBadge(img *image.RGBA, label string, bg color.RGBA
 	border := maxInt(1, size/36)
 	drawBrowserInstanceBadgeCircle(img, cx, cy, radius-float64(border), bg)
 
-	inset := maxInt(1, border)
 	labelRect := badge.Inset(inset)
 	drawBrowserInstanceIconLabelInRect(img, label, labelRect, color.RGBA{R: 15, G: 23, B: 42, A: 135}, shadowOffset, shadowOffset)
 	drawBrowserInstanceIconLabelInRect(img, label, labelRect, color.RGBA{R: 255, G: 255, B: 255, A: 255}, 0, 0)
+}
+
+func browserInstanceNumberBadgeMetrics(size int) (diameter int, labelInset int) {
+	switch {
+	case size <= 16:
+		return 14, 1
+	case size <= 24:
+		return 20, 1
+	case size <= 32:
+		return 27, 1
+	case size <= 48:
+		return 39, 2
+	case size <= 64:
+		return 51, 2
+	default:
+		return maxInt(10, int(float64(size)*0.72)), maxInt(2, size/40)
+	}
 }
 
 func drawBrowserInstanceBadgeCircle(img *image.RGBA, cx float64, cy float64, radius float64, clr color.RGBA) {

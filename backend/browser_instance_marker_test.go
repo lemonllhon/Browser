@@ -49,6 +49,33 @@ func TestRenderBrowserInstanceIconWritesICOHeader(t *testing.T) {
 	}
 }
 
+func TestBrowserInstanceNumberBadgeMetricsKeepDigitsReadable(t *testing.T) {
+	tests := []struct {
+		size        int
+		minDiameter int
+		maxInset    int
+	}{
+		{size: 16, minDiameter: 14, maxInset: 1},
+		{size: 24, minDiameter: 20, maxInset: 1},
+		{size: 32, minDiameter: 27, maxInset: 1},
+		{size: 48, minDiameter: 39, maxInset: 2},
+		{size: 64, minDiameter: 51, maxInset: 2},
+		{size: 128, minDiameter: 92, maxInset: 4},
+	}
+	for _, tt := range tests {
+		diameter, inset := browserInstanceNumberBadgeMetrics(tt.size)
+		if diameter < tt.minDiameter {
+			t.Fatalf("%dpx icon badge diameter too small: got %d, want at least %d", tt.size, diameter, tt.minDiameter)
+		}
+		if inset > tt.maxInset {
+			t.Fatalf("%dpx icon label inset too large: got %d, want at most %d", tt.size, inset, tt.maxInset)
+		}
+		if diameter > tt.size-2 {
+			t.Fatalf("%dpx icon badge diameter should leave room for edge margin: got %d", tt.size, diameter)
+		}
+	}
+}
+
 func TestDecodeBrowserInstanceBaseIconFrames(t *testing.T) {
 	frames, err := decodeBrowserInstanceBaseIconFrames(browserInstanceBaseIconICO)
 	if err != nil {
