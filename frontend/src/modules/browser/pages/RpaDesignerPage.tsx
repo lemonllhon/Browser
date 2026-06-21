@@ -11754,23 +11754,25 @@ function SelectorSavedListGroupsPanel({
       {groups.length === 0 ? (
         <div className="px-3 py-5 text-xs text-[var(--color-text-muted)]">暂无列表组。完成一组列表字段后点击“保存当前组”或“配置下一个列表”。</div>
       ) : (
-        <div className="divide-y divide-[var(--color-border-muted)]">
+        <div className="space-y-2 p-3">
           {groups.map((group, index) => (
-            <div key={group.id} className="grid gap-2 px-3 py-3 lg:grid-cols-[180px_minmax(0,1fr)_auto]">
-              <div className="space-y-1">
-                <div className="text-[11px] text-[var(--color-text-muted)]">第 {index + 1} 组功能名称</div>
+            <div key={group.id} className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-3">
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[11px] font-medium text-[var(--color-text-muted)]">第 {index + 1} 组功能名称</div>
+                  <div className="flex flex-wrap items-center justify-end gap-1.5">
+                    <Badge variant="default">{group.capture.listId || 'items'}</Badge>
+                    <Badge variant="info">{group.capture.fields.length} 列</Badge>
+                  </div>
+                </div>
                 <Input value={group.name} onChange={event => onRename(group.id, event.target.value)} placeholder="列表名称" />
               </div>
-              <div className="min-w-0 space-y-1 text-xs text-[var(--color-text-muted)]">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge variant="default">{group.capture.listId || 'items'}</Badge>
-                  <Badge variant="info">{group.capture.fields.length} 列</Badge>
-                  {group.nodeLabel ? <Badge variant="default">{group.nodeLabel}</Badge> : null}
-                </div>
+              <div className="mt-2 min-w-0 space-y-1 rounded bg-[var(--color-bg-secondary)] px-2 py-1.5 text-[11px] text-[var(--color-text-muted)]">
+                {group.nodeLabel ? <div className="truncate" title={group.nodeLabel}>节点：{group.nodeLabel}</div> : null}
                 <div className="truncate" title={group.capture.itemSelector}>列表项：{group.capture.itemSelector || '-'}</div>
                 <div className="truncate" title={selectorListCaptureFieldSummary(group.capture)}>字段：{selectorListCaptureFieldSummary(group.capture) || '-'}</div>
               </div>
-              <div className="flex items-end gap-2">
+              <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-[var(--color-border-muted)] pt-2">
                 <Button size="sm" variant="secondary" onClick={() => onLoad(group.id)}>
                   <Pencil className="h-3.5 w-3.5" />
                   载入编辑
