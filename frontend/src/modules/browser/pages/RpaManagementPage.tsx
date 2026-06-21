@@ -817,7 +817,7 @@ export function RpaManagementPage() {
         <div>
           <h1 className="text-xl font-semibold text-[var(--color-text-primary)]">RPA 管理</h1>
           <p className="mt-1 text-sm text-[var(--color-text-muted)]">
-            管理 RPA 任务、绑定实例和执行方式；流程设计器将在后续完整复刻 Automa 能力。
+            管理 RPA 任务、绑定实例和执行方式与 流程设计器
           </p>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">

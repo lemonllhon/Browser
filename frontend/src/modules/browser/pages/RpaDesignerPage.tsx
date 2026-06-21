@@ -165,13 +165,13 @@ type RunDesignerOptions = {
 
 const defaultRunProfileOptionValue = '__trace-rpa-default-profile__'
 
-function createSelectorListCaptureDraft(): SelectorListCaptureDraft {
+function createSelectorListCaptureDraft(listId = 'items'): SelectorListCaptureDraft {
   return {
-    listId: 'items',
+    listId,
     itemSelector: '',
     itemFindBy: 'cssSelector',
     outputMode: 'table',
-    variableName: 'items',
+    variableName: listId,
     fields: [],
     phase: 'idle',
     itemCount: 0,
@@ -421,6 +421,7 @@ type ElementSelectorState = {
   history: ProtoRpaElementSelectorResult[]
   repair: SelectorRepairCandidate | null
   listCapture: SelectorListCaptureDraft
+  listCaptureHistory: SelectorListCaptureSavedGroup[]
 }
 type ElementSelectorStatePatch = Partial<ElementSelectorState> | ((current: ElementSelectorState) => Partial<ElementSelectorState>)
 
@@ -445,6 +446,16 @@ type SelectorListCaptureDraft = {
   phase: 'idle' | 'naming' | 'fields' | 'field-review'
   itemCount: number
   pendingField: ProtoRpaElementSelectorResult | null
+}
+
+type SelectorListCaptureSavedGroup = {
+  id: string
+  name: string
+  capture: SelectorListCaptureDraft
+  nodeId: string
+  nodeLabel: string
+  createdAt: string
+  updatedAt: string
 }
 
 type RecorderState = {
@@ -1265,7 +1276,7 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
   'get-text': [
     { title: '查找元素', fields: selectorBaseFields },
     { title: '提取文本', fields: [{ key: 'regex', label: 'Regex', kind: 'text' }, { key: 'regexExp', label: 'Regex flags', kind: 'string-list', addLabel: '添加 flag' }, { key: 'prefixText', label: '前缀文本', kind: 'text' }, { key: 'suffixText', label: '后缀文本', kind: 'text' }, { key: 'includeTags', label: '包含 HTML 标签', kind: 'boolean' }, { key: 'useTextContent', label: '使用 textContent', kind: 'boolean' }] },
-    { title: '列表采集', description: '由元素选择器生成；列表项 selector + 字段 selector 批量写入变量或表格。', fields: [{ key: 'listCapture', label: '列表采集 JSON', kind: 'json', rows: 10, span: 'full' }] },
+    { title: '列表采集', description: '由元素选择器生成；列表项 selector + 字段 selector 批量写入变量或表格。', fields: [{ key: 'listCapture', label: '兼容单列表 JSON', kind: 'json', rows: 8, span: 'full' }, { key: 'listCaptures', label: '多组列表采集 JSON', kind: 'json', rows: 10, span: 'full' }] },
     { title: '保存结果', fields: [...saveTargetFields, ...extraRowFields] },
   ],
   'element-scroll': [
@@ -1427,7 +1438,7 @@ const automaBlockDefaults: Record<string, WorkflowNodeConfig> = {
   'tab-url': { disableBlock: false, description: '', type: 'active-tab', dataColumn: '', saveData: true, assignVariable: false, variableName: '', qTitle: '', qMatchPatterns: '' },
   cookie: { disableBlock: false, description: '', type: 'get', jsonCode: '{\n\n}', useJson: false, getAll: false, domain: '', expirationDate: '', path: '', sameSite: '', name: '', url: '', value: '', httpOnly: false, secure: false, session: false, assignVariable: false, variableName: '', saveData: true, dataColumn: '' },
   'event-click': { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false },
-  'get-text': { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, regex: '', prefixText: '', suffixText: '', regexExp: [], dataColumn: '', saveData: true, includeTags: false, addExtraRow: false, assignVariable: false, useTextContent: false, variableName: '', extraRowValue: '', extraRowDataColumn: '', listCapture: {} },
+  'get-text': { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, regex: '', prefixText: '', suffixText: '', regexExp: [], dataColumn: '', saveData: true, includeTags: false, addExtraRow: false, assignVariable: false, useTextContent: false, variableName: '', extraRowValue: '', extraRowDataColumn: '', listCapture: {}, listCaptures: [] },
   'element-scroll': { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: 'html', markEl: false, multiple: false, scrollY: 0, scrollX: 0, incX: false, incY: false, smooth: false, scrollIntoView: false },
   link: { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, disableMultiple: true, openInNewTab: false },
   'attribute-value': { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, attributeValue: '', attributeName: '', assignVariable: false, variableName: '', dataColumn: '', saveData: true, action: 'get', addExtraRow: false, extraRowValue: '', extraRowDataColumn: '' },
@@ -1712,6 +1723,7 @@ export function RpaDesignerPage() {
     history: [],
     repair: null,
     listCapture: createSelectorListCaptureDraft(),
+    listCaptureHistory: [],
   })
   const [recorder, setRecorder] = useState<RecorderState>({
     profileId: '',
@@ -10636,8 +10648,11 @@ function ElementSelectorPanel({
   onDefinitionChange: DefinitionChangeHandler
 }) {
   const { profiles, loading } = useBrowserSharedData(['profiles'])
-  const { profileId, targetUrl, session, result, history, repair, listCapture } = selectorState
+  const { profileId, targetUrl, session, result, history, repair, listCapture, listCaptureHistory } = selectorState
   const [busyAction, setBusyAction] = useState<'connect' | 'start' | 'stop' | 'refresh' | null>(null)
+  const [nextListModalOpen, setNextListModalOpen] = useState(false)
+  const [currentListGroupName, setCurrentListGroupName] = useState('')
+  const [nextListGroupName, setNextListGroupName] = useState('')
   const selectorTargets = useMemo(() => selectorWriteTargetsForNode(selectedNode), [selectedNode])
   const [selectedTargetKey, setSelectedTargetKey] = useState('')
 
@@ -10689,7 +10704,7 @@ function ElementSelectorPanel({
     }
   }
 
-  const handleStartSelector = async (mode: 'single' | 'list-root' | 'list-field' = 'single') => {
+  const handleStartSelector = async (mode: 'single' | 'list-root' | 'list-field' = 'single', listRootDraft?: SelectorListCaptureDraft) => {
     try {
       setBusyAction('start')
       const currentSession = session?.connected ? session : await connectDesignerSession()
@@ -10720,7 +10735,7 @@ function ElementSelectorPanel({
       const info = await startRpaElementSelector(currentSession.profileId, mode, selectorContext)
       onSelectorStateChange({ session: info, result: null })
       if (mode === 'list-root') {
-        patchListCapture({ ...createSelectorListCaptureDraft(), listId: listCapture.listId || 'items', variableName: listCapture.variableName || 'items' })
+        patchListCapture(listRootDraft ? cloneSelectorListCaptureDraft(listRootDraft) : { ...createSelectorListCaptureDraft(), listId: listCapture.listId || 'items', variableName: listCapture.variableName || 'items' })
         toast.info('列表识别已启动，请点击任意一条列表项')
       } else if (mode === 'list-field') {
         toast.info('字段识别已启动，请在蓝色虚线列表范围内点击字段')
@@ -10935,6 +10950,73 @@ function ElementSelectorPanel({
     patchListCapture({ fields: listCapture.fields.filter(field => field.id !== fieldId) })
   }
 
+  function openNextListModal() {
+    const currentName = listCapture.listId.trim() || listCapture.variableName.trim() || `列表${listCaptureHistory.length + 1}`
+    setCurrentListGroupName(currentName)
+    setNextListGroupName(nextSelectorListGroupName(listCaptureHistory, currentName))
+    setNextListModalOpen(true)
+  }
+
+  function saveCurrentListToHistory(name = listCapture.listId || listCapture.variableName || 'items') {
+    if (!selectorListCaptureHasContent(listCapture)) {
+      toast.warning('当前列表还没有列表项或字段，无法保存到列表拾取管理')
+      return
+    }
+    const savedName = name.trim() || listCapture.listId || 'items'
+    onSelectorStateChange(current => ({
+      listCaptureHistory: upsertSelectorListGroup(current.listCaptureHistory, current.listCapture, savedName, selectedNode),
+    }))
+    toast.success(`已保存列表「${savedName}」`)
+  }
+
+  async function confirmConfigureNextList() {
+    const nextListId = normalizeSelectorListId(nextListGroupName) || nextSelectorListGroupName(listCaptureHistory, currentListGroupName)
+    const nextDraft = createSelectorListCaptureDraft(nextListId)
+    const currentName = currentListGroupName.trim() || listCapture.listId || 'items'
+    onSelectorStateChange(current => ({
+      listCapture: cloneSelectorListCaptureDraft(nextDraft),
+      result: null,
+      listCaptureHistory: selectorListCaptureHasContent(current.listCapture)
+        ? upsertSelectorListGroup(current.listCaptureHistory, current.listCapture, currentName, selectedNode)
+        : current.listCaptureHistory,
+    }))
+    setNextListModalOpen(false)
+    await handleStartSelector('list-root', nextDraft)
+  }
+
+  function loadSavedListGroup(groupId: string) {
+    const group = listCaptureHistory.find(item => item.id === groupId)
+    if (!group) return
+    onSelectorStateChange({ listCapture: cloneSelectorListCaptureDraft(group.capture), result: null })
+    toast.success(`已载入列表「${group.name}」，可以继续编辑或回填到当前节点`)
+  }
+
+  function renameSavedListGroup(groupId: string, name: string) {
+    onSelectorStateChange(current => ({
+      listCaptureHistory: current.listCaptureHistory.map(item => {
+        if (item.id !== groupId) return item
+        const listId = normalizeSelectorListId(name) || item.capture.listId || 'items'
+        return {
+          ...item,
+          name,
+          capture: {
+            ...cloneSelectorListCaptureDraft(item.capture),
+            listId,
+            variableName: item.capture.variableName || listId,
+          },
+          updatedAt: new Date().toISOString(),
+        }
+      }),
+    }))
+  }
+
+  function deleteSavedListGroup(groupId: string) {
+    onSelectorStateChange(current => ({
+      listCaptureHistory: current.listCaptureHistory.filter(item => item.id !== groupId),
+    }))
+    toast.success('已删除列表组')
+  }
+
   function applyListCaptureToNode() {
     if (!selectedNode) {
       toast.warning('请先回到工作流画布，选择或新建一个「获取文本」节点后再回填列表采集')
@@ -10944,54 +11026,45 @@ function ElementSelectorPanel({
       toast.warning(`当前选中的是「${selectedNode.label || blockTemplateFor(selectedNode.type).label}」，列表采集只能回填到「获取文本」节点，请切换节点后再试`)
       return
     }
-    const fallbackListSelector = selectedNodeListSelector?.selector || ''
-    const itemSelector = listCapture.itemSelector.trim() || fallbackListSelector
-    const itemFindBy = listCapture.itemSelector.trim() ? listCapture.itemFindBy : (selectedNodeListSelector?.kind || listCapture.itemFindBy)
-    if (!itemSelector) {
-      toast.warning('请先完成列表拾取，或让当前「获取文本」节点拥有一个列表项 selector')
+    const captureConfigs = selectorListCaptureApplyConfigs(
+      listCaptureHistory,
+      listCapture,
+      selectedNodeListSelector?.selector || '',
+      selectedNodeListSelector?.kind || listCapture.itemFindBy,
+    )
+    if (captureConfigs.length === 0) {
+      toast.warning('请先完成至少一组列表拾取，并保存一个列表字段，例如标题、价格或链接')
       return
     }
-    const fields = listCapture.fields.filter(field => field.name.trim() && field.selector.trim())
-    if (fields.length === 0) {
-      toast.warning('请先选择并保存至少一个列表字段，例如标题、价格或链接')
-      return
-    }
-    const variableName = listCapture.variableName.trim() || listCapture.listId.trim() || 'items'
-    const normalizedFields = fields.map(field => ({
-      name: field.name.trim(),
-      dataColumn: listCapture.outputMode === 'variable' ? '' : (field.dataColumn.trim() || field.name.trim()),
-      selector: field.selector.trim(),
-      relativeSelector: field.relativeSelector.trim(),
-      findBy: field.findBy,
-      source: field.source,
-      attributeName: field.attributeName.trim(),
-    }))
+    const primaryCapture = captureConfigs[0]
+    const primaryVariableName = stringFromUnknown(primaryCapture.variableName) || stringFromUnknown(primaryCapture.listId) || 'items'
+    const shouldSaveData = captureConfigs.some(config => {
+      const outputMode = stringFromUnknown(config.outputMode) || 'table'
+      return outputMode === 'table' || outputMode === 'both'
+    })
+    const shouldAssignVariable = captureConfigs.some(config => {
+      const outputMode = stringFromUnknown(config.outputMode) || 'table'
+      return outputMode === 'variable' || outputMode === 'both'
+    })
     onDefinitionChange(current => ({
       ...current,
       nodes: current.nodes.map(node => node.id === selectedNode.id ? {
         ...node,
         config: {
           ...node.config,
-          selector: itemSelector,
-          findBy: itemFindBy,
+          selector: stringFromUnknown(primaryCapture.itemSelector),
+          findBy: stringFromUnknown(primaryCapture.itemFindBy) || 'cssSelector',
           multiple: true,
-          saveData: listCapture.outputMode === 'table' || listCapture.outputMode === 'both',
-          assignVariable: listCapture.outputMode === 'variable' || listCapture.outputMode === 'both',
-          variableName,
+          saveData: shouldSaveData,
+          assignVariable: shouldAssignVariable,
+          variableName: primaryVariableName,
           dataColumn: '$assignColumns',
-          listCapture: {
-            enabled: true,
-            listId: listCapture.listId.trim() || variableName,
-            itemSelector,
-            itemFindBy,
-            outputMode: listCapture.outputMode,
-            variableName,
-            fields: normalizedFields,
-          },
+          listCapture: primaryCapture,
+          listCaptures: captureConfigs,
         },
       } : node),
     }))
-    toast.success(listCapture.itemSelector.trim() ? '列表采集配置已回填到获取文本节点' : '已使用当前获取文本节点的 selector 作为列表项，并回填列表采集配置')
+    toast.success(`已回填 ${captureConfigs.length} 组列表采集到获取文本节点`)
     if (session?.selectorActive) void handleStopSelector()
   }
 
@@ -11001,6 +11074,7 @@ function ElementSelectorPanel({
   const selectedTarget = selectorTargets.find(item => item.key === selectedTargetKey) || selectorTargets[0] || null
 
   return (
+    <>
     <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
       <div className="space-y-4">
         <div className="grid gap-3 lg:grid-cols-[minmax(220px,280px)_minmax(260px,1fr)]">
@@ -11085,6 +11159,7 @@ function ElementSelectorPanel({
 
         <SelectorListCapturePanel
           draft={listCapture}
+          savedGroups={listCaptureHistory}
           selectedNode={selectedNode}
           onDraftChange={patchListCapture}
           onUsePickedAsList={usePickedAsList}
@@ -11095,6 +11170,11 @@ function ElementSelectorPanel({
           onSaveListId={saveDetectedListId}
           onSelectField={() => void handleStartSelector('list-field')}
           onConfirmDetectedField={confirmDetectedListField}
+          onConfigureNextList={openNextListModal}
+          onSaveCurrentList={saveCurrentListToHistory}
+          onLoadSavedGroup={loadSavedListGroup}
+          onRenameSavedGroup={renameSavedListGroup}
+          onDeleteSavedGroup={deleteSavedListGroup}
         />
       </div>
 
@@ -11129,6 +11209,42 @@ function ElementSelectorPanel({
         />
       </div>
     </div>
+    <Modal
+      open={nextListModalOpen}
+      onClose={() => setNextListModalOpen(false)}
+      title="配置下一个列表"
+      width="520px"
+      footer={
+        <>
+          <Button variant="secondary" onClick={() => setNextListModalOpen(false)}>取消</Button>
+          <Button onClick={() => void confirmConfigureNextList()}>
+            <MousePointer2 className="h-4 w-4" />
+            保存并拾取下一组
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
+          当前列表会先保存到下方“列表拾取管理”。下一组创建后会自动启动列表拾取，请回到实例浏览器点击新的列表项。
+        </div>
+        <FormItem label="当前列表功能名称">
+          <Input
+            value={currentListGroupName}
+            onChange={event => setCurrentListGroupName(event.target.value)}
+            placeholder="例如 百度热搜左侧"
+          />
+        </FormItem>
+        <FormItem label="下一组功能名称">
+          <Input
+            value={nextListGroupName}
+            onChange={event => setNextListGroupName(event.target.value)}
+            placeholder="例如 百度热搜右侧"
+          />
+        </FormItem>
+      </div>
+    </Modal>
+    </>
   )
 }
 
@@ -11312,6 +11428,7 @@ function SelectorWriteBackPanel({
 
 function SelectorListCapturePanel({
   draft,
+  savedGroups,
   selectedNode,
   onDraftChange,
   onUsePickedAsList,
@@ -11322,8 +11439,14 @@ function SelectorListCapturePanel({
   onSaveListId,
   onSelectField,
   onConfirmDetectedField,
+  onConfigureNextList,
+  onSaveCurrentList,
+  onLoadSavedGroup,
+  onRenameSavedGroup,
+  onDeleteSavedGroup,
 }: {
   draft: SelectorListCaptureDraft
+  savedGroups: SelectorListCaptureSavedGroup[]
   selectedNode: WorkflowNode | null
   onDraftChange: (patch: Partial<SelectorListCaptureDraft>) => void
   onUsePickedAsList: (kind?: SelectorValueKind) => void
@@ -11334,6 +11457,11 @@ function SelectorListCapturePanel({
   onSaveListId: () => void
   onSelectField: () => void
   onConfirmDetectedField: (name: string, source: 'text' | 'attribute', attributeName: string) => void
+  onConfigureNextList: () => void
+  onSaveCurrentList: () => void
+  onLoadSavedGroup: (groupId: string) => void
+  onRenameSavedGroup: (groupId: string, name: string) => void
+  onDeleteSavedGroup: (groupId: string) => void
 }) {
   const [pendingName, setPendingName] = useState('')
   const [pendingSource, setPendingSource] = useState<'text' | 'attribute'>('text')
@@ -11352,8 +11480,29 @@ function SelectorListCapturePanel({
     { value: 'attribute', label: '属性' },
   ]
   const selectedNodeListSelector = getTextNodeListSelector(selectedNode)
-  const applyReady = selectedNode?.type === 'get-text' && Boolean(draft.itemSelector.trim() || selectedNodeListSelector?.selector) && draft.fields.length > 0
+  const applyCaptureCount = selectorListCaptureApplyConfigs(
+    savedGroups,
+    draft,
+    selectedNodeListSelector?.selector || '',
+    selectedNodeListSelector?.kind || draft.itemFindBy,
+  ).length
+  const applyReady = selectedNode?.type === 'get-text' && applyCaptureCount > 0
   const pendingAttributes = Object.keys(draft.pendingField?.attributes || {})
+  const showJsonKeyColumn = draft.outputMode === 'variable' || draft.outputMode === 'both'
+  const showTableColumn = draft.outputMode === 'table' || draft.outputMode === 'both'
+  const mappingGridClass = showJsonKeyColumn && showTableColumn
+    ? 'lg:grid-cols-[150px_150px_110px_minmax(0,1fr)_96px]'
+    : 'lg:grid-cols-[220px_110px_minmax(0,1fr)_96px]'
+  const mappingTitle = draft.outputMode === 'table'
+    ? '字段映射：表格列名 -> 采集值'
+    : draft.outputMode === 'variable'
+      ? '字段映射：JSON key -> 采集值'
+      : '字段映射：表格列名 / JSON key -> 采集值'
+  const mappingDescription = draft.outputMode === 'table'
+    ? '例如 title -> 拳拳赤子心，运行后会写入存储表格的 title 列。'
+    : draft.outputMode === 'variable'
+      ? `例如 key -> 拳拳赤子心，运行后变量 ${draft.variableName || draft.listId || 'items'} 中会生成 key 字段。`
+      : '表格列名控制存储表格，JSON key 控制变量对象；两个都可以单独命名。'
 
   useEffect(() => {
     if (!draft.pendingField) return
@@ -11367,11 +11516,17 @@ function SelectorListCapturePanel({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="text-sm font-semibold text-[var(--color-text-primary)]">列表采集到存储</div>
-          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">一个获取文本节点对应一个列表。先选列表项，再选字段；回填后可切换节点继续配置下一个列表。</div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">一个获取文本节点可以回填一组或多组列表。先选列表项，再选字段；配置下一组会保存当前组并继续拾取。</div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {draft.itemSelector || draft.fields.length > 0 ? (
-            <Button size="sm" variant="ghost" onClick={() => onDraftChange(createSelectorListCaptureDraft())}>
+            <Button size="sm" variant="ghost" onClick={() => onSaveCurrentList()}>
+              <Save className="h-3.5 w-3.5" />
+              保存当前组
+            </Button>
+          ) : null}
+          {draft.itemSelector || draft.fields.length > 0 || savedGroups.length > 0 ? (
+            <Button size="sm" variant="secondary" onClick={onConfigureNextList}>
               <RefreshCw className="h-3.5 w-3.5" />
               配置下一个列表
             </Button>
@@ -11470,8 +11625,8 @@ function SelectorListCapturePanel({
       <div className="mt-4 rounded-lg border border-[var(--color-border-muted)]">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border-muted)] px-3 py-2">
           <div>
-            <div className="text-xs font-medium text-[var(--color-text-secondary)]">字段映射：JSON key -&gt; 采集值</div>
-            <div className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">例如 key -&gt; 拳拳赤子心，导出 JSON 中会生成 key 字段。</div>
+            <div className="text-xs font-medium text-[var(--color-text-secondary)]">{mappingTitle}</div>
+            <div className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">{mappingDescription}</div>
           </div>
           <div className="flex items-center gap-2">
             <Button size="sm" variant="secondary" onClick={() => onAddPickedField('cssSelector')}>
@@ -11485,34 +11640,43 @@ function SelectorListCapturePanel({
           <div className="px-3 py-5 text-xs text-[var(--color-text-muted)]">暂无字段。请在页面中拾取名称、销量等字段后点击“添加当前字段”。</div>
         ) : (
           <div className="divide-y divide-[var(--color-border-muted)]">
-            <div className="hidden gap-2 px-3 py-2 text-[11px] font-medium text-[var(--color-text-muted)] lg:grid lg:grid-cols-[150px_150px_110px_minmax(0,1fr)_96px]">
-              <div>JSON key / 变量字段名</div>
-              <div>表格列名</div>
+            <div className={`hidden gap-2 px-3 py-2 text-[11px] font-medium text-[var(--color-text-muted)] lg:grid ${mappingGridClass}`}>
+              {showJsonKeyColumn ? <div>JSON key / 变量字段名</div> : null}
+              {showTableColumn ? <div>表格列名</div> : null}
               <div>采集内容</div>
               <div>字段相对选择器 / 属性名</div>
               <div>操作</div>
             </div>
             {draft.fields.map((field, index) => (
-              <div key={field.id} className="grid gap-2 px-3 py-3 lg:grid-cols-[150px_150px_110px_minmax(0,1fr)_96px]">
-                <div className="space-y-1">
-                  <div className="text-[11px] text-[var(--color-text-muted)]">第 {index + 1} 列 · JSON key</div>
-                  <Input
-                    value={field.name}
-                    onChange={event => {
-                      const nextName = event.target.value
-                      onUpdateField(field.id, {
-                        name: nextName,
-                        dataColumn: field.dataColumn === field.name ? nextName : field.dataColumn,
-                      })
-                    }}
-                    placeholder="例如 key/title"
-                    title="导出 JSON 的 key；写入变量时主要使用这个字段"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <div className="text-[11px] text-[var(--color-text-muted)]">表格列名</div>
-                  <Input value={field.dataColumn} onChange={event => onUpdateField(field.id, { dataColumn: event.target.value })} placeholder="表格列名" disabled={draft.outputMode === 'variable'} title={draft.outputMode === 'variable' ? '写入变量时使用左侧 JSON key' : '写入表格时使用这个列名'} />
-                </div>
+              <div key={field.id} className={`grid gap-2 px-3 py-3 ${mappingGridClass}`}>
+                {showJsonKeyColumn ? (
+                  <div className="space-y-1">
+                    <div className="text-[11px] text-[var(--color-text-muted)]">第 {index + 1} 列 · JSON key</div>
+                    <Input
+                      value={field.name}
+                      onChange={event => {
+                        const nextName = event.target.value
+                        onUpdateField(field.id, {
+                          name: nextName,
+                          dataColumn: field.dataColumn === field.name ? nextName : field.dataColumn,
+                        })
+                      }}
+                      placeholder="例如 key/title"
+                      title="写入变量或导出 JSON 时使用这个字段名"
+                    />
+                  </div>
+                ) : null}
+                {showTableColumn ? (
+                  <div className="space-y-1">
+                    <div className="text-[11px] text-[var(--color-text-muted)]">第 {index + 1} 列 · 表格列名</div>
+                    <Input
+                      value={field.dataColumn}
+                      onChange={event => onUpdateField(field.id, { dataColumn: event.target.value })}
+                      placeholder="例如 title/name"
+                      title="写入存储表格时使用这个列名"
+                    />
+                  </div>
+                ) : null}
                 <div className="space-y-1">
                   <div className="text-[11px] text-[var(--color-text-muted)]">采集内容</div>
                   <Select value={field.source} onChange={event => onUpdateField(field.id, { source: event.target.value as SelectorListCaptureFieldDraft['source'] })} options={sourceOptions} />
@@ -11531,8 +11695,15 @@ function SelectorListCapturePanel({
         )}
       </div>
 
+      <SelectorSavedListGroupsPanel
+        groups={savedGroups}
+        onLoad={onLoadSavedGroup}
+        onRename={onRenameSavedGroup}
+        onDelete={onDeleteSavedGroup}
+      />
+
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="text-xs text-[var(--color-text-muted)]">回填后会在获取文本节点中启用批量列表采集，运行时追加到存储表格或变量。</div>
+        <div className="text-xs text-[var(--color-text-muted)]">回填后会在获取文本节点中启用批量列表采集，运行时按每组列表追加到存储表格或变量。</div>
         <Button
           size="sm"
           variant={applyReady ? 'primary' : 'secondary'}
@@ -11540,9 +11711,66 @@ function SelectorListCapturePanel({
           title={applyReady ? '回填到当前获取文本节点' : '点击查看还需要完成哪一步'}
         >
           <Save className="h-3.5 w-3.5" />
-          回填列表采集到节点
+          {applyCaptureCount > 1 ? `回填 ${applyCaptureCount} 组列表到节点` : '回填列表采集到节点'}
         </Button>
       </div>
+    </div>
+  )
+}
+
+function SelectorSavedListGroupsPanel({
+  groups,
+  onLoad,
+  onRename,
+  onDelete,
+}: {
+  groups: SelectorListCaptureSavedGroup[]
+  onLoad: (groupId: string) => void
+  onRename: (groupId: string, name: string) => void
+  onDelete: (groupId: string) => void
+}) {
+  return (
+    <div className="mt-4 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border-muted)] px-3 py-2">
+        <div>
+          <div className="text-xs font-medium text-[var(--color-text-secondary)]">列表拾取管理</div>
+          <div className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">管理每一组列表配置，可载入继续编辑，或删除不需要的列表组。</div>
+        </div>
+        <Badge variant={groups.length > 0 ? 'info' : 'default'}>{groups.length} 组</Badge>
+      </div>
+      {groups.length === 0 ? (
+        <div className="px-3 py-5 text-xs text-[var(--color-text-muted)]">暂无列表组。完成一组列表字段后点击“保存当前组”或“配置下一个列表”。</div>
+      ) : (
+        <div className="divide-y divide-[var(--color-border-muted)]">
+          {groups.map((group, index) => (
+            <div key={group.id} className="grid gap-2 px-3 py-3 lg:grid-cols-[180px_minmax(0,1fr)_auto]">
+              <div className="space-y-1">
+                <div className="text-[11px] text-[var(--color-text-muted)]">第 {index + 1} 组功能名称</div>
+                <Input value={group.name} onChange={event => onRename(group.id, event.target.value)} placeholder="列表名称" />
+              </div>
+              <div className="min-w-0 space-y-1 text-xs text-[var(--color-text-muted)]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="default">{group.capture.listId || 'items'}</Badge>
+                  <Badge variant="info">{group.capture.fields.length} 列</Badge>
+                  {group.nodeLabel ? <Badge variant="default">{group.nodeLabel}</Badge> : null}
+                </div>
+                <div className="truncate" title={group.capture.itemSelector}>列表项：{group.capture.itemSelector || '-'}</div>
+                <div className="truncate" title={selectorListCaptureFieldSummary(group.capture)}>字段：{selectorListCaptureFieldSummary(group.capture) || '-'}</div>
+              </div>
+              <div className="flex items-end gap-2">
+                <Button size="sm" variant="secondary" onClick={() => onLoad(group.id)}>
+                  <Pencil className="h-3.5 w-3.5" />
+                  载入编辑
+                </Button>
+                <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => onDelete(group.id)}>
+                  <Trash2 className="h-3.5 w-3.5" />
+                  删除
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
@@ -12243,6 +12471,129 @@ function selectorApplyConfigPatch(
 function selectorListFieldName(_result: ProtoRpaElementSelectorResult, index: number): string {
   const raw = index === 0 ? 'key' : `key${index + 1}`
   return raw.replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || `key${index + 1}`
+}
+
+function cloneSelectorListCaptureDraft(capture: SelectorListCaptureDraft): SelectorListCaptureDraft {
+  return {
+    ...capture,
+    fields: capture.fields.map(field => ({ ...field })),
+    pendingField: capture.pendingField ? cloneConfig(capture.pendingField) : null,
+  }
+}
+
+function selectorListCaptureHasContent(capture: SelectorListCaptureDraft): boolean {
+  return Boolean(capture.itemSelector.trim() || capture.fields.length > 0)
+}
+
+function selectorListCaptureFieldSummary(capture: SelectorListCaptureDraft): string {
+  return capture.fields
+    .map(field => field.name.trim() || field.dataColumn.trim())
+    .filter(Boolean)
+    .join('、')
+}
+
+function selectorListCaptureToConfig(
+  capture: SelectorListCaptureDraft,
+  fallbackItemSelector = '',
+  fallbackFindBy: SelectorValueKind = 'cssSelector',
+): WorkflowNodeConfig | null {
+  const itemSelector = capture.itemSelector.trim() || fallbackItemSelector.trim()
+  if (!itemSelector) return null
+  const fields = capture.fields.filter(field => field.name.trim() && (field.relativeSelector.trim() || field.selector.trim()))
+  if (fields.length === 0) return null
+  const listId = capture.listId.trim() || capture.variableName.trim() || 'items'
+  const variableName = capture.variableName.trim() || listId
+  const outputMode = capture.outputMode || 'table'
+  return {
+    enabled: true,
+    listId,
+    itemSelector,
+    itemFindBy: capture.itemSelector.trim() ? capture.itemFindBy : fallbackFindBy,
+    outputMode,
+    variableName,
+    fields: fields.map(field => ({
+      name: field.name.trim(),
+      dataColumn: outputMode === 'variable' ? '' : (field.dataColumn.trim() || field.name.trim()),
+      selector: field.selector.trim(),
+      relativeSelector: field.relativeSelector.trim(),
+      findBy: field.findBy,
+      source: field.source,
+      attributeName: field.attributeName.trim(),
+    })),
+  }
+}
+
+function selectorListCaptureConfigKey(config: WorkflowNodeConfig): string {
+  const listId = normalizeSelectorListId(stringFromUnknown(config.listId))
+  if (listId) return `id:${listId}`
+  return `selector:${stringFromUnknown(config.itemSelector)}`
+}
+
+function selectorListCaptureApplyConfigs(
+  groups: SelectorListCaptureSavedGroup[],
+  currentCapture: SelectorListCaptureDraft,
+  fallbackItemSelector = '',
+  fallbackFindBy: SelectorValueKind = 'cssSelector',
+): WorkflowNodeConfig[] {
+  const drafts = [
+    ...groups.map(group => group.capture),
+    currentCapture,
+  ]
+  const orderedKeys: string[] = []
+  const byKey = new Map<string, WorkflowNodeConfig>()
+  drafts.forEach((capture, index) => {
+    const isCurrentCapture = index === drafts.length - 1
+    const config = selectorListCaptureToConfig(
+      capture,
+      isCurrentCapture ? fallbackItemSelector : '',
+      isCurrentCapture ? fallbackFindBy : capture.itemFindBy,
+    )
+    if (!config) return
+    const key = selectorListCaptureConfigKey(config)
+    if (!byKey.has(key)) orderedKeys.push(key)
+    byKey.set(key, config)
+  })
+  return orderedKeys.map(key => byKey.get(key)).filter((config): config is WorkflowNodeConfig => Boolean(config))
+}
+
+function upsertSelectorListGroup(
+  groups: SelectorListCaptureSavedGroup[],
+  capture: SelectorListCaptureDraft,
+  name: string,
+  selectedNode: WorkflowNode | null,
+): SelectorListCaptureSavedGroup[] {
+  const now = new Date().toISOString()
+  const normalizedName = name.trim() || capture.listId || 'items'
+  const listId = normalizeSelectorListId(normalizedName) || capture.listId || 'items'
+  const nextCapture = {
+    ...cloneSelectorListCaptureDraft(capture),
+    listId,
+    variableName: capture.variableName || listId,
+  }
+  const existingId = groups.find(group => group.id === capture.listId || group.capture.listId === capture.listId)?.id
+  const nextGroup: SelectorListCaptureSavedGroup = {
+    id: existingId || makeShortID('list-group'),
+    name: normalizedName,
+    capture: nextCapture,
+    nodeId: selectedNode?.id || '',
+    nodeLabel: selectedNode ? (selectedNode.label || blockTemplateFor(selectedNode.type).label) : '',
+    createdAt: groups.find(group => group.id === existingId)?.createdAt || now,
+    updatedAt: now,
+  }
+  if (!existingId) return [nextGroup, ...groups]
+  return groups.map(group => group.id === existingId ? nextGroup : group)
+}
+
+function nextSelectorListGroupName(groups: SelectorListCaptureSavedGroup[], currentName: string): string {
+  const base = normalizeSelectorListId(currentName) || 'items'
+  const used = new Set(groups.map(group => group.capture.listId || normalizeSelectorListId(group.name)).filter(Boolean))
+  let index = Math.max(2, groups.length + 1)
+  let next = `${base}${index}`
+  while (used.has(next)) {
+    index += 1
+    next = `${base}${index}`
+  }
+  return next
 }
 
 function uniqueSelectorListFieldName(name: string, fields: SelectorListCaptureFieldDraft[]): string {

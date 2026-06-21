@@ -5236,44 +5236,72 @@ func (a *App) rpaDesignerRunForms(ctx context.Context, session *rpaDesignerTarge
 
 func (a *App) rpaDesignerRunGetText(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
 	target, execConfig, meta := rpaDesignerExecutionTargetAndConfig(session, config)
-	if rpaDesignerListCaptureEnabled(execConfig) {
-		waitConfig := cloneAnyMap(execConfig)
-		listConfig := rpaDesignerMapFromAny(waitConfig["listCapture"])
-		if selector := strings.TrimSpace(stringFromAny(listConfig["itemSelector"])); selector != "" {
-			waitConfig["selector"] = selector
+	listCaptures := rpaDesignerListCaptureConfigs(execConfig)
+	if len(listCaptures) > 0 {
+		useNodeSaveTargetFallback := len(anySliceFromAny(execConfig["listCaptures"])) == 0
+		output := map[string]interface{}{
+			"ok":           true,
+			"captureCount": len(listCaptures),
+			"captures":     []map[string]interface{}{},
+			"rows":         []map[string]interface{}{},
+			"count":        0,
 		}
-		if findBy := strings.TrimSpace(stringFromAny(listConfig["itemFindBy"])); findBy != "" {
-			waitConfig["findBy"] = findBy
-		}
-		if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.DebugPort, target, waitConfig); err != nil {
-			return nil, err
-		}
-		value, err := rpaDesignerEvaluateValueOnTarget(session.DebugPort, target, rpaDesignerListCaptureExpression(execConfig), true)
-		if err != nil {
-			return nil, err
-		}
-		output := rpaDesignerMapFromAny(value)
-		if !rpaDesignerOutputOK(output) {
-			return nil, fmt.Errorf("%s", rpaDesignerOutputError(output, "列表采集失败"))
-		}
-		rows := rpaDesignerRowsFromAny(output["rows"])
-		outputMode := strings.TrimSpace(rpaDesignerConfigString(listConfig, "outputMode", "table"))
-		variableName := strings.TrimSpace(rpaDesignerConfigString(listConfig, "variableName", ""))
-		if variableName == "" {
-			variableName = strings.TrimSpace(rpaDesignerConfigString(listConfig, "listId", "items"))
-		}
-		if outputMode == "variable" || outputMode == "both" || rpaDesignerConfigBool(config, "assignVariable", false) {
-			output["variable:"+variableName] = rows
-		}
-		if outputMode == "table" || outputMode == "both" || rpaDesignerConfigBool(config, "saveData", false) {
-			table := rpaDesignerRunTable(runCtx)
-			for _, row := range rows {
-				table = append(table, row)
+		captureOutputs := []map[string]interface{}{}
+		allRows := []map[string]interface{}{}
+		table := rpaDesignerRunTable(runCtx)
+		tableTouched := false
+		for index, listConfig := range listCaptures {
+			waitConfig := cloneAnyMap(execConfig)
+			waitConfig["listCapture"] = listConfig
+			if selector := strings.TrimSpace(stringFromAny(listConfig["itemSelector"])); selector != "" {
+				waitConfig["selector"] = selector
 			}
+			if findBy := strings.TrimSpace(stringFromAny(listConfig["itemFindBy"])); findBy != "" {
+				waitConfig["findBy"] = findBy
+			}
+			if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.DebugPort, target, waitConfig); err != nil {
+				return nil, err
+			}
+			captureExecConfig := cloneAnyMap(execConfig)
+			captureExecConfig["listCapture"] = listConfig
+			value, err := rpaDesignerEvaluateValueOnTarget(session.DebugPort, target, rpaDesignerListCaptureExpression(captureExecConfig), true)
+			if err != nil {
+				return nil, err
+			}
+			captureOutput := rpaDesignerMapFromAny(value)
+			if !rpaDesignerOutputOK(captureOutput) {
+				return nil, fmt.Errorf("%s", rpaDesignerOutputError(captureOutput, "列表采集失败"))
+			}
+			rows := rpaDesignerRowsFromAny(captureOutput["rows"])
+			outputMode := strings.TrimSpace(rpaDesignerConfigString(listConfig, "outputMode", "table"))
+			variableName := strings.TrimSpace(rpaDesignerConfigString(listConfig, "variableName", ""))
+			if variableName == "" {
+				variableName = strings.TrimSpace(rpaDesignerConfigString(listConfig, "listId", "items"))
+			}
+			if outputMode == "variable" || outputMode == "both" || (useNodeSaveTargetFallback && rpaDesignerConfigBool(config, "assignVariable", false)) {
+				output["variable:"+variableName] = rows
+			}
+			if outputMode == "table" || outputMode == "both" || (useNodeSaveTargetFallback && rpaDesignerConfigBool(config, "saveData", false)) {
+				for _, row := range rows {
+					table = append(table, row)
+				}
+				tableTouched = true
+			}
+			captureOutput["index"] = index + 1
+			captureOutput["listId"] = firstNonEmptyString(stringFromAny(listConfig["listId"]), variableName)
+			captureOutput["variableName"] = variableName
+			captureOutput["outputMode"] = outputMode
+			captureOutputs = append(captureOutputs, captureOutput)
+			allRows = append(allRows, rows...)
+		}
+		if tableTouched {
 			rpaDesignerSetRunTable(runCtx, table)
 			output["variable:__table"] = table
 			output["tableRows"] = len(table)
 		}
+		output["captures"] = captureOutputs
+		output["rows"] = allRows
+		output["count"] = len(allRows)
 		return rpaDesignerAttachFrameAwareOutput(output, meta), nil
 	}
 	if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.DebugPort, target, execConfig); err != nil {
@@ -6133,7 +6161,28 @@ func rpaDesignerSaveHTTPDataToTable(runCtx *rpaDesignerRunContext, column string
 }
 
 func rpaDesignerListCaptureEnabled(config map[string]any) bool {
+	return len(rpaDesignerListCaptureConfigs(config)) > 0
+}
+
+func rpaDesignerListCaptureConfigs(config map[string]any) []map[string]any {
+	out := []map[string]any{}
+	for _, item := range anySliceFromAny(config["listCaptures"]) {
+		capture := rpaDesignerMapFromAny(item)
+		if rpaDesignerSingleListCaptureEnabled(capture) {
+			out = append(out, capture)
+		}
+	}
+	if len(out) > 0 {
+		return out
+	}
 	listCapture := rpaDesignerMapFromAny(config["listCapture"])
+	if rpaDesignerSingleListCaptureEnabled(listCapture) {
+		out = append(out, listCapture)
+	}
+	return out
+}
+
+func rpaDesignerSingleListCaptureEnabled(listCapture map[string]any) bool {
 	if len(listCapture) == 0 {
 		return false
 	}
