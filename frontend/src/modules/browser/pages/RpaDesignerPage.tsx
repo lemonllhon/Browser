@@ -1734,6 +1734,7 @@ export function RpaDesignerPage() {
     appliedEventIds: [],
   })
   const [recorderLoadedWorkflowId, setRecorderLoadedWorkflowId] = useState('')
+  const previousDefaultProfileIdRef = useRef('')
   const previousResolvedRunProfileIdRef = useRef('')
   const activeTabMeta = useMemo(() => designerTabs.find(tab => tab.key === activeTab) || designerTabs[0], [activeTab])
   const defaultRunProfile = useMemo(
@@ -1778,8 +1779,29 @@ export function RpaDesignerPage() {
   }, [])
 
   useEffect(() => {
-    if (!runProfileId && profiles.length > 0) {
-      setRunProfileId(designerSettings.defaultProfileId ? defaultRunProfileOptionValue : profiles[0].profileId)
+    const defaultProfileId = designerSettings.defaultProfileId
+    const previousDefaultProfileId = previousDefaultProfileIdRef.current
+    previousDefaultProfileIdRef.current = defaultProfileId
+    const firstProfileId = profiles[0]?.profileId || ''
+
+    if (defaultProfileId) {
+      const shouldUseDefault =
+        !runProfileId ||
+        runProfileId === defaultRunProfileOptionValue ||
+        runProfileId === previousDefaultProfileId ||
+        (!previousDefaultProfileId && !!firstProfileId && runProfileId === firstProfileId)
+      if (shouldUseDefault && runProfileId !== defaultRunProfileOptionValue) {
+        setRunProfileId(defaultRunProfileOptionValue)
+      }
+      return
+    }
+
+    if (runProfileId === defaultRunProfileOptionValue) {
+      setRunProfileId(firstProfileId)
+      return
+    }
+    if (!runProfileId && firstProfileId) {
+      setRunProfileId(firstProfileId)
     }
   }, [designerSettings.defaultProfileId, profiles, runProfileId])
 
@@ -1799,10 +1821,10 @@ export function RpaDesignerPage() {
   }, [elementSelector.profileId, elementSelector.session?.connected, elementSelector.session?.selectorActive, profiles, resolvedRunProfileId])
 
   useEffect(() => {
-    if (!recorder.profileId && runProfileId) {
-      setRecorder(current => ({ ...current, profileId: runProfileId }))
+    if (!recorder.profileId && resolvedRunProfileId) {
+      setRecorder(current => ({ ...current, profileId: resolvedRunProfileId }))
     }
-  }, [recorder.profileId, runProfileId])
+  }, [recorder.profileId, resolvedRunProfileId])
 
   useEffect(() => {
     if (!elementSelector.session || elementSelector.session.profileId === elementSelector.profileId) return
@@ -1881,7 +1903,7 @@ export function RpaDesignerPage() {
     void loadDesignerSettings(activeWorkflow.workflowId)
     void loadDesignerWorkflowVersions(activeWorkflow.workflowId)
     setDesignerCancelling(false)
-    setRecorder(loadStoredRecorderState(activeWorkflow.workflowId, runProfileId || profiles[0]?.profileId || ''))
+    setRecorder(loadStoredRecorderState(activeWorkflow.workflowId, resolvedRunProfileId || profiles[0]?.profileId || ''))
     setRecorderLoadedWorkflowId(activeWorkflow.workflowId)
     activeDesignerRunIdRef.current = ''
   }, [activeWorkflow, workflowId])
@@ -1893,7 +1915,7 @@ export function RpaDesignerPage() {
 
   useEffect(() => {
     if (!activeWorkflow?.workflowId || recorderLoadedWorkflowId !== activeWorkflow.workflowId) return
-    const profileId = recorder.profileId || runProfileId
+    const profileId = recorder.profileId || resolvedRunProfileId
     if (!profileId || recorder.active) return
     const shouldRestoreScript = recorder.restoreRequested
     const profile = profiles.find(item => item.profileId === profileId)
@@ -1945,7 +1967,7 @@ export function RpaDesignerPage() {
     return () => {
       cancelled = true
     }
-  }, [activeWorkflow?.workflowId, profiles, recorder.active, recorder.profileId, recorder.restoreRequested, recorderLoadedWorkflowId, runProfileId])
+  }, [activeWorkflow?.workflowId, profiles, recorder.active, recorder.profileId, recorder.restoreRequested, recorderLoadedWorkflowId, resolvedRunProfileId])
 
   async function loadWorkflows(showToast = false) {
     setWorkflowsLoading(true)
@@ -2715,7 +2737,7 @@ export function RpaDesignerPage() {
       toast.warning('请先创建或打开一个工作流')
       return
     }
-    const profileId = runProfileId || recorder.profileId
+    const profileId = resolvedRunProfileId || recorder.profileId
     if (!profileId) {
       toast.warning('请选择录制实例')
       return
@@ -2740,7 +2762,7 @@ export function RpaDesignerPage() {
   }
 
   async function refreshDesignerRecorder(showToast = false) {
-    const profileId = recorder.profileId || runProfileId
+    const profileId = recorder.profileId || resolvedRunProfileId
     if (!profileId) return
     try {
       const result = await getRpaDesignerRecorderResult(profileId)
@@ -2759,7 +2781,7 @@ export function RpaDesignerPage() {
   }
 
   async function stopDesignerRecorder() {
-    const profileId = recorder.profileId || runProfileId
+    const profileId = recorder.profileId || resolvedRunProfileId
     if (!profileId) {
       toast.warning('没有可停止的录制实例')
       return
@@ -2811,7 +2833,7 @@ export function RpaDesignerPage() {
       return
     }
     const repairContext = { ...repair, runId: designerRun?.runId || repair.runId }
-    const profileId = designerRun?.profileId || runProfileId || elementSelector.profileId
+    const profileId = designerRun?.profileId || resolvedRunProfileId || elementSelector.profileId
     setSelectedNodeId(step.nodeId)
     setElementSelector(current => ({
       ...current,
@@ -10361,7 +10383,7 @@ function SettingsPanel({
 
   const defaultProfileOptions = useMemo(() => [
     { value: '', label: '不指定默认实例' },
-    ...profileOptions.filter(option => option.value),
+    ...profileOptions.filter(option => option.value && option.value !== defaultRunProfileOptionValue),
   ], [profileOptions])
 
   useEffect(() => {
@@ -12358,9 +12380,10 @@ function localDateTimeInputToISOString(value: string): string {
 
 function normalizeDesignerSettingsForm(value: Record<string, unknown> | undefined): DesignerSettingsForm {
   const record = value || {}
+  const defaultProfileId = stringFromUnknown(record.defaultProfileId)
   return {
     runnerTimeoutMs: clampNumber(numberFromUnknown(record.runnerTimeoutMs, designerSettingsDefaults.runnerTimeoutMs), 5000, 1800000),
-    defaultProfileId: stringFromUnknown(record.defaultProfileId),
+    defaultProfileId: defaultProfileId === defaultRunProfileOptionValue ? '' : defaultProfileId,
     variableRestoreMode: optionValue(record.variableRestoreMode, variableRestoreOptions, designerSettingsDefaults.variableRestoreMode),
     screenshotSaveMode: optionValue(record.screenshotSaveMode, screenshotSaveModeOptions, designerSettingsDefaults.screenshotSaveMode),
     downloadSaveMode: optionValue(record.downloadSaveMode, downloadSaveModeOptions, designerSettingsDefaults.downloadSaveMode),
