@@ -1335,120 +1335,6 @@ func rpaDesignerRuntimeFrameOffsets(debugPort int, pageTarget windowSyncTarget) 
     return parts.join(' > ');
   }
 
-  function clearListBoxes() {
-    while (listBoxes.length > 0) {
-      const item = listBoxes.pop();
-      try { item.remove(); } catch (_) {}
-    }
-  }
-
-  function drawListBoxes(elements, kind, append) {
-    if (!append) clearListBoxes();
-    for (const element of Array.from(elements || []).slice(0, 200)) {
-      if (!element || !element.getBoundingClientRect) continue;
-      const rect = element.getBoundingClientRect();
-      const offset = frameOffsetFor(elementOwnerDocument(element));
-      const item = document.createElement('div');
-      item.className = '__lemon-rpa-list-box __lemon-rpa-list-' + kind;
-      item.style.left = (rect.left + offset.x) + 'px';
-      item.style.top = (rect.top + offset.y) + 'px';
-      item.style.width = Math.max(rect.width, 1) + 'px';
-      item.style.height = Math.max(rect.height, 1) + 'px';
-      document.documentElement.appendChild(item);
-      listBoxes.push(item);
-    }
-  }
-
-  function elementSignature(el) {
-    if (!el || !el.tagName) return '';
-    let signature = el.tagName.toLowerCase();
-    for (const attr of ['data-testid', 'data-test', 'data-cy', 'role']) {
-      const value = el.getAttribute(attr);
-      if (value) return signature + '[' + attr + '="' + String(value).replace(/"/g, '\\"') + '"]';
-    }
-    const classes = Array.from(el.classList || []).filter(name => !/^(__lemon|active|selected|hover|focus)/i.test(name)).slice(0, 2);
-    if (classes.length) signature += '.' + classes.map(cssEscape).join('.');
-    return signature;
-  }
-
-  function relativeSelector(el, root) {
-    if (!el || !root) return '';
-    if (el === root) return ':scope';
-    const parts = [];
-    let node = el;
-    while (node && node !== root && node.nodeType === 1) {
-      let part = elementSignature(node) || node.tagName.toLowerCase();
-      const parent = node.parentElement;
-      if (parent) {
-        const matches = Array.from(parent.children).filter(child => {
-          try { return child.matches(part); } catch (_) { return child.tagName === node.tagName; }
-        });
-        if (matches.length > 1) part += ':nth-of-type(' + nthOfType(node) + ')';
-      }
-      parts.unshift(part);
-      node = parent;
-    }
-    return parts.join(' > ');
-  }
-
-  function listSelectorForItems(items) {
-    if (!items || !items.length) return '';
-    const first = items[0];
-    const parent = first.parentElement;
-    if (!parent) return cssSelector(first);
-    return cssSelector(parent) + ' > ' + elementSignature(first);
-  }
-
-  function detectList(target) {
-    let candidate = target;
-    let depth = 0;
-    while (candidate && candidate.parentElement && candidate.tagName !== 'BODY' && depth < 18) {
-      const parent = candidate.parentElement;
-      const signature = elementSignature(candidate);
-      let siblings = [];
-      try { siblings = Array.from(parent.children).filter(child => child.matches(signature)); } catch (_) {
-        siblings = Array.from(parent.children).filter(child => child.tagName === candidate.tagName);
-      }
-      if (siblings.length >= 2) {
-        const selector = listSelectorForItems(siblings);
-        return { item: candidate, items: siblings, selector, count: siblings.length };
-      }
-      candidate = parent;
-      depth += 1;
-    }
-    return { item: target, items: [target], selector: cssSelector(target), count: 1 };
-  }
-
-  function contextListItems() {
-    const selector = String(selectorContext.itemSelector || '').trim();
-    if (!selector) return [];
-    try { return Array.from(document.querySelectorAll(selector)); } catch (_) { return []; }
-  }
-
-  function fieldElementsFor(target) {
-    const items = contextListItems();
-    if (!items.length) return { items: [], relative: '', elements: [] };
-    const root = items.find(item => item === target || item.contains(target));
-    if (!root) return { items, relative: '', elements: [] };
-    const relative = relativeSelector(target, root);
-    const elements = items.map(item => relative === ':scope' ? item : item.querySelector(relative)).filter(Boolean);
-    return { items, relative, elements };
-  }
-
-  function drawFieldMode(target) {
-    const roots = contextListItems();
-    drawListBoxes(roots, 'root');
-    for (const field of Array.isArray(selectorContext.fields) ? selectorContext.fields : []) {
-      const relative = String(field.relativeSelector || '').trim();
-      if (!relative) continue;
-      const elements = roots.map(item => relative === ':scope' ? item : item.querySelector(relative)).filter(Boolean);
-      drawListBoxes(elements, 'field', true);
-    }
-    if (!target) return { items: roots, relative: '', elements: [] };
-    const detected = fieldElementsFor(target);
-    drawListBoxes(detected.elements, 'candidate', true);
-    return detected;
-  }
   return Array.from(document.querySelectorAll('iframe,frame')).map((frame, index) => {
     const rect = frame.getBoundingClientRect();
     return {
@@ -12159,7 +12045,14 @@ func anyMapSliceFromAny(value any) []map[string]any {
 
 func rpaElementSelectorInjectionScript(selectorMode string, selectorContext string) string {
 	return fmt.Sprintf(`(() => {
-  if (window.__lemonRpaSelectorStop) window.__lemonRpaSelectorStop();
+  if (window.__lemonRpaSelectorStop) {
+    try { window.__lemonRpaSelectorStop(); } catch (_) {
+      try {
+        document.querySelectorAll('#__lemon-rpa-selector-box, #__lemon-rpa-selector-tip, #__lemon-rpa-selector-style, .__lemon-rpa-list-box').forEach(node => node.remove());
+      } catch (_) {}
+      window.__lemonRpaSelectorStop = null;
+    }
+  }
   window.__lemonRpaSelectorResult = { picked: false };
 
   const selectorMode = %s;
@@ -12283,6 +12176,121 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
       node = parent;
     }
     return parts.join(' > ');
+  }
+
+  function clearListBoxes() {
+    while (listBoxes.length > 0) {
+      const item = listBoxes.pop();
+      try { item.remove(); } catch (_) {}
+    }
+  }
+
+  function drawListBoxes(elements, kind, append) {
+    if (!append) clearListBoxes();
+    for (const element of Array.from(elements || []).slice(0, 200)) {
+      if (!element || !element.getBoundingClientRect) continue;
+      const rect = element.getBoundingClientRect();
+      const offset = frameOffsetFor(elementOwnerDocument(element));
+      const item = document.createElement('div');
+      item.className = '__lemon-rpa-list-box __lemon-rpa-list-' + kind;
+      item.style.left = (rect.left + offset.x) + 'px';
+      item.style.top = (rect.top + offset.y) + 'px';
+      item.style.width = Math.max(rect.width, 1) + 'px';
+      item.style.height = Math.max(rect.height, 1) + 'px';
+      document.documentElement.appendChild(item);
+      listBoxes.push(item);
+    }
+  }
+
+  function elementSignature(el) {
+    if (!el || !el.tagName) return '';
+    let signature = el.tagName.toLowerCase();
+    for (const attr of ['data-testid', 'data-test', 'data-cy', 'role']) {
+      const value = el.getAttribute(attr);
+      if (value) return signature + '[' + attr + '="' + String(value).replace(/"/g, '\\"') + '"]';
+    }
+    const classes = Array.from(el.classList || []).filter(name => !/^(__lemon|active|selected|hover|focus)/i.test(name)).slice(0, 2);
+    if (classes.length) signature += '.' + classes.map(cssEscape).join('.');
+    return signature;
+  }
+
+  function relativeSelector(el, root) {
+    if (!el || !root) return '';
+    if (el === root) return ':scope';
+    const parts = [];
+    let node = el;
+    while (node && node !== root && node.nodeType === 1) {
+      let part = elementSignature(node) || node.tagName.toLowerCase();
+      const parent = node.parentElement;
+      if (parent) {
+        const matches = Array.from(parent.children).filter(child => {
+          try { return child.matches(part); } catch (_) { return child.tagName === node.tagName; }
+        });
+        if (matches.length > 1) part += ':nth-of-type(' + nthOfType(node) + ')';
+      }
+      parts.unshift(part);
+      node = parent;
+    }
+    return parts.join(' > ');
+  }
+
+  function listSelectorForItems(items) {
+    if (!items || !items.length) return '';
+    const first = items[0];
+    const parent = first.parentElement;
+    if (!parent) return cssSelector(first);
+    return cssSelector(parent) + ' > ' + elementSignature(first);
+  }
+
+  function detectList(target) {
+    let candidate = target;
+    let depth = 0;
+    while (candidate && candidate.parentElement && candidate.tagName !== 'BODY' && depth < 18) {
+      const parent = candidate.parentElement;
+      const signature = elementSignature(candidate);
+      let siblings = [];
+      try { siblings = Array.from(parent.children).filter(child => child.matches(signature)); } catch (_) {
+        siblings = Array.from(parent.children).filter(child => child.tagName === candidate.tagName);
+      }
+      if (siblings.length >= 2) {
+        const selector = listSelectorForItems(siblings);
+        return { item: candidate, items: siblings, selector, count: siblings.length };
+      }
+      candidate = parent;
+      depth += 1;
+    }
+    return { item: target, items: [target], selector: cssSelector(target), count: 1 };
+  }
+
+  function contextListItems() {
+    const selector = String(selectorContext.itemSelector || '').trim();
+    if (!selector) return [];
+    try { return Array.from(document.querySelectorAll(selector)); } catch (_) { return []; }
+  }
+
+  function fieldElementsFor(target) {
+    const items = contextListItems();
+    if (!items.length) return { items: [], relative: '', elements: [] };
+    const root = items.find(item => item === target || item.contains(target));
+    if (!root) return { items, relative: '', elements: [] };
+    const relative = relativeSelector(target, root);
+    const elements = items.map(item => relative === ':scope' ? item : item.querySelector(relative)).filter(Boolean);
+    return { items, relative, elements };
+  }
+
+  function drawFieldMode(target) {
+    const roots = contextListItems();
+    drawListBoxes(roots, 'root');
+    for (const field of Array.isArray(selectorContext.fields) ? selectorContext.fields : []) {
+      const relative = String(field.relativeSelector || '').trim();
+      if (!relative) continue;
+      const elements = roots.map(item => relative === ':scope' ? item : item.querySelector(relative)).filter(Boolean);
+      drawListBoxes(elements, 'field', true);
+    }
+    if (!target) return { items: roots, relative: '', elements: [] };
+    const detected = fieldElementsFor(target);
+    drawListBoxes(detected.elements, 'candidate', true);
+    return detected;
   }
 
   function xpath(el) {

@@ -480,17 +480,17 @@ func drawBrowserInstanceNumberBadge(img *image.RGBA, label string, bg color.RGBA
 func browserInstanceNumberBadgeMetrics(size int) (diameter int, labelInset int) {
 	switch {
 	case size <= 16:
-		return 14, 1
+		return 12, 1
 	case size <= 24:
-		return 20, 1
+		return 16, 1
 	case size <= 32:
-		return 27, 1
+		return 21, 1
 	case size <= 48:
-		return 39, 2
+		return 30, 2
 	case size <= 64:
-		return 51, 2
+		return 40, 2
 	default:
-		return maxInt(10, int(float64(size)*0.72)), maxInt(2, size/40)
+		return maxInt(10, int(float64(size)*0.58)), maxInt(2, size/40)
 	}
 }
 

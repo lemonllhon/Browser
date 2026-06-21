@@ -1806,6 +1806,11 @@ func TestRpaElementSelectorListModeScriptAndWireFields(t *testing.T) {
 	if strings.Contains(script, "%!") {
 		t.Fatalf("selector list script contains fmt formatting error: %s", script[:minInt(len(script), 500)])
 	}
+	clearDefinition := strings.Index(script, "function clearListBoxes()")
+	stopDefinition := strings.Index(script, "window.__lemonRpaSelectorStop = function()")
+	if clearDefinition < 0 || stopDefinition < 0 || clearDefinition > stopDefinition {
+		t.Fatalf("selector list cleanup helper is outside stop callback scope")
+	}
 
 	request := protoipc.RpaDesignerProfileRequest{ProfileID: "profile-1", SelectorMode: "list-field", SelectorContext: contextJSON}
 	decodedRequest, err := protoipc.DecodeRpaDesignerProfileRequest(protoipc.EncodeRpaDesignerProfileRequest(request))

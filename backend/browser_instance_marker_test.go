@@ -55,12 +55,12 @@ func TestBrowserInstanceNumberBadgeMetricsKeepDigitsReadable(t *testing.T) {
 		minDiameter int
 		maxInset    int
 	}{
-		{size: 16, minDiameter: 14, maxInset: 1},
-		{size: 24, minDiameter: 20, maxInset: 1},
-		{size: 32, minDiameter: 27, maxInset: 1},
-		{size: 48, minDiameter: 39, maxInset: 2},
-		{size: 64, minDiameter: 51, maxInset: 2},
-		{size: 128, minDiameter: 92, maxInset: 4},
+		{size: 16, minDiameter: 12, maxInset: 1},
+		{size: 24, minDiameter: 16, maxInset: 1},
+		{size: 32, minDiameter: 21, maxInset: 1},
+		{size: 48, minDiameter: 30, maxInset: 2},
+		{size: 64, minDiameter: 40, maxInset: 2},
+		{size: 128, minDiameter: 74, maxInset: 4},
 	}
 	for _, tt := range tests {
 		diameter, inset := browserInstanceNumberBadgeMetrics(tt.size)
