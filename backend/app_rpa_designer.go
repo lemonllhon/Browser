@@ -453,13 +453,14 @@ type rpaDesignerTargetSession struct {
 }
 
 type rpaDesignerSelectorTargetScript struct {
-	TargetID       string
-	TargetType     string
-	WebSocketURL   string
-	DebugPort      int
-	BrowserSession bool
-	URL            string
-	Title          string
+	TargetID          string
+	TargetType        string
+	WebSocketURL      string
+	DebugPort         int
+	BrowserSession    bool
+	SelectorSignature string
+	URL               string
+	Title             string
 }
 
 type rpaDesignerRecorderTargetScript struct {
@@ -704,30 +705,41 @@ func rpaDesignerSelectorInjectTarget(session *rpaDesignerTargetSession, target w
 	if session.SelectorTargets == nil {
 		session.SelectorTargets = make(map[string]rpaDesignerSelectorTargetScript)
 	}
+	selectorSignature := rpaDesignerSelectorScriptSignature(session)
 	if current, ok := session.SelectorTargets[key]; ok && current.BrowserSession == target.BrowserSession && strings.TrimSpace(current.WebSocketURL) == strings.TrimSpace(target.WebSocketURL) {
 		current.URL = target.Url
 		current.Title = target.Title
 		current.TargetType = target.Type
-		session.SelectorTargets[key] = current
-		return nil
+		if current.SelectorSignature == selectorSignature {
+			session.SelectorTargets[key] = current
+			return nil
+		}
 	}
 	if _, err := rpaDesignerEvaluateScriptOnTarget(session.DebugPort, target, script); err != nil {
 		return err
 	}
 	session.SelectorTargets[key] = rpaDesignerSelectorTargetScript{
-		TargetID:       strings.TrimSpace(target.Id),
-		TargetType:     strings.TrimSpace(target.Type),
-		WebSocketURL:   strings.TrimSpace(target.WebSocketURL),
-		DebugPort:      session.DebugPort,
-		BrowserSession: target.BrowserSession,
-		URL:            target.Url,
-		Title:          target.Title,
+		TargetID:          strings.TrimSpace(target.Id),
+		TargetType:        strings.TrimSpace(target.Type),
+		WebSocketURL:      strings.TrimSpace(target.WebSocketURL),
+		DebugPort:         session.DebugPort,
+		BrowserSession:    target.BrowserSession,
+		SelectorSignature: selectorSignature,
+		URL:               target.Url,
+		Title:             target.Title,
 	}
 	if target.Id == session.Target.Id || strings.TrimSpace(session.Target.Id) == "" {
 		session.Target = target
 		session.TargetURL = target.Url
 	}
 	return nil
+}
+
+func rpaDesignerSelectorScriptSignature(session *rpaDesignerTargetSession) string {
+	if session == nil {
+		return ""
+	}
+	return strings.TrimSpace(session.SelectorMode) + "\x00" + strings.TrimSpace(session.SelectorContext)
 }
 
 func rpaDesignerSelectorCollectResult(session *rpaDesignerTargetSession) *RpaElementSelectorResult {
@@ -12053,6 +12065,9 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
       window.__lemonRpaSelectorStop = null;
     }
   }
+  try {
+    document.querySelectorAll('#__lemon-rpa-selector-box, #__lemon-rpa-selector-tip, #__lemon-rpa-selector-style, .__lemon-rpa-list-box').forEach(node => node.remove());
+  } catch (_) {}
   window.__lemonRpaSelectorResult = { picked: false };
 
   const selectorMode = %s;
@@ -12653,7 +12668,7 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     if (selectorMode === 'list-root') {
       const detected = detectList(el);
       pickedElement = detected.item;
-      drawListBoxes(detected.items, 'field');
+      drawListBoxes(detected.items, 'root');
       listData = {
         mode: 'list-root',
         itemSelector: detected.selector,

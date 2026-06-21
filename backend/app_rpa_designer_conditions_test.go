@@ -1806,6 +1806,9 @@ func TestRpaElementSelectorListModeScriptAndWireFields(t *testing.T) {
 	if strings.Contains(script, "%!") {
 		t.Fatalf("selector list script contains fmt formatting error: %s", script[:minInt(len(script), 500)])
 	}
+	if !strings.Contains(script, "drawListBoxes(detected.items, 'root');") {
+		t.Fatalf("selector list root pick should keep list rows in blue root state")
+	}
 	clearDefinition := strings.Index(script, "function clearListBoxes()")
 	stopDefinition := strings.Index(script, "window.__lemonRpaSelectorStop = function()")
 	if clearDefinition < 0 || stopDefinition < 0 || clearDefinition > stopDefinition {
@@ -1828,5 +1831,21 @@ func TestRpaElementSelectorListModeScriptAndWireFields(t *testing.T) {
 	}
 	if decodedResult.ListDataJSON != result.ListDataJSON {
 		t.Fatalf("selector result list data lost: %#v", decodedResult)
+	}
+}
+
+func TestRpaDesignerSelectorScriptSignatureTracksModeAndContext(t *testing.T) {
+	base := &rpaDesignerTargetSession{SelectorMode: "list-root", SelectorContext: ""}
+	field := &rpaDesignerTargetSession{SelectorMode: "list-field", SelectorContext: `{"itemSelector":".item"}`}
+	fieldWithMoreContext := &rpaDesignerTargetSession{SelectorMode: "list-field", SelectorContext: `{"itemSelector":".item","fields":[{"relativeSelector":".title"}]}`}
+
+	if rpaDesignerSelectorScriptSignature(base) == rpaDesignerSelectorScriptSignature(field) {
+		t.Fatalf("selector signature must change when switching from list root to list field")
+	}
+	if rpaDesignerSelectorScriptSignature(field) == rpaDesignerSelectorScriptSignature(fieldWithMoreContext) {
+		t.Fatalf("selector signature must change when list field context changes")
+	}
+	if got := rpaDesignerSelectorScriptSignature(nil); got != "" {
+		t.Fatalf("nil selector signature = %q, want empty", got)
 	}
 }
