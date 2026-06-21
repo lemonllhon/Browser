@@ -5229,43 +5229,66 @@ function DesignerCanvas({
               }}
             >
               <svg className="absolute left-0 top-0" width={canvasWidth} height={canvasHeight} aria-hidden="true">
-                {renderedEdges.map(edge => (
-                  <g key={edge.id}>
-                    <path
-                      data-rpa-edge-action="true"
-                      d={edgePathD(edge)}
-                      fill="none"
-                      stroke="transparent"
-                      strokeWidth="12"
-                      strokeLinecap="round"
-                      className="cursor-pointer"
-                      onClick={event => {
-                        event.stopPropagation()
-                        setSelectedEdgeId(edge.id)
-                        onSelectNode('')
-                      }}
-                    />
-                    <path
-                      d={edgePathD(edge)}
-                      fill="none"
-                      stroke={selectedEdgeId === edge.id ? 'var(--color-warning)' : edgeStrokeColor(edge)}
-                      strokeWidth={selectedEdgeId === edge.id ? 3 : 2}
-                      strokeDasharray={edgeStrokeDash(edge)}
-                      strokeLinecap="round"
-                      className="pointer-events-none"
-                    />
-                    {edgeLabel(edge) ? (
-                      <text
-                        x={edge.midX}
-                        y={edge.midY - 8}
-                        textAnchor="middle"
-                        className="pointer-events-none fill-[var(--color-text-secondary)] text-[11px] font-medium"
+                {renderedEdges.map(edge => {
+                  const edgeColor = edgeStrokeColor(edge)
+                  const edgeSelected = selectedEdgeId === edge.id
+                  return (
+                    <g key={edge.id}>
+                      <path
+                        data-rpa-edge-action="true"
+                        d={edgePathD(edge)}
+                        fill="none"
+                        stroke="transparent"
+                        strokeWidth="12"
+                        strokeLinecap="round"
+                        className="cursor-pointer"
+                        onClick={event => {
+                          event.stopPropagation()
+                          setSelectedEdgeId(edge.id)
+                          onSelectNode('')
+                        }}
+                      />
+                      <path
+                        d={edgePathD(edge)}
+                        fill="none"
+                        stroke={edgeColor}
+                        strokeWidth={edgeSelected ? 3 : 2}
+                        strokeDasharray={edgeStrokeDash(edge)}
+                        strokeLinecap="round"
+                        opacity={edgeSelected ? 0.95 : 0.72}
+                        className="pointer-events-none drop-shadow-sm"
+                      />
+                      <path
+                        d={edgePathD(edge)}
+                        fill="none"
+                        stroke={edgeColor}
+                        strokeWidth={edgeSelected ? 4 : 3}
+                        strokeDasharray="1 18"
+                        strokeLinecap="round"
+                        opacity={edgeSelected ? 0.95 : 0.8}
+                        className="pointer-events-none"
                       >
-                        {edgeLabel(edge)}
-                      </text>
-                    ) : null}
-                  </g>
-                ))}
+                        <animate
+                          attributeName="stroke-dashoffset"
+                          values="0;-19"
+                          dur={`${edgeMotionDuration(edge)}s`}
+                          begin={`${edgeMotionDelay(edge)}s`}
+                          repeatCount="indefinite"
+                        />
+                      </path>
+                      {edgeLabel(edge) ? (
+                        <text
+                          x={edge.midX}
+                          y={edge.midY - 8}
+                          textAnchor="middle"
+                          className="pointer-events-none fill-[var(--color-text-secondary)] text-[11px] font-medium"
+                        >
+                          {edgeLabel(edge)}
+                        </text>
+                      ) : null}
+                    </g>
+                  )
+                })}
                 {previewEdge ? (
                   <path
                     d={`M ${previewEdge.startX} ${previewEdge.startY} C ${previewEdge.midX} ${previewEdge.startY}, ${previewEdge.midX} ${previewEdge.currentY}, ${previewEdge.currentX} ${previewEdge.currentY}`}
@@ -5275,7 +5298,14 @@ function DesignerCanvas({
                     strokeWidth="2.5"
                     strokeLinecap="round"
                     className="pointer-events-none"
-                  />
+                  >
+                    <animate
+                      attributeName="stroke-dashoffset"
+                      values="0;-11"
+                      dur="1.1s"
+                      repeatCount="indefinite"
+                    />
+                  </path>
                 ) : null}
               </svg>
 
@@ -13462,15 +13492,33 @@ function edgePathD(edge: Pick<RenderedEdge, 'startX' | 'startY' | 'endX' | 'endY
 }
 
 function edgeStrokeColor(edge: WorkflowEdge): string {
-  if (edge.edgeType === 'success' || edge.edgeType === 'condition-true') return 'var(--color-success)'
-  if (edge.edgeType === 'fallback' || edge.edgeType === 'condition-false') return 'var(--color-warning)'
-  return 'var(--color-accent)'
+  const hash = stableEdgeHash(`${edge.id}|${edge.source}|${edge.target}|${edge.edgeType || 'normal'}`)
+  const hue = (hash * 137.508) % 360
+  return `hsl(${Math.round(hue)} 76% 52%)`
 }
 
-function edgeStrokeDash(edge: WorkflowEdge): string | undefined {
-  if (edge.edgeType === 'fallback') return '7 5'
-  if (edge.edgeType === 'condition-false') return '4 4'
-  return undefined
+function edgeStrokeDash(edge: WorkflowEdge): string {
+  if (edge.edgeType === 'fallback') return '7 6'
+  if (edge.edgeType === 'condition-false') return '4 5'
+  return '9 7'
+}
+
+function edgeMotionDuration(edge: WorkflowEdge): number {
+  const hash = stableEdgeHash(`duration|${edge.id}|${edge.source}|${edge.target}`)
+  return 1.2 + (hash % 5) * 0.12
+}
+
+function edgeMotionDelay(edge: WorkflowEdge): number {
+  const hash = stableEdgeHash(`delay|${edge.id}|${edge.source}|${edge.target}`)
+  return -((hash % 9) * 0.11)
+}
+
+function stableEdgeHash(value: string): number {
+  let hash = 0
+  for (let index = 0; index < value.length; index += 1) {
+    hash = (hash * 31 + value.charCodeAt(index)) >>> 0
+  }
+  return hash
 }
 
 function edgeLabel(edge: WorkflowEdge): string {
