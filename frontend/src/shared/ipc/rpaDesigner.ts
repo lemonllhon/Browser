@@ -56,6 +56,8 @@ export type ProtoRpaDesignerSessionStartInput = {
 
 export type ProtoRpaDesignerProfileInput = {
   profileId: string
+  selectorMode?: 'single' | 'list-root' | 'list-field' | string
+  selectorContext?: string
 }
 
 export type ProtoRpaDesignerWindowOpenInput = {
@@ -106,6 +108,7 @@ export type ProtoRpaElementSelectorResult = {
   shadowPath: ProtoRpaElementSelectorPathSegment[]
   selectorAction: Record<string, unknown>
   stabilityScore: number
+  listData: Record<string, unknown>
 }
 
 export type ProtoRpaElementSelectorCandidate = {
@@ -666,10 +669,10 @@ export function onRpaDesignerNotificationEvent(callback: (notification: ProtoRpa
   })
 }
 
-export async function startRpaElementSelector(profileId: string): Promise<ProtoRpaDesignerSessionInfo> {
+export async function startRpaElementSelector(profileId: string, selectorMode = 'single', selectorContext = ''): Promise<ProtoRpaDesignerSessionInfo> {
   const payload = await rpaDesignerProtoClient.request(
     METHOD_RPA_DESIGNER_SELECTOR_START,
-    encodeRpaDesignerProfileRequest({ profileId }),
+    encodeRpaDesignerProfileRequest({ profileId, selectorMode, selectorContext }),
   )
   return decodeRpaDesignerSessionInfo(payload)
 }
@@ -726,7 +729,11 @@ export function encodeRpaDesignerSessionStartRequest(message: ProtoRpaDesignerSe
 }
 
 export function encodeRpaDesignerProfileRequest(message: ProtoRpaDesignerProfileInput): Uint8Array {
-  return encodeStringField(1, message.profileId)
+  return concatBytes([
+    encodeStringField(1, message.profileId),
+    encodeStringField(2, message.selectorMode || ''),
+    encodeStringField(3, message.selectorContext || ''),
+  ])
 }
 
 export function encodeRpaDesignerRunRequest(message: ProtoRpaDesignerRunInput): Uint8Array {
@@ -962,6 +969,7 @@ export function decodeRpaElementSelectorResult(payload: Uint8Array): ProtoRpaEle
     shadowPath: [],
     selectorAction: {},
     stabilityScore: 0,
+    listData: {},
   }
 
   for (const field of readFields(payload)) {
@@ -1029,6 +1037,9 @@ export function decodeRpaElementSelectorResult(payload: Uint8Array): ProtoRpaEle
           break
         case 20:
           result.coordinateSpace = text
+          break
+        case 21:
+          result.listData = parseJsonRecord(text)
           break
       }
     }

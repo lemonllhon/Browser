@@ -173,6 +173,9 @@ function createSelectorListCaptureDraft(): SelectorListCaptureDraft {
     outputMode: 'table',
     variableName: 'items',
     fields: [],
+    phase: 'idle',
+    itemCount: 0,
+    pendingField: null,
   }
 }
 
@@ -438,6 +441,9 @@ type SelectorListCaptureDraft = {
   outputMode: 'table' | 'variable' | 'both'
   variableName: string
   fields: SelectorListCaptureFieldDraft[]
+  phase: 'idle' | 'naming' | 'fields' | 'field-review'
+  itemCount: number
+  pendingField: ProtoRpaElementSelectorResult | null
 }
 
 type RecorderState = {
@@ -8234,7 +8240,7 @@ function PlansPanel({
   const intervalCount = plans.filter(plan => plan.triggerType === 'interval').length
   const runningCount = plans.filter(plan => schedulerStates[plan.planId]?.running).length
   const errorCount = plans.filter(plan => schedulerStates[plan.planId]?.lastError).length
-  const selectedPlan = plans.find(plan => plan.planId === selectedPlanId) || plans[0] || null
+  const selectedPlan = useMemo(() => plans.find(plan => plan.planId === selectedPlanId) || plans[0] || null, [plans, selectedPlanId])
   const selectedPlanSchedulerState = selectedPlan ? schedulerStates[selectedPlan.planId] : undefined
   useEffect(() => {
     if (!workflowId) {
@@ -8254,6 +8260,7 @@ function PlansPanel({
         if (!cancelled) {
           setPlans(next)
           setSchedulerStates(schedulerStatesForDesignerPlans(scheduler.states))
+          setSelectedPlanId(current => next.some(plan => plan.planId === current) ? current : next[0]?.planId || '')
         }
       } catch (error) {
         if (!cancelled) toast.error(errorToMessage(error, '加载 Designer 计划失败'))
@@ -8290,6 +8297,7 @@ function PlansPanel({
       ])
       setPlans(next)
       setSchedulerStates(schedulerStatesForDesignerPlans(scheduler.states))
+      setSelectedPlanId(current => next.some(plan => plan.planId === current) ? current : next[0]?.planId || '')
       if (showToast) toast.success('计划列表已刷新')
     } catch (error) {
       toast.error(errorToMessage(error, '刷新 Designer 计划失败'))
@@ -10679,14 +10687,32 @@ function ElementSelectorPanel({
     }
   }
 
-  const handleStartSelector = async () => {
+  const handleStartSelector = async (mode: 'single' | 'list-root' | 'list-field' = 'single') => {
     try {
       setBusyAction('start')
       const currentSession = session?.connected ? session : await connectDesignerSession()
       if (!currentSession?.profileId) return
-      const info = await startRpaElementSelector(currentSession.profileId)
+      if (mode === 'list-field' && !listCapture.itemSelector.trim()) {
+        toast.warning('请先完成列表范围拾取')
+        return
+      }
+      const selectorContext = mode === 'list-field'
+        ? JSON.stringify({
+            itemSelector: listCapture.itemSelector.trim(),
+            listId: listCapture.listId.trim() || 'items',
+            fields: listCapture.fields.map(field => ({ relativeSelector: field.relativeSelector })),
+          })
+        : ''
+      const info = await startRpaElementSelector(currentSession.profileId, mode, selectorContext)
       onSelectorStateChange({ session: info, result: null })
-      toast.info('元素拾取已启动')
+      if (mode === 'list-root') {
+        patchListCapture({ ...createSelectorListCaptureDraft(), listId: listCapture.listId || 'items', variableName: listCapture.variableName || 'items' })
+        toast.info('列表识别已启动，请点击任意一条列表项')
+      } else if (mode === 'list-field') {
+        toast.info('字段识别已启动，请在蓝色虚线列表范围内点击字段')
+      } else {
+        toast.info('元素拾取已启动')
+      }
     } catch (error) {
       toast.error(errorToMessage(error, '启动元素拾取失败'))
     } finally {
@@ -10719,8 +10745,23 @@ function ElementSelectorPanel({
         history: nextResult.picked ? appendSelectorHistory(history, nextResult) : history,
       })
       if (nextResult.picked) {
-        onSelectorStateChange({ session: session ? { ...session, selectorActive: false } : session })
-        if (silent) toast.success('已拾取页面元素')
+        const listMode = stringFromUnknown(nextResult.listData?.mode)
+        if (listMode === 'list-root') {
+          const itemSelector = stringFromUnknown(nextResult.listData?.itemSelector) || nextResult.cssSelector
+          patchListCapture({
+            itemSelector,
+            itemFindBy: 'cssSelector',
+            itemCount: numberFromUnknown(nextResult.listData?.itemCount, 0),
+            phase: 'naming',
+            pendingField: null,
+          })
+          toast.success(`已识别 ${numberFromUnknown(nextResult.listData?.itemCount, 0)} 条列表项，请填写列表 ID`)
+        } else if (listMode === 'list-field') {
+          patchListCapture({ phase: 'field-review', pendingField: nextResult })
+          toast.success(`已识别 ${numberFromUnknown(nextResult.listData?.fieldCount, 0)} 个同列字段，请确认字段配置`)
+        }
+        if (!listMode) onSelectorStateChange({ session: session ? { ...session, selectorActive: false } : session })
+        if (silent && !listMode) toast.success('已拾取页面元素')
       }
     } catch (error) {
       const message = errorToMessage(error, '获取拾取结果失败')
@@ -10775,6 +10816,44 @@ function ElementSelectorPanel({
 
   function patchListCapture(patch: Partial<SelectorListCaptureDraft>) {
     onSelectorStateChange({ listCapture: { ...listCapture, ...patch } })
+  }
+
+  function saveDetectedListId() {
+    const listId = normalizeSelectorListId(listCapture.listId)
+    if (!listId) {
+      toast.warning('请填写列表 ID，例如 items')
+      return
+    }
+    patchListCapture({ listId, variableName: listCapture.variableName.trim() || listId, phase: 'fields' })
+    toast.success(`列表「${listId}」已保存，请继续选择子字段`)
+  }
+
+  function confirmDetectedListField(name: string, source: 'text' | 'attribute', attributeName: string) {
+    const pending = listCapture.pendingField
+    if (!pending) return
+    const fieldName = normalizeSelectorListId(name) || selectorListFieldName(pending, listCapture.fields.length)
+    const selector = pending.cssSelector
+    const relativeSelector = stringFromUnknown(pending.listData?.relativeSelector) || deriveRelativeSelector(listCapture.itemSelector, selector)
+    if (!relativeSelector) {
+      toast.warning('没有识别到字段相对选择器，请重新选择字段')
+      return
+    }
+    if (source === 'attribute' && !attributeName.trim()) {
+      toast.warning('请选择或填写属性名')
+      return
+    }
+    const field: SelectorListCaptureFieldDraft = {
+      id: makeShortID('field'),
+      name: fieldName,
+      dataColumn: fieldName,
+      selector,
+      relativeSelector,
+      findBy: 'cssSelector',
+      source,
+      attributeName: attributeName.trim(),
+    }
+    patchListCapture({ fields: [...listCapture.fields, field], pendingField: null, phase: 'fields' })
+    toast.success(`字段「${fieldName}」已加入列表采集`)
   }
 
   function usePickedAsList(kind: SelectorValueKind = 'cssSelector') {
@@ -10878,6 +10957,7 @@ function ElementSelectorPanel({
       } : node),
     }))
     toast.success('列表采集配置已回填到获取文本节点')
+    if (session?.selectorActive) void handleStopSelector()
   }
 
   const connected = !!session?.connected
@@ -10921,9 +11001,13 @@ function ElementSelectorPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button onClick={handleStartSelector} loading={busyAction === 'start'} disabled={!profileId || selectorActive}>
+          <Button onClick={() => void handleStartSelector('single')} loading={busyAction === 'start'} disabled={!profileId || selectorActive}>
             <MousePointer2 className="h-4 w-4" />
             开始拾取
+          </Button>
+          <Button variant="secondary" onClick={() => void handleStartSelector('list-root')} loading={busyAction === 'start'} disabled={!profileId || selectorActive}>
+            <Table2 className="h-4 w-4" />
+            列表拾取
           </Button>
           <Button variant="secondary" onClick={handleStopSelector} loading={busyAction === 'stop'} disabled={!selectorActive}>
             <Square className="h-4 w-4" />
@@ -10974,6 +11058,9 @@ function ElementSelectorPanel({
           onUpdateField={updateListField}
           onDeleteField={deleteListField}
           onApplyToNode={applyListCaptureToNode}
+          onSaveListId={saveDetectedListId}
+          onSelectField={() => void handleStartSelector('list-field')}
+          onConfirmDetectedField={confirmDetectedListField}
         />
       </div>
 
@@ -11199,6 +11286,9 @@ function SelectorListCapturePanel({
   onUpdateField,
   onDeleteField,
   onApplyToNode,
+  onSaveListId,
+  onSelectField,
+  onConfirmDetectedField,
 }: {
   draft: SelectorListCaptureDraft
   selectorResult: ProtoRpaElementSelectorResult | null
@@ -11209,7 +11299,13 @@ function SelectorListCapturePanel({
   onUpdateField: (fieldId: string, patch: Partial<SelectorListCaptureFieldDraft>) => void
   onDeleteField: (fieldId: string) => void
   onApplyToNode: () => void
+  onSaveListId: () => void
+  onSelectField: () => void
+  onConfirmDetectedField: (name: string, source: 'text' | 'attribute', attributeName: string) => void
 }) {
+  const [pendingName, setPendingName] = useState('')
+  const [pendingSource, setPendingSource] = useState<'text' | 'attribute'>('text')
+  const [pendingAttribute, setPendingAttribute] = useState('')
   const outputOptions = [
     { value: 'table', label: '写入表格' },
     { value: 'variable', label: '写入变量' },
@@ -11224,6 +11320,14 @@ function SelectorListCapturePanel({
     { value: 'attribute', label: '属性' },
   ]
   const canApply = selectedNode?.type === 'get-text' && draft.itemSelector.trim() && draft.fields.length > 0
+  const pendingAttributes = Object.keys(draft.pendingField?.attributes || {})
+
+  useEffect(() => {
+    if (!draft.pendingField) return
+    setPendingName(selectorListFieldName(draft.pendingField, draft.fields.length))
+    setPendingSource('text')
+    setPendingAttribute(pendingAttributes[0] || '')
+  }, [draft.pendingField?.cssSelector])
 
   return (
     <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
@@ -11234,6 +11338,67 @@ function SelectorListCapturePanel({
         </div>
         <Badge variant={selectedNode?.type === 'get-text' ? 'success' : 'warning'}>{selectedNode?.type === 'get-text' ? '可回填' : '请选择获取文本节点'}</Badge>
       </div>
+
+      {draft.phase === 'naming' ? (
+        <div className="mt-4 rounded-lg border border-[var(--color-warning)]/40 bg-[var(--color-warning)]/10 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-sm font-medium text-[var(--color-text-primary)]">已自动识别列表范围</div>
+              <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">共识别 {draft.itemCount} 条重复列表项，请填写 Element list ID。</div>
+            </div>
+            <Badge variant="warning">等待命名</Badge>
+          </div>
+          <div className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_100px]">
+            <Input value={draft.listId} onChange={event => onDraftChange({ listId: event.target.value })} placeholder="例如 items" />
+            <Button size="sm" onClick={onSaveListId} disabled={!draft.listId.trim()}>
+              <Save className="h-3.5 w-3.5" />
+              保存
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      {draft.phase === 'fields' || draft.phase === 'field-review' ? (
+        <div className="mt-4 rounded-lg border border-[var(--color-accent)]/30 bg-[var(--color-accent)]/5 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="text-sm font-medium text-[var(--color-text-primary)]">列表：{draft.listId || 'items'}</div>
+              <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">蓝色虚线表示列表行；黄色表示当前候选；保存后的字段会以红色实线显示。</div>
+            </div>
+            <Button size="sm" variant="secondary" onClick={onSelectField} disabled={!draft.itemSelector.trim() || draft.phase === 'field-review'}>
+              <MousePointer2 className="h-3.5 w-3.5" />
+              选择列表字段
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      {draft.phase === 'field-review' && draft.pendingField ? (
+        <div className="mt-3 rounded-lg border border-[var(--color-error)]/30 bg-[var(--color-error)]/5 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-sm font-medium text-[var(--color-text-primary)]">确认字段</div>
+              <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">识别到 {numberFromUnknown(draft.pendingField.listData?.fieldCount, 0)} 个同列元素</div>
+            </div>
+            <Badge variant="error">字段候选</Badge>
+          </div>
+          <div className="mt-3 grid gap-2 lg:grid-cols-[150px_140px_minmax(0,1fr)_100px]">
+            <Input value={pendingName} onChange={event => setPendingName(event.target.value)} placeholder="字段名" />
+            <Select value={pendingSource} onChange={event => setPendingSource(event.target.value as 'text' | 'attribute')} options={sourceOptions} />
+            {pendingSource === 'attribute' ? (
+              pendingAttributes.length > 0
+                ? <Select value={pendingAttribute} onChange={event => setPendingAttribute(event.target.value)} options={pendingAttributes.map(name => ({ value: name, label: `${name} (${draft.pendingField?.attributes[name] || ''})` }))} />
+                : <Input value={pendingAttribute} onChange={event => setPendingAttribute(event.target.value)} placeholder="属性名，例如 href" />
+            ) : (
+              <Input value={stringFromUnknown(draft.pendingField.listData?.relativeSelector)} readOnly />
+            )}
+            <Button size="sm" onClick={() => onConfirmDetectedField(pendingName, pendingSource, pendingAttribute)}>
+              <Save className="h-3.5 w-3.5" />
+              保存字段
+            </Button>
+          </div>
+        </div>
+      ) : null}
 
       <div className="mt-4 grid gap-3 lg:grid-cols-4">
         <FormItem label="列表名称">
@@ -12003,6 +12168,14 @@ function selectorListFieldName(result: ProtoRpaElementSelectorResult, index: num
   const text = (result.text || '').trim().split(/\s+/).slice(0, 3).join('_')
   const raw = aria || name || id || text || `field_${index + 1}`
   return raw.replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || `field_${index + 1}`
+}
+
+function normalizeSelectorListId(value: string): string {
+  const words = value.trim().replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]+/g, ' ').split(/\s+/).filter(Boolean)
+  if (words.length === 0) return ''
+  const [first, ...rest] = words
+  const normalized = first.toLowerCase() + rest.map(word => word.charAt(0).toUpperCase() + word.slice(1)).join('')
+  return normalized.replace(/^[^a-zA-Z_]+/, '').slice(0, 48)
 }
 
 function deriveRelativeSelector(parentSelector: string, childSelector: string): string {

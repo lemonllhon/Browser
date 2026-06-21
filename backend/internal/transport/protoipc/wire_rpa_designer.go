@@ -55,7 +55,9 @@ type RpaDesignerSessionStartRequest struct {
 }
 
 type RpaDesignerProfileRequest struct {
-	ProfileID string
+	ProfileID       string
+	SelectorMode    string
+	SelectorContext string
 }
 
 type RpaDesignerRunRequest struct {
@@ -230,6 +232,7 @@ type RpaElementSelectorResult struct {
 	TargetTitle        string
 	TargetType         string
 	CoordinateSpace    string
+	ListDataJSON       string
 }
 
 func EncodeRpaDesignerWindowOpenRequest(message RpaDesignerWindowOpenRequest) []byte {
@@ -288,6 +291,8 @@ func DecodeRpaDesignerSessionStartRequest(payload []byte) (RpaDesignerSessionSta
 func EncodeRpaDesignerProfileRequest(message RpaDesignerProfileRequest) []byte {
 	var out []byte
 	out = appendStringField(out, 1, message.ProfileID)
+	out = appendStringField(out, 2, message.SelectorMode)
+	out = appendStringField(out, 3, message.SelectorContext)
 	return out
 }
 
@@ -298,6 +303,14 @@ func DecodeRpaDesignerProfileRequest(payload []byte) (RpaDesignerProfileRequest,
 		case 1:
 			text, err := consumeStringValue(wireType, value)
 			result.ProfileID = text
+			return err
+		case 2:
+			text, err := consumeStringValue(wireType, value)
+			result.SelectorMode = text
+			return err
+		case 3:
+			text, err := consumeStringValue(wireType, value)
+			result.SelectorContext = text
 			return err
 		default:
 			return nil
@@ -1192,6 +1205,7 @@ func EncodeRpaElementSelectorResult(message RpaElementSelectorResult) []byte {
 	out = appendStringField(out, 18, message.TargetTitle)
 	out = appendStringField(out, 19, message.TargetType)
 	out = appendStringField(out, 20, message.CoordinateSpace)
+	out = appendStringField(out, 21, message.ListDataJSON)
 	return out
 }
 
@@ -1287,6 +1301,10 @@ func DecodeRpaElementSelectorResult(payload []byte) (RpaElementSelectorResult, e
 		case 20:
 			text, err := consumeStringValue(wireType, value)
 			result.CoordinateSpace = text
+			return err
+		case 21:
+			text, err := consumeStringValue(wireType, value)
+			result.ListDataJSON = text
 			return err
 		default:
 			return nil

@@ -1794,3 +1794,34 @@ func TestRpaDesignerWorkflowStateStopsCurrentRun(t *testing.T) {
 		t.Fatalf("expected workflow state to stop current workflow: %#v", output)
 	}
 }
+
+func TestRpaElementSelectorListModeScriptAndWireFields(t *testing.T) {
+	contextJSON := `{"itemSelector":".item","listId":"items","fields":[{"relativeSelector":".title"}]}`
+	script := rpaElementSelectorInjectionScript("list-field", contextJSON)
+	for _, expected := range []string{"list-field", ".item", "__lemon-rpa-list-root", "__lemon-rpa-list-field", "__lemon-rpa-list-candidate", "relativeSelector", "listData"} {
+		if !strings.Contains(script, expected) {
+			t.Fatalf("selector list script missing %q", expected)
+		}
+	}
+	if strings.Contains(script, "%!") {
+		t.Fatalf("selector list script contains fmt formatting error: %s", script[:minInt(len(script), 500)])
+	}
+
+	request := protoipc.RpaDesignerProfileRequest{ProfileID: "profile-1", SelectorMode: "list-field", SelectorContext: contextJSON}
+	decodedRequest, err := protoipc.DecodeRpaDesignerProfileRequest(protoipc.EncodeRpaDesignerProfileRequest(request))
+	if err != nil {
+		t.Fatalf("decode selector request: %v", err)
+	}
+	if decodedRequest.SelectorMode != request.SelectorMode || decodedRequest.SelectorContext != request.SelectorContext {
+		t.Fatalf("selector request list fields lost: %#v", decodedRequest)
+	}
+
+	result := protoipc.RpaElementSelectorResult{Picked: true, ListDataJSON: `{"mode":"list-root","itemCount":5}`}
+	decodedResult, err := protoipc.DecodeRpaElementSelectorResult(protoipc.EncodeRpaElementSelectorResult(result))
+	if err != nil {
+		t.Fatalf("decode selector result: %v", err)
+	}
+	if decodedResult.ListDataJSON != result.ListDataJSON {
+		t.Fatalf("selector result list data lost: %#v", decodedResult)
+	}
+}

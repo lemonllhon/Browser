@@ -83,7 +83,7 @@ func (a *App) handleProtoRpaDesignerSelectorStart(ctx context.Context, request p
 	if err != nil {
 		return nil, protoRpaDesignerInvalidPayload("RpaDesignerProfileRequest 解码失败", err)
 	}
-	session, err := a.RpaDesignerSelectorStart(RpaDesignerProfileInput{ProfileID: input.ProfileID})
+	session, err := a.RpaDesignerSelectorStart(RpaDesignerProfileInput{ProfileID: input.ProfileID, SelectorMode: input.SelectorMode, SelectorContext: input.SelectorContext})
 	if err != nil {
 		return nil, protoRpaDesignerOperationError("启动元素拾取失败", err)
 	}
@@ -608,6 +608,10 @@ func rpaElementSelectorResultToProto(input *RpaElementSelectorResult) protoipc.R
 	if data, err := json.Marshal(input.SelectorAction); err == nil {
 		selectorActionJSON = string(data)
 	}
+	listDataJSON := "{}"
+	if data, err := json.Marshal(input.ListData); err == nil {
+		listDataJSON = string(data)
+	}
 	return protoipc.RpaElementSelectorResult{
 		Picked:             input.Picked,
 		TagName:            input.TagName,
@@ -629,6 +633,7 @@ func rpaElementSelectorResultToProto(input *RpaElementSelectorResult) protoipc.R
 		ShadowPathJSON:     shadowPathJSON,
 		SelectorActionJSON: selectorActionJSON,
 		StabilityScore:     int32(input.StabilityScore),
+		ListDataJSON:       listDataJSON,
 	}
 }
 
