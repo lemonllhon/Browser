@@ -161,9 +161,9 @@ function ActionBar({ selectedCount, allTags, onAddTags, onRemoveTags, onClear }:
   }
 
   return (
-    <div className="flex min-w-0 flex-1 items-center justify-end gap-3 text-sm">
+    <div className="flex min-w-0 flex-1 items-center justify-end gap-2 text-sm">
       <span className="text-[var(--color-primary)] font-medium shrink-0">已选 {selectedCount} 个</span>
-      <div className="flex items-center gap-1.5 flex-1 flex-wrap">
+      <div className="flex min-w-0 items-center justify-end gap-1.5 flex-wrap">
         {/* 添加标签 */}
         <div className="flex items-center gap-1">
           <input
@@ -171,7 +171,7 @@ function ActionBar({ selectedCount, allTags, onAddTags, onRemoveTags, onClear }:
             onChange={e => setAddInput(e.target.value)}
             onKeyDown={e => e.key === 'Enter' && handleAdd()}
             placeholder="输入标签，逗号分隔"
-            className="px-2 py-1 text-xs rounded border border-[var(--color-border)] bg-[var(--color-bg-input)] text-[var(--color-text-primary)] placeholder-[var(--color-text-muted)] focus:outline-none focus:border-[var(--color-primary)] w-40"
+            className="px-2 py-1 text-xs rounded border border-[var(--color-border)] bg-[var(--color-bg-input)] text-[var(--color-text-primary)] placeholder-[var(--color-text-muted)] focus:outline-none focus:border-[var(--color-primary)] w-36"
           />
           <Button size="sm" onClick={handleAdd} disabled={!addInput.trim()}>
             <Plus className="w-3.5 h-3.5" />添加标签
@@ -183,7 +183,7 @@ function ActionBar({ selectedCount, allTags, onAddTags, onRemoveTags, onClear }:
             <Select
               value={removeTag}
               onChange={e => setRemoveTag(e.target.value)}
-              className="h-8 w-40 text-xs"
+              className="h-8 w-36 text-xs"
               options={[
                 { value: '', label: '选择要移除的标签' },
                 ...allTags.map(t => ({ value: t, label: t })),
@@ -394,7 +394,7 @@ export function TagManagementPage({ embedded = false }: { embedded?: boolean }) 
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="relative w-full max-w-md">
+          <div className="relative w-full sm:w-56">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--color-text-muted)]" />
             <Input
               value={profileSearch}

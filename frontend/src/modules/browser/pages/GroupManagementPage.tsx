@@ -503,7 +503,7 @@ export function GroupManagementPage({ embedded = false }: { embedded?: boolean }
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="relative w-full max-w-md">
+          <div className="relative w-full sm:w-56">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--color-text-muted)]" />
             <Input
               value={profileSearch}
@@ -523,7 +523,7 @@ export function GroupManagementPage({ embedded = false }: { embedded?: boolean }
             )}
           </div>
           {selectedIds.size > 0 && (
-            <div className="flex min-w-0 flex-1 items-center justify-end gap-3 text-sm">
+            <div className="flex min-w-0 flex-1 items-center justify-end gap-2 text-sm">
               <span className="text-[var(--color-primary)] font-medium shrink-0">已选 {selectedIds.size} 个</span>
               <Select
                 value={targetGroupId}
@@ -535,7 +535,7 @@ export function GroupManagementPage({ embedded = false }: { embedded?: boolean }
                     label: `移动到：${'　'.repeat(group.level)}${group.groupName}`,
                   })),
                 ]}
-                className="w-64"
+                className="w-52"
               />
               <Button size="sm" onClick={handleMoveSelected} loading={saving}>移动实例</Button>
               <button onClick={() => setSelectedIds(new Set())} className="shrink-0 text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]">
