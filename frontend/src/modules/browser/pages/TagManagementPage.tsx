@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Plus, Tag, Trash2, X } from 'lucide-react'
-import { Badge, Button, Card, Select, toast } from '../../../shared/components'
+import { Plus, Search, Tag, Trash2, X } from 'lucide-react'
+import { Badge, Button, Input, Select, toast } from '../../../shared/components'
 import type { BrowserProfile } from '../types'
 import { batchRemoveProfileTags, batchSetProfileTags, renameBrowserTag } from '../api'
 import { resolveActionErrorMessage } from '../utils/actionErrors'
@@ -161,7 +161,7 @@ function ActionBar({ selectedCount, allTags, onAddTags, onRemoveTags, onClear }:
   }
 
   return (
-    <div className="flex items-center gap-3 px-4 py-2.5 bg-[var(--color-primary)]/5 border border-[var(--color-primary)]/20 rounded-lg text-sm">
+    <div className="flex min-w-0 flex-1 items-center justify-end gap-3 text-sm">
       <span className="text-[var(--color-primary)] font-medium shrink-0">已选 {selectedCount} 个</span>
       <div className="flex items-center gap-1.5 flex-1 flex-wrap">
         {/* 添加标签 */}
@@ -210,6 +210,7 @@ export function TagManagementPage({ embedded = false }: { embedded?: boolean }) 
   const [selectedTag, setSelectedTag] = useState<string | null>(null)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [saving, setSaving] = useState(false)
+  const [profileSearch, setProfileSearch] = useState('')
   // 用户新建但尚未分配给任何实例的标签（纯前端暂存）
   const [pendingTags, setPendingTags] = useState<string[]>([])
   const sharedData = useBrowserSharedData(['profiles', 'tags'])
@@ -280,10 +281,25 @@ export function TagManagementPage({ embedded = false }: { embedded?: boolean }) 
     return map
   }, [profiles])
 
-  const displayProfiles = useMemo(() => {
+  const tagProfiles = useMemo(() => {
     if (selectedTag === null) return profiles
     return profiles.filter(p => p.tags?.includes(selectedTag))
   }, [profiles, selectedTag])
+
+  const displayProfiles = useMemo(() => {
+    const query = profileSearch.trim().toLowerCase()
+    if (!query) return tagProfiles
+    return tagProfiles.filter(profile => profile.profileName.toLowerCase().includes(query))
+  }, [profileSearch, tagProfiles])
+
+  useEffect(() => {
+    setSelectedIds(current => {
+      if (!current.size) return current
+      const visibleIds = new Set(displayProfiles.map(profile => profile.profileId))
+      const next = new Set(Array.from(current).filter(profileId => visibleIds.has(profileId)))
+      return next.size === current.size ? current : next
+    })
+  }, [displayProfiles])
 
   // 勾选逻辑
   const isAllSelected = displayProfiles.length > 0 && displayProfiles.every(p => selectedIds.has(p.profileId))
@@ -368,26 +384,48 @@ export function TagManagementPage({ embedded = false }: { embedded?: boolean }) 
               <h1 className="text-xl font-semibold text-[var(--color-text-primary)]">标签管理</h1>
               <p className="text-sm text-[var(--color-text-muted)] mt-0.5">
                 {selectedTag ? (
-                  <>标签 <span className="text-[var(--color-primary)]">「{selectedTag}」</span> 下共 {displayProfiles.length} 个实例</>
+                  <>标签 <span className="text-[var(--color-primary)]">「{selectedTag}」</span> 下{profileSearch.trim() ? `筛选出 ${displayProfiles.length} / ${tagProfiles.length}` : `共 ${tagProfiles.length}`} 个实例</>
                 ) : (
-                  <>全部实例，共 {profiles.length} 个</>
+                  <>全部实例，{profileSearch.trim() ? `筛选出 ${displayProfiles.length} / ${tagProfiles.length}` : `共 ${tagProfiles.length}`} 个</>
                 )}
               </p>
             </div>
           </div>
         )}
 
-        {/* 批量操作栏 */}
-        <ActionBar
-          selectedCount={selectedIds.size}
-          allTags={allTags}
-          onAddTags={handleAddTags}
-          onRemoveTags={handleRemoveTags}
-          onClear={() => setSelectedIds(new Set())}
-        />
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="relative w-full max-w-md">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--color-text-muted)]" />
+            <Input
+              value={profileSearch}
+              onChange={event => setProfileSearch(event.target.value)}
+              placeholder="搜索实例名称"
+              className="pl-9 pr-9"
+            />
+            {profileSearch.trim() && (
+              <button
+                type="button"
+                onClick={() => setProfileSearch('')}
+                className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-[var(--color-text-muted)] hover:bg-[var(--color-bg-muted)] hover:text-[var(--color-text-primary)]"
+                title="清空搜索"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          {/* 批量操作栏 */}
+          <ActionBar
+            selectedCount={selectedIds.size}
+            allTags={allTags}
+            onAddTags={handleAddTags}
+            onRemoveTags={handleRemoveTags}
+            onClear={() => setSelectedIds(new Set())}
+          />
+        </div>
 
         {/* 实例表格 */}
-        <Card padding="none" className="flex-1 overflow-hidden">
+        <div className="flex-1 min-h-0 overflow-hidden rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)]">
           <div className="overflow-auto h-full">
             <table className="min-w-full">
               <thead className="sticky top-0 z-10">
@@ -410,7 +448,7 @@ export function TagManagementPage({ embedded = false }: { embedded?: boolean }) 
                 {loading ? (
                   <tr><td colSpan={4} className="px-4 py-16 text-center text-sm text-[var(--color-text-muted)]">加载中...</td></tr>
                 ) : displayProfiles.length === 0 ? (
-                  <tr><td colSpan={4} className="px-4 py-16 text-center text-sm text-[var(--color-text-muted)]">暂无实例</td></tr>
+                  <tr><td colSpan={4} className="px-4 py-16 text-center text-sm text-[var(--color-text-muted)]">{profileSearch.trim() ? '没有匹配的实例' : '暂无实例'}</td></tr>
                 ) : displayProfiles.map(p => (
                   <tr
                     key={p.profileId}
@@ -441,7 +479,7 @@ export function TagManagementPage({ embedded = false }: { embedded?: boolean }) 
               </tbody>
             </table>
           </div>
-        </Card>
+        </div>
 
         {saving && (
           <div className="fixed inset-0 bg-black/20 z-50 flex items-center justify-center">

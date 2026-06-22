@@ -456,6 +456,59 @@ func syncWindowSyncTabsToControlled(debugPort int, activeTarget windowSyncTarget
 	return activateWindowSyncTarget(debugPort, target)
 }
 
+func syncWindowSyncTabSetToControlled(debugPort int, masterTargets []windowSyncTarget, activeIndex int) error {
+	if len(masterTargets) == 0 {
+		return fmt.Errorf("主控窗口没有可同步标签页")
+	}
+	targets, err := pageWebSocketTargets(debugPort)
+	if err != nil {
+		return err
+	}
+	for index := range targets {
+		targets[index].Index = index
+	}
+
+	for len(targets) < len(masterTargets) {
+		master := masterTargets[len(targets)]
+		target, err := createWindowSyncTarget(debugPort, windowSyncTargetURLOrBlank(master.Url))
+		if err != nil {
+			return err
+		}
+		target.Index = len(targets)
+		targets = append(targets, target)
+	}
+
+	for index, master := range masterTargets {
+		if index >= len(targets) {
+			break
+		}
+		target := targets[index]
+		if strings.TrimSpace(target.Id) == "" {
+			return fmt.Errorf("被控窗口第 %d 个标签页不可用", index+1)
+		}
+		if err := navigateWindowSyncTarget(debugPort, target, windowSyncTargetURLOrBlank(master.Url)); err != nil {
+			return err
+		}
+	}
+
+	for index := len(targets) - 1; index >= len(masterTargets); index-- {
+		if strings.TrimSpace(targets[index].Id) == "" {
+			continue
+		}
+		if err := closeWindowSyncTarget(debugPort, targets[index].Id); err != nil {
+			return err
+		}
+	}
+
+	if activeIndex < 0 || activeIndex >= len(masterTargets) {
+		activeIndex = 0
+	}
+	if activeIndex >= len(targets) {
+		return fmt.Errorf("被控窗口缺少当前标签页：%d", activeIndex+1)
+	}
+	return activateWindowSyncTarget(debugPort, targets[activeIndex])
+}
+
 func reusableWindowSyncTargetForActiveTab(debugPort int, targets []windowSyncTarget, activeTarget windowSyncTarget) (windowSyncTarget, error) {
 	if activeTarget.Index >= 0 {
 		for len(targets) <= activeTarget.Index {
@@ -776,6 +829,27 @@ func findWindowSyncTargetByURL(targets []windowSyncTarget, targetURL string) win
 		}
 	}
 	return windowSyncTarget{}
+}
+
+func windowSyncTabSetKey(targets []windowSyncTarget, activeIndex int) string {
+	parts := make([]string, 0, len(targets)+1)
+	parts = append(parts, fmt.Sprintf("active:%d", activeIndex))
+	for index, target := range targets {
+		key := normalizeWindowSyncTargetURL(target.Url)
+		if key == "" {
+			key = strings.TrimSpace(target.Id)
+		}
+		parts = append(parts, fmt.Sprintf("%d:%s", index, key))
+	}
+	return strings.Join(parts, "|")
+}
+
+func windowSyncTargetURLOrBlank(rawURL string) string {
+	targetURL := strings.TrimSpace(rawURL)
+	if targetURL == "" {
+		return "about:blank"
+	}
+	return targetURL
 }
 
 func createWindowSyncTarget(debugPort int, rawURL string) (windowSyncTarget, error) {

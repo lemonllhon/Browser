@@ -492,26 +492,6 @@ export function GroupManagementPage({ embedded = false }: { embedded?: boolean }
           </Button>
         </div>
 
-        <div className="relative max-w-md">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--color-text-muted)]" />
-          <Input
-            value={profileSearch}
-            onChange={event => setProfileSearch(event.target.value)}
-            placeholder="搜索实例名称"
-            className="pl-9 pr-9"
-          />
-          {profileSearch.trim() && (
-            <button
-              type="button"
-              onClick={() => setProfileSearch('')}
-              className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-[var(--color-text-muted)] hover:bg-[var(--color-bg-muted)] hover:text-[var(--color-text-primary)]"
-              title="清空搜索"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </div>
-
         {editorOpen && (
           <GroupEditor
             groups={groups}
@@ -522,27 +502,48 @@ export function GroupManagementPage({ embedded = false }: { embedded?: boolean }
           />
         )}
 
-        {selectedIds.size > 0 && (
-          <div className="flex items-center gap-3 px-4 py-2.5 bg-[var(--color-primary)]/5 border border-[var(--color-primary)]/20 rounded-lg text-sm">
-            <span className="text-[var(--color-primary)] font-medium shrink-0">已选 {selectedIds.size} 个</span>
-            <Select
-              value={targetGroupId}
-              onChange={event => setTargetGroupId(event.target.value)}
-              options={[
-                { value: '', label: '移动到：未分组' },
-                ...flattenGroups(groups).map(group => ({
-                  value: group.groupId,
-                  label: `移动到：${'　'.repeat(group.level)}${group.groupName}`,
-                })),
-              ]}
-              className="w-64"
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="relative w-full max-w-md">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--color-text-muted)]" />
+            <Input
+              value={profileSearch}
+              onChange={event => setProfileSearch(event.target.value)}
+              placeholder="搜索实例名称"
+              className="pl-9 pr-9"
             />
-            <Button size="sm" onClick={handleMoveSelected} loading={saving}>移动实例</Button>
-            <button onClick={() => setSelectedIds(new Set())} className="ml-auto text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]">
-              <X className="w-4 h-4" />
-            </button>
+            {profileSearch.trim() && (
+              <button
+                type="button"
+                onClick={() => setProfileSearch('')}
+                className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-[var(--color-text-muted)] hover:bg-[var(--color-bg-muted)] hover:text-[var(--color-text-primary)]"
+                title="清空搜索"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
-        )}
+          {selectedIds.size > 0 && (
+            <div className="flex min-w-0 flex-1 items-center justify-end gap-3 text-sm">
+              <span className="text-[var(--color-primary)] font-medium shrink-0">已选 {selectedIds.size} 个</span>
+              <Select
+                value={targetGroupId}
+                onChange={event => setTargetGroupId(event.target.value)}
+                options={[
+                  { value: '', label: '移动到：未分组' },
+                  ...flattenGroups(groups).map(group => ({
+                    value: group.groupId,
+                    label: `移动到：${'　'.repeat(group.level)}${group.groupName}`,
+                  })),
+                ]}
+                className="w-64"
+              />
+              <Button size="sm" onClick={handleMoveSelected} loading={saving}>移动实例</Button>
+              <button onClick={() => setSelectedIds(new Set())} className="shrink-0 text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+        </div>
 
         <div className="flex-1 min-h-0 overflow-hidden rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)]">
           <div className="overflow-auto h-full">

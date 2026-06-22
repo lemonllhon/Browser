@@ -462,19 +462,16 @@ func (a *App) syncWindowSyncTabs(seq int, masterDebugPort int, lastActiveTab *st
 	for index := range masterTargets {
 		masterTargets[index].Index = index
 	}
-	_, activeTarget := activeWindowSyncTarget(masterTargets)
+	activeIndex, activeTarget := activeWindowSyncTarget(masterTargets)
 	if strings.TrimSpace(activeTarget.Id) == "" {
 		return
 	}
-	activeKey := normalizeWindowSyncTargetURL(activeTarget.Url)
-	if activeKey == "" {
-		activeKey = strings.TrimSpace(activeTarget.Id)
-	}
-	if lastActiveTab != nil && *lastActiveTab == activeKey {
+	tabSetKey := windowSyncTabSetKey(masterTargets, activeIndex)
+	if lastActiveTab != nil && *lastActiveTab == tabSetKey {
 		return
 	}
 	if lastActiveTab != nil {
-		*lastActiveTab = activeKey
+		*lastActiveTab = tabSetKey
 	}
 
 	for _, item := range state.Windows {
@@ -485,7 +482,7 @@ func (a *App) syncWindowSyncTabs(seq int, masterDebugPort int, lastActiveTab *st
 			a.handleWindowSyncControlledUnavailable(item, "controlled-unavailable")
 			continue
 		}
-		if err := syncWindowSyncTabsToControlled(item.DebugPort, activeTarget); err != nil {
+		if err := syncWindowSyncTabSetToControlled(item.DebugPort, masterTargets, activeIndex); err != nil {
 			logger.New("WindowSync").Warn("同步标签页失败",
 				logger.F("profile_id", item.ProfileId),
 				logger.F("error", err.Error()),
