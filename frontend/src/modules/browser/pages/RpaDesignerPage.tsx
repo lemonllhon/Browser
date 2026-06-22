@@ -4687,6 +4687,29 @@ function DesignerCanvas({
     setSelectedEdgeId('')
   }
 
+  useEffect(() => {
+    function handleWindowKeyDown(event: globalThis.KeyboardEvent) {
+      if (event.key !== 'Delete' && event.key !== 'Backspace') return
+      if (selectedNodeIds.size <= 1) return
+
+      const target = event.target
+      if (target instanceof Element && target.closest('input, textarea, select, [contenteditable="true"]')) return
+
+      const canvas = canvasRef.current
+      if (!canvas) return
+      const activeElement = document.activeElement
+      const isCanvasKeyboardContext = !activeElement || activeElement === document.body || activeElement === canvas || canvas.contains(activeElement)
+      if (!isCanvasKeyboardContext) return
+
+      event.preventDefault()
+      event.stopPropagation()
+      deleteNodes(new Set(selectedNodeIds))
+    }
+
+    window.addEventListener('keydown', handleWindowKeyDown)
+    return () => window.removeEventListener('keydown', handleWindowKeyDown)
+  }, [editingNodeId, onDefinitionChange, onSelectNode, selectedNodeId, selectedNodeIds])
+
   function updateNodeConfig(nodeId: string, key: string, value: unknown) {
     onDefinitionChange(current => ({
       ...current,
@@ -4903,6 +4926,9 @@ function DesignerCanvas({
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId)
     }
+    if (nextSelectedIds.size > 0) {
+      canvasRef.current?.focus({ preventScroll: true })
+    }
   }
 
   function startConnectDrag(event: ReactPointerEvent<HTMLElement>, nodeId: string) {
@@ -5063,7 +5089,7 @@ function DesignerCanvas({
       return
     }
     if (selectedNodeIds.size > 1) {
-      deleteNodes(selectedNodeIds)
+      deleteNodes(new Set(selectedNodeIds))
       return
     }
     if (selectedNodeId) {
@@ -5205,7 +5231,7 @@ function DesignerCanvas({
             tabIndex={0}
             className={[
               'relative min-h-[584px] overflow-auto bg-[radial-gradient(circle_at_1px_1px,var(--color-border-muted)_1px,transparent_0)] outline-none [background-size:24px_24px] focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]/30',
-              isCanvasPanning ? 'cursor-grabbing' : 'cursor-crosshair',
+              isCanvasPanning ? 'cursor-grabbing' : selectionBox ? 'cursor-crosshair' : 'cursor-default',
             ].join(' ')}
             onDragOver={handleCanvasDragOver}
             onDrop={handleCanvasDrop}
@@ -5451,7 +5477,7 @@ function DesignerCanvas({
                       onClick={event => handleInputPortClick(event, node.id)}
                     />
                     <span
-                      className="absolute -right-2 top-11 z-10 h-4 w-4 cursor-crosshair rounded-full border border-[var(--color-accent)] bg-[var(--color-accent)] shadow-sm"
+                      className="absolute -right-2 top-11 z-10 h-4 w-4 cursor-pointer rounded-full border border-[var(--color-accent)] bg-[var(--color-accent)] shadow-sm"
                       role="button"
                       tabIndex={0}
                       title="从此节点开始连线"
@@ -5668,7 +5694,7 @@ function CanvasMiniMap({
         <span>{definition.nodes.length} 节点</span>
       </div>
       <div
-        className="relative cursor-crosshair overflow-hidden rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)]"
+        className="relative cursor-pointer overflow-hidden rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)]"
         style={{ width: mapWidth, height: mapHeight }}
         onPointerDown={handlePointerDown}
         onPointerMove={event => {
