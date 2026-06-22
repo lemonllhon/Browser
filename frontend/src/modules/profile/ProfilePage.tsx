@@ -825,7 +825,7 @@ export function ProfilePage() {
 
       <Modal
         open={syncOAuthOpen}
-        onClose={() => !syncOAuthLoading && setSyncOAuthOpen(false)}
+        onClose={() => setSyncOAuthOpen(false)}
         title="OAuth 授权同步服务"
         width="520px"
       >
@@ -851,11 +851,11 @@ export function ProfilePage() {
             />
           </div>
           <div className="rounded-xl bg-[var(--color-bg-muted)] px-4 py-3 text-xs leading-6 text-[var(--color-text-muted)]">
-            将打开 sync-server 授权页，授权完成后自动绑定当前设备。
+            将打开 sync-server 授权页，授权完成后自动绑定当前设备。等待期间可以关闭此窗口。
           </div>
           <div className="flex justify-end gap-3 pt-1">
-            <Button type="button" variant="secondary" onClick={() => setSyncOAuthOpen(false)} disabled={syncOAuthLoading}>
-              取消
+            <Button type="button" variant="secondary" onClick={() => setSyncOAuthOpen(false)}>
+              {syncOAuthLoading ? '关闭窗口' : '取消'}
             </Button>
             <Button type="submit" loading={syncOAuthLoading}>
               <ExternalLink className="h-4 w-4" />
