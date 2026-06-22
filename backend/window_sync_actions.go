@@ -432,14 +432,61 @@ func syncWindowSyncTabsToControlled(debugPort int, activeTarget windowSyncTarget
 	if err != nil {
 		return err
 	}
-	target := findWindowSyncTargetByURL(targets, activeTarget.Url)
-	if strings.TrimSpace(target.Id) == "" {
-		target, err = createWindowSyncTarget(debugPort, activeTarget.Url)
-		if err != nil {
-			return err
-		}
+	if target := findWindowSyncTargetByURL(targets, activeTarget.Url); strings.TrimSpace(target.Id) != "" {
+		return activateWindowSyncTarget(debugPort, target)
+	}
+
+	target, err := reusableWindowSyncTargetForActiveTab(debugPort, targets, activeTarget)
+	if err != nil {
+		return err
+	}
+	if err := navigateWindowSyncTarget(debugPort, target, activeTarget.Url); err != nil {
+		return err
 	}
 	return activateWindowSyncTarget(debugPort, target)
+}
+
+func reusableWindowSyncTargetForActiveTab(debugPort int, targets []windowSyncTarget, activeTarget windowSyncTarget) (windowSyncTarget, error) {
+	if activeTarget.Index >= 0 {
+		for len(targets) <= activeTarget.Index {
+			createURL := "about:blank"
+			if len(targets) == activeTarget.Index && strings.TrimSpace(activeTarget.Url) != "" {
+				createURL = activeTarget.Url
+			}
+			target, err := createWindowSyncTarget(debugPort, createURL)
+			if err != nil {
+				return windowSyncTarget{}, err
+			}
+			targets = append(targets, target)
+		}
+		target := targets[activeTarget.Index]
+		if strings.TrimSpace(target.Id) != "" {
+			return target, nil
+		}
+	}
+	_, target := activeWindowSyncTarget(targets)
+	if strings.TrimSpace(target.Id) != "" {
+		return target, nil
+	}
+	if strings.TrimSpace(activeTarget.Url) != "" {
+		return createWindowSyncTarget(debugPort, activeTarget.Url)
+	}
+	return windowSyncTarget{}, fmt.Errorf("未找到可复用的被控标签页")
+}
+
+func navigateWindowSyncTarget(debugPort int, target windowSyncTarget, rawURL string) error {
+	targetURL := strings.TrimSpace(rawURL)
+	if targetURL == "" || normalizeWindowSyncTargetURL(target.Url) == normalizeWindowSyncTargetURL(targetURL) {
+		return nil
+	}
+	if strings.TrimSpace(target.WebSocketURL) == "" {
+		return fmt.Errorf("被控标签页缺少 WebSocket 调试地址")
+	}
+	if _, err := cdpCallWebSocket(target.WebSocketURL, "Page.navigate", map[string]any{"url": targetURL}); err != nil {
+		return err
+	}
+	invalidatePageWebSocketTargets(debugPort)
+	return nil
 }
 
 func activeWindowSyncTargetForPort(debugPort int) (windowSyncTarget, error) {
@@ -640,17 +687,25 @@ func ensureWindowSyncTargetForEvent(debugPort int, targets []windowSyncTarget, e
 	if target := findWindowSyncTargetByURL(targets, event.TargetUrl); strings.TrimSpace(target.Id) != "" {
 		return target, nil
 	}
-	if strings.TrimSpace(event.TargetUrl) != "" {
-		return createWindowSyncTarget(debugPort, event.TargetUrl)
-	}
 	if event.TargetIndex >= 0 {
 		for len(targets) <= event.TargetIndex {
-			target, err := createWindowSyncTarget(debugPort, "about:blank")
+			createURL := "about:blank"
+			if len(targets) == event.TargetIndex && strings.TrimSpace(event.TargetUrl) != "" {
+				createURL = event.TargetUrl
+			}
+			target, err := createWindowSyncTarget(debugPort, createURL)
 			if err != nil {
 				return windowSyncTarget{}, err
 			}
 			targets = append(targets, target)
 		}
+		target := targets[event.TargetIndex]
+		if strings.TrimSpace(event.TargetUrl) != "" {
+			if err := navigateWindowSyncTarget(debugPort, target, event.TargetUrl); err != nil {
+				return windowSyncTarget{}, err
+			}
+		}
+		return target, nil
 	}
 	target := findWindowSyncTargetForEvent(targets, event)
 	if strings.TrimSpace(target.Id) == "" {

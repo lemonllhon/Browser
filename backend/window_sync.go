@@ -459,6 +459,9 @@ func (a *App) syncWindowSyncTabs(seq int, masterDebugPort int, lastActiveTab *st
 	if err != nil || len(masterTargets) == 0 {
 		return
 	}
+	for index := range masterTargets {
+		masterTargets[index].Index = index
+	}
 	_, activeTarget := activeWindowSyncTarget(masterTargets)
 	if strings.TrimSpace(activeTarget.Id) == "" {
 		return
