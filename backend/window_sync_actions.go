@@ -432,6 +432,16 @@ func syncWindowSyncTabsToControlled(debugPort int, activeTarget windowSyncTarget
 	if err != nil {
 		return err
 	}
+	if activeTarget.Index >= 0 {
+		target, err := reusableWindowSyncTargetForActiveTab(debugPort, targets, activeTarget)
+		if err != nil {
+			return err
+		}
+		if err := navigateWindowSyncTarget(debugPort, target, activeTarget.Url); err != nil {
+			return err
+		}
+		return activateWindowSyncTarget(debugPort, target)
+	}
 	if target := findWindowSyncTargetByURL(targets, activeTarget.Url); strings.TrimSpace(target.Id) != "" {
 		return activateWindowSyncTarget(debugPort, target)
 	}
@@ -684,9 +694,6 @@ func windowSyncMasterMarkerScript(color string) string {
 }
 
 func ensureWindowSyncTargetForEvent(debugPort int, targets []windowSyncTarget, event windowSyncEvent) (windowSyncTarget, error) {
-	if target := findWindowSyncTargetByURL(targets, event.TargetUrl); strings.TrimSpace(target.Id) != "" {
-		return target, nil
-	}
 	if event.TargetIndex >= 0 {
 		for len(targets) <= event.TargetIndex {
 			createURL := "about:blank"
@@ -705,6 +712,9 @@ func ensureWindowSyncTargetForEvent(debugPort int, targets []windowSyncTarget, e
 				return windowSyncTarget{}, err
 			}
 		}
+		return target, nil
+	}
+	if target := findWindowSyncTargetByURL(targets, event.TargetUrl); strings.TrimSpace(target.Id) != "" {
 		return target, nil
 	}
 	target := findWindowSyncTargetForEvent(targets, event)
@@ -746,11 +756,11 @@ func cdpEvaluateBool(wsURL string, expression string) (bool, error) {
 }
 
 func findWindowSyncTargetForEvent(targets []windowSyncTarget, event windowSyncEvent) windowSyncTarget {
-	if target := findWindowSyncTargetByURL(targets, event.TargetUrl); strings.TrimSpace(target.Id) != "" {
-		return target
-	}
 	if event.TargetIndex >= 0 && event.TargetIndex < len(targets) {
 		return targets[event.TargetIndex]
+	}
+	if target := findWindowSyncTargetByURL(targets, event.TargetUrl); strings.TrimSpace(target.Id) != "" {
+		return target
 	}
 	return windowSyncTarget{}
 }
@@ -973,11 +983,14 @@ func cloneWindowSyncTargets(targets []windowSyncTarget) []windowSyncTarget {
 
 func windowSyncInjectionScript(target windowSyncTarget) string {
 	return fmt.Sprintf(`(() => {
+  window.__traceWindowSyncTarget = {
+    targetId: %q,
+    targetIndex: %d,
+    targetUrl: %q
+  };
   if (window.__traceWindowSyncInstalled) return;
   window.__traceWindowSyncInstalled = true;
-  const targetId = %q;
-  const targetIndex = %d;
-  const targetUrl = %q;
+  const targetMeta = () => window.__traceWindowSyncTarget || { targetId: "", targetIndex: -1, targetUrl: "" };
   const send = (event) => {
     try {
       const fn = window[%q];
@@ -989,10 +1002,16 @@ func windowSyncInjectionScript(target windowSyncTarget) string {
     if (!event.key || event.ctrlKey || event.metaKey || event.altKey) return "";
     return event.key.length === 1 ? event.key : "";
   };
+  const eventBase = () => {
+    const meta = targetMeta();
+    return {
+      targetId: meta.targetId || "",
+      targetIndex: Number.isFinite(meta.targetIndex) ? meta.targetIndex : -1,
+      targetUrl: window.location.href
+    };
+  };
   const mouseBase = (event) => ({
-    targetId,
-    targetIndex,
-    targetUrl: window.location.href,
+    ...eventBase(),
     x: event.clientX,
     y: event.clientY,
     button: event.button === 2 ? "right" : event.button === 1 ? "middle" : "left",
@@ -1016,9 +1035,7 @@ func windowSyncInjectionScript(target windowSyncTarget) string {
   }), true);
   window.addEventListener("wheel", (event) => send({
     type: "wheel",
-    targetId,
-    targetIndex,
-    targetUrl: window.location.href,
+    ...eventBase(),
     x: event.clientX,
     y: event.clientY,
     deltaX: event.deltaX,
@@ -1030,17 +1047,13 @@ func windowSyncInjectionScript(target windowSyncTarget) string {
     if (!target || !("value" in target)) return;
     send({
       type: "input",
-      targetId,
-      targetIndex,
-      targetUrl: window.location.href,
+      ...eventBase(),
       value: String(target.value ?? "")
     });
   }, true);
   window.addEventListener("keydown", (event) => send({
     type: "keyDown",
-    targetId,
-    targetIndex,
-    targetUrl: window.location.href,
+    ...eventBase(),
     key: event.key,
     code: event.code,
     text: textFor(event),
@@ -1048,9 +1061,7 @@ func windowSyncInjectionScript(target windowSyncTarget) string {
   }), true);
   window.addEventListener("keyup", (event) => send({
     type: "keyUp",
-    targetId,
-    targetIndex,
-    targetUrl: window.location.href,
+    ...eventBase(),
     key: event.key,
     code: event.code,
     modifiers: modifiers(event)
@@ -1065,9 +1076,9 @@ func windowSyncActivationScript(target windowSyncTarget) string {
 		TargetIndex: target.Index,
 	})
 	return fmt.Sprintf(`(() => {
+  window.__traceWindowSyncActivationPayload = %s;
   if (window.__traceWindowSyncActivationInstalled) return;
   window.__traceWindowSyncActivationInstalled = true;
-  const basePayload = %s;
   let timer = null;
   const send = () => {
     clearTimeout(timer);
@@ -1076,6 +1087,7 @@ func windowSyncActivationScript(target windowSyncTarget) string {
       try {
         const fn = window[%q];
         if (typeof fn === "function") {
+          const basePayload = window.__traceWindowSyncActivationPayload || { type: "tabActivated", targetId: "", targetIndex: -1 };
           fn(JSON.stringify({ ...basePayload, targetUrl: window.location.href }));
         }
       } catch (_) {}
