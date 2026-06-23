@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Plus, Search, Tag, Trash2, X } from 'lucide-react'
-import { Badge, Button, Input, Select, toast } from '../../../shared/components'
+import { Badge, Button, Card, FormItem, Input, Select, toast } from '../../../shared/components'
 import type { BrowserProfile } from '../types'
 import { batchRemoveProfileTags, batchSetProfileTags, renameBrowserTag } from '../api'
 import { resolveActionErrorMessage } from '../utils/actionErrors'
@@ -15,32 +15,13 @@ interface TagPanelProps {
   profilesByTag: Record<string, number>
   totalCount: number
   onSelect: (tag: string | null) => void
-  onCreateTag: (tag: string) => void
+  onCreate: () => void
   onRenameTag: (oldName: string, newName: string) => void
 }
 
-function TagPanel({ tags, selected, profilesByTag, totalCount, onSelect, onCreateTag, onRenameTag }: TagPanelProps) {
-  const [creating, setCreating] = useState(false)
-  const [newTag, setNewTag] = useState('')
-  const inputRef = useRef<HTMLInputElement>(null)
-
+function TagPanel({ tags, selected, profilesByTag, totalCount, onSelect, onCreate, onRenameTag }: TagPanelProps) {
   const [editingTag, setEditingTag] = useState<string | null>(null)
   const [editValue, setEditValue] = useState('')
-
-  const commit = () => {
-    const t = newTag.trim()
-    if (t && !tags.includes(t)) {
-      onCreateTag(t)
-      onSelect(t)
-    }
-    setNewTag('')
-    setCreating(false)
-  }
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') commit()
-    if (e.key === 'Escape') { setNewTag(''); setCreating(false) }
-  }
 
   const startEdit = (tag: string) => {
     setEditingTag(tag)
@@ -60,7 +41,7 @@ function TagPanel({ tags, selected, profilesByTag, totalCount, onSelect, onCreat
       <div className="px-4 py-3 border-b border-[var(--color-border)] flex items-center justify-between">
         <span className="text-xs font-semibold text-[var(--color-text-muted)] uppercase tracking-wider">标签列表</span>
         <button
-          onClick={() => { setCreating(true); setTimeout(() => inputRef.current?.focus(), 50) }}
+          onClick={onCreate}
           title="新建标签"
           className="p-0.5 rounded text-[var(--color-text-muted)] hover:text-[var(--color-primary)] hover:bg-[var(--color-primary)]/10 transition-colors"
         >
@@ -114,26 +95,67 @@ function TagPanel({ tags, selected, profilesByTag, totalCount, onSelect, onCreat
             )}
           </div>
         ))}
-        {tags.length === 0 && !creating && (
+        {tags.length === 0 && (
           <p className="px-4 py-3 text-xs text-[var(--color-text-muted)]">暂无标签，点击 + 创建</p>
-        )}
-
-        {/* 内联新建输入框 */}
-        {creating && (
-          <div className="px-3 py-2 flex items-center gap-1">
-            <input
-              ref={inputRef}
-              value={newTag}
-              onChange={e => setNewTag(e.target.value)}
-              onKeyDown={handleKeyDown}
-              onBlur={commit}
-              placeholder="标签名称"
-              className="flex-1 min-w-0 px-2 py-1 text-xs rounded border border-[var(--color-primary)] bg-[var(--color-bg-input)] text-[var(--color-text-primary)] placeholder-[var(--color-text-muted)] focus:outline-none"
-            />
-          </div>
         )}
       </div>
     </div>
+  )
+}
+
+// ─── 标签编辑器 ───────────────────────────────────────────────────────────────
+
+interface TagEditorProps {
+  existingTags: string[]
+  onCancel: () => void
+  onCreate: (tag: string) => void
+}
+
+function TagEditor({ existingTags, onCancel, onCreate }: TagEditorProps) {
+  const [tagName, setTagName] = useState('')
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    setTimeout(() => inputRef.current?.focus(), 0)
+  }, [])
+
+  const handleSave = () => {
+    const name = tagName.trim()
+    if (!name) {
+      toast.error('标签名称不能为空')
+      return
+    }
+    if (existingTags.includes(name)) {
+      toast.error('标签名称已存在')
+      return
+    }
+    onCreate(name)
+    toast.success('标签已创建')
+  }
+
+  return (
+    <Card title="新建标签" subtitle="标签会同步出现在实例列表筛选、编辑配置和批量操作中">
+      <div className="space-y-4">
+        <FormItem label="标签名称" required>
+          <input
+            ref={inputRef}
+            value={tagName}
+            onChange={event => setTagName(event.target.value)}
+            onKeyDown={event => {
+              if (event.key === 'Enter') handleSave()
+              if (event.key === 'Escape') onCancel()
+            }}
+            placeholder="例如：账号矩阵 A / 客户项目 / 测试环境"
+            className="block h-9 w-full px-3 text-sm bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] border border-[var(--color-border-default)] rounded-lg placeholder:text-[var(--color-text-muted)] focus:outline-none focus:border-[var(--color-border-strong)] focus:ring-1 focus:ring-[var(--color-border-strong)] transition-colors duration-150"
+          />
+        </FormItem>
+
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" onClick={onCancel}>取消</Button>
+          <Button onClick={handleSave}>创建标签</Button>
+        </div>
+      </div>
+    </Card>
   )
 }
 
@@ -210,6 +232,7 @@ export function TagManagementPage({ embedded = false }: { embedded?: boolean }) 
   const [selectedTag, setSelectedTag] = useState<string | null>(null)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [saving, setSaving] = useState(false)
+  const [tagEditorOpen, setTagEditorOpen] = useState(false)
   const [profileSearch, setProfileSearch] = useState('')
   // 用户新建但尚未分配给任何实例的标签（纯前端暂存）
   const [pendingTags, setPendingTags] = useState<string[]>([])
@@ -227,6 +250,20 @@ export function TagManagementPage({ embedded = false }: { embedded?: boolean }) 
     if (!allTagsWithPending.includes(tag)) {
       setPendingTags(prev => [...prev, tag])
     }
+  }
+
+  const openCreateTag = () => {
+    setTagEditorOpen(true)
+  }
+
+  const closeTagEditor = () => {
+    setTagEditorOpen(false)
+  }
+
+  const handleTagCreated = (tag: string) => {
+    handleCreateTag(tag)
+    setSelectedTag(tag)
+    closeTagEditor()
   }
 
   const applyProfiles = useCallback((data: BrowserProfile[]) => {
@@ -372,14 +409,14 @@ export function TagManagementPage({ embedded = false }: { embedded?: boolean }) 
         profilesByTag={profilesByTag}
         totalCount={profiles.length}
         onSelect={setSelectedTag}
-        onCreateTag={handleCreateTag}
+        onCreate={openCreateTag}
         onRenameTag={handleRenameTag}
       />
 
       {/* 右侧内容区 */}
       <div className="flex-1 flex flex-col overflow-hidden p-5 gap-4">
-        {!embedded && (
-          <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between">
+          {!embedded ? (
             <div>
               <h1 className="text-xl font-semibold text-[var(--color-text-primary)]">标签管理</h1>
               <p className="text-sm text-[var(--color-text-muted)] mt-0.5">
@@ -390,7 +427,26 @@ export function TagManagementPage({ embedded = false }: { embedded?: boolean }) 
                 )}
               </p>
             </div>
-          </div>
+          ) : (
+            <p className="text-sm text-[var(--color-text-muted)]">
+              {selectedTag ? (
+                <>标签 <span className="text-[var(--color-primary)]">「{selectedTag}」</span> 下{profileSearch.trim() ? `筛选出 ${displayProfiles.length} / ${tagProfiles.length}` : `共 ${tagProfiles.length}`} 个实例</>
+              ) : (
+                <>全部实例，{profileSearch.trim() ? `筛选出 ${displayProfiles.length} / ${tagProfiles.length}` : `共 ${tagProfiles.length}`} 个</>
+              )}
+            </p>
+          )}
+          <Button size="sm" onClick={openCreateTag}>
+            <Plus className="w-4 h-4" />新建标签
+          </Button>
+        </div>
+
+        {tagEditorOpen && (
+          <TagEditor
+            existingTags={allTags}
+            onCancel={closeTagEditor}
+            onCreate={handleTagCreated}
+          />
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-3">

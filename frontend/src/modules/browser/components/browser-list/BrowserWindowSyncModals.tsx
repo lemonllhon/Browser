@@ -1,4 +1,5 @@
-import { Layers, LayoutGrid, RefreshCw, Sliders } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { Layers, LayoutGrid, RefreshCw, Search, Sliders, X } from 'lucide-react'
 import { Badge, Button, FormItem, Input, Modal, Switch } from '../../../../shared/components'
 import type { WindowSyncCandidate, WindowSyncLayoutSettings, WindowSyncSettings, WindowSyncState } from '../../types'
 
@@ -19,6 +20,9 @@ type WindowSyncModalProps = {
   onMasterChange: (profileId: string) => void
 }
 
+type WindowSyncCandidateSyncFilter = 'all' | 'syncable' | 'autostart' | 'unavailable'
+type WindowSyncCandidateRunFilter = 'all' | 'running' | 'stopped'
+
 export function BrowserWindowSyncModal({
   open,
   state,
@@ -35,6 +39,25 @@ export function BrowserWindowSyncModal({
   onToggleCandidate,
   onMasterChange,
 }: WindowSyncModalProps) {
+  const [searchText, setSearchText] = useState('')
+  const [syncFilter, setSyncFilter] = useState<WindowSyncCandidateSyncFilter>('all')
+  const [runFilter, setRunFilter] = useState<WindowSyncCandidateRunFilter>('all')
+
+  const filteredCandidates = useMemo(() => {
+    const query = searchText.trim().toLowerCase()
+    return candidates.filter(candidate => {
+      if (query && !candidate.profileName.toLowerCase().includes(query) && !candidate.profileId.toLowerCase().includes(query)) {
+        return false
+      }
+      if (syncFilter === 'syncable' && !candidate.canSync) return false
+      if (syncFilter === 'autostart' && !candidate.canAutoStart) return false
+      if (syncFilter === 'unavailable' && (candidate.canSync || candidate.canAutoStart)) return false
+      if (runFilter === 'running' && !candidate.running) return false
+      if (runFilter === 'stopped' && candidate.running) return false
+      return true
+    })
+  }, [candidates, runFilter, searchText, syncFilter])
+
   return (
     <Modal
       open={open}
@@ -68,10 +91,13 @@ export function BrowserWindowSyncModal({
           </div>
         )}
 
-        <div className="flex items-center justify-between">
+        <div className="flex items-start justify-between gap-4">
           <div>
             <p className="text-sm font-medium text-[var(--color-text-primary)]">选择需要同时操控的窗口</p>
-            <p className="text-xs text-[var(--color-text-muted)] mt-1">已运行实例会立即加入同步；未运行实例可勾选，并在开始同步时自动启动。</p>
+            <p className="text-xs text-[var(--color-text-muted)] mt-1">
+              已运行实例会立即加入同步；未运行实例可勾选，并在开始同步时自动启动。
+              {filteredCandidates.length !== candidates.length && <span className="text-[var(--color-accent)]"> 当前显示 {filteredCandidates.length} / {candidates.length}</span>}
+            </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <Button size="sm" variant="secondary" onClick={onSelectAll} disabled={!!state?.active || candidates.length === 0}>
@@ -84,6 +110,50 @@ export function BrowserWindowSyncModal({
               <RefreshCw className="w-4 h-4" />刷新
             </Button>
           </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-2">
+          <div className="relative w-full sm:w-56">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--color-text-muted)]" />
+            <Input
+              value={searchText}
+              onChange={event => setSearchText(event.target.value)}
+              placeholder="搜索窗口名称"
+              className="h-8 pl-9 pr-8 text-xs"
+              disabled={!!state?.active}
+            />
+            {searchText.trim() && !state?.active && (
+              <button
+                type="button"
+                onClick={() => setSearchText('')}
+                className="absolute right-2 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-[var(--color-text-muted)] hover:bg-[var(--color-bg-muted)] hover:text-[var(--color-text-primary)]"
+                title="清空搜索"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+          <select
+            value={syncFilter}
+            onChange={event => setSyncFilter(event.target.value as WindowSyncCandidateSyncFilter)}
+            disabled={!!state?.active}
+            className="h-8 rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-2 text-xs text-[var(--color-text-primary)] outline-none focus:border-[var(--color-border-strong)]"
+          >
+            <option value="all">同步状态：全部</option>
+            <option value="syncable">可同步</option>
+            <option value="autostart">将启动</option>
+            <option value="unavailable">不可用</option>
+          </select>
+          <select
+            value={runFilter}
+            onChange={event => setRunFilter(event.target.value as WindowSyncCandidateRunFilter)}
+            disabled={!!state?.active}
+            className="h-8 rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-2 text-xs text-[var(--color-text-primary)] outline-none focus:border-[var(--color-border-strong)]"
+          >
+            <option value="all">运行状态：全部</option>
+            <option value="running">运行中</option>
+            <option value="stopped">未运行</option>
+          </select>
         </div>
 
         <div className="border border-[var(--color-border-default)] rounded-lg overflow-hidden">
@@ -99,8 +169,12 @@ export function BrowserWindowSyncModal({
               <div className="px-3 py-10 text-center text-sm text-[var(--color-text-muted)]">
                 {loading ? '正在加载窗口...' : '暂无可同步窗口，请先启动至少 2 个实例。'}
               </div>
+            ) : filteredCandidates.length === 0 ? (
+              <div className="px-3 py-10 text-center text-sm text-[var(--color-text-muted)]">
+                没有匹配的窗口
+              </div>
             ) : (
-              candidates.map(candidate => {
+              filteredCandidates.map(candidate => {
                 const checked = selectedIds.has(candidate.profileId)
                 const isMaster = masterId === candidate.profileId
                 const selectable = candidate.canSync || !!candidate.canAutoStart

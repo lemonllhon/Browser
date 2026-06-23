@@ -470,10 +470,10 @@ export function BrowserListPage() {
     {
       key: 'running',
       title: '状态',
-      width: 100,
+      width: 120,
       render: (_, record) => {
         const status = getProfileStatus(record)
-        return <Badge variant={status.variant} dot>{status.label}</Badge>
+        return <Badge variant={status.variant} dot className="whitespace-nowrap">{status.label}</Badge>
       },
     },
     {
