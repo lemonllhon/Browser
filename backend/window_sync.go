@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -267,7 +269,7 @@ func (a *App) listenWindowSyncMaster(seq int, cancel <-chan struct{}, state *Win
 		return fmt.Errorf("未找到可监听的主控页面")
 	}
 
-	ticker := time.NewTicker(500 * time.Millisecond)
+	ticker := time.NewTicker(200 * time.Millisecond)
 	defer ticker.Stop()
 	refreshAfter := 0
 	for {
@@ -280,7 +282,7 @@ func (a *App) listenWindowSyncMaster(seq int, cancel <-chan struct{}, state *Win
 		case <-ticker.C:
 			refreshAfter++
 			a.syncWindowSyncTabs(seq, debugPort, lastActiveTab)
-			if refreshAfter >= 4 {
+			if refreshAfter >= 10 {
 				return nil
 			}
 		}
@@ -412,7 +414,8 @@ func (a *App) dispatchWindowSyncEventToState(state *WindowSyncState, event windo
 	if state == nil || !state.Active {
 		return
 	}
-	dispatched := int64(0)
+	var dispatched atomic.Int64
+	var wg sync.WaitGroup
 	for _, item := range state.Windows {
 		if item.ProfileId == state.MasterProfileId {
 			continue
@@ -424,22 +427,28 @@ func (a *App) dispatchWindowSyncEventToState(state *WindowSyncState, event windo
 		if a.windowSyncDispatchInCooldown(item.DebugPort) {
 			continue
 		}
-		if err := dispatchWindowSyncEvent(item.DebugPort, event); err != nil {
-			if a.markWindowSyncDispatchFailure(item.DebugPort) {
-				logger.New("WindowSync").Warn("同步事件派发失败",
-					logger.F("profile_id", item.ProfileId),
-					logger.F("event_type", event.Type),
-					logger.F("error", err.Error()),
-				)
+		item := item
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := dispatchWindowSyncEvent(item.DebugPort, event); err != nil {
+				if a.markWindowSyncDispatchFailure(item.DebugPort) {
+					logger.New("WindowSync").Warn("同步事件派发失败",
+						logger.F("profile_id", item.ProfileId),
+						logger.F("event_type", event.Type),
+						logger.F("error", err.Error()),
+					)
+				}
+				a.handleWindowSyncControlledUnavailable(item, "dispatch-unavailable")
+				return
 			}
-			a.handleWindowSyncControlledUnavailable(item, "dispatch-unavailable")
-			continue
-		}
-		a.clearWindowSyncDispatchFailure(item.DebugPort)
-		dispatched++
+			a.clearWindowSyncDispatchFailure(item.DebugPort)
+			dispatched.Add(1)
+		}()
 	}
-	if dispatched > 0 {
-		a.windowSyncDispatchTotal.Add(dispatched)
+	wg.Wait()
+	if count := dispatched.Load(); count > 0 {
+		a.windowSyncDispatchTotal.Add(count)
 	}
 }
 
@@ -466,12 +475,18 @@ func (a *App) syncWindowSyncTabs(seq int, masterDebugPort int, lastActiveTab *st
 	if strings.TrimSpace(activeTarget.Id) == "" {
 		return
 	}
-	tabSetKey := windowSyncTabSetKey(masterTargets, activeIndex)
-	if lastActiveTab != nil && *lastActiveTab == tabSetKey {
+	topologyKey := windowSyncTabSetTopologyKey(masterTargets)
+	activeKey := windowSyncTabSetStateKey(topologyKey, activeIndex)
+	previousTopologyKey := ""
+	if lastActiveTab != nil {
+		previousTopologyKey = windowSyncTabSetStateTopologyKey(*lastActiveTab)
+	}
+	if lastActiveTab != nil && *lastActiveTab == activeKey {
 		return
 	}
+	activateOnly := previousTopologyKey == topologyKey
 	if lastActiveTab != nil {
-		*lastActiveTab = tabSetKey
+		*lastActiveTab = activeKey
 	}
 
 	for _, item := range state.Windows {
@@ -482,7 +497,16 @@ func (a *App) syncWindowSyncTabs(seq int, masterDebugPort int, lastActiveTab *st
 			a.handleWindowSyncControlledUnavailable(item, "controlled-unavailable")
 			continue
 		}
-		if err := syncWindowSyncTabSetToControlled(item.DebugPort, masterTargets, activeIndex); err != nil {
+		var err error
+		if activateOnly {
+			err = syncWindowSyncActiveTabToControlled(item.DebugPort, activeIndex)
+			if err != nil {
+				err = syncWindowSyncTabSetToControlled(item.DebugPort, masterTargets, activeIndex)
+			}
+		} else {
+			err = syncWindowSyncTabSetToControlled(item.DebugPort, masterTargets, activeIndex)
+		}
+		if err != nil {
 			logger.New("WindowSync").Warn("同步标签页失败",
 				logger.F("profile_id", item.ProfileId),
 				logger.F("error", err.Error()),

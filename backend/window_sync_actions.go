@@ -509,6 +509,24 @@ func syncWindowSyncTabSetToControlled(debugPort int, masterTargets []windowSyncT
 	return activateWindowSyncTarget(debugPort, targets[activeIndex])
 }
 
+func syncWindowSyncActiveTabToControlled(debugPort int, activeIndex int) error {
+	if activeIndex < 0 {
+		return fmt.Errorf("主控当前标签序号无效")
+	}
+	targets, err := pageWebSocketTargets(debugPort)
+	if err != nil {
+		return err
+	}
+	if activeIndex >= len(targets) {
+		return fmt.Errorf("被控窗口缺少当前标签页：%d", activeIndex+1)
+	}
+	target := targets[activeIndex]
+	if strings.TrimSpace(target.Id) == "" {
+		return fmt.Errorf("被控窗口第 %d 个标签页不可用", activeIndex+1)
+	}
+	return activateWindowSyncTarget(debugPort, target)
+}
+
 func reusableWindowSyncTargetForActiveTab(debugPort int, targets []windowSyncTarget, activeTarget windowSyncTarget) (windowSyncTarget, error) {
 	if activeTarget.Index >= 0 {
 		for len(targets) <= activeTarget.Index {
@@ -831,9 +849,8 @@ func findWindowSyncTargetByURL(targets []windowSyncTarget, targetURL string) win
 	return windowSyncTarget{}
 }
 
-func windowSyncTabSetKey(targets []windowSyncTarget, activeIndex int) string {
-	parts := make([]string, 0, len(targets)+1)
-	parts = append(parts, fmt.Sprintf("active:%d", activeIndex))
+func windowSyncTabSetTopologyKey(targets []windowSyncTarget) string {
+	parts := make([]string, 0, len(targets))
 	for index, target := range targets {
 		key := normalizeWindowSyncTargetURL(target.Url)
 		if key == "" {
@@ -842,6 +859,15 @@ func windowSyncTabSetKey(targets []windowSyncTarget, activeIndex int) string {
 		parts = append(parts, fmt.Sprintf("%d:%s", index, key))
 	}
 	return strings.Join(parts, "|")
+}
+
+func windowSyncTabSetStateKey(topologyKey string, activeIndex int) string {
+	return fmt.Sprintf("%s\nactive:%d", topologyKey, activeIndex)
+}
+
+func windowSyncTabSetStateTopologyKey(stateKey string) string {
+	topologyKey, _, _ := strings.Cut(stateKey, "\nactive:")
+	return topologyKey
 }
 
 func windowSyncTargetURLOrBlank(rawURL string) string {
@@ -1165,7 +1191,7 @@ func windowSyncActivationScript(target windowSyncTarget) string {
           fn(JSON.stringify({ ...basePayload, targetUrl: window.location.href }));
         }
       } catch (_) {}
-    }, 150);
+    }, 50);
   };
   if (document.visibilityState === "visible") send();
   window.addEventListener("focus", send, true);

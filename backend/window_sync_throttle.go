@@ -8,8 +8,8 @@ import (
 )
 
 const (
-	windowSyncMouseMoveDelay       = 24 * time.Millisecond
-	windowSyncWheelCoalesceDelay   = 16 * time.Millisecond
+	windowSyncMouseMoveDelay       = 12 * time.Millisecond
+	windowSyncWheelCoalesceDelay   = 8 * time.Millisecond
 	windowSyncDispatchFailCooldown = 900 * time.Millisecond
 )
 
