@@ -373,12 +373,12 @@ func (d *CachedGroupDAO) MoveChildren(fromGroupId, toGroupId string) error {
 }
 
 type CachedExtensionDAO struct {
-	inner        ExtensionDAO
-	mu           sync.RWMutex
-	list         []Extension
-	listOK       bool
-	autoBind     []Extension
-	autoBindOK   bool
+	inner      ExtensionDAO
+	mu         sync.RWMutex
+	list       []Extension
+	listOK     bool
+	autoBind   []Extension
+	autoBindOK bool
 }
 
 func NewCachedExtensionDAO(inner ExtensionDAO) *CachedExtensionDAO {

@@ -369,6 +369,7 @@ func (a *App) startup(ctx context.Context) {
 		5,
 		a.emitBrowserProxiesUpdated,
 	)
+	a.speedScheduler.SetSkipFunc(shouldSkipBackgroundProxyProbe)
 	a.speedScheduler.Start()
 	a.ipHealthScheduler = newProxyIPHealthScheduler(a, 15*time.Minute, proxyIPHealthFreshFor, 3)
 	a.ipHealthScheduler.Start()

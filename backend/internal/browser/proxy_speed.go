@@ -8,10 +8,15 @@ import (
 // SpeedTestFunc 执行单个代理测速的函数类型
 type SpeedTestFunc func(proxyId string) (ok bool, latencyMs int64, err string)
 
+// ProxySpeedSkipFunc returns true when a proxy should be skipped by the
+// automatic speed scheduler.
+type ProxySpeedSkipFunc func(proxy Proxy) bool
+
 // ProxySpeedScheduler 代理测速定时调度器
 type ProxySpeedScheduler struct {
 	dao       ProxyDAO
 	testFn    SpeedTestFunc
+	skipFn    ProxySpeedSkipFunc
 	interval  time.Duration
 	concLimit int
 	onUpdated func()
@@ -37,6 +42,12 @@ func NewProxySpeedScheduler(dao ProxyDAO, testFn SpeedTestFunc, interval time.Du
 		onUpdated: updateCallback,
 		stopCh:    make(chan struct{}),
 	}
+}
+
+func (s *ProxySpeedScheduler) SetSkipFunc(skipFn ProxySpeedSkipFunc) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.skipFn = skipFn
 }
 
 // Start 启动定时任务（非阻塞）
@@ -97,8 +108,14 @@ func (s *ProxySpeedScheduler) runAll() {
 	var wg sync.WaitGroup
 	var persistedMu sync.Mutex
 	persistedAny := false
+	s.mu.Lock()
+	skipFn := s.skipFn
+	s.mu.Unlock()
 
 	for _, p := range proxies {
+		if skipFn != nil && skipFn(p) {
+			continue
+		}
 		// 跳过直连（无意义测速）
 		if p.ProxyConfig == "direct://" {
 			continue

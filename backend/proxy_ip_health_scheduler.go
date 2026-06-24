@@ -97,6 +97,9 @@ func (s *proxyIPHealthScheduler) runStale() {
 		if strings.TrimSpace(item.ProxyId) == "" || strings.TrimSpace(item.ProxyConfig) == "" || isDirectBrowserProxy(item) {
 			continue
 		}
+		if shouldSkipBackgroundProxyProbe(item) {
+			continue
+		}
 		if hasFreshProxyIPHealth(item, s.freshFor) {
 			continue
 		}

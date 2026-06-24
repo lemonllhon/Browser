@@ -4,7 +4,7 @@ import (
 	"sync"
 )
 
-const defaultMemoryBufferSize = 500
+const defaultMemoryBufferSize = 50
 
 // MemoryLogEntry 内存日志条目（供前端消费）
 type MemoryLogEntry struct {
