@@ -565,7 +565,7 @@ func (m *XrayManager) resolveBinary() (string, error) {
 		}
 	}
 
-	return "", fmt.Errorf("未找到 xray 可执行文件。请将 xray 放到 bin/%s/ 或 bin/ 目录，或在配置中设置 XrayBinaryPath", platformDir)
+	return "", fmt.Errorf("未找到 xray 可执行文件。请将 xray 放到 bin/%s/ 或 bin/ 目录，或在配置中设置 XrayBinaryPath", platformDirs[0])
 }
 
 // parseDnsConfig 解析 DNS 配置，支持两种格式：
