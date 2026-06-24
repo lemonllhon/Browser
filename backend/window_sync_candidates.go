@@ -75,7 +75,7 @@ func (a *App) ensureWindowSyncProfilesReady(profileIds []string, masterProfileId
 			return fmt.Errorf("实例调试端口未就绪：%s", profile.ProfileName)
 		}
 		launchArgs := windowSyncStartupLaunchArgs(plannedRects[profileId])
-		if _, err := a.browserInstanceStartInternal(profileId, launchArgs, nil, false, true); err != nil {
+		if _, err := a.browserInstanceStartInternal(profileId, launchArgs, nil, false, true, 0); err != nil {
 			return fmt.Errorf("自动启动实例失败：%s，%w", profile.ProfileName, err)
 		}
 		if err := a.waitWindowSyncProfileReady(profileId, 30*time.Second); err != nil {

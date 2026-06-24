@@ -764,7 +764,7 @@ func (a *App) replayPlainCookiesIntoProfile(task profileBackupPlainCookieReplayT
 	if content == "" {
 		return false, []string{"明文 Cookie 快照为空，已跳过重放"}
 	}
-	started, err := a.browserInstanceStartInternal(task.TargetProfileID, profileBackupPlainCookieReplayLaunchArgs(), []string{"about:blank"}, true, false)
+	started, err := a.browserInstanceStartInternal(task.TargetProfileID, profileBackupPlainCookieReplayLaunchArgs(), []string{"about:blank"}, true, false, 0)
 	if err != nil {
 		return false, []string{fmt.Sprintf("明文 Cookie 重放启动实例失败: %v", err)}
 	}

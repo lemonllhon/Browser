@@ -783,7 +783,7 @@ func (a *App) exportPlainCookiesForTransferProfiles(profiles []BrowserProfile) m
 }
 
 func (a *App) exportPlainCookiesForTransferProfile(profileID string) (string, error) {
-	started, err := a.browserInstanceStartInternal(profileID, profileBackupPlainCookieReplayLaunchArgs(), []string{"about:blank"}, true, false)
+	started, err := a.browserInstanceStartInternal(profileID, profileBackupPlainCookieReplayLaunchArgs(), []string{"about:blank"}, true, false, 0)
 	if err != nil {
 		return "", err
 	}
