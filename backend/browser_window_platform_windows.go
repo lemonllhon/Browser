@@ -26,6 +26,7 @@ var (
 
 const (
 	hwndTopmost             = ^uintptr(0)
+	hwndNotopmost           = ^uintptr(1)
 	swpShowWindow           = 0x0040
 	swpNoZOrder             = 0x0004
 	spiGetWorkArea          = 0x0030
@@ -184,6 +185,15 @@ func setBrowserWindowsTopmostByPID(pid int, left int, top int, width int, height
 			procSetWindowPos.Call(
 				hwnd,
 				hwndTopmost,
+				uintptr(left),
+				uintptr(top),
+				uintptr(width),
+				uintptr(height),
+				uintptr(swpShowWindow),
+			)
+			procSetWindowPos.Call(
+				hwnd,
+				hwndNotopmost,
 				uintptr(left),
 				uintptr(top),
 				uintptr(width),

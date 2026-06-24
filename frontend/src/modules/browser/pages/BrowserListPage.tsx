@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Edit2, Star, Trash2 } from 'lucide-react'
 import { Badge, Button, Card, Table } from '../../../shared/components'
-import type { TableColumn } from '../../../shared/components/Table'
+import type { SortOrder, TableColumn } from '../../../shared/components/Table'
 import type { BrowserCore, BrowserProfile } from '../types'
 import { KeywordsModal } from '../components/KeywordsModal'
 import { BrowserListHeaderPanel } from '../components/browser-list/BrowserListHeaderPanel'
@@ -42,6 +42,52 @@ import { filterAndSortBrowserProfiles, getBrowserProfileCoreLabel, resolveBrowse
 import { getBrowserProfileProxyDisplayName } from '../utils/browserListProxyDisplay'
 
 const BROWSER_LIST_PAGE_SIZE_STORAGE_KEY = 'browser:listPageSize:v1'
+
+const parseInstanceMarkerIndex = (profile: BrowserProfile) => {
+  const direct = Number(profile.instanceMarkerIndex || 0)
+  if (direct > 0) {
+    return direct
+  }
+  const match = String(profile.instanceMarker || '').match(/#(\d{1,3})/)
+  return match ? Number(match[1]) : 0
+}
+
+const formatInstanceMarkerIndex = (index: number) => (
+  index > 0 ? `#${String(index).padStart(2, '0')}` : '-'
+)
+
+const buildVisibleInstanceMarkerLabels = (profiles: BrowserProfile[]) => {
+  const markerValues = profiles
+    .map(parseInstanceMarkerIndex)
+    .filter(value => value > 0)
+    .sort((left, right) => left - right)
+  const reservedRunningValues = new Map<number, number>()
+  profiles.forEach(profile => {
+    if (!profile.running) return
+    const marker = parseInstanceMarkerIndex(profile)
+    if (marker > 0) {
+      reservedRunningValues.set(marker, (reservedRunningValues.get(marker) || 0) + 1)
+    }
+  })
+  const availableMarkers: number[] = []
+  markerValues.forEach(marker => {
+    const reservedCount = reservedRunningValues.get(marker) || 0
+    if (reservedCount > 0) {
+      reservedRunningValues.set(marker, reservedCount - 1)
+      return
+    }
+    availableMarkers.push(marker)
+  })
+
+  let nextAvailableIndex = 0
+  return new Map(profiles.map(profile => {
+    const originalMarker = parseInstanceMarkerIndex(profile)
+    const marker = profile.running && originalMarker > 0
+      ? originalMarker
+      : availableMarkers[nextAvailableIndex++] || originalMarker
+    return [profile.profileId, formatInstanceMarkerIndex(marker)]
+  }))
+}
 
 const readStoredBrowserListPageSize = () => {
   try {
@@ -111,6 +157,8 @@ export function BrowserListPage() {
   const [batchRandomModalOpen, setBatchRandomModalOpen] = useState(false)
   const [currentPage, setCurrentPage] = useState(1)
   const [pageSize, setPageSizeState] = useState(readStoredBrowserListPageSize)
+  const [sortColumn, setSortColumn] = useState<string>()
+  const [sortOrder, setSortOrder] = useState<SortOrder>()
 
   const setPageSize = useCallback((nextPageSize: number) => {
     const normalized = normalizeBrowserListPageSize(nextPageSize)
@@ -334,7 +382,10 @@ export function BrowserListPage() {
     profileOrder,
     cores,
     defaultCore,
-  }), [profiles, filters, defaultCore, cores, profileOrder])
+    sortColumn,
+    sortOrder,
+  }), [profiles, filters, defaultCore, cores, profileOrder, sortColumn, sortOrder])
+  const instanceMarkerLabels = useMemo(() => buildVisibleInstanceMarkerLabels(filteredProfiles), [filteredProfiles])
   const totalPages = Math.max(1, Math.ceil(filteredProfiles.length / pageSize))
   const pagedProfiles = useMemo(() => {
     const safePage = Math.min(Math.max(1, currentPage), totalPages)
@@ -344,7 +395,7 @@ export function BrowserListPage() {
 
   useEffect(() => {
     setCurrentPage(1)
-  }, [filters])
+  }, [filters, sortColumn, sortOrder])
 
   useEffect(() => {
     setCurrentPage(prev => Math.min(Math.max(1, prev), totalPages))
@@ -432,7 +483,7 @@ export function BrowserListPage() {
       width: 76,
       align: 'center',
       render: (_, record) => {
-        const label = formatInstanceMarkerLabel(record)
+        const label = instanceMarkerLabels.get(record.profileId) || formatInstanceMarkerLabel(record)
         return (
           <span
             className="inline-flex h-6 min-w-[3.25rem] items-center justify-center rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-2 font-mono text-xs font-semibold text-[var(--color-text-primary)]"
@@ -446,6 +497,7 @@ export function BrowserListPage() {
     {
       key: 'profileName',
       title: '实例名称',
+      sortable: true,
       render: (value, record) => (
         <div className="flex flex-col gap-1">
           <div className="flex items-center gap-1.5 min-w-0">
@@ -509,6 +561,7 @@ export function BrowserListPage() {
     {
       key: 'updatedAt',
       title: '上次更新',
+      sortable: true,
       render: value => formatTime(typeof value === 'string' ? value : undefined),
     },
     {
@@ -546,6 +599,7 @@ export function BrowserListPage() {
             isBusy={isBusy}
             canExportCookies={canExportCookies}
             canClearCookies={canClearCookies}
+            showKeywordsAction={showKeywords}
             exportCookieTitle={exportCookieTitle}
             clearCookieTitle={getCookieActionTitle(record, 'clear')}
             onStart={handleStart}
@@ -568,6 +622,7 @@ export function BrowserListPage() {
     .filter(column => visibleColumnKeys.includes(column.key))
     .map(column => ({ ...column, headerAlign: 'center' as const }))
 
+  const showKeywords = visibleColumnKeys.includes('keywords')
 
   const coreColumns: TableColumn<BrowserCore>[] = [
     { key: 'coreName', title: '名称' },
@@ -648,6 +703,12 @@ export function BrowserListPage() {
               columns={columns}
               data={pagedProfiles}
               rowKey="profileId"
+              sortColumn={sortColumn}
+              sortOrder={sortOrder}
+              onSort={({ column, order }) => {
+                setSortColumn(order ? column : undefined)
+                setSortOrder(order)
+              }}
               getRowProps={(record) => ({
                 onDragOver: (event) => handleProfileDragOver(event, record.profileId, 'table'),
                 onDragLeave: (event) => handleProfileDragLeave(event, record.profileId),
@@ -702,9 +763,9 @@ export function BrowserListPage() {
                           />
                           <span
                             className="inline-flex h-6 min-w-[3.25rem] items-center justify-center rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-2 font-mono text-xs font-semibold text-[var(--color-text-primary)]"
-                            title={record.instanceMarker || `Trace ${formatInstanceMarkerLabel(record)}`}
+                            title={record.instanceMarker || `Trace ${instanceMarkerLabels.get(record.profileId) || formatInstanceMarkerLabel(record)}`}
                           >
-                            {formatInstanceMarkerLabel(record)}
+                            {instanceMarkerLabels.get(record.profileId) || formatInstanceMarkerLabel(record)}
                           </span>
                           <div className="flex items-center gap-1.5 min-w-0">
                             <Link className="text-[var(--color-accent)] font-medium text-sm hover:text-[var(--color-accent)] transition-colors truncate max-w-[200px]" to={`/browser/detail/${record.profileId}`}>
@@ -742,6 +803,7 @@ export function BrowserListPage() {
                         isBusy={isBusy}
                         canExportCookies={canExportCookies}
                         canClearCookies={canClearCookies}
+                        showKeywordsAction={showKeywords}
                         exportCookieTitle={exportCookieTitle}
                         clearCookieTitle={getCookieActionTitle(record, 'clear')}
                         onStart={handleStart}
@@ -777,13 +839,14 @@ export function BrowserListPage() {
                       </div>
                     </div>
 
-                    {/* Footer: Keywords */}
-                    <div className="border-t border-[var(--color-border-muted)]/50 pt-2 flex items-start gap-2 flex-1 min-h-0">
-                      <span className="text-xs font-medium text-[var(--color-text-primary)] shrink-0 pt-0.5">系统关键字</span>
-                      <div className="flex-1 min-h-0 overflow-y-auto pr-1">
-                        <KeywordInlineRow keywords={record.keywords || []} onOpen={() => openKwModal(record)} />
+                    {showKeywords && (
+                      <div className="border-t border-[var(--color-border-muted)]/50 pt-2 flex items-start gap-2 flex-1 min-h-0">
+                        <span className="text-xs font-medium text-[var(--color-text-primary)] shrink-0 pt-0.5">系统关键字</span>
+                        <div className="flex-1 min-h-0 overflow-y-auto pr-1">
+                          <KeywordInlineRow keywords={record.keywords || []} onOpen={() => openKwModal(record)} />
+                        </div>
                       </div>
-                    </div>
+                    )}
                   </div>
                 )
               })}

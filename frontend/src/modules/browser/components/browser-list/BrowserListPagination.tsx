@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { ChevronsLeft, ChevronLeft, ChevronRight, ChevronsRight } from 'lucide-react'
 import { Button, Select } from '../../../../shared/components'
 
 interface BrowserListPaginationProps {
@@ -49,6 +49,16 @@ export function BrowserListPagination({
             variant="secondary"
             size="sm"
             disabled={safePage <= 1}
+            onClick={() => onPageChange(1)}
+            title="第一页"
+          >
+            <ChevronsLeft className="h-4 w-4" />
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            disabled={safePage <= 1}
             onClick={() => onPageChange(safePage - 1)}
             title="上一页"
           >
@@ -66,6 +76,16 @@ export function BrowserListPagination({
             title="下一页"
           >
             <ChevronRight className="h-4 w-4" />
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            disabled={safePage >= totalPages}
+            onClick={() => onPageChange(totalPages)}
+            title="最后一页"
+          >
+            <ChevronsRight className="h-4 w-4" />
           </Button>
         </div>
       </div>

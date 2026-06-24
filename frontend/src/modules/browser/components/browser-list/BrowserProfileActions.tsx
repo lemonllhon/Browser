@@ -16,6 +16,7 @@ interface BrowserProfileActionsProps {
   isBusy: boolean
   canExportCookies: boolean
   canClearCookies: boolean
+  showKeywordsAction: boolean
   exportCookieTitle: string
   clearCookieTitle: string
   onStart: (profileId: string) => void
@@ -43,6 +44,7 @@ export function BrowserProfileActions({
   isBusy,
   canExportCookies,
   canClearCookies,
+  showKeywordsAction,
   exportCookieTitle,
   clearCookieTitle,
   onStart,
@@ -82,14 +84,16 @@ export function BrowserProfileActions({
         </Button>
       )}
       {record.running && (
-        <Button size="sm" variant="ghost" onClick={() => onPinCenter(record.profileId)} title="置顶居中" className={ghostClass} loading={isPinning} disabled={isBusy && !isPinning}>
+        <Button size="sm" variant="ghost" onClick={() => onPinCenter(record.profileId)} title="定位居中" className={ghostClass} loading={isPinning} disabled={isBusy && !isPinning}>
           {!isPinning && <Focus className={iconClass} />}
-          {!compact && (isPinning ? '定位中' : '置顶居中')}
+          {!compact && (isPinning ? '定位中' : '定位居中')}
         </Button>
       )}
       {!compact && <span className="w-px h-4 bg-[var(--color-border-muted)] mx-1"></span>}
       <Button size="sm" variant="ghost" onClick={() => onRestart(record.profileId)} title={disabledBySync ? '同步状态下无法修改主控窗口' : '重启'} className={ghostClass} disabled={disabledBySync || isBusy}><RotateCcw className={iconClass} />{!compact && '重启'}</Button>
-      <Button size="sm" variant="ghost" onClick={() => onOpenKeywords(record)} title={compact ? '关键字' : '关键字管理'} className={ghostClass} disabled={isBusy}><Key className={iconClass} />{!compact && '关键字'}</Button>
+      {showKeywordsAction && (
+        <Button size="sm" variant="ghost" onClick={() => onOpenKeywords(record)} title={compact ? '关键字' : '关键字管理'} className={ghostClass} disabled={isBusy}><Key className={iconClass} />{!compact && '关键字'}</Button>
+      )}
       <Button
         size="sm"
         variant="ghost"

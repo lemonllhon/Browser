@@ -61,6 +61,7 @@ type App struct {
 	startupReady       chan struct{}
 	startupReadyOnce   sync.Once
 	updateRuntimeMu    sync.Mutex
+	updateCheckMu      sync.Mutex
 	updateRuntime      *wailsUpdateRuntime
 	coreDownloadMu     sync.Mutex
 	coreDownloadCancel context.CancelFunc

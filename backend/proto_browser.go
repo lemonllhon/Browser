@@ -456,7 +456,7 @@ func (a *App) handleProtoBrowserInstancePinCenter(ctx context.Context, request p
 	}
 
 	if err := a.BrowserInstancePinCenter(strings.TrimSpace(input.ProfileID)); err != nil {
-		return nil, protoBrowserOperationError("浏览器实例置顶居中失败", err)
+		return nil, protoBrowserOperationError("浏览器实例定位居中失败", err)
 	}
 	return protoipc.EncodeBrowserActionResponse(protoipc.BrowserActionResponse{OK: true}), nil
 }

@@ -1,4 +1,5 @@
 import type { InstanceFilters } from '../components/InstanceFilterBar'
+import type { SortOrder } from '../../../shared/components/Table'
 import type { BrowserCore, BrowserProfile } from '../types'
 import { naturalCompareText } from './browserListFormat'
 import { browserProfileHasProxyAssignment, getBrowserProfileEffectiveProxyId } from './browserListProxyDisplay'
@@ -38,6 +39,8 @@ interface FilterAndSortBrowserProfilesOptions {
   profileOrder: string[]
   cores: BrowserCore[]
   defaultCore: BrowserCore | null
+  sortColumn?: string
+  sortOrder?: SortOrder
 }
 
 export const filterAndSortBrowserProfiles = ({
@@ -46,10 +49,23 @@ export const filterAndSortBrowserProfiles = ({
   profileOrder,
   cores,
   defaultCore,
+  sortColumn,
+  sortOrder,
 }: FilterAndSortBrowserProfilesOptions) => {
   const profileOrderIndex = new Map(profileOrder.map((profileId, index) => [profileId, index]))
   const keyword = filters.keyword.toLowerCase()
   const keywordSearch = filters.kwSearch.toLowerCase()
+
+  const defaultCompare = (left: BrowserProfile, right: BrowserProfile) => {
+    const orderLeft = profileOrderIndex.get(left.profileId)
+    const orderRight = profileOrderIndex.get(right.profileId)
+    if (orderLeft !== undefined || orderRight !== undefined) {
+      if (orderLeft === undefined) return 1
+      if (orderRight === undefined) return -1
+      if (orderLeft !== orderRight) return orderLeft - orderRight
+    }
+    return naturalCompareText(left.profileName, right.profileName)
+  }
 
   return profiles.filter(profile => {
     if (filters.groupId === '__ungrouped__' && profile.groupId) return false
@@ -71,13 +87,21 @@ export const filterAndSortBrowserProfiles = ({
     }
     return true
   }).sort((left, right) => {
-    const orderLeft = profileOrderIndex.get(left.profileId)
-    const orderRight = profileOrderIndex.get(right.profileId)
-    if (orderLeft !== undefined || orderRight !== undefined) {
-      if (orderLeft === undefined) return 1
-      if (orderRight === undefined) return -1
-      if (orderLeft !== orderRight) return orderLeft - orderRight
+    if (sortOrder) {
+      let result = 0
+      if (sortColumn === 'profileName') {
+        result = naturalCompareText(left.profileName, right.profileName)
+      } else if (sortColumn === 'updatedAt') {
+        const leftTime = Date.parse(left.updatedAt || '')
+        const rightTime = Date.parse(right.updatedAt || '')
+        const safeLeftTime = Number.isNaN(leftTime) ? 0 : leftTime
+        const safeRightTime = Number.isNaN(rightTime) ? 0 : rightTime
+        result = safeLeftTime - safeRightTime
+      }
+      if (result !== 0) {
+        return sortOrder === 'asc' ? result : -result
+      }
     }
-    return naturalCompareText(left.profileName, right.profileName)
+    return defaultCompare(left, right)
   })
 }

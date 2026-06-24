@@ -165,9 +165,9 @@ export function useBrowserProfileRuntimeActions({
     updatePendingIds(setPinningIds, profileId, true)
     try {
       await pinCenterBrowserInstance(profileId)
-      toast.success('实例窗口已置顶居中')
+      toast.success('实例窗口已定位到屏幕中央')
     } catch (error: unknown) {
-      toast.error(resolveActionErrorMessage(error, '置顶居中失败'))
+      toast.error(resolveActionErrorMessage(error, '定位居中失败'))
     } finally {
       updatePendingIds(setPinningIds, profileId, false)
     }

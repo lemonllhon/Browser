@@ -103,6 +103,12 @@ func (a *App) ConfigureOfficialWailsUpdater(wailsApp *application.App) {
 }
 
 func (a *App) CheckAppUpdate() (*AppUpdateInfo, error) {
+	if a == nil {
+		return nil, fmt.Errorf("app is nil")
+	}
+	a.updateCheckMu.Lock()
+	defer a.updateCheckMu.Unlock()
+
 	currentVersion := a.appVersion()
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
