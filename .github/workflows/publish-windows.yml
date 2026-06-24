@@ -329,6 +329,7 @@ jobs:
         with:
           name: trace-browser-windows-${{ steps.version.outputs.version }}
           if-no-files-found: error
+          retention-days: 1
           path: |
             publish/output/TraceBrowser-Setup-*.exe
             publish/output/TraceBrowser-Portable-*-win-x64.zip

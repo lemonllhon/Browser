@@ -255,6 +255,7 @@ jobs:
         with:
           name: trace-browser-macos-${{ matrix.arch }}-${{ steps.version.outputs.version }}
           if-no-files-found: error
+          retention-days: 1
           path: |
             publish/output/TraceBrowser-*-macos-${{ matrix.arch }}.dmg
             publish/output/TraceBrowser-*-macos-${{ matrix.arch }}.sha256.txt
