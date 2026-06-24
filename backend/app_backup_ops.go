@@ -437,6 +437,12 @@ func (a *App) backupReloadAfterMutation() error {
 	if err := a.ReloadConfig(); err != nil {
 		return err
 	}
+	if a.db == nil {
+		return fmt.Errorf("数据库未初始化")
+	}
+	if err := a.db.Migrate(); err != nil {
+		return fmt.Errorf("数据库迁移/修复失败: %w", err)
+	}
 
 	if a.browserMgr != nil {
 		a.browserMgr.Config = a.config

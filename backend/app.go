@@ -281,6 +281,10 @@ func (a *App) startup(ctx context.Context) {
 	a.db = db
 	if err := db.Migrate(); err != nil {
 		log.Error("数据库迁移失败", logger.F("error", err))
+		a.appRuntime().LogFatal(ctx, fmt.Sprintf("数据库迁移/修复失败: %v", err))
+		a.markLocalDataReady()
+		a.markStartupReady()
+		return
 	}
 
 	a.browserMgr = browser.NewManager(cfg, a.appRoot)

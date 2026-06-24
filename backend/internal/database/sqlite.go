@@ -537,6 +537,10 @@ func (db *DB) Migrate() error {
 		}
 	}
 
+	if err := db.repairSchema(); err != nil {
+		return fmt.Errorf("修复数据库结构失败: %w", err)
+	}
+
 	return nil
 }
 
@@ -569,12 +573,44 @@ func (db *DB) applyMigration(m migration) error {
 	return tx.Commit()
 }
 
+// repairSchema 重放所有幂等 DDL，修复 schema_migrations 记录与实际结构不一致的旧库。
+func (db *DB) repairSchema() error {
+	tx, err := db.conn.Begin()
+	if err != nil {
+		return fmt.Errorf("开启事务失败: %w", err)
+	}
+	defer tx.Rollback()
+
+	for _, m := range migrations {
+		for _, stmt := range m.stmts {
+			if _, err := tx.Exec(stmt); err != nil {
+				if isSchemaExistsError(err) {
+					continue
+				}
+				return fmt.Errorf("执行修复语句失败 [%s]: %w", truncate(stmt, 60), err)
+			}
+		}
+		if _, err := tx.Exec(
+			`INSERT OR IGNORE INTO schema_migrations (version, desc) VALUES (?, ?)`,
+			m.version, m.desc,
+		); err != nil {
+			return fmt.Errorf("补齐迁移版本记录失败: %w", err)
+		}
+	}
+
+	return tx.Commit()
+}
+
 // isColumnExistsError 检查是否是列已存在的错误（SQLite 错误信息）
 func isColumnExistsError(err error) bool {
+	return isSchemaExistsError(err)
+}
+
+func isSchemaExistsError(err error) bool {
 	if err == nil {
 		return false
 	}
-	s := err.Error()
+	s := strings.ToLower(err.Error())
 	return strings.Contains(s, "duplicate column") || strings.Contains(s, "already exists")
 }
 

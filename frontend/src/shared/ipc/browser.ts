@@ -44,6 +44,8 @@ import {
 import { ProtoIpcClient, ProtoIpcError } from './transport'
 
 const browserProtoClient = new ProtoIpcClient()
+const INSTANCE_START_TIMEOUT_MS = 120000
+const INSTANCE_STOP_TIMEOUT_MS = 30000
 
 export type ProtoBrowserProfile = {
   profileId: string
@@ -165,22 +167,22 @@ export async function copyBrowserProfile(profileId: string, newName: string): Pr
 }
 
 export async function startBrowserInstance(profileId: string, preferredMarkerIndex?: number): Promise<ProtoBrowserProfile | null> {
-  const payload = await browserProtoClient.request(METHOD_BROWSER_INSTANCE_START, encodeBrowserInstanceProfileRequest({ profileId, preferredMarkerIndex }))
+  const payload = await browserProtoClient.request(METHOD_BROWSER_INSTANCE_START, encodeBrowserInstanceProfileRequest({ profileId, preferredMarkerIndex }), INSTANCE_START_TIMEOUT_MS)
   return decodeBrowserProfileResponse(payload).profile
 }
 
 export async function startBrowserInstanceByCode(code: string): Promise<ProtoBrowserProfile | null> {
-  const payload = await browserProtoClient.request(METHOD_BROWSER_INSTANCE_START_BY_CODE, encodeBrowserInstanceStartByCodeRequest({ code }))
+  const payload = await browserProtoClient.request(METHOD_BROWSER_INSTANCE_START_BY_CODE, encodeBrowserInstanceStartByCodeRequest({ code }), INSTANCE_START_TIMEOUT_MS)
   return decodeBrowserProfileResponse(payload).profile
 }
 
 export async function stopBrowserInstance(profileId: string): Promise<ProtoBrowserProfile | null> {
-  const payload = await browserProtoClient.request(METHOD_BROWSER_INSTANCE_STOP, encodeBrowserInstanceProfileRequest({ profileId }))
+  const payload = await browserProtoClient.request(METHOD_BROWSER_INSTANCE_STOP, encodeBrowserInstanceProfileRequest({ profileId }), INSTANCE_STOP_TIMEOUT_MS)
   return decodeBrowserProfileResponse(payload).profile
 }
 
 export async function restartBrowserInstance(profileId: string): Promise<ProtoBrowserProfile | null> {
-  const payload = await browserProtoClient.request(METHOD_BROWSER_INSTANCE_RESTART, encodeBrowserInstanceProfileRequest({ profileId }))
+  const payload = await browserProtoClient.request(METHOD_BROWSER_INSTANCE_RESTART, encodeBrowserInstanceProfileRequest({ profileId }), INSTANCE_START_TIMEOUT_MS)
   return decodeBrowserProfileResponse(payload).profile
 }
 

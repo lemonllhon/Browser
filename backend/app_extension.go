@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -32,6 +33,33 @@ type extensionManifestInfo struct {
 	ManifestVersion int
 	ManifestJSON    string
 }
+
+type extensionManifestLocalizer struct {
+	locales []extensionLocaleMessages
+}
+
+type extensionLocaleMessages struct {
+	locale    string
+	messages  map[string]extensionLocaleMessage
+	lowerKeys map[string]string
+}
+
+type extensionLocaleMessage struct {
+	Message      string                                `json:"message"`
+	Placeholders map[string]extensionLocalePlaceholder `json:"placeholders"`
+}
+
+type extensionLocalePlaceholder struct {
+	Content string `json:"content"`
+}
+
+var (
+	extensionManifestMessageReferenceRe  = regexp.MustCompile(`^__MSG_([A-Za-z0-9_@.-]+)__$`)
+	extensionMessagePlaceholderTokenRe   = regexp.MustCompile(`\$([A-Za-z0-9_]+)\$`)
+	extensionManifestLocaleFallbackOrder = []string{"zh_CN", "zh", "en_US", "en"}
+)
+
+const extensionManifestMessageResolveMaxDepth = 8
 
 // BrowserExtensionImportInput 扩展导入输入。
 type BrowserExtensionImportInput struct {
@@ -748,11 +776,11 @@ func (a *App) syncExtensionLibraryDirectories() error {
 	if err != nil {
 		return err
 	}
-	knownDirs := make(map[string]struct{}, len(existing))
+	knownDirs := make(map[string]browser.Extension, len(existing))
 	for _, item := range existing {
 		if dir := strings.TrimSpace(item.InstallDir); dir != "" {
 			if abs, err := filepath.Abs(a.resolveAppPath(dir)); err == nil {
-				knownDirs[filepath.Clean(abs)] = struct{}{}
+				knownDirs[extensionPathMapKey(abs)] = item
 			}
 		}
 	}
@@ -767,9 +795,6 @@ func (a *App) syncExtensionLibraryDirectories() error {
 		}
 		dir := filepath.Join(libraryRoot, entry.Name())
 		cleanDir := filepath.Clean(dir)
-		if _, ok := knownDirs[cleanDir]; ok {
-			continue
-		}
 		if _, err := os.Stat(filepath.Join(cleanDir, "manifest.json")); err != nil {
 			continue
 		}
@@ -778,6 +803,20 @@ func (a *App) syncExtensionLibraryDirectories() error {
 			continue
 		}
 		now := time.Now().Format(time.RFC3339)
+		if existingExtension, ok := knownDirs[extensionPathMapKey(cleanDir)]; ok {
+			if extensionManifestMetadataChanged(existingExtension, info) {
+				existingExtension.Name = info.Name
+				existingExtension.Version = info.Version
+				existingExtension.ManifestVersion = info.ManifestVersion
+				existingExtension.Description = info.Description
+				existingExtension.ManifestJSON = info.ManifestJSON
+				existingExtension.UpdatedAt = now
+				if err := dao.Upsert(existingExtension); err != nil {
+					return err
+				}
+			}
+			continue
+		}
 		extensionId := strings.TrimSpace(entry.Name())
 		if extensionId == "" {
 			extensionId = uuid.NewString()
@@ -806,6 +845,18 @@ func (a *App) syncExtensionLibraryDirectories() error {
 		}
 	}
 	return nil
+}
+
+func extensionPathMapKey(path string) string {
+	return strings.ToLower(filepath.Clean(path))
+}
+
+func extensionManifestMetadataChanged(extension browser.Extension, info extensionManifestInfo) bool {
+	return extension.Name != info.Name ||
+		extension.Version != info.Version ||
+		extension.ManifestVersion != info.ManifestVersion ||
+		extension.Description != info.Description ||
+		extension.ManifestJSON != info.ManifestJSON
 }
 
 func (a *App) extensionLibraryRoot() string {
@@ -1088,13 +1139,261 @@ func readExtensionManifest(extensionDir string) (extensionManifestInfo, error) {
 		return extensionManifestInfo{}, fmt.Errorf("解析 manifest.json 失败: %w", err)
 	}
 
+	localizer := newExtensionManifestLocalizer(extensionDir, payload)
+	name := resolveExtensionManifestName(extensionDir, payload, localizer)
+	description := localizer.Resolve(manifestString(payload["description"], ""))
+	if !isUsableExtensionManifestValue(description) {
+		description = ""
+	}
+
 	return extensionManifestInfo{
-		Name:            manifestString(payload["name"], filepath.Base(extensionDir)),
+		Name:            name,
 		Version:         manifestString(payload["version"], ""),
-		Description:     manifestString(payload["description"], ""),
+		Description:     description,
 		ManifestVersion: manifestInt(payload["manifest_version"]),
 		ManifestJSON:    string(data),
 	}, nil
+}
+
+func resolveExtensionManifestName(extensionDir string, payload map[string]interface{}, localizer extensionManifestLocalizer) string {
+	candidates := []string{
+		manifestString(payload["name"], ""),
+		manifestNestedString(payload, "action", "default_title"),
+		manifestNestedString(payload, "browser_action", "default_title"),
+		manifestNestedString(payload, "page_action", "default_title"),
+		manifestString(payload["short_name"], ""),
+		filepath.Base(extensionDir),
+	}
+	for _, candidate := range candidates {
+		value := localizer.Resolve(candidate)
+		if isUsableExtensionManifestValue(value) {
+			return value
+		}
+	}
+	return filepath.Base(extensionDir)
+}
+
+func isUsableExtensionManifestValue(value string) bool {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return false
+	}
+	_, isMessageReference := extensionManifestMessageReference(trimmed)
+	return !isMessageReference
+}
+
+func manifestNestedString(payload map[string]interface{}, path ...string) string {
+	if len(path) == 0 {
+		return ""
+	}
+	current := payload
+	for _, key := range path[:len(path)-1] {
+		next, ok := current[key].(map[string]interface{})
+		if !ok {
+			return ""
+		}
+		current = next
+	}
+	return manifestString(current[path[len(path)-1]], "")
+}
+
+func newExtensionManifestLocalizer(extensionDir string, payload map[string]interface{}) extensionManifestLocalizer {
+	localeRoot := filepath.Join(extensionDir, "_locales")
+	candidates := extensionManifestLocaleCandidates(manifestString(payload["default_locale"], ""))
+	if entries, err := os.ReadDir(localeRoot); err == nil {
+		var discovered []string
+		for _, entry := range entries {
+			if entry.IsDir() {
+				discovered = append(discovered, entry.Name())
+			}
+		}
+		sort.Strings(discovered)
+		candidates = append(candidates, discovered...)
+	}
+
+	seen := make(map[string]struct{}, len(candidates))
+	var locales []extensionLocaleMessages
+	for _, candidate := range candidates {
+		for _, locale := range extensionManifestLocaleVariants(candidate) {
+			key := strings.ToLower(locale)
+			if _, ok := seen[key]; ok {
+				continue
+			}
+			seen[key] = struct{}{}
+			messages, ok := readExtensionLocaleMessages(localeRoot, locale)
+			if ok {
+				locales = append(locales, messages)
+			}
+		}
+	}
+	return extensionManifestLocalizer{locales: locales}
+}
+
+func extensionManifestLocaleCandidates(defaultLocale string) []string {
+	var candidates []string
+	candidates = appendExtensionLocaleCandidate(candidates, defaultLocale)
+	for _, locale := range extensionManifestLocaleFallbackOrder {
+		candidates = appendExtensionLocaleCandidate(candidates, locale)
+	}
+	return candidates
+}
+
+func appendExtensionLocaleCandidate(candidates []string, locale string) []string {
+	for _, variant := range extensionManifestLocaleVariants(locale) {
+		seen := false
+		for _, existing := range candidates {
+			if strings.EqualFold(existing, variant) {
+				seen = true
+				break
+			}
+		}
+		if !seen {
+			candidates = append(candidates, variant)
+		}
+	}
+	return candidates
+}
+
+func extensionManifestLocaleVariants(locale string) []string {
+	locale = strings.TrimSpace(locale)
+	if locale == "" {
+		return nil
+	}
+	var variants []string
+	add := func(value string) {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			return
+		}
+		for _, existing := range variants {
+			if strings.EqualFold(existing, value) {
+				return
+			}
+		}
+		variants = append(variants, value)
+	}
+	add(locale)
+	add(strings.ReplaceAll(locale, "-", "_"))
+	add(strings.ReplaceAll(locale, "_", "-"))
+	if idx := strings.IndexAny(locale, "_-"); idx > 0 {
+		add(locale[:idx])
+	}
+	return variants
+}
+
+func readExtensionLocaleMessages(localeRoot string, locale string) (extensionLocaleMessages, bool) {
+	if strings.TrimSpace(localeRoot) == "" || strings.TrimSpace(locale) == "" {
+		return extensionLocaleMessages{}, false
+	}
+	data, err := os.ReadFile(filepath.Join(localeRoot, locale, "messages.json"))
+	if err != nil {
+		return extensionLocaleMessages{}, false
+	}
+	var messages map[string]extensionLocaleMessage
+	if err := json.Unmarshal(data, &messages); err != nil || len(messages) == 0 {
+		return extensionLocaleMessages{}, false
+	}
+	lowerKeys := make(map[string]string, len(messages))
+	for key := range messages {
+		lowerKeys[strings.ToLower(key)] = key
+	}
+	return extensionLocaleMessages{
+		locale:    locale,
+		messages:  messages,
+		lowerKeys: lowerKeys,
+	}, true
+}
+
+func (l extensionManifestLocalizer) Resolve(value string) string {
+	return strings.TrimSpace(l.resolve(value, 0))
+}
+
+func (l extensionManifestLocalizer) resolve(value string, depth int) string {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" || depth > extensionManifestMessageResolveMaxDepth {
+		return trimmed
+	}
+	key, ok := extensionManifestMessageReference(trimmed)
+	if !ok {
+		return trimmed
+	}
+	if builtin := l.resolveBuiltinMessage(key); builtin != "" {
+		return builtin
+	}
+	message, ok := l.lookupMessage(key)
+	if !ok {
+		return trimmed
+	}
+	text := strings.TrimSpace(message.Message)
+	text = l.resolveMessagePlaceholders(text, message.Placeholders, depth+1)
+	if nestedKey, ok := extensionManifestMessageReference(text); ok && !strings.EqualFold(nestedKey, key) {
+		return l.resolve(text, depth+1)
+	}
+	return strings.TrimSpace(text)
+}
+
+func (l extensionManifestLocalizer) resolveBuiltinMessage(key string) string {
+	switch key {
+	case "@@ui_locale":
+		if len(l.locales) > 0 {
+			return l.locales[0].locale
+		}
+	case "@@bidi_dir":
+		return "ltr"
+	case "@@bidi_reversed_dir":
+		return "rtl"
+	case "@@bidi_start_edge":
+		return "left"
+	case "@@bidi_end_edge":
+		return "right"
+	}
+	return ""
+}
+
+func (l extensionManifestLocalizer) lookupMessage(key string) (extensionLocaleMessage, bool) {
+	for _, locale := range l.locales {
+		if message, ok := locale.messages[key]; ok {
+			return message, true
+		}
+		if exactKey, ok := locale.lowerKeys[strings.ToLower(key)]; ok {
+			return locale.messages[exactKey], true
+		}
+	}
+	return extensionLocaleMessage{}, false
+}
+
+func (l extensionManifestLocalizer) resolveMessagePlaceholders(text string, placeholders map[string]extensionLocalePlaceholder, depth int) string {
+	if text == "" {
+		return ""
+	}
+	lowerKeys := make(map[string]string, len(placeholders))
+	for key := range placeholders {
+		lowerKeys[strings.ToLower(key)] = key
+	}
+	resolved := extensionMessagePlaceholderTokenRe.ReplaceAllStringFunc(text, func(token string) string {
+		name := strings.Trim(token, "$")
+		placeholder, ok := placeholders[name]
+		if !ok {
+			if exactKey, lowerOK := lowerKeys[strings.ToLower(name)]; lowerOK {
+				placeholder = placeholders[exactKey]
+				ok = true
+			}
+		}
+		if !ok {
+			return token
+		}
+		return l.resolve(placeholder.Content, depth+1)
+	})
+	return strings.ReplaceAll(resolved, "$$", "$")
+}
+
+func extensionManifestMessageReference(value string) (string, bool) {
+	matches := extensionManifestMessageReferenceRe.FindStringSubmatch(strings.TrimSpace(value))
+	if len(matches) != 2 {
+		return "", false
+	}
+	key := strings.TrimSpace(matches[1])
+	return key, key != ""
 }
 
 func extractExtensionArchive(archivePath string, dest string) error {
