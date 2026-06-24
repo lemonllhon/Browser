@@ -458,21 +458,21 @@ func (m *ClashBridgeManager) resolveBinary() (string, error) {
 	if goruntime.GOOS == "windows" {
 		binaryNames = []string{"mihomo.exe", "clash-meta.exe", "mihomo", "clash-meta"}
 	}
-	platformDir := fmt.Sprintf("%s-%s", goruntime.GOOS, goruntime.GOARCH)
+	platformDirs := runtimePlatformDirs()
 
 	searchDirs := make([]string, 0, 4)
 	if m.AppRoot != "" {
-		searchDirs = append(searchDirs,
-			filepath.Join(m.AppRoot, "bin", platformDir),
-			filepath.Join(m.AppRoot, "bin"),
-		)
+		for _, platformDir := range platformDirs {
+			searchDirs = append(searchDirs, filepath.Join(m.AppRoot, "bin", platformDir))
+		}
+		searchDirs = append(searchDirs, filepath.Join(m.AppRoot, "bin"))
 	}
 	if exePath, err := os.Executable(); err == nil {
 		exeDir := filepath.Dir(exePath)
-		searchDirs = append(searchDirs,
-			filepath.Join(exeDir, "bin", platformDir),
-			filepath.Join(exeDir, "bin"),
-		)
+		for _, platformDir := range platformDirs {
+			searchDirs = append(searchDirs, filepath.Join(exeDir, "bin", platformDir))
+		}
+		searchDirs = append(searchDirs, filepath.Join(exeDir, "bin"))
 	}
 
 	for _, dir := range searchDirs {
@@ -490,7 +490,7 @@ func (m *ClashBridgeManager) resolveBinary() (string, error) {
 		}
 	}
 
-	return "", fmt.Errorf("未找到 mihomo/Clash.Meta 可执行文件。请将 mihomo 放到 bin/%s/ 或 bin/ 目录，或在配置中设置 ClashBinaryPath", platformDir)
+	return "", fmt.Errorf("未找到 mihomo/Clash.Meta 可执行文件。请将 mihomo 放到 bin/%s/ 或 bin/ 目录，或在配置中设置 ClashBinaryPath", platformDirs[0])
 }
 
 func ensureMihomoBinary(path string) (string, error) {

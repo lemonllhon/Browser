@@ -527,21 +527,21 @@ func (m *XrayManager) resolveBinary() (string, error) {
 	if goruntime.GOOS == "windows" {
 		binaryNames = []string{"xray.exe", "xray"}
 	}
-	platformDir := fmt.Sprintf("%s-%s", goruntime.GOOS, goruntime.GOARCH)
+	platformDirs := runtimePlatformDirs()
 
 	searchDirs := make([]string, 0, 4)
 	if m.AppRoot != "" {
-		searchDirs = append(searchDirs,
-			filepath.Join(m.AppRoot, "bin", platformDir),
-			filepath.Join(m.AppRoot, "bin"),
-		)
+		for _, platformDir := range platformDirs {
+			searchDirs = append(searchDirs, filepath.Join(m.AppRoot, "bin", platformDir))
+		}
+		searchDirs = append(searchDirs, filepath.Join(m.AppRoot, "bin"))
 	}
 	if exePath, err := os.Executable(); err == nil {
 		exeDir := filepath.Dir(exePath)
-		searchDirs = append(searchDirs,
-			filepath.Join(exeDir, "bin", platformDir),
-			filepath.Join(exeDir, "bin"),
-		)
+		for _, platformDir := range platformDirs {
+			searchDirs = append(searchDirs, filepath.Join(exeDir, "bin", platformDir))
+		}
+		searchDirs = append(searchDirs, filepath.Join(exeDir, "bin"))
 	}
 
 	for _, dir := range searchDirs {

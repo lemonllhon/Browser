@@ -324,7 +324,7 @@ if [[ "$SKIP_BUILD" -ne 1 ]]; then
   echo "[3/5] Building macOS app bundle with Wails3..."
   (
     cd "$ROOT_DIR"
-    TRACE_BROWSER_VERSION="$VERSION" VERSION="$VERSION" wails3 build
+    GOOS=darwin GOARCH="$ARCH" TRACE_BROWSER_VERSION="$VERSION" VERSION="$VERSION" wails3 build
   )
 else
   echo "[WARN] skipping build step"
