@@ -201,6 +201,19 @@ jobs:
           echo "Version: $version"
           echo "Release tag: $tag"
 
+      - name: Resolve release notes from commit message
+        id: release_notes
+        run: |
+          set -euo pipefail
+          notes_path="$RUNNER_TEMP/release-notes.md"
+          git log -1 --pretty=%B > "$notes_path"
+          if ! grep -q '[^[:space:]]' "$notes_path"; then
+            printf 'Trace Browser %s\n' "${{ steps.version.outputs.version }}" > "$notes_path"
+          fi
+          echo "path=$notes_path" >> "$GITHUB_OUTPUT"
+          echo "Release notes:"
+          cat "$notes_path"
+
       - name: Sync Wails3 product version
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -284,6 +297,7 @@ jobs:
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: Trace Browser ${{ steps.version.outputs.version }}
+          body_path: ${{ steps.release_notes.outputs.path }}
           fail_on_unmatched_files: true
           files: |
             publish/output/TraceBrowser-*-macos-${{ matrix.arch }}.dmg
@@ -298,6 +312,7 @@ jobs:
           tag_name: ${{ steps.version.outputs.tag }}
           target_commitish: ${{ steps.public_release_target.outputs.target_commitish }}
           name: Trace Browser ${{ steps.version.outputs.version }}
+          body_path: ${{ steps.release_notes.outputs.path }}
           fail_on_unmatched_files: true
           files: |
             publish/output/TraceBrowser-*-macos-${{ matrix.arch }}.dmg

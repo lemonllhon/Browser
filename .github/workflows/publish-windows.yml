@@ -126,6 +126,19 @@ jobs:
           Write-Host "Version: $version"
           Write-Host "Release tag: $tag"
 
+      - name: Resolve release notes from commit message
+        id: release_notes
+        run: |
+          $notesPath = Join-Path $env:RUNNER_TEMP "release-notes.md"
+          git log -1 --pretty=%B | Out-File -FilePath $notesPath -Encoding utf8
+          $notes = Get-Content -LiteralPath $notesPath -Raw
+          if ([string]::IsNullOrWhiteSpace($notes)) {
+            "Trace Browser ${{ steps.version.outputs.version }}" | Out-File -FilePath $notesPath -Encoding utf8
+          }
+          "path=$notesPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Release notes:"
+          Get-Content -LiteralPath $notesPath
+
       - name: Install frontend dependencies
         working-directory: frontend
         run: |
@@ -362,6 +375,7 @@ jobs:
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: Trace Browser ${{ steps.version.outputs.version }}
+          body_path: ${{ steps.release_notes.outputs.path }}
           fail_on_unmatched_files: true
           files: |
             publish/output/TraceBrowser-Setup-*.exe
@@ -377,6 +391,7 @@ jobs:
           tag_name: ${{ steps.version.outputs.tag }}
           target_commitish: ${{ steps.public_release_target.outputs.target_commitish }}
           name: Trace Browser ${{ steps.version.outputs.version }}
+          body_path: ${{ steps.release_notes.outputs.path }}
           fail_on_unmatched_files: true
           files: |
             publish/output/TraceBrowser-Setup-*.exe
