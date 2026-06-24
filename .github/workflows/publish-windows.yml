@@ -33,6 +33,9 @@ jobs:
   build:
     runs-on: windows-2022
     environment: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'production' }}
+    env:
+      PUBLIC_RELEASE_REPOSITORY: ${{ vars.PUBLIC_RELEASE_REPOSITORY }}
+      PUBLIC_RELEASE_TOKEN_AVAILABLE: ${{ secrets.PUBLIC_RELEASE_TOKEN != '' }}
 
     defaults:
       run:
@@ -319,16 +322,16 @@ jobs:
             publish/output/SHA256SUMS
 
       - name: Checkout public release repository
-        if: ${{ vars.PUBLIC_RELEASE_REPOSITORY != '' }}
+        if: ${{ env.PUBLIC_RELEASE_REPOSITORY != '' && env.PUBLIC_RELEASE_TOKEN_AVAILABLE == 'true' }}
         uses: actions/checkout@v4
         with:
-          repository: ${{ vars.PUBLIC_RELEASE_REPOSITORY }}
+          repository: ${{ env.PUBLIC_RELEASE_REPOSITORY }}
           token: ${{ secrets.PUBLIC_RELEASE_TOKEN }}
           path: public-release-repo
 
       - name: Resolve public release target
         id: public_release_target
-        if: ${{ vars.PUBLIC_RELEASE_REPOSITORY != '' }}
+        if: ${{ env.PUBLIC_RELEASE_REPOSITORY != '' && env.PUBLIC_RELEASE_TOKEN_AVAILABLE == 'true' }}
         run: |
           $repo = Join-Path $env:GITHUB_WORKSPACE "public-release-repo"
           Set-Location -LiteralPath $repo
@@ -348,8 +351,13 @@ jobs:
           Write-Host "Public release target branch: $branch"
           Write-Host "Public release target sha: $head"
 
+      - name: Warn about public release fallback
+        if: ${{ env.PUBLIC_RELEASE_REPOSITORY != '' && env.PUBLIC_RELEASE_TOKEN_AVAILABLE != 'true' }}
+        run: |
+          Write-Warning "PUBLIC_RELEASE_REPOSITORY is set but PUBLIC_RELEASE_TOKEN is unavailable. Uploading Windows packages to the current repository release instead."
+
       - name: Upload packages to current repository release
-        if: ${{ vars.PUBLIC_RELEASE_REPOSITORY == '' }}
+        if: ${{ env.PUBLIC_RELEASE_REPOSITORY == '' || env.PUBLIC_RELEASE_TOKEN_AVAILABLE != 'true' }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.tag }}
@@ -361,10 +369,10 @@ jobs:
             publish/output/SHA256SUMS
 
       - name: Upload packages to public release repository
-        if: ${{ vars.PUBLIC_RELEASE_REPOSITORY != '' }}
+        if: ${{ env.PUBLIC_RELEASE_REPOSITORY != '' && env.PUBLIC_RELEASE_TOKEN_AVAILABLE == 'true' }}
         uses: softprops/action-gh-release@v2
         with:
-          repository: ${{ vars.PUBLIC_RELEASE_REPOSITORY }}
+          repository: ${{ env.PUBLIC_RELEASE_REPOSITORY }}
           token: ${{ secrets.PUBLIC_RELEASE_TOKEN }}
           tag_name: ${{ steps.version.outputs.tag }}
           target_commitish: ${{ steps.public_release_target.outputs.target_commitish }}
