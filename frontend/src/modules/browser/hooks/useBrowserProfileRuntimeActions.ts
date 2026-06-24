@@ -48,6 +48,10 @@ const updatePendingIds = (
   })
 }
 
+const formatLocalInstanceMarker = (index: number, profileName?: string, profileId?: string) => (
+  `[Trace #${String(index).padStart(2, '0')}] ${profileName || profileId || 'Instance'}`
+)
+
 export function useBrowserProfileRuntimeActions({
   profiles,
   proxies,
@@ -91,7 +95,19 @@ export function useBrowserProfileRuntimeActions({
       }
 
       const startedProfile = await startBrowserInstance(profileId, preferredMarkerIndex)
-      mergeProfileState(startedProfile)
+      const markerIndex = preferredMarkerIndex && preferredMarkerIndex > 0
+        ? preferredMarkerIndex
+        : Number(startedProfile?.instanceMarkerIndex || 0)
+      mergeProfileState(startedProfile
+        ? {
+          ...startedProfile,
+          running: true,
+          instanceMarkerIndex: markerIndex || startedProfile.instanceMarkerIndex,
+          instanceMarker: markerIndex > 0
+            ? formatLocalInstanceMarker(markerIndex, startedProfile.profileName || profile?.profileName, profileId)
+            : startedProfile.instanceMarker,
+        }
+        : startedProfile)
       if (startedProfile?.running && !startedProfile.debugReady && startedProfile.runtimeWarning) {
         toast.warning(startedProfile.runtimeWarning)
       } else {
@@ -115,7 +131,9 @@ export function useBrowserProfileRuntimeActions({
     updatePendingIds(setStoppingIds, profileId, true)
     try {
       const stoppedProfile = await stopBrowserInstance(profileId)
-      mergeProfileState(stoppedProfile)
+      mergeProfileState(stoppedProfile
+        ? { ...stoppedProfile, running: false, debugReady: false, instanceMarkerIndex: 0, instanceMarker: '' }
+        : stoppedProfile)
       toast.success('实例已停止')
       await loadProfiles({ silent: true, syncRuntimeState: true })
     } catch (error: unknown) {

@@ -41,6 +41,10 @@ const updatePendingIds = (
   })
 }
 
+const formatLocalInstanceMarker = (index: number, profileName?: string, profileId?: string) => (
+  `[Trace #${String(index).padStart(2, '0')}] ${profileName || profileId || 'Instance'}`
+)
+
 export function useBrowserProfileBatchActions({
   profiles,
   filteredProfiles,
@@ -115,8 +119,21 @@ export function useBrowserProfileBatchActions({
       if (!profile || profile.running) continue
       updatePendingIds(setStartingIds, id, true)
       try {
-        const startedProfile = await startBrowserInstance(id, getPreferredMarkerIndex?.(id))
-        mergeProfileState(startedProfile)
+        const preferredMarkerIndex = getPreferredMarkerIndex?.(id)
+        const startedProfile = await startBrowserInstance(id, preferredMarkerIndex)
+        const markerIndex = preferredMarkerIndex && preferredMarkerIndex > 0
+          ? preferredMarkerIndex
+          : Number(startedProfile?.instanceMarkerIndex || 0)
+        mergeProfileState(startedProfile
+          ? {
+            ...startedProfile,
+            running: true,
+            instanceMarkerIndex: markerIndex || startedProfile.instanceMarkerIndex,
+            instanceMarker: markerIndex > 0
+              ? formatLocalInstanceMarker(markerIndex, startedProfile.profileName || profile.profileName, id)
+              : startedProfile.instanceMarker,
+          }
+          : startedProfile)
         success++
       } catch (error: unknown) {
         const feedback = resolveActionFeedback(error, '实例启动失败')
@@ -160,7 +177,9 @@ export function useBrowserProfileBatchActions({
       updatePendingIds(setStoppingIds, id, true)
       try {
         const stoppedProfile = await stopBrowserInstance(id)
-        mergeProfileState(stoppedProfile)
+        mergeProfileState(stoppedProfile
+          ? { ...stoppedProfile, running: false, debugReady: false, instanceMarkerIndex: 0, instanceMarker: '' }
+          : stoppedProfile)
         success++
       } catch {
         failed++

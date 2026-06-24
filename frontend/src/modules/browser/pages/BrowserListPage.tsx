@@ -61,16 +61,22 @@ const parseInstanceMarkerLabelIndex = (label?: string) => {
   return match ? Number(match[1]) : 0
 }
 
-const buildVisibleInstanceMarkerLabels = (profiles: BrowserProfile[], allProfiles: BrowserProfile[]) => {
-  const hasRunningProfiles = allProfiles.some(profile => profile.running)
+const buildVisibleInstanceMarkerLabels = (profiles: BrowserProfile[], allProfiles: BrowserProfile[], reservedRuntimeMarkers: Record<string, number> = {}) => {
+  const hasReservedRuntimeMarkers = Object.values(reservedRuntimeMarkers).some(index => index > 0)
+  const hasRunningProfiles = hasReservedRuntimeMarkers || allProfiles.some(profile => profile.running)
   if (!hasRunningProfiles) {
     return new Map(profiles.map((profile, index) => [profile.profileId, formatInstanceMarkerIndex(index + 1)]))
   }
 
   const reservedMarkers = new Set<number>()
+  Object.values(reservedRuntimeMarkers).forEach(index => {
+    if (index > 0) {
+      reservedMarkers.add(index)
+    }
+  })
   allProfiles.forEach(profile => {
     if (!profile.running) return
-    const marker = parseInstanceMarkerIndex(profile)
+    const marker = reservedRuntimeMarkers[profile.profileId] || parseInstanceMarkerIndex(profile)
     if (marker > 0) {
       reservedMarkers.add(marker)
     }
@@ -87,7 +93,7 @@ const buildVisibleInstanceMarkerLabels = (profiles: BrowserProfile[], allProfile
   }
 
   return new Map(profiles.map(profile => {
-    const originalMarker = parseInstanceMarkerIndex(profile)
+    const originalMarker = reservedRuntimeMarkers[profile.profileId] || parseInstanceMarkerIndex(profile)
     const marker = profile.running && originalMarker > 0
       ? originalMarker
       : availableMarkers[nextAvailableIndex++] || originalMarker
@@ -165,6 +171,7 @@ export function BrowserListPage() {
   const [pageSize, setPageSizeState] = useState(readStoredBrowserListPageSize)
   const [sortColumn, setSortColumn] = useState<string>()
   const [sortOrder, setSortOrder] = useState<SortOrder>()
+  const [reservedRuntimeMarkers, setReservedRuntimeMarkers] = useState<Record<string, number>>({})
 
   const setPageSize = useCallback((nextPageSize: number) => {
     const normalized = normalizeBrowserListPageSize(nextPageSize)
@@ -193,6 +200,28 @@ export function BrowserListPage() {
     loadCores,
     loadProxies,
   } = useBrowserListData({ setStartingIds, setStoppingIds })
+
+  useEffect(() => {
+    setReservedRuntimeMarkers(prev => {
+      let changed = false
+      const next = { ...prev }
+      profiles.forEach(profile => {
+        if (!profile.running) {
+          if (next[profile.profileId]) {
+            delete next[profile.profileId]
+            changed = true
+          }
+          return
+        }
+        const marker = parseInstanceMarkerIndex(profile)
+        if (marker > 0 && next[profile.profileId] !== marker) {
+          next[profile.profileId] = marker
+          changed = true
+        }
+      })
+      return changed ? next : prev
+    })
+  }, [profiles])
 
   const {
     settingsModalOpen,
@@ -391,16 +420,32 @@ export function BrowserListPage() {
     sortColumn,
     sortOrder,
   }), [profiles, filters, defaultCore, cores, profileOrder, sortColumn, sortOrder])
-  const instanceMarkerLabels = useMemo(() => buildVisibleInstanceMarkerLabels(filteredProfiles, profiles), [filteredProfiles, profiles])
-  const getVisibleInstanceMarkerIndex = useCallback((profileId: string) => (
-    parseInstanceMarkerLabelIndex(instanceMarkerLabels.get(profileId))
-  ), [instanceMarkerLabels])
   const totalPages = Math.max(1, Math.ceil(filteredProfiles.length / pageSize))
   const pagedProfiles = useMemo(() => {
     const safePage = Math.min(Math.max(1, currentPage), totalPages)
     const start = (safePage - 1) * pageSize
     return filteredProfiles.slice(start, start + pageSize)
   }, [currentPage, filteredProfiles, pageSize, totalPages])
+  const instanceMarkerLabels = useMemo(() => buildVisibleInstanceMarkerLabels(pagedProfiles, profiles, reservedRuntimeMarkers), [pagedProfiles, profiles, reservedRuntimeMarkers])
+  const fallbackInstanceMarkerLabels = useMemo(() => buildVisibleInstanceMarkerLabels(filteredProfiles, profiles, reservedRuntimeMarkers), [filteredProfiles, profiles, reservedRuntimeMarkers])
+  const getVisibleInstanceMarkerIndex = useCallback((profileId: string) => (
+    parseInstanceMarkerLabelIndex(instanceMarkerLabels.get(profileId) || fallbackInstanceMarkerLabels.get(profileId))
+  ), [fallbackInstanceMarkerLabels, instanceMarkerLabels])
+  const handleStartWithReservedMarker = useCallback((profileId: string, preferredMarkerIndex?: number) => {
+    if (preferredMarkerIndex && preferredMarkerIndex > 0) {
+      setReservedRuntimeMarkers(prev => ({ ...prev, [profileId]: preferredMarkerIndex }))
+    }
+    void handleStart(profileId, preferredMarkerIndex)
+  }, [handleStart])
+  const handleStopWithReleasedMarker = useCallback((profileId: string) => {
+    setReservedRuntimeMarkers(prev => {
+      if (!prev[profileId]) return prev
+      const next = { ...prev }
+      delete next[profileId]
+      return next
+    })
+    void handleStop(profileId)
+  }, [handleStop])
 
   useEffect(() => {
     setCurrentPage(1)
@@ -613,8 +658,8 @@ export function BrowserListPage() {
             preferredMarkerIndex={getVisibleInstanceMarkerIndex(record.profileId)}
             exportCookieTitle={exportCookieTitle}
             clearCookieTitle={getCookieActionTitle(record, 'clear')}
-            onStart={handleStart}
-            onStop={handleStop}
+            onStart={handleStartWithReservedMarker}
+            onStop={handleStopWithReleasedMarker}
             onSwitchProxyNow={handleSwitchProxyNow}
             onPinCenter={handlePinCenter}
             onRestart={handleRestart}
@@ -818,8 +863,8 @@ export function BrowserListPage() {
                         preferredMarkerIndex={getVisibleInstanceMarkerIndex(record.profileId)}
                         exportCookieTitle={exportCookieTitle}
                         clearCookieTitle={getCookieActionTitle(record, 'clear')}
-                        onStart={handleStart}
-                        onStop={handleStop}
+                        onStart={handleStartWithReservedMarker}
+                        onStop={handleStopWithReleasedMarker}
                         onSwitchProxyNow={handleSwitchProxyNow}
                         onPinCenter={handlePinCenter}
                         onRestart={handleRestart}
