@@ -17,10 +17,7 @@ export interface AppSettings {
   autoSaveInterval: number
   enableAutoUpdate: boolean
 
-  // 高级设置
-  maxUploadSize: number
-  sessionTimeout: number
-  cacheEnabled: boolean
+  // 日志设置
   logLevel: 'debug' | 'info' | 'warn' | 'error'
 
   // 运行时设置
@@ -38,10 +35,7 @@ export const defaultSettings: AppSettings = {
   enableAutoSave: true,
   autoSaveInterval: 30,
   enableAutoUpdate: true,
-  maxUploadSize: 10,
-  sessionTimeout: 30,
-  cacheEnabled: true,
-  logLevel: 'info',
+  logLevel: 'error',
   maxMemoryMB: 1024,
   gcPercent: 100,
 }

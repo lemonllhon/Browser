@@ -1,5 +1,7 @@
 package backend
 
+import "ant-chrome/backend/internal/browser"
+
 const browserDefaultsUpdatedEvent = "browser:defaults:updated"
 const browserSettingsUpdatedEvent = "browser:settings:updated"
 const browserCoresUpdatedEvent = "browser:cores:updated"
@@ -22,18 +24,27 @@ func (a *App) emitBrowserSettingsUpdated() {
 }
 
 func (a *App) emitBrowserCoresUpdated() {
+	if a != nil {
+		a.invalidateBrowserDataCache(browserDataDomainCores)
+	}
 	if a != nil && a.ctx != nil {
 		a.emitEvent(browserCoresUpdatedEvent, a.browserDataVersionPayload(browserDataDomainCores, nil, nil))
 	}
 }
 
 func (a *App) emitBrowserProxiesUpdated() {
+	if a != nil {
+		a.invalidateBrowserDataCache(browserDataDomainProxies)
+	}
 	if a != nil && a.ctx != nil {
 		a.emitEvent(browserProxiesUpdatedEvent, a.browserDataVersionPayload(browserDataDomainProxies, nil, nil))
 	}
 }
 
 func (a *App) emitBrowserExtensionsUpdated() {
+	if a != nil {
+		a.invalidateBrowserDataCache(browserDataDomainExtensions)
+	}
 	if a != nil && a.ctx != nil {
 		a.emitEvent(browserExtensionsUpdatedEvent, a.browserDataVersionPayload(browserDataDomainExtensions, nil, nil))
 	}
@@ -62,5 +73,30 @@ func (a *App) emitBrowserSnapshotsUpdated(profileId string) {
 func (a *App) emitBrowserLogsUpdated() {
 	if a != nil && a.ctx != nil {
 		a.emitEvent(browserLogsUpdatedEvent, a.browserDataVersionPayload(browserDataDomainLogs, nil, nil))
+	}
+}
+
+func (a *App) invalidateBrowserDataCache(domain string) {
+	if a == nil || a.browserMgr == nil {
+		return
+	}
+	switch domain {
+	case browserDataDomainProfiles:
+		invalidateDAO(a.browserMgr.ProfileDAO)
+	case browserDataDomainGroups:
+		invalidateDAO(a.browserMgr.GroupDAO)
+		invalidateDAO(a.browserMgr.ProfileDAO)
+	case browserDataDomainProxies:
+		invalidateDAO(a.browserMgr.ProxyDAO)
+	case browserDataDomainCores:
+		invalidateDAO(a.browserMgr.CoreDAO)
+	case browserDataDomainExtensions:
+		invalidateDAO(a.browserMgr.ExtensionDAO)
+	}
+}
+
+func invalidateDAO(value interface{}) {
+	if cache, ok := value.(browser.CacheInvalidator); ok {
+		cache.InvalidateCache()
 	}
 }

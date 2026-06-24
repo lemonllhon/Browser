@@ -568,52 +568,21 @@ export function SettingsPage() {
           
           <div className="h-px bg-[var(--color-border-muted)]" />
           
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm font-medium text-[var(--color-text-primary)]">启用缓存</p>
-              <p className="text-xs text-[var(--color-text-muted)] mt-0.5">缓存数据以提高性能</p>
-            </div>
-            <Switch
-              checked={settings.cacheEnabled}
-              onChange={v => handleChange('cacheEnabled', v)}
-            />
+          <div className="pl-4 border-l-2 border-[var(--color-border-muted)]">
+            <FormItem label="日志级别">
+              <Select
+                value={settings.logLevel}
+                disabled
+                options={[
+                  { value: 'error', label: 'Error' },
+                ]}
+                className="max-w-[160px]"
+              />
+              <p className="mt-1 text-xs text-[var(--color-text-muted)]">
+                仅错误日志会写入 logs/app.log，日志查看页只展示运行日志。
+              </p>
+            </FormItem>
           </div>
-        </div>
-      </Card>
-
-      {/* 高级设置 */}
-      <Card title="高级设置" subtitle="高级配置选项">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          <FormItem label="最大上传大小（MB）">
-            <Input
-              type="number"
-              value={settings.maxUploadSize}
-              onChange={e => handleChange('maxUploadSize', parseInt(e.target.value) || 10)}
-              min={1}
-              max={100}
-            />
-          </FormItem>
-          <FormItem label="会话超时（分钟）">
-            <Input
-              type="number"
-              value={settings.sessionTimeout}
-              onChange={e => handleChange('sessionTimeout', parseInt(e.target.value) || 30)}
-              min={5}
-              max={120}
-            />
-          </FormItem>
-          <FormItem label="日志级别">
-            <Select
-              value={settings.logLevel}
-              onChange={e => handleChange('logLevel', e.target.value as AppSettings['logLevel'])}
-              options={[
-                { value: 'debug', label: 'Debug' },
-                { value: 'info', label: 'Info' },
-                { value: 'warn', label: 'Warning' },
-                { value: 'error', label: 'Error' },
-              ]}
-            />
-          </FormItem>
         </div>
       </Card>
 

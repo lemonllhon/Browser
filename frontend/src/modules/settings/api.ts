@@ -127,10 +127,15 @@ export async function resetSettings(): Promise<AppSettings> {
 }
 
 function normalizeImmutableAppInfo(settings: AppSettings): AppSettings {
+  const cleanSettings = { ...settings } as AppSettings & Record<string, unknown>
+  delete cleanSettings.maxUploadSize
+  delete cleanSettings.sessionTimeout
+  delete cleanSettings.cacheEnabled
   return {
-    ...settings,
+    ...cleanSettings,
     appName: defaultSettings.appName,
     appDescription: defaultSettings.appDescription,
+    logLevel: 'error',
   }
 }
 

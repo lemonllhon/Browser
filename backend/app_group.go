@@ -129,7 +129,7 @@ func (a *App) MoveInstancesToGroup(profileIds []string, groupId string) error {
 	if err := a.validateProfileGroupID(groupId); err != nil {
 		return err
 	}
-	dao, ok := a.browserMgr.ProfileDAO.(*browser.SQLiteProfileDAO)
+	dao, ok := a.browserMgr.ProfileDAO.(browser.ProfileBatchMover)
 	if !ok {
 		return fmt.Errorf("ProfileDAO 不支持批量移动")
 	}
@@ -195,12 +195,18 @@ func (a *App) syncProfilesMovedFromDeletedGroup(deletedGroupId, parentGroupId st
 }
 
 func (a *App) emitGroupDataUpdated() {
+	if a != nil {
+		a.invalidateBrowserDataCache(browserDataDomainGroups)
+	}
 	if a != nil && a.ctx != nil {
 		a.emitEvent("browser:groups:updated", a.browserDataVersionPayload(browserDataDomainGroups, nil, nil))
 	}
 }
 
 func (a *App) emitProfileDataUpdated() {
+	if a != nil {
+		a.invalidateBrowserDataCache(browserDataDomainProfiles)
+	}
 	if a != nil && a.ctx != nil {
 		a.emitEvent("browser:profiles:updated", a.browserDataVersionPayload(browserDataDomainProfiles, nil, nil))
 	}

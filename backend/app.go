@@ -37,6 +37,11 @@ const (
 type App struct {
 	ctx                context.Context
 	config             *config.Config
+	configReloadMu     sync.Mutex
+	configReloadPath   string
+	configReloadMod    time.Time
+	configReloadSize   int64
+	configReloadCheck  time.Time
 	db                 *database.DB
 	interceptor        *logger.MethodInterceptor
 	browserMgr         *browser.Manager
@@ -219,6 +224,9 @@ func (a *App) startup(ctx context.Context) {
 		cfg = config.DefaultConfig()
 	}
 	a.config = cfg
+	if info, statErr := os.Stat(a.resolveAppPath("config.yaml")); statErr == nil {
+		a.markConfigReloadChecked(a.resolveAppPath("config.yaml"), info.ModTime(), info.Size(), time.Now())
+	}
 	a.applyRuntimeConfig(cfg.Runtime)
 
 	logConfig := logger.LoggerConfig{
@@ -295,12 +303,12 @@ func (a *App) startup(ctx context.Context) {
 
 	// 注入 DAO（必须在 InitData 之前）
 	conn := db.GetConn()
-	a.browserMgr.ProfileDAO = browser.NewSQLiteProfileDAO(conn)
-	a.browserMgr.ProxyDAO = browser.NewSQLiteProxyDAO(conn)
-	a.browserMgr.CoreDAO = browser.NewSQLiteCoreDAO(conn)
+	a.browserMgr.ProfileDAO = browser.NewCachedProfileDAO(browser.NewSQLiteProfileDAO(conn))
+	a.browserMgr.ProxyDAO = browser.NewCachedProxyDAO(browser.NewSQLiteProxyDAO(conn))
+	a.browserMgr.CoreDAO = browser.NewCachedCoreDAO(browser.NewSQLiteCoreDAO(conn))
 	a.browserMgr.BookmarkDAO = browser.NewSQLiteBookmarkDAO(conn)
-	a.browserMgr.GroupDAO = browser.NewSQLiteGroupDAO(conn)
-	a.browserMgr.ExtensionDAO = browser.NewSQLiteExtensionDAO(conn)
+	a.browserMgr.GroupDAO = browser.NewCachedGroupDAO(browser.NewSQLiteGroupDAO(conn))
+	a.browserMgr.ExtensionDAO = browser.NewCachedExtensionDAO(browser.NewSQLiteExtensionDAO(conn))
 	a.rpaDAO = rpa.NewSQLiteDAO(conn)
 
 	// 一次性迁移：若 SQLite 表为空则从旧文件导入
@@ -518,16 +526,37 @@ func (a *App) refreshConfigCacheFromDiskIfPresent() error {
 		return nil
 	}
 	configPath := a.resolveAppPath("config.yaml")
-	if _, err := os.Stat(configPath); err != nil {
+	now := time.Now()
+	a.configReloadMu.Lock()
+	if a.configReloadPath == configPath && !a.configReloadCheck.IsZero() && now.Sub(a.configReloadCheck) < 750*time.Millisecond {
+		a.configReloadMu.Unlock()
+		return nil
+	}
+	a.configReloadMu.Unlock()
+
+	info, err := os.Stat(configPath)
+	if err != nil {
 		if os.IsNotExist(err) {
+			a.markConfigReloadChecked(configPath, time.Time{}, 0, now)
 			return nil
 		}
 		return fmt.Errorf("检查配置文件失败: %w", err)
 	}
+	modTime := info.ModTime()
+	size := info.Size()
+	a.configReloadMu.Lock()
+	if a.configReloadPath == configPath && a.configReloadMod.Equal(modTime) && a.configReloadSize == size {
+		a.configReloadCheck = now
+		a.configReloadMu.Unlock()
+		return nil
+	}
+	a.configReloadMu.Unlock()
+
 	cfg, err := LoadConfig(configPath)
 	if err != nil {
 		return fmt.Errorf("重载配置文件失败: %w", err)
 	}
+	a.markConfigReloadChecked(configPath, modTime, size, now)
 	a.config = cfg
 	if a.browserMgr != nil {
 		a.browserMgr.Config = cfg
@@ -535,6 +564,18 @@ func (a *App) refreshConfigCacheFromDiskIfPresent() error {
 		a.loadProxies()
 	}
 	return nil
+}
+
+func (a *App) markConfigReloadChecked(path string, modTime time.Time, size int64, checkedAt time.Time) {
+	if a == nil {
+		return
+	}
+	a.configReloadMu.Lock()
+	a.configReloadPath = path
+	a.configReloadMod = modTime
+	a.configReloadSize = size
+	a.configReloadCheck = checkedAt
+	a.configReloadMu.Unlock()
 }
 
 func (a *App) applyRuntimeConfig(cfg config.RuntimeConfig) {

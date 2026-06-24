@@ -436,8 +436,11 @@ func (l *Logger) writeEntry(entry *LogEntry) {
 		return
 	}
 
-	// 写入所有写入器
+	// 写入所有写入器。磁盘日志只保留 ERROR，避免普通运行日志长期占用文件空间。
 	for _, writer := range writers {
+		if writer == fileWriter && entry.Level < ERROR {
+			continue
+		}
 		if err := writer.Write(entry); err != nil {
 			// 如果是文件写入器失败，标记并回退到控制台
 			if writer == fileWriter {
