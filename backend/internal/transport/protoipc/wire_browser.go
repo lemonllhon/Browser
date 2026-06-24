@@ -463,7 +463,7 @@ func DecodeBrowserInstanceProfileRequest(payload []byte) (BrowserInstanceProfile
 			result.ProfileID = text
 			return err
 		case 2:
-			number, err := consumeInt32Value(wireType, value)
+			number, err := consumeVarintValue(wireType, value)
 			result.PreferredMarkerIndex = int32(number)
 			return err
 		default:
