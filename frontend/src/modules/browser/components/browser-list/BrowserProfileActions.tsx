@@ -17,9 +17,10 @@ interface BrowserProfileActionsProps {
   canExportCookies: boolean
   canClearCookies: boolean
   showKeywordsAction: boolean
+  preferredMarkerIndex?: number
   exportCookieTitle: string
   clearCookieTitle: string
-  onStart: (profileId: string) => void
+  onStart: (profileId: string, preferredMarkerIndex?: number) => void
   onStop: (profileId: string) => void
   onSwitchProxyNow: (profileId: string) => void
   onPinCenter: (profileId: string) => void
@@ -45,6 +46,7 @@ export function BrowserProfileActions({
   canExportCookies,
   canClearCookies,
   showKeywordsAction,
+  preferredMarkerIndex,
   exportCookieTitle,
   clearCookieTitle,
   onStart,
@@ -72,7 +74,7 @@ export function BrowserProfileActions({
           {!compact && (isStopping ? '停止中' : '停止')}
         </Button>
       ) : (
-        <Button size="sm" className={actionClass} onClick={() => onStart(record.profileId)} title={disabledBySync ? '同步状态下无法修改主控窗口' : (isStarting ? '启动中' : '启动')} loading={isStarting} disabled={disabledBySync}>
+        <Button size="sm" className={actionClass} onClick={() => onStart(record.profileId, preferredMarkerIndex)} title={disabledBySync ? '同步状态下无法修改主控窗口' : (isStarting ? '启动中' : '启动')} loading={isStarting} disabled={disabledBySync}>
           {!isStarting && <Play className={`${iconClass} fill-current`} />}
           {!compact && (isStarting ? '启动中' : '启动')}
         </Button>

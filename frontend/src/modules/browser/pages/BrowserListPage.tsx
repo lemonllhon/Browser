@@ -56,35 +56,36 @@ const formatInstanceMarkerIndex = (index: number) => (
   index > 0 ? `#${String(index).padStart(2, '0')}` : '-'
 )
 
-const buildVisibleInstanceMarkerLabels = (profiles: BrowserProfile[]) => {
-  const hasRunningProfiles = profiles.some(profile => profile.running)
+const parseInstanceMarkerLabelIndex = (label?: string) => {
+  const match = String(label || '').match(/#?(\d{1,3})/)
+  return match ? Number(match[1]) : 0
+}
+
+const buildVisibleInstanceMarkerLabels = (profiles: BrowserProfile[], allProfiles: BrowserProfile[]) => {
+  const hasRunningProfiles = allProfiles.some(profile => profile.running)
   if (!hasRunningProfiles) {
     return new Map(profiles.map((profile, index) => [profile.profileId, formatInstanceMarkerIndex(index + 1)]))
   }
 
-  const markerValues = profiles
-    .map(parseInstanceMarkerIndex)
-    .filter(value => value > 0)
-    .sort((left, right) => left - right)
-  const reservedRunningValues = new Map<number, number>()
-  profiles.forEach(profile => {
+  const reservedMarkers = new Set<number>()
+  allProfiles.forEach(profile => {
     if (!profile.running) return
     const marker = parseInstanceMarkerIndex(profile)
     if (marker > 0) {
-      reservedRunningValues.set(marker, (reservedRunningValues.get(marker) || 0) + 1)
+      reservedMarkers.add(marker)
     }
-  })
-  const availableMarkers: number[] = []
-  markerValues.forEach(marker => {
-    const reservedCount = reservedRunningValues.get(marker) || 0
-    if (reservedCount > 0) {
-      reservedRunningValues.set(marker, reservedCount - 1)
-      return
-    }
-    availableMarkers.push(marker)
   })
 
+  let nextMarker = 1
   let nextAvailableIndex = 0
+  const availableMarkers: number[] = []
+  while (availableMarkers.length < profiles.length) {
+    if (!reservedMarkers.has(nextMarker)) {
+      availableMarkers.push(nextMarker)
+    }
+    nextMarker += 1
+  }
+
   return new Map(profiles.map(profile => {
     const originalMarker = parseInstanceMarkerIndex(profile)
     const marker = profile.running && originalMarker > 0
@@ -390,7 +391,10 @@ export function BrowserListPage() {
     sortColumn,
     sortOrder,
   }), [profiles, filters, defaultCore, cores, profileOrder, sortColumn, sortOrder])
-  const instanceMarkerLabels = useMemo(() => buildVisibleInstanceMarkerLabels(filteredProfiles), [filteredProfiles])
+  const instanceMarkerLabels = useMemo(() => buildVisibleInstanceMarkerLabels(filteredProfiles, profiles), [filteredProfiles, profiles])
+  const getVisibleInstanceMarkerIndex = useCallback((profileId: string) => (
+    parseInstanceMarkerLabelIndex(instanceMarkerLabels.get(profileId))
+  ), [instanceMarkerLabels])
   const totalPages = Math.max(1, Math.ceil(filteredProfiles.length / pageSize))
   const pagedProfiles = useMemo(() => {
     const safePage = Math.min(Math.max(1, currentPage), totalPages)
@@ -441,6 +445,7 @@ export function BrowserListPage() {
     mergeProfileState,
     loadProfiles,
     setOpError,
+    getPreferredMarkerIndex: getVisibleInstanceMarkerIndex,
   })
 
   const getProxyDisplayName = (profile: BrowserProfile) => getBrowserProfileProxyDisplayName(profile, proxies)
@@ -605,6 +610,7 @@ export function BrowserListPage() {
             canExportCookies={canExportCookies}
             canClearCookies={canClearCookies}
             showKeywordsAction={showKeywords}
+            preferredMarkerIndex={getVisibleInstanceMarkerIndex(record.profileId)}
             exportCookieTitle={exportCookieTitle}
             clearCookieTitle={getCookieActionTitle(record, 'clear')}
             onStart={handleStart}
@@ -809,6 +815,7 @@ export function BrowserListPage() {
                         canExportCookies={canExportCookies}
                         canClearCookies={canClearCookies}
                         showKeywordsAction={showKeywords}
+                        preferredMarkerIndex={getVisibleInstanceMarkerIndex(record.profileId)}
                         exportCookieTitle={exportCookieTitle}
                         clearCookieTitle={getCookieActionTitle(record, 'clear')}
                         onStart={handleStart}

@@ -164,8 +164,8 @@ export async function copyBrowserProfile(profileId: string, newName: string): Pr
   return decodeBrowserProfileResponse(payload).profile
 }
 
-export async function startBrowserInstance(profileId: string): Promise<ProtoBrowserProfile | null> {
-  const payload = await browserProtoClient.request(METHOD_BROWSER_INSTANCE_START, encodeBrowserInstanceProfileRequest({ profileId }))
+export async function startBrowserInstance(profileId: string, preferredMarkerIndex?: number): Promise<ProtoBrowserProfile | null> {
+  const payload = await browserProtoClient.request(METHOD_BROWSER_INSTANCE_START, encodeBrowserInstanceProfileRequest({ profileId, preferredMarkerIndex }))
   return decodeBrowserProfileResponse(payload).profile
 }
 
@@ -300,8 +300,11 @@ export function encodeBrowserProfileCopyRequest(message: { profileId: string; ne
   ])
 }
 
-export function encodeBrowserInstanceProfileRequest(message: { profileId: string }): Uint8Array {
-  return concatBytes([encodeStringField(1, message.profileId)])
+export function encodeBrowserInstanceProfileRequest(message: { profileId: string; preferredMarkerIndex?: number }): Uint8Array {
+  return concatBytes([
+    encodeStringField(1, message.profileId),
+    encodeInt32Field(2, message.preferredMarkerIndex ?? 0),
+  ])
 }
 
 export function encodeBrowserInstanceStartByCodeRequest(message: { code: string }): Uint8Array {

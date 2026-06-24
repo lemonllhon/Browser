@@ -92,11 +92,64 @@ func (a *App) browserInstanceIdentityMap() map[string]browserInstanceIdentity {
 }
 
 func (a *App) browserInstanceDisplayIndexLocked(profileId string) int {
+	if index := a.browserInstanceRuntimeMarkerIndex(profileId); index > 0 {
+		return index
+	}
 	indexes := a.browserInstanceDisplayIndexMapLocked()
 	if index := indexes[profileId]; index > 0 {
 		return index
 	}
 	return 1
+}
+
+func (a *App) browserInstanceRuntimeMarkerIndex(profileId string) int {
+	if a == nil {
+		return 0
+	}
+	profileId = strings.TrimSpace(profileId)
+	if profileId == "" {
+		return 0
+	}
+	a.instanceMarkerMu.Lock()
+	defer a.instanceMarkerMu.Unlock()
+	if a.instanceMarkers == nil {
+		return 0
+	}
+	return a.instanceMarkers[profileId]
+}
+
+func (a *App) setBrowserInstanceRuntimeMarkerIndex(profileId string, index int) {
+	if a == nil {
+		return
+	}
+	profileId = strings.TrimSpace(profileId)
+	a.instanceMarkerMu.Lock()
+	defer a.instanceMarkerMu.Unlock()
+	if profileId == "" || index <= 0 {
+		if a.instanceMarkers != nil {
+			delete(a.instanceMarkers, profileId)
+		}
+		return
+	}
+	if a.instanceMarkers == nil {
+		a.instanceMarkers = make(map[string]int)
+	}
+	a.instanceMarkers[profileId] = index
+}
+
+func (a *App) clearBrowserInstanceRuntimeMarkerIndex(profileId string) {
+	if a == nil {
+		return
+	}
+	profileId = strings.TrimSpace(profileId)
+	if profileId == "" {
+		return
+	}
+	a.instanceMarkerMu.Lock()
+	defer a.instanceMarkerMu.Unlock()
+	if a.instanceMarkers != nil {
+		delete(a.instanceMarkers, profileId)
+	}
 }
 
 func (a *App) browserInstanceDisplayIndexMapLocked() map[string]int {

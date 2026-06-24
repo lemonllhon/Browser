@@ -1,9 +1,7 @@
 package backend
 
 import (
-	"ant-chrome/backend/internal/browser"
 	"ant-chrome/backend/internal/config"
-	"ant-chrome/backend/internal/logger"
 	"ant-chrome/backend/internal/proxy"
 	"encoding/json"
 	"strings"
@@ -13,53 +11,8 @@ import (
 const proxyIPHealthFreshFor = 30 * time.Minute
 
 func (a *App) prepareProfileProxyForLaunch(profile *BrowserProfile, proxies []BrowserProxy) {
-	if a == nil || profile == nil || profile.AutoProxySwitchEnabled {
-		return
-	}
-	proxyID := strings.TrimSpace(profile.ProxyId)
-	if proxyID == "" {
-		return
-	}
-	current, ok := findBrowserProxyByID(proxies, proxyID)
-	if !ok || isDirectBrowserProxy(current) {
-		return
-	}
-
-	if !isBrowserProxyKnownFailed(current) {
-		return
-	}
-
-	replacement, ok := chooseProxyLaunchFailover(current, proxies)
-	if !ok {
-		return
-	}
-	if !browser.BindProfileToProxy(profile, replacement, true) {
-		return
-	}
-	profile.UpdatedAt = time.Now().Format(time.RFC3339)
-	persistProfile := profile
-	if a.browserMgr != nil {
-		a.browserMgr.Mutex.Lock()
-		if cached, ok := a.browserMgr.Profiles[profile.ProfileId]; ok && cached != nil {
-			_ = browser.BindProfileToProxy(cached, replacement, true)
-			cached.UpdatedAt = profile.UpdatedAt
-			snapshot := *cached
-			persistProfile = &snapshot
-		}
-		a.browserMgr.Mutex.Unlock()
-		if a.browserMgr.ProfileDAO != nil {
-			_ = a.browserMgr.ProfileDAO.Upsert(persistProfile)
-		} else {
-			_ = a.browserMgr.SaveProfiles()
-		}
-	}
-	logger.New("Browser").Warn("实例启动前代理节点已降级切换",
-		logger.F("profile_id", profile.ProfileId),
-		logger.F("failed_proxy_id", current.ProxyId),
-		logger.F("fallback_proxy_id", replacement.ProxyId),
-		logger.F("country", proxyLastKnownCountryCode(current)),
-	)
-	a.emitProfileDataUpdated()
+	// A manually selected proxy is a fixed binding. Startup must not silently
+	// replace it with another node; rotation/fallback belongs to auto-switch.
 }
 
 func (a *App) profileLaunchProxyCountry(profile *BrowserProfile, proxies []BrowserProxy) string {

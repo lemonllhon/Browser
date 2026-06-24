@@ -245,8 +245,8 @@ function isCloudProfileTransferProgress(progress: BrowserProfileBackupProgress):
 // Instance API
 // ============================================================================
 
-export async function startBrowserInstance(profileId: string): Promise<BrowserProfile | null> {
-  return await startBrowserInstanceProto(profileId)
+export async function startBrowserInstance(profileId: string, preferredMarkerIndex?: number): Promise<BrowserProfile | null> {
+  return await startBrowserInstanceProto(profileId, preferredMarkerIndex)
 }
 
 export async function startBrowserInstanceByCode(code: string): Promise<BrowserProfile | null> {

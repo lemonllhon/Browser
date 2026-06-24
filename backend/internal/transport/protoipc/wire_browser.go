@@ -126,7 +126,8 @@ type BrowserProfileResponse struct {
 }
 
 type BrowserInstanceProfileRequest struct {
-	ProfileID string
+	ProfileID            string
+	PreferredMarkerIndex int32
 }
 
 type BrowserInstanceStartByCodeRequest struct {
@@ -449,6 +450,7 @@ func DecodeBrowserProfileCopyRequest(payload []byte) (BrowserProfileCopyRequest,
 func EncodeBrowserInstanceProfileRequest(message BrowserInstanceProfileRequest) []byte {
 	var out []byte
 	out = appendStringField(out, 1, message.ProfileID)
+	out = appendInt32Field(out, 2, message.PreferredMarkerIndex)
 	return out
 }
 
@@ -459,6 +461,10 @@ func DecodeBrowserInstanceProfileRequest(payload []byte) (BrowserInstanceProfile
 		case 1:
 			text, err := consumeStringValue(wireType, value)
 			result.ProfileID = text
+			return err
+		case 2:
+			number, err := consumeInt32Value(wireType, value)
+			result.PreferredMarkerIndex = int32(number)
 			return err
 		default:
 			return nil

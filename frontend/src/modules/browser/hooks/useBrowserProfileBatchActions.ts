@@ -22,6 +22,7 @@ type UseBrowserProfileBatchActionsInput = {
   mergeProfileState: (profile: BrowserProfile | null | undefined) => void
   loadProfiles: () => Promise<BrowserProfile[] | void>
   setOpError: (message: string) => void
+  getPreferredMarkerIndex?: (profileId: string) => number
 }
 
 const updatePendingIds = (
@@ -50,6 +51,7 @@ export function useBrowserProfileBatchActions({
   mergeProfileState,
   loadProfiles,
   setOpError,
+  getPreferredMarkerIndex,
 }: UseBrowserProfileBatchActionsInput) {
   const [batchLoading, setBatchLoading] = useState(false)
   const [copyModal, setCopyModal] = useState<CopyModalState>({ open: false, profile: null })
@@ -113,7 +115,7 @@ export function useBrowserProfileBatchActions({
       if (!profile || profile.running) continue
       updatePendingIds(setStartingIds, id, true)
       try {
-        const startedProfile = await startBrowserInstance(id)
+        const startedProfile = await startBrowserInstance(id, getPreferredMarkerIndex?.(id))
         mergeProfileState(startedProfile)
         success++
       } catch (error: unknown) {

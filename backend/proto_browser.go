@@ -202,7 +202,7 @@ func (a *App) handleProtoBrowserInstanceStart(ctx context.Context, request proto
 		}
 	}
 
-	profile, err := a.BrowserInstanceStart(strings.TrimSpace(input.ProfileID))
+	profile, err := a.BrowserInstanceStartWithMarker(strings.TrimSpace(input.ProfileID), int(input.PreferredMarkerIndex))
 	if err != nil {
 		return nil, protoBrowserOperationError("启动浏览器实例失败", err)
 	}

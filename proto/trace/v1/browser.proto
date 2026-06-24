@@ -93,6 +93,7 @@ message BrowserProfileResponse {
 
 message BrowserInstanceProfileRequest {
   string profile_id = 1;
+  int32 preferred_marker_index = 2;
 }
 
 message BrowserInstanceStartByCodeRequest {

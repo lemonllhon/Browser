@@ -19,16 +19,21 @@ import (
 
 func (a *App) BrowserInstanceStart(profileId string) (*BrowserProfile, error) {
 	a.reconcileBrowserProfileRuntimeStates()
-	return a.browserInstanceStartInternal(profileId, nil, nil, false, false)
+	return a.browserInstanceStartInternal(profileId, nil, nil, false, false, 0)
+}
+
+func (a *App) BrowserInstanceStartWithMarker(profileId string, preferredMarkerIndex int) (*BrowserProfile, error) {
+	a.reconcileBrowserProfileRuntimeStates()
+	return a.browserInstanceStartInternal(profileId, nil, nil, false, false, preferredMarkerIndex)
 }
 
 // BrowserInstanceStartWithParams 通过额外参数启动实例（仅本次启动生效，不落库）
 func (a *App) BrowserInstanceStartWithParams(profileId string, extraLaunchArgs []string, startURLs []string, skipDefaultStartURLs bool) (*BrowserProfile, error) {
 	a.reconcileBrowserProfileRuntimeStates()
-	return a.browserInstanceStartInternal(profileId, extraLaunchArgs, startURLs, skipDefaultStartURLs, true)
+	return a.browserInstanceStartInternal(profileId, extraLaunchArgs, startURLs, skipDefaultStartURLs, true, 0)
 }
 
-func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []string, startURLs []string, skipDefaultStartURLs bool, preferVisibleWindow bool) (*BrowserProfile, error) {
+func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []string, startURLs []string, skipDefaultStartURLs bool, preferVisibleWindow bool, preferredMarkerIndex int) (*BrowserProfile, error) {
 	log := logger.New("Browser")
 	opLock := a.profileOperationLock(profileId)
 	opLock.Lock()
@@ -68,6 +73,9 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 			a.markProfileStoppedLocked(profileId, profile)
 		} else {
 			runningSnapshot := copyBrowserProfileSnapshot(profile)
+			if preferredMarkerIndex > 0 {
+				a.setBrowserInstanceRuntimeMarkerIndex(profileId, preferredMarkerIndex)
+			}
 			identity := a.browserInstanceIdentityLocked(profile)
 			a.browserMgr.Mutex.Unlock()
 
@@ -412,6 +420,9 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 			}
 			releaseSwitchBridge = false
 			releaseAuthProxyBridge = false
+			if preferredMarkerIndex > 0 {
+				a.setBrowserInstanceRuntimeMarkerIndex(profileId, preferredMarkerIndex)
+			}
 			startedSnapshot := copyBrowserProfileSnapshot(currentProfile)
 			identity := a.browserInstanceIdentityLocked(currentProfile)
 			a.browserMgr.Mutex.Unlock()
@@ -482,6 +493,9 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 		}
 		releaseSwitchBridge = false
 		releaseAuthProxyBridge = false
+		if preferredMarkerIndex > 0 {
+			a.setBrowserInstanceRuntimeMarkerIndex(profileId, preferredMarkerIndex)
+		}
 		profile = copyBrowserProfileSnapshot(currentProfile)
 		identity := a.browserInstanceIdentityLocked(currentProfile)
 		a.browserMgr.Mutex.Unlock()
@@ -606,10 +620,16 @@ func (a *App) BrowserInstanceRestart(profileId string) (*BrowserProfile, error) 
 	if err := a.ensureWindowSyncProfileMutable(profileId); err != nil {
 		return nil, err
 	}
+	preferredMarkerIndex := a.browserInstanceRuntimeMarkerIndex(profileId)
+	if preferredMarkerIndex <= 0 {
+		if identity, ok := a.browserInstanceIdentityForProfileID(profileId); ok {
+			preferredMarkerIndex = identity.Index
+		}
+	}
 	if _, err := a.BrowserInstanceStop(profileId); err != nil {
 		return nil, err
 	}
-	return a.BrowserInstanceStart(profileId)
+	return a.browserInstanceStartInternal(profileId, nil, nil, false, false, preferredMarkerIndex)
 }
 
 // BrowserProfileBatchSetTags 批量为实例设置标签（追加模式：将 tags 加入已有标签；replace 模式：直接替换）
@@ -1041,6 +1061,7 @@ func (a *App) markProfileStoppedLocked(profileId string, profile *BrowserProfile
 	a.releaseProfileClashBridge(profileId)
 	a.releaseProfileSwitchBridge(profileId)
 	a.releaseProfileAuthProxyBridge(profileId)
+	a.clearBrowserInstanceRuntimeMarkerIndex(profileId)
 	if a.launchServer != nil {
 		a.launchServer.ClearActiveProfile(profileId)
 	}

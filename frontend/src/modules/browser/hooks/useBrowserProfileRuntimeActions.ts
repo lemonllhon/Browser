@@ -76,7 +76,7 @@ export function useBrowserProfileRuntimeActions({
     setPendingStartId(null)
   }
 
-  const handleStart = async (profileId: string) => {
+  const handleStart = async (profileId: string, preferredMarkerIndex?: number) => {
     const profile = profiles.find(item => item.profileId === profileId)
     updatePendingIds(setStartingIds, profileId, true)
     try {
@@ -90,7 +90,7 @@ export function useBrowserProfileRuntimeActions({
         }
       }
 
-      const startedProfile = await startBrowserInstance(profileId)
+      const startedProfile = await startBrowserInstance(profileId, preferredMarkerIndex)
       mergeProfileState(startedProfile)
       if (startedProfile?.running && !startedProfile.debugReady && startedProfile.runtimeWarning) {
         toast.warning(startedProfile.runtimeWarning)

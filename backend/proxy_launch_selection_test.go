@@ -53,12 +53,12 @@ func TestChooseProxyLaunchFailoverUsesLastKnownCountryOnFailedHealth(t *testing.
 	}
 }
 
-func TestPrepareProfileProxyForLaunchUpdatesCacheAndDAO(t *testing.T) {
+func TestPrepareProfileProxyForLaunchKeepsSpecifiedProxy(t *testing.T) {
 	app := newRuntimeStateTestApp(t.TempDir())
-	profileID := "profile-proxy-failover"
+	profileID := "profile-fixed-proxy"
 	cached := &BrowserProfile{
 		ProfileId:   profileID,
-		ProfileName: "Proxy Failover",
+		ProfileName: "Fixed Proxy",
 		ProxyId:     "failed-us",
 		ProxyConfig: "http://127.0.0.1:18080",
 	}
@@ -75,18 +75,18 @@ func TestPrepareProfileProxyForLaunchUpdatesCacheAndDAO(t *testing.T) {
 
 	app.prepareProfileProxyForLaunch(&startSnapshot, proxies)
 
-	if startSnapshot.ProxyId != "us-ok" {
-		t.Fatalf("expected start snapshot to use fallback proxy, got %s", startSnapshot.ProxyId)
+	if startSnapshot.ProxyId != "failed-us" {
+		t.Fatalf("expected start snapshot to keep specified proxy, got %s", startSnapshot.ProxyId)
 	}
-	if cached.ProxyId != "us-ok" {
-		t.Fatalf("expected cached profile to use fallback proxy, got %s", cached.ProxyId)
+	if cached.ProxyId != "failed-us" {
+		t.Fatalf("expected cached profile to keep specified proxy, got %s", cached.ProxyId)
 	}
 	persisted, err := profileDAO.GetById(profileID)
 	if err != nil {
 		t.Fatalf("expected persisted profile: %v", err)
 	}
-	if persisted.ProxyId != "us-ok" {
-		t.Fatalf("expected persisted profile to use fallback proxy, got %s", persisted.ProxyId)
+	if persisted.ProxyId != "failed-us" {
+		t.Fatalf("expected persisted profile to keep specified proxy, got %s", persisted.ProxyId)
 	}
 }
 

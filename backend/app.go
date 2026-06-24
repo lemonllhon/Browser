@@ -63,6 +63,8 @@ type App struct {
 	updateRuntimeMu    sync.Mutex
 	updateCheckMu      sync.Mutex
 	updateRuntime      *wailsUpdateRuntime
+	instanceMarkerMu   sync.Mutex
+	instanceMarkers    map[string]int
 	coreDownloadMu     sync.Mutex
 	coreDownloadCancel context.CancelFunc
 	coreDownloadSeq    uint64
