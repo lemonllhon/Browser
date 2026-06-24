@@ -68,6 +68,7 @@ func (a *App) browserInstanceIdentityMap() map[string]browserInstanceIdentity {
 	if a == nil || a.browserMgr == nil {
 		return out
 	}
+	runtimeIndexes := a.browserInstanceRuntimeMarkerIndexMap()
 	a.browserMgr.Mutex.Lock()
 	defer a.browserMgr.Mutex.Unlock()
 	indexes := a.browserInstanceDisplayIndexMapLocked()
@@ -75,7 +76,10 @@ func (a *App) browserInstanceIdentityMap() map[string]browserInstanceIdentity {
 		if profile == nil {
 			continue
 		}
-		index := indexes[profileId]
+		index := runtimeIndexes[profileId]
+		if index <= 0 {
+			index = indexes[profileId]
+		}
 		if index <= 0 {
 			index = 1
 		}
@@ -116,6 +120,22 @@ func (a *App) browserInstanceRuntimeMarkerIndex(profileId string) int {
 		return 0
 	}
 	return a.instanceMarkers[profileId]
+}
+
+func (a *App) browserInstanceRuntimeMarkerIndexMap() map[string]int {
+	out := make(map[string]int)
+	if a == nil {
+		return out
+	}
+	a.instanceMarkerMu.Lock()
+	defer a.instanceMarkerMu.Unlock()
+	for profileId, index := range a.instanceMarkers {
+		profileId = strings.TrimSpace(profileId)
+		if profileId != "" && index > 0 {
+			out[profileId] = index
+		}
+	}
+	return out
 }
 
 func (a *App) setBrowserInstanceRuntimeMarkerIndex(profileId string, index int) {

@@ -33,6 +33,29 @@ func TestBrowserInstanceIdentityUsesStableProfileOrder(t *testing.T) {
 	}
 }
 
+func TestBrowserInstanceIdentityMapUsesRuntimeMarker(t *testing.T) {
+	app := NewApp(t.TempDir())
+	app.browserMgr = &browser.Manager{
+		Profiles: map[string]*browser.Profile{
+			"profile-a": {ProfileId: "profile-a", ProfileName: "Alpha", CreatedAt: "2026-01-01T00:00:00Z", Running: true, DebugPort: 9222, Pid: 11},
+			"profile-b": {ProfileId: "profile-b", ProfileName: "Beta", CreatedAt: "2026-01-02T00:00:00Z", Running: true, DebugPort: 9223, Pid: 12},
+		},
+	}
+	app.setBrowserInstanceRuntimeMarkerIndex("profile-b", 3)
+
+	profiles := app.browserProfilesToProto([]BrowserProfile{
+		*app.browserMgr.Profiles["profile-a"],
+		*app.browserMgr.Profiles["profile-b"],
+	})
+
+	if profiles[1].InstanceMarkerIndex != 3 {
+		t.Fatalf("expected runtime marker 3 in list response, got %d", profiles[1].InstanceMarkerIndex)
+	}
+	if !strings.HasPrefix(profiles[1].InstanceMarker, "[Trace #03] Beta") {
+		t.Fatalf("expected list marker to keep runtime identity, got %q", profiles[1].InstanceMarker)
+	}
+}
+
 func TestRenderBrowserInstanceIconWritesICOHeader(t *testing.T) {
 	data, err := renderBrowserInstanceIcon(12)
 	if err != nil {
