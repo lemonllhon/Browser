@@ -57,6 +57,11 @@ const formatInstanceMarkerIndex = (index: number) => (
 )
 
 const buildVisibleInstanceMarkerLabels = (profiles: BrowserProfile[]) => {
+  const hasRunningProfiles = profiles.some(profile => profile.running)
+  if (!hasRunningProfiles) {
+    return new Map(profiles.map((profile, index) => [profile.profileId, formatInstanceMarkerIndex(index + 1)]))
+  }
+
   const markerValues = profiles
     .map(parseInstanceMarkerIndex)
     .filter(value => value > 0)
