@@ -3338,7 +3338,7 @@ function WorkflowsPanel({
         />
       ) : null}
       <div className={[
-        'grid min-h-[640px] gap-4',
+        'grid h-[640px] min-h-0 items-stretch gap-4',
         inspectorCollapsed ? '2xl:grid-cols-[238px_minmax(0,1fr)_44px]' : '2xl:grid-cols-[238px_minmax(0,1fr)_300px]',
       ].join(' ')}>
         <WorkflowListPanel
@@ -3374,7 +3374,7 @@ function WorkflowsPanel({
         {inspectorCollapsed ? (
           <button
             type="button"
-            className="flex min-h-[584px] w-full flex-col items-center justify-start gap-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-2 py-3 text-[var(--color-text-muted)] shadow-sm transition-colors hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+            className="flex h-full min-h-0 w-full flex-col items-center justify-start gap-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-2 py-3 text-[var(--color-text-muted)] shadow-sm transition-colors hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
             onClick={() => setInspectorCollapsed(false)}
             title="展开工作流设置和节点配置"
           >
@@ -3384,21 +3384,23 @@ function WorkflowsPanel({
             {selectedNode ? <span className="mt-1 h-2 w-2 rounded-full bg-[var(--color-accent)]" title="已选择节点" /> : null}
           </button>
         ) : (
-          <div className="min-w-0">
-            <div className="mb-2 flex justify-end">
+          <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
+            <div className="mb-2 flex shrink-0 justify-end">
               <Button size="sm" variant="ghost" onClick={() => setInspectorCollapsed(true)} title="折叠工作流设置和节点配置">
                 <ChevronRight className="h-3.5 w-3.5" />
                 折叠配置
               </Button>
             </div>
-            <NodeConfigPanel
-              workflow={activeWorkflow}
-              definition={definition}
-              node={selectedNode}
-              onSaveMeta={onSaveMeta}
-              onDefinitionChange={onDefinitionChange}
-              onSelectNode={onSelectNode}
-            />
+            <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden pr-1">
+              <NodeConfigPanel
+                workflow={activeWorkflow}
+                definition={definition}
+                node={selectedNode}
+                onSaveMeta={onSaveMeta}
+                onDefinitionChange={onDefinitionChange}
+                onSelectNode={onSelectNode}
+              />
+            </div>
           </div>
         )}
       </div>
@@ -3706,7 +3708,7 @@ function WorkflowListPanel({
   }
 
   return (
-    <div className="min-w-0 overflow-hidden rounded-lg border border-[var(--color-border-muted)]">
+    <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-[var(--color-border-muted)]">
       <input
         ref={workflowImportInputRef}
         type="file"
@@ -3721,7 +3723,7 @@ function WorkflowListPanel({
         className="hidden"
         onChange={event => void handleBundleImport(event)}
       />
-      <div className="grid gap-2 border-b border-[var(--color-border-muted)] px-3 py-3">
+      <div className="grid shrink-0 gap-2 border-b border-[var(--color-border-muted)] px-3 py-3">
         <div className="min-w-0">
           <div className="whitespace-nowrap text-sm font-semibold text-[var(--color-text-primary)]">工作流目录</div>
           <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{workflows.length} 个 workflow</div>
@@ -3737,7 +3739,7 @@ function WorkflowListPanel({
           </Button>
         </div>
       </div>
-      <div className="max-h-[584px] overflow-y-auto overflow-x-hidden p-2">
+      <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-2">
         {workflows.map(workflow => {
           const active = activeWorkflow?.workflowId === workflow.workflowId
           return (
@@ -5282,15 +5284,15 @@ function DesignerCanvas({
 
   if (!workflow) {
     return (
-      <div className="rounded-lg border border-dashed border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-8">
+      <div className="flex h-full min-h-0 items-center justify-center rounded-lg border border-dashed border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-8">
         <EmptyDashboardState icon={<Workflow className="h-5 w-5" />} title="请选择工作流" description="从左侧目录打开工作流，或新建一个工作流进入画布。" />
       </div>
     )
   }
 
   return (
-    <div className="min-w-0 rounded-lg border border-[var(--color-border-muted)]">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border-muted)] px-3 py-3">
+    <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-[var(--color-border-muted)]">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border-muted)] px-3 py-3">
         <div className="min-w-0">
           <div className="truncate text-sm font-semibold text-[var(--color-text-primary)]">{workflow.name}</div>
           <div className="mt-0.5 truncate font-mono text-xs text-[var(--color-text-muted)]">{workflow.workflowId}</div>
@@ -5303,8 +5305,8 @@ function DesignerCanvas({
         </div>
       </div>
 
-      <div className="grid min-h-[584px] grid-cols-[210px_minmax(0,1fr)] items-stretch">
-        <div className="flex min-h-0 flex-col border-r border-[var(--color-border-muted)] p-2">
+      <div className="grid min-h-0 flex-1 grid-cols-[210px_minmax(0,1fr)] items-stretch overflow-hidden">
+        <div className="flex min-h-0 flex-col overflow-hidden border-r border-[var(--color-border-muted)] p-2">
           <div className="px-2 py-2 text-xs font-medium text-[var(--color-text-muted)]">Block Library</div>
           <div className="relative mb-2">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--color-text-muted)]" />
@@ -5400,12 +5402,12 @@ function DesignerCanvas({
           </div>
         </div>
 
-        <div className="relative min-h-[584px]">
+        <div className="relative min-h-0 overflow-hidden">
           <div
             ref={canvasRef}
             tabIndex={0}
             className={[
-              'relative min-h-[584px] overflow-auto bg-[radial-gradient(circle_at_1px_1px,var(--color-border-muted)_1px,transparent_0)] outline-none [background-size:24px_24px] focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]/30',
+              'relative h-full min-h-0 overflow-auto bg-[radial-gradient(circle_at_1px_1px,var(--color-border-muted)_1px,transparent_0)] outline-none [background-size:24px_24px] focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]/30',
               isCanvasPanning ? 'cursor-grabbing' : selectionBox ? 'cursor-crosshair' : 'cursor-default',
             ].join(' ')}
             onDragOver={handleCanvasDragOver}
