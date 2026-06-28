@@ -9645,8 +9645,29 @@ func rpaDesignerListCaptureExpression(config map[string]any) string {
     if (source === "element") return ["object"];
     return ["attributes"];
   }
-  function fieldAttributeValue(target, field, valueType) {
+  function childValueTypeParts(valueType) {
     valueType = String(valueType || "").trim();
+    if (!valueType.startsWith("child:")) return { selector: "", valueType };
+    const separatorIndex = valueType.indexOf("|");
+    if (separatorIndex < 0) return { selector: "", valueType };
+    const encodedSelector = valueType.slice(6, separatorIndex);
+    let selector = encodedSelector;
+    try { selector = decodeURIComponent(encodedSelector); } catch (_) {}
+    return { selector, valueType: valueType.slice(separatorIndex + 1) || "text" };
+  }
+  function attributeTargetsForValue(baseTargets, field, valueType, multipleTargets) {
+    const parts = childValueTypeParts(valueType);
+    const childSelector = String(parts.selector || field.attributeChildSelector || "").trim();
+    if (!childSelector) return multipleTargets ? baseTargets : baseTargets.slice(0, 1);
+    const out = [];
+    for (const base of baseTargets) {
+      const doc = base.ownerDocument || document;
+      out.push(...queryAllInRoot(base, doc, childSelector, "cssSelector"));
+    }
+    return multipleTargets ? out : out.slice(0, 1);
+  }
+  function fieldAttributeValue(target, field, valueType) {
+    valueType = childValueTypeParts(valueType).valueType;
     if (valueType === "object") return elementSnapshot(target, field);
     if (valueType === "attributes") return elementAttributes(target);
     if (valueType === "html") return String(target.outerHTML || "");
@@ -9667,26 +9688,35 @@ func rpaDesignerListCaptureExpression(config map[string]any) string {
       const valueTypes = attributeMode ? fieldAttributeValueTypes(field, source) : [];
       const multipleTargets = attributeMode && Boolean(field.elementMultiple) && valueTypes.length <= 1;
       const multipleValues = attributeMode && (multipleTargets || valueTypes.length > 1);
-      const targets = queryFieldsInItem(item, field, rowIndex, multipleTargets);
-      if (!targets.length) {
+      const baseTargets = queryFieldsInItem(item, field, rowIndex, multipleTargets);
+      if (!baseTargets.length) {
         row[name] = multipleValues ? [] : "";
         continue;
       }
       if (attributeMode) {
         if (multipleTargets) {
+          const targets = attributeTargetsForValue(baseTargets, field, valueTypes[0], true);
           row[name] = targets.map(target => fieldAttributeValue(target, field, valueTypes[0]));
         } else if (valueTypes.length > 1) {
-          row[name] = valueTypes.map(valueType => fieldAttributeValue(targets[0], field, valueType));
+          row[name] = valueTypes.map(valueType => {
+            const targets = attributeTargetsForValue(baseTargets, field, valueType, false);
+            return targets.length ? fieldAttributeValue(targets[0], field, valueType) : "";
+          });
         } else {
+          const targets = attributeTargetsForValue(baseTargets, field, valueTypes[0], false);
+          if (!targets.length) {
+            row[name] = "";
+            continue;
+          }
           row[name] = fieldAttributeValue(targets[0], field, valueTypes[0]);
         }
       } else {
-        row[name] = textOf(targets[0], Boolean(cfg.useTextContent));
+        row[name] = textOf(baseTargets[0], Boolean(cfg.useTextContent));
       }
     }
     return row;
   });
-  return { ok: true, selector: itemSelector, count: rows.length, rows, fields: fields.map(field => ({ name: field.name || "", dataColumn: field.dataColumn || field.name || "", selector: field.selector || "", relativeSelector: field.relativeSelector || "", source: field.source || "text", attributeName: field.attributeName || "", elementValue: field.elementValue || "", elementValues: Array.isArray(field.elementValues) ? field.elementValues : [], elementMultiple: Boolean(field.elementMultiple) })) };
+  return { ok: true, selector: itemSelector, count: rows.length, rows, fields: fields.map(field => ({ name: field.name || "", dataColumn: field.dataColumn || field.name || "", selector: field.selector || "", relativeSelector: field.relativeSelector || "", source: field.source || "text", attributeName: field.attributeName || "", elementValue: field.elementValue || "", elementValues: Array.isArray(field.elementValues) ? field.elementValues : [], elementMultiple: Boolean(field.elementMultiple), attributeChildSelector: field.attributeChildSelector || "" })) };
 })()`, rpaDesignerJSONLiteral(config), rpaDesignerDOMHelpersScript())
 }
 
@@ -12499,11 +12529,50 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     const out = {};
     if (!el || !el.attributes) return out;
     for (const attr of Array.from(el.attributes)) {
-      if (['id', 'class', 'name', 'type', 'href', 'src', 'role', 'aria-label', 'placeholder', 'data-testid', 'data-test', 'data-cy'].includes(attr.name)) {
-        out[attr.name] = attr.value;
-      }
+      out[attr.name] = attr.value;
     }
     return out;
+  }
+
+  function compactPreviewText(value) {
+    return String(value || '').replace(/\s+/g, ' ').trim().slice(0, 220);
+  }
+
+  function descendantAttributeOptions(root) {
+    if (!root || !root.querySelectorAll) return [];
+    const out = [];
+    const descendants = Array.from(root.querySelectorAll('*'));
+    const seen = new Set();
+    function addOption(selector, value, label, preview, tagName) {
+      const key = selector + '|' + value;
+      if (!selector || seen.has(key)) return;
+      seen.add(key);
+      out.push({
+        value: 'child:' + encodeURIComponent(selector) + '|' + value,
+        label,
+        preview: String(preview || ''),
+        childSelector: selector,
+        tagName
+      });
+    }
+    descendants.forEach(child => {
+      if (!child || child.nodeType !== 1) return;
+      const selector = relativeSelector(child, root);
+      if (!selector || selector === ':scope') return;
+      const tagName = String(child.tagName || '').toLowerCase();
+      const text = textOf(child);
+      if (text) addOption(selector, 'text', selector + ' · text', text, tagName);
+      for (const [name, value] of Object.entries(attributesOf(child))) {
+        addOption(selector, 'attr:' + name, selector + ' · ' + name, value, tagName);
+      }
+      addOption(selector, 'attributes', selector + ' · 全部属性对象', JSON.stringify(attributesOf(child)), tagName);
+      addOption(selector, 'object', selector + ' · 完整元素对象', tagName + (text ? ': ' + text : ''), tagName);
+      addOption(selector, 'html', selector + ' · 外层 HTML', compactPreviewText(child.outerHTML), tagName);
+      addOption(selector, 'innerHtml', selector + ' · 内部 HTML', compactPreviewText(child.innerHTML), tagName);
+      addOption(selector, 'cssSelector', selector + ' · CSS Selector', cssSelector(child), tagName);
+      addOption(selector, 'xpath', selector + ' · XPath', xpath(child), tagName);
+    });
+    return out.slice(0, 500);
   }
 
   function uniqueValues(values) {
@@ -12868,7 +12937,10 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
           return { x: value.x, y: value.y, width: value.width, height: value.height, top: value.top, left: value.left, right: value.right, bottom: value.bottom };
         })
       };
+      listData.descendantAttributeOptions = descendantAttributeOptions(pickedElement);
     }
+    listData.elementHtml = compactPreviewText(pickedElement.outerHTML);
+    listData.elementInnerHtml = compactPreviewText(pickedElement.innerHTML);
     const rect = pickedElement.getBoundingClientRect();
     const offset = frameOffsetFor(elementOwnerDocument(pickedElement));
     const candidates = selectorCandidates(pickedElement);

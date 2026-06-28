@@ -437,6 +437,7 @@ type SelectorListCaptureFieldDraft = {
   elementValue: string
   elementValues: string[]
   elementMultiple: boolean
+  attributeChildSelector: string
   attributePreview: Record<string, string>
 }
 
@@ -11078,6 +11079,7 @@ function ElementSelectorPanel({
       elementValue: primaryElementValue,
       elementValues: normalizedElementValues,
       elementMultiple: normalizedElementValues.length > 1,
+      attributeChildSelector: '',
       attributePreview: selectorElementValuePreviewMap(pending),
     }
     patchListCapture(current => ({
@@ -11131,6 +11133,7 @@ function ElementSelectorPanel({
       elementValue: '',
       elementValues: [],
       elementMultiple: false,
+      attributeChildSelector: '',
       attributePreview: {},
     }
     patchListCapture(current => ({ fields: [...current.fields, field] }))
@@ -11696,6 +11699,7 @@ function SelectorListCapturePanel({
     : draft.outputMode === 'variable'
       ? `例如 key -> 拳拳赤子心，运行后变量 ${draft.variableName || draft.listId || 'items'} 中会生成 key 字段。`
       : '表格列名控制存储表格，JSON key 控制变量对象；两个都可以单独命名。'
+  const fieldPickButtonLabel = draft.phase === 'field-review' ? '重新选择列表字段' : '选择列表字段'
 
   useEffect(() => {
     if (!draft.pendingField) return
@@ -11703,6 +11707,11 @@ function SelectorListCapturePanel({
     setPendingSource('text')
     setPendingElementValues(defaultSelectorElementValues(draft.pendingField))
   }, [draft.pendingField?.cssSelector])
+
+  function handleSelectFieldClick() {
+    if (draft.phase === 'field-review') onDraftChange({ phase: 'fields', pendingField: null })
+    onSelectField()
+  }
 
   return (
     <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
@@ -11754,9 +11763,14 @@ function SelectorListCapturePanel({
               <div className="text-sm font-medium text-[var(--color-text-primary)]">列表：{draft.listId || 'items'}</div>
               <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">蓝色虚线表示列表行；黄色表示当前候选；保存后的字段会以红色实线显示。</div>
             </div>
-            <Button size="sm" variant="secondary" onClick={onSelectField} disabled={draft.phase === 'field-review'} title={!draft.itemSelector.trim() && selectedNodeListSelector?.selector ? '使用当前获取文本节点 selector 进入字段识别' : undefined}>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={handleSelectFieldClick}
+              title={!draft.itemSelector.trim() && selectedNodeListSelector?.selector ? '使用当前获取文本节点 selector 进入字段识别' : '字段选错时可重新进入页面选择'}
+            >
               <MousePointer2 className="h-3.5 w-3.5" />
-              选择列表字段
+              {fieldPickButtonLabel}
             </Button>
           </div>
         </div>
@@ -12011,11 +12025,34 @@ function SelectorAttributeValuePicker({
   onChange: (values: string[]) => void
 }) {
   const [open, setOpen] = useState(false)
+  const [keyword, setKeyword] = useState('')
+  const rootRef = useRef<HTMLDivElement | null>(null)
   const normalizedValues = normalizeSelectorElementValues(values)
   const selected = new Set(normalizedValues)
   const selectedLabels = normalizedValues
     .map(value => options.find(option => option.value === value)?.label || selectorElementValueFallbackLabel(value))
   const summary = selectedLabels.length > 0 ? selectedLabels.join('、') : '选择属性内容'
+  const filteredOptions = options.filter(option => {
+    const text = `${option.label} ${option.preview} ${option.value}`.toLowerCase()
+    return !keyword.trim() || text.includes(keyword.trim().toLowerCase())
+  })
+
+  useEffect(() => {
+    if (!open) return
+    function handlePointerDown(event: MouseEvent) {
+      const target = event.target
+      if (target instanceof Node && rootRef.current && !rootRef.current.contains(target)) setOpen(false)
+    }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('mousedown', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [open])
 
   function toggleValue(value: string) {
     const next = selected.has(value)
@@ -12025,7 +12062,7 @@ function SelectorAttributeValuePicker({
   }
 
   return (
-    <div className="relative">
+    <div ref={rootRef} className="relative">
       <button
         type="button"
         className="flex h-9 w-full min-w-0 items-center justify-between gap-2 rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 text-left text-sm text-[var(--color-text-primary)] shadow-sm hover:border-[var(--color-accent)]"
@@ -12035,8 +12072,19 @@ function SelectorAttributeValuePicker({
         <ChevronDown className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]" />
       </button>
       {open ? (
-        <div className="absolute left-0 right-0 top-10 z-50 max-h-72 overflow-auto rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-1 shadow-xl">
-          {options.map(option => {
+        <div className="absolute left-0 right-0 top-10 z-50 max-h-80 overflow-auto rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-1 shadow-xl">
+          <div className="sticky top-0 z-10 border-b border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-1">
+            <Input
+              value={keyword}
+              onChange={event => setKeyword(event.target.value)}
+              placeholder="搜索属性或下级标签：a、nobr a、href"
+            />
+            <div className="mt-1 px-1 text-[11px] text-[var(--color-text-muted)]">下级标签候选来自当前拾取元素内部，支持任意深度。</div>
+          </div>
+          {filteredOptions.length === 0 ? (
+            <div className="px-2 py-3 text-xs text-[var(--color-text-muted)]">没有匹配的属性内容</div>
+          ) : null}
+          {filteredOptions.map(option => {
             const checked = selected.has(option.value)
             return (
               <button
@@ -12774,11 +12822,19 @@ function selectorFieldSourceForUI(source: unknown): 'text' | 'attribute' {
 
 function selectorElementAttributeName(value: string): string {
   const normalized = value.trim()
+  if (normalized.startsWith('child:')) {
+    const nested = selectorChildElementValue(normalized).valueType
+    return nested.startsWith('attr:') ? nested.slice(5).trim() : ''
+  }
   return normalized.startsWith('attr:') ? normalized.slice(5).trim() : ''
 }
 
 function selectorElementValueFallbackLabel(value: string): string {
   const normalized = value.trim()
+  if (normalized.startsWith('child:')) {
+    const child = selectorChildElementValue(normalized)
+    return `${child.selector || '下级标签'} · ${selectorElementValueFallbackLabel(child.valueType)}`
+  }
   if (normalized.startsWith('attr:')) return selectorElementAttributeName(normalized)
   const labels: Record<string, string> = {
     text: '文本 text',
@@ -12795,6 +12851,7 @@ function selectorElementValueFallbackLabel(value: string): string {
 function normalizeSelectorElementValue(value: unknown, attributes: Record<string, unknown> = {}, fallbackAttribute = ''): string {
   const raw = stringFromUnknown(value).trim()
   const directValues = new Set(['text', 'html', 'innerHtml', 'object', 'attributes', 'cssSelector', 'xpath'])
+  if (raw.startsWith('child:')) return raw
   if (directValues.has(raw)) return raw
   if (raw.startsWith('attr:') && raw.slice(5).trim()) return `attr:${raw.slice(5).trim()}`
   if (raw && Object.prototype.hasOwnProperty.call(attributes, raw)) return `attr:${raw}`
@@ -12827,18 +12884,24 @@ function defaultSelectorElementValues(result: ProtoRpaElementSelectorResult | nu
 
 function selectorElementValuePreview(value: string, attributes: Record<string, unknown>, result?: ProtoRpaElementSelectorResult | null): string {
   const normalized = normalizeSelectorElementValue(value, attributes)
+  const savedPreview = stringFromUnknown(attributes[normalized])
+  if (normalized.startsWith('child:')) {
+    const option = selectorDescendantAttributeOptions(result).find(item => item.value === normalized)
+    return option?.preview || savedPreview
+  }
   if (normalized.startsWith('attr:')) return stringFromUnknown(attributes[selectorElementAttributeName(normalized)])
-  if (normalized === 'text') return stringFromUnknown(result?.text)
-  if (normalized === 'attributes') return selectorPreviewText(attributes)
+  if (normalized === 'text') return stringFromUnknown(result?.text) || savedPreview
+  if (normalized === 'attributes') return savedPreview || selectorPreviewText(attributes)
   if (normalized === 'object') {
+    if (savedPreview) return savedPreview
     const tagName = stringFromUnknown(result?.tagName) || 'element'
     const text = stringFromUnknown(result?.text)
     return text ? `${tagName}: ${text}` : tagName
   }
-  if (normalized === 'html') return stringFromUnknown(result?.text) || stringFromUnknown(attributes.outerHTML)
-  if (normalized === 'innerHtml') return stringFromUnknown(result?.text) || stringFromUnknown(attributes.innerHTML)
-  if (normalized === 'cssSelector') return stringFromUnknown(result?.cssSelector)
-  if (normalized === 'xpath') return stringFromUnknown(result?.xpath)
+  if (normalized === 'html') return stringFromUnknown(result?.listData?.elementHtml) || savedPreview || stringFromUnknown(attributes.outerHTML)
+  if (normalized === 'innerHtml') return stringFromUnknown(result?.listData?.elementInnerHtml) || savedPreview || stringFromUnknown(attributes.innerHTML)
+  if (normalized === 'cssSelector') return stringFromUnknown(result?.cssSelector) || savedPreview
+  if (normalized === 'xpath') return stringFromUnknown(result?.xpath) || savedPreview
   return stringFromUnknown(attributes[normalized])
 }
 
@@ -12846,6 +12909,37 @@ function selectorElementValuePreviewMap(result: ProtoRpaElementSelectorResult): 
   const attributes = result.attributes || {}
   const values = selectorElementValueOptions(attributes, [], result).map(option => option.value)
   return Object.fromEntries(values.map(value => [value, selectorElementValuePreview(value, attributes, result)]))
+}
+
+function selectorChildElementValue(value: string): { selector: string; valueType: string } {
+  const raw = value.trim()
+  if (!raw.startsWith('child:')) return { selector: '', valueType: raw }
+  const separatorIndex = raw.indexOf('|')
+  if (separatorIndex < 0) return { selector: '', valueType: raw }
+  const encodedSelector = raw.slice(6, separatorIndex)
+  const valueType = raw.slice(separatorIndex + 1) || 'text'
+  try {
+    return { selector: decodeURIComponent(encodedSelector), valueType }
+  } catch {
+    return { selector: encodedSelector, valueType }
+  }
+}
+
+function selectorDescendantAttributeOptions(result?: ProtoRpaElementSelectorResult | null): SelectorAttributeValueOption[] {
+  const raw = result?.listData?.descendantAttributeOptions
+  if (!Array.isArray(raw)) return []
+  return raw
+    .map(item => {
+      const record = item && typeof item === 'object' ? item as Record<string, unknown> : {}
+      const value = stringFromUnknown(record.value)
+      if (!value) return null
+      return {
+        value,
+        label: stringFromUnknown(record.label) || selectorElementValueFallbackLabel(value),
+        preview: stringFromUnknown(record.preview),
+      }
+    })
+    .filter((item): item is SelectorAttributeValueOption => Boolean(item))
 }
 
 function selectorPreviewText(value: unknown): string {
@@ -12869,11 +12963,18 @@ function selectorElementValueOptions(attributes: Record<string, unknown>, curren
   ]
   const seen = new Set(options.map(option => option.value))
   Object.entries(attributes).forEach(([name, value]) => {
-    const key = `attr:${name}`
+    const key = name.startsWith('attr:') || name.startsWith('child:') || ['text', 'attributes', 'object', 'html', 'innerHtml', 'cssSelector', 'xpath'].includes(name)
+      ? name
+      : `attr:${name}`
     if (!name || seen.has(key)) return
     seen.add(key)
     const preview = stringFromUnknown(value).trim()
-    options.push({ value: key, label: name, preview })
+    options.push({ value: key, label: name === key ? selectorElementValueFallbackLabel(key) : name, preview })
+  })
+  selectorDescendantAttributeOptions(result).forEach(option => {
+    if (seen.has(option.value)) return
+    seen.add(option.value)
+    options.push(option)
   })
   normalizeSelectorElementValues(currentValues, attributes).forEach(normalizedCurrent => {
     if (!normalizedCurrent || seen.has(normalizedCurrent)) return
@@ -12904,6 +13005,7 @@ function cloneSelectorListCaptureDraft(capture: SelectorListCaptureDraft): Selec
         elementValue,
         elementValues,
         elementMultiple: source === 'attribute' ? elementValues.length > 1 : false,
+        attributeChildSelector: source === 'attribute' ? stringFromUnknown(field.attributeChildSelector) : '',
         attributePreview: field.attributePreview || {},
       }
     }),
@@ -12958,6 +13060,7 @@ function selectorListCaptureToConfig(
         elementValue,
         elementValues,
         elementMultiple: source === 'attribute' ? elementValues.length > 1 : false,
+        attributeChildSelector: source === 'attribute' ? stringFromUnknown(field.attributeChildSelector).trim() : '',
       }
     }),
   }
