@@ -26,19 +26,7 @@ type WailsRuntimeWindow = Window & {
   }
 }
 
-async function loadWails3Runtime() {
-  try {
-    const importRuntime = new Function('specifier', 'return import(specifier)') as (specifier: string) => Promise<unknown>
-    await importRuntime('/wails/runtime.js')
-  } catch (error) {
-    notifyWailsRuntimeReadyFallback()
-    if (window.location.hostname !== '127.0.0.1' && window.location.hostname !== 'localhost') {
-      console.warn('Wails3 runtime load failed:', error)
-    }
-  }
-}
-
-function notifyWailsRuntimeReadyFallback() {
+function notifyWailsRuntimeReady() {
   const appWindow = window as WailsRuntimeWindow
   const invoke = appWindow._wails?.invoke
     ?? appWindow.chrome?.webview?.postMessage?.bind(appWindow.chrome.webview)
@@ -66,9 +54,8 @@ function applyRpaDesignerBootstrapRoute(searchParams: URLSearchParams) {
   window.history.replaceState(null, '', designerPath)
 }
 
-async function bootstrap() {
-  await loadWails3Runtime()
-
+function bootstrap() {
+  notifyWailsRuntimeReady()
   ;(window as Window & { __ANT_APP_BOOTED__?: boolean }).__ANT_APP_BOOTED__ = true
 
   const searchParams = new URLSearchParams(window.location.search)
@@ -93,5 +80,5 @@ async function bootstrap() {
   )
 }
 
-void bootstrap()
+bootstrap()
 
