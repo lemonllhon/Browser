@@ -712,6 +712,10 @@ const selectorFindOptions = [
   { value: 'cssSelector', label: 'CSS Selector' },
   { value: 'xpath', label: 'XPath' },
 ]
+const scrollTargetOptions = [
+  { value: 'page', label: '整个页面' },
+  { value: 'element', label: '指定元素' },
+]
 const onConflictOptions = [
   { value: 'uniquify', label: '自动重命名' },
   { value: 'overwrite', label: '覆盖' },
@@ -815,6 +819,15 @@ const selectorBaseFields: ConfigFieldDefinition[] = [
   { key: 'markEl', label: '标记元素', kind: 'boolean', visible: configFieldVisibleEquals('findBy', 'cssSelector') },
   { key: 'selectorAction', label: 'Selector Action', kind: 'selector-action', span: 'full', visible: configFieldVisibleHasObject('selectorAction') },
 ]
+const elementScrollSelectorFields: ConfigFieldDefinition[] = selectorBaseFields
+  .filter(field => field.key !== 'multiple')
+  .map(field => ({
+    ...field,
+    required: field.key === 'selector' ? false : field.required,
+    visible: field.visible
+      ? configFieldsAll(configFieldVisibleNotEquals('scrollTarget', 'page'), field.visible)
+      : configFieldVisibleNotEquals('scrollTarget', 'page'),
+  }))
 const browserEventOptions = [
   { value: 'tab:close', label: '标签页关闭' },
   { value: 'tab:loaded', label: '标签页加载完成' },
@@ -1286,13 +1299,28 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
   ],
   'get-text': [
     { title: '查找元素', fields: selectorBaseFields },
-    { title: '提取文本', fields: [{ key: 'regex', label: 'Regex', kind: 'text' }, { key: 'regexExp', label: 'Regex flags', kind: 'string-list', addLabel: '添加 flag' }, { key: 'prefixText', label: '前缀文本', kind: 'text' }, { key: 'suffixText', label: '后缀文本', kind: 'text' }, { key: 'includeTags', label: '包含 HTML 标签', kind: 'boolean' }, { key: 'useTextContent', label: '使用 textContent', kind: 'boolean' }] },
+    { title: '提取内容', fields: [{ key: 'regex', label: 'Regex', kind: 'text' }, { key: 'regexExp', label: 'Regex flags', kind: 'string-list', addLabel: '添加 flag' }, { key: 'prefixText', label: '前缀文本', kind: 'text' }, { key: 'suffixText', label: '后缀文本', kind: 'text' }, { key: 'includeTags', label: '包含 HTML 标签', kind: 'boolean' }, { key: 'useTextContent', label: '使用 textContent', kind: 'boolean' }] },
     { title: '列表采集', description: '由元素选择器生成；列表项 selector + 字段 selector 批量写入变量或表格。', fields: [{ key: 'listCapture', label: '兼容单列表 JSON', kind: 'json', rows: 8, span: 'full' }, { key: 'listCaptures', label: '多组列表采集 JSON', kind: 'json', rows: 10, span: 'full' }] },
     { title: '保存结果', fields: [...saveTargetFields, ...extraRowFields] },
   ],
   'element-scroll': [
-    { title: '查找元素', fields: selectorBaseFields.filter(field => field.key !== 'multiple') },
-    { title: '滚动', fields: [{ key: 'scrollIntoView', label: '滚动到可视区域', kind: 'boolean' }, { key: 'scrollX', label: 'Scroll X', kind: 'number', visible: configFieldVisibleNotBool('scrollIntoView') }, { key: 'scrollY', label: 'Scroll Y', kind: 'number', visible: configFieldVisibleNotBool('scrollIntoView') }, { key: 'smooth', label: '平滑滚动', kind: 'boolean' }, { key: 'incX', label: '增量 X', kind: 'boolean', visible: configFieldVisibleNotBool('scrollIntoView') }, { key: 'incY', label: '增量 Y', kind: 'boolean', visible: configFieldVisibleNotBool('scrollIntoView') }] },
+    { title: '滚动目标', fields: [{ key: 'scrollTarget', label: '滚动目标', kind: 'select', options: scrollTargetOptions, hint: '选择“整个页面”时不需要 selector，只按横向/纵向增量滚动当前页面。' }] },
+    { title: '查找元素', fields: elementScrollSelectorFields },
+    {
+      title: '滚动',
+      description: '持续滚动会按增量反复滚动，等待懒加载内容渲染，直到到达滚动边界或超时。',
+      fields: [
+        { key: 'scrollIntoView', label: '滚动到可视区域', kind: 'boolean', visible: configFieldVisibleNotEquals('scrollTarget', 'page') },
+        { key: 'continuousScroll', label: '持续滚动', kind: 'boolean' },
+        { key: 'scrollTimeout', label: '等待超时毫秒', kind: 'number', min: 0, visible: configFieldVisibleBool('continuousScroll') },
+        { key: 'scrollWait', label: '每次滚动等待毫秒', kind: 'number', min: 0, visible: configFieldVisibleBool('continuousScroll') },
+        { key: 'scrollX', label: '横向滚动增量', kind: 'number', visible: configFieldsAny(configFieldVisibleEquals('scrollTarget', 'page'), configFieldVisibleBool('continuousScroll'), configFieldVisibleNotBool('scrollIntoView')) },
+        { key: 'scrollY', label: '纵向滚动增量', kind: 'number', visible: configFieldsAny(configFieldVisibleEquals('scrollTarget', 'page'), configFieldVisibleBool('continuousScroll'), configFieldVisibleNotBool('scrollIntoView')) },
+        { key: 'smooth', label: '平滑滚动', kind: 'boolean' },
+        { key: 'incX', label: '增量 X', kind: 'boolean', visible: () => false },
+        { key: 'incY', label: '增量 Y', kind: 'boolean', visible: () => false },
+      ],
+    },
   ],
   link: [
     { title: '查找链接元素', fields: selectorBaseFields.filter(field => field.key !== 'multiple') },
@@ -1450,7 +1478,7 @@ const automaBlockDefaults: Record<string, WorkflowNodeConfig> = {
   cookie: { disableBlock: false, description: '', type: 'get', jsonCode: '{\n\n}', useJson: false, getAll: false, domain: '', expirationDate: '', path: '', sameSite: '', name: '', url: '', value: '', httpOnly: false, secure: false, session: false, assignVariable: false, variableName: '', saveData: true, dataColumn: '' },
   'event-click': { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false },
   'get-text': { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, regex: '', prefixText: '', suffixText: '', regexExp: [], dataColumn: '', saveData: true, includeTags: false, addExtraRow: false, assignVariable: false, useTextContent: false, variableName: '', extraRowValue: '', extraRowDataColumn: '', listCapture: {}, listCaptures: [] },
-  'element-scroll': { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: 'html', markEl: false, multiple: false, scrollY: 0, scrollX: 0, incX: false, incY: false, smooth: false, scrollIntoView: false },
+  'element-scroll': { disableBlock: false, description: '', scrollTarget: 'page', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, scrollY: 800, scrollX: 0, incX: false, incY: false, smooth: false, scrollIntoView: false, continuousScroll: false, scrollTimeout: 10000, scrollWait: 500 },
   link: { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, disableMultiple: true, openInNewTab: false },
   'attribute-value': { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, attributeValue: '', attributeName: '', assignVariable: false, variableName: '', dataColumn: '', saveData: true, action: 'get', addExtraRow: false, extraRowValue: '', extraRowDataColumn: '' },
   forms: { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, selected: true, clearValue: true, getValue: false, saveData: false, dataColumn: '', selectOptionBy: 'value', optionPosition: '1', assignVariable: false, variableName: '', type: 'text-field', value: '', delay: 0, events: [] },
@@ -1510,8 +1538,8 @@ const blockTemplates: BlockTemplate[] = [
   defineBlock('cookie', 'Cookies', '浏览器', Cookie, '获取、设置或移除 cookies', { action: 'get', name: '', value: '', url: '' }),
 
   defineBlock('event-click', '点击元素', 'Web 点击互动', MousePointer2, '按 selector 点击页面元素', { selector: '', findBy: 'cssSelector', waitSelectorTimeout: '5000' }),
-  defineBlock('get-text', '获取文本', 'Web 点击互动', FileText, '读取元素文本', { selector: '', variableName: '', includeTags: 'false' }),
-  defineBlock('element-scroll', '滚动元素', 'Web 点击互动', ScrollText, '滚动指定元素或页面', { selector: 'html', scrollY: '0', scrollX: '0' }),
+  defineBlock('get-text', '获取内容', 'Web 点击互动', FileText, '读取元素文本、HTML 或列表内容', { selector: '', variableName: '', includeTags: 'false' }),
+  defineBlock('element-scroll', '滚动元素', 'Web 点击互动', ScrollText, '滚动指定元素或整个页面', { scrollTarget: 'page', selector: '', scrollY: '800', scrollX: '0', continuousScroll: 'false', scrollTimeout: '10000', scrollWait: '500' }),
   defineBlock('link', '链接', 'Web 点击互动', Link2, '打开链接元素', { selector: '', openInNewTab: 'false' }),
   defineBlock('attribute-value', '属性值', 'Web 点击互动', Braces, '读取或设置元素属性', { selector: '', attributeName: '', action: 'get' }),
   defineBlock('forms', '表单', 'Web 点击互动', Keyboard, '输入、选择、勾选或读取表单', { selector: '', value: '', type: 'text-field' }),
@@ -4309,19 +4337,20 @@ function normalizeAutomaNode(value: unknown): WorkflowNode | null {
       },
     }
   }
+  const config = {
+    ...cloneConfig(blockTemplateFor(type).defaultConfig),
+    ...data,
+    automaOriginalLabel: rawLabel,
+    automaOriginalType: rawComponent,
+    automaOriginalNodeId: stringFromUnknown(raw.id),
+  }
   return {
     id: stringFromUnknown(raw.id) || makeNodeID(type),
     type,
     label: blockTemplateFor(type).label,
     x,
     y,
-    config: {
-      ...cloneConfig(blockTemplateFor(type).defaultConfig),
-      ...data,
-      automaOriginalLabel: rawLabel,
-      automaOriginalType: rawComponent,
-      automaOriginalNodeId: stringFromUnknown(raw.id),
-    },
+    config: normalizeNodeConfigForType(type, config, data),
   }
 }
 
@@ -10900,7 +10929,7 @@ function ElementSelectorPanel({
           fieldModeFindBy = selectedNodeListSelector.kind
           patchListCapture({ itemSelector: selectedNodeListSelector.selector, itemFindBy: selectedNodeListSelector.kind })
         } else {
-          toast.warning('请先完成列表拾取，或选择一个已填写 CSS selector 的「获取文本」节点')
+          toast.warning('请先完成列表拾取，或选择一个已填写 CSS selector 的「获取内容」节点')
           return
         }
       }
@@ -11100,10 +11129,10 @@ function ElementSelectorPanel({
     if (!selector) {
       if (selectedNodeListSelector?.selector) {
         patchListCapture({ itemSelector: selectedNodeListSelector.selector, itemFindBy: selectedNodeListSelector.kind })
-        toast.success(`已使用当前「获取文本」节点的 ${selectorKindText(selectedNodeListSelector.kind)} 作为列表项选择器`)
+        toast.success(`已使用当前「获取内容」节点的 ${selectorKindText(selectedNodeListSelector.kind)} 作为列表项选择器`)
         return
       }
-      toast.warning('请先点击「列表拾取」选择一条列表项，或选择一个已填写 selector 的「获取文本」节点')
+      toast.warning('请先点击「列表拾取」选择一条列表项，或选择一个已填写 selector 的「获取内容」节点')
       return
     }
     patchListCapture({ itemSelector: selector, itemFindBy: kind })
@@ -11217,11 +11246,11 @@ function ElementSelectorPanel({
 
   function applyListCaptureToNode() {
     if (!selectedNode) {
-      toast.warning('请先回到工作流画布，选择或新建一个「获取文本」节点后再回填列表采集')
+      toast.warning('请先回到工作流画布，选择或新建一个「获取内容」节点后再回填列表采集')
       return
     }
     if (selectedNode.type !== 'get-text') {
-      toast.warning(`当前选中的是「${selectedNode.label || blockTemplateFor(selectedNode.type).label}」，列表采集只能回填到「获取文本」节点，请切换节点后再试`)
+      toast.warning(`当前选中的是「${selectedNode.label || blockTemplateFor(selectedNode.type).label}」，列表采集只能回填到「获取内容」节点，请切换节点后再试`)
       return
     }
     const captureConfigs = selectorListCaptureApplyConfigs(
@@ -11262,7 +11291,7 @@ function ElementSelectorPanel({
         },
       } : node),
     }))
-    toast.success(`已回填 ${captureConfigs.length} 组列表采集到获取文本节点`)
+    toast.success(`已回填 ${captureConfigs.length} 组列表采集到获取内容节点`)
     if (session?.selectorActive) void handleStopSelector()
   }
 
@@ -11621,7 +11650,7 @@ function SelectorWriteBackPanel({
         </div>
       ) : (
         <div className="mt-3 rounded-md border border-dashed border-[var(--color-border-default)] px-3 py-3 text-xs leading-5 text-[var(--color-text-muted)]">
-          请先回到工作流画布选择一个带选择器配置的节点，例如点击元素、获取文本、表单、悬停元素、上传文件、元素存在或循环元素。
+          请先回到工作流画布选择一个带选择器配置的节点，例如点击元素、获取内容、表单、悬停元素、上传文件、元素存在或循环元素。
         </div>
       )}
     </div>
@@ -11718,7 +11747,7 @@ function SelectorListCapturePanel({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="text-sm font-semibold text-[var(--color-text-primary)]">列表采集到存储</div>
-          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">一个获取文本节点可以回填一组或多组列表。先选列表项，再选字段；配置下一组会保存当前组并继续拾取。</div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">一个获取内容节点可以回填一组或多组列表。先选列表项，再选字段；配置下一组会保存当前组并继续拾取。</div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {draft.itemSelector || draft.fields.length > 0 ? (
@@ -11733,7 +11762,7 @@ function SelectorListCapturePanel({
               配置下一个列表
             </Button>
           ) : null}
-          <Badge variant={selectedNode?.type === 'get-text' ? 'success' : 'warning'}>{selectedNode?.type === 'get-text' ? '可回填' : '请选择获取文本节点'}</Badge>
+          <Badge variant={selectedNode?.type === 'get-text' ? 'success' : 'warning'}>{selectedNode?.type === 'get-text' ? '可回填' : '请选择获取内容节点'}</Badge>
         </div>
       </div>
 
@@ -11767,7 +11796,7 @@ function SelectorListCapturePanel({
               size="sm"
               variant="secondary"
               onClick={handleSelectFieldClick}
-              title={!draft.itemSelector.trim() && selectedNodeListSelector?.selector ? '使用当前获取文本节点 selector 进入字段识别' : '字段选错时可重新进入页面选择'}
+              title={!draft.itemSelector.trim() && selectedNodeListSelector?.selector ? '使用当前获取内容节点 selector 进入字段识别' : '字段选错时可重新进入页面选择'}
             >
               <MousePointer2 className="h-3.5 w-3.5" />
               {fieldPickButtonLabel}
@@ -11822,7 +11851,7 @@ function SelectorListCapturePanel({
 
       <div className="mt-3 grid gap-2 lg:grid-cols-[minmax(0,1fr)_auto_auto]">
         <Input value={draft.itemSelector} onChange={event => onDraftChange({ itemSelector: event.target.value })} placeholder="列表项选择器，例如 .result-row" />
-        <Button size="sm" variant="secondary" onClick={() => onUsePickedAsList('cssSelector')} title="优先使用列表拾取结果；没有拾取结果时使用当前获取文本节点 selector">
+        <Button size="sm" variant="secondary" onClick={() => onUsePickedAsList('cssSelector')} title="优先使用列表拾取结果；没有拾取结果时使用当前获取内容节点 selector">
           <MousePointer2 className="h-3.5 w-3.5" />
           当前拾取作为列表
         </Button>
@@ -11941,12 +11970,12 @@ function SelectorListCapturePanel({
       </div>
 
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="text-xs text-[var(--color-text-muted)]">回填后会在获取文本节点中启用批量列表采集，运行时按每组列表追加到存储表格或变量。</div>
+        <div className="text-xs text-[var(--color-text-muted)]">回填后会在获取内容节点中启用批量列表采集，运行时按每组列表追加到存储表格或变量。</div>
         <Button
           size="sm"
           variant={applyReady ? 'primary' : 'secondary'}
           onClick={onApplyToNode}
-          title={applyReady ? '回填到当前获取文本节点' : '点击查看还需要完成哪一步'}
+          title={applyReady ? '回填到当前获取内容节点' : '点击查看还需要完成哪一步'}
         >
           <Save className="h-3.5 w-3.5" />
           {applyCaptureCount > 1 ? `回填 ${applyCaptureCount} 组列表到节点` : '回填列表采集到节点'}
@@ -13477,13 +13506,29 @@ function normalizeNode(value: unknown): WorkflowNode | null {
   if (!value || typeof value !== 'object') return null
   const raw = value as Partial<WorkflowNode>
   const type = normalizeBlockType(raw.type)
+  const rawConfig = toConfigRecord(raw.config)
+  const config = {
+    ...cloneConfig(blockTemplateFor(type).defaultConfig),
+    ...rawConfig,
+  }
   return {
     id: typeof raw.id === 'string' && raw.id ? raw.id : makeNodeID(type),
     type,
     label: typeof raw.label === 'string' && raw.label ? raw.label : blockTemplateFor(type).label,
     x: typeof raw.x === 'number' ? raw.x : 120,
     y: typeof raw.y === 'number' ? raw.y : 120,
-    config: { ...cloneConfig(blockTemplateFor(type).defaultConfig), ...toConfigRecord(raw.config) },
+    config: normalizeNodeConfigForType(type, config, rawConfig),
+  }
+}
+
+function normalizeNodeConfigForType(type: RpaBlockType, config: WorkflowNodeConfig, rawConfig: WorkflowNodeConfig): WorkflowNodeConfig {
+  if (type !== 'element-scroll') return config
+  if (configToText(rawConfig.scrollTarget).trim()) return config
+  const selector = configToText(config.selector).trim().toLowerCase()
+  const pageSelectors = new Set(['', 'html', 'body', 'document', 'window', 'document.scrollingelement'])
+  return {
+    ...config,
+    scrollTarget: pageSelectors.has(selector) ? 'page' : 'element',
   }
 }
 
@@ -13781,7 +13826,8 @@ function workflowNodeDraftFromRecordedEvent(event: ProtoRpaDesignerRecorderEvent
       type: 'element-scroll',
       label: '录制滚动',
       config: {
-        selector: 'html',
+        scrollTarget: 'page',
+        selector: '',
         findBy: 'cssSelector',
         waitForSelector: false,
         scrollX: event.scrollX || 0,
@@ -14794,6 +14840,10 @@ function configFieldsAll(...predicates: Array<(config: WorkflowNodeConfig, node:
   return (config: WorkflowNodeConfig, node: WorkflowNode) => predicates.every(predicate => predicate(config, node))
 }
 
+function configFieldsAny(...predicates: Array<(config: WorkflowNodeConfig, node: WorkflowNode) => boolean>) {
+  return (config: WorkflowNodeConfig, node: WorkflowNode) => predicates.some(predicate => predicate(config, node))
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
@@ -15036,9 +15086,13 @@ function configLabel(key: string): string {
     saveToComputer: '保存到电脑',
     saveToGDrive: '保存到 Google Drive',
     scrollIntoView: '滚动到可视区域',
+    scrollTarget: '滚动目标',
+    continuousScroll: '持续滚动',
+    scrollTimeout: '等待超时毫秒',
+    scrollWait: '每次滚动等待毫秒',
     scrollToBottom: '滚动到底部',
-    scrollX: '横向滚动',
-    scrollY: '纵向滚动',
+    scrollX: '横向滚动增量',
+    scrollY: '纵向滚动增量',
     selectOptionBy: '选择选项方式',
     selected: '选中',
     selector: 'CSS Selector',

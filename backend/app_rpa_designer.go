@@ -5313,7 +5313,7 @@ func (a *App) rpaDesignerRunGetText(ctx context.Context, session *rpaDesignerTar
 	}
 	output := rpaDesignerMapFromAny(value)
 	if !rpaDesignerOutputOK(output) {
-		return nil, fmt.Errorf("%s", rpaDesignerOutputError(output, "获取文本失败"))
+		return nil, fmt.Errorf("%s", rpaDesignerOutputError(output, "获取内容失败"))
 	}
 	variableName := strings.TrimSpace(rpaDesignerConfigString(config, "variableName", ""))
 	if variableName != "" {
@@ -5359,8 +5359,10 @@ func (a *App) rpaDesignerRunElementExists(ctx context.Context, session *rpaDesig
 
 func (a *App) rpaDesignerRunElementScroll(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any) (map[string]interface{}, error) {
 	target, execConfig, meta := rpaDesignerExecutionTargetAndConfig(session, config)
-	if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.DebugPort, target, execConfig); err != nil {
-		return nil, err
+	if strings.TrimSpace(rpaDesignerConfigString(execConfig, "scrollTarget", "")) != "page" {
+		if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.DebugPort, target, execConfig); err != nil {
+			return nil, err
+		}
 	}
 	value, err := rpaDesignerEvaluateValueOnTarget(session.DebugPort, target, rpaDesignerScrollExpression(execConfig), true)
 	if err != nil {
@@ -9721,20 +9723,123 @@ func rpaDesignerListCaptureExpression(config map[string]any) string {
 }
 
 func rpaDesignerScrollExpression(config map[string]any) string {
-	return fmt.Sprintf(`(() => {
+	return fmt.Sprintf(`(async () => {
   const cfg = %s;
   %s
-  const selector = String(cfg.selector || "");
-  const el = selector ? findOne(cfg) : document.scrollingElement || document.documentElement;
-  if (!el) return { ok: false, error: "未找到滚动目标", selector };
-  if (cfg.scrollIntoView) {
-    el.scrollIntoView({ block: "center", inline: "nearest", behavior: cfg.smooth ? "smooth" : "auto" });
-  } else if (el === document.scrollingElement || el === document.documentElement || el === document.body) {
-    window.scrollBy({ left: Number(cfg.scrollX || 0), top: Number(cfg.scrollY || 0), behavior: cfg.smooth ? "smooth" : "auto" });
-  } else {
-    el.scrollBy({ left: Number(cfg.scrollX || 0), top: Number(cfg.scrollY || 0), behavior: cfg.smooth ? "smooth" : "auto" });
+  const targetMode = String(cfg.scrollTarget || "").trim() === "page" ? "page" : "element";
+  const continuousScroll = Boolean(cfg.continuousScroll);
+  function numberValue(value, fallback) {
+    const number = Number(value);
+    return Number.isFinite(number) ? number : fallback;
   }
-  return { ok: true, selector, scrollX: Number(cfg.scrollX || 0), scrollY: Number(cfg.scrollY || 0) };
+  function wait(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+  }
+  let deltaX = numberValue(cfg.scrollX, 0);
+  let deltaY = numberValue(cfg.scrollY, 0);
+  if (continuousScroll && deltaX === 0 && deltaY === 0) deltaY = 800;
+  let timeoutMs = numberValue(cfg.scrollTimeout, 10000);
+  if (timeoutMs <= 0) timeoutMs = 10000;
+  const waitMs = Math.max(80, numberValue(cfg.scrollWait, 500));
+  const behavior = cfg.smooth ? "smooth" : "auto";
+  const selector = String(cfg.selector || "");
+  const el = targetMode === "page" ? (document.scrollingElement || document.documentElement) : (selector ? findOne(cfg) : document.scrollingElement || document.documentElement);
+  if (!el) return { ok: false, error: "未找到滚动目标", selector };
+  function pageState() {
+    const docEl = document.documentElement;
+    const body = document.body || docEl;
+    const scrolling = document.scrollingElement || docEl;
+    return {
+      x: window.scrollX || scrolling.scrollLeft || 0,
+      y: window.scrollY || scrolling.scrollTop || 0,
+      scrollWidth: Math.max(scrolling.scrollWidth || 0, docEl.scrollWidth || 0, body.scrollWidth || 0),
+      scrollHeight: Math.max(scrolling.scrollHeight || 0, docEl.scrollHeight || 0, body.scrollHeight || 0),
+      clientWidth: window.innerWidth || docEl.clientWidth || scrolling.clientWidth || 0,
+      clientHeight: window.innerHeight || docEl.clientHeight || scrolling.clientHeight || 0
+    };
+  }
+  function elementState(target) {
+    if (target === document.scrollingElement || target === document.documentElement || target === document.body) return pageState();
+    return {
+      x: target.scrollLeft || 0,
+      y: target.scrollTop || 0,
+      scrollWidth: target.scrollWidth || 0,
+      scrollHeight: target.scrollHeight || 0,
+      clientWidth: target.clientWidth || 0,
+      clientHeight: target.clientHeight || 0
+    };
+  }
+  function currentState() {
+    return targetMode === "page" ? pageState() : elementState(el);
+  }
+  function scrollOnce() {
+    if (targetMode === "page" || el === document.scrollingElement || el === document.documentElement || el === document.body) {
+      window.scrollBy({ left: deltaX, top: deltaY, behavior });
+    } else {
+      el.scrollBy({ left: deltaX, top: deltaY, behavior });
+    }
+  }
+  function isAtBoundary(state) {
+    const xDone = deltaX === 0 || (deltaX > 0 ? state.x + state.clientWidth >= state.scrollWidth - 2 : state.x <= 0);
+    const yDone = deltaY === 0 || (deltaY > 0 ? state.y + state.clientHeight >= state.scrollHeight - 2 : state.y <= 0);
+    return xDone && yDone;
+  }
+  if (cfg.scrollIntoView && targetMode !== "page") {
+    el.scrollIntoView({ block: "center", inline: "nearest", behavior });
+    if (!continuousScroll) {
+      const state = currentState();
+      return { ok: true, target: "element", selector, scrollX: deltaX, scrollY: deltaY, scrollIntoView: true, state };
+    }
+    await wait(waitMs);
+  }
+  if (!continuousScroll) {
+    scrollOnce();
+    const state = currentState();
+    return { ok: true, target: targetMode, selector: targetMode === "page" ? "" : selector, scrollX: deltaX, scrollY: deltaY, pageScrollX: window.scrollX || 0, pageScrollY: window.scrollY || 0, state };
+  }
+  const startedAt = Date.now();
+  let iterations = 0;
+  let stableRounds = 0;
+  let reachedEnd = false;
+  let timedOut = false;
+  let state = currentState();
+  while (iterations < 1000) {
+    if (Date.now() - startedAt >= timeoutMs) {
+      timedOut = true;
+      break;
+    }
+    const before = currentState();
+    scrollOnce();
+    iterations += 1;
+    await wait(waitMs);
+    const after = currentState();
+    const moved = Math.abs(after.x - before.x) > 1 || Math.abs(after.y - before.y) > 1;
+    const grew = after.scrollWidth > before.scrollWidth + 1 || after.scrollHeight > before.scrollHeight + 1;
+    reachedEnd = isAtBoundary(after);
+    state = after;
+    if (reachedEnd && !moved && !grew) {
+      stableRounds += 1;
+    } else {
+      stableRounds = 0;
+    }
+    if (stableRounds >= 2) break;
+  }
+  return {
+    ok: true,
+    target: targetMode,
+    selector: targetMode === "page" ? "" : selector,
+    scrollX: deltaX,
+    scrollY: deltaY,
+    continuousScroll: true,
+    iterations,
+    timeoutMs,
+    waitMs,
+    timedOut,
+    reachedEnd,
+    pageScrollX: window.scrollX || 0,
+    pageScrollY: window.scrollY || 0,
+    state
+  };
 })()`, rpaDesignerJSONLiteral(config), rpaDesignerDOMHelpersScript())
 }
 
