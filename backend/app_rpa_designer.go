@@ -9634,10 +9634,19 @@ func rpaDesignerListCaptureExpression(config map[string]any) string {
       }
     };
   }
-  function fieldAttributeValue(target, field, source) {
-    let valueType = String(field.elementValue || "").trim();
-    if (!valueType && source === "element") valueType = "object";
+  function fieldAttributeValueTypes(field, source) {
+    const rawValues = Array.isArray(field.elementValues) ? field.elementValues : [];
+    const values = rawValues.map(value => String(value || "").trim()).filter(Boolean);
+    if (values.length) return Array.from(new Set(values));
+    const valueType = String(field.elementValue || "").trim();
+    if (valueType) return [valueType];
     const attr = String(field.attributeName || "").trim();
+    if (attr) return ["attr:" + attr];
+    if (source === "element") return ["object"];
+    return ["attributes"];
+  }
+  function fieldAttributeValue(target, field, valueType) {
+    valueType = String(valueType || "").trim();
     if (valueType === "object") return elementSnapshot(target, field);
     if (valueType === "attributes") return elementAttributes(target);
     if (valueType === "html") return String(target.outerHTML || "");
@@ -9646,7 +9655,6 @@ func rpaDesignerListCaptureExpression(config map[string]any) string {
     if (valueType === "xpath") return elementXPath(target);
     if (valueType === "text") return textOf(target, Boolean(cfg.useTextContent));
     if (valueType.startsWith("attr:")) return String(target.getAttribute(valueType.slice(5).trim()) || "");
-    if (attr) return String(target.getAttribute(attr) || "");
     if (valueType) return String(target.getAttribute(valueType) || "");
     return elementAttributes(target);
   }
@@ -9656,22 +9664,29 @@ func rpaDesignerListCaptureExpression(config map[string]any) string {
       const name = String(field.dataColumn || field.name || "value").trim() || "value";
       const source = String(field.source || "text");
       const attributeMode = source === "attribute" || source === "element";
-      const multipleValues = attributeMode && Boolean(field.elementMultiple);
-      const targets = queryFieldsInItem(item, field, rowIndex, multipleValues);
+      const valueTypes = attributeMode ? fieldAttributeValueTypes(field, source) : [];
+      const multipleTargets = attributeMode && Boolean(field.elementMultiple) && valueTypes.length <= 1;
+      const multipleValues = attributeMode && (multipleTargets || valueTypes.length > 1);
+      const targets = queryFieldsInItem(item, field, rowIndex, multipleTargets);
       if (!targets.length) {
         row[name] = multipleValues ? [] : "";
         continue;
       }
       if (attributeMode) {
-        const values = targets.map(target => fieldAttributeValue(target, field, source));
-        row[name] = multipleValues ? values : values[0];
+        if (multipleTargets) {
+          row[name] = targets.map(target => fieldAttributeValue(target, field, valueTypes[0]));
+        } else if (valueTypes.length > 1) {
+          row[name] = valueTypes.map(valueType => fieldAttributeValue(targets[0], field, valueType));
+        } else {
+          row[name] = fieldAttributeValue(targets[0], field, valueTypes[0]);
+        }
       } else {
         row[name] = textOf(targets[0], Boolean(cfg.useTextContent));
       }
     }
     return row;
   });
-  return { ok: true, selector: itemSelector, count: rows.length, rows, fields: fields.map(field => ({ name: field.name || "", dataColumn: field.dataColumn || field.name || "", selector: field.selector || "", relativeSelector: field.relativeSelector || "", source: field.source || "text", attributeName: field.attributeName || "", elementValue: field.elementValue || "", elementMultiple: Boolean(field.elementMultiple) })) };
+  return { ok: true, selector: itemSelector, count: rows.length, rows, fields: fields.map(field => ({ name: field.name || "", dataColumn: field.dataColumn || field.name || "", selector: field.selector || "", relativeSelector: field.relativeSelector || "", source: field.source || "text", attributeName: field.attributeName || "", elementValue: field.elementValue || "", elementValues: Array.isArray(field.elementValues) ? field.elementValues : [], elementMultiple: Boolean(field.elementMultiple) })) };
 })()`, rpaDesignerJSONLiteral(config), rpaDesignerDOMHelpersScript())
 }
 

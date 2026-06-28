@@ -435,7 +435,9 @@ type SelectorListCaptureFieldDraft = {
   source: SelectorListCaptureFieldSource
   attributeName: string
   elementValue: string
+  elementValues: string[]
   elementMultiple: boolean
+  attributePreview: Record<string, string>
 }
 
 type SelectorListCaptureDraft = {
@@ -478,6 +480,11 @@ type RecorderAppendResult = {
 
 type SelectorValueKind = 'cssSelector' | 'xpath'
 type SelectorListCaptureFieldSource = 'text' | 'attribute' | 'element'
+type SelectorAttributeValueOption = {
+  value: string
+  label: string
+  preview: string
+}
 
 type SelectorWriteTarget = {
   key: string
@@ -11035,7 +11042,7 @@ function ElementSelectorPanel({
     toast.success(`列表「${listId}」已保存，请继续选择子字段`)
   }
 
-  function confirmDetectedListField(name: string, source: SelectorListCaptureFieldSource, elementValue: string, elementMultiple: boolean) {
+  function confirmDetectedListField(name: string, source: SelectorListCaptureFieldSource, elementValues: string[]) {
     const pending = listCapture.pendingField
     if (!pending) return
     const fieldName = uniqueSelectorListFieldName(
@@ -11051,9 +11058,14 @@ function ElementSelectorPanel({
       return
     }
     const normalizedSource: SelectorListCaptureFieldSource = source === 'element' ? 'attribute' : source
-    const normalizedElementValue = normalizedSource === 'attribute'
-      ? normalizeSelectorElementValue(elementValue, pending.attributes)
-      : ''
+    const normalizedElementValues = normalizedSource === 'attribute'
+      ? normalizeSelectorElementValues(elementValues, pending.attributes)
+      : []
+    if (normalizedSource === 'attribute' && normalizedElementValues.length === 0) {
+      toast.warning('请选择至少一个属性内容，例如 href、text 或完整元素对象')
+      return
+    }
+    const primaryElementValue = normalizedElementValues[0] || ''
     const field: SelectorListCaptureFieldDraft = {
       id: makeShortID('field'),
       name: fieldName,
@@ -11062,9 +11074,11 @@ function ElementSelectorPanel({
       relativeSelector,
       findBy: 'cssSelector',
       source: normalizedSource,
-      attributeName: selectorElementAttributeName(normalizedElementValue),
-      elementValue: normalizedElementValue,
-      elementMultiple: normalizedSource === 'attribute' ? elementMultiple : false,
+      attributeName: selectorElementAttributeName(primaryElementValue),
+      elementValue: primaryElementValue,
+      elementValues: normalizedElementValues,
+      elementMultiple: normalizedElementValues.length > 1,
+      attributePreview: selectorElementValuePreviewMap(pending),
     }
     patchListCapture(current => ({
       itemSelector: current.itemSelector || itemSelector,
@@ -11115,7 +11129,9 @@ function ElementSelectorPanel({
       source: 'text',
       attributeName: '',
       elementValue: '',
+      elementValues: [],
       elementMultiple: false,
+      attributePreview: {},
     }
     patchListCapture(current => ({ fields: [...current.fields, field] }))
     toast.success(`已添加字段：${fallbackName}`)
@@ -11636,14 +11652,13 @@ function SelectorListCapturePanel({
   onApplyToNode: () => void
   onSaveListId: () => void
   onSelectField: () => void
-  onConfirmDetectedField: (name: string, source: SelectorListCaptureFieldSource, elementValue: string, elementMultiple: boolean) => void
+  onConfirmDetectedField: (name: string, source: SelectorListCaptureFieldSource, elementValues: string[]) => void
   onConfigureNextList: () => void
   onSaveCurrentList: () => void
 }) {
   const [pendingName, setPendingName] = useState('')
   const [pendingSource, setPendingSource] = useState<SelectorListCaptureFieldSource>('text')
-  const [pendingElementValue, setPendingElementValue] = useState('object')
-  const [pendingElementMultiple, setPendingElementMultiple] = useState(false)
+  const [pendingElementValues, setPendingElementValues] = useState<string[]>([])
   const outputOptions = [
     { value: 'table', label: '写入表格' },
     { value: 'variable', label: '写入变量' },
@@ -11665,7 +11680,7 @@ function SelectorListCapturePanel({
     selectedNodeListSelector?.kind || draft.itemFindBy,
   ).length
   const applyReady = selectedNode?.type === 'get-text' && applyCaptureCount > 0
-  const pendingElementValueOptions = selectorElementValueOptions(draft.pendingField?.attributes || {}, pendingElementValue)
+  const pendingElementValueOptions = selectorElementValueOptions(draft.pendingField?.attributes || {}, pendingElementValues, draft.pendingField)
   const showJsonKeyColumn = draft.outputMode === 'variable' || draft.outputMode === 'both'
   const showTableColumn = draft.outputMode === 'table' || draft.outputMode === 'both'
   const mappingGridClass = showJsonKeyColumn && showTableColumn
@@ -11686,8 +11701,7 @@ function SelectorListCapturePanel({
     if (!draft.pendingField) return
     setPendingName(selectorListFieldName(draft.pendingField, draft.fields.length))
     setPendingSource('text')
-    setPendingElementValue(defaultSelectorElementValue(draft.pendingField))
-    setPendingElementMultiple(false)
+    setPendingElementValues(defaultSelectorElementValues(draft.pendingField))
   }, [draft.pendingField?.cssSelector])
 
   return (
@@ -11757,27 +11771,19 @@ function SelectorListCapturePanel({
             </div>
             <Badge variant="error">字段候选</Badge>
           </div>
-          <div className="mt-3 grid gap-2 lg:grid-cols-[150px_130px_minmax(0,1fr)_150px_100px]">
+          <div className="mt-3 grid gap-2 lg:grid-cols-[150px_130px_minmax(0,1fr)_100px]">
             <Input value={pendingName} onChange={event => setPendingName(event.target.value)} placeholder="字段名" />
             <Select value={pendingSource} onChange={event => setPendingSource(event.target.value as SelectorListCaptureFieldSource)} options={sourceOptions} />
             {pendingSource === 'attribute' ? (
-              <Select value={pendingElementValue} onChange={event => setPendingElementValue(event.target.value)} options={pendingElementValueOptions} />
+              <SelectorAttributeValuePicker
+                options={pendingElementValueOptions}
+                values={pendingElementValues}
+                onChange={setPendingElementValues}
+              />
             ) : (
               <Input value={stringFromUnknown(draft.pendingField.listData?.relativeSelector)} readOnly />
             )}
-            {pendingSource === 'attribute' ? (
-              <label className="flex h-9 items-center gap-2 rounded-md border border-[var(--color-border-muted)] px-2 text-xs text-[var(--color-text-secondary)]">
-                <input
-                  type="checkbox"
-                  checked={pendingElementMultiple}
-                  onChange={event => setPendingElementMultiple(event.target.checked)}
-                />
-                多个属性值数组
-              </label>
-            ) : (
-              <div className="hidden lg:block" />
-            )}
-            <Button size="sm" onClick={() => onConfirmDetectedField(pendingName, pendingSource, pendingElementValue, pendingElementMultiple)}>
+            <Button size="sm" onClick={() => onConfirmDetectedField(pendingName, pendingSource, pendingElementValues)}>
               <Save className="h-3.5 w-3.5" />
               保存字段
             </Button>
@@ -11872,14 +11878,16 @@ function SelectorListCapturePanel({
                     value={selectorFieldSourceForUI(field.source)}
                     onChange={event => {
                       const source = event.target.value as SelectorListCaptureFieldSource
-                      const nextElementValue = source === 'attribute'
-                        ? normalizeSelectorElementValue(field.elementValue, {}, field.attributeName)
-                        : ''
+                      const nextElementValues = source === 'attribute'
+                        ? normalizeSelectorElementValues(field.elementValues, field.attributePreview, field.attributeName || field.elementValue)
+                        : []
+                      const nextElementValue = nextElementValues[0] || ''
                       onUpdateField(field.id, {
                         source,
                         elementValue: nextElementValue,
+                        elementValues: nextElementValues,
                         attributeName: selectorElementAttributeName(nextElementValue),
-                        elementMultiple: source === 'attribute' ? Boolean(field.elementMultiple) : false,
+                        elementMultiple: source === 'attribute' ? nextElementValues.length > 1 : false,
                       })
                     }}
                     options={sourceOptions}
@@ -11890,26 +11898,21 @@ function SelectorListCapturePanel({
                   <Input value={field.relativeSelector || field.selector} onChange={event => onUpdateField(field.id, { relativeSelector: event.target.value })} placeholder="字段相对 selector" />
                   {selectorFieldSourceForUI(field.source) === 'attribute' ? (
                     <div className="space-y-1.5">
-                      <Select
-                        value={normalizeSelectorElementValue(field.elementValue, {}, field.attributeName)}
-                        onChange={event => {
-                          const elementValue = event.target.value
+                      <SelectorAttributeValuePicker
+                        options={selectorElementValueOptions(field.attributePreview || {}, normalizeSelectorElementValues(field.elementValues, field.attributePreview || {}, field.attributeName || field.elementValue))}
+                        values={normalizeSelectorElementValues(field.elementValues, field.attributePreview || {}, field.attributeName || field.elementValue)}
+                        onChange={elementValues => {
+                          const normalizedValues = normalizeSelectorElementValues(elementValues, field.attributePreview || {}, field.attributeName || field.elementValue)
+                          const elementValue = normalizedValues[0] || ''
                           onUpdateField(field.id, {
                             source: 'attribute',
                             elementValue,
+                            elementValues: normalizedValues,
                             attributeName: selectorElementAttributeName(elementValue),
+                            elementMultiple: normalizedValues.length > 1,
                           })
                         }}
-                        options={selectorElementValueOptions({}, normalizeSelectorElementValue(field.elementValue, {}, field.attributeName))}
                       />
-                      <label className="flex items-center gap-2 text-[11px] text-[var(--color-text-muted)]">
-                        <input
-                          type="checkbox"
-                          checked={Boolean(field.elementMultiple)}
-                          onChange={event => onUpdateField(field.id, { elementMultiple: event.target.checked })}
-                        />
-                        多个属性值数组
-                      </label>
                     </div>
                   ) : null}
                 </div>
@@ -11994,6 +11997,74 @@ function SelectorSavedListGroupsPanel({
           ))}
         </div>
       )}
+    </div>
+  )
+}
+
+function SelectorAttributeValuePicker({
+  options,
+  values,
+  onChange,
+}: {
+  options: SelectorAttributeValueOption[]
+  values: string[]
+  onChange: (values: string[]) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const normalizedValues = normalizeSelectorElementValues(values)
+  const selected = new Set(normalizedValues)
+  const selectedLabels = normalizedValues
+    .map(value => options.find(option => option.value === value)?.label || selectorElementValueFallbackLabel(value))
+  const summary = selectedLabels.length > 0 ? selectedLabels.join('、') : '选择属性内容'
+
+  function toggleValue(value: string) {
+    const next = selected.has(value)
+      ? normalizedValues.filter(item => item !== value)
+      : [...normalizedValues, value]
+    onChange(next)
+  }
+
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        className="flex h-9 w-full min-w-0 items-center justify-between gap-2 rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 text-left text-sm text-[var(--color-text-primary)] shadow-sm hover:border-[var(--color-accent)]"
+        onClick={() => setOpen(current => !current)}
+      >
+        <span className="min-w-0 truncate">{summary}</span>
+        <ChevronDown className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]" />
+      </button>
+      {open ? (
+        <div className="absolute left-0 right-0 top-10 z-50 max-h-72 overflow-auto rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-1 shadow-xl">
+          {options.map(option => {
+            const checked = selected.has(option.value)
+            return (
+              <button
+                key={option.value}
+                type="button"
+                className={[
+                  'flex w-full items-start gap-2 rounded px-2 py-2 text-left text-xs hover:bg-[var(--color-bg-muted)]',
+                  checked ? 'bg-[var(--color-accent)]/10 text-[var(--color-text-primary)]' : 'text-[var(--color-text-secondary)]',
+                ].join(' ')}
+                onClick={() => toggleValue(option.value)}
+              >
+                <span className={[
+                  'mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border',
+                  checked ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-white' : 'border-[var(--color-border-default)]',
+                ].join(' ')}>
+                  {checked ? <CheckCircle2 className="h-3 w-3" /> : null}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium">{option.label}</span>
+                  <span className="mt-0.5 block truncate text-[11px] text-[var(--color-text-muted)]" title={option.preview || '无预览值'}>
+                    {option.preview || '无预览值'}
+                  </span>
+                </span>
+              </button>
+            )
+          })}
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -12706,6 +12777,21 @@ function selectorElementAttributeName(value: string): string {
   return normalized.startsWith('attr:') ? normalized.slice(5).trim() : ''
 }
 
+function selectorElementValueFallbackLabel(value: string): string {
+  const normalized = value.trim()
+  if (normalized.startsWith('attr:')) return selectorElementAttributeName(normalized)
+  const labels: Record<string, string> = {
+    text: '文本 text',
+    attributes: '全部属性对象',
+    object: '完整元素对象',
+    html: '外层 HTML',
+    innerHtml: '内部 HTML',
+    cssSelector: 'CSS Selector',
+    xpath: 'XPath',
+  }
+  return labels[normalized] || normalized
+}
+
 function normalizeSelectorElementValue(value: unknown, attributes: Record<string, unknown> = {}, fallbackAttribute = ''): string {
   const raw = stringFromUnknown(value).trim()
   const directValues = new Set(['text', 'html', 'innerHtml', 'object', 'attributes', 'cssSelector', 'xpath'])
@@ -12717,7 +12803,15 @@ function normalizeSelectorElementValue(value: unknown, attributes: Record<string
   return 'text'
 }
 
-function defaultSelectorElementValue(result: ProtoRpaElementSelectorResult | null): string {
+function normalizeSelectorElementValues(value: unknown, attributes: Record<string, unknown> = {}, fallbackAttribute = ''): string[] {
+  const rawValues = Array.isArray(value) ? value : [value]
+  const normalized = rawValues
+    .map(item => normalizeSelectorElementValue(item, attributes, fallbackAttribute))
+    .filter(Boolean)
+  return Array.from(new Set(normalized))
+}
+
+function defaultSelectorElementValues(result: ProtoRpaElementSelectorResult | null): string[] {
   const attributes = result?.attributes || {}
   const tagName = stringFromUnknown(result?.tagName).toLowerCase()
   const preferred = tagName === 'a'
@@ -12726,20 +12820,52 @@ function defaultSelectorElementValue(result: ProtoRpaElementSelectorResult | nul
       ? ['src', 'alt', 'title']
       : ['value', 'href', 'src', 'title', 'alt', 'aria-label']
   const found = preferred.find(name => stringFromUnknown(attributes[name]).trim())
-  if (found) return `attr:${found}`
+  if (found) return [`attr:${found}`]
   const firstAttribute = Object.keys(attributes).find(name => stringFromUnknown(attributes[name]).trim())
-  return firstAttribute ? `attr:${firstAttribute}` : 'text'
+  return [firstAttribute ? `attr:${firstAttribute}` : 'text']
 }
 
-function selectorElementValueOptions(attributes: Record<string, unknown>, currentValue = ''): Array<{ value: string; label: string }> {
-  const options: Array<{ value: string; label: string }> = [
-    { value: 'text', label: '文本 text' },
-    { value: 'attributes', label: '全部属性对象' },
-    { value: 'object', label: '完整元素对象' },
-    { value: 'html', label: '外层 HTML' },
-    { value: 'innerHtml', label: '内部 HTML' },
-    { value: 'cssSelector', label: 'CSS Selector' },
-    { value: 'xpath', label: 'XPath' },
+function selectorElementValuePreview(value: string, attributes: Record<string, unknown>, result?: ProtoRpaElementSelectorResult | null): string {
+  const normalized = normalizeSelectorElementValue(value, attributes)
+  if (normalized.startsWith('attr:')) return stringFromUnknown(attributes[selectorElementAttributeName(normalized)])
+  if (normalized === 'text') return stringFromUnknown(result?.text)
+  if (normalized === 'attributes') return selectorPreviewText(attributes)
+  if (normalized === 'object') {
+    const tagName = stringFromUnknown(result?.tagName) || 'element'
+    const text = stringFromUnknown(result?.text)
+    return text ? `${tagName}: ${text}` : tagName
+  }
+  if (normalized === 'html') return stringFromUnknown(result?.text) || stringFromUnknown(attributes.outerHTML)
+  if (normalized === 'innerHtml') return stringFromUnknown(result?.text) || stringFromUnknown(attributes.innerHTML)
+  if (normalized === 'cssSelector') return stringFromUnknown(result?.cssSelector)
+  if (normalized === 'xpath') return stringFromUnknown(result?.xpath)
+  return stringFromUnknown(attributes[normalized])
+}
+
+function selectorElementValuePreviewMap(result: ProtoRpaElementSelectorResult): Record<string, string> {
+  const attributes = result.attributes || {}
+  const values = selectorElementValueOptions(attributes, [], result).map(option => option.value)
+  return Object.fromEntries(values.map(value => [value, selectorElementValuePreview(value, attributes, result)]))
+}
+
+function selectorPreviewText(value: unknown): string {
+  if (typeof value === 'string') return value
+  try {
+    return JSON.stringify(value)
+  } catch {
+    return stringFromUnknown(value)
+  }
+}
+
+function selectorElementValueOptions(attributes: Record<string, unknown>, currentValues: unknown = [], result?: ProtoRpaElementSelectorResult | null): SelectorAttributeValueOption[] {
+  const options: SelectorAttributeValueOption[] = [
+    { value: 'text', label: '文本 text', preview: selectorElementValuePreview('text', attributes, result) },
+    { value: 'attributes', label: '全部属性对象', preview: selectorElementValuePreview('attributes', attributes, result) },
+    { value: 'object', label: '完整元素对象', preview: selectorElementValuePreview('object', attributes, result) },
+    { value: 'html', label: '外层 HTML', preview: selectorElementValuePreview('html', attributes, result) },
+    { value: 'innerHtml', label: '内部 HTML', preview: selectorElementValuePreview('innerHtml', attributes, result) },
+    { value: 'cssSelector', label: 'CSS Selector', preview: selectorElementValuePreview('cssSelector', attributes, result) },
+    { value: 'xpath', label: 'XPath', preview: selectorElementValuePreview('xpath', attributes, result) },
   ]
   const seen = new Set(options.map(option => option.value))
   Object.entries(attributes).forEach(([name, value]) => {
@@ -12747,13 +12873,18 @@ function selectorElementValueOptions(attributes: Record<string, unknown>, curren
     if (!name || seen.has(key)) return
     seen.add(key)
     const preview = stringFromUnknown(value).trim()
-    options.push({ value: key, label: preview ? `${name} (${preview})` : name })
+    options.push({ value: key, label: name, preview })
   })
-  const normalizedCurrent = normalizeSelectorElementValue(currentValue, attributes)
-  if (normalizedCurrent && !seen.has(normalizedCurrent)) {
+  normalizeSelectorElementValues(currentValues, attributes).forEach(normalizedCurrent => {
+    if (!normalizedCurrent || seen.has(normalizedCurrent)) return
+    seen.add(normalizedCurrent)
     const attrName = selectorElementAttributeName(normalizedCurrent)
-    options.push({ value: normalizedCurrent, label: attrName || normalizedCurrent })
-  }
+    options.push({
+      value: normalizedCurrent,
+      label: attrName || selectorElementValueFallbackLabel(normalizedCurrent),
+      preview: selectorElementValuePreview(normalizedCurrent, attributes, result),
+    })
+  })
   return options
 }
 
@@ -12762,15 +12893,18 @@ function cloneSelectorListCaptureDraft(capture: SelectorListCaptureDraft): Selec
     ...capture,
     fields: capture.fields.map(field => {
       const source = selectorFieldSourceForUI(field.source)
-      const elementValue = source === 'attribute'
-        ? normalizeSelectorElementValue(field.elementValue, {}, field.attributeName)
-        : ''
+      const elementValues = source === 'attribute'
+        ? normalizeSelectorElementValues(field.elementValues, field.attributePreview || {}, field.attributeName || field.elementValue)
+        : []
+      const elementValue = elementValues[0] || ''
       return {
         ...field,
         source,
         attributeName: selectorElementAttributeName(elementValue),
         elementValue,
-        elementMultiple: source === 'attribute' ? Boolean(field.elementMultiple) : false,
+        elementValues,
+        elementMultiple: source === 'attribute' ? elementValues.length > 1 : false,
+        attributePreview: field.attributePreview || {},
       }
     }),
     pendingField: capture.pendingField ? cloneConfig(capture.pendingField) : null,
@@ -12809,9 +12943,10 @@ function selectorListCaptureToConfig(
     variableName,
     fields: fields.map(field => {
       const source = selectorFieldSourceForUI(field.source)
-      const elementValue = source === 'attribute'
-        ? normalizeSelectorElementValue(field.elementValue, {}, field.attributeName)
-        : ''
+      const elementValues = source === 'attribute'
+        ? normalizeSelectorElementValues(field.elementValues, field.attributePreview || {}, field.attributeName || field.elementValue)
+        : []
+      const elementValue = elementValues[0] || ''
       return {
         name: field.name.trim(),
         dataColumn: outputMode === 'variable' ? '' : (field.dataColumn.trim() || field.name.trim()),
@@ -12821,7 +12956,8 @@ function selectorListCaptureToConfig(
         source,
         attributeName: selectorElementAttributeName(elementValue),
         elementValue,
-        elementMultiple: source === 'attribute' ? Boolean(field.elementMultiple) : false,
+        elementValues,
+        elementMultiple: source === 'attribute' ? elementValues.length > 1 : false,
       }
     }),
   }
