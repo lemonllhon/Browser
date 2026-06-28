@@ -30,7 +30,7 @@ func TestSinglePageAssetHandlerFallsBackForClientRoutes(t *testing.T) {
 	}
 }
 
-func TestSinglePageAssetHandlerServesWailsCustomScript(t *testing.T) {
+func TestSinglePageAssetHandlerLeavesWailsCustomScriptToBundledRuntime(t *testing.T) {
 	handler := newSinglePageAssetHandler(assets)
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "http://wails.localhost/wails/custom.js", nil)
@@ -40,11 +40,11 @@ func TestSinglePageAssetHandlerServesWailsCustomScript(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("expected status 200, got %d", recorder.Code)
 	}
-	if contentType := recorder.Header().Get("Content-Type"); !strings.Contains(contentType, "application/javascript") {
-		t.Fatalf("expected JavaScript content type, got %q", contentType)
+	if contentType := recorder.Header().Get("Content-Type"); strings.Contains(contentType, "javascript") {
+		t.Fatalf("expected optional custom script to stay absent, got content type %q", contentType)
 	}
 	if body := recorder.Body.String(); body != "" {
-		t.Fatalf("expected empty custom script, got %q", body)
+		t.Fatalf("expected bundled runtime to leave custom script absent, got %q", body)
 	}
 }
 

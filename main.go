@@ -135,11 +135,6 @@ func resolveBuildVersion() string {
 func newSinglePageAssetHandler(assets embed.FS) http.Handler {
 	bundled := application.BundledAssetFileServer(assets)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/wails/custom.js" {
-			w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
-			w.WriteHeader(http.StatusOK)
-			return
-		}
 		if shouldServeSinglePageFallback(r) {
 			indexReq := r.Clone(r.Context())
 			indexURL := *r.URL
