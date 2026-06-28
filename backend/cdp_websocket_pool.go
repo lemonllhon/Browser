@@ -30,19 +30,26 @@ var cdpWebSocketClients = struct {
 }
 
 func cdpCallWebSocket(wsURL string, method string, params map[string]any) (map[string]any, error) {
+	return cdpCallWebSocketWithTimeout(wsURL, method, params, cdpPooledCommandTimeout)
+}
+
+func cdpCallWebSocketWithTimeout(wsURL string, method string, params map[string]any, timeout time.Duration) (map[string]any, error) {
 	wsURL = strings.TrimSpace(wsURL)
 	if wsURL == "" {
 		return nil, fmt.Errorf("WebSocket 调试地址为空")
 	}
+	if timeout <= 0 {
+		timeout = cdpPooledCommandTimeout
+	}
 	client := cdpPooledWebSocketClient(wsURL)
-	result, err := client.call(method, params)
+	result, err := client.callWithTimeout(method, params, timeout)
 	if err == nil {
 		return result, nil
 	}
 	cdpDropPooledWebSocketClient(wsURL, client)
 
 	client = cdpPooledWebSocketClient(wsURL)
-	result, retryErr := client.call(method, params)
+	result, retryErr := client.callWithTimeout(method, params, timeout)
 	if retryErr != nil {
 		cdpDropPooledWebSocketClient(wsURL, client)
 		return nil, retryErr
@@ -90,6 +97,13 @@ func cdpDropPooledWebSocketClient(wsURL string, client *cdpWebSocketClient) {
 }
 
 func (c *cdpWebSocketClient) call(method string, params map[string]any) (map[string]any, error) {
+	return c.callWithTimeout(method, params, cdpPooledCommandTimeout)
+}
+
+func (c *cdpWebSocketClient) callWithTimeout(method string, params map[string]any, timeout time.Duration) (map[string]any, error) {
+	if timeout <= 0 {
+		timeout = cdpPooledCommandTimeout
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	conn, err := c.ensureConnLocked()
@@ -108,7 +122,7 @@ func (c *cdpWebSocketClient) call(method string, params map[string]any) (map[str
 		return nil, fmt.Errorf("CDP 命令发送失败: %w", err)
 	}
 
-	deadline := time.Now().Add(cdpPooledCommandTimeout)
+	deadline := time.Now().Add(timeout)
 	for {
 		_ = conn.SetReadDeadline(deadline)
 		var resp cdpResponse

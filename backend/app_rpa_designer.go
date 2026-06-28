@@ -1832,9 +1832,16 @@ func cdpBrowserWebSocketURL(debugPort int) (string, error) {
 }
 
 func cdpCallBrowserTarget(debugPort int, targetID string, method string, params map[string]any) (map[string]any, error) {
+	return cdpCallBrowserTargetWithTimeout(debugPort, targetID, method, params, cdpPooledCommandTimeout)
+}
+
+func cdpCallBrowserTargetWithTimeout(debugPort int, targetID string, method string, params map[string]any, timeout time.Duration) (map[string]any, error) {
 	targetID = strings.TrimSpace(targetID)
 	if targetID == "" {
 		return nil, fmt.Errorf("CDP target ID 为空")
+	}
+	if timeout <= 0 {
+		timeout = cdpPooledCommandTimeout
 	}
 	wsURL, err := cdpBrowserWebSocketURL(debugPort)
 	if err != nil {
@@ -1854,7 +1861,7 @@ func cdpCallBrowserTarget(debugPort int, targetID string, method string, params 
 		if err := conn.WriteJSON(cdpMessage{Id: id, Method: method, Params: params, SessionID: sessionID}); err != nil {
 			return nil, fmt.Errorf("CDP 命令发送失败: %w", err)
 		}
-		deadline := time.Now().Add(cdpPooledCommandTimeout)
+		deadline := time.Now().Add(timeout)
 		for {
 			_ = conn.SetReadDeadline(deadline)
 			var resp cdpResponse
@@ -1886,10 +1893,14 @@ func cdpCallBrowserTarget(debugPort int, targetID string, method string, params 
 }
 
 func rpaDesignerCallTarget(debugPort int, target windowSyncTarget, method string, params map[string]any) (map[string]any, error) {
+	return rpaDesignerCallTargetWithTimeout(debugPort, target, method, params, cdpPooledCommandTimeout)
+}
+
+func rpaDesignerCallTargetWithTimeout(debugPort int, target windowSyncTarget, method string, params map[string]any, timeout time.Duration) (map[string]any, error) {
 	if target.BrowserSession {
-		return cdpCallBrowserTarget(debugPort, target.Id, method, params)
+		return cdpCallBrowserTargetWithTimeout(debugPort, target.Id, method, params, timeout)
 	}
-	return cdpCallWebSocket(target.WebSocketURL, method, params)
+	return cdpCallWebSocketWithTimeout(target.WebSocketURL, method, params, timeout)
 }
 
 func rpaDesignerCallTargetScript(target rpaDesignerRecorderTargetScript, method string, params map[string]any) (map[string]any, error) {
@@ -5364,7 +5375,7 @@ func (a *App) rpaDesignerRunElementScroll(ctx context.Context, session *rpaDesig
 			return nil, err
 		}
 	}
-	value, err := rpaDesignerEvaluateValueOnTarget(session.DebugPort, target, rpaDesignerScrollExpression(execConfig), true)
+	value, err := rpaDesignerEvaluateValueOnTargetWithTimeout(session.DebugPort, target, rpaDesignerScrollExpression(execConfig), true, rpaDesignerScrollCommandTimeout(execConfig))
 	if err != nil {
 		return nil, err
 	}
@@ -5373,6 +5384,25 @@ func (a *App) rpaDesignerRunElementScroll(ctx context.Context, session *rpaDesig
 		return nil, fmt.Errorf("%s", rpaDesignerOutputError(output, "滚动元素失败"))
 	}
 	return rpaDesignerAttachFrameAwareOutput(output, meta), nil
+}
+
+func rpaDesignerScrollCommandTimeout(config map[string]any) time.Duration {
+	if !rpaDesignerConfigBool(config, "continuousScroll", false) {
+		return 8 * time.Second
+	}
+	timeoutMS := rpaDesignerConfigInt(config, "scrollTimeout", 10000)
+	if timeoutMS <= 0 {
+		timeoutMS = 10000
+	}
+	waitMS := rpaDesignerConfigInt(config, "scrollWait", 500)
+	if waitMS < 80 {
+		waitMS = 80
+	}
+	commandTimeout := time.Duration(timeoutMS+waitMS+5000) * time.Millisecond
+	if commandTimeout < 8*time.Second {
+		return 8 * time.Second
+	}
+	return commandTimeout
 }
 
 func (a *App) rpaDesignerRunAttributeValue(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any) (map[string]interface{}, error) {
@@ -8892,11 +8922,15 @@ func rpaDesignerApplySelectorProbeMatch(config map[string]any, output map[string
 }
 
 func rpaDesignerEvaluateValueOnTarget(debugPort int, target windowSyncTarget, expression string, awaitPromise bool) (any, error) {
-	result, err := rpaDesignerCallTarget(debugPort, target, "Runtime.evaluate", map[string]any{
+	return rpaDesignerEvaluateValueOnTargetWithTimeout(debugPort, target, expression, awaitPromise, cdpPooledCommandTimeout)
+}
+
+func rpaDesignerEvaluateValueOnTargetWithTimeout(debugPort int, target windowSyncTarget, expression string, awaitPromise bool, timeout time.Duration) (any, error) {
+	result, err := rpaDesignerCallTargetWithTimeout(debugPort, target, "Runtime.evaluate", map[string]any{
 		"expression":    expression,
 		"awaitPromise":  awaitPromise,
 		"returnByValue": true,
-	})
+	}, timeout)
 	if err != nil {
 		return nil, err
 	}
