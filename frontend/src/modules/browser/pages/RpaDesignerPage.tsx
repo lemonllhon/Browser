@@ -23,6 +23,7 @@ import {
   Braces,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   CircleDot,
   Clipboard as ClipboardIcon,
@@ -3304,6 +3305,8 @@ function WorkflowsPanel({
   onAppendRecorderEvents: () => void
   bundleBusy: boolean
 }) {
+  const [inspectorCollapsed, setInspectorCollapsed] = useState(true)
+
   if (loading) {
     return <EmptyDashboardState icon={<RefreshCw className="h-5 w-5 animate-spin" />} title="正在加载工作流" description="正在读取 SQLite 中的 RPA 工作流目录。" />
   }
@@ -3334,7 +3337,10 @@ function WorkflowsPanel({
           onDelete={onDeleteWorkflowVersion}
         />
       ) : null}
-      <div className="grid min-h-[640px] gap-4 2xl:grid-cols-[238px_minmax(0,1fr)_300px]">
+      <div className={[
+        'grid min-h-[640px] gap-4',
+        inspectorCollapsed ? '2xl:grid-cols-[238px_minmax(0,1fr)_44px]' : '2xl:grid-cols-[238px_minmax(0,1fr)_300px]',
+      ].join(' ')}>
         <WorkflowListPanel
           workflows={workflows}
           activeWorkflow={activeWorkflow}
@@ -3365,14 +3371,36 @@ function WorkflowsPanel({
           onConnectSourceChange={onConnectSourceChange}
           onRunNode={onRunNode}
         />
-        <NodeConfigPanel
-          workflow={activeWorkflow}
-          definition={definition}
-          node={selectedNode}
-          onSaveMeta={onSaveMeta}
-          onDefinitionChange={onDefinitionChange}
-          onSelectNode={onSelectNode}
-        />
+        {inspectorCollapsed ? (
+          <button
+            type="button"
+            className="flex min-h-[584px] w-full flex-col items-center justify-start gap-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-2 py-3 text-[var(--color-text-muted)] shadow-sm transition-colors hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+            onClick={() => setInspectorCollapsed(false)}
+            title="展开工作流设置和节点配置"
+          >
+            <ChevronLeft className="h-4 w-4" />
+            <SlidersHorizontal className="h-4 w-4" />
+            <span className="text-[11px] font-semibold tracking-wide [writing-mode:vertical-rl]">配置</span>
+            {selectedNode ? <span className="mt-1 h-2 w-2 rounded-full bg-[var(--color-accent)]" title="已选择节点" /> : null}
+          </button>
+        ) : (
+          <div className="min-w-0">
+            <div className="mb-2 flex justify-end">
+              <Button size="sm" variant="ghost" onClick={() => setInspectorCollapsed(true)} title="折叠工作流设置和节点配置">
+                <ChevronRight className="h-3.5 w-3.5" />
+                折叠配置
+              </Button>
+            </div>
+            <NodeConfigPanel
+              workflow={activeWorkflow}
+              definition={definition}
+              node={selectedNode}
+              onSaveMeta={onSaveMeta}
+              onDefinitionChange={onDefinitionChange}
+              onSelectNode={onSelectNode}
+            />
+          </div>
+        )}
       </div>
     </div>
   )
@@ -3604,6 +3632,7 @@ function WorkflowListPanel({
   const workflowImportInputRef = useRef<HTMLInputElement | null>(null)
   const bundleImportInputRef = useRef<HTMLInputElement | null>(null)
   const [transferModalOpen, setTransferModalOpen] = useState(false)
+  const [detailWorkflow, setDetailWorkflow] = useState<ProtoRpaWorkflow | null>(null)
 
   async function handleWorkflowImport(event: ReactChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0]
@@ -3711,58 +3740,141 @@ function WorkflowListPanel({
       <div className="max-h-[584px] overflow-y-auto overflow-x-hidden p-2">
         {workflows.map(workflow => {
           const active = activeWorkflow?.workflowId === workflow.workflowId
-          const detailTitle = [
-            `工作流 ID: ${workflow.workflowId}`,
-            `备注: ${workflow.remark || '-'}`,
-            `创建时间: ${formatDesignerDateTime(workflow.createdAt)}`,
-            `更新时间: ${formatDesignerDateTime(workflow.updatedAt)}`,
-          ].join('\n')
           return (
             <div
               key={workflow.workflowId}
               className={[
-                'mb-2 min-w-0 rounded-lg border px-2.5 py-2.5 transition-colors',
+                'mb-1.5 min-w-0 rounded-lg border px-2 py-2 transition-colors',
                 active
                   ? 'border-[var(--color-accent)] bg-[var(--color-accent-muted)]'
                   : 'border-[var(--color-border-muted)] hover:bg-[var(--color-bg-muted)]',
               ].join(' ')}
             >
-              <div className="flex items-start gap-2">
+              <div className="flex items-center gap-2">
                 <button type="button" className="min-w-0 flex-1 text-left" onClick={() => onOpenWorkflow(workflow)}>
-                  <span className="block truncate text-sm font-medium text-[var(--color-text-primary)]">{workflow.name}</span>
-                  <span className="mt-1 block truncate text-xs text-[var(--color-text-muted)]">{formatDesignerDateTime(workflow.updatedAt)}</span>
+                  <span className="block truncate text-[13px] font-semibold leading-5 text-[var(--color-text-primary)]" title={workflow.name}>{workflow.name}</span>
+                  <span className="block truncate text-[10px] leading-4 text-[var(--color-text-muted)]">{formatDesignerDateTime(workflow.updatedAt)}</span>
                 </button>
                 <button
                   type="button"
-                  className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--color-text-muted)] hover:bg-[var(--color-bg-surface)] hover:text-[var(--color-text-primary)]"
-                  title={detailTitle}
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-bg-surface)] hover:text-[var(--color-text-primary)]"
+                  title="查看工作流详情"
+                  aria-label={`查看 ${workflow.name} 的工作流详情`}
+                  onClick={() => setDetailWorkflow(workflow)}
                 >
                   <Eye className="h-3.5 w-3.5" />
                 </button>
               </div>
-              <div className="mt-2 grid grid-cols-2 gap-1">
-                <Button size="sm" variant="ghost" className="h-7 min-w-0 justify-start px-2 text-[11px]" onClick={() => onOpenWorkflow(workflow)}>
+              <div className="mt-1.5 flex items-center justify-between gap-1">
+                <button
+                  type="button"
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-bg-surface)] hover:text-[var(--color-text-primary)]"
+                  onClick={() => onOpenWorkflow(workflow)}
+                  title="打开"
+                  aria-label={`打开 ${workflow.name}`}
+                >
                   <Pencil className="h-3.5 w-3.5" />
-                  打开
-                </Button>
-                <Button size="sm" variant="ghost" className="h-7 min-w-0 justify-start px-2 text-[11px]" onClick={() => onDuplicate(workflow)} loading={actionBusy === `duplicate:${workflow.workflowId}`}>
-                  {actionBusy !== `duplicate:${workflow.workflowId}` ? <Copy className="h-3.5 w-3.5" /> : null}
-                  复制
-                </Button>
-                <Button size="sm" variant="ghost" className="h-7 min-w-0 justify-start px-2 text-[11px]" onClick={() => onExportWorkflow(workflow)}>
+                </button>
+                <button
+                  type="button"
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-bg-surface)] hover:text-[var(--color-text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
+                  onClick={() => onDuplicate(workflow)}
+                  disabled={actionBusy === `duplicate:${workflow.workflowId}`}
+                  title="复制"
+                  aria-label={`复制 ${workflow.name}`}
+                >
+                  {actionBusy !== `duplicate:${workflow.workflowId}` ? <Copy className="h-3.5 w-3.5" /> : <RefreshCw className="h-3.5 w-3.5 animate-spin" />}
+                </button>
+                <button
+                  type="button"
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-bg-surface)] hover:text-[var(--color-text-primary)]"
+                  onClick={() => onExportWorkflow(workflow)}
+                  title="导出 Trace 工作流"
+                  aria-label={`导出 ${workflow.name}`}
+                >
                   <Download className="h-3.5 w-3.5" />
-                  Trace
-                </Button>
-                <Button size="sm" variant="ghost" className="h-7 min-w-0 justify-start px-2 text-[11px] text-red-500 hover:text-red-600" onClick={() => onDelete(workflow)}>
+                </button>
+                <button
+                  type="button"
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-red-500 transition-colors hover:bg-red-50 hover:text-red-600"
+                  onClick={() => onDelete(workflow)}
+                  title="删除"
+                  aria-label={`删除 ${workflow.name}`}
+                >
                   <Eraser className="h-3.5 w-3.5" />
-                  删除
-                </Button>
+                </button>
               </div>
             </div>
           )
         })}
       </div>
       {transferModal}
+      <WorkflowDetailModal workflow={detailWorkflow} onClose={() => setDetailWorkflow(null)} />
+    </div>
+  )
+}
+
+function WorkflowDetailModal({ workflow, onClose }: { workflow: ProtoRpaWorkflow | null; onClose: () => void }) {
+  const definition = useMemo(() => workflow ? parseWorkflowDefinition(workflow.definitionJson) : createStarterDefinition(), [workflow])
+  const nodePreview = definition.nodes.slice(0, 8)
+
+  return (
+    <Modal
+      open={Boolean(workflow)}
+      onClose={onClose}
+      title="工作流详情"
+      width="620px"
+      footer={<Button variant="secondary" onClick={onClose}>关闭</Button>}
+    >
+      {workflow ? (
+        <div className="space-y-4">
+          <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+            <div className="truncate text-base font-semibold text-[var(--color-text-primary)]" title={workflow.name}>{workflow.name}</div>
+            <div className="mt-1 text-sm text-[var(--color-text-muted)]">{workflow.remark || '暂无备注'}</div>
+          </div>
+
+          <div className="grid gap-2 sm:grid-cols-2">
+            <WorkflowDetailField label="工作流 ID" value={workflow.workflowId} mono />
+            <WorkflowDetailField label="定义大小" value={formatStorageBytes(workflow.definitionJson.length)} />
+            <WorkflowDetailField label="创建时间" value={formatDesignerDateTime(workflow.createdAt)} />
+            <WorkflowDetailField label="更新时间" value={formatDesignerDateTime(workflow.updatedAt)} />
+            <WorkflowDetailField label="节点数量" value={`${definition.nodes.length} 个`} />
+            <WorkflowDetailField label="连线数量" value={`${definition.edges.length} 条`} />
+            <WorkflowDetailField label="变量数量" value={`${Object.keys(definition.variables || {}).length} 个`} />
+            <WorkflowDetailField label="设置项" value={`${Object.keys(definition.settings || {}).length} 个`} />
+          </div>
+
+          <div className="rounded-lg border border-[var(--color-border-muted)] p-3">
+            <div className="text-sm font-semibold text-[var(--color-text-primary)]">节点概览</div>
+            {nodePreview.length > 0 ? (
+              <div className="mt-2 grid gap-1.5">
+                {nodePreview.map(node => (
+                  <div key={node.id} className="flex min-w-0 items-center justify-between gap-3 rounded-md bg-[var(--color-bg-secondary)] px-2 py-1.5 text-xs">
+                    <span className="min-w-0 truncate text-[var(--color-text-primary)]" title={node.label}>{node.label}</span>
+                    <span className="shrink-0 font-mono text-[10px] text-[var(--color-text-muted)]">{node.type}</span>
+                  </div>
+                ))}
+                {definition.nodes.length > nodePreview.length ? (
+                  <div className="text-xs text-[var(--color-text-muted)]">还有 {definition.nodes.length - nodePreview.length} 个节点未显示</div>
+                ) : null}
+              </div>
+            ) : (
+              <div className="mt-2 text-xs text-[var(--color-text-muted)]">暂无节点</div>
+            )}
+          </div>
+        </div>
+      ) : null}
+    </Modal>
+  )
+}
+
+function WorkflowDetailField({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
+  return (
+    <div className="min-w-0 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2">
+      <div className="text-[11px] text-[var(--color-text-muted)]">{label}</div>
+      <div className={['mt-1 truncate text-sm text-[var(--color-text-primary)]', mono ? 'font-mono text-xs' : ''].join(' ')} title={value}>
+        {value || '-'}
+      </div>
     </div>
   )
 }
