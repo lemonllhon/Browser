@@ -2403,6 +2403,9 @@ func (a *App) RpaDesignerRun(ctx context.Context, input RpaDesignerRunInput) (*R
 			runError = fmt.Sprintf("连线目标节点不存在: %s", nextEdge.Target)
 			break
 		}
+		if rpaDesignerControlFlowBlocksNext(current, nextEdge, runCtx) {
+			break
+		}
 		current = nextNode
 	}
 	if status == "success" && executedSteps >= 200 && strings.TrimSpace(current.ID) != "" {
@@ -3237,6 +3240,32 @@ func rpaDesignerLinkedGetContentCaptured(output map[string]interface{}, nodeID s
 	return strings.TrimSpace(stringFromAny(linked["nodeId"])) == strings.TrimSpace(nodeID)
 }
 
+func rpaDesignerControlFlowBlocksNext(source rpaDesignerWorkflowNode, edge rpaDesignerWorkflowEdge, runCtx *rpaDesignerRunContext) bool {
+	if !rpaDesignerControlFlowNodeType(source.Type) {
+		return false
+	}
+	if runCtx == nil {
+		return false
+	}
+	switch strings.TrimSpace(edge.EdgeType) {
+	case "condition-false", "fallback":
+		return false
+	}
+	if strings.TrimSpace(edge.Condition) != "" {
+		return false
+	}
+	return !rpaDesignerBranchValue(runCtx.LastOutput)
+}
+
+func rpaDesignerControlFlowNodeType(nodeType string) bool {
+	switch strings.TrimSpace(nodeType) {
+	case "conditions", "element-exists", "repeat-task", "while-loop", "loop-data", "loop-elements", "loop-breakpoint":
+		return true
+	default:
+		return false
+	}
+}
+
 func (a *App) rpaDesignerRunInlineDefinition(ctx context.Context, session *rpaDesignerTargetSession, definition rpaDesignerWorkflowDefinition, runCtx *rpaDesignerRunContext, startNodeID string, maxSteps int) ([]RpaDesignerStepLog, error) {
 	if maxSteps <= 0 {
 		maxSteps = 100
@@ -3321,6 +3350,9 @@ func (a *App) rpaDesignerRunInlineDefinition(ctx context.Context, session *rpaDe
 		nextNode, exists := nodesByID[nextEdge.Target]
 		if !exists {
 			return steps, fmt.Errorf("连线目标节点不存在: %s", nextEdge.Target)
+		}
+		if rpaDesignerControlFlowBlocksNext(current, nextEdge, runCtx) {
+			return steps, nil
 		}
 		current = nextNode
 	}
@@ -5541,6 +5573,7 @@ func (a *App) rpaDesignerRunElementScroll(ctx context.Context, session *rpaDesig
 		if !rpaDesignerOutputOK(output) {
 			return nil, fmt.Errorf("%s", rpaDesignerOutputError(output, "滚动元素失败"))
 		}
+		rpaDesignerAnnotateScrollBranchOutput(output)
 		return rpaDesignerAttachFrameAwareOutput(output, meta), nil
 	}
 	value, err := rpaDesignerEvaluateValueOnTargetWithTimeout(session.DebugPort, target, rpaDesignerScrollExpression(execConfig), true, rpaDesignerScrollCommandTimeout(execConfig))
@@ -5551,6 +5584,7 @@ func (a *App) rpaDesignerRunElementScroll(ctx context.Context, session *rpaDesig
 	if !rpaDesignerOutputOK(output) {
 		return nil, fmt.Errorf("%s", rpaDesignerOutputError(output, "滚动元素失败"))
 	}
+	rpaDesignerAnnotateScrollBranchOutput(output)
 	return rpaDesignerAttachFrameAwareOutput(output, meta), nil
 }
 
@@ -5809,6 +5843,18 @@ func rpaDesignerApplyLinkedGetContentCaptureOutput(output map[string]interface{}
 	output["count"] = len(textValues)
 	output["captureCount"] = len(captureRecords)
 	output["linkedGetContent"] = linkedSummary
+}
+
+func rpaDesignerAnnotateScrollBranchOutput(output map[string]interface{}) {
+	if output == nil {
+		return
+	}
+	if _, ok := output["reachedEnd"]; !ok {
+		return
+	}
+	hasMoreScroll := !boolFromAny(output["reachedEnd"]) && !boolFromAny(output["timedOut"])
+	output["hasMoreScroll"] = hasMoreScroll
+	output["conditionMet"] = hasMoreScroll
 }
 
 func rpaDesignerScrollCommandTimeout(config map[string]any) time.Duration {
@@ -10298,14 +10344,16 @@ func rpaDesignerScrollExpression(config map[string]any) string {
     el.scrollIntoView({ block: "center", inline: "nearest", behavior });
     if (!continuousScroll) {
       const state = currentState();
-      return { ok: true, target: "element", selector, scrollX: deltaX, scrollY: deltaY, scrollIntoView: true, state };
+      const reachedEnd = isAtBoundary(state);
+      return { ok: true, target: "element", selector, scrollX: deltaX, scrollY: deltaY, scrollIntoView: true, reachedEnd, hasMoreScroll: !reachedEnd, state };
     }
     await wait(waitMs);
   }
   if (!continuousScroll) {
     scrollOnce();
     const state = currentState();
-    return { ok: true, target: targetMode, selector: targetMode === "page" ? "" : selector, scrollX: deltaX, scrollY: deltaY, pageScrollX: window.scrollX || 0, pageScrollY: window.scrollY || 0, state };
+    const reachedEnd = isAtBoundary(state);
+    return { ok: true, target: targetMode, selector: targetMode === "page" ? "" : selector, scrollX: deltaX, scrollY: deltaY, reachedEnd, hasMoreScroll: !reachedEnd, pageScrollX: window.scrollX || 0, pageScrollY: window.scrollY || 0, state };
   }
   const startedAt = Date.now();
   let iterations = 0;
@@ -10334,6 +10382,7 @@ func rpaDesignerScrollExpression(config map[string]any) string {
     }
     if (stableRounds >= 2) break;
   }
+  const hasMoreScroll = !reachedEnd && !timedOut;
   return {
     ok: true,
     target: targetMode,
@@ -10346,6 +10395,7 @@ func rpaDesignerScrollExpression(config map[string]any) string {
     waitMs,
     timedOut,
     reachedEnd,
+    hasMoreScroll,
     pageScrollX: window.scrollX || 0,
     pageScrollY: window.scrollY || 0,
     state
@@ -10418,6 +10468,7 @@ func rpaDesignerScrollStepExpression(config map[string]any) string {
   const after = currentState();
   const moved = Math.abs(after.x - before.x) > 1 || Math.abs(after.y - before.y) > 1;
   const grew = after.scrollWidth > before.scrollWidth + 1 || after.scrollHeight > before.scrollHeight + 1;
+  const reachedEnd = isAtBoundary(after);
   return {
     ok: true,
     target: targetMode,
@@ -10427,7 +10478,8 @@ func rpaDesignerScrollStepExpression(config map[string]any) string {
     waitMs,
     moved,
     grew,
-    reachedEnd: isAtBoundary(after),
+    reachedEnd,
+    hasMoreScroll: !reachedEnd,
     pageScrollX: window.scrollX || 0,
     pageScrollY: window.scrollY || 0,
     beforeState: before,

@@ -359,6 +359,7 @@ type CanvasRect = {
 
 type ConnectDragState = {
   sourceId: string
+  edgeType: WorkflowEdgeType
   pointerId: number
   startX: number
   startY: number
@@ -574,6 +575,8 @@ const workflowNodeHeight = 108
 const workflowNodeOutputX = 214
 const workflowNodeInputX = -4
 const workflowNodePortY = 54
+const workflowNodeControlTruePortY = 36
+const workflowNodeControlFalsePortY = 72
 const minCanvasZoom = 0.5
 const maxCanvasZoom = 1.8
 const canvasZoomStep = 0.1
@@ -583,6 +586,11 @@ const edgeTypeOptions = [
   { value: 'fallback', label: '失败 / fallback' },
   { value: 'condition-true', label: '条件为真' },
   { value: 'condition-false', label: '条件为假' },
+]
+const controlFlowBlockTypes = new Set(['conditions', 'element-exists', 'repeat-task', 'while-loop', 'loop-data', 'loop-elements', 'loop-breakpoint'])
+const controlFlowOutputPorts: Array<{ edgeType: WorkflowEdgeType; label: string; title: string; y: number; className: string }> = [
+  { edgeType: 'condition-true', label: '真', title: '条件为真 / 有下一项时执行', y: workflowNodeControlTruePortY, className: 'border-emerald-500 bg-emerald-500 text-white shadow-emerald-500/20' },
+  { edgeType: 'condition-false', label: '假', title: '条件为假 / 无下一项时执行', y: workflowNodeControlFalsePortY, className: 'border-rose-500 bg-rose-500 text-white shadow-rose-500/20' },
 ]
 const edgePathStrategyOptions = [
   { value: 'bezier', label: '贝塞尔曲线' },
@@ -4502,6 +4510,7 @@ function DesignerCanvas({
   const suppressSelectedNodeSyncRef = useRef(false)
   const suppressCanvasClickClearRef = useRef(false)
   const [connectDrag, setConnectDrag] = useState<ConnectDragState | null>(null)
+  const [connectSourceEdgeType, setConnectSourceEdgeType] = useState<WorkflowEdgeType>('normal')
   const [blockSearch, setBlockSearch] = useState('')
   const [collapsedBlockGroups, setCollapsedBlockGroups] = useState<Set<BlockGroupKey>>(() => new Set())
   const [blockLibraryPinned, setBlockLibraryPinned] = useState<BlockLibraryPinnedState>(() => loadBlockLibraryPinnedState())
@@ -4529,7 +4538,7 @@ function DesignerCanvas({
     const target = definition.nodes.find(node => node.id === edge.target)
     if (!source || !target) return null
     const startX = source.x + workflowNodeOutputX
-    const startY = source.y + workflowNodePortY
+    const startY = source.y + workflowNodeOutputPortY(source, edge.edgeType)
     const endX = target.x + workflowNodeInputX
     const endY = target.y + workflowNodePortY
     const midX = Math.max(startX + 36, (startX + endX) / 2)
@@ -4627,13 +4636,16 @@ function DesignerCanvas({
     onSelectNode(node.id)
   }
 
-  function addEdge(source: string, target: string) {
+  function addEdge(source: string, target: string, preferredEdgeType?: WorkflowEdgeType) {
     if (!source || !target || source === target) return
     onDefinitionChange(current => {
-      if (current.edges.some(edge => edge.source === source && edge.target === target)) return current
+      const sourceNode = current.nodes.find(node => node.id === source)
+      const targetNode = current.nodes.find(node => node.id === target)
+      const edgeType = preferredEdgeType || defaultWorkflowEdgeType(sourceNode, targetNode)
+      if (current.edges.some(edge => edge.source === source && edge.target === target && normalizeEdgeType(edge.edgeType) === edgeType)) return current
       return {
         ...current,
-        edges: [...current.edges, { id: `edge-${source}-${target}-${Date.now()}`, source, target, edgeType: 'normal', pathStrategy: 'bezier' }],
+        edges: [...current.edges, { id: `edge-${source}-${target}-${Date.now()}`, source, target, edgeType, pathStrategy: 'bezier' }],
       }
     })
   }
@@ -4660,9 +4672,11 @@ function DesignerCanvas({
       return
     }
     onDefinitionChange(current => {
-      const duplicate = current.edges.some(edge => edge.id !== edgeId && edge.source === source && edge.target === target)
+      const currentEdge = current.edges.find(edge => edge.id === edgeId)
+      const edgeType = normalizeEdgeType(currentEdge?.edgeType)
+      const duplicate = current.edges.some(edge => edge.id !== edgeId && edge.source === source && edge.target === target && normalizeEdgeType(edge.edgeType) === edgeType)
       if (duplicate) {
-        toast.warning('已存在相同起点和终点的连线')
+        toast.warning('已存在相同起点、终点和类型的连线')
         return current
       }
       return {
@@ -4971,15 +4985,17 @@ function DesignerCanvas({
     }
   }
 
-  function startConnectDrag(event: ReactPointerEvent<HTMLElement>, nodeId: string) {
+  function startConnectDrag(event: ReactPointerEvent<HTMLElement>, nodeId: string, edgeType?: WorkflowEdgeType) {
     if (event.button !== 0) return
     event.stopPropagation()
     const node = definition.nodes.find(item => item.id === nodeId)
+    const nextEdgeType = edgeType || defaultWorkflowEdgeType(node)
     const fallbackPoint = canvasPointFromClient(event.clientX, event.clientY)
     const startX = node ? node.x + workflowNodeOutputX : fallbackPoint.x
-    const startY = node ? node.y + workflowNodePortY : fallbackPoint.y
+    const startY = node ? node.y + workflowNodeOutputPortY(node, nextEdgeType) : fallbackPoint.y
     setConnectDrag({
       sourceId: nodeId,
+      edgeType: nextEdgeType,
       pointerId: event.pointerId,
       startX,
       startY,
@@ -4987,6 +5003,7 @@ function DesignerCanvas({
       currentY: fallbackPoint.y,
     })
     onConnectSourceChange(nodeId)
+    setConnectSourceEdgeType(nextEdgeType)
     event.currentTarget.setPointerCapture(event.pointerId)
   }
 
@@ -5007,12 +5024,16 @@ function DesignerCanvas({
     const point = canvasPointFromClient(event.clientX, event.clientY)
     const movement = Math.hypot(point.x - connectDrag.startX, point.y - connectDrag.startY)
     if (targetId && targetId !== connectDrag.sourceId) {
-      addEdge(connectDrag.sourceId, targetId)
+      addEdge(connectDrag.sourceId, targetId, connectDrag.edgeType)
       onConnectSourceChange('')
+      setConnectSourceEdgeType('normal')
     } else if (movement < 6) {
-      onConnectSourceChange(connectSourceId === connectDrag.sourceId ? '' : connectDrag.sourceId)
+      const shouldClear = connectSourceId === connectDrag.sourceId && connectSourceEdgeType === connectDrag.edgeType
+      onConnectSourceChange(shouldClear ? '' : connectDrag.sourceId)
+      setConnectSourceEdgeType(shouldClear ? 'normal' : connectDrag.edgeType)
     } else {
       onConnectSourceChange('')
+      setConnectSourceEdgeType('normal')
     }
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId)
@@ -5027,13 +5048,15 @@ function DesignerCanvas({
     }
     setConnectDrag(null)
     onConnectSourceChange('')
+    setConnectSourceEdgeType('normal')
   }
 
   function handleInputPortClick(event: { stopPropagation: () => void }, nodeId: string) {
     event.stopPropagation()
     if (connectSourceId && connectSourceId !== nodeId) {
-      addEdge(connectSourceId, nodeId)
+      addEdge(connectSourceId, nodeId, connectSourceEdgeType)
       onConnectSourceChange('')
+      setConnectSourceEdgeType('normal')
     }
   }
 
@@ -5164,18 +5187,18 @@ function DesignerCanvas({
           <Badge variant="default">{definition.nodes.length} 节点</Badge>
           <Badge variant="default">{definition.edges.length} 连线</Badge>
           {selectedNodeIds.size > 1 ? <Badge variant="info">已选 {selectedNodeIds.size} 个节点</Badge> : null}
-          {connectSourceId ? <Badge variant="info">连线源：{nodeLabel(definition, connectSourceId)}</Badge> : null}
+          {connectSourceId ? <Badge variant="info">连线源：{nodeLabel(definition, connectSourceId)} · {edgeTypeLabel(connectSourceEdgeType)}</Badge> : null}
         </div>
       </div>
 
-      <div className="grid min-h-[584px] grid-cols-[210px_minmax(0,1fr)]">
-        <div className="border-r border-[var(--color-border-muted)] p-2">
+      <div className="grid min-h-[584px] grid-cols-[210px_minmax(0,1fr)] items-stretch">
+        <div className="flex min-h-0 flex-col border-r border-[var(--color-border-muted)] p-2">
           <div className="px-2 py-2 text-xs font-medium text-[var(--color-text-muted)]">Block Library</div>
           <div className="relative mb-2">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--color-text-muted)]" />
             <Input className="h-8 pl-8 text-xs" placeholder="搜索 block" value={blockSearch} onChange={event => setBlockSearch(event.target.value)} />
           </div>
-          <div className="max-h-[510px] space-y-3 overflow-auto pr-1">
+          <div className="min-h-0 flex-1 space-y-3 overflow-auto pr-1">
             {groupedBlocks.map(group => (
               <div key={group.group}>
                 <button
@@ -5432,8 +5455,8 @@ function DesignerCanvas({
                   <path
                     d={`M ${previewEdge.startX} ${previewEdge.startY} C ${previewEdge.midX} ${previewEdge.startY}, ${previewEdge.midX} ${previewEdge.currentY}, ${previewEdge.currentX} ${previewEdge.currentY}`}
                     fill="none"
-                    stroke="var(--color-warning)"
-                    strokeDasharray="6 5"
+                    stroke={edgeStrokeColor(previewEdge)}
+                    strokeDasharray={edgeStrokeDash(previewEdge)}
                     strokeWidth="2.5"
                     strokeLinecap="round"
                     className="pointer-events-none"
@@ -5480,6 +5503,7 @@ function DesignerCanvas({
                 const breakpoint = isNodeBreakpoint(node)
                 const note = nodeNote(node)
                 const runStep = runStepByNodeId.get(node.id) || null
+                const controlFlowNode = controlFlowBlockTypes.has(node.type)
                 return (
                   <div
                     key={node.id}
@@ -5517,17 +5541,44 @@ function DesignerCanvas({
                       onPointerUp={event => handleConnectPointerUp(event, node.id)}
                       onClick={event => handleInputPortClick(event, node.id)}
                     />
-                    <span
-                      className="absolute -right-2 top-11 z-10 h-4 w-4 cursor-pointer rounded-full border border-[var(--color-accent)] bg-[var(--color-accent)] shadow-sm"
-                      role="button"
-                      tabIndex={0}
-                      title="从此节点开始连线"
-                      data-rpa-output-node-id={node.id}
-                      onPointerDown={event => startConnectDrag(event, node.id)}
-                      onPointerMove={handleConnectPointerMove}
-                      onPointerUp={handleConnectPointerUp}
-                      onPointerCancel={handleConnectPointerCancel}
-                    />
+                    {controlFlowNode ? (
+                      <>
+                        {controlFlowOutputPorts.map(port => (
+                          <span
+                            key={port.edgeType}
+                            className={[
+                              'absolute -right-2 z-10 flex h-5 w-5 cursor-pointer items-center justify-center rounded-full border text-[10px] font-bold shadow-sm',
+                              port.className,
+                              connectSourceId === node.id && connectSourceEdgeType === port.edgeType ? 'ring-2 ring-[var(--color-warning)] ring-offset-1 ring-offset-[var(--color-bg-surface)]' : '',
+                            ].join(' ')}
+                            style={{ top: port.y - 10 }}
+                            role="button"
+                            tabIndex={0}
+                            title={`${port.title}，拖拽连接到目标节点`}
+                            data-rpa-output-node-id={node.id}
+                            data-rpa-output-edge-type={port.edgeType}
+                            onPointerDown={event => startConnectDrag(event, node.id, port.edgeType)}
+                            onPointerMove={handleConnectPointerMove}
+                            onPointerUp={handleConnectPointerUp}
+                            onPointerCancel={handleConnectPointerCancel}
+                          >
+                            {port.label}
+                          </span>
+                        ))}
+                      </>
+                    ) : (
+                      <span
+                        className="absolute -right-2 top-11 z-10 h-4 w-4 cursor-pointer rounded-full border border-[var(--color-accent)] bg-[var(--color-accent)] shadow-sm"
+                        role="button"
+                        tabIndex={0}
+                        title="从此节点开始连线"
+                        data-rpa-output-node-id={node.id}
+                        onPointerDown={event => startConnectDrag(event, node.id)}
+                        onPointerMove={handleConnectPointerMove}
+                        onPointerUp={handleConnectPointerUp}
+                        onPointerCancel={handleConnectPointerCancel}
+                      />
+                    )}
 
                     {selected ? (
                       <span className="pointer-events-none absolute -right-2 -top-2 z-20 inline-flex h-6 items-center gap-1 rounded-full border border-[var(--color-accent)] bg-[var(--color-accent)] px-2 text-[10px] font-semibold text-white shadow-md">
@@ -5758,7 +5809,7 @@ function CanvasMiniMap({
           const target = definition.nodes.find(node => node.id === edge.target)
           if (!source || !target) return null
           const startX = (source.x + workflowNodeOutputX) * scaleX
-          const startY = (source.y + workflowNodePortY) * scaleY
+          const startY = (source.y + workflowNodeOutputPortY(source, edge.edgeType)) * scaleY
           const endX = (target.x + workflowNodeInputX) * scaleX
           const endY = (target.y + workflowNodePortY) * scaleY
           return (
@@ -14023,6 +14074,20 @@ function normalizeEdgePathStrategy(value: unknown): WorkflowEdgePathStrategy {
   return edgePathStrategyOptions.some(option => option.value === value) ? value as WorkflowEdgePathStrategy : 'bezier'
 }
 
+function defaultWorkflowEdgeType(sourceNode?: WorkflowNode, _targetNode?: WorkflowNode): WorkflowEdgeType {
+  if (sourceNode && controlFlowBlockTypes.has(sourceNode.type)) {
+    return 'condition-true'
+  }
+  return 'normal'
+}
+
+function workflowNodeOutputPortY(node: WorkflowNode, edgeType?: WorkflowEdgeType): number {
+  if (!controlFlowBlockTypes.has(node.type)) return workflowNodePortY
+  if (edgeType === 'condition-false' || edgeType === 'fallback') return workflowNodeControlFalsePortY
+  if (edgeType === 'condition-true') return workflowNodeControlTruePortY
+  return workflowNodePortY
+}
+
 function edgePathD(edge: Pick<RenderedEdge, 'startX' | 'startY' | 'endX' | 'endY' | 'midX' | 'pathStrategy'>): string {
   const strategy = edge.pathStrategy || 'bezier'
   if (strategy === 'straight') {
@@ -14034,15 +14099,21 @@ function edgePathD(edge: Pick<RenderedEdge, 'startX' | 'startY' | 'endX' | 'endY
   return `M ${edge.startX} ${edge.startY} C ${edge.midX} ${edge.startY}, ${edge.midX} ${edge.endY}, ${edge.endX} ${edge.endY}`
 }
 
-function edgeStrokeColor(edge: WorkflowEdge): string {
-  const hash = stableEdgeHash(`${edge.id}|${edge.source}|${edge.target}|${edge.edgeType || 'normal'}`)
+function edgeStrokeColor(edge: Pick<WorkflowEdge, 'edgeType'> & Partial<Pick<WorkflowEdge, 'id' | 'source' | 'target'>>): string {
+  if (edge.edgeType === 'condition-true') return 'hsl(152 66% 40%)'
+  if (edge.edgeType === 'condition-false') return 'hsl(352 78% 56%)'
+  if (edge.edgeType === 'fallback') return 'hsl(36 88% 48%)'
+  if (edge.edgeType === 'success') return 'hsl(204 76% 48%)'
+  const hash = stableEdgeHash(`${edge.id || 'preview'}|${edge.source || ''}|${edge.target || ''}|${edge.edgeType || 'normal'}`)
   const hue = (hash * 137.508) % 360
   return `hsl(${Math.round(hue)} 76% 52%)`
 }
 
-function edgeStrokeDash(edge: WorkflowEdge): string {
+function edgeStrokeDash(edge: Pick<WorkflowEdge, 'edgeType'>): string {
   if (edge.edgeType === 'fallback') return '7 6'
-  if (edge.edgeType === 'condition-false') return '4 5'
+  if (edge.edgeType === 'condition-true') return '10 4'
+  if (edge.edgeType === 'condition-false') return '3 6'
+  if (edge.edgeType === 'normal') return '9 7'
   return '9 7'
 }
 
@@ -14067,8 +14138,8 @@ function stableEdgeHash(value: string): number {
 function edgeLabel(edge: WorkflowEdge): string {
   const explicit = (edge.label || '').trim()
   if (explicit) return explicit
-  if (edge.edgeType === 'condition-true') return 'true'
-  if (edge.edgeType === 'condition-false') return 'false'
+  if (edge.edgeType === 'condition-true') return '真'
+  if (edge.edgeType === 'condition-false') return '假'
   if (edge.edgeType === 'fallback') return 'fallback'
   if (edge.edgeType === 'success') return 'success'
   return ''
