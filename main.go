@@ -6,6 +6,7 @@ import (
 	"embed"
 	"fmt"
 	"log"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -129,6 +130,39 @@ func resolveBuildVersion() string {
 	}
 
 	return version
+}
+
+func newSinglePageAssetHandler(assets embed.FS) http.Handler {
+	bundled := application.BundledAssetFileServer(assets)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/wails/custom.js" {
+			w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		if shouldServeSinglePageFallback(r) {
+			indexReq := r.Clone(r.Context())
+			indexURL := *r.URL
+			indexURL.Path = "/"
+			indexURL.RawPath = ""
+			indexReq.URL = &indexURL
+			bundled.ServeHTTP(w, indexReq)
+			return
+		}
+		bundled.ServeHTTP(w, r)
+	})
+}
+
+func shouldServeSinglePageFallback(r *http.Request) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	requestPath := r.URL.Path
+	if requestPath == "" || requestPath == "/" || strings.HasPrefix(requestPath, "/wails/") {
+		return false
+	}
+	lastSegment := requestPath[strings.LastIndex(requestPath, "/")+1:]
+	return !strings.Contains(lastSegment, ".")
 }
 
 func NewApp(appRoot, version string) *App {
@@ -697,7 +731,7 @@ func main() {
 		Description: "Trace Browser",
 		Icon:        appIcon,
 		Assets: application.AssetOptions{
-			Handler: application.AssetFileServerFS(assets),
+			Handler: newSinglePageAssetHandler(assets),
 		},
 		OnShutdown: func() {
 			if startupDebugEnabled {
