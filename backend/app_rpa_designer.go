@@ -2340,7 +2340,15 @@ func (a *App) RpaDesignerRun(ctx context.Context, input RpaDesignerRunInput) (*R
 				break
 			}
 		}
-		step := a.runRpaDesignerNode(ctx, &session, current, runCtx, stepIndex)
+		executingNode := current
+		linkedGetContentNode, hasLinkedGetContentNode := rpaDesignerWorkflowNode{}, false
+		if runMode != "single-node" {
+			linkedGetContentNode, hasLinkedGetContentNode = rpaDesignerLinkedGetContentNode(current, outgoing, nodesByID)
+		}
+		if hasLinkedGetContentNode {
+			executingNode = rpaDesignerNodeWithLinkedGetContent(current, linkedGetContentNode)
+		}
+		step := a.runRpaDesignerNode(ctx, &session, executingNode, runCtx, stepIndex)
 		result.Steps = append(result.Steps, step)
 		a.emitRpaDesignerRunEvent(RpaDesignerRunEvent{
 			RunID:     result.RunID,
@@ -2374,6 +2382,20 @@ func (a *App) RpaDesignerRun(ctx context.Context, input RpaDesignerRunInput) (*R
 		nextEdge, ok := a.rpaDesignerNextEdge(ctx, session, outgoing[current.ID], runCtx)
 		if !ok {
 			break
+		}
+		if hasLinkedGetContentNode && nextEdge.Target == linkedGetContentNode.ID && rpaDesignerLinkedGetContentCaptured(step.Output, linkedGetContentNode.ID) {
+			followingEdge, followingOK := a.rpaDesignerNextEdge(ctx, session, outgoing[linkedGetContentNode.ID], runCtx)
+			if !followingOK {
+				break
+			}
+			followingNode, followingExists := nodesByID[followingEdge.Target]
+			if !followingExists {
+				status = "failed"
+				runError = fmt.Sprintf("连线目标节点不存在: %s", followingEdge.Target)
+				break
+			}
+			current = followingNode
+			continue
 		}
 		nextNode, ok := nodesByID[nextEdge.Target]
 		if !ok {
@@ -3165,6 +3187,56 @@ func rpaDesignerOutputStopsWorkflow(output map[string]interface{}) bool {
 	return boolFromAny(output["stopWorkflow"])
 }
 
+func rpaDesignerLinkedGetContentNode(current rpaDesignerWorkflowNode, outgoing map[string][]rpaDesignerWorkflowEdge, nodesByID map[string]rpaDesignerWorkflowNode) (rpaDesignerWorkflowNode, bool) {
+	if strings.TrimSpace(current.Type) != "element-scroll" || rpaDesignerConfigBool(current.Config, "disableBlock", false) {
+		return rpaDesignerWorkflowNode{}, false
+	}
+	for _, edge := range outgoing[current.ID] {
+		if !rpaDesignerEdgeAllowsLinkedGetContent(edge) {
+			continue
+		}
+		next, ok := nodesByID[edge.Target]
+		if !ok || strings.TrimSpace(next.Type) != "get-text" || rpaDesignerConfigBool(next.Config, "disableBlock", false) {
+			continue
+		}
+		return next, true
+	}
+	return rpaDesignerWorkflowNode{}, false
+}
+
+func rpaDesignerEdgeAllowsLinkedGetContent(edge rpaDesignerWorkflowEdge) bool {
+	if strings.TrimSpace(edge.Condition) != "" {
+		return false
+	}
+	switch strings.TrimSpace(edge.EdgeType) {
+	case "", "normal", "success":
+		return true
+	default:
+		return false
+	}
+}
+
+func rpaDesignerNodeWithLinkedGetContent(scrollNode rpaDesignerWorkflowNode, getContentNode rpaDesignerWorkflowNode) rpaDesignerWorkflowNode {
+	scrollNode.Config = cloneAnyMap(scrollNode.Config)
+	scrollNode.Config["__linkedGetContent"] = map[string]any{
+		"nodeId":    strings.TrimSpace(getContentNode.ID),
+		"nodeLabel": rpaDesignerNodeLabel(getContentNode),
+		"config":    cloneAnyMap(getContentNode.Config),
+	}
+	return scrollNode
+}
+
+func rpaDesignerLinkedGetContentCaptured(output map[string]interface{}, nodeID string) bool {
+	linked := rpaDesignerOptionalMapFromAny(output["linkedGetContent"])
+	if !boolFromAny(linked["captured"]) {
+		return false
+	}
+	if strings.TrimSpace(nodeID) == "" {
+		return true
+	}
+	return strings.TrimSpace(stringFromAny(linked["nodeId"])) == strings.TrimSpace(nodeID)
+}
+
 func (a *App) rpaDesignerRunInlineDefinition(ctx context.Context, session *rpaDesignerTargetSession, definition rpaDesignerWorkflowDefinition, runCtx *rpaDesignerRunContext, startNodeID string, maxSteps int) ([]RpaDesignerStepLog, error) {
 	if maxSteps <= 0 {
 		maxSteps = 100
@@ -3202,7 +3274,12 @@ func (a *App) rpaDesignerRunInlineDefinition(ctx context.Context, session *rpaDe
 		if err := ctx.Err(); err != nil {
 			return steps, err
 		}
-		step := a.runRpaDesignerNode(ctx, session, current, runCtx, stepIndex)
+		executingNode := current
+		linkedGetContentNode, hasLinkedGetContentNode := rpaDesignerLinkedGetContentNode(current, outgoing, nodesByID)
+		if hasLinkedGetContentNode {
+			executingNode = rpaDesignerNodeWithLinkedGetContent(current, linkedGetContentNode)
+		}
+		step := a.runRpaDesignerNode(ctx, session, executingNode, runCtx, stepIndex)
 		steps = append(steps, step)
 		rpaDesignerApplyNodeOutput(runCtx, step.Output, step.Status)
 		if step.Status == "cancelled" {
@@ -3228,6 +3305,18 @@ func (a *App) rpaDesignerRunInlineDefinition(ctx context.Context, session *rpaDe
 		nextEdge, ok := a.rpaDesignerNextEdge(ctx, *session, outgoing[current.ID], runCtx)
 		if !ok {
 			return steps, nil
+		}
+		if hasLinkedGetContentNode && nextEdge.Target == linkedGetContentNode.ID && rpaDesignerLinkedGetContentCaptured(step.Output, linkedGetContentNode.ID) {
+			followingEdge, followingOK := a.rpaDesignerNextEdge(ctx, *session, outgoing[linkedGetContentNode.ID], runCtx)
+			if !followingOK {
+				return steps, nil
+			}
+			followingNode, followingExists := nodesByID[followingEdge.Target]
+			if !followingExists {
+				return steps, fmt.Errorf("连线目标节点不存在: %s", followingEdge.Target)
+			}
+			current = followingNode
+			continue
 		}
 		nextNode, exists := nodesByID[nextEdge.Target]
 		if !exists {
@@ -4067,7 +4156,7 @@ func (a *App) executeRpaDesignerNode(ctx context.Context, session *rpaDesignerTa
 	case "element-exists":
 		return a.rpaDesignerRunElementExists(ctx, session, node.Config)
 	case "element-scroll":
-		return a.rpaDesignerRunElementScroll(ctx, session, node.Config)
+		return a.rpaDesignerRunElementScroll(ctx, session, node.Config, runCtx)
 	case "attribute-value":
 		return a.rpaDesignerRunAttributeValue(ctx, session, node.Config)
 	case "javascript-code":
@@ -5340,6 +5429,73 @@ func (a *App) rpaDesignerRunGetText(ctx context.Context, session *rpaDesignerTar
 	return rpaDesignerAttachFrameAwareOutput(output, meta), nil
 }
 
+func (a *App) rpaDesignerCaptureGetContentSnapshot(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any) (map[string]interface{}, error) {
+	target, execConfig, meta := rpaDesignerExecutionTargetAndConfig(session, config)
+	listCaptures := rpaDesignerListCaptureConfigs(execConfig)
+	if len(listCaptures) > 0 {
+		output := map[string]interface{}{
+			"ok":           true,
+			"captureCount": len(listCaptures),
+			"captures":     []map[string]interface{}{},
+			"rows":         []map[string]interface{}{},
+			"count":        0,
+		}
+		captureOutputs := []map[string]interface{}{}
+		allRows := []map[string]interface{}{}
+		for index, listConfig := range listCaptures {
+			waitConfig := cloneAnyMap(execConfig)
+			waitConfig["listCapture"] = listConfig
+			if selector := strings.TrimSpace(stringFromAny(listConfig["itemSelector"])); selector != "" {
+				waitConfig["selector"] = selector
+			}
+			if findBy := strings.TrimSpace(stringFromAny(listConfig["itemFindBy"])); findBy != "" {
+				waitConfig["findBy"] = findBy
+			}
+			if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.DebugPort, target, waitConfig); err != nil {
+				return nil, err
+			}
+			captureExecConfig := cloneAnyMap(execConfig)
+			captureExecConfig["listCapture"] = listConfig
+			value, err := rpaDesignerEvaluateValueOnTarget(session.DebugPort, target, rpaDesignerListCaptureExpression(captureExecConfig), true)
+			if err != nil {
+				return nil, err
+			}
+			captureOutput := rpaDesignerMapFromAny(value)
+			if !rpaDesignerOutputOK(captureOutput) {
+				return nil, fmt.Errorf("%s", rpaDesignerOutputError(captureOutput, "列表采集失败"))
+			}
+			rows := rpaDesignerRowsFromAny(captureOutput["rows"])
+			outputMode := strings.TrimSpace(rpaDesignerConfigString(listConfig, "outputMode", "table"))
+			variableName := strings.TrimSpace(rpaDesignerConfigString(listConfig, "variableName", ""))
+			if variableName == "" {
+				variableName = strings.TrimSpace(rpaDesignerConfigString(listConfig, "listId", "items"))
+			}
+			captureOutput["index"] = index + 1
+			captureOutput["listId"] = firstNonEmptyString(stringFromAny(listConfig["listId"]), variableName)
+			captureOutput["variableName"] = variableName
+			captureOutput["outputMode"] = outputMode
+			captureOutputs = append(captureOutputs, captureOutput)
+			allRows = append(allRows, rows...)
+		}
+		output["captures"] = captureOutputs
+		output["rows"] = allRows
+		output["count"] = len(allRows)
+		return rpaDesignerAttachFrameAwareOutput(output, meta), nil
+	}
+	if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.DebugPort, target, execConfig); err != nil {
+		return nil, err
+	}
+	value, err := rpaDesignerEvaluateValueOnTarget(session.DebugPort, target, rpaDesignerGetTextExpression(execConfig), true)
+	if err != nil {
+		return nil, err
+	}
+	output := rpaDesignerMapFromAny(value)
+	if !rpaDesignerOutputOK(output) {
+		return nil, fmt.Errorf("%s", rpaDesignerOutputError(output, "获取内容失败"))
+	}
+	return rpaDesignerAttachFrameAwareOutput(output, meta), nil
+}
+
 func (a *App) rpaDesignerRunElementExists(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any) (map[string]interface{}, error) {
 	tryCount := rpaDesignerConfigInt(config, "tryCount", 1)
 	if tryCount <= 0 {
@@ -5368,12 +5524,24 @@ func (a *App) rpaDesignerRunElementExists(ctx context.Context, session *rpaDesig
 	return rpaDesignerAttachFrameAwareOutput(output, meta), nil
 }
 
-func (a *App) rpaDesignerRunElementScroll(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any) (map[string]interface{}, error) {
+func (a *App) rpaDesignerRunElementScroll(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
 	target, execConfig, meta := rpaDesignerExecutionTargetAndConfig(session, config)
+	linkedNodeID, linkedNodeLabel, linkedConfig, hasLinkedGetContent := rpaDesignerLinkedGetContentFromScrollConfig(execConfig)
+	delete(execConfig, "__linkedGetContent")
 	if strings.TrimSpace(rpaDesignerConfigString(execConfig, "scrollTarget", "")) != "page" {
 		if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.DebugPort, target, execConfig); err != nil {
 			return nil, err
 		}
+	}
+	if hasLinkedGetContent {
+		output, err := a.rpaDesignerRunElementScrollWithLinkedGetContent(ctx, session, target, execConfig, linkedNodeID, linkedNodeLabel, linkedConfig, runCtx)
+		if err != nil {
+			return nil, err
+		}
+		if !rpaDesignerOutputOK(output) {
+			return nil, fmt.Errorf("%s", rpaDesignerOutputError(output, "滚动元素失败"))
+		}
+		return rpaDesignerAttachFrameAwareOutput(output, meta), nil
 	}
 	value, err := rpaDesignerEvaluateValueOnTargetWithTimeout(session.DebugPort, target, rpaDesignerScrollExpression(execConfig), true, rpaDesignerScrollCommandTimeout(execConfig))
 	if err != nil {
@@ -5384,6 +5552,263 @@ func (a *App) rpaDesignerRunElementScroll(ctx context.Context, session *rpaDesig
 		return nil, fmt.Errorf("%s", rpaDesignerOutputError(output, "滚动元素失败"))
 	}
 	return rpaDesignerAttachFrameAwareOutput(output, meta), nil
+}
+
+func rpaDesignerLinkedGetContentFromScrollConfig(config map[string]any) (string, string, map[string]any, bool) {
+	raw := rpaDesignerOptionalMapFromAny(config["__linkedGetContent"])
+	nodeID := strings.TrimSpace(stringFromAny(raw["nodeId"]))
+	linkedConfig := anyMapFromAny(raw["config"])
+	if nodeID == "" || len(linkedConfig) == 0 {
+		return "", "", nil, false
+	}
+	nodeLabel := strings.TrimSpace(stringFromAny(raw["nodeLabel"]))
+	if nodeLabel == "" {
+		nodeLabel = nodeID
+	}
+	return nodeID, nodeLabel, linkedConfig, true
+}
+
+func (a *App) rpaDesignerRunElementScrollWithLinkedGetContent(ctx context.Context, session *rpaDesignerTargetSession, scrollTarget windowSyncTarget, scrollConfig map[string]any, linkedNodeID string, linkedNodeLabel string, linkedConfig map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
+	waitMS := rpaDesignerConfigInt(scrollConfig, "scrollWait", 500)
+	if waitMS < 80 {
+		waitMS = 80
+	}
+	timeoutMS := rpaDesignerConfigInt(scrollConfig, "scrollTimeout", 10000)
+	if timeoutMS <= 0 {
+		timeoutMS = 10000
+	}
+	listCaptures := rpaDesignerListCaptureConfigs(linkedConfig)
+	useNodeSaveTargetFallback := len(anySliceFromAny(linkedConfig["listCaptures"])) == 0
+	captureRecords := []map[string]interface{}{}
+	captureErrors := []interface{}{}
+	allRows := []map[string]interface{}{}
+	allRowKeys := map[string]bool{}
+	rowsByIndex := map[int][]map[string]interface{}{}
+	rowKeysByIndex := map[int]map[string]bool{}
+	textValues := []interface{}{}
+	textKeys := map[string]bool{}
+
+	capture := func(stage string, iteration int) {
+		record := map[string]interface{}{
+			"stage":     stage,
+			"iteration": iteration,
+		}
+		snapshot, err := a.rpaDesignerCaptureGetContentSnapshot(ctx, session, linkedConfig)
+		if err != nil {
+			record["ok"] = false
+			record["error"] = err.Error()
+			captureErrors = append(captureErrors, err.Error())
+			captureRecords = append(captureRecords, record)
+			return
+		}
+		record["ok"] = true
+		if len(listCaptures) > 0 {
+			totalRows := 0
+			newRows := 0
+			captureSummaries := []map[string]interface{}{}
+			for _, rawCapture := range anySliceFromAny(snapshot["captures"]) {
+				captureOutput := rpaDesignerMapFromAny(rawCapture)
+				index := intFromAnyWithDefault(captureOutput["index"], len(captureSummaries)+1)
+				if index <= 0 {
+					index = len(captureSummaries) + 1
+				}
+				rows := rpaDesignerRowsFromAny(captureOutput["rows"])
+				totalRows += len(rows)
+				if rowKeysByIndex[index] == nil {
+					rowKeysByIndex[index] = map[string]bool{}
+				}
+				var added int
+				rowsByIndex[index], added = rpaDesignerAppendUniqueRows(rowsByIndex[index], rowKeysByIndex[index], rows)
+				allRows, _ = rpaDesignerAppendUniqueRows(allRows, allRowKeys, rows)
+				newRows += added
+				captureSummaries = append(captureSummaries, map[string]interface{}{
+					"index":        index,
+					"listId":       captureOutput["listId"],
+					"variableName": captureOutput["variableName"],
+					"outputMode":   captureOutput["outputMode"],
+					"count":        len(rows),
+					"newRows":      added,
+				})
+			}
+			record["captures"] = captureSummaries
+			record["count"] = totalRows
+			record["newRows"] = newRows
+		} else {
+			values := anySliceFromAny(snapshot["texts"])
+			if len(values) == 0 {
+				if text, ok := snapshot["text"]; ok {
+					values = []interface{}{text}
+				}
+			}
+			var added int
+			textValues, added = rpaDesignerAppendUniqueValues(textValues, textKeys, values)
+			record["count"] = len(values)
+			record["newValues"] = added
+		}
+		captureRecords = append(captureRecords, record)
+	}
+
+	output := map[string]interface{}{
+		"ok":          true,
+		"target":      strings.TrimSpace(rpaDesignerConfigString(scrollConfig, "scrollTarget", "")),
+		"selector":    rpaDesignerConfigString(scrollConfig, "selector", ""),
+		"scrollX":     rpaDesignerConfigString(scrollConfig, "scrollX", "0"),
+		"scrollY":     rpaDesignerConfigString(scrollConfig, "scrollY", "0"),
+		"timeoutMs":   timeoutMS,
+		"waitMs":      waitMS,
+		"linkedMode":  "get-content",
+		"pageScrollX": 0,
+		"pageScrollY": 0,
+	}
+	if strings.TrimSpace(rpaDesignerConfigString(scrollConfig, "scrollTarget", "")) == "page" {
+		output["target"] = "page"
+	}
+
+	if !rpaDesignerConfigBool(scrollConfig, "continuousScroll", false) {
+		value, err := rpaDesignerEvaluateValueOnTargetWithTimeout(session.DebugPort, scrollTarget, rpaDesignerScrollExpression(scrollConfig), true, rpaDesignerScrollCommandTimeout(scrollConfig))
+		if err != nil {
+			return nil, err
+		}
+		output = rpaDesignerMapFromAny(value)
+		if !rpaDesignerOutputOK(output) {
+			return output, nil
+		}
+		if err := rpaDesignerSleep(ctx, waitMS); err != nil {
+			return nil, err
+		}
+		capture("after-scroll", 1)
+		rpaDesignerApplyLinkedGetContentCaptureOutput(output, linkedNodeID, linkedNodeLabel, linkedConfig, listCaptures, useNodeSaveTargetFallback, captureRecords, captureErrors, allRows, rowsByIndex, textValues, runCtx)
+		return output, nil
+	}
+
+	capture("initial", 0)
+	startedAt := time.Now()
+	iterations := 0
+	stableRounds := 0
+	reachedEnd := false
+	timedOut := false
+	stepTimeout := time.Duration(waitMS+5000) * time.Millisecond
+	if stepTimeout < 8*time.Second {
+		stepTimeout = 8 * time.Second
+	}
+	for iterations < 1000 {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if time.Since(startedAt) >= time.Duration(timeoutMS)*time.Millisecond {
+			timedOut = true
+			break
+		}
+		value, err := rpaDesignerEvaluateValueOnTargetWithTimeout(session.DebugPort, scrollTarget, rpaDesignerScrollStepExpression(scrollConfig), true, stepTimeout)
+		if err != nil {
+			return nil, err
+		}
+		stepOutput := rpaDesignerMapFromAny(value)
+		if !rpaDesignerOutputOK(stepOutput) {
+			return stepOutput, nil
+		}
+		iterations++
+		capture("scroll", iterations)
+		output = stepOutput
+		reachedEnd = boolFromAny(stepOutput["reachedEnd"])
+		moved := boolFromAny(stepOutput["moved"])
+		grew := boolFromAny(stepOutput["grew"])
+		if reachedEnd && !moved && !grew {
+			stableRounds++
+		} else {
+			stableRounds = 0
+		}
+		if stableRounds >= 2 {
+			break
+		}
+	}
+	output["continuousScroll"] = true
+	output["iterations"] = iterations
+	output["timeoutMs"] = timeoutMS
+	output["waitMs"] = waitMS
+	output["timedOut"] = timedOut
+	output["reachedEnd"] = reachedEnd
+	rpaDesignerApplyLinkedGetContentCaptureOutput(output, linkedNodeID, linkedNodeLabel, linkedConfig, listCaptures, useNodeSaveTargetFallback, captureRecords, captureErrors, allRows, rowsByIndex, textValues, runCtx)
+	return output, nil
+}
+
+func rpaDesignerApplyLinkedGetContentCaptureOutput(output map[string]interface{}, linkedNodeID string, linkedNodeLabel string, linkedConfig map[string]any, listCaptures []map[string]any, useNodeSaveTargetFallback bool, captureRecords []map[string]interface{}, captureErrors []interface{}, allRows []map[string]interface{}, rowsByIndex map[int][]map[string]interface{}, textValues []interface{}, runCtx *rpaDesignerRunContext) {
+	if output == nil {
+		return
+	}
+	linkedSummary := map[string]interface{}{
+		"nodeId":    linkedNodeID,
+		"nodeLabel": linkedNodeLabel,
+		"captures":  captureRecords,
+		"errors":    captureErrors,
+		"captured":  false,
+	}
+	if len(listCaptures) > 0 {
+		table := rpaDesignerRunTable(runCtx)
+		tableTouched := false
+		for index, listConfig := range listCaptures {
+			rows := rowsByIndex[index+1]
+			if len(rows) == 0 {
+				continue
+			}
+			outputMode := strings.TrimSpace(rpaDesignerConfigString(listConfig, "outputMode", "table"))
+			variableName := strings.TrimSpace(rpaDesignerConfigString(listConfig, "variableName", ""))
+			if variableName == "" {
+				variableName = strings.TrimSpace(rpaDesignerConfigString(listConfig, "listId", "items"))
+			}
+			if outputMode == "variable" || outputMode == "both" || (useNodeSaveTargetFallback && rpaDesignerConfigBool(linkedConfig, "assignVariable", false)) {
+				output["variable:"+variableName] = rows
+			}
+			if outputMode == "table" || outputMode == "both" || (useNodeSaveTargetFallback && rpaDesignerConfigBool(linkedConfig, "saveData", false)) {
+				table = append(table, rows...)
+				tableTouched = true
+			}
+		}
+		if tableTouched {
+			rpaDesignerSetRunTable(runCtx, table)
+			output["variable:__table"] = table
+			output["tableRows"] = len(table)
+		}
+		linkedSummary["mode"] = "list"
+		linkedSummary["rows"] = allRows
+		linkedSummary["count"] = len(allRows)
+		linkedSummary["captured"] = len(allRows) > 0
+		output["rows"] = allRows
+		output["count"] = len(allRows)
+		output["captureCount"] = len(captureRecords)
+		output["linkedGetContent"] = linkedSummary
+		return
+	}
+
+	textLines := make([]string, 0, len(textValues))
+	for _, value := range textValues {
+		text := strings.TrimSpace(rpaDesignerConditionComparableString(value))
+		if text != "" {
+			textLines = append(textLines, text)
+		}
+	}
+	text := strings.Join(textLines, "\n")
+	variableName := strings.TrimSpace(rpaDesignerConfigString(linkedConfig, "variableName", ""))
+	if variableName != "" {
+		output["variable:"+variableName] = text
+	}
+	if rpaDesignerConfigBool(linkedConfig, "saveData", false) && text != "" {
+		column := strings.TrimSpace(rpaDesignerConfigString(linkedConfig, "dataColumn", "text"))
+		table := rpaDesignerSaveHTTPDataToTable(runCtx, column, text)
+		output["variable:__table"] = table
+		output["tableRows"] = len(table)
+		output["dataColumn"] = column
+	}
+	linkedSummary["mode"] = "text"
+	linkedSummary["texts"] = textValues
+	linkedSummary["text"] = text
+	linkedSummary["count"] = len(textValues)
+	linkedSummary["captured"] = len(textValues) > 0
+	output["texts"] = textValues
+	output["text"] = text
+	output["count"] = len(textValues)
+	output["captureCount"] = len(captureRecords)
+	output["linkedGetContent"] = linkedSummary
 }
 
 func rpaDesignerScrollCommandTimeout(config map[string]any) time.Duration {
@@ -6234,6 +6659,57 @@ func rpaDesignerRowsFromAny(value interface{}) []map[string]interface{} {
 		}
 	}
 	return out
+}
+
+func rpaDesignerAppendUniqueRows(base []map[string]interface{}, seen map[string]bool, rows []map[string]interface{}) ([]map[string]interface{}, int) {
+	added := 0
+	for _, row := range rows {
+		if !rpaDesignerRowHasValue(row) {
+			continue
+		}
+		signature := rpaDesignerRowSignature(row)
+		if signature == "" || seen[signature] {
+			continue
+		}
+		seen[signature] = true
+		base = append(base, row)
+		added++
+	}
+	return base, added
+}
+
+func rpaDesignerRowHasValue(row map[string]interface{}) bool {
+	if len(row) == 0 {
+		return false
+	}
+	for _, value := range row {
+		if strings.TrimSpace(rpaDesignerConditionComparableString(value)) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func rpaDesignerRowSignature(row map[string]interface{}) string {
+	data, err := json.Marshal(row)
+	if err != nil {
+		return fmt.Sprint(row)
+	}
+	return string(data)
+}
+
+func rpaDesignerAppendUniqueValues(base []interface{}, seen map[string]bool, values []interface{}) ([]interface{}, int) {
+	added := 0
+	for _, value := range values {
+		text := strings.TrimSpace(rpaDesignerConditionComparableString(value))
+		if text == "" || seen[text] {
+			continue
+		}
+		seen[text] = true
+		base = append(base, value)
+		added++
+	}
+	return base, added
 }
 
 func rpaDesignerRunScreenshot(session *rpaDesignerTargetSession, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
@@ -9873,6 +10349,89 @@ func rpaDesignerScrollExpression(config map[string]any) string {
     pageScrollX: window.scrollX || 0,
     pageScrollY: window.scrollY || 0,
     state
+  };
+})()`, rpaDesignerJSONLiteral(config), rpaDesignerDOMHelpersScript())
+}
+
+func rpaDesignerScrollStepExpression(config map[string]any) string {
+	return fmt.Sprintf(`(async () => {
+  const cfg = %s;
+  %s
+  const targetMode = String(cfg.scrollTarget || "").trim() === "page" ? "page" : "element";
+  function numberValue(value, fallback) {
+    const number = Number(value);
+    return Number.isFinite(number) ? number : fallback;
+  }
+  function wait(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+  }
+  let deltaX = numberValue(cfg.scrollX, 0);
+  let deltaY = numberValue(cfg.scrollY, 0);
+  if (deltaX === 0 && deltaY === 0) deltaY = 800;
+  const waitMs = Math.max(80, numberValue(cfg.scrollWait, 500));
+  const behavior = cfg.smooth ? "smooth" : "auto";
+  const selector = String(cfg.selector || "");
+  const el = targetMode === "page" ? (document.scrollingElement || document.documentElement) : (selector ? findOne(cfg) : document.scrollingElement || document.documentElement);
+  if (!el) return { ok: false, error: "未找到滚动目标", selector };
+  function pageState() {
+    const docEl = document.documentElement;
+    const body = document.body || docEl;
+    const scrolling = document.scrollingElement || docEl;
+    return {
+      x: window.scrollX || scrolling.scrollLeft || 0,
+      y: window.scrollY || scrolling.scrollTop || 0,
+      scrollWidth: Math.max(scrolling.scrollWidth || 0, docEl.scrollWidth || 0, body.scrollWidth || 0),
+      scrollHeight: Math.max(scrolling.scrollHeight || 0, docEl.scrollHeight || 0, body.scrollHeight || 0),
+      clientWidth: window.innerWidth || docEl.clientWidth || scrolling.clientWidth || 0,
+      clientHeight: window.innerHeight || docEl.clientHeight || scrolling.clientHeight || 0
+    };
+  }
+  function elementState(target) {
+    if (target === document.scrollingElement || target === document.documentElement || target === document.body) return pageState();
+    return {
+      x: target.scrollLeft || 0,
+      y: target.scrollTop || 0,
+      scrollWidth: target.scrollWidth || 0,
+      scrollHeight: target.scrollHeight || 0,
+      clientWidth: target.clientWidth || 0,
+      clientHeight: target.clientHeight || 0
+    };
+  }
+  function currentState() {
+    return targetMode === "page" ? pageState() : elementState(el);
+  }
+  function scrollOnce() {
+    if (targetMode === "page" || el === document.scrollingElement || el === document.documentElement || el === document.body) {
+      window.scrollBy({ left: deltaX, top: deltaY, behavior });
+    } else {
+      el.scrollBy({ left: deltaX, top: deltaY, behavior });
+    }
+  }
+  function isAtBoundary(state) {
+    const xDone = deltaX === 0 || (deltaX > 0 ? state.x + state.clientWidth >= state.scrollWidth - 2 : state.x <= 0);
+    const yDone = deltaY === 0 || (deltaY > 0 ? state.y + state.clientHeight >= state.scrollHeight - 2 : state.y <= 0);
+    return xDone && yDone;
+  }
+  const before = currentState();
+  scrollOnce();
+  await wait(waitMs);
+  const after = currentState();
+  const moved = Math.abs(after.x - before.x) > 1 || Math.abs(after.y - before.y) > 1;
+  const grew = after.scrollWidth > before.scrollWidth + 1 || after.scrollHeight > before.scrollHeight + 1;
+  return {
+    ok: true,
+    target: targetMode,
+    selector: targetMode === "page" ? "" : selector,
+    scrollX: deltaX,
+    scrollY: deltaY,
+    waitMs,
+    moved,
+    grew,
+    reachedEnd: isAtBoundary(after),
+    pageScrollX: window.scrollX || 0,
+    pageScrollY: window.scrollY || 0,
+    beforeState: before,
+    state: after
   };
 })()`, rpaDesignerJSONLiteral(config), rpaDesignerDOMHelpersScript())
 }
