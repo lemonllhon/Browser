@@ -209,7 +209,6 @@ export function DashboardPage() {
               { label: '运行环境', value: 'Wails v3 + React' },
               { label: '通信协议', value: 'Protocol Buffers Binary IPC' },
               { label: '数据存储', value: 'SQLite 本地数据库 / YAML 配置文件' },
-              { label: '内存占用', value: loading ? '-' : `${stats.memUsedMB} MB` },
               { label: '实例运行', value: loading ? '-' : `${stats.runningInstances} / ${stats.totalInstances}` },
               { label: '实例扩容', value: loading ? '-' : '无限制' },
             ].map(item => (

@@ -9553,42 +9553,125 @@ func rpaDesignerListCaptureExpression(config map[string]any) string {
   if (!items.length) return { ok: false, error: "未找到列表项", selector: itemSelector };
   const fields = Array.isArray(capture.fields) ? capture.fields.filter(Boolean) : [];
   if (!fields.length) return { ok: false, error: "缺少采集字段", selector: itemSelector, count: items.length };
-  function queryFieldInItem(item, field, rowIndex) {
+  function queryFieldsInItem(item, field, rowIndex, multiple) {
     const relativeSelector = String(field.relativeSelector || "").trim();
     const selector = String(field.selector || "").trim();
     const findBy = String(field.findBy || "cssSelector");
+    const doc = item.ownerDocument || document;
     if (relativeSelector && relativeSelector !== ":scope") {
-      const found = queryOneInRoot(item, item.ownerDocument || document, relativeSelector, findBy);
-      if (found) return found;
+      const found = multiple
+        ? queryAllInRoot(item, doc, relativeSelector, findBy)
+        : [queryOneInRoot(item, doc, relativeSelector, findBy)].filter(Boolean);
+      if (found.length) return found;
     }
-    if (relativeSelector === ":scope") return item;
+    if (relativeSelector === ":scope") return [item];
     if (selector) {
-      const inside = queryOneInRoot(item, item.ownerDocument || document, selector, findBy);
-      if (inside) return inside;
-      const all = queryAllInRoot(document, document, selector, findBy);
-      if (all[rowIndex]) return all[rowIndex];
+      const inside = multiple
+        ? queryAllInRoot(item, doc, selector, findBy)
+        : [queryOneInRoot(item, doc, selector, findBy)].filter(Boolean);
+      if (inside.length) return inside;
+      const all = queryAllInRoot(doc, doc, selector, findBy);
+      if (all[rowIndex]) return [all[rowIndex]];
     }
-    return null;
+    return [];
+  }
+  function cssEscape(value) {
+    return String(value || "").replace(/[^a-zA-Z0-9_-]/g, char => "\\" + char);
+  }
+  function elementCssSelector(el) {
+    if (!el || !el.tagName) return "";
+    if (el.id) return "#" + cssEscape(el.id);
+    const parts = [];
+    let node = el;
+    while (node && node.nodeType === 1 && parts.length < 5) {
+      let part = String(node.tagName || "").toLowerCase();
+      const className = String(node.className || "").trim();
+      if (className) part += "." + className.split(/\s+/).slice(0, 3).map(cssEscape).join(".");
+      const parent = node.parentElement;
+      if (parent) {
+        const siblings = Array.from(parent.children).filter(child => child.tagName === node.tagName);
+        if (siblings.length > 1) part += ":nth-of-type(" + (siblings.indexOf(node) + 1) + ")";
+      }
+      parts.unshift(part);
+      node = parent;
+    }
+    return parts.join(" > ");
+  }
+  function elementXPath(el) {
+    if (!el || !el.ownerDocument) return "";
+    const parts = [];
+    let node = el;
+    while (node && node.nodeType === 1) {
+      let index = 1;
+      let sibling = node.previousElementSibling;
+      while (sibling) {
+        if (sibling.tagName === node.tagName) index += 1;
+        sibling = sibling.previousElementSibling;
+      }
+      parts.unshift(String(node.tagName || "").toLowerCase() + "[" + index + "]");
+      node = node.parentElement;
+    }
+    return "/" + parts.join("/");
+  }
+  function elementAttributes(el) {
+    const out = {};
+    for (const attr of Array.from((el && el.attributes) || [])) out[attr.name] = attr.value;
+    return out;
+  }
+  function elementSnapshot(el, field) {
+    const rect = el.getBoundingClientRect();
+    return {
+      tagName: String(el.tagName || "").toLowerCase(),
+      text: textOf(el, Boolean(cfg.useTextContent)),
+      html: String(el.outerHTML || ""),
+      cssSelector: elementCssSelector(el),
+      xpath: elementXPath(el),
+      fieldSelector: String(field.relativeSelector || field.selector || ""),
+      attributes: elementAttributes(el),
+      boundingRect: {
+        x: rect.x, y: rect.y, width: rect.width, height: rect.height,
+        top: rect.top, left: rect.left, right: rect.right, bottom: rect.bottom
+      }
+    };
+  }
+  function fieldAttributeValue(target, field, source) {
+    let valueType = String(field.elementValue || "").trim();
+    if (!valueType && source === "element") valueType = "object";
+    const attr = String(field.attributeName || "").trim();
+    if (valueType === "object") return elementSnapshot(target, field);
+    if (valueType === "attributes") return elementAttributes(target);
+    if (valueType === "html") return String(target.outerHTML || "");
+    if (valueType === "innerHtml") return String(target.innerHTML || "");
+    if (valueType === "cssSelector") return elementCssSelector(target);
+    if (valueType === "xpath") return elementXPath(target);
+    if (valueType === "text") return textOf(target, Boolean(cfg.useTextContent));
+    if (valueType.startsWith("attr:")) return String(target.getAttribute(valueType.slice(5).trim()) || "");
+    if (attr) return String(target.getAttribute(attr) || "");
+    if (valueType) return String(target.getAttribute(valueType) || "");
+    return elementAttributes(target);
   }
   const rows = items.map((item, rowIndex) => {
     const row = {};
     for (const field of fields) {
       const name = String(field.dataColumn || field.name || "value").trim() || "value";
-      const target = queryFieldInItem(item, field, rowIndex);
-      if (!target) {
-        row[name] = "";
+      const source = String(field.source || "text");
+      const attributeMode = source === "attribute" || source === "element";
+      const multipleValues = attributeMode && Boolean(field.elementMultiple);
+      const targets = queryFieldsInItem(item, field, rowIndex, multipleValues);
+      if (!targets.length) {
+        row[name] = multipleValues ? [] : "";
         continue;
       }
-      if (field.source === "attribute") {
-        const attr = String(field.attributeName || "").trim();
-        row[name] = attr ? String(target.getAttribute(attr) || "") : "";
+      if (attributeMode) {
+        const values = targets.map(target => fieldAttributeValue(target, field, source));
+        row[name] = multipleValues ? values : values[0];
       } else {
-        row[name] = textOf(target, Boolean(cfg.useTextContent));
+        row[name] = textOf(targets[0], Boolean(cfg.useTextContent));
       }
     }
     return row;
   });
-  return { ok: true, selector: itemSelector, count: rows.length, rows, fields: fields.map(field => ({ name: field.name || "", dataColumn: field.dataColumn || field.name || "", selector: field.selector || "", relativeSelector: field.relativeSelector || "" })) };
+  return { ok: true, selector: itemSelector, count: rows.length, rows, fields: fields.map(field => ({ name: field.name || "", dataColumn: field.dataColumn || field.name || "", selector: field.selector || "", relativeSelector: field.relativeSelector || "", source: field.source || "text", attributeName: field.attributeName || "", elementValue: field.elementValue || "", elementMultiple: Boolean(field.elementMultiple) })) };
 })()`, rpaDesignerJSONLiteral(config), rpaDesignerDOMHelpersScript())
 }
 
