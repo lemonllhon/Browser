@@ -3374,14 +3374,22 @@ function WorkflowsPanel({
         {inspectorCollapsed ? (
           <button
             type="button"
-            className="flex h-full min-h-0 w-full flex-col items-center justify-start gap-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-2 py-3 text-[var(--color-text-muted)] shadow-sm transition-colors hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+            className="group flex h-full min-h-0 w-full flex-col items-center justify-start rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-1.5 py-2.5 text-[var(--color-text-muted)] shadow-sm transition-colors hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
             onClick={() => setInspectorCollapsed(false)}
             title="展开工作流设置和节点配置"
+            aria-label="展开工作流设置和节点配置"
           >
-            <ChevronLeft className="h-4 w-4" />
-            <SlidersHorizontal className="h-4 w-4" />
-            <span className="text-[11px] font-semibold tracking-wide [writing-mode:vertical-rl]">配置</span>
-            {selectedNode ? <span className="mt-1 h-2 w-2 rounded-full bg-[var(--color-accent)]" title="已选择节点" /> : null}
+            <span className="flex h-8 w-8 items-center justify-center rounded-md bg-[var(--color-bg-secondary)] transition-colors group-hover:bg-[var(--color-accent-muted)]">
+              <ChevronLeft className="h-4 w-4" />
+            </span>
+            <span className="mt-2 flex h-8 w-8 items-center justify-center rounded-md text-[var(--color-text-secondary)] transition-colors group-hover:text-[var(--color-accent)]">
+              <SlidersHorizontal className="h-4 w-4" />
+            </span>
+            <span className="mt-1 flex flex-col items-center gap-0.5 text-[12px] font-semibold leading-none">
+              <span>配</span>
+              <span>置</span>
+            </span>
+            {selectedNode ? <span className="mt-2 h-2 w-2 rounded-full bg-[var(--color-accent)] shadow-sm" title="已选择节点" /> : null}
           </button>
         ) : (
           <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
@@ -3767,43 +3775,43 @@ function WorkflowListPanel({
                   <Eye className="h-3.5 w-3.5" />
                 </button>
               </div>
-              <div className="mt-1.5 flex items-center justify-between gap-1">
+              <div className="mt-0.5 flex items-center justify-end gap-px">
                 <button
                   type="button"
-                  className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-bg-surface)] hover:text-[var(--color-text-primary)]"
+                  className="flex h-5 w-5 items-center justify-center rounded text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-bg-surface)] hover:text-[var(--color-text-primary)]"
                   onClick={() => onOpenWorkflow(workflow)}
                   title="打开"
                   aria-label={`打开 ${workflow.name}`}
                 >
-                  <Pencil className="h-3.5 w-3.5" />
+                  <Pencil className="h-3 w-3" />
                 </button>
                 <button
                   type="button"
-                  className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-bg-surface)] hover:text-[var(--color-text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
+                  className="flex h-5 w-5 items-center justify-center rounded text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-bg-surface)] hover:text-[var(--color-text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
                   onClick={() => onDuplicate(workflow)}
                   disabled={actionBusy === `duplicate:${workflow.workflowId}`}
                   title="复制"
                   aria-label={`复制 ${workflow.name}`}
                 >
-                  {actionBusy !== `duplicate:${workflow.workflowId}` ? <Copy className="h-3.5 w-3.5" /> : <RefreshCw className="h-3.5 w-3.5 animate-spin" />}
+                  {actionBusy !== `duplicate:${workflow.workflowId}` ? <Copy className="h-3 w-3" /> : <RefreshCw className="h-3 w-3 animate-spin" />}
                 </button>
                 <button
                   type="button"
-                  className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-bg-surface)] hover:text-[var(--color-text-primary)]"
+                  className="flex h-5 w-5 items-center justify-center rounded text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-bg-surface)] hover:text-[var(--color-text-primary)]"
                   onClick={() => onExportWorkflow(workflow)}
                   title="导出 Trace 工作流"
                   aria-label={`导出 ${workflow.name}`}
                 >
-                  <Download className="h-3.5 w-3.5" />
+                  <Download className="h-3 w-3" />
                 </button>
                 <button
                   type="button"
-                  className="flex h-7 w-7 items-center justify-center rounded-md text-red-500 transition-colors hover:bg-red-50 hover:text-red-600"
+                  className="flex h-5 w-5 items-center justify-center rounded text-red-500 transition-colors hover:bg-red-50 hover:text-red-600"
                   onClick={() => onDelete(workflow)}
                   title="删除"
                   aria-label={`删除 ${workflow.name}`}
                 >
-                  <Eraser className="h-3.5 w-3.5" />
+                  <Eraser className="h-3 w-3" />
                 </button>
               </div>
             </div>
@@ -3818,7 +3826,6 @@ function WorkflowListPanel({
 
 function WorkflowDetailModal({ workflow, onClose }: { workflow: ProtoRpaWorkflow | null; onClose: () => void }) {
   const definition = useMemo(() => workflow ? parseWorkflowDefinition(workflow.definitionJson) : createStarterDefinition(), [workflow])
-  const nodePreview = definition.nodes.slice(0, 8)
 
   return (
     <Modal
@@ -3848,17 +3855,14 @@ function WorkflowDetailModal({ workflow, onClose }: { workflow: ProtoRpaWorkflow
 
           <div className="rounded-lg border border-[var(--color-border-muted)] p-3">
             <div className="text-sm font-semibold text-[var(--color-text-primary)]">节点概览</div>
-            {nodePreview.length > 0 ? (
-              <div className="mt-2 grid gap-1.5">
-                {nodePreview.map(node => (
+            {definition.nodes.length > 0 ? (
+              <div className="mt-2 grid max-h-[220px] gap-1.5 overflow-y-auto overflow-x-hidden pr-1">
+                {definition.nodes.map(node => (
                   <div key={node.id} className="flex min-w-0 items-center justify-between gap-3 rounded-md bg-[var(--color-bg-secondary)] px-2 py-1.5 text-xs">
                     <span className="min-w-0 truncate text-[var(--color-text-primary)]" title={node.label}>{node.label}</span>
                     <span className="shrink-0 font-mono text-[10px] text-[var(--color-text-muted)]">{node.type}</span>
                   </div>
                 ))}
-                {definition.nodes.length > nodePreview.length ? (
-                  <div className="text-xs text-[var(--color-text-muted)]">还有 {definition.nodes.length - nodePreview.length} 个节点未显示</div>
-                ) : null}
               </div>
             ) : (
               <div className="mt-2 text-xs text-[var(--color-text-muted)]">暂无节点</div>
