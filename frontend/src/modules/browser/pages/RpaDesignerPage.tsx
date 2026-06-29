@@ -3314,40 +3314,43 @@ function WorkflowsPanel({
   bundleBusy: boolean
 }) {
   const [inspectorCollapsed, setInspectorCollapsed] = useState(true)
+  const workspaceHeightClass = activeWorkflow ? 'h-[calc(100vh-230px)] min-h-[660px]' : 'h-[640px]'
 
   if (loading) {
     return <EmptyDashboardState icon={<RefreshCw className="h-5 w-5 animate-spin" />} title="正在加载工作流" description="正在读取 SQLite 中的 RPA 工作流目录。" />
   }
 
   return (
-    <div className="space-y-3">
+    <div className={['flex min-h-0 flex-col gap-2 overflow-hidden', workspaceHeightClass].join(' ')}>
       {activeWorkflow ? (
-        <RecorderWorkflowPanel
-          recorder={recorder}
-          busy={recorderBusy}
-          onStart={onStartRecorder}
-          onStop={onStopRecorder}
-          onRefresh={onRefreshRecorder}
-          onClear={onClearRecorder}
-          onAppend={onAppendRecorderEvents}
-        />
-      ) : null}
-      {activeWorkflow ? (
-        <WorkflowVersionPanel
-          versions={workflowVersions}
-          loading={workflowVersionsLoading}
-          actionBusy={actionBusy}
-          onRefresh={onRefreshWorkflowVersions}
-          onSaveDraft={onSaveWorkflowDraftVersion}
-          onPublish={onPublishWorkflowVersion}
-          onRestore={onRestoreWorkflowVersion}
-          onCopy={onCopyWorkflowVersion}
-          onDelete={onDeleteWorkflowVersion}
-        />
+        <div className="grid shrink-0 gap-2 xl:grid-cols-2">
+          <RecorderWorkflowPanel
+            recorder={recorder}
+            busy={recorderBusy}
+            compact
+            onStart={onStartRecorder}
+            onStop={onStopRecorder}
+            onRefresh={onRefreshRecorder}
+            onClear={onClearRecorder}
+            onAppend={onAppendRecorderEvents}
+          />
+          <WorkflowVersionPanel
+            versions={workflowVersions}
+            loading={workflowVersionsLoading}
+            actionBusy={actionBusy}
+            compact
+            onRefresh={onRefreshWorkflowVersions}
+            onSaveDraft={onSaveWorkflowDraftVersion}
+            onPublish={onPublishWorkflowVersion}
+            onRestore={onRestoreWorkflowVersion}
+            onCopy={onCopyWorkflowVersion}
+            onDelete={onDeleteWorkflowVersion}
+          />
+        </div>
       ) : null}
       <div className={[
-        'grid h-[640px] min-h-0 items-stretch gap-4',
-        inspectorCollapsed ? '2xl:grid-cols-[238px_minmax(0,1fr)_44px]' : '2xl:grid-cols-[238px_minmax(0,1fr)_300px]',
+        'grid min-h-0 flex-1 items-stretch gap-2',
+        inspectorCollapsed ? 'lg:grid-cols-[218px_minmax(0,1fr)_64px]' : 'lg:grid-cols-[218px_minmax(0,1fr)_300px]',
       ].join(' ')}>
         <WorkflowListPanel
           workflows={workflows}
@@ -3382,18 +3385,18 @@ function WorkflowsPanel({
         {inspectorCollapsed ? (
           <button
             type="button"
-            className="group flex h-full min-h-0 w-full flex-col items-center justify-start rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-1.5 py-2.5 text-[var(--color-text-muted)] shadow-sm transition-colors hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+            className="group flex h-full min-h-[88px] w-full flex-col items-center justify-start rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-1.5 py-2 text-[var(--color-text-muted)] shadow-sm transition-colors hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
             onClick={() => setInspectorCollapsed(false)}
             title="展开工作流设置和节点配置"
             aria-label="展开工作流设置和节点配置"
           >
-            <span className="flex h-8 w-8 items-center justify-center rounded-md bg-[var(--color-bg-secondary)] transition-colors group-hover:bg-[var(--color-accent-muted)]">
+            <span className="flex h-8 w-10 items-center justify-center rounded-md bg-[var(--color-bg-secondary)] transition-colors group-hover:bg-[var(--color-accent-muted)]">
               <ChevronLeft className="h-4 w-4" />
             </span>
-            <span className="mt-2 flex h-8 w-8 items-center justify-center rounded-md text-[var(--color-text-secondary)] transition-colors group-hover:text-[var(--color-accent)]">
+            <span className="mt-2 flex h-8 w-full items-center justify-center gap-1 rounded-md text-[var(--color-text-secondary)] transition-colors group-hover:text-[var(--color-accent)]">
               <SlidersHorizontal className="h-4 w-4" />
+              <span className="whitespace-nowrap text-[12px] font-semibold leading-none">配置</span>
             </span>
-            <span className="mt-1 text-[12px] font-semibold leading-none">配置</span>
             {selectedNode ? <span className="mt-2 h-2 w-2 rounded-full bg-[var(--color-accent)] shadow-sm" title="已选择节点" /> : null}
           </button>
         ) : (
@@ -3424,6 +3427,7 @@ function WorkflowsPanel({
 function RecorderWorkflowPanel({
   recorder,
   busy,
+  compact = false,
   onStart,
   onStop,
   onRefresh,
@@ -3432,6 +3436,7 @@ function RecorderWorkflowPanel({
 }: {
   recorder: RecorderState
   busy: boolean
+  compact?: boolean
   onStart: () => void
   onStop: () => void
   onRefresh: () => void
@@ -3446,8 +3451,8 @@ function RecorderWorkflowPanel({
   const hasRecorderDraft = recorder.active || recorder.restoreRequested || recorder.events.length > 0 || recorder.appliedEventIds.length > 0
 
   return (
-    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3 py-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className={['rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3', compact ? 'py-2' : 'py-3'].join(' ')}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Badge variant={statusVariant} dot={recorder.active || recorder.restoreRequested}>
             {statusText}
@@ -3481,7 +3486,7 @@ function RecorderWorkflowPanel({
           </Button>
         </div>
       </div>
-      {recentEvents.length > 0 ? (
+      {!compact && recentEvents.length > 0 ? (
         <div className="mt-3 grid gap-2 lg:grid-cols-5">
           {recentEvents.map((event, index) => (
             <div key={event.id || `${event.type}-${index}`} className="min-w-0 rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-2 py-2">
@@ -3509,6 +3514,7 @@ function WorkflowVersionPanel({
   versions,
   loading,
   actionBusy,
+  compact = false,
   onRefresh,
   onSaveDraft,
   onPublish,
@@ -3519,6 +3525,7 @@ function WorkflowVersionPanel({
   versions: ProtoRpaDesignerWorkflowVersionItem[]
   loading: boolean
   actionBusy: string
+  compact?: boolean
   onRefresh: () => void
   onSaveDraft: () => void
   onPublish: () => void
@@ -3529,8 +3536,8 @@ function WorkflowVersionPanel({
   const recentVersions = versions.slice(0, 4)
 
   return (
-    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3 py-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className={['rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3', compact ? 'py-2' : 'py-3'].join(' ')}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Badge variant={versions.some(item => item.status === 'published') ? 'success' : versions.length > 0 ? 'info' : 'default'} dot={loading}>
             {loading ? '读取中' : `${versions.length} 个版本`}
@@ -3554,7 +3561,7 @@ function WorkflowVersionPanel({
         </div>
       </div>
 
-      {recentVersions.length > 0 ? (
+      {!compact && recentVersions.length > 0 ? (
         <div className="mt-3 grid gap-2 xl:grid-cols-2 2xl:grid-cols-4">
           {recentVersions.map(version => (
             <div key={version.versionId} className="min-w-0 rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-2.5 py-2">
@@ -3604,11 +3611,11 @@ function WorkflowVersionPanel({
             </div>
           ))}
         </div>
-      ) : (
+      ) : !compact ? (
         <div className="mt-3 rounded-md border border-dashed border-[var(--color-border-muted)] px-3 py-3 text-xs text-[var(--color-text-muted)]">
           暂无版本快照。可先保存草稿版本，确认流程稳定后再发布版本。
         </div>
-      )}
+      ) : null}
     </div>
   )
 }
