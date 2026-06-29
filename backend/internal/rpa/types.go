@@ -204,6 +204,7 @@ type DesignerRunListFilter struct {
 	WorkflowID string
 	Status     string
 	Keyword    string
+	Before     string
 	Limit      int
 }
 
@@ -212,6 +213,7 @@ type DesignerRunPruneFilter struct {
 	Keep       int
 	Status     string
 	Before     string
+	Keyword    string
 }
 
 type DesignerStorageSnapshot struct {

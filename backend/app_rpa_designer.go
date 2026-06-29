@@ -66,6 +66,7 @@ type RpaDesignerRunHistoryInput struct {
 	Limit      int    `json:"limit"`
 	Status     string `json:"status"`
 	Keyword    string `json:"keyword"`
+	Before     string `json:"before"`
 }
 
 type RpaDesignerRunIDInput struct {
@@ -77,6 +78,7 @@ type RpaDesignerRunHistoryPruneInput struct {
 	Keep       int    `json:"keep"`
 	Status     string `json:"status"`
 	Before     string `json:"before"`
+	Keyword    string `json:"keyword"`
 }
 
 type RpaDesignerStorageSnapshotInput struct {
@@ -2501,6 +2503,7 @@ func (a *App) RpaDesignerRunHistoryList(input RpaDesignerRunHistoryInput) (*RpaD
 		WorkflowID: workflowID,
 		Status:     input.Status,
 		Keyword:    input.Keyword,
+		Before:     input.Before,
 		Limit:      input.Limit,
 	})
 	if err != nil {
@@ -2527,6 +2530,7 @@ func (a *App) RpaDesignerRunHistoryPrune(input RpaDesignerRunHistoryPruneInput) 
 		Keep:       input.Keep,
 		Status:     input.Status,
 		Before:     input.Before,
+		Keyword:    input.Keyword,
 	})
 	if err != nil {
 		return nil, err
@@ -3290,7 +3294,7 @@ func rpaDesignerControlFlowBlocksNext(source rpaDesignerWorkflowNode, edge rpaDe
 		return false
 	}
 	switch strings.TrimSpace(edge.EdgeType) {
-	case "condition-false", "fallback":
+	case "condition-false":
 		return false
 	}
 	if strings.TrimSpace(edge.Condition) != "" {
@@ -5597,7 +5601,8 @@ func (a *App) rpaDesignerRunElementExists(ctx context.Context, session *rpaDesig
 	if lastErr != nil {
 		return nil, lastErr
 	}
-	output := map[string]interface{}{"ok": true, "exists": exists, "conditionMet": exists}
+	output := map[string]interface{}{"ok": true, "exists": exists}
+	rpaDesignerSetControlFlowBranch(output, exists, "元素存在，走真分支", "元素不存在，走假分支")
 	if !exists && rpaDesignerConfigBool(config, "throwError", false) {
 		return output, fmt.Errorf("元素不存在: %s", rpaDesignerConfigString(config, "selector", ""))
 	}
@@ -6878,7 +6883,9 @@ func (a *App) rpaDesignerRunConditions(ctx context.Context, session *rpaDesigner
 		if err != nil {
 			return nil, err
 		}
-		return map[string]interface{}{"ok": true, "conditionMet": ok, "expression": expression}, nil
+		output := map[string]interface{}{"ok": true, "expression": expression}
+		rpaDesignerSetControlFlowBranch(output, ok, "条件成立，走真分支", "条件不成立，走假分支")
+		return output, nil
 	}
 
 	result, err := a.rpaDesignerEvaluateConditionsWithRetry(ctx, session, config, runCtx)
@@ -6887,13 +6894,13 @@ func (a *App) rpaDesignerRunConditions(ctx context.Context, session *rpaDesigner
 	}
 	output := map[string]interface{}{
 		"ok":             true,
-		"conditionMet":   result.Match,
 		"attempts":       result.Attempts,
 		"retryEnabled":   result.RetryEnabled,
 		"retryCount":     result.RetryCount,
 		"retryTimeoutMs": result.RetryTimeoutMS,
 		"details":        result.Details,
 	}
+	rpaDesignerSetControlFlowBranch(output, result.Match, "条件成立，走真分支", "条件不成立，走假分支")
 	if result.Match {
 		output["matchedPathIndex"] = result.PathIndex
 		output["matchedPathId"] = result.PathID
@@ -6907,11 +6914,9 @@ func (a *App) rpaDesignerRunWhileLoop(ctx context.Context, session *rpaDesignerT
 	if err != nil {
 		return nil, err
 	}
-	return map[string]interface{}{
-		"ok":           true,
-		"conditionMet": result.Match,
-		"details":      result.Details,
-	}, nil
+	output := map[string]interface{}{"ok": true, "details": result.Details}
+	rpaDesignerSetControlFlowBranch(output, result.Match, "While 条件成立，进入循环体", "While 条件不成立，退出循环")
+	return output, nil
 }
 
 func (a *App) rpaDesignerRunRepeatTask(ctx context.Context, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
@@ -6930,13 +6935,14 @@ func (a *App) rpaDesignerRunRepeatTask(ctx context.Context, node rpaDesignerWork
 	index := intFromAny(state["index"])
 	conditionMet := index < limit
 	output := map[string]interface{}{
-		"ok":           true,
-		"loopId":       loopID,
-		"index":        index,
-		"iteration":    index + 1,
-		"repeatFor":    limit,
-		"conditionMet": conditionMet,
+		"ok":        true,
+		"loopId":    loopID,
+		"index":     index,
+		"iteration": index + 1,
+		"repeatFor": limit,
+		"completed": !conditionMet,
 	}
+	rpaDesignerSetControlFlowBranch(output, conditionMet, "重复次数内，进入循环体", "重复次数结束，走结束分支")
 	if conditionMet {
 		state["index"] = index + 1
 		rpaDesignerPutLoopState(runCtx, loopID, state)
@@ -6961,13 +6967,14 @@ func (a *App) rpaDesignerRunLoopData(ctx context.Context, session *rpaDesignerTa
 	index := intFromAny(state["index"])
 	conditionMet := index >= 0 && index < len(items)
 	output := map[string]interface{}{
-		"ok":           true,
-		"loopId":       loopID,
-		"index":        index,
-		"iteration":    index + 1,
-		"count":        len(items),
-		"conditionMet": conditionMet,
+		"ok":        true,
+		"loopId":    loopID,
+		"index":     index,
+		"iteration": index + 1,
+		"count":     len(items),
+		"completed": !conditionMet,
 	}
+	rpaDesignerSetControlFlowBranch(output, conditionMet, "存在当前数据，进入循环体", "数据遍历结束，走结束分支")
 	if !conditionMet {
 		rpaDesignerClearLoopState(runCtx, loopID)
 		return output, nil
@@ -7003,13 +7010,14 @@ func (a *App) rpaDesignerRunLoopElements(ctx context.Context, session *rpaDesign
 	index := intFromAny(state["index"])
 	conditionMet := index >= 0 && index < len(items)
 	output := map[string]interface{}{
-		"ok":           true,
-		"loopId":       loopID,
-		"index":        index,
-		"iteration":    index + 1,
-		"count":        len(items),
-		"conditionMet": conditionMet,
+		"ok":        true,
+		"loopId":    loopID,
+		"index":     index,
+		"iteration": index + 1,
+		"count":     len(items),
+		"completed": !conditionMet,
 	}
+	rpaDesignerSetControlFlowBranch(output, conditionMet, "存在当前元素，进入循环体", "元素遍历结束，走结束分支")
 	if !conditionMet {
 		rpaDesignerClearLoopState(runCtx, loopID)
 		return output, nil
@@ -7041,18 +7049,23 @@ func (a *App) rpaDesignerRunLoopBreakpoint(ctx context.Context, config map[strin
 	state := rpaDesignerLoopState(runCtx, loopID)
 	index := intFromAny(state["index"])
 	count := intFromAny(state["count"])
-	hasNext := loopID != "" && index < count
-	if rpaDesignerConfigBool(config, "clearLoop", false) || !hasNext {
+	forceClear := rpaDesignerConfigBool(config, "clearLoop", false)
+	hasNext := loopID != "" && !forceClear && index < count
+	if forceClear || !hasNext {
 		rpaDesignerClearLoopState(runCtx, loopID)
 	}
-	return map[string]interface{}{
-		"ok":           true,
-		"loopId":       loopID,
-		"index":        index,
-		"count":        count,
-		"conditionMet": hasNext,
-		"hasNext":      hasNext,
-	}, nil
+	output := map[string]interface{}{
+		"ok":          true,
+		"loopId":      loopID,
+		"index":       index,
+		"count":       count,
+		"hasNext":     hasNext,
+		"completed":   !hasNext,
+		"cleared":     forceClear || !hasNext,
+		"forcedBreak": forceClear,
+	}
+	rpaDesignerSetControlFlowBranch(output, hasNext, "循环仍有下一轮，回到循环体", "循环结束或被清除，走结束分支")
+	return output, nil
 }
 
 func rpaDesignerRunInsertData(config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
@@ -9284,7 +9297,7 @@ func (a *App) rpaDesignerNextEdge(ctx context.Context, session rpaDesignerTarget
 	}
 	for _, edge := range edges {
 		edgeType := strings.TrimSpace(edge.EdgeType)
-		if (edgeType == "condition-true" && branchValue) || ((edgeType == "condition-false" || edgeType == "fallback") && !branchValue) {
+		if (edgeType == "condition-true" && branchValue) || (edgeType == "condition-false" && !branchValue) {
 			return edge, true
 		}
 	}
@@ -9303,7 +9316,15 @@ func (a *App) rpaDesignerNextEdge(ctx context.Context, session rpaDesignerTarget
 			return edge, true
 		}
 	}
-	return edges[0], true
+	for _, edge := range edges {
+		switch strings.TrimSpace(edge.EdgeType) {
+		case "condition-true", "condition-false", "fallback":
+			continue
+		default:
+			return edge, true
+		}
+	}
+	return rpaDesignerWorkflowEdge{}, false
 }
 
 func rpaDesignerEdgeMatchesConditionPath(edge rpaDesignerWorkflowEdge, pathID string, pathName string) bool {
@@ -9419,6 +9440,29 @@ func rpaDesignerBranchValue(output map[string]interface{}) bool {
 		}
 	}
 	return false
+}
+
+func rpaDesignerSetControlFlowBranch(output map[string]interface{}, conditionMet bool, trueLabel string, falseLabel string) {
+	if output == nil {
+		return
+	}
+	output["conditionMet"] = conditionMet
+	output["branch"] = rpaDesignerControlFlowBranchName(conditionMet)
+	output["branchLabel"] = rpaDesignerControlFlowBranchLabel(conditionMet, trueLabel, falseLabel)
+}
+
+func rpaDesignerControlFlowBranchName(conditionMet bool) string {
+	if conditionMet {
+		return "true"
+	}
+	return "false"
+}
+
+func rpaDesignerControlFlowBranchLabel(conditionMet bool, trueLabel string, falseLabel string) string {
+	if conditionMet {
+		return trueLabel
+	}
+	return falseLabel
 }
 
 func rpaDesignerWaitSelectorIfNeeded(ctx context.Context, debugPort int, target windowSyncTarget, config map[string]any) error {

@@ -878,7 +878,7 @@ func TestRpaDesignerEvaluateLegacyConditionPath(t *testing.T) {
 	}
 }
 
-func TestRpaDesignerNextEdgeUsesFallbackForFalseBranch(t *testing.T) {
+func TestRpaDesignerNextEdgeUsesConditionFalseForFalseBranch(t *testing.T) {
 	app := &App{}
 	runCtx := &rpaDesignerRunContext{
 		LastOutput: map[string]interface{}{"conditionMet": false},
@@ -886,12 +886,26 @@ func TestRpaDesignerNextEdgeUsesFallbackForFalseBranch(t *testing.T) {
 	edge, ok := app.rpaDesignerNextEdge(context.Background(), rpaDesignerTargetSession{}, []rpaDesignerWorkflowEdge{
 		{ID: "normal", EdgeType: "normal", Target: "next"},
 		{ID: "fallback", EdgeType: "fallback", Target: "fallback-node"},
+		{ID: "false", EdgeType: "condition-false", Target: "false-node"},
 	}, runCtx)
 	if !ok {
 		t.Fatalf("expected next edge")
 	}
-	if edge.ID != "fallback" {
-		t.Fatalf("expected fallback edge, got %s", edge.ID)
+	if edge.ID != "false" {
+		t.Fatalf("expected condition-false edge, got %s", edge.ID)
+	}
+}
+
+func TestRpaDesignerNextEdgeDoesNotUseFallbackForFalseBranch(t *testing.T) {
+	app := &App{}
+	runCtx := &rpaDesignerRunContext{
+		LastOutput: map[string]interface{}{"conditionMet": false},
+	}
+	_, ok := app.rpaDesignerNextEdge(context.Background(), rpaDesignerTargetSession{}, []rpaDesignerWorkflowEdge{
+		{ID: "fallback", EdgeType: "fallback", Target: "fallback-node"},
+	}, runCtx)
+	if ok {
+		t.Fatalf("fallback edge should be reserved for failed nodes, not condition false")
 	}
 }
 
@@ -1292,6 +1306,24 @@ func TestRpaDesignerLoopDataNumbersAndBreakpoint(t *testing.T) {
 	}
 	if boolFromAny(done["conditionMet"]) {
 		t.Fatalf("expected loop breakpoint to stop: %#v", done)
+	}
+	if !boolFromAny(done["completed"]) || stringFromAny(done["branch"]) != "false" {
+		t.Fatalf("expected completed false branch metadata: %#v", done)
+	}
+
+	again, err := app.rpaDesignerRunLoopData(context.Background(), nil, node, runCtx)
+	if err != nil {
+		t.Fatalf("loop data restart failed: %v", err)
+	}
+	if !boolFromAny(again["conditionMet"]) || again["value"] != 1 {
+		t.Fatalf("expected loop state to restart after completion: %#v", again)
+	}
+	forced, err := app.rpaDesignerRunLoopBreakpoint(context.Background(), map[string]any{"loopId": "numbers", "clearLoop": true}, runCtx)
+	if err != nil {
+		t.Fatalf("forced loop breakpoint failed: %v", err)
+	}
+	if boolFromAny(forced["conditionMet"]) || stringFromAny(forced["branch"]) != "false" || !boolFromAny(forced["forcedBreak"]) {
+		t.Fatalf("clearLoop should force the false/end branch: %#v", forced)
 	}
 }
 

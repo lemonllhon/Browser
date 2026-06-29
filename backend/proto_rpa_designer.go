@@ -222,6 +222,7 @@ func (a *App) handleProtoRpaDesignerRunHistoryList(ctx context.Context, request 
 		Limit:      int(input.Limit),
 		Status:     input.Status,
 		Keyword:    input.Keyword,
+		Before:     input.Before,
 	})
 	if err != nil {
 		return nil, protoRpaDesignerOperationError("查询 Designer 运行历史失败", err)
@@ -251,6 +252,7 @@ func (a *App) handleProtoRpaDesignerRunHistoryPrune(ctx context.Context, request
 		Keep:       int(input.Keep),
 		Status:     input.Status,
 		Before:     input.Before,
+		Keyword:    input.Keyword,
 	})
 	if err != nil {
 		return nil, protoRpaDesignerOperationError("清理 Designer 运行历史失败", err)

@@ -644,6 +644,17 @@ func TestSQLiteDAODesignerFilteredPrune(t *testing.T) {
 	saveRun("failed-new", RunStatusFailed, 48*time.Hour)
 
 	before := base.Add(24 * time.Hour).Format(time.RFC3339Nano)
+	oldRuns, err := dao.ListDesignerRunsFiltered(DesignerRunListFilter{
+		WorkflowID: workflow.WorkflowID,
+		Before:     before,
+		Limit:      10,
+	})
+	if err != nil {
+		t.Fatalf("list runs before cutoff: %v", err)
+	}
+	if len(oldRuns) != 2 {
+		t.Fatalf("old runs = %#v, want 2", oldRuns)
+	}
 	deleted, err := dao.PruneDesignerRunsFiltered(DesignerRunPruneFilter{
 		WorkflowID: workflow.WorkflowID,
 		Status:     RunStatusSuccess,
@@ -672,6 +683,27 @@ func TestSQLiteDAODesignerFilteredPrune(t *testing.T) {
 	}
 	if len(remainingRuns) != 1 || remainingRuns[0].RunID != "failed-new" {
 		t.Fatalf("remaining runs = %#v, want only failed-new", remainingRuns)
+	}
+	saveRun("keyword-delete", RunStatusFailed, 72*time.Hour)
+	deleted, err = dao.PruneDesignerRunsFiltered(DesignerRunPruneFilter{
+		WorkflowID: workflow.WorkflowID,
+		Keyword:    "keyword-delete",
+	})
+	if err != nil {
+		t.Fatalf("prune runs by keyword: %v", err)
+	}
+	if deleted != 1 {
+		t.Fatalf("deleted keyword runs = %d, want 1", deleted)
+	}
+	deleted, err = dao.PruneDesignerRunsFiltered(DesignerRunPruneFilter{
+		WorkflowID: workflow.WorkflowID,
+		Keep:       0,
+	})
+	if err != nil {
+		t.Fatalf("clear all designer runs: %v", err)
+	}
+	if deleted != 1 {
+		t.Fatalf("cleared designer runs = %d, want 1", deleted)
 	}
 
 	storageWorkflow, err := dao.CreateWorkflow(WorkflowInput{
@@ -725,6 +757,16 @@ func TestSQLiteDAODesignerFilteredPrune(t *testing.T) {
 	}
 	if len(remainingVersions) != 1 || remainingVersions[0].SourceID != "manual-new" {
 		t.Fatalf("remaining storage versions = %#v, want only manual-new", remainingVersions)
+	}
+	deleted, err = dao.PruneDesignerStorageVersionsFiltered(DesignerStorageVersionPruneFilter{
+		WorkflowID: storageWorkflow.WorkflowID,
+		Keep:       0,
+	})
+	if err != nil {
+		t.Fatalf("clear all storage versions: %v", err)
+	}
+	if deleted != 1 {
+		t.Fatalf("cleared storage versions = %d, want 1", deleted)
 	}
 }
 

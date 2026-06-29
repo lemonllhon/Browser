@@ -84,6 +84,7 @@ type RpaDesignerRunHistoryListRequest struct {
 	Limit      int32
 	Status     string
 	Keyword    string
+	Before     string
 }
 
 type RpaDesignerRunHistoryGetRequest struct {
@@ -95,6 +96,7 @@ type RpaDesignerRunHistoryPruneRequest struct {
 	Keep       int32
 	Status     string
 	Before     string
+	Keyword    string
 }
 
 type RpaDesignerStorageSnapshotGetRequest struct {
@@ -435,6 +437,7 @@ func EncodeRpaDesignerRunHistoryListRequest(message RpaDesignerRunHistoryListReq
 	out = appendInt32Field(out, 2, message.Limit)
 	out = appendStringField(out, 3, message.Status)
 	out = appendStringField(out, 4, message.Keyword)
+	out = appendStringField(out, 5, message.Before)
 	return out
 }
 
@@ -458,6 +461,10 @@ func DecodeRpaDesignerRunHistoryListRequest(payload []byte) (RpaDesignerRunHisto
 			text, err := consumeStringValue(wireType, value)
 			result.Keyword = text
 			return err
+		case 5:
+			text, err := consumeStringValue(wireType, value)
+			result.Before = text
+			return err
 		default:
 			return nil
 		}
@@ -474,6 +481,7 @@ func EncodeRpaDesignerRunHistoryPruneRequest(message RpaDesignerRunHistoryPruneR
 	out = appendInt32Field(out, 2, message.Keep)
 	out = appendStringField(out, 3, message.Status)
 	out = appendStringField(out, 4, message.Before)
+	out = appendStringField(out, 5, message.Keyword)
 	return out
 }
 
@@ -496,6 +504,10 @@ func DecodeRpaDesignerRunHistoryPruneRequest(payload []byte) (RpaDesignerRunHist
 		case 4:
 			text, err := consumeStringValue(wireType, value)
 			result.Before = text
+			return err
+		case 5:
+			text, err := consumeStringValue(wireType, value)
+			result.Keyword = text
 			return err
 		default:
 			return nil

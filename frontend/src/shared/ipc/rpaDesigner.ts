@@ -260,6 +260,7 @@ export type ProtoRpaDesignerRunHistoryItem = {
 export type ProtoRpaDesignerRunHistoryFilter = {
   status?: ProtoRpaDesignerRunStatus | 'all' | ''
   keyword?: string
+  before?: string
   limit?: number
 }
 
@@ -267,6 +268,7 @@ export type ProtoRpaDesignerRunPruneFilter = {
   keep?: number
   status?: ProtoRpaDesignerRunStatus | 'all' | ''
   before?: string
+  keyword?: string
 }
 
 export type ProtoRpaDesignerStorageSnapshot = {
@@ -455,6 +457,7 @@ export async function listRpaDesignerRunHistory(workflowId: string, options: num
       limit: filter.limit || 20,
       status: filter.status && filter.status !== 'all' ? filter.status : '',
       keyword: filter.keyword || '',
+      before: filter.before || '',
     }),
   )
   const parsed = parseDesignerJsonResponse<{ runs?: Partial<ProtoRpaDesignerRunHistoryItem>[] }>(payload, { runs: [] })
@@ -474,7 +477,7 @@ export async function pruneRpaDesignerRunHistory(workflowId: string, filter: num
   const normalizedFilter = typeof filter === 'number' ? { keep: filter } : filter
   const payload = await rpaDesignerProtoClient.request(
     METHOD_RPA_DESIGNER_RUN_HISTORY_PRUNE,
-    encodeRpaDesignerRunHistoryPruneRequest({ workflowId, keep: normalizedFilter.keep || 50, status: normalizedFilter.status || '', before: normalizedFilter.before || '' }),
+    encodeRpaDesignerRunHistoryPruneRequest({ workflowId, keep: normalizedFilter.keep ?? 50, status: normalizedFilter.status || '', before: normalizedFilter.before || '', keyword: normalizedFilter.keyword || '' }),
   )
   const parsed = parseDesignerJsonResponse<{ deleted?: number }>(payload, { deleted: 0 })
   return Number(parsed.deleted || 0)
@@ -517,7 +520,7 @@ export async function pruneRpaDesignerStorageVersions(workflowId: string, filter
   const normalizedFilter = typeof filter === 'number' ? { keep: filter } : filter
   const payload = await rpaDesignerProtoClient.request(
     METHOD_RPA_DESIGNER_STORAGE_VERSION_PRUNE,
-    encodeRpaDesignerStorageVersionPruneRequest({ workflowId, keep: normalizedFilter.keep || 20, source: normalizedFilter.source || '', before: normalizedFilter.before || '' }),
+    encodeRpaDesignerStorageVersionPruneRequest({ workflowId, keep: normalizedFilter.keep ?? 20, source: normalizedFilter.source || '', before: normalizedFilter.before || '' }),
   )
   const parsed = parseDesignerJsonResponse<{ deleted?: number }>(payload, { deleted: 0 })
   return Number(parsed.deleted || 0)
@@ -753,12 +756,13 @@ export function encodeRpaDesignerRunCancelRequest(message: { runId: string }): U
   return encodeStringField(1, message.runId)
 }
 
-export function encodeRpaDesignerRunHistoryListRequest(message: { workflowId: string; limit: number; status?: string; keyword?: string }): Uint8Array {
+export function encodeRpaDesignerRunHistoryListRequest(message: { workflowId: string; limit: number; status?: string; keyword?: string; before?: string }): Uint8Array {
   return concatBytes([
     encodeStringField(1, message.workflowId),
     encodeInt32Field(2, message.limit),
     encodeStringField(3, message.status || ''),
     encodeStringField(4, message.keyword || ''),
+    encodeStringField(5, message.before || ''),
   ])
 }
 
@@ -766,12 +770,13 @@ export function encodeRpaDesignerRunHistoryGetRequest(message: { runId: string }
   return encodeStringField(1, message.runId)
 }
 
-export function encodeRpaDesignerRunHistoryPruneRequest(message: { workflowId: string; keep: number; status?: string; before?: string }): Uint8Array {
+export function encodeRpaDesignerRunHistoryPruneRequest(message: { workflowId: string; keep: number; status?: string; before?: string; keyword?: string }): Uint8Array {
   return concatBytes([
     encodeStringField(1, message.workflowId),
     encodeInt32Field(2, message.keep),
     encodeStringField(3, message.status || ''),
     encodeStringField(4, message.before || ''),
+    encodeStringField(5, message.keyword || ''),
   ])
 }
 

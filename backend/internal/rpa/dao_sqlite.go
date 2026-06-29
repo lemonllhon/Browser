@@ -525,7 +525,15 @@ func (d *SQLiteDAO) PruneDesignerStorageVersionsFiltered(filter DesignerStorageV
 		return affected, nil
 	}
 	keep := filter.Keep
-	if keep <= 0 {
+	if keep == 0 {
+		result, err := d.db.Exec(`DELETE FROM rpa_designer_storage_versions WHERE workflow_id = ?`, workflowID)
+		if err != nil {
+			return 0, fmt.Errorf("清空 Designer 存储版本失败: %w", err)
+		}
+		affected, _ := result.RowsAffected()
+		return affected, nil
+	}
+	if keep < 0 {
 		keep = 20
 	}
 	if keep > 200 {
@@ -563,6 +571,7 @@ func (d *SQLiteDAO) ListDesignerRunsFiltered(filter DesignerRunListFilter) ([]De
 	}
 	status := normalizeDesignerRunHistoryStatus(filter.Status)
 	keyword := strings.TrimSpace(filter.Keyword)
+	before := strings.TrimSpace(filter.Before)
 	query := `
 		SELECT run_id, workflow_id, run_mode, start_node_id, profile_id, target_url,
 		       status, started_at, ended_at, duration_ms, error, result_json, storage_json, created_at
@@ -586,6 +595,10 @@ func (d *SQLiteDAO) ListDesignerRunsFiltered(filter DesignerRunListFilter) ([]De
 			OR lower(result_json) LIKE ?
 		)`
 		args = append(args, like, like, like, like, like, like, like, like)
+	}
+	if before != "" {
+		query += ` AND created_at < ?`
+		args = append(args, before)
 	}
 	query += `
 		ORDER BY created_at DESC, started_at DESC
@@ -619,7 +632,8 @@ func (d *SQLiteDAO) PruneDesignerRunsFiltered(filter DesignerRunPruneFilter) (in
 	}
 	status := normalizeDesignerRunHistoryStatus(filter.Status)
 	before := strings.TrimSpace(filter.Before)
-	if status != "" || before != "" {
+	keyword := strings.TrimSpace(filter.Keyword)
+	if status != "" || before != "" || keyword != "" {
 		query := `DELETE FROM rpa_designer_runs WHERE workflow_id = ?`
 		args := []interface{}{workflowID}
 		if status != "" {
@@ -630,6 +644,20 @@ func (d *SQLiteDAO) PruneDesignerRunsFiltered(filter DesignerRunPruneFilter) (in
 			query += ` AND created_at < ?`
 			args = append(args, before)
 		}
+		if keyword != "" {
+			like := "%" + strings.ToLower(keyword) + "%"
+			query += ` AND (
+				lower(run_id) LIKE ?
+				OR lower(run_mode) LIKE ?
+				OR lower(start_node_id) LIKE ?
+				OR lower(profile_id) LIKE ?
+				OR lower(target_url) LIKE ?
+				OR lower(status) LIKE ?
+				OR lower(error) LIKE ?
+				OR lower(result_json) LIKE ?
+			)`
+			args = append(args, like, like, like, like, like, like, like, like)
+		}
 		result, err := d.db.Exec(query, args...)
 		if err != nil {
 			return 0, fmt.Errorf("按条件清理 Designer 运行历史失败: %w", err)
@@ -638,7 +666,15 @@ func (d *SQLiteDAO) PruneDesignerRunsFiltered(filter DesignerRunPruneFilter) (in
 		return affected, nil
 	}
 	keep := filter.Keep
-	if keep <= 0 {
+	if keep == 0 {
+		result, err := d.db.Exec(`DELETE FROM rpa_designer_runs WHERE workflow_id = ?`, workflowID)
+		if err != nil {
+			return 0, fmt.Errorf("清空 Designer 运行历史失败: %w", err)
+		}
+		affected, _ := result.RowsAffected()
+		return affected, nil
+	}
+	if keep < 0 {
 		keep = 50
 	}
 	if keep > 500 {

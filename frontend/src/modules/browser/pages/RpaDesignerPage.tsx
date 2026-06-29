@@ -584,14 +584,14 @@ const canvasZoomStep = 0.1
 const edgeTypeOptions = [
   { value: 'normal', label: '普通连线' },
   { value: 'success', label: '成功连线' },
-  { value: 'fallback', label: '失败 / fallback' },
-  { value: 'condition-true', label: '条件为真' },
-  { value: 'condition-false', label: '条件为假' },
+  { value: 'fallback', label: '失败兜底 / fallback' },
+  { value: 'condition-true', label: '真：条件成立 / 循环体' },
+  { value: 'condition-false', label: '假：条件不成立 / 循环结束' },
 ]
 const controlFlowBlockTypes = new Set(['conditions', 'element-exists', 'repeat-task', 'while-loop', 'loop-data', 'loop-elements', 'loop-breakpoint'])
 const controlFlowOutputPorts: Array<{ edgeType: WorkflowEdgeType; label: string; title: string; y: number; className: string }> = [
-  { edgeType: 'condition-true', label: '真', title: '条件为真 / 有下一项时执行', y: workflowNodeControlTruePortY, className: 'border-emerald-500 bg-emerald-500 text-white shadow-emerald-500/20' },
-  { edgeType: 'condition-false', label: '假', title: '条件为假 / 无下一项时执行', y: workflowNodeControlFalsePortY, className: 'border-rose-500 bg-rose-500 text-white shadow-rose-500/20' },
+  { edgeType: 'condition-true', label: '真', title: '真：条件成立、元素存在、次数/数据/元素仍在循环内时执行', y: workflowNodeControlTruePortY, className: 'border-emerald-500 bg-emerald-500 text-white shadow-emerald-500/20' },
+  { edgeType: 'condition-false', label: '假', title: '假：条件不成立、元素不存在、循环结束或断点清除后执行', y: workflowNodeControlFalsePortY, className: 'border-rose-500 bg-rose-500 text-white shadow-rose-500/20' },
 ]
 const edgePathStrategyOptions = [
   { value: 'bezier', label: '贝塞尔曲线' },
@@ -1561,13 +1561,13 @@ const blockTemplates: BlockTemplate[] = [
   defineBlock('press-key', '按键', 'Web 点击互动', Keyboard, '发送按键或组合键', { selector: '', keys: '' }),
   defineBlock('create-element', '创建元素', 'Web 点击互动', Code2, '创建并插入页面元素', { selector: 'body', html: '', css: '' }),
 
-  defineBlock('repeat-task', '重复任务', '控制流', Repeat2, '从指定节点重复执行', { repeatFor: '1' }),
-  defineBlock('conditions', '条件', '控制流', GitBranch, '根据条件分支执行', { expression: '' }),
-  defineBlock('element-exists', '元素存在', '控制流', Eye, '判断元素是否存在', { selector: '', timeout: '500' }),
-  defineBlock('while-loop', 'While 循环', '控制流', RotateCw, '条件成立时循环执行', { expression: '' }),
-  defineBlock('loop-data', '循环数据', '控制流', Table2, '遍历表格、变量或自定义数据', { loopData: '', maxLoop: '0' }),
-  defineBlock('loop-elements', '循环元素', '控制流', Repeat2, '遍历页面元素', { selector: '', action: 'none' }),
-  defineBlock('loop-breakpoint', '循环断点', '控制流', Power, '告诉循环在哪里停止'),
+  defineBlock('repeat-task', '重复任务', '控制流', Repeat2, '真分支进入循环体，次数结束走假分支', { repeatFor: '1' }),
+  defineBlock('conditions', '条件', '控制流', GitBranch, '条件成立走真分支，不成立走假分支', { expression: '' }),
+  defineBlock('element-exists', '元素存在', '控制流', Eye, '元素存在走真分支，不存在走假分支', { selector: '', timeout: '500' }),
+  defineBlock('while-loop', 'While 循环', '控制流', RotateCw, '条件成立进入循环体，不成立走结束分支', { expression: '' }),
+  defineBlock('loop-data', '循环数据', '控制流', Table2, '有当前数据走真分支，遍历完成走假分支', { loopData: '', maxLoop: '0' }),
+  defineBlock('loop-elements', '循环元素', '控制流', Repeat2, '有当前元素走真分支，遍历完成走假分支', { selector: '', action: 'none' }),
+  defineBlock('loop-breakpoint', '循环断点', '控制流', Power, '仍有下一轮走真分支，循环结束或清除走假分支'),
 
   defineBlock('insert-data', '插入数据', '数据', Database, '写入表格或变量', { dataSource: 'table', value: '' }),
   defineBlock('delete-data', '删除数据', '数据', Trash2, '删除表格或变量数据', { deleteList: '' }),
@@ -1754,6 +1754,7 @@ export function RpaDesignerPage() {
   const [designerRunHistory, setDesignerRunHistory] = useState<ProtoRpaDesignerRunHistoryItem[]>([])
   const [designerHistoryStatusFilter, setDesignerHistoryStatusFilter] = useState<ProtoRpaDesignerRunStatus | 'all'>('all')
   const [designerHistoryKeyword, setDesignerHistoryKeyword] = useState('')
+  const [designerHistoryBefore, setDesignerHistoryBefore] = useState('')
   const [designerHistoryLoading, setDesignerHistoryLoading] = useState(false)
   const [designerStorage, setDesignerStorage] = useState<ProtoRpaDesignerStorageSnapshot | null>(null)
   const [designerStorageLoading, setDesignerStorageLoading] = useState(false)
@@ -2062,7 +2063,7 @@ export function RpaDesignerPage() {
   async function loadDesignerRunHistory(
     targetWorkflowId = activeWorkflow?.workflowId || '',
     showToast = false,
-    filters: { status?: ProtoRpaDesignerRunStatus | 'all'; keyword?: string } = {},
+    filters: { status?: ProtoRpaDesignerRunStatus | 'all'; keyword?: string; before?: string } = {},
   ) {
     if (!targetWorkflowId) {
       setDesignerRunHistory([])
@@ -2070,9 +2071,10 @@ export function RpaDesignerPage() {
     }
     const status = filters.status ?? designerHistoryStatusFilter
     const keyword = filters.keyword ?? designerHistoryKeyword
+    const before = filters.before ?? localDateTimeInputToISOString(designerHistoryBefore)
     setDesignerHistoryLoading(true)
     try {
-      const runs = await listRpaDesignerRunHistory(targetWorkflowId, { limit: 30, status, keyword })
+      const runs = await listRpaDesignerRunHistory(targetWorkflowId, { limit: 30, status, keyword, before })
       setDesignerRunHistory(runs)
       if (showToast) toast.success('运行历史已刷新')
     } catch (error) {
@@ -2134,21 +2136,25 @@ export function RpaDesignerPage() {
     if (!activeWorkflow?.workflowId) return
     const status = filter.status && filter.status !== 'all' ? filter.status : ''
     const before = stringFromUnknown(filter.before)
-    const clearAll = !status && !before
-    const effectiveBefore = clearAll ? new Date().toISOString() : before
-    const conditional = Boolean(status || before)
+    const keyword = stringFromUnknown(filter.keyword)
+    const clearAll = !status && !before && !keyword
+    if (clearAll && !window.confirm('确定彻底删除当前工作流的所有运行日志和步骤日志吗？此操作不受日志保留数量限制，且无法撤销。')) return
+    const effectiveBefore = clearAll ? '' : before
+    const conditional = Boolean(status || before || keyword)
     setActionBusy(conditional ? 'run-history:advanced-prune' : 'run-history:prune')
     try {
-      const deleted = await pruneRpaDesignerRunHistory(activeWorkflow.workflowId, { keep: 0, status, before: effectiveBefore })
+      const deleted = await pruneRpaDesignerRunHistory(activeWorkflow.workflowId, { keep: 0, status, before: effectiveBefore, keyword })
       const conditionText = [
         status ? `状态：${designerRunStatusText(status)}` : '',
         before ? `早于：${formatDesignerDateTime(before)}` : '',
+        keyword ? `搜索：${keyword}` : '',
       ].filter(Boolean).join(' / ')
       toast.success(
         conditional
           ? (deleted > 0 ? `已按条件删除 ${deleted} 条日志（${conditionText}）` : `没有符合条件的日志（${conditionText}）`)
           : (deleted > 0 ? `已清空 ${deleted} 条日志` : '没有可清空的日志'),
       )
+      if (clearAll) setDesignerRun(null)
       await loadDesignerRunHistory(activeWorkflow.workflowId)
     } catch (error) {
       toast.error(errorToMessage(error, '清理 Designer 运行历史失败'))
@@ -3163,6 +3169,7 @@ export function RpaDesignerPage() {
                 historyLoading={designerHistoryLoading}
                 historyStatusFilter={designerHistoryStatusFilter}
                 historyKeyword={designerHistoryKeyword}
+                historyBefore={designerHistoryBefore}
                 logExportFormat={designerSettings.exportFormat}
                 focusRequest={designerLogFocusRequest}
                 actionBusy={actionBusy}
@@ -3173,6 +3180,7 @@ export function RpaDesignerPage() {
                   void loadDesignerRunHistory(activeWorkflow?.workflowId || '', false, { status })
                 }}
                 onHistoryKeywordChange={setDesignerHistoryKeyword}
+                onHistoryBeforeChange={setDesignerHistoryBefore}
                 onApplyHistoryFilter={() => void loadDesignerRunHistory(activeWorkflow?.workflowId || '', true)}
                 onPruneHistory={filter => void pruneDesignerRunHistory(filter)}
                 onCancelRun={() => void cancelDesignerRun()}
@@ -9682,10 +9690,21 @@ function StoragePanel({
   const [storageVersions, setStorageVersions] = useState<ProtoRpaDesignerStorageVersionItem[]>([])
   const [storageVersionsLoading, setStorageVersionsLoading] = useState(false)
   const [storageVersionBusy, setStorageVersionBusy] = useState('')
-  const [selectedStorageDetailKey, setSelectedStorageDetailKey] = useState<DesignerStorageDetailKey>('variables')
+  const [selectedStorageDetailKey, setSelectedStorageDetailKey] = useState<DesignerStorageDetailKey | ''>('')
   const storageImportInputRef = useRef<HTMLInputElement | null>(null)
   const [storageSaveSource, setStorageSaveSource] = useState<'manual' | 'import'>('manual')
   const [storageImporting, setStorageImporting] = useState(false)
+  const storageMetricCounts = useMemo(() => ({
+    variables: variableRows.filter(row => row.key.trim()).length,
+    table: storageEditorItemCount(tableJson, 'array'),
+    loops: storageEditorItemCount(loopsJson, 'object'),
+    workflows: storageEditorItemCount(workflowsJson, 'object'),
+    notifications: storageEditorItemCount(notificationsJson, 'array'),
+    waitConnections: storageEditorItemCount(waitConnectionsJson, 'object'),
+    globalData: storageEditorItemCount(globalDataJson, 'object'),
+    credentials: storageEditorItemCount(credentialsJson, 'object'),
+    dataColumns: storageEditorItemCount(dataColumnsJson, 'array'),
+  }), [credentialsJson, dataColumnsJson, globalDataJson, loopsJson, notificationsJson, tableJson, variableRows, waitConnectionsJson, workflowsJson])
   const storageDetails = useMemo(() => ({
     definitionVariables: { title: '定义变量', description: 'workflow definition.variables', value: definition.variables || {} },
     variables: { title: '运行变量', description: '当前运行变量，不含内部 __table 等专用区域', value: variables },
@@ -9699,7 +9718,7 @@ function StoragePanel({
     credentials: { title: '凭据', description: 'variables.__credentials（展示时脱敏）', value: maskStorageCredentials(credentials) },
     dataColumns: { title: '数据列', description: 'variables.__dataColumns', value: dataColumns },
   }), [allVariables, credentials, dataColumns, definition.variables, globalData, loops, notifications, table, variables, waitConnections, workflows])
-  const selectedStorageDetail = storageDetails[selectedStorageDetailKey]
+  const selectedStorageDetail = selectedStorageDetailKey ? storageDetails[selectedStorageDetailKey] : null
 
   async function loadStorageVersions(showToast = false) {
     if (!workflowId) {
@@ -9767,6 +9786,77 @@ function StoragePanel({
     setStorageDirty(true)
     setStorageSaveSource('manual')
     setStorageError('')
+  }
+
+  function markStorageEditorDirty() {
+    setStorageDirty(true)
+    setStorageSaveSource('manual')
+    setStorageError('')
+  }
+
+  function toggleStorageDetail(key: DesignerStorageDetailKey) {
+    setSelectedStorageDetailKey(current => current === key ? '' : key)
+  }
+
+  function clearStorageSection(key: DesignerStorageDetailKey, confirm = true) {
+    if (key === 'definitionVariables' || key === 'allVariables') {
+      toast.warning(`${storageDetails[key].title} 是只读视图，不能在存储页清空`)
+      return
+    }
+    if (confirm && !window.confirm(`确定清空「${storageDetails[key].title}」吗？保存存储后会写入当前工作流。`)) return
+    switch (key) {
+      case 'variables':
+        setVariableRows([])
+        break
+      case 'table':
+        setTableJson('[]')
+        break
+      case 'loops':
+        setLoopsJson('{}')
+        break
+      case 'workflows':
+        setWorkflowsJson('{}')
+        break
+      case 'notifications':
+        setNotificationsJson('[]')
+        break
+      case 'waitConnections':
+        setWaitConnectionsJson('{}')
+        break
+      case 'globalData':
+        setGlobalDataJson('{}')
+        break
+      case 'credentials':
+        setCredentialsJson('{}')
+        break
+      case 'dataColumns':
+        setDataColumnsJson('[]')
+        break
+    }
+    markStorageEditorDirty()
+  }
+
+  function clearSelectedStorageSection() {
+    if (!selectedStorageDetailKey) {
+      toast.warning('请先选择一个可编辑的存储卡片，或直接清空全部')
+      return
+    }
+    clearStorageSection(selectedStorageDetailKey)
+  }
+
+  function clearAllStorageSections() {
+    if (!window.confirm('确定清空当前工作流的所有可编辑存储数据吗？保存存储后会写入空存储。')) return
+    setVariableRows([])
+    setTableJson('[]')
+    setLoopsJson('{}')
+    setWorkflowsJson('{}')
+    setNotificationsJson('[]')
+    setWaitConnectionsJson('{}')
+    setGlobalDataJson('{}')
+    setCredentialsJson('{}')
+    setDataColumnsJson('[]')
+    setSelectedStorageDetailKey('')
+    markStorageEditorDirty()
   }
 
   function buildStorageFromEditor(): Record<string, unknown> {
@@ -9882,13 +9972,14 @@ function StoragePanel({
 
   async function pruneStorageVersions(filter: ProtoRpaDesignerStorageVersionPruneFilter = {}) {
     if (!workflowId) return
-    const retention = clampNumber(filter.keep || storageVersionRetention, 1, 200)
     const source = filter.source && filter.source !== 'all' ? filter.source : ''
     const before = stringFromUnknown(filter.before)
+    const clearAll = filter.keep === 0 && !source && !before
+    if (clearAll && !window.confirm('确定彻底删除当前工作流的所有存储版本吗？此操作不受存储版本保留数量限制，且无法撤销。')) return
     const conditional = Boolean(source || before)
     setStorageVersionBusy(conditional ? 'advanced-prune' : 'prune')
     try {
-      const deleted = await pruneRpaDesignerStorageVersions(workflowId, { keep: retention, source, before })
+      const deleted = await pruneRpaDesignerStorageVersions(workflowId, { keep: clearAll ? 0 : storageVersionRetention, source, before })
       await loadStorageVersions()
       const conditionText = [
         source ? `来源：${storageVersionSourceText(source)}` : '',
@@ -9897,7 +9988,7 @@ function StoragePanel({
       toast.success(
         conditional
           ? (deleted > 0 ? `已按条件清理 ${deleted} 条存储版本（${conditionText}）` : `没有符合条件的存储版本（${conditionText}）`)
-          : (deleted > 0 ? `已清理 ${deleted} 条旧版本，保留最近 ${retention} 条` : `没有需要清理的旧版本，当前保留最近 ${retention} 条`),
+          : (deleted > 0 ? `已清空 ${deleted} 条存储版本` : '没有可清空的存储版本'),
       )
     } catch (error) {
       toast.error(errorToMessage(error, '清理存储版本失败'))
@@ -9939,6 +10030,20 @@ function StoragePanel({
             {!loading ? <RefreshCw className="h-3.5 w-3.5" /> : null}
             刷新
           </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={clearSelectedStorageSection}
+            disabled={!selectedStorageDetailKey || selectedStorageDetailKey === 'definitionVariables' || selectedStorageDetailKey === 'allVariables' || storageSaving}
+            title={selectedStorageDetail ? `清空 ${selectedStorageDetail.title}` : '选择卡片后清空当前存储区'}
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            清空当前
+          </Button>
+          <Button size="sm" variant="danger" onClick={clearAllStorageSections} disabled={storageSaving}>
+            <Trash2 className="h-3.5 w-3.5" />
+            清空全部
+          </Button>
           <Button size="sm" onClick={() => void saveStorage()} loading={storageSaving} disabled={!storageDirty || !workflowId}>
             {!storageSaving ? <Save className="h-3.5 w-3.5" /> : null}
             保存存储
@@ -9947,19 +10052,43 @@ function StoragePanel({
       </div>
 
       <div className="grid gap-3 md:grid-cols-3 xl:grid-cols-6">
-        <MetricPanel label="定义变量" value={String(Object.keys(definition.variables || {}).length)} hint="workflow variables" icon={<Database className="h-4 w-4" />} active={selectedStorageDetailKey === 'definitionVariables'} onClick={() => setSelectedStorageDetailKey('definitionVariables')} />
-        <MetricPanel label="运行变量" value={String(Object.keys(variables).length)} hint={`${Object.keys(allVariables).length} total`} icon={<Variable className="h-4 w-4" />} active={selectedStorageDetailKey === 'variables'} onClick={() => setSelectedStorageDetailKey('variables')} />
-        <MetricPanel label="表格行" value={String(table.length)} hint="variables.__table" icon={<Table2 className="h-4 w-4" />} active={selectedStorageDetailKey === 'table'} onClick={() => setSelectedStorageDetailKey('table')} />
-        <MetricPanel label="循环状态" value={String(Object.keys(loops).length)} hint="variables.__loops" icon={<Repeat2 className="h-4 w-4" />} active={selectedStorageDetailKey === 'loops'} onClick={() => setSelectedStorageDetailKey('loops')} />
-        <MetricPanel label="子流程" value={String(Object.keys(workflows).length)} hint="variables.__workflows" icon={<Workflow className="h-4 w-4" />} active={selectedStorageDetailKey === 'workflows'} onClick={() => setSelectedStorageDetailKey('workflows')} />
-        <MetricPanel label="通知记录" value={String(notifications.length)} hint="variables.__notifications" icon={<Bell className="h-4 w-4" />} active={selectedStorageDetailKey === 'notifications'} onClick={() => setSelectedStorageDetailKey('notifications')} />
-        <MetricPanel label="等待连接" value={String(Object.keys(waitConnections).length)} hint="variables.__waitConnections" icon={<Link2 className="h-4 w-4" />} active={selectedStorageDetailKey === 'waitConnections'} onClick={() => setSelectedStorageDetailKey('waitConnections')} />
-        <MetricPanel label="全局数据" value={String(Object.keys(globalData).length)} hint="variables.__globalData" icon={<Globe2 className="h-4 w-4" />} active={selectedStorageDetailKey === 'globalData'} onClick={() => setSelectedStorageDetailKey('globalData')} />
-        <MetricPanel label="凭据" value={String(Object.keys(credentials).length)} hint="variables.__credentials" icon={<Key className="h-4 w-4" />} active={selectedStorageDetailKey === 'credentials'} onClick={() => setSelectedStorageDetailKey('credentials')} />
-        <MetricPanel label="数据列" value={String(dataColumns.length)} hint="data columns" icon={<Braces className="h-4 w-4" />} active={selectedStorageDetailKey === 'dataColumns'} onClick={() => setSelectedStorageDetailKey('dataColumns')} />
+        <MetricPanel label="定义变量" value={String(Object.keys(definition.variables || {}).length)} hint="workflow variables" icon={<Database className="h-4 w-4" />} active={selectedStorageDetailKey === 'definitionVariables'} onClick={() => toggleStorageDetail('definitionVariables')} />
+        <MetricPanel label="运行变量" value={String(storageMetricCounts.variables)} hint={`${Object.keys(allVariables).length} total`} icon={<Variable className="h-4 w-4" />} active={selectedStorageDetailKey === 'variables'} onClick={() => toggleStorageDetail('variables')} />
+        <MetricPanel label="表格行" value={String(storageMetricCounts.table)} hint="variables.__table" icon={<Table2 className="h-4 w-4" />} active={selectedStorageDetailKey === 'table'} onClick={() => toggleStorageDetail('table')} />
+        <MetricPanel label="循环状态" value={String(storageMetricCounts.loops)} hint="variables.__loops" icon={<Repeat2 className="h-4 w-4" />} active={selectedStorageDetailKey === 'loops'} onClick={() => toggleStorageDetail('loops')} />
+        <MetricPanel label="子流程" value={String(storageMetricCounts.workflows)} hint="variables.__workflows" icon={<Workflow className="h-4 w-4" />} active={selectedStorageDetailKey === 'workflows'} onClick={() => toggleStorageDetail('workflows')} />
+        <MetricPanel label="通知记录" value={String(storageMetricCounts.notifications)} hint="variables.__notifications" icon={<Bell className="h-4 w-4" />} active={selectedStorageDetailKey === 'notifications'} onClick={() => toggleStorageDetail('notifications')} />
+        <MetricPanel label="等待连接" value={String(storageMetricCounts.waitConnections)} hint="variables.__waitConnections" icon={<Link2 className="h-4 w-4" />} active={selectedStorageDetailKey === 'waitConnections'} onClick={() => toggleStorageDetail('waitConnections')} />
+        <MetricPanel label="全局数据" value={String(storageMetricCounts.globalData)} hint="variables.__globalData" icon={<Globe2 className="h-4 w-4" />} active={selectedStorageDetailKey === 'globalData'} onClick={() => toggleStorageDetail('globalData')} />
+        <MetricPanel label="凭据" value={String(storageMetricCounts.credentials)} hint="variables.__credentials" icon={<Key className="h-4 w-4" />} active={selectedStorageDetailKey === 'credentials'} onClick={() => toggleStorageDetail('credentials')} />
+        <MetricPanel label="数据列" value={String(storageMetricCounts.dataColumns)} hint="data columns" icon={<Braces className="h-4 w-4" />} active={selectedStorageDetailKey === 'dataColumns'} onClick={() => toggleStorageDetail('dataColumns')} />
       </div>
 
-      <StorageJsonPanel title={selectedStorageDetail.title} description={selectedStorageDetail.description} value={selectedStorageDetail.value} />
+      <StorageEditorPanel
+        selectedKey={selectedStorageDetailKey}
+        selectedDetail={selectedStorageDetail}
+        variableRows={variableRows}
+        tableJson={tableJson}
+        loopsJson={loopsJson}
+        workflowsJson={workflowsJson}
+        notificationsJson={notificationsJson}
+        waitConnectionsJson={waitConnectionsJson}
+        globalDataJson={globalDataJson}
+        credentialsJson={credentialsJson}
+        dataColumnsJson={dataColumnsJson}
+        onAddVariable={addVariableRow}
+        onDeleteVariable={deleteVariableRow}
+        onChangeVariable={updateVariableRow}
+        onChangeJson={updateJsonEditor}
+        setTableJson={setTableJson}
+        setLoopsJson={setLoopsJson}
+        setWorkflowsJson={setWorkflowsJson}
+        setNotificationsJson={setNotificationsJson}
+        setWaitConnectionsJson={setWaitConnectionsJson}
+        setGlobalDataJson={setGlobalDataJson}
+        setCredentialsJson={setCredentialsJson}
+        setDataColumnsJson={setDataColumnsJson}
+      />
 
       <StorageVersionPanel
         versions={storageVersions}
@@ -9970,20 +10099,6 @@ function StoragePanel({
         onRestore={versionId => void restoreStorageVersion(versionId)}
         onPrune={filter => void pruneStorageVersions(filter)}
       />
-
-      <div className="grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-        <StorageVariableEditor rows={variableRows} onAdd={addVariableRow} onDelete={deleteVariableRow} onChange={updateVariableRow} />
-        <div className="space-y-3">
-          <StorageEditableJsonPanel title="数据表" description="数组 JSON，写入 variables.__table" value={tableJson} onChange={value => updateJsonEditor(setTableJson, value)} />
-          <StorageEditableJsonPanel title="循环状态" description="对象 JSON，写入 variables.__loops" value={loopsJson} onChange={value => updateJsonEditor(setLoopsJson, value)} />
-          <StorageEditableJsonPanel title="子流程结果" description="对象 JSON，写入 variables.__workflows" value={workflowsJson} onChange={value => updateJsonEditor(setWorkflowsJson, value)} />
-          <StorageEditableJsonPanel title="全局数据" description="对象 JSON，写入 variables.__globalData" value={globalDataJson} onChange={value => updateJsonEditor(setGlobalDataJson, value)} />
-          <StorageEditableJsonPanel title="凭据" description="对象 JSON，写入 variables.__credentials；保存时本地加密，运行历史脱敏落库" value={credentialsJson} onChange={value => updateJsonEditor(setCredentialsJson, value)} />
-          <StorageEditableJsonPanel title="数据列" description="数组 JSON，写入 variables.__dataColumns" value={dataColumnsJson} onChange={value => updateJsonEditor(setDataColumnsJson, value)} />
-          <StorageEditableJsonPanel title="通知记录" description="数组 JSON，写入 variables.__notifications" value={notificationsJson} onChange={value => updateJsonEditor(setNotificationsJson, value)} />
-          <StorageEditableJsonPanel title="等待连接" description="对象 JSON，写入 variables.__waitConnections" value={waitConnectionsJson} onChange={value => updateJsonEditor(setWaitConnectionsJson, value)} />
-        </div>
-      </div>
 
       {storageError ? (
         <div className="rounded-md border border-[var(--color-error)]/30 bg-[var(--color-error)]/10 px-3 py-2 text-xs text-[var(--color-error)]">
@@ -10022,10 +10137,14 @@ function StorageVersionPanel({
   function pruneByCondition() {
     const before = localDateTimeInputToISOString(pruneBefore)
     if (pruneSource === 'all' && !before) {
-      onPrune()
+      toast.warning('请先选择来源或时间，再按条件清理；清空全部请点击清空版本。')
       return
     }
-    onPrune({ keep: retentionCount, source: pruneSource, before })
+    onPrune({ source: pruneSource, before })
+  }
+
+  function clearAllVersions() {
+    onPrune({ keep: 0 })
   }
 
   return (
@@ -10033,31 +10152,30 @@ function StorageVersionPanel({
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-border-muted)] px-4 py-3">
         <div>
           <div className="text-sm font-semibold text-[var(--color-text-primary)]">存储版本</div>
-          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{versions.length} 条最近版本 / 清理时保留最近 {retentionCount} 条</div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{versions.length} 条最近版本 / 设置保留最近 {retentionCount} 条；清空与按条件清理不受保留数量限制</div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Select className="w-32" value={pruneSource} onChange={event => setPruneSource(event.target.value)} options={storageVersionSourceOptions} />
+          <Input
+            className="w-52"
+            type="datetime-local"
+            value={pruneBefore}
+            onChange={event => setPruneBefore(event.target.value)}
+            title="清理早于此时间的存储版本"
+          />
           <Button size="sm" variant="secondary" onClick={onRefresh} loading={loading}>
             {!loading ? <RefreshCw className="h-3.5 w-3.5" /> : null}
             刷新
           </Button>
-          <Button size="sm" variant="secondary" onClick={() => onPrune()} loading={busy === 'prune'} disabled={versions.length === 0} title={`按设置保留最近 ${retentionCount} 条`}>
+          <Button size="sm" variant="secondary" onClick={pruneByCondition} loading={busy === 'advanced-prune'} disabled={versions.length === 0}>
+            {busy !== 'advanced-prune' ? <Trash2 className="h-3.5 w-3.5" /> : null}
+            按条件清理
+          </Button>
+          <Button size="sm" variant="danger" onClick={clearAllVersions} loading={busy === 'prune'} disabled={versions.length === 0} title="彻底删除当前工作流全部存储版本">
             {busy !== 'prune' ? <Trash2 className="h-3.5 w-3.5" /> : null}
-            清理旧版本
+            清空版本
           </Button>
         </div>
-      </div>
-      <div className="grid gap-2 border-b border-[var(--color-border-muted)] px-4 py-3 md:grid-cols-[140px_minmax(180px,240px)_auto]">
-        <Select value={pruneSource} onChange={event => setPruneSource(event.target.value)} options={storageVersionSourceOptions} />
-        <Input
-          type="datetime-local"
-          value={pruneBefore}
-          onChange={event => setPruneBefore(event.target.value)}
-          title="清理早于此时间的存储版本"
-        />
-        <Button size="sm" variant="secondary" className="justify-self-start" onClick={pruneByCondition} loading={busy === 'advanced-prune'} disabled={versions.length === 0}>
-          {busy !== 'advanced-prune' ? <Trash2 className="h-3.5 w-3.5" /> : null}
-          按条件清理
-        </Button>
       </div>
       {versions.length === 0 ? (
         <div className="px-4 py-6">
@@ -10083,6 +10201,99 @@ function StorageVersionPanel({
           ))}
         </div>
       )}
+    </div>
+  )
+}
+
+function StorageEditorPanel({
+  selectedKey,
+  selectedDetail,
+  variableRows,
+  tableJson,
+  loopsJson,
+  workflowsJson,
+  notificationsJson,
+  waitConnectionsJson,
+  globalDataJson,
+  credentialsJson,
+  dataColumnsJson,
+  onAddVariable,
+  onDeleteVariable,
+  onChangeVariable,
+  onChangeJson,
+  setTableJson,
+  setLoopsJson,
+  setWorkflowsJson,
+  setNotificationsJson,
+  setWaitConnectionsJson,
+  setGlobalDataJson,
+  setCredentialsJson,
+  setDataColumnsJson,
+}: {
+  selectedKey: DesignerStorageDetailKey | ''
+  selectedDetail: { title: string; description: string; value: unknown } | null
+  variableRows: StorageVariableRow[]
+  tableJson: string
+  loopsJson: string
+  workflowsJson: string
+  notificationsJson: string
+  waitConnectionsJson: string
+  globalDataJson: string
+  credentialsJson: string
+  dataColumnsJson: string
+  onAddVariable: () => void
+  onDeleteVariable: (rowId: string) => void
+  onChangeVariable: (rowId: string, patch: Partial<StorageVariableRow>) => void
+  onChangeJson: (setter: (value: string) => void, value: string) => void
+  setTableJson: (value: string) => void
+  setLoopsJson: (value: string) => void
+  setWorkflowsJson: (value: string) => void
+  setNotificationsJson: (value: string) => void
+  setWaitConnectionsJson: (value: string) => void
+  setGlobalDataJson: (value: string) => void
+  setCredentialsJson: (value: string) => void
+  setDataColumnsJson: (value: string) => void
+}) {
+  const variableEditor = (
+    <StorageVariableEditor rows={variableRows} onAdd={onAddVariable} onDelete={onDeleteVariable} onChange={onChangeVariable} />
+  )
+  const editors = {
+    table: <StorageEditableJsonPanel title="数据表" description="数组 JSON，写入 variables.__table" value={tableJson} onChange={value => onChangeJson(setTableJson, value)} />,
+    loops: <StorageEditableJsonPanel title="循环状态" description="对象 JSON，写入 variables.__loops" value={loopsJson} onChange={value => onChangeJson(setLoopsJson, value)} />,
+    workflows: <StorageEditableJsonPanel title="子流程结果" description="对象 JSON，写入 variables.__workflows" value={workflowsJson} onChange={value => onChangeJson(setWorkflowsJson, value)} />,
+    notifications: <StorageEditableJsonPanel title="通知记录" description="数组 JSON，写入 variables.__notifications" value={notificationsJson} onChange={value => onChangeJson(setNotificationsJson, value)} />,
+    waitConnections: <StorageEditableJsonPanel title="等待连接" description="对象 JSON，写入 variables.__waitConnections" value={waitConnectionsJson} onChange={value => onChangeJson(setWaitConnectionsJson, value)} />,
+    globalData: <StorageEditableJsonPanel title="全局数据" description="对象 JSON，写入 variables.__globalData" value={globalDataJson} onChange={value => onChangeJson(setGlobalDataJson, value)} />,
+    credentials: <StorageEditableJsonPanel title="凭据" description="对象 JSON，写入 variables.__credentials；保存时本地加密，运行历史脱敏落库" value={credentialsJson} onChange={value => onChangeJson(setCredentialsJson, value)} />,
+    dataColumns: <StorageEditableJsonPanel title="数据列" description="数组 JSON，写入 variables.__dataColumns" value={dataColumnsJson} onChange={value => onChangeJson(setDataColumnsJson, value)} />,
+  }
+
+  if (selectedKey === 'definitionVariables' || selectedKey === 'allVariables') {
+    return selectedDetail ? <StorageJsonPanel title={selectedDetail.title} description={`${selectedDetail.description}（只读视图）`} value={selectedDetail.value} /> : null
+  }
+
+  if (selectedKey === 'variables') return variableEditor
+  if (selectedKey && selectedKey in editors) return editors[selectedKey as keyof typeof editors]
+
+  return (
+    <div className="space-y-3">
+      <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] px-4 py-3">
+        <div className="text-sm font-semibold text-[var(--color-text-primary)]">全部存储</div>
+        <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">未选择卡片时显示所有可编辑存储区；点击上方卡片可只编辑对应区域。</div>
+      </div>
+      <div className="grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+        {variableEditor}
+        <div className="space-y-3">
+          {editors.table}
+          {editors.loops}
+          {editors.workflows}
+          {editors.globalData}
+          {editors.credentials}
+          {editors.dataColumns}
+          {editors.notifications}
+          {editors.waitConnections}
+        </div>
+      </div>
     </div>
   )
 }
@@ -10274,6 +10485,7 @@ function LogsPanel({
   historyLoading,
   historyStatusFilter,
   historyKeyword,
+  historyBefore,
   logExportFormat,
   focusRequest,
   actionBusy,
@@ -10281,6 +10493,7 @@ function LogsPanel({
   onRefreshHistory,
   onHistoryStatusChange,
   onHistoryKeywordChange,
+  onHistoryBeforeChange,
   onApplyHistoryFilter,
   onPruneHistory,
   cancelling,
@@ -10294,6 +10507,7 @@ function LogsPanel({
   historyLoading: boolean
   historyStatusFilter: ProtoRpaDesignerRunStatus | 'all'
   historyKeyword: string
+  historyBefore: string
   logExportFormat: string
   focusRequest: number
   actionBusy: string
@@ -10301,6 +10515,7 @@ function LogsPanel({
   onRefreshHistory: () => void
   onHistoryStatusChange: (status: ProtoRpaDesignerRunStatus | 'all') => void
   onHistoryKeywordChange: (keyword: string) => void
+  onHistoryBeforeChange: (before: string) => void
   onApplyHistoryFilter: () => void
   onPruneHistory: (filter?: ProtoRpaDesignerRunPruneFilter) => void
   cancelling: boolean
@@ -10327,7 +10542,7 @@ function LogsPanel({
   if (!run) {
     return (
       <div className="space-y-4">
-        <DesignerRunHistoryList history={history} loading={historyLoading} activeRunId="" actionBusy={actionBusy} statusFilter={historyStatusFilter} keyword={historyKeyword} onOpenRun={onOpenHistoryRun} onRefresh={onRefreshHistory} onStatusChange={onHistoryStatusChange} onKeywordChange={onHistoryKeywordChange} onApplyFilter={onApplyHistoryFilter} onPrune={onPruneHistory} />
+        <DesignerRunHistoryList history={history} loading={historyLoading} activeRunId="" actionBusy={actionBusy} statusFilter={historyStatusFilter} keyword={historyKeyword} before={historyBefore} onOpenRun={onOpenHistoryRun} onRefresh={onRefreshHistory} onStatusChange={onHistoryStatusChange} onKeywordChange={onHistoryKeywordChange} onBeforeChange={onHistoryBeforeChange} onApplyFilter={onApplyHistoryFilter} onPrune={onPruneHistory} />
         <EmptyDashboardState icon={<FileText className="h-5 w-5" />} title="暂无运行日志" description="点击工作流页的试运行，或从上方历史记录打开一次 Designer run。" />
       </div>
     )
@@ -10342,7 +10557,7 @@ function LogsPanel({
 
   return (
     <div className="space-y-4">
-      <DesignerRunHistoryList history={history} loading={historyLoading} activeRunId={run.runId} actionBusy={actionBusy} statusFilter={historyStatusFilter} keyword={historyKeyword} onOpenRun={onOpenHistoryRun} onRefresh={onRefreshHistory} onStatusChange={onHistoryStatusChange} onKeywordChange={onHistoryKeywordChange} onApplyFilter={onApplyHistoryFilter} onPrune={onPruneHistory} />
+      <DesignerRunHistoryList history={history} loading={historyLoading} activeRunId={run.runId} actionBusy={actionBusy} statusFilter={historyStatusFilter} keyword={historyKeyword} before={historyBefore} onOpenRun={onOpenHistoryRun} onRefresh={onRefreshHistory} onStatusChange={onHistoryStatusChange} onKeywordChange={onHistoryKeywordChange} onBeforeChange={onHistoryBeforeChange} onApplyFilter={onApplyHistoryFilter} onPrune={onPruneHistory} />
 
       <div className="grid gap-3 md:grid-cols-4">
         <MetricPanel label="运行状态" value={designerRunStatusText(run.status)} hint={`${designerRunModeText(run.runMode)} / ${run.startNodeId || run.runId || '-'}`} icon={<Play className="h-4 w-4" />} />
@@ -10454,10 +10669,12 @@ function DesignerRunHistoryList({
   actionBusy,
   statusFilter,
   keyword,
+  before,
   onOpenRun,
   onRefresh,
   onStatusChange,
   onKeywordChange,
+  onBeforeChange,
   onApplyFilter,
   onPrune,
 }: {
@@ -10467,23 +10684,27 @@ function DesignerRunHistoryList({
   actionBusy: string
   statusFilter: ProtoRpaDesignerRunStatus | 'all'
   keyword: string
+  before: string
   onOpenRun: (runId: string) => void
   onRefresh: () => void
   onStatusChange: (status: ProtoRpaDesignerRunStatus | 'all') => void
   onKeywordChange: (keyword: string) => void
+  onBeforeChange: (before: string) => void
   onApplyFilter: () => void
   onPrune: (filter?: ProtoRpaDesignerRunPruneFilter) => void
 }) {
-  const [pruneStatus, setPruneStatus] = useState<ProtoRpaDesignerRunStatus | 'all'>('all')
-  const [pruneBefore, setPruneBefore] = useState('')
-
   function pruneByCondition() {
-    const before = localDateTimeInputToISOString(pruneBefore)
-    if (pruneStatus === 'all' && !before) {
-      onPrune()
+    const effectiveBefore = localDateTimeInputToISOString(before)
+    const effectiveKeyword = keyword.trim()
+    if (statusFilter === 'all' && !effectiveBefore && !effectiveKeyword) {
+      toast.warning('请先选择状态、时间或搜索日志，再按条件删除；清空全部请点击清空日志。')
       return
     }
-    onPrune({ status: pruneStatus, before })
+    onPrune({ status: statusFilter, before: effectiveBefore, keyword: effectiveKeyword })
+  }
+
+  function clearAllLogs() {
+    onPrune()
   }
 
   return (
@@ -10499,6 +10720,13 @@ function DesignerRunHistoryList({
             value={statusFilter}
             onChange={event => onStatusChange(event.target.value as ProtoRpaDesignerRunStatus | 'all')}
             options={designerRunHistoryStatusOptions}
+          />
+          <Input
+            className="w-52"
+            type="datetime-local"
+            value={before}
+            onChange={event => onBeforeChange(event.target.value)}
+            title="筛选早于此时间的日志"
           />
           <div className="relative w-52 max-w-full">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--color-text-muted)]" />
@@ -10520,28 +10748,15 @@ function DesignerRunHistoryList({
             {!loading ? <RefreshCw className="h-3.5 w-3.5" /> : null}
             刷新
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => onPrune()} loading={actionBusy === 'run-history:prune'} title="清空当前工作流全部运行日志">
+          <Button size="sm" variant="secondary" onClick={pruneByCondition} loading={actionBusy === 'run-history:advanced-prune'}>
+            {actionBusy !== 'run-history:advanced-prune' ? <Trash2 className="h-3.5 w-3.5" /> : null}
+            按条件删除
+          </Button>
+          <Button size="sm" variant="danger" onClick={clearAllLogs} loading={actionBusy === 'run-history:prune'} title="彻底删除当前工作流全部运行日志">
             {actionBusy !== 'run-history:prune' ? <Trash2 className="h-3.5 w-3.5" /> : null}
             清空日志
           </Button>
         </div>
-      </div>
-      <div className="grid gap-2 border-b border-[var(--color-border-muted)] px-4 py-3 md:grid-cols-[140px_minmax(180px,240px)_auto]">
-        <Select
-          value={pruneStatus}
-          onChange={event => setPruneStatus(event.target.value as ProtoRpaDesignerRunStatus | 'all')}
-          options={designerRunHistoryStatusOptions}
-        />
-        <Input
-          type="datetime-local"
-          value={pruneBefore}
-          onChange={event => setPruneBefore(event.target.value)}
-          title="清理早于此时间的日志"
-        />
-        <Button size="sm" variant="secondary" className="justify-self-start" onClick={pruneByCondition} loading={actionBusy === 'run-history:advanced-prune'}>
-          {actionBusy !== 'run-history:advanced-prune' ? <Trash2 className="h-3.5 w-3.5" /> : null}
-          按条件删除
-        </Button>
       </div>
       {history.length === 0 ? (
         <div className="px-4 py-6">
@@ -12535,14 +12750,17 @@ function FlowLine({ label, value }: { label: string; value: string }) {
 function MetricPanel({ label, value, hint, icon, active = false, onClick }: { label: string; value: string; hint: string; icon: ReactNode; active?: boolean; onClick?: () => void }) {
   const className = [
     'rounded-lg border px-4 py-3 text-left transition-colors',
-    active ? 'border-[var(--color-accent)] bg-[var(--color-accent)]/5 shadow-[0_0_0_1px_var(--color-accent-muted)]' : 'border-[var(--color-border-muted)]',
-    onClick ? 'cursor-pointer hover:border-[var(--color-accent)]' : '',
+    active ? 'border-[var(--color-accent)] bg-[var(--color-accent)]/10 shadow-[0_0_0_2px_var(--color-accent-muted)]' : 'border-transparent hover:border-[var(--color-border-muted)]',
+    onClick ? 'cursor-pointer hover:bg-[var(--color-bg-surface)]' : '',
   ].join(' ')
   const content = (
     <>
       <div className="flex items-center justify-between gap-3">
-        <span className="text-xs text-[var(--color-text-muted)]">{label}</span>
-        <span className="text-[var(--color-accent)]">{icon}</span>
+        <span className={['text-xs', active ? 'font-medium text-[var(--color-accent)]' : 'text-[var(--color-text-muted)]'].join(' ')}>{label}</span>
+        <span className="flex items-center gap-1.5 text-[var(--color-accent)]">
+          {active ? <CheckCircle2 className="h-3.5 w-3.5" /> : null}
+          {icon}
+        </span>
       </div>
       <div className="mt-2 text-2xl font-semibold text-[var(--color-text-primary)]">{value}</div>
       <div className="mt-1 break-words text-xs text-[var(--color-text-muted)]">{hint}</div>
@@ -13639,6 +13857,16 @@ function formatStorageEditableJson(value: unknown): string {
     return JSON.stringify(value ?? (Array.isArray(value) ? [] : {}), null, 2)
   } catch {
     return 'null'
+  }
+}
+
+function storageEditorItemCount(value: string, kind: 'array' | 'object'): number {
+  try {
+    const parsed = JSON.parse(value || (kind === 'array' ? '[]' : '{}')) as unknown
+    if (kind === 'array') return Array.isArray(parsed) ? parsed.length : 0
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? Object.keys(parsed as Record<string, unknown>).length : 0
+  } catch {
+    return 0
   }
 }
 
