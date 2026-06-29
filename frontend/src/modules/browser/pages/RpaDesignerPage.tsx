@@ -1317,11 +1317,11 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
     { title: '查找元素', fields: elementScrollSelectorFields },
     {
       title: '滚动',
-      description: '持续滚动会按增量反复滚动，等待懒加载内容渲染，直到到达滚动边界或超时。',
+      description: '持续滚动会按增量反复滚动并等待懒加载内容渲染；保护超时为 0 时不按时间停止，由页面边界、稳定状态、Runner 总超时或手动停止结束。',
       fields: [
         { key: 'scrollIntoView', label: '滚动到可视区域', kind: 'boolean', visible: configFieldVisibleNotEquals('scrollTarget', 'page') },
         { key: 'continuousScroll', label: '持续滚动', kind: 'boolean' },
-        { key: 'scrollTimeout', label: '等待超时毫秒', kind: 'number', min: 0, visible: configFieldVisibleBool('continuousScroll') },
+        { key: 'scrollTimeout', label: '保护超时毫秒（0 不限制）', kind: 'number', min: 0, visible: configFieldVisibleBool('continuousScroll') },
         { key: 'scrollWait', label: '每次滚动等待毫秒', kind: 'number', min: 0, visible: configFieldVisibleBool('continuousScroll') },
         { key: 'scrollX', label: '横向滚动增量', kind: 'number', visible: configFieldsAny(configFieldVisibleEquals('scrollTarget', 'page'), configFieldVisibleBool('continuousScroll'), configFieldVisibleNotBool('scrollIntoView')) },
         { key: 'scrollY', label: '纵向滚动增量', kind: 'number', visible: configFieldsAny(configFieldVisibleEquals('scrollTarget', 'page'), configFieldVisibleBool('continuousScroll'), configFieldVisibleNotBool('scrollIntoView')) },
@@ -1487,7 +1487,7 @@ const automaBlockDefaults: Record<string, WorkflowNodeConfig> = {
   cookie: { disableBlock: false, description: '', type: 'get', jsonCode: '{\n\n}', useJson: false, getAll: false, domain: '', expirationDate: '', path: '', sameSite: '', name: '', url: '', value: '', httpOnly: false, secure: false, session: false, assignVariable: false, variableName: '', saveData: true, dataColumn: '' },
   'event-click': { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false },
   'get-text': { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, regex: '', prefixText: '', suffixText: '', regexExp: [], dataColumn: '', saveData: true, includeTags: false, addExtraRow: false, assignVariable: false, useTextContent: false, variableName: '', extraRowValue: '', extraRowDataColumn: '', listCapture: {}, listCaptures: [] },
-  'element-scroll': { disableBlock: false, description: '', scrollTarget: 'page', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, scrollY: 800, scrollX: 0, incX: false, incY: false, smooth: false, scrollIntoView: false, continuousScroll: false, scrollTimeout: 10000, scrollWait: 500 },
+  'element-scroll': { disableBlock: false, description: '', scrollTarget: 'page', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, scrollY: 800, scrollX: 0, incX: false, incY: false, smooth: false, scrollIntoView: false, continuousScroll: false, scrollTimeout: 0, scrollWait: 500 },
   link: { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, disableMultiple: true, openInNewTab: false },
   'attribute-value': { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, attributeValue: '', attributeName: '', assignVariable: false, variableName: '', dataColumn: '', saveData: true, action: 'get', addExtraRow: false, extraRowValue: '', extraRowDataColumn: '' },
   forms: { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, selected: true, clearValue: true, getValue: false, saveData: false, dataColumn: '', selectOptionBy: 'value', optionPosition: '1', assignVariable: false, variableName: '', type: 'text-field', value: '', delay: 0, events: [] },
@@ -1548,7 +1548,7 @@ const blockTemplates: BlockTemplate[] = [
 
   defineBlock('event-click', '点击元素', 'Web 点击互动', MousePointer2, '按 selector 点击页面元素', { selector: '', findBy: 'cssSelector', waitSelectorTimeout: '5000' }),
   defineBlock('get-text', '获取内容', 'Web 点击互动', FileText, '读取元素文本、HTML 或列表内容', { selector: '', variableName: '', includeTags: 'false' }),
-  defineBlock('element-scroll', '滚动元素', 'Web 点击互动', ScrollText, '滚动指定元素或整个页面', { scrollTarget: 'page', selector: '', scrollY: '800', scrollX: '0', continuousScroll: 'false', scrollTimeout: '10000', scrollWait: '500' }),
+  defineBlock('element-scroll', '滚动元素', 'Web 点击互动', ScrollText, '滚动指定元素或整个页面', { scrollTarget: 'page', selector: '', scrollY: '800', scrollX: '0', continuousScroll: 'false', scrollTimeout: '0', scrollWait: '500' }),
   defineBlock('link', '链接', 'Web 点击互动', Link2, '打开链接元素', { selector: '', openInNewTab: 'false' }),
   defineBlock('attribute-value', '属性值', 'Web 点击互动', Braces, '读取或设置元素属性', { selector: '', attributeName: '', action: 'get' }),
   defineBlock('forms', '表单', 'Web 点击互动', Keyboard, '输入、选择、勾选或读取表单', { selector: '', value: '', type: 'text-field' }),
@@ -3385,10 +3385,7 @@ function WorkflowsPanel({
             <span className="mt-2 flex h-8 w-8 items-center justify-center rounded-md text-[var(--color-text-secondary)] transition-colors group-hover:text-[var(--color-accent)]">
               <SlidersHorizontal className="h-4 w-4" />
             </span>
-            <span className="mt-1 flex flex-col items-center gap-0.5 text-[12px] font-semibold leading-none">
-              <span>配</span>
-              <span>置</span>
-            </span>
+            <span className="mt-1 text-[12px] font-semibold leading-none">配置</span>
             {selectedNode ? <span className="mt-2 h-2 w-2 rounded-full bg-[var(--color-accent)] shadow-sm" title="已选择节点" /> : null}
           </button>
         ) : (
@@ -3731,17 +3728,17 @@ function WorkflowListPanel({
         className="hidden"
         onChange={event => void handleBundleImport(event)}
       />
-      <div className="grid shrink-0 gap-2 border-b border-[var(--color-border-muted)] px-3 py-3">
+      <div className="grid shrink-0 gap-1.5 border-b border-[var(--color-border-muted)] px-3 py-2">
         <div className="min-w-0">
-          <div className="whitespace-nowrap text-sm font-semibold text-[var(--color-text-primary)]">工作流目录</div>
-          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{workflows.length} 个 workflow</div>
+          <div className="whitespace-nowrap text-[13px] font-semibold leading-5 text-[var(--color-text-primary)]">工作流目录</div>
+          <div className="text-[11px] leading-4 text-[var(--color-text-muted)]">{workflows.length} 个 workflow</div>
         </div>
-        <div className="grid grid-cols-2 gap-1">
-          <Button size="sm" variant="ghost" className="h-7 min-w-0 px-2 text-[11px]" onClick={() => setTransferModalOpen(true)} loading={importBusy || bundleBusy}>
+        <div className="grid grid-cols-2 gap-0.5">
+          <Button size="sm" variant="ghost" className="h-6 min-w-0 px-1.5 text-[11px]" onClick={() => setTransferModalOpen(true)} loading={importBusy || bundleBusy}>
             {!(importBusy || bundleBusy) ? <ArrowLeftRight className="h-3.5 w-3.5" /> : null}
             导入与导出
           </Button>
-          <Button size="sm" variant="ghost" className="h-7 min-w-0 px-2 text-[11px]" onClick={onCreate}>
+          <Button size="sm" variant="ghost" className="h-6 min-w-0 px-1.5 text-[11px]" onClick={onCreate}>
             <Plus className="h-3.5 w-3.5" />
             新建
           </Button>
@@ -3754,7 +3751,7 @@ function WorkflowListPanel({
             <div
               key={workflow.workflowId}
               className={[
-                'mb-1.5 min-w-0 rounded-lg border px-2 py-2 transition-colors',
+                'mb-1 min-w-0 rounded-lg border px-2 py-1.5 transition-colors',
                 active
                   ? 'border-[var(--color-accent)] bg-[var(--color-accent-muted)]'
                   : 'border-[var(--color-border-muted)] hover:bg-[var(--color-bg-muted)]',
@@ -3775,7 +3772,7 @@ function WorkflowListPanel({
                   <Eye className="h-3.5 w-3.5" />
                 </button>
               </div>
-              <div className="mt-0.5 flex items-center justify-end gap-px">
+              <div className="mt-0.5 flex items-center justify-start gap-px">
                 <button
                   type="button"
                   className="flex h-5 w-5 items-center justify-center rounded text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-bg-surface)] hover:text-[var(--color-text-primary)]"
@@ -15277,7 +15274,7 @@ function configLabel(key: string): string {
     scrollIntoView: '滚动到可视区域',
     scrollTarget: '滚动目标',
     continuousScroll: '持续滚动',
-    scrollTimeout: '等待超时毫秒',
+    scrollTimeout: '保护超时毫秒',
     scrollWait: '每次滚动等待毫秒',
     scrollToBottom: '滚动到底部',
     scrollX: '横向滚动增量',

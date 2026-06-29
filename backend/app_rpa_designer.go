@@ -2269,6 +2269,7 @@ func (a *App) RpaDesignerRun(ctx context.Context, input RpaDesignerRunInput) (*R
 
 	nodesByID := make(map[string]rpaDesignerWorkflowNode, len(definition.Nodes))
 	outgoing := make(map[string][]rpaDesignerWorkflowEdge)
+	incoming := make(map[string][]rpaDesignerWorkflowEdge)
 	for _, node := range definition.Nodes {
 		if strings.TrimSpace(node.ID) == "" {
 			continue
@@ -2287,6 +2288,7 @@ func (a *App) RpaDesignerRun(ctx context.Context, input RpaDesignerRunInput) (*R
 			continue
 		}
 		outgoing[edge.Source] = append(outgoing[edge.Source], edge)
+		incoming[edge.Target] = append(incoming[edge.Target], edge)
 	}
 
 	current, err := rpaDesignerResolveStartNode(definition, nodesByID, startNodeID)
@@ -2347,6 +2349,10 @@ func (a *App) RpaDesignerRun(ctx context.Context, input RpaDesignerRunInput) (*R
 		}
 		if hasLinkedGetContentNode {
 			executingNode = rpaDesignerNodeWithLinkedGetContent(current, linkedGetContentNode)
+		}
+		if rpaDesignerShouldUnboundContinuousScroll(current, linkedGetContentNode, hasLinkedGetContentNode, outgoing, incoming, nodesByID) {
+			executingNode.Config = cloneAnyMap(executingNode.Config)
+			executingNode.Config["__unboundedContinuousScroll"] = true
 		}
 		step := a.runRpaDesignerNode(ctx, &session, executingNode, runCtx, stepIndex)
 		result.Steps = append(result.Steps, step)
@@ -3240,6 +3246,42 @@ func rpaDesignerLinkedGetContentCaptured(output map[string]interface{}, nodeID s
 	return strings.TrimSpace(stringFromAny(linked["nodeId"])) == strings.TrimSpace(nodeID)
 }
 
+func rpaDesignerShouldUnboundContinuousScroll(scrollNode rpaDesignerWorkflowNode, linkedNode rpaDesignerWorkflowNode, hasLinkedNode bool, outgoing map[string][]rpaDesignerWorkflowEdge, incoming map[string][]rpaDesignerWorkflowEdge, nodesByID map[string]rpaDesignerWorkflowNode) bool {
+	if strings.TrimSpace(scrollNode.Type) != "element-scroll" || rpaDesignerConfigBool(scrollNode.Config, "disableBlock", false) {
+		return false
+	}
+	if !rpaDesignerConfigBool(scrollNode.Config, "continuousScroll", false) {
+		return false
+	}
+	if rpaDesignerNodeTouchesControlFlow(scrollNode.ID, outgoing, incoming, nodesByID) {
+		return false
+	}
+	if hasLinkedNode && rpaDesignerNodeTouchesControlFlow(linkedNode.ID, outgoing, incoming, nodesByID) {
+		return false
+	}
+	return true
+}
+
+func rpaDesignerNodeTouchesControlFlow(nodeID string, outgoing map[string][]rpaDesignerWorkflowEdge, incoming map[string][]rpaDesignerWorkflowEdge, nodesByID map[string]rpaDesignerWorkflowNode) bool {
+	nodeID = strings.TrimSpace(nodeID)
+	if nodeID == "" {
+		return false
+	}
+	for _, edge := range outgoing[nodeID] {
+		target, ok := nodesByID[edge.Target]
+		if ok && rpaDesignerControlFlowNodeType(target.Type) {
+			return true
+		}
+	}
+	for _, edge := range incoming[nodeID] {
+		source, ok := nodesByID[edge.Source]
+		if ok && rpaDesignerControlFlowNodeType(source.Type) {
+			return true
+		}
+	}
+	return false
+}
+
 func rpaDesignerControlFlowBlocksNext(source rpaDesignerWorkflowNode, edge rpaDesignerWorkflowEdge, runCtx *rpaDesignerRunContext) bool {
 	if !rpaDesignerControlFlowNodeType(source.Type) {
 		return false
@@ -3272,6 +3314,7 @@ func (a *App) rpaDesignerRunInlineDefinition(ctx context.Context, session *rpaDe
 	}
 	nodesByID := make(map[string]rpaDesignerWorkflowNode, len(definition.Nodes))
 	outgoing := make(map[string][]rpaDesignerWorkflowEdge)
+	incoming := make(map[string][]rpaDesignerWorkflowEdge)
 	for _, node := range definition.Nodes {
 		if strings.TrimSpace(node.ID) == "" {
 			continue
@@ -3290,6 +3333,7 @@ func (a *App) rpaDesignerRunInlineDefinition(ctx context.Context, session *rpaDe
 			continue
 		}
 		outgoing[edge.Source] = append(outgoing[edge.Source], edge)
+		incoming[edge.Target] = append(incoming[edge.Target], edge)
 	}
 	current, err := rpaDesignerResolveStartNode(definition, nodesByID, startNodeID)
 	if err != nil {
@@ -3307,6 +3351,10 @@ func (a *App) rpaDesignerRunInlineDefinition(ctx context.Context, session *rpaDe
 		linkedGetContentNode, hasLinkedGetContentNode := rpaDesignerLinkedGetContentNode(current, outgoing, nodesByID)
 		if hasLinkedGetContentNode {
 			executingNode = rpaDesignerNodeWithLinkedGetContent(current, linkedGetContentNode)
+		}
+		if rpaDesignerShouldUnboundContinuousScroll(current, linkedGetContentNode, hasLinkedGetContentNode, outgoing, incoming, nodesByID) {
+			executingNode.Config = cloneAnyMap(executingNode.Config)
+			executingNode.Config["__unboundedContinuousScroll"] = true
 		}
 		step := a.runRpaDesignerNode(ctx, session, executingNode, runCtx, stepIndex)
 		steps = append(steps, step)
@@ -5558,6 +5606,9 @@ func (a *App) rpaDesignerRunElementExists(ctx context.Context, session *rpaDesig
 
 func (a *App) rpaDesignerRunElementScroll(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
 	target, execConfig, meta := rpaDesignerExecutionTargetAndConfig(session, config)
+	if runCtx != nil {
+		execConfig["__runnerTimeoutMs"] = intFromAnyWithDefault(runCtx.Settings["runnerTimeoutMs"], 120000)
+	}
 	linkedNodeID, linkedNodeLabel, linkedConfig, hasLinkedGetContent := rpaDesignerLinkedGetContentFromScrollConfig(execConfig)
 	delete(execConfig, "__linkedGetContent")
 	if strings.TrimSpace(rpaDesignerConfigString(execConfig, "scrollTarget", "")) != "page" {
@@ -5607,9 +5658,11 @@ func (a *App) rpaDesignerRunElementScrollWithLinkedGetContent(ctx context.Contex
 	if waitMS < 80 {
 		waitMS = 80
 	}
-	timeoutMS := rpaDesignerConfigInt(scrollConfig, "scrollTimeout", 10000)
-	if timeoutMS <= 0 {
-		timeoutMS = 10000
+	configuredTimeoutMS := rpaDesignerConfigInt(scrollConfig, "scrollTimeout", 0)
+	unboundedContinuousScroll := rpaDesignerConfigBool(scrollConfig, "__unboundedContinuousScroll", false) && (configuredTimeoutMS <= 0 || configuredTimeoutMS == 10000)
+	timeoutMS := configuredTimeoutMS
+	if unboundedContinuousScroll {
+		timeoutMS = 0
 	}
 	listCaptures := rpaDesignerListCaptureConfigs(linkedConfig)
 	useNodeSaveTargetFallback := len(anySliceFromAny(linkedConfig["listCaptures"])) == 0
@@ -5691,6 +5744,7 @@ func (a *App) rpaDesignerRunElementScrollWithLinkedGetContent(ctx context.Contex
 		"timeoutMs":   timeoutMS,
 		"waitMs":      waitMS,
 		"linkedMode":  "get-content",
+		"unbounded":   unboundedContinuousScroll,
 		"pageScrollX": 0,
 		"pageScrollY": 0,
 	}
@@ -5729,7 +5783,7 @@ func (a *App) rpaDesignerRunElementScrollWithLinkedGetContent(ctx context.Contex
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if time.Since(startedAt) >= time.Duration(timeoutMS)*time.Millisecond {
+		if timeoutMS > 0 && time.Since(startedAt) >= time.Duration(timeoutMS)*time.Millisecond {
 			timedOut = true
 			break
 		}
@@ -5760,6 +5814,7 @@ func (a *App) rpaDesignerRunElementScrollWithLinkedGetContent(ctx context.Contex
 	output["iterations"] = iterations
 	output["timeoutMs"] = timeoutMS
 	output["waitMs"] = waitMS
+	output["unbounded"] = unboundedContinuousScroll
 	output["timedOut"] = timedOut
 	output["reachedEnd"] = reachedEnd
 	rpaDesignerApplyLinkedGetContentCaptureOutput(output, linkedNodeID, linkedNodeLabel, linkedConfig, listCaptures, useNodeSaveTargetFallback, captureRecords, captureErrors, allRows, rowsByIndex, textValues, runCtx)
@@ -5861,9 +5916,13 @@ func rpaDesignerScrollCommandTimeout(config map[string]any) time.Duration {
 	if !rpaDesignerConfigBool(config, "continuousScroll", false) {
 		return 8 * time.Second
 	}
-	timeoutMS := rpaDesignerConfigInt(config, "scrollTimeout", 10000)
-	if timeoutMS <= 0 {
-		timeoutMS = 10000
+	timeoutMS := rpaDesignerConfigInt(config, "scrollTimeout", 0)
+	unboundedContinuousScroll := rpaDesignerConfigBool(config, "__unboundedContinuousScroll", false) && (timeoutMS <= 0 || timeoutMS == 10000)
+	if unboundedContinuousScroll || timeoutMS <= 0 {
+		timeoutMS = rpaDesignerConfigInt(config, "__runnerTimeoutMs", 120000)
+		if timeoutMS <= 0 {
+			timeoutMS = 600000
+		}
 	}
 	waitMS := rpaDesignerConfigInt(config, "scrollWait", 500)
 	if waitMS < 80 {
@@ -10294,8 +10353,9 @@ func rpaDesignerScrollExpression(config map[string]any) string {
   let deltaX = numberValue(cfg.scrollX, 0);
   let deltaY = numberValue(cfg.scrollY, 0);
   if (continuousScroll && deltaX === 0 && deltaY === 0) deltaY = 800;
-  let timeoutMs = numberValue(cfg.scrollTimeout, 10000);
-  if (timeoutMs <= 0) timeoutMs = 10000;
+  let timeoutMs = numberValue(cfg.scrollTimeout, 0);
+  const unboundedContinuousScroll = Boolean(cfg.__unboundedContinuousScroll) && (timeoutMs <= 0 || timeoutMs === 10000);
+  if (unboundedContinuousScroll) timeoutMs = 0;
   const waitMs = Math.max(80, numberValue(cfg.scrollWait, 500));
   const behavior = cfg.smooth ? "smooth" : "auto";
   const selector = String(cfg.selector || "");
@@ -10362,7 +10422,7 @@ func rpaDesignerScrollExpression(config map[string]any) string {
   let timedOut = false;
   let state = currentState();
   while (iterations < 1000) {
-    if (Date.now() - startedAt >= timeoutMs) {
+    if (timeoutMs > 0 && Date.now() - startedAt >= timeoutMs) {
       timedOut = true;
       break;
     }
@@ -10393,6 +10453,7 @@ func rpaDesignerScrollExpression(config map[string]any) string {
     iterations,
     timeoutMs,
     waitMs,
+    unbounded: unboundedContinuousScroll,
     timedOut,
     reachedEnd,
     hasMoreScroll,
