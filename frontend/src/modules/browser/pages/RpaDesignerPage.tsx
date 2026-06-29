@@ -146,7 +146,7 @@ type DesignerPlanStatus = 'draft' | 'ready' | 'disabled'
 type DesignerPlanTriggerType = 'interval' | 'cron-job' | 'date' | 'specific-day'
 type DesignerExportFormat = 'json' | 'csv' | 'plain-text'
 type DesignerPackageReuseScope = 'current-workflow' | 'export-import'
-type DesignerStorageDetailKey = 'definitionVariables' | 'variables' | 'allVariables' | 'table' | 'loops' | 'workflows' | 'notifications' | 'waitConnections' | 'globalData' | 'credentials' | 'dataColumns'
+type DesignerStorageDetailKey = 'definitionVariables' | 'variables' | 'allVariables' | 'table' | 'loops' | 'clickTargetPools' | 'detailResults' | 'lastSkus' | 'workflows' | 'notifications' | 'waitConnections' | 'globalData' | 'credentials' | 'dataColumns'
 type DesignerSettingsForm = {
   runnerTimeoutMs: number
   defaultProfileId: string
@@ -162,6 +162,11 @@ type DesignerSettingsForm = {
 type RunDesignerOptions = {
   resumeContext?: ProtoRpaDesignerResumeContext
   targetUrl?: string
+}
+
+type ExportPreviewRuntimeContext = {
+  storage: Record<string, unknown>
+  run: ProtoRpaDesignerRunResult | null
 }
 
 const defaultRunProfileOptionValue = '__trace-rpa-default-profile__'
@@ -494,6 +499,19 @@ type SelectorWriteTarget = {
   label: string
   findByKey?: string
   patch?: WorkflowNodeConfig
+  keyPath?: Array<string | number>
+  findByPath?: Array<string | number>
+  hint?: string
+  apply?: (params: SelectorApplyParams) => WorkflowNodeConfig
+}
+
+type SelectorApplyParams = {
+  node: WorkflowNode
+  findBy: SelectorValueKind
+  selectorValue: string
+  result: ProtoRpaElementSelectorResult
+  repair: SelectorRepairCandidate | null
+  pick: WorkflowNodeConfig
 }
 
 type SelectorRepairCandidate = {
@@ -509,7 +527,7 @@ type SelectorRepairCandidate = {
   error: string
 }
 
-type ConfigFieldKind = 'text' | 'textarea' | 'number' | 'boolean' | 'select' | 'json' | 'parameters' | 'string-list' | 'object-list' | 'package-select' | 'code' | 'condition-builder' | 'variable-ref' | 'selector-action' | 'file-list' | 'key-recorder' | 'table-column' | 'insert-data-list' | 'expression' | 'folder-path'
+type ConfigFieldKind = 'text' | 'textarea' | 'number' | 'boolean' | 'select' | 'json' | 'parameters' | 'string-list' | 'object-list' | 'package-select' | 'code' | 'condition-builder' | 'variable-ref' | 'selector-action' | 'file-list' | 'key-recorder' | 'table-column' | 'insert-data-list' | 'expression' | 'folder-path' | 'dynamic-capture' | 'detail-merge' | 'data-mapping-list' | 'export-field-mappings' | 'export-field-order' | 'export-preview'
 
 type ConfigFieldOption = {
   value: string
@@ -520,6 +538,7 @@ type ConfigEditorContext = {
   variableNames: string[]
   dataColumns: string[]
   nodeOptions: ConfigFieldOption[]
+  templateTokens: ConfigFieldOption[]
 }
 
 type ConfigObjectFieldDefinition = {
@@ -725,6 +744,11 @@ const scrollTargetOptions = [
   { value: 'page', label: '整个页面' },
   { value: 'element', label: '指定元素' },
 ]
+const scrollStrategyOptions = [
+  { value: 'single', label: '单次滚动' },
+  { value: 'continuous', label: '持续滚动' },
+  { value: 'controlled', label: '受控制流控制' },
+]
 const onConflictOptions = [
   { value: 'uniquify', label: '自动重命名' },
   { value: 'overwrite', label: '覆盖' },
@@ -741,8 +765,17 @@ const packageReuseScopeOptions = [
 ]
 const dataToExportOptions = [
   { value: 'data-columns', label: '数据列' },
+  { value: 'detail-results', label: '商品详情结果' },
   { value: 'google-sheets', label: 'Google 表格' },
   { value: 'variable', label: '变量' },
+]
+const dataMappingSourceOptions = [
+  { value: 'table', label: '数据表' },
+  { value: 'variable', label: '变量' },
+  { value: 'detail-results', label: '商品详情结果（父子结构）' },
+  { value: 'detail-results-flat', label: '商品详情结果（SKU 展开）' },
+  { value: 'last-detail-result', label: '当前商品详情结果' },
+  { value: 'last-skus', label: '当前商品 SKU' },
 ]
 const httpMethodOptions = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'].map(value => ({ value, label: value }))
 const contentTypeOptions = [
@@ -828,6 +861,61 @@ const selectorBaseFields: ConfigFieldDefinition[] = [
   { key: 'markEl', label: '标记元素', kind: 'boolean', visible: configFieldVisibleEquals('findBy', 'cssSelector') },
   { key: 'selectorAction', label: 'Selector Action', kind: 'selector-action', span: 'full', visible: configFieldVisibleHasObject('selectorAction') },
 ]
+const clickModeOptions = [
+  { value: 'single', label: '单元素点击' },
+  { value: 'collect-targets', label: '采集点击对象' },
+  { value: 'loop-targets', label: '循环点击对象池' },
+  { value: 'current-row', label: '当前行点击' },
+]
+const clickOpenModeOptions = [
+  { value: 'current-tab', label: '当前标签页' },
+  { value: 'new-tab', label: '新标签页' },
+]
+const clickFailureStrategyOptions = [
+  { value: 'stop', label: '失败停止' },
+  { value: 'skip', label: '跳过并继续' },
+]
+const singleClickVisible = configFieldVisibleEmptyOrEquals('clickMode', 'single')
+const collectClickVisible = configFieldVisibleEquals('clickMode', 'collect-targets')
+const loopClickVisible = configFieldVisibleEquals('clickMode', 'loop-targets')
+const getTextCaptureModeOptions = [
+  { value: 'text', label: '普通内容' },
+  { value: 'detail-fields', label: '详情字段' },
+  { value: 'dynamic', label: '联动规格/价格' },
+]
+const dynamicCaptureWaitModeOptions = [
+  { value: 'text-change', label: '等待文本变化' },
+  { value: 'attribute-change', label: '等待属性变化' },
+  { value: 'url-change', label: '等待 URL 变化' },
+  { value: 'selector-appear', label: '等待元素出现' },
+  { value: 'selector-disappear', label: '等待元素消失' },
+  { value: 'delay', label: '仅固定等待' },
+]
+const dynamicCaptureFieldSourceOptions = [
+  { value: 'text', label: '文本' },
+  { value: 'attribute', label: '属性/元素内容' },
+  { value: 'element', label: '完整元素对象' },
+  { value: 'html', label: 'HTML' },
+]
+const dynamicCaptureValueTypeOptions = [
+  { value: 'text', label: '文本' },
+  { value: 'html', label: '完整 HTML' },
+  { value: 'innerHTML', label: '内部 HTML' },
+  { value: 'object', label: '完整元素对象' },
+  { value: 'attributes', label: '全部属性对象' },
+  { value: 'cssSelector', label: 'CSS Selector' },
+  { value: 'xpath', label: 'XPath' },
+  { value: 'attr:href', label: 'href' },
+  { value: 'attr:src', label: 'src' },
+  { value: 'attr:title', label: 'title' },
+  { value: 'attr:alt', label: 'alt' },
+  { value: 'attr:value', label: 'value' },
+  { value: 'attr:data-sku-id', label: 'data-sku-id' },
+]
+const getTextTextVisible = configFieldVisibleEmptyOrEquals('captureMode', 'text')
+const getTextDetailVisible = configFieldVisibleEquals('captureMode', 'detail-fields')
+const getTextDynamicVisible = configFieldVisibleEquals('captureMode', 'dynamic')
+const elementScrollContinuousVisible = configFieldsAny(configFieldVisibleEquals('scrollStrategy', 'continuous'), configFieldVisibleBool('continuousScroll'))
 const elementScrollSelectorFields: ConfigFieldDefinition[] = selectorBaseFields
   .filter(field => field.key !== 'multiple')
   .map(field => ({
@@ -1093,6 +1181,11 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
         { key: 'type', label: 'Export as', kind: 'select', options: dataExportOptions },
         { key: 'addBOMHeader', label: 'CSV BOM Header', kind: 'boolean', visible: configFieldVisibleEquals('type', 'csv') },
         { key: 'csvDelimiter', label: 'CSV Delimiter', kind: 'text', placeholder: ',', visible: configFieldVisibleEquals('type', 'csv') },
+        { key: 'fieldMappings', label: '字段映射', kind: 'export-field-mappings', span: 'full' },
+        { key: 'fieldOrder', label: '字段顺序', kind: 'export-field-order', span: 'full', addLabel: '添加字段' },
+        { key: 'previewRows', label: '预览行数', kind: 'number', min: 1 },
+        { key: 'previewOnly', label: '仅生成预览不保存', kind: 'boolean' },
+        { key: '__exportPreview', label: '导出预览', kind: 'export-preview', span: 'full' },
       ],
     },
   ],
@@ -1200,8 +1293,9 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
     {
       title: '切换标签页',
       fields: [
-        { key: 'findTabBy', label: 'Find tab by', kind: 'select', options: [{ value: 'match-patterns', label: 'Match patterns' }, { value: 'tab-title', label: 'Tab title' }, { value: 'next-tab', label: 'Next tab' }, { value: 'prev-tab', label: 'Previous tab' }, { value: 'tab-index', label: 'Tab index' }] },
+        { key: 'findTabBy', label: '查找标签页', kind: 'select', options: [{ value: 'match-patterns', label: '匹配 URL' }, { value: 'last-detail-target', label: '上次详情标签页' }, { value: 'last-source-target', label: '上次来源标签页' }, { value: 'last-click-target-url', label: '上次点击对象 URL' }, { value: 'target-id', label: '指定 targetId' }, { value: 'tab-title', label: '标题' }, { value: 'next-tab', label: '下一个标签页' }, { value: 'prev-tab', label: '上一个标签页' }, { value: 'tab-index', label: '索引' }] },
         { key: 'matchPattern', label: 'Match pattern', kind: 'text', placeholder: 'https://example.com/*', required: true, visible: configFieldVisibleEquals('findTabBy', 'match-patterns') },
+        { key: 'targetId', label: 'targetId', kind: 'text', visible: configFieldVisibleEquals('findTabBy', 'target-id') },
         { key: 'tabTitle', label: 'Tab title', kind: 'text', visible: configFieldVisibleEquals('findTabBy', 'tab-title') },
         { key: 'tabIndex', label: 'Index', kind: 'number', min: 0, visible: configFieldVisibleEquals('findTabBy', 'tab-index') },
         { key: 'createIfNoMatch', label: '无匹配时创建', kind: 'boolean', visible: configFieldVisibleIn('findTabBy', ['match-patterns', 'tab-title']) },
@@ -1230,7 +1324,17 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
     },
   ],
   'close-tab': [
-    { title: '关闭标签页/窗口', fields: [{ key: 'closeType', label: 'Close', kind: 'select', options: [{ value: 'tab', label: 'tab' }, { value: 'window', label: 'window' }] }, { key: 'activeTab', label: '关闭活动标签页', kind: 'boolean', visible: configFieldVisibleEquals('closeType', 'tab') }, { key: 'url', label: 'Match pattern', kind: 'text', placeholder: 'http://example.com/*', visible: configFieldsAll(configFieldVisibleEquals('closeType', 'tab'), configFieldVisibleNotBool('activeTab')) }, { key: 'allWindows', label: '全部窗口', kind: 'boolean', visible: configFieldVisibleEquals('closeType', 'window') }] },
+    {
+      title: '关闭标签页/窗口',
+      fields: [
+        { key: 'closeType', label: '关闭类型', kind: 'select', options: [{ value: 'tab', label: '标签页' }, { value: 'window', label: '窗口' }] },
+        { key: 'closeTarget', label: '关闭目标', kind: 'select', options: [{ value: 'active-tab', label: '当前活动标签页' }, { value: 'last-detail-target', label: '上次详情标签页' }, { value: 'url-match', label: '按 URL 匹配' }], visible: configFieldVisibleEquals('closeType', 'tab') },
+        { key: 'activeTab', label: '关闭活动标签页', kind: 'boolean', visible: configFieldsAll(configFieldVisibleEquals('closeType', 'tab'), configFieldVisibleEmptyOrEquals('closeTarget', 'active-tab')) },
+        { key: 'url', label: 'Match pattern', kind: 'text', placeholder: 'http://example.com/*', visible: configFieldsAll(configFieldVisibleEquals('closeType', 'tab'), configFieldVisibleEquals('closeTarget', 'url-match')) },
+        { key: 'activateAfterClose', label: '关闭后激活', kind: 'select', options: [{ value: 'auto', label: '自动' }, { value: 'source-target', label: '上次来源标签页' }], visible: configFieldVisibleEquals('closeType', 'tab') },
+        { key: 'allWindows', label: '全部窗口', kind: 'boolean', visible: configFieldVisibleEquals('closeType', 'window') },
+      ],
+    },
   ],
   'take-screenshot': [
     {
@@ -1304,12 +1408,56 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
     },
   ],
   'event-click': [
-    { title: '查找元素', fields: selectorBaseFields },
+    { title: '点击模式', fields: [{ key: 'clickMode', label: '模式', kind: 'select', options: clickModeOptions }, { key: 'poolId', label: '对象池 ID', kind: 'text', placeholder: 'taobaoItems', visible: configFieldVisibleIn('clickMode', ['collect-targets', 'loop-targets']) }] },
+    { title: '单元素点击', fields: selectorBaseFields.map(field => ({ ...field, visible: field.visible ? configFieldsAll(singleClickVisible, field.visible) : singleClickVisible })) },
+    {
+      title: '采集点击对象',
+      description: '接在滚动元素后面时，只补充可点击详情对象池，不立即点击详情。',
+      fields: [
+        { key: 'itemSelector', label: '列表项选择器', kind: 'textarea', rows: 2, span: 'full', required: true, visible: collectClickVisible },
+        { key: 'itemFindBy', label: '列表项查找方式', kind: 'select', options: selectorFindOptions, visible: collectClickVisible },
+        { key: 'targetSelector', label: '点击目标选择器', kind: 'textarea', rows: 2, span: 'full', placeholder: 'a[href]', visible: collectClickVisible },
+        { key: 'targetFindBy', label: '点击目标查找方式', kind: 'select', options: selectorFindOptions, visible: collectClickVisible },
+        { key: 'maxTargets', label: '最大对象数', kind: 'number', min: 0, visible: collectClickVisible },
+        { key: 'resetPoolOnStart', label: '运行前清空对象池', kind: 'boolean', visible: collectClickVisible },
+      ],
+    },
+    {
+      title: '循环点击对象池',
+      description: '对象池还有下一个时走真分支；对象池完成后走假分支。',
+      fields: [
+        { key: 'openMode', label: '打开方式', kind: 'select', options: clickOpenModeOptions, visible: loopClickVisible },
+        { key: 'waitNewTab', label: '等待新标签页', kind: 'boolean', visible: loopClickVisible },
+        { key: 'waitNewTabTimeout', label: '等待新标签页超时毫秒', kind: 'number', min: 0, visible: configFieldsAll(loopClickVisible, configFieldVisibleBool('waitNewTab')) },
+        { key: 'retryMissingTargetByUrl', label: 'DOM 丢失时用 URL 打开', kind: 'boolean', visible: loopClickVisible },
+        { key: 'failureStrategy', label: '失败策略', kind: 'select', options: clickFailureStrategyOptions, visible: loopClickVisible },
+        { key: 'maxRetries', label: '失败重试次数', kind: 'number', min: 0, visible: loopClickVisible },
+      ],
+    },
   ],
   'get-text': [
-    { title: '查找元素', fields: selectorBaseFields },
-    { title: '提取内容', fields: [{ key: 'regex', label: 'Regex', kind: 'text' }, { key: 'regexExp', label: 'Regex flags', kind: 'string-list', addLabel: '添加 flag' }, { key: 'prefixText', label: '前缀文本', kind: 'text' }, { key: 'suffixText', label: '后缀文本', kind: 'text' }, { key: 'includeTags', label: '包含 HTML 标签', kind: 'boolean' }, { key: 'useTextContent', label: '使用 textContent', kind: 'boolean' }] },
-    { title: '列表采集', description: '由元素选择器生成；列表项 selector + 字段 selector 批量写入变量或表格。', fields: [{ key: 'listCapture', label: '兼容单列表 JSON', kind: 'json', rows: 8, span: 'full' }, { key: 'listCaptures', label: '多组列表采集 JSON', kind: 'json', rows: 10, span: 'full' }] },
+    { title: '采集模式', fields: [{ key: 'captureMode', label: '模式', kind: 'select', options: getTextCaptureModeOptions }] },
+    { title: '查找元素', fields: selectorBaseFields.map(field => ({ ...field, visible: field.visible ? configFieldsAll(getTextTextVisible, field.visible) : getTextTextVisible })) },
+    { title: '提取内容', fields: [{ key: 'regex', label: 'Regex', kind: 'text', visible: getTextTextVisible }, { key: 'regexExp', label: 'Regex flags', kind: 'string-list', addLabel: '添加 flag', visible: getTextTextVisible }, { key: 'prefixText', label: '前缀文本', kind: 'text', visible: getTextTextVisible }, { key: 'suffixText', label: '后缀文本', kind: 'text', visible: getTextTextVisible }, { key: 'includeTags', label: '包含 HTML 标签', kind: 'boolean', visible: getTextTextVisible }, { key: 'useTextContent', label: '使用 textContent', kind: 'boolean' }] },
+    { title: '列表采集', description: '由元素选择器生成；列表项 selector + 字段 selector 批量写入变量或表格。', fields: [{ key: 'listCapture', label: '兼容单列表 JSON', kind: 'json', rows: 8, span: 'full', visible: getTextTextVisible }, { key: 'listCaptures', label: '多组列表采集 JSON', kind: 'json', rows: 10, span: 'full', visible: getTextTextVisible }] },
+    {
+      title: '详情字段',
+      description: '一次读取店铺名、商品名、基础价格等详情页字段，结果写入 lastDetail / __lastDetail。',
+      fields: [
+        { key: 'detailFields', label: '详情字段 JSON', kind: 'json', rows: 10, span: 'full', visible: getTextDetailVisible },
+        { key: 'saveTo', label: '保存变量名', kind: 'variable-ref', placeholder: 'lastDetail', visible: getTextDetailVisible },
+        { key: 'appendDetailResult', label: '立即追加到详情结果', kind: 'boolean', visible: getTextDetailVisible },
+      ],
+    },
+    {
+      title: '联动规格/价格',
+      description: '枚举颜色、尺寸等可点击选项，点击后采集价格、库存等字段，结果写入 skus / __detailResults。',
+      fields: [
+        { key: 'dynamicCapture', label: '联动采集配置', kind: 'dynamic-capture', span: 'full', visible: getTextDynamicVisible },
+        { key: 'saveTo', label: 'SKU 保存变量名', kind: 'variable-ref', placeholder: 'skus', visible: getTextDynamicVisible },
+        { key: 'appendMode', label: '写入方式', kind: 'select', options: [{ value: 'variable', label: '只写变量' }, { value: 'table', label: '只写表格' }, { value: 'variable-and-table', label: '变量和表格' }], visible: getTextDynamicVisible },
+      ],
+    },
     { title: '保存结果', fields: [...saveTargetFields, ...extraRowFields] },
   ],
   'element-scroll': [
@@ -1317,14 +1465,16 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
     { title: '查找元素', fields: elementScrollSelectorFields },
     {
       title: '滚动',
-      description: '持续滚动会按增量反复滚动并等待懒加载内容渲染；保护超时为 0 时不按时间停止，由页面边界、稳定状态、Runner 总超时或手动停止结束。',
+      description: '单次滚动只滚动一步；持续滚动会在本节点内反复滚动并等待懒加载；受控制流控制适合放在重复任务、While 或循环节点内部。',
       fields: [
+        { key: 'scrollStrategy', label: '滚动策略', kind: 'select', options: scrollStrategyOptions },
         { key: 'scrollIntoView', label: '滚动到可视区域', kind: 'boolean', visible: configFieldVisibleNotEquals('scrollTarget', 'page') },
-        { key: 'continuousScroll', label: '持续滚动', kind: 'boolean' },
-        { key: 'scrollTimeout', label: '保护超时毫秒（0 不限制）', kind: 'number', min: 0, visible: configFieldVisibleBool('continuousScroll') },
-        { key: 'scrollWait', label: '每次滚动等待毫秒', kind: 'number', min: 0, visible: configFieldVisibleBool('continuousScroll') },
-        { key: 'scrollX', label: '横向滚动增量', kind: 'number', visible: configFieldsAny(configFieldVisibleEquals('scrollTarget', 'page'), configFieldVisibleBool('continuousScroll'), configFieldVisibleNotBool('scrollIntoView')) },
-        { key: 'scrollY', label: '纵向滚动增量', kind: 'number', visible: configFieldsAny(configFieldVisibleEquals('scrollTarget', 'page'), configFieldVisibleBool('continuousScroll'), configFieldVisibleNotBool('scrollIntoView')) },
+        { key: 'scrollTimeout', label: '保护超时毫秒（0 不按时间停止）', kind: 'number', min: 0, visible: elementScrollContinuousVisible },
+        { key: 'maxIdleScrolls', label: '空转停止次数（0 不因空转停止）', kind: 'number', min: 0, visible: elementScrollContinuousVisible },
+        { key: 'maxScrollSteps', label: '最大滚动步数（0 不限制）', kind: 'number', min: 0, visible: elementScrollContinuousVisible },
+        { key: 'scrollWait', label: '每次滚动后等待毫秒', kind: 'number', min: 0 },
+        { key: 'scrollX', label: '横向滚动增量', kind: 'number', visible: configFieldsAny(configFieldVisibleEquals('scrollTarget', 'page'), elementScrollContinuousVisible, configFieldVisibleNotBool('scrollIntoView')) },
+        { key: 'scrollY', label: '纵向滚动增量', kind: 'number', visible: configFieldsAny(configFieldVisibleEquals('scrollTarget', 'page'), elementScrollContinuousVisible, configFieldVisibleNotBool('scrollIntoView')) },
         { key: 'smooth', label: '平滑滚动', kind: 'boolean' },
         { key: 'incX', label: '增量 X', kind: 'boolean', visible: () => false },
         { key: 'incY', label: '增量 Y', kind: 'boolean', visible: () => false },
@@ -1396,7 +1546,8 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
     { title: '循环断点', fields: [{ key: 'loopId', label: 'Loop ID', kind: 'text' }, { key: 'clearLoop', label: '清除循环状态', kind: 'boolean' }] },
   ],
   'insert-data': [
-    { title: '插入数据', fields: [{ key: 'dataList', label: 'Data list', kind: 'insert-data-list', span: 'full', addLabel: '添加数据' }] },
+    { title: '插入数据', description: '写入目标为“数据列”时会追加到运行表格 __table；写入目标为“变量”时会写入运行变量。', fields: [{ key: 'dataList', label: 'Data list', kind: 'insert-data-list', span: 'full', addLabel: '添加数据' }] },
+    { title: '详情结果合并', description: '把当前点击对象、上次详情字段、上次 SKU 和本节点字段追加到 __detailResults，供商品详情结果导出使用。', fields: [{ key: 'appendDetailResult', label: '追加到商品详情结果', kind: 'boolean' }, { key: 'detailMerge', label: '合并规则', kind: 'detail-merge', span: 'full' }] },
   ],
   'delete-data': [
     { title: '删除数据', fields: [{ key: 'deleteList', label: 'Delete list', kind: 'object-list', span: 'full', addLabel: '添加删除项', objectFields: [{ key: 'name', label: 'Column / Variable', kind: 'table-column' }, { key: 'type', label: 'Type', kind: 'select', options: [{ value: 'column', label: '数据列' }, { value: 'variable', label: '变量' }] }] }] },
@@ -1414,7 +1565,7 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
     { title: 'RegEx 变量', fields: [{ key: 'variableName', label: '变量名', kind: 'variable-ref', required: true }, { key: 'method', label: 'Method', kind: 'select', options: [{ value: 'match', label: 'Match' }, { value: 'replace', label: 'Replace' }] }, { key: 'expression', label: 'Expression', kind: 'expression', required: true }, { key: 'flag', label: 'Flags', kind: 'string-list', addLabel: '添加 flag' }, { key: 'replaceVal', label: 'Replace value', kind: 'text', visible: configFieldVisibleEquals('method', 'replace') }] },
   ],
   'data-mapping': [
-    { title: '数据映射', fields: [{ key: 'dataSource', label: 'Data source', kind: 'select', options: [{ value: 'table', label: 'Table' }, { value: 'variable', label: 'Variable' }] }, { key: 'varSourceName', label: '变量源', kind: 'variable-ref', visible: configFieldVisibleEquals('dataSource', 'variable') }, { key: 'sources', label: 'Sources', kind: 'object-list', span: 'full', addLabel: '添加映射', objectFields: [{ key: 'name', label: 'Source', kind: 'table-column' }, { key: 'path', label: 'Path' }] }, ...saveTargetFields] },
+    { title: '数据映射', description: '把来源字段或嵌套路径映射成新的输出字段。路径支持 details.shopName、target.itemId、skus.0.price 等点路径。', fields: [{ key: 'dataSource', label: '数据源', kind: 'select', options: dataMappingSourceOptions }, { key: 'varSourceName', label: '变量源', kind: 'variable-ref', visible: configFieldVisibleEquals('dataSource', 'variable') }, { key: 'sources', label: '字段映射', kind: 'data-mapping-list', span: 'full', addLabel: '添加映射' }, ...saveTargetFields] },
   ],
   'sort-data': [
     { title: '排序数据', fields: [{ key: 'dataSource', label: 'Data source', kind: 'select', options: [{ value: 'table', label: 'Table' }, { value: 'variable', label: 'Variable' }] }, { key: 'varSourceName', label: '变量源', kind: 'variable-ref', visible: configFieldVisibleEquals('dataSource', 'variable') }, { key: 'sortByProperty', label: '按属性排序', kind: 'boolean' }, { key: 'itemProperties', label: '属性列表', kind: 'string-list', span: 'full', addLabel: '添加属性', visible: configFieldVisibleBool('sortByProperty') }, ...saveTargetFields] },
@@ -1461,7 +1612,7 @@ const automaBlockDefaults: Record<string, WorkflowNodeConfig> = {
   trigger: defaultTriggerConfig,
   'execute-workflow': { disableBlock: false, executeId: '', workflowId: '', globalData: '', description: '', insertAllVars: false, insertAllGlobalData: false },
   delay: { disableBlock: false, time: 500 },
-  'export-data': { disableBlock: false, name: '', exportDir: '', refKey: '', type: 'json', description: '', variableName: '', csvDelimiter: ',', addBOMHeader: true, onConflict: 'uniquify', dataToExport: 'data-columns' },
+  'export-data': { disableBlock: false, name: '', exportDir: '', refKey: '', type: 'json', description: '', variableName: '', csvDelimiter: ',', addBOMHeader: true, onConflict: 'uniquify', dataToExport: 'data-columns', fieldMappings: {}, fieldOrder: [], previewRows: 5, previewOnly: false },
   webhook: { disableBlock: false, description: '', url: '', body: '{}', headers: [], method: 'POST', timeout: 10000, dataPath: '', contentType: 'json', variableName: '', assignVariable: false, saveData: false, dataColumn: '', responseType: 'json' },
   'blocks-group': { disableBlock: false, name: '', packageId: '', blocks: [] },
   'block-package': { disableBlock: false, name: '', packageId: '', blocks: [] },
@@ -1473,11 +1624,11 @@ const automaBlockDefaults: Record<string, WorkflowNodeConfig> = {
   'parameter-prompt': { disableBlock: false, description: '', timeout: 60000, parameters: [] },
   'active-tab': { disableBlock: false },
   'new-tab': { disableBlock: false, description: '', url: '', userAgent: '', active: true, tabZoom: 1, inGroup: false, waitTabLoaded: false, waitTabLoadedTimeout: 30000, updatePrevTab: false, customUserAgent: false },
-  'switch-tab': { disableBlock: false, description: '', url: '', tabIndex: 0, tabTitle: '', matchPattern: '', activeTab: true, createIfNoMatch: false, waitTabLoaded: false, waitTabLoadedTimeout: 30000, findTabBy: 'match-patterns' },
+  'switch-tab': { disableBlock: false, description: '', url: '', tabIndex: 0, tabTitle: '', targetId: '', matchPattern: '', activeTab: true, createIfNoMatch: false, waitTabLoaded: false, waitTabLoadedTimeout: 30000, findTabBy: 'match-patterns' },
   'new-window': { disableBlock: false, description: '', top: 0, left: 0, width: 0, url: '', height: 0, type: 'normal', incognito: false, windowState: 'normal', waitTabLoaded: false, waitTabLoadedTimeout: 30000 },
   'go-back': { disableBlock: false },
   'forward-page': { disableBlock: false },
-  'close-tab': { disableBlock: false, url: '', description: '', activeTab: true, closeType: 'tab', allWindows: false },
+  'close-tab': { disableBlock: false, url: '', description: '', activeTab: true, closeType: 'tab', closeTarget: 'active-tab', activateAfterClose: 'auto', allWindows: false },
   'take-screenshot': { description: '', disableBlock: false, fileName: '', ext: 'png', quality: 100, dataColumn: '', variableName: '', selector: '', fullPage: false, saveToColumn: false, saveToComputer: true, assignVariable: false, captureActiveTab: true },
   'browser-event': { disableBlock: false, description: '', timeout: 10000, eventName: 'tab:loaded', setAsActiveTab: true, activeTabLoaded: true, tabLoadedUrl: '', tabUrl: '', fileQuery: '' },
   'handle-dialog': { disableBlock: false, description: '', accept: true, promptText: '' },
@@ -1485,9 +1636,9 @@ const automaBlockDefaults: Record<string, WorkflowNodeConfig> = {
   'reload-tab': { disableBlock: false },
   'tab-url': { disableBlock: false, description: '', type: 'active-tab', dataColumn: '', saveData: true, assignVariable: false, variableName: '', qTitle: '', qMatchPatterns: '' },
   cookie: { disableBlock: false, description: '', type: 'get', jsonCode: '{\n\n}', useJson: false, getAll: false, domain: '', expirationDate: '', path: '', sameSite: '', name: '', url: '', value: '', httpOnly: false, secure: false, session: false, assignVariable: false, variableName: '', saveData: true, dataColumn: '' },
-  'event-click': { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false },
-  'get-text': { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, regex: '', prefixText: '', suffixText: '', regexExp: [], dataColumn: '', saveData: true, includeTags: false, addExtraRow: false, assignVariable: false, useTextContent: false, variableName: '', extraRowValue: '', extraRowDataColumn: '', listCapture: {}, listCaptures: [] },
-  'element-scroll': { disableBlock: false, description: '', scrollTarget: 'page', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, scrollY: 800, scrollX: 0, incX: false, incY: false, smooth: false, scrollIntoView: false, continuousScroll: false, scrollTimeout: 0, scrollWait: 500 },
+  'event-click': { disableBlock: false, description: '', clickMode: 'single', poolId: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', itemFindBy: 'cssSelector', itemSelector: '', targetFindBy: 'cssSelector', targetSelector: 'a[href]', openMode: 'new-tab', waitNewTab: true, waitNewTabTimeout: 10000, retryMissingTargetByUrl: true, failureStrategy: 'stop', maxRetries: 0, markEl: false, multiple: false },
+  'get-text': { disableBlock: false, description: '', captureMode: 'text', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, regex: '', prefixText: '', suffixText: '', regexExp: [], dataColumn: '', saveData: true, includeTags: false, addExtraRow: false, assignVariable: false, useTextContent: false, variableName: '', saveTo: '', appendMode: 'variable', appendDetailResult: false, extraRowValue: '', extraRowDataColumn: '', listCapture: {}, listCaptures: [], detailFields: [], dynamicCapture: { actionGroups: [], captureFields: [], waitAfterActionMs: 500, waitForChangeSelector: '', waitForChangeFindBy: 'cssSelector', waitForChangeMode: 'text-change', waitForChangeAttribute: '', waitForChangeTimeoutMs: 3000, maxCombinations: 200, appendMode: 'variable-and-table' } },
+  'element-scroll': { disableBlock: false, description: '', scrollTarget: 'page', scrollStrategy: 'single', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, scrollY: 800, scrollX: 0, incX: false, incY: false, smooth: false, scrollIntoView: false, continuousScroll: false, scrollTimeout: 0, scrollWait: 500, maxIdleScrolls: 2, maxScrollSteps: 1000 },
   link: { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, disableMultiple: true, openInNewTab: false },
   'attribute-value': { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, attributeValue: '', attributeName: '', assignVariable: false, variableName: '', dataColumn: '', saveData: true, action: 'get', addExtraRow: false, extraRowValue: '', extraRowDataColumn: '' },
   forms: { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, selected: true, clearValue: true, getValue: false, saveData: false, dataColumn: '', selectOptionBy: 'value', optionPosition: '1', assignVariable: false, variableName: '', type: 'text-field', value: '', delay: 0, events: [] },
@@ -1506,7 +1657,7 @@ const automaBlockDefaults: Record<string, WorkflowNodeConfig> = {
   'loop-data': { disableBlock: false, loopId: '', maxLoop: 0, toNumber: 10, fromNumber: 1, startIndex: 0, loopData: '[]', description: '', variableName: '', referenceKey: '', reverseLoop: false, elementSelector: '', waitForSelector: false, waitSelectorTimeout: 5000, resumeLastWorkflow: false, loopThrough: 'data-columns' },
   'loop-elements': { disableBlock: false, loopId: '', selector: '', maxLoop: '0', description: '', reverseLoop: false, actionElSelector: '', findBy: 'cssSelector', actionElMaxWaitTime: 5, actionPageMaxWaitTime: 10, loadMoreAction: 'none', scrollToBottom: true, waitForSelector: false, waitSelectorTimeout: 5000 },
   'loop-breakpoint': { disableBlock: false, loopId: '', clearLoop: false },
-  'insert-data': { disableBlock: false, description: '', dataList: [] },
+  'insert-data': { disableBlock: false, description: '', dataList: [], appendDetailResult: false, detailMerge: {} },
   'delete-data': { disableBlock: false, description: '', deleteList: [] },
   'log-data': { disableBlock: false, description: '', workflowId: '', dataColumn: '', saveData: true, assignVariable: false, variableName: '' },
   'slice-variable': { disableBlock: false, description: '', endIdxEnabled: false, startIdxEnabled: true, endIndex: 0, startIndex: 0, variableName: '' },
@@ -1546,9 +1697,9 @@ const blockTemplates: BlockTemplate[] = [
   defineBlock('tab-url', '获取标签页 URL', '浏览器', Link2, '读取标签页 URL', { type: 'active-tab', variableName: '' }),
   defineBlock('cookie', 'Cookies', '浏览器', Cookie, '获取、设置或移除 cookies', { action: 'get', name: '', value: '', url: '' }),
 
-  defineBlock('event-click', '点击元素', 'Web 点击互动', MousePointer2, '按 selector 点击页面元素', { selector: '', findBy: 'cssSelector', waitSelectorTimeout: '5000' }),
+  defineBlock('event-click', '点击元素', 'Web 点击互动', MousePointer2, '按 selector 点击页面元素，或采集并循环点击列表对象', { clickMode: 'single', selector: '', findBy: 'cssSelector', waitSelectorTimeout: '5000' }),
   defineBlock('get-text', '获取内容', 'Web 点击互动', FileText, '读取元素文本、HTML 或列表内容', { selector: '', variableName: '', includeTags: 'false' }),
-  defineBlock('element-scroll', '滚动元素', 'Web 点击互动', ScrollText, '滚动指定元素或整个页面', { scrollTarget: 'page', selector: '', scrollY: '800', scrollX: '0', continuousScroll: 'false', scrollTimeout: '0', scrollWait: '500' }),
+  defineBlock('element-scroll', '滚动元素', 'Web 点击互动', ScrollText, '滚动指定元素或整个页面', { scrollTarget: 'page', scrollStrategy: 'single', selector: '', scrollY: '800', scrollX: '0', continuousScroll: 'false', scrollTimeout: '0', scrollWait: '500', maxIdleScrolls: '2', maxScrollSteps: '1000' }),
   defineBlock('link', '链接', 'Web 点击互动', Link2, '打开链接元素', { selector: '', openInNewTab: 'false' }),
   defineBlock('attribute-value', '属性值', 'Web 点击互动', Braces, '读取或设置元素属性', { selector: '', attributeName: '', action: 'get' }),
   defineBlock('forms', '表单', 'Web 点击互动', Keyboard, '输入、选择、勾选或读取表单', { selector: '', value: '', type: 'text-field' }),
@@ -3112,6 +3263,7 @@ export function RpaDesignerPage() {
                 activeWorkflow={activeWorkflow}
                 definition={definition}
                 designerRun={designerRun}
+                designerStorage={designerStorage}
                 workflowVersions={workflowVersions}
                 workflowVersionsLoading={workflowVersionsLoading}
                 selectedNode={selectedNode}
@@ -3230,6 +3382,7 @@ function WorkflowsPanel({
   activeWorkflow,
   definition,
   designerRun,
+  designerStorage,
   workflowVersions,
   workflowVersionsLoading,
   selectedNode,
@@ -3274,6 +3427,7 @@ function WorkflowsPanel({
   activeWorkflow: ProtoRpaWorkflow | null
   definition: WorkflowDefinition
   designerRun: ProtoRpaDesignerRunResult | null
+  designerStorage: ProtoRpaDesignerStorageSnapshot | null
   workflowVersions: ProtoRpaDesignerWorkflowVersionItem[]
   workflowVersionsLoading: boolean
   selectedNode: WorkflowNode | null
@@ -3411,6 +3565,8 @@ function WorkflowsPanel({
               <NodeConfigPanel
                 workflow={activeWorkflow}
                 definition={definition}
+                designerRun={designerRun}
+                designerStorage={designerStorage}
                 node={selectedNode}
                 onSaveMeta={onSaveMeta}
                 onDefinitionChange={onDefinitionChange}
@@ -5633,7 +5789,7 @@ function DesignerCanvas({
                 const breakpoint = isNodeBreakpoint(node)
                 const note = nodeNote(node)
                 const runStep = runStepByNodeId.get(node.id) || null
-                const controlFlowNode = controlFlowBlockTypes.has(node.type)
+                const controlFlowNode = workflowNodeUsesControlFlowPorts(node)
                 return (
                   <div
                     key={node.id}
@@ -6647,6 +6803,8 @@ function WorkflowParametersField({
 function NodeConfigPanel({
   workflow,
   definition,
+  designerRun,
+  designerStorage,
   node,
   onSaveMeta,
   onDefinitionChange,
@@ -6654,6 +6812,8 @@ function NodeConfigPanel({
 }: {
   workflow: ProtoRpaWorkflow | null
   definition: WorkflowDefinition
+  designerRun: ProtoRpaDesignerRunResult | null
+  designerStorage: ProtoRpaDesignerStorageSnapshot | null
   node: WorkflowNode | null
   onSaveMeta: (input?: Partial<ProtoRpaWorkflowInput>) => Promise<void>
   onDefinitionChange: DefinitionChangeHandler
@@ -6662,6 +6822,10 @@ function NodeConfigPanel({
   const [name, setName] = useState('')
   const [remark, setRemark] = useState('')
   const [packageOptions, setPackageOptions] = useState<ConfigFieldOption[]>([])
+  const exportPreviewContext = useMemo<ExportPreviewRuntimeContext>(() => ({
+    storage: resolveDesignerStorage(designerStorage, designerRun),
+    run: designerRun,
+  }), [designerRun, designerStorage])
 
   useEffect(() => {
     setName(workflow?.name || '')
@@ -6762,7 +6926,7 @@ function NodeConfigPanel({
             <FormItem label="节点名称">
               <Input value={node.label} onChange={event => updateNodeLabel(event.target.value)} />
             </FormItem>
-            <ConfigFields node={node} definition={definition} packageOptions={packageOptions} onChange={updateNodeConfig} />
+            <ConfigFields node={node} definition={definition} packageOptions={packageOptions} exportPreviewContext={exportPreviewContext} onChange={updateNodeConfig} />
           </div>
         ) : (
           <div className="mt-3 rounded-lg border border-dashed border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-3 py-8 text-center text-sm text-[var(--color-text-muted)]">
@@ -6779,12 +6943,14 @@ function ConfigFields({
   definition,
   skipKeys = [],
   packageOptions = [],
+  exportPreviewContext,
   onChange,
 }: {
   node: WorkflowNode
   definition?: WorkflowDefinition
   skipKeys?: string[]
   packageOptions?: ConfigFieldOption[]
+  exportPreviewContext?: ExportPreviewRuntimeContext
   onChange: (key: string, value: unknown) => void
 }) {
   const config = { ...blockTemplateFor(node.type).defaultConfig, ...node.config }
@@ -6815,6 +6981,7 @@ function ConfigFields({
           config={config}
           editorContext={editorContext}
           packageOptions={packageOptions}
+          exportPreviewContext={exportPreviewContext}
           onChange={onChange}
         />
       )) : null}
@@ -6829,6 +6996,7 @@ function ConfigFields({
           config={config}
           editorContext={editorContext}
           packageOptions={packageOptions}
+          exportPreviewContext={exportPreviewContext}
           onChange={onChange}
         />
       ) : null}
@@ -6841,12 +7009,14 @@ function ConfigFieldSectionView({
   config,
   editorContext,
   packageOptions = [],
+  exportPreviewContext,
   onChange,
 }: {
   section: ConfigFieldSection
   config: WorkflowNodeConfig
   editorContext: ConfigEditorContext
   packageOptions?: ConfigFieldOption[]
+  exportPreviewContext?: ExportPreviewRuntimeContext
   onChange: (key: string, value: unknown) => void
 }) {
   return (
@@ -6861,8 +7031,10 @@ function ConfigFieldSectionView({
             key={field.key}
             field={field}
             value={config[field.key]}
+            config={config}
             editorContext={editorContext}
             packageOptions={packageOptions}
+            exportPreviewContext={exportPreviewContext}
             onChange={onChange}
           />
         ))}
@@ -6874,19 +7046,23 @@ function ConfigFieldSectionView({
 function ConfigFieldView({
   field,
   value,
+  config,
   editorContext,
   packageOptions = [],
+  exportPreviewContext,
   onChange,
 }: {
   field: ConfigFieldDefinition
   value: unknown
+  config: WorkflowNodeConfig
   editorContext: ConfigEditorContext
   packageOptions?: ConfigFieldOption[]
+  exportPreviewContext?: ExportPreviewRuntimeContext
   onChange: (key: string, value: unknown) => void
 }) {
   const kind = field.kind || inferConfigFieldKind(field.key, value)
   const error = validateConfigField(field, value)
-  const className = field.span === 'full' || ['parameters', 'json', 'object-list', 'string-list', 'code', 'condition-builder', 'selector-action', 'file-list', 'insert-data-list', 'folder-path'].includes(kind)
+  const className = field.span === 'full' || ['parameters', 'json', 'object-list', 'string-list', 'code', 'condition-builder', 'selector-action', 'file-list', 'insert-data-list', 'folder-path', 'dynamic-capture', 'detail-merge', 'data-mapping-list', 'export-field-mappings', 'export-field-order', 'export-preview'].includes(kind)
     ? 'md:col-span-2'
     : undefined
 
@@ -6898,7 +7074,7 @@ function ConfigFieldView({
       error={error}
       className={className}
     >
-      {renderConfigControl({ field: { ...field, kind }, value, editorContext, packageOptions, onChange, hasError: Boolean(error) })}
+      {renderConfigControl({ field: { ...field, kind }, value, config, editorContext, packageOptions, exportPreviewContext, onChange, hasError: Boolean(error) })}
     </FormItem>
   )
 }
@@ -6906,15 +7082,19 @@ function ConfigFieldView({
 function renderConfigControl({
   field,
   value,
+  config,
   editorContext,
   packageOptions = [],
+  exportPreviewContext,
   onChange,
   hasError,
 }: {
   field: ConfigFieldDefinition
   value: unknown
+  config: WorkflowNodeConfig
   editorContext: ConfigEditorContext
   packageOptions?: ConfigFieldOption[]
+  exportPreviewContext?: ExportPreviewRuntimeContext
   onChange: (key: string, value: unknown) => void
   hasError: boolean
 }) {
@@ -7039,14 +7219,22 @@ function renderConfigControl({
 
   if (kind === 'code' || kind === 'expression') {
     return (
-      <CodeConfigField
-        value={value}
-        language={field.language || (kind === 'expression' ? 'expression' : 'text')}
-        rows={field.rows || (kind === 'expression' ? 4 : 8)}
-        placeholder={field.placeholder}
-        error={hasError}
-        onChange={next => onChange(field.key, next)}
-      />
+      <div className="space-y-2">
+        <CodeConfigField
+          value={value}
+          language={field.language || (kind === 'expression' ? 'expression' : 'text')}
+          rows={field.rows || (kind === 'expression' ? 4 : 8)}
+          placeholder={field.placeholder}
+          error={hasError}
+          onChange={next => onChange(field.key, next)}
+        />
+        {kind === 'expression' ? (
+          <TemplateTokenChips
+            tokens={editorContext.templateTokens}
+            onInsert={token => onChange(field.key, appendTemplateToken(configToText(value), token))}
+          />
+        ) : null}
+      </div>
     )
   }
 
@@ -7082,6 +7270,14 @@ function renderConfigControl({
     return <SelectorActionConfigField value={value} onChange={next => onChange(field.key, next)} />
   }
 
+  if (kind === 'dynamic-capture') {
+    return <DynamicCaptureConfigField value={value} onChange={next => onChange(field.key, next)} />
+  }
+
+  if (kind === 'detail-merge') {
+    return <DetailMergeConfigField value={value} editorContext={editorContext} onChange={next => onChange(field.key, next)} />
+  }
+
   if (kind === 'file-list') {
     return (
       <FileListField
@@ -7109,15 +7305,47 @@ function renderConfigControl({
     return <InsertDataListField value={value} editorContext={editorContext} onChange={next => onChange(field.key, next)} />
   }
 
+  if (kind === 'data-mapping-list') {
+    return <DataMappingListField value={value} editorContext={editorContext} onChange={next => onChange(field.key, next)} />
+  }
+
+  if (kind === 'export-field-mappings') {
+    return <ExportFieldMappingsField value={value} onChange={next => onChange(field.key, next)} />
+  }
+
+  if (kind === 'export-field-order') {
+    return (
+      <ExportFieldOrderField
+        value={value}
+        mappings={config.fieldMappings}
+        placeholder={field.placeholder}
+        addLabel={field.addLabel ? displayText(field.addLabel) : undefined}
+        onChange={next => onChange(field.key, next)}
+      />
+    )
+  }
+
+  if (kind === 'export-preview') {
+    return <ExportPreviewField config={config} previewContext={exportPreviewContext} />
+  }
+
   if (kind === 'textarea') {
     return (
-      <Textarea
-        value={configToText(value)}
-        rows={field.rows || 3}
-        placeholder={field.placeholder ? displayText(field.placeholder) : undefined}
-        error={hasError}
-        onChange={event => onChange(field.key, event.target.value)}
-      />
+      <div className="space-y-2">
+        <Textarea
+          value={configToText(value)}
+          rows={field.rows || 3}
+          placeholder={field.placeholder ? displayText(field.placeholder) : undefined}
+          error={hasError}
+          onChange={event => onChange(field.key, event.target.value)}
+        />
+        {configFieldSupportsRuntimeTemplate(field) ? (
+          <TemplateTokenChips
+            tokens={editorContext.templateTokens}
+            onInsert={token => onChange(field.key, appendTemplateToken(configToText(value), token))}
+          />
+        ) : null}
+      </div>
     )
   }
 
@@ -7145,12 +7373,20 @@ function renderConfigControl({
   }
 
   return (
-    <Input
-      value={configToText(value)}
-      placeholder={field.placeholder ? displayText(field.placeholder) : undefined}
-      error={hasError}
-      onChange={event => onChange(field.key, event.target.value)}
-    />
+    <div className="space-y-2">
+      <Input
+        value={configToText(value)}
+        placeholder={field.placeholder ? displayText(field.placeholder) : undefined}
+        error={hasError}
+        onChange={event => onChange(field.key, event.target.value)}
+      />
+      {configFieldSupportsRuntimeTemplate(field) ? (
+        <TemplateTokenChips
+          tokens={editorContext.templateTokens}
+          onInsert={token => onChange(field.key, appendTemplateToken(configToText(value), token))}
+        />
+      ) : null}
+    </div>
   )
 }
 
@@ -7194,6 +7430,288 @@ function StringListField({
         <Plus className="h-3.5 w-3.5" />
         {addLabel}
       </Button>
+    </div>
+  )
+}
+
+type ExportFieldMappingRow = {
+  id: string
+  source: string
+  target: string
+  enabled: boolean
+}
+
+type DesignerExportPreview = {
+  type: DesignerExportFormat
+  source: string
+  previewRows: number
+  rowCount: number
+  headers: string[]
+  rows: string[][]
+  items: unknown[]
+  payload: unknown
+  empty: boolean
+}
+
+function ExportFieldMappingsField({
+  value,
+  onChange,
+}: {
+  value: unknown
+  onChange: (value: WorkflowNodeConfig[]) => void
+}) {
+  const rows = exportFieldMappingRowsFromValue(value)
+
+  function save(nextRows: ExportFieldMappingRow[]) {
+    onChange(exportFieldMappingsConfigFromRows(nextRows))
+  }
+
+  function updateRow(rowId: string, patch: Partial<ExportFieldMappingRow>) {
+    save(rows.map(row => row.id === rowId ? { ...row, ...patch } : row))
+  }
+
+  function deleteRow(rowId: string) {
+    save(rows.filter(row => row.id !== rowId))
+  }
+
+  return (
+    <div className="space-y-3">
+      <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
+        字段映射会影响预览和真实导出。关闭导出的字段会从 JSON/CSV 中移除；导出字段名为空时保留原字段名。
+      </div>
+      {rows.length === 0 ? (
+        <div className="rounded-lg border border-dashed border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-3 py-4 text-center text-xs text-[var(--color-text-muted)]">
+          暂无字段映射，导出时保留原字段。
+        </div>
+      ) : (
+        <div className="divide-y divide-[var(--color-border-muted)] rounded-lg border border-[var(--color-border-muted)]">
+          <div className="hidden gap-2 px-3 py-2 text-[11px] font-medium text-[var(--color-text-muted)] lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_96px_72px]">
+            <div>原字段</div>
+            <div>导出字段名</div>
+            <div>是否导出</div>
+            <div>操作</div>
+          </div>
+          {rows.map((row, index) => (
+            <div key={row.id} className="grid gap-2 px-3 py-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_96px_72px]">
+              <FormItem label={`原字段 ${index + 1}`}>
+                <Input value={row.source} placeholder="shopName / price" onChange={event => updateRow(row.id, { source: event.target.value })} />
+              </FormItem>
+              <FormItem label="导出字段名">
+                <Input value={row.target} placeholder="店铺名 / SKU价格" onChange={event => updateRow(row.id, { target: event.target.value })} />
+              </FormItem>
+              <FormItem label="导出">
+                <Select value={row.enabled ? 'true' : 'false'} options={booleanOptions} onChange={event => updateRow(row.id, { enabled: event.target.value === 'true' })} />
+              </FormItem>
+              <Button size="sm" variant="ghost" className="self-end text-red-500 hover:text-red-600" onClick={() => deleteRow(row.id)}>
+                <Trash2 className="h-3.5 w-3.5" />
+                删除
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
+      <Button size="sm" variant="secondary" onClick={() => save([...rows, { id: makeShortID('export-field'), source: '', target: '', enabled: true }])}>
+        <Plus className="h-3.5 w-3.5" />
+        添加字段映射
+      </Button>
+    </div>
+  )
+}
+
+function ExportFieldOrderField({
+  value,
+  mappings,
+  placeholder,
+  addLabel = '添加字段',
+  onChange,
+}: {
+  value: unknown
+  mappings: unknown
+  placeholder?: string
+  addLabel?: string
+  onChange: (value: string[]) => void
+}) {
+  const [dragIndex, setDragIndex] = useState<number | null>(null)
+  const items = configArray<string>(value)
+  const mappingSuggestions = exportFieldMappingRowsFromValue(mappings)
+    .filter(row => row.enabled && (row.target.trim() || row.source.trim()))
+    .map(row => row.target.trim() || row.source.trim())
+  const suggestions = uniqueTextValues(mappingSuggestions).filter(item => !items.includes(item))
+
+  function updateItem(index: number, nextValue: string) {
+    onChange(items.map((item, itemIndex) => itemIndex === index ? nextValue : item))
+  }
+
+  function moveItem(index: number, direction: -1 | 1) {
+    const nextIndex = index + direction
+    if (nextIndex < 0 || nextIndex >= items.length) return
+    const next = [...items]
+    const [item] = next.splice(index, 1)
+    next.splice(nextIndex, 0, item)
+    onChange(next)
+  }
+
+  function dropItem(index: number) {
+    if (dragIndex === null || dragIndex === index) {
+      setDragIndex(null)
+      return
+    }
+    const next = [...items]
+    const [item] = next.splice(dragIndex, 1)
+    next.splice(index, 0, item)
+    setDragIndex(null)
+    onChange(next)
+  }
+
+  return (
+    <div className="space-y-3">
+      <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
+        字段顺序会影响 CSV 表头和预览；可拖拽排序，也可以用上移/下移按钮微调。
+      </div>
+      {items.length === 0 ? (
+        <div className="rounded-lg border border-dashed border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-3 py-4 text-center text-xs text-[var(--color-text-muted)]">
+          暂无字段顺序，CSV 会按剩余字段名排序。
+        </div>
+      ) : (
+        <div className="space-y-2">
+          {items.map((item, index) => (
+            <div
+              key={`${item}-${index}`}
+              draggable
+              onDragStart={() => setDragIndex(index)}
+              onDragOver={event => event.preventDefault()}
+              onDrop={() => dropItem(index)}
+              onDragEnd={() => setDragIndex(null)}
+              className={[
+                'grid gap-2 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-2 md:grid-cols-[32px_minmax(0,1fr)_112px]',
+                dragIndex === index ? 'border-[var(--color-accent)] bg-[var(--color-accent-muted)]/40' : '',
+              ].join(' ')}
+            >
+              <div className="flex h-9 items-center justify-center rounded-md bg-[var(--color-bg-secondary)] text-xs font-semibold text-[var(--color-text-muted)]" title="拖拽排序">
+                {index + 1}
+              </div>
+              <Input value={item} placeholder={placeholder ? displayText(placeholder) : '字段名'} onChange={event => updateItem(index, event.target.value)} />
+              <div className="flex items-center justify-end gap-1">
+                <Button size="sm" variant="ghost" onClick={() => moveItem(index, -1)} disabled={index === 0} title="上移">
+                  <ChevronLeft className="h-3.5 w-3.5 rotate-90" />
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => moveItem(index, 1)} disabled={index === items.length - 1} title="下移">
+                  <ChevronLeft className="h-3.5 w-3.5 -rotate-90" />
+                </Button>
+                <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => onChange(items.filter((_, itemIndex) => itemIndex !== index))} title="删除">
+                  <Trash2 className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      {suggestions.length > 0 ? (
+        <div className="flex max-h-20 flex-wrap gap-1 overflow-auto rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-2 py-1.5">
+          <span className="mr-1 text-[11px] text-[var(--color-text-muted)]">从字段映射添加</span>
+          {suggestions.slice(0, 16).map(item => (
+            <button
+              key={item}
+              type="button"
+              className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-2 py-1 text-[11px] text-[var(--color-text-secondary)] transition-colors hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+              onClick={() => onChange([...items, item])}
+            >
+              {item}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <Button size="sm" variant="secondary" onClick={() => onChange([...items, ''])}>
+        <Plus className="h-3.5 w-3.5" />
+        {addLabel}
+      </Button>
+    </div>
+  )
+}
+
+function ExportPreviewField({
+  config,
+  previewContext,
+}: {
+  config: WorkflowNodeConfig
+  previewContext?: ExportPreviewRuntimeContext
+}) {
+  const [open, setOpen] = useState(false)
+  const preview = useMemo(() => buildDesignerExportPreview(config, previewContext), [config, previewContext])
+  const csvLike = preview.type === 'csv'
+  const jsonText = useMemo(() => formatStorageEditableJson(preview.items), [preview.items])
+  const plainText = useMemo(() => designerExportPlainText(preview.payload), [preview.payload])
+
+  return (
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="text-xs font-semibold text-[var(--color-text-secondary)]">导出前预览</div>
+          <div className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">
+            数据源：{designerExportSourceText(preview.source)} / 格式：{designerExportTypeText(preview.type)} / {preview.rowCount} 行
+          </div>
+        </div>
+        <Button size="sm" variant="secondary" onClick={() => setOpen(true)}>
+          <Eye className="h-3.5 w-3.5" />
+          打开预览
+        </Button>
+      </div>
+      {preview.empty ? (
+        <div className="mt-2 rounded-md border border-dashed border-[var(--color-border-default)] px-3 py-2 text-xs text-[var(--color-text-muted)]">
+          当前存储/最近运行中没有可预览的数据；运行工作流后可在这里确认导出结构。
+        </div>
+      ) : null}
+      <Modal
+        open={open}
+        onClose={() => setOpen(false)}
+        title="导出预览"
+        width="920px"
+        footer={<Button type="button" onClick={() => setOpen(false)}>关闭</Button>}
+      >
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant={preview.empty ? 'warning' : 'success'}>{preview.empty ? '无数据' : `${preview.rowCount} 行`}</Badge>
+            <Badge variant="info">{designerExportTypeText(preview.type)}</Badge>
+            <Badge variant="default">{designerExportSourceText(preview.source)}</Badge>
+            <span className="text-xs text-[var(--color-text-muted)]">最多显示 {preview.previewRows} 行</span>
+          </div>
+
+          {csvLike ? (
+            <div className="overflow-hidden rounded-lg border border-[var(--color-border-muted)]">
+              <div className="overflow-auto">
+                <table className="min-w-full divide-y divide-[var(--color-border-muted)] text-left text-xs">
+                  <thead className="bg-[var(--color-bg-secondary)] text-[var(--color-text-secondary)]">
+                    <tr>
+                      {preview.headers.length > 0 ? preview.headers.map(header => (
+                        <th key={header} className="whitespace-nowrap px-3 py-2 font-medium">{header}</th>
+                      )) : <th className="px-3 py-2 font-medium">value</th>}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--color-border-muted)]">
+                    {preview.rows.length > 0 ? preview.rows.map((row, rowIndex) => (
+                      <tr key={rowIndex}>
+                        {(preview.headers.length > 0 ? preview.headers : ['value']).map((_, cellIndex) => (
+                          <td key={cellIndex} className="max-w-[220px] truncate px-3 py-2 text-[var(--color-text-primary)]" title={row[cellIndex] || ''}>
+                            {row[cellIndex] || ''}
+                          </td>
+                        ))}
+                      </tr>
+                    )) : (
+                      <tr>
+                        <td className="px-3 py-6 text-center text-[var(--color-text-muted)]" colSpan={Math.max(preview.headers.length, 1)}>暂无预览行</td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : preview.type === 'plain-text' ? (
+            <pre className="max-h-[420px] overflow-auto rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3 text-xs leading-5 text-[var(--color-text-primary)]">{plainText || '暂无文本预览'}</pre>
+          ) : (
+            <pre className="max-h-[420px] overflow-auto rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3 text-xs leading-5 text-[var(--color-text-primary)]">{jsonText}</pre>
+          )}
+        </div>
+      </Modal>
     </div>
   )
 }
@@ -7465,6 +7983,32 @@ function ReferenceInputField({
   )
 }
 
+function TemplateTokenChips({
+  tokens,
+  onInsert,
+}: {
+  tokens: ConfigFieldOption[]
+  onInsert: (token: string) => void
+}) {
+  if (tokens.length === 0) return null
+  return (
+    <div className="flex max-h-20 flex-wrap items-center gap-1 overflow-auto rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-2 py-1.5">
+      <span className="mr-1 text-[11px] text-[var(--color-text-muted)]">运行模板</span>
+      {tokens.slice(0, 14).map(token => (
+        <button
+          key={token.value}
+          type="button"
+          className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-2 py-1 font-mono text-[11px] text-[var(--color-text-secondary)] transition-colors hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          title={token.label}
+          onClick={() => onInsert(token.value)}
+        >
+          {token.value}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 function FileListField({
   value,
   placeholder,
@@ -7566,6 +8110,329 @@ function KeyRecorderField({
             清空
           </button>
         ) : null}
+      </div>
+    </div>
+  )
+}
+
+function DynamicCaptureConfigField({
+  value,
+  onChange,
+}: {
+  value: unknown
+  onChange: (value: WorkflowNodeConfig) => void
+}) {
+  const config = dynamicCaptureRecordFromValue(value)
+  const actionGroups = configArray<unknown>(config.actionGroups).map(group => recordFromUnknown(group))
+  const captureFields = configArray<unknown>(config.captureFields).map(field => recordFromUnknown(field))
+  const waitMode = configToText(config.waitForChangeMode || 'text-change')
+  const waitNeedsSelector = waitMode !== 'url-change' && waitMode !== 'delay' && waitMode !== 'fixed-delay'
+
+  function patchConfig(patch: WorkflowNodeConfig) {
+    onChange({ ...config, ...patch })
+  }
+
+  function patchNumber(key: string, rawValue: string) {
+    patchConfig({ [key]: rawValue === '' ? '' : Number(rawValue) })
+  }
+
+  function addActionGroup() {
+    const index = actionGroups.length + 1
+    patchConfig({
+      actionGroups: [
+        ...actionGroups,
+        {
+          enabled: true,
+          name: `规格组 ${index}`,
+          key: `option${index}`,
+          groupFindBy: 'cssSelector',
+          groupSelector: '',
+          optionFindBy: 'cssSelector',
+          optionSelector: '',
+          valueAttribute: '',
+          disabledSelector: '',
+          includeHidden: false,
+          optional: false,
+        },
+      ],
+    })
+  }
+
+  function patchActionGroup(index: number, patch: WorkflowNodeConfig) {
+    patchConfig({ actionGroups: actionGroups.map((group, groupIndex) => groupIndex === index ? { ...group, ...patch } : group) })
+  }
+
+  function deleteActionGroup(index: number) {
+    patchConfig({ actionGroups: actionGroups.filter((_, groupIndex) => groupIndex !== index) })
+  }
+
+  function addCaptureField() {
+    const index = captureFields.length + 1
+    patchConfig({
+      captureFields: [
+        ...captureFields,
+        {
+          enabled: true,
+          name: `field${index}`,
+          selector: '',
+          findBy: 'cssSelector',
+          source: 'text',
+          multiple: false,
+          required: false,
+        },
+      ],
+    })
+  }
+
+  function patchCaptureField(index: number, patch: WorkflowNodeConfig) {
+    patchConfig({ captureFields: captureFields.map((field, fieldIndex) => fieldIndex === index ? { ...field, ...patch } : field) })
+  }
+
+  function deleteCaptureField(index: number) {
+    patchConfig({ captureFields: captureFields.filter((_, fieldIndex) => fieldIndex !== index) })
+  }
+
+  function toggleFieldValueType(index: number, valueType: string) {
+    const field = captureFields[index] || {}
+    const values = configArray<string>(field.elementValues)
+    const nextValues = values.includes(valueType)
+      ? values.filter(value => value !== valueType)
+      : [...values, valueType]
+    patchCaptureField(index, {
+      elementValues: nextValues,
+      elementValue: nextValues.length === 1 ? nextValues[0] : '',
+    })
+  }
+
+  function setFieldValueTypes(index: number, rawValue: string) {
+    const nextValues = rawValue
+      .split(/\r\n|\r|\n|,/)
+      .map(item => item.trim())
+      .filter(Boolean)
+    patchCaptureField(index, {
+      elementValues: Array.from(new Set(nextValues)),
+      elementValue: nextValues.length === 1 ? nextValues[0] : '',
+    })
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+        <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <div className="text-sm font-semibold text-[var(--color-text-primary)]">联动策略</div>
+            <div className="mt-1 text-xs text-[var(--color-text-muted)]">点击颜色、尺寸等规格后，等待价格或库存变化，再读取结果字段。</div>
+          </div>
+          <Badge variant="info">{actionGroups.length} 组 / {captureFields.length} 字段</Badge>
+        </div>
+        <div className="grid gap-3 md:grid-cols-4">
+          <FormItem label="点击后等待毫秒">
+            <Input type="number" min={0} value={configToText(config.waitAfterActionMs ?? 500)} onChange={event => patchNumber('waitAfterActionMs', event.target.value)} />
+          </FormItem>
+          <FormItem label="等待变化方式">
+            <Select value={waitMode} options={dynamicCaptureWaitModeOptions} onChange={event => patchConfig({ waitForChangeMode: event.target.value })} />
+          </FormItem>
+          <FormItem label="等待变化超时毫秒">
+            <Input type="number" min={0} value={configToText(config.waitForChangeTimeoutMs ?? 3000)} onChange={event => patchNumber('waitForChangeTimeoutMs', event.target.value)} />
+          </FormItem>
+          <FormItem label="最大组合数">
+            <Input type="number" min={1} value={configToText(config.maxCombinations ?? 200)} onChange={event => patchNumber('maxCombinations', event.target.value)} />
+          </FormItem>
+        </div>
+        {waitNeedsSelector ? (
+          <div className="mt-3 grid gap-3 md:grid-cols-[140px_minmax(0,1fr)_minmax(160px,220px)]">
+            <FormItem label="变化查找方式">
+              <Select value={configToText(config.waitForChangeFindBy || 'cssSelector')} options={selectorFindOptions} onChange={event => patchConfig({ waitForChangeFindBy: event.target.value })} />
+            </FormItem>
+            <FormItem label="变化检测选择器">
+              <Input value={configToText(config.waitForChangeSelector)} placeholder="例如价格区域 selector，留空则固定等待" onChange={event => patchConfig({ waitForChangeSelector: event.target.value })} />
+            </FormItem>
+            {waitMode === 'attribute-change' ? (
+              <FormItem label="变化属性名">
+                <Input value={configToText(config.waitForChangeAttribute)} placeholder="href / data-price / class" onChange={event => patchConfig({ waitForChangeAttribute: event.target.value })} />
+              </FormItem>
+            ) : null}
+          </div>
+        ) : (
+          <div className="mt-3 rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs text-[var(--color-text-muted)]">
+            {waitMode === 'url-change' ? 'URL 变化会监听当前详情页地址变化，不需要填写 selector。' : '固定等待只按点击后等待毫秒暂停，不检测页面变化。'}
+          </div>
+        )}
+      </div>
+
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="text-sm font-semibold text-[var(--color-text-primary)]">规格动作组</div>
+            <div className="mt-1 text-xs text-[var(--color-text-muted)]">每组代表一种可点击选项，例如颜色分类、尺寸。多组会自动组合。</div>
+          </div>
+          <Button type="button" size="sm" variant="secondary" onClick={addActionGroup}>
+            <Plus className="h-3.5 w-3.5" />
+            添加规格组
+          </Button>
+        </div>
+        {actionGroups.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-3 py-4 text-center text-xs text-[var(--color-text-muted)]">
+            暂无规格组；如果只读取当前页面字段，可以只添加下方采集字段。
+          </div>
+        ) : actionGroups.map((group, index) => (
+          <div key={index} className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <Badge variant={group.enabled === false ? 'default' : 'success'}>{group.enabled === false ? '禁用' : '启用'}</Badge>
+                <span className="truncate text-sm font-medium text-[var(--color-text-primary)]">{configToText(group.name || `规格组 ${index + 1}`)}</span>
+              </div>
+              <Button type="button" size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => deleteActionGroup(index)}>
+                <Trash2 className="h-3.5 w-3.5" />
+                删除
+              </Button>
+            </div>
+            <div className="grid gap-3 md:grid-cols-[92px_minmax(0,1fr)_minmax(0,1fr)]">
+              <FormItem label="状态">
+                <Select value={group.enabled === false ? 'false' : 'true'} options={booleanOptions} onChange={event => patchActionGroup(index, { enabled: event.target.value === 'true' })} />
+              </FormItem>
+              <FormItem label="组名称">
+                <Input value={configToText(group.name)} placeholder="颜色分类" onChange={event => patchActionGroup(index, { name: event.target.value })} />
+              </FormItem>
+              <FormItem label="输出字段名">
+                <Input value={configToText(group.key || group.dataColumn)} placeholder="color / size" onChange={event => patchActionGroup(index, { key: event.target.value })} />
+              </FormItem>
+            </div>
+            <div className="mt-3 grid gap-3 md:grid-cols-[140px_minmax(0,1fr)]">
+              <FormItem label="组查找方式">
+                <Select value={configToText(group.groupFindBy || group.findBy || 'cssSelector')} options={selectorFindOptions} onChange={event => patchActionGroup(index, { groupFindBy: event.target.value })} />
+              </FormItem>
+              <FormItem label="组范围选择器">
+                <Input value={configToText(group.groupSelector)} placeholder="可留空表示全页面" onChange={event => patchActionGroup(index, { groupSelector: event.target.value })} />
+              </FormItem>
+              <FormItem label="选项查找方式">
+                <Select value={configToText(group.optionFindBy || group.findBy || 'cssSelector')} options={selectorFindOptions} onChange={event => patchActionGroup(index, { optionFindBy: event.target.value })} />
+              </FormItem>
+              <FormItem label="选项选择器">
+                <Input value={configToText(group.optionSelector || group.selector)} placeholder="规格按钮 selector" onChange={event => patchActionGroup(index, { optionSelector: event.target.value })} />
+              </FormItem>
+              <FormItem label="选项值属性">
+                <Input value={configToText(group.valueAttribute || group.attributeName)} placeholder="title / data-value；留空读取文本" onChange={event => patchActionGroup(index, { valueAttribute: event.target.value })} />
+              </FormItem>
+              <FormItem label="禁用选项选择器">
+                <Input value={configToText(group.disabledSelector)} placeholder=".disabled / [aria-disabled=true]" onChange={event => patchActionGroup(index, { disabledSelector: event.target.value })} />
+              </FormItem>
+            </div>
+            <div className="mt-3 grid gap-3 md:grid-cols-2">
+              <FormItem label="包含隐藏选项">
+                <Select value={configToBool(group.includeHidden) ? 'true' : 'false'} options={booleanOptions} onChange={event => patchActionGroup(index, { includeHidden: event.target.value === 'true' })} />
+              </FormItem>
+              <FormItem label="找不到时允许跳过">
+                <Select value={configToBool(group.optional) ? 'true' : 'false'} options={booleanOptions} onChange={event => patchActionGroup(index, { optional: event.target.value === 'true' })} />
+              </FormItem>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="text-sm font-semibold text-[var(--color-text-primary)]">采集字段</div>
+            <div className="mt-1 text-xs text-[var(--color-text-muted)]">每次规格组合点击完成后读取这些字段，例如价格、库存、图片、SKU ID。</div>
+          </div>
+          <Button type="button" size="sm" variant="secondary" onClick={addCaptureField}>
+            <Plus className="h-3.5 w-3.5" />
+            添加字段
+          </Button>
+        </div>
+        {captureFields.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-3 py-4 text-center text-xs text-[var(--color-text-muted)]">
+            暂无采集字段；至少添加价格或库存字段才能形成可导出的 SKU 行。
+          </div>
+        ) : captureFields.map((field, index) => {
+          const source = configToText(field.source || field.type || 'text')
+          const attributeLike = source === 'attribute' || source === 'element' || source === 'html'
+          const valueTypes = configArray<string>(field.elementValues)
+          const outputName = configToText(field.dataColumn || field.name || field.key || `field${index + 1}`)
+          const outputShape = attributeLike && (valueTypes.length > 1 || configToBool(field.multiple) || configToBool(field.elementMultiple))
+            ? `${outputName}: []`
+            : `${outputName}: "..."`;
+          return (
+            <div key={index} className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <Badge variant={field.enabled === false ? 'default' : 'success'}>{field.enabled === false ? '禁用' : '启用'}</Badge>
+                  <span className="truncate text-sm font-medium text-[var(--color-text-primary)]">{outputName}</span>
+                  <span className="rounded-md bg-[var(--color-bg-secondary)] px-2 py-1 font-mono text-[11px] text-[var(--color-text-muted)]">{outputShape}</span>
+                </div>
+                <Button type="button" size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => deleteCaptureField(index)}>
+                  <Trash2 className="h-3.5 w-3.5" />
+                  删除
+                </Button>
+              </div>
+              <div className="grid gap-3 md:grid-cols-[92px_minmax(0,1fr)_140px]">
+                <FormItem label="状态">
+                  <Select value={field.enabled === false ? 'false' : 'true'} options={booleanOptions} onChange={event => patchCaptureField(index, { enabled: event.target.value === 'true' })} />
+                </FormItem>
+                <FormItem label="输出字段名">
+                  <Input value={configToText(field.name || field.dataColumn || field.key)} placeholder="price / stock" onChange={event => patchCaptureField(index, { name: event.target.value })} />
+                </FormItem>
+                <FormItem label="来源">
+                  <Select value={source} options={dynamicCaptureFieldSourceOptions} onChange={event => patchCaptureField(index, { source: event.target.value })} />
+                </FormItem>
+              </div>
+              <div className="mt-3 grid gap-3 md:grid-cols-[140px_minmax(0,1fr)]">
+                <FormItem label="查找方式">
+                  <Select value={configToText(field.findBy || 'cssSelector')} options={selectorFindOptions} onChange={event => patchCaptureField(index, { findBy: event.target.value })} />
+                </FormItem>
+                <FormItem label="字段选择器">
+                  <Input value={configToText(field.selector || field.relativeSelector)} placeholder="字段所在元素 selector，留空读取页面根元素" onChange={event => patchCaptureField(index, { selector: event.target.value })} />
+                </FormItem>
+              </div>
+              {attributeLike ? (
+                <div className="mt-3 space-y-3 rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+                  <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+                    <FormItem label="下级 CSS 选择器">
+                      <Input value={configToText(field.attributeChildSelector || field.childSelector)} placeholder="例如 a、img、nobr a:nth-of-type(1)，可留空" onChange={event => patchCaptureField(index, { attributeChildSelector: event.target.value })} />
+                    </FormItem>
+                    <FormItem label="自定义属性名">
+                      <Input value={configToText(field.attributeName || field.attribute)} placeholder="data-price；取值数组为空时生效" onChange={event => patchCaptureField(index, { attributeName: event.target.value })} />
+                    </FormItem>
+                  </div>
+                  <FormItem label="取值内容（可多选）" hint="多选后输出数组；再次点击已选项会取消。">
+                    <div className="flex flex-wrap gap-2">
+                      {dynamicCaptureValueTypeOptions.map(option => {
+                        const selected = valueTypes.includes(option.value)
+                        return (
+                          <button
+                            key={option.value}
+                            type="button"
+                            className={[
+                              'rounded-md border px-2 py-1 text-xs transition-colors',
+                              selected
+                                ? 'border-[var(--color-accent)] bg-[var(--color-accent-muted)] text-[var(--color-accent)]'
+                                : 'border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)]',
+                            ].join(' ')}
+                            onClick={() => toggleFieldValueType(index, option.value)}
+                          >
+                            {option.label}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </FormItem>
+                  <FormItem label="取值数组源码" hint="每行一个，可写 attr:data-id、child:a|attr:href 等高级表达式。">
+                    <Textarea rows={3} value={valueTypes.join('\n')} onChange={event => setFieldValueTypes(index, event.target.value)} />
+                  </FormItem>
+                </div>
+              ) : null}
+              <div className="mt-3 grid gap-3 md:grid-cols-2">
+                <FormItem label="匹配多个">
+                  <Select value={configToBool(field.multiple || field.elementMultiple) ? 'true' : 'false'} options={booleanOptions} onChange={event => patchCaptureField(index, { multiple: event.target.value === 'true', elementMultiple: event.target.value === 'true' })} />
+                </FormItem>
+                <FormItem label="必填">
+                  <Select value={configToBool(field.required) ? 'true' : 'false'} options={booleanOptions} onChange={event => patchCaptureField(index, { required: event.target.value === 'true' })} />
+                </FormItem>
+              </div>
+            </div>
+          )
+        })}
       </div>
     </div>
   )
@@ -7706,6 +8573,312 @@ function InsertDataListField({
         <Plus className="h-3.5 w-3.5" />
         添加数据
       </Button>
+    </div>
+  )
+}
+
+type DetailMergeFieldRow = {
+  id: string
+  name: string
+  value: string
+}
+
+function DetailMergeConfigField({
+  value,
+  editorContext,
+  onChange,
+}: {
+  value: unknown
+  editorContext: ConfigEditorContext
+  onChange: (value: WorkflowNodeConfig) => void
+}) {
+  const config = detailMergeConfigFromValue(value)
+  const detailRows = detailMergeFieldRowsFromValue(detailMergeFirstConfiguredValue(config.details, config.parent, config.parentFields, config.detailFields))
+  const topLevelRows = detailMergeFieldRowsFromValue(detailMergeFirstConfiguredValue(config.topLevel, config.product, config.productFields))
+  const enabled = detailMergeBoolValue(config.enabled, true)
+  const includeLastDetail = detailMergeBoolValue(config.includeLastDetail, true)
+  const includeInsertedRow = detailMergeBoolValue(config.includeInsertedRow, true)
+  const includeLastSkus = detailMergeBoolValue(config.includeLastSkus, true)
+  const rowRole = configToText(config.rowRole || config.mergeRowInto || 'details')
+  const mode = configToText(config.mode || config.appendMode || 'append')
+  const skusVariable = configToText(config.skusVariable || config.skuVariable || config.rowsVariable)
+
+  function patchConfig(patch: WorkflowNodeConfig) {
+    onChange(cleanDetailMergeConfig({ ...config, ...patch }))
+  }
+
+  return (
+    <div className="space-y-3">
+      <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
+        默认会合并当前点击对象、上次详情字段和上次 SKU。这里填写任意细化规则后，即使上方“追加到商品详情结果”为否，仍会按本规则执行；如需临时关闭，请把“启用细化合并”设为否。
+      </div>
+
+      <div className="grid gap-3 md:grid-cols-3">
+        <FormItem label="启用细化合并">
+          <Select
+            value={enabled ? 'true' : 'false'}
+            options={booleanOptions}
+            onChange={event => patchConfig({ enabled: event.target.value === 'true' })}
+          />
+        </FormItem>
+        <FormItem label="写入模式">
+          <Select
+            value={mode || 'append'}
+            options={[
+              { value: 'append', label: '追加到详情结果' },
+              { value: 'replace-last', label: '替换最后一条详情结果' },
+            ]}
+            onChange={event => patchConfig({ mode: event.target.value })}
+          />
+        </FormItem>
+        <FormItem label="当前插入行用途">
+          <Select
+            value={rowRole || 'details'}
+            options={[
+              { value: 'details', label: '作为商品父级字段' },
+              { value: 'skus', label: '作为 SKU 明细行' },
+              { value: 'both', label: '父级字段和 SKU 都写入' },
+            ]}
+            onChange={event => patchConfig({ rowRole: event.target.value })}
+          />
+        </FormItem>
+        <FormItem label="包含上次详情字段">
+          <Select
+            value={includeLastDetail ? 'true' : 'false'}
+            options={booleanOptions}
+            onChange={event => patchConfig({ includeLastDetail: event.target.value === 'true' })}
+          />
+        </FormItem>
+        <FormItem label="包含当前插入行">
+          <Select
+            value={includeInsertedRow ? 'true' : 'false'}
+            options={booleanOptions}
+            onChange={event => patchConfig({ includeInsertedRow: event.target.value === 'true' })}
+          />
+        </FormItem>
+        <FormItem label="包含上次 SKU">
+          <Select
+            value={includeLastSkus ? 'true' : 'false'}
+            options={booleanOptions}
+            onChange={event => patchConfig({ includeLastSkus: event.target.value === 'true' })}
+          />
+        </FormItem>
+      </div>
+
+      <FormItem label="SKU 来源变量" hint="为空时优先使用 __lastSkus，再回退到 last.skus。">
+        <ReferenceInputField
+          value={skusVariable}
+          options={editorContext.variableNames}
+          placeholder="__lastSkus"
+          emptyText="暂无变量，可直接输入"
+          onChange={next => patchConfig({ skusVariable: next })}
+        />
+      </FormItem>
+
+      <DetailMergeFieldList
+        title="额外商品父级字段"
+        description="写入 detailResult.details，可用于补充店铺名、商品名、分类、详情页 URL 等字段。值支持 {{variables.xxx}} / {{last.currentTarget.href}} 模板。"
+        rows={detailRows}
+        editorContext={editorContext}
+        onChange={rows => patchConfig({ details: detailMergeListFromRows(rows) })}
+      />
+
+      <DetailMergeFieldList
+        title="商品顶层字段"
+        description="写入 detailResult 顶层，适合放 itemId、detailUrl、sourceUrl 等需要和 details/skus 平级的字段。"
+        rows={topLevelRows}
+        editorContext={editorContext}
+        onChange={rows => patchConfig({ topLevel: detailMergeListFromRows(rows) })}
+      />
+    </div>
+  )
+}
+
+function DetailMergeFieldList({
+  title,
+  description,
+  rows,
+  editorContext,
+  onChange,
+}: {
+  title: string
+  description: string
+  rows: DetailMergeFieldRow[]
+  editorContext: ConfigEditorContext
+  onChange: (rows: DetailMergeFieldRow[]) => void
+}) {
+  function updateRow(rowId: string, patch: Partial<DetailMergeFieldRow>) {
+    onChange(rows.map(row => row.id === rowId ? { ...row, ...patch } : row))
+  }
+
+  function deleteRow(rowId: string) {
+    onChange(rows.filter(row => row.id !== rowId))
+  }
+
+  return (
+    <div className="rounded-lg border border-[var(--color-border-muted)]">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--color-border-muted)] px-3 py-2">
+        <div>
+          <div className="text-xs font-semibold text-[var(--color-text-secondary)]">{title}</div>
+          <div className="mt-0.5 text-[11px] leading-5 text-[var(--color-text-muted)]">{description}</div>
+        </div>
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={() => onChange([...rows, { id: makeShortID('detail-field'), name: '', value: '' }])}
+        >
+          <Plus className="h-3.5 w-3.5" />
+          添加字段
+        </Button>
+      </div>
+      {rows.length === 0 ? (
+        <div className="px-3 py-5 text-xs text-[var(--color-text-muted)]">暂无额外字段，运行时会使用默认合并来源。</div>
+      ) : (
+        <div className="divide-y divide-[var(--color-border-muted)]">
+          {rows.map((row, index) => (
+            <div key={row.id} className="grid gap-2 px-3 py-3 lg:grid-cols-[180px_minmax(0,1fr)_74px]">
+              <FormItem label={`字段名 ${index + 1}`}>
+                <Input value={row.name} placeholder="shopName / price / itemId" onChange={event => updateRow(row.id, { name: event.target.value })} />
+              </FormItem>
+              <FormItem label="字段值">
+                <div className="space-y-2">
+                  <Textarea rows={2} value={row.value} placeholder="{{variables.xxx}} 或固定文本 / JSON" onChange={event => updateRow(row.id, { value: event.target.value })} />
+                  <TemplateTokenChips
+                    tokens={editorContext.templateTokens}
+                    onInsert={token => updateRow(row.id, { value: appendTemplateToken(row.value, token) })}
+                  />
+                </div>
+              </FormItem>
+              <Button size="sm" variant="ghost" className="self-end text-red-500 hover:text-red-600" onClick={() => deleteRow(row.id)}>
+                <Trash2 className="h-3.5 w-3.5" />
+                删除
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+type DataMappingFieldRow = {
+  id: string
+  sourceName: string
+  sourcePath: string
+  outputName: string
+}
+
+const dataMappingPathPresets = [
+  'target.itemId',
+  'target.detailUrl',
+  'target.sourceUrl',
+  'details.shopName',
+  'details.detailTitle',
+  'details.category',
+  'skus.0.price',
+  'skus.0.颜色分类',
+  'skus.0.尺寸',
+  'itemId',
+  'detailUrl',
+  'shopName',
+  'detailTitle',
+  'price',
+  '颜色分类',
+  '尺寸',
+]
+
+function DataMappingListField({
+  value,
+  editorContext,
+  onChange,
+}: {
+  value: unknown
+  editorContext: ConfigEditorContext
+  onChange: (value: WorkflowNodeConfig[]) => void
+}) {
+  const rows = dataMappingRowsFromValue(value)
+  const sourceOptions = uniqueTextValues([...editorContext.dataColumns, ...dataMappingPathPresets.map(path => dataMappingLastPathSegment(path))])
+
+  function save(nextRows: DataMappingFieldRow[]) {
+    onChange(dataMappingConfigFromRows(nextRows))
+  }
+
+  function updateRow(rowId: string, patch: Partial<DataMappingFieldRow>) {
+    save(rows.map(row => row.id === rowId ? { ...row, ...patch } : row))
+  }
+
+  function deleteRow(rowId: string) {
+    save(rows.filter(row => row.id !== rowId))
+  }
+
+  return (
+    <div className="space-y-3">
+      <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
+        来源字段用于平铺表格或 SKU 展开结果；路径用于详情父子结构。输出字段名为空时会沿用来源字段或路径末级字段名。
+      </div>
+      {rows.length === 0 ? (
+        <div className="rounded-lg border border-dashed border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-3 py-4 text-center text-xs text-[var(--color-text-muted)]">
+          暂无字段映射；不配置时会原样输出来源数据。
+        </div>
+      ) : (
+        <div className="divide-y divide-[var(--color-border-muted)] rounded-lg border border-[var(--color-border-muted)]">
+          <div className="hidden gap-2 px-3 py-2 text-[11px] font-medium text-[var(--color-text-muted)] lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1fr)_72px]">
+            <div>来源字段</div>
+            <div>嵌套路径</div>
+            <div>输出字段名</div>
+            <div>操作</div>
+          </div>
+          {rows.map((row, index) => (
+            <div key={row.id} className="grid gap-2 px-3 py-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1fr)_72px]">
+              <FormItem label={`来源字段 ${index + 1}`}>
+                <ReferenceInputField
+                  value={row.sourceName}
+                  options={sourceOptions}
+                  placeholder="shopName / price"
+                  emptyText="暂无来源字段，可直接输入"
+                  onChange={next => updateRow(row.id, { sourceName: next })}
+                />
+              </FormItem>
+              <FormItem label="路径">
+                <div className="space-y-2">
+                  <Input value={row.sourcePath} placeholder="details.shopName / skus.0.price" onChange={event => updateRow(row.id, { sourcePath: event.target.value })} />
+                  <div className="flex max-h-16 flex-wrap gap-1 overflow-auto">
+                    {dataMappingPathPresets.slice(0, 12).map(path => (
+                      <button
+                        key={path}
+                        type="button"
+                        className={[
+                          'rounded-md border px-2 py-1 font-mono text-[11px] transition-colors',
+                          row.sourcePath === path
+                            ? 'border-[var(--color-accent)] bg-[var(--color-accent-muted)] text-[var(--color-accent)]'
+                            : 'border-[var(--color-border-muted)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)]',
+                        ].join(' ')}
+                        onClick={() => updateRow(row.id, { sourcePath: row.sourcePath === path ? '' : path })}
+                      >
+                        {path}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </FormItem>
+              <FormItem label="输出字段名">
+                <Input value={row.outputName} placeholder={row.sourceName || dataMappingLastPathSegment(row.sourcePath) || '输出字段'} onChange={event => updateRow(row.id, { outputName: event.target.value })} />
+              </FormItem>
+              <Button size="sm" variant="ghost" className="self-end text-red-500 hover:text-red-600" onClick={() => deleteRow(row.id)}>
+                <Trash2 className="h-3.5 w-3.5" />
+                删除
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="sm" variant="secondary" onClick={() => save([...rows, { id: makeShortID('mapping'), sourceName: '', sourcePath: '', outputName: '' }])}>
+          <Plus className="h-3.5 w-3.5" />
+          添加映射
+        </Button>
+        <Badge variant="default">路径优先；路径为空时读取来源字段</Badge>
+      </div>
     </div>
   )
 }
@@ -9658,11 +10831,15 @@ function StoragePanel({
   const storage = useMemo(() => resolveDesignerStorage(snapshot, run), [snapshot, run])
   const storageSeed = useMemo(() => {
     const rawVariables = recordFromUnknown(storage.variables)
+    const rawAllVariables = recordFromUnknown(storage.allVariables)
     return {
       variables: Object.keys(rawVariables).length > 0 ? rawVariables : definition.variables as Record<string, unknown>,
-      allVariables: recordFromUnknown(storage.allVariables),
+      allVariables: rawAllVariables,
       table: arrayFromUnknown(storage.table),
       loops: recordFromUnknown(storage.loops),
+      clickTargetPools: Object.keys(recordFromUnknown(storage.clickTargetPools)).length > 0 ? recordFromUnknown(storage.clickTargetPools) : recordFromUnknown(rawAllVariables.__clickTargetPools),
+      detailResults: arrayFromUnknown(storage.detailResults).length > 0 ? arrayFromUnknown(storage.detailResults) : arrayFromUnknown(rawAllVariables.__detailResults),
+      lastSkus: arrayFromUnknown(storage.lastSkus).length > 0 ? arrayFromUnknown(storage.lastSkus) : arrayFromUnknown(rawAllVariables.__lastSkus),
       workflows: recordFromUnknown(storage.workflows),
       notifications: arrayFromUnknown(storage.notifications),
       waitConnections: recordFromUnknown(storage.waitConnections),
@@ -9675,6 +10852,9 @@ function StoragePanel({
   const allVariables = storageSeed.allVariables
   const table = storageSeed.table
   const loops = storageSeed.loops
+  const clickTargetPools = storageSeed.clickTargetPools
+  const detailResults = storageSeed.detailResults
+  const lastSkus = storageSeed.lastSkus
   const workflows = storageSeed.workflows
   const notifications = storageSeed.notifications
   const waitConnections = storageSeed.waitConnections
@@ -9685,6 +10865,9 @@ function StoragePanel({
   const [variableRows, setVariableRows] = useState<StorageVariableRow[]>([])
   const [tableJson, setTableJson] = useState('[]')
   const [loopsJson, setLoopsJson] = useState('{}')
+  const [clickTargetPoolsJson, setClickTargetPoolsJson] = useState('{}')
+  const [detailResultsJson, setDetailResultsJson] = useState('[]')
+  const [lastSkusJson, setLastSkusJson] = useState('[]')
   const [workflowsJson, setWorkflowsJson] = useState('{}')
   const [notificationsJson, setNotificationsJson] = useState('[]')
   const [waitConnectionsJson, setWaitConnectionsJson] = useState('{}')
@@ -9705,26 +10888,35 @@ function StoragePanel({
     variables: variableRows.filter(row => row.key.trim()).length,
     table: storageEditorItemCount(tableJson, 'array'),
     loops: storageEditorItemCount(loopsJson, 'object'),
+    clickTargetPools: storageEditorItemCount(clickTargetPoolsJson, 'object'),
+    detailResults: storageEditorItemCount(detailResultsJson, 'array'),
+    lastSkus: storageEditorItemCount(lastSkusJson, 'array'),
     workflows: storageEditorItemCount(workflowsJson, 'object'),
     notifications: storageEditorItemCount(notificationsJson, 'array'),
     waitConnections: storageEditorItemCount(waitConnectionsJson, 'object'),
     globalData: storageEditorItemCount(globalDataJson, 'object'),
     credentials: storageEditorItemCount(credentialsJson, 'object'),
     dataColumns: storageEditorItemCount(dataColumnsJson, 'array'),
-  }), [credentialsJson, dataColumnsJson, globalDataJson, loopsJson, notificationsJson, tableJson, variableRows, waitConnectionsJson, workflowsJson])
+  }), [clickTargetPoolsJson, credentialsJson, dataColumnsJson, detailResultsJson, globalDataJson, lastSkusJson, loopsJson, notificationsJson, tableJson, variableRows, waitConnectionsJson, workflowsJson])
+  const clickTargetPoolSummary = useMemo(() => summarizeClickTargetPools(parseStorageJsonTextSafe(clickTargetPoolsJson, 'object')), [clickTargetPoolsJson])
+  const detailResultsSummary = useMemo(() => summarizeDetailResults(parseStorageJsonTextSafe(detailResultsJson, 'array')), [detailResultsJson])
+  const lastSkusSummary = useMemo(() => summarizeSkuRows(parseStorageJsonTextSafe(lastSkusJson, 'array')), [lastSkusJson])
   const storageDetails = useMemo(() => ({
     definitionVariables: { title: '定义变量', description: 'workflow definition.variables', value: definition.variables || {} },
     variables: { title: '运行变量', description: '当前运行变量，不含内部 __table 等专用区域', value: variables },
     allVariables: { title: '全部变量', description: '运行上下文中的全部变量视图', value: allVariables },
     table: { title: '表格行', description: 'variables.__table', value: table },
     loops: { title: '循环状态', description: 'variables.__loops', value: loops },
+    clickTargetPools: { title: '点击对象池', description: 'variables.__clickTargetPools，列表详情循环点击对象', value: clickTargetPools },
+    detailResults: { title: '详情结果', description: 'variables.__detailResults，商品父级 + skus 子数组', value: detailResults },
+    lastSkus: { title: 'SKU 结果', description: 'variables.__lastSkus，当前商品规格明细行', value: lastSkus },
     workflows: { title: '子流程结果', description: 'variables.__workflows', value: workflows },
     notifications: { title: '通知记录', description: 'variables.__notifications', value: notifications },
     waitConnections: { title: '等待连接', description: 'variables.__waitConnections', value: waitConnections },
     globalData: { title: '全局数据', description: 'variables.__globalData', value: globalData },
     credentials: { title: '凭据', description: 'variables.__credentials（展示时脱敏）', value: maskStorageCredentials(credentials) },
     dataColumns: { title: '数据列', description: 'variables.__dataColumns', value: dataColumns },
-  }), [allVariables, credentials, dataColumns, definition.variables, globalData, loops, notifications, table, variables, waitConnections, workflows])
+  }), [allVariables, clickTargetPools, credentials, dataColumns, definition.variables, detailResults, globalData, lastSkus, loops, notifications, table, variables, waitConnections, workflows])
   const selectedStorageDetail = selectedStorageDetailKey ? storageDetails[selectedStorageDetailKey] : null
 
   async function loadStorageVersions(showToast = false) {
@@ -9748,6 +10940,9 @@ function StoragePanel({
     setVariableRows(storageVariableRowsFromRecord(variables))
     setTableJson(formatStorageEditableJson(table))
     setLoopsJson(formatStorageEditableJson(loops))
+    setClickTargetPoolsJson(formatStorageEditableJson(clickTargetPools))
+    setDetailResultsJson(formatStorageEditableJson(detailResults))
+    setLastSkusJson(formatStorageEditableJson(lastSkus))
     setWorkflowsJson(formatStorageEditableJson(workflows))
     setNotificationsJson(formatStorageEditableJson(notifications))
     setWaitConnectionsJson(formatStorageEditableJson(waitConnections))
@@ -9821,6 +11016,15 @@ function StoragePanel({
       case 'loops':
         setLoopsJson('{}')
         break
+      case 'clickTargetPools':
+        setClickTargetPoolsJson('{}')
+        break
+      case 'detailResults':
+        setDetailResultsJson('[]')
+        break
+      case 'lastSkus':
+        setLastSkusJson('[]')
+        break
       case 'workflows':
         setWorkflowsJson('{}')
         break
@@ -9856,6 +11060,9 @@ function StoragePanel({
     setVariableRows([])
     setTableJson('[]')
     setLoopsJson('{}')
+    setClickTargetPoolsJson('{}')
+    setDetailResultsJson('[]')
+    setLastSkusJson('[]')
     setWorkflowsJson('{}')
     setNotificationsJson('[]')
     setWaitConnectionsJson('{}')
@@ -9871,6 +11078,9 @@ function StoragePanel({
       variables: storageVariablesFromRows(variableRows),
       table: parseStorageJsonText(tableJson, '数据表', 'array'),
       loops: parseStorageJsonText(loopsJson, '循环状态', 'object'),
+      clickTargetPools: parseStorageJsonText(clickTargetPoolsJson, '点击对象池', 'object'),
+      detailResults: parseStorageJsonText(detailResultsJson, '详情结果', 'array'),
+      lastSkus: parseStorageJsonText(lastSkusJson, 'SKU 结果', 'array'),
       workflows: parseStorageJsonText(workflowsJson, '子流程结果', 'object'),
       notifications: parseStorageJsonText(notificationsJson, '通知记录', 'array'),
       waitConnections: parseStorageJsonText(waitConnectionsJson, '等待连接', 'object'),
@@ -9885,6 +11095,9 @@ function StoragePanel({
     setVariableRows(storageVariableRowsFromRecord(recordFromUnknown(normalized.variables)))
     setTableJson(formatStorageEditableJson(arrayFromUnknown(normalized.table)))
     setLoopsJson(formatStorageEditableJson(recordFromUnknown(normalized.loops)))
+    setClickTargetPoolsJson(formatStorageEditableJson(recordFromUnknown(normalized.clickTargetPools)))
+    setDetailResultsJson(formatStorageEditableJson(arrayFromUnknown(normalized.detailResults)))
+    setLastSkusJson(formatStorageEditableJson(arrayFromUnknown(normalized.lastSkus)))
     setWorkflowsJson(formatStorageEditableJson(recordFromUnknown(normalized.workflows)))
     setNotificationsJson(formatStorageEditableJson(arrayFromUnknown(normalized.notifications)))
     setWaitConnectionsJson(formatStorageEditableJson(recordFromUnknown(normalized.waitConnections)))
@@ -10063,6 +11276,9 @@ function StoragePanel({
         <MetricPanel label="运行变量" value={String(storageMetricCounts.variables)} hint={`${Object.keys(allVariables).length} total`} icon={<Variable className="h-4 w-4" />} active={selectedStorageDetailKey === 'variables'} onClick={() => toggleStorageDetail('variables')} />
         <MetricPanel label="表格行" value={String(storageMetricCounts.table)} hint="variables.__table" icon={<Table2 className="h-4 w-4" />} active={selectedStorageDetailKey === 'table'} onClick={() => toggleStorageDetail('table')} />
         <MetricPanel label="循环状态" value={String(storageMetricCounts.loops)} hint="variables.__loops" icon={<Repeat2 className="h-4 w-4" />} active={selectedStorageDetailKey === 'loops'} onClick={() => toggleStorageDetail('loops')} />
+        <MetricPanel label="点击对象池" value={String(clickTargetPoolSummary.totalTargets)} hint={`${clickTargetPoolSummary.poolCount} 池 / 当前 ${clickTargetPoolSummary.currentIndex}/${clickTargetPoolSummary.totalTargets} / 失败 ${clickTargetPoolSummary.failed}`} icon={<MousePointer2 className="h-4 w-4" />} active={selectedStorageDetailKey === 'clickTargetPools'} onClick={() => toggleStorageDetail('clickTargetPools')} />
+        <MetricPanel label="详情结果" value={String(detailResultsSummary.itemCount)} hint={`${detailResultsSummary.skuCount} SKU / 禁用 ${detailResultsSummary.disabledCount}`} icon={<FileText className="h-4 w-4" />} active={selectedStorageDetailKey === 'detailResults'} onClick={() => toggleStorageDetail('detailResults')} />
+        <MetricPanel label="SKU 结果" value={String(lastSkusSummary.rowCount)} hint={`禁用 ${lastSkusSummary.disabledCount} / 字段 ${lastSkusSummary.fieldCount}`} icon={<Table2 className="h-4 w-4" />} active={selectedStorageDetailKey === 'lastSkus'} onClick={() => toggleStorageDetail('lastSkus')} />
         <MetricPanel label="子流程" value={String(storageMetricCounts.workflows)} hint="variables.__workflows" icon={<Workflow className="h-4 w-4" />} active={selectedStorageDetailKey === 'workflows'} onClick={() => toggleStorageDetail('workflows')} />
         <MetricPanel label="通知记录" value={String(storageMetricCounts.notifications)} hint="variables.__notifications" icon={<Bell className="h-4 w-4" />} active={selectedStorageDetailKey === 'notifications'} onClick={() => toggleStorageDetail('notifications')} />
         <MetricPanel label="等待连接" value={String(storageMetricCounts.waitConnections)} hint="variables.__waitConnections" icon={<Link2 className="h-4 w-4" />} active={selectedStorageDetailKey === 'waitConnections'} onClick={() => toggleStorageDetail('waitConnections')} />
@@ -10077,6 +11293,9 @@ function StoragePanel({
         variableRows={variableRows}
         tableJson={tableJson}
         loopsJson={loopsJson}
+        clickTargetPoolsJson={clickTargetPoolsJson}
+        detailResultsJson={detailResultsJson}
+        lastSkusJson={lastSkusJson}
         workflowsJson={workflowsJson}
         notificationsJson={notificationsJson}
         waitConnectionsJson={waitConnectionsJson}
@@ -10089,6 +11308,9 @@ function StoragePanel({
         onChangeJson={updateJsonEditor}
         setTableJson={setTableJson}
         setLoopsJson={setLoopsJson}
+        setClickTargetPoolsJson={setClickTargetPoolsJson}
+        setDetailResultsJson={setDetailResultsJson}
+        setLastSkusJson={setLastSkusJson}
         setWorkflowsJson={setWorkflowsJson}
         setNotificationsJson={setNotificationsJson}
         setWaitConnectionsJson={setWaitConnectionsJson}
@@ -10218,6 +11440,9 @@ function StorageEditorPanel({
   variableRows,
   tableJson,
   loopsJson,
+  clickTargetPoolsJson,
+  detailResultsJson,
+  lastSkusJson,
   workflowsJson,
   notificationsJson,
   waitConnectionsJson,
@@ -10230,6 +11455,9 @@ function StorageEditorPanel({
   onChangeJson,
   setTableJson,
   setLoopsJson,
+  setClickTargetPoolsJson,
+  setDetailResultsJson,
+  setLastSkusJson,
   setWorkflowsJson,
   setNotificationsJson,
   setWaitConnectionsJson,
@@ -10242,6 +11470,9 @@ function StorageEditorPanel({
   variableRows: StorageVariableRow[]
   tableJson: string
   loopsJson: string
+  clickTargetPoolsJson: string
+  detailResultsJson: string
+  lastSkusJson: string
   workflowsJson: string
   notificationsJson: string
   waitConnectionsJson: string
@@ -10254,6 +11485,9 @@ function StorageEditorPanel({
   onChangeJson: (setter: (value: string) => void, value: string) => void
   setTableJson: (value: string) => void
   setLoopsJson: (value: string) => void
+  setClickTargetPoolsJson: (value: string) => void
+  setDetailResultsJson: (value: string) => void
+  setLastSkusJson: (value: string) => void
   setWorkflowsJson: (value: string) => void
   setNotificationsJson: (value: string) => void
   setWaitConnectionsJson: (value: string) => void
@@ -10267,6 +11501,9 @@ function StorageEditorPanel({
   const editors = {
     table: <StorageEditableJsonPanel title="数据表" description="数组 JSON，写入 variables.__table" value={tableJson} onChange={value => onChangeJson(setTableJson, value)} />,
     loops: <StorageEditableJsonPanel title="循环状态" description="对象 JSON，写入 variables.__loops" value={loopsJson} onChange={value => onChangeJson(setLoopsJson, value)} />,
+    clickTargetPools: <StorageEditableJsonPanel title="点击对象池" description="对象 JSON，写入 variables.__clickTargetPools；用于详情页循环点击调试" value={clickTargetPoolsJson} onChange={value => onChangeJson(setClickTargetPoolsJson, value)} />,
+    detailResults: <StorageEditableJsonPanel title="详情结果" description="数组 JSON，写入 variables.__detailResults；商品父级字段和 skus 子数组" value={detailResultsJson} onChange={value => onChangeJson(setDetailResultsJson, value)} />,
+    lastSkus: <StorageEditableJsonPanel title="SKU 结果" description="数组 JSON，写入 variables.__lastSkus；当前商品规格组合明细" value={lastSkusJson} onChange={value => onChangeJson(setLastSkusJson, value)} />,
     workflows: <StorageEditableJsonPanel title="子流程结果" description="对象 JSON，写入 variables.__workflows" value={workflowsJson} onChange={value => onChangeJson(setWorkflowsJson, value)} />,
     notifications: <StorageEditableJsonPanel title="通知记录" description="数组 JSON，写入 variables.__notifications" value={notificationsJson} onChange={value => onChangeJson(setNotificationsJson, value)} />,
     waitConnections: <StorageEditableJsonPanel title="等待连接" description="对象 JSON，写入 variables.__waitConnections" value={waitConnectionsJson} onChange={value => onChangeJson(setWaitConnectionsJson, value)} />,
@@ -10293,6 +11530,9 @@ function StorageEditorPanel({
         <div className="space-y-3">
           {editors.table}
           {editors.loops}
+          {editors.clickTargetPools}
+          {editors.detailResults}
+          {editors.lastSkus}
           {editors.workflows}
           {editors.globalData}
           {editors.credentials}
@@ -12022,6 +13262,11 @@ function SelectorWriteBackPanel({
               <Select value={selectedTarget.key} onChange={event => onTargetChange(event.target.value)} options={targetOptions} />
             </FormItem>
           ) : null}
+          {selectedTarget.hint ? (
+            <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
+              {selectedTarget.hint}
+            </div>
+          ) : null}
           <div className="grid gap-2 sm:grid-cols-2">
             <Button size="sm" variant="secondary" onClick={() => onApplySelector('cssSelector')} disabled={!result.cssSelector}>
               <MousePointer2 className="h-3.5 w-3.5" />
@@ -12033,7 +13278,7 @@ function SelectorWriteBackPanel({
             </Button>
           </div>
           <div className="text-xs leading-5 text-[var(--color-text-muted)]">
-            回填后会更新节点的 selector 字段；选择 XPath 时同步把查找方式切到 XPath。
+            回填后会更新当前选择的配置字段；选择 XPath 时会同步写入对应查找方式。
           </div>
         </div>
       ) : (
@@ -13209,17 +14454,39 @@ function selectorApplyConfigPatch(
 ): WorkflowNodeConfig {
   const nextFindBy = kind === 'xpath' ? 'xpath' : 'cssSelector'
   const pick = selectorPickSnapshot(target, nextFindBy, selectorValue, result)
-  const patch: WorkflowNodeConfig = {
-    ...(target.patch || {}),
-    [target.key]: selectorValue,
+  const patch: WorkflowNodeConfig = target.apply
+    ? target.apply({ node, findBy: nextFindBy, selectorValue, result, repair, pick })
+    : target.keyPath
+      ? cloneConfig(node.config)
+      : { ...(target.patch || {}) }
+
+  if (!target.apply) {
+    if (target.keyPath?.[0] === 'dynamicCapture') {
+      patch.dynamicCapture = {
+        ...dynamicCaptureRecordFromValue(node.config.dynamicCapture),
+        ...recordFromUnknown(patch.dynamicCapture),
+      }
+    }
+    if (target.keyPath) {
+      setWorkflowConfigPathValue(patch, target.keyPath, selectorValue)
+    } else {
+      patch[target.key] = selectorValue
+    }
+    if (target.findByPath) {
+      setWorkflowConfigPathValue(patch, target.findByPath, nextFindBy)
+    } else if (target.findByKey) {
+      patch[target.findByKey] = nextFindBy
+    }
+  }
+
+  Object.assign(patch, {
     lastSelectorPick: pick,
     selectorCandidates: selectorCandidateSnapshots(result.selectorCandidates || []),
     selectorBoundingRect: cloneConfig(result.boundingRect || {}),
     selectorTarget: selectorTargetSnapshot(result),
     selectorCoordinateSpace: result.coordinateSpace || '',
     selectorStabilityScore: result.stabilityScore || 0,
-  }
-  if (target.findByKey) patch[target.findByKey] = nextFindBy
+  })
   if ((result.framePath || []).length > 0) patch.framePath = cloneConfig(result.framePath)
   if ((result.shadowPath || []).length > 0) patch.shadowPath = cloneConfig(result.shadowPath)
   if (Object.keys(result.selectorAction || {}).length > 0) patch.selectorAction = cloneConfig(result.selectorAction)
@@ -13229,6 +14496,25 @@ function selectorApplyConfigPatch(
     patch.selectorRepairHistory = selectorRepairHistory(node.config, record)
   }
   return patch
+}
+
+function setWorkflowConfigPathValue(root: WorkflowNodeConfig, path: Array<string | number>, value: unknown) {
+  if (path.length === 0) return
+  let current: any = root
+  path.forEach((segment, index) => {
+    const last = index === path.length - 1
+    if (last) {
+      current[segment] = value
+      return
+    }
+    const nextSegment = path[index + 1]
+    const currentValue = current[segment]
+    const nextValue = typeof nextSegment === 'number'
+      ? Array.isArray(currentValue) ? currentValue : []
+      : isPlainObject(currentValue) ? currentValue : {}
+    current[segment] = nextValue
+    current = nextValue
+  })
 }
 
 function selectorListFieldName(_result: ProtoRpaElementSelectorResult, index: number): string {
@@ -13733,6 +15019,9 @@ function resolveDesignerStorage(snapshot: ProtoRpaDesignerStorageSnapshot | null
     allVariables: variables,
     table: variables.__table,
     loops: variables.__loops,
+    clickTargetPools: variables.__clickTargetPools,
+    detailResults: variables.__detailResults,
+    lastSkus: variables.__lastSkus,
     workflows: variables.__workflows,
     notifications: variables.__notifications,
     waitConnections: variables.__waitConnections,
@@ -13816,10 +15105,22 @@ function normalizeStorageImportPayload(value: Record<string, unknown>): Record<s
   const variables = recordFromUnknown(value.variables)
   const allVariables = recordFromUnknown(value.allVariables)
   const fallbackVariables = Object.fromEntries(Object.entries(allVariables).filter(([key]) => !key.startsWith('__')))
+  const clickTargetPools = Object.keys(recordFromUnknown(value.clickTargetPools)).length > 0
+    ? recordFromUnknown(value.clickTargetPools)
+    : recordFromUnknown(allVariables.__clickTargetPools)
+  const detailResults = arrayFromUnknown(value.detailResults).length > 0
+    ? arrayFromUnknown(value.detailResults)
+    : arrayFromUnknown(allVariables.__detailResults)
+  const lastSkus = arrayFromUnknown(value.lastSkus).length > 0
+    ? arrayFromUnknown(value.lastSkus)
+    : arrayFromUnknown(allVariables.__lastSkus)
   return {
     variables: Object.keys(variables).length > 0 ? variables : fallbackVariables,
     table: arrayFromUnknown(value.table),
     loops: recordFromUnknown(value.loops),
+    clickTargetPools,
+    detailResults,
+    lastSkus,
     workflows: recordFromUnknown(value.workflows),
     notifications: arrayFromUnknown(value.notifications),
     waitConnections: recordFromUnknown(value.waitConnections),
@@ -13827,6 +15128,82 @@ function normalizeStorageImportPayload(value: Record<string, unknown>): Record<s
     credentials: recordFromUnknown(value.credentials),
     dataColumns: arrayFromUnknown(value.dataColumns),
   }
+}
+
+function parseStorageJsonTextSafe(value: string, kind: 'array' | 'object'): unknown[] | Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(value || (kind === 'array' ? '[]' : '{}')) as unknown
+    if (kind === 'array') return arrayFromUnknown(parsed)
+    return recordFromUnknown(parsed)
+  } catch {
+    return kind === 'array' ? [] : {}
+  }
+}
+
+function summarizeClickTargetPools(value: unknown): {
+  poolCount: number
+  totalTargets: number
+  currentIndex: number
+  pending: number
+  running: number
+  done: number
+  failed: number
+  skipped: number
+} {
+  const pools = recordFromUnknown(value)
+  const summary = {
+    poolCount: Object.keys(pools).length,
+    totalTargets: 0,
+    currentIndex: 0,
+    pending: 0,
+    running: 0,
+    done: 0,
+    failed: 0,
+    skipped: 0,
+  }
+  Object.values(pools).forEach(poolValue => {
+    const pool = recordFromUnknown(poolValue)
+    const targets = arrayFromUnknown(pool.targets)
+    const index = Math.max(0, Math.min(numberFromUnknown(pool.index, 0), targets.length))
+    summary.currentIndex += index
+    summary.totalTargets += targets.length
+    targets.forEach(targetValue => {
+      const status = stringFromUnknown(recordFromUnknown(targetValue).status).trim().toLowerCase() || 'pending'
+      if (status === 'running') summary.running += 1
+      else if (status === 'done' || status === 'clicked') summary.done += 1
+      else if (status === 'failed') summary.failed += 1
+      else if (status === 'skipped') summary.skipped += 1
+      else summary.pending += 1
+    })
+  })
+  return summary
+}
+
+function summarizeDetailResults(value: unknown): { itemCount: number; skuCount: number; disabledCount: number } {
+  const items = arrayFromUnknown(value)
+  let skuCount = 0
+  let disabledCount = 0
+  items.forEach(itemValue => {
+    const item = recordFromUnknown(itemValue)
+    const skus = arrayFromUnknown(item.skus)
+    skuCount += skus.length
+    skus.forEach(skuValue => {
+      if (configToBool(recordFromUnknown(skuValue).disabled)) disabledCount += 1
+    })
+  })
+  return { itemCount: items.length, skuCount, disabledCount }
+}
+
+function summarizeSkuRows(value: unknown): { rowCount: number; disabledCount: number; fieldCount: number } {
+  const rows = arrayFromUnknown(value)
+  const fields = new Set<string>()
+  let disabledCount = 0
+  rows.forEach(rowValue => {
+    const row = recordFromUnknown(rowValue)
+    Object.keys(row).forEach(key => fields.add(key))
+    if (configToBool(row.disabled)) disabledCount += 1
+  })
+  return { rowCount: rows.length, disabledCount, fieldCount: fields.size }
 }
 
 function parseStorageJsonValue(value: string, label: string): unknown {
@@ -13882,6 +15259,17 @@ function recordFromUnknown(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>
 }
 
+function dynamicCaptureRecordFromValue(value: unknown): WorkflowNodeConfig {
+  if (typeof value === 'string' && value.trim()) {
+    try {
+      return recordFromUnknown(JSON.parse(value))
+    } catch {
+      return {}
+    }
+  }
+  return { ...recordFromUnknown(value) }
+}
+
 function arrayFromUnknown(value: unknown): unknown[] {
   return Array.isArray(value) ? value : []
 }
@@ -13924,11 +15312,17 @@ function normalizeNode(value: unknown): WorkflowNode | null {
 
 function normalizeNodeConfigForType(type: RpaBlockType, config: WorkflowNodeConfig, rawConfig: WorkflowNodeConfig): WorkflowNodeConfig {
   if (type !== 'element-scroll') return config
-  if (configToText(rawConfig.scrollTarget).trim()) return config
+  const scrollStrategy = configToText(rawConfig.scrollStrategy || rawConfig.scrollMode).trim()
+  const withStrategy = scrollStrategy
+    ? { ...config, scrollStrategy: scrollStrategy === 'continuous' || scrollStrategy === 'controlled' || scrollStrategy === 'single' ? scrollStrategy : 'single' }
+    : configToBool(rawConfig.continuousScroll)
+      ? { ...config, scrollStrategy: 'continuous' }
+      : { ...config, scrollStrategy: configToText(config.scrollStrategy || 'single') || 'single' }
+  if (configToText(rawConfig.scrollTarget).trim()) return withStrategy
   const selector = configToText(config.selector).trim().toLowerCase()
   const pageSelectors = new Set(['', 'html', 'body', 'document', 'window', 'document.scrollingelement'])
   return {
-    ...config,
+    ...withStrategy,
     scrollTarget: pageSelectors.has(selector) ? 'page' : 'element',
   }
 }
@@ -14425,17 +15819,25 @@ function normalizeEdgePathStrategy(value: unknown): WorkflowEdgePathStrategy {
 }
 
 function defaultWorkflowEdgeType(sourceNode?: WorkflowNode, _targetNode?: WorkflowNode): WorkflowEdgeType {
-  if (sourceNode && controlFlowBlockTypes.has(sourceNode.type)) {
+  if (workflowNodeUsesControlFlowPorts(sourceNode)) {
     return 'condition-true'
   }
   return 'normal'
 }
 
 function workflowNodeOutputPortY(node: WorkflowNode, edgeType?: WorkflowEdgeType): number {
-  if (!controlFlowBlockTypes.has(node.type)) return workflowNodePortY
+  if (!workflowNodeUsesControlFlowPorts(node)) return workflowNodePortY
   if (edgeType === 'condition-false' || edgeType === 'fallback') return workflowNodeControlFalsePortY
   if (edgeType === 'condition-true') return workflowNodeControlTruePortY
   return workflowNodePortY
+}
+
+function workflowNodeUsesControlFlowPorts(node?: WorkflowNode | null): boolean {
+  if (!node) return false
+  if (controlFlowBlockTypes.has(node.type)) return true
+  if (node.type !== 'event-click') return false
+  const clickMode = String(node.config?.clickMode || node.config?.mode || node.config?.listClickMode || '').trim().toLowerCase()
+  return ['loop', 'loop-target', 'loop-targets', 'target-loop', 'list-loop'].includes(clickMode)
 }
 
 function edgePathD(edge: Pick<RenderedEdge, 'startX' | 'startY' | 'endX' | 'endY' | 'midX' | 'pathStrategy'>): string {
@@ -14833,6 +16235,485 @@ function parseJsonConfigValue(value: string): unknown {
   }
 }
 
+function detailMergeConfigFromValue(value: unknown): WorkflowNodeConfig {
+  const parsed = typeof value === 'string' && value.trim() ? parseJsonConfigValue(value) : value
+  return { ...recordFromUnknown(parsed) }
+}
+
+function detailMergeBoolValue(value: unknown, fallback: boolean): boolean {
+  if (value === undefined || value === null || value === '') return fallback
+  return configToBool(value)
+}
+
+function detailMergeFirstConfiguredValue(...values: unknown[]): unknown {
+  for (const value of values) {
+    if (value === undefined || value === null) continue
+    if (typeof value === 'string' && !value.trim()) continue
+    if (Array.isArray(value) && value.length === 0) continue
+    if (isPlainObject(value) && Object.keys(value).length === 0) continue
+    return value
+  }
+  return undefined
+}
+
+function detailMergeFieldRowsFromValue(value: unknown): DetailMergeFieldRow[] {
+  const parsed = typeof value === 'string' && value.trim() ? parseJsonConfigValue(value) : value
+  if (Array.isArray(parsed)) {
+    return parsed.map((item, index) => {
+      const row = recordFromUnknown(item)
+      const name = configToText(row.name || row.field || row.key || row.dataColumn || row.columnId)
+      return {
+        id: configToText(row.id) || detailMergeStableRowId(name, index),
+        name,
+        value: configToText(row.value),
+      }
+    })
+  }
+  const record = recordFromUnknown(parsed)
+  return Object.entries(record).map(([name, item], index) => ({
+    id: detailMergeStableRowId(name, index),
+    name,
+    value: configToText(item),
+  }))
+}
+
+function detailMergeStableRowId(name: string, index: number): string {
+  return `detail-field-${index + 1}-${sanitizeFileSegment(name || 'blank')}`
+}
+
+function detailMergeListFromRows(rows: DetailMergeFieldRow[]): WorkflowNodeConfig[] {
+  return rows.map(row => ({
+    id: row.id || makeShortID('detail-field'),
+    name: row.name,
+    value: parseJsonConfigValue(row.value),
+  }))
+}
+
+function cleanDetailMergeConfig(config: WorkflowNodeConfig): WorkflowNodeConfig {
+  const out: WorkflowNodeConfig = {}
+  Object.entries(config).forEach(([key, value]) => {
+    if (['parent', 'parentFields', 'detailFields', 'product', 'productFields', 'skuVariable', 'rowsVariable', 'appendMode', 'mergeRowInto'].includes(key)) return
+    if (value === undefined || value === null) return
+    if (typeof value === 'string' && value.trim() === '') return
+    if (Array.isArray(value) && value.length === 0) return
+    if (isPlainObject(value) && Object.keys(value).length === 0) return
+    out[key] = value
+  })
+  return out
+}
+
+function dataMappingRowsFromValue(value: unknown): DataMappingFieldRow[] {
+  return configArray<unknown>(value).flatMap((item, index) => {
+    const row = recordFromUnknown(item)
+    const sourceName = configToText(row.name || row.source || row.sourceName)
+    const sourcePath = configToText(row.path || row.dataPath || row.sourcePath)
+    const directOutputName = configToText(row.outputName || row.destination || row.destinationName || row.destName || row.targetName)
+    const destinations = configArray<unknown>(row.destinations).map(destination => recordFromUnknown(destination))
+    if (destinations.length === 0) {
+      return [{
+        id: configToText(row.id) || dataMappingStableRowId(sourceName, sourcePath, directOutputName, index),
+        sourceName,
+        sourcePath,
+        outputName: directOutputName,
+      }]
+    }
+    return destinations.map((destination, destinationIndex) => {
+      const outputName = configToText(destination.name || destination.destination || destination.destName || directOutputName)
+      return {
+        id: configToText(row.id) || dataMappingStableRowId(sourceName, sourcePath, outputName, index + destinationIndex),
+        sourceName,
+        sourcePath,
+        outputName,
+      }
+    })
+  })
+}
+
+function dataMappingConfigFromRows(rows: DataMappingFieldRow[]): WorkflowNodeConfig[] {
+  return rows.map(row => {
+    const sourceName = row.sourceName.trim()
+    const sourcePath = row.sourcePath.trim()
+    const outputName = row.outputName.trim()
+    const fallbackName = sourceName || dataMappingLastPathSegment(sourcePath) || outputName
+    const config: WorkflowNodeConfig = {
+      id: row.id || makeShortID('mapping'),
+      name: fallbackName,
+    }
+    if (sourcePath) config.path = sourcePath
+    if (outputName) {
+      config.outputName = outputName
+      config.destinations = [{ name: outputName }]
+    }
+    return config
+  })
+}
+
+function dataMappingStableRowId(sourceName: string, sourcePath: string, outputName: string, index: number): string {
+  return `mapping-${index + 1}-${sanitizeFileSegment(outputName || sourceName || sourcePath || 'blank')}`
+}
+
+function dataMappingLastPathSegment(path: string): string {
+  const parts = path.split('.').map(part => part.trim()).filter(Boolean)
+  for (let index = parts.length - 1; index >= 0; index -= 1) {
+    if (!/^\d+$/.test(parts[index])) return parts[index]
+  }
+  return ''
+}
+
+function exportFieldMappingRowsFromValue(value: unknown): ExportFieldMappingRow[] {
+  const parsed = typeof value === 'string' && value.trim() ? parseJsonConfigValue(value) : value
+  if (Array.isArray(parsed)) {
+    return parsed.map((item, index) => {
+      const row = recordFromUnknown(item)
+      const source = configToText(row.source || row.from || row.key || row.name || row.field)
+      const target = configToText(row.target || row.to || row.label || row.exportName || row.title)
+      return {
+        id: configToText(row.id) || exportFieldMappingStableRowId(source, target, index),
+        source,
+        target,
+        enabled: !exportFieldMappingRecordDisabled(row),
+      }
+    })
+  }
+  const record = recordFromUnknown(parsed)
+  if (Object.keys(record).length > 0) {
+    return Object.entries(record).map(([source, item], index) => {
+      const nested = recordFromUnknown(item)
+      const target = Object.keys(nested).length > 0
+        ? configToText(nested.target || nested.to || nested.label || nested.name)
+        : configToText(item)
+      return {
+        id: exportFieldMappingStableRowId(source, target, index),
+        source,
+        target,
+        enabled: Object.keys(nested).length === 0 ? true : !exportFieldMappingRecordDisabled(nested),
+      }
+    })
+  }
+  if (typeof parsed === 'string' && parsed.trim()) {
+    return parsed.split(/[\r\n,]+/).flatMap((line, index) => {
+      const text = line.trim()
+      if (!text) return []
+      const match = text.match(/^(.+?)\s*(?:=>|:|=)\s*(.+)$/)
+      if (!match) return []
+      const source = match[1].trim()
+      const target = match[2].trim()
+      return [{ id: exportFieldMappingStableRowId(source, target, index), source, target, enabled: true }]
+    })
+  }
+  return []
+}
+
+function exportFieldMappingsConfigFromRows(rows: ExportFieldMappingRow[]): WorkflowNodeConfig[] {
+  return rows.map(row => ({
+    id: row.id || makeShortID('export-field'),
+    source: row.source,
+    target: row.target,
+    enabled: row.enabled,
+  }))
+}
+
+function exportFieldMappingStableRowId(source: string, target: string, index: number): string {
+  return `export-field-${index + 1}-${sanitizeFileSegment(source || target || 'blank')}`
+}
+
+function exportFieldMappingRecordDisabled(record: Record<string, unknown>): boolean {
+  if (Object.prototype.hasOwnProperty.call(record, 'enabled') && !configToBool(record.enabled)) return true
+  if (Object.prototype.hasOwnProperty.call(record, 'export') && !configToBool(record.export)) return true
+  if (Object.prototype.hasOwnProperty.call(record, 'include') && !configToBool(record.include)) return true
+  if (configToBool(record.disabled) || configToBool(record.exclude)) return true
+  return false
+}
+
+function buildDesignerExportPreview(config: WorkflowNodeConfig, previewContext?: ExportPreviewRuntimeContext): DesignerExportPreview {
+  const type = normalizeDesignerLogExportFormat(configToText(config.type || 'json'))
+  const source = configToText(config.dataToExport || 'data-columns') || 'data-columns'
+  const previewRows = clamp(numberFromUnknown(config.previewRows, 5), 1, 50)
+  const storage = previewContext?.storage || {}
+  let payload = designerExportPayload(config, storage)
+  payload = applyDesignerExportFieldExclusions(payload, exportFieldMappingRowsFromValue(config.fieldMappings))
+  payload = applyDesignerExportFieldMappings(payload, designerExportFieldMappingMap(config.fieldMappings))
+
+  if (type === 'csv') {
+    const rows = designerExportCsvRows(payload, config)
+    const headers = rows[0] || ['value']
+    const bodyRows = rows.slice(1, previewRows + 1)
+    return {
+      type,
+      source,
+      previewRows,
+      rowCount: Math.max(rows.length - 1, 0),
+      headers,
+      rows: bodyRows,
+      items: bodyRows.map(row => Object.fromEntries(headers.map((header, index) => [header, row[index] || '']))),
+      payload,
+      empty: designerExportPayloadEmpty(payload) || rows.length <= 1,
+    }
+  }
+
+  const items = designerExportDataItemsFromValue(payload)
+  return {
+    type,
+    source,
+    previewRows,
+    rowCount: items.length,
+    headers: [],
+    rows: [],
+    items: items.slice(0, previewRows),
+    payload,
+    empty: designerExportPayloadEmpty(payload) || items.length === 0,
+  }
+}
+
+function designerExportPayload(config: WorkflowNodeConfig, storage: Record<string, unknown>): unknown {
+  const source = configToText(config.dataToExport || 'data-columns') || 'data-columns'
+  const variables = recordFromUnknown(storage.variables)
+  const allVariables = recordFromUnknown(storage.allVariables)
+  if (source === 'data-columns' || source === 'table') {
+    const table = arrayFromUnknown(storage.table)
+    if (table.length > 0) return table
+    const variableName = configToText(config.variableName)
+    if (variableName) return allVariables[variableName] ?? variables[variableName] ?? []
+    return []
+  }
+  if (source === 'detail-results' || source === 'details' || source === 'ecommerce-detail-results') {
+    const detailResults = arrayFromUnknown(storage.detailResults).length > 0
+      ? arrayFromUnknown(storage.detailResults)
+      : arrayFromUnknown(allVariables.__detailResults)
+    const fallback = detailResults.length > 0 ? detailResults : arrayFromUnknown(storage.lastSkus).length > 0
+      ? [{ skus: arrayFromUnknown(storage.lastSkus) }]
+      : []
+    const lastDetail = recordFromUnknown(allVariables.__lastDetailResult)
+    const items = fallback.length > 0 ? fallback : Object.keys(lastDetail).length > 0 ? [lastDetail] : []
+    return items.map(item => normalizeDesignerExportDetailResult(item)).filter(item => Object.keys(item).length > 0)
+  }
+  if (source === 'variable') {
+    const variableName = configToText(config.variableName)
+    if (!variableName) return undefined
+    return allVariables[variableName] ?? variables[variableName]
+  }
+  if (source === 'workflow') {
+    const workflows = recordFromUnknown(storage.workflows)
+    const workflowResults = Object.keys(workflows).length > 0 ? workflows : recordFromUnknown(allVariables.__workflows)
+    const refKey = configToText(config.refKey)
+    return refKey ? workflowResults[refKey] : workflowResults
+  }
+  return []
+}
+
+function normalizeDesignerExportDetailResult(value: unknown): Record<string, unknown> {
+  const raw = recordFromUnknown(value)
+  if (Object.keys(raw).length === 0) return {}
+  const product: Record<string, unknown> = {}
+  const target = recordFromUnknown(raw.target)
+  Object.entries(target).forEach(([key, item]) => {
+    if (key === 'text' || key === 'title') {
+      if (product.listTitle === undefined) product.listTitle = item
+    } else if (key === 'href' || key === 'url' || key === 'normalizedUrl') {
+      if (product.detailUrl === undefined) product.detailUrl = item
+    } else if (key === 'rowIndex') {
+      if (product.sourceRowIndex === undefined) product.sourceRowIndex = item
+    } else if (!['boundingRect', 'itemBoundingRect', 'selector', 'targetSelector', 'status'].includes(key)) {
+      if (product[key] === undefined) product[key] = item
+    }
+  })
+  Object.entries(raw).forEach(([key, item]) => {
+    if (['target', 'details', 'skus', 'rows'].includes(key)) return
+    product[key] = item
+  })
+  Object.entries(recordFromUnknown(raw.details)).forEach(([key, item]) => {
+    product[key] = item
+  })
+  const skus = designerRowsFromUnknown(raw.skus).length > 0 ? designerRowsFromUnknown(raw.skus) : designerRowsFromUnknown(raw.rows)
+  product.skus = skus
+  return product
+}
+
+function designerRowsFromUnknown(value: unknown): Record<string, unknown>[] {
+  return arrayFromUnknown(value).map(item => recordFromUnknown(item)).filter(item => Object.keys(item).length > 0)
+}
+
+function applyDesignerExportFieldExclusions(value: unknown, rows: ExportFieldMappingRow[]): unknown {
+  const excluded = new Set(rows.filter(row => !row.enabled).map(row => row.source.trim()).filter(Boolean))
+  if (excluded.size === 0) return value
+  return applyDesignerExportFieldExclusionSet(value, excluded)
+}
+
+function applyDesignerExportFieldExclusionSet(value: unknown, excluded: Set<string>): unknown {
+  if (Array.isArray(value)) return value.map(item => applyDesignerExportFieldExclusionSet(item, excluded))
+  if (!isPlainObject(value)) return value
+  const out: Record<string, unknown> = {}
+  Object.entries(value).forEach(([key, item]) => {
+    if (excluded.has(key.trim())) return
+    out[key] = applyDesignerExportFieldExclusionSet(item, excluded)
+  })
+  return out
+}
+
+function designerExportFieldMappingMap(value: unknown): Record<string, string> {
+  const out: Record<string, string> = {}
+  exportFieldMappingRowsFromValue(value).forEach(row => {
+    const source = row.source.trim()
+    const target = row.target.trim()
+    if (row.enabled && source && target) out[source] = target
+  })
+  return out
+}
+
+function applyDesignerExportFieldMappings(value: unknown, mappings: Record<string, string>): unknown {
+  if (Object.keys(mappings).length === 0) return value
+  if (Array.isArray(value)) return value.map(item => applyDesignerExportFieldMappings(item, mappings))
+  if (!isPlainObject(value)) return value
+  const out: Record<string, unknown> = {}
+  Object.entries(value).forEach(([key, item]) => {
+    out[mappings[key] || key] = applyDesignerExportFieldMappings(item, mappings)
+  })
+  return out
+}
+
+function designerExportDataItemsFromValue(value: unknown): unknown[] {
+  if (value === undefined || value === null) return []
+  if (Array.isArray(value)) return value
+  if (isPlainObject(value)) {
+    return Object.keys(value).sort((left, right) => left.localeCompare(right)).map(key => ({ key, value: value[key] }))
+  }
+  if (typeof value === 'string') {
+    const parsed = value.trim() && (value.trim().startsWith('{') || value.trim().startsWith('[')) ? parseJsonConfigValue(value) : value
+    if (parsed !== value) return designerExportDataItemsFromValue(parsed)
+    const lines = value.split(/[\r\n]+/).map(line => line.trim()).filter(Boolean)
+    return lines.length > 0 ? lines : value ? [value] : []
+  }
+  return [value]
+}
+
+function designerExportCsvRows(payload: unknown, config: WorkflowNodeConfig): string[][] {
+  let items = designerExportDataItemsFromValue(payload)
+  const flatDetailRows = flattenDesignerDetailResultsForCsv(items)
+  if (flatDetailRows.length > 0) items = flatDetailRows
+  if (items.length === 0) return [['value']]
+  const mapRows = items.map(item => recordFromUnknown(item))
+  const hasMap = mapRows.some(row => Object.keys(row).length > 0)
+  if (!hasMap) return [['value'], ...items.map(item => [designerExportComparableString(item)])]
+  const headers = designerOrderCsvHeaders(uniqueTextValues(mapRows.flatMap(row => Object.keys(row))), designerExportFieldOrder(config))
+  return [
+    headers,
+    ...items.map(item => {
+      const row = recordFromUnknown(item)
+      return headers.map(header => designerExportComparableString(row[header]))
+    }),
+  ]
+}
+
+function flattenDesignerDetailResultsForCsv(items: unknown[]): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = []
+  let detected = false
+  items.forEach(item => {
+    const raw = recordFromUnknown(item)
+    if (Object.keys(raw).length === 0) return
+    const hasDetailShape = Object.keys(recordFromUnknown(raw.details)).length > 0
+      || Object.keys(recordFromUnknown(raw.target)).length > 0
+      || arrayFromUnknown(raw.skus).length > 0
+      || arrayFromUnknown(raw.rows).length > 0
+    if (!hasDetailShape) return
+    detected = true
+    const product = normalizeDesignerExportDetailResult(raw)
+    const skus = designerRowsFromUnknown(product.skus)
+    delete product.skus
+    if (skus.length === 0) {
+      out.push(designerFlattenMapForCsv(product))
+      return
+    }
+    skus.forEach(sku => {
+      out.push({
+        ...designerFlattenMapForCsv(product),
+        ...designerFlattenMapForCsv(sku),
+      })
+    })
+  })
+  return detected ? out : []
+}
+
+function designerFlattenMapForCsv(input: Record<string, unknown>, prefix = ''): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  Object.entries(input).forEach(([key, value]) => {
+    const trimmedKey = key.trim()
+    if (!trimmedKey || trimmedKey.startsWith('__')) return
+    const nextKey = prefix ? `${prefix}.${trimmedKey}` : trimmedKey
+    if (isPlainObject(value)) {
+      Object.assign(out, designerFlattenMapForCsv(value, nextKey))
+      return
+    }
+    out[nextKey] = value
+  })
+  return out
+}
+
+function designerExportFieldOrder(config: WorkflowNodeConfig): string[] {
+  const raw = configStringList(config.fieldOrder)
+  const mappings = designerExportFieldMappingMap(config.fieldMappings)
+  const seen = new Set<string>()
+  const out: string[] = []
+  raw.forEach(item => {
+    const field = (mappings[item] || item).trim()
+    if (!field || seen.has(field)) return
+    seen.add(field)
+    out.push(field)
+  })
+  return out
+}
+
+function configStringList(value: unknown): string[] {
+  const parsed = typeof value === 'string' && value.trim() ? parseJsonConfigValue(value) : value
+  if (Array.isArray(parsed)) return parsed.map(item => configToText(item)).filter(Boolean)
+  if (typeof parsed === 'string') return parsed.split(/[\r\n,]+/).map(item => item.trim()).filter(Boolean)
+  return []
+}
+
+function designerOrderCsvHeaders(headers: string[], fieldOrder: string[]): string[] {
+  const headerSet = new Set(headers)
+  const used = new Set<string>()
+  const ordered: string[] = []
+  fieldOrder.forEach(field => {
+    if (!headerSet.has(field) || used.has(field)) return
+    ordered.push(field)
+    used.add(field)
+  })
+  return [...ordered, ...headers.filter(header => !used.has(header)).sort((left, right) => left.localeCompare(right))]
+}
+
+function designerExportComparableString(value: unknown): string {
+  if (value === undefined || value === null) return ''
+  if (typeof value === 'string') return value
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  try {
+    return JSON.stringify(value)
+  } catch {
+    return String(value)
+  }
+}
+
+function designerExportPlainText(value: unknown): string {
+  if (typeof value === 'string') return value
+  if (Array.isArray(value)) return value.map(item => designerExportComparableString(item)).join('\n')
+  return designerExportComparableString(value)
+}
+
+function designerExportPayloadEmpty(value: unknown): boolean {
+  if (value === undefined || value === null) return true
+  if (typeof value === 'string') return value.trim() === ''
+  if (Array.isArray(value)) return value.length === 0
+  if (isPlainObject(value)) return Object.keys(value).length === 0
+  return false
+}
+
+function designerExportSourceText(value: string): string {
+  return dataToExportOptions.find(option => option.value === value)?.label || value || '数据列'
+}
+
+function designerExportTypeText(value: DesignerExportFormat): string {
+  return dataExportOptions.find(option => option.value === value)?.label || value
+}
+
 function parseNumberConfigValue(value: string, field: ConfigFieldDefinition): number | string {
   if (value === '') return ''
   const numeric = Number(value)
@@ -14840,6 +16721,20 @@ function parseNumberConfigValue(value: string, field: ConfigFieldDefinition): nu
   const min = typeof field.min === 'number' ? field.min : -Number.MAX_SAFE_INTEGER
   const max = typeof field.max === 'number' ? field.max : Number.MAX_SAFE_INTEGER
   return clamp(numeric, min, max)
+}
+
+function configFieldSupportsRuntimeTemplate(field: ConfigFieldDefinition): boolean {
+  const key = field.key.toLowerCase()
+  if (['variableName', 'varSourceName', 'dataColumn', 'extraRowDataColumn', 'poolId', 'loopId'].includes(field.key)) return false
+  return ['url', 'selector', 'pattern', 'value', 'text', 'body', 'path', 'query', 'title', 'message', 'filename', 'file', 'href'].some(part => key.includes(part))
+}
+
+function appendTemplateToken(value: string, token: string): string {
+  const text = value || ''
+  if (!text.trim()) return token
+  if (text.includes(token)) return text
+  const needsSpace = !/\s$/.test(text) && !/[./?&=#:[({'"-]$/.test(text)
+  return `${text}${needsSpace ? ' ' : ''}${token}`
 }
 
 function inferConfigFieldKind(key: string, value: unknown): ConfigFieldKind {
@@ -14881,6 +16776,7 @@ function createConfigEditorContext(definition?: WorkflowDefinition, activeNode?:
   Object.keys(definition?.variables || {}).forEach(key => {
     if (key && !key.startsWith('__')) variableNames.add(key)
   })
+  rpaRuntimeVariableNameOptions().forEach(name => variableNames.add(name))
   addDataColumnsFromUnknown(dataColumns, (definition?.variables as Record<string, unknown> | undefined)?.__dataColumns)
 
   nodes.forEach(node => {
@@ -14916,7 +16812,39 @@ function createConfigEditorContext(definition?: WorkflowDefinition, activeNode?:
       value: node.id,
       label: `${node.label || blockTemplateFor(node.type).label}${activeNode?.id === node.id ? ' / 当前' : ''}`,
     })),
+    templateTokens: runtimeTemplateTokenOptions(),
   }
+}
+
+function runtimeTemplateTokenOptions(): ConfigFieldOption[] {
+  return [
+    { value: '{{last.currentTarget.href}}', label: '上一步当前点击对象 href' },
+    { value: '{{last.currentTarget.detailUrl}}', label: '上一步当前点击对象详情 URL' },
+    { value: '{{last.currentTarget.itemId}}', label: '上一步当前点击对象 itemId' },
+    { value: '{{last.currentTarget.skuId}}', label: '上一步当前点击对象 skuId' },
+    { value: '{{last.currentTarget.selector}}', label: '上一步当前点击对象列表项 selector' },
+    { value: '{{last.currentTarget.targetSelector}}', label: '上一步当前点击目标 selector' },
+    { value: '{{last.detailTargetId}}', label: '上一步详情标签页 targetId' },
+    { value: '{{last.sourceTargetId}}', label: '上一步来源标签页 targetId' },
+    { value: '{{variables.__lastClickTarget.href}}', label: '变量：当前点击对象 href' },
+    { value: '{{variables.__lastClickTarget.itemId}}', label: '变量：当前点击对象 itemId' },
+    { value: '{{variables.__clickTargetPools}}', label: '变量：点击对象池' },
+    { value: '{{variables.__detailResults}}', label: '变量：全部详情结果' },
+    { value: '{{variables.__lastSkus}}', label: '变量：当前商品 SKU 行' },
+    { value: '{{loopData.data}}', label: '当前循环数据项' },
+  ]
+}
+
+function rpaRuntimeVariableNameOptions(): string[] {
+  return [
+    '__lastClickTarget',
+    '__clickTargetPools',
+    '__lastDetail',
+    '__lastSkus',
+    '__lastDetailResult',
+    '__detailResults',
+    '__table',
+  ]
 }
 
 function addSetValue(target: Set<string>, value: unknown) {
@@ -15347,6 +17275,10 @@ function stringifyConfigValue(value: unknown): string {
 function selectorWriteTargetsForNode(node: WorkflowNode | null): SelectorWriteTarget[] {
   if (!node) return []
   const targets: SelectorWriteTarget[] = []
+  const isDynamicGetText = node.type === 'get-text' && configToText(node.config.captureMode || '').trim() === 'dynamic'
+  if (isDynamicGetText) {
+    targets.push(...dynamicCaptureSelectorWriteTargets(node))
+  }
   const findByKey = 'findBy' in node.config ? 'findBy' : undefined
   const selectorPatch: Record<string, WorkflowNodeConfig> = {
     'take-screenshot': { type: 'element' },
@@ -15382,6 +17314,121 @@ function selectorWriteTargetsForNode(node: WorkflowNode | null): SelectorWriteTa
   }
 
   return targets
+}
+
+function dynamicCaptureSelectorWriteTargets(node: WorkflowNode): SelectorWriteTarget[] {
+  const config = dynamicCaptureRecordFromValue(node.config.dynamicCapture)
+  const actionGroups = configArray<unknown>(config.actionGroups).map(group => recordFromUnknown(group))
+  const captureFields = configArray<unknown>(config.captureFields).map(field => recordFromUnknown(field))
+  const targets: SelectorWriteTarget[] = []
+
+  targets.push({
+    key: 'dynamicCapture.actionGroups.append.optionSelector',
+    label: '新增规格组：选项选择器',
+    hint: '没有预先添加规格组时，可直接用当前拾取结果创建一组可点击规格。',
+    apply: ({ node: sourceNode, findBy, selectorValue }) => {
+      const nextConfig = cloneConfig(sourceNode.config)
+      const dynamicConfig = dynamicCaptureRecordFromValue(sourceNode.config.dynamicCapture)
+      const nextGroups = configArray<unknown>(dynamicConfig.actionGroups).map(group => recordFromUnknown(group))
+      const index = nextGroups.length + 1
+      nextGroups.push({
+        enabled: true,
+        name: `规格组 ${index}`,
+        key: `option${index}`,
+        groupFindBy: findBy,
+        groupSelector: '',
+        optionFindBy: findBy,
+        optionSelector: selectorValue,
+        valueAttribute: '',
+        disabledSelector: '',
+        includeHidden: false,
+        optional: false,
+      })
+      nextConfig.dynamicCapture = { ...dynamicConfig, actionGroups: nextGroups }
+      return nextConfig
+    },
+  })
+  actionGroups.forEach((group, index) => {
+    const name = configToText(group.name || group.key || `规格组 ${index + 1}`)
+    targets.push(
+      {
+        key: `dynamicCapture.actionGroups.${index}.groupSelector`,
+        label: `${name}：组范围选择器`,
+        keyPath: ['dynamicCapture', 'actionGroups', index, 'groupSelector'],
+        findByPath: ['dynamicCapture', 'actionGroups', index, 'groupFindBy'],
+        hint: '可选。用于把颜色、尺寸等选项限制在某个容器内。',
+      },
+      {
+        key: `dynamicCapture.actionGroups.${index}.optionSelector`,
+        label: `${name}：选项选择器`,
+        keyPath: ['dynamicCapture', 'actionGroups', index, 'optionSelector'],
+        findByPath: ['dynamicCapture', 'actionGroups', index, 'optionFindBy'],
+        hint: '规格按钮 selector，例如颜色按钮或尺寸按钮。',
+      },
+      {
+        key: `dynamicCapture.actionGroups.${index}.disabledSelector`,
+        label: `${name}：禁用选项选择器`,
+        keyPath: ['dynamicCapture', 'actionGroups', index, 'disabledSelector'],
+        findByPath: ['dynamicCapture', 'actionGroups', index, 'optionFindBy'],
+        hint: '用于识别不可选规格，例如 disabled、售罄、置灰选项。',
+      },
+    )
+  })
+
+  captureFields.forEach((field, index) => {
+    const name = configToText(field.name || field.dataColumn || field.key || `字段 ${index + 1}`)
+    targets.push({
+      key: `dynamicCapture.captureFields.${index}.selector`,
+      label: `${name}：字段选择器`,
+      keyPath: ['dynamicCapture', 'captureFields', index, 'selector'],
+      findByPath: ['dynamicCapture', 'captureFields', index, 'findBy'],
+      hint: '用于采集价格、库存、SKU ID、图片等详情字段。',
+    })
+  })
+
+  targets.push(
+    dynamicCaptureAppendFieldWriteTarget('price', '新增价格字段', '价格字段通常用于 SKU 组合后的价格。'),
+    dynamicCaptureAppendFieldWriteTarget('stockStatus', '新增库存字段', '库存字段通常用于记录有货、缺货、售罄等状态。'),
+  )
+  targets.push({
+    key: 'dynamicCapture.waitForChangeSelector',
+    label: '联动等待变化选择器',
+    keyPath: ['dynamicCapture', 'waitForChangeSelector'],
+    findByPath: ['dynamicCapture', 'waitForChangeFindBy'],
+    hint: '用于点击规格后等待价格、库存或图片区域变化。',
+  })
+
+  return targets
+}
+
+function dynamicCaptureAppendFieldWriteTarget(name: string, label: string, hint: string): SelectorWriteTarget {
+  return {
+    key: `dynamicCapture.captureFields.append.${name}`,
+    label,
+    hint,
+    apply: ({ node, findBy, selectorValue }) => {
+      const nextConfig = cloneConfig(node.config)
+      const dynamicConfig = dynamicCaptureRecordFromValue(node.config.dynamicCapture)
+      const nextFields = configArray<unknown>(dynamicConfig.captureFields).map(field => recordFromUnknown(field))
+      const existingIndex = nextFields.findIndex(field => configToText(field.name || field.dataColumn || field.key).trim() === name)
+      const patch = {
+        enabled: true,
+        name,
+        selector: selectorValue,
+        findBy,
+        source: 'text',
+        multiple: false,
+        required: false,
+      }
+      if (existingIndex >= 0) {
+        nextFields[existingIndex] = { ...nextFields[existingIndex], ...patch }
+      } else {
+        nextFields.push(patch)
+      }
+      nextConfig.dynamicCapture = { ...dynamicConfig, captureFields: nextFields }
+      return nextConfig
+    },
+  }
 }
 
 function configLabel(key: string): string {

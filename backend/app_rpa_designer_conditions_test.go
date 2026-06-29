@@ -200,7 +200,22 @@ func TestNormalizeRpaDesignerStorageBuildsAllVariables(t *testing.T) {
 		"table": []interface{}{
 			map[string]interface{}{"sku": "SKU-1"},
 		},
-		"loops":       map[string]interface{}{"loop-a": map[string]interface{}{"index": 1}},
+		"loops": map[string]interface{}{"loop-a": map[string]interface{}{"index": 1}},
+		"clickTargetPools": map[string]interface{}{
+			"items": map[string]interface{}{
+				"index":   1,
+				"targets": []interface{}{map[string]interface{}{"status": "pending", "href": "https://item.taobao.com/item.htm?id=100"}},
+			},
+		},
+		"detailResults": []interface{}{
+			map[string]interface{}{
+				"itemId": "100",
+				"skus":   []interface{}{map[string]interface{}{"price": "19.8", "disabled": false}},
+			},
+		},
+		"lastSkus": []interface{}{
+			map[string]interface{}{"price": "19.8", "disabled": false},
+		},
 		"globalData":  map[string]interface{}{"tenant": "demo"},
 		"credentials": map[string]interface{}{"apiToken": "secret"},
 		"dataColumns": []interface{}{
@@ -225,6 +240,15 @@ func TestNormalizeRpaDesignerStorageBuildsAllVariables(t *testing.T) {
 	if _, ok := allVariables["__loops"].(map[string]interface{}); !ok {
 		t.Fatalf("allVariables missing __loops: %#v", allVariables)
 	}
+	if clickTargetPools, ok := allVariables["__clickTargetPools"].(map[string]interface{}); !ok || len(clickTargetPools) != 1 {
+		t.Fatalf("allVariables missing __clickTargetPools: %#v", allVariables)
+	}
+	if detailResults, ok := allVariables["__detailResults"].([]interface{}); !ok || len(detailResults) != 1 {
+		t.Fatalf("allVariables missing __detailResults: %#v", allVariables)
+	}
+	if lastSkus, ok := allVariables["__lastSkus"].([]interface{}); !ok || len(lastSkus) != 1 {
+		t.Fatalf("allVariables missing __lastSkus: %#v", allVariables)
+	}
 	if globalData, ok := allVariables["__globalData"].(map[string]interface{}); !ok || globalData["tenant"] != "demo" {
 		t.Fatalf("allVariables missing __globalData: %#v", allVariables)
 	}
@@ -241,6 +265,15 @@ func TestNormalizeRpaDesignerStorageBuildsAllVariables(t *testing.T) {
 	}
 	if _, ok := restored["__table"].([]interface{}); !ok {
 		t.Fatalf("restored variables missing __table: %#v", restored)
+	}
+	if clickTargetPools, ok := restored["__clickTargetPools"].(map[string]interface{}); !ok || len(clickTargetPools) != 1 {
+		t.Fatalf("restored variables missing __clickTargetPools: %#v", restored)
+	}
+	if detailResults, ok := restored["__detailResults"].([]interface{}); !ok || len(detailResults) != 1 {
+		t.Fatalf("restored variables missing __detailResults: %#v", restored)
+	}
+	if lastSkus, ok := restored["__lastSkus"].([]interface{}); !ok || len(lastSkus) != 1 {
+		t.Fatalf("restored variables missing __lastSkus: %#v", restored)
 	}
 	if globalData, ok := restored["__globalData"].(map[string]interface{}); !ok || globalData["tenant"] != "demo" {
 		t.Fatalf("restored variables missing __globalData: %#v", restored)
@@ -987,6 +1020,519 @@ func TestRpaDesignerSelectorRepairHint(t *testing.T) {
 	}
 }
 
+func TestRpaDesignerClickTargetPoolMergeDedupesByItemIDAndURL(t *testing.T) {
+	runCtx := &rpaDesignerRunContext{
+		Variables:  map[string]interface{}{},
+		LastOutput: map[string]interface{}{},
+		LastOK:     true,
+	}
+	pool, newCount, duplicateCount := rpaDesignerMergeClickTargets(runCtx, "items", "click-1", []map[string]interface{}{
+		{"href": "https://item.taobao.com/item.htm?id=100&skuId=200&spm=abc", "text": "商品 A"},
+		{"href": "https://item.taobao.com/item.htm?id=100&skuId=200&spm=def", "text": "商品 A 重复"},
+		{"href": "https://item.taobao.com/item.htm?id=101&skuId=201", "text": "商品 B"},
+	})
+	if newCount != 2 || duplicateCount != 1 {
+		t.Fatalf("expected 2 new and 1 duplicate, got new=%d duplicate=%d", newCount, duplicateCount)
+	}
+	targets := anySliceFromAny(pool["targets"])
+	if len(targets) != 2 {
+		t.Fatalf("expected 2 targets, got %d", len(targets))
+	}
+	first := anyMapFromAny(targets[0])
+	if first["itemId"] != "100" || first["skuId"] != "200" {
+		t.Fatalf("expected item and sku ids to be extracted, got %+v", first)
+	}
+	if first["status"] != "pending" {
+		t.Fatalf("new click targets should start as pending, got %+v", first)
+	}
+	if first["normalizedUrl"] != "https://item.taobao.com/item.htm?id=100&skuId=200" {
+		t.Fatalf("unexpected normalized url: %v", first["normalizedUrl"])
+	}
+	pools := rpaDesignerClickTargetPools(runCtx)
+	if _, ok := pools["items"]; !ok {
+		t.Fatalf("expected click target pool to be stored in variables")
+	}
+}
+
+func TestRpaDesignerClickLoopTargetsEmptyPoolUsesFalseBranch(t *testing.T) {
+	app := &App{}
+	runCtx := &rpaDesignerRunContext{
+		Variables:  map[string]interface{}{},
+		LastOutput: map[string]interface{}{},
+		LastOK:     true,
+	}
+	output, err := app.rpaDesignerRunClickLoopTargets(context.Background(), &rpaDesignerTargetSession{}, rpaDesignerWorkflowNode{
+		ID:   "click-loop-1",
+		Type: "event-click",
+		Config: map[string]any{
+			"clickMode": "loop-targets",
+			"poolId":    "items",
+		},
+	}, runCtx)
+	if err != nil {
+		t.Fatalf("loop targets failed: %v", err)
+	}
+	if output["branch"] != "false" || output["conditionMet"] != false || output["poolDone"] != true {
+		t.Fatalf("expected empty pool to use false branch, got %+v", output)
+	}
+}
+
+func TestRpaDesignerClickLoopTargetConfigAddsFallbacks(t *testing.T) {
+	config := map[string]any{
+		"targetSelector":            "a[href]",
+		"targetFindBy":              "cssSelector",
+		"retryMissingTargetByUrl":   true,
+		"waitNewTab":                true,
+		"waitNewTabTimeout":         3000,
+		"unrelatedConfigShouldCopy": "yes",
+	}
+	current := map[string]any{
+		"selector":       "div.item:nth-of-type(1)",
+		"targetSelector": "div.item:nth-of-type(1) > a",
+		"detailUrl":      "https://item.taobao.com/item.htm?id=100",
+	}
+	clickConfig := rpaDesignerClickLoopTargetConfig(config, current)
+	if clickConfig["selector"] != "div.item:nth-of-type(1) > a" || clickConfig["itemSelector"] != "div.item:nth-of-type(1)" || clickConfig["nestedTargetSelector"] != "a[href]" {
+		t.Fatalf("loop click config should keep target, item and nested fallback selectors: %#v", clickConfig)
+	}
+	if clickConfig["directUrl"] != "https://item.taobao.com/item.htm?id=100" || clickConfig["unrelatedConfigShouldCopy"] != "yes" {
+		t.Fatalf("loop click config should keep direct url and original config: %#v", clickConfig)
+	}
+
+	noURLConfig := rpaDesignerClickLoopTargetConfig(map[string]any{"retryMissingTargetByUrl": false}, current)
+	if _, ok := noURLConfig["directUrl"]; ok {
+		t.Fatalf("directUrl should not be set when retryMissingTargetByUrl is false: %#v", noURLConfig)
+	}
+}
+
+func TestRpaDesignerClickFailureStrategyAndPoolStats(t *testing.T) {
+	if rpaDesignerClickFailureStrategy(map[string]any{"failureStrategy": "skip"}) != "skip" {
+		t.Fatalf("expected skip strategy")
+	}
+	if rpaDesignerClickFailureStrategy(map[string]any{"failureStrategy": "stop"}) != "stop" {
+		t.Fatalf("expected stop strategy")
+	}
+	stats := rpaDesignerClickPoolStats([]interface{}{
+		map[string]interface{}{"status": "pending"},
+		map[string]interface{}{"status": "running"},
+		map[string]interface{}{"status": "done"},
+		map[string]interface{}{"status": "failed"},
+		map[string]interface{}{"status": "skipped"},
+		map[string]interface{}{},
+	})
+	if stats["total"] != 6 || stats["pending"] != 2 || stats["running"] != 1 || stats["done"] != 1 || stats["failed"] != 1 || stats["skipped"] != 1 {
+		t.Fatalf("unexpected click pool stats: %#v", stats)
+	}
+}
+
+func TestRpaDesignerEventClickLoopTargetsUsesControlFlow(t *testing.T) {
+	if rpaDesignerWorkflowNodeUsesControlFlow(rpaDesignerWorkflowNode{Type: "event-click", Config: map[string]any{"clickMode": "single"}}) {
+		t.Fatalf("single event-click should not use control-flow ports")
+	}
+	if !rpaDesignerWorkflowNodeUsesControlFlow(rpaDesignerWorkflowNode{Type: "event-click", Config: map[string]any{"clickMode": "loop-targets"}}) {
+		t.Fatalf("loop-targets event-click should use control-flow ports")
+	}
+}
+
+func TestRpaDesignerTargetURLMatchesClickURLByItemAndSku(t *testing.T) {
+	targetURL := "https://item.taobao.com/item.htm?id=958884259769&skuId=5890468825867&spm=target"
+	clickURL := "https://item.taobao.com/item.htm?spm=list&id=958884259769&skuId=5890468825867&xxc=home"
+	if !rpaDesignerTargetURLMatchesClickURL(targetURL, clickURL) {
+		t.Fatalf("expected taobao detail urls with same item and sku to match")
+	}
+}
+
+func TestRpaDesignerFindTabTargetUsesLastDetailTarget(t *testing.T) {
+	targets := []windowSyncTarget{
+		{Id: "source", Url: "https://s.taobao.com/search?q=test", Title: "列表"},
+		{Id: "detail", Url: "https://item.taobao.com/item.htm?id=100&skuId=200&spm=abc", Title: "详情"},
+	}
+	runCtx := &rpaDesignerRunContext{
+		Variables: map[string]interface{}{
+			"__lastClickTarget": map[string]interface{}{"detailUrl": "https://item.taobao.com/item.htm?id=100&skuId=200"},
+		},
+		LastOutput: map[string]interface{}{},
+		LastOK:     true,
+	}
+	target, index, err := rpaDesignerFindTabTarget(targets, 0, map[string]any{"findTabBy": "last-detail-target"}, runCtx)
+	if err != nil {
+		t.Fatalf("find tab failed: %v", err)
+	}
+	if target.Id != "detail" || index != 1 {
+		t.Fatalf("expected detail target, got index=%d target=%+v", index, target)
+	}
+}
+
+func TestRpaDesignerGetTextCaptureModeDetectsDetailAndDynamic(t *testing.T) {
+	if mode := rpaDesignerGetTextCaptureMode(map[string]any{"detailFields": []any{map[string]any{"name": "price", "selector": ".price"}}}); mode != "detail-fields" {
+		t.Fatalf("expected detail-fields mode, got %q", mode)
+	}
+	if mode := rpaDesignerGetTextCaptureMode(map[string]any{"dynamicCapture": map[string]any{"actionGroups": []any{}, "captureFields": []any{map[string]any{"name": "price"}}}}); mode != "dynamic" {
+		t.Fatalf("expected dynamic mode, got %q", mode)
+	}
+	if mode := rpaDesignerGetTextCaptureMode(map[string]any{"captureMode": "text"}); mode != "" {
+		t.Fatalf("expected ordinary text mode, got %q", mode)
+	}
+}
+
+func TestRpaDesignerRenderConfigMapTemplatesUsesRuntimeContext(t *testing.T) {
+	runCtx := &rpaDesignerRunContext{
+		Variables: map[string]interface{}{
+			"__lastClickTarget": map[string]interface{}{
+				"href":   "https://item.taobao.com/item.htm?id=100",
+				"itemId": "100",
+			},
+			"jsonPath": "C:/tmp/items.json",
+		},
+		LastOutput: map[string]interface{}{
+			"currentTarget": map[string]interface{}{
+				"href":     "https://item.taobao.com/item.htm?id=200",
+				"selector": ".item:nth-child(2)",
+			},
+		},
+		LastOK: true,
+	}
+	config := rpaDesignerRenderConfigMapTemplates(map[string]any{
+		"url":      "{{last.currentTarget.href}}",
+		"selector": "{{last.currentTarget.selector}}",
+		"dataList": []any{
+			map[string]any{"type": "variable", "name": "targetHref", "value": "{{variables.__lastClickTarget.href}}"},
+			map[string]any{"type": "variable", "name": "file", "filePath": "{{variables.jsonPath}}"},
+		},
+	}, runCtx)
+	if config["url"] != "https://item.taobao.com/item.htm?id=200" || config["selector"] != ".item:nth-child(2)" {
+		t.Fatalf("top-level template config was not rendered: %#v", config)
+	}
+	rows := anySliceFromAny(config["dataList"])
+	if len(rows) != 2 {
+		t.Fatalf("expected nested dataList rows: %#v", config["dataList"])
+	}
+	first := anyMapFromAny(rows[0])
+	second := anyMapFromAny(rows[1])
+	if first["value"] != "https://item.taobao.com/item.htm?id=100" || second["filePath"] != "C:/tmp/items.json" {
+		t.Fatalf("nested template config was not rendered: %#v", rows)
+	}
+}
+
+func TestRpaDesignerDynamicCaptureExpressionSupportsAdvancedWaitModes(t *testing.T) {
+	expression := rpaDesignerDynamicCaptureExpression(map[string]any{
+		"dynamicCapture": map[string]any{
+			"waitForChangeMode":      "attribute-change",
+			"waitForChangeSelector":  ".price",
+			"waitForChangeAttribute": "data-price",
+			"captureFields":          []any{map[string]any{"name": "price", "selector": ".price"}},
+		},
+	})
+	expectedSnippets := []string{
+		"waitForChangeAttribute",
+		"attribute-change",
+		"url-change",
+		"selector-appear",
+		"selector-disappear",
+		"waitSatisfied",
+		"changeSnapshot",
+	}
+	for _, snippet := range expectedSnippets {
+		if !strings.Contains(expression, snippet) {
+			t.Fatalf("dynamic capture expression missing %q", snippet)
+		}
+	}
+}
+
+func TestRpaDesignerDynamicCaptureExpressionMarksDisabledCombinations(t *testing.T) {
+	expression := rpaDesignerDynamicCaptureExpression(map[string]any{
+		"dynamicCapture": map[string]any{
+			"actionGroups": []any{
+				map[string]any{"name": "颜色", "optionSelector": ".color", "disabledSelector": ".disabled"},
+				map[string]any{"name": "尺寸", "optionSelector": ".size", "disabledSelector": ".disabled"},
+			},
+			"captureFields": []any{map[string]any{"name": "price", "selector": ".price"}},
+		},
+	})
+	expectedSnippets := []string{
+		"disabledInitial",
+		"disabled: true",
+		"__disabledReason",
+		"disabledCount",
+		"fieldResult = failed ?",
+	}
+	for _, snippet := range expectedSnippets {
+		if !strings.Contains(expression, snippet) {
+			t.Fatalf("dynamic capture expression missing disabled handling %q", snippet)
+		}
+	}
+}
+
+func TestRpaDesignerMergeDynamicRowsAddsTargetAndDetailFields(t *testing.T) {
+	rows := []map[string]interface{}{
+		{"color": "深蓝色", "size": "XS", "price": "19.8"},
+	}
+	currentTarget := map[string]interface{}{
+		"itemId":    "958884259769",
+		"detailUrl": "https://item.taobao.com/item.htm?id=958884259769",
+		"title":     "列表标题",
+		"rowIndex":  3,
+	}
+	details := map[string]interface{}{
+		"shopName":    "淡淡裤",
+		"detailTitle": "牛仔短裤",
+		"price":       "基础价不覆盖 SKU 价格",
+	}
+	merged := rpaDesignerMergeDynamicRows(rows, currentTarget, details)
+	if len(merged) != 1 {
+		t.Fatalf("expected one merged row")
+	}
+	row := merged[0]
+	if row["itemId"] != "958884259769" || row["shopName"] != "淡淡裤" || row["sourceRowIndex"] != 3 {
+		t.Fatalf("target/detail fields were not merged: %+v", row)
+	}
+	if row["price"] != "19.8" {
+		t.Fatalf("SKU row should override parent price, got %v", row["price"])
+	}
+}
+
+func TestRpaDesignerAppendDetailResultStoresWorkflowResults(t *testing.T) {
+	runCtx := &rpaDesignerRunContext{Variables: map[string]interface{}{}}
+	result := rpaDesignerBuildDetailResult(runCtx, map[string]interface{}{"shopName": "店铺"}, []map[string]interface{}{{"price": "1.0"}})
+	results := rpaDesignerAppendDetailResult(runCtx, result)
+	if len(results) != 1 {
+		t.Fatalf("expected one detail result, got %d", len(results))
+	}
+	stored := anySliceFromAny(runCtx.Variables["__detailResults"])
+	if len(stored) != 1 {
+		t.Fatalf("expected stored detail result")
+	}
+}
+
+func TestRpaDesignerInsertDataAppendsMergedDetailResult(t *testing.T) {
+	runCtx := &rpaDesignerRunContext{
+		Variables: map[string]interface{}{
+			"__lastClickTarget": map[string]interface{}{
+				"itemId":    "958884259769",
+				"detailUrl": "https://item.taobao.com/item.htm?id=958884259769",
+				"title":     "列表标题",
+				"rowIndex":  2,
+			},
+			"__lastDetail": map[string]interface{}{
+				"shopName":    "淡淡裤",
+				"detailTitle": "牛仔短裤",
+			},
+			"__lastSkus": []map[string]interface{}{
+				{"颜色分类": "深蓝色", "尺寸": "XS", "price": "19.8"},
+			},
+		},
+		LastOutput: map[string]interface{}{},
+		LastOK:     true,
+	}
+	output, err := rpaDesignerRunInsertData(map[string]any{
+		"appendDetailResult": true,
+		"detailMerge": map[string]any{
+			"details": map[string]any{"category": "服装"},
+		},
+		"dataList": []any{
+			map[string]any{"type": "table", "name": "note", "value": "详情采集完成"},
+		},
+	}, runCtx)
+	if err != nil {
+		t.Fatalf("insert detail merge failed: %v", err)
+	}
+	if !boolFromAny(output["detailMerged"]) {
+		t.Fatalf("expected detail merge output: %#v", output)
+	}
+	results := anySliceFromAny(runCtx.Variables["__detailResults"])
+	if len(results) != 1 {
+		t.Fatalf("expected one detail result, got %#v", runCtx.Variables["__detailResults"])
+	}
+	normalized := rpaDesignerNormalizeDetailResult(results[0])
+	if normalized["itemId"] != "958884259769" || normalized["shopName"] != "淡淡裤" || normalized["category"] != "服装" || normalized["note"] != "详情采集完成" {
+		t.Fatalf("detail result should merge target, detail and inserted fields: %#v", normalized)
+	}
+	skus := rpaDesignerRowsFromAny(normalized["skus"])
+	if len(skus) != 1 || skus[0]["price"] != "19.8" || skus[0]["尺寸"] != "XS" {
+		t.Fatalf("detail result should keep last skus: %#v", normalized["skus"])
+	}
+}
+
+func TestRpaDesignerInsertDataDetailMergeKeepsParentWithoutSkus(t *testing.T) {
+	runCtx := &rpaDesignerRunContext{
+		Variables: map[string]interface{}{
+			"__lastClickTarget": map[string]interface{}{
+				"itemId":    "100",
+				"detailUrl": "https://item.taobao.com/item.htm?id=100",
+				"title":     "无规格商品",
+			},
+			"__lastDetail": map[string]interface{}{
+				"shopName":    "示例店铺",
+				"detailTitle": "单规格商品",
+			},
+		},
+		LastOutput: map[string]interface{}{},
+		LastOK:     true,
+	}
+	_, err := rpaDesignerRunInsertData(map[string]any{
+		"appendDetailResult": true,
+		"dataList": []any{
+			map[string]any{"type": "table", "name": "basePrice", "value": "9.9"},
+		},
+	}, runCtx)
+	if err != nil {
+		t.Fatalf("insert detail merge without skus failed: %v", err)
+	}
+	results := anySliceFromAny(runCtx.Variables["__detailResults"])
+	if len(results) != 1 {
+		t.Fatalf("expected one parent-only detail result, got %#v", runCtx.Variables["__detailResults"])
+	}
+	normalized := rpaDesignerNormalizeDetailResult(results[0])
+	if normalized["itemId"] != "100" || normalized["shopName"] != "示例店铺" || normalized["basePrice"] != "9.9" {
+		t.Fatalf("parent-only detail result lost fields: %#v", normalized)
+	}
+	if skus := rpaDesignerRowsFromAny(normalized["skus"]); len(skus) != 0 {
+		t.Fatalf("expected empty skus for parent-only result, got %#v", skus)
+	}
+}
+
+func TestRpaDesignerDataMappingReadsDetailResultsFlatSource(t *testing.T) {
+	runCtx := &rpaDesignerRunContext{
+		Variables: map[string]interface{}{
+			"__detailResults": []interface{}{
+				map[string]interface{}{
+					"target": map[string]interface{}{
+						"itemId":    "958884259769",
+						"detailUrl": "https://item.taobao.com/item.htm?id=958884259769",
+					},
+					"details": map[string]interface{}{
+						"shopName":    "淡淡裤",
+						"detailTitle": "牛仔短裤",
+					},
+					"skus": []interface{}{
+						map[string]interface{}{"颜色分类": "深蓝色", "尺寸": "XS", "price": "19.8"},
+						map[string]interface{}{"颜色分类": "三分灰", "尺寸": "S", "price": "27.8"},
+					},
+				},
+			},
+		},
+		LastOutput: map[string]interface{}{},
+		LastOK:     true,
+	}
+	output, err := rpaDesignerRunDataMapping(map[string]any{
+		"dataSource":     "detail-results-flat",
+		"assignVariable": true,
+		"variableName":   "skuRows",
+		"sources": []any{
+			map[string]any{"name": "shopName", "destinations": []any{map[string]any{"name": "店铺名"}}},
+			map[string]any{"name": "detailTitle", "destinations": []any{map[string]any{"name": "商品名"}}},
+			map[string]any{"name": "颜色分类", "destinations": []any{map[string]any{"name": "颜色"}}},
+			map[string]any{"name": "尺寸", "destinations": []any{map[string]any{"name": "尺码"}}},
+			map[string]any{"name": "price", "destinations": []any{map[string]any{"name": "价格"}}},
+		},
+	}, runCtx)
+	if err != nil {
+		t.Fatalf("data mapping detail-results-flat failed: %v", err)
+	}
+	rows := anySliceFromAny(output["value"])
+	if len(rows) != 2 {
+		t.Fatalf("expected two flattened sku rows, got %#v", output["value"])
+	}
+	first := anyMapFromAny(rows[0])
+	if first["店铺名"] != "淡淡裤" || first["商品名"] != "牛仔短裤" || first["颜色"] != "深蓝色" || first["尺码"] != "XS" || first["价格"] != "19.8" {
+		t.Fatalf("unexpected mapped first row: %#v", first)
+	}
+	stored := anySliceFromAny(runCtx.Variables["skuRows"])
+	if len(stored) != 2 {
+		t.Fatalf("expected mapped rows assigned to variable, got %#v", runCtx.Variables["skuRows"])
+	}
+}
+
+func TestRpaDesignerDataMappingReadsNestedPaths(t *testing.T) {
+	runCtx := &rpaDesignerRunContext{
+		Variables: map[string]interface{}{
+			"__detailResults": []interface{}{
+				map[string]interface{}{
+					"target": map[string]interface{}{
+						"itemId":    "958884259769",
+						"detailUrl": "https://item.taobao.com/item.htm?id=958884259769",
+					},
+					"details": map[string]interface{}{
+						"shopName":    "淡淡裤",
+						"detailTitle": "牛仔短裤",
+					},
+					"skus": []interface{}{
+						map[string]interface{}{"颜色分类": "深蓝色", "尺寸": "XS", "price": "19.8"},
+					},
+				},
+			},
+		},
+		LastOutput: map[string]interface{}{},
+		LastOK:     true,
+	}
+	output, err := rpaDesignerRunDataMapping(map[string]any{
+		"dataSource":     "detail-results",
+		"assignVariable": true,
+		"variableName":   "detailSummary",
+		"sources": []any{
+			map[string]any{"path": "itemId", "outputName": "商品ID"},
+			map[string]any{"path": "shopName", "outputName": "店铺名"},
+			map[string]any{"path": "detailTitle", "destinations": []any{map[string]any{"name": "商品名"}}},
+			map[string]any{"path": "skus.0.price", "outputName": "首个SKU价格"},
+		},
+	}, runCtx)
+	if err != nil {
+		t.Fatalf("data mapping nested paths failed: %v", err)
+	}
+	row := anyMapFromAny(output["value"])
+	if row["商品ID"] != "958884259769" || row["店铺名"] != "淡淡裤" || row["商品名"] != "牛仔短裤" || row["首个SKU价格"] != "19.8" {
+		t.Fatalf("unexpected nested mapping row: %#v", row)
+	}
+	stored := anyMapFromAny(runCtx.Variables["detailSummary"])
+	if stored["商品ID"] != "958884259769" || stored["首个SKU价格"] != "19.8" {
+		t.Fatalf("expected nested mapping assigned to variable, got %#v", runCtx.Variables["detailSummary"])
+	}
+}
+
+func TestRpaDesignerDataMappingReadsVariableNestedPaths(t *testing.T) {
+	runCtx := &rpaDesignerRunContext{
+		Variables: map[string]interface{}{
+			"rawDetails": []interface{}{
+				map[string]interface{}{
+					"target":  map[string]interface{}{"itemId": "100"},
+					"details": map[string]interface{}{"shopName": "示例店铺"},
+				},
+			},
+		},
+		LastOutput: map[string]interface{}{},
+		LastOK:     true,
+	}
+	output, err := rpaDesignerRunDataMapping(map[string]any{
+		"dataSource":     "variable",
+		"varSourceName":  "rawDetails",
+		"assignVariable": true,
+		"variableName":   "mappedDetails",
+		"sources": []any{
+			map[string]any{"path": "target.itemId", "outputName": "商品ID"},
+			map[string]any{"path": "details.shopName", "outputName": "店铺名"},
+		},
+	}, runCtx)
+	if err != nil {
+		t.Fatalf("data mapping variable nested paths failed: %v", err)
+	}
+	first := anyMapFromAny(output["value"])
+	if first["商品ID"] != "100" || first["店铺名"] != "示例店铺" {
+		t.Fatalf("unexpected variable nested mapping row: %#v", first)
+	}
+}
+
+func TestRpaDesignerDataPathGetSupportsMapSlices(t *testing.T) {
+	value := map[string]interface{}{
+		"skus": []map[string]interface{}{
+			{"price": "19.8"},
+		},
+	}
+	got, ok := rpaDesignerDataPathGet(value, "skus.0.price")
+	if !ok || got != "19.8" {
+		t.Fatalf("expected skus.0.price from map slice, got %#v ok=%v", got, ok)
+	}
+}
+
 func TestRpaDesignerDecodeDataURL(t *testing.T) {
 	output, err := rpaDesignerDecodeDataURL("data:text/plain;base64,aGVsbG8=")
 	if err != nil {
@@ -1453,6 +1999,102 @@ func TestRpaDesignerExportDataJSONAndCSV(t *testing.T) {
 	}, runCtx)
 	if err == nil || boolFromAny(missingDirOutput["saved"]) {
 		t.Fatalf("user directory export without directory should fail without saving: output=%#v err=%v", missingDirOutput, err)
+	}
+}
+
+func TestRpaDesignerExportDetailResultsNestedJSONAndFlatCSV(t *testing.T) {
+	app := &App{}
+	exportDir := t.TempDir()
+	runCtx := &rpaDesignerRunContext{
+		Variables: map[string]interface{}{
+			"__detailResults": []interface{}{
+				map[string]interface{}{
+					"target": map[string]interface{}{
+						"itemId":    "958884259769",
+						"detailUrl": "https://item.taobao.com/item.htm?id=958884259769",
+						"title":     "列表标题",
+					},
+					"details": map[string]interface{}{
+						"shopName":    "淡淡裤",
+						"detailTitle": "牛仔短裤",
+						"basePrice":   "19.8",
+					},
+					"skus": []interface{}{
+						map[string]interface{}{"颜色分类": "深蓝色", "尺寸": "XS", "price": "19.8", "stockStatus": "有货"},
+						map[string]interface{}{"颜色分类": "三分灰", "尺寸": "S", "price": "27.8", "stockStatus": "有货"},
+					},
+				},
+			},
+		},
+		LastOutput: map[string]interface{}{},
+		LastOK:     true,
+		Settings:   map[string]interface{}{"downloadSaveMode": "browser-default"},
+	}
+	jsonOutput, err := app.rpaDesignerRunExportData(context.Background(), nil, map[string]any{
+		"dataToExport": "detail-results",
+		"type":         "json",
+		"name":         "detail-results",
+		"exportDir":    exportDir,
+	}, runCtx)
+	if err != nil {
+		t.Fatalf("detail json export failed: %v", err)
+	}
+	jsonText := stringFromAny(jsonOutput["data"])
+	if !strings.Contains(jsonText, `"shopName": "淡淡裤"`) || !strings.Contains(jsonText, `"skus": [`) || !strings.Contains(jsonText, `"颜色分类": "深蓝色"`) {
+		t.Fatalf("detail json should keep nested skus: %s", jsonText)
+	}
+
+	csvOutput, err := app.rpaDesignerRunExportData(context.Background(), nil, map[string]any{
+		"dataToExport": "detail-results",
+		"type":         "csv",
+		"name":         "detail-results",
+		"exportDir":    exportDir,
+		"addBOMHeader": false,
+	}, runCtx)
+	if err != nil {
+		t.Fatalf("detail csv export failed: %v", err)
+	}
+	csvText := stringFromAny(csvOutput["data"])
+	if !strings.Contains(csvText, "shopName") || !strings.Contains(csvText, "detailTitle") || !strings.Contains(csvText, "颜色分类") || !strings.Contains(csvText, "尺寸") || !strings.Contains(csvText, "price") {
+		t.Fatalf("detail csv should include parent and sku headers: %s", csvText)
+	}
+	if !strings.Contains(csvText, "淡淡裤") || !strings.Contains(csvText, "深蓝色") || !strings.Contains(csvText, "三分灰") || !strings.Contains(csvText, "27.8") {
+		t.Fatalf("detail csv should flatten one row per sku: %s", csvText)
+	}
+
+	previewOutput, err := app.rpaDesignerRunExportData(context.Background(), nil, map[string]any{
+		"dataToExport": "detail-results",
+		"type":         "csv",
+		"name":         "detail-results-preview",
+		"previewOnly":  true,
+		"addBOMHeader": false,
+		"fieldMappings": []any{
+			map[string]any{"source": "shopName", "target": "店铺名", "enabled": true},
+			map[string]any{"source": "detailTitle", "target": "商品名", "enabled": true},
+			map[string]any{"source": "price", "target": "SKU价格", "enabled": true},
+			map[string]any{"source": "stockStatus", "target": "库存状态", "enabled": false},
+		},
+		"fieldOrder":  []any{"itemId", "店铺名", "商品名", "颜色分类", "尺寸", "SKU价格"},
+		"previewRows": 1,
+	}, runCtx)
+	if err != nil {
+		t.Fatalf("detail preview export failed: %v", err)
+	}
+	if boolFromAny(previewOutput["saved"]) || stringFromAny(previewOutput["filePath"]) != "" {
+		t.Fatalf("previewOnly should not save files: %#v", previewOutput)
+	}
+	previewCSV := stringFromAny(previewOutput["data"])
+	firstLine := strings.Split(previewCSV, "\n")[0]
+	if !strings.HasPrefix(firstLine, "itemId,店铺名,商品名,颜色分类,尺寸,SKU价格") {
+		t.Fatalf("field order or mappings not applied: %q csv=%s", firstLine, previewCSV)
+	}
+	if strings.Contains(previewCSV, "stockStatus") || strings.Contains(previewCSV, "库存状态") {
+		t.Fatalf("disabled export field should be excluded: %s", previewCSV)
+	}
+	preview := anyMapFromAny(previewOutput["preview"])
+	headers := rpaDesignerStringSliceFromAny(preview["headers"])
+	if len(headers) < 6 || headers[1] != "店铺名" || headers[5] != "SKU价格" {
+		t.Fatalf("preview headers should use mapped ordered fields: %#v", preview)
 	}
 }
 

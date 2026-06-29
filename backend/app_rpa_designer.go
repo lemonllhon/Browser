@@ -3254,7 +3254,7 @@ func rpaDesignerShouldUnboundContinuousScroll(scrollNode rpaDesignerWorkflowNode
 	if strings.TrimSpace(scrollNode.Type) != "element-scroll" || rpaDesignerConfigBool(scrollNode.Config, "disableBlock", false) {
 		return false
 	}
-	if !rpaDesignerConfigBool(scrollNode.Config, "continuousScroll", false) {
+	if !rpaDesignerConfigUsesContinuousScroll(scrollNode.Config) {
 		return false
 	}
 	if rpaDesignerNodeTouchesControlFlow(scrollNode.ID, outgoing, incoming, nodesByID) {
@@ -3273,13 +3273,13 @@ func rpaDesignerNodeTouchesControlFlow(nodeID string, outgoing map[string][]rpaD
 	}
 	for _, edge := range outgoing[nodeID] {
 		target, ok := nodesByID[edge.Target]
-		if ok && rpaDesignerControlFlowNodeType(target.Type) {
+		if ok && rpaDesignerWorkflowNodeUsesControlFlow(target) {
 			return true
 		}
 	}
 	for _, edge := range incoming[nodeID] {
 		source, ok := nodesByID[edge.Source]
-		if ok && rpaDesignerControlFlowNodeType(source.Type) {
+		if ok && rpaDesignerWorkflowNodeUsesControlFlow(source) {
 			return true
 		}
 	}
@@ -3287,7 +3287,7 @@ func rpaDesignerNodeTouchesControlFlow(nodeID string, outgoing map[string][]rpaD
 }
 
 func rpaDesignerControlFlowBlocksNext(source rpaDesignerWorkflowNode, edge rpaDesignerWorkflowEdge, runCtx *rpaDesignerRunContext) bool {
-	if !rpaDesignerControlFlowNodeType(source.Type) {
+	if !rpaDesignerWorkflowNodeUsesControlFlow(source) {
 		return false
 	}
 	if runCtx == nil {
@@ -3301,6 +3301,16 @@ func rpaDesignerControlFlowBlocksNext(source rpaDesignerWorkflowNode, edge rpaDe
 		return false
 	}
 	return !rpaDesignerBranchValue(runCtx.LastOutput)
+}
+
+func rpaDesignerWorkflowNodeUsesControlFlow(node rpaDesignerWorkflowNode) bool {
+	if rpaDesignerControlFlowNodeType(node.Type) {
+		return true
+	}
+	if strings.TrimSpace(node.Type) != "event-click" {
+		return false
+	}
+	return rpaDesignerClickMode(node.Config) == "loop-targets"
 }
 
 func rpaDesignerControlFlowNodeType(nodeType string) bool {
@@ -3624,16 +3634,19 @@ func rpaDesignerStorageFromVariables(variables map[string]interface{}) map[strin
 		userVariables[key] = value
 	}
 	storage := map[string]interface{}{
-		"variables":       userVariables,
-		"allVariables":    variables,
-		"table":           variables["__table"],
-		"loops":           variables["__loops"],
-		"workflows":       variables["__workflows"],
-		"notifications":   variables["__notifications"],
-		"waitConnections": variables["__waitConnections"],
-		"globalData":      variables["__globalData"],
-		"credentials":     variables["__credentials"],
-		"dataColumns":     variables["__dataColumns"],
+		"variables":        userVariables,
+		"allVariables":     variables,
+		"table":            variables["__table"],
+		"loops":            variables["__loops"],
+		"clickTargetPools": variables["__clickTargetPools"],
+		"detailResults":    variables["__detailResults"],
+		"lastSkus":         variables["__lastSkus"],
+		"workflows":        variables["__workflows"],
+		"notifications":    variables["__notifications"],
+		"waitConnections":  variables["__waitConnections"],
+		"globalData":       variables["__globalData"],
+		"credentials":      variables["__credentials"],
+		"dataColumns":      variables["__dataColumns"],
 	}
 	return normalizeRpaDesignerStorage(storage)
 }
@@ -3722,6 +3735,18 @@ func normalizeRpaDesignerStorage(storage map[string]interface{}) map[string]inte
 	if len(loops) == 0 {
 		loops = anyMapFromAny(allVariables["__loops"])
 	}
+	clickTargetPools := anyMapFromAny(storage["clickTargetPools"])
+	if len(clickTargetPools) == 0 {
+		clickTargetPools = anyMapFromAny(allVariables["__clickTargetPools"])
+	}
+	detailResults := anySliceFromAny(storage["detailResults"])
+	if len(detailResults) == 0 {
+		detailResults = anySliceFromAny(allVariables["__detailResults"])
+	}
+	lastSkus := anySliceFromAny(storage["lastSkus"])
+	if len(lastSkus) == 0 {
+		lastSkus = anySliceFromAny(allVariables["__lastSkus"])
+	}
 	workflows := anyMapFromAny(storage["workflows"])
 	if len(workflows) == 0 {
 		workflows = anyMapFromAny(allVariables["__workflows"])
@@ -3758,6 +3783,9 @@ func normalizeRpaDesignerStorage(storage map[string]interface{}) map[string]inte
 	}
 	combinedVariables["__table"] = table
 	combinedVariables["__loops"] = loops
+	combinedVariables["__clickTargetPools"] = clickTargetPools
+	combinedVariables["__detailResults"] = detailResults
+	combinedVariables["__lastSkus"] = lastSkus
 	combinedVariables["__workflows"] = workflows
 	combinedVariables["__notifications"] = notifications
 	combinedVariables["__waitConnections"] = waitConnections
@@ -3766,16 +3794,19 @@ func normalizeRpaDesignerStorage(storage map[string]interface{}) map[string]inte
 	combinedVariables["__dataColumns"] = dataColumns
 
 	return map[string]interface{}{
-		"variables":       cleanUserVariables,
-		"allVariables":    combinedVariables,
-		"table":           table,
-		"loops":           loops,
-		"workflows":       workflows,
-		"notifications":   notifications,
-		"waitConnections": waitConnections,
-		"globalData":      globalData,
-		"credentials":     credentials,
-		"dataColumns":     dataColumns,
+		"variables":        cleanUserVariables,
+		"allVariables":     combinedVariables,
+		"table":            table,
+		"loops":            loops,
+		"clickTargetPools": clickTargetPools,
+		"detailResults":    detailResults,
+		"lastSkus":         lastSkus,
+		"workflows":        workflows,
+		"notifications":    notifications,
+		"waitConnections":  waitConnections,
+		"globalData":       globalData,
+		"credentials":      credentials,
+		"dataColumns":      dataColumns,
 	}
 }
 
@@ -4184,6 +4215,7 @@ func (a *App) executeRpaDesignerNode(ctx context.Context, session *rpaDesignerTa
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	node.Config = rpaDesignerRenderConfigMapTemplates(node.Config, runCtx)
 	switch strings.TrimSpace(node.Type) {
 	case "trigger":
 		return map[string]interface{}{"ok": true, "message": "手动试运行触发"}, nil
@@ -4210,7 +4242,7 @@ func (a *App) executeRpaDesignerNode(ctx context.Context, session *rpaDesignerTa
 	case "new-tab":
 		return a.rpaDesignerRunNewTab(ctx, session, node.Config)
 	case "switch-tab":
-		return a.rpaDesignerRunSwitchTab(ctx, session, node.Config)
+		return a.rpaDesignerRunSwitchTab(ctx, session, node.Config, runCtx)
 	case "new-window":
 		return a.rpaDesignerRunNewWindow(ctx, session, node.Config)
 	case "reload-tab":
@@ -4220,7 +4252,7 @@ func (a *App) executeRpaDesignerNode(ctx context.Context, session *rpaDesignerTa
 	case "forward-page":
 		return a.rpaDesignerRunHistoryStep(ctx, session, 1)
 	case "close-tab":
-		return a.rpaDesignerRunCloseTab(ctx, session, node.Config)
+		return a.rpaDesignerRunCloseTab(ctx, session, node.Config, runCtx)
 	case "tab-url":
 		return rpaDesignerRunTabURL(session, node.Config)
 	case "browser-event":
@@ -4232,7 +4264,7 @@ func (a *App) executeRpaDesignerNode(ctx context.Context, session *rpaDesignerTa
 	case "cookie":
 		return a.rpaDesignerRunCookie(ctx, session, node.Config)
 	case "event-click", "link":
-		return a.rpaDesignerRunClick(ctx, session, node.Config)
+		return a.rpaDesignerRunClick(ctx, session, node, runCtx)
 	case "forms":
 		return a.rpaDesignerRunForms(ctx, session, node.Config)
 	case "get-text":
@@ -4395,6 +4427,8 @@ func (a *App) rpaDesignerRunExportData(ctx context.Context, session *rpaDesigner
 	if exportType == "" {
 		exportType = "json"
 	}
+	payload = rpaDesignerApplyExportFieldConfig(payload, config)
+	preview := rpaDesignerExportPreview(payload, exportType, config)
 	text, contentType, ext, err := rpaDesignerFormatExportData(payload, exportType, config)
 	if err != nil {
 		return nil, err
@@ -4416,7 +4450,12 @@ func (a *App) rpaDesignerRunExportData(ctx context.Context, session *rpaDesigner
 		"bytes":       len([]byte(text)),
 		"data":        text,
 		"dataBase64":  base64.StdEncoding.EncodeToString([]byte(text)),
+		"preview":     preview,
 		"saved":       false,
+	}
+	if rpaDesignerConfigBool(config, "previewOnly", false) {
+		output["message"] = "Designer 已生成导出预览，未写入文件"
+		return output, nil
 	}
 	exportDir := strings.TrimSpace(firstNonEmptyString(
 		rpaDesignerConfigString(config, "exportDir", ""),
@@ -4903,7 +4942,7 @@ func (a *App) rpaDesignerRunNewTab(ctx context.Context, session *rpaDesignerTarg
 	return map[string]interface{}{"ok": true, "targetId": target.Id, "url": target.Url, "title": target.Title, "waitTabLoaded": waited}, nil
 }
 
-func (a *App) rpaDesignerRunSwitchTab(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any) (map[string]interface{}, error) {
+func (a *App) rpaDesignerRunSwitchTab(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -4915,7 +4954,7 @@ func (a *App) rpaDesignerRunSwitchTab(ctx context.Context, session *rpaDesignerT
 		return nil, fmt.Errorf("没有可切换的标签页")
 	}
 	activeIndex, activeTarget := activeWindowSyncTarget(targets)
-	target, targetIndex, err := rpaDesignerFindTabTarget(targets, activeIndex, config)
+	target, targetIndex, err := rpaDesignerFindTabTarget(targets, activeIndex, config, runCtx)
 	if err != nil {
 		return nil, err
 	}
@@ -5088,7 +5127,7 @@ func (a *App) rpaDesignerRunHistoryStep(ctx context.Context, session *rpaDesigne
 	return map[string]interface{}{"ok": true, "entryId": entryID, "url": stringFromAny(entry["url"]), "waitTabLoaded": true}, nil
 }
 
-func (a *App) rpaDesignerRunCloseTab(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any) (map[string]interface{}, error) {
+func (a *App) rpaDesignerRunCloseTab(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -5100,11 +5139,31 @@ func (a *App) rpaDesignerRunCloseTab(ctx context.Context, session *rpaDesignerTa
 		return nil, fmt.Errorf("没有可关闭的标签页或窗口")
 	}
 	closeType := strings.TrimSpace(rpaDesignerConfigString(config, "closeType", "tab"))
+	closeTarget := strings.TrimSpace(rpaDesignerConfigString(config, "closeTarget", ""))
 	toClose := []windowSyncTarget{}
 	if closeType == "window" && rpaDesignerConfigBool(config, "allWindows", false) {
 		toClose = append(toClose, targets...)
 	} else if closeType == "window" {
 		toClose = append(toClose, session.Target)
+	} else if closeTarget == "last-detail-target" {
+		targetID := rpaDesignerLastOutputString(runCtx, "detailTargetId", "targetId")
+		targetURL := rpaDesignerLastOutputString(runCtx, "detailUrl", "href", "url")
+		if nested := rpaDesignerNestedRunValueString(runCtx, "__lastClickTarget", "detailTargetId", "targetId"); targetID == "" {
+			targetID = nested
+		}
+		if nested := rpaDesignerNestedRunValueString(runCtx, "__lastClickTarget", "detailUrl", "href", "normalizedUrl"); targetURL == "" {
+			targetURL = nested
+		}
+		if target, _, ok := rpaDesignerFindTargetByIDOrURL(targets, targetID, targetURL, ""); ok {
+			toClose = append(toClose, target)
+		}
+	} else if closeTarget == "url-match" {
+		pattern := strings.TrimSpace(rpaDesignerConfigString(config, "url", ""))
+		for _, target := range targets {
+			if rpaDesignerURLMatchesFilter(target.Url, pattern) {
+				toClose = append(toClose, target)
+			}
+		}
 	} else if rpaDesignerConfigBool(config, "activeTab", true) {
 		toClose = append(toClose, session.Target)
 	} else {
@@ -5133,17 +5192,40 @@ func (a *App) rpaDesignerRunCloseTab(ctx context.Context, session *rpaDesignerTa
 		}
 		closedIDs = append(closedIDs, target.Id)
 	}
-	next, nextErr := a.ensureRpaDesignerInjectableTarget(*session)
-	if nextErr == nil {
-		*session = next
+	activatedTarget := windowSyncTarget{}
+	activateAfterClose := strings.TrimSpace(rpaDesignerConfigString(config, "activateAfterClose", "auto"))
+	if activateAfterClose == "source-target" {
+		targetsAfterClose, _ := pageWebSocketTargets(session.DebugPort)
+		sourceTargetID := rpaDesignerLastOutputString(runCtx, "sourceTargetId")
+		sourceTargetURL := rpaDesignerNestedRunValueString(runCtx, "__lastClickTarget", "sourceUrl", "sourceTargetUrl")
+		if source, _, ok := rpaDesignerFindTargetByIDOrURL(targetsAfterClose, sourceTargetID, sourceTargetURL, ""); ok {
+			if err := activateWindowSyncTarget(session.DebugPort, source); err == nil {
+				activatedTarget = source
+				session.Target = source
+				session.TargetURL = source.Url
+				storeRpaDesignerSession(*session)
+			}
+		}
 	}
-	return map[string]interface{}{
+	if strings.TrimSpace(activatedTarget.Id) == "" {
+		next, nextErr := a.ensureRpaDesignerInjectableTarget(*session)
+		if nextErr == nil {
+			*session = next
+			activatedTarget = next.Target
+		}
+	}
+	output := map[string]interface{}{
 		"ok":        true,
 		"closeType": closeType,
 		"closed":    len(closedIDs),
 		"targetIds": closedIDs,
 		"nextUrl":   session.Target.Url,
-	}, nil
+	}
+	if strings.TrimSpace(activatedTarget.Id) != "" {
+		output["activatedTargetId"] = activatedTarget.Id
+		output["activatedUrl"] = activatedTarget.Url
+	}
+	return output, nil
 }
 
 func rpaDesignerRunTabURL(session *rpaDesignerTargetSession, config map[string]any) (map[string]interface{}, error) {
@@ -5372,7 +5454,15 @@ func (a *App) rpaDesignerRunCookie(ctx context.Context, session *rpaDesignerTarg
 	}
 }
 
-func (a *App) rpaDesignerRunClick(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any) (map[string]interface{}, error) {
+func (a *App) rpaDesignerRunClick(ctx context.Context, session *rpaDesignerTargetSession, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
+	config := node.Config
+	clickMode := rpaDesignerClickMode(config)
+	switch clickMode {
+	case "collect-targets":
+		return a.rpaDesignerRunClickCollectTargets(ctx, session, node, runCtx)
+	case "loop-targets":
+		return a.rpaDesignerRunClickLoopTargets(ctx, session, node, runCtx)
+	}
 	target, execConfig, meta := rpaDesignerExecutionTargetAndConfig(session, config)
 	if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.DebugPort, target, execConfig); err != nil {
 		return nil, err
@@ -5386,6 +5476,475 @@ func (a *App) rpaDesignerRunClick(ctx context.Context, session *rpaDesignerTarge
 		return nil, fmt.Errorf("%s", rpaDesignerOutputError(output, "点击元素失败"))
 	}
 	return rpaDesignerAttachFrameAwareOutput(output, meta), nil
+}
+
+func rpaDesignerClickMode(config map[string]any) string {
+	mode := strings.ToLower(strings.TrimSpace(firstNonEmptyString(config["clickMode"], config["mode"], config["listClickMode"])))
+	switch mode {
+	case "collect", "collect-target", "collect-targets", "target-collect", "list-collect":
+		return "collect-targets"
+	case "loop", "loop-target", "loop-targets", "target-loop", "list-loop":
+		return "loop-targets"
+	case "current-row", "row":
+		return "current-row"
+	default:
+		return "single"
+	}
+}
+
+func (a *App) rpaDesignerRunClickCollectTargets(ctx context.Context, session *rpaDesignerTargetSession, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
+	if runCtx == nil {
+		return nil, fmt.Errorf("点击对象池需要运行上下文")
+	}
+	target, execConfig, meta := rpaDesignerExecutionTargetAndConfig(session, node.Config)
+	value, err := rpaDesignerEvaluateValueOnTarget(session.DebugPort, target, rpaDesignerClickTargetsExpression(execConfig), true)
+	if err != nil {
+		return nil, err
+	}
+	output := rpaDesignerMapFromAny(value)
+	if !rpaDesignerOutputOK(output) {
+		return nil, fmt.Errorf("%s", rpaDesignerOutputError(output, "采集点击对象失败"))
+	}
+	poolID := rpaDesignerClickPoolID(node, node.Config)
+	rawTargets := rpaDesignerClickTargetsFromAny(output["clickTargets"])
+	if rpaDesignerConfigBool(node.Config, "resetPoolOnStart", false) {
+		pools := rpaDesignerClickTargetPools(runCtx)
+		pools[poolID] = map[string]interface{}{
+			"poolId":       poolID,
+			"sourceNodeId": node.ID,
+			"index":        0,
+			"targets":      []interface{}{},
+		}
+	}
+	pool, newCount, duplicateCount := rpaDesignerMergeClickTargets(runCtx, poolID, node.ID, rawTargets)
+	output["mode"] = "collect-targets"
+	output["poolId"] = poolID
+	output["targetCount"] = len(anySliceFromAny(pool["targets"]))
+	output["newTargetCount"] = newCount
+	output["duplicateCount"] = duplicateCount
+	output["clickTargets"] = pool["targets"]
+	output["variable:__clickTargetPools"] = rpaDesignerClickTargetPools(runCtx)
+	return rpaDesignerAttachFrameAwareOutput(output, meta), nil
+}
+
+func (a *App) rpaDesignerRunClickLoopTargets(ctx context.Context, session *rpaDesignerTargetSession, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
+	if runCtx == nil {
+		return nil, fmt.Errorf("点击对象池需要运行上下文")
+	}
+	poolID := rpaDesignerClickPoolID(node, node.Config)
+	pool := rpaDesignerEnsureClickTargetPool(runCtx, poolID, node.ID)
+	targets := anySliceFromAny(pool["targets"])
+	index := intFromAny(pool["index"])
+	skippedTargets := []map[string]interface{}{}
+	output := map[string]interface{}{
+		"ok":       true,
+		"mode":     "loop-targets",
+		"poolId":   poolID,
+		"index":    index,
+		"count":    len(targets),
+		"poolDone": false,
+	}
+	for {
+		if index >= len(targets) {
+			output["index"] = index
+			output["completed"] = true
+			output["poolDone"] = true
+			output["clickTargets"] = targets
+			output["skippedTargets"] = skippedTargets
+			output["skippedCount"] = len(skippedTargets)
+			output["poolStats"] = rpaDesignerClickPoolStats(targets)
+			rpaDesignerSetControlFlowBranch(output, false, "存在下一个点击对象，进入详情采集", "点击对象池已完成，走导出分支")
+			output["variable:__clickTargetPools"] = rpaDesignerClickTargetPools(runCtx)
+			return output, nil
+		}
+		current := anyMapFromAny(targets[index])
+		current["status"] = "running"
+		current["startedAt"] = time.Now().Format(time.RFC3339Nano)
+		targets[index] = current
+		pool["targets"] = targets
+		pool["index"] = index + 1
+		runCtx.Variables["__lastClickTarget"] = current
+		runCtx.Variables["__clickTargetPools"] = rpaDesignerClickTargetPools(runCtx)
+
+		clickConfig := rpaDesignerClickLoopTargetConfig(node.Config, current)
+		openNewTab := strings.TrimSpace(strings.ToLower(rpaDesignerConfigString(clickConfig, "openMode", ""))) == "new-tab"
+		if openNewTab {
+			clickConfig["openInNewTab"] = true
+		}
+		sourceTargetID := strings.TrimSpace(session.Target.Id)
+		sourceTargetURL := strings.TrimSpace(session.Target.Url)
+		current["sourceTargetId"] = sourceTargetID
+		current["sourceUrl"] = sourceTargetURL
+		beforeTargetIDs := map[string]bool{}
+		if openNewTab {
+			if pageTargets, err := pageWebSocketTargets(session.DebugPort); err == nil {
+				beforeTargetIDs = rpaDesignerTargetIDSet(pageTargets)
+			}
+		}
+		target, execConfig, meta := rpaDesignerExecutionTargetAndConfig(session, clickConfig)
+		clickOutput, attempts, err := rpaDesignerTryClickTarget(ctx, session, target, execConfig, node.Config)
+		current["attempts"] = attempts
+		if err != nil {
+			current["status"] = "failed"
+			current["error"] = err.Error()
+			current["failedAt"] = time.Now().Format(time.RFC3339Nano)
+			targets[index] = current
+			pool["targets"] = targets
+			runCtx.Variables["__lastClickTarget"] = current
+			runCtx.Variables["__clickTargetPools"] = rpaDesignerClickTargetPools(runCtx)
+			if rpaDesignerClickFailureStrategy(node.Config) == "skip" {
+				current["status"] = "skipped"
+				current["skippedAt"] = time.Now().Format(time.RFC3339Nano)
+				targets[index] = current
+				pool["targets"] = targets
+				runCtx.Variables["__lastClickTarget"] = current
+				runCtx.Variables["__clickTargetPools"] = rpaDesignerClickTargetPools(runCtx)
+				skippedTargets = append(skippedTargets, current)
+				index++
+				continue
+			}
+			return nil, err
+		}
+		current["status"] = "done"
+		current["lastClickedAt"] = time.Now().Format(time.RFC3339Nano)
+		detailURL := firstNonEmptyString(clickOutput["href"], current["href"], current["detailUrl"], current["normalizedUrl"])
+		if openNewTab && strings.TrimSpace(detailURL) != "" {
+			targetWaitTimeout := 1500 * time.Millisecond
+			if rpaDesignerConfigBool(clickConfig, "waitNewTab", false) {
+				targetWaitTimeout = time.Duration(rpaDesignerTabLoadTimeout(clickConfig)) * time.Millisecond
+			}
+			if detailTarget, ok := rpaDesignerWaitForClickDetailTarget(session.DebugPort, detailURL, beforeTargetIDs, sourceTargetID, targetWaitTimeout); ok {
+				current["detailTargetId"] = detailTarget.Id
+				current["detailUrl"] = firstNonEmptyString(detailTarget.Url, detailURL)
+				current["detailTitle"] = detailTarget.Title
+				if rpaDesignerConfigBool(clickConfig, "waitNewTab", false) {
+					if err := rpaDesignerWaitForTargetPageReady(ctx, session.DebugPort, detailTarget, rpaDesignerTabLoadTimeout(clickConfig)); err != nil {
+						current["waitNewTabError"] = err.Error()
+					}
+				}
+			}
+		}
+		targets[index] = current
+		pool["targets"] = targets
+		runCtx.Variables["__lastClickTarget"] = current
+		runCtx.Variables["__clickTargetPools"] = rpaDesignerClickTargetPools(runCtx)
+
+		output["index"] = index + 1
+		output["count"] = len(targets)
+		output["itemId"] = current["itemId"]
+		output["currentTarget"] = current
+		output["sourceTargetId"] = sourceTargetID
+		output["sourceUrl"] = sourceTargetURL
+		output["detailTargetId"] = current["detailTargetId"]
+		output["detailUrl"] = firstNonEmptyString(current["detailUrl"], detailURL)
+		output["href"] = output["detailUrl"]
+		output["click"] = clickOutput
+		output["attempts"] = attempts
+		output["skippedTargets"] = skippedTargets
+		output["skippedCount"] = len(skippedTargets)
+		output["poolStats"] = rpaDesignerClickPoolStats(targets)
+		output["variable:__lastClickTarget"] = current
+		output["variable:__clickTargetPools"] = rpaDesignerClickTargetPools(runCtx)
+		rpaDesignerSetControlFlowBranch(output, true, "存在下一个点击对象，进入详情采集", "点击对象池已完成，走导出分支")
+		return rpaDesignerAttachFrameAwareOutput(output, meta), nil
+	}
+}
+
+func rpaDesignerClickLoopTargetConfig(config map[string]any, current map[string]any) map[string]any {
+	clickConfig := cloneAnyMap(config)
+	targetSelector := strings.TrimSpace(firstNonEmptyString(current["targetSelector"], current["selector"]))
+	itemSelector := strings.TrimSpace(stringFromAny(current["selector"]))
+	if targetSelector != "" {
+		clickConfig["selector"] = targetSelector
+		clickConfig["findBy"] = "cssSelector"
+	}
+	if itemSelector != "" {
+		clickConfig["itemSelector"] = itemSelector
+		clickConfig["itemFindBy"] = "cssSelector"
+	}
+	if nestedTarget := strings.TrimSpace(firstNonEmptyString(config["targetSelector"], config["clickTargetSelector"], config["detailTargetSelector"])); nestedTarget != "" {
+		clickConfig["nestedTargetSelector"] = nestedTarget
+		clickConfig["nestedTargetFindBy"] = firstNonEmptyString(config["targetFindBy"], config["findBy"], "cssSelector")
+	}
+	if href := strings.TrimSpace(firstNonEmptyString(current["href"], current["detailUrl"], current["normalizedUrl"])); href != "" && rpaDesignerConfigBool(config, "retryMissingTargetByUrl", true) {
+		clickConfig["directUrl"] = href
+	}
+	return clickConfig
+}
+
+func rpaDesignerTryClickTarget(ctx context.Context, session *rpaDesignerTargetSession, target windowSyncTarget, execConfig map[string]any, config map[string]any) (map[string]interface{}, int, error) {
+	maxRetries := rpaDesignerConfigInt(config, "maxRetries", 0)
+	if maxRetries < 0 {
+		maxRetries = 0
+	}
+	var lastErr error
+	attempts := 0
+	for attempt := 0; attempt <= maxRetries; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return nil, attempts, err
+		}
+		attempts++
+		value, err := rpaDesignerEvaluateValueOnTarget(session.DebugPort, target, rpaDesignerClickExpression(execConfig), true)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		clickOutput := rpaDesignerMapFromAny(value)
+		if !rpaDesignerOutputOK(clickOutput) {
+			lastErr = fmt.Errorf("%s", rpaDesignerOutputError(clickOutput, "点击对象失败"))
+			continue
+		}
+		return clickOutput, attempts, nil
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("点击对象失败")
+	}
+	return nil, attempts, lastErr
+}
+
+func rpaDesignerClickFailureStrategy(config map[string]any) string {
+	switch strings.ToLower(strings.TrimSpace(firstNonEmptyString(config["failureStrategy"], config["onFailure"], config["failedAction"]))) {
+	case "skip", "skip-and-continue", "continue":
+		return "skip"
+	default:
+		return "stop"
+	}
+}
+
+func rpaDesignerClickPoolStats(targets []interface{}) map[string]interface{} {
+	stats := map[string]interface{}{
+		"total":   len(targets),
+		"pending": 0,
+		"running": 0,
+		"done":    0,
+		"failed":  0,
+		"skipped": 0,
+	}
+	for _, item := range targets {
+		status := strings.ToLower(strings.TrimSpace(stringFromAny(anyMapFromAny(item)["status"])))
+		if status == "" {
+			status = "pending"
+		}
+		if _, ok := stats[status]; ok {
+			stats[status] = intFromAny(stats[status]) + 1
+		}
+	}
+	return stats
+}
+
+func rpaDesignerClickPoolID(node rpaDesignerWorkflowNode, config map[string]any) string {
+	poolID := strings.TrimSpace(firstNonEmptyString(config["poolId"], config["clickPoolId"], config["listId"]))
+	if poolID == "" {
+		poolID = "click:" + strings.TrimSpace(node.ID)
+	}
+	if poolID == "click:" {
+		poolID = fmt.Sprintf("click:%d", time.Now().UnixNano())
+	}
+	return poolID
+}
+
+func rpaDesignerClickTargetPools(runCtx *rpaDesignerRunContext) map[string]interface{} {
+	if runCtx == nil {
+		return map[string]interface{}{}
+	}
+	if runCtx.Variables == nil {
+		runCtx.Variables = map[string]interface{}{}
+	}
+	if pools, ok := runCtx.Variables["__clickTargetPools"].(map[string]interface{}); ok {
+		return pools
+	}
+	if pools, ok := runCtx.Variables["__clickTargetPools"].(map[string]any); ok {
+		out := map[string]interface{}{}
+		for key, value := range pools {
+			out[key] = value
+		}
+		runCtx.Variables["__clickTargetPools"] = out
+		return out
+	}
+	out := map[string]interface{}{}
+	runCtx.Variables["__clickTargetPools"] = out
+	return out
+}
+
+func rpaDesignerEnsureClickTargetPool(runCtx *rpaDesignerRunContext, poolID string, sourceNodeID string) map[string]interface{} {
+	pools := rpaDesignerClickTargetPools(runCtx)
+	if pool, ok := pools[poolID].(map[string]interface{}); ok {
+		if _, exists := pool["targets"]; !exists {
+			pool["targets"] = []interface{}{}
+		}
+		return pool
+	}
+	if pool, ok := pools[poolID].(map[string]any); ok {
+		out := map[string]interface{}{}
+		for key, value := range pool {
+			out[key] = value
+		}
+		if _, exists := out["targets"]; !exists {
+			out["targets"] = []interface{}{}
+		}
+		pools[poolID] = out
+		return out
+	}
+	pool := map[string]interface{}{
+		"poolId":       poolID,
+		"sourceNodeId": sourceNodeID,
+		"index":        0,
+		"targets":      []interface{}{},
+	}
+	pools[poolID] = pool
+	return pool
+}
+
+func rpaDesignerClickTargetsFromAny(value any) []map[string]interface{} {
+	raw := anySliceFromAny(value)
+	out := make([]map[string]interface{}, 0, len(raw))
+	for _, item := range raw {
+		target := rpaDesignerMapFromAny(item)
+		if len(target) == 0 {
+			continue
+		}
+		out = append(out, target)
+	}
+	return out
+}
+
+func rpaDesignerMergeClickTargets(runCtx *rpaDesignerRunContext, poolID string, sourceNodeID string, incoming []map[string]interface{}) (map[string]interface{}, int, int) {
+	pool := rpaDesignerEnsureClickTargetPool(runCtx, poolID, sourceNodeID)
+	targets := anySliceFromAny(pool["targets"])
+	seen := map[string]struct{}{}
+	for _, raw := range targets {
+		target := anyMapFromAny(raw)
+		for _, key := range rpaDesignerClickTargetDedupeKeys(target) {
+			seen[key] = struct{}{}
+		}
+	}
+	newCount := 0
+	duplicateCount := 0
+	for _, rawTarget := range incoming {
+		target := rpaDesignerNormalizeClickTarget(rawTarget, poolID)
+		keys := rpaDesignerClickTargetDedupeKeys(target)
+		duplicate := false
+		for _, key := range keys {
+			if _, ok := seen[key]; ok {
+				duplicate = true
+				break
+			}
+		}
+		if duplicate {
+			duplicateCount++
+			continue
+		}
+		if strings.TrimSpace(stringFromAny(target["id"])) == "" {
+			if len(keys) > 0 {
+				target["id"] = keys[0]
+			} else {
+				target["id"] = fmt.Sprintf("%s:%d", poolID, len(targets)+1)
+			}
+		}
+		for _, key := range keys {
+			seen[key] = struct{}{}
+		}
+		targets = append(targets, target)
+		newCount++
+	}
+	pool["targets"] = targets
+	pool["targetCount"] = len(targets)
+	runCtx.Variables["__clickTargetPools"] = rpaDesignerClickTargetPools(runCtx)
+	return pool, newCount, duplicateCount
+}
+
+func rpaDesignerNormalizeClickTarget(target map[string]interface{}, poolID string) map[string]interface{} {
+	out := map[string]interface{}{}
+	for key, value := range target {
+		out[key] = value
+	}
+	out["poolId"] = poolID
+	if strings.TrimSpace(stringFromAny(out["status"])) == "" {
+		out["status"] = "pending"
+	}
+	href := strings.TrimSpace(firstNonEmptyString(out["href"], out["detailUrl"], out["url"]))
+	normalized := rpaDesignerNormalizeClickTargetURL(href)
+	if href != "" {
+		out["href"] = href
+		out["detailUrl"] = href
+	}
+	if normalized != "" {
+		out["normalizedUrl"] = normalized
+	}
+	if strings.TrimSpace(stringFromAny(out["itemId"])) == "" {
+		if itemID := rpaDesignerURLQueryValue(href, "id"); itemID != "" {
+			out["itemId"] = itemID
+		}
+	}
+	if strings.TrimSpace(stringFromAny(out["skuId"])) == "" {
+		if skuID := rpaDesignerURLQueryValue(href, "skuId"); skuID != "" {
+			out["skuId"] = skuID
+		}
+	}
+	return out
+}
+
+func rpaDesignerClickTargetDedupeKeys(target map[string]any) []string {
+	out := []string{}
+	for _, pair := range []struct {
+		prefix string
+		value  string
+	}{
+		{"item", strings.TrimSpace(stringFromAny(target["itemId"]))},
+		{"url", strings.TrimSpace(firstNonEmptyString(target["normalizedUrl"], target["detailUrl"], target["href"]))},
+		{"sku", strings.TrimSpace(stringFromAny(target["skuId"]))},
+	} {
+		if pair.value != "" {
+			out = append(out, pair.prefix+":"+pair.value)
+		}
+	}
+	title := strings.TrimSpace(firstNonEmptyString(target["title"], target["text"]))
+	price := strings.TrimSpace(stringFromAny(target["price"]))
+	if title != "" && price != "" {
+		out = append(out, "title-price:"+title+"|"+price)
+	}
+	selector := strings.TrimSpace(firstNonEmptyString(target["targetSelector"], target["selector"]))
+	text := strings.TrimSpace(stringFromAny(target["text"]))
+	if selector != "" && text != "" {
+		out = append(out, "selector-text:"+selector+"|"+text)
+	}
+	return out
+}
+
+func rpaDesignerNormalizeClickTargetURL(raw string) string {
+	text := strings.TrimSpace(raw)
+	if text == "" {
+		return ""
+	}
+	parsed, err := url.Parse(text)
+	if err != nil {
+		return text
+	}
+	if parsed.Scheme == "" && strings.HasPrefix(text, "//") {
+		parsed.Scheme = "https"
+	}
+	query := parsed.Query()
+	keep := url.Values{}
+	for _, key := range []string{"id", "skuId"} {
+		if value := strings.TrimSpace(query.Get(key)); value != "" {
+			keep.Set(key, value)
+		}
+	}
+	parsed.RawQuery = keep.Encode()
+	parsed.Fragment = ""
+	return parsed.String()
+}
+
+func rpaDesignerURLQueryValue(raw string, key string) string {
+	text := strings.TrimSpace(raw)
+	if text == "" {
+		return ""
+	}
+	parsed, err := url.Parse(text)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(parsed.Query().Get(key))
 }
 
 func (a *App) rpaDesignerRunForms(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any) (map[string]interface{}, error) {
@@ -5420,6 +5979,12 @@ func (a *App) rpaDesignerRunForms(ctx context.Context, session *rpaDesignerTarge
 
 func (a *App) rpaDesignerRunGetText(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
 	target, execConfig, meta := rpaDesignerExecutionTargetAndConfig(session, config)
+	switch rpaDesignerGetTextCaptureMode(execConfig) {
+	case "detail-fields":
+		return a.rpaDesignerRunGetTextDetailFields(ctx, session, target, execConfig, meta, runCtx)
+	case "dynamic":
+		return a.rpaDesignerRunGetTextDynamicCapture(ctx, session, target, execConfig, meta, runCtx)
+	}
 	listCaptures := rpaDesignerListCaptureConfigs(execConfig)
 	if len(listCaptures) > 0 {
 		useNodeSaveTargetFallback := len(anySliceFromAny(execConfig["listCaptures"])) == 0
@@ -5511,6 +6076,259 @@ func (a *App) rpaDesignerRunGetText(ctx context.Context, session *rpaDesignerTar
 		output["dataColumn"] = column
 	}
 	return rpaDesignerAttachFrameAwareOutput(output, meta), nil
+}
+
+func rpaDesignerGetTextCaptureMode(config map[string]any) string {
+	mode := strings.TrimSpace(strings.ToLower(firstNonEmptyString(config["captureMode"], config["mode"], config["contentCaptureMode"])))
+	switch mode {
+	case "detail", "details", "detail-field", "detail-fields":
+		return "detail-fields"
+	case "dynamic", "dynamic-capture", "sku", "sku-capture":
+		return "dynamic"
+	}
+	if dynamic := anyMapFromAny(config["dynamicCapture"]); len(dynamic) > 0 {
+		if enabled, ok := dynamic["enabled"]; !ok || boolFromAny(enabled) {
+			return "dynamic"
+		}
+	}
+	if fields := rpaDesignerDetailFieldConfigs(config); len(fields) > 0 {
+		return "detail-fields"
+	}
+	return ""
+}
+
+func rpaDesignerDetailFieldConfigs(config map[string]any) []map[string]any {
+	out := []map[string]any{}
+	for _, item := range anySliceFromAny(config["detailFields"]) {
+		field := rpaDesignerMapFromAny(item)
+		if rpaDesignerDetailFieldEnabled(field) {
+			out = append(out, field)
+		}
+	}
+	if len(out) > 0 {
+		return out
+	}
+	for _, item := range anySliceFromAny(config["fields"]) {
+		field := rpaDesignerMapFromAny(item)
+		if rpaDesignerDetailFieldEnabled(field) {
+			out = append(out, field)
+		}
+	}
+	return out
+}
+
+func rpaDesignerDetailFieldEnabled(field map[string]any) bool {
+	if len(field) == 0 {
+		return false
+	}
+	if enabled, ok := field["enabled"]; ok && !boolFromAny(enabled) {
+		return false
+	}
+	return strings.TrimSpace(firstNonEmptyString(field["name"], field["dataColumn"], field["selector"], field["attributeName"])) != ""
+}
+
+func (a *App) rpaDesignerRunGetTextDetailFields(ctx context.Context, session *rpaDesignerTargetSession, target windowSyncTarget, config map[string]any, meta map[string]interface{}, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	value, err := rpaDesignerEvaluateValueOnTarget(session.DebugPort, target, rpaDesignerDetailFieldsExpression(config), true)
+	if err != nil {
+		return nil, err
+	}
+	output := rpaDesignerMapFromAny(value)
+	if !rpaDesignerOutputOK(output) {
+		return nil, fmt.Errorf("%s", rpaDesignerOutputError(output, "详情字段采集失败"))
+	}
+	details := anyMapFromAny(output["details"])
+	saveTo := strings.TrimSpace(firstNonEmptyString(config["saveTo"], config["detailVariableName"], config["variableName"]))
+	if saveTo == "" {
+		saveTo = "lastDetail"
+	}
+	output["captureMode"] = "detail-fields"
+	output["variable:"+saveTo] = details
+	output["variable:__lastDetail"] = details
+	detailResult := rpaDesignerBuildDetailResult(runCtx, details, nil)
+	output["detailResult"] = detailResult
+	output["variable:__lastDetailResult"] = detailResult
+	outputMode := strings.TrimSpace(strings.ToLower(firstNonEmptyString(config["outputMode"], config["appendMode"])))
+	if outputMode == "" && rpaDesignerConfigBool(config, "saveData", false) {
+		outputMode = "table"
+	}
+	if outputMode == "table" || outputMode == "both" || outputMode == "variable-and-table" {
+		table := rpaDesignerRunTable(runCtx)
+		table = append(table, details)
+		rpaDesignerSetRunTable(runCtx, table)
+		output["variable:__table"] = table
+		output["tableRows"] = len(table)
+	}
+	if rpaDesignerConfigBool(config, "appendDetailResult", false) {
+		results := rpaDesignerAppendDetailResult(runCtx, detailResult)
+		output["variable:__detailResults"] = results
+	}
+	return rpaDesignerAttachFrameAwareOutput(output, meta), nil
+}
+
+func (a *App) rpaDesignerRunGetTextDynamicCapture(ctx context.Context, session *rpaDesignerTargetSession, target windowSyncTarget, config map[string]any, meta map[string]interface{}, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	timeout := rpaDesignerDynamicCaptureCommandTimeout(config)
+	value, err := rpaDesignerEvaluateValueOnTargetWithTimeout(session.DebugPort, target, rpaDesignerDynamicCaptureExpression(config), true, timeout)
+	if err != nil {
+		return nil, err
+	}
+	output := rpaDesignerMapFromAny(value)
+	if !rpaDesignerOutputOK(output) {
+		return nil, fmt.Errorf("%s", rpaDesignerOutputError(output, "联动采集失败"))
+	}
+	rows := rpaDesignerRowsFromAny(output["rows"])
+	details := anyMapFromAny(runCtxValue(runCtx, "__lastDetail"))
+	currentTarget := rpaDesignerCurrentClickTarget(runCtx)
+	rows = rpaDesignerMergeDynamicRows(rows, currentTarget, details)
+	output["captureMode"] = "dynamic"
+	output["rows"] = rows
+	output["skus"] = rows
+	output["count"] = len(rows)
+	saveTo := strings.TrimSpace(firstNonEmptyString(config["saveTo"], config["skuVariableName"], config["variableName"]))
+	if saveTo == "" {
+		saveTo = "skus"
+	}
+	output["variable:"+saveTo] = rows
+	output["variable:__lastSkus"] = rows
+	detailResult := rpaDesignerBuildDetailResult(runCtx, details, rows)
+	output["detailResult"] = detailResult
+	output["variable:__lastDetailResult"] = detailResult
+	results := rpaDesignerAppendDetailResult(runCtx, detailResult)
+	output["variable:__detailResults"] = results
+	appendMode := strings.TrimSpace(strings.ToLower(firstNonEmptyString(config["appendMode"], config["outputMode"])))
+	if appendMode == "" {
+		appendMode = strings.TrimSpace(strings.ToLower(firstNonEmptyString(anyMapFromAny(config["dynamicCapture"])["appendMode"], "variable")))
+	}
+	if appendMode == "table" || appendMode == "both" || appendMode == "variable-and-table" || rpaDesignerConfigBool(config, "saveData", false) {
+		table := rpaDesignerRunTable(runCtx)
+		table = append(table, rows...)
+		rpaDesignerSetRunTable(runCtx, table)
+		output["variable:__table"] = table
+		output["tableRows"] = len(table)
+	}
+	return rpaDesignerAttachFrameAwareOutput(output, meta), nil
+}
+
+func rpaDesignerDynamicCaptureCommandTimeout(config map[string]any) time.Duration {
+	dynamic := anyMapFromAny(config["dynamicCapture"])
+	maxCombinations := rpaDesignerConfigInt(dynamic, "maxCombinations", rpaDesignerConfigInt(config, "maxCombinations", 200))
+	if maxCombinations <= 0 {
+		maxCombinations = 1
+	}
+	waitMS := rpaDesignerConfigInt(dynamic, "waitAfterActionMs", rpaDesignerConfigInt(config, "waitAfterActionMs", 500))
+	if waitMS < 0 {
+		waitMS = 0
+	}
+	timeoutMS := rpaDesignerConfigInt(dynamic, "timeoutMs", rpaDesignerConfigInt(config, "dynamicTimeoutMs", 0))
+	if timeoutMS <= 0 {
+		timeoutMS = maxCombinations*(waitMS+250) + 10000
+	}
+	if timeoutMS < 10000 {
+		timeoutMS = 10000
+	}
+	return time.Duration(timeoutMS) * time.Millisecond
+}
+
+func runCtxValue(runCtx *rpaDesignerRunContext, key string) interface{} {
+	if runCtx == nil {
+		return nil
+	}
+	if runCtx.Variables != nil {
+		if value, ok := runCtx.Variables[key]; ok {
+			return value
+		}
+	}
+	if runCtx.LastOutput != nil {
+		if value, ok := runCtx.LastOutput[key]; ok {
+			return value
+		}
+	}
+	return nil
+}
+
+func rpaDesignerCurrentClickTarget(runCtx *rpaDesignerRunContext) map[string]interface{} {
+	if current := anyMapFromAny(runCtxValue(runCtx, "__lastClickTarget")); len(current) > 0 {
+		return current
+	}
+	if runCtx != nil {
+		if current := anyMapFromAny(runCtx.LastOutput["currentTarget"]); len(current) > 0 {
+			return current
+		}
+	}
+	return map[string]interface{}{}
+}
+
+func rpaDesignerBuildDetailResult(runCtx *rpaDesignerRunContext, details map[string]interface{}, skus []map[string]interface{}) map[string]interface{} {
+	currentTarget := rpaDesignerCurrentClickTarget(runCtx)
+	result := map[string]interface{}{
+		"target":  currentTarget,
+		"details": details,
+		"skus":    skus,
+	}
+	for _, key := range []string{"itemId", "skuId", "detailUrl", "href", "title", "text", "rowIndex"} {
+		if value := currentTarget[key]; value != nil && strings.TrimSpace(rpaDesignerConditionComparableString(value)) != "" {
+			result[key] = value
+		}
+	}
+	return result
+}
+
+func rpaDesignerAppendDetailResult(runCtx *rpaDesignerRunContext, result map[string]interface{}) []interface{} {
+	if runCtx == nil {
+		return []interface{}{result}
+	}
+	if runCtx.Variables == nil {
+		runCtx.Variables = map[string]interface{}{}
+	}
+	results := anySliceFromAny(runCtx.Variables["__detailResults"])
+	results = append(results, result)
+	runCtx.Variables["__detailResults"] = results
+	return results
+}
+
+func rpaDesignerMergeDynamicRows(rows []map[string]interface{}, currentTarget map[string]interface{}, details map[string]interface{}) []map[string]interface{} {
+	out := make([]map[string]interface{}, 0, len(rows))
+	for _, row := range rows {
+		merged := map[string]interface{}{}
+		for key, value := range currentTarget {
+			switch key {
+			case "text":
+				rpaDesignerAssignIfMissing(merged, "listTitle", value)
+			case "title":
+				rpaDesignerAssignIfMissing(merged, "listTitle", value)
+			case "href":
+				rpaDesignerAssignIfMissing(merged, "detailUrl", value)
+			case "rowIndex":
+				rpaDesignerAssignIfMissing(merged, "sourceRowIndex", value)
+			default:
+				rpaDesignerAssignIfMissing(merged, key, value)
+			}
+		}
+		for key, value := range details {
+			rpaDesignerAssignIfMissing(merged, key, value)
+		}
+		for key, value := range row {
+			merged[key] = value
+		}
+		out = append(out, merged)
+	}
+	return out
+}
+
+func rpaDesignerAssignIfMissing(row map[string]interface{}, key string, value interface{}) {
+	key = strings.TrimSpace(key)
+	if key == "" || value == nil {
+		return
+	}
+	if _, exists := row[key]; exists {
+		return
+	}
+	row[key] = value
 }
 
 func (a *App) rpaDesignerCaptureGetContentSnapshot(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any) (map[string]interface{}, error) {
@@ -5611,6 +6429,7 @@ func (a *App) rpaDesignerRunElementExists(ctx context.Context, session *rpaDesig
 
 func (a *App) rpaDesignerRunElementScroll(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
 	target, execConfig, meta := rpaDesignerExecutionTargetAndConfig(session, config)
+	execConfig = rpaDesignerNormalizeElementScrollConfig(execConfig)
 	if runCtx != nil {
 		execConfig["__runnerTimeoutMs"] = intFromAnyWithDefault(runCtx.Settings["runnerTimeoutMs"], 120000)
 	}
@@ -5658,10 +6477,54 @@ func rpaDesignerLinkedGetContentFromScrollConfig(config map[string]any) (string,
 	return nodeID, nodeLabel, linkedConfig, true
 }
 
+func rpaDesignerNormalizeElementScrollConfig(config map[string]any) map[string]any {
+	out := cloneAnyMap(config)
+	strategy := strings.ToLower(strings.TrimSpace(firstNonEmptyString(out["scrollStrategy"], out["scrollMode"])))
+	switch strategy {
+	case "continuous", "keep-scrolling":
+		out["scrollStrategy"] = "continuous"
+		out["continuousScroll"] = true
+	case "controlled", "control-flow", "control":
+		out["scrollStrategy"] = "controlled"
+		out["continuousScroll"] = false
+	case "single", "once":
+		out["scrollStrategy"] = "single"
+		out["continuousScroll"] = false
+	default:
+		if boolFromAny(out["continuousScroll"]) {
+			out["scrollStrategy"] = "continuous"
+		} else {
+			out["scrollStrategy"] = "single"
+			out["continuousScroll"] = false
+		}
+	}
+	return out
+}
+
+func rpaDesignerConfigUsesContinuousScroll(config map[string]any) bool {
+	strategy := strings.ToLower(strings.TrimSpace(firstNonEmptyString(config["scrollStrategy"], config["scrollMode"])))
+	switch strategy {
+	case "continuous", "keep-scrolling":
+		return true
+	case "controlled", "control-flow", "control", "single", "once":
+		return false
+	default:
+		return boolFromAny(config["continuousScroll"])
+	}
+}
+
 func (a *App) rpaDesignerRunElementScrollWithLinkedGetContent(ctx context.Context, session *rpaDesignerTargetSession, scrollTarget windowSyncTarget, scrollConfig map[string]any, linkedNodeID string, linkedNodeLabel string, linkedConfig map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
 	waitMS := rpaDesignerConfigInt(scrollConfig, "scrollWait", 500)
 	if waitMS < 80 {
 		waitMS = 80
+	}
+	maxIdleScrolls := rpaDesignerConfigInt(scrollConfig, "maxIdleScrolls", 2)
+	if maxIdleScrolls < 0 {
+		maxIdleScrolls = 2
+	}
+	maxScrollSteps := rpaDesignerConfigInt(scrollConfig, "maxScrollSteps", 1000)
+	if maxScrollSteps < 0 {
+		maxScrollSteps = 1000
 	}
 	configuredTimeoutMS := rpaDesignerConfigInt(scrollConfig, "scrollTimeout", 0)
 	unboundedContinuousScroll := rpaDesignerConfigBool(scrollConfig, "__unboundedContinuousScroll", false) && (configuredTimeoutMS <= 0 || configuredTimeoutMS == 10000)
@@ -5750,6 +6613,9 @@ func (a *App) rpaDesignerRunElementScrollWithLinkedGetContent(ctx context.Contex
 		"waitMs":      waitMS,
 		"linkedMode":  "get-content",
 		"unbounded":   unboundedContinuousScroll,
+		"strategy":    rpaDesignerConfigString(scrollConfig, "scrollStrategy", ""),
+		"maxIdle":     maxIdleScrolls,
+		"maxSteps":    maxScrollSteps,
 		"pageScrollX": 0,
 		"pageScrollY": 0,
 	}
@@ -5780,16 +6646,18 @@ func (a *App) rpaDesignerRunElementScrollWithLinkedGetContent(ctx context.Contex
 	stableRounds := 0
 	reachedEnd := false
 	timedOut := false
+	stopReason := ""
 	stepTimeout := time.Duration(waitMS+5000) * time.Millisecond
 	if stepTimeout < 8*time.Second {
 		stepTimeout = 8 * time.Second
 	}
-	for iterations < 1000 {
+	for maxScrollSteps <= 0 || iterations < maxScrollSteps {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		if timeoutMS > 0 && time.Since(startedAt) >= time.Duration(timeoutMS)*time.Millisecond {
 			timedOut = true
+			stopReason = "timeout"
 			break
 		}
 		value, err := rpaDesignerEvaluateValueOnTargetWithTimeout(session.DebugPort, scrollTarget, rpaDesignerScrollStepExpression(scrollConfig), true, stepTimeout)
@@ -5811,9 +6679,13 @@ func (a *App) rpaDesignerRunElementScrollWithLinkedGetContent(ctx context.Contex
 		} else {
 			stableRounds = 0
 		}
-		if stableRounds >= 2 {
+		if maxIdleScrolls > 0 && stableRounds >= maxIdleScrolls {
+			stopReason = "stable-boundary"
 			break
 		}
+	}
+	if stopReason == "" && maxScrollSteps > 0 && iterations >= maxScrollSteps {
+		stopReason = "max-steps"
 	}
 	output["continuousScroll"] = true
 	output["iterations"] = iterations
@@ -5822,6 +6694,9 @@ func (a *App) rpaDesignerRunElementScrollWithLinkedGetContent(ctx context.Contex
 	output["unbounded"] = unboundedContinuousScroll
 	output["timedOut"] = timedOut
 	output["reachedEnd"] = reachedEnd
+	output["stopReason"] = stopReason
+	output["maxIdle"] = maxIdleScrolls
+	output["maxSteps"] = maxScrollSteps
 	rpaDesignerApplyLinkedGetContentCaptureOutput(output, linkedNodeID, linkedNodeLabel, linkedConfig, listCaptures, useNodeSaveTargetFallback, captureRecords, captureErrors, allRows, rowsByIndex, textValues, runCtx)
 	return output, nil
 }
@@ -5918,7 +6793,7 @@ func rpaDesignerAnnotateScrollBranchOutput(output map[string]interface{}) {
 }
 
 func rpaDesignerScrollCommandTimeout(config map[string]any) time.Duration {
-	if !rpaDesignerConfigBool(config, "continuousScroll", false) {
+	if !rpaDesignerConfigUsesContinuousScroll(config) {
 		return 8 * time.Second
 	}
 	timeoutMS := rpaDesignerConfigInt(config, "scrollTimeout", 0)
@@ -6691,6 +7566,12 @@ func rpaDesignerDataPathGet(value any, path string) (any, bool) {
 				return nil, false
 			}
 			current = typed[index]
+		case []map[string]interface{}:
+			index, err := strconv.Atoi(part)
+			if err != nil || index < 0 || index >= len(typed) {
+				return nil, false
+			}
+			current = typed[index]
 		default:
 			return nil, false
 		}
@@ -7103,7 +7984,197 @@ func rpaDesignerRunInsertData(config map[string]any, runCtx *rpaDesignerRunConte
 		output["variable:__table"] = table
 	}
 	output["variables"] = variableNames
+	if detailResult, results, merged, err := rpaDesignerRunInsertDataDetailMerge(config, runCtx, row); err != nil {
+		return nil, err
+	} else if merged {
+		output["detailMerged"] = true
+		output["detailResult"] = detailResult
+		output["variable:__lastDetailResult"] = detailResult
+		output["variable:__detailResults"] = results
+		output["detailResultCount"] = len(results)
+	}
 	return output, nil
+}
+
+func rpaDesignerRunInsertDataDetailMerge(config map[string]any, runCtx *rpaDesignerRunContext, insertedRow map[string]interface{}) (map[string]interface{}, []interface{}, bool, error) {
+	mergeConfig, enabled := rpaDesignerDetailMergeConfig(config)
+	if !enabled {
+		return nil, nil, false, nil
+	}
+	details := map[string]interface{}{}
+	if rpaDesignerConfigBool(mergeConfig, "includeLastDetail", true) {
+		for key, value := range anyMapFromAny(runCtxValue(runCtx, "__lastDetail")) {
+			details[key] = value
+		}
+	}
+	rowRole := strings.ToLower(strings.TrimSpace(firstNonEmptyString(mergeConfig["rowRole"], mergeConfig["mergeRowInto"], "details")))
+	if rpaDesignerConfigBool(mergeConfig, "includeInsertedRow", true) && (rowRole == "" || rowRole == "detail" || rowRole == "details" || rowRole == "parent" || rowRole == "both") {
+		for key, value := range insertedRow {
+			details[key] = value
+		}
+	}
+	extraDetails, err := rpaDesignerDetailMergeRenderedFields(firstNonEmptyAny(mergeConfig["details"], mergeConfig["parent"], mergeConfig["parentFields"], mergeConfig["detailFields"]), runCtx)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	for key, value := range extraDetails {
+		details[key] = value
+	}
+	skus, err := rpaDesignerDetailMergeSkus(mergeConfig, runCtx, insertedRow, rowRole)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	detailResult := rpaDesignerBuildDetailResult(runCtx, details, skus)
+	if extraTopLevel, err := rpaDesignerDetailMergeRenderedFields(firstNonEmptyAny(mergeConfig["topLevel"], mergeConfig["product"], mergeConfig["productFields"]), runCtx); err != nil {
+		return nil, nil, false, err
+	} else {
+		for key, value := range extraTopLevel {
+			detailResult[key] = value
+		}
+	}
+	if mode := strings.ToLower(strings.TrimSpace(firstNonEmptyString(mergeConfig["mode"], mergeConfig["appendMode"], "append"))); mode == "replace-last" || mode == "replace" {
+		results := anySliceFromAny(runCtx.Variables["__detailResults"])
+		if len(results) > 0 {
+			results[len(results)-1] = detailResult
+		} else {
+			results = append(results, detailResult)
+		}
+		runCtx.Variables["__detailResults"] = results
+		runCtx.Variables["__lastDetailResult"] = detailResult
+		return detailResult, results, true, nil
+	}
+	results := rpaDesignerAppendDetailResult(runCtx, detailResult)
+	runCtx.Variables["__lastDetailResult"] = detailResult
+	return detailResult, results, true, nil
+}
+
+func rpaDesignerDetailMergeConfig(config map[string]any) (map[string]any, bool) {
+	mergeConfig := anyMapFromAny(config["detailMerge"])
+	if len(mergeConfig) > 0 {
+		if enabled, ok := mergeConfig["enabled"]; ok && !boolFromAny(enabled) {
+			return mergeConfig, false
+		}
+		return mergeConfig, true
+	}
+	if rpaDesignerConfigBool(config, "appendDetailResult", false) || rpaDesignerConfigBool(config, "detailMergeEnabled", false) || rpaDesignerConfigBool(config, "writeDetailResult", false) {
+		return map[string]any{}, true
+	}
+	return nil, false
+}
+
+func firstNonEmptyAny(values ...interface{}) interface{} {
+	for _, value := range values {
+		if value == nil {
+			continue
+		}
+		switch typed := value.(type) {
+		case string:
+			if strings.TrimSpace(typed) != "" {
+				return value
+			}
+		case []interface{}:
+			if len(typed) > 0 {
+				return value
+			}
+		case []map[string]interface{}:
+			if len(typed) > 0 {
+				return value
+			}
+		case map[string]interface{}:
+			if len(typed) > 0 {
+				return value
+			}
+		default:
+			return value
+		}
+	}
+	return nil
+}
+
+func rpaDesignerDetailMergeRenderedFields(value interface{}, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
+	out := map[string]interface{}{}
+	if value == nil {
+		return out, nil
+	}
+	if text := strings.TrimSpace(stringFromAny(value)); text != "" {
+		if parsed, err := rpaDesignerParseJSONValue(text); err == nil {
+			value = parsed
+		}
+	}
+	if mapped := rpaDesignerPlainMapFromAny(value); len(mapped) > 0 {
+		for key, item := range mapped {
+			key = strings.TrimSpace(key)
+			if key == "" {
+				continue
+			}
+			out[key] = rpaDesignerRenderConditionTemplate(item, runCtx)
+		}
+		return out, nil
+	}
+	for _, item := range rpaDesignerMapList(value) {
+		name := strings.TrimSpace(firstNonEmptyString(item["name"], item["field"], item["key"], item["dataColumn"], item["columnId"]))
+		if name == "" {
+			continue
+		}
+		resolved, err := rpaDesignerDataInputValue(item, runCtx)
+		if err != nil {
+			return nil, err
+		}
+		out[name] = resolved
+	}
+	return out, nil
+}
+
+func rpaDesignerDetailMergeSkus(mergeConfig map[string]any, runCtx *rpaDesignerRunContext, insertedRow map[string]interface{}, rowRole string) ([]map[string]interface{}, error) {
+	skus := []map[string]interface{}{}
+	if explicitSkus, err := rpaDesignerDetailMergeRowsFromConfig(mergeConfig["skus"], runCtx); err != nil {
+		return nil, err
+	} else if len(explicitSkus) > 0 {
+		skus = append(skus, explicitSkus...)
+	}
+	if len(skus) == 0 {
+		if variableName := strings.TrimSpace(firstNonEmptyString(mergeConfig["skusVariable"], mergeConfig["skuVariable"], mergeConfig["rowsVariable"])); variableName != "" {
+			skus = append(skus, rpaDesignerRowsFromAny(runCtx.Variables[variableName])...)
+		}
+	}
+	if len(skus) == 0 && rpaDesignerConfigBool(mergeConfig, "includeLastSkus", true) {
+		skus = append(skus, rpaDesignerRowsFromAny(runCtxValue(runCtx, "__lastSkus"))...)
+		if len(skus) == 0 {
+			skus = append(skus, rpaDesignerRowsFromAny(runCtxValue(runCtx, "skus"))...)
+		}
+	}
+	if len(skus) == 0 {
+		lastResult := anyMapFromAny(runCtxValue(runCtx, "__lastDetailResult"))
+		skus = append(skus, rpaDesignerRowsFromAny(lastResult["skus"])...)
+	}
+	if rpaDesignerConfigBool(mergeConfig, "includeInsertedRow", true) && (rowRole == "sku" || rowRole == "skus" || rowRole == "sku-row" || rowRole == "both") && rpaDesignerRowHasValue(insertedRow) {
+		skus = append(skus, insertedRow)
+	}
+	return skus, nil
+}
+
+func rpaDesignerDetailMergeRowsFromConfig(value interface{}, runCtx *rpaDesignerRunContext) ([]map[string]interface{}, error) {
+	if value == nil {
+		return nil, nil
+	}
+	if text := strings.TrimSpace(stringFromAny(value)); text != "" {
+		if parsed, err := rpaDesignerParseJSONValue(text); err == nil {
+			value = parsed
+		}
+	}
+	rows := rpaDesignerRowsFromAny(value)
+	if len(rows) == 0 {
+		return rows, nil
+	}
+	out := make([]map[string]interface{}, 0, len(rows))
+	for _, row := range rows {
+		next := map[string]interface{}{}
+		for key, item := range row {
+			next[key] = rpaDesignerRenderConditionTemplate(item, runCtx)
+		}
+		out = append(out, next)
+	}
+	return out, nil
 }
 
 func rpaDesignerRunDeleteData(config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
@@ -8107,6 +9178,12 @@ func rpaDesignerDataItemsFromValue(value interface{}) []interface{} {
 			out = append(out, item)
 		}
 		return out
+	case []map[string]interface{}:
+		out := make([]interface{}, 0, len(typed))
+		for _, item := range typed {
+			out = append(out, item)
+		}
+		return out
 	case map[string]interface{}:
 		out := make([]interface{}, 0, len(typed))
 		keys := make([]string, 0, len(typed))
@@ -8236,6 +9313,27 @@ func rpaDesignerDataSourceValue(config map[string]any, runCtx *rpaDesignerRunCon
 	switch strings.TrimSpace(rpaDesignerConfigString(config, "dataSource", "table")) {
 	case "variable":
 		return runCtx.Variables[strings.TrimSpace(rpaDesignerConfigString(config, "varSourceName", ""))]
+	case "detail-results", "details", "ecommerce-detail-results":
+		return rpaDesignerDetailResultsPayload(runCtx)
+	case "detail-results-flat", "details-flat", "ecommerce-detail-results-flat":
+		items := rpaDesignerInterfaceSliceFromMaps(rpaDesignerDetailResultsPayload(runCtx))
+		if flat := rpaDesignerFlattenDetailResultsForCSV(items); flat != nil {
+			return flat
+		}
+		return []map[string]interface{}{}
+	case "last-detail-result", "last-detail", "current-detail-result":
+		if last := anyMapFromAny(runCtxValue(runCtx, "__lastDetailResult")); len(last) > 0 {
+			return []interface{}{rpaDesignerNormalizeDetailResult(last)}
+		}
+		return []interface{}{}
+	case "last-skus", "skus":
+		if rows := rpaDesignerRowsFromAny(runCtxValue(runCtx, "__lastSkus")); len(rows) > 0 {
+			return rows
+		}
+		if last := anyMapFromAny(runCtxValue(runCtx, "__lastDetailResult")); len(last) > 0 {
+			return rpaDesignerRowsFromAny(last["skus"])
+		}
+		return []map[string]interface{}{}
 	default:
 		return rpaDesignerRunTable(runCtx)
 	}
@@ -8250,13 +9348,34 @@ func rpaDesignerMapDataValue(source interface{}, mappings []map[string]any) inte
 		out := map[string]interface{}{}
 		for _, mapping := range mappings {
 			sourceName := strings.TrimSpace(firstNonEmptyString(mapping["name"], mapping["source"], mapping["sourceName"]))
-			if sourceName == "" {
+			sourcePath := strings.TrimSpace(firstNonEmptyString(mapping["path"], mapping["dataPath"], mapping["sourcePath"]))
+			if sourceName == "" && sourcePath == "" {
 				continue
 			}
-			value := row[sourceName]
+			value := interface{}(nil)
+			valueFound := false
+			if sourcePath != "" {
+				value, valueFound = rpaDesignerDataPathGet(row, sourcePath)
+			}
+			if !valueFound && sourceName != "" {
+				value, valueFound = row[sourceName]
+			}
+			if !valueFound {
+				value = nil
+			}
 			destinations := rpaDesignerMapList(mapping["destinations"])
+			if directDest := strings.TrimSpace(firstNonEmptyString(mapping["destination"], mapping["destName"], mapping["destinationName"], mapping["outputName"], mapping["targetName"])); directDest != "" {
+				destinations = append(destinations, map[string]any{"name": directDest})
+			}
 			if len(destinations) == 0 {
-				out[sourceName] = value
+				outputName := sourceName
+				if outputName == "" {
+					outputName = rpaDesignerLastDataPathSegment(sourcePath)
+				}
+				if outputName == "" {
+					outputName = "value"
+				}
+				out[outputName] = value
 				continue
 			}
 			for _, destination := range destinations {
@@ -8282,6 +9401,25 @@ func rpaDesignerMapDataValue(source interface{}, mappings []map[string]any) inte
 		out = append(out, mapOne(item))
 	}
 	return out
+}
+
+func rpaDesignerLastDataPathSegment(path string) string {
+	path = strings.TrimSpace(strings.TrimPrefix(path, "."))
+	if path == "" {
+		return ""
+	}
+	parts := strings.Split(path, ".")
+	for index := len(parts) - 1; index >= 0; index-- {
+		part := strings.TrimSpace(parts[index])
+		if part == "" {
+			continue
+		}
+		if _, err := strconv.Atoi(part); err == nil {
+			continue
+		}
+		return part
+	}
+	return ""
 }
 
 func rpaDesignerAssignDataOutput(output map[string]interface{}, config map[string]any, runCtx *rpaDesignerRunContext, value interface{}) {
@@ -8402,6 +9540,12 @@ func rpaDesignerExportPayload(config map[string]any, runCtx *rpaDesignerRunConte
 			}
 		}
 		return table, source, nil
+	case "detail-results", "details", "ecommerce-detail-results":
+		results := rpaDesignerDetailResultsPayload(runCtx)
+		if len(results) == 0 {
+			return []map[string]interface{}{}, source, nil
+		}
+		return results, source, nil
 	case "variable":
 		name := strings.TrimSpace(rpaDesignerConfigString(config, "variableName", ""))
 		if name == "" {
@@ -8424,6 +9568,75 @@ func rpaDesignerExportPayload(config map[string]any, runCtx *rpaDesignerRunConte
 	}
 }
 
+func rpaDesignerDetailResultsPayload(runCtx *rpaDesignerRunContext) []map[string]interface{} {
+	if runCtx == nil || runCtx.Variables == nil {
+		return []map[string]interface{}{}
+	}
+	values := anySliceFromAny(runCtx.Variables["__detailResults"])
+	if len(values) == 0 {
+		if last := anyMapFromAny(runCtx.Variables["__lastDetailResult"]); len(last) > 0 {
+			values = []interface{}{last}
+		}
+	}
+	out := make([]map[string]interface{}, 0, len(values))
+	for _, value := range values {
+		if normalized := rpaDesignerNormalizeDetailResult(value); len(normalized) > 0 {
+			out = append(out, normalized)
+		}
+	}
+	return out
+}
+
+func rpaDesignerInterfaceSliceFromMaps(items []map[string]interface{}) []interface{} {
+	out := make([]interface{}, 0, len(items))
+	for _, item := range items {
+		out = append(out, item)
+	}
+	return out
+}
+
+func rpaDesignerNormalizeDetailResult(value interface{}) map[string]interface{} {
+	raw := anyMapFromAny(value)
+	if len(raw) == 0 {
+		return map[string]interface{}{}
+	}
+	product := map[string]interface{}{}
+	if target := anyMapFromAny(raw["target"]); len(target) > 0 {
+		for key, item := range target {
+			switch key {
+			case "text", "title":
+				rpaDesignerAssignIfMissing(product, "listTitle", item)
+			case "href", "url", "normalizedUrl":
+				rpaDesignerAssignIfMissing(product, "detailUrl", item)
+			case "rowIndex":
+				rpaDesignerAssignIfMissing(product, "sourceRowIndex", item)
+			case "boundingRect", "itemBoundingRect", "selector", "targetSelector", "status":
+				continue
+			default:
+				rpaDesignerAssignIfMissing(product, key, item)
+			}
+		}
+	}
+	for key, item := range raw {
+		switch key {
+		case "target", "details", "skus", "rows":
+			continue
+		}
+		product[key] = item
+	}
+	if details := anyMapFromAny(raw["details"]); len(details) > 0 {
+		for key, item := range details {
+			product[key] = item
+		}
+	}
+	skus := rpaDesignerRowsFromAny(raw["skus"])
+	if len(skus) == 0 {
+		skus = rpaDesignerRowsFromAny(raw["rows"])
+	}
+	product["skus"] = skus
+	return product
+}
+
 func rpaDesignerExportPayloadEmpty(value interface{}) bool {
 	if value == nil {
 		return true
@@ -8442,6 +9655,258 @@ func rpaDesignerExportPayloadEmpty(value interface{}) bool {
 	}
 }
 
+func rpaDesignerApplyExportFieldConfig(payload interface{}, config map[string]any) interface{} {
+	excluded := rpaDesignerExportFieldExclusions(config)
+	if len(excluded) > 0 {
+		payload = rpaDesignerApplyExportFieldExclusions(payload, excluded)
+	}
+	mappings := rpaDesignerExportFieldMappings(config)
+	if len(mappings) == 0 {
+		return payload
+	}
+	return rpaDesignerApplyExportFieldMappings(payload, mappings)
+}
+
+func rpaDesignerApplyExportFieldExclusions(value interface{}, excluded map[string]bool) interface{} {
+	switch typed := value.(type) {
+	case []interface{}:
+		out := make([]interface{}, 0, len(typed))
+		for _, item := range typed {
+			out = append(out, rpaDesignerApplyExportFieldExclusions(item, excluded))
+		}
+		return out
+	case []map[string]interface{}:
+		out := make([]map[string]interface{}, 0, len(typed))
+		for _, item := range typed {
+			out = append(out, anyMapFromAny(rpaDesignerApplyExportFieldExclusions(item, excluded)))
+		}
+		return out
+	case map[string]interface{}:
+		out := map[string]interface{}{}
+		for key, item := range typed {
+			if excluded[strings.TrimSpace(key)] {
+				continue
+			}
+			out[key] = rpaDesignerApplyExportFieldExclusions(item, excluded)
+		}
+		return out
+	default:
+		return value
+	}
+}
+
+func rpaDesignerApplyExportFieldMappings(value interface{}, mappings map[string]string) interface{} {
+	switch typed := value.(type) {
+	case []interface{}:
+		out := make([]interface{}, 0, len(typed))
+		for _, item := range typed {
+			out = append(out, rpaDesignerApplyExportFieldMappings(item, mappings))
+		}
+		return out
+	case []map[string]interface{}:
+		out := make([]map[string]interface{}, 0, len(typed))
+		for _, item := range typed {
+			out = append(out, anyMapFromAny(rpaDesignerApplyExportFieldMappings(item, mappings)))
+		}
+		return out
+	case map[string]interface{}:
+		out := map[string]interface{}{}
+		for key, item := range typed {
+			nextKey := strings.TrimSpace(mappings[key])
+			if nextKey == "" {
+				nextKey = key
+			}
+			out[nextKey] = rpaDesignerApplyExportFieldMappings(item, mappings)
+		}
+		return out
+	default:
+		return value
+	}
+}
+
+func rpaDesignerExportFieldMappings(config map[string]any) map[string]string {
+	out := map[string]string{}
+	add := func(source string, target string) {
+		source = strings.TrimSpace(source)
+		target = strings.TrimSpace(target)
+		if source != "" && target != "" {
+			out[source] = target
+		}
+	}
+	for _, key := range []string{"fieldMappings", "exportFieldMappings", "fieldAliases"} {
+		value, ok := config[key]
+		if !ok || value == nil {
+			continue
+		}
+		for source, target := range rpaDesignerExportFieldMappingsFromAny(value) {
+			add(source, target)
+		}
+	}
+	return out
+}
+
+func rpaDesignerExportFieldMappingsFromAny(value interface{}) map[string]string {
+	out := map[string]string{}
+	switch typed := value.(type) {
+	case map[string]interface{}:
+		for source, target := range typed {
+			if nested := anyMapFromAny(target); len(nested) > 0 {
+				out[source] = firstNonEmptyString(nested["target"], nested["to"], nested["label"], nested["name"])
+			} else {
+				out[source] = stringFromAny(target)
+			}
+		}
+	case []interface{}:
+		for _, item := range typed {
+			record := anyMapFromAny(item)
+			if rpaDesignerExportFieldRecordDisabled(record) {
+				continue
+			}
+			source := firstNonEmptyString(record["source"], record["from"], record["key"], record["name"], record["field"])
+			target := firstNonEmptyString(record["target"], record["to"], record["label"], record["exportName"], record["title"])
+			if strings.TrimSpace(source) != "" && strings.TrimSpace(target) != "" {
+				out[source] = target
+			}
+		}
+	case string:
+		for _, line := range regexp.MustCompile(`[\r\n,]+`).Split(typed, -1) {
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			parts := regexp.MustCompile(`\s*(=>|:|=)\s*`).Split(line, 2)
+			if len(parts) == 2 {
+				out[strings.TrimSpace(parts[0])] = strings.TrimSpace(parts[1])
+			}
+		}
+	}
+	return out
+}
+
+func rpaDesignerExportFieldExclusions(config map[string]any) map[string]bool {
+	out := map[string]bool{}
+	for _, key := range []string{"fieldMappings", "exportFieldMappings", "fieldAliases"} {
+		value, ok := config[key]
+		if !ok || value == nil {
+			continue
+		}
+		for _, field := range rpaDesignerExportFieldExclusionsFromAny(value) {
+			field = strings.TrimSpace(field)
+			if field != "" {
+				out[field] = true
+			}
+		}
+	}
+	return out
+}
+
+func rpaDesignerExportFieldExclusionsFromAny(value interface{}) []string {
+	out := []string{}
+	for _, item := range rpaDesignerMapList(value) {
+		if !rpaDesignerExportFieldRecordDisabled(item) {
+			continue
+		}
+		source := firstNonEmptyString(item["source"], item["from"], item["key"], item["name"], item["field"])
+		if strings.TrimSpace(source) != "" {
+			out = append(out, source)
+		}
+	}
+	return out
+}
+
+func rpaDesignerExportFieldRecordDisabled(record map[string]any) bool {
+	if value, ok := record["enabled"]; ok && !boolFromAny(value) {
+		return true
+	}
+	if value, ok := record["export"]; ok && !boolFromAny(value) {
+		return true
+	}
+	if value, ok := record["include"]; ok && !boolFromAny(value) {
+		return true
+	}
+	if boolFromAny(record["disabled"]) || boolFromAny(record["exclude"]) {
+		return true
+	}
+	return false
+}
+
+func rpaDesignerExportFieldOrder(config map[string]any) []string {
+	raw := rpaDesignerStringSliceFromAny(firstConfiguredExportFieldOrder(config))
+	mappings := rpaDesignerExportFieldMappings(config)
+	out := make([]string, 0, len(raw))
+	seen := map[string]bool{}
+	for _, item := range raw {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		if mapped := strings.TrimSpace(mappings[item]); mapped != "" {
+			item = mapped
+		}
+		if !seen[item] {
+			out = append(out, item)
+			seen[item] = true
+		}
+	}
+	return out
+}
+
+func firstConfiguredExportFieldOrder(config map[string]any) interface{} {
+	for _, key := range []string{"fieldOrder", "exportFieldOrder", "csvFieldOrder"} {
+		if value, ok := config[key]; ok {
+			return value
+		}
+	}
+	return nil
+}
+
+func rpaDesignerExportPreview(payload interface{}, exportType string, config map[string]any) map[string]interface{} {
+	limit := rpaDesignerConfigInt(config, "previewRows", 5)
+	if limit <= 0 {
+		limit = 5
+	}
+	if limit > 50 {
+		limit = 50
+	}
+	preview := map[string]interface{}{
+		"type":        strings.TrimSpace(exportType),
+		"previewRows": limit,
+	}
+	if strings.TrimSpace(exportType) == "csv" {
+		rows := rpaDesignerCSVRows(payload, config)
+		preview["rowCount"] = rpaDesignerMaxInt(len(rows)-1, 0)
+		if len(rows) > 0 {
+			preview["headers"] = rows[0]
+			end := rpaDesignerMinInt(len(rows), limit+1)
+			preview["rows"] = rows[1:end]
+		}
+		return preview
+	}
+	items := rpaDesignerDataItemsFromValue(payload)
+	preview["rowCount"] = len(items)
+	if len(items) > 0 {
+		end := rpaDesignerMinInt(len(items), limit)
+		preview["items"] = items[:end]
+	} else {
+		preview["items"] = []interface{}{}
+	}
+	return preview
+}
+
+func rpaDesignerMaxInt(a int, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+func rpaDesignerMinInt(a int, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
 func rpaDesignerFormatExportData(payload interface{}, exportType string, config map[string]any) (string, string, string, error) {
 	switch strings.TrimSpace(exportType) {
 	case "", "json":
@@ -8451,7 +9916,7 @@ func rpaDesignerFormatExportData(payload interface{}, exportType string, config 
 		}
 		return string(data), "application/json", ".json", nil
 	case "csv":
-		text, err := rpaDesignerCSVText(payload, rpaDesignerConfigString(config, "csvDelimiter", ","), rpaDesignerConfigBool(config, "addBOMHeader", true))
+		text, err := rpaDesignerCSVText(payload, rpaDesignerConfigString(config, "csvDelimiter", ","), rpaDesignerConfigBool(config, "addBOMHeader", true), config)
 		if err != nil {
 			return "", "", "", err
 		}
@@ -8463,8 +9928,8 @@ func rpaDesignerFormatExportData(payload interface{}, exportType string, config 
 	}
 }
 
-func rpaDesignerCSVText(payload interface{}, delimiter string, addBOM bool) (string, error) {
-	rows := rpaDesignerCSVRows(payload)
+func rpaDesignerCSVText(payload interface{}, delimiter string, addBOM bool, config map[string]any) (string, error) {
+	rows := rpaDesignerCSVRows(payload, config)
 	var buffer bytes.Buffer
 	if addBOM {
 		buffer.Write([]byte{0xEF, 0xBB, 0xBF})
@@ -8485,8 +9950,14 @@ func rpaDesignerCSVText(payload interface{}, delimiter string, addBOM bool) (str
 	return buffer.String(), nil
 }
 
-func rpaDesignerCSVRows(payload interface{}) [][]string {
+func rpaDesignerCSVRows(payload interface{}, config map[string]any) [][]string {
 	items := rpaDesignerDataItemsFromValue(payload)
+	if flatDetailRows := rpaDesignerFlattenDetailResultsForCSV(items); len(flatDetailRows) > 0 {
+		items = make([]interface{}, 0, len(flatDetailRows))
+		for _, row := range flatDetailRows {
+			items = append(items, row)
+		}
+	}
 	if len(items) == 0 {
 		return [][]string{{"value"}}
 	}
@@ -8511,7 +9982,7 @@ func rpaDesignerCSVRows(payload interface{}) [][]string {
 	for key := range headersSet {
 		headers = append(headers, key)
 	}
-	sort.Strings(headers)
+	headers = rpaDesignerOrderCSVHeaders(headers, rpaDesignerExportFieldOrder(config))
 	rows := [][]string{headers}
 	for _, item := range items {
 		mapped := rpaDesignerPlainMapFromAny(item)
@@ -8522,6 +9993,92 @@ func rpaDesignerCSVRows(payload interface{}) [][]string {
 		rows = append(rows, row)
 	}
 	return rows
+}
+
+func rpaDesignerOrderCSVHeaders(headers []string, fieldOrder []string) []string {
+	headersSet := map[string]bool{}
+	for _, header := range headers {
+		headersSet[header] = true
+	}
+	out := make([]string, 0, len(headers))
+	used := map[string]bool{}
+	for _, field := range fieldOrder {
+		field = strings.TrimSpace(field)
+		if field != "" && headersSet[field] && !used[field] {
+			out = append(out, field)
+			used[field] = true
+		}
+	}
+	rest := make([]string, 0, len(headers))
+	for _, header := range headers {
+		if !used[header] {
+			rest = append(rest, header)
+		}
+	}
+	sort.Strings(rest)
+	out = append(out, rest...)
+	return out
+}
+
+func rpaDesignerFlattenDetailResultsForCSV(items []interface{}) []map[string]interface{} {
+	out := []map[string]interface{}{}
+	detected := false
+	for _, item := range items {
+		raw := anyMapFromAny(item)
+		if len(raw) == 0 {
+			continue
+		}
+		hasDetailShape := len(anyMapFromAny(raw["details"])) > 0 || len(anyMapFromAny(raw["target"])) > 0 || len(anySliceFromAny(raw["skus"])) > 0 || len(anySliceFromAny(raw["rows"])) > 0
+		if !hasDetailShape {
+			continue
+		}
+		detected = true
+		product := rpaDesignerNormalizeDetailResult(raw)
+		skus := rpaDesignerRowsFromAny(product["skus"])
+		delete(product, "skus")
+		if len(skus) == 0 {
+			out = append(out, rpaDesignerFlattenMapForCSV(product, ""))
+			continue
+		}
+		for _, sku := range skus {
+			row := rpaDesignerFlattenMapForCSV(product, "")
+			flatSKU := rpaDesignerFlattenMapForCSV(sku, "")
+			for key, value := range flatSKU {
+				row[key] = value
+			}
+			out = append(out, row)
+		}
+	}
+	if !detected {
+		return nil
+	}
+	return out
+}
+
+func rpaDesignerFlattenMapForCSV(input map[string]interface{}, prefix string) map[string]interface{} {
+	out := map[string]interface{}{}
+	for key, value := range input {
+		key = strings.TrimSpace(key)
+		if key == "" {
+			continue
+		}
+		if strings.HasPrefix(key, "__") {
+			continue
+		}
+		nextKey := key
+		if prefix != "" {
+			nextKey = prefix + "." + key
+		}
+		switch typed := value.(type) {
+		case map[string]interface{}:
+			for childKey, childValue := range rpaDesignerFlattenMapForCSV(typed, nextKey) {
+				out[childKey] = childValue
+			}
+		default:
+			out[nextKey] = value
+		}
+	}
+	return out
 }
 
 func rpaDesignerBlocksGroupDefinition(config map[string]any) rpaDesignerWorkflowDefinition {
@@ -9205,6 +10762,37 @@ func rpaDesignerRenderConditionTemplate(value any, runCtx *rpaDesignerRunContext
 		}
 		return rpaDesignerConditionComparableString(value)
 	})
+}
+
+func rpaDesignerRenderConfigMapTemplates(config map[string]any, runCtx *rpaDesignerRunContext) map[string]any {
+	if len(config) == 0 || runCtx == nil {
+		return cloneAnyMap(config)
+	}
+	if rendered, ok := rpaDesignerRenderConfigTemplates(config, runCtx).(map[string]interface{}); ok {
+		return rendered
+	}
+	return cloneAnyMap(config)
+}
+
+func rpaDesignerRenderConfigTemplates(value any, runCtx *rpaDesignerRunContext) any {
+	switch typed := value.(type) {
+	case map[string]interface{}:
+		out := map[string]interface{}{}
+		for key, item := range typed {
+			out[key] = rpaDesignerRenderConfigTemplates(item, runCtx)
+		}
+		return out
+	case []interface{}:
+		out := make([]interface{}, len(typed))
+		for index, item := range typed {
+			out[index] = rpaDesignerRenderConfigTemplates(item, runCtx)
+		}
+		return out
+	case string:
+		return rpaDesignerRenderConditionTemplate(typed, runCtx)
+	default:
+		return value
+	}
 }
 
 func rpaDesignerTruthy(value any) bool {
@@ -10136,15 +11724,135 @@ func rpaDesignerClickExpression(config map[string]any) string {
 	return fmt.Sprintf(`(() => {
   const cfg = %s;
   %s
-  const el = findOne(cfg);
+  const directUrl = String(cfg.directUrl || cfg.href || cfg.detailUrl || "").trim();
+  function findClickElement() {
+    const primary = findOne(cfg);
+    if (primary) return { el: primary, source: "primary", selector: cfg.selector || "" };
+    const fallbacks = Array.isArray(cfg.fallbackSelectors) ? cfg.fallbackSelectors : [];
+    for (const item of fallbacks) {
+      const selector = typeof item === "string" ? item : String(item && item.selector || "");
+      if (!selector) continue;
+      const findBy = typeof item === "string" ? (cfg.findBy || "cssSelector") : (item.findBy || cfg.findBy || "cssSelector");
+      const found = findOne(Object.assign({}, cfg, { selector, findBy }));
+      if (found) return { el: found, source: "fallback-selector", selector };
+    }
+    const itemSelector = String(cfg.itemSelector || cfg.listItemSelector || "").trim();
+    const nestedSelector = String(cfg.nestedTargetSelector || "").trim();
+    if (itemSelector && nestedSelector) {
+      const item = findOne(Object.assign({}, cfg, { selector: itemSelector, findBy: cfg.itemFindBy || "cssSelector" }));
+      if (item) {
+        let nested = null;
+        try {
+          if ((cfg.nestedTargetFindBy || cfg.targetFindBy || "cssSelector") !== "xpath" && item.matches && item.matches(nestedSelector)) nested = item;
+        } catch (_) {}
+        if (!nested) nested = queryOneInRoot(item, item.ownerDocument || document, nestedSelector, cfg.nestedTargetFindBy || cfg.targetFindBy || "cssSelector");
+        if (nested) return { el: nested, source: "nested-target", selector: nestedSelector };
+      }
+    }
+    return { el: null, source: "", selector: cfg.selector || "" };
+  }
+  const resolved = findClickElement();
+  const el = resolved.el;
+  if (!el && directUrl) {
+    if (cfg.openInNewTab) window.open(directUrl, "_blank");
+    else window.location.href = directUrl;
+    return { ok: true, selector: cfg.selector || "", tagName: "", text: "", href: directUrl, directUrl, fallbackUsed: true, clickSource: "direct-url" };
+  }
   if (!el) return { ok: false, error: "未找到元素", selector: cfg.selector || "" };
   try { el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" }); } catch (_) {}
-  if (cfg.openInNewTab && el.href) {
-    window.open(el.href, "_blank");
+  const href = el.href || el.getAttribute && el.getAttribute("href") || directUrl || "";
+  if (cfg.openInNewTab && href) {
+    window.open(href, "_blank");
   } else {
     el.click();
   }
-  return { ok: true, selector: cfg.selector || "", tagName: tagName(el), text: textOf(el), href: el.href || "" };
+  return { ok: true, selector: resolved.selector || cfg.selector || "", tagName: tagName(el), text: textOf(el), href, fallbackUsed: resolved.source !== "primary", clickSource: resolved.source || "primary" };
+})()`, rpaDesignerJSONLiteral(config), rpaDesignerDOMHelpersScript())
+}
+
+func rpaDesignerClickTargetsExpression(config map[string]any) string {
+	return fmt.Sprintf(`(() => {
+  const cfg = %s;
+  %s
+  const itemSelector = String(cfg.itemSelector || cfg.listItemSelector || cfg.selector || "").trim();
+  if (!itemSelector) return { ok: false, error: "缺少列表项 selector" };
+  const itemFindBy = String(cfg.itemFindBy || cfg.findBy || "cssSelector");
+  const targetSelector = String(cfg.targetSelector || cfg.clickTargetSelector || cfg.detailTargetSelector || "a[href]").trim();
+  const targetFindBy = String(cfg.targetFindBy || "cssSelector");
+  const maxTargets = Math.max(0, Number(cfg.maxTargets || 0));
+  const itemCfg = Object.assign({}, cfg, { selector: itemSelector, findBy: itemFindBy });
+  const items = findAll(itemCfg);
+  if (!items.length) return { ok: false, error: "未找到列表项", selector: itemSelector };
+
+  function cssEscape(value) {
+    return String(value || "").replace(/[^a-zA-Z0-9_-]/g, char => "\\" + char);
+  }
+  function elementCssSelector(el) {
+    if (!el || !el.tagName) return "";
+    if (el.id) return "#" + cssEscape(el.id);
+    const parts = [];
+    let node = el;
+    while (node && node.nodeType === 1 && parts.length < 6) {
+      let part = String(node.tagName || "").toLowerCase();
+      const className = typeof node.className === "string" ? node.className.trim() : "";
+      if (className) part += "." + className.split(/\s+/).slice(0, 3).map(cssEscape).join(".");
+      const parent = node.parentElement;
+      if (parent) {
+        const siblings = Array.from(parent.children).filter(child => child.tagName === node.tagName);
+        if (siblings.length > 1) part += ":nth-of-type(" + (siblings.indexOf(node) + 1) + ")";
+      }
+      parts.unshift(part);
+      node = parent;
+    }
+    return parts.join(" > ");
+  }
+  function absoluteUrl(value) {
+    const raw = String(value || "").trim();
+    if (!raw) return "";
+    try { return new URL(raw, location.href).href; } catch (_) { return raw; }
+  }
+  function queryTarget(item) {
+    if (!targetSelector || targetSelector === ":scope") return item;
+    try {
+      if (targetFindBy !== "xpath" && item.matches && item.matches(targetSelector)) return item;
+    } catch (_) {}
+    return queryOneInRoot(item, item.ownerDocument || document, targetSelector, targetFindBy);
+  }
+  function rectPayload(el) {
+    if (!el || !el.getBoundingClientRect) return {};
+    const rect = el.getBoundingClientRect();
+    return {
+      x: rect.x, y: rect.y, width: rect.width, height: rect.height,
+      top: rect.top, left: rect.left, right: rect.right, bottom: rect.bottom
+    };
+  }
+  function queryParam(href, key) {
+    try { return new URL(href, location.href).searchParams.get(key) || ""; } catch (_) { return ""; }
+  }
+  const clickTargets = [];
+  items.forEach((item, index) => {
+    if (maxTargets > 0 && clickTargets.length >= maxTargets) return;
+    const target = queryTarget(item);
+    if (!target) return;
+    const href = absoluteUrl(target.href || (target.getAttribute && target.getAttribute("href")) || "");
+    const itemText = textOf(item, Boolean(cfg.useTextContent));
+    const targetText = textOf(target, Boolean(cfg.useTextContent));
+    clickTargets.push({
+      rowIndex: index + 1,
+      href,
+      detailUrl: href,
+      itemId: queryParam(href, "id"),
+      skuId: queryParam(href, "skuId"),
+      text: targetText || itemText,
+      title: targetText || itemText,
+      selector: elementCssSelector(item),
+      targetSelector: elementCssSelector(target),
+      tagName: tagName(target),
+      boundingRect: rectPayload(target),
+      itemBoundingRect: rectPayload(item)
+    });
+  });
+  return { ok: true, selector: itemSelector, targetSelector, count: clickTargets.length, clickTargets };
 })()`, rpaDesignerJSONLiteral(config), rpaDesignerDOMHelpersScript())
 }
 
@@ -10200,6 +11908,422 @@ func rpaDesignerGetTextExpression(config map[string]any) string {
   const text = texts.join("\n");
   return { ok: true, selector: cfg.selector || "", count: elements.length, text, texts };
 })()`, rpaDesignerJSONLiteral(config), rpaDesignerDOMHelpersScript())
+}
+
+func rpaDesignerContentCaptureHelpersScript() string {
+	return `
+  function cssEscape(value) {
+    return String(value || "").replace(/[^a-zA-Z0-9_-]/g, char => "\\" + char);
+  }
+  function elementCssSelector(el) {
+    if (!el || !el.tagName) return "";
+    if (el.id) return "#" + cssEscape(el.id);
+    const parts = [];
+    let node = el;
+    while (node && node.nodeType === 1 && parts.length < 6) {
+      let part = String(node.tagName || "").toLowerCase();
+      const className = typeof node.className === "string" ? node.className.trim() : "";
+      if (className) part += "." + className.split(/\s+/).slice(0, 3).map(cssEscape).join(".");
+      const parent = node.parentElement;
+      if (parent) {
+        const siblings = Array.from(parent.children).filter(child => child.tagName === node.tagName);
+        if (siblings.length > 1) part += ":nth-of-type(" + (siblings.indexOf(node) + 1) + ")";
+      }
+      parts.unshift(part);
+      node = parent;
+    }
+    return parts.join(" > ");
+  }
+  function elementXPath(el) {
+    if (!el || !el.ownerDocument) return "";
+    const parts = [];
+    let node = el;
+    while (node && node.nodeType === 1) {
+      let index = 1;
+      let sibling = node.previousElementSibling;
+      while (sibling) {
+        if (sibling.tagName === node.tagName) index += 1;
+        sibling = sibling.previousElementSibling;
+      }
+      parts.unshift(String(node.tagName || "").toLowerCase() + "[" + index + "]");
+      node = node.parentElement;
+    }
+    return "/" + parts.join("/");
+  }
+  function elementAttributes(el) {
+    const out = {};
+    for (const attr of Array.from((el && el.attributes) || [])) out[attr.name] = attr.value;
+    return out;
+  }
+  function elementSnapshot(el, field) {
+    const rect = el && el.getBoundingClientRect ? el.getBoundingClientRect() : {};
+    return {
+      tagName: String((el && el.tagName) || "").toLowerCase(),
+      text: textOf(el, Boolean(cfg.useTextContent)),
+      html: String((el && el.outerHTML) || ""),
+      cssSelector: elementCssSelector(el),
+      xpath: elementXPath(el),
+      fieldSelector: String((field && (field.relativeSelector || field.selector)) || ""),
+      attributes: elementAttributes(el),
+      boundingRect: {
+        x: rect.x || 0, y: rect.y || 0, width: rect.width || 0, height: rect.height || 0,
+        top: rect.top || 0, left: rect.left || 0, right: rect.right || 0, bottom: rect.bottom || 0
+      }
+    };
+  }
+  function childValueTypeParts(valueType) {
+    valueType = String(valueType || "").trim();
+    if (!valueType.startsWith("child:")) return { selector: "", valueType };
+    const separatorIndex = valueType.indexOf("|");
+    if (separatorIndex < 0) return { selector: "", valueType };
+    const encodedSelector = valueType.slice(6, separatorIndex);
+    let selector = encodedSelector;
+    try { selector = decodeURIComponent(encodedSelector); } catch (_) {}
+    return { selector, valueType: valueType.slice(separatorIndex + 1) || "text" };
+  }
+  function fieldAttributeValueTypes(field, source) {
+    const rawValues = Array.isArray(field.elementValues) ? field.elementValues : [];
+    const values = rawValues.map(value => String(value || "").trim()).filter(Boolean);
+    if (values.length) return Array.from(new Set(values));
+    const valueType = String(field.elementValue || field.valueType || "").trim();
+    if (valueType) return [valueType];
+    const attr = String(field.attributeName || field.attribute || "").trim();
+    if (attr) return ["attr:" + attr];
+    if (source === "element") return ["object"];
+    if (source === "html") return ["html"];
+    return ["text"];
+  }
+  function queryFieldTargets(field, multipleTargets, root) {
+    const selector = String(field.selector || field.relativeSelector || "").trim();
+    const findBy = String(field.findBy || cfg.findBy || "cssSelector");
+    const doc = root && root.ownerDocument ? root.ownerDocument : document;
+    if (!selector || selector === ":scope") {
+      const scope = root && root.nodeType === 1 ? root : (document.documentElement || document.body);
+      return scope ? [scope] : [];
+    }
+    const queryRoot = root || document;
+    const found = multipleTargets
+      ? queryAllInRoot(queryRoot, doc, selector, findBy)
+      : [queryOneInRoot(queryRoot, doc, selector, findBy)].filter(Boolean);
+    return found;
+  }
+  function attributeTargetsForValue(baseTargets, field, valueType, multipleTargets) {
+    const parts = childValueTypeParts(valueType);
+    const childSelector = String(parts.selector || field.attributeChildSelector || field.childSelector || "").trim();
+    if (!childSelector) return multipleTargets ? baseTargets : baseTargets.slice(0, 1);
+    const out = [];
+    for (const base of baseTargets) {
+      const doc = base.ownerDocument || document;
+      out.push(...queryAllInRoot(base, doc, childSelector, "cssSelector"));
+    }
+    return multipleTargets ? out : out.slice(0, 1);
+  }
+  function fieldAttributeValue(target, field, valueType) {
+    valueType = childValueTypeParts(valueType).valueType;
+    if (valueType === "object") return elementSnapshot(target, field);
+    if (valueType === "attributes" || valueType === "allAttributes") return elementAttributes(target);
+    if (valueType === "html" || valueType === "outerHTML") return String(target.outerHTML || "");
+    if (valueType === "innerHtml" || valueType === "innerHTML") return String(target.innerHTML || "");
+    if (valueType === "cssSelector") return elementCssSelector(target);
+    if (valueType === "xpath" || valueType === "xPath") return elementXPath(target);
+    if (valueType === "text") return textOf(target, Boolean(cfg.useTextContent));
+    if (valueType.startsWith("attr:")) return String(target.getAttribute(valueType.slice(5).trim()) || "");
+    if (valueType) return String(target.getAttribute(valueType) || "");
+    return textOf(target, Boolean(cfg.useTextContent));
+  }
+  function readFieldValue(field, root) {
+    const source = String(field.source || field.type || "text");
+    const attributeMode = source === "attribute" || source === "element" || source === "html";
+    const valueTypes = attributeMode ? fieldAttributeValueTypes(field, source) : [];
+    const multipleTargets = attributeMode && Boolean(field.elementMultiple || field.multiple) && valueTypes.length <= 1;
+    const multipleValues = attributeMode && (multipleTargets || valueTypes.length > 1);
+    const targets = queryFieldTargets(field, multipleTargets, root);
+    if (!targets.length) return multipleValues ? [] : "";
+    if (!attributeMode) {
+      if (Boolean(field.multiple)) return targets.map(target => textOf(target, Boolean(cfg.useTextContent)));
+      return textOf(targets[0], Boolean(cfg.useTextContent));
+    }
+    if (multipleTargets) {
+      const attrTargets = attributeTargetsForValue(targets, field, valueTypes[0], true);
+      return attrTargets.map(target => fieldAttributeValue(target, field, valueTypes[0]));
+    }
+    if (valueTypes.length > 1) {
+      return valueTypes.map(valueType => {
+        const attrTargets = attributeTargetsForValue(targets, field, valueType, false);
+        return attrTargets.length ? fieldAttributeValue(attrTargets[0], field, valueType) : "";
+      });
+    }
+    const attrTargets = attributeTargetsForValue(targets, field, valueTypes[0], false);
+    return attrTargets.length ? fieldAttributeValue(attrTargets[0], field, valueTypes[0]) : "";
+  }
+  function fieldName(field, index) {
+    return String(field.dataColumn || field.name || field.key || ("field" + (index + 1))).trim() || ("field" + (index + 1));
+  }
+  function readFields(fields, root) {
+    const details = {};
+    const summaries = [];
+    const missingFields = [];
+    fields.forEach((field, index) => {
+      if (!field || field.enabled === false) return;
+      const name = fieldName(field, index);
+      const value = readFieldValue(field, root);
+      details[name] = value;
+      const empty = Array.isArray(value) ? value.length === 0 : String(value == null ? "" : value).trim() === "";
+      if (empty && field.required) missingFields.push(name);
+      summaries.push({
+        name,
+        selector: field.selector || field.relativeSelector || "",
+        findBy: field.findBy || cfg.findBy || "cssSelector",
+        source: field.source || field.type || "text",
+        attributeName: field.attributeName || field.attribute || "",
+        elementValue: field.elementValue || field.valueType || "",
+        elementValues: Array.isArray(field.elementValues) ? field.elementValues : [],
+        multiple: Boolean(field.multiple || field.elementMultiple),
+        required: Boolean(field.required)
+      });
+    });
+    return { details, summaries, missingFields };
+  }
+`
+}
+
+func rpaDesignerDetailFieldsExpression(config map[string]any) string {
+	return fmt.Sprintf(`(() => {
+  const cfg = %s;
+  %s
+  %s
+  const fields = Array.isArray(cfg.detailFields) && cfg.detailFields.length ? cfg.detailFields : (Array.isArray(cfg.fields) ? cfg.fields : []);
+  if (!fields.length) return { ok: false, error: "缺少详情字段配置" };
+  const result = readFields(fields, document);
+  return {
+    ok: true,
+    captureMode: "detail-fields",
+    details: result.details,
+    fields: result.summaries,
+    missingFields: result.missingFields,
+    count: Object.keys(result.details).length,
+    url: location.href,
+    title: document.title || ""
+  };
+})()`, rpaDesignerJSONLiteral(config), rpaDesignerDOMHelpersScript(), rpaDesignerContentCaptureHelpersScript())
+}
+
+func rpaDesignerDynamicCaptureExpression(config map[string]any) string {
+	return fmt.Sprintf(`(async () => {
+  const cfg = %s;
+  %s
+  %s
+  const dynamic = cfg.dynamicCapture || {};
+  const groups = Array.isArray(dynamic.actionGroups) ? dynamic.actionGroups.filter(group => group && group.enabled !== false) : [];
+  const captureFields = Array.isArray(dynamic.captureFields) ? dynamic.captureFields.filter(Boolean) : [];
+  const waitAfterActionMs = Math.max(0, Number(dynamic.waitAfterActionMs ?? cfg.waitAfterActionMs ?? 500));
+  const waitForChangeSelector = String(dynamic.waitForChangeSelector || "").trim();
+  const waitForChangeMode = String(dynamic.waitForChangeMode || "text-change").trim();
+  const waitForChangeFindBy = String(dynamic.waitForChangeFindBy || "cssSelector");
+  const waitForChangeAttribute = String(dynamic.waitForChangeAttribute || dynamic.waitForChangeAttr || dynamic.attributeName || "").trim();
+  const waitForChangeTimeoutMs = Math.max(0, Number(dynamic.waitForChangeTimeoutMs || 3000));
+  const maxCombinations = Math.max(1, Number(dynamic.maxCombinations || cfg.maxCombinations || 200));
+  function wait(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+  }
+  function visible(el) {
+    if (!el || !el.getBoundingClientRect) return false;
+    const style = window.getComputedStyle ? window.getComputedStyle(el) : null;
+    if (style && (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0)) return false;
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  }
+  function optionDisabled(el, group) {
+    if (!el) return true;
+    const disabledSelector = String(group.disabledSelector || "").trim();
+    if (disabledSelector) {
+      try {
+        if ((el.matches && el.matches(disabledSelector)) || (el.closest && el.closest(disabledSelector))) return true;
+      } catch (_) {}
+    }
+    const className = String(el.className || "").toLowerCase();
+    return Boolean(el.disabled) || el.getAttribute("aria-disabled") === "true" || className.includes("disabled") || className.includes("disable");
+  }
+  function optionValue(el, group) {
+    const attr = String(group.valueAttribute || group.attributeName || "").trim();
+    if (attr) return String(el.getAttribute(attr) || "").trim();
+    const title = String(el.getAttribute("title") || el.getAttribute("aria-label") || "").trim();
+    return title || textOf(el, Boolean(cfg.useTextContent));
+  }
+  function groupRoots(group) {
+    const selector = String(group.groupSelector || "").trim();
+    if (!selector) return [document];
+    const rootCfg = Object.assign({}, cfg, { selector, findBy: group.groupFindBy || group.findBy || "cssSelector" });
+    const roots = queryAllInRoot(document, document, selector, rootCfg.findBy);
+    return roots.length ? roots : [document];
+  }
+  function optionRecordsForGroup(group, groupIndex) {
+    const name = String(group.name || group.key || ("规格" + (groupIndex + 1))).trim();
+    const key = String(group.key || group.dataColumn || group.name || ("option" + (groupIndex + 1))).trim();
+    const selector = String(group.optionSelector || group.selector || "").trim();
+    if (!selector) return { name, key, options: [], selector };
+    const findBy = String(group.optionFindBy || group.findBy || "cssSelector");
+    const options = [];
+    const roots = groupRoots(group);
+    roots.forEach((root, rootIndex) => {
+      const doc = root && root.ownerDocument ? root.ownerDocument : document;
+      const found = queryAllInRoot(root, doc, selector, findBy);
+      found.forEach((el, optionIndex) => {
+        if (group.includeHidden !== true && !visible(el)) return;
+        const disabledInitial = optionDisabled(el, group);
+        const value = optionValue(el, group);
+        if (!value && group.keepEmptyOption !== true) return;
+        options.push({
+          groupName: name,
+          groupKey: key,
+          groupIndex: groupIndex + 1,
+          rootIndex,
+          optionIndex,
+          text: value,
+          value,
+          selector: elementCssSelector(el),
+          optionSelector: selector,
+          findBy,
+          valueAttribute: String(group.valueAttribute || group.attributeName || ""),
+          disabledSelector: String(group.disabledSelector || ""),
+          disabledInitial
+        });
+      });
+    });
+    const seen = new Set();
+    return {
+      name,
+      key,
+      selector,
+      options: options.filter(option => {
+        const signature = option.value + "|" + option.selector;
+        if (seen.has(signature)) return false;
+        seen.add(signature);
+        return true;
+      })
+    };
+  }
+  function cartesian(optionGroups) {
+    if (!optionGroups.length) return [[]];
+    let combos = [[]];
+    optionGroups.forEach(group => {
+      const next = [];
+      combos.forEach(combo => {
+        group.options.forEach(option => next.push(combo.concat([option])));
+      });
+      combos = next;
+    });
+    return combos.slice(0, maxCombinations);
+  }
+  function freshOption(option) {
+    if (option.selector) {
+      const exact = queryOneInRoot(document, document, option.selector, "cssSelector");
+      if (exact) return exact;
+    }
+    const all = queryAllInRoot(document, document, option.optionSelector, option.findBy || "cssSelector");
+    const sameText = all.find(el => optionValue(el, { valueAttribute: option.valueAttribute || "" }) === option.value);
+    if (sameText) return sameText;
+    return all[option.optionIndex] || null;
+  }
+  async function clickOption(option) {
+    const el = freshOption(option);
+    if (!el) return { ok: false, option, disabled: true, error: "选项不存在" };
+    if (optionDisabled(el, option)) return { ok: false, option, disabled: true, error: "选项不可选" };
+    try { el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" }); } catch (_) {}
+    try { el.click(); } catch (error) { return { ok: false, option, error: String(error && error.message ? error.message : error) }; }
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    return { ok: true, option };
+  }
+  function waitTargetElement() {
+    if (!waitForChangeSelector) return null;
+    return queryOneInRoot(document, document, waitForChangeSelector, waitForChangeFindBy);
+  }
+  function changeSnapshot() {
+    if (waitForChangeMode === "url-change") {
+      return { exists: true, value: location.href, url: location.href };
+    }
+    const el = waitTargetElement();
+    const exists = Boolean(el);
+    if (waitForChangeMode === "selector-appear" || waitForChangeMode === "selector-disappear") {
+      return { exists, visible: exists ? visible(el) : false, value: exists ? "1" : "0" };
+    }
+    if (!el) return { exists: false, value: "" };
+    if (waitForChangeMode === "attribute-change") {
+      const value = waitForChangeAttribute ? String(el.getAttribute(waitForChangeAttribute) || "") : textOf(el, Boolean(cfg.useTextContent));
+      return { exists: true, value, attribute: waitForChangeAttribute };
+    }
+    return { exists: true, value: textOf(el, Boolean(cfg.useTextContent)) };
+  }
+  function waitSatisfied(before, next) {
+    if (waitForChangeMode === "selector-appear") return Boolean(next.exists);
+    if (waitForChangeMode === "selector-disappear") return !next.exists;
+    return String(next.value || "") !== String(before && before.value || "");
+  }
+  function waitRequiresSelector() {
+    return waitForChangeMode !== "url-change" && waitForChangeMode !== "delay" && waitForChangeMode !== "fixed-delay";
+  }
+  async function waitForChange(beforeSnapshot) {
+    if (waitForChangeMode === "delay" || waitForChangeMode === "fixed-delay" || (waitRequiresSelector() && !waitForChangeSelector)) {
+      await wait(waitAfterActionMs);
+      return { changed: false, skipped: true, mode: waitForChangeMode, before: beforeSnapshot, after: changeSnapshot() };
+    }
+    const started = Date.now();
+    while (Date.now() - started < waitForChangeTimeoutMs) {
+      await wait(Math.min(160, Math.max(60, waitAfterActionMs || 120)));
+      const next = changeSnapshot();
+      if (waitSatisfied(beforeSnapshot, next)) return { changed: true, mode: waitForChangeMode, before: beforeSnapshot, after: next };
+    }
+    return { changed: false, mode: waitForChangeMode, before: beforeSnapshot, after: changeSnapshot(), timedOut: true };
+  }
+  const optionGroups = groups.map(optionRecordsForGroup).filter(group => group.options.length > 0 || group.optional !== true);
+  const missingGroups = groups.map(optionRecordsForGroup).filter(group => group.options.length === 0).map(group => group.name);
+  if (groups.length > 0 && optionGroups.some(group => group.options.length === 0)) {
+    return { ok: false, error: "联动规格组没有可用选项", missingGroups, optionGroups };
+  }
+  const combos = cartesian(optionGroups);
+  const rows = [];
+  const comboLogs = [];
+  for (let index = 0; index < combos.length; index += 1) {
+    const combo = combos[index];
+    const beforeSnapshot = changeSnapshot();
+    const actions = [];
+    for (const option of combo) {
+      const action = await clickOption(option);
+      actions.push(action);
+      if (!action.ok) break;
+      if (waitAfterActionMs > 0) await wait(waitAfterActionMs);
+    }
+    const failed = actions.find(action => !action.ok);
+    const disabledAction = actions.find(action => action && action.disabled);
+    const waitResult = failed ? { skipped: true, mode: waitForChangeMode, before: beforeSnapshot, after: changeSnapshot() } : await waitForChange(beforeSnapshot);
+    const fieldResult = failed ? { details: {}, summaries: [], missingFields: [] } : readFields(captureFields, document);
+    const row = Object.assign({}, fieldResult.details);
+    combo.forEach(option => { row[option.groupKey] = option.value; });
+    row.__combinationIndex = index + 1;
+    row.__combination = combo.map(option => ({ groupName: option.groupName, groupKey: option.groupKey, value: option.value, selector: option.selector }));
+    row.disabled = Boolean(disabledAction);
+    if (disabledAction) row.__disabledReason = disabledAction.error || "选项不可选";
+    if (failed) row.__actionError = failed.error;
+    rows.push(row);
+    comboLogs.push({ index: index + 1, actions, wait: waitResult, fields: fieldResult.summaries, missingFields: fieldResult.missingFields, disabled: Boolean(disabledAction) });
+  }
+  const disabledCount = rows.filter(row => row && row.disabled === true).length;
+  return {
+    ok: true,
+    captureMode: "dynamic",
+    count: rows.length,
+    rows,
+    skus: rows,
+    disabledCount,
+    optionGroups,
+    combinationCount: combos.length,
+    comboLogs,
+    missingGroups,
+    url: location.href,
+    title: document.title || ""
+  };
+})()`, rpaDesignerJSONLiteral(config), rpaDesignerDOMHelpersScript(), rpaDesignerContentCaptureHelpersScript())
 }
 
 func rpaDesignerListCaptureExpression(config map[string]any) string {
@@ -10386,7 +12510,8 @@ func rpaDesignerScrollExpression(config map[string]any) string {
   const cfg = %s;
   %s
   const targetMode = String(cfg.scrollTarget || "").trim() === "page" ? "page" : "element";
-  const continuousScroll = Boolean(cfg.continuousScroll);
+  const strategy = String(cfg.scrollStrategy || "").trim();
+  const continuousScroll = strategy === "continuous" || (!strategy && Boolean(cfg.continuousScroll));
   function numberValue(value, fallback) {
     const number = Number(value);
     return Number.isFinite(number) ? number : fallback;
@@ -10401,6 +12526,8 @@ func rpaDesignerScrollExpression(config map[string]any) string {
   const unboundedContinuousScroll = Boolean(cfg.__unboundedContinuousScroll) && (timeoutMs <= 0 || timeoutMs === 10000);
   if (unboundedContinuousScroll) timeoutMs = 0;
   const waitMs = Math.max(80, numberValue(cfg.scrollWait, 500));
+  const maxIdleScrolls = Math.max(0, Math.floor(numberValue(cfg.maxIdleScrolls, 2)));
+  const maxScrollSteps = Math.max(0, Math.floor(numberValue(cfg.maxScrollSteps, 1000)));
   const behavior = cfg.smooth ? "smooth" : "auto";
   const selector = String(cfg.selector || "");
   const el = targetMode === "page" ? (document.scrollingElement || document.documentElement) : (selector ? findOne(cfg) : document.scrollingElement || document.documentElement);
@@ -10464,10 +12591,12 @@ func rpaDesignerScrollExpression(config map[string]any) string {
   let stableRounds = 0;
   let reachedEnd = false;
   let timedOut = false;
+  let stopReason = "";
   let state = currentState();
-  while (iterations < 1000) {
+  while (maxScrollSteps <= 0 || iterations < maxScrollSteps) {
     if (timeoutMs > 0 && Date.now() - startedAt >= timeoutMs) {
       timedOut = true;
+      stopReason = "timeout";
       break;
     }
     const before = currentState();
@@ -10484,8 +12613,12 @@ func rpaDesignerScrollExpression(config map[string]any) string {
     } else {
       stableRounds = 0;
     }
-    if (stableRounds >= 2) break;
+    if (maxIdleScrolls > 0 && stableRounds >= maxIdleScrolls) {
+      stopReason = "stable-boundary";
+      break;
+    }
   }
+  if (!stopReason && maxScrollSteps > 0 && iterations >= maxScrollSteps) stopReason = "max-steps";
   const hasMoreScroll = !reachedEnd && !timedOut;
   return {
     ok: true,
@@ -10497,8 +12630,12 @@ func rpaDesignerScrollExpression(config map[string]any) string {
     iterations,
     timeoutMs,
     waitMs,
+    strategy: strategy || (continuousScroll ? "continuous" : "single"),
+    maxIdle: maxIdleScrolls,
+    maxSteps: maxScrollSteps,
     unbounded: unboundedContinuousScroll,
     timedOut,
+    stopReason,
     reachedEnd,
     hasMoreScroll,
     pageScrollX: window.scrollX || 0,
@@ -11288,12 +13425,47 @@ func cloneAnyMap(input map[string]any) map[string]any {
 	return out
 }
 
-func rpaDesignerFindTabTarget(targets []windowSyncTarget, activeIndex int, config map[string]any) (windowSyncTarget, int, error) {
+func rpaDesignerFindTabTarget(targets []windowSyncTarget, activeIndex int, config map[string]any, runCtx *rpaDesignerRunContext) (windowSyncTarget, int, error) {
 	if len(targets) == 0 {
 		return windowSyncTarget{}, -1, nil
 	}
 	findBy := strings.TrimSpace(rpaDesignerConfigString(config, "findTabBy", "match-patterns"))
 	switch findBy {
+	case "last-detail-target":
+		targetID := rpaDesignerLastOutputString(runCtx, "detailTargetId", "targetId")
+		targetURL := rpaDesignerLastOutputString(runCtx, "detailUrl", "href", "url")
+		if nested := rpaDesignerNestedRunValueString(runCtx, "__lastClickTarget", "detailTargetId", "targetId"); targetID == "" {
+			targetID = nested
+		}
+		if nested := rpaDesignerNestedRunValueString(runCtx, "__lastClickTarget", "detailUrl", "href", "normalizedUrl"); targetURL == "" {
+			targetURL = nested
+		}
+		if target, index, ok := rpaDesignerFindTargetByIDOrURL(targets, targetID, targetURL, ""); ok {
+			return target, index, nil
+		}
+		return windowSyncTarget{}, -1, nil
+	case "last-source-target":
+		targetID := rpaDesignerLastOutputString(runCtx, "sourceTargetId")
+		targetURL := rpaDesignerNestedRunValueString(runCtx, "__lastClickTarget", "sourceUrl", "sourceTargetUrl")
+		if target, index, ok := rpaDesignerFindTargetByIDOrURL(targets, targetID, targetURL, ""); ok {
+			return target, index, nil
+		}
+		return windowSyncTarget{}, -1, nil
+	case "last-click-target-url":
+		targetURL := rpaDesignerLastOutputString(runCtx, "detailUrl", "href", "url")
+		if nested := rpaDesignerNestedRunValueString(runCtx, "__lastClickTarget", "detailUrl", "href", "normalizedUrl"); targetURL == "" {
+			targetURL = nested
+		}
+		if target, index, ok := rpaDesignerFindTargetByIDOrURL(targets, "", targetURL, ""); ok {
+			return target, index, nil
+		}
+		return windowSyncTarget{}, -1, nil
+	case "target-id":
+		targetID := strings.TrimSpace(rpaDesignerConfigString(config, "targetId", ""))
+		if target, index, ok := rpaDesignerFindTargetByIDOrURL(targets, targetID, "", ""); ok {
+			return target, index, nil
+		}
+		return windowSyncTarget{}, -1, nil
 	case "next-tab":
 		if activeIndex < 0 {
 			activeIndex = 0
@@ -11338,6 +13510,117 @@ func rpaDesignerFindTabTarget(targets []windowSyncTarget, activeIndex int, confi
 		}
 		return windowSyncTarget{}, -1, nil
 	}
+}
+
+func rpaDesignerLastOutputString(runCtx *rpaDesignerRunContext, keys ...string) string {
+	if runCtx == nil {
+		return ""
+	}
+	for _, source := range []map[string]interface{}{runCtx.LastOutput, runCtx.Variables} {
+		if source == nil {
+			continue
+		}
+		for _, key := range keys {
+			if value := strings.TrimSpace(stringFromAny(source[key])); value != "" {
+				return value
+			}
+		}
+	}
+	return ""
+}
+
+func rpaDesignerNestedRunValueString(runCtx *rpaDesignerRunContext, rootKey string, keys ...string) string {
+	if runCtx == nil {
+		return ""
+	}
+	for _, source := range []map[string]interface{}{runCtx.LastOutput, runCtx.Variables} {
+		if source == nil {
+			continue
+		}
+		root := anyMapFromAny(source[rootKey])
+		for _, key := range keys {
+			if value := strings.TrimSpace(stringFromAny(root[key])); value != "" {
+				return value
+			}
+		}
+	}
+	return ""
+}
+
+func rpaDesignerFindTargetByIDOrURL(targets []windowSyncTarget, targetID string, targetURL string, excludeTargetID string) (windowSyncTarget, int, bool) {
+	targetID = strings.TrimSpace(targetID)
+	targetURL = strings.TrimSpace(targetURL)
+	excludeTargetID = strings.TrimSpace(excludeTargetID)
+	for index, target := range targets {
+		if excludeTargetID != "" && strings.TrimSpace(target.Id) == excludeTargetID {
+			continue
+		}
+		if targetID != "" && strings.TrimSpace(target.Id) == targetID {
+			return target, index, true
+		}
+	}
+	if targetURL == "" {
+		return windowSyncTarget{}, -1, false
+	}
+	for index, target := range targets {
+		if excludeTargetID != "" && strings.TrimSpace(target.Id) == excludeTargetID {
+			continue
+		}
+		if rpaDesignerTargetURLMatchesClickURL(target.Url, targetURL) {
+			return target, index, true
+		}
+	}
+	return windowSyncTarget{}, -1, false
+}
+
+func rpaDesignerTargetURLMatchesClickURL(targetURL string, clickURL string) bool {
+	targetURL = strings.TrimSpace(targetURL)
+	clickURL = strings.TrimSpace(clickURL)
+	if targetURL == "" || clickURL == "" {
+		return false
+	}
+	if rpaDesignerSameFrameURL(targetURL, clickURL) || rpaDesignerURLMatchesFilter(targetURL, clickURL) {
+		return true
+	}
+	normalizedTarget := rpaDesignerNormalizeClickTargetURL(targetURL)
+	normalizedClick := rpaDesignerNormalizeClickTargetURL(clickURL)
+	return normalizedTarget != "" && normalizedClick != "" && normalizedTarget == normalizedClick
+}
+
+func rpaDesignerWaitForClickDetailTarget(debugPort int, detailURL string, beforeTargetIDs map[string]bool, sourceTargetID string, timeout time.Duration) (windowSyncTarget, bool) {
+	detailURL = strings.TrimSpace(detailURL)
+	sourceTargetID = strings.TrimSpace(sourceTargetID)
+	if timeout <= 0 {
+		timeout = 1500 * time.Millisecond
+	}
+	deadline := time.Now().Add(timeout)
+	for {
+		targets, err := pageWebSocketTargets(debugPort)
+		if err == nil {
+			for _, target := range targets {
+				if sourceTargetID != "" && strings.TrimSpace(target.Id) == sourceTargetID {
+					continue
+				}
+				if beforeTargetIDs != nil && beforeTargetIDs[target.Id] {
+					continue
+				}
+				if detailURL == "" || rpaDesignerTargetURLMatchesClickURL(target.Url, detailURL) {
+					return target, true
+				}
+			}
+			if detailURL != "" {
+				if target, _, ok := rpaDesignerFindTargetByIDOrURL(targets, "", detailURL, sourceTargetID); ok {
+					return target, true
+				}
+			}
+		}
+		if time.Now().After(deadline) {
+			break
+		}
+		invalidatePageWebSocketTargets(debugPort)
+		time.Sleep(150 * time.Millisecond)
+	}
+	return windowSyncTarget{}, false
 }
 
 func rpaDesignerTargetByID(debugPort int, targetID string, fallbackURL string) (windowSyncTarget, error) {
