@@ -425,6 +425,15 @@ type CanvasViewportState = {
   clientHeight: number
 }
 
+type CanvasSize = {
+  width: number
+  height: number
+  left: number
+  top: number
+  offsetX: number
+  offsetY: number
+}
+
 type CanvasRect = {
   left: number
   top: number
@@ -671,6 +680,8 @@ const blockLibraryStorageKey = 'trace:rpa-designer:block-library'
 const recorderStorageKeyPrefix = 'trace:rpa-designer:recorder'
 const canvasWidth = 1320
 const canvasHeight = 900
+const canvasExpansionPaddingX = 560
+const canvasExpansionPaddingY = 360
 const workflowNodeWidth = 218
 const workflowNodeHeight = 108
 const workflowNodeOutputX = 214
@@ -1501,6 +1512,8 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
         { key: 'itemFindBy', label: '列表项查找方式', kind: 'select', options: selectorFindOptions, visible: collectClickVisible },
         { key: 'targetSelector', label: '点击目标选择器', kind: 'textarea', rows: 2, span: 'full', placeholder: 'a[href]', visible: collectClickVisible },
         { key: 'targetFindBy', label: '点击目标查找方式', kind: 'select', options: selectorFindOptions, visible: collectClickVisible },
+        { key: 'waitForSelector', label: '等待列表项出现', kind: 'boolean', visible: collectClickVisible },
+        { key: 'waitSelectorTimeout', label: '等待超时毫秒', kind: 'number', min: 0, visible: configFieldsAll(collectClickVisible, configFieldVisibleBool('waitForSelector')) },
         { key: 'maxTargets', label: '最大对象数', kind: 'number', min: 0, visible: collectClickVisible },
         { key: 'resetPoolOnStart', label: '运行前清空对象池', kind: 'boolean', visible: collectClickVisible },
       ],
@@ -1719,7 +1732,7 @@ const automaBlockDefaults: Record<string, WorkflowNodeConfig> = {
   'reload-tab': { disableBlock: false },
   'tab-url': { disableBlock: false, description: '', type: 'active-tab', dataColumn: '', saveData: true, assignVariable: false, variableName: '', qTitle: '', qMatchPatterns: '' },
   cookie: { disableBlock: false, description: '', type: 'get', jsonCode: '{\n\n}', useJson: false, getAll: false, domain: '', expirationDate: '', path: '', sameSite: '', name: '', url: '', value: '', httpOnly: false, secure: false, session: false, assignVariable: false, variableName: '', saveData: true, dataColumn: '' },
-  'event-click': { disableBlock: false, description: '', clickMode: 'single', poolId: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', itemFindBy: 'cssSelector', itemSelector: '', targetFindBy: 'cssSelector', targetSelector: 'a[href]', openMode: 'new-tab', waitNewTab: true, waitNewTabTimeout: 10000, retryMissingTargetByUrl: true, failureStrategy: 'stop', maxRetries: 0, markEl: false, multiple: false },
+  'event-click': { disableBlock: false, description: '', clickMode: 'single', poolId: '', findBy: 'cssSelector', waitForSelector: true, waitSelectorTimeout: 5000, selector: '', itemFindBy: 'cssSelector', itemSelector: '', targetFindBy: 'cssSelector', targetSelector: 'a[href]', openMode: 'new-tab', waitNewTab: true, waitNewTabTimeout: 10000, retryMissingTargetByUrl: true, failureStrategy: 'stop', maxRetries: 0, markEl: false, multiple: false },
   'get-text': { disableBlock: false, description: '', captureMode: 'text', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, regex: '', prefixText: '', suffixText: '', regexExp: [], dataColumn: '', saveData: true, includeTags: false, addExtraRow: false, assignVariable: false, useTextContent: false, variableName: '', saveTo: '', appendMode: 'variable', appendDetailResult: false, extraRowValue: '', extraRowDataColumn: '', listCapture: {}, listCaptures: [], detailFields: [], dynamicCapture: { actionGroups: [], captureFields: [], waitAfterActionMs: 500, waitForChangeSelector: '', waitForChangeFindBy: 'cssSelector', waitForChangeMode: 'text-change', waitForChangeAttribute: '', waitForChangeTimeoutMs: 3000, maxCombinations: 200, appendMode: 'variable-and-table' } },
   'element-scroll': { disableBlock: false, description: '', scrollTarget: 'page', scrollStrategy: 'single', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, scrollY: 800, scrollX: 0, incX: false, incY: false, smooth: false, scrollIntoView: false, continuousScroll: false, scrollTimeout: 0, scrollWait: 500, maxIdleScrolls: 2, maxScrollSteps: 1000 },
   link: { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, disableMultiple: true, openInNewTab: false },
@@ -2121,6 +2134,8 @@ function createEcommerceCaptureTemplateDefinition(input: Partial<EcommerceCaptur
         captureMode: 'text',
         selector: listItemSelector,
         findBy: 'cssSelector',
+        waitForSelector: true,
+        waitSelectorTimeout: 15000,
         saveData: true,
         dataColumn: '$assignColumns',
         listCapture: {
@@ -2147,6 +2162,8 @@ function createEcommerceCaptureTemplateDefinition(input: Partial<EcommerceCaptur
         itemSelector: listItemSelector,
         targetFindBy: 'cssSelector',
         targetSelector: detailLinkSelector,
+        waitForSelector: true,
+        waitSelectorTimeout: 15000,
         maxTargets: 0,
         resetPoolOnStart: false,
         description: '采集详情点击目标并追加去重；放在滚动循环内时不要清空对象池。',
@@ -2306,6 +2323,8 @@ function createGenericListCaptureTemplateDefinition(): WorkflowDefinition {
         captureMode: 'text',
         selector: listItemSelector,
         findBy: 'cssSelector',
+        waitForSelector: true,
+        waitSelectorTimeout: 15000,
         saveData: true,
         dataColumn: '$assignColumns',
         listCapture: {
@@ -6305,6 +6324,7 @@ function DesignerCanvas({
   const dragStateRef = useRef<DragState | null>(null)
   const panStateRef = useRef<CanvasPanState | null>(null)
   const selectionStateRef = useRef<CanvasSelectionState | null>(null)
+  const canvasOffsetRef = useRef({ offsetX: 0, offsetY: 0 })
   const suppressSelectedNodeSyncRef = useRef(false)
   const suppressCanvasClickClearRef = useRef(false)
   const [connectDrag, setConnectDrag] = useState<ConnectDragState | null>(null)
@@ -6331,14 +6351,44 @@ function DesignerCanvas({
       }), blockLibraryPinned),
     })).filter(item => item.blocks.length > 0)
   }, [blockLibraryPinned, blockSearch])
+  const canvasSize = useMemo(() => workflowCanvasSize(definition.nodes, [
+    connectDrag ? {
+      x: Math.max(connectDrag.startX, connectDrag.currentX),
+      y: Math.max(connectDrag.startY, connectDrag.currentY),
+    } : null,
+    connectDrag ? {
+      x: Math.min(connectDrag.startX, connectDrag.currentX),
+      y: Math.min(connectDrag.startY, connectDrag.currentY),
+    } : null,
+    selectionBox ? {
+      x: Math.max(selectionBox.startX, selectionBox.currentX),
+      y: Math.max(selectionBox.startY, selectionBox.currentY),
+    } : null,
+    selectionBox ? {
+      x: Math.min(selectionBox.startX, selectionBox.currentX),
+      y: Math.min(selectionBox.startY, selectionBox.currentY),
+    } : null,
+  ]), [connectDrag, definition.nodes, selectionBox])
+  useEffect(() => {
+    const previous = canvasOffsetRef.current
+    const deltaX = canvasSize.offsetX - previous.offsetX
+    const deltaY = canvasSize.offsetY - previous.offsetY
+    canvasOffsetRef.current = { offsetX: canvasSize.offsetX, offsetY: canvasSize.offsetY }
+    if (deltaX === 0 && deltaY === 0) return
+    const canvas = canvasRef.current
+    if (!canvas) return
+    canvas.scrollLeft += deltaX * canvasZoom
+    canvas.scrollTop += deltaY * canvasZoom
+    syncCanvasViewport()
+  }, [canvasSize.offsetX, canvasSize.offsetY, canvasZoom])
   const renderedEdges = useMemo(() => definition.edges.map(edge => {
     const source = definition.nodes.find(node => node.id === edge.source)
     const target = definition.nodes.find(node => node.id === edge.target)
     if (!source || !target) return null
-    const startX = source.x + workflowNodeOutputX
-    const startY = source.y + workflowNodeOutputPortY(source, edge.edgeType)
-    const endX = target.x + workflowNodeInputX
-    const endY = target.y + workflowNodePortY
+    const startX = source.x + canvasSize.offsetX + workflowNodeOutputX
+    const startY = source.y + canvasSize.offsetY + workflowNodeOutputPortY(source, edge.edgeType)
+    const endX = target.x + canvasSize.offsetX + workflowNodeInputX
+    const endY = target.y + canvasSize.offsetY + workflowNodePortY
     const midX = Math.max(startX + 36, (startX + endX) / 2)
     return {
       ...edge,
@@ -6349,14 +6399,18 @@ function DesignerCanvas({
       midX,
       midY: (startY + endY) / 2,
     }
-  }).filter(Boolean) as RenderedEdge[], [definition.edges, definition.nodes])
+  }).filter(Boolean) as RenderedEdge[], [canvasSize.offsetX, canvasSize.offsetY, definition.edges, definition.nodes])
   const editingNode = useMemo(
     () => definition.nodes.find(node => node.id === editingNodeId) || null,
     [definition.nodes, editingNodeId],
   )
   const previewEdge = connectDrag ? {
     ...connectDrag,
-    midX: Math.max(connectDrag.startX + 36, (connectDrag.startX + connectDrag.currentX) / 2),
+    startX: connectDrag.startX + canvasSize.offsetX,
+    startY: connectDrag.startY + canvasSize.offsetY,
+    currentX: connectDrag.currentX + canvasSize.offsetX,
+    currentY: connectDrag.currentY + canvasSize.offsetY,
+    midX: Math.max(connectDrag.startX + canvasSize.offsetX + 36, (connectDrag.startX + connectDrag.currentX) / 2 + canvasSize.offsetX),
   } : null
   const selectedEdge = useMemo(
     () => renderedEdges.find(edge => edge.id === selectedEdgeId) || null,
@@ -6373,7 +6427,6 @@ function DesignerCanvas({
     }
     return entries
   }, [designerRun])
-
   function syncCanvasViewport() {
     const canvas = canvasRef.current
     if (!canvas) return
@@ -6416,11 +6469,12 @@ function DesignerCanvas({
 
   function addNode(template: BlockTemplate, position?: { x: number; y: number }) {
     const offset = definition.nodes.length * 24
+    const maxNodeX = definition.nodes.reduce((max, node) => Math.max(max, node.x), 120)
     const x = position
-      ? clamp(position.x - workflowNodeWidth / 2, 16, canvasWidth - workflowNodeWidth - 16)
-      : 160 + (offset % 260)
+      ? position.x - workflowNodeWidth / 2
+      : Math.max(160 + (offset % 260), maxNodeX + 260)
     const y = position
-      ? clamp(position.y - workflowNodePortY, 16, canvasHeight - workflowNodeHeight - 16)
+      ? Math.max(16, position.y - workflowNodePortY)
       : 150 + (offset % 220)
     const node: WorkflowNode = {
       id: makeNodeID(template.type),
@@ -6631,8 +6685,8 @@ function DesignerCanvas({
     if (!canvas) return { x: 0, y: 0 }
     const rect = canvas.getBoundingClientRect()
     return {
-      x: (clientX - rect.left + canvas.scrollLeft) / canvasZoom,
-      y: (clientY - rect.top + canvas.scrollTop) / canvasZoom,
+      x: (clientX - rect.left + canvas.scrollLeft) / canvasZoom - canvasSize.offsetX,
+      y: (clientY - rect.top + canvas.scrollTop) / canvasZoom - canvasSize.offsetY,
     }
   }
 
@@ -6896,8 +6950,8 @@ function DesignerCanvas({
         if (!startPosition) return node
         return {
           ...node,
-          x: clamp(startPosition.x + dx, 16, canvasWidth - workflowNodeWidth - 16),
-          y: clamp(startPosition.y + dy, 16, canvasHeight - workflowNodeHeight - 16),
+          x: startPosition.x + dx,
+          y: Math.max(16, startPosition.y + dy),
         }
       }),
     }), { recordHistory: false })
@@ -6961,8 +7015,8 @@ function DesignerCanvas({
   function jumpCanvasTo(logicalX: number, logicalY: number) {
     const canvas = canvasRef.current
     if (!canvas) return
-    canvas.scrollLeft = clamp(logicalX * canvasZoom - canvas.clientWidth / 2, 0, canvas.scrollWidth - canvas.clientWidth)
-    canvas.scrollTop = clamp(logicalY * canvasZoom - canvas.clientHeight / 2, 0, canvas.scrollHeight - canvas.clientHeight)
+    canvas.scrollLeft = clamp((logicalX + canvasSize.offsetX) * canvasZoom - canvas.clientWidth / 2, 0, canvas.scrollWidth - canvas.clientWidth)
+    canvas.scrollTop = clamp((logicalY + canvasSize.offsetY) * canvasZoom - canvas.clientHeight / 2, 0, canvas.scrollHeight - canvas.clientHeight)
     syncCanvasViewport()
   }
 
@@ -7168,13 +7222,13 @@ function DesignerCanvas({
               </div>
             </div>
           ) : null}
-          <div style={{ width: canvasWidth * canvasZoom, height: canvasHeight * canvasZoom }}>
+          <div style={{ width: canvasSize.width * canvasZoom, height: canvasSize.height * canvasZoom }}>
             <div
               className="relative"
               data-rpa-pan-surface="true"
               style={{
-                width: canvasWidth,
-                height: canvasHeight,
+                width: canvasSize.width,
+                height: canvasSize.height,
                 transform: `scale(${canvasZoom})`,
                 transformOrigin: '0 0',
               }}
@@ -7188,7 +7242,7 @@ function DesignerCanvas({
                 }
               }}
             >
-              <svg className="absolute left-0 top-0" width={canvasWidth} height={canvasHeight} aria-hidden="true">
+              <svg className="absolute left-0 top-0" width={canvasSize.width} height={canvasSize.height} aria-hidden="true">
                 {renderedEdges.map(edge => {
                   const edgeColor = edgeStrokeColor(edge)
                   const edgeSelected = selectedEdgeId === edge.id
@@ -7272,7 +7326,7 @@ function DesignerCanvas({
               {selectionBox ? (
                 <div
                   className="pointer-events-none absolute z-30 rounded border border-[var(--color-accent)] bg-[var(--color-accent)]/10"
-                  style={selectionBoxStyle(selectionBox)}
+                  style={selectionBoxStyle(selectionBox, canvasSize)}
                 />
               ) : null}
 
@@ -7323,7 +7377,7 @@ function DesignerCanvas({
                       breakpoint ? 'border-l-4 border-l-[var(--color-warning)]' : '',
                       disabled ? 'opacity-60' : '',
                     ].join(' ')}
-                    style={{ left: node.x, top: node.y }}
+                    style={{ left: node.x + canvasSize.offsetX, top: node.y + canvasSize.offsetY }}
                     title="拖动移动，双击编辑配置"
                   >
                     <span
@@ -7464,6 +7518,7 @@ function DesignerCanvas({
           </div>
           <CanvasMiniMap
             definition={definition}
+            canvasSize={canvasSize}
             selectedNodeIds={selectedNodeIds}
             selectedNodeId={selectedNodeId}
             viewport={canvasViewport}
@@ -7551,6 +7606,7 @@ function BlockLibraryIconButton({
 
 function CanvasMiniMap({
   definition,
+  canvasSize,
   selectedNodeIds,
   selectedNodeId,
   viewport,
@@ -7558,6 +7614,7 @@ function CanvasMiniMap({
   onJump,
 }: {
   definition: WorkflowDefinition
+  canvasSize: CanvasSize
   selectedNodeIds: Set<string>
   selectedNodeId: string
   viewport: CanvasViewportState
@@ -7566,8 +7623,8 @@ function CanvasMiniMap({
 }) {
   const mapWidth = 184
   const mapHeight = 126
-  const scaleX = mapWidth / canvasWidth
-  const scaleY = mapHeight / canvasHeight
+  const scaleX = mapWidth / Math.max(canvasWidth, canvasSize.width)
+  const scaleY = mapHeight / Math.max(canvasHeight, canvasSize.height)
   const viewportRect = {
     left: clamp((viewport.scrollLeft / zoom) * scaleX, 0, mapWidth),
     top: clamp((viewport.scrollTop / zoom) * scaleY, 0, mapHeight),
@@ -7577,9 +7634,9 @@ function CanvasMiniMap({
 
   function jumpFromPointer(event: ReactPointerEvent<HTMLDivElement>) {
     const rect = event.currentTarget.getBoundingClientRect()
-    const x = clamp((event.clientX - rect.left) / scaleX, 0, canvasWidth)
-    const y = clamp((event.clientY - rect.top) / scaleY, 0, canvasHeight)
-    onJump(x, y)
+    const x = clamp((event.clientX - rect.left) / scaleX, 0, canvasSize.width)
+    const y = clamp((event.clientY - rect.top) / scaleY, 0, canvasSize.height)
+    onJump(x - canvasSize.offsetX, y - canvasSize.offsetY)
   }
 
   function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
@@ -7606,10 +7663,10 @@ function CanvasMiniMap({
           const source = definition.nodes.find(node => node.id === edge.source)
           const target = definition.nodes.find(node => node.id === edge.target)
           if (!source || !target) return null
-          const startX = (source.x + workflowNodeOutputX) * scaleX
-          const startY = (source.y + workflowNodeOutputPortY(source, edge.edgeType)) * scaleY
-          const endX = (target.x + workflowNodeInputX) * scaleX
-          const endY = (target.y + workflowNodePortY) * scaleY
+          const startX = (source.x + canvasSize.offsetX + workflowNodeOutputX) * scaleX
+          const startY = (source.y + canvasSize.offsetY + workflowNodeOutputPortY(source, edge.edgeType)) * scaleY
+          const endX = (target.x + canvasSize.offsetX + workflowNodeInputX) * scaleX
+          const endY = (target.y + canvasSize.offsetY + workflowNodePortY) * scaleY
           return (
             <svg key={edge.id} className="pointer-events-none absolute inset-0" width={mapWidth} height={mapHeight} aria-hidden="true">
               <path
@@ -7631,8 +7688,8 @@ function CanvasMiniMap({
                 selected ? 'border-[var(--color-warning)] bg-[var(--color-warning)]' : 'border-[var(--color-accent)] bg-[var(--color-accent)]/60',
               ].join(' ')}
               style={{
-                left: node.x * scaleX,
-                top: node.y * scaleY,
+                left: (node.x + canvasSize.offsetX) * scaleX,
+                top: (node.y + canvasSize.offsetY) * scaleY,
                 width: Math.max(workflowNodeWidth * scaleX, 8),
                 height: Math.max(workflowNodeHeight * scaleY, 6),
               }}
@@ -17196,7 +17253,7 @@ function appendRecordedEventsToDefinition(definition: WorkflowDefinition, events
   let lastNodeId = ''
   let addedCount = 0
   let lastAcceptedEventTime = 0
-  const startX = clamp((nodes.reduce((max, node) => Math.max(max, node.x), 120) || 120) + 260, 16, canvasWidth - workflowNodeWidth - 16)
+  const startX = Math.max(16, (nodes.reduce((max, node) => Math.max(max, node.x), 120) || 120) + 260)
 
   function appendDraftNode(draft: { type: RpaBlockType; label: string; config: WorkflowNodeConfig }, recordedEvent?: ProtoRpaDesignerRecorderEvent, recordedEventIdValue = '') {
     const position = recordedNodePosition(startX, addedCount)
@@ -17377,12 +17434,8 @@ function recorderEventTime(event: ProtoRpaDesignerRecorderEvent): number {
 
 function recordedNodePosition(startX: number, index: number): { x: number; y: number } {
   const columnStep = 260
-  const rowStep = 142
-  const usableWidth = canvasWidth - workflowNodeWidth - 32
-  const rawX = startX + index * columnStep
-  const wrap = Math.floor(Math.max(0, rawX - 16) / Math.max(1, usableWidth))
-  const x = clamp(16 + ((rawX - 16) % Math.max(1, usableWidth)), 16, canvasWidth - workflowNodeWidth - 16)
-  const y = clamp(160 + wrap * rowStep, 16, canvasHeight - workflowNodeHeight - 16)
+  const x = Math.max(16, startX + index * columnStep)
+  const y = 160
   return { x, y }
 }
 
@@ -17641,6 +17694,38 @@ function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value))
 }
 
+function workflowCanvasSize(nodes: WorkflowNode[], extraPoints: Array<{ x: number; y: number } | null | undefined> = []): CanvasSize {
+  let minX = 0
+  let minY = 0
+  let maxX = canvasWidth
+  let maxY = canvasHeight
+  for (const node of nodes) {
+    if (node.x < 0) minX = Math.min(minX, node.x - canvasExpansionPaddingX)
+    if (node.y < 0) minY = Math.min(minY, node.y - canvasExpansionPaddingY)
+    maxX = Math.max(maxX, node.x + workflowNodeWidth + canvasExpansionPaddingX)
+    maxY = Math.max(maxY, node.y + workflowNodeHeight + canvasExpansionPaddingY)
+  }
+  for (const point of extraPoints) {
+    if (!point) continue
+    if (point.x < 0) minX = Math.min(minX, point.x - canvasExpansionPaddingX)
+    if (point.y < 0) minY = Math.min(minY, point.y - canvasExpansionPaddingY)
+    maxX = Math.max(maxX, point.x + canvasExpansionPaddingX)
+    maxY = Math.max(maxY, point.y + canvasExpansionPaddingY)
+  }
+  const left = Math.floor(minX)
+  const top = Math.floor(minY)
+  const right = Math.ceil(Math.max(canvasWidth, maxX))
+  const bottom = Math.ceil(Math.max(canvasHeight, maxY))
+  return {
+    width: Math.max(canvasWidth, right - left),
+    height: Math.max(canvasHeight, bottom - top),
+    left,
+    top,
+    offsetX: -left,
+    offsetY: -top,
+  }
+}
+
 function roundZoom(value: number): number {
   return Math.round(value * 100) / 100
 }
@@ -17755,11 +17840,11 @@ function selectionMoved(selection: CanvasSelectionState): boolean {
   return Math.abs(selection.currentX - selection.startX) > 3 || Math.abs(selection.currentY - selection.startY) > 3
 }
 
-function selectionBoxStyle(selection: CanvasSelectionState): CSSProperties {
+function selectionBoxStyle(selection: CanvasSelectionState, canvasSize: CanvasSize): CSSProperties {
   const rect = normalizeSelectionRect(selection)
   return {
-    left: rect.left,
-    top: rect.top,
+    left: rect.left + canvasSize.offsetX,
+    top: rect.top + canvasSize.offsetY,
     width: Math.max(1, rect.right - rect.left),
     height: Math.max(1, rect.bottom - rect.top),
   }

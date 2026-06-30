@@ -5505,6 +5505,11 @@ func (a *App) rpaDesignerRunClickCollectTargets(ctx context.Context, session *rp
 		return nil, fmt.Errorf("点击对象池需要运行上下文")
 	}
 	target, execConfig, meta := rpaDesignerExecutionTargetAndConfig(session, node.Config)
+	itemSelector := strings.TrimSpace(firstNonEmptyString(execConfig["itemSelector"], execConfig["listItemSelector"], execConfig["selector"]))
+	itemFindBy := strings.TrimSpace(firstNonEmptyString(execConfig["itemFindBy"], execConfig["findBy"], "cssSelector"))
+	if err := rpaDesignerWaitResolvedSelector(ctx, session.DebugPort, target, execConfig, itemSelector, itemFindBy, true); err != nil {
+		return nil, err
+	}
 	value, err := rpaDesignerEvaluateValueOnTarget(session.DebugPort, target, rpaDesignerClickTargetsExpression(execConfig), true)
 	if err != nil {
 		return nil, err
@@ -6008,15 +6013,12 @@ func (a *App) rpaDesignerRunGetText(ctx context.Context, session *rpaDesignerTar
 		table := rpaDesignerRunTable(runCtx)
 		tableTouched := false
 		for index, listConfig := range listCaptures {
-			waitConfig := cloneAnyMap(execConfig)
-			waitConfig["listCapture"] = listConfig
-			if selector := strings.TrimSpace(stringFromAny(listConfig["itemSelector"])); selector != "" {
-				waitConfig["selector"] = selector
+			itemSelector := strings.TrimSpace(stringFromAny(listConfig["itemSelector"]))
+			itemFindBy := strings.TrimSpace(stringFromAny(listConfig["itemFindBy"]))
+			if itemFindBy == "" {
+				itemFindBy = rpaDesignerConfigString(execConfig, "findBy", "cssSelector")
 			}
-			if findBy := strings.TrimSpace(stringFromAny(listConfig["itemFindBy"])); findBy != "" {
-				waitConfig["findBy"] = findBy
-			}
-			if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.DebugPort, target, waitConfig); err != nil {
+			if err := rpaDesignerWaitResolvedSelector(ctx, session.DebugPort, target, execConfig, itemSelector, itemFindBy, true); err != nil {
 				return nil, err
 			}
 			captureExecConfig := cloneAnyMap(execConfig)
@@ -6353,15 +6355,12 @@ func (a *App) rpaDesignerCaptureGetContentSnapshot(ctx context.Context, session 
 		captureOutputs := []map[string]interface{}{}
 		allRows := []map[string]interface{}{}
 		for index, listConfig := range listCaptures {
-			waitConfig := cloneAnyMap(execConfig)
-			waitConfig["listCapture"] = listConfig
-			if selector := strings.TrimSpace(stringFromAny(listConfig["itemSelector"])); selector != "" {
-				waitConfig["selector"] = selector
+			itemSelector := strings.TrimSpace(stringFromAny(listConfig["itemSelector"]))
+			itemFindBy := strings.TrimSpace(stringFromAny(listConfig["itemFindBy"]))
+			if itemFindBy == "" {
+				itemFindBy = rpaDesignerConfigString(execConfig, "findBy", "cssSelector")
 			}
-			if findBy := strings.TrimSpace(stringFromAny(listConfig["itemFindBy"])); findBy != "" {
-				waitConfig["findBy"] = findBy
-			}
-			if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.DebugPort, target, waitConfig); err != nil {
+			if err := rpaDesignerWaitResolvedSelector(ctx, session.DebugPort, target, execConfig, itemSelector, itemFindBy, true); err != nil {
 				return nil, err
 			}
 			captureExecConfig := cloneAnyMap(execConfig)
@@ -11305,11 +11304,11 @@ func rpaDesignerControlFlowBranchLabel(conditionMet bool, trueLabel string, fals
 }
 
 func rpaDesignerWaitSelectorIfNeeded(ctx context.Context, debugPort int, target windowSyncTarget, config map[string]any) error {
+	selector := strings.TrimSpace(rpaDesignerConfigString(config, "selector", ""))
+	if selector == "" {
+		return nil
+	}
 	if !rpaDesignerConfigBool(config, "waitForSelector", false) {
-		selector := strings.TrimSpace(rpaDesignerConfigString(config, "selector", ""))
-		if selector == "" {
-			return nil
-		}
 		return nil
 	}
 	timeoutMS := rpaDesignerConfigInt(config, "waitSelectorTimeout", 5000)
@@ -11324,6 +11323,23 @@ func rpaDesignerWaitSelectorIfNeeded(ctx context.Context, debugPort int, target 
 		return fmt.Errorf("等待元素超时: %s", rpaDesignerConfigString(config, "selector", ""))
 	}
 	return nil
+}
+
+func rpaDesignerWaitResolvedSelector(ctx context.Context, debugPort int, target windowSyncTarget, config map[string]any, selector string, findBy string, defaultWait bool) error {
+	selector = strings.TrimSpace(selector)
+	if selector == "" {
+		return nil
+	}
+	waitConfig := cloneAnyMap(config)
+	waitConfig["selector"] = selector
+	if strings.TrimSpace(findBy) != "" {
+		waitConfig["findBy"] = strings.TrimSpace(findBy)
+	}
+	if !defaultWait && !rpaDesignerConfigBool(waitConfig, "waitForSelector", false) {
+		return nil
+	}
+	waitConfig["waitForSelector"] = true
+	return rpaDesignerWaitSelectorIfNeeded(ctx, debugPort, target, waitConfig)
 }
 
 func rpaDesignerSelectorExists(ctx context.Context, debugPort int, target windowSyncTarget, config map[string]any, timeoutMS int) (bool, error) {
