@@ -572,6 +572,47 @@ type SelectorAttributeValueOption = {
   label: string
   preview: string
 }
+type SelectorFormControlType = 'text-field' | 'select' | 'checkbox' | 'radio'
+type SelectorFormAction = 'set' | 'get'
+type SelectorScrollTargetMode = 'page' | 'picked' | 'nearest-parent'
+type SelectorElementExistsMode = 'exists' | 'visible' | 'text-contains' | 'attribute-equals' | 'count-gte'
+type SelectorJavascriptSnippetKind = 'query' | 'text' | 'attribute' | 'click' | 'scroll' | 'array'
+type SelectorLinkCandidate = {
+  id: string
+  label: string
+  selector: string
+  findBy: SelectorValueKind
+  href: string
+  text: string
+  source: 'picked' | 'child'
+}
+type SelectorFrameCandidate = {
+  id: string
+  label: string
+  selector: string
+  src: string
+  frameUrl: string
+  source: 'picked' | 'path'
+}
+type SelectorUploadCandidate = {
+  id: string
+  label: string
+  selector: string
+  findBy: SelectorValueKind
+  accept: string
+  multiple: boolean
+  hidden: boolean
+  source: 'picked' | 'child'
+}
+type SelectorResourceCandidate = {
+  id: string
+  label: string
+  selector: string
+  findBy: SelectorValueKind
+  url: string
+  resourceKind: string
+  source: 'picked' | 'child'
+}
 
 type SelectorWriteTarget = {
   key: string
@@ -900,6 +941,7 @@ const conditionLeftSourceOptions = [
   { value: 'last', label: '上一步输出' },
   { value: 'element-text', label: '元素文本' },
   { value: 'element-attribute', label: '元素属性' },
+  { value: 'element-count', label: '元素数量' },
 ]
 const conditionCompareOptions = [
   { value: 'eq', label: '等于' },
@@ -1588,7 +1630,7 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
   ],
   forms: [
     { title: '查找元素', fields: selectorBaseFields },
-    { title: '表单动作', fields: [{ key: 'getValue', label: '获取表单值', kind: 'boolean' }, { key: 'type', label: '表单类型', kind: 'select', options: [{ value: 'text-field', label: 'Text field' }, { value: 'select', label: 'Select' }, { value: 'checkbox', label: 'Checkbox' }, { value: 'radio', label: 'Radio' }], visible: configFieldVisibleNotBool('getValue') }, { key: 'selected', label: '选中', kind: 'boolean', visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleIn('type', ['checkbox', 'radio'])) }, { key: 'value', label: '输入值', kind: 'textarea', rows: 3, span: 'full', visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleIn('type', ['text-field', 'select'])) }, { key: 'clearValue', label: '输入前清空', kind: 'boolean', visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleIn('type', ['text-field', 'select'])) }, { key: 'selectOptionBy', label: 'Select option by', kind: 'select', options: [{ value: 'value', label: 'The value' }, { value: 'first-option', label: 'First option' }, { value: 'last-option', label: 'Last option' }, { value: 'custom-position', label: 'Custom position' }], visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleEquals('type', 'select')) }, { key: 'optionPosition', label: 'Option position', kind: 'text', visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleEquals('type', 'select'), configFieldVisibleEquals('selectOptionBy', 'custom-position')) }, { key: 'delay', label: '输入延迟毫秒', kind: 'number', min: 0, visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleEquals('type', 'text-field')) }] },
+    { title: '表单动作', fields: [{ key: 'getValue', label: '获取表单值', kind: 'boolean' }, { key: 'type', label: '表单类型', kind: 'select', options: [{ value: 'text-field', label: '文本输入' }, { value: 'select', label: '下拉选择' }, { value: 'checkbox', label: '复选框' }, { value: 'radio', label: '单选框' }], visible: configFieldVisibleNotBool('getValue') }, { key: 'selected', label: '选中', kind: 'boolean', visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleIn('type', ['checkbox', 'radio'])) }, { key: 'value', label: '输入值', kind: 'textarea', rows: 3, span: 'full', visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleIn('type', ['text-field', 'select'])) }, { key: 'clearValue', label: '输入前清空', kind: 'boolean', visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleIn('type', ['text-field', 'select'])) }, { key: 'selectOptionBy', label: '下拉选择方式', kind: 'select', options: [{ value: 'value', label: '按 value' }, { value: 'text', label: '按文本' }, { value: 'first', label: '第一个选项' }, { value: 'last', label: '最后一个选项' }, { value: 'position', label: '按位置' }], visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleEquals('type', 'select')) }, { key: 'optionPosition', label: '选项位置', kind: 'text', visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleEquals('type', 'select'), configFieldVisibleIn('selectOptionBy', ['position', 'custom-position'])) }, { key: 'delay', label: '输入延迟毫秒', kind: 'number', min: 0, visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleEquals('type', 'text-field')) }] },
     { title: '保存结果', fields: saveTargetFields.map(field => ({ ...field, visible: field.visible ? configFieldsAll(configFieldVisibleBool('getValue'), field.visible) : configFieldVisibleBool('getValue') })) },
   ],
   'javascript-code': [
@@ -1608,6 +1650,7 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
   ],
   'hover-element': [
     { title: '查找元素', fields: selectorBaseFields },
+    { title: '悬停后等待', fields: [{ key: 'waitAfterSelector', label: '等待出现的元素', kind: 'text', placeholder: '.menu-panel' }, { key: 'waitAfterFindBy', label: '等待查找方式', kind: 'select', options: selectorFindOptions }, { key: 'waitAfterTimeout', label: '等待超时毫秒', kind: 'number', min: 0 }, { key: 'waitAfterRequired', label: '等待失败时终止', kind: 'boolean' }] },
   ],
   'save-assets': [
     { title: '资源来源', fields: [{ key: 'type', label: '内容类型', kind: 'select', options: [{ value: 'element', label: 'Element' }, { value: 'url', label: 'URL' }] }, ...selectorBaseFields.map(field => ({ ...field, visible: configFieldVisibleEquals('type', 'element') })), { key: 'url', label: 'URL', kind: 'text', placeholder: 'https://example.com/picture.png', required: true, visible: configFieldVisibleEquals('type', 'url') }] },
@@ -1627,7 +1670,7 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
     { title: '条件路径', fields: [{ key: 'conditions', label: '条件构建器', kind: 'condition-builder', conditionScope: 'paths', rows: 8, span: 'full' }, { key: 'retryConditions', label: '重试条件', kind: 'boolean' }, { key: 'retryCount', label: '重试次数', kind: 'number', min: 1, visible: configFieldVisibleBool('retryConditions') }, { key: 'retryTimeout', label: '重试间隔毫秒', kind: 'number', min: 200, visible: configFieldVisibleBool('retryConditions') }] },
   ],
   'element-exists': [
-    { title: '元素存在', fields: [{ key: 'findBy', label: '查找方式', kind: 'select', options: selectorFindOptions }, { key: 'selector', label: '选择器', kind: 'text', placeholder: '.element 或 //element', required: true }, { key: 'tryCount', label: 'Try for', kind: 'number', min: 1 }, { key: 'timeout', label: 'Timeout', kind: 'number', min: 200 }, { key: 'markEl', label: '标记元素', kind: 'boolean' }, { key: 'throwError', label: '不存在时抛出错误', kind: 'boolean' }] },
+    { title: '元素判断', fields: [{ key: 'findBy', label: '查找方式', kind: 'select', options: selectorFindOptions }, { key: 'selector', label: '选择器', kind: 'text', placeholder: '.element 或 //element', required: true }, { key: 'existsMode', label: '判断模式', kind: 'select', options: [{ value: 'exists', label: '存在' }, { value: 'visible', label: '可见' }, { value: 'text-contains', label: '文本匹配' }, { value: 'attribute-equals', label: '属性匹配' }, { value: 'count-gte', label: '数量大于等于' }] }, { key: 'expectedText', label: '期望文本', kind: 'text', visible: configFieldVisibleEquals('existsMode', 'text-contains') }, { key: 'textCompare', label: '文本比较', kind: 'select', options: [{ value: 'contains', label: '包含' }, { value: 'contains-i', label: '包含（忽略大小写）' }, { value: 'equals', label: '等于' }, { value: 'equals-i', label: '等于（忽略大小写）' }, { value: 'regex', label: '正则匹配' }], visible: configFieldVisibleEquals('existsMode', 'text-contains') }, { key: 'attributeName', label: '属性名', kind: 'text', placeholder: 'href / class / data-id', visible: configFieldVisibleEquals('existsMode', 'attribute-equals') }, { key: 'expectedValue', label: '期望属性值', kind: 'text', visible: configFieldVisibleEquals('existsMode', 'attribute-equals') }, { key: 'attributeCompare', label: '属性比较', kind: 'select', options: [{ value: 'equals', label: '等于' }, { value: 'contains', label: '包含' }, { value: 'contains-i', label: '包含（忽略大小写）' }, { value: 'regex', label: '正则匹配' }], visible: configFieldVisibleEquals('existsMode', 'attribute-equals') }, { key: 'minCount', label: '最少数量', kind: 'number', min: 1, visible: configFieldVisibleEquals('existsMode', 'count-gte') }, { key: 'tryCount', label: '尝试次数', kind: 'number', min: 1 }, { key: 'timeout', label: '单次超时毫秒', kind: 'number', min: 200 }, { key: 'markEl', label: '标记元素', kind: 'boolean' }, { key: 'throwError', label: '不满足时抛出错误', kind: 'boolean' }] },
   ],
   'while-loop': [
     { title: 'While 条件', fields: [{ key: 'conditions', label: '条件构建器', kind: 'condition-builder', conditionScope: 'groups', rows: 8, span: 'full' }] },
@@ -1742,13 +1785,13 @@ const automaBlockDefaults: Record<string, WorkflowNodeConfig> = {
   'trigger-event': { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: 'html', markEl: false, multiple: false, eventName: '', eventType: '', eventParams: { bubbles: true, cancelable: false } },
   'switch-to': { disableBlock: false, findBy: 'cssSelector', selector: '', windowType: 'main-window' },
   'upload-file': { disableBlock: false, findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', filePaths: [] },
-  'hover-element': { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false },
+  'hover-element': { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, waitAfterSelector: '', waitAfterFindBy: 'cssSelector', waitAfterTimeout: 3000, waitAfterRequired: true },
   'save-assets': { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, type: 'element', url: '', filename: '', saveDownloadIds: false, onConflict: 'uniquify', dataColumn: '', saveData: true, assignVariable: false, variableName: '', saveToGDrive: false },
   'press-key': { disableBlock: false, keys: '', selector: '', pressTime: '0', description: '', keysToPress: '', action: 'press-key' },
   'create-element': { disableBlock: false, description: '', javascript: '', html: '', css: '', preloadScripts: [], findBy: 'cssSelector', insertAt: 'after', runBeforeLoad: false, waitForSelector: false, waitSelectorTimeout: 5000, selector: 'body' },
   'repeat-task': { disableBlock: false, repeatFor: '1' },
   conditions: { description: '', disableBlock: false, conditions: [], retryConditions: false, retryCount: 10, retryTimeout: 1000 },
-  'element-exists': { disableBlock: false, description: '', findBy: 'cssSelector', selector: '', tryCount: 1, timeout: 500, markEl: false, throwError: false },
+  'element-exists': { disableBlock: false, description: '', findBy: 'cssSelector', selector: '', existsMode: 'exists', expectedText: '', textCompare: 'contains', attributeName: '', expectedValue: '', attributeCompare: 'equals', minCount: 1, tryCount: 1, timeout: 500, markEl: false, throwError: false },
   'while-loop': { disableBlock: false, description: '', conditions: null },
   'loop-data': { disableBlock: false, loopId: '', maxLoop: 0, toNumber: 10, fromNumber: 1, startIndex: 0, loopData: '[]', description: '', variableName: '', referenceKey: '', reverseLoop: false, elementSelector: '', waitForSelector: false, waitSelectorTimeout: 5000, resumeLastWorkflow: false, loopThrough: 'data-columns' },
   'loop-elements': { disableBlock: false, loopId: '', selector: '', maxLoop: '0', description: '', reverseLoop: false, actionElSelector: '', findBy: 'cssSelector', actionElMaxWaitTime: 5, actionPageMaxWaitTime: 10, loadMoreAction: 'none', scrollToBottom: true, waitForSelector: false, waitSelectorTimeout: 5000 },
@@ -10678,7 +10721,7 @@ function ConditionLeftValueEditor({
       </FormItem>
     )
   }
-  if (rule.leftSource === 'element-text' || rule.leftSource === 'element-attribute') {
+  if (rule.leftSource === 'element-text' || rule.leftSource === 'element-attribute' || rule.leftSource === 'element-count') {
     return (
       <div className="grid gap-2 md:grid-cols-[120px_minmax(0,1fr)]">
         <FormItem label="查找方式">
@@ -10691,6 +10734,11 @@ function ConditionLeftValueEditor({
           <FormItem label="属性名">
             <Input value={rule.attrName} placeholder="href" onChange={event => onChange({ ...rule, attrName: event.target.value })} />
           </FormItem>
+        ) : null}
+        {rule.leftSource === 'element-count' ? (
+          <div className="self-end rounded-md bg-[var(--color-bg-secondary)] px-3 py-2 text-xs text-[var(--color-text-muted)]">
+            会读取匹配到的元素数量，通常配合“大于等于”判断列表是否加载完成。
+          </div>
         ) : null}
       </div>
     )
@@ -14377,6 +14425,39 @@ function ElementSelectorPanel({
   const selectorActive = !!session?.selectorActive
   const selectorResult = selectorResultIsUsable(result) ? result : null
 
+  const readLatestSelectorResult = async (emptyMessage: string) => {
+    if (selectorResult) return selectorResult
+    const activeProfileId = session?.profileId || profileId
+    if (!activeProfileId) {
+      toast.warning('请先选择 RPA 专用实例并完成一次元素拾取')
+      return null
+    }
+    try {
+      setBusyAction('refresh')
+      const nextResult = await getRpaElementSelectorResult(activeProfileId)
+      const usableResult = selectorResultIsUsable(nextResult)
+      onSelectorStateChange(current => ({
+        result: nextResult,
+        history: usableResult ? appendSelectorHistory(current.history, nextResult) : current.history,
+        ...(usableResult && current.session ? { session: { ...current.session, selectorActive: false } } : {}),
+      }))
+      if (!usableResult) {
+        toast.warning(emptyMessage)
+        return null
+      }
+      return nextResult
+    } catch (error) {
+      const message = errorToMessage(error, '读取最近拾取结果失败')
+      if (message.includes('实例未运行') || message.includes('debug port') || message.includes('CDP')) {
+        onSelectorStateChange({ session: null, result: null })
+      }
+      toast.error(message)
+      return null
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
   useEffect(() => {
     setSelectedTargetKey(selectorTargets[0]?.key || '')
   }, [selectorTargets])
@@ -14463,6 +14544,10 @@ function ElementSelectorPanel({
       if (mode === 'list-root') {
         if (selectedNode?.type === 'event-click') {
           toast.info('点击元素列表识别已启动，请点击任意一条可重复的列表项')
+        } else if (selectedNode?.type === 'loop-elements') {
+          toast.info('循环元素列表识别已启动，请点击任意一条可重复的列表项')
+        } else if (selectedNode?.type === 'loop-data') {
+          toast.info('循环数据的元素列表识别已启动，请点击任意一条可重复的列表项')
         } else {
           patchListCapture(listRootDraft ? cloneSelectorListCaptureDraft(listRootDraft) : { ...createSelectorListCaptureDraft(), listId: listCapture.listId || 'items', variableName: listCapture.variableName || 'items' })
           toast.info('列表识别已启动，请点击任意一条列表项')
@@ -14513,16 +14598,21 @@ function ElementSelectorPanel({
     try {
       if (!silent) setBusyAction('refresh')
       const nextResult = await getRpaElementSelectorResult(activeProfileId)
-      onSelectorStateChange({
+      const usableResult = selectorResultIsUsable(nextResult)
+      onSelectorStateChange(current => ({
         result: nextResult,
-        history: nextResult.picked ? appendSelectorHistory(history, nextResult) : history,
-      })
-      if (nextResult.picked) {
+        history: usableResult ? appendSelectorHistory(current.history, nextResult) : current.history,
+      }))
+      if (usableResult) {
         const listMode = stringFromUnknown(nextResult.listData?.mode)
         if (listMode === 'list-root') {
           const itemSelector = stringFromUnknown(nextResult.listData?.itemSelector) || nextResult.cssSelector
           if (selectedNode?.type === 'event-click') {
             applyClickListItemToNode(itemSelector, 'cssSelector', nextResult, `已识别 ${numberFromUnknown(nextResult.listData?.itemCount, 0)} 条列表项，并写入点击元素的列表项选择器`)
+          } else if (selectedNode?.type === 'loop-elements') {
+            applyLoopElementsListSelectorToNode(itemSelector, 'cssSelector', nextResult, {}, `已识别 ${numberFromUnknown(nextResult.listData?.itemCount, 0)} 条循环元素，并写入循环元素选择器`)
+          } else if (selectedNode?.type === 'loop-data') {
+            applyLoopDataElementsSelectorToNode(itemSelector, 'cssSelector', nextResult, {}, `已识别 ${numberFromUnknown(nextResult.listData?.itemCount, 0)} 条元素数据，并写入循环数据节点`)
           } else {
             patchListCapture({
               itemSelector,
@@ -14627,18 +14717,22 @@ function ElementSelectorPanel({
     toast.success(successMessage)
   }
 
-  function applyClickSingleToNode() {
-    if (!selectorResult || !selectedNode || selectedNode.type !== 'event-click') {
-      toast.warning('请先选择点击元素节点并完成一次元素拾取')
+  async function applyClickSingleToNode() {
+    if (!selectedNode || selectedNode.type !== 'event-click') {
+      toast.warning('请先选择点击元素节点')
       return
     }
-    const selectorValue = selectorResult.cssSelector || selectorResult.xpath
-    const kind: SelectorValueKind = selectorResult.cssSelector ? 'cssSelector' : 'xpath'
+    const currentResult = await readLatestSelectorResult('请先完成一次元素拾取，再回填到点击元素')
+    if (!currentResult) {
+      return
+    }
+    const selectorValue = currentResult.cssSelector || currentResult.xpath
+    const kind: SelectorValueKind = currentResult.cssSelector ? 'cssSelector' : 'xpath'
     applyClickSelectorPatch(
       { key: 'selector', label: '单个点击选择器', findByKey: 'findBy', patch: { clickMode: 'single', waitForSelector: true } },
       kind,
       selectorValue,
-      selectorResult,
+      currentResult,
       '已写入点击元素的单个点击选择器',
     )
   }
@@ -14654,14 +14748,14 @@ function ElementSelectorPanel({
     )
   }
 
-  function applyPickedAsClickListItem() {
-    if (!selectorResult) {
-      toast.warning('请先拾取一个列表项')
+  async function applyPickedAsClickListItem() {
+    const currentResult = await readLatestSelectorResult('请先拾取一个列表项')
+    if (!currentResult) {
       return
     }
-    const selectorValue = stringFromUnknown(selectorResult.listData?.itemSelector) || selectorResult.cssSelector || selectorResult.xpath
-    const kind: SelectorValueKind = selectorValue === selectorResult.xpath ? 'xpath' : 'cssSelector'
-    applyClickListItemToNode(selectorValue, kind, selectorResult)
+    const selectorValue = stringFromUnknown(currentResult.listData?.itemSelector) || currentResult.cssSelector || currentResult.xpath
+    const kind: SelectorValueKind = selectorValue === currentResult.xpath ? 'xpath' : 'cssSelector'
+    applyClickListItemToNode(selectorValue, kind, currentResult)
   }
 
   function applyClickTargetToNode(sourceResult: ProtoRpaElementSelectorResult, successMessage = '已写入点击元素的列表点击目标选择器') {
@@ -14679,12 +14773,947 @@ function ElementSelectorPanel({
     if (!looksClickable) toast.warning('当前元素不像标准链接或按钮；已写入选择器，运行前建议确认它可点击。')
   }
 
-  function applyPickedAsClickTarget() {
-    if (!selectorResult) {
-      toast.warning('请先在列表项内拾取一个可点击元素')
+  async function applyPickedAsClickTarget() {
+    const currentResult = await readLatestSelectorResult('请先在列表项内拾取一个可点击元素')
+    if (!currentResult) {
       return
     }
-    applyClickTargetToNode(selectorResult)
+    applyClickTargetToNode(currentResult)
+  }
+
+  async function applyAttributeValueToNode(elementValues: string[]) {
+    if (!selectedNode || selectedNode.type !== 'attribute-value') {
+      toast.warning('请先选择一个「属性值」节点')
+      return
+    }
+    const currentResult = await readLatestSelectorResult('请先拾取一个元素，再回填到属性值节点')
+    if (!currentResult) return
+    const selectorValue = currentResult.cssSelector || currentResult.xpath
+    if (!selectorValue) {
+      toast.warning('当前拾取结果没有可回填的选择器')
+      return
+    }
+    const normalizedValues = normalizeSelectorElementValues(
+      elementValues,
+      currentResult.attributes || {},
+      stringFromUnknown(selectedNode.config.attributeName || selectedNode.config.elementValue),
+    )
+    if (normalizedValues.length === 0) {
+      toast.warning('请选择至少一个属性内容，例如 href、text 或完整元素对象')
+      return
+    }
+    const primaryValue = normalizedValues[0] || 'text'
+    const kind: SelectorValueKind = currentResult.cssSelector ? 'cssSelector' : 'xpath'
+    const attributeName = selectorElementAttributeName(primaryValue) || primaryValue
+    const pick = selectorPickSnapshot(
+      { key: 'selector', label: '属性元素选择器', findByKey: 'findBy', patch: { action: 'get', waitForSelector: true } },
+      kind,
+      selectorValue,
+      currentResult,
+    )
+    onDefinitionChange(current => ({
+      ...current,
+      nodes: current.nodes.map(node => node.id === selectedNode.id ? {
+        ...node,
+        config: {
+          ...node.config,
+          action: 'get',
+          selector: selectorValue,
+          findBy: kind,
+          waitForSelector: true,
+          attributeName,
+          elementValue: primaryValue,
+          elementValues: normalizedValues,
+          elementMultiple: normalizedValues.length > 1,
+          attributePreview: selectorElementValuePreviewMap(currentResult),
+          lastSelectorPick: pick,
+        },
+      } : node),
+    }))
+    toast.success(`已回填 ${normalizedValues.length} 个属性内容到「${selectedNode.label || blockTemplateFor(selectedNode.type).label}」`)
+  }
+
+  async function applyFormsToNode(formPatch: WorkflowNodeConfig) {
+    if (!selectedNode || selectedNode.type !== 'forms') {
+      toast.warning('请先选择一个「表单」节点')
+      return
+    }
+    const currentResult = await readLatestSelectorResult('请先拾取一个表单控件，再回填到表单节点')
+    if (!currentResult) return
+    const selectorValue = currentResult.cssSelector || currentResult.xpath
+    if (!selectorValue) {
+      toast.warning('当前拾取结果没有可回填的选择器')
+      return
+    }
+    const kind: SelectorValueKind = currentResult.cssSelector ? 'cssSelector' : 'xpath'
+    const inferredType = selectorFormControlType(currentResult, selectorFormControlTypeFromConfig(selectedNode.config.type))
+    const action = stringFromUnknown(formPatch.formAction) === 'get' ? 'get' : 'set'
+    const formPreview = selectorFormMetadata(currentResult)
+    const pick = selectorPickSnapshot(
+      { key: 'selector', label: '表单控件选择器', findByKey: 'findBy', patch: { waitForSelector: true } },
+      kind,
+      selectorValue,
+      currentResult,
+    )
+    const normalizedSelectBy = normalizeFormSelectOptionBy(formPatch.selectOptionBy ?? selectedNode.config.selectOptionBy)
+    const dataColumn = stringFromUnknown(selectedNode.config.dataColumn) || selectorFormDefaultDataColumn(currentResult)
+    const nextPatch: WorkflowNodeConfig = {
+      ...formPatch,
+      selector: selectorValue,
+      findBy: kind,
+      type: selectorFormControlTypeFromConfig(formPatch.type) || inferredType,
+      getValue: action === 'get',
+      waitForSelector: true,
+      waitSelectorTimeout: numberFromUnknown(selectedNode.config.waitSelectorTimeout, 5000) || 5000,
+      formPreview,
+      lastSelectorPick: pick,
+      selectorCandidates: selectorCandidateSnapshots(currentResult.selectorCandidates || []),
+      selectorBoundingRect: cloneConfig(currentResult.boundingRect || {}),
+      selectorTarget: selectorTargetSnapshot(currentResult),
+      selectorCoordinateSpace: currentResult.coordinateSpace || '',
+      selectorStabilityScore: currentResult.stabilityScore || 0,
+    }
+    delete nextPatch.formAction
+    if (action === 'get') {
+      nextPatch.saveData = configToBool(selectedNode.config.saveData) || !configToBool(selectedNode.config.assignVariable)
+      nextPatch.dataColumn = dataColumn
+    } else {
+      nextPatch.selectOptionBy = normalizedSelectBy
+      if (selectorFormControlTypeFromConfig(nextPatch.type) !== 'select') {
+        nextPatch.optionPosition = selectedNode.config.optionPosition || '1'
+      }
+    }
+    if ((currentResult.framePath || []).length > 0) nextPatch.framePath = cloneConfig(currentResult.framePath)
+    if ((currentResult.shadowPath || []).length > 0) nextPatch.shadowPath = cloneConfig(currentResult.shadowPath)
+    if (Object.keys(currentResult.selectorAction || {}).length > 0) nextPatch.selectorAction = cloneConfig(currentResult.selectorAction)
+
+    onDefinitionChange(current => ({
+      ...current,
+      nodes: current.nodes.map(node => node.id === selectedNode.id ? {
+        ...node,
+        config: {
+          ...node.config,
+          ...nextPatch,
+        },
+      } : node),
+    }))
+    toast.success(action === 'get' ? '已回填表单读取配置' : '已回填表单写入配置')
+  }
+
+  async function applyElementScrollToNode(scrollPatch: WorkflowNodeConfig) {
+    if (!selectedNode || selectedNode.type !== 'element-scroll') {
+      toast.warning('请先选择一个「滚动元素」节点')
+      return
+    }
+    const targetMode = selectorScrollTargetModeFromConfig(scrollPatch.scrollSelectorMode)
+    let currentResult: ProtoRpaElementSelectorResult | null = null
+    let selectorValue = ''
+    let findBy: SelectorValueKind = 'cssSelector'
+    if (targetMode !== 'page') {
+      currentResult = await readLatestSelectorResult('请先拾取一个滚动容器或其内部元素，再回填到滚动元素节点')
+      if (!currentResult) return
+      if (targetMode === 'nearest-parent') {
+        const nearest = selectorScrollNearestScrollable(currentResult)
+        selectorValue = stringFromUnknown(nearest.selector)
+        findBy = 'cssSelector'
+        if (!selectorValue) {
+          toast.warning('没有识别到最近可滚动父级，请改用“当前拾取元素”或“整个页面”')
+          return
+        }
+      } else {
+        selectorValue = currentResult.cssSelector || currentResult.xpath
+        findBy = currentResult.cssSelector ? 'cssSelector' : 'xpath'
+      }
+      if (!selectorValue) {
+        toast.warning('当前拾取结果没有可回填的选择器')
+        return
+      }
+    }
+
+    const nextPatch: WorkflowNodeConfig = {
+      scrollTarget: targetMode === 'page' ? 'page' : 'element',
+      scrollStrategy: stringFromUnknown(scrollPatch.scrollStrategy) || 'single',
+      continuousScroll: stringFromUnknown(scrollPatch.scrollStrategy) === 'continuous',
+      selector: targetMode === 'page' ? '' : selectorValue,
+      findBy,
+      waitForSelector: targetMode !== 'page',
+      waitSelectorTimeout: numberFromUnknown(selectedNode.config.waitSelectorTimeout, 5000) || 5000,
+      scrollIntoView: targetMode !== 'page' ? configToBool(scrollPatch.scrollIntoView) : false,
+      scrollX: numberFromUnknown(scrollPatch.scrollX, numberFromUnknown(selectedNode.config.scrollX, 0)),
+      scrollY: numberFromUnknown(scrollPatch.scrollY, numberFromUnknown(selectedNode.config.scrollY, 800)),
+      scrollWait: numberFromUnknown(scrollPatch.scrollWait, numberFromUnknown(selectedNode.config.scrollWait, 500)),
+      maxIdleScrolls: numberFromUnknown(scrollPatch.maxIdleScrolls, numberFromUnknown(selectedNode.config.maxIdleScrolls, 2)),
+      maxScrollSteps: numberFromUnknown(scrollPatch.maxScrollSteps, numberFromUnknown(selectedNode.config.maxScrollSteps, 1000)),
+      scrollSelectorMode: targetMode,
+    }
+    if (currentResult) {
+      const pick = selectorPickSnapshot(
+        { key: targetMode === 'nearest-parent' ? 'nearestScrollableSelector' : 'selector', label: targetMode === 'nearest-parent' ? '最近可滚动父级' : '滚动元素选择器', findByKey: 'findBy', patch: { waitForSelector: true } },
+        findBy,
+        selectorValue,
+        currentResult,
+      )
+      Object.assign(nextPatch, {
+        scrollPreview: selectorScrollMetadata(currentResult),
+        lastSelectorPick: pick,
+        selectorCandidates: selectorCandidateSnapshots(currentResult.selectorCandidates || []),
+        selectorBoundingRect: cloneConfig(currentResult.boundingRect || {}),
+        selectorTarget: selectorTargetSnapshot(currentResult),
+        selectorCoordinateSpace: currentResult.coordinateSpace || '',
+        selectorStabilityScore: currentResult.stabilityScore || 0,
+      })
+      if ((currentResult.framePath || []).length > 0) nextPatch.framePath = cloneConfig(currentResult.framePath)
+      if ((currentResult.shadowPath || []).length > 0) nextPatch.shadowPath = cloneConfig(currentResult.shadowPath)
+      if (Object.keys(currentResult.selectorAction || {}).length > 0) nextPatch.selectorAction = cloneConfig(currentResult.selectorAction)
+    }
+
+    onDefinitionChange(current => ({
+      ...current,
+      nodes: current.nodes.map(node => node.id === selectedNode.id ? {
+        ...node,
+        config: {
+          ...node.config,
+          ...nextPatch,
+        },
+      } : node),
+    }))
+    toast.success(targetMode === 'page' ? '已配置为整个页面滚动' : targetMode === 'nearest-parent' ? '已回填最近可滚动父级' : '已回填当前拾取元素为滚动目标')
+  }
+
+  async function applyElementExistsToNode(existsPatch: WorkflowNodeConfig) {
+    if (!selectedNode || selectedNode.type !== 'element-exists') {
+      toast.warning('请先选择一个「元素存在」节点')
+      return
+    }
+    const currentResult = await readLatestSelectorResult('请先拾取一个要判断的元素，再回填到元素存在节点')
+    if (!currentResult) return
+    const selectorValue = currentResult.cssSelector || currentResult.xpath
+    if (!selectorValue) {
+      toast.warning('当前拾取结果没有可回填的选择器')
+      return
+    }
+    const kind: SelectorValueKind = currentResult.cssSelector ? 'cssSelector' : 'xpath'
+    const mode = selectorElementExistsModeFromConfig(existsPatch.existsMode)
+    const pick = selectorPickSnapshot(
+      { key: 'selector', label: '判断元素选择器', findByKey: 'findBy', patch: {} },
+      kind,
+      selectorValue,
+      currentResult,
+    )
+    const nextPatch: WorkflowNodeConfig = {
+      ...existsPatch,
+      selector: selectorValue,
+      findBy: kind,
+      existsMode: mode,
+      elementExistsPreview: selectorElementExistsPreview(currentResult),
+      lastSelectorPick: pick,
+      selectorCandidates: selectorCandidateSnapshots(currentResult.selectorCandidates || []),
+      selectorBoundingRect: cloneConfig(currentResult.boundingRect || {}),
+      selectorTarget: selectorTargetSnapshot(currentResult),
+      selectorCoordinateSpace: currentResult.coordinateSpace || '',
+      selectorStabilityScore: currentResult.stabilityScore || 0,
+    }
+    if ((currentResult.framePath || []).length > 0) nextPatch.framePath = cloneConfig(currentResult.framePath)
+    if ((currentResult.shadowPath || []).length > 0) nextPatch.shadowPath = cloneConfig(currentResult.shadowPath)
+    if (Object.keys(currentResult.selectorAction || {}).length > 0) nextPatch.selectorAction = cloneConfig(currentResult.selectorAction)
+    onDefinitionChange(current => ({
+      ...current,
+      nodes: current.nodes.map(node => node.id === selectedNode.id ? {
+        ...node,
+        config: {
+          ...node.config,
+          ...nextPatch,
+        },
+      } : node),
+    }))
+    toast.success(`已回填元素判断：${selectorElementExistsModeLabel(mode)}`)
+  }
+
+  async function applyConditionsToNode(conditionPatch: WorkflowNodeConfig) {
+    if (!selectedNode || selectedNode.type !== 'conditions') {
+      toast.warning('请先选择一个「条件」节点')
+      return
+    }
+    const currentResult = await readLatestSelectorResult('请先拾取要作为条件判断的元素')
+    if (!currentResult) return
+    const selectorValue = currentResult.cssSelector || currentResult.xpath
+    if (!selectorValue) {
+      toast.warning('当前拾取结果没有可回填的选择器')
+      return
+    }
+    const kind: SelectorValueKind = currentResult.cssSelector ? 'cssSelector' : 'xpath'
+    const mode = selectorElementExistsModeFromConfig(conditionPatch.existsMode || conditionPatch.conditionMode)
+    const rule = selectorConditionRuleFromPick(mode, kind, selectorValue, currentResult, conditionPatch)
+    const pick = selectorPickSnapshot(
+      { key: 'conditions', label: '条件元素选择器', patch: {} },
+      kind,
+      selectorValue,
+      currentResult,
+    )
+    const insertMode = stringFromUnknown(conditionPatch.conditionInsertMode) || 'append-first'
+    onDefinitionChange(current => ({
+      ...current,
+      nodes: current.nodes.map(node => node.id === selectedNode.id ? {
+        ...node,
+        config: {
+          ...node.config,
+          conditions: mergeSelectorConditionIntoPaths(node.config.conditions, rule, insertMode),
+          selectorConditionMode: mode,
+          selectorConditionPreview: selectorElementExistsPreview(currentResult),
+          lastSelectorPick: pick,
+          selectorCandidates: selectorCandidateSnapshots(currentResult.selectorCandidates || []),
+          selectorBoundingRect: cloneConfig(currentResult.boundingRect || {}),
+          selectorTarget: selectorTargetSnapshot(currentResult),
+          selectorCoordinateSpace: currentResult.coordinateSpace || '',
+          selectorStabilityScore: currentResult.stabilityScore || 0,
+          ...((currentResult.framePath || []).length > 0 ? { framePath: cloneConfig(currentResult.framePath) } : {}),
+          ...((currentResult.shadowPath || []).length > 0 ? { shadowPath: cloneConfig(currentResult.shadowPath) } : {}),
+          ...(Object.keys(currentResult.selectorAction || {}).length > 0 ? { selectorAction: cloneConfig(currentResult.selectorAction) } : {}),
+        },
+      } : node),
+    }))
+    toast.success(`已写入条件节点：${selectorElementExistsModeLabel(mode)}`)
+  }
+
+  async function applyWhileLoopConditionToNode(conditionPatch: WorkflowNodeConfig) {
+    if (!selectedNode || selectedNode.type !== 'while-loop') {
+      toast.warning('请先选择一个「While 循环」节点')
+      return
+    }
+    const currentResult = await readLatestSelectorResult('请先拾取要作为 While 循环条件的元素')
+    if (!currentResult) return
+    const selectorValue = currentResult.cssSelector || currentResult.xpath
+    if (!selectorValue) {
+      toast.warning('当前拾取结果没有可回填的选择器')
+      return
+    }
+    const kind: SelectorValueKind = currentResult.cssSelector ? 'cssSelector' : 'xpath'
+    const mode = selectorElementExistsModeFromConfig(conditionPatch.existsMode || conditionPatch.conditionMode)
+    const rule = selectorConditionRuleFromPick(mode, kind, selectorValue, currentResult, conditionPatch)
+    const pick = selectorPickSnapshot(
+      { key: 'conditions', label: 'While 循环条件元素', patch: {} },
+      kind,
+      selectorValue,
+      currentResult,
+    )
+    const insertMode = stringFromUnknown(conditionPatch.conditionInsertMode) || 'append-first'
+    onDefinitionChange(current => ({
+      ...current,
+      nodes: current.nodes.map(node => node.id === selectedNode.id ? {
+        ...node,
+        config: {
+          ...node.config,
+          conditions: mergeSelectorConditionIntoGroups(node.config.conditions, rule, insertMode),
+          selectorConditionMode: mode,
+          selectorConditionPreview: selectorElementExistsPreview(currentResult),
+          lastSelectorPick: pick,
+          selectorCandidates: selectorCandidateSnapshots(currentResult.selectorCandidates || []),
+          selectorBoundingRect: cloneConfig(currentResult.boundingRect || {}),
+          selectorTarget: selectorTargetSnapshot(currentResult),
+          selectorCoordinateSpace: currentResult.coordinateSpace || '',
+          selectorStabilityScore: currentResult.stabilityScore || 0,
+          ...((currentResult.framePath || []).length > 0 ? { framePath: cloneConfig(currentResult.framePath) } : {}),
+          ...((currentResult.shadowPath || []).length > 0 ? { shadowPath: cloneConfig(currentResult.shadowPath) } : {}),
+          ...(Object.keys(currentResult.selectorAction || {}).length > 0 ? { selectorAction: cloneConfig(currentResult.selectorAction) } : {}),
+        },
+      } : node),
+    }))
+    toast.success(`已写入 While 循环条件：${selectorElementExistsModeLabel(mode)}`)
+  }
+
+  async function applyJavascriptCodeToNode(jsPatch: WorkflowNodeConfig) {
+    if (!selectedNode || selectedNode.type !== 'javascript-code') {
+      toast.warning('请先选择一个「JavaScript 代码」节点')
+      return
+    }
+    const currentResult = await readLatestSelectorResult('请先拾取要生成 JavaScript 片段的元素')
+    if (!currentResult) return
+    const selectorValue = currentResult.cssSelector || currentResult.xpath
+    if (!selectorValue) {
+      toast.warning('当前拾取结果没有可生成代码的选择器')
+      return
+    }
+    const kind: SelectorValueKind = currentResult.cssSelector ? 'cssSelector' : 'xpath'
+    const snippetKind = selectorJavascriptSnippetKindFromConfig(jsPatch.snippetKind)
+    const snippet = selectorJavascriptSnippetFromPick(snippetKind, kind, selectorValue, currentResult, jsPatch)
+    const insertMode = stringFromUnknown(jsPatch.codeInsertMode) || 'append'
+    const pick = selectorPickSnapshot(
+      { key: 'code', label: 'JavaScript 代码元素', patch: {} },
+      kind,
+      selectorValue,
+      currentResult,
+    )
+    onDefinitionChange(current => ({
+      ...current,
+      nodes: current.nodes.map(node => node.id === selectedNode.id ? {
+        ...node,
+        config: {
+          ...node.config,
+          code: selectorJavascriptMergeCode(node.config.code, snippet, insertMode),
+          context: stringFromUnknown(node.config.context) || 'website',
+          selectorJavascriptSnippetKind: snippetKind,
+          selectorJavascriptPreview: selectorElementExistsPreview(currentResult),
+          lastSelectorPick: pick,
+          selectorCandidates: selectorCandidateSnapshots(currentResult.selectorCandidates || []),
+          selectorBoundingRect: cloneConfig(currentResult.boundingRect || {}),
+          selectorTarget: selectorTargetSnapshot(currentResult),
+          selectorCoordinateSpace: currentResult.coordinateSpace || '',
+          selectorStabilityScore: currentResult.stabilityScore || 0,
+          ...((currentResult.framePath || []).length > 0 ? { framePath: cloneConfig(currentResult.framePath) } : {}),
+          ...((currentResult.shadowPath || []).length > 0 ? { shadowPath: cloneConfig(currentResult.shadowPath) } : {}),
+          ...(Object.keys(currentResult.selectorAction || {}).length > 0 ? { selectorAction: cloneConfig(currentResult.selectorAction) } : {}),
+        },
+      } : node),
+    }))
+    toast.success(`已生成 JavaScript 片段：${selectorJavascriptSnippetLabel(snippetKind)}`)
+  }
+
+  function applyLoopElementsListSelectorToNode(selectorValue: string, kind: SelectorValueKind, sourceResult: ProtoRpaElementSelectorResult, loopPatch: WorkflowNodeConfig = {}, successMessage = '已写入循环元素选择器') {
+    if (!selectedNode || selectedNode.type !== 'loop-elements') return
+    if (!selectorValue.trim()) {
+      toast.warning('当前拾取结果没有可回填的循环元素选择器')
+      return
+    }
+    const itemCount = numberFromUnknown(sourceResult.listData?.itemCount, selectorElementExistsMatchCount(sourceResult))
+    const pick = selectorPickSnapshot(
+      { key: 'selector', label: '循环元素选择器', findByKey: 'findBy', patch: { waitForSelector: true } },
+      kind,
+      selectorValue,
+      sourceResult,
+    )
+    onDefinitionChange(current => ({
+      ...current,
+      nodes: current.nodes.map(node => node.id === selectedNode.id ? {
+        ...node,
+        config: {
+          ...node.config,
+          ...loopPatch,
+          selector: selectorValue,
+          findBy: kind,
+          loopId: stringFromUnknown(loopPatch.loopId) || stringFromUnknown(node.config.loopId) || 'items',
+          waitForSelector: true,
+          waitSelectorTimeout: numberFromUnknown(node.config.waitSelectorTimeout, 5000) || 5000,
+          listPreview: {
+            itemSelector: selectorValue,
+            itemCount,
+            mode: stringFromUnknown(sourceResult.listData?.mode) || 'single',
+            itemRects: cloneConfig(arrayFromUnknown(sourceResult.listData?.itemRects).slice(0, 20)),
+          },
+          lastSelectorPick: pick,
+          selectorCandidates: selectorCandidateSnapshots(sourceResult.selectorCandidates || []),
+          selectorBoundingRect: cloneConfig(sourceResult.boundingRect || {}),
+          selectorTarget: selectorTargetSnapshot(sourceResult),
+          selectorCoordinateSpace: sourceResult.coordinateSpace || '',
+          selectorStabilityScore: sourceResult.stabilityScore || 0,
+          ...((sourceResult.framePath || []).length > 0 ? { framePath: cloneConfig(sourceResult.framePath) } : {}),
+          ...((sourceResult.shadowPath || []).length > 0 ? { shadowPath: cloneConfig(sourceResult.shadowPath) } : {}),
+          ...(Object.keys(sourceResult.selectorAction || {}).length > 0 ? { selectorAction: cloneConfig(sourceResult.selectorAction) } : {}),
+        },
+      } : node),
+    }))
+    toast.success(successMessage)
+  }
+
+  async function applyPickedAsLoopElementsList(loopPatch: WorkflowNodeConfig) {
+    if (!selectedNode || selectedNode.type !== 'loop-elements') {
+      toast.warning('请先选择一个「循环元素」节点')
+      return
+    }
+    const currentResult = await readLatestSelectorResult('请先完成一次列表或元素拾取，再回填到循环元素节点')
+    if (!currentResult) return
+    const selectorValue = stringFromUnknown(currentResult.listData?.itemSelector) || currentResult.cssSelector || currentResult.xpath
+    const kind: SelectorValueKind = selectorValue === currentResult.xpath ? 'xpath' : 'cssSelector'
+    applyLoopElementsListSelectorToNode(selectorValue, kind, currentResult, loopPatch)
+  }
+
+  async function applyPickedAsLoopElementsAction(loopPatch: WorkflowNodeConfig) {
+    if (!selectedNode || selectedNode.type !== 'loop-elements') {
+      toast.warning('请先选择一个「循环元素」节点')
+      return
+    }
+    const currentResult = await readLatestSelectorResult('请先拾取“加载更多”按钮或动作元素')
+    if (!currentResult) return
+    const selectorValue = currentResult.cssSelector || currentResult.xpath
+    if (!selectorValue) {
+      toast.warning('当前拾取结果没有可回填的动作元素选择器')
+      return
+    }
+    const kind: SelectorValueKind = currentResult.cssSelector ? 'cssSelector' : 'xpath'
+    const pick = selectorPickSnapshot(
+      { key: 'actionElSelector', label: '加载更多动作元素', findByKey: 'findBy', patch: { loadMoreAction: 'click' } },
+      kind,
+      selectorValue,
+      currentResult,
+    )
+    onDefinitionChange(current => ({
+      ...current,
+      nodes: current.nodes.map(node => node.id === selectedNode.id ? {
+        ...node,
+        config: {
+          ...node.config,
+          ...loopPatch,
+          loadMoreAction: 'click',
+          actionElSelector: selectorValue,
+          findBy: kind,
+          actionPreview: selectorElementExistsPreview(currentResult),
+          lastActionSelectorPick: pick,
+        },
+      } : node),
+    }))
+    toast.success('已写入加载更多动作元素')
+  }
+
+  async function applyLinkToNode(linkPatch: WorkflowNodeConfig) {
+    if (!selectedNode || selectedNode.type !== 'link') {
+      toast.warning('请先选择一个「链接」节点')
+      return
+    }
+    const currentResult = await readLatestSelectorResult('请先拾取一个链接或包含链接的元素')
+    if (!currentResult) return
+    const candidates = selectorLinkCandidates(currentResult)
+    const candidateId = stringFromUnknown(linkPatch.linkCandidateId)
+    const candidate = candidates.find(item => item.id === candidateId) || candidates[0]
+    if (!candidate?.selector) {
+      toast.warning('没有识别到可回填的链接 selector，请直接拾取 a[href] 元素')
+      return
+    }
+    const pick = selectorPickSnapshot(
+      { key: 'selector', label: '链接元素选择器', findByKey: 'findBy', patch: { waitForSelector: true } },
+      candidate.findBy,
+      candidate.selector,
+      currentResult,
+    )
+    onDefinitionChange(current => ({
+      ...current,
+      nodes: current.nodes.map(node => node.id === selectedNode.id ? {
+        ...node,
+        config: {
+          ...node.config,
+          selector: candidate.selector,
+          findBy: candidate.findBy,
+          waitForSelector: true,
+          openInNewTab: configToBool(linkPatch.openInNewTab),
+          linkPreview: {
+            href: candidate.href,
+            text: candidate.text,
+            source: candidate.source,
+            label: candidate.label,
+          },
+          lastSelectorPick: pick,
+          selectorCandidates: selectorCandidateSnapshots(currentResult.selectorCandidates || []),
+          selectorBoundingRect: cloneConfig(currentResult.boundingRect || {}),
+          selectorTarget: selectorTargetSnapshot(currentResult),
+          selectorCoordinateSpace: currentResult.coordinateSpace || '',
+          selectorStabilityScore: currentResult.stabilityScore || 0,
+          ...((currentResult.framePath || []).length > 0 ? { framePath: cloneConfig(currentResult.framePath) } : {}),
+          ...((currentResult.shadowPath || []).length > 0 ? { shadowPath: cloneConfig(currentResult.shadowPath) } : {}),
+          ...(Object.keys(currentResult.selectorAction || {}).length > 0 ? { selectorAction: cloneConfig(currentResult.selectorAction) } : {}),
+        },
+      } : node),
+    }))
+    toast.success('已回填链接节点')
+  }
+
+  async function applyTriggerEventToNode(eventPatch: WorkflowNodeConfig) {
+    if (!selectedNode || selectedNode.type !== 'trigger-event') {
+      toast.warning('请先选择一个「触发器事件」节点')
+      return
+    }
+    const currentResult = await readLatestSelectorResult('请先拾取一个要触发事件的元素')
+    if (!currentResult) return
+    const selectorValue = currentResult.cssSelector || currentResult.xpath
+    if (!selectorValue) {
+      toast.warning('当前拾取结果没有可回填的选择器')
+      return
+    }
+    const kind: SelectorValueKind = currentResult.cssSelector ? 'cssSelector' : 'xpath'
+    const recommendation = selectorTriggerEventRecommendation(currentResult)
+    const eventName = stringFromUnknown(eventPatch.eventName) || recommendation.eventName
+    const eventType = stringFromUnknown(eventPatch.eventType) || recommendation.eventType
+    const pick = selectorPickSnapshot(
+      { key: 'selector', label: '事件目标选择器', findByKey: 'findBy', patch: { waitForSelector: true } },
+      kind,
+      selectorValue,
+      currentResult,
+    )
+    onDefinitionChange(current => ({
+      ...current,
+      nodes: current.nodes.map(node => node.id === selectedNode.id ? {
+        ...node,
+        config: {
+          ...node.config,
+          selector: selectorValue,
+          findBy: kind,
+          waitForSelector: true,
+          eventName,
+          eventType,
+          eventParams: eventPatch.eventParams || selectorTriggerDefaultParams(eventName),
+          triggerEventPreview: {
+            tagName: currentResult.tagName,
+            text: currentResult.text,
+            attributes: cloneConfig(currentResult.attributes || {}),
+            recommendation,
+          },
+          lastSelectorPick: pick,
+          selectorCandidates: selectorCandidateSnapshots(currentResult.selectorCandidates || []),
+          selectorBoundingRect: cloneConfig(currentResult.boundingRect || {}),
+          selectorTarget: selectorTargetSnapshot(currentResult),
+          selectorCoordinateSpace: currentResult.coordinateSpace || '',
+          selectorStabilityScore: currentResult.stabilityScore || 0,
+          ...((currentResult.framePath || []).length > 0 ? { framePath: cloneConfig(currentResult.framePath) } : {}),
+          ...((currentResult.shadowPath || []).length > 0 ? { shadowPath: cloneConfig(currentResult.shadowPath) } : {}),
+          ...(Object.keys(currentResult.selectorAction || {}).length > 0 ? { selectorAction: cloneConfig(currentResult.selectorAction) } : {}),
+        },
+      } : node),
+    }))
+    toast.success(`已回填触发事件：${eventName}`)
+  }
+
+  async function applySwitchToNode(framePatch: WorkflowNodeConfig) {
+    if (!selectedNode || selectedNode.type !== 'switch-to') {
+      toast.warning('请先选择一个「切换框架」节点')
+      return
+    }
+    const currentResult = await readLatestSelectorResult('请先拾取 iframe/frame 元素，或拾取 iframe 内元素以读取 Frame 路径')
+    if (!currentResult) return
+    const candidates = selectorFrameCandidates(currentResult)
+    const candidateId = stringFromUnknown(framePatch.frameCandidateId)
+    const candidate = candidates.find(item => item.id === candidateId) || candidates[0]
+    if (!candidate?.selector) {
+      toast.warning('没有识别到 iframe/frame 选择器，请直接拾取 iframe 元素')
+      return
+    }
+    const pick = selectorPickSnapshot(
+      { key: 'selector', label: 'iframe 选择器', findByKey: 'findBy', patch: { windowType: 'iframe' } },
+      'cssSelector',
+      candidate.selector,
+      currentResult,
+    )
+    onDefinitionChange(current => ({
+      ...current,
+      nodes: current.nodes.map(node => node.id === selectedNode.id ? {
+        ...node,
+        config: {
+          ...node.config,
+          windowType: 'iframe',
+          selector: candidate.selector,
+          findBy: 'cssSelector',
+          framePreview: {
+            source: candidate.source,
+            src: candidate.src,
+            frameUrl: candidate.frameUrl,
+            framePath: cloneConfig(currentResult.framePath || []),
+          },
+          lastSelectorPick: pick,
+          selectorCandidates: selectorCandidateSnapshots(currentResult.selectorCandidates || []),
+          selectorTarget: selectorTargetSnapshot(currentResult),
+        },
+      } : node),
+    }))
+    toast.success('已回填 iframe 切换配置')
+  }
+
+  async function applyUploadFileToNode(uploadPatch: WorkflowNodeConfig) {
+    if (!selectedNode || selectedNode.type !== 'upload-file') {
+      toast.warning('请先选择一个「上传文件」节点')
+      return
+    }
+    const currentResult = await readLatestSelectorResult('请先拾取 input[type=file] 或包含文件上传控件的元素')
+    if (!currentResult) return
+    const candidates = selectorUploadCandidates(currentResult)
+    const candidateId = stringFromUnknown(uploadPatch.uploadCandidateId)
+    const candidate = candidates.find(item => item.id === candidateId) || candidates[0]
+    if (!candidate?.selector) {
+      toast.warning('没有识别到 input[type=file]，请直接拾取文件 input 或其父容器')
+      return
+    }
+    const pick = selectorPickSnapshot(
+      { key: 'selector', label: '文件上传控件', findByKey: 'findBy', patch: { waitForSelector: true } },
+      candidate.findBy,
+      candidate.selector,
+      currentResult,
+    )
+    onDefinitionChange(current => ({
+      ...current,
+      nodes: current.nodes.map(node => node.id === selectedNode.id ? {
+        ...node,
+        config: {
+          ...node.config,
+          selector: candidate.selector,
+          findBy: candidate.findBy,
+          waitForSelector: true,
+          uploadPreview: {
+            accept: candidate.accept,
+            multiple: candidate.multiple,
+            hidden: candidate.hidden,
+            source: candidate.source,
+          },
+          lastSelectorPick: pick,
+          selectorCandidates: selectorCandidateSnapshots(currentResult.selectorCandidates || []),
+          selectorTarget: selectorTargetSnapshot(currentResult),
+        },
+      } : node),
+    }))
+    toast.success('已回填文件上传控件')
+  }
+
+  async function applyHoverElementToNode(hoverPatch: WorkflowNodeConfig) {
+    if (!selectedNode || selectedNode.type !== 'hover-element') {
+      toast.warning('请先选择一个「悬停元素」节点')
+      return
+    }
+    const currentResult = await readLatestSelectorResult('请先拾取悬停目标或悬停后出现的元素')
+    if (!currentResult) return
+    const selectorValue = currentResult.cssSelector || currentResult.xpath
+    if (!selectorValue) {
+      toast.warning('当前拾取结果没有可回填的选择器')
+      return
+    }
+    const kind: SelectorValueKind = currentResult.cssSelector ? 'cssSelector' : 'xpath'
+    const target = stringFromUnknown(hoverPatch.hoverWriteTarget) === 'wait-after' ? 'wait-after' : 'target'
+    const pick = selectorPickSnapshot(
+      { key: target === 'wait-after' ? 'waitAfterSelector' : 'selector', label: target === 'wait-after' ? '悬停后等待元素' : '悬停目标元素', findByKey: target === 'wait-after' ? 'waitAfterFindBy' : 'findBy', patch: {} },
+      kind,
+      selectorValue,
+      currentResult,
+    )
+    onDefinitionChange(current => ({
+      ...current,
+      nodes: current.nodes.map(node => node.id === selectedNode.id ? {
+        ...node,
+        config: target === 'wait-after' ? {
+          ...node.config,
+          waitAfterSelector: selectorValue,
+          waitAfterFindBy: kind,
+          waitAfterTimeout: numberFromUnknown(hoverPatch.waitAfterTimeout, numberFromUnknown(node.config.waitAfterTimeout, 3000)),
+          waitAfterRequired: configToBool(hoverPatch.waitAfterRequired),
+          waitAfterPreview: selectorElementExistsPreview(currentResult),
+          lastWaitAfterSelectorPick: pick,
+        } : {
+          ...node.config,
+          selector: selectorValue,
+          findBy: kind,
+          waitForSelector: true,
+          hoverPreview: selectorElementExistsPreview(currentResult),
+          lastSelectorPick: pick,
+          selectorCandidates: selectorCandidateSnapshots(currentResult.selectorCandidates || []),
+          selectorTarget: selectorTargetSnapshot(currentResult),
+        },
+      } : node),
+    }))
+    toast.success(target === 'wait-after' ? '已回填悬停后等待元素' : '已回填悬停目标元素')
+  }
+
+  async function applySaveAssetsToNode(assetPatch: WorkflowNodeConfig) {
+    if (!selectedNode || selectedNode.type !== 'save-assets') {
+      toast.warning('请先选择一个「保存资源」节点')
+      return
+    }
+    const currentResult = await readLatestSelectorResult('请先拾取图片、链接、视频或包含资源的元素')
+    if (!currentResult) return
+    const candidates = selectorResourceCandidates(currentResult)
+    const candidateId = stringFromUnknown(assetPatch.resourceCandidateId)
+    const candidate = candidates.find(item => item.id === candidateId) || candidates[0]
+    if (!candidate?.selector) {
+      toast.warning('没有识别到可保存的资源元素，请直接拾取 img、a[href]、video 或 source')
+      return
+    }
+    const pick = selectorPickSnapshot(
+      { key: 'selector', label: '资源元素选择器', findByKey: 'findBy', patch: { type: 'element' } },
+      candidate.findBy,
+      candidate.selector,
+      currentResult,
+    )
+    onDefinitionChange(current => ({
+      ...current,
+      nodes: current.nodes.map(node => node.id === selectedNode.id ? {
+        ...node,
+        config: {
+          ...node.config,
+          type: 'element',
+          selector: candidate.selector,
+          findBy: candidate.findBy,
+          waitForSelector: true,
+          resourcePreview: {
+            url: candidate.url,
+            kind: candidate.resourceKind,
+            source: candidate.source,
+            label: candidate.label,
+          },
+          lastSelectorPick: pick,
+          selectorCandidates: selectorCandidateSnapshots(currentResult.selectorCandidates || []),
+          selectorTarget: selectorTargetSnapshot(currentResult),
+        },
+      } : node),
+    }))
+    toast.success('已回填保存资源配置')
+  }
+
+  async function applyPressKeyToNode(keyPatch: WorkflowNodeConfig) {
+    if (!selectedNode || selectedNode.type !== 'press-key') {
+      toast.warning('请先选择一个「按键」节点')
+      return
+    }
+    const currentResult = await readLatestSelectorResult('请先拾取要接收按键的元素')
+    if (!currentResult) return
+    const selectorValue = currentResult.cssSelector || currentResult.xpath
+    if (!selectorValue) {
+      toast.warning('当前拾取结果没有可回填的选择器')
+      return
+    }
+    const pick = selectorPickSnapshot(
+      { key: 'selector', label: '按键目标元素', patch: {} },
+      currentResult.cssSelector ? 'cssSelector' : 'xpath',
+      selectorValue,
+      currentResult,
+    )
+    onDefinitionChange(current => ({
+      ...current,
+      nodes: current.nodes.map(node => node.id === selectedNode.id ? {
+        ...node,
+        config: {
+          ...node.config,
+          selector: selectorValue,
+          action: stringFromUnknown(keyPatch.action) || stringFromUnknown(node.config.action) || 'press-key',
+          keys: stringFromUnknown(keyPatch.keys) || stringFromUnknown(node.config.keys) || 'Enter',
+          focusBeforePress: true,
+          pressKeyPreview: selectorPressKeyPreview(currentResult),
+          lastSelectorPick: pick,
+        },
+      } : node),
+    }))
+    toast.success('已回填按键目标元素')
+  }
+
+  function applyLoopDataElementsSelectorToNode(selectorValue: string, kind: SelectorValueKind, sourceResult: ProtoRpaElementSelectorResult, loopPatch: WorkflowNodeConfig = {}, successMessage = '已写入循环数据元素选择器') {
+    if (!selectedNode || selectedNode.type !== 'loop-data') return
+    if (!selectorValue.trim()) {
+      toast.warning('当前拾取结果没有可回填的元素选择器')
+      return
+    }
+    const itemCount = numberFromUnknown(sourceResult.listData?.itemCount, selectorElementExistsMatchCount(sourceResult))
+    const pick = selectorPickSnapshot(
+      { key: 'elementSelector', label: '循环数据元素选择器', findByKey: 'findBy', patch: { loopThrough: 'elements' } },
+      kind,
+      selectorValue,
+      sourceResult,
+    )
+    onDefinitionChange(current => ({
+      ...current,
+      nodes: current.nodes.map(node => node.id === selectedNode.id ? {
+        ...node,
+        config: {
+          ...node.config,
+          ...loopPatch,
+          loopThrough: 'elements',
+          elementSelector: selectorValue,
+          findBy: kind,
+          loopId: stringFromUnknown(loopPatch.loopId) || stringFromUnknown(node.config.loopId) || 'items',
+          waitForSelector: true,
+          waitSelectorTimeout: numberFromUnknown(node.config.waitSelectorTimeout, 5000) || 5000,
+          elementLoopPreview: {
+            itemSelector: selectorValue,
+            itemCount,
+            itemRects: cloneConfig(arrayFromUnknown(sourceResult.listData?.itemRects).slice(0, 20)),
+          },
+          lastSelectorPick: pick,
+          selectorCandidates: selectorCandidateSnapshots(sourceResult.selectorCandidates || []),
+          selectorTarget: selectorTargetSnapshot(sourceResult),
+        },
+      } : node),
+    }))
+    toast.success(successMessage)
+  }
+
+  async function applyPickedAsLoopDataElements(loopPatch: WorkflowNodeConfig) {
+    if (!selectedNode || selectedNode.type !== 'loop-data') {
+      toast.warning('请先选择一个「循环数据」节点')
+      return
+    }
+    const currentResult = await readLatestSelectorResult('请先完成一次列表或元素拾取，再回填到循环数据节点')
+    if (!currentResult) return
+    const selectorValue = stringFromUnknown(currentResult.listData?.itemSelector) || currentResult.cssSelector || currentResult.xpath
+    const kind: SelectorValueKind = selectorValue === currentResult.xpath ? 'xpath' : 'cssSelector'
+    applyLoopDataElementsSelectorToNode(selectorValue, kind, currentResult, loopPatch)
+  }
+
+  async function applyScreenshotToNode(screenshotPatch: WorkflowNodeConfig) {
+    if (!selectedNode || selectedNode.type !== 'take-screenshot') {
+      toast.warning('请先选择一个「截屏」节点')
+      return
+    }
+    const mode = stringFromUnknown(screenshotPatch.screenshotMode) === 'full-page' ? 'full-page' : 'element'
+    let currentResult: ProtoRpaElementSelectorResult | null = null
+    let selectorValue = ''
+    if (mode === 'element') {
+      currentResult = await readLatestSelectorResult('请先拾取要截图的元素')
+      if (!currentResult) return
+      selectorValue = currentResult.cssSelector || currentResult.xpath
+      if (!selectorValue) {
+        toast.warning('当前拾取结果没有可回填的选择器')
+        return
+      }
+    }
+    const pick = currentResult ? selectorPickSnapshot(
+      { key: 'selector', label: '截图元素选择器', patch: { fullPage: false } },
+      currentResult.cssSelector ? 'cssSelector' : 'xpath',
+      selectorValue,
+      currentResult,
+    ) : null
+    onDefinitionChange(current => ({
+      ...current,
+      nodes: current.nodes.map(node => node.id === selectedNode.id ? {
+        ...node,
+        config: {
+          ...node.config,
+          selector: mode === 'element' ? selectorValue : '',
+          fullPage: mode === 'full-page',
+          captureActiveTab: mode === 'full-page',
+          screenshotPreview: currentResult ? selectorElementExistsPreview(currentResult) : { mode: 'full-page' },
+          ...(pick ? { lastSelectorPick: pick } : {}),
+        },
+      } : node),
+    }))
+    toast.success(mode === 'full-page' ? '已配置为全页截图' : '已回填元素截图配置')
+  }
+
+  async function applyCreateElementToNode(createPatch: WorkflowNodeConfig) {
+    if (!selectedNode || selectedNode.type !== 'create-element') {
+      toast.warning('请先选择一个「创建元素」节点')
+      return
+    }
+    const currentResult = await readLatestSelectorResult('请先拾取要作为插入锚点的元素')
+    if (!currentResult) return
+    const selectorValue = currentResult.cssSelector || currentResult.xpath
+    if (!selectorValue) {
+      toast.warning('当前拾取结果没有可回填的选择器')
+      return
+    }
+    const kind: SelectorValueKind = currentResult.cssSelector ? 'cssSelector' : 'xpath'
+    const pick = selectorPickSnapshot(
+      { key: 'selector', label: '插入锚点选择器', findByKey: 'findBy', patch: { waitForSelector: true } },
+      kind,
+      selectorValue,
+      currentResult,
+    )
+    onDefinitionChange(current => ({
+      ...current,
+      nodes: current.nodes.map(node => node.id === selectedNode.id ? {
+        ...node,
+        config: {
+          ...node.config,
+          selector: selectorValue,
+          findBy: kind,
+          insertAt: stringFromUnknown(createPatch.insertAt) || stringFromUnknown(node.config.insertAt) || 'after',
+          waitForSelector: true,
+          createElementPreview: selectorElementExistsPreview(currentResult),
+          lastSelectorPick: pick,
+          selectorCandidates: selectorCandidateSnapshots(currentResult.selectorCandidates || []),
+          selectorTarget: selectorTargetSnapshot(currentResult),
+        },
+      } : node),
+    }))
+    toast.success('已回填创建元素插入锚点')
   }
 
   function patchListCapture(patch: Partial<SelectorListCaptureDraft> | ((current: SelectorListCaptureDraft) => Partial<SelectorListCaptureDraft>)) {
@@ -15026,6 +16055,152 @@ function ElementSelectorPanel({
             onUsePickedAsListItem={applyPickedAsClickListItem}
             onUsePickedAsClickTarget={applyPickedAsClickTarget}
           />
+        ) : selectedNode?.type === 'attribute-value' ? (
+          <SelectorAttributeValuePanel
+            selectedNode={selectedNode}
+            result={selectorResult}
+            busy={busyAction !== null}
+            onPickElement={() => void handleStartSelector('single')}
+            onApplyToNode={applyAttributeValueToNode}
+          />
+        ) : selectedNode?.type === 'forms' ? (
+          <SelectorFormsPanel
+            selectedNode={selectedNode}
+            result={selectorResult}
+            busy={busyAction !== null}
+            onPickElement={() => void handleStartSelector('single')}
+            onApplyToNode={applyFormsToNode}
+          />
+        ) : selectedNode?.type === 'element-scroll' ? (
+          <SelectorElementScrollPanel
+            selectedNode={selectedNode}
+            result={selectorResult}
+            busy={busyAction !== null}
+            onPickElement={() => void handleStartSelector('single')}
+            onApplyToNode={applyElementScrollToNode}
+          />
+        ) : selectedNode?.type === 'javascript-code' ? (
+          <SelectorJavascriptCodePanel
+            selectedNode={selectedNode}
+            result={selectorResult}
+            busy={busyAction !== null}
+            onPickElement={() => void handleStartSelector('single')}
+            onApplyToNode={applyJavascriptCodeToNode}
+          />
+        ) : selectedNode?.type === 'conditions' ? (
+          <SelectorConditionsPanel
+            selectedNode={selectedNode}
+            result={selectorResult}
+            busy={busyAction !== null}
+            onPickElement={() => void handleStartSelector('single')}
+            onApplyToNode={applyConditionsToNode}
+          />
+        ) : selectedNode?.type === 'while-loop' ? (
+          <SelectorWhileLoopPanel
+            selectedNode={selectedNode}
+            result={selectorResult}
+            busy={busyAction !== null}
+            onPickElement={() => void handleStartSelector('single')}
+            onApplyToNode={applyWhileLoopConditionToNode}
+          />
+        ) : selectedNode?.type === 'element-exists' ? (
+          <SelectorElementExistsPanel
+            selectedNode={selectedNode}
+            result={selectorResult}
+            busy={busyAction !== null}
+            onPickElement={() => void handleStartSelector('single')}
+            onApplyToNode={applyElementExistsToNode}
+          />
+        ) : selectedNode?.type === 'loop-elements' ? (
+          <SelectorLoopElementsPanel
+            selectedNode={selectedNode}
+            result={selectorResult}
+            busy={busyAction !== null}
+            onPickList={() => void handleStartSelector('list-root')}
+            onPickAction={() => void handleStartSelector('single')}
+            onApplyListToNode={applyPickedAsLoopElementsList}
+            onApplyActionToNode={applyPickedAsLoopElementsAction}
+          />
+        ) : selectedNode?.type === 'link' ? (
+          <SelectorLinkPanel
+            selectedNode={selectedNode}
+            result={selectorResult}
+            busy={busyAction !== null}
+            onPickElement={() => void handleStartSelector('single')}
+            onApplyToNode={applyLinkToNode}
+          />
+        ) : selectedNode?.type === 'trigger-event' ? (
+          <SelectorTriggerEventPanel
+            selectedNode={selectedNode}
+            result={selectorResult}
+            busy={busyAction !== null}
+            onPickElement={() => void handleStartSelector('single')}
+            onApplyToNode={applyTriggerEventToNode}
+          />
+        ) : selectedNode?.type === 'switch-to' ? (
+          <SelectorSwitchToPanel
+            selectedNode={selectedNode}
+            result={selectorResult}
+            busy={busyAction !== null}
+            onPickElement={() => void handleStartSelector('single')}
+            onApplyToNode={applySwitchToNode}
+          />
+        ) : selectedNode?.type === 'upload-file' ? (
+          <SelectorUploadFilePanel
+            selectedNode={selectedNode}
+            result={selectorResult}
+            busy={busyAction !== null}
+            onPickElement={() => void handleStartSelector('single')}
+            onApplyToNode={applyUploadFileToNode}
+          />
+        ) : selectedNode?.type === 'hover-element' ? (
+          <SelectorHoverElementPanel
+            selectedNode={selectedNode}
+            result={selectorResult}
+            busy={busyAction !== null}
+            onPickElement={() => void handleStartSelector('single')}
+            onApplyToNode={applyHoverElementToNode}
+          />
+        ) : selectedNode?.type === 'save-assets' ? (
+          <SelectorSaveAssetsPanel
+            selectedNode={selectedNode}
+            result={selectorResult}
+            busy={busyAction !== null}
+            onPickElement={() => void handleStartSelector('single')}
+            onApplyToNode={applySaveAssetsToNode}
+          />
+        ) : selectedNode?.type === 'press-key' ? (
+          <SelectorPressKeyPanel
+            selectedNode={selectedNode}
+            result={selectorResult}
+            busy={busyAction !== null}
+            onPickElement={() => void handleStartSelector('single')}
+            onApplyToNode={applyPressKeyToNode}
+          />
+        ) : selectedNode?.type === 'loop-data' ? (
+          <SelectorLoopDataPanel
+            selectedNode={selectedNode}
+            result={selectorResult}
+            busy={busyAction !== null}
+            onPickList={() => void handleStartSelector('list-root')}
+            onApplyToNode={applyPickedAsLoopDataElements}
+          />
+        ) : selectedNode?.type === 'take-screenshot' ? (
+          <SelectorScreenshotPanel
+            selectedNode={selectedNode}
+            result={selectorResult}
+            busy={busyAction !== null}
+            onPickElement={() => void handleStartSelector('single')}
+            onApplyToNode={applyScreenshotToNode}
+          />
+        ) : selectedNode?.type === 'create-element' ? (
+          <SelectorCreateElementPanel
+            selectedNode={selectedNode}
+            result={selectorResult}
+            busy={busyAction !== null}
+            onPickElement={() => void handleStartSelector('single')}
+            onApplyToNode={applyCreateElementToNode}
+          />
         ) : (
           <SelectorListCapturePanel
             draft={listCapture}
@@ -15145,6 +16320,15 @@ function SelectorStatusItem({ label, value, badge }: { label: string; value: str
         {badge}
       </div>
       <div className="mt-2 truncate text-sm font-medium text-[var(--color-text-primary)]" title={value}>{value}</div>
+    </div>
+  )
+}
+
+function SelectorInfoTile({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="min-w-0 rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-2 py-1.5">
+      <div className="text-[11px] text-[var(--color-text-muted)]">{label}</div>
+      <div className="mt-0.5 truncate font-medium text-[var(--color-text-secondary)]" title={value}>{value}</div>
     </div>
   )
 }
@@ -15327,9 +16511,9 @@ function SelectorClickElementPanel({
   onPickSingle: () => void
   onPickListItem: () => void
   onPickClickTarget: () => void
-  onUsePickedAsSingle: () => void
-  onUsePickedAsListItem: () => void
-  onUsePickedAsClickTarget: () => void
+  onUsePickedAsSingle: () => void | Promise<void>
+  onUsePickedAsListItem: () => void | Promise<void>
+  onUsePickedAsClickTarget: () => void | Promise<void>
 }) {
   const clickMode = configToText(selectedNode.config.clickMode || 'single') || 'single'
   const singleSelector = stringFromUnknown(selectedNode.config.selector)
@@ -15362,7 +16546,7 @@ function SelectorClickElementPanel({
               <MousePointer2 className="h-3.5 w-3.5" />
               单个点击拾取
             </Button>
-            <Button size="sm" variant="ghost" onClick={onUsePickedAsSingle} disabled={!result}>
+            <Button size="sm" variant="ghost" onClick={() => void onUsePickedAsSingle()} disabled={busy}>
               回填当前拾取
             </Button>
           </div>
@@ -15379,7 +16563,7 @@ function SelectorClickElementPanel({
               <Table2 className="h-3.5 w-3.5" />
               识别列表项
             </Button>
-            <Button size="sm" variant="ghost" onClick={onUsePickedAsListItem} disabled={!result}>
+            <Button size="sm" variant="ghost" onClick={() => void onUsePickedAsListItem()} disabled={busy}>
               当前拾取作为列表项
             </Button>
           </div>
@@ -15402,7 +16586,7 @@ function SelectorClickElementPanel({
               <MousePointer2 className="h-3.5 w-3.5" />
               识别点击目标
             </Button>
-            <Button size="sm" variant="ghost" onClick={onUsePickedAsClickTarget} disabled={!result}>
+            <Button size="sm" variant="ghost" onClick={() => void onUsePickedAsClickTarget()} disabled={busy}>
               当前拾取作为点击目标
             </Button>
           </div>
@@ -15415,6 +16599,2117 @@ function SelectorClickElementPanel({
         ) : (
           '列表点击对象运行时会采集列表项内的点击目标，写入点击对象池，再由 loop-targets 节点逐个点击详情。'
         )}
+      </div>
+    </div>
+  )
+}
+
+function SelectorAttributeValuePanel({
+  selectedNode,
+  result,
+  busy,
+  onPickElement,
+  onApplyToNode,
+}: {
+  selectedNode: WorkflowNode
+  result: ProtoRpaElementSelectorResult | null
+  busy: boolean
+  onPickElement: () => void
+  onApplyToNode: (elementValues: string[]) => void | Promise<void>
+}) {
+  const configuredPreview = recordFromUnknown(selectedNode.config.attributePreview)
+  const attributes = result?.attributes || configuredPreview
+  const configuredElementValuesKey = JSON.stringify(configArray<string>(selectedNode.config.elementValues))
+  const configuredElementValue = stringFromUnknown(selectedNode.config.elementValue)
+  const configuredAttributeName = stringFromUnknown(selectedNode.config.attributeName)
+  const configuredValues = attributeNodeConfiguredElementValues(selectedNode, attributes)
+  const [elementValues, setElementValues] = useState<string[]>(() => configuredValues.length ? configuredValues : defaultSelectorElementValues(result))
+  const selector = stringFromUnknown(selectedNode.config.selector)
+  const findBy = selectorCandidateKind(stringFromUnknown(selectedNode.config.findBy) || 'cssSelector')
+  const options = selectorElementValueOptions(attributes, elementValues, result)
+  const selectedOptions = elementValues.map(value => {
+    const option = options.find(item => item.value === value)
+    return {
+      value,
+      label: option?.label || selectorElementValueFallbackLabel(value),
+      preview: option?.preview || selectorElementValuePreview(value, attributes, result),
+    }
+  })
+
+  useEffect(() => {
+    const nextConfigured = attributeNodeConfiguredElementValues(selectedNode, result?.attributes || configuredPreview)
+    setElementValues(nextConfigured.length ? nextConfigured : defaultSelectorElementValues(result))
+  }, [configuredAttributeName, configuredElementValue, configuredElementValuesKey, result?.cssSelector, result?.xpath, selectedNode.id])
+
+  return (
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold text-[var(--color-text-primary)]">属性值拾取配置</div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">选择要读取的文本、属性、HTML、完整元素对象，或当前元素内部任意下级标签的属性内容。</div>
+        </div>
+        <Badge variant={selector ? 'success' : 'warning'}>{selector ? selectorKindText(findBy) : '未配置'}</Badge>
+      </div>
+
+      <div className="mt-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <div>
+            <div className="text-xs font-medium text-[var(--color-text-secondary)]">属性元素选择器</div>
+            <Input className="mt-2" value={selector} readOnly placeholder="拾取后写入 selector" />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="secondary" onClick={onPickElement} disabled={busy}>
+              <MousePointer2 className="h-3.5 w-3.5" />
+              拾取属性元素
+            </Button>
+            <Button size="sm" variant="primary" onClick={() => void onApplyToNode(elementValues)} disabled={busy || elementValues.length === 0}>
+              <Save className="h-3.5 w-3.5" />
+              回填属性值到节点
+            </Button>
+          </div>
+          <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
+            回填后会设置为读取动作，并写入 `elementValues`。多选属性会按数组输出；选择下级标签候选时会在运行时从当前元素内部继续查找。
+          </div>
+        </div>
+
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <div>
+            <div className="text-xs font-medium text-[var(--color-text-secondary)]">属性内容</div>
+            <div className="mt-1 text-[11px] text-[var(--color-text-muted)]">再次点击已选项可取消；点击外部会自动收起。预览值来自当前拾取元素。</div>
+          </div>
+          <SelectorAttributeValuePicker
+            options={options}
+            values={elementValues}
+            onChange={values => setElementValues(normalizeSelectorElementValues(values, attributes))}
+          />
+          <div className="max-h-52 space-y-2 overflow-auto rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-2">
+            {selectedOptions.length === 0 ? (
+              <div className="px-1 py-2 text-xs text-[var(--color-text-muted)]">请选择至少一个属性内容。</div>
+            ) : selectedOptions.map(option => (
+              <div key={option.value} className="rounded border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] px-2 py-1.5">
+                <div className="truncate text-xs font-medium text-[var(--color-text-secondary)]" title={option.label}>{option.label}</div>
+                <div className="mt-0.5 truncate text-[11px] text-[var(--color-text-muted)]" title={option.preview || '无预览值'}>
+                  {option.preview || '无预览值'}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function SelectorFormsPanel({
+  selectedNode,
+  result,
+  busy,
+  onPickElement,
+  onApplyToNode,
+}: {
+  selectedNode: WorkflowNode
+  result: ProtoRpaElementSelectorResult | null
+  busy: boolean
+  onPickElement: () => void
+  onApplyToNode: (patch: WorkflowNodeConfig) => void | Promise<void>
+}) {
+  const configuredPreview = recordFromUnknown(selectedNode.config.formPreview)
+  const formMeta = result ? selectorFormMetadata(result) : configuredPreview
+  const selector = stringFromUnknown(selectedNode.config.selector)
+  const findBy = selectorCandidateKind(stringFromUnknown(selectedNode.config.findBy) || 'cssSelector')
+  const inferredType = selectorFormControlType(result, selectorFormControlTypeFromConfig(selectedNode.config.type))
+  const [action, setAction] = useState<SelectorFormAction>(configToBool(selectedNode.config.getValue) ? 'get' : 'set')
+  const [formType, setFormType] = useState<SelectorFormControlType>(selectorFormControlTypeFromConfig(selectedNode.config.type) || inferredType)
+  const [value, setValue] = useState(stringFromUnknown(selectedNode.config.value))
+  const [selected, setSelected] = useState(configToBool(selectedNode.config.selected))
+  const [clearValue, setClearValue] = useState(selectedNode.config.clearValue === undefined ? true : configToBool(selectedNode.config.clearValue))
+  const [selectOptionBy, setSelectOptionBy] = useState(normalizeFormSelectOptionBy(selectedNode.config.selectOptionBy))
+  const [optionPosition, setOptionPosition] = useState(stringFromUnknown(selectedNode.config.optionPosition) || '1')
+  const formOptions = selectorFormOptions(formMeta)
+  const currentValue = selectorFormCurrentValue(formMeta, result)
+  const isEditable = selectorFormIsEditable(formMeta)
+  const isFormControl = selectorFormIsControl(formMeta, result)
+  const selectedOption = formOptions.find(option => option.selected)
+  const valueSelectOptions = formOptions.map(option => ({
+    value: selectOptionBy === 'text' ? option.text || option.value : option.value,
+    label: `${option.index}. ${option.text || option.value || '空选项'}${option.selected ? '（当前）' : ''}`,
+  }))
+
+  useEffect(() => {
+    const nextType = selectorFormControlType(result, selectorFormControlTypeFromConfig(selectedNode.config.type))
+    setFormType(selectorFormControlTypeFromConfig(selectedNode.config.type) || nextType)
+    setAction(configToBool(selectedNode.config.getValue) ? 'get' : 'set')
+    setValue(stringFromUnknown(selectedNode.config.value) || selectorFormSuggestedValue(formMeta))
+    setSelected(selectedNode.config.selected === undefined ? selectorFormChecked(formMeta) : configToBool(selectedNode.config.selected))
+    setClearValue(selectedNode.config.clearValue === undefined ? true : configToBool(selectedNode.config.clearValue))
+    setSelectOptionBy(normalizeFormSelectOptionBy(selectedNode.config.selectOptionBy))
+    setOptionPosition(stringFromUnknown(selectedNode.config.optionPosition) || '1')
+  }, [result?.cssSelector, result?.xpath, selectedNode.id])
+
+  const applyPatch: WorkflowNodeConfig = {
+    formAction: action,
+    type: formType,
+    value,
+    selected,
+    clearValue,
+    selectOptionBy,
+    optionPosition,
+  }
+
+  return (
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold text-[var(--color-text-primary)]">表单控件拾取配置</div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">自动识别 input、select、textarea、checkbox、radio，回填选择器、控件类型和值。</div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant={selector ? 'success' : 'warning'}>{selector ? selectorKindText(findBy) : '未配置'}</Badge>
+          <Badge variant={isFormControl ? 'success' : 'warning'}>{isFormControl ? '表单控件' : '可能不是表单控件'}</Badge>
+        </div>
+      </div>
+
+      <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <div>
+            <div className="text-xs font-medium text-[var(--color-text-secondary)]">控件选择器</div>
+            <Input className="mt-2" value={selector} readOnly placeholder="拾取后写入 selector" />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="secondary" onClick={onPickElement} disabled={busy}>
+              <MousePointer2 className="h-3.5 w-3.5" />
+              拾取表单控件
+            </Button>
+            <Button size="sm" variant="primary" onClick={() => void onApplyToNode(applyPatch)} disabled={busy}>
+              <Save className="h-3.5 w-3.5" />
+              回填表单配置
+            </Button>
+          </div>
+          <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
+            {selectorFormStatusText(formMeta, result)}
+          </div>
+          <div className="grid gap-2 text-xs sm:grid-cols-2">
+            <SelectorInfoTile label="标签" value={selectorFormMetaText(formMeta, 'tagName') || stringFromUnknown(result?.tagName) || '-'} />
+            <SelectorInfoTile label="类型" value={selectorFormMetaText(formMeta, 'inputType') || inferredType} />
+            <SelectorInfoTile label="名称" value={selectorFormMetaText(formMeta, 'name') || '-'} />
+            <SelectorInfoTile label="占位/标签" value={selectorFormMetaText(formMeta, 'placeholder') || selectorFormMetaText(formMeta, 'labelText') || '-'} />
+            <SelectorInfoTile label="当前值" value={String(currentValue === '' ? '-' : currentValue)} />
+            <SelectorInfoTile label="状态" value={isEditable ? '可编辑' : '禁用或只读'} />
+          </div>
+        </div>
+
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <div className="grid gap-3 md:grid-cols-2">
+            <FormItem label="表单动作">
+              <Select
+                value={action}
+                onChange={event => setAction(event.target.value as SelectorFormAction)}
+                options={[
+                  { value: 'set', label: '写入/选择表单值' },
+                  { value: 'get', label: '读取表单值' },
+                ]}
+              />
+            </FormItem>
+            <FormItem label="控件类型">
+              <Select
+                value={formType}
+                onChange={event => setFormType(event.target.value as SelectorFormControlType)}
+                options={[
+                  { value: 'text-field', label: '文本输入 / textarea / contenteditable' },
+                  { value: 'select', label: '下拉选择 select' },
+                  { value: 'checkbox', label: '复选框 checkbox' },
+                  { value: 'radio', label: '单选框 radio' },
+                ]}
+                disabled={action === 'get'}
+              />
+            </FormItem>
+          </div>
+
+          {action === 'get' ? (
+            <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
+              回填后会启用“获取表单值”，默认写入数据列。当前预览值：{String(currentValue === '' ? '空' : currentValue)}
+            </div>
+          ) : formType === 'checkbox' || formType === 'radio' ? (
+            <FormItem label="目标状态">
+              <Select
+                value={selected ? 'true' : 'false'}
+                onChange={event => setSelected(event.target.value === 'true')}
+                options={[
+                  { value: 'true', label: '选中' },
+                  { value: 'false', label: '取消选中' },
+                ]}
+              />
+            </FormItem>
+          ) : formType === 'select' ? (
+            <div className="space-y-3">
+              <div className="grid gap-3 md:grid-cols-2">
+                <FormItem label="选择方式">
+                  <Select
+                    value={selectOptionBy}
+                    onChange={event => setSelectOptionBy(normalizeFormSelectOptionBy(event.target.value))}
+                    options={[
+                      { value: 'value', label: '按 value' },
+                      { value: 'text', label: '按文本' },
+                      { value: 'first', label: '第一个选项' },
+                      { value: 'last', label: '最后一个选项' },
+                      { value: 'position', label: '按位置' },
+                    ]}
+                  />
+                </FormItem>
+                {selectOptionBy === 'position' ? (
+                  <FormItem label="选项位置">
+                    <Input value={optionPosition} onChange={event => setOptionPosition(event.target.value)} placeholder="从 1 开始" />
+                  </FormItem>
+                ) : selectOptionBy === 'first' || selectOptionBy === 'last' ? null : (
+                  <FormItem label={selectOptionBy === 'text' ? '目标文本' : '目标 value'}>
+                    {valueSelectOptions.length > 0 ? (
+                      <Select value={value} onChange={event => setValue(event.target.value)} options={valueSelectOptions} />
+                    ) : (
+                      <Input value={value} onChange={event => setValue(event.target.value)} placeholder={selectOptionBy === 'text' ? '选项文本' : '选项 value'} />
+                    )}
+                  </FormItem>
+                )}
+              </div>
+              <div className="max-h-40 overflow-auto rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-2 text-xs">
+                {formOptions.length === 0 ? (
+                  <div className="px-1 py-2 text-[var(--color-text-muted)]">当前拾取结果没有 select 选项预览。</div>
+                ) : formOptions.map(option => (
+                  <button
+                    key={`${option.index}-${option.value}-${option.text}`}
+                    type="button"
+                    className="flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left hover:bg-[var(--color-bg-muted)]"
+                    onClick={() => setValue(selectOptionBy === 'text' ? option.text : option.value)}
+                  >
+                    <span className="min-w-0 truncate text-[var(--color-text-secondary)]">{option.index}. {option.text || option.value || '空选项'}</span>
+                    <span className="shrink-0 text-[var(--color-text-muted)]">{option.selected ? '当前' : option.disabled ? '禁用' : option.value}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <FormItem label="输入值">
+                <Textarea rows={4} value={value} onChange={event => setValue(event.target.value)} placeholder="要写入表单的文本，支持变量表达式" />
+              </FormItem>
+              <FormItem label="输入前清空">
+                <Select value={clearValue ? 'true' : 'false'} onChange={event => setClearValue(event.target.value === 'true')} options={booleanOptions} />
+              </FormItem>
+            </div>
+          )}
+
+          <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
+            {formType === 'select' && selectedOption ? `当前选项：${selectedOption.text || selectedOption.value}` : '回填后会同步保存当前拾取快照，便于后续 selector 修复和运行日志定位。'}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function SelectorElementScrollPanel({
+  selectedNode,
+  result,
+  busy,
+  onPickElement,
+  onApplyToNode,
+}: {
+  selectedNode: WorkflowNode
+  result: ProtoRpaElementSelectorResult | null
+  busy: boolean
+  onPickElement: () => void
+  onApplyToNode: (patch: WorkflowNodeConfig) => void | Promise<void>
+}) {
+  const configuredPreview = recordFromUnknown(selectedNode.config.scrollPreview)
+  const scrollMeta = result ? selectorScrollMetadata(result) : configuredPreview
+  const recommendedTarget = selectorScrollRecommendedTarget(scrollMeta)
+  const explicitTargetMode = stringFromUnknown(selectedNode.config.scrollSelectorMode).trim()
+  const configuredTargetMode = explicitTargetMode
+    ? selectorScrollTargetModeFromConfig(explicitTargetMode)
+    : result
+      ? recommendedTarget
+      : selectorScrollTargetModeFromConfig(stringFromUnknown(selectedNode.config.scrollTarget) === 'page' ? 'page' : 'picked')
+  const [targetMode, setTargetMode] = useState<SelectorScrollTargetMode>(configuredTargetMode)
+  const [scrollStrategy, setScrollStrategy] = useState(stringFromUnknown(selectedNode.config.scrollStrategy) || 'single')
+  const [scrollX, setScrollX] = useState(String(numberFromUnknown(selectedNode.config.scrollX, 0)))
+  const [scrollY, setScrollY] = useState(String(numberFromUnknown(selectedNode.config.scrollY, 800)))
+  const [scrollWait, setScrollWait] = useState(String(numberFromUnknown(selectedNode.config.scrollWait, 500)))
+  const [maxIdleScrolls, setMaxIdleScrolls] = useState(String(numberFromUnknown(selectedNode.config.maxIdleScrolls, 2)))
+  const [maxScrollSteps, setMaxScrollSteps] = useState(String(numberFromUnknown(selectedNode.config.maxScrollSteps, 1000)))
+  const [scrollIntoView, setScrollIntoView] = useState(configToBool(selectedNode.config.scrollIntoView))
+  const selectedInfo = selectorScrollSelectedInfo(scrollMeta)
+  const nearestInfo = selectorScrollNearestScrollableFromMeta(scrollMeta)
+  const pageInfo = selectorScrollPageInfo(scrollMeta)
+  const selector = stringFromUnknown(selectedNode.config.selector)
+  const findBy = selectorCandidateKind(stringFromUnknown(selectedNode.config.findBy) || 'cssSelector')
+
+  useEffect(() => {
+    const nextMeta = result ? selectorScrollMetadata(result) : configuredPreview
+    const nextRecommended = selectorScrollRecommendedTarget(nextMeta)
+    const nextExplicitMode = stringFromUnknown(selectedNode.config.scrollSelectorMode).trim()
+    const nextConfigured = nextExplicitMode
+      ? selectorScrollTargetModeFromConfig(nextExplicitMode)
+      : result
+        ? nextRecommended
+        : selectorScrollTargetModeFromConfig(stringFromUnknown(selectedNode.config.scrollTarget) === 'page' ? 'page' : 'picked')
+    setTargetMode(nextConfigured)
+    setScrollStrategy(stringFromUnknown(selectedNode.config.scrollStrategy) || 'single')
+    setScrollX(String(numberFromUnknown(selectedNode.config.scrollX, 0)))
+    setScrollY(String(numberFromUnknown(selectedNode.config.scrollY, 800)))
+    setScrollWait(String(numberFromUnknown(selectedNode.config.scrollWait, 500)))
+    setMaxIdleScrolls(String(numberFromUnknown(selectedNode.config.maxIdleScrolls, 2)))
+    setMaxScrollSteps(String(numberFromUnknown(selectedNode.config.maxScrollSteps, 1000)))
+    setScrollIntoView(configToBool(selectedNode.config.scrollIntoView))
+  }, [result?.cssSelector, result?.xpath, selectedNode.id])
+
+  const applyPatch: WorkflowNodeConfig = {
+    scrollSelectorMode: targetMode,
+    scrollStrategy,
+    scrollX,
+    scrollY,
+    scrollWait,
+    maxIdleScrolls,
+    maxScrollSteps,
+    scrollIntoView,
+  }
+
+  return (
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold text-[var(--color-text-primary)]">滚动元素拾取配置</div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">识别当前元素、最近可滚动父级和整个页面，回填为页面滚动或容器滚动。</div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant={selector ? 'success' : 'default'}>{selector ? selectorKindText(findBy) : '页面/未配置'}</Badge>
+          <Badge variant="info">推荐：{selectorScrollTargetLabel(recommendedTarget)}</Badge>
+        </div>
+      </div>
+
+      <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <div>
+            <div className="text-xs font-medium text-[var(--color-text-secondary)]">当前节点选择器</div>
+            <Input className="mt-2" value={selector} readOnly placeholder="页面滚动不需要 selector" />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="secondary" onClick={onPickElement} disabled={busy}>
+              <MousePointer2 className="h-3.5 w-3.5" />
+              拾取滚动元素
+            </Button>
+            <Button size="sm" variant="primary" onClick={() => void onApplyToNode(applyPatch)} disabled={busy}>
+              <Save className="h-3.5 w-3.5" />
+              回填滚动配置
+            </Button>
+          </div>
+          <div className="grid gap-2 md:grid-cols-3">
+            <SelectorScrollCandidateCard title="当前元素" mode="picked" active={targetMode === 'picked'} info={selectedInfo} onSelect={setTargetMode} />
+            <SelectorScrollCandidateCard title="可滚动父级" mode="nearest-parent" active={targetMode === 'nearest-parent'} info={nearestInfo} onSelect={setTargetMode} />
+            <SelectorScrollCandidateCard title="整个页面" mode="page" active={targetMode === 'page'} info={pageInfo} onSelect={setTargetMode} />
+          </div>
+        </div>
+
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <div className="grid gap-3 md:grid-cols-2">
+            <FormItem label="滚动目标">
+              <Select
+                value={targetMode}
+                onChange={event => setTargetMode(selectorScrollTargetModeFromConfig(event.target.value))}
+                options={[
+                  { value: 'page', label: '整个页面' },
+                  { value: 'picked', label: '当前拾取元素' },
+                  { value: 'nearest-parent', label: '最近可滚动父级' },
+                ]}
+              />
+            </FormItem>
+            <FormItem label="滚动策略">
+              <Select value={scrollStrategy} onChange={event => setScrollStrategy(event.target.value)} options={scrollStrategyOptions} />
+            </FormItem>
+          </div>
+
+          <div className="grid gap-3 md:grid-cols-2">
+            <FormItem label="横向滚动增量">
+              <Input value={scrollX} onChange={event => setScrollX(event.target.value)} placeholder="0" />
+            </FormItem>
+            <FormItem label="纵向滚动增量">
+              <Input value={scrollY} onChange={event => setScrollY(event.target.value)} placeholder="800" />
+            </FormItem>
+          </div>
+
+          <div className="grid gap-3 md:grid-cols-3">
+            <FormItem label="每次等待毫秒">
+              <Input value={scrollWait} onChange={event => setScrollWait(event.target.value)} placeholder="500" />
+            </FormItem>
+            <FormItem label="空转停止次数">
+              <Input value={maxIdleScrolls} onChange={event => setMaxIdleScrolls(event.target.value)} placeholder="2" />
+            </FormItem>
+            <FormItem label="最大滚动步数">
+              <Input value={maxScrollSteps} onChange={event => setMaxScrollSteps(event.target.value)} placeholder="1000" />
+            </FormItem>
+          </div>
+
+          <FormItem label="滚动到可视区域">
+            <Select value={scrollIntoView ? 'true' : 'false'} onChange={event => setScrollIntoView(event.target.value === 'true')} options={booleanOptions} />
+          </FormItem>
+
+          <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
+            {selectorScrollHintText(targetMode, scrollMeta)}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function SelectorScrollCandidateCard({
+  title,
+  mode,
+  active,
+  info,
+  onSelect,
+}: {
+  title: string
+  mode: SelectorScrollTargetMode
+  active: boolean
+  info: Record<string, unknown>
+  onSelect: (mode: SelectorScrollTargetMode) => void
+}) {
+  const canScroll = configToBool(info.canScroll)
+  const selector = stringFromUnknown(info.selector)
+  const size = `${numberFromUnknown(info.clientWidth, 0)}x${numberFromUnknown(info.clientHeight, 0)} / ${numberFromUnknown(info.scrollWidth, 0)}x${numberFromUnknown(info.scrollHeight, 0)}`
+  return (
+    <button
+      type="button"
+      className={`min-w-0 rounded-lg border px-3 py-2 text-left transition ${active ? 'border-[var(--color-accent)] bg-[var(--color-accent-muted)]' : 'border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] hover:border-[var(--color-border-default)]'}`}
+      onClick={() => onSelect(mode)}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="truncate text-xs font-semibold text-[var(--color-text-primary)]">{title}</span>
+        <Badge variant={canScroll ? 'success' : 'default'}>{canScroll ? '可滚动' : '不可滚'}</Badge>
+      </div>
+      <div className="mt-1 truncate text-[11px] text-[var(--color-text-muted)]" title={selector || title}>{selector || selectorScrollTargetLabel(mode)}</div>
+      <div className="mt-1 text-[11px] text-[var(--color-text-muted)]">{size}</div>
+    </button>
+  )
+}
+
+function SelectorJavascriptCodePanel({
+  selectedNode,
+  result,
+  busy,
+  onPickElement,
+  onApplyToNode,
+}: {
+  selectedNode: WorkflowNode
+  result: ProtoRpaElementSelectorResult | null
+  busy: boolean
+  onPickElement: () => void
+  onApplyToNode: (patch: WorkflowNodeConfig) => void | Promise<void>
+}) {
+  const configuredPreview = recordFromUnknown(selectedNode.config.selectorJavascriptPreview)
+  const preview = result ? selectorElementExistsPreview(result) : configuredPreview
+  const attributes = result?.attributes || recordFromUnknown(preview.attributes)
+  const [snippetKind, setSnippetKind] = useState<SelectorJavascriptSnippetKind>(selectorJavascriptSnippetKindFromConfig(selectedNode.config.selectorJavascriptSnippetKind))
+  const [insertMode, setInsertMode] = useState(stringFromUnknown(selectedNode.config.codeInsertMode) || 'append')
+  const [attributeName, setAttributeName] = useState(stringFromUnknown(selectedNode.config.selectorJavascriptAttributeName))
+  const [variableName, setVariableName] = useState(stringFromUnknown(selectedNode.config.selectorJavascriptVariableName) || 'pickedValue')
+  const lastPick = recordFromUnknown(selectedNode.config.lastSelectorPick)
+  const selector = result?.cssSelector || result?.xpath || stringFromUnknown(lastPick.selector)
+  const findBy = selectorCandidateKind(result?.cssSelector ? 'cssSelector' : result?.xpath ? 'xpath' : stringFromUnknown(lastPick.findBy) || 'cssSelector')
+  const attributeOptions = selectorAttributeNameOptions(attributes, attributeName)
+  const previewSnippet = selector && result
+    ? selectorJavascriptSnippetFromPick(snippetKind, findBy, selector, result, { attributeName, variableName })
+    : ''
+
+  useEffect(() => {
+    setSnippetKind(selectorJavascriptSnippetKindFromConfig(selectedNode.config.selectorJavascriptSnippetKind))
+    setInsertMode(stringFromUnknown(selectedNode.config.codeInsertMode) || 'append')
+    const firstAttribute = selectorFirstMeaningfulAttributeName(attributes)
+    setAttributeName(stringFromUnknown(selectedNode.config.selectorJavascriptAttributeName) || firstAttribute)
+    setVariableName(stringFromUnknown(selectedNode.config.selectorJavascriptVariableName) || 'pickedValue')
+  }, [selectedNode.id, result?.cssSelector, result?.xpath])
+
+  const applyPatch: WorkflowNodeConfig = {
+    snippetKind,
+    codeInsertMode: insertMode,
+    attributeName,
+    variableName,
+    selectorJavascriptSnippetKind: snippetKind,
+    selectorJavascriptAttributeName: attributeName,
+    selectorJavascriptVariableName: variableName,
+  }
+
+  return (
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold text-[var(--color-text-primary)]">JavaScript 代码元素片段生成</div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">根据当前拾取元素生成可执行片段，写入 JavaScript 节点的代码区域。</div>
+        </div>
+        <Badge variant={selector ? 'success' : 'warning'}>{selector ? selectorKindText(findBy) : '未拾取'}</Badge>
+      </div>
+
+      <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <SelectorInfoTile label="当前 selector" value={selector || '-'} />
+          <div className="grid gap-2 text-xs sm:grid-cols-2">
+            <SelectorInfoTile label="标签" value={stringFromUnknown(preview.tagName) || stringFromUnknown(result?.tagName) || '-'} />
+            <SelectorInfoTile label="文本" value={stringFromUnknown(preview.text) || stringFromUnknown(result?.text) || '-'} />
+            <SelectorInfoTile label="属性预览" value={attributeName ? stringFromUnknown(attributes[attributeName]) || '-' : '-'} />
+            <SelectorInfoTile label="片段类型" value={selectorJavascriptSnippetLabel(snippetKind)} />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="secondary" onClick={onPickElement} disabled={busy}>
+              <MousePointer2 className="h-3.5 w-3.5" />
+              拾取代码目标
+            </Button>
+            <Button size="sm" variant="primary" onClick={() => void onApplyToNode(applyPatch)} disabled={busy}>
+              <Save className="h-3.5 w-3.5" />
+              写入 JavaScript 节点
+            </Button>
+          </div>
+        </div>
+
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <div className="grid gap-3 md:grid-cols-2">
+            <FormItem label="片段类型">
+              <Select
+                value={snippetKind}
+                onChange={event => setSnippetKind(selectorJavascriptSnippetKindFromConfig(event.target.value))}
+                options={[
+                  { value: 'query', label: '定位元素' },
+                  { value: 'text', label: '读取文本' },
+                  { value: 'attribute', label: '读取属性' },
+                  { value: 'click', label: '点击元素' },
+                  { value: 'scroll', label: '滚动到元素' },
+                  { value: 'array', label: '批量提取数组' },
+                ]}
+              />
+            </FormItem>
+            <FormItem label="写入方式">
+              <Select
+                value={insertMode}
+                onChange={event => setInsertMode(event.target.value)}
+                options={[
+                  { value: 'append', label: '追加到现有代码' },
+                  { value: 'replace', label: '替换全部代码' },
+                ]}
+              />
+            </FormItem>
+          </div>
+          <div className="grid gap-3 md:grid-cols-2">
+            <FormItem label="输出变量名">
+              <Input value={variableName} onChange={event => setVariableName(event.target.value)} placeholder="pickedValue" />
+            </FormItem>
+            {snippetKind === 'attribute' ? (
+              <FormItem label="属性名">
+                <Select value={attributeName} onChange={event => setAttributeName(event.target.value)} options={attributeOptions.length > 0 ? attributeOptions : [{ value: attributeName || 'href', label: attributeName || 'href' }]} />
+              </FormItem>
+            ) : null}
+          </div>
+          <div className="overflow-hidden rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)]">
+            <div className="border-b border-[var(--color-border-muted)] px-3 py-2 text-xs font-medium text-[var(--color-text-secondary)]">片段预览</div>
+            <pre className="max-h-52 overflow-auto p-3 text-[11px] leading-5 text-[var(--color-text-secondary)]">{previewSnippet || '请先拾取元素以生成预览'}</pre>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function SelectorConditionsPanel({
+  selectedNode,
+  result,
+  busy,
+  onPickElement,
+  onApplyToNode,
+}: {
+  selectedNode: WorkflowNode
+  result: ProtoRpaElementSelectorResult | null
+  busy: boolean
+  onPickElement: () => void
+  onApplyToNode: (patch: WorkflowNodeConfig) => void | Promise<void>
+}) {
+  const configuredPreview = recordFromUnknown(selectedNode.config.selectorConditionPreview)
+  const preview = result ? selectorElementExistsPreview(result) : configuredPreview
+  const attributes = result?.attributes || recordFromUnknown(preview.attributes)
+  const [mode, setMode] = useState<SelectorElementExistsMode>(selectorElementExistsModeFromConfig(selectedNode.config.selectorConditionMode || 'exists'))
+  const [insertMode, setInsertMode] = useState(stringFromUnknown(selectedNode.config.conditionInsertMode) || 'append-first')
+  const [expectedText, setExpectedText] = useState(stringFromUnknown(selectedNode.config.selectorConditionExpectedText))
+  const [textCompare, setTextCompare] = useState(stringFromUnknown(selectedNode.config.selectorConditionTextCompare) || 'contains')
+  const [attributeName, setAttributeName] = useState(stringFromUnknown(selectedNode.config.selectorConditionAttributeName))
+  const [expectedValue, setExpectedValue] = useState(stringFromUnknown(selectedNode.config.selectorConditionExpectedValue))
+  const [attributeCompare, setAttributeCompare] = useState(stringFromUnknown(selectedNode.config.selectorConditionAttributeCompare) || 'equals')
+  const [minCount, setMinCount] = useState(String(numberFromUnknown(selectedNode.config.selectorConditionMinCount, 1)))
+  const lastPick = recordFromUnknown(selectedNode.config.lastSelectorPick)
+  const selector = result?.cssSelector || result?.xpath || stringFromUnknown(lastPick.selector)
+  const findBy = selectorCandidateKind(result?.cssSelector ? 'cssSelector' : result?.xpath ? 'xpath' : stringFromUnknown(lastPick.findBy) || 'cssSelector')
+  const matchCount = selectorElementExistsMatchCount(result) || numberFromUnknown(preview.count, 0)
+  const attributeOptions = selectorAttributeNameOptions(attributes, attributeName)
+  const pathCount = configArray<unknown>(selectedNode.config.conditions).length
+
+  useEffect(() => {
+    setMode(selectorElementExistsModeFromConfig(selectedNode.config.selectorConditionMode || 'exists'))
+    setInsertMode(stringFromUnknown(selectedNode.config.conditionInsertMode) || 'append-first')
+    setExpectedText(stringFromUnknown(selectedNode.config.selectorConditionExpectedText) || stringFromUnknown(result?.text))
+    setTextCompare(stringFromUnknown(selectedNode.config.selectorConditionTextCompare) || 'contains')
+    const firstAttribute = selectorFirstMeaningfulAttributeName(attributes)
+    setAttributeName(stringFromUnknown(selectedNode.config.selectorConditionAttributeName) || firstAttribute)
+    setExpectedValue(stringFromUnknown(selectedNode.config.selectorConditionExpectedValue || (firstAttribute ? attributes[firstAttribute] : '')))
+    setAttributeCompare(stringFromUnknown(selectedNode.config.selectorConditionAttributeCompare) || 'equals')
+    setMinCount(String(numberFromUnknown(selectedNode.config.selectorConditionMinCount, Math.max(1, matchCount || 1))))
+  }, [selectedNode.id, result?.cssSelector, result?.xpath])
+
+  const applyPatch: WorkflowNodeConfig = {
+    conditionMode: mode,
+    existsMode: mode,
+    conditionInsertMode: insertMode,
+    expectedText,
+    textCompare,
+    attributeName,
+    expectedValue,
+    attributeCompare,
+    minCount,
+    selectorConditionExpectedText: expectedText,
+    selectorConditionTextCompare: textCompare,
+    selectorConditionAttributeName: attributeName,
+    selectorConditionExpectedValue: expectedValue,
+    selectorConditionAttributeCompare: attributeCompare,
+    selectorConditionMinCount: minCount,
+  }
+
+  return (
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold text-[var(--color-text-primary)]">条件节点元素拾取配置</div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">把当前页面元素生成条件项；条件成立走真分支，不成立走假分支。</div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant={selector ? 'success' : 'warning'}>{selector ? selectorKindText(findBy) : '未拾取'}</Badge>
+          <Badge variant="info">{pathCount} 条路径</Badge>
+        </div>
+      </div>
+
+      <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <SelectorInfoTile label="当前 selector" value={selector || '-'} />
+          <div className="grid gap-2 text-xs sm:grid-cols-2">
+            <SelectorInfoTile label="标签" value={stringFromUnknown(preview.tagName) || stringFromUnknown(result?.tagName) || '-'} />
+            <SelectorInfoTile label="匹配数量" value={String(matchCount || '-')} />
+            <SelectorInfoTile label="可见性" value={configToBool(preview.visible) ? '可见' : '待运行确认'} />
+            <SelectorInfoTile label="文本" value={stringFromUnknown(preview.text) || stringFromUnknown(result?.text) || '-'} />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="secondary" onClick={onPickElement} disabled={busy}>
+              <MousePointer2 className="h-3.5 w-3.5" />
+              拾取条件元素
+            </Button>
+            <Button size="sm" variant="primary" onClick={() => void onApplyToNode(applyPatch)} disabled={busy}>
+              <Save className="h-3.5 w-3.5" />
+              写入条件构建器
+            </Button>
+          </div>
+          <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
+            写入后仍可在右侧“条件构建器”继续编辑。文本、属性和数量判断会生成可执行比较条件。
+          </div>
+        </div>
+
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <div className="grid gap-3 md:grid-cols-2">
+            <FormItem label="条件类型">
+              <Select
+                value={mode}
+                onChange={event => setMode(selectorElementExistsModeFromConfig(event.target.value))}
+                options={[
+                  { value: 'exists', label: '元素存在' },
+                  { value: 'visible', label: '元素可见' },
+                  { value: 'text-contains', label: '文本匹配' },
+                  { value: 'attribute-equals', label: '属性匹配' },
+                  { value: 'count-gte', label: '数量大于等于' },
+                ]}
+              />
+            </FormItem>
+            <FormItem label="写入方式">
+              <Select
+                value={insertMode}
+                onChange={event => setInsertMode(event.target.value)}
+                options={[
+                  { value: 'append-first', label: '追加到第一条路径' },
+                  { value: 'new-path', label: '新建条件路径' },
+                  { value: 'replace', label: '替换现有条件' },
+                ]}
+              />
+            </FormItem>
+          </div>
+
+          {mode === 'text-contains' ? (
+            <div className="grid gap-3 md:grid-cols-2">
+              <FormItem label="期望文本">
+                <Input value={expectedText} onChange={event => setExpectedText(event.target.value)} placeholder="包含的文本或正则" />
+              </FormItem>
+              <FormItem label="文本比较">
+                <Select
+                  value={textCompare}
+                  onChange={event => setTextCompare(event.target.value)}
+                  options={[
+                    { value: 'contains', label: '包含' },
+                    { value: 'contains-i', label: '包含（忽略大小写）' },
+                    { value: 'equals', label: '等于' },
+                    { value: 'equals-i', label: '等于（忽略大小写）' },
+                    { value: 'regex', label: '正则匹配' },
+                  ]}
+                />
+              </FormItem>
+            </div>
+          ) : mode === 'attribute-equals' ? (
+            <div className="grid gap-3 md:grid-cols-2">
+              <FormItem label="属性名">
+                <Select value={attributeName} onChange={event => {
+                  const nextName = event.target.value
+                  setAttributeName(nextName)
+                  setExpectedValue(stringFromUnknown(attributes[nextName]))
+                }} options={attributeOptions.length > 0 ? attributeOptions : [{ value: attributeName || 'href', label: attributeName || 'href' }]} />
+              </FormItem>
+              <FormItem label="期望属性值">
+                <Input value={expectedValue} onChange={event => setExpectedValue(event.target.value)} placeholder="属性值" />
+              </FormItem>
+              <FormItem label="属性比较">
+                <Select
+                  value={attributeCompare}
+                  onChange={event => setAttributeCompare(event.target.value)}
+                  options={[
+                    { value: 'equals', label: '等于' },
+                    { value: 'contains', label: '包含' },
+                    { value: 'contains-i', label: '包含（忽略大小写）' },
+                    { value: 'regex', label: '正则匹配' },
+                  ]}
+                />
+              </FormItem>
+            </div>
+          ) : mode === 'count-gte' ? (
+            <FormItem label="最少匹配数量">
+              <Input type="number" min={1} value={minCount} onChange={event => setMinCount(event.target.value)} />
+            </FormItem>
+          ) : (
+            <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
+              {mode === 'visible' ? '运行时会判断元素存在且 display/visibility/opacity/尺寸可见。' : '运行时只判断该 selector 至少能找到一个元素。'}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function SelectorWhileLoopPanel({
+  selectedNode,
+  result,
+  busy,
+  onPickElement,
+  onApplyToNode,
+}: {
+  selectedNode: WorkflowNode
+  result: ProtoRpaElementSelectorResult | null
+  busy: boolean
+  onPickElement: () => void
+  onApplyToNode: (patch: WorkflowNodeConfig) => void | Promise<void>
+}) {
+  const configuredPreview = recordFromUnknown(selectedNode.config.selectorConditionPreview)
+  const preview = result ? selectorElementExistsPreview(result) : configuredPreview
+  const attributes = result?.attributes || recordFromUnknown(preview.attributes)
+  const [mode, setMode] = useState<SelectorElementExistsMode>(selectorElementExistsModeFromConfig(selectedNode.config.selectorConditionMode || 'exists'))
+  const [insertMode, setInsertMode] = useState(stringFromUnknown(selectedNode.config.conditionInsertMode) || 'append-first')
+  const [expectedText, setExpectedText] = useState(stringFromUnknown(selectedNode.config.selectorConditionExpectedText))
+  const [textCompare, setTextCompare] = useState(stringFromUnknown(selectedNode.config.selectorConditionTextCompare) || 'contains')
+  const [attributeName, setAttributeName] = useState(stringFromUnknown(selectedNode.config.selectorConditionAttributeName))
+  const [expectedValue, setExpectedValue] = useState(stringFromUnknown(selectedNode.config.selectorConditionExpectedValue))
+  const [attributeCompare, setAttributeCompare] = useState(stringFromUnknown(selectedNode.config.selectorConditionAttributeCompare) || 'equals')
+  const [minCount, setMinCount] = useState(String(numberFromUnknown(selectedNode.config.selectorConditionMinCount, 1)))
+  const lastPick = recordFromUnknown(selectedNode.config.lastSelectorPick)
+  const selector = result?.cssSelector || result?.xpath || stringFromUnknown(lastPick.selector)
+  const findBy = selectorCandidateKind(result?.cssSelector ? 'cssSelector' : result?.xpath ? 'xpath' : stringFromUnknown(lastPick.findBy) || 'cssSelector')
+  const matchCount = selectorElementExistsMatchCount(result) || numberFromUnknown(preview.count, 0)
+  const attributeOptions = selectorAttributeNameOptions(attributes, attributeName)
+  const groupCount = configArray<unknown>(selectedNode.config.conditions).length
+
+  useEffect(() => {
+    setMode(selectorElementExistsModeFromConfig(selectedNode.config.selectorConditionMode || 'exists'))
+    setInsertMode(stringFromUnknown(selectedNode.config.conditionInsertMode) || 'append-first')
+    setExpectedText(stringFromUnknown(selectedNode.config.selectorConditionExpectedText) || stringFromUnknown(result?.text))
+    setTextCompare(stringFromUnknown(selectedNode.config.selectorConditionTextCompare) || 'contains')
+    const firstAttribute = selectorFirstMeaningfulAttributeName(attributes)
+    setAttributeName(stringFromUnknown(selectedNode.config.selectorConditionAttributeName) || firstAttribute)
+    setExpectedValue(stringFromUnknown(selectedNode.config.selectorConditionExpectedValue || (firstAttribute ? attributes[firstAttribute] : '')))
+    setAttributeCompare(stringFromUnknown(selectedNode.config.selectorConditionAttributeCompare) || 'equals')
+    setMinCount(String(numberFromUnknown(selectedNode.config.selectorConditionMinCount, Math.max(1, matchCount || 1))))
+  }, [selectedNode.id, result?.cssSelector, result?.xpath])
+
+  const applyPatch: WorkflowNodeConfig = {
+    conditionMode: mode,
+    existsMode: mode,
+    conditionInsertMode: insertMode,
+    expectedText,
+    textCompare,
+    attributeName,
+    expectedValue,
+    attributeCompare,
+    minCount,
+    selectorConditionExpectedText: expectedText,
+    selectorConditionTextCompare: textCompare,
+    selectorConditionAttributeName: attributeName,
+    selectorConditionExpectedValue: expectedValue,
+    selectorConditionAttributeCompare: attributeCompare,
+    selectorConditionMinCount: minCount,
+  }
+
+  return (
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold text-[var(--color-text-primary)]">While 循环条件拾取配置</div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">条件满足走真分支继续循环；条件不满足走假分支退出循环。</div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant={selector ? 'success' : 'warning'}>{selector ? selectorKindText(findBy) : '未拾取'}</Badge>
+          <Badge variant="info">{groupCount} 个条件组</Badge>
+        </div>
+      </div>
+
+      <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <SelectorInfoTile label="循环条件 selector" value={selector || '-'} />
+          <div className="grid gap-2 text-xs sm:grid-cols-2">
+            <SelectorInfoTile label="标签" value={stringFromUnknown(preview.tagName) || stringFromUnknown(result?.tagName) || '-'} />
+            <SelectorInfoTile label="匹配数量" value={String(matchCount || '-')} />
+            <SelectorInfoTile label="可见性" value={configToBool(preview.visible) ? '可见' : '待运行确认'} />
+            <SelectorInfoTile label="文本" value={stringFromUnknown(preview.text) || stringFromUnknown(result?.text) || '-'} />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="secondary" onClick={onPickElement} disabled={busy}>
+              <MousePointer2 className="h-3.5 w-3.5" />
+              拾取循环条件元素
+            </Button>
+            <Button size="sm" variant="primary" onClick={() => void onApplyToNode(applyPatch)} disabled={busy}>
+              <Save className="h-3.5 w-3.5" />
+              写入 While 条件
+            </Button>
+          </div>
+          <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
+            持续滚动、加载更多、列表采集等循环场景，可以用数量或可见性作为退出条件。
+          </div>
+        </div>
+
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <div className="grid gap-3 md:grid-cols-2">
+            <FormItem label="循环条件类型">
+              <Select
+                value={mode}
+                onChange={event => setMode(selectorElementExistsModeFromConfig(event.target.value))}
+                options={[
+                  { value: 'exists', label: '元素存在' },
+                  { value: 'visible', label: '元素可见' },
+                  { value: 'text-contains', label: '文本匹配' },
+                  { value: 'attribute-equals', label: '属性匹配' },
+                  { value: 'count-gte', label: '数量大于等于' },
+                ]}
+              />
+            </FormItem>
+            <FormItem label="写入方式">
+              <Select
+                value={insertMode}
+                onChange={event => setInsertMode(event.target.value)}
+                options={[
+                  { value: 'append-first', label: '追加到第一组' },
+                  { value: 'new-group', label: '新建 OR 分组' },
+                  { value: 'replace', label: '替换循环条件' },
+                ]}
+              />
+            </FormItem>
+          </div>
+
+          {mode === 'text-contains' ? (
+            <div className="grid gap-3 md:grid-cols-2">
+              <FormItem label="期望文本">
+                <Input value={expectedText} onChange={event => setExpectedText(event.target.value)} placeholder="包含的文本或正则" />
+              </FormItem>
+              <FormItem label="文本比较">
+                <Select
+                  value={textCompare}
+                  onChange={event => setTextCompare(event.target.value)}
+                  options={[
+                    { value: 'contains', label: '包含' },
+                    { value: 'contains-i', label: '包含（忽略大小写）' },
+                    { value: 'equals', label: '等于' },
+                    { value: 'equals-i', label: '等于（忽略大小写）' },
+                    { value: 'regex', label: '正则匹配' },
+                  ]}
+                />
+              </FormItem>
+            </div>
+          ) : mode === 'attribute-equals' ? (
+            <div className="grid gap-3 md:grid-cols-2">
+              <FormItem label="属性名">
+                <Select value={attributeName} onChange={event => {
+                  const nextName = event.target.value
+                  setAttributeName(nextName)
+                  setExpectedValue(stringFromUnknown(attributes[nextName]))
+                }} options={attributeOptions.length > 0 ? attributeOptions : [{ value: attributeName || 'href', label: attributeName || 'href' }]} />
+              </FormItem>
+              <FormItem label="期望属性值">
+                <Input value={expectedValue} onChange={event => setExpectedValue(event.target.value)} placeholder="属性值" />
+              </FormItem>
+              <FormItem label="属性比较">
+                <Select
+                  value={attributeCompare}
+                  onChange={event => setAttributeCompare(event.target.value)}
+                  options={[
+                    { value: 'equals', label: '等于' },
+                    { value: 'contains', label: '包含' },
+                    { value: 'contains-i', label: '包含（忽略大小写）' },
+                    { value: 'regex', label: '正则匹配' },
+                  ]}
+                />
+              </FormItem>
+            </div>
+          ) : mode === 'count-gte' ? (
+            <FormItem label="最少匹配数量">
+              <Input type="number" min={1} value={minCount} onChange={event => setMinCount(event.target.value)} />
+            </FormItem>
+          ) : (
+            <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
+              {mode === 'visible' ? '元素保持可见时继续循环；不可见或不存在时走假分支退出。' : '元素存在时继续循环；不存在时走假分支退出。'}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function SelectorElementExistsPanel({
+  selectedNode,
+  result,
+  busy,
+  onPickElement,
+  onApplyToNode,
+}: {
+  selectedNode: WorkflowNode
+  result: ProtoRpaElementSelectorResult | null
+  busy: boolean
+  onPickElement: () => void
+  onApplyToNode: (patch: WorkflowNodeConfig) => void | Promise<void>
+}) {
+  const configuredPreview = recordFromUnknown(selectedNode.config.elementExistsPreview)
+  const preview = result ? selectorElementExistsPreview(result) : configuredPreview
+  const attributes = result?.attributes || recordFromUnknown(preview.attributes)
+  const selector = stringFromUnknown(selectedNode.config.selector)
+  const findBy = selectorCandidateKind(stringFromUnknown(selectedNode.config.findBy) || 'cssSelector')
+  const [mode, setMode] = useState<SelectorElementExistsMode>(selectorElementExistsModeFromConfig(selectedNode.config.existsMode))
+  const [expectedText, setExpectedText] = useState(stringFromUnknown(selectedNode.config.expectedText))
+  const [textCompare, setTextCompare] = useState(stringFromUnknown(selectedNode.config.textCompare) || 'contains')
+  const [attributeName, setAttributeName] = useState(stringFromUnknown(selectedNode.config.attributeName))
+  const [expectedValue, setExpectedValue] = useState(stringFromUnknown(selectedNode.config.expectedValue || selectedNode.config.attributeValue))
+  const [attributeCompare, setAttributeCompare] = useState(stringFromUnknown(selectedNode.config.attributeCompare) || 'equals')
+  const [minCount, setMinCount] = useState(String(numberFromUnknown(selectedNode.config.minCount, 1)))
+  const [tryCount, setTryCount] = useState(String(numberFromUnknown(selectedNode.config.tryCount, 1)))
+  const [timeout, setTimeoutValue] = useState(String(numberFromUnknown(selectedNode.config.timeout, 500)))
+  const [throwError, setThrowError] = useState(configToBool(selectedNode.config.throwError))
+  const attributeOptions = selectorAttributeNameOptions(attributes, attributeName)
+  const matchCount = selectorElementExistsMatchCount(result)
+
+  useEffect(() => {
+    setMode(selectorElementExistsModeFromConfig(selectedNode.config.existsMode))
+    setExpectedText(stringFromUnknown(selectedNode.config.expectedText) || stringFromUnknown(result?.text))
+    setTextCompare(stringFromUnknown(selectedNode.config.textCompare) || 'contains')
+    setAttributeName(stringFromUnknown(selectedNode.config.attributeName) || selectorFirstMeaningfulAttributeName(attributes))
+    setExpectedValue(stringFromUnknown(selectedNode.config.expectedValue || selectedNode.config.attributeValue || (selectorFirstMeaningfulAttributeName(attributes) ? attributes[selectorFirstMeaningfulAttributeName(attributes)] : '')))
+    setAttributeCompare(stringFromUnknown(selectedNode.config.attributeCompare) || 'equals')
+    setMinCount(String(numberFromUnknown(selectedNode.config.minCount, Math.max(1, matchCount || 1))))
+    setTryCount(String(numberFromUnknown(selectedNode.config.tryCount, 1)))
+    setTimeoutValue(String(numberFromUnknown(selectedNode.config.timeout, 500)))
+    setThrowError(configToBool(selectedNode.config.throwError))
+  }, [result?.cssSelector, result?.xpath, selectedNode.id])
+
+  const applyPatch: WorkflowNodeConfig = {
+    existsMode: mode,
+    expectedText,
+    textCompare,
+    attributeName,
+    expectedValue,
+    attributeCompare,
+    minCount,
+    tryCount,
+    timeout,
+    throwError,
+  }
+
+  return (
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold text-[var(--color-text-primary)]">元素判断拾取配置</div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">把拾取结果配置成存在、可见、文本、属性或数量判断；满足走真分支，不满足走假分支。</div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant={selector ? 'success' : 'warning'}>{selector ? selectorKindText(findBy) : '未配置'}</Badge>
+          <Badge variant="info">{selectorElementExistsModeLabel(mode)}</Badge>
+        </div>
+      </div>
+
+      <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <div>
+            <div className="text-xs font-medium text-[var(--color-text-secondary)]">判断元素选择器</div>
+            <Input className="mt-2" value={selector} readOnly placeholder="拾取后写入 selector" />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="secondary" onClick={onPickElement} disabled={busy}>
+              <MousePointer2 className="h-3.5 w-3.5" />
+              拾取判断元素
+            </Button>
+            <Button size="sm" variant="primary" onClick={() => void onApplyToNode(applyPatch)} disabled={busy}>
+              <Save className="h-3.5 w-3.5" />
+              回填判断配置
+            </Button>
+          </div>
+          <div className="grid gap-2 text-xs sm:grid-cols-2">
+            <SelectorInfoTile label="标签" value={stringFromUnknown(preview.tagName) || stringFromUnknown(result?.tagName) || '-'} />
+            <SelectorInfoTile label="匹配数量" value={String(matchCount || stringFromUnknown(preview.count) || '-')} />
+            <SelectorInfoTile label="可见性" value={configToBool(preview.visible) ? '可见' : '待运行确认'} />
+            <SelectorInfoTile label="文本" value={stringFromUnknown(preview.text) || stringFromUnknown(result?.text) || '-'} />
+          </div>
+          <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
+            真分支：条件满足继续；假分支：条件不满足、超时或数量不足后继续。开启抛错时假分支前会终止当前运行。
+          </div>
+        </div>
+
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <div className="grid gap-3 md:grid-cols-2">
+            <FormItem label="判断模式">
+              <Select
+                value={mode}
+                onChange={event => setMode(selectorElementExistsModeFromConfig(event.target.value))}
+                options={[
+                  { value: 'exists', label: '元素存在' },
+                  { value: 'visible', label: '元素可见' },
+                  { value: 'text-contains', label: '文本匹配' },
+                  { value: 'attribute-equals', label: '属性匹配' },
+                  { value: 'count-gte', label: '数量大于等于' },
+                ]}
+              />
+            </FormItem>
+            <FormItem label="不满足时抛错">
+              <Select value={throwError ? 'true' : 'false'} onChange={event => setThrowError(event.target.value === 'true')} options={booleanOptions} />
+            </FormItem>
+          </div>
+
+          {mode === 'text-contains' ? (
+            <div className="grid gap-3 md:grid-cols-2">
+              <FormItem label="期望文本">
+                <Input value={expectedText} onChange={event => setExpectedText(event.target.value)} placeholder="包含的文本或正则" />
+              </FormItem>
+              <FormItem label="文本比较">
+                <Select
+                  value={textCompare}
+                  onChange={event => setTextCompare(event.target.value)}
+                  options={[
+                    { value: 'contains', label: '包含' },
+                    { value: 'contains-i', label: '包含（忽略大小写）' },
+                    { value: 'equals', label: '等于' },
+                    { value: 'equals-i', label: '等于（忽略大小写）' },
+                    { value: 'regex', label: '正则匹配' },
+                  ]}
+                />
+              </FormItem>
+            </div>
+          ) : mode === 'attribute-equals' ? (
+            <div className="space-y-3">
+              <div className="grid gap-3 md:grid-cols-2">
+                <FormItem label="属性名">
+                  {attributeOptions.length > 0 ? (
+                    <Select value={attributeName} onChange={event => {
+                      const nextName = event.target.value
+                      setAttributeName(nextName)
+                      setExpectedValue(stringFromUnknown(attributes[nextName]))
+                    }} options={attributeOptions} />
+                  ) : (
+                    <Input value={attributeName} onChange={event => setAttributeName(event.target.value)} placeholder="href / class / data-id" />
+                  )}
+                </FormItem>
+                <FormItem label="属性比较">
+                  <Select
+                    value={attributeCompare}
+                    onChange={event => setAttributeCompare(event.target.value)}
+                    options={[
+                      { value: 'equals', label: '等于' },
+                      { value: 'contains', label: '包含' },
+                      { value: 'contains-i', label: '包含（忽略大小写）' },
+                      { value: 'regex', label: '正则匹配' },
+                    ]}
+                  />
+                </FormItem>
+              </div>
+              <FormItem label="期望属性值">
+                <Input value={expectedValue} onChange={event => setExpectedValue(event.target.value)} placeholder="属性值" />
+              </FormItem>
+            </div>
+          ) : mode === 'count-gte' ? (
+            <FormItem label="最少匹配数量">
+              <Input value={minCount} onChange={event => setMinCount(event.target.value)} placeholder="1" />
+            </FormItem>
+          ) : (
+            <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
+              {mode === 'visible' ? '可见判断会检查 display、visibility、opacity 和元素尺寸。' : '存在判断只要求 selector 至少匹配一个元素。'}
+            </div>
+          )}
+
+          <div className="grid gap-3 md:grid-cols-2">
+            <FormItem label="尝试次数">
+              <Input value={tryCount} onChange={event => setTryCount(event.target.value)} placeholder="1" />
+            </FormItem>
+            <FormItem label="单次超时毫秒">
+              <Input value={timeout} onChange={event => setTimeoutValue(event.target.value)} placeholder="500" />
+            </FormItem>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function SelectorLoopElementsPanel({
+  selectedNode,
+  result,
+  busy,
+  onPickList,
+  onPickAction,
+  onApplyListToNode,
+  onApplyActionToNode,
+}: {
+  selectedNode: WorkflowNode
+  result: ProtoRpaElementSelectorResult | null
+  busy: boolean
+  onPickList: () => void
+  onPickAction: () => void
+  onApplyListToNode: (patch: WorkflowNodeConfig) => void | Promise<void>
+  onApplyActionToNode: (patch: WorkflowNodeConfig) => void | Promise<void>
+}) {
+  const listPreview = recordFromUnknown(selectedNode.config.listPreview)
+  const actionPreview = recordFromUnknown(selectedNode.config.actionPreview)
+  const selector = stringFromUnknown(selectedNode.config.selector)
+  const actionSelector = stringFromUnknown(selectedNode.config.actionElSelector)
+  const findBy = selectorCandidateKind(stringFromUnknown(selectedNode.config.findBy) || 'cssSelector')
+  const listData = recordFromUnknown(result?.listData)
+  const pickedListCount = numberFromUnknown(listData.itemCount, selectorElementExistsMatchCount(result))
+  const [loopId, setLoopId] = useState(stringFromUnknown(selectedNode.config.loopId) || 'items')
+  const [maxLoop, setMaxLoop] = useState(stringFromUnknown(selectedNode.config.maxLoop) || '0')
+  const [reverseLoop, setReverseLoop] = useState(configToBool(selectedNode.config.reverseLoop))
+  const [loadMoreAction, setLoadMoreAction] = useState(stringFromUnknown(selectedNode.config.loadMoreAction) || 'none')
+  const [scrollToBottom, setScrollToBottom] = useState(selectedNode.config.scrollToBottom === undefined ? true : configToBool(selectedNode.config.scrollToBottom))
+  const [actionElMaxWaitTime, setActionElMaxWaitTime] = useState(String(numberFromUnknown(selectedNode.config.actionElMaxWaitTime, 5)))
+  const [actionPageMaxWaitTime, setActionPageMaxWaitTime] = useState(String(numberFromUnknown(selectedNode.config.actionPageMaxWaitTime, 10)))
+
+  useEffect(() => {
+    setLoopId(stringFromUnknown(selectedNode.config.loopId) || 'items')
+    setMaxLoop(stringFromUnknown(selectedNode.config.maxLoop) || '0')
+    setReverseLoop(configToBool(selectedNode.config.reverseLoop))
+    setLoadMoreAction(stringFromUnknown(selectedNode.config.loadMoreAction) || 'none')
+    setScrollToBottom(selectedNode.config.scrollToBottom === undefined ? true : configToBool(selectedNode.config.scrollToBottom))
+    setActionElMaxWaitTime(String(numberFromUnknown(selectedNode.config.actionElMaxWaitTime, 5)))
+    setActionPageMaxWaitTime(String(numberFromUnknown(selectedNode.config.actionPageMaxWaitTime, 10)))
+  }, [selectedNode.id, result?.cssSelector, result?.xpath])
+
+  const loopPatch: WorkflowNodeConfig = {
+    loopId,
+    maxLoop,
+    reverseLoop,
+    loadMoreAction,
+    scrollToBottom,
+    actionElMaxWaitTime,
+    actionPageMaxWaitTime,
+  }
+
+  return (
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold text-[var(--color-text-primary)]">循环元素拾取配置</div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">识别重复列表作为循环项；可额外拾取“加载更多”按钮或使用滚动加载策略。</div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant={selector ? 'success' : 'warning'}>{selector ? selectorKindText(findBy) : '未配置列表'}</Badge>
+          <Badge variant={loadMoreAction === 'click' ? 'info' : 'default'}>{loadMoreAction === 'click' ? '点击加载更多' : loadMoreAction === 'scroll' ? '滚动加载更多' : '无加载更多'}</Badge>
+        </div>
+      </div>
+
+      <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <div>
+            <div className="text-xs font-medium text-[var(--color-text-secondary)]">循环列表 selector</div>
+            <Input className="mt-2" value={selector} readOnly placeholder="识别列表后写入 selector" />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="secondary" onClick={onPickList} disabled={busy}>
+              <Table2 className="h-3.5 w-3.5" />
+              识别循环列表
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => void onApplyListToNode(loopPatch)} disabled={busy}>
+              当前拾取作为循环列表
+            </Button>
+          </div>
+          <div className="grid gap-2 text-xs sm:grid-cols-2">
+            <SelectorInfoTile label="已配置数量" value={String(numberFromUnknown(listPreview.itemCount, 0) || '-')} />
+            <SelectorInfoTile label="当前拾取数量" value={String(pickedListCount || '-')} />
+            <SelectorInfoTile label="Loop ID" value={loopId || '-'} />
+            <SelectorInfoTile label="循环方向" value={reverseLoop ? '反向循环' : '正向循环'} />
+          </div>
+          <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
+            真分支：每次循环会把当前元素作为本轮上下文；假分支：所有元素遍历完成、达到最大循环次数或无更多元素后继续。
+          </div>
+        </div>
+
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <div className="grid gap-3 md:grid-cols-2">
+            <FormItem label="Loop ID">
+              <Input value={loopId} onChange={event => setLoopId(event.target.value)} placeholder="items" />
+            </FormItem>
+            <FormItem label="最大循环次数">
+              <Input value={maxLoop} onChange={event => setMaxLoop(event.target.value)} placeholder="0 表示不限制" />
+            </FormItem>
+          </div>
+          <div className="grid gap-3 md:grid-cols-2">
+            <FormItem label="反向循环">
+              <Select value={reverseLoop ? 'true' : 'false'} onChange={event => setReverseLoop(event.target.value === 'true')} options={booleanOptions} />
+            </FormItem>
+            <FormItem label="加载更多动作">
+              <Select
+                value={loadMoreAction}
+                onChange={event => setLoadMoreAction(event.target.value)}
+                options={[
+                  { value: 'none', label: '无' },
+                  { value: 'scroll', label: '滚动到底部' },
+                  { value: 'click', label: '点击动作元素' },
+                ]}
+              />
+            </FormItem>
+          </div>
+
+          {loadMoreAction === 'click' ? (
+            <div className="space-y-3 rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
+              <div>
+                <div className="text-xs font-medium text-[var(--color-text-secondary)]">加载更多动作 selector</div>
+                <Input className="mt-2" value={actionSelector} readOnly placeholder="拾取后写入 actionElSelector" />
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button size="sm" variant="secondary" onClick={onPickAction} disabled={busy}>
+                  <MousePointer2 className="h-3.5 w-3.5" />
+                  拾取加载更多
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => void onApplyActionToNode(loopPatch)} disabled={busy}>
+                  当前拾取作为加载更多
+                </Button>
+              </div>
+              <div className="text-xs text-[var(--color-text-muted)]">
+                {stringFromUnknown(actionPreview.text) || '点击加载更多适合分页按钮、展开更多、下一页等场景。'}
+              </div>
+            </div>
+          ) : loadMoreAction === 'scroll' ? (
+            <FormItem label="滚动到底部">
+              <Select value={scrollToBottom ? 'true' : 'false'} onChange={event => setScrollToBottom(event.target.value === 'true')} options={booleanOptions} />
+            </FormItem>
+          ) : null}
+
+          <div className="grid gap-3 md:grid-cols-2">
+            <FormItem label="动作元素等待秒">
+              <Input value={actionElMaxWaitTime} onChange={event => setActionElMaxWaitTime(event.target.value)} placeholder="5" />
+            </FormItem>
+            <FormItem label="页面等待秒">
+              <Input value={actionPageMaxWaitTime} onChange={event => setActionPageMaxWaitTime(event.target.value)} placeholder="10" />
+            </FormItem>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function SelectorLinkPanel({
+  selectedNode,
+  result,
+  busy,
+  onPickElement,
+  onApplyToNode,
+}: {
+  selectedNode: WorkflowNode
+  result: ProtoRpaElementSelectorResult | null
+  busy: boolean
+  onPickElement: () => void
+  onApplyToNode: (patch: WorkflowNodeConfig) => void | Promise<void>
+}) {
+  const configuredPreview = recordFromUnknown(selectedNode.config.linkPreview)
+  const candidates = result ? selectorLinkCandidates(result) : []
+  const configuredSelector = stringFromUnknown(selectedNode.config.selector)
+  const [candidateId, setCandidateId] = useState(candidates[0]?.id || 'picked')
+  const [openInNewTab, setOpenInNewTab] = useState(configToBool(selectedNode.config.openInNewTab))
+  const selectedCandidate = candidates.find(item => item.id === candidateId) || candidates[0] || null
+  const findBy = selectorCandidateKind(stringFromUnknown(selectedNode.config.findBy) || 'cssSelector')
+
+  useEffect(() => {
+    const nextCandidates = result ? selectorLinkCandidates(result) : []
+    setCandidateId(nextCandidates[0]?.id || 'picked')
+    setOpenInNewTab(configToBool(selectedNode.config.openInNewTab))
+  }, [result?.cssSelector, result?.xpath, selectedNode.id])
+
+  const applyPatch: WorkflowNodeConfig = {
+    linkCandidateId: candidateId,
+    openInNewTab,
+  }
+
+  return (
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold text-[var(--color-text-primary)]">链接元素拾取配置</div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">支持直接拾取 a[href]，也支持从外层卡片/表格单元格下钻选择内部链接。</div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant={configuredSelector ? 'success' : 'warning'}>{configuredSelector ? selectorKindText(findBy) : '未配置'}</Badge>
+          <Badge variant={selectedCandidate?.source === 'child' ? 'info' : 'default'}>{selectedCandidate?.source === 'child' ? '子级链接' : '当前元素'}</Badge>
+        </div>
+      </div>
+
+      <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <div>
+            <div className="text-xs font-medium text-[var(--color-text-secondary)]">链接 selector</div>
+            <Input className="mt-2" value={configuredSelector} readOnly placeholder="拾取后写入 selector" />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="secondary" onClick={onPickElement} disabled={busy}>
+              <MousePointer2 className="h-3.5 w-3.5" />
+              拾取链接元素
+            </Button>
+            <Button size="sm" variant="primary" onClick={() => void onApplyToNode(applyPatch)} disabled={busy}>
+              <Save className="h-3.5 w-3.5" />
+              回填链接配置
+            </Button>
+          </div>
+          <div className="grid gap-2 text-xs sm:grid-cols-2">
+            <SelectorInfoTile label="已配置 href" value={stringFromUnknown(configuredPreview.href) || '-'} />
+            <SelectorInfoTile label="候选数量" value={String(candidates.length || '-')} />
+            <SelectorInfoTile label="当前文本" value={selectedCandidate?.text || stringFromUnknown(configuredPreview.text) || '-'} />
+            <SelectorInfoTile label="打开方式" value={openInNewTab ? '新标签页' : '当前标签页'} />
+          </div>
+        </div>
+
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <FormItem label="链接候选">
+            {candidates.length > 0 ? (
+              <Select
+                value={selectedCandidate?.id || candidateId}
+                onChange={event => setCandidateId(event.target.value)}
+                options={candidates.map(item => ({ value: item.id, label: item.label }))}
+              />
+            ) : (
+              <Input value="" readOnly placeholder="请先拾取链接或包含链接的元素" />
+            )}
+          </FormItem>
+          <FormItem label="打开方式">
+            <Select
+              value={openInNewTab ? 'true' : 'false'}
+              onChange={event => setOpenInNewTab(event.target.value === 'true')}
+              options={[
+                { value: 'false', label: '当前标签页打开' },
+                { value: 'true', label: '新标签页打开' },
+              ]}
+            />
+          </FormItem>
+          <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3 text-xs leading-5 text-[var(--color-text-muted)]">
+            <div className="font-medium text-[var(--color-text-secondary)]">预览</div>
+            <div className="mt-2 break-all">href：{selectedCandidate?.href || stringFromUnknown(configuredPreview.href) || '-'}</div>
+            <div className="mt-1 break-words">文本：{selectedCandidate?.text || stringFromUnknown(configuredPreview.text) || '-'}</div>
+            <div className="mt-1 break-all">selector：{selectedCandidate?.selector || configuredSelector || '-'}</div>
+          </div>
+          <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
+            如果拾取的是商品卡片、td 或标题容器，请在“链接候选”中选择内部 a[href]，回填后运行时会点击真正的链接元素。
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function SelectorTriggerEventPanel({
+  selectedNode,
+  result,
+  busy,
+  onPickElement,
+  onApplyToNode,
+}: {
+  selectedNode: WorkflowNode
+  result: ProtoRpaElementSelectorResult | null
+  busy: boolean
+  onPickElement: () => void
+  onApplyToNode: (patch: WorkflowNodeConfig) => void | Promise<void>
+}) {
+  const configuredPreview = recordFromUnknown(selectedNode.config.triggerEventPreview)
+  const recommendation = result ? selectorTriggerEventRecommendation(result) : recordFromUnknown(configuredPreview.recommendation)
+  const selector = stringFromUnknown(selectedNode.config.selector)
+  const findBy = selectorCandidateKind(stringFromUnknown(selectedNode.config.findBy) || 'cssSelector')
+  const [eventName, setEventName] = useState(stringFromUnknown(selectedNode.config.eventName) || stringFromUnknown(recommendation.eventName) || 'click')
+  const [eventType, setEventType] = useState(stringFromUnknown(selectedNode.config.eventType) || stringFromUnknown(recommendation.eventType) || 'mouse-event')
+
+  useEffect(() => {
+    const nextRecommendation = result ? selectorTriggerEventRecommendation(result) : recordFromUnknown(configuredPreview.recommendation)
+    setEventName(stringFromUnknown(selectedNode.config.eventName) || stringFromUnknown(nextRecommendation.eventName) || 'click')
+    setEventType(stringFromUnknown(selectedNode.config.eventType) || stringFromUnknown(nextRecommendation.eventType) || 'mouse-event')
+  }, [result?.cssSelector, result?.xpath, selectedNode.id])
+
+  const applyPatch: WorkflowNodeConfig = {
+    eventName,
+    eventType,
+    eventParams: selectorTriggerDefaultParams(eventName),
+  }
+
+  return (
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold text-[var(--color-text-primary)]">触发器事件拾取配置</div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">按元素类型推荐 click、input、change、mouseenter、keydown，并写入事件目标 selector。</div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant={selector ? 'success' : 'warning'}>{selector ? selectorKindText(findBy) : '未配置'}</Badge>
+          <Badge variant="info">{eventName}</Badge>
+        </div>
+      </div>
+
+      <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <div>
+            <div className="text-xs font-medium text-[var(--color-text-secondary)]">事件目标 selector</div>
+            <Input className="mt-2" value={selector} readOnly placeholder="拾取后写入 selector" />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="secondary" onClick={onPickElement} disabled={busy}>
+              <MousePointer2 className="h-3.5 w-3.5" />
+              拾取事件目标
+            </Button>
+            <Button size="sm" variant="primary" onClick={() => void onApplyToNode(applyPatch)} disabled={busy}>
+              <Save className="h-3.5 w-3.5" />
+              回填事件配置
+            </Button>
+          </div>
+          <div className="grid gap-2 text-xs sm:grid-cols-2">
+            <SelectorInfoTile label="标签" value={stringFromUnknown(result?.tagName) || stringFromUnknown(configuredPreview.tagName) || '-'} />
+            <SelectorInfoTile label="推荐事件" value={stringFromUnknown(recommendation.eventName) || '-'} />
+            <SelectorInfoTile label="推荐类型" value={stringFromUnknown(recommendation.eventType) || '-'} />
+            <SelectorInfoTile label="原因" value={stringFromUnknown(recommendation.reason) || '-'} />
+          </div>
+        </div>
+
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <div className="grid gap-3 md:grid-cols-2">
+            <FormItem label="事件名">
+              <Select value={eventName} onChange={event => {
+                const nextName = event.target.value
+                setEventName(nextName)
+                setEventType(selectorTriggerEventTypeForName(nextName))
+              }} options={selectorTriggerEventNameOptions()} />
+            </FormItem>
+            <FormItem label="事件类型">
+              <Select value={eventType} onChange={event => setEventType(event.target.value)} options={[
+                { value: 'mouse-event', label: '鼠标事件' },
+                { value: 'input-event', label: '输入事件' },
+                { value: 'keyboard-event', label: '键盘事件' },
+                { value: 'wheel-event', label: '滚轮事件' },
+                { value: '', label: '普通 Event' },
+              ]} />
+            </FormItem>
+          </div>
+          <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
+            触发事件只派发 DOM Event，不等于真实鼠标点击。如果目标会导航或打开详情页，优先使用“点击元素”或“链接”节点。
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function SelectorSwitchToPanel({
+  selectedNode,
+  result,
+  busy,
+  onPickElement,
+  onApplyToNode,
+}: {
+  selectedNode: WorkflowNode
+  result: ProtoRpaElementSelectorResult | null
+  busy: boolean
+  onPickElement: () => void
+  onApplyToNode: (patch: WorkflowNodeConfig) => void | Promise<void>
+}) {
+  const configuredPreview = recordFromUnknown(selectedNode.config.framePreview)
+  const candidates = result ? selectorFrameCandidates(result) : []
+  const selector = stringFromUnknown(selectedNode.config.selector)
+  const [candidateId, setCandidateId] = useState(candidates[0]?.id || 'picked-frame')
+  const selectedCandidate = candidates.find(item => item.id === candidateId) || candidates[0] || null
+  const framePath = result?.framePath || configArray<ProtoRpaElementSelectorPathSegment>(configuredPreview.framePath)
+
+  useEffect(() => {
+    const nextCandidates = result ? selectorFrameCandidates(result) : []
+    setCandidateId(nextCandidates[0]?.id || 'picked-frame')
+  }, [result?.cssSelector, result?.xpath, selectedNode.id])
+
+  return (
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold text-[var(--color-text-primary)]">切换框架拾取配置</div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">校验 iframe/frame，支持从当前 iframe 或拾取结果的 Frame 路径回填。</div>
+        </div>
+        <Badge variant={selector ? 'success' : 'warning'}>{selector ? 'iframe 已配置' : '未配置'}</Badge>
+      </div>
+
+      <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <div>
+            <div className="text-xs font-medium text-[var(--color-text-secondary)]">iframe selector</div>
+            <Input className="mt-2" value={selector} readOnly placeholder="拾取后写入 selector" />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="secondary" onClick={onPickElement} disabled={busy}>
+              <MousePointer2 className="h-3.5 w-3.5" />
+              拾取 iframe
+            </Button>
+            <Button size="sm" variant="primary" onClick={() => void onApplyToNode({ frameCandidateId: candidateId })} disabled={busy}>
+              <Save className="h-3.5 w-3.5" />
+              回填框架配置
+            </Button>
+          </div>
+          <div className="grid gap-2 text-xs sm:grid-cols-2">
+            <SelectorInfoTile label="当前标签" value={stringFromUnknown(result?.tagName) || '-'} />
+            <SelectorInfoTile label="Frame 层级" value={String(framePath.length)} />
+            <SelectorInfoTile label="候选数量" value={String(candidates.length || '-')} />
+            <SelectorInfoTile label="来源" value={selectedCandidate?.source === 'path' ? 'Frame 路径' : '当前拾取'} />
+          </div>
+        </div>
+
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <FormItem label="iframe 候选">
+            {candidates.length > 0 ? (
+              <Select value={selectedCandidate?.id || candidateId} onChange={event => setCandidateId(event.target.value)} options={candidates.map(item => ({ value: item.id, label: item.label }))} />
+            ) : (
+              <Input value="" readOnly placeholder="请先拾取 iframe 或 iframe 内元素" />
+            )}
+          </FormItem>
+          <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3 text-xs leading-5 text-[var(--color-text-muted)]">
+            <div className="font-medium text-[var(--color-text-secondary)]">Frame 预览</div>
+            <div className="mt-2 break-all">selector：{selectedCandidate?.selector || selector || '-'}</div>
+            <div className="mt-1 break-all">src：{selectedCandidate?.src || stringFromUnknown(configuredPreview.src) || '-'}</div>
+            <div className="mt-1 break-all">frameUrl：{selectedCandidate?.frameUrl || stringFromUnknown(configuredPreview.frameUrl) || '-'}</div>
+          </div>
+          <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
+            如果你已经在 iframe 内部拾取了元素，可以选择 Frame 路径候选；如果页面跨域导致无法进入 iframe，请先拾取 iframe 标签本身。
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function SelectorUploadFilePanel({
+  selectedNode,
+  result,
+  busy,
+  onPickElement,
+  onApplyToNode,
+}: {
+  selectedNode: WorkflowNode
+  result: ProtoRpaElementSelectorResult | null
+  busy: boolean
+  onPickElement: () => void
+  onApplyToNode: (patch: WorkflowNodeConfig) => void | Promise<void>
+}) {
+  const configuredPreview = recordFromUnknown(selectedNode.config.uploadPreview)
+  const candidates = result ? selectorUploadCandidates(result) : []
+  const selector = stringFromUnknown(selectedNode.config.selector)
+  const [candidateId, setCandidateId] = useState(candidates[0]?.id || 'picked-file')
+  const selectedCandidate = candidates.find(item => item.id === candidateId) || candidates[0] || null
+
+  useEffect(() => {
+    const nextCandidates = result ? selectorUploadCandidates(result) : []
+    setCandidateId(nextCandidates[0]?.id || 'picked-file')
+  }, [result?.cssSelector, result?.xpath, selectedNode.id])
+
+  return (
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold text-[var(--color-text-primary)]">上传文件控件拾取配置</div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">校验 input[type=file]，支持从父容器下钻到子级文件 input。</div>
+        </div>
+        <Badge variant={selector ? 'success' : 'warning'}>{selector ? '已配置' : '未配置'}</Badge>
+      </div>
+
+      <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <div>
+            <div className="text-xs font-medium text-[var(--color-text-secondary)]">上传控件 selector</div>
+            <Input className="mt-2" value={selector} readOnly placeholder="拾取后写入 selector" />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="secondary" onClick={onPickElement} disabled={busy}>
+              <MousePointer2 className="h-3.5 w-3.5" />
+              拾取上传控件
+            </Button>
+            <Button size="sm" variant="primary" onClick={() => void onApplyToNode({ uploadCandidateId: candidateId })} disabled={busy}>
+              <Save className="h-3.5 w-3.5" />
+              回填上传配置
+            </Button>
+          </div>
+          <div className="grid gap-2 text-xs sm:grid-cols-2">
+            <SelectorInfoTile label="候选数量" value={String(candidates.length || '-')} />
+            <SelectorInfoTile label="accept" value={selectedCandidate?.accept || stringFromUnknown(configuredPreview.accept) || '-'} />
+            <SelectorInfoTile label="multiple" value={String(selectedCandidate?.multiple ?? configToBool(configuredPreview.multiple))} />
+            <SelectorInfoTile label="隐藏控件" value={String(selectedCandidate?.hidden ?? configToBool(configuredPreview.hidden))} />
+          </div>
+        </div>
+
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <FormItem label="上传控件候选">
+            {candidates.length > 0 ? (
+              <Select value={selectedCandidate?.id || candidateId} onChange={event => setCandidateId(event.target.value)} options={candidates.map(item => ({ value: item.id, label: item.label }))} />
+            ) : (
+              <Input value="" readOnly placeholder="请先拾取 input[type=file] 或包含它的容器" />
+            )}
+          </FormItem>
+          <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3 text-xs leading-5 text-[var(--color-text-muted)]">
+            <div className="font-medium text-[var(--color-text-secondary)]">预览</div>
+            <div className="mt-2 break-all">selector：{selectedCandidate?.selector || selector || '-'}</div>
+            <div className="mt-1">accept：{selectedCandidate?.accept || stringFromUnknown(configuredPreview.accept) || '-'}</div>
+            <div className="mt-1">multiple：{String(selectedCandidate?.multiple ?? configToBool(configuredPreview.multiple))}</div>
+          </div>
+          <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
+            如果页面只有 label 或按钮代理上传，优先拾取它内部或关联的真实 input[type=file]。当前运行器会查找目标本身或目标内部的 file input。
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function SelectorHoverElementPanel({
+  selectedNode,
+  result,
+  busy,
+  onPickElement,
+  onApplyToNode,
+}: {
+  selectedNode: WorkflowNode
+  result: ProtoRpaElementSelectorResult | null
+  busy: boolean
+  onPickElement: () => void
+  onApplyToNode: (patch: WorkflowNodeConfig) => void | Promise<void>
+}) {
+  const selector = stringFromUnknown(selectedNode.config.selector)
+  const waitAfterSelector = stringFromUnknown(selectedNode.config.waitAfterSelector)
+  const [writeTarget, setWriteTarget] = useState<'target' | 'wait-after'>('target')
+  const [waitAfterTimeout, setWaitAfterTimeout] = useState(String(numberFromUnknown(selectedNode.config.waitAfterTimeout, 3000)))
+  const [waitAfterRequired, setWaitAfterRequired] = useState(selectedNode.config.waitAfterRequired === undefined ? true : configToBool(selectedNode.config.waitAfterRequired))
+  const attributes = result?.attributes || {}
+  const role = stringFromUnknown(attributes.role)
+  const hasPopup = stringFromUnknown(attributes['aria-haspopup'])
+
+  useEffect(() => {
+    setWaitAfterTimeout(String(numberFromUnknown(selectedNode.config.waitAfterTimeout, 3000)))
+    setWaitAfterRequired(selectedNode.config.waitAfterRequired === undefined ? true : configToBool(selectedNode.config.waitAfterRequired))
+  }, [selectedNode.id, result?.cssSelector, result?.xpath])
+
+  return (
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold text-[var(--color-text-primary)]">悬停元素拾取配置</div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">可分别回填悬停目标，以及悬停后应等待出现的菜单、弹层或 tooltip。</div>
+        </div>
+        <Badge variant={waitAfterSelector ? 'info' : selector ? 'success' : 'warning'}>{waitAfterSelector ? '含等待元素' : selector ? '已配置目标' : '未配置'}</Badge>
+      </div>
+
+      <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <SelectorInfoTile label="悬停目标" value={selector || '-'} />
+          <SelectorInfoTile label="等待元素" value={waitAfterSelector || '-'} />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="secondary" onClick={onPickElement} disabled={busy}>
+              <MousePointer2 className="h-3.5 w-3.5" />
+              开始拾取
+            </Button>
+            <Button size="sm" variant="primary" onClick={() => void onApplyToNode({ hoverWriteTarget: writeTarget, waitAfterTimeout, waitAfterRequired })} disabled={busy}>
+              <Save className="h-3.5 w-3.5" />
+              回填悬停配置
+            </Button>
+          </div>
+          <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
+            {hasPopup || role.includes('menu') ? '当前元素像菜单/弹层触发器，建议回填为悬停目标后，再拾取弹出的面板作为等待元素。' : '如果悬停后会出现下拉菜单或提示层，请先回填悬停目标，再在页面弹出后拾取等待元素。'}
+          </div>
+        </div>
+
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <FormItem label="本次回填到">
+            <Select value={writeTarget} onChange={event => setWriteTarget(event.target.value as 'target' | 'wait-after')} options={[
+              { value: 'target', label: '悬停目标 selector' },
+              { value: 'wait-after', label: '悬停后等待元素' },
+            ]} />
+          </FormItem>
+          <div className="grid gap-3 md:grid-cols-2">
+            <FormItem label="等待超时毫秒">
+              <Input value={waitAfterTimeout} onChange={event => setWaitAfterTimeout(event.target.value)} />
+            </FormItem>
+            <FormItem label="等待失败终止">
+              <Select value={waitAfterRequired ? 'true' : 'false'} onChange={event => setWaitAfterRequired(event.target.value === 'true')} options={booleanOptions} />
+            </FormItem>
+          </div>
+          <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3 text-xs leading-5 text-[var(--color-text-muted)]">
+            <div className="font-medium text-[var(--color-text-secondary)]">当前拾取预览</div>
+            <div className="mt-2 break-all">selector：{result?.cssSelector || result?.xpath || '-'}</div>
+            <div className="mt-1">标签：{result?.tagName || '-'}</div>
+            <div className="mt-1 break-words">文本：{result?.text || '-'}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function SelectorSaveAssetsPanel({
+  selectedNode,
+  result,
+  busy,
+  onPickElement,
+  onApplyToNode,
+}: {
+  selectedNode: WorkflowNode
+  result: ProtoRpaElementSelectorResult | null
+  busy: boolean
+  onPickElement: () => void
+  onApplyToNode: (patch: WorkflowNodeConfig) => void | Promise<void>
+}) {
+  const configuredPreview = recordFromUnknown(selectedNode.config.resourcePreview)
+  const candidates = result ? selectorResourceCandidates(result) : []
+  const selector = stringFromUnknown(selectedNode.config.selector)
+  const [candidateId, setCandidateId] = useState(candidates[0]?.id || 'picked-resource')
+  const selectedCandidate = candidates.find(item => item.id === candidateId) || candidates[0] || null
+
+  useEffect(() => {
+    const nextCandidates = result ? selectorResourceCandidates(result) : []
+    setCandidateId(nextCandidates[0]?.id || 'picked-resource')
+  }, [result?.cssSelector, result?.xpath, selectedNode.id])
+
+  return (
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold text-[var(--color-text-primary)]">保存资源拾取配置</div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">识别图片、链接、视频、source 和 background-image 资源，并回填资源元素 selector。</div>
+        </div>
+        <Badge variant={selector ? 'success' : 'warning'}>{selector ? '已配置' : '未配置'}</Badge>
+      </div>
+
+      <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <SelectorInfoTile label="资源 selector" value={selector || '-'} />
+          <SelectorInfoTile label="候选数量" value={String(candidates.length || '-')} />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="secondary" onClick={onPickElement} disabled={busy}>
+              <MousePointer2 className="h-3.5 w-3.5" />
+              拾取资源元素
+            </Button>
+            <Button size="sm" variant="primary" onClick={() => void onApplyToNode({ resourceCandidateId: candidateId })} disabled={busy}>
+              <Save className="h-3.5 w-3.5" />
+              回填资源配置
+            </Button>
+          </div>
+        </div>
+
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <FormItem label="资源候选">
+            {candidates.length > 0 ? (
+              <Select value={selectedCandidate?.id || candidateId} onChange={event => setCandidateId(event.target.value)} options={candidates.map(item => ({ value: item.id, label: item.label }))} />
+            ) : (
+              <Input value="" readOnly placeholder="请先拾取资源元素或包含资源的容器" />
+            )}
+          </FormItem>
+          <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3 text-xs leading-5 text-[var(--color-text-muted)]">
+            <div className="font-medium text-[var(--color-text-secondary)]">资源预览</div>
+            <div className="mt-2 break-all">url：{selectedCandidate?.url || stringFromUnknown(configuredPreview.url) || '-'}</div>
+            <div className="mt-1">类型：{selectedCandidate?.resourceKind || stringFromUnknown(configuredPreview.kind) || '-'}</div>
+            <div className="mt-1 break-all">selector：{selectedCandidate?.selector || selector || '-'}</div>
+          </div>
+          <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
+            如果拾取的是商品卡片或图片容器，请在候选里选择内部 img/source/a 资源；背景图会从 style 的 background-image 中识别。
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function SelectorPressKeyPanel({
+  selectedNode,
+  result,
+  busy,
+  onPickElement,
+  onApplyToNode,
+}: {
+  selectedNode: WorkflowNode
+  result: ProtoRpaElementSelectorResult | null
+  busy: boolean
+  onPickElement: () => void
+  onApplyToNode: (patch: WorkflowNodeConfig) => void | Promise<void>
+}) {
+  const preview = result ? selectorPressKeyPreview(result) : recordFromUnknown(selectedNode.config.pressKeyPreview)
+  const selector = stringFromUnknown(selectedNode.config.selector)
+  const [keys, setKeys] = useState(stringFromUnknown(selectedNode.config.keys) || 'Enter')
+  const [action, setAction] = useState(stringFromUnknown(selectedNode.config.action) || 'press-key')
+
+  useEffect(() => {
+    setKeys(stringFromUnknown(selectedNode.config.keys) || 'Enter')
+    setAction(stringFromUnknown(selectedNode.config.action) || 'press-key')
+  }, [selectedNode.id, result?.cssSelector, result?.xpath])
+
+  return (
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold text-[var(--color-text-primary)]">按键目标拾取配置</div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">识别输入框、textarea、contenteditable、按钮等可聚焦元素，并回填按键目标 selector。</div>
+        </div>
+        <Badge variant={configToBool(preview.focusable) ? 'success' : 'warning'}>{configToBool(preview.focusable) ? '可聚焦' : '可能不可聚焦'}</Badge>
+      </div>
+      <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <SelectorInfoTile label="目标 selector" value={selector || '-'} />
+          <SelectorInfoTile label="元素类型" value={stringFromUnknown(preview.kind) || '-'} />
+          <SelectorInfoTile label="建议" value={stringFromUnknown(preview.suggestion) || '-'} />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="secondary" onClick={onPickElement} disabled={busy}>
+              <MousePointer2 className="h-3.5 w-3.5" />
+              拾取按键目标
+            </Button>
+            <Button size="sm" variant="primary" onClick={() => void onApplyToNode({ keys, action })} disabled={busy}>
+              <Save className="h-3.5 w-3.5" />
+              回填按键配置
+            </Button>
+          </div>
+        </div>
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <div className="grid gap-3 md:grid-cols-2">
+            <FormItem label="动作">
+              <Select value={action} onChange={event => setAction(event.target.value)} options={[
+                { value: 'press-key', label: '按单个键' },
+                { value: 'multiple-keys', label: '按组合/多个键' },
+              ]} />
+            </FormItem>
+            <FormItem label="按键">
+              <Input value={keys} onChange={event => setKeys(event.target.value)} placeholder="Enter / Ctrl+A" />
+            </FormItem>
+          </div>
+          <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
+            运行时会先 focus 目标元素再发送按键。若目标是自定义组件外壳，建议拾取内部 input/textarea/contenteditable。
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function SelectorLoopDataPanel({
+  selectedNode,
+  result,
+  busy,
+  onPickList,
+  onApplyToNode,
+}: {
+  selectedNode: WorkflowNode
+  result: ProtoRpaElementSelectorResult | null
+  busy: boolean
+  onPickList: () => void
+  onApplyToNode: (patch: WorkflowNodeConfig) => void | Promise<void>
+}) {
+  const preview = recordFromUnknown(selectedNode.config.elementLoopPreview)
+  const selector = stringFromUnknown(selectedNode.config.elementSelector)
+  const listData = recordFromUnknown(result?.listData)
+  const pickedCount = numberFromUnknown(listData.itemCount, selectorElementExistsMatchCount(result))
+  const [loopId, setLoopId] = useState(stringFromUnknown(selectedNode.config.loopId) || 'items')
+  const [maxLoop, setMaxLoop] = useState(stringFromUnknown(selectedNode.config.maxLoop) || '0')
+  const [reverseLoop, setReverseLoop] = useState(configToBool(selectedNode.config.reverseLoop))
+
+  useEffect(() => {
+    setLoopId(stringFromUnknown(selectedNode.config.loopId) || 'items')
+    setMaxLoop(stringFromUnknown(selectedNode.config.maxLoop) || '0')
+    setReverseLoop(configToBool(selectedNode.config.reverseLoop))
+  }, [selectedNode.id, result?.cssSelector, result?.xpath])
+
+  return (
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold text-[var(--color-text-primary)]">循环数据元素拾取配置</div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">把列表识别结果写入 loopThrough=elements，用页面元素作为循环数据源。</div>
+        </div>
+        <Badge variant={selector ? 'success' : 'warning'}>{selector ? '元素循环' : '未配置'}</Badge>
+      </div>
+      <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <SelectorInfoTile label="元素 selector" value={selector || '-'} />
+          <SelectorInfoTile label="已配置数量" value={String(numberFromUnknown(preview.itemCount, 0) || '-')} />
+          <SelectorInfoTile label="当前拾取数量" value={String(pickedCount || '-')} />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="secondary" onClick={onPickList} disabled={busy}>
+              <Table2 className="h-3.5 w-3.5" />
+              识别元素列表
+            </Button>
+            <Button size="sm" variant="primary" onClick={() => void onApplyToNode({ loopId, maxLoop, reverseLoop })} disabled={busy}>
+              <Save className="h-3.5 w-3.5" />
+              回填元素循环
+            </Button>
+          </div>
+          <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
+            运行时每轮会把当前元素作为循环上下文。后续与获取内容、点击元素配合时，可基于当前行/当前元素提取子内容。
+          </div>
+        </div>
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <div className="grid gap-3 md:grid-cols-2">
+            <FormItem label="Loop ID">
+              <Input value={loopId} onChange={event => setLoopId(event.target.value)} />
+            </FormItem>
+            <FormItem label="最大循环次数">
+              <Input value={maxLoop} onChange={event => setMaxLoop(event.target.value)} placeholder="0 表示不限制" />
+            </FormItem>
+          </div>
+          <FormItem label="反向循环">
+            <Select value={reverseLoop ? 'true' : 'false'} onChange={event => setReverseLoop(event.target.value === 'true')} options={booleanOptions} />
+          </FormItem>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function SelectorScreenshotPanel({
+  selectedNode,
+  result,
+  busy,
+  onPickElement,
+  onApplyToNode,
+}: {
+  selectedNode: WorkflowNode
+  result: ProtoRpaElementSelectorResult | null
+  busy: boolean
+  onPickElement: () => void
+  onApplyToNode: (patch: WorkflowNodeConfig) => void | Promise<void>
+}) {
+  const preview = result ? selectorElementExistsPreview(result) : recordFromUnknown(selectedNode.config.screenshotPreview)
+  const [mode, setMode] = useState(configToBool(selectedNode.config.fullPage) ? 'full-page' : 'element')
+  return (
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold text-[var(--color-text-primary)]">截图范围拾取配置</div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">支持全页截图和元素截图，元素模式会回填 selector 并保存尺寸预览。</div>
+        </div>
+        <Badge variant={mode === 'full-page' ? 'info' : 'success'}>{mode === 'full-page' ? '全页截图' : '元素截图'}</Badge>
+      </div>
+      <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <SelectorInfoTile label="元素 selector" value={stringFromUnknown(selectedNode.config.selector) || '-'} />
+          <SelectorInfoTile label="元素尺寸" value={`${numberFromUnknown(recordFromUnknown(result?.boundingRect || {}).width, numberFromUnknown(recordFromUnknown(preview.boundingRect).width, 0)) || '-'} x ${numberFromUnknown(recordFromUnknown(result?.boundingRect || {}).height, numberFromUnknown(recordFromUnknown(preview.boundingRect).height, 0)) || '-'}`} />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="secondary" onClick={onPickElement} disabled={busy || mode === 'full-page'}>
+              <MousePointer2 className="h-3.5 w-3.5" />
+              拾取截图元素
+            </Button>
+            <Button size="sm" variant="primary" onClick={() => void onApplyToNode({ screenshotMode: mode })} disabled={busy}>
+              <Save className="h-3.5 w-3.5" />
+              回填截图配置
+            </Button>
+          </div>
+        </div>
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <FormItem label="截图模式">
+            <Select value={mode} onChange={event => setMode(event.target.value)} options={[
+              { value: 'element', label: '元素截图' },
+              { value: 'full-page', label: '全页截图' },
+            ]} />
+          </FormItem>
+          <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
+            元素截图适合验证码区域、商品图、表格区域；全页截图不需要 selector，会截取当前页面完整高度。
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function SelectorCreateElementPanel({
+  selectedNode,
+  result,
+  busy,
+  onPickElement,
+  onApplyToNode,
+}: {
+  selectedNode: WorkflowNode
+  result: ProtoRpaElementSelectorResult | null
+  busy: boolean
+  onPickElement: () => void
+  onApplyToNode: (patch: WorkflowNodeConfig) => void | Promise<void>
+}) {
+  const preview = result ? selectorElementExistsPreview(result) : recordFromUnknown(selectedNode.config.createElementPreview)
+  const selector = stringFromUnknown(selectedNode.config.selector)
+  const [insertAt, setInsertAt] = useState(stringFromUnknown(selectedNode.config.insertAt) || 'after')
+  useEffect(() => {
+    setInsertAt(stringFromUnknown(selectedNode.config.insertAt) || 'after')
+  }, [selectedNode.id, result?.cssSelector, result?.xpath])
+  return (
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold text-[var(--color-text-primary)]">创建元素插入锚点拾取配置</div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">拾取要插入前后、替换或作为相邻节点的目标元素，并保存稳定性预览。</div>
+        </div>
+        <Badge variant={selector ? 'success' : 'warning'}>{selector ? '已配置锚点' : '未配置'}</Badge>
+      </div>
+      <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <SelectorInfoTile label="锚点 selector" value={selector || '-'} />
+          <SelectorInfoTile label="标签" value={stringFromUnknown(preview.tagName) || '-'} />
+          <SelectorInfoTile label="匹配数量" value={String(numberFromUnknown(preview.count, 0) || '-')} />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="secondary" onClick={onPickElement} disabled={busy}>
+              <MousePointer2 className="h-3.5 w-3.5" />
+              拾取插入锚点
+            </Button>
+            <Button size="sm" variant="primary" onClick={() => void onApplyToNode({ insertAt })} disabled={busy}>
+              <Save className="h-3.5 w-3.5" />
+              回填创建元素配置
+            </Button>
+          </div>
+        </div>
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <FormItem label="插入方式">
+            <Select value={insertAt} onChange={event => setInsertAt(event.target.value)} options={[
+              { value: 'before', label: '插入到目标前' },
+              { value: 'after', label: '插入到目标后' },
+              { value: 'prev-sibling', label: '作为前一个兄弟节点' },
+              { value: 'next-sibling', label: '作为后一个兄弟节点' },
+              { value: 'replace', label: '替换目标元素' },
+            ]} />
+          </FormItem>
+          <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
+            如果匹配数量大于 1，运行时可能插入到第一个匹配元素附近；建议优先选择唯一稳定的 id、data-testid 或结构清晰的锚点。
+          </div>
+        </div>
       </div>
     </div>
   )
@@ -16679,10 +19974,15 @@ function selectorElementValueFallbackLabel(value: string): string {
   if (normalized.startsWith('attr:')) return selectorElementAttributeName(normalized)
   const labels: Record<string, string> = {
     text: '文本 text',
+    innerText: 'innerText',
+    textContent: 'textContent',
     attributes: '全部属性对象',
+    allAttributes: '全部属性对象',
     object: '完整元素对象',
-    html: '外层 HTML',
-    innerHtml: '内部 HTML',
+    html: '外层 HTML outerHTML',
+    outerHTML: '外层 HTML outerHTML',
+    innerHtml: '内部 HTML innerHTML',
+    innerHTML: '内部 HTML innerHTML',
     cssSelector: 'CSS Selector',
     xpath: 'XPath',
   }
@@ -16691,7 +19991,7 @@ function selectorElementValueFallbackLabel(value: string): string {
 
 function normalizeSelectorElementValue(value: unknown, attributes: Record<string, unknown> = {}, fallbackAttribute = ''): string {
   const raw = stringFromUnknown(value).trim()
-  const directValues = new Set(['text', 'html', 'innerHtml', 'object', 'attributes', 'cssSelector', 'xpath'])
+  const directValues = new Set(['text', 'innerText', 'textContent', 'html', 'outerHTML', 'innerHtml', 'innerHTML', 'object', 'attributes', 'allAttributes', 'cssSelector', 'xpath'])
   if (raw.startsWith('child:')) return raw
   if (directValues.has(raw)) return raw
   if (raw.startsWith('attr:') && raw.slice(5).trim()) return `attr:${raw.slice(5).trim()}`
@@ -16723,6 +20023,16 @@ function defaultSelectorElementValues(result: ProtoRpaElementSelectorResult | nu
   return [firstAttribute ? `attr:${firstAttribute}` : 'text']
 }
 
+function attributeNodeConfiguredElementValues(node: WorkflowNode, attributes: Record<string, unknown>): string[] {
+  const elementValues = configArray<string>(node.config.elementValues).filter(value => stringFromUnknown(value))
+  if (elementValues.length > 0) return normalizeSelectorElementValues(elementValues, attributes)
+  const elementValue = stringFromUnknown(node.config.elementValue)
+  if (elementValue) return normalizeSelectorElementValues(elementValue, attributes)
+  const attributeName = stringFromUnknown(node.config.attributeName)
+  if (attributeName) return normalizeSelectorElementValues(attributeName, attributes, attributeName)
+  return []
+}
+
 function selectorElementValuePreview(value: string, attributes: Record<string, unknown>, result?: ProtoRpaElementSelectorResult | null): string {
   const normalized = normalizeSelectorElementValue(value, attributes)
   const savedPreview = stringFromUnknown(attributes[normalized])
@@ -16732,15 +20042,17 @@ function selectorElementValuePreview(value: string, attributes: Record<string, u
   }
   if (normalized.startsWith('attr:')) return stringFromUnknown(attributes[selectorElementAttributeName(normalized)])
   if (normalized === 'text') return stringFromUnknown(result?.text) || savedPreview
-  if (normalized === 'attributes') return savedPreview || selectorPreviewText(attributes)
+  if (normalized === 'innerText') return stringFromUnknown(attributes.innerText) || stringFromUnknown(result?.text) || savedPreview
+  if (normalized === 'textContent') return stringFromUnknown(attributes.textContent) || stringFromUnknown(result?.text) || savedPreview
+  if (normalized === 'attributes' || normalized === 'allAttributes') return savedPreview || selectorPreviewText(attributes)
   if (normalized === 'object') {
     if (savedPreview) return savedPreview
     const tagName = stringFromUnknown(result?.tagName) || 'element'
     const text = stringFromUnknown(result?.text)
     return text ? `${tagName}: ${text}` : tagName
   }
-  if (normalized === 'html') return stringFromUnknown(result?.listData?.elementHtml) || savedPreview || stringFromUnknown(attributes.outerHTML)
-  if (normalized === 'innerHtml') return stringFromUnknown(result?.listData?.elementInnerHtml) || savedPreview || stringFromUnknown(attributes.innerHTML)
+  if (normalized === 'html' || normalized === 'outerHTML') return stringFromUnknown(result?.listData?.elementHtml) || savedPreview || stringFromUnknown(attributes.outerHTML)
+  if (normalized === 'innerHtml' || normalized === 'innerHTML') return stringFromUnknown(result?.listData?.elementInnerHtml) || savedPreview || stringFromUnknown(attributes.innerHTML)
   if (normalized === 'cssSelector') return stringFromUnknown(result?.cssSelector) || savedPreview
   if (normalized === 'xpath') return stringFromUnknown(result?.xpath) || savedPreview
   return stringFromUnknown(attributes[normalized])
@@ -16795,16 +20107,18 @@ function selectorPreviewText(value: unknown): string {
 function selectorElementValueOptions(attributes: Record<string, unknown>, currentValues: unknown = [], result?: ProtoRpaElementSelectorResult | null): SelectorAttributeValueOption[] {
   const options: SelectorAttributeValueOption[] = [
     { value: 'text', label: '文本 text', preview: selectorElementValuePreview('text', attributes, result) },
+    { value: 'innerText', label: 'innerText', preview: selectorElementValuePreview('innerText', attributes, result) },
+    { value: 'textContent', label: 'textContent', preview: selectorElementValuePreview('textContent', attributes, result) },
     { value: 'attributes', label: '全部属性对象', preview: selectorElementValuePreview('attributes', attributes, result) },
     { value: 'object', label: '完整元素对象', preview: selectorElementValuePreview('object', attributes, result) },
-    { value: 'html', label: '外层 HTML', preview: selectorElementValuePreview('html', attributes, result) },
-    { value: 'innerHtml', label: '内部 HTML', preview: selectorElementValuePreview('innerHtml', attributes, result) },
+    { value: 'html', label: '外层 HTML outerHTML', preview: selectorElementValuePreview('html', attributes, result) },
+    { value: 'innerHtml', label: '内部 HTML innerHTML', preview: selectorElementValuePreview('innerHtml', attributes, result) },
     { value: 'cssSelector', label: 'CSS Selector', preview: selectorElementValuePreview('cssSelector', attributes, result) },
     { value: 'xpath', label: 'XPath', preview: selectorElementValuePreview('xpath', attributes, result) },
   ]
   const seen = new Set(options.map(option => option.value))
   Object.entries(attributes).forEach(([name, value]) => {
-    const key = name.startsWith('attr:') || name.startsWith('child:') || ['text', 'attributes', 'object', 'html', 'innerHtml', 'cssSelector', 'xpath'].includes(name)
+    const key = name.startsWith('attr:') || name.startsWith('child:') || ['text', 'innerText', 'textContent', 'attributes', 'allAttributes', 'object', 'html', 'outerHTML', 'innerHtml', 'innerHTML', 'cssSelector', 'xpath'].includes(name)
       ? name
       : `attr:${name}`
     if (!name || seen.has(key)) return
@@ -17024,6 +20338,699 @@ function clickNodeListSelector(node: WorkflowNode | null): { selector: string; k
   return {
     selector,
     kind: selectorCandidateKind(stringFromUnknown(node.config.itemFindBy) || 'cssSelector'),
+  }
+}
+
+function selectorFormMetadata(result: ProtoRpaElementSelectorResult | null): Record<string, unknown> {
+  if (!result) return {}
+  return recordFromUnknown(recordFromUnknown(result.listData).form)
+}
+
+function selectorFormMetaText(meta: Record<string, unknown>, key: string): string {
+  return stringFromUnknown(meta[key])
+}
+
+function selectorFormControlTypeFromConfig(value: unknown): SelectorFormControlType {
+  const text = stringFromUnknown(value).trim()
+  if (text === 'select' || text === 'checkbox' || text === 'radio') return text
+  return 'text-field'
+}
+
+function selectorFormControlType(result: ProtoRpaElementSelectorResult | null, fallback: SelectorFormControlType = 'text-field'): SelectorFormControlType {
+  const meta = result ? selectorFormMetadata(result) : {}
+  const suggested = selectorFormControlTypeFromConfig(meta.suggestedType)
+  if (suggested !== 'text-field') return suggested
+  const tagName = (selectorFormMetaText(meta, 'tagName') || stringFromUnknown(result?.tagName)).toLowerCase()
+  const inputType = selectorFormMetaText(meta, 'inputType').toLowerCase()
+  const role = selectorFormMetaText(meta, 'role').toLowerCase()
+  if (tagName === 'select' || role === 'combobox') return 'select'
+  if (inputType === 'checkbox' || role === 'checkbox') return 'checkbox'
+  if (inputType === 'radio' || role === 'radio') return 'radio'
+  if (tagName === 'textarea' || tagName === 'input' || configToBool(meta.contentEditable)) return 'text-field'
+  return fallback
+}
+
+function selectorFormIsControl(meta: Record<string, unknown>, result: ProtoRpaElementSelectorResult | null): boolean {
+  if (configToBool(meta.isFormControl)) return true
+  const tagName = (selectorFormMetaText(meta, 'tagName') || stringFromUnknown(result?.tagName)).toLowerCase()
+  return ['input', 'select', 'textarea', 'button'].includes(tagName) || configToBool(meta.contentEditable)
+}
+
+function selectorFormIsEditable(meta: Record<string, unknown>): boolean {
+  if (Object.keys(meta).length === 0) return true
+  return !configToBool(meta.disabled) && !configToBool(meta.readOnly)
+}
+
+function selectorFormChecked(meta: Record<string, unknown>): boolean {
+  return configToBool(meta.checked)
+}
+
+function selectorFormCurrentValue(meta: Record<string, unknown>, result: ProtoRpaElementSelectorResult | null): unknown {
+  if (Object.prototype.hasOwnProperty.call(meta, 'currentValue')) return meta.currentValue
+  if (Object.prototype.hasOwnProperty.call(meta, 'checked')) return configToBool(meta.checked)
+  return result?.text || ''
+}
+
+function selectorFormSuggestedValue(meta: Record<string, unknown>): string {
+  const current = selectorFormCurrentValue(meta, null)
+  return typeof current === 'boolean' ? '' : stringFromUnknown(current)
+}
+
+function selectorFormDefaultDataColumn(result: ProtoRpaElementSelectorResult): string {
+  const meta = selectorFormMetadata(result)
+  return normalizeSelectorListId(selectorFormMetaText(meta, 'name') || selectorFormMetaText(meta, 'placeholder') || selectorFormMetaText(meta, 'labelText') || 'formValue') || 'formValue'
+}
+
+function normalizeFormSelectOptionBy(value: unknown): 'value' | 'text' | 'first' | 'last' | 'position' {
+  const text = stringFromUnknown(value).trim()
+  if (text === 'text') return 'text'
+  if (text === 'first' || text === 'first-option') return 'first'
+  if (text === 'last' || text === 'last-option') return 'last'
+  if (text === 'position' || text === 'custom-position') return 'position'
+  return 'value'
+}
+
+function selectorFormOptions(meta: Record<string, unknown>): Array<{ index: number; value: string; text: string; selected: boolean; disabled: boolean }> {
+  return arrayFromUnknown(meta.options).map((item, index) => {
+    const record = recordFromUnknown(item)
+    return {
+      index: numberFromUnknown(record.index, index + 1),
+      value: stringFromUnknown(record.value),
+      text: stringFromUnknown(record.text),
+      selected: configToBool(record.selected),
+      disabled: configToBool(record.disabled),
+    }
+  })
+}
+
+function selectorFormStatusText(meta: Record<string, unknown>, result: ProtoRpaElementSelectorResult | null): string {
+  if (!result) return '请先在实例页面拾取一个表单控件；也可以回填最近一次拾取结果。'
+  if (!selectorFormIsControl(meta, result)) return '当前元素不一定是表单控件；如果页面使用自定义组件，可以先回填 selector，再用触发器事件或点击元素配合。'
+  const tagName = selectorFormMetaText(meta, 'tagName') || stringFromUnknown(result.tagName)
+  const type = selectorFormMetaText(meta, 'inputType') || selectorFormControlType(result)
+  const state = selectorFormIsEditable(meta) ? '可编辑' : '禁用或只读'
+  return `已识别 ${tagName}${type ? ` / ${type}` : ''}，当前状态：${state}。`
+}
+
+function selectorScrollMetadata(result: ProtoRpaElementSelectorResult | null): Record<string, unknown> {
+  if (!result) return {}
+  return recordFromUnknown(recordFromUnknown(result.listData).scroll)
+}
+
+function selectorScrollTargetModeFromConfig(value: unknown): SelectorScrollTargetMode {
+  const text = stringFromUnknown(value).trim()
+  if (text === 'picked' || text === 'nearest-parent' || text === 'page') return text
+  if (text === 'element') return 'picked'
+  return 'page'
+}
+
+function selectorScrollSelectedInfo(meta: Record<string, unknown>): Record<string, unknown> {
+  return recordFromUnknown(meta.selected)
+}
+
+function selectorScrollNearestScrollableFromMeta(meta: Record<string, unknown>): Record<string, unknown> {
+  return recordFromUnknown(meta.nearestScrollable)
+}
+
+function selectorScrollNearestScrollable(result: ProtoRpaElementSelectorResult): Record<string, unknown> {
+  return selectorScrollNearestScrollableFromMeta(selectorScrollMetadata(result))
+}
+
+function selectorScrollPageInfo(meta: Record<string, unknown>): Record<string, unknown> {
+  return recordFromUnknown(meta.page)
+}
+
+function selectorScrollRecommendedTarget(meta: Record<string, unknown>): SelectorScrollTargetMode {
+  const recommended = selectorScrollTargetModeFromConfig(meta.recommendedTarget)
+  if (recommended !== 'page') return recommended
+  const selected = selectorScrollSelectedInfo(meta)
+  const nearest = selectorScrollNearestScrollableFromMeta(meta)
+  const page = selectorScrollPageInfo(meta)
+  if (configToBool(selected.canScroll)) return 'picked'
+  if (stringFromUnknown(nearest.selector) && configToBool(nearest.canScroll)) return 'nearest-parent'
+  if (configToBool(page.canScroll)) return 'page'
+  return 'page'
+}
+
+function selectorScrollTargetLabel(mode: SelectorScrollTargetMode): string {
+  if (mode === 'picked') return '当前拾取元素'
+  if (mode === 'nearest-parent') return '最近可滚动父级'
+  return '整个页面'
+}
+
+function selectorScrollHintText(mode: SelectorScrollTargetMode, meta: Record<string, unknown>): string {
+  if (mode === 'page') {
+    const page = selectorScrollPageInfo(meta)
+    return configToBool(page.canScroll)
+      ? '将按页面窗口执行滚动，不需要 selector。适合淘宝、搜索页等整页懒加载。'
+      : '当前页面预览没有明显滚动空间；仍可回填页面滚动，运行时以实际页面高度为准。'
+  }
+  if (mode === 'nearest-parent') {
+    const nearest = selectorScrollNearestScrollableFromMeta(meta)
+    const selector = stringFromUnknown(nearest.selector)
+    return selector
+      ? `将使用最近可滚动父级：${selector}。适合表格、弹层、内嵌列表容器。`
+      : '未识别到可滚动父级；请改用当前拾取元素或整个页面。'
+  }
+  const selected = selectorScrollSelectedInfo(meta)
+  return configToBool(selected.canScroll)
+    ? '将直接滚动当前拾取元素。适合拾取到真正带滚动条的容器。'
+    : '当前拾取元素本身不明显可滚；如果它只是列表项或内部文字，建议使用“最近可滚动父级”。'
+}
+
+function selectorElementExistsModeFromConfig(value: unknown): SelectorElementExistsMode {
+  const text = stringFromUnknown(value).trim()
+  if (text === 'visible' || text === 'text-contains' || text === 'attribute-equals' || text === 'count-gte') return text
+  if (text === 'text') return 'text-contains'
+  if (text === 'attribute') return 'attribute-equals'
+  if (text === 'count') return 'count-gte'
+  return 'exists'
+}
+
+function selectorElementExistsModeLabel(mode: SelectorElementExistsMode): string {
+  if (mode === 'visible') return '元素可见'
+  if (mode === 'text-contains') return '文本匹配'
+  if (mode === 'attribute-equals') return '属性匹配'
+  if (mode === 'count-gte') return '数量大于等于'
+  return '元素存在'
+}
+
+function selectorElementExistsPreview(result: ProtoRpaElementSelectorResult): WorkflowNodeConfig {
+  const firstCandidate = (result.selectorCandidates || [])[0]
+  return {
+    tagName: result.tagName || '',
+    text: result.text || '',
+    attributes: cloneConfig(result.attributes || {}),
+    count: firstCandidate?.count || 1,
+    visible: selectorBoundingRectVisible(result.boundingRect || {}),
+    cssSelector: result.cssSelector || '',
+    xpath: result.xpath || '',
+  }
+}
+
+function selectorJavascriptSnippetKindFromConfig(value: unknown): SelectorJavascriptSnippetKind {
+  const text = stringFromUnknown(value)
+  if (text === 'text' || text === 'attribute' || text === 'click' || text === 'scroll' || text === 'array') return text
+  return 'query'
+}
+
+function selectorJavascriptSnippetLabel(kind: SelectorJavascriptSnippetKind): string {
+  if (kind === 'text') return '读取文本'
+  if (kind === 'attribute') return '读取属性'
+  if (kind === 'click') return '点击元素'
+  if (kind === 'scroll') return '滚动到元素'
+  if (kind === 'array') return '批量提取数组'
+  return '定位元素'
+}
+
+function selectorJavascriptSnippetFromPick(
+  snippetKind: SelectorJavascriptSnippetKind,
+  kind: SelectorValueKind,
+  selectorValue: string,
+  result: ProtoRpaElementSelectorResult,
+  patch: WorkflowNodeConfig,
+): string {
+  const selectorLiteral = JSON.stringify(selectorValue)
+  const variableName = selectorJavascriptIdentifier(stringFromUnknown(patch.variableName) || 'pickedValue')
+  const attributeName = stringFromUnknown(patch.attributeName) || selectorFirstMeaningfulAttributeName(recordFromUnknown(result.attributes)) || 'href'
+  const attributeLiteral = JSON.stringify(attributeName)
+  const query = selectorJavascriptQuerySnippet(kind, selectorLiteral, snippetKind === 'array')
+  if (snippetKind === 'text') {
+    return `${query}
+const ${variableName} = target ? String(target.innerText || target.textContent || "").replace(/\\s+/g, " ").trim() : "";
+automaSetVariable(${JSON.stringify(variableName)}, ${variableName});
+return automaNextBlock({ ${variableName}, selector });`
+  }
+  if (snippetKind === 'attribute') {
+    return `${query}
+const attributeName = ${attributeLiteral};
+const ${variableName} = target ? String(target.getAttribute(attributeName) || "") : "";
+automaSetVariable(${JSON.stringify(variableName)}, ${variableName});
+return automaNextBlock({ ${variableName}, attributeName, selector });`
+  }
+  if (snippetKind === 'click') {
+    return `${query}
+if (!target) throw new Error("未找到点击目标: " + selector);
+target.click();
+return automaNextBlock({ clicked: true, selector });`
+  }
+  if (snippetKind === 'scroll') {
+    return `${query}
+if (!target) throw new Error("未找到滚动目标: " + selector);
+target.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
+return automaNextBlock({ scrolled: true, selector });`
+  }
+  if (snippetKind === 'array') {
+    return `${query}
+const ${variableName} = elements.map((el, index) => ({
+  index,
+  text: String(el.innerText || el.textContent || "").replace(/\\s+/g, " ").trim(),
+  href: el.href || el.getAttribute("href") || "",
+  title: el.title || el.getAttribute("title") || "",
+  tagName: String(el.tagName || "").toLowerCase()
+}));
+automaSetVariable(${JSON.stringify(variableName)}, ${variableName});
+return automaNextBlock({ ${variableName}, count: ${variableName}.length, selector });`
+  }
+  return `${query}
+return automaNextBlock({
+  selector,
+  found: Boolean(target),
+  tagName: target ? String(target.tagName || "").toLowerCase() : "",
+  text: target ? String(target.innerText || target.textContent || "").replace(/\\s+/g, " ").trim() : ""
+});`
+}
+
+function selectorJavascriptQuerySnippet(kind: SelectorValueKind, selectorLiteral: string, multiple: boolean): string {
+  if (kind === 'xpath') {
+    if (multiple) {
+      return `const selector = ${selectorLiteral};
+const snapshot = document.evaluate(selector, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+const elements = Array.from({ length: snapshot.snapshotLength }, (_, index) => snapshot.snapshotItem(index)).filter(Boolean);
+const target = elements[0] || null;`
+    }
+    return `const selector = ${selectorLiteral};
+const target = document.evaluate(selector, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;`
+  }
+  if (multiple) {
+    return `const selector = ${selectorLiteral};
+const elements = Array.from(document.querySelectorAll(selector));
+const target = elements[0] || null;`
+  }
+  return `const selector = ${selectorLiteral};
+const target = document.querySelector(selector);`
+}
+
+function selectorJavascriptIdentifier(value: string): string {
+  const normalized = value.trim().replace(/[^a-zA-Z0-9_$]+/g, '_').replace(/^_+|_+$/g, '')
+  if (!normalized) return 'pickedValue'
+  return /^[a-zA-Z_$]/.test(normalized) ? normalized.slice(0, 48) : `picked_${normalized}`.slice(0, 48)
+}
+
+function selectorJavascriptMergeCode(value: unknown, snippet: string, insertMode: string): string {
+  const current = typeof value === 'string' ? value.trim() : ''
+  if (insertMode === 'replace' || !current) return snippet
+  const finalNextBlock = /\n?\s*automaNextBlock\s*\([^)]*\)\s*;?\s*$/
+  if (finalNextBlock.test(current)) {
+    return current.replace(finalNextBlock, `\n\n${snippet}`)
+  }
+  return `${current}\n\n${snippet}`
+}
+
+function selectorConditionRuleFromPick(
+  mode: SelectorElementExistsMode,
+  kind: SelectorValueKind,
+  selectorValue: string,
+  result: ProtoRpaElementSelectorResult,
+  patch: WorkflowNodeConfig,
+): WorkflowNodeConfig {
+  const baseData: WorkflowNodeConfig = {
+    findBy: kind,
+    selector: selectorValue,
+  }
+  if ((result.framePath || []).length > 0) baseData.framePath = cloneConfig(result.framePath)
+  if ((result.shadowPath || []).length > 0) baseData.shadowPath = cloneConfig(result.shadowPath)
+  if (Object.keys(result.selectorAction || {}).length > 0) baseData.selectorAction = cloneConfig(result.selectorAction)
+
+  if (mode === 'visible') {
+    return {
+      id: makeShortID('cond'),
+      items: [{ category: 'element', type: 'element#visible', data: baseData }],
+    }
+  }
+  if (mode === 'text-contains') {
+    const expectedText = stringFromUnknown(patch.expectedText) || stringFromUnknown(result.text)
+    return {
+      id: makeShortID('cond'),
+      items: [
+        { category: 'element', type: 'element#text', data: { ...baseData, useTextContent: false } },
+        { category: 'compare', type: selectorConditionCompareOperator(patch.textCompare, 'cnt') },
+        { category: 'value', type: 'value', data: { value: expectedText } },
+      ],
+    }
+  }
+  if (mode === 'attribute-equals') {
+    const attributes = recordFromUnknown(result.attributes)
+    const attributeName = stringFromUnknown(patch.attributeName) || selectorFirstMeaningfulAttributeName(attributes)
+    const expectedValue = stringFromUnknown(patch.expectedValue) || stringFromUnknown(attributes[attributeName])
+    return {
+      id: makeShortID('cond'),
+      items: [
+        { category: 'element', type: 'element#attribute', data: { ...baseData, attrName: attributeName } },
+        { category: 'compare', type: selectorConditionCompareOperator(patch.attributeCompare, 'eq') },
+        { category: 'value', type: 'value', data: { value: expectedValue } },
+      ],
+    }
+  }
+  if (mode === 'count-gte') {
+    return {
+      id: makeShortID('cond'),
+      items: [
+        { category: 'element', type: 'element#count', data: baseData },
+        { category: 'compare', type: 'gte' },
+        { category: 'value', type: 'value', data: { value: Math.max(1, numberFromUnknown(patch.minCount, 1)) } },
+      ],
+    }
+  }
+  return {
+    id: makeShortID('cond'),
+    items: [{ category: 'element', type: 'element#exists', data: baseData }],
+  }
+}
+
+function selectorConditionCompareOperator(value: unknown, fallback: string): string {
+  const text = stringFromUnknown(value)
+  if (text === 'contains') return 'cnt'
+  if (text === 'contains-i') return 'cni'
+  if (text === 'equals') return 'eq'
+  if (text === 'equals-i') return 'eqi'
+  if (text === 'regex') return 'rgx'
+  return fallback
+}
+
+function mergeSelectorConditionIntoPaths(value: unknown, rule: WorkflowNodeConfig, insertMode: string): WorkflowNodeConfig[] {
+  const nextPath = selectorConditionPathWithRule(rule)
+  if (insertMode === 'replace') return [nextPath]
+  const paths = configArray<unknown>(value).map(path => cloneConfig(recordFromUnknown(path)))
+  if (insertMode === 'new-path' || paths.length === 0) return [...paths, nextPath]
+
+  const [firstPath, ...restPaths] = paths
+  const groups = configArray<unknown>(firstPath.conditions).map(group => cloneConfig(recordFromUnknown(group)))
+  if (groups.length === 0) {
+    firstPath.conditions = [selectorConditionGroupWithRule(rule)]
+    return [firstPath, ...restPaths]
+  }
+
+  const [firstGroup, ...restGroups] = groups
+  const rules = configArray<unknown>(firstGroup.conditions).map(item => cloneConfig(recordFromUnknown(item)))
+  firstGroup.conditions = [...rules, rule]
+  firstPath.conditions = [firstGroup, ...restGroups]
+  return [firstPath, ...restPaths]
+}
+
+function mergeSelectorConditionIntoGroups(value: unknown, rule: WorkflowNodeConfig, insertMode: string): WorkflowNodeConfig[] {
+  const nextGroup = selectorConditionGroupWithRule(rule)
+  if (insertMode === 'replace') return [nextGroup]
+  const groups = configArray<unknown>(value).map(group => cloneConfig(recordFromUnknown(group)))
+  if (insertMode === 'new-group' || groups.length === 0) return [...groups, nextGroup]
+
+  const [firstGroup, ...restGroups] = groups
+  const rules = configArray<unknown>(firstGroup.conditions).map(item => cloneConfig(recordFromUnknown(item)))
+  firstGroup.conditions = [...rules, rule]
+  return [firstGroup, ...restGroups]
+}
+
+function selectorConditionPathWithRule(rule: WorkflowNodeConfig): WorkflowNodeConfig {
+  return {
+    id: makeShortID('path'),
+    name: '元素条件路径',
+    conditions: [selectorConditionGroupWithRule(rule)],
+  }
+}
+
+function selectorConditionGroupWithRule(rule: WorkflowNodeConfig): WorkflowNodeConfig {
+  return {
+    id: makeShortID('group'),
+    conditions: [rule],
+  }
+}
+
+function selectorElementExistsMatchCount(result: ProtoRpaElementSelectorResult | null): number {
+  if (!result) return 0
+  const best = (result.selectorCandidates || [])[0]
+  return numberFromUnknown(best?.count, result.cssSelector || result.xpath ? 1 : 0)
+}
+
+function selectorBoundingRectVisible(rect: Record<string, unknown>): boolean {
+  return numberFromUnknown(rect.width, 0) > 0 && numberFromUnknown(rect.height, 0) > 0
+}
+
+function selectorFirstMeaningfulAttributeName(attributes: Record<string, unknown>): string {
+  const preferred = ['id', 'name', 'href', 'src', 'title', 'alt', 'aria-label', 'role', 'class']
+  for (const key of preferred) {
+    if (stringFromUnknown(attributes[key])) return key
+  }
+  return Object.keys(attributes).find(key => stringFromUnknown(attributes[key])) || ''
+}
+
+function selectorAttributeNameOptions(attributes: Record<string, unknown>, currentName: string): ConfigFieldOption[] {
+  const names = Object.keys(attributes).filter(key => stringFromUnknown(attributes[key]))
+  if (currentName && !names.includes(currentName)) names.unshift(currentName)
+  return names.slice(0, 80).map(key => ({
+    value: key,
+    label: `${key}${stringFromUnknown(attributes[key]) ? `: ${stringFromUnknown(attributes[key]).slice(0, 36)}` : ''}`,
+  }))
+}
+
+function selectorLinkCandidates(result: ProtoRpaElementSelectorResult): SelectorLinkCandidate[] {
+  const attributes = result.attributes || {}
+  const tagName = stringFromUnknown(result.tagName).toLowerCase()
+  const role = stringFromUnknown(attributes.role).toLowerCase()
+  const out: SelectorLinkCandidate[] = []
+  const seen = new Set<string>()
+  const push = (candidate: SelectorLinkCandidate) => {
+    const key = `${candidate.findBy}\n${candidate.selector}\n${candidate.href}`
+    if (!candidate.selector || seen.has(key)) return
+    seen.add(key)
+    out.push(candidate)
+  }
+  const currentHref = stringFromUnknown(attributes.href || attributes['data-href'] || attributes.to)
+  const currentText = stringFromUnknown(result.text)
+  const currentSelector = result.cssSelector || result.xpath
+  if (currentSelector && (tagName === 'a' || role === 'link' || currentHref || selectorResultLooksClickable(result))) {
+    push({
+      id: 'picked',
+      label: `${tagName || '当前元素'}${currentHref ? ` · ${currentHref.slice(0, 48)}` : currentText ? ` · ${currentText.slice(0, 48)}` : ''}`,
+      selector: currentSelector,
+      findBy: result.cssSelector ? 'cssSelector' : 'xpath',
+      href: currentHref,
+      text: currentText,
+      source: 'picked',
+    })
+  }
+  if (result.cssSelector) {
+    selectorDescendantAttributeOptions(result).forEach((option, index) => {
+      const child = selectorChildElementValue(option.value)
+      if (!child.selector || child.valueType !== 'attr:href') return
+      const selector = combineParentChildCssSelector(result.cssSelector, child.selector)
+      push({
+        id: `child:${index}`,
+        label: `${option.label.replace(/\s*·\s*href$/, '')} · ${option.preview || 'href'}`,
+        selector,
+        findBy: 'cssSelector',
+        href: option.preview,
+        text: option.label.replace(/\s*·\s*href$/, ''),
+        source: 'child',
+      })
+    })
+  }
+  return out.slice(0, 80)
+}
+
+function combineParentChildCssSelector(parentSelector: string, childSelector: string): string {
+  const parent = parentSelector.trim()
+  let child = childSelector.trim()
+  if (!parent) return child
+  if (!child || child === ':scope') return parent
+  child = child.replace(/^:scope\s*>\s*/, '').replace(/^:scope\s+/, '')
+  return child ? `${parent} ${child}` : parent
+}
+
+function selectorTriggerEventRecommendation(result: ProtoRpaElementSelectorResult): Record<string, string> {
+  const tagName = stringFromUnknown(result.tagName).toLowerCase()
+  const attributes = result.attributes || {}
+  const type = stringFromUnknown(attributes.type).toLowerCase()
+  const role = stringFromUnknown(attributes.role).toLowerCase()
+  if (tagName === 'input' || tagName === 'textarea' || stringFromUnknown(attributes.contenteditable) === 'true') {
+    if (['checkbox', 'radio', 'file'].includes(type)) return { eventName: 'change', eventType: 'input-event', reason: `${type || tagName} 值变化` }
+    return { eventName: 'input', eventType: 'input-event', reason: '文本输入控件' }
+  }
+  if (tagName === 'select' || role === 'combobox') return { eventName: 'change', eventType: 'input-event', reason: '下拉选择变化' }
+  if (['button', 'a', 'summary'].includes(tagName) || ['button', 'link', 'tab', 'menuitem'].includes(role)) return { eventName: 'click', eventType: 'mouse-event', reason: '可点击元素' }
+  if (role === 'menu' || role === 'tooltip' || stringFromUnknown(attributes['aria-haspopup'])) return { eventName: 'mouseenter', eventType: 'mouse-event', reason: '菜单或弹层触发' }
+  return { eventName: 'click', eventType: 'mouse-event', reason: '默认点击事件' }
+}
+
+function selectorTriggerEventTypeForName(eventName: string): string {
+  const lower = eventName.toLowerCase()
+  if (['click', 'dblclick', 'mouseup', 'mousedown', 'mouseenter', 'mouseleave', 'mouseover', 'mouseout', 'mousemove'].includes(lower)) return 'mouse-event'
+  if (['input', 'change'].includes(lower)) return 'input-event'
+  if (['keydown', 'keyup', 'keypress'].includes(lower)) return 'keyboard-event'
+  if (lower === 'wheel') return 'wheel-event'
+  return ''
+}
+
+function selectorTriggerDefaultParams(eventName: string): WorkflowNodeConfig {
+  const eventType = selectorTriggerEventTypeForName(eventName)
+  if (eventType === 'keyboard-event') return { bubbles: true, cancelable: true, key: 'Enter' }
+  if (eventType === 'mouse-event') return { bubbles: true, cancelable: true }
+  if (eventType === 'input-event') return { bubbles: true, cancelable: false }
+  return { bubbles: true, cancelable: true }
+}
+
+function selectorTriggerEventNameOptions(): ConfigFieldOption[] {
+  return ['click', 'dblclick', 'mouseenter', 'mouseover', 'input', 'change', 'keydown', 'keyup', 'focus', 'blur', 'wheel'].map(value => ({ value, label: value }))
+}
+
+function selectorFrameCandidates(result: ProtoRpaElementSelectorResult): SelectorFrameCandidate[] {
+  const out: SelectorFrameCandidate[] = []
+  const seen = new Set<string>()
+  const push = (candidate: SelectorFrameCandidate) => {
+    if (!candidate.selector || seen.has(candidate.selector)) return
+    seen.add(candidate.selector)
+    out.push(candidate)
+  }
+  const tagName = stringFromUnknown(result.tagName).toLowerCase()
+  if ((tagName === 'iframe' || tagName === 'frame') && result.cssSelector) {
+    const attributes = result.attributes || {}
+    push({
+      id: 'picked-frame',
+      label: `当前 ${tagName}${stringFromUnknown(attributes.src) ? ` · ${stringFromUnknown(attributes.src).slice(0, 56)}` : ''}`,
+      selector: result.cssSelector,
+      src: stringFromUnknown(attributes.src),
+      frameUrl: result.frameUrl || result.pageUrl || '',
+      source: 'picked',
+    })
+  }
+  ;(result.framePath || []).forEach((segment, index) => {
+    const record = recordFromUnknown(segment)
+    const selector = stringFromUnknown(record.selector || record.hostSelector)
+    if (!selector) return
+    push({
+      id: `frame-path:${index}`,
+      label: `Frame 路径 ${index + 1}${stringFromUnknown(record.src) ? ` · ${stringFromUnknown(record.src).slice(0, 56)}` : ''}`,
+      selector,
+      src: stringFromUnknown(record.src),
+      frameUrl: stringFromUnknown(record.frameUrl),
+      source: 'path',
+    })
+  })
+  return out
+}
+
+function selectorUploadCandidates(result: ProtoRpaElementSelectorResult): SelectorUploadCandidate[] {
+  const out: SelectorUploadCandidate[] = []
+  const seen = new Set<string>()
+  const push = (candidate: SelectorUploadCandidate) => {
+    if (!candidate.selector || seen.has(candidate.selector)) return
+    seen.add(candidate.selector)
+    out.push(candidate)
+  }
+  const attributes = result.attributes || {}
+  const tagName = stringFromUnknown(result.tagName).toLowerCase()
+  const type = stringFromUnknown(attributes.type).toLowerCase()
+  if (tagName === 'input' && type === 'file' && (result.cssSelector || result.xpath)) {
+    push({
+      id: 'picked-file',
+      label: `当前 input[type=file]${stringFromUnknown(attributes.accept) ? ` · ${stringFromUnknown(attributes.accept)}` : ''}`,
+      selector: result.cssSelector || result.xpath,
+      findBy: result.cssSelector ? 'cssSelector' : 'xpath',
+      accept: stringFromUnknown(attributes.accept),
+      multiple: configToBool(attributes.multiple) || Object.prototype.hasOwnProperty.call(attributes, 'multiple'),
+      hidden: selectorUploadLooksHidden(attributes, result.boundingRect || {}),
+      source: 'picked',
+    })
+  }
+  if (result.cssSelector) {
+    const childTypeOptions = selectorDescendantAttributeOptions(result).filter(option => {
+      const child = selectorChildElementValue(option.value)
+      return child.valueType === 'attr:type' && option.preview.toLowerCase() === 'file'
+    })
+    childTypeOptions.forEach((option, index) => {
+      const child = selectorChildElementValue(option.value)
+      const selector = combineParentChildCssSelector(result.cssSelector, child.selector)
+      push({
+        id: `child-file:${index}`,
+        label: `${child.selector} · input[type=file]`,
+        selector,
+        findBy: 'cssSelector',
+        accept: '',
+        multiple: false,
+        hidden: false,
+        source: 'child',
+      })
+    })
+  }
+  return out
+}
+
+function selectorUploadLooksHidden(attributes: Record<string, unknown>, rect: Record<string, unknown>): boolean {
+  if (Object.prototype.hasOwnProperty.call(attributes, 'hidden')) return true
+  const style = stringFromUnknown(attributes.style).toLowerCase()
+  return style.includes('display:none') || style.includes('display: none') || style.includes('visibility:hidden') || numberFromUnknown(rect.width, 1) <= 1 || numberFromUnknown(rect.height, 1) <= 1
+}
+
+function selectorResourceCandidates(result: ProtoRpaElementSelectorResult): SelectorResourceCandidate[] {
+  const out: SelectorResourceCandidate[] = []
+  const seen = new Set<string>()
+  const push = (candidate: SelectorResourceCandidate) => {
+    const key = `${candidate.selector}\n${candidate.url}`
+    if (!candidate.selector || seen.has(key)) return
+    seen.add(key)
+    out.push(candidate)
+  }
+  const attributes = result.attributes || {}
+  const tagName = stringFromUnknown(result.tagName).toLowerCase()
+  const direct = selectorResourceUrlFromAttributes(attributes)
+  const background = selectorBackgroundImageUrl(attributes)
+  const currentUrl = direct.url || background
+  if (currentUrl && (result.cssSelector || result.xpath)) {
+    push({
+      id: 'picked-resource',
+      label: `当前 ${tagName || '元素'} · ${direct.kind || 'background'} · ${currentUrl.slice(0, 64)}`,
+      selector: result.cssSelector || result.xpath,
+      findBy: result.cssSelector ? 'cssSelector' : 'xpath',
+      url: currentUrl,
+      resourceKind: direct.kind || 'background-image',
+      source: 'picked',
+    })
+  }
+  if (result.cssSelector) {
+    selectorDescendantAttributeOptions(result).forEach((option, index) => {
+      const child = selectorChildElementValue(option.value)
+      if (!child.selector || !['attr:src', 'attr:href', 'attr:poster'].includes(child.valueType)) return
+      push({
+        id: `child-resource:${index}`,
+        label: `${child.selector} · ${child.valueType.replace('attr:', '')} · ${option.preview || 'resource'}`,
+        selector: combineParentChildCssSelector(result.cssSelector, child.selector),
+        findBy: 'cssSelector',
+        url: option.preview,
+        resourceKind: child.valueType.replace('attr:', ''),
+        source: 'child',
+      })
+    })
+  }
+  return out.slice(0, 80)
+}
+
+function selectorResourceUrlFromAttributes(attributes: Record<string, unknown>): { url: string; kind: string } {
+  for (const key of ['currentSrc', 'src', 'href', 'poster']) {
+    const value = stringFromUnknown(attributes[key])
+    if (value) return { url: value, kind: key }
+  }
+  return { url: '', kind: '' }
+}
+
+function selectorBackgroundImageUrl(attributes: Record<string, unknown>): string {
+  const style = stringFromUnknown(attributes.style)
+  const match = /background(?:-image)?\s*:\s*url\((['"]?)(.*?)\1\)/i.exec(style)
+  return match?.[2] || ''
+}
+
+function selectorPressKeyPreview(result: ProtoRpaElementSelectorResult): WorkflowNodeConfig {
+  const attributes = result.attributes || {}
+  const tagName = stringFromUnknown(result.tagName).toLowerCase()
+  const role = stringFromUnknown(attributes.role).toLowerCase()
+  const contentEditable = stringFromUnknown(attributes.contenteditable).toLowerCase() === 'true'
+  const focusable = ['input', 'textarea', 'select', 'button', 'a'].includes(tagName) || contentEditable || Object.prototype.hasOwnProperty.call(attributes, 'tabindex') || ['textbox', 'button', 'combobox', 'searchbox'].includes(role)
+  const kind = contentEditable ? 'contenteditable' : tagName === 'input' ? `input/${stringFromUnknown(attributes.type) || 'text'}` : tagName || role || 'element'
+  return {
+    focusable,
+    kind,
+    suggestion: focusable ? '可直接作为按键目标' : '建议拾取内部可聚焦元素，或先用点击/触发事件聚焦',
+    tagName,
+    role,
+    text: result.text || '',
   }
 }
 
@@ -19284,6 +23291,12 @@ function conditionApplyLeftItem(rule: ConditionDraftRule, item: WorkflowNodeConf
     rule.attrName = configToText(data.attrName)
     return
   }
+  if (itemType === 'element#count') {
+    rule.leftSource = 'element-count'
+    rule.selector = configToText(data.selector)
+    rule.findBy = configToText(data.findBy || 'cssSelector')
+    return
+  }
   const leftValue = configToText(data.value)
   const variableMatch = leftValue.match(/^\{\{\s*variables\.([a-zA-Z0-9_.:@-]+)\s*\}\}$/)
   if (variableMatch) {
@@ -19354,6 +23367,9 @@ function conditionLeftItemFromRule(rule: ConditionDraftRule): WorkflowNodeConfig
   }
   if (rule.leftSource === 'element-attribute') {
     return { category: 'element', type: 'element#attribute', data: { findBy: rule.findBy || 'cssSelector', selector: rule.selector, attrName: rule.attrName } }
+  }
+  if (rule.leftSource === 'element-count') {
+    return { category: 'element', type: 'element#count', data: { findBy: rule.findBy || 'cssSelector', selector: rule.selector } }
   }
   return { category: 'value', type: 'value', data: { value: rule.leftValue } }
 }

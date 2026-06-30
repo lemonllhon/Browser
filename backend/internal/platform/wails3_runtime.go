@@ -154,6 +154,19 @@ func (r *Wails3Runtime) GetWindowPosition(ctx context.Context) (int, int) {
 	return window.Position()
 }
 
+func (r *Wails3Runtime) GetWindowWorkArea(ctx context.Context) (int, int, int, int, bool) {
+	window := r.currentWindow()
+	if window == nil {
+		return 0, 0, 0, 0, false
+	}
+	screen, err := window.GetScreen()
+	if err != nil || screen == nil || screen.WorkArea.Width <= 0 || screen.WorkArea.Height <= 0 {
+		return 0, 0, 0, 0, false
+	}
+	area := screen.WorkArea
+	return area.X, area.Y, area.Width, area.Height, true
+}
+
 func (r *Wails3Runtime) HideWindow(ctx context.Context) {
 	window := r.currentWindow()
 	if window != nil {

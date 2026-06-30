@@ -23,6 +23,10 @@ func allWorkAreas() []workAreaRect {
 	return []workAreaRect{primaryWorkArea()}
 }
 
+func workAreaForPID(pid int) (workAreaRect, bool) {
+	return workAreaRect{}, false
+}
+
 func setBrowserWindowsTopmostByPID(pid int, left int, top int, width int, height int) error {
 	return nil
 }

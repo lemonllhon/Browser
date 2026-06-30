@@ -37,6 +37,48 @@
 | C | 未适配但值得适配 | 当前几乎不能从元素选择器直接配置，但节点与页面元素有关，后续应该补齐。 |
 | D | 暂不考虑 | 节点不是 DOM 元素驱动，或元素选择器对用户配置帮助不大。 |
 
+## 验收门禁（Codex 自验）
+
+后续开发严格按“单功能开发 -> 构建/测试 -> Codex 自验 -> 文档更新 -> 下一个功能”的顺序推进。
+
+规则：
+
+1. 每次只推进一个元素选择器适配功能或一个明确缺陷修复。
+2. 功能完成后必须执行 Codex 自验，不能跳过验收直接进入下一个适配功能。
+3. 自验通过后，必须把该项写入“已验收记录”，并开始下一个功能。
+4. 自验未通过时，只修当前功能，不扩展新功能。
+5. 文档中的节点状态必须随自验结果更新，不能只按代码完成情况更新。
+
+## 当前待验收项
+
+| 项目 | 关联节点 | 状态 | 已完成内容 | 验收要点 | 验收通过后动作 |
+| --- | --- | --- | --- | --- | --- |
+| 暂无 | - | - | - | - | 当前适配计划中的 P0-P3 节点专属适配已全部完成并自验通过。 |
+
+## 已验收记录
+
+| 日期 | 项目 | 关联节点 | 验收结论 | 备注 |
+| --- | --- | --- | --- | --- |
+| 2026-06-30 | 点击元素拾取结果回填按钮置灰修复 | 点击元素 `event-click` | 自验通过 | 静态断言通过：三个回填按钮不再因 `result` 暂为空禁用，点击时会主动读取最近拾取结果；`npm run build --prefix frontend` 通过。 |
+| 2026-06-30 | 属性值节点专属元素选择器适配 | 属性值 `attribute-value` | 自验通过 | 已新增属性值专属面板，支持属性多选、真实预览、`innerText/textContent/innerHTML/outerHTML`、完整元素/全部属性对象、下级标签候选；运行器支持 `elementValues`、下级选择和多属性数组；`npm run build --prefix frontend`、`go test ./backend/...`、静态断言均通过。 |
+| 2026-06-30 | 表单节点专属元素选择器适配 | 表单 `forms` | 自验通过 | 已新增表单控件专属面板，支持识别 `input/select/textarea/checkbox/radio/contenteditable`、当前值、选项列表、可编辑状态；回填时主动读取最近拾取结果并写入 `selector/findBy/type/getValue/formPreview`；后端 selector 返回 `listData.form`，运行器兼容 `first-option/custom-position` 与 `first/position`；`npm run build --prefix frontend`、`go test ./backend/...`、静态断言均通过。 |
+| 2026-06-30 | 滚动元素节点专属元素选择器适配 | 滚动元素 `element-scroll` | 自验通过 | 已新增滚动元素专属面板，支持“整个页面 / 当前拾取元素 / 最近可滚动父级”三种回填模式，显示 selected、nearestScrollable、page 的滚动能力与推荐目标；后端 selector 返回 `listData.scroll`；回填时可写入 `scrollTarget/selector/findBy/scrollStrategy/scrollPreview`；`npm run build --prefix frontend`、`go test ./backend/...`、静态断言均通过。 |
+| 2026-06-30 | 元素存在节点专属元素选择器适配 | 元素存在 `element-exists` | 自验通过 | 已新增元素判断专属面板，支持存在、可见、文本匹配、属性匹配、数量大于等于五种模式，并展示真假分支语义；回填时写入 `selector/findBy/existsMode/elementExistsPreview`；后端 `selectorProbe` 支持按模式判断并输出 `conditionMode/count/text/visible`；`npm run build --prefix frontend`、`go test ./backend/...`、静态断言均通过。 |
+| 2026-06-30 | 循环元素节点专属元素选择器适配 | 循环元素 `loop-elements` | 自验通过 | 已新增循环元素专属面板，支持列表范围识别、当前拾取作为循环列表、加载更多动作元素拾取、滚动/点击加载更多配置，并展示真分支为当前循环项、假分支为遍历结束；`list-root` 识别结果可自动写入循环元素 selector；`npm run build --prefix frontend`、`go test ./backend/...`、静态断言均通过。 |
+| 2026-06-30 | 链接节点专属元素选择器适配 | 链接 `link` | 自验通过 | 已新增链接元素专属面板，支持当前链接与子级 `a[href]` 候选下钻、href/text 预览、新标签页打开配置；回填时写入 `selector/findBy/openInNewTab/linkPreview`；`npm run build --prefix frontend`、`go test ./backend/...`、静态断言均通过。 |
+| 2026-06-30 | 触发器事件节点专属元素选择器适配 | 触发器事件 `trigger-event` | 自验通过 | 已新增触发器事件专属面板，可按拾取元素类型推荐 `click/input/change/mouseenter/keydown` 等事件，并写入 `selector/findBy/eventName/eventType/eventParams/triggerEventPreview`；面板提示 DOM Event 与真实点击节点的区别；`npm run build --prefix frontend`、`go test ./backend/...`、静态断言均通过。 |
+| 2026-06-30 | 切换框架节点专属元素选择器适配 | 切换框架 `switch-to` | 自验通过 | 已新增 iframe/frame 专属面板，支持当前 iframe 拾取和 Frame 路径候选，展示 selector/src/frameUrl/层级预览；回填时写入 `windowType=iframe`、`selector/findBy/framePreview`；`npm run build --prefix frontend`、`go test ./backend/...`、静态断言均通过。 |
+| 2026-06-30 | 上传文件节点专属元素选择器适配 | 上传文件 `upload-file` | 自验通过 | 已新增上传控件专属面板，支持 `input[type=file]` 校验、子级 file input 候选、accept/multiple/隐藏状态预览；回填时写入 `selector/findBy/waitForSelector/uploadPreview`；`npm run build --prefix frontend`、`go test ./backend/...`、静态断言均通过。 |
+| 2026-06-30 | 悬停元素节点专属元素选择器适配 | 悬停元素 `hover-element` | 自验通过 | 已新增悬停元素专属面板，支持分别回填悬停目标和悬停后等待出现的元素；后端运行器支持 `waitAfterSelector/waitAfterFindBy/waitAfterTimeout/waitAfterRequired`；`npm run build --prefix frontend`、`go test ./backend/...`、静态断言均通过。 |
+| 2026-06-30 | 保存资源节点专属元素选择器适配 | 保存资源 `save-assets` | 自验通过 | 已新增保存资源专属面板，支持图片、链接、视频、source、background-image 资源识别和子级资源候选下钻；回填时写入 `type=element`、`selector/findBy/resourcePreview`；`npm run build --prefix frontend`、`go test ./backend/...`、静态断言均通过。 |
+| 2026-06-30 | 按键节点专属元素选择器适配 | 按键 `press-key` | 自验通过 | 已新增按键目标专属面板，支持输入框、textarea、select、button、a、contenteditable、tabindex、role 等可聚焦判断，并提示是否需要拾取内部可聚焦元素；回填时写入 `selector/action/keys/focusBeforePress/pressKeyPreview`；`npm run build --prefix frontend`、`go test ./backend/...`、静态断言均通过。 |
+| 2026-06-30 | 循环数据节点元素模式专属适配 | 循环数据 `loop-data` | 自验通过 | 已新增循环数据元素模式专属面板，支持列表识别自动写入 `loopThrough=elements` 和 `elementSelector`，展示列表数量、Loop ID、最大循环次数和反向循环，并说明当前元素作为循环上下文；`npm run build --prefix frontend`、`go test ./backend/...`、静态断言均通过。 |
+| 2026-06-30 | 截屏节点专属元素选择器适配 | 截屏 `take-screenshot` | 自验通过 | 已新增截图范围专属面板，支持元素截图/全页截图切换，元素模式读取最近拾取结果并回填 selector，显示元素尺寸预览；`npm run build --prefix frontend`、`go test ./backend/...`、静态断言均通过。 |
+| 2026-06-30 | 创建元素节点专属元素选择器适配 | 创建元素 `create-element` | 自验通过 | 已新增创建元素插入锚点专属面板，支持拾取插入锚点、选择插入方式、展示标签和匹配数量预览，并写入 `selector/findBy/insertAt/waitForSelector/createElementPreview`；`npm run build --prefix frontend`、`go test ./backend/...`、静态断言均通过。 |
+| 2026-06-30 | 条件节点专属元素选择器适配 | 条件 `conditions` | 自验通过 | 已新增条件节点元素拾取面板，支持元素存在、可见、文本匹配、属性匹配、数量大于等于，并可选择追加到第一条路径、新建路径或替换现有条件；后端运行器新增 `element#count` 数量读取；`npm run build --prefix frontend`、`go test ./backend/...`、静态断言均通过。 |
+| 2026-06-30 | While 循环节点专属元素选择器适配 | While 循环 `while-loop` | 自验通过 | 已新增 While 循环条件拾取面板，支持元素存在、可见、文本匹配、属性匹配、数量大于等于，并可追加到第一组、新建 OR 分组或替换循环条件；面板明确真分支继续循环、假分支退出；`npm run build --prefix frontend`、`go test ./backend/...`、静态断言均通过。 |
+| 2026-06-30 | JavaScript 代码节点专属元素选择器适配 | JavaScript 代码 `javascript-code` | 自验通过 | 已新增 JavaScript 代码元素片段生成面板，支持定位元素、读取文本、读取属性、点击、滚动到元素、批量提取数组；支持 CSS/XPath 生成、属性预览、输出变量名和追加/替换写入代码；`npm run build --prefix frontend`、`go test ./backend/...`、静态断言均通过。 |
+
 ## 已专属适配节点
 
 | 节点 | 类型 | 当前适配能力 | 后续增强点 |
@@ -44,6 +86,24 @@
 | 点击元素 `event-click` | Web 点击互动 | 支持单个点击拾取、列表项范围拾取、列表内点击目标拾取；可自动写入 `selector`、`itemSelector`、`targetSelector`；列表模式自动切到 `collect-targets`；会提示当前拾取结果是否像可点击元素。 | 增加更强的可点击判断：`onclick`、`role=button`、光标样式、父级点击代理、子级链接下钻；增加“拾取商品卡片后自动识别详情链接”的快捷适配。 |
 | 获取内容 `get-text` | Web 点击互动 | 支持普通 selector、列表拾取、列表字段识别、多列表管理、字段映射、文本/属性/元素对象采集、属性子级选择、写入变量或表格。 | 增强跨节点联动：滚动元素之后自动追加补充列表内容；点击详情页后自动合并详情字段和外层列表字段。 |
 | 获取内容动态采集 `get-text captureMode=dynamic` | Web 点击互动 | 支持规格组、规格选项、禁用选项、变化等待 selector、价格/库存等采集字段写入；适合淘宝等规格价格联动页面。 | 增加规格组合预览、点击后变化确认、缺货/不可选状态识别、价格来源优先级。 |
+| 属性值 `attribute-value` | Web 点击互动 | 支持专属属性值拾取面板；可从当前拾取元素选择 `href/src/title` 等真实属性、文本、`innerText`、`textContent`、`innerHTML`、`outerHTML`、完整元素对象、全部属性对象、CSS Selector、XPath；支持多选属性数组、真实预览、下级标签候选和回填 `elementValues`；运行器支持按 `elementValues` 和下级 selector 读取。 | 后续可继续增强属性类型推荐、缺失属性运行前校验、属性结果对象命名方式。 |
+| 表单 `forms` | Web 点击互动 | 支持专属表单控件拾取面板；可识别 `input/select/textarea/checkbox/radio/contenteditable`，显示当前值、选项列表、可编辑/禁用状态；可选择写入表单值或读取表单值，并自动回填 selector、查找方式、控件类型、当前预览和运行所需配置。 | 后续可增强自定义组件适配，例如 Ant Design/Element UI 下拉、虚拟列表 select、日期选择器和级联选择器。 |
+| 滚动元素 `element-scroll` | Web 点击互动 | 支持专属滚动目标拾取面板；可识别当前元素、最近可滚动父级和页面滚动能力，并在“整个页面 / 当前拾取元素 / 最近可滚动父级”之间给出推荐；回填时写入滚动目标、selector、查找方式、滚动策略、滚动增量和滚动预览。 | 后续可增强滚动结束判断的可视化预览，以及与获取内容、点击元素的循环补充采集关系提示。 |
+| 元素存在 `element-exists` | 控制流 | 支持专属元素判断面板；可把拾取结果配置为存在、可见、文本匹配、属性匹配或数量判断，并提示真分支为条件满足、假分支为条件不满足；运行器已按 `existsMode` 真实判断。 | 后续可把相同能力复用到条件节点和 While 循环条件构建器。 |
+| 循环元素 `loop-elements` | 控制流 | 支持专属循环列表拾取面板；列表识别结果可直接写入循环元素 selector，并保存列表数量预览；支持加载更多按钮拾取、滚动加载更多配置、Loop ID、最大循环次数和反向循环设置；明确真分支为当前循环项、假分支为遍历结束。 | 后续可把列表识别历史与循环元素复用打通，并增强每轮当前元素变量说明。 |
+| 链接 `link` | Web 点击互动 | 支持专属链接拾取面板；可从当前拾取元素或外层卡片/表格单元格中识别子级 `a[href]` 候选，显示 href、文本和 selector 预览，并回填当前标签页/新标签页打开策略。 | 后续可增强链接 URL 规范化、同域/跨域风险提示、打开详情后自动切换标签页模板。 |
+| 触发器事件 `trigger-event` | Web 点击互动 | 支持专属事件触发面板；根据拾取元素类型推荐 click、input、change、mouseenter、keydown 等事件，展示推荐原因，并回填事件名、事件类型、事件参数和 selector。 | 后续可增强事件参数编辑器，例如键盘 key/code、鼠标坐标、Wheel delta、组合键。 |
+| 切换框架 `switch-to` | Web 点击互动 | 支持专属 iframe/frame 拾取面板；可直接拾取 iframe，也可从拾取结果 Frame 路径中选择嵌套 iframe，显示 src、frameUrl 和层级，并自动回填 iframe 模式。 | 后续可增强跨域 iframe 不可访问时的诊断和多层 frame 切换链路生成。 |
+| 上传文件 `upload-file` | Web 点击互动 | 支持专属文件上传控件面板；可校验当前元素是否为 `input[type=file]`，也可从父容器中识别子级 file input，展示 accept、multiple 和隐藏状态，并回填上传控件 selector。 | 后续可增强 label[for] 外部关联 input 识别和文件类型与 accept 的匹配校验。 |
+| 悬停元素 `hover-element` | Web 点击互动 | 支持专属悬停面板；可先回填悬停目标，再拾取悬停后出现的菜单、弹层或 tooltip 作为等待元素；运行器会在悬停后等待该元素出现并可按配置失败终止。 | 后续可增强“悬停后保持页面状态并继续拾取”的自动化辅助，以及菜单项二次点击模板。 |
+| 保存资源 `save-assets` | Web 点击互动 | 支持专属资源拾取面板；可识别当前元素或子级元素上的 `src/currentSrc/href/poster/background-image`，展示资源 URL、类型和 selector，并回填资源元素模式。 | 后续可增强资源 MIME 类型探测、文件名建议和批量资源选择。 |
+| 按键 `press-key` | Web 点击互动 | 支持专属按键目标面板；可判断当前元素是否可聚焦，识别输入框、textarea、select、button、链接、contenteditable、tabindex 和常见 role，并回填 selector、按键动作和预览。 | 后续可增强真实键盘事件参数、组合键录入体验和焦点失败后的自动点击策略。 |
+| 循环数据 `loop-data` | 控制流 | 当 `loopThrough=elements` 时支持专属元素列表拾取面板；列表识别可自动写入 `elementSelector`，保存数量预览，并提示当前元素作为循环上下文。 | 后续可增强与获取内容/点击元素的当前行变量联动说明。 |
+| 截屏 `take-screenshot` | 浏览器 | 支持专属截图范围面板；可切换元素截图和全页截图，元素模式回填 selector 并显示尺寸预览，全页模式不需要 selector。 | 后续可增强实际截图区域预览图和文件名自动建议。 |
+| 创建元素 `create-element` | Web 点击互动 | 支持专属创建元素插入锚点面板；可拾取要插入前后、替换或作为相邻节点的目标元素，回填 selector、查找方式、插入方式、等待目标元素和锚点预览。 | 后续可增强插入前后 DOM 差异预览、多个匹配元素的运行前风险确认。 |
+| 条件 `conditions` | 控制流 | 支持专属条件元素拾取面板；可把当前拾取结果生成元素存在、元素可见、文本匹配、属性匹配、数量大于等于条件，并写入条件构建器路径；支持追加、新建路径和替换现有条件。 | 后续可增强多路径命名、条件命中预演和从日志失败处一键生成条件。 |
+| While 循环 `while-loop` | 控制流 | 支持专属循环条件拾取面板；可把当前拾取结果生成循环条件组，支持追加到第一组、新建 OR 分组和替换循环条件；真分支继续循环，假分支退出循环。 | 后续可增强循环安全阈值提示、滚动元素/获取内容联动模板和循环退出原因预演。 |
+| JavaScript 代码 `javascript-code` | Web 点击互动 | 支持专属元素代码片段生成面板；可从拾取结果生成 CSS/XPath 查询、文本读取、属性读取、点击、滚动、数组提取代码，并写入 JavaScript 节点。 | 后续可增强片段库、代码运行前语法检查和从当前节点上下文生成更复杂的循环模板。 |
 
 ## 部分适配节点
 
@@ -51,21 +111,7 @@
 
 | 节点 | 类型 | 当前适配 | 缺口 | 建议优先级 |
 | --- | --- | --- | --- | --- |
-| 滚动元素 `element-scroll` | Web 点击互动 | 可回填 `selector`；运行层已支持整个页面滚动、元素滚动、持续滚动、等待元素出现。 | 选择器侧还不能判断当前元素是否可滚动，不能推荐“整个页面 / 当前元素 / 最近可滚动父级”。 | P1 |
-| 属性值 `attribute-value` | Web 点击互动 | 可回填主 `selector`。 | 缺少属性下拉、多属性选择、属性预览、子级标签无限下钻、`href/src/title/text/html/outerHTML/all attributes` 快捷选择。 | P0 |
-| 表单 `forms` | Web 点击互动 | 可回填主 `selector`。 | 缺少控件类型识别：`input/select/textarea/checkbox/radio`；不能预览当前值、选项列表、可编辑状态。 | P1 |
-| 链接 `link` | Web 点击互动 | 可回填主 `selector`。 | 缺少 href 预览、链接文本预览、是否新开标签页建议、父子级链接下钻。 | P2 |
-| 触发器事件 `trigger-event` | Web 点击互动 | 可回填主 `selector`。 | 缺少按元素类型推荐事件：按钮 click、输入框 input/change、下拉 mouseenter、键盘 keydown。 | P2 |
-| 切换框架 `switch-to` | Web 点击互动 | 可回填 iframe selector，并自动 patch 为 iframe 模式。 | 缺少 iframe 校验、frame 路径预览、嵌套 iframe 层级提示。 | P2 |
-| 上传文件 `upload-file` | Web 点击互动 | 可回填主 `selector`。 | 缺少 `input[type=file]` 校验；不能提示隐藏 input、label 代理点击、accept 类型。 | P2 |
-| 悬停元素 `hover-element` | Web 点击互动 | 可回填主 `selector`。 | 缺少“悬停后等待某元素出现”的二次拾取；不能识别菜单、弹层、tooltip。 | P2 |
-| 保存资源 `save-assets` | Web 点击互动 | 可回填资源元素 selector，并自动 patch 为元素模式。 | 缺少 `src/currentSrc/href/background-image` 资源预览和资源类型判断。 | P2 |
-| 按键 `press-key` | Web 点击互动 | 可回填目标元素 selector。 | 缺少可聚焦判断、是否需要先 click/focus、输入框/textarea/contenteditable 识别。 | P2 |
-| 创建元素 `create-element` | Web 点击互动 | 可回填插入锚点 selector。 | 缺少插入位置预览、目标锚点是否稳定、插入前后 DOM 预览。 | P3 |
-| 截屏 `take-screenshot` | 浏览器 | 可回填元素 selector，并自动 patch 为元素截图。 | 缺少截图区域预览、元素尺寸提示、全页/元素截图快捷切换。 | P3 |
-| 元素存在 `element-exists` | 控制流 | 可回填主 selector。 | 缺少判断模式：存在、可见、文本包含、属性匹配、数量大于；缺少真假分支语义提示。 | P1 |
-| 循环数据 `loop-data` | 控制流 | 当 `loopThrough=elements` 时可回填 `elementSelector`，并自动 patch 为元素循环。 | 缺少列表识别、循环项数量预览、当前项变量说明。 | P2 |
-| 循环元素 `loop-elements` | 控制流 | 可回填循环元素 selector；可回填加载更多动作元素 `actionElSelector` 并 patch 为 click 加载更多。 | 缺少重复项识别、加载更多按钮识别、滚动加载策略建议、真假分支说明。 | P1 |
+| 暂无 | - | - | - | - |
 
 ## 未完全适配但应补齐的节点
 
@@ -73,9 +119,7 @@
 
 | 节点 | 类型 | 需要适配的原因 | 建议能力 |
 | --- | --- | --- | --- |
-| 条件 `conditions` | 控制流 | 条件构建器内部可以表达元素条件，但元素选择器不能直接把结果写入某条条件。 | 拾取后可创建条件项：元素存在、元素可见、文本包含、属性等于、数量判断。 |
-| While 循环 `while-loop` | 控制流 | 与条件节点类似，循环条件经常依赖页面元素。 | 拾取后创建循环条件，并提示真分支为继续循环、假分支为结束。 |
-| JavaScript 代码 `javascript-code` | Web 点击互动 | 不直接需要 selector 字段，但用户经常需要基于拾取元素生成 JS。 | 可选增强：从拾取结果生成 `document.querySelector(...)`、读取属性、点击、滚动、提取数组的代码片段。 |
+| 暂无 | - | - | - |
 
 ## 暂不考虑适配的节点
 
@@ -223,18 +267,11 @@ type ElementSelectorNodeAdapter = {
 
 范围：
 
-- `create-element`
 - `take-screenshot`
-- `javascript-code`
-- `conditions`
-- `while-loop`
 
 要做：
 
 - 截图元素区域预览。
-- 创建元素插入锚点预览。
-- 根据拾取结果生成 JS 片段。
-- 条件和 while 节点支持从拾取结果创建条件项。
 
 ## 统一交互要求
 

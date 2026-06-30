@@ -43,6 +43,7 @@ type WindowSyncToolbarAdapter interface {
 	Hide() error
 	SetSize(width int, height int) error
 	MoveBy(deltaX int, deltaY int) error
+	WorkArea() (left int, top int, width int, height int, ok bool)
 	CenterPoint() (int, int, bool)
 }
 
@@ -109,6 +110,10 @@ func (c *windowSyncToolbarController) SetSize(width int, height int) error {
 
 func (c *windowSyncToolbarController) MoveBy(deltaX int, deltaY int) error {
 	return nil
+}
+
+func (c *windowSyncToolbarController) WorkArea() (int, int, int, int, bool) {
+	return 0, 0, 0, 0, false
 }
 
 func (c *windowSyncToolbarController) CenterPoint() (int, int, bool) {
@@ -355,8 +360,8 @@ func WindowSyncToolbarConstrainedPosition(x int, y int, width int, height int) (
 
 func windowSyncToolbarWorkAreaForApp(app *App) workAreaRect {
 	if app != nil {
-		if x, y, ok := app.windowSyncAppWindowCenterPoint(); ok {
-			return workAreaForPoint(x, y)
+		if area, ok := app.windowSyncAppWindowWorkArea(); ok {
+			return area
 		}
 	}
 	if x, y, ok := appWindowCenterPoint(); ok {

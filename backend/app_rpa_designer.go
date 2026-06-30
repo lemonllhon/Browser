@@ -6426,10 +6426,25 @@ func (a *App) rpaDesignerRunElementExists(ctx context.Context, session *rpaDesig
 	if lastErr != nil {
 		return nil, lastErr
 	}
-	output := map[string]interface{}{"ok": true, "exists": exists}
-	rpaDesignerSetControlFlowBranch(output, exists, "元素存在，走真分支", "元素不存在，走假分支")
+	mode := strings.TrimSpace(rpaDesignerConfigString(config, "existsMode", "exists"))
+	if mode == "" {
+		mode = strings.TrimSpace(rpaDesignerConfigString(config, "conditionMode", "exists"))
+	}
+	modeLabel := "元素存在"
+	switch mode {
+	case "visible":
+		modeLabel = "元素可见"
+	case "text-contains", "text":
+		modeLabel = "文本匹配"
+	case "attribute-equals", "attribute":
+		modeLabel = "属性匹配"
+	case "count-gte", "count":
+		modeLabel = "数量满足"
+	}
+	output := map[string]interface{}{"ok": true, "exists": exists, "conditionMode": mode}
+	rpaDesignerSetControlFlowBranch(output, exists, modeLabel+"，走真分支", modeLabel+"不满足，走假分支")
 	if !exists && rpaDesignerConfigBool(config, "throwError", false) {
-		return output, fmt.Errorf("元素不存在: %s", rpaDesignerConfigString(config, "selector", ""))
+		return output, fmt.Errorf("%s不满足: %s", modeLabel, rpaDesignerConfigString(config, "selector", ""))
 	}
 	return rpaDesignerAttachFrameAwareOutput(output, meta), nil
 }
@@ -10749,17 +10764,19 @@ func (a *App) rpaDesignerConditionElementValue(ctx context.Context, session *rpa
 	value, err := rpaDesignerEvaluateValue(session.Target.WebSocketURL, fmt.Sprintf(`(() => {
   const cfg = %s;
   %s
-  const el = findOne(cfg);
+  const kind = String(cfg.__conditionType || "");
+  const all = kind === "element#count" ? findAll(cfg) : [];
+  const el = kind === "element#count" ? (all[0] || null) : findOne(cfg);
   const rect = el ? el.getBoundingClientRect() : null;
   const style = el ? window.getComputedStyle(el) : null;
   const visible = !!(el && style && style.visibility !== "hidden" && style.display !== "none" && Number(style.opacity || 1) !== 0 && rect && rect.width > 0 && rect.height > 0);
   const visibleScreen = !!(visible && rect.bottom >= 0 && rect.right >= 0 && rect.top <= window.innerHeight && rect.left <= window.innerWidth);
-  const kind = String(cfg.__conditionType || "");
   if (kind === "element#exists") return { ok: true, value: !!el };
   if (kind === "element#notExists") return { ok: true, value: !el };
   if (kind === "element#visible") return { ok: true, value: visible };
   if (kind === "element#visibleScreen") return { ok: true, value: visibleScreen };
   if (kind === "element#invisible") return { ok: true, value: !visibleScreen };
+  if (kind === "element#count") return { ok: true, value: all.length };
   if (kind === "element#attribute") return { ok: true, value: el ? String(el.getAttribute(String(cfg.attrName || "")) || "") : "" };
   if (kind === "element#text") return { ok: true, value: el ? textOf(el, Boolean(cfg.useTextContent)) : "" };
   return { ok: true, value: !!el };
@@ -11958,6 +11975,52 @@ func rpaDesignerSelectorProbeExpression(config map[string]any) string {
     }
     return out;
   }
+  function elementProbeVisible(el) {
+    if (!el || !el.getBoundingClientRect) return false;
+    const style = window.getComputedStyle ? getComputedStyle(el) : {};
+    if (style && (style.display === "none" || style.visibility === "hidden" || Number(style.opacity || 1) === 0)) return false;
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  }
+  function selectorProbeCompare(actual, expected, mode) {
+    actual = String(actual == null ? "" : actual);
+    expected = String(expected == null ? "" : expected);
+    mode = String(mode || "contains");
+    if (mode === "equals") return actual === expected;
+    if (mode === "equals-i") return actual.toLowerCase() === expected.toLowerCase();
+    if (mode === "contains-i") return actual.toLowerCase().includes(expected.toLowerCase());
+    if (mode === "regex") {
+      try { return new RegExp(expected).test(actual); } catch (_) { return false; }
+    }
+    return actual.includes(expected);
+  }
+  function selectorProbeEvaluation(baseCfg, elements, el) {
+    const mode = String(baseCfg.existsMode || baseCfg.conditionMode || "exists").trim() || "exists";
+    const count = elements.length;
+    const text = el ? textOf(el, Boolean(baseCfg.useTextContent)) : "";
+    const visible = el ? elementProbeVisible(el) : false;
+    if (mode === "visible") return { matched: visible, mode, count, text, visible, error: visible ? "" : "元素不可见" };
+    if (mode === "text-contains" || mode === "text") {
+      const expectedText = String(baseCfg.expectedText || baseCfg.text || "").trim();
+      const compare = String(baseCfg.textCompare || "contains");
+      const matched = expectedText ? selectorProbeCompare(text, expectedText, compare) : Boolean(text);
+      return { matched, mode, count, text, visible, expectedText, compare, error: matched ? "" : "文本条件不满足" };
+    }
+    if (mode === "attribute-equals" || mode === "attribute") {
+      const attributeName = String(baseCfg.attributeName || "").trim();
+      const expectedValue = String(baseCfg.expectedValue || baseCfg.attributeValue || "").trim();
+      const actualValue = attributeName && el && el.getAttribute ? String(el.getAttribute(attributeName) || "") : "";
+      const compare = String(baseCfg.attributeCompare || "equals");
+      const matched = attributeName ? selectorProbeCompare(actualValue, expectedValue, compare) : false;
+      return { matched, mode, count, text, visible, attributeName, expectedValue, actualValue, compare, error: matched ? "" : "属性条件不满足" };
+    }
+    if (mode === "count-gte" || mode === "count") {
+      const minCount = Math.max(1, Number(baseCfg.minCount || baseCfg.count || 1));
+      const matched = count >= minCount;
+      return { matched, mode, count, text, visible, minCount, error: matched ? "" : "匹配数量不足" };
+    }
+    return { matched: count > 0, mode: "exists", count, text, visible, error: count > 0 ? "" : "未找到元素" };
+  }
   let lastError = "";
   for (const item of selectorProbeConfigs(cfg)) {
     const ctx = rootContext(item.cfg || {});
@@ -11965,13 +12028,24 @@ func rpaDesignerSelectorProbeExpression(config map[string]any) string {
       lastError = ctx.error || lastError;
       continue;
     }
-    const el = queryOneInRoot(ctx.root, ctx.doc, item.selector, item.findBy);
+    const elements = queryAllInRoot(ctx.root, ctx.doc, item.selector, item.findBy).filter(node => node && node.nodeType === 1);
+    const el = elements[0] || null;
     if (!el) continue;
+    const evaluation = selectorProbeEvaluation(cfg, elements, el);
+    if (!evaluation.matched) {
+      lastError = evaluation.error || lastError;
+      continue;
+    }
     const matchedFramePath = pathFromConfig(item.cfg || {}, "framePath");
     const matchedShadowPath = pathFromConfig(item.cfg || {}, "shadowPath");
     return {
       ok: true,
       found: true,
+      conditionMode: evaluation.mode,
+      count: evaluation.count,
+      text: evaluation.text,
+      visible: evaluation.visible,
+      condition: evaluation,
       source: item.source,
       selector: item.selector,
       findBy: item.findBy,
@@ -12141,7 +12215,10 @@ func rpaDesignerFormsExpression(config map[string]any) string {
     el.checked = cfg.selected !== false && cfg.selected !== "false";
   } else if (tag === "select" || type === "select") {
     const desired = String(cfg.value || "");
-    const by = String(cfg.selectOptionBy || "value");
+    let by = String(cfg.selectOptionBy || "value");
+    if (by === "first-option") by = "first";
+    if (by === "last-option") by = "last";
+    if (by === "custom-position") by = "position";
     const options = Array.from(el.options || []);
     let option = null;
     if (by === "text") option = options.find(item => String(item.text || "").trim() === desired);
@@ -12294,6 +12371,8 @@ func rpaDesignerContentCaptureHelpersScript() string {
     if (valueType === "cssSelector") return elementCssSelector(target);
     if (valueType === "xpath" || valueType === "xPath") return elementXPath(target);
     if (valueType === "text") return textOf(target, Boolean(cfg.useTextContent));
+    if (valueType === "innerText") return String(target.innerText || "");
+    if (valueType === "textContent") return String(target.textContent || "");
     if (valueType.startsWith("attr:")) return String(target.getAttribute(valueType.slice(5).trim()) || "");
     if (valueType) return String(target.getAttribute(valueType) || "");
     return textOf(target, Boolean(cfg.useTextContent));
@@ -12724,12 +12803,14 @@ func rpaDesignerListCaptureExpression(config map[string]any) string {
   function fieldAttributeValue(target, field, valueType) {
     valueType = childValueTypeParts(valueType).valueType;
     if (valueType === "object") return elementSnapshot(target, field);
-    if (valueType === "attributes") return elementAttributes(target);
-    if (valueType === "html") return String(target.outerHTML || "");
-    if (valueType === "innerHtml") return String(target.innerHTML || "");
+    if (valueType === "attributes" || valueType === "allAttributes") return elementAttributes(target);
+    if (valueType === "html" || valueType === "outerHTML") return String(target.outerHTML || "");
+    if (valueType === "innerHtml" || valueType === "innerHTML") return String(target.innerHTML || "");
     if (valueType === "cssSelector") return elementCssSelector(target);
     if (valueType === "xpath") return elementXPath(target);
     if (valueType === "text") return textOf(target, Boolean(cfg.useTextContent));
+    if (valueType === "innerText") return String(target.innerText || "");
+    if (valueType === "textContent") return String(target.textContent || "");
     if (valueType.startsWith("attr:")) return String(target.getAttribute(valueType.slice(5).trim()) || "");
     if (valueType) return String(target.getAttribute(valueType) || "");
     return elementAttributes(target);
@@ -13004,18 +13085,20 @@ func rpaDesignerAttributeValueExpression(config map[string]any) string {
 	return fmt.Sprintf(`(() => {
   const cfg = %s;
   %s
+  %s
   const multiple = Boolean(cfg.multiple);
   const elements = multiple ? findAll(cfg) : [findOne(cfg)].filter(Boolean);
   if (elements.length === 0) return { ok: false, error: "未找到元素", selector: cfg.selector || "" };
   const attr = String(cfg.attributeName || "").trim();
-  if (!attr) return { ok: false, error: "属性名称不能为空", selector: cfg.selector || "" };
+  const action = String(cfg.action || "get");
   const propNames = new Set(["value", "checked", "selected", "disabled", "innerText", "textContent", "innerHTML", "href", "src"]);
   const readValue = (el) => {
     if (propNames.has(attr) && attr in el) return el[attr];
     const value = el.getAttribute(attr);
     return value == null && attr in el ? el[attr] : value;
   };
-  if (String(cfg.action || "get") === "set") {
+  if (action === "set") {
+    if (!attr) return { ok: false, error: "属性名称不能为空", selector: cfg.selector || "" };
     const nextValue = cfg.attributeValue == null ? "" : String(cfg.attributeValue);
     const previous = elements.map(readValue);
     for (const el of elements) {
@@ -13025,9 +13108,46 @@ func rpaDesignerAttributeValueExpression(config map[string]any) string {
     }
     return { ok: true, action: "set", selector: cfg.selector || "", attributeName: attr, value: nextValue, previousValue: multiple ? previous : previous[0], count: elements.length };
   }
+  const elementValues = Array.isArray(cfg.elementValues)
+    ? cfg.elementValues.map(value => String(value || "").trim()).filter(Boolean)
+    : [];
+  const elementValue = String(cfg.elementValue || cfg.valueType || "").trim();
+  const childSelector = String(cfg.attributeChildSelector || cfg.childSelector || "").trim();
+  const advancedGet = elementValues.length > 0 || elementValue || childSelector;
+  if (advancedGet) {
+    const valueTypes = elementValues.length > 0
+      ? Array.from(new Set(elementValues))
+      : [elementValue || (attr ? "attr:" + attr : "text")];
+    const field = Object.assign({}, cfg, {
+      selector: ":scope",
+      source: "attribute",
+      elementValues: valueTypes,
+      elementValue: valueTypes[0] || "",
+      attributeName: attr,
+      attributeChildSelector: childSelector,
+      elementMultiple: Boolean(cfg.elementMultiple)
+    });
+    const values = elements.map(el => readFieldValue(field, el));
+    const value = multiple ? values : values[0];
+    const flatValues = multiple ? values : (Array.isArray(values[0]) ? values[0] : values);
+    return {
+      ok: true,
+      action: "get",
+      selector: cfg.selector || "",
+      attributeName: attr,
+      elementValue: valueTypes[0] || "",
+      elementValues: valueTypes,
+      elementMultiple: Boolean(cfg.elementMultiple),
+      attributeChildSelector: childSelector,
+      value,
+      values: flatValues,
+      count: elements.length
+    };
+  }
+  if (!attr) return { ok: false, error: "属性名称不能为空", selector: cfg.selector || "" };
   const values = elements.map(readValue);
   return { ok: true, action: "get", selector: cfg.selector || "", attributeName: attr, value: multiple ? values : values[0], values, count: elements.length };
-})()`, rpaDesignerJSONLiteral(config), rpaDesignerDOMHelpersScript())
+})()`, rpaDesignerJSONLiteral(config), rpaDesignerDOMHelpersScript(), rpaDesignerContentCaptureHelpersScript())
 }
 
 func rpaDesignerJavaScriptCodeExpression(payload map[string]any) string {
@@ -13258,7 +13378,7 @@ func rpaDesignerUploadFileAfterExpression(config map[string]any, marker string) 
 }
 
 func rpaDesignerHoverElementExpression(config map[string]any) string {
-	return fmt.Sprintf(`(() => {
+	return fmt.Sprintf(`(async () => {
   const cfg = %s;
   %s
   const elements = Boolean(cfg.multiple) ? findAll(cfg) : [findOne(cfg)].filter(Boolean);
@@ -13276,7 +13396,25 @@ func rpaDesignerHoverElementExpression(config map[string]any) string {
       }));
     }
   }
-  return { ok: true, selector: cfg.selector || "", count: elements.length };
+  const waitAfterSelector = String(cfg.waitAfterSelector || "").trim();
+  let waitAfterFound = false;
+  if (waitAfterSelector) {
+    const waitAfterFindBy = String(cfg.waitAfterFindBy || cfg.findBy || "cssSelector");
+    const timeout = Math.max(0, Number(cfg.waitAfterTimeout || 3000));
+    const deadline = Date.now() + timeout;
+    while (Date.now() <= deadline) {
+      const found = findOne(Object.assign({}, cfg, { selector: waitAfterSelector, findBy: waitAfterFindBy }));
+      if (found) {
+        waitAfterFound = true;
+        break;
+      }
+      await new Promise(resolve => setTimeout(resolve, 120));
+    }
+    if (!waitAfterFound && cfg.waitAfterRequired !== false) {
+      return { ok: false, error: "悬停后等待元素超时", selector: cfg.selector || "", waitAfterSelector };
+    }
+  }
+  return { ok: true, selector: cfg.selector || "", count: elements.length, waitAfterSelector, waitAfterFound };
 })()`, rpaDesignerJSONLiteral(config), rpaDesignerDOMHelpersScript())
 }
 
@@ -15942,6 +16080,128 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     return out;
   }
 
+  function formMetadataFor(el) {
+    if (!el || el.nodeType !== 1) return {};
+    const tag = String(el.tagName || '').toLowerCase();
+    const role = String(el.getAttribute && el.getAttribute('role') || '').toLowerCase();
+    const inputType = tag === 'input' ? String(el.getAttribute('type') || 'text').toLowerCase() : '';
+    const isContentEditable = Boolean(el.isContentEditable);
+    const isFormControl = ['input', 'select', 'textarea', 'button'].includes(tag) || isContentEditable || ['textbox', 'searchbox', 'combobox', 'checkbox', 'radio', 'spinbutton'].includes(role);
+    let suggestedType = 'text-field';
+    if (tag === 'select' || role === 'combobox') suggestedType = 'select';
+    else if (inputType === 'checkbox' || role === 'checkbox') suggestedType = 'checkbox';
+    else if (inputType === 'radio' || role === 'radio') suggestedType = 'radio';
+
+    let currentValue = '';
+    if (tag === 'input' && /checkbox|radio/i.test(inputType)) currentValue = Boolean(el.checked);
+    else if ('value' in el) currentValue = String(el.value || '');
+    else currentValue = textOf(el);
+
+    let labelText = '';
+    try {
+      if (el.labels && el.labels.length) labelText = Array.from(el.labels).map(item => textOf(item)).filter(Boolean).join(' / ');
+      if (!labelText && el.id) {
+        const label = elementOwnerDocument(el).querySelector('label[for="' + cssEscape(el.id) + '"]');
+        if (label) labelText = textOf(label);
+      }
+    } catch (_) {}
+
+    const options = tag === 'select'
+      ? Array.from(el.options || []).slice(0, 200).map((option, index) => ({
+          index: index + 1,
+          value: String(option.value || ''),
+          text: textOf(option),
+          selected: Boolean(option.selected),
+          disabled: Boolean(option.disabled)
+        }))
+      : [];
+
+    return {
+      isFormControl,
+      tagName: tag,
+      inputType,
+      role,
+      suggestedType,
+      name: String(el.getAttribute && el.getAttribute('name') || ''),
+      placeholder: String(el.getAttribute && el.getAttribute('placeholder') || ''),
+      labelText,
+      currentValue,
+      checked: Boolean(el.checked),
+      disabled: Boolean(el.disabled),
+      readOnly: Boolean(el.readOnly),
+      required: Boolean(el.required),
+      multiple: Boolean(el.multiple),
+      contentEditable: isContentEditable,
+      optionCount: options.length,
+      options
+    };
+  }
+
+  function scrollMetadataFor(el) {
+    const doc = elementOwnerDocument(el);
+    function styleValue(node, key) {
+      try { return String(getComputedStyle(node)[key] || ''); } catch (_) { return ''; }
+    }
+    function scrollInfo(node, distance) {
+      if (!node || node.nodeType !== 1) return null;
+      const overflowX = styleValue(node, 'overflowX');
+      const overflowY = styleValue(node, 'overflowY');
+      const canScrollX = node.scrollWidth > node.clientWidth + 2;
+      const canScrollY = node.scrollHeight > node.clientHeight + 2;
+      const explicitScroll = /auto|scroll|overlay/i.test(overflowX + ' ' + overflowY);
+      return {
+        selector: cssSelector(node),
+        xpath: xpath(node),
+        tagName: String(node.tagName || '').toLowerCase(),
+        text: textOf(node),
+        distance: distance || 0,
+        overflowX,
+        overflowY,
+        scrollWidth: node.scrollWidth || 0,
+        scrollHeight: node.scrollHeight || 0,
+        clientWidth: node.clientWidth || 0,
+        clientHeight: node.clientHeight || 0,
+        scrollLeft: node.scrollLeft || 0,
+        scrollTop: node.scrollTop || 0,
+        canScrollX,
+        canScrollY,
+        canScroll: Boolean((canScrollX || canScrollY) && (explicitScroll || node === doc.scrollingElement || node === doc.documentElement || node === doc.body))
+      };
+    }
+    const selected = scrollInfo(el, 0) || {};
+    let nearest = null;
+    let current = el && el.parentElement;
+    let distance = 1;
+    while (current && distance < 20) {
+      const info = scrollInfo(current, distance);
+      if (info && info.canScroll) {
+        nearest = info;
+        break;
+      }
+      current = current.parentElement;
+      distance += 1;
+    }
+    const scrollingElement = doc.scrollingElement || doc.documentElement || doc.body;
+    const page = {
+      selector: 'html, body',
+      scrollWidth: Math.max(doc.documentElement ? doc.documentElement.scrollWidth : 0, doc.body ? doc.body.scrollWidth : 0, window.innerWidth || 0),
+      scrollHeight: Math.max(doc.documentElement ? doc.documentElement.scrollHeight : 0, doc.body ? doc.body.scrollHeight : 0, window.innerHeight || 0),
+      clientWidth: window.innerWidth || (scrollingElement && scrollingElement.clientWidth) || 0,
+      clientHeight: window.innerHeight || (scrollingElement && scrollingElement.clientHeight) || 0,
+      scrollLeft: window.scrollX || (scrollingElement && scrollingElement.scrollLeft) || 0,
+      scrollTop: window.scrollY || (scrollingElement && scrollingElement.scrollTop) || 0
+    };
+    page.canScrollX = page.scrollWidth > page.clientWidth + 2;
+    page.canScrollY = page.scrollHeight > page.clientHeight + 2;
+    page.canScroll = page.canScrollX || page.canScrollY;
+    return {
+      selected,
+      nearestScrollable: nearest,
+      page,
+      recommendedTarget: selected.canScroll ? 'picked' : (nearest ? 'nearest-parent' : 'page')
+    };
+  }
+
   function compactPreviewText(value) {
     return String(value || '').replace(/\s+/g, ' ').trim().slice(0, 220);
   }
@@ -15970,6 +16230,8 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
       const tagName = String(child.tagName || '').toLowerCase();
       const text = textOf(child);
       if (text) addOption(selector, 'text', selector + ' · text', text, tagName);
+      if (child.innerText) addOption(selector, 'innerText', selector + ' · innerText', compactPreviewText(child.innerText), tagName);
+      if (child.textContent) addOption(selector, 'textContent', selector + ' · textContent', compactPreviewText(child.textContent), tagName);
       for (const [name, value] of Object.entries(attributesOf(child))) {
         addOption(selector, 'attr:' + name, selector + ' · ' + name, value, tagName);
       }
@@ -15977,6 +16239,8 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
       addOption(selector, 'object', selector + ' · 完整元素对象', tagName + (text ? ': ' + text : ''), tagName);
       addOption(selector, 'html', selector + ' · 外层 HTML', compactPreviewText(child.outerHTML), tagName);
       addOption(selector, 'innerHtml', selector + ' · 内部 HTML', compactPreviewText(child.innerHTML), tagName);
+      addOption(selector, 'outerHTML', selector + ' · outerHTML', compactPreviewText(child.outerHTML), tagName);
+      addOption(selector, 'innerHTML', selector + ' · innerHTML', compactPreviewText(child.innerHTML), tagName);
       addOption(selector, 'cssSelector', selector + ' · CSS Selector', cssSelector(child), tagName);
       addOption(selector, 'xpath', selector + ' · XPath', xpath(child), tagName);
     });
@@ -16349,6 +16613,8 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     }
     listData.elementHtml = compactPreviewText(pickedElement.outerHTML);
     listData.elementInnerHtml = compactPreviewText(pickedElement.innerHTML);
+    listData.form = formMetadataFor(pickedElement);
+    listData.scroll = scrollMetadataFor(pickedElement);
     const rect = pickedElement.getBoundingClientRect();
     const offset = frameOffsetFor(elementOwnerDocument(pickedElement));
     const candidates = selectorCandidates(pickedElement);

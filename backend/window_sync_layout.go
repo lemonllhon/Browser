@@ -113,21 +113,55 @@ func windowSyncProfileDisplayName(profileName string, profileId string) string {
 }
 
 func (a *App) windowSyncLayoutWorkArea(settings WindowSyncLayoutSettings) workAreaRect {
-	switch normalizeWindowSyncLayoutScope(settings.Scope) {
+	scope := normalizeWindowSyncLayoutScope(settings.Scope)
+	switch scope {
 	case windowSyncLayoutScopeAllScreens:
 		return allWorkAreasUnion()
 	case windowSyncLayoutScopeToolbarScreen:
-		if x, y, ok := a.windowSyncToolbarCenterPoint(); ok {
-			return workAreaForPoint(x, y)
+		if area, ok := a.windowSyncToolbarScreenWorkArea(); ok {
+			return area
 		}
+	}
+	if scope == windowSyncLayoutScopeAppScreen {
+		if area, ok := a.windowSyncToolbarScreenWorkArea(); ok {
+			return area
+		}
+	}
+	if area, ok := a.windowSyncAppWindowWorkArea(); ok {
+		return area
 	}
 	if x, y, ok := a.windowSyncAppWindowCenterPoint(); ok {
 		return workAreaForPoint(x, y)
+	}
+	if area, ok := a.windowSyncActiveBrowserWorkArea(); ok {
+		return area
 	}
 	if x, y, ok := appWindowCenterPoint(); ok {
 		return workAreaForPoint(x, y)
 	}
 	return primaryWorkArea()
+}
+
+func (a *App) windowSyncToolbarScreenWorkArea() (workAreaRect, bool) {
+	if area, ok := a.windowSyncToolbarWorkArea(); ok {
+		return area, true
+	}
+	if x, y, ok := a.windowSyncToolbarCenterPoint(); ok {
+		return workAreaForPoint(x, y), true
+	}
+	return workAreaRect{}, false
+}
+
+func (a *App) windowSyncToolbarWorkArea() (workAreaRect, bool) {
+	toolbar := a.currentWindowSyncToolbarAdapter()
+	if toolbar == nil {
+		return workAreaRect{}, false
+	}
+	left, top, width, height, ok := toolbar.WorkArea()
+	if !ok || width <= 0 || height <= 0 {
+		return workAreaRect{}, false
+	}
+	return workAreaRect{Left: left, Top: top, Width: width, Height: height}, true
 }
 
 func (a *App) windowSyncToolbarCenterPoint() (int, int, bool) {
@@ -143,6 +177,20 @@ func (a *App) windowSyncToolbarCenterPoint() (int, int, bool) {
 	return 0, 0, false
 }
 
+func (a *App) windowSyncAppWindowWorkArea() (workAreaRect, bool) {
+	if a == nil || a.ctx == nil {
+		return workAreaRect{}, false
+	}
+	defer func() {
+		_ = recover()
+	}()
+	left, top, width, height, ok := a.appRuntime().GetWindowWorkArea(a.ctx)
+	if !ok || width <= 0 || height <= 0 {
+		return workAreaRect{}, false
+	}
+	return workAreaRect{Left: left, Top: top, Width: width, Height: height}, true
+}
+
 func (a *App) windowSyncAppWindowCenterPoint() (int, int, bool) {
 	if a == nil || a.ctx == nil {
 		return 0, 0, false
@@ -156,6 +204,24 @@ func (a *App) windowSyncAppWindowCenterPoint() (int, int, bool) {
 		return 0, 0, false
 	}
 	return x + width/2, y + height/2, true
+}
+
+func (a *App) windowSyncActiveBrowserWorkArea() (workAreaRect, bool) {
+	if a == nil {
+		return workAreaRect{}, false
+	}
+	a.windowSyncMu.Lock()
+	state := cloneWindowSyncState(a.windowSyncState)
+	a.windowSyncMu.Unlock()
+	if state == nil || len(state.Windows) == 0 {
+		return workAreaRect{}, false
+	}
+	for _, window := range orderedWindowSyncWindows(state) {
+		if area, ok := workAreaForPID(window.Pid); ok {
+			return area, true
+		}
+	}
+	return workAreaRect{}, false
 }
 
 func (a *App) applyWindowSyncProfileBoundsBatch(targets []windowSyncProfileBoundsTarget) []windowSyncProfileBoundsApplyResult {

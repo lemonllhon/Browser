@@ -236,6 +236,7 @@ type wails3WindowSyncToolbarAdapter struct {
 	mu                  sync.Mutex
 	wailsApp            *application.App
 	protoIPC            *backend.Wails3ProtoIPC
+	app                 *backend.App
 	window              application.Window
 	width               int
 	height              int
@@ -416,6 +417,9 @@ func (a *wails3WindowSyncToolbarAdapter) Show(app *backend.App, state *backend.W
 		log.Printf("Wails3 Proto IPC 未初始化，窗口同步工具栏不会回退到旧 HTTP/子进程通道")
 		return fmt.Errorf("wails3 proto ipc is not initialized")
 	}
+	a.mu.Lock()
+	a.app = app
+	a.mu.Unlock()
 	cfg := backend.DefaultWindowSyncToolbarConfigForApp(app)
 	a.resetSize(cfg.Width, cfg.Height)
 	return a.showWithConfig(cfg)
@@ -428,6 +432,13 @@ func (a *wails3WindowSyncToolbarAdapter) Update(state *backend.WindowSyncState) 
 	if a.protoIPC == nil {
 		return fmt.Errorf("wails3 proto ipc is not initialized")
 	}
+	a.mu.Lock()
+	app := a.app
+	window := a.window
+	a.mu.Unlock()
+	if window == nil {
+		return a.showWithConfig(backend.DefaultWindowSyncToolbarConfigForApp(app))
+	}
 	return a.showWithConfig(backend.DefaultWindowSyncToolbarConfig())
 }
 
@@ -437,6 +448,8 @@ func (a *wails3WindowSyncToolbarAdapter) Hide() error {
 	}
 	a.mu.Lock()
 	window := a.window
+	a.window = nil
+	a.app = nil
 	a.mu.Unlock()
 	if window != nil {
 		window.Close()
@@ -489,6 +502,24 @@ func (a *wails3WindowSyncToolbarAdapter) MoveBy(deltaX int, deltaY int) error {
 	window.SetPosition(nextX, nextY)
 	window.SetAlwaysOnTop(true)
 	return nil
+}
+
+func (a *wails3WindowSyncToolbarAdapter) WorkArea() (int, int, int, int, bool) {
+	if a == nil {
+		return 0, 0, 0, 0, false
+	}
+	a.mu.Lock()
+	window := a.window
+	a.mu.Unlock()
+	if window == nil {
+		return 0, 0, 0, 0, false
+	}
+	screen, err := window.GetScreen()
+	if err != nil || screen == nil || screen.WorkArea.Width <= 0 || screen.WorkArea.Height <= 0 {
+		return 0, 0, 0, 0, false
+	}
+	area := screen.WorkArea
+	return area.X, area.Y, area.Width, area.Height, true
 }
 
 func (a *wails3WindowSyncToolbarAdapter) CenterPoint() (int, int, bool) {

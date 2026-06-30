@@ -1,8 +1,11 @@
 package backend
 
 import (
+	"context"
 	"reflect"
 	"testing"
+
+	"ant-chrome/backend/internal/platform"
 )
 
 func TestNormalizeWindowSyncLayoutSettings(t *testing.T) {
@@ -47,6 +50,38 @@ func TestOrderedWindowSyncWindowsPutsMasterFirst(t *testing.T) {
 	}
 	if state.Windows[0].ProfileId != "p1" {
 		t.Fatalf("expected source state order to remain unchanged, got %#v", state.Windows)
+	}
+}
+
+func TestWindowSyncLayoutWorkAreaUsesAppScreenBeforeToolbarOpens(t *testing.T) {
+	app := NewApp(t.TempDir())
+	app.SetWindowSyncToolbarAdapter(noopWindowSyncToolbarAdapter{})
+	appArea := workAreaRect{Left: 100, Top: 200, Width: 1280, Height: 720}
+	app.useRuntime(workAreaRuntime{area: appArea})
+	app.ctx = context.Background()
+
+	got := app.windowSyncLayoutWorkArea(defaultWindowSyncLayoutSettings())
+	if got != appArea {
+		t.Fatalf("expected app work area before toolbar opens, got %#v", got)
+	}
+}
+
+func TestWindowSyncLayoutWorkAreaPrefersMovedToolbarScreen(t *testing.T) {
+	app := NewApp(t.TempDir())
+	appArea := workAreaRect{Left: 100, Top: 200, Width: 1280, Height: 720}
+	toolbarArea := workAreaRect{Left: 1920, Top: 0, Width: 1600, Height: 900}
+	app.useRuntime(workAreaRuntime{area: appArea})
+	app.ctx = context.Background()
+	app.SetWindowSyncToolbarAdapter(areaWindowSyncToolbarAdapter{area: toolbarArea})
+
+	got := app.windowSyncLayoutWorkArea(WindowSyncLayoutSettings{Mode: "grid", Scope: windowSyncLayoutScopeToolbarScreen})
+	if got != toolbarArea {
+		t.Fatalf("expected toolbar work area for current-screen layout, got %#v", got)
+	}
+
+	got = app.windowSyncLayoutWorkArea(defaultWindowSyncLayoutSettings())
+	if got != toolbarArea {
+		t.Fatalf("expected open toolbar area to drive active layout, got %#v", got)
 	}
 }
 
@@ -258,4 +293,22 @@ func assertRectInsideArea(t *testing.T, rect workAreaRect, area workAreaRect) {
 		rect.Top+rect.Height > area.Top+area.Height {
 		t.Fatalf("expected rect %#v inside area %#v", rect, area)
 	}
+}
+
+type workAreaRuntime struct {
+	platform.Runtime
+	area workAreaRect
+}
+
+func (r workAreaRuntime) GetWindowWorkArea(ctx context.Context) (int, int, int, int, bool) {
+	return r.area.Left, r.area.Top, r.area.Width, r.area.Height, true
+}
+
+type areaWindowSyncToolbarAdapter struct {
+	noopWindowSyncToolbarAdapter
+	area workAreaRect
+}
+
+func (a areaWindowSyncToolbarAdapter) WorkArea() (int, int, int, int, bool) {
+	return a.area.Left, a.area.Top, a.area.Width, a.area.Height, true
 }

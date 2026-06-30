@@ -178,6 +178,79 @@ func allWorkAreas() []workAreaRect {
 	return areas
 }
 
+func workAreaForPID(pid int) (workAreaRect, bool) {
+	if pid <= 0 {
+		return workAreaRect{}, false
+	}
+	best := workAreaRect{}
+	bestArea := 0
+	cb := syscall.NewCallback(func(hwnd uintptr, lparam uintptr) uintptr {
+		visible, _, _ := procIsWindowVisible.Call(hwnd)
+		if visible == 0 {
+			return 1
+		}
+		var windowPID uint32
+		procGetWindowThreadProcessId.Call(hwnd, uintptr(unsafe.Pointer(&windowPID)))
+		if int(windowPID) != pid {
+			return 1
+		}
+		var rect winRect
+		ret, _, _ := procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&rect)))
+		if ret == 0 || rect.Right <= rect.Left || rect.Bottom <= rect.Top {
+			return 1
+		}
+		width := int(rect.Right - rect.Left)
+		height := int(rect.Bottom - rect.Top)
+		area := width * height
+		if area > bestArea {
+			bestArea = area
+			best = workAreaRect{
+				Left:   int(rect.Left),
+				Top:    int(rect.Top),
+				Width:  width,
+				Height: height,
+			}
+		}
+		return 1
+	})
+	procEnumWindows.Call(cb, 0)
+	if bestArea <= 0 {
+		return workAreaRect{}, false
+	}
+	return workAreaForRect(best), true
+}
+
+func workAreaForRect(rect workAreaRect) workAreaRect {
+	areas := allWorkAreas()
+	if len(areas) == 0 {
+		return workAreaForPoint(rect.Left+rect.Width/2, rect.Top+rect.Height/2)
+	}
+	best := areas[0]
+	bestOverlap := -1
+	for _, area := range areas {
+		overlap := rectIntersectionArea(rect, area)
+		if overlap > bestOverlap {
+			bestOverlap = overlap
+			best = area
+		}
+	}
+	if bestOverlap > 0 {
+		return best
+	}
+	return workAreaForPoint(rect.Left+rect.Width/2, rect.Top+rect.Height/2)
+}
+
+func rectIntersectionArea(a workAreaRect, b workAreaRect) int {
+	left := maxInt(a.Left, b.Left)
+	top := maxInt(a.Top, b.Top)
+	right := minInt(a.Left+a.Width, b.Left+b.Width)
+	bottom := minInt(a.Top+a.Height, b.Top+b.Height)
+	if right <= left || bottom <= top {
+		return 0
+	}
+	return (right - left) * (bottom - top)
+}
+
 func setBrowserWindowsTopmostByPID(pid int, left int, top int, width int, height int) error {
 	if pid <= 0 {
 		return nil

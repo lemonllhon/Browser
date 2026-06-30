@@ -45,6 +45,7 @@ type Runtime interface {
 	IsWindowMinimised(ctx context.Context) bool
 	GetWindowSize(ctx context.Context) (int, int)
 	GetWindowPosition(ctx context.Context) (int, int)
+	GetWindowWorkArea(ctx context.Context) (left int, top int, width int, height int, ok bool)
 	HideWindow(ctx context.Context)
 	MinimiseWindow(ctx context.Context)
 }
@@ -104,6 +105,10 @@ func (noopRuntime) GetWindowSize(ctx context.Context) (int, int) {
 
 func (noopRuntime) GetWindowPosition(ctx context.Context) (int, int) {
 	return 0, 0
+}
+
+func (noopRuntime) GetWindowWorkArea(ctx context.Context) (int, int, int, int, bool) {
+	return 0, 0, 0, 0, false
 }
 
 func (noopRuntime) HideWindow(ctx context.Context) {}

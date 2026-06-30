@@ -40,6 +40,7 @@ type WailsDragWindow = Window & {
 
 type ToolbarDragFallbackState = {
   pointerId: number
+  captureElement: HTMLElement | null
   startScreenX: number
   startScreenY: number
   lastScreenX: number
@@ -269,6 +270,14 @@ export function WindowSyncFloatingToolbar() {
   }
 
   const resetToolbarDragFallback = () => {
+    const drag = toolbarDragFallbackRef.current
+    if (drag?.captureElement?.hasPointerCapture?.(drag.pointerId)) {
+      try {
+        drag.captureElement.releasePointerCapture(drag.pointerId)
+      } catch {
+        // Pointer capture may already be released by the browser.
+      }
+    }
     toolbarDragFallbackRef.current = null
   }
 
@@ -276,8 +285,14 @@ export function WindowSyncFloatingToolbar() {
     if (event.button !== 0 || event.isPrimary === false) {
       return
     }
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId)
+    } catch {
+      // Native drag remains available even if pointer capture is unavailable.
+    }
     toolbarDragFallbackRef.current = {
       pointerId: event.pointerId,
+      captureElement: event.currentTarget,
       startScreenX: event.screenX,
       startScreenY: event.screenY,
       lastScreenX: event.screenX,
@@ -307,17 +322,20 @@ export function WindowSyncFloatingToolbar() {
     const distance = Math.abs(event.screenX - drag.startScreenX) + Math.abs(event.screenY - drag.startScreenY)
     if (distance < 3) return
 
+    let fallbackDeltaX = deltaX
+    let fallbackDeltaY = deltaY
     if (!drag.nativeDragRequested) {
       drag.nativeDragRequested = true
+      fallbackDeltaX = event.screenX - drag.startScreenX
+      fallbackDeltaY = event.screenY - drag.startScreenY
       try {
         invokeNativeWindowDrag()
       } catch {
-        // The backend move fallback will take over on the next pointer movement.
+        // The backend move fallback below keeps the toolbar movable.
       }
-      return
     }
 
-    scheduleToolbarDragFallbackMove(deltaX, deltaY)
+    scheduleToolbarDragFallbackMove(fallbackDeltaX, fallbackDeltaY)
   }
 
   const runTabCommand = async (command: string, label: string, urls?: string[]) => {
