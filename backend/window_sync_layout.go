@@ -361,38 +361,80 @@ func calculateWindowSyncLayoutRects(settings WindowSyncLayoutSettings, windows [
 			}
 		}
 	default:
-		if count == 5 {
-			gapX, gapY := 8, 8
-			width := maxInt(160, (area.Width-gapX)/2)
-			height := maxInt(120, (area.Height-gapY)/2)
-			positions := []workAreaRect{
-				{Left: area.Left, Top: area.Top, Width: width, Height: height},
-				{Left: area.Left + area.Width - width, Top: area.Top, Width: width, Height: height},
-				{Left: area.Left, Top: area.Top + area.Height - height, Width: width, Height: height},
-				{Left: area.Left + area.Width - width, Top: area.Top + area.Height - height, Width: width, Height: height},
-				{Left: area.Left + (area.Width-width)/2, Top: area.Top + (area.Height-height)/2, Width: width, Height: height},
-			}
-			for index, item := range windows {
-				rects[item.ProfileId] = positions[index]
-			}
-			return constrainWindowSyncRectsToArea(rects, area)
-		}
-		cols, rows := bestWindowSyncGrid(count, area)
-		gapX, gapY := 8, 8
-		width := maxInt(160, (area.Width-gapX*(cols-1))/cols)
-		height := maxInt(120, (area.Height-gapY*(rows-1))/rows)
+		positions := windowSyncGridSlotRects(count, area)
 		for index, item := range windows {
-			col := index % cols
-			row := index / cols
-			rects[item.ProfileId] = workAreaRect{
-				Left:   area.Left + col*(width+gapX),
-				Top:    area.Top + row*(height+gapY),
-				Width:  width,
-				Height: height,
-			}
+			rects[item.ProfileId] = positions[index]
 		}
 	}
 	return constrainWindowSyncRectsToArea(rects, area)
+}
+
+func windowSyncGridSlotRects(count int, area workAreaRect) []workAreaRect {
+	if count <= 0 {
+		return nil
+	}
+	gapX, gapY := 8, 8
+	if count == 5 {
+		return windowSyncFivePointSlotRects(area, gapX, gapY)
+	}
+	cols, rows := windowSyncGridDimensions(count, area)
+	width := maxInt(160, (area.Width-gapX*(cols-1))/cols)
+	height := maxInt(120, (area.Height-gapY*(rows-1))/rows)
+	positions := make([]workAreaRect, 0, count)
+	for index := 0; index < count; {
+		row := index / cols
+		itemsInRow := minInt(cols, count-index)
+		rowOffset := (cols - itemsInRow) * (width + gapX) / 2
+		for col := 0; col < itemsInRow; col++ {
+			positions = append(positions, workAreaRect{
+				Left:   area.Left + rowOffset + col*(width+gapX),
+				Top:    area.Top + row*(height+gapY),
+				Width:  width,
+				Height: height,
+			})
+		}
+		index += itemsInRow
+	}
+	return positions
+}
+
+func windowSyncFivePointSlotRects(area workAreaRect, gapX int, gapY int) []workAreaRect {
+	cols, rows := 3, 3
+	width := maxInt(160, (area.Width-gapX*(cols-1))/cols)
+	height := maxInt(120, (area.Height-gapY*(rows-1))/rows)
+	coords := [][2]int{
+		{0, 0},
+		{2, 0},
+		{0, 2},
+		{2, 2},
+		{1, 1},
+	}
+	positions := make([]workAreaRect, 0, len(coords))
+	for _, coord := range coords {
+		positions = append(positions, workAreaRect{
+			Left:   area.Left + coord[0]*(width+gapX),
+			Top:    area.Top + coord[1]*(height+gapY),
+			Width:  width,
+			Height: height,
+		})
+	}
+	return positions
+}
+
+func windowSyncGridDimensions(count int, area workAreaRect) (int, int) {
+	if count <= 1 {
+		return 1, 1
+	}
+	if count == 2 {
+		if area.Height > area.Width {
+			return 1, 2
+		}
+		return 2, 1
+	}
+	if count <= 4 {
+		return 2, 2
+	}
+	return bestWindowSyncGrid(count, area)
 }
 
 func calculateWindowSyncLayoutRectsAcrossAreas(settings WindowSyncLayoutSettings, windows []WindowSyncCandidate, areas []workAreaRect) map[string]workAreaRect {

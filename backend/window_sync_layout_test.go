@@ -149,6 +149,67 @@ func TestCalculateWindowSyncLayoutRectsAcrossAreasKeepsWindowsInsideScreens(t *t
 	}
 }
 
+func TestCalculateWindowSyncLayoutRectsUsesEqualQuadrantsForFourWindows(t *testing.T) {
+	settings := WindowSyncLayoutSettings{Mode: "grid"}
+	windows := []WindowSyncCandidate{{ProfileId: "p1"}, {ProfileId: "p2"}, {ProfileId: "p3"}, {ProfileId: "p4"}}
+	area := workAreaRect{Left: 0, Top: 0, Width: 1920, Height: 1040}
+
+	rects := calculateWindowSyncLayoutRects(settings, windows, area)
+	assertRectsInsideArea(t, rects, area)
+	assertRectsDoNotOverlap(t, rects)
+	if rects["p1"].Width != rects["p4"].Width || rects["p1"].Height != rects["p4"].Height {
+		t.Fatalf("expected equal quadrant sizes, got %#v", rects)
+	}
+	if rects["p1"].Width >= area.Width || rects["p1"].Height >= area.Height {
+		t.Fatalf("expected window size to be calculated from screen quadrants, got %#v in %#v", rects["p1"], area)
+	}
+}
+
+func TestCalculateWindowSyncLayoutRectsUsesFiveEqualNonOverlappingSlots(t *testing.T) {
+	settings := WindowSyncLayoutSettings{Mode: "grid"}
+	windows := []WindowSyncCandidate{{ProfileId: "p1"}, {ProfileId: "p2"}, {ProfileId: "p3"}, {ProfileId: "p4"}, {ProfileId: "p5"}}
+	area := workAreaRect{Left: 0, Top: 0, Width: 1920, Height: 1040}
+
+	rects := calculateWindowSyncLayoutRects(settings, windows, area)
+	assertRectsInsideArea(t, rects, area)
+	assertRectsDoNotOverlap(t, rects)
+	first := rects["p1"]
+	for _, profileId := range []string{"p2", "p3", "p4", "p5"} {
+		if rects[profileId].Width != first.Width || rects[profileId].Height != first.Height {
+			t.Fatalf("expected all five slots to use equal sizes, got %#v", rects)
+		}
+	}
+	if rects["p5"].Left <= rects["p1"].Left || rects["p5"].Top <= rects["p1"].Top {
+		t.Fatalf("expected fifth window to use a center slot, got %#v", rects["p5"])
+	}
+}
+
+func TestCalculateWindowSyncLayoutRectsSplitsSixWindowsByScreenArea(t *testing.T) {
+	settings := WindowSyncLayoutSettings{Mode: "grid"}
+	windows := []WindowSyncCandidate{
+		{ProfileId: "p1"},
+		{ProfileId: "p2"},
+		{ProfileId: "p3"},
+		{ProfileId: "p4"},
+		{ProfileId: "p5"},
+		{ProfileId: "p6"},
+	}
+	area := workAreaRect{Left: 0, Top: 0, Width: 1920, Height: 1040}
+
+	rects := calculateWindowSyncLayoutRects(settings, windows, area)
+	assertRectsInsideArea(t, rects, area)
+	assertRectsDoNotOverlap(t, rects)
+	first := rects["p1"]
+	for _, profileId := range []string{"p2", "p3", "p4", "p5", "p6"} {
+		if rects[profileId].Width != first.Width || rects[profileId].Height != first.Height {
+			t.Fatalf("expected six windows to use equal calculated slot sizes, got %#v", rects)
+		}
+	}
+	if first.Width >= area.Width/2 || first.Height >= area.Height {
+		t.Fatalf("expected six-window layout to shrink each browser window, got %#v in %#v", first, area)
+	}
+}
+
 func TestCalculateWindowSyncLayoutRectsConstrainsCustomModeToArea(t *testing.T) {
 	settings := WindowSyncLayoutSettings{Mode: "custom", Width: 1500, Height: 500, GapX: 10, GapY: 10, PerRow: 2}
 	windows := []WindowSyncCandidate{{ProfileId: "p1"}, {ProfileId: "p2"}}
@@ -157,6 +218,37 @@ func TestCalculateWindowSyncLayoutRectsConstrainsCustomModeToArea(t *testing.T) 
 	rects := calculateWindowSyncLayoutRects(settings, windows, area)
 	assertRectInsideArea(t, rects["p1"], area)
 	assertRectInsideArea(t, rects["p2"], area)
+}
+
+func assertRectsInsideArea(t *testing.T, rects map[string]workAreaRect, area workAreaRect) {
+	t.Helper()
+	for profileId, rect := range rects {
+		t.Run(profileId, func(t *testing.T) {
+			assertRectInsideArea(t, rect, area)
+		})
+	}
+}
+
+func assertRectsDoNotOverlap(t *testing.T, rects map[string]workAreaRect) {
+	t.Helper()
+	keys := make([]string, 0, len(rects))
+	for key := range rects {
+		keys = append(keys, key)
+	}
+	for i := 0; i < len(keys); i++ {
+		for j := i + 1; j < len(keys); j++ {
+			if rectsOverlap(rects[keys[i]], rects[keys[j]]) {
+				t.Fatalf("expected rects not to overlap: %s=%#v %s=%#v", keys[i], rects[keys[i]], keys[j], rects[keys[j]])
+			}
+		}
+	}
+}
+
+func rectsOverlap(a workAreaRect, b workAreaRect) bool {
+	return a.Left < b.Left+b.Width &&
+		a.Left+a.Width > b.Left &&
+		a.Top < b.Top+b.Height &&
+		a.Top+a.Height > b.Top
 }
 
 func assertRectInsideArea(t *testing.T, rect workAreaRect, area workAreaRect) {
