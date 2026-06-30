@@ -14375,7 +14375,7 @@ function ElementSelectorPanel({
   const selectedClickNodeListSelector = useMemo(() => clickNodeListSelector(selectedNode), [selectedNode])
   const connected = !!session?.connected
   const selectorActive = !!session?.selectorActive
-  const selectorResult = result?.picked ? result : null
+  const selectorResult = selectorResultIsUsable(result) ? result : null
 
   useEffect(() => {
     setSelectedTargetKey(selectorTargets[0]?.key || '')
@@ -19938,6 +19938,18 @@ function selectorKindText(value: SelectorValueKind): string {
   return value === 'xpath' ? 'XPath' : 'CSS Selector'
 }
 
+function selectorResultIsUsable(result: ProtoRpaElementSelectorResult | null | undefined): result is ProtoRpaElementSelectorResult {
+  if (!result) return false
+  if (result.picked) return true
+  if (stringFromUnknown(result.cssSelector).trim() || stringFromUnknown(result.xpath).trim()) return true
+  const listData = recordFromUnknown(result.listData)
+  return Boolean(
+    stringFromUnknown(listData.itemSelector).trim()
+      || stringFromUnknown(listData.relativeSelector).trim()
+      || stringFromUnknown(listData.selector).trim(),
+  )
+}
+
 function selectorStabilityFromScore(score: number): 'high' | 'medium' | 'low' {
   if (score >= 86) return 'high'
   if (score >= 62) return 'medium'
@@ -19989,7 +20001,7 @@ function selectorActionKeyText(key: string): string {
 }
 
 function appendSelectorHistory(history: ProtoRpaElementSelectorResult[], result: ProtoRpaElementSelectorResult): ProtoRpaElementSelectorResult[] {
-  if (!result.picked) return history
+  if (!selectorResultIsUsable(result)) return history
   const key = `${result.pageUrl}|${result.cssSelector}|${result.xpath}`
   const next = [result, ...history.filter(item => `${item.pageUrl}|${item.cssSelector}|${item.xpath}` !== key)]
   return next.slice(0, 20)

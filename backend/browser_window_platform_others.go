@@ -19,6 +19,10 @@ func allWorkAreasUnion() workAreaRect {
 	return primaryWorkArea()
 }
 
+func allWorkAreas() []workAreaRect {
+	return []workAreaRect{primaryWorkArea()}
+}
+
 func setBrowserWindowsTopmostByPID(pid int, left int, top int, width int, height int) error {
 	return nil
 }

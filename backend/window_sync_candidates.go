@@ -97,7 +97,7 @@ func (a *App) plannedWindowSyncStartupRects(profileIds []string, masterProfileId
 		MasterProfileId: masterProfileId,
 		Windows:         windows,
 	}
-	return calculateWindowSyncLayoutRects(layout, orderedWindowSyncWindows(state), a.windowSyncLayoutWorkArea(layout))
+	return a.calculateWindowSyncLayoutRectsForSettings(layout, orderedWindowSyncWindows(state))
 }
 
 func windowSyncStartupLaunchArgs(rect workAreaRect) []string {

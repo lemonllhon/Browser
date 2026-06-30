@@ -41,10 +41,11 @@ func (a *App) applyWindowSyncLayoutToState(settings WindowSyncLayoutSettings, st
 	if state == nil || len(state.Windows) == 0 {
 		return fmt.Errorf("窗口同步未启动")
 	}
-	rects := calculateWindowSyncLayoutRects(settings, orderedWindowSyncWindows(state), a.windowSyncLayoutWorkArea(settings))
+	windows := orderedWindowSyncWindows(state)
+	rects := a.calculateWindowSyncLayoutRectsForSettings(settings, windows)
 	targets := make([]windowSyncProfileBoundsTarget, 0, len(state.Windows))
 	failures := make([]string, 0)
-	for _, item := range orderedWindowSyncWindows(state) {
+	for _, item := range windows {
 		rect, ok := rects[item.ProfileId]
 		if !ok {
 			continue
@@ -72,6 +73,14 @@ func (a *App) applyWindowSyncLayoutToState(settings WindowSyncLayoutSettings, st
 		return fmt.Errorf("部分窗口布局失败：%s", strings.Join(failures, "；"))
 	}
 	return nil
+}
+
+func (a *App) calculateWindowSyncLayoutRectsForSettings(settings WindowSyncLayoutSettings, windows []WindowSyncCandidate) map[string]workAreaRect {
+	settings = normalizeWindowSyncLayoutSettings(settings)
+	if normalizeWindowSyncLayoutScope(settings.Scope) == windowSyncLayoutScopeAllScreens {
+		return calculateWindowSyncLayoutRectsAcrossAreas(settings, windows, allWorkAreas())
+	}
+	return calculateWindowSyncLayoutRects(settings, windows, a.windowSyncLayoutWorkArea(settings))
 }
 
 func windowSyncProfileBoundsTargetFromCandidate(item WindowSyncCandidate, rect workAreaRect) (windowSyncProfileBoundsTarget, error) {
@@ -229,12 +238,8 @@ func (a *App) applyWindowSyncProfileBoundsBatch(targets []windowSyncProfileBound
 			continue
 		}
 		matched, err := a.windowSyncProfileBoundsMatch(task.Target.DebugPort, task.WindowID, task.Target.Rect)
-		if err != nil {
-			results[task.ResultIndex].Err = err
-			continue
-		}
-		if !matched {
-			results[task.ResultIndex].Err = fmt.Errorf("%v；兜底修正后仍未到位", task.Cause)
+		if err == nil && matched {
+			results[task.ResultIndex].Err = nil
 		}
 	}
 	return results
@@ -370,7 +375,7 @@ func calculateWindowSyncLayoutRects(settings WindowSyncLayoutSettings, windows [
 			for index, item := range windows {
 				rects[item.ProfileId] = positions[index]
 			}
-			return rects
+			return constrainWindowSyncRectsToArea(rects, area)
 		}
 		cols, rows := bestWindowSyncGrid(count, area)
 		gapX, gapY := 8, 8
@@ -387,7 +392,93 @@ func calculateWindowSyncLayoutRects(settings WindowSyncLayoutSettings, windows [
 			}
 		}
 	}
+	return constrainWindowSyncRectsToArea(rects, area)
+}
+
+func calculateWindowSyncLayoutRectsAcrossAreas(settings WindowSyncLayoutSettings, windows []WindowSyncCandidate, areas []workAreaRect) map[string]workAreaRect {
+	areas = normalizedWindowSyncWorkAreas(areas)
+	rects := make(map[string]workAreaRect, len(windows))
+	if len(windows) == 0 {
+		return rects
+	}
+	if len(areas) <= 1 {
+		area := primaryWorkArea()
+		if len(areas) == 1 {
+			area = areas[0]
+		}
+		return calculateWindowSyncLayoutRects(settings, windows, area)
+	}
+	for areaIndex, group := range splitWindowSyncWindowsAcrossAreas(windows, len(areas)) {
+		if len(group) == 0 {
+			continue
+		}
+		groupRects := calculateWindowSyncLayoutRects(settings, group, areas[areaIndex])
+		for profileId, rect := range groupRects {
+			rects[profileId] = rect
+		}
+	}
 	return rects
+}
+
+func normalizedWindowSyncWorkAreas(areas []workAreaRect) []workAreaRect {
+	out := make([]workAreaRect, 0, len(areas))
+	for _, area := range areas {
+		if area.Width <= 0 || area.Height <= 0 {
+			continue
+		}
+		out = append(out, area)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Left != out[j].Left {
+			return out[i].Left < out[j].Left
+		}
+		return out[i].Top < out[j].Top
+	})
+	return out
+}
+
+func splitWindowSyncWindowsAcrossAreas(windows []WindowSyncCandidate, areaCount int) [][]WindowSyncCandidate {
+	if areaCount <= 0 {
+		return nil
+	}
+	groups := make([][]WindowSyncCandidate, areaCount)
+	if len(windows) == 0 {
+		return groups
+	}
+	for index, item := range windows {
+		areaIndex := index * areaCount / len(windows)
+		if areaIndex >= areaCount {
+			areaIndex = areaCount - 1
+		}
+		groups[areaIndex] = append(groups[areaIndex], item)
+	}
+	return groups
+}
+
+func constrainWindowSyncRectsToArea(rects map[string]workAreaRect, area workAreaRect) map[string]workAreaRect {
+	out := make(map[string]workAreaRect, len(rects))
+	for profileId, rect := range rects {
+		out[profileId] = constrainWindowSyncRectToArea(rect, area)
+	}
+	return out
+}
+
+func constrainWindowSyncRectToArea(rect workAreaRect, area workAreaRect) workAreaRect {
+	if area.Width <= 0 || area.Height <= 0 {
+		return rect
+	}
+	width := minInt(maxInt(1, rect.Width), area.Width)
+	height := minInt(maxInt(1, rect.Height), area.Height)
+	maxLeft := area.Left + area.Width - width
+	maxTop := area.Top + area.Height - height
+	left := maxInt(area.Left, minInt(rect.Left, maxLeft))
+	top := maxInt(area.Top, minInt(rect.Top, maxTop))
+	return workAreaRect{
+		Left:   left,
+		Top:    top,
+		Width:  width,
+		Height: height,
+	}
 }
 
 func bestWindowSyncGrid(count int, area workAreaRect) (int, int) {

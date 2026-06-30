@@ -26,6 +26,7 @@ const (
 	MethodWindowSyncCloseBlankTabs      = "trace.windowSync.CloseBlankTabs"
 	MethodWindowSyncOpenUrls            = "trace.windowSync.OpenUrls"
 	MethodWindowSyncToolbarResize       = "trace.windowSync.ToolbarResize"
+	MethodWindowSyncToolbarMove         = "trace.windowSync.ToolbarMove"
 )
 
 const EventWindowSyncStateChanged = "window-sync:state-changed"
@@ -150,6 +151,15 @@ type WindowSyncToolbarResizeRequest struct {
 }
 
 type WindowSyncToolbarResizeResponse struct {
+	OK bool
+}
+
+type WindowSyncToolbarMoveRequest struct {
+	DeltaX int32
+	DeltaY int32
+}
+
+type WindowSyncToolbarMoveResponse struct {
 	OK bool
 }
 
@@ -546,6 +556,59 @@ func DecodeWindowSyncToolbarResizeResponse(payload []byte) (WindowSyncToolbarRes
 	})
 	if err != nil {
 		return WindowSyncToolbarResizeResponse{}, fmt.Errorf("decode window sync toolbar resize response: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeWindowSyncToolbarMoveRequest(message WindowSyncToolbarMoveRequest) []byte {
+	var out []byte
+	out = appendInt32Field(out, 1, message.DeltaX)
+	out = appendInt32Field(out, 2, message.DeltaY)
+	return out
+}
+
+func DecodeWindowSyncToolbarMoveRequest(payload []byte) (WindowSyncToolbarMoveRequest, error) {
+	var result WindowSyncToolbarMoveRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			number, err := consumeVarintValue(wireType, value)
+			result.DeltaX = int32(number)
+			return err
+		case 2:
+			number, err := consumeVarintValue(wireType, value)
+			result.DeltaY = int32(number)
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return WindowSyncToolbarMoveRequest{}, fmt.Errorf("decode window sync toolbar move request: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeWindowSyncToolbarMoveResponse(message WindowSyncToolbarMoveResponse) []byte {
+	var out []byte
+	out = appendBoolField(out, 1, message.OK)
+	return out
+}
+
+func DecodeWindowSyncToolbarMoveResponse(payload []byte) (WindowSyncToolbarMoveResponse, error) {
+	var result WindowSyncToolbarMoveResponse
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			ok, err := consumeBoolValue(wireType, value)
+			result.OK = ok
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return WindowSyncToolbarMoveResponse{}, fmt.Errorf("decode window sync toolbar move response: %w", err)
 	}
 	return result, nil
 }

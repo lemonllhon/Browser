@@ -408,7 +408,7 @@ func windowSyncMasterClosedPromptURL(prompt backend.WindowSyncMasterClosedPrompt
 	return "/?" + values.Encode()
 }
 
-func (a *wails3WindowSyncToolbarAdapter) Show(_ *backend.App, state *backend.WindowSyncState) error {
+func (a *wails3WindowSyncToolbarAdapter) Show(app *backend.App, state *backend.WindowSyncState) error {
 	if a == nil || state == nil || !state.Active {
 		return nil
 	}
@@ -416,7 +416,7 @@ func (a *wails3WindowSyncToolbarAdapter) Show(_ *backend.App, state *backend.Win
 		log.Printf("Wails3 Proto IPC 未初始化，窗口同步工具栏不会回退到旧 HTTP/子进程通道")
 		return fmt.Errorf("wails3 proto ipc is not initialized")
 	}
-	cfg := backend.DefaultWindowSyncToolbarConfig()
+	cfg := backend.DefaultWindowSyncToolbarConfigForApp(app)
 	a.resetSize(cfg.Width, cfg.Height)
 	return a.showWithConfig(cfg)
 }
@@ -461,9 +461,33 @@ func (a *wails3WindowSyncToolbarAdapter) SetSize(width int, height int) error {
 	a.mu.Unlock()
 
 	if window != nil {
+		x, y := window.Position()
+		currentWidth, currentHeight := window.Size()
+		nextX := x + (currentWidth-width)/2
+		nextY := y + (currentHeight-height)/2
+		nextX, nextY = backend.WindowSyncToolbarConstrainedPosition(nextX, nextY, width, height)
 		window.SetSize(width, height)
+		window.SetPosition(nextX, nextY)
 		window.SetAlwaysOnTop(true)
 	}
+	return nil
+}
+
+func (a *wails3WindowSyncToolbarAdapter) MoveBy(deltaX int, deltaY int) error {
+	if a == nil || (deltaX == 0 && deltaY == 0) {
+		return nil
+	}
+	a.mu.Lock()
+	window := a.window
+	a.mu.Unlock()
+	if window == nil {
+		return nil
+	}
+	x, y := window.Position()
+	width, height := window.Size()
+	nextX, nextY := backend.WindowSyncToolbarConstrainedPosition(x+deltaX, y+deltaY, width, height)
+	window.SetPosition(nextX, nextY)
+	window.SetAlwaysOnTop(true)
 	return nil
 }
 

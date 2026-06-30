@@ -179,4 +179,23 @@ func TestWindowSyncBatchAndActionRoundTrip(t *testing.T) {
 	if !response.OK {
 		t.Fatalf("toolbar resize response was not preserved: %#v", response)
 	}
+
+	move, err := DecodeWindowSyncToolbarMoveRequest(EncodeWindowSyncToolbarMoveRequest(WindowSyncToolbarMoveRequest{
+		DeltaX: -12,
+		DeltaY: 18,
+	}))
+	if err != nil {
+		t.Fatalf("DecodeWindowSyncToolbarMoveRequest failed: %v", err)
+	}
+	if move.DeltaX != -12 || move.DeltaY != 18 {
+		t.Fatalf("toolbar move request was not preserved: %#v", move)
+	}
+
+	moveResponse, err := DecodeWindowSyncToolbarMoveResponse(EncodeWindowSyncToolbarMoveResponse(WindowSyncToolbarMoveResponse{OK: true}))
+	if err != nil {
+		t.Fatalf("DecodeWindowSyncToolbarMoveResponse failed: %v", err)
+	}
+	if !moveResponse.OK {
+		t.Fatalf("toolbar move response was not preserved: %#v", moveResponse)
+	}
 }

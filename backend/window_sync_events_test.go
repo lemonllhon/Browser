@@ -22,6 +22,7 @@ func (a *countingWindowSyncToolbarAdapter) Hide() error {
 	return nil
 }
 func (a *countingWindowSyncToolbarAdapter) SetSize(_ int, _ int) error    { return nil }
+func (a *countingWindowSyncToolbarAdapter) MoveBy(_ int, _ int) error     { return nil }
 func (a *countingWindowSyncToolbarAdapter) CenterPoint() (int, int, bool) { return 0, 0, false }
 
 func TestMasterClosedEventPayloadCopiesRemainingSlices(t *testing.T) {

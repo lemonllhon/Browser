@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ClipboardEvent, type CSSProperties, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type ClipboardEvent, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
 import { Eye, GripHorizontal, Keyboard, Link, List, Pause, Play, Power, RefreshCw, Settings, SquareStack, X } from 'lucide-react'
 import { Button, ToastContainer, toast } from '../../../shared/components'
 import { ThemeProvider } from '../../../shared/theme'
@@ -7,6 +7,7 @@ import {
   applyWindowSyncLayout,
   defaultWindowSyncLayoutSettings,
   getWindowSyncState,
+  moveWindowSyncToolbar,
   onWindowSyncStateChanged,
   pauseWindowSync,
   resizeWindowSyncToolbar,
@@ -29,6 +30,26 @@ const panelToolbarHeight = 430
 const defaultWindowSyncMasterColor = '#2563eb'
 const themedMasterColor = 'var(--color-accent)'
 type ToolbarMasterColorStyle = CSSProperties & { '--window-sync-master-color': string }
+
+type WailsDragWindow = Window & {
+  _wails?: { invoke?: (message: string) => void }
+  chrome?: { webview?: { postMessage?: (message: string) => void } }
+  webkit?: { messageHandlers?: { external?: { postMessage?: (message: string) => void } } }
+  wails?: { invoke?: (message: string) => void }
+}
+
+type ToolbarDragFallbackState = {
+  pointerId: number
+  startScreenX: number
+  startScreenY: number
+  lastScreenX: number
+  lastScreenY: number
+  nativeDragRequested: boolean
+  pendingDeltaX: number
+  pendingDeltaY: number
+  moveScheduled: boolean
+  moveInFlight: boolean
+}
 
 function profileCount(state: WindowSyncState | null) {
   return state?.windows?.length || state?.profileIds?.length || 0
@@ -72,6 +93,15 @@ function toolbarMasterColor(value?: string) {
   return color.toLowerCase() === defaultWindowSyncMasterColor ? themedMasterColor : color
 }
 
+function invokeNativeWindowDrag() {
+  const runtimeWindow = window as WailsDragWindow
+  const invoke = runtimeWindow._wails?.invoke
+    ?? runtimeWindow.chrome?.webview?.postMessage?.bind(runtimeWindow.chrome.webview)
+    ?? runtimeWindow.webkit?.messageHandlers?.external?.postMessage?.bind(runtimeWindow.webkit.messageHandlers.external)
+    ?? runtimeWindow.wails?.invoke
+  invoke?.('wails:drag')
+}
+
 function layoutForMode(state: WindowSyncState | null, mode: 'grid' | 'stack', scope?: 'app-screen' | 'toolbar-screen' | 'all-screens') {
   const fallback = defaultWindowSyncLayoutSettings()
   const layout = state?.layout
@@ -105,6 +135,7 @@ export function WindowSyncFloatingToolbar() {
   const [settingsDraft, setSettingsDraft] = useState<WindowSyncSettings>(() => stateToSettings(null))
   const differentInputRefs = useRef<Record<string, HTMLInputElement | null>>({})
   const loadStateInFlightRef = useRef(false)
+  const toolbarDragFallbackRef = useRef<ToolbarDragFallbackState | null>(null)
 
   const loadState = async () => {
     if (loadStateInFlightRef.current) {
@@ -197,6 +228,96 @@ export function WindowSyncFloatingToolbar() {
     } finally {
       setLoadingCommand('')
     }
+  }
+
+  const flushToolbarDragFallbackMove = () => {
+    const drag = toolbarDragFallbackRef.current
+    if (!drag) return
+    drag.moveScheduled = false
+    if (drag.moveInFlight) return
+
+    const deltaX = Math.round(drag.pendingDeltaX)
+    const deltaY = Math.round(drag.pendingDeltaY)
+    if (deltaX === 0 && deltaY === 0) return
+
+    drag.pendingDeltaX -= deltaX
+    drag.pendingDeltaY -= deltaY
+    drag.moveInFlight = true
+    void moveWindowSyncToolbar(deltaX, deltaY)
+      .catch(() => {
+        // Native draggable regions remain the primary path; this fallback should fail quietly.
+      })
+      .finally(() => {
+        const current = toolbarDragFallbackRef.current
+        if (!current) return
+        current.moveInFlight = false
+        if ((Math.abs(current.pendingDeltaX) >= 1 || Math.abs(current.pendingDeltaY) >= 1) && !current.moveScheduled) {
+          current.moveScheduled = true
+          window.requestAnimationFrame(flushToolbarDragFallbackMove)
+        }
+      })
+  }
+
+  const scheduleToolbarDragFallbackMove = (deltaX: number, deltaY: number) => {
+    const drag = toolbarDragFallbackRef.current
+    if (!drag || (deltaX === 0 && deltaY === 0)) return
+    drag.pendingDeltaX += deltaX
+    drag.pendingDeltaY += deltaY
+    if (drag.moveScheduled || drag.moveInFlight) return
+    drag.moveScheduled = true
+    window.requestAnimationFrame(flushToolbarDragFallbackMove)
+  }
+
+  const resetToolbarDragFallback = () => {
+    toolbarDragFallbackRef.current = null
+  }
+
+  const handleToolbarDragPointerDown = (event: PointerEvent<HTMLElement>) => {
+    if (event.button !== 0 || event.isPrimary === false) {
+      return
+    }
+    toolbarDragFallbackRef.current = {
+      pointerId: event.pointerId,
+      startScreenX: event.screenX,
+      startScreenY: event.screenY,
+      lastScreenX: event.screenX,
+      lastScreenY: event.screenY,
+      nativeDragRequested: false,
+      pendingDeltaX: 0,
+      pendingDeltaY: 0,
+      moveScheduled: false,
+      moveInFlight: false,
+    }
+  }
+
+  const handleToolbarDragPointerMove = (event: PointerEvent<HTMLElement>) => {
+    const drag = toolbarDragFallbackRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    if ((event.buttons & 1) === 0) {
+      resetToolbarDragFallback()
+      return
+    }
+
+    const deltaX = event.screenX - drag.lastScreenX
+    const deltaY = event.screenY - drag.lastScreenY
+    if (deltaX === 0 && deltaY === 0) return
+    drag.lastScreenX = event.screenX
+    drag.lastScreenY = event.screenY
+
+    const distance = Math.abs(event.screenX - drag.startScreenX) + Math.abs(event.screenY - drag.startScreenY)
+    if (distance < 3) return
+
+    if (!drag.nativeDragRequested) {
+      drag.nativeDragRequested = true
+      try {
+        invokeNativeWindowDrag()
+      } catch {
+        // The backend move fallback will take over on the next pointer movement.
+      }
+      return
+    }
+
+    scheduleToolbarDragFallbackMove(deltaX, deltaY)
   }
 
   const runTabCommand = async (command: string, label: string, urls?: string[]) => {
@@ -413,6 +534,9 @@ export function WindowSyncFloatingToolbar() {
     <ThemeProvider>
       <main
         className={`window-sync-floating-toolbar ${panelOpen ? 'is-panel-open' : ''}`}
+        onPointerMove={handleToolbarDragPointerMove}
+        onPointerUp={resetToolbarDragFallback}
+        onPointerCancel={resetToolbarDragFallback}
         onMouseEnter={() => setExpanded(true)}
         onMouseLeave={() => {
           setExpanded(false)
@@ -420,10 +544,10 @@ export function WindowSyncFloatingToolbar() {
         }}
       >
         <div className="window-sync-toolbar-row">
-          <div className="window-sync-toolbar-drag" title="拖动工具栏">
+          <div className="window-sync-toolbar-drag" title="拖动工具栏" onPointerDown={handleToolbarDragPointerDown} onDragStart={event => event.preventDefault()}>
             <GripHorizontal className="h-4 w-4" />
           </div>
-          <div className="flex min-w-0 flex-1 items-center gap-3">
+          <div className="window-sync-toolbar-grip-area flex min-w-0 flex-1 items-center gap-3" onPointerDown={handleToolbarDragPointerDown} onDragStart={event => event.preventDefault()}>
             <div
               className="h-2.5 w-2.5 rounded-full"
               style={{ backgroundColor: paused ? 'var(--color-warning)' : masterColor }}

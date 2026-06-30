@@ -17,6 +17,7 @@ import {
   METHOD_WINDOW_SYNC_START,
   METHOD_WINDOW_SYNC_STATE_GET,
   METHOD_WINDOW_SYNC_STOP,
+  METHOD_WINDOW_SYNC_TOOLBAR_MOVE,
   METHOD_WINDOW_SYNC_TOOLBAR_RESIZE,
 } from './envelope'
 import {
@@ -126,6 +127,11 @@ export type ProtoWindowSyncToolbarResizeRequest = {
   height: number
 }
 
+export type ProtoWindowSyncToolbarMoveRequest = {
+  deltaX: number
+  deltaY: number
+}
+
 export async function listWindowSyncCandidates(): Promise<ProtoWindowSyncCandidate[]> {
   const payload = await windowSyncProtoClient.request(METHOD_WINDOW_SYNC_CANDIDATE_LIST, new Uint8Array())
   return decodeWindowSyncCandidateListResponse(payload).candidates
@@ -221,6 +227,11 @@ export async function resizeWindowSyncToolbar(width: number, height: number): Pr
   return decodeWindowSyncToolbarResizeResponse(payload).ok
 }
 
+export async function moveWindowSyncToolbar(deltaX: number, deltaY: number): Promise<boolean> {
+  const payload = await windowSyncProtoClient.request(METHOD_WINDOW_SYNC_TOOLBAR_MOVE, encodeWindowSyncToolbarMoveRequest({ deltaX, deltaY }))
+  return decodeWindowSyncToolbarMoveResponse(payload).ok
+}
+
 export function onWindowSyncStateChanged(callback: (state: ProtoWindowSyncState | null) => void): () => void {
   return windowSyncProtoClient.onEvent(EVENT_WINDOW_SYNC_STATE_CHANGED, event => {
     callback(decodeWindowSyncStateResponse(event.payload).state)
@@ -263,6 +274,13 @@ export function encodeWindowSyncToolbarResizeRequest(message: ProtoWindowSyncToo
   return concatBytes([
     encodeInt32Field(1, message.width),
     encodeInt32Field(2, message.height),
+  ])
+}
+
+export function encodeWindowSyncToolbarMoveRequest(message: ProtoWindowSyncToolbarMoveRequest): Uint8Array {
+  return concatBytes([
+    encodeInt32Field(1, message.deltaX),
+    encodeInt32Field(2, message.deltaY),
   ])
 }
 
@@ -363,6 +381,16 @@ export function decodeWindowSyncActionResult(payload: Uint8Array): ProtoWindowSy
 }
 
 export function decodeWindowSyncToolbarResizeResponse(payload: Uint8Array): { ok: boolean } {
+  let ok = false
+  for (const field of readFields(payload)) {
+    if (field.fieldNumber === 1 && field.wireType === WireType.Varint) {
+      ok = Number(decodeVarintField(field.value)) !== 0
+    }
+  }
+  return { ok }
+}
+
+export function decodeWindowSyncToolbarMoveResponse(payload: Uint8Array): { ok: boolean } {
   let ok = false
   for (const field of readFields(payload)) {
     if (field.fieldNumber === 1 && field.wireType === WireType.Varint) {

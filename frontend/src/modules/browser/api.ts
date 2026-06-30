@@ -57,6 +57,7 @@ import {
   listBrowserTags as listBrowserTagsProto,
   listWindowSyncCandidates as listWindowSyncCandidatesProto,
   moveBrowserProfilesToGroup as moveBrowserProfilesToGroupProto,
+  moveWindowSyncToolbar as moveWindowSyncToolbarProto,
   onWindowSyncStateChanged as onWindowSyncStateChangedProto,
   onBrowserProxyIPHealthResult as onBrowserProxyIPHealthResultProto,
   onBrowserProxyPreviewIPHealthResult as onBrowserProxyPreviewIPHealthResultProto,
@@ -375,6 +376,10 @@ export async function windowSyncOpenUrls(urls: string[]): Promise<WindowSyncActi
 
 export async function resizeWindowSyncToolbar(width: number, height: number): Promise<boolean> {
   return await resizeWindowSyncToolbarProto(width, height)
+}
+
+export async function moveWindowSyncToolbar(deltaX: number, deltaY: number): Promise<boolean> {
+  return await moveWindowSyncToolbarProto(deltaX, deltaY)
 }
 
 export function onWindowSyncStateChanged(callback: (state: WindowSyncState | null) => void): () => void {

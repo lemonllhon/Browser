@@ -126,3 +126,44 @@ func TestWindowSyncProfileBoundsTargetFromCandidateRequiresReadyWindow(t *testin
 		t.Fatalf("unexpected target: %#v", target)
 	}
 }
+
+func TestCalculateWindowSyncLayoutRectsAcrossAreasKeepsWindowsInsideScreens(t *testing.T) {
+	settings := WindowSyncLayoutSettings{Mode: "grid", Scope: windowSyncLayoutScopeAllScreens}
+	windows := []WindowSyncCandidate{
+		{ProfileId: "p1"},
+		{ProfileId: "p2"},
+		{ProfileId: "p3"},
+		{ProfileId: "p4"},
+	}
+	areas := []workAreaRect{
+		{Left: 1920, Top: 0, Width: 1920, Height: 1040},
+		{Left: 0, Top: 0, Width: 1920, Height: 1040},
+	}
+
+	rects := calculateWindowSyncLayoutRectsAcrossAreas(settings, windows, areas)
+	for _, profileId := range []string{"p1", "p2"} {
+		assertRectInsideArea(t, rects[profileId], areas[1])
+	}
+	for _, profileId := range []string{"p3", "p4"} {
+		assertRectInsideArea(t, rects[profileId], areas[0])
+	}
+}
+
+func TestCalculateWindowSyncLayoutRectsConstrainsCustomModeToArea(t *testing.T) {
+	settings := WindowSyncLayoutSettings{Mode: "custom", Width: 1500, Height: 500, GapX: 10, GapY: 10, PerRow: 2}
+	windows := []WindowSyncCandidate{{ProfileId: "p1"}, {ProfileId: "p2"}}
+	area := workAreaRect{Left: 100, Top: 200, Width: 1200, Height: 700}
+
+	rects := calculateWindowSyncLayoutRects(settings, windows, area)
+	assertRectInsideArea(t, rects["p1"], area)
+	assertRectInsideArea(t, rects["p2"], area)
+}
+
+func assertRectInsideArea(t *testing.T, rect workAreaRect, area workAreaRect) {
+	t.Helper()
+	if rect.Left < area.Left || rect.Top < area.Top ||
+		rect.Left+rect.Width > area.Left+area.Width ||
+		rect.Top+rect.Height > area.Top+area.Height {
+		t.Fatalf("expected rect %#v inside area %#v", rect, area)
+	}
+}

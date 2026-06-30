@@ -566,10 +566,19 @@ input[type='radio'] {
   justify-content: center;
   flex-shrink: 0;
   color: var(--color-text-muted);
+  cursor: grab;
+  user-select: none;
 }
 
 .window-sync-toolbar-drag svg {
   pointer-events: none;
+}
+
+.window-sync-toolbar-grip-area,
+.window-sync-toolbar-grip-area * {
+  --wails-draggable: drag;
+  cursor: grab;
+  user-select: none;
 }
 
 .window-sync-toolbar-expanded {

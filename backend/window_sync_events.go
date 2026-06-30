@@ -404,6 +404,20 @@ func (a *App) WindowSyncToolbarSetSize(width int, height int) error {
 	return toolbar.SetSize(width, height)
 }
 
+func (a *App) WindowSyncToolbarMoveBy(deltaX int, deltaY int) error {
+	if a == nil {
+		return fmt.Errorf("窗口同步工具栏尚未初始化")
+	}
+	if deltaX == 0 && deltaY == 0 {
+		return nil
+	}
+	toolbar := a.currentWindowSyncToolbarAdapter()
+	if toolbar == nil {
+		return nil
+	}
+	return toolbar.MoveBy(deltaX, deltaY)
+}
+
 func (a *App) currentWindowSyncToolbarAdapter() WindowSyncToolbarAdapter {
 	if a == nil {
 		return nil

@@ -28,6 +28,7 @@ func registerProtoWindowSyncHandlers(app *App, dispatcher *protoipc.Dispatcher) 
 	dispatcher.Register(protoipc.MethodWindowSyncCloseBlankTabs, app.handleProtoWindowSyncCloseBlankTabs)
 	dispatcher.Register(protoipc.MethodWindowSyncOpenUrls, app.handleProtoWindowSyncOpenUrls)
 	dispatcher.Register(protoipc.MethodWindowSyncToolbarResize, app.handleProtoWindowSyncToolbarResize)
+	dispatcher.Register(protoipc.MethodWindowSyncToolbarMove, app.handleProtoWindowSyncToolbarMove)
 }
 
 func (a *App) handleProtoWindowSyncCandidateList(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
@@ -242,6 +243,20 @@ func (a *App) handleProtoWindowSyncToolbarResize(ctx context.Context, request pr
 		return nil, protoWindowSyncOperationError("调整窗口同步工具栏尺寸失败", err)
 	}
 	return protoipc.EncodeWindowSyncToolbarResizeResponse(protoipc.WindowSyncToolbarResizeResponse{OK: true}), nil
+}
+
+func (a *App) handleProtoWindowSyncToolbarMove(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	if rpcErr := ensureProtoWindowSyncReady(ctx, a); rpcErr != nil {
+		return nil, rpcErr
+	}
+	input, err := protoipc.DecodeWindowSyncToolbarMoveRequest(request.Payload)
+	if err != nil {
+		return nil, protoWindowSyncInvalidPayload("WindowSyncToolbarMoveRequest 解码失败", err)
+	}
+	if err := a.WindowSyncToolbarMoveBy(int(input.DeltaX), int(input.DeltaY)); err != nil {
+		return nil, protoWindowSyncOperationError("移动窗口同步工具栏失败", err)
+	}
+	return protoipc.EncodeWindowSyncToolbarMoveResponse(protoipc.WindowSyncToolbarMoveResponse{OK: true}), nil
 }
 
 func (a *App) handleProtoWindowSyncAction(ctx context.Context, action func() (*WindowSyncActionResult, error), errorMessage string) ([]byte, *protoipc.RPCError) {

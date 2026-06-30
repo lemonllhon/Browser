@@ -130,6 +130,29 @@ func workAreaForPoint(x int, y int) workAreaRect {
 }
 
 func allWorkAreasUnion() workAreaRect {
+	areas := allWorkAreas()
+	if len(areas) == 0 {
+		return primaryWorkArea()
+	}
+	left := areas[0].Left
+	top := areas[0].Top
+	right := areas[0].Left + areas[0].Width
+	bottom := areas[0].Top + areas[0].Height
+	for _, area := range areas[1:] {
+		left = minInt(left, area.Left)
+		top = minInt(top, area.Top)
+		right = maxInt(right, area.Left+area.Width)
+		bottom = maxInt(bottom, area.Top+area.Height)
+	}
+	return workAreaRect{
+		Left:   left,
+		Top:    top,
+		Width:  maxInt(1, right-left),
+		Height: maxInt(1, bottom-top),
+	}
+}
+
+func allWorkAreas() []workAreaRect {
 	areas := make([]workAreaRect, 0, 2)
 	cb := syscall.NewCallback(func(monitor uintptr, hdc uintptr, rect uintptr, lparam uintptr) uintptr {
 		info := winMonitorInfo{CbSize: uint32(unsafe.Sizeof(winMonitorInfo{}))}
@@ -150,24 +173,9 @@ func allWorkAreasUnion() workAreaRect {
 	})
 	procEnumDisplayMonitors.Call(0, 0, cb, 0)
 	if len(areas) == 0 {
-		return primaryWorkArea()
+		return []workAreaRect{primaryWorkArea()}
 	}
-	left := areas[0].Left
-	top := areas[0].Top
-	right := areas[0].Left + areas[0].Width
-	bottom := areas[0].Top + areas[0].Height
-	for _, area := range areas[1:] {
-		left = minInt(left, area.Left)
-		top = minInt(top, area.Top)
-		right = maxInt(right, area.Left+area.Width)
-		bottom = maxInt(bottom, area.Top+area.Height)
-	}
-	return workAreaRect{
-		Left:   left,
-		Top:    top,
-		Width:  maxInt(1, right-left),
-		Height: maxInt(1, bottom-top),
-	}
+	return areas
 }
 
 func setBrowserWindowsTopmostByPID(pid int, left int, top int, width int, height int) error {

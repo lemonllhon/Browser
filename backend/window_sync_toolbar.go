@@ -42,6 +42,7 @@ type WindowSyncToolbarAdapter interface {
 	Update(state *WindowSyncState) error
 	Hide() error
 	SetSize(width int, height int) error
+	MoveBy(deltaX int, deltaY int) error
 	CenterPoint() (int, int, bool)
 }
 
@@ -106,6 +107,10 @@ func (c *windowSyncToolbarController) SetSize(width int, height int) error {
 	return nil
 }
 
+func (c *windowSyncToolbarController) MoveBy(deltaX int, deltaY int) error {
+	return nil
+}
+
 func (c *windowSyncToolbarController) CenterPoint() (int, int, bool) {
 	return 0, 0, false
 }
@@ -160,7 +165,7 @@ func (c *windowSyncToolbarController) ensureProcess(app *App) error {
 	if err != nil {
 		return fmt.Errorf("获取当前程序路径失败: %w", err)
 	}
-	config := windowSyncToolbarInitialConfig(port, token)
+	config := windowSyncToolbarInitialConfig(port, token, app)
 	args := []string{
 		windowSyncToolbarArg,
 		fmt.Sprintf("%s=%d", windowSyncToolbarPortArg, port),
@@ -323,18 +328,47 @@ func randomWindowSyncToolbarToken() (string, error) {
 	return hex.EncodeToString(buf[:]), nil
 }
 
-func windowSyncToolbarInitialConfig(port int, token string) string {
-	cfg := newWindowSyncToolbarConfig(port, token)
+func windowSyncToolbarInitialConfig(port int, token string, app *App) string {
+	cfg := newWindowSyncToolbarConfigForArea(port, token, windowSyncToolbarWorkAreaForApp(app))
 	data, _ := json.Marshal(cfg)
 	return string(data)
 }
 
 func DefaultWindowSyncToolbarConfig() WindowSyncToolbarConfig {
-	return newWindowSyncToolbarConfig(0, "")
+	return newWindowSyncToolbarConfigForArea(0, "", primaryWorkArea())
 }
 
-func newWindowSyncToolbarConfig(port int, token string) WindowSyncToolbarConfig {
-	area := primaryWorkArea()
+func DefaultWindowSyncToolbarConfigForApp(app *App) WindowSyncToolbarConfig {
+	return newWindowSyncToolbarConfigForArea(0, "", windowSyncToolbarWorkAreaForApp(app))
+}
+
+func WindowSyncToolbarConstrainedPosition(x int, y int, width int, height int) (int, int) {
+	area := workAreaForPoint(x+maxInt(1, width)/2, y+maxInt(1, height)/2)
+	rect := constrainWindowSyncRectToArea(workAreaRect{
+		Left:   x,
+		Top:    y,
+		Width:  width,
+		Height: height,
+	}, area)
+	return rect.Left, rect.Top
+}
+
+func windowSyncToolbarWorkAreaForApp(app *App) workAreaRect {
+	if app != nil {
+		if x, y, ok := app.windowSyncAppWindowCenterPoint(); ok {
+			return workAreaForPoint(x, y)
+		}
+	}
+	if x, y, ok := appWindowCenterPoint(); ok {
+		return workAreaForPoint(x, y)
+	}
+	return primaryWorkArea()
+}
+
+func newWindowSyncToolbarConfigForArea(port int, token string, area workAreaRect) WindowSyncToolbarConfig {
+	if area.Width <= 0 || area.Height <= 0 {
+		area = primaryWorkArea()
+	}
 	xOffset := (area.Width - windowSyncToolbarWidth) / 2
 	if xOffset < 0 {
 		xOffset = 0

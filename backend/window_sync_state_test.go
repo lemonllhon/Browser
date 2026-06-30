@@ -8,6 +8,7 @@ func (noopWindowSyncToolbarAdapter) Show(_ *App, _ *WindowSyncState) error { ret
 func (noopWindowSyncToolbarAdapter) Update(_ *WindowSyncState) error       { return nil }
 func (noopWindowSyncToolbarAdapter) Hide() error                           { return nil }
 func (noopWindowSyncToolbarAdapter) SetSize(_ int, _ int) error            { return nil }
+func (noopWindowSyncToolbarAdapter) MoveBy(_ int, _ int) error             { return nil }
 func (noopWindowSyncToolbarAdapter) CenterPoint() (int, int, bool)         { return 0, 0, false }
 
 type recordingWindowSyncPromptAdapter struct {
