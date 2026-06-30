@@ -1134,6 +1134,98 @@ func TestRpaDesignerEventClickLoopTargetsUsesControlFlow(t *testing.T) {
 	}
 }
 
+func TestRpaDesignerLinkedScrollNodeAcceptsCollectTargets(t *testing.T) {
+	scroll := rpaDesignerWorkflowNode{ID: "scroll-1", Type: "element-scroll", Config: map[string]any{"scrollStrategy": "continuous"}}
+	collect := rpaDesignerWorkflowNode{ID: "collect-1", Type: "event-click", Label: "采集详情对象", Config: map[string]any{"clickMode": "collect-targets", "poolId": "items"}}
+	loop := rpaDesignerWorkflowNode{ID: "loop-1", Type: "event-click", Config: map[string]any{"clickMode": "loop-targets", "poolId": "items"}}
+	nodes := map[string]rpaDesignerWorkflowNode{
+		scroll.ID:  scroll,
+		collect.ID: collect,
+		loop.ID:    loop,
+	}
+	linked, ok := rpaDesignerLinkedGetContentNode(scroll, map[string][]rpaDesignerWorkflowEdge{
+		scroll.ID: {{Source: scroll.ID, Target: collect.ID}},
+	}, nodes)
+	if !ok || linked.ID != collect.ID {
+		t.Fatalf("expected scroll to link collect-targets node, ok=%v linked=%+v", ok, linked)
+	}
+	wrapped := rpaDesignerNodeWithLinkedGetContent(scroll, linked)
+	nodeID, nodeLabel, nodeType, linkedConfig, linkedOK := rpaDesignerLinkedGetContentFromScrollConfig(wrapped.Config)
+	if !linkedOK || nodeID != collect.ID || nodeLabel != "采集详情对象" || nodeType != "event-click" || rpaDesignerClickMode(linkedConfig) != "collect-targets" {
+		t.Fatalf("unexpected linked collect config: ok=%v id=%q label=%q type=%q config=%#v", linkedOK, nodeID, nodeLabel, nodeType, linkedConfig)
+	}
+
+	_, loopOK := rpaDesignerLinkedGetContentNode(scroll, map[string][]rpaDesignerWorkflowEdge{
+		scroll.ID: {{Source: scroll.ID, Target: loop.ID}},
+	}, nodes)
+	if loopOK {
+		t.Fatalf("loop-targets should not be absorbed as a scroll linked collect node")
+	}
+}
+
+func TestRpaDesignerNormalizeElementScrollConfig(t *testing.T) {
+	continuous := rpaDesignerNormalizeElementScrollConfig(map[string]any{"scrollStrategy": "continuous"})
+	if continuous["scrollStrategy"] != "continuous" || !boolFromAny(continuous["continuousScroll"]) || !rpaDesignerConfigUsesContinuousScroll(continuous) {
+		t.Fatalf("continuous strategy should enable continuous scroll: %#v", continuous)
+	}
+	legacy := rpaDesignerNormalizeElementScrollConfig(map[string]any{"continuousScroll": true})
+	if legacy["scrollStrategy"] != "continuous" || !rpaDesignerConfigUsesContinuousScroll(legacy) {
+		t.Fatalf("legacy continuousScroll should normalize to continuous strategy: %#v", legacy)
+	}
+	controlled := rpaDesignerNormalizeElementScrollConfig(map[string]any{"scrollStrategy": "controlled", "continuousScroll": true})
+	if controlled["scrollStrategy"] != "controlled" || boolFromAny(controlled["continuousScroll"]) || rpaDesignerConfigUsesContinuousScroll(controlled) {
+		t.Fatalf("controlled strategy should not self-run continuous scroll: %#v", controlled)
+	}
+}
+
+func TestRpaDesignerScrollExpressionIncludesStopLimits(t *testing.T) {
+	expression := rpaDesignerScrollExpression(map[string]any{
+		"scrollStrategy": "continuous",
+		"maxIdleScrolls": 3,
+		"maxScrollSteps": 5,
+	})
+	expectedSnippets := []string{
+		"maxIdleScrolls",
+		"maxScrollSteps",
+		"stopReason",
+		"stable-boundary",
+		"max-steps",
+	}
+	for _, snippet := range expectedSnippets {
+		if !strings.Contains(expression, snippet) {
+			t.Fatalf("scroll expression missing %q", snippet)
+		}
+	}
+}
+
+func TestRpaDesignerApplyLinkedClickTargetsCaptureOutput(t *testing.T) {
+	runCtx := &rpaDesignerRunContext{
+		Variables:  map[string]interface{}{},
+		LastOutput: map[string]interface{}{},
+		LastOK:     true,
+	}
+	rpaDesignerMergeClickTargets(runCtx, "items", "collect-1", []map[string]interface{}{
+		{"href": "https://item.taobao.com/item.htm?id=100&skuId=200", "text": "商品 A"},
+		{"href": "https://item.taobao.com/item.htm?id=101&skuId=201", "text": "商品 B"},
+	})
+	output := map[string]interface{}{"ok": true}
+	rpaDesignerApplyLinkedClickTargetsCaptureOutput(output, "collect-1", "采集详情对象", map[string]any{"poolId": "items"}, []map[string]interface{}{
+		{"ok": true, "poolId": "items", "count": 2, "targetCount": 2, "newTargets": 2, "duplicateCount": 0},
+	}, nil, runCtx)
+	linked := anyMapFromAny(output["linkedClickTargets"])
+	if !boolFromAny(linked["captured"]) || linked["mode"] != "click-targets" || linked["targetCount"] != 2 || linked["newTargetCount"] != 2 {
+		t.Fatalf("unexpected linked click target summary: %#v", linked)
+	}
+	if !rpaDesignerLinkedGetContentCaptured(output, "collect-1") {
+		t.Fatalf("linked collect output should allow runner to skip the already captured collect node: %#v", output)
+	}
+	pools := anyMapFromAny(output["variable:__clickTargetPools"])
+	pool := anyMapFromAny(pools["items"])
+	if len(anySliceFromAny(pool["targets"])) != 2 || output["clickTargetCount"] != 2 {
+		t.Fatalf("expected click target pool to be exposed on output: %#v", output)
+	}
+}
+
 func TestRpaDesignerTargetURLMatchesClickURLByItemAndSku(t *testing.T) {
 	targetURL := "https://item.taobao.com/item.htm?id=958884259769&skuId=5890468825867&spm=target"
 	clickURL := "https://item.taobao.com/item.htm?spm=list&id=958884259769&skuId=5890468825867&xxc=home"
@@ -1259,6 +1351,54 @@ func TestRpaDesignerDynamicCaptureExpressionMarksDisabledCombinations(t *testing
 	for _, snippet := range expectedSnippets {
 		if !strings.Contains(expression, snippet) {
 			t.Fatalf("dynamic capture expression missing disabled handling %q", snippet)
+		}
+	}
+}
+
+func TestRpaDesignerDynamicCaptureExpressionBuildsCartesianProduct(t *testing.T) {
+	expression := rpaDesignerDynamicCaptureExpression(map[string]any{
+		"dynamicCapture": map[string]any{
+			"maxCombinations": 8,
+			"actionGroups": []any{
+				map[string]any{"name": "颜色", "key": "color", "optionSelector": ".color"},
+				map[string]any{"name": "尺寸", "key": "size", "optionSelector": ".size"},
+			},
+			"captureFields": []any{map[string]any{"name": "price", "selector": ".price"}},
+		},
+	})
+	expectedSnippets := []string{
+		"function cartesian(optionGroups)",
+		"optionGroups.forEach(group =>",
+		"next.push(combo.concat([option]))",
+		"return combos.slice(0, maxCombinations)",
+		"combinationCount: combos.length",
+	}
+	for _, snippet := range expectedSnippets {
+		if !strings.Contains(expression, snippet) {
+			t.Fatalf("dynamic capture expression missing cartesian handling %q", snippet)
+		}
+	}
+}
+
+func TestRpaDesignerDynamicCaptureExpressionTracksRequiredFieldMissing(t *testing.T) {
+	expression := rpaDesignerDynamicCaptureExpression(map[string]any{
+		"dynamicCapture": map[string]any{
+			"actionGroups": []any{map[string]any{"name": "颜色", "optionSelector": ".color"}},
+			"captureFields": []any{
+				map[string]any{"name": "price", "selector": ".price", "required": true},
+				map[string]any{"name": "stockStatus", "selector": ".stock", "required": false},
+			},
+		},
+	})
+	expectedSnippets := []string{
+		"if (empty && field.required) missingFields.push(name)",
+		"row.__missingFields = fieldResult.missingFields",
+		"missingRequiredFields",
+		"comboLogs.flatMap",
+	}
+	for _, snippet := range expectedSnippets {
+		if !strings.Contains(expression, snippet) {
+			t.Fatalf("dynamic capture expression missing required-field tracking %q", snippet)
 		}
 	}
 }
@@ -2095,6 +2235,32 @@ func TestRpaDesignerExportDetailResultsNestedJSONAndFlatCSV(t *testing.T) {
 	headers := rpaDesignerStringSliceFromAny(preview["headers"])
 	if len(headers) < 6 || headers[1] != "店铺名" || headers[5] != "SKU价格" {
 		t.Fatalf("preview headers should use mapped ordered fields: %#v", preview)
+	}
+
+	plainOutput, err := app.rpaDesignerRunExportData(context.Background(), nil, map[string]any{
+		"dataToExport": "detail-results",
+		"type":         "plain-text",
+		"name":         "detail-results-text",
+		"previewOnly":  true,
+		"fieldMappings": []any{
+			map[string]any{"source": "shopName", "target": "店铺名", "enabled": true},
+			map[string]any{"source": "detailTitle", "target": "商品名", "enabled": true},
+			map[string]any{"source": "price", "target": "SKU价格", "enabled": true},
+		},
+		"textTemplate": "第{{rowNumber}}行 {{店铺名}} {{商品名}} {{颜色分类}}/{{尺寸}} {{SKU价格}} {{detailUrl}}",
+		"rowSeparator": "\\n---\\n",
+	}, runCtx)
+	if err != nil {
+		t.Fatalf("detail plain text template export failed: %v", err)
+	}
+	plainText := stringFromAny(plainOutput["data"])
+	if !strings.Contains(plainText, "第1行 淡淡裤 牛仔短裤 深蓝色/XS 19.8 https://item.taobao.com/item.htm?id=958884259769") ||
+		!strings.Contains(plainText, "\n---\n第2行 淡淡裤 牛仔短裤 三分灰/S 27.8") {
+		t.Fatalf("plain text template should render mapped flattened detail rows: %q", plainText)
+	}
+	plainPreview := anyMapFromAny(plainOutput["preview"])
+	if stringFromAny(plainPreview["text"]) != plainText || plainPreview["rowCount"] != 2 {
+		t.Fatalf("plain preview should include rendered text and row count: %#v", plainPreview)
 	}
 }
 

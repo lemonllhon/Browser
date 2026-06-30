@@ -3209,10 +3209,17 @@ func rpaDesignerLinkedGetContentNode(current rpaDesignerWorkflowNode, outgoing m
 			continue
 		}
 		next, ok := nodesByID[edge.Target]
-		if !ok || strings.TrimSpace(next.Type) != "get-text" || rpaDesignerConfigBool(next.Config, "disableBlock", false) {
+		if !ok || rpaDesignerConfigBool(next.Config, "disableBlock", false) {
 			continue
 		}
-		return next, true
+		switch strings.TrimSpace(next.Type) {
+		case "get-text":
+			return next, true
+		case "event-click":
+			if rpaDesignerClickMode(next.Config) == "collect-targets" {
+				return next, true
+			}
+		}
 	}
 	return rpaDesignerWorkflowNode{}, false
 }
@@ -3234,6 +3241,7 @@ func rpaDesignerNodeWithLinkedGetContent(scrollNode rpaDesignerWorkflowNode, get
 	scrollNode.Config["__linkedGetContent"] = map[string]any{
 		"nodeId":    strings.TrimSpace(getContentNode.ID),
 		"nodeLabel": rpaDesignerNodeLabel(getContentNode),
+		"nodeType":  strings.TrimSpace(getContentNode.Type),
 		"config":    cloneAnyMap(getContentNode.Config),
 	}
 	return scrollNode
@@ -6433,7 +6441,7 @@ func (a *App) rpaDesignerRunElementScroll(ctx context.Context, session *rpaDesig
 	if runCtx != nil {
 		execConfig["__runnerTimeoutMs"] = intFromAnyWithDefault(runCtx.Settings["runnerTimeoutMs"], 120000)
 	}
-	linkedNodeID, linkedNodeLabel, linkedConfig, hasLinkedGetContent := rpaDesignerLinkedGetContentFromScrollConfig(execConfig)
+	linkedNodeID, linkedNodeLabel, linkedNodeType, linkedConfig, hasLinkedGetContent := rpaDesignerLinkedGetContentFromScrollConfig(execConfig)
 	delete(execConfig, "__linkedGetContent")
 	if strings.TrimSpace(rpaDesignerConfigString(execConfig, "scrollTarget", "")) != "page" {
 		if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.DebugPort, target, execConfig); err != nil {
@@ -6441,7 +6449,7 @@ func (a *App) rpaDesignerRunElementScroll(ctx context.Context, session *rpaDesig
 		}
 	}
 	if hasLinkedGetContent {
-		output, err := a.rpaDesignerRunElementScrollWithLinkedGetContent(ctx, session, target, execConfig, linkedNodeID, linkedNodeLabel, linkedConfig, runCtx)
+		output, err := a.rpaDesignerRunElementScrollWithLinkedGetContent(ctx, session, target, execConfig, linkedNodeID, linkedNodeLabel, linkedNodeType, linkedConfig, runCtx)
 		if err != nil {
 			return nil, err
 		}
@@ -6463,18 +6471,22 @@ func (a *App) rpaDesignerRunElementScroll(ctx context.Context, session *rpaDesig
 	return rpaDesignerAttachFrameAwareOutput(output, meta), nil
 }
 
-func rpaDesignerLinkedGetContentFromScrollConfig(config map[string]any) (string, string, map[string]any, bool) {
+func rpaDesignerLinkedGetContentFromScrollConfig(config map[string]any) (string, string, string, map[string]any, bool) {
 	raw := rpaDesignerOptionalMapFromAny(config["__linkedGetContent"])
 	nodeID := strings.TrimSpace(stringFromAny(raw["nodeId"]))
+	nodeType := strings.TrimSpace(stringFromAny(raw["nodeType"]))
 	linkedConfig := anyMapFromAny(raw["config"])
 	if nodeID == "" || len(linkedConfig) == 0 {
-		return "", "", nil, false
+		return "", "", "", nil, false
 	}
 	nodeLabel := strings.TrimSpace(stringFromAny(raw["nodeLabel"]))
 	if nodeLabel == "" {
 		nodeLabel = nodeID
 	}
-	return nodeID, nodeLabel, linkedConfig, true
+	if nodeType == "" {
+		nodeType = "get-text"
+	}
+	return nodeID, nodeLabel, nodeType, linkedConfig, true
 }
 
 func rpaDesignerNormalizeElementScrollConfig(config map[string]any) map[string]any {
@@ -6513,7 +6525,7 @@ func rpaDesignerConfigUsesContinuousScroll(config map[string]any) bool {
 	}
 }
 
-func (a *App) rpaDesignerRunElementScrollWithLinkedGetContent(ctx context.Context, session *rpaDesignerTargetSession, scrollTarget windowSyncTarget, scrollConfig map[string]any, linkedNodeID string, linkedNodeLabel string, linkedConfig map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
+func (a *App) rpaDesignerRunElementScrollWithLinkedGetContent(ctx context.Context, session *rpaDesignerTargetSession, scrollTarget windowSyncTarget, scrollConfig map[string]any, linkedNodeID string, linkedNodeLabel string, linkedNodeType string, linkedConfig map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
 	waitMS := rpaDesignerConfigInt(scrollConfig, "scrollWait", 500)
 	if waitMS < 80 {
 		waitMS = 80
@@ -6532,6 +6544,10 @@ func (a *App) rpaDesignerRunElementScrollWithLinkedGetContent(ctx context.Contex
 	if unboundedContinuousScroll {
 		timeoutMS = 0
 	}
+	linkedMode := "get-content"
+	if strings.TrimSpace(linkedNodeType) == "event-click" && rpaDesignerClickMode(linkedConfig) == "collect-targets" {
+		linkedMode = "click-targets"
+	}
 	listCaptures := rpaDesignerListCaptureConfigs(linkedConfig)
 	useNodeSaveTargetFallback := len(anySliceFromAny(linkedConfig["listCaptures"])) == 0
 	captureRecords := []map[string]interface{}{}
@@ -6542,11 +6558,33 @@ func (a *App) rpaDesignerRunElementScrollWithLinkedGetContent(ctx context.Contex
 	rowKeysByIndex := map[int]map[string]bool{}
 	textValues := []interface{}{}
 	textKeys := map[string]bool{}
+	clickPoolResetDone := false
 
 	capture := func(stage string, iteration int) {
 		record := map[string]interface{}{
 			"stage":     stage,
 			"iteration": iteration,
+		}
+		if linkedMode == "click-targets" {
+			snapshot, err := a.rpaDesignerCaptureClickTargetsSnapshot(ctx, session, linkedNodeID, linkedConfig, runCtx, !clickPoolResetDone)
+			clickPoolResetDone = true
+			if err != nil {
+				record["ok"] = false
+				record["mode"] = "click-targets"
+				record["error"] = err.Error()
+				captureErrors = append(captureErrors, err.Error())
+				captureRecords = append(captureRecords, record)
+				return
+			}
+			record["ok"] = true
+			record["mode"] = "click-targets"
+			record["poolId"] = snapshot["poolId"]
+			record["count"] = snapshot["count"]
+			record["targetCount"] = snapshot["targetCount"]
+			record["newTargets"] = snapshot["newTargetCount"]
+			record["duplicateCount"] = snapshot["duplicateCount"]
+			captureRecords = append(captureRecords, record)
+			return
 		}
 		snapshot, err := a.rpaDesignerCaptureGetContentSnapshot(ctx, session, linkedConfig)
 		if err != nil {
@@ -6611,7 +6649,7 @@ func (a *App) rpaDesignerRunElementScrollWithLinkedGetContent(ctx context.Contex
 		"scrollY":     rpaDesignerConfigString(scrollConfig, "scrollY", "0"),
 		"timeoutMs":   timeoutMS,
 		"waitMs":      waitMS,
-		"linkedMode":  "get-content",
+		"linkedMode":  linkedMode,
 		"unbounded":   unboundedContinuousScroll,
 		"strategy":    rpaDesignerConfigString(scrollConfig, "scrollStrategy", ""),
 		"maxIdle":     maxIdleScrolls,
@@ -6636,6 +6674,10 @@ func (a *App) rpaDesignerRunElementScrollWithLinkedGetContent(ctx context.Contex
 			return nil, err
 		}
 		capture("after-scroll", 1)
+		if linkedMode == "click-targets" {
+			rpaDesignerApplyLinkedClickTargetsCaptureOutput(output, linkedNodeID, linkedNodeLabel, linkedConfig, captureRecords, captureErrors, runCtx)
+			return output, nil
+		}
 		rpaDesignerApplyLinkedGetContentCaptureOutput(output, linkedNodeID, linkedNodeLabel, linkedConfig, listCaptures, useNodeSaveTargetFallback, captureRecords, captureErrors, allRows, rowsByIndex, textValues, runCtx)
 		return output, nil
 	}
@@ -6697,8 +6739,94 @@ func (a *App) rpaDesignerRunElementScrollWithLinkedGetContent(ctx context.Contex
 	output["stopReason"] = stopReason
 	output["maxIdle"] = maxIdleScrolls
 	output["maxSteps"] = maxScrollSteps
+	if linkedMode == "click-targets" {
+		rpaDesignerApplyLinkedClickTargetsCaptureOutput(output, linkedNodeID, linkedNodeLabel, linkedConfig, captureRecords, captureErrors, runCtx)
+		return output, nil
+	}
 	rpaDesignerApplyLinkedGetContentCaptureOutput(output, linkedNodeID, linkedNodeLabel, linkedConfig, listCaptures, useNodeSaveTargetFallback, captureRecords, captureErrors, allRows, rowsByIndex, textValues, runCtx)
 	return output, nil
+}
+
+func (a *App) rpaDesignerCaptureClickTargetsSnapshot(ctx context.Context, session *rpaDesignerTargetSession, linkedNodeID string, linkedConfig map[string]any, runCtx *rpaDesignerRunContext, allowReset bool) (map[string]interface{}, error) {
+	if runCtx == nil {
+		return nil, fmt.Errorf("点击对象池需要运行上下文")
+	}
+	target, execConfig, _ := rpaDesignerExecutionTargetAndConfig(session, linkedConfig)
+	value, err := rpaDesignerEvaluateValueOnTarget(session.DebugPort, target, rpaDesignerClickTargetsExpression(execConfig), true)
+	if err != nil {
+		return nil, err
+	}
+	output := rpaDesignerMapFromAny(value)
+	if !rpaDesignerOutputOK(output) {
+		return nil, fmt.Errorf("%s", rpaDesignerOutputError(output, "采集点击对象失败"))
+	}
+	node := rpaDesignerWorkflowNode{ID: linkedNodeID, Type: "event-click", Config: linkedConfig}
+	poolID := rpaDesignerClickPoolID(node, linkedConfig)
+	if allowReset && rpaDesignerConfigBool(linkedConfig, "resetPoolOnStart", false) {
+		pools := rpaDesignerClickTargetPools(runCtx)
+		pools[poolID] = map[string]interface{}{
+			"poolId":       poolID,
+			"sourceNodeId": linkedNodeID,
+			"index":        0,
+			"targets":      []interface{}{},
+		}
+	}
+	rawTargets := rpaDesignerClickTargetsFromAny(output["clickTargets"])
+	pool, newCount, duplicateCount := rpaDesignerMergeClickTargets(runCtx, poolID, linkedNodeID, rawTargets)
+	output["mode"] = "collect-targets"
+	output["poolId"] = poolID
+	output["targetCount"] = len(anySliceFromAny(pool["targets"]))
+	output["newTargetCount"] = newCount
+	output["duplicateCount"] = duplicateCount
+	output["clickTargets"] = pool["targets"]
+	output["variable:__clickTargetPools"] = rpaDesignerClickTargetPools(runCtx)
+	return output, nil
+}
+
+func rpaDesignerApplyLinkedClickTargetsCaptureOutput(output map[string]interface{}, linkedNodeID string, linkedNodeLabel string, linkedConfig map[string]any, captureRecords []map[string]interface{}, captureErrors []interface{}, runCtx *rpaDesignerRunContext) {
+	if output == nil {
+		return
+	}
+	node := rpaDesignerWorkflowNode{ID: linkedNodeID, Type: "event-click", Config: linkedConfig}
+	poolID := rpaDesignerClickPoolID(node, linkedConfig)
+	pools := rpaDesignerClickTargetPools(runCtx)
+	pool := anyMapFromAny(pools[poolID])
+	targets := anySliceFromAny(pool["targets"])
+	newCount := 0
+	duplicateCount := 0
+	successCount := 0
+	for _, record := range captureRecords {
+		if !boolFromAny(record["ok"]) {
+			continue
+		}
+		successCount++
+		newCount += intFromAny(record["newTargets"])
+		duplicateCount += intFromAny(record["duplicateCount"])
+	}
+	linkedSummary := map[string]interface{}{
+		"nodeId":         linkedNodeID,
+		"nodeLabel":      linkedNodeLabel,
+		"nodeType":       "event-click",
+		"mode":           "click-targets",
+		"poolId":         poolID,
+		"captures":       captureRecords,
+		"errors":         captureErrors,
+		"captured":       successCount > 0,
+		"targetCount":    len(targets),
+		"newTargetCount": newCount,
+		"duplicateCount": duplicateCount,
+		"poolStats":      rpaDesignerClickPoolStats(targets),
+	}
+	output["linkedMode"] = "click-targets"
+	output["linkedGetContent"] = linkedSummary
+	output["linkedClickTargets"] = linkedSummary
+	output["clickTargetPoolId"] = poolID
+	output["clickTargetCount"] = len(targets)
+	output["newClickTargets"] = newCount
+	output["duplicateClickTargets"] = duplicateCount
+	output["clickTargetPoolStats"] = linkedSummary["poolStats"]
+	output["captureCount"] = len(captureRecords)
+	output["variable:__clickTargetPools"] = pools
 }
 
 func rpaDesignerApplyLinkedGetContentCaptureOutput(output map[string]interface{}, linkedNodeID string, linkedNodeLabel string, linkedConfig map[string]any, listCaptures []map[string]any, useNodeSaveTargetFallback bool, captureRecords []map[string]interface{}, captureErrors []interface{}, allRows []map[string]interface{}, rowsByIndex map[int][]map[string]interface{}, textValues []interface{}, runCtx *rpaDesignerRunContext) {
@@ -9882,6 +10010,27 @@ func rpaDesignerExportPreview(payload interface{}, exportType string, config map
 		}
 		return preview
 	}
+	if rpaDesignerExportTypeIsPlainText(exportType) {
+		text, err := rpaDesignerPlainTextExportText(payload, config)
+		if err == nil {
+			preview["text"] = text
+			lines := regexp.MustCompile(`\r\n|\n|\r`).Split(text, -1)
+			if len(lines) > limit {
+				preview["lines"] = lines[:limit]
+			} else {
+				preview["lines"] = lines
+			}
+			preview["rowCount"] = len(rpaDesignerPlainTextTemplateItems(payload))
+		}
+		items := rpaDesignerDataItemsFromValue(payload)
+		if len(items) > 0 {
+			end := rpaDesignerMinInt(len(items), limit)
+			preview["items"] = items[:end]
+		} else {
+			preview["items"] = []interface{}{}
+		}
+		return preview
+	}
 	items := rpaDesignerDataItemsFromValue(payload)
 	preview["rowCount"] = len(items)
 	if len(items) > 0 {
@@ -9891,6 +10040,15 @@ func rpaDesignerExportPreview(payload interface{}, exportType string, config map
 		preview["items"] = []interface{}{}
 	}
 	return preview
+}
+
+func rpaDesignerExportTypeIsPlainText(exportType string) bool {
+	switch strings.TrimSpace(exportType) {
+	case "plain-text", "text", "txt":
+		return true
+	default:
+		return false
+	}
 }
 
 func rpaDesignerMaxInt(a int, b int) int {
@@ -9922,10 +10080,103 @@ func rpaDesignerFormatExportData(payload interface{}, exportType string, config 
 		}
 		return text, "text/csv", ".csv", nil
 	case "plain-text", "text", "txt":
-		return rpaDesignerConditionComparableString(payload), "text/plain", ".txt", nil
+		text, err := rpaDesignerPlainTextExportText(payload, config)
+		if err != nil {
+			return "", "", "", err
+		}
+		return text, "text/plain", ".txt", nil
 	default:
 		return "", "", "", fmt.Errorf("暂不支持的导出格式: %s", exportType)
 	}
+}
+
+func rpaDesignerPlainTextExportText(payload interface{}, config map[string]any) (string, error) {
+	template := strings.TrimSpace(firstNonEmptyString(
+		config["textTemplate"],
+		config["plainTextTemplate"],
+		config["exportTemplate"],
+		config["template"],
+	))
+	if template == "" {
+		return rpaDesignerConditionComparableString(payload), nil
+	}
+	rowSeparator := rpaDesignerDecodeExportTextEscapes(rpaDesignerConfigString(config, "rowSeparator", "\n"))
+	if rowSeparator == "" {
+		rowSeparator = "\n"
+	}
+	items := rpaDesignerPlainTextTemplateItems(payload)
+	if len(items) == 0 {
+		return "", nil
+	}
+	lines := make([]string, 0, len(items))
+	for index, item := range items {
+		context := rpaDesignerPlainTextTemplateContext(item, index, len(items))
+		lines = append(lines, rpaDesignerRenderPlainTextTemplate(template, context))
+	}
+	return strings.Join(lines, rowSeparator), nil
+}
+
+func rpaDesignerDecodeExportTextEscapes(value string) string {
+	return strings.NewReplacer(
+		`\\`, `\`,
+		`\r`, "\r",
+		`\n`, "\n",
+		`\t`, "\t",
+	).Replace(value)
+}
+
+func rpaDesignerPlainTextTemplateItems(payload interface{}) []interface{} {
+	items := rpaDesignerDataItemsFromValue(payload)
+	if flatDetailRows := rpaDesignerFlattenDetailResultsForCSV(items); len(flatDetailRows) > 0 {
+		out := make([]interface{}, 0, len(flatDetailRows))
+		for _, row := range flatDetailRows {
+			out = append(out, row)
+		}
+		return out
+	}
+	switch typed := payload.(type) {
+	case map[string]interface{}:
+		return []interface{}{typed}
+	default:
+		return items
+	}
+}
+
+func rpaDesignerPlainTextTemplateContext(item interface{}, index int, total int) map[string]interface{} {
+	row := rpaDesignerPlainMapFromAny(item)
+	context := map[string]interface{}{
+		"index":     index,
+		"rowNumber": index + 1,
+		"total":     total,
+		"item":      item,
+		"row":       item,
+		"value":     item,
+	}
+	for key, value := range row {
+		context[key] = value
+	}
+	return context
+}
+
+func rpaDesignerRenderPlainTextTemplate(template string, context map[string]interface{}) string {
+	re := regexp.MustCompile(`\{\{\s*([^{}]+?)\s*\}\}`)
+	return re.ReplaceAllStringFunc(template, func(token string) string {
+		matches := re.FindStringSubmatch(token)
+		if len(matches) < 2 {
+			return ""
+		}
+		path := strings.TrimSpace(matches[1])
+		if path == "" {
+			return ""
+		}
+		for _, prefix := range []string{"item.", "row.", "$item.", "$row."} {
+			path = strings.TrimPrefix(path, prefix)
+		}
+		if value, ok := rpaDesignerDataPathGet(context, path); ok {
+			return rpaDesignerConditionComparableString(value)
+		}
+		return ""
+	})
 }
 
 func rpaDesignerCSVText(payload interface{}, delimiter string, addBOM bool, config map[string]any) (string, error) {
@@ -12302,6 +12553,7 @@ func rpaDesignerDynamicCaptureExpression(config map[string]any) string {
     combo.forEach(option => { row[option.groupKey] = option.value; });
     row.__combinationIndex = index + 1;
     row.__combination = combo.map(option => ({ groupName: option.groupName, groupKey: option.groupKey, value: option.value, selector: option.selector }));
+    if (Array.isArray(fieldResult.missingFields) && fieldResult.missingFields.length) row.__missingFields = fieldResult.missingFields;
     row.disabled = Boolean(disabledAction);
     if (disabledAction) row.__disabledReason = disabledAction.error || "选项不可选";
     if (failed) row.__actionError = failed.error;
@@ -12309,6 +12561,7 @@ func rpaDesignerDynamicCaptureExpression(config map[string]any) string {
     comboLogs.push({ index: index + 1, actions, wait: waitResult, fields: fieldResult.summaries, missingFields: fieldResult.missingFields, disabled: Boolean(disabledAction) });
   }
   const disabledCount = rows.filter(row => row && row.disabled === true).length;
+  const missingRequiredFields = Array.from(new Set(comboLogs.flatMap(log => Array.isArray(log.missingFields) ? log.missingFields : [])));
   return {
     ok: true,
     captureMode: "dynamic",
@@ -12316,6 +12569,7 @@ func rpaDesignerDynamicCaptureExpression(config map[string]any) string {
     rows,
     skus: rows,
     disabledCount,
+    missingRequiredFields,
     optionGroups,
     combinationCount: combos.length,
     comboLogs,

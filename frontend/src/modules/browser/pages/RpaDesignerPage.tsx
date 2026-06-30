@@ -305,6 +305,75 @@ type StorageVariableRow = {
 
 type WorkflowNodeConfig = Record<string, unknown>
 
+type EcommerceCaptureWizardConfig = {
+  listMatchPattern: string
+  scrollRepeat: number
+  scrollY: number
+  scrollWait: number
+  poolId: string
+  listItemSelector: string
+  detailLinkSelector: string
+  listTitleSelector: string
+  listPriceSelector: string
+  listSalesSelector: string
+  detailShopSelector: string
+  detailTitleSelector: string
+  detailPriceSelector: string
+  detailCategorySelector: string
+  skuColorOptionSelector: string
+  skuSizeOptionSelector: string
+  skuValueAttribute: string
+  skuDisabledSelector: string
+  skuPriceSelector: string
+  skuStockSelector: string
+  exportName: string
+  exportType: 'json' | 'csv' | 'plain-text'
+}
+
+type ElementSelectorAutoStartMode = 'single' | 'list-root' | 'list-field'
+
+type EcommerceCaptureWizardPickRequest = {
+  id: string
+  fieldKey: keyof EcommerceCaptureWizardConfig
+  label: string
+}
+
+type ElementSelectorAutoStartRequest = {
+  id: string
+  mode: ElementSelectorAutoStartMode
+  source: 'ecommerce-wizard'
+  label: string
+}
+
+type DesignerWorkflowTemplateKind = 'wizard' | 'definition'
+
+type DesignerWorkflowTemplateItem = {
+  key: string
+  title: string
+  description: string
+  category: string
+  icon: LucideIcon
+  tags: string[]
+  kind: DesignerWorkflowTemplateKind
+  createDefinition?: () => WorkflowDefinition
+}
+
+type WorkflowValidationStatus = 'pass' | 'warning' | 'error'
+
+type WorkflowValidationCheck = {
+  id: string
+  title: string
+  description: string
+  status: WorkflowValidationStatus
+  action: string
+}
+
+type WorkflowValidationReport = {
+  status: WorkflowValidationStatus
+  summary: string
+  checks: WorkflowValidationCheck[]
+}
+
 type DefinitionChangeOptions = {
   recordHistory?: boolean
   historySnapshot?: WorkflowDefinition
@@ -429,6 +498,7 @@ type ElementSelectorState = {
   repair: SelectorRepairCandidate | null
   listCapture: SelectorListCaptureDraft
   listCaptureHistory: SelectorListCaptureSavedGroup[]
+  autoStartRequest: ElementSelectorAutoStartRequest | null
 }
 type ElementSelectorStatePatch = Partial<ElementSelectorState> | ((current: ElementSelectorState) => Partial<ElementSelectorState>)
 
@@ -534,6 +604,17 @@ type ConfigFieldOption = {
   label: string
 }
 
+type ConfigFieldVisibleSchema =
+  | { op: 'equals' | 'notEquals' | 'emptyOrEquals'; key: string; value: string | number | boolean }
+  | { op: 'in' | 'notIn'; key: string; values: string[] }
+  | { op: 'bool' | 'notBool' | 'empty' | 'hasObject'; key: string }
+  | { op: 'all' | 'any'; conditions: ConfigFieldVisibleSchema[] }
+  | { op: 'custom'; description: string }
+
+type ConfigFieldVisiblePredicate = ((config: WorkflowNodeConfig, node: WorkflowNode) => boolean) & {
+  _schema?: ConfigFieldVisibleSchema
+}
+
 type ConfigEditorContext = {
   variableNames: string[]
   dataColumns: string[]
@@ -561,7 +642,7 @@ type ConfigFieldDefinition = {
   max?: number
   span?: 'full' | 'half'
   options?: ConfigFieldOption[]
-  visible?: (config: WorkflowNodeConfig, node: WorkflowNode) => boolean
+  visible?: ConfigFieldVisiblePredicate
   objectFields?: ConfigObjectFieldDefinition[]
   addLabel?: string
   language?: string
@@ -1181,6 +1262,8 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
         { key: 'type', label: 'Export as', kind: 'select', options: dataExportOptions },
         { key: 'addBOMHeader', label: 'CSV BOM Header', kind: 'boolean', visible: configFieldVisibleEquals('type', 'csv') },
         { key: 'csvDelimiter', label: 'CSV Delimiter', kind: 'text', placeholder: ',', visible: configFieldVisibleEquals('type', 'csv') },
+        { key: 'textTemplate', label: '纯文本模板', kind: 'textarea', rows: 7, span: 'full', visible: configFieldVisibleEquals('type', 'plain-text'), placeholder: '商品：{{detailTitle}}\n店铺：{{shopName}}\n规格：{{颜色分类}} / {{尺寸}}\n价格：{{price}}', hint: '不填写时按当前 payload 直接转成文本；填写后会按每行数据或每个 SKU 渲染，支持 {{字段名}}、{{skus.0.price}}、{{item.detailUrl}}。' },
+        { key: 'rowSeparator', label: '文本行分隔符', kind: 'text', placeholder: '\\n---\\n', visible: configFieldVisibleEquals('type', 'plain-text') },
         { key: 'fieldMappings', label: '字段映射', kind: 'export-field-mappings', span: 'full' },
         { key: 'fieldOrder', label: '字段顺序', kind: 'export-field-order', span: 'full', addLabel: '添加字段' },
         { key: 'previewRows', label: '预览行数', kind: 'number', min: 1 },
@@ -1476,8 +1559,8 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
         { key: 'scrollX', label: '横向滚动增量', kind: 'number', visible: configFieldsAny(configFieldVisibleEquals('scrollTarget', 'page'), elementScrollContinuousVisible, configFieldVisibleNotBool('scrollIntoView')) },
         { key: 'scrollY', label: '纵向滚动增量', kind: 'number', visible: configFieldsAny(configFieldVisibleEquals('scrollTarget', 'page'), elementScrollContinuousVisible, configFieldVisibleNotBool('scrollIntoView')) },
         { key: 'smooth', label: '平滑滚动', kind: 'boolean' },
-        { key: 'incX', label: '增量 X', kind: 'boolean', visible: () => false },
-        { key: 'incY', label: '增量 Y', kind: 'boolean', visible: () => false },
+        { key: 'incX', label: '增量 X', kind: 'boolean', visible: configFieldVisibleNever('旧版兼容字段，由 scrollX 替代') },
+        { key: 'incY', label: '增量 Y', kind: 'boolean', visible: configFieldVisibleNever('旧版兼容字段，由 scrollY 替代') },
       ],
     },
   ],
@@ -1612,7 +1695,7 @@ const automaBlockDefaults: Record<string, WorkflowNodeConfig> = {
   trigger: defaultTriggerConfig,
   'execute-workflow': { disableBlock: false, executeId: '', workflowId: '', globalData: '', description: '', insertAllVars: false, insertAllGlobalData: false },
   delay: { disableBlock: false, time: 500 },
-  'export-data': { disableBlock: false, name: '', exportDir: '', refKey: '', type: 'json', description: '', variableName: '', csvDelimiter: ',', addBOMHeader: true, onConflict: 'uniquify', dataToExport: 'data-columns', fieldMappings: {}, fieldOrder: [], previewRows: 5, previewOnly: false },
+  'export-data': { disableBlock: false, name: '', exportDir: '', refKey: '', type: 'json', description: '', variableName: '', csvDelimiter: ',', addBOMHeader: true, onConflict: 'uniquify', dataToExport: 'data-columns', fieldMappings: {}, fieldOrder: [], textTemplate: '', rowSeparator: '\\n', previewRows: 5, previewOnly: false },
   webhook: { disableBlock: false, description: '', url: '', body: '{}', headers: [], method: 'POST', timeout: 10000, dataPath: '', contentType: 'json', variableName: '', assignVariable: false, saveData: false, dataColumn: '', responseType: 'json' },
   'blocks-group': { disableBlock: false, name: '', packageId: '', blocks: [] },
   'block-package': { disableBlock: false, name: '', packageId: '', blocks: [] },
@@ -1879,6 +1962,860 @@ function createStarterDefinition(): WorkflowDefinition {
   }
 }
 
+function createTemplateNode(id: string, type: RpaBlockType, label: string, x: number, y: number, config: WorkflowNodeConfig = {}): WorkflowNode {
+  return {
+    id,
+    type,
+    label,
+    x,
+    y,
+    config: {
+      ...cloneConfig(blockTemplateFor(type).defaultConfig),
+      ...config,
+    },
+  }
+}
+
+function createTemplateEdge(source: string, target: string, edgeType: WorkflowEdgeType = 'normal', label = ''): WorkflowEdge {
+  return {
+    id: `edge-${source}-${target}-${edgeType}`,
+    source,
+    target,
+    edgeType,
+    label,
+    pathStrategy: 'bezier',
+  }
+}
+
+function createDefaultEcommerceCaptureWizardConfig(): EcommerceCaptureWizardConfig {
+  return {
+    listMatchPattern: '*://s.taobao.com/*',
+    scrollRepeat: 5,
+    scrollY: 900,
+    scrollWait: 900,
+    poolId: 'taobaoItems',
+    listItemSelector: '.rpa-list-item',
+    detailLinkSelector: 'a[href*="item.taobao.com"], a[href*="detail.tmall.com"]',
+    listTitleSelector: 'a[href*="item.taobao.com"], a[href*="detail.tmall.com"]',
+    listPriceSelector: '[class*="price"], .price',
+    listSalesSelector: '[class*="sales"], [class*="deal"]',
+    detailShopSelector: '.shop-name, [class*="shop"]',
+    detailTitleSelector: 'h1, [class*="title"]',
+    detailPriceSelector: '[class*="price"], .price',
+    detailCategorySelector: '[class*="category"], [class*="crumb"]',
+    skuColorOptionSelector: '[class*="sku"] [title], [class*="prop"] [title]',
+    skuSizeOptionSelector: '[class*="sku"] [title], [class*="prop"] [title]',
+    skuValueAttribute: 'title',
+    skuDisabledSelector: '.disabled, [aria-disabled="true"]',
+    skuPriceSelector: '[class*="price"], .price',
+    skuStockSelector: '[class*="stock"], [class*="quantity"]',
+    exportName: 'taobao-detail-results',
+    exportType: 'json',
+  }
+}
+
+function normalizeEcommerceCaptureWizardConfig(input: Partial<EcommerceCaptureWizardConfig> = {}): EcommerceCaptureWizardConfig {
+  const defaults = createDefaultEcommerceCaptureWizardConfig()
+  const exportType = input.exportType === 'csv' || input.exportType === 'plain-text' ? input.exportType : 'json'
+  return {
+    ...defaults,
+    ...input,
+    listMatchPattern: configToText(input.listMatchPattern || defaults.listMatchPattern).trim() || defaults.listMatchPattern,
+    scrollRepeat: clamp(Math.round(Number(input.scrollRepeat ?? defaults.scrollRepeat) || defaults.scrollRepeat), 1, 100),
+    scrollY: Math.round(Number(input.scrollY ?? defaults.scrollY) || defaults.scrollY),
+    scrollWait: clamp(Math.round(Number(input.scrollWait ?? defaults.scrollWait) || defaults.scrollWait), 0, 120000),
+    poolId: normalizeSelectorListId(configToText(input.poolId || defaults.poolId)) || defaults.poolId,
+    listItemSelector: configToText(input.listItemSelector || defaults.listItemSelector).trim() || defaults.listItemSelector,
+    detailLinkSelector: configToText(input.detailLinkSelector || defaults.detailLinkSelector).trim() || defaults.detailLinkSelector,
+    listTitleSelector: configToText(input.listTitleSelector || input.detailLinkSelector || defaults.listTitleSelector).trim() || defaults.listTitleSelector,
+    listPriceSelector: configToText(input.listPriceSelector || defaults.listPriceSelector).trim() || defaults.listPriceSelector,
+    listSalesSelector: configToText(input.listSalesSelector || defaults.listSalesSelector).trim() || defaults.listSalesSelector,
+    detailShopSelector: configToText(input.detailShopSelector || defaults.detailShopSelector).trim() || defaults.detailShopSelector,
+    detailTitleSelector: configToText(input.detailTitleSelector || defaults.detailTitleSelector).trim() || defaults.detailTitleSelector,
+    detailPriceSelector: configToText(input.detailPriceSelector || defaults.detailPriceSelector).trim() || defaults.detailPriceSelector,
+    detailCategorySelector: configToText(input.detailCategorySelector || defaults.detailCategorySelector).trim() || defaults.detailCategorySelector,
+    skuColorOptionSelector: configToText(input.skuColorOptionSelector || defaults.skuColorOptionSelector).trim() || defaults.skuColorOptionSelector,
+    skuSizeOptionSelector: configToText(input.skuSizeOptionSelector || defaults.skuSizeOptionSelector).trim() || defaults.skuSizeOptionSelector,
+    skuValueAttribute: configToText(input.skuValueAttribute || defaults.skuValueAttribute).trim(),
+    skuDisabledSelector: configToText(input.skuDisabledSelector || defaults.skuDisabledSelector).trim(),
+    skuPriceSelector: configToText(input.skuPriceSelector || defaults.skuPriceSelector).trim() || defaults.skuPriceSelector,
+    skuStockSelector: configToText(input.skuStockSelector || defaults.skuStockSelector).trim() || defaults.skuStockSelector,
+    exportName: configToText(input.exportName || defaults.exportName).trim() || defaults.exportName,
+    exportType,
+  }
+}
+
+function createEcommerceCaptureTemplateDefinition(input: Partial<EcommerceCaptureWizardConfig> = {}): WorkflowDefinition {
+  const wizard = normalizeEcommerceCaptureWizardConfig(input)
+  const ids = {
+    trigger: makeNodeID('trigger'),
+    listTab: makeNodeID('switch-tab'),
+    scrollLoop: makeNodeID('repeat-task'),
+    scroll: makeNodeID('element-scroll'),
+    listContent: makeNodeID('get-text'),
+    collectTargets: makeNodeID('event-click'),
+    targetLoop: makeNodeID('event-click'),
+    detailTab: makeNodeID('switch-tab'),
+    detailFields: makeNodeID('get-text'),
+    skuCapture: makeNodeID('get-text'),
+    mergeDetail: makeNodeID('insert-data'),
+    closeDetail: makeNodeID('close-tab'),
+    exportData: makeNodeID('export-data'),
+  }
+  const dataColumns = ['商品名', '列表价格', '销量', '详情链接', '店铺名', '详情商品名', '基础价格', '分类', '颜色分类', '尺寸', '价格', '库存']
+  const node = (id: string, type: RpaBlockType, label: string, x: number, y: number, config: WorkflowNodeConfig = {}): WorkflowNode => ({
+    id,
+    type,
+    label,
+    x,
+    y,
+    config: {
+      ...cloneConfig(blockTemplateFor(type).defaultConfig),
+      ...config,
+    },
+  })
+  const edge = (source: string, target: string, edgeType: WorkflowEdgeType = 'normal', label = ''): WorkflowEdge => ({
+    id: `edge-${source}-${target}-${edgeType}`,
+    source,
+    target,
+    edgeType,
+    label,
+    pathStrategy: 'bezier',
+  })
+  const listItemSelector = wizard.listItemSelector
+  const detailLinkSelector = wizard.detailLinkSelector
+
+  return {
+    schemaVersion: 1,
+    nodes: [
+      node(ids.trigger, 'trigger', '触发器', 80, 220, {
+        type: 'manual',
+        description: '电商列表到详情采集模板入口。请先打开列表页实例，再按节点顺序回填选择器。',
+      }),
+      node(ids.listTab, 'switch-tab', '切换到列表页', 330, 220, {
+        findTabBy: 'match-patterns',
+        matchPattern: wizard.listMatchPattern,
+        activeTab: true,
+        createIfNoMatch: false,
+        waitTabLoaded: true,
+        waitTabLoadedTimeout: 30000,
+        description: '把匹配规则改成你的列表页 URL；也可以改为“指定 targetId”。',
+      }),
+      node(ids.scrollLoop, 'repeat-task', '滚动补充次数', 580, 220, {
+        repeatFor: wizard.scrollRepeat,
+        loopId: 'scrollItems',
+        description: '真分支进入滚动补充；次数结束后走假分支开始循环详情对象池。',
+      }),
+      node(ids.scroll, 'element-scroll', '页面滚动补充', 830, 90, {
+        scrollTarget: 'page',
+        scrollStrategy: 'controlled',
+        scrollY: wizard.scrollY,
+        scrollX: 0,
+        scrollWait: wizard.scrollWait,
+        scrollTimeout: 0,
+        maxIdleScrolls: 0,
+        maxScrollSteps: 0,
+        description: '受重复任务控制，每轮滚动一步；后续连接获取内容和采集点击对象池。',
+      }),
+      node(ids.listContent, 'get-text', '采集列表字段', 1080, 90, {
+        captureMode: 'text',
+        selector: listItemSelector,
+        findBy: 'cssSelector',
+        saveData: true,
+        dataColumn: '$assignColumns',
+        listCapture: {
+          enabled: true,
+          listId: 'items',
+          variableName: 'items',
+          outputMode: 'table',
+          itemSelector: listItemSelector,
+          itemFindBy: 'cssSelector',
+          fields: [
+            { name: '商品名', dataColumn: '商品名', selector: wizard.listTitleSelector, relativeSelector: wizard.listTitleSelector, findBy: 'cssSelector', source: 'text' },
+            { name: '列表价格', dataColumn: '列表价格', selector: wizard.listPriceSelector, relativeSelector: wizard.listPriceSelector, findBy: 'cssSelector', source: 'text' },
+            { name: '销量', dataColumn: '销量', selector: wizard.listSalesSelector, relativeSelector: wizard.listSalesSelector, findBy: 'cssSelector', source: 'text' },
+            { name: '详情链接', dataColumn: '详情链接', selector: detailLinkSelector, relativeSelector: detailLinkSelector, findBy: 'cssSelector', source: 'attribute', attributeName: 'href', elementValue: 'href', elementValues: ['href'], elementMultiple: false },
+          ],
+        },
+        listCaptures: [],
+        description: '用元素选择器列表拾取回填列表项和字段；滚动节点会在每轮滚动后追加采集。',
+      }),
+      node(ids.collectTargets, 'event-click', '补充详情对象池', 1330, 90, {
+        clickMode: 'collect-targets',
+        poolId: wizard.poolId,
+        itemFindBy: 'cssSelector',
+        itemSelector: listItemSelector,
+        targetFindBy: 'cssSelector',
+        targetSelector: detailLinkSelector,
+        maxTargets: 0,
+        resetPoolOnStart: false,
+        description: '采集详情点击目标并追加去重；放在滚动循环内时不要清空对象池。',
+      }),
+      node(ids.targetLoop, 'event-click', '循环点击详情对象', 830, 360, {
+        clickMode: 'loop-targets',
+        poolId: wizard.poolId,
+        openMode: 'new-tab',
+        waitNewTab: true,
+        waitNewTabTimeout: 15000,
+        retryMissingTargetByUrl: true,
+        failureStrategy: 'skip',
+        maxRetries: 1,
+        description: '对象池还有下一个时走真分支；全部处理完后走假分支导出。',
+      }),
+      node(ids.detailTab, 'switch-tab', '切换到详情页', 1080, 360, {
+        findTabBy: 'last-detail-target',
+        activeTab: true,
+        waitTabLoaded: true,
+        waitTabLoadedTimeout: 30000,
+        description: '优先切换到 loop-targets 打开的上次详情标签页。',
+      }),
+      node(ids.detailFields, 'get-text', '采集详情字段', 1330, 360, {
+        captureMode: 'detail-fields',
+        saveTo: 'lastDetail',
+        appendDetailResult: false,
+        detailFields: [
+          { name: '店铺名', dataColumn: '店铺名', selector: wizard.detailShopSelector, findBy: 'cssSelector', source: 'text', required: false },
+          { name: '详情商品名', dataColumn: '详情商品名', selector: wizard.detailTitleSelector, findBy: 'cssSelector', source: 'text', required: false },
+          { name: '基础价格', dataColumn: '基础价格', selector: wizard.detailPriceSelector, findBy: 'cssSelector', source: 'text', required: false },
+          { name: '分类', dataColumn: '分类', selector: wizard.detailCategorySelector, findBy: 'cssSelector', source: 'text', required: false },
+        ],
+        description: '回填详情页店铺名、商品名、基础价格、分类等 selector，结果写入 __lastDetail。',
+      }),
+      node(ids.skuCapture, 'get-text', '采集规格价格', 1580, 360, {
+        captureMode: 'dynamic',
+        saveTo: 'skus',
+        appendMode: 'variable',
+        dynamicCapture: {
+          actionGroups: [
+            { enabled: true, name: '颜色分类', key: '颜色分类', groupFindBy: 'cssSelector', groupSelector: '', optionFindBy: 'cssSelector', optionSelector: wizard.skuColorOptionSelector, valueAttribute: wizard.skuValueAttribute, disabledSelector: wizard.skuDisabledSelector, includeHidden: false, optional: true },
+            { enabled: true, name: '尺寸', key: '尺寸', groupFindBy: 'cssSelector', groupSelector: '', optionFindBy: 'cssSelector', optionSelector: wizard.skuSizeOptionSelector, valueAttribute: wizard.skuValueAttribute, disabledSelector: wizard.skuDisabledSelector, includeHidden: false, optional: true },
+          ],
+          captureFields: [
+            { enabled: true, name: '价格', dataColumn: '价格', selector: wizard.skuPriceSelector, findBy: 'cssSelector', source: 'text', required: true },
+            { enabled: true, name: '库存', dataColumn: '库存', selector: wizard.skuStockSelector, findBy: 'cssSelector', source: 'text', required: false },
+          ],
+          waitAfterActionMs: 600,
+          waitForChangeSelector: wizard.skuPriceSelector,
+          waitForChangeFindBy: 'cssSelector',
+          waitForChangeMode: 'text-change',
+          waitForChangeAttribute: '',
+          waitForChangeTimeoutMs: 3000,
+          maxCombinations: 200,
+          appendMode: 'variable',
+        },
+        description: '回填颜色、尺寸、价格、库存 selector；该节点会生成 __lastSkus 和当前详情结果。',
+      }),
+      node(ids.mergeDetail, 'insert-data', '合并详情结果', 1830, 360, {
+        appendDetailResult: true,
+        detailMerge: {
+          enabled: true,
+          mode: 'replace-last',
+          rowRole: 'details',
+          includeLastDetail: true,
+          includeInsertedRow: false,
+          includeLastSkus: true,
+          skusVariable: '__lastSkus',
+          details: [],
+          topLevel: [],
+        },
+        dataList: [],
+        description: '替换 get-text dynamic 自动追加的最后一条详情结果，统一合并点击对象、详情字段和 SKU。',
+      }),
+      node(ids.closeDetail, 'close-tab', '关闭详情回列表', 2080, 360, {
+        closeType: 'tab',
+        closeTarget: 'last-detail-target',
+        activateAfterClose: 'source-target',
+        activeTab: false,
+        description: '关闭上次详情页，并激活来源列表页，然后回到对象池循环。',
+      }),
+      node(ids.exportData, 'export-data', '导出商品详情结果', 1080, 610, {
+        dataToExport: 'detail-results',
+        type: wizard.exportType,
+        name: wizard.exportName,
+        onConflict: 'uniquify',
+        previewRows: 10,
+        previewOnly: false,
+        fieldMappings: [
+          { source: '店铺名', target: '店铺名', enabled: true },
+          { source: '详情商品名', target: '商品名', enabled: true },
+          { source: '分类', target: '分类', enabled: true },
+          { source: '颜色分类', target: '颜色分类', enabled: true },
+          { source: '尺寸', target: '尺寸', enabled: true },
+          { source: '价格', target: '价格', enabled: true },
+          { source: '库存', target: '库存', enabled: true },
+        ],
+        fieldOrder: ['店铺名', '商品名', '分类', '颜色分类', '尺寸', '价格', '库存', 'detailUrl', 'itemId'],
+        textTemplate: '店铺：{{店铺名}}\\n商品：{{商品名}}\\n分类：{{分类}}\\n规格：{{颜色分类}} / {{尺寸}}\\n价格：{{价格}}\\n库存：{{库存}}\\n链接：{{detailUrl}}',
+        rowSeparator: '\\n---\\n',
+        description: '导出 __detailResults。JSON 保留父子结构；CSV 会按 SKU 展开；纯文本可使用模板。',
+      }),
+    ],
+    edges: [
+      edge(ids.trigger, ids.listTab),
+      edge(ids.listTab, ids.scrollLoop),
+      edge(ids.scrollLoop, ids.scroll, 'condition-true', '真：继续滚动'),
+      edge(ids.scroll, ids.listContent),
+      edge(ids.listContent, ids.collectTargets),
+      edge(ids.collectTargets, ids.scrollLoop),
+      edge(ids.scrollLoop, ids.targetLoop, 'condition-false', '假：滚动结束'),
+      edge(ids.targetLoop, ids.detailTab, 'condition-true', '真：处理详情'),
+      edge(ids.detailTab, ids.detailFields),
+      edge(ids.detailFields, ids.skuCapture),
+      edge(ids.skuCapture, ids.mergeDetail),
+      edge(ids.mergeDetail, ids.closeDetail),
+      edge(ids.closeDetail, ids.targetLoop),
+      edge(ids.targetLoop, ids.exportData, 'condition-false', '假：对象池完成'),
+    ],
+    variables: {
+      __dataColumns: JSON.stringify(dataColumns),
+    },
+    settings: {
+      template: 'ecommerce-list-detail',
+      templateVersion: '1',
+      templateName: '电商列表到详情采集',
+    },
+  }
+}
+
+function createGenericListCaptureTemplateDefinition(): WorkflowDefinition {
+  const ids = {
+    trigger: makeNodeID('trigger'),
+    scroll: makeNodeID('element-scroll'),
+    listContent: makeNodeID('get-text'),
+    exportData: makeNodeID('export-data'),
+  }
+  const listItemSelector = '.rpa-list-item, .list-item, li, [class*="item"]'
+  return {
+    schemaVersion: 1,
+    nodes: [
+      createTemplateNode(ids.trigger, 'trigger', '触发器', 100, 180, {
+        type: 'manual',
+        description: '通用列表采集模板入口。先用元素选择器回填列表项、标题、链接等字段。',
+      }),
+      createTemplateNode(ids.scroll, 'element-scroll', '页面持续滚动', 360, 180, {
+        scrollTarget: 'page',
+        scrollStrategy: 'continuous',
+        scrollY: 900,
+        scrollWait: 800,
+        maxIdleScrolls: 3,
+        maxScrollSteps: 30,
+        scrollTimeout: 0,
+        description: '用于懒加载列表页；如果不需要滚动，可禁用或改成 single。',
+      }),
+      createTemplateNode(ids.listContent, 'get-text', '采集列表内容', 620, 180, {
+        captureMode: 'text',
+        selector: listItemSelector,
+        findBy: 'cssSelector',
+        saveData: true,
+        dataColumn: '$assignColumns',
+        listCapture: {
+          enabled: true,
+          listId: 'items',
+          variableName: 'items',
+          outputMode: 'table',
+          itemSelector: listItemSelector,
+          itemFindBy: 'cssSelector',
+          fields: [
+            { name: '标题', dataColumn: '标题', selector: 'a, h2, h3, [class*="title"]', relativeSelector: 'a, h2, h3, [class*="title"]', findBy: 'cssSelector', source: 'text' },
+            { name: '链接', dataColumn: '链接', selector: 'a[href]', relativeSelector: 'a[href]', findBy: 'cssSelector', source: 'attribute', attributeName: 'href', elementValue: 'href', elementValues: ['href'], elementMultiple: false },
+            { name: '摘要', dataColumn: '摘要', selector: 'p, [class*="desc"], [class*="summary"]', relativeSelector: 'p, [class*="desc"], [class*="summary"]', findBy: 'cssSelector', source: 'text' },
+          ],
+        },
+        listCaptures: [],
+        description: '滚动结束后批量采集列表字段；可以用元素选择器列表拾取覆盖默认 selector。',
+      }),
+      createTemplateNode(ids.exportData, 'export-data', '导出列表数据', 880, 180, {
+        dataToExport: 'data-columns',
+        type: 'csv',
+        name: 'generic-list-capture',
+        onConflict: 'uniquify',
+        previewRows: 20,
+        fieldOrder: ['标题', '链接', '摘要'],
+        description: '导出运行表格 __table；字段顺序可在节点配置里调整。',
+      }),
+    ],
+    edges: [
+      createTemplateEdge(ids.trigger, ids.scroll),
+      createTemplateEdge(ids.scroll, ids.listContent),
+      createTemplateEdge(ids.listContent, ids.exportData),
+    ],
+    variables: {
+      __dataColumns: JSON.stringify(['标题', '链接', '摘要']),
+    },
+    settings: {
+      template: 'generic-list-capture',
+      templateVersion: '1',
+      templateName: '通用列表采集',
+    },
+  }
+}
+
+function createSkuPriceCaptureTemplateDefinition(): WorkflowDefinition {
+  const ids = {
+    trigger: makeNodeID('trigger'),
+    detailFields: makeNodeID('get-text'),
+    skuCapture: makeNodeID('get-text'),
+    mergeDetail: makeNodeID('insert-data'),
+    exportData: makeNodeID('export-data'),
+  }
+  return {
+    schemaVersion: 1,
+    nodes: [
+      createTemplateNode(ids.trigger, 'trigger', '触发器', 100, 220, {
+        type: 'manual',
+        description: '详情页 SKU 规格价格采集模板入口。请先让实例停在商品详情页。',
+      }),
+      createTemplateNode(ids.detailFields, 'get-text', '采集详情基础字段', 360, 220, {
+        captureMode: 'detail-fields',
+        detailFields: [
+          { name: '店铺名', selector: '.shop-name, [class*="shop"]', findBy: 'cssSelector', valueType: 'text', required: false },
+          { name: '商品名', selector: 'h1, [class*="title"]', findBy: 'cssSelector', valueType: 'text', required: true },
+          { name: '基础价格', selector: '[class*="price"], .price', findBy: 'cssSelector', valueType: 'text', required: false },
+          { name: '详情页URL', selector: 'html', findBy: 'cssSelector', valueType: 'attribute', attributeName: 'cssSelector', required: false },
+        ],
+        appendDetailResult: false,
+        description: '用元素选择器回填店铺、标题、基础价格等详情字段。',
+      }),
+      createTemplateNode(ids.skuCapture, 'get-text', '采集规格价格', 620, 220, {
+        captureMode: 'dynamic',
+        dynamicCapture: {
+          actionGroups: [
+            { id: 'color', name: '颜色分类', findBy: 'cssSelector', selector: '[class*="sku"] [title], [class*="prop"] [title]', valueSource: 'attribute', valueAttribute: 'title', disabledSelector: '.disabled, [aria-disabled="true"]' },
+            { id: 'size', name: '尺寸', findBy: 'cssSelector', selector: '[class*="sku"] [title], [class*="prop"] [title]', valueSource: 'attribute', valueAttribute: 'title', disabledSelector: '.disabled, [aria-disabled="true"]' },
+          ],
+          captureFields: [
+            { name: '价格', selector: '[class*="price"], .price', findBy: 'cssSelector', valueType: 'text', required: true },
+            { name: '库存', selector: '[class*="stock"], [class*="quantity"]', findBy: 'cssSelector', valueType: 'text', required: false },
+          ],
+          waitAfterActionMs: 600,
+          waitForChangeSelector: '[class*="price"], .price',
+          waitForChangeFindBy: 'cssSelector',
+          waitForChangeMode: 'text-change',
+          waitForChangeTimeoutMs: 3000,
+          maxCombinations: 200,
+          appendMode: 'variable',
+        },
+        description: '点击颜色/尺寸组合并采集价格库存；不可选组合会被标记 disabled。',
+      }),
+      createTemplateNode(ids.mergeDetail, 'insert-data', '合并 SKU 详情结果', 880, 220, {
+        appendDetailResult: true,
+        detailMerge: {
+          enabled: true,
+          mode: 'replace-last',
+          rowRole: 'details',
+          includeLastDetail: true,
+          includeInsertedRow: false,
+          includeLastSkus: true,
+          skusVariable: '__lastSkus',
+          details: [],
+          topLevel: [],
+        },
+        dataList: [],
+        description: '把基础详情字段和 __lastSkus 合并成 __detailResults。',
+      }),
+      createTemplateNode(ids.exportData, 'export-data', '导出 SKU 结果', 1140, 220, {
+        dataToExport: 'detail-results',
+        type: 'csv',
+        name: 'sku-price-results',
+        onConflict: 'uniquify',
+        previewRows: 20,
+        fieldOrder: ['店铺名', '商品名', '颜色分类', '尺寸', '价格', '库存'],
+        textTemplate: '商品：{{商品名}}\\n规格：{{颜色分类}} / {{尺寸}}\\n价格：{{价格}}\\n库存：{{库存}}',
+        rowSeparator: '\\n---\\n',
+        description: 'CSV 会按 SKU 展开；JSON 会保留 skus 子数组。',
+      }),
+    ],
+    edges: [
+      createTemplateEdge(ids.trigger, ids.detailFields),
+      createTemplateEdge(ids.detailFields, ids.skuCapture),
+      createTemplateEdge(ids.skuCapture, ids.mergeDetail),
+      createTemplateEdge(ids.mergeDetail, ids.exportData),
+    ],
+    variables: {
+      __dataColumns: JSON.stringify(['店铺名', '商品名', '基础价格', '颜色分类', '尺寸', '价格', '库存']),
+    },
+    settings: {
+      template: 'sku-price-capture',
+      templateVersion: '1',
+      templateName: 'SKU 规格价格采集',
+    },
+  }
+}
+
+function createTableExportTemplateDefinition(): WorkflowDefinition {
+  const ids = {
+    trigger: makeNodeID('trigger'),
+    exportData: makeNodeID('export-data'),
+  }
+  return {
+    schemaVersion: 1,
+    nodes: [
+      createTemplateNode(ids.trigger, 'trigger', '触发器', 100, 180, {
+        type: 'manual',
+        description: '表格导出模板入口。适合接在已有采集流程后快速配置导出。',
+      }),
+      createTemplateNode(ids.exportData, 'export-data', '导出运行表格', 360, 180, {
+        dataToExport: 'data-columns',
+        type: 'csv',
+        name: 'trace-table-export',
+        onConflict: 'uniquify',
+        previewRows: 20,
+        previewOnly: false,
+        fieldMappings: [],
+        fieldOrder: [],
+        description: '导出当前工作流运行表格 __table；可切换 JSON/CSV/纯文本并配置字段映射。',
+      }),
+    ],
+    edges: [
+      createTemplateEdge(ids.trigger, ids.exportData),
+    ],
+    variables: {},
+    settings: {
+      template: 'table-export',
+      templateVersion: '1',
+      templateName: '表格导出',
+    },
+  }
+}
+
+const designerWorkflowTemplates: DesignerWorkflowTemplateItem[] = [
+  {
+    key: 'ecommerce-list-detail',
+    title: '电商列表到详情采集',
+    description: '从列表页滚动补充商品对象，循环进入详情页，采集详情字段和 SKU 规格价格后导出。',
+    category: '电商采集',
+    icon: Sparkles,
+    tags: ['列表页', '详情页', 'SKU', '对象池'],
+    kind: 'wizard',
+  },
+  {
+    key: 'generic-list-capture',
+    title: '通用列表采集',
+    description: '适合新闻、表格、商品列表等懒加载页面，滚动后采集标题、链接和摘要并导出表格。',
+    category: '通用采集',
+    icon: Table2,
+    tags: ['列表拾取', '滚动', 'CSV'],
+    kind: 'definition',
+    createDefinition: createGenericListCaptureTemplateDefinition,
+  },
+  {
+    key: 'sku-price-capture',
+    title: 'SKU 规格价格采集',
+    description: '适合已经打开的详情页，点击颜色/尺寸组合，采集价格库存并生成父子详情结果。',
+    category: '电商采集',
+    icon: Database,
+    tags: ['详情页', '规格联动', '价格'],
+    kind: 'definition',
+    createDefinition: createSkuPriceCaptureTemplateDefinition,
+  },
+  {
+    key: 'table-export',
+    title: '表格导出',
+    description: '为已有采集流程快速添加导出节点，支持 JSON、CSV、纯文本、字段映射和预览。',
+    category: '数据导出',
+    icon: Download,
+    tags: ['导出', '字段映射', '预览'],
+    kind: 'definition',
+    createDefinition: createTableExportTemplateDefinition,
+  },
+]
+
+function configFieldVisibleSchema(predicate?: ConfigFieldVisiblePredicate): ConfigFieldVisibleSchema | null {
+  return predicate?._schema ? cloneConfig(predicate._schema) as ConfigFieldVisibleSchema : null
+}
+
+function inferConfigFieldKindFromDefault(value: unknown): ConfigFieldKind {
+  if (typeof value === 'boolean') return 'boolean'
+  if (typeof value === 'number') return 'number'
+  if (Array.isArray(value) || isPlainObject(value)) return 'json'
+  return 'text'
+}
+
+function workflowNodeSchemaFieldFromDefinition(field: ConfigFieldDefinition, defaults: WorkflowNodeConfig) {
+  const defaultValue = Object.prototype.hasOwnProperty.call(defaults, field.key) ? cloneConfig(defaults[field.key]) : undefined
+  return {
+    key: field.key,
+    label: field.label || configLabel(field.key),
+    kind: field.kind || inferConfigFieldKindFromDefault(defaultValue),
+    required: !!field.required,
+    defaultValue,
+    placeholder: field.placeholder || '',
+    hint: field.hint || '',
+    rows: field.rows || 0,
+    min: field.min,
+    max: field.max,
+    span: field.span || '',
+    addLabel: field.addLabel || '',
+    language: field.language || '',
+    conditionScope: field.conditionScope || '',
+    visibleCondition: configFieldVisibleSchema(field.visible),
+    options: cloneConfig(field.options || []),
+    objectFields: cloneConfig(field.objectFields || []),
+  }
+}
+
+function workflowNodeSchemaDefaultOnlyField(key: string, value: unknown) {
+  return {
+    key,
+    label: configLabel(key),
+    kind: inferConfigFieldKindFromDefault(value),
+    required: false,
+    defaultValue: cloneConfig(value),
+    placeholder: '',
+    hint: '默认配置补充字段，当前编辑器没有单独表单项。',
+    rows: 0,
+    min: undefined,
+    max: undefined,
+    span: '',
+    addLabel: '',
+    language: '',
+    conditionScope: '',
+    visibleCondition: null,
+    options: [],
+    objectFields: [],
+  }
+}
+
+function workflowNodeSchemaOutputPorts(type: RpaBlockType) {
+  if (controlFlowBlockTypes.has(type)) {
+    return [
+      { edgeType: 'condition-true', label: '真', condition: '条件成立、元素存在、循环仍在进行或断点继续时执行' },
+      { edgeType: 'condition-false', label: '假', condition: '条件不成立、元素不存在、循环结束或断点结束后执行' },
+    ]
+  }
+  if (type === 'event-click') {
+    return [
+      { edgeType: 'normal', label: '普通', condition: 'clickMode 为 single 或 collect-targets 时继续执行' },
+      { edgeType: 'condition-true', label: '真', condition: 'clickMode 为 loop-targets 且对象池存在下一个目标时执行' },
+      { edgeType: 'condition-false', label: '假', condition: 'clickMode 为 loop-targets 且对象池已经完成时执行' },
+    ]
+  }
+  return [{ edgeType: 'normal', label: '继续', condition: '节点执行完成后继续执行' }]
+}
+
+function workflowNodeSchemaRuntimeStateKeys(type: RpaBlockType): string[] {
+  if (type === 'event-click') return ['__clickTargetPools', '__lastClickTarget', '__lastSourceTargetId', '__lastDetailTargetId']
+  if (type === 'get-text') return ['__table', '__lastDetail', '__lastSkus', '__lastDetailResult', '__detailResults']
+  if (type === 'insert-data') return ['__table', '__lastDetailResult', '__detailResults']
+  if (type === 'export-data') return ['__table', '__detailResults', '__lastDetailResult']
+  if (type === 'element-scroll') return ['__table', '__clickTargetPools']
+  if (type === 'switch-tab') return ['__lastSourceTargetId', '__lastDetailTargetId']
+  if (type === 'close-tab') return ['__lastSourceTargetId', '__lastDetailTargetId']
+  return []
+}
+
+function createRpaDesignerNodeSchemaManifest() {
+  const nodes = blockTemplates.map(template => {
+    const defaults = cloneConfig(automaBlockDefaults[template.type] || template.defaultConfig || {})
+    const layoutSections = blockEditLayouts[template.type] || []
+    const configuredKeys = new Set<string>()
+    const sections = layoutSections.map(section => {
+      const fields = section.fields.map(field => {
+        configuredKeys.add(field.key)
+        return workflowNodeSchemaFieldFromDefinition(field, defaults)
+      })
+      return {
+        title: section.title,
+        description: section.description || '',
+        fields,
+      }
+    })
+    const defaultOnlyFields = Object.entries(defaults)
+      .filter(([key]) => !configuredKeys.has(key))
+      .map(([key, value]) => workflowNodeSchemaDefaultOnlyField(key, value))
+    if (defaultOnlyFields.length > 0) {
+      sections.push({
+        title: '默认配置补充',
+        description: '由节点默认配置自动补齐，确保 schema 覆盖 Runner 可读取的配置键。',
+        fields: defaultOnlyFields,
+      })
+    }
+    return {
+      type: template.type,
+      label: template.label,
+      group: template.group,
+      description: template.description,
+      automaCategory: template.automaCategory,
+      automaId: template.automaId,
+      docsUrl: template.docsUrl,
+      editComponent: template.editComponent,
+      runnerHandler: template.runnerHandler,
+      registryStatus: template.registryStatus,
+      defaultConfig: defaults,
+      sections,
+      runnerSemantics: {
+        handler: template.runnerHandler,
+        outputPorts: workflowNodeSchemaOutputPorts(template.type),
+        runtimeStateKeys: workflowNodeSchemaRuntimeStateKeys(template.type),
+        controlFlow: controlFlowBlockTypes.has(template.type) || template.type === 'event-click',
+        disableBlockSupported: Object.prototype.hasOwnProperty.call(defaults, 'disableBlock'),
+      },
+    }
+  })
+  return {
+    schemaVersion: 1,
+    kind: 'trace-rpa-designer-node-schema',
+    exportedAt: new Date().toISOString(),
+    nodeCount: nodes.length,
+    templateCount: designerWorkflowTemplates.length,
+    nodes,
+    templates: designerWorkflowTemplates.map(template => {
+      const definition = template.kind === 'wizard' ? createEcommerceCaptureTemplateDefinition() : template.createDefinition?.()
+      return {
+        key: template.key,
+        title: template.title,
+        category: template.category,
+        description: template.description,
+        tags: template.tags,
+        kind: template.kind,
+        nodeCount: definition?.nodes.length || 0,
+        edgeCount: definition?.edges.length || 0,
+        definition: definition ? cloneConfig(definition) : null,
+      }
+    }),
+  }
+}
+
+function downloadRpaDesignerNodeSchemaManifest() {
+  downloadJsonFile('trace-rpa-designer-node-schema.json', createRpaDesignerNodeSchemaManifest())
+}
+
+function ecommerceValidationOverallStatus(checks: WorkflowValidationCheck[]): WorkflowValidationStatus {
+  if (checks.some(check => check.status === 'error')) return 'error'
+  if (checks.some(check => check.status === 'warning')) return 'warning'
+  return 'pass'
+}
+
+function ecommerceValidationStatusText(status: WorkflowValidationStatus): string {
+  if (status === 'pass') return '通过'
+  if (status === 'warning') return '需确认'
+  return '需修复'
+}
+
+function ecommerceValidationBadgeVariant(status: WorkflowValidationStatus): 'success' | 'warning' | 'error' {
+  if (status === 'pass') return 'success'
+  if (status === 'warning') return 'warning'
+  return 'error'
+}
+
+function hasNonPlaceholderSelector(value: unknown): boolean {
+  const text = configToText(value).trim()
+  if (!text) return false
+  return !['.rpa-list-item', '.element', 'html', 'body'].includes(text)
+}
+
+function hasWorkflowEdge(definition: WorkflowDefinition, sourceId: string, targetId: string, edgeType?: WorkflowEdgeType): boolean {
+  return definition.edges.some(edge => edge.source === sourceId && edge.target === targetId && (!edgeType || edge.edgeType === edgeType))
+}
+
+function createCheck(id: string, title: string, description: string, status: WorkflowValidationStatus, action: string): WorkflowValidationCheck {
+  return { id, title, description, status, action }
+}
+
+function createEcommerceWorkflowValidationReport(definition: WorkflowDefinition): WorkflowValidationReport {
+  const nodes = definition.nodes
+  const getTextNodes = nodes.filter(node => node.type === 'get-text')
+  const eventClickNodes = nodes.filter(node => node.type === 'event-click')
+  const scrollNode = nodes.find(node => node.type === 'element-scroll')
+  const repeatNode = nodes.find(node => node.type === 'repeat-task')
+  const listGetTextNode = getTextNodes.find(node => configToText(node.config.captureMode || 'text') === 'text' && (recordFromUnknown(node.config.listCapture).itemSelector || arrayFromUnknown(node.config.listCaptures).length > 0))
+  const detailGetTextNode = getTextNodes.find(node => configToText(node.config.captureMode) === 'detail-fields')
+  const dynamicGetTextNode = getTextNodes.find(node => configToText(node.config.captureMode) === 'dynamic')
+  const collectClickNode = eventClickNodes.find(node => configToText(node.config.clickMode) === 'collect-targets')
+  const loopClickNode = eventClickNodes.find(node => configToText(node.config.clickMode) === 'loop-targets')
+  const detailTabNode = nodes.find(node => node.type === 'switch-tab' && configToText(node.config.findTabBy) === 'last-detail-target')
+  const closeDetailNode = nodes.find(node => node.type === 'close-tab' && configToText(node.config.closeTarget) === 'last-detail-target')
+  const exportDetailNode = nodes.find(node => node.type === 'export-data' && configToText(node.config.dataToExport) === 'detail-results')
+  const dynamicConfig = recordFromUnknown(dynamicGetTextNode?.config.dynamicCapture)
+  const actionGroups = arrayFromUnknown(dynamicConfig.actionGroups)
+  const captureFields = arrayFromUnknown(dynamicConfig.captureFields)
+  const listCapture = recordFromUnknown(listGetTextNode?.config.listCapture)
+  const checks: WorkflowValidationCheck[] = [
+    createCheck(
+      'scroll-loop',
+      '滚动补充链路',
+      repeatNode && scrollNode ? '已找到重复任务和滚动元素节点。' : '缺少 repeat-task 或 element-scroll，长列表懒加载时可能只采集首屏。',
+      repeatNode && scrollNode ? 'pass' : 'warning',
+      '从模板库应用“电商列表到详情采集”或“通用列表采集”，或手动补充 repeat-task + element-scroll。',
+    ),
+    createCheck(
+      'list-capture',
+      '列表字段采集',
+      listGetTextNode ? '已找到列表采集 get-text 节点。' : '缺少列表采集节点，无法把滚动后的外层字段写入 __table。',
+      listGetTextNode ? 'pass' : 'error',
+      '添加“获取内容”节点并配置列表采集，或用元素选择器列表拾取回填。',
+    ),
+    createCheck(
+      'list-selector',
+      '列表项 selector',
+      hasNonPlaceholderSelector(listCapture.itemSelector || listGetTextNode?.config.selector) ? '列表项 selector 已配置。' : '列表项 selector 为空或仍是默认占位，真实页面运行前需要回填。',
+      hasNonPlaceholderSelector(listCapture.itemSelector || listGetTextNode?.config.selector) ? 'pass' : 'warning',
+      '在元素选择器中进行列表拾取，或在电商采集向导里对“列表项选择器”执行拾取并回填。',
+    ),
+    createCheck(
+      'target-pool',
+      '详情点击对象池',
+      collectClickNode && loopClickNode ? '已找到 collect-targets 和 loop-targets 两个点击模式。' : '缺少采集对象池或循环对象池节点，无法稳定逐个进入详情页。',
+      collectClickNode && loopClickNode ? 'pass' : 'error',
+      '补充“点击元素 collect-targets”和“点击元素 loop-targets”，并使用同一个对象池 ID。',
+    ),
+    createCheck(
+      'target-selector',
+      '详情点击目标 selector',
+      hasNonPlaceholderSelector(collectClickNode?.config.targetSelector) ? '详情点击目标 selector 已配置。' : '详情点击目标 selector 为空或仍是默认，需要确认能定位商品详情链接。',
+      hasNonPlaceholderSelector(collectClickNode?.config.targetSelector) ? 'pass' : 'warning',
+      '在列表字段里拾取商品标题/详情链接，并回填到 collect-targets 的 targetSelector。',
+    ),
+    createCheck(
+      'control-flow-edges',
+      '真/假分支连线',
+      repeatNode && scrollNode && loopClickNode && exportDetailNode && hasWorkflowEdge(definition, repeatNode.id, scrollNode.id, 'condition-true') && hasWorkflowEdge(definition, repeatNode.id, loopClickNode.id, 'condition-false') && hasWorkflowEdge(definition, loopClickNode.id, exportDetailNode.id, 'condition-false')
+        ? '滚动循环和对象池循环的关键真/假分支已连接。'
+        : '滚动结束、对象池循环和导出之间的真/假分支不完整。',
+      repeatNode && scrollNode && loopClickNode && exportDetailNode && hasWorkflowEdge(definition, repeatNode.id, scrollNode.id, 'condition-true') && hasWorkflowEdge(definition, repeatNode.id, loopClickNode.id, 'condition-false') && hasWorkflowEdge(definition, loopClickNode.id, exportDetailNode.id, 'condition-false') ? 'pass' : 'warning',
+      '确认 repeat-task 真分支进入滚动、假分支进入 loop-targets；loop-targets 假分支进入导出。',
+    ),
+    createCheck(
+      'detail-tab',
+      '详情页切换和回源',
+      detailTabNode && closeDetailNode ? '已找到上次详情页切换和关闭详情回源节点。' : '缺少切换到上次详情页或关闭详情回源节点。',
+      detailTabNode && closeDetailNode ? 'pass' : 'error',
+      '添加 switch-tab(last-detail-target) 和 close-tab(last-detail-target + source-target)。',
+    ),
+    createCheck(
+      'detail-fields',
+      '详情基础字段',
+      detailGetTextNode ? '已找到 detail-fields 详情字段节点。' : '缺少详情字段采集节点，店铺名/商品名/分类等父级字段无法稳定合并。',
+      detailGetTextNode ? 'pass' : 'warning',
+      '添加“获取内容 detail-fields”，并用元素选择器回填店铺名、商品名、基础价格、分类。',
+    ),
+    createCheck(
+      'dynamic-sku',
+      'SKU 规格价格采集',
+      dynamicGetTextNode && actionGroups.length > 0 && captureFields.length > 0 ? '已配置 dynamicCapture 规格组和采集字段。' : 'dynamicCapture 缺少规格组或采集字段。',
+      dynamicGetTextNode && actionGroups.length > 0 && captureFields.length > 0 ? 'pass' : 'warning',
+      '在“获取内容 dynamic”中配置颜色/尺寸规格组，以及价格/库存采集字段。',
+    ),
+    createCheck(
+      'export-detail-results',
+      '详情结果导出',
+      exportDetailNode ? '已找到商品详情结果导出节点。' : '缺少 detail-results 导出节点。',
+      exportDetailNode ? 'pass' : 'error',
+      '添加 export-data，并把数据源设为“商品详情结果”。',
+    ),
+  ]
+  const status = ecommerceValidationOverallStatus(checks)
+  const errorCount = checks.filter(check => check.status === 'error').length
+  const warningCount = checks.filter(check => check.status === 'warning').length
+  return {
+    status,
+    summary: status === 'pass'
+      ? '当前工作流具备电商列表到详情采集的关键静态结构，可以进入真实页面回填和试运行。'
+      : `发现 ${errorCount} 个必须修复项、${warningCount} 个需要确认项。建议处理后再进行真实 Taobao 闭环验证。`,
+    checks,
+  }
+}
+
 export function RpaDesignerPage() {
   const navigate = useNavigate()
   const { workflowId } = useParams()
@@ -1887,6 +2824,9 @@ export function RpaDesignerPage() {
   const [workflows, setWorkflows] = useState<ProtoRpaWorkflow[]>([])
   const [workflowsLoading, setWorkflowsLoading] = useState(true)
   const [workflowModalOpen, setWorkflowModalOpen] = useState(false)
+  const [templateLibraryOpen, setTemplateLibraryOpen] = useState(false)
+  const [ecommerceWizardOpen, setEcommerceWizardOpen] = useState(false)
+  const [ecommerceWizardPickRequest, setEcommerceWizardPickRequest] = useState<EcommerceCaptureWizardPickRequest | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<ProtoRpaWorkflow | null>(null)
   const [search, setSearch] = useState('')
   const [definition, setDefinition] = useState<WorkflowDefinition>(() => createStarterDefinition())
@@ -1924,6 +2864,7 @@ export function RpaDesignerPage() {
     repair: null,
     listCapture: createSelectorListCaptureDraft(),
     listCaptureHistory: [],
+    autoStartRequest: null,
   })
   const [recorder, setRecorder] = useState<RecorderState>({
     profileId: '',
@@ -2414,6 +3355,102 @@ export function RpaDesignerPage() {
     setConnectSourceId('')
     setDeleteTarget(null)
     toast.success('画布已初始化，仅保留工作流入口触发器')
+  }
+
+  function openTemplateLibrary() {
+    if (!activeWorkflow) {
+      toast.warning('请先创建或打开一个工作流')
+      return
+    }
+    setTemplateLibraryOpen(true)
+  }
+
+  function openEcommerceCaptureWizard() {
+    if (!activeWorkflow) {
+      toast.warning('请先创建或打开一个工作流')
+      return
+    }
+    setTemplateLibraryOpen(false)
+    setEcommerceWizardOpen(true)
+  }
+
+  function applyWorkflowTemplate(template: DesignerWorkflowTemplateItem) {
+    if (!activeWorkflow) {
+      toast.warning('请先创建或打开一个工作流')
+      return
+    }
+    if (template.kind === 'wizard') {
+      openEcommerceCaptureWizard()
+      return
+    }
+    if (!template.createDefinition) {
+      toast.warning('该模板暂未接入生成器')
+      return
+    }
+    const current = definitionRef.current
+    const hasCanvasContent = current.nodes.length > 1 || current.edges.length > 0
+    if (hasCanvasContent && !window.confirm(`应用「${template.title}」会替换当前画布中的节点和连线，是否继续？`)) {
+      return
+    }
+    const next = template.createDefinition()
+    updateDefinition(() => next, { historySnapshot: current, forceHistory: true })
+    setSelectedNodeId(next.nodes.find(node => node.type !== 'trigger')?.id || next.nodes[0]?.id || '')
+    setSelectedCanvasNodeIds([])
+    setConnectSourceId('')
+    setTemplateLibraryOpen(false)
+    toast.success(`已应用「${template.title}」模板，请检查节点配置后保存工作流`)
+  }
+
+  function startEcommerceWizardFieldPick(fieldKey: keyof EcommerceCaptureWizardConfig, label: string) {
+    const profileId = elementSelector.profileId || resolvedRunProfileId
+    if (!profileId) {
+      toast.warning('请先在设置或工作流中选择默认运行实例')
+      setActiveTab('elementSelector')
+      return
+    }
+    const requestId = `ecommerce-wizard-pick-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    const request: EcommerceCaptureWizardPickRequest = { id: requestId, fieldKey, label }
+    setEcommerceWizardPickRequest(request)
+    setEcommerceWizardOpen(false)
+    setActiveTab('elementSelector')
+    setElementSelector(current => ({
+      ...current,
+      profileId,
+      result: null,
+      autoStartRequest: {
+        id: requestId,
+        mode: 'single',
+        source: 'ecommerce-wizard',
+        label,
+      },
+    }))
+    toast.info(`请在实例浏览器中拾取「${label}」，完成后会自动回填向导`)
+  }
+
+  function handleEcommerceWizardPickApplied(request: EcommerceCaptureWizardPickRequest, selectorValue: string) {
+    setEcommerceWizardPickRequest(current => current?.id === request.id ? null : current)
+    setActiveTab('workflows')
+    setEcommerceWizardOpen(true)
+    toast.success(selectorValue ? `已回填「${request.label}」` : `已返回「${request.label}」拾取结果，请检查 selector`)
+  }
+
+  function applyEcommerceCaptureTemplate(config: EcommerceCaptureWizardConfig) {
+    if (!activeWorkflow) {
+      toast.warning('请先创建或打开一个工作流')
+      return
+    }
+    const current = definitionRef.current
+    const hasCanvasContent = current.nodes.length > 1 || current.edges.length > 0
+    if (hasCanvasContent && !window.confirm('生成电商采集模板会替换当前画布中的节点和连线，是否继续？')) {
+      return
+    }
+    const next = createEcommerceCaptureTemplateDefinition(config)
+    updateDefinition(() => next, { historySnapshot: current, forceHistory: true })
+    setSelectedNodeId(next.nodes.find(node => node.id.includes('get-text') && node.label.includes('列表'))?.id || next.nodes[0]?.id || '')
+    setSelectedCanvasNodeIds([])
+    setConnectSourceId('')
+    setEcommerceWizardOpen(false)
+    toast.success('已生成电商列表到详情采集模板，请回填选择器后保存工作流')
   }
 
   function handleWorkflowCreated(workflow: ProtoRpaWorkflow) {
@@ -3274,6 +4311,7 @@ export function RpaDesignerPage() {
                 onCreate={() => setWorkflowModalOpen(true)}
                 onDuplicate={workflow => void duplicateWorkflow(workflow)}
                 onDelete={workflow => setDeleteTarget(workflow)}
+                onApplyEcommerceTemplate={openTemplateLibrary}
                 onExportWorkflow={exportWorkflow}
                 onExportAllWorkflows={exportAllWorkflows}
                 onExportDesignerBundle={() => void exportDesignerBundle()}
@@ -3364,6 +4402,30 @@ export function RpaDesignerPage() {
         onCreated={handleWorkflowCreated}
       />
 
+      <WorkflowTemplateLibraryModal
+        open={templateLibraryOpen}
+        definition={definition}
+        onClose={() => setTemplateLibraryOpen(false)}
+        onApplyTemplate={applyWorkflowTemplate}
+        onOpenEcommerceWizard={openEcommerceCaptureWizard}
+      />
+
+      <EcommerceCaptureWizardModal
+        open={ecommerceWizardOpen}
+        onClose={() => setEcommerceWizardOpen(false)}
+        selectorResult={elementSelector.result}
+        selectorHistory={elementSelector.history}
+        pendingPickRequest={ecommerceWizardPickRequest}
+        onOpenElementSelector={() => {
+          setEcommerceWizardOpen(false)
+          setActiveTab('elementSelector')
+          toast.info('请在元素选择器中拾取目标元素，完成后回到工作流目录继续向导')
+        }}
+        onPickField={startEcommerceWizardFieldPick}
+        onPickApplied={handleEcommerceWizardPickApplied}
+        onGenerate={applyEcommerceCaptureTemplate}
+      />
+
       <WorkflowCleanupModal
         workflow={deleteTarget}
         selectedNodeCount={selectedCanvasNodeIds.length || (selectedNodeId ? 1 : 0)}
@@ -3393,6 +4455,7 @@ function WorkflowsPanel({
   onCreate,
   onDuplicate,
   onDelete,
+  onApplyEcommerceTemplate,
   onExportWorkflow,
   onExportAllWorkflows,
   onExportDesignerBundle,
@@ -3438,6 +4501,7 @@ function WorkflowsPanel({
   onCreate: () => void
   onDuplicate: (workflow: ProtoRpaWorkflow) => void
   onDelete: (workflow: ProtoRpaWorkflow) => void
+  onApplyEcommerceTemplate: () => void
   onExportWorkflow: (workflow: ProtoRpaWorkflow) => void
   onExportAllWorkflows: () => void
   onExportDesignerBundle: () => void
@@ -3514,6 +4578,7 @@ function WorkflowsPanel({
           onCreate={onCreate}
           onDuplicate={onDuplicate}
           onDelete={onDelete}
+          onApplyEcommerceTemplate={onApplyEcommerceTemplate}
           onExportWorkflow={onExportWorkflow}
           onExportAllWorkflows={onExportAllWorkflows}
           onExportDesignerBundle={onExportDesignerBundle}
@@ -3784,6 +4849,7 @@ function WorkflowListPanel({
   onCreate,
   onDuplicate,
   onDelete,
+  onApplyEcommerceTemplate,
   onExportWorkflow,
   onExportAllWorkflows,
   onExportDesignerBundle,
@@ -3799,6 +4865,7 @@ function WorkflowListPanel({
   onCreate: () => void
   onDuplicate: (workflow: ProtoRpaWorkflow) => void
   onDelete: (workflow: ProtoRpaWorkflow) => void
+  onApplyEcommerceTemplate: () => void
   onExportWorkflow: (workflow: ProtoRpaWorkflow) => void
   onExportAllWorkflows: () => void
   onExportDesignerBundle: () => void
@@ -3904,10 +4971,21 @@ function WorkflowListPanel({
           <div className="whitespace-nowrap text-[13px] font-semibold leading-5 text-[var(--color-text-primary)]">工作流目录</div>
           <div className="text-[11px] leading-4 text-[var(--color-text-muted)]">{workflows.length} 个 workflow</div>
         </div>
-        <div className="grid grid-cols-2 gap-0.5">
+        <div className="grid grid-cols-3 gap-0.5">
           <Button size="sm" variant="ghost" className="h-6 min-w-0 px-1.5 text-[11px]" onClick={() => setTransferModalOpen(true)} loading={importBusy || bundleBusy}>
             {!(importBusy || bundleBusy) ? <ArrowLeftRight className="h-3.5 w-3.5" /> : null}
-            导入与导出
+            导入导出
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-6 min-w-0 px-1.5 text-[11px]"
+            onClick={onApplyEcommerceTemplate}
+            disabled={!activeWorkflow}
+            title={activeWorkflow ? '打开 RPA 模板库' : '请先打开一个工作流'}
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            模板
           </Button>
           <Button size="sm" variant="ghost" className="h-6 min-w-0 px-1.5 text-[11px]" onClick={onCreate}>
             <Plus className="h-3.5 w-3.5" />
@@ -4050,6 +5128,440 @@ function WorkflowDetailField({ label, value, mono }: { label: string; value: str
         {value || '-'}
       </div>
     </div>
+  )
+}
+
+function ecommerceWizardLatestSelectorResult(result: ProtoRpaElementSelectorResult | null, history: ProtoRpaElementSelectorResult[]): ProtoRpaElementSelectorResult | null {
+  const hasSelector = (item: ProtoRpaElementSelectorResult | null | undefined) => Boolean(item && (item.cssSelector || item.xpath || stringFromUnknown(item.listData?.itemSelector)))
+  if (hasSelector(result)) return result
+  return history.find(item => hasSelector(item)) || null
+}
+
+function ecommerceWizardSelectorValueForField(key: keyof EcommerceCaptureWizardConfig, result: ProtoRpaElementSelectorResult | null): string {
+  if (!result) return ''
+  const listData = recordFromUnknown(result.listData)
+  const itemSelector = stringFromUnknown(listData.itemSelector)
+  const relativeSelector = stringFromUnknown(listData.relativeSelector)
+  const cssSelector = stringFromUnknown(result.cssSelector) || stringFromUnknown((result.selectorCandidates || []).find(candidate => candidate.kind === 'cssSelector')?.selector)
+  if (key === 'listItemSelector') return itemSelector || cssSelector
+  if (['detailLinkSelector', 'listTitleSelector', 'listPriceSelector', 'listSalesSelector'].includes(key)) {
+    return relativeSelector || cssSelector
+  }
+  return cssSelector || stringFromUnknown(result.xpath)
+}
+
+function WorkflowTemplateLibraryModal({
+  open,
+  definition,
+  onClose,
+  onApplyTemplate,
+  onOpenEcommerceWizard,
+}: {
+  open: boolean
+  definition: WorkflowDefinition
+  onClose: () => void
+  onApplyTemplate: (template: DesignerWorkflowTemplateItem) => void
+  onOpenEcommerceWizard: () => void
+}) {
+  const previews = useMemo(() => {
+    const entries = designerWorkflowTemplates.map(template => {
+      const definition = template.kind === 'wizard'
+        ? createEcommerceCaptureTemplateDefinition()
+        : template.createDefinition?.()
+      return [template.key, definition] as const
+    })
+    return Object.fromEntries(entries) as Record<string, WorkflowDefinition | undefined>
+  }, [])
+  const validationReport = useMemo(() => createEcommerceWorkflowValidationReport(definition), [definition])
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="RPA 模板库"
+      width="920px"
+      footer={(
+        <div className="flex w-full flex-wrap items-center justify-between gap-2">
+          <Button variant="secondary" onClick={downloadRpaDesignerNodeSchemaManifest}>
+            <Download className="h-4 w-4" />
+            导出节点 Schema JSON
+          </Button>
+          <Button variant="secondary" onClick={onClose}>关闭</Button>
+        </div>
+      )}
+    >
+      <div className="space-y-4">
+        <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
+          选择一个模板会生成可编辑的画布骨架。电商列表到详情采集保留结构化向导，其它模板会直接应用到当前工作流草稿。节点 Schema JSON 可供后续知识库和对话生成工作流复用。
+        </div>
+        <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="text-sm font-semibold text-[var(--color-text-primary)]">当前工作流电商采集自检</div>
+                <Badge variant={ecommerceValidationBadgeVariant(validationReport.status)}>{ecommerceValidationStatusText(validationReport.status)}</Badge>
+              </div>
+              <div className="mt-1 text-xs leading-5 text-[var(--color-text-muted)]">{validationReport.summary}</div>
+            </div>
+            <div className="text-[11px] text-[var(--color-text-muted)]">
+              {validationReport.checks.filter(check => check.status === 'pass').length}/{validationReport.checks.length} 项通过
+            </div>
+          </div>
+          <div className="mt-3 grid gap-2 md:grid-cols-2">
+            {validationReport.checks.map(check => (
+              <div key={check.id} className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-2 py-2">
+                <div className="flex items-center gap-2">
+                  <Badge variant={ecommerceValidationBadgeVariant(check.status)}>{ecommerceValidationStatusText(check.status)}</Badge>
+                  <span className="min-w-0 truncate text-xs font-medium text-[var(--color-text-primary)]" title={check.title}>{check.title}</span>
+                </div>
+                <div className="mt-1 text-[11px] leading-5 text-[var(--color-text-secondary)]">{check.description}</div>
+                {check.status !== 'pass' ? <div className="mt-1 text-[11px] leading-5 text-[var(--color-text-muted)]">{check.action}</div> : null}
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="grid gap-3 md:grid-cols-2">
+          {designerWorkflowTemplates.map(template => {
+            const Icon = template.icon
+            const preview = previews[template.key]
+            return (
+              <div key={template.key} className="flex min-h-[190px] flex-col rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
+                <div className="flex items-start gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--color-bg-secondary)] text-[var(--color-accent)]">
+                    <Icon className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="min-w-0 truncate text-sm font-semibold text-[var(--color-text-primary)]" title={template.title}>{template.title}</div>
+                      <Badge variant={template.kind === 'wizard' ? 'success' : 'default'}>{template.kind === 'wizard' ? '向导' : '模板'}</Badge>
+                    </div>
+                    <div className="mt-1 text-[11px] text-[var(--color-text-muted)]">{template.category}</div>
+                  </div>
+                </div>
+                <p className="mt-3 line-clamp-3 text-xs leading-5 text-[var(--color-text-secondary)]">{template.description}</p>
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  {template.tags.map(tag => (
+                    <span key={tag} className="rounded-md border border-[var(--color-border-muted)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-muted)]">{tag}</span>
+                  ))}
+                </div>
+                <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-3">
+                  <div className="text-[11px] text-[var(--color-text-muted)]">
+                    {preview ? `${preview.nodes.length} 个节点 / ${preview.edges.length} 条连线` : '待接入生成器'}
+                  </div>
+                  {template.kind === 'wizard' ? (
+                    <Button size="sm" onClick={onOpenEcommerceWizard}>
+                      <Sparkles className="h-3.5 w-3.5" />
+                      打开向导
+                    </Button>
+                  ) : (
+                    <Button size="sm" onClick={() => onApplyTemplate(template)} disabled={!template.createDefinition}>
+                      <Workflow className="h-3.5 w-3.5" />
+                      应用模板
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
+function EcommerceCaptureWizardModal({
+  open,
+  onClose,
+  selectorResult,
+  selectorHistory,
+  pendingPickRequest,
+  onOpenElementSelector,
+  onPickField,
+  onPickApplied,
+  onGenerate,
+}: {
+  open: boolean
+  onClose: () => void
+  selectorResult: ProtoRpaElementSelectorResult | null
+  selectorHistory: ProtoRpaElementSelectorResult[]
+  pendingPickRequest: EcommerceCaptureWizardPickRequest | null
+  onOpenElementSelector: () => void
+  onPickField: (fieldKey: keyof EcommerceCaptureWizardConfig, label: string) => void
+  onPickApplied: (request: EcommerceCaptureWizardPickRequest, selectorValue: string) => void
+  onGenerate: (config: EcommerceCaptureWizardConfig) => void
+}) {
+  const [stepIndex, setStepIndex] = useState(0)
+  const [config, setConfig] = useState<EcommerceCaptureWizardConfig>(() => createDefaultEcommerceCaptureWizardConfig())
+  const appliedPickRequestRef = useRef('')
+  const normalized = useMemo(() => normalizeEcommerceCaptureWizardConfig(config), [config])
+  const previewDefinition = useMemo(() => createEcommerceCaptureTemplateDefinition(normalized), [normalized])
+  const latestSelector = useMemo(() => ecommerceWizardLatestSelectorResult(selectorResult, selectorHistory), [selectorResult, selectorHistory])
+  const steps = [
+    { title: '列表页', description: '设置列表页匹配、滚动和对象池' },
+    { title: '列表字段', description: '配置列表项、标题、价格、销量和详情链接' },
+    { title: '详情与规格', description: '配置详情字段和颜色尺寸价格联动' },
+    { title: '导出预览', description: '确认生成的节点链路和导出格式' },
+  ]
+  const currentStep = steps[stepIndex]
+
+  function patchConfig(key: keyof EcommerceCaptureWizardConfig, value: string | number) {
+    setConfig(current => ({ ...current, [key]: value }))
+  }
+
+  useEffect(() => {
+    if (!pendingPickRequest || appliedPickRequestRef.current === pendingPickRequest.id) return
+    if (!selectorResult?.picked) return
+    const selectorValue = ecommerceWizardSelectorValueForField(pendingPickRequest.fieldKey, selectorResult)
+    if (selectorValue) {
+      patchConfig(pendingPickRequest.fieldKey, selectorValue)
+    }
+    appliedPickRequestRef.current = pendingPickRequest.id
+    onPickApplied(pendingPickRequest, selectorValue)
+  }, [onPickApplied, pendingPickRequest, selectorResult])
+
+  function numberValue(value: unknown): number {
+    const next = Number(value)
+    return Number.isFinite(next) ? next : 0
+  }
+
+  function selectorField(label: string, key: keyof EcommerceCaptureWizardConfig, placeholder = '') {
+    const selectorValue = ecommerceWizardSelectorValueForField(key, latestSelector)
+    return (
+      <FormItem label={label}>
+        <div className="space-y-2">
+          <Textarea
+            rows={2}
+            value={configToText(config[key])}
+            placeholder={placeholder}
+            onChange={event => patchConfig(key, event.target.value)}
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-7 px-2 text-[11px]"
+              disabled={!selectorValue}
+              onClick={() => patchConfig(key, selectorValue)}
+              title={selectorValue || '暂无最近拾取结果'}
+            >
+              <MousePointer2 className="h-3.5 w-3.5" />
+              使用最近拾取
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-7 px-2 text-[11px]"
+              onClick={() => onPickField(key, label)}
+            >
+              <Eye className="h-3.5 w-3.5" />
+              拾取并回填
+            </Button>
+          </div>
+        </div>
+      </FormItem>
+    )
+  }
+
+  function textField(label: string, key: keyof EcommerceCaptureWizardConfig, placeholder = '') {
+    return (
+      <FormItem label={label}>
+        <Input
+          value={configToText(config[key])}
+          placeholder={placeholder}
+          onChange={event => patchConfig(key, event.target.value)}
+        />
+      </FormItem>
+    )
+  }
+
+  function numberField(label: string, key: keyof EcommerceCaptureWizardConfig, min = 0) {
+    return (
+      <FormItem label={label}>
+        <Input
+          type="number"
+          min={min}
+          value={String(config[key])}
+          onChange={event => patchConfig(key, numberValue(event.target.value))}
+        />
+      </FormItem>
+    )
+  }
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="电商采集向导"
+      width="900px"
+      footer={(
+        <div className="flex w-full flex-wrap items-center justify-between gap-2">
+          <Button variant="ghost" onClick={() => setConfig(createDefaultEcommerceCaptureWizardConfig())}>
+            <RotateCw className="h-4 w-4" />
+            重置默认
+          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="secondary" onClick={onClose}>取消</Button>
+            <Button variant="secondary" onClick={() => setStepIndex(index => Math.max(0, index - 1))} disabled={stepIndex === 0}>
+              <ChevronLeft className="h-4 w-4" />
+              上一步
+            </Button>
+            {stepIndex < steps.length - 1 ? (
+              <Button onClick={() => setStepIndex(index => Math.min(steps.length - 1, index + 1))}>
+                下一步
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            ) : (
+              <Button onClick={() => onGenerate(normalized)}>
+                <Sparkles className="h-4 w-4" />
+                生成画布
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+    >
+      <div className="max-h-[70vh] overflow-y-auto pr-1">
+        <div className="mb-4 grid gap-2 md:grid-cols-4">
+          {steps.map((step, index) => (
+            <button
+              key={step.title}
+              type="button"
+              className={[
+                'rounded-lg border px-3 py-2 text-left transition-colors',
+                index === stepIndex
+                  ? 'border-[var(--color-accent)] bg-[var(--color-accent-muted)]'
+                  : 'border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] hover:bg-[var(--color-bg-muted)]',
+              ].join(' ')}
+              onClick={() => setStepIndex(index)}
+            >
+              <div className="flex items-center gap-2 text-sm font-semibold text-[var(--color-text-primary)]">
+                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[var(--color-bg-surface)] text-[11px]">{index + 1}</span>
+                {step.title}
+              </div>
+              <div className="mt-1 line-clamp-2 text-[11px] leading-4 text-[var(--color-text-muted)]">{step.description}</div>
+            </button>
+          ))}
+        </div>
+
+        <div className="mb-4 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3 py-2">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-sm font-semibold text-[var(--color-text-primary)]">{currentStep.title}</div>
+              <div className="mt-1 text-xs text-[var(--color-text-muted)]">{currentStep.description}</div>
+            </div>
+            {latestSelector ? (
+              <Badge variant="success">最近拾取可用</Badge>
+            ) : (
+              <Button size="sm" variant="secondary" onClick={onOpenElementSelector}>
+                <MousePointer2 className="h-3.5 w-3.5" />
+                去元素选择器拾取
+              </Button>
+            )}
+          </div>
+          {pendingPickRequest ? (
+            <div className="mt-2 rounded-md border border-[var(--color-accent)] bg-[var(--color-accent-muted)] px-2 py-1.5 text-[11px] text-[var(--color-text-secondary)]">
+              正在等待拾取「{pendingPickRequest.label}」，拾取完成后会自动写入对应字段。
+            </div>
+          ) : null}
+          {latestSelector ? (
+            <div className="mt-2 rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-2 py-1.5 text-[11px] leading-5">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <span className="font-medium text-[var(--color-text-secondary)]">{latestSelector.tagName || 'element'}</span>
+                <span className="min-w-0 truncate text-[var(--color-text-muted)]" title={latestSelector.text || latestSelector.cssSelector}>
+                  {latestSelector.text || latestSelector.cssSelector || latestSelector.xpath}
+                </span>
+              </div>
+              <div className="mt-1 truncate font-mono text-[var(--color-text-muted)]" title={ecommerceWizardSelectorValueForField('listItemSelector', latestSelector)}>
+                {ecommerceWizardSelectorValueForField('listItemSelector', latestSelector) || '-'}
+              </div>
+            </div>
+          ) : null}
+        </div>
+
+        {stepIndex === 0 ? (
+          <div className="grid gap-3 md:grid-cols-2">
+            {textField('列表页匹配 URL', 'listMatchPattern', '*://s.taobao.com/*')}
+            {textField('对象池 ID', 'poolId', 'taobaoItems')}
+            {numberField('滚动补充次数', 'scrollRepeat', 1)}
+            {numberField('每次纵向滚动增量', 'scrollY', 0)}
+            {numberField('滚动后等待毫秒', 'scrollWait', 0)}
+            <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)] md:col-span-2">
+              生成后，`repeat-task` 会按滚动次数控制 `element-scroll`，每轮滚动后联动“采集列表字段”和“补充详情对象池”。
+            </div>
+          </div>
+        ) : null}
+
+        {stepIndex === 1 ? (
+          <div className="grid gap-3 md:grid-cols-2">
+            {selectorField('列表项选择器', 'listItemSelector', '.rpa-list-item')}
+            {selectorField('详情链接/点击目标选择器', 'detailLinkSelector', 'a[href*="item.taobao.com"]')}
+            {selectorField('列表商品名选择器', 'listTitleSelector', 'a[href*="item.taobao.com"]')}
+            {selectorField('列表价格选择器', 'listPriceSelector', '[class*="price"], .price')}
+            {selectorField('销量选择器', 'listSalesSelector', '[class*="sales"], [class*="deal"]')}
+            <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)] md:col-span-2">
+              这些字段会写入 `get-text` 的列表采集配置，同时详情链接会写入点击对象池，供后续循环点击详情页。
+            </div>
+          </div>
+        ) : null}
+
+        {stepIndex === 2 ? (
+          <div className="grid gap-3 md:grid-cols-2">
+            {selectorField('详情店铺名选择器', 'detailShopSelector', '.shop-name, [class*="shop"]')}
+            {selectorField('详情商品名选择器', 'detailTitleSelector', 'h1, [class*="title"]')}
+            {selectorField('基础价格选择器', 'detailPriceSelector', '[class*="price"], .price')}
+            {selectorField('分类/面包屑选择器', 'detailCategorySelector', '[class*="category"], [class*="crumb"]')}
+            {selectorField('颜色分类选项选择器', 'skuColorOptionSelector', '[class*="sku"] [title]')}
+            {selectorField('尺寸选项选择器', 'skuSizeOptionSelector', '[class*="sku"] [title]')}
+            {textField('规格取值属性', 'skuValueAttribute', 'title')}
+            {selectorField('不可选规格选择器', 'skuDisabledSelector', '.disabled, [aria-disabled="true"]')}
+            {selectorField('规格价格选择器', 'skuPriceSelector', '[class*="price"], .price')}
+            {selectorField('库存选择器', 'skuStockSelector', '[class*="stock"], [class*="quantity"]')}
+          </div>
+        ) : null}
+
+        {stepIndex === 3 ? (
+          <div className="space-y-4">
+            <div className="grid gap-3 md:grid-cols-2">
+              {textField('导出文件名', 'exportName', 'taobao-detail-results')}
+              <FormItem label="导出格式">
+                <Select
+                  value={config.exportType}
+                  options={dataExportOptions}
+                  onChange={event => patchConfig('exportType', event.target.value)}
+                />
+              </FormItem>
+            </div>
+            <div className="grid gap-3 md:grid-cols-3">
+              <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3 py-2">
+                <div className="text-[11px] text-[var(--color-text-muted)]">节点</div>
+                <div className="mt-1 text-lg font-semibold text-[var(--color-text-primary)]">{previewDefinition.nodes.length}</div>
+              </div>
+              <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3 py-2">
+                <div className="text-[11px] text-[var(--color-text-muted)]">连线</div>
+                <div className="mt-1 text-lg font-semibold text-[var(--color-text-primary)]">{previewDefinition.edges.length}</div>
+              </div>
+              <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3 py-2">
+                <div className="text-[11px] text-[var(--color-text-muted)]">导出源</div>
+                <div className="mt-1 text-sm font-semibold text-[var(--color-text-primary)]">商品详情结果</div>
+              </div>
+            </div>
+            <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+              <div className="text-sm font-semibold text-[var(--color-text-primary)]">将生成的流程</div>
+              <div className="mt-2 grid max-h-[220px] gap-1.5 overflow-y-auto pr-1">
+                {previewDefinition.nodes.map(node => (
+                  <div key={node.id} className="flex min-w-0 items-center justify-between gap-3 rounded-md bg-[var(--color-bg-surface)] px-2 py-1.5 text-xs">
+                    <span className="min-w-0 truncate text-[var(--color-text-primary)]" title={node.label}>{node.label}</span>
+                    <span className="shrink-0 font-mono text-[10px] text-[var(--color-text-muted)]">{node.type}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        ) : null}
+      </div>
+    </Modal>
   )
 }
 
@@ -7640,7 +9152,7 @@ function ExportPreviewField({
   const preview = useMemo(() => buildDesignerExportPreview(config, previewContext), [config, previewContext])
   const csvLike = preview.type === 'csv'
   const jsonText = useMemo(() => formatStorageEditableJson(preview.items), [preview.items])
-  const plainText = useMemo(() => designerExportPlainText(preview.payload), [preview.payload])
+  const plainText = useMemo(() => designerExportPlainText(preview.payload, config), [preview.payload, config])
 
   return (
     <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
@@ -11873,6 +13385,7 @@ function LogsPanel({
                   </button>
                   <div className="mt-1 truncate font-mono text-[11px] text-[var(--color-text-muted)]">{step.nodeType}</div>
                   <FrameAwareStepSummary step={step} />
+                  <StepOutputInsight step={step} />
                   {step.pageUrl ? <div className="mt-1 line-clamp-2 text-[11px] text-[var(--color-text-muted)]">{step.pageUrl}</div> : null}
                 </div>
                 <LogJsonBlock title="输出" value={step.output || {}} />
@@ -12119,6 +13632,308 @@ function FrameAwareStepSummary({ step }: { step: ProtoRpaDesignerStepLog }) {
       ) : null}
     </div>
   )
+}
+
+function StepOutputInsight({ step }: { step: ProtoRpaDesignerStepLog }) {
+  const items = designerStepOutputInsightItems(step)
+  if (items.length === 0) return null
+
+  return (
+    <div className="mt-2 rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-2 py-1.5 text-[11px] leading-5">
+      <div className="mb-1 flex items-center gap-1.5 text-[var(--color-text-muted)]">
+        <SlidersHorizontal className="h-3.5 w-3.5" />
+        运行摘要
+      </div>
+      <div className="space-y-1">
+        {items.map((item, index) => (
+          <div key={`${item.label}-${index}`} className="flex min-w-0 items-center gap-1.5">
+            {item.badge ? <Badge variant={item.badge} size="sm">{item.label}</Badge> : <span className="shrink-0 text-[var(--color-text-muted)]">{item.label}</span>}
+            <span className="min-w-0 truncate text-[var(--color-text-secondary)]" title={item.value}>{item.value}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function designerStepOutputInsightItems(step: ProtoRpaDesignerStepLog): Array<{ label: string; value: string; badge?: 'default' | 'success' | 'error' | 'warning' | 'info' }> {
+  const output = recordFromUnknown(step.output)
+  const input = recordFromUnknown(step.input)
+  const config = recordFromUnknown(input.config)
+  const items: Array<{ label: string; value: string; badge?: 'default' | 'success' | 'error' | 'warning' | 'info' }> = []
+  if (step.nodeType === 'element-scroll' || output.stopReason !== undefined || output.iterations !== undefined || output.linkedMode !== undefined) {
+    const strategy = designerScrollStrategyText(stringFromUnknown(output.strategy))
+    const iterations = numberFromUnknown(output.iterations, -1)
+    const reachedEnd = configToBool(output.reachedEnd)
+    const hasMoreScroll = configToBool(output.hasMoreScroll)
+    const timedOut = configToBool(output.timedOut)
+    const stopReason = stringFromUnknown(output.stopReason)
+    const stopText = designerScrollStopReasonText(stopReason, { reachedEnd, timedOut, hasMoreScroll })
+    const scrollParts = [
+      strategy,
+      iterations >= 0 ? `${iterations} 次` : '',
+      `后续${hasMoreScroll ? '仍可滚动' : '已无更多滚动'}`,
+    ].filter(Boolean)
+    items.push({ label: '滚动', value: scrollParts.join(' / '), badge: hasMoreScroll ? 'info' : 'default' })
+    if (stopText) {
+      items.push({ label: '停止原因', value: stopText, badge: timedOut ? 'warning' : stopReason === 'max-steps' ? 'info' : 'success' })
+    }
+    const maxIdle = numberFromUnknown(output.maxIdle, -1)
+    const maxSteps = numberFromUnknown(output.maxSteps, -1)
+    const timeoutMs = numberFromUnknown(output.timeoutMs, -1)
+    const limitParts = [
+      maxIdle >= 0 ? `空转 ${maxIdle === 0 ? '不限制' : `${maxIdle} 次`}` : '',
+      maxSteps >= 0 ? `步数 ${maxSteps === 0 ? '不限制' : `${maxSteps} 次`}` : '',
+      timeoutMs >= 0 ? `超时 ${timeoutMs === 0 ? '不限制' : `${timeoutMs}ms`}` : '',
+    ].filter(Boolean)
+    if (limitParts.length > 0) items.push({ label: '限制', value: limitParts.join(' / ') })
+  }
+
+  const linkedClick = recordFromUnknown(output.linkedClickTargets)
+  if (Object.keys(linkedClick).length > 0 || output.clickTargetCount !== undefined || output.newClickTargets !== undefined) {
+    const poolId = stringFromUnknown(linkedClick.poolId || output.clickTargetPoolId)
+    const total = numberFromUnknown(linkedClick.targetCount ?? output.clickTargetCount, 0)
+    const added = numberFromUnknown(linkedClick.newTargetCount ?? output.newClickTargets, 0)
+    const duplicate = numberFromUnknown(linkedClick.duplicateCount ?? output.duplicateClickTargets, 0)
+    items.push({
+      label: '对象池',
+      value: `${poolId || '默认池'} / 总数 ${total} / 新增 ${added} / 重复 ${duplicate}`,
+      badge: added > 0 ? 'success' : 'default',
+    })
+  }
+
+  const linkedGetContent = recordFromUnknown(output.linkedGetContent)
+  if (stringFromUnknown(linkedGetContent.mode) === 'list') {
+    items.push({
+      label: '列表采集',
+      value: `行数 ${numberFromUnknown(linkedGetContent.count ?? output.count, 0)} / 采集 ${numberFromUnknown(output.captureCount, 0)} 次`,
+      badge: numberFromUnknown(linkedGetContent.count ?? output.count, 0) > 0 ? 'success' : 'default',
+    })
+  } else if (stringFromUnknown(linkedGetContent.mode) === 'text') {
+    items.push({
+      label: '内容采集',
+      value: `文本 ${numberFromUnknown(linkedGetContent.count ?? output.count, 0)} 条 / 采集 ${numberFromUnknown(output.captureCount, 0)} 次`,
+      badge: numberFromUnknown(linkedGetContent.count ?? output.count, 0) > 0 ? 'success' : 'default',
+    })
+  }
+
+  const outputMode = stringFromUnknown(output.mode)
+  if (outputMode === 'loop-targets' || (step.nodeType === 'event-click' && output.poolId !== undefined && output.index !== undefined && output.count !== undefined)) {
+    const poolId = designerInsightValueText(output.poolId) || '默认池'
+    const count = numberFromUnknown(output.count, 0)
+    const index = numberFromUnknown(output.index, 0)
+    const poolDone = configToBool(output.poolDone) || configToBool(output.completed)
+    const itemId = designerInsightValueText(output.itemId) || designerInsightValueText(recordFromUnknown(output.currentTarget).itemId)
+    const progressText = poolDone ? `已完成 ${count}/${count}` : `当前 ${Math.min(Math.max(index, 0), Math.max(count, index))}/${count}`
+    items.push({
+      label: '详情对象',
+      value: `${poolId} / ${progressText}${itemId ? ` / itemId ${itemId}` : ''}`,
+      badge: poolDone ? 'info' : 'success',
+    })
+
+    const detailUrl = designerInsightValueText(output.detailUrl) || designerInsightValueText(output.href) || designerInsightValueText(recordFromUnknown(output.currentTarget).detailUrl) || designerInsightValueText(recordFromUnknown(output.currentTarget).href)
+    if (detailUrl) items.push({ label: '详情页', value: detailUrl })
+
+    const branch = stringFromUnknown(output.branch)
+    const branchLabel = designerInsightValueText(output.branchLabel)
+    if (branch || branchLabel) {
+      items.push({
+        label: '分支',
+        value: `${designerControlBranchText(branch)}${branchLabel ? ` / ${branchLabel}` : ''}`,
+        badge: branch === 'false' ? 'info' : 'success',
+      })
+    }
+
+    const poolStatsText = designerPoolStatsText(output.poolStats)
+    if (poolStatsText) items.push({ label: '对象池状态', value: poolStatsText })
+
+    const skippedCount = numberFromUnknown(output.skippedCount, 0)
+    const attempts = numberFromUnknown(output.attempts, 0)
+    const failureParts = [
+      attempts > 0 ? `尝试 ${attempts} 次` : '',
+      skippedCount > 0 ? `跳过 ${skippedCount} 个` : '',
+      `策略 ${designerClickFailureStrategyText(config)}`,
+    ].filter(Boolean)
+    if (failureParts.length > 0 && (attempts > 1 || skippedCount > 0 || stringFromUnknown(config.failureStrategy))) {
+      items.push({ label: '失败处理', value: failureParts.join(' / '), badge: skippedCount > 0 ? 'warning' : 'default' })
+    }
+  }
+
+  const skus = arrayFromUnknown(output.skus).length > 0 ? arrayFromUnknown(output.skus) : arrayFromUnknown(output.rows)
+  if (step.nodeType === 'get-text' && (stringFromUnknown(output.captureMode) === 'dynamic' || skus.length > 0)) {
+    const skuSummary = designerSkuInsightSummary(skus)
+    items.push({
+      label: 'SKU 组合',
+      value: `${skuSummary.rowCount} 组 / 禁用 ${skuSummary.disabledCount}${skuSummary.fieldText ? ` / 字段 ${skuSummary.fieldText}` : ''}`,
+      badge: skuSummary.rowCount > 0 ? 'success' : 'default',
+    })
+    if (skuSummary.sampleText) items.push({ label: 'SKU 示例', value: skuSummary.sampleText })
+    const missingRequiredText = designerMissingRequiredFieldsText(output)
+    if (missingRequiredText) items.push({ label: '必填缺失', value: missingRequiredText, badge: 'warning' })
+  }
+
+  const detailResult = recordFromUnknown(output.detailResult)
+  if (Object.keys(detailResult).length > 0) {
+    const detailSummary = designerDetailResultInsightSummary(detailResult)
+    if (detailSummary) items.push({ label: '详情结果', value: detailSummary, badge: 'success' })
+  }
+  const detailResultCount = numberFromUnknown(output.detailResultCount, -1)
+  if (detailResultCount >= 0) {
+    items.push({ label: '详情结果总数', value: `${detailResultCount} 条`, badge: detailResultCount > 0 ? 'success' : 'default' })
+  }
+
+  if (step.error && items.length > 0) {
+    items.push({ label: '错误原因', value: step.error, badge: 'error' })
+  }
+
+  return items
+}
+
+function designerInsightValueText(value: unknown): string {
+  if (typeof value === 'string') return value.trim()
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  return ''
+}
+
+function designerControlBranchText(value: string): string {
+  switch (value) {
+    case 'true':
+      return '真分支'
+    case 'false':
+      return '假分支'
+    default:
+      return value || '未标记'
+  }
+}
+
+function designerClickFailureStrategyText(config: Record<string, unknown>): string {
+  const value = stringFromUnknown(config.failureStrategy || config.onFailure || config.failedAction)
+  switch (value) {
+    case 'skip':
+    case 'skip-and-continue':
+    case 'continue':
+      return '跳过并继续'
+    case 'stop':
+    case 'stop-on-failure':
+      return '失败停止'
+    default:
+      return '失败停止'
+  }
+}
+
+function designerPoolStatsText(value: unknown): string {
+  const stats = recordFromUnknown(value)
+  if (Object.keys(stats).length === 0) return ''
+  const total = numberFromUnknown(stats.total, -1)
+  const pending = numberFromUnknown(stats.pending, -1)
+  const running = numberFromUnknown(stats.running, -1)
+  const done = numberFromUnknown(stats.done, -1)
+  const failed = numberFromUnknown(stats.failed, -1)
+  const skipped = numberFromUnknown(stats.skipped, -1)
+  return [
+    total >= 0 ? `总 ${total}` : '',
+    pending >= 0 ? `待 ${pending}` : '',
+    running >= 0 ? `运行 ${running}` : '',
+    done >= 0 ? `完成 ${done}` : '',
+    failed >= 0 ? `失败 ${failed}` : '',
+    skipped >= 0 ? `跳过 ${skipped}` : '',
+  ].filter(Boolean).join(' / ')
+}
+
+function designerSkuInsightSummary(rowsValue: unknown[]): { rowCount: number; disabledCount: number; fieldText: string; sampleText: string } {
+  const metadataKeys = new Set(['itemId', 'skuId', 'detailUrl', 'href', 'sourceUrl', 'sourceTargetId', 'detailTargetId', 'selector', 'targetSelector', 'normalizedUrl', 'text', 'title'])
+  const fieldKeys: string[] = []
+  const seen = new Set<string>()
+  let disabledCount = 0
+  let sample: Record<string, unknown> = {}
+  rowsValue.forEach(rowValue => {
+    const row = recordFromUnknown(rowValue)
+    if (configToBool(row.disabled)) disabledCount += 1
+    if (Object.keys(sample).length === 0 && !configToBool(row.disabled)) sample = row
+    Object.keys(row).forEach(key => {
+      if (metadataKeys.has(key) || seen.has(key)) return
+      seen.add(key)
+      fieldKeys.push(key)
+    })
+  })
+  if (Object.keys(sample).length === 0 && rowsValue.length > 0) sample = recordFromUnknown(rowsValue[0])
+  const sampleText = fieldKeys
+    .slice(0, 4)
+    .map(key => {
+      const value = designerInsightValueText(sample[key])
+      return value ? `${key}=${value}` : ''
+    })
+    .filter(Boolean)
+    .join(' / ')
+  return {
+    rowCount: rowsValue.length,
+    disabledCount,
+    fieldText: fieldKeys.slice(0, 6).join('、'),
+    sampleText,
+  }
+}
+
+function designerMissingRequiredFieldsText(output: Record<string, unknown>): string {
+  const direct = arrayFromUnknown(output.missingRequiredFields).map(item => designerInsightValueText(item)).filter(Boolean)
+  const fromRows = arrayFromUnknown(output.rows)
+    .flatMap(row => arrayFromUnknown(recordFromUnknown(row).__missingFields))
+    .map(item => designerInsightValueText(item))
+    .filter(Boolean)
+  const fromLogs = arrayFromUnknown(output.comboLogs)
+    .flatMap(log => arrayFromUnknown(recordFromUnknown(log).missingFields))
+    .map(item => designerInsightValueText(item))
+    .filter(Boolean)
+  return uniqueTextValues([...direct, ...fromRows, ...fromLogs]).slice(0, 8).join('、')
+}
+
+function designerDetailResultInsightSummary(value: Record<string, unknown>): string {
+  const target = recordFromUnknown(value.target)
+  const details = recordFromUnknown(value.details)
+  const skus = arrayFromUnknown(value.skus)
+  const itemId = designerInsightValueText(value.itemId) || designerInsightValueText(target.itemId) || designerInsightValueText(details.itemId)
+  const title = designerInsightValueText(value.title) || designerInsightValueText(details.title) || designerInsightValueText(details.productName) || designerInsightValueText(details['商品名'])
+  const shop = designerInsightValueText(value.shopName) || designerInsightValueText(details.shopName) || designerInsightValueText(details['店铺名'])
+  const detailUrl = designerInsightValueText(value.detailUrl) || designerInsightValueText(target.detailUrl) || designerInsightValueText(target.href)
+  return [
+    itemId ? `itemId ${itemId}` : '',
+    title ? `商品 ${title}` : '',
+    shop ? `店铺 ${shop}` : '',
+    `SKU ${skus.length}`,
+    detailUrl ? `URL ${detailUrl}` : '',
+  ].filter(Boolean).join(' / ')
+}
+
+function designerScrollStrategyText(value: string): string {
+  switch (value) {
+    case 'continuous':
+      return '持续滚动'
+    case 'controlled':
+      return '受控制流控制'
+    case 'single':
+      return '单次滚动'
+    default:
+      return value || '滚动'
+  }
+}
+
+function designerScrollStopReasonText(value: string, state: { reachedEnd: boolean; timedOut: boolean; hasMoreScroll: boolean }): string {
+  switch (value) {
+    case 'timeout':
+      return '达到保护超时'
+    case 'stable-boundary':
+      return '连续空转且已到滚动边界'
+    case 'max-steps':
+      return '达到最大滚动步数'
+    default:
+      if (state.timedOut) return '达到保护超时'
+      if (!state.hasMoreScroll && state.reachedEnd) return '已到滚动边界'
+      return value || ''
+  }
+}
+
+function designerStepOutputInsightText(step: ProtoRpaDesignerStepLog): string {
+  const items = designerStepOutputInsightItems(step)
+  return items.map(item => `${item.label}: ${item.value}`).join('；')
 }
 
 function frameAwareMatchedText(value: string): string {
@@ -12478,13 +14293,14 @@ function ElementSelectorPanel({
   onDefinitionChange: DefinitionChangeHandler
 }) {
   const { profiles, loading } = useBrowserSharedData(['profiles'])
-  const { profileId, targetUrl, session, result, history, repair, listCapture, listCaptureHistory } = selectorState
+  const { profileId, targetUrl, session, result, history, repair, listCapture, listCaptureHistory, autoStartRequest } = selectorState
   const [busyAction, setBusyAction] = useState<'connect' | 'start' | 'stop' | 'refresh' | null>(null)
   const [nextListModalOpen, setNextListModalOpen] = useState(false)
   const [currentListGroupName, setCurrentListGroupName] = useState('')
   const [nextListGroupName, setNextListGroupName] = useState('')
   const selectorTargets = useMemo(() => selectorWriteTargetsForNode(selectedNode), [selectedNode])
   const [selectedTargetKey, setSelectedTargetKey] = useState('')
+  const handledAutoStartRequestRef = useRef('')
 
   const profileOptions = useMemo(() => [
     { value: '', label: profiles.length > 0 ? '选择 RPA 专用实例' : '暂无实例' },
@@ -12499,6 +14315,9 @@ function ElementSelectorPanel({
     [profiles, profileId],
   )
   const selectedNodeListSelector = useMemo(() => getTextNodeListSelector(selectedNode), [selectedNode])
+  const connected = !!session?.connected
+  const selectorActive = !!session?.selectorActive
+  const selectorResult = result?.picked ? result : null
 
   useEffect(() => {
     setSelectedTargetKey(selectorTargets[0]?.key || '')
@@ -12588,6 +14407,20 @@ function ElementSelectorPanel({
       setBusyAction(null)
     }
   }
+
+  useEffect(() => {
+    if (!autoStartRequest || handledAutoStartRequestRef.current === autoStartRequest.id) return
+    if (!profileId) {
+      toast.warning('请先选择 RPA 专用实例')
+      onSelectorStateChange(current => current.autoStartRequest?.id === autoStartRequest.id ? { autoStartRequest: null } : {})
+      return
+    }
+    if (selectorActive || busyAction) return
+    handledAutoStartRequestRef.current = autoStartRequest.id
+    void handleStartSelector(autoStartRequest.mode).finally(() => {
+      onSelectorStateChange(current => current.autoStartRequest?.id === autoStartRequest.id ? { autoStartRequest: null } : {})
+    })
+  }, [autoStartRequest, busyAction, profileId, selectorActive])
 
   const handleStopSelector = async () => {
     const activeProfileId = session?.profileId || profileId
@@ -12923,9 +14756,6 @@ function ElementSelectorPanel({
     if (session?.selectorActive) void handleStopSelector()
   }
 
-  const connected = !!session?.connected
-  const selectorActive = !!session?.selectorActive
-  const selectorResult = result?.picked ? result : null
   const selectedTarget = selectorTargets.find(item => item.key === selectedTargetKey) || selectorTargets[0] || null
 
   return (
@@ -14227,6 +16057,7 @@ function designerRunTaskLogRecord(run: ProtoRpaDesignerRunResult) {
       durationMs: step.durationMs,
       pageUrl: step.pageUrl || '',
       error: step.error || '',
+      summary: designerStepOutputInsightText(step),
       input: step.input || {},
       output: step.output || {},
     })),
@@ -14255,6 +16086,7 @@ function designerRunLogToCsv(run: ProtoRpaDesignerRunResult): string {
     'stepDurationMs',
     'pageUrl',
     'error',
+    'summary',
     'input',
     'output',
   ]]
@@ -14294,6 +16126,7 @@ function designerRunLogToCsv(run: ProtoRpaDesignerRunResult): string {
       String(step.durationMs),
       step.pageUrl || '',
       step.error || '',
+      designerStepOutputInsightText(step),
       JSON.stringify(step.input || {}),
       JSON.stringify(step.output || {}),
     ])
@@ -14328,6 +16161,8 @@ function designerRunLogToPlainText(run: ProtoRpaDesignerRunResult): string {
       `   页面: ${step.pageUrl || '-'}`,
     )
     if (step.error) lines.push(`   错误: ${step.error}`)
+    const summary = designerStepOutputInsightText(step)
+    if (summary) lines.push(`   摘要: ${summary}`)
     lines.push(`   输入: ${formatLogJson(step.input || {})}`)
     lines.push(`   输出: ${formatLogJson(step.output || {})}`)
   })
@@ -16692,10 +18527,78 @@ function designerExportComparableString(value: unknown): string {
   }
 }
 
-function designerExportPlainText(value: unknown): string {
-  if (typeof value === 'string') return value
-  if (Array.isArray(value)) return value.map(item => designerExportComparableString(item)).join('\n')
-  return designerExportComparableString(value)
+function designerExportPlainText(value: unknown, config?: WorkflowNodeConfig): string {
+  const template = configToText(config?.textTemplate || config?.plainTextTemplate || config?.exportTemplate || config?.template).trim()
+  if (!template) {
+    if (typeof value === 'string') return value
+    if (Array.isArray(value)) return value.map(item => designerExportComparableString(item)).join('\n')
+    return designerExportComparableString(value)
+  }
+  const separator = decodeDesignerExportTextEscapes(configToText(config?.rowSeparator || '\n')) || '\n'
+  const items = designerPlainTextTemplateItems(value)
+  return items.map((item, index) => renderDesignerPlainTextTemplate(template, designerPlainTextTemplateContext(item, index, items.length))).join(separator)
+}
+
+function decodeDesignerExportTextEscapes(value: string): string {
+  return value
+    .replace(/\\\\/g, '\\')
+    .replace(/\\r/g, '\r')
+    .replace(/\\n/g, '\n')
+    .replace(/\\t/g, '\t')
+}
+
+function designerPlainTextTemplateItems(value: unknown): unknown[] {
+  const dataItems = designerExportDataItemsFromValue(value)
+  const flatDetailRows = flattenDesignerDetailResultsForCsv(dataItems)
+  if (flatDetailRows.length > 0) return flatDetailRows
+  if (isPlainObject(value)) return [value]
+  return dataItems
+}
+
+function designerPlainTextTemplateContext(item: unknown, index: number, total: number): Record<string, unknown> {
+  const row = recordFromUnknown(item)
+  return {
+    ...row,
+    index,
+    rowNumber: index + 1,
+    total,
+    item,
+    row: item,
+    value: item,
+  }
+}
+
+function renderDesignerPlainTextTemplate(template: string, context: Record<string, unknown>): string {
+  return template.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (_, rawPath: string) => {
+    let path = rawPath.trim()
+    ;['item.', 'row.', '$item.', '$row.'].forEach(prefix => {
+      if (path.startsWith(prefix)) path = path.slice(prefix.length)
+    })
+    const { value, found } = designerDataPathGet(context, path)
+    return found ? designerExportComparableString(value) : ''
+  })
+}
+
+function designerDataPathGet(value: unknown, path: string): { value: unknown; found: boolean } {
+  const parts = path.trim().replace(/^\./, '').split('.').filter(Boolean)
+  let current = value
+  if (parts.length === 0) return { value: current, found: true }
+  for (const part of parts) {
+    if (Array.isArray(current)) {
+      const index = Number(part)
+      if (!Number.isInteger(index) || index < 0 || index >= current.length) return { value: undefined, found: false }
+      current = current[index]
+      continue
+    }
+    if (isPlainObject(current)) {
+      const record = recordFromUnknown(current)
+      if (!Object.prototype.hasOwnProperty.call(record, part)) return { value: undefined, found: false }
+      current = record[part]
+      continue
+    }
+    return { value: undefined, found: false }
+  }
+  return { value: current, found: true }
 }
 
 function designerExportPayloadEmpty(value: unknown): boolean {
@@ -17143,54 +19046,76 @@ function validateConfigField(field: ConfigFieldDefinition, value: unknown): stri
   return ''
 }
 
-function configFieldVisibleEquals(key: string, expected: string | number | boolean) {
-  return (config: WorkflowNodeConfig) => {
+function withConfigFieldVisibleSchema(
+  predicate: (config: WorkflowNodeConfig, node: WorkflowNode) => boolean,
+  schema: ConfigFieldVisibleSchema,
+): ConfigFieldVisiblePredicate {
+  const next = predicate as ConfigFieldVisiblePredicate
+  next._schema = schema
+  return next
+}
+
+function configFieldVisibleEquals(key: string, expected: string | number | boolean): ConfigFieldVisiblePredicate {
+  return withConfigFieldVisibleSchema((config: WorkflowNodeConfig) => {
     if (typeof expected === 'boolean') return configToBool(config[key]) === expected
     return configToText(config[key]) === String(expected)
-  }
+  }, { op: 'equals', key, value: expected })
 }
 
-function configFieldVisibleEmptyOrEquals(key: string, expected: string | number | boolean) {
-  return (config: WorkflowNodeConfig) => {
+function configFieldVisibleEmptyOrEquals(key: string, expected: string | number | boolean): ConfigFieldVisiblePredicate {
+  return withConfigFieldVisibleSchema((config: WorkflowNodeConfig) => {
     const text = configToText(config[key]).trim()
     return !text || text === String(expected)
-  }
+  }, { op: 'emptyOrEquals', key, value: expected })
 }
 
-function configFieldVisibleNotEquals(key: string, expected: string | number | boolean) {
-  return (config: WorkflowNodeConfig) => !configFieldVisibleEquals(key, expected)(config)
+function configFieldVisibleNotEquals(key: string, expected: string | number | boolean): ConfigFieldVisiblePredicate {
+  return withConfigFieldVisibleSchema((config: WorkflowNodeConfig) => {
+    if (typeof expected === 'boolean') return configToBool(config[key]) !== expected
+    return configToText(config[key]) !== String(expected)
+  }, { op: 'notEquals', key, value: expected })
 }
 
-function configFieldVisibleIn(key: string, expected: string[]) {
-  return (config: WorkflowNodeConfig) => expected.includes(configToText(config[key]))
+function configFieldVisibleIn(key: string, expected: string[]): ConfigFieldVisiblePredicate {
+  return withConfigFieldVisibleSchema((config: WorkflowNodeConfig) => expected.includes(configToText(config[key])), { op: 'in', key, values: expected })
 }
 
-function configFieldVisibleNotIn(key: string, expected: string[]) {
-  return (config: WorkflowNodeConfig) => !expected.includes(configToText(config[key]))
+function configFieldVisibleNotIn(key: string, expected: string[]): ConfigFieldVisiblePredicate {
+  return withConfigFieldVisibleSchema((config: WorkflowNodeConfig) => !expected.includes(configToText(config[key])), { op: 'notIn', key, values: expected })
 }
 
-function configFieldVisibleBool(key: string) {
-  return (config: WorkflowNodeConfig) => configToBool(config[key])
+function configFieldVisibleBool(key: string): ConfigFieldVisiblePredicate {
+  return withConfigFieldVisibleSchema((config: WorkflowNodeConfig) => configToBool(config[key]), { op: 'bool', key })
 }
 
-function configFieldVisibleNotBool(key: string) {
-  return (config: WorkflowNodeConfig) => !configToBool(config[key])
+function configFieldVisibleNotBool(key: string): ConfigFieldVisiblePredicate {
+  return withConfigFieldVisibleSchema((config: WorkflowNodeConfig) => !configToBool(config[key]), { op: 'notBool', key })
 }
 
-function configFieldVisibleEmpty(key: string) {
-  return (config: WorkflowNodeConfig) => !configToText(config[key]).trim()
+function configFieldVisibleEmpty(key: string): ConfigFieldVisiblePredicate {
+  return withConfigFieldVisibleSchema((config: WorkflowNodeConfig) => !configToText(config[key]).trim(), { op: 'empty', key })
 }
 
-function configFieldVisibleHasObject(key: string) {
-  return (config: WorkflowNodeConfig) => Object.keys(recordFromUnknown(config[key])).length > 0
+function configFieldVisibleHasObject(key: string): ConfigFieldVisiblePredicate {
+  return withConfigFieldVisibleSchema((config: WorkflowNodeConfig) => Object.keys(recordFromUnknown(config[key])).length > 0, { op: 'hasObject', key })
 }
 
-function configFieldsAll(...predicates: Array<(config: WorkflowNodeConfig, node: WorkflowNode) => boolean>) {
-  return (config: WorkflowNodeConfig, node: WorkflowNode) => predicates.every(predicate => predicate(config, node))
+function configFieldVisibleNever(description: string): ConfigFieldVisiblePredicate {
+  return withConfigFieldVisibleSchema(() => false, { op: 'custom', description })
 }
 
-function configFieldsAny(...predicates: Array<(config: WorkflowNodeConfig, node: WorkflowNode) => boolean>) {
-  return (config: WorkflowNodeConfig, node: WorkflowNode) => predicates.some(predicate => predicate(config, node))
+function configFieldsAll(...predicates: ConfigFieldVisiblePredicate[]): ConfigFieldVisiblePredicate {
+  return withConfigFieldVisibleSchema(
+    (config: WorkflowNodeConfig, node: WorkflowNode) => predicates.every(predicate => predicate(config, node)),
+    { op: 'all', conditions: predicates.map(predicate => predicate._schema || { op: 'custom', description: '未命名可见条件' }) },
+  )
+}
+
+function configFieldsAny(...predicates: ConfigFieldVisiblePredicate[]): ConfigFieldVisiblePredicate {
+  return withConfigFieldVisibleSchema(
+    (config: WorkflowNodeConfig, node: WorkflowNode) => predicates.some(predicate => predicate(config, node)),
+    { op: 'any', conditions: predicates.map(predicate => predicate._schema || { op: 'custom', description: '未命名可见条件' }) },
+  )
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
