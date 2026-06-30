@@ -558,6 +558,7 @@ input[type='radio'] {
 }
 
 .window-sync-toolbar-drag {
+  --wails-draggable: drag;
   display: inline-flex;
   width: 20px;
   height: 40px;
@@ -565,6 +566,10 @@ input[type='radio'] {
   justify-content: center;
   flex-shrink: 0;
   color: var(--color-text-muted);
+}
+
+.window-sync-toolbar-drag svg {
+  pointer-events: none;
 }
 
 .window-sync-toolbar-expanded {

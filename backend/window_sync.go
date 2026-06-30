@@ -65,18 +65,18 @@ func (a *App) WindowSyncStart(input WindowSyncStartInput) (*WindowSyncState, err
 	a.windowSyncMu.Unlock()
 	a.resetWindowSyncThrottle()
 
+	a.showWindowSyncToolbar(state)
 	if err := a.applyWindowSyncLayoutToState(state.Layout, state); err != nil {
 		a.windowSyncMu.Lock()
 		a.windowSyncState = nil
 		a.windowSyncMu.Unlock()
+		a.hideWindowSyncToolbar()
 		return nil, err
 	}
 
 	a.applyWindowSyncMasterMarker(state)
 	a.emitWindowSyncStateChanged(state)
-	a.showWindowSyncToolbar(state)
 	a.startWindowSyncListener()
-	go a.reapplyWindowSyncStartupLayout(state.SessionId)
 	return cloneWindowSyncState(state), nil
 }
 

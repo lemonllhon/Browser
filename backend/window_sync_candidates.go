@@ -81,9 +81,6 @@ func (a *App) ensureWindowSyncProfilesReady(profileIds []string, masterProfileId
 		if err := a.waitWindowSyncProfileReady(profileId, 30*time.Second); err != nil {
 			return err
 		}
-		if rect, ok := plannedRects[profileId]; ok {
-			_ = a.setWindowSyncProfileBounds(profileId, rect)
-		}
 	}
 	return nil
 }

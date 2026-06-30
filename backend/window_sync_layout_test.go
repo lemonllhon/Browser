@@ -65,3 +65,64 @@ func TestCalculateWindowSyncLayoutRectsCustomMode(t *testing.T) {
 		t.Fatalf("expected custom layout rects %#v, got %#v", want, rects)
 	}
 }
+
+func TestWindowSyncBoundsWithinTolerance(t *testing.T) {
+	expected := workAreaRect{Left: 100, Top: 200, Width: 800, Height: 600}
+	within := workAreaRect{Left: 106, Top: 194, Width: 808, Height: 592}
+	if !windowSyncBoundsWithinTolerance(within, expected) {
+		t.Fatalf("expected bounds within tolerance")
+	}
+
+	outsidePosition := workAreaRect{Left: 107, Top: 200, Width: 800, Height: 600}
+	if windowSyncBoundsWithinTolerance(outsidePosition, expected) {
+		t.Fatalf("expected position outside tolerance")
+	}
+
+	outsideSize := workAreaRect{Left: 100, Top: 200, Width: 809, Height: 600}
+	if windowSyncBoundsWithinTolerance(outsideSize, expected) {
+		t.Fatalf("expected size outside tolerance")
+	}
+}
+
+func TestWindowSyncBoundsPayload(t *testing.T) {
+	got := windowSyncBoundsPayload(workAreaRect{Left: 12, Top: 34, Width: 800, Height: 600})
+	want := map[string]any{
+		"windowState": "normal",
+		"left":        12,
+		"top":         34,
+		"width":       800,
+		"height":      600,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("expected bounds payload %#v, got %#v", want, got)
+	}
+}
+
+func TestWindowSyncProfileBoundsTargetFromCandidateRequiresReadyWindow(t *testing.T) {
+	rect := workAreaRect{Left: 12, Top: 34, Width: 800, Height: 600}
+	_, err := windowSyncProfileBoundsTargetFromCandidate(WindowSyncCandidate{
+		ProfileId:  "p1",
+		Running:    true,
+		DebugReady: false,
+		DebugPort:  9222,
+	}, rect)
+	if err == nil {
+		t.Fatalf("expected not-ready candidate to be rejected")
+	}
+
+	target, err := windowSyncProfileBoundsTargetFromCandidate(WindowSyncCandidate{
+		ProfileId:   "p1",
+		ProfileName: "Profile 1",
+		Running:     true,
+		DebugReady:  true,
+		DebugPort:   9222,
+		Pid:         123,
+		Master:      true,
+	}, rect)
+	if err != nil {
+		t.Fatalf("expected ready candidate to become target: %v", err)
+	}
+	if target.ProfileId != "p1" || target.ProfileName != "Profile 1" || target.DebugPort != 9222 || target.Pid != 123 || !target.Master || target.Rect != rect {
+		t.Fatalf("unexpected target: %#v", target)
+	}
+}

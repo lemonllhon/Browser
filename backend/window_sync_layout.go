@@ -5,27 +5,64 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
+
+const (
+	windowSyncBoundsPositionTolerance = 6
+	windowSyncBoundsSizeTolerance     = 8
+	windowSyncBoundsSettleDelay       = 90 * time.Millisecond
+)
+
+type windowSyncProfileBoundsTarget struct {
+	ProfileId   string
+	ProfileName string
+	DebugPort   int
+	Pid         int
+	Master      bool
+	Rect        workAreaRect
+}
+
+type windowSyncProfileBoundsApplyResult struct {
+	Target   windowSyncProfileBoundsTarget
+	WindowID int
+	Err      error
+}
+
+type windowSyncProfileBoundsFallbackTask struct {
+	ResultIndex int
+	Target      windowSyncProfileBoundsTarget
+	WindowID    int
+	Cause       error
+}
 
 func (a *App) applyWindowSyncLayoutToState(settings WindowSyncLayoutSettings, state *WindowSyncState) error {
 	if state == nil || len(state.Windows) == 0 {
 		return fmt.Errorf("窗口同步未启动")
 	}
 	rects := calculateWindowSyncLayoutRects(settings, orderedWindowSyncWindows(state), a.windowSyncLayoutWorkArea(settings))
+	targets := make([]windowSyncProfileBoundsTarget, 0, len(state.Windows))
 	failures := make([]string, 0)
 	for _, item := range orderedWindowSyncWindows(state) {
 		rect, ok := rects[item.ProfileId]
 		if !ok {
 			continue
 		}
-		if err := a.setWindowSyncProfileBounds(item.ProfileId, rect); err != nil {
-			name := strings.TrimSpace(item.ProfileName)
-			if name == "" {
-				name = item.ProfileId
-			}
+		target, err := windowSyncProfileBoundsTargetFromCandidate(item, rect)
+		if err != nil {
+			name := windowSyncProfileDisplayName(item.ProfileName, item.ProfileId)
 			failures = append(failures, fmt.Sprintf("%s：%v", name, err))
+			continue
 		}
+		targets = append(targets, target)
+	}
+	for _, result := range a.applyWindowSyncProfileBoundsBatch(targets) {
+		if result.Err == nil {
+			continue
+		}
+		name := windowSyncProfileDisplayName(result.Target.ProfileName, result.Target.ProfileId)
+		failures = append(failures, fmt.Sprintf("%s：%v", name, result.Err))
 	}
 
 	if strings.EqualFold(strings.TrimSpace(settings.Mode), "stack") {
@@ -35,6 +72,35 @@ func (a *App) applyWindowSyncLayoutToState(settings WindowSyncLayoutSettings, st
 		return fmt.Errorf("部分窗口布局失败：%s", strings.Join(failures, "；"))
 	}
 	return nil
+}
+
+func windowSyncProfileBoundsTargetFromCandidate(item WindowSyncCandidate, rect workAreaRect) (windowSyncProfileBoundsTarget, error) {
+	profileId := strings.TrimSpace(item.ProfileId)
+	if profileId == "" {
+		return windowSyncProfileBoundsTarget{}, fmt.Errorf("profile id is required")
+	}
+	if !item.Running || !item.DebugReady || item.DebugPort <= 0 {
+		return windowSyncProfileBoundsTarget{}, fmt.Errorf("实例未运行或调试端口未就绪")
+	}
+	return windowSyncProfileBoundsTarget{
+		ProfileId:   profileId,
+		ProfileName: item.ProfileName,
+		DebugPort:   item.DebugPort,
+		Pid:         item.Pid,
+		Master:      item.Master,
+		Rect:        rect,
+	}, nil
+}
+
+func windowSyncProfileDisplayName(profileName string, profileId string) string {
+	name := strings.TrimSpace(profileName)
+	if name == "" {
+		name = strings.TrimSpace(profileId)
+	}
+	if name == "" {
+		return "未知窗口"
+	}
+	return name
 }
 
 func (a *App) windowSyncLayoutWorkArea(settings WindowSyncLayoutSettings) workAreaRect {
@@ -83,102 +149,167 @@ func (a *App) windowSyncAppWindowCenterPoint() (int, int, bool) {
 	return x + width/2, y + height/2, true
 }
 
-func (a *App) setWindowSyncProfileBounds(profileId string, rect workAreaRect) error {
-	profileId = strings.TrimSpace(profileId)
-	if profileId == "" {
-		return fmt.Errorf("profile id is required")
+func (a *App) applyWindowSyncProfileBoundsBatch(targets []windowSyncProfileBoundsTarget) []windowSyncProfileBoundsApplyResult {
+	results := make([]windowSyncProfileBoundsApplyResult, len(targets))
+	if len(targets) == 0 {
+		return results
+	}
+	var wg sync.WaitGroup
+	for index := range targets {
+		index := index
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			target := targets[index]
+			windowID, err := a.windowSyncProfileWindowID(target.DebugPort)
+			if err == nil {
+				err = a.setWindowSyncProfileBoundsByCDP(target.DebugPort, windowID, target.Rect)
+			}
+			results[index] = windowSyncProfileBoundsApplyResult{
+				Target:   target,
+				WindowID: windowID,
+				Err:      err,
+			}
+		}()
+	}
+	wg.Wait()
+
+	time.Sleep(windowSyncBoundsSettleDelay)
+	fallbackTasks := make([]windowSyncProfileBoundsFallbackTask, 0)
+	for index := range results {
+		result := results[index]
+		if result.WindowID <= 0 {
+			continue
+		}
+		if result.Err != nil {
+			fallbackTasks = append(fallbackTasks, windowSyncProfileBoundsFallbackTask{
+				ResultIndex: index,
+				Target:      result.Target,
+				WindowID:    result.WindowID,
+				Cause:       result.Err,
+			})
+			continue
+		}
+		matched, err := a.windowSyncProfileBoundsMatch(result.Target.DebugPort, result.WindowID, result.Target.Rect)
+		if err != nil || !matched {
+			if err == nil {
+				err = fmt.Errorf("窗口位置校验失败")
+			}
+			fallbackTasks = append(fallbackTasks, windowSyncProfileBoundsFallbackTask{
+				ResultIndex: index,
+				Target:      result.Target,
+				WindowID:    result.WindowID,
+				Cause:       err,
+			})
+		}
+	}
+	if len(fallbackTasks) == 0 {
+		return results
 	}
 
-	a.browserMgr.Mutex.Lock()
-	profile, exists := a.browserMgr.Profiles[profileId]
-	if !exists || profile == nil {
-		a.browserMgr.Mutex.Unlock()
-		return fmt.Errorf("实例不存在")
+	var fallbackWG sync.WaitGroup
+	for taskIndex := range fallbackTasks {
+		taskIndex := taskIndex
+		fallbackWG.Add(1)
+		go func() {
+			defer fallbackWG.Done()
+			task := fallbackTasks[taskIndex]
+			if err := a.applyWindowSyncProfileBoundsFallback(task.Target, task.WindowID); err != nil {
+				results[task.ResultIndex].Err = fmt.Errorf("%v；兜底修正失败：%w", task.Cause, err)
+				return
+			}
+			results[task.ResultIndex].Err = nil
+		}()
 	}
-	if !profile.Running || !profile.DebugReady || profile.DebugPort <= 0 {
-		a.browserMgr.Mutex.Unlock()
-		return fmt.Errorf("实例未运行或调试端口未就绪")
-	}
-	debugPort := profile.DebugPort
-	pid := profile.Pid
-	a.browserMgr.Mutex.Unlock()
+	fallbackWG.Wait()
 
+	time.Sleep(windowSyncBoundsSettleDelay)
+	for _, task := range fallbackTasks {
+		if results[task.ResultIndex].Err != nil {
+			continue
+		}
+		matched, err := a.windowSyncProfileBoundsMatch(task.Target.DebugPort, task.WindowID, task.Target.Rect)
+		if err != nil {
+			results[task.ResultIndex].Err = err
+			continue
+		}
+		if !matched {
+			results[task.ResultIndex].Err = fmt.Errorf("%v；兜底修正后仍未到位", task.Cause)
+		}
+	}
+	return results
+}
+
+func (a *App) windowSyncProfileWindowID(debugPort int) (int, error) {
 	targetID, err := firstPageTargetID(debugPort)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	windowInfo, err := cdpBrowserCallResult(debugPort, "Browser.getWindowForTarget", map[string]any{"targetId": targetID})
 	if err != nil {
-		return err
+		return 0, err
 	}
 	windowID, ok := numericResult(windowInfo["windowId"])
 	if !ok {
-		return fmt.Errorf("无法获取浏览器窗口 ID")
+		return 0, fmt.Errorf("无法获取浏览器窗口 ID")
 	}
-	if _, err := cdpBrowserCallResult(debugPort, "Browser.setWindowBounds", map[string]any{
-		"windowId": windowID,
-		"bounds": map[string]any{
-			"windowState": "normal",
-			"left":        rect.Left,
-			"top":         rect.Top,
-			"width":       rect.Width,
-			"height":      rect.Height,
-		},
-	}); err != nil {
-		return err
-	}
-	_, _ = cdpCall(debugPort, "Page.bringToFront", nil)
-	time.Sleep(120 * time.Millisecond)
-	if pid > 0 {
-		_ = setBrowserWindowsBoundsByPID(pid, rect.Left, rect.Top, rect.Width, rect.Height)
-	}
-	_ = a.ensureWindowSyncProfileBounds(debugPort, windowID, rect)
-	if pid > 0 {
-		_ = setBrowserWindowsBoundsByPID(pid, rect.Left, rect.Top, rect.Width, rect.Height)
-	}
-	return nil
+	return windowID, nil
 }
 
-func (a *App) ensureWindowSyncProfileBounds(debugPort int, windowID int, rect workAreaRect) error {
+func (a *App) setWindowSyncProfileBoundsByCDP(debugPort int, windowID int, rect workAreaRect) error {
+	_, err := cdpBrowserCallResult(debugPort, "Browser.setWindowBounds", map[string]any{
+		"windowId": windowID,
+		"bounds":   windowSyncBoundsPayload(rect),
+	})
+	return err
+}
+
+func (a *App) applyWindowSyncProfileBoundsFallback(target windowSyncProfileBoundsTarget, windowID int) error {
+	if target.Pid > 0 {
+		return setBrowserWindowsBoundsByPID(target.Pid, target.Rect.Left, target.Rect.Top, target.Rect.Width, target.Rect.Height)
+	}
+	return a.setWindowSyncProfileBoundsByCDP(target.DebugPort, windowID, target.Rect)
+}
+
+func (a *App) windowSyncProfileBoundsMatch(debugPort int, windowID int, rect workAreaRect) (bool, error) {
+	current, err := a.windowSyncProfileCurrentBounds(debugPort, windowID)
+	if err != nil {
+		return false, err
+	}
+	return windowSyncBoundsWithinTolerance(current, rect), nil
+}
+
+func (a *App) windowSyncProfileCurrentBounds(debugPort int, windowID int) (workAreaRect, error) {
 	windowInfo, err := cdpBrowserCallResult(debugPort, "Browser.getWindowBounds", map[string]any{"windowId": windowID})
 	if err != nil {
-		return err
+		return workAreaRect{}, err
 	}
 	bounds, _ := windowInfo["bounds"].(map[string]any)
 	left, leftOK := numericResult(bounds["left"])
 	top, topOK := numericResult(bounds["top"])
 	width, widthOK := numericResult(bounds["width"])
 	height, heightOK := numericResult(bounds["height"])
-	if leftOK && topOK && widthOK && heightOK &&
-		absInt(left-rect.Left) <= 6 &&
-		absInt(top-rect.Top) <= 6 &&
-		absInt(width-rect.Width) <= 8 &&
-		absInt(height-rect.Height) <= 8 {
-		return nil
+	if !leftOK || !topOK || !widthOK || !heightOK {
+		return workAreaRect{}, fmt.Errorf("无法读取浏览器窗口位置")
 	}
-	_, err = cdpBrowserCallResult(debugPort, "Browser.setWindowBounds", map[string]any{
-		"windowId": windowID,
-		"bounds": map[string]any{
-			"windowState": "normal",
-			"left":        rect.Left,
-			"top":         rect.Top,
-			"width":       rect.Width,
-			"height":      rect.Height,
-		},
-	})
-	return err
+	return workAreaRect{Left: left, Top: top, Width: width, Height: height}, nil
 }
 
-func (a *App) reapplyWindowSyncStartupLayout(sessionId string) {
-	for _, delay := range []time.Duration{500 * time.Millisecond, 1200 * time.Millisecond} {
-		time.Sleep(delay)
-		state := a.WindowSyncGetState()
-		if state == nil || !state.Active || state.SessionId != sessionId {
-			return
-		}
-		_ = a.applyWindowSyncLayoutToState(state.Layout, state)
-		a.updateWindowSyncToolbar(state)
+func windowSyncBoundsPayload(rect workAreaRect) map[string]any {
+	return map[string]any{
+		"windowState": "normal",
+		"left":        rect.Left,
+		"top":         rect.Top,
+		"width":       rect.Width,
+		"height":      rect.Height,
 	}
+}
+
+func windowSyncBoundsWithinTolerance(current workAreaRect, expected workAreaRect) bool {
+	return absInt(current.Left-expected.Left) <= windowSyncBoundsPositionTolerance &&
+		absInt(current.Top-expected.Top) <= windowSyncBoundsPositionTolerance &&
+		absInt(current.Width-expected.Width) <= windowSyncBoundsSizeTolerance &&
+		absInt(current.Height-expected.Height) <= windowSyncBoundsSizeTolerance
 }
 
 func calculateWindowSyncLayoutRects(settings WindowSyncLayoutSettings, windows []WindowSyncCandidate, area workAreaRect) map[string]workAreaRect {

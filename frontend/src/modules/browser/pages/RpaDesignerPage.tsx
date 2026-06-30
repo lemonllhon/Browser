@@ -14372,6 +14372,7 @@ function ElementSelectorPanel({
     [profiles, profileId],
   )
   const selectedNodeListSelector = useMemo(() => getTextNodeListSelector(selectedNode), [selectedNode])
+  const selectedClickNodeListSelector = useMemo(() => clickNodeListSelector(selectedNode), [selectedNode])
   const connected = !!session?.connected
   const selectorActive = !!session?.selectorActive
   const selectorResult = result?.picked ? result : null
@@ -14425,15 +14426,22 @@ function ElementSelectorPanel({
       setBusyAction('start')
       const currentSession = await ensureSelectorSession()
       if (!currentSession?.profileId) return
-      let fieldModeItemSelector = listCapture.itemSelector.trim()
-      let fieldModeFindBy = listCapture.itemFindBy
+      let fieldModeItemSelector = selectedNode?.type === 'event-click'
+        ? (selectedClickNodeListSelector?.selector || '')
+        : listCapture.itemSelector.trim()
+      let fieldModeFindBy = selectedNode?.type === 'event-click'
+        ? (selectedClickNodeListSelector?.kind || 'cssSelector')
+        : listCapture.itemFindBy
       if (mode === 'list-field' && !fieldModeItemSelector) {
-        if (selectedNodeListSelector?.kind === 'cssSelector') {
+        if (selectedNode?.type === 'event-click' && selectedClickNodeListSelector?.kind === 'cssSelector') {
+          fieldModeItemSelector = selectedClickNodeListSelector.selector
+          fieldModeFindBy = selectedClickNodeListSelector.kind
+        } else if (selectedNodeListSelector?.kind === 'cssSelector') {
           fieldModeItemSelector = selectedNodeListSelector.selector
           fieldModeFindBy = selectedNodeListSelector.kind
           patchListCapture({ itemSelector: selectedNodeListSelector.selector, itemFindBy: selectedNodeListSelector.kind })
         } else {
-          toast.warning('请先完成列表拾取，或选择一个已填写 CSS selector 的「获取内容」节点')
+          toast.warning('请先完成列表拾取，或选择一个已填写 CSS selector 的「获取内容 / 点击元素」节点')
           return
         }
       }
@@ -14444,17 +14452,23 @@ function ElementSelectorPanel({
       const selectorContext = mode === 'list-field'
         ? JSON.stringify({
             itemSelector: fieldModeItemSelector,
-            listId: listCapture.listId.trim() || 'items',
-            fields: listCapture.fields.map(field => ({ relativeSelector: field.relativeSelector })),
+            listId: selectedNode?.type === 'event-click' ? 'clickTargets' : (listCapture.listId.trim() || 'items'),
+            fields: selectedNode?.type === 'event-click'
+              ? [{ relativeSelector: stringFromUnknown(selectedNode.config.targetSelector) || 'a[href], button, [role="button"]' }]
+              : listCapture.fields.map(field => ({ relativeSelector: field.relativeSelector })),
           })
         : ''
       const info = await startRpaElementSelector(currentSession.profileId, mode, selectorContext)
       onSelectorStateChange({ session: info, result: null })
       if (mode === 'list-root') {
-        patchListCapture(listRootDraft ? cloneSelectorListCaptureDraft(listRootDraft) : { ...createSelectorListCaptureDraft(), listId: listCapture.listId || 'items', variableName: listCapture.variableName || 'items' })
-        toast.info('列表识别已启动，请点击任意一条列表项')
+        if (selectedNode?.type === 'event-click') {
+          toast.info('点击元素列表识别已启动，请点击任意一条可重复的列表项')
+        } else {
+          patchListCapture(listRootDraft ? cloneSelectorListCaptureDraft(listRootDraft) : { ...createSelectorListCaptureDraft(), listId: listCapture.listId || 'items', variableName: listCapture.variableName || 'items' })
+          toast.info('列表识别已启动，请点击任意一条列表项')
+        }
       } else if (mode === 'list-field') {
-        toast.info('字段识别已启动，请在蓝色虚线列表范围内点击字段')
+        toast.info(selectedNode?.type === 'event-click' ? '点击目标识别已启动，请在蓝色虚线列表范围内点击可点击元素' : '字段识别已启动，请在蓝色虚线列表范围内点击字段')
       } else {
         toast.info('元素拾取已启动')
       }
@@ -14507,17 +14521,25 @@ function ElementSelectorPanel({
         const listMode = stringFromUnknown(nextResult.listData?.mode)
         if (listMode === 'list-root') {
           const itemSelector = stringFromUnknown(nextResult.listData?.itemSelector) || nextResult.cssSelector
-          patchListCapture({
-            itemSelector,
-            itemFindBy: 'cssSelector',
-            itemCount: numberFromUnknown(nextResult.listData?.itemCount, 0),
-            phase: 'naming',
-            pendingField: null,
-          })
-          toast.success(`已识别 ${numberFromUnknown(nextResult.listData?.itemCount, 0)} 条列表项，请填写列表 ID`)
+          if (selectedNode?.type === 'event-click') {
+            applyClickListItemToNode(itemSelector, 'cssSelector', nextResult, `已识别 ${numberFromUnknown(nextResult.listData?.itemCount, 0)} 条列表项，并写入点击元素的列表项选择器`)
+          } else {
+            patchListCapture({
+              itemSelector,
+              itemFindBy: 'cssSelector',
+              itemCount: numberFromUnknown(nextResult.listData?.itemCount, 0),
+              phase: 'naming',
+              pendingField: null,
+            })
+            toast.success(`已识别 ${numberFromUnknown(nextResult.listData?.itemCount, 0)} 条列表项，请填写列表 ID`)
+          }
         } else if (listMode === 'list-field') {
-          patchListCapture({ phase: 'field-review', pendingField: nextResult })
-          toast.success(`已识别 ${numberFromUnknown(nextResult.listData?.fieldCount, 0)} 个同列字段，请确认字段配置`)
+          if (selectedNode?.type === 'event-click') {
+            applyClickTargetToNode(nextResult, `已识别 ${numberFromUnknown(nextResult.listData?.fieldCount, 0)} 个同列点击目标，并写入点击目标选择器`)
+          } else {
+            patchListCapture({ phase: 'field-review', pendingField: nextResult })
+            toast.success(`已识别 ${numberFromUnknown(nextResult.listData?.fieldCount, 0)} 个同列字段，请确认字段配置`)
+          }
         }
         if (!listMode) onSelectorStateChange({ session: session ? { ...session, selectorActive: false } : session })
         if (silent && !listMode) toast.success('已拾取页面元素')
@@ -14571,6 +14593,98 @@ function ElementSelectorPanel({
     }))
     if (repair) onSelectorStateChange({ repair: null })
     toast.success(repair ? `已修复并回填到「${selectedNode.label || blockTemplateFor(selectedNode.type).label}」` : `已回填到「${selectedNode.label || blockTemplateFor(selectedNode.type).label}」`)
+  }
+
+  function clickCollectBasePatch(node: WorkflowNode): WorkflowNodeConfig {
+    const waitSelectorTimeout = numberFromUnknown(node.config.waitSelectorTimeout, 15000)
+    return {
+      clickMode: 'collect-targets',
+      poolId: stringFromUnknown(node.config.poolId) || 'clickTargets',
+      waitForSelector: true,
+      waitSelectorTimeout: waitSelectorTimeout > 0 ? waitSelectorTimeout : 15000,
+    }
+  }
+
+  function applyClickSelectorPatch(target: SelectorWriteTarget, kind: SelectorValueKind, selectorValue: string, sourceResult: ProtoRpaElementSelectorResult, successMessage: string) {
+    if (!selectedNode || selectedNode.type !== 'event-click') {
+      toast.warning('请先选择一个「点击元素」节点')
+      return
+    }
+    if (!selectorValue.trim()) {
+      toast.warning('当前拾取结果没有可回填的选择器')
+      return
+    }
+    onDefinitionChange(current => ({
+      ...current,
+      nodes: current.nodes.map(node => node.id === selectedNode.id ? {
+        ...node,
+        config: {
+          ...node.config,
+          ...selectorApplyConfigPatch(node, target, kind, selectorValue, sourceResult, null),
+        },
+      } : node),
+    }))
+    toast.success(successMessage)
+  }
+
+  function applyClickSingleToNode() {
+    if (!selectorResult || !selectedNode || selectedNode.type !== 'event-click') {
+      toast.warning('请先选择点击元素节点并完成一次元素拾取')
+      return
+    }
+    const selectorValue = selectorResult.cssSelector || selectorResult.xpath
+    const kind: SelectorValueKind = selectorResult.cssSelector ? 'cssSelector' : 'xpath'
+    applyClickSelectorPatch(
+      { key: 'selector', label: '单个点击选择器', findByKey: 'findBy', patch: { clickMode: 'single', waitForSelector: true } },
+      kind,
+      selectorValue,
+      selectorResult,
+      '已写入点击元素的单个点击选择器',
+    )
+  }
+
+  function applyClickListItemToNode(selectorValue: string, kind: SelectorValueKind, sourceResult: ProtoRpaElementSelectorResult, successMessage = '已写入点击元素的列表项选择器') {
+    if (!selectedNode || selectedNode.type !== 'event-click') return
+    applyClickSelectorPatch(
+      { key: 'itemSelector', label: '列表项选择器', findByKey: 'itemFindBy', patch: clickCollectBasePatch(selectedNode) },
+      kind,
+      selectorValue,
+      sourceResult,
+      successMessage,
+    )
+  }
+
+  function applyPickedAsClickListItem() {
+    if (!selectorResult) {
+      toast.warning('请先拾取一个列表项')
+      return
+    }
+    const selectorValue = stringFromUnknown(selectorResult.listData?.itemSelector) || selectorResult.cssSelector || selectorResult.xpath
+    const kind: SelectorValueKind = selectorValue === selectorResult.xpath ? 'xpath' : 'cssSelector'
+    applyClickListItemToNode(selectorValue, kind, selectorResult)
+  }
+
+  function applyClickTargetToNode(sourceResult: ProtoRpaElementSelectorResult, successMessage = '已写入点击元素的列表点击目标选择器') {
+    if (!selectedNode || selectedNode.type !== 'event-click') return
+    const targetSelector = stringFromUnknown(sourceResult.listData?.relativeSelector) || sourceResult.cssSelector || sourceResult.xpath
+    const kind: SelectorValueKind = targetSelector === sourceResult.xpath ? 'xpath' : 'cssSelector'
+    const looksClickable = selectorResultLooksClickable(sourceResult)
+    applyClickSelectorPatch(
+      { key: 'targetSelector', label: '列表点击目标选择器', findByKey: 'targetFindBy', patch: clickCollectBasePatch(selectedNode) },
+      kind,
+      targetSelector,
+      sourceResult,
+      successMessage,
+    )
+    if (!looksClickable) toast.warning('当前元素不像标准链接或按钮；已写入选择器，运行前建议确认它可点击。')
+  }
+
+  function applyPickedAsClickTarget() {
+    if (!selectorResult) {
+      toast.warning('请先在列表项内拾取一个可点击元素')
+      return
+    }
+    applyClickTargetToNode(selectorResult)
   }
 
   function patchListCapture(patch: Partial<SelectorListCaptureDraft> | ((current: SelectorListCaptureDraft) => Partial<SelectorListCaptureDraft>)) {
@@ -14899,22 +15013,37 @@ function ElementSelectorPanel({
           onApplySelector={handleApplySelector}
         />
 
-        <SelectorListCapturePanel
-          draft={listCapture}
-          savedGroups={listCaptureHistory}
-          selectedNode={selectedNode}
-          onDraftChange={patchListCapture}
-          onUsePickedAsList={usePickedAsList}
-          onAddPickedField={addPickedListField}
-          onUpdateField={updateListField}
-          onDeleteField={deleteListField}
-          onApplyToNode={applyListCaptureToNode}
-          onSaveListId={saveDetectedListId}
-          onSelectField={() => void handleStartSelector('list-field')}
-          onConfirmDetectedField={confirmDetectedListField}
-          onConfigureNextList={openNextListModal}
-          onSaveCurrentList={saveCurrentListToHistory}
-        />
+        {selectedNode?.type === 'event-click' ? (
+          <SelectorClickElementPanel
+            selectedNode={selectedNode}
+            result={selectorResult}
+            selectorActive={selectorActive}
+            busy={busyAction !== null}
+            onPickSingle={() => void handleStartSelector('single')}
+            onPickListItem={() => void handleStartSelector('list-root')}
+            onPickClickTarget={() => void handleStartSelector('list-field')}
+            onUsePickedAsSingle={applyClickSingleToNode}
+            onUsePickedAsListItem={applyPickedAsClickListItem}
+            onUsePickedAsClickTarget={applyPickedAsClickTarget}
+          />
+        ) : (
+          <SelectorListCapturePanel
+            draft={listCapture}
+            savedGroups={listCaptureHistory}
+            selectedNode={selectedNode}
+            onDraftChange={patchListCapture}
+            onUsePickedAsList={usePickedAsList}
+            onAddPickedField={addPickedListField}
+            onUpdateField={updateListField}
+            onDeleteField={deleteListField}
+            onApplyToNode={applyListCaptureToNode}
+            onSaveListId={saveDetectedListId}
+            onSelectField={() => void handleStartSelector('list-field')}
+            onConfirmDetectedField={confirmDetectedListField}
+            onConfigureNextList={openNextListModal}
+            onSaveCurrentList={saveCurrentListToHistory}
+          />
+        )}
       </div>
 
       <div className="space-y-3">
@@ -14941,12 +15070,14 @@ function ElementSelectorPanel({
           </p>
         </div>
 
-        <SelectorSavedListGroupsPanel
-          groups={listCaptureHistory}
-          onLoad={loadSavedListGroup}
-          onRename={renameSavedListGroup}
-          onDelete={deleteSavedListGroup}
-        />
+        {selectedNode?.type === 'event-click' ? null : (
+          <SelectorSavedListGroupsPanel
+            groups={listCaptureHistory}
+            onLoad={loadSavedListGroup}
+            onRename={renameSavedListGroup}
+            onDelete={deleteSavedListGroup}
+          />
+        )}
 
         <SelectorHistoryPanel
           history={history}
@@ -15173,6 +15304,118 @@ function SelectorWriteBackPanel({
           请先回到工作流画布选择一个带选择器配置的节点，例如点击元素、获取内容、表单、悬停元素、上传文件、元素存在或循环元素。
         </div>
       )}
+    </div>
+  )
+}
+
+function SelectorClickElementPanel({
+  selectedNode,
+  result,
+  selectorActive,
+  busy,
+  onPickSingle,
+  onPickListItem,
+  onPickClickTarget,
+  onUsePickedAsSingle,
+  onUsePickedAsListItem,
+  onUsePickedAsClickTarget,
+}: {
+  selectedNode: WorkflowNode
+  result: ProtoRpaElementSelectorResult | null
+  selectorActive: boolean
+  busy: boolean
+  onPickSingle: () => void
+  onPickListItem: () => void
+  onPickClickTarget: () => void
+  onUsePickedAsSingle: () => void
+  onUsePickedAsListItem: () => void
+  onUsePickedAsClickTarget: () => void
+}) {
+  const clickMode = configToText(selectedNode.config.clickMode || 'single') || 'single'
+  const singleSelector = stringFromUnknown(selectedNode.config.selector)
+  const itemSelector = stringFromUnknown(selectedNode.config.itemSelector)
+  const itemFindBy = selectorCandidateKind(stringFromUnknown(selectedNode.config.itemFindBy) || 'cssSelector')
+  const targetSelector = stringFromUnknown(selectedNode.config.targetSelector)
+  const targetFindBy = selectorCandidateKind(stringFromUnknown(selectedNode.config.targetFindBy) || 'cssSelector')
+  const canPickClickTarget = Boolean(itemSelector.trim() && itemFindBy === 'cssSelector')
+  const pickedLooksClickable = result ? selectorResultLooksClickable(result) : false
+
+  return (
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold text-[var(--color-text-primary)]">点击元素拾取配置</div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">单个点击写入主选择器；列表点击会先识别列表项，再识别列表内可点击目标。</div>
+        </div>
+        <Badge variant={clickMode === 'collect-targets' ? 'info' : 'default'}>{clickMode === 'collect-targets' ? '列表点击对象' : '单个点击'}</Badge>
+      </div>
+
+      <div className="mt-4 grid gap-3 lg:grid-cols-3">
+        <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xs font-medium text-[var(--color-text-secondary)]">单个点击元素</div>
+            <Badge variant={singleSelector ? 'success' : 'warning'}>{singleSelector ? '已配置' : '未配置'}</Badge>
+          </div>
+          <Input className="mt-2" value={singleSelector} readOnly placeholder="selector" />
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="secondary" onClick={onPickSingle} disabled={busy || selectorActive}>
+              <MousePointer2 className="h-3.5 w-3.5" />
+              单个点击拾取
+            </Button>
+            <Button size="sm" variant="ghost" onClick={onUsePickedAsSingle} disabled={!result}>
+              回填当前拾取
+            </Button>
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xs font-medium text-[var(--color-text-secondary)]">列表项范围</div>
+            <Badge variant={itemSelector ? 'success' : 'warning'}>{itemSelector ? selectorKindText(itemFindBy) : '未配置'}</Badge>
+          </div>
+          <Input className="mt-2" value={itemSelector} readOnly placeholder="列表项 selector，例如 .item-card" />
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="secondary" onClick={onPickListItem} disabled={busy || selectorActive}>
+              <Table2 className="h-3.5 w-3.5" />
+              识别列表项
+            </Button>
+            <Button size="sm" variant="ghost" onClick={onUsePickedAsListItem} disabled={!result}>
+              当前拾取作为列表项
+            </Button>
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xs font-medium text-[var(--color-text-secondary)]">列表内点击目标</div>
+            <Badge variant={targetSelector ? 'success' : 'warning'}>{targetSelector ? selectorKindText(targetFindBy) : '未配置'}</Badge>
+          </div>
+          <Input className="mt-2" value={targetSelector} readOnly placeholder="相对 selector，例如 a[href]" />
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={onPickClickTarget}
+              disabled={busy || selectorActive || !canPickClickTarget}
+              title={canPickClickTarget ? '在列表范围内选择可点击元素' : '请先识别 CSS 列表项范围'}
+            >
+              <MousePointer2 className="h-3.5 w-3.5" />
+              识别点击目标
+            </Button>
+            <Button size="sm" variant="ghost" onClick={onUsePickedAsClickTarget} disabled={!result}>
+              当前拾取作为点击目标
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      <div className="mt-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
+        {result ? (
+          pickedLooksClickable ? '当前拾取结果看起来是可点击元素，可回填为单个点击或列表点击目标。' : '当前拾取结果不是标准 a/button/role=button；如果页面用 div 绑定点击事件也可以回填，但建议试运行确认。'
+        ) : (
+          '列表点击对象运行时会采集列表项内的点击目标，写入点击对象池，再由 loop-targets 节点逐个点击详情。'
+        )}
+      </div>
     </div>
   )
 }
@@ -16772,6 +17015,26 @@ function getTextNodeListSelector(node: WorkflowNode | null): { selector: string;
     selector,
     kind: selectorCandidateKind(stringFromUnknown(node.config.findBy) || 'cssSelector'),
   }
+}
+
+function clickNodeListSelector(node: WorkflowNode | null): { selector: string; kind: SelectorValueKind } | null {
+  if (!node || node.type !== 'event-click') return null
+  const selector = stringFromUnknown(node.config.itemSelector).trim()
+  if (!selector) return null
+  return {
+    selector,
+    kind: selectorCandidateKind(stringFromUnknown(node.config.itemFindBy) || 'cssSelector'),
+  }
+}
+
+function selectorResultLooksClickable(result: ProtoRpaElementSelectorResult): boolean {
+  const tagName = stringFromUnknown(result.tagName).toLowerCase()
+  const attributes = recordFromUnknown(result.attributes)
+  const role = stringFromUnknown(attributes.role).toLowerCase()
+  if (['a', 'button', 'summary', 'option', 'select'].includes(tagName)) return true
+  if (tagName === 'input' && ['button', 'submit', 'radio', 'checkbox'].includes(stringFromUnknown(attributes.type).toLowerCase())) return true
+  if (role === 'button' || role === 'link' || role === 'menuitem' || role === 'tab') return true
+  return Boolean(stringFromUnknown(attributes.href) || stringFromUnknown(attributes.onclick) || stringFromUnknown(attributes['data-click']) || stringFromUnknown(attributes['data-href']))
 }
 
 function selectorPickSnapshot(
@@ -19285,6 +19548,39 @@ function stringifyConfigValue(value: unknown): string {
 function selectorWriteTargetsForNode(node: WorkflowNode | null): SelectorWriteTarget[] {
   if (!node) return []
   const targets: SelectorWriteTarget[] = []
+  if (node.type === 'event-click') {
+    const waitSelectorTimeout = numberFromUnknown(node.config.waitSelectorTimeout, 15000)
+    const collectPatch = {
+      clickMode: 'collect-targets',
+      poolId: stringFromUnknown(node.config.poolId) || 'clickTargets',
+      waitForSelector: true,
+      waitSelectorTimeout: waitSelectorTimeout > 0 ? waitSelectorTimeout : 15000,
+    }
+    targets.push(
+      {
+        key: 'selector',
+        label: '单个点击选择器',
+        findByKey: 'findBy',
+        patch: { clickMode: 'single', waitForSelector: true },
+        hint: '用于单个元素点击；回填后点击模式会切到 single。',
+      },
+      {
+        key: 'itemSelector',
+        label: '列表项选择器',
+        findByKey: 'itemFindBy',
+        patch: collectPatch,
+        hint: '用于采集一组可点击对象；建议先用“识别列表项”获得稳定列表范围。',
+      },
+      {
+        key: 'targetSelector',
+        label: '列表点击目标选择器',
+        findByKey: 'targetFindBy',
+        patch: collectPatch,
+        hint: '用于定位每个列表项内部真正要点击的 a/button/可点击元素；回填后点击模式会切到 collect-targets。',
+      },
+    )
+    return targets
+  }
   const isDynamicGetText = node.type === 'get-text' && configToText(node.config.captureMode || '').trim() === 'dynamic'
   if (isDynamicGetText) {
     targets.push(...dynamicCaptureSelectorWriteTargets(node))
