@@ -426,6 +426,26 @@ export function BrowserListPage() {
     const start = (safePage - 1) * pageSize
     return filteredProfiles.slice(start, start + pageSize)
   }, [currentPage, filteredProfiles, pageSize, totalPages])
+  const currentPageProfileIds = useMemo(() => pagedProfiles.map(item => item.profileId), [pagedProfiles])
+  const selectedCurrentPageCount = useMemo(
+    () => currentPageProfileIds.filter(profileId => selectedIds.has(profileId)).length,
+    [currentPageProfileIds, selectedIds]
+  )
+  const currentPageFullySelected = currentPageProfileIds.length > 0 && selectedCurrentPageCount === currentPageProfileIds.length
+  const handleSelectCurrentPage = useCallback(() => {
+    setSelectedIds(prev => {
+      const next = new Set(prev)
+      currentPageProfileIds.forEach(profileId => next.add(profileId))
+      return next
+    })
+  }, [currentPageProfileIds])
+  const handleDeselectCurrentPage = useCallback(() => {
+    setSelectedIds(prev => {
+      const next = new Set(prev)
+      currentPageProfileIds.forEach(profileId => next.delete(profileId))
+      return next
+    })
+  }, [currentPageProfileIds])
   const instanceMarkerLabels = useMemo(() => buildVisibleInstanceMarkerLabels(pagedProfiles, profiles, reservedRuntimeMarkers), [pagedProfiles, profiles, reservedRuntimeMarkers])
   const fallbackInstanceMarkerLabels = useMemo(() => buildVisibleInstanceMarkerLabels(filteredProfiles, profiles, reservedRuntimeMarkers), [filteredProfiles, profiles, reservedRuntimeMarkers])
   const getVisibleInstanceMarkerIndex = useCallback((profileId: string) => (
@@ -504,17 +524,17 @@ export function BrowserListPage() {
           <input
             type="checkbox"
             className="w-4 h-4 rounded cursor-pointer accent-[var(--color-accent)]"
-            checked={filteredProfiles.length > 0 && filteredProfiles.every(item => selectedIds.has(item.profileId))}
+            checked={currentPageFullySelected}
             ref={(input) => {
               if (input) {
-                const selectedFilteredCount = filteredProfiles.filter(item => selectedIds.has(item.profileId)).length
-                input.indeterminate = selectedFilteredCount > 0 && selectedFilteredCount < filteredProfiles.length
+                input.indeterminate = selectedCurrentPageCount > 0 && selectedCurrentPageCount < currentPageProfileIds.length
               }
             }}
             onChange={(e) => {
-              if (e.target.checked) handleSelectAll()
-              else handleDeselectAll()
+              if (e.target.checked) handleSelectCurrentPage()
+              else handleDeselectCurrentPage()
             }}
+            title="选择当前页"
           />
         </div>
       ),
