@@ -12,6 +12,7 @@ const (
 	MethodRpaDesignerSelectorStart          = "trace.rpa.DesignerSelectorStart"
 	MethodRpaDesignerSelectorResultGet      = "trace.rpa.DesignerSelectorResultGet"
 	MethodRpaDesignerSelectorStop           = "trace.rpa.DesignerSelectorStop"
+	MethodRpaDesignerDynamicCapturePreview  = "trace.rpa.DesignerDynamicCapturePreview"
 	MethodRpaDesignerExportDirectoryChoose  = "trace.rpa.DesignerExportDirectoryChoose"
 	MethodRpaDesignerRecorderStart          = "trace.rpa.DesignerRecorderStart"
 	MethodRpaDesignerRecorderResultGet      = "trace.rpa.DesignerRecorderResultGet"

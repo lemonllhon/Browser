@@ -670,6 +670,42 @@ func (a *App) RpaDesignerSelectorStop(input RpaDesignerProfileInput) (*RpaDesign
 	return rpaDesignerSessionInfo(session), nil
 }
 
+func (a *App) RpaDesignerDynamicCapturePreview(input RpaDesignerProfileInput) (map[string]interface{}, error) {
+	session, err := a.rpaDesignerSessionForProfile(input.ProfileID)
+	if err != nil {
+		return nil, err
+	}
+	session, err = a.ensureRpaDesignerInjectableTarget(session)
+	if err != nil {
+		return nil, err
+	}
+	config := map[string]any{}
+	if text := strings.TrimSpace(input.SelectorContext); text != "" {
+		if err := json.Unmarshal([]byte(text), &config); err != nil {
+			return nil, fmt.Errorf("动态采集配置 JSON 解析失败: %w", err)
+		}
+	}
+	if _, ok := config["dynamicCapture"]; !ok {
+		config = map[string]any{"dynamicCapture": config}
+	}
+	value, err := rpaDesignerEvaluateValueOnTarget(session.DebugPort, session.Target, rpaDesignerDynamicCapturePreviewExpression(config), false)
+	if err != nil {
+		return nil, err
+	}
+	output := rpaDesignerMapFromAny(value)
+	if len(output) == 0 {
+		return map[string]interface{}{
+			"ok":      false,
+			"error":   "当前页面没有返回可用的动态采集预览",
+			"profile": input.ProfileID,
+		}, nil
+	}
+	output["profileId"] = input.ProfileID
+	output["targetId"] = session.Target.Id
+	output["targetUrl"] = session.Target.Url
+	return output, nil
+}
+
 func rpaDesignerSelectorSyncTargets(session *rpaDesignerTargetSession, script string) (int, error) {
 	if session == nil || session.DebugPort <= 0 {
 		return 0, fmt.Errorf("CDP debug port 无效")
@@ -5483,6 +5519,7 @@ func (a *App) rpaDesignerRunClick(ctx context.Context, session *rpaDesignerTarge
 	if !rpaDesignerOutputOK(output) {
 		return nil, fmt.Errorf("%s", rpaDesignerOutputError(output, "点击元素失败"))
 	}
+	rpaDesignerAttachSingleClickURLMetadata(output)
 	return rpaDesignerAttachFrameAwareOutput(output, meta), nil
 }
 
@@ -5526,11 +5563,41 @@ func (a *App) rpaDesignerRunClickCollectTargets(ctx context.Context, session *rp
 		return nil, err
 	}
 	output := rpaDesignerMapFromAny(value)
-	if !rpaDesignerOutputOK(output) {
+	outputOK := rpaDesignerOutputOK(output)
+	outputError := rpaDesignerOutputError(output, "采集点击对象失败")
+	poolID := rpaDesignerClickPoolID(node, node.Config)
+	rawTargets := []map[string]interface{}{}
+	if outputOK {
+		rawTargets = rpaDesignerClickTargetsFromAny(output["clickTargets"])
+	}
+	if (!outputOK || len(rawTargets) == 0) && rpaDesignerClickCollectRecoverFromContext(execConfig) {
+		recoveredTargets := rpaDesignerRecoverClickTargetsFromRunContext(execConfig, runCtx, poolID)
+		if len(recoveredTargets) > 0 {
+			if output == nil {
+				output = map[string]interface{}{}
+			}
+			output["ok"] = true
+			output["recoveredFromContext"] = true
+			output["recoverySource"] = "run-context-rows"
+			output["recoveredTargetCount"] = len(recoveredTargets)
+			if !outputOK && outputError != "" {
+				output["fallbackError"] = outputError
+			}
+			rawTargets = recoveredTargets
+			outputOK = true
+		}
+	}
+	if !outputOK {
+		if !rpaDesignerClickCollectAllowEmpty(execConfig) {
+			return nil, fmt.Errorf("%s", outputError)
+		}
+		output = rpaDesignerClickCollectEmptyOutput(execConfig, output, outputError)
+		rawTargets = []map[string]interface{}{}
+		outputOK = true
+	}
+	if len(rawTargets) == 0 && !rpaDesignerClickCollectAllowEmpty(execConfig) {
 		return nil, fmt.Errorf("%s", rpaDesignerOutputError(output, "采集点击对象失败"))
 	}
-	poolID := rpaDesignerClickPoolID(node, node.Config)
-	rawTargets := rpaDesignerClickTargetsFromAny(output["clickTargets"])
 	if rpaDesignerConfigBool(node.Config, "resetPoolOnStart", false) {
 		pools := rpaDesignerClickTargetPools(runCtx)
 		pools[poolID] = map[string]interface{}{
@@ -5570,6 +5637,181 @@ func rpaDesignerClickCollectItemSelectorIsPlaceholder(selector string) bool {
 		return true
 	}
 	return strings.Contains(normalized, ".rpa-list-item")
+}
+
+func rpaDesignerClickCollectRecoverFromContext(config map[string]any) bool {
+	return rpaDesignerConfigBool(config, "recoverTargetsFromContext", true)
+}
+
+func rpaDesignerClickCollectAllowEmpty(config map[string]any) bool {
+	strategy := strings.ToLower(strings.TrimSpace(firstNonEmptyString(config["emptyTargetStrategy"], config["noTargetStrategy"], config["emptyTargets"])))
+	switch strategy {
+	case "fail", "stop", "error":
+		return false
+	case "continue", "skip", "ignore", "empty-ok", "empty_ok":
+		return true
+	}
+	return rpaDesignerConfigBool(config, "allowEmptyTargets", true)
+}
+
+func rpaDesignerClickCollectEmptyOutput(config map[string]any, previous map[string]interface{}, previousError string) map[string]interface{} {
+	output := map[string]interface{}{}
+	for key, value := range previous {
+		output[key] = value
+	}
+	delete(output, "error")
+	output["ok"] = true
+	output["mode"] = "collect-targets"
+	output["empty"] = true
+	output["emptyTargetStrategy"] = "continue"
+	output["warning"] = strings.TrimSpace(previousError)
+	output["selector"] = strings.TrimSpace(firstNonEmptyString(config["itemSelector"], config["listItemSelector"], config["selector"]))
+	output["targetSelector"] = strings.TrimSpace(firstNonEmptyString(config["targetSelector"], config["clickTargetSelector"], config["detailTargetSelector"], "a[href]"))
+	output["count"] = 0
+	output["clickTargets"] = []interface{}{}
+	return output
+}
+
+func rpaDesignerRecoverClickTargetsFromRunContext(config map[string]any, runCtx *rpaDesignerRunContext, poolID string) []map[string]interface{} {
+	if runCtx == nil {
+		return []map[string]interface{}{}
+	}
+	maxTargets := rpaDesignerConfigInt(config, "maxTargets", 0)
+	targets := []map[string]interface{}{}
+	seen := map[string]struct{}{}
+	addRows := func(value interface{}, source string) {
+		for _, item := range anySliceFromAny(value) {
+			if maxTargets > 0 && len(targets) >= maxTargets {
+				return
+			}
+			row := rpaDesignerMapFromAny(item)
+			if len(row) == 0 {
+				continue
+			}
+			target := rpaDesignerClickTargetFromRow(row, poolID, source, len(targets)+1)
+			if len(target) == 0 {
+				continue
+			}
+			duplicate := false
+			for _, key := range rpaDesignerClickTargetDedupeKeys(target) {
+				if _, ok := seen[key]; ok {
+					duplicate = true
+					break
+				}
+			}
+			if duplicate {
+				continue
+			}
+			for _, key := range rpaDesignerClickTargetDedupeKeys(target) {
+				seen[key] = struct{}{}
+			}
+			targets = append(targets, target)
+		}
+	}
+
+	if runCtx.LastOutput != nil {
+		addRows(runCtx.LastOutput["rows"], "last-output.rows")
+		for _, rawCapture := range anySliceFromAny(runCtx.LastOutput["captures"]) {
+			capture := rpaDesignerMapFromAny(rawCapture)
+			addRows(capture["rows"], "last-output.captures")
+		}
+		if linked := anyMapFromAny(runCtx.LastOutput["linkedGetContent"]); len(linked) > 0 {
+			addRows(linked["rows"], "last-output.linked-get-content")
+		}
+	}
+	if runCtx.Variables != nil {
+		addRows(runCtx.Variables["__table"], "variable:__table")
+		for key, value := range runCtx.Variables {
+			if maxTargets > 0 && len(targets) >= maxTargets {
+				break
+			}
+			if strings.HasPrefix(key, "__") {
+				continue
+			}
+			addRows(value, "variable:"+key)
+		}
+	}
+	return targets
+}
+
+func rpaDesignerClickTargetFromRow(row map[string]interface{}, poolID string, source string, index int) map[string]interface{} {
+	href := rpaDesignerClickTargetURLFromRow(row)
+	if strings.TrimSpace(href) == "" {
+		return map[string]interface{}{}
+	}
+	target := map[string]interface{}{
+		"rowIndex":       index,
+		"href":           href,
+		"detailUrl":      href,
+		"poolId":         poolID,
+		"status":         "pending",
+		"source":         source,
+		"recovered":      true,
+		"recoverySource": source,
+	}
+	for _, pair := range []struct {
+		key   string
+		value string
+	}{
+		{"title", firstNonEmptyString(row["title"], row["text"], row["商品名"], row["标题"], row["名称"], row["key"])},
+		{"text", firstNonEmptyString(row["text"], row["title"], row["商品名"], row["标题"], row["名称"], row["key"])},
+		{"price", firstNonEmptyString(row["price"], row["价格"], row["列表价格"], row["key2"])},
+		{"sales", firstNonEmptyString(row["sales"], row["销量"], row["月销量"], row["key3"])},
+		{"shop", firstNonEmptyString(row["shop"], row["店铺"], row["店铺名"])},
+	} {
+		if strings.TrimSpace(pair.value) != "" {
+			target[pair.key] = pair.value
+		}
+	}
+	if normalized := rpaDesignerNormalizeClickTargetURL(href); normalized != "" {
+		target["normalizedUrl"] = normalized
+	}
+	if itemID := rpaDesignerClickTargetItemID(href); itemID != "" {
+		target["itemId"] = itemID
+	}
+	if skuID := rpaDesignerURLQueryValue(href, "skuId"); skuID != "" {
+		target["skuId"] = skuID
+	}
+	return target
+}
+
+func rpaDesignerClickTargetURLFromRow(row map[string]interface{}) string {
+	for _, key := range []string{
+		"detailUrl", "normalizedUrl", "href", "url", "directUrl", "link", "linkUrl", "targetUrl",
+		"详情链接", "商品链接", "链接", "详情页", "详情页URL", "商品URL",
+	} {
+		if href := rpaDesignerNormalizeRowURL(row[key]); href != "" {
+			return href
+		}
+	}
+	for key, value := range row {
+		normalizedKey := strings.ToLower(strings.TrimSpace(key))
+		if !(strings.Contains(normalizedKey, "url") || strings.Contains(normalizedKey, "href") || strings.Contains(normalizedKey, "link") || strings.Contains(normalizedKey, "链接") || strings.Contains(normalizedKey, "详情")) {
+			continue
+		}
+		if href := rpaDesignerNormalizeRowURL(value); href != "" {
+			return href
+		}
+	}
+	return ""
+}
+
+func rpaDesignerNormalizeRowURL(value interface{}) string {
+	text := strings.TrimSpace(stringFromAny(value))
+	if text == "" {
+		return ""
+	}
+	if strings.HasPrefix(text, "//") {
+		text = "https:" + text
+	}
+	if !strings.Contains(text, "://") {
+		return ""
+	}
+	parsed, err := url.Parse(text)
+	if err != nil || strings.TrimSpace(parsed.Hostname()) == "" {
+		return ""
+	}
+	return text
 }
 
 func (a *App) rpaDesignerRunClickLoopTargets(ctx context.Context, session *rpaDesignerTargetSession, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
@@ -5952,6 +6194,28 @@ func rpaDesignerNormalizeClickTarget(target map[string]interface{}, poolID strin
 	return out
 }
 
+func rpaDesignerAttachSingleClickURLMetadata(output map[string]interface{}) {
+	href := strings.TrimSpace(firstNonEmptyString(output["href"], output["detailUrl"], output["url"], output["directUrl"]))
+	if href == "" {
+		return
+	}
+	output["href"] = href
+	output["detailUrl"] = href
+	if normalized := rpaDesignerNormalizeClickTargetURL(href); normalized != "" {
+		output["normalizedUrl"] = normalized
+	}
+	if strings.TrimSpace(stringFromAny(output["itemId"])) == "" {
+		if itemID := rpaDesignerClickTargetItemID(href); itemID != "" {
+			output["itemId"] = itemID
+		}
+	}
+	if strings.TrimSpace(stringFromAny(output["skuId"])) == "" {
+		if skuID := rpaDesignerURLQueryValue(href, "skuId"); skuID != "" {
+			output["skuId"] = skuID
+		}
+	}
+}
+
 func rpaDesignerClickTargetItemID(href string) string {
 	for _, key := range []string{"id", "item_id", "itemId", "goods_id", "goodsId", "offer_id", "offerId"} {
 		if itemID := rpaDesignerURLQueryValue(href, key); itemID != "" {
@@ -6018,7 +6282,7 @@ func rpaDesignerNormalizeClickTargetURL(raw string) string {
 	}
 	query := parsed.Query()
 	keep := url.Values{}
-	for _, key := range []string{"id", "skuId"} {
+	for _, key := range []string{"id", "skuId", "item_id", "itemId", "goods_id", "goodsId", "offer_id", "offerId"} {
 		if value := strings.TrimSpace(query.Get(key)); value != "" {
 			keep.Set(key, value)
 		}
@@ -6093,13 +6357,11 @@ func (a *App) rpaDesignerRunGetText(ctx context.Context, session *rpaDesignerTar
 		table := rpaDesignerRunTable(runCtx)
 		tableTouched := false
 		for index, listConfig := range listCaptures {
-			itemSelector := strings.TrimSpace(stringFromAny(listConfig["itemSelector"]))
-			itemFindBy := strings.TrimSpace(stringFromAny(listConfig["itemFindBy"]))
-			if itemFindBy == "" {
-				itemFindBy = rpaDesignerConfigString(execConfig, "findBy", "cssSelector")
-			}
-			if err := rpaDesignerWaitResolvedSelector(ctx, session.DebugPort, target, execConfig, itemSelector, itemFindBy, true); err != nil {
-				return nil, err
+			waitSelector, waitFindBy := rpaDesignerListCaptureWaitSelector(listConfig, execConfig)
+			if waitSelector != "" {
+				if err := rpaDesignerWaitResolvedSelector(ctx, session.DebugPort, target, execConfig, waitSelector, waitFindBy, true); err != nil {
+					return nil, err
+				}
 			}
 			captureExecConfig := cloneAnyMap(execConfig)
 			captureExecConfig["listCapture"] = listConfig
@@ -6221,7 +6483,7 @@ func (a *App) rpaDesignerRunGetTextDetailFields(ctx context.Context, session *rp
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	value, err := rpaDesignerEvaluateValueOnTarget(session.DebugPort, target, rpaDesignerDetailFieldsExpression(config), true)
+	value, err := rpaDesignerEvaluateValueOnTargetWithTimeout(session.DebugPort, target, rpaDesignerDetailFieldsExpression(config), true, rpaDesignerDetailFieldsCommandTimeout(config))
 	if err != nil {
 		return nil, err
 	}
@@ -6271,7 +6533,7 @@ func (a *App) rpaDesignerRunGetTextDynamicCapture(ctx context.Context, session *
 	if !rpaDesignerOutputOK(output) {
 		return nil, fmt.Errorf("%s", rpaDesignerOutputError(output, "联动采集失败"))
 	}
-	rows := rpaDesignerRowsFromAny(output["rows"])
+	rows := rpaDesignerApplyDynamicCaptureDiagnostics(output, config)
 	details := anyMapFromAny(runCtxValue(runCtx, "__lastDetail"))
 	currentTarget := rpaDesignerCurrentClickTarget(runCtx)
 	rows = rpaDesignerMergeDynamicRows(rows, currentTarget, details)
@@ -6302,6 +6564,247 @@ func (a *App) rpaDesignerRunGetTextDynamicCapture(ctx context.Context, session *
 		output["tableRows"] = len(table)
 	}
 	return rpaDesignerAttachFrameAwareOutput(output, meta), nil
+}
+
+func rpaDesignerApplyDynamicCaptureDiagnostics(output map[string]interface{}, config map[string]any) []map[string]interface{} {
+	rows := rpaDesignerRowsFromAny(output["rows"])
+	if len(rows) == 0 {
+		return rows
+	}
+	dynamic := anyMapFromAny(config["dynamicCapture"])
+	requireChange := rpaDesignerConfigBool(dynamic, "requireChangeConfirmation", rpaDesignerConfigBool(config, "requireChangeConfirmation", false))
+	logs := rpaDesignerMapList(output["comboLogs"])
+	diagnostics := map[string]interface{}{
+		"combinationCount":     len(rows),
+		"requireChange":        requireChange,
+		"confirmedChangeCount": 0,
+		"unchangedCount":       0,
+		"timedOutChangeCount":  0,
+		"skippedChangeCount":   0,
+		"disabledCount":        0,
+		"fieldFallbackUses":    0,
+		"priceFallbackUses":    0,
+	}
+	priceSourceCounts := map[string]int{}
+	warningCount := 0
+	for index, row := range rows {
+		if row == nil {
+			continue
+		}
+		var log map[string]any
+		if index < len(logs) {
+			log = logs[index]
+		}
+		waitInfo := anyMapFromAny(log["wait"])
+		changed := boolFromAny(waitInfo["changed"])
+		skipped := boolFromAny(waitInfo["skipped"])
+		timedOut := boolFromAny(waitInfo["timedOut"])
+		mode := strings.TrimSpace(firstNonEmptyString(waitInfo["mode"], dynamic["waitForChangeMode"], config["waitForChangeMode"]))
+		if mode == "" {
+			mode = "text-change"
+		}
+		disabled := boolFromAny(row["disabled"]) || boolFromAny(log["disabled"])
+		if disabled {
+			diagnostics["disabledCount"] = intFromAny(diagnostics["disabledCount"]) + 1
+		}
+		row["__changeConfirmed"] = changed
+		row["__changeMode"] = mode
+		row["__changeSkipped"] = skipped
+		row["__changeTimedOut"] = timedOut
+		if beforeValue := rpaDesignerDynamicChangeSnapshotValue(waitInfo["before"]); beforeValue != "" {
+			row["__changeBeforeValue"] = beforeValue
+		}
+		if afterValue := rpaDesignerDynamicChangeSnapshotValue(waitInfo["after"]); afterValue != "" {
+			row["__changeAfterValue"] = afterValue
+		}
+		if changed {
+			diagnostics["confirmedChangeCount"] = intFromAny(diagnostics["confirmedChangeCount"]) + 1
+		} else if skipped {
+			diagnostics["skippedChangeCount"] = intFromAny(diagnostics["skippedChangeCount"]) + 1
+		} else if !disabled {
+			diagnostics["unchangedCount"] = intFromAny(diagnostics["unchangedCount"]) + 1
+		}
+		if timedOut {
+			diagnostics["timedOutChangeCount"] = intFromAny(diagnostics["timedOutChangeCount"]) + 1
+		}
+		if requireChange && !changed && !disabled && strings.TrimSpace(firstNonEmptyString(row["__actionError"])) == "" {
+			warning := rpaDesignerDynamicChangeWarning(mode, skipped, timedOut)
+			row["__changeWarning"] = warning
+			warningCount++
+		}
+
+		fieldSources := []map[string]interface{}{}
+		for _, field := range rpaDesignerMapList(log["fields"]) {
+			name := strings.TrimSpace(firstNonEmptyString(field["name"], field["dataColumn"], field["key"]))
+			matchedSelector := strings.TrimSpace(firstNonEmptyString(field["matchedSelector"], field["selector"]))
+			fallbackUsed := boolFromAny(field["fallbackUsed"])
+			fallbackIndex := intFromAnyWithDefault(field["fallbackIndex"], -1)
+			targetCount := intFromAny(field["targetCount"])
+			source := map[string]interface{}{
+				"name":            name,
+				"matchedSelector": matchedSelector,
+				"matchedFindBy":   firstNonEmptyString(field["matchedFindBy"], field["findBy"]),
+				"fallbackUsed":    fallbackUsed,
+				"fallbackIndex":   fallbackIndex,
+				"targetCount":     targetCount,
+			}
+			fieldSources = append(fieldSources, source)
+			if fallbackUsed {
+				diagnostics["fieldFallbackUses"] = intFromAny(diagnostics["fieldFallbackUses"]) + 1
+			}
+			if rpaDesignerDynamicFieldLooksLikePrice(name) {
+				row["__priceSourceField"] = name
+				row["__priceSourceSelector"] = matchedSelector
+				row["__priceSourceFallbackUsed"] = fallbackUsed
+				row["__priceSourceFallbackIndex"] = fallbackIndex
+				row["__priceSourceTargetCount"] = targetCount
+				if fallbackUsed {
+					diagnostics["priceFallbackUses"] = intFromAny(diagnostics["priceFallbackUses"]) + 1
+				}
+				if matchedSelector != "" {
+					priceSourceCounts[matchedSelector]++
+				}
+			}
+		}
+		if len(fieldSources) > 0 {
+			row["__fieldSources"] = fieldSources
+		}
+	}
+	diagnostics["warningCount"] = warningCount
+	diagnostics["priceSourceSelectors"] = rpaDesignerDynamicPriceSourceSummary(priceSourceCounts)
+	output["dynamicDiagnostics"] = diagnostics
+	output["rows"] = rows
+	output["skus"] = rows
+	if requireChange && warningCount > 0 {
+		rpaDesignerAppendOutputWarning(output, fmt.Sprintf("有 %d 个规格组合未确认价格/库存变化，请检查变化检测选择器、等待时间或规格按钮 selector", warningCount))
+	}
+	return rows
+}
+
+func rpaDesignerDynamicChangeSnapshotValue(value any) string {
+	snapshot := anyMapFromAny(value)
+	if len(snapshot) == 0 {
+		return ""
+	}
+	text := strings.TrimSpace(rpaDesignerConditionComparableString(snapshot["value"]))
+	if text == "" {
+		text = strings.TrimSpace(firstNonEmptyString(snapshot["url"]))
+	}
+	if text == "" {
+		return ""
+	}
+	return rpaDesignerTruncate(text, 240)
+}
+
+func rpaDesignerDynamicChangeWarning(mode string, skipped bool, timedOut bool) string {
+	mode = strings.TrimSpace(mode)
+	if skipped {
+		return "规格点击后未执行变化检测；请配置价格/库存变化选择器，或改用固定等待并关闭要求确认变化"
+	}
+	if timedOut {
+		return "规格点击后等待变化超时；请增加等待变化超时，或检查价格/库存变化选择器"
+	}
+	if mode == "" {
+		mode = "text-change"
+	}
+	return "规格点击后未检测到变化；请检查变化检测方式 " + mode + "、选择器和点击目标是否正确"
+}
+
+func rpaDesignerDynamicFieldLooksLikePrice(name string) bool {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "" {
+		return false
+	}
+	for _, token := range []string{"价格", "售价", "现价", "金额", "券后", "到手价", "price", "amount"} {
+		if strings.Contains(name, strings.ToLower(token)) {
+			return true
+		}
+	}
+	return false
+}
+
+func rpaDesignerDynamicPriceSourceSummary(counts map[string]int) []map[string]interface{} {
+	if len(counts) == 0 {
+		return []map[string]interface{}{}
+	}
+	keys := make([]string, 0, len(counts))
+	for key := range counts {
+		keys = append(keys, key)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if counts[keys[i]] == counts[keys[j]] {
+			return keys[i] < keys[j]
+		}
+		return counts[keys[i]] > counts[keys[j]]
+	})
+	out := make([]map[string]interface{}, 0, len(keys))
+	for _, key := range keys {
+		out = append(out, map[string]interface{}{"selector": key, "count": counts[key]})
+	}
+	return out
+}
+
+func rpaDesignerAppendOutputWarning(output map[string]interface{}, warning string) {
+	warning = strings.TrimSpace(warning)
+	if output == nil || warning == "" {
+		return
+	}
+	for _, existing := range anySliceFromAny(output["warnings"]) {
+		if strings.TrimSpace(rpaDesignerConditionComparableString(existing)) == warning {
+			return
+		}
+	}
+	warnings := anySliceFromAny(output["warnings"])
+	warnings = append(warnings, warning)
+	output["warnings"] = warnings
+	if strings.TrimSpace(firstNonEmptyString(output["warning"])) == "" {
+		output["warning"] = warning
+	}
+}
+
+func rpaDesignerDetailFieldsCommandTimeout(config map[string]any) time.Duration {
+	fields := rpaDesignerDetailFieldConfigs(config)
+	if len(fields) == 0 {
+		return cdpPooledCommandTimeout
+	}
+	explicitTimeoutMS := rpaDesignerConfigInt(config, "detailFieldsTimeoutMs", 0)
+	if explicitTimeoutMS > 0 {
+		return time.Duration(explicitTimeoutMS) * time.Millisecond
+	}
+	defaultFieldTimeoutMS := rpaDesignerConfigInt(config, "detailFieldWaitTimeoutMs", rpaDesignerConfigInt(config, "waitSelectorTimeout", 5000))
+	if defaultFieldTimeoutMS <= 0 {
+		defaultFieldTimeoutMS = 5000
+	}
+	waitingFields := 0
+	for _, field := range fields {
+		if rpaDesignerDetailFieldShouldWait(field, config) {
+			waitingFields++
+		}
+	}
+	if waitingFields == 0 {
+		return cdpPooledCommandTimeout
+	}
+	timeoutMS := waitingFields*defaultFieldTimeoutMS + 10000
+	if timeoutMS < 15000 {
+		timeoutMS = 15000
+	}
+	return time.Duration(timeoutMS) * time.Millisecond
+}
+
+func rpaDesignerDetailFieldShouldWait(field map[string]any, config map[string]any) bool {
+	if value, ok := field["waitForSelector"]; ok {
+		return boolFromAny(value)
+	}
+	if value, ok := field["waitForField"]; ok {
+		return boolFromAny(value)
+	}
+	if value, ok := config["waitForDetailFields"]; ok && !boolFromAny(value) {
+		return false
+	}
+	if boolFromAny(config["waitForDetailFields"]) || boolFromAny(config["waitForSelector"]) {
+		return true
+	}
+	return boolFromAny(field["required"])
 }
 
 func rpaDesignerDynamicCaptureCommandTimeout(config map[string]any) time.Duration {
@@ -6360,9 +6863,10 @@ func rpaDesignerBuildDetailResult(runCtx *rpaDesignerRunContext, details map[str
 		"details": details,
 		"skus":    skus,
 	}
-	for _, key := range []string{"itemId", "skuId", "detailUrl", "href", "title", "text", "rowIndex"} {
+	rpaDesignerApplyClickTargetAliases(result, currentTarget)
+	for _, key := range []string{"itemId", "skuId", "detailUrl", "href", "normalizedUrl", "title", "text", "rowIndex", "price", "sales", "shop", "listTitle", "listPrice", "listSales", "listShop"} {
 		if value := currentTarget[key]; value != nil && strings.TrimSpace(rpaDesignerConditionComparableString(value)) != "" {
-			result[key] = value
+			rpaDesignerAssignIfMissing(result, key, value)
 		}
 	}
 	return result
@@ -6385,6 +6889,7 @@ func rpaDesignerMergeDynamicRows(rows []map[string]interface{}, currentTarget ma
 	out := make([]map[string]interface{}, 0, len(rows))
 	for _, row := range rows {
 		merged := map[string]interface{}{}
+		rpaDesignerApplyClickTargetAliases(merged, currentTarget)
 		for key, value := range currentTarget {
 			switch key {
 			case "text":
@@ -6408,6 +6913,28 @@ func rpaDesignerMergeDynamicRows(rows []map[string]interface{}, currentTarget ma
 		out = append(out, merged)
 	}
 	return out
+}
+
+func rpaDesignerApplyClickTargetAliases(row map[string]interface{}, target map[string]interface{}) {
+	if row == nil || len(target) == 0 {
+		return
+	}
+	for key, value := range target {
+		switch strings.TrimSpace(key) {
+		case "text", "title", "name", "商品名", "标题", "名称", "key":
+			rpaDesignerAssignIfMissing(row, "listTitle", value)
+		case "href", "url", "normalizedUrl", "detailUrl", "directUrl", "link", "linkUrl", "targetUrl", "详情链接", "商品链接", "链接", "详情页", "详情页URL", "商品URL":
+			rpaDesignerAssignIfMissing(row, "detailUrl", value)
+		case "rowIndex", "sourceRowIndex":
+			rpaDesignerAssignIfMissing(row, "sourceRowIndex", value)
+		case "price", "listPrice", "列表价格", "列表价", "key2":
+			rpaDesignerAssignIfMissing(row, "listPrice", value)
+		case "sales", "listSales", "销量", "月销量", "成交量", "key3":
+			rpaDesignerAssignIfMissing(row, "listSales", value)
+		case "shop", "listShop", "店铺", "店铺名", "卖家":
+			rpaDesignerAssignIfMissing(row, "listShop", value)
+		}
+	}
 }
 
 func rpaDesignerAssignIfMissing(row map[string]interface{}, key string, value interface{}) {
@@ -6435,13 +6962,11 @@ func (a *App) rpaDesignerCaptureGetContentSnapshot(ctx context.Context, session 
 		captureOutputs := []map[string]interface{}{}
 		allRows := []map[string]interface{}{}
 		for index, listConfig := range listCaptures {
-			itemSelector := strings.TrimSpace(stringFromAny(listConfig["itemSelector"]))
-			itemFindBy := strings.TrimSpace(stringFromAny(listConfig["itemFindBy"]))
-			if itemFindBy == "" {
-				itemFindBy = rpaDesignerConfigString(execConfig, "findBy", "cssSelector")
-			}
-			if err := rpaDesignerWaitResolvedSelector(ctx, session.DebugPort, target, execConfig, itemSelector, itemFindBy, true); err != nil {
-				return nil, err
+			waitSelector, waitFindBy := rpaDesignerListCaptureWaitSelector(listConfig, execConfig)
+			if waitSelector != "" {
+				if err := rpaDesignerWaitResolvedSelector(ctx, session.DebugPort, target, execConfig, waitSelector, waitFindBy, true); err != nil {
+					return nil, err
+				}
 			}
 			captureExecConfig := cloneAnyMap(execConfig)
 			captureExecConfig["listCapture"] = listConfig
@@ -6851,11 +7376,38 @@ func (a *App) rpaDesignerCaptureClickTargetsSnapshot(ctx context.Context, sessio
 		return nil, err
 	}
 	output := rpaDesignerMapFromAny(value)
-	if !rpaDesignerOutputOK(output) {
-		return nil, fmt.Errorf("%s", rpaDesignerOutputError(output, "采集点击对象失败"))
-	}
 	node := rpaDesignerWorkflowNode{ID: linkedNodeID, Type: "event-click", Config: linkedConfig}
 	poolID := rpaDesignerClickPoolID(node, linkedConfig)
+	outputOK := rpaDesignerOutputOK(output)
+	outputError := rpaDesignerOutputError(output, "采集点击对象失败")
+	rawTargets := []map[string]interface{}{}
+	if outputOK {
+		rawTargets = rpaDesignerClickTargetsFromAny(output["clickTargets"])
+	}
+	if (!outputOK || len(rawTargets) == 0) && rpaDesignerClickCollectRecoverFromContext(execConfig) {
+		recoveredTargets := rpaDesignerRecoverClickTargetsFromRunContext(execConfig, runCtx, poolID)
+		if len(recoveredTargets) > 0 {
+			if output == nil {
+				output = map[string]interface{}{}
+			}
+			output["ok"] = true
+			output["recoveredFromContext"] = true
+			output["recoverySource"] = "run-context-rows"
+			output["recoveredTargetCount"] = len(recoveredTargets)
+			if !outputOK && outputError != "" {
+				output["fallbackError"] = outputError
+			}
+			rawTargets = recoveredTargets
+			outputOK = true
+		}
+	}
+	if !outputOK {
+		if !rpaDesignerClickCollectAllowEmpty(execConfig) {
+			return nil, fmt.Errorf("%s", outputError)
+		}
+		output = rpaDesignerClickCollectEmptyOutput(execConfig, output, outputError)
+		rawTargets = []map[string]interface{}{}
+	}
 	if allowReset && rpaDesignerConfigBool(linkedConfig, "resetPoolOnStart", false) {
 		pools := rpaDesignerClickTargetPools(runCtx)
 		pools[poolID] = map[string]interface{}{
@@ -6865,7 +7417,6 @@ func (a *App) rpaDesignerCaptureClickTargetsSnapshot(ctx context.Context, sessio
 			"targets":      []interface{}{},
 		}
 	}
-	rawTargets := rpaDesignerClickTargetsFromAny(output["clickTargets"])
 	pool, newCount, duplicateCount := rpaDesignerMergeClickTargets(runCtx, poolID, linkedNodeID, rawTargets)
 	output["mode"] = "collect-targets"
 	output["poolId"] = poolID
@@ -7832,6 +8383,31 @@ func rpaDesignerSaveHTTPDataToTable(runCtx *rpaDesignerRunContext, column string
 
 func rpaDesignerListCaptureEnabled(config map[string]any) bool {
 	return len(rpaDesignerListCaptureConfigs(config)) > 0
+}
+
+func rpaDesignerListCaptureWaitSelector(listCapture map[string]any, execConfig map[string]any) (string, string) {
+	itemSelector := strings.TrimSpace(stringFromAny(listCapture["itemSelector"]))
+	itemFindBy := strings.TrimSpace(stringFromAny(listCapture["itemFindBy"]))
+	if itemFindBy == "" {
+		itemFindBy = rpaDesignerConfigString(execConfig, "findBy", "cssSelector")
+	}
+	if itemSelector != "" && !rpaDesignerClickCollectItemSelectorIsPlaceholder(itemSelector) {
+		return itemSelector, itemFindBy
+	}
+	for _, rawField := range anySliceFromAny(listCapture["fields"]) {
+		field := rpaDesignerMapFromAny(rawField)
+		selector := strings.TrimSpace(firstNonEmptyString(field["relativeSelector"], field["selector"]))
+		if selector == "" || selector == ":scope" {
+			continue
+		}
+		findBy := strings.TrimSpace(firstNonEmptyString(field["findBy"], itemFindBy, "cssSelector"))
+		return selector, findBy
+	}
+	fallbackSelector := strings.TrimSpace(firstNonEmptyString(listCapture["fallbackItemSelector"], execConfig["fallbackItemSelector"], execConfig["selector"]))
+	if fallbackSelector != "" && !rpaDesignerClickCollectItemSelectorIsPlaceholder(fallbackSelector) {
+		return fallbackSelector, itemFindBy
+	}
+	return "", itemFindBy
 }
 
 func rpaDesignerListCaptureConfigs(config map[string]any) []map[string]any {
@@ -9824,6 +10400,7 @@ func rpaDesignerNormalizeDetailResult(value interface{}) map[string]interface{} 
 	}
 	product := map[string]interface{}{}
 	if target := anyMapFromAny(raw["target"]); len(target) > 0 {
+		rpaDesignerApplyClickTargetAliases(product, target)
 		for key, item := range target {
 			switch key {
 			case "text", "title":
@@ -12145,7 +12722,53 @@ func rpaDesignerClickExpression(config map[string]any) string {
 	return fmt.Sprintf(`(() => {
   const cfg = %s;
   %s
-  const directUrl = String(cfg.directUrl || cfg.href || cfg.detailUrl || "").trim();
+  const sourceUrl = String(location.href || "");
+  const directUrlRaw = String(cfg.directUrl || cfg.href || cfg.detailUrl || "").trim();
+  function absoluteUrl(raw) {
+    raw = String(raw || "").trim();
+    if (!raw) return "";
+    try { return new URL(raw, sourceUrl || location.href).href; } catch (_) { return raw; }
+  }
+  function normalizedClickUrl(raw) {
+    raw = absoluteUrl(raw);
+    if (!raw) return "";
+    try {
+      const parsed = new URL(raw, sourceUrl || location.href);
+      const keep = new URLSearchParams();
+      ["id", "skuId", "item_id", "itemId", "goods_id", "goodsId", "offer_id", "offerId"].forEach(key => {
+        const value = parsed.searchParams.get(key);
+        if (value) keep.set(key, value);
+      });
+      parsed.search = keep.toString();
+      parsed.hash = "";
+      return parsed.href;
+    } catch (_) {
+      return raw;
+    }
+  }
+  function queryParam(raw, key) {
+    try { return new URL(absoluteUrl(raw), sourceUrl || location.href).searchParams.get(key) || ""; } catch (_) { return ""; }
+  }
+  function itemIdFromUrl(raw) {
+    for (const key of ["id", "item_id", "itemId", "goods_id", "goodsId", "offer_id", "offerId"]) {
+      const value = queryParam(raw, key);
+      if (value) return value;
+    }
+    try {
+      const parsed = new URL(absoluteUrl(raw), sourceUrl || location.href);
+      const host = parsed.hostname.toLowerCase();
+      const path = parsed.pathname;
+      if (host.endsWith("item.jd.com")) {
+        const match = /\/(\d+)\.html(?:$|[?#])?/.exec(path);
+        if (match) return match[1];
+      }
+      if (host.endsWith("detail.1688.com")) {
+        const match = /\/offer\/(\d+)/.exec(path);
+        if (match) return match[1];
+      }
+    } catch (_) {}
+    return "";
+  }
   function findClickElement() {
     const primary = findOne(cfg);
     if (primary) return { el: primary, source: "primary", selector: cfg.selector || "" };
@@ -12174,20 +12797,24 @@ func rpaDesignerClickExpression(config map[string]any) string {
   }
   const resolved = findClickElement();
   const el = resolved.el;
+  const directUrl = absoluteUrl(directUrlRaw);
   if (!el && directUrl) {
     if (cfg.openInNewTab) window.open(directUrl, "_blank");
     else window.location.href = directUrl;
-    return { ok: true, selector: cfg.selector || "", tagName: "", text: "", href: directUrl, directUrl, fallbackUsed: true, clickSource: "direct-url" };
+    return { ok: true, selector: cfg.selector || "", tagName: "", text: "", href: directUrl, detailUrl: directUrl, normalizedUrl: normalizedClickUrl(directUrl), itemId: itemIdFromUrl(directUrl), skuId: queryParam(directUrl, "skuId"), directUrl, sourceUrl, fallbackUsed: true, clickSource: "direct-url" };
   }
   if (!el) return { ok: false, error: "未找到元素", selector: cfg.selector || "" };
   try { el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" }); } catch (_) {}
-  const href = el.href || el.getAttribute && el.getAttribute("href") || directUrl || "";
+  const rawHref = el.href || el.getAttribute && el.getAttribute("href") || directUrlRaw || "";
+  const href = absoluteUrl(rawHref);
   if (cfg.openInNewTab && href) {
     window.open(href, "_blank");
   } else {
-    el.click();
+    const clickResult = rpaDesignerRealisticClick(el);
+    if (!clickResult.ok) return { ok: false, error: clickResult.error || "点击元素失败", selector: resolved.selector || cfg.selector || "", clickResult };
+    return { ok: true, selector: resolved.selector || cfg.selector || "", tagName: tagName(el), text: textOf(el), href, detailUrl: href, normalizedUrl: normalizedClickUrl(href), itemId: itemIdFromUrl(href), skuId: queryParam(href, "skuId"), sourceUrl, fallbackUsed: resolved.source !== "primary", clickSource: resolved.source || "primary", clickMethod: clickResult.method, clickPoint: clickResult.point };
   }
-  return { ok: true, selector: resolved.selector || cfg.selector || "", tagName: tagName(el), text: textOf(el), href, fallbackUsed: resolved.source !== "primary", clickSource: resolved.source || "primary" };
+  return { ok: true, selector: resolved.selector || cfg.selector || "", tagName: tagName(el), text: textOf(el), href, detailUrl: href, normalizedUrl: normalizedClickUrl(href), itemId: itemIdFromUrl(href), skuId: queryParam(href, "skuId"), sourceUrl, fallbackUsed: resolved.source !== "primary", clickSource: resolved.source || "primary", clickMethod: "window-open" };
 })()`, rpaDesignerJSONLiteral(config), rpaDesignerDOMHelpersScript())
 }
 
@@ -12528,19 +13155,73 @@ func rpaDesignerContentCaptureHelpersScript() string {
     if (source === "html") return ["html"];
     return ["text"];
   }
+  function fieldSelectorCandidates(field) {
+    const out = [];
+    const seen = new Set();
+    function push(selector, findBy, source, fallbackIndex) {
+      selector = String(selector || "").trim();
+      findBy = String(findBy || field.findBy || cfg.findBy || "cssSelector");
+      const key = findBy + "\n" + selector;
+      if (!selector || seen.has(key)) return;
+      seen.add(key);
+      out.push({ selector, findBy, source, fallbackIndex });
+    }
+    push(field.selector || field.relativeSelector || "", field.findBy, "primary", -1);
+    const rawFallbacks = [];
+    if (Array.isArray(field.fallbackSelectors)) rawFallbacks.push(...field.fallbackSelectors);
+    if (Array.isArray(field.alternativeSelectors)) rawFallbacks.push(...field.alternativeSelectors);
+    const fallbackText = String(field.fallbackSelector || field.alternativeSelector || "").trim();
+    if (fallbackText) fallbackText.split(/\r\n|\r|\n/).map(item => item.trim()).filter(Boolean).forEach(item => rawFallbacks.push(item));
+    rawFallbacks.forEach((item, index) => {
+      if (typeof item === "string") {
+        push(item, field.findBy, "fallback", index);
+      } else if (item && typeof item === "object") {
+        push(item.selector || item.relativeSelector || item.value || "", item.findBy || field.findBy, "fallback", index);
+      }
+    });
+    return out;
+  }
   function queryFieldTargets(field, multipleTargets, root) {
-    const selector = String(field.selector || field.relativeSelector || "").trim();
-    const findBy = String(field.findBy || cfg.findBy || "cssSelector");
+    const candidates = fieldSelectorCandidates(field);
+    const selector = candidates.length ? candidates[0].selector : "";
+    const findBy = candidates.length ? candidates[0].findBy : String(field.findBy || cfg.findBy || "cssSelector");
     const doc = root && root.ownerDocument ? root.ownerDocument : document;
     if (!selector || selector === ":scope") {
       const scope = root && root.nodeType === 1 ? root : (document.documentElement || document.body);
+      field.__lastFieldSelectorMetadata = {
+        selector: selector || ":scope",
+        findBy,
+        source: "scope",
+        fallbackUsed: false,
+        fallbackIndex: -1,
+        targetCount: scope ? 1 : 0,
+        triedSelectors: candidates
+      };
       return scope ? [scope] : [];
     }
     const queryRoot = root || document;
-    const found = multipleTargets
-      ? queryAllInRoot(queryRoot, doc, selector, findBy)
-      : [queryOneInRoot(queryRoot, doc, selector, findBy)].filter(Boolean);
-    return found;
+    let lastMeta = null;
+    for (const candidate of candidates) {
+      const found = multipleTargets
+        ? queryAllInRoot(queryRoot, doc, candidate.selector, candidate.findBy)
+        : [queryOneInRoot(queryRoot, doc, candidate.selector, candidate.findBy)].filter(Boolean);
+      const meta = {
+        selector: candidate.selector,
+        findBy: candidate.findBy,
+        source: candidate.source,
+        fallbackUsed: candidate.source !== "primary",
+        fallbackIndex: candidate.fallbackIndex,
+        targetCount: found.length,
+        triedSelectors: candidates
+      };
+      if (found.length) {
+        field.__lastFieldSelectorMetadata = meta;
+        return found;
+      }
+      lastMeta = meta;
+    }
+    field.__lastFieldSelectorMetadata = lastMeta || { selector, findBy, source: "primary", fallbackUsed: false, fallbackIndex: -1, targetCount: 0, triedSelectors: candidates };
+    return [];
   }
   function attributeTargetsForValue(baseTargets, field, valueType, multipleTargets) {
     const parts = childValueTypeParts(valueType);
@@ -12611,6 +13292,11 @@ func rpaDesignerContentCaptureHelpersScript() string {
         name,
         selector: field.selector || field.relativeSelector || "",
         findBy: field.findBy || cfg.findBy || "cssSelector",
+        matchedSelector: (field.__lastFieldSelectorMetadata && field.__lastFieldSelectorMetadata.selector) || "",
+        matchedFindBy: (field.__lastFieldSelectorMetadata && field.__lastFieldSelectorMetadata.findBy) || "",
+        fallbackUsed: Boolean(field.__lastFieldSelectorMetadata && field.__lastFieldSelectorMetadata.fallbackUsed),
+        fallbackIndex: field.__lastFieldSelectorMetadata ? field.__lastFieldSelectorMetadata.fallbackIndex : -1,
+        targetCount: field.__lastFieldSelectorMetadata ? field.__lastFieldSelectorMetadata.targetCount : 0,
         source: field.source || field.type || "text",
         attributeName: field.attributeName || field.attribute || "",
         elementValue: field.elementValue || field.valueType || "",
@@ -12624,20 +13310,355 @@ func rpaDesignerContentCaptureHelpersScript() string {
 `
 }
 
-func rpaDesignerDetailFieldsExpression(config map[string]any) string {
+func rpaDesignerDynamicCapturePreviewExpression(config map[string]any) string {
 	return fmt.Sprintf(`(() => {
+  const cfg = %s;
+  %s
+  %s
+  const dynamic = cfg.dynamicCapture || {};
+  const groups = Array.isArray(dynamic.actionGroups) ? dynamic.actionGroups.filter(group => group && group.enabled !== false) : [];
+  const captureFields = Array.isArray(dynamic.captureFields) ? dynamic.captureFields.filter(field => field && field.enabled !== false) : [];
+  const maxSamples = Math.max(1, Math.min(8, Number(dynamic.previewSampleLimit || 5)));
+  const ctx = rootContext(cfg);
+  if (!ctx.root) {
+    return { ok: false, error: ctx.error || "当前页面不可访问", pageUrl: location.href, title: document.title || "" };
+  }
+  function truncate(value, limit) {
+    value = String(value == null ? "" : value).replace(/\s+/g, " ").trim();
+    return value.length > limit ? value.slice(0, limit) + "..." : value;
+  }
+  function visible(el) {
+    if (!el || !el.getBoundingClientRect) return false;
+    const style = window.getComputedStyle ? window.getComputedStyle(el) : null;
+    if (style && (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0)) return false;
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  }
+  function optionDisabledInfo(el, group) {
+    if (!el) return { disabled: true, reason: "选项不存在", source: "missing" };
+    const disabledSelector = String(group.disabledSelector || "").trim();
+    if (disabledSelector) {
+      try {
+        if ((el.matches && el.matches(disabledSelector)) || (el.closest && el.closest(disabledSelector))) {
+          return { disabled: true, reason: "命中不可选选择器", source: "disabled-selector", selector: disabledSelector };
+        }
+      } catch (_) {}
+    }
+    if (Boolean(el.disabled)) return { disabled: true, reason: "原生 disabled", source: "native-disabled" };
+    if (el.getAttribute("aria-disabled") === "true") return { disabled: true, reason: "aria-disabled=true", source: "aria-disabled" };
+    if (el.getAttribute("disabled") != null) return { disabled: true, reason: "disabled 属性", source: "disabled-attribute" };
+    const dataDisabled = String(el.getAttribute("data-disabled") || el.getAttribute("data-disable") || el.getAttribute("data-unavailable") || "").toLowerCase();
+    if (["true", "1", "disabled", "disable", "unavailable", "soldout", "sold-out", "out-of-stock"].includes(dataDisabled)) {
+      return { disabled: true, reason: "data 不可选属性", source: "data-disabled" };
+    }
+    const dataStock = String(el.getAttribute("data-stock") || el.getAttribute("data-quantity") || "").trim();
+    if (dataStock && Number(dataStock) === 0) return { disabled: true, reason: "库存为 0", source: "data-stock" };
+    const className = typeof el.className === "string" ? el.className.toLowerCase() : String((el.className && el.className.baseVal) || "").toLowerCase();
+    const disabledClass = className.split(/\s+/).filter(Boolean).find(token => /(^|[-_])(disabled?|disable|soldout|sold-out|outofstock|out-of-stock|nostock|no-stock|unavailable|sold)([-_]|$)/i.test(token));
+    if (disabledClass) return { disabled: true, reason: "不可选 class: " + disabledClass, source: "class", className: disabledClass };
+    const title = String(el.getAttribute("title") || el.getAttribute("aria-label") || "");
+    const text = (title || textOf(el, Boolean(cfg.useTextContent))).replace(/\s+/g, " ").trim();
+    const patternText = String(group.disabledTextPattern || group.disabledTextRegex || "(售罄|缺货|无货|不可选|不可购买|已抢光|卖光|下架|out\\s*of\\s*stock|sold\\s*out|unavailable)").trim();
+    if (patternText) {
+      try {
+        if (new RegExp(patternText, "i").test(text)) return { disabled: true, reason: "不可选文本: " + text.slice(0, 40), source: "text-pattern" };
+      } catch (_) {}
+    }
+    try {
+      const style = window.getComputedStyle ? window.getComputedStyle(el) : null;
+      if (style && style.pointerEvents === "none") return { disabled: true, reason: "pointer-events:none", source: "style" };
+    } catch (_) {}
+    return { disabled: false, reason: "", source: "" };
+  }
+  function optionValue(el, group) {
+    const attr = String(group.valueAttribute || group.attributeName || "").trim();
+    if (attr) return String(el.getAttribute(attr) || "").trim();
+    const title = String(el.getAttribute("title") || el.getAttribute("aria-label") || "").trim();
+    return truncate(title || textOf(el, Boolean(cfg.useTextContent)), 120);
+  }
+  function groupRoots(group) {
+    const selector = String(group.groupSelector || "").trim();
+    if (!selector) return { roots: [ctx.root], error: "", selector: "" };
+    const findBy = String(group.groupFindBy || group.findBy || "cssSelector");
+    const roots = queryAllInRoot(ctx.root, ctx.doc, selector, findBy);
+    return { roots, error: "", selector, findBy };
+  }
+  function scanGroup(group, index) {
+    const name = String(group.name || group.key || ("规格组 " + (index + 1))).trim();
+    const key = String(group.key || group.dataColumn || group.name || ("option" + (index + 1))).trim();
+    const selector = String(group.optionSelector || group.selector || "").trim();
+    const findBy = String(group.optionFindBy || group.findBy || "cssSelector");
+    if (!selector) {
+      return { name, key, selector, findBy, rootCount: 0, optionCount: 0, visibleCount: 0, disabledCount: 0, samples: [], sampleValues: [], missing: true, warning: "未配置选项选择器" };
+    }
+    const rootResult = groupRoots(group);
+    const options = [];
+    rootResult.roots.forEach((root, rootIndex) => {
+      const doc = root && root.ownerDocument ? root.ownerDocument : document;
+      queryAllInRoot(root, doc, selector, findBy).forEach((el, optionIndex) => {
+        const isVisible = visible(el);
+        const disabledInfo = optionDisabledInfo(el, group);
+        options.push({
+          value: optionValue(el, group),
+          text: truncate(textOf(el, Boolean(cfg.useTextContent)), 120),
+          visible: isVisible,
+          disabled: disabledInfo.disabled,
+          disabledReason: disabledInfo.reason,
+          disabledSource: disabledInfo.source,
+          selector: elementCssSelector(el),
+          xpath: elementXPath(el),
+          rootIndex,
+          optionIndex
+        });
+      });
+    });
+    const effectiveOptions = group.includeHidden === true ? options : options.filter(option => option.visible);
+    const usableOptions = effectiveOptions.filter(option => !option.disabled);
+    const sampleValues = Array.from(new Set(usableOptions.map(option => option.value).filter(Boolean))).slice(0, maxSamples);
+    return {
+      name,
+      key,
+      selector,
+      findBy,
+      groupSelector: rootResult.selector || "",
+      groupFindBy: rootResult.findBy || "",
+      rootCount: rootResult.roots.length,
+      optionCount: options.length,
+      effectiveCount: effectiveOptions.length,
+      visibleCount: options.filter(option => option.visible).length,
+      disabledCount: effectiveOptions.filter(option => option.disabled).length,
+      usableCount: usableOptions.length,
+      samples: usableOptions.slice(0, maxSamples),
+      sampleValues,
+      missing: usableOptions.length === 0,
+      warning: usableOptions.length === 0 ? "当前页面没有可用规格选项" : ""
+    };
+  }
+  function fieldPreviewValue(field, target) {
+    const source = String(field.source || field.type || "text");
+    const attributeMode = source === "attribute" || source === "element" || source === "html";
+    if (!attributeMode) return truncate(textOf(target, Boolean(cfg.useTextContent)), 160);
+    const valueTypes = fieldAttributeValueTypes(field, source);
+    const values = valueTypes.map(valueType => {
+      const targets = attributeTargetsForValue([target], field, valueType, false);
+      const value = targets.length ? fieldAttributeValue(targets[0], field, valueType) : "";
+      return typeof value === "object" ? truncate(JSON.stringify(value), 180) : truncate(value, 180);
+    });
+    return values.length > 1 ? values : (values[0] || "");
+  }
+  function scanFieldCandidate(field, candidate, index) {
+    let targets = [];
+    if (!candidate.selector || candidate.selector === ":scope") {
+      targets = ctx.root ? [ctx.root] : [];
+    } else {
+      targets = queryAllInRoot(ctx.root, ctx.doc, candidate.selector, candidate.findBy || field.findBy || cfg.findBy || "cssSelector");
+    }
+    const visibleTargets = targets.filter(visible);
+    return {
+      label: candidate.source === "fallback" ? ("备用 " + (candidate.fallbackIndex + 1)) : "主选择器",
+      selector: candidate.selector || ":scope",
+      findBy: candidate.findBy || field.findBy || cfg.findBy || "cssSelector",
+      source: candidate.source || "primary",
+      fallbackIndex: Number(candidate.fallbackIndex ?? -1),
+      count: targets.length,
+      visibleCount: visibleTargets.length,
+      sampleValues: targets.slice(0, 3).map(target => fieldPreviewValue(field, target)),
+      sampleSelectors: targets.slice(0, 3).map(target => elementCssSelector(target)),
+      order: index
+    };
+  }
+  function scanField(field, index) {
+    const name = fieldName(field, index);
+    const source = String(field.source || field.type || "text");
+    const candidates = fieldSelectorCandidates(field);
+    if (!candidates.length) {
+      candidates.push({ selector: ":scope", findBy: field.findBy || cfg.findBy || "cssSelector", source: "scope", fallbackIndex: -1 });
+    }
+    const selectors = candidates.map((candidate, candidateIndex) => scanFieldCandidate(field, candidate, candidateIndex));
+    const chosen = selectors.find(item => item.count > 0) || null;
+    return {
+      name,
+      source,
+      required: Boolean(field.required),
+      multiple: Boolean(field.multiple || field.elementMultiple),
+      selectors,
+      chosenSelector: chosen ? chosen.selector : "",
+      chosenFindBy: chosen ? chosen.findBy : "",
+      chosenSource: chosen ? chosen.source : "",
+      targetCount: chosen ? chosen.count : 0,
+      sampleValues: chosen ? chosen.sampleValues : [],
+      missing: Boolean(field.required) && !chosen,
+      warning: Boolean(field.required) && !chosen ? "必填字段当前没有命中" : ""
+    };
+  }
+  function scanWaitTarget() {
+    const mode = String(dynamic.waitForChangeMode || "text-change").trim();
+    const selector = String(dynamic.waitForChangeSelector || "").trim();
+    const findBy = String(dynamic.waitForChangeFindBy || "cssSelector");
+    const needsSelector = mode !== "url-change" && mode !== "delay" && mode !== "fixed-delay";
+    if (!needsSelector) return { mode, needsSelector, selector: "", findBy, count: 0, sampleValues: [], ok: true };
+    if (!selector) return { mode, needsSelector, selector, findBy, count: 0, sampleValues: [], ok: false, warning: "当前等待变化方式需要 selector" };
+    const targets = queryAllInRoot(ctx.root, ctx.doc, selector, findBy);
+    return {
+      mode,
+      needsSelector,
+      selector,
+      findBy,
+      count: targets.length,
+      sampleValues: targets.slice(0, 3).map(target => truncate(textOf(target, Boolean(cfg.useTextContent)), 160)),
+      ok: targets.length > 0,
+      warning: targets.length > 0 ? "" : "变化检测选择器当前没有命中"
+    };
+  }
+  const groupScans = groups.map(scanGroup);
+  const fieldScans = captureFields.map(scanField);
+  const waitTarget = scanWaitTarget();
+  const warnings = [];
+  groupScans.filter(group => group.missing).forEach(group => warnings.push("规格组「" + group.name + "」没有可用选项。"));
+  fieldScans.filter(field => field.missing).forEach(field => warnings.push("必填字段「" + field.name + "」当前没有命中。"));
+  if (waitTarget.warning) warnings.push(waitTarget.warning);
+  const usableGroupCounts = groupScans.map(group => Math.max(0, Number(group.usableCount || 0)));
+  const estimatedCombinations = usableGroupCounts.length ? usableGroupCounts.reduce((total, count) => total * count, 1) : 1;
+  return {
+    ok: true,
+    captureMode: "dynamic-preview",
+    pageUrl: location.href,
+    title: document.title || "",
+    scannedAt: new Date().toISOString(),
+    groups: groupScans,
+    fields: fieldScans,
+    waitTarget,
+    summary: {
+      groupCount: groupScans.length,
+      fieldCount: fieldScans.length,
+      usableGroupCounts,
+      estimatedCombinations,
+      missingGroups: groupScans.filter(group => group.missing).length,
+      missingRequiredFields: fieldScans.filter(field => field.missing).length,
+      waitTargetOk: Boolean(waitTarget.ok)
+    },
+    warnings
+  };
+})()`, rpaDesignerJSONLiteral(config), rpaDesignerDOMHelpersScript(), rpaDesignerContentCaptureHelpersScript())
+}
+
+func rpaDesignerDetailFieldsExpression(config map[string]any) string {
+	return fmt.Sprintf(`(async () => {
   const cfg = %s;
   %s
   %s
   const fields = Array.isArray(cfg.detailFields) && cfg.detailFields.length ? cfg.detailFields : (Array.isArray(cfg.fields) ? cfg.fields : []);
   if (!fields.length) return { ok: false, error: "缺少详情字段配置" };
-  const result = readFields(fields, document);
+  const defaultTimeoutMs = Math.max(0, Number(cfg.detailFieldWaitTimeoutMs || cfg.waitSelectorTimeout || 5000));
+  const failOnMissingRequired = cfg.failOnMissingRequired !== false;
+  function wait(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+  }
+  function valueEmpty(value) {
+    return Array.isArray(value) ? value.length === 0 : String(value == null ? "" : value).trim() === "";
+  }
+  function shouldWaitField(field) {
+    if (field && Object.prototype.hasOwnProperty.call(field, "waitForSelector")) return Boolean(field.waitForSelector);
+    if (field && Object.prototype.hasOwnProperty.call(field, "waitForField")) return Boolean(field.waitForField);
+    if (cfg.waitForDetailFields === false) return false;
+    if (cfg.waitForDetailFields === true || cfg.waitForSelector === true) return true;
+    return Boolean(field && field.required);
+  }
+  function fieldTimeout(field) {
+    const raw = Number(field && (field.waitTimeoutMs || field.waitSelectorTimeout || field.timeoutMs || field.timeout));
+    if (Number.isFinite(raw) && raw > 0) return raw;
+    return defaultTimeoutMs > 0 ? defaultTimeoutMs : 5000;
+  }
+  async function readFieldWithWait(field, index, root) {
+    const name = fieldName(field, index);
+    const waitForSelector = shouldWaitField(field || {});
+    const timeoutMs = fieldTimeout(field || {});
+    const started = Date.now();
+    let value = "";
+    let selectorMeta = {};
+    let attempts = 0;
+    while (true) {
+      attempts += 1;
+      value = readFieldValue(field, root);
+      selectorMeta = field.__lastFieldSelectorMetadata || {};
+      if (!valueEmpty(value) || !waitForSelector) break;
+      if (Date.now() - started >= timeoutMs) break;
+      await wait(Math.min(180, Math.max(60, Math.floor(timeoutMs / 20) || 120)));
+    }
+    const empty = valueEmpty(value);
+    const waitedMs = Date.now() - started;
+    return {
+      name,
+      value,
+      empty,
+      missing: empty && Boolean(field.required),
+      timedOut: waitForSelector && empty && waitedMs >= timeoutMs,
+      waitedMs,
+      waitForSelector,
+      waitTimeoutMs: timeoutMs,
+      attempts,
+      targetCount: Number(selectorMeta.targetCount || 0),
+      selectorMeta
+    };
+  }
+  async function readDetailFieldsWithWait(fields, root) {
+    const details = {};
+    const summaries = [];
+    const missingFields = [];
+    const timedOutFields = [];
+    for (let index = 0; index < fields.length; index += 1) {
+      const field = fields[index];
+      if (!field || field.enabled === false) continue;
+      const result = await readFieldWithWait(field, index, root);
+      details[result.name] = result.value;
+      if (result.missing) missingFields.push(result.name);
+      if (result.timedOut) timedOutFields.push(result.name);
+      summaries.push({
+        name: result.name,
+        selector: field.selector || field.relativeSelector || "",
+        findBy: field.findBy || cfg.findBy || "cssSelector",
+        matchedSelector: (result.selectorMeta && result.selectorMeta.selector) || "",
+        matchedFindBy: (result.selectorMeta && result.selectorMeta.findBy) || "",
+        fallbackUsed: Boolean(result.selectorMeta && result.selectorMeta.fallbackUsed),
+        fallbackIndex: result.selectorMeta ? result.selectorMeta.fallbackIndex : -1,
+        source: field.source || field.type || "text",
+        attributeName: field.attributeName || field.attribute || "",
+        elementValue: field.elementValue || field.valueType || "",
+        elementValues: Array.isArray(field.elementValues) ? field.elementValues : [],
+        multiple: Boolean(field.multiple || field.elementMultiple),
+        required: Boolean(field.required),
+        missing: result.missing,
+        timedOut: result.timedOut,
+        waitedMs: result.waitedMs,
+        waitForSelector: result.waitForSelector,
+        waitTimeoutMs: result.waitTimeoutMs,
+        attempts: result.attempts,
+        targetCount: result.targetCount
+      });
+    }
+    return { details, summaries, missingFields, timedOutFields };
+  }
+  const result = await readDetailFieldsWithWait(fields, document);
+  if (failOnMissingRequired && result.missingFields.length) {
+    return {
+      ok: false,
+      error: "详情字段缺少必填项: " + result.missingFields.join(", "),
+      captureMode: "detail-fields",
+      details: result.details,
+      fields: result.summaries,
+      missingFields: result.missingFields,
+      timedOutFields: result.timedOutFields,
+      url: location.href,
+      title: document.title || ""
+    };
+  }
   return {
     ok: true,
     captureMode: "detail-fields",
     details: result.details,
     fields: result.summaries,
     missingFields: result.missingFields,
+    timedOutFields: result.timedOutFields,
     count: Object.keys(result.details).length,
     url: location.href,
     title: document.title || ""
@@ -12670,16 +13691,46 @@ func rpaDesignerDynamicCaptureExpression(config map[string]any) string {
     const rect = el.getBoundingClientRect();
     return rect.width > 0 && rect.height > 0;
   }
-  function optionDisabled(el, group) {
-    if (!el) return true;
+  function optionDisabledInfo(el, group) {
+    if (!el) return { disabled: true, reason: "选项不存在", source: "missing" };
     const disabledSelector = String(group.disabledSelector || "").trim();
     if (disabledSelector) {
       try {
-        if ((el.matches && el.matches(disabledSelector)) || (el.closest && el.closest(disabledSelector))) return true;
+        if ((el.matches && el.matches(disabledSelector)) || (el.closest && el.closest(disabledSelector))) {
+          return { disabled: true, reason: "命中不可选选择器", source: "disabled-selector", selector: disabledSelector };
+        }
       } catch (_) {}
     }
+    if (Boolean(el.disabled)) return { disabled: true, reason: "原生 disabled", source: "native-disabled" };
+    if (el.getAttribute("aria-disabled") === "true") return { disabled: true, reason: "aria-disabled=true", source: "aria-disabled" };
+    if (el.getAttribute("disabled") != null) return { disabled: true, reason: "disabled 属性", source: "disabled-attribute" };
+    const dataDisabled = String(el.getAttribute("data-disabled") || el.getAttribute("data-disable") || el.getAttribute("data-unavailable") || "").toLowerCase();
+    if (["true", "1", "disabled", "disable", "unavailable", "soldout", "sold-out", "out-of-stock"].includes(dataDisabled)) {
+      return { disabled: true, reason: "data 不可选属性", source: "data-disabled" };
+    }
+    const dataStock = String(el.getAttribute("data-stock") || el.getAttribute("data-quantity") || "").trim();
+    if (dataStock && Number(dataStock) === 0) return { disabled: true, reason: "库存为 0", source: "data-stock" };
     const className = String(el.className || "").toLowerCase();
-    return Boolean(el.disabled) || el.getAttribute("aria-disabled") === "true" || className.includes("disabled") || className.includes("disable");
+    const classTokens = className.split(/\s+/).filter(Boolean);
+    const disabledClass = classTokens.find(token => /(^|[-_])(disabled?|disable|soldout|sold-out|outofstock|out-of-stock|nostock|no-stock|unavailable|sold)([-_]|$)/i.test(token));
+    if (disabledClass) return { disabled: true, reason: "不可选 class: " + disabledClass, source: "class", className: disabledClass };
+    const title = String(el.getAttribute("title") || el.getAttribute("aria-label") || "");
+    const text = (title || textOf(el, Boolean(cfg.useTextContent))).replace(/\s+/g, " ").trim();
+    const defaultTextPattern = "(售罄|缺货|无货|不可选|不可购买|已抢光|卖光|下架|out\\s*of\\s*stock|sold\\s*out|unavailable)";
+    const patternText = String(group.disabledTextPattern || group.disabledTextRegex || defaultTextPattern).trim();
+    if (patternText) {
+      try {
+        if (new RegExp(patternText, "i").test(text)) return { disabled: true, reason: "不可选文本: " + text.slice(0, 40), source: "text-pattern" };
+      } catch (_) {}
+    }
+    try {
+      const style = window.getComputedStyle ? window.getComputedStyle(el) : null;
+      if (style && style.pointerEvents === "none") return { disabled: true, reason: "pointer-events:none", source: "style" };
+    } catch (_) {}
+    return { disabled: false, reason: "", source: "" };
+  }
+  function optionDisabled(el, group) {
+    return optionDisabledInfo(el, group).disabled;
   }
   function optionValue(el, group) {
     const attr = String(group.valueAttribute || group.attributeName || "").trim();
@@ -12707,7 +13758,8 @@ func rpaDesignerDynamicCaptureExpression(config map[string]any) string {
       const found = queryAllInRoot(root, doc, selector, findBy);
       found.forEach((el, optionIndex) => {
         if (group.includeHidden !== true && !visible(el)) return;
-        const disabledInitial = optionDisabled(el, group);
+        const disabledInfo = optionDisabledInfo(el, group);
+        const disabledInitial = disabledInfo.disabled;
         const value = optionValue(el, group);
         if (!value && group.keepEmptyOption !== true) return;
         options.push({
@@ -12723,7 +13775,10 @@ func rpaDesignerDynamicCaptureExpression(config map[string]any) string {
           findBy,
           valueAttribute: String(group.valueAttribute || group.attributeName || ""),
           disabledSelector: String(group.disabledSelector || ""),
-          disabledInitial
+          disabledTextPattern: String(group.disabledTextPattern || group.disabledTextRegex || ""),
+          disabledInitial,
+          disabledReason: disabledInfo.reason,
+          disabledSource: disabledInfo.source
         });
       });
     });
@@ -12765,12 +13820,14 @@ func rpaDesignerDynamicCaptureExpression(config map[string]any) string {
   async function clickOption(option) {
     const el = freshOption(option);
     if (!el) return { ok: false, option, disabled: true, error: "选项不存在" };
-    if (optionDisabled(el, option)) return { ok: false, option, disabled: true, error: "选项不可选" };
+    const disabledInfo = optionDisabledInfo(el, option);
+    if (disabledInfo.disabled) return { ok: false, option, disabled: true, error: disabledInfo.reason || "选项不可选", disabledReason: disabledInfo.reason, disabledSource: disabledInfo.source };
     try { el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" }); } catch (_) {}
-    try { el.click(); } catch (error) { return { ok: false, option, error: String(error && error.message ? error.message : error) }; }
+    const clickResult = rpaDesignerRealisticClick(el);
+    if (!clickResult.ok) return { ok: false, option, error: clickResult.error || "点击规格选项失败", click: clickResult };
     el.dispatchEvent(new Event("input", { bubbles: true }));
     el.dispatchEvent(new Event("change", { bubbles: true }));
-    return { ok: true, option };
+    return { ok: true, option, click: { method: clickResult.method, point: clickResult.point } };
   }
   function waitTargetElement() {
     if (!waitForChangeSelector) return null;
@@ -12871,13 +13928,109 @@ func rpaDesignerListCaptureExpression(config map[string]any) string {
   const cfg = %s;
   %s
   const capture = cfg.listCapture || {};
-  const itemSelector = String(capture.itemSelector || cfg.selector || "").trim();
-  if (!itemSelector) return { ok: false, error: "缺少列表项 selector" };
-  const itemCfg = Object.assign({}, cfg, { selector: itemSelector, findBy: capture.itemFindBy || cfg.findBy || "cssSelector" });
-  const items = findAll(itemCfg);
-  if (!items.length) return { ok: false, error: "未找到列表项", selector: itemSelector };
   const fields = Array.isArray(capture.fields) ? capture.fields.filter(Boolean) : [];
-  if (!fields.length) return { ok: false, error: "缺少采集字段", selector: itemSelector, count: items.length };
+  const requestedItemSelector = String(capture.itemSelector || cfg.selector || "").trim();
+  let itemSelector = requestedItemSelector;
+  const itemFindBy = capture.itemFindBy || cfg.findBy || "cssSelector";
+  if (!fields.length) return { ok: false, error: "缺少采集字段", selector: itemSelector };
+  function isPlaceholderItemSelector(selector) {
+    const value = String(selector || "").trim().toLowerCase().replace(/\s+/g, " ");
+    return !value || value === ".rpa-list-item" || value === ".element" || value === "html" || value === "body" || value.includes(".rpa-list-item");
+  }
+  function ecommerceListItemSelector() {
+    return [
+      "[data-item-id]",
+      "[data-nid]",
+      "[data-goods-id]",
+      ".tbpc-col",
+      ".tb-pick-content-item",
+      "[class*='item-card']",
+      "[class*='goods-card']",
+      "[class*='product-card']",
+      "li[class*='item']",
+      "article"
+    ].join(", ");
+  }
+  function usefulContainer(el) {
+    if (!el || el === document.body || el === document.documentElement) return false;
+    const text = textOf(el, Boolean(cfg.useTextContent));
+    if (!text) return false;
+    const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+    return !rect || (rect.width > 0 && rect.height > 0);
+  }
+  function inferItemFromTarget(target) {
+    if (!target) return null;
+    const selectors = [
+      "[data-item-id]",
+      "[data-nid]",
+      "[data-goods-id]",
+      "li",
+      "article",
+      ".tbpc-col",
+      ".tb-pick-content-item",
+      "[class*='item-card']",
+      "[class*='goods-card']",
+      "[class*='product-card']",
+      "[class*='item']",
+      "[class*='goods']",
+      "[class*='product']",
+      "[class*='card']"
+    ];
+    for (const selector of selectors) {
+      try {
+        const found = target.closest && target.closest(selector);
+        if (found && usefulContainer(found)) return found;
+      } catch (_) {}
+    }
+    let current = target.parentElement;
+    let best = target;
+    let depth = 0;
+    const targetText = textOf(target, Boolean(cfg.useTextContent));
+    while (current && current !== document.body && current !== document.documentElement && depth < 5) {
+      if (usefulContainer(current)) {
+        const currentText = textOf(current, Boolean(cfg.useTextContent));
+        if (!targetText || currentText.length >= targetText.length) best = current;
+      }
+      current = current.parentElement;
+      depth += 1;
+    }
+    return best || target;
+  }
+  function uniqueElements(elements) {
+    const out = [];
+    const seen = new Set();
+    elements.forEach(el => {
+      if (!el || seen.has(el)) return;
+      seen.add(el);
+      out.push(el);
+    });
+    return out;
+  }
+  function collectItems() {
+    const placeholder = isPlaceholderItemSelector(itemSelector);
+    if (!placeholder) {
+      const found = findAll(Object.assign({}, cfg, { selector: itemSelector, findBy: itemFindBy }));
+      if (found.length) return { items: found, selector: itemSelector, mode: "configured" };
+    }
+    const fallbackSelector = String(capture.fallbackItemSelector || cfg.fallbackItemSelector || ecommerceListItemSelector()).trim();
+    if (fallbackSelector) {
+      const found = findAll(Object.assign({}, cfg, { selector: fallbackSelector, findBy: "cssSelector" })).filter(usefulContainer);
+      if (found.length) return { items: found, selector: fallbackSelector, mode: placeholder ? "ecommerce-fallback" : "fallback" };
+    }
+    const inferred = [];
+    fields.forEach(field => {
+      const selector = String(field.relativeSelector || field.selector || "").trim();
+      if (!selector || selector === ":scope") return;
+      const findBy = String(field.findBy || "cssSelector");
+      queryAllInRoot(document, document, selector, findBy).forEach(target => inferred.push(inferItemFromTarget(target)));
+    });
+    const items = uniqueElements(inferred).filter(usefulContainer);
+    return { items, selector: itemSelector, mode: items.length ? "field-inferred" : "not-found" };
+  }
+  const itemResult = collectItems();
+  const items = itemResult.items;
+  itemSelector = itemResult.selector || itemSelector;
+  if (!items.length) return { ok: false, error: "未找到列表项", selector: itemSelector, requestedItemSelector, itemSelectorMode: itemResult.mode };
   function queryFieldsInItem(item, field, rowIndex, multiple) {
     const relativeSelector = String(field.relativeSelector || "").trim();
     const selector = String(field.selector || "").trim();
@@ -13043,7 +14196,7 @@ func rpaDesignerListCaptureExpression(config map[string]any) string {
     }
     return row;
   });
-  return { ok: true, selector: itemSelector, count: rows.length, rows, fields: fields.map(field => ({ name: field.name || "", dataColumn: field.dataColumn || field.name || "", selector: field.selector || "", relativeSelector: field.relativeSelector || "", source: field.source || "text", attributeName: field.attributeName || "", elementValue: field.elementValue || "", elementValues: Array.isArray(field.elementValues) ? field.elementValues : [], elementMultiple: Boolean(field.elementMultiple), attributeChildSelector: field.attributeChildSelector || "" })) };
+  return { ok: true, selector: itemSelector, requestedItemSelector, itemSelectorMode: itemResult.mode, count: rows.length, rows, fields: fields.map(field => ({ name: field.name || "", dataColumn: field.dataColumn || field.name || "", selector: field.selector || "", relativeSelector: field.relativeSelector || "", source: field.source || "text", attributeName: field.attributeName || "", elementValue: field.elementValue || "", elementValues: Array.isArray(field.elementValues) ? field.elementValues : [], elementMultiple: Boolean(field.elementMultiple), attributeChildSelector: field.attributeChildSelector || "" })) };
 })()`, rpaDesignerJSONLiteral(config), rpaDesignerDOMHelpersScript())
 }
 
@@ -14012,6 +15165,69 @@ func rpaDesignerDOMHelpersScript() string {
     el.dispatchEvent(new Event("input", { bubbles: true }));
     el.dispatchEvent(new Event("change", { bubbles: true }));
     el.dispatchEvent(new Event("blur", { bubbles: true }));
+  }
+  function rpaDesignerElementCenter(el) {
+    const rect = el && el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+    if (!rect) return { x: 0, y: 0, width: 0, height: 0 };
+    return {
+      x: Math.max(0, rect.left + rect.width / 2),
+      y: Math.max(0, rect.top + rect.height / 2),
+      width: rect.width || 0,
+      height: rect.height || 0
+    };
+  }
+  function rpaDesignerDispatchPointerLikeEvent(el, type, point) {
+    if (!el || !el.dispatchEvent) return { type, dispatched: false, defaultPrevented: false };
+    const view = (el.ownerDocument && el.ownerDocument.defaultView) || window;
+    const common = {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      view,
+      clientX: point.x,
+      clientY: point.y,
+      screenX: point.x,
+      screenY: point.y,
+      button: 0,
+      buttons: type === "pointerdown" || type === "mousedown" ? 1 : 0
+    };
+    try {
+      if (type.startsWith("pointer") && view.PointerEvent) {
+        const event = new view.PointerEvent(type, Object.assign({}, common, { pointerId: 1, pointerType: "mouse", isPrimary: true }));
+        const allowed = el.dispatchEvent(event);
+        return { type, dispatched: true, defaultPrevented: !allowed };
+      }
+    } catch (_) {}
+    try {
+      const event = new view.MouseEvent(type.replace(/^pointer/, "mouse"), common);
+      const allowed = el.dispatchEvent(event);
+      return { type, dispatched: true, defaultPrevented: !allowed };
+    } catch (error) {
+      return { type, dispatched: false, defaultPrevented: false, error: String(error && error.message ? error.message : error) };
+    }
+  }
+  function rpaDesignerRealisticClick(el) {
+    if (!el) return { ok: false, error: "元素不存在", method: "none" };
+    const point = rpaDesignerElementCenter(el);
+    const events = [];
+    ["pointerover", "mouseover", "pointermove", "mousemove", "pointerdown", "mousedown"].forEach(type => {
+      events.push(rpaDesignerDispatchPointerLikeEvent(el, type, point));
+    });
+    try {
+      if (el.focus) el.focus({ preventScroll: true });
+    } catch (_) {}
+    ["pointerup", "mouseup"].forEach(type => {
+      events.push(rpaDesignerDispatchPointerLikeEvent(el, type, point));
+    });
+    try {
+      el.click();
+      return { ok: true, method: "realistic-native-click", point, events };
+    } catch (error) {
+      const fallback = rpaDesignerDispatchPointerLikeEvent(el, "click", point);
+      events.push(fallback);
+      if (fallback.dispatched) return { ok: true, method: "realistic-dispatch-click", point, events };
+      return { ok: false, method: "realistic-click-failed", point, events, error: String(error && error.message ? error.message : error) };
+    }
   }
 `
 }
@@ -16393,6 +17609,61 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     };
   }
 
+  function clickableMetadataFor(el) {
+    function styleValue(node, key) {
+      try { return String(getComputedStyle(node)[key] || ''); } catch (_) { return ''; }
+    }
+    function clickReason(node) {
+      if (!node || node.nodeType !== 1) return '';
+      const tag = String(node.tagName || '').toLowerCase();
+      const role = String(node.getAttribute && node.getAttribute('role') || '').toLowerCase();
+      const type = tag === 'input' ? String(node.getAttribute('type') || '').toLowerCase() : '';
+      const href = String(node.getAttribute && (node.getAttribute('href') || node.getAttribute('data-href') || node.getAttribute('to')) || '');
+      if (tag === 'a' && href) return '链接 href';
+      if (['button', 'summary', 'select', 'option', 'label'].includes(tag)) return '原生可点击元素';
+      if (tag === 'input' && ['button', 'submit', 'reset', 'radio', 'checkbox'].includes(type)) return '可点击 input';
+      if (['button', 'link', 'menuitem', 'tab', 'checkbox', 'radio', 'switch'].includes(role)) return 'ARIA 可点击角色';
+      if (href) return '链接属性';
+      if (node.getAttribute && (node.getAttribute('onclick') || node.getAttribute('data-click') || node.getAttribute('data-action'))) return '点击属性';
+      if (typeof node.onclick === 'function') return 'onclick 处理器';
+      if (styleValue(node, 'cursor') === 'pointer') return 'cursor:pointer';
+      return '';
+    }
+    function candidateFor(node, distance) {
+      if (!node || node.nodeType !== 1) return null;
+      const reason = clickReason(node);
+      if (!reason) return null;
+      const attrs = attributesOf(node);
+      return {
+        selector: cssSelector(node),
+        xpath: xpath(node),
+        findBy: 'cssSelector',
+        tagName: String(node.tagName || '').toLowerCase(),
+        text: textOf(node),
+        reason,
+        distance,
+        cursor: styleValue(node, 'cursor'),
+        href: String(attrs.href || attrs['data-href'] || attrs.to || ''),
+        role: String(attrs.role || ''),
+        attributes: attrs
+      };
+    }
+    const candidates = [];
+    let node = el;
+    let distance = 0;
+    while (node && node.nodeType === 1 && node !== document.documentElement && distance < 8) {
+      const candidate = candidateFor(node, distance);
+      if (candidate && candidate.selector) candidates.push(candidate);
+      node = node.parentElement;
+      distance += 1;
+    }
+    return {
+      current: candidateFor(el, 0),
+      recommended: candidates[0] || null,
+      candidates
+    };
+  }
+
   function compactPreviewText(value) {
     return String(value || '').replace(/\s+/g, ' ').trim().slice(0, 220);
   }
@@ -16806,6 +18077,7 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     listData.elementInnerHtml = compactPreviewText(pickedElement.innerHTML);
     listData.form = formMetadataFor(pickedElement);
     listData.scroll = scrollMetadataFor(pickedElement);
+    listData.clickable = clickableMetadataFor(pickedElement);
     const rect = pickedElement.getBoundingClientRect();
     const offset = frameOffsetFor(elementOwnerDocument(pickedElement));
     const candidates = selectorCandidates(pickedElement);

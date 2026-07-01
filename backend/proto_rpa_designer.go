@@ -15,6 +15,7 @@ func registerProtoRpaDesignerHandlers(app *App, dispatcher *protoipc.Dispatcher)
 	dispatcher.Register(protoipc.MethodRpaDesignerSelectorStart, app.handleProtoRpaDesignerSelectorStart)
 	dispatcher.Register(protoipc.MethodRpaDesignerSelectorResultGet, app.handleProtoRpaDesignerSelectorResultGet)
 	dispatcher.Register(protoipc.MethodRpaDesignerSelectorStop, app.handleProtoRpaDesignerSelectorStop)
+	dispatcher.Register(protoipc.MethodRpaDesignerDynamicCapturePreview, app.handleProtoRpaDesignerDynamicCapturePreview)
 	dispatcher.Register(protoipc.MethodRpaDesignerExportDirectoryChoose, app.handleProtoRpaDesignerExportDirectoryChoose)
 	dispatcher.Register(protoipc.MethodRpaDesignerRecorderStart, app.handleProtoRpaDesignerRecorderStart)
 	dispatcher.Register(protoipc.MethodRpaDesignerRecorderResultGet, app.handleProtoRpaDesignerRecorderResultGet)
@@ -118,6 +119,21 @@ func (a *App) handleProtoRpaDesignerSelectorStop(ctx context.Context, request pr
 		return nil, protoRpaDesignerOperationError("停止元素拾取失败", err)
 	}
 	return protoipc.EncodeRpaDesignerSessionInfo(rpaDesignerSessionInfoToProto(session)), nil
+}
+
+func (a *App) handleProtoRpaDesignerDynamicCapturePreview(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	if rpcErr := a.ensureProtoBrowserReady(ctx); rpcErr != nil {
+		return nil, rpcErr
+	}
+	input, err := protoipc.DecodeRpaDesignerProfileRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerProfileRequest 解码失败", err)
+	}
+	result, err := a.RpaDesignerDynamicCapturePreview(RpaDesignerProfileInput{ProfileID: input.ProfileID, SelectorContext: input.SelectorContext})
+	if err != nil {
+		return nil, protoRpaDesignerOperationError("扫描动态采集选择器失败", err)
+	}
+	return encodeProtoRpaDesignerJSONResponse(result)
 }
 
 func (a *App) handleProtoRpaDesignerExportDirectoryChoose(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {

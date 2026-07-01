@@ -59,6 +59,22 @@
 
 | 日期 | 项目 | 关联节点 | 验收结论 | 备注 |
 | --- | --- | --- | --- | --- |
+| 2026-07-02 | 扫描结果写入元素选择器候选历史 | 获取内容 `get-text captureMode=dynamic` / 元素选择器 | 自验通过 | 动态采集“页面实测命中”面板新增“写入历史”按钮；扫描当前实例成功后，可把规格组选项实测元素、字段实测命中元素转换为标准元素选择器候选历史，写入 `elementSelector.history`，来源标记为 `dynamic-scan`，并按页面 URL、CSS Selector、XPath 去重，最多追加 20 条；适合淘宝/电商详情页配置颜色、尺寸、价格等 selector 时，把真实页面扫描结果沉淀为后续节点可复用的候选元素；`npm run build`、`go test ./backend/...`、静态关键字检查均通过。 |
+| 2026-07-02 | 规格组选项配置变更自动重扫 | 获取内容 `get-text captureMode=dynamic` | 自验通过 | 动态采集“规格组合预览”卡片新增“自动重扫”开关；在已有扫描结果且开启自动重扫后，规格组 selector、禁用判断、字段 selector/备用 selector、变化检测 selector 或运行实例变化会触发 900ms 防抖重扫当前实例页面；自动重扫不弹成功提示，失败会把错误显示到“页面实测命中”面板，避免编辑 selector 时被打扰；签名只包含真实影响页面扫描的配置，不会因 `previewOptions/previewOptionCount` 等纯预览字段变化反复重扫；`npm run build`、`go test ./backend/...`、静态关键字检查均通过。 |
+| 2026-07-02 | 价格来源实测命中写入备用 selector | 获取内容 `get-text captureMode=dynamic` | 自验通过 | 动态采集“页面实测命中”的每个字段行新增“写入备用”按钮；扫描当前实例成功后，可从该字段实测命中的元素样例 CSS Selector 中提取最多 5 个未重复 selector，追加写入对应采集字段的 `fallbackSelector`，不会覆盖主 selector 或已有备用 selector；若字段当前查找方式不是 CSS，会提示用户而不自动混用 XPath/CSS；适合淘宝/电商详情页价格 DOM 多套结构下，把实测命中的价格来源快速沉淀为备用选择器；`npm run build`、`go test ./backend/...`、静态关键字检查均通过。 |
+| 2026-07-02 | 实测规格选项一键应用到运行前预览 | 获取内容 `get-text captureMode=dynamic` | 自验通过 | 动态采集“规格组合预览”卡片新增“应用实测选项”按钮；在扫描当前实例成功后，可把每个实测规格组的 `usableCount` 和 `sampleValues` 按组顺序回写到 `previewOptionCount/previewOptions`，用于更新运行前组合数量和组合样例；该动作只影响预览配置，不改真实执行 selector、不点击页面，适合淘宝颜色/尺寸扫出后快速生成组合预估；`npm run build` 和静态关键字检查均通过。 |
+| 2026-07-02 | 动态采集当前实例 selector 实测预览 | 获取内容 `get-text captureMode=dynamic` | 自验通过 | 动态采集编辑器新增“扫描当前实例”能力：会使用工作流当前运行实例/默认实例的真实页面做只读 DOM 扫描，不点击规格、不改变页面状态；后端新增 `trace.rpa.DesignerDynamicCapturePreview` IPC，复用运行器 DOM helper 和字段采集 helper，返回规格组选项命中数、可用选项数、样例值、采集字段主 selector 与备用 selector 命中数、样例值、变化检测 selector 命中状态、页面 URL/标题和 warning；前端在“规格组合预览”卡片中展示“页面实测命中”，便于淘宝/电商详情页配置颜色、尺寸、价格、库存 selector 时提前发现 0 命中、必填字段缺失和等待变化 selector 错误；`go test ./backend/...`、`npm run build`、静态关键字检查均通过。 |
+| 2026-07-02 | 动态规格运行前组合预览 | 获取内容 `get-text captureMode=dynamic` | 自验通过 | 动态采集编辑器新增“规格组合预览”面板，支持按规格组的“预览选项值”或“预估选项数”计算运行前组合数量、有效执行组合数和最大组合数截断提示；展示组合样例，帮助配置淘宝颜色/尺寸等 SKU 组合；新增价格来源优先级预览，按价格字段展示主 selector、备用 selector 顺序、必填状态和字段来源；规格组新增 `previewOptionCount/previewOptions` 配置，仅用于运行前预览，不影响真实页面采集；`npm run build`、`go test ./backend/...`、静态字段检查均通过。 |
+| 2026-07-02 | 真实鼠标事件点击增强 | 点击元素 `event-click` / 获取内容 `get-text captureMode=dynamic` | 自验通过 | 后端 DOM helper 新增 `rpaDesignerRealisticClick`，点击前会发送 pointer/mouse over、move、down、up 事件并聚焦元素，再执行 native click，失败时回退 dispatch click；单元素点击输出 `clickMethod/clickPoint`，动态规格 action 输出 `click.method/click.point`，用于排查淘宝/天猫等 React/Vue 事件代理页面中规格点击未触发价格联动的问题；新增静态单元测试确保单点击表达式和动态规格表达式都接入真实点击路径；`go test ./backend/...` 和静态字段检查通过。 |
+| 2026-07-02 | 动态规格变化确认与价格来源诊断 | 获取内容 `get-text captureMode=dynamic` | 自验通过 | 动态 SKU 采集运行后会按组合写入 `__changeConfirmed/__changeWarning/__changeTimedOut/__changeBeforeValue/__changeAfterValue`，用于判断颜色/尺寸点击后价格或库存区域是否真的变化；价格字段会写入 `__priceSourceField/__priceSourceSelector/__priceSourceFallbackUsed/__priceSourceFallbackIndex/__priceSourceTargetCount`，可定位价格来自主 selector 还是备用 selector；输出新增 `dynamicDiagnostics` 汇总变化确认、未确认、超时、字段备用和价格备用次数；日志摘要新增“联动诊断”；电商详情/SKU 模板默认开启 `requireChangeConfirmation`，普通新节点默认关闭以兼容旧流程；新增单元测试覆盖动态诊断；`go test ./backend/...`、`npm run build`、静态字段检查均通过。 |
+| 2026-07-02 | 详情结果列表字段别名保留与 CSV 展开 | 获取内容 `get-text detail-fields/dynamic` / 插入数据 `insert-data` 合并 | 自验通过 | 详情结果构建、动态 SKU 行合并和导出规范化统一应用点击对象别名：列表标题写入 `listTitle`，列表价格写入 `listPrice`，销量写入 `listSales`，店铺写入 `listShop`，列表行号写入 `sourceRowIndex`，详情链接写入 `detailUrl`；CSV 展开 SKU 时保留父级 `listPrice`，不会被 SKU 的 `价格` 覆盖；新增单元测试覆盖详情结果规范化和 CSV 展开；`go test ./backend/...`、`npm run build`、静态字段检查均通过。 |
+| 2026-07-02 | 列表采集占位 selector 兜底 | 获取内容 `get-text` 列表采集 | 自验通过 | 针对旧模板和淘宝场景中的 `.rpa-list-item` 占位列表项，后端等待阶段不再死等占位 selector，会优先等待列表字段 selector；运行阶段遇到占位或空列表项时，会用电商商品卡片候选 selector、字段 selector 中的详情链接反推商品卡片，并在输出中返回 `requestedItemSelector/itemSelectorMode`，区分 `configured/ecommerce-fallback/field-inferred/not-found`；电商列表到详情模板默认列表项已改为淘宝/通用电商候选范围，不再默认只有 `.rpa-list-item`；新增单元测试覆盖占位等待兜底；`go test ./backend/...`、`npm run build`、静态字段检查均通过。 |
+| 2026-07-02 | 点击对象池恢复与空采集策略 | 点击元素 `event-click collect-targets` | 自验通过 | 针对淘宝列表滚动后“补充详情对象池”失败为“未找到列表项”的场景，采集点击对象失败或无对象时会先从上游 `get-text` 的 `rows/captures/linkedGetContent`、`__table` 和用户变量数组中恢复带 `详情链接/商品链接/链接/url/href` 的点击对象，并补齐 `itemId/skuId/normalizedUrl/title/price/sales`；新增 `recoverTargetsFromContext` 和 `emptyTargetStrategy`，默认允许空采集继续并在日志输出 `warning/empty/recoverySource`，避免把“本轮无新增对象”和“节点崩溃”混在一起；直接执行和滚动联动 snapshot 路径均接入；新增单元测试覆盖恢复和空对象策略；`go test ./backend/...`、`npm run build`、静态字段检查均通过。 |
+| 2026-07-02 | 动态规格不可选/缺货识别增强 | 获取内容 `get-text captureMode=dynamic` | 自验通过 | 规格选项不可选判断已从单一 selector 扩展为多信号识别：`disabledSelector`、原生 `disabled`、`aria-disabled`、`data-disabled/data-unavailable`、库存数量为 0、常见缺货 class、文本/正则和 `pointer-events:none`；运行输出会记录 `disabledReason/disabledSource/disabledTextPattern`，不可点击组合会带原因；动态采集编辑器新增“不可选文本/正则”，电商详情/SKU 模板默认覆盖“售罄/缺货/无货/不可选/sold out/out of stock/unavailable”；`go test ./backend/...`、`npm run build`、静态字段检查均通过。 |
+| 2026-07-02 | 动态采集字段备用 selector 与来源诊断 | 获取内容 `get-text captureMode=dynamic` | 自验通过 | 采集字段支持主 selector、`fallbackSelector` 多行文本、`fallbackSelectors/alternativeSelectors` 数组按顺序尝试；运行日志字段 summary 会输出 `matchedSelector/matchedFindBy/fallbackUsed/fallbackIndex/targetCount`，用于判断价格、库存等字段来自主 selector 还是备用 selector；动态采集编辑器新增“备用选择器”；电商详情/SKU 模板的价格字段已预置价格备用 selector；`go test ./backend/...`、`npm run build`、静态字段检查均通过。 |
+| 2026-07-02 | 详情字段逐字段等待与诊断 | 获取内容 `get-text captureMode=detail-fields` | 自验通过 | 详情字段采集支持节点级 `waitForDetailFields/detailFieldWaitTimeoutMs/failOnMissingRequired` 和字段级 `waitForSelector/waitTimeoutMs`；运行时逐字段等待异步渲染内容，输出每个字段的 `waitedMs/attempts/targetCount/timedOut/missing`，并汇总 `missingFields/timedOutFields`；必填字段缺失默认失败；电商详情采集模板已默认启用 15 秒字段等待；新增后端单元测试覆盖等待规则和命令超时；`go test ./backend/...`、`npm run build` 均通过。 |
+| 2026-07-02 | 链接节点电商 URL 诊断与运行输出增强 | 链接 `link` / 点击元素 `event-click` | 自验通过 | 链接候选会补全相对/协议省略 URL，展示规范化 URL、目标域名、同域/同站跨子域/跨站关系和电商详情提示；未配置的新链接节点拾取电商详情链接时默认建议新标签页打开；单次点击/链接运行输出新增 `detailUrl/normalizedUrl/itemId/skuId/sourceUrl`，规范化保留淘宝、京东、1688、拼多多等商品参数；`go test ./backend/...`、`npm run build`、真实淘宝 CDP 只读验证均通过。 |
+| 2026-07-02 | 点击元素可点击代理适配 | 点击元素 `event-click` | 自验通过 | 后端元素选择器新增 `listData.clickable`，返回当前元素及父级中的 `a/button/role=button/onclick/data-click/cursor:pointer` 等可点击候选；点击元素回填单个点击或列表点击目标时会优先使用推荐可点击代理，并在面板提示原因；`go test ./backend/...`、`npm run build`、真实淘宝 CDP 只读验证均通过。 |
 | 2026-07-02 | 点击元素电商详情链接泛化适配 | 点击元素 `event-click` | 自验通过 | 已增强 `collect-targets`：旧占位 `.rpa-list-item` 不再阻塞运行，默认 `a[href]` 在淘宝/天猫/京东/1688/拼多多页面会自动收敛为商品详情链接；元素选择器支持直接拾取电商详情链接并写入可复用目标 selector；对象池支持从淘宝 `id`、拼多多 `goods_id`、京东路径 ID、1688 offer ID 提取 `itemId`；`go test ./backend/...`、`npm run build`、真实淘宝 CDP 只读采集验证均通过。 |
 | 2026-06-30 | 点击元素拾取结果回填按钮置灰修复 | 点击元素 `event-click` | 自验通过 | 静态断言通过：三个回填按钮不再因 `result` 暂为空禁用，点击时会主动读取最近拾取结果；`npm run build --prefix frontend` 通过。 |
 | 2026-06-30 | 属性值节点专属元素选择器适配 | 属性值 `attribute-value` | 自验通过 | 已新增属性值专属面板，支持属性多选、真实预览、`innerText/textContent/innerHTML/outerHTML`、完整元素/全部属性对象、下级标签候选；运行器支持 `elementValues`、下级选择和多属性数组；`npm run build --prefix frontend`、`go test ./backend/...`、静态断言均通过。 |
@@ -84,15 +100,15 @@
 
 | 节点 | 类型 | 当前适配能力 | 后续增强点 |
 | --- | --- | --- | --- |
-| 点击元素 `event-click` | Web 点击互动 | 支持单个点击拾取、列表项范围拾取、列表内点击目标拾取；可自动写入 `selector`、`itemSelector`、`targetSelector`；列表模式自动切到 `collect-targets`；会提示当前拾取结果是否像可点击元素；支持直接拾取淘宝/天猫/京东/1688/拼多多详情链接并自动泛化为可复用的电商详情目标 selector；运行时会把旧占位列表项转为目标优先采集，并从详情 URL 提取 `itemId` 用于对象池去重。 | 增加更强的可点击判断：`onclick`、`role=button`、光标样式、父级点击代理；后续可继续扩展更多电商平台详情链接模式。 |
-| 获取内容 `get-text` | Web 点击互动 | 支持普通 selector、列表拾取、列表字段识别、多列表管理、字段映射、文本/属性/元素对象采集、属性子级选择、写入变量或表格。 | 增强跨节点联动：滚动元素之后自动追加补充列表内容；点击详情页后自动合并详情字段和外层列表字段。 |
-| 获取内容动态采集 `get-text captureMode=dynamic` | Web 点击互动 | 支持规格组、规格选项、禁用选项、变化等待 selector、价格/库存等采集字段写入；适合淘宝等规格价格联动页面。 | 增加规格组合预览、点击后变化确认、缺货/不可选状态识别、价格来源优先级。 |
+| 点击元素 `event-click` | Web 点击互动 | 支持单个点击拾取、列表项范围拾取、列表内点击目标拾取；可自动写入 `selector`、`itemSelector`、`targetSelector`；列表模式自动切到 `collect-targets`；会提示当前拾取结果是否像可点击元素；支持直接拾取淘宝/天猫/京东/1688/拼多多详情链接并自动泛化为可复用的电商详情目标 selector；运行时会把旧占位列表项转为目标优先采集，并从详情 URL 提取 `itemId` 用于对象池去重；元素选择器会识别当前元素及父级中的可点击代理，例如 `a[href]`、`button`、`role=button/link`、`onclick`、`data-click`、`cursor:pointer`，回填时优先使用推荐代理；采集对象池失败或无对象时可从上游列表采集结果、表格和变量数组里的链接字段恢复点击对象，空采集默认记录 warning 后继续；运行点击使用 pointer/mouse 事件序列加 native click，并输出 `clickMethod/clickPoint`。 | 后续可继续扩展更多电商平台详情链接模式，并增强 React/Vue 自定义组件事件代理识别。 |
+| 获取内容 `get-text` | Web 点击互动 | 支持普通 selector、列表拾取、列表字段识别、多列表管理、字段映射、文本/属性/元素对象采集、属性子级选择、写入变量或表格；列表采集遇到 `.rpa-list-item` 等占位 selector 时，会用字段 selector、电商商品卡片候选和详情链接反推列表项，并输出 `itemSelectorMode` 诊断；详情字段模式支持逐字段等待异步渲染、字段级超时、必填缺失失败和日志诊断；详情结果会把列表侧标题、价格、销量、店铺、行号规范化为 `listTitle/listPrice/listSales/listShop/sourceRowIndex`，适合淘宝详情页店铺名、标题、价格、分类等延迟出现内容。 | 增强跨节点联动：滚动元素之后自动追加补充列表内容；点击详情页后自动合并详情字段和外层列表字段。 |
+| 获取内容动态采集 `get-text captureMode=dynamic` | Web 点击互动 | 支持规格组、规格选项、禁用/缺货选项、变化等待 selector、价格/库存等采集字段写入；采集字段支持主 selector 与备用 selector 优先级，运行日志会记录实际命中的 selector、是否使用备用 selector、命中数量和 fallback 序号；不可选规格支持 selector、原生 disabled、aria/data 属性、库存为 0、缺货 class、文本/正则和 `pointer-events:none` 多信号识别，并输出 `disabledReason/disabledSource`；动态 SKU 行会继承列表侧 `listTitle/listPrice/listSales/listShop/sourceRowIndex`，CSV 展开时保留父级列表价和 SKU 价格；支持 `requireChangeConfirmation`，每个规格组合会输出变化确认、变化前后值、超时/跳过原因和价格来源 selector，日志摘要显示 `dynamicDiagnostics`；规格选项点击使用真实鼠标事件序列并在 action 中记录点击方式和坐标；编辑器支持运行前组合数量估算、组合样例、价格来源优先级预览，并可扫描当前运行实例真实页面，展示规格组选项实测命中、字段主/备用 selector 命中、变化检测 selector 命中和样例值；扫描成功后可一键把实测规格组选项应用到 `previewOptionCount/previewOptions`，用于更新组合预估；字段实测命中后可一键把实测元素 CSS 追加到对应字段 `fallbackSelector`，作为价格/库存等字段的备用来源；扫描结果可写入元素选择器候选历史，来源标记为 `dynamic-scan`，便于后续节点复用实测 selector；开启“自动重扫”后，影响扫描的 selector 配置或运行实例变化会防抖刷新页面实测命中。 | 后续可增强跨详情页批量动态采集模板，以及更多平台 SKU 结构识别。 |
 | 属性值 `attribute-value` | Web 点击互动 | 支持专属属性值拾取面板；可从当前拾取元素选择 `href/src/title` 等真实属性、文本、`innerText`、`textContent`、`innerHTML`、`outerHTML`、完整元素对象、全部属性对象、CSS Selector、XPath；支持多选属性数组、真实预览、下级标签候选和回填 `elementValues`；运行器支持按 `elementValues` 和下级 selector 读取。 | 后续可继续增强属性类型推荐、缺失属性运行前校验、属性结果对象命名方式。 |
 | 表单 `forms` | Web 点击互动 | 支持专属表单控件拾取面板；可识别 `input/select/textarea/checkbox/radio/contenteditable`，显示当前值、选项列表、可编辑/禁用状态；可选择写入表单值或读取表单值，并自动回填 selector、查找方式、控件类型、当前预览和运行所需配置。 | 后续可增强自定义组件适配，例如 Ant Design/Element UI 下拉、虚拟列表 select、日期选择器和级联选择器。 |
 | 滚动元素 `element-scroll` | Web 点击互动 | 支持专属滚动目标拾取面板；可识别当前元素、最近可滚动父级和页面滚动能力，并在“整个页面 / 当前拾取元素 / 最近可滚动父级”之间给出推荐；回填时写入滚动目标、selector、查找方式、滚动策略、滚动增量和滚动预览。 | 后续可增强滚动结束判断的可视化预览，以及与获取内容、点击元素的循环补充采集关系提示。 |
 | 元素存在 `element-exists` | 控制流 | 支持专属元素判断面板；可把拾取结果配置为存在、可见、文本匹配、属性匹配或数量判断，并提示真分支为条件满足、假分支为条件不满足；运行器已按 `existsMode` 真实判断。 | 后续可把相同能力复用到条件节点和 While 循环条件构建器。 |
 | 循环元素 `loop-elements` | 控制流 | 支持专属循环列表拾取面板；列表识别结果可直接写入循环元素 selector，并保存列表数量预览；支持加载更多按钮拾取、滚动加载更多配置、Loop ID、最大循环次数和反向循环设置；明确真分支为当前循环项、假分支为遍历结束。 | 后续可把列表识别历史与循环元素复用打通，并增强每轮当前元素变量说明。 |
-| 链接 `link` | Web 点击互动 | 支持专属链接拾取面板；可从当前拾取元素或外层卡片/表格单元格中识别子级 `a[href]` 候选，显示 href、文本和 selector 预览，并回填当前标签页/新标签页打开策略。 | 后续可增强链接 URL 规范化、同域/跨域风险提示、打开详情后自动切换标签页模板。 |
+| 链接 `link` | Web 点击互动 | 支持专属链接拾取面板；可从当前拾取元素或外层卡片/表格单元格中识别子级 `a[href]` 候选，显示 href、文本、selector、规范化 URL、目标域名和同域/同站跨子域/跨站关系；可识别电商详情链接并建议新标签页打开；回填时保存链接诊断预览；运行时单次链接/点击会输出 `detailUrl/normalizedUrl/itemId/skuId/sourceUrl`，方便后续切换详情页与合并详情数据。 | 后续可增强打开详情后自动切换标签页模板、详情页返回/关闭模板，以及跨站登录态诊断。 |
 | 触发器事件 `trigger-event` | Web 点击互动 | 支持专属事件触发面板；根据拾取元素类型推荐 click、input、change、mouseenter、keydown 等事件，展示推荐原因，并回填事件名、事件类型、事件参数和 selector。 | 后续可增强事件参数编辑器，例如键盘 key/code、鼠标坐标、Wheel delta、组合键。 |
 | 切换框架 `switch-to` | Web 点击互动 | 支持专属 iframe/frame 拾取面板；可直接拾取 iframe，也可从拾取结果 Frame 路径中选择嵌套 iframe，显示 src、frameUrl 和层级，并自动回填 iframe 模式。 | 后续可增强跨域 iframe 不可访问时的诊断和多层 frame 切换链路生成。 |
 | 上传文件 `upload-file` | Web 点击互动 | 支持专属文件上传控件面板；可校验当前元素是否为 `input[type=file]`，也可从父容器中识别子级 file input，展示 accept、multiple 和隐藏状态，并回填上传控件 selector。 | 后续可增强 label[for] 外部关联 input 识别和文件类型与 accept 的匹配校验。 |
@@ -205,11 +221,13 @@ type ElementSelectorNodeAdapter = {
 
 ## 优先级路线图
 
+当前 P0-P3 路线图中的节点专属适配均已完成，并已在“已验收记录”中记录对应自验结果。下面保留原路线图作为能力边界和后续回归检查口径，不再表示待开发任务。
+
 ### P0：属性值节点专属适配
 
 目标：解决属性内容选择、属性预览、子级标签下钻、多属性数组。
 
-要做：
+已完成：
 
 - 拾取后显示属性列表：`href`、`src`、`title`、`alt`、`class`、`id`、`data-*`。
 - 支持选择 `text`、`innerText`、`textContent`、`innerHTML`、`outerHTML`、完整元素对象、全部属性对象。
@@ -235,7 +253,7 @@ type ElementSelectorNodeAdapter = {
 - `element-exists`
 - `loop-elements`
 
-要做：
+已完成：
 
 - 表单节点自动识别控件类型和值。
 - 滚动节点自动识别最近可滚动父级。
@@ -256,7 +274,7 @@ type ElementSelectorNodeAdapter = {
 - `save-assets`
 - `press-key`
 
-要做：
+已完成：
 
 - 根据元素类型自动推荐动作。
 - 运行前校验元素是否满足节点要求。
@@ -270,7 +288,7 @@ type ElementSelectorNodeAdapter = {
 
 - `take-screenshot`
 
-要做：
+已完成：
 
 - 截图元素区域预览。
 

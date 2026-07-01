@@ -101,6 +101,7 @@ export const METHOD_RPA_DESIGNER_SESSION_START = 'trace.rpa.DesignerSessionStart
 export const METHOD_RPA_DESIGNER_SELECTOR_START = 'trace.rpa.DesignerSelectorStart'
 export const METHOD_RPA_DESIGNER_SELECTOR_RESULT_GET = 'trace.rpa.DesignerSelectorResultGet'
 export const METHOD_RPA_DESIGNER_SELECTOR_STOP = 'trace.rpa.DesignerSelectorStop'
+export const METHOD_RPA_DESIGNER_DYNAMIC_CAPTURE_PREVIEW = 'trace.rpa.DesignerDynamicCapturePreview'
 export const METHOD_RPA_DESIGNER_EXPORT_DIRECTORY_CHOOSE = 'trace.rpa.DesignerExportDirectoryChoose'
 export const METHOD_RPA_DESIGNER_RECORDER_START = 'trace.rpa.DesignerRecorderStart'
 export const METHOD_RPA_DESIGNER_RECORDER_RESULT_GET = 'trace.rpa.DesignerRecorderResultGet'

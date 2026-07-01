@@ -33,6 +33,7 @@ import {
   METHOD_RPA_DESIGNER_WORKFLOW_VERSION_LIST,
   METHOD_RPA_DESIGNER_WORKFLOW_VERSION_RESTORE,
   METHOD_RPA_DESIGNER_WORKFLOW_VERSION_SAVE,
+  METHOD_RPA_DESIGNER_DYNAMIC_CAPTURE_PREVIEW,
 } from './envelope'
 import {
   WireType,
@@ -405,6 +406,19 @@ export type ProtoRpaDesignerNotification = {
   runId?: string
 }
 
+export type ProtoRpaDesignerDynamicCapturePreview = Record<string, unknown> & {
+  ok?: boolean
+  error?: string
+  pageUrl?: string
+  title?: string
+  scannedAt?: string
+  groups?: Array<Record<string, unknown>>
+  fields?: Array<Record<string, unknown>>
+  waitTarget?: Record<string, unknown>
+  summary?: Record<string, unknown>
+  warnings?: string[]
+}
+
 export async function openRpaDesignerWindow(workflowId = ''): Promise<boolean> {
   const payload = await rpaDesignerProtoClient.request(
     METHOD_RPA_DESIGNER_WINDOW_OPEN,
@@ -429,6 +443,15 @@ export async function chooseRpaDesignerExportDirectory(): Promise<ProtoRpaDesign
     cancelled: Boolean(parsed.cancelled),
     path: typeof parsed.path === 'string' ? parsed.path : '',
   }
+}
+
+export async function previewRpaDesignerDynamicCapture(profileId: string, dynamicCaptureJson: string): Promise<ProtoRpaDesignerDynamicCapturePreview> {
+  const payload = await rpaDesignerProtoClient.request(
+    METHOD_RPA_DESIGNER_DYNAMIC_CAPTURE_PREVIEW,
+    encodeRpaDesignerProfileRequest({ profileId, selectorContext: dynamicCaptureJson }),
+    30000,
+  )
+  return parseDesignerJsonResponse<ProtoRpaDesignerDynamicCapturePreview>(payload, { ok: false, error: '动态采集预览结果为空' })
 }
 
 export async function runRpaDesignerWorkflow(input: ProtoRpaDesignerRunInput): Promise<ProtoRpaDesignerRunResult> {

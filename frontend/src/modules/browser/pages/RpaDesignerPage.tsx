@@ -96,6 +96,8 @@ import {
   listRpaDesignerWorkflowVersions,
   listRpaWorkflows,
   onRpaDesignerRunEvent,
+  previewRpaDesignerDynamicCapture,
+  type ProtoRpaDesignerDynamicCapturePreview,
   type ProtoRpaDesignerPackage,
   type ProtoRpaDesignerPlan,
   type ProtoRpaDesignerPlanInput,
@@ -583,6 +585,12 @@ type SelectorLinkCandidate = {
   selector: string
   findBy: SelectorValueKind
   href: string
+  normalizedUrl: string
+  pageHost: string
+  targetHost: string
+  domainRelation: 'same-host' | 'same-site' | 'cross-site' | 'invalid' | 'empty'
+  riskHint: string
+  ecommerceDetail: boolean
   text: string
   source: 'picked' | 'child' | 'ecommerce'
 }
@@ -670,6 +678,8 @@ type ConfigEditorContext = {
   dataColumns: string[]
   nodeOptions: ConfigFieldOption[]
   templateTokens: ConfigFieldOption[]
+  runtimeProfileId?: string
+  onAddSelectorHistory?: (items: ProtoRpaElementSelectorResult[]) => void
 }
 
 type ConfigObjectFieldDefinition = {
@@ -1008,6 +1018,10 @@ const clickOpenModeOptions = [
 const clickFailureStrategyOptions = [
   { value: 'stop', label: '失败停止' },
   { value: 'skip', label: '跳过并继续' },
+]
+const clickEmptyTargetStrategyOptions = [
+  { value: 'continue', label: '继续执行' },
+  { value: 'fail', label: '失败停止' },
 ]
 const singleClickVisible = configFieldVisibleEmptyOrEquals('clickMode', 'single')
 const collectClickVisible = configFieldVisibleEquals('clickMode', 'collect-targets')
@@ -1557,6 +1571,8 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
         { key: 'waitForSelector', label: '等待点击目标出现', kind: 'boolean', visible: collectClickVisible },
         { key: 'waitSelectorTimeout', label: '等待超时毫秒', kind: 'number', min: 0, visible: configFieldsAll(collectClickVisible, configFieldVisibleBool('waitForSelector')) },
         { key: 'maxTargets', label: '最大对象数', kind: 'number', min: 0, visible: collectClickVisible },
+        { key: 'recoverTargetsFromContext', label: '从上游结果恢复链接', kind: 'boolean', visible: collectClickVisible },
+        { key: 'emptyTargetStrategy', label: '无对象时处理', kind: 'select', options: clickEmptyTargetStrategyOptions, visible: collectClickVisible },
         { key: 'resetPoolOnStart', label: '运行前清空对象池', kind: 'boolean', visible: collectClickVisible },
       ],
     },
@@ -1583,6 +1599,9 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
       description: '一次读取店铺名、商品名、基础价格等详情页字段，结果写入 lastDetail / __lastDetail。',
       fields: [
         { key: 'detailFields', label: '详情字段 JSON', kind: 'json', rows: 10, span: 'full', visible: getTextDetailVisible },
+        { key: 'waitForDetailFields', label: '等待详情字段出现', kind: 'boolean', visible: getTextDetailVisible },
+        { key: 'detailFieldWaitTimeoutMs', label: '字段等待超时毫秒', kind: 'number', min: 0, visible: configFieldsAll(getTextDetailVisible, configFieldVisibleBool('waitForDetailFields')) },
+        { key: 'failOnMissingRequired', label: '必填字段缺失时失败', kind: 'boolean', visible: getTextDetailVisible },
         { key: 'saveTo', label: '保存变量名', kind: 'variable-ref', placeholder: 'lastDetail', visible: getTextDetailVisible },
         { key: 'appendDetailResult', label: '立即追加到详情结果', kind: 'boolean', visible: getTextDetailVisible },
       ],
@@ -1775,8 +1794,8 @@ const automaBlockDefaults: Record<string, WorkflowNodeConfig> = {
   'reload-tab': { disableBlock: false },
   'tab-url': { disableBlock: false, description: '', type: 'active-tab', dataColumn: '', saveData: true, assignVariable: false, variableName: '', qTitle: '', qMatchPatterns: '' },
   cookie: { disableBlock: false, description: '', type: 'get', jsonCode: '{\n\n}', useJson: false, getAll: false, domain: '', expirationDate: '', path: '', sameSite: '', name: '', url: '', value: '', httpOnly: false, secure: false, session: false, assignVariable: false, variableName: '', saveData: true, dataColumn: '' },
-  'event-click': { disableBlock: false, description: '', clickMode: 'single', poolId: '', findBy: 'cssSelector', waitForSelector: true, waitSelectorTimeout: 5000, selector: '', itemFindBy: 'cssSelector', itemSelector: '', targetFindBy: 'cssSelector', targetSelector: 'a[href]', openMode: 'new-tab', waitNewTab: true, waitNewTabTimeout: 10000, retryMissingTargetByUrl: true, failureStrategy: 'stop', maxRetries: 0, markEl: false, multiple: false },
-  'get-text': { disableBlock: false, description: '', captureMode: 'text', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, regex: '', prefixText: '', suffixText: '', regexExp: [], dataColumn: '', saveData: true, includeTags: false, addExtraRow: false, assignVariable: false, useTextContent: false, variableName: '', saveTo: '', appendMode: 'variable', appendDetailResult: false, extraRowValue: '', extraRowDataColumn: '', listCapture: {}, listCaptures: [], detailFields: [], dynamicCapture: { actionGroups: [], captureFields: [], waitAfterActionMs: 500, waitForChangeSelector: '', waitForChangeFindBy: 'cssSelector', waitForChangeMode: 'text-change', waitForChangeAttribute: '', waitForChangeTimeoutMs: 3000, maxCombinations: 200, appendMode: 'variable-and-table' } },
+  'event-click': { disableBlock: false, description: '', clickMode: 'single', poolId: '', findBy: 'cssSelector', waitForSelector: true, waitSelectorTimeout: 5000, selector: '', itemFindBy: 'cssSelector', itemSelector: '', targetFindBy: 'cssSelector', targetSelector: 'a[href]', recoverTargetsFromContext: true, emptyTargetStrategy: 'continue', openMode: 'new-tab', waitNewTab: true, waitNewTabTimeout: 10000, retryMissingTargetByUrl: true, failureStrategy: 'stop', maxRetries: 0, markEl: false, multiple: false },
+  'get-text': { disableBlock: false, description: '', captureMode: 'text', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, regex: '', prefixText: '', suffixText: '', regexExp: [], dataColumn: '', saveData: true, includeTags: false, addExtraRow: false, assignVariable: false, useTextContent: false, variableName: '', saveTo: '', appendMode: 'variable', appendDetailResult: false, waitForDetailFields: true, detailFieldWaitTimeoutMs: 8000, failOnMissingRequired: true, extraRowValue: '', extraRowDataColumn: '', listCapture: {}, listCaptures: [], detailFields: [], dynamicCapture: { actionGroups: [], captureFields: [], waitAfterActionMs: 500, waitForChangeSelector: '', waitForChangeFindBy: 'cssSelector', waitForChangeMode: 'text-change', waitForChangeAttribute: '', waitForChangeTimeoutMs: 3000, requireChangeConfirmation: false, maxCombinations: 200, appendMode: 'variable-and-table' } },
   'element-scroll': { disableBlock: false, description: '', scrollTarget: 'page', scrollStrategy: 'single', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, scrollY: 800, scrollX: 0, incX: false, incY: false, smooth: false, scrollIntoView: false, continuousScroll: false, scrollTimeout: 0, scrollWait: 500, maxIdleScrolls: 2, maxScrollSteps: 1000 },
   link: { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, disableMultiple: true, openInNewTab: false },
   'attribute-value': { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, attributeValue: '', attributeName: '', assignVariable: false, variableName: '', dataColumn: '', saveData: true, action: 'get', addExtraRow: false, extraRowValue: '', extraRowDataColumn: '' },
@@ -2050,7 +2069,7 @@ function createDefaultEcommerceCaptureWizardConfig(): EcommerceCaptureWizardConf
     scrollY: 900,
     scrollWait: 900,
     poolId: 'taobaoItems',
-    listItemSelector: '.rpa-list-item',
+    listItemSelector: '[data-item-id], [data-nid], [data-goods-id], .tbpc-col, .tb-pick-content-item, [class*="item-card"], [class*="goods-card"], [class*="product-card"], li[class*="item"], article',
     detailLinkSelector: 'a[href*="item.taobao.com"], a[href*="detail.tmall.com"]',
     listTitleSelector: 'a[href*="item.taobao.com"], a[href*="detail.tmall.com"]',
     listPriceSelector: '[class*="price"], .price',
@@ -2062,7 +2081,7 @@ function createDefaultEcommerceCaptureWizardConfig(): EcommerceCaptureWizardConf
     skuColorOptionSelector: '[class*="sku"] [title], [class*="prop"] [title]',
     skuSizeOptionSelector: '[class*="sku"] [title], [class*="prop"] [title]',
     skuValueAttribute: 'title',
-    skuDisabledSelector: '.disabled, [aria-disabled="true"]',
+    skuDisabledSelector: '.disabled, .disable, .sold-out, .soldout, .no-stock, .out-of-stock, .unavailable, [aria-disabled="true"], [disabled], [data-disabled="true"], [data-unavailable="true"]',
     skuPriceSelector: '[class*="price"], .price',
     skuStockSelector: '[class*="stock"], [class*="quantity"]',
     exportName: 'taobao-detail-results',
@@ -2208,6 +2227,8 @@ function createEcommerceCaptureTemplateDefinition(input: Partial<EcommerceCaptur
         waitForSelector: true,
         waitSelectorTimeout: 15000,
         maxTargets: 0,
+        recoverTargetsFromContext: true,
+        emptyTargetStrategy: 'continue',
         resetPoolOnStart: false,
         description: '采集详情点击目标并追加去重；放在滚动循环内时不要清空对象池。',
       }),
@@ -2233,11 +2254,14 @@ function createEcommerceCaptureTemplateDefinition(input: Partial<EcommerceCaptur
         captureMode: 'detail-fields',
         saveTo: 'lastDetail',
         appendDetailResult: false,
+        waitForDetailFields: true,
+        detailFieldWaitTimeoutMs: 15000,
+        failOnMissingRequired: true,
         detailFields: [
-          { name: '店铺名', dataColumn: '店铺名', selector: wizard.detailShopSelector, findBy: 'cssSelector', source: 'text', required: false },
-          { name: '详情商品名', dataColumn: '详情商品名', selector: wizard.detailTitleSelector, findBy: 'cssSelector', source: 'text', required: false },
-          { name: '基础价格', dataColumn: '基础价格', selector: wizard.detailPriceSelector, findBy: 'cssSelector', source: 'text', required: false },
-          { name: '分类', dataColumn: '分类', selector: wizard.detailCategorySelector, findBy: 'cssSelector', source: 'text', required: false },
+          { name: '店铺名', dataColumn: '店铺名', selector: wizard.detailShopSelector, findBy: 'cssSelector', source: 'text', required: false, waitForSelector: true, waitTimeoutMs: 15000 },
+          { name: '详情商品名', dataColumn: '详情商品名', selector: wizard.detailTitleSelector, findBy: 'cssSelector', source: 'text', required: false, waitForSelector: true, waitTimeoutMs: 15000 },
+          { name: '基础价格', dataColumn: '基础价格', selector: wizard.detailPriceSelector, findBy: 'cssSelector', source: 'text', required: false, waitForSelector: true, waitTimeoutMs: 15000 },
+          { name: '分类', dataColumn: '分类', selector: wizard.detailCategorySelector, findBy: 'cssSelector', source: 'text', required: false, waitForSelector: true, waitTimeoutMs: 15000 },
         ],
         description: '回填详情页店铺名、商品名、基础价格、分类等 selector，结果写入 __lastDetail。',
       }),
@@ -2247,11 +2271,11 @@ function createEcommerceCaptureTemplateDefinition(input: Partial<EcommerceCaptur
         appendMode: 'variable',
         dynamicCapture: {
           actionGroups: [
-            { enabled: true, name: '颜色分类', key: '颜色分类', groupFindBy: 'cssSelector', groupSelector: '', optionFindBy: 'cssSelector', optionSelector: wizard.skuColorOptionSelector, valueAttribute: wizard.skuValueAttribute, disabledSelector: wizard.skuDisabledSelector, includeHidden: false, optional: true },
-            { enabled: true, name: '尺寸', key: '尺寸', groupFindBy: 'cssSelector', groupSelector: '', optionFindBy: 'cssSelector', optionSelector: wizard.skuSizeOptionSelector, valueAttribute: wizard.skuValueAttribute, disabledSelector: wizard.skuDisabledSelector, includeHidden: false, optional: true },
+            { enabled: true, name: '颜色分类', key: '颜色分类', groupFindBy: 'cssSelector', groupSelector: '', optionFindBy: 'cssSelector', optionSelector: wizard.skuColorOptionSelector, valueAttribute: wizard.skuValueAttribute, disabledSelector: wizard.skuDisabledSelector, disabledTextPattern: '售罄|缺货|无货|不可选|sold\\s*out|out\\s*of\\s*stock|unavailable', includeHidden: false, optional: true },
+            { enabled: true, name: '尺寸', key: '尺寸', groupFindBy: 'cssSelector', groupSelector: '', optionFindBy: 'cssSelector', optionSelector: wizard.skuSizeOptionSelector, valueAttribute: wizard.skuValueAttribute, disabledSelector: wizard.skuDisabledSelector, disabledTextPattern: '售罄|缺货|无货|不可选|sold\\s*out|out\\s*of\\s*stock|unavailable', includeHidden: false, optional: true },
           ],
           captureFields: [
-            { enabled: true, name: '价格', dataColumn: '价格', selector: wizard.skuPriceSelector, findBy: 'cssSelector', source: 'text', required: true },
+            { enabled: true, name: '价格', dataColumn: '价格', selector: wizard.skuPriceSelector, fallbackSelector: '[class*="Price"], [class*="price"], .price, [data-price]', findBy: 'cssSelector', source: 'text', required: true },
             { enabled: true, name: '库存', dataColumn: '库存', selector: wizard.skuStockSelector, findBy: 'cssSelector', source: 'text', required: false },
           ],
           waitAfterActionMs: 600,
@@ -2260,6 +2284,7 @@ function createEcommerceCaptureTemplateDefinition(input: Partial<EcommerceCaptur
           waitForChangeMode: 'text-change',
           waitForChangeAttribute: '',
           waitForChangeTimeoutMs: 3000,
+          requireChangeConfirmation: true,
           maxCombinations: 200,
           appendMode: 'variable',
         },
@@ -2429,11 +2454,14 @@ function createSkuPriceCaptureTemplateDefinition(): WorkflowDefinition {
       }),
       createTemplateNode(ids.detailFields, 'get-text', '采集详情基础字段', 360, 220, {
         captureMode: 'detail-fields',
+        waitForDetailFields: true,
+        detailFieldWaitTimeoutMs: 15000,
+        failOnMissingRequired: true,
         detailFields: [
-          { name: '店铺名', selector: '.shop-name, [class*="shop"]', findBy: 'cssSelector', valueType: 'text', required: false },
-          { name: '商品名', selector: 'h1, [class*="title"]', findBy: 'cssSelector', valueType: 'text', required: true },
-          { name: '基础价格', selector: '[class*="price"], .price', findBy: 'cssSelector', valueType: 'text', required: false },
-          { name: '详情页URL', selector: 'html', findBy: 'cssSelector', valueType: 'attribute', attributeName: 'cssSelector', required: false },
+          { name: '店铺名', selector: '.shop-name, [class*="shop"]', findBy: 'cssSelector', valueType: 'text', required: false, waitForSelector: true, waitTimeoutMs: 15000 },
+          { name: '商品名', selector: 'h1, [class*="title"]', findBy: 'cssSelector', valueType: 'text', required: true, waitForSelector: true, waitTimeoutMs: 15000 },
+          { name: '基础价格', selector: '[class*="price"], .price', findBy: 'cssSelector', valueType: 'text', required: false, waitForSelector: true, waitTimeoutMs: 15000 },
+          { name: '详情页URL', selector: 'html', findBy: 'cssSelector', valueType: 'attribute', attributeName: 'cssSelector', required: false, waitForSelector: true, waitTimeoutMs: 15000 },
         ],
         appendDetailResult: false,
         description: '用元素选择器回填店铺、标题、基础价格等详情字段。',
@@ -2442,11 +2470,11 @@ function createSkuPriceCaptureTemplateDefinition(): WorkflowDefinition {
         captureMode: 'dynamic',
         dynamicCapture: {
           actionGroups: [
-            { id: 'color', name: '颜色分类', findBy: 'cssSelector', selector: '[class*="sku"] [title], [class*="prop"] [title]', valueSource: 'attribute', valueAttribute: 'title', disabledSelector: '.disabled, [aria-disabled="true"]' },
-            { id: 'size', name: '尺寸', findBy: 'cssSelector', selector: '[class*="sku"] [title], [class*="prop"] [title]', valueSource: 'attribute', valueAttribute: 'title', disabledSelector: '.disabled, [aria-disabled="true"]' },
+            { id: 'color', name: '颜色分类', findBy: 'cssSelector', selector: '[class*="sku"] [title], [class*="prop"] [title]', valueSource: 'attribute', valueAttribute: 'title', disabledSelector: '.disabled, .disable, .sold-out, .soldout, .no-stock, .out-of-stock, .unavailable, [aria-disabled="true"], [disabled], [data-disabled="true"], [data-unavailable="true"]', disabledTextPattern: '售罄|缺货|无货|不可选|sold\\s*out|out\\s*of\\s*stock|unavailable' },
+            { id: 'size', name: '尺寸', findBy: 'cssSelector', selector: '[class*="sku"] [title], [class*="prop"] [title]', valueSource: 'attribute', valueAttribute: 'title', disabledSelector: '.disabled, .disable, .sold-out, .soldout, .no-stock, .out-of-stock, .unavailable, [aria-disabled="true"], [disabled], [data-disabled="true"], [data-unavailable="true"]', disabledTextPattern: '售罄|缺货|无货|不可选|sold\\s*out|out\\s*of\\s*stock|unavailable' },
           ],
           captureFields: [
-            { name: '价格', selector: '[class*="price"], .price', findBy: 'cssSelector', valueType: 'text', required: true },
+            { name: '价格', selector: '[class*="price"], .price', fallbackSelector: '[class*="Price"], [data-price]', findBy: 'cssSelector', valueType: 'text', required: true },
             { name: '库存', selector: '[class*="stock"], [class*="quantity"]', findBy: 'cssSelector', valueType: 'text', required: false },
           ],
           waitAfterActionMs: 600,
@@ -2454,6 +2482,7 @@ function createSkuPriceCaptureTemplateDefinition(): WorkflowDefinition {
           waitForChangeFindBy: 'cssSelector',
           waitForChangeMode: 'text-change',
           waitForChangeTimeoutMs: 3000,
+          requireChangeConfirmation: true,
           maxCombinations: 200,
           appendMode: 'variable',
         },
@@ -2957,6 +2986,14 @@ export function RpaDesignerPage() {
     ]
   }, [defaultRunProfile?.profileName, designerSettings.defaultProfileId, profiles])
   const resolvedRunProfileId = runProfileId === defaultRunProfileOptionValue ? designerSettings.defaultProfileId : runProfileId
+
+  function addElementSelectorHistory(items: ProtoRpaElementSelectorResult[]) {
+    if (items.length === 0) return
+    setElementSelector(current => ({
+      ...current,
+      history: items.reduce((history, item) => appendSelectorHistory(history, item), current.history),
+    }))
+  }
 
   useEffect(() => {
     definitionRef.current = definition
@@ -4368,6 +4405,8 @@ export function RpaDesignerPage() {
                 selectedNode={selectedNode}
                 selectedNodeId={selectedNodeId}
                 connectSourceId={connectSourceId}
+                runtimeProfileId={resolvedRunProfileId}
+                onAddSelectorHistory={addElementSelectorHistory}
                 actionBusy={actionBusy}
                 onOpenWorkflow={workflow => navigate(`/browser/rpa/designer/${encodeURIComponent(workflow.workflowId)}`)}
                 onCreate={() => setWorkflowModalOpen(true)}
@@ -4512,6 +4551,8 @@ function WorkflowsPanel({
   selectedNode,
   selectedNodeId,
   connectSourceId,
+  runtimeProfileId,
+  onAddSelectorHistory,
   actionBusy,
   onOpenWorkflow,
   onCreate,
@@ -4558,6 +4599,8 @@ function WorkflowsPanel({
   selectedNode: WorkflowNode | null
   selectedNodeId: string
   connectSourceId: string
+  runtimeProfileId?: string
+  onAddSelectorHistory?: (items: ProtoRpaElementSelectorResult[]) => void
   actionBusy: string
   onOpenWorkflow: (workflow: ProtoRpaWorkflow) => void
   onCreate: () => void
@@ -4695,6 +4738,8 @@ function WorkflowsPanel({
                 designerRun={designerRun}
                 designerStorage={designerStorage}
                 node={selectedNode}
+                runtimeProfileId={runtimeProfileId}
+                onAddSelectorHistory={onAddSelectorHistory}
                 onSaveMeta={onSaveMeta}
                 onDefinitionChange={onDefinitionChange}
                 onSelectNode={onSelectNode}
@@ -8418,6 +8463,8 @@ function NodeConfigPanel({
   designerRun,
   designerStorage,
   node,
+  runtimeProfileId,
+  onAddSelectorHistory,
   onSaveMeta,
   onDefinitionChange,
   onSelectNode,
@@ -8427,6 +8474,8 @@ function NodeConfigPanel({
   designerRun: ProtoRpaDesignerRunResult | null
   designerStorage: ProtoRpaDesignerStorageSnapshot | null
   node: WorkflowNode | null
+  runtimeProfileId?: string
+  onAddSelectorHistory?: (items: ProtoRpaElementSelectorResult[]) => void
   onSaveMeta: (input?: Partial<ProtoRpaWorkflowInput>) => Promise<void>
   onDefinitionChange: DefinitionChangeHandler
   onSelectNode: (nodeId: string) => void
@@ -8538,7 +8587,7 @@ function NodeConfigPanel({
             <FormItem label="节点名称">
               <Input value={node.label} onChange={event => updateNodeLabel(event.target.value)} />
             </FormItem>
-            <ConfigFields node={node} definition={definition} packageOptions={packageOptions} exportPreviewContext={exportPreviewContext} onChange={updateNodeConfig} />
+            <ConfigFields node={node} definition={definition} packageOptions={packageOptions} exportPreviewContext={exportPreviewContext} runtimeProfileId={runtimeProfileId} onAddSelectorHistory={onAddSelectorHistory} onChange={updateNodeConfig} />
           </div>
         ) : (
           <div className="mt-3 rounded-lg border border-dashed border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-3 py-8 text-center text-sm text-[var(--color-text-muted)]">
@@ -8556,6 +8605,8 @@ function ConfigFields({
   skipKeys = [],
   packageOptions = [],
   exportPreviewContext,
+  runtimeProfileId,
+  onAddSelectorHistory,
   onChange,
 }: {
   node: WorkflowNode
@@ -8563,11 +8614,13 @@ function ConfigFields({
   skipKeys?: string[]
   packageOptions?: ConfigFieldOption[]
   exportPreviewContext?: ExportPreviewRuntimeContext
+  runtimeProfileId?: string
+  onAddSelectorHistory?: (items: ProtoRpaElementSelectorResult[]) => void
   onChange: (key: string, value: unknown) => void
 }) {
   const config = { ...blockTemplateFor(node.type).defaultConfig, ...node.config }
   const layout = blockEditLayouts[node.type]
-  const editorContext = useMemo(() => createConfigEditorContext(definition, node), [definition, node])
+  const editorContext = useMemo(() => createConfigEditorContext(definition, node, runtimeProfileId, onAddSelectorHistory), [definition, node, runtimeProfileId, onAddSelectorHistory])
   const allKeys = Object.keys(config).filter(key => !skipKeys.includes(key))
   if (allKeys.length === 0 && !layout) {
     return <div className="rounded-lg bg-[var(--color-bg-secondary)] px-3 py-3 text-xs text-[var(--color-text-muted)]">该节点暂无配置项。</div>
@@ -8883,7 +8936,7 @@ function renderConfigControl({
   }
 
   if (kind === 'dynamic-capture') {
-    return <DynamicCaptureConfigField value={value} onChange={next => onChange(field.key, next)} />
+    return <DynamicCaptureConfigField value={value} runtimeProfileId={editorContext.runtimeProfileId} onAddSelectorHistory={editorContext.onAddSelectorHistory} onChange={next => onChange(field.key, next)} />
   }
 
   if (kind === 'detail-merge') {
@@ -9729,9 +9782,13 @@ function KeyRecorderField({
 
 function DynamicCaptureConfigField({
   value,
+  runtimeProfileId,
+  onAddSelectorHistory,
   onChange,
 }: {
   value: unknown
+  runtimeProfileId?: string
+  onAddSelectorHistory?: (items: ProtoRpaElementSelectorResult[]) => void
   onChange: (value: WorkflowNodeConfig) => void
 }) {
   const config = dynamicCaptureRecordFromValue(value)
@@ -9739,10 +9796,71 @@ function DynamicCaptureConfigField({
   const captureFields = configArray<unknown>(config.captureFields).map(field => recordFromUnknown(field))
   const waitMode = configToText(config.waitForChangeMode || 'text-change')
   const waitNeedsSelector = waitMode !== 'url-change' && waitMode !== 'delay' && waitMode !== 'fixed-delay'
+  const preview = buildDynamicCapturePreview(config, actionGroups, captureFields)
+  const [pageScan, setPageScan] = useState<ProtoRpaDesignerDynamicCapturePreview | null>(null)
+  const [pageScanBusy, setPageScanBusy] = useState(false)
+  const [pageScanAutoRefresh, setPageScanAutoRefresh] = useState(false)
+  const [pageScanAutoRefreshing, setPageScanAutoRefreshing] = useState(false)
+  const pageScanAutoRefreshBaselineRef = useRef('')
+  const scanSignature = dynamicCaptureScanConfigSignature(config)
+  const scanAutoRefreshKey = `${runtimeProfileId || ''}\n${scanSignature}`
+  const scanBusy = pageScanBusy || pageScanAutoRefreshing
 
   function patchConfig(patch: WorkflowNodeConfig) {
     onChange({ ...config, ...patch })
   }
+
+  async function scanCurrentInstance() {
+    const profileId = (runtimeProfileId || '').trim()
+    if (!profileId) {
+      toast.warning('请先在工作流设置中选择运行实例，再扫描当前页面。')
+      return
+    }
+    setPageScanBusy(true)
+    try {
+      const result = await previewRpaDesignerDynamicCapture(profileId, JSON.stringify(config))
+      setPageScan(result)
+      pageScanAutoRefreshBaselineRef.current = scanAutoRefreshKey
+      if (result.ok === false) {
+        toast.warning(configToText(result.error) || '当前页面扫描未返回可用结果')
+      } else {
+        toast.success('已扫描当前实例页面')
+      }
+    } catch (error) {
+      setPageScan({ ok: false, error: errorToMessage(error, '扫描当前实例页面失败') })
+      toast.error(errorToMessage(error, '扫描当前实例页面失败'))
+    } finally {
+      setPageScanBusy(false)
+    }
+  }
+
+  function togglePageScanAutoRefresh() {
+    setPageScanAutoRefresh(current => {
+      const next = !current
+      if (next) pageScanAutoRefreshBaselineRef.current = scanAutoRefreshKey
+      return next
+    })
+  }
+
+  useEffect(() => {
+    const profileId = (runtimeProfileId || '').trim()
+    if (!pageScanAutoRefresh || !pageScan || pageScanBusy || pageScanAutoRefreshing || !profileId) return
+    if (pageScanAutoRefreshBaselineRef.current === scanAutoRefreshKey) return
+    const timer = window.setTimeout(() => {
+      setPageScanAutoRefreshing(true)
+      void previewRpaDesignerDynamicCapture(profileId, JSON.stringify(config))
+        .then(result => {
+          setPageScan(result)
+          pageScanAutoRefreshBaselineRef.current = scanAutoRefreshKey
+        })
+        .catch(error => {
+          setPageScan({ ok: false, error: errorToMessage(error, '自动重扫当前实例页面失败') })
+          pageScanAutoRefreshBaselineRef.current = scanAutoRefreshKey
+        })
+        .finally(() => setPageScanAutoRefreshing(false))
+    }, 900)
+    return () => window.clearTimeout(timer)
+  }, [config, pageScan, pageScanAutoRefresh, pageScanAutoRefreshing, pageScanBusy, runtimeProfileId, scanAutoRefreshKey])
 
   function patchNumber(key: string, rawValue: string) {
     patchConfig({ [key]: rawValue === '' ? '' : Number(rawValue) })
@@ -9763,6 +9881,9 @@ function DynamicCaptureConfigField({
           optionSelector: '',
           valueAttribute: '',
           disabledSelector: '',
+          disabledTextPattern: '',
+          previewOptionCount: '',
+          previewOptions: '',
           includeHidden: false,
           optional: false,
         },
@@ -9778,6 +9899,81 @@ function DynamicCaptureConfigField({
     patchConfig({ actionGroups: actionGroups.filter((_, groupIndex) => groupIndex !== index) })
   }
 
+  function applyPageScanToPreviewOptions() {
+    const scanGroups = configArray<unknown>(pageScan?.groups).map(group => recordFromUnknown(group))
+    if (!pageScan || pageScan.ok === false || scanGroups.length === 0) {
+      toast.warning('请先扫描当前实例并确认有可用规格组选项。')
+      return
+    }
+    let applied = 0
+    const nextGroups = actionGroups.map((group, index) => {
+      const scanGroup = scanGroups[index]
+      if (!scanGroup) return group
+      const sampleValues = configArray<unknown>(scanGroup.sampleValues).map(item => configToText(item)).filter(Boolean)
+      const usableCount = numberFromUnknown(scanGroup.usableCount, 0)
+      if (usableCount <= 0 && sampleValues.length === 0) return group
+      applied += 1
+      return {
+        ...group,
+        previewOptionCount: usableCount || sampleValues.length,
+        previewOptions: sampleValues.join('\n'),
+      }
+    })
+    if (applied === 0) {
+      toast.warning('实测结果中没有可应用的规格组选项。')
+      return
+    }
+    patchConfig({ actionGroups: nextGroups })
+    toast.success(`已应用 ${applied} 个规格组的实测选项`)
+  }
+
+  function applyPageScanFieldHitSelectors(index: number) {
+    const scanFields = configArray<unknown>(pageScan?.fields).map(field => recordFromUnknown(field))
+    const scanField = scanFields[index]
+    const currentField = captureFields[index]
+    if (!pageScan || pageScan.ok === false || !scanField || !currentField) {
+      toast.warning('请先扫描当前实例并确认字段有命中结果。')
+      return
+    }
+    const findBy = configToText(currentField.findBy || 'cssSelector')
+    if (findBy && findBy !== 'cssSelector') {
+      toast.warning('当前字段不是 CSS 查找方式，不能直接写入实测 CSS 备用选择器。')
+      return
+    }
+    const primarySelector = configToText(currentField.selector || currentField.relativeSelector)
+    const existingFallbacks = dynamicCaptureFallbackSelectorList(currentField)
+    const existing = new Set([primarySelector, ...existingFallbacks].map(item => item.trim()).filter(Boolean))
+    const additions = dynamicCaptureFieldScanHitSelectors(scanField)
+      .filter(selector => selector && !existing.has(selector))
+      .slice(0, 5)
+    if (additions.length === 0) {
+      toast.warning('没有新的实测命中 selector 可写入备用选择器。')
+      return
+    }
+    patchCaptureField(index, {
+      fallbackSelector: [...existingFallbacks, ...additions].join('\n'),
+    })
+    toast.success(`已写入 ${additions.length} 个实测备用 selector`)
+  }
+
+  function applyPageScanToSelectorHistory() {
+    if (!pageScan || pageScan.ok === false) {
+      toast.warning('请先扫描当前实例，再写入拾取历史。')
+      return
+    }
+    if (!onAddSelectorHistory) {
+      toast.warning('当前页面无法写入元素选择器拾取历史。')
+      return
+    }
+    const items = dynamicCaptureSelectorHistoryFromPageScan(pageScan)
+    if (items.length === 0) {
+      toast.warning('当前扫描结果没有可写入拾取历史的 selector。')
+      return
+    }
+    onAddSelectorHistory(items)
+    toast.success(`已写入 ${items.length} 条拾取历史`)
+  }
+
   function addCaptureField() {
     const index = captureFields.length + 1
     patchConfig({
@@ -9787,6 +9983,7 @@ function DynamicCaptureConfigField({
           enabled: true,
           name: `field${index}`,
           selector: '',
+          fallbackSelector: '',
           findBy: 'cssSelector',
           source: 'text',
           multiple: false,
@@ -9837,7 +10034,7 @@ function DynamicCaptureConfigField({
           </div>
           <Badge variant="info">{actionGroups.length} 组 / {captureFields.length} 字段</Badge>
         </div>
-        <div className="grid gap-3 md:grid-cols-4">
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
           <FormItem label="点击后等待毫秒">
             <Input type="number" min={0} value={configToText(config.waitAfterActionMs ?? 500)} onChange={event => patchNumber('waitAfterActionMs', event.target.value)} />
           </FormItem>
@@ -9846,6 +10043,9 @@ function DynamicCaptureConfigField({
           </FormItem>
           <FormItem label="等待变化超时毫秒">
             <Input type="number" min={0} value={configToText(config.waitForChangeTimeoutMs ?? 3000)} onChange={event => patchNumber('waitForChangeTimeoutMs', event.target.value)} />
+          </FormItem>
+          <FormItem label="要求确认变化">
+            <Select value={configToBool(config.requireChangeConfirmation) ? 'true' : 'false'} options={booleanOptions} onChange={event => patchConfig({ requireChangeConfirmation: event.target.value === 'true' })} />
           </FormItem>
           <FormItem label="最大组合数">
             <Input type="number" min={1} value={configToText(config.maxCombinations ?? 200)} onChange={event => patchNumber('maxCombinations', event.target.value)} />
@@ -9871,6 +10071,20 @@ function DynamicCaptureConfigField({
           </div>
         )}
       </div>
+
+      <DynamicCapturePreviewPanel
+        preview={preview}
+        pageScan={pageScan}
+        runtimeProfileId={runtimeProfileId}
+        scanning={scanBusy}
+        autoRefresh={pageScanAutoRefresh}
+        autoRefreshing={pageScanAutoRefreshing}
+        onScan={() => void scanCurrentInstance()}
+        onAutoRefreshChange={togglePageScanAutoRefresh}
+        onApplyScanOptions={applyPageScanToPreviewOptions}
+        onApplyFieldHitSelectors={applyPageScanFieldHitSelectors}
+        onAddScanToHistory={applyPageScanToSelectorHistory}
+      />
 
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -9927,17 +10141,31 @@ function DynamicCaptureConfigField({
                 <Input value={configToText(group.valueAttribute || group.attributeName)} placeholder="title / data-value；留空读取文本" onChange={event => patchActionGroup(index, { valueAttribute: event.target.value })} />
               </FormItem>
               <FormItem label="禁用选项选择器">
-                <Input value={configToText(group.disabledSelector)} placeholder=".disabled / [aria-disabled=true]" onChange={event => patchActionGroup(index, { disabledSelector: event.target.value })} />
+                <Input value={configToText(group.disabledSelector)} placeholder='.disabled, [aria-disabled="true"], [data-disabled="true"]' onChange={event => patchActionGroup(index, { disabledSelector: event.target.value })} />
+              </FormItem>
+              <FormItem label="不可选文本/正则">
+                <Input value={configToText(group.disabledTextPattern)} placeholder="售罄|缺货|无货|sold\\s*out" onChange={event => patchActionGroup(index, { disabledTextPattern: event.target.value })} />
               </FormItem>
             </div>
-            <div className="mt-3 grid gap-3 md:grid-cols-2">
+            <div className="mt-3 grid gap-3 md:grid-cols-3">
               <FormItem label="包含隐藏选项">
                 <Select value={configToBool(group.includeHidden) ? 'true' : 'false'} options={booleanOptions} onChange={event => patchActionGroup(index, { includeHidden: event.target.value === 'true' })} />
               </FormItem>
               <FormItem label="找不到时允许跳过">
                 <Select value={configToBool(group.optional) ? 'true' : 'false'} options={booleanOptions} onChange={event => patchActionGroup(index, { optional: event.target.value === 'true' })} />
               </FormItem>
+              <FormItem label="预估选项数">
+                <Input type="number" min={0} value={configToText(group.previewOptionCount || group.estimatedOptionCount || group.optionCount)} placeholder="例如 6" onChange={event => patchActionGroup(index, { previewOptionCount: event.target.value === '' ? '' : Number(event.target.value) })} />
+              </FormItem>
             </div>
+            <FormItem label="预览选项值" className="mt-3" hint="每行或逗号分隔一个值；用于运行前组合预览，不影响真实页面采集。">
+              <Textarea
+                rows={2}
+                value={configToText(group.previewOptions || group.sampleOptions || group.exampleOptions)}
+                placeholder={'红色\n蓝色\nM\nL'}
+                onChange={event => patchActionGroup(index, { previewOptions: event.target.value })}
+              />
+            </FormItem>
           </div>
         ))}
       </div>
@@ -9997,6 +10225,14 @@ function DynamicCaptureConfigField({
                   <Input value={configToText(field.selector || field.relativeSelector)} placeholder="字段所在元素 selector，留空读取页面根元素" onChange={event => patchCaptureField(index, { selector: event.target.value })} />
                 </FormItem>
               </div>
+              <FormItem label="备用选择器" className="mt-3" hint="主选择器没有命中时按行依次尝试；适合价格、库存等多套 DOM。">
+                <Textarea
+                  rows={3}
+                  value={configToText(field.fallbackSelector)}
+                  placeholder={'[class*="Price"]\n.price, [data-price]'}
+                  onChange={event => patchCaptureField(index, { fallbackSelector: event.target.value })}
+                />
+              </FormItem>
               {attributeLike ? (
                 <div className="mt-3 space-y-3 rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
                   <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
@@ -10048,6 +10284,635 @@ function DynamicCaptureConfigField({
       </div>
     </div>
   )
+}
+
+type DynamicCapturePreview = {
+  groups: Array<{ name: string; key: string; selector: string; count: number; known: boolean; optional: boolean; values: string[] }>
+  captureFieldCount: number
+  estimatedCombinations: number
+  effectiveCombinations: number
+  estimateKnown: boolean
+  maxCombinations: number
+  capped: boolean
+  sampleCombos: string[]
+  priceSources: Array<{ name: string; required: boolean; source: string; selectors: Array<{ label: string; selector: string; kind: 'primary' | 'fallback'; index: number }> }>
+  warnings: string[]
+}
+
+function DynamicCapturePreviewPanel({
+  preview,
+  pageScan,
+  runtimeProfileId,
+  scanning,
+  autoRefresh,
+  autoRefreshing,
+  onScan,
+  onAutoRefreshChange,
+  onApplyScanOptions,
+  onApplyFieldHitSelectors,
+  onAddScanToHistory,
+}: {
+  preview: DynamicCapturePreview
+  pageScan: ProtoRpaDesignerDynamicCapturePreview | null
+  runtimeProfileId?: string
+  scanning: boolean
+  autoRefresh: boolean
+  autoRefreshing: boolean
+  onScan: () => void
+  onAutoRefreshChange: () => void
+  onApplyScanOptions: () => void
+  onApplyFieldHitSelectors: (index: number) => void
+  onAddScanToHistory: () => void
+}) {
+  const comboBadge = preview.estimateKnown
+    ? preview.capped
+      ? 'warning'
+      : 'success'
+    : 'default'
+  const combinationText = preview.estimateKnown
+    ? `${preview.effectiveCombinations}${preview.capped ? ` / ${preview.estimatedCombinations}` : ''}`
+    : '待配置'
+  return (
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+      <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <div className="text-sm font-semibold text-[var(--color-text-primary)]">规格组合预览</div>
+          <div className="mt-1 text-xs text-[var(--color-text-muted)]">按当前规格组和采集字段预估运行范围。</div>
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Badge variant={comboBadge}>{combinationText} 组</Badge>
+          <Button type="button" size="sm" variant="secondary" onClick={onScan} loading={scanning} disabled={!runtimeProfileId || scanning} title={runtimeProfileId ? '扫描当前运行实例页面' : '请先选择运行实例'}>
+            {!scanning ? <Search className="h-3.5 w-3.5" /> : null}
+            扫描当前实例
+          </Button>
+          <Button type="button" size="sm" variant={autoRefresh ? 'secondary' : 'ghost'} onClick={onAutoRefreshChange} disabled={!runtimeProfileId || scanning} title="配置变更后自动重扫当前实例">
+            <RefreshCw className={['h-3.5 w-3.5', autoRefreshing ? 'animate-spin' : ''].join(' ')} />
+            自动重扫
+          </Button>
+          <Button type="button" size="sm" variant="ghost" onClick={onApplyScanOptions} disabled={!pageScan || pageScan.ok === false || scanning} title="把实测规格组选项写入运行前组合预览">
+            <CheckCircle2 className="h-3.5 w-3.5" />
+            应用实测选项
+          </Button>
+        </div>
+      </div>
+      <div className="grid gap-2 md:grid-cols-4">
+        <SelectorInfoTile label="规格组" value={`${preview.groups.length}`} />
+        <SelectorInfoTile label="执行组合" value={combinationText} />
+        <SelectorInfoTile label="最大组合数" value={`${preview.maxCombinations}`} />
+        <SelectorInfoTile label="采集字段" value={`${preview.captureFieldCount}`} />
+      </div>
+      <DynamicCapturePageScanPanel scan={pageScan} onApplyFieldHitSelectors={onApplyFieldHitSelectors} onAddScanToHistory={onAddScanToHistory} />
+      {preview.sampleCombos.length > 0 ? (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {preview.sampleCombos.map((combo, index) => (
+            <span key={`${combo}-${index}`} className="max-w-full truncate rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-2 py-1 text-xs text-[var(--color-text-secondary)]" title={combo}>
+              {combo}
+            </span>
+          ))}
+        </div>
+      ) : (
+        <div className="mt-3 rounded-md border border-dashed border-[var(--color-border-default)] px-3 py-2 text-xs text-[var(--color-text-muted)]">
+          暂无可展示的组合样例。
+        </div>
+      )}
+      {preview.priceSources.length > 0 ? (
+        <div className="mt-3 space-y-2">
+          <div className="text-xs font-medium text-[var(--color-text-secondary)]">价格来源优先级</div>
+          {preview.priceSources.map(source => (
+            <div key={source.name} className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-medium text-[var(--color-text-primary)]">{source.name}</span>
+                <Badge variant={source.required ? 'warning' : 'default'}>{source.required ? '必填' : '可选'}</Badge>
+                <Badge variant="info">{source.source || 'text'}</Badge>
+              </div>
+              <div className="mt-2 space-y-1">
+                {source.selectors.length > 0 ? source.selectors.map(selector => (
+                  <div key={`${source.name}-${selector.kind}-${selector.index}-${selector.selector}`} className="grid gap-2 text-[11px] md:grid-cols-[74px_minmax(0,1fr)]">
+                    <span className="text-[var(--color-text-muted)]">{selector.label}</span>
+                    <code className="truncate rounded bg-[var(--color-bg-muted)] px-1.5 py-0.5 text-[var(--color-text-secondary)]" title={selector.selector}>{selector.selector}</code>
+                  </div>
+                )) : (
+                  <div className="text-xs text-[var(--color-text-muted)]">未配置字段选择器。</div>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {preview.warnings.length > 0 ? (
+        <div className="mt-3 space-y-1">
+          {preview.warnings.map(warning => (
+            <div key={warning} className="rounded-md border border-amber-300/50 bg-amber-500/10 px-2 py-1 text-xs text-amber-700 dark:text-amber-200">
+              {warning}
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+function DynamicCapturePageScanPanel({
+  scan,
+  onApplyFieldHitSelectors,
+  onAddScanToHistory,
+}: {
+  scan: ProtoRpaDesignerDynamicCapturePreview | null
+  onApplyFieldHitSelectors: (index: number) => void
+  onAddScanToHistory: () => void
+}) {
+  if (!scan) {
+    return (
+      <div className="mt-3 rounded-md border border-dashed border-[var(--color-border-default)] px-3 py-2 text-xs text-[var(--color-text-muted)]">
+        尚未扫描当前实例；配置淘宝/电商详情页时，可先打开详情页并点击“扫描当前实例”确认规格、价格、库存 selector 是否命中。
+      </div>
+    )
+  }
+
+  const groups = configArray<unknown>(scan.groups).map(group => recordFromUnknown(group))
+  const fields = configArray<unknown>(scan.fields).map(field => recordFromUnknown(field))
+  const waitTarget = recordFromUnknown(scan.waitTarget)
+  const summary = recordFromUnknown(scan.summary)
+  const warnings = configArray<unknown>(scan.warnings).map(item => configToText(item)).filter(Boolean)
+  const ok = scan.ok !== false
+  const pageTitle = configToText(scan.title || scan.pageUrl || '当前页面')
+  const pageUrl = configToText(scan.pageUrl)
+  const estimatedCombinations = numberFromUnknown(summary.estimatedCombinations, 0)
+  return (
+    <div className="mt-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
+      <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold text-[var(--color-text-primary)]">页面实测命中</span>
+            <Badge variant={ok ? 'success' : 'warning'}>{ok ? '已扫描' : '扫描异常'}</Badge>
+          </div>
+          <div className="mt-1 truncate text-[11px] text-[var(--color-text-muted)]" title={pageUrl}>{pageTitle}</div>
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-1">
+          <span className="text-[11px] text-[var(--color-text-muted)]">{configToText(scan.scannedAt)}</span>
+          <Button type="button" size="sm" variant="ghost" onClick={onAddScanToHistory} disabled={!ok} title="把扫描命中的规格选项和字段元素写入元素选择器拾取历史">
+            <History className="h-3.5 w-3.5" />
+            写入历史
+          </Button>
+        </div>
+      </div>
+      {ok ? (
+        <>
+          <div className="grid gap-2 md:grid-cols-4">
+            <SelectorInfoTile label="实测规格组" value={`${groups.length}`} />
+            <SelectorInfoTile label="实测组合" value={estimatedCombinations > 0 ? `${estimatedCombinations}` : '待确认'} />
+            <SelectorInfoTile label="采集字段" value={`${fields.length}`} />
+            <SelectorInfoTile label="等待 selector" value={configToBool(waitTarget.ok) ? '已命中' : '未命中'} />
+          </div>
+          {groups.length > 0 ? (
+            <div className="mt-3 space-y-2">
+              <div className="text-[11px] font-medium text-[var(--color-text-secondary)]">规格组选项</div>
+              {groups.map((group, index) => {
+                const sampleValues = configArray<unknown>(group.sampleValues).map(item => configToText(item)).filter(Boolean)
+                const usableCount = numberFromUnknown(group.usableCount, 0)
+                const optionCount = numberFromUnknown(group.optionCount, 0)
+                return (
+                  <div key={`${configToText(group.name)}-${index}`} className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-medium text-[var(--color-text-primary)]">{configToText(group.name || `规格组 ${index + 1}`)}</div>
+                        <code className="mt-1 block truncate text-[11px] text-[var(--color-text-muted)]" title={configToText(group.selector)}>{configToText(group.selector || '未配置选项选择器')}</code>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1">
+                        <Badge variant={usableCount > 0 ? 'success' : 'warning'}>{usableCount} 可用</Badge>
+                        <Badge variant="default">{optionCount} 命中</Badge>
+                      </div>
+                    </div>
+                    {sampleValues.length > 0 ? (
+                      <div className="mt-2 flex flex-wrap gap-1">
+                        {sampleValues.slice(0, 6).map(value => (
+                          <span key={value} className="max-w-full truncate rounded border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-1.5 py-0.5 text-[11px] text-[var(--color-text-secondary)]" title={value}>{value}</span>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="mt-2 text-[11px] text-amber-600 dark:text-amber-200">{configToText(group.warning || '没有可用样例')}</div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          ) : null}
+          {fields.length > 0 ? (
+            <div className="mt-3 space-y-2">
+              <div className="text-[11px] font-medium text-[var(--color-text-secondary)]">字段 selector 实测</div>
+              {fields.map((field, index) => (
+                <DynamicCaptureFieldScanRow key={`${configToText(field.name)}-${index}`} field={field} index={index} onApplyHitSelectors={onApplyFieldHitSelectors} />
+              ))}
+            </div>
+          ) : null}
+          {configToBool(waitTarget.needsSelector) ? (
+            <div className="mt-3 rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-[var(--color-text-secondary)]">变化检测 selector</span>
+                <Badge variant={configToBool(waitTarget.ok) ? 'success' : 'warning'}>{numberFromUnknown(waitTarget.count, 0)} 命中</Badge>
+              </div>
+              <code className="mt-1 block truncate text-[11px] text-[var(--color-text-muted)]" title={configToText(waitTarget.selector)}>{configToText(waitTarget.selector || '未配置')}</code>
+              {configToText(waitTarget.warning) ? <div className="mt-1 text-[11px] text-amber-600 dark:text-amber-200">{configToText(waitTarget.warning)}</div> : null}
+            </div>
+          ) : null}
+        </>
+      ) : (
+        <div className="rounded-md border border-amber-300/50 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-200">
+          {configToText(scan.error || '扫描当前实例页面失败')}
+        </div>
+      )}
+      {warnings.length > 0 ? (
+        <div className="mt-3 space-y-1">
+          {warnings.slice(0, 4).map(warning => (
+            <div key={warning} className="rounded-md border border-amber-300/50 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-700 dark:text-amber-200">
+              {warning}
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+function DynamicCaptureFieldScanRow({
+  field,
+  index,
+  onApplyHitSelectors,
+}: {
+  field: Record<string, unknown>
+  index: number
+  onApplyHitSelectors: (index: number) => void
+}) {
+  const selectors = configArray<unknown>(field.selectors).map(selector => recordFromUnknown(selector))
+  const name = configToText(field.name || `字段 ${index + 1}`)
+  const targetCount = numberFromUnknown(field.targetCount, 0)
+  const sampleValues = configArray<unknown>(field.sampleValues).map(value => dynamicCaptureScanValuePreview(value)).filter(Boolean)
+  const hitSelectors = dynamicCaptureFieldScanHitSelectors(field)
+  return (
+    <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="truncate text-xs font-medium text-[var(--color-text-primary)]">{name}</span>
+            <Badge variant={configToBool(field.required) ? 'warning' : 'default'}>{configToBool(field.required) ? '必填' : '可选'}</Badge>
+            <Badge variant="info">{configToText(field.source || 'text')}</Badge>
+          </div>
+          {sampleValues.length > 0 ? (
+            <div className="mt-1 truncate text-[11px] text-[var(--color-text-muted)]" title={sampleValues.join(' / ')}>{sampleValues.join(' / ')}</div>
+          ) : null}
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-1">
+          <Badge variant={targetCount > 0 ? 'success' : 'warning'}>{targetCount} 命中</Badge>
+          <Button type="button" size="sm" variant="ghost" onClick={() => onApplyHitSelectors(index)} disabled={hitSelectors.length === 0} title="把实测命中的元素 CSS 写入该字段备用选择器">
+            <Plus className="h-3.5 w-3.5" />
+            写入备用
+          </Button>
+        </div>
+      </div>
+      <div className="mt-2 space-y-1">
+        {selectors.map((selector, selectorIndex) => (
+          <div key={`${configToText(selector.selector)}-${selectorIndex}`} className="grid gap-2 text-[11px] md:grid-cols-[64px_52px_minmax(0,1fr)]">
+            <span className="text-[var(--color-text-muted)]">{configToText(selector.label || selector.source || 'selector')}</span>
+            <span className={numberFromUnknown(selector.count, 0) > 0 ? 'text-emerald-600 dark:text-emerald-300' : 'text-amber-600 dark:text-amber-200'}>{numberFromUnknown(selector.count, 0)} 命中</span>
+            <code className="truncate rounded bg-[var(--color-bg-muted)] px-1.5 py-0.5 text-[var(--color-text-secondary)]" title={configToText(selector.selector)}>{configToText(selector.selector || ':scope')}</code>
+          </div>
+        ))}
+      </div>
+      {configToText(field.warning) ? <div className="mt-2 text-[11px] text-amber-600 dark:text-amber-200">{configToText(field.warning)}</div> : null}
+    </div>
+  )
+}
+
+function dynamicCaptureScanValuePreview(value: unknown): string {
+  if (Array.isArray(value)) return value.map(item => configToText(item)).filter(Boolean).join(' / ')
+  if (isPlainObject(value)) return JSON.stringify(value)
+  return configToText(value)
+}
+
+function dynamicCaptureFieldScanHitSelectors(field: Record<string, unknown>): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  configArray<unknown>(field.selectors).forEach(item => {
+    const selectorRecord = recordFromUnknown(item)
+    if (numberFromUnknown(selectorRecord.count, 0) <= 0) return
+    configArray<unknown>(selectorRecord.sampleSelectors).forEach(value => {
+      const selector = configToText(value).trim()
+      if (!selector || selector.startsWith('/') || selector.startsWith('(') || seen.has(selector)) return
+      seen.add(selector)
+      out.push(selector)
+    })
+  })
+  return out
+}
+
+function dynamicCaptureSelectorHistoryFromPageScan(scan: ProtoRpaDesignerDynamicCapturePreview): ProtoRpaElementSelectorResult[] {
+  const pageUrl = configToText(scan.pageUrl)
+  const pageTitle = configToText(scan.title)
+  const out: ProtoRpaElementSelectorResult[] = []
+  const push = (item: Partial<ProtoRpaElementSelectorResult> & { cssSelector: string }) => {
+    const cssSelector = configToText(item.cssSelector).trim()
+    if (!cssSelector) return
+    out.push({
+      picked: true,
+      tagName: item.tagName || 'scan-hit',
+      text: item.text || cssSelector,
+      cssSelector,
+      xpath: item.xpath || '',
+      attributes: item.attributes || {},
+      frameUrl: item.frameUrl || '',
+      pageUrl: item.pageUrl || pageUrl,
+      pageTitle: item.pageTitle || pageTitle,
+      targetId: item.targetId || '',
+      targetUrl: item.targetUrl || pageUrl,
+      targetTitle: item.targetTitle || pageTitle,
+      targetType: item.targetType || 'page',
+      coordinateSpace: item.coordinateSpace || 'viewport',
+      boundingRect: item.boundingRect || {},
+      selectorCandidates: item.selectorCandidates || [{
+        kind: 'cssSelector',
+        label: '动态扫描 CSS',
+        selector: cssSelector,
+        count: 1,
+        rects: [],
+        score: 70,
+        stability: 'medium',
+        framePath: [],
+        shadowPath: [],
+        selectorAction: { findBy: 'cssSelector', recommendedSelector: cssSelector, actionHint: 'dynamic-scan' },
+      }],
+      framePath: item.framePath || [],
+      shadowPath: item.shadowPath || [],
+      selectorAction: item.selectorAction || { findBy: 'cssSelector', recommendedSelector: cssSelector, actionHint: 'dynamic-scan' },
+      stabilityScore: item.stabilityScore || 70,
+      listData: item.listData || { mode: 'dynamic-scan' },
+    })
+  }
+
+  configArray<unknown>(scan.groups).forEach((groupValue, groupIndex) => {
+    const group = recordFromUnknown(groupValue)
+    const groupName = configToText(group.name || `规格组 ${groupIndex + 1}`)
+    configArray<unknown>(group.samples).forEach((sampleValue, sampleIndex) => {
+      const sample = recordFromUnknown(sampleValue)
+      const cssSelector = configToText(sample.selector)
+      if (!cssSelector) return
+      const value = configToText(sample.value || sample.text || `选项 ${sampleIndex + 1}`)
+      const xpath = configToText(sample.xpath)
+      push({
+        tagName: 'option',
+        text: `${groupName} / ${value}`,
+        cssSelector,
+        xpath,
+        selectorCandidates: [
+          {
+            kind: 'cssSelector',
+            label: `${groupName} 选项 CSS`,
+            selector: cssSelector,
+            count: 1,
+            rects: [],
+            score: 76,
+            stability: 'medium',
+            framePath: [],
+            shadowPath: [],
+            selectorAction: { findBy: 'cssSelector', recommendedSelector: cssSelector, actionHint: 'dynamic-scan-option' },
+          },
+          ...(xpath ? [{
+            kind: 'xpath',
+            label: `${groupName} 选项 XPath`,
+            selector: xpath,
+            count: 1,
+            rects: [],
+            score: 66,
+            stability: 'medium',
+            framePath: [],
+            shadowPath: [],
+            selectorAction: { findBy: 'xpath', recommendedSelector: xpath, actionHint: 'dynamic-scan-option' },
+          }] : []),
+        ],
+        selectorAction: { findBy: 'cssSelector', recommendedSelector: cssSelector, actionHint: 'dynamic-scan-option' },
+        stabilityScore: 76,
+        listData: { mode: 'dynamic-scan', scanType: 'action-group-option', groupName, value },
+      })
+    })
+  })
+
+  configArray<unknown>(scan.fields).forEach((fieldValue, fieldIndex) => {
+    const field = recordFromUnknown(fieldValue)
+    const fieldName = configToText(field.name || `字段 ${fieldIndex + 1}`)
+    configArray<unknown>(field.selectors).forEach(selectorValue => {
+      const selectorRecord = recordFromUnknown(selectorValue)
+      if (numberFromUnknown(selectorRecord.count, 0) <= 0) return
+      const sampleValues = configArray<unknown>(selectorRecord.sampleValues).map(value => dynamicCaptureScanValuePreview(value)).filter(Boolean)
+      configArray<unknown>(selectorRecord.sampleSelectors).forEach((selectorValue, selectorIndex) => {
+        const cssSelector = configToText(selectorValue)
+        if (!cssSelector) return
+        push({
+          tagName: 'field',
+          text: `${fieldName} / ${sampleValues[selectorIndex] || sampleValues[0] || cssSelector}`,
+          cssSelector,
+          selectorCandidates: [{
+            kind: 'cssSelector',
+            label: `${fieldName} 实测 CSS`,
+            selector: cssSelector,
+            count: numberFromUnknown(selectorRecord.count, 1),
+            rects: [],
+            score: 74,
+            stability: 'medium',
+            framePath: [],
+            shadowPath: [],
+            selectorAction: { findBy: 'cssSelector', recommendedSelector: cssSelector, actionHint: 'dynamic-scan-field' },
+          }],
+          selectorAction: { findBy: 'cssSelector', recommendedSelector: cssSelector, actionHint: 'dynamic-scan-field' },
+          stabilityScore: 74,
+          listData: { mode: 'dynamic-scan', scanType: 'capture-field', fieldName, selectorSource: configToText(selectorRecord.source) },
+        })
+      })
+    })
+  })
+
+  const seen = new Set<string>()
+  return out.filter(item => {
+    const key = `${item.pageUrl}|${item.cssSelector}|${item.xpath}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  }).slice(0, 20)
+}
+
+function dynamicCaptureScanConfigSignature(config: WorkflowNodeConfig): string {
+  const actionGroups = configArray<unknown>(config.actionGroups).map(group => {
+    const row = recordFromUnknown(group)
+    return {
+      enabled: row.enabled !== false,
+      groupSelector: configToText(row.groupSelector),
+      groupFindBy: configToText(row.groupFindBy || row.findBy || 'cssSelector'),
+      optionSelector: configToText(row.optionSelector || row.selector),
+      optionFindBy: configToText(row.optionFindBy || row.findBy || 'cssSelector'),
+      valueAttribute: configToText(row.valueAttribute || row.attributeName),
+      disabledSelector: configToText(row.disabledSelector),
+      disabledTextPattern: configToText(row.disabledTextPattern || row.disabledTextRegex),
+      includeHidden: configToBool(row.includeHidden),
+      optional: configToBool(row.optional),
+    }
+  })
+  const captureFields = configArray<unknown>(config.captureFields).map(field => {
+    const row = recordFromUnknown(field)
+    return {
+      enabled: row.enabled !== false,
+      selector: configToText(row.selector || row.relativeSelector),
+      findBy: configToText(row.findBy || 'cssSelector'),
+      fallbackSelector: dynamicCaptureFallbackSelectorList(row),
+      source: configToText(row.source || row.type || 'text'),
+      multiple: configToBool(row.multiple || row.elementMultiple),
+      attributeChildSelector: configToText(row.attributeChildSelector || row.childSelector),
+      attributeName: configToText(row.attributeName || row.attribute),
+      elementValue: configToText(row.elementValue || row.valueType),
+      elementValues: configArray<unknown>(row.elementValues).map(item => configToText(item)).filter(Boolean),
+      required: configToBool(row.required),
+    }
+  })
+  return JSON.stringify({
+    actionGroups,
+    captureFields,
+    waitForChangeMode: configToText(config.waitForChangeMode || 'text-change'),
+    waitForChangeSelector: configToText(config.waitForChangeSelector),
+    waitForChangeFindBy: configToText(config.waitForChangeFindBy || 'cssSelector'),
+    waitForChangeAttribute: configToText(config.waitForChangeAttribute || config.waitForChangeAttr),
+    useTextContent: configToBool(config.useTextContent),
+  })
+}
+
+function buildDynamicCapturePreview(config: WorkflowNodeConfig, actionGroups: Array<Record<string, unknown>>, captureFields: Array<Record<string, unknown>>): DynamicCapturePreview {
+  const maxCombinations = Math.max(1, numberFromUnknown(config.maxCombinations, 200))
+  const groups = actionGroups
+    .filter(group => group.enabled !== false)
+    .map((group, index) => dynamicCapturePreviewGroup(group, index))
+  const estimateKnown = groups.every(group => group.known) || groups.length === 0
+  const estimatedCombinations = groups.length === 0
+    ? 1
+    : groups.reduce((total, group) => total * Math.max(group.count, 0), 1)
+  const effectiveCombinations = estimateKnown ? Math.min(estimatedCombinations, maxCombinations) : 0
+  const capped = estimateKnown && estimatedCombinations > maxCombinations
+  const sampleCombos = dynamicCaptureSampleCombinations(groups, 6)
+  const priceSources = dynamicCapturePriceSourcePreview(captureFields)
+  const warnings: string[] = []
+  if (groups.some(group => !group.known)) warnings.push('部分规格组缺少预览选项或预估数量，组合数量需要运行时确认。')
+  if (capped) warnings.push(`预估组合 ${estimatedCombinations} 组，运行时会受最大组合数 ${maxCombinations} 限制。`)
+  if (captureFields.filter(field => field.enabled !== false).length === 0) warnings.push('尚未配置采集字段，运行后不会形成可导出的 SKU 行。')
+  if (priceSources.length === 0 && captureFields.length > 0) warnings.push('未识别到价格字段；可将字段名设置为价格、售价或 price。')
+  return {
+    groups,
+    captureFieldCount: captureFields.filter(field => field.enabled !== false).length,
+    estimatedCombinations,
+    effectiveCombinations,
+    estimateKnown,
+    maxCombinations,
+    capped,
+    sampleCombos,
+    priceSources,
+    warnings,
+  }
+}
+
+function dynamicCapturePreviewGroup(group: Record<string, unknown>, index: number): DynamicCapturePreview['groups'][number] {
+  const name = configToText(group.name || group.key || `规格组 ${index + 1}`) || `规格组 ${index + 1}`
+  const values = dynamicCapturePreviewValues(group)
+  const explicitCount = numberFromUnknown(group.previewOptionCount || group.estimatedOptionCount || group.optionCount, values.length || 0)
+  const count = Math.max(values.length, explicitCount)
+  const known = count > 0
+  const displayValues = values.length > 0
+    ? values.slice(0, 6)
+    : known
+      ? Array.from({ length: Math.min(count, 6) }, (_, valueIndex) => `${name}${valueIndex + 1}`)
+      : []
+  return {
+    name,
+    key: configToText(group.key || group.dataColumn || name),
+    selector: configToText(group.optionSelector || group.selector),
+    count,
+    known,
+    optional: configToBool(group.optional),
+    values: displayValues,
+  }
+}
+
+function dynamicCapturePreviewValues(group: Record<string, unknown>): string[] {
+  const raw = group.previewOptions || group.sampleOptions || group.exampleOptions || group.optionsPreview
+  if (Array.isArray(raw)) {
+    return raw.map(item => configToText(item)).filter(Boolean)
+  }
+  return configToText(raw)
+    .split(/[\r\n,，|]+/)
+    .map(item => item.trim())
+    .filter(Boolean)
+}
+
+function dynamicCaptureSampleCombinations(groups: DynamicCapturePreview['groups'], limit: number): string[] {
+  if (groups.length === 0) return ['当前页面字段采集']
+  if (groups.some(group => group.values.length === 0)) return []
+  const out: string[] = []
+  const walk = (index: number, parts: string[]) => {
+    if (out.length >= limit) return
+    if (index >= groups.length) {
+      out.push(parts.join(' / '))
+      return
+    }
+    const group = groups[index]
+    group.values.slice(0, 4).forEach(value => {
+      walk(index + 1, [...parts, `${group.name}=${value}`])
+    })
+  }
+  walk(0, [])
+  return out.slice(0, limit)
+}
+
+function dynamicCapturePriceSourcePreview(captureFields: Array<Record<string, unknown>>): DynamicCapturePreview['priceSources'] {
+  const enabledFields = captureFields.filter(field => field.enabled !== false)
+  const priceFields = enabledFields.filter(field => dynamicCaptureFieldLooksLikePrice(field))
+  return priceFields.slice(0, 4).map(field => {
+    const name = configToText(field.name || field.dataColumn || field.key || '价格')
+    const selectors: DynamicCapturePreview['priceSources'][number]['selectors'] = []
+    const primary = configToText(field.selector || field.relativeSelector)
+    if (primary) selectors.push({ label: '主选择器', selector: primary, kind: 'primary', index: -1 })
+    dynamicCaptureFallbackSelectorList(field).forEach((selector, index) => {
+      selectors.push({ label: `备用 ${index + 1}`, selector, kind: 'fallback', index })
+    })
+    return {
+      name,
+      required: configToBool(field.required),
+      source: configToText(field.source || field.type || field.valueType || 'text'),
+      selectors,
+    }
+  })
+}
+
+function dynamicCaptureFieldLooksLikePrice(field: Record<string, unknown>): boolean {
+  const text = [
+    field.name,
+    field.dataColumn,
+    field.key,
+    field.selector,
+    field.relativeSelector,
+    field.fallbackSelector,
+  ].map(item => configToText(item).toLowerCase()).join(' ')
+  return ['价格', '售价', '现价', '金额', '券后', '到手价', 'price', 'amount', 'data-price'].some(token => text.includes(token.toLowerCase()))
+}
+
+function dynamicCaptureFallbackSelectorList(field: Record<string, unknown>): string[] {
+  const out: string[] = []
+  const add = (value: unknown) => {
+    if (typeof value === 'string') {
+      value.split(/\r\n|\r|\n/).map(item => item.trim()).filter(Boolean).forEach(item => out.push(item))
+      return
+    }
+    const record = recordFromUnknown(value)
+    const selector = configToText(record.selector || record.relativeSelector || record.value)
+    if (selector) out.push(selector)
+  }
+  configArray<unknown>(field.fallbackSelectors).forEach(add)
+  configArray<unknown>(field.alternativeSelectors).forEach(add)
+  add(field.fallbackSelector)
+  add(field.alternativeSelector)
+  return Array.from(new Set(out))
 }
 
 function SelectorActionConfigField({
@@ -13875,6 +14740,8 @@ function designerStepOutputInsightItems(step: ProtoRpaDesignerStepLog): Array<{ 
     if (skuSummary.sampleText) items.push({ label: 'SKU 示例', value: skuSummary.sampleText })
     const missingRequiredText = designerMissingRequiredFieldsText(output)
     if (missingRequiredText) items.push({ label: '必填缺失', value: missingRequiredText, badge: 'warning' })
+    const dynamicDiagnostics = designerDynamicDiagnosticsText(output.dynamicDiagnostics)
+    if (dynamicDiagnostics.text) items.push({ label: '联动诊断', value: dynamicDiagnostics.text, badge: dynamicDiagnostics.badge })
   }
 
   const detailResult = recordFromUnknown(output.detailResult)
@@ -13956,7 +14823,7 @@ function designerSkuInsightSummary(rowsValue: unknown[]): { rowCount: number; di
     if (configToBool(row.disabled)) disabledCount += 1
     if (Object.keys(sample).length === 0 && !configToBool(row.disabled)) sample = row
     Object.keys(row).forEach(key => {
-      if (metadataKeys.has(key) || seen.has(key)) return
+      if (key.startsWith('__') || metadataKeys.has(key) || seen.has(key)) return
       seen.add(key)
       fieldKeys.push(key)
     })
@@ -13975,6 +14842,31 @@ function designerSkuInsightSummary(rowsValue: unknown[]): { rowCount: number; di
     disabledCount,
     fieldText: fieldKeys.slice(0, 6).join('、'),
     sampleText,
+  }
+}
+
+function designerDynamicDiagnosticsText(value: unknown): { text: string; badge: 'default' | 'success' | 'error' | 'warning' | 'info' } {
+  const diagnostics = recordFromUnknown(value)
+  if (Object.keys(diagnostics).length === 0) return { text: '', badge: 'default' }
+  const total = numberFromUnknown(diagnostics.combinationCount, -1)
+  const confirmed = numberFromUnknown(diagnostics.confirmedChangeCount, 0)
+  const unchanged = numberFromUnknown(diagnostics.unchangedCount, 0)
+  const timedOut = numberFromUnknown(diagnostics.timedOutChangeCount, 0)
+  const skipped = numberFromUnknown(diagnostics.skippedChangeCount, 0)
+  const fieldFallbacks = numberFromUnknown(diagnostics.fieldFallbackUses, 0)
+  const priceFallbacks = numberFromUnknown(diagnostics.priceFallbackUses, 0)
+  const warnings = numberFromUnknown(diagnostics.warningCount, 0)
+  const parts = [
+    total >= 0 ? `变化确认 ${confirmed}/${total}` : `变化确认 ${confirmed}`,
+    unchanged > 0 ? `未确认 ${unchanged}` : '',
+    timedOut > 0 ? `超时 ${timedOut}` : '',
+    skipped > 0 ? `跳过检测 ${skipped}` : '',
+    fieldFallbacks > 0 ? `备用字段 ${fieldFallbacks}` : '',
+    priceFallbacks > 0 ? `价格备用 ${priceFallbacks}` : '',
+  ].filter(Boolean)
+  return {
+    text: parts.join(' / '),
+    badge: warnings > 0 || timedOut > 0 || unchanged > 0 ? 'warning' : 'success',
   }
 }
 
@@ -14692,6 +15584,8 @@ function ElementSelectorPanel({
       poolId: stringFromUnknown(node.config.poolId) || 'clickTargets',
       waitForSelector: true,
       waitSelectorTimeout: waitSelectorTimeout > 0 ? waitSelectorTimeout : 15000,
+      recoverTargetsFromContext: true,
+      emptyTargetStrategy: 'continue',
     }
   }
 
@@ -14726,14 +15620,16 @@ function ElementSelectorPanel({
     if (!currentResult) {
       return
     }
-    const selectorValue = currentResult.cssSelector || currentResult.xpath
-    const kind: SelectorValueKind = currentResult.cssSelector ? 'cssSelector' : 'xpath'
+    const proxyCandidate = selectorRecommendedClickableCandidate(currentResult)
+    const proxySelector = stringFromUnknown(proxyCandidate?.selector)
+    const selectorValue = proxySelector || currentResult.cssSelector || currentResult.xpath
+    const kind: SelectorValueKind = proxySelector ? selectorCandidateKind(stringFromUnknown(proxyCandidate?.findBy) || 'cssSelector') : (currentResult.cssSelector ? 'cssSelector' : 'xpath')
     applyClickSelectorPatch(
       { key: 'selector', label: '单个点击选择器', findByKey: 'findBy', patch: { clickMode: 'single', waitForSelector: true } },
       kind,
       selectorValue,
       currentResult,
-      '已写入点击元素的单个点击选择器',
+      proxySelector && numberFromUnknown(proxyCandidate?.distance, 0) > 0 ? '已识别父级点击代理，并写入单个点击选择器' : '已写入点击元素的单个点击选择器',
     )
   }
 
@@ -14762,15 +15658,17 @@ function ElementSelectorPanel({
     if (!selectedNode || selectedNode.type !== 'event-click') return
     const relativeSelector = stringFromUnknown(sourceResult.listData?.relativeSelector)
     const ecommerceCandidate = selectorLinkCandidates(sourceResult).find(candidate => candidate.source === 'ecommerce')
-    const targetSelector = relativeSelector || ecommerceCandidate?.selector || sourceResult.cssSelector || sourceResult.xpath
-    const kind: SelectorValueKind = relativeSelector || ecommerceCandidate ? 'cssSelector' : (targetSelector === sourceResult.xpath ? 'xpath' : 'cssSelector')
-    const looksClickable = selectorResultLooksClickable(sourceResult)
+    const proxyCandidate = selectorRecommendedClickableCandidate(sourceResult)
+    const proxySelector = stringFromUnknown(proxyCandidate?.selector)
+    const targetSelector = relativeSelector || ecommerceCandidate?.selector || proxySelector || sourceResult.cssSelector || sourceResult.xpath
+    const kind: SelectorValueKind = relativeSelector || ecommerceCandidate || proxySelector ? 'cssSelector' : (targetSelector === sourceResult.xpath ? 'xpath' : 'cssSelector')
+    const looksClickable = selectorResultLooksClickable(sourceResult) || Boolean(proxySelector)
     applyClickSelectorPatch(
       { key: 'targetSelector', label: '列表点击目标选择器', findByKey: 'targetFindBy', patch: clickCollectBasePatch(selectedNode) },
       kind,
       targetSelector,
       sourceResult,
-      ecommerceCandidate && !relativeSelector ? '已识别电商详情链接，并写入可复用的点击目标选择器' : successMessage,
+      ecommerceCandidate && !relativeSelector ? '已识别电商详情链接，并写入可复用的点击目标选择器' : proxySelector && numberFromUnknown(proxyCandidate?.distance, 0) > 0 ? '已识别父级点击代理，并写入列表点击目标选择器' : successMessage,
     )
     if (!looksClickable) toast.warning('当前元素不像标准链接或按钮；已写入选择器，运行前建议确认它可点击。')
   }
@@ -15297,6 +16195,12 @@ function ElementSelectorPanel({
           openInNewTab: configToBool(linkPatch.openInNewTab),
           linkPreview: {
             href: candidate.href,
+            normalizedUrl: candidate.normalizedUrl,
+            pageHost: candidate.pageHost,
+            targetHost: candidate.targetHost,
+            domainRelation: candidate.domainRelation,
+            riskHint: candidate.riskHint,
+            ecommerceDetail: candidate.ecommerceDetail,
             text: candidate.text,
             source: candidate.source,
             label: candidate.label,
@@ -16526,6 +17430,10 @@ function SelectorClickElementPanel({
   const hasListItemSelector = hasNonPlaceholderSelector(itemSelector)
   const canPickClickTarget = !hasListItemSelector || itemFindBy === 'cssSelector'
   const pickedLooksClickable = result ? selectorResultLooksClickable(result) : false
+  const clickableProxy = result ? selectorRecommendedClickableCandidate(result) : null
+  const proxyDistance = numberFromUnknown(clickableProxy?.distance, 0)
+  const proxyReason = stringFromUnknown(clickableProxy?.reason)
+  const proxyText = stringFromUnknown(clickableProxy?.text)
 
   return (
     <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
@@ -16598,7 +17506,9 @@ function SelectorClickElementPanel({
 
       <div className="mt-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
         {result ? (
-          pickedLooksClickable ? '当前拾取结果看起来是可点击元素，可回填为单个点击或列表点击目标。' : '当前拾取结果不是标准 a/button/role=button；如果页面用 div 绑定点击事件也可以回填，但建议试运行确认。'
+          proxyDistance > 0
+            ? `当前拾取元素本身不一定可点击，已识别父级点击代理：${proxyReason || '可点击元素'}${proxyText ? ` · ${proxyText.slice(0, 48)}` : ''}。回填时会优先使用该代理。`
+            : pickedLooksClickable ? '当前拾取结果看起来是可点击元素，可回填为单个点击或列表点击目标。' : '当前拾取结果不是标准 a/button/role=button；如果页面用 div 绑定点击事件也可以回填，但建议试运行确认。'
         ) : (
           '列表点击对象运行时会采集可点击目标，写入点击对象池，再由 loop-targets 节点逐个点击详情。'
         )}
@@ -17956,12 +18866,21 @@ function SelectorLinkPanel({
   const [openInNewTab, setOpenInNewTab] = useState(configToBool(selectedNode.config.openInNewTab))
   const selectedCandidate = candidates.find(item => item.id === candidateId) || candidates[0] || null
   const findBy = selectorCandidateKind(stringFromUnknown(selectedNode.config.findBy) || 'cssSelector')
+  const configuredNormalizedUrl = stringFromUnknown(configuredPreview.normalizedUrl)
+  const configuredRiskHint = stringFromUnknown(configuredPreview.riskHint)
+  const relation = selectedCandidate?.domainRelation || stringFromUnknown(configuredPreview.domainRelation) as SelectorLinkCandidate['domainRelation'] || 'empty'
 
   useEffect(() => {
     const nextCandidates = result ? selectorLinkCandidates(result) : []
     setCandidateId(nextCandidates[0]?.id || 'picked')
     setOpenInNewTab(configToBool(selectedNode.config.openInNewTab))
   }, [result?.cssSelector, result?.xpath, selectedNode.id])
+
+  useEffect(() => {
+    if (!configuredSelector && selectedCandidate?.ecommerceDetail) {
+      setOpenInNewTab(true)
+    }
+  }, [configuredSelector, selectedCandidate?.id, selectedCandidate?.ecommerceDetail])
 
   const applyPatch: WorkflowNodeConfig = {
     linkCandidateId: candidateId,
@@ -17979,6 +18898,9 @@ function SelectorLinkPanel({
           <Badge variant={configuredSelector ? 'success' : 'warning'}>{configuredSelector ? selectorKindText(findBy) : '未配置'}</Badge>
           <Badge variant={selectedCandidate?.source === 'child' || selectedCandidate?.source === 'ecommerce' ? 'info' : 'default'}>
             {selectedCandidate?.source === 'ecommerce' ? '泛化链接' : selectedCandidate?.source === 'child' ? '子级链接' : '当前元素'}
+          </Badge>
+          <Badge variant={selectedCandidate?.ecommerceDetail ? 'success' : relation === 'cross-site' ? 'warning' : 'default'}>
+            {selectedCandidate?.ecommerceDetail ? '电商详情' : selectorLinkDomainRelationText(relation)}
           </Badge>
         </div>
       </div>
@@ -18002,6 +18924,8 @@ function SelectorLinkPanel({
           <div className="grid gap-2 text-xs sm:grid-cols-2">
             <SelectorInfoTile label="已配置 href" value={stringFromUnknown(configuredPreview.href) || '-'} />
             <SelectorInfoTile label="候选数量" value={String(candidates.length || '-')} />
+            <SelectorInfoTile label="目标域名" value={selectedCandidate?.targetHost || stringFromUnknown(configuredPreview.targetHost) || '-'} />
+            <SelectorInfoTile label="域名关系" value={selectorLinkDomainRelationText(relation)} />
             <SelectorInfoTile label="当前文本" value={selectedCandidate?.text || stringFromUnknown(configuredPreview.text) || '-'} />
             <SelectorInfoTile label="打开方式" value={openInNewTab ? '新标签页' : '当前标签页'} />
           </div>
@@ -18032,11 +18956,12 @@ function SelectorLinkPanel({
           <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3 text-xs leading-5 text-[var(--color-text-muted)]">
             <div className="font-medium text-[var(--color-text-secondary)]">预览</div>
             <div className="mt-2 break-all">href：{selectedCandidate?.href || stringFromUnknown(configuredPreview.href) || '-'}</div>
+            <div className="mt-1 break-all">规范化 URL：{selectedCandidate?.normalizedUrl || configuredNormalizedUrl || '-'}</div>
             <div className="mt-1 break-words">文本：{selectedCandidate?.text || stringFromUnknown(configuredPreview.text) || '-'}</div>
             <div className="mt-1 break-all">selector：{selectedCandidate?.selector || configuredSelector || '-'}</div>
           </div>
           <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
-            如果拾取的是商品卡片、td 或标题容器，请在“链接候选”中选择内部 a[href]，回填后运行时会点击真正的链接元素。
+            {selectedCandidate?.riskHint || configuredRiskHint || '如果拾取的是商品卡片、td 或标题容器，请在“链接候选”中选择内部 a[href]，回填后运行时会点击真正的链接元素。'}
           </div>
         </div>
       </div>
@@ -20787,6 +21712,63 @@ function selectorAttributeNameOptions(attributes: Record<string, unknown>, curre
   }))
 }
 
+function selectorAbsoluteUrl(rawHref: unknown, baseUrl: unknown = ''): string {
+  const hrefText = stringFromUnknown(rawHref).trim()
+  if (!hrefText) return ''
+  try {
+    const fallbackBase = typeof window !== 'undefined' ? window.location.href : 'https://trace.local/'
+    return new URL(hrefText, stringFromUnknown(baseUrl) || fallbackBase).href
+  } catch {
+    return hrefText
+  }
+}
+
+function selectorSiteKey(host: string): string {
+  const parts = host.toLowerCase().split('.').filter(Boolean)
+  if (parts.length <= 2) return parts.join('.')
+  const last = parts[parts.length - 1]
+  const second = parts[parts.length - 2]
+  if (last.length === 2 && ['com', 'net', 'org', 'gov', 'edu', 'co'].includes(second) && parts.length >= 3) {
+    return parts.slice(-3).join('.')
+  }
+  return parts.slice(-2).join('.')
+}
+
+function selectorLinkUrlDiagnostic(rawHref: unknown, baseUrl: unknown = '', ecommerceDetail = false): Pick<SelectorLinkCandidate, 'normalizedUrl' | 'pageHost' | 'targetHost' | 'domainRelation' | 'riskHint' | 'ecommerceDetail'> {
+  const normalizedUrl = selectorAbsoluteUrl(rawHref, baseUrl)
+  if (!normalizedUrl) {
+    return { normalizedUrl: '', pageHost: '', targetHost: '', domainRelation: 'empty', riskHint: '没有可打开的 URL', ecommerceDetail }
+  }
+  try {
+    const fallbackBase = typeof window !== 'undefined' ? window.location.href : 'https://trace.local/'
+    const page = new URL(stringFromUnknown(baseUrl) || fallbackBase)
+    const target = new URL(normalizedUrl, page.href)
+    const pageHost = page.hostname.toLowerCase()
+    const targetHost = target.hostname.toLowerCase()
+    let domainRelation: SelectorLinkCandidate['domainRelation'] = 'cross-site'
+    if (targetHost === pageHost) domainRelation = 'same-host'
+    else if (selectorSiteKey(targetHost) && selectorSiteKey(targetHost) === selectorSiteKey(pageHost)) domainRelation = 'same-site'
+    let riskHint = '跨站链接，运行前确认是否需要登录态、跳转验证或跨域详情页处理'
+    if (domainRelation === 'same-host') riskHint = '同域链接，通常可直接打开'
+    if (domainRelation === 'same-site') riskHint = '同站不同子域，适合电商搜索页进入详情页'
+    if (ecommerceDetail) riskHint = '电商详情链接，建议新标签页打开后切换到详情页采集'
+    return { normalizedUrl: target.href, pageHost, targetHost, domainRelation, riskHint, ecommerceDetail }
+  } catch {
+    return { normalizedUrl, pageHost: '', targetHost: '', domainRelation: 'invalid', riskHint: 'URL 无法解析，运行时可能需要手动修正', ecommerceDetail }
+  }
+}
+
+function selectorLinkDomainRelationText(relation: SelectorLinkCandidate['domainRelation']): string {
+  switch (relation) {
+    case 'same-host': return '同域'
+    case 'same-site': return '同站跨子域'
+    case 'cross-site': return '跨站'
+    case 'invalid': return 'URL 异常'
+    case 'empty': return '无 URL'
+    default: return '-'
+  }
+}
+
 function selectorEcommerceDetailLinkSelector(rawHref: unknown, baseUrl: unknown = ''): { selector: string; label: string } | null {
   const hrefText = stringFromUnknown(rawHref).trim()
   if (!hrefText) return null
@@ -20823,7 +21805,10 @@ function selectorLinkCandidates(result: ProtoRpaElementSelectorResult): Selector
   const role = stringFromUnknown(attributes.role).toLowerCase()
   const out: SelectorLinkCandidate[] = []
   const seen = new Set<string>()
+  const pageUrl = stringFromUnknown(result.pageUrl || result.frameUrl || result.targetUrl)
   const push = (candidate: SelectorLinkCandidate) => {
+    const diagnostics = selectorLinkUrlDiagnostic(candidate.href, pageUrl, candidate.ecommerceDetail || candidate.source === 'ecommerce')
+    candidate = { ...candidate, ...diagnostics }
     const key = `${candidate.findBy}\n${candidate.selector}\n${candidate.href}`
     if (!candidate.selector || seen.has(key)) return
     seen.add(key)
@@ -20832,7 +21817,6 @@ function selectorLinkCandidates(result: ProtoRpaElementSelectorResult): Selector
   const currentHref = stringFromUnknown(attributes.href || attributes['data-href'] || attributes.to)
   const currentText = stringFromUnknown(result.text)
   const currentSelector = result.cssSelector || result.xpath
-  const pageUrl = stringFromUnknown(result.pageUrl || result.frameUrl || result.targetUrl)
   const pushEcommerceCandidate = (href: string, text: string, id: string) => {
     const ecommerce = selectorEcommerceDetailLinkSelector(href, pageUrl)
     if (!ecommerce) return
@@ -20842,6 +21826,12 @@ function selectorLinkCandidates(result: ProtoRpaElementSelectorResult): Selector
       selector: ecommerce.selector,
       findBy: 'cssSelector',
       href,
+      normalizedUrl: '',
+      pageHost: '',
+      targetHost: '',
+      domainRelation: 'empty',
+      riskHint: '',
+      ecommerceDetail: true,
       text,
       source: 'ecommerce',
     })
@@ -20854,6 +21844,12 @@ function selectorLinkCandidates(result: ProtoRpaElementSelectorResult): Selector
       selector: currentSelector,
       findBy: result.cssSelector ? 'cssSelector' : 'xpath',
       href: currentHref,
+      normalizedUrl: '',
+      pageHost: '',
+      targetHost: '',
+      domainRelation: 'empty',
+      riskHint: '',
+      ecommerceDetail: Boolean(selectorEcommerceDetailLinkSelector(currentHref, pageUrl)),
       text: currentText,
       source: 'picked',
     })
@@ -20870,6 +21866,12 @@ function selectorLinkCandidates(result: ProtoRpaElementSelectorResult): Selector
         selector,
         findBy: 'cssSelector',
         href: option.preview,
+        normalizedUrl: '',
+        pageHost: '',
+        targetHost: '',
+        domainRelation: 'empty',
+        riskHint: '',
+        ecommerceDetail: Boolean(selectorEcommerceDetailLinkSelector(option.preview, pageUrl)),
         text: option.label.replace(/\s*·\s*href$/, ''),
         source: 'child',
       })
@@ -21092,7 +22094,24 @@ function selectorResultLooksClickable(result: ProtoRpaElementSelectorResult): bo
   if (['a', 'button', 'summary', 'option', 'select'].includes(tagName)) return true
   if (tagName === 'input' && ['button', 'submit', 'radio', 'checkbox'].includes(stringFromUnknown(attributes.type).toLowerCase())) return true
   if (role === 'button' || role === 'link' || role === 'menuitem' || role === 'tab') return true
-  return Boolean(stringFromUnknown(attributes.href) || stringFromUnknown(attributes.onclick) || stringFromUnknown(attributes['data-click']) || stringFromUnknown(attributes['data-href']))
+  if (stringFromUnknown(attributes.href) || stringFromUnknown(attributes.onclick) || stringFromUnknown(attributes['data-click']) || stringFromUnknown(attributes['data-href'])) return true
+  return Boolean(selectorRecommendedClickableCandidate(result))
+}
+
+function selectorClickableCandidates(result: ProtoRpaElementSelectorResult | null | undefined): WorkflowNodeConfig[] {
+  if (!result) return []
+  const clickable = recordFromUnknown(result.listData?.clickable)
+  return arrayFromUnknown(clickable.candidates)
+    .map(item => recordFromUnknown(item))
+    .filter(item => stringFromUnknown(item.selector))
+}
+
+function selectorRecommendedClickableCandidate(result: ProtoRpaElementSelectorResult | null | undefined): WorkflowNodeConfig | null {
+  if (!result) return null
+  const clickable = recordFromUnknown(result.listData?.clickable)
+  const recommended = recordFromUnknown(clickable.recommended)
+  if (stringFromUnknown(recommended.selector)) return recommended
+  return selectorClickableCandidates(result)[0] || null
 }
 
 function selectorPickSnapshot(
@@ -23077,7 +24096,12 @@ function defaultConfigField(key: string, value: unknown): ConfigFieldDefinition 
   return { key, label: configLabel(key), kind: inferConfigFieldKind(key, value) }
 }
 
-function createConfigEditorContext(definition?: WorkflowDefinition, activeNode?: WorkflowNode): ConfigEditorContext {
+function createConfigEditorContext(
+  definition?: WorkflowDefinition,
+  activeNode?: WorkflowNode,
+  runtimeProfileId?: string,
+  onAddSelectorHistory?: (items: ProtoRpaElementSelectorResult[]) => void,
+): ConfigEditorContext {
   const variableNames = new Set<string>()
   const dataColumns = new Set<string>()
   const nodes = definition?.nodes || []
@@ -23122,6 +24146,8 @@ function createConfigEditorContext(definition?: WorkflowDefinition, activeNode?:
       label: `${node.label || blockTemplateFor(node.type).label}${activeNode?.id === node.id ? ' / 当前' : ''}`,
     })),
     templateTokens: runtimeTemplateTokenOptions(),
+    runtimeProfileId,
+    onAddSelectorHistory,
   }
 }
 
@@ -23622,6 +24648,8 @@ function selectorWriteTargetsForNode(node: WorkflowNode | null): SelectorWriteTa
       poolId: stringFromUnknown(node.config.poolId) || 'clickTargets',
       waitForSelector: true,
       waitSelectorTimeout: waitSelectorTimeout > 0 ? waitSelectorTimeout : 15000,
+      recoverTargetsFromContext: true,
+      emptyTargetStrategy: 'continue',
     }
     targets.push(
       {
@@ -23861,6 +24889,8 @@ function configLabel(key: string): string {
     fileName: '文件名',
     filename: '文件名',
     filePath: '文件路径',
+    fallbackSelector: '备用选择器',
+    fallbackSelectors: '备用选择器',
     findBy: '查找方式',
     findTabBy: '查找标签页方式',
     flowBlockId: '流程节点 ID',
@@ -23966,6 +24996,9 @@ function configLabel(key: string): string {
     value: '输入值',
     varSourceName: '变量源',
     variableName: '变量名',
+    waitForDetailFields: '等待详情字段',
+    detailFieldWaitTimeoutMs: '详情字段超时',
+    failOnMissingRequired: '必填缺失失败',
     waitTabLoaded: '等待标签页加载',
     waitTabLoadedTimeout: '等待加载超时',
     waitForDownload: '等待文件下载完成',
