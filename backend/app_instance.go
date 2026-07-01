@@ -4,6 +4,7 @@ import (
 	"ant-chrome/backend/internal/browser"
 	"ant-chrome/backend/internal/logger"
 	"ant-chrome/backend/internal/proxy"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -1182,9 +1183,15 @@ func waitProcessExitWindows(pid int, timeout time.Duration) bool {
 }
 
 func isProcessAliveWindows(pid int) (bool, error) {
-	cmd := exec.Command("tasklist", "/FI", fmt.Sprintf("PID eq %d", pid), "/FO", "CSV", "/NH")
+	ctx, cancel := context.WithTimeout(context.Background(), 800*time.Millisecond)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, "tasklist", "/FI", fmt.Sprintf("PID eq %d", pid), "/FO", "CSV", "/NH")
 	hideWindow(cmd)
 	out, err := cmd.Output()
+	if ctx.Err() == context.DeadlineExceeded {
+		return true, fmt.Errorf("tasklist timed out")
+	}
 	if err != nil {
 		return false, err
 	}

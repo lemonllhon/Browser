@@ -5626,7 +5626,30 @@ func (a *App) rpaDesignerRunClickLoopTargets(ctx context.Context, session *rpaDe
 			if rpaDesignerConfigBool(clickConfig, "waitNewTab", false) {
 				targetWaitTimeout = time.Duration(rpaDesignerTabLoadTimeout(clickConfig)) * time.Millisecond
 			}
-			if detailTarget, ok := rpaDesignerWaitForClickDetailTarget(session.DebugPort, detailURL, beforeTargetIDs, sourceTargetID, targetWaitTimeout); ok {
+			detailTarget, ok := rpaDesignerWaitForClickDetailTarget(session.DebugPort, detailURL, beforeTargetIDs, sourceTargetID, targetWaitTimeout)
+			if !ok && rpaDesignerConfigBool(clickConfig, "fallbackCreateDetailTarget", true) {
+				if targetsAfterClick, listErr := pageWebSocketTargets(session.DebugPort); listErr == nil {
+					detailTarget, _, ok = rpaDesignerFindTargetByIDOrURL(targetsAfterClick, "", detailURL, sourceTargetID)
+					if ok {
+						current["detailTargetFallback"] = "existing-target"
+					}
+				}
+				if !ok {
+					targetURL := normalizeRpaDesignerURL(detailURL)
+					if strings.TrimSpace(targetURL) == "" {
+						targetURL = detailURL
+					}
+					createdTarget, createErr := createWindowSyncTarget(session.DebugPort, targetURL)
+					if createErr != nil {
+						current["detailTargetError"] = createErr.Error()
+					} else {
+						detailTarget = createdTarget
+						ok = true
+						current["detailTargetFallback"] = "created-target"
+					}
+				}
+			}
+			if ok {
 				current["detailTargetId"] = detailTarget.Id
 				current["detailUrl"] = firstNonEmptyString(detailTarget.Url, detailURL)
 				current["detailTitle"] = detailTarget.Title

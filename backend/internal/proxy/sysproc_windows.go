@@ -4,12 +4,15 @@
 package proxy
 
 import (
+	"context"
 	"fmt"
 	"os/exec"
 	"strings"
 	"syscall"
 	"time"
 )
+
+const stopProcessCommandTimeout = 4 * time.Second
 
 func hideWindow(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
@@ -25,9 +28,18 @@ func stopProcessTree(cmd *exec.Cmd) error {
 		return nil
 	}
 
-	killCmd := exec.Command("taskkill", "/F", "/T", "/PID", fmt.Sprintf("%d", pid))
+	ctx, cancel := context.WithTimeout(context.Background(), stopProcessCommandTimeout)
+	defer cancel()
+
+	killCmd := exec.CommandContext(ctx, "taskkill", "/F", "/T", "/PID", fmt.Sprintf("%d", pid))
 	hideWindow(killCmd)
 	err := killCmd.Run()
+	if ctx.Err() == context.DeadlineExceeded {
+		if waitProcessExit(pid, 300*time.Millisecond) {
+			return nil
+		}
+		return fmt.Errorf("taskkill timed out after %s", stopProcessCommandTimeout)
+	}
 	if err == nil || waitProcessExit(pid, 2*time.Second) {
 		return nil
 	}
@@ -54,9 +66,15 @@ func waitProcessExit(pid int, timeout time.Duration) bool {
 }
 
 func isProcessAlive(pid int) (bool, error) {
-	cmd := exec.Command("tasklist", "/FI", fmt.Sprintf("PID eq %d", pid), "/FO", "CSV", "/NH")
+	ctx, cancel := context.WithTimeout(context.Background(), 800*time.Millisecond)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, "tasklist", "/FI", fmt.Sprintf("PID eq %d", pid), "/FO", "CSV", "/NH")
 	hideWindow(cmd)
 	output, err := cmd.Output()
+	if ctx.Err() == context.DeadlineExceeded {
+		return true, fmt.Errorf("tasklist timed out")
+	}
 	if err != nil {
 		return false, err
 	}

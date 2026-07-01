@@ -101,6 +101,9 @@ export async function getRuntimeEnvironment(): Promise<RuntimeEnvironmentInfo> {
 }
 
 export function quitRuntime() {
+  window.setTimeout(() => {
+    window.close()
+  }, 1500)
   void forceQuitApp().catch(() => {
     window.close()
   })

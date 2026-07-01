@@ -84,7 +84,24 @@ const FirstRunOnboarding = lazy(async () => {
   return { default: module.FirstRunOnboarding }
 })
 
+function runWithTimeout<T>(task: Promise<T>, timeoutMs: number): Promise<T | undefined> {
+  let timer = 0
+  const guardedTask = task.catch(() => undefined)
+  const timeout = new Promise<undefined>(resolve => {
+    timer = window.setTimeout(() => resolve(undefined), timeoutMs)
+  })
+  return Promise.race([guardedTask, timeout]).finally(() => {
+    if (timer) {
+      window.clearTimeout(timer)
+    }
+  })
+}
+
 async function saveNormalWindowSize() {
+  await runWithTimeout(saveNormalWindowSizeNow(), 450)
+}
+
+async function saveNormalWindowSizeNow() {
   try {
     const [isNormal, isMaximised, isMinimised] = await Promise.all([
       isRuntimeWindowNormal().catch(() => false),
@@ -505,7 +522,7 @@ function CloseConfirmModal() {
     setQuittingAction('app-only')
     try {
       await saveNormalWindowSize()
-      await quitAppOnly()
+      await runWithTimeout(quitAppOnly(), 1200)
     } catch (error) {
       console.error('QuitAppOnly failed', error)
       setQuittingAction(null)
@@ -516,10 +533,7 @@ function CloseConfirmModal() {
     setQuittingAction('app-and-browser')
     try {
       await saveNormalWindowSize()
-      await Promise.race([
-        forceQuitApp(),
-        new Promise((resolve) => setTimeout(resolve, 1200)),
-      ])
+      await runWithTimeout(forceQuitApp(), 1200)
     } catch (error) {
       console.error('ForceQuit failed, falling back to runtime quit', error)
     }

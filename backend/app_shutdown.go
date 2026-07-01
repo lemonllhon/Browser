@@ -2,12 +2,15 @@ package backend
 
 import (
 	"ant-chrome/backend/internal/logger"
+	"context"
 	"fmt"
 	"os/exec"
 	stdruntime "runtime"
 	"sync"
 	"time"
 )
+
+const shutdownProcessCommandTimeout = 4 * time.Second
 
 type browserProcessSnapshot struct {
 	profileID string
@@ -161,9 +164,18 @@ func forceKillProcessTree(pid int) error {
 		return fmt.Errorf("force kill process tree unsupported on %s", stdruntime.GOOS)
 	}
 
-	killCmd := exec.Command("taskkill", "/F", "/T", "/PID", fmt.Sprintf("%d", pid))
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownProcessCommandTimeout)
+	defer cancel()
+
+	killCmd := exec.CommandContext(ctx, "taskkill", "/F", "/T", "/PID", fmt.Sprintf("%d", pid))
 	hideWindow(killCmd)
 	err := killCmd.Run()
+	if ctx.Err() == context.DeadlineExceeded {
+		if waitProcessExitWindows(pid, 300*time.Millisecond) {
+			return nil
+		}
+		return fmt.Errorf("taskkill timed out after %s", shutdownProcessCommandTimeout)
+	}
 	if err == nil {
 		_ = waitProcessExitWindows(pid, 1500*time.Millisecond)
 		return nil
