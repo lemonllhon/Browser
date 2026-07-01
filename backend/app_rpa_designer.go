@@ -6525,7 +6525,8 @@ func (a *App) rpaDesignerRunGetTextDynamicCapture(ctx context.Context, session *
 		return nil, err
 	}
 	timeout := rpaDesignerDynamicCaptureCommandTimeout(config)
-	value, err := rpaDesignerEvaluateValueOnTargetWithTimeout(session.DebugPort, target, rpaDesignerDynamicCaptureExpression(config), true, timeout)
+	execConfig := rpaDesignerDynamicCaptureConfigWithRuntimeBudget(config, timeout)
+	value, err := rpaDesignerEvaluateValueOnTargetWithTimeout(session.DebugPort, target, rpaDesignerDynamicCaptureExpression(execConfig), true, timeout)
 	if err != nil {
 		return nil, err
 	}
@@ -6533,7 +6534,7 @@ func (a *App) rpaDesignerRunGetTextDynamicCapture(ctx context.Context, session *
 	if !rpaDesignerOutputOK(output) {
 		return nil, fmt.Errorf("%s", rpaDesignerOutputError(output, "联动采集失败"))
 	}
-	rows := rpaDesignerApplyDynamicCaptureDiagnostics(output, config)
+	rows := rpaDesignerApplyDynamicCaptureDiagnostics(output, execConfig)
 	details := anyMapFromAny(runCtxValue(runCtx, "__lastDetail"))
 	currentTarget := rpaDesignerCurrentClickTarget(runCtx)
 	rows = rpaDesignerMergeDynamicRows(rows, currentTarget, details)
@@ -6554,7 +6555,7 @@ func (a *App) rpaDesignerRunGetTextDynamicCapture(ctx context.Context, session *
 	output["variable:__detailResults"] = results
 	appendMode := strings.TrimSpace(strings.ToLower(firstNonEmptyString(config["appendMode"], config["outputMode"])))
 	if appendMode == "" {
-		appendMode = strings.TrimSpace(strings.ToLower(firstNonEmptyString(anyMapFromAny(config["dynamicCapture"])["appendMode"], "variable")))
+		appendMode = strings.TrimSpace(strings.ToLower(firstNonEmptyString(anyMapFromAny(execConfig["dynamicCapture"])["appendMode"], "variable")))
 	}
 	if appendMode == "table" || appendMode == "both" || appendMode == "variable-and-table" || rpaDesignerConfigBool(config, "saveData", false) {
 		table := rpaDesignerRunTable(runCtx)
@@ -6820,11 +6821,31 @@ func rpaDesignerDynamicCaptureCommandTimeout(config map[string]any) time.Duratio
 	timeoutMS := rpaDesignerConfigInt(dynamic, "timeoutMs", rpaDesignerConfigInt(config, "dynamicTimeoutMs", 0))
 	if timeoutMS <= 0 {
 		timeoutMS = maxCombinations*(waitMS+250) + 10000
+		if timeoutMS > 60000 {
+			timeoutMS = 60000
+		}
 	}
-	if timeoutMS < 10000 {
-		timeoutMS = 10000
+	if timeoutMS < 15000 {
+		timeoutMS = 15000
 	}
 	return time.Duration(timeoutMS) * time.Millisecond
+}
+
+func rpaDesignerDynamicCaptureConfigWithRuntimeBudget(config map[string]any, timeout time.Duration) map[string]any {
+	out := cloneAnyMap(config)
+	dynamic := cloneAnyMap(anyMapFromAny(out["dynamicCapture"]))
+	if len(dynamic) == 0 {
+		dynamic = map[string]any{}
+	}
+	if rpaDesignerConfigInt(dynamic, "runtimeBudgetMs", rpaDesignerConfigInt(out, "dynamicRuntimeBudgetMs", 0)) <= 0 {
+		budgetMS := int(timeout.Milliseconds()) - 2500
+		if budgetMS < 8000 {
+			budgetMS = 8000
+		}
+		dynamic["runtimeBudgetMs"] = budgetMS
+	}
+	out["dynamicCapture"] = dynamic
+	return out
 }
 
 func runCtxValue(runCtx *rpaDesignerRunContext, key string) interface{} {
@@ -13681,6 +13702,14 @@ func rpaDesignerDynamicCaptureExpression(config map[string]any) string {
   const waitForChangeAttribute = String(dynamic.waitForChangeAttribute || dynamic.waitForChangeAttr || dynamic.attributeName || "").trim();
   const waitForChangeTimeoutMs = Math.max(0, Number(dynamic.waitForChangeTimeoutMs || 3000));
   const maxCombinations = Math.max(1, Number(dynamic.maxCombinations || cfg.maxCombinations || 200));
+  const runtimeBudgetMs = Math.max(3000, Number(dynamic.runtimeBudgetMs || cfg.dynamicRuntimeBudgetMs || 45000));
+  const executionStartedAt = Date.now();
+  function elapsedMs() {
+    return Date.now() - executionStartedAt;
+  }
+  function budgetReached(nextStepMs) {
+    return elapsedMs() + Math.max(0, Number(nextStepMs || 0)) >= runtimeBudgetMs;
+  }
   function wait(ms) {
     return new Promise(resolve => setTimeout(resolve, ms));
   }
@@ -13690,6 +13719,20 @@ func rpaDesignerDynamicCaptureExpression(config map[string]any) string {
     if (style && (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0)) return false;
     const rect = el.getBoundingClientRect();
     return rect.width > 0 && rect.height > 0;
+  }
+  function pageGuard() {
+    const href = String(location.href || "");
+    const title = String(document.title || "");
+    const body = String(document.body && document.body.innerText || "").replace(/\s+/g, " ").slice(0, 1000);
+    const urlBlocked = /(login_jump|_____tmd_____|punish|captcha|verify|login\/jump|sec\/|security)/i.test(href);
+    const textBlocked = /(安全验证|登录验证|验证码|滑块验证|人机验证|访问受限|请完成验证|请先登录|登录后查看)/.test(title + " " + body);
+    if (!urlBlocked && !textBlocked) return { blocked: false, url: href, title };
+    return { blocked: true, reason: urlBlocked ? "命中验证/登录跳转 URL" : "命中验证/登录页面文本", url: href, title, sampleText: body.slice(0, 180) };
+  }
+  const guard = pageGuard();
+  if (guard.blocked) {
+    const warning = "详情页处于登录/验证/风控跳转状态，已跳过本次联动规格采集";
+    return { ok: true, captureMode: "dynamic", skipped: true, count: 0, rows: [], skus: [], optionGroups: [], combinationCount: 0, comboLogs: [], missingGroups: [], warnings: [warning], warning, pageGuard: guard, url: location.href, title: document.title || "" };
   }
   function optionDisabledInfo(el, group) {
     if (!el) return { disabled: true, reason: "选项不存在", source: "missing" };
@@ -13740,12 +13783,52 @@ func rpaDesignerDynamicCaptureExpression(config map[string]any) string {
   }
   function groupRoots(group) {
     const selector = String(group.groupSelector || "").trim();
-    if (!selector) return [document];
+    if (!selector) return inferredGroupRoots(group);
     const rootCfg = Object.assign({}, cfg, { selector, findBy: group.groupFindBy || group.findBy || "cssSelector" });
     const roots = queryAllInRoot(document, document, selector, rootCfg.findBy);
     return roots.length ? roots : [document];
   }
+  function normalizedOptionText(value) {
+    return String(value || "").replace(/\s+/g, "").trim().toLowerCase();
+  }
+  function inferredGroupRoots(group) {
+    const selector = String(group.optionSelector || group.selector || "").trim();
+    if (!selector) return [document];
+    const name = normalizedOptionText(group.name || group.key || group.dataColumn || "");
+    const rootSelectors = [
+      "[class*='skuItem']",
+      "[class*='SkuItem']",
+      "[class*='sku-item']",
+      "[class*='propItem']",
+      "[class*='PropItem']",
+      "[class*='skuValueWrap']",
+      "[class*='SkuValueWrap']",
+      "dl",
+      "fieldset"
+    ].join(", ");
+    const roots = queryAllInRoot(document, document, rootSelectors, "cssSelector").filter(root => {
+      if (!visible(root)) return false;
+      const found = queryAllInRoot(root, root.ownerDocument || document, selector, group.optionFindBy || group.findBy || "cssSelector");
+      return found.length > 0;
+    });
+    if (!roots.length) return [document];
+    if (name) {
+      const matched = roots.find(root => normalizedOptionText(textOf(root, Boolean(cfg.useTextContent))).includes(name));
+      if (matched) return [matched];
+    }
+    return [roots[Math.min(Number(group.__dynamicGroupIndex || 0), roots.length - 1)]];
+  }
+  function looksLikeGroupLabel(el, value, group, name, key) {
+    const normalized = normalizedOptionText(value);
+    if (!normalized) return true;
+    const labels = [name, key, group.name, group.key, group.dataColumn].map(normalizedOptionText).filter(Boolean);
+    if (labels.includes(normalized)) return true;
+    const className = String(el && el.className || "").toLowerCase();
+    if (/(corner|badge|tag|label|tip|hint)/i.test(className) && String(value || "").trim().length <= 8) return true;
+    return ["近期热销", "热销", "推荐", "切换大图模式"].includes(String(value || "").trim());
+  }
   function optionRecordsForGroup(group, groupIndex) {
+    group.__dynamicGroupIndex = groupIndex;
     const name = String(group.name || group.key || ("规格" + (groupIndex + 1))).trim();
     const key = String(group.key || group.dataColumn || group.name || ("option" + (groupIndex + 1))).trim();
     const selector = String(group.optionSelector || group.selector || "").trim();
@@ -13762,6 +13845,7 @@ func rpaDesignerDynamicCaptureExpression(config map[string]any) string {
         const disabledInitial = disabledInfo.disabled;
         const value = optionValue(el, group);
         if (!value && group.keepEmptyOption !== true) return;
+        if (looksLikeGroupLabel(el, value, group, name, key)) return;
         options.push({
           groupName: name,
           groupKey: key,
@@ -13878,7 +13962,13 @@ func rpaDesignerDynamicCaptureExpression(config map[string]any) string {
   const combos = cartesian(optionGroups);
   const rows = [];
   const comboLogs = [];
+  let budgetExhausted = false;
   for (let index = 0; index < combos.length; index += 1) {
+    const nextStepBudgetMs = waitAfterActionMs * Math.max(1, combos[index].length) + waitForChangeTimeoutMs + 800;
+    if (budgetReached(nextStepBudgetMs)) {
+      budgetExhausted = true;
+      break;
+    }
     const combo = combos[index];
     const beforeSnapshot = changeSnapshot();
     const actions = [];
@@ -13905,6 +13995,9 @@ func rpaDesignerDynamicCaptureExpression(config map[string]any) string {
   }
   const disabledCount = rows.filter(row => row && row.disabled === true).length;
   const missingRequiredFields = Array.from(new Set(comboLogs.flatMap(log => Array.isArray(log.missingFields) ? log.missingFields : [])));
+  const warnings = [];
+  if (budgetExhausted) warnings.push("联动规格采集达到运行预算，已返回已采集组合；请缩小规格 selector、设置 groupSelector 或降低最大组合数");
+  if (combos.length >= maxCombinations) warnings.push("联动规格组合达到最大组合数限制，结果已截断");
   return {
     ok: true,
     captureMode: "dynamic",
@@ -13917,6 +14010,12 @@ func rpaDesignerDynamicCaptureExpression(config map[string]any) string {
     combinationCount: combos.length,
     comboLogs,
     missingGroups,
+    partial: budgetExhausted,
+    timedOut: budgetExhausted,
+    elapsedMs: elapsedMs(),
+    runtimeBudgetMs,
+    warnings,
+    warning: warnings[0] || "",
     url: location.href,
     title: document.title || ""
   };

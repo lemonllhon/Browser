@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRpaDesignerEvaluateConditionGroupsValueComparison(t *testing.T) {
@@ -1359,6 +1360,48 @@ func TestRpaDesignerDynamicCaptureExpressionSupportsAdvancedWaitModes(t *testing
 	for _, snippet := range expectedSnippets {
 		if !strings.Contains(expression, snippet) {
 			t.Fatalf("dynamic capture expression missing %q", snippet)
+		}
+	}
+}
+
+func TestRpaDesignerDynamicCaptureDefaultTimeoutIsCapped(t *testing.T) {
+	timeout := rpaDesignerDynamicCaptureCommandTimeout(map[string]any{
+		"dynamicCapture": map[string]any{
+			"maxCombinations":        200,
+			"waitAfterActionMs":      600,
+			"waitForChangeTimeoutMs": 3000,
+		},
+	})
+	if timeout > 60*time.Second {
+		t.Fatalf("default dynamic capture timeout should be capped, got %s", timeout)
+	}
+	if timeout < 15*time.Second {
+		t.Fatalf("default dynamic capture timeout should allow a practical budget, got %s", timeout)
+	}
+}
+
+func TestRpaDesignerDynamicCaptureExpressionHasRuntimeGuards(t *testing.T) {
+	expression := rpaDesignerDynamicCaptureExpression(map[string]any{
+		"dynamicCapture": map[string]any{
+			"actionGroups": []any{
+				map[string]any{"name": "颜色", "optionSelector": "[class*=\"sku\"] [title]"},
+				map[string]any{"name": "尺码", "optionSelector": "[class*=\"sku\"] [title]"},
+			},
+			"captureFields": []any{map[string]any{"name": "price", "selector": ".price"}},
+		},
+	})
+	expectedSnippets := []string{
+		"runtimeBudgetMs",
+		"function budgetReached",
+		"function pageGuard",
+		"详情页处于登录/验证/风控跳转状态",
+		"function inferredGroupRoots",
+		"looksLikeGroupLabel",
+		"budgetExhausted",
+	}
+	for _, snippet := range expectedSnippets {
+		if !strings.Contains(expression, snippet) {
+			t.Fatalf("dynamic capture expression missing runtime guard %q", snippet)
 		}
 	}
 }

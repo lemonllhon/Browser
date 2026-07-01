@@ -1,7 +1,9 @@
 package backend
 
 import (
+	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"sync"
 	"time"
@@ -46,6 +48,10 @@ func cdpCallWebSocketWithTimeout(wsURL string, method string, params map[string]
 	if err == nil {
 		return result, nil
 	}
+	if !cdpShouldRetryWebSocketCall(err) {
+		cdpDropPooledWebSocketClient(wsURL, client)
+		return nil, err
+	}
 	cdpDropPooledWebSocketClient(wsURL, client)
 
 	client = cdpPooledWebSocketClient(wsURL)
@@ -55,6 +61,17 @@ func cdpCallWebSocketWithTimeout(wsURL string, method string, params map[string]
 		return nil, retryErr
 	}
 	return result, nil
+}
+
+func cdpShouldRetryWebSocketCall(err error) bool {
+	if err == nil {
+		return false
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return false
+	}
+	return !strings.Contains(strings.ToLower(err.Error()), "i/o timeout")
 }
 
 func cdpPooledWebSocketClient(wsURL string) *cdpWebSocketClient {
