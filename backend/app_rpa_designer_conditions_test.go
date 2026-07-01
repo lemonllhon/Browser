@@ -1105,6 +1105,38 @@ func TestRpaDesignerClickLoopTargetConfigAddsFallbacks(t *testing.T) {
 	}
 }
 
+func TestRpaDesignerClickCollectPlaceholderItemSelector(t *testing.T) {
+	placeholders := []string{"", ".rpa-list-item", " .rpa-list-item ", ".rpa-list-item, .list-item, li, [class*=\"item\"]", ".element", "html", "body"}
+	for _, selector := range placeholders {
+		if !rpaDesignerClickCollectItemSelectorIsPlaceholder(selector) {
+			t.Fatalf("expected placeholder selector %q", selector)
+		}
+		if !rpaDesignerClickCollectShouldWaitTarget(selector, "a[href]") {
+			t.Fatalf("expected collect-targets to wait target selector for placeholder %q", selector)
+		}
+	}
+	if rpaDesignerClickCollectItemSelectorIsPlaceholder(".goods-card") {
+		t.Fatalf("real list selector should not be treated as placeholder")
+	}
+	if rpaDesignerClickCollectShouldWaitTarget(".goods-card", "a[href]") {
+		t.Fatalf("real list selector should wait the list item first")
+	}
+}
+
+func TestRpaDesignerClickTargetItemID(t *testing.T) {
+	cases := map[string]string{
+		"https://item.taobao.com/item.htm?id=930160229835&skuId=5815359193104": "930160229835",
+		"https://item.jd.com/100037861490.html":                                "100037861490",
+		"https://mobile.yangkeduo.com/goods.html?goods_id=123456789":           "123456789",
+		"https://detail.1688.com/offer/987654321.html":                         "987654321",
+	}
+	for rawURL, expected := range cases {
+		if actual := rpaDesignerClickTargetItemID(rawURL); actual != expected {
+			t.Fatalf("unexpected item id for %s: got %q want %q", rawURL, actual, expected)
+		}
+	}
+}
+
 func TestRpaDesignerClickFailureStrategyAndPoolStats(t *testing.T) {
 	if rpaDesignerClickFailureStrategy(map[string]any{"failureStrategy": "skip"}) != "skip" {
 		t.Fatalf("expected skip strategy")

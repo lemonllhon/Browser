@@ -584,7 +584,7 @@ type SelectorLinkCandidate = {
   findBy: SelectorValueKind
   href: string
   text: string
-  source: 'picked' | 'child'
+  source: 'picked' | 'child' | 'ecommerce'
 }
 type SelectorFrameCandidate = {
   id: string
@@ -1550,11 +1550,11 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
       title: '采集点击对象',
       description: '接在滚动元素后面时，只补充可点击详情对象池，不立即点击详情。',
       fields: [
-        { key: 'itemSelector', label: '列表项选择器', kind: 'textarea', rows: 2, span: 'full', required: true, visible: collectClickVisible },
+        { key: 'itemSelector', label: '列表项选择器', kind: 'textarea', rows: 2, span: 'full', placeholder: '可选；为空时按点击目标直接采集', visible: collectClickVisible },
         { key: 'itemFindBy', label: '列表项查找方式', kind: 'select', options: selectorFindOptions, visible: collectClickVisible },
         { key: 'targetSelector', label: '点击目标选择器', kind: 'textarea', rows: 2, span: 'full', placeholder: 'a[href]', visible: collectClickVisible },
         { key: 'targetFindBy', label: '点击目标查找方式', kind: 'select', options: selectorFindOptions, visible: collectClickVisible },
-        { key: 'waitForSelector', label: '等待列表项出现', kind: 'boolean', visible: collectClickVisible },
+        { key: 'waitForSelector', label: '等待点击目标出现', kind: 'boolean', visible: collectClickVisible },
         { key: 'waitSelectorTimeout', label: '等待超时毫秒', kind: 'number', min: 0, visible: configFieldsAll(collectClickVisible, configFieldVisibleBool('waitForSelector')) },
         { key: 'maxTargets', label: '最大对象数', kind: 'number', min: 0, visible: collectClickVisible },
         { key: 'resetPoolOnStart', label: '运行前清空对象池', kind: 'boolean', visible: collectClickVisible },
@@ -14760,15 +14760,17 @@ function ElementSelectorPanel({
 
   function applyClickTargetToNode(sourceResult: ProtoRpaElementSelectorResult, successMessage = '已写入点击元素的列表点击目标选择器') {
     if (!selectedNode || selectedNode.type !== 'event-click') return
-    const targetSelector = stringFromUnknown(sourceResult.listData?.relativeSelector) || sourceResult.cssSelector || sourceResult.xpath
-    const kind: SelectorValueKind = targetSelector === sourceResult.xpath ? 'xpath' : 'cssSelector'
+    const relativeSelector = stringFromUnknown(sourceResult.listData?.relativeSelector)
+    const ecommerceCandidate = selectorLinkCandidates(sourceResult).find(candidate => candidate.source === 'ecommerce')
+    const targetSelector = relativeSelector || ecommerceCandidate?.selector || sourceResult.cssSelector || sourceResult.xpath
+    const kind: SelectorValueKind = relativeSelector || ecommerceCandidate ? 'cssSelector' : (targetSelector === sourceResult.xpath ? 'xpath' : 'cssSelector')
     const looksClickable = selectorResultLooksClickable(sourceResult)
     applyClickSelectorPatch(
       { key: 'targetSelector', label: '列表点击目标选择器', findByKey: 'targetFindBy', patch: clickCollectBasePatch(selectedNode) },
       kind,
       targetSelector,
       sourceResult,
-      successMessage,
+      ecommerceCandidate && !relativeSelector ? '已识别电商详情链接，并写入可复用的点击目标选择器' : successMessage,
     )
     if (!looksClickable) toast.warning('当前元素不像标准链接或按钮；已写入选择器，运行前建议确认它可点击。')
   }
@@ -16050,7 +16052,7 @@ function ElementSelectorPanel({
             busy={busyAction !== null}
             onPickSingle={() => void handleStartSelector('single')}
             onPickListItem={() => void handleStartSelector('list-root')}
-            onPickClickTarget={() => void handleStartSelector('list-field')}
+            onPickClickTarget={() => void handleStartSelector(selectedClickNodeListSelector?.kind === 'cssSelector' ? 'list-field' : 'single')}
             onUsePickedAsSingle={applyClickSingleToNode}
             onUsePickedAsListItem={applyPickedAsClickListItem}
             onUsePickedAsClickTarget={applyPickedAsClickTarget}
@@ -16521,7 +16523,8 @@ function SelectorClickElementPanel({
   const itemFindBy = selectorCandidateKind(stringFromUnknown(selectedNode.config.itemFindBy) || 'cssSelector')
   const targetSelector = stringFromUnknown(selectedNode.config.targetSelector)
   const targetFindBy = selectorCandidateKind(stringFromUnknown(selectedNode.config.targetFindBy) || 'cssSelector')
-  const canPickClickTarget = Boolean(itemSelector.trim() && itemFindBy === 'cssSelector')
+  const hasListItemSelector = hasNonPlaceholderSelector(itemSelector)
+  const canPickClickTarget = !hasListItemSelector || itemFindBy === 'cssSelector'
   const pickedLooksClickable = result ? selectorResultLooksClickable(result) : false
 
   return (
@@ -16529,7 +16532,7 @@ function SelectorClickElementPanel({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="text-sm font-semibold text-[var(--color-text-primary)]">点击元素拾取配置</div>
-          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">单个点击写入主选择器；列表点击会先识别列表项，再识别列表内可点击目标。</div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">单个点击写入主选择器；列表点击可先识别列表项，也可直接拾取电商详情链接自动生成对象池。</div>
         </div>
         <Badge variant={clickMode === 'collect-targets' ? 'info' : 'default'}>{clickMode === 'collect-targets' ? '列表点击对象' : '单个点击'}</Badge>
       </div>
@@ -16555,7 +16558,7 @@ function SelectorClickElementPanel({
         <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
           <div className="flex items-center justify-between gap-2">
             <div className="text-xs font-medium text-[var(--color-text-secondary)]">列表项范围</div>
-            <Badge variant={itemSelector ? 'success' : 'warning'}>{itemSelector ? selectorKindText(itemFindBy) : '未配置'}</Badge>
+            <Badge variant={hasListItemSelector ? 'success' : 'warning'}>{hasListItemSelector ? selectorKindText(itemFindBy) : '可选'}</Badge>
           </div>
           <Input className="mt-2" value={itemSelector} readOnly placeholder="列表项 selector，例如 .item-card" />
           <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -16574,14 +16577,14 @@ function SelectorClickElementPanel({
             <div className="text-xs font-medium text-[var(--color-text-secondary)]">列表内点击目标</div>
             <Badge variant={targetSelector ? 'success' : 'warning'}>{targetSelector ? selectorKindText(targetFindBy) : '未配置'}</Badge>
           </div>
-          <Input className="mt-2" value={targetSelector} readOnly placeholder="相对 selector，例如 a[href]" />
+          <Input className="mt-2" value={targetSelector} readOnly placeholder="相对 selector，或电商详情链接泛化 selector" />
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <Button
               size="sm"
               variant="secondary"
               onClick={onPickClickTarget}
               disabled={busy || selectorActive || !canPickClickTarget}
-              title={canPickClickTarget ? '在列表范围内选择可点击元素' : '请先识别 CSS 列表项范围'}
+              title={canPickClickTarget ? (hasListItemSelector ? '在列表范围内选择可点击元素' : '直接拾取可点击元素，运行时会自动推断外层列表项') : 'XPath 列表范围不能用于页面可视化字段识别，可直接普通拾取后回填'}
             >
               <MousePointer2 className="h-3.5 w-3.5" />
               识别点击目标
@@ -16597,7 +16600,7 @@ function SelectorClickElementPanel({
         {result ? (
           pickedLooksClickable ? '当前拾取结果看起来是可点击元素，可回填为单个点击或列表点击目标。' : '当前拾取结果不是标准 a/button/role=button；如果页面用 div 绑定点击事件也可以回填，但建议试运行确认。'
         ) : (
-          '列表点击对象运行时会采集列表项内的点击目标，写入点击对象池，再由 loop-targets 节点逐个点击详情。'
+          '列表点击对象运行时会采集可点击目标，写入点击对象池，再由 loop-targets 节点逐个点击详情。'
         )}
       </div>
     </div>
@@ -17974,7 +17977,9 @@ function SelectorLinkPanel({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant={configuredSelector ? 'success' : 'warning'}>{configuredSelector ? selectorKindText(findBy) : '未配置'}</Badge>
-          <Badge variant={selectedCandidate?.source === 'child' ? 'info' : 'default'}>{selectedCandidate?.source === 'child' ? '子级链接' : '当前元素'}</Badge>
+          <Badge variant={selectedCandidate?.source === 'child' || selectedCandidate?.source === 'ecommerce' ? 'info' : 'default'}>
+            {selectedCandidate?.source === 'ecommerce' ? '泛化链接' : selectedCandidate?.source === 'child' ? '子级链接' : '当前元素'}
+          </Badge>
         </div>
       </div>
 
@@ -20334,7 +20339,7 @@ function getTextNodeListSelector(node: WorkflowNode | null): { selector: string;
 function clickNodeListSelector(node: WorkflowNode | null): { selector: string; kind: SelectorValueKind } | null {
   if (!node || node.type !== 'event-click') return null
   const selector = stringFromUnknown(node.config.itemSelector).trim()
-  if (!selector) return null
+  if (!hasNonPlaceholderSelector(selector)) return null
   return {
     selector,
     kind: selectorCandidateKind(stringFromUnknown(node.config.itemFindBy) || 'cssSelector'),
@@ -20782,6 +20787,36 @@ function selectorAttributeNameOptions(attributes: Record<string, unknown>, curre
   }))
 }
 
+function selectorEcommerceDetailLinkSelector(rawHref: unknown, baseUrl: unknown = ''): { selector: string; label: string } | null {
+  const hrefText = stringFromUnknown(rawHref).trim()
+  if (!hrefText) return null
+  let parsed: URL
+  try {
+    const fallbackBase = typeof window !== 'undefined' ? window.location.href : 'https://trace.local/'
+    parsed = new URL(hrefText, stringFromUnknown(baseUrl) || fallbackBase)
+  } catch {
+    return null
+  }
+  const host = parsed.hostname.toLowerCase()
+  const path = parsed.pathname.toLowerCase()
+  if (host.endsWith('item.taobao.com') && path.includes('/item.htm')) {
+    return { selector: 'a[href*="item.taobao.com/item.htm"], a[href*="detail.tmall.com/item.htm"]', label: '淘宝/天猫详情链接' }
+  }
+  if (host.endsWith('detail.tmall.com') && path.includes('/item.htm')) {
+    return { selector: 'a[href*="item.taobao.com/item.htm"], a[href*="detail.tmall.com/item.htm"]', label: '淘宝/天猫详情链接' }
+  }
+  if (host.endsWith('item.jd.com')) {
+    return { selector: 'a[href*="item.jd.com/"]', label: '京东商品详情链接' }
+  }
+  if (host.endsWith('detail.1688.com') && path.includes('/offer/')) {
+    return { selector: 'a[href*="detail.1688.com/offer/"]', label: '1688 商品详情链接' }
+  }
+  if ((host.endsWith('yangkeduo.com') || host.endsWith('pinduoduo.com')) && path.includes('/goods.html')) {
+    return { selector: 'a[href*="yangkeduo.com/goods.html"], a[href*="pinduoduo.com/goods.html"]', label: '拼多多商品详情链接' }
+  }
+  return null
+}
+
 function selectorLinkCandidates(result: ProtoRpaElementSelectorResult): SelectorLinkCandidate[] {
   const attributes = result.attributes || {}
   const tagName = stringFromUnknown(result.tagName).toLowerCase()
@@ -20797,6 +20832,21 @@ function selectorLinkCandidates(result: ProtoRpaElementSelectorResult): Selector
   const currentHref = stringFromUnknown(attributes.href || attributes['data-href'] || attributes.to)
   const currentText = stringFromUnknown(result.text)
   const currentSelector = result.cssSelector || result.xpath
+  const pageUrl = stringFromUnknown(result.pageUrl || result.frameUrl || result.targetUrl)
+  const pushEcommerceCandidate = (href: string, text: string, id: string) => {
+    const ecommerce = selectorEcommerceDetailLinkSelector(href, pageUrl)
+    if (!ecommerce) return
+    push({
+      id,
+      label: `${ecommerce.label} · 自动泛化`,
+      selector: ecommerce.selector,
+      findBy: 'cssSelector',
+      href,
+      text,
+      source: 'ecommerce',
+    })
+  }
+  pushEcommerceCandidate(currentHref, currentText, 'ecommerce:picked')
   if (currentSelector && (tagName === 'a' || role === 'link' || currentHref || selectorResultLooksClickable(result))) {
     push({
       id: 'picked',
@@ -20813,6 +20863,7 @@ function selectorLinkCandidates(result: ProtoRpaElementSelectorResult): Selector
       const child = selectorChildElementValue(option.value)
       if (!child.selector || child.valueType !== 'attr:href') return
       const selector = combineParentChildCssSelector(result.cssSelector, child.selector)
+      pushEcommerceCandidate(option.preview, option.label.replace(/\s*·\s*href$/, ''), `ecommerce:child:${index}`)
       push({
         id: `child:${index}`,
         label: `${option.label.replace(/\s*·\s*href$/, '')} · ${option.preview || 'href'}`,

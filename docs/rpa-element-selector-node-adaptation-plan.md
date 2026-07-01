@@ -1,6 +1,6 @@
 # RPA 元素选择器与节点适配计划
 
-更新时间：2026-06-30
+更新时间：2026-07-02
 
 ## 文档目标
 
@@ -59,6 +59,7 @@
 
 | 日期 | 项目 | 关联节点 | 验收结论 | 备注 |
 | --- | --- | --- | --- | --- |
+| 2026-07-02 | 点击元素电商详情链接泛化适配 | 点击元素 `event-click` | 自验通过 | 已增强 `collect-targets`：旧占位 `.rpa-list-item` 不再阻塞运行，默认 `a[href]` 在淘宝/天猫/京东/1688/拼多多页面会自动收敛为商品详情链接；元素选择器支持直接拾取电商详情链接并写入可复用目标 selector；对象池支持从淘宝 `id`、拼多多 `goods_id`、京东路径 ID、1688 offer ID 提取 `itemId`；`go test ./backend/...`、`npm run build`、真实淘宝 CDP 只读采集验证均通过。 |
 | 2026-06-30 | 点击元素拾取结果回填按钮置灰修复 | 点击元素 `event-click` | 自验通过 | 静态断言通过：三个回填按钮不再因 `result` 暂为空禁用，点击时会主动读取最近拾取结果；`npm run build --prefix frontend` 通过。 |
 | 2026-06-30 | 属性值节点专属元素选择器适配 | 属性值 `attribute-value` | 自验通过 | 已新增属性值专属面板，支持属性多选、真实预览、`innerText/textContent/innerHTML/outerHTML`、完整元素/全部属性对象、下级标签候选；运行器支持 `elementValues`、下级选择和多属性数组；`npm run build --prefix frontend`、`go test ./backend/...`、静态断言均通过。 |
 | 2026-06-30 | 表单节点专属元素选择器适配 | 表单 `forms` | 自验通过 | 已新增表单控件专属面板，支持识别 `input/select/textarea/checkbox/radio/contenteditable`、当前值、选项列表、可编辑状态；回填时主动读取最近拾取结果并写入 `selector/findBy/type/getValue/formPreview`；后端 selector 返回 `listData.form`，运行器兼容 `first-option/custom-position` 与 `first/position`；`npm run build --prefix frontend`、`go test ./backend/...`、静态断言均通过。 |
@@ -83,7 +84,7 @@
 
 | 节点 | 类型 | 当前适配能力 | 后续增强点 |
 | --- | --- | --- | --- |
-| 点击元素 `event-click` | Web 点击互动 | 支持单个点击拾取、列表项范围拾取、列表内点击目标拾取；可自动写入 `selector`、`itemSelector`、`targetSelector`；列表模式自动切到 `collect-targets`；会提示当前拾取结果是否像可点击元素。 | 增加更强的可点击判断：`onclick`、`role=button`、光标样式、父级点击代理、子级链接下钻；增加“拾取商品卡片后自动识别详情链接”的快捷适配。 |
+| 点击元素 `event-click` | Web 点击互动 | 支持单个点击拾取、列表项范围拾取、列表内点击目标拾取；可自动写入 `selector`、`itemSelector`、`targetSelector`；列表模式自动切到 `collect-targets`；会提示当前拾取结果是否像可点击元素；支持直接拾取淘宝/天猫/京东/1688/拼多多详情链接并自动泛化为可复用的电商详情目标 selector；运行时会把旧占位列表项转为目标优先采集，并从详情 URL 提取 `itemId` 用于对象池去重。 | 增加更强的可点击判断：`onclick`、`role=button`、光标样式、父级点击代理；后续可继续扩展更多电商平台详情链接模式。 |
 | 获取内容 `get-text` | Web 点击互动 | 支持普通 selector、列表拾取、列表字段识别、多列表管理、字段映射、文本/属性/元素对象采集、属性子级选择、写入变量或表格。 | 增强跨节点联动：滚动元素之后自动追加补充列表内容；点击详情页后自动合并详情字段和外层列表字段。 |
 | 获取内容动态采集 `get-text captureMode=dynamic` | Web 点击互动 | 支持规格组、规格选项、禁用选项、变化等待 selector、价格/库存等采集字段写入；适合淘宝等规格价格联动页面。 | 增加规格组合预览、点击后变化确认、缺货/不可选状态识别、价格来源优先级。 |
 | 属性值 `attribute-value` | Web 点击互动 | 支持专属属性值拾取面板；可从当前拾取元素选择 `href/src/title` 等真实属性、文本、`innerText`、`textContent`、`innerHTML`、`outerHTML`、完整元素对象、全部属性对象、CSS Selector、XPath；支持多选属性数组、真实预览、下级标签候选和回填 `elementValues`；运行器支持按 `elementValues` 和下级 selector 读取。 | 后续可继续增强属性类型推荐、缺失属性运行前校验、属性结果对象命名方式。 |

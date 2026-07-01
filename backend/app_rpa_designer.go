@@ -5507,8 +5507,19 @@ func (a *App) rpaDesignerRunClickCollectTargets(ctx context.Context, session *rp
 	target, execConfig, meta := rpaDesignerExecutionTargetAndConfig(session, node.Config)
 	itemSelector := strings.TrimSpace(firstNonEmptyString(execConfig["itemSelector"], execConfig["listItemSelector"], execConfig["selector"]))
 	itemFindBy := strings.TrimSpace(firstNonEmptyString(execConfig["itemFindBy"], execConfig["findBy"], "cssSelector"))
-	if err := rpaDesignerWaitResolvedSelector(ctx, session.DebugPort, target, execConfig, itemSelector, itemFindBy, true); err != nil {
-		return nil, err
+	targetSelector := strings.TrimSpace(firstNonEmptyString(execConfig["targetSelector"], execConfig["clickTargetSelector"], execConfig["detailTargetSelector"], "a[href]"))
+	targetFindBy := strings.TrimSpace(firstNonEmptyString(execConfig["targetFindBy"], "cssSelector"))
+	if rpaDesignerClickCollectShouldWaitTarget(itemSelector, targetSelector) {
+		if err := rpaDesignerWaitResolvedSelector(ctx, session.DebugPort, target, execConfig, targetSelector, targetFindBy, true); err != nil {
+			return nil, err
+		}
+	} else if err := rpaDesignerWaitResolvedSelector(ctx, session.DebugPort, target, execConfig, itemSelector, itemFindBy, true); err != nil {
+		if targetSelector == "" {
+			return nil, err
+		}
+		if targetErr := rpaDesignerWaitResolvedSelector(ctx, session.DebugPort, target, execConfig, targetSelector, targetFindBy, true); targetErr != nil {
+			return nil, err
+		}
 	}
 	value, err := rpaDesignerEvaluateValueOnTarget(session.DebugPort, target, rpaDesignerClickTargetsExpression(execConfig), true)
 	if err != nil {
@@ -5538,6 +5549,27 @@ func (a *App) rpaDesignerRunClickCollectTargets(ctx context.Context, session *rp
 	output["clickTargets"] = pool["targets"]
 	output["variable:__clickTargetPools"] = rpaDesignerClickTargetPools(runCtx)
 	return rpaDesignerAttachFrameAwareOutput(output, meta), nil
+}
+
+func rpaDesignerClickCollectShouldWaitTarget(itemSelector string, targetSelector string) bool {
+	targetSelector = strings.TrimSpace(targetSelector)
+	if targetSelector == "" {
+		return false
+	}
+	return rpaDesignerClickCollectItemSelectorIsPlaceholder(itemSelector)
+}
+
+func rpaDesignerClickCollectItemSelectorIsPlaceholder(selector string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(selector))
+	if normalized == "" {
+		return true
+	}
+	normalized = strings.Join(strings.Fields(normalized), " ")
+	switch normalized {
+	case ".rpa-list-item", ".element", "html", "body":
+		return true
+	}
+	return strings.Contains(normalized, ".rpa-list-item")
 }
 
 func (a *App) rpaDesignerRunClickLoopTargets(ctx context.Context, session *rpaDesignerTargetSession, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
@@ -5908,7 +5940,7 @@ func rpaDesignerNormalizeClickTarget(target map[string]interface{}, poolID strin
 		out["normalizedUrl"] = normalized
 	}
 	if strings.TrimSpace(stringFromAny(out["itemId"])) == "" {
-		if itemID := rpaDesignerURLQueryValue(href, "id"); itemID != "" {
+		if itemID := rpaDesignerClickTargetItemID(href); itemID != "" {
 			out["itemId"] = itemID
 		}
 	}
@@ -5918,6 +5950,31 @@ func rpaDesignerNormalizeClickTarget(target map[string]interface{}, poolID strin
 		}
 	}
 	return out
+}
+
+func rpaDesignerClickTargetItemID(href string) string {
+	for _, key := range []string{"id", "item_id", "itemId", "goods_id", "goodsId", "offer_id", "offerId"} {
+		if itemID := rpaDesignerURLQueryValue(href, key); itemID != "" {
+			return itemID
+		}
+	}
+	parsed, err := url.Parse(strings.TrimSpace(href))
+	if err != nil {
+		return ""
+	}
+	host := strings.ToLower(parsed.Hostname())
+	pathText := strings.TrimSpace(parsed.EscapedPath())
+	if strings.HasSuffix(host, "item.jd.com") {
+		if match := regexp.MustCompile(`/(\d+)\.html(?:$|[?#])?`).FindStringSubmatch(pathText); len(match) > 1 {
+			return match[1]
+		}
+	}
+	if strings.HasSuffix(host, "detail.1688.com") {
+		if match := regexp.MustCompile(`/offer/(\d+)`).FindStringSubmatch(pathText); len(match) > 1 {
+			return match[1]
+		}
+	}
+	return ""
 }
 
 func rpaDesignerClickTargetDedupeKeys(target map[string]any) []string {
@@ -12139,14 +12196,11 @@ func rpaDesignerClickTargetsExpression(config map[string]any) string {
   const cfg = %s;
   %s
   const itemSelector = String(cfg.itemSelector || cfg.listItemSelector || cfg.selector || "").trim();
-  if (!itemSelector) return { ok: false, error: "缺少列表项 selector" };
   const itemFindBy = String(cfg.itemFindBy || cfg.findBy || "cssSelector");
   const targetSelector = String(cfg.targetSelector || cfg.clickTargetSelector || cfg.detailTargetSelector || "a[href]").trim();
   const targetFindBy = String(cfg.targetFindBy || "cssSelector");
+  let effectiveTargetSelector = targetSelector;
   const maxTargets = Math.max(0, Number(cfg.maxTargets || 0));
-  const itemCfg = Object.assign({}, cfg, { selector: itemSelector, findBy: itemFindBy });
-  const items = findAll(itemCfg);
-  if (!items.length) return { ok: false, error: "未找到列表项", selector: itemSelector };
 
   function cssEscape(value) {
     return String(value || "").replace(/[^a-zA-Z0-9_-]/g, char => "\\" + char);
@@ -12175,12 +12229,16 @@ func rpaDesignerClickTargetsExpression(config map[string]any) string {
     if (!raw) return "";
     try { return new URL(raw, location.href).href; } catch (_) { return raw; }
   }
+  function isPlaceholderItemSelector(selector) {
+    const value = String(selector || "").trim().toLowerCase().replace(/\s+/g, " ");
+    return !value || value === ".rpa-list-item" || value === ".element" || value === "html" || value === "body" || value.includes(".rpa-list-item");
+  }
   function queryTarget(item) {
-    if (!targetSelector || targetSelector === ":scope") return item;
+    if (!effectiveTargetSelector || effectiveTargetSelector === ":scope") return item;
     try {
-      if (targetFindBy !== "xpath" && item.matches && item.matches(targetSelector)) return item;
+      if (targetFindBy !== "xpath" && item.matches && item.matches(effectiveTargetSelector)) return item;
     } catch (_) {}
-    return queryOneInRoot(item, item.ownerDocument || document, targetSelector, targetFindBy);
+    return queryOneInRoot(item, item.ownerDocument || document, effectiveTargetSelector, targetFindBy);
   }
   function rectPayload(el) {
     if (!el || !el.getBoundingClientRect) return {};
@@ -12193,19 +12251,128 @@ func rpaDesignerClickTargetsExpression(config map[string]any) string {
   function queryParam(href, key) {
     try { return new URL(href, location.href).searchParams.get(key) || ""; } catch (_) { return ""; }
   }
+  function ecommerceItemId(href) {
+    let url = null;
+    try { url = new URL(href, location.href); } catch (_) { return ""; }
+    for (const key of ["id", "item_id", "itemId", "goods_id", "goodsId", "offer_id", "offerId"]) {
+      const value = url.searchParams.get(key);
+      if (value) return value;
+    }
+    const host = String(url.hostname || "").toLowerCase();
+    const path = String(url.pathname || "");
+    if (host.endsWith("item.jd.com")) {
+      const match = path.match(/\/(\d+)\.html(?:$|[?#])?/);
+      if (match) return match[1];
+    }
+    if (host.endsWith("detail.1688.com")) {
+      const match = path.match(/\/offer\/(\d+)/);
+      if (match) return match[1];
+    }
+    return "";
+  }
+  function ecommerceDetailSelector() {
+    return [
+      'a[href*="item.taobao.com/item.htm"]',
+      'a[href*="detail.tmall.com/item.htm"]',
+      'a[href*="item.jd.com/"]',
+      'a[href*="detail.1688.com/offer/"]',
+      'a[href*="yangkeduo.com/goods.html"]',
+      'a[href*="pinduoduo.com/goods.html"]'
+    ].join(", ");
+  }
+  function isDefaultTargetSelector(selector) {
+    const value = String(selector || "").trim().toLowerCase().replace(/\s+/g, "");
+    return !value || value === "a[href]";
+  }
+  function usefulContainer(el) {
+    if (!el || el === document.body || el === document.documentElement) return false;
+    const text = textOf(el, Boolean(cfg.useTextContent));
+    if (!text) return false;
+    const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+    return !rect || (rect.width > 0 && rect.height > 0);
+  }
+  function inferItemFromTarget(target) {
+    if (!target) return null;
+    const selectors = [
+      "[data-item-id]",
+      "[data-id]",
+      "li",
+      "article",
+      "[class*='item']",
+      "[class*='Item']",
+      "[class*='card']",
+      "[class*='Card']",
+      "[class*='goods']",
+      "[class*='Goods']",
+      "[class*='product']",
+      "[class*='Product']",
+      "[class*='col']",
+      "[class*='Col']"
+    ];
+    for (const selector of selectors) {
+      try {
+        const found = target.closest && target.closest(selector);
+        if (found && found !== target && usefulContainer(found)) return found;
+      } catch (_) {}
+    }
+    let current = target.parentElement;
+    let best = target;
+    let depth = 0;
+    const targetText = textOf(target, Boolean(cfg.useTextContent));
+    while (current && current !== document.body && current !== document.documentElement && depth < 5) {
+      if (usefulContainer(current)) {
+        const currentText = textOf(current, Boolean(cfg.useTextContent));
+        if (!targetText || currentText.length >= targetText.length) best = current;
+      }
+      current = current.parentElement;
+      depth += 1;
+    }
+    return best || target;
+  }
+  const candidates = [];
+  let selectorMode = "item-target";
+  if (targetFindBy !== "xpath" && isDefaultTargetSelector(targetSelector)) {
+    const ecommerceSelector = ecommerceDetailSelector();
+    try {
+      if (document.querySelector(ecommerceSelector)) {
+        effectiveTargetSelector = ecommerceSelector;
+        selectorMode = "ecommerce-target";
+      }
+    } catch (_) {}
+  }
+  if (!isPlaceholderItemSelector(itemSelector)) {
+    const itemCfg = Object.assign({}, cfg, { selector: itemSelector, findBy: itemFindBy });
+    const items = findAll(itemCfg);
+    items.forEach((item, index) => {
+      const target = queryTarget(item);
+      if (target) candidates.push({ item, target, index });
+    });
+  }
+  if (!candidates.length) {
+    selectorMode = selectorMode === "ecommerce-target" ? "ecommerce-target-direct" : "target-direct";
+    if (!effectiveTargetSelector) return { ok: false, error: "缺少点击目标 selector", selector: itemSelector };
+    const targetCfg = Object.assign({}, cfg, { selector: effectiveTargetSelector, findBy: targetFindBy });
+    const targets = findAll(targetCfg);
+    targets.forEach((target, index) => {
+      candidates.push({ item: inferItemFromTarget(target) || target, target, index });
+    });
+  }
   const clickTargets = [];
-  items.forEach((item, index) => {
+  const seenTargets = new Set();
+  candidates.forEach(({ item, target, index }) => {
     if (maxTargets > 0 && clickTargets.length >= maxTargets) return;
-    const target = queryTarget(item);
     if (!target) return;
     const href = absoluteUrl(target.href || (target.getAttribute && target.getAttribute("href")) || "");
+    const dedupeKey = href || elementCssSelector(target);
+    if (dedupeKey && seenTargets.has(dedupeKey)) return;
+    if (dedupeKey) seenTargets.add(dedupeKey);
     const itemText = textOf(item, Boolean(cfg.useTextContent));
     const targetText = textOf(target, Boolean(cfg.useTextContent));
     clickTargets.push({
       rowIndex: index + 1,
       href,
       detailUrl: href,
-      itemId: queryParam(href, "id"),
+      itemId: ecommerceItemId(href) || queryParam(href, "id"),
       skuId: queryParam(href, "skuId"),
       text: targetText || itemText,
       title: targetText || itemText,
@@ -12216,7 +12383,8 @@ func rpaDesignerClickTargetsExpression(config map[string]any) string {
       itemBoundingRect: rectPayload(item)
     });
   });
-  return { ok: true, selector: itemSelector, targetSelector, count: clickTargets.length, clickTargets };
+  if (!clickTargets.length) return { ok: false, error: "未找到可点击目标", selector: selectorMode === "target-direct" || selectorMode === "ecommerce-target-direct" ? effectiveTargetSelector : itemSelector, targetSelector: effectiveTargetSelector, mode: selectorMode };
+  return { ok: true, selector: itemSelector, targetSelector: effectiveTargetSelector, requestedTargetSelector: targetSelector, mode: selectorMode, count: clickTargets.length, clickTargets };
 })()`, rpaDesignerJSONLiteral(config), rpaDesignerDOMHelpersScript())
 }
 
