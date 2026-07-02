@@ -850,7 +850,7 @@ const storageVersionSourceOptions = [
   { value: 'restore', label: '回滚' },
 ]
 const designerSettingsDefaults: DesignerSettingsForm = {
-  runnerTimeoutMs: 120000,
+  runnerTimeoutMs: 600000,
   defaultProfileId: '',
   variableRestoreMode: 'saved-storage',
   screenshotSaveMode: 'step-output',

@@ -38,6 +38,25 @@ func TestRpaDesignerDetailFieldsCommandTimeout(t *testing.T) {
 	}
 }
 
+func TestRpaDesignerDetailFieldsExpressionCapsOptionalWait(t *testing.T) {
+	expression := rpaDesignerDetailFieldsExpression(map[string]any{
+		"detailFieldWaitTimeoutMs": 15000,
+		"detailFields": []map[string]any{
+			{"name": "分类", "selector": ".category", "required": false, "waitForSelector": true},
+		},
+	})
+	for _, expected := range []string{
+		"optionalDetailFieldWaitTimeoutMs",
+		"capOptionalDetailFieldWait",
+		"!(field && field.required)",
+		"Math.min(timeout, optionalTimeoutMs)",
+	} {
+		if !strings.Contains(expression, expected) {
+			t.Fatalf("detail-fields expression should contain optional wait guard %q", expected)
+		}
+	}
+}
+
 func TestRpaDesignerRecoverClickTargetsFromRunContextRows(t *testing.T) {
 	runCtx := &rpaDesignerRunContext{
 		Variables: map[string]interface{}{
@@ -68,6 +87,57 @@ func TestRpaDesignerRecoverClickTargetsFromRunContextRows(t *testing.T) {
 	}
 	if target["normalizedUrl"] != "https://item.taobao.com/item.htm?id=958884259769&skuId=5890468825867" {
 		t.Fatalf("unexpected normalized url: %#v", target["normalizedUrl"])
+	}
+}
+
+func TestRpaDesignerClickLoopTargetURLPrefersPoolTarget(t *testing.T) {
+	current := map[string]interface{}{
+		"detailUrl":     "https://item.taobao.com/item.htm?id=1",
+		"normalizedUrl": "https://item.taobao.com/item.htm?id=1&skuId=pool",
+		"href":          "https://item.taobao.com/item.htm?id=1&from=pool",
+	}
+	clickOutput := map[string]interface{}{
+		"href": "https://item.taobao.com/item.htm?id=wrong",
+	}
+	if got := rpaDesignerClickLoopTargetURL(current, clickOutput); got != "https://item.taobao.com/item.htm?id=1" {
+		t.Fatalf("loop target should prefer pool URL over click output, got %q", got)
+	}
+	delete(current, "detailUrl")
+	if got := rpaDesignerClickLoopTargetURL(current, clickOutput); got != "https://item.taobao.com/item.htm?id=1&skuId=pool" {
+		t.Fatalf("loop target should fall back to normalized pool URL, got %q", got)
+	}
+}
+
+func TestRpaDesignerClickDetailTargetWaitTimeoutCapsFallbackCreate(t *testing.T) {
+	timeout := rpaDesignerClickDetailTargetWaitTimeout(map[string]any{
+		"waitNewTabTimeout":          15000,
+		"fallbackCreateDetailTarget": true,
+	})
+	if timeout != 2500*time.Millisecond {
+		t.Fatalf("fallback direct create should cap target wait, got %s", timeout)
+	}
+	timeout = rpaDesignerClickDetailTargetWaitTimeout(map[string]any{
+		"waitNewTabTimeout":          15000,
+		"fallbackCreateDetailTarget": false,
+	})
+	if timeout != 15*time.Second {
+		t.Fatalf("without fallback create target wait should respect config, got %s", timeout)
+	}
+}
+
+func TestRpaDesignerLongDetailLoopExtendsDefaultRunnerTimeout(t *testing.T) {
+	definition := rpaDesignerWorkflowDefinition{
+		Nodes: []rpaDesignerWorkflowNode{
+			{ID: "click", Type: "event-click", Config: map[string]any{"clickMode": "loop-targets"}},
+			{ID: "sku", Type: "get-text", Config: map[string]any{"captureMode": "dynamic"}},
+			{ID: "export", Type: "export-data", Config: map[string]any{}},
+		},
+	}
+	if got := rpaDesignerResolvedRunnerTimeoutMs(map[string]interface{}{"runnerTimeoutMs": 120000}, definition); got != 600000 {
+		t.Fatalf("long detail loop should auto-extend default timeout, got %d", got)
+	}
+	if got := rpaDesignerResolvedRunnerTimeoutMs(map[string]interface{}{"runnerTimeoutMs": 90000}, definition); got != 90000 {
+		t.Fatalf("explicit non-default timeout should be respected, got %d", got)
 	}
 }
 

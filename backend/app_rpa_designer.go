@@ -2222,7 +2222,12 @@ func (a *App) RpaDesignerRun(ctx context.Context, input RpaDesignerRunInput) (*R
 	if runID == "" {
 		runID = fmt.Sprintf("designer-run-%d", startedAt.UnixNano())
 	}
-	timeoutMs := intFromAnyWithDefault(settings["runnerTimeoutMs"], 120000)
+	timeoutMs := rpaDesignerResolvedRunnerTimeoutMs(settings, definition)
+	if timeoutMs != intFromAnyWithDefault(settings["runnerTimeoutMs"], 600000) {
+		settings = cloneAnyMap(settings)
+		settings["runnerTimeoutMs"] = timeoutMs
+		settings["runnerTimeoutAutoExtended"] = true
+	}
 	var cancel context.CancelFunc
 	if timeoutMs > 0 {
 		ctx, cancel = context.WithTimeout(ctx, time.Duration(timeoutMs)*time.Millisecond)
@@ -3859,7 +3864,7 @@ func normalizeRpaDesignerSettings(settings map[string]interface{}) map[string]in
 		settings = map[string]interface{}{}
 	}
 	return map[string]interface{}{
-		"runnerTimeoutMs":         clampInt(intFromAnyWithDefault(settings["runnerTimeoutMs"], 120000), 5000, 1800000),
+		"runnerTimeoutMs":         clampInt(intFromAnyWithDefault(settings["runnerTimeoutMs"], 600000), 5000, 1800000),
 		"defaultProfileId":        strings.TrimSpace(stringFromAny(settings["defaultProfileId"])),
 		"variableRestoreMode":     enumString(settings["variableRestoreMode"], "saved-storage", []string{"saved-storage", "definition-only"}),
 		"screenshotSaveMode":      enumString(settings["screenshotSaveMode"], "step-output", []string{"step-output", "downloads"}),
@@ -3870,6 +3875,44 @@ func normalizeRpaDesignerSettings(settings map[string]interface{}) map[string]in
 		"logRetention":            clampInt(intFromAnyWithDefault(settings["logRetention"], 50), 1, 500),
 		"storageVersionRetention": clampInt(intFromAnyWithDefault(settings["storageVersionRetention"], 20), 1, 200),
 	}
+}
+
+func rpaDesignerResolvedRunnerTimeoutMs(settings map[string]interface{}, definition rpaDesignerWorkflowDefinition) int {
+	timeoutMS := intFromAnyWithDefault(settings["runnerTimeoutMs"], 600000)
+	if timeoutMS == 120000 && rpaDesignerWorkflowLooksLikeLongDetailLoop(definition) {
+		return 600000
+	}
+	return timeoutMS
+}
+
+func rpaDesignerWorkflowLooksLikeLongDetailLoop(definition rpaDesignerWorkflowDefinition) bool {
+	hasLoopTargets := false
+	hasDynamicCapture := false
+	hasExport := false
+	hasCloseDetail := false
+	for _, node := range definition.Nodes {
+		switch strings.TrimSpace(node.Type) {
+		case "event-click":
+			if rpaDesignerClickMode(node.Config) == "loop-targets" {
+				hasLoopTargets = true
+			}
+		case "get-text":
+			if rpaDesignerGetTextCaptureMode(node.Config) == "dynamic" {
+				hasDynamicCapture = true
+			}
+		case "export-data":
+			hasExport = true
+		case "close-tab":
+			closeTarget := strings.TrimSpace(strings.ToLower(rpaDesignerConfigString(node.Config, "closeTarget", "")))
+			if closeTarget == "last-detail-target" || closeTarget == "detail" {
+				hasCloseDetail = true
+			}
+		}
+	}
+	if hasLoopTargets && hasDynamicCapture && hasExport {
+		return true
+	}
+	return hasLoopTargets && hasDynamicCapture && hasCloseDetail
 }
 
 func (a *App) rpaDesignerProtectStorage(workflowID string, storage map[string]interface{}) map[string]interface{} {
@@ -5060,8 +5103,14 @@ func (a *App) rpaDesignerRunSwitchTab(ctx context.Context, session *rpaDesignerT
 	waited := false
 	if rpaDesignerConfigBool(config, "waitTabLoaded", false) {
 		waited = true
-		if err := rpaDesignerWaitForTargetPageReady(ctx, session.DebugPort, target, rpaDesignerTabLoadTimeout(config)); err != nil {
-			return map[string]interface{}{"ok": false, "targetId": target.Id, "url": target.Url, "created": created, "waitTabLoaded": true, "error": err.Error()}, err
+		waitErr := error(nil)
+		if rpaDesignerSwitchTabUseInteractiveReady(config) {
+			waitErr = rpaDesignerWaitForTargetPageInteractive(ctx, session.DebugPort, target, clampInt(rpaDesignerTabLoadTimeout(config), 800, 5000))
+		} else {
+			waitErr = rpaDesignerWaitForTargetPageReady(ctx, session.DebugPort, target, rpaDesignerTabLoadTimeout(config))
+		}
+		if waitErr != nil {
+			return map[string]interface{}{"ok": false, "targetId": target.Id, "url": target.Url, "created": created, "waitTabLoaded": true, "error": waitErr.Error()}, waitErr
 		}
 		if refreshed, refreshErr := rpaDesignerTargetByID(session.DebugPort, target.Id, target.Url); refreshErr == nil {
 			target = refreshed
@@ -5849,6 +5898,10 @@ func rpaDesignerNormalizeRowURL(value interface{}) string {
 	return text
 }
 
+func rpaDesignerClickLoopTargetURL(current map[string]interface{}, clickOutput map[string]interface{}) string {
+	return firstNonEmptyString(current["detailUrl"], current["normalizedUrl"], current["href"], clickOutput["href"])
+}
+
 func (a *App) rpaDesignerRunClickLoopTargets(ctx context.Context, session *rpaDesignerTargetSession, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
 	if runCtx == nil {
 		return nil, fmt.Errorf("点击对象池需要运行上下文")
@@ -5932,7 +5985,32 @@ func (a *App) rpaDesignerRunClickLoopTargets(ctx context.Context, session *rpaDe
 			}
 		}
 		target, execConfig, meta := rpaDesignerExecutionTargetAndConfig(sourceSession, clickConfig)
-		clickOutput, attempts, err := rpaDesignerTryClickTarget(ctx, sourceSession, target, execConfig, node.Config)
+		poolDetailURL := rpaDesignerClickLoopTargetURL(current, nil)
+		clickOutput := map[string]interface{}{}
+		attempts := 0
+		var detailTarget windowSyncTarget
+		detailTargetReady := false
+		var err error
+		if openNewTab && poolDetailURL != "" && rpaDesignerConfigBool(clickConfig, "directOpenFromPoolUrl", true) {
+			targetURL := normalizeRpaDesignerURL(poolDetailURL)
+			if strings.TrimSpace(targetURL) == "" {
+				targetURL = poolDetailURL
+			}
+			detailTarget, err = createWindowSyncTarget(sourceSession.DebugPort, targetURL)
+			if err == nil {
+				detailTargetReady = true
+				current["detailTargetFallback"] = "direct-open-from-pool-url"
+				current["directOpenFromPoolUrl"] = true
+				clickOutput = map[string]interface{}{
+					"ok":         true,
+					"mode":       "direct-open",
+					"href":       targetURL,
+					"directOpen": true,
+				}
+			}
+		} else {
+			clickOutput, attempts, err = rpaDesignerTryClickTarget(ctx, sourceSession, target, execConfig, node.Config)
+		}
 		current["attempts"] = attempts
 		if err != nil {
 			current["status"] = "failed"
@@ -5957,13 +6035,14 @@ func (a *App) rpaDesignerRunClickLoopTargets(ctx context.Context, session *rpaDe
 		}
 		current["status"] = "done"
 		current["lastClickedAt"] = time.Now().Format(time.RFC3339Nano)
-		detailURL := firstNonEmptyString(clickOutput["href"], current["href"], current["detailUrl"], current["normalizedUrl"])
+		detailURL := rpaDesignerClickLoopTargetURL(current, clickOutput)
 		if openNewTab && strings.TrimSpace(detailURL) != "" {
-			targetWaitTimeout := 1500 * time.Millisecond
-			if rpaDesignerConfigBool(clickConfig, "waitNewTab", false) {
-				targetWaitTimeout = time.Duration(rpaDesignerTabLoadTimeout(clickConfig)) * time.Millisecond
+			targetWaitTimeout := rpaDesignerClickDetailTargetWaitTimeout(clickConfig)
+			current["waitNewTabTargetTimeoutMs"] = int(targetWaitTimeout.Milliseconds())
+			ok := detailTargetReady
+			if !ok {
+				detailTarget, ok = rpaDesignerWaitForClickDetailTarget(sourceSession.DebugPort, detailURL, beforeTargetIDs, sourceTargetID, targetWaitTimeout)
 			}
-			detailTarget, ok := rpaDesignerWaitForClickDetailTarget(sourceSession.DebugPort, detailURL, beforeTargetIDs, sourceTargetID, targetWaitTimeout)
 			if !ok && rpaDesignerConfigBool(clickConfig, "fallbackCreateDetailTarget", true) {
 				if targetsAfterClick, listErr := pageWebSocketTargets(sourceSession.DebugPort); listErr == nil {
 					detailTarget, _, ok = rpaDesignerFindTargetByIDOrURL(targetsAfterClick, "", detailURL, sourceTargetID)
@@ -5991,7 +6070,9 @@ func (a *App) rpaDesignerRunClickLoopTargets(ctx context.Context, session *rpaDe
 				current["detailUrl"] = firstNonEmptyString(detailTarget.Url, detailURL)
 				current["detailTitle"] = detailTarget.Title
 				if rpaDesignerConfigBool(clickConfig, "waitNewTab", false) {
-					if err := rpaDesignerWaitForTargetPageReady(ctx, sourceSession.DebugPort, detailTarget, rpaDesignerTabLoadTimeout(clickConfig)); err != nil {
+					readyTimeoutMS := rpaDesignerClickDetailReadyTimeout(clickConfig, current)
+					current["waitNewTabReadyTimeoutMs"] = readyTimeoutMS
+					if err := rpaDesignerWaitForTargetPageInteractive(ctx, sourceSession.DebugPort, detailTarget, readyTimeoutMS); err != nil {
 						current["waitNewTabError"] = err.Error()
 					}
 				}
@@ -6607,7 +6688,7 @@ func (a *App) rpaDesignerRunGetTextDetailFields(ctx context.Context, session *rp
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	value, err := rpaDesignerEvaluateValueOnTargetWithTimeout(session.DebugPort, target, rpaDesignerDetailFieldsExpression(config), true, rpaDesignerDetailFieldsCommandTimeout(config))
+	value, err := rpaDesignerEvaluateValueOnTargetWithRetry(ctx, session.DebugPort, target, rpaDesignerDetailFieldsExpression(config), true, rpaDesignerDetailFieldsCommandTimeout(config))
 	if err != nil {
 		return nil, err
 	}
@@ -6650,7 +6731,7 @@ func (a *App) rpaDesignerRunGetTextDynamicCapture(ctx context.Context, session *
 	}
 	timeout := rpaDesignerDynamicCaptureCommandTimeout(config)
 	execConfig := rpaDesignerDynamicCaptureConfigWithRuntimeBudget(config, timeout)
-	value, err := rpaDesignerEvaluateValueOnTargetWithTimeout(session.DebugPort, target, rpaDesignerDynamicCaptureExpression(execConfig), true, timeout)
+	value, err := rpaDesignerEvaluateValueOnTargetWithRetry(ctx, session.DebugPort, target, rpaDesignerDynamicCaptureExpression(execConfig), true, timeout)
 	if err != nil {
 		return nil, err
 	}
@@ -7232,7 +7313,7 @@ func (a *App) rpaDesignerRunElementScroll(ctx context.Context, session *rpaDesig
 	target, execConfig, meta := rpaDesignerExecutionTargetAndConfig(session, config)
 	execConfig = rpaDesignerNormalizeElementScrollConfig(execConfig)
 	if runCtx != nil {
-		execConfig["__runnerTimeoutMs"] = intFromAnyWithDefault(runCtx.Settings["runnerTimeoutMs"], 120000)
+		execConfig["__runnerTimeoutMs"] = intFromAnyWithDefault(runCtx.Settings["runnerTimeoutMs"], 600000)
 	}
 	linkedNodeID, linkedNodeLabel, linkedNodeType, linkedConfig, hasLinkedGetContent := rpaDesignerLinkedGetContentFromScrollConfig(execConfig)
 	delete(execConfig, "__linkedGetContent")
@@ -7746,7 +7827,7 @@ func rpaDesignerScrollCommandTimeout(config map[string]any) time.Duration {
 	timeoutMS := rpaDesignerConfigInt(config, "scrollTimeout", 0)
 	unboundedContinuousScroll := rpaDesignerConfigBool(config, "__unboundedContinuousScroll", false) && (timeoutMS <= 0 || timeoutMS == 10000)
 	if unboundedContinuousScroll || timeoutMS <= 0 {
-		timeoutMS = rpaDesignerConfigInt(config, "__runnerTimeoutMs", 120000)
+		timeoutMS = rpaDesignerConfigInt(config, "__runnerTimeoutMs", 600000)
 		if timeoutMS <= 0 {
 			timeoutMS = 600000
 		}
@@ -12268,6 +12349,37 @@ func rpaDesignerEvaluateValueOnTargetWithTimeout(debugPort int, target windowSyn
 	return runtimeEvaluateValue(result), nil
 }
 
+func rpaDesignerEvaluateValueOnTargetWithRetry(ctx context.Context, debugPort int, target windowSyncTarget, expression string, awaitPromise bool, timeout time.Duration) (any, error) {
+	value, err := rpaDesignerEvaluateValueOnTargetWithTimeout(debugPort, target, expression, awaitPromise, timeout)
+	if err == nil || !rpaDesignerIsTransientExecutionContextError(err) {
+		return value, err
+	}
+	if sleepErr := rpaDesignerSleep(ctx, 350); sleepErr != nil {
+		return nil, sleepErr
+	}
+	retryTarget := target
+	if refreshed, refreshErr := rpaDesignerTargetByID(debugPort, target.Id, target.Url); refreshErr == nil {
+		retryTarget = refreshed
+	}
+	_ = rpaDesignerWaitForTargetPageInteractive(ctx, debugPort, retryTarget, 3000)
+	value, retryErr := rpaDesignerEvaluateValueOnTargetWithTimeout(debugPort, retryTarget, expression, awaitPromise, timeout)
+	if retryErr != nil {
+		return nil, retryErr
+	}
+	return value, nil
+}
+
+func rpaDesignerIsTransientExecutionContextError(err error) bool {
+	if err == nil {
+		return false
+	}
+	text := strings.ToLower(err.Error())
+	return strings.Contains(text, "execution context was destroyed") ||
+		strings.Contains(text, "cannot find context") ||
+		strings.Contains(text, "context with specified id") ||
+		strings.Contains(text, "execution context is not available")
+}
+
 func rpaDesignerExecutionTargetAndConfig(session *rpaDesignerTargetSession, config map[string]any) (windowSyncTarget, map[string]any, map[string]interface{}) {
 	target := session.Target
 	execConfig := cloneAnyMap(config)
@@ -12642,7 +12754,10 @@ func rpaDesignerSelectorFallbackSummary(config map[string]any) map[string]interf
 }
 
 func rpaDesignerTabLoadTimeout(config map[string]any) int {
-	timeout := rpaDesignerConfigInt(config, "waitTabLoadedTimeout", 30000)
+	timeout := rpaDesignerConfigInt(config, "waitTabLoadedTimeout", 0)
+	if timeout <= 0 {
+		timeout = rpaDesignerConfigInt(config, "waitNewTabTimeout", 0)
+	}
 	if timeout <= 0 {
 		timeout = rpaDesignerConfigInt(config, "timeout", 30000)
 	}
@@ -12650,6 +12765,45 @@ func rpaDesignerTabLoadTimeout(config map[string]any) int {
 		timeout = 30000
 	}
 	return timeout
+}
+
+func rpaDesignerClickDetailTargetWaitTimeout(config map[string]any) time.Duration {
+	timeoutMS := rpaDesignerConfigInt(config, "waitNewTabTargetTimeout", 0)
+	if timeoutMS <= 0 {
+		timeoutMS = rpaDesignerConfigInt(config, "waitTargetTimeout", 0)
+	}
+	if timeoutMS <= 0 {
+		timeoutMS = rpaDesignerConfigInt(config, "waitNewTabTimeout", 0)
+	}
+	if timeoutMS <= 0 {
+		timeoutMS = 1500
+	}
+	if rpaDesignerConfigBool(config, "fallbackCreateDetailTarget", true) {
+		timeoutMS = clampInt(timeoutMS, 500, 2500)
+	}
+	return time.Duration(timeoutMS) * time.Millisecond
+}
+
+func rpaDesignerClickDetailReadyTimeout(config map[string]any, current map[string]interface{}) int {
+	timeoutMS := rpaDesignerConfigInt(config, "waitNewTabReadyTimeout", 0)
+	if timeoutMS <= 0 {
+		timeoutMS = rpaDesignerConfigInt(config, "waitDetailReadyTimeout", 0)
+	}
+	if timeoutMS <= 0 {
+		timeoutMS = rpaDesignerTabLoadTimeout(config)
+	}
+	if strings.TrimSpace(firstNonEmptyString(current["detailTargetFallback"])) != "" {
+		timeoutMS = clampInt(timeoutMS, 800, 5000)
+	}
+	return timeoutMS
+}
+
+func rpaDesignerSwitchTabUseInteractiveReady(config map[string]any) bool {
+	findBy := strings.TrimSpace(strings.ToLower(rpaDesignerConfigString(config, "findTabBy", "")))
+	if findBy != "last-detail-target" {
+		return false
+	}
+	return rpaDesignerConfigBool(config, "waitDetailTabInteractive", true)
 }
 
 func rpaDesignerWaitForTargetPageReady(ctx context.Context, debugPort int, target windowSyncTarget, timeoutMS int) error {
@@ -12679,6 +12833,39 @@ func rpaDesignerWaitForTargetPageReady(ctx context.Context, debugPort int, targe
 			return fmt.Errorf("等待页面完全加载超时")
 		}
 		time.Sleep(150 * time.Millisecond)
+	}
+}
+
+func rpaDesignerWaitForTargetPageInteractive(ctx context.Context, debugPort int, target windowSyncTarget, timeoutMS int) error {
+	if strings.TrimSpace(target.Id) == "" && strings.TrimSpace(target.WebSocketURL) == "" {
+		return fmt.Errorf("等待页面可用失败: target 为空")
+	}
+	if timeoutMS <= 0 {
+		timeoutMS = 3000
+	}
+	deadline := time.Now().Add(time.Duration(timeoutMS) * time.Millisecond)
+	var lastErr error
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		value, err := rpaDesignerEvaluateValueOnTarget(debugPort, target, `(() => {
+			const state = String(document.readyState || "");
+			return state === "interactive" || state === "complete" || !!document.body;
+		})()`, false)
+		if err == nil && boolFromAny(value) {
+			return nil
+		}
+		if err != nil {
+			lastErr = err
+		}
+		if time.Now().After(deadline) {
+			if lastErr != nil {
+				return lastErr
+			}
+			return fmt.Errorf("等待页面可用超时")
+		}
+		time.Sleep(120 * time.Millisecond)
 	}
 }
 
@@ -13878,6 +14065,8 @@ func rpaDesignerDetailFieldsExpression(config map[string]any) string {
   const fields = Array.isArray(cfg.detailFields) && cfg.detailFields.length ? cfg.detailFields : (Array.isArray(cfg.fields) ? cfg.fields : []);
   if (!fields.length) return { ok: false, error: "缺少详情字段配置" };
   const defaultTimeoutMs = Math.max(0, Number(cfg.detailFieldWaitTimeoutMs || cfg.waitSelectorTimeout || 5000));
+  const optionalTimeoutMs = Math.max(0, Number(cfg.optionalDetailFieldWaitTimeoutMs ?? 1500));
+  const capOptionalWait = cfg.capOptionalDetailFieldWait !== false;
   const failOnMissingRequired = cfg.failOnMissingRequired !== false;
   function wait(ms) {
     return new Promise(resolve => setTimeout(resolve, ms));
@@ -13894,8 +14083,9 @@ func rpaDesignerDetailFieldsExpression(config map[string]any) string {
   }
   function fieldTimeout(field) {
     const raw = Number(field && (field.waitTimeoutMs || field.waitSelectorTimeout || field.timeoutMs || field.timeout));
-    if (Number.isFinite(raw) && raw > 0) return raw;
-    return defaultTimeoutMs > 0 ? defaultTimeoutMs : 5000;
+    let timeout = Number.isFinite(raw) && raw > 0 ? raw : (defaultTimeoutMs > 0 ? defaultTimeoutMs : 5000);
+    if (capOptionalWait && !(field && field.required) && optionalTimeoutMs > 0) timeout = Math.min(timeout, optionalTimeoutMs);
+    return timeout;
   }
   async function readFieldWithWait(field, index, root) {
     const name = fieldName(field, index);
@@ -14004,11 +14194,15 @@ func rpaDesignerDynamicCaptureExpression(config map[string]any) string {
   const groups = Array.isArray(dynamic.actionGroups) ? dynamic.actionGroups.filter(group => group && group.enabled !== false) : [];
   const captureFields = Array.isArray(dynamic.captureFields) ? dynamic.captureFields.filter(Boolean) : [];
   const waitAfterActionMs = Math.max(0, Number(dynamic.waitAfterActionMs ?? cfg.waitAfterActionMs ?? 500));
+  const betweenOptionWaitMs = Math.max(0, Number(dynamic.betweenOptionWaitMs ?? Math.min(200, waitAfterActionMs)));
   const waitForChangeSelector = String(dynamic.waitForChangeSelector || "").trim();
   const waitForChangeMode = String(dynamic.waitForChangeMode || "text-change").trim();
   const waitForChangeFindBy = String(dynamic.waitForChangeFindBy || "cssSelector");
   const waitForChangeAttribute = String(dynamic.waitForChangeAttribute || dynamic.waitForChangeAttr || dynamic.attributeName || "").trim();
   const waitForChangeTimeoutMs = Math.max(0, Number(dynamic.waitForChangeTimeoutMs || 3000));
+  const adaptiveChangeWait = dynamic.adaptiveChangeWait !== false;
+  const adaptiveChangeWaitAfterTimeouts = Math.max(1, Number(dynamic.adaptiveChangeWaitAfterTimeouts || 2));
+  const adaptiveChangeTimeoutMs = Math.max(80, Number(dynamic.adaptiveChangeTimeoutMs || Math.min(650, waitForChangeTimeoutMs || 650)));
   const maxCombinations = Math.max(1, Number(dynamic.maxCombinations || cfg.maxCombinations || 200));
   const runtimeBudgetMs = Math.max(3000, Number(dynamic.runtimeBudgetMs || cfg.dynamicRuntimeBudgetMs || 45000));
   const executionStartedAt = Date.now();
@@ -14230,18 +14424,23 @@ func rpaDesignerDynamicCaptureExpression(config map[string]any) string {
   function waitRequiresSelector() {
     return waitForChangeMode !== "url-change" && waitForChangeMode !== "delay" && waitForChangeMode !== "fixed-delay";
   }
-  async function waitForChange(beforeSnapshot) {
+  function effectiveChangeTimeoutMs(consecutiveTimeouts) {
+    if (!adaptiveChangeWait || waitForChangeTimeoutMs <= 0) return waitForChangeTimeoutMs;
+    if (consecutiveTimeouts < adaptiveChangeWaitAfterTimeouts) return waitForChangeTimeoutMs;
+    return Math.min(waitForChangeTimeoutMs, adaptiveChangeTimeoutMs);
+  }
+  async function waitForChange(beforeSnapshot, effectiveTimeoutMs) {
     if (waitForChangeMode === "delay" || waitForChangeMode === "fixed-delay" || (waitRequiresSelector() && !waitForChangeSelector)) {
       await wait(waitAfterActionMs);
-      return { changed: false, skipped: true, mode: waitForChangeMode, before: beforeSnapshot, after: changeSnapshot() };
+      return { changed: false, skipped: true, mode: waitForChangeMode, before: beforeSnapshot, after: changeSnapshot(), timeoutMs: effectiveTimeoutMs };
     }
     const started = Date.now();
-    while (Date.now() - started < waitForChangeTimeoutMs) {
+    while (Date.now() - started < effectiveTimeoutMs) {
       await wait(Math.min(160, Math.max(60, waitAfterActionMs || 120)));
       const next = changeSnapshot();
-      if (waitSatisfied(beforeSnapshot, next)) return { changed: true, mode: waitForChangeMode, before: beforeSnapshot, after: next };
+      if (waitSatisfied(beforeSnapshot, next)) return { changed: true, mode: waitForChangeMode, before: beforeSnapshot, after: next, timeoutMs: effectiveTimeoutMs, adaptive: effectiveTimeoutMs < waitForChangeTimeoutMs };
     }
-    return { changed: false, mode: waitForChangeMode, before: beforeSnapshot, after: changeSnapshot(), timedOut: true };
+    return { changed: false, mode: waitForChangeMode, before: beforeSnapshot, after: changeSnapshot(), timedOut: true, timeoutMs: effectiveTimeoutMs, adaptive: effectiveTimeoutMs < waitForChangeTimeoutMs };
   }
   const optionGroups = groups.map(optionRecordsForGroup).filter(group => group.options.length > 0 || group.optional !== true);
   const missingGroups = groups.map(optionRecordsForGroup).filter(group => group.options.length === 0).map(group => group.name);
@@ -14252,8 +14451,10 @@ func rpaDesignerDynamicCaptureExpression(config map[string]any) string {
   const rows = [];
   const comboLogs = [];
   let budgetExhausted = false;
+  let consecutiveChangeTimeouts = 0;
   for (let index = 0; index < combos.length; index += 1) {
-    const nextStepBudgetMs = waitAfterActionMs * Math.max(1, combos[index].length) + waitForChangeTimeoutMs + 800;
+    const changeTimeoutMs = effectiveChangeTimeoutMs(consecutiveChangeTimeouts);
+    const nextStepBudgetMs = waitAfterActionMs + betweenOptionWaitMs * Math.max(0, combos[index].length - 1) + changeTimeoutMs + 800;
     if (budgetReached(nextStepBudgetMs)) {
       budgetExhausted = true;
       break;
@@ -14261,15 +14462,19 @@ func rpaDesignerDynamicCaptureExpression(config map[string]any) string {
     const combo = combos[index];
     const beforeSnapshot = changeSnapshot();
     const actions = [];
-    for (const option of combo) {
+    for (let optionIndex = 0; optionIndex < combo.length; optionIndex += 1) {
+      const option = combo[optionIndex];
       const action = await clickOption(option);
       actions.push(action);
       if (!action.ok) break;
-      if (waitAfterActionMs > 0) await wait(waitAfterActionMs);
+      const actionWaitMs = optionIndex >= combo.length - 1 ? waitAfterActionMs : betweenOptionWaitMs;
+      if (actionWaitMs > 0) await wait(actionWaitMs);
     }
     const failed = actions.find(action => !action.ok);
     const disabledAction = actions.find(action => action && action.disabled);
-    const waitResult = failed ? { skipped: true, mode: waitForChangeMode, before: beforeSnapshot, after: changeSnapshot() } : await waitForChange(beforeSnapshot);
+    const waitResult = failed ? { skipped: true, mode: waitForChangeMode, before: beforeSnapshot, after: changeSnapshot(), timeoutMs: changeTimeoutMs } : await waitForChange(beforeSnapshot, changeTimeoutMs);
+    if (waitResult && waitResult.timedOut) consecutiveChangeTimeouts += 1;
+    else if (waitResult && !waitResult.skipped) consecutiveChangeTimeouts = 0;
     const fieldResult = failed ? { details: {}, summaries: [], missingFields: [] } : readFields(captureFields, document);
     const row = Object.assign({}, fieldResult.details);
     combo.forEach(option => { row[option.groupKey] = option.value; });
@@ -14293,6 +14498,8 @@ func rpaDesignerDynamicCaptureExpression(config map[string]any) string {
     count: rows.length,
     rows,
     skus: rows,
+    adaptiveChangeWait,
+    adaptiveChangeTimeoutMs,
     disabledCount,
     missingRequiredFields,
     optionGroups,

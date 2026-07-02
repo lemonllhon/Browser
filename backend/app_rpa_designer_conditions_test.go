@@ -1424,6 +1424,9 @@ func TestRpaDesignerDynamicCaptureExpressionHasRuntimeGuards(t *testing.T) {
 		"dynamicCaptureOptionClickElement",
 		"valueItem",
 		"budgetExhausted",
+		"adaptiveChangeWait",
+		"effectiveChangeTimeoutMs",
+		"betweenOptionWaitMs",
 	}
 	for _, snippet := range expectedSnippets {
 		if !strings.Contains(expression, snippet) {
