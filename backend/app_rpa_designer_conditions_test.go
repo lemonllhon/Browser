@@ -1298,6 +1298,28 @@ func TestRpaDesignerGetTextCaptureModeDetectsDetailAndDynamic(t *testing.T) {
 	if mode := rpaDesignerGetTextCaptureMode(map[string]any{"captureMode": "text"}); mode != "" {
 		t.Fatalf("expected ordinary text mode, got %q", mode)
 	}
+	if mode := rpaDesignerGetTextCaptureMode(map[string]any{
+		"captureMode": "text",
+		"dynamicCapture": map[string]any{
+			"actionGroups":              []any{},
+			"captureFields":             []any{},
+			"waitAfterActionMs":         500,
+			"waitForChangeSelector":     "",
+			"waitForChangeMode":         "text-change",
+			"waitForChangeTimeoutMs":    3000,
+			"requireChangeConfirmation": false,
+		},
+	}); mode != "" {
+		t.Fatalf("explicit text mode should ignore default dynamicCapture shell, got %q", mode)
+	}
+	if mode := rpaDesignerGetTextCaptureMode(map[string]any{
+		"dynamicCapture": map[string]any{
+			"actionGroups":  []any{},
+			"captureFields": []any{},
+		},
+	}); mode != "" {
+		t.Fatalf("empty dynamicCapture shell should not infer dynamic mode, got %q", mode)
+	}
 }
 
 func TestRpaDesignerRenderConfigMapTemplatesUsesRuntimeContext(t *testing.T) {
@@ -1397,11 +1419,28 @@ func TestRpaDesignerDynamicCaptureExpressionHasRuntimeGuards(t *testing.T) {
 		"详情页处于登录/验证/风控跳转状态",
 		"function inferredGroupRoots",
 		"looksLikeGroupLabel",
+		"dynamicCaptureGroupAliases",
+		"尺码",
+		"dynamicCaptureOptionClickElement",
+		"valueItem",
 		"budgetExhausted",
 	}
 	for _, snippet := range expectedSnippets {
 		if !strings.Contains(expression, snippet) {
 			t.Fatalf("dynamic capture expression missing runtime guard %q", snippet)
+		}
+	}
+}
+
+func TestRpaDesignerNormalizeDynamicPriceText(t *testing.T) {
+	cases := map[string]string{
+		"平台加补后￥36.45优惠前￥42.6": "￥36.45",
+		"到手价 ¥ 19.8 起":        "￥19.8",
+		"price 88.00":         "88.00",
+	}
+	for input, expected := range cases {
+		if actual := rpaDesignerNormalizeDynamicPriceText(input); actual != expected {
+			t.Fatalf("expected %q => %q, got %q", input, expected, actual)
 		}
 	}
 }

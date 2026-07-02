@@ -24723,32 +24723,11 @@ function dynamicCaptureSelectorWriteTargets(node: WorkflowNode): SelectorWriteTa
   const captureFields = configArray<unknown>(config.captureFields).map(field => recordFromUnknown(field))
   const targets: SelectorWriteTarget[] = []
 
-  targets.push({
-    key: 'dynamicCapture.actionGroups.append.optionSelector',
-    label: '新增规格组：选项选择器',
-    hint: '没有预先添加规格组时，可直接用当前拾取结果创建一组可点击规格。',
-    apply: ({ node: sourceNode, findBy, selectorValue }) => {
-      const nextConfig = cloneConfig(sourceNode.config)
-      const dynamicConfig = dynamicCaptureRecordFromValue(sourceNode.config.dynamicCapture)
-      const nextGroups = configArray<unknown>(dynamicConfig.actionGroups).map(group => recordFromUnknown(group))
-      const index = nextGroups.length + 1
-      nextGroups.push({
-        enabled: true,
-        name: `规格组 ${index}`,
-        key: `option${index}`,
-        groupFindBy: findBy,
-        groupSelector: '',
-        optionFindBy: findBy,
-        optionSelector: selectorValue,
-        valueAttribute: '',
-        disabledSelector: '',
-        includeHidden: false,
-        optional: false,
-      })
-      nextConfig.dynamicCapture = { ...dynamicConfig, actionGroups: nextGroups }
-      return nextConfig
-    },
-  })
+  targets.push(
+    dynamicCaptureAppendGroupWriteTarget('auto', '新增规格组：选项选择器', '没有预先添加规格组时，可直接用当前拾取结果创建一组可点击规格。'),
+    dynamicCaptureAppendGroupWriteTarget('color', '新增颜色分类规格组', '用于颜色、颜色分类等可点击选项；运行时会自动收窄到颜色容器。'),
+    dynamicCaptureAppendGroupWriteTarget('size', '新增尺码/尺寸规格组', '用于尺码、尺寸、大小、规格等可点击选项；运行时会自动匹配“尺码/尺寸”容器。'),
+  )
   actionGroups.forEach((group, index) => {
     const name = configToText(group.name || group.key || `规格组 ${index + 1}`)
     targets.push(
@@ -24800,6 +24779,62 @@ function dynamicCaptureSelectorWriteTargets(node: WorkflowNode): SelectorWriteTa
   })
 
   return targets
+}
+
+function dynamicCaptureAppendGroupWriteTarget(kind: 'auto' | 'color' | 'size', label: string, hint: string): SelectorWriteTarget {
+  return {
+    key: `dynamicCapture.actionGroups.append.${kind}.optionSelector`,
+    label,
+    hint,
+    apply: ({ node: sourceNode, findBy, selectorValue, result }) => {
+      const nextConfig = cloneConfig(sourceNode.config)
+      const dynamicConfig = dynamicCaptureRecordFromValue(sourceNode.config.dynamicCapture)
+      const nextGroups = configArray<unknown>(dynamicConfig.actionGroups).map(group => recordFromUnknown(group))
+      const index = nextGroups.length + 1
+      const inferred = dynamicCaptureInferGroupIdentity(kind, result, index)
+      nextGroups.push({
+        enabled: true,
+        name: inferred.name,
+        key: inferred.key,
+        groupFindBy: findBy,
+        groupSelector: '',
+        optionFindBy: findBy,
+        optionSelector: selectorValue,
+        valueAttribute: dynamicCaptureInferValueAttribute(result),
+        disabledSelector: '.disabled, .disable, .sold-out, .soldout, .no-stock, .out-of-stock, .unavailable, [aria-disabled="true"], [disabled], [data-disabled="true"], [data-unavailable="true"]',
+        disabledTextPattern: '售罄|缺货|无货|不可选|sold\\s*out|out\\s*of\\s*stock|unavailable',
+        includeHidden: false,
+        optional: false,
+      })
+      nextConfig.dynamicCapture = { ...dynamicConfig, actionGroups: nextGroups }
+      return nextConfig
+    },
+  }
+}
+
+function dynamicCaptureInferGroupIdentity(kind: 'auto' | 'color' | 'size', result: ProtoRpaElementSelectorResult, index: number): { name: string; key: string } {
+  if (kind === 'color') return { name: '颜色分类', key: '颜色分类' }
+  if (kind === 'size') return { name: '尺寸', key: '尺寸' }
+  const attrs = recordFromUnknown(result.attributes)
+  const text = [
+    result.text,
+    attrs.title,
+    attrs['aria-label'],
+    attrs['data-value'],
+    attrs['data-name'],
+    attrs['data-prop'],
+  ].map(item => configToText(item).toLowerCase()).join(' ')
+  if (/颜色|色彩|color|colour/.test(text)) return { name: '颜色分类', key: '颜色分类' }
+  if (/尺码|尺寸|尺碼|大小|规格|規格|size/.test(text)) return { name: '尺寸', key: '尺寸' }
+  return { name: `规格组 ${index}`, key: `option${index}` }
+}
+
+function dynamicCaptureInferValueAttribute(result: ProtoRpaElementSelectorResult): string {
+  const attrs = recordFromUnknown(result.attributes)
+  for (const key of ['title', 'aria-label', 'data-value', 'data-name', 'value']) {
+    if (configToText(attrs[key]).trim()) return key
+  }
+  return ''
 }
 
 function dynamicCaptureAppendFieldWriteTarget(name: string, label: string, hint: string): SelectorWriteTarget {

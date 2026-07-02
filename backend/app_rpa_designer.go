@@ -4518,8 +4518,17 @@ func (a *App) rpaDesignerRunExportData(ctx context.Context, session *rpaDesigner
 		switch saveMode {
 		case "browser-default":
 			if err := rpaDesignerTriggerBrowserDownload(ctx, session, filename, contentType, stringFromAny(output["dataBase64"])); err != nil {
-				output["message"] = "Designer 已生成导出内容，但触发实例浏览器下载失败"
-				return output, err
+				output["browserDownloadError"] = err.Error()
+				output["fallbackFromSaveMode"] = "browser-default"
+				if fallbackErr := rpaDesignerPersistExportDataFile(output, filename, contentType, rpaDesignerConfigString(config, "onConflict", "uniquify"), ""); fallbackErr != nil {
+					output["message"] = "Designer 已生成导出内容，但触发实例浏览器下载失败，且写入工作流下载目录失败"
+					return output, err
+				}
+				output["saveMode"] = "workflow-downloads-fallback"
+				output["browserDownload"] = false
+				output["message"] = "实例浏览器下载触发失败，Designer 已回退写入工作流下载目录"
+				output["warning"] = "实例浏览器下载触发失败，已回退到工作流下载目录: " + err.Error()
+				break
 			}
 			output["saved"] = true
 			output["savedToFile"] = false
@@ -4578,6 +4587,10 @@ func rpaDesignerTriggerBrowserDownload(ctx context.Context, session *rpaDesigner
 	if strings.TrimSpace(contentType) == "" {
 		contentType = "application/octet-stream"
 	}
+	downloadTarget, ok := rpaDesignerResolveBrowserDownloadTarget(session)
+	if !ok {
+		return fmt.Errorf("未找到可用的实例浏览器页面，无法触发下载")
+	}
 	expression := fmt.Sprintf(`(() => {
   const filename = %s;
   const contentType = %s;
@@ -4603,7 +4616,7 @@ func rpaDesignerTriggerBrowserDownload(ctx context.Context, session *rpaDesigner
     return { ok: false, error: error && error.message ? error.message : String(error) };
   }
 })()`, rpaDesignerJSONLiteral(filename), rpaDesignerJSONLiteral(contentType), rpaDesignerJSONLiteral(dataBase64))
-	value, err := rpaDesignerEvaluateValueOnTarget(session.DebugPort, session.Target, expression, false)
+	value, err := rpaDesignerEvaluateValueOnTarget(session.DebugPort, downloadTarget, expression, false)
 	if err != nil {
 		return err
 	}
@@ -4612,6 +4625,28 @@ func rpaDesignerTriggerBrowserDownload(ctx context.Context, session *rpaDesigner
 		return fmt.Errorf("%s", rpaDesignerOutputError(output, "实例浏览器下载触发失败"))
 	}
 	return nil
+}
+
+func rpaDesignerResolveBrowserDownloadTarget(session *rpaDesignerTargetSession) (windowSyncTarget, bool) {
+	if session == nil || session.DebugPort <= 0 {
+		return windowSyncTarget{}, false
+	}
+	targets, err := pageWebSocketTargets(session.DebugPort)
+	if err != nil {
+		if strings.TrimSpace(session.Target.Id) != "" || strings.TrimSpace(session.Target.WebSocketURL) != "" || strings.TrimSpace(session.Target.Url) != "" {
+			return session.Target, true
+		}
+		return windowSyncTarget{}, false
+	}
+	if target, _, ok := rpaDesignerFindTargetByIDOrURL(targets, session.Target.Id, session.Target.Url, ""); ok {
+		return target, true
+	}
+	for _, target := range targets {
+		if strings.TrimSpace(target.WebSocketURL) != "" && strings.TrimSpace(target.Url) != "" {
+			return target, true
+		}
+	}
+	return windowSyncTarget{}, false
 }
 
 func (a *App) rpaDesignerRunBlocksGroup(ctx context.Context, session *rpaDesignerTargetSession, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
@@ -5858,18 +5893,46 @@ func (a *App) rpaDesignerRunClickLoopTargets(ctx context.Context, session *rpaDe
 		if openNewTab {
 			clickConfig["openInNewTab"] = true
 		}
-		sourceTargetID := strings.TrimSpace(session.Target.Id)
-		sourceTargetURL := strings.TrimSpace(session.Target.Url)
+		sourceSession := session
+		if sourceTarget, ok := rpaDesignerResolveClickLoopSourceTarget(session, current, runCtx); ok {
+			sourceSessionCopy := *session
+			sourceSessionCopy.Target = sourceTarget
+			sourceSessionCopy.TargetURL = sourceTarget.Url
+			sourceSession = &sourceSessionCopy
+		} else if len(targets) > 0 {
+			err := fmt.Errorf("未找到点击对象来源标签页，请确认列表页实例仍在运行")
+			current["status"] = "failed"
+			current["error"] = err.Error()
+			current["failedAt"] = time.Now().Format(time.RFC3339Nano)
+			targets[index] = current
+			pool["targets"] = targets
+			runCtx.Variables["__lastClickTarget"] = current
+			runCtx.Variables["__clickTargetPools"] = rpaDesignerClickTargetPools(runCtx)
+			if rpaDesignerClickFailureStrategy(node.Config) == "skip" {
+				current["status"] = "skipped"
+				current["skippedAt"] = time.Now().Format(time.RFC3339Nano)
+				targets[index] = current
+				pool["targets"] = targets
+				runCtx.Variables["__lastClickTarget"] = current
+				runCtx.Variables["__clickTargetPools"] = rpaDesignerClickTargetPools(runCtx)
+				skippedTargets = append(skippedTargets, current)
+				index++
+				continue
+			}
+			return nil, err
+		}
+		sourceTargetID := strings.TrimSpace(sourceSession.Target.Id)
+		sourceTargetURL := strings.TrimSpace(sourceSession.Target.Url)
 		current["sourceTargetId"] = sourceTargetID
 		current["sourceUrl"] = sourceTargetURL
 		beforeTargetIDs := map[string]bool{}
 		if openNewTab {
-			if pageTargets, err := pageWebSocketTargets(session.DebugPort); err == nil {
+			if pageTargets, err := pageWebSocketTargets(sourceSession.DebugPort); err == nil {
 				beforeTargetIDs = rpaDesignerTargetIDSet(pageTargets)
 			}
 		}
-		target, execConfig, meta := rpaDesignerExecutionTargetAndConfig(session, clickConfig)
-		clickOutput, attempts, err := rpaDesignerTryClickTarget(ctx, session, target, execConfig, node.Config)
+		target, execConfig, meta := rpaDesignerExecutionTargetAndConfig(sourceSession, clickConfig)
+		clickOutput, attempts, err := rpaDesignerTryClickTarget(ctx, sourceSession, target, execConfig, node.Config)
 		current["attempts"] = attempts
 		if err != nil {
 			current["status"] = "failed"
@@ -5900,9 +5963,9 @@ func (a *App) rpaDesignerRunClickLoopTargets(ctx context.Context, session *rpaDe
 			if rpaDesignerConfigBool(clickConfig, "waitNewTab", false) {
 				targetWaitTimeout = time.Duration(rpaDesignerTabLoadTimeout(clickConfig)) * time.Millisecond
 			}
-			detailTarget, ok := rpaDesignerWaitForClickDetailTarget(session.DebugPort, detailURL, beforeTargetIDs, sourceTargetID, targetWaitTimeout)
+			detailTarget, ok := rpaDesignerWaitForClickDetailTarget(sourceSession.DebugPort, detailURL, beforeTargetIDs, sourceTargetID, targetWaitTimeout)
 			if !ok && rpaDesignerConfigBool(clickConfig, "fallbackCreateDetailTarget", true) {
-				if targetsAfterClick, listErr := pageWebSocketTargets(session.DebugPort); listErr == nil {
+				if targetsAfterClick, listErr := pageWebSocketTargets(sourceSession.DebugPort); listErr == nil {
 					detailTarget, _, ok = rpaDesignerFindTargetByIDOrURL(targetsAfterClick, "", detailURL, sourceTargetID)
 					if ok {
 						current["detailTargetFallback"] = "existing-target"
@@ -5913,7 +5976,7 @@ func (a *App) rpaDesignerRunClickLoopTargets(ctx context.Context, session *rpaDe
 					if strings.TrimSpace(targetURL) == "" {
 						targetURL = detailURL
 					}
-					createdTarget, createErr := createWindowSyncTarget(session.DebugPort, targetURL)
+					createdTarget, createErr := createWindowSyncTarget(sourceSession.DebugPort, targetURL)
 					if createErr != nil {
 						current["detailTargetError"] = createErr.Error()
 					} else {
@@ -5928,7 +5991,7 @@ func (a *App) rpaDesignerRunClickLoopTargets(ctx context.Context, session *rpaDe
 				current["detailUrl"] = firstNonEmptyString(detailTarget.Url, detailURL)
 				current["detailTitle"] = detailTarget.Title
 				if rpaDesignerConfigBool(clickConfig, "waitNewTab", false) {
-					if err := rpaDesignerWaitForTargetPageReady(ctx, session.DebugPort, detailTarget, rpaDesignerTabLoadTimeout(clickConfig)); err != nil {
+					if err := rpaDesignerWaitForTargetPageReady(ctx, sourceSession.DebugPort, detailTarget, rpaDesignerTabLoadTimeout(clickConfig)); err != nil {
 						current["waitNewTabError"] = err.Error()
 					}
 				}
@@ -5958,6 +6021,52 @@ func (a *App) rpaDesignerRunClickLoopTargets(ctx context.Context, session *rpaDe
 		rpaDesignerSetControlFlowBranch(output, true, "存在下一个点击对象，进入详情采集", "点击对象池已完成，走导出分支")
 		return rpaDesignerAttachFrameAwareOutput(output, meta), nil
 	}
+}
+
+func rpaDesignerResolveClickLoopSourceTarget(session *rpaDesignerTargetSession, current map[string]interface{}, runCtx *rpaDesignerRunContext) (windowSyncTarget, bool) {
+	if session == nil || session.DebugPort <= 0 {
+		return windowSyncTarget{}, false
+	}
+	sourceTargetID := strings.TrimSpace(firstNonEmptyString(
+		current["sourceTargetId"],
+		current["sourceTargetID"],
+		rpaDesignerNestedRunValueString(runCtx, "__lastClickTarget", "sourceTargetId", "sourceTargetID"),
+		rpaDesignerLastOutputString(runCtx, "sourceTargetId", "sourceTargetID"),
+	))
+	sourceTargetURL := strings.TrimSpace(firstNonEmptyString(
+		current["sourceUrl"],
+		current["sourceTargetUrl"],
+		current["sourceURL"],
+		rpaDesignerNestedRunValueString(runCtx, "__lastClickTarget", "sourceUrl", "sourceTargetUrl", "sourceURL"),
+		rpaDesignerLastOutputString(runCtx, "sourceUrl", "sourceTargetUrl", "sourceURL"),
+	))
+	targets, err := pageWebSocketTargets(session.DebugPort)
+	if err == nil {
+		if target, _, ok := rpaDesignerFindTargetByIDOrURL(targets, sourceTargetID, sourceTargetURL, ""); ok {
+			return target, true
+		}
+		if strings.TrimSpace(session.Target.Id) != "" || strings.TrimSpace(session.Target.Url) != "" {
+			if target, _, ok := rpaDesignerFindTargetByIDOrURL(targets, session.Target.Id, session.Target.Url, ""); ok {
+				return target, true
+			}
+		}
+		invalidatePageWebSocketTargets(session.DebugPort)
+		if refreshed, refreshErr := pageWebSocketTargets(session.DebugPort); refreshErr == nil {
+			if target, _, ok := rpaDesignerFindTargetByIDOrURL(refreshed, sourceTargetID, sourceTargetURL, ""); ok {
+				return target, true
+			}
+			if strings.TrimSpace(session.Target.Id) != "" || strings.TrimSpace(session.Target.Url) != "" {
+				if target, _, ok := rpaDesignerFindTargetByIDOrURL(refreshed, session.Target.Id, session.Target.Url, ""); ok {
+					return target, true
+				}
+			}
+		}
+		return windowSyncTarget{}, false
+	}
+	if strings.TrimSpace(session.Target.Id) != "" || strings.TrimSpace(session.Target.WebSocketURL) != "" || strings.TrimSpace(session.Target.Url) != "" {
+		return session.Target, true
+	}
+	return windowSyncTarget{}, false
 }
 
 func rpaDesignerClickLoopTargetConfig(config map[string]any, current map[string]any) map[string]any {
@@ -6438,8 +6547,11 @@ func rpaDesignerGetTextCaptureMode(config map[string]any) string {
 	case "dynamic", "dynamic-capture", "sku", "sku-capture":
 		return "dynamic"
 	}
+	if mode != "" {
+		return ""
+	}
 	if dynamic := anyMapFromAny(config["dynamicCapture"]); len(dynamic) > 0 {
-		if enabled, ok := dynamic["enabled"]; !ok || boolFromAny(enabled) {
+		if (dynamic["enabled"] == nil || boolFromAny(dynamic["enabled"])) && rpaDesignerDynamicCaptureConfigMeaningful(dynamic) {
 			return "dynamic"
 		}
 	}
@@ -6447,6 +6559,18 @@ func rpaDesignerGetTextCaptureMode(config map[string]any) string {
 		return "detail-fields"
 	}
 	return ""
+}
+
+func rpaDesignerDynamicCaptureConfigMeaningful(dynamic map[string]interface{}) bool {
+	if len(anySliceFromAny(dynamic["actionGroups"])) > 0 || len(anySliceFromAny(dynamic["captureFields"])) > 0 {
+		return true
+	}
+	for _, key := range []string{"optionSelector", "selector", "groupSelector", "waitForChangeSelector"} {
+		if strings.TrimSpace(stringFromAny(dynamic[key])) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func rpaDesignerDetailFieldConfigs(config map[string]any) []map[string]any {
@@ -6654,6 +6778,15 @@ func rpaDesignerApplyDynamicCaptureDiagnostics(output map[string]interface{}, co
 				diagnostics["fieldFallbackUses"] = intFromAny(diagnostics["fieldFallbackUses"]) + 1
 			}
 			if rpaDesignerDynamicFieldLooksLikePrice(name) {
+				if rawPrice := strings.TrimSpace(rpaDesignerConditionComparableString(row[name])); rawPrice != "" {
+					if normalizedPrice := rpaDesignerNormalizeDynamicPriceText(rawPrice); normalizedPrice != "" && normalizedPrice != rawPrice {
+						row["__raw"+name] = rawPrice
+						row[name] = normalizedPrice
+						if _, ok := row["price"]; !ok {
+							row["price"] = normalizedPrice
+						}
+					}
+				}
 				row["__priceSourceField"] = name
 				row["__priceSourceSelector"] = matchedSelector
 				row["__priceSourceFallbackUsed"] = fallbackUsed
@@ -6722,6 +6855,26 @@ func rpaDesignerDynamicFieldLooksLikePrice(name string) bool {
 		}
 	}
 	return false
+}
+
+func rpaDesignerNormalizeDynamicPriceText(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return ""
+	}
+	currencyPattern := regexp.MustCompile(`[￥¥]\s*([0-9]+(?:\.[0-9]+)?)`)
+	if matches := currencyPattern.FindAllStringSubmatch(value, -1); len(matches) > 0 {
+		return "￥" + matches[0][1]
+	}
+	decimalPattern := regexp.MustCompile(`(?:^|[^\d])([0-9]+(?:\.[0-9]{1,2}))(?:[^\d]|$)`)
+	if matches := decimalPattern.FindAllStringSubmatch(value, -1); len(matches) > 0 {
+		return matches[0][1]
+	}
+	integerPattern := regexp.MustCompile(`(?:^|[^\d])([1-9][0-9]{0,5})(?:[^\d]|$)`)
+	if matches := integerPattern.FindAllStringSubmatch(value, -1); len(matches) > 0 {
+		return matches[0][1]
+	}
+	return ""
 }
 
 func rpaDesignerDynamicPriceSourceSummary(counts map[string]int) []map[string]interface{} {
@@ -13331,9 +13484,152 @@ func rpaDesignerContentCaptureHelpersScript() string {
 `
 }
 
+func rpaDesignerDynamicCaptureGroupHelpersScript() string {
+	return `
+  function dynamicCaptureClassName(el) {
+    if (!el) return "";
+    if (typeof el.className === "string") return el.className;
+    return String((el.className && el.className.baseVal) || "");
+  }
+  function dynamicCaptureVisible(el) {
+    if (!el || !el.getBoundingClientRect) return false;
+    const style = window.getComputedStyle ? window.getComputedStyle(el) : null;
+    if (style && (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0)) return false;
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  }
+  function dynamicCaptureNormalizeOptionText(value) {
+    return String(value || "").replace(/\s+/g, "").replace(/[：:]/g, "").trim().toLowerCase();
+  }
+  function dynamicCaptureGroupAliases(group, name, key) {
+    const raw = [name, key, group && group.name, group && group.key, group && group.dataColumn]
+      .map(dynamicCaptureNormalizeOptionText)
+      .filter(Boolean);
+    const out = new Set(raw);
+    raw.forEach(item => {
+      if (/颜色|色彩|colour|color/.test(item)) ["颜色分类", "颜色", "色彩", "color", "colour"].forEach(alias => out.add(dynamicCaptureNormalizeOptionText(alias)));
+      if (/尺寸|尺码|尺碼|大小|规格|規格|size/.test(item)) ["尺寸", "尺码", "尺碼", "大小", "规格", "規格", "size"].forEach(alias => out.add(dynamicCaptureNormalizeOptionText(alias)));
+      if (/价格|售价|price|金额|优惠价/.test(item)) ["价格", "售价", "优惠价", "price", "金额"].forEach(alias => out.add(dynamicCaptureNormalizeOptionText(alias)));
+      if (/库存|存货|stock|quantity|数量/.test(item)) ["库存", "存货", "stock", "quantity", "数量"].forEach(alias => out.add(dynamicCaptureNormalizeOptionText(alias)));
+    });
+    return Array.from(out).filter(Boolean);
+  }
+  function dynamicCaptureAliasMatches(text, aliases) {
+    const normalized = dynamicCaptureNormalizeOptionText(text);
+    if (!normalized) return false;
+    return aliases.some(alias => alias && (normalized === alias || normalized.includes(alias)));
+  }
+  function dynamicCaptureLooksLikeValueContainer(el) {
+    const className = dynamicCaptureClassName(el).toLowerCase();
+    return /(valueitem|skuvalue|propvalue|salepropvalue|option|itemvalue)/i.test(className)
+      || ["button", "a", "li"].includes(tagName(el))
+      || ["button", "option"].includes(String(el && el.getAttribute && el.getAttribute("role") || "").toLowerCase())
+      || Boolean(el && el.getAttribute && (el.getAttribute("data-value") || el.getAttribute("data-sku-id") || el.getAttribute("data-prop-id")));
+  }
+  function dynamicCaptureBadGroupRoot(root) {
+    if (!root || !root.querySelectorAll) return false;
+    const className = dynamicCaptureClassName(root).toLowerCase();
+    return /(skuvaluewrap|valuewrap|clipx|contentwrap|labelwrap|itemlabel|valueitem|skuvalue|propvalue|salepropvalue)/i.test(className);
+  }
+  function dynamicCaptureGroupRootLabel(root) {
+    if (!root || !root.querySelectorAll) return "";
+    const labelSelectors = [
+      ":scope > dt",
+      ":scope > [class*='label']",
+      ":scope > [class*='Label']",
+      ":scope [class*='ItemLabel']",
+      ":scope [class*='itemLabel']",
+      ":scope [class*='labelWrapTitle']",
+      ":scope [class*='LabelWrapTitle']",
+      ":scope [class*='skuTitle']",
+      ":scope [class*='SkuTitle']",
+      ":scope [class*='propTitle']",
+      ":scope [class*='PropTitle']"
+    ].join(", ");
+    const doc = root.ownerDocument || document;
+    const labels = queryAllInRoot(root, doc, labelSelectors, "cssSelector")
+      .filter(el => dynamicCaptureVisible(el))
+      .filter(el => !dynamicCaptureLooksLikeValueContainer(el));
+    for (const label of labels) {
+      const text = textOf(label, Boolean(cfg.useTextContent));
+      if (text && text.length <= 40) return text;
+    }
+    return "";
+  }
+  function dynamicCaptureGroupRootScore(root, group, name, key) {
+    const aliases = dynamicCaptureGroupAliases(group, name, key);
+    if (!aliases.length) return 0;
+    const label = dynamicCaptureGroupRootLabel(root);
+    if (dynamicCaptureAliasMatches(label, aliases)) return 100;
+    const directText = textOf(root, Boolean(cfg.useTextContent));
+    if (dynamicCaptureAliasMatches(directText, aliases)) return 20;
+    return 0;
+  }
+  function dynamicCaptureUniqueGroupRoots(roots) {
+    const out = [];
+    roots.forEach(root => {
+      if (!root || out.includes(root)) return;
+      out.push(root);
+    });
+    return out;
+  }
+  function dynamicCaptureInferredGroupRoots(group, selector, findBy, fallbackRoot, fallbackDoc, groupIndex) {
+    selector = String(selector || "").trim();
+    if (!selector) return [fallbackRoot || document];
+    const name = String(group.name || group.key || group.dataColumn || "").trim();
+    const key = String(group.key || group.dataColumn || group.name || "").trim();
+    const rootSelectors = [
+      "[class*='skuItem']",
+      "[class*='SkuItem']",
+      "[class*='sku-item']",
+      "[class*='propItem']",
+      "[class*='PropItem']",
+      "[class*='saleProp']",
+      "[class*='SaleProp']",
+      "dl",
+      "fieldset"
+    ].join(", ");
+    const root = fallbackRoot || document;
+    const doc = fallbackDoc || document;
+    const roots = dynamicCaptureUniqueGroupRoots(queryAllInRoot(root, doc, rootSelectors, "cssSelector"))
+      .filter(candidate => candidate && !dynamicCaptureBadGroupRoot(candidate))
+      .filter(candidate => dynamicCaptureVisible(candidate))
+      .filter(candidate => queryAllInRoot(candidate, candidate.ownerDocument || document, selector, findBy || group.optionFindBy || group.findBy || "cssSelector").length > 0);
+    if (!roots.length) return [root];
+    const scored = roots
+      .map((candidate, index) => ({ candidate, index, score: dynamicCaptureGroupRootScore(candidate, group, name, key), label: dynamicCaptureGroupRootLabel(candidate) }))
+      .sort((left, right) => (right.score - left.score) || (left.index - right.index));
+    if (scored[0] && scored[0].score > 0) return [scored[0].candidate];
+    return [roots[Math.min(Math.max(0, Number(group.__dynamicGroupIndex ?? groupIndex ?? 0)), roots.length - 1)]];
+  }
+  function dynamicCaptureOptionClickElement(el, root) {
+    if (!el) return null;
+    const selector = "button,a,[role='button'],[role='option'],[class*='valueItem'],[class*='ValueItem'],[class*='skuValue'],[class*='SkuValue'],[class*='propValue'],[class*='PropValue'],[class*='salePropValue'],[class*='SalePropValue'],[data-value],[data-sku-id],li";
+    let candidate = null;
+    try { candidate = el.closest ? el.closest(selector) : null; } catch (_) { candidate = null; }
+    if (candidate && root && root !== document && root.contains && !root.contains(candidate)) candidate = null;
+    if (candidate && candidate !== root && dynamicCaptureLooksLikeValueContainer(candidate)) return candidate;
+    return el;
+  }
+  function dynamicCaptureLooksLikeGroupLabel(el, value, group, name, key) {
+    const normalized = dynamicCaptureNormalizeOptionText(value);
+    if (!normalized) return true;
+    const labels = dynamicCaptureGroupAliases(group, name, key);
+    if (labels.includes(normalized)) return true;
+    if (["颜色", "颜色分类", "尺码", "尺寸", "规格", "分类", "选择"].map(dynamicCaptureNormalizeOptionText).includes(normalized)) return true;
+    const className = dynamicCaptureClassName(el).toLowerCase();
+    if (/(corner|badge|tag|label|tip|hint|title)/i.test(className) && String(value || "").trim().length <= 12) return true;
+    const labelAncestor = el && el.closest ? el.closest("[class*='label'], [class*='Label'], [class*='title'], [class*='Title']") : null;
+    if (labelAncestor && !dynamicCaptureLooksLikeValueContainer(labelAncestor)) return true;
+    return ["近期热销", "热销", "推荐", "切换大图模式"].includes(String(value || "").trim());
+  }
+`
+}
+
 func rpaDesignerDynamicCapturePreviewExpression(config map[string]any) string {
 	return fmt.Sprintf(`(() => {
   const cfg = %s;
+  %s
   %s
   %s
   const dynamic = cfg.dynamicCapture || {};
@@ -13397,12 +13693,15 @@ func rpaDesignerDynamicCapturePreviewExpression(config map[string]any) string {
     const title = String(el.getAttribute("title") || el.getAttribute("aria-label") || "").trim();
     return truncate(title || textOf(el, Boolean(cfg.useTextContent)), 120);
   }
-  function groupRoots(group) {
-    const selector = String(group.groupSelector || "").trim();
-    if (!selector) return { roots: [ctx.root], error: "", selector: "" };
-    const findBy = String(group.groupFindBy || group.findBy || "cssSelector");
-    const roots = queryAllInRoot(ctx.root, ctx.doc, selector, findBy);
-    return { roots, error: "", selector, findBy };
+  function groupRoots(group, optionSelector, optionFindBy, index) {
+    const rootSelector = String(group.groupSelector || "").trim();
+    if (!rootSelector) {
+      const roots = dynamicCaptureInferredGroupRoots(group, optionSelector, optionFindBy, ctx.root, ctx.doc, index);
+      return { roots, error: "", selector: "", findBy: optionFindBy || group.optionFindBy || group.findBy || "cssSelector", inferred: true, labels: roots.map(root => dynamicCaptureGroupRootLabel(root)) };
+    }
+    const rootFindBy = String(group.groupFindBy || group.findBy || "cssSelector");
+    const roots = queryAllInRoot(ctx.root, ctx.doc, rootSelector, rootFindBy);
+    return { roots, error: "", selector: rootSelector, findBy: rootFindBy, inferred: false, labels: roots.map(root => dynamicCaptureGroupRootLabel(root)) };
   }
   function scanGroup(group, index) {
     const name = String(group.name || group.key || ("规格组 " + (index + 1))).trim();
@@ -13412,24 +13711,30 @@ func rpaDesignerDynamicCapturePreviewExpression(config map[string]any) string {
     if (!selector) {
       return { name, key, selector, findBy, rootCount: 0, optionCount: 0, visibleCount: 0, disabledCount: 0, samples: [], sampleValues: [], missing: true, warning: "未配置选项选择器" };
     }
-    const rootResult = groupRoots(group);
+    const rootResult = groupRoots(group, selector, findBy, index);
     const options = [];
     rootResult.roots.forEach((root, rootIndex) => {
       const doc = root && root.ownerDocument ? root.ownerDocument : document;
       queryAllInRoot(root, doc, selector, findBy).forEach((el, optionIndex) => {
+        const value = optionValue(el, group);
+        if (dynamicCaptureLooksLikeGroupLabel(el, value, group, name, key)) return;
+        const clickEl = dynamicCaptureOptionClickElement(el, root) || el;
         const isVisible = visible(el);
-        const disabledInfo = optionDisabledInfo(el, group);
+        const disabledInfo = optionDisabledInfo(clickEl, group);
         options.push({
-          value: optionValue(el, group),
+          value,
           text: truncate(textOf(el, Boolean(cfg.useTextContent)), 120),
           visible: isVisible,
           disabled: disabledInfo.disabled,
           disabledReason: disabledInfo.reason,
           disabledSource: disabledInfo.source,
-          selector: elementCssSelector(el),
+          selector: elementCssSelector(clickEl),
+          displaySelector: elementCssSelector(el),
           xpath: elementXPath(el),
           rootIndex,
-          optionIndex
+          optionIndex,
+          rootLabel: rootResult.labels[rootIndex] || "",
+          rootSelector: root && root.nodeType === 1 ? elementCssSelector(root) : ""
         });
       });
     });
@@ -13443,6 +13748,8 @@ func rpaDesignerDynamicCapturePreviewExpression(config map[string]any) string {
       findBy,
       groupSelector: rootResult.selector || "",
       groupFindBy: rootResult.findBy || "",
+      inferredGroup: Boolean(rootResult.inferred),
+      rootLabels: rootResult.labels || [],
       rootCount: rootResult.roots.length,
       optionCount: options.length,
       effectiveCount: effectiveOptions.length,
@@ -13560,7 +13867,7 @@ func rpaDesignerDynamicCapturePreviewExpression(config map[string]any) string {
     },
     warnings
   };
-})()`, rpaDesignerJSONLiteral(config), rpaDesignerDOMHelpersScript(), rpaDesignerContentCaptureHelpersScript())
+})()`, rpaDesignerJSONLiteral(config), rpaDesignerDOMHelpersScript(), rpaDesignerContentCaptureHelpersScript(), rpaDesignerDynamicCaptureGroupHelpersScript())
 }
 
 func rpaDesignerDetailFieldsExpression(config map[string]any) string {
@@ -13692,6 +13999,7 @@ func rpaDesignerDynamicCaptureExpression(config map[string]any) string {
   const cfg = %s;
   %s
   %s
+  %s
   const dynamic = cfg.dynamicCapture || {};
   const groups = Array.isArray(dynamic.actionGroups) ? dynamic.actionGroups.filter(group => group && group.enabled !== false) : [];
   const captureFields = Array.isArray(dynamic.captureFields) ? dynamic.captureFields.filter(Boolean) : [];
@@ -13789,43 +14097,15 @@ func rpaDesignerDynamicCaptureExpression(config map[string]any) string {
     return roots.length ? roots : [document];
   }
   function normalizedOptionText(value) {
-    return String(value || "").replace(/\s+/g, "").trim().toLowerCase();
+    return dynamicCaptureNormalizeOptionText(value);
   }
   function inferredGroupRoots(group) {
     const selector = String(group.optionSelector || group.selector || "").trim();
     if (!selector) return [document];
-    const name = normalizedOptionText(group.name || group.key || group.dataColumn || "");
-    const rootSelectors = [
-      "[class*='skuItem']",
-      "[class*='SkuItem']",
-      "[class*='sku-item']",
-      "[class*='propItem']",
-      "[class*='PropItem']",
-      "[class*='skuValueWrap']",
-      "[class*='SkuValueWrap']",
-      "dl",
-      "fieldset"
-    ].join(", ");
-    const roots = queryAllInRoot(document, document, rootSelectors, "cssSelector").filter(root => {
-      if (!visible(root)) return false;
-      const found = queryAllInRoot(root, root.ownerDocument || document, selector, group.optionFindBy || group.findBy || "cssSelector");
-      return found.length > 0;
-    });
-    if (!roots.length) return [document];
-    if (name) {
-      const matched = roots.find(root => normalizedOptionText(textOf(root, Boolean(cfg.useTextContent))).includes(name));
-      if (matched) return [matched];
-    }
-    return [roots[Math.min(Number(group.__dynamicGroupIndex || 0), roots.length - 1)]];
+    return dynamicCaptureInferredGroupRoots(group, selector, group.optionFindBy || group.findBy || "cssSelector", document, document, group.__dynamicGroupIndex || 0);
   }
   function looksLikeGroupLabel(el, value, group, name, key) {
-    const normalized = normalizedOptionText(value);
-    if (!normalized) return true;
-    const labels = [name, key, group.name, group.key, group.dataColumn].map(normalizedOptionText).filter(Boolean);
-    if (labels.includes(normalized)) return true;
-    const className = String(el && el.className || "").toLowerCase();
-    if (/(corner|badge|tag|label|tip|hint)/i.test(className) && String(value || "").trim().length <= 8) return true;
-    return ["近期热销", "热销", "推荐", "切换大图模式"].includes(String(value || "").trim());
+    return dynamicCaptureLooksLikeGroupLabel(el, value, group, name, key);
   }
   function optionRecordsForGroup(group, groupIndex) {
     group.__dynamicGroupIndex = groupIndex;
@@ -13841,7 +14121,8 @@ func rpaDesignerDynamicCaptureExpression(config map[string]any) string {
       const found = queryAllInRoot(root, doc, selector, findBy);
       found.forEach((el, optionIndex) => {
         if (group.includeHidden !== true && !visible(el)) return;
-        const disabledInfo = optionDisabledInfo(el, group);
+        const clickEl = dynamicCaptureOptionClickElement(el, root) || el;
+        const disabledInfo = optionDisabledInfo(clickEl, group);
         const disabledInitial = disabledInfo.disabled;
         const value = optionValue(el, group);
         if (!value && group.keepEmptyOption !== true) return;
@@ -13854,9 +14135,12 @@ func rpaDesignerDynamicCaptureExpression(config map[string]any) string {
           optionIndex,
           text: value,
           value,
-          selector: elementCssSelector(el),
+          selector: elementCssSelector(clickEl),
+          displaySelector: elementCssSelector(el),
           optionSelector: selector,
           findBy,
+          rootSelector: root && root.nodeType === 1 ? elementCssSelector(root) : "",
+          rootLabel: dynamicCaptureGroupRootLabel(root),
           valueAttribute: String(group.valueAttribute || group.attributeName || ""),
           disabledSelector: String(group.disabledSelector || ""),
           disabledTextPattern: String(group.disabledTextPattern || group.disabledTextRegex || ""),
@@ -13872,7 +14156,7 @@ func rpaDesignerDynamicCaptureExpression(config map[string]any) string {
       key,
       selector,
       options: options.filter(option => {
-        const signature = option.value + "|" + option.selector;
+        const signature = option.groupKey + "|" + option.value + "|" + option.rootSelector;
         if (seen.has(signature)) return false;
         seen.add(signature);
         return true;
@@ -13896,10 +14180,15 @@ func rpaDesignerDynamicCaptureExpression(config map[string]any) string {
       const exact = queryOneInRoot(document, document, option.selector, "cssSelector");
       if (exact) return exact;
     }
-    const all = queryAllInRoot(document, document, option.optionSelector, option.findBy || "cssSelector");
+    const root = option.rootSelector ? queryOneInRoot(document, document, option.rootSelector, "cssSelector") : null;
+    const queryRoot = root || document;
+    const doc = queryRoot && queryRoot.ownerDocument ? queryRoot.ownerDocument : document;
+    const all = queryAllInRoot(queryRoot, doc, option.optionSelector, option.findBy || "cssSelector")
+      .filter(el => !dynamicCaptureLooksLikeGroupLabel(el, optionValue(el, { valueAttribute: option.valueAttribute || "" }), option, option.groupName, option.groupKey));
     const sameText = all.find(el => optionValue(el, { valueAttribute: option.valueAttribute || "" }) === option.value);
-    if (sameText) return sameText;
-    return all[option.optionIndex] || null;
+    if (sameText) return dynamicCaptureOptionClickElement(sameText, queryRoot) || sameText;
+    const fallback = all[option.optionIndex] || null;
+    return fallback ? (dynamicCaptureOptionClickElement(fallback, queryRoot) || fallback) : null;
   }
   async function clickOption(option) {
     const el = freshOption(option);
@@ -14019,7 +14308,7 @@ func rpaDesignerDynamicCaptureExpression(config map[string]any) string {
     url: location.href,
     title: document.title || ""
   };
-})()`, rpaDesignerJSONLiteral(config), rpaDesignerDOMHelpersScript(), rpaDesignerContentCaptureHelpersScript())
+})()`, rpaDesignerJSONLiteral(config), rpaDesignerDOMHelpersScript(), rpaDesignerContentCaptureHelpersScript(), rpaDesignerDynamicCaptureGroupHelpersScript())
 }
 
 func rpaDesignerListCaptureExpression(config map[string]any) string {
