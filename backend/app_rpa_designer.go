@@ -2371,7 +2371,8 @@ func (a *App) RpaDesignerRun(ctx context.Context, input RpaDesignerRunInput) (*R
 			} else {
 				pauseReason := "命中调试断点，已在执行前暂停"
 				pauseContext := rpaDesignerBuildResumeContext(current, runCtx, stepIndex, pauseReason)
-				step := a.rpaDesignerPausedStep(&session, current, runCtx, stepIndex, pauseReason, pauseContext)
+				rawStep := a.rpaDesignerPausedStep(&session, current, runCtx, stepIndex, pauseReason, pauseContext)
+				step := rpaDesignerCompactStepLog(rawStep)
 				result.Steps = append(result.Steps, step)
 				result.PauseContext = pauseContext
 				a.emitRpaDesignerRunEvent(RpaDesignerRunEvent{
@@ -2397,7 +2398,8 @@ func (a *App) RpaDesignerRun(ctx context.Context, input RpaDesignerRunInput) (*R
 			executingNode.Config = cloneAnyMap(executingNode.Config)
 			executingNode.Config["__unboundedContinuousScroll"] = true
 		}
-		step := a.runRpaDesignerNode(ctx, &session, executingNode, runCtx, stepIndex)
+		rawStep := a.runRpaDesignerNode(ctx, &session, executingNode, runCtx, stepIndex)
+		step := rpaDesignerCompactStepLog(rawStep)
 		result.Steps = append(result.Steps, step)
 		a.emitRpaDesignerRunEvent(RpaDesignerRunEvent{
 			RunID:     result.RunID,
@@ -2405,13 +2407,13 @@ func (a *App) RpaDesignerRun(ctx context.Context, input RpaDesignerRunInput) (*R
 			Status:    step.Status,
 			Step:      &step,
 		})
-		rpaDesignerApplyNodeOutput(runCtx, step.Output, step.Status)
-		if step.Status == "cancelled" {
+		rpaDesignerApplyNodeOutput(runCtx, rawStep.Output, rawStep.Status)
+		if rawStep.Status == "cancelled" {
 			status = "cancelled"
-			runError = step.Error
+			runError = rawStep.Error
 			break
 		}
-		if step.Status == "failed" {
+		if rawStep.Status == "failed" {
 			if runMode != "single-node" {
 				if fallback, ok := rpaDesignerFallbackEdge(outgoing[current.ID]); ok {
 					current = nodesByID[fallback.Target]
@@ -2419,20 +2421,20 @@ func (a *App) RpaDesignerRun(ctx context.Context, input RpaDesignerRunInput) (*R
 				}
 			}
 			status = "failed"
-			runError = step.Error
+			runError = rawStep.Error
 			break
 		}
 		if runMode == "single-node" {
 			break
 		}
-		if rpaDesignerOutputStopsWorkflow(step.Output) {
+		if rpaDesignerOutputStopsWorkflow(rawStep.Output) {
 			break
 		}
 		nextEdge, ok := a.rpaDesignerNextEdge(ctx, session, outgoing[current.ID], runCtx)
 		if !ok {
 			break
 		}
-		if hasLinkedGetContentNode && nextEdge.Target == linkedGetContentNode.ID && rpaDesignerLinkedGetContentCaptured(step.Output, linkedGetContentNode.ID) {
+		if hasLinkedGetContentNode && nextEdge.Target == linkedGetContentNode.ID && rpaDesignerLinkedGetContentCaptured(rawStep.Output, linkedGetContentNode.ID) {
 			followingEdge, followingOK := a.rpaDesignerNextEdge(ctx, session, outgoing[linkedGetContentNode.ID], runCtx)
 			if !followingOK {
 				break
@@ -2475,6 +2477,9 @@ func (a *App) RpaDesignerRun(ctx context.Context, input RpaDesignerRunInput) (*R
 		result.PauseContext = nil
 	}
 	a.persistRpaDesignerRunResult(result)
+	if status != "paused" {
+		result.Variables = rpaDesignerVariableLogSummary(runCtx.Variables)
+	}
 	a.emitRpaDesignerRunEvent(RpaDesignerRunEvent{
 		RunID:     result.RunID,
 		EventType: rpaDesignerRunFinalEventType(status),
@@ -2512,7 +2517,8 @@ func (a *App) persistRpaDesignerRunResult(result *RpaDesignerRunResult) {
 	if err != nil {
 		return
 	}
-	resultJSON := rpaDesignerMarshalJSON(rpaDesignerSanitizeCredentialValue(result), "{}")
+	resultForLog := rpaDesignerCompactRunResultForLog(result)
+	resultJSON := rpaDesignerMarshalJSON(rpaDesignerSanitizeCredentialValue(resultForLog), "{}")
 	storageJSON := rpaDesignerMarshalJSON(a.rpaDesignerProtectStorage(result.WorkflowID, rpaDesignerStorageFromVariables(result.Variables)), "{}")
 	_, _ = dao.SaveDesignerRun(rpa.DesignerRunInput{
 		RunID:       result.RunID,
@@ -3419,13 +3425,14 @@ func (a *App) rpaDesignerRunInlineDefinition(ctx context.Context, session *rpaDe
 			executingNode.Config = cloneAnyMap(executingNode.Config)
 			executingNode.Config["__unboundedContinuousScroll"] = true
 		}
-		step := a.runRpaDesignerNode(ctx, session, executingNode, runCtx, stepIndex)
+		rawStep := a.runRpaDesignerNode(ctx, session, executingNode, runCtx, stepIndex)
+		step := rpaDesignerCompactStepLog(rawStep)
 		steps = append(steps, step)
-		rpaDesignerApplyNodeOutput(runCtx, step.Output, step.Status)
-		if step.Status == "cancelled" {
-			return steps, fmt.Errorf("%s", step.Error)
+		rpaDesignerApplyNodeOutput(runCtx, rawStep.Output, rawStep.Status)
+		if rawStep.Status == "cancelled" {
+			return steps, fmt.Errorf("%s", rawStep.Error)
 		}
-		if step.Status == "failed" {
+		if rawStep.Status == "failed" {
 			if fallback, ok := rpaDesignerFallbackEdge(outgoing[current.ID]); ok {
 				nextNode, exists := nodesByID[fallback.Target]
 				if !exists {
@@ -3434,19 +3441,19 @@ func (a *App) rpaDesignerRunInlineDefinition(ctx context.Context, session *rpaDe
 				current = nextNode
 				continue
 			}
-			if strings.TrimSpace(step.Error) != "" {
-				return steps, fmt.Errorf("%s", step.Error)
+			if strings.TrimSpace(rawStep.Error) != "" {
+				return steps, fmt.Errorf("%s", rawStep.Error)
 			}
 			return steps, fmt.Errorf("节点执行失败: %s", current.ID)
 		}
-		if rpaDesignerOutputStopsWorkflow(step.Output) {
+		if rpaDesignerOutputStopsWorkflow(rawStep.Output) {
 			return steps, nil
 		}
 		nextEdge, ok := a.rpaDesignerNextEdge(ctx, *session, outgoing[current.ID], runCtx)
 		if !ok {
 			return steps, nil
 		}
-		if hasLinkedGetContentNode && nextEdge.Target == linkedGetContentNode.ID && rpaDesignerLinkedGetContentCaptured(step.Output, linkedGetContentNode.ID) {
+		if hasLinkedGetContentNode && nextEdge.Target == linkedGetContentNode.ID && rpaDesignerLinkedGetContentCaptured(rawStep.Output, linkedGetContentNode.ID) {
 			followingEdge, followingOK := a.rpaDesignerNextEdge(ctx, *session, outgoing[linkedGetContentNode.ID], runCtx)
 			if !followingOK {
 				return steps, nil
@@ -4173,6 +4180,241 @@ func anySliceFromAny(value any) []interface{} {
 	default:
 		return []interface{}{}
 	}
+}
+
+func rpaDesignerCompactStepLog(step RpaDesignerStepLog) RpaDesignerStepLog {
+	step.Input = rpaDesignerCompactStepInput(step.Input)
+	step.Output = rpaDesignerCompactStepOutput(step.Output)
+	return step
+}
+
+func rpaDesignerCompactStepInput(input map[string]interface{}) map[string]interface{} {
+	if input == nil {
+		return nil
+	}
+	out := map[string]interface{}{}
+	for key, value := range input {
+		if key == "variables" {
+			out[key] = rpaDesignerVariableLogSummary(anyMapFromAny(value))
+			continue
+		}
+		out[key] = rpaDesignerCompactLogValue(value, 0)
+	}
+	return out
+}
+
+func rpaDesignerCompactStepOutput(output map[string]interface{}) map[string]interface{} {
+	if output == nil {
+		return nil
+	}
+	out := map[string]interface{}{}
+	for key, value := range output {
+		if strings.HasPrefix(key, "variable:") {
+			out[key] = rpaDesignerLogValueSummary(value)
+			continue
+		}
+		if rpaDesignerLogKeyShouldSummarize(key) {
+			out[key] = rpaDesignerLogValueSummary(value)
+			continue
+		}
+		out[key] = rpaDesignerCompactLogValue(value, 0)
+	}
+	return out
+}
+
+func rpaDesignerCompactRunResultForLog(result *RpaDesignerRunResult) RpaDesignerRunResult {
+	if result == nil {
+		return RpaDesignerRunResult{}
+	}
+	out := *result
+	out.Steps = make([]RpaDesignerStepLog, 0, len(result.Steps))
+	for _, step := range result.Steps {
+		out.Steps = append(out.Steps, rpaDesignerCompactStepLog(step))
+	}
+	out.Variables = rpaDesignerVariableLogSummary(result.Variables)
+	if out.PauseContext != nil {
+		pause := *out.PauseContext
+		pause.Variables = rpaDesignerVariableLogSummary(out.PauseContext.Variables)
+		pause.LastOutput = rpaDesignerCompactStepOutput(out.PauseContext.LastOutput)
+		out.PauseContext = &pause
+	}
+	return out
+}
+
+func rpaDesignerVariableLogSummary(variables map[string]interface{}) map[string]interface{} {
+	if variables == nil {
+		return map[string]interface{}{}
+	}
+	out := map[string]interface{}{}
+	keys := make([]string, 0, len(variables))
+	for key := range variables {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		out[key] = rpaDesignerLogValueSummary(variables[key])
+	}
+	return out
+}
+
+func rpaDesignerLogKeyShouldSummarize(key string) bool {
+	switch strings.TrimSpace(key) {
+	case "rows", "skus", "clickTargets", "targets", "table", "items", "captures", "texts", "detailResults":
+		return true
+	case "detailResult":
+		return false
+	default:
+		return false
+	}
+}
+
+func rpaDesignerCompactLogValue(value interface{}, depth int) interface{} {
+	if value == nil {
+		return nil
+	}
+	if depth >= 4 {
+		return rpaDesignerLogValueSummary(value)
+	}
+	switch typed := value.(type) {
+	case map[string]interface{}:
+		if len(typed) > 80 {
+			return rpaDesignerLogValueSummary(typed)
+		}
+		out := map[string]interface{}{}
+		keys := make([]string, 0, len(typed))
+		for key := range typed {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			entry := typed[key]
+			if strings.HasPrefix(key, "variable:") || rpaDesignerLogKeyShouldSummarize(key) {
+				out[key] = rpaDesignerLogValueSummary(entry)
+				continue
+			}
+			out[key] = rpaDesignerCompactLogValue(entry, depth+1)
+		}
+		return out
+	case []interface{}:
+		if len(typed) > 12 || depth >= 3 {
+			return rpaDesignerArrayLogSummary(typed, depth)
+		}
+		out := make([]interface{}, 0, len(typed))
+		for _, item := range typed {
+			out = append(out, rpaDesignerCompactLogValue(item, depth+1))
+		}
+		return out
+	case []map[string]interface{}:
+		items := anySliceFromAny(typed)
+		if len(items) > 12 || depth >= 3 {
+			return rpaDesignerArrayLogSummary(items, depth)
+		}
+		out := make([]interface{}, 0, len(items))
+		for _, item := range items {
+			out = append(out, rpaDesignerCompactLogValue(item, depth+1))
+		}
+		return out
+	case string:
+		if len(typed) > 2000 {
+			return map[string]interface{}{
+				"type":      "string",
+				"length":    len(typed),
+				"truncated": true,
+				"preview":   typed[:2000],
+			}
+		}
+		return typed
+	default:
+		return value
+	}
+}
+
+func rpaDesignerLogValueSummary(value interface{}) map[string]interface{} {
+	if value == nil {
+		return map[string]interface{}{"type": "null"}
+	}
+	if items := anySliceFromAny(value); len(items) > 0 {
+		return rpaDesignerArrayLogSummary(items, 0)
+	}
+	switch typed := value.(type) {
+	case []interface{}:
+		return rpaDesignerArrayLogSummary(typed, 0)
+	case map[string]interface{}:
+		summary := map[string]interface{}{
+			"type":     "object",
+			"keyCount": len(typed),
+			"keys":     rpaDesignerLogMapKeys(typed, 12),
+		}
+		if pools := rpaDesignerClickTargetPoolsSummary(typed); len(pools) > 0 {
+			summary["pools"] = pools
+		}
+		return summary
+	case string:
+		summary := map[string]interface{}{"type": "string", "length": len(typed)}
+		if typed != "" {
+			if len(typed) > 200 {
+				summary["preview"] = typed[:200]
+			} else {
+				summary["preview"] = typed
+			}
+		}
+		return summary
+	case int, int64, float64, bool:
+		return map[string]interface{}{"type": fmt.Sprintf("%T", value), "value": value}
+	default:
+		return map[string]interface{}{"type": fmt.Sprintf("%T", value), "value": rpaDesignerCompactLogValue(value, 0)}
+	}
+}
+
+func rpaDesignerArrayLogSummary(items []interface{}, depth int) map[string]interface{} {
+	sampleLimit := 3
+	if len(items) < sampleLimit {
+		sampleLimit = len(items)
+	}
+	sample := make([]interface{}, 0, sampleLimit)
+	for index := 0; index < sampleLimit; index++ {
+		sample = append(sample, rpaDesignerCompactLogValue(items[index], depth+1))
+	}
+	return map[string]interface{}{
+		"type":      "array",
+		"count":     len(items),
+		"sample":    sample,
+		"truncated": len(items) > sampleLimit,
+	}
+}
+
+func rpaDesignerLogMapKeys(value map[string]interface{}, limit int) []string {
+	keys := make([]string, 0, len(value))
+	for key := range value {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	if limit > 0 && len(keys) > limit {
+		return keys[:limit]
+	}
+	return keys
+}
+
+func rpaDesignerClickTargetPoolsSummary(value map[string]interface{}) []map[string]interface{} {
+	out := []map[string]interface{}{}
+	keys := make([]string, 0, len(value))
+	for key := range value {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		pool := anyMapFromAny(value[key])
+		targets := anySliceFromAny(pool["targets"])
+		if len(pool) == 0 && len(targets) == 0 {
+			continue
+		}
+		out = append(out, map[string]interface{}{
+			"poolId": key,
+			"index":  intFromAny(pool["index"]),
+			"stats":  rpaDesignerClickPoolStats(targets),
+		})
+	}
+	return out
 }
 
 func (a *App) rpaDesignerPausedStep(session *rpaDesignerTargetSession, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext, index int, reason string, resumeContext *RpaDesignerRunResumeContext) RpaDesignerStepLog {
@@ -6729,8 +6971,9 @@ func (a *App) rpaDesignerRunGetTextDynamicCapture(ctx context.Context, session *
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	timeout := rpaDesignerDynamicCaptureCommandTimeout(config)
-	execConfig := rpaDesignerDynamicCaptureConfigWithRuntimeBudget(config, timeout)
+	runConfig := rpaDesignerDynamicCaptureConfigForRun(config, runCtx)
+	timeout := rpaDesignerDynamicCaptureCommandTimeout(runConfig)
+	execConfig := rpaDesignerDynamicCaptureConfigWithRuntimeBudget(runConfig, timeout)
 	value, err := rpaDesignerEvaluateValueOnTargetWithRetry(ctx, session.DebugPort, target, rpaDesignerDynamicCaptureExpression(execConfig), true, timeout)
 	if err != nil {
 		return nil, err
@@ -7040,6 +7283,56 @@ func rpaDesignerDetailFieldShouldWait(field map[string]any, config map[string]an
 		return true
 	}
 	return boolFromAny(field["required"])
+}
+
+func rpaDesignerDynamicCaptureConfigForRun(config map[string]any, runCtx *rpaDesignerRunContext) map[string]any {
+	out := cloneAnyMap(config)
+	if !rpaDesignerRunContextInClickDetailLoop(runCtx) {
+		return out
+	}
+	dynamic := cloneAnyMap(anyMapFromAny(out["dynamicCapture"]))
+	if len(dynamic) == 0 {
+		dynamic = map[string]any{}
+	}
+	if rpaDesignerConfigInt(dynamic, "runtimeBudgetMs", rpaDesignerConfigInt(out, "dynamicRuntimeBudgetMs", 0)) <= 0 {
+		dynamic["runtimeBudgetMs"] = 18000
+	}
+	if rpaDesignerConfigInt(dynamic, "timeoutMs", rpaDesignerConfigInt(out, "dynamicTimeoutMs", 0)) <= 0 {
+		dynamic["timeoutMs"] = 22000
+	}
+	if rpaDesignerConfigInt(dynamic, "adaptiveChangeTimeoutMs", 0) <= 0 {
+		dynamic["adaptiveChangeTimeoutMs"] = 250
+	}
+	if _, ok := dynamic["adaptiveChangeWaitAfterTimeouts"]; !ok {
+		dynamic["adaptiveChangeWaitAfterTimeouts"] = 1
+	}
+	if _, ok := dynamic["betweenOptionWaitMs"]; !ok {
+		dynamic["betweenOptionWaitMs"] = 120
+	}
+	out["dynamicCapture"] = dynamic
+	out["longLoopDynamicBudget"] = true
+	return out
+}
+
+func rpaDesignerRunContextInClickDetailLoop(runCtx *rpaDesignerRunContext) bool {
+	if runCtx == nil || runCtx.Variables == nil {
+		return false
+	}
+	current := rpaDesignerCurrentClickTarget(runCtx)
+	if len(current) == 0 {
+		return false
+	}
+	if strings.TrimSpace(firstNonEmptyString(current["poolId"])) == "" && strings.TrimSpace(firstNonEmptyString(current["detailUrl"], current["href"], current["normalizedUrl"])) == "" {
+		return false
+	}
+	pools := rpaDesignerClickTargetPools(runCtx)
+	for _, rawPool := range pools {
+		pool := anyMapFromAny(rawPool)
+		if len(anySliceFromAny(pool["targets"])) > 1 {
+			return true
+		}
+	}
+	return false
 }
 
 func rpaDesignerDynamicCaptureCommandTimeout(config map[string]any) time.Duration {

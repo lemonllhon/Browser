@@ -141,6 +141,65 @@ func TestRpaDesignerLongDetailLoopExtendsDefaultRunnerTimeout(t *testing.T) {
 	}
 }
 
+func TestRpaDesignerCompactStepLogSummarizesLargeVariables(t *testing.T) {
+	rows := []interface{}{}
+	for index := 0; index < 20; index++ {
+		rows = append(rows, map[string]interface{}{"index": index, "name": "商品"})
+	}
+	step := RpaDesignerStepLog{
+		Input: map[string]interface{}{
+			"variables": map[string]interface{}{
+				"__table": rows,
+			},
+		},
+		Output: map[string]interface{}{
+			"variable:__table": rows,
+			"rows":             rows,
+		},
+	}
+	compacted := rpaDesignerCompactStepLog(step)
+	inputVars := anyMapFromAny(compacted.Input["variables"])
+	tableSummary := anyMapFromAny(inputVars["__table"])
+	if tableSummary["type"] != "array" || intFromAny(tableSummary["count"]) != 20 {
+		t.Fatalf("expected input __table summary, got %#v", tableSummary)
+	}
+	outputTable := anyMapFromAny(compacted.Output["variable:__table"])
+	if outputTable["type"] != "array" || intFromAny(outputTable["count"]) != 20 {
+		t.Fatalf("expected output variable summary, got %#v", outputTable)
+	}
+	outputRows := anyMapFromAny(compacted.Output["rows"])
+	if outputRows["type"] != "array" || intFromAny(outputRows["count"]) != 20 {
+		t.Fatalf("expected output rows summary, got %#v", outputRows)
+	}
+}
+
+func TestRpaDesignerDynamicCaptureLongLoopBudget(t *testing.T) {
+	runCtx := &rpaDesignerRunContext{
+		Variables: map[string]interface{}{
+			"__lastClickTarget": map[string]interface{}{"poolId": "items", "detailUrl": "https://item.taobao.com/item.htm?id=1"},
+			"__clickTargetPools": map[string]interface{}{
+				"items": map[string]interface{}{
+					"index": 1,
+					"targets": []interface{}{
+						map[string]interface{}{"detailUrl": "https://item.taobao.com/item.htm?id=1"},
+						map[string]interface{}{"detailUrl": "https://item.taobao.com/item.htm?id=2"},
+					},
+				},
+			},
+		},
+	}
+	config := rpaDesignerDynamicCaptureConfigForRun(map[string]any{
+		"dynamicCapture": map[string]any{"maxCombinations": 200},
+	}, runCtx)
+	dynamic := anyMapFromAny(config["dynamicCapture"])
+	if intFromAny(dynamic["runtimeBudgetMs"]) != 18000 || intFromAny(dynamic["timeoutMs"]) != 22000 {
+		t.Fatalf("expected long loop dynamic budget, got %#v", dynamic)
+	}
+	if config["longLoopDynamicBudget"] != true {
+		t.Fatalf("expected long loop budget marker, got %#v", config)
+	}
+}
+
 func TestRpaDesignerClickCollectAllowEmptyStrategy(t *testing.T) {
 	if !rpaDesignerClickCollectAllowEmpty(map[string]any{}) {
 		t.Fatalf("collect-targets should continue on empty targets by default")
