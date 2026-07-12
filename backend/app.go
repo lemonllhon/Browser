@@ -2208,7 +2208,7 @@ func (a *App) migrateToSQLite() {
 	}
 
 	// 迁移/初始化书签
-	if bookmarks, err := a.browserMgr.BookmarkDAO.List(); err == nil && len(bookmarks) == 0 {
+	if bookmarks, err := a.browserMgr.BookmarkDAO.List(); err == nil && len(bookmarks) == 0 && !a.config.Browser.DefaultBookmarksSet {
 		src := a.config.Browser.DefaultBookmarks
 		if len(src) == 0 {
 			// 初始化默认书签

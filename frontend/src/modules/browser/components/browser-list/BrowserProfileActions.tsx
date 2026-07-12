@@ -90,18 +90,20 @@ export function BrowserProfileActions({
       {showKeywordsAction && (
         <Button size="sm" variant="ghost" onClick={() => onOpenKeywords(record)} title={compact ? '关键字' : '关键字管理'} className={ghostClass} disabled={isBusy}><Key className={iconClass} />{!compact && '关键字'}</Button>
       )}
-      <Button
-        size="sm"
-        variant="ghost"
-        onClick={() => onCookieTransfer(record)}
-        aria-label="Cookie 导入导出"
-        title={record.running && record.debugReady ? 'Cookie 导入导出' : '实例运行且调试接口就绪后才能管理 Cookie'}
-        className={ghostClass}
-        disabled={!record.running || !record.debugReady || isClearingCookies || isBusy}
-      >
-        <Cookie className={iconClass} />
-        {!compact && 'Cookie'}
-      </Button>
+      {record.running && (
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => onCookieTransfer(record)}
+          aria-label="Cookie 导入导出"
+          title={record.debugReady ? 'Cookie 导入导出' : '调试接口就绪后才能管理 Cookie'}
+          className={ghostClass}
+          disabled={!record.debugReady || isClearingCookies || isBusy}
+        >
+          <Cookie className={iconClass} />
+          {!compact && 'Cookie'}
+        </Button>
+      )}
       <Button
         size="sm"
         variant="ghost"

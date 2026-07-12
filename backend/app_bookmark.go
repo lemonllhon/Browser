@@ -20,9 +20,12 @@ func (a *App) BookmarkList() []BrowserBookmark {
 	_ = a.refreshConfigCacheFromDiskIfPresent()
 	if a.browserMgr.BookmarkDAO != nil {
 		list, err := a.browserMgr.BookmarkDAO.List()
-		if err == nil && len(list) > 0 {
-			return list
+		if err == nil {
+			return append([]BrowserBookmark{}, list...)
 		}
+	}
+	if a.config.Browser.DefaultBookmarksSet {
+		return append([]BrowserBookmark{}, a.config.Browser.DefaultBookmarks...)
 	}
 	if len(a.config.Browser.DefaultBookmarks) > 0 {
 		return append([]BrowserBookmark{}, a.config.Browser.DefaultBookmarks...)
@@ -40,6 +43,16 @@ func (a *App) BookmarkSave(items []BrowserBookmark) error {
 			log.Error("书签保存到数据库失败", logger.F("error", err.Error()))
 			return err
 		}
+		if err := a.refreshConfigCacheFromDiskIfPresent(); err != nil {
+			log.Error("配置重载失败", logger.F("error", err.Error()))
+			return err
+		}
+		a.config.Browser.DefaultBookmarks = valid
+		a.config.Browser.DefaultBookmarksSet = true
+		if err := a.config.Save(a.resolveAppPath("config.yaml")); err != nil {
+			log.Error("书签保存标记失败", logger.F("error", err.Error()))
+			return err
+		}
 		log.Info("书签已保存到数据库", logger.F("count", len(valid)))
 		a.emitBrowserDefaultsUpdated()
 		return nil
@@ -51,6 +64,7 @@ func (a *App) BookmarkSave(items []BrowserBookmark) error {
 		return err
 	}
 	a.config.Browser.DefaultBookmarks = valid
+	a.config.Browser.DefaultBookmarksSet = true
 	if err := a.config.Save(a.resolveAppPath("config.yaml")); err != nil {
 		log.Error("书签保存失败", logger.F("error", err.Error()))
 		return err

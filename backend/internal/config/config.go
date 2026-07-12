@@ -127,6 +127,7 @@ type BrowserConfig struct {
 	DefaultStartURLs       []BrowserStartURL           `yaml:"default_start_urls,omitempty"`
 	DefaultStartURLsSet    bool                        `yaml:"default_start_urls_set,omitempty"`
 	DefaultBookmarks       []BrowserBookmark           `yaml:"default_bookmarks,omitempty"`
+	DefaultBookmarksSet    bool                        `yaml:"default_bookmarks_set,omitempty"`
 	DefaultContentRules    []BrowserDefaultContentRule `yaml:"default_content_rules,omitempty"`
 	Cores                  []BrowserCore               `yaml:"cores,omitempty"`
 	Proxies                []BrowserProxy              `yaml:"proxies,omitempty"`
