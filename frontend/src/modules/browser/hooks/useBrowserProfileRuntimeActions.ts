@@ -4,7 +4,6 @@ import { toast } from '../../../shared/components'
 import type { BrowserProfile, BrowserProxy } from '../types'
 import {
   clearBrowserCookies,
-  exportBrowserCookies,
   pinCenterBrowserInstance,
   restartBrowserInstance,
   startBrowserInstance,
@@ -13,7 +12,7 @@ import {
   validateProxyConfig,
 } from '../api'
 import { resolveActionErrorMessage, resolveActionFeedback } from '../utils/actionErrors'
-import { downloadTextFile, getCookieActionTitle, sanitizeFilenamePart } from '../utils/browserListFormat'
+import { getCookieActionTitle } from '../utils/browserListFormat'
 
 type PendingIdSetter = Dispatch<SetStateAction<Set<string>>>
 
@@ -66,13 +65,11 @@ export function useBrowserProfileRuntimeActions({
   const [pendingStartId, setPendingStartId] = useState<string | null>(null)
   const [switchingProxyIds, setSwitchingProxyIds] = useState<Set<string>>(new Set())
   const [pinningIds, setPinningIds] = useState<Set<string>>(new Set())
-  const [exportingCookieIds, setExportingCookieIds] = useState<Set<string>>(new Set())
   const [clearingCookieIds, setClearingCookieIds] = useState<Set<string>>(new Set())
   const [cookieClearTarget, setCookieClearTarget] = useState<BrowserProfile | null>(null)
 
   const isProfileSwitchingProxy = (profileId: string) => switchingProxyIds.has(profileId)
   const isProfilePinning = (profileId: string) => pinningIds.has(profileId)
-  const isProfileExportingCookies = (profileId: string) => exportingCookieIds.has(profileId)
   const isProfileClearingCookies = (profileId: string) => clearingCookieIds.has(profileId)
 
   const closeProxyError = () => {
@@ -191,25 +188,6 @@ export function useBrowserProfileRuntimeActions({
     }
   }
 
-  const handleExportCookies = async (profile: BrowserProfile) => {
-    if (!profile.running || !profile.debugReady) {
-      toast.warning(getCookieActionTitle(profile, 'export'))
-      return
-    }
-    updatePendingIds(setExportingCookieIds, profile.profileId, true)
-    try {
-      const content = await exportBrowserCookies(profile.profileId)
-      const stamp = new Date().toISOString().replace(/[:.]/g, '-')
-      const filename = `cookies_${sanitizeFilenamePart(profile.profileName || profile.profileId)}_${stamp}.txt`
-      downloadTextFile(filename, content)
-      toast.success(`Cookie 已导出：${profile.profileName || profile.profileId}`)
-    } catch (error: unknown) {
-      toast.error(resolveActionErrorMessage(error, '导出 Cookie 失败'))
-    } finally {
-      updatePendingIds(setExportingCookieIds, profile.profileId, false)
-    }
-  }
-
   const handleConfirmClearCookies = async () => {
     const target = cookieClearTarget
     if (!target) return
@@ -239,14 +217,12 @@ export function useBrowserProfileRuntimeActions({
     closeProxyError,
     isProfileSwitchingProxy,
     isProfilePinning,
-    isProfileExportingCookies,
     isProfileClearingCookies,
     handleStart,
     handleStop,
     handleRestart,
     handleSwitchProxyNow,
     handlePinCenter,
-    handleExportCookies,
     handleConfirmClearCookies,
   }
 }

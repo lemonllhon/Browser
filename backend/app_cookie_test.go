@@ -3,11 +3,68 @@ package backend
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"ant-chrome/backend/internal/browser"
 	"ant-chrome/backend/internal/config"
 )
+
+func TestParseBrowserCookieJSON(t *testing.T) {
+	text := `[
+  {
+    "domain": "justrunmy.app",
+    "hostOnly": true,
+    "httpOnly": true,
+    "name": "session",
+    "path": "/",
+    "sameSite": "lax",
+    "secure": true,
+    "session": true,
+    "storeId": null,
+    "value": "abc"
+  },
+  {
+    "domain": ".example.com",
+    "expirationDate": 1893456000,
+    "hostOnly": false,
+    "name": "sid",
+    "path": "/app",
+    "secure": false,
+    "session": false,
+    "value": "xyz"
+  }
+]`
+
+	cookies, skipped, err := parseBrowserCookies(text)
+	if err != nil {
+		t.Fatalf("parseBrowserCookies returned error: %v", err)
+	}
+	if skipped != 0 || len(cookies) != 2 {
+		t.Fatalf("unexpected parse result: skipped=%d cookies=%#v", skipped, cookies)
+	}
+	if cookies[0].Domain != "justrunmy.app" || !cookies[0].HttpOnly || cookies[0].SameSite != "Lax" || cookies[0].Expires != 0 {
+		t.Fatalf("session cookie was not normalized: %#v", cookies[0])
+	}
+	if cookies[1].Domain != ".example.com" || cookies[1].Expires != 1893456000 || cookies[1].Path != "/app" {
+		t.Fatalf("persistent cookie was not preserved: %#v", cookies[1])
+	}
+}
+
+func TestParseBrowserCookieJSONWrapperAndExport(t *testing.T) {
+	cookies, skipped, err := parseBrowserCookies(`{"cookies":[{"domain":"example.com","name":"sid","value":"abc"}]}`)
+	if err != nil || skipped != 0 || len(cookies) != 1 {
+		t.Fatalf("wrapped JSON cookie parse failed: skipped=%d cookies=%#v err=%v", skipped, cookies, err)
+	}
+
+	content, err := exportBrowserCookiesJSON(cookies)
+	if err != nil {
+		t.Fatalf("exportBrowserCookiesJSON returned error: %v", err)
+	}
+	if !strings.Contains(content, `"session": true`) || !strings.Contains(content, `"storeId": null`) {
+		t.Fatalf("exported JSON does not contain browser cookie metadata: %s", content)
+	}
+}
 
 func TestBrowserClearCookiesClearsStoppedProfileUserData(t *testing.T) {
 	root := t.TempDir()

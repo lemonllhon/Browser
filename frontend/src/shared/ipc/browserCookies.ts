@@ -33,6 +33,8 @@ export type ProtoBrowserCookieImportResult = {
   skipped: number
 }
 
+export type BrowserCookieExportFormat = 'netscape' | 'json'
+
 export async function listBrowserCookies(profileId: string): Promise<ProtoBrowserCookieInfo[]> {
   const payload = await browserCookieProtoClient.request(METHOD_BROWSER_COOKIE_LIST, encodeBrowserCookieProfileRequest({ profileId }))
   return decodeBrowserCookieListResponse(payload).cookies
@@ -43,8 +45,8 @@ export async function clearBrowserCookies(profileId: string): Promise<boolean> {
   return decodeBrowserActionResponse(payload).ok
 }
 
-export async function exportBrowserCookies(profileId: string): Promise<string> {
-  const payload = await browserCookieProtoClient.request(METHOD_BROWSER_COOKIE_EXPORT, encodeBrowserCookieProfileRequest({ profileId }))
+export async function exportBrowserCookies(profileId: string, format: BrowserCookieExportFormat = 'netscape'): Promise<string> {
+  const payload = await browserCookieProtoClient.request(METHOD_BROWSER_COOKIE_EXPORT, encodeBrowserCookieProfileRequest({ profileId, format }))
   return decodeBrowserCookieExportResponse(payload).content
 }
 
@@ -53,8 +55,11 @@ export async function importBrowserCookies(profileId: string, content: string): 
   return decodeBrowserCookieImportResult(payload)
 }
 
-export function encodeBrowserCookieProfileRequest(message: { profileId: string }): Uint8Array {
-  return concatBytes([encodeStringField(1, message.profileId)])
+export function encodeBrowserCookieProfileRequest(message: { profileId: string; format?: BrowserCookieExportFormat | string }): Uint8Array {
+  return concatBytes([
+    encodeStringField(1, message.profileId),
+    ...(message.format ? [encodeStringField(2, message.format)] : []),
+  ])
 }
 
 export function encodeBrowserCookieImportRequest(message: { profileId: string; content: string }): Uint8Array {

@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { Copy, Download, Eraser, Focus, Key, Play, RotateCcw, Settings, Shuffle, Square, Trash2 } from 'lucide-react'
+import { Cookie, Copy, Eraser, Focus, Key, Play, RotateCcw, Settings, Shuffle, Square, Trash2 } from 'lucide-react'
 import { Button } from '../../../../shared/components'
 import type { BrowserProfile } from '../../types'
 
@@ -11,14 +11,11 @@ interface BrowserProfileActionsProps {
   isStopping: boolean
   isSwitchingProxy: boolean
   isPinning: boolean
-  isExportingCookies: boolean
   isClearingCookies: boolean
   isBusy: boolean
-  canExportCookies: boolean
   canClearCookies: boolean
   showKeywordsAction: boolean
   preferredMarkerIndex?: number
-  exportCookieTitle: string
   clearCookieTitle: string
   onStart: (profileId: string, preferredMarkerIndex?: number) => void
   onStop: (profileId: string) => void
@@ -26,7 +23,7 @@ interface BrowserProfileActionsProps {
   onPinCenter: (profileId: string) => void
   onRestart: (profileId: string) => void
   onOpenKeywords: (record: BrowserProfile) => void
-  onExportCookies: (record: BrowserProfile) => void
+  onCookieTransfer: (record: BrowserProfile) => void
   onClearCookies: (record: BrowserProfile) => void
   onCopy: (record: BrowserProfile) => void
   onDelete: (profileId: string) => void
@@ -40,14 +37,11 @@ export function BrowserProfileActions({
   isStopping,
   isSwitchingProxy,
   isPinning,
-  isExportingCookies,
   isClearingCookies,
   isBusy,
-  canExportCookies,
   canClearCookies,
   showKeywordsAction,
   preferredMarkerIndex,
-  exportCookieTitle,
   clearCookieTitle,
   onStart,
   onStop,
@@ -55,7 +49,7 @@ export function BrowserProfileActions({
   onPinCenter,
   onRestart,
   onOpenKeywords,
-  onExportCookies,
+  onCookieTransfer,
   onClearCookies,
   onCopy,
   onDelete,
@@ -99,14 +93,14 @@ export function BrowserProfileActions({
       <Button
         size="sm"
         variant="ghost"
-        onClick={() => onExportCookies(record)}
-        aria-label="导出 Cookie 文本"
-        title={exportCookieTitle}
+        onClick={() => onCookieTransfer(record)}
+        aria-label="Cookie 导入导出"
+        title={record.running && record.debugReady ? 'Cookie 导入导出' : '实例运行且调试接口就绪后才能管理 Cookie'}
         className={ghostClass}
-        loading={isExportingCookies}
-        disabled={!canExportCookies || isClearingCookies || (isBusy && !isExportingCookies)}
+        disabled={!record.running || !record.debugReady || isClearingCookies || isBusy}
       >
-        {!isExportingCookies && <Download className={iconOnlyClass} />}
+        <Cookie className={iconClass} />
+        {!compact && 'Cookie'}
       </Button>
       <Button
         size="sm"
@@ -116,7 +110,7 @@ export function BrowserProfileActions({
         title={clearCookieTitle}
         className={compact ? actionClass : 'px-3 shrink-0 text-red-500 hover:text-red-600 hover:bg-red-50'}
         loading={isClearingCookies}
-        disabled={!canClearCookies || isExportingCookies || (isBusy && !isClearingCookies)}
+        disabled={!canClearCookies || (isBusy && !isClearingCookies)}
       >
         {!isClearingCookies && <Eraser className={`${iconOnlyClass} text-red-500`} />}
       </Button>

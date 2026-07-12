@@ -5,11 +5,12 @@ import "testing"
 func TestBrowserCookieRoundTrip(t *testing.T) {
 	profileRequest, err := DecodeBrowserCookieProfileRequest(EncodeBrowserCookieProfileRequest(BrowserCookieProfileRequest{
 		ProfileID: "profile-1",
+		Format:    "json",
 	}))
 	if err != nil {
 		t.Fatalf("DecodeBrowserCookieProfileRequest failed: %v", err)
 	}
-	if profileRequest.ProfileID != "profile-1" {
+	if profileRequest.ProfileID != "profile-1" || profileRequest.Format != "json" {
 		t.Fatalf("cookie profile request was not preserved: %#v", profileRequest)
 	}
 

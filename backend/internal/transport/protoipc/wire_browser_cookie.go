@@ -26,6 +26,7 @@ type BrowserCookieInfo struct {
 
 type BrowserCookieProfileRequest struct {
 	ProfileID string
+	Format    string
 }
 
 type BrowserCookieImportRequest struct {
@@ -49,6 +50,9 @@ type BrowserCookieImportResult struct {
 func EncodeBrowserCookieProfileRequest(message BrowserCookieProfileRequest) []byte {
 	var out []byte
 	out = appendStringField(out, 1, message.ProfileID)
+	if message.Format != "" {
+		out = appendStringField(out, 2, message.Format)
+	}
 	return out
 }
 
@@ -59,6 +63,10 @@ func DecodeBrowserCookieProfileRequest(payload []byte) (BrowserCookieProfileRequ
 		case 1:
 			text, err := consumeStringValue(wireType, value)
 			result.ProfileID = text
+			return err
+		case 2:
+			text, err := consumeStringValue(wireType, value)
+			result.Format = text
 			return err
 		default:
 			return nil

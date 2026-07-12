@@ -31,6 +31,23 @@ type CookieInfo struct {
 	SameSite string  `json:"sameSite"`
 }
 
+// browserCookieJSON is compatible with the cookie array exported by browser
+// extensions. The optional fields are pointers so that session cookies can
+// keep the same shape as the source format (without an expirationDate).
+type browserCookieJSON struct {
+	Domain         string   `json:"domain"`
+	ExpirationDate *float64 `json:"expirationDate,omitempty"`
+	HostOnly       *bool    `json:"hostOnly,omitempty"`
+	HttpOnly       bool     `json:"httpOnly"`
+	Name           string   `json:"name"`
+	Path           string   `json:"path"`
+	SameSite       *string  `json:"sameSite"`
+	Secure         bool     `json:"secure"`
+	Session        bool     `json:"session"`
+	StoreID        *string  `json:"storeId"`
+	Value          string   `json:"value"`
+}
+
 type CookieImportResult struct {
 	Imported int `json:"imported"`
 	Skipped  int `json:"skipped"`
@@ -376,13 +393,95 @@ func parseNetscapeCookies(text string) ([]CookieInfo, int, error) {
 	return cookies, skipped, nil
 }
 
-// BrowserImportCookies 导入 Netscape 格式 Cookie 文本
+func parseBrowserCookieJSON(text string) ([]CookieInfo, int, error) {
+	var source []browserCookieJSON
+	if err := json.Unmarshal([]byte(text), &source); err != nil {
+		var wrapper struct {
+			Cookies []browserCookieJSON `json:"cookies"`
+		}
+		if wrapperErr := json.Unmarshal([]byte(text), &wrapper); wrapperErr == nil && wrapper.Cookies != nil {
+			source = wrapper.Cookies
+		} else {
+			return nil, 0, fmt.Errorf("JSON Cookie 解析失败: %w", err)
+		}
+	}
+
+	cookies := make([]CookieInfo, 0, len(source))
+	skipped := 0
+	for _, item := range source {
+		domain := strings.TrimSpace(item.Domain)
+		name := strings.TrimSpace(item.Name)
+		if domain == "" || name == "" {
+			skipped++
+			continue
+		}
+
+		if item.HostOnly != nil {
+			if *item.HostOnly {
+				domain = strings.TrimPrefix(domain, ".")
+			} else if !strings.HasPrefix(domain, ".") {
+				domain = "." + domain
+			}
+		}
+
+		sameSite, err := normalizeCookieSameSite(item.SameSite)
+		if err != nil {
+			skipped++
+			continue
+		}
+
+		expires := float64(0)
+		if !item.Session && item.ExpirationDate != nil {
+			expires = *item.ExpirationDate
+		}
+		cookies = append(cookies, CookieInfo{
+			Name:     name,
+			Value:    item.Value,
+			Domain:   domain,
+			Path:     strings.TrimSpace(item.Path),
+			Expires:  expires,
+			HttpOnly: item.HttpOnly,
+			Secure:   item.Secure,
+			SameSite: sameSite,
+		})
+		if cookies[len(cookies)-1].Path == "" {
+			cookies[len(cookies)-1].Path = "/"
+		}
+	}
+	return cookies, skipped, nil
+}
+
+func normalizeCookieSameSite(value *string) (string, error) {
+	if value == nil || strings.TrimSpace(*value) == "" {
+		return "", nil
+	}
+	switch strings.ToLower(strings.TrimSpace(*value)) {
+	case "lax":
+		return "Lax", nil
+	case "strict":
+		return "Strict", nil
+	case "none", "no_restriction":
+		return "None", nil
+	default:
+		return "", fmt.Errorf("不支持的 SameSite 值 %q", *value)
+	}
+}
+
+func parseBrowserCookies(text string) ([]CookieInfo, int, error) {
+	trimmed := strings.TrimSpace(text)
+	if strings.HasPrefix(trimmed, "[") || strings.HasPrefix(trimmed, "{") {
+		return parseBrowserCookieJSON(trimmed)
+	}
+	return parseNetscapeCookies(text)
+}
+
+// BrowserImportCookies 导入 Netscape 或浏览器扩展 JSON 格式 Cookie 文本
 func (a *App) BrowserImportCookies(profileId string, content string) (CookieImportResult, error) {
 	debugPort, err := a.getDebugPort(profileId)
 	if err != nil {
 		return CookieImportResult{}, err
 	}
-	cookies, skipped, err := parseNetscapeCookies(content)
+	cookies, skipped, err := parseBrowserCookies(content)
 	if err != nil {
 		return CookieImportResult{}, err
 	}
@@ -394,11 +493,15 @@ func (a *App) BrowserImportCookies(profileId string, content string) (CookieImpo
 	now := float64(time.Now().Unix())
 	for _, c := range cookies {
 		item := map[string]any{
-			"name":   c.Name,
-			"value":  c.Value,
-			"domain": c.Domain,
-			"path":   c.Path,
-			"secure": c.Secure,
+			"name":     c.Name,
+			"value":    c.Value,
+			"domain":   c.Domain,
+			"path":     c.Path,
+			"secure":   c.Secure,
+			"httpOnly": c.HttpOnly,
+		}
+		if c.SameSite != "" {
+			item["sameSite"] = c.SameSite
 		}
 		if c.Expires > now {
 			item["expires"] = c.Expires
@@ -411,6 +514,57 @@ func (a *App) BrowserImportCookies(profileId string, content string) (CookieImpo
 	}
 	a.emitBrowserCookiesUpdated(profileId)
 	return CookieImportResult{Imported: len(payload), Skipped: skipped}, nil
+}
+
+func exportBrowserCookiesJSON(cookies []CookieInfo) (string, error) {
+	items := make([]browserCookieJSON, 0, len(cookies))
+	for _, cookie := range cookies {
+		item := browserCookieJSON{
+			Domain:   cookie.Domain,
+			HostOnly: boolPtr(!strings.HasPrefix(cookie.Domain, ".")),
+			HttpOnly: cookie.HttpOnly,
+			Name:     cookie.Name,
+			Path:     cookie.Path,
+			Secure:   cookie.Secure,
+			Session:  cookie.Expires <= 0,
+			StoreID:  nil,
+			Value:    cookie.Value,
+		}
+		if item.Path == "" {
+			item.Path = "/"
+		}
+		if cookie.Expires > 0 {
+			expirationDate := cookie.Expires
+			item.ExpirationDate = &expirationDate
+		}
+		if sameSite := browserCookieJSONSameSite(cookie.SameSite); sameSite != "" {
+			item.SameSite = &sameSite
+		}
+		items = append(items, item)
+	}
+
+	data, err := json.MarshalIndent(items, "", "    ")
+	if err != nil {
+		return "", fmt.Errorf("JSON Cookie 序列化失败: %w", err)
+	}
+	return string(data) + "\n", nil
+}
+
+func boolPtr(value bool) *bool {
+	return &value
+}
+
+func browserCookieJSONSameSite(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "lax":
+		return "lax"
+	case "strict":
+		return "strict"
+	case "none", "no_restriction":
+		return "no_restriction"
+	default:
+		return ""
+	}
 }
 
 // BrowserExportCookies 导出 Netscape 格式 Cookie 字符串
@@ -441,6 +595,15 @@ func (a *App) BrowserExportCookies(profileId string) (string, error) {
 			c.Domain, includeSubdomains, c.Path, secure, expires, c.Name, c.Value))
 	}
 	return sb.String(), nil
+}
+
+// BrowserExportCookiesJSON 导出浏览器扩展兼容的 JSON Cookie 数组。
+func (a *App) BrowserExportCookiesJSON(profileId string) (string, error) {
+	cookies, err := a.BrowserGetCookies(profileId)
+	if err != nil {
+		return "", err
+	}
+	return exportBrowserCookiesJSON(cookies)
 }
 
 func (a *App) ensureCookieExportAllowedBySync() error {

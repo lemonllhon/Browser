@@ -19,6 +19,7 @@
 
 - `frontend/src/modules/browser/pages/RpaDesignerPage.tsx`
 - `selectorWriteTargetsForNode(node)`：当前节点可写入的选择器目标。
+- `selectorAdapterInsightForNode(node, result, targets)`：根据当前节点和拾取结果生成推荐写入目标、可用动作和风险提示。
 - `SelectorClickElementPanel`：点击元素节点专属拾取面板。
 - `SelectorListCapturePanel`：获取内容节点的列表采集面板。
 - `dynamicCaptureSelectorWriteTargets(node)`：获取内容节点的动态规格/价格采集写入目标。
@@ -59,6 +60,7 @@
 
 | 日期 | 项目 | 关联节点 | 验收结论 | 备注 |
 | --- | --- | --- | --- | --- |
+| 2026-07-02 | 节点与元素选择器互动建议层 | 元素选择器 / 通用回填入口 / 点击元素 / 获取内容 / 动态采集 / 属性值 / 表单 / 滚动 / 条件 / 循环 / 链接 / iframe / 上传 / 资源 / 按键 / 截图 | 自验通过 | 在通用回填面板新增“节点适配建议”，会基于当前选中节点、拾取结果、列表模式、可点击代理、表单元信息、滚动元信息、链接/资源/iframe/上传候选、稳定性、frame/shadow 路径等生成推荐写入目标、可执行动作和风险提示；写入字段会跟随推荐目标自动切换，但用户仍可手动改选；适合淘宝/电商场景中减少把商品卡片、详情链接、价格区域、规格按钮、滚动容器误回填到错误字段。已通过 `npm run build`。 |
 | 2026-07-02 | Designer 长流程日志膨胀与无响应修复 | Designer Runner / 运行日志 / 获取内容 `get-text captureMode=dynamic` | 自验通过，等待用户发布新版后真实回归 | 基于最新运行 `designer-run-1782961741180-asyt5t` 复盘：流程跑满 10 分钟后取消，`result_json` 达到 543MB，Trace-Browser 进程内存约 12GB，导致界面无响应；根因是每个步骤日志都重复写入约 4.85MB 的 `input.variables`，并在动态采集/插入节点输出完整 `variable:__table/__detailResults/__clickTargetPools`，同时 `get-text dynamic` 多个商品仍消耗 33-56 秒。已改为步骤日志摘要化：`variables`、`variable:*`、`rows/skus/clickTargets/table/detailResults` 只保存 count、key、少量 sample，完整数据继续写入 Designer Storage；`result_json` 顶层 variables 也改为摘要，避免最终事件再次推送大对象；详情循环内的动态 SKU 默认启用长流程预算保护，单商品动态采集默认约 18 秒运行预算、22 秒命令上限，并加快连续无变化组合的等待。已通过 `go test ./backend/...`、`npm run build`、`git diff --check`。 |
 | 2026-07-02 | 真实淘宝详情循环长流程稳定性增强 | 点击元素 `event-click loop-targets` / 切换标签页 `switch-tab` / 获取内容 `get-text detail-fields/dynamic` / CDP Runner | 自验通过，等待用户发布新版后真实回归 | 基于最新真实淘宝运行 `designer-run-1782958345663-df16u7` 复盘：对象池已能收集 100 个详情目标，颜色/尺码/价格已能进入 SKU 行，但详情循环每个对象因先等新标签 target 再等页面 complete 接近 30 秒，详情字段可选项会等待 15 秒，动态 SKU 在价格不变化时每个组合等待 3 秒，最终 120 秒运行上限下只完成 3/100 个对象且未到导出。已改为对象池存在详情 URL 时 `loop-targets` 默认直接新开 URL，不再依赖滚动后旧元素坐标点击；新标签 target 等待与详情页可用等待拆分并默认短等，`switch-tab last-detail-target` 只等页面 interactive 后交给字段节点精确等待；详情字段非必填项默认短等待，避免“分类”等缺失字段拖满超时；动态规格新增连续超时后的自适应变化等待和组合内短等待；`Execution context was destroyed` 等瞬时导航错误会刷新 target 后重试一次；长详情循环默认运行超时提升到 10 分钟，旧 120 秒默认长流程会自动扩展。已通过 `go test ./backend/...`、`npm run build`、`git diff --check`。 |
 | 2026-07-02 | 真实淘宝 SKU 尺码/价格与详情循环修复 | 获取内容 `get-text captureMode=dynamic` / 点击元素 `event-click loop-targets` / 导出数据 `export-data` / 元素选择器 | 自验通过，等待用户发布新版后真实回归 | 基于最新真实淘宝运行 `designer-run-1782949528235-06pfpy` 复盘：动态规格把“尺寸”误套到颜色组，导致尺码缺失且出现 `尺寸=颜色/颜色选项`；详情页关闭后循环点击继续使用已关闭详情 target，后续对象池全部 `websocket: bad handshake` 跳过；导出内容已生成但浏览器默认下载因 stale target 失败。已将动态规格预览和真实运行接入同一套 SKU 分组辅助逻辑：去掉 `skuValueWrap/valueWrap` 等内层容器作为组根，按“颜色/颜色分类”和“尺寸/尺码/规格/size”同义词匹配外层规格容器，过滤 label/title 节点，点击 `valueItem/button/a/role=button` 等真实可点击容器；价格字段后处理会把“平台加补后￥36.45优惠前￥42.6”清洗为当前价并保留 `__raw价格`；普通 `captureMode=text` 不再被默认空 `dynamicCapture` 误判为动态采集；元素选择器新增“新增颜色分类规格组”“新增尺码/尺寸规格组”写入入口，普通新增会按拾取文本推断组名和值属性；`loop-targets` 每轮优先恢复来源列表 target，避免关闭详情页后继续操作 stale target；`export-data` 浏览器默认下载失败时回退写入工作流下载目录并记录 warning。已通过 `go test ./backend/...`、`npm run build`、`git diff --check`。 |

@@ -1,4 +1,4 @@
-import type { BrowserProfile, BrowserProfileInput, BrowserTab, BrowserSettings, BrowserCore, BrowserCoreInput, BrowserCoreValidateResult, BrowserProxy, BrowserCoreExtended, BrowserExtension, BrowserExtensionAssignInput, BrowserExtensionAutoBindInput, BrowserExtensionBinding, BrowserExtensionImportInput, BrowserExtensionImportResult, BrowserExtensionStoreDetailResult, BrowserExtensionStoreItem, BrowserExtensionStoreSearchResult, BrowserExtensionSyncDataInput, BrowserExtensionUnassignInput, CookieInfo, CookieImportResult, SnapshotInfo, BrowserBookmark, BrowserStartURL, BrowserGroup, BrowserGroupInput, BrowserGroupWithCount, ProxyIPHealthResult, DefaultContentRule, WindowSyncActionResult, WindowSyncBatchInputDifferentItem, WindowSyncBatchInputResult, WindowSyncCandidate, WindowSyncLayoutSettings, WindowSyncSettings, WindowSyncStartInput, WindowSyncState } from './types'
+import type { BrowserProfile, BrowserProfileInput, BrowserTab, BrowserSettings, BrowserCore, BrowserCoreInput, BrowserCoreValidateResult, BrowserProxy, BrowserCoreExtended, BrowserExtension, BrowserExtensionAssignInput, BrowserExtensionAutoBindInput, BrowserExtensionBinding, BrowserExtensionImportInput, BrowserExtensionImportResult, BrowserExtensionStoreDetailResult, BrowserExtensionStoreItem, BrowserExtensionStoreSearchResult, BrowserExtensionSyncDataInput, BrowserExtensionUnassignInput, CookieExportFormat, CookieInfo, CookieImportResult, SnapshotInfo, BrowserBookmark, BrowserStartURL, BrowserGroup, BrowserGroupInput, BrowserGroupWithCount, ProxyIPHealthResult, DefaultContentRule, WindowSyncActionResult, WindowSyncBatchInputDifferentItem, WindowSyncBatchInputResult, WindowSyncCandidate, WindowSyncLayoutSettings, WindowSyncSettings, WindowSyncStartInput, WindowSyncState } from './types'
 import {
   applyWindowSyncLayout as applyWindowSyncLayoutProto,
   batchRemoveBrowserProfileTags as batchRemoveBrowserProfileTagsProto,
@@ -656,8 +656,8 @@ export async function clearBrowserCookies(profileId: string): Promise<boolean> {
   return await clearBrowserCookiesProto(profileId)
 }
 
-export async function exportBrowserCookies(profileId: string): Promise<string> {
-  return await exportBrowserCookiesProto(profileId)
+export async function exportBrowserCookies(profileId: string, format: CookieExportFormat = 'netscape'): Promise<string> {
+  return await exportBrowserCookiesProto(profileId, format)
 }
 
 export async function importBrowserCookies(profileId: string, content: string): Promise<CookieImportResult> {

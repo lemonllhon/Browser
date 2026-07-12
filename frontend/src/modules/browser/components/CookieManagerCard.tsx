@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Copy, Download, Eye, RefreshCw, Trash2, Upload } from 'lucide-react'
+import { Copy, Download, Eye, FileJson, RefreshCw, Trash2, Upload } from 'lucide-react'
 import { Badge, Button, Card, Input, Modal, Table, Textarea, toast } from '../../../shared/components'
 import type { TableColumn } from '../../../shared/components/Table'
-import type { CookieInfo } from '../types'
-import { clearBrowserCookies, exportBrowserCookies, fetchBrowserCookies, importBrowserCookies } from '../api'
-import { resolveActionErrorMessage } from '../utils/actionErrors'
+import type { CookieExportFormat, CookieInfo } from '../types'
+import { clearBrowserCookies, exportBrowserCookies, fetchBrowserCookies } from '../api'
 import { onRuntimeEvent } from '../../../shared/backend/runtime'
+import { CookieImportModal } from './CookieImportModal'
 
 interface Props {
   profileId: string
@@ -32,8 +32,6 @@ export function CookieManagerCard({ profileId, profileName, running, ready, canE
   const [clearing, setClearing] = useState(false)
   const [showConfirm, setShowConfirm] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
-  const [importText, setImportText] = useState('')
-  const [importing, setImporting] = useState(false)
   const [selectedCookie, setSelectedCookie] = useState<CookieInfo | null>(null)
 
   const loadCookies = async () => {
@@ -89,45 +87,26 @@ export function CookieManagerCard({ profileId, profileName, running, ready, canE
     }
   }
 
-  const handleExport = async () => {
+  const handleExport = async (format: CookieExportFormat) => {
     if (!canExportCookies) {
       toast.warning(exportDisabledReason || '当前账号或设备未开通实例流转分享权限，无法导出 Cookie')
       return
     }
     try {
-      const content = await exportBrowserCookies(profileId)
+      const content = await exportBrowserCookies(profileId, format)
       const date = new Date().toISOString().slice(0, 10)
-      const filename = `cookies_${profileName}_${date}.txt`
-      const blob = new Blob([content], { type: 'text/plain' })
+      const extension = format === 'json' ? 'json' : 'txt'
+      const blob = new Blob([content], { type: format === 'json' ? 'application/json' : 'text/plain' })
+      const filename = `cookies_${profileName}_${date}.${extension}`
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
       a.download = filename
       a.click()
       URL.revokeObjectURL(url)
-      toast.success('Cookie 已导出')
+      toast.success(`Cookie 已导出（${format === 'json' ? 'JSON' : 'Netscape'}）`)
     } catch {
       toast.error('导出 Cookie 失败')
-    }
-  }
-
-  const handleImport = async () => {
-    const content = importText.trim()
-    if (!content) {
-      toast.error('请粘贴 Netscape Cookie 内容')
-      return
-    }
-    setImporting(true)
-    try {
-      const result = await importBrowserCookies(profileId, content)
-      toast.success(`Cookie 已导入：成功 ${result.imported}${result.skipped ? `，跳过 ${result.skipped}` : ''}`)
-      setImportOpen(false)
-      setImportText('')
-      await loadCookies()
-    } catch (error: unknown) {
-      toast.error(resolveActionErrorMessage(error, '导入 Cookie 失败'))
-    } finally {
-      setImporting(false)
     }
   }
 
@@ -215,12 +194,22 @@ export function CookieManagerCard({ profileId, profileName, running, ready, canE
               <Button
                 size="sm"
                 variant="ghost"
-                onClick={handleExport}
+                onClick={() => void handleExport('netscape')}
                 disabled={!canExportCookies}
                 title={!canExportCookies ? exportDisabledReason : '导出 Netscape'}
               >
                 <Download className="w-4 h-4" />
                 导出 Netscape
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => void handleExport('json')}
+                disabled={!canExportCookies}
+                title={!canExportCookies ? exportDisabledReason : '导出 JSON'}
+              >
+                <FileJson className="w-4 h-4" />
+                导出 JSON
               </Button>
               <Button size="sm" variant="ghost" onClick={() => setImportOpen(true)}>
                 <Upload className="w-4 h-4" />
@@ -252,28 +241,12 @@ export function CookieManagerCard({ profileId, profileName, running, ready, canE
             onRowClick={record => setSelectedCookie(record)}
           />
 
-          <Modal
+          <CookieImportModal
             open={importOpen}
+            profileId={profileId}
             onClose={() => setImportOpen(false)}
-            title="导入 Cookie"
-            width="640px"
-            footer={
-              <>
-                <Button variant="secondary" onClick={() => setImportOpen(false)} disabled={importing}>取消</Button>
-                <Button onClick={handleImport} loading={importing}>导入</Button>
-              </>
-            }
-          >
-            <div className="space-y-3">
-              <p className="text-sm text-[var(--color-text-muted)]">粘贴 Netscape 格式 Cookie 文本，每行包含 domain、flag、path、secure、expires、name、value。</p>
-              <Textarea
-                value={importText}
-                onChange={e => setImportText(e.target.value)}
-                rows={12}
-                placeholder={'# Netscape HTTP Cookie File\n.example.com\tTRUE\t/\tFALSE\t0\tsession\tabc123'}
-              />
-            </div>
-          </Modal>
+            onImported={loadCookies}
+          />
 
           <Modal
             open={!!selectedCookie}

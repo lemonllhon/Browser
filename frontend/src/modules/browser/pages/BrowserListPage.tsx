@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Edit2, Star, Trash2 } from 'lucide-react'
-import { Badge, Button, Card, Table } from '../../../shared/components'
+import { Badge, Button, Card, Table, toast } from '../../../shared/components'
 import type { SortOrder, TableColumn } from '../../../shared/components/Table'
 import type { BrowserCore, BrowserProfile } from '../types'
 import { KeywordsModal } from '../components/KeywordsModal'
+import { CookieTransferModal } from '../components/CookieTransferModal'
 import { BrowserListHeaderPanel } from '../components/browser-list/BrowserListHeaderPanel'
 import { BrowserListSettingsModal } from '../components/browser-list/BrowserListSettingsModal'
 import { BrowserCoreEditModal } from '../components/browser-list/BrowserCoreEditModal'
@@ -172,6 +173,7 @@ export function BrowserListPage() {
   const [sortColumn, setSortColumn] = useState<string>()
   const [sortOrder, setSortOrder] = useState<SortOrder>()
   const [reservedRuntimeMarkers, setReservedRuntimeMarkers] = useState<Record<string, number>>({})
+  const [cookieTransferTarget, setCookieTransferTarget] = useState<BrowserProfile | null>(null)
 
   const setPageSize = useCallback((nextPageSize: number) => {
     const normalized = normalizeBrowserListPageSize(nextPageSize)
@@ -186,6 +188,14 @@ export function BrowserListPage() {
 
   const openKwModal = (profile: BrowserProfile) => setKwModal({ open: true, profile })
   const closeKwModal = () => setKwModal({ open: false, profile: null })
+
+  const openCookieTransfer = (profile: BrowserProfile) => {
+    if (!profile.running || !profile.debugReady) {
+      toast.warning('实例运行且调试接口就绪后才能导入 Cookie')
+      return
+    }
+    setCookieTransferTarget(profile)
+  }
 
   const {
     profiles,
@@ -376,14 +386,12 @@ export function BrowserListPage() {
     closeProxyError,
     isProfileSwitchingProxy,
     isProfilePinning,
-    isProfileExportingCookies,
     isProfileClearingCookies,
     handleStart,
     handleStop,
     handleRestart,
     handleSwitchProxyNow,
     handlePinCenter,
-    handleExportCookies,
     handleConfirmClearCookies,
   } = useBrowserProfileRuntimeActions({
     profiles,
@@ -397,6 +405,8 @@ export function BrowserListPage() {
 
   const isProfileBusy = (profileId: string) => isProfileStarting(profileId) || isProfileStopping(profileId) || isProfileSwitchingProxy(profileId) || isProfilePinning(profileId)
   const isWindowSyncMaster = (profileId: string) => !!windowSyncState?.active && windowSyncState.masterProfileId === profileId
+  const cookieExportBlockedBySharePermission = Boolean(cloudSyncSession?.authorized && !profileTransferShareAllowed)
+  const cookieExportDisabledReason = '当前账号或设备未开通实例流转分享权限，无法导出 Cookie'
 
   const getProfileStatus = (profile: BrowserProfile) => (
     resolveProfileStatus(profile.running, profile.debugReady, isProfileStarting(profile.profileId), isProfileStopping(profile.profileId))
@@ -648,17 +658,11 @@ export function BrowserListPage() {
         const isStopping = isProfileStopping(record.profileId)
         const isSwitchingProxy = isProfileSwitchingProxy(record.profileId)
         const isPinning = isProfilePinning(record.profileId)
-        const isExportingCookies = isProfileExportingCookies(record.profileId)
         const isClearingCookies = isProfileClearingCookies(record.profileId)
         const isBusy = isProfileBusy(record.profileId)
         const isSyncMaster = isWindowSyncMaster(record.profileId)
         const disabledBySync = isSyncMaster
-        const cookieExportBlockedBySharePermission = Boolean(cloudSyncSession?.authorized && !profileTransferShareAllowed)
-        const canExportCookies = record.running && record.debugReady && !cookieExportBlockedBySharePermission
         const canClearCookies = !record.running || record.debugReady
-        const exportCookieTitle = cookieExportBlockedBySharePermission
-          ? '当前账号或设备未开通实例流转分享权限，无法导出 Cookie'
-          : getCookieActionTitle(record, 'export')
 
         return (
           <BrowserProfileActions
@@ -669,14 +673,11 @@ export function BrowserListPage() {
             isStopping={isStopping}
             isSwitchingProxy={isSwitchingProxy}
             isPinning={isPinning}
-            isExportingCookies={isExportingCookies}
             isClearingCookies={isClearingCookies}
             isBusy={isBusy}
-            canExportCookies={canExportCookies}
             canClearCookies={canClearCookies}
             showKeywordsAction={showKeywords}
             preferredMarkerIndex={getVisibleInstanceMarkerIndex(record.profileId)}
-            exportCookieTitle={exportCookieTitle}
             clearCookieTitle={getCookieActionTitle(record, 'clear')}
             onStart={handleStartWithReservedMarker}
             onStop={handleStopWithReleasedMarker}
@@ -684,7 +685,7 @@ export function BrowserListPage() {
             onPinCenter={handlePinCenter}
             onRestart={handleRestart}
             onOpenKeywords={openKwModal}
-            onExportCookies={handleExportCookies}
+            onCookieTransfer={openCookieTransfer}
             onClearCookies={setCookieClearTarget}
             onCopy={openCopyModal}
             onDelete={handleDelete}
@@ -802,17 +803,11 @@ export function BrowserListPage() {
                 const isStopping = isProfileStopping(record.profileId)
                 const isSwitchingProxy = isProfileSwitchingProxy(record.profileId)
                 const isPinning = isProfilePinning(record.profileId)
-                const isExportingCookies = isProfileExportingCookies(record.profileId)
                 const isClearingCookies = isProfileClearingCookies(record.profileId)
                 const isBusy = isProfileBusy(record.profileId)
                 const isSyncMaster = isWindowSyncMaster(record.profileId)
                 const disabledBySync = isSyncMaster
-                const cookieExportBlockedBySharePermission = Boolean(cloudSyncSession?.authorized && !profileTransferShareAllowed)
-                const canExportCookies = record.running && record.debugReady && !cookieExportBlockedBySharePermission
                 const canClearCookies = !record.running || record.debugReady
-                const exportCookieTitle = cookieExportBlockedBySharePermission
-                  ? '当前账号或设备未开通实例流转分享权限，无法导出 Cookie'
-                  : getCookieActionTitle(record, 'export')
 
                 return (
                   <div
@@ -874,14 +869,11 @@ export function BrowserListPage() {
                         isStopping={isStopping}
                         isSwitchingProxy={isSwitchingProxy}
                         isPinning={isPinning}
-                        isExportingCookies={isExportingCookies}
                         isClearingCookies={isClearingCookies}
                         isBusy={isBusy}
-                        canExportCookies={canExportCookies}
                         canClearCookies={canClearCookies}
                         showKeywordsAction={showKeywords}
                         preferredMarkerIndex={getVisibleInstanceMarkerIndex(record.profileId)}
-                        exportCookieTitle={exportCookieTitle}
                         clearCookieTitle={getCookieActionTitle(record, 'clear')}
                         onStart={handleStartWithReservedMarker}
                         onStop={handleStopWithReleasedMarker}
@@ -889,7 +881,7 @@ export function BrowserListPage() {
                         onPinCenter={handlePinCenter}
                         onRestart={handleRestart}
                         onOpenKeywords={openKwModal}
-                        onExportCookies={handleExportCookies}
+                        onCookieTransfer={openCookieTransfer}
                         onClearCookies={setCookieClearTarget}
                         onCopy={openCopyModal}
                         onDelete={handleDelete}
@@ -1079,6 +1071,16 @@ export function BrowserListPage() {
         selectedCount={selectedIds.size}
         onCloseBatchDelete={() => setBatchDeleteConfirmOpen(false)}
         onConfirmBatchDelete={handleConfirmBatchDelete}
+      />
+
+      <CookieTransferModal
+        open={!!cookieTransferTarget}
+        profileId={cookieTransferTarget?.profileId || ''}
+        profileName={cookieTransferTarget?.profileName || ''}
+        canExportCookies={!cookieExportBlockedBySharePermission}
+        exportDisabledReason={cookieExportDisabledReason}
+        onClose={() => setCookieTransferTarget(null)}
+        onImported={async () => { await loadProfiles({ silent: true, syncRuntimeState: true }) }}
       />
 
       {/* 关键字弹窗 */}

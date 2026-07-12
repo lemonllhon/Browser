@@ -276,6 +276,8 @@ export interface CookieImportResult {
   skipped: number
 }
 
+export type CookieExportFormat = 'netscape' | 'json'
+
 export interface SnapshotInfo {
   snapshotId: string
   profileId: string

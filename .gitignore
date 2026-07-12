@@ -77,6 +77,7 @@ docs/*
 !docs/cpu-gpu-multiwindow-optimization-plan.md
 !docs/macos-release-process.md
 !docs/rpa-element-selector-node-adaptation-plan.md
+!docs/fingerprint-browser-instance-parameters.md
 DEPLOYMENT_GUIDE.md
 plan.md
 pic/
