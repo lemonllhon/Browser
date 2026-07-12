@@ -7,7 +7,7 @@ interface ThemeSwitcherProps {
 }
 
 const themePreview: Record<ThemeType, { bg: string; sidebar: string; accent: string }> = {
-  dark: { bg: '#0c0c0e', sidebar: '#18181b', accent: '#fafafa' },
+  dark: { bg: '#0c0c0e', sidebar: '#18181b', accent: '#5f6fb5' },
   light: { bg: '#f8fafc', sidebar: '#ffffff', accent: '#1e293b' },
   cream: { bg: '#faf7f2', sidebar: '#fffdf8', accent: '#8b7355' },
   mint: { bg: '#f1f7ed', sidebar: '#fbfff8', accent: '#3f7f45' },

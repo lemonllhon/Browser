@@ -593,7 +593,7 @@ export function FingerprintPanel({ value, onChange }: FingerprintPanelProps) {
           <button
             type="button"
             onClick={handleAutoHardware}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs transition-opacity shrink-0 ${config.autoHardware ? 'bg-emerald-600 text-white' : 'bg-[var(--color-bg-secondary)] text-[var(--color-text-secondary)] border border-[var(--color-border)] hover:bg-[var(--color-bg-hover)]'}`}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs transition-colors shrink-0 ${config.autoHardware ? 'bg-[var(--color-accent-muted)] text-[var(--color-accent)] border border-[var(--color-accent)]/40' : 'bg-[var(--color-bg-secondary)] text-[var(--color-text-secondary)] border border-[var(--color-border)] hover:bg-[var(--color-bg-hover)]'}`}
           >
             <RefreshCw className="w-3.5 h-3.5" />
             {config.autoHardware ? '已启用自动随机' : '启用自动随机'}
@@ -602,7 +602,7 @@ export function FingerprintPanel({ value, onChange }: FingerprintPanelProps) {
       </div>
 
       {config.autoHardware && (
-        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+        <div className="rounded-lg border border-[var(--color-success)]/35 bg-[var(--color-success)]/10 px-3 py-2 text-xs text-[var(--color-success)]">
           当前使用自动随机硬件画像预设：保存后，浏览器每次重新启动都会重新生成指纹种子、浏览器品牌、系统、屏幕、CPU、内存、WebGL、噪声、WebRTC、媒体设备和字体。语言与时区保持当前设置。
         </div>
       )}

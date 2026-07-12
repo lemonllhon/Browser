@@ -14,11 +14,12 @@
   --color-text-primary: #fafafa;
   --color-text-secondary: #a1a1aa;
   --color-text-muted: #71717a;
-  --color-text-inverse: #18181b;
+  --color-text-inverse: #f8fafc;
 
-  --color-accent: #fafafa;
-  --color-accent-hover: #e4e4e7;
-  --color-accent-muted: #27272a;
+  /* 低饱和蓝灰强调色，避免主按钮在深色背景上出现白块跳变 */
+  --color-accent: #5f6fb5;
+  --color-accent-hover: #7181c7;
+  --color-accent-muted: #272d46;
 
   --color-success: #4ade80;
   --color-warning: #fbbf24;
