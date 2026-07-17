@@ -403,7 +403,7 @@ func isLegacyDefaultLogPath(path string) bool {
 func defaultFingerprintPlatformForOS(goos string) string {
 	switch strings.ToLower(strings.TrimSpace(goos)) {
 	case "darwin":
-		return "mac"
+		return "macos"
 	case "linux":
 		return "linux"
 	case "windows":
@@ -439,7 +439,7 @@ func DefaultConfig() *Config {
 		},
 		Browser: BrowserConfig{
 			UserDataRoot:           "data",
-			DefaultFingerprintArgs: []string{"--fingerprint-brand=Chrome", "--fingerprint-platform=" + defaultFingerprintPlatformForOS(goruntime.GOOS)},
+			DefaultFingerprintArgs: []string{"--fingerprint-brand=chrome", "--fingerprint-platform=" + defaultFingerprintPlatformForOS(goruntime.GOOS)},
 			DefaultLaunchArgs:      []string{"--disable-sync", "--no-first-run"},
 			DefaultProxy:           "",
 			StartReadyTimeoutMs:    3000,

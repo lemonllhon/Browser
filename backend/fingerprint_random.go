@@ -9,6 +9,33 @@ import (
 
 const autoHardwareFingerprintArg = "--fingerprint-auto-hardware"
 
+func validateFingerprintArgsForLaunch(args []string) error {
+	platformArgPresent := false
+	platform := ""
+	hasPlatformVersion := false
+	hasProfileReport := false
+
+	for _, item := range parseFingerprintArgs(args) {
+		switch item.key {
+		case "--fingerprint-platform":
+			platformArgPresent = true
+			platform = normalizeFingerprintPlatform(item.val)
+		case "--fingerprint-platform-version":
+			hasPlatformVersion = true
+		case "--fingerprint-profile-report":
+			hasProfileReport = true
+		}
+	}
+
+	if platformArgPresent && platform != "windows" && platform != "macos" && platform != "linux" {
+		return fmt.Errorf("--fingerprint-platform 必须是 windows、macos 或 linux")
+	}
+	if (hasPlatformVersion || hasProfileReport) && (!platformArgPresent || platform == "") {
+		return fmt.Errorf("使用 --fingerprint-platform-version 或 --fingerprint-profile-report 时必须同时设置有效的 --fingerprint-platform")
+	}
+	return nil
+}
+
 type fingerprintArg struct {
 	raw string
 	key string
@@ -19,6 +46,7 @@ func regenerateFingerprintArgsFromConfig(args []string) []string {
 	parsed := parseFingerprintArgs(args)
 	autoHardware := false
 	lang := ""
+	platform := ""
 	out := make([]string, 0, len(args)+16)
 	existing := make(map[string]struct{})
 
@@ -33,6 +61,9 @@ func regenerateFingerprintArgsFromConfig(args []string) []string {
 		if item.key == "--lang" {
 			lang = strings.TrimSpace(item.val)
 		}
+		if item.key == "--fingerprint-platform" {
+			platform = normalizeFingerprintPlatform(item.val)
+		}
 		out = append(out, item.raw)
 		if item.key != "" {
 			existing[item.key] = struct{}{}
@@ -43,7 +74,7 @@ func regenerateFingerprintArgsFromConfig(args []string) []string {
 		return append(out, randomFingerprintSeedArg())
 	}
 
-	for _, arg := range randomHardwareFingerprintArgs(lang) {
+	for _, arg := range randomHardwareFingerprintArgs(lang, platform) {
 		key := fingerprintArgKey(arg)
 		if key == "" {
 			continue
@@ -61,6 +92,7 @@ func resolveFingerprintArgsForLaunch(args []string) []string {
 	parsed := parseFingerprintArgs(args)
 	autoHardware := false
 	lang := ""
+	platform := ""
 	out := make([]string, 0, len(args)+16)
 	existing := make(map[string]struct{})
 
@@ -75,6 +107,9 @@ func resolveFingerprintArgsForLaunch(args []string) []string {
 		if item.key == "--lang" {
 			lang = strings.TrimSpace(item.val)
 		}
+		if item.key == "--fingerprint-platform" {
+			platform = normalizeFingerprintPlatform(item.val)
+		}
 		out = append(out, item.raw)
 		if item.key != "" {
 			existing[item.key] = struct{}{}
@@ -85,7 +120,7 @@ func resolveFingerprintArgsForLaunch(args []string) []string {
 		return out
 	}
 
-	randomized := randomHardwareFingerprintArgs(lang)
+	randomized := randomHardwareFingerprintArgs(lang, platform)
 	for _, arg := range randomized {
 		key := fingerprintArgKey(arg)
 		if key == "" {
@@ -134,16 +169,18 @@ func randomFingerprintSeedArg() string {
 	return fmt.Sprintf("--fingerprint=%d", r.Intn(2147483647)+1)
 }
 
-func randomHardwareFingerprintArgs(lang string) []string {
+func randomHardwareFingerprintArgs(lang string, requestedPlatform ...string) []string {
 	r := rand.New(rand.NewSource(time.Now().UnixNano()))
-	platform := pickString(r, []string{"windows", "windows", "windows", "mac", "linux"})
-	brand := pickString(r, []string{"Chrome", "Chrome", "Edge"})
-	if platform == "mac" {
-		brand = pickString(r, []string{"Chrome", "Safari"})
+	platform := pickString(r, []string{"windows", "windows", "windows", "macos", "linux"})
+	if len(requestedPlatform) > 0 {
+		if normalized := normalizeFingerprintPlatform(requestedPlatform[0]); normalized == "windows" || normalized == "macos" || normalized == "linux" {
+			platform = normalized
+		}
 	}
+	brand := pickString(r, []string{"chrome", "chrome", "edge", "chromium"})
 
 	vendor := pickString(r, []string{"Intel", "Intel", "NVIDIA", "AMD"})
-	if platform == "mac" {
+	if platform == "macos" {
 		vendor = "Apple"
 	} else if platform == "linux" {
 		vendor = pickString(r, []string{"Intel", "AMD"})
@@ -201,17 +238,18 @@ func randomRendererForVendor(r *rand.Rand, vendor string) string {
 }
 
 func colorDepthOptions(platform string) []string {
-	if platform == "mac" {
+	if normalizeFingerprintPlatform(platform) == "macos" {
 		return []string{"24", "30"}
 	}
 	return []string{"24", "24", "32"}
 }
 
 func commonFonts(platform string, lang string) []string {
+	platform = normalizeFingerprintPlatform(platform)
 	normalizedLang := strings.ToLower(strings.TrimSpace(lang))
 	if strings.HasPrefix(normalizedLang, "zh") {
 		switch platform {
-		case "mac":
+		case "macos":
 			return []string{
 				"Arial,Helvetica,PingFang SC,Hiragino Sans GB,STHeiti,Songti SC,Times New Roman",
 				"Arial,Helvetica,PingFang SC,Heiti SC,Kaiti SC,Times New Roman",
@@ -231,7 +269,7 @@ func commonFonts(platform string, lang string) []string {
 
 	if strings.HasPrefix(normalizedLang, "ja") {
 		switch platform {
-		case "mac":
+		case "macos":
 			return []string{
 				"Arial,Helvetica,Hiragino Kaku Gothic ProN,Yu Gothic,Hiragino Mincho ProN,Times New Roman",
 				"Arial,Helvetica,Yu Gothic,Hiragino Sans,Osaka,Times New Roman",
@@ -251,7 +289,7 @@ func commonFonts(platform string, lang string) []string {
 
 	if strings.HasPrefix(normalizedLang, "ko") {
 		switch platform {
-		case "mac":
+		case "macos":
 			return []string{
 				"Arial,Helvetica,Apple SD Gothic Neo,Arial Unicode MS,Times New Roman",
 				"Arial,Helvetica,AppleGothic,Apple SD Gothic Neo,Times New Roman",
@@ -277,7 +315,7 @@ func commonFonts(platform string, lang string) []string {
 	}
 
 	switch platform {
-	case "mac":
+	case "macos":
 		return []string{
 			"Arial,Helvetica,PingFang SC,Hiragino Sans GB,STHeiti,Times New Roman",
 			"Arial,Helvetica,San Francisco,Menlo,Georgia,Times New Roman",
@@ -294,5 +332,14 @@ func commonFonts(platform string, lang string) []string {
 			"Arial,Helvetica,Verdana,Tahoma,Times New Roman,Courier New,Georgia",
 			"Arial,Segoe UI,Calibri,Verdana,Microsoft YaHei,Times New Roman",
 		}
+	}
+}
+
+func normalizeFingerprintPlatform(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "mac", "osx", "darwin":
+		return "macos"
+	default:
+		return strings.ToLower(strings.TrimSpace(value))
 	}
 }

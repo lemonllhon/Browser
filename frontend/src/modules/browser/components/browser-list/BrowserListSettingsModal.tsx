@@ -72,7 +72,7 @@ export function BrowserListSettingsModal({
             value={fingerprintText}
             onChange={e => onFingerprintTextChange(e.target.value)}
             rows={3}
-            placeholder="--fingerprint-brand=Chrome"
+            placeholder="--fingerprint-brand=chrome"
           />
         </FormItem>
         <FormItem label="默认启动参数（每行一个）">

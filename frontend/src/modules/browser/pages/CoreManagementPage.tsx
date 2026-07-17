@@ -831,7 +831,7 @@ export function CoreManagementPage() {
     : downloadProgress?.phase === 'cancelled'
       ? 'bg-[var(--color-text-muted)]'
       : downloadProgress?.phase === 'done'
-        ? 'bg-green-500'
+        ? 'bg-[var(--color-success)]'
         : 'bg-[var(--color-accent)]'
 
   return (
@@ -944,7 +944,7 @@ export function CoreManagementPage() {
               value={settingsForm.defaultFingerprintArgs}
               onChange={e => updateSettingsFormField('defaultFingerprintArgs', e.target.value)}
               rows={4}
-              placeholder="每行一个参数，如 --fingerprint-brand=Chrome"
+              placeholder="每行一个参数，如 --fingerprint-brand=chrome"
             />
           </FormItem>
           <FormItem label="默认启动参数">
@@ -1082,7 +1082,7 @@ export function CoreManagementPage() {
               </div>
 
               {githubError ? (
-                <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-600">
+                <div className="rounded-md border border-[var(--color-error)]/35 bg-[var(--color-error-muted)] px-3 py-2 text-sm text-[var(--color-error)]">
                   {githubError}
                 </div>
               ) : githubLoading ? (

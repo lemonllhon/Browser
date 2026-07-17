@@ -5168,7 +5168,7 @@ function WorkflowListPanel({
                 </button>
                 <button
                   type="button"
-                  className="flex h-5 w-5 items-center justify-center rounded text-red-500 transition-colors hover:bg-red-50 hover:text-red-600"
+                  className="flex h-5 w-5 items-center justify-center rounded text-[var(--color-error)] transition-colors hover:bg-[var(--color-error-muted)] hover:text-[var(--color-error)]"
                   onClick={() => onDelete(workflow)}
                   title="删除"
                   aria-label={`删除 ${workflow.name}`}
@@ -7432,7 +7432,7 @@ function DesignerCanvas({
                   key={`delete-${edge.id}`}
                   type="button"
                   data-rpa-edge-action="true"
-                  className="absolute z-20 flex h-7 w-7 items-center justify-center rounded-full border border-red-200 bg-[var(--color-bg-surface)] text-red-500 shadow-sm hover:bg-red-50"
+                  className="absolute z-20 flex h-7 w-7 items-center justify-center rounded-full border border-[var(--color-error)]/35 bg-[var(--color-bg-surface)] text-[var(--color-error)] shadow-sm hover:bg-[var(--color-error-muted)]"
                   style={{ left: edge.midX - 14, top: edge.midY - 14 }}
                   onClick={event => {
                     event.stopPropagation()
@@ -7530,7 +7530,7 @@ function DesignerCanvas({
                     )}
 
                     {selected ? (
-                      <span className="pointer-events-none absolute -right-2 -top-2 z-20 inline-flex h-6 items-center gap-1 rounded-full border border-[var(--color-accent)] bg-[var(--color-accent)] px-2 text-[10px] font-semibold text-white shadow-md">
+                      <span className="pointer-events-none absolute -right-2 -top-2 z-20 inline-flex h-6 items-center gap-1 rounded-full border border-[var(--color-accent)] bg-[var(--color-accent)] px-2 text-[10px] font-semibold text-[var(--color-accent-foreground)] shadow-md">
                         <CheckCircle2 className="h-3 w-3" />
                         已选
                       </span>
@@ -7557,7 +7557,7 @@ function DesignerCanvas({
                     <span className="flex w-full items-start gap-3">
                       <span className={[
                         'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg',
-                        selected ? 'bg-[var(--color-accent)] text-white' : 'bg-[var(--color-accent-muted)] text-[var(--color-accent)]',
+                        selected ? 'bg-[var(--color-accent)] text-[var(--color-accent-foreground)]' : 'bg-[var(--color-accent-muted)] text-[var(--color-accent)]',
                       ].join(' ')}>
                         <Icon className="h-4 w-4" />
                       </span>
@@ -10411,7 +10411,7 @@ function DynamicCapturePreviewPanel({
       {preview.warnings.length > 0 ? (
         <div className="mt-3 space-y-1">
           {preview.warnings.map(warning => (
-            <div key={warning} className="rounded-md border border-amber-300/50 bg-amber-500/10 px-2 py-1 text-xs text-amber-700 dark:text-amber-200">
+            <div key={warning} className="rounded-md border border-[var(--color-warning)]/35 bg-[var(--color-warning-muted)] px-2 py-1 text-xs text-[var(--color-warning)]">
               {warning}
             </div>
           ))}
@@ -10526,14 +10526,14 @@ function DynamicCapturePageScanPanel({
           ) : null}
         </>
       ) : (
-        <div className="rounded-md border border-amber-300/50 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-200">
+        <div className="rounded-md border border-[var(--color-warning)]/35 bg-[var(--color-warning-muted)] px-3 py-2 text-xs text-[var(--color-warning)]">
           {configToText(scan.error || '扫描当前实例页面失败')}
         </div>
       )}
       {warnings.length > 0 ? (
         <div className="mt-3 space-y-1">
           {warnings.slice(0, 4).map(warning => (
-            <div key={warning} className="rounded-md border border-amber-300/50 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-700 dark:text-amber-200">
+            <div key={warning} className="rounded-md border border-[var(--color-warning)]/35 bg-[var(--color-warning-muted)] px-2 py-1 text-[11px] text-[var(--color-warning)]">
               {warning}
             </div>
           ))}
@@ -20174,7 +20174,7 @@ function SelectorAttributeValuePicker({
               >
                 <span className={[
                   'mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border',
-                  checked ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-white' : 'border-[var(--color-border-default)]',
+                  checked ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-accent-foreground)]' : 'border-[var(--color-border-default)]',
                 ].join(' ')}>
                   {checked ? <CheckCircle2 className="h-3 w-3" /> : null}
                 </span>

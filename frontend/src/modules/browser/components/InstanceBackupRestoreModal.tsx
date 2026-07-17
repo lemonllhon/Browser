@@ -341,7 +341,7 @@ export function InstanceBackupRestoreModal({
           </button>
         </div>
 
-        <div className="rounded-md border border-amber-300/50 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-800">
+        <div className="rounded-md border border-[var(--color-warning)]/35 bg-[var(--color-warning-muted)] px-3 py-2 text-xs leading-5 text-[var(--color-warning)]">
           {cookieNotice}
         </div>
 

@@ -119,6 +119,11 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 
 	logManagedLaunchArgOverrides(log, profileId, "profile.launchArgs", managedProfileArgs)
 	logManagedLaunchArgOverrides(log, profileId, "start.extraLaunchArgs", managedExtraArgs)
+	if err := validateFingerprintArgsForLaunch(profile.FingerprintArgs); err != nil {
+		startErr := fmt.Errorf("实例启动失败：%w", err)
+		log.Error("指纹参数校验失败", logger.F("profile_id", profileId), logger.F("error", err.Error()), logger.F("reason", startErr.Error()))
+		return a.setProfileLastError(profileId, profile, startErr.Error()), startErr
+	}
 
 	chromeBinaryPath, err := a.browserMgr.ResolveChromeBinary(profile)
 	if err != nil {

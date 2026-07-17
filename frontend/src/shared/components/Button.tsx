@@ -20,9 +20,9 @@ export function Button({
   const baseStyles = 'inline-flex items-center justify-center whitespace-nowrap select-none font-medium rounded-lg transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2'
   
   const variants = {
-    primary: 'bg-[var(--color-accent)] text-[var(--color-text-inverse)] hover:opacity-90 focus-visible:ring-[var(--color-accent)]',
+    primary: 'bg-[var(--color-accent)] text-[var(--color-accent-foreground)] hover:opacity-90 focus-visible:ring-[var(--color-accent)]',
     secondary: 'bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)] border border-[var(--color-border-default)] hover:bg-[var(--color-bg-muted)] hover:border-[var(--color-border-strong)] focus-visible:ring-[var(--color-border-strong)]',
-    danger: 'bg-[var(--color-error)] text-white hover:opacity-90 focus-visible:ring-[var(--color-error)]',
+    danger: 'bg-[var(--color-error)] text-[var(--color-error-foreground)] hover:opacity-90 focus-visible:ring-[var(--color-error)]',
     ghost: 'text-[var(--color-text-secondary)] hover:bg-[var(--color-accent-muted)] hover:text-[var(--color-text-primary)]',
   }
 

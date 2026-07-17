@@ -19,16 +19,18 @@ interface FingerprintPanelProps {
 
 const BRAND_OPTIONS = [
   { value: '', label: '自动随机' },
-  { value: 'Chrome', label: 'Chrome' },
-  { value: 'Edge', label: 'Edge' },
-  { value: 'Firefox', label: 'Firefox' },
-  { value: 'Safari', label: 'Safari' },
+  { value: 'chrome', label: 'Chrome' },
+  { value: 'chromium', label: 'Chromium' },
+  { value: 'edge', label: 'Edge' },
+  { value: 'brave', label: 'Brave' },
+  { value: 'opera', label: 'Opera' },
+  { value: 'vivaldi', label: 'Vivaldi' },
 ]
 
 const PLATFORM_OPTIONS = [
   { value: '', label: '自动随机' },
   { value: 'windows', label: 'Windows' },
-  { value: 'mac', label: 'macOS' },
+  { value: 'macos', label: 'macOS' },
   { value: 'linux', label: 'Linux' },
 ]
 
@@ -193,7 +195,7 @@ const COMMON_FONTS: Record<string, string[]> = {
     'Arial,Helvetica,Verdana,Tahoma,Times New Roman,Courier New,Georgia',
     'Arial,Segoe UI,Calibri,Verdana,Microsoft YaHei,Times New Roman',
   ],
-  mac: [
+  macos: [
     'Arial,Helvetica,PingFang SC,Hiragino Sans GB,STHeiti,Times New Roman',
     'Arial,Helvetica,San Francisco,Menlo,Georgia,Times New Roman',
     'Arial,Helvetica,Hiragino Kaku Gothic ProN,Yu Gothic,Times New Roman',
@@ -205,11 +207,11 @@ const COMMON_FONTS: Record<string, string[]> = {
 }
 
 function commonFontsForLocale(platform: string, lang?: string): string[] {
-  const normalizedPlatform = COMMON_FONTS[platform] ? platform : 'windows'
+  const normalizedPlatform = COMMON_FONTS[platform] ? platform : platform === 'mac' ? 'macos' : 'windows'
   const normalizedLang = (lang || '').toLowerCase()
 
   if (normalizedLang.startsWith('zh')) {
-    if (normalizedPlatform === 'mac') {
+    if (normalizedPlatform === 'macos') {
       return [
         'Arial,Helvetica,PingFang SC,Hiragino Sans GB,STHeiti,Songti SC,Times New Roman',
         'Arial,Helvetica,PingFang SC,Heiti SC,Kaiti SC,Times New Roman',
@@ -228,7 +230,7 @@ function commonFontsForLocale(platform: string, lang?: string): string[] {
   }
 
   if (normalizedLang.startsWith('ja')) {
-    if (normalizedPlatform === 'mac') {
+    if (normalizedPlatform === 'macos') {
       return [
         'Arial,Helvetica,Hiragino Kaku Gothic ProN,Yu Gothic,Hiragino Mincho ProN,Times New Roman',
         'Arial,Helvetica,Yu Gothic,Hiragino Sans,Osaka,Times New Roman',
@@ -247,7 +249,7 @@ function commonFontsForLocale(platform: string, lang?: string): string[] {
   }
 
   if (normalizedLang.startsWith('ko')) {
-    if (normalizedPlatform === 'mac') {
+    if (normalizedPlatform === 'macos') {
       return [
         'Arial,Helvetica,Apple SD Gothic Neo,Arial Unicode MS,Times New Roman',
         'Arial,Helvetica,AppleGothic,Apple SD Gothic Neo,Times New Roman',
@@ -294,16 +296,13 @@ function buildFingerprintConsistencyWarnings(config: FingerprintConfig): string[
   const warnings: string[] = []
   const normalizedLang = (config.lang || '').toLowerCase()
 
-  if (config.brand === 'Safari' && config.platform && config.platform !== 'mac') {
-    warnings.push('Safari 与非 macOS 平台组合不自然，建议切换为 macOS 或改用 Chrome/Edge。')
-  }
-  if (config.platform && config.platform !== 'mac' && config.webglVendor === 'Apple') {
+  if (config.platform && config.platform !== 'macos' && config.webglVendor === 'Apple') {
     warnings.push('Apple WebGL 供应商不适合 Windows/Linux 画像，建议换成 Intel/NVIDIA/AMD。')
   }
   if (config.webglVendor && config.webglRenderer && !rendererMatchesVendor(config.webglVendor, config.webglRenderer)) {
     warnings.push('WebGL 供应商与渲染器名称不匹配，建议重新选择渲染器。')
   }
-  if (config.platform === 'mac' && config.touchPoints && config.touchPoints !== '0') {
+  if (config.platform === 'macos' && config.touchPoints && config.touchPoints !== '0') {
     warnings.push('桌面 macOS 通常没有触摸点，建议触摸点数设为 0。')
   }
   if (config.lang && config.timezone && !findRegionPresetByLocale(config.lang, config.timezone)) {
@@ -326,7 +325,6 @@ const AUTO_HARDWARE_CONFIG: Partial<FingerprintConfig> = {
   autoHardware: true,
   seed: undefined,
   brand: undefined,
-  platform: undefined,
   resolution: undefined,
   customResolution: undefined,
   colorDepth: undefined,
@@ -344,9 +342,9 @@ const AUTO_HARDWARE_CONFIG: Partial<FingerprintConfig> = {
 }
 
 function randomHardwareFingerprint(base: FingerprintConfig): FingerprintConfig {
-  const platform = pick(['windows', 'windows', 'windows', 'mac', 'linux'])
-  const brand = platform === 'mac' ? pick(['Chrome', 'Safari']) : pick(['Chrome', 'Chrome', 'Edge'])
-  const vendor = platform === 'mac' ? 'Apple' : pick(platform === 'linux' ? ['Intel', 'AMD'] : ['Intel', 'Intel', 'NVIDIA', 'AMD'])
+  const platform = base.platform || pick(['windows', 'windows', 'windows', 'macos', 'linux'])
+  const brand = pick(['chrome', 'chrome', 'edge', 'chromium'])
+  const vendor = platform === 'macos' ? 'Apple' : pick(platform === 'linux' ? ['Intel', 'AMD'] : ['Intel', 'Intel', 'NVIDIA', 'AMD'])
   const renderer = randomRendererForVendor(vendor)
   const highEnd = ['NVIDIA', 'AMD', 'Apple'].includes(vendor) && Math.random() > 0.35
   const resolution = pick(highEnd ? ['1920,1080', '2560,1440', '1600,900', '1440,900'] : ['1920,1080', '1366,768', '1440,900', '1600,900', '1280,800'])
@@ -361,7 +359,7 @@ function randomHardwareFingerprint(base: FingerprintConfig): FingerprintConfig {
     platform,
     resolution,
     customResolution: undefined,
-    colorDepth: pick(platform === 'mac' ? ['24', '30'] : ['24', '24', '32']),
+    colorDepth: pick(platform === 'macos' ? ['24', '30'] : ['24', '24', '32']),
     hardwareConcurrency,
     deviceMemory,
     touchPoints,
@@ -540,7 +538,7 @@ export function FingerprintPanel({ value, onChange }: FingerprintPanelProps) {
                 update({ seed: randomFingerprintSeed() })
               }
             }}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs bg-[var(--color-primary)] text-white hover:opacity-90 transition-opacity shrink-0"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs bg-[var(--color-primary)] text-[var(--color-accent-foreground)] hover:opacity-90 transition-opacity shrink-0"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             随机
@@ -585,7 +583,7 @@ export function FingerprintPanel({ value, onChange }: FingerprintPanelProps) {
           <button
             type="button"
             onClick={handleRandomHardware}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs bg-[var(--color-primary)] text-white hover:opacity-90 transition-opacity shrink-0"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs bg-[var(--color-primary)] text-[var(--color-accent-foreground)] hover:opacity-90 transition-opacity shrink-0"
           >
             <Wand2 className="w-3.5 h-3.5" />
             一键随机
@@ -783,7 +781,7 @@ export function FingerprintPanel({ value, onChange }: FingerprintPanelProps) {
               value={advancedText}
               onChange={e => handleAdvancedChange(e.target.value)}
               rows={6}
-              placeholder="--fingerprint-brand=Chrome"
+              placeholder="--fingerprint-brand=chrome"
             />
           </div>
         )}

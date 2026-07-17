@@ -243,6 +243,10 @@ func (m *Manager) Create(input ProfileInput) (*Profile, error) {
 	m.InitData()
 	m.Mutex.Lock()
 	defer m.Mutex.Unlock()
+	profileName := strings.TrimSpace(input.ProfileName)
+	if profileName == "" {
+		return nil, fmt.Errorf("实例名称不能为空")
+	}
 
 	// Check Profile Limit
 	if m.Config.App.MaxProfileLimit > 0 && len(m.Profiles) >= m.Config.App.MaxProfileLimit {
@@ -257,6 +261,10 @@ func (m *Manager) Create(input ProfileInput) (*Profile, error) {
 	}
 	proxyConfig := strings.TrimSpace(input.ProxyConfig)
 	proxyId := strings.TrimSpace(input.ProxyId)
+	if input.AutoProxySwitchEnabled {
+		proxyConfig = ""
+		proxyId = ""
+	}
 	selectedProxy := Proxy{}
 	hasSelectedProxy := false
 	if proxyId != "" {
@@ -274,12 +282,12 @@ func (m *Manager) Create(input ProfileInput) (*Profile, error) {
 			coreId = defaultCore.CoreId
 		}
 	}
-	if proxyConfig == "" && m.Config.Browser.DefaultProxy != "" {
+	if !input.AutoProxySwitchEnabled && proxyConfig == "" && m.Config.Browser.DefaultProxy != "" {
 		proxyConfig = m.Config.Browser.DefaultProxy
 	}
 	profile := &Profile{
 		ProfileId:                    profileId,
-		ProfileName:                  input.ProfileName,
+		ProfileName:                  profileName,
 		UserDataDir:                  userDataDir,
 		CoreId:                       coreId,
 		FingerprintArgs:              input.FingerprintArgs,
@@ -305,7 +313,7 @@ func (m *Manager) Create(input ProfileInput) (*Profile, error) {
 		_ = BindProfileToProxy(profile, selectedProxy, true)
 	}
 	m.Profiles[profileId] = profile
-	log.Info("浏览器配置创建", logger.F("profile_id", profileId), logger.F("profile_name", input.ProfileName))
+	log.Info("浏览器配置创建", logger.F("profile_id", profileId), logger.F("profile_name", profileName))
 	if err := m.saveProfile(profile); err != nil {
 		return nil, err
 	}
@@ -328,32 +336,42 @@ func (m *Manager) Update(profileId string, input ProfileInput) (*Profile, error)
 		log.Error("浏览器配置不存在", logger.F("profile_id", profileId))
 		return nil, fmt.Errorf("profile not found")
 	}
-	profile.ProfileName = input.ProfileName
+	profileName := strings.TrimSpace(input.ProfileName)
+	if profileName == "" {
+		return nil, fmt.Errorf("实例名称不能为空")
+	}
+	profile.ProfileName = profileName
 	profile.UserDataDir = input.UserDataDir
 	profile.CoreId = normalizeProfileCoreID(input.CoreId)
 	profile.FingerprintArgs = input.FingerprintArgs
-	profile.ProxyId = strings.TrimSpace(input.ProxyId)
 	profile.AutoProxySwitchEnabled = input.AutoProxySwitchEnabled
 	profile.AutoProxySwitchGroupName = strings.TrimSpace(input.AutoProxySwitchGroupName)
 	profile.AutoProxySwitchMode = normalizeAutoProxySwitchMode(input.AutoProxySwitchMode)
 	profile.AutoProxySwitchIntervalM = normalizeAutoProxySwitchInterval(input.AutoProxySwitchIntervalM)
 	profile.AutoProxySwitchRotateByGroup = input.AutoProxySwitchRotateByGroup && profile.AutoProxySwitchGroupName == ""
-	if profile.ProxyId != "" {
-		if proxyItem, ok := m.GetProxyByID(profile.ProxyId); ok {
-			_ = BindProfileToProxy(profile, proxyItem, true)
-		} else {
-			log.Error("代理绑定失败", logger.F("profile_id", profileId), logger.F("proxy_id", profile.ProxyId))
-		}
-	} else {
-		profile.ProxyConfig = input.ProxyConfig
+	if profile.AutoProxySwitchEnabled {
+		profile.ProxyId = ""
+		profile.ProxyConfig = ""
 		_ = ClearProfileProxyBinding(profile)
+	} else {
+		profile.ProxyId = strings.TrimSpace(input.ProxyId)
+		if profile.ProxyId != "" {
+			if proxyItem, ok := m.GetProxyByID(profile.ProxyId); ok {
+				_ = BindProfileToProxy(profile, proxyItem, true)
+			} else {
+				log.Error("代理绑定失败", logger.F("profile_id", profileId), logger.F("proxy_id", profile.ProxyId))
+			}
+		} else {
+			profile.ProxyConfig = strings.TrimSpace(input.ProxyConfig)
+			_ = ClearProfileProxyBinding(profile)
+		}
 	}
 	profile.LaunchArgs = input.LaunchArgs
 	profile.Tags = input.Tags
 	profile.Keywords = append([]string{}, input.Keywords...)
 	profile.GroupId = strings.TrimSpace(input.GroupId)
 	profile.UpdatedAt = time.Now().Format(time.RFC3339)
-	log.Info("浏览器配置更新", logger.F("profile_id", profileId), logger.F("profile_name", input.ProfileName))
+	log.Info("浏览器配置更新", logger.F("profile_id", profileId), logger.F("profile_name", profileName))
 	if err := m.saveProfile(profile); err != nil {
 		return nil, err
 	}

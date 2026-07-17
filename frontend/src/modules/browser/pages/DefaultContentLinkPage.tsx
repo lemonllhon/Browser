@@ -64,7 +64,7 @@ function RuleURLList<T extends ManagedItem>({
               <button
                 type="button"
                 onClick={() => onChange(items.filter((_, itemIndex) => itemIndex !== index))}
-                className="h-9 inline-flex items-center justify-center rounded-lg text-[var(--color-text-muted)] hover:text-red-500 hover:bg-red-50"
+                className="h-9 inline-flex items-center justify-center rounded-lg text-[var(--color-text-muted)] hover:text-[var(--color-error)] hover:bg-[var(--color-error-muted)]"
                 title="删除"
               >
                 <Trash2 className="w-4 h-4" />

@@ -205,7 +205,7 @@ func TestDefaultFingerprintPlatformForOS(t *testing.T) {
 	cases := map[string]string{
 		"windows": "windows",
 		"linux":   "linux",
-		"darwin":  "mac",
+		"darwin":  "macos",
 		"unknown": "windows",
 	}
 	for goos, want := range cases {

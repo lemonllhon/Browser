@@ -327,6 +327,43 @@ func TestBrowserProfileCreateRefreshesBeforeWriting(t *testing.T) {
 	}
 }
 
+func TestBrowserProfileAutoProxySwitchIgnoresManualProxyOnCreateAndUpdate(t *testing.T) {
+	app := newRuntimeStateTestApp(t.TempDir())
+	dao := &profileDAOListStub{}
+	app.browserMgr.ProfileDAO = dao
+
+	created, err := app.BrowserProfileCreate(BrowserProfileInput{
+		ProfileName:              "Auto proxy",
+		ProxyId:                  "stale-proxy-id",
+		ProxyConfig:              "http://127.0.0.1:18080",
+		AutoProxySwitchEnabled:   true,
+		AutoProxySwitchGroupName: "all",
+	})
+	if err != nil {
+		t.Fatalf("BrowserProfileCreate failed: %v", err)
+	}
+	if created.ProxyId != "" || created.ProxyConfig != "" {
+		t.Fatalf("auto proxy profile should ignore manual proxy fields on create: %#v", created)
+	}
+
+	created.ProxyId = "old-proxy-id"
+	created.ProxyConfig = "http://127.0.0.1:18081"
+	created.ProxyBindSourceID = "source-id"
+	if _, err := app.BrowserProfileUpdate(created.ProfileId, BrowserProfileInput{
+		ProfileName:              "Auto proxy updated",
+		ProxyId:                  "new-proxy-id",
+		ProxyConfig:              "http://127.0.0.1:18082",
+		AutoProxySwitchEnabled:   true,
+		AutoProxySwitchGroupName: "all",
+	}); err != nil {
+		t.Fatalf("BrowserProfileUpdate failed: %v", err)
+	}
+	updated := dao.profiles[0]
+	if updated.ProxyId != "" || updated.ProxyConfig != "" || updated.ProxyBindSourceID != "" {
+		t.Fatalf("auto proxy profile should clear manual proxy fields on update: %#v", updated)
+	}
+}
+
 func TestDeleteProfileWithDataRefreshesLatestSharedUserDataDir(t *testing.T) {
 	appRoot := t.TempDir()
 	app := newRuntimeStateTestApp(appRoot)

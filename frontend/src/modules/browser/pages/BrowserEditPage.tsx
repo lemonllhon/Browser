@@ -26,7 +26,35 @@ function isFingerprintLaunchArg(arg: string): boolean {
 }
 
 function normalizeLaunchArgs(args: string[]): string[] {
-  return (args || []).map(item => item.trim()).filter(Boolean).filter(arg => !isFingerprintLaunchArg(arg))
+  const managedArgs = [
+    { prefix: '--user-data-dir', takesValue: true },
+    { prefix: '--remote-debugging-port', takesValue: true },
+    { prefix: '--remote-debugging-address', takesValue: true },
+    { prefix: '--remote-debugging-pipe', takesValue: false },
+    { prefix: '--proxy-server', takesValue: true },
+    { prefix: '--load-extension', takesValue: true },
+  ]
+  const normalized: string[] = []
+  const source = args || []
+  for (let index = 0; index < source.length; index += 1) {
+    const arg = source[index].trim()
+    if (!arg || isFingerprintLaunchArg(arg)) continue
+    const lower = arg.toLowerCase()
+    const managed = managedArgs.find(item => lower === item.prefix || lower.startsWith(`${item.prefix}=`))
+    if (!managed) {
+      normalized.push(arg)
+      continue
+    }
+    if (managed.takesValue && !arg.includes('=') && index + 1 < source.length) {
+      const next = source[index + 1].trim()
+      if (next && !next.startsWith('-')) index += 1
+    }
+  }
+  return normalized
+}
+
+function isAbsolutePath(value: string): boolean {
+  return /^([a-z]:[\\/]|[\\/]{1,2})/i.test(value.trim())
 }
 
 function resolveDefaultLaunchArgs(args: string[]): string[] {
@@ -277,7 +305,12 @@ export function BrowserEditPage() {
     setSaving(true)
     const payload: BrowserProfileInput = {
       ...formData,
+      profileName: formData.profileName.trim(),
+      userDataDir: formData.userDataDir.trim(),
+      proxyConfig: formData.proxyConfig.trim(),
       launchArgs: normalizeLaunchArgs(launchArgsText.split('\n')),
+      tags: formData.tags.map(item => item.trim()).filter(Boolean),
+      keywords: formData.keywords.map(item => item.trim()).filter(Boolean),
     }
     if (payload.autoProxySwitchEnabled) {
       payload.proxyId = ''
@@ -285,6 +318,24 @@ export function BrowserEditPage() {
       payload.autoProxySwitchRotateByGroup = !payload.autoProxySwitchGroupName && payload.autoProxySwitchRotateByGroup === true
     } else {
       payload.autoProxySwitchRotateByGroup = false
+    }
+    if (!payload.profileName) {
+      setSaveError('实例名称不能为空')
+      setSaving(false)
+      return
+    }
+    const fingerprintConfig = deserializeFingerprint(payload.fingerprintArgs)
+    const platform = (fingerprintConfig.platform || '').trim().toLowerCase()
+    if (!['windows', 'macos', 'linux'].includes(platform)) {
+      setSaveError('严格指纹画像必须设置有效的 --fingerprint-platform（windows、macos 或 linux）')
+      setSaving(false)
+      return
+    }
+    const reportArg = payload.fingerprintArgs.find(arg => arg.trim().toLowerCase().startsWith('--fingerprint-profile-report='))
+    if (reportArg && !isAbsolutePath(reportArg.slice(reportArg.indexOf('=') + 1))) {
+      setSaveError('--fingerprint-profile-report 必须使用绝对路径')
+      setSaving(false)
+      return
     }
     try {
       if (isCreate) {

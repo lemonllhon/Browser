@@ -52,6 +52,43 @@ func TestResolveFingerprintArgsForLaunchAutoHardwareDoesNotOverrideExplicitHardw
 	}
 }
 
+func TestResolveFingerprintArgsForLaunchAutoHardwareFollowsExplicitPlatform(t *testing.T) {
+	got := resolveFingerprintArgsForLaunch([]string{
+		"--fingerprint-auto-hardware=true",
+		"--fingerprint-platform=macos",
+		"--lang=ja-JP",
+	})
+
+	if value := launchArgValue(got, "--fingerprint-platform"); value != "macos" {
+		t.Fatalf("explicit platform should be preserved, got %q in %v", value, got)
+	}
+	if value := launchArgValue(got, "--fingerprint-webgl-vendor"); value != "Apple" {
+		t.Fatalf("macOS auto hardware should use Apple graphics, got %q in %v", value, got)
+	}
+}
+
+func TestValidateFingerprintArgsForLaunch(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want bool
+	}{
+		{name: "no strict platform fields", args: []string{"--fingerprint=123"}, want: true},
+		{name: "valid platform", args: []string{"--fingerprint-platform=macos"}, want: true},
+		{name: "legacy platform alias", args: []string{"--fingerprint-platform=mac"}, want: true},
+		{name: "invalid platform", args: []string{"--fingerprint-platform=android"}, want: false},
+		{name: "report requires platform", args: []string{"--fingerprint-profile-report=C:\\reports\\profile.json"}, want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := validateFingerprintArgsForLaunch(tt.args) == nil; got != tt.want {
+				t.Fatalf("validateFingerprintArgsForLaunch(%v) success=%v, want %v", tt.args, got, tt.want)
+			}
+		})
+	}
+}
+
 func containsLaunchArg(args []string, target string) bool {
 	for _, arg := range args {
 		if arg == target {

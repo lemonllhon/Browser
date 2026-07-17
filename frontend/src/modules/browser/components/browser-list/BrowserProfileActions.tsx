@@ -110,15 +110,15 @@ export function BrowserProfileActions({
         onClick={() => onClearCookies(record)}
         aria-label={record.running ? '清空全部 Cookie' : '清空用户数据'}
         title={clearCookieTitle}
-        className={compact ? actionClass : 'px-3 shrink-0 text-red-500 hover:text-red-600 hover:bg-red-50'}
+        className={compact ? actionClass : 'px-3 shrink-0 text-[var(--color-error)] hover:text-[var(--color-error)] hover:bg-[var(--color-error-muted)]'}
         loading={isClearingCookies}
         disabled={!canClearCookies || (isBusy && !isClearingCookies)}
       >
-        {!isClearingCookies && <Eraser className={`${iconOnlyClass} text-red-500`} />}
+        {!isClearingCookies && <Eraser className={`${iconOnlyClass} text-[var(--color-error)]`} />}
       </Button>
       <Link to={`/browser/edit/${record.profileId}`} className={compact ? 'shrink-0' : undefined}><Button size="sm" variant="ghost" title={disabledBySync ? '同步状态下无法修改主控窗口' : '配置'} className={ghostClass} disabled={disabledBySync || isBusy}><Settings className={iconClass} />{!compact && '配置'}</Button></Link>
       <Button size="sm" variant="ghost" onClick={() => onCopy(record)} title="克隆" className={ghostClass} disabled={isBusy}><Copy className={iconClass} />{!compact && '克隆'}</Button>
-      <Button size="sm" variant="ghost" onClick={() => onDelete(record.profileId)} title={disabledBySync ? '同步状态下无法修改主控窗口' : '删除'} className={compact ? actionClass : 'px-3 shrink-0 text-red-500 hover:text-red-600 hover:bg-red-50'} disabled={disabledBySync || isBusy}><Trash2 className={`${iconClass} text-red-500`} />{!compact && '删除'}</Button>
+      <Button size="sm" variant="ghost" onClick={() => onDelete(record.profileId)} title={disabledBySync ? '同步状态下无法修改主控窗口' : '删除'} className={compact ? actionClass : 'px-3 shrink-0 text-[var(--color-error)] hover:text-[var(--color-error)] hover:bg-[var(--color-error-muted)]'} disabled={disabledBySync || isBusy}><Trash2 className={`${iconClass} text-[var(--color-error)]`} />{!compact && '删除'}</Button>
     </div>
   )
 }

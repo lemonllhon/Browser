@@ -449,7 +449,7 @@ export function BrowserDetailPage() {
 
           {profile.lastError && (
             <Card title="最近错误" subtitle="最近一次启动或运行失败原因">
-              <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 whitespace-pre-line">
+              <div className="rounded-lg border border-[var(--color-error)]/35 bg-[var(--color-error-muted)] px-4 py-3 text-sm text-[var(--color-error)] whitespace-pre-line">
                 {profile.lastError}
               </div>
             </Card>
@@ -457,7 +457,7 @@ export function BrowserDetailPage() {
 
           {profile.runtimeWarning && (
             <Card title="运行提示" subtitle="当前实例处于部分可用状态">
-              <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-700 whitespace-pre-line">
+              <div className="rounded-lg border border-[var(--color-warning)]/35 bg-[var(--color-warning-muted)] px-4 py-3 text-sm text-[var(--color-warning)] whitespace-pre-line">
                 {profile.runtimeWarning}
               </div>
             </Card>
