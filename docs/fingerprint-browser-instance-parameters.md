@@ -135,7 +135,9 @@
 
 启动时后端会处理 `fingerprintArgs`：
 
-- 如果缺少 `--lang` 或 `--timezone`，会根据 `--fingerprint-region` 或代理出口国家补全；没有可用国家时随机选择地区预设。
+- 启动时如果代理 IP 健康信息提供了有效的 IANA 时区，会优先使用该时区并覆盖当前 `--timezone`。
+- 如果代理 IP 没有可用的精确时区，保留实例现有的 `--timezone` 参数；没有现有参数时保持缺省，不根据国家猜测或随机生成时区。
+- 缺少 `--lang` 时仍可根据 `--fingerprint-region` 或代理出口国家补全；显式配置 `--fingerprint-region` 时可按地区预设补全时区。
 - `--fingerprint-region` 只作为配置和补全提示使用，最终不会传给浏览器。
 - 如果启用 `--fingerprint-auto-hardware=true`，启动时会生成缺失的硬件画像参数，并移除该策略标记。
 - 如果最终没有 `--fingerprint=<seed>`，后端会基于 `profileId` 生成一个稳定种子，保证同一实例基础指纹稳定。

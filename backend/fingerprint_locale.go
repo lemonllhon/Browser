@@ -1,9 +1,7 @@
 package backend
 
 import (
-	"math/rand"
 	"strings"
-	"time"
 )
 
 type localePreset struct {
@@ -254,7 +252,7 @@ var countryCodeAliases = map[string]string{
 	"taiwan": "TW", "中国台湾": "TW",
 }
 
-func applyAutoLocaleFingerprintArgs(args []string, countryHint string) []string {
+func applyAutoLocaleFingerprintArgs(args []string, countryHint string, timezoneHints ...string) []string {
 	parsed := parseFingerprintArgs(args)
 	hasLang := false
 	hasTimezone := false
@@ -269,8 +267,12 @@ func applyAutoLocaleFingerprintArgs(args []string, countryHint string) []string 
 			hasTimezone = strings.TrimSpace(item.val) != ""
 		}
 	}
-	if hasLang && hasTimezone {
-		return args
+
+	timezoneHint := ""
+	for _, hint := range timezoneHints {
+		if timezoneHint = normalizeIPTimezone(hint); timezoneHint != "" {
+			break
+		}
 	}
 
 	code := regionCode
@@ -278,19 +280,40 @@ func applyAutoLocaleFingerprintArgs(args []string, countryHint string) []string 
 		code = normalizeCountryCode(countryHint)
 	}
 	preset, ok := localePresets[code]
-	if !ok {
-		preset = randomLocalePreset()
-	}
 
 	out := append([]string{}, args...)
-	if regionCode == "" {
+	if timezoneHint != "" {
+		out = upsertFingerprintArg(out, "--timezone", timezoneHint)
+	}
+	if regionCode == "" && ok {
 		out = append(out, "--fingerprint-region="+preset.code)
 	}
-	if !hasLang {
+	if !hasLang && ok {
 		out = append(out, "--lang="+preset.lang)
 	}
-	if !hasTimezone {
-		out = append(out, "--timezone="+pickLocaleTimezone(preset))
+	if !hasTimezone && timezoneHint == "" && regionCode != "" && ok && len(preset.timezones) > 0 {
+		out = append(out, "--timezone="+preset.timezones[0])
+	}
+	return out
+}
+
+func upsertFingerprintArg(args []string, key string, value string) []string {
+	prefix := key + "="
+	out := make([]string, 0, len(args)+1)
+	replaced := false
+	for _, arg := range args {
+		trimmed := strings.TrimSpace(arg)
+		if trimmed == key || strings.HasPrefix(trimmed, prefix) {
+			if !replaced {
+				out = append(out, prefix+value)
+				replaced = true
+			}
+			continue
+		}
+		out = append(out, arg)
+	}
+	if !replaced {
+		out = append(out, prefix+value)
 	}
 	return out
 }
@@ -314,21 +337,4 @@ func normalizeCountryCode(value string) string {
 		return alias
 	}
 	return ""
-}
-
-func randomLocalePreset() localePreset {
-	keys := make([]string, 0, len(localePresets))
-	for key := range localePresets {
-		keys = append(keys, key)
-	}
-	r := rand.New(rand.NewSource(time.Now().UnixNano()))
-	return localePresets[keys[r.Intn(len(keys))]]
-}
-
-func pickLocaleTimezone(preset localePreset) string {
-	if len(preset.timezones) == 0 {
-		return "UTC"
-	}
-	r := rand.New(rand.NewSource(time.Now().UnixNano()))
-	return preset.timezones[r.Intn(len(preset.timezones))]
 }

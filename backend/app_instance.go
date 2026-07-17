@@ -336,7 +336,8 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 	}
 
 	localeCountry := a.profileLaunchProxyCountry(profile, proxies)
-	effectiveFingerprintArgs := resolveFingerprintArgsForLaunch(applyAutoLocaleFingerprintArgs(profile.FingerprintArgs, localeCountry))
+	localeTimezone := a.profileLaunchProxyTimezone(profile, proxies)
+	effectiveFingerprintArgs := resolveFingerprintArgsForLaunch(applyAutoLocaleFingerprintArgs(profile.FingerprintArgs, localeCountry, localeTimezone))
 	hasFingerprint := false
 	for _, arg := range effectiveFingerprintArgs {
 		if strings.HasPrefix(arg, "--fingerprint=") {

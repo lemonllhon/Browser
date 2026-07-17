@@ -16,21 +16,30 @@ func (a *App) prepareProfileProxyForLaunch(profile *BrowserProfile, proxies []Br
 }
 
 func (a *App) profileLaunchProxyCountry(profile *BrowserProfile, proxies []BrowserProxy) string {
-	if profile == nil {
+	item, ok := a.profileLaunchProxy(profile, proxies)
+	if !ok {
 		return ""
+	}
+	return proxyHealthCountryCode(item)
+}
+
+func (a *App) profileLaunchProxyTimezone(profile *BrowserProfile, proxies []BrowserProxy) string {
+	item, ok := a.profileLaunchProxy(profile, proxies)
+	if !ok {
+		return ""
+	}
+	return proxyHealthTimezone(item)
+}
+
+func (a *App) profileLaunchProxy(profile *BrowserProfile, proxies []BrowserProxy) (BrowserProxy, bool) {
+	if profile == nil {
+		return BrowserProxy{}, false
 	}
 	proxyID := strings.TrimSpace(profile.ProxyId)
 	if profile.AutoProxySwitchEnabled && strings.TrimSpace(profile.AutoProxySwitchLastProxyId) != "" {
 		proxyID = strings.TrimSpace(profile.AutoProxySwitchLastProxyId)
 	}
-	if proxyID == "" {
-		return ""
-	}
-	item, ok := findBrowserProxyByID(proxies, proxyID)
-	if !ok {
-		return ""
-	}
-	return proxyHealthCountryCode(item)
+	return findBrowserProxyByID(proxies, proxyID)
 }
 
 func (a *App) refreshProxyIPHealthIfStale(item BrowserProxy, proxies []BrowserProxy) (BrowserProxy, bool) {
@@ -238,6 +247,59 @@ func proxyHealthCountryCode(item BrowserProxy) string {
 		return ""
 	}
 	return proxyHealthResultCountryCode(health)
+}
+
+func proxyHealthTimezone(item BrowserProxy) string {
+	health, ok := parseProxyIPHealth(item.LastIPHealthJSON)
+	if !ok || !health.Ok {
+		return ""
+	}
+	return proxyHealthResultTimezone(health)
+}
+
+func proxyHealthResultTimezone(health ProxyIPHealthResult) string {
+	for _, key := range []string{
+		"timezone",
+		"timeZone",
+		"time_zone",
+		"ianaTimezone",
+		"iana_timezone",
+		"tz",
+	} {
+		if timezone := normalizeIPTimezone(mapString(health.RawData, key)); timezone != "" {
+			return timezone
+		}
+	}
+	for _, parentKey := range []string{"location", "geo", "geolocation", "locationData"} {
+		nested, ok := health.RawData[parentKey].(map[string]interface{})
+		if !ok {
+			continue
+		}
+		for _, key := range []string{
+			"timezone",
+			"timeZone",
+			"time_zone",
+			"ianaTimezone",
+			"iana_timezone",
+			"tz",
+		} {
+			if timezone := normalizeIPTimezone(mapString(nested, key)); timezone != "" {
+				return timezone
+			}
+		}
+	}
+	return ""
+}
+
+func normalizeIPTimezone(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" || strings.ContainsAny(value, " \t\r\n") {
+		return ""
+	}
+	if strings.EqualFold(value, "UTC") || strings.Contains(value, "/") {
+		return value
+	}
+	return ""
 }
 
 func proxyLastKnownCountryCode(item BrowserProxy) string {
