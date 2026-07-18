@@ -12,10 +12,10 @@ func TestDetectCorePackageKindFromReleaseAssetURL(t *testing.T) {
 	t.Parallel()
 
 	cases := map[string]string{
-		"https://github.com/adryfish/fingerprint-chromium/releases/download/v142/ungoogled-chromium_142.0.7444.175-1.1_windows_x64.zip":          "zip",
-		"https://github.com/adryfish/fingerprint-chromium/releases/download/v142/ungoogled-chromium-142.0.7444.175-1-x86_64_linux.tar.xz":        "tar.xz",
-		"https://github.com/adryfish/fingerprint-chromium/releases/download/v142/ungoogled-chromium-142.0.7444.175-1-x86_64.AppImage?download=1": "appimage",
-		"https://github.com/adryfish/fingerprint-chromium/releases/download/v142/ungoogled-chromium_142.0.7444.175-1.1_macos.dmg":                "dmg",
+		"https://github.com/lemon-casino/chromium/releases/download/v142/ungoogled-chromium_142.0.7444.175-1.1_windows_x64.zip":          "zip",
+		"https://github.com/lemon-casino/chromium/releases/download/v142/ungoogled-chromium-142.0.7444.175-1-x86_64_linux.tar.xz":        "tar.xz",
+		"https://github.com/lemon-casino/chromium/releases/download/v142/ungoogled-chromium-142.0.7444.175-1-x86_64.AppImage?download=1": "appimage",
+		"https://github.com/lemon-casino/chromium/releases/download/v142/ungoogled-chromium_142.0.7444.175-1.1_macos.dmg":                "dmg",
 	}
 	for rawURL, want := range cases {
 		if got := detectCorePackageKind("", rawURL); got != want {

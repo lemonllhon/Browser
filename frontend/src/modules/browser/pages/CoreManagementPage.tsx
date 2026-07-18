@@ -59,8 +59,8 @@ type GithubAssetPayload = {
   updated_at?: unknown
 }
 
-const FINGERPRINT_CHROMIUM_RELEASES_API = 'https://api.github.com/repos/adryfish/fingerprint-chromium/releases'
-const FINGERPRINT_CHROMIUM_RELEASES_PAGE = 'https://github.com/adryfish/fingerprint-chromium/releases'
+const CHROMIUM_RELEASES_API = 'https://api.github.com/repos/lemon-casino/chromium/releases'
+const CHROMIUM_RELEASES_PAGE = 'https://github.com/lemon-casino/chromium/releases'
 const CORE_DOWNLOAD_TERMINAL_PHASES = new Set(['done', 'error', 'cancelled'])
 const SUPPORTED_CORE_ASSET_PATTERN = /\.(zip|tar\.xz|txz|appimage|dmg)$/i
 
@@ -426,7 +426,7 @@ export function CoreManagementPage() {
     setGithubLoading(true)
     setGithubError('')
     try {
-      const response = await fetch(FINGERPRINT_CHROMIUM_RELEASES_API, {
+      const response = await fetch(CHROMIUM_RELEASES_API, {
         headers: { Accept: 'application/vnd.github+json' },
       })
       if (!response.ok) {
@@ -1068,7 +1068,7 @@ export function CoreManagementPage() {
             <Card padding="sm">
               <div className="flex items-center justify-between gap-3 mb-3">
                 <div>
-                  <p className="text-sm font-medium text-[var(--color-text-primary)]">fingerprint-chromium Releases</p>
+                  <p className="text-sm font-medium text-[var(--color-text-primary)]">lemon-casino/chromium Releases</p>
                   <p className="text-xs text-[var(--color-text-muted)] mt-0.5">自动筛选当前平台可用的内核包，选择后会自动回填名称和地址</p>
                   <p className="text-xs text-[var(--color-text-muted)] mt-0.5">当前平台：{CORE_PLATFORM_LABELS[runtimePlatform]}</p>
                 </div>
@@ -1077,7 +1077,7 @@ export function CoreManagementPage() {
                     {!githubLoading && <RefreshCw className="w-4 h-4" />}
                     刷新
                   </Button>
-                  <Button size="sm" variant="ghost" onClick={() => openExternalURL(FINGERPRINT_CHROMIUM_RELEASES_PAGE)}>打开页面</Button>
+                  <Button size="sm" variant="ghost" onClick={() => openExternalURL(CHROMIUM_RELEASES_PAGE)}>打开页面</Button>
                 </div>
               </div>
 

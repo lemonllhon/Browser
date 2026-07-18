@@ -128,8 +128,8 @@ export function UsageTutorialPage() {
     ...`}
         </pre>
         <div className="flex items-center gap-2 flex-wrap">
-          <LinkButton url="https://github.com/adryfish/fingerprint-chromium">项目主页</LinkButton>
-          <LinkButton url="https://github.com/adryfish/fingerprint-chromium/releases">Releases 下载</LinkButton>
+          <LinkButton url="https://github.com/lemon-casino/chromium">项目主页</LinkButton>
+          <LinkButton url="https://github.com/lemon-casino/chromium/releases">Releases 下载</LinkButton>
         </div>
       </StepCard>
 
