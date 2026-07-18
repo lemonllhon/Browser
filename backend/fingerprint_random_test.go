@@ -1,6 +1,8 @@
 package backend
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -73,11 +75,14 @@ func TestValidateFingerprintArgsForLaunch(t *testing.T) {
 		args []string
 		want bool
 	}{
-		{name: "no strict platform fields", args: []string{"--fingerprint=123"}, want: true},
+		{name: "platform is required", args: []string{"--fingerprint=123"}, want: false},
 		{name: "valid platform", args: []string{"--fingerprint-platform=macos"}, want: true},
 		{name: "legacy platform alias", args: []string{"--fingerprint-platform=mac"}, want: true},
+		{name: "valid absolute report", args: []string{"--fingerprint-platform=windows", "--fingerprint-profile-report=" + filepath.Join(os.TempDir(), "reports", "profile.json")}, want: true},
 		{name: "invalid platform", args: []string{"--fingerprint-platform=android"}, want: false},
 		{name: "report requires platform", args: []string{"--fingerprint-profile-report=C:\\reports\\profile.json"}, want: false},
+		{name: "relative report", args: []string{"--fingerprint-platform=windows", "--fingerprint-profile-report=reports\\profile.json"}, want: false},
+		{name: "relative font directory", args: []string{"--fingerprint-platform=windows", "--fingerprint-font-dir=fonts"}, want: false},
 	}
 
 	for _, tt := range tests {

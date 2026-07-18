@@ -9,6 +9,7 @@ import { FingerprintPanel } from '../components/FingerprintPanel'
 import { TagInput } from '../components/TagInput'
 import { GroupSelector } from '../components/GroupSelector'
 import { ProxyPickerModal } from '../components/ProxyPickerModal'
+import { ExtensionStartupSettings } from '../components/ExtensionStartupSettings'
 import { REGION_OPTIONS, findRegionPreset, findRegionPresetByLocale, pickRegionTimezone, regionTimezones } from '../config/regionPresets'
 import { deserialize as deserializeFingerprint, serialize as serializeFingerprint } from '../utils/fingerprintSerializer'
 import { useVisibleRefresh } from '../hooks/useVisibleRefresh'
@@ -23,6 +24,21 @@ function isFingerprintLaunchArg(arg: string): boolean {
   return normalized === '--fingerprint'
     || normalized.startsWith('--fingerprint=')
     || normalized.startsWith('--fingerprint-')
+    || normalized.startsWith('--fingerprinting-canvas-image-data-noise')
+    || normalized.startsWith('--fingerprinting-canvas-measuretext-noise')
+    || normalized.startsWith('--fingerprinting-client-rects-noise')
+    || normalized.startsWith('--trace-fingerprint-')
+    || normalized.startsWith('--user-agent=')
+    || normalized.startsWith('--force-device-scale-factor=')
+    || normalized.startsWith('--touch-events=')
+    || normalized.startsWith('--force-webrtc-ip-handling-policy=')
+    || normalized.startsWith('--use-angle=')
+    || normalized.startsWith('--use-webgpu-adapter=')
+    || normalized.startsWith('--use-fake-device-for-media-stream=')
+    || normalized === '--enable-unsafe-swiftshader'
+    || normalized === '--disable-software-rasterizer'
+    || normalized === '--disable-accelerated-video-decode'
+    || normalized === '--disable-accelerated-video-encode'
 }
 
 function normalizeLaunchArgs(args: string[]): string[] {
@@ -337,6 +353,12 @@ export function BrowserEditPage() {
       setSaving(false)
       return
     }
+    const fontDirArg = payload.fingerprintArgs.find(arg => arg.trim().toLowerCase().startsWith('--fingerprint-font-dir='))
+    if (fontDirArg && !isAbsolutePath(fontDirArg.slice(fontDirArg.indexOf('=') + 1))) {
+      setSaveError('--fingerprint-font-dir 必须使用绝对路径')
+      setSaving(false)
+      return
+    }
     try {
       if (isCreate) {
         await createBrowserProfile(payload)
@@ -625,6 +647,10 @@ export function BrowserEditPage() {
               {incognitoEnabled ? '已启用无痕' : '无痕模式打开'}
             </Button>
           </div>
+          <ExtensionStartupSettings
+            value={normalizeLaunchArgs(launchArgsText.split('\n'))}
+            onChange={args => { setLaunchArgsText(args.join('\n')); markDirty('launchArgs') }}
+          />
           <Textarea
             value={launchArgsText}
             onChange={e => { setLaunchArgsText(e.target.value); markDirty('launchArgs') }}

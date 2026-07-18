@@ -17,6 +17,23 @@ var managedLaunchArgSpecs = []managedLaunchArgSpec{
 	{prefix: "--remote-debugging-pipe", takesValue: false},
 	{prefix: "--proxy-server", takesValue: true},
 	{prefix: "--load-extension", takesValue: true},
+	{prefix: "--user-agent", takesValue: true},
+	{prefix: "--force-device-scale-factor", takesValue: true},
+	{prefix: "--touch-events", takesValue: true},
+	{prefix: "--force-webrtc-ip-handling-policy", takesValue: true},
+	{prefix: "--use-angle", takesValue: true},
+	{prefix: "--use-webgpu-adapter", takesValue: true},
+	{prefix: "--enable-unsafe-swiftshader", takesValue: false},
+	{prefix: "--disable-software-rasterizer", takesValue: false},
+	{prefix: "--disable-accelerated-video-decode", takesValue: false},
+	{prefix: "--disable-accelerated-video-encode", takesValue: false},
+	{prefix: "--use-fake-device-for-media-stream", takesValue: true},
+}
+
+var legacyFingerprintLaunchArgs = map[string]struct{}{
+	"--fingerprinting-canvas-image-data-noise":  {},
+	"--fingerprinting-canvas-measuretext-noise": {},
+	"--fingerprinting-client-rects-noise":       {},
 }
 
 func sanitizeManagedLaunchArgs(args []string) ([]string, []string) {
@@ -52,6 +69,12 @@ func sanitizeManagedLaunchArgs(args []string) ([]string, []string) {
 }
 
 func matchManagedLaunchArg(arg string) (managedLaunchArgSpec, bool) {
+	if isInternalFingerprintLaunchArg(arg) {
+		return managedLaunchArgSpec{prefix: "--trace-fingerprint", takesValue: true}, true
+	}
+	if isLegacyFingerprintLaunchArg(arg) {
+		return managedLaunchArgSpec{prefix: strings.TrimSpace(arg), takesValue: false}, true
+	}
 	if isManagedFingerprintLaunchArg(arg) {
 		return managedLaunchArgSpec{prefix: "--fingerprint", takesValue: true}, true
 	}
@@ -68,6 +91,19 @@ func isManagedFingerprintLaunchArg(arg string) bool {
 	return normalized == "--fingerprint" ||
 		strings.HasPrefix(normalized, "--fingerprint=") ||
 		strings.HasPrefix(normalized, "--fingerprint-")
+}
+
+func isLegacyFingerprintLaunchArg(arg string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(arg))
+	if eq := strings.Index(normalized, "="); eq >= 0 {
+		normalized = normalized[:eq]
+	}
+	_, ok := legacyFingerprintLaunchArgs[normalized]
+	return ok
+}
+
+func isInternalFingerprintLaunchArg(arg string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(arg)), "--trace-fingerprint-")
 }
 
 func logManagedLaunchArgOverrides(log *logger.Logger, profileId string, source string, managedArgs []string) {

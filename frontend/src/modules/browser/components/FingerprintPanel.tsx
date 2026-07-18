@@ -34,6 +34,19 @@ const PLATFORM_OPTIONS = [
   { value: 'linux', label: 'Linux' },
 ]
 
+const ARCHITECTURE_OPTIONS = [
+  { value: '', label: '自动选择' },
+  { value: 'auto', label: 'auto' },
+  { value: 'x64', label: 'x64' },
+  { value: 'arm64', label: 'arm64' },
+]
+
+const FONT_MODE_OPTIONS = [
+  { value: '', label: '严格画像默认 strict' },
+  { value: 'strict', label: 'strict' },
+  { value: 'compatible', label: 'compatible（启动时转 strict）' },
+]
+
 const LANG_OPTIONS = [
   { value: '', label: '自动/由地区国家联动' },
   { value: 'zh-CN', label: '中文 (zh-CN)' },
@@ -162,8 +175,6 @@ const DEVICE_MEMORY_OPTIONS = [
 const COLOR_DEPTH_OPTIONS = [
   { value: '', label: '自动随机' },
   { value: '24', label: '24 位（标准）' },
-  { value: '30', label: '30 位（HDR）' },
-  { value: '32', label: '32 位' },
 ]
 
 const WEBRTC_OPTIONS = [
@@ -359,7 +370,7 @@ function randomHardwareFingerprint(base: FingerprintConfig): FingerprintConfig {
     platform,
     resolution,
     customResolution: undefined,
-    colorDepth: pick(platform === 'macos' ? ['24', '30'] : ['24', '24', '32']),
+    colorDepth: '24',
     hardwareConcurrency,
     deviceMemory,
     touchPoints,
@@ -371,6 +382,9 @@ function randomHardwareFingerprint(base: FingerprintConfig): FingerprintConfig {
     doNotTrack: false,
     mediaDevices: pick(['1,1,1', '2,1,1', '0,1,1']),
     fonts: pick(commonFontsForLocale(platform, base.lang)),
+    platformVersion: base.platformVersion || 'auto',
+    architecture: base.architecture || 'auto',
+    fontMode: 'strict',
   }
 }
 
@@ -390,6 +404,11 @@ function withAutoFingerprintDefaults(base: FingerprintConfig): FingerprintConfig
     !!base.touchPoints ||
     !!base.mediaDevices ||
     !!base.fonts
+    || !!base.architecture
+    || !!base.platformVersion
+    || !!base.profileReport
+    || !!base.fontDir
+    || !!base.fontMode
 
   if (!base.autoHardware && !base.seed) {
     if (!hasManualHardwareConfig) {
@@ -638,6 +657,28 @@ export function FingerprintPanel({ value, onChange }: FingerprintPanelProps) {
                 ? { ...opt, label: `跟随系统时区 (当前: ${getSystemTimezone()})` }
                 : opt
             )} />
+          </FormItem>
+        </div>
+      </div>
+
+      {/* 严格画像扩展参数 */}
+      <div>
+        <p className="text-xs font-medium text-[var(--color-text-muted)] mb-2 uppercase tracking-wide">严格画像参数</p>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <FormItem label="虚拟架构" hint="auto、x64 或 arm64">
+            <Select value={config.architecture ?? ''} onChange={e => update({ architecture: e.target.value || undefined, autoHardware: false })} options={ARCHITECTURE_OPTIONS} />
+          </FormItem>
+          <FormItem label="系统版本画像 ID" hint="留空或 auto 由种子稳定选择">
+            <Input value={config.platformVersion ?? ''} onChange={e => update({ platformVersion: e.target.value.trim() || undefined, autoHardware: false })} placeholder="auto 或版本画像 ID" />
+          </FormItem>
+          <FormItem label="画像报告路径" hint="可选，必须是绝对路径">
+            <Input value={config.profileReport ?? ''} onChange={e => update({ profileReport: e.target.value.trim() || undefined, autoHardware: false })} placeholder="D:\\TraceBrowser\\reports\\profile.json" />
+          </FormItem>
+          <FormItem label="虚拟字体目录" hint="可选，必须是绝对目录路径">
+            <Input value={config.fontDir ?? ''} onChange={e => update({ fontDir: e.target.value.trim() || undefined, autoHardware: false })} placeholder="D:\\TraceBrowser\\fonts\\windows" />
+          </FormItem>
+          <FormItem label="虚拟字体模式" hint="严格画像最终固定为 strict">
+            <Select value={config.fontMode ?? ''} onChange={e => update({ fontMode: e.target.value || undefined, autoHardware: false })} options={FONT_MODE_OPTIONS} />
           </FormItem>
         </div>
       </div>

@@ -135,7 +135,7 @@ func TestBrowserInstanceStartInternalRefreshesLatestSharedProfileFromDAO(t *test
 			ProfileId:       profileID,
 			ProfileName:     "Latest profile",
 			UserDataDir:     "latest-data-dir",
-			FingerprintArgs: []string{"--fingerprint-brand=Latest"},
+			FingerprintArgs: []string{"--fingerprint-brand=Latest", "--fingerprint-platform=windows"},
 			LaunchArgs:      []string{"--latest-launch"},
 			GroupId:         "latest-group",
 		},
@@ -155,7 +155,7 @@ func TestBrowserInstanceStartInternalRefreshesLatestSharedProfileFromDAO(t *test
 	if got.ProfileName != "Latest profile" || got.UserDataDir != "latest-data-dir" || got.GroupId != "latest-group" {
 		t.Fatalf("expected latest shared profile fields, got %#v", got)
 	}
-	if !reflect.DeepEqual(got.FingerprintArgs, []string{"--fingerprint-brand=Latest"}) {
+	if !reflect.DeepEqual(got.FingerprintArgs, []string{"--fingerprint-brand=Latest", "--fingerprint-platform=windows"}) {
 		t.Fatalf("expected latest fingerprint args, got %#v", got.FingerprintArgs)
 	}
 	if !reflect.DeepEqual(got.LaunchArgs, []string{"--latest-launch"}) {
@@ -561,6 +561,25 @@ func TestSanitizeManagedLaunchArgsRemovesFingerprintOverrides(t *testing.T) {
 	}
 	if len(removed) != 1 || removed[0] != "--fingerprint" {
 		t.Fatalf("expected fingerprint overrides to be reported once, got=%v", removed)
+	}
+}
+
+func TestSanitizeManagedLaunchArgsRemovesLegacyAndInternalFingerprintFlags(t *testing.T) {
+	t.Parallel()
+
+	got, removed := sanitizeManagedLaunchArgs([]string{
+		"--fingerprinting-canvas-image-data-noise",
+		"--trace-fingerprint-screen-size=1920,1080",
+		"--trace-browser-extension-developer-mode",
+		"--disable-sync",
+	})
+
+	wantArgs := []string{"--trace-browser-extension-developer-mode", "--disable-sync"}
+	if !reflect.DeepEqual(got, wantArgs) {
+		t.Fatalf("legacy/internal fingerprint args should be removed: got=%v want=%v", got, wantArgs)
+	}
+	if !reflect.DeepEqual(removed, []string{"--fingerprinting-canvas-image-data-noise", "--trace-fingerprint"}) {
+		t.Fatalf("unexpected removed args: got=%v", removed)
 	}
 }
 

@@ -44,6 +44,7 @@ func (m *Manager) loadProfiles() {
 			// SQLite 模式：无论是否为空都直接使用，不自动创建默认实例
 			for _, p := range profiles {
 				p.CoreId = normalizeProfileCoreID(p.CoreId)
+				p.FingerprintArgs, p.LaunchArgs = normalizeProfileFingerprintArgs(p.FingerprintArgs, p.LaunchArgs)
 				m.Profiles[p.ProfileId] = p
 			}
 			if len(profiles) > 0 {
@@ -75,12 +76,13 @@ func (m *Manager) loadProfiles() {
 		if updatedAt == "" {
 			updatedAt = createdAt
 		}
+		fingerprintArgs, launchArgs := normalizeProfileFingerprintArgs(item.FingerprintArgs, item.LaunchArgs)
 		m.Profiles[profileId] = &Profile{
 			ProfileId:                    profileId,
 			ProfileName:                  item.ProfileName,
 			UserDataDir:                  item.UserDataDir,
 			CoreId:                       normalizeProfileCoreID(item.CoreId),
-			FingerprintArgs:              append([]string{}, item.FingerprintArgs...),
+			FingerprintArgs:              fingerprintArgs,
 			ProxyId:                      item.ProxyId,
 			ProxyConfig:                  item.ProxyConfig,
 			ProxyBindSourceID:            item.ProxyBindSourceID,
@@ -93,7 +95,7 @@ func (m *Manager) loadProfiles() {
 			AutoProxySwitchIntervalM:     item.AutoProxySwitchIntervalM,
 			AutoProxySwitchRotateByGroup: item.AutoProxySwitchRotateByGroup,
 			AutoProxySwitchLastProxyId:   item.AutoProxySwitchLastProxyId,
-			LaunchArgs:                   append([]string{}, item.LaunchArgs...),
+			LaunchArgs:                   launchArgs,
 			Tags:                         append([]string{}, item.Tags...),
 			Keywords:                     append([]string{}, item.Keywords...),
 			GroupId:                      strings.TrimSpace(item.GroupId),
@@ -247,6 +249,7 @@ func (m *Manager) Create(input ProfileInput) (*Profile, error) {
 	if profileName == "" {
 		return nil, fmt.Errorf("实例名称不能为空")
 	}
+	fingerprintArgs, launchArgs := normalizeProfileFingerprintArgs(input.FingerprintArgs, input.LaunchArgs)
 
 	// Check Profile Limit
 	if m.Config.App.MaxProfileLimit > 0 && len(m.Profiles) >= m.Config.App.MaxProfileLimit {
@@ -290,7 +293,7 @@ func (m *Manager) Create(input ProfileInput) (*Profile, error) {
 		ProfileName:                  profileName,
 		UserDataDir:                  userDataDir,
 		CoreId:                       coreId,
-		FingerprintArgs:              input.FingerprintArgs,
+		FingerprintArgs:              fingerprintArgs,
 		ProxyId:                      proxyId,
 		ProxyConfig:                  proxyConfig,
 		AutoProxySwitchEnabled:       input.AutoProxySwitchEnabled,
@@ -298,7 +301,7 @@ func (m *Manager) Create(input ProfileInput) (*Profile, error) {
 		AutoProxySwitchMode:          normalizeAutoProxySwitchMode(input.AutoProxySwitchMode),
 		AutoProxySwitchIntervalM:     normalizeAutoProxySwitchInterval(input.AutoProxySwitchIntervalM),
 		AutoProxySwitchRotateByGroup: input.AutoProxySwitchRotateByGroup && strings.TrimSpace(input.AutoProxySwitchGroupName) == "",
-		LaunchArgs:                   input.LaunchArgs,
+		LaunchArgs:                   launchArgs,
 		Tags:                         input.Tags,
 		Keywords:                     append([]string{}, input.Keywords...),
 		GroupId:                      strings.TrimSpace(input.GroupId),
@@ -340,10 +343,11 @@ func (m *Manager) Update(profileId string, input ProfileInput) (*Profile, error)
 	if profileName == "" {
 		return nil, fmt.Errorf("实例名称不能为空")
 	}
+	fingerprintArgs, launchArgs := normalizeProfileFingerprintArgs(input.FingerprintArgs, input.LaunchArgs)
 	profile.ProfileName = profileName
 	profile.UserDataDir = input.UserDataDir
 	profile.CoreId = normalizeProfileCoreID(input.CoreId)
-	profile.FingerprintArgs = input.FingerprintArgs
+	profile.FingerprintArgs = fingerprintArgs
 	profile.AutoProxySwitchEnabled = input.AutoProxySwitchEnabled
 	profile.AutoProxySwitchGroupName = strings.TrimSpace(input.AutoProxySwitchGroupName)
 	profile.AutoProxySwitchMode = normalizeAutoProxySwitchMode(input.AutoProxySwitchMode)
@@ -366,7 +370,7 @@ func (m *Manager) Update(profileId string, input ProfileInput) (*Profile, error)
 			_ = ClearProfileProxyBinding(profile)
 		}
 	}
-	profile.LaunchArgs = input.LaunchArgs
+	profile.LaunchArgs = launchArgs
 	profile.Tags = input.Tags
 	profile.Keywords = append([]string{}, input.Keywords...)
 	profile.GroupId = strings.TrimSpace(input.GroupId)
@@ -500,7 +504,7 @@ func (m *Manager) Copy(profileId string, newName string) (*Profile, error) {
 		AutoProxySwitchIntervalM:     src.AutoProxySwitchIntervalM,
 		AutoProxySwitchRotateByGroup: src.AutoProxySwitchRotateByGroup,
 		AutoProxySwitchLastProxyId:   src.AutoProxySwitchLastProxyId,
-		LaunchArgs:                   append([]string{}, src.LaunchArgs...),
+		LaunchArgs:                   copyNormalizedLaunchArgs(src.LaunchArgs),
 		Tags:                         append([]string{}, src.Tags...),
 		Keywords:                     append([]string{}, src.Keywords...),
 		GroupId:                      src.GroupId, // 复制分组

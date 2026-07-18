@@ -22,6 +22,9 @@ export interface FingerprintConfig {
   // 基础身份
   brand?: string           // --fingerprint-brand=
   platform?: string        // --fingerprint-platform=
+  platformVersion?: string // --fingerprint-platform-version=
+  architecture?: string   // --fingerprint-architecture=
+  profileReport?: string  // --fingerprint-profile-report=
   region?: string          // --fingerprint-region= 仅用于配置页记住地区国家联动选择
   lang?: string            // --lang=
   timezone?: string        // --timezone=
@@ -43,6 +46,8 @@ export interface FingerprintConfig {
 
   // 字体
   fonts?: string                // --fingerprint-fonts=
+  fontDir?: string              // --fingerprint-font-dir=
+  fontMode?: string             // --fingerprint-font-mode=
 
   // 网络与隐私
   webrtcPolicy?: string         // --webrtc-ip-handling-policy=
@@ -76,6 +81,7 @@ function normalizeFingerprintBrand(value: string | undefined): string | undefine
 function normalizeFingerprintPlatform(value: string | undefined): string | undefined {
   const normalized = (value || '').trim().toLowerCase()
   if (!normalized) return undefined
+  if (normalized === 'win' || normalized === 'win32') return 'windows'
   if (normalized === 'mac' || normalized === 'osx' || normalized === 'darwin') return 'macos'
   return normalized
 }
@@ -88,6 +94,9 @@ export const KEY_MAP: Record<string, keyof FingerprintConfig> = {
   '--fingerprint': 'seed',
   '--fingerprint-brand': 'brand',
   '--fingerprint-platform': 'platform',
+  '--fingerprint-platform-version': 'platformVersion',
+  '--fingerprint-architecture': 'architecture',
+  '--fingerprint-profile-report': 'profileReport',
   '--fingerprint-region': 'region',
   '--lang': 'lang',
   '--timezone': 'timezone',
@@ -100,6 +109,8 @@ export const KEY_MAP: Record<string, keyof FingerprintConfig> = {
   '--fingerprint-webgl-renderer': 'webglRenderer',
   '--fingerprint-audio-noise': 'audioNoise',
   '--fingerprint-fonts': 'fonts',
+  '--fingerprint-font-dir': 'fontDir',
+  '--fingerprint-font-mode': 'fontMode',
   '--webrtc-ip-handling-policy': 'webrtcPolicy',
   '--fingerprint-do-not-track': 'doNotTrack',
   '--fingerprint-media-devices': 'mediaDevices',
@@ -113,6 +124,9 @@ export function serialize(config: FingerprintConfig): string[] {
   if (config.seed) args.push(`--fingerprint=${config.seed}`)
   if (config.brand) args.push(`--fingerprint-brand=${normalizeFingerprintBrand(config.brand)}`)
   if (config.platform) args.push(`--fingerprint-platform=${normalizeFingerprintPlatform(config.platform)}`)
+  if (config.platformVersion) args.push(`--fingerprint-platform-version=${config.platformVersion}`)
+  if (config.architecture) args.push(`--fingerprint-architecture=${config.architecture}`)
+  if (config.profileReport) args.push(`--fingerprint-profile-report=${config.profileReport}`)
   if (config.region) args.push(`--fingerprint-region=${config.region}`)
   if (config.lang) args.push(`--lang=${config.lang}`)
   if (config.timezone) {
@@ -134,6 +148,8 @@ export function serialize(config: FingerprintConfig): string[] {
   if (config.audioNoise !== undefined) args.push(`--fingerprint-audio-noise=${config.audioNoise}`)
 
   if (config.fonts) args.push(`--fingerprint-fonts=${config.fonts}`)
+  if (config.fontDir) args.push(`--fingerprint-font-dir=${config.fontDir}`)
+  if (config.fontMode) args.push(`--fingerprint-font-mode=${config.fontMode}`)
 
   if (config.webrtcPolicy) args.push(`--webrtc-ip-handling-policy=${config.webrtcPolicy}`)
   if (config.doNotTrack !== undefined) args.push(`--fingerprint-do-not-track=${config.doNotTrack}`)
@@ -225,7 +241,7 @@ export function randomHardwareFingerprintConfig(base: FingerprintConfig): Finger
     platform,
     resolution,
     customResolution: undefined,
-    colorDepth: pick(platform === 'macos' ? ['24', '30'] : ['24', '24', '32']),
+    colorDepth: '24',
     hardwareConcurrency,
     deviceMemory,
     touchPoints,
@@ -237,6 +253,9 @@ export function randomHardwareFingerprintConfig(base: FingerprintConfig): Finger
     doNotTrack: false,
     mediaDevices: pick(['1,1,1', '2,1,1', '0,1,1']),
     fonts: pick(commonFontsForLocale(platform, base.lang)),
+    platformVersion: base.platformVersion || 'auto',
+    architecture: base.architecture || 'auto',
+    fontMode: 'strict',
   }
 }
 
@@ -412,7 +431,7 @@ export const FINGERPRINT_PRESETS: FingerprintPreset[] = [
       lang: 'zh-CN',
       timezone: 'Asia/Shanghai',
       resolution: '2560,1440',
-      colorDepth: '30',
+      colorDepth: '24',
       hardwareConcurrency: '10',
       deviceMemory: '16',
       canvasNoise: true,

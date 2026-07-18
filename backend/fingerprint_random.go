@@ -3,6 +3,7 @@ package backend
 import (
 	"fmt"
 	"math/rand"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -14,9 +15,12 @@ func validateFingerprintArgsForLaunch(args []string) error {
 	platform := ""
 	hasPlatformVersion := false
 	hasProfileReport := false
+	profileReport := ""
+	hasArchitecture := false
+	fontDir := ""
 
 	for _, item := range parseFingerprintArgs(args) {
-		switch item.key {
+		switch strings.ToLower(item.key) {
 		case "--fingerprint-platform":
 			platformArgPresent = true
 			platform = normalizeFingerprintPlatform(item.val)
@@ -24,14 +28,28 @@ func validateFingerprintArgsForLaunch(args []string) error {
 			hasPlatformVersion = true
 		case "--fingerprint-profile-report":
 			hasProfileReport = true
+			profileReport = strings.TrimSpace(item.val)
+		case "--fingerprint-architecture":
+			hasArchitecture = true
+		case "--fingerprint-font-dir":
+			fontDir = strings.TrimSpace(item.val)
 		}
 	}
 
-	if platformArgPresent && platform != "windows" && platform != "macos" && platform != "linux" {
+	if !platformArgPresent || platform == "" {
+		return fmt.Errorf("严格指纹画像必须设置有效的 --fingerprint-platform（windows、macos 或 linux）")
+	}
+	if platform != "windows" && platform != "macos" && platform != "linux" {
 		return fmt.Errorf("--fingerprint-platform 必须是 windows、macos 或 linux")
 	}
-	if (hasPlatformVersion || hasProfileReport) && (!platformArgPresent || platform == "") {
+	if (hasPlatformVersion || hasProfileReport || hasArchitecture) && (!platformArgPresent || platform == "") {
 		return fmt.Errorf("使用 --fingerprint-platform-version 或 --fingerprint-profile-report 时必须同时设置有效的 --fingerprint-platform")
+	}
+	if hasProfileReport && (profileReport == "" || !filepath.IsAbs(profileReport)) {
+		return fmt.Errorf("--fingerprint-profile-report 必须使用绝对路径")
+	}
+	if fontDir != "" && !filepath.IsAbs(fontDir) {
+		return fmt.Errorf("--fingerprint-font-dir 必须使用绝对路径")
 	}
 	return nil
 }
@@ -204,6 +222,8 @@ func randomHardwareFingerprintArgs(lang string, requestedPlatform ...string) []s
 		fmt.Sprintf("--fingerprint=%d", r.Intn(2147483647)+1),
 		fmt.Sprintf("--fingerprint-brand=%s", brand),
 		fmt.Sprintf("--fingerprint-platform=%s", platform),
+		"--fingerprint-platform-version=auto",
+		"--fingerprint-architecture=auto",
 		fmt.Sprintf("--window-size=%s", resolution),
 		fmt.Sprintf("--fingerprint-color-depth=%s", pickString(r, colorDepthOptions(platform))),
 		fmt.Sprintf("--fingerprint-hardware-concurrency=%s", hardwareConcurrency),
@@ -213,6 +233,7 @@ func randomHardwareFingerprintArgs(lang string, requestedPlatform ...string) []s
 		fmt.Sprintf("--fingerprint-webgl-renderer=%s", renderer),
 		"--fingerprint-audio-noise=true",
 		fmt.Sprintf("--fingerprint-fonts=%s", pickString(r, commonFonts(platform, lang))),
+		"--fingerprint-font-mode=strict",
 		"--webrtc-ip-handling-policy=disable_non_proxied_udp",
 		"--fingerprint-do-not-track=false",
 		fmt.Sprintf("--fingerprint-media-devices=%s", pickString(r, []string{"1,1,1", "2,1,1", "0,1,1"})),
@@ -238,10 +259,7 @@ func randomRendererForVendor(r *rand.Rand, vendor string) string {
 }
 
 func colorDepthOptions(platform string) []string {
-	if normalizeFingerprintPlatform(platform) == "macos" {
-		return []string{"24", "30"}
-	}
-	return []string{"24", "24", "32"}
+	return []string{"24"}
 }
 
 func commonFonts(platform string, lang string) []string {
@@ -337,6 +355,8 @@ func commonFonts(platform string, lang string) []string {
 
 func normalizeFingerprintPlatform(value string) string {
 	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "win", "win32":
+		return "windows"
 	case "mac", "osx", "darwin":
 		return "macos"
 	default:
