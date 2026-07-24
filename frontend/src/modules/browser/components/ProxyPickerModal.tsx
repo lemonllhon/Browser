@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, Loader2, Search, Wifi, X } from 'lucide-react'
 import type { BrowserProxy } from '../types'
-import { browserProxyBatchTestSpeed, browserProxyTestSpeed } from '../api'
+import { browserProxyBatchTestSpeed, browserProxyTestSpeed, onBrowserProxySpeedResult } from '../api'
 import { refreshBrowserSharedData, useBrowserSharedData } from '../stores/browserSharedDataStore'
+import { createProbeEventQueue } from '../utils/probeEventQueue'
 
 interface ProxyPickerModalProps {
   open: boolean
@@ -134,6 +135,34 @@ export function ProxyPickerModal({ open, currentProxyId, onSelect, onClose }: Pr
     if (ids.length === 0) return
     abortRef.current = false
     setTestingIds(new Set(ids))
+    const idSet = new Set(ids)
+    const eventQueue = createProbeEventQueue<{
+      proxyId: string
+      ok: boolean
+      latencyMs: number
+      error: string
+    }>(
+      data => data.proxyId,
+      items => {
+        if (abortRef.current) return
+        setSpeedMap(prev => {
+          const next = { ...prev }
+          items.forEach(result => {
+            next[result.proxyId] = { ok: result.ok, latencyMs: result.latencyMs, error: result.error }
+          })
+          return next
+        })
+        setTestingIds(prev => {
+          const next = new Set(prev)
+          items.forEach(result => next.delete(result.proxyId))
+          return next
+        })
+      },
+    )
+    const off = onBrowserProxySpeedResult(data => {
+      if (abortRef.current || !data?.proxyId || !idSet.has(data.proxyId)) return
+      eventQueue.push(data)
+    })
     try {
       for (let start = 0; start < ids.length; start += BATCH_TEST_CHUNK_SIZE) {
         const chunk = ids.slice(start, start + BATCH_TEST_CHUNK_SIZE)
@@ -154,6 +183,9 @@ export function ProxyPickerModal({ open, currentProxyId, onSelect, onClose }: Pr
         }
       }
     } finally {
+      eventQueue.flush()
+      eventQueue.dispose()
+      off()
       setTestingIds(prev => {
         const next = new Set(prev)
         ids.forEach(id => next.delete(id))

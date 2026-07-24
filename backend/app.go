@@ -1502,6 +1502,11 @@ func (a *App) BrowserProxyBatchTestSpeed(proxyIds []string, concurrency int) []P
 				}
 				result := ProxyTestResult{ProxyId: r.ProxyId, Ok: r.Ok, LatencyMs: r.LatencyMs, Error: r.Error}
 				results[job.Idx] = result
+				// 按单条结果通知前端，前端会按动画帧合并状态更新，既能实时显示又避免
+				// 每个结果都触发一次完整页面重渲染。
+				if a.ctx != nil {
+					a.emitProxyTestResultEvent("proxy:speed:result", result)
+				}
 
 			}
 		}()
@@ -1544,6 +1549,9 @@ func (a *App) BrowserProxyPreviewBatchTestSpeed(items []ProxyPreviewTestInput, c
 				r := proxy.SpeedTestWithClash(job.ProxyId, proxies, a.xrayMgr, a.singboxMgr, a.clashBridgeMgr, nil)
 				result := ProxyTestResult{ProxyId: r.ProxyId, Ok: r.Ok, LatencyMs: r.LatencyMs, Error: r.Error}
 				results[job.Idx] = result
+				if a.ctx != nil {
+					a.emitProxyTestResultEvent("proxy:preview:speed:result", result)
+				}
 			}
 		}()
 	}
@@ -1603,6 +1611,9 @@ func (a *App) BrowserProxyBatchCheckIPHealth(proxyIds []string, concurrency int)
 					persistedMu.Unlock()
 				}
 				results[job.Idx] = result
+				if a.ctx != nil {
+					a.emitProxyIPHealthResultEvent("proxy:iphealth:result", result)
+				}
 			}
 		}()
 	}
@@ -1644,6 +1655,9 @@ func (a *App) BrowserProxyPreviewBatchCheckIPHealth(items []ProxyPreviewTestInpu
 				data, err := proxy.FetchIPPureInfoWithClash(job.ProxyId, proxies, a.xrayMgr, a.singboxMgr, a.clashBridgeMgr)
 				result := buildProxyIPHealthResult(job.ProxyId, data, err)
 				results[job.Idx] = result
+				if a.ctx != nil {
+					a.emitProxyIPHealthResultEvent("proxy:preview:iphealth:result", result)
+				}
 			}
 		}()
 	}

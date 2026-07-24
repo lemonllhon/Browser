@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { toast } from '../../../shared/components'
-import { browserProxyPreviewBatchCheckIPHealth, browserProxyPreviewBatchTestSpeed } from '../api'
+import { browserProxyPreviewBatchCheckIPHealth, browserProxyPreviewBatchTestSpeed, onBrowserProxyPreviewIPHealthResult, onBrowserProxyPreviewSpeedResult } from '../api'
 import type { ProxyIPHealthResult } from '../types'
 import { toLatencyValue } from '../utils/proxyProbeCache'
+import { createProbeEventQueue } from '../utils/probeEventQueue'
 import type { ProxyDisplayInfo } from '../utils/proxyDisplay'
 
 const PROBE_CHUNK_SIZE = 100
@@ -51,6 +52,31 @@ export function useProxyPreviewProbeState() {
     const init: Record<string, number> = {}
     testable.forEach(p => { init[p.proxyId] = -1 })
     setPreviewLatencyMap(prev => ({ ...prev, ...init }))
+    const idSet = new Set(testable.map(p => p.proxyId))
+
+    const eventQueue = createProbeEventQueue<{
+      proxyId: string
+      ok: boolean
+      latencyMs: number
+      error: string
+    }>(
+      data => data.proxyId,
+      items => {
+        setPreviewLatencyMap(prev => {
+          const next = { ...prev }
+          items.forEach(data => {
+            if (data?.proxyId) {
+              next[data.proxyId] = toLatencyValue(data.ok, data.latencyMs, data.error)
+            }
+          })
+          return next
+        })
+      },
+    )
+    const off = onBrowserProxyPreviewSpeedResult(data => {
+      if (!data?.proxyId || !idSet.has(data.proxyId)) return
+      eventQueue.push(data)
+    })
 
     try {
       const allItems = testable.map(p => ({ proxyId: p.proxyId, proxyConfig: p.proxyConfig }))
@@ -75,6 +101,9 @@ export function useProxyPreviewProbeState() {
         toast.success(`预览测速完成：共 ${allResults.length} 条`)
       }
     } finally {
+      eventQueue.flush()
+      eventQueue.dispose()
+      off()
       setPreviewTestingAll(false)
     }
   }
@@ -87,6 +116,31 @@ export function useProxyPreviewProbeState() {
     setPreviewCheckingAllIPHealth(true)
     const ids = testable.map(p => p.proxyId)
     setPreviewCheckingIPHealthIds(prev => new Set([...Array.from(prev), ...ids]))
+
+    const idSet = new Set(ids)
+    const eventQueue = createProbeEventQueue<ProxyIPHealthResult>(
+      data => data.proxyId,
+      items => {
+        setPreviewIPHealthMap(prev => {
+          const next = { ...prev }
+          items.forEach(data => {
+            if (data?.proxyId && idSet.has(data.proxyId)) next[data.proxyId] = data
+          })
+          return next
+        })
+        setPreviewCheckingIPHealthIds(prev => {
+          const next = new Set(prev)
+          items.forEach(data => {
+            if (data?.proxyId && idSet.has(data.proxyId)) next.delete(data.proxyId)
+          })
+          return next
+        })
+      },
+    )
+    const off = onBrowserProxyPreviewIPHealthResult(data => {
+      if (!data?.proxyId || !idSet.has(data.proxyId)) return
+      eventQueue.push(data)
+    })
 
     try {
       const allItems = testable.map(p => ({ proxyId: p.proxyId, proxyConfig: p.proxyConfig }))
@@ -117,6 +171,9 @@ export function useProxyPreviewProbeState() {
         toast.success(`预览 IP 健康检测完成：共 ${allResults.length} 条`)
       }
     } finally {
+      eventQueue.flush()
+      eventQueue.dispose()
+      off()
       setPreviewCheckingIPHealthIds(prev => {
         const next = new Set(prev)
         ids.forEach(id => next.delete(id))
