@@ -117,6 +117,17 @@ func (m *Manager) SaveCore(input CoreInput) error {
 		return fmt.Errorf("内核路径不能为空")
 	}
 
+	// 内核路径按解析后的绝对路径判重，覆盖相对路径、绝对路径、不同分隔符、
+	// 大小写（Windows）以及已存在目录的符号链接等情况。
+	for _, existing := range m.ListCores() {
+		if coreId != "" && strings.EqualFold(existing.CoreId, coreId) {
+			continue
+		}
+		if corePathMatches(m, existing.CorePath, corePath) {
+			return fmt.Errorf("内核路径已被“%s”使用，不能重复添加: %s", existing.CoreName, corePath)
+		}
+	}
+
 	if m.CoreDAO != nil {
 		if coreId == "" {
 			coreId = uuid.NewString()
@@ -271,12 +282,31 @@ func normalizeCoreFolderName(name string) (string, error) {
 }
 
 func corePathMatches(m *Manager, left string, right string) bool {
-	leftAbs, leftErr := filepath.Abs(m.ResolveRelativePath(strings.TrimSpace(left)))
-	rightAbs, rightErr := filepath.Abs(m.ResolveRelativePath(strings.TrimSpace(right)))
-	if leftErr == nil && rightErr == nil {
-		return sameCleanPath(leftAbs, rightAbs)
+	leftCanonical := m.canonicalCorePath(left)
+	rightCanonical := m.canonicalCorePath(right)
+	if leftCanonical == "" || rightCanonical == "" {
+		return false
 	}
-	return sameCleanPath(left, right)
+	return sameCleanPath(leftCanonical, rightCanonical)
+}
+
+// canonicalCorePath 将内核路径解析为用于判重的规范路径。
+// 不要求目录已经存在；这样新增配置时也能拦截相对/绝对路径重复。
+func (m *Manager) canonicalCorePath(corePath string) string {
+	corePath = strings.TrimSpace(corePath)
+	if corePath == "" {
+		return ""
+	}
+
+	resolved := m.ResolveRelativePath(corePath)
+	if absolute, err := filepath.Abs(resolved); err == nil {
+		resolved = absolute
+	}
+	resolved = filepath.Clean(resolved)
+	if realPath, err := filepath.EvalSymlinks(resolved); err == nil {
+		resolved = filepath.Clean(realPath)
+	}
+	return resolved
 }
 
 func sameCleanPath(left string, right string) bool {
@@ -308,10 +338,25 @@ func (m *Manager) DeleteCore(coreId string) error {
 	if instanceCount := m.CountInstancesByCore(coreId); instanceCount > 0 {
 		return fmt.Errorf("内核正在被 %d 个实例使用，不能删除", instanceCount)
 	}
-	// 先删除保存目录。目录删除失败时保留配置，避免下次启动再次扫描出一个
-	// 用户已经明确删除的内核。
-	if err := m.removeCoreDirectory(coreToDelete.CorePath); err != nil {
-		return fmt.Errorf("删除内核目录失败: %w", err)
+
+	// 历史数据可能已经存在重复路径。删除其中一个配置时，只有确认没有其他
+	// 配置引用该目录，才允许物理删除目录，避免误删仍在使用的内核。
+	sharedCorePath := false
+	for i, other := range coresBeforeDelete {
+		if i == deleteIndex {
+			continue
+		}
+		if corePathMatches(m, other.CorePath, coreToDelete.CorePath) {
+			sharedCorePath = true
+			break
+		}
+	}
+	if !sharedCorePath {
+		// 先删除保存目录。目录删除失败时保留配置，避免下次启动再次扫描出一个
+		// 用户已经明确删除的内核。
+		if err := m.removeCoreDirectory(coreToDelete.CorePath); err != nil {
+			return fmt.Errorf("删除内核目录失败: %w", err)
+		}
 	}
 
 	if m.CoreDAO != nil {
