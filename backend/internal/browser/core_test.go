@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -251,5 +252,68 @@ func TestCountInstancesByCoreTreatsLegacyDefaultReferenceAsDefault(t *testing.T)
 
 	if got := mgr.CountInstancesByCore("core-142"); got != 3 {
 		t.Fatalf("默认内核实例计数错误: got=%d want=3", got)
+	}
+}
+
+func TestDeleteCoreRejectsCoreUsedByInstance(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	coreDir := filepath.Join(root, "chrome", "in-use")
+	if err := os.MkdirAll(coreDir, 0o755); err != nil {
+		t.Fatalf("创建内核目录失败: %v", err)
+	}
+
+	cfg := config.DefaultConfig()
+	cfg.Browser.Cores = []config.BrowserCore{{
+		CoreId:    "core-in-use",
+		CoreName:  "In Use",
+		CorePath:  "chrome/in-use",
+		IsDefault: true,
+	}}
+	cfg.Browser.Profiles = []config.BrowserProfileConfig{{ProfileId: "profile-1", CoreId: "core-in-use"}}
+	mgr := NewManager(cfg, root)
+
+	err := mgr.DeleteCore("core-in-use")
+	if err == nil || !strings.Contains(err.Error(), "使用") {
+		t.Fatalf("使用中的内核应拒绝删除，实际错误=%v", err)
+	}
+	if _, statErr := os.Stat(coreDir); statErr != nil {
+		t.Fatalf("拒绝删除时内核目录不应被删除: %v", statErr)
+	}
+	if len(mgr.ListCores()) != 1 {
+		t.Fatalf("拒绝删除时内核配置不应被删除: %#v", mgr.ListCores())
+	}
+}
+
+func TestDeleteCoreRemovesSavedDirectory(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	coreDir := filepath.Join(root, "chrome", "unused")
+	if err := os.MkdirAll(filepath.Join(coreDir, "nested"), 0o755); err != nil {
+		t.Fatalf("创建内核目录失败: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(coreDir, "nested", "marker.txt"), []byte("core"), 0o644); err != nil {
+		t.Fatalf("写入内核测试文件失败: %v", err)
+	}
+
+	cfg := config.DefaultConfig()
+	cfg.Browser.Cores = []config.BrowserCore{{
+		CoreId:    "core-unused",
+		CoreName:  "Unused",
+		CorePath:  "chrome/unused",
+		IsDefault: true,
+	}}
+	mgr := NewManager(cfg, root)
+
+	if err := mgr.DeleteCore("core-unused"); err != nil {
+		t.Fatalf("删除未使用内核失败: %v", err)
+	}
+	if _, err := os.Stat(coreDir); !os.IsNotExist(err) {
+		t.Fatalf("内核保存目录应被删除，实际错误=%v", err)
+	}
+	if len(mgr.ListCores()) != 0 {
+		t.Fatalf("内核配置应被删除: %#v", mgr.ListCores())
 	}
 }

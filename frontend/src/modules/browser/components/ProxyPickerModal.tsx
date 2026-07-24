@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, Loader2, Search, Wifi, X } from 'lucide-react'
 import type { BrowserProxy } from '../types'
-import { browserProxyBatchTestSpeed, browserProxyTestSpeed, onBrowserProxySpeedResult } from '../api'
+import { browserProxyBatchTestSpeed, browserProxyTestSpeed } from '../api'
 import { refreshBrowserSharedData, useBrowserSharedData } from '../stores/browserSharedDataStore'
 
 interface ProxyPickerModalProps {
@@ -15,7 +15,8 @@ interface ProxyPickerModalProps {
 type SpeedResult = { ok: boolean; latencyMs: number; error: string }
 
 const ALL_GROUP = '__all__'
-const BATCH_TEST_CONCURRENCY = 20
+const BATCH_TEST_CONCURRENCY = 6
+const BATCH_TEST_CHUNK_SIZE = 100
 
 export function ProxyPickerModal({ open, currentProxyId, onSelect, onClose }: ProxyPickerModalProps) {
   const [displayProxies, setDisplayProxies] = useState<BrowserProxy[]>([])
@@ -133,31 +134,26 @@ export function ProxyPickerModal({ open, currentProxyId, onSelect, onClose }: Pr
     if (ids.length === 0) return
     abortRef.current = false
     setTestingIds(new Set(ids))
-    const idSet = new Set(ids)
-    const off = onBrowserProxySpeedResult((data: { proxyId: string; ok: boolean; latencyMs: number; error: string }) => {
-      if (abortRef.current || !idSet.has(data.proxyId)) return
-      setSpeedMap(prev => ({ ...prev, [data.proxyId]: { ok: data.ok, latencyMs: data.latencyMs, error: data.error } }))
-      setTestingIds(prev => {
-        const next = new Set(prev)
-        next.delete(data.proxyId)
-        return next
-      })
-    })
     try {
-      const results = await browserProxyBatchTestSpeed(ids, BATCH_TEST_CONCURRENCY)
-      if (!abortRef.current) {
-        setSpeedMap(prev => {
-          const next = { ...prev }
-          results.forEach(result => {
-            if (idSet.has(result.proxyId)) {
+      for (let start = 0; start < ids.length; start += BATCH_TEST_CHUNK_SIZE) {
+        const chunk = ids.slice(start, start + BATCH_TEST_CHUNK_SIZE)
+        const results = await browserProxyBatchTestSpeed(chunk, BATCH_TEST_CONCURRENCY)
+        if (!abortRef.current) {
+          setSpeedMap(prev => {
+            const next = { ...prev }
+            results.forEach(result => {
               next[result.proxyId] = { ok: result.ok, latencyMs: result.latencyMs, error: result.error }
-            }
+            })
+            return next
           })
-          return next
-        })
+          setTestingIds(prev => {
+            const next = new Set(prev)
+            chunk.forEach(id => next.delete(id))
+            return next
+          })
+        }
       }
     } finally {
-      off()
       setTestingIds(prev => {
         const next = new Set(prev)
         ids.forEach(id => next.delete(id))

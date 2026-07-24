@@ -1449,24 +1449,38 @@ func (a *App) BrowserProxyTestSpeed(proxyId string) ProxyTestResult {
 	return ProxyTestResult{ProxyId: r.ProxyId, Ok: r.Ok, LatencyMs: r.LatencyMs, Error: r.Error}
 }
 
-// BrowserProxyBatchTestSpeed 批量并发测速，concurrency 控制并发数（默认 20）
+const (
+	maxBrowserProxySpeedConcurrency    = 6
+	maxBrowserProxyIPHealthConcurrency = 4
+)
+
+func normalizeProxyProbeConcurrency(requested, fallback, maximum, itemCount int) int {
+	if requested <= 0 {
+		requested = fallback
+	}
+	if requested > maximum {
+		requested = maximum
+	}
+	if requested > itemCount {
+		requested = itemCount
+	}
+	return requested
+}
+
+// BrowserProxyBatchTestSpeed 批量并发测速。后端固定并发上限，避免大量节点同时
+// 建立代理链路、创建连接和向前端广播结果，拖慢整个桌面进程。
 func (a *App) BrowserProxyBatchTestSpeed(proxyIds []string, concurrency int) []ProxyTestResult {
 	if len(proxyIds) == 0 {
 		return []ProxyTestResult{}
 	}
-	if concurrency <= 0 {
-		concurrency = 20
-	}
-	if concurrency > len(proxyIds) {
-		concurrency = len(proxyIds)
-	}
+	concurrency = normalizeProxyProbeConcurrency(concurrency, maxBrowserProxySpeedConcurrency, maxBrowserProxySpeedConcurrency, len(proxyIds))
 	proxies := a.getLatestProxies()
 	results := make([]ProxyTestResult, len(proxyIds))
 	type speedJob struct {
 		Idx     int
 		ProxyId string
 	}
-	jobs := make(chan speedJob, len(proxyIds))
+	jobs := make(chan speedJob)
 	var wg sync.WaitGroup
 	var persistedMu sync.Mutex
 	persistedAny := false
@@ -1489,10 +1503,6 @@ func (a *App) BrowserProxyBatchTestSpeed(proxyIds []string, concurrency int) []P
 				result := ProxyTestResult{ProxyId: r.ProxyId, Ok: r.Ok, LatencyMs: r.LatencyMs, Error: r.Error}
 				results[job.Idx] = result
 
-				// 实时推送单个结果到前端
-				if a.ctx != nil {
-					a.emitProxyTestResultEvent("proxy:speed:result", result)
-				}
 			}
 		}()
 	}
@@ -1514,12 +1524,7 @@ func (a *App) BrowserProxyPreviewBatchTestSpeed(items []ProxyPreviewTestInput, c
 	if len(items) == 0 {
 		return []ProxyTestResult{}
 	}
-	if concurrency <= 0 {
-		concurrency = 20
-	}
-	if concurrency > len(items) {
-		concurrency = len(items)
-	}
+	concurrency = normalizeProxyProbeConcurrency(concurrency, maxBrowserProxySpeedConcurrency, maxBrowserProxySpeedConcurrency, len(items))
 
 	proxies := append([]config.BrowserProxy{}, a.getLatestProxies()...)
 	proxies = append(proxies, previewInputsToBrowserProxies(items)...)
@@ -1528,7 +1533,7 @@ func (a *App) BrowserProxyPreviewBatchTestSpeed(items []ProxyPreviewTestInput, c
 		Idx     int
 		ProxyId string
 	}
-	jobs := make(chan speedJob, len(items))
+	jobs := make(chan speedJob)
 	var wg sync.WaitGroup
 
 	for worker := 0; worker < concurrency; worker++ {
@@ -1539,9 +1544,6 @@ func (a *App) BrowserProxyPreviewBatchTestSpeed(items []ProxyPreviewTestInput, c
 				r := proxy.SpeedTestWithClash(job.ProxyId, proxies, a.xrayMgr, a.singboxMgr, a.clashBridgeMgr, nil)
 				result := ProxyTestResult{ProxyId: r.ProxyId, Ok: r.Ok, LatencyMs: r.LatencyMs, Error: r.Error}
 				results[job.Idx] = result
-				if a.ctx != nil {
-					a.emitProxyTestResultEvent("proxy:preview:speed:result", result)
-				}
 			}
 		}()
 	}
@@ -1569,17 +1571,13 @@ func (a *App) BrowserProxyCheckIPHealth(proxyId string) ProxyIPHealthResult {
 	return result
 }
 
-// BrowserProxyBatchCheckIPHealth 批量并发检测代理出口 IP 健康信息
+// BrowserProxyBatchCheckIPHealth 批量并发检测代理出口 IP 健康信息。
+// IPPure 请求和代理桥接都比普通测速更重，单独设置更低的并发上限。
 func (a *App) BrowserProxyBatchCheckIPHealth(proxyIds []string, concurrency int) []ProxyIPHealthResult {
 	if len(proxyIds) == 0 {
 		return []ProxyIPHealthResult{}
 	}
-	if concurrency <= 0 {
-		concurrency = 10
-	}
-	if concurrency > len(proxyIds) {
-		concurrency = len(proxyIds)
-	}
+	concurrency = normalizeProxyProbeConcurrency(concurrency, maxBrowserProxyIPHealthConcurrency, maxBrowserProxyIPHealthConcurrency, len(proxyIds))
 
 	proxies := a.getLatestProxies()
 	results := make([]ProxyIPHealthResult, len(proxyIds))
@@ -1587,7 +1585,7 @@ func (a *App) BrowserProxyBatchCheckIPHealth(proxyIds []string, concurrency int)
 		Idx     int
 		ProxyId string
 	}
-	jobs := make(chan healthJob, len(proxyIds))
+	jobs := make(chan healthJob)
 	var wg sync.WaitGroup
 	var persistedMu sync.Mutex
 	persistedAny := false
@@ -1605,9 +1603,6 @@ func (a *App) BrowserProxyBatchCheckIPHealth(proxyIds []string, concurrency int)
 					persistedMu.Unlock()
 				}
 				results[job.Idx] = result
-				if a.ctx != nil {
-					a.emitProxyIPHealthResultEvent("proxy:iphealth:result", result)
-				}
 			}
 		}()
 	}
@@ -1629,12 +1624,7 @@ func (a *App) BrowserProxyPreviewBatchCheckIPHealth(items []ProxyPreviewTestInpu
 	if len(items) == 0 {
 		return []ProxyIPHealthResult{}
 	}
-	if concurrency <= 0 {
-		concurrency = 10
-	}
-	if concurrency > len(items) {
-		concurrency = len(items)
-	}
+	concurrency = normalizeProxyProbeConcurrency(concurrency, maxBrowserProxyIPHealthConcurrency, maxBrowserProxyIPHealthConcurrency, len(items))
 
 	proxies := append([]config.BrowserProxy{}, a.getLatestProxies()...)
 	proxies = append(proxies, previewInputsToBrowserProxies(items)...)
@@ -1643,7 +1633,7 @@ func (a *App) BrowserProxyPreviewBatchCheckIPHealth(items []ProxyPreviewTestInpu
 		Idx     int
 		ProxyId string
 	}
-	jobs := make(chan healthJob, len(items))
+	jobs := make(chan healthJob)
 	var wg sync.WaitGroup
 
 	for worker := 0; worker < concurrency; worker++ {
@@ -1654,9 +1644,6 @@ func (a *App) BrowserProxyPreviewBatchCheckIPHealth(items []ProxyPreviewTestInpu
 				data, err := proxy.FetchIPPureInfoWithClash(job.ProxyId, proxies, a.xrayMgr, a.singboxMgr, a.clashBridgeMgr)
 				result := buildProxyIPHealthResult(job.ProxyId, data, err)
 				results[job.Idx] = result
-				if a.ctx != nil {
-					a.emitProxyIPHealthResultEvent("proxy:preview:iphealth:result", result)
-				}
 			}
 		}()
 	}

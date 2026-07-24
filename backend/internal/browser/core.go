@@ -293,15 +293,29 @@ func (m *Manager) DeleteCore(coreId string) error {
 		return fmt.Errorf("内核ID不能为空")
 	}
 
-	if m.CoreDAO != nil {
-		coresBeforeDelete := m.ListCores()
-		deletedWasDefault := false
-		for _, core := range coresBeforeDelete {
-			if strings.EqualFold(core.CoreId, coreId) {
-				deletedWasDefault = core.IsDefault
-				break
-			}
+	coresBeforeDelete := m.ListCores()
+	deleteIndex := -1
+	for i, core := range coresBeforeDelete {
+		if strings.EqualFold(core.CoreId, coreId) {
+			deleteIndex = i
+			break
 		}
+	}
+	if deleteIndex < 0 {
+		return fmt.Errorf("内核不存在: %s", coreId)
+	}
+	coreToDelete := coresBeforeDelete[deleteIndex]
+	if instanceCount := m.CountInstancesByCore(coreId); instanceCount > 0 {
+		return fmt.Errorf("内核正在被 %d 个实例使用，不能删除", instanceCount)
+	}
+	// 先删除保存目录。目录删除失败时保留配置，避免下次启动再次扫描出一个
+	// 用户已经明确删除的内核。
+	if err := m.removeCoreDirectory(coreToDelete.CorePath); err != nil {
+		return fmt.Errorf("删除内核目录失败: %w", err)
+	}
+
+	if m.CoreDAO != nil {
+		deletedWasDefault := coreToDelete.IsDefault
 		if err := m.CoreDAO.Delete(coreId); err != nil {
 			return err
 		}
@@ -323,23 +337,53 @@ func (m *Manager) DeleteCore(coreId string) error {
 	}
 
 	// 降级
-	index := -1
-	for i, core := range m.Config.Browser.Cores {
-		if strings.EqualFold(core.CoreId, coreId) {
-			index = i
-			break
-		}
-	}
-	if index < 0 {
-		return fmt.Errorf("内核不存在: %s", coreId)
-	}
-	wasDefault := m.Config.Browser.Cores[index].IsDefault
-	m.Config.Browser.Cores = append(m.Config.Browser.Cores[:index], m.Config.Browser.Cores[index+1:]...)
+	wasDefault := m.Config.Browser.Cores[deleteIndex].IsDefault
+	m.Config.Browser.Cores = append(m.Config.Browser.Cores[:deleteIndex], m.Config.Browser.Cores[deleteIndex+1:]...)
 	if wasDefault && len(m.Config.Browser.Cores) > 0 {
 		m.Config.Browser.Cores[0].IsDefault = true
 	}
 	log.Info("内核配置删除（文件）", logger.F("core_id", coreId))
 	return m.Config.Save(m.ResolveRelativePath("config.yaml"))
+}
+
+// removeCoreDirectory 删除内核配置对应的保存目录。
+// 只允许删除具体内核目录，拒绝删除应用根目录或 chrome 根目录，防止误删整个应用数据。
+func (m *Manager) removeCoreDirectory(corePath string) error {
+	corePath = strings.TrimSpace(corePath)
+	if corePath == "" {
+		return nil
+	}
+
+	coreDir, err := filepath.Abs(m.ResolveRelativePath(corePath))
+	if err != nil {
+		return fmt.Errorf("解析内核目录失败: %w", err)
+	}
+	coreDir = filepath.Clean(coreDir)
+	if m.AppRoot != "" {
+		appRoot, rootErr := filepath.Abs(m.AppRoot)
+		if rootErr == nil {
+			appRoot = filepath.Clean(appRoot)
+			chromeRoot := filepath.Join(appRoot, "chrome")
+			if sameCleanPath(coreDir, appRoot) || sameCleanPath(coreDir, chromeRoot) {
+				return fmt.Errorf("拒绝删除应用根目录或 chrome 根目录: %s", coreDir)
+			}
+		}
+	}
+
+	info, err := os.Stat(coreDir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("内核保存路径不是目录: %s", coreDir)
+	}
+	if err := os.RemoveAll(coreDir); err != nil {
+		return err
+	}
+	return nil
 }
 
 // SetDefaultCore 设置默认内核

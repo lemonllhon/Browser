@@ -132,12 +132,12 @@ export async function testBrowserProxySpeed(proxyId: string): Promise<ProtoProxy
   return decodeBrowserProxyTestResult(payload)
 }
 
-export async function testBrowserProxyBatchSpeed(proxyIds: string[], concurrency = 20): Promise<ProtoProxyTestResult[]> {
+export async function testBrowserProxyBatchSpeed(proxyIds: string[], concurrency = 6): Promise<ProtoProxyTestResult[]> {
   const payload = await proxyProtoClient.request(METHOD_BROWSER_PROXY_BATCH_TEST_SPEED, encodeBrowserProxyIDListRequest({ proxyIds, concurrency }), 120000)
   return decodeBrowserProxyTestResultListResponse(payload).results
 }
 
-export async function testBrowserProxyPreviewBatchSpeed(items: ProtoProxyPreviewTestInput[], concurrency = 20): Promise<ProtoProxyTestResult[]> {
+export async function testBrowserProxyPreviewBatchSpeed(items: ProtoProxyPreviewTestInput[], concurrency = 6): Promise<ProtoProxyTestResult[]> {
   const payload = await proxyProtoClient.request(METHOD_BROWSER_PROXY_PREVIEW_BATCH_TEST_SPEED, encodeBrowserProxyPreviewTestRequest({ items, concurrency }), 120000)
   return decodeBrowserProxyTestResultListResponse(payload).results
 }
@@ -147,12 +147,12 @@ export async function checkBrowserProxyIPHealth(proxyId: string): Promise<ProtoP
   return decodeBrowserProxyIPHealthResult(payload)
 }
 
-export async function checkBrowserProxyBatchIPHealth(proxyIds: string[], concurrency = 10): Promise<ProtoProxyIPHealthResult[]> {
+export async function checkBrowserProxyBatchIPHealth(proxyIds: string[], concurrency = 4): Promise<ProtoProxyIPHealthResult[]> {
   const payload = await proxyProtoClient.request(METHOD_BROWSER_PROXY_BATCH_CHECK_IP_HEALTH, encodeBrowserProxyIDListRequest({ proxyIds, concurrency }), 120000)
   return decodeBrowserProxyIPHealthResultListResponse(payload).results
 }
 
-export async function checkBrowserProxyPreviewBatchIPHealth(items: ProtoProxyPreviewTestInput[], concurrency = 10): Promise<ProtoProxyIPHealthResult[]> {
+export async function checkBrowserProxyPreviewBatchIPHealth(items: ProtoProxyPreviewTestInput[], concurrency = 4): Promise<ProtoProxyIPHealthResult[]> {
   const payload = await proxyProtoClient.request(METHOD_BROWSER_PROXY_PREVIEW_BATCH_CHECK_IP_HEALTH, encodeBrowserProxyPreviewTestRequest({ items, concurrency }), 120000)
   return decodeBrowserProxyIPHealthResultListResponse(payload).results
 }
