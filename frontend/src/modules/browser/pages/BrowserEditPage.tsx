@@ -16,7 +16,7 @@ import { useVisibleRefresh } from '../hooks/useVisibleRefresh'
 import { useSingleFlightCallback } from '../hooks/useSingleFlightCallback'
 import { getBrowserSharedDataSnapshot, refreshBrowserSharedData, useBrowserSharedData, type BrowserSharedDataState } from '../stores/browserSharedDataStore'
 
-const fallbackLowLaunchArgs = ['--disable-sync', '--no-first-run']
+const fallbackLowLaunchArgs = ['--disable-sync', '--no-first-run', '--disable-gpu', '--disable-gpu-compositing']
 const incognitoArg = '--incognito'
 
 function isFingerprintLaunchArg(arg: string): boolean {

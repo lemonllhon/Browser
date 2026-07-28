@@ -31,7 +31,7 @@ interface Props {
   onGenerated: () => void
 }
 
-const fallbackLaunchArgs = ['--disable-sync', '--no-first-run']
+const fallbackLaunchArgs = ['--disable-sync', '--no-first-run', '--disable-gpu', '--disable-gpu-compositing']
 
 const FINGERPRINT_BATCH_OPTIONS: Array<{ value: FingerprintBatchMode; label: string }> = [
   { value: 'randomHardware', label: '每个实例随机完整设备画像' },
