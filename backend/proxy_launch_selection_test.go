@@ -274,15 +274,18 @@ func TestApplyAutoLocaleFingerprintArgsUsesProxyCountry(t *testing.T) {
 	if !containsLaunchArg(got, "--lang=en-US") {
 		t.Fatalf("expected US lang to be injected, got %v", got)
 	}
-	if launchArgValue(got, "--timezone") == "" {
-		t.Fatalf("expected timezone to be injected, got %v", got)
+	if launchArgValue(got, "--timezone") != "" {
+		t.Fatalf("country-only hint must not invent a timezone, got %v", got)
 	}
 }
 
 func TestApplyAutoLocaleFingerprintArgsUsesExtendedCountryCode(t *testing.T) {
 	got := applyAutoLocaleFingerprintArgs([]string{"--fingerprint=123"}, "PL")
-	if !containsLaunchArg(got, "--fingerprint-region=PL") || !containsLaunchArg(got, "--lang=pl-PL") || !containsLaunchArg(got, "--timezone=Europe/Warsaw") {
+	if !containsLaunchArg(got, "--fingerprint-region=PL") || !containsLaunchArg(got, "--lang=pl-PL") {
 		t.Fatalf("expected PL locale to be injected from extended preset map, got %v", got)
+	}
+	if launchArgValue(got, "--timezone") != "" {
+		t.Fatalf("country-only hint must not invent a timezone, got %v", got)
 	}
 }
 
@@ -303,13 +306,75 @@ func TestProxyHealthCountryCodeUsesRawCountryCode(t *testing.T) {
 
 func TestApplyAutoLocaleFingerprintArgsPreservesManualLocale(t *testing.T) {
 	args := []string{"--fingerprint=123", "--lang=ja-JP", "--timezone=Asia/Tokyo"}
-	got := applyAutoLocaleFingerprintArgs(args, "US")
+	got := applyAutoLocaleFingerprintArgs(args, "")
 	if len(got) != len(args) {
 		t.Fatalf("manual locale should not add args, got %v", got)
 	}
 	if !containsLaunchArg(got, "--lang=ja-JP") || !containsLaunchArg(got, "--timezone=Asia/Tokyo") {
 		t.Fatalf("manual locale should be preserved, got %v", got)
 	}
+}
+
+func TestApplyAutoLocaleFingerprintArgsOverridesTimezoneFromProxyIP(t *testing.T) {
+	args := []string{"--fingerprint=123", "--lang=zh-CN", "--timezone=Asia/Shanghai"}
+	got := applyAutoLocaleFingerprintArgs(args, "US", "America/Los_Angeles")
+	if launchArgValue(got, "--timezone") != "America/Los_Angeles" {
+		t.Fatalf("expected proxy IP timezone to override manual timezone, got %v", got)
+	}
+	if countLaunchArgs(got, "--timezone") != 1 {
+		t.Fatalf("expected exactly one timezone argument, got %v", got)
+	}
+}
+
+func TestApplyAutoLocaleFingerprintArgsKeepsTimezoneWhenProxyTimezoneMissing(t *testing.T) {
+	args := []string{"--fingerprint=123", "--timezone=Asia/Tokyo"}
+	got := applyAutoLocaleFingerprintArgs(args, "US")
+	if launchArgValue(got, "--timezone") != "Asia/Tokyo" {
+		t.Fatalf("expected existing timezone to remain unchanged, got %v", got)
+	}
+}
+
+func TestApplyAutoLocaleFingerprintArgsDoesNotRandomizeWithoutLocaleHints(t *testing.T) {
+	args := []string{"--fingerprint=123"}
+	got := applyAutoLocaleFingerprintArgs(args, "")
+	if len(got) != len(args) {
+		t.Fatalf("expected locale args to remain absent without hints, got %v", got)
+	}
+}
+
+func TestProxyHealthTimezoneUsesRawTimezone(t *testing.T) {
+	result := ProxyIPHealthResult{
+		Ok:      true,
+		Country: "United States",
+		RawData: map[string]interface{}{
+			"timezone": "America/Los_Angeles",
+		},
+	}
+	payload, _ := json.Marshal(result)
+	got := proxyHealthTimezone(BrowserProxy{ProxyId: "us", LastIPHealthJSON: string(payload)})
+	if got != "America/Los_Angeles" {
+		t.Fatalf("expected raw IP timezone, got %q", got)
+	}
+}
+
+func TestProxyHealthTimezoneDoesNotGuessFromCountry(t *testing.T) {
+	result := ProxyIPHealthResult{Ok: true, Country: "PL"}
+	payload, _ := json.Marshal(result)
+	got := proxyHealthTimezone(BrowserProxy{ProxyId: "pl", LastIPHealthJSON: string(payload)})
+	if got != "" {
+		t.Fatalf("country-only health must not provide an exact timezone, got %q", got)
+	}
+}
+
+func countLaunchArgs(args []string, key string) int {
+	count := 0
+	for _, arg := range args {
+		trimmed := strings.TrimSpace(arg)
+		if trimmed == key || strings.HasPrefix(trimmed, key+"=") {
+			count++
+		}
+	}
+	return count
 }
 
 func testProxyHealthJSON(ok bool, country string) string {

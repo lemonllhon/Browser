@@ -4,6 +4,7 @@ import { Button, FormItem, Input, Modal, Progress, Select, Textarea, toast } fro
 import type { BrowserCore, BrowserGroupWithCount, BrowserProfile, BrowserProfileInput, BrowserProxy, BrowserSettings } from '../types'
 import { createBrowserProfile } from '../api'
 import { FingerprintPanel } from './FingerprintPanel'
+import { ExtensionStartupSettings } from './ExtensionStartupSettings'
 import { GroupSelector } from './GroupSelector'
 import { TagInput } from './TagInput'
 import { REGION_OPTIONS, findRegionPreset, findRegionPresetByLocale, pickRegionTimezone, regionTimezones } from '../config/regionPresets'
@@ -30,7 +31,7 @@ interface Props {
   onGenerated: () => void
 }
 
-const fallbackLaunchArgs = ['--disable-sync', '--no-first-run']
+const fallbackLaunchArgs = ['--disable-sync', '--no-first-run', '--disable-gpu', '--disable-gpu-compositing']
 
 const FINGERPRINT_BATCH_OPTIONS: Array<{ value: FingerprintBatchMode; label: string }> = [
   { value: 'randomHardware', label: '每个实例随机完整设备画像' },
@@ -52,6 +53,10 @@ function normalizeLines(text: string): string[] {
 function clampNumber(value: number, min: number, max: number, fallback: number) {
   if (!Number.isFinite(value)) return fallback
   return Math.max(min, Math.min(max, Math.round(value)))
+}
+
+function isAbsolutePath(value: string): boolean {
+  return /^([a-z]:[\\/]|[\\/]{1,2})/i.test(value.trim())
 }
 
 function makeProfileName(prefix: string, number: number, width: number) {
@@ -277,6 +282,19 @@ export function BatchRandomFingerprintModal({
       toast.error('请输入手动代理配置')
       return
     }
+    const fingerprintConfig = deserializeFingerprint(fingerprintArgs)
+    if (!['windows', 'macos', 'linux'].includes((fingerprintConfig.platform || '').trim().toLowerCase())) {
+      toast.error('严格指纹画像必须设置有效的 --fingerprint-platform')
+      return
+    }
+    if (fingerprintConfig.profileReport && !isAbsolutePath(fingerprintConfig.profileReport)) {
+      toast.error('--fingerprint-profile-report 必须使用绝对路径')
+      return
+    }
+    if (fingerprintConfig.fontDir && !isAbsolutePath(fingerprintConfig.fontDir)) {
+      toast.error('--fingerprint-font-dir 必须使用绝对路径')
+      return
+    }
 
     setBusy(true)
     setProgress(0)
@@ -456,6 +474,13 @@ export function BatchRandomFingerprintModal({
         </div>
 
         <FormItem label="启动参数" hint="每行一个">
+          <ExtensionStartupSettings
+            value={normalizeLines(launchArgsText)}
+            onChange={args => {
+              launchTemplateDirtyRef.current = true
+              setLaunchArgsText(args.join('\n'))
+            }}
+          />
           <Textarea
             value={launchArgsText}
             onChange={event => {

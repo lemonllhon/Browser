@@ -81,7 +81,7 @@ export function useBrowserProfileRuntimeActions({
     const profile = profiles.find(item => item.profileId === profileId)
     updatePendingIds(setStartingIds, profileId, true)
     try {
-      if (profile) {
+      if (profile && !profile.autoProxySwitchEnabled) {
         const result = await validateProxyConfig(profile.proxyConfig || '', profile.proxyId || '')
         if (!result.supported) {
           setProxyErrorMsg(result.errorMsg)

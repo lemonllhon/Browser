@@ -355,6 +355,21 @@ func normalizeConfig(config *Config) {
 	}
 	if len(config.Browser.DefaultLaunchArgs) == 0 {
 		config.Browser.DefaultLaunchArgs = append([]string{}, defaultConfig.Browser.DefaultLaunchArgs...)
+	} else if isLegacyDefaultLaunchArgs(config.Browser.DefaultLaunchArgs) {
+		// 旧版本的内置默认值只有 --disable-sync 和 --no-first-run。
+		// 仅对这组未扩展过的内置值做迁移，保留用户明确配置的其他启动参数。
+		for _, defaultArg := range defaultConfig.Browser.DefaultLaunchArgs {
+			found := false
+			for _, currentArg := range config.Browser.DefaultLaunchArgs {
+				if currentArg == defaultArg {
+					found = true
+					break
+				}
+			}
+			if !found {
+				config.Browser.DefaultLaunchArgs = append(config.Browser.DefaultLaunchArgs, defaultArg)
+			}
+		}
 	}
 	if config.Browser.StartReadyTimeoutMs <= 0 {
 		config.Browser.StartReadyTimeoutMs = defaultConfig.Browser.StartReadyTimeoutMs
@@ -403,7 +418,7 @@ func isLegacyDefaultLogPath(path string) bool {
 func defaultFingerprintPlatformForOS(goos string) string {
 	switch strings.ToLower(strings.TrimSpace(goos)) {
 	case "darwin":
-		return "mac"
+		return "macos"
 	case "linux":
 		return "linux"
 	case "windows":
@@ -411,6 +426,25 @@ func defaultFingerprintPlatformForOS(goos string) string {
 	default:
 		return "windows"
 	}
+}
+
+func isLegacyDefaultLaunchArgs(args []string) bool {
+	if len(args) != 2 {
+		return false
+	}
+	seenSync := false
+	seenFirstRun := false
+	for _, arg := range args {
+		switch strings.TrimSpace(arg) {
+		case "--disable-sync":
+			seenSync = true
+		case "--no-first-run":
+			seenFirstRun = true
+		default:
+			return false
+		}
+	}
+	return seenSync && seenFirstRun
 }
 
 // DefaultConfig 返回默认配置
@@ -439,8 +473,8 @@ func DefaultConfig() *Config {
 		},
 		Browser: BrowserConfig{
 			UserDataRoot:           "data",
-			DefaultFingerprintArgs: []string{"--fingerprint-brand=Chrome", "--fingerprint-platform=" + defaultFingerprintPlatformForOS(goruntime.GOOS)},
-			DefaultLaunchArgs:      []string{"--disable-sync", "--no-first-run"},
+			DefaultFingerprintArgs: []string{"--fingerprint-brand=chrome", "--fingerprint-platform=" + defaultFingerprintPlatformForOS(goruntime.GOOS)},
+			DefaultLaunchArgs:      []string{"--disable-sync", "--no-first-run", "--disable-gpu", "--disable-gpu-compositing"},
 			DefaultProxy:           "",
 			StartReadyTimeoutMs:    3000,
 			StartStableWindowMs:    1200,

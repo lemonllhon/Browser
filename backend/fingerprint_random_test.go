@@ -1,6 +1,8 @@
 package backend
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -49,6 +51,46 @@ func TestResolveFingerprintArgsForLaunchAutoHardwareDoesNotOverrideExplicitHardw
 	}
 	if value := launchArgValue(got, "--fingerprint-device-memory"); value != "16" {
 		t.Fatalf("explicit device memory should be preserved, got %q in %v", value, got)
+	}
+}
+
+func TestResolveFingerprintArgsForLaunchAutoHardwareFollowsExplicitPlatform(t *testing.T) {
+	got := resolveFingerprintArgsForLaunch([]string{
+		"--fingerprint-auto-hardware=true",
+		"--fingerprint-platform=macos",
+		"--lang=ja-JP",
+	})
+
+	if value := launchArgValue(got, "--fingerprint-platform"); value != "macos" {
+		t.Fatalf("explicit platform should be preserved, got %q in %v", value, got)
+	}
+	if value := launchArgValue(got, "--fingerprint-webgl-vendor"); value != "Apple" {
+		t.Fatalf("macOS auto hardware should use Apple graphics, got %q in %v", value, got)
+	}
+}
+
+func TestValidateFingerprintArgsForLaunch(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want bool
+	}{
+		{name: "platform is required", args: []string{"--fingerprint=123"}, want: false},
+		{name: "valid platform", args: []string{"--fingerprint-platform=macos"}, want: true},
+		{name: "legacy platform alias", args: []string{"--fingerprint-platform=mac"}, want: true},
+		{name: "valid absolute report", args: []string{"--fingerprint-platform=windows", "--fingerprint-profile-report=" + filepath.Join(os.TempDir(), "reports", "profile.json")}, want: true},
+		{name: "invalid platform", args: []string{"--fingerprint-platform=android"}, want: false},
+		{name: "report requires platform", args: []string{"--fingerprint-profile-report=C:\\reports\\profile.json"}, want: false},
+		{name: "relative report", args: []string{"--fingerprint-platform=windows", "--fingerprint-profile-report=reports\\profile.json"}, want: false},
+		{name: "relative font directory", args: []string{"--fingerprint-platform=windows", "--fingerprint-font-dir=fonts"}, want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := validateFingerprintArgsForLaunch(tt.args) == nil; got != tt.want {
+				t.Fatalf("validateFingerprintArgsForLaunch(%v) success=%v, want %v", tt.args, got, tt.want)
+			}
+		})
 	}
 }
 

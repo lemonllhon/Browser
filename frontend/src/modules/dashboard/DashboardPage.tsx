@@ -154,26 +154,26 @@ export function DashboardPage() {
         <StatCard
           title="实例总数"
           value={v(stats.totalInstances)}
-          icon={<Monitor className="w-4 h-4 text-blue-500" />}
-          color="bg-blue-50 dark:bg-blue-900/20"
+          icon={<Monitor className="w-4 h-4 text-[var(--color-info)]" />}
+          color="bg-[var(--color-info-muted)]"
         />
         <StatCard
           title="运行中"
           value={v(stats.runningInstances)}
-          icon={<Play className="w-4 h-4 text-green-500" />}
-          color="bg-green-50 dark:bg-green-900/20"
+          icon={<Play className="w-4 h-4 text-[var(--color-success)]" />}
+          color="bg-[var(--color-success-muted)]"
         />
         <StatCard
           title="代理节点"
           value={v(stats.proxyCount)}
-          icon={<Globe className="w-4 h-4 text-purple-500" />}
-          color="bg-purple-50 dark:bg-purple-900/20"
+          icon={<Globe className="w-4 h-4 text-[var(--color-accent)]" />}
+          color="bg-[var(--color-accent-muted)]"
         />
         <StatCard
           title="内核版本"
           value={v(stats.coreCount)}
-          icon={<Cpu className="w-4 h-4 text-orange-500" />}
-          color="bg-orange-50 dark:bg-orange-900/20"
+          icon={<Cpu className="w-4 h-4 text-[var(--color-warning)]" />}
+          color="bg-[var(--color-warning-muted)]"
         />
       </div>
 

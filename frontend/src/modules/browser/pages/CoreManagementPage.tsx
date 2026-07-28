@@ -23,6 +23,7 @@ interface CoreDisplayInfo {
 
 type CoreDownloadSource = 'github' | 'custom'
 type CoreRuntimePlatform = 'windows' | 'darwin' | 'linux' | 'unknown'
+type CoreRuntimeArchitecture = 'x64' | 'arm64' | 'unknown'
 type CoreAssetPackageKind = 'zip' | 'tar.xz' | 'appimage' | 'dmg' | 'unknown'
 
 type CoreDownloadProgressInfo = {
@@ -41,6 +42,7 @@ interface GithubCoreAsset {
   size: number
   updatedAt: string
   platform: CoreRuntimePlatform
+  architecture: CoreRuntimeArchitecture
   packageKind: CoreAssetPackageKind
 }
 
@@ -59,8 +61,8 @@ type GithubAssetPayload = {
   updated_at?: unknown
 }
 
-const FINGERPRINT_CHROMIUM_RELEASES_API = 'https://api.github.com/repos/adryfish/fingerprint-chromium/releases'
-const FINGERPRINT_CHROMIUM_RELEASES_PAGE = 'https://github.com/adryfish/fingerprint-chromium/releases'
+const CHROMIUM_RELEASES_API = 'https://api.github.com/repos/lemon-casino/chromium/releases'
+const CHROMIUM_RELEASES_PAGE = 'https://github.com/lemon-casino/chromium/releases'
 const CORE_DOWNLOAD_TERMINAL_PHASES = new Set(['done', 'error', 'cancelled'])
 const SUPPORTED_CORE_ASSET_PATTERN = /\.(zip|tar\.xz|txz|appimage|dmg)$/i
 
@@ -71,11 +73,24 @@ const CORE_PLATFORM_LABELS: Record<CoreRuntimePlatform, string> = {
   unknown: '当前平台',
 }
 
+const CORE_ARCHITECTURE_LABELS: Record<CoreRuntimeArchitecture, string> = {
+  x64: 'x64',
+  arm64: 'ARM64',
+  unknown: '当前架构',
+}
+
 const normalizeCoreRuntimePlatform = (value: string): CoreRuntimePlatform => {
   const text = String(value || '').trim().toLowerCase()
   if (text === 'darwin' || text === 'mac' || text === 'macos' || text === 'osx') return 'darwin'
   if (text === 'windows' || text === 'win32' || text === 'win') return 'windows'
   if (text === 'linux') return 'linux'
+  return 'unknown'
+}
+
+const normalizeCoreRuntimeArchitecture = (value: string): CoreRuntimeArchitecture => {
+  const text = String(value || '').trim().toLowerCase()
+  if (text === 'arm64' || text === 'aarch64' || text === 'armv8') return 'arm64'
+  if (text === 'amd64' || text === 'x64' || text === 'x86_64') return 'x64'
   return 'unknown'
 }
 
@@ -86,6 +101,16 @@ const detectBrowserRuntimePlatform = (): CoreRuntimePlatform => {
   if (userAgent.includes('mac')) return 'darwin'
   if (userAgent.includes('win')) return 'windows'
   if (userAgent.includes('linux')) return 'linux'
+  return 'unknown'
+}
+
+const detectBrowserRuntimeArchitecture = (): CoreRuntimeArchitecture => {
+  const value = `${window.navigator?.platform || ''} ${window.navigator?.userAgent || ''}`.toLowerCase()
+  if (/(arm64|aarch64|armv8|windows arm)/i.test(value)) return 'arm64'
+  if (/(amd64|x86_64|win64|x64)/i.test(value)) return 'x64'
+  // Windows 桌面版本目前只发布 x64/ARM64 构建；未暴露架构时按常见 x64
+  // 处理，桌面运行时返回的 GOARCH 会在初始化时覆盖此推断。
+  if (normalizeCoreRuntimePlatform(window.navigator?.platform || '') === 'windows') return 'x64'
   return 'unknown'
 }
 
@@ -107,9 +132,21 @@ const detectCoreAssetPlatform = (assetName: string, packageKind: CoreAssetPackag
   return 'unknown'
 }
 
-const isCoreAssetSupportedOnPlatform = (asset: Pick<GithubCoreAsset, 'platform' | 'packageKind'>, platform: CoreRuntimePlatform) => {
+const detectCoreAssetArchitecture = (assetName: string): CoreRuntimeArchitecture => {
+  const lower = String(assetName || '').toLowerCase()
+  if (/(arm64|aarch64|armv8)/i.test(lower)) return 'arm64'
+  if (/(amd64|x86_64|win64|x64)/i.test(lower)) return 'x64'
+  return 'unknown'
+}
+
+const isCoreAssetSupportedOnPlatform = (
+  asset: Pick<GithubCoreAsset, 'platform' | 'architecture' | 'packageKind'>,
+  platform: CoreRuntimePlatform,
+  architecture: CoreRuntimeArchitecture,
+) => {
   if (platform === 'unknown') return asset.packageKind !== 'unknown'
   if (asset.platform !== platform) return false
+  if (architecture !== 'unknown' && asset.architecture !== architecture) return false
   if (platform === 'windows') return asset.packageKind === 'zip'
   if (platform === 'darwin') return asset.packageKind === 'dmg'
   if (platform === 'linux') return asset.packageKind === 'tar.xz' || asset.packageKind === 'appimage'
@@ -210,6 +247,7 @@ export function CoreManagementPage() {
   const [downloadModalOpen, setDownloadModalOpen] = useState(false)
   const [downloadForm, setDownloadForm] = useState({ name: '', url: '', proxyMode: 'system', proxyId: '', source: 'github' as CoreDownloadSource, selectedAssetUrl: '' })
   const [runtimePlatform, setRuntimePlatform] = useState<CoreRuntimePlatform>(() => detectBrowserRuntimePlatform())
+  const [runtimeArchitecture, setRuntimeArchitecture] = useState<CoreRuntimeArchitecture>(() => detectBrowserRuntimeArchitecture())
   const [downloadProgress, setDownloadProgress] = useState<CoreDownloadProgressInfo | null>(null)
   const [downloadStarting, setDownloadStarting] = useState(false)
   const [downloadCancelling, setDownloadCancelling] = useState(false)
@@ -231,6 +269,10 @@ export function CoreManagementPage() {
       const platform = normalizeCoreRuntimePlatform(env.platform || '')
       if (platform !== 'unknown') {
         setRuntimePlatform(platform)
+      }
+      const architecture = normalizeCoreRuntimeArchitecture(env.arch || '')
+      if (architecture !== 'unknown') {
+        setRuntimeArchitecture(architecture)
       }
     })
     return () => {
@@ -395,7 +437,7 @@ export function CoreManagementPage() {
       if (prev.source !== 'github') return prev
       return { ...prev, selectedAssetUrl: '', url: '', name: '' }
     })
-  }, [runtimePlatform])
+  }, [runtimePlatform, runtimeArchitecture])
 
   // 防抖验证路径
   const validatePath = useCallback(async (path: string) => {
@@ -426,7 +468,7 @@ export function CoreManagementPage() {
     setGithubLoading(true)
     setGithubError('')
     try {
-      const response = await fetch(FINGERPRINT_CHROMIUM_RELEASES_API, {
+      const response = await fetch(CHROMIUM_RELEASES_API, {
         headers: { Accept: 'application/vnd.github+json' },
       })
       if (!response.ok) {
@@ -445,6 +487,7 @@ export function CoreManagementPage() {
           if (!assetName || !url || SUPPORTED_CORE_ASSET_PATTERN.test(assetName) === false) return
           const packageKind = detectCoreAssetPackageKind(assetName)
           const platform = detectCoreAssetPlatform(assetName, packageKind)
+          const architecture = detectCoreAssetArchitecture(assetName)
           const item = {
             id: Number(asset.id || assets.length + 1),
             releaseName,
@@ -454,11 +497,12 @@ export function CoreManagementPage() {
             size: Number(asset.size || 0),
             updatedAt: String(asset.updated_at || release.published_at || ''),
             platform,
+            architecture,
             packageKind,
             releaseIndex,
             assetIndex,
           }
-          if (!isCoreAssetSupportedOnPlatform(item, runtimePlatform)) return
+          if (!isCoreAssetSupportedOnPlatform(item, runtimePlatform, runtimeArchitecture)) return
           assets.push(item)
         })
       })
@@ -471,7 +515,7 @@ export function CoreManagementPage() {
       const visibleAssets: GithubCoreAsset[] = assets.map(({ releaseIndex: _releaseIndex, assetIndex: _assetIndex, ...asset }) => asset)
       setGithubAssets(visibleAssets)
       if (visibleAssets.length === 0) {
-        setGithubError(`未找到适用于 ${CORE_PLATFORM_LABELS[runtimePlatform]} 的内核包`)
+        setGithubError(`未找到适用于 ${CORE_PLATFORM_LABELS[runtimePlatform]} / ${CORE_ARCHITECTURE_LABELS[runtimeArchitecture]} 的内核包`)
         return
       }
       setDownloadForm(prev => {
@@ -491,7 +535,7 @@ export function CoreManagementPage() {
     } finally {
       setGithubLoading(false)
     }
-  }, [runtimePlatform])
+  }, [runtimeArchitecture, runtimePlatform])
 
   useEffect(() => {
     if (downloadModalOpen && downloadForm.source === 'github' && githubAssets.length === 0 && !githubLoading && !githubError) {
@@ -558,7 +602,13 @@ export function CoreManagementPage() {
               设为默认
             </Button>
           )}
-          <Button size="sm" variant="danger" onClick={(e) => { e.stopPropagation(); handleDeleteClick(record) }}>
+          <Button
+            size="sm"
+            variant="danger"
+            onClick={(e) => { e.stopPropagation(); handleDeleteClick(record) }}
+            disabled={record.instanceCount > 0}
+            title={record.instanceCount > 0 ? '该内核正在被实例使用，不能删除' : '删除内核及其保存目录'}
+          >
             删除
           </Button>
         </div>
@@ -639,8 +689,8 @@ export function CoreManagementPage() {
 
   // 删除点击
   const handleDeleteClick = (record: CoreDisplayInfo) => {
-    if (record.isDefault) {
-      toast.warning('默认内核不能删除')
+    if (record.instanceCount > 0) {
+      toast.warning(`该内核正在被 ${record.instanceCount} 个实例使用，不能删除`)
       return
     }
     setDeletingCore(record)
@@ -831,7 +881,7 @@ export function CoreManagementPage() {
     : downloadProgress?.phase === 'cancelled'
       ? 'bg-[var(--color-text-muted)]'
       : downloadProgress?.phase === 'done'
-        ? 'bg-green-500'
+        ? 'bg-[var(--color-success)]'
         : 'bg-[var(--color-accent)]'
 
   return (
@@ -944,7 +994,7 @@ export function CoreManagementPage() {
               value={settingsForm.defaultFingerprintArgs}
               onChange={e => updateSettingsFormField('defaultFingerprintArgs', e.target.value)}
               rows={4}
-              placeholder="每行一个参数，如 --fingerprint-brand=Chrome"
+              placeholder="每行一个参数，如 --fingerprint-brand=chrome"
             />
           </FormItem>
           <FormItem label="默认启动参数">
@@ -1025,7 +1075,7 @@ export function CoreManagementPage() {
         onClose={() => setDeleteConfirmOpen(false)}
         onConfirm={handleDeleteConfirm}
         title="确认删除"
-        content={`确定要删除内核"${deletingCore?.coreName}"吗？此操作不可恢复。`}
+        content={`确定要删除内核"${deletingCore?.coreName}"吗？将同时删除其保存目录，此操作不可恢复。`}
         confirmText="删除"
         danger
       />
@@ -1068,21 +1118,21 @@ export function CoreManagementPage() {
             <Card padding="sm">
               <div className="flex items-center justify-between gap-3 mb-3">
                 <div>
-                  <p className="text-sm font-medium text-[var(--color-text-primary)]">fingerprint-chromium Releases</p>
+                  <p className="text-sm font-medium text-[var(--color-text-primary)]">lemon-casino/chromium Releases</p>
                   <p className="text-xs text-[var(--color-text-muted)] mt-0.5">自动筛选当前平台可用的内核包，选择后会自动回填名称和地址</p>
-                  <p className="text-xs text-[var(--color-text-muted)] mt-0.5">当前平台：{CORE_PLATFORM_LABELS[runtimePlatform]}</p>
+                  <p className="text-xs text-[var(--color-text-muted)] mt-0.5">当前平台：{CORE_PLATFORM_LABELS[runtimePlatform]} · 架构：{CORE_ARCHITECTURE_LABELS[runtimeArchitecture]}</p>
                 </div>
                 <div className="flex gap-2 shrink-0">
                   <Button size="sm" variant="ghost" onClick={loadGithubCoreAssets} loading={githubLoading} disabled={downloadFormLocked}>
                     {!githubLoading && <RefreshCw className="w-4 h-4" />}
                     刷新
                   </Button>
-                  <Button size="sm" variant="ghost" onClick={() => openExternalURL(FINGERPRINT_CHROMIUM_RELEASES_PAGE)}>打开页面</Button>
+                  <Button size="sm" variant="ghost" onClick={() => openExternalURL(CHROMIUM_RELEASES_PAGE)}>打开页面</Button>
                 </div>
               </div>
 
               {githubError ? (
-                <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-600">
+                <div className="rounded-md border border-[var(--color-error)]/35 bg-[var(--color-error-muted)] px-3 py-2 text-sm text-[var(--color-error)]">
                   {githubError}
                 </div>
               ) : githubLoading ? (

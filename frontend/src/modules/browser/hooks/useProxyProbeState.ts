@@ -3,7 +3,12 @@ import { toast } from '../../../shared/components'
 import { browserProxyBatchCheckIPHealth, browserProxyBatchTestSpeed, browserProxyCheckIPHealth, browserProxyTestSpeed, onBrowserProxyIPHealthResult, onBrowserProxySpeedResult } from '../api'
 import type { ProxyIPHealthResult } from '../types'
 import { readIPHealthCache, readLatencyCache, toLatencyValue, writeIPHealthCache, writeLatencyCache } from '../utils/proxyProbeCache'
+import { createProbeEventQueue } from '../utils/probeEventQueue'
 import type { ProxyDisplayInfo } from '../utils/proxyDisplay'
+
+const PROBE_CHUNK_SIZE = 100
+const SPEED_PROBE_CONCURRENCY = 6
+const IP_HEALTH_PROBE_CONCURRENCY = 4
 
 export function useProxyProbeState() {
   const [latencyMap, setLatencyMap] = useState<Record<string, number>>(readLatencyCache)
@@ -80,23 +85,45 @@ export function useProxyProbeState() {
     const init: Record<string, number> = {}
     testable.forEach(p => { init[p.proxyId] = -1 })
     setLatencyMap(prev => ({ ...prev, ...init }))
+    const idSet = new Set(testable.map(p => p.proxyId))
 
-    const off = onBrowserProxySpeedResult((data: { proxyId: string; ok: boolean; latencyMs: number; error: string }) => {
-      const val = toLatencyValue(data.ok, data.latencyMs, data.error)
-      setLatencyMap(prev => ({ ...prev, [data.proxyId]: val }))
+    const eventQueue = createProbeEventQueue<{
+      proxyId: string
+      ok: boolean
+      latencyMs: number
+      error: string
+    }>(
+      data => data.proxyId,
+      items => {
+        setLatencyMap(prev => {
+          const next = { ...prev }
+          items.forEach(data => {
+            next[data.proxyId] = toLatencyValue(data.ok, data.latencyMs, data.error)
+          })
+          return next
+        })
+      },
+    )
+    const off = onBrowserProxySpeedResult(data => {
+      if (!data?.proxyId || !idSet.has(data.proxyId)) return
+      eventQueue.push(data)
     })
 
     try {
       const proxyIds = testable.map(p => p.proxyId)
-      const results = await browserProxyBatchTestSpeed(proxyIds, 20)
-      setLatencyMap(prev => {
-        const next = { ...prev }
-        results.forEach(result => {
-          next[result.proxyId] = toLatencyValue(result.ok, result.latencyMs, result.error)
+      for (let start = 0; start < proxyIds.length; start += PROBE_CHUNK_SIZE) {
+        const results = await browserProxyBatchTestSpeed(proxyIds.slice(start, start + PROBE_CHUNK_SIZE), SPEED_PROBE_CONCURRENCY)
+        setLatencyMap(prev => {
+          const next = { ...prev }
+          results.forEach(result => {
+            next[result.proxyId] = toLatencyValue(result.ok, result.latencyMs, result.error)
+          })
+          return next
         })
-        return next
-      })
+      }
     } finally {
+      eventQueue.flush()
+      eventQueue.dispose()
       off()
       setTestingAll(false)
     }
@@ -133,34 +160,62 @@ export function useProxyProbeState() {
     const idSet = new Set(ids)
     setCheckingIPHealthIds(prev => new Set([...Array.from(prev), ...ids]))
 
-    const off = onBrowserProxyIPHealthResult((data: ProxyIPHealthResult) => {
+    const eventQueue = createProbeEventQueue<ProxyIPHealthResult>(
+      data => data.proxyId,
+      items => {
+        setIPHealthMap(prev => {
+          const next = { ...prev }
+          items.forEach(data => {
+            if (data?.proxyId && idSet.has(data.proxyId)) {
+              next[data.proxyId] = data
+            }
+          })
+          return next
+        })
+        setCheckingIPHealthIds(prev => {
+          const next = new Set(prev)
+          items.forEach(data => {
+            if (data?.proxyId && idSet.has(data.proxyId)) next.delete(data.proxyId)
+          })
+          return next
+        })
+      },
+    )
+    const off = onBrowserProxyIPHealthResult(data => {
       if (!data?.proxyId || !idSet.has(data.proxyId)) return
-      setIPHealthMap(prev => ({ ...prev, [data.proxyId]: data }))
-      setCheckingIPHealthIds(prev => {
-        const next = new Set(prev)
-        next.delete(data.proxyId)
-        return next
-      })
+      eventQueue.push(data)
     })
 
     try {
-      const results = await browserProxyBatchCheckIPHealth(ids, 10)
-      setIPHealthMap(prev => {
-        const next = { ...prev }
-        results.forEach(result => {
-          if (result?.proxyId && idSet.has(result.proxyId)) {
-            next[result.proxyId] = result
-          }
+      const allResults: ProxyIPHealthResult[] = []
+      for (let start = 0; start < ids.length; start += PROBE_CHUNK_SIZE) {
+        const results = await browserProxyBatchCheckIPHealth(ids.slice(start, start + PROBE_CHUNK_SIZE), IP_HEALTH_PROBE_CONCURRENCY)
+        allResults.push(...results)
+        setIPHealthMap(prev => {
+          const next = { ...prev }
+          results.forEach(result => {
+            if (result?.proxyId && idSet.has(result.proxyId)) {
+              next[result.proxyId] = result
+            }
+          })
+          return next
         })
-        return next
-      })
-      const failed = results.filter(r => !r.ok).length
+        const completedIds = new Set(results.map(result => result?.proxyId).filter((id): id is string => Boolean(id)))
+        setCheckingIPHealthIds(prev => {
+          const next = new Set(prev)
+          completedIds.forEach(id => next.delete(id))
+          return next
+        })
+      }
+      const failed = allResults.filter(r => !r.ok).length
       if (failed > 0) {
-        toast.info(`IP 健康检测完成：成功 ${results.length - failed}，失败 ${failed}`)
+        toast.info(`IP 健康检测完成：成功 ${allResults.length - failed}，失败 ${failed}`)
       } else {
-        toast.success(`IP 健康检测完成：共 ${results.length} 条`)
+        toast.success(`IP 健康检测完成：共 ${allResults.length} 条`)
       }
     } finally {
+      eventQueue.flush()
+      eventQueue.dispose()
       off()
       setCheckingIPHealthIds(prev => {
         const next = new Set(prev)

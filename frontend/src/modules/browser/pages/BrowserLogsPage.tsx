@@ -116,7 +116,7 @@ export function BrowserLogsPage() {
               onClick={() => setLevelFilter(l)}
               className={`px-2.5 py-1 text-xs rounded-md transition-colors ${
                 levelFilter === l
-                  ? 'bg-[var(--color-accent)] text-white'
+                  ? 'bg-[var(--color-accent)] text-[var(--color-accent-foreground)]'
                   : 'bg-[var(--color-bg-muted)] text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]'
               }`}
             >

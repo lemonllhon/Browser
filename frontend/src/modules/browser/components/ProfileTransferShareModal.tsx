@@ -416,7 +416,7 @@ export function ProfileTransferShareModal({
               {((busy && operationScope === 'share') || shareProgress || createdShare) && (
                 <div className={`rounded-md border p-3 space-y-3 ${
                   createdShare
-                    ? 'border-emerald-300/60 bg-emerald-50 text-emerald-900'
+                    ? 'border-[var(--color-success)]/35 bg-[var(--color-success-muted)] text-[var(--color-success)]'
                     : 'border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] text-[var(--color-text-primary)]'
                 }`}>
                   <div className="flex items-center justify-between gap-3">
@@ -437,7 +437,7 @@ export function ProfileTransferShareModal({
                       <div>
                         <div className="mb-1 text-xs font-medium">短授权码</div>
                         <div className="flex items-center gap-2">
-                          <code className="min-w-0 flex-1 rounded border border-emerald-200 bg-white px-2 py-1 text-sm font-semibold text-emerald-950">{createdShare.code}</code>
+                          <code className="min-w-0 flex-1 rounded border border-[var(--color-success)]/35 bg-[var(--color-bg-surface)] px-2 py-1 text-sm font-semibold text-[var(--color-success)]">{createdShare.code}</code>
                           <Button type="button" size="sm" variant="secondary" onClick={() => copyText(createdShare.code, '授权码')}>
                             <Clipboard className="w-4 h-4" />
                           </Button>
@@ -448,7 +448,7 @@ export function ProfileTransferShareModal({
                         <textarea
                           readOnly
                           value={createdShare.shareUrl || createdShare.directUrl}
-                          className="h-16 w-full resize-none rounded-md border border-emerald-200 bg-white px-2 py-1 text-xs text-emerald-950 outline-none"
+                          className="h-16 w-full resize-none rounded-md border border-[var(--color-success)]/35 bg-[var(--color-bg-surface)] px-2 py-1 text-xs text-[var(--color-success)] outline-none"
                         />
                         <div className="mt-2 flex justify-end">
                           <Button type="button" size="sm" variant="secondary" onClick={() => copyText(createdShare.shareUrl || createdShare.directUrl, '分享链接')}>
@@ -494,9 +494,9 @@ export function ProfileTransferShareModal({
             {hasReceiveStatus && (
               <div className={`rounded-md border p-3 space-y-3 ${
                 receiveFeedback?.tone === 'error'
-                  ? 'border-rose-300/70 bg-rose-50 text-rose-800'
+                    ? 'border-[var(--color-error)]/35 bg-[var(--color-error-muted)] text-[var(--color-error)]'
                   : preview
-                    ? 'border-emerald-300/70 bg-emerald-50 text-emerald-900'
+                    ? 'border-[var(--color-success)]/35 bg-[var(--color-success-muted)] text-[var(--color-success)]'
                     : 'border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] text-[var(--color-text-primary)]'
               }`}>
                 <div className="flex items-center justify-between gap-3">

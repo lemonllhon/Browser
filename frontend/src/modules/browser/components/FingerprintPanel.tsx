@@ -19,17 +19,32 @@ interface FingerprintPanelProps {
 
 const BRAND_OPTIONS = [
   { value: '', label: '自动随机' },
-  { value: 'Chrome', label: 'Chrome' },
-  { value: 'Edge', label: 'Edge' },
-  { value: 'Firefox', label: 'Firefox' },
-  { value: 'Safari', label: 'Safari' },
+  { value: 'chrome', label: 'Chrome' },
+  { value: 'chromium', label: 'Chromium' },
+  { value: 'edge', label: 'Edge' },
+  { value: 'brave', label: 'Brave' },
+  { value: 'opera', label: 'Opera' },
+  { value: 'vivaldi', label: 'Vivaldi' },
 ]
 
 const PLATFORM_OPTIONS = [
   { value: '', label: '自动随机' },
   { value: 'windows', label: 'Windows' },
-  { value: 'mac', label: 'macOS' },
+  { value: 'macos', label: 'macOS' },
   { value: 'linux', label: 'Linux' },
+]
+
+const ARCHITECTURE_OPTIONS = [
+  { value: '', label: '自动选择' },
+  { value: 'auto', label: 'auto' },
+  { value: 'x64', label: 'x64' },
+  { value: 'arm64', label: 'arm64' },
+]
+
+const FONT_MODE_OPTIONS = [
+  { value: '', label: '严格画像默认 strict' },
+  { value: 'strict', label: 'strict' },
+  { value: 'compatible', label: 'compatible（启动时转 strict）' },
 ]
 
 const LANG_OPTIONS = [
@@ -160,8 +175,6 @@ const DEVICE_MEMORY_OPTIONS = [
 const COLOR_DEPTH_OPTIONS = [
   { value: '', label: '自动随机' },
   { value: '24', label: '24 位（标准）' },
-  { value: '30', label: '30 位（HDR）' },
-  { value: '32', label: '32 位' },
 ]
 
 const WEBRTC_OPTIONS = [
@@ -193,7 +206,7 @@ const COMMON_FONTS: Record<string, string[]> = {
     'Arial,Helvetica,Verdana,Tahoma,Times New Roman,Courier New,Georgia',
     'Arial,Segoe UI,Calibri,Verdana,Microsoft YaHei,Times New Roman',
   ],
-  mac: [
+  macos: [
     'Arial,Helvetica,PingFang SC,Hiragino Sans GB,STHeiti,Times New Roman',
     'Arial,Helvetica,San Francisco,Menlo,Georgia,Times New Roman',
     'Arial,Helvetica,Hiragino Kaku Gothic ProN,Yu Gothic,Times New Roman',
@@ -205,11 +218,11 @@ const COMMON_FONTS: Record<string, string[]> = {
 }
 
 function commonFontsForLocale(platform: string, lang?: string): string[] {
-  const normalizedPlatform = COMMON_FONTS[platform] ? platform : 'windows'
+  const normalizedPlatform = COMMON_FONTS[platform] ? platform : platform === 'mac' ? 'macos' : 'windows'
   const normalizedLang = (lang || '').toLowerCase()
 
   if (normalizedLang.startsWith('zh')) {
-    if (normalizedPlatform === 'mac') {
+    if (normalizedPlatform === 'macos') {
       return [
         'Arial,Helvetica,PingFang SC,Hiragino Sans GB,STHeiti,Songti SC,Times New Roman',
         'Arial,Helvetica,PingFang SC,Heiti SC,Kaiti SC,Times New Roman',
@@ -228,7 +241,7 @@ function commonFontsForLocale(platform: string, lang?: string): string[] {
   }
 
   if (normalizedLang.startsWith('ja')) {
-    if (normalizedPlatform === 'mac') {
+    if (normalizedPlatform === 'macos') {
       return [
         'Arial,Helvetica,Hiragino Kaku Gothic ProN,Yu Gothic,Hiragino Mincho ProN,Times New Roman',
         'Arial,Helvetica,Yu Gothic,Hiragino Sans,Osaka,Times New Roman',
@@ -247,7 +260,7 @@ function commonFontsForLocale(platform: string, lang?: string): string[] {
   }
 
   if (normalizedLang.startsWith('ko')) {
-    if (normalizedPlatform === 'mac') {
+    if (normalizedPlatform === 'macos') {
       return [
         'Arial,Helvetica,Apple SD Gothic Neo,Arial Unicode MS,Times New Roman',
         'Arial,Helvetica,AppleGothic,Apple SD Gothic Neo,Times New Roman',
@@ -294,16 +307,13 @@ function buildFingerprintConsistencyWarnings(config: FingerprintConfig): string[
   const warnings: string[] = []
   const normalizedLang = (config.lang || '').toLowerCase()
 
-  if (config.brand === 'Safari' && config.platform && config.platform !== 'mac') {
-    warnings.push('Safari 与非 macOS 平台组合不自然，建议切换为 macOS 或改用 Chrome/Edge。')
-  }
-  if (config.platform && config.platform !== 'mac' && config.webglVendor === 'Apple') {
+  if (config.platform && config.platform !== 'macos' && config.webglVendor === 'Apple') {
     warnings.push('Apple WebGL 供应商不适合 Windows/Linux 画像，建议换成 Intel/NVIDIA/AMD。')
   }
   if (config.webglVendor && config.webglRenderer && !rendererMatchesVendor(config.webglVendor, config.webglRenderer)) {
     warnings.push('WebGL 供应商与渲染器名称不匹配，建议重新选择渲染器。')
   }
-  if (config.platform === 'mac' && config.touchPoints && config.touchPoints !== '0') {
+  if (config.platform === 'macos' && config.touchPoints && config.touchPoints !== '0') {
     warnings.push('桌面 macOS 通常没有触摸点，建议触摸点数设为 0。')
   }
   if (config.lang && config.timezone && !findRegionPresetByLocale(config.lang, config.timezone)) {
@@ -326,7 +336,6 @@ const AUTO_HARDWARE_CONFIG: Partial<FingerprintConfig> = {
   autoHardware: true,
   seed: undefined,
   brand: undefined,
-  platform: undefined,
   resolution: undefined,
   customResolution: undefined,
   colorDepth: undefined,
@@ -344,9 +353,9 @@ const AUTO_HARDWARE_CONFIG: Partial<FingerprintConfig> = {
 }
 
 function randomHardwareFingerprint(base: FingerprintConfig): FingerprintConfig {
-  const platform = pick(['windows', 'windows', 'windows', 'mac', 'linux'])
-  const brand = platform === 'mac' ? pick(['Chrome', 'Safari']) : pick(['Chrome', 'Chrome', 'Edge'])
-  const vendor = platform === 'mac' ? 'Apple' : pick(platform === 'linux' ? ['Intel', 'AMD'] : ['Intel', 'Intel', 'NVIDIA', 'AMD'])
+  const platform = base.platform || pick(['windows', 'windows', 'windows', 'macos', 'linux'])
+  const brand = pick(['chrome', 'chrome', 'edge', 'chromium'])
+  const vendor = platform === 'macos' ? 'Apple' : pick(platform === 'linux' ? ['Intel', 'AMD'] : ['Intel', 'Intel', 'NVIDIA', 'AMD'])
   const renderer = randomRendererForVendor(vendor)
   const highEnd = ['NVIDIA', 'AMD', 'Apple'].includes(vendor) && Math.random() > 0.35
   const resolution = pick(highEnd ? ['1920,1080', '2560,1440', '1600,900', '1440,900'] : ['1920,1080', '1366,768', '1440,900', '1600,900', '1280,800'])
@@ -361,7 +370,7 @@ function randomHardwareFingerprint(base: FingerprintConfig): FingerprintConfig {
     platform,
     resolution,
     customResolution: undefined,
-    colorDepth: pick(platform === 'mac' ? ['24', '30'] : ['24', '24', '32']),
+    colorDepth: '24',
     hardwareConcurrency,
     deviceMemory,
     touchPoints,
@@ -373,6 +382,9 @@ function randomHardwareFingerprint(base: FingerprintConfig): FingerprintConfig {
     doNotTrack: false,
     mediaDevices: pick(['1,1,1', '2,1,1', '0,1,1']),
     fonts: pick(commonFontsForLocale(platform, base.lang)),
+    platformVersion: base.platformVersion || 'auto',
+    architecture: base.architecture || 'auto',
+    fontMode: 'strict',
   }
 }
 
@@ -392,6 +404,11 @@ function withAutoFingerprintDefaults(base: FingerprintConfig): FingerprintConfig
     !!base.touchPoints ||
     !!base.mediaDevices ||
     !!base.fonts
+    || !!base.architecture
+    || !!base.platformVersion
+    || !!base.profileReport
+    || !!base.fontDir
+    || !!base.fontMode
 
   if (!base.autoHardware && !base.seed) {
     if (!hasManualHardwareConfig) {
@@ -540,7 +557,7 @@ export function FingerprintPanel({ value, onChange }: FingerprintPanelProps) {
                 update({ seed: randomFingerprintSeed() })
               }
             }}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs bg-[var(--color-primary)] text-white hover:opacity-90 transition-opacity shrink-0"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs bg-[var(--color-primary)] text-[var(--color-accent-foreground)] hover:opacity-90 transition-opacity shrink-0"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             随机
@@ -585,7 +602,7 @@ export function FingerprintPanel({ value, onChange }: FingerprintPanelProps) {
           <button
             type="button"
             onClick={handleRandomHardware}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs bg-[var(--color-primary)] text-white hover:opacity-90 transition-opacity shrink-0"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs bg-[var(--color-primary)] text-[var(--color-accent-foreground)] hover:opacity-90 transition-opacity shrink-0"
           >
             <Wand2 className="w-3.5 h-3.5" />
             一键随机
@@ -640,6 +657,28 @@ export function FingerprintPanel({ value, onChange }: FingerprintPanelProps) {
                 ? { ...opt, label: `跟随系统时区 (当前: ${getSystemTimezone()})` }
                 : opt
             )} />
+          </FormItem>
+        </div>
+      </div>
+
+      {/* 严格画像扩展参数 */}
+      <div>
+        <p className="text-xs font-medium text-[var(--color-text-muted)] mb-2 uppercase tracking-wide">严格画像参数</p>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <FormItem label="虚拟架构" hint="auto、x64 或 arm64">
+            <Select value={config.architecture ?? ''} onChange={e => update({ architecture: e.target.value || undefined, autoHardware: false })} options={ARCHITECTURE_OPTIONS} />
+          </FormItem>
+          <FormItem label="系统版本画像 ID" hint="留空或 auto 由种子稳定选择">
+            <Input value={config.platformVersion ?? ''} onChange={e => update({ platformVersion: e.target.value.trim() || undefined, autoHardware: false })} placeholder="auto 或版本画像 ID" />
+          </FormItem>
+          <FormItem label="画像报告路径" hint="可选，必须是绝对路径">
+            <Input value={config.profileReport ?? ''} onChange={e => update({ profileReport: e.target.value.trim() || undefined, autoHardware: false })} placeholder="D:\\TraceBrowser\\reports\\profile.json" />
+          </FormItem>
+          <FormItem label="虚拟字体目录" hint="可选，必须是绝对目录路径">
+            <Input value={config.fontDir ?? ''} onChange={e => update({ fontDir: e.target.value.trim() || undefined, autoHardware: false })} placeholder="D:\\TraceBrowser\\fonts\\windows" />
+          </FormItem>
+          <FormItem label="虚拟字体模式" hint="严格画像最终固定为 strict">
+            <Select value={config.fontMode ?? ''} onChange={e => update({ fontMode: e.target.value || undefined, autoHardware: false })} options={FONT_MODE_OPTIONS} />
           </FormItem>
         </div>
       </div>
@@ -783,7 +822,7 @@ export function FingerprintPanel({ value, onChange }: FingerprintPanelProps) {
               value={advancedText}
               onChange={e => handleAdvancedChange(e.target.value)}
               rows={6}
-              placeholder="--fingerprint-brand=Chrome"
+              placeholder="--fingerprint-brand=chrome"
             />
           </div>
         )}

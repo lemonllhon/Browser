@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"ant-chrome/backend/internal/browser"
 	"ant-chrome/backend/internal/config"
 	"encoding/json"
 	"os"
@@ -135,6 +136,7 @@ func (a *App) refreshBrowserProfileConfigCacheFromStore() {
 			continue
 		}
 		snapshot := *persisted
+		snapshot.FingerprintArgs, snapshot.LaunchArgs = browser.NormalizeProfileFingerprintArgs(snapshot.FingerprintArgs, snapshot.LaunchArgs)
 		next[persisted.ProfileId] = &snapshot
 	}
 

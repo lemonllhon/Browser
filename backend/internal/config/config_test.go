@@ -58,6 +58,18 @@ browser: {}
 	if len(cfg.Browser.DefaultFingerprintArgs) == 0 || len(cfg.Browser.DefaultLaunchArgs) == 0 {
 		t.Fatalf("Browser 默认启动参数未补齐")
 	}
+	for _, required := range []string{"--disable-gpu", "--disable-gpu-compositing"} {
+		found := false
+		for _, arg := range cfg.Browser.DefaultLaunchArgs {
+			if arg == required {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("Browser 默认启动参数缺少 %s: %#v", required, cfg.Browser.DefaultLaunchArgs)
+		}
+	}
 	if cfg.Browser.Cores == nil || cfg.Browser.Proxies == nil || cfg.Browser.Profiles == nil {
 		t.Fatalf("Browser 列表字段应初始化为空切片")
 	}
@@ -72,6 +84,39 @@ browser: {}
 	}
 	if cfg.LaunchServer.Auth.Header != DefaultLaunchServerAPIKeyHeader {
 		t.Fatalf("LaunchServer.Auth.Header 未补齐: got=%q", cfg.LaunchServer.Auth.Header)
+	}
+}
+
+func TestLoadMigratesLegacyDefaultLaunchArgs(t *testing.T) {
+	t.Parallel()
+
+	tempDir := t.TempDir()
+	configPath := filepath.Join(tempDir, "config.yaml")
+	legacyConfig := `
+browser:
+  default_launch_args:
+    - --disable-sync
+    - --no-first-run
+`
+	if err := os.WriteFile(configPath, []byte(legacyConfig), 0o644); err != nil {
+		t.Fatalf("写入旧版配置失败: %v", err)
+	}
+
+	cfg, err := Load(configPath)
+	if err != nil {
+		t.Fatalf("加载旧版配置失败: %v", err)
+	}
+	for _, required := range []string{"--disable-gpu", "--disable-gpu-compositing"} {
+		found := false
+		for _, arg := range cfg.Browser.DefaultLaunchArgs {
+			if arg == required {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("旧版默认启动参数未迁移 %s: %#v", required, cfg.Browser.DefaultLaunchArgs)
+		}
 	}
 }
 
@@ -205,7 +250,7 @@ func TestDefaultFingerprintPlatformForOS(t *testing.T) {
 	cases := map[string]string{
 		"windows": "windows",
 		"linux":   "linux",
-		"darwin":  "mac",
+		"darwin":  "macos",
 		"unknown": "windows",
 	}
 	for goos, want := range cases {

@@ -36,6 +36,19 @@ import { resolveActionErrorMessage } from '../utils/actionErrors'
 import { getBrowserSharedDataSnapshot, refreshBrowserSharedData, useBrowserSharedData } from '../stores/browserSharedDataStore'
 
 type ProxyImportMode = 'clash' | 'direct'
+
+type PreviewProbeItem = { proxyId: string; proxyConfig: string }
+
+const PREVIEW_PROBE_CHUNK_SIZE = 100
+
+async function runPreviewProbeInChunks<T>(items: PreviewProbeItem[], run: (chunk: PreviewProbeItem[]) => Promise<T[]>): Promise<T[]> {
+  const results: T[] = []
+  for (let start = 0; start < items.length; start += PREVIEW_PROBE_CHUNK_SIZE) {
+    results.push(...await run(items.slice(start, start + PREVIEW_PROBE_CHUNK_SIZE)))
+  }
+  return results
+}
+
 async function applySourceRefreshFilterToParsedProxies(
   parsedProxies: ClashProxy[],
   meta: URLImportSourceMeta,
@@ -69,9 +82,9 @@ async function applySourceRefreshFilterToParsedProxies(
   const needsLatency = !!filter.requiresLatency ||
     (!!filter.latencyFilter && filter.latencyFilter !== 'all' && filter.latencyFilter !== 'untested')
   if (needsLatency) {
-    const results = await browserProxyPreviewBatchTestSpeed(
+    const results = await runPreviewProbeInChunks(
       probeItems.map(item => ({ proxyId: item.display.proxyId, proxyConfig: item.display.proxyConfig })),
-      20
+      chunk => browserProxyPreviewBatchTestSpeed(chunk, 6)
     )
     results.forEach(result => {
       latencyMap[result.proxyId] = toLatencyValue(result.ok, result.latencyMs, result.error)
@@ -83,9 +96,9 @@ async function applySourceRefreshFilterToParsedProxies(
     (!!filter.countryFilter && filter.countryFilter !== 'all') ||
     (!!filter.healthFilter && filter.healthFilter !== 'all' && filter.healthFilter !== 'untested')
   if (needsIPHealth) {
-    const results = await browserProxyPreviewBatchCheckIPHealth(
+    const results = await runPreviewProbeInChunks(
       probeItems.map(item => ({ proxyId: item.display.proxyId, proxyConfig: item.display.proxyConfig })),
-      10
+      chunk => browserProxyPreviewBatchCheckIPHealth(chunk, 4)
     )
     results.forEach(result => {
       healthMap[result.proxyId] = result
