@@ -1542,7 +1542,7 @@ export function ProxyPoolPage() {
       <ProxyResourcePanel
         resourceView={resourceView}
         sourceCount={sourceMetas.length}
-        routePanel={<ProxyRoutePanel proxies={proxies} />}
+        routePanel={<ProxyRoutePanel proxies={proxies} ipHealthResults={ipHealthMap} />}
         sourceColumns={sourceColumns}
         sourceMetas={sourceMetas}
         proxyColumns={columns}

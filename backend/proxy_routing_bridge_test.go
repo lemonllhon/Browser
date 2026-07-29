@@ -1,6 +1,10 @@
 package backend
 
-import "testing"
+import (
+	"ant-chrome/backend/internal/config"
+	"encoding/json"
+	"testing"
+)
 
 func TestProxyRouteDomainMatches(t *testing.T) {
 	tests := []struct {
@@ -30,5 +34,56 @@ func TestSelectProxyRouteRulePrefersLongestEnabledPattern(t *testing.T) {
 	rule := selectProxyRouteRule(rules, "https://login.example.com:443/path")
 	if rule == nil || rule.RuleId != "specific" {
 		t.Fatalf("selected rule = %#v, want specific rule", rule)
+	}
+}
+
+func TestProxyRouteCountryValuesSupportMultipleSelections(t *testing.T) {
+	got := normalizeProxyRouteCountryValues("us, CA; US\nJP")
+	want := []string{"US", "CA", "JP"}
+	if len(got) != len(want) {
+		t.Fatalf("normalized countries = %#v, want %#v", got, want)
+	}
+	for index := range want {
+		if got[index] != want[index] {
+			t.Fatalf("normalized countries = %#v, want %#v", got, want)
+		}
+	}
+
+	rule, err := normalizeProxyRouteRule(config.BrowserProxyRouteRule{
+		RuleId:     "rule-1",
+		Pattern:    "example.com",
+		TargetType: proxyRouteTargetCountry,
+		Country:    "US, CA",
+		Enabled:    true,
+	}, 0)
+	if err != nil {
+		t.Fatalf("normalizeProxyRouteRule failed: %v", err)
+	}
+	if rule.Country != "US, CA" {
+		t.Fatalf("normalized rule country = %q, want %q", rule.Country, "US, CA")
+	}
+}
+
+func TestProxyRouteLocationMatchesHealthCountryAndRegion(t *testing.T) {
+	health := ProxyIPHealthResult{
+		ProxyId: "proxy-1",
+		Ok:      true,
+		Country: "United States",
+		Region:  "California",
+		RawData: map[string]interface{}{"countryCode": "US"},
+	}
+	payload, err := json.Marshal(health)
+	if err != nil {
+		t.Fatalf("marshal health result failed: %v", err)
+	}
+	item := BrowserProxy{ProxyId: "proxy-1", LastIPHealthJSON: string(payload)}
+	if !proxyHealthLocationMatches(item, []string{"JP", "US / California"}) {
+		t.Fatal("expected combined country/region to match")
+	}
+	if !proxyHealthLocationMatches(item, []string{"California"}) {
+		t.Fatal("expected region to match")
+	}
+	if proxyHealthLocationMatches(item, []string{"JP"}) {
+		t.Fatal("unexpected match for unrelated country")
 	}
 }

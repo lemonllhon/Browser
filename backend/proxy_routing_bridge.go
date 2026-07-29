@@ -194,13 +194,13 @@ func (b *proxyRoutingBridge) selectRoute(host string) (proxyRouteSelection, erro
 	proxies := b.app.getLatestProxies()
 	targetType := normalizeProxyRouteTargetType(route.DefaultTargetType)
 	proxyID := strings.TrimSpace(route.DefaultProxyId)
-	country := normalizeProxyRouteCountry(route.DefaultCountry)
+	country := route.DefaultCountry
 	fallbackCountry := ""
 	if rule := selectProxyRouteRule(route.Rules, host); rule != nil {
 		targetType = normalizeProxyRouteTargetType(rule.TargetType)
 		proxyID = strings.TrimSpace(rule.ProxyId)
-		country = normalizeProxyRouteCountry(rule.Country)
-		fallbackCountry = normalizeProxyRouteCountry(rule.FallbackCountry)
+		country = rule.Country
+		fallbackCountry = rule.FallbackCountry
 	}
 
 	if targetType == proxyRouteTargetDirect {
@@ -216,7 +216,7 @@ func (b *proxyRoutingBridge) selectRoute(host string) (proxyRouteSelection, erro
 		if !ok {
 			return proxyRouteSelection{}, fmt.Errorf("路由绑定的代理节点不存在: %s", proxyID)
 		}
-		if fallbackCountry == "" {
+		if len(normalizeProxyRouteCountryValues(fallbackCountry)) == 0 {
 			fallbackCountry = proxyLastKnownCountryCode(primary)
 		}
 		candidates := make([]BrowserProxy, 0, 4)
@@ -225,12 +225,12 @@ func (b *proxyRoutingBridge) selectRoute(host string) (proxyRouteSelection, erro
 		}
 		candidates = append(candidates, b.sameCountryCandidates(proxies, fallbackCountry, primary.ProxyId)...)
 		if len(candidates) == 0 {
-			return proxyRouteSelection{}, fmt.Errorf("路由节点 %s 已失效，且没有可替换的相同国家节点", primary.ProxyName)
+			return proxyRouteSelection{}, fmt.Errorf("路由节点 %s 已失效，且没有可替换的相同国家/地区节点", primary.ProxyName)
 		}
 		return proxyRouteSelection{targetType: targetType, primary: primary, candidates: candidates}, nil
 	}
 
-	if country == "" {
+	if len(normalizeProxyRouteCountryValues(country)) == 0 {
 		return proxyRouteSelection{}, fmt.Errorf("路由未配置国家/地区")
 	}
 	candidates := b.sameCountryCandidates(proxies, country, "")
@@ -241,8 +241,8 @@ func (b *proxyRoutingBridge) selectRoute(host string) (proxyRouteSelection, erro
 }
 
 func (b *proxyRoutingBridge) sameCountryCandidates(proxies []BrowserProxy, country string, excludeID string) []BrowserProxy {
-	country = normalizeProxyRouteCountry(country)
-	if country == "" {
+	countries := normalizeProxyRouteCountryValues(country)
+	if len(countries) == 0 {
 		return nil
 	}
 	items := make([]BrowserProxy, 0)
@@ -253,7 +253,7 @@ func (b *proxyRoutingBridge) sameCountryCandidates(proxies []BrowserProxy, count
 		if strings.EqualFold(strings.TrimSpace(item.ProxyId), strings.TrimSpace(excludeID)) {
 			continue
 		}
-		if proxyHealthCountryCode(item) != country || isBrowserProxyKnownFailed(item) {
+		if !proxyHealthLocationMatches(item, countries) || isBrowserProxyKnownFailed(item) {
 			continue
 		}
 		items = append(items, item)

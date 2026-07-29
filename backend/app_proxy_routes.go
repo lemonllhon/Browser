@@ -31,6 +31,30 @@ func normalizeProxyRouteCountry(value string) string {
 	return strings.ToUpper(value)
 }
 
+func normalizeProxyRouteCountryValues(value string) []string {
+	values := make([]string, 0, 2)
+	seen := make(map[string]struct{})
+	for _, item := range strings.FieldsFunc(value, func(r rune) bool {
+		return r == ',' || r == ';' || r == '\n' || r == '\r'
+	}) {
+		country := normalizeProxyRouteCountry(item)
+		if country == "" {
+			continue
+		}
+		key := strings.ToUpper(country)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		values = append(values, country)
+	}
+	return values
+}
+
+func joinProxyRouteCountryValues(values []string) string {
+	return strings.Join(values, ", ")
+}
+
 func normalizeProxyRouteRule(rule config.BrowserProxyRouteRule, index int) (config.BrowserProxyRouteRule, error) {
 	rule.Pattern = strings.TrimSpace(strings.ToLower(rule.Pattern))
 	if rule.Pattern == "" {
@@ -41,8 +65,8 @@ func normalizeProxyRouteRule(rule config.BrowserProxyRouteRule, index int) (conf
 	}
 	rule.TargetType = normalizeProxyRouteTargetType(rule.TargetType)
 	rule.ProxyId = strings.TrimSpace(rule.ProxyId)
-	rule.Country = normalizeProxyRouteCountry(rule.Country)
-	rule.FallbackCountry = normalizeProxyRouteCountry(rule.FallbackCountry)
+	rule.Country = joinProxyRouteCountryValues(normalizeProxyRouteCountryValues(rule.Country))
+	rule.FallbackCountry = joinProxyRouteCountryValues(normalizeProxyRouteCountryValues(rule.FallbackCountry))
 	if strings.TrimSpace(rule.RuleId) == "" {
 		rule.RuleId = generateUUID()
 	}
@@ -74,7 +98,7 @@ func normalizeProxyRoute(route config.BrowserProxyRoute) (config.BrowserProxyRou
 	}
 	route.DefaultTargetType = normalizeProxyRouteTargetType(route.DefaultTargetType)
 	route.DefaultProxyId = strings.TrimSpace(route.DefaultProxyId)
-	route.DefaultCountry = normalizeProxyRouteCountry(route.DefaultCountry)
+	route.DefaultCountry = joinProxyRouteCountryValues(normalizeProxyRouteCountryValues(route.DefaultCountry))
 	if route.DefaultTargetType == proxyRouteTargetProxyID && route.DefaultProxyId == "" {
 		return config.BrowserProxyRoute{}, fmt.Errorf("默认路由必须选择代理节点")
 	}

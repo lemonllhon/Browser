@@ -1,12 +1,18 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Pencil, Plus, Route, Trash2 } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Check, ChevronDown, Pencil, Plus, Route, Trash2, X } from 'lucide-react'
 import { Button, ConfirmModal, FormItem, Input, Modal, Select, Switch, Table, toast } from '../../../../shared/components'
 import { deleteBrowserProxyRoute, fetchBrowserProxyRoutes, saveBrowserProxyRoutes } from '../../api'
-import type { BrowserProxy, BrowserProxyRoute, BrowserProxyRouteRule } from '../../types'
+import type { BrowserProxy, BrowserProxyRoute, BrowserProxyRouteRule, ProxyIPHealthResult } from '../../types'
 import type { TableColumn } from '../../../../shared/components/Table'
 import { resolveActionErrorMessage } from '../../utils/actionErrors'
 
 type TargetType = 'proxy_id' | 'country' | 'direct'
+
+interface LocationOption {
+  value: string
+  label: string
+  kind: '国家' | '地区'
+}
 
 const targetOptions = [
   { value: 'proxy_id', label: '指定代理节点' },
@@ -33,6 +39,155 @@ function createRoute(): BrowserProxyRoute {
   }
 }
 
+function splitLocationValues(value: string | undefined): string[] {
+  return Array.from(new Set(
+    String(value || '')
+      .split(/[,;\n\r]+/)
+      .map(item => item.trim())
+      .filter(Boolean),
+  ))
+}
+
+function joinLocationValues(values: string[]): string {
+  return splitLocationValues(values.join(',')).join(', ')
+}
+
+function addLocationOption(options: Map<string, LocationOption>, value: string, label: string, kind: LocationOption['kind']) {
+  const normalizedValue = value.trim()
+  if (!normalizedValue) return
+  const key = normalizedValue.toLocaleLowerCase()
+  if (!options.has(key)) {
+    options.set(key, { value: normalizedValue, label: label.trim() || normalizedValue, kind })
+  }
+}
+
+function readPersistedIPHealth(proxy: BrowserProxy): ProxyIPHealthResult | null {
+  if (!proxy.lastIPHealthJson) return null
+  try {
+    const parsed = JSON.parse(proxy.lastIPHealthJson) as ProxyIPHealthResult
+    return parsed && typeof parsed === 'object' && parsed.proxyId ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+interface LocationMultiSelectProps {
+  value?: string
+  options: LocationOption[]
+  placeholder: string
+  onChange: (value: string) => void
+}
+
+function LocationMultiSelect({ value, options, placeholder, onChange }: LocationMultiSelectProps) {
+  const rootRef = useRef<HTMLDivElement>(null)
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const selectedValues = useMemo(() => splitLocationValues(value), [value])
+  const selectedKeys = useMemo(() => new Set(selectedValues.map(item => item.toLocaleLowerCase())), [selectedValues])
+  const visibleOptions = useMemo(() => {
+    const keyword = query.trim().toLocaleLowerCase()
+    return options.filter(option => {
+      if (selectedKeys.has(option.value.toLocaleLowerCase())) return false
+      if (!keyword) return true
+      return `${option.label} ${option.value} ${option.kind}`.toLocaleLowerCase().includes(keyword)
+    })
+  }, [options, query, selectedKeys])
+
+  useEffect(() => {
+    if (!open) return
+    const handlePointerDown = (event: PointerEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false)
+    }
+    document.addEventListener('pointerdown', handlePointerDown)
+    return () => document.removeEventListener('pointerdown', handlePointerDown)
+  }, [open])
+
+  const emitValues = (nextValues: string[]) => onChange(joinLocationValues(nextValues))
+  const addValues = (rawValue: string) => {
+    const nextValues = [...selectedValues]
+    splitLocationValues(rawValue).forEach(item => {
+      if (!nextValues.some(selected => selected.toLocaleLowerCase() === item.toLocaleLowerCase())) {
+        nextValues.push(item)
+      }
+    })
+    if (nextValues.length !== selectedValues.length) emitValues(nextValues)
+    setQuery('')
+  }
+  const removeValue = (target: string) => emitValues(selectedValues.filter(item => item !== target))
+
+  return (
+    <div ref={rootRef} className="relative">
+      <div
+        role="combobox"
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        className="min-h-9 w-full rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-2 py-1.5 text-sm focus-within:border-[var(--color-border-strong)] focus-within:ring-1 focus-within:ring-[var(--color-border-strong)]"
+        onClick={() => setOpen(true)}
+      >
+        <div className="flex min-h-6 flex-wrap items-center gap-1">
+          {selectedValues.map(selected => {
+            const option = options.find(item => item.value.toLocaleLowerCase() === selected.toLocaleLowerCase())
+            return (
+              <span key={selected} className="inline-flex max-w-full items-center gap-1 rounded-md bg-[var(--color-bg-muted)] px-2 py-0.5 text-xs text-[var(--color-text-primary)]">
+                <span className="truncate" title={option?.label || selected}>{option?.label || selected}</span>
+                <button type="button" aria-label={`移除 ${option?.label || selected}`} className="shrink-0 text-[var(--color-text-muted)] hover:text-[var(--color-error)]" onClick={event => { event.stopPropagation(); removeValue(selected) }}>
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            )
+          })}
+          <input
+            value={query}
+            onChange={event => { setQuery(event.target.value); setOpen(true) }}
+            onKeyDown={event => {
+              if (event.key === 'Enter' || event.key === ',') {
+                event.preventDefault()
+                addValues(query)
+              } else if (event.key === 'Backspace' && !query && selectedValues.length > 0) {
+                removeValue(selectedValues[selectedValues.length - 1])
+              } else if (event.key === 'Escape') {
+                setOpen(false)
+              }
+            }}
+            placeholder={selectedValues.length === 0 ? placeholder : '继续输入或选择'}
+            className="min-w-[120px] flex-1 border-0 bg-transparent px-1 py-0.5 text-sm text-[var(--color-text-primary)] outline-none placeholder:text-[var(--color-text-muted)]"
+            aria-label={placeholder}
+          />
+          <ChevronDown className={`h-4 w-4 shrink-0 text-[var(--color-text-muted)] transition-transform ${open ? 'rotate-180' : ''}`} />
+        </div>
+      </div>
+      {open && (
+        <div className="absolute left-0 right-0 z-50 mt-1 overflow-hidden rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-elevated)] shadow-lg">
+          <div className="max-h-52 overflow-y-auto p-1" role="listbox" aria-multiselectable="true">
+            {visibleOptions.map(option => (
+              <button
+                key={`${option.kind}:${option.value}`}
+                type="button"
+                role="option"
+                aria-selected={false}
+                className="flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-2 text-left text-sm text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)] hover:text-[var(--color-text-primary)]"
+                onClick={() => addValues(option.value)}
+              >
+                <span className="min-w-0 truncate"><span className="mr-2 text-xs text-[var(--color-text-muted)]">{option.kind}</span>{option.label}</span>
+                <Check className="h-4 w-4 shrink-0 text-[var(--color-accent)]" />
+              </button>
+            ))}
+            {query.trim() && !selectedKeys.has(query.trim().toLocaleLowerCase()) && (
+              <button type="button" className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-[var(--color-accent)] hover:bg-[var(--color-bg-muted)]" onClick={() => addValues(query)}>
+                <Plus className="h-4 w-4" />使用自定义值“{query.trim()}”
+              </button>
+            )}
+            {visibleOptions.length === 0 && !query.trim() && <p className="px-2.5 py-3 text-xs text-[var(--color-text-muted)]">暂无健康检查结果，可直接输入国家代码或地区</p>}
+          </div>
+          <div className="border-t border-[var(--color-border-default)] px-2.5 py-2 text-[11px] text-[var(--color-text-muted)]">
+            候选项来自已完成的 IP 健康检查；支持输入自定义值，多个值按任意一个匹配。
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function targetSummary(targetType: string, proxyId: string | undefined, country: string | undefined, proxies: BrowserProxy[]): string {
   if (targetType === 'proxy_id') {
     const proxy = proxies.find(item => item.proxyId === proxyId)
@@ -44,9 +199,10 @@ function targetSummary(targetType: string, proxyId: string | undefined, country:
 
 interface ProxyRoutePanelProps {
   proxies: BrowserProxy[]
+  ipHealthResults?: Record<string, ProxyIPHealthResult>
 }
 
-export function ProxyRoutePanel({ proxies }: ProxyRoutePanelProps) {
+export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePanelProps) {
   const [routes, setRoutes] = useState<BrowserProxyRoute[]>([])
   const [loading, setLoading] = useState(true)
   const [editing, setEditing] = useState<BrowserProxyRoute | null>(null)
@@ -100,7 +256,7 @@ export function ProxyRoutePanel({ proxies }: ProxyRoutePanelProps) {
       toast.error('指定代理节点的规则必须选择节点')
       return
     }
-    if (rules.some(rule => rule.targetType === 'country' && !rule.country?.trim())) {
+    if (rules.some(rule => rule.targetType === 'country' && splitLocationValues(rule.country).length === 0)) {
       toast.error('指定国家/地区的规则必须填写国家代码或名称')
       return
     }
@@ -108,7 +264,7 @@ export function ProxyRoutePanel({ proxies }: ProxyRoutePanelProps) {
       toast.error('默认策略必须选择代理节点')
       return
     }
-    if (editing.defaultTargetType === 'country' && !editing.defaultCountry?.trim()) {
+    if (editing.defaultTargetType === 'country' && splitLocationValues(editing.defaultCountry).length === 0) {
       toast.error('默认策略必须填写国家代码或名称')
       return
     }
@@ -117,12 +273,12 @@ export function ProxyRoutePanel({ proxies }: ProxyRoutePanelProps) {
       const nextRoute: BrowserProxyRoute = {
         ...editing,
         routeName: editing.routeName.trim(),
-        defaultCountry: editing.defaultCountry?.trim() || '',
+        defaultCountry: joinLocationValues(splitLocationValues(editing.defaultCountry)),
         rules: rules.map(rule => ({
           ...rule,
           pattern: rule.pattern.trim().toLowerCase(),
-          country: rule.country?.trim() || '',
-          fallbackCountry: rule.fallbackCountry?.trim() || '',
+          country: joinLocationValues(splitLocationValues(rule.country)),
+          fallbackCountry: joinLocationValues(splitLocationValues(rule.fallbackCountry)),
         })),
       }
       const nextRoutes = editing.routeId
@@ -156,6 +312,26 @@ export function ProxyRoutePanel({ proxies }: ProxyRoutePanelProps) {
     { value: '', label: '请选择代理节点' },
     ...proxies.map(proxy => ({ value: proxy.proxyId, label: proxy.proxyName || proxy.proxyId })),
   ], [proxies])
+
+  const locationOptions = useMemo(() => {
+    const healthByProxy = new Map<string, ProxyIPHealthResult>()
+    Object.entries(ipHealthResults).forEach(([proxyId, result]) => {
+      if (result?.ok) healthByProxy.set(proxyId, result)
+    })
+    proxies.forEach(proxy => {
+      const result = readPersistedIPHealth(proxy)
+      if (result?.ok && !healthByProxy.has(proxy.proxyId)) healthByProxy.set(proxy.proxyId, result)
+    })
+
+    const options = new Map<string, LocationOption>()
+    healthByProxy.forEach(result => {
+      const country = result.country.trim()
+      const region = result.region.trim()
+      if (country) addLocationOption(options, country, country, '国家')
+      if (region) addLocationOption(options, country ? `${country} / ${region}` : region, country ? `${country} / ${region}` : region, '地区')
+    })
+    return Array.from(options.values()).sort((left, right) => left.label.localeCompare(right.label))
+  }, [ipHealthResults, proxies])
 
   const columns: TableColumn<BrowserProxyRoute>[] = [
     {
@@ -193,7 +369,7 @@ export function ProxyRoutePanel({ proxies }: ProxyRoutePanelProps) {
       <div className="flex items-start justify-between gap-3 mb-4">
         <div>
           <p className="text-sm font-medium text-[var(--color-text-primary)]">按网站分流代理</p>
-          <p className="text-xs text-[var(--color-text-muted)] mt-1">绑定到实例后，浏览器通过本地路由代理按域名选择节点；指定节点失效时会优先切换到相同国家的健康节点。</p>
+          <p className="text-xs text-[var(--color-text-muted)] mt-1">绑定到实例后，浏览器通过本地路由代理按域名选择节点；指定节点失效时会优先切换到已选择国家/地区的健康节点。</p>
         </div>
         <Button size="sm" onClick={() => setEditing(createRoute())}>
           <Plus className="w-4 h-4 mr-1" />新建路由
@@ -236,7 +412,7 @@ export function ProxyRoutePanel({ proxies }: ProxyRoutePanelProps) {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <Select value={editing.defaultTargetType} onChange={event => handleDefaultTargetTypeChange(event.target.value as TargetType)} options={targetOptions} />
                 {editing.defaultTargetType === 'proxy_id' && <Select value={editing.defaultProxyId || ''} onChange={event => updateEditing({ defaultProxyId: event.target.value })} options={proxyOptions} />}
-                {editing.defaultTargetType === 'country' && <Input value={editing.defaultCountry || ''} onChange={event => updateEditing({ defaultCountry: event.target.value })} placeholder="国家代码或名称，例如 US" />}
+                {editing.defaultTargetType === 'country' && <LocationMultiSelect value={editing.defaultCountry} options={locationOptions} onChange={defaultCountry => updateEditing({ defaultCountry })} placeholder="选择或输入国家/地区，例如 US" />}
               </div>
             </div>
 
@@ -271,14 +447,14 @@ export function ProxyRoutePanel({ proxies }: ProxyRoutePanelProps) {
                       <FormItem label="代理节点">
                         <Select value={rule.proxyId || ''} onChange={event => updateRule(index, { proxyId: event.target.value })} options={proxyOptions} />
                       </FormItem>
-                      <FormItem label="失效替换国家（可选）" hint="留空时使用原节点最近一次健康国家">
-                        <Input value={rule.fallbackCountry || ''} onChange={event => updateRule(index, { fallbackCountry: event.target.value })} placeholder="例如 US" />
+                      <FormItem label="失效替换国家（可选）" hint="可多选；留空时使用原节点最近一次健康国家">
+                        <LocationMultiSelect value={rule.fallbackCountry} options={locationOptions} onChange={fallbackCountry => updateRule(index, { fallbackCountry })} placeholder="选择或输入替换国家/地区" />
                       </FormItem>
                     </div>
                   )}
                   {rule.targetType === 'country' && (
-                    <FormItem label="国家/地区" hint="会从 IP 健康检测结果中挑选该国家的健康节点">
-                      <Input value={rule.country || ''} onChange={event => updateRule(index, { country: event.target.value })} placeholder="国家代码或名称，例如 US" />
+                    <FormItem label="国家/地区" hint="可多选；从 IP 健康检测结果中挑选匹配的健康节点">
+                      <LocationMultiSelect value={rule.country} options={locationOptions} onChange={country => updateRule(index, { country })} placeholder="选择或输入国家/地区" />
                     </FormItem>
                   )}
                 </div>

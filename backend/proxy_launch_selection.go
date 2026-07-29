@@ -41,13 +41,13 @@ func (a *App) profileLaunchProxy(profile *BrowserProfile, proxies []BrowserProxy
 			case proxyRouteTargetProxyID:
 				return findBrowserProxyByID(proxies, route.DefaultProxyId)
 			case proxyRouteTargetCountry:
-				country := normalizeProxyRouteCountry(route.DefaultCountry)
+				countries := normalizeProxyRouteCountryValues(route.DefaultCountry)
 				candidates := make([]BrowserProxy, 0)
 				for _, item := range proxies {
 					if isDirectBrowserProxy(item) || isBrowserProxyKnownFailed(item) {
 						continue
 					}
-					if proxyHealthCountryCode(item) == country {
+					if proxyHealthLocationMatches(item, countries) {
 						candidates = append(candidates, item)
 					}
 				}
@@ -270,6 +270,44 @@ func proxyHealthCountryCode(item BrowserProxy) string {
 		return ""
 	}
 	return proxyHealthResultCountryCode(health)
+}
+
+func proxyHealthLocationMatches(item BrowserProxy, targets []string) bool {
+	if len(targets) == 0 {
+		return false
+	}
+	health, ok := parseProxyIPHealth(item.LastIPHealthJSON)
+	if !ok || !health.Ok {
+		return false
+	}
+	country := proxyHealthResultCountryCode(health)
+	countryName := normalizeProxyRouteCountry(health.Country)
+	region := normalizeProxyRouteCountry(health.Region)
+	locations := make([]string, 0, 6)
+	if country != "" {
+		locations = append(locations, country)
+	}
+	if countryName != "" && !strings.EqualFold(countryName, country) {
+		locations = append(locations, countryName)
+	}
+	if region != "" {
+		locations = append(locations, region)
+	}
+	if country != "" && region != "" {
+		locations = append(locations, normalizeProxyRouteCountry(country+" / "+region))
+	}
+	if countryName != "" && region != "" {
+		locations = append(locations, normalizeProxyRouteCountry(countryName+" / "+region))
+	}
+	for _, target := range targets {
+		target = normalizeProxyRouteCountry(target)
+		for _, location := range locations {
+			if strings.EqualFold(target, location) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func proxyHealthTimezone(item BrowserProxy) string {

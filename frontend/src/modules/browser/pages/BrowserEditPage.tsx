@@ -520,7 +520,7 @@ export function BrowserEditPage() {
               value={formData.proxyRouteId || ''}
               onChange={event => handleProxyRouteChange(event.target.value)}
               options={[
-                { value: '', label: '不使用网站代理路由' },
+                { value: '', label: '不启用代理路由模式' },
                 ...proxyRoutes.map(route => ({ value: route.routeId, label: `${route.routeName}${route.enabled ? '' : '（已停用）'}` })),
               ]}
             />
