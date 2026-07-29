@@ -4,6 +4,7 @@ import (
 	"ant-chrome/backend/internal/logger"
 	"ant-chrome/backend/internal/proxy"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"net"
@@ -120,9 +121,11 @@ func (b *proxyRoutingBridge) handleConnect(w http.ResponseWriter, r *http.Reques
 
 	var dst net.Conn
 	var lastErr error
-	for _, candidate := range selection.candidates {
+	firstCandidateIndex := -1
+	for index, candidate := range selection.candidates {
 		dst, err = b.dialTarget(r.Context(), target, candidate)
 		if err == nil {
+			firstCandidateIndex = index
 			break
 		}
 		lastErr = err
@@ -142,13 +145,75 @@ func (b *proxyRoutingBridge) handleConnect(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "hijacking not supported", http.StatusInternalServerError)
 		return
 	}
-	client, _, err := hj.Hijack()
+	client, buffered, err := hj.Hijack()
 	if err != nil {
 		_ = dst.Close()
 		return
 	}
 	_, _ = client.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n"))
-	go tunnel(dst, client)
+
+	clientReader := io.Reader(client)
+	if buffered != nil && buffered.Reader != nil {
+		clientReader = buffered.Reader
+	}
+	preface, looksLikeTLS, prefaceErr := readProxyRouteTLSRecord(client, clientReader)
+	if !looksLikeTLS {
+		_ = client.SetDeadline(time.Time{})
+		_ = dst.SetDeadline(time.Time{})
+		if len(preface) > 0 {
+			if _, err := dst.Write(preface); err != nil {
+				_ = dst.Close()
+				_ = client.Close()
+				return
+			}
+		}
+		if prefaceErr != nil && len(preface) == 0 {
+			_ = dst.Close()
+			_ = client.Close()
+			return
+		}
+		go tunnel(dst, &proxyRouteBufferedReadConn{Conn: client, Reader: clientReader})
+		go tunnel(client, dst)
+		return
+	}
+
+	var serverPreface []byte
+	for index := firstCandidateIndex; index < len(selection.candidates); index++ {
+		candidate := selection.candidates[index]
+		candidateConn := dst
+		if index != firstCandidateIndex {
+			candidateConn, err = b.dialTarget(r.Context(), target, candidate)
+			if err != nil {
+				lastErr = err
+				b.markCandidateFailed(candidate)
+				continue
+			}
+		}
+		serverPreface, err = proxyRouteTLSProbe(candidateConn, preface)
+		if err == nil {
+			dst = candidateConn
+			break
+		}
+		lastErr = err
+		_ = candidateConn.Close()
+		b.markCandidateFailed(candidate)
+		dst = nil
+	}
+	if dst == nil {
+		_ = client.Close()
+		if lastErr == nil {
+			lastErr = fmt.Errorf("代理节点在 TLS 握手阶段均不可用")
+		}
+		return
+	}
+	if _, err := client.Write(serverPreface); err != nil {
+		_ = dst.Close()
+		_ = client.Close()
+		return
+	}
+	_ = client.SetDeadline(time.Time{})
+	_ = dst.SetDeadline(time.Time{})
+	go tunnel(dst, &proxyRouteBufferedReadConn{Conn: client, Reader: clientReader})
 	go tunnel(client, dst)
 }
 
@@ -549,6 +614,78 @@ func (b *proxyRoutingBridge) roundTripHTTP(r *http.Request, item BrowserProxy) (
 	// reference count reaches zero.
 	resp.Body = &releaseReadCloser{ReadCloser: resp.Body, release: release}
 	return resp, nil
+}
+
+const (
+	proxyRouteTLSProbeTimeout = 5 * time.Second
+	proxyRouteTLSRecordHeader = 5
+	proxyRouteTLSRecordMax    = 64 * 1024
+)
+
+type proxyRouteBufferedReadConn struct {
+	net.Conn
+	Reader io.Reader
+}
+
+func (c *proxyRouteBufferedReadConn) Read(p []byte) (int, error) {
+	return c.Reader.Read(p)
+}
+
+// readProxyRouteTLSRecord reads the first TLS record without discarding bytes
+// that were read together with it. It is used only for HTTPS CONNECT streams;
+// non-TLS CONNECT traffic is passed through untouched.
+func readProxyRouteTLSRecord(conn net.Conn, reader io.Reader) ([]byte, bool, error) {
+	if conn == nil || reader == nil {
+		return nil, false, fmt.Errorf("TLS 探测连接无效")
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(proxyRouteTLSProbeTimeout))
+	defer conn.SetReadDeadline(time.Time{})
+
+	data := make([]byte, 0, proxyRouteTLSRecordHeader+4096)
+	chunk := make([]byte, 16*1024)
+	for {
+		n, err := reader.Read(chunk)
+		if n > 0 {
+			data = append(data, chunk[:n]...)
+			if len(data) >= 1 && data[0] != 0x16 {
+				return data, false, err
+			}
+			if len(data) >= 2 && data[1] != 0x03 {
+				return data, false, err
+			}
+			if len(data) >= proxyRouteTLSRecordHeader {
+				recordLength := int(binary.BigEndian.Uint16(data[3:5]))
+				totalLength := proxyRouteTLSRecordHeader + recordLength
+				if recordLength <= 0 || totalLength > proxyRouteTLSRecordMax {
+					return data, false, fmt.Errorf("TLS 记录长度无效: %d", recordLength)
+				}
+				if len(data) >= totalLength {
+					return data, true, nil
+				}
+			}
+		}
+		if err != nil {
+			return data, false, err
+		}
+	}
+}
+
+func proxyRouteTLSProbe(conn net.Conn, clientPreface []byte) ([]byte, error) {
+	if conn == nil {
+		return nil, fmt.Errorf("TLS 探测连接无效")
+	}
+	_ = conn.SetWriteDeadline(time.Now().Add(proxyRouteTLSProbeTimeout))
+	if _, err := conn.Write(clientPreface); err != nil {
+		return nil, fmt.Errorf("转发 TLS 握手失败: %w", err)
+	}
+	serverPreface, looksLikeTLS, err := readProxyRouteTLSRecord(conn, conn)
+	if err != nil {
+		return nil, fmt.Errorf("读取上游 TLS 响应失败: %w", err)
+	}
+	if !looksLikeTLS {
+		return nil, fmt.Errorf("上游未返回有效 TLS 响应")
+	}
+	return serverPreface, nil
 }
 
 type releaseReadCloser struct {

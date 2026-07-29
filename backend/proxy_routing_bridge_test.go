@@ -2,7 +2,9 @@ package backend
 
 import (
 	"ant-chrome/backend/internal/config"
+	"bytes"
 	"encoding/json"
+	"net"
 	"testing"
 )
 
@@ -167,5 +169,23 @@ func TestProxyRouteLocationMatchesHealthCountryAndRegion(t *testing.T) {
 	}
 	if proxyHealthLocationMatches(item, []string{"JP"}) {
 		t.Fatal("unexpected match for unrelated country")
+	}
+}
+
+func TestReadProxyRouteTLSRecordKeepsTLSAndNonTLSPayloadsDistinct(t *testing.T) {
+	conn, peer := net.Pipe()
+	defer conn.Close()
+	defer peer.Close()
+
+	tlsPayload := []byte{0x16, 0x03, 0x03, 0x00, 0x03, 0x01, 0x02, 0x03}
+	got, looksLikeTLS, err := readProxyRouteTLSRecord(conn, bytes.NewReader(tlsPayload))
+	if err != nil || !looksLikeTLS || !bytes.Equal(got, tlsPayload) {
+		t.Fatalf("TLS record = %#v, looksLikeTLS=%v, err=%v", got, looksLikeTLS, err)
+	}
+
+	nonTLSPayload := []byte("GET / HTTP/1.1\r\n\r\n")
+	got, looksLikeTLS, err = readProxyRouteTLSRecord(conn, bytes.NewReader(nonTLSPayload))
+	if err != nil || looksLikeTLS || !bytes.Equal(got, nonTLSPayload) {
+		t.Fatalf("non-TLS payload = %#v, looksLikeTLS=%v, err=%v", got, looksLikeTLS, err)
 	}
 }

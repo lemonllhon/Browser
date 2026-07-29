@@ -5,9 +5,9 @@ import { deleteBrowserProxyRoute, fetchBrowserProxyRoutes, saveBrowserProxyRoute
 import type { BrowserProxy, BrowserProxyRoute, BrowserProxyRouteRule, ProxyIPHealthResult } from '../../types'
 import type { TableColumn } from '../../../../shared/components/Table'
 import { resolveActionErrorMessage } from '../../utils/actionErrors'
-import { formatProxyNodeLabel, parseProxyIPHealth } from '../../utils/proxyDisplay'
+import { formatProxyNodeLabel, formatProxyNodeTooltip, parseProxyIPHealth } from '../../utils/proxyDisplay'
 
-type TargetType = 'proxy_id' | 'country' | 'direct'
+type TargetType = 'proxy_id' | 'country'
 
 interface LocationOption {
   value: string
@@ -18,7 +18,6 @@ interface LocationOption {
 const targetOptions = [
   { value: 'proxy_id', label: '指定代理节点' },
   { value: 'country', label: '指定国家/地区' },
-  { value: 'direct', label: '直连' },
 ]
 
 function createRule(): BrowserProxyRouteRule {
@@ -33,7 +32,7 @@ function createRoute(): BrowserProxyRoute {
     routeId: '',
     routeName: '',
     enabled: true,
-    defaultTargetType: 'direct',
+    defaultTargetType: 'country',
     defaultProxyId: '',
     defaultCountry: '',
     defaultFallbackCountry: '',
@@ -184,7 +183,7 @@ function LocationMultiSelect({ value, options, placeholder, helperText, onChange
 
 interface ProxyMultiSelectProps {
   value?: string[]
-  options: { value: string; label: string }[]
+  options: { value: string; label: string; title?: string }[]
   placeholder: string
   onChange: (value: string[]) => void
 }
@@ -228,7 +227,7 @@ function ProxyMultiSelect({ value, options, placeholder, onChange }: ProxyMultiS
             const option = options.find(item => item.value.toLowerCase() === selected.toLowerCase())
             return (
               <span key={selected} className="inline-flex max-w-full items-center gap-1 rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-muted)] px-2 py-0.5 text-xs text-[var(--color-text-primary)]">
-                <span className="truncate" title={option?.label || selected}>{option?.label || selected}</span>
+                <span className="truncate" title={option?.title || option?.label || selected}>{option?.label || selected}</span>
                 <button type="button" aria-label={`移除 ${option?.label || selected}`} className="shrink-0 rounded-sm bg-transparent p-0.5 text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-bg-surface)] hover:text-[var(--color-error)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-accent)]" onClick={event => { event.stopPropagation(); onChange(selectedValues.filter(item => item !== selected)) }}>
                   <X className="h-3 w-3" />
                 </button>
@@ -254,7 +253,7 @@ function ProxyMultiSelect({ value, options, placeholder, onChange }: ProxyMultiS
           <div className="max-h-56 overflow-y-auto bg-[var(--color-bg-elevated)] p-1" role="listbox" aria-multiselectable="true">
             {visibleOptions.map(option => (
               <button key={option.value} type="button" role="option" aria-selected={false} className="flex w-full items-center justify-between gap-3 rounded-md border-0 bg-transparent px-2.5 py-2 text-left text-sm text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-muted)] hover:text-[var(--color-text-primary)] focus-visible:bg-[var(--color-bg-muted)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]" onClick={() => addValue(option.value)}>
-                <span className="min-w-0 truncate">{option.label}</span>
+                <span className="min-w-0 truncate" title={option.title || option.label}>{option.label}</span>
                 <Check className="h-4 w-4 shrink-0 text-[var(--color-accent)]" />
               </button>
             ))}
@@ -276,13 +275,52 @@ function normalizeRulePatterns(value: string): string {
   )).join(', ')
 }
 
-function targetSummary(targetType: string, proxyId: string | undefined, country: string | undefined, proxies: BrowserProxy[], ipHealthResults: Record<string, ProxyIPHealthResult>): string {
+function isDirectProxy(proxy: Pick<BrowserProxy, 'proxyId' | 'proxyConfig'>): boolean {
+  return proxy.proxyId === '__direct__' || proxy.proxyConfig.trim().toLowerCase() === 'direct://'
+}
+
+function normalizeEditableRoute(route: BrowserProxyRoute, proxies: BrowserProxy[]): BrowserProxyRoute {
+  const selectableProxies = proxies.filter(proxy => !isDirectProxy(proxy))
+  const selectableProxyIds = new Set(selectableProxies.map(proxy => proxy.proxyId))
+  const defaultProxyId = route.defaultProxyId?.trim() || ''
+  const hasValidDefaultProxy = selectableProxyIds.has(defaultProxyId)
+  const defaultTargetType: TargetType = route.defaultTargetType === 'proxy_id' && hasValidDefaultProxy
+    ? 'proxy_id'
+    : route.defaultTargetType === 'country'
+      ? 'country'
+      : selectableProxies.length > 0 ? 'proxy_id' : 'country'
+
+  const rules = route.rules
+    .filter(rule => rule.targetType !== 'direct')
+    .map(rule => {
+      const targetType: TargetType = rule.targetType === 'proxy_id' ? 'proxy_id' : 'country'
+      const proxyIds = targetType === 'proxy_id'
+        ? ruleProxyIds(rule).filter(proxyId => selectableProxyIds.has(proxyId))
+        : []
+      return { ...rule, targetType, proxyId: proxyIds[0] || '', proxyIds }
+    })
+    .filter(rule => rule.targetType !== 'proxy_id' || rule.proxyIds.length > 0)
+
+  return {
+    ...route,
+    defaultTargetType,
+    defaultProxyId: defaultTargetType === 'proxy_id'
+      ? (hasValidDefaultProxy ? defaultProxyId : selectableProxies[0]?.proxyId || '')
+      : '',
+    defaultCountry: defaultTargetType === 'country' ? route.defaultCountry || '' : '',
+    defaultFallbackCountry: defaultTargetType === 'proxy_id' ? route.defaultFallbackCountry || '' : '',
+    rules,
+  }
+}
+
+function targetSummary(targetType: string, proxyId: string | undefined, country: string | undefined, proxies: BrowserProxy[], ipHealthResults: Record<string, ProxyIPHealthResult>) {
   if (targetType === 'proxy_id') {
     const proxy = proxies.find(item => item.proxyId === proxyId)
-    return proxy ? formatProxyNodeLabel(proxy, ipHealthResults[proxy.proxyId]) : proxyId || '未选择节点'
+    if (!proxy || isDirectProxy(proxy)) return '未配置代理策略'
+    return <span className="block min-w-0 truncate" title={formatProxyNodeTooltip(proxy, ipHealthResults[proxy.proxyId])}>{formatProxyNodeLabel(proxy, ipHealthResults[proxy.proxyId])}</span>
   }
   if (targetType === 'country') return country || '未填写国家/地区'
-  return '直连'
+  return '未配置代理策略'
 }
 
 function ruleProxyIds(rule: BrowserProxyRouteRule): string[] {
@@ -365,7 +403,16 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
       toast.error('请输入路由名称')
       return
     }
-    const rules = editing.rules.filter(rule => rule.pattern.trim())
+    if (editing.defaultTargetType !== 'proxy_id' && editing.defaultTargetType !== 'country') {
+      toast.error('请选择默认代理节点或国家/地区策略')
+      return
+    }
+    const rules = editing.rules
+      .filter(rule => rule.pattern.trim() && rule.targetType !== 'direct')
+      .map(rule => ({
+        ...rule,
+        targetType: rule.targetType === 'proxy_id' ? 'proxy_id' as const : 'country' as const,
+      }))
     if (rules.some(rule => rule.targetType === 'proxy_id' && ruleProxyIds(rule).length === 0)) {
       toast.error('指定代理节点的规则必须选择节点')
       return
@@ -427,7 +474,13 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
 
   const proxyOptions = useMemo(() => [
     { value: '', label: '请选择代理节点' },
-    ...proxies.map(proxy => ({ value: proxy.proxyId, label: formatProxyNodeLabel(proxy, ipHealthResults[proxy.proxyId]) })),
+    ...proxies
+      .filter(proxy => !isDirectProxy(proxy))
+      .map(proxy => ({
+        value: proxy.proxyId,
+        label: formatProxyNodeLabel(proxy, ipHealthResults[proxy.proxyId]),
+        title: formatProxyNodeTooltip(proxy, ipHealthResults[proxy.proxyId]),
+      })),
   ], [ipHealthResults, proxies])
 
   const locationOptions = useMemo(() => {
@@ -471,7 +524,7 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
       width: '190px',
       render: (_, route) => (
         <div className="flex items-center justify-end gap-1 whitespace-nowrap">
-          <Button size="sm" variant="ghost" onClick={() => setEditing({ ...route, rules: route.rules.map(rule => ({ ...rule })) })}>
+          <Button size="sm" variant="ghost" onClick={() => setEditing(normalizeEditableRoute(route, proxies))}>
             <Pencil className="w-3.5 h-3.5 mr-1" />编辑
           </Button>
           <Button size="sm" variant="ghost" onClick={() => setDeleting(route)}>
@@ -525,7 +578,7 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
             <div className="rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-4 space-y-3">
               <div>
                 <p className="text-sm font-medium text-[var(--color-text-primary)]">默认策略</p>
-                <p className="text-xs text-[var(--color-text-muted)] mt-1">没有命中域名规则时使用；如果要求所有请求都经过代理，请不要选择直连。</p>
+                <p className="text-xs text-[var(--color-text-muted)] mt-1">没有命中域名规则时使用；请选择代理节点或国家/地区策略。</p>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <Select value={editing.defaultTargetType} onChange={event => handleDefaultTargetTypeChange(event.target.value as TargetType)} options={targetOptions} />

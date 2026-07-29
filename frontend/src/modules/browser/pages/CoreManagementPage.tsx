@@ -9,7 +9,7 @@ import { resolveActionErrorMessage } from '../utils/actionErrors'
 import { useVisibleRefresh } from '../hooks/useVisibleRefresh'
 import { useSingleFlightCallback } from '../hooks/useSingleFlightCallback'
 import { getBrowserSharedDataSnapshot, refreshBrowserSharedData, useBrowserSharedData } from '../stores/browserSharedDataStore'
-import { formatProxyNodeLabel } from '../utils/proxyDisplay'
+import { formatProxyNodeLabel, formatProxyNodeTooltip } from '../utils/proxyDisplay'
 
 interface CoreDisplayInfo {
   coreId: string
@@ -1226,6 +1226,7 @@ export function CoreManagementPage() {
                 options={proxies.map(p => ({
                   value: p.proxyId,
                   label: formatProxyNodeLabel(p),
+                  title: formatProxyNodeTooltip(p),
                 }))}
               />
             </FormItem>

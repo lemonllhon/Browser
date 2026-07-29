@@ -15,7 +15,7 @@ import {
   serialize as serializeFingerprint,
 } from '../utils/fingerprintSerializer'
 import { resolveActionErrorMessage } from '../utils/actionErrors'
-import { formatProxyNodeLabel } from '../utils/proxyDisplay'
+import { formatProxyNodeLabel, formatProxyNodeTooltip } from '../utils/proxyDisplay'
 import { getBrowserSharedDataSnapshot, refreshBrowserSharedData, useBrowserSharedData } from '../stores/browserSharedDataStore'
 
 type FingerprintBatchMode = 'randomHardware' | 'seedOnly' | 'keepTemplate'
@@ -224,7 +224,7 @@ export function BatchRandomFingerprintModal({
 
   const proxyOptions = [
     { value: '', label: '请选择代理池节点' },
-    ...proxies.map(item => ({ value: item.proxyId, label: formatProxyNodeLabel(item) })),
+    ...proxies.map(item => ({ value: item.proxyId, label: formatProxyNodeLabel(item), title: formatProxyNodeTooltip(item) })),
   ]
 
   const currentFingerprint = deserializeFingerprint(fingerprintArgs)

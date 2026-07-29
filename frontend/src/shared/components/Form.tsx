@@ -53,10 +53,13 @@ export function Input({ error, className, ...props }: InputProps) {
 
 interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement> {
   error?: boolean
-  options: { value: string; label: string }[]
+  options: { value: string; label: string; title?: string }[]
 }
 
 export function Select({ error, options, className, ...props }: SelectProps) {
+  const selectedValue = props.value === undefined ? undefined : String(props.value)
+  const selectedOption = options.find(option => option.value === selectedValue) || options[0]
+  const resolvedTitle = props.title || selectedOption?.title
   return (
     <select
       className={clsx(
@@ -73,9 +76,10 @@ export function Select({ error, options, className, ...props }: SelectProps) {
         className
       )}
       {...props}
+      title={resolvedTitle}
     >
-      {options.map((opt) => (
-        <option key={opt.value} value={opt.value}>
+      {options.map(opt => (
+        <option key={opt.value} value={opt.value} title={opt.title}>
           {opt.label}
         </option>
       ))}

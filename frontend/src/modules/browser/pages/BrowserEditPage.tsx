@@ -12,7 +12,7 @@ import { ProxyPickerModal } from '../components/ProxyPickerModal'
 import { ExtensionStartupSettings } from '../components/ExtensionStartupSettings'
 import { REGION_OPTIONS, findRegionPreset, findRegionPresetByLocale, pickRegionTimezone, regionTimezones } from '../config/regionPresets'
 import { deserialize as deserializeFingerprint, serialize as serializeFingerprint } from '../utils/fingerprintSerializer'
-import { formatProxyNodeLabel } from '../utils/proxyDisplay'
+import { formatProxyNodeLabel, formatProxyNodeTooltip } from '../utils/proxyDisplay'
 import { useVisibleRefresh } from '../hooks/useVisibleRefresh'
 import { useSingleFlightCallback } from '../hooks/useSingleFlightCallback'
 import { getBrowserSharedDataSnapshot, refreshBrowserSharedData, useBrowserSharedData, type BrowserSharedDataState } from '../stores/browserSharedDataStore'
@@ -541,7 +541,7 @@ export function BrowserEditPage() {
                 disabled={autoProxySwitchEnabled || proxyRouteEnabled}
                 options={[
                   { value: '', label: '不使用代理池' },
-                  ...proxies.map(p => ({ value: p.proxyId, label: formatProxyNodeLabel(p) })),
+                  ...proxies.map(p => ({ value: p.proxyId, label: formatProxyNodeLabel(p), title: formatProxyNodeTooltip(p) })),
                 ]}
                 className="flex-1"
               />

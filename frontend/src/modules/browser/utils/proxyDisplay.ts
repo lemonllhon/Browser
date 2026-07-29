@@ -36,9 +36,19 @@ export function formatProxyNodeLabel(proxy: BrowserProxy, health?: ProxyIPHealth
     return `${name} · 本地 IP`
   }
   const result = parseProxyIPHealth(proxy, health)
-  const ip = result?.ip?.trim() || 'IP 未检测'
   const location = proxyHealthLocationLabel(result) || '地区未检测'
-  return `${name} · ${ip} · ${location}`
+  return `${name} · ${location}`
+}
+
+export function formatProxyNodeTooltip(proxy: BrowserProxy, health?: ProxyIPHealthResult | null): string {
+  const name = proxy.proxyName?.trim() || proxy.proxyId
+  if (proxy.proxyConfig.trim().toLowerCase() === 'direct://') {
+    return `${name} · 本地 IP`
+  }
+  const result = parseProxyIPHealth(proxy, health)
+  const location = proxyHealthLocationLabel(result) || '地区未检测'
+  const ip = result?.ip?.trim() || 'IP 未检测'
+  return `${name} · ${location} · ${ip}`
 }
 
 export interface ProxyDisplayInfo {
