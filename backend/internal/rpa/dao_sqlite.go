@@ -15,6 +15,11 @@ type SQLiteDAO struct {
 	db *sql.DB
 }
 
+const (
+	designerRunHistoryInlineJSONLimit = 1 << 20
+	designerRunHistoryDetailJSONLimit = 32 << 20
+)
+
 func NewSQLiteDAO(db *sql.DB) *SQLiteDAO {
 	return &SQLiteDAO{db: db}
 }
@@ -574,10 +579,16 @@ func (d *SQLiteDAO) ListDesignerRunsFiltered(filter DesignerRunListFilter) ([]De
 	before := strings.TrimSpace(filter.Before)
 	query := `
 		SELECT run_id, workflow_id, run_mode, start_node_id, profile_id, target_url,
-		       status, started_at, ended_at, duration_ms, error, result_json, storage_json, created_at
+		       status, started_at, ended_at, duration_ms, error,
+		       CASE
+		         WHEN length(result_json) <= ? THEN result_json
+		         ELSE '{"steps":[],"oversized":true}'
+		       END AS result_json,
+		       '{}' AS storage_json,
+		       created_at
 		FROM rpa_designer_runs
 		WHERE workflow_id = ?`
-	args := []interface{}{workflowID}
+	args := []interface{}{designerRunHistoryInlineJSONLimit, workflowID}
 	if status != "" {
 		query += ` AND status = ?`
 		args = append(args, status)
@@ -592,9 +603,8 @@ func (d *SQLiteDAO) ListDesignerRunsFiltered(filter DesignerRunListFilter) ([]De
 			OR lower(target_url) LIKE ?
 			OR lower(status) LIKE ?
 			OR lower(error) LIKE ?
-			OR lower(result_json) LIKE ?
 		)`
-		args = append(args, like, like, like, like, like, like, like, like)
+		args = append(args, like, like, like, like, like, like, like)
 	}
 	if before != "" {
 		query += ` AND created_at < ?`
@@ -715,6 +725,113 @@ func (d *SQLiteDAO) GetDesignerRun(runID string) (*DesignerRunRecord, error) {
 		return nil, fmt.Errorf("查询 Designer 运行记录失败: %w", err)
 	}
 	return run, nil
+}
+
+func (d *SQLiteDAO) GetDesignerRunCompact(runID string, maxResultBytes int) (*DesignerRunRecord, bool, error) {
+	runID = strings.TrimSpace(runID)
+	if runID == "" {
+		return nil, false, fmt.Errorf("Designer 运行 ID 不能为空")
+	}
+	if maxResultBytes <= 0 {
+		maxResultBytes = designerRunHistoryDetailJSONLimit
+	}
+	row := d.db.QueryRow(`
+		SELECT run_id, workflow_id, run_mode, start_node_id, profile_id, target_url,
+		       status, started_at, ended_at, duration_ms, error,
+		       CASE
+		         WHEN length(result_json) <= ? THEN result_json
+		         ELSE ''
+		       END AS result_json,
+		       CASE
+		         WHEN length(storage_json) <= ? THEN storage_json
+		         ELSE '{}'
+		       END AS storage_json,
+		       created_at,
+		       length(result_json)
+		FROM rpa_designer_runs
+		WHERE run_id = ?`, maxResultBytes, maxResultBytes, runID)
+	var run DesignerRunRecord
+	var resultSize int
+	err := row.Scan(
+		&run.RunID,
+		&run.WorkflowID,
+		&run.RunMode,
+		&run.StartNodeID,
+		&run.ProfileID,
+		&run.TargetURL,
+		&run.Status,
+		&run.StartedAt,
+		&run.EndedAt,
+		&run.DurationMs,
+		&run.Error,
+		&run.ResultJSON,
+		&run.StorageJSON,
+		&run.CreatedAt,
+		&resultSize,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, fmt.Errorf("Designer 运行记录不存在: %s", runID)
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("查询 Designer 运行记录失败: %w", err)
+	}
+	if resultSize > maxResultBytes {
+		run.ResultJSON = designerRunOversizedResultJSON(run, resultSize, maxResultBytes)
+		return &run, true, nil
+	}
+	return &run, false, nil
+}
+
+func designerRunOversizedResultJSON(run DesignerRunRecord, resultSize int, maxResultBytes int) string {
+	message := fmt.Sprintf("运行日志过大，已返回摘要以避免界面无响应；原始 result_json 约 %.2f MB，当前安全读取上限 %.2f MB。可以使用日志清理删除该历史记录。",
+		float64(resultSize)/(1024*1024),
+		float64(maxResultBytes)/(1024*1024),
+	)
+	result := map[string]interface{}{
+		"runId":       run.RunID,
+		"workflowId":  run.WorkflowID,
+		"status":      run.Status,
+		"runMode":     run.RunMode,
+		"startNodeId": run.StartNodeID,
+		"profileId":   run.ProfileID,
+		"targetUrl":   run.TargetURL,
+		"startedAt":   run.StartedAt,
+		"endedAt":     run.EndedAt,
+		"durationMs":  run.DurationMs,
+		"error":       firstNonEmptyDesignerRunString(run.Error, message),
+		"steps": []map[string]interface{}{
+			{
+				"stepId":     run.RunID + "-oversized-summary",
+				"nodeId":     "history-summary",
+				"nodeType":   "history-summary",
+				"nodeLabel":  "日志摘要",
+				"status":     "failed",
+				"startedAt":  run.StartedAt,
+				"endedAt":    run.EndedAt,
+				"durationMs": run.DurationMs,
+				"error":      message,
+				"output": map[string]interface{}{
+					"resultSizeBytes": resultSize,
+					"maxReadBytes":    maxResultBytes,
+				},
+			},
+		},
+		"variables": map[string]interface{}{},
+	}
+	payload, err := json.Marshal(result)
+	if err != nil {
+		return `{"status":"failed","steps":[]}`
+	}
+	return string(payload)
+}
+
+func firstNonEmptyDesignerRunString(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return value
+		}
+	}
+	return ""
 }
 
 func (d *SQLiteDAO) GetDesignerStorageSnapshot(workflowID string) (*DesignerStorageSnapshot, error) {

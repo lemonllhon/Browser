@@ -4,22 +4,29 @@ import (
 	"ant-chrome/backend/internal/rpa"
 	"ant-chrome/backend/internal/transport/protoipc"
 	"archive/zip"
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	cryptorand "crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/csv"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"html"
 	"io"
+	"math"
+	"mime"
 	"mime/multipart"
+	"mime/quotedprintable"
 	"net"
 	"net/http"
+	"net/mail"
 	"net/url"
 	"os"
 	"path"
@@ -115,6 +122,14 @@ type RpaDesignerSettingsInput struct {
 type RpaDesignerSettingsSaveInput struct {
 	WorkflowID string                 `json:"workflowId"`
 	Settings   map[string]interface{} `json:"settings"`
+}
+
+type RpaDesignerEmailAccountTestInput struct {
+	Account map[string]interface{} `json:"account"`
+}
+
+type RpaDesignerEmailServiceTestInput struct {
+	Service map[string]interface{} `json:"service"`
 }
 
 type RpaDesignerPackageListInput struct {
@@ -327,6 +342,23 @@ type RpaDesignerSettingsResult struct {
 	WorkflowID string                 `json:"workflowId"`
 	Settings   map[string]interface{} `json:"settings"`
 	UpdatedAt  string                 `json:"updatedAt"`
+}
+
+type RpaDesignerEmailAccountTestResult struct {
+	OK        bool   `json:"ok"`
+	Email     string `json:"email"`
+	Method    string `json:"method"`
+	Message   string `json:"message"`
+	CheckedAt string `json:"checkedAt"`
+}
+
+type RpaDesignerEmailServiceTestResult struct {
+	OK        bool   `json:"ok"`
+	Email     string `json:"email,omitempty"`
+	SessionID string `json:"sessionId,omitempty"`
+	Method    string `json:"method"`
+	Message   string `json:"message"`
+	CheckedAt string `json:"checkedAt"`
 }
 
 type RpaDesignerPackageItem struct {
@@ -2594,7 +2626,7 @@ func (a *App) RpaDesignerRunHistoryGet(input RpaDesignerRunIDInput) (*RpaDesigne
 	if err != nil {
 		return nil, err
 	}
-	record, err := dao.GetDesignerRun(runID)
+	record, _, err := dao.GetDesignerRunCompact(runID, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -2765,6 +2797,122 @@ func (a *App) RpaDesignerSettingsSave(input RpaDesignerSettingsSaveInput) (*RpaD
 	}
 	a.refreshRpaSchedulerSoon()
 	return a.RpaDesignerSettingsGet(RpaDesignerSettingsInput{WorkflowID: workflowID})
+}
+
+func (a *App) RpaDesignerEmailAccountTest(ctx context.Context, input RpaDesignerEmailAccountTestInput) (*RpaDesignerEmailAccountTestResult, error) {
+	account := input.Account
+	if account == nil {
+		account = map[string]interface{}{}
+	}
+	email := strings.TrimSpace(firstNonEmptyString(account["email"], account["address"], account["username"]))
+	if email == "" {
+		return nil, fmt.Errorf("邮箱账号不能为空")
+	}
+	checkedAt := time.Now().Format(time.RFC3339Nano)
+	method := strings.ToLower(strings.TrimSpace(firstNonEmptyString(account["checkMethod"], account["mailCheckMethod"], account["receiveMethodType"], "auto")))
+	if method == "" || method == "auto" {
+		if strings.TrimSpace(firstNonEmptyString(account["receiveUrl"], account["receiveApiUrl"], account["apiUrl"])) != "" {
+			method = "api"
+		} else if rpaDesignerEmailAccountPrefersOutlook(account) {
+			method = "outlook"
+		} else if rpaDesignerEmailAccountPrefersGraph(account) {
+			method = "graph"
+		} else {
+			method = "imap"
+		}
+	}
+	if rpaDesignerEmailCheckMethodIsOutlook(method) {
+		if _, err := rpaDesignerOutlookFetchMessages(ctx, account, map[string]any{"outlookFetchLimit": 1}); err != nil {
+			return &RpaDesignerEmailAccountTestResult{OK: false, Email: email, Method: "outlook", Message: err.Error(), CheckedAt: checkedAt}, nil
+		}
+		return &RpaDesignerEmailAccountTestResult{OK: true, Email: email, Method: "outlook", Message: "Outlook REST 邮箱访问成功", CheckedAt: checkedAt}, nil
+	}
+	if method == "graph" || method == "microsoft-graph" {
+		if _, err := rpaDesignerGraphFetchMessages(ctx, account, map[string]any{"graphFetchLimit": 1}); err != nil {
+			return &RpaDesignerEmailAccountTestResult{OK: false, Email: email, Method: "graph", Message: err.Error(), CheckedAt: checkedAt}, nil
+		}
+		return &RpaDesignerEmailAccountTestResult{OK: true, Email: email, Method: "graph", Message: "Microsoft Graph 邮箱访问成功", CheckedAt: checkedAt}, nil
+	}
+	if method == "api" {
+		receiveURL := strings.TrimSpace(firstNonEmptyString(account["receiveUrl"], account["receiveApiUrl"], account["apiUrl"]))
+		if receiveURL == "" {
+			return &RpaDesignerEmailAccountTestResult{OK: false, Email: email, Method: "api", Message: "API 查信需要配置 receiveUrl", CheckedAt: checkedAt}, nil
+		}
+		service := cloneAnyMap(account)
+		service["receiveUrl"] = receiveURL
+		service["httpTimeoutMs"] = rpaDesignerConfigInt(account, "httpTimeoutMs", 10000)
+		sessionID := strings.TrimSpace(firstNonEmptyString(account["sessionId"], account["accountId"], account["id"], email))
+		rendered := rpaDesignerRenderEmailServiceTemplateValues(service, email, sessionID)
+		if _, err := rpaDesignerEmailAPICall(ctx, rendered, "receive"); err != nil {
+			return &RpaDesignerEmailAccountTestResult{OK: false, Email: email, Method: "api", Message: err.Error(), CheckedAt: checkedAt}, nil
+		}
+		return &RpaDesignerEmailAccountTestResult{OK: true, Email: email, Method: "api", Message: "收信 API 可访问", CheckedAt: checkedAt}, nil
+	}
+	if method != "imap" {
+		return &RpaDesignerEmailAccountTestResult{OK: false, Email: email, Method: method, Message: "未知查信方式: " + method, CheckedAt: checkedAt}, nil
+	}
+	if err := rpaDesignerIMAPLoginTest(ctx, account); err != nil {
+		return &RpaDesignerEmailAccountTestResult{OK: false, Email: email, Method: "imap", Message: err.Error(), CheckedAt: checkedAt}, nil
+	}
+	return &RpaDesignerEmailAccountTestResult{OK: true, Email: email, Method: "imap", Message: "IMAP 登录与 INBOX 访问成功", CheckedAt: checkedAt}, nil
+}
+
+func (a *App) RpaDesignerEmailServiceTest(ctx context.Context, input RpaDesignerEmailServiceTestInput) (*RpaDesignerEmailServiceTestResult, error) {
+	service := input.Service
+	if service == nil {
+		service = map[string]interface{}{}
+	}
+	checkedAt := time.Now().Format(time.RFC3339Nano)
+	email := ""
+	sessionID := ""
+	if rpaDesignerCloudflareTempEmailConfigMeaningful(service) {
+		if domain := rpaDesignerFirstCloudflareTempEmailDomain(service); domain != "" {
+			createdEmail, createdSessionID, err := rpaDesignerCloudflareTempEmailCreate(ctx, service)
+			if err != nil {
+				return &RpaDesignerEmailServiceTestResult{OK: false, Method: "cloudflare-temp-create", Message: err.Error(), CheckedAt: checkedAt}, nil
+			}
+			email = createdEmail
+			sessionID = createdSessionID
+		}
+		targetEmail := email
+		if targetEmail == "" {
+			targetEmail = rpaDesignerNormalizeEmailAddress(firstNonEmptyString(service["receiveMailbox"], service["targetEmail"], service["email"]))
+		}
+		if targetEmail != "" {
+			if _, err := rpaDesignerCloudflareTempEmailListMessages(ctx, service, targetEmail, map[string]any{"mailLimit": 1}); err != nil {
+				return &RpaDesignerEmailServiceTestResult{OK: false, Email: email, SessionID: sessionID, Method: "cloudflare-temp-list", Message: err.Error(), CheckedAt: checkedAt}, nil
+			}
+			return &RpaDesignerEmailServiceTestResult{OK: true, Email: email, SessionID: sessionID, Method: "cloudflare-temp", Message: "Cloudflare Temp Email 创建/查信接口可访问", CheckedAt: checkedAt}, nil
+		}
+		if _, err := rpaDesignerCloudflareTempEmailRequest(ctx, service, "/admin/mails", http.MethodGet, nil, url.Values{"limit": []string{"1"}, "offset": []string{"0"}}); err != nil {
+			return &RpaDesignerEmailServiceTestResult{OK: false, Method: "cloudflare-temp-list", Message: err.Error(), CheckedAt: checkedAt}, nil
+		}
+		return &RpaDesignerEmailServiceTestResult{OK: true, Method: "cloudflare-temp-list", Message: "Cloudflare Temp Email 查信接口可访问", CheckedAt: checkedAt}, nil
+	}
+	if strings.TrimSpace(firstNonEmptyString(service["createUrl"], service["createApiUrl"], service["apiUrl"], service["url"])) != "" {
+		response, err := rpaDesignerEmailAPICall(ctx, service, "create")
+		if err != nil {
+			return &RpaDesignerEmailServiceTestResult{OK: false, Method: "create-api", Message: err.Error(), CheckedAt: checkedAt}, nil
+		}
+		emailPath := strings.TrimSpace(firstNonEmptyString(service["emailPath"], "email"))
+		sessionIDPath := strings.TrimSpace(firstNonEmptyString(service["sessionIdPath"], "sessionId"))
+		email = rpaDesignerEmailAddressFromCreateResponse(response, emailPath)
+		sessionID = rpaDesignerEmailSessionIDFromCreateResponse(response, sessionIDPath)
+		if email == "" {
+			return &RpaDesignerEmailServiceTestResult{OK: false, Method: "create-api", Message: "创建邮箱 API 可访问，但未按 emailPath 提取到邮箱地址", CheckedAt: checkedAt}, nil
+		}
+	}
+	if receiveURL := strings.TrimSpace(firstNonEmptyString(service["receiveUrl"], service["receiveApiUrl"])); receiveURL != "" {
+		rendered := rpaDesignerRenderEmailServiceTemplateValues(service, email, sessionID)
+		if _, err := rpaDesignerEmailAPICall(ctx, rendered, "receive"); err != nil {
+			return &RpaDesignerEmailServiceTestResult{OK: false, Email: email, SessionID: sessionID, Method: "receive-api", Message: err.Error(), CheckedAt: checkedAt}, nil
+		}
+		return &RpaDesignerEmailServiceTestResult{OK: true, Email: email, SessionID: sessionID, Method: "receive-api", Message: "邮箱服务创建/收信 API 可访问", CheckedAt: checkedAt}, nil
+	}
+	if email != "" {
+		return &RpaDesignerEmailServiceTestResult{OK: true, Email: email, SessionID: sessionID, Method: "create-api", Message: "创建邮箱 API 可访问", CheckedAt: checkedAt}, nil
+	}
+	return &RpaDesignerEmailServiceTestResult{OK: false, Method: "api", Message: "请至少配置 createUrl 或 receiveUrl", CheckedAt: checkedAt}, nil
 }
 
 func (a *App) RpaDesignerPackageList(input RpaDesignerPackageListInput) (*RpaDesignerPackageListResult, error) {
@@ -4544,7 +4692,11 @@ func (a *App) executeRpaDesignerNode(ctx context.Context, session *rpaDesignerTa
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	node.Config = rpaDesignerRenderConfigMapTemplates(node.Config, runCtx)
+	if strings.TrimSpace(node.Type) == "email" {
+		node.Config = cloneAnyMap(node.Config)
+	} else {
+		node.Config = rpaDesignerRenderConfigMapTemplates(node.Config, runCtx)
+	}
 	switch strings.TrimSpace(node.Type) {
 	case "trigger":
 		return map[string]interface{}{"ok": true, "message": "手动试运行触发"}, nil
@@ -4560,6 +4712,8 @@ func (a *App) executeRpaDesignerNode(ctx context.Context, session *rpaDesignerTa
 		return a.rpaDesignerRunBlocksGroup(ctx, session, node, runCtx)
 	case "clipboard":
 		return a.rpaDesignerRunClipboard(ctx, session, node.Config, runCtx)
+	case "email":
+		return a.rpaDesignerRunEmail(ctx, node.Config, runCtx)
 	case "wait-connections":
 		return rpaDesignerRunWaitConnections(ctx, node, runCtx)
 	case "notification":
@@ -4595,7 +4749,7 @@ func (a *App) executeRpaDesignerNode(ctx context.Context, session *rpaDesignerTa
 	case "event-click", "link":
 		return a.rpaDesignerRunClick(ctx, session, node, runCtx)
 	case "forms":
-		return a.rpaDesignerRunForms(ctx, session, node.Config)
+		return a.rpaDesignerRunForms(ctx, session, node.Config, runCtx)
 	case "get-text":
 		return a.rpaDesignerRunGetText(ctx, session, node.Config, runCtx)
 	case "element-exists":
@@ -5129,6 +5283,2840 @@ func rpaDesignerClipboardInsertText(session *rpaDesignerTargetSession, config ma
 		meta["source"] = "text"
 		return text, meta, nil
 	}
+}
+
+func (a *App) rpaDesignerRunEmail(ctx context.Context, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	mode := strings.ToLower(strings.TrimSpace(firstNonEmptyString(config["mode"], config["action"])))
+	if mode == "" {
+		mode = "generate"
+	}
+	provider := strings.ToLower(strings.TrimSpace(firstNonEmptyString(config["provider"], config["service"])))
+	sessionKey := rpaDesignerConfiguredEmailSessionKey(config)
+	switch mode {
+	case "generate", "create", "new":
+		config = rpaDesignerRenderConfigMapTemplates(config, runCtx)
+		provider = strings.ToLower(strings.TrimSpace(firstNonEmptyString(config["provider"], config["service"])))
+		sessionKey = rpaDesignerConfiguredEmailSessionKey(config)
+		if provider == "" || provider == "auto" {
+			provider = "outlook-pool"
+		}
+		if sessionKey == "" {
+			sessionKey = "default"
+		}
+		return a.rpaDesignerRunEmailGenerate(ctx, config, runCtx, provider, sessionKey)
+	case "receive-code", "receive", "wait-code", "code":
+		return a.rpaDesignerRunEmailReceiveCode(ctx, config, runCtx, provider, sessionKey)
+	default:
+		return nil, fmt.Errorf("未知邮箱节点动作: %s", mode)
+	}
+}
+
+func (a *App) rpaDesignerRunEmailGenerate(ctx context.Context, config map[string]any, runCtx *rpaDesignerRunContext, provider string, sessionKey string) (map[string]interface{}, error) {
+	now := time.Now().Format(time.RFC3339Nano)
+	switch provider {
+	case "outlook-pool", "hotmail", "outlook":
+		account, err := rpaDesignerPickEmailAccount(runCtx, config)
+		if err != nil {
+			return nil, err
+		}
+		accountEmail := strings.TrimSpace(firstNonEmptyString(account["email"], account["address"], account["username"]))
+		if accountEmail == "" {
+			return nil, fmt.Errorf("Hotmail / Outlook 账号池记录缺少 email")
+		}
+		address := accountEmail
+		aliasTag := ""
+		generatedAlias := false
+		if rpaDesignerOutlookAddressMode(config, account) == "plus-alias" {
+			var err error
+			aliasTag = rpaDesignerOutlookAliasTag(config, account)
+			address, err = rpaDesignerBuildOutlookPlusAliasEmail(accountEmail, aliasTag)
+			if err != nil {
+				return nil, err
+			}
+			generatedAlias = true
+		}
+		session := map[string]interface{}{
+			"provider":       "outlook-pool",
+			"sessionKey":     sessionKey,
+			"address":        address,
+			"email":          address,
+			"accountEmail":   accountEmail,
+			"mailboxEmail":   accountEmail,
+			"accountId":      firstNonEmptyString(account["id"], account["accountId"], accountEmail),
+			"aliasTag":       aliasTag,
+			"generatedAlias": generatedAlias,
+			"createdAt":      now,
+		}
+		return rpaDesignerEmailSessionOutput(config, runCtx, sessionKey, session, "", true), nil
+	case "cloudflare-temp", "cloudflare", "api":
+		service := rpaDesignerMergedEmailAPIConfig(runCtx, config)
+		address := ""
+		sessionID := ""
+		if rpaDesignerCloudflareTempEmailConfigMeaningful(service) {
+			createdAddress, createdSessionID, err := rpaDesignerCloudflareTempEmailCreate(ctx, service)
+			if err != nil {
+				return nil, err
+			}
+			address = createdAddress
+			sessionID = createdSessionID
+		}
+		apiURL := strings.TrimSpace(firstNonEmptyString(service["createUrl"], service["createApiUrl"], service["apiUrl"], service["url"]))
+		if address == "" && apiURL != "" {
+			response, err := rpaDesignerEmailAPICall(ctx, service, "create")
+			if err != nil {
+				return nil, err
+			}
+			emailPath := strings.TrimSpace(firstNonEmptyString(service["emailPath"], "email"))
+			sessionIDPath := strings.TrimSpace(firstNonEmptyString(service["sessionIdPath"], "sessionId"))
+			address = rpaDesignerEmailAddressFromCreateResponse(response, emailPath)
+			sessionID = rpaDesignerEmailSessionIDFromCreateResponse(response, sessionIDPath)
+		}
+		if address == "" {
+			domain := strings.TrimSpace(firstNonEmptyString(service["domain"], config["domain"]))
+			if domain == "" {
+				return nil, fmt.Errorf("邮箱 API 未返回地址，且未配置 domain 作为本地生成兜底")
+			}
+			address = rpaDesignerRandomEmailAddress(strings.TrimSpace(firstNonEmptyString(service["localPartPrefix"], config["localPartPrefix"], "trace")), domain)
+		}
+		session := map[string]interface{}{
+			"provider":   provider,
+			"sessionKey": sessionKey,
+			"address":    address,
+			"email":      address,
+			"sessionId":  sessionID,
+			"createdAt":  now,
+		}
+		return rpaDesignerEmailSessionOutput(config, runCtx, sessionKey, session, "", true), nil
+	default:
+		return nil, fmt.Errorf("未知邮箱服务来源: %s", provider)
+	}
+}
+
+func (a *App) rpaDesignerRunEmailReceiveCode(ctx context.Context, config map[string]any, runCtx *rpaDesignerRunContext, provider string, sessionKey string) (map[string]interface{}, error) {
+	session, effectiveSessionKey, ok := rpaDesignerEmailSessionWithKey(runCtx, sessionKey)
+	if !ok {
+		return nil, fmt.Errorf("未找到邮箱会话: %s，请先在同一流程前面执行“生成邮箱”节点", sessionKey)
+	}
+	sessionKey = effectiveSessionKey
+	config = rpaDesignerRenderEmailServiceConfig(config, runCtx, session)
+	requestedProvider := provider
+	sessionProvider := strings.ToLower(strings.TrimSpace(stringFromAny(session["provider"])))
+	if sessionProvider != "" {
+		provider = sessionProvider
+	} else if provider == "" || provider == "auto" {
+		provider = "api"
+	}
+	checkMethod := strings.ToLower(strings.TrimSpace(firstNonEmptyString(config["checkMethod"], "auto")))
+	if checkMethod == "auto" {
+		checkMethod = rpaDesignerEmailAutoCheckMethod(runCtx, config, provider, session)
+	}
+	requestedCheckMethod := checkMethod
+	if rpaDesignerEmailProviderUsesHTTPAPI(provider) && (checkMethod == "graph" || checkMethod == "microsoft-graph" || checkMethod == "imap" || rpaDesignerEmailCheckMethodIsOutlook(checkMethod)) {
+		checkMethod = "api"
+	}
+	session["requestedProvider"] = requestedProvider
+	session["effectiveProvider"] = provider
+	session["requestedCheckMethod"] = requestedCheckMethod
+	session["effectiveCheckMethod"] = checkMethod
+	if rpaDesignerEmailCheckMethodIsOutlook(checkMethod) {
+		account, ok := rpaDesignerEmailAccountForSession(runCtx, session)
+		if !ok {
+			return nil, fmt.Errorf("Outlook REST 查信需要在账号池中找到当前邮箱账号: %s", stringFromAny(session["address"]))
+		}
+		receiveConfig := rpaDesignerEmailConfigWithSessionBaseline(config, account, session)
+		rpaDesignerEmailRecordFilterAfter(session, receiveConfig, account)
+		code, message, err := rpaDesignerOutlookWaitForCode(ctx, account, receiveConfig)
+		if err != nil {
+			return nil, err
+		}
+		session["code"] = code
+		session["receivedAt"] = time.Now().Format(time.RFC3339Nano)
+		session["lastMessage"] = rpaDesignerEmailMessageSummary(message)
+		return rpaDesignerEmailSessionOutput(config, runCtx, sessionKey, session, code, false), nil
+	}
+	if checkMethod == "graph" || checkMethod == "microsoft-graph" {
+		account, ok := rpaDesignerEmailAccountForSession(runCtx, session)
+		if !ok {
+			return nil, fmt.Errorf("Microsoft Graph 查信需要在账号池中找到当前邮箱账号: %s", stringFromAny(session["address"]))
+		}
+		receiveConfig := rpaDesignerEmailConfigWithSessionBaseline(config, account, session)
+		rpaDesignerEmailRecordFilterAfter(session, receiveConfig, account)
+		code, message, err := rpaDesignerGraphWaitForCode(ctx, account, receiveConfig)
+		if err != nil {
+			return nil, err
+		}
+		session["code"] = code
+		session["receivedAt"] = time.Now().Format(time.RFC3339Nano)
+		session["lastMessage"] = rpaDesignerEmailMessageSummary(message)
+		return rpaDesignerEmailSessionOutput(config, runCtx, sessionKey, session, code, false), nil
+	}
+	if checkMethod == "imap" {
+		account, ok := rpaDesignerEmailAccountForSession(runCtx, session)
+		if !ok {
+			return nil, fmt.Errorf("IMAP 查信需要在账号池中找到当前邮箱账号: %s", stringFromAny(session["address"]))
+		}
+		receiveConfig := rpaDesignerEmailConfigWithSessionBaseline(config, account, session)
+		rpaDesignerEmailRecordFilterAfter(session, receiveConfig, account)
+		code, message, err := rpaDesignerIMAPWaitForCode(ctx, account, receiveConfig)
+		if err != nil {
+			return nil, err
+		}
+		session["code"] = code
+		session["receivedAt"] = time.Now().Format(time.RFC3339Nano)
+		session["lastMessage"] = rpaDesignerEmailMessageSummary(message)
+		return rpaDesignerEmailSessionOutput(config, runCtx, sessionKey, session, code, false), nil
+	}
+	service := rpaDesignerMergedEmailAPIConfig(runCtx, config)
+	if strings.TrimSpace(firstNonEmptyString(service["receiveUrl"], service["receiveApiUrl"], service["apiUrl"], service["url"])) == "" {
+		if account, ok := rpaDesignerEmailAccountForSession(runCtx, session); ok {
+			for key, value := range account {
+				if _, exists := service[key]; !exists {
+					service[key] = value
+				}
+			}
+		}
+	}
+	if rpaDesignerCloudflareTempEmailConfigMeaningful(service) {
+		receiveConfig := rpaDesignerEmailConfigWithSessionBaseline(config, service, session)
+		rpaDesignerEmailRecordFilterAfter(session, receiveConfig, service)
+		code, message, err := rpaDesignerCloudflareTempEmailWaitForCode(ctx, service, receiveConfig, session)
+		if err != nil {
+			return nil, err
+		}
+		session["code"] = code
+		session["receivedAt"] = time.Now().Format(time.RFC3339Nano)
+		session["lastMessage"] = rpaDesignerEmailMessageSummary(message)
+		return rpaDesignerEmailSessionOutput(config, runCtx, sessionKey, session, code, false), nil
+	}
+	if strings.TrimSpace(firstNonEmptyString(service["receiveUrl"], service["receiveApiUrl"], service["apiUrl"], service["url"])) == "" {
+		return nil, fmt.Errorf("邮箱收码需要配置 receiveUrl API；当前会话邮箱: %s", stringFromAny(session["address"]))
+	}
+	receiveConfig := rpaDesignerEmailConfigWithSessionBaseline(config, service, session)
+	rpaDesignerEmailRecordFilterAfter(session, receiveConfig, service)
+	timeoutMS := rpaDesignerConfigInt(receiveConfig, "timeoutMs", rpaDesignerConfigInt(service, "timeoutMs", 120000))
+	if timeoutMS <= 0 {
+		timeoutMS = 120000
+	}
+	intervalMS := rpaDesignerConfigInt(receiveConfig, "pollIntervalMs", rpaDesignerConfigInt(service, "pollIntervalMs", 5000))
+	if intervalMS < 500 {
+		intervalMS = 500
+	}
+	deadline := time.Now().Add(time.Duration(timeoutMS) * time.Millisecond)
+	var lastErr error
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		response, err := rpaDesignerEmailAPICall(ctx, rpaDesignerRenderEmailServiceConfig(service, runCtx, session), "receive")
+		if err == nil {
+			if code, message := rpaDesignerExtractEmailCode(response, receiveConfig, service); code != "" {
+				session["code"] = code
+				session["receivedAt"] = time.Now().Format(time.RFC3339Nano)
+				session["lastMessage"] = rpaDesignerEmailMessageSummary(message)
+				return rpaDesignerEmailSessionOutput(config, runCtx, sessionKey, session, code, false), nil
+			}
+		} else {
+			lastErr = err
+		}
+		if time.Now().After(deadline) {
+			if lastErr != nil {
+				return nil, fmt.Errorf("等待邮箱验证码超时: %w", lastErr)
+			}
+			return nil, fmt.Errorf("等待邮箱验证码超时，未从邮箱 %s 中提取到验证码", stringFromAny(session["address"]))
+		}
+		if err := rpaDesignerSleep(ctx, intervalMS); err != nil {
+			return nil, err
+		}
+	}
+}
+
+func rpaDesignerResolveFormInputValue(config map[string]any, runCtx *rpaDesignerRunContext) map[string]any {
+	out := cloneAnyMap(config)
+	source := strings.ToLower(strings.TrimSpace(firstNonEmptyString(out["valueSource"], out["inputSource"])))
+	if source == "" || source == "text" || source == "manual" {
+		return out
+	}
+	switch source {
+	case "variable":
+		name := strings.TrimSpace(firstNonEmptyString(out["valueVariableName"], out["sourceVariableName"], out["variableName"]))
+		if name != "" {
+			if value, ok := rpaDesignerLookupRunValue(name, runCtx); ok {
+				out["value"] = rpaDesignerConditionComparableString(value)
+			}
+		}
+	case "email-address", "email":
+		sessionKey := strings.TrimSpace(stringFromAny(out["emailSessionKey"]))
+		session, ok := rpaDesignerEmailSession(runCtx, sessionKey)
+		if !ok {
+			out["__resolveError"] = rpaDesignerFormEmailSessionMissingMessage(sessionKey)
+			return out
+		}
+		address := firstNonEmptyString(session["address"], session["email"])
+		if address == "" {
+			out["__resolveError"] = "邮箱会话中没有可填入的邮箱地址，请检查前面的“生成邮箱”节点是否执行成功"
+			return out
+		}
+		out["value"] = address
+	case "email-code", "verification-code", "code":
+		sessionKey := strings.TrimSpace(stringFromAny(out["emailSessionKey"]))
+		session, ok := rpaDesignerEmailSession(runCtx, sessionKey)
+		if !ok {
+			out["__resolveError"] = rpaDesignerFormEmailSessionMissingMessage(sessionKey)
+			return out
+		}
+		code := firstNonEmptyString(session["code"])
+		if code == "" && runCtx != nil {
+			code = firstNonEmptyString(runCtx.Variables["emailCode"])
+		}
+		if code == "" {
+			out["__resolveError"] = "邮箱会话还没有验证码，请先执行并通过“接收验证码”邮箱节点"
+			return out
+		}
+		out["value"] = code
+	}
+	return out
+}
+
+func rpaDesignerFormEmailSessionMissingMessage(sessionKey string) string {
+	sessionKey = strings.TrimSpace(sessionKey)
+	if sessionKey == "" {
+		return "未找到邮箱会话，请先在同一流程前面执行“生成邮箱”节点，或在表单里指定正确的邮箱会话 Key"
+	}
+	return fmt.Sprintf("未找到邮箱会话: %s，请确认表单的邮箱会话 Key 与前面的“生成邮箱”节点一致", sessionKey)
+}
+
+func rpaDesignerConfiguredEmailSessionKey(config map[string]any) string {
+	return strings.TrimSpace(firstNonEmptyString(config["sessionKey"], config["emailSessionKey"], config["emailKey"]))
+}
+
+func rpaDesignerEmailAddressFromCreateResponse(response any, emailPath string) string {
+	if emailPath = strings.TrimSpace(emailPath); emailPath != "" {
+		if address := rpaDesignerNormalizeEmailAddress(stringFromAny(rpaDesignerJSONPathLookupAny(response, emailPath))); address != "" {
+			return address
+		}
+	}
+	for _, path := range []string{
+		"email",
+		"address",
+		"mail",
+		"mailbox",
+		"data.email",
+		"data.address",
+		"data.mail",
+		"data.mailbox",
+		"result.email",
+		"result.address",
+		"item.email",
+		"item.address",
+	} {
+		if address := rpaDesignerNormalizeEmailAddress(stringFromAny(rpaDesignerJSONPathLookupAny(response, path))); address != "" {
+			return address
+		}
+	}
+	return ""
+}
+
+func rpaDesignerEmailSessionIDFromCreateResponse(response any, sessionIDPath string) string {
+	if sessionIDPath = strings.TrimSpace(sessionIDPath); sessionIDPath != "" {
+		if sessionID := strings.TrimSpace(stringFromAny(rpaDesignerJSONPathLookupAny(response, sessionIDPath))); sessionID != "" {
+			return sessionID
+		}
+	}
+	for _, path := range []string{
+		"sessionId",
+		"sessionID",
+		"id",
+		"addressId",
+		"address_id",
+		"mailId",
+		"mail_id",
+		"data.sessionId",
+		"data.sessionID",
+		"data.id",
+		"data.addressId",
+		"data.address_id",
+		"data.mailId",
+		"data.mail_id",
+		"result.sessionId",
+		"result.id",
+		"result.addressId",
+		"item.sessionId",
+		"item.id",
+		"item.addressId",
+	} {
+		if sessionID := strings.TrimSpace(stringFromAny(rpaDesignerJSONPathLookupAny(response, path))); sessionID != "" {
+			return sessionID
+		}
+	}
+	return ""
+}
+
+func rpaDesignerEmailSessionOutput(config map[string]any, runCtx *rpaDesignerRunContext, sessionKey string, session map[string]interface{}, code string, generated bool) map[string]interface{} {
+	sessionKey = strings.TrimSpace(sessionKey)
+	if sessionKey == "" {
+		sessionKey = strings.TrimSpace(firstNonEmptyString(session["sessionKey"], "default"))
+	}
+	session["sessionKey"] = sessionKey
+	address := firstNonEmptyString(session["address"], session["email"])
+	sessions := rpaDesignerEmailSessions(runCtx)
+	sessions[sessionKey] = session
+	out := map[string]interface{}{
+		"ok":                             true,
+		"sessionKey":                     sessionKey,
+		"provider":                       session["provider"],
+		"address":                        address,
+		"email":                          address,
+		"code":                           code,
+		"generated":                      generated,
+		"variable:__emailSessions":       sessions,
+		"variable:__lastEmailSession":    session,
+		"variable:__lastEmailSessionKey": sessionKey,
+	}
+	for _, key := range []string{
+		"requestedProvider",
+		"effectiveProvider",
+		"requestedCheckMethod",
+		"effectiveCheckMethod",
+		"accountEmail",
+		"mailboxEmail",
+		"accountId",
+		"sessionId",
+		"aliasTag",
+		"generatedAlias",
+		"filterAfterTimestamp",
+		"receivedAt",
+	} {
+		if value, ok := session[key]; ok && rpaDesignerEmailSessionOutputValuePresent(value) {
+			out[key] = value
+		}
+	}
+	if _, ok := out["effectiveProvider"]; !ok {
+		if provider := strings.TrimSpace(firstNonEmptyString(session["provider"])); provider != "" {
+			out["effectiveProvider"] = provider
+		}
+	}
+	if lastMessage := anyMapFromAny(session["lastMessage"]); len(lastMessage) > 0 {
+		out["lastMessage"] = lastMessage
+	}
+	if address != "" {
+		name := strings.TrimSpace(firstNonEmptyString(config["emailVariableName"], "emailAddress"))
+		out["variable:"+name] = address
+		out["variable:emailAddress"] = address
+	}
+	if code != "" {
+		name := strings.TrimSpace(firstNonEmptyString(config["codeVariableName"], "emailCode"))
+		out["variable:"+name] = code
+		out["variable:emailCode"] = code
+	}
+	return out
+}
+
+func rpaDesignerEmailSessionOutputValuePresent(value any) bool {
+	switch typed := value.(type) {
+	case nil:
+		return false
+	case string:
+		return strings.TrimSpace(typed) != ""
+	case map[string]interface{}:
+		return len(typed) > 0
+	case []interface{}:
+		return len(typed) > 0
+	default:
+		return true
+	}
+}
+
+func rpaDesignerEmailSessions(runCtx *rpaDesignerRunContext) map[string]interface{} {
+	if runCtx == nil {
+		return map[string]interface{}{}
+	}
+	if runCtx.Variables == nil {
+		runCtx.Variables = map[string]interface{}{}
+	}
+	existing := anyMapFromAny(runCtx.Variables["__emailSessions"])
+	out := map[string]interface{}{}
+	for key, value := range existing {
+		out[key] = value
+	}
+	return out
+}
+
+func rpaDesignerEmailSession(runCtx *rpaDesignerRunContext, sessionKey string) (map[string]interface{}, bool) {
+	session, _, ok := rpaDesignerEmailSessionWithKey(runCtx, sessionKey)
+	return session, ok
+}
+
+func rpaDesignerEmailSessionWithKey(runCtx *rpaDesignerRunContext, sessionKey string) (map[string]interface{}, string, bool) {
+	if runCtx == nil {
+		return nil, "", false
+	}
+	requestedKey := strings.TrimSpace(sessionKey)
+	if requestedKey == "" {
+		sessionKey = strings.TrimSpace(stringFromAny(runCtx.Variables["__lastEmailSessionKey"]))
+	} else {
+		sessionKey = requestedKey
+	}
+	if sessionKey == "" {
+		sessionKey = "default"
+	}
+	sessions := anyMapFromAny(runCtx.Variables["__emailSessions"])
+	if session := anyMapFromAny(sessions[sessionKey]); len(session) > 0 {
+		return session, sessionKey, true
+	}
+	if requestedKey == "" {
+		if session := anyMapFromAny(runCtx.Variables["__lastEmailSession"]); len(session) > 0 {
+			fallbackKey := strings.TrimSpace(firstNonEmptyString(session["sessionKey"], sessionKey, "default"))
+			return session, fallbackKey, true
+		}
+	}
+	if session, fallbackKey, ok := rpaDesignerEmailSessionFromOutput(runCtx.LastOutput, requestedKey, sessionKey); ok {
+		return session, fallbackKey, true
+	}
+	return nil, sessionKey, false
+}
+
+func rpaDesignerEmailSessionFromOutput(output map[string]interface{}, requestedKey string, fallbackKey string) (map[string]interface{}, string, bool) {
+	if len(output) == 0 {
+		return nil, fallbackKey, false
+	}
+	outputSessions := anyMapFromAny(firstNonEmptyAny(output["variable:__emailSessions"], output["__emailSessions"], output["emailSessions"]))
+	if len(outputSessions) > 0 {
+		key := strings.TrimSpace(requestedKey)
+		if key == "" {
+			key = strings.TrimSpace(firstNonEmptyString(output["variable:__lastEmailSessionKey"], output["__lastEmailSessionKey"], output["lastEmailSessionKey"], fallbackKey))
+		}
+		if key != "" {
+			if session := anyMapFromAny(outputSessions[key]); len(session) > 0 {
+				return session, key, true
+			}
+		}
+	}
+	session := anyMapFromAny(firstNonEmptyAny(output["variable:__lastEmailSession"], output["__lastEmailSession"], output["lastEmailSession"], output["emailSession"]))
+	if len(session) == 0 && (strings.TrimSpace(firstNonEmptyString(output["address"], output["email"], output["code"])) != "" || strings.TrimSpace(firstNonEmptyString(output["sessionKey"])) != "") {
+		session = cloneInterfaceMap(output)
+	}
+	if len(session) == 0 {
+		return nil, fallbackKey, false
+	}
+	key := strings.TrimSpace(firstNonEmptyString(session["sessionKey"], output["sessionKey"], output["variable:__lastEmailSessionKey"], fallbackKey))
+	if requestedKey != "" && !strings.EqualFold(key, requestedKey) {
+		return nil, fallbackKey, false
+	}
+	if key == "" {
+		key = "default"
+	}
+	return session, key, true
+}
+
+func rpaDesignerEmailConfigWithSessionBaseline(config map[string]any, service map[string]any, session map[string]interface{}) map[string]any {
+	out := cloneAnyMap(config)
+	if !rpaDesignerEmailHasTargetAddress(out) {
+		if targetEmail := rpaDesignerNormalizeEmailAddress(firstNonEmptyString(session["address"], session["email"])); targetEmail != "" {
+			out["targetEmail"] = targetEmail
+		}
+	}
+	if rpaDesignerEmailTimeBaselineDisabled(out, service) || rpaDesignerEmailHasFilterAfter(out) || rpaDesignerEmailHasFilterAfter(service) {
+		return out
+	}
+	baseline, ok := rpaDesignerEmailSessionBaselineTime(session)
+	if !ok {
+		return out
+	}
+	bufferMS := rpaDesignerConfigInt(out, "emailTimeBufferMs", rpaDesignerConfigInt(service, "emailTimeBufferMs", rpaDesignerConfigInt(out, "filterAfterBufferMs", rpaDesignerConfigInt(service, "filterAfterBufferMs", 15000))))
+	if bufferMS < 0 {
+		bufferMS = 0
+	}
+	out["filterAfterTimestamp"] = baseline.Add(-time.Duration(bufferMS) * time.Millisecond).Format(time.RFC3339Nano)
+	out["filterAfterSource"] = "email-session"
+	return out
+}
+
+func rpaDesignerOutlookAddressMode(config map[string]any, account map[string]any) string {
+	mode := strings.ToLower(strings.TrimSpace(firstNonEmptyString(config["outlookAddressMode"], config["addressMode"], config["aliasMode"], account["outlookAddressMode"], account["addressMode"], account["aliasMode"])))
+	switch mode {
+	case "plus-alias", "plus", "alias", "random-alias", "tag":
+		return "plus-alias"
+	case "account-email", "account", "base", "original", "raw":
+		return "account-email"
+	}
+	if rpaDesignerConfigBool(config, "usePlusAlias", rpaDesignerConfigBool(config, "generateAlias", rpaDesignerConfigBool(account, "aliasEnabled", rpaDesignerConfigBool(account, "outlookAliasEnabled", false)))) {
+		return "plus-alias"
+	}
+	return "account-email"
+}
+
+func rpaDesignerOutlookAliasTag(config map[string]any, account map[string]any) string {
+	prefix := strings.ToLower(strings.TrimSpace(firstNonEmptyString(config["aliasPrefix"], account["aliasPrefix"], config["localPartPrefix"], "trace")))
+	prefix = regexp.MustCompile(`[^a-z0-9._-]+`).ReplaceAllString(prefix, "")
+	prefix = strings.Trim(prefix, ".-_")
+	if prefix == "" {
+		prefix = "trace"
+	}
+	length := rpaDesignerConfigInt(config, "aliasRandomLength", rpaDesignerConfigInt(account, "aliasRandomLength", 8))
+	if length <= 0 {
+		length = 8
+	}
+	if length > 24 {
+		length = 24
+	}
+	return strings.Trim(prefix+"-"+rpaDesignerRandomAlphaNumeric(length), ".-_")
+}
+
+func rpaDesignerBuildOutlookPlusAliasEmail(baseEmail string, tag string) (string, error) {
+	normalized := rpaDesignerNormalizeEmailAddress(baseEmail)
+	if normalized == "" {
+		return "", fmt.Errorf("Hotmail / Outlook 别名需要有效邮箱地址: %s", baseEmail)
+	}
+	atIndex := strings.LastIndex(normalized, "@")
+	if atIndex <= 0 || atIndex >= len(normalized)-1 {
+		return "", fmt.Errorf("Hotmail / Outlook 别名需要有效邮箱地址: %s", baseEmail)
+	}
+	cleanTag := strings.ToLower(strings.TrimSpace(tag))
+	cleanTag = regexp.MustCompile(`[^a-z0-9._-]+`).ReplaceAllString(cleanTag, "")
+	cleanTag = strings.Trim(cleanTag, ".-_")
+	if cleanTag == "" {
+		cleanTag = rpaDesignerRandomAlphaNumeric(8)
+	}
+	return normalized[:atIndex] + "+" + cleanTag + normalized[atIndex:], nil
+}
+
+func rpaDesignerEmailSessionBaselineTime(session map[string]interface{}) (time.Time, bool) {
+	if len(session) == 0 {
+		return time.Time{}, false
+	}
+	for _, key := range []string{"verificationRequestedAt", "codeRequestedAt", "createdAt", "generatedAt", "updatedAt"} {
+		if value, ok := session[key]; ok {
+			if parsed, parsedOK := rpaDesignerEmailTimeFromAny(value); parsedOK {
+				return parsed, true
+			}
+		}
+	}
+	return time.Time{}, false
+}
+
+func rpaDesignerEmailTimeBaselineDisabled(config map[string]any, service map[string]any) bool {
+	return rpaDesignerConfigBool(config, "ignoreEmailTimeBaseline",
+		rpaDesignerConfigBool(service, "ignoreEmailTimeBaseline",
+			rpaDesignerConfigBool(config, "disableEmailTimeFilter",
+				rpaDesignerConfigBool(service, "disableEmailTimeFilter",
+					rpaDesignerConfigBool(config, "disableTimeFilter",
+						rpaDesignerConfigBool(service, "disableTimeFilter", false))))))
+}
+
+func rpaDesignerEmailHasFilterAfter(values map[string]any) bool {
+	if len(values) == 0 {
+		return false
+	}
+	for _, key := range []string{"filterAfterTimestamp", "filterAfter", "afterTimestamp", "receivedAfter", "since"} {
+		if strings.TrimSpace(stringFromAny(values[key])) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func rpaDesignerEmailHasTargetAddress(values map[string]any) bool {
+	if len(values) == 0 {
+		return false
+	}
+	for _, key := range []string{"targetEmail", "recipientEmail", "expectedRecipient", "originalRecipient"} {
+		if rpaDesignerNormalizeEmailAddress(stringFromAny(values[key])) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func rpaDesignerEmailFilterAfterTime(config map[string]any, service map[string]any) (time.Time, bool) {
+	if rpaDesignerEmailTimeBaselineDisabled(config, service) {
+		return time.Time{}, false
+	}
+	for _, values := range []map[string]any{config, service} {
+		for _, key := range []string{"filterAfterTimestamp", "filterAfter", "afterTimestamp", "receivedAfter", "since"} {
+			if parsed, ok := rpaDesignerEmailTimeFromAny(values[key]); ok {
+				return parsed, true
+			}
+		}
+	}
+	return time.Time{}, false
+}
+
+func rpaDesignerEmailRecordFilterAfter(session map[string]interface{}, config map[string]any, service map[string]any) {
+	if session == nil {
+		return
+	}
+	if cutoff, ok := rpaDesignerEmailFilterAfterTime(config, service); ok {
+		session["filterAfterTimestamp"] = cutoff.Format(time.RFC3339Nano)
+	}
+}
+
+func rpaDesignerEmailTimeFromAny(value any) (time.Time, bool) {
+	switch typed := value.(type) {
+	case time.Time:
+		if !typed.IsZero() {
+			return typed, true
+		}
+	case float64:
+		return rpaDesignerTimeFromUnixNumber(typed)
+	case float32:
+		return rpaDesignerTimeFromUnixNumber(float64(typed))
+	case int:
+		return rpaDesignerTimeFromUnixNumber(float64(typed))
+	case int64:
+		return rpaDesignerTimeFromUnixNumber(float64(typed))
+	case int32:
+		return rpaDesignerTimeFromUnixNumber(float64(typed))
+	case json.Number:
+		if numeric, err := typed.Float64(); err == nil {
+			return rpaDesignerTimeFromUnixNumber(numeric)
+		}
+	case string:
+		text := strings.TrimSpace(typed)
+		if text == "" {
+			return time.Time{}, false
+		}
+		if regexp.MustCompile(`^\d+(?:\.\d+)?$`).MatchString(text) {
+			if numeric, err := strconv.ParseFloat(text, 64); err == nil {
+				return rpaDesignerTimeFromUnixNumber(numeric)
+			}
+		}
+		return rpaDesignerParseEmailTime(text)
+	}
+	return time.Time{}, false
+}
+
+func rpaDesignerPickEmailAccount(runCtx *rpaDesignerRunContext, config map[string]any) (map[string]any, error) {
+	accounts := rpaDesignerEmailAccountPool(runCtx, config)
+	enabled := make([]map[string]any, 0, len(accounts))
+	for _, account := range accounts {
+		if rpaDesignerConfigBool(account, "disabled", false) || !rpaDesignerConfigBool(account, "enabled", true) {
+			continue
+		}
+		if strings.TrimSpace(firstNonEmptyString(account["email"], account["address"], account["username"])) == "" {
+			continue
+		}
+		enabled = append(enabled, account)
+	}
+	if len(enabled) == 0 {
+		return nil, fmt.Errorf("Hotmail / Outlook 账号池为空，请在 Designer 设置中添加账号")
+	}
+	if selected := strings.TrimSpace(firstNonEmptyString(config["accountEmail"], config["accountId"], config["selectedAccount"], config["selectedAccountEmail"], config["mailboxEmail"])); selected != "" {
+		for _, account := range enabled {
+			if rpaDesignerEmailAccountMatchesSelector(account, selected) {
+				return account, nil
+			}
+		}
+		return nil, fmt.Errorf("Hotmail / Outlook 账号池中未找到已启用账号: %s", selected)
+	}
+	strategy := strings.ToLower(strings.TrimSpace(firstNonEmptyString(config["poolStrategy"], "random")))
+	if strategy == "sequential" {
+		return rpaDesignerPickSequentialEmailAccount(runCtx, config, enabled), nil
+	}
+	return enabled[secureRandomIndex(len(enabled))], nil
+}
+
+func rpaDesignerEmailAccountMatchesSelector(account map[string]any, selector string) bool {
+	selector = strings.TrimSpace(selector)
+	if selector == "" || len(account) == 0 {
+		return false
+	}
+	normalizedSelectorEmail := rpaDesignerNormalizeEmailAddress(selector)
+	for _, key := range []string{"id", "accountId", "email", "address", "username", "mailboxEmail"} {
+		value := strings.TrimSpace(stringFromAny(account[key]))
+		if value == "" {
+			continue
+		}
+		if strings.EqualFold(value, selector) {
+			return true
+		}
+		if normalizedSelectorEmail != "" && strings.EqualFold(rpaDesignerNormalizeEmailAddress(value), normalizedSelectorEmail) {
+			return true
+		}
+	}
+	return false
+}
+
+func rpaDesignerPickSequentialEmailAccount(runCtx *rpaDesignerRunContext, config map[string]any, accounts []map[string]any) map[string]any {
+	if len(accounts) == 0 {
+		return nil
+	}
+	if runCtx == nil {
+		return accounts[0]
+	}
+	if runCtx.Variables == nil {
+		runCtx.Variables = map[string]interface{}{}
+	}
+	key := strings.TrimSpace(firstNonEmptyString(config["poolCursorKey"], config["accountPoolCursorKey"], config["poolId"], config["accountPoolId"], "default"))
+	cursors := anyMapFromAny(runCtx.Variables["__emailAccountPoolCursors"])
+	index := intFromAnyWithDefault(cursors[key], 0)
+	if index < 0 {
+		index = 0
+	}
+	cursors[key] = index + 1
+	runCtx.Variables["__emailAccountPoolCursors"] = cursors
+	return accounts[index%len(accounts)]
+}
+
+func rpaDesignerEmailAccountPool(runCtx *rpaDesignerRunContext, config map[string]any) []map[string]any {
+	if config == nil {
+		config = map[string]any{}
+	}
+	for _, value := range []any{
+		config["accounts"],
+		config["accountPool"],
+		config["emailAccountPool"],
+		config["emailAccounts"],
+		config["accountsJson"],
+		config["accountPoolJson"],
+		rpaDesignerSettingAny(runCtx, "emailAccountPool"),
+		rpaDesignerSettingAny(runCtx, "emailAccounts"),
+		rpaDesignerSettingAny(runCtx, "emailAccountPoolJson"),
+	} {
+		if accounts := rpaDesignerEmailAccountsFromAny(value); len(accounts) > 0 {
+			return accounts
+		}
+	}
+	return []map[string]any{}
+}
+
+func rpaDesignerEmailAccountsFromAny(value any) []map[string]any {
+	if text := strings.TrimSpace(stringFromAny(value)); text != "" {
+		var parsed any
+		if err := json.Unmarshal([]byte(text), &parsed); err == nil {
+			return rpaDesignerEmailAccountsFromAny(parsed)
+		}
+	}
+	raw := anySliceFromAny(value)
+	out := make([]map[string]any, 0, len(raw))
+	for _, item := range raw {
+		if account := anyMapFromAny(item); len(account) > 0 {
+			out = append(out, account)
+		}
+	}
+	return out
+}
+
+func rpaDesignerEmailAccountForSession(runCtx *rpaDesignerRunContext, session map[string]interface{}) (map[string]any, bool) {
+	accountID := strings.TrimSpace(firstNonEmptyString(session["accountId"], session["mailboxEmail"], session["accountEmail"], session["address"], session["email"]))
+	for _, account := range rpaDesignerEmailAccountPool(runCtx, nil) {
+		for _, candidate := range []string{"id", "accountId", "email", "address", "username"} {
+			if strings.EqualFold(strings.TrimSpace(stringFromAny(account[candidate])), accountID) {
+				return account, true
+			}
+		}
+	}
+	return nil, false
+}
+
+func rpaDesignerEmailAutoCheckMethod(runCtx *rpaDesignerRunContext, config map[string]any, provider string, session map[string]interface{}) string {
+	account, hasAccount := rpaDesignerEmailAccountForSession(runCtx, session)
+	if hasAccount {
+		if strings.TrimSpace(firstNonEmptyString(account["receiveUrl"], account["receiveApiUrl"], account["apiUrl"])) != "" {
+			return "api"
+		}
+		if rpaDesignerEmailAccountPrefersOutlook(account) {
+			return "outlook"
+		}
+		if rpaDesignerEmailAccountPrefersGraph(account) {
+			return "graph"
+		}
+		if strings.EqualFold(provider, "outlook-pool") || strings.EqualFold(provider, "hotmail") || strings.EqualFold(provider, "outlook") {
+			return "imap"
+		}
+	}
+	service := rpaDesignerMergedEmailAPIConfig(runCtx, config)
+	if strings.TrimSpace(firstNonEmptyString(service["receiveUrl"], service["receiveApiUrl"], service["apiUrl"], service["url"])) != "" {
+		return "api"
+	}
+	if hasAccount {
+		return "imap"
+	}
+	return "api"
+}
+
+func rpaDesignerEmailCheckMethodIsOutlook(method string) bool {
+	switch strings.ToLower(strings.TrimSpace(method)) {
+	case "outlook", "microsoft-outlook", "outlook-rest", "outlook-api", "outlook.com", "outlook-rest-api":
+		return true
+	default:
+		return false
+	}
+}
+
+func rpaDesignerEmailProviderUsesHTTPAPI(provider string) bool {
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "api", "custom-api", "email-api", "cloudflare-temp", "cloudflare", "cloudflare-temp-email":
+		return true
+	default:
+		return false
+	}
+}
+
+func rpaDesignerEmailAccountPrefersOutlook(account map[string]any) bool {
+	method := strings.ToLower(strings.TrimSpace(firstNonEmptyString(account["checkMethod"], account["mailCheckMethod"], account["receiveMethodType"], account["mailTransport"], account["transport"])))
+	if rpaDesignerEmailCheckMethodIsOutlook(method) {
+		return true
+	}
+	if method != "" && method != "auto" {
+		return false
+	}
+	if boolFromAny(account["outlookRest"]) || boolFromAny(account["useOutlookRest"]) || boolFromAny(account["outlookApi"]) {
+		return true
+	}
+	if strings.TrimSpace(firstNonEmptyString(account["outlookAccessToken"], account["outlookToken"])) != "" {
+		return true
+	}
+	return strings.TrimSpace(firstNonEmptyString(account["outlookRefreshToken"])) != "" &&
+		strings.TrimSpace(firstNonEmptyString(account["outlookClientId"])) != ""
+}
+
+func rpaDesignerEmailAccountPrefersGraph(account map[string]any) bool {
+	method := strings.ToLower(strings.TrimSpace(firstNonEmptyString(account["checkMethod"], account["mailCheckMethod"], account["receiveMethodType"])))
+	if rpaDesignerEmailCheckMethodIsOutlook(method) {
+		return false
+	}
+	if method == "graph" || method == "microsoft-graph" {
+		return true
+	}
+	if strings.TrimSpace(firstNonEmptyString(account["graphAccessToken"], account["accessToken"], account["token"])) != "" {
+		return true
+	}
+	return strings.TrimSpace(firstNonEmptyString(account["graphRefreshToken"], account["refreshToken"])) != "" &&
+		strings.TrimSpace(firstNonEmptyString(account["graphClientId"], account["clientId"])) != ""
+}
+
+func rpaDesignerMergedEmailAPIConfig(runCtx *rpaDesignerRunContext, config map[string]any) map[string]any {
+	out := map[string]any{}
+	for _, value := range []any{
+		rpaDesignerSettingAny(runCtx, "cloudflareTempEmail"),
+		rpaDesignerSettingAny(runCtx, "cloudflareTempEmailJson"),
+		rpaDesignerSettingAny(runCtx, "emailApi"),
+		rpaDesignerSettingAny(runCtx, "emailApiJson"),
+	} {
+		for key, item := range rpaDesignerEmailAPIConfigFromAny(value) {
+			out[key] = item
+		}
+	}
+	for key, item := range rpaDesignerEmailAPIConfigFromAny(config) {
+		if item == nil {
+			continue
+		}
+		if text, ok := item.(string); ok && strings.TrimSpace(text) == "" {
+			continue
+		}
+		out[key] = item
+	}
+	return out
+}
+
+func rpaDesignerEmailAPIConfigFromAny(value any) map[string]any {
+	if text := strings.TrimSpace(stringFromAny(value)); text != "" {
+		var parsed any
+		if err := json.Unmarshal([]byte(text), &parsed); err == nil {
+			return rpaDesignerEmailAPIConfigFromAny(parsed)
+		}
+	}
+	return anyMapFromAny(value)
+}
+
+func rpaDesignerRenderEmailServiceConfig(service map[string]any, runCtx *rpaDesignerRunContext, session map[string]interface{}) map[string]any {
+	if runCtx == nil {
+		return service
+	}
+	originalLast := runCtx.LastOutput
+	defer func() {
+		runCtx.LastOutput = originalLast
+	}()
+	last := cloneAnyMap(originalLast)
+	sessionID := firstNonEmptyString(session["sessionId"], session["id"], session["accountId"], session["addressId"])
+	last["emailSession"] = session
+	last["email"] = firstNonEmptyString(session["address"], session["email"])
+	last["sessionId"] = sessionID
+	last["emailSessionId"] = sessionID
+	last["code"] = session["code"]
+	runCtx.LastOutput = last
+	rendered := rpaDesignerRenderConfigMapTemplates(service, runCtx)
+	return rendered
+}
+
+func rpaDesignerRenderEmailServiceTemplateValues(service map[string]any, email string, sessionID string) map[string]any {
+	out := map[string]any{}
+	for key, value := range service {
+		out[key] = rpaDesignerRenderEmailTemplateValue(value, email, sessionID)
+	}
+	return out
+}
+
+func rpaDesignerRenderEmailTemplateValue(value any, email string, sessionID string) any {
+	switch typed := value.(type) {
+	case string:
+		text := strings.ReplaceAll(typed, "{{email}}", email)
+		text = strings.ReplaceAll(text, "{{ email }}", email)
+		text = strings.ReplaceAll(text, "{{sessionId}}", sessionID)
+		text = strings.ReplaceAll(text, "{{ sessionId }}", sessionID)
+		return text
+	case map[string]any:
+		out := map[string]any{}
+		for key, item := range typed {
+			out[key] = rpaDesignerRenderEmailTemplateValue(item, email, sessionID)
+		}
+		return out
+	case []any:
+		out := make([]any, len(typed))
+		for index, item := range typed {
+			out[index] = rpaDesignerRenderEmailTemplateValue(item, email, sessionID)
+		}
+		return out
+	default:
+		return value
+	}
+}
+
+func rpaDesignerEmailAPICall(ctx context.Context, service map[string]any, phase string) (any, error) {
+	urlKey := "receiveUrl"
+	methodKey := "receiveMethod"
+	headersKey := "receiveHeaders"
+	bodyKey := "receiveBody"
+	if phase == "create" {
+		urlKey = "createUrl"
+		methodKey = "createMethod"
+		headersKey = "createHeaders"
+		bodyKey = "createBody"
+	}
+	rawURL := strings.TrimSpace(firstNonEmptyString(service[urlKey], service[phase+"ApiUrl"], service["apiUrl"], service["url"]))
+	if rawURL == "" {
+		return nil, fmt.Errorf("邮箱 API URL 未配置")
+	}
+	method := strings.ToUpper(strings.TrimSpace(firstNonEmptyString(service[methodKey], service["method"], "GET")))
+	if method == "" {
+		method = "GET"
+	}
+	var body io.Reader
+	if method != "GET" && method != "HEAD" {
+		bodyText := strings.TrimSpace(stringFromAny(service[bodyKey]))
+		if bodyText == "" {
+			if mapped := anyMapFromAny(service[bodyKey]); len(mapped) > 0 {
+				bodyText = rpaDesignerMarshalJSON(mapped, "{}")
+			}
+		}
+		if bodyText == "" {
+			bodyText = "{}"
+		}
+		body = strings.NewReader(bodyText)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, rawURL, body)
+	if err != nil {
+		return nil, err
+	}
+	if method != "GET" && method != "HEAD" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	headers := rpaDesignerHeadersFromAny(service["headers"])
+	for key, value := range rpaDesignerHeadersFromAny(service[headersKey]) {
+		headers[key] = value
+	}
+	for key, value := range headers {
+		if key != "" {
+			req.Header.Set(key, value)
+		}
+	}
+	client := &http.Client{Timeout: time.Duration(rpaDesignerConfigInt(service, "httpTimeoutMs", 30000)) * time.Millisecond}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("邮箱 API 返回 HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
+	}
+	var parsed any
+	if err := json.Unmarshal(data, &parsed); err == nil {
+		return parsed, nil
+	}
+	return map[string]interface{}{"text": string(data)}, nil
+}
+
+func rpaDesignerHeadersFromAny(value any) map[string]string {
+	if text := strings.TrimSpace(stringFromAny(value)); text != "" {
+		var parsed any
+		if err := json.Unmarshal([]byte(text), &parsed); err == nil {
+			return rpaDesignerHeadersFromAny(parsed)
+		}
+	}
+	out := map[string]string{}
+	for key, item := range anyMapFromAny(value) {
+		if strings.TrimSpace(key) != "" {
+			out[key] = stringFromAny(item)
+		}
+	}
+	for _, item := range anySliceFromAny(value) {
+		mapped := anyMapFromAny(item)
+		key := strings.TrimSpace(firstNonEmptyString(mapped["name"], mapped["key"], mapped["header"]))
+		if key != "" {
+			out[key] = stringFromAny(firstNonEmptyAny(mapped["value"], mapped["val"]))
+		}
+	}
+	return out
+}
+
+func rpaDesignerCloudflareTempEmailConfigMeaningful(service map[string]any) bool {
+	if service == nil {
+		return false
+	}
+	preset := strings.ToLower(strings.TrimSpace(firstNonEmptyString(service["preset"], service["provider"], service["service"], service["type"])))
+	if preset == "cloudflare-temp-email" || preset == "cloudflare-temp" || preset == "cloudflare" {
+		return true
+	}
+	return strings.TrimSpace(firstNonEmptyString(service["baseUrl"], service["cloudflareTempEmailBaseUrl"])) != ""
+}
+
+func rpaDesignerCloudflareTempEmailCreate(ctx context.Context, service map[string]any) (string, string, error) {
+	if err := rpaDesignerCloudflareTempEmailValidate(service, true); err != nil {
+		return "", "", err
+	}
+	localPart := strings.TrimSpace(firstNonEmptyString(service["localPart"], service["name"], service["localPartPrefix"]))
+	if localPart == "" {
+		localPart = strings.Split(rpaDesignerRandomEmailAddress("trace", "example.com"), "@")[0]
+	}
+	domain := rpaDesignerNormalizeCloudflareTempEmailDomain(firstNonEmptyString(service["domain"], rpaDesignerFirstCloudflareTempEmailDomain(service)))
+	payload := rpaDesignerCloudflareTempEmailCreatePayload(service, localPart, domain)
+	method := strings.ToUpper(strings.TrimSpace(firstNonEmptyString(service["createMethod"], service["registerMethod"], http.MethodPost)))
+	if method == "" {
+		method = http.MethodPost
+	}
+	paths := rpaDesignerCloudflareTempEmailCreatePaths(service)
+	var lastErr error
+	for index, pathValue := range paths {
+		response, err := rpaDesignerCloudflareTempEmailRequest(ctx, service, pathValue, method, payload, nil)
+		if err != nil {
+			lastErr = err
+			if index < len(paths)-1 && rpaDesignerCloudflareTempEmailShouldRetryCreatePath(err) {
+				continue
+			}
+			return "", "", err
+		}
+		address := rpaDesignerEmailAddressFromCreateResponse(response, "")
+		if address == "" {
+			return "", "", fmt.Errorf("Cloudflare Temp Email 未返回可用邮箱地址")
+		}
+		sessionID := rpaDesignerEmailSessionIDFromCreateResponse(response, "")
+		return address, sessionID, nil
+	}
+	if lastErr != nil {
+		return "", "", lastErr
+	}
+	return "", "", fmt.Errorf("Cloudflare Temp Email 创建邮箱路径未配置")
+}
+
+func rpaDesignerCloudflareTempEmailCreatePayload(service map[string]any, localPart string, domain string) map[string]any {
+	name := strings.ToLower(strings.Trim(localPart, ".-_ "))
+	email := ""
+	if name != "" && domain != "" {
+		email = name + "@" + domain
+	}
+	payload := map[string]any{
+		"enablePrefix":          true,
+		"enableRandomSubdomain": rpaDesignerConfigBool(service, "useRandomSubdomain", rpaDesignerConfigBool(service, "enableRandomSubdomain", false)),
+		"name":                  name,
+		"localPart":             name,
+		"domain":                domain,
+	}
+	if email != "" {
+		payload["email"] = email
+		payload["address"] = email
+	}
+	for _, key := range []string{"createBody", "registerBody", "newAddressBody", "cloudflareTempEmailCreateBody"} {
+		if custom := rpaDesignerCloudflareTempEmailBodyMap(service[key], email, name, domain); len(custom) > 0 {
+			for customKey, customValue := range custom {
+				payload[customKey] = customValue
+			}
+			break
+		}
+	}
+	return payload
+}
+
+func rpaDesignerCloudflareTempEmailBodyMap(value any, email string, localPart string, domain string) map[string]any {
+	if text := strings.TrimSpace(stringFromAny(value)); text != "" {
+		text = strings.ReplaceAll(text, "{{email}}", email)
+		text = strings.ReplaceAll(text, "{{ email }}", email)
+		text = strings.ReplaceAll(text, "{{localPart}}", localPart)
+		text = strings.ReplaceAll(text, "{{ localPart }}", localPart)
+		text = strings.ReplaceAll(text, "{{domain}}", domain)
+		text = strings.ReplaceAll(text, "{{ domain }}", domain)
+		var parsed any
+		if err := json.Unmarshal([]byte(text), &parsed); err == nil {
+			return rpaDesignerCloudflareTempEmailBodyMap(parsed, email, localPart, domain)
+		}
+		return map[string]any{}
+	}
+	out := map[string]any{}
+	for key, item := range anyMapFromAny(value) {
+		out[key] = item
+	}
+	return out
+}
+
+func rpaDesignerCloudflareTempEmailCreatePaths(service map[string]any) []string {
+	out := []string{}
+	seen := map[string]bool{}
+	add := func(value string) {
+		pathValue := strings.TrimSpace(value)
+		if pathValue == "" {
+			return
+		}
+		if !strings.HasPrefix(pathValue, "/") {
+			pathValue = "/" + pathValue
+		}
+		if seen[pathValue] {
+			return
+		}
+		seen[pathValue] = true
+		out = append(out, pathValue)
+	}
+	for _, key := range []string{"createPath", "registerPath", "newAddressPath", "cloudflareTempEmailCreatePath", "addressCreatePath"} {
+		for _, value := range rpaDesignerEmailFilterTermsFromAny(service[key]) {
+			add(value)
+		}
+	}
+	if len(out) > 0 {
+		return out
+	}
+	for _, value := range []string{"/admin/new_address", "/admin/register", "/admin/address", "/admin/addresses"} {
+		add(value)
+	}
+	return out
+}
+
+func rpaDesignerCloudflareTempEmailShouldRetryCreatePath(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := err.Error()
+	return strings.Contains(message, "HTTP 404") || strings.Contains(message, "HTTP 405")
+}
+
+func rpaDesignerCloudflareTempEmailWaitForCode(ctx context.Context, service map[string]any, config map[string]any, session map[string]interface{}) (string, any, error) {
+	if err := rpaDesignerCloudflareTempEmailValidate(service, false); err != nil {
+		return "", nil, err
+	}
+	targetEmail := rpaDesignerNormalizeEmailAddress(firstNonEmptyString(config["targetEmail"], session["address"], session["email"]))
+	if targetEmail == "" {
+		return "", nil, fmt.Errorf("Cloudflare Temp Email 查信需要目标邮箱地址")
+	}
+	timeoutMS := rpaDesignerConfigInt(config, "timeoutMs", rpaDesignerConfigInt(service, "timeoutMs", 120000))
+	if timeoutMS <= 0 {
+		timeoutMS = 120000
+	}
+	intervalMS := rpaDesignerConfigInt(config, "pollIntervalMs", rpaDesignerConfigInt(service, "pollIntervalMs", 5000))
+	if intervalMS < 500 {
+		intervalMS = 500
+	}
+	deadline := time.Now().Add(time.Duration(timeoutMS) * time.Millisecond)
+	var lastErr error
+	for {
+		if err := ctx.Err(); err != nil {
+			return "", nil, err
+		}
+		messages, err := rpaDesignerCloudflareTempEmailListMessages(ctx, service, targetEmail, config)
+		if err == nil {
+			if code, message := rpaDesignerExtractEmailCode(map[string]any{"messages": messages}, config, service); code != "" {
+				if rpaDesignerConfigBool(config, "deleteAfterRead", rpaDesignerConfigBool(service, "deleteAfterRead", false)) {
+					_ = rpaDesignerCloudflareTempEmailDeleteMessage(ctx, service, message)
+				}
+				return code, message, nil
+			}
+			if rpaDesignerConfigBool(config, "fetchDetails", rpaDesignerConfigBool(service, "fetchDetails", true)) {
+				details := rpaDesignerCloudflareTempEmailFetchDetails(ctx, service, messages, rpaDesignerConfigInt(config, "detailLimit", 5))
+				if code, message := rpaDesignerExtractEmailCode(map[string]any{"messages": details}, config, service); code != "" {
+					if rpaDesignerConfigBool(config, "deleteAfterRead", rpaDesignerConfigBool(service, "deleteAfterRead", false)) {
+						_ = rpaDesignerCloudflareTempEmailDeleteMessage(ctx, service, message)
+					}
+					return code, message, nil
+				}
+			}
+		} else {
+			lastErr = err
+		}
+		if time.Now().After(deadline) {
+			if lastErr != nil {
+				return "", nil, fmt.Errorf("Cloudflare Temp Email 等待验证码超时: %w", lastErr)
+			}
+			return "", nil, fmt.Errorf("Cloudflare Temp Email 等待验证码超时，未从邮箱 %s 中提取到验证码", targetEmail)
+		}
+		if err := rpaDesignerSleep(ctx, intervalMS); err != nil {
+			return "", nil, err
+		}
+	}
+}
+
+func rpaDesignerCloudflareTempEmailValidate(service map[string]any, requireDomain bool) error {
+	if rpaDesignerNormalizeCloudflareTempEmailBaseURL(firstNonEmptyString(service["baseUrl"], service["cloudflareTempEmailBaseUrl"])) == "" {
+		return fmt.Errorf("Cloudflare Temp Email 服务地址 baseUrl 为空或格式无效")
+	}
+	if strings.TrimSpace(firstNonEmptyString(service["adminAuth"], service["cloudflareTempEmailAdminAuth"])) == "" {
+		return fmt.Errorf("Cloudflare Temp Email 缺少 Admin Auth")
+	}
+	if requireDomain && rpaDesignerNormalizeCloudflareTempEmailDomain(firstNonEmptyString(service["domain"], rpaDesignerFirstCloudflareTempEmailDomain(service))) == "" {
+		return fmt.Errorf("Cloudflare Temp Email 域名为空或格式无效")
+	}
+	return nil
+}
+
+func rpaDesignerCloudflareTempEmailListMessages(ctx context.Context, service map[string]any, targetEmail string, config map[string]any) ([]interface{}, error) {
+	lookupMode := strings.ToLower(strings.TrimSpace(firstNonEmptyString(config["lookupMode"], service["lookupMode"])))
+	useOriginalRecipient := lookupMode == "registration-email" || lookupMode == "original-recipient"
+	query := url.Values{}
+	query.Set("limit", strconv.Itoa(rpaDesignerConfigInt(config, "mailLimit", rpaDesignerConfigInt(service, "mailLimit", 20))))
+	query.Set("offset", strconv.Itoa(rpaDesignerConfigInt(config, "mailOffset", 0)))
+	if !useOriginalRecipient {
+		query.Set("address", targetEmail)
+	}
+	payload, err := rpaDesignerCloudflareTempEmailRequest(ctx, service, "/admin/mails", http.MethodGet, nil, query)
+	if err != nil {
+		return nil, err
+	}
+	messages := rpaDesignerCloudflareTempEmailMessagesFromPayload(payload)
+	filtered := make([]interface{}, 0, len(messages))
+	for _, message := range messages {
+		mapped := anyMapFromAny(message)
+		address := rpaDesignerNormalizeEmailAddress(firstNonEmptyString(mapped["address"], mapped["email"], mapped["mail_address"]))
+		originalRecipient := rpaDesignerNormalizeEmailAddress(firstNonEmptyString(mapped["originalRecipient"], mapped["original_recipient"], mapped["originalRecipientEmail"], mapped["original_recipient_email"]))
+		if useOriginalRecipient {
+			if originalRecipient == targetEmail {
+				filtered = append(filtered, message)
+			}
+			continue
+		}
+		if address == "" || address == targetEmail {
+			filtered = append(filtered, message)
+		}
+	}
+	return filtered, nil
+}
+
+func rpaDesignerCloudflareTempEmailFetchDetails(ctx context.Context, service map[string]any, messages []interface{}, limit int) []interface{} {
+	if limit <= 0 || limit > 10 {
+		limit = 5
+	}
+	messages = rpaDesignerEmailCandidatesLatestFirst(messages)
+	out := []interface{}{}
+	for _, message := range messages {
+		if len(out) >= limit {
+			break
+		}
+		id := strings.TrimSpace(firstNonEmptyString(anyMapFromAny(message)["id"], anyMapFromAny(message)["messageId"], anyMapFromAny(message)["mail_id"]))
+		if id == "" {
+			continue
+		}
+		payload, err := rpaDesignerCloudflareTempEmailRequest(ctx, service, "/admin/mails/"+url.PathEscape(id), http.MethodGet, nil, nil)
+		if err != nil {
+			continue
+		}
+		detail := rpaDesignerCloudflareTempEmailMessageFromAny(payload)
+		if len(detail) == 0 {
+			continue
+		}
+		out = append(out, rpaDesignerMergeEmailMessageMaps(anyMapFromAny(message), detail))
+	}
+	return out
+}
+
+func rpaDesignerCloudflareTempEmailDeleteMessage(ctx context.Context, service map[string]any, message any) error {
+	id := strings.TrimSpace(firstNonEmptyString(anyMapFromAny(message)["id"], anyMapFromAny(message)["messageId"], anyMapFromAny(message)["mail_id"]))
+	if id == "" {
+		return nil
+	}
+	_, err := rpaDesignerCloudflareTempEmailRequest(ctx, service, "/admin/mails/"+url.PathEscape(id), http.MethodDelete, nil, nil)
+	return err
+}
+
+func rpaDesignerCloudflareTempEmailRequest(ctx context.Context, service map[string]any, pathValue string, payloadMethod string, payload any, query url.Values) (any, error) {
+	baseURL := rpaDesignerNormalizeCloudflareTempEmailBaseURL(firstNonEmptyString(service["baseUrl"], service["cloudflareTempEmailBaseUrl"]))
+	if baseURL == "" {
+		return nil, fmt.Errorf("Cloudflare Temp Email baseUrl 为空或格式无效")
+	}
+	endpoint := strings.TrimRight(baseURL, "/") + "/" + strings.TrimLeft(pathValue, "/")
+	if query != nil && len(query) > 0 {
+		endpoint += "?" + query.Encode()
+	}
+	var body io.Reader
+	if payload != nil {
+		body = strings.NewReader(rpaDesignerMarshalJSON(payload, "{}"))
+	}
+	req, err := http.NewRequestWithContext(ctx, payloadMethod, endpoint, body)
+	if err != nil {
+		return nil, err
+	}
+	for key, value := range rpaDesignerCloudflareTempEmailHeaders(service, payload != nil) {
+		req.Header.Set(key, value)
+	}
+	client := &http.Client{Timeout: time.Duration(rpaDesignerConfigInt(service, "httpTimeoutMs", 30000)) * time.Millisecond}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return nil, err
+	}
+	var parsed any
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		parsed = map[string]any{"text": string(data)}
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		message := firstNonEmptyString(
+			rpaDesignerJSONPathLookupAny(parsed, "message"),
+			rpaDesignerJSONPathLookupAny(parsed, "error"),
+			rpaDesignerJSONPathLookupAny(parsed, "msg"),
+			string(data),
+		)
+		return nil, fmt.Errorf("Cloudflare Temp Email 返回 HTTP %d: %s", resp.StatusCode, strings.TrimSpace(message))
+	}
+	return parsed, nil
+}
+
+func rpaDesignerCloudflareTempEmailHeaders(service map[string]any, jsonBody bool) map[string]string {
+	headers := rpaDesignerHeadersFromAny(service["headers"])
+	for key, value := range rpaDesignerHeadersFromAny(service["cloudflareTempEmailHeaders"]) {
+		headers[key] = value
+	}
+	if adminAuth := strings.TrimSpace(firstNonEmptyString(service["adminAuth"], service["cloudflareTempEmailAdminAuth"])); adminAuth != "" {
+		headers["x-admin-auth"] = adminAuth
+	}
+	if customAuth := strings.TrimSpace(firstNonEmptyString(service["customAuth"], service["cloudflareTempEmailCustomAuth"])); customAuth != "" {
+		headers["x-custom-auth"] = customAuth
+	}
+	if jsonBody {
+		headers["Content-Type"] = "application/json"
+	}
+	if _, ok := headers["Accept"]; !ok {
+		headers["Accept"] = "application/json"
+	}
+	return headers
+}
+
+func rpaDesignerCloudflareTempEmailMessagesFromPayload(payload any) []interface{} {
+	rows := anySliceFromAny(payload)
+	if len(rows) == 0 {
+		mapped := anyMapFromAny(payload)
+		for _, key := range []string{"data", "items", "messages", "mails", "results", "rows"} {
+			if candidate := anySliceFromAny(mapped[key]); len(candidate) > 0 {
+				rows = candidate
+				break
+			}
+		}
+	}
+	out := make([]interface{}, 0, len(rows))
+	for _, row := range rows {
+		if message := rpaDesignerCloudflareTempEmailMessageFromAny(row); len(message) > 0 {
+			out = append(out, message)
+		}
+	}
+	return out
+}
+
+func rpaDesignerCloudflareTempEmailMessageFromAny(value any) map[string]any {
+	candidates := []any{value}
+	if mapped := anyMapFromAny(value); len(mapped) > 0 {
+		candidates = append([]any{
+			mapped["data"],
+			mapped["item"],
+			mapped["mail"],
+			mapped["message"],
+			mapped["result"],
+		}, candidates...)
+	}
+	for _, candidate := range candidates {
+		row := anyMapFromAny(candidate)
+		if len(row) == 0 {
+			continue
+		}
+		raw := firstNonEmptyString(row["raw"], row["source"], row["mime"], row["message"])
+		address := rpaDesignerNormalizeEmailAddress(firstNonEmptyString(row["address"], row["mail_address"], row["email"], row["recipient"]))
+		originalRecipient := rpaDesignerNormalizeEmailAddress(firstNonEmptyString(row["original_recipient"], row["originalRecipient"], row["original_recipient_email"], row["originalRecipientEmail"]))
+		subject := rpaDesignerDecodeMIMEHeader(firstNonEmptyString(row["subject"], rpaDesignerEmailRawHeader(raw, "Subject")))
+		from := firstNonEmptyString(row["from"], row["sender"], row["mail_from"], rpaDesignerEmailRawHeader(raw, "From"))
+		bodyPreview := strings.Join([]string{
+			rpaDesignerDecodeEmailText(firstNonEmptyString(row["bodyPreview"], row["preview"], row["snippet"], row["summary"])),
+			rpaDesignerDecodeEmailText(firstNonEmptyString(row["text"], row["text_content"], row["textContent"], row["plain"], row["plain_text"], row["plainText"], row["body_text"], row["bodyText"], row["content"], row["body"], row["html"], row["html_content"], row["htmlContent"], row["body_html"], row["bodyHtml"])),
+			rpaDesignerDecodeEmailText(raw),
+		}, " ")
+		bodyPreview = strings.TrimSpace(regexp.MustCompile(`\s+`).ReplaceAllString(bodyPreview, " "))
+		message := map[string]any{
+			"id":                firstNonEmptyString(row["id"], row["mail_id"], row["messageId"]),
+			"address":           address,
+			"originalRecipient": originalRecipient,
+			"addressId":         firstNonEmptyString(row["address_id"], row["addressId"]),
+			"subject":           subject,
+			"from": map[string]any{
+				"emailAddress": map[string]any{"address": rpaDesignerDecodeMIMEHeader(from)},
+			},
+			"bodyPreview":      bodyPreview,
+			"raw":              raw,
+			"receivedDateTime": firstNonEmptyString(row["receivedDateTime"], row["received_at"], row["created_at"], row["createdAt"], row["updated_at"], row["date"]),
+		}
+		if message["id"] == "" && subject == "" && bodyPreview == "" && raw == "" {
+			continue
+		}
+		return message
+	}
+	return map[string]any{}
+}
+
+func rpaDesignerMergeEmailMessageMaps(base map[string]any, detail map[string]any) map[string]any {
+	out := cloneAnyMap(base)
+	for key, value := range detail {
+		if text, ok := value.(string); ok && strings.TrimSpace(text) == "" {
+			continue
+		}
+		if key == "bodyPreview" {
+			combined := strings.TrimSpace(firstNonEmptyString(base[key]) + " " + firstNonEmptyString(value))
+			out[key] = strings.TrimSpace(regexp.MustCompile(`\s+`).ReplaceAllString(combined, " "))
+			continue
+		}
+		out[key] = value
+	}
+	return out
+}
+
+func rpaDesignerNormalizeCloudflareTempEmailBaseURL(value string) string {
+	text := strings.TrimSpace(value)
+	if text == "" {
+		return ""
+	}
+	if !regexp.MustCompile(`^[a-zA-Z][a-zA-Z\d+\-.]*://`).MatchString(text) {
+		text = "https://" + text
+	}
+	parsed, err := url.Parse(text)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return ""
+	}
+	parsed.RawQuery = ""
+	parsed.Fragment = ""
+	parsed.Path = strings.TrimRight(parsed.Path, "/")
+	if parsed.Path == "/" {
+		parsed.Path = ""
+	}
+	return parsed.String()
+}
+
+func rpaDesignerNormalizeCloudflareTempEmailDomain(value string) string {
+	text := strings.ToLower(strings.TrimSpace(value))
+	text = strings.TrimLeft(text, "@")
+	text = regexp.MustCompile(`^https?://`).ReplaceAllString(text, "")
+	if slash := strings.Index(text, "/"); slash >= 0 {
+		text = text[:slash]
+	}
+	if !regexp.MustCompile(`^[a-z0-9.-]+\.[a-z]{2,}$`).MatchString(text) {
+		return ""
+	}
+	return text
+}
+
+func rpaDesignerFirstCloudflareTempEmailDomain(service map[string]any) string {
+	if domain := rpaDesignerNormalizeCloudflareTempEmailDomain(firstNonEmptyString(service["domain"], service["cloudflareTempEmailDomain"])); domain != "" {
+		return domain
+	}
+	for _, value := range anySliceFromAny(firstNonEmptyAny(service["domains"], service["cloudflareTempEmailDomains"])) {
+		if domain := rpaDesignerNormalizeCloudflareTempEmailDomain(stringFromAny(value)); domain != "" {
+			return domain
+		}
+	}
+	return ""
+}
+
+func rpaDesignerNormalizeEmailAddress(value string) string {
+	text := strings.ToLower(strings.TrimSpace(value))
+	if regexp.MustCompile(`^[^\s@]+@[^\s@]+\.[^\s@]+$`).MatchString(text) {
+		return text
+	}
+	return ""
+}
+
+func rpaDesignerExtractEmailCode(response any, config map[string]any, service map[string]any) (string, any) {
+	codePattern := firstNonEmptyString(config["codeRegex"], service["codeRegex"])
+	codePath := strings.TrimSpace(firstNonEmptyString(config["codePath"], service["codePath"]))
+	if codePath != "" {
+		if code := rpaDesignerEmailCodeFromAny(rpaDesignerJSONPathLookupAny(response, codePath), codePattern); code != "" {
+			return code, response
+		}
+	}
+	messagesPath := strings.TrimSpace(firstNonEmptyString(config["messagesPath"], service["messagesPath"], "messages"))
+	candidates := anySliceFromAny(rpaDesignerJSONPathLookupAny(response, messagesPath))
+	if len(candidates) == 0 {
+		if direct := anySliceFromAny(response); len(direct) > 0 {
+			candidates = direct
+		} else {
+			candidates = []any{response}
+		}
+	}
+	candidates = rpaDesignerEmailCandidatesLatestFirst(candidates)
+	filterAfter, hasFilterAfter := rpaDesignerEmailFilterAfterTime(config, service)
+	targetEmail := rpaDesignerEmailTargetAddress(config, service)
+	senderTerms := rpaDesignerEmailFilterTerms(config, service, "sender", "from", "senderFilter", "senderFilters")
+	subjectTerms := rpaDesignerEmailFilterTerms(config, service, "subjectKeyword", "subjectKeywords", "subjectFilter", "subjectFilters", "requiredKeyword", "requiredKeywords", "keyword", "keywords")
+	for _, message := range candidates {
+		if hasFilterAfter {
+			if receivedAt, ok := rpaDesignerEmailMessageTime(message); ok && receivedAt.Before(filterAfter) {
+				continue
+			}
+		}
+		if targetEmail != "" && !rpaDesignerEmailMessageMatchesTarget(message, targetEmail) {
+			continue
+		}
+		text := rpaDesignerEmailMessageText(message)
+		mapped := anyMapFromAny(message)
+		if len(senderTerms) > 0 {
+			from := strings.ToLower(rpaDesignerEmailMessageFrom(message) + "\n" + text)
+			if !rpaDesignerEmailTextMatchesAnyFilter(from, senderTerms) {
+				continue
+			}
+		}
+		if len(subjectTerms) > 0 {
+			subject := strings.ToLower(rpaDesignerDecodeMIMEHeader(rpaDesignerEmailMessageString(mapped, "subject", "title")))
+			if !rpaDesignerEmailTextMatchesAnyFilter(subject+"\n"+strings.ToLower(text), subjectTerms) {
+				continue
+			}
+		}
+		if code := rpaDesignerEmailDirectCodeCandidate(message, codePattern); code != "" {
+			return code, message
+		}
+		if code := rpaDesignerExtractVerificationCode(text, codePattern); code != "" {
+			return code, message
+		}
+	}
+	return "", nil
+}
+
+func rpaDesignerEmailDirectCodeCandidate(value any, pattern string) string {
+	return rpaDesignerEmailDirectCodeCandidateDepth(value, pattern, 0)
+}
+
+func rpaDesignerEmailDirectCodeCandidateDepth(value any, pattern string, depth int) string {
+	if depth > 3 {
+		return ""
+	}
+	mapped := anyMapFromAny(value)
+	if len(mapped) == 0 {
+		return ""
+	}
+	for key, item := range mapped {
+		if !rpaDesignerEmailCommonCodeKey(key) {
+			continue
+		}
+		if code := rpaDesignerEmailCodeFromAny(item, pattern); code != "" {
+			return code
+		}
+	}
+	for _, key := range []string{"data", "result", "message", "mail", "email", "payload", "response", "item"} {
+		if code := rpaDesignerEmailDirectCodeCandidateDepth(mapped[key], pattern, depth+1); code != "" {
+			return code
+		}
+	}
+	return ""
+}
+
+func rpaDesignerEmailCommonCodeKey(key string) bool {
+	normalized := strings.ToLower(strings.NewReplacer("_", "", "-", "", " ", "").Replace(strings.TrimSpace(key)))
+	switch normalized {
+	case "code", "otp", "pin", "passcode", "emailcode", "mailcode", "verificationcode", "securitycode", "onetimepassword", "verificationtoken":
+		return true
+	default:
+		return false
+	}
+}
+
+func rpaDesignerEmailCodeFromAny(value any, pattern string) string {
+	switch typed := value.(type) {
+	case string:
+		return rpaDesignerEmailCodeFromString(typed, pattern)
+	case json.Number:
+		return rpaDesignerEmailCodeFromString(typed.String(), pattern)
+	case float64:
+		if typed == math.Trunc(typed) {
+			return rpaDesignerEmailCodeFromString(strconv.FormatInt(int64(typed), 10), pattern)
+		}
+		return rpaDesignerEmailCodeFromString(strconv.FormatFloat(typed, 'f', -1, 64), pattern)
+	case float32:
+		number := float64(typed)
+		if number == math.Trunc(number) {
+			return rpaDesignerEmailCodeFromString(strconv.FormatInt(int64(number), 10), pattern)
+		}
+		return rpaDesignerEmailCodeFromString(strconv.FormatFloat(number, 'f', -1, 32), pattern)
+	case int:
+		return rpaDesignerEmailCodeFromString(strconv.Itoa(typed), pattern)
+	case int64:
+		return rpaDesignerEmailCodeFromString(strconv.FormatInt(typed, 10), pattern)
+	case int32:
+		return rpaDesignerEmailCodeFromString(strconv.FormatInt(int64(typed), 10), pattern)
+	case uint:
+		return rpaDesignerEmailCodeFromString(strconv.FormatUint(uint64(typed), 10), pattern)
+	case uint64:
+		return rpaDesignerEmailCodeFromString(strconv.FormatUint(typed, 10), pattern)
+	case uint32:
+		return rpaDesignerEmailCodeFromString(strconv.FormatUint(uint64(typed), 10), pattern)
+	default:
+		if code := rpaDesignerEmailDirectCodeCandidate(value, pattern); code != "" {
+			return code
+		}
+		for _, item := range anySliceFromAny(value) {
+			if code := rpaDesignerEmailCodeFromAny(item, pattern); code != "" {
+				return code
+			}
+		}
+		return ""
+	}
+}
+
+func rpaDesignerEmailCodeFromString(value string, pattern string) string {
+	text := strings.TrimSpace(value)
+	if text == "" {
+		return ""
+	}
+	if code := rpaDesignerExtractVerificationCode(text, pattern); code != "" {
+		return code
+	}
+	if strings.TrimSpace(pattern) == "" && regexp.MustCompile(`^[A-Za-z0-9_-]{4,16}$`).MatchString(text) {
+		return text
+	}
+	return ""
+}
+
+func rpaDesignerEmailFilterTerms(config map[string]any, service map[string]any, keys ...string) []string {
+	out := []string{}
+	seen := map[string]bool{}
+	for _, values := range []map[string]any{config, service} {
+		if len(values) == 0 {
+			continue
+		}
+		for _, key := range keys {
+			for _, term := range rpaDesignerEmailFilterTermsFromAny(values[key]) {
+				normalized := strings.ToLower(strings.TrimSpace(term))
+				if normalized == "" || seen[normalized] {
+					continue
+				}
+				seen[normalized] = true
+				out = append(out, normalized)
+			}
+		}
+	}
+	return out
+}
+
+func rpaDesignerEmailFilterTermsFromAny(value any) []string {
+	if value == nil {
+		return nil
+	}
+	if items := anySliceFromAny(value); len(items) > 0 {
+		out := []string{}
+		for _, item := range items {
+			out = append(out, rpaDesignerEmailFilterTermsFromAny(item)...)
+		}
+		return out
+	}
+	text := strings.TrimSpace(stringFromAny(value))
+	if text == "" {
+		return nil
+	}
+	parts := regexp.MustCompile(`[,\n\r;；，]+`).Split(text, -1)
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if term := strings.TrimSpace(part); term != "" {
+			out = append(out, term)
+		}
+	}
+	return out
+}
+
+func rpaDesignerEmailTextMatchesAnyFilter(text string, filters []string) bool {
+	if len(filters) == 0 {
+		return true
+	}
+	normalized := strings.ToLower(text)
+	for _, filter := range filters {
+		if filter != "" && strings.Contains(normalized, filter) {
+			return true
+		}
+	}
+	return false
+}
+
+func rpaDesignerEmailTargetAddress(config map[string]any, service map[string]any) string {
+	for _, values := range []map[string]any{config, service} {
+		for _, key := range []string{"targetEmail", "recipientEmail", "expectedRecipient", "originalRecipient"} {
+			if email := rpaDesignerNormalizeEmailAddress(stringFromAny(values[key])); email != "" {
+				return email
+			}
+		}
+	}
+	return ""
+}
+
+func rpaDesignerEmailMessageMatchesTarget(message any, targetEmail string) bool {
+	target := rpaDesignerNormalizeEmailAddress(targetEmail)
+	if target == "" {
+		return true
+	}
+	recipients := rpaDesignerEmailMessageRecipients(message)
+	if len(recipients) == 0 {
+		return true
+	}
+	for _, recipient := range recipients {
+		if strings.EqualFold(rpaDesignerNormalizeEmailAddress(recipient), target) {
+			return true
+		}
+	}
+	return false
+}
+
+func rpaDesignerEmailMessageRecipients(message any) []string {
+	mapped := anyMapFromAny(message)
+	out := []string{}
+	for _, key := range []string{"recipient", "recipients", "originalRecipient", "original_recipient", "originalRecipientEmail", "original_recipient_email"} {
+		out = append(out, rpaDesignerEmailAddressListFromAny(mapped[key])...)
+	}
+	for _, key := range []string{"to", "toRecipients", "ToRecipients", "to_recipients", "cc", "ccRecipients", "CcRecipients", "cc_recipients", "bcc", "bccRecipients", "BccRecipients", "bcc_recipients"} {
+		out = append(out, rpaDesignerEmailAddressListFromAny(mapped[key])...)
+	}
+	if raw := strings.TrimSpace(stringFromAny(firstNonEmptyAny(mapped["raw"], mapped["rawMessage"], mapped["source"]))); raw != "" {
+		for _, key := range []string{"To", "Cc", "Bcc", "Delivered-To", "X-Original-To"} {
+			out = append(out, rpaDesignerEmailAddressListFromAny(rpaDesignerEmailRawHeader(raw, key))...)
+		}
+	}
+	seen := map[string]bool{}
+	unique := make([]string, 0, len(out))
+	for _, address := range out {
+		normalized := rpaDesignerNormalizeEmailAddress(address)
+		if normalized == "" || seen[normalized] {
+			continue
+		}
+		seen[normalized] = true
+		unique = append(unique, normalized)
+	}
+	return unique
+}
+
+func rpaDesignerEmailAddressListFromAny(value any) []string {
+	if value == nil {
+		return nil
+	}
+	if mapped := anyMapFromAny(value); len(mapped) > 0 {
+		if address := rpaDesignerNormalizeEmailAddress(firstNonEmptyString(mapped["address"], mapped["email"], mapped["sender"], mapped["from"])); address != "" {
+			return []string{address}
+		}
+		if emailAddress := anyMapFromAny(mapped["emailAddress"]); len(emailAddress) > 0 {
+			if address := rpaDesignerNormalizeEmailAddress(firstNonEmptyString(emailAddress["address"], emailAddress["email"])); address != "" {
+				return []string{address}
+			}
+		}
+	}
+	if items := anySliceFromAny(value); len(items) > 0 {
+		out := []string{}
+		for _, item := range items {
+			out = append(out, rpaDesignerEmailAddressListFromAny(item)...)
+		}
+		return out
+	}
+	text := strings.TrimSpace(stringFromAny(value))
+	if text == "" {
+		return nil
+	}
+	if parsed, err := mail.ParseAddressList(text); err == nil {
+		out := make([]string, 0, len(parsed))
+		for _, address := range parsed {
+			if normalized := rpaDesignerNormalizeEmailAddress(address.Address); normalized != "" {
+				out = append(out, normalized)
+			}
+		}
+		if len(out) > 0 {
+			return out
+		}
+	}
+	matches := regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`).FindAllString(text, -1)
+	out := make([]string, 0, len(matches))
+	for _, match := range matches {
+		if normalized := rpaDesignerNormalizeEmailAddress(match); normalized != "" {
+			out = append(out, normalized)
+		}
+	}
+	return out
+}
+
+func rpaDesignerEmailMessageField(mapped map[string]interface{}, keys ...string) any {
+	if len(mapped) == 0 {
+		return nil
+	}
+	for _, key := range keys {
+		if value, ok := mapped[key]; ok {
+			return value
+		}
+	}
+	for _, key := range keys {
+		for actual, value := range mapped {
+			if strings.EqualFold(actual, key) {
+				return value
+			}
+		}
+	}
+	return nil
+}
+
+func rpaDesignerEmailMessageString(mapped map[string]interface{}, keys ...string) string {
+	values := make([]any, 0, len(keys))
+	for _, key := range keys {
+		values = append(values, rpaDesignerEmailMessageField(mapped, key))
+	}
+	return firstNonEmptyString(values...)
+}
+
+func rpaDesignerEmailCandidatesLatestFirst(candidates []interface{}) []interface{} {
+	if len(candidates) <= 1 {
+		return candidates
+	}
+	type candidateWithTime struct {
+		index int
+		item  interface{}
+		at    time.Time
+		ok    bool
+	}
+	items := make([]candidateWithTime, 0, len(candidates))
+	hasTime := false
+	for index, item := range candidates {
+		at, ok := rpaDesignerEmailMessageTime(item)
+		if ok {
+			hasTime = true
+		}
+		items = append(items, candidateWithTime{index: index, item: item, at: at, ok: ok})
+	}
+	if !hasTime {
+		return candidates
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		left := items[i]
+		right := items[j]
+		if left.ok && right.ok {
+			return left.at.After(right.at)
+		}
+		if left.ok != right.ok {
+			return left.ok
+		}
+		return left.index < right.index
+	})
+	out := make([]interface{}, len(items))
+	for index, item := range items {
+		out[index] = item.item
+	}
+	return out
+}
+
+func rpaDesignerEmailMessageTime(message any) (time.Time, bool) {
+	mapped := anyMapFromAny(message)
+	for _, key := range []string{"receivedAt", "receivedDateTime", "sentDateTime", "date", "createdAt", "timestamp", "time"} {
+		if parsed, ok := rpaDesignerEmailTimeFromAny(rpaDesignerEmailMessageField(mapped, key)); ok {
+			return parsed, true
+		}
+	}
+	if raw := strings.TrimSpace(stringFromAny(firstNonEmptyAny(rpaDesignerEmailMessageField(mapped, "raw"), rpaDesignerEmailMessageField(mapped, "rawMessage"), rpaDesignerEmailMessageField(mapped, "source")))); raw != "" {
+		if parsed, ok := rpaDesignerParseEmailTime(rpaDesignerEmailRawHeader(raw, "Date")); ok {
+			return parsed, true
+		}
+	}
+	return time.Time{}, false
+}
+
+func rpaDesignerTimeFromUnixNumber(value float64) (time.Time, bool) {
+	if value <= 0 {
+		return time.Time{}, false
+	}
+	if value > 1e12 {
+		return time.UnixMilli(int64(value)), true
+	}
+	return time.Unix(int64(value), 0), true
+}
+
+func rpaDesignerParseEmailTime(value string) (time.Time, bool) {
+	text := strings.TrimSpace(value)
+	if text == "" {
+		return time.Time{}, false
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339, time.RFC1123Z, time.RFC1123, "2006-01-02 15:04:05", "2006-01-02T15:04:05"} {
+		if parsed, err := time.Parse(layout, text); err == nil {
+			return parsed, true
+		}
+	}
+	return time.Time{}, false
+}
+
+func rpaDesignerEmailMessageText(message any) string {
+	mapped := anyMapFromAny(message)
+	body := rpaDesignerEmailMessageString(mapped, "bodyPreview", "preview", "body", "text", "content", "html", "message", "raw", "rawMessage")
+	if bodyMap := anyMapFromAny(rpaDesignerEmailMessageField(mapped, "body")); len(bodyMap) > 0 {
+		body = firstNonEmptyString(rpaDesignerEmailMessageField(bodyMap, "content"), rpaDesignerEmailMessageField(bodyMap, "text"), rpaDesignerEmailMessageField(bodyMap, "html"), body)
+	}
+	parts := []string{
+		rpaDesignerDecodeMIMEHeader(rpaDesignerEmailMessageString(mapped, "subject", "title")),
+		rpaDesignerDecodeEmailText(body),
+	}
+	if raw := strings.TrimSpace(stringFromAny(firstNonEmptyAny(rpaDesignerEmailMessageField(mapped, "raw"), rpaDesignerEmailMessageField(mapped, "rawMessage"), rpaDesignerEmailMessageField(mapped, "source")))); raw != "" && raw != body {
+		parts = append(parts, rpaDesignerDecodeEmailText(raw))
+	}
+	if len(mapped) == 0 {
+		parts = append(parts, rpaDesignerDecodeEmailText(stringFromAny(message)))
+	}
+	return strings.Join(parts, "\n")
+}
+
+func rpaDesignerEmailMessageFrom(message any) string {
+	mapped := anyMapFromAny(message)
+	if fromMap := anyMapFromAny(rpaDesignerEmailMessageField(mapped, "from")); len(fromMap) > 0 {
+		if addressMap := anyMapFromAny(rpaDesignerEmailMessageField(fromMap, "emailAddress")); len(addressMap) > 0 {
+			address := rpaDesignerEmailMessageString(addressMap, "address", "email")
+			name := rpaDesignerEmailMessageString(addressMap, "name")
+			if name != "" && address != "" {
+				return name + " <" + address + ">"
+			}
+			if address != "" {
+				return address
+			}
+		}
+	}
+	if from := rpaDesignerEmailMessageString(mapped, "from", "sender", "fromEmail", "mailFrom"); from != "" {
+		return from
+	}
+	if raw := strings.TrimSpace(stringFromAny(firstNonEmptyAny(rpaDesignerEmailMessageField(mapped, "raw"), rpaDesignerEmailMessageField(mapped, "rawMessage"), rpaDesignerEmailMessageField(mapped, "source")))); raw != "" {
+		if header := rpaDesignerEmailRawHeader(raw, "From"); header != "" {
+			return header
+		}
+	}
+	return ""
+}
+
+func rpaDesignerEmailRawHeader(raw string, key string) string {
+	source := rpaDesignerEmailRawMessageCandidate(raw)
+	message, err := mail.ReadMessage(strings.NewReader(source))
+	if err != nil {
+		return ""
+	}
+	return rpaDesignerDecodeMIMEHeader(message.Header.Get(key))
+}
+
+func rpaDesignerDecodeMIMEHeader(value string) string {
+	text := strings.TrimSpace(value)
+	if text == "" {
+		return ""
+	}
+	decoded, err := (&mime.WordDecoder{}).DecodeHeader(text)
+	if err != nil {
+		return text
+	}
+	return decoded
+}
+
+func rpaDesignerDecodeEmailText(value string) string {
+	text := strings.TrimSpace(value)
+	if text == "" {
+		return ""
+	}
+	if decoded, ok := rpaDesignerDecodeEmailMessage(text); ok {
+		return decoded
+	}
+	text = rpaDesignerDecodeMIMEHeader(text)
+	return rpaDesignerStripHTML(text)
+}
+
+func rpaDesignerDecodeEmailMessage(raw string) (string, bool) {
+	source := rpaDesignerEmailRawMessageCandidate(raw)
+	message, err := mail.ReadMessage(strings.NewReader(source))
+	if err != nil {
+		return "", false
+	}
+	body, err := io.ReadAll(io.LimitReader(message.Body, 8<<20))
+	if err != nil {
+		return "", false
+	}
+	parts := []string{}
+	if subject := rpaDesignerDecodeMIMEHeader(message.Header.Get("Subject")); subject != "" {
+		parts = append(parts, subject)
+	}
+	if from := rpaDesignerDecodeMIMEHeader(message.Header.Get("From")); from != "" {
+		parts = append(parts, from)
+	}
+	if decoded := rpaDesignerDecodeEmailBody(message.Header.Get("Content-Type"), message.Header.Get("Content-Transfer-Encoding"), body); decoded != "" {
+		parts = append(parts, decoded)
+	}
+	return strings.Join(parts, "\n"), true
+}
+
+func rpaDesignerEmailRawMessageCandidate(raw string) string {
+	text := strings.TrimSpace(raw)
+	lower := strings.ToLower(text)
+	if strings.HasPrefix(lower, "subject:") || strings.HasPrefix(lower, "from:") || strings.HasPrefix(lower, "date:") || strings.HasPrefix(lower, "content-type:") {
+		return text
+	}
+	best := -1
+	for _, marker := range []string{"\r\nsubject:", "\nsubject:", "\r\nfrom:", "\nfrom:", "\r\ndate:", "\ndate:", "\r\ncontent-type:", "\ncontent-type:"} {
+		if index := strings.Index(lower, marker); index >= 0 && (best < 0 || index < best) {
+			best = index + len(marker) - len(strings.TrimLeft(marker, "\r\n"))
+		}
+	}
+	if best >= 0 && best < len(text) {
+		return strings.TrimSpace(text[best:])
+	}
+	return text
+}
+
+func rpaDesignerDecodeEmailBody(contentType string, transferEncoding string, body []byte) string {
+	mediaType, params, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		mediaType = strings.ToLower(strings.TrimSpace(contentType))
+	}
+	mediaType = strings.ToLower(mediaType)
+	if strings.HasPrefix(mediaType, "multipart/") {
+		boundary := strings.TrimSpace(params["boundary"])
+		if boundary == "" {
+			return ""
+		}
+		reader := multipart.NewReader(bytes.NewReader(body), boundary)
+		plainParts := []string{}
+		htmlParts := []string{}
+		for {
+			part, err := reader.NextPart()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				break
+			}
+			partBody, _ := io.ReadAll(io.LimitReader(part, 4<<20))
+			decoded := rpaDesignerDecodeEmailBody(part.Header.Get("Content-Type"), part.Header.Get("Content-Transfer-Encoding"), partBody)
+			if decoded == "" {
+				continue
+			}
+			partMediaType, _, _ := mime.ParseMediaType(part.Header.Get("Content-Type"))
+			if strings.EqualFold(strings.TrimSpace(partMediaType), "text/html") {
+				htmlParts = append(htmlParts, decoded)
+			} else {
+				plainParts = append(plainParts, decoded)
+			}
+		}
+		if len(plainParts) > 0 {
+			return strings.Join(plainParts, "\n")
+		}
+		return strings.Join(htmlParts, "\n")
+	}
+	decoded := rpaDesignerDecodeTransferBody(body, transferEncoding)
+	text := string(decoded)
+	if mediaType == "text/html" || strings.Contains(strings.ToLower(text), "<html") || strings.Contains(strings.ToLower(text), "<body") {
+		text = rpaDesignerStripHTML(text)
+	}
+	return strings.TrimSpace(rpaDesignerDecodeMIMEHeader(text))
+}
+
+func rpaDesignerDecodeTransferBody(body []byte, transferEncoding string) []byte {
+	switch strings.ToLower(strings.TrimSpace(transferEncoding)) {
+	case "quoted-printable":
+		decoded, err := io.ReadAll(quotedprintable.NewReader(bytes.NewReader(body)))
+		if err == nil {
+			return decoded
+		}
+	case "base64":
+		compact := strings.Join(strings.Fields(string(body)), "")
+		if decoded, err := base64.StdEncoding.DecodeString(compact); err == nil {
+			return decoded
+		}
+		if decoded, err := base64.RawStdEncoding.DecodeString(compact); err == nil {
+			return decoded
+		}
+	}
+	return body
+}
+
+func rpaDesignerStripHTML(value string) string {
+	text := html.UnescapeString(value)
+	text = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`).ReplaceAllString(text, " ")
+	text = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`).ReplaceAllString(text, " ")
+	text = regexp.MustCompile(`(?is)<br\s*/?>`).ReplaceAllString(text, "\n")
+	text = regexp.MustCompile(`(?is)</p\s*>`).ReplaceAllString(text, "\n")
+	text = regexp.MustCompile(`(?is)<[^>]+>`).ReplaceAllString(text, " ")
+	text = regexp.MustCompile(`[ \t\r\f\v]+`).ReplaceAllString(text, " ")
+	text = regexp.MustCompile(`\n\s+`).ReplaceAllString(text, "\n")
+	return strings.TrimSpace(text)
+}
+
+func rpaDesignerEmailMessageSummary(message any) map[string]interface{} {
+	mapped := anyMapFromAny(message)
+	return map[string]interface{}{
+		"from":    rpaDesignerEmailMessageFrom(message),
+		"subject": rpaDesignerDecodeMIMEHeader(rpaDesignerEmailMessageString(mapped, "subject", "title")),
+		"id":      rpaDesignerEmailMessageString(mapped, "id", "messageId"),
+		"date":    rpaDesignerEmailMessageString(mapped, "date", "receivedAt", "receivedDateTime", "createdAt"),
+	}
+}
+
+func rpaDesignerGraphWaitForCode(ctx context.Context, account map[string]any, config map[string]any) (string, any, error) {
+	timeoutMS := rpaDesignerConfigInt(config, "timeoutMs", 120000)
+	if timeoutMS <= 0 {
+		timeoutMS = 120000
+	}
+	intervalMS := rpaDesignerConfigInt(config, "pollIntervalMs", 5000)
+	if intervalMS < 500 {
+		intervalMS = 500
+	}
+	deadline := time.Now().Add(time.Duration(timeoutMS) * time.Millisecond)
+	var lastErr error
+	for {
+		code, message, err := rpaDesignerGraphFetchLatestCode(ctx, account, config)
+		if err == nil && code != "" {
+			return code, message, nil
+		}
+		if err != nil {
+			lastErr = err
+		}
+		if time.Now().After(deadline) {
+			if lastErr != nil {
+				return "", nil, fmt.Errorf("Microsoft Graph 等待验证码超时: %w", lastErr)
+			}
+			return "", nil, fmt.Errorf("Microsoft Graph 等待验证码超时")
+		}
+		if err := rpaDesignerSleep(ctx, intervalMS); err != nil {
+			return "", nil, err
+		}
+	}
+}
+
+func rpaDesignerGraphFetchLatestCode(ctx context.Context, account map[string]any, config map[string]any) (string, any, error) {
+	response, err := rpaDesignerGraphFetchMessages(ctx, account, config)
+	if err != nil {
+		return "", nil, err
+	}
+	code, message := rpaDesignerExtractEmailCode(response, config, account)
+	return code, message, nil
+}
+
+func rpaDesignerGraphFetchMessages(ctx context.Context, account map[string]any, config map[string]any) (any, error) {
+	token, err := rpaDesignerGraphAccessToken(ctx, account)
+	if err != nil {
+		return nil, err
+	}
+	baseURL := strings.TrimRight(strings.TrimSpace(firstNonEmptyString(account["graphBaseUrl"], account["graphApiBaseUrl"], "https://graph.microsoft.com/v1.0")), "/")
+	if baseURL == "" {
+		return nil, fmt.Errorf("Microsoft Graph API 地址不能为空")
+	}
+	mailbox := strings.TrimSpace(firstNonEmptyString(account["graphUserId"], account["userId"], account["mailbox"]))
+	messagesURL := strings.TrimSpace(firstNonEmptyString(account["graphMessagesUrl"], account["messagesUrl"]))
+	if messagesURL == "" {
+		root := "/me"
+		if mailbox != "" {
+			root = "/users/" + url.PathEscape(mailbox)
+		}
+		limit := rpaDesignerConfigInt(config, "graphFetchLimit", rpaDesignerConfigInt(account, "graphFetchLimit", 20))
+		if limit <= 0 || limit > 50 {
+			limit = 20
+		}
+		params := url.Values{}
+		params.Set("$top", strconv.Itoa(limit))
+		params.Set("$orderby", "receivedDateTime desc")
+		params.Set("$select", "id,subject,from,toRecipients,ccRecipients,bccRecipients,receivedDateTime,bodyPreview,body")
+		messagesURL = baseURL + root + "/mailFolders/inbox/messages?" + params.Encode()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, messagesURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/json")
+	client := &http.Client{Timeout: time.Duration(rpaDesignerConfigInt(account, "httpTimeoutMs", 30000)) * time.Millisecond}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("Microsoft Graph 返回 HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
+	}
+	var parsed any
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return nil, fmt.Errorf("Microsoft Graph 返回不是 JSON: %w", err)
+	}
+	for _, path := range []string{firstNonEmptyString(config["messagesPath"], account["messagesPath"]), "value", "messages"} {
+		if messages := anySliceFromAny(rpaDesignerJSONPathLookupAny(parsed, path)); len(messages) > 0 {
+			return map[string]interface{}{"messages": messages}, nil
+		}
+	}
+	return parsed, nil
+}
+
+func rpaDesignerOutlookWaitForCode(ctx context.Context, account map[string]any, config map[string]any) (string, any, error) {
+	timeoutMS := rpaDesignerConfigInt(config, "timeoutMs", 120000)
+	if timeoutMS <= 0 {
+		timeoutMS = 120000
+	}
+	intervalMS := rpaDesignerConfigInt(config, "pollIntervalMs", 5000)
+	if intervalMS < 500 {
+		intervalMS = 500
+	}
+	deadline := time.Now().Add(time.Duration(timeoutMS) * time.Millisecond)
+	var lastErr error
+	for {
+		code, message, err := rpaDesignerOutlookFetchLatestCode(ctx, account, config)
+		if err == nil && code != "" {
+			return code, message, nil
+		}
+		if err != nil {
+			lastErr = err
+		}
+		if time.Now().After(deadline) {
+			if lastErr != nil {
+				return "", nil, fmt.Errorf("Outlook REST 等待验证码超时: %w", lastErr)
+			}
+			return "", nil, fmt.Errorf("Outlook REST 等待验证码超时")
+		}
+		if err := rpaDesignerSleep(ctx, intervalMS); err != nil {
+			return "", nil, err
+		}
+	}
+}
+
+func rpaDesignerOutlookFetchLatestCode(ctx context.Context, account map[string]any, config map[string]any) (string, any, error) {
+	response, err := rpaDesignerOutlookFetchMessages(ctx, account, config)
+	if err != nil {
+		return "", nil, err
+	}
+	code, message := rpaDesignerExtractEmailCode(response, config, account)
+	return code, message, nil
+}
+
+func rpaDesignerOutlookFetchMessages(ctx context.Context, account map[string]any, config map[string]any) (any, error) {
+	token, err := rpaDesignerOutlookAccessToken(ctx, account)
+	if err != nil {
+		return nil, err
+	}
+	baseURL := strings.TrimRight(strings.TrimSpace(firstNonEmptyString(account["outlookBaseUrl"], account["outlookApiBaseUrl"], "https://outlook.office.com/api/v2.0")), "/")
+	if baseURL == "" {
+		return nil, fmt.Errorf("Outlook REST API 地址不能为空")
+	}
+	mailbox := strings.TrimSpace(firstNonEmptyString(account["outlookMailbox"], account["mailbox"], "INBOX"))
+	messagesURL := strings.TrimSpace(firstNonEmptyString(account["outlookMessagesUrl"], account["messagesUrl"]))
+	if messagesURL == "" {
+		limit := rpaDesignerConfigInt(config, "outlookFetchLimit", rpaDesignerConfigInt(account, "outlookFetchLimit", 20))
+		if limit <= 0 || limit > 50 {
+			limit = 20
+		}
+		params := url.Values{}
+		params.Set("$top", strconv.Itoa(limit))
+		params.Set("$orderby", "ReceivedDateTime desc")
+		params.Set("$select", "Id,Subject,From,BodyPreview,Body,ReceivedDateTime,ToRecipients,CcRecipients,BccRecipients")
+		if strings.Contains(strings.ToLower(baseURL), "/mailfolders") {
+			messagesURL = baseURL + "/" + url.PathEscape(mailbox) + "/messages?" + params.Encode()
+		} else {
+			messagesURL = baseURL + "/me/mailfolders/" + url.PathEscape(mailbox) + "/messages?" + params.Encode()
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, messagesURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/json")
+	client := &http.Client{Timeout: time.Duration(rpaDesignerConfigInt(account, "httpTimeoutMs", 30000)) * time.Millisecond}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("Outlook REST 返回 HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
+	}
+	var parsed any
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return nil, fmt.Errorf("Outlook REST 返回不是 JSON: %w", err)
+	}
+	for _, path := range []string{firstNonEmptyString(config["messagesPath"], account["messagesPath"]), "value", "messages"} {
+		if messages := anySliceFromAny(rpaDesignerJSONPathLookupAny(parsed, path)); len(messages) > 0 {
+			return map[string]interface{}{"messages": messages}, nil
+		}
+	}
+	return parsed, nil
+}
+
+func rpaDesignerOutlookAccessToken(ctx context.Context, account map[string]any) (string, error) {
+	if token := strings.TrimSpace(firstNonEmptyString(account["outlookAccessToken"], account["outlookToken"], account["accessToken"], account["token"], account["graphAccessToken"])); token != "" {
+		return token, nil
+	}
+	refreshToken := strings.TrimSpace(firstNonEmptyString(account["outlookRefreshToken"], account["refreshToken"], account["graphRefreshToken"]))
+	clientID := strings.TrimSpace(firstNonEmptyString(account["outlookClientId"], account["clientId"], account["graphClientId"]))
+	if refreshToken == "" || clientID == "" {
+		return "", fmt.Errorf("Outlook REST 查信需要 outlookAccessToken，或 outlookRefreshToken + outlookClientId")
+	}
+	tenantID := strings.TrimSpace(firstNonEmptyString(account["outlookTenantId"], account["tenantId"], account["graphTenantId"], "common"))
+	tokenURL := strings.TrimSpace(firstNonEmptyString(account["outlookTokenUrl"], account["tokenUrl"], account["graphTokenUrl"]))
+	if tokenURL == "" {
+		tokenURL = "https://login.microsoftonline.com/" + url.PathEscape(tenantID) + "/oauth2/v2.0/token"
+	}
+	form := url.Values{}
+	form.Set("client_id", clientID)
+	form.Set("grant_type", "refresh_token")
+	form.Set("refresh_token", refreshToken)
+	if scope := strings.TrimSpace(firstNonEmptyString(account["outlookScope"], account["outlookTokenScope"])); scope != "" {
+		form.Set("scope", scope)
+	}
+	if secret := strings.TrimSpace(firstNonEmptyString(account["outlookClientSecret"], account["clientSecret"], account["graphClientSecret"])); secret != "" {
+		form.Set("client_secret", secret)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, strings.NewReader(form.Encode()))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	client := &http.Client{Timeout: time.Duration(rpaDesignerConfigInt(account, "httpTimeoutMs", 30000)) * time.Millisecond}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if err != nil {
+		return "", err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("Outlook REST token 返回 HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return "", err
+	}
+	token := strings.TrimSpace(stringFromAny(parsed["access_token"]))
+	if token == "" {
+		return "", fmt.Errorf("Outlook REST token 响应缺少 access_token")
+	}
+	return token, nil
+}
+
+func rpaDesignerGraphAccessToken(ctx context.Context, account map[string]any) (string, error) {
+	if token := strings.TrimSpace(firstNonEmptyString(account["graphAccessToken"], account["accessToken"], account["token"])); token != "" {
+		return token, nil
+	}
+	refreshToken := strings.TrimSpace(firstNonEmptyString(account["graphRefreshToken"], account["refreshToken"]))
+	clientID := strings.TrimSpace(firstNonEmptyString(account["graphClientId"], account["clientId"]))
+	if refreshToken == "" || clientID == "" {
+		return "", fmt.Errorf("Microsoft Graph 查信需要 graphAccessToken，或 graphRefreshToken + graphClientId")
+	}
+	tenantID := strings.TrimSpace(firstNonEmptyString(account["graphTenantId"], account["tenantId"], "common"))
+	tokenURL := strings.TrimSpace(firstNonEmptyString(account["graphTokenUrl"], account["tokenUrl"]))
+	if tokenURL == "" {
+		tokenURL = "https://login.microsoftonline.com/" + url.PathEscape(tenantID) + "/oauth2/v2.0/token"
+	}
+	form := url.Values{}
+	form.Set("client_id", clientID)
+	form.Set("grant_type", "refresh_token")
+	form.Set("refresh_token", refreshToken)
+	form.Set("scope", strings.TrimSpace(firstNonEmptyString(account["graphScope"], "https://graph.microsoft.com/Mail.Read offline_access")))
+	if secret := strings.TrimSpace(firstNonEmptyString(account["graphClientSecret"], account["clientSecret"])); secret != "" {
+		form.Set("client_secret", secret)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, strings.NewReader(form.Encode()))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	client := &http.Client{Timeout: time.Duration(rpaDesignerConfigInt(account, "httpTimeoutMs", 30000)) * time.Millisecond}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if err != nil {
+		return "", err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("Microsoft Graph token 返回 HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return "", err
+	}
+	token := strings.TrimSpace(stringFromAny(parsed["access_token"]))
+	if token == "" {
+		return "", fmt.Errorf("Microsoft Graph token 响应缺少 access_token")
+	}
+	return token, nil
+}
+
+func rpaDesignerExtractVerificationCode(text string, pattern string) string {
+	if strings.TrimSpace(pattern) == "" {
+		pattern = `(?i)(?:code|验证码|安全代码|verification)[^0-9]{0,40}([0-9]{4,8})|\b([0-9]{4,8})\b`
+	}
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		re = regexp.MustCompile(`\b([0-9]{4,8})\b`)
+	}
+	match := re.FindStringSubmatch(text)
+	for index := 1; index < len(match); index++ {
+		if strings.TrimSpace(match[index]) != "" {
+			return strings.TrimSpace(match[index])
+		}
+	}
+	if len(match) > 0 {
+		return strings.TrimSpace(match[0])
+	}
+	return ""
+}
+
+func rpaDesignerJSONPathLookupAny(value any, path string) any {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return value
+	}
+	current := value
+	for _, part := range strings.Split(path, ".") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if mapped := anyMapFromAny(current); len(mapped) > 0 {
+			current = mapped[part]
+			continue
+		}
+		if list := anySliceFromAny(current); len(list) > 0 {
+			index, err := strconv.Atoi(part)
+			if err != nil || index < 0 || index >= len(list) {
+				return nil
+			}
+			current = list[index]
+			continue
+		}
+		return nil
+	}
+	return current
+}
+
+func rpaDesignerRandomEmailAddress(prefix string, domain string) string {
+	prefix = strings.Trim(strings.ToLower(prefix), ".-_ ")
+	if prefix == "" {
+		prefix = "trace"
+	}
+	suffix := make([]byte, 6)
+	if _, err := cryptorand.Read(suffix); err != nil {
+		return fmt.Sprintf("%s%d@%s", prefix, time.Now().UnixNano(), domain)
+	}
+	token := strings.ToLower(strings.TrimRight(base64.RawURLEncoding.EncodeToString(suffix), "="))
+	return fmt.Sprintf("%s%s@%s", prefix, token, strings.TrimSpace(domain))
+}
+
+func rpaDesignerRandomAlphaNumeric(length int) string {
+	if length <= 0 {
+		length = 8
+	}
+	const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
+	buf := make([]byte, length)
+	if _, err := cryptorand.Read(buf); err != nil {
+		fallback := strconv.FormatInt(time.Now().UnixNano(), 36)
+		for len(fallback) < length {
+			fallback += fallback
+		}
+		return fallback[:length]
+	}
+	for index, value := range buf {
+		buf[index] = alphabet[int(value)%len(alphabet)]
+	}
+	return string(buf)
+}
+
+func secureRandomIndex(length int) int {
+	if length <= 1 {
+		return 0
+	}
+	buf := make([]byte, 1)
+	if _, err := cryptorand.Read(buf); err != nil {
+		return int(time.Now().UnixNano() % int64(length))
+	}
+	return int(buf[0]) % length
+}
+
+func rpaDesignerSettingAny(runCtx *rpaDesignerRunContext, key string) any {
+	if runCtx == nil || runCtx.Settings == nil {
+		return nil
+	}
+	return runCtx.Settings[key]
+}
+
+type rpaDesignerIMAPClient struct {
+	conn   net.Conn
+	reader *bufio.Reader
+	writer *bufio.Writer
+	tag    int
+}
+
+func rpaDesignerIMAPLoginTest(ctx context.Context, account map[string]any) error {
+	client, err := rpaDesignerOpenIMAPClient(ctx, account)
+	if err != nil {
+		return err
+	}
+	defer client.close()
+	if err := client.login(account); err != nil {
+		return err
+	}
+	if _, err := client.command("SELECT \"INBOX\""); err != nil {
+		return err
+	}
+	_, _ = client.command("LOGOUT")
+	return nil
+}
+
+func rpaDesignerIMAPWaitForCode(ctx context.Context, account map[string]any, config map[string]any) (string, any, error) {
+	timeoutMS := rpaDesignerConfigInt(config, "timeoutMs", 120000)
+	if timeoutMS <= 0 {
+		timeoutMS = 120000
+	}
+	intervalMS := rpaDesignerConfigInt(config, "pollIntervalMs", 5000)
+	if intervalMS < 500 {
+		intervalMS = 500
+	}
+	deadline := time.Now().Add(time.Duration(timeoutMS) * time.Millisecond)
+	var lastErr error
+	for {
+		code, message, err := rpaDesignerIMAPFetchLatestCode(ctx, account, config)
+		if err == nil && code != "" {
+			return code, message, nil
+		}
+		if err != nil {
+			lastErr = err
+		}
+		if time.Now().After(deadline) {
+			if lastErr != nil {
+				return "", nil, fmt.Errorf("IMAP 等待验证码超时: %w", lastErr)
+			}
+			return "", nil, fmt.Errorf("IMAP 等待验证码超时")
+		}
+		if err := rpaDesignerSleep(ctx, intervalMS); err != nil {
+			return "", nil, err
+		}
+	}
+}
+
+func rpaDesignerIMAPFetchLatestCode(ctx context.Context, account map[string]any, config map[string]any) (string, any, error) {
+	client, err := rpaDesignerOpenIMAPClient(ctx, account)
+	if err != nil {
+		return "", nil, err
+	}
+	defer client.close()
+	if err := client.login(account); err != nil {
+		return "", nil, err
+	}
+	if _, err := client.command("SELECT \"INBOX\""); err != nil {
+		return "", nil, err
+	}
+	lines, err := client.command("UID SEARCH ALL")
+	if err != nil {
+		return "", nil, err
+	}
+	uids := rpaDesignerIMAPSearchUIDs(lines)
+	if len(uids) == 0 {
+		_, _ = client.command("LOGOUT")
+		return "", nil, nil
+	}
+	limit := rpaDesignerConfigInt(config, "imapFetchLimit", 20)
+	if limit <= 0 || limit > 50 {
+		limit = 20
+	}
+	senderTerms := rpaDesignerEmailFilterTerms(config, account, "sender", "from", "senderFilter", "senderFilters")
+	subjectTerms := rpaDesignerEmailFilterTerms(config, account, "subjectKeyword", "subjectKeywords", "subjectFilter", "subjectFilters", "requiredKeyword", "requiredKeywords", "keyword", "keywords")
+	filterAfter, hasFilterAfter := rpaDesignerEmailFilterAfterTime(config, account)
+	targetEmail := rpaDesignerEmailTargetAddress(config, account)
+	for count, index := 0, len(uids)-1; index >= 0 && count < limit; index, count = index-1, count+1 {
+		uid := uids[index]
+		messageLines, err := client.command(fmt.Sprintf("UID FETCH %s BODY.PEEK[]", uid))
+		if err != nil {
+			continue
+		}
+		rawMessage := rpaDesignerIMAPMessageLiteral(messageLines)
+		messageDate, hasMessageDate := rpaDesignerEmailMessageTime(map[string]any{"raw": rawMessage})
+		if hasFilterAfter && hasMessageDate && messageDate.Before(filterAfter) {
+			continue
+		}
+		if targetEmail != "" && !rpaDesignerEmailMessageMatchesTarget(map[string]any{"raw": rawMessage}, targetEmail) {
+			continue
+		}
+		decodedMessage := rpaDesignerDecodeEmailText(rawMessage)
+		searchText := strings.ToLower(rawMessage + "\n" + decodedMessage)
+		if len(senderTerms) > 0 && !rpaDesignerEmailTextMatchesAnyFilter(searchText, senderTerms) {
+			continue
+		}
+		if len(subjectTerms) > 0 && !rpaDesignerEmailTextMatchesAnyFilter(searchText, subjectTerms) {
+			continue
+		}
+		if code := rpaDesignerExtractVerificationCode(decodedMessage+"\n"+rawMessage, rpaDesignerConfigString(config, "codeRegex", "")); code != "" {
+			_, _ = client.command("LOGOUT")
+			message := map[string]interface{}{"id": uid, "body": decodedMessage, "raw": rawMessage}
+			if hasMessageDate {
+				message["receivedDateTime"] = messageDate.Format(time.RFC3339Nano)
+			}
+			return code, message, nil
+		}
+	}
+	_, _ = client.command("LOGOUT")
+	return "", nil, nil
+}
+
+func rpaDesignerIMAPMessageLiteral(lines []string) string {
+	best := strings.Join(lines, "\n")
+	bestLen := len(best)
+	for _, line := range lines {
+		text := strings.TrimSpace(line)
+		if len(text) > bestLen {
+			best = text
+			bestLen = len(text)
+		}
+	}
+	return best
+}
+
+func rpaDesignerOpenIMAPClient(ctx context.Context, account map[string]any) (*rpaDesignerIMAPClient, error) {
+	host := strings.TrimSpace(firstNonEmptyString(account["imapHost"], account["host"], "outlook.office365.com"))
+	port := rpaDesignerConfigInt(account, "imapPort", rpaDesignerConfigInt(account, "port", 993))
+	if port <= 0 {
+		port = 993
+	}
+	timeoutMS := rpaDesignerConfigInt(account, "imapTimeoutMs", 15000)
+	if timeoutMS <= 0 {
+		timeoutMS = 15000
+	}
+	dialer := &net.Dialer{Timeout: time.Duration(timeoutMS) * time.Millisecond}
+	conn, err := tls.DialWithDialer(dialer, "tcp", net.JoinHostPort(host, strconv.Itoa(port)), &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12})
+	if err != nil {
+		return nil, fmt.Errorf("IMAP 连接失败: %w", err)
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	} else {
+		_ = conn.SetDeadline(time.Now().Add(time.Duration(timeoutMS) * time.Millisecond))
+	}
+	client := &rpaDesignerIMAPClient{
+		conn:   conn,
+		reader: bufio.NewReader(conn),
+		writer: bufio.NewWriter(conn),
+	}
+	greeting, err := client.reader.ReadString('\n')
+	if err != nil {
+		client.close()
+		return nil, fmt.Errorf("IMAP 读取欢迎信息失败: %w", err)
+	}
+	if !strings.Contains(strings.ToUpper(greeting), "OK") {
+		client.close()
+		return nil, fmt.Errorf("IMAP 服务未就绪: %s", strings.TrimSpace(greeting))
+	}
+	return client, nil
+}
+
+func (c *rpaDesignerIMAPClient) login(account map[string]any) error {
+	username := strings.TrimSpace(firstNonEmptyString(account["username"], account["email"], account["address"]))
+	password := strings.TrimSpace(firstNonEmptyString(account["appPassword"], account["password"], account["pass"]))
+	if username == "" || password == "" {
+		return fmt.Errorf("IMAP 登录需要邮箱账号和密码/App Password")
+	}
+	_, err := c.command("LOGIN " + rpaDesignerIMAPQuote(username) + " " + rpaDesignerIMAPQuote(password))
+	return err
+}
+
+func (c *rpaDesignerIMAPClient) command(command string) ([]string, error) {
+	if c == nil || c.conn == nil {
+		return nil, fmt.Errorf("IMAP 客户端未初始化")
+	}
+	c.tag++
+	tag := fmt.Sprintf("A%04d", c.tag)
+	if _, err := c.writer.WriteString(tag + " " + command + "\r\n"); err != nil {
+		return nil, err
+	}
+	if err := c.writer.Flush(); err != nil {
+		return nil, err
+	}
+	lines, err := c.readUntilTag(tag)
+	if err != nil {
+		return lines, err
+	}
+	final := ""
+	if len(lines) > 0 {
+		final = strings.TrimSpace(lines[len(lines)-1])
+	}
+	if !strings.HasPrefix(strings.ToUpper(final), tag+" OK") {
+		return lines, fmt.Errorf("IMAP 命令失败: %s", final)
+	}
+	return lines, nil
+}
+
+func (c *rpaDesignerIMAPClient) readUntilTag(tag string) ([]string, error) {
+	lines := []string{}
+	literalPattern := regexp.MustCompile(`\{(\d+)\}\s*$`)
+	for {
+		line, err := c.reader.ReadString('\n')
+		if err != nil {
+			return lines, err
+		}
+		trimmed := strings.TrimRight(line, "\r\n")
+		lines = append(lines, trimmed)
+		if match := literalPattern.FindStringSubmatch(trimmed); len(match) == 2 {
+			size, _ := strconv.Atoi(match[1])
+			if size > 0 && size <= 10<<20 {
+				buf := make([]byte, size)
+				if _, err := io.ReadFull(c.reader, buf); err != nil {
+					return lines, err
+				}
+				lines = append(lines, string(buf))
+			}
+		}
+		if strings.HasPrefix(trimmed, tag+" ") {
+			return lines, nil
+		}
+	}
+}
+
+func (c *rpaDesignerIMAPClient) close() {
+	if c != nil && c.conn != nil {
+		_ = c.conn.Close()
+	}
+}
+
+func rpaDesignerIMAPQuote(value string) string {
+	value = strings.ReplaceAll(value, `\`, `\\`)
+	value = strings.ReplaceAll(value, `"`, `\"`)
+	return `"` + value + `"`
+}
+
+func rpaDesignerIMAPSearchUIDs(lines []string) []string {
+	out := []string{}
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		upper := strings.ToUpper(trimmed)
+		if !strings.HasPrefix(upper, "* SEARCH") {
+			continue
+		}
+		for _, item := range strings.Fields(trimmed)[2:] {
+			if _, err := strconv.ParseInt(item, 10, 64); err == nil {
+				out = append(out, item)
+			}
+		}
+	}
+	return out
 }
 
 func rpaDesignerRunWaitConnections(ctx context.Context, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
@@ -6736,8 +9724,12 @@ func rpaDesignerURLQueryValue(raw string, key string) string {
 	return strings.TrimSpace(parsed.Query().Get(key))
 }
 
-func (a *App) rpaDesignerRunForms(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any) (map[string]interface{}, error) {
+func (a *App) rpaDesignerRunForms(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
 	target, execConfig, meta := rpaDesignerExecutionTargetAndConfig(session, config)
+	execConfig = rpaDesignerResolveFormInputValue(execConfig, runCtx)
+	if errMessage := strings.TrimSpace(stringFromAny(execConfig["__resolveError"])); errMessage != "" {
+		return nil, fmt.Errorf("%s", errMessage)
+	}
 	if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.DebugPort, target, execConfig); err != nil {
 		return nil, err
 	}
@@ -13673,6 +16665,70 @@ func rpaDesignerFormsExpression(config map[string]any) string {
 	return fmt.Sprintf(`(() => {
   const cfg = %s;
   %s
+  function setFormValue(target, nextValue) {
+    try { target.focus(); } catch (_) {}
+    if (target.isContentEditable) {
+      target.textContent = String(nextValue || "");
+    } else if ("value" in target) {
+      const value = String(nextValue || "");
+      const ownProto = target && target.constructor && target.constructor.prototype;
+      const fallbackProto =
+        target instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype :
+        target instanceof HTMLSelectElement ? HTMLSelectElement.prototype :
+        HTMLInputElement.prototype;
+      const descriptor = Object.getOwnPropertyDescriptor(ownProto || fallbackProto, "value") || Object.getOwnPropertyDescriptor(fallbackProto, "value");
+      if (descriptor && typeof descriptor.set === "function") descriptor.set.call(target, value);
+      else target.value = value;
+    }
+    dispatchInputEvents(target, nextValue);
+  }
+  function inputChunkSize(target, remaining, elementCount) {
+    if (elementCount <= 1) return remaining;
+    const maxLength = Number(target && (target.maxLength || target.getAttribute && target.getAttribute("maxlength")));
+    if (Number.isFinite(maxLength) && maxLength > 0 && maxLength < 1000) return Math.min(maxLength, remaining);
+    return Math.min(1, remaining);
+  }
+  function isFormFillTarget(item) {
+    return !!(item && ("value" in item || item.isContentEditable));
+  }
+  function collectFormFillTargets(items) {
+    const out = [];
+    const seen = new Set();
+    const push = (item) => {
+      if (!isFormFillTarget(item)) return;
+      if (seen.has(item)) return;
+      seen.add(item);
+      out.push(item);
+    };
+    (items || []).forEach(item => {
+      push(item);
+      if (item && item.querySelectorAll) {
+        Array.from(item.querySelectorAll("input, textarea, select, [contenteditable='true'], [contenteditable='']")).forEach(push);
+      }
+    });
+    return out;
+  }
+  const selectedItems = findAll(cfg);
+  const elementsForSplit = collectFormFillTargets(selectedItems);
+  const valueSource = String(cfg.valueSource || cfg.inputSource || "").toLowerCase();
+  const autoSplitEmailCode = ["email-code", "verification-code", "code"].includes(valueSource) && elementsForSplit.length > 1;
+  const splitAcrossElements = Boolean(cfg.splitValueAcrossElements || cfg.fillMultipleInputs || cfg.otpSplit || autoSplitEmailCode);
+  if (splitAcrossElements) {
+    const elements = elementsForSplit;
+    if (!elements.length) return { ok: false, error: "未找到可逐字符填入的表单元素", selector: cfg.selector || "" };
+    const value = String(cfg.value || "");
+    let cursor = 0;
+    elements.forEach((item) => {
+      if (cursor >= value.length) return;
+      const size = inputChunkSize(item, value.length - cursor, elements.length);
+      const chunk = value.slice(cursor, cursor + size);
+      if (!chunk) return;
+      const nextValue = cfg.clearValue === false || cfg.clearValue === "false" ? String(item.value || item.textContent || "") + chunk : chunk;
+      setFormValue(item, nextValue);
+      cursor += chunk.length;
+    });
+    return { ok: true, selector: cfg.selector || "", tagName: tagName(elements[0]), value, count: elements.length, filledCount: cursor, splitValueAcrossElements: true, autoSplitEmailCode };
+  }
   const el = findOne(cfg);
   if (!el) return { ok: false, error: "未找到表单元素", selector: cfg.selector || "" };
   const tag = tagName(el);
@@ -13700,14 +16756,13 @@ func rpaDesignerFormsExpression(config map[string]any) string {
     else option = options.find(item => String(item.value) === desired);
     if (option) el.value = option.value;
   } else if (el.isContentEditable) {
-    el.textContent = String(cfg.value || "");
+    setFormValue(el, String(cfg.value || ""));
   } else if ("value" in el) {
     const value = String(cfg.value || "");
-    el.value = cfg.clearValue === false || cfg.clearValue === "false" ? String(el.value || "") + value : value;
+    setFormValue(el, cfg.clearValue === false || cfg.clearValue === "false" ? String(el.value || "") + value : value);
   } else {
     return { ok: false, error: "目标元素不可输入", selector: cfg.selector || "", tagName: tag };
   }
-  dispatchInputEvents(el);
   return { ok: true, selector: cfg.selector || "", tagName: tag, value: "value" in el ? el.value : textOf(el) };
 })()`, rpaDesignerJSONLiteral(config), rpaDesignerDOMHelpersScript())
 }
@@ -16048,10 +19103,26 @@ func rpaDesignerDOMHelpersScript() string {
     if (!ctx.root) return [];
     return queryAllInRoot(ctx.root, ctx.doc, selector, findBy);
   }
-  function dispatchInputEvents(el) {
+  function dispatchInputEvents(el, nextValue) {
     if (!el) return;
+    const text = nextValue == null ? "" : String(nextValue);
+    const key = text ? text.slice(-1) : "";
+    try {
+      if (typeof InputEvent === "function") {
+        el.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, data: key || text, inputType: "insertText" }));
+      } else {
+        el.dispatchEvent(new Event("beforeinput", { bubbles: true, cancelable: true }));
+      }
+    } catch (_) {}
+    if (key) {
+      try { el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key })); } catch (_) {}
+      try { el.dispatchEvent(new KeyboardEvent("keypress", { bubbles: true, cancelable: true, key })); } catch (_) {}
+    }
     el.dispatchEvent(new Event("input", { bubbles: true }));
     el.dispatchEvent(new Event("change", { bubbles: true }));
+    if (key) {
+      try { el.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, cancelable: true, key })); } catch (_) {}
+    }
     el.dispatchEvent(new Event("blur", { bubbles: true }));
   }
   function rpaDesignerElementCenter(el) {

@@ -32,6 +32,8 @@ func registerProtoRpaDesignerHandlers(app *App, dispatcher *protoipc.Dispatcher)
 	dispatcher.Register(protoipc.MethodRpaDesignerStorageVersionPrune, app.handleProtoRpaDesignerStorageVersionPrune)
 	dispatcher.Register(protoipc.MethodRpaDesignerSettingsGet, app.handleProtoRpaDesignerSettingsGet)
 	dispatcher.Register(protoipc.MethodRpaDesignerSettingsSave, app.handleProtoRpaDesignerSettingsSave)
+	dispatcher.Register(protoipc.MethodRpaDesignerEmailAccountTest, app.handleProtoRpaDesignerEmailAccountTest)
+	dispatcher.Register(protoipc.MethodRpaDesignerEmailServiceTest, app.handleProtoRpaDesignerEmailServiceTest)
 	dispatcher.Register(protoipc.MethodRpaDesignerPackageList, app.handleProtoRpaDesignerPackageList)
 	dispatcher.Register(protoipc.MethodRpaDesignerPackageSave, app.handleProtoRpaDesignerPackageSave)
 	dispatcher.Register(protoipc.MethodRpaDesignerPackageCopy, app.handleProtoRpaDesignerPackageCopy)
@@ -386,6 +388,42 @@ func (a *App) handleProtoRpaDesignerSettingsSave(ctx context.Context, request pr
 	})
 	if err != nil {
 		return nil, protoRpaDesignerOperationError("保存 Designer 设置失败", err)
+	}
+	return encodeProtoRpaDesignerJSONResponse(result)
+}
+
+func (a *App) handleProtoRpaDesignerEmailAccountTest(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	input, err := protoipc.DecodeRpaDesignerEmailAccountTestRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerEmailAccountTestRequest 解码失败", err)
+	}
+	account := map[string]interface{}{}
+	if input.AccountJSON != "" {
+		if err := json.Unmarshal([]byte(input.AccountJSON), &account); err != nil {
+			return nil, protoRpaDesignerInvalidPayload("邮箱账号 JSON 解析失败", err)
+		}
+	}
+	result, err := a.RpaDesignerEmailAccountTest(ctx, RpaDesignerEmailAccountTestInput{Account: account})
+	if err != nil {
+		return nil, protoRpaDesignerOperationError("测试邮箱账号失败", err)
+	}
+	return encodeProtoRpaDesignerJSONResponse(result)
+}
+
+func (a *App) handleProtoRpaDesignerEmailServiceTest(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	input, err := protoipc.DecodeRpaDesignerEmailServiceTestRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerEmailServiceTestRequest 解码失败", err)
+	}
+	service := map[string]interface{}{}
+	if input.ServiceJSON != "" {
+		if err := json.Unmarshal([]byte(input.ServiceJSON), &service); err != nil {
+			return nil, protoRpaDesignerInvalidPayload("邮箱服务 JSON 解析失败", err)
+		}
+	}
+	result, err := a.RpaDesignerEmailServiceTest(ctx, RpaDesignerEmailServiceTestInput{Service: service})
+	if err != nil {
+		return nil, protoRpaDesignerOperationError("测试邮箱服务失败", err)
 	}
 	return encodeProtoRpaDesignerJSONResponse(result)
 }

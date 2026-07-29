@@ -1,0 +1,222 @@
+# RPA 邮箱节点落地计划
+
+## 背景
+
+注册类 RPA 流程需要在同一条工作流中完成：
+
+1. 生成或分配一个邮箱地址。
+2. 在表单节点中输入该邮箱。
+3. 执行若干点击、跳转或等待节点。
+4. 等待邮箱收到验证码。
+5. 在后续表单节点中输入验证码。
+
+示例流程来自 X.AI 注册页：先点击“使用邮箱注册”，再填写 `input[data-testid="email"]`，随后进入验证码页面输入一次性安全代码。
+
+GuJumpgate-v0.2.0 邮箱服务参考已确认位于 `C:\Users\Lemon\Downloads\GuJumpgate-v0.2.0`，本阶段重点参考：
+
+- `cloudflare-temp-email-utils.js`
+- `background/generated-email-helpers.js`
+- `hotmail-utils.js`
+- `mail-provider-utils.js`
+
+## 已完成
+
+### Designer 节点能力
+
+- 新增 `email` 节点，名称为“邮箱”，位于“通用”分类。
+- 邮箱节点支持两个模式：
+  - `generate`：生成邮箱。
+  - `receive-code`：接收验证码。
+- 邮箱节点支持服务来源：
+  - `outlook-pool`：Hotmail / Outlook 账号池。
+  - `cloudflare-temp`：Cloudflare Temp Email API。
+  - `api`：自定义邮箱 API。
+- 邮箱节点支持 `sessionKey`，用于把生成邮箱和后续收码节点绑定到同一邮箱会话；生成邮箱留空默认写入 `default`，接收验证码留空会优先使用最近邮箱会话。
+- 接收验证码节点会优先继承邮箱会话中记录的服务来源，避免新建收码节点时 UI 默认的 Hotmail / Outlook 覆盖前面 Cloudflare/API 生成邮箱的来源。
+- 同一工作流中间即使穿插点击、延迟、切换标签页等节点，后续邮箱收码节点和表单节点仍可通过最近邮箱会话或同一 `sessionKey` 复用前面生成的邮箱。
+- 邮箱节点支持发件人、主题关键词、验证码正则、等待超时、轮询间隔、API URL、Headers、Body、JSON 路径等配置。
+- 发件人和主题关键词支持单个值，也支持逗号、分号、换行分隔的多个值；Runner 同时兼容 GuJumpgate 风格 `senderFilters`、`subjectFilters`、`requiredKeywords` 数组。
+- 未填写发件人时，收码逻辑会优先按邮件时间字段选择最新邮件；没有时间字段时保持接口返回顺序。
+- 接收验证码默认会使用邮箱会话的生成时间作为邮件时间基线，只提取生成邮箱之后到达的邮件，避免 Hotmail / Outlook 账号池复用邮箱时误拿旧验证码；节点可通过“允许旧邮件验证码”关闭该过滤，也可调整“时间过滤缓冲毫秒”。
+- Cloudflare Temp Email 模式在节点面板中直接提供 `baseUrl`、`adminAuth`、`customAuth`、随机子域名、查询模式、邮件读取数量、详情兜底和读后删除；自定义 API 模式才显示 `createUrl/receiveUrl`。
+
+### Designer 设置
+
+- RPA 设计工作台“设置”中新增“邮箱服务设置”。
+- Hotmail / Outlook 账号池支持：
+  - 添加账号。
+  - 删除账号。
+  - 批量导入账号，支持 `email----password`、`email----password----clientId----refreshToken`、`email----password----clientId----refreshToken----outlook`、`email,password`、`email password`；会自动跳过 GuJumpgate 风格表头 `账号----密码----ID----Token`，四段式默认写入 Microsoft Graph refresh token 查信所需字段，第五段为 `outlook` 时写入 Outlook REST refresh token 查信字段。
+  - 批量导入会过滤中文/英文表头、BOM 和非邮箱行，避免把 `账号----密码----ID----Token` 或 `email----password----clientId----refreshToken` 这类表头误导入账号池。
+  - 真实可用性测试：可测试 `receiveUrl` API 网关、Microsoft Graph、Outlook REST、IMAP TLS 登录并访问 INBOX。
+  - 账号池 `receiveUrl` 测试会渲染 `{{email}}` 和 `{{sessionId}}`，其中 `sessionId` 默认取账号 `sessionId/accountId/id/email`，与真实 API 查信模板行为一致。
+  - 保存 `email`、`password/appPassword`、`enabled`、`checkMethod`、`imapHost`、`imapPort`、`receiveUrl`、Graph token / client、Outlook REST token / client、Outlook API Base URL / Messages URL 覆盖配置。
+- Cloudflare Temp Email / 自定义 API 支持 JSON 配置：
+  - Cloudflare Temp Email 预设：
+    - `preset: cloudflare-temp-email`
+    - `baseUrl`
+    - `adminAuth`
+    - `customAuth`
+    - `domain`
+    - `useRandomSubdomain`
+    - `mailLimit`
+    - `fetchDetails`
+    - `deleteAfterRead`
+  - `createUrl`
+  - `receiveUrl`
+  - `headers`
+  - `emailPath`
+  - `sessionIdPath`
+  - `messagesPath`
+  - `codePath`
+- 自定义邮箱 API 创建邮箱返回值会优先使用 `emailPath/sessionIdPath`，也会自动兜底识别 `email`、`address`、`mail`、`data.email`、`data.address`、`addressId/address_id` 等常见字段。
+- Cloudflare Temp Email / 自定义 API 配置支持“测试邮箱 API 服务”，可测试创建邮箱接口与收信接口。
+- 设置页提供“套用 Cloudflare 预设”按钮，可直接生成 GuJumpgate 风格的 Cloudflare Temp Email 配置模板。
+
+### 表单节点联动
+
+- 表单节点新增“输入值来源”：
+  - 手动输入文本。
+  - 邮箱节点生成的邮箱。
+  - 邮箱节点接收的验证码。
+  - 指定变量。
+- 表单专用拾取面板也同步支持邮箱地址/验证码来源。
+- 表单节点可通过 `emailSessionKey` 指定使用某个邮箱会话；留空时使用最近邮箱节点输出。
+- 表单节点读取邮箱/验证码时优先使用运行变量中的邮箱会话；如果是调试或从当前节点运行，变量尚未应用但 `LastOutput` 仍是邮箱节点输出，也会从最近邮箱输出兜底取值。
+- 表单节点选择邮箱地址或验证码作为输入来源时，如果找不到邮箱会话，或验证码尚未由“接收验证码”节点写入，会直接中止并返回中文错误，避免真实注册页被填入空值后难以定位。
+- 表单节点新增“逐字符填入多个输入框”，用于验证码页的多格 OTP 输入：
+  - selector 可指向多个验证码输入框。
+  - selector 也可以指向验证码输入区域外层容器，Runner 会自动向下查找子级 `input/textarea/select/contenteditable`。
+  - value 来源可选择“邮箱节点接收的验证码”。
+  - 当 value 来源为“邮箱节点接收的验证码”，并且 selector 实际匹配到多个可输入元素时，Runner 会自动启用多格验证码拆分填入；只匹配单个输入框时保持单输入行为。
+  - Runner 会把验证码按字符依次写入每个匹配输入框。
+  - 如果验证码控件是 2 个三位输入框或类似分组输入，Runner 会优先按输入框 `maxlength` 自动分段。
+  - 表单写入使用原生 value setter，并触发 beforeinput/input/change/keyup/blur 等事件，以适配 React/Vue 等受控输入框和常见 OTP 验证码组件。
+
+### Runner 执行能力
+
+- `email` 节点已接入 `executeRpaDesignerNode`。
+- 生成邮箱时会输出：
+  - `emailAddress`
+  - 自定义邮箱变量名
+  - `__emailSessions`
+  - `__lastEmailSession`
+  - `__lastEmailSessionKey`
+- 接收验证码时会输出：
+  - `emailCode`
+  - 自定义验证码变量名
+  - 更新后的 `__emailSessions`
+  - `__lastEmailSession`
+- 邮箱节点运行日志会在顶层保留关键诊断字段：`requestedProvider`、`effectiveProvider`、`requestedCheckMethod`、`effectiveCheckMethod`、`sessionId`、`filterAfterTimestamp`、`receivedAt`、`lastMessage` 邮件摘要等；完整邮箱会话仍写入变量供后续节点使用，日志压缩时不会丢失排障所需信息。
+- API 查信会按 `timeoutMs` 和 `pollIntervalMs` 轮询，支持按发件人、主题关键词过滤，并用 `codePath` 或 `codeRegex` 提取验证码。
+- 邮箱节点的 API URL / Headers / Body 模板会在邮箱会话建立后渲染，支持在收码接口中直接使用 `{{email}}`、`{{sessionId}}`、`{{emailSession.sessionId}}` 等占位符，避免通用节点预渲染提前把邮箱会话字段清空。
+- Graph / API / Cloudflare Temp Email / IMAP 共用邮件时间基线过滤；IMAP 会解析原始邮件 `Date` 头参与过滤。
+- Cloudflare Temp Email 预设执行能力：
+  - 生成邮箱：调用 `POST /admin/new_address`。
+  - 生成邮箱路径可通过 `createPath/registerPath/newAddressPath` 覆盖；默认 `/admin/new_address` 返回 404/405 时会尝试 `/admin/register`、`/admin/address`、`/admin/addresses`，兼容不同自建 Worker 的注册接口。
+  - 生成邮箱 Body 可通过 `createBody/registerBody` 覆盖或追加字段，支持 `{{email}}`、`{{localPart}}`、`{{domain}}` 模板变量。
+  - 查信列表：调用 `GET /admin/mails?address=...`。
+  - 邮件详情兜底：列表邮件未命中验证码时调用 `GET /admin/mails/{id}`。
+  - 可选读后删除：`deleteAfterRead=true` 时调用 `DELETE /admin/mails/{id}`。
+  - 支持 `x-admin-auth`、`x-custom-auth` Header。
+  - 支持 `data/items/messages/mails/results/rows` 等常见列表字段归一化。
+  - 支持 `mail_from/body_html/raw/original_recipient` 等 Cloudflare Temp Email 常见字段归一化。
+- Hotmail / Outlook 账号池可用于生成邮箱。
+- Hotmail / Outlook 账号池支持随机取号和同一次运行内顺序轮换取号，顺序策略会用运行期游标避免循环注册时一直使用第一个账号。
+- Hotmail / Outlook 生成邮箱节点支持填写“指定账号邮箱/ID”，可用账号池中的 `email/id/accountId` 精确选择某个已启用账号；留空时才按随机或顺序策略取号。
+- Hotmail / Outlook 账号池生成邮箱支持两种方式：
+  - 使用账号池原始邮箱。
+  - 生成 Outlook/Hotmail Plus 随机别名，例如 `base+trace-ab12cd34@outlook.com`；会话中保留原始 `accountEmail/mailboxEmail`，后续收码仍通过原始账号查信。
+- 使用 Plus 随机别名时，Graph/API/IMAP 收码会把本次生成的别名写入 `targetEmail`，如果邮件里有 `toRecipients`、`recipient`、`original_recipient` 或原始 `To/Cc/Bcc` 邮件头，会优先按目标别名过滤，避免同一邮箱账号收到多个注册流程验证码时串码。
+- `checkMethod=api` 时，收码可通过账号行或节点配置中的 `receiveUrl` API 网关完成。
+- `checkMethod=auto` 时，Runner 会按账号能力自动选择：
+  - 账号行配置了 `receiveUrl`：走 API 网关。
+  - 账号行显式选择 `outlook`、`outlook-rest`、`microsoft-outlook` 或配置 Outlook REST 专用 token：走 Outlook REST。
+  - 账号行配置了 Graph token / refresh token：走 Microsoft Graph。
+  - Hotmail / Outlook 账号池未配置 API/Graph：走 IMAP。
+- Cloudflare Temp Email / 自定义 API 会强制走 API 收码路径；即使旧节点残留 `checkMethod=graph/outlook/imap`，Runner 也会兜底为 `api`，避免误去查 Outlook 账号池。
+- 设置页“测试可用性”与 Runner 使用同一优先级：显式选择优先；`auto` 下 API 网关优先，其次 Outlook REST、Graph，最后 IMAP。
+- 设置页“测试邮箱 API 服务”与 Runner 复用同一套 Cloudflare 创建邮箱逻辑，支持 `createPath/registerPath` 和 `createBody/registerBody`，避免设置页测试通过/节点运行失败的配置不一致。
+- `checkMethod=graph` 时，Runner 会通过 Microsoft Graph 读取 Inbox 最新邮件并提取验证码，支持 access token 或 refresh token 换取 access token。
+- `checkMethod=outlook` 时，Runner 会通过 `https://outlook.office.com/api/v2.0/me/mailfolders/INBOX/messages` 风格的 Outlook REST 接口读取最新邮件；可直接使用 access token，也可使用 refresh token + clientId 换取 access token，兼容 GuJumpgate 的 Outlook transport 思路。
+- Outlook REST 的 Base URL / Messages URL / token 在账号池中配置；邮箱节点选择 Outlook REST 查信时不再显示自定义 `receiveUrl` 字段，避免与 API 网关查信混用。
+- `checkMethod=imap` 时，Runner 会使用账号池中的 `imapHost`、`imapPort`、邮箱账号和 `password/appPassword` 登录 INBOX，抓取最近邮件并提取验证码。
+- IMAP/API/Graph/Outlook REST 共用验证码提取逻辑，已支持：
+  - 按发件人过滤。
+  - 按主题关键词过滤。
+  - 多发件人 / 多主题关键词过滤。
+  - 结构化验证码字段兜底，支持 `code`、`otp`、`verificationCode`、`verification_code`、`securityCode`、`passcode` 等常见字段；也支持 `data/result/message/mail/payload` 等嵌套返回。
+  - 按邮件时间字段选择最新邮件。
+  - MIME encoded subject 解码。
+  - `quoted-printable` / `base64` 正文解码。
+  - HTML 邮件转文本后提取验证码。
+- 新增后端 `DesignerEmailAccountTest` IPC，用于设置页账号池真实可用性测试。
+- 新增后端 `DesignerEmailServiceTest` IPC，用于设置页 Cloudflare Temp Email / 自定义 API 服务测试。
+
+### 验证
+
+- 新增后端测试：
+  - 账号池生成邮箱后，表单从邮箱会话取邮箱地址。
+  - Hotmail / Outlook 账号池可生成 Plus 随机别名，并能通过会话 `accountId/accountEmail` 解析回原始账号。
+  - Hotmail / Outlook 账号池顺序策略在同一次运行中按账号池顺序轮换。
+  - Hotmail / Outlook 账号池可通过 `accountEmail/accountId` 精确选择指定账号，并在账号不存在或未启用时返回中文错误。
+  - 本地 HTTP API 模拟收信后，邮箱节点提取验证码，表单从邮箱会话取验证码。
+  - X.AI 注册类完整线性链路回归：API 生成邮箱、表单读取邮箱、中间穿插点击输出、收码节点留空发件人时按最新邮件提取验证码、后续表单读取验证码并启用多格验证码输入配置。
+  - 邮箱收码接口模板回归：`receiveUrl` 中的 `{{email}}` 和 `{{sessionId}}` 会在邮箱会话可用后再渲染，避免收码 API 缺少会话参数。
+  - Runner 执行入口回归：通过 `executeRpaDesignerNode` 执行邮箱收码节点时，不会走通用配置预渲染导致 `{{email}}` / `{{sessionId}}` 提前变空。
+  - 邮箱会话可跨中间普通节点输出继续复用，后续收码节点留空 `sessionKey` 也能使用最近邮箱会话。
+  - API 生成邮箱后，即使收码节点仍带 UI 默认的 `outlook-pool`，Runner 也会继承 session provider 并走 API 收码。
+  - 表单节点可从最近邮箱 `LastOutput` 兜底读取邮箱地址或验证码，覆盖调试运行时变量尚未应用的场景。
+  - 表单节点选择邮箱来源但缺少邮箱会话/验证码时会返回明确错误，不会继续填空字符串。
+  - 接收验证码会自动用生成邮箱会话的 `createdAt` 过滤旧邮件，只取基线之后的验证码。
+  - 接收验证码可按目标收件人/别名过滤，避免同一邮箱账号里多个验证码混用。
+  - 原始 IMAP 邮件可从 `Date` 头解析时间并参与旧邮件过滤。
+  - 多格验证码表单脚本会在 selector 命中外层容器时继续向下查找子级输入框。
+  - 表单来源为邮箱验证码时，selector 匹配多个输入框会自动按多格 OTP 方式拆分填入，不要求用户额外开启“逐字符填入多个输入框”。
+  - 表单填入脚本会补发 beforeinput 与键盘事件，覆盖依赖键盘事件推进状态的邮箱/验证码输入组件。
+  - 账号池可用性测试走 `receiveUrl` API 网关。
+  - 账号池 API 可用性测试会渲染 `{{email}}`、`{{sessionId}}`。
+  - Cloudflare/API 服务测试走 `createUrl` + `receiveUrl` 并渲染 `{{email}}`、`{{sessionId}}`。
+  - API 消息列表带时间字段时默认提取最新邮件中的验证码。
+  - Microsoft Graph 本地模拟收信并提取 HTML 邮件验证码。
+  - Microsoft Graph 账号池可用性测试。
+  - Microsoft Graph refresh token 换取 access token 后收码。
+  - Outlook REST 本地模拟收信并从 `Subject/From/BodyPreview/Body/ReceivedDateTime` 这类大写字段中提取验证码。
+  - Outlook REST 账号池可用性测试。
+  - `auto` 查信方式在账号同时配置 Outlook REST 和 Graph 时，账号池测试与 Runner 收码都会优先走 Outlook REST，确保设置页测试与真实运行一致。
+  - Designer Runner 内联流程图执行 `邮箱生成 -> 中间节点 -> 邮箱收码`，验证中间节点覆盖 `LastOutput` 后仍可通过会话继续收取验证码，并可被表单值来源读取。
+  - 表单节点运行时在进入浏览器操作前解析 `email-address/email-code`，缺少邮箱会话或验证码时会直接返回中文错误，避免在真实页面上表现为无意义的选择器/输入失败。
+  - `auto` 查信方式在账号同时配置 API 和 Graph 时优先测试 API 网关。
+  - quoted-printable HTML MIME 邮件解码并提取验证码。
+  - Cloudflare Temp Email 预设：创建邮箱、列表查信、详情兜底提取验证码。
+  - Cloudflare Temp Email 预设：自定义 `/admin/register` 创建路径和 Body 模板；默认创建路径 404 时自动回退到注册路径。
+  - Cloudflare Temp Email 预设：设置页服务测试。
+  - Cloudflare Temp Email 设置页服务测试同样覆盖自定义 `/admin/register` 路径和 Body 模板。
+  - API / Cloudflare / Graph 返回结构化 `code/otp/verification_code` 字段时可直接提取验证码，不再必须依赖正文文本。
+  - 自定义 API / Cloudflare 创建邮箱返回 `address` 或嵌套 `data.address/data.addressId` 时，Runner 和设置页测试都能自动识别邮箱与会话 ID。
+  - 邮箱节点输出经过 Designer 运行日志压缩后，仍保留顶层 provider、查信方式、sessionId、邮件摘要和验证码等诊断字段，同时 `variable:__lastEmailSession` 继续以摘要形式记录，避免日志膨胀。
+- 已通过：
+  - `go test ./backend/...`
+  - `npm run build`（frontend）
+
+## 未完成
+
+- 真实外部邮箱服务验收：
+  - 目前 Microsoft Graph、API、IMAP 已有本地模拟测试覆盖。
+  - 还需要用户提供或配置真实 Hotmail / Outlook / Cloudflare Temp Email 环境后，用新版客户端跑一次完整注册流程验收。
+- Microsoft Graph OAuth 授权向导：
+  - 当前支持账号池中保存 `graphAccessToken`，或使用 `graphRefreshToken + graphClientId` 自动换 token。
+  - 后续可以做图形化 OAuth 登录/授权向导，减少手工粘贴 token 的成本。
+- Cloudflare Temp Email 真实服务验收：
+  - 当前已按 GuJumpgate 的 `/admin/new_address`、`/admin/mails`、`/admin/mails/{id}` 做本地模拟测试。
+  - 还需要在真实自建 Cloudflare Temp Email Worker 上测试 `Admin Auth`、域名、随机子域、详情接口是否与部署版本一致。
+
+## 推荐工作流
+
+1. 邮箱节点：生成邮箱，`sessionKey=signup`。
+2. 表单节点：输入邮箱，`valueSource=email-address`，`emailSessionKey=signup`。
+3. 点击元素：提交注册。
+4. 等待/切换/点击节点：进入验证码页面。
+5. 邮箱节点：接收验证码，`sessionKey=signup`，配置发件人或主题关键词。
+6. 表单节点：输入验证码，`valueSource=email-code`，`emailSessionKey=signup`；如果页面是多格验证码输入框，启用“逐字符填入多个输入框”并让 selector 匹配所有验证码格。
+7. 点击元素：确认邮箱。

@@ -365,6 +365,46 @@ func TestSQLiteDAODesignerRunStoragePersistence(t *testing.T) {
 		t.Fatalf("unexpected fetched designer run: %#v", fetched)
 	}
 
+	largeWorkflow, err := dao.CreateWorkflow(WorkflowInput{
+		Name:           "Designer 大日志测试",
+		DefinitionJSON: `{"schemaVersion":1,"nodes":[{"id":"node-large","type":"delay"}],"edges":[]}`,
+	})
+	if err != nil {
+		t.Fatalf("create oversized workflow: %v", err)
+	}
+	largeResultJSON := `{"runId":"designer-run-large","steps":[{"nodeId":"node-large","status":"success"}],"payload":"` + strings.Repeat("x", designerRunHistoryInlineJSONLimit+1024) + `"}`
+	largeStartedAt := time.Now().Add(2 * time.Minute).UTC()
+	if _, err := dao.SaveDesignerRun(DesignerRunInput{
+		RunID:       "designer-run-large",
+		WorkflowID:  largeWorkflow.WorkflowID,
+		RunMode:     "full",
+		Status:      RunStatusSuccess,
+		StartedAt:   largeStartedAt.Format(time.RFC3339Nano),
+		EndedAt:     largeStartedAt.Add(time.Second).Format(time.RFC3339Nano),
+		DurationMs:  1000,
+		ResultJSON:  largeResultJSON,
+		StorageJSON: `{"variables":{}}`,
+	}); err != nil {
+		t.Fatalf("save oversized designer run: %v", err)
+	}
+	listedLargeRuns, err := dao.ListDesignerRuns(largeWorkflow.WorkflowID, 1)
+	if err != nil {
+		t.Fatalf("list oversized designer run: %v", err)
+	}
+	if len(listedLargeRuns) != 1 || listedLargeRuns[0].RunID != "designer-run-large" {
+		t.Fatalf("unexpected oversized designer run list: %#v", listedLargeRuns)
+	}
+	if strings.Contains(listedLargeRuns[0].ResultJSON, strings.Repeat("x", 256)) || !strings.Contains(listedLargeRuns[0].ResultJSON, `"oversized":true`) {
+		t.Fatalf("oversized designer run list returned raw result json: len=%d", len(listedLargeRuns[0].ResultJSON))
+	}
+	compactLargeRun, oversized, err := dao.GetDesignerRunCompact("designer-run-large", 1024)
+	if err != nil {
+		t.Fatalf("get compact oversized designer run: %v", err)
+	}
+	if !oversized || strings.Contains(compactLargeRun.ResultJSON, strings.Repeat("x", 256)) || !strings.Contains(compactLargeRun.ResultJSON, "运行日志过大") {
+		t.Fatalf("oversized designer run compact result was not summarized: oversized=%v len=%d", oversized, len(compactLargeRun.ResultJSON))
+	}
+
 	snapshot, err := dao.GetDesignerStorageSnapshot(workflow.WorkflowID)
 	if err != nil {
 		t.Fatalf("get designer storage snapshot: %v", err)

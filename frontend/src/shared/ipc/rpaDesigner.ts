@@ -19,6 +19,8 @@ import {
   METHOD_RPA_DESIGNER_RECORDER_STOP,
   METHOD_RPA_DESIGNER_SETTINGS_GET,
   METHOD_RPA_DESIGNER_SETTINGS_SAVE,
+  METHOD_RPA_DESIGNER_EMAIL_ACCOUNT_TEST,
+  METHOD_RPA_DESIGNER_EMAIL_SERVICE_TEST,
   METHOD_RPA_DESIGNER_SELECTOR_RESULT_GET,
   METHOD_RPA_DESIGNER_SELECTOR_START,
   METHOD_RPA_DESIGNER_SELECTOR_STOP,
@@ -300,6 +302,23 @@ export type ProtoRpaDesignerSettings = {
   updatedAt: string
 }
 
+export type ProtoRpaDesignerEmailAccountTestResult = {
+  ok: boolean
+  email: string
+  method: string
+  message: string
+  checkedAt: string
+}
+
+export type ProtoRpaDesignerEmailServiceTestResult = {
+  ok: boolean
+  email: string
+  sessionId: string
+  method: string
+  message: string
+  checkedAt: string
+}
+
 export type ProtoRpaDesignerPackage = {
   packageId: string
   workflowId: string
@@ -563,6 +582,37 @@ export async function saveRpaDesignerSettings(workflowId: string, settings: Reco
     encodeRpaDesignerSettingsSaveRequest({ workflowId, settingsJson: JSON.stringify(settings || {}) }),
   )
   return normalizeDesignerSettings(parseDesignerJsonResponse<Partial<ProtoRpaDesignerSettings>>(payload, {}))
+}
+
+export async function testRpaDesignerEmailAccount(account: Record<string, unknown>): Promise<ProtoRpaDesignerEmailAccountTestResult> {
+  const payload = await rpaDesignerProtoClient.request(
+    METHOD_RPA_DESIGNER_EMAIL_ACCOUNT_TEST,
+    encodeRpaDesignerEmailAccountTestRequest({ accountJson: JSON.stringify(account || {}) }),
+  )
+  const parsed = parseDesignerJsonResponse<Partial<ProtoRpaDesignerEmailAccountTestResult>>(payload, {})
+  return {
+    ok: Boolean(parsed.ok),
+    email: typeof parsed.email === 'string' ? parsed.email : '',
+    method: typeof parsed.method === 'string' ? parsed.method : '',
+    message: typeof parsed.message === 'string' ? parsed.message : '',
+    checkedAt: typeof parsed.checkedAt === 'string' ? parsed.checkedAt : '',
+  }
+}
+
+export async function testRpaDesignerEmailService(service: Record<string, unknown>): Promise<ProtoRpaDesignerEmailServiceTestResult> {
+  const payload = await rpaDesignerProtoClient.request(
+    METHOD_RPA_DESIGNER_EMAIL_SERVICE_TEST,
+    encodeRpaDesignerEmailServiceTestRequest({ serviceJson: JSON.stringify(service || {}) }),
+  )
+  const parsed = parseDesignerJsonResponse<Partial<ProtoRpaDesignerEmailServiceTestResult>>(payload, {})
+  return {
+    ok: Boolean(parsed.ok),
+    email: typeof parsed.email === 'string' ? parsed.email : '',
+    sessionId: typeof parsed.sessionId === 'string' ? parsed.sessionId : '',
+    method: typeof parsed.method === 'string' ? parsed.method : '',
+    message: typeof parsed.message === 'string' ? parsed.message : '',
+    checkedAt: typeof parsed.checkedAt === 'string' ? parsed.checkedAt : '',
+  }
 }
 
 export async function listRpaDesignerPackages(workflowId: string): Promise<ProtoRpaDesignerPackage[]> {
@@ -847,6 +897,14 @@ export function encodeRpaDesignerSettingsSaveRequest(message: { workflowId: stri
     encodeStringField(1, message.workflowId),
     encodeStringField(2, message.settingsJson),
   ])
+}
+
+export function encodeRpaDesignerEmailAccountTestRequest(message: { accountJson: string }): Uint8Array {
+  return encodeStringField(1, message.accountJson)
+}
+
+export function encodeRpaDesignerEmailServiceTestRequest(message: { serviceJson: string }): Uint8Array {
+  return encodeStringField(1, message.serviceJson)
 }
 
 export function encodeRpaDesignerPackageListRequest(message: { workflowId: string }): Uint8Array {

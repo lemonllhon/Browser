@@ -44,6 +44,7 @@ import {
   Key,
   Keyboard,
   Link2,
+  Mail,
   type LucideIcon,
   MessageSquare,
   MousePointer2,
@@ -137,6 +138,8 @@ import {
   startRpaElementSelector,
   stopRpaDesignerRecorder,
   stopRpaElementSelector,
+  testRpaDesignerEmailAccount,
+  testRpaDesignerEmailService,
   updateRpaWorkflow,
 } from '../../../shared/backend/client'
 import {useBrowserSharedData} from '../stores/browserSharedDataStore'
@@ -160,6 +163,33 @@ type DesignerSettingsForm = {
   importConflictMode: string
   logRetention: number
   storageVersionRetention: number
+  emailAccountPoolJson: string
+  cloudflareTempEmailJson: string
+}
+type EmailAccountDraft = {
+  [key: string]: unknown
+  id: string
+  email: string
+  password: string
+  appPassword: string
+  enabled: boolean
+  checkMethod: string
+  imapHost: string
+  imapPort: string
+  receiveUrl: string
+  graphAccessToken: string
+  graphRefreshToken: string
+  graphClientId: string
+  graphClientSecret: string
+  graphTenantId: string
+  outlookAccessToken: string
+  outlookRefreshToken: string
+  outlookClientId: string
+  outlookClientSecret: string
+  outlookTenantId: string
+  outlookBaseUrl: string
+  outlookMessagesUrl: string
+  outlookScope: string
 }
 type RunDesignerOptions = {
   resumeContext?: ProtoRpaDesignerResumeContext
@@ -843,6 +873,36 @@ const booleanOptions = [
   { value: 'false', label: '否' },
   { value: 'true', label: '是' },
 ]
+const emailModeOptions = [
+  { value: 'generate', label: '生成邮箱' },
+  { value: 'receive-code', label: '接收验证码' },
+]
+const emailProviderOptions = [
+  { value: 'outlook-pool', label: 'Hotmail / Outlook 账号池' },
+  { value: 'cloudflare-temp', label: 'Cloudflare Temp Email API' },
+  { value: 'api', label: '自定义邮箱 API' },
+]
+const emailCheckMethodOptions = [
+  { value: 'auto', label: '自动' },
+  { value: 'api', label: 'API 查信' },
+  { value: 'graph', label: 'Microsoft Graph 查信' },
+  { value: 'outlook', label: 'Outlook REST 查信' },
+  { value: 'imap', label: 'IMAP 查信' },
+]
+const emailOutlookAddressModeOptions = [
+  { value: 'account-email', label: '使用账号池原始邮箱' },
+  { value: 'plus-alias', label: 'Plus 随机别名' },
+]
+const emailCloudflareLookupModeOptions = [
+  { value: 'address', label: '按邮箱地址查询' },
+  { value: 'registration-email', label: '按原始收件人匹配' },
+]
+const formValueSourceOptions = [
+  { value: 'text', label: '手动输入文本' },
+  { value: 'email-address', label: '邮箱节点生成的邮箱' },
+  { value: 'email-code', label: '邮箱节点接收的验证码' },
+  { value: 'variable', label: '指定变量' },
+]
 const designerRunHistoryStatusOptions = [
   { value: 'all', label: '全部状态' },
   { value: 'success', label: '成功' },
@@ -869,7 +929,10 @@ const designerSettingsDefaults: DesignerSettingsForm = {
   importConflictMode: 'uniquify',
   logRetention: 50,
   storageVersionRetention: 20,
+  emailAccountPoolJson: '[]',
+  cloudflareTempEmailJson: '{\n  "preset": "cloudflare-temp-email",\n  "baseUrl": "",\n  "adminAuth": "",\n  "customAuth": "",\n  "domain": "",\n  "createPath": "/admin/new_address",\n  "useRandomSubdomain": false,\n  "mailLimit": 20,\n  "fetchDetails": true,\n  "deleteAfterRead": false\n}',
 }
+const cloudflareTempEmailPresetJson = '{\n  "preset": "cloudflare-temp-email",\n  "baseUrl": "https://your-worker.example.com",\n  "adminAuth": "",\n  "customAuth": "",\n  "domain": "edu.example.com",\n  "createPath": "/admin/new_address",\n  "useRandomSubdomain": false,\n  "mailLimit": 20,\n  "fetchDetails": true,\n  "deleteAfterRead": false\n}'
 const variableRestoreOptions = [
   { value: 'saved-storage', label: '加载已保存存储' },
   { value: 'definition-only', label: '仅使用流程定义变量' },
@@ -1408,6 +1471,72 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
       ],
     },
   ],
+  email: [
+    {
+      title: '邮箱动作',
+      description: '生成邮箱会话或等待该邮箱收到验证码；同一 session key 可跨多个后续节点继续使用。',
+      fields: [
+        { key: 'mode', label: '动作', kind: 'select', options: emailModeOptions },
+        { key: 'provider', label: '服务来源', kind: 'select', options: emailProviderOptions },
+        { key: 'sessionKey', label: '邮箱会话 Key', kind: 'text', placeholder: '生成留空使用 default；收码留空使用最近邮箱' },
+        { key: 'checkMethod', label: '查信方式', kind: 'select', options: emailCheckMethodOptions, visible: configFieldsAll(configFieldVisibleEquals('mode', 'receive-code'), configFieldVisibleEquals('provider', 'outlook-pool')) },
+        { key: 'baseUrl', label: 'Cloudflare 服务地址', kind: 'text', placeholder: 'https://your-worker.example.com', span: 'full', visible: configFieldVisibleEquals('provider', 'cloudflare-temp') },
+        { key: 'adminAuth', label: 'Admin Auth', kind: 'text', visible: configFieldVisibleEquals('provider', 'cloudflare-temp') },
+        { key: 'customAuth', label: 'Custom Auth', kind: 'text', visible: configFieldVisibleEquals('provider', 'cloudflare-temp') },
+      ],
+    },
+    {
+      title: '生成邮箱',
+      fields: [
+        { key: 'poolStrategy', label: '账号池选择', kind: 'select', options: [{ value: 'random', label: '随机可用账号' }, { value: 'sequential', label: '顺序取账号' }], visible: configFieldsAll(configFieldVisibleEquals('mode', 'generate'), configFieldVisibleEquals('provider', 'outlook-pool')) },
+        { key: 'accountEmail', label: '指定账号邮箱/ID', kind: 'text', placeholder: '留空按账号池选择策略取号', visible: configFieldsAll(configFieldVisibleEquals('mode', 'generate'), configFieldVisibleEquals('provider', 'outlook-pool')), hint: '可填写账号池中的邮箱、id 或 accountId；填写后优先使用该账号。' },
+        { key: 'outlookAddressMode', label: '邮箱生成方式', kind: 'select', options: emailOutlookAddressModeOptions, visible: configFieldsAll(configFieldVisibleEquals('mode', 'generate'), configFieldVisibleEquals('provider', 'outlook-pool')) },
+        { key: 'aliasPrefix', label: '别名前缀', kind: 'text', placeholder: 'trace', visible: configFieldsAll(configFieldVisibleEquals('mode', 'generate'), configFieldVisibleEquals('provider', 'outlook-pool'), configFieldVisibleEquals('outlookAddressMode', 'plus-alias')) },
+        { key: 'aliasRandomLength', label: '别名随机长度', kind: 'number', min: 1, max: 24, visible: configFieldsAll(configFieldVisibleEquals('mode', 'generate'), configFieldVisibleEquals('provider', 'outlook-pool'), configFieldVisibleEquals('outlookAddressMode', 'plus-alias')) },
+        { key: 'localPartPrefix', label: '邮箱前缀', kind: 'text', placeholder: 'trace', visible: configFieldsAll(configFieldVisibleEquals('mode', 'generate'), configFieldVisibleNotEquals('provider', 'outlook-pool')) },
+        { key: 'domain', label: '邮箱域名', kind: 'text', placeholder: 'example.com', visible: configFieldsAll(configFieldVisibleEquals('mode', 'generate'), configFieldVisibleNotEquals('provider', 'outlook-pool')) },
+        { key: 'useRandomSubdomain', label: '启用随机子域名', kind: 'boolean', visible: configFieldsAll(configFieldVisibleEquals('mode', 'generate'), configFieldVisibleEquals('provider', 'cloudflare-temp')) },
+        { key: 'createPath', label: 'Cloudflare 创建接口路径', kind: 'text', placeholder: '/admin/new_address，可改为 /admin/register', visible: configFieldsAll(configFieldVisibleEquals('mode', 'generate'), configFieldVisibleEquals('provider', 'cloudflare-temp')) },
+        { key: 'createBody', label: 'Cloudflare 创建 Body JSON', kind: 'json', rows: 4, span: 'full', placeholder: '{ "name": "{{localPart}}", "domain": "{{domain}}" }', visible: configFieldsAll(configFieldVisibleEquals('mode', 'generate'), configFieldVisibleEquals('provider', 'cloudflare-temp')) },
+        { key: 'createUrl', label: '创建邮箱 API URL', kind: 'textarea', rows: 2, span: 'full', visible: configFieldsAll(configFieldVisibleEquals('mode', 'generate'), configFieldVisibleEquals('provider', 'api')) },
+        { key: 'createMethod', label: '创建 API Method', kind: 'select', options: httpMethodOptions, visible: configFieldsAll(configFieldVisibleEquals('mode', 'generate'), configFieldVisibleEquals('provider', 'api')) },
+        { key: 'createHeaders', label: '创建 API Headers JSON', kind: 'json', rows: 4, span: 'full', visible: configFieldsAll(configFieldVisibleEquals('mode', 'generate'), configFieldVisibleEquals('provider', 'api')) },
+        { key: 'createBody', label: '创建 API Body JSON', kind: 'json', rows: 5, span: 'full', visible: configFieldsAll(configFieldVisibleEquals('mode', 'generate'), configFieldVisibleEquals('provider', 'api')) },
+        { key: 'emailPath', label: '邮箱地址路径', kind: 'text', placeholder: 'email / data.email', visible: configFieldsAll(configFieldVisibleEquals('mode', 'generate'), configFieldVisibleEquals('provider', 'api')) },
+        { key: 'sessionIdPath', label: '服务会话 ID 路径', kind: 'text', placeholder: 'sessionId / data.id', visible: configFieldsAll(configFieldVisibleEquals('mode', 'generate'), configFieldVisibleEquals('provider', 'api')) },
+      ],
+    },
+    {
+      title: '接收验证码',
+      fields: [
+        { key: 'sender', label: '发件人邮箱', kind: 'text', placeholder: '留空接收最新邮件；多个用逗号/换行分隔', visible: configFieldVisibleEquals('mode', 'receive-code'), hint: '支持多个发件人过滤，命中任意一个即可。' },
+        { key: 'subjectKeyword', label: '主题关键词', kind: 'text', placeholder: '验证码 / verification；多个用逗号/换行分隔', visible: configFieldVisibleEquals('mode', 'receive-code'), hint: '支持多个主题或正文关键词，命中任意一个即可。' },
+        { key: 'codeRegex', label: '验证码正则', kind: 'text', placeholder: '\\b([0-9]{4,8})\\b', visible: configFieldVisibleEquals('mode', 'receive-code') },
+        { key: 'timeoutMs', label: '等待超时毫秒', kind: 'number', min: 1000, visible: configFieldVisibleEquals('mode', 'receive-code') },
+        { key: 'pollIntervalMs', label: '轮询间隔毫秒', kind: 'number', min: 500, visible: configFieldVisibleEquals('mode', 'receive-code') },
+        { key: 'ignoreEmailTimeBaseline', label: '允许旧邮件验证码', kind: 'boolean', visible: configFieldVisibleEquals('mode', 'receive-code'), hint: '默认只使用生成邮箱节点时间之后的邮件；开启后不按时间过滤。' },
+        { key: 'emailTimeBufferMs', label: '时间过滤缓冲毫秒', kind: 'number', min: 0, visible: configFieldsAll(configFieldVisibleEquals('mode', 'receive-code'), configFieldVisibleNotBool('ignoreEmailTimeBaseline')) },
+        { key: 'receiveUrl', label: '收信 API URL', kind: 'textarea', rows: 2, span: 'full', visible: configFieldsAll(configFieldVisibleEquals('mode', 'receive-code'), configFieldVisibleNotIn('checkMethod', ['imap', 'graph', 'outlook']), configFieldVisibleNotEquals('provider', 'cloudflare-temp')) },
+        { key: 'receiveMethod', label: '收信 API Method', kind: 'select', options: httpMethodOptions, visible: configFieldsAll(configFieldVisibleEquals('mode', 'receive-code'), configFieldVisibleNotIn('checkMethod', ['imap', 'graph', 'outlook']), configFieldVisibleNotEquals('provider', 'cloudflare-temp')) },
+        { key: 'receiveHeaders', label: '收信 API Headers JSON', kind: 'json', rows: 4, span: 'full', visible: configFieldsAll(configFieldVisibleEquals('mode', 'receive-code'), configFieldVisibleNotIn('checkMethod', ['imap', 'graph', 'outlook']), configFieldVisibleNotEquals('provider', 'cloudflare-temp')) },
+        { key: 'receiveBody', label: '收信 API Body JSON', kind: 'json', rows: 5, span: 'full', visible: configFieldsAll(configFieldVisibleEquals('mode', 'receive-code'), configFieldVisibleNotIn('checkMethod', ['imap', 'graph', 'outlook']), configFieldVisibleNotEquals('provider', 'cloudflare-temp')) },
+        { key: 'messagesPath', label: '邮件列表路径', kind: 'text', placeholder: 'messages / data.items', visible: configFieldVisibleEquals('mode', 'receive-code') },
+        { key: 'codePath', label: '验证码路径', kind: 'text', placeholder: 'code / data.code，留空用正则提取', visible: configFieldVisibleEquals('mode', 'receive-code') },
+        { key: 'lookupMode', label: 'Cloudflare 查询模式', kind: 'select', options: emailCloudflareLookupModeOptions, visible: configFieldsAll(configFieldVisibleEquals('mode', 'receive-code'), configFieldVisibleEquals('provider', 'cloudflare-temp')) },
+        { key: 'mailLimit', label: 'Cloudflare 每次读取邮件数', kind: 'number', min: 1, max: 100, visible: configFieldsAll(configFieldVisibleEquals('mode', 'receive-code'), configFieldVisibleEquals('provider', 'cloudflare-temp')) },
+        { key: 'fetchDetails', label: '未命中时读取邮件详情', kind: 'boolean', visible: configFieldsAll(configFieldVisibleEquals('mode', 'receive-code'), configFieldVisibleEquals('provider', 'cloudflare-temp')) },
+        { key: 'detailLimit', label: '详情读取数量', kind: 'number', min: 1, max: 10, visible: configFieldsAll(configFieldVisibleEquals('mode', 'receive-code'), configFieldVisibleEquals('provider', 'cloudflare-temp'), configFieldVisibleBool('fetchDetails')) },
+        { key: 'deleteAfterRead', label: '读到验证码后删除邮件', kind: 'boolean', visible: configFieldsAll(configFieldVisibleEquals('mode', 'receive-code'), configFieldVisibleEquals('provider', 'cloudflare-temp')) },
+      ],
+    },
+    {
+      title: '输出变量',
+      fields: [
+        { key: 'emailVariableName', label: '邮箱变量名', kind: 'variable-ref', placeholder: 'emailAddress', visible: configFieldVisibleEquals('mode', 'generate') },
+        { key: 'codeVariableName', label: '验证码变量名', kind: 'variable-ref', placeholder: 'emailCode', visible: configFieldVisibleEquals('mode', 'receive-code') },
+      ],
+    },
+  ],
   'wait-connections': [
     { title: '等待连接', fields: [{ key: 'timeout', label: 'Timeout', kind: 'number', min: 0 }, { key: 'specificFlow', label: '指定连接流', kind: 'boolean' }, { key: 'flowBlockId', label: 'Flow block ID', kind: 'text', visible: configFieldVisibleBool('specificFlow') }] },
   ],
@@ -1658,7 +1787,23 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
   ],
   forms: [
     { title: '查找元素', fields: selectorBaseFields },
-    { title: '表单动作', fields: [{ key: 'getValue', label: '获取表单值', kind: 'boolean' }, { key: 'type', label: '表单类型', kind: 'select', options: [{ value: 'text-field', label: '文本输入' }, { value: 'select', label: '下拉选择' }, { value: 'checkbox', label: '复选框' }, { value: 'radio', label: '单选框' }], visible: configFieldVisibleNotBool('getValue') }, { key: 'selected', label: '选中', kind: 'boolean', visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleIn('type', ['checkbox', 'radio'])) }, { key: 'value', label: '输入值', kind: 'textarea', rows: 3, span: 'full', visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleIn('type', ['text-field', 'select'])) }, { key: 'clearValue', label: '输入前清空', kind: 'boolean', visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleIn('type', ['text-field', 'select'])) }, { key: 'selectOptionBy', label: '下拉选择方式', kind: 'select', options: [{ value: 'value', label: '按 value' }, { value: 'text', label: '按文本' }, { value: 'first', label: '第一个选项' }, { value: 'last', label: '最后一个选项' }, { value: 'position', label: '按位置' }], visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleEquals('type', 'select')) }, { key: 'optionPosition', label: '选项位置', kind: 'text', visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleEquals('type', 'select'), configFieldVisibleIn('selectOptionBy', ['position', 'custom-position'])) }, { key: 'delay', label: '输入延迟毫秒', kind: 'number', min: 0, visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleEquals('type', 'text-field')) }] },
+    {
+      title: '表单动作',
+      fields: [
+        { key: 'getValue', label: '获取表单值', kind: 'boolean' },
+        { key: 'type', label: '表单类型', kind: 'select', options: [{ value: 'text-field', label: '文本输入' }, { value: 'select', label: '下拉选择' }, { value: 'checkbox', label: '复选框' }, { value: 'radio', label: '单选框' }], visible: configFieldVisibleNotBool('getValue') },
+        { key: 'selected', label: '选中', kind: 'boolean', visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleIn('type', ['checkbox', 'radio'])) },
+        { key: 'valueSource', label: '输入值来源', kind: 'select', options: formValueSourceOptions, visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleIn('type', ['text-field', 'select'])) },
+        { key: 'value', label: '输入值', kind: 'textarea', rows: 3, span: 'full', visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleIn('type', ['text-field', 'select']), configFieldVisibleEmptyOrEquals('valueSource', 'text')) },
+        { key: 'valueVariableName', label: '来源变量名', kind: 'variable-ref', visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleIn('type', ['text-field', 'select']), configFieldVisibleEquals('valueSource', 'variable')) },
+        { key: 'emailSessionKey', label: '邮箱会话 Key', kind: 'text', placeholder: '默认留空使用最近邮箱节点', visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleIn('type', ['text-field', 'select']), configFieldVisibleIn('valueSource', ['email-address', 'email-code'])) },
+        { key: 'splitValueAcrossElements', label: '逐字符填入多个输入框', kind: 'boolean', visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleEquals('type', 'text-field')) },
+        { key: 'clearValue', label: '输入前清空', kind: 'boolean', visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleIn('type', ['text-field', 'select'])) },
+        { key: 'selectOptionBy', label: '下拉选择方式', kind: 'select', options: [{ value: 'value', label: '按 value' }, { value: 'text', label: '按文本' }, { value: 'first', label: '第一个选项' }, { value: 'last', label: '最后一个选项' }, { value: 'position', label: '按位置' }], visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleEquals('type', 'select')) },
+        { key: 'optionPosition', label: '选项位置', kind: 'text', visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleEquals('type', 'select'), configFieldVisibleIn('selectOptionBy', ['position', 'custom-position'])) },
+        { key: 'delay', label: '输入延迟毫秒', kind: 'number', min: 0, visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleEquals('type', 'text-field')) },
+      ],
+    },
     { title: '保存结果', fields: saveTargetFields.map(field => ({ ...field, visible: field.visible ? configFieldsAll(configFieldVisibleBool('getValue'), field.visible) : configFieldVisibleBool('getValue') })) },
   ],
   'javascript-code': [
@@ -1784,6 +1929,7 @@ const automaBlockDefaults: Record<string, WorkflowNodeConfig> = {
   'blocks-group': { disableBlock: false, name: '', packageId: '', blocks: [] },
   'block-package': { disableBlock: false, name: '', packageId: '', blocks: [] },
   clipboard: { disableBlock: false, description: '', type: 'get', assignVariable: false, variableName: '', saveData: true, dataColumn: '', dataToCopy: '', copySource: 'text', sourceVariableName: '', sourceDataColumn: '', copySelectedText: false },
+  email: { disableBlock: false, description: '', mode: 'generate', provider: 'outlook-pool', checkMethod: 'auto', sessionKey: '', baseUrl: '', adminAuth: '', customAuth: '', poolStrategy: 'random', accountEmail: '', outlookAddressMode: 'account-email', aliasPrefix: 'trace', aliasRandomLength: 8, localPartPrefix: 'trace', domain: '', useRandomSubdomain: false, createPath: '/admin/new_address', createUrl: '', createMethod: 'POST', createHeaders: '{}', createBody: '{}', emailPath: 'email', sessionIdPath: 'sessionId', sender: '', subjectKeyword: '', codeRegex: '\\b([0-9]{4,8})\\b', timeoutMs: 120000, pollIntervalMs: 5000, ignoreEmailTimeBaseline: false, emailTimeBufferMs: 15000, receiveUrl: '', receiveMethod: 'GET', receiveHeaders: '{}', receiveBody: '{}', messagesPath: 'messages', codePath: '', lookupMode: 'address', mailLimit: 20, fetchDetails: true, detailLimit: 5, deleteAfterRead: false, emailVariableName: 'emailAddress', codeVariableName: 'emailCode' },
   'wait-connections': { disableBlock: false, description: '', timeout: 10000, specificFlow: false, flowBlockId: '' },
   notification: { disableBlock: false, description: '', message: '', iconUrl: '', imageUrl: '', title: 'Hello world!' },
   note: { disableBlock: false, note: '', drawing: false, width: 280, height: 168, color: 'white', fontSize: 'regular' },
@@ -1808,7 +1954,7 @@ const automaBlockDefaults: Record<string, WorkflowNodeConfig> = {
   'element-scroll': { disableBlock: false, description: '', scrollTarget: 'page', scrollStrategy: 'single', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, scrollY: 800, scrollX: 0, incX: false, incY: false, smooth: false, scrollIntoView: false, continuousScroll: false, scrollTimeout: 0, scrollWait: 500, maxIdleScrolls: 2, maxScrollSteps: 1000 },
   link: { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, disableMultiple: true, openInNewTab: false },
   'attribute-value': { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, attributeValue: '', attributeName: '', assignVariable: false, variableName: '', dataColumn: '', saveData: true, action: 'get', addExtraRow: false, extraRowValue: '', extraRowDataColumn: '' },
-  forms: { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, selected: true, clearValue: true, getValue: false, saveData: false, dataColumn: '', selectOptionBy: 'value', optionPosition: '1', assignVariable: false, variableName: '', type: 'text-field', value: '', delay: 0, events: [] },
+  forms: { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, selected: true, clearValue: true, getValue: false, saveData: false, dataColumn: '', selectOptionBy: 'value', optionPosition: '1', assignVariable: false, variableName: '', type: 'text-field', value: '', valueSource: 'text', valueVariableName: '', emailSessionKey: '', splitValueAcrossElements: false, delay: 0, events: [] },
   'javascript-code': { disableBlock: false, description: '', timeout: 20000, context: 'website', code: 'console.log("Hello world!");\nautomaNextBlock()', preloadScripts: [], everyNewTab: false, runBeforeLoad: false },
   'trigger-event': { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: 'html', markEl: false, multiple: false, eventName: '', eventType: '', eventParams: { bubbles: true, cancelable: false } },
   'switch-to': { disableBlock: false, findBy: 'cssSelector', selector: '', windowType: 'main-window' },
@@ -1843,6 +1989,7 @@ const blockTemplates: BlockTemplate[] = [
   defineBlock('blocks-group', '模块组', '通用', Blocks, '分组复用多个模块', { groupName: '' }),
   defineBlock('block-package', '节点包', '通用', Package, '引用包页面保存的节点包或模块组', { packageId: '' }),
   defineBlock('clipboard', '剪切板', '通用', ClipboardIcon, '读取或写入剪切板文本', { action: 'get', text: '' }),
+  defineBlock('email', '邮箱', '通用', Mail, '生成邮箱或等待验证码，并输出给后续表单节点使用', { mode: 'generate', provider: 'outlook-pool' }),
   defineBlock('wait-connections', '等待连接', '通用', ArrowLeftRight, '等待所有连接到达后继续', { timeout: '10000', specificFlow: 'false' }),
   defineBlock('notification', '通知', '通用', Bell, '显示系统通知', { title: 'Hello world!', message: '' }),
   defineBlock('note', '注释', '通用', MessageSquare, '在画布上记录说明', { note: '', color: 'white' }),
@@ -15064,6 +15211,14 @@ function SettingsPanel({
       toast.error('请选择下载保存目录')
       return
     }
+    if (!isValidJSONText(settings.emailAccountPoolJson)) {
+      toast.error('Hotmail / Outlook 账号池 JSON 格式不正确')
+      return
+    }
+    if (!isValidJSONText(settings.cloudflareTempEmailJson)) {
+      toast.error('Cloudflare Temp Email API JSON 格式不正确')
+      return
+    }
     setSaving(true)
     try {
       const saved = await saveRpaDesignerSettings(workflowId, settings)
@@ -15153,8 +15308,333 @@ function SettingsPanel({
           </FormItem>
         </div>
       </div>
+
+      <div className="rounded-lg border border-[var(--color-border-muted)]">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-border-muted)] px-4 py-3">
+          <div>
+            <div className="text-sm font-semibold text-[var(--color-text-primary)]">邮箱服务设置</div>
+            <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">邮箱节点会优先读取这里的账号池和 API 配置；节点里填写的 URL / Headers 可覆盖这里的默认值。</div>
+          </div>
+          <Button size="sm" onClick={saveSettings} loading={saving || loading}>
+            {saving || loading ? null : <Save className="h-3.5 w-3.5" />}
+            保存设置
+          </Button>
+        </div>
+        <div className="grid gap-4 p-4 lg:grid-cols-2">
+          <FormItem label="Hotmail / Outlook 账号池" hint="可添加账号、批量导入，并测试 API 网关、Graph、Outlook REST 或 IMAP 查信是否可用。">
+            <EmailAccountPoolEditor value={settings.emailAccountPoolJson} onChange={value => updateSetting('emailAccountPoolJson', value)} />
+          </FormItem>
+          <FormItem label="Cloudflare Temp Email / 自定义 API JSON" hint="Cloudflare 预设会自动调用 /admin/new_address、/admin/mails 和邮件详情；自定义服务仍可配置 createUrl、receiveUrl、headers、JSON 路径。">
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              <Button type="button" size="sm" variant="secondary" onClick={() => updateSetting('cloudflareTempEmailJson', cloudflareTempEmailPresetJson)}>
+                <Mail className="h-3.5 w-3.5" />
+                套用 Cloudflare 预设
+              </Button>
+              <Button type="button" size="sm" variant="ghost" onClick={() => updateSetting('cloudflareTempEmailJson', designerSettingsDefaults.cloudflareTempEmailJson)}>
+                <RefreshCw className="h-3.5 w-3.5" />
+                重置模板
+              </Button>
+            </div>
+            <Textarea
+              rows={10}
+              value={settings.cloudflareTempEmailJson}
+              onChange={event => updateSetting('cloudflareTempEmailJson', event.target.value)}
+              placeholder={cloudflareTempEmailPresetJson}
+            />
+            <EmailServiceConfigTester value={settings.cloudflareTempEmailJson} />
+          </FormItem>
+        </div>
+      </div>
     </div>
   )
+}
+
+function EmailServiceConfigTester({ value }: { value: string }) {
+  const [testing, setTesting] = useState(false)
+  const [message, setMessage] = useState('')
+
+  async function testService() {
+    let parsed: Record<string, unknown>
+    try {
+      parsed = JSON.parse(value || '{}') as Record<string, unknown>
+    } catch (_) {
+      setMessage('JSON 格式不正确，无法测试')
+      return
+    }
+    setTesting(true)
+    setMessage('正在测试邮箱 API 服务...')
+    try {
+      const result = await testRpaDesignerEmailService(parsed)
+      const emailText = result.email ? `，邮箱：${result.email}` : ''
+      const sessionText = result.sessionId ? `，Session：${result.sessionId}` : ''
+      setMessage(`${result.ok ? '测试通过' : '测试失败'}：${result.message || result.method}${emailText}${sessionText}`)
+    } catch (error) {
+      setMessage(errorToMessage(error, '测试邮箱 API 服务失败'))
+    } finally {
+      setTesting(false)
+    }
+  }
+
+  return (
+    <div className="mt-2 space-y-2">
+      <Button type="button" size="sm" variant="secondary" onClick={() => void testService()} loading={testing}>
+        {testing ? null : <CheckCircle2 className="h-3.5 w-3.5" />}
+        测试邮箱 API 服务
+      </Button>
+      {message ? <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs text-[var(--color-text-muted)]">{message}</div> : null}
+    </div>
+  )
+}
+
+function EmailAccountPoolEditor({
+  value,
+  onChange,
+}: {
+  value: string
+  onChange: (value: string) => void
+}) {
+  const accounts = useMemo(() => parseEmailAccountPool(value), [value])
+  const [batchText, setBatchText] = useState('')
+  const [checkMessage, setCheckMessage] = useState('')
+  const [testing, setTesting] = useState(false)
+
+  function commit(next: EmailAccountDraft[]) {
+    onChange(JSON.stringify(next, null, 2))
+    setCheckMessage('')
+  }
+
+  function updateAccount(index: number, patch: Partial<EmailAccountDraft>) {
+    commit(accounts.map((account, currentIndex) => currentIndex === index ? { ...account, ...patch } : account))
+  }
+
+  function addAccount() {
+    commit([
+      ...accounts,
+      {
+        id: `mail-${Date.now()}`,
+        email: '',
+        password: '',
+        appPassword: '',
+        enabled: true,
+        checkMethod: 'auto',
+        imapHost: 'outlook.office365.com',
+        imapPort: '993',
+        receiveUrl: '',
+        graphAccessToken: '',
+        graphRefreshToken: '',
+        graphClientId: '',
+        graphClientSecret: '',
+        graphTenantId: 'common',
+        outlookAccessToken: '',
+        outlookRefreshToken: '',
+        outlookClientId: '',
+        outlookClientSecret: '',
+        outlookTenantId: 'common',
+        outlookBaseUrl: '',
+        outlookMessagesUrl: '',
+        outlookScope: '',
+      },
+    ])
+  }
+
+  function importBatch() {
+    const imported = batchText
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(Boolean)
+      .map((line, index) => parseEmailAccountImportLine(line, index))
+      .filter((account): account is EmailAccountDraft => Boolean(account?.email && looksLikeEmailAddress(account.email)))
+    if (imported.length === 0) {
+      setCheckMessage('没有识别到可导入账号；支持 email----password、email----password----clientId----refreshToken、email,password、email password。')
+      return
+    }
+    commit([...accounts, ...imported])
+    setBatchText('')
+    setCheckMessage(`已导入 ${imported.length} 个账号`)
+  }
+
+  async function checkAccounts() {
+    if (accounts.length === 0) {
+      setCheckMessage('账号池为空')
+      return
+    }
+    const enabledAccounts = accounts.filter(account => account.enabled)
+    if (enabledAccounts.length === 0) {
+      setCheckMessage('没有启用的账号')
+      return
+    }
+    const invalid = enabledAccounts.filter(account => {
+      const hasGraphAuth = Boolean(account.graphAccessToken || (account.graphRefreshToken && account.graphClientId))
+      const hasOutlookAuth = Boolean(account.outlookAccessToken || (account.outlookRefreshToken && account.outlookClientId))
+      return !account.email.includes('@') || (!account.password && !account.appPassword && !account.receiveUrl && !hasGraphAuth && !hasOutlookAuth)
+    })
+    if (invalid.length > 0) {
+      setCheckMessage(`${invalid.length} 个账号缺少邮箱格式或密码/API/Graph/Outlook REST 授权信息`)
+      return
+    }
+    setTesting(true)
+    setCheckMessage('正在测试邮箱账号，请稍候...')
+    try {
+      const results = []
+      for (const account of enabledAccounts) {
+        results.push(await testRpaDesignerEmailAccount({ ...account }))
+      }
+      const okCount = results.filter(result => result.ok).length
+      const failed = results.filter(result => !result.ok)
+      if (failed.length === 0) {
+        setCheckMessage(`测试通过：${okCount}/${results.length} 个账号可用`)
+      } else {
+        setCheckMessage(`测试完成：${okCount}/${results.length} 个账号可用；失败：${failed.map(result => `${result.email || '未知账号'}：${result.message || '不可用'}`).join('；')}`)
+      }
+    } catch (error) {
+      setCheckMessage(errorToMessage(error, '测试邮箱账号失败'))
+    } finally {
+      setTesting(false)
+    }
+  }
+
+  return (
+    <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" size="sm" variant="secondary" onClick={addAccount}>
+          <Plus className="h-3.5 w-3.5" />
+          添加账号
+        </Button>
+        <Button type="button" size="sm" variant="ghost" onClick={() => void checkAccounts()} loading={testing}>
+          {testing ? null : <CheckCircle2 className="h-3.5 w-3.5" />}
+          测试可用性
+        </Button>
+        <Badge variant={accounts.length > 0 ? 'success' : 'warning'}>{accounts.length} 个账号</Badge>
+      </div>
+
+      <div className="max-h-80 space-y-2 overflow-auto pr-1">
+        {accounts.length === 0 ? (
+          <div className="rounded-md border border-dashed border-[var(--color-border-muted)] px-3 py-6 text-center text-xs text-[var(--color-text-muted)]">暂无账号，可添加单个账号或批量导入。</div>
+        ) : accounts.map((account, index) => (
+          <div key={`${account.id || account.email || index}-${index}`} className="grid gap-2 rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-2 md:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)_minmax(0,1fr)_72px]">
+            <Input value={account.email} onChange={event => updateAccount(index, { email: event.target.value })} placeholder="邮箱地址" />
+            <Input value={account.appPassword || account.password} onChange={event => updateAccount(index, { appPassword: event.target.value })} placeholder="密码 / App Password" type="password" />
+            <Input value={account.receiveUrl} onChange={event => updateAccount(index, { receiveUrl: event.target.value })} placeholder="收信 API URL（可选）" />
+            <Button type="button" size="sm" variant="ghost" className="h-9" onClick={() => commit(accounts.filter((_, currentIndex) => currentIndex !== index))}>
+              <Trash2 className="h-3.5 w-3.5" />
+              删除
+            </Button>
+            <div className="grid gap-2 md:col-span-4 md:grid-cols-[140px_minmax(0,1fr)_90px_110px]">
+              <Select value={account.checkMethod || 'auto'} onChange={event => updateAccount(index, { checkMethod: event.target.value })} options={emailCheckMethodOptions} />
+              <Input value={account.imapHost} onChange={event => updateAccount(index, { imapHost: event.target.value })} placeholder="IMAP Host" />
+              <Input value={account.imapPort} onChange={event => updateAccount(index, { imapPort: event.target.value })} placeholder="993" />
+              <Select value={account.enabled ? 'true' : 'false'} onChange={event => updateAccount(index, { enabled: event.target.value === 'true' })} options={[{ value: 'true', label: '启用' }, { value: 'false', label: '禁用' }]} />
+            </div>
+            <div className="md:col-span-4 text-[11px] font-medium text-[var(--color-text-muted)]">Microsoft Graph</div>
+            <div className="grid gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+              <Input value={account.graphAccessToken} onChange={event => updateAccount(index, { graphAccessToken: event.target.value })} placeholder="Graph Access Token（可选）" type="password" />
+              <Input value={account.graphRefreshToken} onChange={event => updateAccount(index, { graphRefreshToken: event.target.value })} placeholder="Graph Refresh Token（可选）" type="password" />
+            </div>
+            <div className="grid gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_120px]">
+              <Input value={account.graphClientId} onChange={event => updateAccount(index, { graphClientId: event.target.value })} placeholder="Graph Client ID" />
+              <Input value={account.graphClientSecret} onChange={event => updateAccount(index, { graphClientSecret: event.target.value })} placeholder="Graph Client Secret（可选）" type="password" />
+              <Input value={account.graphTenantId} onChange={event => updateAccount(index, { graphTenantId: event.target.value })} placeholder="common" />
+            </div>
+            <div className="md:col-span-4 text-[11px] font-medium text-[var(--color-text-muted)]">Outlook REST</div>
+            <div className="grid gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+              <Input value={account.outlookAccessToken} onChange={event => updateAccount(index, { outlookAccessToken: event.target.value })} placeholder="Outlook Access Token（可选）" type="password" />
+              <Input value={account.outlookRefreshToken} onChange={event => updateAccount(index, { outlookRefreshToken: event.target.value })} placeholder="Outlook Refresh Token（可选）" type="password" />
+            </div>
+            <div className="grid gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_120px]">
+              <Input value={account.outlookClientId} onChange={event => updateAccount(index, { outlookClientId: event.target.value })} placeholder="Outlook Client ID" />
+              <Input value={account.outlookClientSecret} onChange={event => updateAccount(index, { outlookClientSecret: event.target.value })} placeholder="Outlook Client Secret（可选）" type="password" />
+              <Input value={account.outlookTenantId} onChange={event => updateAccount(index, { outlookTenantId: event.target.value })} placeholder="common" />
+            </div>
+            <div className="grid gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+              <Input value={account.outlookBaseUrl} onChange={event => updateAccount(index, { outlookBaseUrl: event.target.value })} placeholder="Outlook API Base URL（默认 https://outlook.office.com/api/v2.0）" />
+              <Input value={account.outlookMessagesUrl} onChange={event => updateAccount(index, { outlookMessagesUrl: event.target.value })} placeholder="Messages URL 覆盖（可选）" />
+            </div>
+            <div className="grid gap-2 md:col-span-4">
+              <Input value={account.outlookScope} onChange={event => updateAccount(index, { outlookScope: event.target.value })} placeholder="Outlook Token Scope（可选；留空兼容 GuJumpgate Outlook transport）" />
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="grid gap-2 md:grid-cols-[minmax(0,1fr)_96px]">
+        <Textarea rows={3} value={batchText} onChange={event => setBatchText(event.target.value)} placeholder="批量导入：email----password 或 email----password----clientId----refreshToken；如第五段为 outlook 则写入 Outlook REST。也支持 email,password / email password" />
+        <Button type="button" size="sm" variant="secondary" className="h-full min-h-20" onClick={importBatch}>
+          <UploadCloud className="h-3.5 w-3.5" />
+          批量导入
+        </Button>
+      </div>
+
+      {checkMessage ? <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs text-[var(--color-text-muted)]">{checkMessage}</div> : null}
+    </div>
+  )
+}
+
+function parseEmailAccountImportLine(line: string, index: number): EmailAccountDraft | null {
+  const source = line.replace(/^\uFEFF/, '').trim()
+  if (!source || isEmailAccountImportHeader(source)) return null
+  const parts = source.includes('----')
+    ? source.split('----').map(part => part.trim())
+    : source.split(/[,\t| ]+/).map(part => part.trim())
+  const email = parts[0] || ''
+  if (!looksLikeEmailAddress(email)) return null
+  const password = parts[1] || ''
+  const clientId = parts[2] || ''
+  const refreshToken = parts[3] || ''
+  const checkMethod = normalizeEmailCheckMethod(parts[4])
+  const useOutlookREST = checkMethod === 'outlook'
+  return {
+    id: `mail-import-${Date.now()}-${index}`,
+    email,
+    password,
+    appPassword: '',
+    enabled: true,
+    checkMethod,
+    imapHost: 'outlook.office365.com',
+    imapPort: '993',
+    receiveUrl: '',
+    graphAccessToken: '',
+    graphRefreshToken: useOutlookREST ? '' : refreshToken,
+    graphClientId: useOutlookREST ? '' : clientId,
+    graphClientSecret: '',
+    graphTenantId: 'common',
+    outlookAccessToken: '',
+    outlookRefreshToken: useOutlookREST ? refreshToken : '',
+    outlookClientId: useOutlookREST ? clientId : '',
+    outlookClientSecret: '',
+    outlookTenantId: 'common',
+    outlookBaseUrl: '',
+    outlookMessagesUrl: '',
+    outlookScope: '',
+  }
+}
+
+function normalizeEmailCheckMethod(value: unknown): string {
+  const text = stringFromUnknown(value).toLowerCase().trim()
+  if (['outlook', 'outlook-rest', 'outlook-api', 'outlook-rest-api', 'microsoft-outlook', 'outlook.com'].includes(text)) return 'outlook'
+  if (['graph', 'microsoft-graph'].includes(text)) return 'graph'
+  if (['api', 'imap', 'auto'].includes(text)) return text
+  return 'auto'
+}
+
+function looksLikeEmailAddress(value: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim())
+}
+
+function isEmailAccountImportHeader(value: string): boolean {
+  const normalized = value
+    .replace(/^\uFEFF/, '')
+    .toLowerCase()
+    .replace(/\s+/g, '')
+    .replace(/[_-]/g, '')
+  const parts = normalized.includes('----')
+    ? normalized.split('----')
+    : normalized.split(/[,\t|]+/)
+  const first = parts[0] || normalized
+  if (['账号', '邮箱', '邮箱账号', '邮件账号', 'email', 'mail', 'account', 'username'].includes(first)) {
+    return true
+  }
+  return /^账号[-—]*密码[-—]*(id|clientid)?[-—]*(token|refreshtoken)?$/i.test(normalized) ||
+    /^email[-—]*password[-—]*(id|clientid)?[-—]*(token|refreshtoken)?$/i.test(normalized)
 }
 
 function WorkflowCreateModal({
@@ -17692,9 +18172,13 @@ function SelectorFormsPanel({
   const inferredType = selectorFormControlType(result, selectorFormControlTypeFromConfig(selectedNode.config.type))
   const [action, setAction] = useState<SelectorFormAction>(configToBool(selectedNode.config.getValue) ? 'get' : 'set')
   const [formType, setFormType] = useState<SelectorFormControlType>(selectorFormControlTypeFromConfig(selectedNode.config.type) || inferredType)
+  const [valueSource, setValueSource] = useState(stringFromUnknown(selectedNode.config.valueSource) || 'text')
   const [value, setValue] = useState(stringFromUnknown(selectedNode.config.value))
+  const [valueVariableName, setValueVariableName] = useState(stringFromUnknown(selectedNode.config.valueVariableName))
+  const [emailSessionKey, setEmailSessionKey] = useState(stringFromUnknown(selectedNode.config.emailSessionKey))
   const [selected, setSelected] = useState(configToBool(selectedNode.config.selected))
   const [clearValue, setClearValue] = useState(selectedNode.config.clearValue === undefined ? true : configToBool(selectedNode.config.clearValue))
+  const [splitValueAcrossElements, setSplitValueAcrossElements] = useState(configToBool(selectedNode.config.splitValueAcrossElements))
   const [selectOptionBy, setSelectOptionBy] = useState(normalizeFormSelectOptionBy(selectedNode.config.selectOptionBy))
   const [optionPosition, setOptionPosition] = useState(stringFromUnknown(selectedNode.config.optionPosition) || '1')
   const formOptions = selectorFormOptions(formMeta)
@@ -17711,9 +18195,13 @@ function SelectorFormsPanel({
     const nextType = selectorFormControlType(result, selectorFormControlTypeFromConfig(selectedNode.config.type))
     setFormType(selectorFormControlTypeFromConfig(selectedNode.config.type) || nextType)
     setAction(configToBool(selectedNode.config.getValue) ? 'get' : 'set')
+    setValueSource(stringFromUnknown(selectedNode.config.valueSource) || 'text')
     setValue(stringFromUnknown(selectedNode.config.value) || selectorFormSuggestedValue(formMeta))
+    setValueVariableName(stringFromUnknown(selectedNode.config.valueVariableName))
+    setEmailSessionKey(stringFromUnknown(selectedNode.config.emailSessionKey))
     setSelected(selectedNode.config.selected === undefined ? selectorFormChecked(formMeta) : configToBool(selectedNode.config.selected))
     setClearValue(selectedNode.config.clearValue === undefined ? true : configToBool(selectedNode.config.clearValue))
+    setSplitValueAcrossElements(configToBool(selectedNode.config.splitValueAcrossElements))
     setSelectOptionBy(normalizeFormSelectOptionBy(selectedNode.config.selectOptionBy))
     setOptionPosition(stringFromUnknown(selectedNode.config.optionPosition) || '1')
   }, [result?.cssSelector, result?.xpath, selectedNode.id])
@@ -17721,9 +18209,13 @@ function SelectorFormsPanel({
   const applyPatch: WorkflowNodeConfig = {
     formAction: action,
     type: formType,
+    valueSource,
     value,
+    valueVariableName,
+    emailSessionKey,
     selected,
     clearValue,
+    splitValueAcrossElements,
     selectOptionBy,
     optionPosition,
   }
@@ -17815,6 +18307,9 @@ function SelectorFormsPanel({
           ) : formType === 'select' ? (
             <div className="space-y-3">
               <div className="grid gap-3 md:grid-cols-2">
+                <FormItem label="输入值来源">
+                  <Select value={valueSource} onChange={event => setValueSource(event.target.value)} options={formValueSourceOptions} />
+                </FormItem>
                 <FormItem label="选择方式">
                   <Select
                     value={selectOptionBy}
@@ -17832,7 +18327,7 @@ function SelectorFormsPanel({
                   <FormItem label="选项位置">
                     <Input value={optionPosition} onChange={event => setOptionPosition(event.target.value)} placeholder="从 1 开始" />
                   </FormItem>
-                ) : selectOptionBy === 'first' || selectOptionBy === 'last' ? null : (
+                ) : selectOptionBy === 'first' || selectOptionBy === 'last' || valueSource !== 'text' ? null : (
                   <FormItem label={selectOptionBy === 'text' ? '目标文本' : '目标 value'}>
                     {valueSelectOptions.length > 0 ? (
                       <Select value={value} onChange={event => setValue(event.target.value)} options={valueSelectOptions} />
@@ -17842,6 +18337,15 @@ function SelectorFormsPanel({
                   </FormItem>
                 )}
               </div>
+              {valueSource === 'variable' ? (
+                <FormItem label="来源变量名">
+                  <Input value={valueVariableName} onChange={event => setValueVariableName(event.target.value)} placeholder="变量名" />
+                </FormItem>
+              ) : valueSource === 'email-address' || valueSource === 'email-code' ? (
+                <FormItem label="邮箱会话 Key">
+                  <Input value={emailSessionKey} onChange={event => setEmailSessionKey(event.target.value)} placeholder="默认留空使用最近邮箱节点" />
+                </FormItem>
+              ) : null}
               <div className="max-h-40 overflow-auto rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-2 text-xs">
                 {formOptions.length === 0 ? (
                   <div className="px-1 py-2 text-[var(--color-text-muted)]">当前拾取结果没有 select 选项预览。</div>
@@ -17860,8 +18364,24 @@ function SelectorFormsPanel({
             </div>
           ) : (
             <div className="space-y-3">
-              <FormItem label="输入值">
-                <Textarea rows={4} value={value} onChange={event => setValue(event.target.value)} placeholder="要写入表单的文本，支持变量表达式" />
+              <FormItem label="输入值来源">
+                <Select value={valueSource} onChange={event => setValueSource(event.target.value)} options={formValueSourceOptions} />
+              </FormItem>
+              {valueSource === 'variable' ? (
+                <FormItem label="来源变量名">
+                  <Input value={valueVariableName} onChange={event => setValueVariableName(event.target.value)} placeholder="变量名" />
+                </FormItem>
+              ) : valueSource === 'email-address' || valueSource === 'email-code' ? (
+                <FormItem label="邮箱会话 Key">
+                  <Input value={emailSessionKey} onChange={event => setEmailSessionKey(event.target.value)} placeholder="默认留空使用最近邮箱节点" />
+                </FormItem>
+              ) : (
+                <FormItem label="输入值">
+                  <Textarea rows={4} value={value} onChange={event => setValue(event.target.value)} placeholder="要写入表单的文本，支持变量表达式" />
+                </FormItem>
+              )}
+              <FormItem label="逐字符填入多个输入框">
+                <Select value={splitValueAcrossElements ? 'true' : 'false'} onChange={event => setSplitValueAcrossElements(event.target.value === 'true')} options={booleanOptions} />
               </FormItem>
               <FormItem label="输入前清空">
                 <Select value={clearValue ? 'true' : 'false'} onChange={event => setClearValue(event.target.value === 'true')} options={booleanOptions} />
@@ -20805,6 +21325,73 @@ function normalizeDesignerSettingsForm(value: Record<string, unknown> | undefine
     importConflictMode: optionValue(record.importConflictMode, importConflictModeOptions, designerSettingsDefaults.importConflictMode),
     logRetention: clampNumber(numberFromUnknown(record.logRetention, designerSettingsDefaults.logRetention), 1, 500),
     storageVersionRetention: clampNumber(numberFromUnknown(record.storageVersionRetention, designerSettingsDefaults.storageVersionRetention), 1, 200),
+    emailAccountPoolJson: designerSettingsJSONString(record.emailAccountPoolJson ?? record.emailAccountPool ?? record.emailAccounts, designerSettingsDefaults.emailAccountPoolJson),
+    cloudflareTempEmailJson: designerSettingsJSONString(record.cloudflareTempEmailJson ?? record.cloudflareTempEmail ?? record.emailApi, designerSettingsDefaults.cloudflareTempEmailJson),
+  }
+}
+
+function designerSettingsJSONString(value: unknown, fallback: string): string {
+  if (typeof value === 'string') return value.trim() || fallback
+  if (value === undefined || value === null) return fallback
+  try {
+    return JSON.stringify(value, null, 2)
+  } catch (_) {
+    return fallback
+  }
+}
+
+function isValidJSONText(value: string): boolean {
+  const text = value.trim()
+  if (!text) return true
+  try {
+    JSON.parse(text)
+    return true
+  } catch (_) {
+    return false
+  }
+}
+
+function parseEmailAccountPool(value: string): EmailAccountDraft[] {
+  try {
+    const parsed = JSON.parse(value || '[]')
+    if (!Array.isArray(parsed)) return []
+    return parsed.map((item, index) => {
+      const record = item && typeof item === 'object' ? item as Record<string, unknown> : {}
+      const email = stringFromUnknown(record.email) || stringFromUnknown(record.address) || stringFromUnknown(record.username)
+      const checkMethod = normalizeEmailCheckMethod(stringFromUnknown(record.checkMethod) || stringFromUnknown(record.mailCheckMethod) || stringFromUnknown(record.receiveMethodType))
+      const genericAccessToken = stringFromUnknown(record.accessToken) || stringFromUnknown(record.token)
+      const genericRefreshToken = stringFromUnknown(record.refreshToken)
+      const genericClientId = stringFromUnknown(record.clientId)
+      const genericClientSecret = stringFromUnknown(record.clientSecret)
+      const genericTenantId = stringFromUnknown(record.tenantId)
+      return {
+        ...record,
+        id: stringFromUnknown(record.id) || stringFromUnknown(record.accountId) || `mail-${index}`,
+        email,
+        password: stringFromUnknown(record.password),
+        appPassword: stringFromUnknown(record.appPassword),
+        enabled: record.enabled === undefined ? !configToBool(record.disabled) : configToBool(record.enabled),
+        checkMethod,
+        imapHost: stringFromUnknown(record.imapHost) || 'outlook.office365.com',
+        imapPort: stringFromUnknown(record.imapPort) || '993',
+        receiveUrl: stringFromUnknown(record.receiveUrl) || stringFromUnknown(record.receiveApiUrl),
+        graphAccessToken: stringFromUnknown(record.graphAccessToken) || (checkMethod !== 'outlook' ? genericAccessToken : ''),
+        graphRefreshToken: stringFromUnknown(record.graphRefreshToken) || (checkMethod !== 'outlook' ? genericRefreshToken : ''),
+        graphClientId: stringFromUnknown(record.graphClientId) || (checkMethod !== 'outlook' ? genericClientId : ''),
+        graphClientSecret: stringFromUnknown(record.graphClientSecret) || (checkMethod !== 'outlook' ? genericClientSecret : ''),
+        graphTenantId: stringFromUnknown(record.graphTenantId) || (checkMethod !== 'outlook' ? genericTenantId : '') || 'common',
+        outlookAccessToken: stringFromUnknown(record.outlookAccessToken) || stringFromUnknown(record.outlookToken) || (checkMethod === 'outlook' ? genericAccessToken : ''),
+        outlookRefreshToken: stringFromUnknown(record.outlookRefreshToken) || (checkMethod === 'outlook' ? genericRefreshToken : ''),
+        outlookClientId: stringFromUnknown(record.outlookClientId) || (checkMethod === 'outlook' ? genericClientId : ''),
+        outlookClientSecret: stringFromUnknown(record.outlookClientSecret) || (checkMethod === 'outlook' ? genericClientSecret : ''),
+        outlookTenantId: stringFromUnknown(record.outlookTenantId) || (checkMethod === 'outlook' ? genericTenantId : '') || 'common',
+        outlookBaseUrl: stringFromUnknown(record.outlookBaseUrl) || stringFromUnknown(record.outlookApiBaseUrl),
+        outlookMessagesUrl: stringFromUnknown(record.outlookMessagesUrl) || stringFromUnknown(record.messagesUrl),
+        outlookScope: stringFromUnknown(record.outlookScope) || stringFromUnknown(record.outlookTokenScope),
+      }
+    })
+  } catch (_) {
+    return []
   }
 }
 

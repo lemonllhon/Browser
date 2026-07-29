@@ -43,6 +43,7 @@ type PreviewProbeItem = { proxyId: string; proxyConfig: string }
 
 const PREVIEW_PROBE_CHUNK_SIZE = 100
 const IP_HEALTH_CELL_CLASS = 'flex h-11 w-[220px] min-w-[220px] max-w-[220px] items-center gap-2 overflow-hidden'
+const IP_HEALTH_INFO_CLASS = 'w-[120px] min-w-[120px] max-w-[120px] shrink-0 overflow-hidden'
 
 async function runPreviewProbeInChunks<T>(items: PreviewProbeItem[], run: (chunk: PreviewProbeItem[]) => Promise<T[]>): Promise<T[]> {
   const results: T[] = []
@@ -925,7 +926,9 @@ export function ProxyPoolPage() {
     if (!result.ok) {
       return (
         <div className={IP_HEALTH_CELL_CLASS}>
-          <span className="text-xs text-red-500 truncate max-w-[120px]" title={result.error || '检测失败'}>失败</span>
+          <div className={IP_HEALTH_INFO_CLASS}>
+            <span className="text-xs text-red-500 truncate" title={result.error || '检测失败'}>失败</span>
+          </div>
           <Button size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); openIPHealthDetail(record.proxyId) }}>原始</Button>
         </div>
       )
@@ -933,12 +936,13 @@ export function ProxyPoolPage() {
 
     const ipType = proxyHealthIPTypeLabel(result)
     const countryCode = proxyHealthCountryCode(result) || '-'
+    const compactHealth = `${ipType} · ${result.fraudScore} · ${countryCode}`
     return (
       <div className={IP_HEALTH_CELL_CLASS}>
-        <div className="min-w-0 shrink overflow-hidden">
-          <div className="text-xs text-[var(--color-text-primary)] truncate">{result.ip || '-'}</div>
-          <div className="text-[11px] text-[var(--color-text-muted)] truncate">
-            {`${ipType} · ${result.fraudScore} · ${countryCode}`}
+        <div className={IP_HEALTH_INFO_CLASS}>
+          <div className="text-xs text-[var(--color-text-primary)] truncate" title={result.ip || '-'}>{result.ip || '-'}</div>
+          <div className="text-[11px] text-[var(--color-text-muted)] truncate" title={compactHealth}>
+            {compactHealth}
           </div>
         </div>
         <Button size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); openIPHealthDetail(record.proxyId) }}>原始</Button>
@@ -976,7 +980,9 @@ export function ProxyPoolPage() {
     if (!result.ok) {
       return (
         <div className={IP_HEALTH_CELL_CLASS}>
-          <span className="text-xs text-red-500 truncate max-w-[120px]" title={result.error || '检测失败'}>失败</span>
+          <div className={IP_HEALTH_INFO_CLASS}>
+            <span className="text-xs text-red-500 truncate" title={result.error || '检测失败'}>失败</span>
+          </div>
           <Button size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); openPreviewIPHealthDetail(record.proxyId) }}>原始</Button>
         </div>
       )
@@ -984,12 +990,13 @@ export function ProxyPoolPage() {
 
     const ipType = proxyHealthIPTypeLabel(result)
     const countryCode = proxyHealthCountryCode(result) || '-'
+    const compactHealth = `${ipType} · ${result.fraudScore} · ${countryCode}`
     return (
       <div className={IP_HEALTH_CELL_CLASS}>
-        <div className="min-w-0 shrink overflow-hidden">
-          <div className="text-xs text-[var(--color-text-primary)] truncate">{result.ip || '-'}</div>
-          <div className="text-[11px] text-[var(--color-text-muted)] truncate">
-            {`${ipType} · ${result.fraudScore} · ${countryCode}`}
+        <div className={IP_HEALTH_INFO_CLASS}>
+          <div className="text-xs text-[var(--color-text-primary)] truncate" title={result.ip || '-'}>{result.ip || '-'}</div>
+          <div className="text-[11px] text-[var(--color-text-muted)] truncate" title={compactHealth}>
+            {compactHealth}
           </div>
         </div>
         <Button size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); openPreviewIPHealthDetail(record.proxyId) }}>原始</Button>

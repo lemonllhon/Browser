@@ -29,6 +29,8 @@ const (
 	MethodRpaDesignerStorageVersionPrune    = "trace.rpa.DesignerStorageVersionPrune"
 	MethodRpaDesignerSettingsGet            = "trace.rpa.DesignerSettingsGet"
 	MethodRpaDesignerSettingsSave           = "trace.rpa.DesignerSettingsSave"
+	MethodRpaDesignerEmailAccountTest       = "trace.rpa.DesignerEmailAccountTest"
+	MethodRpaDesignerEmailServiceTest       = "trace.rpa.DesignerEmailServiceTest"
 	MethodRpaDesignerPackageList            = "trace.rpa.DesignerPackageList"
 	MethodRpaDesignerPackageSave            = "trace.rpa.DesignerPackageSave"
 	MethodRpaDesignerPackageCopy            = "trace.rpa.DesignerPackageCopy"
@@ -134,6 +136,14 @@ type RpaDesignerSettingsGetRequest struct {
 type RpaDesignerSettingsSaveRequest struct {
 	WorkflowID   string
 	SettingsJSON string
+}
+
+type RpaDesignerEmailAccountTestRequest struct {
+	AccountJSON string
+}
+
+type RpaDesignerEmailServiceTestRequest struct {
+	ServiceJSON string
 }
 
 type RpaDesignerPackageListRequest struct {
@@ -748,6 +758,54 @@ func DecodeRpaDesignerSettingsSaveRequest(payload []byte) (RpaDesignerSettingsSa
 	})
 	if err != nil {
 		return RpaDesignerSettingsSaveRequest{}, fmt.Errorf("decode rpa designer settings save request: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaDesignerEmailAccountTestRequest(message RpaDesignerEmailAccountTestRequest) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.AccountJSON)
+	return out
+}
+
+func DecodeRpaDesignerEmailAccountTestRequest(payload []byte) (RpaDesignerEmailAccountTestRequest, error) {
+	var result RpaDesignerEmailAccountTestRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.AccountJSON = text
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaDesignerEmailAccountTestRequest{}, fmt.Errorf("decode rpa designer email account test request: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaDesignerEmailServiceTestRequest(message RpaDesignerEmailServiceTestRequest) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.ServiceJSON)
+	return out
+}
+
+func DecodeRpaDesignerEmailServiceTestRequest(payload []byte) (RpaDesignerEmailServiceTestRequest, error) {
+	var result RpaDesignerEmailServiceTestRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.ServiceJSON = text
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaDesignerEmailServiceTestRequest{}, fmt.Errorf("decode rpa designer email service test request: %w", err)
 	}
 	return result, nil
 }
