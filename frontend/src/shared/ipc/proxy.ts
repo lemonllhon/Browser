@@ -70,6 +70,7 @@ export type ProtoBrowserProxyRoute = {
   defaultTargetType: 'proxy_id' | 'country' | 'direct' | string
   defaultProxyId?: string
   defaultCountry?: string
+  defaultFallbackCountry?: string
   rules: ProtoBrowserProxyRouteRule[]
   createdAt?: string
   updatedAt?: string
@@ -242,6 +243,7 @@ export function encodeBrowserProxyRoute(route: ProtoBrowserProxyRoute): Uint8Arr
     encodeStringField(7, JSON.stringify(route.rules ?? [])),
     encodeStringField(8, route.createdAt ?? ''),
     encodeStringField(9, route.updatedAt ?? ''),
+    encodeStringField(10, route.defaultFallbackCountry ?? ''),
   ])
 }
 
@@ -588,6 +590,9 @@ export function decodeBrowserProxyRoute(payload: Uint8Array): ProtoBrowserProxyR
           break
         case 9:
           route.updatedAt = text
+          break
+        case 10:
+          route.defaultFallbackCountry = text
           break
       }
       continue

@@ -627,7 +627,7 @@ direct://
 | `autoProxySwitchRotateByGroup` | 仅在使用全部代理池节点时可用，表示切换时优先跨分组。 |
 | `autoProxySwitchLastProxyId` | 记录最近一次切换到的代理，供详情页展示当前出口。 |
 
-自动切换模式下，后端会追加 `--disable-quic`，降低 QUIC 绕过代理或连接复用导致出口不一致的概率。
+所有非直连代理模式（单节点、代理池自动切换、按网站代理路由）都会追加 `--disable-quic`，并强制 WebRTC 使用 `disable_non_proxied_udp`，降低 QUIC 或非代理 UDP 绕过代理导致出口不一致、宿主地址暴露的风险。代理参数始终排在用户启动参数之后；PAC、自动代理、代理绕过列表以及可启用 QUIC 的覆盖参数会被移除。代理池或路由实际选中 `direct://` 时允许按配置回退本地 IP；明确配置为 `direct://` 时不享受代理出口保护。
 
 ## 启动参数
 
@@ -674,11 +674,11 @@ direct://
 实例启动时，最终参数大致按以下顺序组合：
 
 1. 系统接管参数：`--user-data-dir`、`--remote-debugging-port`、`--disable-session-crashed-bubble`。
-2. 指纹参数：`fingerprintArgs` 经过地区、随机硬件、种子补全后的结果。
-3. 代理参数：有效代理转为 `--proxy-server`；自动切换时可能追加 `--disable-quic`。
-4. 扩展参数：实例绑定扩展会生成 `--load-extension`。
-5. 实例持久化启动参数：`launchArgs`。
-6. 本次启动临时参数：外部启动 API 的 `start.launchArgs` 或内部调用传入的附加参数。
+2. 扩展参数：实例绑定扩展会生成 `--load-extension`。
+3. 指纹参数：`fingerprintArgs` 经过地区、随机硬件、种子补全后的结果。
+4. 实例持久化启动参数：`launchArgs`。
+5. 本次启动临时参数：外部启动 API 的 `start.launchArgs` 或内部调用传入的附加参数。
+6. 最终代理与防泄漏参数：有效代理转为 `--proxy-server`；非直连代理追加 `--disable-quic`、`--force-webrtc-ip-handling-policy=disable_non_proxied_udp` 和 `--webrtc-ip-handling-policy=disable_non_proxied_udp`。
 7. 启动目标 URL：本次指定 URL 或默认打开页规则。
 
 ### 系统接管参数

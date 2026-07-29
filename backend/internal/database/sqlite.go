@@ -475,6 +475,13 @@ var migrations = []migration{
 			`CREATE INDEX IF NOT EXISTS idx_browser_proxy_routes_updated_at ON browser_proxy_routes(updated_at)`,
 		},
 	},
+	{
+		version: 23,
+		desc:    "添加代理路由默认策略失效替换国家与地区",
+		stmts: []string{
+			`ALTER TABLE browser_proxy_routes ADD COLUMN default_fallback_country TEXT NOT NULL DEFAULT ''`,
+		},
+	},
 	// ── 新版本在此追加，格式：
 	// {
 	//     version: 4,

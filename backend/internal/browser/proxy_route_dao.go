@@ -28,7 +28,7 @@ func (d *SQLiteProxyRouteDAO) List() ([]ProxyRoute, error) {
 	rows, err := d.db.Query(`
 		SELECT route_id, route_name, COALESCE(enabled, 1),
 		       COALESCE(default_target_type, 'direct'), COALESCE(default_proxy_id, ''),
-		       COALESCE(default_country, ''), COALESCE(rules_json, '[]'),
+		       COALESCE(default_country, ''), COALESCE(default_fallback_country, ''), COALESCE(rules_json, '[]'),
 		       created_at, updated_at
 		FROM browser_proxy_routes ORDER BY updated_at DESC, created_at ASC`)
 	if err != nil {
@@ -42,7 +42,7 @@ func (d *SQLiteProxyRouteDAO) List() ([]ProxyRoute, error) {
 		var rulesJSON string
 		if err := rows.Scan(
 			&route.RouteId, &route.RouteName, &enabled,
-			&route.DefaultTargetType, &route.DefaultProxyId, &route.DefaultCountry,
+			&route.DefaultTargetType, &route.DefaultProxyId, &route.DefaultCountry, &route.DefaultFallbackCountry,
 			&rulesJSON, &route.CreatedAt, &route.UpdatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("读取代理路由失败: %w", err)
@@ -59,13 +59,13 @@ func (d *SQLiteProxyRouteDAO) GetByID(routeID string) (ProxyRoute, error) {
 	var enabled int
 	var rulesJSON string
 	err := d.db.QueryRow(`
-		SELECT route_id, route_name, COALESCE(enabled, 1),
+	SELECT route_id, route_name, COALESCE(enabled, 1),
 		       COALESCE(default_target_type, 'direct'), COALESCE(default_proxy_id, ''),
-		       COALESCE(default_country, ''), COALESCE(rules_json, '[]'),
+		       COALESCE(default_country, ''), COALESCE(default_fallback_country, ''), COALESCE(rules_json, '[]'),
 		       created_at, updated_at
 		FROM browser_proxy_routes WHERE route_id = ?`, strings.TrimSpace(routeID)).Scan(
 		&route.RouteId, &route.RouteName, &enabled,
-		&route.DefaultTargetType, &route.DefaultProxyId, &route.DefaultCountry,
+		&route.DefaultTargetType, &route.DefaultProxyId, &route.DefaultCountry, &route.DefaultFallbackCountry,
 		&rulesJSON, &route.CreatedAt, &route.UpdatedAt,
 	)
 	if err != nil {
@@ -95,19 +95,20 @@ func (d *SQLiteProxyRouteDAO) Upsert(route ProxyRoute) error {
 	_, err = d.db.Exec(`
 		INSERT INTO browser_proxy_routes
 		  (route_id, route_name, enabled, default_target_type, default_proxy_id,
-		   default_country, rules_json, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		   default_country, default_fallback_country, rules_json, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(route_id) DO UPDATE SET
 		  route_name = excluded.route_name,
 		  enabled = excluded.enabled,
 		  default_target_type = excluded.default_target_type,
 		  default_proxy_id = excluded.default_proxy_id,
 		  default_country = excluded.default_country,
+		  default_fallback_country = excluded.default_fallback_country,
 		  rules_json = excluded.rules_json,
 		  updated_at = excluded.updated_at`,
 		strings.TrimSpace(route.RouteId), strings.TrimSpace(route.RouteName), enabled,
 		normalizeProxyRouteTargetType(route.DefaultTargetType), strings.TrimSpace(route.DefaultProxyId),
-		normalizeProxyRouteCountry(route.DefaultCountry), string(rulesJSON),
+		normalizeProxyRouteCountry(route.DefaultCountry), normalizeProxyRouteCountry(route.DefaultFallbackCountry), string(rulesJSON),
 		route.CreatedAt, route.UpdatedAt,
 	)
 	if err != nil {

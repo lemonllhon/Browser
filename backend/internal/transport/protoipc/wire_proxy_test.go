@@ -162,19 +162,20 @@ func TestBrowserProxyOperationRoundTrip(t *testing.T) {
 
 func TestBrowserProxyRouteRoundTrip(t *testing.T) {
 	route := BrowserProxyRoute{
-		RouteID:           "route-1",
-		RouteName:         "社交网站",
-		Enabled:           true,
-		DefaultTargetType: "direct",
-		RulesJSON:         `[{"pattern":"*.example.com","targetType":"country","country":"US"}]`,
-		CreatedAt:         "2026-05-24T00:00:00Z",
-		UpdatedAt:         "2026-05-24T00:01:00Z",
+		RouteID:                "route-1",
+		RouteName:              "社交网站",
+		Enabled:                true,
+		DefaultTargetType:      "direct",
+		DefaultFallbackCountry: "JP",
+		RulesJSON:              `[{"pattern":"*.example.com","targetType":"country","country":"US"}]`,
+		CreatedAt:              "2026-05-24T00:00:00Z",
+		UpdatedAt:              "2026-05-24T00:01:00Z",
 	}
 	decoded, err := DecodeBrowserProxyRoute(EncodeBrowserProxyRoute(route))
 	if err != nil {
 		t.Fatalf("DecodeBrowserProxyRoute failed: %v", err)
 	}
-	if decoded.RouteID != route.RouteID || decoded.RouteName != route.RouteName || !decoded.Enabled || decoded.RulesJSON != route.RulesJSON {
+	if decoded.RouteID != route.RouteID || decoded.RouteName != route.RouteName || !decoded.Enabled || decoded.DefaultFallbackCountry != route.DefaultFallbackCountry || decoded.RulesJSON != route.RulesJSON {
 		t.Fatalf("route was not preserved: %#v", decoded)
 	}
 

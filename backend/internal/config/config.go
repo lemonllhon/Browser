@@ -191,15 +191,16 @@ type BrowserProxyRouteRule struct {
 // BrowserProxyRoute is a reusable per-domain proxy routing profile that can be
 // bound to one or more browser instances.
 type BrowserProxyRoute struct {
-	RouteId           string                  `yaml:"route_id" json:"routeId"`
-	RouteName         string                  `yaml:"route_name" json:"routeName"`
-	Enabled           bool                    `yaml:"enabled" json:"enabled"`
-	DefaultTargetType string                  `yaml:"default_target_type" json:"defaultTargetType"`
-	DefaultProxyId    string                  `yaml:"default_proxy_id,omitempty" json:"defaultProxyId,omitempty"`
-	DefaultCountry    string                  `yaml:"default_country,omitempty" json:"defaultCountry,omitempty"`
-	Rules             []BrowserProxyRouteRule `yaml:"rules,omitempty" json:"rules"`
-	CreatedAt         string                  `yaml:"created_at" json:"createdAt"`
-	UpdatedAt         string                  `yaml:"updated_at" json:"updatedAt"`
+	RouteId                string                  `yaml:"route_id" json:"routeId"`
+	RouteName              string                  `yaml:"route_name" json:"routeName"`
+	Enabled                bool                    `yaml:"enabled" json:"enabled"`
+	DefaultTargetType      string                  `yaml:"default_target_type" json:"defaultTargetType"`
+	DefaultProxyId         string                  `yaml:"default_proxy_id,omitempty" json:"defaultProxyId,omitempty"`
+	DefaultCountry         string                  `yaml:"default_country,omitempty" json:"defaultCountry,omitempty"`
+	DefaultFallbackCountry string                  `yaml:"default_fallback_country,omitempty" json:"defaultFallbackCountry,omitempty"`
+	Rules                  []BrowserProxyRouteRule `yaml:"rules,omitempty" json:"rules"`
+	CreatedAt              string                  `yaml:"created_at" json:"createdAt"`
+	UpdatedAt              string                  `yaml:"updated_at" json:"updatedAt"`
 }
 
 type BrowserEnvironment struct {

@@ -1147,6 +1147,7 @@ func backupDatabaseMergeTables() []backupDatabaseMergeTable {
 				{name: "default_target_type", defaultSQL: "'direct'"},
 				text("default_proxy_id"),
 				text("default_country"),
+				text("default_fallback_country"),
 				jsonText("rules_json"),
 				ts("created_at"),
 				ts("updated_at"),

@@ -62,6 +62,34 @@ func TestProxyRouteCountryValuesSupportMultipleSelections(t *testing.T) {
 	if rule.Country != "US, CA" {
 		t.Fatalf("normalized rule country = %q, want %q", rule.Country, "US, CA")
 	}
+
+	route, err := normalizeProxyRoute(config.BrowserProxyRoute{
+		RouteId:                "route-1",
+		RouteName:              "默认节点路由",
+		DefaultTargetType:      proxyRouteTargetProxyID,
+		DefaultProxyId:         "proxy-1",
+		DefaultFallbackCountry: "us, California",
+	})
+	if err != nil {
+		t.Fatalf("normalizeProxyRoute failed: %v", err)
+	}
+	if route.DefaultFallbackCountry != "US, CALIFORNIA" {
+		t.Fatalf("normalized default fallback country = %q, want %q", route.DefaultFallbackCountry, "US, CALIFORNIA")
+	}
+
+	route, err = normalizeProxyRoute(config.BrowserProxyRoute{
+		RouteId:                "route-2",
+		RouteName:              "国家路由",
+		DefaultTargetType:      proxyRouteTargetCountry,
+		DefaultCountry:         "US",
+		DefaultFallbackCountry: "JP",
+	})
+	if err != nil {
+		t.Fatalf("normalizeProxyRoute country target failed: %v", err)
+	}
+	if route.DefaultFallbackCountry != "" {
+		t.Fatalf("country target should clear default fallback country, got %q", route.DefaultFallbackCountry)
+	}
 }
 
 func TestProxyRouteLocationMatchesHealthCountryAndRegion(t *testing.T) {

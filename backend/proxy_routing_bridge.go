@@ -201,6 +201,8 @@ func (b *proxyRoutingBridge) selectRoute(host string) (proxyRouteSelection, erro
 		proxyID = strings.TrimSpace(rule.ProxyId)
 		country = rule.Country
 		fallbackCountry = rule.FallbackCountry
+	} else if targetType == proxyRouteTargetProxyID {
+		fallbackCountry = route.DefaultFallbackCountry
 	}
 
 	if targetType == proxyRouteTargetDirect {

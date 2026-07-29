@@ -477,15 +477,16 @@ func browserProxyRouteToProto(route BrowserProxyRoute) protoipc.BrowserProxyRout
 		rulesJSON = []byte("[]")
 	}
 	return protoipc.BrowserProxyRoute{
-		RouteID:           route.RouteId,
-		RouteName:         route.RouteName,
-		Enabled:           route.Enabled,
-		DefaultTargetType: route.DefaultTargetType,
-		DefaultProxyID:    route.DefaultProxyId,
-		DefaultCountry:    route.DefaultCountry,
-		RulesJSON:         string(rulesJSON),
-		CreatedAt:         route.CreatedAt,
-		UpdatedAt:         route.UpdatedAt,
+		RouteID:                route.RouteId,
+		RouteName:              route.RouteName,
+		Enabled:                route.Enabled,
+		DefaultTargetType:      route.DefaultTargetType,
+		DefaultProxyID:         route.DefaultProxyId,
+		DefaultCountry:         route.DefaultCountry,
+		DefaultFallbackCountry: route.DefaultFallbackCountry,
+		RulesJSON:              string(rulesJSON),
+		CreatedAt:              route.CreatedAt,
+		UpdatedAt:              route.UpdatedAt,
 	}
 }
 
@@ -493,14 +494,15 @@ func browserProxyRoutesFromProto(routes []protoipc.BrowserProxyRoute) ([]Browser
 	out := make([]BrowserProxyRoute, 0, len(routes))
 	for _, item := range routes {
 		route := BrowserProxyRoute{
-			RouteId:           item.RouteID,
-			RouteName:         item.RouteName,
-			Enabled:           item.Enabled,
-			DefaultTargetType: item.DefaultTargetType,
-			DefaultProxyId:    item.DefaultProxyID,
-			DefaultCountry:    item.DefaultCountry,
-			CreatedAt:         item.CreatedAt,
-			UpdatedAt:         item.UpdatedAt,
+			RouteId:                item.RouteID,
+			RouteName:              item.RouteName,
+			Enabled:                item.Enabled,
+			DefaultTargetType:      item.DefaultTargetType,
+			DefaultProxyId:         item.DefaultProxyID,
+			DefaultCountry:         item.DefaultCountry,
+			DefaultFallbackCountry: item.DefaultFallbackCountry,
+			CreatedAt:              item.CreatedAt,
+			UpdatedAt:              item.UpdatedAt,
 		}
 		if strings.TrimSpace(item.RulesJSON) != "" {
 			if err := json.Unmarshal([]byte(item.RulesJSON), &route.Rules); err != nil {

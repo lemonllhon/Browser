@@ -35,6 +35,7 @@ function createRoute(): BrowserProxyRoute {
     defaultTargetType: 'direct',
     defaultProxyId: '',
     defaultCountry: '',
+    defaultFallbackCountry: '',
     rules: [createRule()],
   }
 }
@@ -121,16 +122,16 @@ function LocationMultiSelect({ value, options, placeholder, onChange }: Location
         role="combobox"
         aria-expanded={open}
         aria-haspopup="listbox"
-        className="min-h-9 w-full rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-2 py-1.5 text-sm focus-within:border-[var(--color-border-strong)] focus-within:ring-1 focus-within:ring-[var(--color-border-strong)]"
+        className="min-h-9 w-full cursor-text rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-2 py-1.5 text-sm text-[var(--color-text-primary)] shadow-[var(--shadow-sm)] transition-colors focus-within:border-[var(--color-border-strong)] focus-within:ring-1 focus-within:ring-[var(--color-border-strong)]"
         onClick={() => setOpen(true)}
       >
         <div className="flex min-h-6 flex-wrap items-center gap-1">
           {selectedValues.map(selected => {
             const option = options.find(item => item.value.toLocaleLowerCase() === selected.toLocaleLowerCase())
             return (
-              <span key={selected} className="inline-flex max-w-full items-center gap-1 rounded-md bg-[var(--color-bg-muted)] px-2 py-0.5 text-xs text-[var(--color-text-primary)]">
+              <span key={selected} className="inline-flex max-w-full items-center gap-1 rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-muted)] px-2 py-0.5 text-xs text-[var(--color-text-primary)]">
                 <span className="truncate" title={option?.label || selected}>{option?.label || selected}</span>
-                <button type="button" aria-label={`移除 ${option?.label || selected}`} className="shrink-0 text-[var(--color-text-muted)] hover:text-[var(--color-error)]" onClick={event => { event.stopPropagation(); removeValue(selected) }}>
+                <button type="button" aria-label={`移除 ${option?.label || selected}`} className="shrink-0 rounded-sm bg-transparent p-0.5 text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-bg-surface)] hover:text-[var(--color-error)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-accent)]" onClick={event => { event.stopPropagation(); removeValue(selected) }}>
                   <X className="h-3 w-3" />
                 </button>
               </span>
@@ -150,22 +151,23 @@ function LocationMultiSelect({ value, options, placeholder, onChange }: Location
               }
             }}
             placeholder={selectedValues.length === 0 ? placeholder : '继续输入或选择'}
-            className="min-w-[120px] flex-1 border-0 bg-transparent px-1 py-0.5 text-sm text-[var(--color-text-primary)] outline-none placeholder:text-[var(--color-text-muted)]"
+            className="min-w-[120px] flex-1 appearance-none border-0 bg-transparent px-1 py-0.5 text-sm leading-6 text-[var(--color-text-primary)] outline-none ring-0 caret-[var(--color-accent)] placeholder:text-[var(--color-text-muted)] focus:outline-none focus:ring-0"
             aria-label={placeholder}
+            style={{ colorScheme: 'normal' }}
           />
           <ChevronDown className={`h-4 w-4 shrink-0 text-[var(--color-text-muted)] transition-transform ${open ? 'rotate-180' : ''}`} />
         </div>
       </div>
       {open && (
-        <div className="absolute left-0 right-0 z-50 mt-1 overflow-hidden rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-elevated)] shadow-lg">
-          <div className="max-h-52 overflow-y-auto p-1" role="listbox" aria-multiselectable="true">
+        <div className="absolute left-0 right-0 z-50 mt-1 overflow-hidden rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-elevated)] text-[var(--color-text-primary)] shadow-[var(--shadow-lg)]">
+          <div className="max-h-52 overflow-y-auto bg-[var(--color-bg-elevated)] p-1" role="listbox" aria-multiselectable="true">
             {visibleOptions.map(option => (
               <button
                 key={`${option.kind}:${option.value}`}
                 type="button"
                 role="option"
                 aria-selected={false}
-                className="flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-2 text-left text-sm text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)] hover:text-[var(--color-text-primary)]"
+                className="flex w-full items-center justify-between gap-3 rounded-md border-0 bg-transparent px-2.5 py-2 text-left text-sm text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-muted)] hover:text-[var(--color-text-primary)] focus-visible:bg-[var(--color-bg-muted)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
                 onClick={() => addValues(option.value)}
               >
                 <span className="min-w-0 truncate"><span className="mr-2 text-xs text-[var(--color-text-muted)]">{option.kind}</span>{option.label}</span>
@@ -173,7 +175,7 @@ function LocationMultiSelect({ value, options, placeholder, onChange }: Location
               </button>
             ))}
             {query.trim() && !selectedKeys.has(query.trim().toLocaleLowerCase()) && (
-              <button type="button" className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-[var(--color-accent)] hover:bg-[var(--color-bg-muted)]" onClick={() => addValues(query)}>
+              <button type="button" className="flex w-full items-center gap-2 rounded-md border-0 bg-transparent px-2.5 py-2 text-left text-sm text-[var(--color-accent)] transition-colors hover:bg-[var(--color-bg-muted)] focus-visible:bg-[var(--color-bg-muted)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]" onClick={() => addValues(query)}>
                 <Plus className="h-4 w-4" />使用自定义值“{query.trim()}”
               </button>
             )}
@@ -242,7 +244,7 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
   }
 
   const handleDefaultTargetTypeChange = (defaultTargetType: TargetType) => {
-    updateEditing({ defaultTargetType, defaultProxyId: '', defaultCountry: '' })
+    updateEditing({ defaultTargetType, defaultProxyId: '', defaultCountry: '', defaultFallbackCountry: '' })
   }
 
   const handleSave = async () => {
@@ -274,6 +276,7 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
         ...editing,
         routeName: editing.routeName.trim(),
         defaultCountry: joinLocationValues(splitLocationValues(editing.defaultCountry)),
+        defaultFallbackCountry: joinLocationValues(splitLocationValues(editing.defaultFallbackCountry)),
         rules: rules.map(rule => ({
           ...rule,
           pattern: rule.pattern.trim().toLowerCase(),
@@ -411,7 +414,14 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <Select value={editing.defaultTargetType} onChange={event => handleDefaultTargetTypeChange(event.target.value as TargetType)} options={targetOptions} />
-                {editing.defaultTargetType === 'proxy_id' && <Select value={editing.defaultProxyId || ''} onChange={event => updateEditing({ defaultProxyId: event.target.value })} options={proxyOptions} />}
+                {editing.defaultTargetType === 'proxy_id' && (
+                  <>
+                    <Select value={editing.defaultProxyId || ''} onChange={event => updateEditing({ defaultProxyId: event.target.value })} options={proxyOptions} />
+                    <FormItem className="md:col-span-2" label="失效替换国家与地区 (可选)" hint="可多选；留空时使用原节点最近一次健康国家与地区">
+                      <LocationMultiSelect value={editing.defaultFallbackCountry} options={locationOptions} onChange={defaultFallbackCountry => updateEditing({ defaultFallbackCountry })} placeholder="选择或输入替换国家/地区" />
+                    </FormItem>
+                  </>
+                )}
                 {editing.defaultTargetType === 'country' && <LocationMultiSelect value={editing.defaultCountry} options={locationOptions} onChange={defaultCountry => updateEditing({ defaultCountry })} placeholder="选择或输入国家/地区，例如 US" />}
               </div>
             </div>
@@ -447,7 +457,7 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
                       <FormItem label="代理节点">
                         <Select value={rule.proxyId || ''} onChange={event => updateRule(index, { proxyId: event.target.value })} options={proxyOptions} />
                       </FormItem>
-                      <FormItem label="失效替换国家（可选）" hint="可多选；留空时使用原节点最近一次健康国家">
+                      <FormItem label="失效替换国家与地区 (可选)" hint="可多选；留空时使用原节点最近一次健康国家与地区">
                         <LocationMultiSelect value={rule.fallbackCountry} options={locationOptions} onChange={fallbackCountry => updateRule(index, { fallbackCountry })} placeholder="选择或输入替换国家/地区" />
                       </FormItem>
                     </div>

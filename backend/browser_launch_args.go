@@ -2,6 +2,7 @@ package backend
 
 import (
 	"ant-chrome/backend/internal/logger"
+	"fmt"
 	"strings"
 )
 
@@ -16,11 +17,17 @@ var managedLaunchArgSpecs = []managedLaunchArgSpec{
 	{prefix: "--remote-debugging-address", takesValue: true},
 	{prefix: "--remote-debugging-pipe", takesValue: false},
 	{prefix: "--proxy-server", takesValue: true},
+	{prefix: "--no-proxy-server", takesValue: false},
+	{prefix: "--proxy-auto-detect", takesValue: false},
+	{prefix: "--proxy-pac-url", takesValue: true},
+	{prefix: "--proxy-bypass-list", takesValue: true},
 	{prefix: "--load-extension", takesValue: true},
 	{prefix: "--user-agent", takesValue: true},
 	{prefix: "--force-device-scale-factor", takesValue: true},
 	{prefix: "--touch-events", takesValue: true},
 	{prefix: "--force-webrtc-ip-handling-policy", takesValue: true},
+	{prefix: "--webrtc-ip-handling-policy", takesValue: true},
+	{prefix: "--enable-quic", takesValue: false},
 	{prefix: "--use-angle", takesValue: true},
 	{prefix: "--use-webgpu-adapter", takesValue: true},
 	{prefix: "--enable-unsafe-swiftshader", takesValue: false},
@@ -28,6 +35,22 @@ var managedLaunchArgSpecs = []managedLaunchArgSpec{
 	{prefix: "--disable-accelerated-video-decode", takesValue: false},
 	{prefix: "--disable-accelerated-video-encode", takesValue: false},
 	{prefix: "--use-fake-device-for-media-stream", takesValue: true},
+}
+
+const proxySafeWebRTCPolicy = "disable_non_proxied_udp"
+
+var proxyRoutingLaunchArgSpecs = []managedLaunchArgSpec{
+	{prefix: "--proxy-server", takesValue: true},
+	{prefix: "--no-proxy-server", takesValue: false},
+	{prefix: "--proxy-auto-detect", takesValue: false},
+	{prefix: "--proxy-pac-url", takesValue: true},
+	{prefix: "--proxy-bypass-list", takesValue: true},
+}
+
+var proxyPrivacyLaunchArgSpecs = []managedLaunchArgSpec{
+	{prefix: "--force-webrtc-ip-handling-policy", takesValue: true},
+	{prefix: "--webrtc-ip-handling-policy", takesValue: true},
+	{prefix: "--enable-quic", takesValue: false},
 }
 
 var legacyFingerprintLaunchArgs = map[string]struct{}{
@@ -124,4 +147,74 @@ func appendUniqueString(items []string, value string) []string {
 		}
 	}
 	return append(items, value)
+}
+
+func sanitizeProxyLaunchArgs(args []string, includePrivacy bool) ([]string, []string) {
+	if len(args) == 0 {
+		return nil, nil
+	}
+
+	sanitized := make([]string, 0, len(args))
+	removed := make([]string, 0, 4)
+	specs := proxyRoutingLaunchArgSpecs
+	if includePrivacy {
+		specs = append(append([]managedLaunchArgSpec{}, specs...), proxyPrivacyLaunchArgSpecs...)
+	}
+
+	for i := 0; i < len(args); i++ {
+		arg := strings.TrimSpace(args[i])
+		if arg == "" {
+			continue
+		}
+		spec, matched := matchLaunchArgSpec(arg, specs)
+		if !matched {
+			sanitized = append(sanitized, arg)
+			continue
+		}
+
+		removed = appendUniqueString(removed, spec.prefix)
+		if spec.takesValue && !strings.Contains(arg, "=") && i+1 < len(args) {
+			next := strings.TrimSpace(args[i+1])
+			if next != "" && !strings.HasPrefix(next, "-") {
+				i++
+			}
+		}
+	}
+
+	return sanitized, removed
+}
+
+func matchLaunchArgSpec(arg string, specs []managedLaunchArgSpec) (managedLaunchArgSpec, bool) {
+	for _, spec := range specs {
+		if strings.EqualFold(arg, spec.prefix) || strings.HasPrefix(strings.ToLower(arg), strings.ToLower(spec.prefix)+"=") {
+			return spec, true
+		}
+	}
+	return managedLaunchArgSpec{}, false
+}
+
+func appendEffectiveProxyLaunchArgs(args []string, effectiveProxy string) []string {
+	proxy := strings.TrimSpace(effectiveProxy)
+	if proxy == "" {
+		return args
+	}
+
+	if strings.EqualFold(proxy, "direct://") {
+		sanitized, _ := sanitizeProxyLaunchArgs(args, false)
+		return append(sanitized, "--proxy-server=direct://")
+	}
+
+	// Remove every user/fingerprint override before adding the final system
+	// policy. This makes proxy routing fail closed even when a profile contains
+	// PAC, bypass-list, QUIC, or permissive WebRTC arguments.
+	sanitized, _ := sanitizeProxyLaunchArgs(args, true)
+	sanitized = append(sanitized, fmt.Sprintf("--proxy-server=%s", proxy))
+	if !hasLaunchArgValue(sanitized, "--disable-quic") {
+		sanitized = append(sanitized, "--disable-quic")
+	}
+	sanitized = append(sanitized,
+		"--force-webrtc-ip-handling-policy="+proxySafeWebRTCPolicy,
+		"--webrtc-ip-handling-policy="+proxySafeWebRTCPolicy,
+	)
+	return sanitized
 }

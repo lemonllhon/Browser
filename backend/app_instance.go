@@ -373,15 +373,6 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 		args = append(args, fmt.Sprintf("--fingerprint=%d", seed))
 	}
 
-	if effectiveProxy == "direct://" {
-		// 强制直连，覆盖系统全局代理
-		args = append(args, "--proxy-server=direct://")
-	} else if effectiveProxy != "" {
-		args = append(args, fmt.Sprintf("--proxy-server=%s", effectiveProxy))
-	}
-	if (autoSwitchProxy || routeProxy) && !hasLaunchArgValue(sanitizedProfileLaunchArgs, "--disable-quic") && !hasLaunchArgValue(sanitizedExtraLaunchArgs, "--disable-quic") {
-		args = append(args, "--disable-quic")
-	}
 	extensionLaunchArg, extensionCount, extensionErr := a.buildExtensionLaunchArg(profileId, profile.LaunchArgs, normalizedExtraLaunchArgs)
 	if extensionErr != nil {
 		_ = closeDebugPortReservation()
@@ -400,6 +391,7 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 	args = append(args, effectiveFingerprintArgs...)
 	args = append(args, sanitizedProfileLaunchArgs...)
 	args = append(args, sanitizedExtraLaunchArgs...)
+	args = appendEffectiveProxyLaunchArgs(args, effectiveProxy)
 	args = appendLaunchTargets(args, profile, normalizedStartURLs, skipDefaultStartURLs, a.DefaultStartURLValuesForProfile(profile))
 
 	cmd := exec.Command(chromeBinaryPath, args...)

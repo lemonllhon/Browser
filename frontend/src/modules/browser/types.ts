@@ -133,6 +133,7 @@ export interface BrowserProxyRoute {
   defaultTargetType: 'proxy_id' | 'country' | 'direct' | string
   defaultProxyId?: string
   defaultCountry?: string
+  defaultFallbackCountry?: string
   rules: BrowserProxyRouteRule[]
   createdAt?: string
   updatedAt?: string

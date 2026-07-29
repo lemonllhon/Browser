@@ -3,7 +3,8 @@ import { Link } from 'react-router-dom'
 import { Edit2, Star, Trash2 } from 'lucide-react'
 import { Badge, Button, Card, Table, toast } from '../../../shared/components'
 import type { SortOrder, TableColumn } from '../../../shared/components/Table'
-import type { BrowserCore, BrowserProfile } from '../types'
+import type { BrowserCore, BrowserProfile, BrowserProxyRoute } from '../types'
+import { fetchBrowserProxyRoutes } from '../api'
 import { KeywordsModal } from '../components/KeywordsModal'
 import { CookieTransferModal } from '../components/CookieTransferModal'
 import { BrowserListHeaderPanel } from '../components/browser-list/BrowserListHeaderPanel'
@@ -174,6 +175,7 @@ export function BrowserListPage() {
   const [sortOrder, setSortOrder] = useState<SortOrder>()
   const [reservedRuntimeMarkers, setReservedRuntimeMarkers] = useState<Record<string, number>>({})
   const [cookieTransferTarget, setCookieTransferTarget] = useState<BrowserProfile | null>(null)
+  const [proxyRoutes, setProxyRoutes] = useState<BrowserProxyRoute[]>([])
 
   const setPageSize = useCallback((nextPageSize: number) => {
     const normalized = normalizeBrowserListPageSize(nextPageSize)
@@ -210,6 +212,20 @@ export function BrowserListPage() {
     loadCores,
     loadProxies,
   } = useBrowserListData({ setStartingIds, setStoppingIds })
+
+  useEffect(() => {
+    let mounted = true
+    void fetchBrowserProxyRoutes()
+      .then(routes => {
+        if (mounted) setProxyRoutes(routes)
+      })
+      .catch(() => {
+        if (mounted) setProxyRoutes([])
+      })
+    return () => {
+      mounted = false
+    }
+  }, [])
 
   useEffect(() => {
     setReservedRuntimeMarkers(prev => {
@@ -523,7 +539,7 @@ export function BrowserListPage() {
     getPreferredMarkerIndex: getVisibleInstanceMarkerIndex,
   })
 
-  const getProxyDisplayName = (profile: BrowserProfile) => getBrowserProfileProxyDisplayName(profile, proxies)
+  const getProxyDisplayName = (profile: BrowserProfile) => getBrowserProfileProxyDisplayName(profile, proxies, proxyRoutes)
 
   const allColumns: TableColumn<BrowserProfile>[] = [
     {

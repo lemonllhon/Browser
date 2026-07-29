@@ -1,4 +1,4 @@
-import type { BrowserProfile, BrowserProxy } from '../types'
+import type { BrowserProfile, BrowserProxy, BrowserProxyRoute } from '../types'
 
 export const getBrowserProfileEffectiveProxyId = (profile: BrowserProfile) => {
   if (profile.autoProxySwitchEnabled) {
@@ -8,6 +8,7 @@ export const getBrowserProfileEffectiveProxyId = (profile: BrowserProfile) => {
 }
 
 export const browserProfileHasProxyAssignment = (profile: BrowserProfile) => {
+  if (profile.proxyRouteId) return true
   if (profile.autoProxySwitchEnabled) return true
   return Boolean(profile.proxyId || profile.proxyConfig)
 }
@@ -15,7 +16,12 @@ export const browserProfileHasProxyAssignment = (profile: BrowserProfile) => {
 export const getBrowserProfileProxyDisplayName = (
   profile: BrowserProfile,
   proxies: BrowserProxy[],
+  proxyRoutes: BrowserProxyRoute[] = [],
 ) => {
+  if (profile.proxyRouteId) {
+    const route = proxyRoutes.find(item => item.routeId === profile.proxyRouteId)
+    return `代理路由: ${route?.routeName || '代理路由'}`
+  }
   if (profile.autoProxySwitchEnabled) {
     const proxyId = getBrowserProfileEffectiveProxyId(profile)
     const proxy = proxies.find(item => item.proxyId === proxyId)

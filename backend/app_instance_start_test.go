@@ -583,6 +583,96 @@ func TestSanitizeManagedLaunchArgsRemovesLegacyAndInternalFingerprintFlags(t *te
 	}
 }
 
+func TestAppendEffectiveProxyLaunchArgsEnforcesPrivacyPolicy(t *testing.T) {
+	t.Parallel()
+
+	got := appendEffectiveProxyLaunchArgs([]string{
+		"--lang=en-US",
+		"--proxy-server=direct://",
+		"--no-proxy-server",
+		"--proxy-auto-detect",
+		"--proxy-pac-url=https://proxy.example/pac.js",
+		"--proxy-bypass-list=*",
+		"--enable-quic",
+		"--force-webrtc-ip-handling-policy=default_public_interface_only",
+		"--webrtc-ip-handling-policy=default_public_interface_only",
+		"--disable-quic",
+	}, "http://127.0.0.1:19001")
+
+	for _, want := range []string{
+		"--lang=en-US",
+		"--proxy-server=http://127.0.0.1:19001",
+		"--disable-quic",
+		"--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+		"--webrtc-ip-handling-policy=disable_non_proxied_udp",
+	} {
+		if !containsLaunchArgString(got, want) {
+			t.Fatalf("proxy privacy args missing %q: %v", want, got)
+		}
+	}
+
+	for _, forbiddenPrefix := range []string{
+		"--no-proxy-server",
+		"--proxy-auto-detect",
+		"--proxy-pac-url",
+		"--proxy-bypass-list",
+		"--enable-quic",
+	} {
+		for _, arg := range got {
+			if strings.EqualFold(arg, forbiddenPrefix) || strings.HasPrefix(strings.ToLower(arg), strings.ToLower(forbiddenPrefix)+"=") {
+				t.Fatalf("proxy privacy override was not removed: %q in %v", arg, got)
+			}
+		}
+	}
+
+	if countLaunchArgPrefix(got, "--proxy-server") != 1 {
+		t.Fatalf("expected exactly one effective proxy-server, got %v", got)
+	}
+	if countLaunchArgPrefix(got, "--disable-quic") != 1 {
+		t.Fatalf("expected exactly one disable-quic, got %v", got)
+	}
+}
+
+func TestAppendEffectiveProxyLaunchArgsKeepsDirectModeExplicit(t *testing.T) {
+	t.Parallel()
+
+	got := appendEffectiveProxyLaunchArgs([]string{
+		"--proxy-server=http://127.0.0.1:19001",
+		"--no-proxy-server",
+		"--proxy-bypass-list=*",
+		"--webrtc-ip-handling-policy=default_public_interface_only",
+	}, "direct://")
+
+	if !containsLaunchArgString(got, "--proxy-server=direct://") {
+		t.Fatalf("direct mode should force direct proxy server: %v", got)
+	}
+	if countLaunchArgPrefix(got, "--proxy-server") != 1 {
+		t.Fatalf("direct mode should have one proxy-server: %v", got)
+	}
+	if containsLaunchArgString(got, "--no-proxy-server") || containsLaunchArgString(got, "--proxy-bypass-list=*") {
+		t.Fatalf("direct mode should remove proxy override flags: %v", got)
+	}
+}
+
+func containsLaunchArgString(items []string, target string) bool {
+	for _, item := range items {
+		if item == target {
+			return true
+		}
+	}
+	return false
+}
+
+func countLaunchArgPrefix(items []string, prefix string) int {
+	count := 0
+	for _, item := range items {
+		if strings.EqualFold(item, prefix) || strings.HasPrefix(strings.ToLower(item), strings.ToLower(prefix)+"=") {
+			count++
+		}
+	}
+	return count
+}
+
 func mustListenLoopback(t *testing.T) net.Listener {
 	t.Helper()
 

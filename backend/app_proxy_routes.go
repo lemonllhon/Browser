@@ -99,6 +99,7 @@ func normalizeProxyRoute(route config.BrowserProxyRoute) (config.BrowserProxyRou
 	route.DefaultTargetType = normalizeProxyRouteTargetType(route.DefaultTargetType)
 	route.DefaultProxyId = strings.TrimSpace(route.DefaultProxyId)
 	route.DefaultCountry = joinProxyRouteCountryValues(normalizeProxyRouteCountryValues(route.DefaultCountry))
+	route.DefaultFallbackCountry = joinProxyRouteCountryValues(normalizeProxyRouteCountryValues(route.DefaultFallbackCountry))
 	if route.DefaultTargetType == proxyRouteTargetProxyID && route.DefaultProxyId == "" {
 		return config.BrowserProxyRoute{}, fmt.Errorf("默认路由必须选择代理节点")
 	}
@@ -110,6 +111,9 @@ func normalizeProxyRoute(route config.BrowserProxyRoute) (config.BrowserProxyRou
 	}
 	if route.DefaultTargetType != proxyRouteTargetCountry {
 		route.DefaultCountry = ""
+	}
+	if route.DefaultTargetType != proxyRouteTargetProxyID {
+		route.DefaultFallbackCountry = ""
 	}
 	normalizedRules := make([]config.BrowserProxyRouteRule, 0, len(route.Rules))
 	for index, rule := range route.Rules {

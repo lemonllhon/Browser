@@ -62,15 +62,16 @@ type BrowserProxySaveRequest struct {
 }
 
 type BrowserProxyRoute struct {
-	RouteID           string
-	RouteName         string
-	Enabled           bool
-	DefaultTargetType string
-	DefaultProxyID    string
-	DefaultCountry    string
-	RulesJSON         string
-	CreatedAt         string
-	UpdatedAt         string
+	RouteID                string
+	RouteName              string
+	Enabled                bool
+	DefaultTargetType      string
+	DefaultProxyID         string
+	DefaultCountry         string
+	DefaultFallbackCountry string
+	RulesJSON              string
+	CreatedAt              string
+	UpdatedAt              string
 }
 
 type BrowserProxyRouteListResponse struct {
@@ -366,6 +367,7 @@ func EncodeBrowserProxyRoute(message BrowserProxyRoute) []byte {
 	out = appendStringField(out, 7, message.RulesJSON)
 	out = appendStringField(out, 8, message.CreatedAt)
 	out = appendStringField(out, 9, message.UpdatedAt)
+	out = appendStringField(out, 10, message.DefaultFallbackCountry)
 	return out
 }
 
@@ -408,6 +410,10 @@ func DecodeBrowserProxyRoute(payload []byte) (BrowserProxyRoute, error) {
 		case 9:
 			text, err := consumeStringValue(wireType, value)
 			result.UpdatedAt = text
+			return err
+		case 10:
+			text, err := consumeStringValue(wireType, value)
+			result.DefaultFallbackCountry = text
 			return err
 		default:
 			return nil
