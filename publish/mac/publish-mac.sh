@@ -9,6 +9,7 @@ VERSION=""
 SKIP_BUILD=0
 SKIP_RUNTIME_VERIFY=0
 KEEP_STAGING=0
+MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-12.0}"
 
 usage() {
   cat <<'EOF'
@@ -91,6 +92,19 @@ if [[ "$HOST_ARCH" != "$ARCH" ]]; then
   exit 1
 fi
 
+if [[ ! "$MACOSX_DEPLOYMENT_TARGET" =~ ^[0-9]+\.[0-9]+([.][0-9]+)?$ ]]; then
+  echo "[ERROR] invalid MACOSX_DEPLOYMENT_TARGET: $MACOSX_DEPLOYMENT_TARGET" >&2
+  exit 1
+fi
+
+case "$MACOSX_DEPLOYMENT_TARGET" in
+  10.*|11.*)
+    echo "[ERROR] macOS deployment target $MACOSX_DEPLOYMENT_TARGET is below the supported minimum 12.0." >&2
+    echo "        Go 1.25 and Wails3 alpha.96 require macOS 12 Monterey or newer." >&2
+    exit 1
+    ;;
+esac
+
 require_cmd() {
   if ! command -v "$1" >/dev/null 2>&1; then
     echo "[ERROR] required command not found: $1" >&2
@@ -101,6 +115,7 @@ require_cmd() {
 require_cmd python3
 require_cmd ditto
 require_cmd hdiutil
+require_cmd lipo
 require_cmd wails3
 
 if [[ -z "$VERSION" ]]; then
@@ -180,7 +195,7 @@ write_manual_info_plist() {
   <key>CFBundleIconFile</key>
   <string>iconfile</string>
   <key>LSMinimumSystemVersion</key>
-  <string>11.0</string>
+  <string>$MACOSX_DEPLOYMENT_TARGET</string>
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSHumanReadableCopyright</key>
@@ -324,13 +339,50 @@ if [[ "$SKIP_BUILD" -ne 1 ]]; then
   echo "[3/5] Building macOS app bundle with Wails3..."
   (
     cd "$ROOT_DIR"
-    GOOS=darwin GOARCH="$ARCH" TRACE_BROWSER_VERSION="$VERSION" VERSION="$VERSION" wails3 build
+    GOOS=darwin \
+    GOARCH="$ARCH" \
+    CGO_ENABLED=1 \
+    MACOSX_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET" \
+    CGO_CFLAGS="${CGO_CFLAGS:--mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET}" \
+    CGO_LDFLAGS="${CGO_LDFLAGS:--mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET}" \
+    TRACE_BROWSER_VERSION="$VERSION" \
+    VERSION="$VERSION" \
+    wails3 build
   )
 else
   echo "[WARN] skipping build step"
 fi
 
 APP_SOURCE="$(find_built_app_bundle)"
+
+verify_built_arch() {
+  local binary="$1"
+  local expected_arch="$2"
+  if [[ ! -f "$binary" ]]; then
+    echo "[ERROR] built macOS executable not found: $binary" >&2
+    exit 1
+  fi
+
+  local arch_info
+  arch_info="$(lipo -info "$binary" 2>&1)"
+  if [[ "$arch_info" != *"$expected_arch"* ]]; then
+    echo "[ERROR] built executable architecture mismatch: expected $expected_arch" >&2
+    echo "        $arch_info" >&2
+    exit 1
+  fi
+  echo "[INFO] verified macOS executable architecture: $expected_arch"
+}
+
+APP_EXECUTABLE="$APP_BINARY"
+if [[ -n "$APP_SOURCE" && -d "$APP_SOURCE/Contents/MacOS" ]]; then
+  APP_EXECUTABLE="$(find "$APP_SOURCE/Contents/MacOS" -maxdepth 1 -type f -print -quit)"
+fi
+
+if [[ "$ARCH" == "amd64" ]]; then
+  verify_built_arch "$APP_EXECUTABLE" "x86_64"
+else
+  verify_built_arch "$APP_EXECUTABLE" "arm64"
+fi
 
 echo "[4/5] Assembling macOS app bundle..."
 rm -rf "$APP_STAGE" "$APP_EXPORT"

@@ -41,6 +41,9 @@ permissions:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  MACOSX_DEPLOYMENT_TARGET: "12.0"
+  CGO_CFLAGS: "-mmacosx-version-min=12.0"
+  CGO_LDFLAGS: "-mmacosx-version-min=12.0"
 
 concurrency:
   group: publish-macos-${{ github.workflow }}-${{ github.ref }}

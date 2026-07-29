@@ -14,15 +14,15 @@ The goal is to turn the current codebase into a macOS build that can:
 
 ## Current Entry Command
 
-The initial internal-build script can be invoked on a real Mac with:
+The macOS build script can be invoked on a real Mac with:
 
 ```bash
 bash publish/mac/publish-mac.sh --arch arm64
+bash publish/mac/publish-mac.sh --arch amd64
 ```
 
-For the first iteration, `arm64` is the recommended target.
-
-This is a plan document only. It does not mean macOS packaging is already implemented.
+Both Apple Silicon (`arm64`) and Intel (`amd64` / `x86_64`) are supported. The current
+Go 1.25 and Wails3 alpha.96 toolchain requires macOS 12 Monterey or newer.
 
 ## GitHub Actions Build
 
@@ -43,7 +43,7 @@ git push origin mac-v0.0.87
 The workflow builds native packages on matching GitHub-hosted macOS runners:
 
 - `arm64` on `macos-15`
-- `amd64` on `macos-15-intel`
+- `amd64` / `x86_64` on `macos-15-intel`
 
 This matches the current `publish-mac.sh` guard that requires the host architecture to match the requested target architecture.
 
@@ -54,7 +54,7 @@ The repository already has:
 - Windows packaging flow
 - Linux packaging flow
 - partial Darwin runtime compatibility in backend code
-- initial `publish/mac/publish-mac.sh` scaffold for internal test builds
+- `publish/mac/publish-mac.sh` packaging for native arm64 and Intel amd64 builds
 - initial `publish/config.init.mac.yaml` template
 - committed Darwin runtime binaries under `bin/darwin-amd64/` and `bin/darwin-arm64/`
 - Darwin runtime entries in `publish/runtime-manifest.json`
@@ -100,7 +100,7 @@ macOS is not difficult because of Wails alone. The real complexity comes from fo
 
 Target:
 
-- `darwin/arm64` first
+- `darwin/arm64` and `darwin/amd64`
 - output `.app` and `.dmg`
 - unsigned build is acceptable for internal testing
 
@@ -108,7 +108,7 @@ Why:
 
 - Apple Silicon is the mainstream macOS target now
 - it keeps the first version smaller and easier to verify
-- it avoids spending time on Intel support before the runtime path is stable
+- it keeps both native architectures covered by the release workflow
 
 ### Phase 2: Public Distribution Build
 
@@ -116,7 +116,7 @@ Target:
 
 - signed `.app`
 - notarized `.dmg`
-- optional `darwin/amd64` or universal build
+- optional universal build
 
 Why:
 
