@@ -340,6 +340,7 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
     {
       key: 'routeName',
       title: '路由名称',
+      width: '260px',
       render: (_, route) => (
         <div className="flex items-center gap-2 min-w-0">
           <Route className="w-4 h-4 shrink-0 text-[var(--color-accent)]" />
@@ -347,15 +348,15 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
         </div>
       ),
     },
-    { key: 'enabled', title: '状态', width: '90px', render: value => value ? <span className="text-[var(--color-success)]">已启用</span> : <span className="text-[var(--color-text-muted)]">已停用</span> },
-    { key: 'rules', title: '域名规则', width: '100px', render: (_, route) => `${route.rules.length} 条` },
-    { key: 'defaultTargetType', title: '默认策略', width: '220px', render: (_, route) => targetSummary(route.defaultTargetType, route.defaultProxyId, route.defaultCountry, proxies) },
+    { key: 'enabled', title: '状态', width: '100px', render: value => value ? <span className="text-[var(--color-success)]">已启用</span> : <span className="text-[var(--color-text-muted)]">已停用</span> },
+    { key: 'rules', title: '域名规则', width: '110px', render: (_, route) => `${route.rules.length} 条` },
+    { key: 'defaultTargetType', title: '默认策略', width: '240px', render: (_, route) => targetSummary(route.defaultTargetType, route.defaultProxyId, route.defaultCountry, proxies) },
     {
       key: 'actions',
       title: '操作',
-      width: '150px',
+      width: '190px',
       render: (_, route) => (
-        <div className="flex items-center gap-2">
+        <div className="flex items-center justify-end gap-1 whitespace-nowrap">
           <Button size="sm" variant="ghost" onClick={() => setEditing({ ...route, rules: route.rules.map(rule => ({ ...rule })) })}>
             <Pencil className="w-3.5 h-3.5 mr-1" />编辑
           </Button>
