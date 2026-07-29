@@ -1,5 +1,5 @@
 import yaml from 'js-yaml'
-import type { BrowserProxy } from '../types'
+import type { BrowserProxy, ProxyIPHealthResult } from '../types'
 import type { ClashProxy } from './clashProxyImport'
 import type { ImportCandidate } from './directProxyImport'
 
@@ -9,6 +9,37 @@ const BUILTIN_PROXIES: BrowserProxy[] = [
   { proxyId: '__direct__', proxyName: '直连（不走代理）', proxyConfig: 'direct://' },
   { proxyId: '__local__', proxyName: '本地代理', proxyConfig: 'http://127.0.0.1:7890' },
 ]
+
+export function parseProxyIPHealth(proxy: Pick<BrowserProxy, 'lastIPHealthJson'>, fallback?: ProxyIPHealthResult | null): ProxyIPHealthResult | null {
+  if (fallback?.ok) return fallback
+  const raw = proxy.lastIPHealthJson?.trim()
+  if (!raw) return null
+  try {
+    const parsed = JSON.parse(raw) as ProxyIPHealthResult
+    return parsed && typeof parsed === 'object' && parsed.ok ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+export function proxyHealthLocationLabel(result: ProxyIPHealthResult | null | undefined): string {
+  if (!result?.ok) return ''
+  return [result.country, result.region, result.city]
+    .map(value => String(value || '').trim())
+    .filter(Boolean)
+    .join(' / ')
+}
+
+export function formatProxyNodeLabel(proxy: BrowserProxy, health?: ProxyIPHealthResult | null): string {
+  const name = proxy.proxyName?.trim() || proxy.proxyId
+  if (proxy.proxyConfig.trim().toLowerCase() === 'direct://') {
+    return `${name} · 本地 IP`
+  }
+  const result = parseProxyIPHealth(proxy, health)
+  const ip = result?.ip?.trim() || 'IP 未检测'
+  const location = proxyHealthLocationLabel(result) || '地区未检测'
+  return `${name} · ${ip} · ${location}`
+}
 
 export interface ProxyDisplayInfo {
   proxyId: string

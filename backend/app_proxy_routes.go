@@ -4,6 +4,7 @@ import (
 	"ant-chrome/backend/internal/config"
 	"ant-chrome/backend/internal/logger"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -55,16 +56,83 @@ func joinProxyRouteCountryValues(values []string) string {
 	return strings.Join(values, ", ")
 }
 
+func splitProxyRoutePatterns(value string) []string {
+	patterns := make([]string, 0, 2)
+	seen := make(map[string]struct{})
+	for _, item := range strings.FieldsFunc(value, func(r rune) bool {
+		return r == ',' || r == ';' || r == '\n' || r == '\r'
+	}) {
+		pattern := strings.ToLower(strings.TrimSpace(item))
+		if pattern == "" {
+			continue
+		}
+		if _, ok := seen[pattern]; ok {
+			continue
+		}
+		seen[pattern] = struct{}{}
+		patterns = append(patterns, pattern)
+	}
+	return patterns
+}
+
+func normalizeProxyRoutePattern(value string) (string, error) {
+	pattern := strings.ToLower(strings.TrimSpace(value))
+	if pattern == "" {
+		return "", fmt.Errorf("域名模式不能为空")
+	}
+	if strings.ContainsAny(pattern, " \t\r\n") {
+		return "", fmt.Errorf("域名模式不能包含空格，请使用逗号分隔多个域名")
+	}
+	if strings.Contains(pattern, "://") {
+		parsed, err := url.Parse(pattern)
+		if err != nil || parsed.Hostname() == "" {
+			return "", fmt.Errorf("地址模式格式无效")
+		}
+	}
+	return pattern, nil
+}
+
+func normalizeProxyRouteProxyIDs(values []string) []string {
+	ids := make([]string, 0, len(values))
+	seen := make(map[string]struct{})
+	for _, value := range values {
+		id := strings.TrimSpace(value)
+		if id == "" {
+			continue
+		}
+		key := strings.ToLower(id)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		ids = append(ids, id)
+	}
+	return ids
+}
+
 func normalizeProxyRouteRule(rule config.BrowserProxyRouteRule, index int) (config.BrowserProxyRouteRule, error) {
-	rule.Pattern = strings.TrimSpace(strings.ToLower(rule.Pattern))
-	if rule.Pattern == "" {
-		return config.BrowserProxyRouteRule{}, fmt.Errorf("第 %d 条规则的域名不能为空", index+1)
+	patterns := splitProxyRoutePatterns(rule.Pattern)
+	if len(patterns) == 0 {
+		return config.BrowserProxyRouteRule{}, fmt.Errorf("第 %d 条规则的域名模式不能为空", index+1)
 	}
-	if strings.ContainsAny(rule.Pattern, " \t\r\n/") {
-		return config.BrowserProxyRouteRule{}, fmt.Errorf("第 %d 条规则的域名格式无效，请填写域名或 *.域名", index+1)
+	normalizedPatterns := make([]string, 0, len(patterns))
+	for _, pattern := range patterns {
+		normalized, err := normalizeProxyRoutePattern(pattern)
+		if err != nil {
+			return config.BrowserProxyRouteRule{}, fmt.Errorf("第 %d 条规则的域名模式无效：%w", index+1, err)
+		}
+		normalizedPatterns = append(normalizedPatterns, normalized)
 	}
+	rule.Pattern = strings.Join(normalizedPatterns, ", ")
 	rule.TargetType = normalizeProxyRouteTargetType(rule.TargetType)
 	rule.ProxyId = strings.TrimSpace(rule.ProxyId)
+	rule.ProxyIds = normalizeProxyRouteProxyIDs(rule.ProxyIds)
+	if len(rule.ProxyIds) == 0 && rule.ProxyId != "" {
+		rule.ProxyIds = []string{rule.ProxyId}
+	}
+	if len(rule.ProxyIds) > 0 {
+		rule.ProxyId = rule.ProxyIds[0]
+	}
 	rule.Country = joinProxyRouteCountryValues(normalizeProxyRouteCountryValues(rule.Country))
 	rule.FallbackCountry = joinProxyRouteCountryValues(normalizeProxyRouteCountryValues(rule.FallbackCountry))
 	if strings.TrimSpace(rule.RuleId) == "" {
@@ -76,11 +144,14 @@ func normalizeProxyRouteRule(rule config.BrowserProxyRouteRule, index int) (conf
 			return config.BrowserProxyRouteRule{}, fmt.Errorf("第 %d 条规则必须选择代理节点", index+1)
 		}
 	case proxyRouteTargetCountry:
+		rule.ProxyId = ""
+		rule.ProxyIds = nil
 		if rule.Country == "" {
 			return config.BrowserProxyRouteRule{}, fmt.Errorf("第 %d 条规则必须选择国家/地区", index+1)
 		}
 	case proxyRouteTargetDirect:
 		rule.ProxyId = ""
+		rule.ProxyIds = nil
 		rule.Country = ""
 		rule.FallbackCountry = ""
 	}

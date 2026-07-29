@@ -58,6 +58,7 @@ export type ProtoBrowserProxyRouteRule = {
   pattern: string
   targetType: 'proxy_id' | 'country' | 'direct' | string
   proxyId?: string
+  proxyIds?: string[]
   country?: string
   fallbackCountry?: string
   enabled: boolean

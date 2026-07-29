@@ -9,6 +9,7 @@ import { resolveActionErrorMessage } from '../utils/actionErrors'
 import { useVisibleRefresh } from '../hooks/useVisibleRefresh'
 import { useSingleFlightCallback } from '../hooks/useSingleFlightCallback'
 import { getBrowserSharedDataSnapshot, refreshBrowserSharedData, useBrowserSharedData } from '../stores/browserSharedDataStore'
+import { formatProxyNodeLabel } from '../utils/proxyDisplay'
 
 interface CoreDisplayInfo {
   coreId: string
@@ -1224,7 +1225,7 @@ export function CoreManagementPage() {
                 disabled={downloadFormLocked}
                 options={proxies.map(p => ({
                   value: p.proxyId,
-                  label: `${p.proxyName} (${p.proxyConfig})`,
+                  label: formatProxyNodeLabel(p),
                 }))}
               />
             </FormItem>

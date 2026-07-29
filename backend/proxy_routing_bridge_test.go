@@ -25,6 +25,60 @@ func TestProxyRouteDomainMatches(t *testing.T) {
 	}
 }
 
+func TestProxyRoutePatternMatchesMultipleDomainsAndRequestPaths(t *testing.T) {
+	tests := []struct {
+		pattern string
+		target  string
+		want    bool
+	}{
+		{pattern: "ip138.com, ipip.net", target: "https://ipip.net/", want: true},
+		{pattern: "api.openai.com/v1/*, chat.example.com", target: "https://api.openai.com/v1/chat/completions", want: true},
+		{pattern: "api.openai.com/v1/*", target: "https://api.openai.com/other", want: false},
+		{pattern: "/api/chat/*", target: "https://example.com/api/chat/completions", want: true},
+		{pattern: "*.example.com", target: "https://example.com/path", want: true},
+		{pattern: "*.example.com", target: "https://other-example.com/path", want: false},
+	}
+	for _, item := range tests {
+		if got := proxyRoutePatternMatches(item.pattern, item.target); got != item.want {
+			t.Fatalf("proxyRoutePatternMatches(%q, %q) = %v, want %v", item.pattern, item.target, got, item.want)
+		}
+	}
+}
+
+func TestNormalizeProxyRouteRuleSupportsMultipleAddressPatterns(t *testing.T) {
+	rule, err := normalizeProxyRouteRule(config.BrowserProxyRouteRule{
+		RuleId:     "rule-addresses",
+		Pattern:    " API.OpenAI.com/v1/*, *.example.com ; /api/chat/* ",
+		TargetType: proxyRouteTargetDirect,
+		ProxyIds:   []string{"proxy-2", "proxy-1", "proxy-2"},
+		Enabled:    true,
+	}, 0)
+	if err != nil {
+		t.Fatalf("normalizeProxyRouteRule failed: %v", err)
+	}
+	if rule.Pattern != "api.openai.com/v1/*, *.example.com, /api/chat/*" {
+		t.Fatalf("normalized pattern = %q", rule.Pattern)
+	}
+	if len(rule.ProxyIds) != 0 {
+		t.Fatalf("direct rule should clear proxy ids, got %#v", rule.ProxyIds)
+	}
+
+	rule, err = normalizeProxyRouteRule(config.BrowserProxyRouteRule{
+		RuleId:     "rule-proxies",
+		Pattern:    "example.com",
+		TargetType: proxyRouteTargetProxyID,
+		ProxyId:    "proxy-old",
+		ProxyIds:   []string{"proxy-2", "proxy-1", "proxy-2"},
+		Enabled:    true,
+	}, 0)
+	if err != nil {
+		t.Fatalf("normalize multi-proxy rule failed: %v", err)
+	}
+	if rule.ProxyId != "proxy-2" || len(rule.ProxyIds) != 2 || rule.ProxyIds[1] != "proxy-1" {
+		t.Fatalf("normalized proxy ids = %#v (proxyId=%q)", rule.ProxyIds, rule.ProxyId)
+	}
+}
+
 func TestSelectProxyRouteRulePrefersLongestEnabledPattern(t *testing.T) {
 	rules := []BrowserProxyRouteRule{
 		{RuleId: "catch-all", Pattern: "*.example.com", TargetType: proxyRouteTargetCountry, Country: "US", Enabled: true},

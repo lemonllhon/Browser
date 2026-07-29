@@ -179,13 +179,14 @@ type BrowserProxy struct {
 // BrowserProxyRouteRule describes how a destination domain selects an upstream
 // proxy. TargetType accepts proxy_id, country, or direct.
 type BrowserProxyRouteRule struct {
-	RuleId          string `yaml:"rule_id" json:"ruleId"`
-	Pattern         string `yaml:"pattern" json:"pattern"`
-	TargetType      string `yaml:"target_type" json:"targetType"`
-	ProxyId         string `yaml:"proxy_id,omitempty" json:"proxyId,omitempty"`
-	Country         string `yaml:"country,omitempty" json:"country,omitempty"`
-	FallbackCountry string `yaml:"fallback_country,omitempty" json:"fallbackCountry,omitempty"`
-	Enabled         bool   `yaml:"enabled" json:"enabled"`
+	RuleId          string   `yaml:"rule_id" json:"ruleId"`
+	Pattern         string   `yaml:"pattern" json:"pattern"`
+	TargetType      string   `yaml:"target_type" json:"targetType"`
+	ProxyId         string   `yaml:"proxy_id,omitempty" json:"proxyId,omitempty"`
+	ProxyIds        []string `yaml:"proxy_ids,omitempty" json:"proxyIds,omitempty"`
+	Country         string   `yaml:"country,omitempty" json:"country,omitempty"`
+	FallbackCountry string   `yaml:"fallback_country,omitempty" json:"fallbackCountry,omitempty"`
+	Enabled         bool     `yaml:"enabled" json:"enabled"`
 }
 
 // BrowserProxyRoute is a reusable per-domain proxy routing profile that can be

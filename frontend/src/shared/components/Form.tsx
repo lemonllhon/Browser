@@ -2,7 +2,7 @@
 import clsx from 'clsx'
 
 interface FormItemProps {
-  label?: string
+  label?: ReactNode
   required?: boolean
   hint?: string
   error?: string

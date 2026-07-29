@@ -154,10 +154,14 @@ func (b *proxyRoutingBridge) handleConnect(w http.ResponseWriter, r *http.Reques
 
 func (b *proxyRoutingBridge) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	host := r.Host
+	requestTarget := host
 	if r.URL != nil && r.URL.Hostname() != "" {
 		host = r.URL.Host
+		requestTarget = r.URL.String()
+	} else if r.URL != nil {
+		requestTarget = strings.TrimSpace(host) + r.URL.RequestURI()
 	}
-	selection, err := b.selectRoute(proxyRouteHost(host))
+	selection, err := b.selectRoute(requestTarget)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
@@ -193,12 +197,15 @@ func (b *proxyRoutingBridge) selectRoute(host string) (proxyRouteSelection, erro
 	}
 	proxies := b.app.getLatestProxies()
 	targetType := normalizeProxyRouteTargetType(route.DefaultTargetType)
-	proxyID := strings.TrimSpace(route.DefaultProxyId)
+	proxyIDs := normalizeProxyRouteProxyIDs([]string{route.DefaultProxyId})
 	country := route.DefaultCountry
 	fallbackCountry := ""
 	if rule := selectProxyRouteRule(route.Rules, host); rule != nil {
 		targetType = normalizeProxyRouteTargetType(rule.TargetType)
-		proxyID = strings.TrimSpace(rule.ProxyId)
+		proxyIDs = normalizeProxyRouteProxyIDs(rule.ProxyIds)
+		if len(proxyIDs) == 0 && strings.TrimSpace(rule.ProxyId) != "" {
+			proxyIDs = []string{strings.TrimSpace(rule.ProxyId)}
+		}
 		country = rule.Country
 		fallbackCountry = rule.FallbackCountry
 	} else if targetType == proxyRouteTargetProxyID {
@@ -214,22 +221,42 @@ func (b *proxyRoutingBridge) selectRoute(host string) (proxyRouteSelection, erro
 	}
 
 	if targetType == proxyRouteTargetProxyID {
-		primary, ok := findBrowserProxyByID(proxies, proxyID)
-		if !ok {
-			return proxyRouteSelection{}, fmt.Errorf("路由绑定的代理节点不存在: %s", proxyID)
+		if len(proxyIDs) == 0 {
+			return proxyRouteSelection{}, fmt.Errorf("路由未选择代理节点")
+		}
+		selected := make([]BrowserProxy, 0, len(proxyIDs))
+		missingIDs := make([]string, 0)
+		for _, proxyID := range proxyIDs {
+			item, ok := findBrowserProxyByID(proxies, proxyID)
+			if !ok {
+				missingIDs = append(missingIDs, proxyID)
+				continue
+			}
+			selected = append(selected, item)
+		}
+		if len(selected) == 0 {
+			return proxyRouteSelection{}, fmt.Errorf("路由绑定的代理节点不存在: %s", strings.Join(missingIDs, ", "))
 		}
 		if len(normalizeProxyRouteCountryValues(fallbackCountry)) == 0 {
-			fallbackCountry = proxyLastKnownCountryCode(primary)
+			fallbackCountries := make([]string, 0, len(selected))
+			for _, item := range selected {
+				if country := proxyLastKnownCountryCode(item); country != "" {
+					fallbackCountries = append(fallbackCountries, country)
+				}
+			}
+			fallbackCountry = strings.Join(fallbackCountries, ", ")
 		}
-		candidates := make([]BrowserProxy, 0, 4)
-		if !isBrowserProxyKnownFailed(primary) {
-			candidates = append(candidates, primary)
+		candidates := make([]BrowserProxy, 0, len(selected)+4)
+		for _, item := range selected {
+			if !isBrowserProxyKnownFailed(item) {
+				candidates = append(candidates, item)
+			}
 		}
-		candidates = append(candidates, b.sameCountryCandidates(proxies, fallbackCountry, primary.ProxyId)...)
+		candidates = append(candidates, b.sameCountryCandidates(proxies, fallbackCountry, proxyIDs...)...)
 		if len(candidates) == 0 {
-			return proxyRouteSelection{}, fmt.Errorf("路由节点 %s 已失效，且没有可替换的相同国家/地区节点", primary.ProxyName)
+			return proxyRouteSelection{}, fmt.Errorf("路由节点已失效，且没有可替换的相同国家/地区节点")
 		}
-		return proxyRouteSelection{targetType: targetType, primary: primary, candidates: candidates}, nil
+		return proxyRouteSelection{targetType: targetType, primary: selected[0], candidates: candidates}, nil
 	}
 
 	if len(normalizeProxyRouteCountryValues(country)) == 0 {
@@ -242,17 +269,23 @@ func (b *proxyRoutingBridge) selectRoute(host string) (proxyRouteSelection, erro
 	return proxyRouteSelection{targetType: targetType, primary: candidates[0], candidates: candidates}, nil
 }
 
-func (b *proxyRoutingBridge) sameCountryCandidates(proxies []BrowserProxy, country string, excludeID string) []BrowserProxy {
+func (b *proxyRoutingBridge) sameCountryCandidates(proxies []BrowserProxy, country string, excludeIDs ...string) []BrowserProxy {
 	countries := normalizeProxyRouteCountryValues(country)
 	if len(countries) == 0 {
 		return nil
+	}
+	excluded := make(map[string]struct{}, len(excludeIDs))
+	for _, id := range excludeIDs {
+		if normalized := strings.ToLower(strings.TrimSpace(id)); normalized != "" {
+			excluded[normalized] = struct{}{}
+		}
 	}
 	items := make([]BrowserProxy, 0)
 	for _, item := range proxies {
 		if strings.TrimSpace(item.ProxyId) == "" || isDirectBrowserProxy(item) {
 			continue
 		}
-		if strings.EqualFold(strings.TrimSpace(item.ProxyId), strings.TrimSpace(excludeID)) {
+		if _, ok := excluded[strings.ToLower(strings.TrimSpace(item.ProxyId))]; ok {
 			continue
 		}
 		if !proxyHealthLocationMatches(item, countries) || isBrowserProxyKnownFailed(item) {
@@ -272,15 +305,18 @@ func (b *proxyRoutingBridge) sameCountryCandidates(proxies []BrowserProxy, count
 }
 
 func selectProxyRouteRule(rules []BrowserProxyRouteRule, host string) *BrowserProxyRouteRule {
-	host = proxyRouteHost(host)
 	var selected *BrowserProxyRouteRule
 	selectedScore := -1
 	for index := range rules {
 		rule := &rules[index]
-		if !rule.Enabled || !proxyRouteDomainMatches(rule.Pattern, host) {
+		if !rule.Enabled {
 			continue
 		}
-		score := len(strings.TrimSpace(rule.Pattern))*1000 + (len(rules) - index)
+		patternScore := proxyRoutePatternScore(rule.Pattern, host)
+		if patternScore < 0 {
+			continue
+		}
+		score := patternScore*1000 + (len(rules) - index)
 		if score > selectedScore {
 			selected = rule
 			selectedScore = score
@@ -290,18 +326,142 @@ func selectProxyRouteRule(rules []BrowserProxyRouteRule, host string) *BrowserPr
 }
 
 func proxyRouteDomainMatches(pattern string, host string) bool {
-	pattern = strings.TrimSpace(strings.ToLower(pattern))
-	host = proxyRouteHost(host)
+	return proxyRoutePatternMatches(pattern, host)
+}
+
+func proxyRoutePatternMatches(pattern string, requestTarget string) bool {
+	host, path := proxyRouteTargetParts(requestTarget)
+	if host == "" && path == "" {
+		return false
+	}
+	for _, item := range splitProxyRoutePatterns(pattern) {
+		hostPattern, pathPattern := proxyRoutePatternParts(item)
+		if !proxyRouteHostPatternMatches(hostPattern, host) {
+			continue
+		}
+		if pathPattern == "" || proxyRouteGlobMatches(pathPattern, path) {
+			return true
+		}
+	}
+	return false
+}
+
+func proxyRoutePatternScore(pattern string, requestTarget string) int {
+	best := -1
+	_, path := proxyRouteTargetParts(requestTarget)
+	for _, item := range splitProxyRoutePatterns(pattern) {
+		if !proxyRoutePatternMatches(item, requestTarget) {
+			continue
+		}
+		score := len(strings.ReplaceAll(item, "*", ""))
+		if _, pathPattern := proxyRoutePatternParts(item); pathPattern != "" && path != "" {
+			score += 1000
+		}
+		if score > best {
+			best = score
+		}
+	}
+	return best
+}
+
+func proxyRoutePatternParts(pattern string) (string, string) {
+	pattern = strings.TrimSuffix(strings.TrimSpace(strings.ToLower(pattern)), ".")
+	if pattern == "" {
+		return "", ""
+	}
+	if strings.HasPrefix(pattern, "/") {
+		return "*", pattern
+	}
+	if strings.Contains(pattern, "://") {
+		if parsed, err := url.Parse(pattern); err == nil && parsed.Hostname() != "" {
+			path := parsed.EscapedPath()
+			if path == "" {
+				path = ""
+			}
+			if parsed.RawQuery != "" {
+				path += "?" + parsed.RawQuery
+			}
+			return strings.ToLower(parsed.Hostname()), path
+		}
+	}
+	if index := strings.IndexByte(pattern, '/'); index >= 0 {
+		return strings.TrimSuffix(pattern[:index], "."), pattern[index:]
+	}
+	return strings.TrimSuffix(pattern, "."), ""
+}
+
+func proxyRouteTargetParts(value string) (string, string) {
+	value = strings.TrimSpace(strings.ToLower(value))
+	if value == "" {
+		return "", ""
+	}
+	if strings.HasPrefix(value, "//") {
+		value = "https:" + value
+	}
+	if parsed, err := url.Parse(value); err == nil && parsed.Hostname() != "" {
+		path := parsed.EscapedPath()
+		if path == "" {
+			path = "/"
+		}
+		if parsed.RawQuery != "" {
+			path += "?" + parsed.RawQuery
+		}
+		return strings.ToLower(parsed.Hostname()), path
+	}
+	host := value
+	path := "/"
+	if index := strings.IndexByte(value, '/'); index >= 0 {
+		host = value[:index]
+		path = value[index:]
+	}
+	if parsedHost, _, err := net.SplitHostPort(host); err == nil {
+		host = parsedHost
+	}
+	host = strings.Trim(strings.TrimSuffix(host, "."), "[]")
+	return host, path
+}
+
+func proxyRouteHostPatternMatches(pattern string, host string) bool {
+	pattern = strings.TrimSuffix(strings.TrimSpace(strings.ToLower(pattern)), ".")
+	host = strings.TrimSuffix(strings.TrimSpace(strings.ToLower(host)), ".")
 	if pattern == "" || host == "" {
 		return false
 	}
-	if pattern == "*" {
-		return true
+	if strings.HasPrefix(pattern, ".") || strings.HasPrefix(pattern, "*.") || strings.HasPrefix(pattern, "**.") {
+		base := strings.TrimLeft(pattern, ".*")
+		return host == base || strings.HasSuffix(host, "."+base)
 	}
-	pattern = strings.TrimPrefix(pattern, "*.")
-	pattern = strings.TrimPrefix(pattern, ".")
-	pattern = strings.TrimSuffix(pattern, ".")
-	return host == pattern || strings.HasSuffix(host, "."+pattern)
+	return proxyRouteGlobMatches(pattern, host)
+}
+
+func proxyRouteGlobMatches(pattern string, value string) bool {
+	pattern = strings.ToLower(pattern)
+	value = strings.ToLower(value)
+	patternIndex, valueIndex := 0, 0
+	starIndex, matchIndex := -1, 0
+	for valueIndex < len(value) {
+		if patternIndex < len(pattern) && (pattern[patternIndex] == '?' || pattern[patternIndex] == value[valueIndex]) {
+			patternIndex++
+			valueIndex++
+			continue
+		}
+		if patternIndex < len(pattern) && pattern[patternIndex] == '*' {
+			starIndex = patternIndex
+			matchIndex = valueIndex
+			patternIndex++
+			continue
+		}
+		if starIndex < 0 {
+			return false
+		}
+		patternIndex = starIndex + 1
+		matchIndex++
+		valueIndex = matchIndex
+	}
+	for patternIndex < len(pattern) && pattern[patternIndex] == '*' {
+		patternIndex++
+	}
+	return patternIndex == len(pattern)
 }
 
 func proxyRouteHost(value string) string {

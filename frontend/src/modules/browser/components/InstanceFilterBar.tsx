@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, Filter, X } from 'lucide-react'
 import { Input, Select } from '../../../shared/components'
 import { TagFilterBar } from './TagFilterBar'
 import type { BrowserCore, BrowserProxy, BrowserGroupWithCount } from '../types'
+import { formatProxyNodeLabel } from '../utils/proxyDisplay'
 
 export interface InstanceFilters {
   keyword: string
@@ -87,7 +88,7 @@ export function InstanceFilterBar({ filters, onChange, proxies, cores, allTags, 
               options={[
                 { value: '', label: '全部代理' },
                 { value: '__none__', label: '无代理' },
-                ...proxies.map(p => ({ value: p.proxyId, label: p.proxyName || p.proxyId })),
+                ...proxies.map(p => ({ value: p.proxyId, label: formatProxyNodeLabel(p) })),
               ]}
               style={{ width: '150px' }}
             />

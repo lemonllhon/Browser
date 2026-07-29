@@ -5,6 +5,7 @@ import type { BrowserProxy } from '../types'
 import { browserProxyBatchTestSpeed, browserProxyTestSpeed, onBrowserProxySpeedResult } from '../api'
 import { refreshBrowserSharedData, useBrowserSharedData } from '../stores/browserSharedDataStore'
 import { createProbeEventQueue } from '../utils/probeEventQueue'
+import { formatProxyNodeLabel } from '../utils/proxyDisplay'
 
 interface ProxyPickerModalProps {
   open: boolean
@@ -323,7 +324,7 @@ function ProxyRow({ proxy, selected, testing, speedResult, onSelect, onTest }: P
     >
       <div className="flex-1 min-w-0 overflow-hidden">
         <div className="text-sm font-medium text-[var(--color-text-primary)] truncate">
-          {proxy.proxyName || proxy.proxyId}
+          {formatProxyNodeLabel(proxy)}
           {proxy.groupName && <span className="ml-2 text-xs text-[var(--color-primary)]/70 font-normal">[{proxy.groupName}]</span>}
         </div>
         <div className="text-xs text-[var(--color-text-muted)] truncate mt-0.5 w-0 min-w-full">
