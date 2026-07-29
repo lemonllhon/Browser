@@ -5350,6 +5350,7 @@ func (a *App) rpaDesignerRunEmailGenerate(ctx context.Context, config map[string
 			"generatedAlias": generatedAlias,
 			"createdAt":      now,
 		}
+		rpaDesignerMarkEmailAccountReserved(runCtx, session)
 		return rpaDesignerEmailSessionOutput(config, runCtx, sessionKey, session, "", true), nil
 	case "cloudflare-temp", "cloudflare", "api":
 		service := rpaDesignerMergedEmailAPIConfig(runCtx, config)
@@ -5435,7 +5436,7 @@ func (a *App) rpaDesignerRunEmailReceiveCode(ctx context.Context, config map[str
 		session["code"] = code
 		session["receivedAt"] = time.Now().Format(time.RFC3339Nano)
 		session["lastMessage"] = rpaDesignerEmailMessageSummary(message)
-		return rpaDesignerEmailSessionOutput(config, runCtx, sessionKey, session, code, false), nil
+		return rpaDesignerEmailCodeSessionOutput(config, runCtx, sessionKey, session, code), nil
 	}
 	if checkMethod == "graph" || checkMethod == "microsoft-graph" {
 		account, ok := rpaDesignerEmailAccountForSession(runCtx, session)
@@ -5451,7 +5452,7 @@ func (a *App) rpaDesignerRunEmailReceiveCode(ctx context.Context, config map[str
 		session["code"] = code
 		session["receivedAt"] = time.Now().Format(time.RFC3339Nano)
 		session["lastMessage"] = rpaDesignerEmailMessageSummary(message)
-		return rpaDesignerEmailSessionOutput(config, runCtx, sessionKey, session, code, false), nil
+		return rpaDesignerEmailCodeSessionOutput(config, runCtx, sessionKey, session, code), nil
 	}
 	if checkMethod == "imap" {
 		account, ok := rpaDesignerEmailAccountForSession(runCtx, session)
@@ -5467,7 +5468,7 @@ func (a *App) rpaDesignerRunEmailReceiveCode(ctx context.Context, config map[str
 		session["code"] = code
 		session["receivedAt"] = time.Now().Format(time.RFC3339Nano)
 		session["lastMessage"] = rpaDesignerEmailMessageSummary(message)
-		return rpaDesignerEmailSessionOutput(config, runCtx, sessionKey, session, code, false), nil
+		return rpaDesignerEmailCodeSessionOutput(config, runCtx, sessionKey, session, code), nil
 	}
 	service := rpaDesignerMergedEmailAPIConfig(runCtx, config)
 	if strings.TrimSpace(firstNonEmptyString(service["receiveUrl"], service["receiveApiUrl"], service["apiUrl"], service["url"])) == "" {
@@ -5489,7 +5490,7 @@ func (a *App) rpaDesignerRunEmailReceiveCode(ctx context.Context, config map[str
 		session["code"] = code
 		session["receivedAt"] = time.Now().Format(time.RFC3339Nano)
 		session["lastMessage"] = rpaDesignerEmailMessageSummary(message)
-		return rpaDesignerEmailSessionOutput(config, runCtx, sessionKey, session, code, false), nil
+		return rpaDesignerEmailCodeSessionOutput(config, runCtx, sessionKey, session, code), nil
 	}
 	if strings.TrimSpace(firstNonEmptyString(service["receiveUrl"], service["receiveApiUrl"], service["apiUrl"], service["url"])) == "" {
 		return nil, fmt.Errorf("邮箱收码需要配置 receiveUrl API；当前会话邮箱: %s", stringFromAny(session["address"]))
@@ -5516,7 +5517,7 @@ func (a *App) rpaDesignerRunEmailReceiveCode(ctx context.Context, config map[str
 				session["code"] = code
 				session["receivedAt"] = time.Now().Format(time.RFC3339Nano)
 				session["lastMessage"] = rpaDesignerEmailMessageSummary(message)
-				return rpaDesignerEmailSessionOutput(config, runCtx, sessionKey, session, code, false), nil
+				return rpaDesignerEmailCodeSessionOutput(config, runCtx, sessionKey, session, code), nil
 			}
 		} else {
 			lastErr = err
@@ -5686,6 +5687,8 @@ func rpaDesignerEmailSessionOutput(config map[string]any, runCtx *rpaDesignerRun
 		"sessionId",
 		"aliasTag",
 		"generatedAlias",
+		"accountUsageStatus",
+		"accountUsageKey",
 		"filterAfterTimestamp",
 		"receivedAt",
 	} {
@@ -5711,7 +5714,15 @@ func rpaDesignerEmailSessionOutput(config map[string]any, runCtx *rpaDesignerRun
 		out["variable:"+name] = code
 		out["variable:emailCode"] = code
 	}
+	if usage := rpaDesignerEmailAccountUsage(runCtx); len(usage) > 0 {
+		out["variable:__emailAccountPoolUsage"] = usage
+	}
 	return out
+}
+
+func rpaDesignerEmailCodeSessionOutput(config map[string]any, runCtx *rpaDesignerRunContext, sessionKey string, session map[string]interface{}, code string) map[string]interface{} {
+	rpaDesignerMarkEmailAccountCompleted(runCtx, session)
+	return rpaDesignerEmailSessionOutput(config, runCtx, sessionKey, session, code, false)
 }
 
 func rpaDesignerEmailSessionOutputValuePresent(value any) bool {
@@ -6011,11 +6022,164 @@ func rpaDesignerPickEmailAccount(runCtx *rpaDesignerRunContext, config map[strin
 		}
 		return nil, fmt.Errorf("Hotmail / Outlook 账号池中未找到已启用账号: %s", selected)
 	}
+	available := rpaDesignerUnusedEmailAccounts(runCtx, enabled)
+	if len(available) > 0 {
+		enabled = available
+	}
 	strategy := strings.ToLower(strings.TrimSpace(firstNonEmptyString(config["poolStrategy"], "random")))
 	if strategy == "sequential" {
 		return rpaDesignerPickSequentialEmailAccount(runCtx, config, enabled), nil
 	}
 	return enabled[secureRandomIndex(len(enabled))], nil
+}
+
+func rpaDesignerUnusedEmailAccounts(runCtx *rpaDesignerRunContext, accounts []map[string]any) []map[string]any {
+	if len(accounts) == 0 {
+		return nil
+	}
+	usage := rpaDesignerEmailAccountUsage(runCtx)
+	out := make([]map[string]any, 0, len(accounts))
+	for _, account := range accounts {
+		if rpaDesignerEmailAccountMarkedUsed(account) {
+			continue
+		}
+		identity := rpaDesignerEmailAccountIdentity(account)
+		state := anyMapFromAny(usage[identity])
+		status := strings.ToLower(strings.TrimSpace(firstNonEmptyString(state["status"], state["state"])))
+		if status == "completed" || status == "used" {
+			continue
+		}
+		if (status == "reserved" || status == "generated") && strings.TrimSpace(stringFromAny(state["runId"])) != "" && strings.TrimSpace(stringFromAny(state["runId"])) == strings.TrimSpace(runCtx.RunID) {
+			continue
+		}
+		out = append(out, account)
+	}
+	return out
+}
+
+func rpaDesignerEmailAccountMarkedUsed(account map[string]any) bool {
+	if len(account) == 0 {
+		return false
+	}
+	if rpaDesignerConfigBool(account, "used", false) || rpaDesignerConfigBool(account, "isUsed", false) {
+		return true
+	}
+	status := strings.ToLower(strings.TrimSpace(firstNonEmptyString(account["status"], account["usageStatus"], account["useStatus"])))
+	return status == "used" || status == "completed" || status == "已使用"
+}
+
+func rpaDesignerEmailAccountIdentity(account map[string]any) string {
+	if len(account) == 0 {
+		return ""
+	}
+	for _, key := range []string{"id", "accountId", "email", "address", "username", "mailboxEmail"} {
+		value := strings.TrimSpace(stringFromAny(account[key]))
+		if value == "" {
+			continue
+		}
+		if strings.Contains(value, "@") {
+			if normalized := rpaDesignerNormalizeEmailAddress(value); normalized != "" {
+				return normalized
+			}
+		}
+		return strings.ToLower(value)
+	}
+	return ""
+}
+
+func rpaDesignerEmailSessionAccountIdentity(session map[string]interface{}) string {
+	for _, key := range []string{"accountId", "mailboxEmail", "accountEmail", "email", "address"} {
+		value := strings.TrimSpace(stringFromAny(session[key]))
+		if value == "" {
+			continue
+		}
+		if strings.Contains(value, "@") {
+			if normalized := rpaDesignerNormalizeEmailAddress(value); normalized != "" {
+				return normalized
+			}
+		}
+		return strings.ToLower(value)
+	}
+	return ""
+}
+
+func rpaDesignerEmailAccountUsage(runCtx *rpaDesignerRunContext) map[string]interface{} {
+	if runCtx == nil {
+		return map[string]interface{}{}
+	}
+	if runCtx.Variables == nil {
+		runCtx.Variables = map[string]interface{}{}
+	}
+	usage := anyMapFromAny(runCtx.Variables["__emailAccountPoolUsage"])
+	if usage == nil {
+		usage = map[string]interface{}{}
+	}
+	return usage
+}
+
+func rpaDesignerSetEmailAccountUsage(runCtx *rpaDesignerRunContext, usage map[string]interface{}) {
+	if runCtx == nil {
+		return
+	}
+	if runCtx.Variables == nil {
+		runCtx.Variables = map[string]interface{}{}
+	}
+	runCtx.Variables["__emailAccountPoolUsage"] = usage
+}
+
+func rpaDesignerMarkEmailAccountReserved(runCtx *rpaDesignerRunContext, session map[string]interface{}) {
+	if runCtx == nil || len(session) == 0 || strings.ToLower(strings.TrimSpace(stringFromAny(session["provider"]))) != "outlook-pool" {
+		return
+	}
+	identity := rpaDesignerEmailSessionAccountIdentity(session)
+	if identity == "" {
+		return
+	}
+	now := time.Now().Format(time.RFC3339Nano)
+	usage := rpaDesignerEmailAccountUsage(runCtx)
+	state := anyMapFromAny(usage[identity])
+	if strings.TrimSpace(firstNonEmptyString(state["status"], state["state"])) == "" {
+		state["status"] = "reserved"
+	}
+	state["accountId"] = firstNonEmptyString(session["accountId"], identity)
+	state["accountEmail"] = firstNonEmptyString(session["accountEmail"], session["mailboxEmail"], session["email"], session["address"])
+	state["sessionKey"] = firstNonEmptyString(session["sessionKey"])
+	state["address"] = firstNonEmptyString(session["address"], session["email"])
+	state["runId"] = runCtx.RunID
+	state["reservedAt"] = now
+	usage[identity] = state
+	rpaDesignerSetEmailAccountUsage(runCtx, usage)
+	session["accountUsageStatus"] = state["status"]
+	session["accountUsageKey"] = identity
+}
+
+func rpaDesignerMarkEmailAccountCompleted(runCtx *rpaDesignerRunContext, session map[string]interface{}) {
+	if runCtx == nil || len(session) == 0 || strings.ToLower(strings.TrimSpace(stringFromAny(session["provider"]))) != "outlook-pool" {
+		return
+	}
+	identity := rpaDesignerEmailSessionAccountIdentity(session)
+	if identity == "" {
+		return
+	}
+	now := time.Now().Format(time.RFC3339Nano)
+	usage := rpaDesignerEmailAccountUsage(runCtx)
+	state := anyMapFromAny(usage[identity])
+	state["status"] = "completed"
+	state["used"] = true
+	state["completedAt"] = now
+	state["usedAt"] = now
+	state["accountId"] = firstNonEmptyString(session["accountId"], identity)
+	state["accountEmail"] = firstNonEmptyString(session["accountEmail"], session["mailboxEmail"], session["email"], session["address"])
+	state["sessionKey"] = firstNonEmptyString(session["sessionKey"])
+	state["address"] = firstNonEmptyString(session["address"], session["email"])
+	state["runId"] = runCtx.RunID
+	if code := firstNonEmptyString(session["code"]); code != "" {
+		state["lastCode"] = code
+	}
+	usage[identity] = state
+	rpaDesignerSetEmailAccountUsage(runCtx, usage)
+	session["accountUsageStatus"] = "completed"
+	session["accountUsageKey"] = identity
 }
 
 func rpaDesignerEmailAccountMatchesSelector(account map[string]any, selector string) bool {

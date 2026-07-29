@@ -115,6 +115,67 @@ func TestRpaDesignerEmailAccountSequentialPoolRotatesWithinRun(t *testing.T) {
 	}
 }
 
+func TestRpaDesignerEmailAccountPoolSkipsCompletedAccounts(t *testing.T) {
+	app := &App{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"messages":[{"receivedAt":"2026-07-30T10:03:00Z","from":"noreply@example.com","subject":"验证","body":"验证码 246810"}]}`))
+	}))
+	defer server.Close()
+
+	runCtx := &rpaDesignerRunContext{
+		RunID:      "designer-run-email-usage",
+		Variables:  map[string]interface{}{},
+		LastOutput: map[string]interface{}{},
+		Settings: map[string]interface{}{
+			"emailAccountPoolJson": `[
+				{"id":"first","email":"first@example.com","enabled":true,"receiveUrl":"` + server.URL + `?email={{email}}","checkMethod":"api"},
+				{"id":"second","email":"second@example.com","enabled":true,"receiveUrl":"` + server.URL + `?email={{email}}","checkMethod":"api"}
+			]`,
+		},
+	}
+
+	first, err := app.rpaDesignerRunEmailGenerate(context.Background(), map[string]any{
+		"provider":     "outlook-pool",
+		"sessionKey":   "signup",
+		"poolStrategy": "sequential",
+	}, runCtx, "outlook-pool", "signup")
+	if err != nil {
+		t.Fatalf("first generate email: %v", err)
+	}
+	if first["email"] != "first@example.com" {
+		t.Fatalf("expected first account, got %#v", first)
+	}
+	rpaDesignerApplyNodeOutput(runCtx, first, "success")
+
+	received, err := app.rpaDesignerRunEmailReceiveCode(context.Background(), map[string]any{
+		"mode":           "receive-code",
+		"sessionKey":     "signup",
+		"checkMethod":    "auto",
+		"pollIntervalMs": 1,
+		"timeoutMs":      1000,
+	}, runCtx, "outlook-pool", "signup")
+	if err != nil {
+		t.Fatalf("receive code: %v", err)
+	}
+	if received["code"] != "246810" || received["accountUsageStatus"] != "completed" {
+		t.Fatalf("expected completed usage output, got %#v", received)
+	}
+	rpaDesignerApplyNodeOutput(runCtx, received, "success")
+
+	second, err := app.rpaDesignerRunEmailGenerate(context.Background(), map[string]any{
+		"provider":     "outlook-pool",
+		"sessionKey":   "signup-2",
+		"poolStrategy": "sequential",
+	}, runCtx, "outlook-pool", "signup-2")
+	if err != nil {
+		t.Fatalf("second generate email: %v", err)
+	}
+	if second["email"] != "second@example.com" {
+		t.Fatalf("expected unused second account after first completed, got %#v", second)
+	}
+}
+
 func TestRpaDesignerEmailNodeGenerateUsesSpecifiedOutlookAccount(t *testing.T) {
 	app := &App{}
 	runCtx := &rpaDesignerRunContext{

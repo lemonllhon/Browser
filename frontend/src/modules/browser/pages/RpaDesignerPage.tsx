@@ -190,6 +190,12 @@ type EmailAccountDraft = {
   outlookBaseUrl: string
   outlookMessagesUrl: string
   outlookScope: string
+  used: boolean
+  usedAt: string
+  testStatus: string
+  testMessage: string
+  testMethod: string
+  testedAt: string
 }
 type RunDesignerOptions = {
   resumeContext?: ProtoRpaDesignerResumeContext
@@ -15394,6 +15400,12 @@ function EmailAccountPoolEditor({
   onChange: (value: string) => void
 }) {
   const accounts = useMemo(() => parseEmailAccountPool(value), [value])
+  const accountGroups = useMemo(() => {
+    const unused = accounts.map((account, index) => ({ account, index })).filter(item => item.account.enabled && !item.account.used)
+    const used = accounts.map((account, index) => ({ account, index })).filter(item => item.account.enabled && item.account.used)
+    const disabled = accounts.map((account, index) => ({ account, index })).filter(item => !item.account.enabled)
+    return { unused, used, disabled }
+  }, [accounts])
   const [batchText, setBatchText] = useState('')
   const [checkMessage, setCheckMessage] = useState('')
   const [testing, setTesting] = useState(false)
@@ -15433,6 +15445,12 @@ function EmailAccountPoolEditor({
         outlookBaseUrl: '',
         outlookMessagesUrl: '',
         outlookScope: '',
+        used: false,
+        usedAt: '',
+        testStatus: '',
+        testMessage: '',
+        testMethod: '',
+        testedAt: '',
       },
     ])
   }
@@ -15475,16 +15493,30 @@ function EmailAccountPoolEditor({
     setTesting(true)
     setCheckMessage('正在测试邮箱账号，请稍候...')
     try {
-      const results = []
+      const results: Array<{ account: EmailAccountDraft; result: Awaited<ReturnType<typeof testRpaDesignerEmailAccount>> }> = []
       for (const account of enabledAccounts) {
-        results.push(await testRpaDesignerEmailAccount({ ...account }))
+        results.push({ account, result: await testRpaDesignerEmailAccount({ ...account }) })
       }
-      const okCount = results.filter(result => result.ok).length
-      const failed = results.filter(result => !result.ok)
+      const testedAt = new Date().toISOString()
+      const resultByEmail = new Map(results.map(item => [item.account.email.toLowerCase(), item.result]))
+      const nextAccounts = accounts.map(account => {
+        const result = resultByEmail.get(account.email.toLowerCase())
+        if (!result) return account
+        return {
+          ...account,
+          testStatus: result.ok ? 'ok' : 'failed',
+          testMessage: result.message || '',
+          testMethod: result.method || account.checkMethod || '',
+          testedAt,
+        }
+      })
+      onChange(JSON.stringify(nextAccounts, null, 2))
+      const okCount = results.filter(item => item.result.ok).length
+      const failed = results.filter(item => !item.result.ok)
       if (failed.length === 0) {
         setCheckMessage(`测试通过：${okCount}/${results.length} 个账号可用`)
       } else {
-        setCheckMessage(`测试完成：${okCount}/${results.length} 个账号可用；失败：${failed.map(result => `${result.email || '未知账号'}：${result.message || '不可用'}`).join('；')}`)
+        setCheckMessage(`测试完成：${okCount}/${results.length} 个账号可用；失败：${failed.map(item => `${item.result.email || item.account.email || '未知账号'}：${item.result.message || '不可用'}`).join('；')}`)
       }
     } catch (error) {
       setCheckMessage(errorToMessage(error, '测试邮箱账号失败'))
@@ -15505,55 +15537,27 @@ function EmailAccountPoolEditor({
           测试可用性
         </Button>
         <Badge variant={accounts.length > 0 ? 'success' : 'warning'}>{accounts.length} 个账号</Badge>
+        <Badge variant={accountGroups.unused.length > 0 ? 'success' : 'warning'}>未使用 {accountGroups.unused.length}</Badge>
+        <Badge variant={accountGroups.used.length > 0 ? 'default' : 'warning'}>已使用 {accountGroups.used.length}</Badge>
+        <Badge variant={accountGroups.disabled.length > 0 ? 'warning' : 'default'}>禁用 {accountGroups.disabled.length}</Badge>
       </div>
 
       <div className="max-h-80 space-y-2 overflow-auto pr-1">
         {accounts.length === 0 ? (
           <div className="rounded-md border border-dashed border-[var(--color-border-muted)] px-3 py-6 text-center text-xs text-[var(--color-text-muted)]">暂无账号，可添加单个账号或批量导入。</div>
-        ) : accounts.map((account, index) => (
-          <div key={`${account.id || account.email || index}-${index}`} className="grid gap-2 rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-2 md:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)_minmax(0,1fr)_72px]">
-            <Input value={account.email} onChange={event => updateAccount(index, { email: event.target.value })} placeholder="邮箱地址" />
-            <Input value={account.appPassword || account.password} onChange={event => updateAccount(index, { appPassword: event.target.value })} placeholder="密码 / App Password" type="password" />
-            <Input value={account.receiveUrl} onChange={event => updateAccount(index, { receiveUrl: event.target.value })} placeholder="收信 API URL（可选）" />
-            <Button type="button" size="sm" variant="ghost" className="h-9" onClick={() => commit(accounts.filter((_, currentIndex) => currentIndex !== index))}>
-              <Trash2 className="h-3.5 w-3.5" />
-              删除
-            </Button>
-            <div className="grid gap-2 md:col-span-4 md:grid-cols-[140px_minmax(0,1fr)_90px_110px]">
-              <Select value={account.checkMethod || 'auto'} onChange={event => updateAccount(index, { checkMethod: event.target.value })} options={emailCheckMethodOptions} />
-              <Input value={account.imapHost} onChange={event => updateAccount(index, { imapHost: event.target.value })} placeholder="IMAP Host" />
-              <Input value={account.imapPort} onChange={event => updateAccount(index, { imapPort: event.target.value })} placeholder="993" />
-              <Select value={account.enabled ? 'true' : 'false'} onChange={event => updateAccount(index, { enabled: event.target.value === 'true' })} options={[{ value: 'true', label: '启用' }, { value: 'false', label: '禁用' }]} />
-            </div>
-            <div className="md:col-span-4 text-[11px] font-medium text-[var(--color-text-muted)]">Microsoft Graph</div>
-            <div className="grid gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-              <Input value={account.graphAccessToken} onChange={event => updateAccount(index, { graphAccessToken: event.target.value })} placeholder="Graph Access Token（可选）" type="password" />
-              <Input value={account.graphRefreshToken} onChange={event => updateAccount(index, { graphRefreshToken: event.target.value })} placeholder="Graph Refresh Token（可选）" type="password" />
-            </div>
-            <div className="grid gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_120px]">
-              <Input value={account.graphClientId} onChange={event => updateAccount(index, { graphClientId: event.target.value })} placeholder="Graph Client ID" />
-              <Input value={account.graphClientSecret} onChange={event => updateAccount(index, { graphClientSecret: event.target.value })} placeholder="Graph Client Secret（可选）" type="password" />
-              <Input value={account.graphTenantId} onChange={event => updateAccount(index, { graphTenantId: event.target.value })} placeholder="common" />
-            </div>
-            <div className="md:col-span-4 text-[11px] font-medium text-[var(--color-text-muted)]">Outlook REST</div>
-            <div className="grid gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-              <Input value={account.outlookAccessToken} onChange={event => updateAccount(index, { outlookAccessToken: event.target.value })} placeholder="Outlook Access Token（可选）" type="password" />
-              <Input value={account.outlookRefreshToken} onChange={event => updateAccount(index, { outlookRefreshToken: event.target.value })} placeholder="Outlook Refresh Token（可选）" type="password" />
-            </div>
-            <div className="grid gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_120px]">
-              <Input value={account.outlookClientId} onChange={event => updateAccount(index, { outlookClientId: event.target.value })} placeholder="Outlook Client ID" />
-              <Input value={account.outlookClientSecret} onChange={event => updateAccount(index, { outlookClientSecret: event.target.value })} placeholder="Outlook Client Secret（可选）" type="password" />
-              <Input value={account.outlookTenantId} onChange={event => updateAccount(index, { outlookTenantId: event.target.value })} placeholder="common" />
-            </div>
-            <div className="grid gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-              <Input value={account.outlookBaseUrl} onChange={event => updateAccount(index, { outlookBaseUrl: event.target.value })} placeholder="Outlook API Base URL（默认 https://outlook.office.com/api/v2.0）" />
-              <Input value={account.outlookMessagesUrl} onChange={event => updateAccount(index, { outlookMessagesUrl: event.target.value })} placeholder="Messages URL 覆盖（可选）" />
-            </div>
-            <div className="grid gap-2 md:col-span-4">
-              <Input value={account.outlookScope} onChange={event => updateAccount(index, { outlookScope: event.target.value })} placeholder="Outlook Token Scope（可选；留空兼容 GuJumpgate Outlook transport）" />
-            </div>
-          </div>
-        ))}
+        ) : (
+          <>
+            <EmailAccountGroup title="未使用账号" emptyText="没有未使用账号" items={accountGroups.unused}>
+              {({ account, index }) => <EmailAccountCard key={`${account.id || account.email || index}-${index}`} account={account} index={index} accounts={accounts} updateAccount={updateAccount} commit={commit} />}
+            </EmailAccountGroup>
+            <EmailAccountGroup title="已使用账号" emptyText="没有已使用账号" items={accountGroups.used}>
+              {({ account, index }) => <EmailAccountCard key={`${account.id || account.email || index}-${index}`} account={account} index={index} accounts={accounts} updateAccount={updateAccount} commit={commit} />}
+            </EmailAccountGroup>
+            <EmailAccountGroup title="禁用账号" emptyText="没有禁用账号" items={accountGroups.disabled}>
+              {({ account, index }) => <EmailAccountCard key={`${account.id || account.email || index}-${index}`} account={account} index={index} accounts={accounts} updateAccount={updateAccount} commit={commit} />}
+            </EmailAccountGroup>
+          </>
+        )}
       </div>
 
       <div className="grid gap-2 md:grid-cols-[minmax(0,1fr)_96px]">
@@ -15565,6 +15569,106 @@ function EmailAccountPoolEditor({
       </div>
 
       {checkMessage ? <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs text-[var(--color-text-muted)]">{checkMessage}</div> : null}
+    </div>
+  )
+}
+
+function EmailAccountGroup({
+  title,
+  emptyText,
+  items,
+  children,
+}: {
+  title: string
+  emptyText: string
+  items: Array<{ account: EmailAccountDraft; index: number }>
+  children: (item: { account: EmailAccountDraft; index: number }) => ReactNode
+}) {
+  return (
+    <div className="space-y-2 rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-2">
+      <div className="flex items-center justify-between gap-2">
+        <div className="text-xs font-semibold text-[var(--color-text-primary)]">{title}</div>
+        <Badge variant={items.length > 0 ? 'success' : 'default'}>{items.length}</Badge>
+      </div>
+      {items.length === 0 ? (
+        <div className="rounded-md border border-dashed border-[var(--color-border-muted)] px-3 py-3 text-center text-xs text-[var(--color-text-muted)]">{emptyText}</div>
+      ) : items.map(item => children(item))}
+    </div>
+  )
+}
+
+function EmailAccountCard({
+  account,
+  index,
+  accounts,
+  updateAccount,
+  commit,
+}: {
+  account: EmailAccountDraft
+  index: number
+  accounts: EmailAccountDraft[]
+  updateAccount: (index: number, patch: Partial<EmailAccountDraft>) => void
+  commit: (next: EmailAccountDraft[]) => void
+}) {
+  const usedAt = account.usedAt || ''
+  const testStatus = account.testStatus || ''
+  const testVariant = testStatus === 'ok' ? 'success' : testStatus === 'failed' ? 'warning' : 'default'
+  return (
+    <div className="grid gap-2 rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-2 md:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)_minmax(0,1fr)_72px]">
+      <div className="md:col-span-4 flex flex-wrap items-center gap-2">
+        <Badge variant={account.enabled ? (account.used ? 'default' : 'success') : 'warning'}>{account.enabled ? (account.used ? '已使用' : '未使用') : '禁用'}</Badge>
+        {testStatus ? <Badge variant={testVariant}>{testStatus === 'ok' ? '检测可用' : '检测失败'}</Badge> : null}
+        {account.testMethod ? <span className="text-[11px] text-[var(--color-text-muted)]">查信：{account.testMethod}</span> : null}
+        {usedAt ? <span className="text-[11px] text-[var(--color-text-muted)]">使用时间：{formatDesignerDateTime(usedAt)}</span> : null}
+        {account.testedAt ? <span className="text-[11px] text-[var(--color-text-muted)]">检测时间：{formatDesignerDateTime(account.testedAt)}</span> : null}
+      </div>
+      <Input value={account.email} onChange={event => updateAccount(index, { email: event.target.value })} placeholder="邮箱地址" />
+      <Input value={account.appPassword || account.password} onChange={event => updateAccount(index, { appPassword: event.target.value })} placeholder="密码 / App Password" type="password" />
+      <Input value={account.receiveUrl} onChange={event => updateAccount(index, { receiveUrl: event.target.value })} placeholder="收信 API URL（可选）" />
+      <Button type="button" size="sm" variant="ghost" className="h-9" onClick={() => commit(accounts.filter((_, currentIndex) => currentIndex !== index))}>
+        <Trash2 className="h-3.5 w-3.5" />
+        删除
+      </Button>
+      <div className="grid gap-2 md:col-span-4 md:grid-cols-[140px_minmax(0,1fr)_90px_110px_118px]">
+        <Select value={account.checkMethod || 'auto'} onChange={event => updateAccount(index, { checkMethod: event.target.value })} options={emailCheckMethodOptions} />
+        <Input value={account.imapHost} onChange={event => updateAccount(index, { imapHost: event.target.value })} placeholder="IMAP Host" />
+        <Input value={account.imapPort} onChange={event => updateAccount(index, { imapPort: event.target.value })} placeholder="993" />
+        <Select value={account.enabled ? 'true' : 'false'} onChange={event => updateAccount(index, { enabled: event.target.value === 'true' })} options={[{ value: 'true', label: '启用' }, { value: 'false', label: '禁用' }]} />
+        <Select value={account.used ? 'true' : 'false'} onChange={event => updateAccount(index, { used: event.target.value === 'true', usedAt: event.target.value === 'true' ? new Date().toISOString() : '' })} options={[{ value: 'false', label: '未使用' }, { value: 'true', label: '已使用' }]} />
+      </div>
+      <div className="md:col-span-4 text-[11px] font-medium text-[var(--color-text-muted)]">Microsoft Graph</div>
+      <div className="grid gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <Input value={account.graphAccessToken} onChange={event => updateAccount(index, { graphAccessToken: event.target.value })} placeholder="Graph Access Token（可选）" type="password" />
+        <Input value={account.graphRefreshToken} onChange={event => updateAccount(index, { graphRefreshToken: event.target.value })} placeholder="Graph Refresh Token（可选）" type="password" />
+      </div>
+      <div className="grid gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_120px]">
+        <Input value={account.graphClientId} onChange={event => updateAccount(index, { graphClientId: event.target.value })} placeholder="Graph Client ID" />
+        <Input value={account.graphClientSecret} onChange={event => updateAccount(index, { graphClientSecret: event.target.value })} placeholder="Graph Client Secret（可选）" type="password" />
+        <Input value={account.graphTenantId} onChange={event => updateAccount(index, { graphTenantId: event.target.value })} placeholder="common" />
+      </div>
+      <div className="md:col-span-4 text-[11px] font-medium text-[var(--color-text-muted)]">Outlook REST</div>
+      <div className="grid gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <Input value={account.outlookAccessToken} onChange={event => updateAccount(index, { outlookAccessToken: event.target.value })} placeholder="Outlook Access Token（可选）" type="password" />
+        <Input value={account.outlookRefreshToken} onChange={event => updateAccount(index, { outlookRefreshToken: event.target.value })} placeholder="Outlook Refresh Token（可选）" type="password" />
+      </div>
+      <div className="grid gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_120px]">
+        <Input value={account.outlookClientId} onChange={event => updateAccount(index, { outlookClientId: event.target.value })} placeholder="Outlook Client ID" />
+        <Input value={account.outlookClientSecret} onChange={event => updateAccount(index, { outlookClientSecret: event.target.value })} placeholder="Outlook Client Secret（可选）" type="password" />
+        <Input value={account.outlookTenantId} onChange={event => updateAccount(index, { outlookTenantId: event.target.value })} placeholder="common" />
+      </div>
+      <div className="grid gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <Input value={account.outlookBaseUrl} onChange={event => updateAccount(index, { outlookBaseUrl: event.target.value })} placeholder="Outlook API Base URL（默认 https://outlook.office.com/api/v2.0）" />
+        <Input value={account.outlookMessagesUrl} onChange={event => updateAccount(index, { outlookMessagesUrl: event.target.value })} placeholder="Messages URL 覆盖（可选）" />
+      </div>
+      <div className="grid gap-2 md:col-span-4">
+        <Input value={account.outlookScope} onChange={event => updateAccount(index, { outlookScope: event.target.value })} placeholder="Outlook Token Scope（可选；留空兼容 GuJumpgate Outlook transport）" />
+      </div>
+      {account.testMessage ? <div className="md:col-span-4 rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-2 py-1 text-[11px] text-[var(--color-text-muted)]">{account.testMessage}</div> : null}
+      <div className="md:col-span-4 flex flex-wrap items-center gap-2">
+        <Button type="button" size="sm" variant="secondary" onClick={() => updateAccount(index, { used: false, usedAt: '' })}>恢复未使用</Button>
+        <Button type="button" size="sm" variant="ghost" onClick={() => updateAccount(index, { used: true, usedAt: account.usedAt || new Date().toISOString() })}>标记已使用</Button>
+        <Button type="button" size="sm" variant="ghost" onClick={() => updateAccount(index, { testStatus: '', testMessage: '', testMethod: '', testedAt: '' })}>清除检测状态</Button>
+      </div>
     </div>
   )
 }
@@ -15605,6 +15709,12 @@ function parseEmailAccountImportLine(line: string, index: number): EmailAccountD
     outlookBaseUrl: '',
     outlookMessagesUrl: '',
     outlookScope: '',
+    used: false,
+    usedAt: '',
+    testStatus: '',
+    testMessage: '',
+    testMethod: '',
+    testedAt: '',
   }
 }
 
@@ -21364,6 +21474,8 @@ function parseEmailAccountPool(value: string): EmailAccountDraft[] {
       const genericClientId = stringFromUnknown(record.clientId)
       const genericClientSecret = stringFromUnknown(record.clientSecret)
       const genericTenantId = stringFromUnknown(record.tenantId)
+      const statusText = stringFromUnknown(record.status || record.usageStatus || record.useStatus).toLowerCase()
+      const used = configToBool(record.used) || configToBool(record.isUsed) || ['used', 'completed', '已使用'].includes(statusText)
       return {
         ...record,
         id: stringFromUnknown(record.id) || stringFromUnknown(record.accountId) || `mail-${index}`,
@@ -21388,6 +21500,12 @@ function parseEmailAccountPool(value: string): EmailAccountDraft[] {
         outlookBaseUrl: stringFromUnknown(record.outlookBaseUrl) || stringFromUnknown(record.outlookApiBaseUrl),
         outlookMessagesUrl: stringFromUnknown(record.outlookMessagesUrl) || stringFromUnknown(record.messagesUrl),
         outlookScope: stringFromUnknown(record.outlookScope) || stringFromUnknown(record.outlookTokenScope),
+        used,
+        usedAt: stringFromUnknown(record.usedAt) || stringFromUnknown(record.completedAt),
+        testStatus: stringFromUnknown(record.testStatus),
+        testMessage: stringFromUnknown(record.testMessage),
+        testMethod: stringFromUnknown(record.testMethod),
+        testedAt: stringFromUnknown(record.testedAt),
       }
     })
   } catch (_) {
@@ -24762,6 +24880,8 @@ function createConfigEditorContext(
     const config = node.config || {}
     addSetValue(variableNames, config.variableName)
     addSetValue(variableNames, config.varSourceName)
+    addSetValue(variableNames, config.emailVariableName)
+    addSetValue(variableNames, config.codeVariableName)
     addSetValue(variableNames, config.loopId)
     addSetValue(dataColumns, config.dataColumn)
     addSetValue(dataColumns, config.extraRowDataColumn)
@@ -24799,6 +24919,11 @@ function createConfigEditorContext(
 
 function runtimeTemplateTokenOptions(): ConfigFieldOption[] {
   return [
+    { value: '{{variables.emailAddress}}', label: '邮箱节点生成的邮箱' },
+    { value: '{{variables.emailCode}}', label: '邮箱节点接收的验证码' },
+    { value: '{{variables.__lastEmailSession.address}}', label: '最近邮箱会话地址' },
+    { value: '{{variables.__lastEmailSession.code}}', label: '最近邮箱会话验证码' },
+    { value: '{{variables.__lastEmailSession.accountEmail}}', label: '最近 Hotmail / Outlook 原始账号' },
     { value: '{{last.currentTarget.href}}', label: '上一步当前点击对象 href' },
     { value: '{{last.currentTarget.detailUrl}}', label: '上一步当前点击对象详情 URL' },
     { value: '{{last.currentTarget.itemId}}', label: '上一步当前点击对象 itemId' },
@@ -24818,6 +24943,12 @@ function runtimeTemplateTokenOptions(): ConfigFieldOption[] {
 
 function rpaRuntimeVariableNameOptions(): string[] {
   return [
+    'emailAddress',
+    'emailCode',
+    '__lastEmailSession',
+    '__lastEmailSessionKey',
+    '__emailSessions',
+    '__emailAccountPoolUsage',
     '__lastClickTarget',
     '__clickTargetPools',
     '__lastDetail',
