@@ -927,7 +927,7 @@ export function ProxyPoolPage() {
         <div className="min-w-0 flex-1 overflow-hidden">
           <div className="text-xs text-[var(--color-text-primary)] truncate">{result.ip || '-'}</div>
           <div className="text-[11px] text-[var(--color-text-muted)] truncate">
-            {`IP类型：${ipType} · 纯净度：${result.fraudScore} · 国家/地区：${countryCode}`}
+            {`${ipType} · ${result.fraudScore} · ${countryCode}`}
           </div>
         </div>
         <Button size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); openIPHealthDetail(record.proxyId) }}>原始</Button>
@@ -978,7 +978,7 @@ export function ProxyPoolPage() {
         <div className="min-w-0 flex-1 overflow-hidden">
           <div className="text-xs text-[var(--color-text-primary)] truncate">{result.ip || '-'}</div>
           <div className="text-[11px] text-[var(--color-text-muted)] truncate">
-            {`IP类型：${ipType} · 纯净度：${result.fraudScore} · 国家/地区：${countryCode}`}
+            {`${ipType} · ${result.fraudScore} · ${countryCode}`}
           </div>
         </div>
         <Button size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); openPreviewIPHealthDetail(record.proxyId) }}>原始</Button>
