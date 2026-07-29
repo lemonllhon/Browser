@@ -935,7 +935,7 @@ export function ProxyPoolPage() {
     const countryCode = proxyHealthCountryCode(result) || '-'
     return (
       <div className={IP_HEALTH_CELL_CLASS}>
-        <div className="min-w-0 flex-1 overflow-hidden">
+        <div className="min-w-0 shrink overflow-hidden">
           <div className="text-xs text-[var(--color-text-primary)] truncate">{result.ip || '-'}</div>
           <div className="text-[11px] text-[var(--color-text-muted)] truncate">
             {`${ipType} · ${result.fraudScore} · ${countryCode}`}
@@ -986,7 +986,7 @@ export function ProxyPoolPage() {
     const countryCode = proxyHealthCountryCode(result) || '-'
     return (
       <div className={IP_HEALTH_CELL_CLASS}>
-        <div className="min-w-0 flex-1 overflow-hidden">
+        <div className="min-w-0 shrink overflow-hidden">
           <div className="text-xs text-[var(--color-text-primary)] truncate">{result.ip || '-'}</div>
           <div className="text-[11px] text-[var(--color-text-muted)] truncate">
             {`${ipType} · ${result.fraudScore} · ${countryCode}`}

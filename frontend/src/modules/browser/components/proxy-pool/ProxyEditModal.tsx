@@ -52,6 +52,9 @@ export function ProxyEditModal({
         <FormItem label="代理名称" required>
           <Input
             value={form.proxyName}
+            readOnly={isLocalProxy}
+            aria-readonly={isLocalProxy}
+            title={isLocalProxy ? '应用代理名称固定，不可编辑' : undefined}
             onChange={e => onFormChange(prev => ({ ...prev, proxyName: e.target.value }))}
             placeholder="例如：香港节点"
           />
