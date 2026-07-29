@@ -23,6 +23,7 @@ on:
   push:
     tags:
       - "v*"
+      - "linux-v*"
   release:
     types:
       - published
@@ -128,6 +129,9 @@ jobs:
           if [ -n "$input_version" ]; then
             version="$input_version"
           elif [ -n "$tag" ]; then
+            if [[ "$tag" == linux-v* ]]; then
+              tag="${tag#linux-}"
+            fi
             version="${tag#linux/}"
             version="${version#linux-}"
             version="${version#v}"
@@ -196,6 +200,19 @@ jobs:
           dpkg-deb -I "$deb_file"
           dpkg-deb -c "$deb_file" >/dev/null
 
+      - name: Generate Linux checksums
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          checksum_path="publish/output/TraceBrowser-${VERSION}-linux-${{ matrix.arch }}.sha256.txt"
+          sha256sum \
+            publish/output/*_${{ matrix.arch }}.deb \
+            publish/output/*-linux-${{ matrix.arch }}.tar.gz \
+            | sed 's#publish/output/##' > "$checksum_path"
+          test -s "$checksum_path"
+          cat "$checksum_path"
+
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -205,6 +222,7 @@ jobs:
           path: |
             publish/output/*_${{ matrix.arch }}.deb
             publish/output/*-linux-${{ matrix.arch }}.tar.gz
+            publish/output/*-linux-${{ matrix.arch }}.sha256.txt
 
       - name: Checkout public release repository
         if: ${{ env.PUBLIC_RELEASE_REPOSITORY != '' && env.PUBLIC_RELEASE_TOKEN_AVAILABLE == 'true' }}
@@ -249,6 +267,7 @@ jobs:
           files: |
             publish/output/*_${{ matrix.arch }}.deb
             publish/output/*-linux-${{ matrix.arch }}.tar.gz
+            publish/output/*-linux-${{ matrix.arch }}.sha256.txt
 
       - name: Upload Linux packages to public release repository
         if: ${{ env.PUBLIC_RELEASE_REPOSITORY != '' && env.PUBLIC_RELEASE_TOKEN_AVAILABLE == 'true' }}
@@ -264,3 +283,4 @@ jobs:
           files: |
             publish/output/*_${{ matrix.arch }}.deb
             publish/output/*-linux-${{ matrix.arch }}.tar.gz
+            publish/output/*-linux-${{ matrix.arch }}.sha256.txt
