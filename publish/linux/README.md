@@ -70,6 +70,8 @@ bash publish/linux/publish-linux-all.sh
 
 - Linux packages do **not** include browser cores (`chrome/` is not bundled).
 - Build on native architecture runner for stability.
+- The default Wails3 build uses GTK4 and WebKitGTK 6.0 and therefore targets Debian 13 / Ubuntu 24.04 or newer.
+- Older distributions that only provide GTK3 and WebKit2GTK 4.1 require a separate legacy `gtk3` build configuration.
 - `.deb` installs app files under `/opt/trace-browser`.
 - `.deb` bundles `xray`, `sing-box` and `mihomo` under `/opt/trace-browser/bin`.
 - Linux packages keep an empty `chrome/` placeholder with `README.md`, but do **not** bundle browser core binaries.

@@ -12,8 +12,10 @@ RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.l
     git \
     gnupg \
     libayatana-appindicator3-dev \
+    libgtk-4-dev \
     libgtk-3-dev \
-    libwebkit2gtk-4.0-dev \
+    libwebkitgtk-6.0-dev \
+    libwebkit2gtk-4.1-dev \
     patchelf \
     pkg-config \
     python3 \
