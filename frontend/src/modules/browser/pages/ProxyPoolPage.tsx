@@ -25,7 +25,7 @@ import type { URLImportSourceMeta } from '../utils/proxySourceMeta'
 import { toLatencyValue } from '../utils/proxyProbeCache'
 import { buildSourceRefreshFilterSnapshot, normalizePreviewSearchText, parseSourceRefreshFilter, previewHealthMatchesFilter, previewItemMatchesSourceRefreshFilter, previewLatencyMatchesFilter, sourceRefreshFilterLabel } from '../utils/proxyPreviewFilters'
 import type { PreviewHealthFilter, PreviewLatencyFilter, SourceRefreshFilter } from '../utils/proxyPreviewFilters'
-import { BUILTIN_PROXY_IDS, buildImportPreview, ensureBuiltinProxies, isBuiltinProxy, parseProxyInfo, toDisplayList } from '../utils/proxyDisplay'
+import { BUILTIN_PROXY_IDS, buildImportPreview, ensureBuiltinProxies, isBuiltinProxy, parseProxyInfo, proxyHealthCountryCode, proxyHealthIPTypeLabel, toDisplayList } from '../utils/proxyDisplay'
 import type { ProxyDisplayInfo } from '../utils/proxyDisplay'
 import { appendSourceIgnoredProxyNames, applyIgnoredProxyNamesForSource, buildImportCandidatesFromClash, buildRefreshedSourceProxies, createExistingProxyIDPicker, nextProxyID, readSourceIgnoredProxyNames, renameSourceProxyName, resolveImportedProxyName } from '../utils/proxySourceRefresh'
 import { normalizeRefreshIntervalM, onGlobalRefreshConfigChanged, parseTimestampMs, readGlobalRefreshConfig, writeGlobalRefreshConfig } from '../utils/proxyRefreshConfig'
@@ -41,6 +41,7 @@ type ProxyImportMode = 'clash' | 'direct'
 type PreviewProbeItem = { proxyId: string; proxyConfig: string }
 
 const PREVIEW_PROBE_CHUNK_SIZE = 100
+const IP_HEALTH_CELL_CLASS = 'flex h-11 w-full max-w-[260px] min-w-0 items-center gap-2 overflow-hidden'
 
 async function runPreviewProbeInChunks<T>(items: PreviewProbeItem[], run: (chunk: PreviewProbeItem[]) => Promise<T[]>): Promise<T[]> {
   const results: T[] = []
@@ -902,30 +903,31 @@ export function ProxyPoolPage() {
 
   const renderIPHealth = (record: ProxyDisplayInfo) => {
     if (record.proxyConfig === 'direct://') {
-      return <span className="text-[var(--color-text-muted)] text-xs">不适用</span>
+      return <div className={IP_HEALTH_CELL_CLASS}><span className="text-[var(--color-text-muted)] text-xs">不适用</span></div>
     }
     if (checkingIPHealthIds.has(record.proxyId)) {
-      return <span className="text-[var(--color-text-muted)] text-xs animate-pulse">检测中...</span>
+      return <div className={IP_HEALTH_CELL_CLASS}><span className="text-[var(--color-text-muted)] text-xs animate-pulse">检测中...</span></div>
     }
 
     const result = ipHealthMap[record.proxyId]
-    if (!result) return <span className="text-[var(--color-text-muted)] text-xs">-</span>
+    if (!result) return <div className={IP_HEALTH_CELL_CLASS}><span className="text-[var(--color-text-muted)] text-xs">-</span></div>
     if (!result.ok) {
       return (
-        <div className="flex items-center gap-2">
+        <div className={IP_HEALTH_CELL_CLASS}>
           <span className="text-xs text-red-500 truncate max-w-[120px]" title={result.error || '检测失败'}>失败</span>
           <Button size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); openIPHealthDetail(record.proxyId) }}>原始</Button>
         </div>
       )
     }
 
-    const location = [result.country, result.region, result.city].filter(Boolean).join(' / ')
+    const ipType = proxyHealthIPTypeLabel(result)
+    const countryCode = proxyHealthCountryCode(result) || '-'
     return (
-      <div className="flex items-center gap-2 min-w-0">
-        <div className="min-w-0">
+      <div className={IP_HEALTH_CELL_CLASS}>
+        <div className="min-w-0 flex-1 overflow-hidden">
           <div className="text-xs text-[var(--color-text-primary)] truncate">{result.ip || '-'}</div>
           <div className="text-[11px] text-[var(--color-text-muted)] truncate">
-            {`fraud ${result.fraudScore} | ${result.isResidential ? '住宅' : '机房'}${location ? ` | ${location}` : ''}`}
+            {`IP类型：${ipType} · 纯净度：${result.fraudScore} · 国家/地区：${countryCode}`}
           </div>
         </div>
         <Button size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); openIPHealthDetail(record.proxyId) }}>原始</Button>
@@ -952,30 +954,31 @@ export function ProxyPoolPage() {
 
   const renderPreviewIPHealth = (record: ProxyDisplayInfo) => {
     if (record.proxyConfig === 'direct://') {
-      return <span className="text-[var(--color-text-muted)] text-xs">不适用</span>
+      return <div className={IP_HEALTH_CELL_CLASS}><span className="text-[var(--color-text-muted)] text-xs">不适用</span></div>
     }
     if (previewCheckingIPHealthIds.has(record.proxyId)) {
-      return <span className="text-[var(--color-text-muted)] text-xs animate-pulse">检测中...</span>
+      return <div className={IP_HEALTH_CELL_CLASS}><span className="text-[var(--color-text-muted)] text-xs animate-pulse">检测中...</span></div>
     }
 
     const result = previewIPHealthMap[record.proxyId]
-    if (!result) return <span className="text-[var(--color-text-muted)] text-xs">-</span>
+    if (!result) return <div className={IP_HEALTH_CELL_CLASS}><span className="text-[var(--color-text-muted)] text-xs">-</span></div>
     if (!result.ok) {
       return (
-        <div className="flex items-center gap-2">
+        <div className={IP_HEALTH_CELL_CLASS}>
           <span className="text-xs text-red-500 truncate max-w-[120px]" title={result.error || '检测失败'}>失败</span>
           <Button size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); openPreviewIPHealthDetail(record.proxyId) }}>原始</Button>
         </div>
       )
     }
 
-    const location = [result.country, result.region, result.city].filter(Boolean).join(' / ')
+    const ipType = proxyHealthIPTypeLabel(result)
+    const countryCode = proxyHealthCountryCode(result) || '-'
     return (
-      <div className="flex items-center gap-2 min-w-0">
-        <div className="min-w-0">
+      <div className={IP_HEALTH_CELL_CLASS}>
+        <div className="min-w-0 flex-1 overflow-hidden">
           <div className="text-xs text-[var(--color-text-primary)] truncate">{result.ip || '-'}</div>
           <div className="text-[11px] text-[var(--color-text-muted)] truncate">
-            {`fraud ${result.fraudScore} | ${result.isResidential ? '住宅' : '机房'}${location ? ` | ${location}` : ''}`}
+            {`IP类型：${ipType} · 纯净度：${result.fraudScore} · 国家/地区：${countryCode}`}
           </div>
         </div>
         <Button size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); openPreviewIPHealthDetail(record.proxyId) }}>原始</Button>

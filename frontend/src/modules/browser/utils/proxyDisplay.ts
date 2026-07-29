@@ -30,6 +30,23 @@ export function proxyHealthLocationLabel(result: ProxyIPHealthResult | null | un
     .join(' / ')
 }
 
+export function proxyHealthIPTypeLabel(result: ProxyIPHealthResult): string {
+  if (result.isBroadcast) return '广播'
+  return result.isResidential ? '住宅' : '机房'
+}
+
+export function proxyHealthCountryCode(result: ProxyIPHealthResult): string {
+  const keys = ['countryCode', 'country_code', 'countryCode2', 'country_code2', 'countryIsoCode', 'country_iso_code']
+  for (const key of keys) {
+    const value = result.rawData?.[key]
+    if (typeof value === 'string' || typeof value === 'number') {
+      const normalized = String(value).trim()
+      if (normalized) return normalized.toUpperCase()
+    }
+  }
+  return ''
+}
+
 export function formatProxyNodeLabel(proxy: BrowserProxy, health?: ProxyIPHealthResult | null): string {
   const name = proxy.proxyName?.trim() || proxy.proxyId
   if (proxy.proxyConfig.trim().toLowerCase() === 'direct://') {
