@@ -26,6 +26,8 @@ export function ProxyRowActions({
   onDelete,
 }: ProxyRowActionsProps) {
   const isBuiltin = BUILTIN_PROXY_IDS.has(record.proxyId)
+  const isLocalBuiltin = record.proxyId === '__local__'
+  const canEdit = !isBuiltin || isLocalBuiltin
   const hasSource = !!record.sourceId && !!record.sourceUrl
 
   return (
@@ -58,9 +60,9 @@ export function ProxyRowActions({
       <Button
         size="sm" variant="ghost"
         className="shrink-0"
-        disabled={isBuiltin}
-        title={isBuiltin ? '内置代理不可编辑' : undefined}
-        onClick={(e) => { e.stopPropagation(); if (!isBuiltin) onEdit(record) }}
+        disabled={!canEdit}
+        title={!canEdit ? '内置直连代理不可编辑' : undefined}
+        onClick={(e) => { e.stopPropagation(); if (canEdit) onEdit(record) }}
       >编辑</Button>
       <Button
         size="sm" variant="danger"

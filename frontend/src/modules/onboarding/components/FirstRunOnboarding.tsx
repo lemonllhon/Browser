@@ -475,7 +475,7 @@ const FIRST_RUN_ONBOARDING_STEPS: OnboardingStep[] = [
     icon: <RefreshCw className="h-4 w-4" />,
     section: '代理池管理',
     title: '刷新订阅、IP 健康、测试全部和删除超时节点',
-    description: '这些维护动作可以快速把代理池从“有节点”变成“可用节点”，同时删除超时节点会保留直连和本地代理。',
+    description: '这些维护动作可以快速把代理池从“有节点”变成“可用节点”，同时删除超时节点会保留直连和应用代理。',
     routePath: '/browser/proxy-pool',
     bullets: ['刷新订阅同步来源节点', '检测 IP 健康确认出口质量', '测试全部更新延迟并支持清理超时'],
   },

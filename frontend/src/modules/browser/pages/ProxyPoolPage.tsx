@@ -6,6 +6,7 @@ import { saveBrowserProxies, browserProxyPreviewBatchTestSpeed, browserProxyPrev
 import { ProxyImportModal } from '../components/proxy-pool/ProxyImportModal'
 import { ProxyImportPreviewModal } from '../components/proxy-pool/ProxyImportPreviewModal'
 import { ProxyEditModal } from '../components/proxy-pool/ProxyEditModal'
+import type { ProxyEditForm } from '../components/proxy-pool/ProxyEditModal'
 import { ProxySourceEditModal } from '../components/proxy-pool/ProxySourceEditModal'
 import { ProxyIPHealthDetailModal } from '../components/proxy-pool/ProxyIPHealthDetailModal'
 import { ProxyPoolHeader } from '../components/proxy-pool/ProxyPoolHeader'
@@ -16,7 +17,7 @@ import { ProxyRoutePanel } from '../components/proxy-pool/ProxyRoutePanel'
 import { onRuntimeEvent } from '../../../shared/backend/runtime'
 import type { ProxyResourceView } from '../components/proxy-pool/ProxyResourcePanel'
 import { PROXY_COLUMN_OPTIONS, getLockedProxyColumnKeys, readStoredProxyColumnKeys, writeStoredProxyColumnKeys } from '../config/proxyPoolColumns'
-import { INITIAL_DIRECT_IMPORT_FORM, buildDirectImportCandidate, parseDirectProxyBatchText } from '../utils/directProxyImport'
+import { INITIAL_DIRECT_IMPORT_FORM, buildDirectImportCandidate, buildDirectProxyConfigFromParts, parseDirectProxyBatchText, parseDirectProxyConfig } from '../utils/directProxyImport'
 import { parseClashImportText, proxyToYaml } from '../utils/clashProxyImport'
 import type { DirectImportForm } from '../utils/directProxyImport'
 import type { ClashProxy } from '../utils/clashProxyImport'
@@ -41,7 +42,7 @@ type ProxyImportMode = 'clash' | 'direct'
 type PreviewProbeItem = { proxyId: string; proxyConfig: string }
 
 const PREVIEW_PROBE_CHUNK_SIZE = 100
-const IP_HEALTH_CELL_CLASS = 'flex h-11 w-full max-w-[260px] min-w-0 items-center gap-2 overflow-hidden'
+const IP_HEALTH_CELL_CLASS = 'flex h-11 w-[220px] min-w-[220px] max-w-[220px] items-center gap-2 overflow-hidden'
 
 async function runPreviewProbeInChunks<T>(items: PreviewProbeItem[], run: (chunk: PreviewProbeItem[]) => Promise<T[]>): Promise<T[]> {
   const results: T[] = []
@@ -171,7 +172,17 @@ export function ProxyPoolPage() {
 
   const [editModalOpen, setEditModalOpen] = useState(false)
   const [editingProxy, setEditingProxy] = useState<BrowserProxy | null>(null)
-  const [editForm, setEditForm] = useState({ proxyName: '', proxyConfig: '', dnsServers: '', groupName: '' })
+  const [editForm, setEditForm] = useState<ProxyEditForm>({
+    proxyName: '',
+    proxyConfig: '',
+    dnsServers: '',
+    groupName: '',
+    proxyType: 'http',
+    proxyServer: '',
+    proxyPort: '',
+    proxyUsername: '',
+    proxyPassword: '',
+  })
   const [saving, setSaving] = useState(false)
 
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
@@ -1140,8 +1151,19 @@ export function ProxyPoolPage() {
   const handleEdit = (record: ProxyDisplayInfo) => {
     const proxy = proxies.find(p => p.proxyId === record.proxyId)
     if (proxy) {
+      const localConfig = proxy.proxyId === '__local__' ? parseDirectProxyConfig(proxy.proxyConfig) : null
       setEditingProxy(proxy)
-      setEditForm({ proxyName: proxy.proxyName, proxyConfig: proxy.proxyConfig, dnsServers: proxy.dnsServers || '', groupName: proxy.groupName || '' })
+      setEditForm({
+        proxyName: proxy.proxyName,
+        proxyConfig: proxy.proxyConfig,
+        dnsServers: proxy.dnsServers || '',
+        groupName: proxy.groupName || '',
+        proxyType: localConfig?.protocol || 'http',
+        proxyServer: localConfig?.server || '',
+        proxyPort: localConfig?.port || '',
+        proxyUsername: localConfig?.username || '',
+        proxyPassword: localConfig?.password || '',
+      })
       setEditModalOpen(true)
     }
   }
@@ -1149,6 +1171,21 @@ export function ProxyPoolPage() {
   const handleSaveProxy = async () => {
     if (!editForm.proxyName.trim()) { toast.error('请输入代理名称'); return }
     if (!editingProxy) return
+    let nextProxyConfig = editForm.proxyConfig
+    if (editingProxy.proxyId === '__local__') {
+      try {
+        nextProxyConfig = buildDirectProxyConfigFromParts(
+          editForm.proxyType,
+          editForm.proxyServer,
+          editForm.proxyPort,
+          editForm.proxyUsername,
+          editForm.proxyPassword,
+        )
+      } catch (error: unknown) {
+        toast.error(error instanceof Error ? error.message : '代理配置无效')
+        return
+      }
+    }
     setSaving(true)
     try {
       const latest = await fetchLatestProxyList()
@@ -1160,7 +1197,7 @@ export function ProxyPoolPage() {
       }
       const newProxies = latest.map(p =>
         p.proxyId === editingProxy.proxyId
-          ? { ...p, proxyName: editForm.proxyName, proxyConfig: editForm.proxyConfig, dnsServers: editForm.dnsServers, groupName: editForm.groupName }
+          ? { ...p, proxyName: editForm.proxyName, proxyConfig: nextProxyConfig, dnsServers: editForm.dnsServers, groupName: editForm.groupName }
           : p
       )
       await saveProxies(newProxies)
@@ -1648,6 +1685,7 @@ export function ProxyPoolPage() {
         open={editModalOpen}
         form={editForm}
         groups={groups}
+        isLocalProxy={editingProxy?.proxyId === '__local__'}
         saving={saving}
         onClose={() => setEditModalOpen(false)}
         onSave={handleSaveProxy}
@@ -1676,7 +1714,7 @@ export function ProxyPoolPage() {
         title="批量删除" content={`确定要删除选中的 ${selectedCount} 个代理吗？此操作不可恢复。`} confirmText="删除" danger />
 
       <ConfirmModal open={deleteTimeoutConfirmOpen} onClose={() => setDeleteTimeoutConfirmOpen(false)} onConfirm={handleDeleteTimeoutConfirm}
-        title="删除测试超时节点" content={`确定要删除 ${timeoutProxyIds.length} 个测试超时节点吗？直连和本地代理会保留，此操作不可恢复。`} confirmText="删除超时节点" danger />
+        title="删除测试超时节点" content={`确定要删除 ${timeoutProxyIds.length} 个测试超时节点吗？直连和应用代理会保留，此操作不可恢复。`} confirmText="删除超时节点" danger />
 
       <ConfirmModal open={sourceDeleteConfirmOpen} onClose={() => setSourceDeleteConfirmOpen(false)} onConfirm={handleDeleteSourceConfirm}
         title="删除订阅" content={`确定删除订阅「${deletingSource ? sourceHostLabel(deletingSource.sourceUrl) : ''}」及其 ${deletingSource?.proxyCount || 0} 个节点吗？此操作不可恢复。`} confirmText="删除订阅" danger />

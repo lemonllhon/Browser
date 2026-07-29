@@ -250,6 +250,15 @@ func (a *App) scanChromeDir(chromeRoot string) []browser.Core {
 // 代理数据加载
 // ============================================================================
 
+func normalizeBuiltinProxyNames(proxies []browser.Proxy) []browser.Proxy {
+	for i := range proxies {
+		if strings.EqualFold(strings.TrimSpace(proxies[i].ProxyId), "__local__") && strings.TrimSpace(proxies[i].ProxyName) == "本地代理" {
+			proxies[i].ProxyName = "应用代理"
+		}
+	}
+	return proxies
+}
+
 // loadProxies 启动时加载代理数据。
 // 优先从 ProxyDAO（SQLite）读取；若 DAO 未注入则降级到 proxies.yaml，最后降级到 config.yaml。
 func (a *App) loadProxies() {
@@ -257,7 +266,7 @@ func (a *App) loadProxies() {
 
 	builtins := []browser.Proxy{
 		{ProxyId: "__direct__", ProxyName: "直连（不走代理）", ProxyConfig: "direct://"},
-		{ProxyId: "__local__", ProxyName: "本地代理", ProxyConfig: "http://127.0.0.1:7890"},
+		{ProxyId: "__local__", ProxyName: "应用代理", ProxyConfig: "http://127.0.0.1:7890"},
 	}
 
 	ensureBuiltins := func(list []browser.Proxy) []browser.Proxy {
@@ -273,7 +282,7 @@ func (a *App) loadProxies() {
 				list = append([]browser.Proxy{b}, list...)
 			}
 		}
-		return list
+		return normalizeBuiltinProxyNames(list)
 	}
 
 	// 优先从 SQLite 读取
@@ -282,7 +291,7 @@ func (a *App) loadProxies() {
 		if err != nil {
 			log.Error("从数据库读取代理失败", logger.F("error", err.Error()))
 		} else if len(list) > 0 {
-			a.config.Browser.Proxies = list
+			a.config.Browser.Proxies = normalizeBuiltinProxyNames(list)
 			log.Info("代理数据从数据库加载完成", logger.F("count", len(list)))
 			return
 		}
@@ -294,14 +303,14 @@ func (a *App) loadProxies() {
 		log.Warn("读取 proxies.yaml 失败", logger.F("error", err.Error()))
 	}
 	if loaded != nil {
-		proxies := ensureBuiltins(loaded)
+		proxies := normalizeBuiltinProxyNames(ensureBuiltins(loaded))
 		a.config.Browser.Proxies = proxies
 		log.Info("代理数据从 proxies.yaml 加载完成", logger.F("count", len(proxies)))
 		return
 	}
 
 	// 最终降级：使用 config.yaml 中的数据
-	proxies := ensureBuiltins(a.config.Browser.Proxies)
+	proxies := normalizeBuiltinProxyNames(ensureBuiltins(a.config.Browser.Proxies))
 	a.config.Browser.Proxies = proxies
 	log.Info("代理数据使用 config.yaml 默认值", logger.F("count", len(proxies)))
 }

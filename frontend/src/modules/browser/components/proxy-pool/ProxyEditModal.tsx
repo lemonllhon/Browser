@@ -1,16 +1,24 @@
-import { Button, FormItem, Input, Modal, Textarea } from '../../../../shared/components'
+import { Button, FormItem, Input, Modal, Select, Textarea } from '../../../../shared/components'
+import { DIRECT_PROXY_PROTOCOL_OPTIONS } from '../../utils/directProxyImport'
+import type { DirectProxyProtocol } from '../../utils/directProxyImport'
 
 export interface ProxyEditForm {
   proxyName: string
   proxyConfig: string
   dnsServers: string
   groupName: string
+  proxyType: DirectProxyProtocol
+  proxyServer: string
+  proxyPort: string
+  proxyUsername: string
+  proxyPassword: string
 }
 
 interface ProxyEditModalProps {
   open: boolean
   form: ProxyEditForm
   groups: string[]
+  isLocalProxy: boolean
   saving: boolean
   onClose: () => void
   onSave: () => void
@@ -21,6 +29,7 @@ export function ProxyEditModal({
   open,
   form,
   groups,
+  isLocalProxy,
   saving,
   onClose,
   onSave,
@@ -58,14 +67,62 @@ export function ProxyEditModal({
             {groups.map(g => <option key={g} value={g} />)}
           </datalist>
         </FormItem>
-        <FormItem label="代理配置">
-          <Textarea
-            value={form.proxyConfig}
-            onChange={e => onFormChange(prev => ({ ...prev, proxyConfig: e.target.value }))}
-            rows={10}
-            placeholder="支持 Clash YAML、http://、https://、socks5:// 代理配置"
-          />
-        </FormItem>
+        {isLocalProxy ? (
+          <div className="rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-3 space-y-3">
+            <p className="text-sm font-medium text-[var(--color-text-primary)]">应用代理配置</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <FormItem label="代理类型" required>
+                <Select
+                  value={form.proxyType}
+                  onChange={e => onFormChange(prev => ({ ...prev, proxyType: e.target.value as DirectProxyProtocol }))}
+                  options={[...DIRECT_PROXY_PROTOCOL_OPTIONS]}
+                />
+              </FormItem>
+              <FormItem label="端口" required>
+                <Input
+                  type="number"
+                  min={1}
+                  max={65535}
+                  value={form.proxyPort}
+                  onChange={e => onFormChange(prev => ({ ...prev, proxyPort: e.target.value }))}
+                  placeholder="7890"
+                />
+              </FormItem>
+              <FormItem className="sm:col-span-2" label="服务器（域名或 IP）" required>
+                <Input
+                  value={form.proxyServer}
+                  onChange={e => onFormChange(prev => ({ ...prev, proxyServer: e.target.value }))}
+                  placeholder="127.0.0.1 或 proxy.example.com"
+                />
+              </FormItem>
+              <FormItem label="用户名（可选）">
+                <Input
+                  value={form.proxyUsername}
+                  autoComplete="username"
+                  onChange={e => onFormChange(prev => ({ ...prev, proxyUsername: e.target.value }))}
+                />
+              </FormItem>
+              <FormItem label="密码（可选）">
+                <Input
+                  type="password"
+                  value={form.proxyPassword}
+                  autoComplete="current-password"
+                  onChange={e => onFormChange(prev => ({ ...prev, proxyPassword: e.target.value }))}
+                />
+              </FormItem>
+            </div>
+            <p className="text-xs text-[var(--color-text-muted)]">支持本机代理或外网代理；账号和密码会按代理 URL 规则编码保存。</p>
+          </div>
+        ) : (
+          <FormItem label="代理配置">
+            <Textarea
+              value={form.proxyConfig}
+              onChange={e => onFormChange(prev => ({ ...prev, proxyConfig: e.target.value }))}
+              rows={10}
+              placeholder="支持 Clash YAML、http://、https://、socks5:// 代理配置"
+            />
+          </FormItem>
+        )}
         <FormItem label="DNS 服务器（可选）">
           <Textarea
             value={form.dnsServers}

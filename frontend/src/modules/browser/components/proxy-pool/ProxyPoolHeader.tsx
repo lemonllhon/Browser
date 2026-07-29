@@ -55,7 +55,7 @@ export function ProxyPoolHeader({
           className="shrink-0"
           onClick={onDeleteTimeout}
           disabled={timeoutCount === 0}
-          title="删除除直连和本地代理之外，最近测速结果为超时的节点"
+          title="删除除直连和应用代理之外，最近测速结果为超时的节点"
         >
           删除超时节点{timeoutCount > 0 ? ` (${timeoutCount})` : ''}
         </Button>

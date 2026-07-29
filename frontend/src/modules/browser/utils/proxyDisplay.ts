@@ -7,7 +7,7 @@ export const BUILTIN_PROXY_IDS = new Set(['__direct__', '__local__'])
 
 const BUILTIN_PROXIES: BrowserProxy[] = [
   { proxyId: '__direct__', proxyName: '直连（不走代理）', proxyConfig: 'direct://' },
-  { proxyId: '__local__', proxyName: '本地代理', proxyConfig: 'http://127.0.0.1:7890' },
+  { proxyId: '__local__', proxyName: '应用代理', proxyConfig: 'http://127.0.0.1:7890' },
 ]
 
 export function parseProxyIPHealth(proxy: Pick<BrowserProxy, 'lastIPHealthJson'>, fallback?: ProxyIPHealthResult | null): ProxyIPHealthResult | null {
@@ -92,7 +92,12 @@ export function isBuiltinProxy(proxy: Pick<BrowserProxy, 'proxyId' | 'proxyConfi
 export function ensureBuiltinProxies(proxies: BrowserProxy[]): BrowserProxy[] {
   const result = [...proxies]
   for (const builtin of BUILTIN_PROXIES) {
-    if (!result.find(p => p.proxyId === builtin.proxyId)) {
+    const existingIndex = result.findIndex(p => p.proxyId === builtin.proxyId)
+    if (existingIndex >= 0) {
+      if (builtin.proxyId === '__local__' && result[existingIndex].proxyName.trim() === '本地代理') {
+        result[existingIndex] = { ...result[existingIndex], proxyName: builtin.proxyName }
+      }
+    } else {
       result.unshift(builtin)
     }
   }

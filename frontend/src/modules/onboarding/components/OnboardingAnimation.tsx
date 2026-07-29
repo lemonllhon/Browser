@@ -260,7 +260,7 @@ function ProxyToolsScene({ activeStepId }: { activeStepId?: string }) {
           : 'border-[var(--color-border-default)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)]'
       }`}>
         <span className="inline-flex items-center gap-2"><Trash2 className="h-4 w-4 text-[var(--color-error)]" />删除超时节点</span>
-        <span className="rounded-md bg-[var(--color-bg-muted)] px-2 py-1">保留直连 / 本地代理</span>
+        <span className="rounded-md bg-[var(--color-bg-muted)] px-2 py-1">保留直连 / 应用代理</span>
       </div>
     </div>
   )

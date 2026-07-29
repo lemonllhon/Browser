@@ -64,7 +64,7 @@ function resolveDirectProxyName(rawName: string, scheme: string, server: string,
   return prefix ? `${prefix}-${finalName}` : finalName
 }
 
-function buildDirectProxyConfigFromParts(protocol: DirectProxyProtocol, host: string, portText: string, username = '', password = ''): string {
+export function buildDirectProxyConfigFromParts(protocol: DirectProxyProtocol, host: string, portText: string, username = '', password = ''): string {
   const cleanHost = host.trim()
   const cleanPort = portText.trim()
   if (!cleanHost || !cleanPort) {
@@ -78,10 +78,48 @@ function buildDirectProxyConfigFromParts(protocol: DirectProxyProtocol, host: st
     throw new Error('端口必须在 1-65535 之间')
   }
 
-  const auth = username.trim()
-    ? `${encodeURIComponent(username.trim())}${password ? `:${encodeURIComponent(password)}` : ''}@`
+  const cleanUsername = username.trim()
+  const cleanPassword = password
+  if (cleanPassword && !cleanUsername) {
+    throw new Error('填写密码时请同时填写用户名')
+  }
+
+  const auth = cleanUsername
+    ? `${encodeURIComponent(cleanUsername)}${cleanPassword ? `:${encodeURIComponent(cleanPassword)}` : ''}@`
     : ''
   return `${protocol}://${auth}${formatDirectProxyHost(cleanHost)}:${port}`
+}
+
+function decodeProxyCredential(value: string): string {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return value
+  }
+}
+
+export function parseDirectProxyConfig(raw: string): Omit<DirectImportForm, 'proxyName'> {
+  const fallback: Omit<DirectImportForm, 'proxyName'> = {
+    protocol: 'http',
+    server: '',
+    port: '',
+    username: '',
+    password: '',
+  }
+  try {
+    const parsed = new URL(normalizeDirectProxyConfig(raw))
+    const protocol = parsed.protocol.replace(':', '').toLowerCase()
+    if (!DIRECT_PROXY_PROTOCOL_OPTIONS.some(option => option.value === protocol)) return fallback
+    return {
+      protocol: protocol as DirectProxyProtocol,
+      server: parsed.hostname.replace(/^\[(.*)\]$/, '$1'),
+      port: parsed.port,
+      username: parsed.username ? decodeProxyCredential(parsed.username) : '',
+      password: parsed.password ? decodeProxyCredential(parsed.password) : '',
+    }
+  } catch {
+    return fallback
+  }
 }
 
 function parseDirectProxyLine(line: string, index: number, defaultProtocol: DirectProxyProtocol): DirectImportLineResult {

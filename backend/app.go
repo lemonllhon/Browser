@@ -1413,6 +1413,7 @@ type ProxyValidationResult struct {
 func (a *App) BrowserProxyList() []BrowserProxy {
 	if a.browserMgr.ProxyDAO != nil {
 		if list, err := a.browserMgr.ProxyDAO.List(); err == nil {
+			list = normalizeBuiltinProxyNames(list)
 			a.config.Browser.Proxies = append([]BrowserProxy{}, list...)
 			return list
 		}
@@ -1435,7 +1436,7 @@ func (a *App) BrowserProxyListGroups() []string {
 func (a *App) BrowserProxyListByGroup(groupName string) []BrowserProxy {
 	if a.browserMgr.ProxyDAO != nil {
 		if list, err := a.browserMgr.ProxyDAO.ListByGroup(groupName); err == nil {
-			return list
+			return normalizeBuiltinProxyNames(list)
 		}
 	}
 	_ = a.refreshConfigCacheFromDiskIfPresent()
@@ -1951,10 +1952,10 @@ func (a *App) SaveBrowserProxies(proxies []BrowserProxy) error {
 		})
 	}
 
-	// 确保内置代理始终存在（直连 + 本地代理）
+	// 确保内置代理始终存在（直连 + 应用代理）
 	builtins := []BrowserProxy{
 		{ProxyId: "__direct__", ProxyName: "直连（不走代理）", ProxyConfig: "direct://"},
-		{ProxyId: "__local__", ProxyName: "本地代理", ProxyConfig: "http://127.0.0.1:7890"},
+		{ProxyId: "__local__", ProxyName: "应用代理", ProxyConfig: "http://127.0.0.1:7890"},
 	}
 	for _, b := range builtins {
 		found := false
@@ -1968,6 +1969,7 @@ func (a *App) SaveBrowserProxies(proxies []BrowserProxy) error {
 			normalized = append([]BrowserProxy{b}, normalized...)
 		}
 	}
+	normalized = normalizeBuiltinProxyNames(normalized)
 
 	a.config.Browser.Proxies = normalized
 
@@ -2212,7 +2214,7 @@ func (a *App) migrateToSQLite() {
 			// 初始化默认代理
 			srcProxies = []browser.Proxy{
 				{ProxyId: "__direct__", ProxyName: "直连（不走代理）", ProxyConfig: "direct://"},
-				{ProxyId: "__local__", ProxyName: "本地代理", ProxyConfig: "http://127.0.0.1:7890"},
+				{ProxyId: "__local__", ProxyName: "应用代理", ProxyConfig: "http://127.0.0.1:7890"},
 			}
 			log.Info("代理表为空，初始化默认代理")
 		}
