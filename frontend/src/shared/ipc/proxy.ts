@@ -7,6 +7,9 @@ import {
   METHOD_BROWSER_PROXY_LIST,
   METHOD_BROWSER_PROXY_PREVIEW_BATCH_CHECK_IP_HEALTH,
   METHOD_BROWSER_PROXY_PREVIEW_BATCH_TEST_SPEED,
+  METHOD_BROWSER_PROXY_ROUTE_DELETE,
+  METHOD_BROWSER_PROXY_ROUTE_LIST,
+  METHOD_BROWSER_PROXY_ROUTE_SAVE,
   METHOD_BROWSER_PROXY_SAVE,
   METHOD_BROWSER_PROXY_TEST_CONNECTIVITY,
   METHOD_BROWSER_PROXY_TEST_REAL_CONNECTIVITY,
@@ -48,6 +51,28 @@ export type ProtoBrowserProxy = {
   lastTestOk?: boolean
   lastTestedAt?: string
   lastIPHealthJson?: string
+}
+
+export type ProtoBrowserProxyRouteRule = {
+  ruleId: string
+  pattern: string
+  targetType: 'proxy_id' | 'country' | 'direct' | string
+  proxyId?: string
+  country?: string
+  fallbackCountry?: string
+  enabled: boolean
+}
+
+export type ProtoBrowserProxyRoute = {
+  routeId: string
+  routeName: string
+  enabled: boolean
+  defaultTargetType: 'proxy_id' | 'country' | 'direct' | string
+  defaultProxyId?: string
+  defaultCountry?: string
+  rules: ProtoBrowserProxyRouteRule[]
+  createdAt?: string
+  updatedAt?: string
 }
 
 export type ProtoClashImportURLResult = {
@@ -104,6 +129,21 @@ export async function listBrowserProxyGroups(): Promise<string[]> {
 
 export async function saveBrowserProxies(proxies: ProtoBrowserProxy[]): Promise<boolean> {
   const payload = await proxyProtoClient.request(METHOD_BROWSER_PROXY_SAVE, encodeBrowserProxySaveRequest({ proxies: normalizeBrowserProxies(proxies) }))
+  return decodeBrowserActionResponse(payload).ok
+}
+
+export async function listBrowserProxyRoutes(): Promise<ProtoBrowserProxyRoute[]> {
+  const payload = await proxyProtoClient.request(METHOD_BROWSER_PROXY_ROUTE_LIST, new Uint8Array())
+  return decodeBrowserProxyRouteListResponse(payload).routes
+}
+
+export async function saveBrowserProxyRoutes(routes: ProtoBrowserProxyRoute[]): Promise<boolean> {
+  const payload = await proxyProtoClient.request(METHOD_BROWSER_PROXY_ROUTE_SAVE, encodeBrowserProxyRouteSaveRequest({ routes }))
+  return decodeBrowserActionResponse(payload).ok
+}
+
+export async function deleteBrowserProxyRoute(routeId: string): Promise<boolean> {
+  const payload = await proxyProtoClient.request(METHOD_BROWSER_PROXY_ROUTE_DELETE, encodeBrowserProxyRouteDeleteRequest({ routeId }))
   return decodeBrowserActionResponse(payload).ok
 }
 
@@ -180,6 +220,29 @@ export function encodeBrowserProxyListRequest(message: { groupName?: string }): 
 export function encodeBrowserProxySaveRequest(message: { proxies: ProtoBrowserProxy[] }): Uint8Array {
   const proxies = Array.isArray(message.proxies) ? message.proxies : []
   return concatBytes(proxies.map(item => encodeBytesField(1, encodeBrowserProxy(normalizeBrowserProxy(item)))))
+}
+
+export function encodeBrowserProxyRouteSaveRequest(message: { routes: ProtoBrowserProxyRoute[] }): Uint8Array {
+  const routes = Array.isArray(message.routes) ? message.routes : []
+  return concatBytes(routes.map(route => encodeBytesField(1, encodeBrowserProxyRoute(route))))
+}
+
+export function encodeBrowserProxyRouteDeleteRequest(message: { routeId: string }): Uint8Array {
+  return encodeStringField(1, message.routeId)
+}
+
+export function encodeBrowserProxyRoute(route: ProtoBrowserProxyRoute): Uint8Array {
+  return concatBytes([
+    encodeStringField(1, route.routeId),
+    encodeStringField(2, route.routeName),
+    encodeBoolField(3, route.enabled),
+    encodeStringField(4, route.defaultTargetType),
+    encodeStringField(5, route.defaultProxyId ?? ''),
+    encodeStringField(6, route.defaultCountry ?? ''),
+    encodeStringField(7, JSON.stringify(route.rules ?? [])),
+    encodeStringField(8, route.createdAt ?? ''),
+    encodeStringField(9, route.updatedAt ?? ''),
+  ])
 }
 
 export function encodeBrowserProxyFetchClashByURLRequest(message: { url: string }): Uint8Array {
@@ -473,6 +536,67 @@ export function decodeBrowserProxyListResponse(payload: Uint8Array): { proxies: 
     }
   }
   return { proxies }
+}
+
+export function decodeBrowserProxyRouteListResponse(payload: Uint8Array): { routes: ProtoBrowserProxyRoute[] } {
+  const routes: ProtoBrowserProxyRoute[] = []
+  for (const field of readFields(payload)) {
+    if (field.fieldNumber === 1 && field.wireType === WireType.LengthDelimited) {
+      routes.push(decodeBrowserProxyRoute(field.value))
+    }
+  }
+  return { routes }
+}
+
+export function decodeBrowserProxyRoute(payload: Uint8Array): ProtoBrowserProxyRoute {
+  const route: ProtoBrowserProxyRoute = {
+    routeId: '',
+    routeName: '',
+    enabled: false,
+    defaultTargetType: 'direct',
+    rules: [],
+  }
+  for (const field of readFields(payload)) {
+    if (field.wireType === WireType.LengthDelimited) {
+      const text = decodeString(field.value)
+      switch (field.fieldNumber) {
+        case 1:
+          route.routeId = text
+          break
+        case 2:
+          route.routeName = text
+          break
+        case 4:
+          route.defaultTargetType = text
+          break
+        case 5:
+          route.defaultProxyId = text
+          break
+        case 6:
+          route.defaultCountry = text
+          break
+        case 7:
+          try {
+            const parsed = JSON.parse(text)
+            route.rules = Array.isArray(parsed) ? parsed : []
+          } catch {
+            route.rules = []
+          }
+          break
+        case 8:
+          route.createdAt = text
+          break
+        case 9:
+          route.updatedAt = text
+          break
+      }
+      continue
+    }
+    if (field.wireType === WireType.Varint && field.fieldNumber === 3) {
+      route.enabled = Number(decodeVarintField(field.value)) !== 0
+    }
+  }
+  return route
 }
 
 export function decodeBrowserProxyGroupListResponse(payload: Uint8Array): { groups: string[] } {

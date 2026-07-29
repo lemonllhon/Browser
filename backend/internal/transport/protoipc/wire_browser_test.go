@@ -32,6 +32,7 @@ func TestBrowserProfileListRoundTrip(t *testing.T) {
 				AutoProxySwitchIntervalM:     15,
 				AutoProxySwitchRotateByGroup: true,
 				AutoProxySwitchLastProxyID:   "proxy-0",
+				ProxyRouteID:                 "route-1",
 				LaunchArgs:                   []string{"--disable-gpu"},
 				Tags:                         []string{"工作", "默认"},
 				Keywords:                     []string{"alpha", "beta"},
@@ -73,6 +74,9 @@ func TestBrowserProfileListRoundTrip(t *testing.T) {
 	if profile.DebugPort != 9222 || profile.PID != 12345 {
 		t.Fatalf("numeric fields were not preserved: %#v", profile)
 	}
+	if profile.ProxyRouteID != "route-1" {
+		t.Fatalf("proxy route field was not preserved: %#v", profile)
+	}
 	if profile.InstanceMarkerIndex != 2 || profile.InstanceMarker != "[Trace #02] 测试实例" {
 		t.Fatalf("instance marker fields were not preserved: %#v", profile)
 	}
@@ -91,6 +95,7 @@ func TestBrowserProfileMutationRoundTrip(t *testing.T) {
 		AutoProxySwitchMode:          "interval",
 		AutoProxySwitchIntervalM:     10,
 		AutoProxySwitchRotateByGroup: true,
+		ProxyRouteID:                 "route-1",
 		LaunchArgs:                   []string{"--start-maximized"},
 		Tags:                         []string{"工作"},
 		Keywords:                     []string{"alpha"},
@@ -114,7 +119,7 @@ func TestBrowserProfileMutationRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DecodeBrowserProfileUpdateRequest failed: %v", err)
 	}
-	if updateRequest.ProfileID != "profile-1" || updateRequest.Profile.AutoProxySwitchIntervalM != 10 || !updateRequest.Profile.AutoProxySwitchRotateByGroup {
+	if updateRequest.ProfileID != "profile-1" || updateRequest.Profile.AutoProxySwitchIntervalM != 10 || !updateRequest.Profile.AutoProxySwitchRotateByGroup || updateRequest.Profile.ProxyRouteID != "route-1" {
 		t.Fatalf("update request was not preserved: %#v", updateRequest)
 	}
 

@@ -160,6 +160,7 @@ func (a *App) refreshBrowserProfileConfigCacheFromStore() {
 		a.releaseProfileXrayBridge(profileID)
 		a.releaseProfileClashBridge(profileID)
 		a.releaseProfileSwitchBridge(profileID)
+		a.releaseProfileProxyRouteBridge(profileID)
 		a.releaseProfileAuthProxyBridge(profileID)
 		if a.launchServer != nil {
 			a.launchServer.ClearActiveProfile(profileID)
@@ -191,6 +192,7 @@ func browserProfilesFromConfig(items []config.BrowserProfileConfig) []*BrowserPr
 			FingerprintArgs:              append([]string{}, item.FingerprintArgs...),
 			ProxyId:                      item.ProxyId,
 			ProxyConfig:                  item.ProxyConfig,
+			ProxyRouteID:                 item.ProxyRouteID,
 			ProxyBindSourceID:            item.ProxyBindSourceID,
 			ProxyBindSourceURL:           item.ProxyBindSourceURL,
 			ProxyBindName:                item.ProxyBindName,

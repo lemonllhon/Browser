@@ -65,6 +65,7 @@ export type ProtoBrowserProfile = {
   autoProxySwitchIntervalM?: number
   autoProxySwitchRotateByGroup?: boolean
   autoProxySwitchLastProxyId?: string
+  proxyRouteId?: string
   launchArgs: string[]
   tags: string[]
   keywords: string[]
@@ -96,6 +97,7 @@ export type ProtoBrowserProfileInput = {
   autoProxySwitchMode?: string
   autoProxySwitchIntervalM?: number
   autoProxySwitchRotateByGroup?: boolean
+  proxyRouteId?: string
   launchArgs: string[]
   tags: string[]
   keywords: string[]
@@ -407,6 +409,7 @@ export function encodeBrowserProfileInput(input: ProtoBrowserProfileInput): Uint
     ...encodeRepeatedStringFields(13, input.keywords),
     encodeStringField(14, input.groupId ?? ''),
     encodeBoolField(15, input.autoProxySwitchRotateByGroup === true),
+    encodeStringField(16, input.proxyRouteId ?? ''),
   ])
 }
 
@@ -774,6 +777,9 @@ function decodeBrowserProfile(payload: Uint8Array): ProtoBrowserProfile {
           break
         case 31:
           profile.lastStopAt = text
+          break
+        case 35:
+          profile.proxyRouteId = text
           break
         case 34:
           profile.instanceMarker = text

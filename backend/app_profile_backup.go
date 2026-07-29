@@ -103,6 +103,7 @@ type profileBackupManifest struct {
 
 type profileBackupPayload struct {
 	Profiles []profileBackupProfile `json:"profiles"`
+	Routes   []BrowserProxyRoute    `json:"routes,omitempty"`
 }
 
 type profileBackupProfile struct {
@@ -113,6 +114,7 @@ type profileBackupProfile struct {
 	FingerprintArgs              []string `json:"fingerprintArgs"`
 	ProxyID                      string   `json:"proxyId"`
 	ProxyConfig                  string   `json:"proxyConfig"`
+	ProxyRouteID                 string   `json:"proxyRouteId,omitempty"`
 	ProxyBindSourceID            string   `json:"proxyBindSourceId,omitempty"`
 	ProxyBindSourceURL           string   `json:"proxyBindSourceUrl,omitempty"`
 	ProxyBindName                string   `json:"proxyBindName,omitempty"`
@@ -318,6 +320,29 @@ func (a *App) browserProfilesBackupImportLocked(input ProfileBackupImportRequest
 	a.refreshBrowserProfileConfigCacheFromStore()
 	coreIDs := a.profileBackupCoreIDSet()
 	proxyIDs := a.profileBackupProxyIDSet()
+	if len(payload.Routes) > 0 {
+		mergedRoutes := append([]BrowserProxyRoute{}, a.BrowserProxyRouteList()...)
+		byID := make(map[string]int, len(mergedRoutes)+len(payload.Routes))
+		for index, route := range mergedRoutes {
+			byID[strings.ToLower(strings.TrimSpace(route.RouteId))] = index
+		}
+		for _, route := range payload.Routes {
+			key := strings.ToLower(strings.TrimSpace(route.RouteId))
+			if key == "" {
+				continue
+			}
+			if index, ok := byID[key]; ok {
+				mergedRoutes[index] = route
+				continue
+			}
+			byID[key] = len(mergedRoutes)
+			mergedRoutes = append(mergedRoutes, route)
+		}
+		if err := a.SaveBrowserProxyRoutes(mergedRoutes); err != nil {
+			return ProfileBackupActionResult{}, nil, fmt.Errorf("恢复实例代理路由失败: %w", err)
+		}
+	}
+	routeIDs := a.profileBackupRouteIDSet()
 	groupIDs := a.profileBackupGroupIDSet()
 	usedNames := a.profileBackupUsedProfileNames()
 
@@ -338,7 +363,7 @@ func (a *App) browserProfilesBackupImportLocked(input ProfileBackupImportRequest
 		progress := 10 + int(float64(i)/float64(total)*80)
 		a.emitProfileBackupProgress("importing", progress, fmt.Sprintf("正在恢复实例 %d/%d：%s", i+1, total, profileBackupDisplayName(item.ProfileName, item.ProfileID)), meta)
 
-		createInput, itemWarnings := a.profileBackupBuildCreateInput(item, coreIDs, proxyIDs, groupIDs, usedNames)
+		createInput, itemWarnings := a.profileBackupBuildCreateInput(item, coreIDs, proxyIDs, routeIDs, groupIDs, usedNames)
 		for _, warning := range itemWarnings {
 			warnings = append(warnings, ProfileBackupWarning{ProfileID: item.ProfileID, ProfileName: item.ProfileName, Message: warning})
 		}
@@ -498,7 +523,7 @@ func (a *App) writeProfileBackupZip(zipPath string, profiles []BrowserProfile, i
 			}
 		}
 
-		payload := profileBackupPayload{Profiles: payloadProfiles}
+		payload := profileBackupPayload{Profiles: payloadProfiles, Routes: a.BrowserProxyRouteList()}
 		if err := profileBackupZipWriteJSON(w, "payload/profiles.json", payload); err != nil {
 			return err
 		}
@@ -809,7 +834,7 @@ func profileBackupPlainCookieHasEntries(content string) bool {
 	return false
 }
 
-func (a *App) profileBackupBuildCreateInput(item profileBackupProfile, coreIDs, proxyIDs, groupIDs map[string]struct{}, usedNames map[string]struct{}) (BrowserProfileInput, []string) {
+func (a *App) profileBackupBuildCreateInput(item profileBackupProfile, coreIDs, proxyIDs, routeIDs, groupIDs map[string]struct{}, usedNames map[string]struct{}) (BrowserProfileInput, []string) {
 	warnings := make([]string, 0)
 	name := uniqueRestoredProfileName(item.ProfileName, usedNames)
 
@@ -834,6 +859,17 @@ func (a *App) profileBackupBuildCreateInput(item profileBackupProfile, coreIDs, 
 		}
 	}
 
+	proxyRouteID := strings.TrimSpace(item.ProxyRouteID)
+	if proxyRouteID != "" {
+		if _, ok := routeIDs[strings.ToLower(proxyRouteID)]; !ok {
+			proxyRouteID = ""
+			warnings = append(warnings, "原代理路由不存在或已停用，已清空路由引用")
+		} else {
+			proxyID = ""
+			proxyConfig = ""
+		}
+	}
+
 	groupID := strings.TrimSpace(item.GroupID)
 	if groupID != "" {
 		if _, ok := groupIDs[strings.ToLower(groupID)]; !ok {
@@ -849,6 +885,7 @@ func (a *App) profileBackupBuildCreateInput(item profileBackupProfile, coreIDs, 
 		FingerprintArgs:              append([]string{}, item.FingerprintArgs...),
 		ProxyId:                      proxyID,
 		ProxyConfig:                  proxyConfig,
+		ProxyRouteID:                 proxyRouteID,
 		AutoProxySwitchEnabled:       item.AutoProxySwitchEnabled,
 		AutoProxySwitchGroupName:     item.AutoProxySwitchGroupName,
 		AutoProxySwitchMode:          item.AutoProxySwitchMode,
@@ -902,6 +939,20 @@ func (a *App) profileBackupProxyIDSet() map[string]struct{} {
 	out := map[string]struct{}{}
 	for _, proxy := range a.getLatestProxies() {
 		id := strings.ToLower(strings.TrimSpace(proxy.ProxyId))
+		if id != "" {
+			out[id] = struct{}{}
+		}
+	}
+	return out
+}
+
+func (a *App) profileBackupRouteIDSet() map[string]struct{} {
+	out := map[string]struct{}{}
+	for _, route := range a.BrowserProxyRouteList() {
+		if !route.Enabled {
+			continue
+		}
+		id := strings.ToLower(strings.TrimSpace(route.RouteId))
 		if id != "" {
 			out[id] = struct{}{}
 		}
@@ -1220,6 +1271,7 @@ func profileBackupProfileFromBrowser(profile BrowserProfile) profileBackupProfil
 		FingerprintArgs:              append([]string{}, profile.FingerprintArgs...),
 		ProxyID:                      profile.ProxyId,
 		ProxyConfig:                  profile.ProxyConfig,
+		ProxyRouteID:                 profile.ProxyRouteID,
 		ProxyBindSourceID:            profile.ProxyBindSourceID,
 		ProxyBindSourceURL:           profile.ProxyBindSourceURL,
 		ProxyBindName:                profile.ProxyBindName,

@@ -160,6 +160,33 @@ func TestBrowserProxyOperationRoundTrip(t *testing.T) {
 	}
 }
 
+func TestBrowserProxyRouteRoundTrip(t *testing.T) {
+	route := BrowserProxyRoute{
+		RouteID:           "route-1",
+		RouteName:         "社交网站",
+		Enabled:           true,
+		DefaultTargetType: "direct",
+		RulesJSON:         `[{"pattern":"*.example.com","targetType":"country","country":"US"}]`,
+		CreatedAt:         "2026-05-24T00:00:00Z",
+		UpdatedAt:         "2026-05-24T00:01:00Z",
+	}
+	decoded, err := DecodeBrowserProxyRoute(EncodeBrowserProxyRoute(route))
+	if err != nil {
+		t.Fatalf("DecodeBrowserProxyRoute failed: %v", err)
+	}
+	if decoded.RouteID != route.RouteID || decoded.RouteName != route.RouteName || !decoded.Enabled || decoded.RulesJSON != route.RulesJSON {
+		t.Fatalf("route was not preserved: %#v", decoded)
+	}
+
+	request, err := DecodeBrowserProxyRouteSaveRequest(EncodeBrowserProxyRouteSaveRequest(BrowserProxyRouteSaveRequest{Routes: []BrowserProxyRoute{route}}))
+	if err != nil {
+		t.Fatalf("DecodeBrowserProxyRouteSaveRequest failed: %v", err)
+	}
+	if len(request.Routes) != 1 || request.Routes[0].RouteID != route.RouteID {
+		t.Fatalf("route save request was not preserved: %#v", request)
+	}
+}
+
 func TestBrowserProxyResultRoundTrip(t *testing.T) {
 	testResult := BrowserProxyTestResult{
 		ProxyID:   "proxy-1",

@@ -131,6 +131,7 @@ type BrowserConfig struct {
 	DefaultContentRules    []BrowserDefaultContentRule `yaml:"default_content_rules,omitempty"`
 	Cores                  []BrowserCore               `yaml:"cores,omitempty"`
 	Proxies                []BrowserProxy              `yaml:"proxies,omitempty"`
+	ProxyRoutes            []BrowserProxyRoute         `yaml:"proxy_routes,omitempty"`
 	Profiles               []BrowserProfileConfig      `yaml:"profiles,omitempty"`
 	// 废弃字段，保留用于迁移
 	ChromeBinaryPath     string               `yaml:"chrome_binary_path,omitempty"`
@@ -175,6 +176,32 @@ type BrowserProxy struct {
 	LastIPHealthJSON string `yaml:"-" json:"lastIPHealthJson,omitempty"`
 }
 
+// BrowserProxyRouteRule describes how a destination domain selects an upstream
+// proxy. TargetType accepts proxy_id, country, or direct.
+type BrowserProxyRouteRule struct {
+	RuleId          string `yaml:"rule_id" json:"ruleId"`
+	Pattern         string `yaml:"pattern" json:"pattern"`
+	TargetType      string `yaml:"target_type" json:"targetType"`
+	ProxyId         string `yaml:"proxy_id,omitempty" json:"proxyId,omitempty"`
+	Country         string `yaml:"country,omitempty" json:"country,omitempty"`
+	FallbackCountry string `yaml:"fallback_country,omitempty" json:"fallbackCountry,omitempty"`
+	Enabled         bool   `yaml:"enabled" json:"enabled"`
+}
+
+// BrowserProxyRoute is a reusable per-domain proxy routing profile that can be
+// bound to one or more browser instances.
+type BrowserProxyRoute struct {
+	RouteId           string                  `yaml:"route_id" json:"routeId"`
+	RouteName         string                  `yaml:"route_name" json:"routeName"`
+	Enabled           bool                    `yaml:"enabled" json:"enabled"`
+	DefaultTargetType string                  `yaml:"default_target_type" json:"defaultTargetType"`
+	DefaultProxyId    string                  `yaml:"default_proxy_id,omitempty" json:"defaultProxyId,omitempty"`
+	DefaultCountry    string                  `yaml:"default_country,omitempty" json:"defaultCountry,omitempty"`
+	Rules             []BrowserProxyRouteRule `yaml:"rules,omitempty" json:"rules"`
+	CreatedAt         string                  `yaml:"created_at" json:"createdAt"`
+	UpdatedAt         string                  `yaml:"updated_at" json:"updatedAt"`
+}
+
 type BrowserEnvironment struct {
 	CoreId        string `yaml:"core_id" json:"coreId"`
 	CoreName      string `yaml:"core_name" json:"coreName"`
@@ -192,6 +219,7 @@ type BrowserProfileConfig struct {
 	FingerprintArgs              []string `yaml:"fingerprint_args" json:"fingerprintArgs"`
 	ProxyId                      string   `yaml:"proxy_id" json:"proxyId"`
 	ProxyConfig                  string   `yaml:"proxy_config" json:"proxyConfig"`
+	ProxyRouteID                 string   `yaml:"proxy_route_id,omitempty" json:"proxyRouteId,omitempty"`
 	ProxyBindSourceID            string   `yaml:"proxy_bind_source_id,omitempty" json:"proxyBindSourceId,omitempty"`
 	ProxyBindSourceURL           string   `yaml:"proxy_bind_source_url,omitempty" json:"proxyBindSourceUrl,omitempty"`
 	ProxyBindName                string   `yaml:"proxy_bind_name,omitempty" json:"proxyBindName,omitempty"`

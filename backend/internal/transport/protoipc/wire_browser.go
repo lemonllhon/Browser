@@ -54,6 +54,7 @@ type BrowserProfile struct {
 	AutoProxySwitchIntervalM     int32
 	AutoProxySwitchRotateByGroup bool
 	AutoProxySwitchLastProxyID   string
+	ProxyRouteID                 string
 	LaunchArgs                   []string
 	Tags                         []string
 	Keywords                     []string
@@ -93,6 +94,7 @@ type BrowserProfileInput struct {
 	AutoProxySwitchMode          string
 	AutoProxySwitchIntervalM     int32
 	AutoProxySwitchRotateByGroup bool
+	ProxyRouteID                 string
 	LaunchArgs                   []string
 	Tags                         []string
 	Keywords                     []string
@@ -1253,6 +1255,7 @@ func EncodeBrowserProfileInput(message BrowserProfileInput) []byte {
 	out = appendStringField(out, 9, message.AutoProxySwitchMode)
 	out = appendInt32Field(out, 10, message.AutoProxySwitchIntervalM)
 	out = appendBoolField(out, 15, message.AutoProxySwitchRotateByGroup)
+	out = appendStringField(out, 16, message.ProxyRouteID)
 	out = appendRepeatedStringField(out, 11, message.LaunchArgs)
 	out = appendRepeatedStringField(out, 12, message.Tags)
 	out = appendRepeatedStringField(out, 13, message.Keywords)
@@ -1308,6 +1311,10 @@ func DecodeBrowserProfileInput(payload []byte) (BrowserProfileInput, error) {
 			value, err := consumeBoolValue(wireType, value)
 			result.AutoProxySwitchRotateByGroup = value
 			return err
+		case 16:
+			text, err := consumeStringValue(wireType, value)
+			result.ProxyRouteID = text
+			return err
 		case 11:
 			text, err := consumeStringValue(wireType, value)
 			result.LaunchArgs = append(result.LaunchArgs, text)
@@ -1353,6 +1360,7 @@ func EncodeBrowserProfile(message BrowserProfile) []byte {
 	out = appendInt32Field(out, 15, message.AutoProxySwitchIntervalM)
 	out = appendStringField(out, 16, message.AutoProxySwitchLastProxyID)
 	out = appendBoolField(out, 32, message.AutoProxySwitchRotateByGroup)
+	out = appendStringField(out, 35, message.ProxyRouteID)
 	out = appendRepeatedStringField(out, 17, message.LaunchArgs)
 	out = appendRepeatedStringField(out, 18, message.Tags)
 	out = appendRepeatedStringField(out, 19, message.Keywords)
@@ -1444,6 +1452,10 @@ func DecodeBrowserProfile(payload []byte) (BrowserProfile, error) {
 		case 32:
 			value, err := consumeBoolValue(wireType, value)
 			result.AutoProxySwitchRotateByGroup = value
+			return err
+		case 35:
+			text, err := consumeStringValue(wireType, value)
+			result.ProxyRouteID = text
 			return err
 		case 17:
 			text, err := consumeStringValue(wireType, value)

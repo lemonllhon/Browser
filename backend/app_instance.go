@@ -156,6 +156,7 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 	releaseXrayBridge := false
 	releaseClashBridge := false
 	releaseSwitchBridge := false
+	releaseProxyRouteBridge := false
 	releaseAuthProxyBridge := false
 	defer func() {
 		if releaseXrayBridge && acquiredXrayBridgeKey != "" && a.xrayMgr != nil {
@@ -166,6 +167,9 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 		}
 		if releaseSwitchBridge {
 			a.releaseProfileSwitchBridge(profileId)
+		}
+		if releaseProxyRouteBridge {
+			a.releaseProfileProxyRouteBridge(profileId)
 		}
 		if releaseAuthProxyBridge {
 			a.releaseProfileAuthProxyBridge(profileId)
@@ -184,8 +188,20 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 	}
 	effectiveProxy := resolvedProxyConfig
 	autoSwitchProxy := false
+	routeProxy := false
 	authProxyBridgeActive := false
-	if profile.AutoProxySwitchEnabled {
+	if strings.TrimSpace(profile.ProxyRouteID) != "" {
+		routeProxyURL, routeErr := a.startProfileProxyRouteBridge(profile)
+		if routeErr != nil {
+			startErr := fmt.Errorf("实例启动失败：代理路由中转启动失败。原因：%v。请检查路由规则、节点健康状态和代理路由配置。", routeErr)
+			log.Error("代理路由中转启动失败", logger.F("profile_id", profileId), logger.F("route_id", profile.ProxyRouteID), logger.F("error", routeErr))
+			return a.setProfileLastError(profileId, profile, startErr.Error()), startErr
+		}
+		resolvedProxyConfig = routeProxyURL
+		effectiveProxy = routeProxyURL
+		routeProxy = true
+		releaseProxyRouteBridge = true
+	} else if profile.AutoProxySwitchEnabled {
 		switchProxyURL, switchErr := a.startProfileSwitchBridge(profile)
 		if switchErr != nil {
 			startErr := fmt.Errorf("实例启动失败：代理自动切换中转启动失败。原因：%v。请检查代理池分组是否存在可用代理。", switchErr)
@@ -210,7 +226,7 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 			a.browserMgr.Mutex.Unlock()
 		}
 	}
-	if !autoSwitchProxy {
+	if !autoSwitchProxy && !routeProxy {
 		bridgedProxy, bridged, bridgeErr := a.startProfileAuthProxyBridge(profileId, effectiveProxy)
 		if bridgeErr != nil {
 			startErr := fmt.Errorf("实例启动失败：代理认证中转启动失败。原因：%v。请检查代理地址、账号密码以及本地端口权限。", bridgeErr)
@@ -234,9 +250,10 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 		logger.F("resolved_proxy_config", resolvedProxyConfig),
 		logger.F("effective_proxy", effectiveProxy),
 		logger.F("auto_switch", autoSwitchProxy),
+		logger.F("proxy_route", routeProxy),
 		logger.F("auth_bridge", authProxyBridgeActive),
 	)
-	if !autoSwitchProxy {
+	if !autoSwitchProxy && !routeProxy {
 		if supported, errorMsg := proxy.ValidateProxyConfig(resolvedProxyConfig, proxies, profile.ProxyId); !supported {
 			startErr := fmt.Errorf("实例启动失败：%s", errorMsg)
 			log.Error("代理配置无效", logger.F("profile_id", profileId), logger.F("proxy_id", profile.ProxyId), logger.F("error", errorMsg), logger.F("reason", startErr.Error()))
@@ -244,7 +261,7 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 		}
 	}
 
-	if !autoSwitchProxy && proxy.RequiresClashBridge(resolvedProxyConfig, proxies, profile.ProxyId) {
+	if !autoSwitchProxy && !routeProxy && proxy.RequiresClashBridge(resolvedProxyConfig, proxies, profile.ProxyId) {
 		// Clash YAML / Clash.Meta native nodes -> mihomo bridge
 		if a.clashBridgeMgr == nil {
 			startErr := fmt.Errorf("实例启动失败：代理桥接启动失败（mihomo）。原因：mihomo 管理器未初始化。")
@@ -268,7 +285,7 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 		releaseClashBridge = bridgeKey != ""
 		effectiveProxy = socksURL
 		log.Info("mihomo 桥接成功", logger.F("socks_url", socksURL))
-	} else if !autoSwitchProxy && proxy.IsSingBoxProtocol(resolvedProxyConfig) {
+	} else if !autoSwitchProxy && !routeProxy && proxy.IsSingBoxProtocol(resolvedProxyConfig) {
 		// hysteria2 / tuic / anytls → sing-box 桥接
 		socksURL, bridgeErr := a.singboxMgr.EnsureBridge(resolvedProxyConfig, proxies, profile.ProxyId)
 		if bridgeErr != nil {
@@ -285,7 +302,7 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 		}
 		effectiveProxy = socksURL
 		log.Info("sing-box 桥接成功", logger.F("socks_url", socksURL))
-	} else if !autoSwitchProxy && proxy.RequiresBridge(resolvedProxyConfig, proxies, profile.ProxyId) {
+	} else if !autoSwitchProxy && !routeProxy && proxy.RequiresBridge(resolvedProxyConfig, proxies, profile.ProxyId) {
 		// vmess / vless / trojan / ss → xray 桥接
 		socksURL, bridgeKey, bridgeErr := a.xrayMgr.AcquireBridge(resolvedProxyConfig, proxies, profile.ProxyId)
 		if bridgeErr != nil {
@@ -362,7 +379,7 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 	} else if effectiveProxy != "" {
 		args = append(args, fmt.Sprintf("--proxy-server=%s", effectiveProxy))
 	}
-	if autoSwitchProxy && !hasLaunchArgValue(sanitizedProfileLaunchArgs, "--disable-quic") && !hasLaunchArgValue(sanitizedExtraLaunchArgs, "--disable-quic") {
+	if (autoSwitchProxy || routeProxy) && !hasLaunchArgValue(sanitizedProfileLaunchArgs, "--disable-quic") && !hasLaunchArgValue(sanitizedExtraLaunchArgs, "--disable-quic") {
 		args = append(args, "--disable-quic")
 	}
 	extensionLaunchArg, extensionCount, extensionErr := a.buildExtensionLaunchArg(profileId, profile.LaunchArgs, normalizedExtraLaunchArgs)
@@ -426,6 +443,7 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 				releaseClashBridge = false
 			}
 			releaseSwitchBridge = false
+			releaseProxyRouteBridge = false
 			releaseAuthProxyBridge = false
 			if preferredMarkerIndex > 0 {
 				a.setBrowserInstanceRuntimeMarkerIndex(profileId, preferredMarkerIndex)
@@ -499,6 +517,7 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 			releaseClashBridge = false
 		}
 		releaseSwitchBridge = false
+		releaseProxyRouteBridge = false
 		releaseAuthProxyBridge = false
 		if preferredMarkerIndex > 0 {
 			a.setBrowserInstanceRuntimeMarkerIndex(profileId, preferredMarkerIndex)
@@ -1067,6 +1086,7 @@ func (a *App) markProfileStoppedLocked(profileId string, profile *BrowserProfile
 	a.releaseProfileXrayBridge(profileId)
 	a.releaseProfileClashBridge(profileId)
 	a.releaseProfileSwitchBridge(profileId)
+	a.releaseProfileProxyRouteBridge(profileId)
 	a.releaseProfileAuthProxyBridge(profileId)
 	a.clearBrowserInstanceRuntimeMarkerIndex(profileId)
 	if a.launchServer != nil {

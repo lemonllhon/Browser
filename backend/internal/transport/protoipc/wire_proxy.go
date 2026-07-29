@@ -10,6 +10,9 @@ const (
 	MethodBrowserProxyList                      = "trace.browser.ProxyList"
 	MethodBrowserProxyGroupList                 = "trace.browser.ProxyGroupList"
 	MethodBrowserProxySave                      = "trace.browser.ProxySave"
+	MethodBrowserProxyRouteList                 = "trace.browser.ProxyRouteList"
+	MethodBrowserProxyRouteSave                 = "trace.browser.ProxyRouteSave"
+	MethodBrowserProxyRouteDelete               = "trace.browser.ProxyRouteDelete"
 	MethodBrowserProxyFetchClashByURL           = "trace.browser.ProxyFetchClashByURL"
 	MethodBrowserProxyValidateConfig            = "trace.browser.ProxyValidateConfig"
 	MethodBrowserProxyTestConnectivity          = "trace.browser.ProxyTestConnectivity"
@@ -56,6 +59,30 @@ type BrowserProxyGroupListResponse struct {
 
 type BrowserProxySaveRequest struct {
 	Proxies []BrowserProxy
+}
+
+type BrowserProxyRoute struct {
+	RouteID           string
+	RouteName         string
+	Enabled           bool
+	DefaultTargetType string
+	DefaultProxyID    string
+	DefaultCountry    string
+	RulesJSON         string
+	CreatedAt         string
+	UpdatedAt         string
+}
+
+type BrowserProxyRouteListResponse struct {
+	Routes []BrowserProxyRoute
+}
+
+type BrowserProxyRouteSaveRequest struct {
+	Routes []BrowserProxyRoute
+}
+
+type BrowserProxyRouteDeleteRequest struct {
+	RouteID string
 }
 
 type BrowserProxyFetchClashByURLRequest struct {
@@ -242,6 +269,152 @@ func DecodeBrowserProxySaveRequest(payload []byte) (BrowserProxySaveRequest, err
 	})
 	if err != nil {
 		return BrowserProxySaveRequest{}, err
+	}
+	return result, nil
+}
+
+func EncodeBrowserProxyRouteListResponse(message BrowserProxyRouteListResponse) []byte {
+	var out []byte
+	for _, item := range message.Routes {
+		out = appendBytesField(out, 1, EncodeBrowserProxyRoute(item))
+	}
+	return out
+}
+
+func DecodeBrowserProxyRouteListResponse(payload []byte) (BrowserProxyRouteListResponse, error) {
+	var result BrowserProxyRouteListResponse
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		if field != 1 {
+			return nil
+		}
+		data, err := consumeBytesValue(wireType, value)
+		if err != nil {
+			return err
+		}
+		item, err := DecodeBrowserProxyRoute(data)
+		if err != nil {
+			return err
+		}
+		result.Routes = append(result.Routes, item)
+		return nil
+	})
+	if err != nil {
+		return BrowserProxyRouteListResponse{}, err
+	}
+	return result, nil
+}
+
+func EncodeBrowserProxyRouteSaveRequest(message BrowserProxyRouteSaveRequest) []byte {
+	var out []byte
+	for _, item := range message.Routes {
+		out = appendBytesField(out, 1, EncodeBrowserProxyRoute(item))
+	}
+	return out
+}
+
+func DecodeBrowserProxyRouteSaveRequest(payload []byte) (BrowserProxyRouteSaveRequest, error) {
+	var result BrowserProxyRouteSaveRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		if field != 1 {
+			return nil
+		}
+		data, err := consumeBytesValue(wireType, value)
+		if err != nil {
+			return err
+		}
+		item, err := DecodeBrowserProxyRoute(data)
+		if err != nil {
+			return err
+		}
+		result.Routes = append(result.Routes, item)
+		return nil
+	})
+	if err != nil {
+		return BrowserProxyRouteSaveRequest{}, err
+	}
+	return result, nil
+}
+
+func EncodeBrowserProxyRouteDeleteRequest(message BrowserProxyRouteDeleteRequest) []byte {
+	return appendStringField(nil, 1, message.RouteID)
+}
+
+func DecodeBrowserProxyRouteDeleteRequest(payload []byte) (BrowserProxyRouteDeleteRequest, error) {
+	var result BrowserProxyRouteDeleteRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		if field == 1 {
+			text, err := consumeStringValue(wireType, value)
+			result.RouteID = text
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return BrowserProxyRouteDeleteRequest{}, err
+	}
+	return result, nil
+}
+
+func EncodeBrowserProxyRoute(message BrowserProxyRoute) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.RouteID)
+	out = appendStringField(out, 2, message.RouteName)
+	out = appendBoolField(out, 3, message.Enabled)
+	out = appendStringField(out, 4, message.DefaultTargetType)
+	out = appendStringField(out, 5, message.DefaultProxyID)
+	out = appendStringField(out, 6, message.DefaultCountry)
+	out = appendStringField(out, 7, message.RulesJSON)
+	out = appendStringField(out, 8, message.CreatedAt)
+	out = appendStringField(out, 9, message.UpdatedAt)
+	return out
+}
+
+func DecodeBrowserProxyRoute(payload []byte) (BrowserProxyRoute, error) {
+	var result BrowserProxyRoute
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.RouteID = text
+			return err
+		case 2:
+			text, err := consumeStringValue(wireType, value)
+			result.RouteName = text
+			return err
+		case 3:
+			value, err := consumeBoolValue(wireType, value)
+			result.Enabled = value
+			return err
+		case 4:
+			text, err := consumeStringValue(wireType, value)
+			result.DefaultTargetType = text
+			return err
+		case 5:
+			text, err := consumeStringValue(wireType, value)
+			result.DefaultProxyID = text
+			return err
+		case 6:
+			text, err := consumeStringValue(wireType, value)
+			result.DefaultCountry = text
+			return err
+		case 7:
+			text, err := consumeStringValue(wireType, value)
+			result.RulesJSON = text
+			return err
+		case 8:
+			text, err := consumeStringValue(wireType, value)
+			result.CreatedAt = text
+			return err
+		case 9:
+			text, err := consumeStringValue(wireType, value)
+			result.UpdatedAt = text
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return BrowserProxyRoute{}, fmt.Errorf("decode browser proxy route: %w", err)
 	}
 	return result, nil
 }

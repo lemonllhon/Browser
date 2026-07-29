@@ -1,13 +1,15 @@
+import type { ReactNode } from 'react'
 import { Button, Card, Input, Select, Switch, Table } from '../../../../shared/components'
 import type { SortOrder, TableColumn } from '../../../../shared/components/Table'
 import type { URLImportSourceMeta } from '../../utils/proxySourceMeta'
 import type { ProxyDisplayInfo } from '../../utils/proxyDisplay'
 
-export type ProxyResourceView = 'proxies' | 'sources'
+export type ProxyResourceView = 'proxies' | 'sources' | 'routes'
 
 interface ProxyResourcePanelProps {
   resourceView: ProxyResourceView
   sourceCount: number
+  routePanel: ReactNode
   sourceColumns: TableColumn<URLImportSourceMeta>[]
   sourceMetas: URLImportSourceMeta[]
   proxyColumns: TableColumn<ProxyDisplayInfo>[]
@@ -41,6 +43,7 @@ interface ProxyResourcePanelProps {
 export function ProxyResourcePanel({
   resourceView,
   sourceCount,
+  routePanel,
   sourceColumns,
   sourceMetas,
   proxyColumns,
@@ -79,6 +82,13 @@ export function ProxyResourcePanel({
           onClick={() => onResourceViewChange('proxies')}
         >
           代理节点
+        </Button>
+        <Button
+          size="sm"
+          variant={resourceView === 'routes' ? undefined : 'secondary'}
+          onClick={() => onResourceViewChange('routes')}
+        >
+          代理路由
         </Button>
         <Button
           size="sm"
@@ -184,6 +194,7 @@ export function ProxyResourcePanel({
           />
         </>
       )}
+      {resourceView === 'routes' && routePanel}
     </Card>
   )
 }

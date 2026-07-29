@@ -1,0 +1,469 @@
+package backend
+
+import (
+	"ant-chrome/backend/internal/logger"
+	"ant-chrome/backend/internal/proxy"
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// proxyRoutingBridge exposes one local HTTP proxy per browser instance. The
+// browser has a single proxy endpoint; this bridge makes the per-domain route
+// decision before dialing the selected upstream node.
+type proxyRoutingBridge struct {
+	app       *App
+	profileID string
+	routeID   string
+	route     BrowserProxyRoute
+
+	server   *http.Server
+	listener net.Listener
+	stopOnce sync.Once
+}
+
+type proxyRouteSelection struct {
+	targetType string
+	primary    BrowserProxy
+	candidates []BrowserProxy
+}
+
+func newProxyRoutingBridge(app *App, profile *BrowserProfile, route BrowserProxyRoute) *proxyRoutingBridge {
+	profileID := ""
+	if profile != nil {
+		profileID = strings.TrimSpace(profile.ProfileId)
+	}
+	return &proxyRoutingBridge{
+		app:       app,
+		profileID: profileID,
+		routeID:   strings.TrimSpace(route.RouteId),
+		route:     route,
+	}
+}
+
+func (b *proxyRoutingBridge) start() (string, error) {
+	if b == nil || b.app == nil {
+		return "", fmt.Errorf("代理路由中转未初始化")
+	}
+	route, err := b.currentRoute()
+	if err != nil {
+		return "", err
+	}
+	if normalizeProxyRouteTargetType(route.DefaultTargetType) != proxyRouteTargetDirect {
+		if _, err := b.selectRoute(""); err != nil {
+			return "", err
+		}
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return "", fmt.Errorf("启动代理路由中转端口失败: %w", err)
+	}
+	b.listener = ln
+	b.server = &http.Server{Handler: b}
+	go func() {
+		if err := b.server.Serve(ln); err != nil && err != http.ErrServerClosed {
+			logger.New("ProxyRoute").Error("代理路由中转异常退出", logger.F("profile_id", b.profileID), logger.F("error", err.Error()))
+		}
+	}()
+	return "http://" + ln.Addr().String(), nil
+}
+
+func (b *proxyRoutingBridge) stop() {
+	if b == nil {
+		return
+	}
+	b.stopOnce.Do(func() {
+		if b.server == nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = b.server.Shutdown(ctx)
+		cancel()
+	})
+}
+
+func (b *proxyRoutingBridge) currentRoute() (BrowserProxyRoute, error) {
+	if b == nil || b.app == nil {
+		return BrowserProxyRoute{}, fmt.Errorf("代理路由中转未初始化")
+	}
+	if route, ok := b.app.BrowserProxyRouteGet(b.routeID); ok {
+		if !route.Enabled {
+			return BrowserProxyRoute{}, fmt.Errorf("代理路由已禁用: %s", route.RouteName)
+		}
+		return route, nil
+	}
+	return BrowserProxyRoute{}, fmt.Errorf("代理路由不存在或已禁用: %s", b.routeID)
+}
+
+func (b *proxyRoutingBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodConnect {
+		b.handleConnect(w, r)
+		return
+	}
+	b.handleHTTP(w, r)
+}
+
+func (b *proxyRoutingBridge) handleConnect(w http.ResponseWriter, r *http.Request) {
+	target := strings.TrimSpace(r.Host)
+	selection, err := b.selectRoute(proxyRouteHost(target))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+
+	var dst net.Conn
+	var lastErr error
+	for _, candidate := range selection.candidates {
+		dst, err = b.dialTarget(r.Context(), target, candidate)
+		if err == nil {
+			break
+		}
+		lastErr = err
+		b.markCandidateFailed(candidate)
+	}
+	if dst == nil {
+		if lastErr == nil {
+			lastErr = fmt.Errorf("没有可用的代理节点")
+		}
+		http.Error(w, lastErr.Error(), http.StatusBadGateway)
+		return
+	}
+
+	hj, ok := w.(http.Hijacker)
+	if !ok {
+		_ = dst.Close()
+		http.Error(w, "hijacking not supported", http.StatusInternalServerError)
+		return
+	}
+	client, _, err := hj.Hijack()
+	if err != nil {
+		_ = dst.Close()
+		return
+	}
+	_, _ = client.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n"))
+	go tunnel(dst, client)
+	go tunnel(client, dst)
+}
+
+func (b *proxyRoutingBridge) handleHTTP(w http.ResponseWriter, r *http.Request) {
+	host := r.Host
+	if r.URL != nil && r.URL.Hostname() != "" {
+		host = r.URL.Host
+	}
+	selection, err := b.selectRoute(proxyRouteHost(host))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+
+	var resp *http.Response
+	var lastErr error
+	for _, candidate := range selection.candidates {
+		resp, err = b.roundTripHTTP(r, candidate)
+		if err == nil {
+			break
+		}
+		lastErr = err
+		b.markCandidateFailed(candidate)
+	}
+	if resp == nil {
+		if lastErr == nil {
+			lastErr = fmt.Errorf("没有可用的代理节点")
+		}
+		http.Error(w, lastErr.Error(), http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+	copyHeader(w.Header(), resp.Header)
+	w.WriteHeader(resp.StatusCode)
+	_, _ = io.Copy(w, resp.Body)
+}
+
+func (b *proxyRoutingBridge) selectRoute(host string) (proxyRouteSelection, error) {
+	route, err := b.currentRoute()
+	if err != nil {
+		return proxyRouteSelection{}, err
+	}
+	proxies := b.app.getLatestProxies()
+	targetType := normalizeProxyRouteTargetType(route.DefaultTargetType)
+	proxyID := strings.TrimSpace(route.DefaultProxyId)
+	country := normalizeProxyRouteCountry(route.DefaultCountry)
+	fallbackCountry := ""
+	if rule := selectProxyRouteRule(route.Rules, host); rule != nil {
+		targetType = normalizeProxyRouteTargetType(rule.TargetType)
+		proxyID = strings.TrimSpace(rule.ProxyId)
+		country = normalizeProxyRouteCountry(rule.Country)
+		fallbackCountry = normalizeProxyRouteCountry(rule.FallbackCountry)
+	}
+
+	if targetType == proxyRouteTargetDirect {
+		return proxyRouteSelection{
+			targetType: targetType,
+			primary:    BrowserProxy{ProxyId: "__direct__", ProxyName: "直连", ProxyConfig: "direct://"},
+			candidates: []BrowserProxy{{ProxyId: "__direct__", ProxyName: "直连", ProxyConfig: "direct://"}},
+		}, nil
+	}
+
+	if targetType == proxyRouteTargetProxyID {
+		primary, ok := findBrowserProxyByID(proxies, proxyID)
+		if !ok {
+			return proxyRouteSelection{}, fmt.Errorf("路由绑定的代理节点不存在: %s", proxyID)
+		}
+		if fallbackCountry == "" {
+			fallbackCountry = proxyLastKnownCountryCode(primary)
+		}
+		candidates := make([]BrowserProxy, 0, 4)
+		if !isBrowserProxyKnownFailed(primary) {
+			candidates = append(candidates, primary)
+		}
+		candidates = append(candidates, b.sameCountryCandidates(proxies, fallbackCountry, primary.ProxyId)...)
+		if len(candidates) == 0 {
+			return proxyRouteSelection{}, fmt.Errorf("路由节点 %s 已失效，且没有可替换的相同国家节点", primary.ProxyName)
+		}
+		return proxyRouteSelection{targetType: targetType, primary: primary, candidates: candidates}, nil
+	}
+
+	if country == "" {
+		return proxyRouteSelection{}, fmt.Errorf("路由未配置国家/地区")
+	}
+	candidates := b.sameCountryCandidates(proxies, country, "")
+	if len(candidates) == 0 {
+		return proxyRouteSelection{}, fmt.Errorf("没有找到国家/地区 %s 的健康代理节点", country)
+	}
+	return proxyRouteSelection{targetType: targetType, primary: candidates[0], candidates: candidates}, nil
+}
+
+func (b *proxyRoutingBridge) sameCountryCandidates(proxies []BrowserProxy, country string, excludeID string) []BrowserProxy {
+	country = normalizeProxyRouteCountry(country)
+	if country == "" {
+		return nil
+	}
+	items := make([]BrowserProxy, 0)
+	for _, item := range proxies {
+		if strings.TrimSpace(item.ProxyId) == "" || isDirectBrowserProxy(item) {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(item.ProxyId), strings.TrimSpace(excludeID)) {
+			continue
+		}
+		if proxyHealthCountryCode(item) != country || isBrowserProxyKnownFailed(item) {
+			continue
+		}
+		items = append(items, item)
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		left := proxyLaunchScore(items[i])
+		right := proxyLaunchScore(items[j])
+		if left != right {
+			return left < right
+		}
+		return strings.ToLower(items[i].ProxyId) < strings.ToLower(items[j].ProxyId)
+	})
+	return items
+}
+
+func selectProxyRouteRule(rules []BrowserProxyRouteRule, host string) *BrowserProxyRouteRule {
+	host = proxyRouteHost(host)
+	var selected *BrowserProxyRouteRule
+	selectedScore := -1
+	for index := range rules {
+		rule := &rules[index]
+		if !rule.Enabled || !proxyRouteDomainMatches(rule.Pattern, host) {
+			continue
+		}
+		score := len(strings.TrimSpace(rule.Pattern))*1000 + (len(rules) - index)
+		if score > selectedScore {
+			selected = rule
+			selectedScore = score
+		}
+	}
+	return selected
+}
+
+func proxyRouteDomainMatches(pattern string, host string) bool {
+	pattern = strings.TrimSpace(strings.ToLower(pattern))
+	host = proxyRouteHost(host)
+	if pattern == "" || host == "" {
+		return false
+	}
+	if pattern == "*" {
+		return true
+	}
+	pattern = strings.TrimPrefix(pattern, "*.")
+	pattern = strings.TrimPrefix(pattern, ".")
+	pattern = strings.TrimSuffix(pattern, ".")
+	return host == pattern || strings.HasSuffix(host, "."+pattern)
+}
+
+func proxyRouteHost(value string) string {
+	value = strings.TrimSpace(strings.ToLower(value))
+	if value == "" {
+		return ""
+	}
+	if parsed, err := url.Parse(value); err == nil && parsed.Hostname() != "" {
+		value = parsed.Hostname()
+	}
+	if host, _, err := net.SplitHostPort(value); err == nil {
+		value = host
+	}
+	value = strings.Trim(value, "[]")
+	return strings.TrimSuffix(value, ".")
+}
+
+func (b *proxyRoutingBridge) dialTarget(ctx context.Context, target string, item BrowserProxy) (net.Conn, error) {
+	upstream, release, err := b.app.resolveProxyUpstream(item)
+	if err != nil {
+		return nil, err
+	}
+	if upstream == "" {
+		var d net.Dialer
+		conn, dialErr := d.DialContext(ctx, "tcp", target)
+		if dialErr != nil {
+			release()
+			return nil, dialErr
+		}
+		return newReleaseOnCloseConn(conn, release), nil
+	}
+	u, err := url.Parse(upstream)
+	if err != nil {
+		release()
+		return nil, err
+	}
+	var conn net.Conn
+	switch strings.ToLower(u.Scheme) {
+	case "socks5":
+		conn, err = socksDialContext(u)(ctx, "tcp", target)
+	case "http", "https":
+		conn, err = dialHTTPProxyConnect(ctx, u, target)
+	default:
+		err = fmt.Errorf("不支持的路由上游协议: %s", u.Scheme)
+	}
+	if err != nil {
+		release()
+		return nil, err
+	}
+	return newReleaseOnCloseConn(conn, release), nil
+}
+
+func (b *proxyRoutingBridge) roundTripHTTP(r *http.Request, item BrowserProxy) (*http.Response, error) {
+	upstream, release, err := b.app.resolveProxyUpstream(item)
+	if err != nil {
+		return nil, err
+	}
+	transport := &http.Transport{DisableKeepAlives: true}
+	if upstream != "" {
+		u, parseErr := url.Parse(upstream)
+		if parseErr != nil {
+			release()
+			return nil, parseErr
+		}
+		switch strings.ToLower(u.Scheme) {
+		case "http", "https":
+			transport.Proxy = http.ProxyURL(u)
+		case "socks5":
+			transport.DialContext = socksDialContext(u)
+		default:
+			release()
+			return nil, fmt.Errorf("不支持的路由上游协议: %s", u.Scheme)
+		}
+	}
+	req := r.Clone(r.Context())
+	req.RequestURI = ""
+	removeHopHeaders(req.Header)
+	resp, err := transport.RoundTrip(req)
+	if err != nil {
+		release()
+		return nil, err
+	}
+	// Keep bridge references alive until the response body is closed. This is
+	// important for Clash/Xray bridges which may be stopped as soon as the
+	// reference count reaches zero.
+	resp.Body = &releaseReadCloser{ReadCloser: resp.Body, release: release}
+	return resp, nil
+}
+
+type releaseReadCloser struct {
+	io.ReadCloser
+	release func()
+	once    sync.Once
+}
+
+func (c *releaseReadCloser) Close() error {
+	err := c.ReadCloser.Close()
+	c.once.Do(c.release)
+	return err
+}
+
+func (b *proxyRoutingBridge) markCandidateFailed(item BrowserProxy) {
+	if b == nil || b.app == nil || b.app.browserMgr == nil || strings.TrimSpace(item.ProxyId) == "" || isDirectBrowserProxy(item) {
+		return
+	}
+	if b.app.browserMgr.ProxyDAO != nil {
+		_ = b.app.browserMgr.ProxyDAO.UpdateSpeedResult(item.ProxyId, false, -1, time.Now().Format(time.RFC3339))
+	}
+}
+
+// resolveProxyUpstream converts a configured node into a standard local
+// upstream URL. Complex Clash/Xray/sing-box nodes reuse the existing bridge
+// managers and return a release callback for per-request references.
+func (a *App) resolveProxyUpstream(item BrowserProxy) (string, func(), error) {
+	noopRelease := func() {}
+	src := strings.TrimSpace(item.ProxyConfig)
+	if strings.EqualFold(src, "direct://") {
+		return "", noopRelease, nil
+	}
+	proxies := a.getLatestProxies()
+	if supported, errorMsg := proxy.ValidateProxyConfig(src, proxies, item.ProxyId); !supported {
+		return "", noopRelease, fmt.Errorf("%s", errorMsg)
+	}
+	if proxy.RequiresClashBridge(src, proxies, item.ProxyId) {
+		if a.clashBridgeMgr == nil {
+			return "", noopRelease, fmt.Errorf("mihomo 管理器未初始化")
+		}
+		socksURL, bridgeKey, err := a.clashBridgeMgr.AcquireBridge(src, proxies, item.ProxyId)
+		if err != nil {
+			return "", noopRelease, err
+		}
+		return socksURL, func() {
+			if bridgeKey != "" {
+				a.clashBridgeMgr.ReleaseBridge(bridgeKey)
+			}
+		}, nil
+	}
+	if proxy.IsSingBoxProtocol(src) {
+		if a.singboxMgr == nil {
+			return "", noopRelease, fmt.Errorf("sing-box 管理器未初始化")
+		}
+		socksURL, err := a.singboxMgr.EnsureBridge(src, proxies, item.ProxyId)
+		return socksURL, noopRelease, err
+	}
+	if proxy.RequiresBridge(src, proxies, item.ProxyId) {
+		if a.xrayMgr == nil {
+			return "", noopRelease, fmt.Errorf("xray 管理器未初始化")
+		}
+		socksURL, bridgeKey, err := a.xrayMgr.AcquireBridge(src, proxies, item.ProxyId)
+		if err != nil {
+			return "", noopRelease, err
+		}
+		return socksURL, func() {
+			if bridgeKey != "" {
+				a.xrayMgr.ReleaseBridge(bridgeKey)
+			}
+		}, nil
+	}
+	standard, _, err := proxy.ParseProxyNode(src)
+	if err != nil {
+		return "", noopRelease, err
+	}
+	if standard == "" {
+		return "", noopRelease, fmt.Errorf("代理节点无法转换为标准中转地址")
+	}
+	return standard, noopRelease, nil
+}

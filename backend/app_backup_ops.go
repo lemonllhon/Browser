@@ -531,7 +531,7 @@ func (a *App) backupClearBusinessTables() error {
 	}
 	defer tx.Rollback()
 
-	tables := []string{"browser_profile_extensions", "browser_extensions", "launch_codes", "browser_profiles", "browser_proxies", "browser_cores", "browser_bookmarks", "browser_groups"}
+	tables := []string{"browser_profile_extensions", "browser_extensions", "launch_codes", "browser_profiles", "browser_proxy_routes", "browser_proxies", "browser_cores", "browser_bookmarks", "browser_groups"}
 	for _, table := range tables {
 		if _, err := tx.Exec("DELETE FROM " + table); err != nil && !backupIsNoSuchTableError(err) {
 			return fmt.Errorf("清空数据表失败(%s): %w", table, err)
@@ -1116,6 +1116,7 @@ func backupDatabaseMergeTables() []backupDatabaseMergeTable {
 				jsonText("fingerprint_args"),
 				text("proxy_id"),
 				text("proxy_config"),
+				text("proxy_route_id"),
 				text("proxy_bind_source_id"),
 				text("proxy_bind_source_url"),
 				text("proxy_bind_name"),
@@ -1135,6 +1136,23 @@ func backupDatabaseMergeTables() []backupDatabaseMergeTable {
 			},
 			safeWhere: func(expr func(string) string) string {
 				return fmt.Sprintf(`t.profile_id = %s OR lower(t.user_data_dir) = lower(%s)`, expr("profile_id"), expr("user_data_dir"))
+			},
+		},
+		{
+			name: "browser_proxy_routes",
+			columns: []backupDatabaseColumn{
+				requiredText("route_id"),
+				requiredText("route_name"),
+				intCol("enabled", "1"),
+				{name: "default_target_type", defaultSQL: "'direct'"},
+				text("default_proxy_id"),
+				text("default_country"),
+				jsonText("rules_json"),
+				ts("created_at"),
+				ts("updated_at"),
+			},
+			safeWhere: func(expr func(string) string) string {
+				return fmt.Sprintf(`t.route_id = %s OR lower(t.route_name) = lower(%s)`, expr("route_id"), expr("route_name"))
 			},
 		},
 		{

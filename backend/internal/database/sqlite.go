@@ -456,6 +456,25 @@ var migrations = []migration{
 			VALUES ('global', 2, 2, 1, 30, 300, 1, CURRENT_TIMESTAMP)`,
 		},
 	},
+	{
+		version: 22,
+		desc:    "添加代理路由配置与实例路由绑定",
+		stmts: []string{
+			`ALTER TABLE browser_profiles ADD COLUMN proxy_route_id TEXT NOT NULL DEFAULT ''`,
+			`CREATE TABLE IF NOT EXISTS browser_proxy_routes (
+				route_id            TEXT PRIMARY KEY,
+				route_name          TEXT NOT NULL,
+				enabled             INTEGER NOT NULL DEFAULT 1,
+				default_target_type TEXT NOT NULL DEFAULT 'direct',
+				default_proxy_id    TEXT NOT NULL DEFAULT '',
+				default_country     TEXT NOT NULL DEFAULT '',
+				rules_json          TEXT NOT NULL DEFAULT '[]',
+				created_at          TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+				updated_at          TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+			)`,
+			`CREATE INDEX IF NOT EXISTS idx_browser_proxy_routes_updated_at ON browser_proxy_routes(updated_at)`,
+		},
+	},
 	// ── 新版本在此追加，格式：
 	// {
 	//     version: 4,

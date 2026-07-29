@@ -108,6 +108,73 @@ type CachedProxyDAO struct {
 	ok    bool
 }
 
+type CachedProxyRouteDAO struct {
+	inner ProxyRouteDAO
+	mu    sync.RWMutex
+	list  []ProxyRoute
+	ok    bool
+}
+
+func NewCachedProxyRouteDAO(inner ProxyRouteDAO) *CachedProxyRouteDAO {
+	return &CachedProxyRouteDAO{inner: inner}
+}
+
+func (d *CachedProxyRouteDAO) InvalidateCache() {
+	d.mu.Lock()
+	d.list = nil
+	d.ok = false
+	d.mu.Unlock()
+}
+
+func (d *CachedProxyRouteDAO) List() ([]ProxyRoute, error) {
+	d.mu.RLock()
+	if d.ok {
+		out := cloneProxyRouteList(d.list)
+		d.mu.RUnlock()
+		return out, nil
+	}
+	d.mu.RUnlock()
+	list, err := d.inner.List()
+	if err != nil {
+		return nil, err
+	}
+	d.mu.Lock()
+	d.list = cloneProxyRouteList(list)
+	d.ok = true
+	out := cloneProxyRouteList(d.list)
+	d.mu.Unlock()
+	return out, nil
+}
+
+func (d *CachedProxyRouteDAO) GetByID(routeID string) (ProxyRoute, error) {
+	list, err := d.List()
+	if err != nil {
+		return ProxyRoute{}, err
+	}
+	for _, route := range list {
+		if strings.EqualFold(strings.TrimSpace(route.RouteId), strings.TrimSpace(routeID)) {
+			return route, nil
+		}
+	}
+	return d.inner.GetByID(routeID)
+}
+
+func (d *CachedProxyRouteDAO) Upsert(route ProxyRoute) error {
+	if err := d.inner.Upsert(route); err != nil {
+		return err
+	}
+	d.InvalidateCache()
+	return nil
+}
+
+func (d *CachedProxyRouteDAO) Delete(routeID string) error {
+	if err := d.inner.Delete(routeID); err != nil {
+		return err
+	}
+	d.InvalidateCache()
+	return nil
+}
+
 func NewCachedProxyDAO(inner ProxyDAO) *CachedProxyDAO {
 	return &CachedProxyDAO{inner: inner}
 }
@@ -550,6 +617,19 @@ func cloneProxyList(items []Proxy) []Proxy {
 		return nil
 	}
 	return append([]Proxy{}, items...)
+}
+
+func cloneProxyRouteList(items []ProxyRoute) []ProxyRoute {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]ProxyRoute, 0, len(items))
+	for _, item := range items {
+		clone := item
+		clone.Rules = append([]ProxyRouteRule{}, item.Rules...)
+		out = append(out, clone)
+	}
+	return out
 }
 
 func cloneGroupList(items []*Group) []*Group {

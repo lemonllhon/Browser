@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { FolderOpen, Layers } from 'lucide-react'
 import { Button, Card, ConfirmModal, FormItem, Input, Modal, Select, Textarea, toast } from '../../../shared/components'
-import type { BrowserCore, BrowserProfile, BrowserProfileInput, BrowserProxy, BrowserGroup, BrowserSettings } from '../types'
-import { createBrowserProfile, openProfileUserDataDir, openUserDataDir, updateBrowserProfile } from '../api'
+import type { BrowserCore, BrowserProfile, BrowserProfileInput, BrowserProxy, BrowserProxyRoute, BrowserGroup, BrowserSettings } from '../types'
+import { createBrowserProfile, fetchBrowserProxyRoutes, openProfileUserDataDir, openUserDataDir, updateBrowserProfile } from '../api'
 import { resolveActionErrorMessage } from '../utils/actionErrors'
 import { FingerprintPanel } from '../components/FingerprintPanel'
 import { TagInput } from '../components/TagInput'
@@ -109,6 +109,7 @@ function snapshotToInput(current: BrowserProfile): { input: BrowserProfileInput;
       fingerprintArgs: current.fingerprintArgs,
       proxyId: current.proxyId,
       proxyConfig: current.proxyConfig,
+      proxyRouteId: current.proxyRouteId || '',
       autoProxySwitchEnabled: current.autoProxySwitchEnabled || false,
       autoProxySwitchGroupName: current.autoProxySwitchGroupName || '',
       autoProxySwitchMode: current.autoProxySwitchMode || 'interval',
@@ -148,6 +149,7 @@ export function BrowserEditPage() {
     fingerprintArgs: [],
     proxyId: '',
     proxyConfig: '',
+    proxyRouteId: '',
     autoProxySwitchEnabled: false,
     autoProxySwitchGroupName: '',
     autoProxySwitchMode: 'interval',
@@ -160,6 +162,7 @@ export function BrowserEditPage() {
   })
   const [cores, setCores] = useState<BrowserCore[]>([])
   const [proxies, setProxies] = useState<BrowserProxy[]>([])
+  const [proxyRoutes, setProxyRoutes] = useState<BrowserProxyRoute[]>([])
   const [groups, setGroups] = useState<BrowserGroup[]>([])
   const [launchArgsText, setLaunchArgsText] = useState('')
   const [allTags, setAllTags] = useState<string[]>([])
@@ -249,6 +252,10 @@ export function BrowserEditPage() {
     void loadData(false)
   }, [loadData])
 
+  useEffect(() => {
+    void fetchBrowserProxyRoutes().then(setProxyRoutes).catch(() => setProxyRoutes([]))
+  }, [])
+
   useVisibleRefresh(() => refreshData(true), 2000, !saving)
 
   const handleChange = (field: keyof BrowserProfileInput, value: string | string[] | boolean | number) => {
@@ -257,6 +264,10 @@ export function BrowserEditPage() {
   }
 
   const handleAutoProxySwitchToggle = () => {
+    if (formData.proxyRouteId) {
+      toast.info('当前已绑定网站代理路由，请先解除路由绑定')
+      return
+    }
     markDirty('autoProxySwitchEnabled', 'proxyId', 'proxyConfig')
     setFormData(prev => {
       const enabled = !prev.autoProxySwitchEnabled
@@ -267,6 +278,19 @@ export function BrowserEditPage() {
         proxyConfig: enabled ? '' : prev.proxyConfig,
       }
     })
+  }
+
+  const handleProxyRouteChange = (routeId: string) => {
+    markDirty('proxyRouteId', 'proxyId', 'proxyConfig', 'autoProxySwitchEnabled', 'autoProxySwitchGroupName', 'autoProxySwitchRotateByGroup')
+    setFormData(prev => ({
+      ...prev,
+      proxyRouteId: routeId,
+      proxyId: routeId ? '' : prev.proxyId,
+      proxyConfig: routeId ? '' : prev.proxyConfig,
+      autoProxySwitchEnabled: routeId ? false : prev.autoProxySwitchEnabled,
+      autoProxySwitchGroupName: routeId ? '' : prev.autoProxySwitchGroupName,
+      autoProxySwitchRotateByGroup: routeId ? false : prev.autoProxySwitchRotateByGroup,
+    }))
   }
 
   const handleRegionChange = (code: string) => {
@@ -335,6 +359,13 @@ export function BrowserEditPage() {
     } else {
       payload.autoProxySwitchRotateByGroup = false
     }
+    if (payload.proxyRouteId) {
+      payload.proxyId = ''
+      payload.proxyConfig = ''
+      payload.autoProxySwitchEnabled = false
+      payload.autoProxySwitchGroupName = ''
+      payload.autoProxySwitchRotateByGroup = false
+    }
     if (!payload.profileName) {
       setSaveError('实例名称不能为空')
       setSaving(false)
@@ -384,6 +415,7 @@ export function BrowserEditPage() {
   const defaultCore = cores.find(c => c.isDefault)
   const proxyGroupOptions = Array.from(new Set(proxies.map(p => (p.groupName || '').trim()).filter(Boolean))).sort()
   const autoProxySwitchEnabled = !!formData.autoProxySwitchEnabled
+  const proxyRouteEnabled = !!formData.proxyRouteId
   const showRotateByGroupButton = autoProxySwitchEnabled && !formData.autoProxySwitchGroupName
   const currentFingerprint = deserializeFingerprint(formData.fingerprintArgs)
   const selectedRegionCode = currentFingerprint.region && findRegionPreset(currentFingerprint.region)
@@ -483,12 +515,29 @@ export function BrowserEditPage() {
 
       <Card title="代理配置" subtitle="选择代理池中的代理或手动输入">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <FormItem label="网站代理路由" hint="按网站选择节点/国家；绑定后优先于静态代理和自动切换">
+            <Select
+              value={formData.proxyRouteId || ''}
+              onChange={event => handleProxyRouteChange(event.target.value)}
+              options={[
+                { value: '', label: '不使用网站代理路由' },
+                ...proxyRoutes.map(route => ({ value: route.routeId, label: `${route.routeName}${route.enabled ? '' : '（已停用）'}` })),
+              ]}
+            />
+          </FormItem>
+          {proxyRouteEnabled && (
+            <div className="flex items-end">
+              <div className="w-full rounded-lg border border-[var(--color-accent)]/30 bg-[var(--color-accent)]/5 px-3 py-2 text-xs text-[var(--color-text-muted)]">
+                已启用网站代理路由。浏览器会通过本地路由代理按域名转发，节点失效时按路由规则寻找健康替代节点。
+              </div>
+            </div>
+          )}
           <FormItem label="代理池选择">
             <div className="flex gap-2">
               <Select
                 value={formData.proxyId}
                 onChange={e => handleChange('proxyId', e.target.value)}
-                disabled={autoProxySwitchEnabled}
+                disabled={autoProxySwitchEnabled || proxyRouteEnabled}
                 options={[
                   { value: '', label: '不使用代理池' },
                   ...proxies.map(p => ({ value: p.proxyId, label: p.proxyName || p.proxyId })),
@@ -499,7 +548,7 @@ export function BrowserEditPage() {
                 variant="secondary"
                 size="sm"
                 onClick={() => setProxyPickerOpen(true)}
-                disabled={autoProxySwitchEnabled}
+                disabled={autoProxySwitchEnabled || proxyRouteEnabled}
                 title={autoProxySwitchEnabled ? '自动切换已启用，代理池选择由轮询分组决定' : '按分组选择代理'}
               >
                 <Layers className="w-4 h-4" />
@@ -511,7 +560,7 @@ export function BrowserEditPage() {
               value={formData.proxyConfig}
               onChange={e => handleChange('proxyConfig', e.target.value)}
               placeholder={autoProxySwitchEnabled ? '自动切换已启用，由轮询代理池分组决定出口' : 'http://127.0.0.1:7890'}
-              disabled={autoProxySwitchEnabled || !!formData.proxyId}
+              disabled={autoProxySwitchEnabled || proxyRouteEnabled || !!formData.proxyId}
             />
           </FormItem>
         </div>
@@ -527,11 +576,12 @@ export function BrowserEditPage() {
               <p className="text-sm font-medium text-[var(--color-text-primary)]">代理池自动切换</p>
               <p className="text-xs text-[var(--color-text-muted)] mt-1">启动时浏览器连接本地固定中转，初始出口从指定代理池随机选择；可按间隔自动换，也可仅手动切换。</p>
             </div>
-            <Button
-              type="button"
-              size="sm"
-              variant={formData.autoProxySwitchEnabled ? 'primary' : 'secondary'}
-              onClick={handleAutoProxySwitchToggle}
+          <Button
+            type="button"
+            size="sm"
+            variant={formData.autoProxySwitchEnabled ? 'primary' : 'secondary'}
+            onClick={handleAutoProxySwitchToggle}
+            disabled={proxyRouteEnabled}
             >
               {formData.autoProxySwitchEnabled ? '已启用自动切换' : '启用自动切换'}
             </Button>

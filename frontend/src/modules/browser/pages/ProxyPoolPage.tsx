@@ -12,6 +12,7 @@ import { ProxyPoolHeader } from '../components/proxy-pool/ProxyPoolHeader'
 import { ProxyRowActions } from '../components/proxy-pool/ProxyRowActions'
 import { ProxySourceRowActions } from '../components/proxy-pool/ProxySourceRowActions'
 import { ProxyResourcePanel } from '../components/proxy-pool/ProxyResourcePanel'
+import { ProxyRoutePanel } from '../components/proxy-pool/ProxyRoutePanel'
 import { onRuntimeEvent } from '../../../shared/backend/runtime'
 import type { ProxyResourceView } from '../components/proxy-pool/ProxyResourcePanel'
 import { PROXY_COLUMN_OPTIONS, getLockedProxyColumnKeys, readStoredProxyColumnKeys, writeStoredProxyColumnKeys } from '../config/proxyPoolColumns'
@@ -1541,6 +1542,7 @@ export function ProxyPoolPage() {
       <ProxyResourcePanel
         resourceView={resourceView}
         sourceCount={sourceMetas.length}
+        routePanel={<ProxyRoutePanel proxies={proxies} />}
         sourceColumns={sourceColumns}
         sourceMetas={sourceMetas}
         proxyColumns={columns}

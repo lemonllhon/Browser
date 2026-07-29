@@ -35,6 +35,29 @@ func (a *App) profileLaunchProxy(profile *BrowserProfile, proxies []BrowserProxy
 	if profile == nil {
 		return BrowserProxy{}, false
 	}
+	if strings.TrimSpace(profile.ProxyRouteID) != "" {
+		if route, ok := a.BrowserProxyRouteGet(profile.ProxyRouteID); ok && route.Enabled {
+			switch normalizeProxyRouteTargetType(route.DefaultTargetType) {
+			case proxyRouteTargetProxyID:
+				return findBrowserProxyByID(proxies, route.DefaultProxyId)
+			case proxyRouteTargetCountry:
+				country := normalizeProxyRouteCountry(route.DefaultCountry)
+				candidates := make([]BrowserProxy, 0)
+				for _, item := range proxies {
+					if isDirectBrowserProxy(item) || isBrowserProxyKnownFailed(item) {
+						continue
+					}
+					if proxyHealthCountryCode(item) == country {
+						candidates = append(candidates, item)
+					}
+				}
+				if len(candidates) > 0 {
+					return bestProxyCandidate(candidates), true
+				}
+			}
+		}
+		return BrowserProxy{}, false
+	}
 	proxyID := strings.TrimSpace(profile.ProxyId)
 	if profile.AutoProxySwitchEnabled && strings.TrimSpace(profile.AutoProxySwitchLastProxyId) != "" {
 		proxyID = strings.TrimSpace(profile.AutoProxySwitchLastProxyId)

@@ -50,6 +50,7 @@ type App struct {
 	clashMgr           *proxy.ClashManager
 	clashBridgeMgr     *proxy.ClashBridgeManager
 	singboxMgr         *proxy.SingBoxManager
+	proxyRouteDAO      browser.ProxyRouteDAO
 	launchCodeSvc      *launchcode.LaunchCodeService
 	launchServer       *launchcode.LaunchServer
 	speedScheduler     *browser.ProxySpeedScheduler
@@ -88,6 +89,7 @@ type App struct {
 	xrayBridgeRefs           map[string]string
 	clashBridgeRefs          map[string]string
 	switchBridgeRefs         map[string]*switchingProxyBridge
+	proxyRouteBridgeRefs     map[string]*proxyRoutingBridge
 	authProxyBridgeRefs      map[string]*authenticatedProxyBridge
 	windowSyncMu             sync.Mutex
 	windowSyncState          *WindowSyncState
@@ -135,17 +137,18 @@ func NewApp(appRoot string, appVersion ...string) *App {
 		version = strings.TrimSpace(appVersion[0])
 	}
 	return &App{
-		appRoot:             strings.TrimSpace(appRoot),
-		version:             version,
-		platformRuntime:     platform.DefaultRuntime(),
-		profileOpLocks:      make(map[string]*sync.Mutex),
-		browserPageMonitors: make(map[string]browserPageMonitorState),
-		xrayBridgeRefs:      make(map[string]string),
-		clashBridgeRefs:     make(map[string]string),
-		switchBridgeRefs:    make(map[string]*switchingProxyBridge),
-		authProxyBridgeRefs: make(map[string]*authenticatedProxyBridge),
-		localDataReady:      make(chan struct{}),
-		startupReady:        make(chan struct{}),
+		appRoot:              strings.TrimSpace(appRoot),
+		version:              version,
+		platformRuntime:      platform.DefaultRuntime(),
+		profileOpLocks:       make(map[string]*sync.Mutex),
+		browserPageMonitors:  make(map[string]browserPageMonitorState),
+		xrayBridgeRefs:       make(map[string]string),
+		clashBridgeRefs:      make(map[string]string),
+		switchBridgeRefs:     make(map[string]*switchingProxyBridge),
+		proxyRouteBridgeRefs: make(map[string]*proxyRoutingBridge),
+		authProxyBridgeRefs:  make(map[string]*authenticatedProxyBridge),
+		localDataReady:       make(chan struct{}),
+		startupReady:         make(chan struct{}),
 	}
 }
 
@@ -305,6 +308,7 @@ func (a *App) startup(ctx context.Context) {
 	conn := db.GetConn()
 	a.browserMgr.ProfileDAO = browser.NewCachedProfileDAO(browser.NewSQLiteProfileDAO(conn))
 	a.browserMgr.ProxyDAO = browser.NewCachedProxyDAO(browser.NewSQLiteProxyDAO(conn))
+	a.proxyRouteDAO = browser.NewCachedProxyRouteDAO(browser.NewSQLiteProxyRouteDAO(conn))
 	a.browserMgr.CoreDAO = browser.NewCachedCoreDAO(browser.NewSQLiteCoreDAO(conn))
 	a.browserMgr.BookmarkDAO = browser.NewSQLiteBookmarkDAO(conn)
 	a.browserMgr.GroupDAO = browser.NewCachedGroupDAO(browser.NewSQLiteGroupDAO(conn))
@@ -787,6 +791,49 @@ func (a *App) releaseProfileSwitchBridge(profileId string) {
 	}
 }
 
+func (a *App) startProfileProxyRouteBridge(profile *BrowserProfile) (string, error) {
+	if profile == nil || strings.TrimSpace(profile.ProxyRouteID) == "" {
+		return "", nil
+	}
+	route, ok := a.BrowserProxyRouteGet(profile.ProxyRouteID)
+	if !ok {
+		return "", fmt.Errorf("代理路由不存在: %s", profile.ProxyRouteID)
+	}
+	if !route.Enabled {
+		return "", fmt.Errorf("代理路由已禁用: %s", route.RouteName)
+	}
+	a.releaseProfileProxyRouteBridge(profile.ProfileId)
+	bridge := newProxyRoutingBridge(a, profile, route)
+	proxyURL, err := bridge.start()
+	if err != nil {
+		return "", err
+	}
+	a.bridgeMu.Lock()
+	if a.proxyRouteBridgeRefs == nil {
+		a.proxyRouteBridgeRefs = make(map[string]*proxyRoutingBridge)
+	}
+	a.proxyRouteBridgeRefs[profile.ProfileId] = bridge
+	a.bridgeMu.Unlock()
+	return proxyURL, nil
+}
+
+func (a *App) releaseProfileProxyRouteBridge(profileId string) {
+	profileId = strings.TrimSpace(profileId)
+	if profileId == "" {
+		return
+	}
+	a.bridgeMu.Lock()
+	if a.proxyRouteBridgeRefs == nil {
+		a.proxyRouteBridgeRefs = make(map[string]*proxyRoutingBridge)
+	}
+	bridge := a.proxyRouteBridgeRefs[profileId]
+	delete(a.proxyRouteBridgeRefs, profileId)
+	a.bridgeMu.Unlock()
+	if bridge != nil {
+		bridge.stop()
+	}
+}
+
 func (a *App) startProfileAuthProxyBridge(profileId string, proxyURL string) (string, bool, error) {
 	if !proxyNeedsBrowserAuthBridge(proxyURL) {
 		return proxyURL, false, nil
@@ -945,6 +992,21 @@ func (a *App) clearProfileSwitchBridges() {
 	}
 }
 
+func (a *App) clearProfileProxyRouteBridges() {
+	a.bridgeMu.Lock()
+	bridges := make([]*proxyRoutingBridge, 0, len(a.proxyRouteBridgeRefs))
+	for _, bridge := range a.proxyRouteBridgeRefs {
+		bridges = append(bridges, bridge)
+	}
+	a.proxyRouteBridgeRefs = make(map[string]*proxyRoutingBridge)
+	a.bridgeMu.Unlock()
+	for _, bridge := range bridges {
+		if bridge != nil {
+			bridge.stop()
+		}
+	}
+}
+
 func (a *App) clearProfileAuthProxyBridges() {
 	a.bridgeMu.Lock()
 	bridges := make([]*authenticatedProxyBridge, 0, len(a.authProxyBridgeRefs))
@@ -1049,6 +1111,8 @@ type BrowserProfileInput = browser.ProfileInput
 type BrowserTab = browser.Tab
 type BrowserSettings = browser.Settings
 type BrowserProxy = browser.Proxy
+type BrowserProxyRoute = browser.ProxyRoute
+type BrowserProxyRouteRule = browser.ProxyRouteRule
 type BrowserCore = browser.Core
 type BrowserCoreInput = browser.CoreInput
 type BrowserCoreValidateResult = browser.CoreValidateResult
@@ -1098,6 +1162,9 @@ func (a *App) BrowserProfileCreate(input BrowserProfileInput) (*BrowserProfile, 
 	if err := a.validateProfileGroupID(input.GroupId); err != nil {
 		return nil, err
 	}
+	if err := a.validateProxyRouteID(input.ProxyRouteID); err != nil {
+		return nil, err
+	}
 	profile, err := a.browserMgr.Create(input)
 	if err != nil {
 		return nil, err
@@ -1117,6 +1184,9 @@ func (a *App) BrowserProfileUpdate(profileId string, input BrowserProfileInput) 
 		return nil, err
 	}
 	if err := a.validateProfileGroupID(input.GroupId); err != nil {
+		return nil, err
+	}
+	if err := a.validateProxyRouteID(input.ProxyRouteID); err != nil {
 		return nil, err
 	}
 	profile, err := a.browserMgr.Update(profileId, input)
@@ -2157,6 +2227,20 @@ func (a *App) migrateToSQLite() {
 	}
 
 	// 迁移实例配置（如果为空则自动创建一个默认实例）
+	if routes, err := a.proxyRouteDAO.List(); err == nil && len(routes) == 0 && len(a.config.Browser.ProxyRoutes) > 0 {
+		for _, route := range a.config.Browser.ProxyRoutes {
+			normalized, normalizeErr := normalizeProxyRoute(route)
+			if normalizeErr != nil {
+				log.Error("代理路由迁移失败", logger.F("route_id", route.RouteId), logger.F("error", normalizeErr))
+				continue
+			}
+			if err := a.proxyRouteDAO.Upsert(normalized); err != nil {
+				log.Error("代理路由迁移失败", logger.F("route_id", normalized.RouteId), logger.F("error", err))
+			}
+		}
+	}
+
+	// 迁移实例配置（如果为空则自动创建一个默认实例）
 	if profiles, err := a.browserMgr.ProfileDAO.List(); err == nil && len(profiles) == 0 {
 		if len(a.config.Browser.Profiles) > 0 {
 			for _, pc := range a.config.Browser.Profiles {
@@ -2172,6 +2256,7 @@ func (a *App) migrateToSQLite() {
 					FingerprintArgs:    pc.FingerprintArgs,
 					ProxyId:            pc.ProxyId,
 					ProxyConfig:        pc.ProxyConfig,
+					ProxyRouteID:       pc.ProxyRouteID,
 					ProxyBindSourceID:  pc.ProxyBindSourceID,
 					ProxyBindSourceURL: pc.ProxyBindSourceURL,
 					ProxyBindName:      pc.ProxyBindName,

@@ -18,6 +18,7 @@ export interface BrowserProfile {
   autoProxySwitchIntervalM?: number
   autoProxySwitchRotateByGroup?: boolean
   autoProxySwitchLastProxyId?: string
+  proxyRouteId?: string
   launchArgs: string[]
   tags: string[]
   keywords: string[]
@@ -49,6 +50,7 @@ export interface BrowserProfileInput {
   autoProxySwitchMode?: 'interval' | 'manual' | string
   autoProxySwitchIntervalM?: number
   autoProxySwitchRotateByGroup?: boolean
+  proxyRouteId?: string
   launchArgs: string[]
   tags: string[]
   keywords: string[]
@@ -112,6 +114,28 @@ export interface BrowserProxy {
   lastTestOk?: boolean
   lastTestedAt?: string
   lastIPHealthJson?: string
+}
+
+export interface BrowserProxyRouteRule {
+  ruleId: string
+  pattern: string
+  targetType: 'proxy_id' | 'country' | 'direct' | string
+  proxyId?: string
+  country?: string
+  fallbackCountry?: string
+  enabled: boolean
+}
+
+export interface BrowserProxyRoute {
+  routeId: string
+  routeName: string
+  enabled: boolean
+  defaultTargetType: 'proxy_id' | 'country' | 'direct' | string
+  defaultProxyId?: string
+  defaultCountry?: string
+  rules: BrowserProxyRouteRule[]
+  createdAt?: string
+  updatedAt?: string
 }
 
 export interface ProxyIPHealthResult {

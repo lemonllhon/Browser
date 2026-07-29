@@ -28,6 +28,7 @@ func (a *App) stopRuntimeServices() {
 
 		a.stopAllBrowserProcessesForExit(log)
 		a.clearProfileSwitchBridges()
+		a.clearProfileProxyRouteBridges()
 		a.clearProfileAuthProxyBridges()
 
 		if a.xrayMgr != nil {

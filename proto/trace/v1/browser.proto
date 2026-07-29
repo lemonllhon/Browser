@@ -37,6 +37,7 @@ message BrowserProfile {
   string last_start_at = 30;
   string last_stop_at = 31;
   bool auto_proxy_switch_rotate_by_group = 32;
+  string proxy_route_id = 35;
 }
 
 message BrowserProfileListRequest {
@@ -63,6 +64,7 @@ message BrowserProfileInput {
   repeated string keywords = 13;
   string group_id = 14;
   bool auto_proxy_switch_rotate_by_group = 15;
+  string proxy_route_id = 16;
 }
 
 message BrowserProfileCreateRequest {

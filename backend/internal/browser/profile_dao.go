@@ -32,6 +32,7 @@ func (d *SQLiteProfileDAO) List() ([]*Profile, error) {
 	rows, err := d.db.Query(`
 		SELECT profile_id, profile_name, user_data_dir, core_id,
 		       fingerprint_args, proxy_id, proxy_config,
+		       COALESCE(proxy_route_id, ''),
 		       COALESCE(proxy_bind_source_id, ''), COALESCE(proxy_bind_source_url, ''),
 		       COALESCE(proxy_bind_name, ''), COALESCE(proxy_bind_updated_at, ''),
 		       COALESCE(auto_proxy_switch_enabled, 0), COALESCE(auto_proxy_switch_group_name, ''),
@@ -61,6 +62,7 @@ func (d *SQLiteProfileDAO) GetById(profileId string) (*Profile, error) {
 	row := d.db.QueryRow(`
 		SELECT profile_id, profile_name, user_data_dir, core_id,
 		       fingerprint_args, proxy_id, proxy_config,
+		       COALESCE(proxy_route_id, ''),
 		       COALESCE(proxy_bind_source_id, ''), COALESCE(proxy_bind_source_url, ''),
 		       COALESCE(proxy_bind_name, ''), COALESCE(proxy_bind_updated_at, ''),
 		       COALESCE(auto_proxy_switch_enabled, 0), COALESCE(auto_proxy_switch_group_name, ''),
@@ -102,11 +104,11 @@ func (d *SQLiteProfileDAO) Upsert(profile *Profile) error {
 	_, err := d.db.Exec(`
 		INSERT INTO browser_profiles
 		  (profile_id, profile_name, user_data_dir, core_id, fingerprint_args,
-		   proxy_id, proxy_config, proxy_bind_source_id, proxy_bind_source_url, proxy_bind_name, proxy_bind_updated_at,
+		   proxy_id, proxy_config, proxy_route_id, proxy_bind_source_id, proxy_bind_source_url, proxy_bind_name, proxy_bind_updated_at,
 		   auto_proxy_switch_enabled, auto_proxy_switch_group_name, auto_proxy_switch_mode,
 		   auto_proxy_switch_interval_m, auto_proxy_switch_rotate_by_group, auto_proxy_switch_last_proxy_id,
 		   launch_args, tags, keywords, group_id, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(profile_id) DO UPDATE SET
 		  profile_name     = excluded.profile_name,
 		  user_data_dir    = excluded.user_data_dir,
@@ -114,6 +116,7 @@ func (d *SQLiteProfileDAO) Upsert(profile *Profile) error {
 		  fingerprint_args = excluded.fingerprint_args,
 		  proxy_id         = excluded.proxy_id,
 		  proxy_config     = excluded.proxy_config,
+		  proxy_route_id   = excluded.proxy_route_id,
 		  proxy_bind_source_id = excluded.proxy_bind_source_id,
 		  proxy_bind_source_url = excluded.proxy_bind_source_url,
 		  proxy_bind_name = excluded.proxy_bind_name,
@@ -130,7 +133,7 @@ func (d *SQLiteProfileDAO) Upsert(profile *Profile) error {
 		  group_id         = excluded.group_id,
 		  updated_at       = excluded.updated_at`,
 		profile.ProfileId, profile.ProfileName, profile.UserDataDir, profile.CoreId,
-		string(fingerprintArgs), profile.ProxyId, profile.ProxyConfig,
+		string(fingerprintArgs), profile.ProxyId, profile.ProxyConfig, profile.ProxyRouteID,
 		profile.ProxyBindSourceID, profile.ProxyBindSourceURL, profile.ProxyBindName, profile.ProxyBindUpdatedAt,
 		autoSwitchEnabled, profile.AutoProxySwitchGroupName, normalizeAutoProxySwitchMode(profile.AutoProxySwitchMode),
 		profile.AutoProxySwitchIntervalM, autoSwitchRotateByGroup, profile.AutoProxySwitchLastProxyId,
@@ -174,6 +177,7 @@ func (d *SQLiteProfileDAO) ListByGroup(groupId string, includeChildren bool, chi
 		rows, err = d.db.Query(fmt.Sprintf(`
 			SELECT profile_id, profile_name, user_data_dir, core_id,
 			       fingerprint_args, proxy_id, proxy_config,
+			       COALESCE(proxy_route_id, ''),
 			       COALESCE(proxy_bind_source_id, ''), COALESCE(proxy_bind_source_url, ''),
 			       COALESCE(proxy_bind_name, ''), COALESCE(proxy_bind_updated_at, ''),
 			       COALESCE(auto_proxy_switch_enabled, 0), COALESCE(auto_proxy_switch_group_name, ''),
@@ -187,6 +191,7 @@ func (d *SQLiteProfileDAO) ListByGroup(groupId string, includeChildren bool, chi
 		rows, err = d.db.Query(`
 			SELECT profile_id, profile_name, user_data_dir, core_id,
 			       fingerprint_args, proxy_id, proxy_config,
+			       COALESCE(proxy_route_id, ''),
 			       COALESCE(proxy_bind_source_id, ''), COALESCE(proxy_bind_source_url, ''),
 			       COALESCE(proxy_bind_name, ''), COALESCE(proxy_bind_updated_at, ''),
 			       COALESCE(auto_proxy_switch_enabled, 0), COALESCE(auto_proxy_switch_group_name, ''),
@@ -249,7 +254,7 @@ func scanProfile(s scanner) (*Profile, error) {
 	)
 	err := s.Scan(
 		&p.ProfileId, &p.ProfileName, &p.UserDataDir, &p.CoreId,
-		&fingerprintArgsJSON, &p.ProxyId, &p.ProxyConfig,
+		&fingerprintArgsJSON, &p.ProxyId, &p.ProxyConfig, &p.ProxyRouteID,
 		&p.ProxyBindSourceID, &p.ProxyBindSourceURL, &p.ProxyBindName, &p.ProxyBindUpdatedAt,
 		&autoSwitchEnabled, &p.AutoProxySwitchGroupName, &p.AutoProxySwitchMode,
 		&p.AutoProxySwitchIntervalM, &autoSwitchRotateByGroup, &p.AutoProxySwitchLastProxyId,

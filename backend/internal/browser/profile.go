@@ -85,6 +85,7 @@ func (m *Manager) loadProfiles() {
 			FingerprintArgs:              fingerprintArgs,
 			ProxyId:                      item.ProxyId,
 			ProxyConfig:                  item.ProxyConfig,
+			ProxyRouteID:                 item.ProxyRouteID,
 			ProxyBindSourceID:            item.ProxyBindSourceID,
 			ProxyBindSourceURL:           item.ProxyBindSourceURL,
 			ProxyBindName:                item.ProxyBindName,
@@ -136,6 +137,7 @@ func (m *Manager) SaveProfiles() error {
 			FingerprintArgs:              append([]string{}, profile.FingerprintArgs...),
 			ProxyId:                      profile.ProxyId,
 			ProxyConfig:                  profile.ProxyConfig,
+			ProxyRouteID:                 profile.ProxyRouteID,
 			ProxyBindSourceID:            profile.ProxyBindSourceID,
 			ProxyBindSourceURL:           profile.ProxyBindSourceURL,
 			ProxyBindName:                profile.ProxyBindName,
@@ -264,7 +266,11 @@ func (m *Manager) Create(input ProfileInput) (*Profile, error) {
 	}
 	proxyConfig := strings.TrimSpace(input.ProxyConfig)
 	proxyId := strings.TrimSpace(input.ProxyId)
-	if input.AutoProxySwitchEnabled {
+	proxyRouteID := strings.TrimSpace(input.ProxyRouteID)
+	if proxyRouteID != "" {
+		proxyConfig = ""
+		proxyId = ""
+	} else if input.AutoProxySwitchEnabled {
 		proxyConfig = ""
 		proxyId = ""
 	}
@@ -285,7 +291,7 @@ func (m *Manager) Create(input ProfileInput) (*Profile, error) {
 			coreId = defaultCore.CoreId
 		}
 	}
-	if !input.AutoProxySwitchEnabled && proxyConfig == "" && m.Config.Browser.DefaultProxy != "" {
+	if proxyRouteID == "" && !input.AutoProxySwitchEnabled && proxyConfig == "" && m.Config.Browser.DefaultProxy != "" {
 		proxyConfig = m.Config.Browser.DefaultProxy
 	}
 	profile := &Profile{
@@ -296,7 +302,8 @@ func (m *Manager) Create(input ProfileInput) (*Profile, error) {
 		FingerprintArgs:              fingerprintArgs,
 		ProxyId:                      proxyId,
 		ProxyConfig:                  proxyConfig,
-		AutoProxySwitchEnabled:       input.AutoProxySwitchEnabled,
+		ProxyRouteID:                 proxyRouteID,
+		AutoProxySwitchEnabled:       input.AutoProxySwitchEnabled && proxyRouteID == "",
 		AutoProxySwitchGroupName:     strings.TrimSpace(input.AutoProxySwitchGroupName),
 		AutoProxySwitchMode:          normalizeAutoProxySwitchMode(input.AutoProxySwitchMode),
 		AutoProxySwitchIntervalM:     normalizeAutoProxySwitchInterval(input.AutoProxySwitchIntervalM),
@@ -311,6 +318,11 @@ func (m *Manager) Create(input ProfileInput) (*Profile, error) {
 		LastError:                    "",
 		CreatedAt:                    now,
 		UpdatedAt:                    now,
+	}
+	if proxyRouteID != "" {
+		profile.AutoProxySwitchGroupName = ""
+		profile.AutoProxySwitchLastProxyId = ""
+		profile.AutoProxySwitchRotateByGroup = false
 	}
 	if hasSelectedProxy {
 		_ = BindProfileToProxy(profile, selectedProxy, true)
@@ -349,11 +361,19 @@ func (m *Manager) Update(profileId string, input ProfileInput) (*Profile, error)
 	profile.CoreId = normalizeProfileCoreID(input.CoreId)
 	profile.FingerprintArgs = fingerprintArgs
 	profile.AutoProxySwitchEnabled = input.AutoProxySwitchEnabled
+	profile.ProxyRouteID = strings.TrimSpace(input.ProxyRouteID)
 	profile.AutoProxySwitchGroupName = strings.TrimSpace(input.AutoProxySwitchGroupName)
 	profile.AutoProxySwitchMode = normalizeAutoProxySwitchMode(input.AutoProxySwitchMode)
 	profile.AutoProxySwitchIntervalM = normalizeAutoProxySwitchInterval(input.AutoProxySwitchIntervalM)
 	profile.AutoProxySwitchRotateByGroup = input.AutoProxySwitchRotateByGroup && profile.AutoProxySwitchGroupName == ""
-	if profile.AutoProxySwitchEnabled {
+	if profile.ProxyRouteID != "" {
+		profile.ProxyId = ""
+		profile.ProxyConfig = ""
+		profile.AutoProxySwitchEnabled = false
+		profile.AutoProxySwitchGroupName = ""
+		profile.AutoProxySwitchLastProxyId = ""
+		_ = ClearProfileProxyBinding(profile)
+	} else if profile.AutoProxySwitchEnabled {
 		profile.ProxyId = ""
 		profile.ProxyConfig = ""
 		_ = ClearProfileProxyBinding(profile)
@@ -450,7 +470,7 @@ func (m *Manager) ApplyDefaults(profile *Profile) bool {
 			log.Warn("实例代理未找到，回退使用历史代理配置", logger.F("profile_id", profile.ProfileId), logger.F("proxy_id", profile.ProxyId))
 		}
 	}
-	if profile.ProxyConfig == "" && m.Config.Browser.DefaultProxy != "" {
+	if profile.ProxyRouteID == "" && profile.ProxyConfig == "" && m.Config.Browser.DefaultProxy != "" {
 		profile.ProxyConfig = m.Config.Browser.DefaultProxy
 		proxyChanged = true
 	}
@@ -494,6 +514,7 @@ func (m *Manager) Copy(profileId string, newName string) (*Profile, error) {
 		FingerprintArgs:              append([]string{}, m.Config.Browser.DefaultFingerprintArgs...), // 使用默认指纹（新种子）
 		ProxyId:                      src.ProxyId,
 		ProxyConfig:                  src.ProxyConfig,
+		ProxyRouteID:                 src.ProxyRouteID,
 		ProxyBindSourceID:            src.ProxyBindSourceID,
 		ProxyBindSourceURL:           src.ProxyBindSourceURL,
 		ProxyBindName:                src.ProxyBindName,

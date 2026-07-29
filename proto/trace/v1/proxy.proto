@@ -40,6 +40,30 @@ message BrowserProxySaveRequest {
   repeated BrowserProxy proxies = 1;
 }
 
+message BrowserProxyRoute {
+  string route_id = 1;
+  string route_name = 2;
+  bool enabled = 3;
+  string default_target_type = 4;
+  string default_proxy_id = 5;
+  string default_country = 6;
+  string rules_json = 7;
+  string created_at = 8;
+  string updated_at = 9;
+}
+
+message BrowserProxyRouteListResponse {
+  repeated BrowserProxyRoute routes = 1;
+}
+
+message BrowserProxyRouteSaveRequest {
+  repeated BrowserProxyRoute routes = 1;
+}
+
+message BrowserProxyRouteDeleteRequest {
+  string route_id = 1;
+}
+
 message BrowserProxyFetchClashByURLRequest {
   string url = 1;
 }

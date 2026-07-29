@@ -16,6 +16,7 @@ type Profile struct {
 	FingerprintArgs              []string `json:"fingerprintArgs"`
 	ProxyId                      string   `json:"proxyId"`
 	ProxyConfig                  string   `json:"proxyConfig"`
+	ProxyRouteID                 string   `json:"proxyRouteId"`
 	ProxyBindSourceID            string   `json:"proxyBindSourceId"`
 	ProxyBindSourceURL           string   `json:"proxyBindSourceUrl"`
 	ProxyBindName                string   `json:"proxyBindName"`
@@ -51,6 +52,7 @@ type ProfileInput struct {
 	FingerprintArgs              []string `json:"fingerprintArgs"`
 	ProxyId                      string   `json:"proxyId"`
 	ProxyConfig                  string   `json:"proxyConfig"`
+	ProxyRouteID                 string   `json:"proxyRouteId"`
 	AutoProxySwitchEnabled       bool     `json:"autoProxySwitchEnabled"`
 	AutoProxySwitchGroupName     string   `json:"autoProxySwitchGroupName"`
 	AutoProxySwitchMode          string   `json:"autoProxySwitchMode"`
@@ -160,6 +162,8 @@ type GroupWithCount struct {
 
 // 类型别名
 type Proxy = config.BrowserProxy
+type ProxyRoute = config.BrowserProxyRoute
+type ProxyRouteRule = config.BrowserProxyRouteRule
 type Core = config.BrowserCore
 type Environment = config.BrowserEnvironment
 type ProfileConfig = config.BrowserProfileConfig

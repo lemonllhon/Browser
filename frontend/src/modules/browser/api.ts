@@ -1,4 +1,4 @@
-import type { BrowserProfile, BrowserProfileInput, BrowserTab, BrowserSettings, BrowserCore, BrowserCoreInput, BrowserCoreValidateResult, BrowserProxy, BrowserCoreExtended, BrowserExtension, BrowserExtensionAssignInput, BrowserExtensionAutoBindInput, BrowserExtensionBinding, BrowserExtensionImportInput, BrowserExtensionImportResult, BrowserExtensionStoreDetailResult, BrowserExtensionStoreItem, BrowserExtensionStoreSearchResult, BrowserExtensionSyncDataInput, BrowserExtensionUnassignInput, CookieExportFormat, CookieInfo, CookieImportResult, SnapshotInfo, BrowserBookmark, BrowserStartURL, BrowserGroup, BrowserGroupInput, BrowserGroupWithCount, ProxyIPHealthResult, DefaultContentRule, WindowSyncActionResult, WindowSyncBatchInputDifferentItem, WindowSyncBatchInputResult, WindowSyncCandidate, WindowSyncLayoutSettings, WindowSyncSettings, WindowSyncStartInput, WindowSyncState } from './types'
+import type { BrowserProfile, BrowserProfileInput, BrowserTab, BrowserSettings, BrowserCore, BrowserCoreInput, BrowserCoreValidateResult, BrowserProxy, BrowserProxyRoute, BrowserCoreExtended, BrowserExtension, BrowserExtensionAssignInput, BrowserExtensionAutoBindInput, BrowserExtensionBinding, BrowserExtensionImportInput, BrowserExtensionImportResult, BrowserExtensionStoreDetailResult, BrowserExtensionStoreItem, BrowserExtensionStoreSearchResult, BrowserExtensionSyncDataInput, BrowserExtensionUnassignInput, CookieExportFormat, CookieInfo, CookieImportResult, SnapshotInfo, BrowserBookmark, BrowserStartURL, BrowserGroup, BrowserGroupInput, BrowserGroupWithCount, ProxyIPHealthResult, DefaultContentRule, WindowSyncActionResult, WindowSyncBatchInputDifferentItem, WindowSyncBatchInputResult, WindowSyncCandidate, WindowSyncLayoutSettings, WindowSyncSettings, WindowSyncStartInput, WindowSyncState } from './types'
 import {
   applyWindowSyncLayout as applyWindowSyncLayoutProto,
   batchRemoveBrowserProfileTags as batchRemoveBrowserProfileTagsProto,
@@ -21,6 +21,7 @@ import {
   deleteBrowserExtension as deleteBrowserExtensionProto,
   deleteBrowserGroup as deleteBrowserGroupProto,
   deleteBrowserProfile as deleteBrowserProfileProto,
+  deleteBrowserProxyRoute as deleteBrowserProxyRouteProto,
   deleteBrowserSnapshot as deleteBrowserSnapshotProto,
   downloadBrowserCore as downloadBrowserCoreProto,
   exportBrowserProfileBackup as exportBrowserProfileBackupProto,
@@ -51,6 +52,7 @@ import {
   listBrowserGroups as listBrowserGroupsProto,
   listBrowserProxies as listBrowserProxiesProto,
   listBrowserProxyGroups as listBrowserProxyGroupsProto,
+  listBrowserProxyRoutes as listBrowserProxyRoutesProto,
   listBrowserProfiles as listBrowserProfilesProto,
   listBrowserSnapshots as listBrowserSnapshotsProto,
   listBrowserTabs as listBrowserTabsProto,
@@ -90,6 +92,7 @@ import {
   saveBrowserDefaultStartURLs as saveBrowserDefaultStartURLsProto,
   saveBrowserSettings as saveBrowserSettingsProto,
   saveBrowserProxies as saveBrowserProxiesProto,
+  saveBrowserProxyRoutes as saveBrowserProxyRoutesProto,
   saveWindowSyncLayoutSettings as saveWindowSyncLayoutSettingsProto,
   saveWindowSyncSettings as saveWindowSyncSettingsProto,
   scanBrowserCores as scanBrowserCoresProto,
@@ -578,6 +581,18 @@ export async function fetchClashImportFromURL(targetURL: string): Promise<ClashI
 
 export async function saveBrowserProxies(proxies: BrowserProxy[]): Promise<boolean> {
   return await saveBrowserProxiesProto(proxies)
+}
+
+export async function fetchBrowserProxyRoutes(): Promise<BrowserProxyRoute[]> {
+  return await listBrowserProxyRoutesProto()
+}
+
+export async function saveBrowserProxyRoutes(routes: BrowserProxyRoute[]): Promise<boolean> {
+  return await saveBrowserProxyRoutesProto(routes)
+}
+
+export async function deleteBrowserProxyRoute(routeId: string): Promise<boolean> {
+  return await deleteBrowserProxyRouteProto(routeId)
 }
 
 export async function validateProxyConfig(proxyConfig: string, proxyId: string): Promise<{ supported: boolean; errorMsg: string }> {
