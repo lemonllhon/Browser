@@ -136,12 +136,12 @@ func TestRpaDesignerEmailAccountSequentialPoolRotatesWithinRun(t *testing.T) {
 		t.Fatalf("second generate email: %v", err)
 	}
 	third, err := app.rpaDesignerRunEmailGenerate(context.Background(), config, runCtx, "outlook-pool", "signup")
-	if err != nil {
-		t.Fatalf("third generate email: %v", err)
-	}
 
-	if first["address"] != "first@example.com" || second["address"] != "second@example.com" || third["address"] != "first@example.com" {
-		t.Fatalf("sequential pool did not rotate: first=%#v second=%#v third=%#v", first, second, third)
+	if first["address"] != "first@example.com" || second["address"] != "second@example.com" {
+		t.Fatalf("sequential pool did not allocate fresh accounts: first=%#v second=%#v", first, second)
+	}
+	if err == nil || third != nil {
+		t.Fatalf("expected pool exhaustion instead of reusing a reserved account: output=%#v err=%v", third, err)
 	}
 }
 
@@ -188,10 +188,18 @@ func TestRpaDesignerEmailAccountPoolSkipsCompletedAccounts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("receive code: %v", err)
 	}
-	if received["code"] != "246810" || received["accountUsageStatus"] != "completed" {
-		t.Fatalf("expected completed usage output, got %#v", received)
+	if received["code"] != "246810" || received["accountUsageStatus"] != "reserved" || received["lifecycleStatus"] != "code_received" {
+		t.Fatalf("expected code_received/reserved usage output, got %#v", received)
 	}
 	rpaDesignerApplyNodeOutput(runCtx, received, "success")
+	completed := rpaDesignerCompleteEmailCodeInput(runCtx, map[string]any{
+		"valueSource":     "email-code",
+		"emailSessionKey": "signup",
+	})
+	if completed == nil || completed["emailCycleCompleted"] != true || completed["accountUsageStatus"] != "completed" {
+		t.Fatalf("expected completion after successful code form input, got %#v", completed)
+	}
+	rpaDesignerApplyNodeOutput(runCtx, completed, "success")
 
 	second, err := app.rpaDesignerRunEmailGenerate(context.Background(), map[string]any{
 		"provider":     "outlook-pool",
@@ -203,6 +211,34 @@ func TestRpaDesignerEmailAccountPoolSkipsCompletedAccounts(t *testing.T) {
 	}
 	if second["email"] != "second@example.com" {
 		t.Fatalf("expected unused second account after first completed, got %#v", second)
+	}
+}
+
+func TestRpaDesignerEmailCodeTemplateFormCompletesCycle(t *testing.T) {
+	runCtx := &rpaDesignerRunContext{
+		RunID:     "designer-run-email-template",
+		Variables: map[string]interface{}{},
+	}
+	generated := rpaDesignerEmailSessionOutput(map[string]any{}, runCtx, "signup", map[string]interface{}{
+		"provider":   "cloudflare-temp",
+		"sessionKey": "signup",
+		"address":    "signup@example.com",
+		"email":      "signup@example.com",
+		"createdAt":  time.Now().Format(time.RFC3339Nano),
+	}, "", true)
+	rpaDesignerApplyNodeOutput(runCtx, generated, "success")
+	receivedSession := anyMapFromAny(generated["variable:__lastEmailSession"])
+	receivedSession["code"] = "MZ5-FIJ"
+	received := rpaDesignerEmailCodeSessionOutput(map[string]any{}, runCtx, "signup", receivedSession, "MZ5-FIJ")
+	rpaDesignerApplyNodeOutput(runCtx, received, "success")
+
+	completed := rpaDesignerCompleteEmailCodeInput(runCtx, map[string]any{
+		"valueSource":     "text",
+		"emailSessionKey": "signup",
+		"value":           "MZ5-FIJ",
+	})
+	if completed == nil || completed["emailCycleCompleted"] != true {
+		t.Fatalf("expected rendered emailCode template to complete cycle, got %#v", completed)
 	}
 }
 

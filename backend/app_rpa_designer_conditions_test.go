@@ -2806,6 +2806,43 @@ func TestRpaElementSelectorListModeScriptAndWireFields(t *testing.T) {
 	}
 }
 
+func TestRpaElementSelectorTurnstileCoordinateClickSupport(t *testing.T) {
+	script := rpaElementSelectorInjectionScript("single", "")
+	for _, expected := range []string{
+		"selectorElementAtEventPoint",
+		"selectorPageRootElement",
+		"onPointerDown",
+		"turnstileInfo",
+		"turnstileHostSelector",
+		"requiresCoordinateClick",
+		"cloudflare-turnstile-host",
+		"actionHint: turnstile.detected ? 'coordinate-click'",
+	} {
+		if !strings.Contains(script, expected) {
+			t.Fatalf("selector script missing Turnstile coordinate-click support %q", expected)
+		}
+	}
+
+	clickScript := rpaDesignerClickExpression(map[string]any{
+		"selector":       "div:has(> input[name=\"cf-turnstile-response\"])",
+		"findBy":         "cssSelector",
+		"selectorAction": map[string]any{"requiresCoordinateClick": true, "targetKind": "cloudflare-turnstile-host", "clickPoint": map[string]any{"x": 120, "y": 240}},
+	})
+	for _, expected := range []string{"coordinateClickRequired", "cdp-coordinate-click", "未保存可执行的页面坐标"} {
+		if !strings.Contains(clickScript, expected) {
+			t.Fatalf("click script missing coordinate fallback %q", expected)
+		}
+	}
+
+	output := map[string]interface{}{"requiresCoordinateClick": true, "clickPoint": map[string]interface{}{"x": 12.5, "y": 33.25}}
+	if !rpaDesignerClickOutputRequiresCoordinateClick(output, map[string]any{}) {
+		t.Fatalf("coordinate click output should be detected")
+	}
+	if x, y, ok := rpaDesignerClickOutputPoint(output, map[string]any{}); !ok || x != 12.5 || y != 33.25 {
+		t.Fatalf("unexpected coordinate click point: %v, %v, %v", x, y, ok)
+	}
+}
+
 func TestRpaDesignerSelectorScriptSignatureTracksModeAndContext(t *testing.T) {
 	base := &rpaDesignerTargetSession{SelectorMode: "list-root", SelectorContext: ""}
 	field := &rpaDesignerTargetSession{SelectorMode: "list-field", SelectorContext: `{"itemSelector":".item"}`}

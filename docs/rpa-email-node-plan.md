@@ -103,6 +103,15 @@ GuJumpgate-v0.2.0 邮箱服务参考已确认位于 `C:\Users\Lemon\Downloads\Gu
   - 如果验证码控件是 2 个三位输入框或类似分组输入，Runner 会优先按输入框 `maxlength` 自动分段。
   - 表单写入使用原生 value setter，并触发 beforeinput/input/change/keyup/blur 等事件，以适配 React/Vue 等受控输入框和常见 OTP 验证码组件。
 
+### 邮箱使用周期（2026-07-30）
+
+- 邮箱会话采用统一生命周期：`active`（生成邮箱）-> `code_received`（成功收取验证码）-> `completed`（验证码表单成功写入）。
+- “接收验证码”只代表验证码已经拿到，不会提前把 Hotmail / Outlook 账号标记为已使用；只有 Forms 节点以 `email-code`、`verification-code` 或 `code` 来源成功写入并完成回读后，才会结算本次邮箱周期。
+- Hotmail / Outlook 账号在生成时先标记为本次运行 `reserved`，验证码表单成功后再标记 `completed/used`。循环重新进入“生成邮箱”时会跳过本次运行已占用的账号；账号池没有新账号时明确报错，不回退重用旧账号。
+- Cloudflare Temp Email、自定义 API 以及后续接入的邮箱服务都必须复用同一会话生命周期契约。服务适配器负责生成和收码，Runner 统一由验证码 Forms 成功回写触发最终完成状态。
+- Runner 维护本次运行的 `__emailAddressLifecycle` 地址历史；即使 Cloudflare/API 服务异常重复返回旧地址，也会拒绝继续生成，避免循环把验证码串到上一个邮箱。
+- 代码中的 `rpaDesignerEmailCodeSessionOutput` 和 `rpaDesignerCompleteEmailCodeInput` 保留了上述边界注释，后续新增邮箱服务不得在收码阶段调用账号完成逻辑。
+
 ### Runner 执行能力
 
 - `email` 节点已接入 `executeRpaDesignerNode`。

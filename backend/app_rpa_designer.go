@@ -5647,18 +5647,26 @@ func (a *App) rpaDesignerRunEmailGenerate(ctx context.Context, config map[string
 			}
 			generatedAlias = true
 		}
-		session := map[string]interface{}{
-			"provider":       "outlook-pool",
-			"sessionKey":     sessionKey,
-			"address":        address,
-			"email":          address,
-			"accountEmail":   accountEmail,
-			"mailboxEmail":   accountEmail,
-			"accountId":      firstNonEmptyString(account["id"], account["accountId"], accountEmail),
-			"aliasTag":       aliasTag,
-			"generatedAlias": generatedAlias,
-			"createdAt":      now,
+		if rpaDesignerEmailAddressGenerated(runCtx, address) {
+			return nil, fmt.Errorf("邮箱地址 %s 已在本次运行使用，账号池未提供新邮箱", address)
 		}
+		session := map[string]interface{}{
+			"provider":           "outlook-pool",
+			"sessionKey":         sessionKey,
+			"address":            address,
+			"email":              address,
+			"accountEmail":       accountEmail,
+			"mailboxEmail":       accountEmail,
+			"accountId":          firstNonEmptyString(account["id"], account["accountId"], accountEmail),
+			"aliasTag":           aliasTag,
+			"generatedAlias":     generatedAlias,
+			"createdAt":          now,
+			"generatedAt":        now,
+			"lifecycleStatus":    "active",
+			"codeReceived":       false,
+			"codeInputCompleted": false,
+		}
+		rpaDesignerUpdateEmailAddressLifecycle(runCtx, session, "active")
 		rpaDesignerMarkEmailAccountReserved(runCtx, session)
 		return rpaDesignerEmailSessionOutput(config, runCtx, sessionKey, session, "", true), nil
 	case "cloudflare-temp", "cloudflare", "api":
@@ -5691,14 +5699,22 @@ func (a *App) rpaDesignerRunEmailGenerate(ctx context.Context, config map[string
 			}
 			address = rpaDesignerRandomEmailAddress(strings.TrimSpace(firstNonEmptyString(service["localPartPrefix"], config["localPartPrefix"], "trace")), domain)
 		}
-		session := map[string]interface{}{
-			"provider":   provider,
-			"sessionKey": sessionKey,
-			"address":    address,
-			"email":      address,
-			"sessionId":  sessionID,
-			"createdAt":  now,
+		if rpaDesignerEmailAddressGenerated(runCtx, address) {
+			return nil, fmt.Errorf("邮箱服务返回了本次运行已经使用的邮箱地址 %s，请检查邮箱服务是否支持生成新邮箱", address)
 		}
+		session := map[string]interface{}{
+			"provider":           provider,
+			"sessionKey":         sessionKey,
+			"address":            address,
+			"email":              address,
+			"sessionId":          sessionID,
+			"createdAt":          now,
+			"generatedAt":        now,
+			"lifecycleStatus":    "active",
+			"codeReceived":       false,
+			"codeInputCompleted": false,
+		}
+		rpaDesignerUpdateEmailAddressLifecycle(runCtx, session, "active")
 		return rpaDesignerEmailSessionOutput(config, runCtx, sessionKey, session, "", true), nil
 	default:
 		return nil, fmt.Errorf("未知邮箱服务来源: %s", provider)
@@ -6000,6 +6016,13 @@ func rpaDesignerEmailSessionOutput(config map[string]any, runCtx *rpaDesignerRun
 		"accountUsageKey",
 		"filterAfterTimestamp",
 		"receivedAt",
+		"generatedAt",
+		"lifecycleStatus",
+		"codeReceived",
+		"codeReceivedAt",
+		"codeInputCompleted",
+		"codeInputCompletedAt",
+		"completedAt",
 	} {
 		if value, ok := session[key]; ok && rpaDesignerEmailSessionOutputValuePresent(value) {
 			out[key] = value
@@ -6026,12 +6049,132 @@ func rpaDesignerEmailSessionOutput(config map[string]any, runCtx *rpaDesignerRun
 	if usage := rpaDesignerEmailAccountUsage(runCtx); len(usage) > 0 {
 		out["variable:__emailAccountPoolUsage"] = usage
 	}
+	if history := rpaDesignerEmailAddressHistory(runCtx); len(history) > 0 {
+		out["variable:__emailAddressLifecycle"] = history
+	}
 	return out
 }
 
 func rpaDesignerEmailCodeSessionOutput(config map[string]any, runCtx *rpaDesignerRunContext, sessionKey string, session map[string]interface{}, code string) map[string]interface{} {
-	rpaDesignerMarkEmailAccountCompleted(runCtx, session)
+	// 邮箱使用周期契约：生成邮箱只是 active，收到验证码只是 code_received；
+	// 只有后续 Forms 节点成功把 email-code 写入页面，才允许标记 completed/used。
+	// 新增邮箱服务必须复用这个会话状态，不要在“接收验证码”阶段提前结算账号。
+	now := time.Now().Format(time.RFC3339Nano)
+	session["codeReceived"] = true
+	session["codeReceivedAt"] = now
+	session["lifecycleStatus"] = "code_received"
+	rpaDesignerUpdateEmailAddressLifecycle(runCtx, session, "code_received")
 	return rpaDesignerEmailSessionOutput(config, runCtx, sessionKey, session, code, false)
+}
+
+func rpaDesignerCompleteEmailCodeInput(runCtx *rpaDesignerRunContext, config map[string]any) map[string]interface{} {
+	if runCtx == nil || config == nil || rpaDesignerConfigBool(config, "getValue", false) {
+		return nil
+	}
+	source := strings.ToLower(strings.TrimSpace(firstNonEmptyString(config["valueSource"], config["inputSource"])))
+	sessionKey := strings.TrimSpace(stringFromAny(config["emailSessionKey"]))
+	session, effectiveSessionKey, ok := rpaDesignerEmailSessionWithKey(runCtx, sessionKey)
+	if !ok || len(session) == 0 || strings.TrimSpace(firstNonEmptyString(session["code"])) == "" {
+		return nil
+	}
+	code := firstNonEmptyString(session["code"])
+	if source != "email-code" && source != "verification-code" && source != "code" {
+		// 非专用来源也可能已经把 {{variables.emailCode}} 渲染成真实值；
+		// 只在表单值与当前会话验证码一致时结算，避免普通邮箱地址表单误触发。
+		if !rpaDesignerFormValuesMatch(stringFromAny(config["value"]), code) {
+			return nil
+		}
+	}
+
+	now := time.Now().Format(time.RFC3339Nano)
+	session["lifecycleStatus"] = "completed"
+	session["codeInputCompleted"] = true
+	session["codeInputCompletedAt"] = now
+	session["completedAt"] = now
+	session["used"] = true
+	rpaDesignerMarkEmailAccountCompleted(runCtx, session)
+	rpaDesignerUpdateEmailAddressLifecycle(runCtx, session, "completed")
+
+	// Forms returns its own output after this helper runs, so persist the session
+	// immediately as well; later nodes in the same loop must see the completed state.
+	rpaDesignerPersistEmailSession(runCtx, effectiveSessionKey, session)
+	output := rpaDesignerEmailSessionOutput(config, runCtx, effectiveSessionKey, session, code, false)
+	output["emailCycleCompleted"] = true
+	output["emailCycleStatus"] = "completed"
+	return output
+}
+
+func rpaDesignerPersistEmailSession(runCtx *rpaDesignerRunContext, sessionKey string, session map[string]interface{}) {
+	if runCtx == nil || len(session) == 0 {
+		return
+	}
+	if runCtx.Variables == nil {
+		runCtx.Variables = map[string]interface{}{}
+	}
+	sessionKey = strings.TrimSpace(firstNonEmptyString(sessionKey, session["sessionKey"], "default"))
+	session["sessionKey"] = sessionKey
+	sessions := rpaDesignerEmailSessions(runCtx)
+	sessions[sessionKey] = session
+	runCtx.Variables["__emailSessions"] = sessions
+	runCtx.Variables["__lastEmailSession"] = session
+	runCtx.Variables["__lastEmailSessionKey"] = sessionKey
+	if address := firstNonEmptyString(session["address"], session["email"]); address != "" {
+		runCtx.Variables["emailAddress"] = address
+	}
+	if code := firstNonEmptyString(session["code"]); code != "" {
+		runCtx.Variables["emailCode"] = code
+	}
+}
+
+func rpaDesignerEmailAddressHistory(runCtx *rpaDesignerRunContext) map[string]interface{} {
+	if runCtx == nil {
+		return map[string]interface{}{}
+	}
+	if runCtx.Variables == nil {
+		runCtx.Variables = map[string]interface{}{}
+	}
+	history := anyMapFromAny(runCtx.Variables["__emailAddressLifecycle"])
+	if history == nil {
+		history = map[string]interface{}{}
+	}
+	return history
+}
+
+func rpaDesignerEmailAddressGenerated(runCtx *rpaDesignerRunContext, address string) bool {
+	address = rpaDesignerNormalizeEmailAddress(address)
+	if address == "" {
+		return false
+	}
+	_, ok := rpaDesignerEmailAddressHistory(runCtx)[address]
+	return ok
+}
+
+func rpaDesignerUpdateEmailAddressLifecycle(runCtx *rpaDesignerRunContext, session map[string]interface{}, status string) {
+	if runCtx == nil || len(session) == 0 {
+		return
+	}
+	address := rpaDesignerNormalizeEmailAddress(firstNonEmptyString(session["address"], session["email"]))
+	if address == "" {
+		return
+	}
+	history := rpaDesignerEmailAddressHistory(runCtx)
+	state := anyMapFromAny(history[address])
+	if state == nil {
+		state = map[string]interface{}{}
+	}
+	state["address"] = address
+	state["provider"] = firstNonEmptyString(session["provider"])
+	state["sessionKey"] = firstNonEmptyString(session["sessionKey"])
+	state["status"] = status
+	state["updatedAt"] = time.Now().Format(time.RFC3339Nano)
+	if generatedAt := firstNonEmptyString(session["generatedAt"], session["createdAt"]); generatedAt != "" {
+		state["generatedAt"] = generatedAt
+	}
+	if completedAt := firstNonEmptyString(session["completedAt"]); completedAt != "" {
+		state["completedAt"] = completedAt
+	}
+	history[address] = state
+	runCtx.Variables["__emailAddressLifecycle"] = history
 }
 
 func rpaDesignerEmailSessionOutputValuePresent(value any) bool {
@@ -6381,9 +6524,10 @@ func rpaDesignerPickEmailAccount(runCtx *rpaDesignerRunContext, config map[strin
 		return nil, fmt.Errorf("Hotmail / Outlook 账号池中未找到已启用账号: %s", selected)
 	}
 	available := rpaDesignerUnusedEmailAccounts(runCtx, enabled)
-	if len(available) > 0 {
-		enabled = available
+	if len(available) == 0 {
+		return nil, fmt.Errorf("Hotmail / Outlook 账号池中没有可用的新账号：本次运行的账号都已占用或已使用，请添加账号或开始新的运行")
 	}
+	enabled = available
 	strategy := strings.ToLower(strings.TrimSpace(firstNonEmptyString(config["poolStrategy"], "random")))
 	if strategy == "sequential" {
 		return rpaDesignerPickSequentialEmailAccount(runCtx, config, enabled), nil
@@ -6407,7 +6551,7 @@ func rpaDesignerUnusedEmailAccounts(runCtx *rpaDesignerRunContext, accounts []ma
 		if status == "completed" || status == "used" {
 			continue
 		}
-		if (status == "reserved" || status == "generated") && strings.TrimSpace(stringFromAny(state["runId"])) != "" && strings.TrimSpace(stringFromAny(state["runId"])) == strings.TrimSpace(runCtx.RunID) {
+		if (status == "reserved" || status == "generated") && strings.TrimSpace(stringFromAny(state["runId"])) == strings.TrimSpace(runCtx.RunID) {
 			continue
 		}
 		out = append(out, account)
@@ -9670,8 +9814,75 @@ func (a *App) rpaDesignerRunClick(ctx context.Context, session *rpaDesignerTarge
 	if !rpaDesignerOutputOK(output) {
 		return nil, fmt.Errorf("%s", rpaDesignerOutputError(output, "点击元素失败"))
 	}
+	if rpaDesignerClickOutputRequiresCoordinateClick(output, execConfig) {
+		x, y, ok := rpaDesignerClickOutputPoint(output, execConfig)
+		if !ok {
+			return nil, fmt.Errorf("点击元素失败：未找到可执行的页面坐标，请重新拾取目标元素")
+		}
+		if err := rpaDesignerDispatchCoordinateClick(ctx, target.WebSocketURL, x, y); err != nil {
+			return nil, fmt.Errorf("点击元素失败：坐标点击验证组件失败: %w", err)
+		}
+		output["clicked"] = true
+		output["clickMethod"] = "cdp-coordinate-click"
+		output["clickPoint"] = map[string]interface{}{"x": x, "y": y, "coordinateSpace": "top-page-viewport"}
+	}
 	rpaDesignerAttachSingleClickURLMetadata(output)
 	return rpaDesignerAttachFrameAwareOutput(output, meta), nil
+}
+
+func rpaDesignerClickOutputRequiresCoordinateClick(output map[string]interface{}, config map[string]any) bool {
+	if boolFromAny(output["requiresCoordinateClick"]) {
+		return true
+	}
+	for _, value := range []any{config["selectorAction"], config["lastSelectorPick"]} {
+		record := anyMapFromAny(value)
+		if boolFromAny(record["requiresCoordinateClick"]) || strings.EqualFold(strings.TrimSpace(stringFromAny(record["actionHint"])), "coordinate-click") {
+			return true
+		}
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(stringFromAny(record["targetKind"]))), "cloudflare-turnstile") {
+			return true
+		}
+	}
+	return false
+}
+
+func rpaDesignerClickOutputPoint(output map[string]interface{}, config map[string]any) (float64, float64, bool) {
+	values := []any{output["clickPoint"]}
+	for _, value := range []any{config["selectorAction"], config["lastSelectorPick"]} {
+		record := anyMapFromAny(value)
+		values = append(values, record["clickPoint"])
+	}
+	for _, value := range values {
+		point := anyMapFromAny(value)
+		x, xOK := rpaDesignerNumberFromAny(point["x"])
+		y, yOK := rpaDesignerNumberFromAny(point["y"])
+		if xOK && yOK && x >= 0 && y >= 0 {
+			return x, y, true
+		}
+	}
+	return 0, 0, false
+}
+
+func rpaDesignerDispatchCoordinateClick(ctx context.Context, wsURL string, x float64, y float64) error {
+	if strings.TrimSpace(wsURL) == "" {
+		return fmt.Errorf("浏览器调试连接不可用")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	for _, event := range []map[string]any{
+		{"type": "mouseMoved", "x": x, "y": y, "button": "none"},
+		{"type": "mousePressed", "x": x, "y": y, "button": "left", "clickCount": 1},
+		{"type": "mouseReleased", "x": x, "y": y, "button": "left", "clickCount": 1},
+	} {
+		if _, err := cdpCallWebSocket(wsURL, "Input.dispatchMouseEvent", event); err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func rpaDesignerClickMode(config map[string]any) string {
@@ -10261,6 +10472,20 @@ func rpaDesignerTryClickTarget(ctx context.Context, session *rpaDesignerTargetSe
 			lastErr = fmt.Errorf("%s", rpaDesignerOutputError(clickOutput, "点击对象失败"))
 			continue
 		}
+		if rpaDesignerClickOutputRequiresCoordinateClick(clickOutput, execConfig) {
+			x, y, ok := rpaDesignerClickOutputPoint(clickOutput, execConfig)
+			if !ok {
+				lastErr = fmt.Errorf("点击对象失败：未找到可执行的页面坐标，请重新拾取目标元素")
+				continue
+			}
+			if err := rpaDesignerDispatchCoordinateClick(ctx, target.WebSocketURL, x, y); err != nil {
+				lastErr = fmt.Errorf("点击对象失败：坐标点击验证组件失败: %w", err)
+				continue
+			}
+			clickOutput["clicked"] = true
+			clickOutput["clickMethod"] = "cdp-coordinate-click"
+			clickOutput["clickPoint"] = map[string]interface{}{"x": x, "y": y, "coordinateSpace": "top-page-viewport"}
+		}
 		return clickOutput, attempts, nil
 	}
 	if lastErr == nil {
@@ -10584,6 +10809,11 @@ func (a *App) rpaDesignerRunForms(ctx context.Context, session *rpaDesignerTarge
 			return nil, fallbackErr
 		}
 		for key, item := range fallbackOutput {
+			output[key] = item
+		}
+	}
+	if completion := rpaDesignerCompleteEmailCodeInput(runCtx, execConfig); completion != nil {
+		for key, item := range completion {
 			output[key] = item
 		}
 	}
@@ -17289,6 +17519,36 @@ func rpaDesignerClickExpression(config map[string]any) string {
   }
   const resolved = findClickElement();
   const el = resolved.el;
+  const selectorAction = cfg.selectorAction && typeof cfg.selectorAction === "object" ? cfg.selectorAction : {};
+  const coordinateClickRequired = Boolean(selectorAction.requiresCoordinateClick) || String(selectorAction.actionHint || "") === "coordinate-click" || String(selectorAction.targetKind || "").startsWith("cloudflare-turnstile");
+  const configuredPoint = selectorAction.clickPoint && typeof selectorAction.clickPoint === "object" ? selectorAction.clickPoint : {};
+  const coordinateElement = el && !/^(html|body)$/i.test(tagName(el)) ? el : null;
+  function configuredCoordinatePoint() {
+    const x = Number(configuredPoint.x);
+    const y = Number(configuredPoint.y);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    return { x, y, coordinateSpace: String(configuredPoint.coordinateSpace || selectorAction.coordinateSpace || "top-page-viewport") };
+  }
+  if (coordinateClickRequired) {
+    let point = configuredCoordinatePoint();
+    if (coordinateElement) {
+      try { coordinateElement.scrollIntoView({ block: "center", inline: "center", behavior: "instant" }); } catch (_) {}
+      const current = rpaDesignerElementCenter(coordinateElement);
+      if (current.width > 0 && current.height > 0) point = { x: current.x, y: current.y, coordinateSpace: "top-page-viewport" };
+    }
+    if (!point) return { ok: false, error: "未保存可执行的页面坐标，请重新拾取验证组件" };
+    return {
+      ok: true,
+      selector: resolved.selector || cfg.selector || "",
+      tagName: coordinateElement ? tagName(coordinateElement) : "",
+      text: coordinateElement ? textOf(coordinateElement) : "",
+      requiresCoordinateClick: true,
+      clickMethod: "cdp-coordinate-click",
+      clickPoint: point,
+      targetKind: String(selectorAction.targetKind || "coordinate-target"),
+      sourceUrl
+    };
+  }
   const directUrl = absoluteUrl(directUrlRaw);
   if (!el && directUrl) {
     if (cfg.openInNewTab) window.open(directUrl, "_blank");
@@ -22260,6 +22520,8 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
   function cssSelector(el) {
     if (!el || el.nodeType !== 1) return '';
     const root = queryRootFor(el);
+    const turnstileSelector = turnstileHostSelector(el, root);
+    if (turnstileSelector) return turnstileSelector;
     if (el.id) {
       const idSelector = '#' + cssEscape(el.id);
       if (queryCount(root, idSelector) <= 1) return idSelector;
@@ -22863,11 +23125,52 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     return out;
   }
 
+  function turnstileInfo(el) {
+    if (!el || el.nodeType !== 1) return { detected: false, kind: '', reason: '' };
+    const tag = String(el.tagName || '').toLowerCase();
+    const src = String(el.getAttribute && (el.getAttribute('src') || el.src) || '').toLowerCase();
+    const id = String(el.id || '').toLowerCase();
+    const title = String(el.getAttribute && el.getAttribute('title') || '').toLowerCase();
+    const outerHTML = String(el.outerHTML || '').toLowerCase();
+    const frameSignal = tag === 'iframe' && (src.includes('challenges.cloudflare.com') || id.includes('cf-chl-widget') || title.includes('cloudflare'));
+    let responseInput = null;
+    try {
+      responseInput = el.querySelector && el.querySelector('input[name="cf-turnstile-response"], input[id$="_response"]');
+    } catch (_) {}
+    const hostSignal = Boolean(responseInput) || outerHTML.includes('challenges.cloudflare.com') || outerHTML.includes('cf-turnstile-response') || outerHTML.includes('cf-chl-widget');
+    if (!frameSignal && !hostSignal) return { detected: false, kind: '', reason: '' };
+    return {
+      detected: true,
+      kind: frameSignal ? 'cloudflare-turnstile-iframe' : 'cloudflare-turnstile-host',
+      reason: frameSignal ? 'Cloudflare Turnstile iframe' : 'Cloudflare Turnstile closed Shadow DOM 宿主'
+    };
+  }
+
+  function turnstileHostSelector(el, root) {
+    const info = turnstileInfo(el);
+    if (!info.detected || String(el.tagName || '').toLowerCase() === 'iframe') return '';
+    const tag = String(el.tagName || 'div').toLowerCase();
+    let responseInput = null;
+    try {
+      responseInput = el.querySelector && el.querySelector('input[name="cf-turnstile-response"], input[id$="_response"]');
+    } catch (_) {}
+    if (responseInput && responseInput.id) {
+      const candidate = tag + ':has(> #' + cssEscape(responseInput.id) + ')';
+      if (queryCount(root, candidate) === 1) return candidate;
+    }
+    const candidate = tag + ':has(> input[name="cf-turnstile-response"])';
+    if (queryCount(root, candidate) === 1) return candidate;
+    return '';
+  }
+
   function selectorActionFor(el, selector, kind, score) {
     const rect = el.getBoundingClientRect();
     const offset = frameOffsetFor(elementOwnerDocument(el));
     const framePath = framePathFor(elementOwnerDocument(el));
     const shadowPath = shadowPathFor(el);
+    const turnstile = turnstileInfo(el);
+    const tagName = String(el.tagName || '').toLowerCase();
+    const coordinateClick = turnstile.detected || tagName === 'iframe' || tagName === 'frame';
     return {
       findBy: kind,
       selector,
@@ -22883,7 +23186,10 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
         pageX: rect.left + rect.width / 2 + offset.x + window.scrollX,
         pageY: rect.top + rect.height / 2 + offset.y + window.scrollY
       },
-      actionHint: el.tagName && /^(iframe|frame)$/i.test(el.tagName) ? 'switch-frame' : 'element'
+      requiresCoordinateClick: coordinateClick,
+      targetKind: turnstile.kind || (coordinateClick ? 'frame' : 'element'),
+      actionHint: turnstile.detected ? 'coordinate-click' : (tagName === 'iframe' || tagName === 'frame' ? 'switch-frame' : 'element'),
+      actionReason: turnstile.reason || ''
     };
   }
 
@@ -22947,19 +23253,60 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     tip.textContent = el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + '  ' + textOf(el);
   }
 
+  function selectorOverlayElement(el) {
+    return el === box || el === tip || el === style || Boolean(el && el.classList && el.classList.contains('__lemon-rpa-list-box'));
+  }
+
+  function selectorPageRootElement(el) {
+    const tag = String(el && el.tagName || '').toLowerCase();
+    return tag === 'html' || tag === 'body';
+  }
+
+  function selectorUsableTarget(el) {
+    return Boolean(el && el.nodeType === 1 && !selectorOverlayElement(el) && !selectorPageRootElement(el));
+  }
+
+  function selectorElementAtEventPoint(event) {
+    const doc = (event && event.currentTarget && event.currentTarget.nodeType === 9)
+      ? event.currentTarget
+      : elementOwnerDocument(event && event.target);
+    if (!doc || !doc.elementFromPoint) return null;
+    const x = Number(event && event.clientX);
+    const y = Number(event && event.clientY);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    try {
+      const found = doc.elementFromPoint(x, y);
+      return selectorUsableTarget(found) ? found : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   function actualEventTarget(event) {
-    if (event.composedPath) {
+    let fallback = null;
+    if (event && event.composedPath) {
       const path = event.composedPath();
       for (const item of path) {
-        if (item && item.nodeType === 1 && item !== box && item !== tip && item !== style) return item;
+        if (!item || item.nodeType !== 1 || selectorOverlayElement(item)) continue;
+        if (selectorUsableTarget(item)) return item;
+        if (!fallback) fallback = item;
       }
     }
-    return event.target;
+    const pointTarget = selectorElementAtEventPoint(event);
+    if (pointTarget) return pointTarget;
+    const eventTarget = event && event.target;
+    if (selectorUsableTarget(eventTarget)) return eventTarget;
+    return selectorUsableTarget(fallback) ? fallback : null;
   }
 
   function onMouseOver(event) {
     if (selectorPaused) return;
     const target = actualEventTarget(event);
+    if (!target) {
+      box.style.display = 'none';
+      tip.style.display = 'none';
+      return;
+    }
     if (selectorMode === 'list-root') {
       const detected = detectList(target);
       drawListBoxes(detected.items, 'candidate');
@@ -22981,7 +23328,12 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
   function onClick(event) {
     if (selectorPaused) return;
     const el = actualEventTarget(event);
-    if (!el || el === box || el === tip || el === style) return;
+    if (!el) {
+      tip.style.display = 'block';
+      tip.textContent = '未命中可选择元素，请点击验证组件或页面中的具体元素';
+      return;
+    }
+    if (selectorOverlayElement(el)) return;
     event.preventDefault();
     event.stopPropagation();
     let listData = {};
@@ -23069,15 +23421,26 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     }
   }
 
+  function onPointerDown(event) {
+    if (selectorPaused || Number(event && event.button) !== 0) return;
+    const target = selectorElementAtEventPoint(event) || actualEventTarget(event);
+    const tag = String(target && target.tagName || '').toLowerCase();
+    if (tag === 'iframe' || tag === 'frame' || (target && turnstileInfo(target).detected)) {
+      onClick(event);
+    }
+  }
+
   function addSelectorListeners(doc) {
     if (!doc || doc.__lemonRpaSelectorListening) return;
     try {
       doc.addEventListener('mouseover', onMouseOver, true);
+      doc.addEventListener('pointerdown', onPointerDown, true);
       doc.addEventListener('click', onClick, true);
       doc.__lemonRpaSelectorListening = true;
       selectorCleanups.push(function() {
         try {
           doc.removeEventListener('mouseover', onMouseOver, true);
+          doc.removeEventListener('pointerdown', onPointerDown, true);
           doc.removeEventListener('click', onClick, true);
           doc.__lemonRpaSelectorListening = false;
         } catch (_) {}

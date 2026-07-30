@@ -298,6 +298,17 @@ type ElementSelectorNodeAdapter = {
 
 - 截图元素区域预览。
 
+## Cloudflare Turnstile / closed Shadow DOM 适配
+
+已完成点击元素专用适配：
+
+- 元素拾取事件不再把 `html/body` 当作有效目标；当跨域 iframe 或 closed Shadow DOM 导致事件目标被浏览器重定向时，会按鼠标坐标二次命中页面元素。
+- 对 `challenges.cloudflare.com` iframe、`cf-chl-widget` 和 `cf-turnstile-response` 宿主进行识别，优先生成稳定的 `:has(...)` 宿主选择器。
+- 拾取结果的 `selectorAction` 会保存 `requiresCoordinateClick`、目标类型、可执行坐标和动作说明。
+- 点击元素回填时跳过普通父级点击代理推断，保留验证组件的专用选择器和坐标信息。
+- Go CDP Runner 执行点击元素时，遇到坐标点击目标会使用 `Input.dispatchMouseEvent` 的浏览器鼠标事件；无法穿透 closed Shadow DOM 时使用最新保存坐标。
+- 跨域 iframe 无法通过页面 JavaScript 查询内部 DOM，因此不生成伪造的内部 selector；该适配只负责定位和点击验证组件，Turnstile 验证仍由页面和用户完成。
+
 ## 统一交互要求
 
 后续所有专属适配都应遵守这些规则：

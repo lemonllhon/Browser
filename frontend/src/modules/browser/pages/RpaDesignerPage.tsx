@@ -16484,7 +16484,8 @@ function ElementSelectorPanel({
     if (!currentResult) {
       return
     }
-    const proxyCandidate = selectorRecommendedClickableCandidate(currentResult)
+    const coordinateClick = selectorResultRequiresCoordinateClick(currentResult)
+    const proxyCandidate = coordinateClick ? null : selectorRecommendedClickableCandidate(currentResult)
     const proxySelector = stringFromUnknown(proxyCandidate?.selector)
     const selectorValue = proxySelector || currentResult.cssSelector || currentResult.xpath
     const kind: SelectorValueKind = proxySelector ? selectorCandidateKind(stringFromUnknown(proxyCandidate?.findBy) || 'cssSelector') : (currentResult.cssSelector ? 'cssSelector' : 'xpath')
@@ -16522,17 +16523,18 @@ function ElementSelectorPanel({
     if (!selectedNode || selectedNode.type !== 'event-click') return
     const relativeSelector = stringFromUnknown(sourceResult.listData?.relativeSelector)
     const ecommerceCandidate = selectorLinkCandidates(sourceResult).find(candidate => candidate.source === 'ecommerce')
-    const proxyCandidate = selectorRecommendedClickableCandidate(sourceResult)
+    const coordinateClick = selectorResultRequiresCoordinateClick(sourceResult)
+    const proxyCandidate = coordinateClick ? null : selectorRecommendedClickableCandidate(sourceResult)
     const proxySelector = stringFromUnknown(proxyCandidate?.selector)
     const targetSelector = relativeSelector || ecommerceCandidate?.selector || proxySelector || sourceResult.cssSelector || sourceResult.xpath
     const kind: SelectorValueKind = relativeSelector || ecommerceCandidate || proxySelector ? 'cssSelector' : (targetSelector === sourceResult.xpath ? 'xpath' : 'cssSelector')
-    const looksClickable = selectorResultLooksClickable(sourceResult) || Boolean(proxySelector)
+    const looksClickable = selectorResultLooksClickable(sourceResult) || Boolean(proxySelector) || coordinateClick
     applyClickSelectorPatch(
       { key: 'targetSelector', label: '列表点击目标选择器', findByKey: 'targetFindBy', patch: clickCollectBasePatch(selectedNode) },
       kind,
       targetSelector,
       sourceResult,
-      ecommerceCandidate && !relativeSelector ? '已识别电商详情链接，并写入可复用的点击目标选择器' : proxySelector && numberFromUnknown(proxyCandidate?.distance, 0) > 0 ? '已识别父级点击代理，并写入列表点击目标选择器' : successMessage,
+      coordinateClick ? '已写入坐标点击目标，运行时使用浏览器鼠标事件' : ecommerceCandidate && !relativeSelector ? '已识别电商详情链接，并写入可复用的点击目标选择器' : proxySelector && numberFromUnknown(proxyCandidate?.distance, 0) > 0 ? '已识别父级点击代理，并写入列表点击目标选择器' : successMessage,
     )
     if (!looksClickable) toast.warning('当前元素不像标准链接或按钮；已写入选择器，运行前建议确认它可点击。')
   }
@@ -18335,7 +18337,8 @@ function SelectorClickElementPanel({
   const hasListItemSelector = hasNonPlaceholderSelector(itemSelector)
   const canPickClickTarget = !hasListItemSelector || itemFindBy === 'cssSelector'
   const pickedLooksClickable = result ? selectorResultLooksClickable(result) : false
-  const clickableProxy = result ? selectorRecommendedClickableCandidate(result) : null
+  const coordinateClick = result ? selectorResultRequiresCoordinateClick(result) : false
+  const clickableProxy = result && !coordinateClick ? selectorRecommendedClickableCandidate(result) : null
   const proxyDistance = numberFromUnknown(clickableProxy?.distance, 0)
   const proxyReason = stringFromUnknown(clickableProxy?.reason)
   const proxyText = stringFromUnknown(clickableProxy?.text)
@@ -18411,7 +18414,9 @@ function SelectorClickElementPanel({
 
       <div className="mt-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
         {result ? (
-          proxyDistance > 0
+          coordinateClick
+            ? '已识别为需要坐标点击的验证组件（可能位于跨域 iframe 或 closed Shadow DOM）。回填后将使用浏览器鼠标事件点击保存的坐标，不会把目标降级为 body；验证码挑战仍由页面和用户完成。'
+            : proxyDistance > 0
             ? `当前拾取元素本身不一定可点击，已识别父级点击代理：${proxyReason || '可点击元素'}${proxyText ? ` · ${proxyText.slice(0, 48)}` : ''}。回填时会优先使用该代理。`
             : pickedLooksClickable ? '当前拾取结果看起来是可点击元素，可回填为单个点击或列表点击目标。' : '当前拾取结果不是标准 a/button/role=button；如果页面用 div 绑定点击事件也可以回填，但建议试运行确认。'
         ) : (
@@ -21177,15 +21182,15 @@ function SelectorPathPanel({
 
 function SelectorActionPanel({ action }: { action: Record<string, unknown> }) {
   const entries = Object.entries(action || {})
-    .filter(([key]) => ['findBy', 'recommendedSelector', 'needsFrameSwitch', 'needsShadowPierce', 'actionHint', 'stabilityScore'].includes(key))
+    .filter(([key]) => ['findBy', 'recommendedSelector', 'needsFrameSwitch', 'needsShadowPierce', 'requiresCoordinateClick', 'targetKind', 'actionHint', 'actionReason', 'stabilityScore'].includes(key))
     .map(([key, value]) => [selectorActionKeyText(key), String(value ?? '')] as [string, string])
 
   return (
     <div className="rounded-lg border border-[var(--color-border-muted)] p-3">
       <div className="mb-2 flex items-center justify-between gap-2">
         <span className="text-xs font-medium text-[var(--color-text-secondary)]">推荐执行信息</span>
-        <Badge variant={action.needsFrameSwitch || action.needsShadowPierce ? 'warning' : 'success'} size="sm">
-          {action.needsFrameSwitch || action.needsShadowPierce ? '需要上下文' : '可直接执行'}
+        <Badge variant={action.requiresCoordinateClick || action.needsFrameSwitch || action.needsShadowPierce ? 'warning' : 'success'} size="sm">
+          {action.requiresCoordinateClick ? '坐标点击' : action.needsFrameSwitch || action.needsShadowPierce ? '需要上下文' : '可直接执行'}
         </Badge>
       </div>
       <div className="space-y-1.5">
@@ -23120,6 +23125,14 @@ function selectorPressKeyPreview(result: ProtoRpaElementSelectorResult): Workflo
     role,
     text: result.text || '',
   }
+}
+
+function selectorResultRequiresCoordinateClick(result: ProtoRpaElementSelectorResult | null | undefined): boolean {
+  if (!result) return false
+  const action = recordFromUnknown(result.selectorAction)
+  return configToBool(action.requiresCoordinateClick)
+    || stringFromUnknown(action.actionHint).toLowerCase() === 'coordinate-click'
+    || stringFromUnknown(action.targetKind).toLowerCase().startsWith('cloudflare-turnstile')
 }
 
 function selectorResultLooksClickable(result: ProtoRpaElementSelectorResult): boolean {
@@ -26579,7 +26592,10 @@ function selectorActionKeyText(key: string): string {
     recommendedSelector: '推荐选择器',
     needsFrameSwitch: '需要切换框架',
     needsShadowPierce: '需要穿透 Shadow',
+    requiresCoordinateClick: '需要坐标点击',
+    targetKind: '目标类型',
     actionHint: '动作提示',
+    actionReason: '动作说明',
     stabilityScore: '稳定性分数',
   }
   return labels[key] || key
