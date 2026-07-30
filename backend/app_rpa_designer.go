@@ -2810,33 +2810,91 @@ func (a *App) RpaDesignerEmailAccountTest(ctx context.Context, input RpaDesigner
 	}
 	checkedAt := time.Now().Format(time.RFC3339Nano)
 	method := strings.ToLower(strings.TrimSpace(firstNonEmptyString(account["checkMethod"], account["mailCheckMethod"], account["receiveMethodType"], "auto")))
-	if method == "" || method == "auto" {
-		if strings.TrimSpace(firstNonEmptyString(account["receiveUrl"], account["receiveApiUrl"], account["apiUrl"])) != "" {
-			method = "api"
-		} else if rpaDesignerEmailAccountPrefersOutlook(account) {
-			method = "outlook"
-		} else if rpaDesignerEmailAccountPrefersGraph(account) {
-			method = "graph"
-		} else {
-			method = "imap"
-		}
+	if method == "" {
+		method = "auto"
 	}
+	if method == "auto" {
+		candidates := rpaDesignerEmailAccountAutoTestMethods(account)
+		failures := make([]string, 0, len(candidates))
+		for _, candidate := range candidates {
+			result := rpaDesignerTestEmailAccountMethod(ctx, account, email, candidate, checkedAt)
+			if result.OK {
+				return result, nil
+			}
+			failures = append(failures, candidate+": "+result.Message)
+		}
+		return &RpaDesignerEmailAccountTestResult{
+			OK:        false,
+			Email:     email,
+			Method:    "auto",
+			Message:   "自动检测未找到可用查信方式；" + strings.Join(failures, "；"),
+			CheckedAt: checkedAt,
+		}, nil
+	}
+	return rpaDesignerTestEmailAccountMethod(ctx, account, email, method, checkedAt), nil
+}
+
+func rpaDesignerEmailAccountAutoTestMethods(account map[string]any) []string {
+	methods := make([]string, 0, 4)
+	add := func(method string) {
+		for _, current := range methods {
+			if current == method {
+				return
+			}
+		}
+		methods = append(methods, method)
+	}
+	if testedMethod := strings.ToLower(strings.TrimSpace(stringFromAny(account["testMethod"]))); testedMethod != "" && testedMethod != "auto" {
+		add(testedMethod)
+	}
+	if configuredMethod := strings.ToLower(strings.TrimSpace(firstNonEmptyString(account["checkMethod"], account["mailCheckMethod"], account["receiveMethodType"]))); configuredMethod != "" && configuredMethod != "auto" {
+		add(configuredMethod)
+	}
+	if strings.TrimSpace(firstNonEmptyString(account["receiveUrl"], account["receiveApiUrl"], account["apiUrl"])) != "" {
+		add("api")
+	}
+	if rpaDesignerEmailAccountPrefersIMAPOAuth(account) {
+		add("imap")
+	}
+	if rpaDesignerEmailAccountPrefersOutlook(account) {
+		add("outlook")
+	}
+	if rpaDesignerEmailAccountPrefersGraph(account) {
+		add("graph")
+	}
+	hasOAuth := strings.TrimSpace(firstNonEmptyString(account["refreshToken"], account["imapRefreshToken"], account["graphRefreshToken"], account["outlookRefreshToken"])) != "" &&
+		strings.TrimSpace(firstNonEmptyString(account["clientId"], account["imapClientId"], account["graphClientId"], account["outlookClientId"])) != ""
+	if hasOAuth {
+		add("imap")
+		add("graph")
+		add("outlook")
+	}
+	if strings.TrimSpace(firstNonEmptyString(account["password"], account["appPassword"])) != "" {
+		add("imap")
+	}
+	if len(methods) == 0 {
+		add("imap")
+	}
+	return methods
+}
+
+func rpaDesignerTestEmailAccountMethod(ctx context.Context, account map[string]any, email string, method string, checkedAt string) *RpaDesignerEmailAccountTestResult {
 	if rpaDesignerEmailCheckMethodIsOutlook(method) {
 		if _, err := rpaDesignerOutlookFetchMessages(ctx, account, map[string]any{"outlookFetchLimit": 1}); err != nil {
-			return &RpaDesignerEmailAccountTestResult{OK: false, Email: email, Method: "outlook", Message: err.Error(), CheckedAt: checkedAt}, nil
+			return &RpaDesignerEmailAccountTestResult{OK: false, Email: email, Method: "outlook", Message: err.Error(), CheckedAt: checkedAt}
 		}
-		return &RpaDesignerEmailAccountTestResult{OK: true, Email: email, Method: "outlook", Message: "Outlook REST 邮箱访问成功", CheckedAt: checkedAt}, nil
+		return &RpaDesignerEmailAccountTestResult{OK: true, Email: email, Method: "outlook", Message: "Outlook REST 邮箱访问成功", CheckedAt: checkedAt}
 	}
 	if method == "graph" || method == "microsoft-graph" {
 		if _, err := rpaDesignerGraphFetchMessages(ctx, account, map[string]any{"graphFetchLimit": 1}); err != nil {
-			return &RpaDesignerEmailAccountTestResult{OK: false, Email: email, Method: "graph", Message: err.Error(), CheckedAt: checkedAt}, nil
+			return &RpaDesignerEmailAccountTestResult{OK: false, Email: email, Method: "graph", Message: err.Error(), CheckedAt: checkedAt}
 		}
-		return &RpaDesignerEmailAccountTestResult{OK: true, Email: email, Method: "graph", Message: "Microsoft Graph 邮箱访问成功", CheckedAt: checkedAt}, nil
+		return &RpaDesignerEmailAccountTestResult{OK: true, Email: email, Method: "graph", Message: "Microsoft Graph 邮箱访问成功", CheckedAt: checkedAt}
 	}
 	if method == "api" {
 		receiveURL := strings.TrimSpace(firstNonEmptyString(account["receiveUrl"], account["receiveApiUrl"], account["apiUrl"]))
 		if receiveURL == "" {
-			return &RpaDesignerEmailAccountTestResult{OK: false, Email: email, Method: "api", Message: "API 查信需要配置 receiveUrl", CheckedAt: checkedAt}, nil
+			return &RpaDesignerEmailAccountTestResult{OK: false, Email: email, Method: "api", Message: "API 查信需要配置 receiveUrl", CheckedAt: checkedAt}
 		}
 		service := cloneAnyMap(account)
 		service["receiveUrl"] = receiveURL
@@ -2844,17 +2902,17 @@ func (a *App) RpaDesignerEmailAccountTest(ctx context.Context, input RpaDesigner
 		sessionID := strings.TrimSpace(firstNonEmptyString(account["sessionId"], account["accountId"], account["id"], email))
 		rendered := rpaDesignerRenderEmailServiceTemplateValues(service, email, sessionID)
 		if _, err := rpaDesignerEmailAPICall(ctx, rendered, "receive"); err != nil {
-			return &RpaDesignerEmailAccountTestResult{OK: false, Email: email, Method: "api", Message: err.Error(), CheckedAt: checkedAt}, nil
+			return &RpaDesignerEmailAccountTestResult{OK: false, Email: email, Method: "api", Message: err.Error(), CheckedAt: checkedAt}
 		}
-		return &RpaDesignerEmailAccountTestResult{OK: true, Email: email, Method: "api", Message: "收信 API 可访问", CheckedAt: checkedAt}, nil
+		return &RpaDesignerEmailAccountTestResult{OK: true, Email: email, Method: "api", Message: "收信 API 可访问", CheckedAt: checkedAt}
 	}
 	if method != "imap" {
-		return &RpaDesignerEmailAccountTestResult{OK: false, Email: email, Method: method, Message: "未知查信方式: " + method, CheckedAt: checkedAt}, nil
+		return &RpaDesignerEmailAccountTestResult{OK: false, Email: email, Method: method, Message: "未知查信方式: " + method, CheckedAt: checkedAt}
 	}
 	if err := rpaDesignerIMAPLoginTest(ctx, account); err != nil {
-		return &RpaDesignerEmailAccountTestResult{OK: false, Email: email, Method: "imap", Message: err.Error(), CheckedAt: checkedAt}, nil
+		return &RpaDesignerEmailAccountTestResult{OK: false, Email: email, Method: "imap", Message: err.Error(), CheckedAt: checkedAt}
 	}
-	return &RpaDesignerEmailAccountTestResult{OK: true, Email: email, Method: "imap", Message: "IMAP 登录与 INBOX 访问成功", CheckedAt: checkedAt}, nil
+	return &RpaDesignerEmailAccountTestResult{OK: true, Email: email, Method: "imap", Message: "IMAP 登录与 INBOX 访问成功", CheckedAt: checkedAt}
 }
 
 func (a *App) RpaDesignerEmailServiceTest(ctx context.Context, input RpaDesignerEmailServiceTestInput) (*RpaDesignerEmailServiceTestResult, error) {
@@ -6281,6 +6339,17 @@ func rpaDesignerEmailAutoCheckMethod(runCtx *rpaDesignerRunContext, config map[s
 		if strings.TrimSpace(firstNonEmptyString(account["receiveUrl"], account["receiveApiUrl"], account["apiUrl"])) != "" {
 			return "api"
 		}
+		if strings.EqualFold(strings.TrimSpace(stringFromAny(account["testStatus"])), "ok") {
+			if testedMethod := strings.ToLower(strings.TrimSpace(stringFromAny(account["testMethod"]))); testedMethod != "" && testedMethod != "auto" {
+				return testedMethod
+			}
+		}
+		if configuredMethod := strings.ToLower(strings.TrimSpace(firstNonEmptyString(account["checkMethod"], account["mailCheckMethod"], account["receiveMethodType"]))); configuredMethod != "" && configuredMethod != "auto" {
+			return configuredMethod
+		}
+		if rpaDesignerEmailAccountPrefersIMAPOAuth(account) {
+			return "imap"
+		}
 		if rpaDesignerEmailAccountPrefersOutlook(account) {
 			return "outlook"
 		}
@@ -6345,11 +6414,40 @@ func rpaDesignerEmailAccountPrefersGraph(account map[string]any) bool {
 	if method == "graph" || method == "microsoft-graph" {
 		return true
 	}
+	if method != "" && method != "auto" {
+		return false
+	}
+	if rpaDesignerEmailAccountPrefersIMAPOAuth(account) {
+		return false
+	}
 	if strings.TrimSpace(firstNonEmptyString(account["graphAccessToken"], account["accessToken"], account["token"])) != "" {
 		return true
 	}
 	return strings.TrimSpace(firstNonEmptyString(account["graphRefreshToken"], account["refreshToken"])) != "" &&
 		strings.TrimSpace(firstNonEmptyString(account["graphClientId"], account["clientId"])) != ""
+}
+
+func rpaDesignerEmailAccountPrefersIMAPOAuth(account map[string]any) bool {
+	method := strings.ToLower(strings.TrimSpace(firstNonEmptyString(account["checkMethod"], account["mailCheckMethod"], account["receiveMethodType"])))
+	if method == "imap" {
+		return true
+	}
+	if method != "" && method != "auto" {
+		return false
+	}
+	clientID := strings.ToLower(strings.TrimSpace(firstNonEmptyString(
+		account["imapClientId"],
+		account["oauthClientId"],
+		account["clientId"],
+		account["graphClientId"],
+		account["outlookClientId"],
+	)))
+	switch clientID {
+	case "9e5f94bc-e8a4-4e73-b8be-63364c29d753", "08162f7c-0fd2-4200-a84a-f25a4db0b584":
+		return true
+	default:
+		return strings.TrimSpace(firstNonEmptyString(account["imapRefreshToken"], account["oauthRefreshToken"])) != ""
+	}
 }
 
 func rpaDesignerMergedEmailAPIConfig(runCtx *rpaDesignerRunContext, config map[string]any) map[string]any {
@@ -7834,44 +7932,21 @@ func rpaDesignerOutlookAccessToken(ctx context.Context, account map[string]any) 
 	if tokenURL == "" {
 		tokenURL = "https://login.microsoftonline.com/" + url.PathEscape(tenantID) + "/oauth2/v2.0/token"
 	}
-	form := url.Values{}
-	form.Set("client_id", clientID)
-	form.Set("grant_type", "refresh_token")
-	form.Set("refresh_token", refreshToken)
-	if scope := strings.TrimSpace(firstNonEmptyString(account["outlookScope"], account["outlookTokenScope"])); scope != "" {
-		form.Set("scope", scope)
+	scope := strings.TrimSpace(firstNonEmptyString(account["outlookScope"], account["outlookTokenScope"]))
+	scopes := []string{scope}
+	if scope != "" {
+		scopes = append(scopes, "")
 	}
-	if secret := strings.TrimSpace(firstNonEmptyString(account["outlookClientSecret"], account["clientSecret"], account["graphClientSecret"])); secret != "" {
-		form.Set("client_secret", secret)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, strings.NewReader(form.Encode()))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-	client := &http.Client{Timeout: time.Duration(rpaDesignerConfigInt(account, "httpTimeoutMs", 30000)) * time.Millisecond}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	if err != nil {
-		return "", err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("Outlook REST token 返回 HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
-	}
-	var parsed map[string]any
-	if err := json.Unmarshal(data, &parsed); err != nil {
-		return "", err
-	}
-	token := strings.TrimSpace(stringFromAny(parsed["access_token"]))
-	if token == "" {
-		return "", fmt.Errorf("Outlook REST token 响应缺少 access_token")
-	}
-	return token, nil
+	return rpaDesignerOAuthRefreshAccessToken(
+		ctx,
+		"Outlook REST",
+		account,
+		tokenURL,
+		clientID,
+		strings.TrimSpace(firstNonEmptyString(account["outlookClientSecret"], account["clientSecret"], account["graphClientSecret"])),
+		refreshToken,
+		scopes,
+	)
 }
 
 func rpaDesignerGraphAccessToken(ctx context.Context, account map[string]any) (string, error) {
@@ -7888,42 +7963,119 @@ func rpaDesignerGraphAccessToken(ctx context.Context, account map[string]any) (s
 	if tokenURL == "" {
 		tokenURL = "https://login.microsoftonline.com/" + url.PathEscape(tenantID) + "/oauth2/v2.0/token"
 	}
-	form := url.Values{}
-	form.Set("client_id", clientID)
-	form.Set("grant_type", "refresh_token")
-	form.Set("refresh_token", refreshToken)
-	form.Set("scope", strings.TrimSpace(firstNonEmptyString(account["graphScope"], "https://graph.microsoft.com/Mail.Read offline_access")))
-	if secret := strings.TrimSpace(firstNonEmptyString(account["graphClientSecret"], account["clientSecret"])); secret != "" {
-		form.Set("client_secret", secret)
+	scope := strings.TrimSpace(firstNonEmptyString(account["graphScope"], account["graphTokenScope"]))
+	scopes := []string{scope}
+	if scope != "" {
+		scopes = append(scopes, "")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, strings.NewReader(form.Encode()))
-	if err != nil {
-		return "", err
+	return rpaDesignerOAuthRefreshAccessToken(
+		ctx,
+		"Microsoft Graph",
+		account,
+		tokenURL,
+		clientID,
+		strings.TrimSpace(firstNonEmptyString(account["graphClientSecret"], account["clientSecret"])),
+		refreshToken,
+		scopes,
+	)
+}
+
+func rpaDesignerOAuthRefreshAccessToken(
+	ctx context.Context,
+	provider string,
+	account map[string]any,
+	tokenURL string,
+	clientID string,
+	clientSecret string,
+	refreshToken string,
+	scopes []string,
+) (string, error) {
+	uniqueScopes := make([]string, 0, len(scopes))
+	seenScopes := map[string]bool{}
+	for _, scope := range scopes {
+		scope = strings.TrimSpace(scope)
+		if seenScopes[scope] {
+			continue
+		}
+		seenScopes[scope] = true
+		uniqueScopes = append(uniqueScopes, scope)
 	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
+	if len(uniqueScopes) == 0 {
+		uniqueScopes = append(uniqueScopes, "")
+	}
 	client := &http.Client{Timeout: time.Duration(rpaDesignerConfigInt(account, "httpTimeoutMs", 30000)) * time.Millisecond}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", err
+	failures := make([]string, 0, len(uniqueScopes))
+	for _, scope := range uniqueScopes {
+		form := url.Values{}
+		form.Set("client_id", clientID)
+		form.Set("grant_type", "refresh_token")
+		form.Set("refresh_token", refreshToken)
+		if scope != "" {
+			form.Set("scope", scope)
+		}
+		if clientSecret != "" {
+			form.Set("client_secret", clientSecret)
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, strings.NewReader(form.Encode()))
+		if err != nil {
+			return "", err
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Accept", "application/json")
+		resp, err := client.Do(req)
+		if err != nil {
+			return "", err
+		}
+		data, readErr := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+		resp.Body.Close()
+		if readErr != nil {
+			return "", readErr
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			failures = append(failures, rpaDesignerOAuthTokenFailure(provider, resp.StatusCode, data, scope))
+			continue
+		}
+		var parsed map[string]any
+		if err := json.Unmarshal(data, &parsed); err != nil {
+			failures = append(failures, provider+" token 响应不是有效 JSON")
+			continue
+		}
+		token := strings.TrimSpace(stringFromAny(parsed["access_token"]))
+		if token != "" {
+			return token, nil
+		}
+		failures = append(failures, provider+" token 响应缺少 access_token")
 	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	if err != nil {
-		return "", err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("Microsoft Graph token 返回 HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
-	}
+	return "", fmt.Errorf("%s", strings.Join(failures, "；兼容重试："))
+}
+
+func rpaDesignerOAuthTokenFailure(provider string, status int, data []byte, scope string) string {
+	errorCode := ""
+	description := ""
 	var parsed map[string]any
-	if err := json.Unmarshal(data, &parsed); err != nil {
-		return "", err
+	if json.Unmarshal(data, &parsed) == nil {
+		errorCode = strings.TrimSpace(stringFromAny(parsed["error"]))
+		description = strings.TrimSpace(firstNonEmptyString(parsed["error_description"], parsed["errorDescription"], parsed["message"]))
 	}
-	token := strings.TrimSpace(stringFromAny(parsed["access_token"]))
-	if token == "" {
-		return "", fmt.Errorf("Microsoft Graph token 响应缺少 access_token")
+	if len(description) > 500 {
+		description = description[:500] + "..."
 	}
-	return token, nil
+	scopeHint := ""
+	if scope != "" {
+		scopeHint = "，请求 scope=" + scope
+	}
+	switch strings.ToLower(errorCode) {
+	case "invalid_grant":
+		return fmt.Sprintf("%s 刷新令牌不可用（令牌过期或撤销、Client ID 不匹配，或请求 scope 超出原授权范围）%s: %s", provider, scopeHint, description)
+	case "invalid_scope":
+		return fmt.Sprintf("%s scope 未获授权%s: %s", provider, scopeHint, description)
+	case "invalid_client":
+		return fmt.Sprintf("%s Client ID/Client Secret 不匹配: %s", provider, description)
+	}
+	if description != "" {
+		return fmt.Sprintf("%s token HTTP %d%s: %s", provider, status, scopeHint, description)
+	}
+	return fmt.Sprintf("%s token HTTP %d%s", provider, status, scopeHint)
 }
 
 func rpaDesignerExtractVerificationCode(text string, pattern string) string {
@@ -8037,7 +8189,7 @@ func rpaDesignerIMAPLoginTest(ctx context.Context, account map[string]any) error
 		return err
 	}
 	defer client.close()
-	if err := client.login(account); err != nil {
+	if err := client.login(ctx, account); err != nil {
 		return err
 	}
 	if _, err := client.command("SELECT \"INBOX\""); err != nil {
@@ -8084,7 +8236,7 @@ func rpaDesignerIMAPFetchLatestCode(ctx context.Context, account map[string]any,
 		return "", nil, err
 	}
 	defer client.close()
-	if err := client.login(account); err != nil {
+	if err := client.login(ctx, account); err != nil {
 		return "", nil, err
 	}
 	if _, err := client.command("SELECT \"INBOX\""); err != nil {
@@ -8192,14 +8344,83 @@ func rpaDesignerOpenIMAPClient(ctx context.Context, account map[string]any) (*rp
 	return client, nil
 }
 
-func (c *rpaDesignerIMAPClient) login(account map[string]any) error {
+func (c *rpaDesignerIMAPClient) login(ctx context.Context, account map[string]any) error {
 	username := strings.TrimSpace(firstNonEmptyString(account["username"], account["email"], account["address"]))
+	if username == "" {
+		return fmt.Errorf("IMAP 登录需要邮箱账号")
+	}
+	if rpaDesignerIMAPAccountUsesOAuth(account) {
+		token, err := rpaDesignerIMAPOAuthAccessToken(ctx, account)
+		if err != nil {
+			return err
+		}
+		payload := base64.StdEncoding.EncodeToString([]byte("user=" + username + "\x01auth=Bearer " + token + "\x01\x01"))
+		if _, err := c.command("AUTHENTICATE XOAUTH2 " + payload); err != nil {
+			return fmt.Errorf("IMAP OAuth2 登录失败: %w", err)
+		}
+		return nil
+	}
 	password := strings.TrimSpace(firstNonEmptyString(account["appPassword"], account["password"], account["pass"]))
-	if username == "" || password == "" {
+	if password == "" {
 		return fmt.Errorf("IMAP 登录需要邮箱账号和密码/App Password")
 	}
 	_, err := c.command("LOGIN " + rpaDesignerIMAPQuote(username) + " " + rpaDesignerIMAPQuote(password))
 	return err
+}
+
+func rpaDesignerIMAPAccountUsesOAuth(account map[string]any) bool {
+	return strings.TrimSpace(firstNonEmptyString(
+		account["imapAccessToken"],
+		account["oauthAccessToken"],
+		account["imapRefreshToken"],
+		account["oauthRefreshToken"],
+		account["refreshToken"],
+		account["graphRefreshToken"],
+		account["outlookRefreshToken"],
+	)) != ""
+}
+
+func rpaDesignerIMAPOAuthAccessToken(ctx context.Context, account map[string]any) (string, error) {
+	if token := strings.TrimSpace(firstNonEmptyString(account["imapAccessToken"], account["oauthAccessToken"])); token != "" {
+		return token, nil
+	}
+	refreshToken := strings.TrimSpace(firstNonEmptyString(
+		account["imapRefreshToken"],
+		account["oauthRefreshToken"],
+		account["refreshToken"],
+		account["graphRefreshToken"],
+		account["outlookRefreshToken"],
+	))
+	clientID := strings.TrimSpace(firstNonEmptyString(
+		account["imapClientId"],
+		account["oauthClientId"],
+		account["clientId"],
+		account["graphClientId"],
+		account["outlookClientId"],
+	))
+	if refreshToken == "" || clientID == "" {
+		return "", fmt.Errorf("IMAP OAuth2 需要 refresh_token + client_id")
+	}
+	tenantID := strings.TrimSpace(firstNonEmptyString(account["imapTenantId"], account["oauthTenantId"], account["tenantId"], "common"))
+	tokenURL := strings.TrimSpace(firstNonEmptyString(account["imapTokenUrl"], account["oauthTokenUrl"], account["tokenUrl"], account["graphTokenUrl"], account["outlookTokenUrl"]))
+	if tokenURL == "" {
+		tokenURL = "https://login.microsoftonline.com/" + url.PathEscape(tenantID) + "/oauth2/v2.0/token"
+	}
+	scope := strings.TrimSpace(firstNonEmptyString(account["imapScope"], account["oauthScope"]))
+	scopes := []string{scope}
+	if scope != "" {
+		scopes = append(scopes, "")
+	}
+	return rpaDesignerOAuthRefreshAccessToken(
+		ctx,
+		"IMAP OAuth2",
+		account,
+		tokenURL,
+		clientID,
+		strings.TrimSpace(firstNonEmptyString(account["imapClientSecret"], account["oauthClientSecret"], account["clientSecret"])),
+		refreshToken,
+		scopes,
+	)
 }
 
 func (c *rpaDesignerIMAPClient) command(command string) ([]string, error) {

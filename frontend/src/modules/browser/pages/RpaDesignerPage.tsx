@@ -176,12 +176,21 @@ type EmailAccountDraft = {
   checkMethod: string
   imapHost: string
   imapPort: string
+  imapAccessToken: string
+  imapRefreshToken: string
+  imapClientId: string
+  imapClientSecret: string
+  imapTenantId: string
+  imapScope: string
+  imapTokenUrl: string
   receiveUrl: string
   graphAccessToken: string
   graphRefreshToken: string
   graphClientId: string
   graphClientSecret: string
   graphTenantId: string
+  graphScope: string
+  graphTokenUrl: string
   outlookAccessToken: string
   outlookRefreshToken: string
   outlookClientId: string
@@ -190,6 +199,7 @@ type EmailAccountDraft = {
   outlookBaseUrl: string
   outlookMessagesUrl: string
   outlookScope: string
+  outlookTokenUrl: string
   used: boolean
   usedAt: string
   testStatus: string
@@ -700,7 +710,7 @@ type SelectorRepairCandidate = {
   error: string
 }
 
-type ConfigFieldKind = 'text' | 'textarea' | 'number' | 'boolean' | 'select' | 'json' | 'parameters' | 'string-list' | 'object-list' | 'package-select' | 'code' | 'condition-builder' | 'variable-ref' | 'selector-action' | 'file-list' | 'key-recorder' | 'table-column' | 'insert-data-list' | 'expression' | 'folder-path' | 'dynamic-capture' | 'detail-merge' | 'data-mapping-list' | 'export-field-mappings' | 'export-field-order' | 'export-preview'
+type ConfigFieldKind = 'text' | 'textarea' | 'number' | 'boolean' | 'select' | 'json' | 'parameters' | 'string-list' | 'object-list' | 'package-select' | 'code' | 'condition-builder' | 'variable-ref' | 'selector-action' | 'file-list' | 'key-recorder' | 'table-column' | 'insert-data-list' | 'expression' | 'folder-path' | 'dynamic-capture' | 'detail-merge' | 'data-mapping-list' | 'export-field-mappings' | 'export-field-order' | 'export-preview' | 'email-address-mode'
 
 type ConfigFieldOption = {
   value: string
@@ -893,7 +903,7 @@ const emailCheckMethodOptions = [
   { value: 'api', label: 'API 查信' },
   { value: 'graph', label: 'Microsoft Graph 查信' },
   { value: 'outlook', label: 'Outlook REST 查信' },
-  { value: 'imap', label: 'IMAP 查信' },
+  { value: 'imap', label: 'IMAP OAuth2 / 密码查信' },
 ]
 const emailOutlookAddressModeOptions = [
   { value: 'account-email', label: '使用账号池原始邮箱' },
@@ -1496,7 +1506,7 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
       fields: [
         { key: 'poolStrategy', label: '账号池选择', kind: 'select', options: [{ value: 'random', label: '随机可用账号' }, { value: 'sequential', label: '顺序取账号' }], visible: configFieldsAll(configFieldVisibleEquals('mode', 'generate'), configFieldVisibleEquals('provider', 'outlook-pool')) },
         { key: 'accountEmail', label: '指定账号邮箱/ID', kind: 'text', placeholder: '留空按账号池选择策略取号', visible: configFieldsAll(configFieldVisibleEquals('mode', 'generate'), configFieldVisibleEquals('provider', 'outlook-pool')), hint: '可填写账号池中的邮箱、id 或 accountId；填写后优先使用该账号。' },
-        { key: 'outlookAddressMode', label: '邮箱生成方式', kind: 'select', options: emailOutlookAddressModeOptions, visible: configFieldsAll(configFieldVisibleEquals('mode', 'generate'), configFieldVisibleEquals('provider', 'outlook-pool')) },
+        { key: 'outlookAddressMode', label: '邮箱生成方式', kind: 'email-address-mode', options: emailOutlookAddressModeOptions, span: 'full', visible: configFieldsAll(configFieldVisibleEquals('mode', 'generate'), configFieldVisibleEquals('provider', 'outlook-pool')), hint: '原始邮箱直接使用账号地址；Plus 随机别名会生成“原邮箱+随机标记”的收件地址，验证码仍进入原邮箱。' },
         { key: 'aliasPrefix', label: '别名前缀', kind: 'text', placeholder: 'trace', visible: configFieldsAll(configFieldVisibleEquals('mode', 'generate'), configFieldVisibleEquals('provider', 'outlook-pool'), configFieldVisibleEquals('outlookAddressMode', 'plus-alias')) },
         { key: 'aliasRandomLength', label: '别名随机长度', kind: 'number', min: 1, max: 24, visible: configFieldsAll(configFieldVisibleEquals('mode', 'generate'), configFieldVisibleEquals('provider', 'outlook-pool'), configFieldVisibleEquals('outlookAddressMode', 'plus-alias')) },
         { key: 'localPartPrefix', label: '邮箱前缀', kind: 'text', placeholder: 'trace', visible: configFieldsAll(configFieldVisibleEquals('mode', 'generate'), configFieldVisibleNotEquals('provider', 'outlook-pool')) },
@@ -7750,6 +7760,7 @@ function DesignerCanvas({
           <NodeEditModal
             node={editingNode}
             definition={definition}
+            workflowId={workflow?.workflowId || ''}
             onClose={() => setEditingNodeId('')}
             onUpdateLabel={updateNodeLabel}
             onUpdateConfig={updateNodeConfig}
@@ -7959,6 +7970,7 @@ function CanvasMiniMap({
 function NodeEditModal({
   node,
   definition,
+  workflowId,
   onClose,
   onUpdateLabel,
   onUpdateConfig,
@@ -7968,6 +7980,7 @@ function NodeEditModal({
 }: {
   node: WorkflowNode | null
   definition: WorkflowDefinition
+  workflowId: string
   onClose: () => void
   onUpdateLabel: (nodeId: string, value: string) => void
   onUpdateConfig: (nodeId: string, key: string, value: unknown) => void
@@ -7980,7 +7993,7 @@ function NodeEditModal({
   const breakpoint = isNodeBreakpoint(node)
   const template = blockTemplateFor(node.type)
   const noteKey = node.type === 'note' ? 'note' : 'description'
-  const modalWidth = node.type === 'trigger' ? '860px' : '680px'
+  const modalWidth = node.type === 'email' ? '1040px' : node.type === 'trigger' ? '860px' : '680px'
   const skippedConfigKeys = node.type === 'trigger' ? ['disableBlock', 'debugBreakpoint', noteKey, ...triggerConfigKeys] : ['disableBlock', 'debugBreakpoint', noteKey]
 
   return (
@@ -8042,6 +8055,9 @@ function NodeEditModal({
         <div className="grid gap-3 md:grid-cols-2">
           <ConfigFields node={node} definition={definition} skipKeys={skippedConfigKeys} onChange={(key, value) => onUpdateConfig(node.id, key, value)} />
         </div>
+        {node.type === 'email' && configToText(node.config.provider || blockTemplateFor(node.type).defaultConfig.provider) === 'outlook-pool' ? (
+          <EmailNodeAccountPoolSettings workflowId={workflowId} />
+        ) : null}
       </div>
     </Modal>
   )
@@ -8889,7 +8905,7 @@ function ConfigFieldView({
 }) {
   const kind = field.kind || inferConfigFieldKind(field.key, value)
   const error = validateConfigField(field, value)
-  const className = field.span === 'full' || ['parameters', 'json', 'object-list', 'string-list', 'code', 'condition-builder', 'selector-action', 'file-list', 'insert-data-list', 'folder-path', 'dynamic-capture', 'detail-merge', 'data-mapping-list', 'export-field-mappings', 'export-field-order', 'export-preview'].includes(kind)
+  const className = field.span === 'full' || ['parameters', 'json', 'object-list', 'string-list', 'code', 'condition-builder', 'selector-action', 'file-list', 'insert-data-list', 'folder-path', 'dynamic-capture', 'detail-merge', 'data-mapping-list', 'export-field-mappings', 'export-field-order', 'export-preview', 'email-address-mode'].includes(kind)
     ? 'md:col-span-2'
     : undefined
 
@@ -8952,6 +8968,33 @@ function renderConfigControl({
         options={options.length > 0 ? displayOptions(options) : [{ value: valueText, label: displayText(valueText || '-') }]}
         error={hasError}
       />
+    )
+  }
+
+  if (kind === 'email-address-mode') {
+    const options = field.options || emailOutlookAddressModeOptions
+    const selected = configToText(value || options[0]?.value || 'account-email')
+    return (
+      <div className="grid gap-2 sm:grid-cols-2">
+        {options.map(option => (
+          <button
+            key={option.value}
+            type="button"
+            className={[
+              'min-h-16 rounded-md border px-3 py-2 text-left transition-colors',
+              selected === option.value
+                ? 'border-[var(--color-accent)] bg-[var(--color-accent-muted)] text-[var(--color-accent)]'
+                : 'border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)] hover:border-[var(--color-accent)]/50',
+            ].join(' ')}
+            onClick={() => onChange(field.key, option.value)}
+          >
+            <span className="block text-xs font-semibold">{displayText(option.label)}</span>
+            <span className="mt-1 block text-[11px] leading-4 text-[var(--color-text-muted)]">
+              {option.value === 'plus-alias' ? '每次生成新的 +alias 地址，邮件仍由原账号接收。' : '从未使用账号组选择一个原始邮箱地址。'}
+            </span>
+          </button>
+        ))}
+      </div>
     )
   }
 
@@ -15217,10 +15260,6 @@ function SettingsPanel({
       toast.error('请选择下载保存目录')
       return
     }
-    if (!isValidJSONText(settings.emailAccountPoolJson)) {
-      toast.error('Hotmail / Outlook 账号池 JSON 格式不正确')
-      return
-    }
     if (!isValidJSONText(settings.cloudflareTempEmailJson)) {
       toast.error('Cloudflare Temp Email API JSON 格式不正确')
       return
@@ -15318,18 +15357,15 @@ function SettingsPanel({
       <div className="rounded-lg border border-[var(--color-border-muted)]">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-border-muted)] px-4 py-3">
           <div>
-            <div className="text-sm font-semibold text-[var(--color-text-primary)]">邮箱服务设置</div>
-            <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">邮箱节点会优先读取这里的账号池和 API 配置；节点里填写的 URL / Headers 可覆盖这里的默认值。</div>
+            <div className="text-sm font-semibold text-[var(--color-text-primary)]">临时邮箱与自定义 API</div>
+            <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">配置 Cloudflare Temp Email 和自定义邮箱 API 的工作流默认参数。</div>
           </div>
           <Button size="sm" onClick={saveSettings} loading={saving || loading}>
             {saving || loading ? null : <Save className="h-3.5 w-3.5" />}
             保存设置
           </Button>
         </div>
-        <div className="grid gap-4 p-4 lg:grid-cols-2">
-          <FormItem label="Hotmail / Outlook 账号池" hint="可添加账号、批量导入，并测试 API 网关、Graph、Outlook REST 或 IMAP 查信是否可用。">
-            <EmailAccountPoolEditor value={settings.emailAccountPoolJson} onChange={value => updateSetting('emailAccountPoolJson', value)} />
-          </FormItem>
+        <div className="p-4">
           <FormItem label="Cloudflare Temp Email / 自定义 API JSON" hint="Cloudflare 预设会自动调用 /admin/new_address、/admin/mails 和邮件详情；自定义服务仍可配置 createUrl、receiveUrl、headers、JSON 路径。">
             <div className="mb-2 flex flex-wrap items-center gap-2">
               <Button type="button" size="sm" variant="secondary" onClick={() => updateSetting('cloudflareTempEmailJson', cloudflareTempEmailPresetJson)}>
@@ -15392,6 +15428,74 @@ function EmailServiceConfigTester({ value }: { value: string }) {
   )
 }
 
+function EmailNodeAccountPoolSettings({ workflowId }: { workflowId: string }) {
+  const [settings, setSettings] = useState<DesignerSettingsForm>(designerSettingsDefaults)
+  const [loading, setLoading] = useState(false)
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    if (!workflowId) {
+      setSettings(designerSettingsDefaults)
+      return
+    }
+    let cancelled = false
+    setLoading(true)
+    void getRpaDesignerSettings(workflowId)
+      .then(result => {
+        if (!cancelled) setSettings(normalizeDesignerSettingsForm(result.settings))
+      })
+      .catch(error => {
+        if (!cancelled) toast.error(errorToMessage(error, '加载 Hotmail / Outlook 账号池失败'))
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [workflowId])
+
+  async function savePool() {
+    if (!workflowId || !isValidJSONText(settings.emailAccountPoolJson)) {
+      toast.error('Hotmail / Outlook 账号池 JSON 格式不正确')
+      return
+    }
+    setSaving(true)
+    try {
+      const result = await saveRpaDesignerSettings(workflowId, settings)
+      setSettings(normalizeDesignerSettingsForm(result.settings))
+      toast.success('Hotmail / Outlook 账号池已保存')
+    } catch (error) {
+      toast.error(errorToMessage(error, '保存 Hotmail / Outlook 账号池失败'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <section className="rounded-lg border border-[var(--color-border-muted)] p-3">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div className="text-sm font-semibold text-[var(--color-text-primary)]">Hotmail / Outlook 账号池</div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">当前工作流共用此账号池，可直接批量导入、分组和检测可用性。</div>
+        </div>
+        <Button type="button" size="sm" onClick={() => void savePool()} loading={saving || loading} disabled={!workflowId}>
+          {saving || loading ? null : <Save className="h-3.5 w-3.5" />}
+          保存账号池
+        </Button>
+      </div>
+      {loading ? (
+        <div className="rounded-md border border-dashed border-[var(--color-border-muted)] px-3 py-8 text-center text-xs text-[var(--color-text-muted)]">正在加载账号池...</div>
+      ) : (
+        <EmailAccountPoolEditor
+          value={settings.emailAccountPoolJson}
+          onChange={emailAccountPoolJson => setSettings(current => ({ ...current, emailAccountPoolJson }))}
+        />
+      )}
+    </section>
+  )
+}
+
 function EmailAccountPoolEditor({
   value,
   onChange,
@@ -15407,6 +15511,8 @@ function EmailAccountPoolEditor({
     return { unused, used, disabled }
   }, [accounts])
   const [batchText, setBatchText] = useState('')
+  const [batchOpen, setBatchOpen] = useState(false)
+  const [groupFilter, setGroupFilter] = useState<'all' | 'unused' | 'used' | 'disabled'>('all')
   const [checkMessage, setCheckMessage] = useState('')
   const [testing, setTesting] = useState(false)
 
@@ -15431,12 +15537,21 @@ function EmailAccountPoolEditor({
         checkMethod: 'auto',
         imapHost: 'outlook.office365.com',
         imapPort: '993',
+        imapAccessToken: '',
+        imapRefreshToken: '',
+        imapClientId: '',
+        imapClientSecret: '',
+        imapTenantId: 'common',
+        imapScope: '',
+        imapTokenUrl: '',
         receiveUrl: '',
         graphAccessToken: '',
         graphRefreshToken: '',
         graphClientId: '',
         graphClientSecret: '',
         graphTenantId: 'common',
+        graphScope: '',
+        graphTokenUrl: '',
         outlookAccessToken: '',
         outlookRefreshToken: '',
         outlookClientId: '',
@@ -15445,6 +15560,7 @@ function EmailAccountPoolEditor({
         outlookBaseUrl: '',
         outlookMessagesUrl: '',
         outlookScope: '',
+        outlookTokenUrl: '',
         used: false,
         usedAt: '',
         testStatus: '',
@@ -15463,11 +15579,12 @@ function EmailAccountPoolEditor({
       .map((line, index) => parseEmailAccountImportLine(line, index))
       .filter((account): account is EmailAccountDraft => Boolean(account?.email && looksLikeEmailAddress(account.email)))
     if (imported.length === 0) {
-      setCheckMessage('没有识别到可导入账号；支持 email----password、email----password----clientId----refreshToken、email,password、email password。')
+      setCheckMessage('没有识别到可导入账号；支持“邮箱----密码----client_id----refresh_token”和“邮箱----密码----refresh_token----client_id”。')
       return
     }
     commit([...accounts, ...imported])
     setBatchText('')
+    setBatchOpen(false)
     setCheckMessage(`已导入 ${imported.length} 个账号`)
   }
 
@@ -15484,7 +15601,8 @@ function EmailAccountPoolEditor({
     const invalid = enabledAccounts.filter(account => {
       const hasGraphAuth = Boolean(account.graphAccessToken || (account.graphRefreshToken && account.graphClientId))
       const hasOutlookAuth = Boolean(account.outlookAccessToken || (account.outlookRefreshToken && account.outlookClientId))
-      return !account.email.includes('@') || (!account.password && !account.appPassword && !account.receiveUrl && !hasGraphAuth && !hasOutlookAuth)
+      const hasIMAPOAuth = Boolean(account.imapAccessToken || (account.imapRefreshToken && account.imapClientId))
+      return !account.email.includes('@') || (!account.password && !account.appPassword && !account.receiveUrl && !hasIMAPOAuth && !hasGraphAuth && !hasOutlookAuth)
     })
     if (invalid.length > 0) {
       setCheckMessage(`${invalid.length} 个账号缺少邮箱格式或密码/API/Graph/Outlook REST 授权信息`)
@@ -15532,40 +15650,77 @@ function EmailAccountPoolEditor({
           <Plus className="h-3.5 w-3.5" />
           添加账号
         </Button>
+        <Button type="button" size="sm" variant="secondary" onClick={() => setBatchOpen(current => !current)}>
+          <UploadCloud className="h-3.5 w-3.5" />
+          批量导入
+        </Button>
         <Button type="button" size="sm" variant="ghost" onClick={() => void checkAccounts()} loading={testing}>
           {testing ? null : <CheckCircle2 className="h-3.5 w-3.5" />}
-          测试可用性
+          检测可用性
         </Button>
-        <Badge variant={accounts.length > 0 ? 'success' : 'warning'}>{accounts.length} 个账号</Badge>
-        <Badge variant={accountGroups.unused.length > 0 ? 'success' : 'warning'}>未使用 {accountGroups.unused.length}</Badge>
-        <Badge variant={accountGroups.used.length > 0 ? 'default' : 'warning'}>已使用 {accountGroups.used.length}</Badge>
-        <Badge variant={accountGroups.disabled.length > 0 ? 'warning' : 'default'}>禁用 {accountGroups.disabled.length}</Badge>
       </div>
 
-      <div className="max-h-80 space-y-2 overflow-auto pr-1">
+      {batchOpen ? (
+        <div className="space-y-2 rounded-md border border-[var(--color-accent)]/35 bg-[var(--color-accent-muted)]/35 p-3">
+          <div className="text-xs font-semibold text-[var(--color-text-primary)]">批量导入 Hotmail / Outlook 账号</div>
+          <Textarea
+            rows={5}
+            value={batchText}
+            onChange={event => setBatchText(event.target.value)}
+            placeholder={'支持两种格式，每行一个账号：\n邮箱----密码----client_id----refresh_token\n邮箱----密码----refresh_token----client_id'}
+          />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-[11px] text-[var(--color-text-muted)]">系统会按 UUID 格式自动识别 Client ID，导入后默认归入“未使用账号”。</div>
+            <div className="flex items-center gap-2">
+              <Button type="button" size="sm" variant="ghost" onClick={() => {
+                setBatchText('')
+                setBatchOpen(false)
+              }}>取消</Button>
+              <Button type="button" size="sm" variant="secondary" onClick={importBatch} disabled={!batchText.trim()}>
+                <UploadCloud className="h-3.5 w-3.5" />
+                确认导入
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      <div className="flex flex-wrap items-center gap-1 rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-1">
+        {([
+          ['all', `全部 ${accounts.length}`],
+          ['unused', `未使用 ${accountGroups.unused.length}`],
+          ['used', `已使用 ${accountGroups.used.length}`],
+          ['disabled', `禁用 ${accountGroups.disabled.length}`],
+        ] as const).map(([value, label]) => (
+          <Button
+            key={value}
+            type="button"
+            size="sm"
+            variant={groupFilter === value ? 'secondary' : 'ghost'}
+            className="h-7"
+            onClick={() => setGroupFilter(value)}
+          >
+            {label}
+          </Button>
+        ))}
+      </div>
+
+      <div className="max-h-[420px] space-y-2 overflow-auto pr-1">
         {accounts.length === 0 ? (
           <div className="rounded-md border border-dashed border-[var(--color-border-muted)] px-3 py-6 text-center text-xs text-[var(--color-text-muted)]">暂无账号，可添加单个账号或批量导入。</div>
         ) : (
           <>
-            <EmailAccountGroup title="未使用账号" emptyText="没有未使用账号" items={accountGroups.unused}>
+            {groupFilter === 'all' || groupFilter === 'unused' ? <EmailAccountGroup title="未使用账号" emptyText="没有未使用账号" items={accountGroups.unused}>
               {({ account, index }) => <EmailAccountCard key={`${account.id || account.email || index}-${index}`} account={account} index={index} accounts={accounts} updateAccount={updateAccount} commit={commit} />}
-            </EmailAccountGroup>
-            <EmailAccountGroup title="已使用账号" emptyText="没有已使用账号" items={accountGroups.used}>
+            </EmailAccountGroup> : null}
+            {groupFilter === 'all' || groupFilter === 'used' ? <EmailAccountGroup title="已使用账号" emptyText="没有已使用账号" items={accountGroups.used}>
               {({ account, index }) => <EmailAccountCard key={`${account.id || account.email || index}-${index}`} account={account} index={index} accounts={accounts} updateAccount={updateAccount} commit={commit} />}
-            </EmailAccountGroup>
-            <EmailAccountGroup title="禁用账号" emptyText="没有禁用账号" items={accountGroups.disabled}>
+            </EmailAccountGroup> : null}
+            {groupFilter === 'all' || groupFilter === 'disabled' ? <EmailAccountGroup title="禁用账号" emptyText="没有禁用账号" items={accountGroups.disabled}>
               {({ account, index }) => <EmailAccountCard key={`${account.id || account.email || index}-${index}`} account={account} index={index} accounts={accounts} updateAccount={updateAccount} commit={commit} />}
-            </EmailAccountGroup>
+            </EmailAccountGroup> : null}
           </>
         )}
-      </div>
-
-      <div className="grid gap-2 md:grid-cols-[minmax(0,1fr)_96px]">
-        <Textarea rows={3} value={batchText} onChange={event => setBatchText(event.target.value)} placeholder="批量导入：email----password 或 email----password----clientId----refreshToken；如第五段为 outlook 则写入 Outlook REST。也支持 email,password / email password" />
-        <Button type="button" size="sm" variant="secondary" className="h-full min-h-20" onClick={importBatch}>
-          <UploadCloud className="h-3.5 w-3.5" />
-          批量导入
-        </Button>
       </div>
 
       {checkMessage ? <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs text-[var(--color-text-muted)]">{checkMessage}</div> : null}
@@ -15614,7 +15769,15 @@ function EmailAccountCard({
   const testStatus = account.testStatus || ''
   const testVariant = testStatus === 'ok' ? 'success' : testStatus === 'failed' ? 'warning' : 'default'
   return (
-    <div className="grid gap-2 rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-2 md:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)_minmax(0,1fr)_72px]">
+    <details className="group rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)]">
+      <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 px-3 py-2 marker:content-none">
+        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)] transition-transform group-open:rotate-90" />
+        <Badge variant={account.enabled ? (account.used ? 'default' : 'success') : 'warning'}>{account.enabled ? (account.used ? '已使用' : '未使用') : '禁用'}</Badge>
+        <span className="min-w-0 flex-1 truncate text-xs font-medium text-[var(--color-text-primary)]">{account.email || '未填写邮箱地址'}</span>
+        {testStatus ? <Badge variant={testVariant}>{testStatus === 'ok' ? `检测可用 · ${account.testMethod || account.checkMethod}` : '检测失败'}</Badge> : null}
+        <span className="text-[11px] text-[var(--color-text-muted)]">展开编辑</span>
+      </summary>
+      <div className="grid gap-2 border-t border-[var(--color-border-muted)] p-2 md:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)_minmax(0,1fr)_72px]">
       <div className="md:col-span-4 flex flex-wrap items-center gap-2">
         <Badge variant={account.enabled ? (account.used ? 'default' : 'success') : 'warning'}>{account.enabled ? (account.used ? '已使用' : '未使用') : '禁用'}</Badge>
         {testStatus ? <Badge variant={testVariant}>{testStatus === 'ok' ? '检测可用' : '检测失败'}</Badge> : null}
@@ -15636,6 +15799,20 @@ function EmailAccountCard({
         <Select value={account.enabled ? 'true' : 'false'} onChange={event => updateAccount(index, { enabled: event.target.value === 'true' })} options={[{ value: 'true', label: '启用' }, { value: 'false', label: '禁用' }]} />
         <Select value={account.used ? 'true' : 'false'} onChange={event => updateAccount(index, { used: event.target.value === 'true', usedAt: event.target.value === 'true' ? new Date().toISOString() : '' })} options={[{ value: 'false', label: '未使用' }, { value: 'true', label: '已使用' }]} />
       </div>
+      <div className="md:col-span-4 text-[11px] font-medium text-[var(--color-text-muted)]">IMAP OAuth2（四段账号优先使用）</div>
+      <div className="grid gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <Input value={account.imapClientId} onChange={event => updateAccount(index, { imapClientId: event.target.value })} placeholder="IMAP OAuth Client ID" />
+        <Input value={account.imapRefreshToken} onChange={event => updateAccount(index, { imapRefreshToken: event.target.value })} placeholder="IMAP OAuth Refresh Token" type="password" />
+      </div>
+      <div className="grid gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_120px]">
+        <Input value={account.imapAccessToken} onChange={event => updateAccount(index, { imapAccessToken: event.target.value })} placeholder="IMAP OAuth Access Token（可选）" type="password" />
+        <Input value={account.imapClientSecret} onChange={event => updateAccount(index, { imapClientSecret: event.target.value })} placeholder="Client Secret（公开客户端留空）" type="password" />
+        <Input value={account.imapTenantId} onChange={event => updateAccount(index, { imapTenantId: event.target.value })} placeholder="common" />
+      </div>
+      <div className="grid gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <Input value={account.imapScope} onChange={event => updateAccount(index, { imapScope: event.target.value })} placeholder="IMAP OAuth Scope（可选，导入账号建议留空沿用原授权）" />
+        <Input value={account.imapTokenUrl} onChange={event => updateAccount(index, { imapTokenUrl: event.target.value })} placeholder="IMAP OAuth Token URL（可选）" />
+      </div>
       <div className="md:col-span-4 text-[11px] font-medium text-[var(--color-text-muted)]">Microsoft Graph</div>
       <div className="grid gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <Input value={account.graphAccessToken} onChange={event => updateAccount(index, { graphAccessToken: event.target.value })} placeholder="Graph Access Token（可选）" type="password" />
@@ -15645,6 +15822,10 @@ function EmailAccountCard({
         <Input value={account.graphClientId} onChange={event => updateAccount(index, { graphClientId: event.target.value })} placeholder="Graph Client ID" />
         <Input value={account.graphClientSecret} onChange={event => updateAccount(index, { graphClientSecret: event.target.value })} placeholder="Graph Client Secret（可选）" type="password" />
         <Input value={account.graphTenantId} onChange={event => updateAccount(index, { graphTenantId: event.target.value })} placeholder="common" />
+      </div>
+      <div className="grid gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <Input value={account.graphScope} onChange={event => updateAccount(index, { graphScope: event.target.value })} placeholder="Graph Scope（可选，批量导入账号建议留空）" />
+        <Input value={account.graphTokenUrl} onChange={event => updateAccount(index, { graphTokenUrl: event.target.value })} placeholder="Graph Token URL（可选）" />
       </div>
       <div className="md:col-span-4 text-[11px] font-medium text-[var(--color-text-muted)]">Outlook REST</div>
       <div className="grid gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
@@ -15662,6 +15843,7 @@ function EmailAccountCard({
       </div>
       <div className="grid gap-2 md:col-span-4">
         <Input value={account.outlookScope} onChange={event => updateAccount(index, { outlookScope: event.target.value })} placeholder="Outlook Token Scope（可选；留空兼容 GuJumpgate Outlook transport）" />
+        <Input value={account.outlookTokenUrl} onChange={event => updateAccount(index, { outlookTokenUrl: event.target.value })} placeholder="Outlook Token URL（可选）" />
       </div>
       {account.testMessage ? <div className="md:col-span-4 rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-2 py-1 text-[11px] text-[var(--color-text-muted)]">{account.testMessage}</div> : null}
       <div className="md:col-span-4 flex flex-wrap items-center gap-2">
@@ -15669,7 +15851,8 @@ function EmailAccountCard({
         <Button type="button" size="sm" variant="ghost" onClick={() => updateAccount(index, { used: true, usedAt: account.usedAt || new Date().toISOString() })}>标记已使用</Button>
         <Button type="button" size="sm" variant="ghost" onClick={() => updateAccount(index, { testStatus: '', testMessage: '', testMethod: '', testedAt: '' })}>清除检测状态</Button>
       </div>
-    </div>
+      </div>
+    </details>
   )
 }
 
@@ -15682,9 +15865,13 @@ function parseEmailAccountImportLine(line: string, index: number): EmailAccountD
   const email = parts[0] || ''
   if (!looksLikeEmailAddress(email)) return null
   const password = parts[1] || ''
-  const clientId = parts[2] || ''
-  const refreshToken = parts[3] || ''
-  const checkMethod = normalizeEmailCheckMethod(parts[4])
+  const third = parts[2] || ''
+  const fourth = parts[3] || ''
+  const clientId = looksLikeMicrosoftClientID(fourth) && !looksLikeMicrosoftClientID(third) ? fourth : third
+  const refreshToken = clientId === fourth ? third : fourth
+  const requestedCheckMethod = normalizeEmailCheckMethod(parts[4])
+  const checkMethod = requestedCheckMethod === 'auto' && isKnownOutlookIMAPClientID(clientId) ? 'imap' : requestedCheckMethod
+  const useIMAPOAuth = checkMethod === 'imap'
   const useOutlookREST = checkMethod === 'outlook'
   return {
     id: `mail-import-${Date.now()}-${index}`,
@@ -15695,12 +15882,21 @@ function parseEmailAccountImportLine(line: string, index: number): EmailAccountD
     checkMethod,
     imapHost: 'outlook.office365.com',
     imapPort: '993',
+    imapAccessToken: '',
+    imapRefreshToken: useIMAPOAuth ? refreshToken : '',
+    imapClientId: useIMAPOAuth ? clientId : '',
+    imapClientSecret: '',
+    imapTenantId: 'common',
+    imapScope: '',
+    imapTokenUrl: '',
     receiveUrl: '',
     graphAccessToken: '',
-    graphRefreshToken: useOutlookREST ? '' : refreshToken,
-    graphClientId: useOutlookREST ? '' : clientId,
+    graphRefreshToken: useOutlookREST || useIMAPOAuth ? '' : refreshToken,
+    graphClientId: useOutlookREST || useIMAPOAuth ? '' : clientId,
     graphClientSecret: '',
     graphTenantId: 'common',
+    graphScope: '',
+    graphTokenUrl: '',
     outlookAccessToken: '',
     outlookRefreshToken: useOutlookREST ? refreshToken : '',
     outlookClientId: useOutlookREST ? clientId : '',
@@ -15709,6 +15905,7 @@ function parseEmailAccountImportLine(line: string, index: number): EmailAccountD
     outlookBaseUrl: '',
     outlookMessagesUrl: '',
     outlookScope: '',
+    outlookTokenUrl: '',
     used: false,
     usedAt: '',
     testStatus: '',
@@ -15716,6 +15913,17 @@ function parseEmailAccountImportLine(line: string, index: number): EmailAccountD
     testMethod: '',
     testedAt: '',
   }
+}
+
+function looksLikeMicrosoftClientID(value: string): boolean {
+  return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value.trim())
+}
+
+function isKnownOutlookIMAPClientID(value: string): boolean {
+  return [
+    '9e5f94bc-e8a4-4e73-b8be-63364c29d753',
+    '08162f7c-0fd2-4200-a84a-f25a4db0b584',
+  ].includes(value.trim().toLowerCase())
 }
 
 function normalizeEmailCheckMethod(value: unknown): string {
@@ -21468,12 +21676,17 @@ function parseEmailAccountPool(value: string): EmailAccountDraft[] {
     return parsed.map((item, index) => {
       const record = item && typeof item === 'object' ? item as Record<string, unknown> : {}
       const email = stringFromUnknown(record.email) || stringFromUnknown(record.address) || stringFromUnknown(record.username)
-      const checkMethod = normalizeEmailCheckMethod(stringFromUnknown(record.checkMethod) || stringFromUnknown(record.mailCheckMethod) || stringFromUnknown(record.receiveMethodType))
       const genericAccessToken = stringFromUnknown(record.accessToken) || stringFromUnknown(record.token)
       const genericRefreshToken = stringFromUnknown(record.refreshToken)
       const genericClientId = stringFromUnknown(record.clientId)
       const genericClientSecret = stringFromUnknown(record.clientSecret)
       const genericTenantId = stringFromUnknown(record.tenantId)
+      const parsedCheckMethod = normalizeEmailCheckMethod(stringFromUnknown(record.checkMethod) || stringFromUnknown(record.mailCheckMethod) || stringFromUnknown(record.receiveMethodType))
+      const inferredClientId = genericClientId || stringFromUnknown(record.imapClientId) || stringFromUnknown(record.graphClientId) || stringFromUnknown(record.outlookClientId)
+      const migrateGraphToIMAP = parsedCheckMethod === 'auto' && isKnownOutlookIMAPClientID(inferredClientId)
+      const checkMethod = migrateGraphToIMAP ? 'imap' : parsedCheckMethod
+      const migratedRefreshToken = migrateGraphToIMAP ? stringFromUnknown(record.graphRefreshToken) : ''
+      const migratedAccessToken = migrateGraphToIMAP ? stringFromUnknown(record.graphAccessToken) : ''
       const statusText = stringFromUnknown(record.status || record.usageStatus || record.useStatus).toLowerCase()
       const used = configToBool(record.used) || configToBool(record.isUsed) || ['used', 'completed', '已使用'].includes(statusText)
       return {
@@ -21486,12 +21699,21 @@ function parseEmailAccountPool(value: string): EmailAccountDraft[] {
         checkMethod,
         imapHost: stringFromUnknown(record.imapHost) || 'outlook.office365.com',
         imapPort: stringFromUnknown(record.imapPort) || '993',
+        imapAccessToken: stringFromUnknown(record.imapAccessToken) || stringFromUnknown(record.oauthAccessToken) || migratedAccessToken || (checkMethod === 'imap' ? genericAccessToken : ''),
+        imapRefreshToken: stringFromUnknown(record.imapRefreshToken) || stringFromUnknown(record.oauthRefreshToken) || migratedRefreshToken || (checkMethod === 'imap' ? genericRefreshToken : ''),
+        imapClientId: stringFromUnknown(record.imapClientId) || stringFromUnknown(record.oauthClientId) || (migrateGraphToIMAP ? stringFromUnknown(record.graphClientId) : '') || (checkMethod === 'imap' ? genericClientId : ''),
+        imapClientSecret: stringFromUnknown(record.imapClientSecret) || stringFromUnknown(record.oauthClientSecret) || (migrateGraphToIMAP ? stringFromUnknown(record.graphClientSecret) : '') || (checkMethod === 'imap' ? genericClientSecret : ''),
+        imapTenantId: stringFromUnknown(record.imapTenantId) || stringFromUnknown(record.oauthTenantId) || (migrateGraphToIMAP ? stringFromUnknown(record.graphTenantId) : '') || (checkMethod === 'imap' ? genericTenantId : '') || 'common',
+        imapScope: stringFromUnknown(record.imapScope) || stringFromUnknown(record.oauthScope),
+        imapTokenUrl: stringFromUnknown(record.imapTokenUrl) || stringFromUnknown(record.oauthTokenUrl) || (migrateGraphToIMAP ? stringFromUnknown(record.graphTokenUrl) : '') || (checkMethod === 'imap' ? stringFromUnknown(record.tokenUrl) : ''),
         receiveUrl: stringFromUnknown(record.receiveUrl) || stringFromUnknown(record.receiveApiUrl),
-        graphAccessToken: stringFromUnknown(record.graphAccessToken) || (checkMethod !== 'outlook' ? genericAccessToken : ''),
-        graphRefreshToken: stringFromUnknown(record.graphRefreshToken) || (checkMethod !== 'outlook' ? genericRefreshToken : ''),
-        graphClientId: stringFromUnknown(record.graphClientId) || (checkMethod !== 'outlook' ? genericClientId : ''),
-        graphClientSecret: stringFromUnknown(record.graphClientSecret) || (checkMethod !== 'outlook' ? genericClientSecret : ''),
-        graphTenantId: stringFromUnknown(record.graphTenantId) || (checkMethod !== 'outlook' ? genericTenantId : '') || 'common',
+        graphAccessToken: migrateGraphToIMAP ? '' : stringFromUnknown(record.graphAccessToken) || (checkMethod !== 'outlook' && checkMethod !== 'imap' ? genericAccessToken : ''),
+        graphRefreshToken: migrateGraphToIMAP ? '' : stringFromUnknown(record.graphRefreshToken) || (checkMethod !== 'outlook' && checkMethod !== 'imap' ? genericRefreshToken : ''),
+        graphClientId: migrateGraphToIMAP ? '' : stringFromUnknown(record.graphClientId) || (checkMethod !== 'outlook' && checkMethod !== 'imap' ? genericClientId : ''),
+        graphClientSecret: stringFromUnknown(record.graphClientSecret) || (checkMethod !== 'outlook' && checkMethod !== 'imap' ? genericClientSecret : ''),
+        graphTenantId: stringFromUnknown(record.graphTenantId) || (checkMethod !== 'outlook' && checkMethod !== 'imap' ? genericTenantId : '') || 'common',
+        graphScope: stringFromUnknown(record.graphScope) || stringFromUnknown(record.graphTokenScope),
+        graphTokenUrl: stringFromUnknown(record.graphTokenUrl) || (checkMethod !== 'outlook' ? stringFromUnknown(record.tokenUrl) : ''),
         outlookAccessToken: stringFromUnknown(record.outlookAccessToken) || stringFromUnknown(record.outlookToken) || (checkMethod === 'outlook' ? genericAccessToken : ''),
         outlookRefreshToken: stringFromUnknown(record.outlookRefreshToken) || (checkMethod === 'outlook' ? genericRefreshToken : ''),
         outlookClientId: stringFromUnknown(record.outlookClientId) || (checkMethod === 'outlook' ? genericClientId : ''),
@@ -21500,6 +21722,7 @@ function parseEmailAccountPool(value: string): EmailAccountDraft[] {
         outlookBaseUrl: stringFromUnknown(record.outlookBaseUrl) || stringFromUnknown(record.outlookApiBaseUrl),
         outlookMessagesUrl: stringFromUnknown(record.outlookMessagesUrl) || stringFromUnknown(record.messagesUrl),
         outlookScope: stringFromUnknown(record.outlookScope) || stringFromUnknown(record.outlookTokenScope),
+        outlookTokenUrl: stringFromUnknown(record.outlookTokenUrl) || (checkMethod === 'outlook' ? stringFromUnknown(record.tokenUrl) : ''),
         used,
         usedAt: stringFromUnknown(record.usedAt) || stringFromUnknown(record.completedAt),
         testStatus: stringFromUnknown(record.testStatus),

@@ -40,17 +40,23 @@ GuJumpgate-v0.2.0 邮箱服务参考已确认位于 `C:\Users\Lemon\Downloads\Gu
 - 接收验证码默认会使用邮箱会话的生成时间作为邮件时间基线，只提取生成邮箱之后到达的邮件，避免 Hotmail / Outlook 账号池复用邮箱时误拿旧验证码；节点可通过“允许旧邮件验证码”关闭该过滤，也可调整“时间过滤缓冲毫秒”。
 - Cloudflare Temp Email 模式在节点面板中直接提供 `baseUrl`、`adminAuth`、`customAuth`、随机子域名、查询模式、邮件读取数量、详情兜底和读后删除；自定义 API 模式才显示 `createUrl/receiveUrl`。
 
-### Designer 设置
+### 邮箱节点内账号池管理
 
-- RPA 设计工作台“设置”中新增“邮箱服务设置”。
 - Hotmail / Outlook 账号池支持：
   - 添加账号。
   - 删除账号。
-  - 批量导入账号，支持 `email----password`、`email----password----clientId----refreshToken`、`email----password----clientId----refreshToken----outlook`、`email,password`、`email password`；会自动跳过 GuJumpgate 风格表头 `账号----密码----ID----Token`，四段式默认写入 Microsoft Graph refresh token 查信所需字段，第五段为 `outlook` 时写入 Outlook REST refresh token 查信字段。
+  - 批量导入账号支持 `email----password----clientId----refreshToken` 和 `email----password----refreshToken----clientId` 两种四段顺序；系统按 Client ID 的 UUID 结构自动判断第三、第四段，不要求用户手工选择格式。
+  - Thunderbird 公共 OAuth Client ID `9e5f94bc-e8a4-4e73-b8be-63364c29d753` 及其旧版 Client ID 会自动识别为 IMAP OAuth2，不再错误写入 Microsoft Graph 查信配置。
   - 批量导入会过滤中文/英文表头、BOM 和非邮箱行，避免把 `账号----密码----ID----Token` 或 `email----password----clientId----refreshToken` 这类表头误导入账号池。
-  - 真实可用性测试：可测试 `receiveUrl` API 网关、Microsoft Graph、Outlook REST、IMAP TLS 登录并访问 INBOX。
+  - 账号池管理提供“全部、未使用、已使用、禁用”分组筛选；账号详情默认折叠，批量导入和检测可用性始终位于账号列表上方。
+  - 真实可用性检测：可测试 `receiveUrl` API 网关、Microsoft Graph、Outlook REST、IMAP 密码登录以及 IMAP OAuth2 `XOAUTH2` 登录并访问 INBOX。
+  - 邮箱节点双击编辑并选择 Hotmail / Outlook 服务后，可直接使用与 Designer 设置共用的账号池管理器，完成批量导入、分组、检测和保存，不需要离开节点编辑弹窗。
   - 账号池 `receiveUrl` 测试会渲染 `{{email}}` 和 `{{sessionId}}`，其中 `sessionId` 默认取账号 `sessionId/accountId/id/email`，与真实 API 查信模板行为一致。
-  - 保存 `email`、`password/appPassword`、`enabled`、`checkMethod`、`imapHost`、`imapPort`、`receiveUrl`、Graph token / client、Outlook REST token / client、Outlook API Base URL / Messages URL 覆盖配置。
+  - 保存 `email`、`password/appPassword`、`enabled`、`checkMethod`、`imapHost`、`imapPort`、IMAP OAuth token/client/tenant/scope/token URL、`receiveUrl`、Graph token/client、Outlook REST token/client、Outlook API Base URL/Messages URL 覆盖配置。
+
+### Designer 设置
+
+- Designer“设置”页不展示 Hotmail / Outlook 账号池；账号池只在邮箱节点编辑弹框选择 `Hotmail / Outlook 账号池` 后出现。
 - Cloudflare Temp Email / 自定义 API 支持 JSON 配置：
   - Cloudflare Temp Email 预设：
     - `preset: cloudflare-temp-email`
@@ -127,20 +133,23 @@ GuJumpgate-v0.2.0 邮箱服务参考已确认位于 `C:\Users\Lemon\Downloads\Gu
 - Hotmail / Outlook 账号池生成邮箱支持两种方式：
   - 使用账号池原始邮箱。
   - 生成 Outlook/Hotmail Plus 随机别名，例如 `base+trace-ab12cd34@outlook.com`；会话中保留原始 `accountEmail/mailboxEmail`，后续收码仍通过原始账号查信。
+- 邮箱节点编辑器会把两种生成方式并列显示；选择 Plus 随机别名后再显示别名前缀和随机长度，避免下拉框只露出“原始邮箱”造成只有一种生成方式的误解。
 - 使用 Plus 随机别名时，Graph/API/IMAP 收码会把本次生成的别名写入 `targetEmail`，如果邮件里有 `toRecipients`、`recipient`、`original_recipient` 或原始 `To/Cc/Bcc` 邮件头，会优先按目标别名过滤，避免同一邮箱账号收到多个注册流程验证码时串码。
 - `checkMethod=api` 时，收码可通过账号行或节点配置中的 `receiveUrl` API 网关完成。
 - `checkMethod=auto` 时，Runner 会按账号能力自动选择：
   - 账号行配置了 `receiveUrl`：走 API 网关。
+  - 账号行显式选择 IMAP、配置 IMAP OAuth token，或识别到 Thunderbird 公共 Client ID：走 IMAP OAuth2。
   - 账号行显式选择 `outlook`、`outlook-rest`、`microsoft-outlook` 或配置 Outlook REST 专用 token：走 Outlook REST。
   - 账号行配置了 Graph token / refresh token：走 Microsoft Graph。
   - Hotmail / Outlook 账号池未配置 API/Graph：走 IMAP。
 - Cloudflare Temp Email / 自定义 API 会强制走 API 收码路径；即使旧节点残留 `checkMethod=graph/outlook/imap`，Runner 也会兜底为 `api`，避免误去查 Outlook 账号池。
-- 设置页“测试可用性”与 Runner 使用同一优先级：显式选择优先；`auto` 下 API 网关优先，其次 Outlook REST、Graph，最后 IMAP。
+- 设置页“检测可用性”与 Runner 使用同一优先级：显式选择和上次检测成功方式优先；`auto` 会结合 API、IMAP OAuth2、Outlook REST、Graph 和密码 IMAP 能力选择真实可用方式。
 - 设置页“测试邮箱 API 服务”与 Runner 复用同一套 Cloudflare 创建邮箱逻辑，支持 `createPath/registerPath` 和 `createBody/registerBody`，避免设置页测试通过/节点运行失败的配置不一致。
 - `checkMethod=graph` 时，Runner 会通过 Microsoft Graph 读取 Inbox 最新邮件并提取验证码，支持 access token 或 refresh token 换取 access token。
 - `checkMethod=outlook` 时，Runner 会通过 `https://outlook.office.com/api/v2.0/me/mailfolders/INBOX/messages` 风格的 Outlook REST 接口读取最新邮件；可直接使用 access token，也可使用 refresh token + clientId 换取 access token，兼容 GuJumpgate 的 Outlook transport 思路。
 - Outlook REST 的 Base URL / Messages URL / token 在账号池中配置；邮箱节点选择 Outlook REST 查信时不再显示自定义 `receiveUrl` 字段，避免与 API 网关查信混用。
-- `checkMethod=imap` 时，Runner 会使用账号池中的 `imapHost`、`imapPort`、邮箱账号和 `password/appPassword` 登录 INBOX，抓取最近邮件并提取验证码。
+- `checkMethod=imap` 时，Runner 优先使用 `imapRefreshToken + imapClientId` 换取 access token，再通过 `AUTHENTICATE XOAUTH2` 登录；未配置 OAuth 凭据时才使用 `password/appPassword` 基础登录。
+- OAuth refresh token 换取 access token 时不再强制追加固定 Graph scope；scope 留空会沿用 refresh token 的原授权范围，显式配置 scope 失败时会兼容重试无 scope，并把令牌过期、Client ID 不匹配、scope 未授权等错误分类为中文提示。
 - IMAP/API/Graph/Outlook REST 共用验证码提取逻辑，已支持：
   - 按发件人过滤。
   - 按主题关键词过滤。
