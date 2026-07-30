@@ -913,6 +913,7 @@ const emailCloudflareLookupModeOptions = [
   { value: 'address', label: '按邮箱地址查询' },
   { value: 'registration-email', label: '按原始收件人匹配' },
 ]
+const defaultEmailCodeRegex = '(?i)(?:code|验证码|安全代码|verification|security|otp|pin|passcode)[^A-Za-z0-9]{0,40}([A-Za-z0-9]{2,12}(?:-[A-Za-z0-9]{2,12})?)|\\b([0-9]{4,8})\\b'
 const formValueSourceOptions = [
   { value: 'text', label: '手动输入文本' },
   { value: 'email-address', label: '邮箱节点生成的邮箱' },
@@ -1527,7 +1528,7 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
       fields: [
         { key: 'sender', label: '发件人邮箱', kind: 'text', placeholder: '留空接收最新邮件；多个用逗号/换行分隔', visible: configFieldVisibleEquals('mode', 'receive-code'), hint: '支持多个发件人过滤，命中任意一个即可。' },
         { key: 'subjectKeyword', label: '主题关键词', kind: 'text', placeholder: '验证码 / verification；多个用逗号/换行分隔', visible: configFieldVisibleEquals('mode', 'receive-code'), hint: '支持多个主题或正文关键词，命中任意一个即可。' },
-        { key: 'codeRegex', label: '验证码正则', kind: 'text', placeholder: '留空自动识别数字/字母验证码，例如 MZ5-FIJ', visible: configFieldVisibleEquals('mode', 'receive-code') },
+        { key: 'codeRegex', label: '验证码正则', kind: 'text', placeholder: defaultEmailCodeRegex, visible: configFieldVisibleEquals('mode', 'receive-code') },
         { key: 'timeoutMs', label: '等待超时毫秒', kind: 'number', min: 1000, visible: configFieldVisibleEquals('mode', 'receive-code') },
         { key: 'pollIntervalMs', label: '轮询间隔毫秒', kind: 'number', min: 500, visible: configFieldVisibleEquals('mode', 'receive-code') },
         { key: 'ignoreEmailTimeBaseline', label: '允许旧邮件验证码', kind: 'boolean', visible: configFieldVisibleEquals('mode', 'receive-code'), hint: '默认只使用生成邮箱节点时间之后的邮件；开启后不按时间过滤。' },
@@ -1945,7 +1946,7 @@ const automaBlockDefaults: Record<string, WorkflowNodeConfig> = {
   'blocks-group': { disableBlock: false, name: '', packageId: '', blocks: [] },
   'block-package': { disableBlock: false, name: '', packageId: '', blocks: [] },
   clipboard: { disableBlock: false, description: '', type: 'get', assignVariable: false, variableName: '', saveData: true, dataColumn: '', dataToCopy: '', copySource: 'text', sourceVariableName: '', sourceDataColumn: '', copySelectedText: false },
-  email: { disableBlock: false, description: '', mode: 'generate', provider: 'outlook-pool', checkMethod: 'auto', sessionKey: '', baseUrl: '', adminAuth: '', customAuth: '', poolStrategy: 'random', accountEmail: '', outlookAddressMode: 'account-email', aliasPrefix: 'trace', aliasRandomLength: 8, localPartPrefix: 'trace', domain: '', useRandomSubdomain: false, createPath: '/admin/new_address', createUrl: '', createMethod: 'POST', createHeaders: '{}', createBody: '{}', emailPath: 'email', sessionIdPath: 'sessionId', cloudflareTempEmailJson: designerSettingsDefaults.cloudflareTempEmailJson, emailApiJson: '{}', sender: '', subjectKeyword: '', codeRegex: '', timeoutMs: 120000, pollIntervalMs: 5000, ignoreEmailTimeBaseline: false, emailTimeBufferMs: 15000, receiveUrl: '', receiveMethod: 'GET', receiveHeaders: '{}', receiveBody: '{}', messagesPath: 'messages', codePath: '', lookupMode: 'address', mailLimit: 20, fetchDetails: true, detailLimit: 5, deleteAfterRead: false, emailVariableName: 'emailAddress', codeVariableName: 'emailCode' },
+  email: { disableBlock: false, description: '', mode: 'generate', provider: 'outlook-pool', checkMethod: 'auto', sessionKey: '', baseUrl: '', adminAuth: '', customAuth: '', poolStrategy: 'random', accountEmail: '', outlookAddressMode: 'account-email', aliasPrefix: 'trace', aliasRandomLength: 8, localPartPrefix: 'trace', domain: '', useRandomSubdomain: false, createPath: '/admin/new_address', createUrl: '', createMethod: 'POST', createHeaders: '{}', createBody: '{}', emailPath: 'email', sessionIdPath: 'sessionId', cloudflareTempEmailJson: designerSettingsDefaults.cloudflareTempEmailJson, emailApiJson: '{}', sender: '', subjectKeyword: '', codeRegex: defaultEmailCodeRegex, timeoutMs: 120000, pollIntervalMs: 5000, ignoreEmailTimeBaseline: false, emailTimeBufferMs: 15000, receiveUrl: '', receiveMethod: 'GET', receiveHeaders: '{}', receiveBody: '{}', messagesPath: 'messages', codePath: '', lookupMode: 'address', mailLimit: 20, fetchDetails: true, detailLimit: 5, deleteAfterRead: false, emailVariableName: 'emailAddress', codeVariableName: 'emailCode' },
   'wait-connections': { disableBlock: false, description: '', timeout: 10000, specificFlow: false, flowBlockId: '' },
   notification: { disableBlock: false, description: '', message: '', iconUrl: '', imageUrl: '', title: 'Hello world!' },
   note: { disableBlock: false, note: '', drawing: false, width: 280, height: 168, color: 'white', fontSize: 'regular' },
@@ -23547,6 +23548,12 @@ function normalizeNode(value: unknown): WorkflowNode | null {
 }
 
 function normalizeNodeConfigForType(type: RpaBlockType, config: WorkflowNodeConfig, rawConfig: WorkflowNodeConfig): WorkflowNodeConfig {
+  if (type === 'email') {
+    const codeRegex = configToText(rawConfig.codeRegex).trim()
+    if (!codeRegex || codeRegex === '\\b([0-9]{4,8})\\b') {
+      config = { ...config, codeRegex: defaultEmailCodeRegex }
+    }
+  }
   if (type !== 'element-scroll') return config
   const scrollStrategy = configToText(rawConfig.scrollStrategy || rawConfig.scrollMode).trim()
   const withStrategy = scrollStrategy

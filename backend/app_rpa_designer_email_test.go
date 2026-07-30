@@ -878,6 +878,27 @@ func TestRpaDesignerFormsExpressionAutoSplitsEmailCodeAcrossMultipleInputs(t *te
 	}
 }
 
+func TestRpaDesignerFormsNeedCDPFallbackOnlyWhenWriteBackDiffers(t *testing.T) {
+	config := map[string]any{
+		"type":       "text-field",
+		"value":      "9F7-D0D",
+		"clearValue": true,
+	}
+
+	if expected, needed := rpaDesignerFormsNeedCDPFallback(config, map[string]interface{}{"value": ""}); !needed || expected != "9F7-D0D" {
+		t.Fatalf("expected CDP fallback for an empty readback, got expected=%q needed=%v", expected, needed)
+	}
+	if _, needed := rpaDesignerFormsNeedCDPFallback(config, map[string]interface{}{"value": "9F7-D0D"}); needed {
+		t.Fatal("did not expect CDP fallback when the form value was written")
+	}
+	if _, needed := rpaDesignerFormsNeedCDPFallback(map[string]any{
+		"type":  "select",
+		"value": "9F7-D0D",
+	}, map[string]interface{}{"value": ""}); needed {
+		t.Fatal("did not expect text-entry fallback for a select control")
+	}
+}
+
 func TestRpaDesignerEmailAccountTestWithReceiveAPI(t *testing.T) {
 	app := &App{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

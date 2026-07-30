@@ -10275,6 +10275,15 @@ func (a *App) rpaDesignerRunForms(ctx context.Context, session *rpaDesignerTarge
 	if !rpaDesignerOutputOK(output) {
 		return nil, fmt.Errorf("%s", rpaDesignerOutputError(output, "表单操作失败"))
 	}
+	if expectedValue, needsFallback := rpaDesignerFormsNeedCDPFallback(execConfig, output); needsFallback {
+		fallbackOutput, fallbackErr := a.rpaDesignerFillFormValueWithCDP(ctx, session.DebugPort, target, execConfig, expectedValue)
+		if fallbackErr != nil {
+			return nil, fallbackErr
+		}
+		for key, item := range fallbackOutput {
+			output[key] = item
+		}
+	}
 	variableName := strings.TrimSpace(rpaDesignerConfigString(config, "variableName", ""))
 	if variableName != "" && output["value"] != nil {
 		output["variable:"+variableName] = output["value"]
@@ -17299,6 +17308,145 @@ func rpaDesignerFormsExpression(config map[string]any) string {
   }
   return { ok: true, selector: cfg.selector || "", tagName: tag, value: "value" in el ? el.value : textOf(el) };
 })()`, rpaDesignerJSONLiteral(config), rpaDesignerDOMHelpersScript())
+}
+
+func rpaDesignerFormsNeedCDPFallback(config map[string]any, output map[string]interface{}) (string, bool) {
+	if config == nil || output == nil || rpaDesignerConfigBool(config, "getValue", false) {
+		return "", false
+	}
+	typeName := strings.ToLower(strings.TrimSpace(rpaDesignerConfigString(config, "type", "text-field")))
+	if typeName != "" && typeName != "text-field" {
+		return "", false
+	}
+	expected := stringFromAny(config["value"])
+	if expected == "" || strings.TrimSpace(expected) == "" {
+		return "", false
+	}
+	actual := stringFromAny(output["value"])
+	if rpaDesignerConfigBool(config, "clearValue", true) {
+		return expected, !rpaDesignerFormValuesMatch(actual, expected)
+	}
+	return expected, actual == "" || !strings.Contains(actual, expected)
+}
+
+func rpaDesignerFormValuesMatch(actual string, expected string) bool {
+	if actual == expected {
+		return true
+	}
+	compact := func(value string) string {
+		var builder strings.Builder
+		for _, runeValue := range value {
+			if (runeValue >= 'a' && runeValue <= 'z') ||
+				(runeValue >= 'A' && runeValue <= 'Z') ||
+				(runeValue >= '0' && runeValue <= '9') {
+				builder.WriteRune(runeValue)
+			}
+		}
+		return builder.String()
+	}
+	return compact(actual) != "" && strings.EqualFold(compact(actual), compact(expected))
+}
+
+func rpaDesignerFormsFocusExpression(config map[string]any) string {
+	return fmt.Sprintf(`(() => {
+  const cfg = %s;
+  %s
+  const el = findOne(cfg);
+  if (!el) return { ok: false, error: "未找到表单元素", selector: cfg.selector || "" };
+  const currentValue = "value" in el ? String(el.value || "") : "";
+  try { el.focus(); } catch (_) {}
+  if ("value" in el) {
+    const clearValue = cfg.clearValue !== false && cfg.clearValue !== "false";
+    try {
+      if (clearValue && typeof el.select === "function") el.select();
+      else if (typeof el.setSelectionRange === "function") {
+        const position = clearValue ? 0 : currentValue.length;
+        el.setSelectionRange(position, clearValue ? currentValue.length : position);
+      }
+    } catch (_) {}
+  }
+  return { ok: true, selector: cfg.selector || "", tagName: tagName(el), value: currentValue };
+})()`, rpaDesignerJSONLiteral(config), rpaDesignerDOMHelpersScript())
+}
+
+func rpaDesignerFormsReadValueExpression(config map[string]any) string {
+	readConfig := cloneAnyMap(config)
+	readConfig["getValue"] = true
+	readConfig["splitValueAcrossElements"] = false
+	readConfig["fillMultipleInputs"] = false
+	readConfig["otpSplit"] = false
+	return rpaDesignerFormsExpression(readConfig)
+}
+
+func (a *App) rpaDesignerFillFormValueWithCDP(ctx context.Context, debugPort int, target windowSyncTarget, config map[string]any, expected string) (map[string]interface{}, error) {
+	focus, err := rpaDesignerEvaluateValueOnTarget(debugPort, target, rpaDesignerFormsFocusExpression(config), false)
+	if err != nil {
+		return nil, fmt.Errorf("验证码输入框聚焦失败：%w", err)
+	}
+	focusOutput := rpaDesignerMapFromAny(focus)
+	if !rpaDesignerOutputOK(focusOutput) {
+		return nil, fmt.Errorf("验证码输入框聚焦失败：%s", rpaDesignerOutputError(focusOutput, "未找到表单元素"))
+	}
+
+	// Input.insertText 能直接驱动页面的受控输入组件；若页面仍未回写，再退回逐字符键盘事件。
+	insertErr := error(nil)
+	if _, insertErr = rpaDesignerCallTarget(debugPort, target, "Input.insertText", map[string]any{"text": expected}); insertErr == nil {
+		if err := rpaDesignerSleep(ctx, 100); err != nil {
+			return nil, err
+		}
+		if output, readErr := rpaDesignerEvaluateValueOnTarget(debugPort, target, rpaDesignerFormsReadValueExpression(config), true); readErr == nil {
+			readOutput := rpaDesignerMapFromAny(output)
+			if rpaDesignerOutputOK(readOutput) && rpaDesignerFormValuesMatch(stringFromAny(readOutput["value"]), expected) {
+				readOutput["inputMethod"] = "cdp-insert-text"
+				readOutput["cdpFallbackUsed"] = true
+				readOutput["verified"] = true
+				return readOutput, nil
+			}
+		}
+	}
+
+	// 重新选中并清空，避免上一次 CDP 尝试留下重复字符。
+	if _, err := rpaDesignerEvaluateValueOnTarget(debugPort, target, rpaDesignerFormsFocusExpression(config), false); err != nil {
+		return nil, fmt.Errorf("验证码输入框重新聚焦失败：%w", err)
+	}
+	if rpaDesignerConfigBool(config, "clearValue", true) {
+		backspace, ok := rpaDesignerParseKeySequence("Backspace")
+		if !ok {
+			return nil, fmt.Errorf("验证码输入失败：无法创建清空输入的键盘事件")
+		}
+		if err := rpaDesignerDispatchKey(ctx, debugPort, target, backspace, 0); err != nil {
+			return nil, fmt.Errorf("验证码输入框清空失败：%w", err)
+		}
+	}
+	for _, runeValue := range []rune(expected) {
+		sequence := string(runeValue)
+		if runeValue == '-' {
+			sequence = "Minus"
+		}
+		stroke, ok := rpaDesignerParseKeySequence(sequence)
+		if !ok {
+			return nil, fmt.Errorf("验证码输入失败：暂不支持字符 %q（insertText 错误：%v）", runeValue, insertErr)
+		}
+		if err := rpaDesignerDispatchKey(ctx, debugPort, target, stroke, 0); err != nil {
+			return nil, fmt.Errorf("验证码输入字符 %q 失败：%w", runeValue, err)
+		}
+	}
+	if err := rpaDesignerSleep(ctx, 100); err != nil {
+		return nil, err
+	}
+	output, readErr := rpaDesignerEvaluateValueOnTarget(debugPort, target, rpaDesignerFormsReadValueExpression(config), true)
+	if readErr != nil {
+		return nil, fmt.Errorf("验证码输入后回读失败：%w", readErr)
+	}
+	readOutput := rpaDesignerMapFromAny(output)
+	actual := stringFromAny(readOutput["value"])
+	if !rpaDesignerOutputOK(readOutput) || !rpaDesignerFormValuesMatch(actual, expected) {
+		return nil, fmt.Errorf("验证码已识别但未能写入输入框：期望“%s”，实际回读“%s”；请检查验证码表单选择器", expected, actual)
+	}
+	readOutput["inputMethod"] = "cdp-keyboard"
+	readOutput["cdpFallbackUsed"] = true
+	readOutput["verified"] = true
+	return readOutput, nil
 }
 
 func rpaDesignerGetTextExpression(config map[string]any) string {

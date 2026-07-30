@@ -116,7 +116,7 @@ GuJumpgate-v0.2.0 邮箱服务参考已确认位于 `C:\Users\Lemon\Downloads\Gu
   - 更新后的 `__emailSessions`
   - `__lastEmailSession`
 - 邮箱节点运行日志会在顶层保留关键诊断字段：`requestedProvider`、`effectiveProvider`、`requestedCheckMethod`、`effectiveCheckMethod`、`sessionId`、`filterAfterTimestamp`、`receivedAt`、`lastMessage` 邮件摘要等；完整邮箱会话仍写入变量供后续节点使用，日志压缩时不会丢失排障所需信息。
-- 验证码提取支持字母数字和连字符格式（例如 `MZ5-FIJ`），并会对多个候选进行语义和长度排序：优先使用带“验证码/code/verification”等上下文的候选，避免把邮件日期中的 `2026` 等年份误当验证码；无语义候选时优先完整的 6-8 位数字，同时保留带明确标签的 4 位验证码兼容性。
+- 验证码提取支持字母数字和连字符格式（例如 `MZ5-FIJ`），邮箱节点默认使用通用正则 `(?i)(?:code|验证码|安全代码|verification|security|otp|pin|passcode)[^A-Za-z0-9]{0,40}([A-Za-z0-9]{2,12}(?:-[A-Za-z0-9]{2,12})?)|\\b([0-9]{4,8})\\b`；同时会对多个候选进行语义和长度排序，避免把邮件日期中的 `2026` 等年份误当验证码，并保留带明确标签的 4 位验证码兼容性。
 - API 查信会按 `timeoutMs` 和 `pollIntervalMs` 轮询，支持按发件人、主题关键词过滤，并用 `codePath` 或 `codeRegex` 提取验证码。
 - 邮箱节点的 API URL / Headers / Body 模板会在邮箱会话建立后渲染，支持在收码接口中直接使用 `{{email}}`、`{{sessionId}}`、`{{emailSession.sessionId}}` 等占位符，避免通用节点预渲染提前把邮箱会话字段清空。
 - Graph / API / Cloudflare Temp Email / IMAP 共用邮件时间基线过滤；IMAP 会解析原始邮件 `Date` 头参与过滤。
@@ -210,6 +210,17 @@ GuJumpgate-v0.2.0 邮箱服务参考已确认位于 `C:\Users\Lemon\Downloads\Gu
 - 已通过：
   - `go test ./backend/...`
   - `npm run build`（frontend）
+
+### 验证码表单输入回退（2026-07-30）
+
+- 已修复“邮箱节点已正确识别验证码，但表单节点回读为空”的问题。
+- 表单节点先保留原有 DOM setter 和 `input/change` 事件路径；当写入后的实际值为空或与期望值不一致时，Runner 会自动：
+  1. 重新定位并聚焦表单控件。
+  2. 通过 CDP `Input.insertText` 驱动页面受控输入组件。
+  3. 若页面仍未接受文本，再使用 CDP 逐字符键盘事件输入，支持字母、数字和连字符验证码。
+  4. 回读并校验实际输入值，成功后在运行输出中记录 `inputMethod`、`cdpFallbackUsed` 和 `verified`。
+- 当前回退适用于 `text-field` 表单，包括配置值使用 `{{variables.emailCode}}` 模板但 `valueSource` 仍为“文本”的工作流；不会对下拉框、复选框、单选框或“读取表单值”动作启用。
+- 如果 CDP 输入后仍无法回读到验证码，表单节点会明确报错“验证码已识别但未能写入输入框”，不再伪报成功，便于定位选择器或页面控件问题。
 
 ## 未完成
 
