@@ -9977,6 +9977,57 @@ func (a *App) rpaDesignerRunCookie(ctx context.Context, session *rpaDesignerTarg
 	}
 }
 
+const rpaDesignerTurnstileHostReadyExpression = `(() => {
+  const visible = (el) => {
+    if (!el || !el.getBoundingClientRect) return false;
+    const rect = el.getBoundingClientRect();
+    const style = window.getComputedStyle ? window.getComputedStyle(el) : null;
+    return rect.width > 0 && rect.height > 0 && (!style || (style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0'));
+  };
+  const responses = Array.from(document.querySelectorAll('input[name="cf-turnstile-response"], input[id$="_response"]'));
+  const visibleResponses = responses.filter((input) => visible(input.parentElement));
+  if (visibleResponses.some((input) => !String(input.value || '').trim())) return true;
+  if (visibleResponses.length > 0) return false;
+  return Array.from(document.querySelectorAll('iframe, frame')).some((frame) => {
+    const src = String(frame.getAttribute && (frame.getAttribute('src') || frame.src) || '').toLowerCase();
+    const id = String(frame.id || '').toLowerCase();
+    return (src.includes('challenges.cloudflare.com') || id.includes('cf-chl-widget')) && visible(frame);
+  });
+})()`
+
+func rpaDesignerWaitForTurnstileHost(ctx context.Context, debugPort int, target windowSyncTarget, configuredTimeoutMS int) error {
+	timeoutMS := configuredTimeoutMS
+	if timeoutMS < 15000 {
+		timeoutMS = 15000
+	}
+	if timeoutMS > 60000 {
+		timeoutMS = 60000
+	}
+	deadline := time.Now().Add(time.Duration(timeoutMS) * time.Millisecond)
+	var lastErr error
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		value, err := rpaDesignerEvaluateValueOnTargetWithRetry(ctx, debugPort, target, rpaDesignerTurnstileHostReadyExpression, false, 750*time.Millisecond)
+		if err == nil && boolFromAny(value) {
+			return nil
+		}
+		if err != nil {
+			lastErr = err
+		}
+		if time.Now().After(deadline) {
+			if lastErr != nil {
+				return fmt.Errorf("等待 Cloudflare 验证组件出现失败：%w", lastErr)
+			}
+			return fmt.Errorf("等待 Cloudflare 验证组件出现超时，请确认当前页面已经显示验证框")
+		}
+		if err := rpaDesignerSleep(ctx, 120); err != nil {
+			return err
+		}
+	}
+}
+
 func (a *App) rpaDesignerRunClick(ctx context.Context, session *rpaDesignerTargetSession, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
 	config := node.Config
 	clickMode := rpaDesignerClickMode(config)
@@ -9987,6 +10038,12 @@ func (a *App) rpaDesignerRunClick(ctx context.Context, session *rpaDesignerTarge
 		return a.rpaDesignerRunClickLoopTargets(ctx, session, node, runCtx)
 	}
 	target, execConfig, meta := rpaDesignerExecutionTargetAndConfig(session, config)
+	if rpaDesignerConfigHasTurnstileTarget(execConfig) {
+		waitTimeoutMS := rpaDesignerConfigInt(execConfig, "waitSelectorTimeout", 15000)
+		if err := rpaDesignerWaitForTurnstileHost(ctx, session.DebugPort, target, waitTimeoutMS); err != nil {
+			return nil, err
+		}
+	}
 	if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.DebugPort, target, execConfig); err != nil {
 		return nil, err
 	}
@@ -17748,20 +17805,32 @@ func rpaDesignerClickExpression(config map[string]any) string {
     return { el: null, source: "", selector: cfg.selector || "" };
   }
   const selectorAction = cfg.selectorAction && typeof cfg.selectorAction === "object" ? cfg.selectorAction : {};
-  const coordinateClickRequired = Boolean(selectorAction.requiresCoordinateClick) || String(selectorAction.actionHint || "") === "coordinate-click" || String(selectorAction.targetKind || "").startsWith("cloudflare-turnstile");
-  const isTurnstileTarget = String(selectorAction.targetKind || '').startsWith('cloudflare-turnstile');
+  const selectorPick = cfg.lastSelectorPick && typeof cfg.lastSelectorPick === "object" ? cfg.lastSelectorPick : {};
+  const isTurnstileAction = (record) => String(record && record.targetKind || '').startsWith('cloudflare-turnstile') || (String(record && record.actionHint || '') === 'coordinate-click' && String(record && (record.frameUrl || record.targetUrl) || '').toLowerCase().includes('challenges.cloudflare.com'));
+  const coordinateClickRequired = Boolean(selectorAction.requiresCoordinateClick) || Boolean(selectorPick.requiresCoordinateClick) || String(selectorAction.actionHint || "") === "coordinate-click" || String(selectorPick.actionHint || "") === "coordinate-click" || isTurnstileAction(selectorAction) || isTurnstileAction(selectorPick);
+  const isTurnstileTarget = isTurnstileAction(selectorAction) || isTurnstileAction(selectorPick);
+  function visibleTurnstileElement(element) {
+    if (!element || !element.getBoundingClientRect) return false;
+    const rect = element.getBoundingClientRect();
+    const style = window.getComputedStyle ? window.getComputedStyle(element) : null;
+    return rect.width > 0 && rect.height > 0 && (!style || (style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0'));
+  }
   function findTurnstileHost() {
     try {
-      const response = document.querySelector('input[name="cf-turnstile-response"], input[id$="_response"]');
-      if (response && response.parentElement) return response.parentElement;
+      const responses = Array.from(document.querySelectorAll('input[name="cf-turnstile-response"], input[id$="_response"]'));
+      const visibleResponses = responses.filter((response) => response && response.parentElement && visibleTurnstileElement(response.parentElement));
+      const pendingResponses = visibleResponses.filter((response) => !String(response.value || '').trim());
+      for (const response of pendingResponses.concat(visibleResponses)) {
+        if (response && response.parentElement && visibleTurnstileElement(response.parentElement)) return response.parentElement;
+      }
       const frames = Array.from(document.querySelectorAll('iframe,frame'));
       for (const frame of frames) {
         const src = String(frame.getAttribute && (frame.getAttribute('src') || frame.src) || '').toLowerCase();
         const id = String(frame.id || '').toLowerCase();
         if (src.includes('challenges.cloudflare.com') || id.includes('cf-chl-widget')) {
           const root = frame.getRootNode && frame.getRootNode();
-          if (root && root.host) return root.host;
-          return frame;
+          if (root && root.host && visibleTurnstileElement(root.host)) return root.host;
+          if (visibleTurnstileElement(frame)) return frame;
         }
       }
     } catch (_) {}
@@ -17786,7 +17855,7 @@ func rpaDesignerClickExpression(config map[string]any) string {
     return { x, y, coordinateSpace: String(configuredPoint.coordinateSpace || selectorAction.coordinateSpace || "top-page-viewport") };
   }
   if (coordinateClickRequired) {
-    let point = configuredCoordinatePoint();
+    let point = isTurnstileTarget ? null : configuredCoordinatePoint();
     if (coordinateElement) {
       try { coordinateElement.scrollIntoView({ block: "center", inline: "center", behavior: "instant" }); } catch (_) {}
       const rect = coordinateElement.getBoundingClientRect();
@@ -17797,7 +17866,7 @@ func rpaDesignerClickExpression(config map[string]any) string {
         point = { x, y: rect.top + rect.height / 2, coordinateSpace: "top-page-viewport" };
       }
     }
-    if (!point) return { ok: false, error: "未保存可执行的页面坐标，请重新拾取验证组件" };
+    if (!point) return { ok: false, error: isTurnstileTarget ? "当前验证组件尚未出现或不可见，请等待页面加载后重试" : "未保存可执行的页面坐标，请重新拾取验证组件" };
     return {
       ok: true,
       selector: resolvedSelector,
@@ -17807,6 +17876,7 @@ func rpaDesignerClickExpression(config map[string]any) string {
       clickMethod: "cdp-coordinate-click",
       clickPoint: point,
       targetKind: String(selectorAction.targetKind || "coordinate-target"),
+      turnstileHostResolved: isTurnstileTarget && Boolean(coordinateElement),
       sourceUrl
     };
   }

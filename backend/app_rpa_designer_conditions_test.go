@@ -2833,9 +2833,14 @@ func TestRpaElementSelectorTurnstileCoordinateClickSupport(t *testing.T) {
 		"findBy":         "cssSelector",
 		"selectorAction": map[string]any{"requiresCoordinateClick": true, "targetKind": "cloudflare-turnstile-host", "clickPoint": map[string]any{"x": 120, "y": 240}},
 	})
-	for _, expected := range []string{"coordinateClickRequired", "isTurnstileTarget", "findTurnstileHost", "resolvedSelector", "cf-turnstile-response", "Math.min(Math.max(26, rect.width * 0.13), 46)", "cdp-coordinate-click", "未保存可执行的页面坐标"} {
+	for _, expected := range []string{"coordinateClickRequired", "selectorPick", "isTurnstileTarget", "visibleTurnstileElement", "findTurnstileHost", "resolvedSelector", "cf-turnstile-response", "Math.min(Math.max(26, rect.width * 0.13), 46)", "turnstileHostResolved", "当前验证组件尚未出现或不可见", "cdp-coordinate-click"} {
 		if !strings.Contains(clickScript, expected) {
 			t.Fatalf("click script missing coordinate fallback %q", expected)
+		}
+	}
+	for _, expected := range []string{"visibleResponses", "input.value", "cf-turnstile-response", "challenges.cloudflare.com"} {
+		if !strings.Contains(rpaDesignerTurnstileHostReadyExpression, expected) {
+			t.Fatalf("turnstile host readiness expression missing current-widget check %q", expected)
 		}
 	}
 
