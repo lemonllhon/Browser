@@ -1047,6 +1047,18 @@ func TestRpaDesignerExtractEmailCodeUsesLatestDatedMessage(t *testing.T) {
 	}
 }
 
+func TestRpaDesignerExtractEmailCodeUsesLatestAlternateTimestamp(t *testing.T) {
+	code, message := rpaDesignerExtractEmailCode(map[string]any{
+		"messages": []any{
+			map[string]any{"created_at": "2026-07-30 10:00:00 +0000", "body": "old code 111111"},
+			map[string]any{"internalDate": "2026-07-30 10:05:00 +0000", "body": "new code 222222"},
+		},
+	}, map[string]any{}, map[string]any{})
+	if code != "222222" {
+		t.Fatalf("expected latest code from alternate timestamps, got %q from %#v", code, message)
+	}
+}
+
 func TestRpaDesignerExtractEmailCodeSupportsStructuredCodeFields(t *testing.T) {
 	code, message := rpaDesignerExtractEmailCode(map[string]any{
 		"messages": []any{

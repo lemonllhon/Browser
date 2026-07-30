@@ -4794,6 +4794,8 @@ func (a *App) executeRpaDesignerNode(ctx context.Context, session *rpaDesignerTa
 		return a.rpaDesignerRunClipboard(ctx, session, node.Config, runCtx)
 	case "email":
 		return a.rpaDesignerRunEmail(ctx, node.Config, runCtx)
+	case "random-generator":
+		return a.rpaDesignerRunRandomGenerator(ctx, node.Config, runCtx)
 	case "wait-connections":
 		return rpaDesignerRunWaitConnections(ctx, node, runCtx)
 	case "notification":
@@ -5392,6 +5394,233 @@ func (a *App) rpaDesignerRunEmail(ctx context.Context, config map[string]any, ru
 	default:
 		return nil, fmt.Errorf("未知邮箱节点动作: %s", mode)
 	}
+}
+
+func (a *App) rpaDesignerRunRandomGenerator(ctx context.Context, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	generatorType := strings.ToLower(strings.TrimSpace(firstNonEmptyString(config["generatorType"], config["type"], config["mode"], "random-words")))
+	switch generatorType {
+	case "word", "words", "random-word", "random-words":
+		generatorType = "random-words"
+	case "phrase", "passphrase", "password-phrase":
+		generatorType = "password-phrase"
+	case "password", "random-password":
+		generatorType = "password"
+	default:
+		return nil, fmt.Errorf("未知生成器类型: %s", generatorType)
+	}
+
+	value := ""
+	var err error
+	switch generatorType {
+	case "random-words":
+		value = rpaDesignerGenerateRandomWord(config)
+	case "password-phrase":
+		value = rpaDesignerGeneratePasswordPhrase(config)
+	case "password":
+		value, err = rpaDesignerGenerateRandomPassword(config)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if value == "" {
+		return nil, fmt.Errorf("生成器未生成有效内容")
+	}
+	variableName := strings.TrimSpace(firstNonEmptyString(config["variableName"], "generatedValue"))
+	output := map[string]interface{}{
+		"ok":                       true,
+		"value":                    value,
+		"generatedValue":           value,
+		"generatorType":            generatorType,
+		"variable:" + variableName: value,
+		"variable:generatedValue":  value,
+	}
+	switch generatorType {
+	case "random-words":
+		output["variable:generatedWord"] = value
+	case "password-phrase":
+		output["variable:generatedPhrase"] = value
+	case "password":
+		output["variable:generatedPassword"] = value
+	}
+	return output, nil
+}
+
+func rpaDesignerGenerateRandomWord(config map[string]any) string {
+	word := rpaDesignerGeneratorWordList[secureRandomIndex(len(rpaDesignerGeneratorWordList))]
+	if rpaDesignerConfigBool(config, "capitalizeWords", true) {
+		word = strings.ToUpper(word[:1]) + word[1:]
+	}
+	if rpaDesignerConfigBool(config, "includeNumbers", true) {
+		digitLength := rpaDesignerConfigInt(config, "wordNumberLength", 4)
+		if digitLength < 1 {
+			digitLength = 1
+		}
+		if digitLength > 8 {
+			digitLength = 8
+		}
+		word += rpaDesignerRandomStringFromAlphabet("0123456789", digitLength)
+	}
+	return word
+}
+
+func rpaDesignerGeneratePasswordPhrase(config map[string]any) string {
+	count := rpaDesignerConfigInt(config, "wordCount", 6)
+	if count < 3 {
+		count = 3
+	}
+	if count > 20 {
+		count = 20
+	}
+	separator := rpaDesignerConfigString(config, "wordSeparator", "-")
+	if separator == "" {
+		separator = "-"
+	}
+	capitalize := rpaDesignerConfigBool(config, "capitalizeWords", false)
+	words := make([]string, 0, count)
+	for index := 0; index < count; index++ {
+		word := rpaDesignerGeneratorWordList[secureRandomIndex(len(rpaDesignerGeneratorWordList))]
+		if capitalize {
+			word = strings.ToUpper(word[:1]) + word[1:]
+		}
+		words = append(words, word)
+	}
+	value := strings.Join(words, separator)
+	if rpaDesignerConfigBool(config, "includeNumbers", false) {
+		digitLength := rpaDesignerConfigInt(config, "wordNumberLength", 4)
+		if digitLength < 1 {
+			digitLength = 1
+		}
+		if digitLength > 8 {
+			digitLength = 8
+		}
+		value += separator + rpaDesignerRandomStringFromAlphabet("0123456789", digitLength)
+	}
+	return value
+}
+
+func rpaDesignerGenerateRandomPassword(config map[string]any) (string, error) {
+	length := rpaDesignerConfigInt(config, "length", 16)
+	if length < 5 || length > 128 {
+		return "", fmt.Errorf("密码长度必须在 5 和 128 之间")
+	}
+	upper := "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	lower := "abcdefghijklmnopqrstuvwxyz"
+	digits := "0123456789"
+	special := rpaDesignerConfigString(config, "specialCharacters", "!@#$%^&*")
+	avoidAmbiguous := rpaDesignerConfigBool(config, "avoidAmbiguous", false)
+	if avoidAmbiguous {
+		upper = rpaDesignerRemoveGeneratorCharacters(upper, "IO")
+		lower = rpaDesignerRemoveGeneratorCharacters(lower, "ilo")
+		digits = rpaDesignerRemoveGeneratorCharacters(digits, "01")
+	}
+
+	includeUpper := rpaDesignerConfigBool(config, "includeUppercase", true)
+	includeLower := rpaDesignerConfigBool(config, "includeLowercase", true)
+	includeDigits := rpaDesignerConfigBool(config, "includeDigits", rpaDesignerConfigBool(config, "includeNumbers", true))
+	includeSpecial := rpaDesignerConfigBool(config, "includeSpecial", false)
+	if !includeUpper && !includeLower && !includeDigits && !includeSpecial {
+		return "", fmt.Errorf("密码至少需要选择一种字符类型")
+	}
+	if includeUpper && upper == "" || includeLower && lower == "" || includeDigits && digits == "" || includeSpecial && strings.TrimSpace(special) == "" {
+		return "", fmt.Errorf("密码字符集为空，无法生成密码")
+	}
+
+	parts := make([]string, 0, 4)
+	required := make([]string, 0, 8)
+	if includeUpper {
+		parts = append(parts, upper)
+		required = append(required, rpaDesignerRandomStringFromAlphabet(upper, 1))
+	}
+	if includeLower {
+		parts = append(parts, lower)
+		required = append(required, rpaDesignerRandomStringFromAlphabet(lower, 1))
+	}
+	if includeDigits {
+		parts = append(parts, digits)
+		minDigits := rpaDesignerConfigInt(config, "minDigits", 1)
+		if minDigits < 0 {
+			minDigits = 0
+		}
+		if minDigits > length {
+			return "", fmt.Errorf("数字最少个数不能超过密码长度")
+		}
+		if minDigits > 0 {
+			required = append(required, rpaDesignerRandomStringFromAlphabet(digits, minDigits))
+		}
+	}
+	if includeSpecial {
+		parts = append(parts, special)
+		minSpecial := rpaDesignerConfigInt(config, "minSpecial", 0)
+		if minSpecial < 0 {
+			minSpecial = 0
+		}
+		if minSpecial > length {
+			return "", fmt.Errorf("特殊符号最少个数不能超过密码长度")
+		}
+		if minSpecial > 0 {
+			required = append(required, rpaDesignerRandomStringFromAlphabet(special, minSpecial))
+		}
+	}
+	if len(required) > length {
+		return "", fmt.Errorf("密码长度不足以满足所选字符类型的最少数量")
+	}
+	value := strings.Join(required, "")
+	value += rpaDesignerRandomStringFromAlphabet(strings.Join(parts, ""), length-len([]rune(value)))
+	return rpaDesignerShuffleGeneratorString(value), nil
+}
+
+func rpaDesignerRemoveGeneratorCharacters(value string, excluded string) string {
+	return strings.Map(func(r rune) rune {
+		if strings.ContainsRune(excluded, r) {
+			return -1
+		}
+		return r
+	}, value)
+}
+
+func rpaDesignerRandomStringFromAlphabet(alphabet string, length int) string {
+	if length <= 0 || alphabet == "" {
+		return ""
+	}
+	runes := []rune(alphabet)
+	result := make([]rune, length)
+	for index := range result {
+		result[index] = runes[secureRandomIndex(len(runes))]
+	}
+	return string(result)
+}
+
+func rpaDesignerShuffleGeneratorString(value string) string {
+	runes := []rune(value)
+	for index := len(runes) - 1; index > 0; index-- {
+		other := secureRandomIndex(index + 1)
+		runes[index], runes[other] = runes[other], runes[index]
+	}
+	return string(runes)
+}
+
+var rpaDesignerGeneratorWordList = []string{
+	"amber", "anchor", "apple", "apricot", "arrow", "atlas", "autumn", "badger", "bamboo", "banana",
+	"beacon", "berry", "birch", "blossom", "blue", "breeze", "bridge", "bright", "brook", "cactus", "candle",
+	"canyon", "caramel", "cedar", "cherry", "circle", "cloud", "clover", "coffee", "comet", "coral",
+	"cosmic", "crystal", "daisy", "dawn", "delta", "desert", "diamond", "dolphin", "dragon", "dream",
+	"eagle", "ember", "emerald", "falcon", "feather", "fern", "field", "fire", "flame", "floral",
+	"forest", "fox", "fractal", "frost", "galaxy", "garden", "glacier", "golden", "granite", "grape",
+	"green", "harbor", "harmony", "hazel", "helium", "honey", "horizon", "island", "ivory", "jasmine",
+	"jungle", "juniper", "kettle", "kingdom", "kitten", "lagoon", "lantern", "laurel", "lemon", "liberty",
+	"lilac", "linden", "lion", "lotus", "magnet", "maple", "marble", "meadow", "melon", "mercury",
+	"meteor", "midnight", "mint", "mirror", "misty", "moon", "morning", "mosaic", "mountain", "nectar",
+	"neon", "night", "north", "nova", "oasis", "ocean", "olive", "orange", "orchid", "otter",
+	"panda", "peach", "pearl", "pebble", "pepper", "phoenix", "piano", "pilot", "planet", "plum",
+	"polar", "poppy", "portal", "prairie", "prism", "puzzle", "quartz", "rabbit", "rainbow", "raven",
+	"redwood", "reef", "river", "rocket", "rose", "saffron", "sage", "sapphire", "saturn", "scarlet",
+	"shadow", "shell", "silver", "sky", "solstice", "spark", "spirit", "spring", "star", "stone",
+	"storm", "summer", "sunset", "swift", "tangerine", "temple", "thunder", "tiger", "topaz", "travel",
+	"tulip", "valley", "velvet", "venus", "violet", "walnut", "water", "willow", "winter", "wizard",
+	"wonder", "yellow", "zephyr", "zinnia",
 }
 
 func (a *App) rpaDesignerRunEmailGenerate(ctx context.Context, config map[string]any, runCtx *rpaDesignerRunContext, provider string, sessionKey string) (map[string]interface{}, error) {
@@ -7566,9 +7795,21 @@ func rpaDesignerEmailCandidatesLatestFirst(candidates []interface{}) []interface
 
 func rpaDesignerEmailMessageTime(message any) (time.Time, bool) {
 	mapped := anyMapFromAny(message)
-	for _, key := range []string{"receivedAt", "receivedDateTime", "sentDateTime", "date", "createdAt", "timestamp", "time"} {
+	for _, key := range []string{
+		"receivedAt", "receivedDateTime", "received_at", "received_at_ms", "received",
+		"sentDateTime", "sentAt", "sent_at", "sent",
+		"date", "createdAt", "created_at", "updatedAt", "updated_at",
+		"internalDate", "internal_date", "messageDate", "message_date", "timestamp", "time",
+	} {
 		if parsed, ok := rpaDesignerEmailTimeFromAny(rpaDesignerEmailMessageField(mapped, key)); ok {
 			return parsed, true
+		}
+	}
+	for _, key := range []string{"headers", "header", "metadata", "meta"} {
+		if nested := anyMapFromAny(rpaDesignerEmailMessageField(mapped, key)); len(nested) > 0 {
+			if parsed, ok := rpaDesignerEmailMessageTime(nested); ok {
+				return parsed, true
+			}
 		}
 	}
 	if raw := strings.TrimSpace(stringFromAny(firstNonEmptyAny(rpaDesignerEmailMessageField(mapped, "raw"), rpaDesignerEmailMessageField(mapped, "rawMessage"), rpaDesignerEmailMessageField(mapped, "source")))); raw != "" {
@@ -7594,7 +7835,20 @@ func rpaDesignerParseEmailTime(value string) (time.Time, bool) {
 	if text == "" {
 		return time.Time{}, false
 	}
-	for _, layout := range []string{time.RFC3339Nano, time.RFC3339, time.RFC1123Z, time.RFC1123, "2006-01-02 15:04:05", "2006-01-02T15:04:05"} {
+	for _, layout := range []string{
+		time.RFC3339Nano,
+		time.RFC3339,
+		time.RFC1123Z,
+		time.RFC1123,
+		time.RFC822Z,
+		time.RFC822,
+		"2006-01-02 15:04:05 -0700",
+		"2006-01-02 15:04:05 MST",
+		"2006-01-02 15:04:05.000 -0700",
+		"2006-01-02 15:04:05.000",
+		"2006-01-02 15:04:05",
+		"2006-01-02T15:04:05",
+	} {
 		if parsed, err := time.Parse(layout, text); err == nil {
 			return parsed, true
 		}

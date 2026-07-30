@@ -909,6 +909,11 @@ const emailOutlookAddressModeOptions = [
   { value: 'account-email', label: '使用账号池原始邮箱' },
   { value: 'plus-alias', label: 'Plus 随机别名' },
 ]
+const generatorTypeOptions = [
+  { value: 'random-words', label: '随机单词' },
+  { value: 'password-phrase', label: '密码短语' },
+  { value: 'password', label: '随机密码' },
+]
 const emailCloudflareLookupModeOptions = [
   { value: 'address', label: '按邮箱地址查询' },
   { value: 'registration-email', label: '按原始收件人匹配' },
@@ -1554,6 +1559,40 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
       ],
     },
   ],
+  'random-generator': [
+    {
+      title: '生成器',
+      description: '按条件生成随机单词、密码短语或随机密码，并输出到变量供后续表单节点使用。',
+      fields: [
+        { key: 'generatorType', label: '生成类型', kind: 'select', options: generatorTypeOptions },
+        { key: 'variableName', label: '输出变量名', kind: 'variable-ref', required: true, placeholder: 'generatedValue', hint: '后续 Forms 节点可填写 {{variables.变量名}}；同时提供 generatedValue 通用变量。' },
+      ],
+    },
+    {
+      title: '随机单词 / 密码短语',
+      fields: [
+        { key: 'wordCount', label: '单词个数', kind: 'number', min: 3, max: 20, visible: configFieldVisibleEquals('generatorType', 'password-phrase') },
+        { key: 'wordSeparator', label: '单词分隔符', kind: 'text', placeholder: '-', visible: configFieldVisibleEquals('generatorType', 'password-phrase') },
+        { key: 'capitalizeWords', label: '首字母大写', kind: 'boolean', visible: configFieldVisibleIn('generatorType', ['random-words', 'password-phrase']) },
+        { key: 'includeNumbers', label: '包含数字', kind: 'boolean', visible: configFieldVisibleIn('generatorType', ['random-words', 'password-phrase']) },
+        { key: 'wordNumberLength', label: '数字长度', kind: 'number', min: 1, max: 8, visible: configFieldsAll(configFieldVisibleIn('generatorType', ['random-words', 'password-phrase']), configFieldVisibleBool('includeNumbers')) },
+      ],
+    },
+    {
+      title: '随机密码',
+      fields: [
+        { key: 'length', label: '密码长度', kind: 'number', min: 5, max: 128, visible: configFieldVisibleEquals('generatorType', 'password') },
+        { key: 'includeUppercase', label: '包含大写字母 A-Z', kind: 'boolean', visible: configFieldVisibleEquals('generatorType', 'password') },
+        { key: 'includeLowercase', label: '包含小写字母 a-z', kind: 'boolean', visible: configFieldVisibleEquals('generatorType', 'password') },
+        { key: 'includeDigits', label: '包含阿拉伯数字 0-9', kind: 'boolean', visible: configFieldVisibleEquals('generatorType', 'password') },
+        { key: 'includeSpecial', label: '包含特殊符号', kind: 'boolean', visible: configFieldVisibleEquals('generatorType', 'password') },
+        { key: 'specialCharacters', label: '特殊符号集合', kind: 'text', placeholder: '!@#$%^&*', visible: configFieldsAll(configFieldVisibleEquals('generatorType', 'password'), configFieldVisibleBool('includeSpecial')) },
+        { key: 'minDigits', label: '数字最少个数', kind: 'number', min: 0, visible: configFieldsAll(configFieldVisibleEquals('generatorType', 'password'), configFieldVisibleBool('includeDigits')) },
+        { key: 'minSpecial', label: '符号最少个数', kind: 'number', min: 0, visible: configFieldsAll(configFieldVisibleEquals('generatorType', 'password'), configFieldVisibleBool('includeSpecial')) },
+        { key: 'avoidAmbiguous', label: '避免易混淆字符', kind: 'boolean', visible: configFieldVisibleEquals('generatorType', 'password'), hint: '排除 0、1、I、l、O 等容易混淆的字符。' },
+      ],
+    },
+  ],
   'wait-connections': [
     { title: '等待连接', fields: [{ key: 'timeout', label: 'Timeout', kind: 'number', min: 0 }, { key: 'specificFlow', label: '指定连接流', kind: 'boolean' }, { key: 'flowBlockId', label: 'Flow block ID', kind: 'text', visible: configFieldVisibleBool('specificFlow') }] },
   ],
@@ -1947,6 +1986,7 @@ const automaBlockDefaults: Record<string, WorkflowNodeConfig> = {
   'block-package': { disableBlock: false, name: '', packageId: '', blocks: [] },
   clipboard: { disableBlock: false, description: '', type: 'get', assignVariable: false, variableName: '', saveData: true, dataColumn: '', dataToCopy: '', copySource: 'text', sourceVariableName: '', sourceDataColumn: '', copySelectedText: false },
   email: { disableBlock: false, description: '', mode: 'generate', provider: 'outlook-pool', checkMethod: 'auto', sessionKey: '', baseUrl: '', adminAuth: '', customAuth: '', poolStrategy: 'random', accountEmail: '', outlookAddressMode: 'account-email', aliasPrefix: 'trace', aliasRandomLength: 8, localPartPrefix: 'trace', domain: '', useRandomSubdomain: false, createPath: '/admin/new_address', createUrl: '', createMethod: 'POST', createHeaders: '{}', createBody: '{}', emailPath: 'email', sessionIdPath: 'sessionId', cloudflareTempEmailJson: designerSettingsDefaults.cloudflareTempEmailJson, emailApiJson: '{}', sender: '', subjectKeyword: '', codeRegex: defaultEmailCodeRegex, timeoutMs: 120000, pollIntervalMs: 5000, ignoreEmailTimeBaseline: false, emailTimeBufferMs: 15000, receiveUrl: '', receiveMethod: 'GET', receiveHeaders: '{}', receiveBody: '{}', messagesPath: 'messages', codePath: '', lookupMode: 'address', mailLimit: 20, fetchDetails: true, detailLimit: 5, deleteAfterRead: false, emailVariableName: 'emailAddress', codeVariableName: 'emailCode' },
+  'random-generator': { disableBlock: false, description: '', generatorType: 'random-words', variableName: 'generatedValue', capitalizeWords: true, includeNumbers: true, wordNumberLength: 4, wordCount: 6, wordSeparator: '-', length: 16, includeUppercase: true, includeLowercase: true, includeDigits: true, includeSpecial: false, specialCharacters: '!@#$%^&*', minDigits: 1, minSpecial: 0, avoidAmbiguous: false },
   'wait-connections': { disableBlock: false, description: '', timeout: 10000, specificFlow: false, flowBlockId: '' },
   notification: { disableBlock: false, description: '', message: '', iconUrl: '', imageUrl: '', title: 'Hello world!' },
   note: { disableBlock: false, note: '', drawing: false, width: 280, height: 168, color: 'white', fontSize: 'regular' },
@@ -2007,6 +2047,7 @@ const blockTemplates: BlockTemplate[] = [
   defineBlock('block-package', '节点包', '通用', Package, '引用包页面保存的节点包或模块组', { packageId: '' }),
   defineBlock('clipboard', '剪切板', '通用', ClipboardIcon, '读取或写入剪切板文本', { action: 'get', text: '' }),
   defineBlock('email', '邮箱', '通用', Mail, '生成邮箱或等待验证码，并输出给后续表单节点使用', { mode: 'generate', provider: 'outlook-pool' }),
+  defineBlock('random-generator', '随机生成器', '通用', Sparkles, '生成随机单词、密码短语或随机密码并输出变量', { generatorType: 'random-words', variableName: 'generatedValue' }),
   defineBlock('wait-connections', '等待连接', '通用', ArrowLeftRight, '等待所有连接到达后继续', { timeout: '10000', specificFlow: 'false' }),
   defineBlock('notification', '通知', '通用', Bell, '显示系统通知', { title: 'Hello world!', message: '' }),
   defineBlock('note', '注释', '通用', MessageSquare, '在画布上记录说明', { note: '', color: 'white' }),
@@ -6878,12 +6919,7 @@ function DesignerCanvas({
   }, [editingNodeId, onDefinitionChange, onSelectNode, selectedNodeId, selectedNodeIds])
 
   function updateNodeConfig(nodeId: string, key: string, value: unknown) {
-    onDefinitionChange(current => ({
-      ...current,
-      nodes: current.nodes.map(node => node.id === nodeId
-        ? { ...node, config: { ...node.config, [key]: value } }
-        : node),
-    }))
+    onDefinitionChange(current => updateWorkflowNodeConfigWithRuntimeRenames(current, nodeId, key, value))
   }
 
   function updateNodeLabel(nodeId: string, value: string) {
@@ -8704,13 +8740,7 @@ function NodeConfigPanel({
 
   function updateNodeConfig(key: string, value: unknown) {
     if (!node) return
-    onDefinitionChange(current => ({
-      ...current,
-      nodes: current.nodes.map(item => item.id === node.id ? {
-        ...item,
-        config: { ...item.config, [key]: value },
-      } : item),
-    }))
+    onDefinitionChange(current => updateWorkflowNodeConfigWithRuntimeRenames(current, node.id, key, value))
   }
 
   function updateNodeLabel(value: string) {
@@ -25158,14 +25188,18 @@ function createConfigEditorContext(
       value: node.id,
       label: `${node.label || blockTemplateFor(node.type).label}${activeNode?.id === node.id ? ' / 当前' : ''}`,
     })),
-    templateTokens: runtimeTemplateTokenOptions(),
+    templateTokens: runtimeTemplateTokenOptions(Array.from(variableNames)),
     runtimeProfileId,
     onAddSelectorHistory,
   }
 }
 
-function runtimeTemplateTokenOptions(): ConfigFieldOption[] {
-  return [
+function runtimeTemplateTokenOptions(variableNames: string[] = []): ConfigFieldOption[] {
+  const staticTokens: ConfigFieldOption[] = [
+    { value: '{{variables.generatedValue}}', label: '随机生成器输出值' },
+    { value: '{{variables.generatedWord}}', label: '随机生成器单词' },
+    { value: '{{variables.generatedPhrase}}', label: '随机生成器密码短语' },
+    { value: '{{variables.generatedPassword}}', label: '随机生成器密码' },
     { value: '{{variables.emailAddress}}', label: '邮箱节点生成的邮箱' },
     { value: '{{variables.emailCode}}', label: '邮箱节点接收的验证码' },
     { value: '{{variables.__lastEmailSession.address}}', label: '最近邮箱会话地址' },
@@ -25186,10 +25220,124 @@ function runtimeTemplateTokenOptions(): ConfigFieldOption[] {
     { value: '{{variables.__lastSkus}}', label: '变量：当前商品 SKU 行' },
     { value: '{{loopData.data}}', label: '当前循环数据项' },
   ]
+  const dynamicTokens = uniqueTextValues(variableNames)
+    .filter(name => name && !name.startsWith('__'))
+    .map(name => ({ value: `{{variables.${name}}}`, label: `变量：${name}` }))
+  const seen = new Set<string>()
+  return [...dynamicTokens, ...staticTokens].filter(token => {
+    if (seen.has(token.value)) return false
+    seen.add(token.value)
+    return true
+  })
+}
+
+type RuntimeVariableRename = {
+  from: string
+  to: string
+}
+
+function effectiveRuntimeOutputVariableName(value: unknown, fallback: string): string {
+  const text = configToText(value).trim()
+  return text || fallback
+}
+
+function runtimeVariableRenamesForConfigChange(node: WorkflowNode, key: string, value: unknown): RuntimeVariableRename[] {
+  if (node.type === 'email' && (key === 'emailVariableName' || key === 'codeVariableName')) {
+    const fallback = key === 'emailVariableName' ? 'emailAddress' : 'emailCode'
+    const from = effectiveRuntimeOutputVariableName(node.config[key], fallback)
+    const to = effectiveRuntimeOutputVariableName(value, fallback)
+    return from && to && from !== to ? [{ from, to }] : []
+  }
+  if (node.type === 'random-generator' && key === 'variableName') {
+    const from = effectiveRuntimeOutputVariableName(node.config[key], 'generatedValue')
+    const to = effectiveRuntimeOutputVariableName(value, 'generatedValue')
+    return from && to && from !== to ? [{ from, to }] : []
+  }
+  return []
+}
+
+function replaceRuntimeVariableTemplate(value: string, renames: RuntimeVariableRename[]): string {
+  return renames.reduce((result, rename) => {
+    const fromToken = `{{variables.${rename.from}}}`
+    const toToken = `{{variables.${rename.to}}}`
+    return result.split(fromToken).join(toToken)
+  }, value)
+}
+
+function renameRuntimeVariableReferences(
+  value: unknown,
+  renames: RuntimeVariableRename[],
+  contextKey = '',
+  variableObject = false,
+): unknown {
+  if (typeof value === 'string') {
+    const templateValue = replaceRuntimeVariableTemplate(value, renames)
+    if (!variableObject && contextKey !== 'valueVariableName' && contextKey !== 'varSourceName') return templateValue
+    const matchingRename = renames.find(rename => rename.from === value.trim())
+    return matchingRename ? value.replace(value.trim(), matchingRename.to) : templateValue
+  }
+  if (Array.isArray(value)) {
+    return value.map(item => renameRuntimeVariableReferences(item, renames, contextKey, variableObject))
+  }
+  if (!isPlainObject(value)) return value
+
+  const record = recordFromUnknown(value)
+  const isVariableObject = variableObject || configToText(record.type).trim().toLowerCase() === 'variable'
+  return Object.fromEntries(Object.entries(record).map(([key, item]) => [
+    key,
+    renameRuntimeVariableReferences(item, renames, key, isVariableObject),
+  ]))
+}
+
+function downstreamWorkflowNodeIds(definition: WorkflowDefinition, sourceNodeId: string): Set<string> {
+  const outgoing = new Map<string, string[]>()
+  definition.edges.forEach(edge => {
+    const targets = outgoing.get(edge.source) || []
+    targets.push(edge.target)
+    outgoing.set(edge.source, targets)
+  })
+
+  const downstream = new Set<string>()
+  const queue = [...(outgoing.get(sourceNodeId) || [])]
+  while (queue.length > 0) {
+    const nodeId = queue.shift()
+    if (!nodeId || downstream.has(nodeId)) continue
+    downstream.add(nodeId)
+    queue.push(...(outgoing.get(nodeId) || []))
+  }
+  return downstream
+}
+
+function updateWorkflowNodeConfigWithRuntimeRenames(
+  definition: WorkflowDefinition,
+  nodeId: string,
+  key: string,
+  value: unknown,
+): WorkflowDefinition {
+  const sourceNode = definition.nodes.find(node => node.id === nodeId)
+  if (!sourceNode) return definition
+  const renames = runtimeVariableRenamesForConfigChange(sourceNode, key, value)
+  const downstreamIds = renames.length > 0 ? downstreamWorkflowNodeIds(definition, nodeId) : new Set<string>()
+
+  return {
+    ...definition,
+    nodes: definition.nodes.map(node => {
+      if (node.id === nodeId) return { ...node, config: { ...node.config, [key]: value } }
+      if (!downstreamIds.has(node.id)) return node
+      return {
+        ...node,
+        config: renameRuntimeVariableReferences(node.config, renames) as WorkflowNodeConfig,
+      }
+    }),
+  }
 }
 
 function rpaRuntimeVariableNameOptions(): string[] {
   return [
+    'generatedValue',
+    'generatedWord',
+    'generatedPhrase',
+    'generatedPassword',
     'emailAddress',
     'emailCode',
     '__lastEmailSession',

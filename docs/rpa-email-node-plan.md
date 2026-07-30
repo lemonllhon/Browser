@@ -34,6 +34,7 @@ GuJumpgate-v0.2.0 邮箱服务参考已确认位于 `C:\Users\Lemon\Downloads\Gu
 - 邮箱节点支持 `sessionKey`，用于把生成邮箱和后续收码节点绑定到同一邮箱会话；生成邮箱留空默认写入 `default`，接收验证码留空会优先使用最近邮箱会话。
 - 当接收验证码节点留空 `sessionKey` 时，Runner 会优先使用运行变量 `emailAddress` 反查对应的邮箱会话地址，再继承该会话的真实 `sessionKey`、邮箱服务、账号和收件地址；即使中间穿插输入邮箱的表单节点，也不会因为最近输出变化而串用其他邮箱。
 - 接收验证码节点会优先继承邮箱会话中记录的服务来源，避免新建收码节点时 UI 默认的 Hotmail / Outlook 覆盖前面 Cloudflare/API 生成邮箱的来源。
+- 同一邮箱存在多封符合条件的邮件时，Runner 会统一读取 `receivedAt/receivedDateTime/received_at/createdAt/internalDate` 等常见时间字段并按最新时间倒序；同时兼容 RFC3339、RFC1123、带时区普通日期和毫秒时间戳格式，优先提取最新一封邮件的验证码。
 - 同一工作流中间即使穿插点击、延迟、切换标签页等节点，后续邮箱收码节点和表单节点仍可通过最近邮箱会话或同一 `sessionKey` 复用前面生成的邮箱。
 - 邮箱节点支持发件人、主题关键词、验证码正则、等待超时、轮询间隔、API URL、Headers、Body、JSON 路径等配置。
 - 发件人和主题关键词支持单个值，也支持逗号、分号、换行分隔的多个值；Runner 同时兼容 GuJumpgate 风格 `senderFilters`、`subjectFilters`、`requiredKeywords` 数组。
