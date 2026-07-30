@@ -7,7 +7,7 @@ interface ProxyPoolHeaderProps {
   checkingAllIPHealth: boolean
   testingAll: boolean
   filteredCount: number
-  timeoutCount: number
+  cleanupCount: number
   visibleColumnKeys: string[]
   onRefreshAllSources: () => void
   onCheckAllIPHealth: () => void
@@ -22,7 +22,7 @@ export function ProxyPoolHeader({
   checkingAllIPHealth,
   testingAll,
   filteredCount,
-  timeoutCount,
+  cleanupCount,
   visibleColumnKeys,
   onRefreshAllSources,
   onCheckAllIPHealth,
@@ -54,10 +54,10 @@ export function ProxyPoolHeader({
           variant="danger"
           className="shrink-0"
           onClick={onDeleteTimeout}
-          disabled={timeoutCount === 0}
-          title="删除除直连和应用代理之外，最近测速结果为超时的节点"
-        >
-          删除超时节点{timeoutCount > 0 ? ` (${timeoutCount})` : ''}
+           disabled={cleanupCount === 0}
+           title="删除除直连和应用代理之外，最近测速超时或 IP 健康检查失败的节点"
+         >
+          删除超时/失败节点{cleanupCount > 0 ? ` (${cleanupCount})` : ''}
         </Button>
         <ProxyColumnVisibilityMenu visibleColumnKeys={visibleColumnKeys} onToggleColumn={onToggleColumn} />
       </div>
