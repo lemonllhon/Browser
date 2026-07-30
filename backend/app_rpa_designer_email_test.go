@@ -1022,6 +1022,27 @@ func TestRpaDesignerExtractEmailCodeSupportsNestedDirectResponseCode(t *testing.
 	}
 }
 
+func TestRpaDesignerExtractVerificationCodePrefersFullCodeOverYear(t *testing.T) {
+	code := rpaDesignerExtractVerificationCode("邮件时间：2026-07-30。请使用安全代码 483920 完成验证。", `\b([0-9]{4,8})\b`)
+	if code != "483920" {
+		t.Fatalf("expected full verification code instead of year, got %q", code)
+	}
+}
+
+func TestRpaDesignerExtractVerificationCodeKeepsLabeledFourDigitCode(t *testing.T) {
+	code := rpaDesignerExtractVerificationCode("邮件时间：2026-07-30。验证码：2468。", `\b([0-9]{4,8})\b`)
+	if code != "2468" {
+		t.Fatalf("expected labeled four-digit verification code, got %q", code)
+	}
+}
+
+func TestRpaDesignerExtractVerificationCodeSupportsLabeledAlphaNumericCode(t *testing.T) {
+	code := rpaDesignerExtractVerificationCode("SpaceXAI confirmation code: MZ5-FIJ", `\b([0-9]{4,8})\b`)
+	if code != "MZ5-FIJ" {
+		t.Fatalf("expected labeled alpha-numeric verification code, got %q", code)
+	}
+}
+
 func TestRpaDesignerExtractEmailCodeFiltersBeforeBaseline(t *testing.T) {
 	code, message := rpaDesignerExtractEmailCode(map[string]any{
 		"messages": []any{

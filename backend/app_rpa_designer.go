@@ -8114,23 +8114,137 @@ func rpaDesignerOAuthTokenFailure(provider string, status int, data []byte, scop
 }
 
 func rpaDesignerExtractVerificationCode(text string, pattern string) string {
-	if strings.TrimSpace(pattern) == "" {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return ""
+	}
+	patternText := strings.TrimSpace(pattern)
+	if patternText == "" {
 		pattern = `(?i)(?:code|验证码|安全代码|verification)[^0-9]{0,40}([0-9]{4,8})|\b([0-9]{4,8})\b`
+	}
+	if patternText == "" || patternText == `\b([0-9]{4,8})\b` {
+		if code := rpaDesignerExtractLabeledEmailCode(text); code != "" {
+			return code
+		}
 	}
 	re, err := regexp.Compile(pattern)
 	if err != nil {
 		re = regexp.MustCompile(`\b([0-9]{4,8})\b`)
 	}
-	match := re.FindStringSubmatch(text)
-	for index := 1; index < len(match); index++ {
-		if strings.TrimSpace(match[index]) != "" {
-			return strings.TrimSpace(match[index])
+	matches := re.FindAllStringSubmatchIndex(text, -1)
+	if len(matches) == 0 {
+		return ""
+	}
+
+	type candidate struct {
+		value string
+		start int
+		end   int
+		score int
+	}
+	candidates := make([]candidate, 0, len(matches))
+	for _, match := range matches {
+		if len(match) < 2 || match[0] < 0 || match[1] < 0 {
+			continue
+		}
+		valueStart, valueEnd := match[0], match[1]
+		for index := 2; index+1 < len(match); index += 2 {
+			if match[index] >= 0 && match[index+1] >= 0 {
+				valueStart, valueEnd = match[index], match[index+1]
+				break
+			}
+		}
+		value := strings.TrimSpace(text[valueStart:valueEnd])
+		if value == "" {
+			continue
+		}
+		candidates = append(candidates, candidate{
+			value: value,
+			start: valueStart,
+			end:   valueEnd,
+			score: rpaDesignerVerificationCodeCandidateScore(text, value, valueStart, valueEnd),
+		})
+	}
+	if len(candidates) == 0 {
+		return ""
+	}
+	best := candidates[0]
+	for _, item := range candidates[1:] {
+		if item.score > best.score || (item.score == best.score && item.start > best.start) {
+			best = item
 		}
 	}
-	if len(match) > 0 {
-		return strings.TrimSpace(match[0])
+	return best.value
+}
+
+func rpaDesignerExtractLabeledEmailCode(text string) string {
+	matcher := regexp.MustCompile(`(?i)(?:code|验证码|安全代码|verification(?:\s+code)?|security(?:\s+code)?|otp|pin|passcode)[^A-Za-z0-9]{0,40}([A-Za-z0-9]{2,12}(?:-[A-Za-z0-9]{2,12})?)`)
+	matches := matcher.FindAllStringSubmatch(text, -1)
+	for _, match := range matches {
+		if len(match) < 2 {
+			continue
+		}
+		code := strings.TrimSpace(match[1])
+		if code == "" || !strings.ContainsAny(code, "0123456789") {
+			continue
+		}
+		return code
 	}
 	return ""
+}
+
+func rpaDesignerVerificationCodeCandidateScore(text string, value string, start int, end int) int {
+	score := 0
+	digitsOnly := regexp.MustCompile(`^[0-9]+$`).MatchString(value)
+	if digitsOnly {
+		switch {
+		case len(value) >= 6:
+			score += 30 + len(value)
+		case len(value) == 5:
+			score += 20
+		case len(value) == 4:
+			score += 10
+		default:
+			score += len(value)
+		}
+		if len(value) == 4 {
+			if year, err := strconv.Atoi(value); err == nil && year >= 1900 && year <= 2099 {
+				score -= 45
+			}
+		}
+	} else {
+		score += 20 + len(value)
+	}
+
+	contextStart := start - 64
+	if contextStart < 0 {
+		contextStart = 0
+	}
+	contextEnd := end + 16
+	if contextEnd > len(text) {
+		contextEnd = len(text)
+	}
+	context := strings.ToLower(text[contextStart:contextEnd])
+	if regexp.MustCompile(`(?i)(code|验证码|安全代码|verification|security|otp|pin|passcode)`).MatchString(context) {
+		score += 100
+	}
+
+	// A four-digit segment surrounded by date separators is usually a year,
+	// not the verification code itself.
+	if digitsOnly && len(value) == 4 {
+		before := byte(0)
+		if start > 0 {
+			before = text[start-1]
+		}
+		after := byte(0)
+		if end < len(text) {
+			after = text[end]
+		}
+		if before == '-' || before == '/' || after == '-' || after == '/' {
+			score -= 20
+		}
+	}
+	return score
 }
 
 func rpaDesignerJSONPathLookupAny(value any, path string) any {
