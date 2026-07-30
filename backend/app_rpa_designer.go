@@ -5845,7 +5845,32 @@ func rpaDesignerEmailSessionWithKey(runCtx *rpaDesignerRunContext, sessionKey st
 		return nil, "", false
 	}
 	requestedKey := strings.TrimSpace(sessionKey)
+	sessions := anyMapFromAny(runCtx.Variables["__emailSessions"])
 	if requestedKey == "" {
+		// 邮箱节点之间可能穿插表单、点击或其他节点，此时用 emailAddress
+		// 反查会话比单纯依赖“最近输出”更稳定，也能避免收码读到其他邮箱。
+		if address := rpaDesignerEmailAddressVariable(runCtx); address != "" {
+			lastKey := strings.TrimSpace(stringFromAny(runCtx.Variables["__lastEmailSessionKey"]))
+			if lastKey != "" {
+				if session := anyMapFromAny(sessions[lastKey]); len(session) > 0 && rpaDesignerEmailSessionMatchesAddress(session, address) {
+					return session, lastKey, true
+				}
+			}
+			for key, rawSession := range sessions {
+				candidate := anyMapFromAny(rawSession)
+				if len(candidate) > 0 && rpaDesignerEmailSessionMatchesAddress(candidate, address) {
+					resolvedKey := strings.TrimSpace(firstNonEmptyString(candidate["sessionKey"], key))
+					if resolvedKey == "" {
+						resolvedKey = key
+					}
+					return candidate, resolvedKey, true
+				}
+			}
+			if session := anyMapFromAny(runCtx.Variables["__lastEmailSession"]); len(session) > 0 && rpaDesignerEmailSessionMatchesAddress(session, address) {
+				resolvedKey := strings.TrimSpace(firstNonEmptyString(session["sessionKey"], "default"))
+				return session, resolvedKey, true
+			}
+		}
 		sessionKey = strings.TrimSpace(stringFromAny(runCtx.Variables["__lastEmailSessionKey"]))
 	} else {
 		sessionKey = requestedKey
@@ -5853,7 +5878,6 @@ func rpaDesignerEmailSessionWithKey(runCtx *rpaDesignerRunContext, sessionKey st
 	if sessionKey == "" {
 		sessionKey = "default"
 	}
-	sessions := anyMapFromAny(runCtx.Variables["__emailSessions"])
 	if session := anyMapFromAny(sessions[sessionKey]); len(session) > 0 {
 		return session, sessionKey, true
 	}
@@ -5867,6 +5891,31 @@ func rpaDesignerEmailSessionWithKey(runCtx *rpaDesignerRunContext, sessionKey st
 		return session, fallbackKey, true
 	}
 	return nil, sessionKey, false
+}
+
+func rpaDesignerEmailAddressVariable(runCtx *rpaDesignerRunContext) string {
+	if runCtx == nil {
+		return ""
+	}
+	for _, key := range []string{"emailAddress", "generatedEmailAddress"} {
+		if address := rpaDesignerNormalizeEmailAddress(stringFromAny(runCtx.Variables[key])); address != "" {
+			return address
+		}
+	}
+	return ""
+}
+
+func rpaDesignerEmailSessionMatchesAddress(session map[string]interface{}, address string) bool {
+	target := rpaDesignerNormalizeEmailAddress(address)
+	if target == "" || len(session) == 0 {
+		return false
+	}
+	for _, key := range []string{"address", "email", "generatedAddress", "targetEmail", "recipientEmail"} {
+		if candidate := rpaDesignerNormalizeEmailAddress(stringFromAny(session[key])); candidate != "" && candidate == target {
+			return true
+		}
+	}
+	return false
 }
 
 func rpaDesignerEmailSessionFromOutput(output map[string]interface{}, requestedKey string, fallbackKey string) (map[string]interface{}, string, bool) {

@@ -733,6 +733,31 @@ func TestRpaDesignerFormEmailSourceCanUseLastOutputSession(t *testing.T) {
 	}
 }
 
+func TestRpaDesignerEmailReceiveWithoutSessionKeyFollowsEmailAddressVariable(t *testing.T) {
+	runCtx := &rpaDesignerRunContext{
+		Variables: map[string]interface{}{
+			"emailAddress":          "current@example.com",
+			"__lastEmailSessionKey": "old",
+			"__emailSessions": map[string]interface{}{
+				"old": map[string]interface{}{
+					"sessionKey": "old",
+					"address":    "old@example.com",
+				},
+				"current": map[string]interface{}{
+					"sessionKey": "current",
+					"address":    "current@example.com",
+				},
+			},
+		},
+		LastOutput: map[string]interface{}{},
+	}
+
+	session, key, ok := rpaDesignerEmailSessionWithKey(runCtx, "")
+	if !ok || key != "current" || stringFromAny(session["address"]) != "current@example.com" {
+		t.Fatalf("receive did not follow emailAddress variable: key=%q ok=%v session=%#v", key, ok, session)
+	}
+}
+
 func TestRpaDesignerFormEmailSourceCanUseDirectEmailLastOutput(t *testing.T) {
 	runCtx := &rpaDesignerRunContext{
 		Variables: map[string]interface{}{},
