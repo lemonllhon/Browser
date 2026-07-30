@@ -15591,6 +15591,7 @@ function EmailAccountPoolEditor({
   const [batchOpen, setBatchOpen] = useState(false)
   const [groupFilter, setGroupFilter] = useState<'all' | 'unused' | 'used' | 'disabled'>('all')
   const [searchKeyword, setSearchKeyword] = useState('')
+  const [selectedAccountIndexes, setSelectedAccountIndexes] = useState<Set<number>>(() => new Set())
   const [checkMessage, setCheckMessage] = useState('')
   const [testing, setTesting] = useState(false)
 
@@ -15617,6 +15618,37 @@ function EmailAccountPoolEditor({
         ? visibleAccountGroups.disabled.length
         : visibleAccountGroups.unused.length + visibleAccountGroups.used.length + visibleAccountGroups.disabled.length
 
+  const visibleAccountItems = groupFilter === 'unused'
+    ? visibleAccountGroups.unused
+    : groupFilter === 'used'
+      ? visibleAccountGroups.used
+      : groupFilter === 'disabled'
+        ? visibleAccountGroups.disabled
+        : [...visibleAccountGroups.unused, ...visibleAccountGroups.used, ...visibleAccountGroups.disabled]
+  const visibleSelectedCount = visibleAccountItems.filter(item => selectedAccountIndexes.has(item.index)).length
+  const selectedUsedCount = accounts.filter((account, index) => selectedAccountIndexes.has(index) && account.used).length
+  const unavailableAccountIndexes = accounts.map((account, index) => isEmailAccountUnavailable(account) ? index : -1).filter(index => index >= 0)
+
+  function toggleAccountSelection(index: number, checked: boolean) {
+    setSelectedAccountIndexes(current => {
+      const next = new Set(current)
+      if (checked) next.add(index)
+      else next.delete(index)
+      return next
+    })
+  }
+
+  function toggleVisibleSelection(checked: boolean) {
+    setSelectedAccountIndexes(current => {
+      const next = new Set(current)
+      for (const item of visibleAccountItems) {
+        if (checked) next.add(item.index)
+        else next.delete(item.index)
+      }
+      return next
+    })
+  }
+
   function commit(next: EmailAccountDraft[]) {
     onChange(JSON.stringify(next, null, 2))
     setCheckMessage('')
@@ -15624,6 +15656,38 @@ function EmailAccountPoolEditor({
 
   function updateAccount(index: number, patch: Partial<EmailAccountDraft>) {
     commit(accounts.map((account, currentIndex) => currentIndex === index ? { ...account, ...patch } : account))
+  }
+
+  function deleteAccount(index: number) {
+    commit(accounts.filter((_, currentIndex) => currentIndex !== index))
+    setSelectedAccountIndexes(current => new Set([...current]
+      .filter(currentIndex => currentIndex !== index)
+      .map(currentIndex => currentIndex > index ? currentIndex - 1 : currentIndex)))
+  }
+
+  function clearSelectedUsed() {
+    const indexes = accounts.map((account, index) => selectedAccountIndexes.has(index) && account.used ? index : -1).filter(index => index >= 0)
+    if (indexes.length === 0) {
+      setCheckMessage('请先选择至少一个已使用账号')
+      return
+    }
+    if (!window.confirm(`确定清除选中的 ${indexes.length} 个账号的“已使用”状态吗？`)) return
+    const selected = new Set(indexes)
+    commit(accounts.map((account, index) => selected.has(index) ? { ...account, used: false, usedAt: '' } : account))
+    setSelectedAccountIndexes(new Set())
+    setCheckMessage(`已清除 ${indexes.length} 个账号的已使用状态，请保存账号池生效`)
+  }
+
+  function deleteUnavailableAccounts() {
+    if (unavailableAccountIndexes.length === 0) {
+      setCheckMessage('没有检测失败、禁用或邮箱格式无效的账号')
+      return
+    }
+    if (!window.confirm(`确定删除 ${unavailableAccountIndexes.length} 个不可用账号吗？包含检测失败、禁用或邮箱格式无效的账号。`)) return
+    const unavailable = new Set(unavailableAccountIndexes)
+    commit(accounts.filter((_, index) => !unavailable.has(index)))
+    setSelectedAccountIndexes(new Set())
+    setCheckMessage(`已删除 ${unavailableAccountIndexes.length} 个不可用账号，请保存账号池生效`)
   }
 
   function addAccount() {
@@ -15679,6 +15743,7 @@ function EmailAccountPoolEditor({
     setBatchText('')
     setGroupFilter('all')
     setSearchKeyword('')
+    setSelectedAccountIndexes(new Set())
     setCheckMessage(`已移除全部 ${accounts.length} 个账号，请保存账号池生效`)
   }
 
@@ -15773,6 +15838,10 @@ function EmailAccountPoolEditor({
           <Trash2 className="h-3.5 w-3.5" />
           一键删除全部
         </Button>
+        <Button type="button" size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={deleteUnavailableAccounts} disabled={unavailableAccountIndexes.length === 0 || testing}>
+          <Trash2 className="h-3.5 w-3.5" />
+          删除不可用账号
+        </Button>
       </div>
 
       <div className="flex items-center gap-2 rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-2 py-1.5">
@@ -15835,6 +15904,28 @@ function EmailAccountPoolEditor({
         ))}
       </div>
 
+      <div className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-2 py-1.5">
+        <label className="flex items-center gap-1.5 text-xs text-[var(--color-text-muted)]">
+          <input
+            type="checkbox"
+            checked={visibleAccountItems.length > 0 && visibleSelectedCount === visibleAccountItems.length}
+            onChange={event => toggleVisibleSelection(event.target.checked)}
+            disabled={visibleAccountItems.length === 0}
+            className="h-3.5 w-3.5 accent-[var(--color-accent)]"
+          />
+          全选当前列表
+        </label>
+        <span className="text-xs text-[var(--color-text-muted)]">已选 {selectedAccountIndexes.size} 个</span>
+        <Button type="button" size="sm" variant="secondary" onClick={clearSelectedUsed} disabled={selectedUsedCount === 0 || testing}>
+          清除已使用状态
+        </Button>
+        {selectedAccountIndexes.size > 0 ? (
+          <Button type="button" size="sm" variant="ghost" onClick={() => setSelectedAccountIndexes(new Set())}>
+            清除选择
+          </Button>
+        ) : null}
+      </div>
+
       <div className="max-h-[420px] space-y-2 overflow-auto pr-1">
         {accounts.length === 0 ? (
           <div className="rounded-md border border-dashed border-[var(--color-border-muted)] px-3 py-6 text-center text-xs text-[var(--color-text-muted)]">暂无账号，可添加单个账号或批量导入。</div>
@@ -15843,13 +15934,13 @@ function EmailAccountPoolEditor({
         ) : (
           <>
             {groupFilter === 'all' || groupFilter === 'unused' ? <EmailAccountGroup title="未使用账号" emptyText="没有未使用账号" items={visibleAccountGroups.unused}>
-              {({ account, index }) => <EmailAccountCard key={`${account.id || account.email || index}-${index}`} account={account} index={index} accounts={accounts} updateAccount={updateAccount} commit={commit} />}
+              {({ account, index }) => <EmailAccountCard key={`${account.id || account.email || index}-${index}`} account={account} index={index} updateAccount={updateAccount} selected={selectedAccountIndexes.has(index)} onToggleSelected={toggleAccountSelection} onDeleteAccount={deleteAccount} />}
             </EmailAccountGroup> : null}
             {groupFilter === 'all' || groupFilter === 'used' ? <EmailAccountGroup title="已使用账号" emptyText="没有已使用账号" items={visibleAccountGroups.used}>
-              {({ account, index }) => <EmailAccountCard key={`${account.id || account.email || index}-${index}`} account={account} index={index} accounts={accounts} updateAccount={updateAccount} commit={commit} />}
+              {({ account, index }) => <EmailAccountCard key={`${account.id || account.email || index}-${index}`} account={account} index={index} updateAccount={updateAccount} selected={selectedAccountIndexes.has(index)} onToggleSelected={toggleAccountSelection} onDeleteAccount={deleteAccount} />}
             </EmailAccountGroup> : null}
             {groupFilter === 'all' || groupFilter === 'disabled' ? <EmailAccountGroup title="禁用账号" emptyText="没有禁用账号" items={visibleAccountGroups.disabled}>
-              {({ account, index }) => <EmailAccountCard key={`${account.id || account.email || index}-${index}`} account={account} index={index} accounts={accounts} updateAccount={updateAccount} commit={commit} />}
+              {({ account, index }) => <EmailAccountCard key={`${account.id || account.email || index}-${index}`} account={account} index={index} updateAccount={updateAccount} selected={selectedAccountIndexes.has(index)} onToggleSelected={toggleAccountSelection} onDeleteAccount={deleteAccount} />}
             </EmailAccountGroup> : null}
           </>
         )}
@@ -15887,22 +15978,33 @@ function EmailAccountGroup({
 function EmailAccountCard({
   account,
   index,
-  accounts,
   updateAccount,
-  commit,
+  selected,
+  onToggleSelected,
+  onDeleteAccount,
 }: {
   account: EmailAccountDraft
   index: number
-  accounts: EmailAccountDraft[]
   updateAccount: (index: number, patch: Partial<EmailAccountDraft>) => void
-  commit: (next: EmailAccountDraft[]) => void
+  selected: boolean
+  onToggleSelected: (index: number, checked: boolean) => void
+  onDeleteAccount: (index: number) => void
 }) {
   const usedAt = account.usedAt || ''
   const testStatus = account.testStatus || ''
   const testVariant = testStatus === 'ok' ? 'success' : testStatus === 'failed' ? 'warning' : 'default'
   return (
-    <details className="group rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)]">
+    <details className={`group rounded-md border bg-[var(--color-bg-primary)] ${selected ? 'border-[var(--color-accent)] ring-1 ring-[var(--color-accent)]/30' : 'border-[var(--color-border-muted)]'}`}>
       <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 px-3 py-2 marker:content-none">
+        <input
+          type="checkbox"
+          checked={selected}
+          onChange={event => onToggleSelected(index, event.target.checked)}
+          onClick={event => event.stopPropagation()}
+          onPointerDown={event => event.stopPropagation()}
+          aria-label={`选择账号 ${account.email || index + 1}`}
+          className="h-3.5 w-3.5 shrink-0 accent-[var(--color-accent)]"
+        />
         <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)] transition-transform group-open:rotate-90" />
         <Badge variant={account.enabled ? (account.used ? 'default' : 'success') : 'warning'}>{account.enabled ? (account.used ? '已使用' : '未使用') : '禁用'}</Badge>
         <span className="min-w-0 flex-1 truncate text-xs font-medium text-[var(--color-text-primary)]">{account.email || '未填写邮箱地址'}</span>
@@ -15920,7 +16022,7 @@ function EmailAccountCard({
       <Input value={account.email} onChange={event => updateAccount(index, { email: event.target.value })} placeholder="邮箱地址" />
       <Input value={account.appPassword || account.password} onChange={event => updateAccount(index, { appPassword: event.target.value })} placeholder="密码 / App Password" type="password" />
       <Input value={account.receiveUrl} onChange={event => updateAccount(index, { receiveUrl: event.target.value })} placeholder="收信 API URL（可选）" />
-      <Button type="button" size="sm" variant="ghost" className="h-9" onClick={() => commit(accounts.filter((_, currentIndex) => currentIndex !== index))}>
+      <Button type="button" size="sm" variant="ghost" className="h-9" onClick={() => onDeleteAccount(index)}>
         <Trash2 className="h-3.5 w-3.5" />
         删除
       </Button>
@@ -15986,6 +16088,10 @@ function EmailAccountCard({
       </div>
     </details>
   )
+}
+
+function isEmailAccountUnavailable(account: EmailAccountDraft): boolean {
+  return !account.enabled || account.testStatus === 'failed' || !looksLikeEmailAddress(account.email)
 }
 
 function parseEmailAccountImportLine(line: string, index: number): EmailAccountDraft | null {

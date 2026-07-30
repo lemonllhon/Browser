@@ -2816,6 +2816,7 @@ func TestRpaElementSelectorTurnstileCoordinateClickSupport(t *testing.T) {
 		"turnstileInfo",
 		"turnstileHostElement",
 		"turnstileHostSelector",
+		"turnstileDetected",
 		"requiresCoordinateClick",
 		"cloudflare-turnstile-host",
 		"isTurnstileBox",
@@ -2832,7 +2833,7 @@ func TestRpaElementSelectorTurnstileCoordinateClickSupport(t *testing.T) {
 		"findBy":         "cssSelector",
 		"selectorAction": map[string]any{"requiresCoordinateClick": true, "targetKind": "cloudflare-turnstile-host", "clickPoint": map[string]any{"x": 120, "y": 240}},
 	})
-	for _, expected := range []string{"coordinateClickRequired", "isTurnstileTarget", "Math.min(Math.max(26, rect.width * 0.13), 46)", "cdp-coordinate-click", "未保存可执行的页面坐标"} {
+	for _, expected := range []string{"coordinateClickRequired", "isTurnstileTarget", "findTurnstileHost", "resolvedSelector", "cf-turnstile-response", "Math.min(Math.max(26, rect.width * 0.13), 46)", "cdp-coordinate-click", "未保存可执行的页面坐标"} {
 		if !strings.Contains(clickScript, expected) {
 			t.Fatalf("click script missing coordinate fallback %q", expected)
 		}
@@ -2844,6 +2845,12 @@ func TestRpaElementSelectorTurnstileCoordinateClickSupport(t *testing.T) {
 	}
 	if x, y, ok := rpaDesignerClickOutputPoint(output, map[string]any{}); !ok || x != 12.5 || y != 33.25 {
 		t.Fatalf("unexpected coordinate click point: %v, %v, %v", x, y, ok)
+	}
+	if !rpaDesignerIsCloudflareTurnstileURL("https://challenges.cloudflare.com/cdn-cgi/challenge-platform/iframe") {
+		t.Fatalf("Cloudflare Turnstile iframe URL should be detected")
+	}
+	if rpaDesignerIsCloudflareTurnstileURL("https://accounts.x.ai/sign-up") {
+		t.Fatalf("ordinary page URL should not be detected as Turnstile")
 	}
 }
 

@@ -819,7 +819,32 @@ func rpaDesignerSelectorCollectResult(session *rpaDesignerTargetSession) *RpaEle
 	if session.SelectorTargets == nil {
 		session.SelectorTargets = make(map[string]rpaDesignerSelectorTargetScript)
 	}
+	orderedKeys := make([]string, 0, len(session.SelectorTargets))
 	for key, target := range session.SelectorTargets {
+		if strings.EqualFold(strings.TrimSpace(target.TargetType), "page") {
+			orderedKeys = append(orderedKeys, key)
+		}
+	}
+	for key := range session.SelectorTargets {
+		if _, exists := session.SelectorTargets[key]; !exists {
+			continue
+		}
+		already := false
+		for _, pageKey := range orderedKeys {
+			if pageKey == key {
+				already = true
+				break
+			}
+		}
+		if !already {
+			orderedKeys = append(orderedKeys, key)
+		}
+	}
+	for _, key := range orderedKeys {
+		target, exists := session.SelectorTargets[key]
+		if !exists {
+			continue
+		}
 		result, err := rpaDesignerCallSelectorTargetScript(target, "Runtime.evaluate", map[string]any{
 			"expression":    `window.__lemonRpaSelectorResult || { picked: false }`,
 			"awaitPromise":  false,
@@ -842,7 +867,15 @@ func rpaDesignerSelectorCollectResult(session *rpaDesignerTargetSession) *RpaEle
 			if selectorResult.CoordinateSpace == "" {
 				selectorResult.CoordinateSpace = "page-viewport"
 			}
-			rpaDesignerSelectorSynthesizeFrameCoordinates(session, selectorResult, target)
+			targetInfo := windowSyncTarget{
+				Id: target.TargetID, Type: target.TargetType, Title: target.Title, Url: target.URL,
+				WebSocketURL: target.WebSocketURL, BrowserSession: target.BrowserSession,
+			}
+			if normalized, ok := rpaDesignerNormalizeTurnstileSelectorResult(session, targetInfo, selectorResult); ok {
+				selectorResult = normalized
+			} else {
+				rpaDesignerSelectorSynthesizeFrameCoordinates(session, selectorResult, target)
+			}
 			if session.SelectorMode == "list-root" || session.SelectorMode == "list-field" {
 				_, _ = rpaDesignerCallSelectorTargetScript(target, "Runtime.evaluate", map[string]any{
 					"expression":    `window.__lemonRpaSelectorResult = { picked: false }; true`,
@@ -854,6 +887,157 @@ func rpaDesignerSelectorCollectResult(session *rpaDesignerTargetSession) *RpaEle
 		}
 	}
 	return &RpaElementSelectorResult{}
+}
+
+func rpaDesignerIsCloudflareTurnstileURL(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return false
+	}
+	parsed, err := url.Parse(raw)
+	if err == nil && strings.Contains(strings.ToLower(parsed.Hostname()), "challenges.cloudflare.com") {
+		return true
+	}
+	lower := strings.ToLower(raw)
+	return strings.Contains(lower, "challenges.cloudflare.com") || strings.Contains(lower, "cf-chl-widget")
+}
+
+func rpaDesignerSelectorParentPageTarget(session *rpaDesignerTargetSession, frameTarget windowSyncTarget) (windowSyncTarget, rpaDesignerFrameViewportOffset, bool) {
+	if session == nil || session.DebugPort <= 0 {
+		return windowSyncTarget{}, rpaDesignerFrameViewportOffset{}, false
+	}
+	pageTargets := make([]windowSyncTarget, 0, 4)
+	seen := map[string]bool{}
+	appendPage := func(target windowSyncTarget) {
+		if !strings.EqualFold(strings.TrimSpace(target.Type), "page") {
+			return
+		}
+		key := rpaDesignerTargetKey(target)
+		if key == "" || seen[key] {
+			return
+		}
+		seen[key] = true
+		pageTargets = append(pageTargets, target)
+	}
+	appendPage(session.Target)
+	if targets, err := rpaDesignerFetchCDPTargets(session.DebugPort, false); err == nil {
+		for _, target := range targets {
+			appendPage(target)
+		}
+	}
+	for _, pageTarget := range pageTargets {
+		if offset, ok := rpaDesignerFrameViewportOffsetFromPageTarget(session.DebugPort, pageTarget, frameTarget.Id, frameTarget.Url); ok {
+			return pageTarget, offset, true
+		}
+		if !rpaDesignerIsCloudflareTurnstileURL(frameTarget.Url) {
+			continue
+		}
+		for _, offset := range rpaDesignerRuntimeFrameOffsets(session.DebugPort, pageTarget) {
+			if rpaDesignerIsCloudflareTurnstileURL(offset.FrameURL) || rpaDesignerIsCloudflareTurnstileURL(offset.Src) {
+				offset.Matched = true
+				return pageTarget, offset, true
+			}
+		}
+	}
+	return windowSyncTarget{}, rpaDesignerFrameViewportOffset{}, false
+}
+
+func rpaDesignerTurnstileClickPoint(result *RpaElementSelectorResult) (float64, float64, bool) {
+	if result == nil {
+		return 0, 0, false
+	}
+	action := anyMapFromAny(result.SelectorAction)
+	point := anyMapFromAny(action["clickPoint"])
+	if x, xOK := rpaDesignerNumberFromAny(point["x"]); xOK {
+		if y, yOK := rpaDesignerNumberFromAny(point["y"]); yOK {
+			return x, y, true
+		}
+	}
+	if x, xOK := rpaDesignerNumberFromAny(result.BoundingRect["centerX"]); xOK {
+		if y, yOK := rpaDesignerNumberFromAny(result.BoundingRect["centerY"]); yOK {
+			return x, y, true
+		}
+	}
+	return 0, 0, false
+}
+
+func rpaDesignerNormalizeTurnstileSelectorResult(session *rpaDesignerTargetSession, target windowSyncTarget, result *RpaElementSelectorResult) (*RpaElementSelectorResult, bool) {
+	if result == nil || !result.Picked || !rpaDesignerTargetTypeIsIframe(target.Type) || !rpaDesignerIsCloudflareTurnstileURL(target.Url) {
+		return result, false
+	}
+	pageTarget, offset, ok := rpaDesignerSelectorParentPageTarget(session, target)
+	if !ok {
+		return result, false
+	}
+	localX, localY, hasLocalPoint := rpaDesignerTurnstileClickPoint(result)
+	if !hasLocalPoint {
+		localX = offset.Width * 0.13
+		if localX < 26 {
+			localX = 26
+		}
+		if localX > 46 {
+			localX = 46
+		}
+		localY = offset.Height / 2
+	}
+	pageX := offset.X + localX
+	pageY := offset.Y + localY
+	hostSelector := `div:has(> input[name="cf-turnstile-response"])`
+	selectorAction := map[string]any{
+		"findBy":                  "cssSelector",
+		"selector":                hostSelector,
+		"recommendedSelector":     hostSelector,
+		"stabilityScore":          92,
+		"needsFrameSwitch":        false,
+		"needsShadowPierce":       false,
+		"framePath":               []map[string]any{},
+		"shadowPath":              []map[string]any{},
+		"requiresCoordinateClick": true,
+		"targetKind":              "cloudflare-turnstile-host",
+		"actionHint":              "coordinate-click",
+		"actionReason":            "Cloudflare Turnstile 跨域 iframe 已转换为外层宿主坐标点击",
+		"clickPoint": map[string]any{
+			"x":               pageX,
+			"y":               pageY,
+			"pageX":           pageX + offset.ParentScrollX,
+			"pageY":           pageY + offset.ParentScrollY,
+			"targetViewportX": localX,
+			"targetViewportY": localY,
+			"coordinateSpace": "top-page-viewport",
+		},
+	}
+	boundingRect := map[string]any{
+		"x": offset.X, "y": offset.Y, "left": offset.X, "top": offset.Y,
+		"right": offset.X + offset.Width, "bottom": offset.Y + offset.Height,
+		"width": offset.Width, "height": offset.Height,
+		"centerX": offset.X + offset.Width/2, "centerY": offset.Y + offset.Height/2,
+		"pageX": offset.X + offset.ParentScrollX, "pageY": offset.Y + offset.ParentScrollY,
+		"coordinateSpace": "top-page-viewport",
+	}
+	candidate := map[string]any{
+		"kind": "cssSelector", "label": "Cloudflare Turnstile 宿主 / 坐标点击", "selector": hostSelector,
+		"count": 1, "score": 92, "stability": "high", "rects": []map[string]any{boundingRect},
+		"framePath": []map[string]any{}, "shadowPath": []map[string]any{}, "selectorAction": selectorAction,
+	}
+	result.TagName = "div"
+	result.Text = "Cloudflare Turnstile"
+	result.CSSSelector = hostSelector
+	result.XPath = ""
+	result.FrameURL = target.Url
+	result.PageURL = firstNonEmptyString(pageTarget.Url, offset.ParentURL)
+	result.PageTitle = firstNonEmptyString(pageTarget.Title, offset.ParentTitle)
+	result.TargetID = pageTarget.Id
+	result.TargetURL = pageTarget.Url
+	result.TargetTitle = pageTarget.Title
+	result.TargetType = "page"
+	result.CoordinateSpace = "top-page-viewport"
+	result.BoundingRect = boundingRect
+	result.SelectorCandidates = []map[string]any{candidate}
+	result.FramePath = []map[string]any{}
+	result.ShadowPath = []map[string]any{}
+	result.SelectorAction = selectorAction
+	result.StabilityScore = 92
+	return result, true
 }
 
 func rpaDesignerSelectorStopTargets(session *rpaDesignerTargetSession) {
@@ -16744,6 +16928,30 @@ func rpaDesignerIsTransientExecutionContextError(err error) bool {
 func rpaDesignerExecutionTargetAndConfig(session *rpaDesignerTargetSession, config map[string]any) (windowSyncTarget, map[string]any, map[string]interface{}) {
 	target := session.Target
 	execConfig := cloneAnyMap(config)
+	if rpaDesignerConfigHasTurnstileTarget(config) {
+		if strings.EqualFold(strings.TrimSpace(target.Type), "page") {
+			return target, execConfig, map[string]interface{}{
+				"frameAware":           true,
+				"targetMatched":        "turnstile-parent-page",
+				"targetId":             target.Id,
+				"targetType":           target.Type,
+				"targetUrl":            target.Url,
+				"selectorTargetSource": rpaDesignerSelectorTargetSourceFromConfig(config),
+				"__execConfig":         execConfig,
+			}
+		}
+		if parent, _, ok := rpaDesignerSelectorParentPageTarget(session, target); ok {
+			return parent, execConfig, map[string]interface{}{
+				"frameAware":           true,
+				"targetMatched":        "turnstile-parent-page",
+				"targetId":             parent.Id,
+				"targetType":           parent.Type,
+				"targetUrl":            parent.Url,
+				"selectorTargetSource": rpaDesignerSelectorTargetSourceFromConfig(config),
+				"__execConfig":         execConfig,
+			}
+		}
+	}
 	requestedTargetID := rpaDesignerSelectorTargetIDFromConfig(config)
 	requestedTargetURLs := rpaDesignerSelectorTargetURLCandidatesFromConfig(config)
 	requestedTargetURL := ""
@@ -16800,6 +17008,28 @@ func rpaDesignerExecutionTargetAndConfig(session *rpaDesignerTargetSession, conf
 	}
 	meta["targetMatched"] = "not-found"
 	return target, execConfig, meta
+}
+
+func rpaDesignerConfigHasTurnstileTarget(config map[string]any) bool {
+	if config == nil {
+		return false
+	}
+	for _, value := range []any{
+		config["selectorAction"],
+		config["lastSelectorPick"],
+		config["recordingProvenance"],
+		config["recordedEvent"],
+		config["lastSelectorRepair"],
+	} {
+		record := anyMapFromAny(value)
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(stringFromAny(record["targetKind"]))), "cloudflare-turnstile") {
+			return true
+		}
+		if strings.EqualFold(strings.TrimSpace(stringFromAny(record["actionHint"])), "coordinate-click") && rpaDesignerIsCloudflareTurnstileURL(firstNonEmptyString(stringFromAny(record["frameUrl"]), stringFromAny(record["targetUrl"]))) {
+			return true
+		}
+	}
+	return false
 }
 
 func rpaDesignerFindTargetByURLCandidates(targets []windowSyncTarget, candidates []string) (windowSyncTarget, string, bool) {
@@ -17517,10 +17747,36 @@ func rpaDesignerClickExpression(config map[string]any) string {
     }
     return { el: null, source: "", selector: cfg.selector || "" };
   }
-  const resolved = findClickElement();
-  const el = resolved.el;
   const selectorAction = cfg.selectorAction && typeof cfg.selectorAction === "object" ? cfg.selectorAction : {};
   const coordinateClickRequired = Boolean(selectorAction.requiresCoordinateClick) || String(selectorAction.actionHint || "") === "coordinate-click" || String(selectorAction.targetKind || "").startsWith("cloudflare-turnstile");
+  const isTurnstileTarget = String(selectorAction.targetKind || '').startsWith('cloudflare-turnstile');
+  function findTurnstileHost() {
+    try {
+      const response = document.querySelector('input[name="cf-turnstile-response"], input[id$="_response"]');
+      if (response && response.parentElement) return response.parentElement;
+      const frames = Array.from(document.querySelectorAll('iframe,frame'));
+      for (const frame of frames) {
+        const src = String(frame.getAttribute && (frame.getAttribute('src') || frame.src) || '').toLowerCase();
+        const id = String(frame.id || '').toLowerCase();
+        if (src.includes('challenges.cloudflare.com') || id.includes('cf-chl-widget')) {
+          const root = frame.getRootNode && frame.getRootNode();
+          if (root && root.host) return root.host;
+          return frame;
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+  const resolved = findClickElement();
+  let el = resolved.el;
+  let resolvedSelector = resolved.selector || cfg.selector || "";
+  if (isTurnstileTarget && (!el || /^(html|body)$/i.test(tagName(el)))) {
+    const host = findTurnstileHost();
+    if (host) {
+      el = host;
+      resolvedSelector = 'div:has(> input[name="cf-turnstile-response"])';
+    }
+  }
   const configuredPoint = selectorAction.clickPoint && typeof selectorAction.clickPoint === "object" ? selectorAction.clickPoint : {};
   const coordinateElement = el && !/^(html|body)$/i.test(tagName(el)) ? el : null;
   function configuredCoordinatePoint() {
@@ -17531,7 +17787,6 @@ func rpaDesignerClickExpression(config map[string]any) string {
   }
   if (coordinateClickRequired) {
     let point = configuredCoordinatePoint();
-    const isTurnstileTarget = String(selectorAction.targetKind || '').startsWith('cloudflare-turnstile');
     if (coordinateElement) {
       try { coordinateElement.scrollIntoView({ block: "center", inline: "center", behavior: "instant" }); } catch (_) {}
       const rect = coordinateElement.getBoundingClientRect();
@@ -17545,7 +17800,7 @@ func rpaDesignerClickExpression(config map[string]any) string {
     if (!point) return { ok: false, error: "未保存可执行的页面坐标，请重新拾取验证组件" };
     return {
       ok: true,
-      selector: resolved.selector || cfg.selector || "",
+      selector: resolvedSelector,
       tagName: coordinateElement ? tagName(coordinateElement) : "",
       text: coordinateElement ? textOf(coordinateElement) : "",
       requiresCoordinateClick: true,
@@ -23218,6 +23473,7 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     const doc = elementOwnerDocument(el);
     const framePath = framePathFor(doc);
     const shadowPath = shadowPathFor(el);
+    const turnstileDetected = turnstileInfo(el).detected;
     for (const selector of cssSelectorCandidates(el).slice(0, 6)) {
       const matches = cssMatches(selector, root);
       const score = selectorScore(selector, 'cssSelector', matches, el, root);
@@ -23234,7 +23490,7 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
         selectorAction: selectorActionFor(el, selector, 'cssSelector', score)
       });
     }
-    for (const selector of xpathCandidates(el).slice(0, 4)) {
+    for (const selector of (turnstileDetected ? [] : xpathCandidates(el).slice(0, 4))) {
       const matches = xpathMatches(selector, doc);
       const score = selectorScore(selector, 'xpath', matches, el, root);
       candidates.push({

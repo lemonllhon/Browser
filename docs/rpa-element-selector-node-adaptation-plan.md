@@ -368,5 +368,7 @@ type ElementSelectorNodeAdapter = {
 
 - 点击元素：补充 Turnstile 左侧复选框坐标策略；拾取和 Runner 执行均采用组件左侧偏移，目标组件重新定位后仍可点击。
 - 元素选择器：命中点优先使用 `elementsFromPoint` 查找 Turnstile iframe/宿主，避免 closed Shadow DOM 的事件目标退化为 `body`。
+- 运行日志复盘：当拾取结果落在 `challenges.cloudflare.com` iframe 内部并生成 `/html` 时，Runner 不再使用动态 iframe target；会优先切回外层页面，按 `div:has(> input[name="cf-turnstile-response"])` 定位宿主并重新计算左侧复选框坐标。
+- 兼容历史工作流：已有 `targetKind=cloudflare-turnstile-host`、`selector=/html` 的节点也会在执行时查找外层隐藏响应 input 的父级宿主，不要求用户立即重新拾取。
 - 邮箱节点专属账号池：编辑弹框打开或工作流最终运行完成后，会读取工作流运行存储中的 `__emailAccountPoolUsage`，把已完成验证码输入的账号同步显示为“已使用”。
 - 邮箱节点专属账号池：增加按邮箱、账号 ID、地址、用户名、检测信息搜索，以及“一键删除全部”；批量导入与未使用/已使用/禁用分组继续保留。
