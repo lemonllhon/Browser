@@ -69,6 +69,26 @@ function readPersistedIPHealthMap(proxyList: BrowserProxy[]): Record<string, Pro
   return result
 }
 
+function getCleanupProxyIds(
+  proxyList: BrowserProxy[],
+  latencyResults: Record<string, number> = {},
+  healthResults: Record<string, ProxyIPHealthResult> = {},
+): string[] {
+  return proxyList
+    .filter(proxy => {
+      if (isBuiltinProxy(proxy)) return false
+      const cachedLatency = latencyResults[proxy.proxyId]
+      if (cachedLatency === -2) return true
+      if (cachedLatency === undefined && !!proxy.lastTestedAt && proxy.lastTestOk === false) return true
+      const health = resolveProxyIPHealth(
+        proxy,
+        Object.prototype.hasOwnProperty.call(healthResults, proxy.proxyId) ? healthResults[proxy.proxyId] : undefined,
+      )
+      return !!health && !health.ok
+    })
+    .map(proxy => proxy.proxyId)
+}
+
 async function applySourceRefreshFilterToParsedProxies(
   parsedProxies: ClashProxy[],
   meta: URLImportSourceMeta,
@@ -182,6 +202,7 @@ export function ProxyPoolPage() {
   const [refreshingSourceIds, setRefreshingSourceIds] = useState<Set<string>>(new Set())
   const [globalAutoRefreshEnabled, setGlobalAutoRefreshEnabled] = useState(initialRefreshConfig.enabled)
   const [globalRefreshIntervalM, setGlobalRefreshIntervalM] = useState(String(initialRefreshConfig.intervalM))
+  const [batchProbing, setBatchProbing] = useState(false)
   const [sourceEditModalOpen, setSourceEditModalOpen] = useState(false)
   const [editingSource, setEditingSource] = useState<URLImportSourceMeta | null>(null)
   const [sourceEditForm, setSourceEditForm] = useState({ sourceUrl: '', groupName: '', namePrefix: '', dnsServers: '' })
@@ -216,11 +237,9 @@ export function ProxyPoolPage() {
   const {
     latencyMap,
     setLatencyMap,
-    testingAll,
     ipHealthMap,
     setIPHealthMap,
     checkingIPHealthIds,
-    checkingAllIPHealth,
     ipHealthDetailOpen,
     currentIPHealthDetail,
     closeIPHealthDetail,
@@ -245,6 +264,7 @@ export function ProxyPoolPage() {
     handlePreviewCheckIPHealth: runPreviewCheckIPHealth,
   } = useProxyPreviewProbeState()
   const autoRefreshRunningRef = useRef(false)
+  const batchProbeRunningRef = useRef(false)
   const globalRefreshInterval = useMemo(() => {
     const interval = normalizeRefreshIntervalM(Number(globalRefreshIntervalM || 0))
     return interval > 0 ? interval : 60
@@ -580,13 +600,28 @@ export function ProxyPoolPage() {
           const last = parseTimestampMs(meta.sourceLastRefreshAt)
           return last <= 0 || Date.now() - last >= intervalMs
         })
-        if (metas.length === 0) {
-          return
-        }
-
         for (const meta of metas) {
           // eslint-disable-next-line no-await-in-loop
           await refreshSingleSource(meta.sourceId, true)
+        }
+
+        const latestForProbe = await fetchLatestProxyList()
+        const probed = await runBatchProbe(toDisplayList(latestForProbe), false)
+        if (!probed) return
+
+        // Probe results are persisted by the backend. Read them back before
+        // cleanup so automatic deletion uses the same durable state as the
+        // next route/proxy refresh.
+        const latestAfterProbe = await fetchLatestProxyList()
+        const deleteIds = new Set(getCleanupProxyIds(latestAfterProbe))
+        if (deleteIds.size > 0) {
+          await saveProxies(latestAfterProbe.filter(proxy => !deleteIds.has(proxy.proxyId)))
+          removeProbeResults(deleteIds)
+          setSelectedIds(prev => {
+            const next = new Set(prev)
+            deleteIds.forEach(id => next.delete(id))
+            return next
+          })
         }
       } finally {
         autoRefreshRunningRef.current = false
@@ -671,18 +706,10 @@ export function ProxyPoolPage() {
 
   const allFilteredSelected = filteredList.length > 0 && filteredList.every(p => selectedIds.has(p.proxyId))
   const someFilteredSelected = filteredList.some(p => selectedIds.has(p.proxyId))
-  const cleanupProxyIds = useMemo(() => {
-    return proxies
-      .filter(p => {
-        if (isBuiltinProxy(p)) return false
-        const cachedLatency = latencyMap[p.proxyId]
-        if (cachedLatency === -2) return true
-        if (!!p.lastTestedAt && p.lastTestOk === false) return true
-        const health = resolveProxyIPHealth(p, Object.prototype.hasOwnProperty.call(ipHealthMap, p.proxyId) ? ipHealthMap[p.proxyId] : undefined)
-        return !!health && !health.ok
-      })
-      .map(p => p.proxyId)
-  }, [ipHealthMap, latencyMap, proxies])
+  const cleanupProxyIds = useMemo(
+    () => getCleanupProxyIds(proxies, latencyMap, ipHealthMap),
+    [ipHealthMap, latencyMap, proxies],
+  )
 
   const previewCountryOptions = useMemo(() => {
     const countries = new Set<string>()
@@ -848,12 +875,31 @@ export function ProxyPoolPage() {
     }
   }
 
-  const handleTestAll = async () => {
-    await runTestAll(filteredList.filter(p => p.proxyConfig !== 'direct://'))
+  const runBatchProbe = async (items: ProxyDisplayInfo[], notify = true) => {
+    if (batchProbeRunningRef.current) return false
+    const testable = items.filter(p => p.proxyConfig !== 'direct://')
+    if (testable.length === 0) {
+      if (notify) toast.info('当前没有可批量检测的代理节点')
+      return false
+    }
+
+    batchProbeRunningRef.current = true
+    setBatchProbing(true)
+    try {
+      await runTestAll(testable)
+      await runCheckAllIPHealth(testable, notify)
+      return true
+    } catch (error: unknown) {
+      if (notify) toast.error(error instanceof Error ? error.message : '批量检测失败')
+      return false
+    } finally {
+      batchProbeRunningRef.current = false
+      setBatchProbing(false)
+    }
   }
 
-  const handleCheckAllIPHealth = async () => {
-    await runCheckAllIPHealth(filteredList.filter(p => p.proxyConfig !== 'direct://'))
+  const handleBatchProbe = () => {
+    void runBatchProbe(filteredList)
   }
 
   const handleToggleAllPreview = () => {
@@ -1613,14 +1659,12 @@ export function ProxyPoolPage() {
       <ProxyPoolHeader
         refreshingAllSources={refreshingAllSources}
         hasURLImportSources={hasURLImportSources}
-        checkingAllIPHealth={checkingAllIPHealth}
-        testingAll={testingAll}
+        batchProbing={batchProbing}
         filteredCount={filteredList.length}
          cleanupCount={cleanupProxyIds.length}
         visibleColumnKeys={visibleColumnKeys}
         onRefreshAllSources={() => void handleRefreshAllSources(false)}
-        onCheckAllIPHealth={handleCheckAllIPHealth}
-        onTestAll={handleTestAll}
+        onBatchProbe={handleBatchProbe}
         onDeleteTimeout={() => setDeleteTimeoutConfirmOpen(true)}
         onToggleColumn={toggleVisibleColumn}
       />

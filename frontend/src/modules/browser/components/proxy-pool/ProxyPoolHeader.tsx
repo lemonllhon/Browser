@@ -4,14 +4,12 @@ import { ProxyColumnVisibilityMenu } from './ProxyColumnVisibilityMenu'
 interface ProxyPoolHeaderProps {
   refreshingAllSources: boolean
   hasURLImportSources: boolean
-  checkingAllIPHealth: boolean
-  testingAll: boolean
+  batchProbing: boolean
   filteredCount: number
   cleanupCount: number
   visibleColumnKeys: string[]
   onRefreshAllSources: () => void
-  onCheckAllIPHealth: () => void
-  onTestAll: () => void
+  onBatchProbe: () => void
   onDeleteTimeout: () => void
   onToggleColumn: (key: string) => void
 }
@@ -19,14 +17,12 @@ interface ProxyPoolHeaderProps {
 export function ProxyPoolHeader({
   refreshingAllSources,
   hasURLImportSources,
-  checkingAllIPHealth,
-  testingAll,
+  batchProbing,
   filteredCount,
   cleanupCount,
   visibleColumnKeys,
   onRefreshAllSources,
-  onCheckAllIPHealth,
-  onTestAll,
+  onBatchProbe,
   onDeleteTimeout,
   onToggleColumn,
 }: ProxyPoolHeaderProps) {
@@ -47,8 +43,7 @@ export function ProxyPoolHeader({
         >
           刷新订阅
         </Button>
-        <Button size="sm" variant="secondary" className="shrink-0" onClick={onCheckAllIPHealth} loading={checkingAllIPHealth} disabled={filteredCount === 0}>检测IP健康</Button>
-        <Button size="sm" variant="secondary" className="shrink-0" onClick={onTestAll} loading={testingAll} disabled={filteredCount === 0}>测试全部</Button>
+        <Button size="sm" variant="secondary" className="shrink-0" onClick={onBatchProbe} loading={batchProbing} disabled={filteredCount === 0}>批量检测</Button>
         <Button
           size="sm"
           variant="danger"
