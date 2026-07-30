@@ -2810,12 +2810,16 @@ func TestRpaElementSelectorTurnstileCoordinateClickSupport(t *testing.T) {
 	script := rpaElementSelectorInjectionScript("single", "")
 	for _, expected := range []string{
 		"selectorElementAtEventPoint",
+		"elementsFromPoint",
 		"selectorPageRootElement",
 		"onPointerDown",
 		"turnstileInfo",
+		"turnstileHostElement",
 		"turnstileHostSelector",
 		"requiresCoordinateClick",
 		"cloudflare-turnstile-host",
+		"isTurnstileBox",
+		"Math.min(Math.max(26, rect.width * 0.13), 46)",
 		"actionHint: turnstile.detected ? 'coordinate-click'",
 	} {
 		if !strings.Contains(script, expected) {
@@ -2828,7 +2832,7 @@ func TestRpaElementSelectorTurnstileCoordinateClickSupport(t *testing.T) {
 		"findBy":         "cssSelector",
 		"selectorAction": map[string]any{"requiresCoordinateClick": true, "targetKind": "cloudflare-turnstile-host", "clickPoint": map[string]any{"x": 120, "y": 240}},
 	})
-	for _, expected := range []string{"coordinateClickRequired", "cdp-coordinate-click", "未保存可执行的页面坐标"} {
+	for _, expected := range []string{"coordinateClickRequired", "isTurnstileTarget", "Math.min(Math.max(26, rect.width * 0.13), 46)", "cdp-coordinate-click", "未保存可执行的页面坐标"} {
 		if !strings.Contains(clickScript, expected) {
 			t.Fatalf("click script missing coordinate fallback %q", expected)
 		}

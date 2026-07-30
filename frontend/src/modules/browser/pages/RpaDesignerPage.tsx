@@ -7798,6 +7798,7 @@ function DesignerCanvas({
             node={editingNode}
             definition={definition}
             workflowId={workflow?.workflowId || ''}
+            runtimeRefreshToken={designerRun && isDesignerRunFinalStatus(designerRun.status) ? `${designerRun.runId}:${designerRun.status}` : ''}
             onClose={() => setEditingNodeId('')}
             onUpdateLabel={updateNodeLabel}
             onUpdateConfig={updateNodeConfig}
@@ -8008,6 +8009,7 @@ function NodeEditModal({
   node,
   definition,
   workflowId,
+  runtimeRefreshToken,
   onClose,
   onUpdateLabel,
   onUpdateConfig,
@@ -8018,6 +8020,7 @@ function NodeEditModal({
   node: WorkflowNode | null
   definition: WorkflowDefinition
   workflowId: string
+  runtimeRefreshToken?: string
   onClose: () => void
   onUpdateLabel: (nodeId: string, value: string) => void
   onUpdateConfig: (nodeId: string, key: string, value: unknown) => void
@@ -8094,7 +8097,7 @@ function NodeEditModal({
         </div>
         {node.type === 'email' && (() => {
           const provider = configToText(node.config.provider || blockTemplateFor(node.type).defaultConfig.provider)
-          if (provider === 'outlook-pool') return <EmailNodeAccountPoolSettings workflowId={workflowId} />
+          if (provider === 'outlook-pool') return <EmailNodeAccountPoolSettings workflowId={workflowId} runtimeRefreshToken={runtimeRefreshToken} />
           if (provider === 'cloudflare-temp' || provider === 'api') {
             return <EmailNodeServiceSettings provider={provider} config={node.config} onUpdateConfig={(key, value) => onUpdateConfig(node.id, key, value)} />
           }
@@ -15476,32 +15479,54 @@ function EmailNodeServiceSettings({
   )
 }
 
-function EmailNodeAccountPoolSettings({ workflowId }: { workflowId: string }) {
+function EmailNodeAccountPoolSettings({
+  workflowId,
+  runtimeRefreshToken,
+}: {
+  workflowId: string
+  runtimeRefreshToken?: string
+}) {
   const [settings, setSettings] = useState<DesignerSettingsForm>(designerSettingsDefaults)
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
+  const poolDirtyRef = useRef(false)
 
   useEffect(() => {
     if (!workflowId) {
       setSettings(designerSettingsDefaults)
       return
     }
+    if (runtimeRefreshToken && poolDirtyRef.current) return
     let cancelled = false
     setLoading(true)
-    void getRpaDesignerSettings(workflowId)
-      .then(result => {
-        if (!cancelled) setSettings(normalizeDesignerSettingsForm(result.settings))
-      })
-      .catch(error => {
+    void (async () => {
+      try {
+        const result = await getRpaDesignerSettings(workflowId)
+        if (cancelled) return
+        let next = normalizeDesignerSettingsForm(result.settings)
+        try {
+          const storage = await getRpaDesignerStorageSnapshot(workflowId)
+          next = {
+            ...next,
+            emailAccountPoolJson: mergeEmailAccountPoolRuntimeUsage(next.emailAccountPoolJson, storage.storage),
+          }
+        } catch (_) {
+          // 运行存储不存在时仍显示设置中的账号池。
+        }
+        if (!cancelled) {
+          poolDirtyRef.current = false
+          setSettings(next)
+        }
+      } catch (error) {
         if (!cancelled) toast.error(errorToMessage(error, '加载 Hotmail / Outlook 账号池失败'))
-      })
-      .finally(() => {
+      } finally {
         if (!cancelled) setLoading(false)
-      })
+      }
+    })()
     return () => {
       cancelled = true
     }
-  }, [workflowId])
+  }, [workflowId, runtimeRefreshToken])
 
   async function savePool() {
     if (!workflowId || !isValidJSONText(settings.emailAccountPoolJson)) {
@@ -15511,6 +15536,7 @@ function EmailNodeAccountPoolSettings({ workflowId }: { workflowId: string }) {
     setSaving(true)
     try {
       const result = await saveRpaDesignerSettings(workflowId, settings)
+      poolDirtyRef.current = false
       setSettings(normalizeDesignerSettingsForm(result.settings))
       toast.success('Hotmail / Outlook 账号池已保存')
     } catch (error) {
@@ -15537,7 +15563,10 @@ function EmailNodeAccountPoolSettings({ workflowId }: { workflowId: string }) {
       ) : (
         <EmailAccountPoolEditor
           value={settings.emailAccountPoolJson}
-          onChange={emailAccountPoolJson => setSettings(current => ({ ...current, emailAccountPoolJson }))}
+          onChange={emailAccountPoolJson => {
+            poolDirtyRef.current = true
+            setSettings(current => ({ ...current, emailAccountPoolJson }))
+          }}
         />
       )}
     </section>
@@ -15561,8 +15590,32 @@ function EmailAccountPoolEditor({
   const [batchText, setBatchText] = useState('')
   const [batchOpen, setBatchOpen] = useState(false)
   const [groupFilter, setGroupFilter] = useState<'all' | 'unused' | 'used' | 'disabled'>('all')
+  const [searchKeyword, setSearchKeyword] = useState('')
   const [checkMessage, setCheckMessage] = useState('')
   const [testing, setTesting] = useState(false)
+
+  const visibleAccountGroups = useMemo(() => {
+    const keyword = searchKeyword.trim().toLowerCase()
+    if (!keyword) return accountGroups
+    const matches = (item: { account: EmailAccountDraft; index: number }) => {
+      const account = item.account
+      return [account.email, account.id, account.address, account.username, account.testMessage]
+        .some(value => stringFromUnknown(value).toLowerCase().includes(keyword))
+    }
+    return {
+      unused: accountGroups.unused.filter(matches),
+      used: accountGroups.used.filter(matches),
+      disabled: accountGroups.disabled.filter(matches),
+    }
+  }, [accountGroups, searchKeyword])
+
+  const visibleAccountCount = groupFilter === 'unused'
+    ? visibleAccountGroups.unused.length
+    : groupFilter === 'used'
+      ? visibleAccountGroups.used.length
+      : groupFilter === 'disabled'
+        ? visibleAccountGroups.disabled.length
+        : visibleAccountGroups.unused.length + visibleAccountGroups.used.length + visibleAccountGroups.disabled.length
 
   function commit(next: EmailAccountDraft[]) {
     onChange(JSON.stringify(next, null, 2))
@@ -15617,6 +15670,16 @@ function EmailAccountPoolEditor({
         testedAt: '',
       },
     ])
+  }
+
+  function clearAllAccounts() {
+    if (accounts.length === 0) return
+    if (!window.confirm(`确定删除当前账号池中的全部 ${accounts.length} 个账号吗？此操作需要点击“保存账号池”后才会生效。`)) return
+    commit([])
+    setBatchText('')
+    setGroupFilter('all')
+    setSearchKeyword('')
+    setCheckMessage(`已移除全部 ${accounts.length} 个账号，请保存账号池生效`)
   }
 
   function importBatch() {
@@ -15706,6 +15769,25 @@ function EmailAccountPoolEditor({
           {testing ? null : <CheckCircle2 className="h-3.5 w-3.5" />}
           检测可用性
         </Button>
+        <Button type="button" size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={clearAllAccounts} disabled={accounts.length === 0 || testing}>
+          <Trash2 className="h-3.5 w-3.5" />
+          一键删除全部
+        </Button>
+      </div>
+
+      <div className="flex items-center gap-2 rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-2 py-1.5">
+        <Search className="h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)]" />
+        <Input
+          value={searchKeyword}
+          onChange={event => setSearchKeyword(event.target.value)}
+          placeholder="搜索邮箱、账号 ID 或检测信息"
+          className="h-8 border-0 bg-transparent px-1 shadow-none focus:ring-0"
+        />
+        {searchKeyword ? (
+          <Button type="button" size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={() => setSearchKeyword('')} title="清空搜索">
+            <X className="h-3.5 w-3.5" />
+          </Button>
+        ) : null}
       </div>
 
       {batchOpen ? (
@@ -15756,15 +15838,17 @@ function EmailAccountPoolEditor({
       <div className="max-h-[420px] space-y-2 overflow-auto pr-1">
         {accounts.length === 0 ? (
           <div className="rounded-md border border-dashed border-[var(--color-border-muted)] px-3 py-6 text-center text-xs text-[var(--color-text-muted)]">暂无账号，可添加单个账号或批量导入。</div>
+        ) : visibleAccountCount === 0 ? (
+          <div className="rounded-md border border-dashed border-[var(--color-border-muted)] px-3 py-6 text-center text-xs text-[var(--color-text-muted)]">没有匹配当前搜索或分组条件的账号。</div>
         ) : (
           <>
-            {groupFilter === 'all' || groupFilter === 'unused' ? <EmailAccountGroup title="未使用账号" emptyText="没有未使用账号" items={accountGroups.unused}>
+            {groupFilter === 'all' || groupFilter === 'unused' ? <EmailAccountGroup title="未使用账号" emptyText="没有未使用账号" items={visibleAccountGroups.unused}>
               {({ account, index }) => <EmailAccountCard key={`${account.id || account.email || index}-${index}`} account={account} index={index} accounts={accounts} updateAccount={updateAccount} commit={commit} />}
             </EmailAccountGroup> : null}
-            {groupFilter === 'all' || groupFilter === 'used' ? <EmailAccountGroup title="已使用账号" emptyText="没有已使用账号" items={accountGroups.used}>
+            {groupFilter === 'all' || groupFilter === 'used' ? <EmailAccountGroup title="已使用账号" emptyText="没有已使用账号" items={visibleAccountGroups.used}>
               {({ account, index }) => <EmailAccountCard key={`${account.id || account.email || index}-${index}`} account={account} index={index} accounts={accounts} updateAccount={updateAccount} commit={commit} />}
             </EmailAccountGroup> : null}
-            {groupFilter === 'all' || groupFilter === 'disabled' ? <EmailAccountGroup title="禁用账号" emptyText="没有禁用账号" items={accountGroups.disabled}>
+            {groupFilter === 'all' || groupFilter === 'disabled' ? <EmailAccountGroup title="禁用账号" emptyText="没有禁用账号" items={visibleAccountGroups.disabled}>
               {({ account, index }) => <EmailAccountCard key={`${account.id || account.email || index}-${index}`} account={account} index={index} accounts={accounts} updateAccount={updateAccount} commit={commit} />}
             </EmailAccountGroup> : null}
           </>
@@ -21787,6 +21871,45 @@ function parseEmailAccountPool(value: string): EmailAccountDraft[] {
   } catch (_) {
     return []
   }
+}
+
+function mergeEmailAccountPoolRuntimeUsage(value: string, storage: Record<string, unknown>): string {
+  const accounts = parseEmailAccountPool(value)
+  if (accounts.length === 0) return value
+  const allVariables = recordFromUnknown(storage.allVariables)
+  const usage = recordFromUnknown(allVariables.__emailAccountPoolUsage)
+  if (Object.keys(usage).length === 0) return value
+
+  function identity(valueToNormalize: unknown): string {
+    return stringFromUnknown(valueToNormalize).toLowerCase()
+  }
+
+  function usageFor(account: EmailAccountDraft): Record<string, unknown> {
+    const keys = [account.id, account.email, stringFromUnknown(account.address), stringFromUnknown(account.username)]
+      .map(identity)
+      .filter(Boolean)
+    for (const key of keys) {
+      const state = recordFromUnknown(usage[key])
+      if (Object.keys(state).length > 0) return state
+    }
+    return {}
+  }
+
+  const merged = accounts.map(account => {
+    const state = usageFor(account)
+    if (Object.keys(state).length === 0) return account
+    const status = stringFromUnknown(state.status || state.state).toLowerCase()
+    const used = configToBool(state.used) || ['completed', 'used', '已使用'].includes(status)
+    const usedAt = stringFromUnknown(state.usedAt || state.completedAt)
+    return {
+      ...account,
+      used: account.used || used,
+      usedAt: account.usedAt || (used ? usedAt : ''),
+      runtimeUsageStatus: status,
+      runtimeUsageRunId: stringFromUnknown(state.runId),
+    }
+  })
+  return JSON.stringify(merged, null, 2)
 }
 
 function optionValue(value: unknown, options: Array<{ value: string; label: string }>, fallback: string): string {

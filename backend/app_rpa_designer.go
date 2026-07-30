@@ -17531,10 +17531,16 @@ func rpaDesignerClickExpression(config map[string]any) string {
   }
   if (coordinateClickRequired) {
     let point = configuredCoordinatePoint();
+    const isTurnstileTarget = String(selectorAction.targetKind || '').startsWith('cloudflare-turnstile');
     if (coordinateElement) {
       try { coordinateElement.scrollIntoView({ block: "center", inline: "center", behavior: "instant" }); } catch (_) {}
-      const current = rpaDesignerElementCenter(coordinateElement);
-      if (current.width > 0 && current.height > 0) point = { x: current.x, y: current.y, coordinateSpace: "top-page-viewport" };
+      const rect = coordinateElement.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const x = isTurnstileTarget
+          ? rect.left + Math.min(Math.max(26, rect.width * 0.13), 46)
+          : rect.left + rect.width / 2;
+        point = { x, y: rect.top + rect.height / 2, coordinateSpace: "top-page-viewport" };
+      }
     }
     if (!point) return { ok: false, error: "未保存可执行的页面坐标，请重新拾取验证组件" };
     return {
@@ -23146,6 +23152,16 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     };
   }
 
+  function turnstileHostElement(el) {
+    if (!el || !turnstileInfo(el).detected) return el;
+    try {
+      const root = el.getRootNode && el.getRootNode();
+      const host = root && root.host;
+      if (host && turnstileInfo(host).detected) return host;
+    } catch (_) {}
+    return el;
+  }
+
   function turnstileHostSelector(el, root) {
     const info = turnstileInfo(el);
     if (!info.detected || String(el.tagName || '').toLowerCase() === 'iframe') return '';
@@ -23171,6 +23187,9 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     const turnstile = turnstileInfo(el);
     const tagName = String(el.tagName || '').toLowerCase();
     const coordinateClick = turnstile.detected || tagName === 'iframe' || tagName === 'frame';
+    const isTurnstileBox = turnstile.kind === 'cloudflare-turnstile-iframe' || turnstile.kind === 'cloudflare-turnstile-host';
+    const clickX = rect.left + offset.x + (isTurnstileBox ? Math.min(Math.max(26, rect.width * 0.13), 46) : rect.width / 2);
+    const clickY = rect.top + offset.y + rect.height / 2;
     return {
       findBy: kind,
       selector,
@@ -23181,10 +23200,10 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
       framePath,
       shadowPath,
       clickPoint: {
-        x: rect.left + rect.width / 2 + offset.x,
-        y: rect.top + rect.height / 2 + offset.y,
-        pageX: rect.left + rect.width / 2 + offset.x + window.scrollX,
-        pageY: rect.top + rect.height / 2 + offset.y + window.scrollY
+        x: clickX,
+        y: clickY,
+        pageX: clickX + window.scrollX,
+        pageY: clickY + window.scrollY
       },
       requiresCoordinateClick: coordinateClick,
       targetKind: turnstile.kind || (coordinateClick ? 'frame' : 'element'),
@@ -23275,6 +23294,10 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     const y = Number(event && event.clientY);
     if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
     try {
+      const stack = doc.elementsFromPoint ? doc.elementsFromPoint(x, y) : [];
+      for (const item of stack) {
+        if (item && item.nodeType === 1 && turnstileInfo(item).detected) return turnstileHostElement(item);
+      }
       const found = doc.elementFromPoint(x, y);
       return selectorUsableTarget(found) ? found : null;
     } catch (_) {
@@ -23288,6 +23311,7 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
       const path = event.composedPath();
       for (const item of path) {
         if (!item || item.nodeType !== 1 || selectorOverlayElement(item)) continue;
+        if (turnstileInfo(item).detected) return turnstileHostElement(item);
         if (selectorUsableTarget(item)) return item;
         if (!fallback) fallback = item;
       }
