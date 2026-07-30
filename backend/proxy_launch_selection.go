@@ -72,12 +72,9 @@ func (a *App) refreshProxyIPHealthIfStale(item BrowserProxy, proxies []BrowserPr
 	if hasFreshProxyIPHealth(item, proxyIPHealthFreshFor) {
 		return item, false
 	}
-	previousCountry := proxyLastKnownCountryCode(item)
 	data, err := proxy.FetchIPPureInfoWithClash(item.ProxyId, proxies, a.xrayMgr, a.singboxMgr, a.clashBridgeMgr)
 	result := buildProxyIPHealthResult(item.ProxyId, data, err)
-	if !result.Ok && strings.TrimSpace(result.Country) == "" && previousCountry != "" {
-		result.Country = previousCountry
-	}
+	preserveProxyHealthLocation(&result, proxies)
 	payload, marshalErr := json.Marshal(result)
 	if marshalErr == nil {
 		item.LastIPHealthJSON = string(payload)

@@ -53,6 +53,22 @@ async function runPreviewProbeInChunks<T>(items: PreviewProbeItem[], run: (chunk
   return results
 }
 
+function readPersistedIPHealthMap(proxyList: BrowserProxy[]): Record<string, ProxyIPHealthResult> {
+  const result: Record<string, ProxyIPHealthResult> = {}
+  proxyList.forEach(proxy => {
+    if (!proxy.lastIPHealthJson) return
+    try {
+      const parsed = JSON.parse(proxy.lastIPHealthJson) as ProxyIPHealthResult
+      if (parsed && typeof parsed === 'object' && parsed.proxyId) {
+        result[proxy.proxyId] = parsed
+      }
+    } catch {
+      // Ignore malformed historical probe data.
+    }
+  })
+  return result
+}
+
 async function applySourceRefreshFilterToParsedProxies(
   parsedProxies: ClashProxy[],
   meta: URLImportSourceMeta,
@@ -294,22 +310,12 @@ export function ProxyPoolPage() {
         const proxyList = await fetchLatestProxyList()
         const validProxyIds = new Set(proxyList.map(proxy => proxy.proxyId))
         const persistedLatency: Record<string, number> = {}
-        const persistedIPHealth: Record<string, ProxyIPHealthResult> = {}
+        const persistedIPHealth = readPersistedIPHealthMap(proxyList)
         proxyList.forEach(proxy => {
           if (proxy.lastTestedAt) {
             persistedLatency[proxy.proxyId] = (proxy.lastTestOk ?? false)
               ? (proxy.lastLatencyMs ?? -2)
               : -2
-          }
-          if (proxy.lastIPHealthJson) {
-            try {
-              const parsed = JSON.parse(proxy.lastIPHealthJson) as ProxyIPHealthResult
-              if (parsed && typeof parsed === 'object' && parsed.proxyId) {
-                persistedIPHealth[proxy.proxyId] = parsed
-              }
-            } catch {
-              // ignore bad historical json
-            }
           }
         })
 
@@ -337,7 +343,10 @@ export function ProxyPoolPage() {
           })
           return next
         })
-        setIPHealthMap(prev => ({ ...prev, ...persistedIPHealth }))
+        // Replace the cache with the latest persisted probe results. Merging
+        // here can resurrect an old country's health result after a node was
+        // refreshed or its latest check failed.
+        setIPHealthMap(persistedIPHealth)
         await refreshBrowserSharedData(['proxyGroups'], { silent: true })
         setGroups(getBrowserSharedDataSnapshot().proxyGroups)
       } finally {
@@ -396,6 +405,7 @@ export function ProxyPoolPage() {
     updateSourceArchive(current => collectURLImportSources(nextList, current))
     setProxies(nextList)
     setDisplayList(toDisplayList(nextList))
+    setIPHealthMap(readPersistedIPHealthMap(nextList))
     // 刷新分组列表（可能有新分组加入）
     setGroups(getBrowserSharedDataSnapshot().proxyGroups)
   }, [updateSourceArchive])

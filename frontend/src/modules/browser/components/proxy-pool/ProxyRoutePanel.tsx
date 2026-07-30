@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Check, ChevronDown, HelpCircle, Pencil, Plus, Route, Trash2, X } from 'lucide-react'
-import { Button, ConfirmModal, FormItem, Input, Modal, Select, Switch, Table, toast } from '../../../../shared/components'
+import { AlertTriangle, Check, CheckCircle, ChevronDown, HelpCircle, Pencil, Plus, Route, Trash2, X } from 'lucide-react'
+import { Alert, Badge, Button, ConfirmModal, FormItem, Input, Modal, Select, Switch, Table, toast } from '../../../../shared/components'
 import { deleteBrowserProxyRoute, fetchBrowserProxyRoutes, saveBrowserProxyRoutes } from '../../api'
 import type { BrowserProxy, BrowserProxyRoute, BrowserProxyRouteRule, ProxyIPHealthResult } from '../../types'
 import type { TableColumn } from '../../../../shared/components/Table'
 import { resolveActionErrorMessage } from '../../utils/actionErrors'
-import { formatProxyNodeLabel, formatProxyNodeTooltip, parseProxyIPHealth } from '../../utils/proxyDisplay'
+import { formatProxyNodeLabel, formatProxyNodeTooltip, proxyHealthCountryCode, resolveProxyIPHealth } from '../../utils/proxyDisplay'
 
 type TargetType = 'proxy_id' | 'country'
 
@@ -13,6 +13,36 @@ interface LocationOption {
   value: string
   label: string
   kind: '国家' | '地区'
+  healthyCount: number
+}
+
+type HealthStatus = 'healthy' | 'failed' | 'untested' | 'missing'
+
+interface SelectionHealthStatus {
+  tone: 'success' | 'warning' | 'error' | 'info'
+  text: string
+  title: string
+}
+
+interface ProxyOption {
+  value: string
+  label: string
+  title?: string
+  status: HealthStatus
+  statusText: string
+}
+
+interface LocationHealthStats {
+  healthy: number
+  failed: number
+  untested: number
+}
+
+interface RouteHealthIssue {
+  severity: 'error' | 'warning' | 'info'
+  scope: string
+  target: string
+  message: string
 }
 
 const targetOptions = [
@@ -53,12 +83,90 @@ function joinLocationValues(values: string[]): string {
   return splitLocationValues(values.join(',')).join(', ')
 }
 
-function addLocationOption(options: Map<string, LocationOption>, value: string, label: string, kind: LocationOption['kind']) {
+function addLocationOption(options: Map<string, LocationOption>, value: string, label: string, kind: LocationOption['kind'], healthyCount = 1) {
   const normalizedValue = value.trim()
   if (!normalizedValue) return
   const key = normalizedValue.toLocaleLowerCase()
-  if (!options.has(key)) {
-    options.set(key, { value: normalizedValue, label: label.trim() || normalizedValue, kind })
+  const existing = options.get(key)
+  if (existing) {
+    existing.healthyCount += healthyCount
+  } else {
+    options.set(key, { value: normalizedValue, label: label.trim() || normalizedValue, kind, healthyCount })
+  }
+}
+
+function normalizeLocationKey(value: string): string {
+  return value.trim().replace(/\s+/g, ' ').toLocaleLowerCase()
+}
+
+function healthResultLocationKeys(result: ProxyIPHealthResult | null | undefined): string[] {
+  if (!result) return []
+  const countryCode = proxyHealthCountryCode(result)
+  const country = result.country.trim()
+  const region = result.region.trim()
+  return Array.from(new Set([
+    countryCode,
+    country,
+    region,
+    country && region ? `${country} / ${region}` : '',
+    countryCode && region ? `${countryCode} / ${region}` : '',
+  ].map(normalizeLocationKey).filter(Boolean)))
+}
+
+function healthResultMatchesLocation(result: ProxyIPHealthResult | null | undefined, target: string): boolean {
+  const normalizedTarget = normalizeLocationKey(target)
+  return !!normalizedTarget && healthResultLocationKeys(result).includes(normalizedTarget)
+}
+
+function healthStatusForResult(result: ProxyIPHealthResult | null | undefined): HealthStatus {
+  if (!result) return 'untested'
+  return result.ok ? 'healthy' : 'failed'
+}
+
+function healthStatusText(status: HealthStatus): string {
+  switch (status) {
+    case 'healthy': return '健康'
+    case 'failed': return '检测失败'
+    case 'missing': return '节点不存在'
+    default: return '未检查'
+  }
+}
+
+function formatHealthUpdatedAt(result: ProxyIPHealthResult | null | undefined): string {
+  if (!result?.updatedAt) return ''
+  const date = new Date(result.updatedAt)
+  if (Number.isNaN(date.getTime())) return ''
+  return `最近检查 ${date.toLocaleString()}`
+}
+
+function healthSelectionStatus(stats: LocationHealthStats): SelectionHealthStatus {
+  const total = stats.healthy + stats.failed + stats.untested
+  if (stats.healthy > 0) {
+    const detail = stats.failed > 0 ? `，另有 ${stats.failed} 个检测失败` : ''
+    return {
+      tone: stats.failed > 0 ? 'warning' : 'success',
+      text: `健康 ${stats.healthy}${detail}`,
+      title: `匹配节点：健康 ${stats.healthy}，失败 ${stats.failed}，未检查 ${stats.untested}`,
+    }
+  }
+  if (stats.failed > 0) {
+    return {
+      tone: 'error',
+      text: '已失效',
+      title: `当前没有健康节点，已有 ${stats.failed} 个节点检测失败`,
+    }
+  }
+  if (stats.untested > 0) {
+    return {
+      tone: 'info',
+      text: '未检查',
+      title: `匹配到 ${stats.untested} 个未检查节点，请先执行 IP 健康检查`,
+    }
+  }
+  return {
+    tone: 'error',
+    text: '无匹配节点',
+    title: total === 0 ? '当前没有节点的健康检查结果' : '当前没有匹配的代理节点',
   }
 }
 
@@ -67,10 +175,11 @@ interface LocationMultiSelectProps {
   options: LocationOption[]
   placeholder: string
   helperText?: string
+  getValueStatus?: (value: string) => SelectionHealthStatus
   onChange: (value: string) => void
 }
 
-function LocationMultiSelect({ value, options, placeholder, helperText, onChange }: LocationMultiSelectProps) {
+function LocationMultiSelect({ value, options, placeholder, helperText, getValueStatus, onChange }: LocationMultiSelectProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -119,9 +228,16 @@ function LocationMultiSelect({ value, options, placeholder, helperText, onChange
         <div className="flex min-h-6 flex-wrap items-center gap-1">
           {selectedValues.map(selected => {
             const option = options.find(item => item.value.toLocaleLowerCase() === selected.toLocaleLowerCase())
+            const status = getValueStatus?.(selected)
+            const statusClass = status?.tone === 'error'
+              ? 'border-[var(--color-error)]/50 bg-[var(--color-error)]/10'
+              : status?.tone === 'warning'
+                ? 'border-[var(--color-warning)]/50 bg-[var(--color-warning)]/10'
+                : 'border-[var(--color-border-muted)] bg-[var(--color-bg-muted)]'
             return (
-              <span key={selected} className="inline-flex max-w-full items-center gap-1 rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-muted)] px-2 py-0.5 text-xs text-[var(--color-text-primary)]">
+              <span key={selected} className={`inline-flex max-w-full items-center gap-1 rounded-md border px-2 py-0.5 text-xs text-[var(--color-text-primary)] ${statusClass}`} title={status?.title || option?.label || selected}>
                 <span className="truncate" title={option?.label || selected}>{option?.label || selected}</span>
+                {status && status.tone !== 'success' && <span className={`shrink-0 text-[10px] ${status.tone === 'error' ? 'text-[var(--color-error)]' : status.tone === 'warning' ? 'text-[var(--color-warning)]' : 'text-[var(--color-accent)]'}`}>{status.text}</span>}
                 <button type="button" aria-label={`移除 ${option?.label || selected}`} className="shrink-0 rounded-sm bg-transparent p-0.5 text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-bg-surface)] hover:text-[var(--color-error)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-accent)]" onClick={event => { event.stopPropagation(); removeValue(selected) }}>
                   <X className="h-3 w-3" />
                 </button>
@@ -162,6 +278,7 @@ function LocationMultiSelect({ value, options, placeholder, helperText, onChange
                 onClick={() => addValues(option.value)}
               >
                 <span className="min-w-0 truncate"><span className="mr-2 text-xs text-[var(--color-text-muted)]">{option.kind}</span>{option.label}</span>
+                <span className="shrink-0 text-[11px] text-[var(--color-success)]">{option.healthyCount} 个健康</span>
                 <Check className="h-4 w-4 shrink-0 text-[var(--color-accent)]" />
               </button>
             ))}
@@ -170,10 +287,10 @@ function LocationMultiSelect({ value, options, placeholder, helperText, onChange
                 <Plus className="h-4 w-4" />使用自定义值“{query.trim()}”
               </button>
             )}
-            {visibleOptions.length === 0 && !query.trim() && <p className="px-2.5 py-3 text-xs text-[var(--color-text-muted)]">暂无健康检查结果，可直接输入国家代码或地区</p>}
+            {visibleOptions.length === 0 && !query.trim() && <p className="px-2.5 py-3 text-xs text-[var(--color-text-muted)]">暂无健康检查通过的国家/地区；请先执行 IP 健康检查</p>}
           </div>
           <div className="border-t border-[var(--color-border-default)] px-2.5 py-2 text-[11px] text-[var(--color-text-muted)]">
-            {helperText || '候选项来自已完成的 IP 健康检查；支持输入自定义值，多个值按任意一个匹配。'}
+            {helperText || '候选项只显示当前健康节点的最新国家/地区；失效的已选值会保留并标红。'}
           </div>
         </div>
       )}
@@ -183,7 +300,7 @@ function LocationMultiSelect({ value, options, placeholder, helperText, onChange
 
 interface ProxyMultiSelectProps {
   value?: string[]
-  options: { value: string; label: string; title?: string }[]
+  options: ProxyOption[]
   placeholder: string
   onChange: (value: string[]) => void
 }
@@ -225,9 +342,16 @@ function ProxyMultiSelect({ value, options, placeholder, onChange }: ProxyMultiS
         <div className="flex min-h-6 flex-wrap items-center gap-1">
           {selectedValues.map(selected => {
             const option = options.find(item => item.value.toLowerCase() === selected.toLowerCase())
+            const status = option?.status || 'missing'
+            const statusClass = status === 'failed' || status === 'missing'
+              ? 'border-[var(--color-error)]/50 bg-[var(--color-error)]/10'
+              : status === 'untested'
+                ? 'border-[var(--color-warning)]/50 bg-[var(--color-warning)]/10'
+                : 'border-[var(--color-border-muted)] bg-[var(--color-bg-muted)]'
             return (
-              <span key={selected} className="inline-flex max-w-full items-center gap-1 rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-muted)] px-2 py-0.5 text-xs text-[var(--color-text-primary)]">
+              <span key={selected} className={`inline-flex max-w-full items-center gap-1 rounded-md border px-2 py-0.5 text-xs text-[var(--color-text-primary)] ${statusClass}`} title={option?.title || `${selected} · ${healthStatusText(status)}`}>
                 <span className="truncate" title={option?.title || option?.label || selected}>{option?.label || selected}</span>
+                {status !== 'healthy' && <span className={`shrink-0 text-[10px] ${status === 'untested' ? 'text-[var(--color-warning)]' : 'text-[var(--color-error)]'}`}>{option?.statusText || healthStatusText(status)}</span>}
                 <button type="button" aria-label={`移除 ${option?.label || selected}`} className="shrink-0 rounded-sm bg-transparent p-0.5 text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-bg-surface)] hover:text-[var(--color-error)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-accent)]" onClick={event => { event.stopPropagation(); onChange(selectedValues.filter(item => item !== selected)) }}>
                   <X className="h-3 w-3" />
                 </button>
@@ -254,12 +378,15 @@ function ProxyMultiSelect({ value, options, placeholder, onChange }: ProxyMultiS
             {visibleOptions.map(option => (
               <button key={option.value} type="button" role="option" aria-selected={false} className="flex w-full items-center justify-between gap-3 rounded-md border-0 bg-transparent px-2.5 py-2 text-left text-sm text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-muted)] hover:text-[var(--color-text-primary)] focus-visible:bg-[var(--color-bg-muted)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]" onClick={() => addValue(option.value)}>
                 <span className="min-w-0 truncate" title={option.title || option.label}>{option.label}</span>
-                <Check className="h-4 w-4 shrink-0 text-[var(--color-accent)]" />
+                <span className="flex shrink-0 items-center gap-2">
+                  <span className={`text-[11px] ${option.status === 'healthy' ? 'text-[var(--color-success)]' : option.status === 'failed' ? 'text-[var(--color-error)]' : 'text-[var(--color-warning)]'}`}>{option.statusText}</span>
+                  {option.status === 'healthy' && <Check className="h-4 w-4 text-[var(--color-accent)]" />}
+                </span>
               </button>
             ))}
-            {visibleOptions.length === 0 && <p className="px-2.5 py-3 text-xs text-[var(--color-text-muted)]">暂无可选代理节点，请先完成代理节点健康检查。</p>}
+            {visibleOptions.length === 0 && <p className="px-2.5 py-3 text-xs text-[var(--color-text-muted)]">暂无匹配节点；请先导入节点并执行 IP 健康检查。</p>}
           </div>
-          <div className="border-t border-[var(--color-border-default)] px-2.5 py-2 text-[11px] text-[var(--color-text-muted)]">可多选；节点按 IP 健康检查结果显示真实出口 IP 和地区。</div>
+          <div className="border-t border-[var(--color-border-default)] px-2.5 py-2 text-[11px] text-[var(--color-text-muted)]">可多选；节点状态和地区会随最新 IP 健康检查实时更新，失效的已选节点会保留并标红。</div>
         </div>
       )}
     </div>
@@ -279,12 +406,92 @@ function isDirectProxy(proxy: Pick<BrowserProxy, 'proxyId' | 'proxyConfig'>): bo
   return proxy.proxyId === '__direct__' || proxy.proxyConfig.trim().toLowerCase() === 'direct://'
 }
 
+function healthResultForProxy(proxy: BrowserProxy, ipHealthResults: Record<string, ProxyIPHealthResult>): ProxyIPHealthResult | null {
+  return resolveProxyIPHealth(proxy, Object.prototype.hasOwnProperty.call(ipHealthResults, proxy.proxyId) ? ipHealthResults[proxy.proxyId] : undefined)
+}
+
+function healthStatusForProxy(proxy: BrowserProxy, ipHealthResults: Record<string, ProxyIPHealthResult>): HealthStatus {
+  return healthStatusForResult(healthResultForProxy(proxy, ipHealthResults))
+}
+
+function locationHealthStats(target: string, proxies: BrowserProxy[], ipHealthResults: Record<string, ProxyIPHealthResult>): LocationHealthStats {
+  const stats: LocationHealthStats = { healthy: 0, failed: 0, untested: 0 }
+  proxies.filter(proxy => !isDirectProxy(proxy)).forEach(proxy => {
+    const result = healthResultForProxy(proxy, ipHealthResults)
+    if (!result || !healthResultMatchesLocation(result, target)) return
+    const status = healthStatusForResult(result)
+    if (status === 'healthy') stats.healthy += 1
+    else if (status === 'failed') stats.failed += 1
+    else stats.untested += 1
+  })
+  return stats
+}
+
+function proxyTargetHealthStats(proxyIds: string[], proxies: BrowserProxy[], ipHealthResults: Record<string, ProxyIPHealthResult>) {
+  let healthy = 0
+  let failed = 0
+  let untested = 0
+  let missing = 0
+  proxyIds.forEach(proxyId => {
+    const proxy = proxies.find(item => item.proxyId.toLowerCase() === proxyId.toLowerCase())
+    if (!proxy || isDirectProxy(proxy)) {
+      missing += 1
+      return
+    }
+    const status = healthStatusForProxy(proxy, ipHealthResults)
+    if (status === 'healthy') healthy += 1
+    else if (status === 'failed') failed += 1
+    else untested += 1
+  })
+  return { healthy, failed, untested, missing }
+}
+
+function buildRouteHealthIssues(route: BrowserProxyRoute, proxies: BrowserProxy[], ipHealthResults: Record<string, ProxyIPHealthResult>): RouteHealthIssue[] {
+  if (!route.enabled) return []
+  const issues: RouteHealthIssue[] = []
+  const addLocationIssues = (scope: string, rawValue: string | undefined) => {
+    splitLocationValues(rawValue).forEach(target => {
+      const stats = locationHealthStats(target, proxies, ipHealthResults)
+      if (stats.healthy > 0 && stats.failed > 0) {
+        issues.push({ severity: 'warning', scope, target, message: `${scope}「${target}」部分节点已失效，仍有 ${stats.healthy} 个健康节点` })
+      } else if (stats.healthy > 0) {
+        return
+      } else if (stats.failed > 0) {
+        issues.push({ severity: 'error', scope, target, message: `${scope}「${target}」已失效：当前没有健康节点，请更换国家/地区` })
+      } else {
+        issues.push({ severity: 'info', scope, target, message: `${scope}「${target}」暂无可确认的健康节点，请先执行 IP 健康检查` })
+      }
+    })
+  }
+  const addProxyIssues = (scope: string, proxyIds: string[]) => {
+    const ids = Array.from(new Set(proxyIds.map(item => item.trim()).filter(Boolean)))
+    if (ids.length === 0) return
+    const stats = proxyTargetHealthStats(ids, proxies, ipHealthResults)
+    const failedCount = stats.failed + stats.missing
+    if (failedCount > 0 && stats.healthy > 0) {
+      issues.push({ severity: 'warning', scope, target: `${failedCount} 个节点`, message: `${scope}有 ${failedCount} 个节点已失效，仍有 ${stats.healthy} 个健康节点` })
+    } else if (failedCount > 0) {
+      issues.push({ severity: 'error', scope, target: `${failedCount} 个节点`, message: `${scope}指定节点已失效，请更换节点` })
+    } else if (stats.healthy === 0) {
+      issues.push({ severity: 'info', scope, target: `${stats.untested} 个节点`, message: `${scope}尚未完成 IP 健康检查` })
+    }
+  }
+
+  if (route.defaultTargetType === 'proxy_id') addProxyIssues('默认策略', route.defaultProxyId ? [route.defaultProxyId] : [])
+  if (route.defaultTargetType === 'country') addLocationIssues('默认策略', route.defaultCountry)
+  route.rules.forEach((rule, index) => {
+    const scope = `规则 ${index + 1}`
+    if (!rule.enabled) return
+    if (rule.targetType === 'proxy_id') addProxyIssues(scope, ruleProxyIds(rule))
+    if (rule.targetType === 'country') addLocationIssues(scope, rule.country)
+  })
+  return issues
+}
+
 function normalizeEditableRoute(route: BrowserProxyRoute, proxies: BrowserProxy[]): BrowserProxyRoute {
   const selectableProxies = proxies.filter(proxy => !isDirectProxy(proxy))
-  const selectableProxyIds = new Set(selectableProxies.map(proxy => proxy.proxyId))
   const defaultProxyId = route.defaultProxyId?.trim() || ''
-  const hasValidDefaultProxy = selectableProxyIds.has(defaultProxyId)
-  const defaultTargetType: TargetType = route.defaultTargetType === 'proxy_id' && hasValidDefaultProxy
+  const defaultTargetType: TargetType = route.defaultTargetType === 'proxy_id'
     ? 'proxy_id'
     : route.defaultTargetType === 'country'
       ? 'country'
@@ -295,7 +502,7 @@ function normalizeEditableRoute(route: BrowserProxyRoute, proxies: BrowserProxy[
     .map(rule => {
       const targetType: TargetType = rule.targetType === 'proxy_id' ? 'proxy_id' : 'country'
       const proxyIds = targetType === 'proxy_id'
-        ? ruleProxyIds(rule).filter(proxyId => selectableProxyIds.has(proxyId))
+        ? ruleProxyIds(rule)
         : []
       return { ...rule, targetType, proxyId: proxyIds[0] || '', proxyIds }
     })
@@ -305,7 +512,7 @@ function normalizeEditableRoute(route: BrowserProxyRoute, proxies: BrowserProxy[
     ...route,
     defaultTargetType,
     defaultProxyId: defaultTargetType === 'proxy_id'
-      ? (hasValidDefaultProxy ? defaultProxyId : selectableProxies[0]?.proxyId || '')
+      ? defaultProxyId
       : '',
     defaultCountry: defaultTargetType === 'country' ? route.defaultCountry || '' : '',
     defaultFallbackCountry: defaultTargetType === 'proxy_id' ? route.defaultFallbackCountry || '' : '',
@@ -317,7 +524,8 @@ function targetSummary(targetType: string, proxyId: string | undefined, country:
   if (targetType === 'proxy_id') {
     const proxy = proxies.find(item => item.proxyId === proxyId)
     if (!proxy || isDirectProxy(proxy)) return '未配置代理策略'
-    return <span className="block min-w-0 truncate" title={formatProxyNodeTooltip(proxy, ipHealthResults[proxy.proxyId])}>{formatProxyNodeLabel(proxy, ipHealthResults[proxy.proxyId])}</span>
+    const health = healthResultForProxy(proxy, ipHealthResults)
+    return <span className="block min-w-0 truncate" title={formatProxyNodeTooltip(proxy, health?.ok ? health : null)}>{formatProxyNodeLabel(proxy, health?.ok ? health : null)}</span>
   }
   if (targetType === 'country') return country || '未填写国家/地区'
   return '未配置代理策略'
@@ -472,36 +680,67 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
     }
   }
 
-  const proxyOptions = useMemo(() => [
-    { value: '', label: '请选择代理节点' },
-    ...proxies
+  const proxyOptions = useMemo<ProxyOption[]>(() => {
+    const statusOrder: Record<HealthStatus, number> = { healthy: 0, untested: 1, failed: 2, missing: 3 }
+    const options = proxies
       .filter(proxy => !isDirectProxy(proxy))
-      .map(proxy => ({
-        value: proxy.proxyId,
-        label: formatProxyNodeLabel(proxy, ipHealthResults[proxy.proxyId]),
-        title: formatProxyNodeTooltip(proxy, ipHealthResults[proxy.proxyId]),
-      })),
-  ], [ipHealthResults, proxies])
+      .map(proxy => {
+        const health = healthResultForProxy(proxy, ipHealthResults)
+        const status = healthStatusForResult(health)
+        const baseLabel = formatProxyNodeLabel(proxy, health?.ok ? health : null)
+        const label = status === 'healthy' ? baseLabel : `${baseLabel} · ${healthStatusText(status)}`
+        return {
+          value: proxy.proxyId,
+          label,
+          title: `${formatProxyNodeTooltip(proxy, health?.ok ? health : null)}${health?.error ? ` · ${health.error}` : ''}${formatHealthUpdatedAt(health) ? ` · ${formatHealthUpdatedAt(health)}` : ''}`,
+          status,
+          statusText: healthStatusText(status),
+        }
+      })
+      .sort((left, right) => statusOrder[left.status] - statusOrder[right.status] || left.label.localeCompare(right.label))
+    const missingDefaultProxyId = editing?.defaultTargetType === 'proxy_id' ? (editing.defaultProxyId || '') : ''
+    const missingDefaultProxy = missingDefaultProxyId && !options.some(option => option.value === missingDefaultProxyId)
+    return [
+      { value: '', label: '请选择代理节点', status: 'healthy', statusText: '请选择' },
+      ...(missingDefaultProxy ? [{ value: missingDefaultProxyId, label: `${missingDefaultProxyId} · 节点不存在`, title: '当前路由绑定的节点已不存在，请选择新的健康节点', status: 'missing' as const, statusText: '节点不存在' }] : []),
+      ...options,
+    ]
+  }, [editing, ipHealthResults, proxies])
 
   const locationOptions = useMemo(() => {
-    const healthByProxy = new Map<string, ProxyIPHealthResult>()
-    Object.entries(ipHealthResults).forEach(([proxyId, result]) => {
-      if (result?.ok) healthByProxy.set(proxyId, result)
-    })
-    proxies.forEach(proxy => {
-      const result = parseProxyIPHealth(proxy, ipHealthResults[proxy.proxyId])
-      if (result?.ok && !healthByProxy.has(proxy.proxyId)) healthByProxy.set(proxy.proxyId, result)
-    })
-
     const options = new Map<string, LocationOption>()
-    healthByProxy.forEach(result => {
+    proxies.forEach(proxy => {
+      const result = healthResultForProxy(proxy, ipHealthResults)
+      if (!result?.ok) return
       const country = result.country.trim()
       const region = result.region.trim()
-      if (country) addLocationOption(options, country, country, '国家')
-      if (region) addLocationOption(options, country ? `${country} / ${region}` : region, country ? `${country} / ${region}` : region, '地区')
+      if (country) addLocationOption(options, country, country, '国家', 1)
+      if (region) addLocationOption(options, country ? `${country} / ${region}` : region, country ? `${country} / ${region}` : region, '地区', 1)
     })
     return Array.from(options.values()).sort((left, right) => left.label.localeCompare(right.label))
   }, [ipHealthResults, proxies])
+
+  const getLocationValueStatus = useCallback((value: string) => {
+    return healthSelectionStatus(locationHealthStats(value, proxies, ipHealthResults))
+  }, [ipHealthResults, proxies])
+
+  const routeIssueMap = useMemo(() => {
+    const map = new Map<string, RouteHealthIssue[]>()
+    routes.forEach(route => map.set(route.routeId, buildRouteHealthIssues(route, proxies, ipHealthResults)))
+    return map
+  }, [ipHealthResults, proxies, routes])
+
+  const editingHealthIssues = useMemo(() => editing ? buildRouteHealthIssues(editing, proxies, ipHealthResults) : [], [editing, ipHealthResults, proxies])
+  const actionableRouteIssues = useMemo(
+    () => routes.flatMap(route => (routeIssueMap.get(route.routeId) || [])
+      .filter(issue => issue.severity !== 'info')
+      .map(issue => ({ route, issue }))),
+    [routeIssueMap, routes],
+  )
+
+  const openRouteForHealthIssue = (route: BrowserProxyRoute) => {
+    setEditing(normalizeEditableRoute(route, proxies))
+  }
 
   const columns: TableColumn<BrowserProxyRoute>[] = [
     {
@@ -518,6 +757,23 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
     { key: 'enabled', title: '状态', width: '100px', render: value => value ? <span className="text-[var(--color-success)]">已启用</span> : <span className="text-[var(--color-text-muted)]">已停用</span> },
     { key: 'rules', title: '域名规则', width: '110px', render: (_, route) => `${route.rules.length} 条` },
     { key: 'defaultTargetType', title: '默认策略', width: '240px', render: (_, route) => targetSummary(route.defaultTargetType, route.defaultProxyId, route.defaultCountry, proxies, ipHealthResults) },
+    {
+      key: 'health',
+      title: '健康状态',
+      width: '220px',
+      render: (_, route) => {
+        const issues = routeIssueMap.get(route.routeId) || []
+        const firstIssue = issues[0]
+        if (!firstIssue) return <Badge variant="success" size="sm" dot><CheckCircle className="h-3 w-3" />可用</Badge>
+        const variant = firstIssue.severity === 'error' ? 'error' : firstIssue.severity === 'warning' ? 'warning' : 'info'
+        return (
+          <button type="button" className="flex min-w-0 items-center gap-2 text-left" title={firstIssue.message} onClick={() => openRouteForHealthIssue(route)}>
+            <Badge variant={variant} size="sm" dot><AlertTriangle className="h-3 w-3" />{firstIssue.severity === 'error' ? '需更换' : firstIssue.severity === 'warning' ? '部分失效' : '待检查'}</Badge>
+            <span className="min-w-0 truncate text-xs text-[var(--color-text-muted)]">{firstIssue.message}</span>
+          </button>
+        )
+      },
+    },
     {
       key: 'actions',
       title: '操作',
@@ -540,12 +796,31 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
       <div className="flex items-start justify-between gap-3 mb-4">
         <div>
           <p className="text-sm font-medium text-[var(--color-text-primary)]">按网站分流代理</p>
-          <p className="text-xs text-[var(--color-text-muted)] mt-1">绑定到实例后，浏览器通过本地路由代理按域名选择节点；指定节点失效时会优先切换到已选择国家/地区的健康节点。</p>
+          <p className="text-xs text-[var(--color-text-muted)] mt-1">绑定到实例后，浏览器通过本地路由代理按域名选择节点；健康检查结果变化后，国家/地区和指定节点会实时更新并标出失效项。</p>
         </div>
         <Button size="sm" onClick={() => setEditing(createRoute())}>
           <Plus className="w-4 h-4 mr-1" />新建路由
         </Button>
       </div>
+      {actionableRouteIssues.length > 0 && (
+        <Alert
+          type={actionableRouteIssues.some(item => item.issue.severity === 'error') ? 'error' : 'warning'}
+          title="代理路由健康状态已变化"
+          message={(
+            <div className="space-y-2">
+              <p>健康检查发现已有路由目标失效，请点击对应路由检查并更换。候选国家/地区和节点会按最新健康结果动态刷新。</p>
+              <div className="flex flex-wrap gap-2">
+                {actionableRouteIssues.slice(0, 6).map(({ route, issue }) => (
+                  <button key={`${route.routeId}:${issue.scope}:${issue.target}`} type="button" className="rounded-md border border-current/20 px-2 py-1 text-xs font-medium transition-colors hover:bg-black/5" onClick={() => openRouteForHealthIssue(route)}>
+                    {route.routeName} · {issue.target} · 检查并更换
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          className="mb-4"
+        />
+      )}
       <Table
         columns={columns}
         data={routes}
@@ -553,7 +828,7 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
         loading={loading}
         emptyText="暂无代理路由，点击右上角新建"
         tableLayout="fixed"
-        tableMinWidth="900px"
+        tableMinWidth="1120px"
       />
 
       <Modal
@@ -565,6 +840,18 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
       >
         {editing && (
           <div className="space-y-5">
+            {editingHealthIssues.length > 0 && (
+              <Alert
+                type={editingHealthIssues.some(issue => issue.severity === 'error') ? 'error' : editingHealthIssues.some(issue => issue.severity === 'warning') ? 'warning' : 'info'}
+                title="路由目标需要关注"
+                message={(
+                  <div className="space-y-1.5">
+                    {editingHealthIssues.map(issue => <p key={`${issue.scope}:${issue.target}`}>{issue.message}</p>)}
+                    <p className="text-xs text-[var(--color-text-muted)]">失效的已选国家/地区和节点会保留并标红；下方候选项只显示当前健康检查通过的最新结果，请直接选择新的有效目标。</p>
+                  </div>
+                )}
+              />
+            )}
             <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_auto] gap-4 items-end">
               <FormItem label="路由名称" required hint="例如：社交网站美国节点">
                 <Input value={editing.routeName} onChange={event => updateEditing({ routeName: event.target.value })} placeholder="请输入路由名称" />
@@ -586,12 +873,13 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
                   <>
                     <Select value={editing.defaultProxyId || ''} onChange={event => updateEditing({ defaultProxyId: event.target.value })} options={proxyOptions} />
                     <FormItem className="md:col-span-2" label="失效替换国家与地区 (可选)">
-                      <LocationMultiSelect value={editing.defaultFallbackCountry} options={locationOptions} helperText="可多选；留空时使用原节点最近一次健康国家与地区" onChange={defaultFallbackCountry => updateEditing({ defaultFallbackCountry })} placeholder="选择或输入替换国家/地区" />
+                      <LocationMultiSelect value={editing.defaultFallbackCountry} options={locationOptions} getValueStatus={getLocationValueStatus} helperText="可多选；候选项会随最新健康检查更新，留空时使用原节点最近一次健康国家与地区" onChange={defaultFallbackCountry => updateEditing({ defaultFallbackCountry })} placeholder="选择或输入替换国家/地区" />
                     </FormItem>
                   </>
                 )}
-                {editing.defaultTargetType === 'country' && <LocationMultiSelect value={editing.defaultCountry} options={locationOptions} onChange={defaultCountry => updateEditing({ defaultCountry })} placeholder="选择或输入国家/地区，例如 US" />}
+                {editing.defaultTargetType === 'country' && <LocationMultiSelect value={editing.defaultCountry} options={locationOptions} getValueStatus={getLocationValueStatus} helperText="当前列表只显示健康节点的最新国家/地区；失效的已选值会保留并标红。" onChange={defaultCountry => updateEditing({ defaultCountry })} placeholder="选择或输入国家/地区，例如 US" />}
               </div>
+              <p className="text-[11px] text-[var(--color-text-muted)]">当前有效国家/地区：{locationOptions.length > 0 ? locationOptions.slice(0, 10).map(option => `${option.label}（${option.healthyCount}）`).join('、') : '暂无健康节点，请先执行 IP 健康检查'}</p>
             </div>
 
             <div className="space-y-3">
@@ -631,13 +919,13 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
                         />
                       </FormItem>
                       <FormItem label="失效替换国家与地区 (可选)">
-                        <LocationMultiSelect value={rule.fallbackCountry} options={locationOptions} helperText="可多选；留空时使用原节点最近一次健康国家与地区" onChange={fallbackCountry => updateRule(index, { fallbackCountry })} placeholder="选择或输入替换国家/地区" />
+                        <LocationMultiSelect value={rule.fallbackCountry} options={locationOptions} getValueStatus={getLocationValueStatus} helperText="可多选；候选项会随最新健康检查更新，留空时使用原节点最近一次健康国家与地区" onChange={fallbackCountry => updateRule(index, { fallbackCountry })} placeholder="选择或输入替换国家/地区" />
                       </FormItem>
                     </div>
                   )}
                   {rule.targetType === 'country' && (
-                    <FormItem label="国家/地区" hint="可多选；从 IP 健康检测结果中挑选匹配的健康节点">
-                      <LocationMultiSelect value={rule.country} options={locationOptions} onChange={country => updateRule(index, { country })} placeholder="选择或输入国家/地区" />
+                    <FormItem label="国家/地区" hint="可多选；候选项来自最新 IP 健康检查，失效的已选地区会明确提示">
+                      <LocationMultiSelect value={rule.country} options={locationOptions} getValueStatus={getLocationValueStatus} onChange={country => updateRule(index, { country })} placeholder="选择或输入国家/地区" />
                     </FormItem>
                   )}
                 </div>

@@ -366,6 +366,27 @@ func TestProxyHealthTimezoneDoesNotGuessFromCountry(t *testing.T) {
 	}
 }
 
+func TestPreserveProxyHealthLocationOnFailedProbe(t *testing.T) {
+	previous := ProxyIPHealthResult{
+		ProxyId: "proxy-1",
+		Ok:      true,
+		Country: "United States",
+		Region:  "California",
+		City:    "San Jose",
+		RawData: map[string]interface{}{"countryCode": "US"},
+	}
+	payload, _ := json.Marshal(previous)
+	result := ProxyIPHealthResult{ProxyId: "proxy-1", Ok: false, Error: "timeout", RawData: map[string]interface{}{}}
+	preserveProxyHealthLocation(&result, []BrowserProxy{{ProxyId: "proxy-1", LastIPHealthJSON: string(payload)}})
+
+	if result.Country != "United States" || result.Region != "California" || result.City != "San Jose" {
+		t.Fatalf("failed probe should retain previous location, got %#v", result)
+	}
+	if got := proxyHealthResultCountryCode(result); got != "US" {
+		t.Fatalf("failed probe should retain previous country code, got %q", got)
+	}
+}
+
 func countLaunchArgs(args []string, key string) int {
 	count := 0
 	for _, arg := range args {

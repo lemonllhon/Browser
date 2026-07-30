@@ -1641,6 +1641,7 @@ func (a *App) BrowserProxyCheckIPHealth(proxyId string) ProxyIPHealthResult {
 	proxies := a.getLatestProxies()
 	data, err := proxy.FetchIPPureInfoWithClash(proxyId, proxies, a.xrayMgr, a.singboxMgr, a.clashBridgeMgr)
 	result := buildProxyIPHealthResult(proxyId, data, err)
+	preserveProxyHealthLocation(&result, proxies)
 	if a.persistProxyIPHealthResult(result) {
 		a.emitBrowserProxiesUpdated()
 	}
@@ -1676,6 +1677,7 @@ func (a *App) BrowserProxyBatchCheckIPHealth(proxyIds []string, concurrency int)
 			for job := range jobs {
 				data, err := proxy.FetchIPPureInfoWithClash(job.ProxyId, proxies, a.xrayMgr, a.singboxMgr, a.clashBridgeMgr)
 				result := buildProxyIPHealthResult(job.ProxyId, data, err)
+				preserveProxyHealthLocation(&result, proxies)
 				if a.persistProxyIPHealthResult(result) {
 					persistedMu.Lock()
 					persistedAny = true
@@ -1788,6 +1790,48 @@ func buildProxyIPHealthResult(proxyId string, data map[string]interface{}, err e
 		AsOrganization: mapString(data, "asOrganization"),
 		RawData:        data,
 		UpdatedAt:      time.Now().Format(time.RFC3339),
+	}
+}
+
+// preserveProxyHealthLocation keeps the last known location on a failed
+// probe. A failed probe has no new IP metadata, but the route editor still
+// needs to know that the failed node used to satisfy a country/region rule so
+// it can warn when that location no longer has any healthy candidates.
+func preserveProxyHealthLocation(result *ProxyIPHealthResult, proxies []BrowserProxy) {
+	if result == nil || result.Ok {
+		return
+	}
+	item, found := findBrowserProxyByID(proxies, result.ProxyId)
+	if !found {
+		return
+	}
+	previous, ok := parseProxyIPHealth(item.LastIPHealthJSON)
+	if !ok {
+		return
+	}
+	if result.Country == "" {
+		result.Country = previous.Country
+	}
+	if result.Region == "" {
+		result.Region = previous.Region
+	}
+	if result.City == "" {
+		result.City = previous.City
+	}
+	if result.RawData == nil {
+		result.RawData = map[string]interface{}{}
+	}
+	for _, key := range []string{
+		"countryCode", "country_code", "countryCode2", "country_code2",
+		"countryIso", "country_iso", "countryIsoCode", "country_iso_code",
+		"isoCode", "iso_code",
+	} {
+		if _, exists := result.RawData[key]; exists {
+			continue
+		}
+		if value, exists := previous.RawData[key]; exists {
+			result.RawData[key] = value
+		}
 	}
 }
 

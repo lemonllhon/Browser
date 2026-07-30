@@ -10,16 +10,24 @@ const BUILTIN_PROXIES: BrowserProxy[] = [
   { proxyId: '__local__', proxyName: '应用代理', proxyConfig: 'http://127.0.0.1:7890' },
 ]
 
-export function parseProxyIPHealth(proxy: Pick<BrowserProxy, 'lastIPHealthJson'>, fallback?: ProxyIPHealthResult | null): ProxyIPHealthResult | null {
-  if (fallback?.ok) return fallback
+export function resolveProxyIPHealth(proxy: Pick<BrowserProxy, 'lastIPHealthJson'>, fallback?: ProxyIPHealthResult | null): ProxyIPHealthResult | null {
+  // When a fresh probe is supplied, it must win even when it failed. Falling
+  // back to the persisted successful result here makes a dead node look like
+  // it still belongs to the old country in the route editor.
+  if (fallback !== undefined && fallback !== null) return fallback
   const raw = proxy.lastIPHealthJson?.trim()
   if (!raw) return null
   try {
     const parsed = JSON.parse(raw) as ProxyIPHealthResult
-    return parsed && typeof parsed === 'object' && parsed.ok ? parsed : null
+    return parsed && typeof parsed === 'object' ? parsed : null
   } catch {
     return null
   }
+}
+
+export function parseProxyIPHealth(proxy: Pick<BrowserProxy, 'lastIPHealthJson'>, fallback?: ProxyIPHealthResult | null): ProxyIPHealthResult | null {
+  const result = resolveProxyIPHealth(proxy, fallback)
+  return result?.ok ? result : null
 }
 
 export function proxyHealthLocationLabel(result: ProxyIPHealthResult | null | undefined): string {
