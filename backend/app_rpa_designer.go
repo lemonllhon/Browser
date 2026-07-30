@@ -4076,6 +4076,26 @@ func normalizeRpaDesignerSettings(settings map[string]interface{}) map[string]in
 	if settings == nil {
 		settings = map[string]interface{}{}
 	}
+	emailAccountPool := settings["emailAccountPoolJson"]
+	if emailAccountPool == nil {
+		emailAccountPool = settings["emailAccountPool"]
+	}
+	if emailAccountPool == nil {
+		emailAccountPool = settings["emailAccounts"]
+	}
+	if emailAccountPool == nil {
+		emailAccountPool = "[]"
+	}
+	cloudflareTempEmail := settings["cloudflareTempEmailJson"]
+	if cloudflareTempEmail == nil {
+		cloudflareTempEmail = settings["cloudflareTempEmail"]
+	}
+	if cloudflareTempEmail == nil {
+		cloudflareTempEmail = settings["emailApi"]
+	}
+	if cloudflareTempEmail == nil {
+		cloudflareTempEmail = "{}"
+	}
 	return map[string]interface{}{
 		"runnerTimeoutMs":         clampInt(intFromAnyWithDefault(settings["runnerTimeoutMs"], 600000), 5000, 1800000),
 		"defaultProfileId":        strings.TrimSpace(stringFromAny(settings["defaultProfileId"])),
@@ -4087,6 +4107,8 @@ func normalizeRpaDesignerSettings(settings map[string]interface{}) map[string]in
 		"importConflictMode":      enumString(settings["importConflictMode"], "uniquify", []string{"uniquify", "overwrite", "skip"}),
 		"logRetention":            clampInt(intFromAnyWithDefault(settings["logRetention"], 50), 1, 500),
 		"storageVersionRetention": clampInt(intFromAnyWithDefault(settings["storageVersionRetention"], 20), 1, 200),
+		"emailAccountPoolJson":    emailAccountPool,
+		"cloudflareTempEmailJson": cloudflareTempEmail,
 	}
 }
 
@@ -6460,6 +6482,19 @@ func rpaDesignerMergedEmailAPIConfig(runCtx *rpaDesignerRunContext, config map[s
 	} {
 		for key, item := range rpaDesignerEmailAPIConfigFromAny(value) {
 			out[key] = item
+		}
+	}
+	// A node may keep the service profile as JSON so that Cloudflare/custom API
+	// settings travel with the email node instead of depending on Designer Settings.
+	for _, key := range []string{"cloudflareTempEmailJson", "cloudflareTempEmail", "emailApiJson", "emailApi"} {
+		for name, item := range rpaDesignerEmailAPIConfigFromAny(config[key]) {
+			if item == nil {
+				continue
+			}
+			if text, ok := item.(string); ok && strings.TrimSpace(text) == "" {
+				continue
+			}
+			out[name] = item
 		}
 	}
 	for key, item := range rpaDesignerEmailAPIConfigFromAny(config) {

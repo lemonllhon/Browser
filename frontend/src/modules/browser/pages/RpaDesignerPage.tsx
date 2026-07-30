@@ -1945,7 +1945,7 @@ const automaBlockDefaults: Record<string, WorkflowNodeConfig> = {
   'blocks-group': { disableBlock: false, name: '', packageId: '', blocks: [] },
   'block-package': { disableBlock: false, name: '', packageId: '', blocks: [] },
   clipboard: { disableBlock: false, description: '', type: 'get', assignVariable: false, variableName: '', saveData: true, dataColumn: '', dataToCopy: '', copySource: 'text', sourceVariableName: '', sourceDataColumn: '', copySelectedText: false },
-  email: { disableBlock: false, description: '', mode: 'generate', provider: 'outlook-pool', checkMethod: 'auto', sessionKey: '', baseUrl: '', adminAuth: '', customAuth: '', poolStrategy: 'random', accountEmail: '', outlookAddressMode: 'account-email', aliasPrefix: 'trace', aliasRandomLength: 8, localPartPrefix: 'trace', domain: '', useRandomSubdomain: false, createPath: '/admin/new_address', createUrl: '', createMethod: 'POST', createHeaders: '{}', createBody: '{}', emailPath: 'email', sessionIdPath: 'sessionId', sender: '', subjectKeyword: '', codeRegex: '\\b([0-9]{4,8})\\b', timeoutMs: 120000, pollIntervalMs: 5000, ignoreEmailTimeBaseline: false, emailTimeBufferMs: 15000, receiveUrl: '', receiveMethod: 'GET', receiveHeaders: '{}', receiveBody: '{}', messagesPath: 'messages', codePath: '', lookupMode: 'address', mailLimit: 20, fetchDetails: true, detailLimit: 5, deleteAfterRead: false, emailVariableName: 'emailAddress', codeVariableName: 'emailCode' },
+  email: { disableBlock: false, description: '', mode: 'generate', provider: 'outlook-pool', checkMethod: 'auto', sessionKey: '', baseUrl: '', adminAuth: '', customAuth: '', poolStrategy: 'random', accountEmail: '', outlookAddressMode: 'account-email', aliasPrefix: 'trace', aliasRandomLength: 8, localPartPrefix: 'trace', domain: '', useRandomSubdomain: false, createPath: '/admin/new_address', createUrl: '', createMethod: 'POST', createHeaders: '{}', createBody: '{}', emailPath: 'email', sessionIdPath: 'sessionId', cloudflareTempEmailJson: designerSettingsDefaults.cloudflareTempEmailJson, emailApiJson: '{}', sender: '', subjectKeyword: '', codeRegex: '\\b([0-9]{4,8})\\b', timeoutMs: 120000, pollIntervalMs: 5000, ignoreEmailTimeBaseline: false, emailTimeBufferMs: 15000, receiveUrl: '', receiveMethod: 'GET', receiveHeaders: '{}', receiveBody: '{}', messagesPath: 'messages', codePath: '', lookupMode: 'address', mailLimit: 20, fetchDetails: true, detailLimit: 5, deleteAfterRead: false, emailVariableName: 'emailAddress', codeVariableName: 'emailCode' },
   'wait-connections': { disableBlock: false, description: '', timeout: 10000, specificFlow: false, flowBlockId: '' },
   notification: { disableBlock: false, description: '', message: '', iconUrl: '', imageUrl: '', title: 'Hello world!' },
   note: { disableBlock: false, note: '', drawing: false, width: 280, height: 168, color: 'white', fontSize: 'regular' },
@@ -8055,9 +8055,14 @@ function NodeEditModal({
         <div className="grid gap-3 md:grid-cols-2">
           <ConfigFields node={node} definition={definition} skipKeys={skippedConfigKeys} onChange={(key, value) => onUpdateConfig(node.id, key, value)} />
         </div>
-        {node.type === 'email' && configToText(node.config.provider || blockTemplateFor(node.type).defaultConfig.provider) === 'outlook-pool' ? (
-          <EmailNodeAccountPoolSettings workflowId={workflowId} />
-        ) : null}
+        {node.type === 'email' && (() => {
+          const provider = configToText(node.config.provider || blockTemplateFor(node.type).defaultConfig.provider)
+          if (provider === 'outlook-pool') return <EmailNodeAccountPoolSettings workflowId={workflowId} />
+          if (provider === 'cloudflare-temp' || provider === 'api') {
+            return <EmailNodeServiceSettings provider={provider} config={node.config} onUpdateConfig={(key, value) => onUpdateConfig(node.id, key, value)} />
+          }
+          return null
+        })()}
       </div>
     </Modal>
   )
@@ -15260,10 +15265,6 @@ function SettingsPanel({
       toast.error('请选择下载保存目录')
       return
     }
-    if (!isValidJSONText(settings.cloudflareTempEmailJson)) {
-      toast.error('Cloudflare Temp Email API JSON 格式不正确')
-      return
-    }
     setSaving(true)
     try {
       const saved = await saveRpaDesignerSettings(workflowId, settings)
@@ -15354,39 +15355,6 @@ function SettingsPanel({
         </div>
       </div>
 
-      <div className="rounded-lg border border-[var(--color-border-muted)]">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-border-muted)] px-4 py-3">
-          <div>
-            <div className="text-sm font-semibold text-[var(--color-text-primary)]">临时邮箱与自定义 API</div>
-            <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">配置 Cloudflare Temp Email 和自定义邮箱 API 的工作流默认参数。</div>
-          </div>
-          <Button size="sm" onClick={saveSettings} loading={saving || loading}>
-            {saving || loading ? null : <Save className="h-3.5 w-3.5" />}
-            保存设置
-          </Button>
-        </div>
-        <div className="p-4">
-          <FormItem label="Cloudflare Temp Email / 自定义 API JSON" hint="Cloudflare 预设会自动调用 /admin/new_address、/admin/mails 和邮件详情；自定义服务仍可配置 createUrl、receiveUrl、headers、JSON 路径。">
-            <div className="mb-2 flex flex-wrap items-center gap-2">
-              <Button type="button" size="sm" variant="secondary" onClick={() => updateSetting('cloudflareTempEmailJson', cloudflareTempEmailPresetJson)}>
-                <Mail className="h-3.5 w-3.5" />
-                套用 Cloudflare 预设
-              </Button>
-              <Button type="button" size="sm" variant="ghost" onClick={() => updateSetting('cloudflareTempEmailJson', designerSettingsDefaults.cloudflareTempEmailJson)}>
-                <RefreshCw className="h-3.5 w-3.5" />
-                重置模板
-              </Button>
-            </div>
-            <Textarea
-              rows={10}
-              value={settings.cloudflareTempEmailJson}
-              onChange={event => updateSetting('cloudflareTempEmailJson', event.target.value)}
-              placeholder={cloudflareTempEmailPresetJson}
-            />
-            <EmailServiceConfigTester value={settings.cloudflareTempEmailJson} />
-          </FormItem>
-        </div>
-      </div>
     </div>
   )
 }
@@ -15425,6 +15393,55 @@ function EmailServiceConfigTester({ value }: { value: string }) {
       </Button>
       {message ? <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs text-[var(--color-text-muted)]">{message}</div> : null}
     </div>
+  )
+}
+
+function EmailNodeServiceSettings({
+  provider,
+  config,
+  onUpdateConfig,
+}: {
+  provider: string
+  config: WorkflowNodeConfig
+  onUpdateConfig: (key: string, value: unknown) => void
+}) {
+  const isCloudflare = provider === 'cloudflare-temp'
+  const configKey = isCloudflare ? 'cloudflareTempEmailJson' : 'emailApiJson'
+  const defaultValue = isCloudflare ? designerSettingsDefaults.cloudflareTempEmailJson : '{}'
+  const value = configToText(config[configKey]) || defaultValue
+
+  return (
+    <section className="rounded-lg border border-[var(--color-border-muted)] p-3">
+      <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <div className="text-sm font-semibold text-[var(--color-text-primary)]">
+            {isCloudflare ? 'Cloudflare Temp Email 服务配置' : '自定义邮箱 API 服务配置'}
+          </div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">
+            此配置跟随当前邮箱节点保存；生成邮箱和接收验证码的字段可以在上方按当前动作继续细化。
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {isCloudflare ? (
+            <Button type="button" size="sm" variant="secondary" onClick={() => onUpdateConfig(configKey, cloudflareTempEmailPresetJson)}>
+              <Mail className="h-3.5 w-3.5" />
+              套用预设
+            </Button>
+          ) : null}
+          <Button type="button" size="sm" variant="ghost" onClick={() => onUpdateConfig(configKey, defaultValue)}>
+            <RefreshCw className="h-3.5 w-3.5" />
+            重置模板
+          </Button>
+        </div>
+      </div>
+      <Textarea
+        rows={9}
+        value={value}
+        onChange={event => onUpdateConfig(configKey, event.target.value)}
+        placeholder={isCloudflare ? cloudflareTempEmailPresetJson : '{\n  "createUrl": "",\n  "receiveUrl": ""\n}'}
+      />
+      <EmailServiceConfigTester value={value} />
+    </section>
   )
 }
 

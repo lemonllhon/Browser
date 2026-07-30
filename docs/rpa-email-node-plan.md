@@ -50,13 +50,15 @@ GuJumpgate-v0.2.0 邮箱服务参考已确认位于 `C:\Users\Lemon\Downloads\Gu
   - 批量导入会过滤中文/英文表头、BOM 和非邮箱行，避免把 `账号----密码----ID----Token` 或 `email----password----clientId----refreshToken` 这类表头误导入账号池。
   - 账号池管理提供“全部、未使用、已使用、禁用”分组筛选；账号详情默认折叠，批量导入和检测可用性始终位于账号列表上方。
   - 真实可用性检测：可测试 `receiveUrl` API 网关、Microsoft Graph、Outlook REST、IMAP 密码登录以及 IMAP OAuth2 `XOAUTH2` 登录并访问 INBOX。
-  - 邮箱节点双击编辑并选择 Hotmail / Outlook 服务后，可直接使用与 Designer 设置共用的账号池管理器，完成批量导入、分组、检测和保存，不需要离开节点编辑弹窗。
+  - 邮箱节点双击编辑并选择 Hotmail / Outlook 服务后，可直接使用当前工作流账号池管理器，完成批量导入、分组、检测和保存，不需要离开节点编辑弹窗。
   - 账号池 `receiveUrl` 测试会渲染 `{{email}}` 和 `{{sessionId}}`，其中 `sessionId` 默认取账号 `sessionId/accountId/id/email`，与真实 API 查信模板行为一致。
   - 保存 `email`、`password/appPassword`、`enabled`、`checkMethod`、`imapHost`、`imapPort`、IMAP OAuth token/client/tenant/scope/token URL、`receiveUrl`、Graph token/client、Outlook REST token/client、Outlook API Base URL/Messages URL 覆盖配置。
 
-### Designer 设置
+### 邮箱节点服务配置
 
-- Designer“设置”页不展示 Hotmail / Outlook 账号池；账号池只在邮箱节点编辑弹框选择 `Hotmail / Outlook 账号池` 后出现。
+- Designer“设置”页不再展示邮箱服务配置；Hotmail / Outlook 账号池、Cloudflare Temp Email 和自定义邮箱 API 都在邮箱节点编辑弹框中按服务来源配置。
+- 选择 `Hotmail / Outlook 账号池` 后显示账号池管理器；选择 `cloudflare-temp` 或 `api` 后显示对应服务 JSON 配置、预设/重置和“测试邮箱 API 服务”。
+- 节点服务 JSON 与生成邮箱、接收验证码字段一起保存到当前工作流节点；Runner 会优先读取节点配置，兼容旧版本遗留的工作流设置字段。
 - Cloudflare Temp Email / 自定义 API 支持 JSON 配置：
   - Cloudflare Temp Email 预设：
     - `preset: cloudflare-temp-email`
@@ -77,7 +79,7 @@ GuJumpgate-v0.2.0 邮箱服务参考已确认位于 `C:\Users\Lemon\Downloads\Gu
   - `codePath`
 - 自定义邮箱 API 创建邮箱返回值会优先使用 `emailPath/sessionIdPath`，也会自动兜底识别 `email`、`address`、`mail`、`data.email`、`data.address`、`addressId/address_id` 等常见字段。
 - Cloudflare Temp Email / 自定义 API 配置支持“测试邮箱 API 服务”，可测试创建邮箱接口与收信接口。
-- 设置页提供“套用 Cloudflare 预设”按钮，可直接生成 GuJumpgate 风格的 Cloudflare Temp Email 配置模板。
+- 节点编辑器提供“套用 Cloudflare 预设”按钮，可直接生成 GuJumpgate 风格的 Cloudflare Temp Email 配置模板。
 
 ### 表单节点联动
 
@@ -143,8 +145,8 @@ GuJumpgate-v0.2.0 邮箱服务参考已确认位于 `C:\Users\Lemon\Downloads\Gu
   - 账号行配置了 Graph token / refresh token：走 Microsoft Graph。
   - Hotmail / Outlook 账号池未配置 API/Graph：走 IMAP。
 - Cloudflare Temp Email / 自定义 API 会强制走 API 收码路径；即使旧节点残留 `checkMethod=graph/outlook/imap`，Runner 也会兜底为 `api`，避免误去查 Outlook 账号池。
-- 设置页“检测可用性”与 Runner 使用同一优先级：显式选择和上次检测成功方式优先；`auto` 会结合 API、IMAP OAuth2、Outlook REST、Graph 和密码 IMAP 能力选择真实可用方式。
-- 设置页“测试邮箱 API 服务”与 Runner 复用同一套 Cloudflare 创建邮箱逻辑，支持 `createPath/registerPath` 和 `createBody/registerBody`，避免设置页测试通过/节点运行失败的配置不一致。
+- 邮箱节点内“检测可用性”与 Runner 使用同一优先级：显式选择和上次检测成功方式优先；`auto` 会结合 API、IMAP OAuth2、Outlook REST、Graph 和密码 IMAP 能力选择真实可用方式。
+- 邮箱节点内“测试邮箱 API 服务”与 Runner 复用同一套 Cloudflare 创建邮箱逻辑，支持 `createPath/registerPath` 和 `createBody/registerBody`，避免编辑器测试通过/节点运行失败的配置不一致。
 - `checkMethod=graph` 时，Runner 会通过 Microsoft Graph 读取 Inbox 最新邮件并提取验证码，支持 access token 或 refresh token 换取 access token。
 - `checkMethod=outlook` 时，Runner 会通过 `https://outlook.office.com/api/v2.0/me/mailfolders/INBOX/messages` 风格的 Outlook REST 接口读取最新邮件；可直接使用 access token，也可使用 refresh token + clientId 换取 access token，兼容 GuJumpgate 的 Outlook transport 思路。
 - Outlook REST 的 Base URL / Messages URL / token 在账号池中配置；邮箱节点选择 Outlook REST 查信时不再显示自定义 `receiveUrl` 字段，避免与 API 网关查信混用。
@@ -159,8 +161,8 @@ GuJumpgate-v0.2.0 邮箱服务参考已确认位于 `C:\Users\Lemon\Downloads\Gu
   - MIME encoded subject 解码。
   - `quoted-printable` / `base64` 正文解码。
   - HTML 邮件转文本后提取验证码。
-- 新增后端 `DesignerEmailAccountTest` IPC，用于设置页账号池真实可用性测试。
-- 新增后端 `DesignerEmailServiceTest` IPC，用于设置页 Cloudflare Temp Email / 自定义 API 服务测试。
+- 新增后端 `DesignerEmailAccountTest` IPC，用于邮箱节点编辑器账号池真实可用性测试。
+- 新增后端 `DesignerEmailServiceTest` IPC，用于邮箱节点编辑器 Cloudflare Temp Email / 自定义 API 服务测试。
 
 ### 验证
 
@@ -192,17 +194,17 @@ GuJumpgate-v0.2.0 邮箱服务参考已确认位于 `C:\Users\Lemon\Downloads\Gu
   - Microsoft Graph refresh token 换取 access token 后收码。
   - Outlook REST 本地模拟收信并从 `Subject/From/BodyPreview/Body/ReceivedDateTime` 这类大写字段中提取验证码。
   - Outlook REST 账号池可用性测试。
-  - `auto` 查信方式在账号同时配置 Outlook REST 和 Graph 时，账号池测试与 Runner 收码都会优先走 Outlook REST，确保设置页测试与真实运行一致。
+  - `auto` 查信方式在账号同时配置 Outlook REST 和 Graph 时，账号池测试与 Runner 收码都会优先走 Outlook REST，确保节点编辑器测试与真实运行一致。
   - Designer Runner 内联流程图执行 `邮箱生成 -> 中间节点 -> 邮箱收码`，验证中间节点覆盖 `LastOutput` 后仍可通过会话继续收取验证码，并可被表单值来源读取。
   - 表单节点运行时在进入浏览器操作前解析 `email-address/email-code`，缺少邮箱会话或验证码时会直接返回中文错误，避免在真实页面上表现为无意义的选择器/输入失败。
   - `auto` 查信方式在账号同时配置 API 和 Graph 时优先测试 API 网关。
   - quoted-printable HTML MIME 邮件解码并提取验证码。
   - Cloudflare Temp Email 预设：创建邮箱、列表查信、详情兜底提取验证码。
   - Cloudflare Temp Email 预设：自定义 `/admin/register` 创建路径和 Body 模板；默认创建路径 404 时自动回退到注册路径。
-  - Cloudflare Temp Email 预设：设置页服务测试。
-  - Cloudflare Temp Email 设置页服务测试同样覆盖自定义 `/admin/register` 路径和 Body 模板。
+  - Cloudflare Temp Email 预设：邮箱节点编辑器服务测试。
+  - Cloudflare Temp Email 节点编辑器服务测试同样覆盖自定义 `/admin/register` 路径和 Body 模板。
   - API / Cloudflare / Graph 返回结构化 `code/otp/verification_code` 字段时可直接提取验证码，不再必须依赖正文文本。
-  - 自定义 API / Cloudflare 创建邮箱返回 `address` 或嵌套 `data.address/data.addressId` 时，Runner 和设置页测试都能自动识别邮箱与会话 ID。
+  - 自定义 API / Cloudflare 创建邮箱返回 `address` 或嵌套 `data.address/data.addressId` 时，Runner 和节点编辑器测试都能自动识别邮箱与会话 ID。
   - 邮箱节点输出经过 Designer 运行日志压缩后，仍保留顶层 provider、查信方式、sessionId、邮件摘要和验证码等诊断字段，同时 `variable:__lastEmailSession` 继续以摘要形式记录，避免日志膨胀。
 - 已通过：
   - `go test ./backend/...`

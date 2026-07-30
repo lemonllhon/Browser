@@ -11,6 +11,36 @@ import (
 	"time"
 )
 
+func TestNormalizeRpaDesignerSettingsPreservesEmailConfiguration(t *testing.T) {
+	pool := `[{"email":"pool@example.com","enabled":true}]`
+	service := `{"baseUrl":"https://worker.example.com","adminAuth":"secret"}`
+	normalized := normalizeRpaDesignerSettings(map[string]interface{}{
+		"emailAccountPoolJson":    pool,
+		"cloudflareTempEmailJson": service,
+	})
+	if normalized["emailAccountPoolJson"] != pool {
+		t.Fatalf("email account pool was not preserved: %#v", normalized["emailAccountPoolJson"])
+	}
+	if normalized["cloudflareTempEmailJson"] != service {
+		t.Fatalf("email service config was not preserved: %#v", normalized["cloudflareTempEmailJson"])
+	}
+}
+
+func TestRpaDesignerMergedEmailAPIConfigUsesNodeServiceJSON(t *testing.T) {
+	runCtx := &rpaDesignerRunContext{
+		Settings: map[string]interface{}{
+			"cloudflareTempEmailJson": `{"baseUrl":"https://legacy.example.com","adminAuth":"legacy"}`,
+		},
+	}
+	service := rpaDesignerMergedEmailAPIConfig(runCtx, map[string]any{
+		"cloudflareTempEmailJson": `{"baseUrl":"https://node.example.com","adminAuth":"node"}`,
+		"baseUrl":                 "https://field.example.com",
+	})
+	if service["baseUrl"] != "https://field.example.com" || service["adminAuth"] != "node" {
+		t.Fatalf("node email service config was not merged with field precedence: %#v", service)
+	}
+}
+
 func TestRpaDesignerEmailNodeGenerateAndFormSource(t *testing.T) {
 	app := &App{}
 	runCtx := &rpaDesignerRunContext{
