@@ -4,6 +4,7 @@ import { Alert, Badge, Button, ConfirmModal, FormItem, Input, Modal, Select, Swi
 import { deleteBrowserProxyRoute, fetchBrowserProxyRoutes, saveBrowserProxyRoutes } from '../../api'
 import type { BrowserProxy, BrowserProxyRoute, BrowserProxyRouteRule, ProxyIPHealthResult } from '../../types'
 import type { TableColumn } from '../../../../shared/components/Table'
+import { onRuntimeEvent } from '../../../../shared/backend/runtime'
 import { resolveActionErrorMessage } from '../../utils/actionErrors'
 import { formatProxyNodeLabel, formatProxyNodeTooltip, proxyHealthCountryCode, resolveProxyIPHealth } from '../../utils/proxyDisplay'
 
@@ -582,6 +583,22 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
 
   useEffect(() => {
     void loadRoutes()
+  }, [loadRoutes])
+
+  useEffect(() => {
+    const offProxyUpdated = onRuntimeEvent('browser:proxies:updated', () => {
+      // Subscription refreshes can replace the nodes referenced by an
+      // automatic route. Reload the route snapshot immediately so the route
+      // view and its health warnings use the same fresh data boundary.
+      void loadRoutes()
+    })
+    const offRouteUpdated = onRuntimeEvent('browser:proxy-routes:updated', () => {
+      void loadRoutes()
+    })
+    return () => {
+      offProxyUpdated?.()
+      offRouteUpdated?.()
+    }
   }, [loadRoutes])
 
   const updateEditing = (patch: Partial<BrowserProxyRoute>) => {

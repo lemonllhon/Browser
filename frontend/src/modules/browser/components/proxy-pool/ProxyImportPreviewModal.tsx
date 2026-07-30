@@ -20,7 +20,6 @@ interface ProxyImportPreviewModalProps {
   testableCount: number
   testingAll: boolean
   checkingAllIPHealth: boolean
-  hasActiveFilter: boolean
   importing: boolean
   columns: TableColumn<ProxyDisplayInfo>[]
   onClose: () => void
@@ -35,8 +34,6 @@ interface ProxyImportPreviewModalProps {
   onSelectOnlyFiltered: () => void
   onSelectAll: () => void
   onClearSelection: () => void
-  onKeepFiltered: () => void
-  onRemoveFiltered: () => void
 }
 
 export function ProxyImportPreviewModal({
@@ -55,7 +52,6 @@ export function ProxyImportPreviewModal({
   testableCount,
   testingAll,
   checkingAllIPHealth,
-  hasActiveFilter,
   importing,
   columns,
   onClose,
@@ -70,8 +66,6 @@ export function ProxyImportPreviewModal({
   onSelectOnlyFiltered,
   onSelectAll,
   onClearSelection,
-  onKeepFiltered,
-  onRemoveFiltered,
 }: ProxyImportPreviewModalProps) {
   return (
     <Modal
@@ -120,13 +114,11 @@ export function ProxyImportPreviewModal({
           <Button size="sm" variant="ghost" className="shrink-0" onClick={onSelectOnlyFiltered} disabled={filteredPreviewList.length === 0}>只选择当前筛选</Button>
           <Button size="sm" variant="ghost" className="shrink-0" onClick={onSelectAll} disabled={previewList.length === 0}>全选</Button>
           <Button size="sm" variant="ghost" className="shrink-0" onClick={onClearSelection} disabled={selectedCount === 0}>清空选择</Button>
-          <Button size="sm" variant="secondary" className="shrink-0" onClick={onKeepFiltered} disabled={!hasActiveFilter || filteredPreviewList.length === 0}>只保留筛选</Button>
-          <Button size="sm" variant="danger" className="shrink-0" onClick={onRemoveFiltered} disabled={filteredPreviewList.length === 0}>删除筛选</Button>
         </div>
         <p className="text-xs text-[var(--color-text-muted)]">
           共 {previewList.length} 条，当前显示 {filteredPreviewList.length} 条，已选择 {selectedCount} 条，已删除 {removedCount} 条。确认导入只会导入已选择的代理。
         </p>
-        <Table columns={columns} data={filteredPreviewList} rowKey="proxyId" maxHeight="420px" emptyText="无代理数据" tableMinWidth="1040px" />
+        <Table columns={columns} data={filteredPreviewList} rowKey="proxyId" maxHeight="420px" emptyText="无代理数据" tableMinWidth="980px" />
       </div>
     </Modal>
   )
