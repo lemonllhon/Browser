@@ -469,6 +469,10 @@ type rpaDesignerRunContext struct {
 	Settings    map[string]interface{}
 	CallStack   []string
 	InlineDepth int
+	// PreflightResetNodeID 标记已在浏览器启动前完成“清空用户数据目录并重置指纹”的入口节点。
+	// 该状态只存在于本次运行上下文，不写入运行变量，避免被“清空全部数据列和变量”影响。
+	PreflightResetNodeID     string
+	PreflightResetNodeOutput map[string]interface{}
 }
 
 type rpaDesignerTargetSession struct {
@@ -2478,6 +2482,23 @@ func (a *App) RpaDesignerRun(ctx context.Context, input RpaDesignerRunInput) (*R
 		Run:       result,
 	})
 
+	// 只有完整工作流从触发器开始执行，并且重置节点是触发器唯一的普通后继时，
+	// 才允许在浏览器启动前复用实例管理中的“清空用户数据目录并重置指纹”操作。
+	// 从节点运行、单节点调试、恢复运行和内嵌工作流都已经处于浏览器生命周期内，
+	// 这些场景由节点运行时降级为仅清除 Cookies。
+	preflightResetNodeID := ""
+	var preflightResetOutput map[string]interface{}
+	if runMode != "single-node" && startNodeID == "" && resumeContext == nil {
+		preflightResetNodeID = rpaDesignerEntryResetNodeID(definition)
+		if preflightResetNodeID != "" {
+			preflightResetOutput, err = a.rpaDesignerClearProfileDataBeforeBrowser(profileID)
+			if err != nil {
+				a.finishRpaDesignerRunWithError(result, startedAt, "failed", err.Error())
+				return nil, err
+			}
+		}
+	}
+
 	sessionInfo, err := a.RpaDesignerSessionStart(RpaDesignerSessionStartInput{
 		ProfileID: profileID,
 		TargetURL: input.TargetURL,
@@ -2499,13 +2520,15 @@ func (a *App) RpaDesignerRun(ctx context.Context, input RpaDesignerRunInput) (*R
 
 	result.TargetURL = session.Target.Url
 	runCtx := &rpaDesignerRunContext{
-		Variables:  map[string]interface{}{},
-		LastOutput: map[string]interface{}{},
-		LastOK:     true,
-		RunID:      runID,
-		WorkflowID: workflowID,
-		Settings:   settings,
-		CallStack:  rpaDesignerInitialCallStack(workflowID),
+		Variables:                map[string]interface{}{},
+		LastOutput:               map[string]interface{}{},
+		LastOK:                   true,
+		RunID:                    runID,
+		WorkflowID:               workflowID,
+		Settings:                 settings,
+		CallStack:                rpaDesignerInitialCallStack(workflowID),
+		PreflightResetNodeID:     preflightResetNodeID,
+		PreflightResetNodeOutput: preflightResetOutput,
 	}
 	for key, value := range definition.Variables {
 		runCtx.Variables[key] = value
@@ -3512,6 +3535,51 @@ func rpaDesignerResolveStartNode(definition rpaDesignerWorkflowDefinition, nodes
 		return node, nil
 	}
 	return rpaDesignerStartNode(definition, nodesByID), nil
+}
+
+// rpaDesignerEntryResetNodeID returns the only reset node that is allowed to
+// perform a profile data reset before the browser starts. The strict shape is
+// intentional: placing the node anywhere else must never delete a live profile
+// directory, even if an imported workflow contains a stale resetMode value.
+func rpaDesignerEntryResetNodeID(definition rpaDesignerWorkflowDefinition) string {
+	triggerID := ""
+	nodes := make(map[string]rpaDesignerWorkflowNode, len(definition.Nodes))
+	for _, node := range definition.Nodes {
+		if strings.TrimSpace(node.ID) == "" {
+			continue
+		}
+		nodes[node.ID] = node
+		if triggerID == "" && strings.TrimSpace(node.Type) == "trigger" {
+			triggerID = node.ID
+		}
+	}
+	if triggerID == "" {
+		return ""
+	}
+
+	var targets []string
+	for _, edge := range definition.Edges {
+		if strings.TrimSpace(edge.Source) != triggerID {
+			continue
+		}
+		edgeType := strings.TrimSpace(edge.EdgeType)
+		if edgeType != "" && edgeType != "normal" {
+			return ""
+		}
+		targetID := strings.TrimSpace(edge.Target)
+		if targetID == "" {
+			return ""
+		}
+		targets = append(targets, targetID)
+	}
+	if len(targets) != 1 {
+		return ""
+	}
+	target, ok := nodes[targets[0]]
+	if !ok || strings.TrimSpace(target.Type) != "reset-browser-data" || rpaDesignerConfigBool(target.Config, "disableBlock", false) {
+		return ""
+	}
+	return target.ID
 }
 
 func normalizeRpaDesignerRunMode(value string) string {
@@ -5012,6 +5080,8 @@ func (a *App) executeRpaDesignerNode(ctx context.Context, session *rpaDesignerTa
 		return a.rpaDesignerRunHandleDownload(ctx, session, node.Config, runCtx)
 	case "cookie":
 		return a.rpaDesignerRunCookie(ctx, session, node.Config)
+	case "reset-browser-data":
+		return a.rpaDesignerRunResetBrowserData(ctx, session, node, runCtx)
 	case "event-click", "link":
 		return a.rpaDesignerRunClick(ctx, session, node, runCtx)
 	case "forms":
@@ -13832,11 +13902,119 @@ func rpaDesignerDetailMergeRowsFromConfig(value interface{}, runCtx *rpaDesigner
 	return out, nil
 }
 
+func (a *App) rpaDesignerRunResetBrowserData(ctx context.Context, session *rpaDesignerTargetSession, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if runCtx != nil && strings.TrimSpace(runCtx.PreflightResetNodeID) == strings.TrimSpace(node.ID) {
+		output := cloneInterfaceMap(runCtx.PreflightResetNodeOutput)
+		if output == nil {
+			output = map[string]interface{}{}
+		}
+		output["preflight"] = true
+		return output, nil
+	}
+	if session == nil {
+		return nil, fmt.Errorf("Designer session 未初始化，无法清除 Cookies")
+	}
+	profileID := strings.TrimSpace(session.ProfileID)
+	if profileID == "" {
+		return nil, fmt.Errorf("重置实例数据节点缺少绑定实例")
+	}
+	if err := a.rpaDesignerClearProfileCookiesOnly(profileID); err != nil {
+		return nil, err
+	}
+	return map[string]interface{}{
+		"ok":        true,
+		"operation": "clear-cookies",
+		"mode":      "cookies-only",
+		"profileId": profileID,
+		"message":   "已清除当前运行实例的 Cookies",
+	}, nil
+}
+
+// rpaDesignerClearProfileDataBeforeBrowser reuses the same stopped-profile
+// operation used by the instance list. It is deliberately guarded by the
+// per-profile operation lock and rejects a live profile.
+func (a *App) rpaDesignerClearProfileDataBeforeBrowser(profileID string) (map[string]interface{}, error) {
+	profileID = strings.TrimSpace(profileID)
+	if profileID == "" {
+		return nil, fmt.Errorf("重置实例数据节点缺少绑定实例")
+	}
+	if a == nil || a.browserMgr == nil {
+		return nil, fmt.Errorf("browser manager is not initialized")
+	}
+	a.reconcileBrowserProfileRuntimeStates()
+	opLock := a.profileOperationLock(profileID)
+	opLock.Lock()
+	defer opLock.Unlock()
+
+	a.refreshBrowserProfileSharedRuntimeOverlay()
+	a.browserMgr.Mutex.Lock()
+	profile, exists := a.browserMgr.Profiles[profileID]
+	if !exists || profile == nil {
+		a.browserMgr.Mutex.Unlock()
+		return nil, fmt.Errorf("profile not found: %s", profileID)
+	}
+	if profile.Running {
+		a.browserMgr.Mutex.Unlock()
+		return nil, fmt.Errorf("重置实例数据节点必须放在触发器后的第一个节点，且只能在浏览器打开前执行；当前实例已经运行，无法清空用户数据目录并重置指纹")
+	}
+	snapshot := copyBrowserProfileSnapshot(profile)
+	a.browserMgr.Mutex.Unlock()
+
+	if err := a.clearStoppedProfileUserData(snapshot); err != nil {
+		return nil, err
+	}
+	a.emitBrowserCookiesUpdated(profileID)
+	a.emitProfileDataUpdated()
+	return map[string]interface{}{
+		"ok":        true,
+		"operation": "clear-user-data-and-reset-fingerprint",
+		"mode":      "before-browser",
+		"profileId": profileID,
+		"message":   "已在实例启动前清空用户数据目录、重置指纹并清除 Cookies",
+	}, nil
+}
+
+func (a *App) rpaDesignerClearProfileCookiesOnly(profileID string) error {
+	debugPort, err := a.getDebugPort(profileID)
+	if err != nil {
+		return fmt.Errorf("仅清除 Cookies 需要实例已运行且调试接口就绪: %w", err)
+	}
+	if _, err := cdpCall(debugPort, "Network.clearBrowserCookies", nil); err != nil {
+		return err
+	}
+	a.emitBrowserCookiesUpdated(profileID)
+	return nil
+}
+
 func rpaDesignerRunDeleteData(config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
 	items := rpaDesignerMapList(config["deleteList"])
-	output := map[string]interface{}{"ok": true, "deleted": len(items)}
+	output := map[string]interface{}{"ok": true, "deleted": len(items), "clearAllData": rpaDesignerConfigBool(config, "clearAllData", false)}
 	deletedVariables := []string{}
 	deletedColumns := []string{}
+	if rpaDesignerConfigBool(config, "clearAllData", false) {
+		if runCtx == nil {
+			return nil, fmt.Errorf("运行上下文未初始化")
+		}
+		variableCount := len(runCtx.Variables)
+		tableRowsBefore := len(rpaDesignerRunTable(runCtx))
+		// 邮箱账号池账号持久化在 Designer 设置/账号池存储中，不在运行变量里，
+		// 因此这里仅清空当前运行数据，不会删除邮箱账号池的账号记录。
+		for key := range runCtx.Variables {
+			delete(runCtx.Variables, key)
+		}
+		rpaDesignerSetRunTable(runCtx, []map[string]interface{}{})
+		output["deleted"] = 1
+		output["deletedVariablesCount"] = variableCount
+		output["deletedColumns"] = "[all]"
+		output["tableRowsBefore"] = tableRowsBefore
+		output["tableRows"] = 0
+		output["variables"] = []string{"[all]"}
+		output["columns"] = []string{"[all]"}
+		return output, nil
+	}
 	for _, item := range items {
 		itemType := strings.TrimSpace(stringFromAny(item["type"]))
 		if itemType == "variable" {

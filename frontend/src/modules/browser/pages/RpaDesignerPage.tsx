@@ -749,6 +749,7 @@ type ConfigFieldDefinition = {
   key: string
   label?: string
   kind?: ConfigFieldKind
+  disabled?: boolean
   placeholder?: string
   required?: boolean
   hint?: string
@@ -1918,7 +1919,10 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
     { title: '详情结果合并', description: '把当前点击对象、上次详情字段、上次 SKU 和本节点字段追加到 __detailResults，供商品详情结果导出使用。', fields: [{ key: 'appendDetailResult', label: '追加到商品详情结果', kind: 'boolean' }, { key: 'detailMerge', label: '合并规则', kind: 'detail-merge', span: 'full' }] },
   ],
   'delete-data': [
-    { title: '删除数据', fields: [{ key: 'deleteList', label: 'Delete list', kind: 'object-list', span: 'full', addLabel: '添加删除项', objectFields: [{ key: 'name', label: 'Column / Variable', kind: 'table-column' }, { key: 'type', label: 'Type', kind: 'select', options: [{ value: 'column', label: '数据列' }, { value: 'variable', label: '变量' }] }] }] },
+    { title: '删除数据', description: '只清理当前工作流运行中的数据列和变量，不会删除 Designer 设置中的邮箱账号池账号。', fields: [{ key: 'clearAllData', label: '清空全部数据列和变量', kind: 'boolean', hint: '开启后经过此节点会清空当前运行数据，但保留邮箱账号池。' }, { key: 'deleteList', label: '指定删除项', kind: 'object-list', span: 'full', addLabel: '添加删除项', visible: configFieldVisibleNotBool('clearAllData'), objectFields: [{ key: 'name', label: '数据列 / 变量', kind: 'table-column' }, { key: 'type', label: '类型', kind: 'select', options: [{ value: 'column', label: '数据列' }, { value: 'variable', label: '变量' }] }] }] },
+  ],
+  'reset-browser-data': [
+    { title: '实例数据重置', description: '执行模式由节点在工作流中的位置自动决定，不能手动切换。', fields: [{ key: 'resetMode', label: '执行模式', kind: 'select', disabled: true, hint: '触发器后的第一个节点才允许在浏览器启动前清空用户数据并重置指纹。', options: [{ value: 'before-browser', label: '清空用户数据目录并重置指纹 + 清除 Cookies' }, { value: 'cookies-only', label: '仅清除 Cookies' }] }] },
   ],
   'log-data': [
     { title: '获取日志数据', fields: [{ key: 'workflowId', label: 'Workflow ID', kind: 'text' }, ...saveTargetFields] },
@@ -2028,7 +2032,8 @@ const automaBlockDefaults: Record<string, WorkflowNodeConfig> = {
   'loop-elements': { disableBlock: false, loopId: '', selector: '', maxLoop: '0', description: '', reverseLoop: false, actionElSelector: '', findBy: 'cssSelector', actionElMaxWaitTime: 5, actionPageMaxWaitTime: 10, loadMoreAction: 'none', scrollToBottom: true, waitForSelector: false, waitSelectorTimeout: 5000 },
   'loop-breakpoint': { disableBlock: false, loopId: '', clearLoop: false },
   'insert-data': { disableBlock: false, description: '', dataList: [], appendDetailResult: false, detailMerge: {} },
-  'delete-data': { disableBlock: false, description: '', deleteList: [] },
+  'delete-data': { disableBlock: false, description: '', clearAllData: false, deleteList: [] },
+  'reset-browser-data': { disableBlock: false, description: '', resetMode: 'auto' },
   'log-data': { disableBlock: false, description: '', workflowId: '', dataColumn: '', saveData: true, assignVariable: false, variableName: '' },
   'slice-variable': { disableBlock: false, description: '', endIdxEnabled: false, startIdxEnabled: true, endIndex: 0, startIndex: 0, variableName: '' },
   'increase-variable': { disableBlock: false, description: '', increaseBy: 1, variableName: '' },
@@ -2068,6 +2073,7 @@ const blockTemplates: BlockTemplate[] = [
   defineBlock('reload-tab', '重新加载标签页', '浏览器', RotateCw, '刷新当前活动标签页'),
   defineBlock('tab-url', '获取标签页 URL', '浏览器', Link2, '读取标签页 URL', { type: 'active-tab', variableName: '' }),
   defineBlock('cookie', 'Cookies', '浏览器', Cookie, '获取、设置或移除 cookies', { action: 'get', name: '', value: '', url: '' }),
+  defineBlock('reset-browser-data', '重置实例数据', '浏览器', Eraser, '入口首节点可清空用户数据目录并重置指纹；其他位置仅清除 Cookies', { resetMode: 'auto' }),
 
   defineBlock('event-click', '点击元素', 'Web 点击互动', MousePointer2, '按 selector 点击页面元素，或采集并循环点击列表对象', { clickMode: 'single', selector: '', findBy: 'cssSelector', waitSelectorTimeout: '5000' }),
   defineBlock('get-text', '获取内容', 'Web 点击互动', FileText, '读取元素文本、HTML 或列表内容', { selector: '', variableName: '', includeTags: 'false' }),
@@ -2093,7 +2099,7 @@ const blockTemplates: BlockTemplate[] = [
   defineBlock('loop-breakpoint', '循环断点', '控制流', Power, '仍有下一轮走真分支，循环结束或清除走假分支'),
 
   defineBlock('insert-data', '插入数据', '数据', Database, '写入表格或变量', { dataSource: 'table', value: '' }),
-  defineBlock('delete-data', '删除数据', '数据', Trash2, '删除表格或变量数据', { deleteList: '' }),
+  defineBlock('delete-data', '删除数据', '数据', Trash2, '删除指定数据，或清空当前运行的全部数据列和变量', { clearAllData: false, deleteList: [] }),
   defineBlock('log-data', '获取日志数据', '数据', FileText, '读取工作流最新日志', { variableName: '' }),
   defineBlock('slice-variable', '切片变量', '数据', Variable, '提取变量值的一段', { variableName: '', startIndex: '0', endIndex: '' }),
   defineBlock('increase-variable', '增加变量', '数据', Variable, '按数值增加变量', { variableName: '', increaseBy: '1' }),
@@ -8816,6 +8822,22 @@ function NodeConfigPanel({
   )
 }
 
+function isResetBrowserDataEntryNode(node: WorkflowNode, definition?: WorkflowDefinition): boolean {
+  if (node.type !== 'reset-browser-data' || !definition || definition.nodes.length === 0) return false
+  const trigger = definition.nodes.find(item => item.type === 'trigger')
+  if (!trigger || trigger.id === node.id) return false
+  const triggerEdges = definition.edges.filter(edge => edge.source === trigger.id)
+  return triggerEdges.length === 1 && triggerEdges[0].target === node.id && (!triggerEdges[0].edgeType || triggerEdges[0].edgeType === 'normal')
+}
+
+function editorConfigForNode(node: WorkflowNode, definition?: WorkflowDefinition): WorkflowNodeConfig {
+  const config = { ...blockTemplateFor(node.type).defaultConfig, ...node.config }
+  if (node.type === 'reset-browser-data') {
+    config.resetMode = isResetBrowserDataEntryNode(node, definition) ? 'before-browser' : 'cookies-only'
+  }
+  return config
+}
+
 function ConfigFields({
   node,
   definition,
@@ -8835,7 +8857,7 @@ function ConfigFields({
   onAddSelectorHistory?: (items: ProtoRpaElementSelectorResult[]) => void
   onChange: (key: string, value: unknown) => void
 }) {
-  const config = { ...blockTemplateFor(node.type).defaultConfig, ...node.config }
+  const config = editorConfigForNode(node, definition)
   const layout = blockEditLayouts[node.type]
   const editorContext = useMemo(() => createConfigEditorContext(definition, node, runtimeProfileId, onAddSelectorHistory), [definition, node, runtimeProfileId, onAddSelectorHistory])
   const allKeys = Object.keys(config).filter(key => !skipKeys.includes(key))
@@ -8992,6 +9014,7 @@ function renderConfigControl({
         value={configToBool(value) ? 'true' : 'false'}
         onChange={event => onChange(field.key, event.target.value === 'true')}
         options={booleanOptions}
+        disabled={field.disabled}
         error={hasError}
       />
     )
@@ -9005,6 +9028,7 @@ function renderConfigControl({
         value={valueText}
         onChange={event => onChange(field.key, event.target.value)}
         options={options.length > 0 ? displayOptions(options) : [{ value: valueText, label: displayText(valueText || '-') }]}
+        disabled={field.disabled}
         error={hasError}
       />
     )
