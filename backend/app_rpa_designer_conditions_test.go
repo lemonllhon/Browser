@@ -2817,6 +2817,9 @@ func TestRpaElementSelectorTurnstileCoordinateClickSupport(t *testing.T) {
 		"turnstileHostElement",
 		"turnstileHostSelector",
 		"turnstileDetected",
+		"selectorActionAtPointer",
+		"targetOffsetX",
+		"source: 'selector-pointer'",
 		"requiresCoordinateClick",
 		"cloudflare-turnstile-host",
 		"isTurnstileBox",
@@ -2833,7 +2836,7 @@ func TestRpaElementSelectorTurnstileCoordinateClickSupport(t *testing.T) {
 		"findBy":         "cssSelector",
 		"selectorAction": map[string]any{"requiresCoordinateClick": true, "targetKind": "cloudflare-turnstile-host", "clickPoint": map[string]any{"x": 120, "y": 240}},
 	})
-	for _, expected := range []string{"coordinateClickRequired", "selectorPick", "isTurnstileTarget", "visibleTurnstileElement", "findTurnstileHost", "resolvedSelector", "cf-turnstile-response", "Math.min(Math.max(26, rect.width * 0.13), 46)", "turnstileHostResolved", "当前验证组件尚未出现或不可见", "cdp-coordinate-click"} {
+	for _, expected := range []string{"coordinateClickRequired", "selectorPick", "isTurnstileTarget", "visibleTurnstileElement", "findTurnstileHost", "configuredTargetOffset", "targetOffsetX", "resolvedSelector", "cf-turnstile-response", "Math.min(Math.max(26, rect.width * 0.13), 46)", "turnstileHostResolved", "当前验证组件尚未出现或不可见", "cdp-coordinate-click"} {
 		if !strings.Contains(clickScript, expected) {
 			t.Fatalf("click script missing coordinate fallback %q", expected)
 		}

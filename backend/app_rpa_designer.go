@@ -18617,16 +18617,26 @@ func rpaDesignerClickExpression(config map[string]any) string {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
     return { x, y, coordinateSpace: String(configuredPoint.coordinateSpace || selectorAction.coordinateSpace || "top-page-viewport") };
   }
+  function configuredTargetOffset() {
+    const x = Number(configuredPoint.targetOffsetX);
+    const y = Number(configuredPoint.targetOffsetY);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    return { x, y };
+  }
   if (coordinateClickRequired) {
     let point = isTurnstileTarget ? null : configuredCoordinatePoint();
     if (coordinateElement) {
       try { coordinateElement.scrollIntoView({ block: "center", inline: "center", behavior: "instant" }); } catch (_) {}
       const rect = coordinateElement.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
+        const offset = isTurnstileTarget ? null : configuredTargetOffset();
         const x = isTurnstileTarget
           ? rect.left + Math.min(Math.max(26, rect.width * 0.13), 46)
-          : rect.left + rect.width / 2;
-        point = { x, y: rect.top + rect.height / 2, coordinateSpace: "top-page-viewport" };
+          : offset ? rect.left + Math.max(0, Math.min(rect.width, offset.x)) : rect.left + rect.width / 2;
+        const y = isTurnstileTarget
+          ? rect.top + rect.height / 2
+          : offset ? rect.top + Math.max(0, Math.min(rect.height, offset.y)) : rect.top + rect.height / 2;
+        point = { x, y, coordinateSpace: "top-page-viewport" };
       }
     }
     if (!point) return { ok: false, error: isTurnstileTarget ? "当前验证组件尚未出现或不可见，请等待页面加载后重试" : "未保存可执行的页面坐标，请重新拾取验证组件" };
@@ -24370,6 +24380,35 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     };
   }
 
+  function selectorActionAtPointer(action, el, event) {
+    if (!action || !el || !event) return action;
+    const tagName = String(el.tagName || '').toLowerCase();
+    const turnstile = turnstileInfo(el);
+    if (!action.requiresCoordinateClick && tagName !== 'iframe' && tagName !== 'frame' && !turnstile.detected) return action;
+    if (tagName !== 'iframe' && tagName !== 'frame' && !turnstile.detected) return action;
+    const pointerX = Number(event.clientX);
+    const pointerY = Number(event.clientY);
+    if (!Number.isFinite(pointerX) || !Number.isFinite(pointerY)) return action;
+    const rect = el.getBoundingClientRect();
+    const offset = frameOffsetFor(elementOwnerDocument(el));
+    const topX = pointerX + offset.x;
+    const topY = pointerY + offset.y;
+    const localX = Math.max(0, Math.min(rect.width, topX - (rect.left + offset.x)));
+    const localY = Math.max(0, Math.min(rect.height, topY - (rect.top + offset.y)));
+    return Object.assign({}, action, {
+      clickPoint: Object.assign({}, action.clickPoint || {}, {
+        x: topX,
+        y: topY,
+        pageX: topX + window.scrollX,
+        pageY: topY + window.scrollY,
+        targetOffsetX: localX,
+        targetOffsetY: localY,
+        coordinateSpace: 'top-page-viewport',
+        source: 'selector-pointer'
+      })
+    });
+  }
+
   function selectorCandidates(el) {
     const candidates = [];
     const root = queryRootFor(el);
@@ -24580,7 +24619,8 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     const bestCandidate = candidates[0] || null;
     const framePath = framePathFor(elementOwnerDocument(pickedElement));
     const shadowPath = shadowPathFor(pickedElement);
-    const action = bestCandidate ? bestCandidate.selectorAction : selectorActionFor(pickedElement, cssSelector(pickedElement), 'cssSelector', 1);
+    const baseAction = bestCandidate ? bestCandidate.selectorAction : selectorActionFor(pickedElement, cssSelector(pickedElement), 'cssSelector', 1);
+    const action = selectorActionAtPointer(baseAction, pickedElement, event);
     window.__lemonRpaSelectorResult = {
       picked: true,
       tagName: pickedElement.tagName.toLowerCase(),

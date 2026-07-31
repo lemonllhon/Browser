@@ -17295,12 +17295,20 @@ function ElementSelectorPanel({
     const proxySelector = stringFromUnknown(proxyCandidate?.selector)
     const selectorValue = proxySelector || currentResult.cssSelector || currentResult.xpath
     const kind: SelectorValueKind = proxySelector ? selectorCandidateKind(stringFromUnknown(proxyCandidate?.findBy) || 'cssSelector') : (currentResult.cssSelector ? 'cssSelector' : 'xpath')
+    const currentClickMode = configToText(selectedNode.config.clickMode || 'single').toLowerCase()
     applyClickSelectorPatch(
-      { key: 'selector', label: '单个点击选择器', findByKey: 'findBy', patch: { clickMode: 'single', waitForSelector: true } },
+      {
+        key: 'selector',
+        label: currentClickMode === 'long-press' ? '持续按压目标选择器' : '单个点击选择器',
+        findByKey: 'findBy',
+        patch: { clickMode: currentClickMode === 'long-press' ? 'long-press' : 'single', waitForSelector: true },
+      },
       kind,
       selectorValue,
       currentResult,
-      proxySelector && numberFromUnknown(proxyCandidate?.distance, 0) > 0 ? '已识别父级点击代理，并写入单个点击选择器' : '已写入点击元素的单个点击选择器',
+      currentClickMode === 'long-press'
+        ? '已写入持续按压目标，保留持续按压模式'
+        : proxySelector && numberFromUnknown(proxyCandidate?.distance, 0) > 0 ? '已识别父级点击代理，并写入单个点击选择器' : '已写入点击元素的单个点击选择器',
     )
   }
 
@@ -19328,17 +19336,17 @@ function SelectorClickElementPanel({
       <div className="mt-4 grid gap-3 lg:grid-cols-3">
         <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
           <div className="flex items-center justify-between gap-2">
-            <div className="text-xs font-medium text-[var(--color-text-secondary)]">单个点击元素</div>
+            <div className="text-xs font-medium text-[var(--color-text-secondary)]">{clickMode === 'long-press' ? '持续按压目标' : '单个点击元素'}</div>
             <Badge variant={singleSelector ? 'success' : 'warning'}>{singleSelector ? '已配置' : '未配置'}</Badge>
           </div>
           <Input className="mt-2" value={singleSelector} readOnly placeholder="selector" />
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <Button size="sm" variant="secondary" onClick={onPickSingle} disabled={busy || selectorActive || !canPickSingle} title={canPickSingle ? '拾取单个点击元素' : '采集点击对象模式请先拾取列表项'}>
               <MousePointer2 className="h-3.5 w-3.5" />
-              {clickMode === 'multi-clicks' ? '开始拾取' : '单个点击拾取'}
+              {clickMode === 'multi-clicks' ? '开始拾取' : clickMode === 'long-press' ? '持续按压拾取' : '单个点击拾取'}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => void (clickMode === 'multi-clicks' ? onUsePickedAsMultiClick() : onUsePickedAsSingle())} disabled={busy || !canPickSingle}>
-              {clickMode === 'multi-clicks' ? '回填为下一步' : '回填当前拾取'}
+              {clickMode === 'multi-clicks' ? '回填为下一步' : clickMode === 'long-press' ? '回填持续按压目标' : '回填当前拾取'}
             </Button>
           </div>
         </div>
