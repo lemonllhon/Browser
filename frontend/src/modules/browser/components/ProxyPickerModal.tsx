@@ -18,7 +18,7 @@ type SpeedResult = { ok: boolean; latencyMs: number; error: string }
 
 const ALL_GROUP = '__all__'
 const BATCH_TEST_CONCURRENCY = 6
-const BATCH_TEST_CHUNK_SIZE = 100
+const BATCH_TEST_CHUNK_SIZE = 25
 
 export function ProxyPickerModal({ open, currentProxyId, onSelect, onClose }: ProxyPickerModalProps) {
   const [displayProxies, setDisplayProxies] = useState<BrowserProxy[]>([])

@@ -41,7 +41,7 @@ type ProxyImportMode = 'clash' | 'direct'
 
 type PreviewProbeItem = { proxyId: string; proxyConfig: string }
 
-const PREVIEW_PROBE_CHUNK_SIZE = 100
+const PREVIEW_PROBE_CHUNK_SIZE = 25
 const IP_HEALTH_CELL_CLASS = 'flex h-11 w-[190px] min-w-[190px] max-w-[190px] items-center gap-1 overflow-hidden'
 const IP_HEALTH_INFO_CLASS = 'w-[108px] min-w-[108px] max-w-[108px] shrink-0 overflow-hidden'
 
@@ -632,7 +632,7 @@ export function ProxyPoolPage() {
     void runAutoRefresh()
     const timer = window.setInterval(() => {
       void runAutoRefresh()
-    }, 60 * 1000)
+    }, globalRefreshInterval * 60 * 1000)
     const runWhenVisible = () => {
       if (document.visibilityState === 'visible') {
         void runAutoRefresh()

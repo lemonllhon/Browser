@@ -5,7 +5,7 @@ import type { ProxyIPHealthResult } from '../types'
 import { readIPHealthCache, readLatencyCache, toLatencyValue, writeIPHealthCache, writeLatencyCache } from '../utils/proxyProbeCache'
 import type { ProxyDisplayInfo } from '../utils/proxyDisplay'
 
-const PROBE_CHUNK_SIZE = 250
+const PROBE_CHUNK_SIZE = 25
 const SPEED_PROBE_CONCURRENCY = 6
 const IP_HEALTH_PROBE_CONCURRENCY = 4
 

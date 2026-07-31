@@ -6,7 +6,7 @@ import { toLatencyValue } from '../utils/proxyProbeCache'
 import { createProbeEventQueue } from '../utils/probeEventQueue'
 import type { ProxyDisplayInfo } from '../utils/proxyDisplay'
 
-const PROBE_CHUNK_SIZE = 100
+const PROBE_CHUNK_SIZE = 25
 const SPEED_PROBE_CONCURRENCY = 6
 const IP_HEALTH_PROBE_CONCURRENCY = 4
 
