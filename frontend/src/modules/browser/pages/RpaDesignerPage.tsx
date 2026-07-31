@@ -550,6 +550,7 @@ type WorkflowParameterItem = {
 type ElementSelectorState = {
   profileId: string
   targetUrl: string
+  selectorStartDelayMs: number
   session: ProtoRpaDesignerSessionInfo | null
   result: ProtoRpaElementSelectorResult | null
   formControls: unknown[]
@@ -3224,6 +3225,7 @@ export function RpaDesignerPage() {
   const [elementSelector, setElementSelector] = useState<ElementSelectorState>({
     profileId: '',
     targetUrl: 'about:blank',
+    selectorStartDelayMs: 0,
     session: null,
     result: null,
     formControls: [],
@@ -16868,14 +16870,18 @@ function ElementSelectorPanel({
   onDefinitionChange: DefinitionChangeHandler
 }) {
   const { profiles, loading } = useBrowserSharedData(['profiles'])
-  const { profileId, targetUrl, session, result, formControls, history, repair, listCapture, listCaptureHistory, autoStartRequest } = selectorState
+  const { profileId, targetUrl, selectorStartDelayMs, session, result, formControls, history, repair, listCapture, listCaptureHistory, autoStartRequest } = selectorState
   const [busyAction, setBusyAction] = useState<'connect' | 'start' | 'stop' | 'refresh' | null>(null)
+  const [selectorDelayRemainingMs, setSelectorDelayRemainingMs] = useState(0)
   const [nextListModalOpen, setNextListModalOpen] = useState(false)
   const [currentListGroupName, setCurrentListGroupName] = useState('')
   const [nextListGroupName, setNextListGroupName] = useState('')
   const selectorTargets = useMemo(() => selectorWriteTargetsForNode(selectedNode), [selectedNode])
   const [selectedTargetKey, setSelectedTargetKey] = useState('')
   const handledAutoStartRequestRef = useRef('')
+  const selectorDelayTimerRef = useRef<number | null>(null)
+  const selectorDelayResolveRef = useRef<((completed: boolean) => void) | null>(null)
+  const selectorPanelUnmountedRef = useRef(false)
 
   const profileOptions = useMemo(() => [
     { value: '', label: profiles.length > 0 ? '选择 RPA 专用实例' : '暂无实例' },
@@ -16952,6 +16958,19 @@ function ElementSelectorPanel({
     return () => window.clearInterval(timer)
   }, [session?.selectorActive, session?.profileId])
 
+  useEffect(() => {
+    selectorPanelUnmountedRef.current = false
+    return () => {
+      selectorPanelUnmountedRef.current = true
+      if (selectorDelayTimerRef.current !== null) {
+        window.clearInterval(selectorDelayTimerRef.current)
+        selectorDelayTimerRef.current = null
+      }
+      selectorDelayResolveRef.current?.(false)
+      selectorDelayResolveRef.current = null
+    }
+  }, [])
+
   const connectDesignerSession = async () => {
     if (!profileId) {
       toast.warning('请选择 RPA 专用实例')
@@ -16984,6 +17003,39 @@ function ElementSelectorPanel({
     }
   }
 
+  const waitForSelectorStartDelay = async () => {
+    const delayMs = Math.max(0, Math.min(600000, numberFromUnknown(selectorStartDelayMs, 0)))
+    if (delayMs <= 0 || selectorPanelUnmountedRef.current) return !selectorPanelUnmountedRef.current
+
+    if (selectorDelayTimerRef.current !== null) {
+      window.clearInterval(selectorDelayTimerRef.current)
+      selectorDelayTimerRef.current = null
+    }
+    selectorDelayResolveRef.current?.(false)
+
+    const deadline = Date.now() + delayMs
+    setSelectorDelayRemainingMs(delayMs)
+    toast.info(`将在 ${Math.ceil(delayMs / 1000)} 秒后开始拾取，请保持目标内容展开`)
+
+    return await new Promise<boolean>(resolve => {
+      selectorDelayResolveRef.current = resolve
+      const tick = () => {
+        const remaining = Math.max(0, deadline - Date.now())
+        setSelectorDelayRemainingMs(remaining)
+        if (remaining <= 0) {
+          if (selectorDelayTimerRef.current !== null) {
+            window.clearInterval(selectorDelayTimerRef.current)
+            selectorDelayTimerRef.current = null
+          }
+          selectorDelayResolveRef.current = null
+          resolve(true)
+        }
+      }
+      selectorDelayTimerRef.current = window.setInterval(tick, 100)
+      tick()
+    })
+  }
+
   const handleStartSelector = async (mode: 'single' | 'list-root' | 'list-field' = 'single', listRootDraft?: SelectorListCaptureDraft) => {
     if (selectedClickMode === 'collect-targets' && mode === 'single') {
       toast.info('采集点击对象模式请先拾取列表项；确定列表范围后再拾取列表内点击目标')
@@ -16997,6 +17049,7 @@ function ElementSelectorPanel({
       setBusyAction('start')
       const currentSession = await ensureSelectorSession()
       if (!currentSession?.profileId) return
+      if (!await waitForSelectorStartDelay()) return
       let fieldModeItemSelector = selectedNode?.type === 'event-click'
         ? (selectedClickNodeListSelector?.selector || '')
         : listCapture.itemSelector.trim()
@@ -17053,6 +17106,7 @@ function ElementSelectorPanel({
       toast.error(errorToMessage(error, '启动元素拾取失败'))
     } finally {
       setBusyAction(null)
+      setSelectorDelayRemainingMs(0)
     }
   }
 
@@ -18608,7 +18662,7 @@ function ElementSelectorPanel({
     <>
     <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
       <div className="space-y-4">
-        <div className="grid gap-3 lg:grid-cols-[minmax(220px,280px)_minmax(260px,1fr)]">
+        <div className="grid gap-3 lg:grid-cols-[minmax(200px,240px)_minmax(260px,1fr)_minmax(180px,240px)]">
           <FormItem label="RPA 专用实例">
             <SearchableSelect
               value={profileId}
@@ -18638,14 +18692,33 @@ function ElementSelectorPanel({
               </Button>
             </div>
           </FormItem>
+          <FormItem label="拾取前延迟" hint="毫秒">
+            <Input
+              type="number"
+              min={0}
+              max={600000}
+              step={100}
+              value={selectorStartDelayMs}
+              onChange={event => onSelectorStateChange({ selectorStartDelayMs: Math.max(0, Math.min(600000, numberFromUnknown(event.target.value, 0))) })}
+              disabled={busyAction !== null || selectorActive}
+              placeholder="0"
+            />
+            <div className="text-xs text-[var(--color-text-muted)]">
+              {selectorDelayRemainingMs > 0
+                ? `等待 ${Math.ceil(selectorDelayRemainingMs / 1000)} 秒后启动拾取`
+                : selectorStartDelayMs > 0
+                  ? `当前设置约 ${Math.ceil(selectorStartDelayMs / 1000)} 秒`
+                  : '0 表示点击后立即拾取'}
+            </div>
+          </FormItem>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button onClick={() => void handleStartSelector('single')} loading={busyAction === 'start'} disabled={!profileId || selectorActive || singlePickerDisabled} title={singlePickerDisabled ? '采集点击对象模式请先拾取列表项；普通开始拾取暂不可用' : connected ? '开始元素拾取' : '未连接时会先自动连接，再开始元素拾取'}>
+          <Button onClick={() => void handleStartSelector('single')} loading={busyAction === 'start'} disabled={!profileId || selectorActive || busyAction !== null || singlePickerDisabled} title={singlePickerDisabled ? '采集点击对象模式请先拾取列表项；普通开始拾取暂不可用' : connected ? '开始元素拾取' : '未连接时会先自动连接，再开始元素拾取'}>
             <MousePointer2 className="h-4 w-4" />
             开始拾取
           </Button>
-          <Button variant="secondary" onClick={() => void handleStartSelector('list-root')} loading={busyAction === 'start'} disabled={!profileId || selectorActive || listPickerDisabled} title={listPickerDisabled ? '单元素点击和多元素点击请使用“开始拾取”' : connected ? '开始列表拾取' : '未连接时会先自动连接，再开始列表拾取'}>
+          <Button variant="secondary" onClick={() => void handleStartSelector('list-root')} loading={busyAction === 'start'} disabled={!profileId || selectorActive || busyAction !== null || listPickerDisabled} title={listPickerDisabled ? '单元素点击和多元素点击请使用“开始拾取”' : connected ? '开始列表拾取' : '未连接时会先自动连接，再开始列表拾取'}>
             <Table2 className="h-4 w-4" />
             列表拾取
           </Button>
