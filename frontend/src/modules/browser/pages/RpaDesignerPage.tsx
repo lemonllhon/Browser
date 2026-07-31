@@ -17157,6 +17157,10 @@ function ElementSelectorPanel({
       toast.warning('请先选择节点并拾取元素')
       return
     }
+    if (selectedNode.type === 'event-click' && configToText(selectedNode.config.clickMode || 'single') === 'multi-clicks') {
+      void applyPickedAsMultiClick(overrideSelector, kind)
+      return
+    }
     if (selectedNode.type === 'forms') {
       void applyFormsToNode({
         formAction: 'set',
@@ -17306,7 +17310,7 @@ function ElementSelectorPanel({
     }))
   }
 
-  async function applyPickedAsMultiClick() {
+  async function applyPickedAsMultiClick(overrideSelector = '', overrideKind?: SelectorValueKind) {
     if (!selectedNode || selectedNode.type !== 'event-click') {
       toast.warning('请先选择多元素点击节点')
       return
@@ -17316,12 +17320,12 @@ function ElementSelectorPanel({
     const coordinateClick = selectorResultRequiresCoordinateClick(currentResult)
     const proxyCandidate = coordinateClick ? null : selectorRecommendedClickableCandidate(currentResult)
     const proxySelector = stringFromUnknown(proxyCandidate?.selector)
-    const selectorValue = proxySelector || currentResult.cssSelector || currentResult.xpath
+    const selectorValue = overrideSelector || proxySelector || currentResult.cssSelector || currentResult.xpath
     if (!selectorValue) {
       toast.warning('当前拾取结果没有可回填的选择器')
       return
     }
-    const kind = proxySelector ? selectorCandidateKind(stringFromUnknown(proxyCandidate?.findBy) || 'cssSelector') : (currentResult.cssSelector ? 'cssSelector' : 'xpath')
+    const kind = overrideKind || (proxySelector ? selectorCandidateKind(stringFromUnknown(proxyCandidate?.findBy) || 'cssSelector') : (currentResult.cssSelector ? 'cssSelector' : 'xpath'))
     const existing = configArray<unknown>(selectedNode.config.multiClicks).map(item => isPlainObject(item) ? { ...defaultMultiClickStep, ...item } : { ...defaultMultiClickStep })
     const stepIndex = existing.length + 1
     updateMultiClickSteps([...existing, {
@@ -19260,8 +19264,8 @@ function SelectorClickElementPanel({
               <MousePointer2 className="h-3.5 w-3.5" />
               {clickMode === 'multi-clicks' ? '开始拾取' : '单个点击拾取'}
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => void onUsePickedAsSingle()} disabled={busy || !canPickSingle}>
-              回填当前拾取
+            <Button size="sm" variant="ghost" onClick={() => void (clickMode === 'multi-clicks' ? onUsePickedAsMultiClick() : onUsePickedAsSingle())} disabled={busy || !canPickSingle}>
+              {clickMode === 'multi-clicks' ? '回填为下一步' : '回填当前拾取'}
             </Button>
           </div>
         </div>
