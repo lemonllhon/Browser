@@ -551,6 +551,7 @@ type ElementSelectorState = {
   targetUrl: string
   session: ProtoRpaDesignerSessionInfo | null
   result: ProtoRpaElementSelectorResult | null
+  formControls: unknown[]
   history: ProtoRpaElementSelectorResult[]
   repair: SelectorRepairCandidate | null
   listCapture: SelectorListCaptureDraft
@@ -3175,6 +3176,7 @@ export function RpaDesignerPage() {
     targetUrl: 'about:blank',
     session: null,
     result: null,
+    formControls: [],
     history: [],
     repair: null,
     listCapture: createSelectorListCaptureDraft(),
@@ -3293,14 +3295,14 @@ export function RpaDesignerPage() {
 
   useEffect(() => {
     if (!elementSelector.session || elementSelector.session.profileId === elementSelector.profileId) return
-    setElementSelector(current => ({ ...current, session: null, result: null, history: [] }))
+    setElementSelector(current => ({ ...current, session: null, result: null, formControls: [], history: [] }))
   }, [elementSelector.profileId, elementSelector.session])
 
   useEffect(() => {
     if (!elementSelector.session?.profileId) return
     const profile = profiles.find(item => item.profileId === elementSelector.session?.profileId)
     if (!profile || profile.running) return
-    setElementSelector(current => ({ ...current, session: null, result: null, history: [] }))
+    setElementSelector(current => ({ ...current, session: null, result: null, formControls: [], history: [] }))
   }, [elementSelector.session?.profileId, profiles])
 
   function finishRecorderLocally(profileId: string, message = '') {
@@ -16688,7 +16690,7 @@ function ElementSelectorPanel({
   onDefinitionChange: DefinitionChangeHandler
 }) {
   const { profiles, loading } = useBrowserSharedData(['profiles'])
-  const { profileId, targetUrl, session, result, history, repair, listCapture, listCaptureHistory, autoStartRequest } = selectorState
+  const { profileId, targetUrl, session, result, formControls, history, repair, listCapture, listCaptureHistory, autoStartRequest } = selectorState
   const [busyAction, setBusyAction] = useState<'connect' | 'start' | 'stop' | 'refresh' | null>(null)
   const [nextListModalOpen, setNextListModalOpen] = useState(false)
   const [currentListGroupName, setCurrentListGroupName] = useState('')
@@ -16743,7 +16745,7 @@ function ElementSelectorPanel({
     } catch (error) {
       const message = errorToMessage(error, '读取最近拾取结果失败')
       if (message.includes('实例未运行') || message.includes('debug port') || message.includes('CDP')) {
-        onSelectorStateChange({ session: null, result: null })
+        onSelectorStateChange({ session: null, result: null, formControls: [] })
       }
       toast.error(message)
       return null
@@ -16841,7 +16843,7 @@ function ElementSelectorPanel({
           ? JSON.stringify({ purpose: 'form-controls' })
         : ''
       const info = await startRpaElementSelector(currentSession.profileId, mode, selectorContext)
-      onSelectorStateChange({ session: info, result: null })
+      onSelectorStateChange({ session: info, result: null, formControls: [] })
       if (mode === 'list-root') {
         if (selectedNode?.type === 'event-click') {
           toast.info('点击元素列表识别已启动，请点击任意一条可重复的列表项')
@@ -16900,14 +16902,17 @@ function ElementSelectorPanel({
       if (!silent) setBusyAction('refresh')
       const nextResult = await getRpaElementSelectorResult(activeProfileId)
       const usableResult = selectorResultIsUsable(nextResult)
+      const listMode = stringFromUnknown(nextResult.listData?.mode)
+      const detectedFormControls = listMode === 'form-controls' ? arrayFromUnknown(nextResult.listData?.formControls) : []
       onSelectorStateChange(current => ({
         result: nextResult,
+        formControls: listMode === 'form-controls' ? detectedFormControls : current.formControls,
         history: usableResult ? appendSelectorHistory(current.history, nextResult) : current.history,
       }))
       if (usableResult) {
-        const listMode = stringFromUnknown(nextResult.listData?.mode)
         if (listMode === 'form-controls' && selectedNode?.type === 'forms') {
-          applyFormsControlListToNode(arrayFromUnknown(nextResult.listData?.formControls), nextResult)
+          const count = detectedFormControls.length
+          toast.success(count > 0 ? `已识别 ${count} 个表单控件，请选择要回填的控件` : '没有识别到可回填的表单控件，请重新点击表单容器或控件')
         } else if (listMode === 'list-root') {
           const itemSelector = stringFromUnknown(nextResult.listData?.itemSelector) || nextResult.cssSelector
           if (selectedNode?.type === 'event-click') {
@@ -16940,7 +16945,7 @@ function ElementSelectorPanel({
     } catch (error) {
       const message = errorToMessage(error, '获取拾取结果失败')
       if (message.includes('实例未运行') || message.includes('debug port') || message.includes('CDP')) {
-        onSelectorStateChange({ session: null, result: null })
+        onSelectorStateChange({ session: null, result: null, formControls: [] })
       }
       if (!silent) toast.error(message)
     } finally {
@@ -16961,6 +16966,13 @@ function ElementSelectorPanel({
   const handleApplySelector = (kind: SelectorValueKind, overrideSelector = '') => {
     if (!selectedNode || !selectorResult) {
       toast.warning('请先选择节点并拾取元素')
+      return
+    }
+    if (selectedNode.type === 'forms') {
+      void applyFormsToNode({
+        formAction: 'set',
+        type: selectorFormControlType(selectorResult, selectorFormControlTypeFromConfig(selectedNode.config.type)),
+      })
       return
     }
     const target = selectorTargets.find(item => item.key === selectedTargetKey) || selectorTargets[0]
@@ -17213,7 +17225,7 @@ function ElementSelectorPanel({
       toast.warning('没有识别到可配置的表单控件，请在表单容器或控件集合上重新列表拾取')
       return
     }
-    const current = formFieldListFromNode(selectedNode)
+    const current = formFieldListFromNode(selectedNode).filter(field => stringFromUnknown(field.selector).trim())
     const next = [...current]
     detected.forEach(field => {
       const selector = stringFromUnknown(field.selector)
@@ -17222,7 +17234,7 @@ function ElementSelectorPanel({
       else next.push(field)
     })
     mergeFormFields(next)
-    onSelectorStateChange({ result: sourceResult })
+    onSelectorStateChange({ result: sourceResult, formControls: controls })
     toast.success(`已识别 ${detected.length} 个表单控件，可在字段列表中分别配置输入值`)
   }
 
@@ -17233,6 +17245,10 @@ function ElementSelectorPanel({
     }
     const currentResult = await readLatestSelectorResult('请先拾取一个表单控件，再回填到表单节点')
     if (!currentResult) return
+    if (stringFromUnknown(currentResult.listData?.mode) === 'form-controls') {
+      toast.info('当前是表单列表拾取结果，请在“已识别表单控件”列表中选择控件后点击“回填选中控件”；单个控件请重新点击“开始拾取”')
+      return
+    }
     const selectorValue = currentResult.cssSelector || currentResult.xpath
     if (!selectorValue) {
       toast.warning('当前拾取结果没有可回填的选择器')
@@ -17283,7 +17299,7 @@ function ElementSelectorPanel({
     if ((currentResult.framePath || []).length > 0) nextField.framePath = cloneConfig(currentResult.framePath)
     if ((currentResult.shadowPath || []).length > 0) nextField.shadowPath = cloneConfig(currentResult.shadowPath)
     if (Object.keys(currentResult.selectorAction || {}).length > 0) nextField.selectorAction = cloneConfig(currentResult.selectorAction)
-    const current = formFieldListFromNode(selectedNode)
+    const current = formFieldListFromNode(selectedNode).filter(field => stringFromUnknown(field.selector).trim())
     const existingIndex = current.findIndex(item => stringFromUnknown(item.selector) === selectorValue)
     if (existingIndex >= 0) current[existingIndex] = { ...current[existingIndex], ...nextField, id: current[existingIndex].id || nextField.id }
     else current.push(nextField)
@@ -18363,7 +18379,7 @@ function ElementSelectorPanel({
           <FormItem label="RPA 专用实例">
             <SearchableSelect
               value={profileId}
-              onChange={value => onSelectorStateChange({ profileId: value, session: null, result: null, history: [], repair: null })}
+              onChange={value => onSelectorStateChange({ profileId: value, session: null, result: null, formControls: [], history: [], repair: null })}
               disabled={loading.profiles || busyAction !== null}
               options={profileOptions}
               searchPlaceholder="搜索专用实例"
@@ -18465,10 +18481,11 @@ function ElementSelectorPanel({
           <SelectorFormsPanel
             selectedNode={selectedNode}
             result={selectorResult}
+            formControls={formControls}
             busy={busyAction !== null}
             onPickElement={() => void handleStartSelector('single')}
             onPickList={() => void handleStartSelector('list-root')}
-            onApplyControlList={controls => selectorResult ? applyFormsControlListToNode(controls, selectorResult) : undefined}
+            onApplyControlList={controls => (selectorResult || result) ? applyFormsControlListToNode(controls, (selectorResult || result) as ProtoRpaElementSelectorResult) : undefined}
             onApplyToNode={applyFormsToNode}
           />
         ) : selectedNode?.type === 'element-scroll' ? (
@@ -19153,6 +19170,7 @@ function SelectorAttributeValuePanel({
 function SelectorFormsPanel({
   selectedNode,
   result,
+  formControls,
   busy,
   onPickElement,
   onPickList,
@@ -19161,6 +19179,7 @@ function SelectorFormsPanel({
 }: {
   selectedNode: WorkflowNode
   result: ProtoRpaElementSelectorResult | null
+  formControls: unknown[]
   busy: boolean
   onPickElement: () => void
   onPickList: () => void
@@ -19192,12 +19211,13 @@ function SelectorFormsPanel({
     value: selectOptionBy === 'text' ? option.text || option.value : option.value,
     label: `${option.index}. ${option.text || option.value || '空选项'}${option.selected ? '（当前）' : ''}`,
   }))
-  const detectedControls = selectorFormControls(result)
+  const detectedControls = selectorFormControls(result).length > 0 ? selectorFormControls(result) : formControls
   const [selectedControlKeys, setSelectedControlKeys] = useState<string[]>([])
+  const detectedControlKeys = detectedControls.map((control, index) => selectorFormControlKey(control, index)).join('|')
 
   useEffect(() => {
     setSelectedControlKeys(detectedControls.map((control, index) => selectorFormControlKey(control, index)))
-  }, [result?.cssSelector, result?.xpath, detectedControls.length])
+  }, [detectedControlKeys])
 
   useEffect(() => {
     const nextType = selectorFormControlType(result, selectorFormControlTypeFromConfig(selectedNode.config.type))
@@ -26910,6 +26930,16 @@ function selectorWriteTargetsForNode(node: WorkflowNode | null): SelectorWriteTa
     )
     return targets
   }
+  if (node.type === 'forms') {
+    targets.push({
+      key: 'selector',
+      label: '单个表单控件选择器',
+      findByKey: 'findBy',
+      patch: { waitForSelector: true },
+      hint: '单个拾取会追加一个表单控件；列表拾取请在下方候选列表中选择后回填。',
+    })
+    return targets
+  }
   const isDynamicGetText = node.type === 'get-text' && configToText(node.config.captureMode || '').trim() === 'dynamic'
   if (isDynamicGetText) {
     targets.push(...dynamicCaptureSelectorWriteTargets(node))
@@ -27315,7 +27345,8 @@ function selectorResultIsUsable(result: ProtoRpaElementSelectorResult | null | u
   return Boolean(
     stringFromUnknown(listData.itemSelector).trim()
       || stringFromUnknown(listData.relativeSelector).trim()
-      || stringFromUnknown(listData.selector).trim(),
+      || stringFromUnknown(listData.selector).trim()
+      || arrayFromUnknown(listData.formControls).length > 0,
   )
 }
 
