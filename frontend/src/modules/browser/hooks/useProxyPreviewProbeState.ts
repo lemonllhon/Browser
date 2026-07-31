@@ -7,8 +7,8 @@ import { createProbeEventQueue } from '../utils/probeEventQueue'
 import type { ProxyDisplayInfo } from '../utils/proxyDisplay'
 
 const PROBE_CHUNK_SIZE = 25
-const SPEED_PROBE_CONCURRENCY = 6
-const IP_HEALTH_PROBE_CONCURRENCY = 4
+const SPEED_PROBE_CONCURRENCY = 5
+const IP_HEALTH_PROBE_CONCURRENCY = 5
 
 export function useProxyPreviewProbeState() {
   const [previewLatencyMap, setPreviewLatencyMap] = useState<Record<string, number>>({})
@@ -49,9 +49,6 @@ export function useProxyPreviewProbeState() {
       return
     }
     setPreviewTestingAll(true)
-    const init: Record<string, number> = {}
-    testable.forEach(p => { init[p.proxyId] = -1 })
-    setPreviewLatencyMap(prev => ({ ...prev, ...init }))
     const idSet = new Set(testable.map(p => p.proxyId))
 
     const eventQueue = createProbeEventQueue<{
@@ -82,7 +79,13 @@ export function useProxyPreviewProbeState() {
       const allItems = testable.map(p => ({ proxyId: p.proxyId, proxyConfig: p.proxyConfig }))
       const allResults: { proxyId: string; ok: boolean; latencyMs: number; error: string }[] = []
       for (let start = 0; start < allItems.length; start += PROBE_CHUNK_SIZE) {
-        const results = await browserProxyPreviewBatchTestSpeed(allItems.slice(start, start + PROBE_CHUNK_SIZE), SPEED_PROBE_CONCURRENCY)
+        const chunk = allItems.slice(start, start + PROBE_CHUNK_SIZE)
+        setPreviewLatencyMap(prev => {
+          const next = { ...prev }
+          chunk.forEach(item => { next[item.proxyId] = -1 })
+          return next
+        })
+        const results = await browserProxyPreviewBatchTestSpeed(chunk, SPEED_PROBE_CONCURRENCY)
         allResults.push(...results)
         setPreviewLatencyMap(prev => {
           const next = { ...prev }
@@ -115,7 +118,6 @@ export function useProxyPreviewProbeState() {
     }
     setPreviewCheckingAllIPHealth(true)
     const ids = testable.map(p => p.proxyId)
-    setPreviewCheckingIPHealthIds(prev => new Set([...Array.from(prev), ...ids]))
 
     const idSet = new Set(ids)
     const eventQueue = createProbeEventQueue<ProxyIPHealthResult>(
@@ -146,7 +148,10 @@ export function useProxyPreviewProbeState() {
       const allItems = testable.map(p => ({ proxyId: p.proxyId, proxyConfig: p.proxyConfig }))
       const allResults: ProxyIPHealthResult[] = []
       for (let start = 0; start < allItems.length; start += PROBE_CHUNK_SIZE) {
-        const results = await browserProxyPreviewBatchCheckIPHealth(allItems.slice(start, start + PROBE_CHUNK_SIZE), IP_HEALTH_PROBE_CONCURRENCY)
+        const chunk = allItems.slice(start, start + PROBE_CHUNK_SIZE)
+        const chunkIds = chunk.map(item => item.proxyId)
+        setPreviewCheckingIPHealthIds(prev => new Set([...Array.from(prev), ...chunkIds]))
+        const results = await browserProxyPreviewBatchCheckIPHealth(chunk, IP_HEALTH_PROBE_CONCURRENCY)
         allResults.push(...results)
         setPreviewIPHealthMap(prev => {
           const next = { ...prev }
@@ -157,10 +162,9 @@ export function useProxyPreviewProbeState() {
           })
           return next
         })
-        const completedIds = new Set(results.map(result => result?.proxyId).filter((id): id is string => Boolean(id)))
         setPreviewCheckingIPHealthIds(prev => {
           const next = new Set(prev)
-          completedIds.forEach(id => next.delete(id))
+          chunkIds.forEach(id => next.delete(id))
           return next
         })
       }

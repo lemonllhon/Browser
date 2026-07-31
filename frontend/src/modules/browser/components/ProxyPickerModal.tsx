@@ -17,7 +17,7 @@ interface ProxyPickerModalProps {
 type SpeedResult = { ok: boolean; latencyMs: number; error: string }
 
 const ALL_GROUP = '__all__'
-const BATCH_TEST_CONCURRENCY = 6
+const BATCH_TEST_CONCURRENCY = 5
 const BATCH_TEST_CHUNK_SIZE = 25
 
 export function ProxyPickerModal({ open, currentProxyId, onSelect, onClose }: ProxyPickerModalProps) {
@@ -135,7 +135,6 @@ export function ProxyPickerModal({ open, currentProxyId, onSelect, onClose }: Pr
     const ids = displayProxies.map(p => p.proxyId).filter(id => id !== '__direct__')
     if (ids.length === 0) return
     abortRef.current = false
-    setTestingIds(new Set(ids))
     const idSet = new Set(ids)
     const eventQueue = createProbeEventQueue<{
       proxyId: string
@@ -167,6 +166,7 @@ export function ProxyPickerModal({ open, currentProxyId, onSelect, onClose }: Pr
     try {
       for (let start = 0; start < ids.length; start += BATCH_TEST_CHUNK_SIZE) {
         const chunk = ids.slice(start, start + BATCH_TEST_CHUNK_SIZE)
+        setTestingIds(prev => new Set([...Array.from(prev), ...chunk]))
         const results = await browserProxyBatchTestSpeed(chunk, BATCH_TEST_CONCURRENCY)
         if (!abortRef.current) {
           setSpeedMap(prev => {

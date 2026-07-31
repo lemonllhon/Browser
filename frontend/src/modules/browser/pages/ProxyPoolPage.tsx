@@ -124,7 +124,7 @@ async function applySourceRefreshFilterToParsedProxies(
   if (needsLatency) {
     const results = await runPreviewProbeInChunks(
       probeItems.map(item => ({ proxyId: item.display.proxyId, proxyConfig: item.display.proxyConfig })),
-      chunk => browserProxyPreviewBatchTestSpeed(chunk, 6)
+      chunk => browserProxyPreviewBatchTestSpeed(chunk, 5)
     )
     results.forEach(result => {
       latencyMap[result.proxyId] = toLatencyValue(result.ok, result.latencyMs, result.error)
@@ -138,7 +138,7 @@ async function applySourceRefreshFilterToParsedProxies(
   if (needsIPHealth) {
     const results = await runPreviewProbeInChunks(
       probeItems.map(item => ({ proxyId: item.display.proxyId, proxyConfig: item.display.proxyConfig })),
-      chunk => browserProxyPreviewBatchCheckIPHealth(chunk, 4)
+      chunk => browserProxyPreviewBatchCheckIPHealth(chunk, 5)
     )
     results.forEach(result => {
       healthMap[result.proxyId] = result
@@ -264,6 +264,8 @@ export function ProxyPoolPage() {
     handlePreviewCheckIPHealth: runPreviewCheckIPHealth,
   } = useProxyPreviewProbeState()
   const autoRefreshRunningRef = useRef(false)
+  const autoRefreshLastRunAtRef = useRef(0)
+  const refreshingAllSourcesRef = useRef(false)
   const batchProbeRunningRef = useRef(false)
   const globalRefreshInterval = useMemo(() => {
     const interval = normalizeRefreshIntervalM(Number(globalRefreshIntervalM || 0))
@@ -554,6 +556,7 @@ export function ProxyPoolPage() {
       return
     }
 
+    refreshingAllSourcesRef.current = true
     setRefreshingAllSources(true)
     let successCount = 0
     try {
@@ -564,6 +567,7 @@ export function ProxyPoolPage() {
         if (ok) successCount += 1
       }
     } finally {
+      refreshingAllSourcesRef.current = false
       setRefreshingAllSources(false)
     }
 
@@ -578,13 +582,19 @@ export function ProxyPoolPage() {
 
   useEffect(() => {
     const runAutoRefresh = async () => {
+      if (!globalAutoRefreshEnabled) {
+        autoRefreshLastRunAtRef.current = 0
+        return
+      }
       if (document.visibilityState !== 'visible') {
         return
       }
-      if (autoRefreshRunningRef.current || refreshingAllSources || refreshingSourceIdsRef.current.size > 0) {
+      const intervalMs = globalRefreshInterval * 60 * 1000
+      const lastRunAt = autoRefreshLastRunAtRef.current
+      if (lastRunAt > 0 && Date.now() - lastRunAt < intervalMs) {
         return
       }
-      if (!globalAutoRefreshEnabled) {
+      if (autoRefreshRunningRef.current || refreshingAllSourcesRef.current || refreshingSourceIdsRef.current.size > 0) {
         return
       }
       const ownerId = autoRefreshOwnerIdRef.current
@@ -592,8 +602,8 @@ export function ProxyPoolPage() {
         return
       }
       autoRefreshRunningRef.current = true
+      autoRefreshLastRunAtRef.current = Date.now()
       try {
-        const intervalMs = globalRefreshInterval * 60 * 1000
         const latest = await fetchLatestProxyList()
         const metas = collectURLImportSources(latest, sourceArchiveRef.current).filter(meta => {
           if (!isRefreshableSourceURL(meta.sourceUrl)) return false
@@ -646,7 +656,7 @@ export function ProxyPoolPage() {
       document.removeEventListener('visibilitychange', runWhenVisible)
       window.removeEventListener('focus', runWhenVisible)
     }
-  }, [fetchLatestProxyList, globalAutoRefreshEnabled, globalRefreshInterval, refreshingAllSources, refreshSingleSource])
+  }, [fetchLatestProxyList, globalAutoRefreshEnabled, globalRefreshInterval, refreshSingleSource])
 
   const protocolOptions = useMemo(
     () => ['all', ...Array.from(new Set(displayList.map(p => p.type).filter(t => t !== '-')))],
