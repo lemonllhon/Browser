@@ -4915,7 +4915,12 @@ function WorkflowsPanel({
   bundleBusy: boolean
 }) {
   const [inspectorCollapsed, setInspectorCollapsed] = useState(true)
+  const [workflowListCollapsed, setWorkflowListCollapsed] = useState(false)
   const workspaceHeightClass = activeWorkflow ? 'h-[calc(100vh-230px)] min-h-[660px]' : 'h-[640px]'
+
+  useEffect(() => {
+    setWorkflowListCollapsed(false)
+  }, [activeWorkflow?.workflowId])
 
   if (loading) {
     return <EmptyDashboardState icon={<RefreshCw className="h-5 w-5 animate-spin" />} title="正在加载工作流" description="正在读取 SQLite 中的 RPA 工作流目录。" />
@@ -4951,11 +4956,19 @@ function WorkflowsPanel({
       ) : null}
       <div className={[
         'grid min-h-0 flex-1 items-stretch gap-2',
-        inspectorCollapsed ? 'lg:grid-cols-[218px_minmax(0,1fr)_64px]' : 'lg:grid-cols-[218px_minmax(0,1fr)_300px]',
+        workflowListCollapsed
+          ? inspectorCollapsed
+            ? 'lg:grid-cols-[64px_minmax(0,1fr)_64px]'
+            : 'lg:grid-cols-[64px_minmax(0,1fr)_300px]'
+          : inspectorCollapsed
+            ? 'lg:grid-cols-[218px_minmax(0,1fr)_64px]'
+            : 'lg:grid-cols-[218px_minmax(0,1fr)_300px]',
       ].join(' ')}>
         <WorkflowListPanel
           workflows={workflows}
           activeWorkflow={activeWorkflow}
+          collapsed={workflowListCollapsed}
+          onToggleCollapsed={() => setWorkflowListCollapsed(current => !current)}
           actionBusy={actionBusy}
           onOpenWorkflow={onOpenWorkflow}
           onCreate={onCreate}
@@ -4983,6 +4996,7 @@ function WorkflowsPanel({
           onSelectedNodeIdsChange={onSelectedNodeIdsChange}
           onConnectSourceChange={onConnectSourceChange}
           onRunNode={onRunNode}
+          onCanvasInteraction={() => setWorkflowListCollapsed(true)}
         />
         {inspectorCollapsed ? (
           <button
@@ -5229,6 +5243,8 @@ function WorkflowVersionPanel({
 function WorkflowListPanel({
   workflows,
   activeWorkflow,
+  collapsed,
+  onToggleCollapsed,
   actionBusy,
   onOpenWorkflow,
   onCreate,
@@ -5245,6 +5261,8 @@ function WorkflowListPanel({
 }: {
   workflows: ProtoRpaWorkflow[]
   activeWorkflow: ProtoRpaWorkflow | null
+  collapsed: boolean
+  onToggleCollapsed: () => void
   actionBusy: string
   onOpenWorkflow: (workflow: ProtoRpaWorkflow) => void
   onCreate: () => void
@@ -5335,6 +5353,47 @@ function WorkflowListPanel({
     )
   }
 
+  if (collapsed) {
+    return (
+      <>
+        <div className="flex h-full min-h-0 min-w-0 flex-col items-center overflow-hidden rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-1.5 py-2 shadow-sm">
+          <input
+            ref={workflowImportInputRef}
+            type="file"
+            accept="application/json,.json"
+            className="hidden"
+            onChange={event => void handleWorkflowImport(event)}
+          />
+          <input
+            ref={bundleImportInputRef}
+            type="file"
+            accept="application/json,.json"
+            className="hidden"
+            onChange={event => void handleBundleImport(event)}
+          />
+          <button
+            type="button"
+            className="group flex h-9 w-10 items-center justify-center rounded-md bg-[var(--color-bg-secondary)] text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-accent-muted)] hover:text-[var(--color-accent)]"
+            onClick={onToggleCollapsed}
+            title="展开工作流目录"
+            aria-label="展开工作流目录"
+          >
+            <ChevronRight className="h-4 w-4" />
+          </button>
+          <span className="mt-3 flex h-8 w-10 items-center justify-center rounded-md text-[var(--color-text-muted)]" title={`${workflows.length} 个 workflow`}>
+            <Workflow className="h-4 w-4" />
+          </span>
+          <span className="mt-2 rounded-full bg-[var(--color-accent-muted)] px-1.5 py-0.5 text-[10px] font-semibold leading-none text-[var(--color-accent)]">
+            {workflows.length}
+          </span>
+          {activeWorkflow ? <span className="mt-2 h-2 w-2 rounded-full bg-[var(--color-accent)] shadow-sm" title="当前已打开工作流" /> : null}
+        </div>
+        {transferModal}
+        <WorkflowDetailModal workflow={detailWorkflow} onClose={() => setDetailWorkflow(null)} />
+      </>
+    )
+  }
+
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-[var(--color-border-muted)]">
       <input
@@ -5351,10 +5410,21 @@ function WorkflowListPanel({
         className="hidden"
         onChange={event => void handleBundleImport(event)}
       />
-      <div className="grid shrink-0 gap-1.5 border-b border-[var(--color-border-muted)] px-3 py-2">
-        <div className="min-w-0">
-          <div className="whitespace-nowrap text-[13px] font-semibold leading-5 text-[var(--color-text-primary)]">工作流目录</div>
-          <div className="text-[11px] leading-4 text-[var(--color-text-muted)]">{workflows.length} 个 workflow</div>
+      <div className="shrink-0 border-b border-[var(--color-border-muted)] px-3 py-2">
+        <div className="flex min-w-0 items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="whitespace-nowrap text-[13px] font-semibold leading-5 text-[var(--color-text-primary)]">工作流目录</div>
+            <div className="text-[11px] leading-4 text-[var(--color-text-muted)]">{workflows.length} 个 workflow</div>
+          </div>
+          <button
+            type="button"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-bg-muted)] hover:text-[var(--color-accent)]"
+            onClick={onToggleCollapsed}
+            title="收起工作流目录"
+            aria-label="收起工作流目录"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+          </button>
         </div>
         <div className="grid grid-cols-3 gap-0.5">
           <Button size="sm" variant="ghost" className="h-6 min-w-0 px-1.5 text-[11px]" onClick={() => setTransferModalOpen(true)} loading={importBusy || bundleBusy}>
@@ -6672,6 +6742,7 @@ function DesignerCanvas({
   onSelectedNodeIdsChange,
   onConnectSourceChange,
   onRunNode,
+  onCanvasInteraction,
 }: {
   workflow: ProtoRpaWorkflow | null
   definition: WorkflowDefinition
@@ -6685,6 +6756,7 @@ function DesignerCanvas({
   onSelectedNodeIdsChange: (nodeIds: string[]) => void
   onConnectSourceChange: (nodeId: string) => void
   onRunNode: (nodeId: string) => void
+  onCanvasInteraction: () => void
 }) {
   const canvasRef = useRef<HTMLDivElement | null>(null)
   const dragStateRef = useRef<DragState | null>(null)
@@ -6834,6 +6906,7 @@ function DesignerCanvas({
   }, [onSelectedNodeIdsChange, selectedNodeIds])
 
   function addNode(template: BlockTemplate, position?: { x: number; y: number }) {
+    onCanvasInteraction()
     const offset = definition.nodes.length * 24
     const maxNodeX = definition.nodes.reduce((max, node) => Math.max(max, node.x), 120)
     const x = position
@@ -6856,6 +6929,7 @@ function DesignerCanvas({
 
   function addEdge(source: string, target: string, preferredEdgeType?: WorkflowEdgeType) {
     if (!source || !target || source === target) return
+    onCanvasInteraction()
     onDefinitionChange(current => {
       const sourceNode = current.nodes.find(node => node.id === source)
       const targetNode = current.nodes.find(node => node.id === target)
@@ -6869,6 +6943,7 @@ function DesignerCanvas({
   }
 
   function deleteEdge(edgeId: string) {
+    onCanvasInteraction()
     onDefinitionChange(current => ({
       ...current,
       edges: current.edges.filter(edge => edge.id !== edgeId),
@@ -6931,6 +7006,7 @@ function DesignerCanvas({
   }
 
   function deleteNode(nodeId: string) {
+    onCanvasInteraction()
     onDefinitionChange(current => ({
       ...current,
       nodes: current.nodes.filter(node => node.id !== nodeId),
@@ -6948,6 +7024,7 @@ function DesignerCanvas({
 
   function deleteNodes(nodeIds: Set<string>) {
     if (nodeIds.size === 0) return
+    onCanvasInteraction()
     onDefinitionChange(current => ({
       ...current,
       nodes: current.nodes.filter(node => !nodeIds.has(node.id)),
@@ -7189,6 +7266,7 @@ function DesignerCanvas({
     suppressSelectedNodeSyncRef.current = nextSelectedIds.size > 1
     onSelectNode(firstSelectedNodeId)
     if (nextSelectedIds.size > 0) setSelectedEdgeId('')
+    if (nextSelectedIds.size > 0) onCanvasInteraction()
     suppressCanvasClickClearRef.current = moved
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId)
@@ -7200,6 +7278,7 @@ function DesignerCanvas({
 
   function startConnectDrag(event: ReactPointerEvent<HTMLElement>, nodeId: string, edgeType?: WorkflowEdgeType) {
     if (event.button !== 0) return
+    onCanvasInteraction()
     event.stopPropagation()
     const node = definition.nodes.find(item => item.id === nodeId)
     const nextEdgeType = edgeType || defaultWorkflowEdgeType(node)
@@ -7275,6 +7354,7 @@ function DesignerCanvas({
 
   function handleNodePointerDown(event: ReactPointerEvent<HTMLDivElement>, node: WorkflowNode) {
     if (event.button !== 0) return
+    onCanvasInteraction()
     setSelectedEdgeId('')
     const dragNodeIds = selectedNodeIds.has(node.id) && selectedNodeIds.size > 1
       ? selectedNodeIds
