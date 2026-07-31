@@ -108,6 +108,93 @@ func TestRpaDesignerEmailNodeGenerateOutlookPlusAlias(t *testing.T) {
 	}
 }
 
+func TestRpaDesignerOutlookAliasPoolDoesNotConsumeBaseAccount(t *testing.T) {
+	app := &App{}
+	runCtx := &rpaDesignerRunContext{
+		RunID:     "designer-run-alias-pool",
+		Variables: map[string]interface{}{},
+		Settings: map[string]interface{}{
+			"emailAccountPoolJson": `[{"email":"base.user@outlook.com","enabled":true,"id":"acct-1"}]`,
+		},
+	}
+	config := map[string]any{
+		"provider":           "outlook-pool",
+		"outlookAddressMode": "plus-alias",
+		"aliasPrefix":        "trace",
+		"aliasRandomLength":  6,
+		"aliasPoolSize":      2,
+	}
+
+	first, err := app.rpaDesignerRunEmailGenerate(context.Background(), config, runCtx, "outlook-pool", "signup-1")
+	if err != nil {
+		t.Fatalf("first alias generate: %v", err)
+	}
+	second, err := app.rpaDesignerRunEmailGenerate(context.Background(), config, runCtx, "outlook-pool", "signup-2")
+	if err != nil {
+		t.Fatalf("second alias generate: %v", err)
+	}
+	if first["address"] == second["address"] || first["accountUsageStatus"] != "alias-reserved" || second["accountUsageStatus"] != "alias-reserved" {
+		t.Fatalf("expected two independent aliases: first=%#v second=%#v", first, second)
+	}
+	if len(rpaDesignerEmailAccountUsage(runCtx)) != 0 {
+		t.Fatalf("alias generation must not reserve the original account: %#v", rpaDesignerEmailAccountUsage(runCtx))
+	}
+
+	// 完成第一条别名的验证码输入，只应结算该别名；原始账号仍然可继续取别名。
+	rpaDesignerApplyNodeOutput(runCtx, first, "success")
+	firstSession := anyMapFromAny(first["variable:__lastEmailSession"])
+	firstSession["code"] = "246810"
+	received := rpaDesignerEmailCodeSessionOutput(config, runCtx, "signup-1", firstSession, "246810")
+	rpaDesignerApplyNodeOutput(runCtx, received, "success")
+	completed := rpaDesignerCompleteEmailCodeInput(runCtx, map[string]any{
+		"valueSource":     "email-code",
+		"emailSessionKey": "signup-1",
+	})
+	if completed == nil || completed["accountUsageStatus"] != "alias-completed" {
+		t.Fatalf("expected alias completion without base-account completion: %#v", completed)
+	}
+	if len(rpaDesignerEmailAccountUsage(runCtx)) != 0 {
+		t.Fatalf("alias completion must not mark the original account used: %#v", rpaDesignerEmailAccountUsage(runCtx))
+	}
+
+	third, err := app.rpaDesignerRunEmailGenerate(context.Background(), config, runCtx, "outlook-pool", "signup-3")
+	if err != nil {
+		t.Fatalf("third alias generate should create a new batch: %v", err)
+	}
+	if third["address"] == first["address"] || third["address"] == second["address"] || third["aliasBatchCreated"] != true {
+		t.Fatalf("expected a fresh alias batch after exhaustion: %#v", third)
+	}
+	pools := anyMapFromAny(runCtx.Variables["__emailAliasPools"])
+	entries := rpaDesignerEmailAliasEntries(pools["acct-1"])
+	if len(entries) != 4 {
+		t.Fatalf("expected two batches of two aliases, got %#v", entries)
+	}
+}
+
+func TestRpaDesignerExtractEmailCodeUsesLatestMatchingAliasMessage(t *testing.T) {
+	response := map[string]interface{}{
+		"messages": []interface{}{
+			map[string]interface{}{
+				"receivedAt": "2026-07-31T10:05:00Z",
+				"to":         "base.user+trace-new@outlook.com",
+				"body":       "验证码 654321",
+			},
+			map[string]interface{}{
+				"receivedAt": "2026-07-31T10:01:00Z",
+				"to":         "base.user+trace-new@outlook.com",
+				"body":       "验证码 123456",
+			},
+		},
+	}
+	code, _ := rpaDesignerExtractEmailCode(response, map[string]any{
+		"targetEmail": "base.user+trace-new@outlook.com",
+		"codeRegex":   `\b[0-9]{6}\b`,
+	}, nil)
+	if code != "654321" {
+		t.Fatalf("expected latest matching alias code, got %q", code)
+	}
+}
+
 func TestRpaDesignerEmailAccountSequentialPoolRotatesWithinRun(t *testing.T) {
 	app := &App{}
 	runCtx := &rpaDesignerRunContext{

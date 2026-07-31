@@ -5948,16 +5948,20 @@ func (a *App) rpaDesignerRunEmailGenerate(ctx context.Context, config map[string
 		address := accountEmail
 		aliasTag := ""
 		generatedAlias := false
+		aliasPoolEntry := map[string]interface{}{}
+		aliasPoolStats := map[string]interface{}{}
 		if rpaDesignerOutlookAddressMode(config, account) == "plus-alias" {
-			var err error
-			aliasTag = rpaDesignerOutlookAliasTag(config, account)
-			address, err = rpaDesignerBuildOutlookPlusAliasEmail(accountEmail, aliasTag)
+			aliasPoolEntry, aliasPoolStats, err = rpaDesignerAcquireOutlookAlias(runCtx, config, account, sessionKey)
 			if err != nil {
 				return nil, err
 			}
+			address = firstNonEmptyString(aliasPoolEntry["address"])
+			aliasTag = firstNonEmptyString(aliasPoolEntry["aliasTag"])
 			generatedAlias = true
 		}
-		if rpaDesignerEmailAddressGenerated(runCtx, address) {
+		// Plus Addressing 是收件别名：邮件仍进入原始 Outlook/Hotmail 邮箱，
+		// 但每个别名在本流程内独立结算，不能因为使用别名而消耗原始账号。
+		if !generatedAlias && rpaDesignerEmailAddressGenerated(runCtx, address) {
 			return nil, fmt.Errorf("邮箱地址 %s 已在本次运行使用，账号池未提供新邮箱", address)
 		}
 		session := map[string]interface{}{
@@ -5976,8 +5980,17 @@ func (a *App) rpaDesignerRunEmailGenerate(ctx context.Context, config map[string
 			"codeReceived":       false,
 			"codeInputCompleted": false,
 		}
+		if generatedAlias {
+			for key, value := range aliasPoolStats {
+				session[key] = value
+			}
+			session["aliasPoolKey"] = firstNonEmptyString(aliasPoolEntry["poolKey"], rpaDesignerEmailAccountIdentity(account))
+			session["accountUsageStatus"] = "alias-reserved"
+			session["accountUsageKey"] = firstNonEmptyString(aliasPoolEntry["poolKey"], rpaDesignerEmailAccountIdentity(account))
+		} else {
+			rpaDesignerMarkEmailAccountReserved(runCtx, session)
+		}
 		rpaDesignerUpdateEmailAddressLifecycle(runCtx, session, "active")
-		rpaDesignerMarkEmailAccountReserved(runCtx, session)
 		return rpaDesignerEmailSessionOutput(config, runCtx, sessionKey, session, "", true), nil
 	case "cloudflare-temp", "cloudflare", "api":
 		service := rpaDesignerMergedEmailAPIConfig(runCtx, config)
@@ -6322,6 +6335,13 @@ func rpaDesignerEmailSessionOutput(config map[string]any, runCtx *rpaDesignerRun
 		"sessionId",
 		"aliasTag",
 		"generatedAlias",
+		"aliasPoolKey",
+		"aliasPoolSize",
+		"aliasPoolTotal",
+		"aliasPoolAvailable",
+		"aliasPoolCompleted",
+		"aliasBatchId",
+		"aliasBatchCreated",
 		"accountUsageStatus",
 		"accountUsageKey",
 		"filterAfterTimestamp",
@@ -6373,6 +6393,9 @@ func rpaDesignerEmailCodeSessionOutput(config map[string]any, runCtx *rpaDesigne
 	session["codeReceived"] = true
 	session["codeReceivedAt"] = now
 	session["lifecycleStatus"] = "code_received"
+	if rpaDesignerConfigBool(session, "generatedAlias", false) {
+		rpaDesignerMarkOutlookAliasCodeReceived(runCtx, session)
+	}
 	rpaDesignerUpdateEmailAddressLifecycle(runCtx, session, "code_received")
 	return rpaDesignerEmailSessionOutput(config, runCtx, sessionKey, session, code, false)
 }
@@ -6402,7 +6425,12 @@ func rpaDesignerCompleteEmailCodeInput(runCtx *rpaDesignerRunContext, config map
 	session["codeInputCompletedAt"] = now
 	session["completedAt"] = now
 	session["used"] = true
-	rpaDesignerMarkEmailAccountCompleted(runCtx, session)
+	if rpaDesignerConfigBool(session, "generatedAlias", false) {
+		// 别名完成只消耗别名池中的这一项，原始账号仍可继续生成别名。
+		rpaDesignerMarkOutlookAliasCompleted(runCtx, session)
+	} else {
+		rpaDesignerMarkEmailAccountCompleted(runCtx, session)
+	}
 	rpaDesignerUpdateEmailAddressLifecycle(runCtx, session, "completed")
 
 	// Forms returns its own output after this helper runs, so persist the session
@@ -6705,6 +6733,231 @@ func rpaDesignerBuildOutlookPlusAliasEmail(baseEmail string, tag string) (string
 	return normalized[:atIndex] + "+" + cleanTag + normalized[atIndex:], nil
 }
 
+// Plus Addressing 是 Outlook/Exchange 的收件能力，不是需要调用 Microsoft
+// API 创建的永久账号别名。这里维护的是 Designer 的“可用别名租约池”：
+// 每个原始账号按批次生成 receive-only 地址，验证码仍由原始邮箱凭据查收。
+func rpaDesignerOutlookAliasPoolSize(config map[string]any, account map[string]any) int {
+	size := rpaDesignerConfigInt(config, "aliasPoolSize", rpaDesignerConfigInt(config, "aliasBatchSize", rpaDesignerConfigInt(account, "aliasPoolSize", rpaDesignerConfigInt(account, "aliasBatchSize", 8))))
+	if size < 1 {
+		size = 1
+	}
+	if size > 100 {
+		size = 100
+	}
+	return size
+}
+
+func rpaDesignerEmailAliasPools(runCtx *rpaDesignerRunContext) map[string]interface{} {
+	if runCtx == nil {
+		return map[string]interface{}{}
+	}
+	if runCtx.Variables == nil {
+		runCtx.Variables = map[string]interface{}{}
+	}
+	existing := anyMapFromAny(runCtx.Variables["__emailAliasPools"])
+	out := map[string]interface{}{}
+	for key, value := range existing {
+		out[key] = value
+	}
+	return out
+}
+
+func rpaDesignerSetEmailAliasPools(runCtx *rpaDesignerRunContext, pools map[string]interface{}) {
+	if runCtx == nil {
+		return
+	}
+	if runCtx.Variables == nil {
+		runCtx.Variables = map[string]interface{}{}
+	}
+	if pools == nil {
+		pools = map[string]interface{}{}
+	}
+	runCtx.Variables["__emailAliasPools"] = pools
+}
+
+func rpaDesignerEmailAliasEntries(value any) []map[string]interface{} {
+	raw := anySliceFromAny(value)
+	out := make([]map[string]interface{}, 0, len(raw))
+	for _, item := range raw {
+		if mapped := anyMapFromAny(item); len(mapped) > 0 {
+			out = append(out, mapped)
+		}
+	}
+	return out
+}
+
+func rpaDesignerOutlookAliasPoolStats(entries []map[string]interface{}) map[string]interface{} {
+	stats := map[string]interface{}{
+		"aliasPoolTotal":     len(entries),
+		"aliasPoolAvailable": 0,
+		"aliasPoolCompleted": 0,
+	}
+	for _, entry := range entries {
+		status := strings.ToLower(strings.TrimSpace(firstNonEmptyString(entry["status"], entry["lifecycleStatus"])))
+		switch status {
+		case "", "available":
+			stats["aliasPoolAvailable"] = intFromAnyWithDefault(stats["aliasPoolAvailable"], 0) + 1
+		case "completed", "used":
+			stats["aliasPoolCompleted"] = intFromAnyWithDefault(stats["aliasPoolCompleted"], 0) + 1
+		}
+	}
+	return stats
+}
+
+func rpaDesignerAcquireOutlookAlias(runCtx *rpaDesignerRunContext, config map[string]any, account map[string]any, sessionKey string) (map[string]interface{}, map[string]interface{}, error) {
+	if runCtx == nil {
+		return nil, nil, fmt.Errorf("生成 Outlook 别名需要有效的运行上下文")
+	}
+	poolKey := rpaDesignerEmailAccountIdentity(account)
+	if poolKey == "" {
+		return nil, nil, fmt.Errorf("生成 Outlook 别名需要账号池记录的 id 或 email")
+	}
+	accountEmail := rpaDesignerNormalizeEmailAddress(firstNonEmptyString(account["email"], account["address"], account["username"]))
+	if accountEmail == "" {
+		return nil, nil, fmt.Errorf("Hotmail / Outlook 账号池记录缺少有效 email")
+	}
+	pools := rpaDesignerEmailAliasPools(runCtx)
+	entries := rpaDesignerEmailAliasEntries(pools[poolKey])
+	availableIndex := -1
+	for index, entry := range entries {
+		if rpaDesignerNormalizeEmailAddress(firstNonEmptyString(entry["address"], entry["email"])) == "" {
+			continue
+		}
+		status := strings.ToLower(strings.TrimSpace(firstNonEmptyString(entry["status"], entry["lifecycleStatus"])))
+		if status == "" {
+			entry["status"] = "available"
+			status = "available"
+		}
+		if status == "available" {
+			availableIndex = index
+			break
+		}
+	}
+
+	batchCreated := false
+	batchID := ""
+	if availableIndex < 0 {
+		batchCreated = true
+		batchID = fmt.Sprintf("alias-batch-%d", time.Now().UnixNano())
+		batchSize := rpaDesignerOutlookAliasPoolSize(config, account)
+		existing := map[string]bool{}
+		for _, entry := range entries {
+			if address := rpaDesignerNormalizeEmailAddress(firstNonEmptyString(entry["address"], entry["email"])); address != "" {
+				existing[address] = true
+			}
+		}
+		for index := 0; index < batchSize; index++ {
+			var aliasAddress string
+			var aliasTag string
+			for attempt := 0; attempt < 20 && aliasAddress == ""; attempt++ {
+				aliasTag = rpaDesignerOutlookAliasTag(config, account)
+				candidate, err := rpaDesignerBuildOutlookPlusAliasEmail(accountEmail, aliasTag)
+				if err == nil && !existing[candidate] {
+					aliasAddress = candidate
+				}
+			}
+			if aliasAddress == "" {
+				return nil, nil, fmt.Errorf("无法为 %s 生成唯一 Outlook 别名", accountEmail)
+			}
+			createdAt := time.Now().Format(time.RFC3339Nano)
+			entries = append(entries, map[string]interface{}{
+				"address":      aliasAddress,
+				"email":        aliasAddress,
+				"aliasTag":     aliasTag,
+				"poolKey":      poolKey,
+				"accountEmail": accountEmail,
+				"accountId":    firstNonEmptyString(account["id"], account["accountId"], accountEmail),
+				"batchId":      batchID,
+				"status":       "available",
+				"generatedAt":  createdAt,
+			})
+			existing[aliasAddress] = true
+		}
+		availableIndex = len(entries) - batchSize
+	}
+	if availableIndex < 0 || availableIndex >= len(entries) {
+		return nil, nil, fmt.Errorf("Hotmail / Outlook 别名池中没有可用别名")
+	}
+	entry := entries[availableIndex]
+	reservedAt := time.Now().Format(time.RFC3339Nano)
+	entry["status"] = "reserved"
+	entry["lifecycleStatus"] = "active"
+	entry["sessionKey"] = strings.TrimSpace(sessionKey)
+	entry["runId"] = runCtx.RunID
+	entry["reservedAt"] = reservedAt
+	entry["lastUsedAt"] = reservedAt
+	pools[poolKey] = entries
+	rpaDesignerSetEmailAliasPools(runCtx, pools)
+
+	stats := rpaDesignerOutlookAliasPoolStats(entries)
+	stats["aliasPoolSize"] = rpaDesignerOutlookAliasPoolSize(config, account)
+	stats["aliasBatchId"] = firstNonEmptyString(entry["batchId"], batchID)
+	stats["aliasBatchCreated"] = batchCreated
+	entry["poolKey"] = poolKey
+	return entry, stats, nil
+}
+
+func rpaDesignerUpdateOutlookAliasEntry(runCtx *rpaDesignerRunContext, session map[string]interface{}, status string) {
+	if runCtx == nil || len(session) == 0 || !rpaDesignerConfigBool(session, "generatedAlias", false) {
+		return
+	}
+	poolKey := strings.TrimSpace(firstNonEmptyString(session["aliasPoolKey"], session["accountUsageKey"], session["accountId"], session["accountEmail"]))
+	address := rpaDesignerNormalizeEmailAddress(firstNonEmptyString(session["address"], session["email"]))
+	if poolKey == "" || address == "" {
+		return
+	}
+	pools := rpaDesignerEmailAliasPools(runCtx)
+	entries := rpaDesignerEmailAliasEntries(pools[poolKey])
+	updated := false
+	now := time.Now().Format(time.RFC3339Nano)
+	for _, entry := range entries {
+		entryAddress := rpaDesignerNormalizeEmailAddress(firstNonEmptyString(entry["address"], entry["email"]))
+		if entryAddress != address {
+			continue
+		}
+		entry["status"] = status
+		entry["lifecycleStatus"] = status
+		entry["sessionKey"] = firstNonEmptyString(session["sessionKey"])
+		entry["runId"] = runCtx.RunID
+		entry["updatedAt"] = now
+		if status == "code_received" {
+			entry["codeReceivedAt"] = firstNonEmptyString(session["codeReceivedAt"], now)
+			if code := firstNonEmptyString(session["code"]); code != "" {
+				entry["lastCode"] = code
+			}
+		}
+		if status == "completed" {
+			entry["completedAt"] = firstNonEmptyString(session["completedAt"], now)
+			entry["used"] = true
+			if code := firstNonEmptyString(session["code"]); code != "" {
+				entry["lastCode"] = code
+			}
+		}
+		updated = true
+		break
+	}
+	if !updated {
+		return
+	}
+	pools[poolKey] = entries
+	rpaDesignerSetEmailAliasPools(runCtx, pools)
+	stats := rpaDesignerOutlookAliasPoolStats(entries)
+	for key, value := range stats {
+		session[key] = value
+	}
+	session["aliasPoolKey"] = poolKey
+	session["accountUsageKey"] = poolKey
+	session["accountUsageStatus"] = "alias-" + status
+}
+
+func rpaDesignerMarkOutlookAliasCodeReceived(runCtx *rpaDesignerRunContext, session map[string]interface{}) {
+	rpaDesignerUpdateOutlookAliasEntry(runCtx, session, "code_received")
+}
+
+func rpaDesignerMarkOutlookAliasCompleted(runCtx *rpaDesignerRunContext, session map[string]interface{}) {
+	rpaDesignerUpdateOutlookAliasEntry(runCtx, session, "completed")
+}
+
 func rpaDesignerEmailSessionBaselineTime(session map[string]interface{}) (time.Time, bool) {
 	if len(session) == 0 {
 		return time.Time{}, false
@@ -6833,8 +7086,18 @@ func rpaDesignerPickEmailAccount(runCtx *rpaDesignerRunContext, config map[strin
 		}
 		return nil, fmt.Errorf("Hotmail / Outlook 账号池中未找到已启用账号: %s", selected)
 	}
-	available := rpaDesignerUnusedEmailAccounts(runCtx, enabled)
+	// 使用 Plus 别名时，账号本身不是一次性资源；真正被消耗的是该账号的
+	// __emailAliasPools 条目。因此即使原始账号已经完成过一次，也仍可继续
+	// 从它的别名池取号。原始邮箱模式仍保持“一账号一次”的旧约束。
+	aliasMode := rpaDesignerOutlookAddressMode(config, nil) == "plus-alias"
+	available := enabled
+	if !aliasMode {
+		available = rpaDesignerUnusedEmailAccounts(runCtx, enabled)
+	}
 	if len(available) == 0 {
+		if aliasMode {
+			return nil, fmt.Errorf("Hotmail / Outlook 账号池中没有可用账号，请检查是否有启用的邮箱")
+		}
 		return nil, fmt.Errorf("Hotmail / Outlook 账号池中没有可用的新账号：本次运行的账号都已占用或已使用，请添加账号或开始新的运行")
 	}
 	enabled = available
@@ -6940,7 +7203,7 @@ func rpaDesignerSetEmailAccountUsage(runCtx *rpaDesignerRunContext, usage map[st
 }
 
 func rpaDesignerMarkEmailAccountReserved(runCtx *rpaDesignerRunContext, session map[string]interface{}) {
-	if runCtx == nil || len(session) == 0 || strings.ToLower(strings.TrimSpace(stringFromAny(session["provider"]))) != "outlook-pool" {
+	if runCtx == nil || len(session) == 0 || rpaDesignerConfigBool(session, "generatedAlias", false) || strings.ToLower(strings.TrimSpace(stringFromAny(session["provider"]))) != "outlook-pool" {
 		return
 	}
 	identity := rpaDesignerEmailSessionAccountIdentity(session)
@@ -6966,7 +7229,7 @@ func rpaDesignerMarkEmailAccountReserved(runCtx *rpaDesignerRunContext, session 
 }
 
 func rpaDesignerMarkEmailAccountCompleted(runCtx *rpaDesignerRunContext, session map[string]interface{}) {
-	if runCtx == nil || len(session) == 0 || strings.ToLower(strings.TrimSpace(stringFromAny(session["provider"]))) != "outlook-pool" {
+	if runCtx == nil || len(session) == 0 || rpaDesignerConfigBool(session, "generatedAlias", false) || strings.ToLower(strings.TrimSpace(stringFromAny(session["provider"]))) != "outlook-pool" {
 		return
 	}
 	identity := rpaDesignerEmailSessionAccountIdentity(session)
@@ -9165,6 +9428,15 @@ func rpaDesignerIMAPFetchLatestCode(ctx context.Context, account map[string]any,
 	subjectTerms := rpaDesignerEmailFilterTerms(config, account, "subjectKeyword", "subjectKeywords", "subjectFilter", "subjectFilters", "requiredKeyword", "requiredKeywords", "keyword", "keywords")
 	filterAfter, hasFilterAfter := rpaDesignerEmailFilterAfterTime(config, account)
 	targetEmail := rpaDesignerEmailTargetAddress(config, account)
+	type imapCandidate struct {
+		index      int
+		uid        string
+		raw        string
+		decoded    string
+		receivedAt time.Time
+		hasTime    bool
+	}
+	candidates := make([]imapCandidate, 0, limit)
 	for count, index := 0, len(uids)-1; index >= 0 && count < limit; index, count = index-1, count+1 {
 		uid := uids[index]
 		messageLines, err := client.command(fmt.Sprintf("UID FETCH %s BODY.PEEK[]", uid))
@@ -9173,25 +9445,48 @@ func rpaDesignerIMAPFetchLatestCode(ctx context.Context, account map[string]any,
 		}
 		rawMessage := rpaDesignerIMAPMessageLiteral(messageLines)
 		messageDate, hasMessageDate := rpaDesignerEmailMessageTime(map[string]any{"raw": rawMessage})
-		if hasFilterAfter && hasMessageDate && messageDate.Before(filterAfter) {
+		candidates = append(candidates, imapCandidate{
+			index:      count,
+			uid:        uid,
+			raw:        rawMessage,
+			decoded:    rpaDesignerDecodeEmailText(rawMessage),
+			receivedAt: messageDate,
+			hasTime:    hasMessageDate,
+		})
+	}
+	// UID 通常按到达顺序递增，但邮件 Date 可能被转发、延迟或服务端重写。
+	// 先按实际邮件时间排序，再做收件人/发件人/主题过滤，确保取到当前别名
+	// 对应的最新验证码，而不是仅仅取“最新 UID”。
+	sort.SliceStable(candidates, func(i, j int) bool {
+		if candidates[i].hasTime && candidates[j].hasTime {
+			return candidates[i].receivedAt.After(candidates[j].receivedAt)
+		}
+		if candidates[i].hasTime != candidates[j].hasTime {
+			return candidates[i].hasTime
+		}
+		return candidates[i].index < candidates[j].index
+	})
+	for _, candidate := range candidates {
+		if hasFilterAfter && candidate.hasTime && candidate.receivedAt.Before(filterAfter) {
 			continue
 		}
-		if targetEmail != "" && !rpaDesignerEmailMessageMatchesTarget(map[string]any{"raw": rawMessage}, targetEmail) {
+		message := map[string]interface{}{"raw": candidate.raw}
+		if targetEmail != "" && !rpaDesignerEmailMessageMatchesTarget(message, targetEmail) {
 			continue
 		}
-		decodedMessage := rpaDesignerDecodeEmailText(rawMessage)
-		searchText := strings.ToLower(rawMessage + "\n" + decodedMessage)
+		searchText := strings.ToLower(candidate.raw + "\n" + candidate.decoded)
 		if len(senderTerms) > 0 && !rpaDesignerEmailTextMatchesAnyFilter(searchText, senderTerms) {
 			continue
 		}
 		if len(subjectTerms) > 0 && !rpaDesignerEmailTextMatchesAnyFilter(searchText, subjectTerms) {
 			continue
 		}
-		if code := rpaDesignerExtractVerificationCode(decodedMessage+"\n"+rawMessage, rpaDesignerConfigString(config, "codeRegex", "")); code != "" {
+		if code := rpaDesignerExtractVerificationCode(candidate.decoded+"\n"+candidate.raw, rpaDesignerConfigString(config, "codeRegex", "")); code != "" {
 			_, _ = client.command("LOGOUT")
-			message := map[string]interface{}{"id": uid, "body": decodedMessage, "raw": rawMessage}
-			if hasMessageDate {
-				message["receivedDateTime"] = messageDate.Format(time.RFC3339Nano)
+			message["id"] = candidate.uid
+			message["body"] = candidate.decoded
+			if candidate.hasTime {
+				message["receivedDateTime"] = candidate.receivedAt.Format(time.RFC3339Nano)
 			}
 			return code, message, nil
 		}
