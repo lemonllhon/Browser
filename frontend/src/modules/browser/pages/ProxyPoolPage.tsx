@@ -625,17 +625,6 @@ export function ProxyPoolPage() {
       autoRefreshRunningRef.current = true
       autoRefreshLastRunAtRef.current = Date.now()
       try {
-        const latest = await fetchLatestProxyList()
-        const metas = collectURLImportSources(latest, sourceArchiveRef.current).filter(meta => {
-          if (!isRefreshableSourceURL(meta.sourceUrl)) return false
-          const last = parseTimestampMs(meta.sourceLastRefreshAt)
-          return last <= 0 || Date.now() - last >= intervalMs
-        })
-        for (const meta of metas) {
-          // eslint-disable-next-line no-await-in-loop
-          await refreshSingleSource(meta.sourceId, true)
-        }
-
         const latestForProbe = await fetchLatestProxyList()
         const probed = await runBatchProbe(toDisplayList(latestForProbe), false)
         if (!probed) return
@@ -653,6 +642,18 @@ export function ProxyPoolPage() {
             deleteIds.forEach(id => next.delete(id))
             return next
           })
+        }
+
+        // 完成整轮检测和失效节点清理后，再统一刷新到期订阅，避免订阅刷新跟随批量检测过程触发。
+        const latestForSubscriptionRefresh = await fetchLatestProxyList()
+        const metas = collectURLImportSources(latestForSubscriptionRefresh, sourceArchiveRef.current).filter(meta => {
+          if (!isRefreshableSourceURL(meta.sourceUrl)) return false
+          const last = parseTimestampMs(meta.sourceLastRefreshAt)
+          return last <= 0 || Date.now() - last >= intervalMs
+        })
+        for (const meta of metas) {
+          // eslint-disable-next-line no-await-in-loop
+          await refreshSingleSource(meta.sourceId, true)
         }
       } finally {
         autoRefreshRunningRef.current = false
@@ -1200,15 +1201,13 @@ export function ProxyPoolPage() {
     {
       key: 'actions',
       title: '操作',
-      width: '270px',
+      width: '220px',
       headerAlign: 'center',
       render: (_, record) => (
         <ProxyRowActions
           record={record}
           latencyValue={latencyMap[record.proxyId]}
           checkingIPHealth={checkingIPHealthIds.has(record.proxyId)}
-          refreshingSource={refreshingSourceIds.has(record.sourceId)}
-          onRefreshSource={(sourceId) => void refreshSingleSource(sourceId, false)}
           onTest={handleTestOne}
           onCheckIPHealth={handleCheckOneIPHealth}
           onEdit={handleEdit}

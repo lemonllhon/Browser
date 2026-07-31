@@ -6,8 +6,6 @@ interface ProxyRowActionsProps {
   record: ProxyDisplayInfo
   latencyValue?: number
   checkingIPHealth: boolean
-  refreshingSource: boolean
-  onRefreshSource: (sourceId: string) => void
   onTest: (record: ProxyDisplayInfo) => void
   onCheckIPHealth: (record: ProxyDisplayInfo) => void
   onEdit: (record: ProxyDisplayInfo) => void
@@ -18,8 +16,6 @@ export function ProxyRowActions({
   record,
   latencyValue,
   checkingIPHealth,
-  refreshingSource,
-  onRefreshSource,
   onTest,
   onCheckIPHealth,
   onEdit,
@@ -28,21 +24,9 @@ export function ProxyRowActions({
   const isBuiltin = BUILTIN_PROXY_IDS.has(record.proxyId)
   const isLocalBuiltin = record.proxyId === '__local__'
   const canEdit = !isBuiltin || isLocalBuiltin
-  const hasSource = !!record.sourceId && !!record.sourceUrl
 
   return (
     <div className="flex flex-nowrap justify-start gap-0">
-      {hasSource && (
-        <Button
-          size="sm"
-          variant="secondary"
-          className="shrink-0 !px-2"
-          onClick={(e) => { e.stopPropagation(); onRefreshSource(record.sourceId) }}
-          loading={refreshingSource}
-        >
-          刷新订阅
-        </Button>
-      )}
       <Button
         size="sm" variant="ghost"
         className="shrink-0 !px-2"
