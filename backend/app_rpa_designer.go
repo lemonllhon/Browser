@@ -5654,6 +5654,79 @@ func (a *App) rpaDesignerRunRandomGenerator(ctx context.Context, config map[stri
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if rawOutputs, hasOutputs := config["outputs"]; hasOutputs {
+		outputs := rpaDesignerMapList(rawOutputs)
+		if len(outputs) == 0 {
+			return nil, fmt.Errorf("随机生成器至少需要配置一个输出变量")
+		}
+		return rpaDesignerRunRandomGeneratorOutputs(ctx, outputs)
+	}
+
+	generatorType, value, err := rpaDesignerGenerateRandomGeneratorValue(config)
+	if err != nil {
+		return nil, err
+	}
+	variableName := strings.TrimSpace(firstNonEmptyString(config["variableName"], "generatedValue"))
+	output := map[string]interface{}{
+		"ok":                       true,
+		"value":                    value,
+		"generatedValue":           value,
+		"generatorType":            generatorType,
+		"variable:" + variableName: value,
+		"variable:generatedValue":  value,
+	}
+	output["variables"] = map[string]interface{}{variableName: value}
+	switch generatorType {
+	case "random-words":
+		output["variable:generatedWord"] = value
+	case "password-phrase":
+		output["variable:generatedPhrase"] = value
+	case "password":
+		output["variable:generatedPassword"] = value
+	}
+	return output, nil
+}
+
+func rpaDesignerRunRandomGeneratorOutputs(ctx context.Context, outputs []map[string]any) (map[string]interface{}, error) {
+	generated := make([]map[string]interface{}, 0, len(outputs))
+	values := map[string]interface{}{}
+	seenNames := map[string]struct{}{}
+	for index, item := range outputs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		variableName := strings.TrimSpace(firstNonEmptyString(item["variableName"], item["outputVariableName"], item["name"]))
+		if variableName == "" {
+			return nil, fmt.Errorf("随机生成器第 %d 个输出缺少变量名", index+1)
+		}
+		if _, exists := seenNames[variableName]; exists {
+			return nil, fmt.Errorf("随机生成器输出变量名重复: %s", variableName)
+		}
+		seenNames[variableName] = struct{}{}
+		generatorType, value, err := rpaDesignerGenerateRandomGeneratorValue(item)
+		if err != nil {
+			return nil, fmt.Errorf("随机生成器输出 %s 生成失败: %w", variableName, err)
+		}
+		values[variableName] = value
+		generated = append(generated, map[string]interface{}{
+			"variableName":  variableName,
+			"generatorType": generatorType,
+			"value":         value,
+		})
+	}
+	output := map[string]interface{}{
+		"ok":      true,
+		"count":   len(generated),
+		"outputs": generated,
+		"values":  values,
+	}
+	for variableName, value := range values {
+		output["variable:"+variableName] = value
+	}
+	return output, nil
+}
+
+func rpaDesignerGenerateRandomGeneratorValue(config map[string]any) (string, string, error) {
 	generatorType := strings.ToLower(strings.TrimSpace(firstNonEmptyString(config["generatorType"], config["type"], config["mode"], "random-words")))
 	switch generatorType {
 	case "word", "words", "random-word", "random-words":
@@ -5663,7 +5736,7 @@ func (a *App) rpaDesignerRunRandomGenerator(ctx context.Context, config map[stri
 	case "password", "random-password":
 		generatorType = "password"
 	default:
-		return nil, fmt.Errorf("未知生成器类型: %s", generatorType)
+		return "", "", fmt.Errorf("未知生成器类型: %s", generatorType)
 	}
 
 	value := ""
@@ -5676,30 +5749,13 @@ func (a *App) rpaDesignerRunRandomGenerator(ctx context.Context, config map[stri
 	case "password":
 		value, err = rpaDesignerGenerateRandomPassword(config)
 		if err != nil {
-			return nil, err
+			return "", "", err
 		}
 	}
 	if value == "" {
-		return nil, fmt.Errorf("生成器未生成有效内容")
+		return "", "", fmt.Errorf("生成器未生成有效内容")
 	}
-	variableName := strings.TrimSpace(firstNonEmptyString(config["variableName"], "generatedValue"))
-	output := map[string]interface{}{
-		"ok":                       true,
-		"value":                    value,
-		"generatedValue":           value,
-		"generatorType":            generatorType,
-		"variable:" + variableName: value,
-		"variable:generatedValue":  value,
-	}
-	switch generatorType {
-	case "random-words":
-		output["variable:generatedWord"] = value
-	case "password-phrase":
-		output["variable:generatedPhrase"] = value
-	case "password":
-		output["variable:generatedPassword"] = value
-	}
-	return output, nil
+	return generatorType, value, nil
 }
 
 func rpaDesignerGenerateRandomWord(config map[string]any) string {
@@ -11098,6 +11154,78 @@ func rpaDesignerURLQueryValue(raw string, key string) string {
 }
 
 func (a *App) rpaDesignerRunForms(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
+	if rawFields, hasFields := config["formFields"]; hasFields {
+		fields := rpaDesignerFormFieldConfigs(rawFields)
+		if len(fields) == 0 {
+			return nil, fmt.Errorf("表单字段列表至少需要配置一个控件")
+		}
+		output := map[string]interface{}{
+			"ok":         true,
+			"mode":       "multi",
+			"fieldCount": len(fields),
+			"fields":     []map[string]interface{}{},
+		}
+		fieldOutputs := make([]map[string]interface{}, 0, len(fields))
+		for index, field := range fields {
+			fieldConfig := cloneAnyMap(config)
+			delete(fieldConfig, "formFields")
+			for key, value := range field {
+				fieldConfig[key] = value
+			}
+			selector := strings.TrimSpace(firstNonEmptyString(fieldConfig["selector"], fieldConfig["cssSelector"], fieldConfig["xpath"]))
+			if selector == "" {
+				return nil, fmt.Errorf("表单字段 %d 缺少选择器", index+1)
+			}
+			fieldConfig["selector"] = selector
+			fieldOutput, err := a.rpaDesignerRunSingleForm(ctx, session, fieldConfig, runCtx)
+			if err != nil {
+				return nil, fmt.Errorf("表单字段 %d 执行失败: %w", index+1, err)
+			}
+			for key, value := range fieldOutput {
+				if strings.HasPrefix(key, "variable:") {
+					output[key] = value
+				}
+			}
+			if variableName := strings.TrimSpace(firstNonEmptyString(field["variableName"], field["saveTo"])); variableName != "" && fieldOutput["value"] != nil {
+				output["variable:"+variableName] = fieldOutput["value"]
+			}
+			fieldOutputs = append(fieldOutputs, map[string]interface{}{
+				"index":       index + 1,
+				"id":          firstNonEmptyString(field["id"], field["fieldId"]),
+				"label":       firstNonEmptyString(field["label"], field["name"], field["placeholder"], fmt.Sprintf("控件 %d", index+1)),
+				"selector":    selector,
+				"findBy":      firstNonEmptyString(field["findBy"], "cssSelector"),
+				"type":        firstNonEmptyString(field["type"], "text-field"),
+				"ok":          true,
+				"value":       fieldOutput["value"],
+				"filledCount": fieldOutput["filledCount"],
+				"inputMethod": fieldOutput["inputMethod"],
+				"source":      firstNonEmptyString(field["valueSource"], "text"),
+			})
+		}
+		output["fields"] = fieldOutputs
+		return output, nil
+	}
+	return a.rpaDesignerRunSingleForm(ctx, session, config, runCtx)
+}
+
+func rpaDesignerFormFieldConfigs(value any) []map[string]any {
+	items := anySliceFromAny(value)
+	fields := make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		field := rpaDesignerMapFromAny(item)
+		if len(field) == 0 {
+			continue
+		}
+		if strings.TrimSpace(firstNonEmptyString(field["selector"], field["cssSelector"], field["xpath"])) == "" {
+			continue
+		}
+		fields = append(fields, field)
+	}
+	return fields
+}
+
+func (a *App) rpaDesignerRunSingleForm(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
 	target, execConfig, meta := rpaDesignerExecutionTargetAndConfig(session, config)
 	execConfig = rpaDesignerResolveFormInputValue(execConfig, runCtx)
 	if errMessage := strings.TrimSpace(stringFromAny(execConfig["__resolveError"])); errMessage != "" {
@@ -23259,6 +23387,61 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     };
   }
 
+  function formRootFor(el) {
+    if (!el || el.nodeType !== 1) return null;
+    let current = el;
+    let fallback = null;
+    for (let depth = 0; current && depth < 12; depth += 1) {
+      const tag = String(current.tagName || '').toLowerCase();
+      const role = String(current.getAttribute && current.getAttribute('role') || '').toLowerCase();
+      const controls = current.querySelectorAll ? current.querySelectorAll('input, select, textarea, [contenteditable="true"], [contenteditable=""], [role="textbox"], [role="searchbox"], [role="combobox"], [role="checkbox"], [role="radio"]') : [];
+      if (tag === 'form' || tag === 'fieldset' || role === 'form') return current;
+      if (tag !== 'body' && tag !== 'html' && controls.length >= 2 && !fallback) fallback = current;
+      current = current.parentElement;
+    }
+    return fallback;
+  }
+
+  function formControlsFor(root) {
+    if (!root || !root.querySelectorAll) return [];
+    const selector = 'input, select, textarea, [contenteditable="true"], [contenteditable=""], [role="textbox"], [role="searchbox"], [role="combobox"], [role="checkbox"], [role="radio"]';
+    const controls = [];
+    const seen = new Set();
+    const add = (el) => {
+      if (!el || el.nodeType !== 1 || seen.has(el)) return;
+      const metadata = formMetadataFor(el);
+      if (!metadata.isFormControl || (metadata.tagName === 'input' && metadata.inputType === 'hidden')) return;
+      seen.add(el);
+      controls.push({
+        element: el,
+        metadata,
+        selector: cssSelector(el),
+        xpath: xpath(el),
+        relativeSelector: relativeSelector(el, root),
+        boundingRect: rectPayload(el, controls.length + 1),
+        text: textOf(el),
+        attributes: attributesOf(el)
+      });
+    };
+    if (formMetadataFor(root).isFormControl) add(root);
+    Array.from(root.querySelectorAll(selector)).forEach(add);
+    return controls.slice(0, 200);
+  }
+
+  function formControlPayload(item, index) {
+    if (!item) return {};
+    return Object.assign({}, item.metadata || {}, {
+      index: index + 1,
+      selector: item.selector || '',
+      xpath: item.xpath || '',
+      findBy: 'cssSelector',
+      relativeSelector: item.relativeSelector || '',
+      text: item.text || '',
+      attributes: item.attributes || {},
+      boundingRect: item.boundingRect || {}
+    });
+  }
+
   function scrollMetadataFor(el) {
     const doc = elementOwnerDocument(el);
     function styleValue(node, key) {
@@ -23867,18 +24050,35 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     let listData = {};
     let pickedElement = el;
     if (selectorMode === 'list-root') {
-      const detected = detectList(el);
-      pickedElement = detected.item;
-      drawListBoxes(detected.items, 'root');
-      listData = {
-        mode: 'list-root',
-        itemSelector: detected.selector,
-        itemCount: detected.count,
-        itemRects: detected.items.map(item => {
-          const value = item.getBoundingClientRect();
-          return { x: value.x, y: value.y, width: value.width, height: value.height, top: value.top, left: value.left, right: value.right, bottom: value.bottom };
-        })
-      };
+      if (String(selectorContext.purpose || '').trim() === 'form-controls') {
+        const root = formRootFor(el) || el;
+        const controls = formControlsFor(root);
+        pickedElement = root;
+        drawListBoxes([root], 'root');
+        drawListBoxes(controls.map(item => item.element), 'field', true);
+        listData = {
+          mode: 'form-controls',
+          rootSelector: cssSelector(root),
+          rootXPath: xpath(root),
+          itemCount: controls.length,
+          controlCount: controls.length,
+          controlRects: controls.map(item => item.boundingRect),
+          formControls: controls.map(formControlPayload)
+        };
+      } else {
+        const detected = detectList(el);
+        pickedElement = detected.item;
+        drawListBoxes(detected.items, 'root');
+        listData = {
+          mode: 'list-root',
+          itemSelector: detected.selector,
+          itemCount: detected.count,
+          itemRects: detected.items.map(item => {
+            const value = item.getBoundingClientRect();
+            return { x: value.x, y: value.y, width: value.width, height: value.height, top: value.top, left: value.left, right: value.right, bottom: value.bottom };
+          })
+        };
+      }
     } else if (selectorMode === 'list-field') {
       const detected = fieldElementsFor(el);
       if (!detected.relative || detected.elements.length === 0) return;

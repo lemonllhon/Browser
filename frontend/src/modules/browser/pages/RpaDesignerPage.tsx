@@ -710,7 +710,7 @@ type SelectorRepairCandidate = {
   error: string
 }
 
-type ConfigFieldKind = 'text' | 'textarea' | 'number' | 'boolean' | 'select' | 'json' | 'parameters' | 'string-list' | 'object-list' | 'package-select' | 'code' | 'condition-builder' | 'variable-ref' | 'selector-action' | 'file-list' | 'key-recorder' | 'table-column' | 'insert-data-list' | 'expression' | 'folder-path' | 'dynamic-capture' | 'detail-merge' | 'data-mapping-list' | 'export-field-mappings' | 'export-field-order' | 'export-preview' | 'email-address-mode'
+type ConfigFieldKind = 'text' | 'textarea' | 'number' | 'boolean' | 'select' | 'json' | 'parameters' | 'string-list' | 'object-list' | 'random-generator-list' | 'form-control-list' | 'package-select' | 'code' | 'condition-builder' | 'variable-ref' | 'selector-action' | 'file-list' | 'key-recorder' | 'table-column' | 'insert-data-list' | 'expression' | 'folder-path' | 'dynamic-capture' | 'detail-merge' | 'data-mapping-list' | 'export-field-mappings' | 'export-field-order' | 'export-preview' | 'email-address-mode'
 
 type ConfigFieldOption = {
   value: string
@@ -915,6 +915,24 @@ const generatorTypeOptions = [
   { value: 'password-phrase', label: '密码短语' },
   { value: 'password', label: '随机密码' },
 ]
+const defaultRandomGeneratorOutput = {
+  variableName: 'generatedValue',
+  generatorType: 'random-words',
+  capitalizeWords: true,
+  includeNumbers: true,
+  wordNumberLength: 4,
+  wordCount: 6,
+  wordSeparator: '-',
+  length: 16,
+  includeUppercase: true,
+  includeLowercase: true,
+  includeDigits: true,
+  includeSpecial: false,
+  specialCharacters: '!@#$%^&*',
+  minDigits: 1,
+  minSpecial: 0,
+  avoidAmbiguous: false,
+}
 const emailCloudflareLookupModeOptions = [
   { value: 'address', label: '按邮箱地址查询' },
   { value: 'registration-email', label: '按原始收件人匹配' },
@@ -926,6 +944,29 @@ const formValueSourceOptions = [
   { value: 'email-code', label: '邮箱节点接收的验证码' },
   { value: 'variable', label: '指定变量' },
 ]
+const formControlTypeOptions = [
+  { value: 'text-field', label: '文本输入 / textarea' },
+  { value: 'select', label: '下拉选择' },
+  { value: 'checkbox', label: '复选框' },
+  { value: 'radio', label: '单选框' },
+]
+const defaultFormField: WorkflowNodeConfig = {
+  id: 'form-field-1',
+  label: '表单控件 1',
+  selector: '',
+  findBy: 'cssSelector',
+  type: 'text-field',
+  valueSource: 'text',
+  value: '',
+  valueVariableName: '',
+  emailSessionKey: '',
+  selected: true,
+  clearValue: true,
+  splitValueAcrossElements: false,
+  selectOptionBy: 'value',
+  optionPosition: '1',
+  variableName: '',
+}
 const designerRunHistoryStatusOptions = [
   { value: 'all', label: '全部状态' },
   { value: 'success', label: '成功' },
@@ -1561,38 +1602,7 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
     },
   ],
   'random-generator': [
-    {
-      title: '生成器',
-      description: '按条件生成随机单词、密码短语或随机密码，并输出到变量供后续表单节点使用。',
-      fields: [
-        { key: 'generatorType', label: '生成类型', kind: 'select', options: generatorTypeOptions },
-        { key: 'variableName', label: '输出变量名', kind: 'variable-ref', required: true, placeholder: 'generatedValue', hint: '后续 Forms 节点可填写 {{variables.变量名}}；同时提供 generatedValue 通用变量。' },
-      ],
-    },
-    {
-      title: '随机单词 / 密码短语',
-      fields: [
-        { key: 'wordCount', label: '单词个数', kind: 'number', min: 3, max: 20, visible: configFieldVisibleEquals('generatorType', 'password-phrase') },
-        { key: 'wordSeparator', label: '单词分隔符', kind: 'text', placeholder: '-', visible: configFieldVisibleEquals('generatorType', 'password-phrase') },
-        { key: 'capitalizeWords', label: '首字母大写', kind: 'boolean', visible: configFieldVisibleIn('generatorType', ['random-words', 'password-phrase']) },
-        { key: 'includeNumbers', label: '包含数字', kind: 'boolean', visible: configFieldVisibleIn('generatorType', ['random-words', 'password-phrase']) },
-        { key: 'wordNumberLength', label: '数字长度', kind: 'number', min: 1, max: 8, visible: configFieldsAll(configFieldVisibleIn('generatorType', ['random-words', 'password-phrase']), configFieldVisibleBool('includeNumbers')) },
-      ],
-    },
-    {
-      title: '随机密码',
-      fields: [
-        { key: 'length', label: '密码长度', kind: 'number', min: 5, max: 128, visible: configFieldVisibleEquals('generatorType', 'password') },
-        { key: 'includeUppercase', label: '包含大写字母 A-Z', kind: 'boolean', visible: configFieldVisibleEquals('generatorType', 'password') },
-        { key: 'includeLowercase', label: '包含小写字母 a-z', kind: 'boolean', visible: configFieldVisibleEquals('generatorType', 'password') },
-        { key: 'includeDigits', label: '包含阿拉伯数字 0-9', kind: 'boolean', visible: configFieldVisibleEquals('generatorType', 'password') },
-        { key: 'includeSpecial', label: '包含特殊符号', kind: 'boolean', visible: configFieldVisibleEquals('generatorType', 'password') },
-        { key: 'specialCharacters', label: '特殊符号集合', kind: 'text', placeholder: '!@#$%^&*', visible: configFieldsAll(configFieldVisibleEquals('generatorType', 'password'), configFieldVisibleBool('includeSpecial')) },
-        { key: 'minDigits', label: '数字最少个数', kind: 'number', min: 0, visible: configFieldsAll(configFieldVisibleEquals('generatorType', 'password'), configFieldVisibleBool('includeDigits')) },
-        { key: 'minSpecial', label: '符号最少个数', kind: 'number', min: 0, visible: configFieldsAll(configFieldVisibleEquals('generatorType', 'password'), configFieldVisibleBool('includeSpecial')) },
-        { key: 'avoidAmbiguous', label: '避免易混淆字符', kind: 'boolean', visible: configFieldVisibleEquals('generatorType', 'password'), hint: '排除 0、1、I、l、O 等容易混淆的字符。' },
-      ],
-    },
+    { title: '输出变量', description: '一次经过节点可以生成多个独立变量；每个输出项都可以单独选择随机单词、密码短语或随机密码及其规则。', fields: [{ key: 'outputs', label: '输出变量列表', kind: 'random-generator-list', span: 'full' }] },
   ],
   'wait-connections': [
     { title: '等待连接', fields: [{ key: 'timeout', label: 'Timeout', kind: 'number', min: 0 }, { key: 'specificFlow', label: '指定连接流', kind: 'boolean' }, { key: 'flowBlockId', label: 'Flow block ID', kind: 'text', visible: configFieldVisibleBool('specificFlow') }] },
@@ -1843,25 +1853,19 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
     { title: '保存结果', fields: [...saveTargetFields, ...extraRowFields].map(field => ({ ...field, visible: field.visible ? configFieldsAll(configFieldVisibleEquals('action', 'get'), field.visible) : configFieldVisibleEquals('action', 'get') })) },
   ],
   forms: [
-    { title: '查找元素', fields: selectorBaseFields },
     {
-      title: '表单动作',
+      title: '表单控件集合',
+      description: '一个表单节点可以连续写入多个输入框、下拉框、复选框和单选框；每一项都可以绑定不同的输入值来源。',
+      fields: [{ key: 'formFields', label: '表单字段列表', kind: 'form-control-list', span: 'full' }],
+    },
+    {
+      title: '公共执行设置',
       fields: [
-        { key: 'getValue', label: '获取表单值', kind: 'boolean' },
-        { key: 'type', label: '表单类型', kind: 'select', options: [{ value: 'text-field', label: '文本输入' }, { value: 'select', label: '下拉选择' }, { value: 'checkbox', label: '复选框' }, { value: 'radio', label: '单选框' }], visible: configFieldVisibleNotBool('getValue') },
-        { key: 'selected', label: '选中', kind: 'boolean', visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleIn('type', ['checkbox', 'radio'])) },
-        { key: 'valueSource', label: '输入值来源', kind: 'select', options: formValueSourceOptions, visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleIn('type', ['text-field', 'select'])) },
-        { key: 'value', label: '输入值', kind: 'textarea', rows: 3, span: 'full', visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleIn('type', ['text-field', 'select']), configFieldVisibleEmptyOrEquals('valueSource', 'text')) },
-        { key: 'valueVariableName', label: '来源变量名', kind: 'variable-ref', visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleIn('type', ['text-field', 'select']), configFieldVisibleEquals('valueSource', 'variable')) },
-        { key: 'emailSessionKey', label: '邮箱会话 Key', kind: 'text', placeholder: '默认留空使用最近邮箱节点', visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleIn('type', ['text-field', 'select']), configFieldVisibleIn('valueSource', ['email-address', 'email-code'])) },
-        { key: 'splitValueAcrossElements', label: '逐字符填入多个输入框', kind: 'boolean', visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleEquals('type', 'text-field')) },
-        { key: 'clearValue', label: '输入前清空', kind: 'boolean', visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleIn('type', ['text-field', 'select'])) },
-        { key: 'selectOptionBy', label: '下拉选择方式', kind: 'select', options: [{ value: 'value', label: '按 value' }, { value: 'text', label: '按文本' }, { value: 'first', label: '第一个选项' }, { value: 'last', label: '最后一个选项' }, { value: 'position', label: '按位置' }], visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleEquals('type', 'select')) },
-        { key: 'optionPosition', label: '选项位置', kind: 'text', visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleEquals('type', 'select'), configFieldVisibleIn('selectOptionBy', ['position', 'custom-position'])) },
-        { key: 'delay', label: '输入延迟毫秒', kind: 'number', min: 0, visible: configFieldsAll(configFieldVisibleNotBool('getValue'), configFieldVisibleEquals('type', 'text-field')) },
+        { key: 'waitForSelector', label: '等待控件出现', kind: 'boolean' },
+        { key: 'waitSelectorTimeout', label: '等待控件超时毫秒', kind: 'number', min: 0, visible: configFieldVisibleBool('waitForSelector') },
+        { key: 'delay', label: '每个控件后延迟毫秒', kind: 'number', min: 0 },
       ],
     },
-    { title: '保存结果', fields: saveTargetFields.map(field => ({ ...field, visible: field.visible ? configFieldsAll(configFieldVisibleBool('getValue'), field.visible) : configFieldVisibleBool('getValue') })) },
   ],
   'javascript-code': [
     { title: '执行上下文', fields: [{ key: 'timeout', label: 'Timeout', kind: 'number', min: 0, visible: configFieldVisibleNotBool('everyNewTab') }, { key: 'context', label: 'Context', kind: 'select', options: [{ value: 'website', label: 'Website' }, { value: 'background', label: 'Background' }], visible: configFieldVisibleNotBool('everyNewTab') }, { key: 'everyNewTab', label: 'Every new tab', kind: 'boolean' }, { key: 'runBeforeLoad', label: 'Run before page loaded', kind: 'boolean' }] },
@@ -1990,7 +1994,7 @@ const automaBlockDefaults: Record<string, WorkflowNodeConfig> = {
   'block-package': { disableBlock: false, name: '', packageId: '', blocks: [] },
   clipboard: { disableBlock: false, description: '', type: 'get', assignVariable: false, variableName: '', saveData: true, dataColumn: '', dataToCopy: '', copySource: 'text', sourceVariableName: '', sourceDataColumn: '', copySelectedText: false },
   email: { disableBlock: false, description: '', mode: 'generate', provider: 'outlook-pool', checkMethod: 'auto', sessionKey: '', baseUrl: '', adminAuth: '', customAuth: '', poolStrategy: 'random', accountEmail: '', outlookAddressMode: 'account-email', aliasPrefix: 'trace', aliasRandomLength: 8, localPartPrefix: 'trace', domain: '', useRandomSubdomain: false, createPath: '/admin/new_address', createUrl: '', createMethod: 'POST', createHeaders: '{}', createBody: '{}', emailPath: 'email', sessionIdPath: 'sessionId', cloudflareTempEmailJson: designerSettingsDefaults.cloudflareTempEmailJson, emailApiJson: '{}', sender: '', subjectKeyword: '', codeRegex: defaultEmailCodeRegex, timeoutMs: 120000, pollIntervalMs: 5000, ignoreEmailTimeBaseline: false, emailTimeBufferMs: 15000, receiveUrl: '', receiveMethod: 'GET', receiveHeaders: '{}', receiveBody: '{}', messagesPath: 'messages', codePath: '', lookupMode: 'address', mailLimit: 20, fetchDetails: true, detailLimit: 5, deleteAfterRead: false, emailVariableName: 'emailAddress', codeVariableName: 'emailCode' },
-  'random-generator': { disableBlock: false, description: '', generatorType: 'random-words', variableName: 'generatedValue', capitalizeWords: true, includeNumbers: true, wordNumberLength: 4, wordCount: 6, wordSeparator: '-', length: 16, includeUppercase: true, includeLowercase: true, includeDigits: true, includeSpecial: false, specialCharacters: '!@#$%^&*', minDigits: 1, minSpecial: 0, avoidAmbiguous: false },
+  'random-generator': { disableBlock: false, description: '', outputs: [defaultRandomGeneratorOutput], generatorType: 'random-words', variableName: 'generatedValue', capitalizeWords: true, includeNumbers: true, wordNumberLength: 4, wordCount: 6, wordSeparator: '-', length: 16, includeUppercase: true, includeLowercase: true, includeDigits: true, includeSpecial: false, specialCharacters: '!@#$%^&*', minDigits: 1, minSpecial: 0, avoidAmbiguous: false },
   'wait-connections': { disableBlock: false, description: '', timeout: 10000, specificFlow: false, flowBlockId: '' },
   notification: { disableBlock: false, description: '', message: '', iconUrl: '', imageUrl: '', title: 'Hello world!' },
   note: { disableBlock: false, note: '', drawing: false, width: 280, height: 168, color: 'white', fontSize: 'regular' },
@@ -2015,7 +2019,7 @@ const automaBlockDefaults: Record<string, WorkflowNodeConfig> = {
   'element-scroll': { disableBlock: false, description: '', scrollTarget: 'page', scrollStrategy: 'single', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, scrollY: 800, scrollX: 0, incX: false, incY: false, smooth: false, scrollIntoView: false, continuousScroll: false, scrollTimeout: 0, scrollWait: 500, maxIdleScrolls: 2, maxScrollSteps: 1000 },
   link: { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, disableMultiple: true, openInNewTab: false },
   'attribute-value': { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, attributeValue: '', attributeName: '', assignVariable: false, variableName: '', dataColumn: '', saveData: true, action: 'get', addExtraRow: false, extraRowValue: '', extraRowDataColumn: '' },
-  forms: { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, selected: true, clearValue: true, getValue: false, saveData: false, dataColumn: '', selectOptionBy: 'value', optionPosition: '1', assignVariable: false, variableName: '', type: 'text-field', value: '', valueSource: 'text', valueVariableName: '', emailSessionKey: '', splitValueAcrossElements: false, delay: 0, events: [] },
+  forms: { disableBlock: false, description: '', waitForSelector: false, waitSelectorTimeout: 5000, markEl: false, multiple: false, delay: 0, formFields: [defaultFormField], events: [] },
   'javascript-code': { disableBlock: false, description: '', timeout: 20000, context: 'website', code: 'console.log("Hello world!");\nautomaNextBlock()', preloadScripts: [], everyNewTab: false, runBeforeLoad: false },
   'trigger-event': { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: 'html', markEl: false, multiple: false, eventName: '', eventType: '', eventParams: { bubbles: true, cancelable: false } },
   'switch-to': { disableBlock: false, findBy: 'cssSelector', selector: '', windowType: 'main-window' },
@@ -2052,7 +2056,7 @@ const blockTemplates: BlockTemplate[] = [
   defineBlock('block-package', '节点包', '通用', Package, '引用包页面保存的节点包或模块组', { packageId: '' }),
   defineBlock('clipboard', '剪切板', '通用', ClipboardIcon, '读取或写入剪切板文本', { action: 'get', text: '' }),
   defineBlock('email', '邮箱', '通用', Mail, '生成邮箱或等待验证码，并输出给后续表单节点使用', { mode: 'generate', provider: 'outlook-pool' }),
-  defineBlock('random-generator', '随机生成器', '通用', Sparkles, '生成随机单词、密码短语或随机密码并输出变量', { generatorType: 'random-words', variableName: 'generatedValue' }),
+  defineBlock('random-generator', '随机生成器', '通用', Sparkles, '一次生成多个随机单词、密码短语或随机密码并输出变量', { outputs: [defaultRandomGeneratorOutput] }),
   defineBlock('wait-connections', '等待连接', '通用', ArrowLeftRight, '等待所有连接到达后继续', { timeout: '10000', specificFlow: 'false' }),
   defineBlock('notification', '通知', '通用', Bell, '显示系统通知', { title: 'Hello world!', message: '' }),
   defineBlock('note', '注释', '通用', MessageSquare, '在画布上记录说明', { note: '', color: 'white' }),
@@ -2080,7 +2084,7 @@ const blockTemplates: BlockTemplate[] = [
   defineBlock('element-scroll', '滚动元素', 'Web 点击互动', ScrollText, '滚动指定元素或整个页面', { scrollTarget: 'page', scrollStrategy: 'single', selector: '', scrollY: '800', scrollX: '0', continuousScroll: 'false', scrollTimeout: '0', scrollWait: '500', maxIdleScrolls: '2', maxScrollSteps: '1000' }),
   defineBlock('link', '链接', 'Web 点击互动', Link2, '打开链接元素', { selector: '', openInNewTab: 'false' }),
   defineBlock('attribute-value', '属性值', 'Web 点击互动', Braces, '读取或设置元素属性', { selector: '', attributeName: '', action: 'get' }),
-  defineBlock('forms', '表单', 'Web 点击互动', Keyboard, '输入、选择、勾选或读取表单', { selector: '', value: '', type: 'text-field' }),
+  defineBlock('forms', '表单', 'Web 点击互动', Keyboard, '批量输入、选择、勾选或读取表单控件', { formFields: [defaultFormField] }),
   defineBlock('javascript-code', 'JavaScript 代码', 'Web 点击互动', Code2, '在网页或后台执行 JS', { context: 'website', code: 'console.log("Hello world!");' }),
   defineBlock('trigger-event', '触发器事件', 'Web 点击互动', Sparkles, '触发鼠标、键盘、输入等事件', { selector: 'html', eventName: '' }),
   defineBlock('switch-to', '切换框架', 'Web 点击互动', Blocks, '在主页面和 iframe 之间切换', { selector: '', target: 'iframe' }),
@@ -8835,6 +8839,41 @@ function editorConfigForNode(node: WorkflowNode, definition?: WorkflowDefinition
   if (node.type === 'reset-browser-data') {
     config.resetMode = isResetBrowserDataEntryNode(node, definition) ? 'before-browser' : 'cookies-only'
   }
+  if (node.type === 'random-generator') {
+    const hasExplicitOutputs = Object.prototype.hasOwnProperty.call(node.config, 'outputs') && Array.isArray(node.config.outputs)
+    if (!hasExplicitOutputs) {
+      config.outputs = [{ ...defaultRandomGeneratorOutput, ...node.config }]
+    }
+    for (const key of ['generatorType', 'variableName', 'capitalizeWords', 'includeNumbers', 'wordNumberLength', 'wordCount', 'wordSeparator', 'length', 'includeUppercase', 'includeLowercase', 'includeDigits', 'includeSpecial', 'specialCharacters', 'minDigits', 'minSpecial', 'avoidAmbiguous']) {
+      delete config[key]
+    }
+  }
+  if (node.type === 'forms') {
+    const hasExplicitFields = Object.prototype.hasOwnProperty.call(node.config, 'formFields') && Array.isArray(node.config.formFields)
+    if (!hasExplicitFields) {
+      config.formFields = [{
+        ...defaultFormField,
+        id: 'form-field-1',
+        label: stringFromUnknown(node.config.label) || '表单控件 1',
+        selector: stringFromUnknown(node.config.selector),
+        findBy: selectorCandidateKind(stringFromUnknown(node.config.findBy) || 'cssSelector'),
+        type: selectorFormControlTypeFromConfig(node.config.type),
+        valueSource: stringFromUnknown(node.config.valueSource) || 'text',
+        value: stringFromUnknown(node.config.value),
+        valueVariableName: stringFromUnknown(node.config.valueVariableName),
+        emailSessionKey: stringFromUnknown(node.config.emailSessionKey),
+        selected: node.config.selected === undefined ? true : configToBool(node.config.selected),
+        clearValue: node.config.clearValue === undefined ? true : configToBool(node.config.clearValue),
+        splitValueAcrossElements: configToBool(node.config.splitValueAcrossElements),
+        selectOptionBy: normalizeFormSelectOptionBy(node.config.selectOptionBy),
+        optionPosition: stringFromUnknown(node.config.optionPosition) || '1',
+        variableName: stringFromUnknown(node.config.variableName),
+      }]
+    }
+    for (const key of ['selector', 'findBy', 'type', 'getValue', 'valueSource', 'value', 'valueVariableName', 'emailSessionKey', 'selected', 'clearValue', 'splitValueAcrossElements', 'selectOptionBy', 'optionPosition', 'variableName', 'saveData', 'assignVariable', 'dataColumn']) {
+      delete config[key]
+    }
+  }
   return config
 }
 
@@ -8966,7 +9005,7 @@ function ConfigFieldView({
 }) {
   const kind = field.kind || inferConfigFieldKind(field.key, value)
   const error = validateConfigField(field, value)
-  const className = field.span === 'full' || ['parameters', 'json', 'object-list', 'string-list', 'code', 'condition-builder', 'selector-action', 'file-list', 'insert-data-list', 'folder-path', 'dynamic-capture', 'detail-merge', 'data-mapping-list', 'export-field-mappings', 'export-field-order', 'export-preview', 'email-address-mode'].includes(kind)
+  const className = field.span === 'full' || ['parameters', 'json', 'object-list', 'random-generator-list', 'form-control-list', 'string-list', 'code', 'condition-builder', 'selector-action', 'file-list', 'insert-data-list', 'folder-path', 'dynamic-capture', 'detail-merge', 'data-mapping-list', 'export-field-mappings', 'export-field-order', 'export-preview', 'email-address-mode'].includes(kind)
     ? 'md:col-span-2'
     : undefined
 
@@ -9305,6 +9344,14 @@ function renderConfigControl({
     )
   }
 
+  if (kind === 'random-generator-list') {
+    return <RandomGeneratorOutputsField value={value} editorContext={editorContext} onChange={next => onChange(field.key, next)} />
+  }
+
+  if (kind === 'form-control-list') {
+    return <FormControlListField value={value} editorContext={editorContext} onChange={next => onChange(field.key, next)} />
+  }
+
   return (
     <div className="space-y-2">
       <Input
@@ -9319,6 +9366,286 @@ function renderConfigControl({
           onInsert={token => onChange(field.key, appendTemplateToken(configToText(value), token))}
         />
       ) : null}
+    </div>
+  )
+}
+
+function RandomGeneratorOutputsField({
+  value,
+  editorContext: _editorContext,
+  onChange,
+}: {
+  value: unknown
+  editorContext: ConfigEditorContext
+  onChange: (value: WorkflowNodeConfig[]) => void
+}) {
+  const rows = configArray<unknown>(value).map(item => isPlainObject(item) ? { ...defaultRandomGeneratorOutput, ...item } : { ...defaultRandomGeneratorOutput })
+
+  function updateRow(index: number, key: string, nextValue: unknown) {
+    onChange(rows.map((row, rowIndex) => rowIndex === index ? { ...row, [key]: nextValue } : row))
+  }
+
+  function deleteRow(index: number) {
+    onChange(rows.filter((_, rowIndex) => rowIndex !== index))
+  }
+
+  function addRow() {
+    const usedNames = new Set(rows.map(row => configToText(row.variableName).trim()).filter(Boolean))
+    let variableName = `generatedValue${rows.length + 1}`
+    let suffix = rows.length + 1
+    while (usedNames.has(variableName)) {
+      suffix += 1
+      variableName = `generatedValue${suffix}`
+    }
+    onChange([...rows, { ...defaultRandomGeneratorOutput, variableName }])
+  }
+
+  return (
+    <div className="space-y-2">
+      {rows.length === 0 ? (
+        <div className="rounded-lg border border-dashed border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-3 py-4 text-center text-xs text-[var(--color-text-muted)]">
+          暂无输出变量，请添加一项生成规则。
+        </div>
+      ) : rows.map((row, index) => (
+        <div key={index} className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <div className="text-sm font-semibold text-[var(--color-text-primary)]">输出 {index + 1}</div>
+            <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => deleteRow(index)}>
+              <Trash2 className="h-3.5 w-3.5" />
+              删除
+            </Button>
+          </div>
+          <div className="grid gap-3 md:grid-cols-2">
+            <FormItem label="输出变量名" required hint="后续节点使用 {{variables.变量名}}">
+              <Input value={configToText(row.variableName)} placeholder="例如 username" onChange={event => updateRow(index, 'variableName', event.target.value)} />
+            </FormItem>
+            <FormItem label="生成类型">
+              <Select value={configToText(row.generatorType || 'random-words')} onChange={event => updateRow(index, 'generatorType', event.target.value)} options={displayOptions(generatorTypeOptions)} />
+            </FormItem>
+          </div>
+          <div className="mt-3 rounded-lg bg-[var(--color-bg-secondary)] p-3">
+            <RandomGeneratorOutputRules row={row} onChange={(key, nextValue) => updateRow(index, key, nextValue)} />
+          </div>
+        </div>
+      ))}
+      <Button size="sm" variant="secondary" onClick={addRow}>
+        <Plus className="h-3.5 w-3.5" />
+        添加输出变量
+      </Button>
+    </div>
+  )
+}
+
+function RandomGeneratorOutputRules({
+  row,
+  onChange,
+}: {
+  row: WorkflowNodeConfig
+  onChange: (key: string, value: unknown) => void
+}) {
+  const generatorType = configToText(row.generatorType || 'random-words')
+  const booleanField = (key: string, label: string, hint?: string) => (
+    <FormItem label={label} hint={hint}>
+      <Select value={configToBool(row[key]) ? 'true' : 'false'} onChange={event => onChange(key, event.target.value === 'true')} options={booleanOptions} />
+    </FormItem>
+  )
+  const numberField = (key: string, label: string, min?: number, max?: number) => (
+    <FormItem label={label}>
+      <Input type="number" min={min} max={max} value={configToText(row[key])} onChange={event => onChange(key, Number(event.target.value))} />
+    </FormItem>
+  )
+
+  if (generatorType === 'password-phrase') {
+    return (
+      <div className="grid gap-3 md:grid-cols-2">
+        {numberField('wordCount', '单词个数', 3, 20)}
+        <FormItem label="单词分隔符">
+          <Input value={configToText(row.wordSeparator)} placeholder="-" onChange={event => onChange('wordSeparator', event.target.value)} />
+        </FormItem>
+        {booleanField('capitalizeWords', '首字母大写')}
+        {booleanField('includeNumbers', '包含数字')}
+        {configToBool(row.includeNumbers) ? numberField('wordNumberLength', '数字长度', 1, 8) : null}
+      </div>
+    )
+  }
+
+  if (generatorType === 'password') {
+    return (
+      <div className="grid gap-3 md:grid-cols-2">
+        {numberField('length', '密码长度', 5, 128)}
+        {booleanField('includeUppercase', '包含大写字母 A-Z')}
+        {booleanField('includeLowercase', '包含小写字母 a-z')}
+        {booleanField('includeDigits', '包含阿拉伯数字 0-9')}
+        {booleanField('includeSpecial', '包含特殊符号')}
+        {configToBool(row.includeSpecial) ? (
+          <FormItem label="特殊符号集合">
+            <Input value={configToText(row.specialCharacters)} placeholder="!@#$%^&*" onChange={event => onChange('specialCharacters', event.target.value)} />
+          </FormItem>
+        ) : null}
+        {configToBool(row.includeDigits) ? numberField('minDigits', '数字最少个数', 0, 128) : null}
+        {configToBool(row.includeSpecial) ? numberField('minSpecial', '符号最少个数', 0, 128) : null}
+        {booleanField('avoidAmbiguous', '避免易混淆字符', '排除 0、1、I、l、O 等字符')}
+      </div>
+    )
+  }
+
+  return (
+    <div className="grid gap-3 md:grid-cols-2">
+      {booleanField('capitalizeWords', '首字母大写')}
+      {booleanField('includeNumbers', '包含数字')}
+      {configToBool(row.includeNumbers) ? numberField('wordNumberLength', '数字长度', 1, 8) : null}
+    </div>
+  )
+}
+
+function FormControlListField({
+  value,
+  editorContext,
+  onChange,
+}: {
+  value: unknown
+  editorContext: ConfigEditorContext
+  onChange: (value: WorkflowNodeConfig[]) => void
+}) {
+  const rows = configArray<unknown>(value).map(item => isPlainObject(item) ? { ...defaultFormField, ...item } : { ...defaultFormField })
+
+  function updateRow(index: number, key: string, nextValue: unknown) {
+    onChange(rows.map((row, rowIndex) => rowIndex === index ? { ...row, [key]: nextValue } : row))
+  }
+
+  function deleteRow(index: number) {
+    onChange(rows.filter((_, rowIndex) => rowIndex !== index))
+  }
+
+  function addRow() {
+    const usedIds = new Set(rows.map(row => configToText(row.id)).filter(Boolean))
+    let id = makeShortID('form-field')
+    while (usedIds.has(id)) id = makeShortID('form-field')
+    onChange([...rows, { ...defaultFormField, id, label: `表单控件 ${rows.length + 1}`, selector: '', variableName: '' }])
+  }
+
+  return (
+    <div className="space-y-3">
+      {rows.length === 0 ? (
+        <div className="rounded-lg border border-dashed border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-3 py-4 text-center text-xs text-[var(--color-text-muted)]">
+          暂无表单控件，请从右侧元素选择器点击“列表拾取”自动识别，或添加一项后手动填写选择器。
+        </div>
+      ) : rows.map((row, index) => {
+        const type = selectorFormControlTypeFromConfig(row.type)
+        const source = stringFromUnknown(row.valueSource) || 'text'
+        return (
+          <div key={configToText(row.id) || index} className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <Badge variant="info">控件 {index + 1}</Badge>
+                <span className="truncate text-sm font-semibold text-[var(--color-text-primary)]" title={configToText(row.label)}>{configToText(row.label) || '未命名控件'}</span>
+              </div>
+              <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => deleteRow(index)} title="删除此控件">
+                <Trash2 className="h-3.5 w-3.5" />
+                删除
+              </Button>
+            </div>
+            <div className="grid gap-3 md:grid-cols-2">
+              <FormItem label="控件名称">
+                <Input value={configToText(row.label)} placeholder="例如 First name" onChange={event => updateRow(index, 'label', event.target.value)} />
+              </FormItem>
+              <FormItem label="控件类型">
+                <Select value={type} onChange={event => updateRow(index, 'type', event.target.value)} options={formControlTypeOptions} />
+              </FormItem>
+            </div>
+            <div className="mt-3 grid gap-3 md:grid-cols-[minmax(0,1fr)_130px]">
+              <FormItem label="选择器" required hint="列表拾取会自动写入；也可以手动调整为更稳定的 CSS/XPath。">
+                <Input value={configToText(row.selector)} placeholder="CSS Selector" onChange={event => updateRow(index, 'selector', event.target.value)} />
+              </FormItem>
+              <FormItem label="查找方式">
+                <Select value={selectorCandidateKind(configToText(row.findBy))} onChange={event => updateRow(index, 'findBy', event.target.value)} options={selectorFindOptions} />
+              </FormItem>
+            </div>
+            <div className="mt-3 grid gap-3 md:grid-cols-2">
+              <FormItem label="输入值来源">
+                <Select value={source} onChange={event => updateRow(index, 'valueSource', event.target.value)} options={formValueSourceOptions} />
+              </FormItem>
+              <FormItem label="输出变量名（读取动作可用）">
+                <Input value={configToText(row.variableName)} placeholder="可留空" onChange={event => updateRow(index, 'variableName', event.target.value)} />
+              </FormItem>
+            </div>
+            {type === 'checkbox' || type === 'radio' ? (
+              <div className="mt-3 grid gap-3 md:grid-cols-2">
+                <FormItem label="目标状态">
+                  <Select value={configToBool(row.selected) ? 'true' : 'false'} onChange={event => updateRow(index, 'selected', event.target.value === 'true')} options={booleanOptions} />
+                </FormItem>
+                <FormItem label="读取当前状态">
+                  <Select value={configToBool(row.getValue) ? 'true' : 'false'} onChange={event => updateRow(index, 'getValue', event.target.value === 'true')} options={booleanOptions} />
+                </FormItem>
+              </div>
+            ) : (
+              <div className="mt-3 space-y-3">
+                {source === 'variable' ? (
+                  <FormItem label="来源变量名" required>
+                    <Input value={configToText(row.valueVariableName)} placeholder="例如 generatedValue" onChange={event => updateRow(index, 'valueVariableName', event.target.value)} />
+                  </FormItem>
+                ) : source === 'email-address' || source === 'email-code' ? (
+                  <FormItem label="邮箱会话 Key">
+                    <Input value={configToText(row.emailSessionKey)} placeholder="留空使用当前流程最近邮箱会话" onChange={event => updateRow(index, 'emailSessionKey', event.target.value)} />
+                  </FormItem>
+                ) : (
+                  <FormItem label={type === 'select' ? '选择值' : '输入值'}>
+                    <Textarea
+                      rows={2}
+                      value={configToText(row.value)}
+                      placeholder={type === 'select' ? '按下方选择方式匹配 value 或文本' : '支持变量模板，例如 {{variables.emailAddress}}'}
+                      onChange={event => updateRow(index, 'value', event.target.value)}
+                      onDragOver={event => event.preventDefault()}
+                      onDrop={event => {
+                        event.preventDefault()
+                        const token = event.dataTransfer.getData('text/plain')
+                        if (token) updateRow(index, 'value', appendTemplateToken(configToText(row.value), token))
+                      }}
+                    />
+                    <TemplateTokenChips tokens={editorContext.templateTokens} onInsert={token => updateRow(index, 'value', appendTemplateToken(configToText(row.value), token))} />
+                  </FormItem>
+                )}
+                {type === 'select' ? (
+                  <div className="grid gap-3 md:grid-cols-2">
+                    <FormItem label="下拉选择方式">
+                      <Select value={normalizeFormSelectOptionBy(row.selectOptionBy)} onChange={event => updateRow(index, 'selectOptionBy', normalizeFormSelectOptionBy(event.target.value))} options={[
+                        { value: 'value', label: '按 value' },
+                        { value: 'text', label: '按文本' },
+                        { value: 'first', label: '第一个选项' },
+                        { value: 'last', label: '最后一个选项' },
+                        { value: 'position', label: '按位置' },
+                      ]} />
+                    </FormItem>
+                    {normalizeFormSelectOptionBy(row.selectOptionBy) === 'position' ? (
+                      <FormItem label="选项位置">
+                        <Input value={configToText(row.optionPosition || '1')} onChange={event => updateRow(index, 'optionPosition', event.target.value)} />
+                      </FormItem>
+                    ) : null}
+                  </div>
+                ) : null}
+                <div className="grid gap-3 md:grid-cols-2">
+                  <FormItem label="输入前清空">
+                    <Select value={configToBool(row.clearValue) ? 'true' : 'false'} onChange={event => updateRow(index, 'clearValue', event.target.value === 'true')} options={booleanOptions} />
+                  </FormItem>
+                  <FormItem label="逐字符填入多个输入框">
+                    <Select value={configToBool(row.splitValueAcrossElements) ? 'true' : 'false'} onChange={event => updateRow(index, 'splitValueAcrossElements', event.target.value === 'true')} options={booleanOptions} />
+                  </FormItem>
+                </div>
+              </div>
+            )}
+          </div>
+        )
+      })}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="sm" variant="secondary" onClick={addRow}>
+          <Plus className="h-3.5 w-3.5" />
+          添加表单控件
+        </Button>
+        <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => onChange([])} disabled={rows.length === 0}>
+          <Trash2 className="h-3.5 w-3.5" />
+          清空全部控件
+        </Button>
+      </div>
     </div>
   )
 }
@@ -9926,13 +10253,15 @@ function TemplateTokenChips({
   if (tokens.length === 0) return null
   return (
     <div className="flex max-h-20 flex-wrap items-center gap-1 overflow-auto rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-2 py-1.5">
-      <span className="mr-1 text-[11px] text-[var(--color-text-muted)]">运行模板</span>
+      <span className="mr-1 text-[11px] text-[var(--color-text-muted)]">运行模板（点击插入 / 拖动到输入值）</span>
       {tokens.slice(0, 14).map(token => (
         <button
           key={token.value}
           type="button"
+          draggable
           className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-2 py-1 font-mono text-[11px] text-[var(--color-text-secondary)] transition-colors hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
           title={token.label}
+          onDragStart={event => event.dataTransfer.setData('text/plain', token.value)}
           onClick={() => onInsert(token.value)}
         >
           {token.value}
@@ -16508,6 +16837,8 @@ function ElementSelectorPanel({
               ? [{ relativeSelector: stringFromUnknown(selectedNode.config.targetSelector) || 'a[href], button, [role="button"]' }]
               : listCapture.fields.map(field => ({ relativeSelector: field.relativeSelector })),
           })
+        : mode === 'list-root' && selectedNode?.type === 'forms'
+          ? JSON.stringify({ purpose: 'form-controls' })
         : ''
       const info = await startRpaElementSelector(currentSession.profileId, mode, selectorContext)
       onSelectorStateChange({ session: info, result: null })
@@ -16575,7 +16906,9 @@ function ElementSelectorPanel({
       }))
       if (usableResult) {
         const listMode = stringFromUnknown(nextResult.listData?.mode)
-        if (listMode === 'list-root') {
+        if (listMode === 'form-controls' && selectedNode?.type === 'forms') {
+          applyFormsControlListToNode(arrayFromUnknown(nextResult.listData?.formControls), nextResult)
+        } else if (listMode === 'list-root') {
           const itemSelector = stringFromUnknown(nextResult.listData?.itemSelector) || nextResult.cssSelector
           if (selectedNode?.type === 'event-click') {
             applyClickListItemToNode(itemSelector, 'cssSelector', nextResult, `已识别 ${numberFromUnknown(nextResult.listData?.itemCount, 0)} 条列表项，并写入点击元素的列表项选择器`)
@@ -16813,6 +17146,86 @@ function ElementSelectorPanel({
     toast.success(`已回填 ${normalizedValues.length} 个属性内容到「${selectedNode.label || blockTemplateFor(selectedNode.type).label}」`)
   }
 
+  function formFieldListFromNode(node: WorkflowNode): WorkflowNodeConfig[] {
+    const explicit = configArray<unknown>(node.config.formFields)
+    if (explicit.length > 0) {
+      return explicit.map(item => isPlainObject(item) ? { ...defaultFormField, ...item } : { ...defaultFormField })
+    }
+    if (!stringFromUnknown(node.config.selector).trim()) return []
+    return [{
+      ...defaultFormField,
+      selector: stringFromUnknown(node.config.selector),
+      findBy: selectorCandidateKind(stringFromUnknown(node.config.findBy) || 'cssSelector'),
+      type: selectorFormControlTypeFromConfig(node.config.type),
+      valueSource: stringFromUnknown(node.config.valueSource) || 'text',
+      value: stringFromUnknown(node.config.value),
+      valueVariableName: stringFromUnknown(node.config.valueVariableName),
+      emailSessionKey: stringFromUnknown(node.config.emailSessionKey),
+      selected: node.config.selected === undefined ? true : configToBool(node.config.selected),
+      clearValue: node.config.clearValue === undefined ? true : configToBool(node.config.clearValue),
+      splitValueAcrossElements: configToBool(node.config.splitValueAcrossElements),
+      selectOptionBy: normalizeFormSelectOptionBy(node.config.selectOptionBy),
+      optionPosition: stringFromUnknown(node.config.optionPosition) || '1',
+      variableName: stringFromUnknown(node.config.variableName),
+    }]
+  }
+
+  function mergeFormFields(fields: WorkflowNodeConfig[]) {
+    onDefinitionChange(current => ({
+      ...current,
+      nodes: current.nodes.map(node => node.id === selectedNode?.id ? {
+        ...node,
+        config: {
+          ...node.config,
+          formFields: fields,
+          selector: stringFromUnknown(fields[fields.length - 1]?.selector),
+          findBy: selectorCandidateKind(stringFromUnknown(fields[fields.length - 1]?.findBy) || 'cssSelector'),
+        },
+      } : node),
+    }))
+  }
+
+  function formFieldFromDetectedControl(control: Record<string, unknown>, index: number): WorkflowNodeConfig | null {
+    const selector = stringFromUnknown(control.selector).trim()
+    if (!selector) return null
+    const type = selectorFormControlTypeFromConfig(control.suggestedType || control.controlType || control.type)
+    const label = firstNonEmptyText(control.labelText, control.name, control.placeholder, control.text, `${type === 'select' ? '下拉框' : type === 'checkbox' ? '复选框' : type === 'radio' ? '单选框' : '输入框'} ${index + 1}`)
+    const currentValue = control.currentValue
+    const selectedOption = arrayFromUnknown(control.options).map(item => recordFromUnknown(item)).find(item => configToBool(item.selected))
+    return {
+      ...defaultFormField,
+      id: stringFromUnknown(control.id) || makeShortID('form-field'),
+      label,
+      selector,
+      findBy: selectorCandidateKind(stringFromUnknown(control.findBy) || 'cssSelector'),
+      type,
+      formPreview: cloneConfig(control),
+      value: type === 'select' ? stringFromUnknown(selectedOption?.value || selectedOption?.text) : (typeof currentValue === 'string' ? currentValue : ''),
+      selected: type === 'checkbox' || type === 'radio' ? configToBool(control.checked) : true,
+      optionPosition: '1',
+    }
+  }
+
+  function applyFormsControlListToNode(controls: unknown[], sourceResult: ProtoRpaElementSelectorResult) {
+    if (!selectedNode || selectedNode.type !== 'forms') return
+    const detected = controls.map((item, index) => formFieldFromDetectedControl(recordFromUnknown(item), index)).filter((item): item is WorkflowNodeConfig => Boolean(item))
+    if (detected.length === 0) {
+      toast.warning('没有识别到可配置的表单控件，请在表单容器或控件集合上重新列表拾取')
+      return
+    }
+    const current = formFieldListFromNode(selectedNode)
+    const next = [...current]
+    detected.forEach(field => {
+      const selector = stringFromUnknown(field.selector)
+      const existingIndex = next.findIndex(item => stringFromUnknown(item.selector) === selector)
+      if (existingIndex >= 0) next[existingIndex] = { ...next[existingIndex], ...field, id: next[existingIndex].id || field.id }
+      else next.push(field)
+    })
+    mergeFormFields(next)
+    onSelectorStateChange({ result: sourceResult })
+    toast.success(`已识别 ${detected.length} 个表单控件，可在字段列表中分别配置输入值`)
+  }
+
   async function applyFormsToNode(formPatch: WorkflowNodeConfig) {
     if (!selectedNode || selectedNode.type !== 'forms') {
       toast.warning('请先选择一个「表单」节点')
@@ -16837,11 +17250,15 @@ function ElementSelectorPanel({
     )
     const normalizedSelectBy = normalizeFormSelectOptionBy(formPatch.selectOptionBy ?? selectedNode.config.selectOptionBy)
     const dataColumn = stringFromUnknown(selectedNode.config.dataColumn) || selectorFormDefaultDataColumn(currentResult)
-    const nextPatch: WorkflowNodeConfig = {
+    const fieldType = selectorFormControlTypeFromConfig(formPatch.type) || inferredType
+    const nextField: WorkflowNodeConfig = {
+      ...defaultFormField,
       ...formPatch,
+      id: makeShortID('form-field'),
+      label: firstNonEmptyText(formPreview.labelText, formPreview.name, formPreview.placeholder, fieldType === 'select' ? '下拉框' : fieldType === 'checkbox' ? '复选框' : fieldType === 'radio' ? '单选框' : '输入框'),
       selector: selectorValue,
       findBy: kind,
-      type: selectorFormControlTypeFromConfig(formPatch.type) || inferredType,
+      type: fieldType,
       getValue: action === 'get',
       waitForSelector: true,
       waitSelectorTimeout: numberFromUnknown(selectedNode.config.waitSelectorTimeout, 5000) || 5000,
@@ -16853,31 +17270,25 @@ function ElementSelectorPanel({
       selectorCoordinateSpace: currentResult.coordinateSpace || '',
       selectorStabilityScore: currentResult.stabilityScore || 0,
     }
-    delete nextPatch.formAction
+    delete nextField.formAction
     if (action === 'get') {
-      nextPatch.saveData = configToBool(selectedNode.config.saveData) || !configToBool(selectedNode.config.assignVariable)
-      nextPatch.dataColumn = dataColumn
+      nextField.saveData = true
+      nextField.dataColumn = dataColumn
     } else {
-      nextPatch.selectOptionBy = normalizedSelectBy
-      if (selectorFormControlTypeFromConfig(nextPatch.type) !== 'select') {
-        nextPatch.optionPosition = selectedNode.config.optionPosition || '1'
+      nextField.selectOptionBy = normalizedSelectBy
+      if (selectorFormControlTypeFromConfig(nextField.type) !== 'select') {
+        nextField.optionPosition = selectedNode.config.optionPosition || '1'
       }
     }
-    if ((currentResult.framePath || []).length > 0) nextPatch.framePath = cloneConfig(currentResult.framePath)
-    if ((currentResult.shadowPath || []).length > 0) nextPatch.shadowPath = cloneConfig(currentResult.shadowPath)
-    if (Object.keys(currentResult.selectorAction || {}).length > 0) nextPatch.selectorAction = cloneConfig(currentResult.selectorAction)
-
-    onDefinitionChange(current => ({
-      ...current,
-      nodes: current.nodes.map(node => node.id === selectedNode.id ? {
-        ...node,
-        config: {
-          ...node.config,
-          ...nextPatch,
-        },
-      } : node),
-    }))
-    toast.success(action === 'get' ? '已回填表单读取配置' : '已回填表单写入配置')
+    if ((currentResult.framePath || []).length > 0) nextField.framePath = cloneConfig(currentResult.framePath)
+    if ((currentResult.shadowPath || []).length > 0) nextField.shadowPath = cloneConfig(currentResult.shadowPath)
+    if (Object.keys(currentResult.selectorAction || {}).length > 0) nextField.selectorAction = cloneConfig(currentResult.selectorAction)
+    const current = formFieldListFromNode(selectedNode)
+    const existingIndex = current.findIndex(item => stringFromUnknown(item.selector) === selectorValue)
+    if (existingIndex >= 0) current[existingIndex] = { ...current[existingIndex], ...nextField, id: current[existingIndex].id || nextField.id }
+    else current.push(nextField)
+    mergeFormFields(current)
+    toast.success(action === 'get' ? '已追加表单读取控件' : '已追加表单写入控件')
   }
 
   async function applyElementScrollToNode(scrollPatch: WorkflowNodeConfig) {
@@ -18056,6 +18467,8 @@ function ElementSelectorPanel({
             result={selectorResult}
             busy={busyAction !== null}
             onPickElement={() => void handleStartSelector('single')}
+            onPickList={() => void handleStartSelector('list-root')}
+            onApplyControlList={controls => selectorResult ? applyFormsControlListToNode(controls, selectorResult) : undefined}
             onApplyToNode={applyFormsToNode}
           />
         ) : selectedNode?.type === 'element-scroll' ? (
@@ -18742,12 +19155,16 @@ function SelectorFormsPanel({
   result,
   busy,
   onPickElement,
+  onPickList,
+  onApplyControlList,
   onApplyToNode,
 }: {
   selectedNode: WorkflowNode
   result: ProtoRpaElementSelectorResult | null
   busy: boolean
   onPickElement: () => void
+  onPickList: () => void
+  onApplyControlList: (controls: unknown[]) => void | Promise<void>
   onApplyToNode: (patch: WorkflowNodeConfig) => void | Promise<void>
 }) {
   const configuredPreview = recordFromUnknown(selectedNode.config.formPreview)
@@ -18775,6 +19192,12 @@ function SelectorFormsPanel({
     value: selectOptionBy === 'text' ? option.text || option.value : option.value,
     label: `${option.index}. ${option.text || option.value || '空选项'}${option.selected ? '（当前）' : ''}`,
   }))
+  const detectedControls = selectorFormControls(result)
+  const [selectedControlKeys, setSelectedControlKeys] = useState<string[]>([])
+
+  useEffect(() => {
+    setSelectedControlKeys(detectedControls.map((control, index) => selectorFormControlKey(control, index)))
+  }, [result?.cssSelector, result?.xpath, detectedControls.length])
 
   useEffect(() => {
     const nextType = selectorFormControlType(result, selectorFormControlTypeFromConfig(selectedNode.config.type))
@@ -18818,6 +19241,50 @@ function SelectorFormsPanel({
         </div>
       </div>
 
+      {detectedControls.length > 0 ? (
+        <div className="mt-4 rounded-lg border border-[var(--color-accent)]/40 bg-[var(--color-accent)]/5 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-sm font-semibold text-[var(--color-text-primary)]">已识别表单控件</div>
+              <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">列表拾取会自动识别输入框、下拉框、复选框和单选框；可逐行选择，也可一键全选后回填。</div>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button size="sm" variant="ghost" onClick={() => setSelectedControlKeys([])} disabled={selectedControlKeys.length === 0}>清空选择</Button>
+              <Button size="sm" variant="secondary" onClick={() => setSelectedControlKeys(detectedControls.map((control, index) => selectorFormControlKey(control, index)))} disabled={selectedControlKeys.length === detectedControls.length}>全选</Button>
+              <Badge variant="info">已选 {selectedControlKeys.length} / {detectedControls.length}</Badge>
+              <Button size="sm" variant="primary" onClick={() => void onApplyControlList(detectedControls.filter((control, index) => selectedControlKeys.includes(selectorFormControlKey(control, index))))} disabled={busy || selectedControlKeys.length === 0}>
+                <Save className="h-3.5 w-3.5" />
+                回填选中控件
+              </Button>
+            </div>
+          </div>
+          <div className="mt-3 grid gap-2 lg:grid-cols-2">
+            {detectedControls.map((control, index) => {
+              const key = selectorFormControlKey(control, index)
+              const checked = selectedControlKeys.includes(key)
+              const meta = recordFromUnknown(control)
+              const type = selectorFormControlTypeFromConfig(meta.suggestedType || meta.controlType || meta.type)
+              const label = firstNonEmptyText(meta.labelText, meta.name, meta.placeholder, meta.text, `控件 ${index + 1}`)
+              return (
+                <button key={key} type="button" className={["flex items-start gap-2 rounded-md border p-2 text-left transition-colors", checked ? 'border-[var(--color-accent)] bg-[var(--color-bg-surface)]' : 'border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] opacity-60'].join(' ')} onClick={() => setSelectedControlKeys(current => current.includes(key) ? current.filter(item => item !== key) : [...current, key])}>
+                  <span className={["mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border", checked ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-accent-foreground)]' : 'border-[var(--color-border-default)]'].join(' ')}>
+                    {checked ? <CheckCircle2 className="h-3 w-3" /> : null}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="flex flex-wrap items-center gap-1.5">
+                      <span className="truncate text-xs font-medium text-[var(--color-text-primary)]">{label}</span>
+                      <Badge size="sm" variant="default">{type === 'select' ? '下拉框' : type === 'checkbox' ? '复选框' : type === 'radio' ? '单选框' : '输入框'}</Badge>
+                    </span>
+                    <code className="mt-1 block truncate text-[11px] text-[var(--color-text-muted)]" title={stringFromUnknown(meta.selector)}>{stringFromUnknown(meta.selector) || '-'}</code>
+                    <span className="mt-1 block truncate text-[11px] text-[var(--color-text-muted)]">当前值：{String(meta.currentValue ?? meta.text ?? '-')}</span>
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      ) : null}
+
       <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
         <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
           <div>
@@ -18827,7 +19294,11 @@ function SelectorFormsPanel({
           <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" variant="secondary" onClick={onPickElement} disabled={busy}>
               <MousePointer2 className="h-3.5 w-3.5" />
-              拾取表单控件
+              开始拾取
+            </Button>
+            <Button size="sm" variant="secondary" onClick={onPickList} disabled={busy}>
+              <Table2 className="h-3.5 w-3.5" />
+              列表拾取表单
             </Button>
             <Button size="sm" variant="primary" onClick={() => void onApplyToNode(applyPatch)} disabled={busy}>
               <Save className="h-3.5 w-3.5" />
@@ -18962,7 +19433,18 @@ function SelectorFormsPanel({
                 </FormItem>
               ) : (
                 <FormItem label="输入值">
-                  <Textarea rows={4} value={value} onChange={event => setValue(event.target.value)} placeholder="要写入表单的文本，支持变量表达式" />
+                  <Textarea
+                    rows={4}
+                    value={value}
+                    onChange={event => setValue(event.target.value)}
+                    placeholder="要写入表单的文本，支持变量表达式"
+                    onDragOver={event => event.preventDefault()}
+                    onDrop={event => {
+                      event.preventDefault()
+                      const token = event.dataTransfer.getData('text/plain')
+                      if (token) setValue(current => appendTemplateToken(current, token))
+                    }}
+                  />
                 </FormItem>
               )}
               <FormItem label="逐字符填入多个输入框">
@@ -22073,6 +22555,14 @@ function stringFromUnknown(value: unknown): string {
   return typeof value === 'string' ? value.trim() : ''
 }
 
+function firstNonEmptyText(...values: unknown[]): string {
+  for (const value of values) {
+    const text = stringFromUnknown(value)
+    if (text) return text
+  }
+  return ''
+}
+
 function selectorRepairCandidateFromStep(step: ProtoRpaDesignerStepLog): SelectorRepairCandidate | null {
   if (step.status !== 'failed' && !step.error) return null
   const output = recordFromUnknown(step.output)
@@ -22567,6 +23057,16 @@ function clickNodeListSelector(node: WorkflowNode | null): { selector: string; k
 function selectorFormMetadata(result: ProtoRpaElementSelectorResult | null): Record<string, unknown> {
   if (!result) return {}
   return recordFromUnknown(recordFromUnknown(result.listData).form)
+}
+
+function selectorFormControls(result: ProtoRpaElementSelectorResult | null): unknown[] {
+  if (!result) return []
+  return arrayFromUnknown(recordFromUnknown(result.listData).formControls)
+}
+
+function selectorFormControlKey(control: unknown, index: number): string {
+  const record = recordFromUnknown(control)
+  return `${stringFromUnknown(record.selector) || stringFromUnknown(record.xpath) || stringFromUnknown(record.relativeSelector)}:${index}`
 }
 
 function selectorFormMetaText(meta: Record<string, unknown>, key: string): string {
@@ -25426,6 +25926,10 @@ function createConfigEditorContext(
     addSetValue(variableNames, config.emailVariableName)
     addSetValue(variableNames, config.codeVariableName)
     addSetValue(variableNames, config.loopId)
+    configArray<unknown>(config.outputs).forEach(item => {
+      const row = recordFromUnknown(item)
+      addSetValue(variableNames, row.variableName || row.outputVariableName || row.name)
+    })
     addSetValue(dataColumns, config.dataColumn)
     addSetValue(dataColumns, config.extraRowDataColumn)
     configArray<unknown>(config.parameters).forEach(parameter => {
@@ -25518,6 +26022,20 @@ function runtimeVariableRenamesForConfigChange(node: WorkflowNode, key: string, 
     const from = effectiveRuntimeOutputVariableName(node.config[key], 'generatedValue')
     const to = effectiveRuntimeOutputVariableName(value, 'generatedValue')
     return from && to && from !== to ? [{ from, to }] : []
+  }
+  if (node.type === 'random-generator' && key === 'outputs') {
+    const previousRows = configArray<unknown>(node.config.outputs)
+    const nextRows = configArray<unknown>(value)
+    const renames: RuntimeVariableRename[] = []
+    nextRows.forEach((item, index) => {
+      const previous = recordFromUnknown(previousRows[index])
+      const next = recordFromUnknown(item)
+      const legacyName = index === 0 && previousRows.length === 0 ? node.config.variableName : ''
+      const from = effectiveRuntimeOutputVariableName(previous.variableName || previous.outputVariableName || previous.name || legacyName, '')
+      const to = effectiveRuntimeOutputVariableName(next.variableName || next.outputVariableName || next.name, '')
+      if (from && to && from !== to) renames.push({ from, to })
+    })
+    return renames
   }
   return []
 }

@@ -83,3 +83,45 @@ func TestRpaDesignerRandomGeneratorPasswordHonorsCharacterRules(t *testing.T) {
 		t.Fatalf("password variable was not exported: %#v", output)
 	}
 }
+
+func TestRpaDesignerRandomGeneratorOutputsMultipleIndependentVariables(t *testing.T) {
+	app := &App{}
+	output, err := app.rpaDesignerRunRandomGenerator(context.Background(), map[string]any{
+		"outputs": []map[string]any{
+			{"variableName": "accountName", "generatorType": "random-words", "capitalizeWords": true, "includeNumbers": false},
+			{"variableName": "passphrase", "generatorType": "password-phrase", "wordCount": 4, "wordSeparator": "_"},
+			{"variableName": "password", "generatorType": "password", "length": 24, "includeUppercase": true, "includeLowercase": true, "includeDigits": true, "includeSpecial": false, "minDigits": 2},
+		},
+	}, nil)
+	if err != nil {
+		t.Fatalf("generate multiple random outputs: %v", err)
+	}
+	if count := intFromAny(output["count"]); count != 3 {
+		t.Fatalf("expected three generated outputs, got %d", count)
+	}
+	for _, name := range []string{"accountName", "passphrase", "password"} {
+		value := stringFromAny(output["variable:"+name])
+		if value == "" {
+			t.Fatalf("expected generated value for %s, got %#v", name, output)
+		}
+	}
+	if len(strings.Split(stringFromAny(output["variable:passphrase"]), "_")) != 4 {
+		t.Fatalf("password phrase rule was not applied: %#v", output["variable:passphrase"])
+	}
+	if len([]rune(stringFromAny(output["variable:password"]))) != 24 {
+		t.Fatalf("password length rule was not applied: %#v", output["variable:password"])
+	}
+}
+
+func TestRpaDesignerRandomGeneratorRejectsDuplicateOutputVariables(t *testing.T) {
+	app := &App{}
+	_, err := app.rpaDesignerRunRandomGenerator(context.Background(), map[string]any{
+		"outputs": []map[string]any{
+			{"variableName": "same", "generatorType": "random-words"},
+			{"variableName": "same", "generatorType": "password"},
+		},
+	}, nil)
+	if err == nil || !strings.Contains(err.Error(), "变量名重复") {
+		t.Fatalf("expected duplicate output variable error, got %v", err)
+	}
+}

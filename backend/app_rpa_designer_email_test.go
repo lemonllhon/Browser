@@ -939,6 +939,45 @@ func TestRpaDesignerFormsExpressionAutoSplitsEmailCodeAcrossMultipleInputs(t *te
 	}
 }
 
+func TestRpaDesignerFormFieldConfigsKeepOnlyRunnableControls(t *testing.T) {
+	fields := rpaDesignerFormFieldConfigs([]any{
+		map[string]any{"id": "first", "selector": "input[name=first]", "type": "text-field", "value": "Ada"},
+		map[string]any{"id": "missing-selector", "type": "select"},
+		map[string]any{"id": "country", "selector": "select[name=country]", "type": "select", "valueSource": "variable", "valueVariableName": "country"},
+	})
+	if len(fields) != 2 {
+		t.Fatalf("expected two runnable form fields, got %d: %#v", len(fields), fields)
+	}
+	if got := stringFromAny(fields[1]["valueVariableName"]); got != "country" {
+		t.Fatalf("expected per-field variable binding to be preserved, got %q", got)
+	}
+}
+
+func TestRpaDesignerFormsRejectEmptyFormFieldList(t *testing.T) {
+	app := &App{}
+	_, err := app.rpaDesignerRunForms(context.Background(), &rpaDesignerTargetSession{}, map[string]any{
+		"formFields": []any{},
+	}, &rpaDesignerRunContext{Variables: map[string]interface{}{}, LastOutput: map[string]interface{}{}})
+	if err == nil || !strings.Contains(err.Error(), "表单字段列表至少需要配置一个控件") {
+		t.Fatalf("expected empty form field list validation error, got %v", err)
+	}
+}
+
+func TestRpaElementSelectorScriptIncludesFormControlListCapture(t *testing.T) {
+	script := rpaElementSelectorInjectionScript("list-root", `{"purpose":"form-controls"}`)
+	for _, fragment := range []string{
+		"formRootFor",
+		"formControlsFor",
+		"formControls",
+		"form-controls",
+		"input, select, textarea",
+	} {
+		if !strings.Contains(script, fragment) {
+			t.Fatalf("element selector script does not include %q", fragment)
+		}
+	}
+}
+
 func TestRpaDesignerFormsNeedCDPFallbackOnlyWhenWriteBackDiffers(t *testing.T) {
 	config := map[string]any{
 		"type":       "text-field",
