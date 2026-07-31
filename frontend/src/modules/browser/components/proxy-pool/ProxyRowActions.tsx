@@ -31,7 +31,7 @@ export function ProxyRowActions({
   const hasSource = !!record.sourceId && !!record.sourceUrl
 
   return (
-    <div className="flex flex-nowrap justify-end gap-0">
+    <div className="flex flex-nowrap justify-start gap-0">
       {hasSource && (
         <Button
           size="sm"

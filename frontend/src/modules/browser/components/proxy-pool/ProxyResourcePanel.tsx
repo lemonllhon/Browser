@@ -35,6 +35,7 @@ interface ProxyResourcePanelProps {
   onClearFilters: () => void
   onGlobalAutoRefreshChange: (checked: boolean) => void
   onGlobalRefreshIntervalChange: (value: string) => void
+  onGlobalRefreshIntervalBlur: () => void
   onToggleAll: () => void
   onBatchDelete: () => void
   onSort: (input: { column: string; order: SortOrder }) => void
@@ -69,10 +70,20 @@ export function ProxyResourcePanel({
   onClearFilters,
   onGlobalAutoRefreshChange,
   onGlobalRefreshIntervalChange,
+  onGlobalRefreshIntervalBlur,
   onToggleAll,
   onBatchDelete,
   onSort,
 }: ProxyResourcePanelProps) {
+  const centeredSourceColumns = sourceColumns.map(column => ({
+    ...column,
+    headerAlign: column.headerAlign || 'center',
+  }))
+  const centeredProxyColumns = proxyColumns.map(column => ({
+    ...column,
+    headerAlign: column.headerAlign || 'center',
+  }))
+
   return (
     <Card>
       <div className="flex items-center gap-2 mb-4">
@@ -107,7 +118,7 @@ export function ProxyResourcePanel({
       </div>
       {resourceView === 'sources' && (
         <Table
-          columns={sourceColumns}
+          columns={centeredSourceColumns}
           data={sourceMetas}
           rowKey="sourceId"
           loading={loading}
@@ -154,10 +165,11 @@ export function ProxyResourcePanel({
               />
               <Input
                 type="number"
-                min={5}
-                max={1440}
+                min={10}
+                max={60}
                 value={globalRefreshIntervalM}
                 onChange={e => onGlobalRefreshIntervalChange(e.target.value)}
+                onBlur={onGlobalRefreshIntervalBlur}
                 className="w-24"
                 disabled={!globalAutoRefreshEnabled}
               />
@@ -183,7 +195,7 @@ export function ProxyResourcePanel({
             )}
           </div>
           <Table
-            columns={proxyColumns}
+            columns={centeredProxyColumns}
             data={proxies}
             rowKey="proxyId"
             loading={loading}

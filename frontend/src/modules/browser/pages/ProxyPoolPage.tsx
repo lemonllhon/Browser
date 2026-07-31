@@ -29,7 +29,7 @@ import type { PreviewHealthFilter, PreviewLatencyFilter, SourceRefreshFilter } f
 import { BUILTIN_PROXY_IDS, buildImportPreview, ensureBuiltinProxies, isBuiltinProxy, parseProxyInfo, proxyHealthCountryCode, proxyHealthIPTypeLabel, resolveProxyIPHealth, toDisplayList } from '../utils/proxyDisplay'
 import type { ProxyDisplayInfo } from '../utils/proxyDisplay'
 import { appendSourceIgnoredProxyNames, applyIgnoredProxyNamesForSource, buildImportCandidatesFromClash, buildRefreshedSourceProxies, createExistingProxyIDPicker, nextProxyID, readSourceIgnoredProxyNames, renameSourceProxyName, resolveImportedProxyName } from '../utils/proxySourceRefresh'
-import { normalizeRefreshIntervalM, onGlobalRefreshConfigChanged, parseTimestampMs, readGlobalRefreshConfig, writeGlobalRefreshConfig } from '../utils/proxyRefreshConfig'
+import { DEFAULT_PROXY_REFRESH_INTERVAL_M, MAX_PROXY_REFRESH_INTERVAL_M, MIN_PROXY_REFRESH_INTERVAL_M, normalizeRefreshIntervalM, onGlobalRefreshConfigChanged, parseTimestampMs, readGlobalRefreshConfig, writeGlobalRefreshConfig } from '../utils/proxyRefreshConfig'
 import { acquireProxyAutoRefreshLock, createProxyAutoRefreshOwnerId, releaseProxyAutoRefreshLock } from '../utils/proxyAutoRefreshLock'
 import { useProxyProbeState } from '../hooks/useProxyProbeState'
 import { useProxyPreviewProbeState } from '../hooks/useProxyPreviewProbeState'
@@ -42,8 +42,8 @@ type ProxyImportMode = 'clash' | 'direct'
 type PreviewProbeItem = { proxyId: string; proxyConfig: string }
 
 const PREVIEW_PROBE_CHUNK_SIZE = 25
-const IP_HEALTH_CELL_CLASS = 'flex h-11 w-[190px] min-w-[190px] max-w-[190px] items-center gap-1 overflow-hidden'
-const IP_HEALTH_INFO_CLASS = 'w-[108px] min-w-[108px] max-w-[108px] shrink-0 overflow-hidden'
+const IP_HEALTH_CELL_CLASS = 'flex h-11 w-[180px] min-w-[180px] max-w-[180px] items-center gap-1 overflow-hidden'
+const IP_HEALTH_INFO_CLASS = 'w-[100px] min-w-[100px] max-w-[100px] shrink-0 overflow-hidden'
 
 async function runPreviewProbeInChunks<T>(items: PreviewProbeItem[], run: (chunk: PreviewProbeItem[]) => Promise<T[]>): Promise<T[]> {
   const results: T[] = []
@@ -265,11 +265,12 @@ export function ProxyPoolPage() {
   } = useProxyPreviewProbeState()
   const autoRefreshRunningRef = useRef(false)
   const autoRefreshLastRunAtRef = useRef(0)
+  const autoRefreshPendingRef = useRef(false)
   const refreshingAllSourcesRef = useRef(false)
   const batchProbeRunningRef = useRef(false)
   const globalRefreshInterval = useMemo(() => {
     const interval = normalizeRefreshIntervalM(Number(globalRefreshIntervalM || 0))
-    return interval > 0 ? interval : 60
+    return interval > 0 ? interval : DEFAULT_PROXY_REFRESH_INTERVAL_M
   }, [globalRefreshIntervalM])
 
   const fetchLatestProxyList = useCallback(async () => {
@@ -305,10 +306,6 @@ export function ProxyPoolPage() {
   useEffect(() => {
     writeStoredProxyColumnKeys(visibleColumnKeys)
   }, [visibleColumnKeys])
-
-  useEffect(() => {
-    writeGlobalRefreshConfig(globalAutoRefreshEnabled, globalRefreshInterval)
-  }, [globalAutoRefreshEnabled, globalRefreshInterval])
 
   useEffect(() => {
     sourceArchiveRef.current = sourceArchive
@@ -580,10 +577,31 @@ export function ProxyPoolPage() {
     }
   }, [fetchLatestProxyList, refreshSingleSource])
 
+  const handleGlobalAutoRefreshChange = useCallback((enabled: boolean) => {
+    setGlobalAutoRefreshEnabled(enabled)
+    writeGlobalRefreshConfig(enabled, globalRefreshInterval)
+  }, [globalRefreshInterval])
+
+  const handleGlobalRefreshIntervalChange = useCallback((value: string) => {
+    const nextValue = value.replace(/\D/g, '')
+    setGlobalRefreshIntervalM(nextValue)
+    const numericValue = Number(nextValue)
+    if (numericValue >= MIN_PROXY_REFRESH_INTERVAL_M && numericValue <= MAX_PROXY_REFRESH_INTERVAL_M) {
+      writeGlobalRefreshConfig(globalAutoRefreshEnabled, numericValue)
+    }
+  }, [globalAutoRefreshEnabled])
+
+  const handleGlobalRefreshIntervalBlur = useCallback(() => {
+    const normalized = normalizeRefreshIntervalM(Number(globalRefreshIntervalM || 0)) || DEFAULT_PROXY_REFRESH_INTERVAL_M
+    setGlobalRefreshIntervalM(String(normalized))
+    writeGlobalRefreshConfig(globalAutoRefreshEnabled, normalized)
+  }, [globalAutoRefreshEnabled, globalRefreshIntervalM])
+
   useEffect(() => {
     const runAutoRefresh = async () => {
       if (!globalAutoRefreshEnabled) {
         autoRefreshLastRunAtRef.current = 0
+        autoRefreshPendingRef.current = false
         return
       }
       if (document.visibilityState !== 'visible') {
@@ -591,10 +609,13 @@ export function ProxyPoolPage() {
       }
       const intervalMs = globalRefreshInterval * 60 * 1000
       const lastRunAt = autoRefreshLastRunAtRef.current
-      if (lastRunAt > 0 && Date.now() - lastRunAt < intervalMs) {
+      if (autoRefreshRunningRef.current || refreshingAllSourcesRef.current || refreshingSourceIdsRef.current.size > 0) {
+        if (autoRefreshRunningRef.current && lastRunAt > 0 && Date.now() - lastRunAt >= intervalMs) {
+          autoRefreshPendingRef.current = true
+        }
         return
       }
-      if (autoRefreshRunningRef.current || refreshingAllSourcesRef.current || refreshingSourceIdsRef.current.size > 0) {
+      if (lastRunAt > 0 && Date.now() - lastRunAt < intervalMs) {
         return
       }
       const ownerId = autoRefreshOwnerIdRef.current
@@ -636,6 +657,10 @@ export function ProxyPoolPage() {
       } finally {
         autoRefreshRunningRef.current = false
         releaseProxyAutoRefreshLock(ownerId)
+        if (autoRefreshPendingRef.current && globalAutoRefreshEnabled) {
+          autoRefreshPendingRef.current = false
+          window.setTimeout(() => void runAutoRefresh(), 0)
+        }
       }
     }
 
@@ -659,7 +684,7 @@ export function ProxyPoolPage() {
   }, [fetchLatestProxyList, globalAutoRefreshEnabled, globalRefreshInterval, refreshSingleSource])
 
   const protocolOptions = useMemo(
-    () => ['all', ...Array.from(new Set(displayList.map(p => p.type).filter(t => t !== '-')))],
+    () => ['all', ...Array.from(new Set(displayList.filter(p => p.proxyId !== '__direct__').map(p => p.type).filter(t => t !== '-')))],
     [displayList]
   )
 
@@ -700,6 +725,7 @@ export function ProxyPoolPage() {
 
   const filteredList = useMemo(() => {
     const filtered = displayList.filter(p => {
+      if (p.proxyId === '__direct__') return false
       const matchProtocol = filterProtocol === 'all' || p.type === filterProtocol
       const matchKeyword = !filterKeyword || p.proxyName.toLowerCase().includes(filterKeyword.toLowerCase()) || p.server.toLowerCase().includes(filterKeyword.toLowerCase())
       const matchGroup = filterGroup === 'all' || p.groupName === filterGroup
@@ -1167,13 +1193,15 @@ export function ProxyPoolPage() {
     {
       key: 'ipHealth',
       title: 'IP健康',
-      width: '280px',
+      width: '220px',
+      headerAlign: 'center',
       render: (_, record) => renderIPHealth(record),
     },
     {
       key: 'actions',
       title: '操作',
-      width: '320px',
+      width: '270px',
+      headerAlign: 'center',
       render: (_, record) => (
         <ProxyRowActions
           record={record}
@@ -1715,8 +1743,9 @@ export function ProxyPoolPage() {
         onFilterProtocolChange={setFilterProtocol}
         onFilterGroupChange={setFilterGroup}
         onClearFilters={() => { setFilterProtocol('all'); setFilterKeyword(''); setFilterGroup('all') }}
-        onGlobalAutoRefreshChange={setGlobalAutoRefreshEnabled}
-        onGlobalRefreshIntervalChange={setGlobalRefreshIntervalM}
+        onGlobalAutoRefreshChange={handleGlobalAutoRefreshChange}
+        onGlobalRefreshIntervalChange={handleGlobalRefreshIntervalChange}
+        onGlobalRefreshIntervalBlur={handleGlobalRefreshIntervalBlur}
         onToggleAll={handleToggleAll}
         onBatchDelete={() => setBatchDeleteConfirmOpen(true)}
         onSort={({ column, order }) => {

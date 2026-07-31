@@ -1,6 +1,9 @@
 export const PROXY_GLOBAL_AUTO_REFRESH_KEY = 'browser:proxyPool:globalAutoRefreshEnabled:v1'
 export const PROXY_GLOBAL_REFRESH_INTERVAL_KEY = 'browser:proxyPool:globalRefreshIntervalM:v1'
 const PROXY_GLOBAL_REFRESH_CHANGED_EVENT = 'browser:proxyPool:globalRefreshConfigChanged'
+export const DEFAULT_PROXY_REFRESH_INTERVAL_M = 10
+export const MIN_PROXY_REFRESH_INTERVAL_M = 10
+export const MAX_PROXY_REFRESH_INTERVAL_M = 60
 
 function dispatchGlobalRefreshConfigChanged() {
   window.dispatchEvent(new Event(PROXY_GLOBAL_REFRESH_CHANGED_EVENT))
@@ -16,8 +19,8 @@ export function parseTimestampMs(value: string): number {
 export function normalizeRefreshIntervalM(value: number): number {
   if (!Number.isFinite(value)) return 0
   if (value <= 0) return 0
-  if (value < 5) return 5
-  if (value > 24 * 60) return 24 * 60
+  if (value < MIN_PROXY_REFRESH_INTERVAL_M) return MIN_PROXY_REFRESH_INTERVAL_M
+  if (value > MAX_PROXY_REFRESH_INTERVAL_M) return MAX_PROXY_REFRESH_INTERVAL_M
   return Math.round(value)
 }
 
@@ -29,10 +32,10 @@ export function readGlobalRefreshConfig(): { enabled: boolean; intervalM: number
     const interval = normalizeRefreshIntervalM(Number(rawInterval || 0))
     return {
       enabled,
-      intervalM: interval > 0 ? interval : 60,
+      intervalM: interval > 0 ? interval : DEFAULT_PROXY_REFRESH_INTERVAL_M,
     }
   } catch {
-    return { enabled: false, intervalM: 60 }
+    return { enabled: false, intervalM: DEFAULT_PROXY_REFRESH_INTERVAL_M }
   }
 }
 
