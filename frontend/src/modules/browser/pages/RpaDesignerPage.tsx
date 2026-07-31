@@ -26,6 +26,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleDot,
+  HelpCircle,
   Clipboard as ClipboardIcon,
   Clock,
   Code2,
@@ -711,11 +712,12 @@ type SelectorRepairCandidate = {
   error: string
 }
 
-type ConfigFieldKind = 'text' | 'textarea' | 'number' | 'boolean' | 'select' | 'json' | 'parameters' | 'string-list' | 'object-list' | 'random-generator-list' | 'form-control-list' | 'package-select' | 'code' | 'condition-builder' | 'variable-ref' | 'selector-action' | 'file-list' | 'key-recorder' | 'table-column' | 'insert-data-list' | 'expression' | 'folder-path' | 'dynamic-capture' | 'detail-merge' | 'data-mapping-list' | 'export-field-mappings' | 'export-field-order' | 'export-preview' | 'email-address-mode'
+type ConfigFieldKind = 'text' | 'textarea' | 'number' | 'boolean' | 'select' | 'json' | 'parameters' | 'string-list' | 'object-list' | 'random-generator-list' | 'form-control-list' | 'multi-click-list' | 'package-select' | 'code' | 'condition-builder' | 'variable-ref' | 'selector-action' | 'file-list' | 'key-recorder' | 'table-column' | 'insert-data-list' | 'expression' | 'folder-path' | 'dynamic-capture' | 'detail-merge' | 'data-mapping-list' | 'export-field-mappings' | 'export-field-order' | 'export-preview' | 'email-address-mode' | 'click-mode' | 'press-duration'
 
 type ConfigFieldOption = {
   value: string
   label: string
+  disabled?: boolean
 }
 
 type ConfigFieldVisibleSchema =
@@ -968,6 +970,15 @@ const defaultFormField: WorkflowNodeConfig = {
   optionPosition: '1',
   variableName: '',
 }
+const defaultMultiClickStep: WorkflowNodeConfig = {
+  id: 'multi-click-1',
+  label: '点击步骤 1',
+  selector: '',
+  findBy: 'cssSelector',
+  delayMs: 500,
+  waitForSelector: true,
+  waitSelectorTimeout: 5000,
+}
 const designerRunHistoryStatusOptions = [
   { value: 'all', label: '全部状态' },
   { value: 'success', label: '成功' },
@@ -1144,9 +1155,11 @@ const selectorBaseFields: ConfigFieldDefinition[] = [
 ]
 const clickModeOptions = [
   { value: 'single', label: '单元素点击' },
+  { value: 'multi-clicks', label: '多元素点击' },
   { value: 'collect-targets', label: '采集点击对象' },
   { value: 'loop-targets', label: '循环点击对象池' },
-  { value: 'current-row', label: '当前行点击' },
+  { value: 'long-press', label: '持续按压' },
+  { value: 'current-row', label: '当前行点击', disabled: true },
 ]
 const clickOpenModeOptions = [
   { value: 'current-tab', label: '当前标签页' },
@@ -1160,9 +1173,31 @@ const clickEmptyTargetStrategyOptions = [
   { value: 'continue', label: '继续执行' },
   { value: 'fail', label: '失败停止' },
 ]
-const singleClickVisible = configFieldVisibleEmptyOrEquals('clickMode', 'single')
+const singleClickVisible = configFieldVisibleIn('clickMode', ['single', 'long-press'])
+const multiClickVisible = configFieldVisibleEquals('clickMode', 'multi-clicks')
 const collectClickVisible = configFieldVisibleEquals('clickMode', 'collect-targets')
 const loopClickVisible = configFieldVisibleEquals('clickMode', 'loop-targets')
+const longPressVisible = configFieldVisibleEquals('clickMode', 'long-press')
+
+const clickModeHelpText: Record<string, string> = {
+  single: '单元素点击：拾取一个固定按钮、链接或验证组件，运行时只执行一次点击。',
+  'multi-clicks': '多元素点击：按配置顺序点击多个页面元素。示例：点击删除 → 等待弹窗 → 点击确定；每一步都可以单独设置等待毫秒。',
+  'collect-targets': '采集点击对象：只识别列表中的详情链接，不会打开详情。示例：滚动元素 → 采集点击对象 → 循环点击对象池 → 获取内容（text）→ 关闭标签页 → 回到循环节点 → 导出。',
+  'loop-targets': '循环点击对象池：使用与采集节点相同的对象池 ID，逐个点击对象；真分支处理当前详情，假分支表示对象池完成。',
+  'long-press': '持续按压：拾取一个可交互元素，按下后保持指定毫秒再释放；适合长按按钮、滑块或需要持续触发的控件。',
+  'current-row': '当前行点击暂未开放，当前版本不可用。',
+}
+
+function clickModeHelp(mode: string): string {
+  return clickModeHelpText[mode] || clickModeHelpText.single
+}
+
+function pressDurationSummary(value: unknown): string {
+  const milliseconds = Math.max(0, numberFromUnknown(value, 0))
+  const minutes = Number((milliseconds / 60000).toFixed(4))
+  const seconds = Number((milliseconds / 1000).toFixed(3))
+  return `≈ ${minutes} 分钟（${seconds} 秒）`
+}
 const getTextCaptureModeOptions = [
   { value: 'text', label: '普通内容' },
   { value: 'detail-fields', label: '详情字段' },
@@ -1765,11 +1800,19 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
     },
   ],
   'event-click': [
-    { title: '点击模式', fields: [{ key: 'clickMode', label: '模式', kind: 'select', options: clickModeOptions }, { key: 'poolId', label: '对象池 ID', kind: 'text', placeholder: 'taobaoItems', visible: configFieldVisibleIn('clickMode', ['collect-targets', 'loop-targets']) }] },
+    { title: '点击模式', fields: [{ key: 'clickMode', label: '模式', kind: 'click-mode', options: clickModeOptions }, { key: 'poolId', label: '对象池 ID', kind: 'text', placeholder: 'taobaoItems', visible: configFieldVisibleIn('clickMode', ['collect-targets', 'loop-targets']) }] },
     { title: '单元素点击', fields: selectorBaseFields.map(field => ({ ...field, visible: field.visible ? configFieldsAll(singleClickVisible, field.visible) : singleClickVisible })) },
+    { title: '多元素点击', description: '按列表顺序点击多个元素，例如删除按钮 → 确认按钮。每个步骤可单独设置点击后的等待时间。', fields: [{ key: 'multiClicks', label: '点击步骤列表', kind: 'multi-click-list', span: 'full', visible: multiClickVisible }] },
+    {
+      title: '持续按压',
+      description: '先定位元素，再按下并保持指定时间后释放；5000 毫秒约等于 0.0833 分钟（5 秒）。',
+      fields: [
+        { key: 'pressDurationMs', label: '持续按压时长（毫秒）', kind: 'press-duration', min: 1, max: 600000, visible: longPressVisible, hint: '最长 10 分钟' },
+      ],
+    },
     {
       title: '采集点击对象',
-      description: '接在滚动元素后面时，只补充可点击详情对象池，不立即点击详情。',
+      description: '只采集列表中的可点击详情对象，不会自动点击。典型流程：滚动元素 → 采集点击对象 → 循环点击对象池 → 获取内容（text）→ 关闭标签页 → 回到循环节点 → 导出。',
       fields: [
         { key: 'itemSelector', label: '列表项选择器', kind: 'textarea', rows: 2, span: 'full', placeholder: '可选；为空时按点击目标直接采集', visible: collectClickVisible },
         { key: 'itemFindBy', label: '列表项查找方式', kind: 'select', options: selectorFindOptions, visible: collectClickVisible },
@@ -1785,7 +1828,7 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
     },
     {
       title: '循环点击对象池',
-      description: '对象池还有下一个时走真分支；对象池完成后走假分支。',
+      description: '使用与采集节点相同的对象池 ID，逐个打开详情；真分支进入获取内容（text），假分支表示全部对象完成。',
       fields: [
         { key: 'openMode', label: '打开方式', kind: 'select', options: clickOpenModeOptions, visible: loopClickVisible },
         { key: 'waitNewTab', label: '等待新标签页', kind: 'boolean', visible: loopClickVisible },
@@ -2016,7 +2059,7 @@ const automaBlockDefaults: Record<string, WorkflowNodeConfig> = {
   'reload-tab': { disableBlock: false },
   'tab-url': { disableBlock: false, description: '', type: 'active-tab', dataColumn: '', saveData: true, assignVariable: false, variableName: '', qTitle: '', qMatchPatterns: '' },
   cookie: { disableBlock: false, description: '', type: 'get', jsonCode: '{\n\n}', useJson: false, getAll: false, domain: '', expirationDate: '', path: '', sameSite: '', name: '', url: '', value: '', httpOnly: false, secure: false, session: false, assignVariable: false, variableName: '', saveData: true, dataColumn: '' },
-  'event-click': { disableBlock: false, description: '', clickMode: 'single', poolId: '', findBy: 'cssSelector', waitForSelector: true, waitSelectorTimeout: 5000, selector: '', itemFindBy: 'cssSelector', itemSelector: '', targetFindBy: 'cssSelector', targetSelector: 'a[href]', recoverTargetsFromContext: true, emptyTargetStrategy: 'continue', openMode: 'new-tab', waitNewTab: true, waitNewTabTimeout: 10000, retryMissingTargetByUrl: true, failureStrategy: 'stop', maxRetries: 0, markEl: false, multiple: false },
+  'event-click': { disableBlock: false, description: '', clickMode: 'single', pressDurationMs: 5000, multiClicks: [], poolId: '', findBy: 'cssSelector', waitForSelector: true, waitSelectorTimeout: 5000, selector: '', itemFindBy: 'cssSelector', itemSelector: '', targetFindBy: 'cssSelector', targetSelector: 'a[href]', recoverTargetsFromContext: true, emptyTargetStrategy: 'continue', openMode: 'new-tab', waitNewTab: true, waitNewTabTimeout: 10000, retryMissingTargetByUrl: true, failureStrategy: 'stop', maxRetries: 0, markEl: false, multiple: false },
   'get-text': { disableBlock: false, description: '', captureMode: 'text', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, regex: '', prefixText: '', suffixText: '', regexExp: [], dataColumn: '', saveData: true, includeTags: false, addExtraRow: false, assignVariable: false, useTextContent: false, variableName: '', saveTo: '', appendMode: 'variable', appendDetailResult: false, waitForDetailFields: true, detailFieldWaitTimeoutMs: 8000, failOnMissingRequired: true, extraRowValue: '', extraRowDataColumn: '', listCapture: {}, listCaptures: [], detailFields: [], dynamicCapture: { actionGroups: [], captureFields: [], waitAfterActionMs: 500, waitForChangeSelector: '', waitForChangeFindBy: 'cssSelector', waitForChangeMode: 'text-change', waitForChangeAttribute: '', waitForChangeTimeoutMs: 3000, requireChangeConfirmation: false, maxCombinations: 200, appendMode: 'variable-and-table' } },
   'element-scroll': { disableBlock: false, description: '', scrollTarget: 'page', scrollStrategy: 'single', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, multiple: false, scrollY: 800, scrollX: 0, incX: false, incY: false, smooth: false, scrollIntoView: false, continuousScroll: false, scrollTimeout: 0, scrollWait: 500, maxIdleScrolls: 2, maxScrollSteps: 1000 },
   link: { disableBlock: false, description: '', findBy: 'cssSelector', waitForSelector: false, waitSelectorTimeout: 5000, selector: '', markEl: false, disableMultiple: true, openInNewTab: false },
@@ -9008,7 +9051,7 @@ function ConfigFieldView({
 }) {
   const kind = field.kind || inferConfigFieldKind(field.key, value)
   const error = validateConfigField(field, value)
-  const className = field.span === 'full' || ['parameters', 'json', 'object-list', 'random-generator-list', 'form-control-list', 'string-list', 'code', 'condition-builder', 'selector-action', 'file-list', 'insert-data-list', 'folder-path', 'dynamic-capture', 'detail-merge', 'data-mapping-list', 'export-field-mappings', 'export-field-order', 'export-preview', 'email-address-mode'].includes(kind)
+  const className = field.span === 'full' || ['parameters', 'json', 'object-list', 'random-generator-list', 'form-control-list', 'multi-click-list', 'string-list', 'code', 'condition-builder', 'selector-action', 'file-list', 'insert-data-list', 'folder-path', 'dynamic-capture', 'detail-merge', 'data-mapping-list', 'export-field-mappings', 'export-field-order', 'export-preview', 'email-address-mode'].includes(kind)
     ? 'md:col-span-2'
     : undefined
 
@@ -9059,6 +9102,48 @@ function renderConfigControl({
         disabled={field.disabled}
         error={hasError}
       />
+    )
+  }
+
+  if (kind === 'click-mode') {
+    const options = field.options || clickModeOptions
+    const valueText = configToText(value || options[0]?.value || 'single')
+    return (
+      <div className="flex items-center gap-2">
+        <Select
+          className="min-w-0 flex-1"
+          value={valueText}
+          onChange={event => onChange(field.key, event.target.value)}
+          options={displayOptions(options)}
+          disabled={field.disabled}
+          error={hasError}
+          title={clickModeHelp(valueText)}
+        />
+        <span className="group relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--color-text-muted)] hover:bg-[var(--color-bg-secondary)] hover:text-[var(--color-accent)]" title={clickModeHelp(valueText)}>
+          <HelpCircle className="h-4 w-4" aria-hidden="true" />
+          <span className="pointer-events-none absolute right-0 top-full z-50 mt-2 hidden w-80 rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-left text-xs leading-5 text-[var(--color-text-secondary)] shadow-lg group-hover:block">
+            {clickModeHelp(valueText)}
+          </span>
+        </span>
+      </div>
+    )
+  }
+
+  if (kind === 'press-duration') {
+    return (
+      <div className="flex items-center gap-2">
+        <Input
+          className="min-w-0 flex-1"
+          value={configToText(value)}
+          type="number"
+          min={field.min}
+          max={field.max}
+          placeholder={field.placeholder ? displayText(field.placeholder) : undefined}
+          error={hasError}
+          onChange={event => onChange(field.key, parseNumberConfigValue(event.target.value, field))}
+        />
+        <span className="shrink-0 whitespace-nowrap text-xs text-[var(--color-text-muted)]">{pressDurationSummary(value)}</span>
+      </div>
     )
   }
 
@@ -9355,6 +9440,10 @@ function renderConfigControl({
     return <FormControlListField value={value} editorContext={editorContext} onChange={next => onChange(field.key, next)} />
   }
 
+  if (kind === 'multi-click-list') {
+    return <MultiClickStepsField value={value} onChange={next => onChange(field.key, next)} />
+  }
+
   return (
     <div className="space-y-2">
       <Input
@@ -9497,6 +9586,75 @@ function RandomGeneratorOutputRules({
       {booleanField('capitalizeWords', '首字母大写')}
       {booleanField('includeNumbers', '包含数字')}
       {configToBool(row.includeNumbers) ? numberField('wordNumberLength', '数字长度', 1, 8) : null}
+    </div>
+  )
+}
+
+function MultiClickStepsField({
+  value,
+  onChange,
+}: {
+  value: unknown
+  onChange: (value: WorkflowNodeConfig[]) => void
+}) {
+  const rows = configArray<unknown>(value).map(item => isPlainObject(item) ? { ...defaultMultiClickStep, ...item } : { ...defaultMultiClickStep })
+
+  function updateRow(index: number, key: string, nextValue: unknown) {
+    onChange(rows.map((row, rowIndex) => rowIndex === index ? { ...row, [key]: nextValue } : row))
+  }
+
+  function deleteRow(index: number) {
+    onChange(rows.filter((_, rowIndex) => rowIndex !== index))
+  }
+
+  function addRow() {
+    const id = makeShortID('multi-click')
+    onChange([...rows, { ...defaultMultiClickStep, id, label: `点击步骤 ${rows.length + 1}` }])
+  }
+
+  return (
+    <div className="space-y-3">
+      {rows.length === 0 ? (
+        <div className="rounded-lg border border-dashed border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-3 py-4 text-center text-xs text-[var(--color-text-muted)]">
+          暂无点击步骤，请从元素选择器“开始拾取”后回填，或手动添加步骤。
+        </div>
+      ) : rows.map((row, index) => (
+        <div key={configToText(row.id) || index} className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <Badge variant="info">步骤 {index + 1}</Badge>
+              <Input className="h-8 max-w-56" value={configToText(row.label)} placeholder="例如 删除按钮" onChange={event => updateRow(index, 'label', event.target.value)} />
+            </div>
+            <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => deleteRow(index)} title="删除此点击步骤">
+              <Trash2 className="h-3.5 w-3.5" />
+              删除
+            </Button>
+          </div>
+          <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_150px_150px]">
+            <FormItem label="选择器" required hint="支持 CSS Selector / XPath">
+              <Input value={configToText(row.selector)} placeholder="例如 .delete-button" onChange={event => updateRow(index, 'selector', event.target.value)} />
+            </FormItem>
+            <FormItem label="查找方式">
+              <Select value={selectorCandidateKind(configToText(row.findBy) || 'cssSelector')} onChange={event => updateRow(index, 'findBy', event.target.value)} options={selectorFindOptions} />
+            </FormItem>
+            <FormItem label="点击后等待（毫秒）" hint="下一步前等待">
+              <Input type="number" min={0} max={600000} value={configToText(row.delayMs)} onChange={event => updateRow(index, 'delayMs', Math.max(0, Number(event.target.value) || 0))} />
+            </FormItem>
+          </div>
+          <div className="mt-3 grid gap-3 md:grid-cols-2">
+            <FormItem label="等待元素出现">
+              <Select value={configToBool(row.waitForSelector) ? 'true' : 'false'} onChange={event => updateRow(index, 'waitForSelector', event.target.value === 'true')} options={booleanOptions} />
+            </FormItem>
+            <FormItem label="等待元素超时（毫秒）">
+              <Input type="number" min={0} max={600000} value={configToText(row.waitSelectorTimeout)} onChange={event => updateRow(index, 'waitSelectorTimeout', Math.max(0, Number(event.target.value) || 0))} />
+            </FormItem>
+          </div>
+        </div>
+      ))}
+      <Button size="sm" variant="secondary" onClick={addRow}>
+        <Plus className="h-3.5 w-3.5" />
+        添加点击步骤
+      </Button>
     </div>
   )
 }
@@ -16712,6 +16870,9 @@ function ElementSelectorPanel({
     () => profiles.find(profile => profile.profileId === profileId) || null,
     [profiles, profileId],
   )
+  const selectedClickMode = selectedNode?.type === 'event-click' ? configToText(selectedNode.config.clickMode || 'single') || 'single' : ''
+  const singlePickerDisabled = selectedClickMode === 'collect-targets'
+  const listPickerDisabled = selectedNode?.type === 'event-click' && ['single', 'multi-clicks', 'long-press'].includes(selectedClickMode)
   const selectedNodeListSelector = useMemo(() => getTextNodeListSelector(selectedNode), [selectedNode])
   const selectedClickNodeListSelector = useMemo(() => clickNodeListSelector(selectedNode), [selectedNode])
   const connected = !!session?.connected
@@ -16805,6 +16966,14 @@ function ElementSelectorPanel({
   }
 
   const handleStartSelector = async (mode: 'single' | 'list-root' | 'list-field' = 'single', listRootDraft?: SelectorListCaptureDraft) => {
+    if (selectedClickMode === 'collect-targets' && mode === 'single') {
+      toast.info('采集点击对象模式请先拾取列表项；确定列表范围后再拾取列表内点击目标')
+      return
+    }
+    if (listPickerDisabled && mode === 'list-root') {
+      toast.info('单元素点击和多元素点击请使用“开始拾取”，不需要列表拾取')
+      return
+    }
     try {
       setBusyAction('start')
       const currentSession = await ensureSelectorSession()
@@ -17105,6 +17274,46 @@ function ElementSelectorPanel({
       return
     }
     applyClickTargetToNode(currentResult)
+  }
+
+  function updateMultiClickSteps(steps: WorkflowNodeConfig[]) {
+    if (!selectedNode || selectedNode.type !== 'event-click') return
+    onDefinitionChange(current => ({
+      ...current,
+      nodes: current.nodes.map(node => node.id === selectedNode.id ? {
+        ...node,
+        config: { ...node.config, clickMode: 'multi-clicks', multiClicks: steps },
+      } : node),
+    }))
+  }
+
+  async function applyPickedAsMultiClick() {
+    if (!selectedNode || selectedNode.type !== 'event-click') {
+      toast.warning('请先选择多元素点击节点')
+      return
+    }
+    const currentResult = await readLatestSelectorResult('请先使用“开始拾取”选择一个点击元素')
+    if (!currentResult) return
+    const coordinateClick = selectorResultRequiresCoordinateClick(currentResult)
+    const proxyCandidate = coordinateClick ? null : selectorRecommendedClickableCandidate(currentResult)
+    const proxySelector = stringFromUnknown(proxyCandidate?.selector)
+    const selectorValue = proxySelector || currentResult.cssSelector || currentResult.xpath
+    if (!selectorValue) {
+      toast.warning('当前拾取结果没有可回填的选择器')
+      return
+    }
+    const kind = proxySelector ? selectorCandidateKind(stringFromUnknown(proxyCandidate?.findBy) || 'cssSelector') : (currentResult.cssSelector ? 'cssSelector' : 'xpath')
+    const existing = configArray<unknown>(selectedNode.config.multiClicks).map(item => isPlainObject(item) ? { ...defaultMultiClickStep, ...item } : { ...defaultMultiClickStep })
+    const stepIndex = existing.length + 1
+    updateMultiClickSteps([...existing, {
+      ...defaultMultiClickStep,
+      id: makeShortID('multi-click'),
+      label: `点击步骤 ${stepIndex}`,
+      selector: selectorValue,
+      findBy: kind,
+      selectorAction: coordinateClick ? currentResult : undefined,
+    }])
+    toast.success(`已添加多元素点击步骤 ${stepIndex}，可继续“开始拾取”添加下一个元素`)
   }
 
   async function applyAttributeValueToNode(elementValues: string[]) {
@@ -18409,11 +18618,11 @@ function ElementSelectorPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button onClick={() => void handleStartSelector('single')} loading={busyAction === 'start'} disabled={!profileId || selectorActive} title={connected ? '开始元素拾取' : '未连接时会先自动连接，再开始元素拾取'}>
+          <Button onClick={() => void handleStartSelector('single')} loading={busyAction === 'start'} disabled={!profileId || selectorActive || singlePickerDisabled} title={singlePickerDisabled ? '采集点击对象模式请先拾取列表项；普通开始拾取暂不可用' : connected ? '开始元素拾取' : '未连接时会先自动连接，再开始元素拾取'}>
             <MousePointer2 className="h-4 w-4" />
             开始拾取
           </Button>
-          <Button variant="secondary" onClick={() => void handleStartSelector('list-root')} loading={busyAction === 'start'} disabled={!profileId || selectorActive} title={connected ? '开始列表拾取' : '未连接时会先自动连接，再开始列表拾取'}>
+          <Button variant="secondary" onClick={() => void handleStartSelector('list-root')} loading={busyAction === 'start'} disabled={!profileId || selectorActive || listPickerDisabled} title={listPickerDisabled ? '单元素点击和多元素点击请使用“开始拾取”' : connected ? '开始列表拾取' : '未连接时会先自动连接，再开始列表拾取'}>
             <Table2 className="h-4 w-4" />
             列表拾取
           </Button>
@@ -18469,6 +18678,8 @@ function ElementSelectorPanel({
             onUsePickedAsSingle={applyClickSingleToNode}
             onUsePickedAsListItem={applyPickedAsClickListItem}
             onUsePickedAsClickTarget={applyPickedAsClickTarget}
+            onUsePickedAsMultiClick={applyPickedAsMultiClick}
+            onUpdateMultiClickSteps={updateMultiClickSteps}
           />
         ) : selectedNode?.type === 'attribute-value' ? (
           <SelectorAttributeValuePanel
@@ -18961,6 +19172,8 @@ function SelectorClickElementPanel({
   onUsePickedAsSingle,
   onUsePickedAsListItem,
   onUsePickedAsClickTarget,
+  onUsePickedAsMultiClick,
+  onUpdateMultiClickSteps,
 }: {
   selectedNode: WorkflowNode
   result: ProtoRpaElementSelectorResult | null
@@ -18972,19 +19185,37 @@ function SelectorClickElementPanel({
   onUsePickedAsSingle: () => void | Promise<void>
   onUsePickedAsListItem: () => void | Promise<void>
   onUsePickedAsClickTarget: () => void | Promise<void>
+  onUsePickedAsMultiClick: () => void | Promise<void>
+  onUpdateMultiClickSteps: (steps: WorkflowNodeConfig[]) => void
 }) {
   const clickMode = configToText(selectedNode.config.clickMode || 'single') || 'single'
+  const clickModeLabel = clickModeOptions.find(option => option.value === clickMode)?.label || '单元素点击'
   const singleSelector = stringFromUnknown(selectedNode.config.selector)
   const itemSelector = stringFromUnknown(selectedNode.config.itemSelector)
   const itemFindBy = selectorCandidateKind(stringFromUnknown(selectedNode.config.itemFindBy) || 'cssSelector')
   const targetSelector = stringFromUnknown(selectedNode.config.targetSelector)
   const targetFindBy = selectorCandidateKind(stringFromUnknown(selectedNode.config.targetFindBy) || 'cssSelector')
   const hasListItemSelector = hasNonPlaceholderSelector(itemSelector)
-  const canPickClickTarget = !hasListItemSelector || itemFindBy === 'cssSelector'
+  const canPickSingle = clickMode !== 'collect-targets'
+  const listPickerDisabled = ['single', 'multi-clicks', 'long-press'].includes(clickMode)
+  const canPickClickTarget = !listPickerDisabled && (!hasListItemSelector || itemFindBy === 'cssSelector') && (clickMode !== 'collect-targets' || hasListItemSelector)
+  const multiClickSteps = configArray<unknown>(selectedNode.config.multiClicks).map(item => isPlainObject(item) ? { ...defaultMultiClickStep, ...item } : { ...defaultMultiClickStep })
   const pickedLooksClickable = result ? selectorResultLooksClickable(result) : false
   const coordinateClick = result ? selectorResultRequiresCoordinateClick(result) : false
   const clickableProxy = result && !coordinateClick ? selectorRecommendedClickableCandidate(result) : null
   const proxyDistance = numberFromUnknown(clickableProxy?.distance, 0)
+
+  function updateMultiClickStep(index: number, key: string, value: unknown) {
+    onUpdateMultiClickSteps(multiClickSteps.map((step, stepIndex) => stepIndex === index ? { ...step, [key]: value } : step))
+  }
+
+  function deleteMultiClickStep(index: number) {
+    onUpdateMultiClickSteps(multiClickSteps.filter((_, stepIndex) => stepIndex !== index))
+  }
+
+  function addEmptyMultiClickStep() {
+    onUpdateMultiClickSteps([...multiClickSteps, { ...defaultMultiClickStep, id: makeShortID('multi-click'), label: `点击步骤 ${multiClickSteps.length + 1}` }])
+  }
   const proxyReason = stringFromUnknown(clickableProxy?.reason)
   const proxyText = stringFromUnknown(clickableProxy?.text)
 
@@ -18995,7 +19226,7 @@ function SelectorClickElementPanel({
           <div className="text-sm font-semibold text-[var(--color-text-primary)]">点击元素拾取配置</div>
           <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">单个点击写入主选择器；列表点击可先识别列表项，也可直接拾取电商详情链接自动生成对象池。</div>
         </div>
-        <Badge variant={clickMode === 'collect-targets' ? 'info' : 'default'}>{clickMode === 'collect-targets' ? '列表点击对象' : '单个点击'}</Badge>
+        <Badge variant={clickMode === 'collect-targets' ? 'info' : clickMode === 'long-press' ? 'warning' : 'default'}>{clickModeLabel}</Badge>
       </div>
 
       <div className="mt-4 grid gap-3 lg:grid-cols-3">
@@ -19006,11 +19237,11 @@ function SelectorClickElementPanel({
           </div>
           <Input className="mt-2" value={singleSelector} readOnly placeholder="selector" />
           <div className="mt-3 flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="secondary" onClick={onPickSingle} disabled={busy || selectorActive}>
+            <Button size="sm" variant="secondary" onClick={onPickSingle} disabled={busy || selectorActive || !canPickSingle} title={canPickSingle ? '拾取单个点击元素' : '采集点击对象模式请先拾取列表项'}>
               <MousePointer2 className="h-3.5 w-3.5" />
-              单个点击拾取
+              {clickMode === 'multi-clicks' ? '开始拾取' : '单个点击拾取'}
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => void onUsePickedAsSingle()} disabled={busy}>
+            <Button size="sm" variant="ghost" onClick={() => void onUsePickedAsSingle()} disabled={busy || !canPickSingle}>
               回填当前拾取
             </Button>
           </div>
@@ -19023,11 +19254,11 @@ function SelectorClickElementPanel({
           </div>
           <Input className="mt-2" value={itemSelector} readOnly placeholder="列表项 selector，例如 .item-card" />
           <div className="mt-3 flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="secondary" onClick={onPickListItem} disabled={busy || selectorActive}>
+            <Button size="sm" variant="secondary" onClick={onPickListItem} disabled={busy || selectorActive || listPickerDisabled} title={listPickerDisabled ? '单元素点击和多元素点击请使用“开始拾取”' : '识别列表项'}>
               <Table2 className="h-3.5 w-3.5" />
               识别列表项
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => void onUsePickedAsListItem()} disabled={busy}>
+            <Button size="sm" variant="ghost" onClick={() => void onUsePickedAsListItem()} disabled={busy || listPickerDisabled}>
               当前拾取作为列表项
             </Button>
           </div>
@@ -19045,17 +19276,56 @@ function SelectorClickElementPanel({
               variant="secondary"
               onClick={onPickClickTarget}
               disabled={busy || selectorActive || !canPickClickTarget}
-              title={canPickClickTarget ? (hasListItemSelector ? '在列表范围内选择可点击元素' : '直接拾取可点击元素，运行时会自动推断外层列表项') : 'XPath 列表范围不能用于页面可视化字段识别，可直接普通拾取后回填'}
+              title={listPickerDisabled ? '单元素点击和多元素点击请使用“开始拾取”后回填' : canPickClickTarget ? (hasListItemSelector ? '在列表范围内选择可点击元素' : '直接拾取可点击元素，运行时会自动推断外层列表项') : 'XPath 列表范围不能用于页面可视化字段识别，可直接普通拾取后回填'}
             >
               <MousePointer2 className="h-3.5 w-3.5" />
               识别点击目标
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => void onUsePickedAsClickTarget()} disabled={busy}>
+            <Button size="sm" variant="ghost" onClick={() => void onUsePickedAsClickTarget()} disabled={busy || !canPickClickTarget}>
               当前拾取作为点击目标
             </Button>
           </div>
         </div>
       </div>
+
+      {clickMode === 'multi-clicks' ? (
+        <div className="mt-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-sm font-semibold text-[var(--color-text-primary)]">多元素点击步骤</div>
+              <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">点击上方“开始拾取”，每拾取一个元素后点击“回填当前拾取”，即可继续添加下一步。</div>
+            </div>
+            <Button size="sm" variant="secondary" onClick={() => void onUsePickedAsMultiClick()} disabled={busy || !result} title={result ? '把当前拾取添加为下一个点击步骤' : '请先开始拾取一个元素'}>
+              <MousePointer2 className="h-3.5 w-3.5" />
+              回填当前拾取为下一步
+            </Button>
+          </div>
+          <div className="mt-3 space-y-2">
+            {multiClickSteps.length === 0 ? (
+              <div className="rounded-md border border-dashed border-[var(--color-border-default)] px-3 py-3 text-center text-xs text-[var(--color-text-muted)]">还没有点击步骤</div>
+            ) : multiClickSteps.map((step, index) => (
+              <div key={configToText(step.id) || index} className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-2">
+                <div className="flex items-center gap-2">
+                  <Badge variant="info">{index + 1}</Badge>
+                  <Input className="h-8 min-w-0 flex-1" value={configToText(step.selector)} readOnly placeholder="selector" title={configToText(step.selector)} />
+                  <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => deleteMultiClickStep(index)} title="删除此步骤">
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
+                <div className="mt-2 grid gap-2 sm:grid-cols-3">
+                  <Input value={configToText(step.label)} placeholder="步骤名称" onChange={event => updateMultiClickStep(index, 'label', event.target.value)} />
+                  <Select value={selectorCandidateKind(configToText(step.findBy) || 'cssSelector')} onChange={event => updateMultiClickStep(index, 'findBy', event.target.value)} options={selectorFindOptions} />
+                  <Input type="number" min={0} max={600000} value={configToText(step.delayMs)} placeholder="点击后等待毫秒" onChange={event => updateMultiClickStep(index, 'delayMs', Math.max(0, Number(event.target.value) || 0))} />
+                </div>
+              </div>
+            ))}
+          </div>
+          <Button size="sm" variant="ghost" className="mt-3" onClick={addEmptyMultiClickStep}>
+            <Plus className="h-3.5 w-3.5" />
+            添加空白步骤
+          </Button>
+        </div>
+      ) : null}
 
       <div className="mt-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
         {result ? (

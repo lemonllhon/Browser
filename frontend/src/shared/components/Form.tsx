@@ -53,7 +53,7 @@ export function Input({ error, className, ...props }: InputProps) {
 
 interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement> {
   error?: boolean
-  options: { value: string; label: string; title?: string }[]
+  options: { value: string; label: string; title?: string; disabled?: boolean }[]
 }
 
 export function Select({ error, options, className, ...props }: SelectProps) {
@@ -79,7 +79,7 @@ export function Select({ error, options, className, ...props }: SelectProps) {
       title={resolvedTitle}
     >
       {options.map(opt => (
-        <option key={opt.value} value={opt.value} title={opt.title}>
+        <option key={opt.value} value={opt.value} title={opt.title} disabled={opt.disabled}>
           {opt.label}
         </option>
       ))}

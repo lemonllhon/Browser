@@ -10457,6 +10457,8 @@ func (a *App) rpaDesignerRunClick(ctx context.Context, session *rpaDesignerTarge
 		return a.rpaDesignerRunClickCollectTargets(ctx, session, node, runCtx)
 	case "loop-targets":
 		return a.rpaDesignerRunClickLoopTargets(ctx, session, node, runCtx)
+	case "multi-clicks":
+		return a.rpaDesignerRunMultiClick(ctx, session, node, runCtx)
 	}
 	target, execConfig, meta := rpaDesignerExecutionTargetAndConfig(session, config)
 	if rpaDesignerConfigHasTurnstileTarget(execConfig) {
@@ -10476,7 +10478,27 @@ func (a *App) rpaDesignerRunClick(ctx context.Context, session *rpaDesignerTarge
 	if !rpaDesignerOutputOK(output) {
 		return nil, fmt.Errorf("%s", rpaDesignerOutputError(output, "点击元素失败"))
 	}
-	if rpaDesignerClickOutputRequiresCoordinateClick(output, execConfig) {
+	if clickMode == "long-press" {
+		x, y, ok := rpaDesignerClickOutputPoint(output, execConfig)
+		if !ok {
+			return nil, fmt.Errorf("持续按压失败：未找到可执行的页面坐标，请重新拾取目标元素")
+		}
+		durationMS := rpaDesignerConfigInt(execConfig, "pressDurationMs", 5000)
+		if durationMS < 1 {
+			durationMS = 1
+		}
+		if durationMS > 3600000 {
+			durationMS = 3600000
+		}
+		if err := rpaDesignerDispatchLongPress(ctx, target.WebSocketURL, x, y, durationMS); err != nil {
+			return nil, fmt.Errorf("持续按压失败：%w", err)
+		}
+		output["clicked"] = true
+		output["clickMethod"] = "cdp-long-press"
+		output["pressDurationMs"] = durationMS
+		output["pressDurationMinutes"] = float64(durationMS) / 60000
+		output["clickPoint"] = map[string]interface{}{"x": x, "y": y, "coordinateSpace": "top-page-viewport"}
+	} else if rpaDesignerClickOutputRequiresCoordinateClick(output, execConfig) {
 		x, y, ok := rpaDesignerClickOutputPoint(output, execConfig)
 		if !ok {
 			return nil, fmt.Errorf("点击元素失败：未找到可执行的页面坐标，请重新拾取目标元素")
@@ -10490,6 +10512,87 @@ func (a *App) rpaDesignerRunClick(ctx context.Context, session *rpaDesignerTarge
 	}
 	rpaDesignerAttachSingleClickURLMetadata(output)
 	return rpaDesignerAttachFrameAwareOutput(output, meta), nil
+}
+
+func (a *App) rpaDesignerRunMultiClick(ctx context.Context, session *rpaDesignerTargetSession, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
+	steps := anySliceFromAny(node.Config["multiClicks"])
+	if len(steps) == 0 {
+		return nil, fmt.Errorf("多元素点击没有配置点击步骤")
+	}
+	target, baseConfig, meta := rpaDesignerExecutionTargetAndConfig(session, node.Config)
+	stepOutputs := make([]interface{}, 0, len(steps))
+	for index, rawStep := range steps {
+		step := anyMapFromAny(rawStep)
+		selector := strings.TrimSpace(firstNonEmptyString(step["selector"], step["selectorValue"]))
+		label := strings.TrimSpace(firstNonEmptyString(step["label"], fmt.Sprintf("点击步骤 %d", index+1)))
+		if selector == "" {
+			return nil, fmt.Errorf("多元素点击第 %d 步「%s」没有选择器", index+1, label)
+		}
+
+		execConfig := cloneAnyMap(baseConfig)
+		execConfig["clickMode"] = "single"
+		execConfig["selector"] = selector
+		execConfig["openInNewTab"] = false
+		if value, ok := step["findBy"]; ok {
+			execConfig["findBy"] = value
+		}
+		if value, ok := step["waitForSelector"]; ok {
+			execConfig["waitForSelector"] = value
+		}
+		if value, ok := step["waitSelectorTimeout"]; ok {
+			execConfig["waitSelectorTimeout"] = value
+		}
+		if selectorAction, ok := step["selectorAction"]; ok {
+			execConfig["selectorAction"] = selectorAction
+			execConfig["lastSelectorPick"] = selectorAction
+		}
+		if rpaDesignerConfigHasTurnstileTarget(execConfig) {
+			waitTimeoutMS := rpaDesignerConfigInt(execConfig, "waitSelectorTimeout", 15000)
+			if err := rpaDesignerWaitForTurnstileHost(ctx, session.DebugPort, target, waitTimeoutMS); err != nil {
+				return nil, fmt.Errorf("多元素点击第 %d 步「%s」等待验证组件失败: %w", index+1, label, err)
+			}
+		}
+		if err := rpaDesignerWaitSelectorIfNeeded(ctx, session.DebugPort, target, execConfig); err != nil {
+			return nil, fmt.Errorf("多元素点击第 %d 步「%s」等待元素失败: %w", index+1, label, err)
+		}
+		value, err := rpaDesignerEvaluateValueOnTarget(session.DebugPort, target, rpaDesignerClickExpression(execConfig), true)
+		if err != nil {
+			return nil, fmt.Errorf("多元素点击第 %d 步「%s」执行失败: %w", index+1, label, err)
+		}
+		output := rpaDesignerMapFromAny(value)
+		if !rpaDesignerOutputOK(output) {
+			return nil, fmt.Errorf("多元素点击第 %d 步「%s」执行失败: %s", index+1, label, rpaDesignerOutputError(output, "点击元素失败"))
+		}
+		if rpaDesignerClickOutputRequiresCoordinateClick(output, execConfig) {
+			x, y, ok := rpaDesignerClickOutputPoint(output, execConfig)
+			if !ok {
+				return nil, fmt.Errorf("多元素点击第 %d 步「%s」没有可执行的页面坐标", index+1, label)
+			}
+			if err := rpaDesignerDispatchCoordinateClick(ctx, target.WebSocketURL, x, y); err != nil {
+				return nil, fmt.Errorf("多元素点击第 %d 步「%s」坐标点击失败: %w", index+1, label, err)
+			}
+			output["clicked"] = true
+			output["clickMethod"] = "cdp-coordinate-click"
+			output["clickPoint"] = map[string]interface{}{"x": x, "y": y, "coordinateSpace": "top-page-viewport"}
+		}
+		output["stepIndex"] = index + 1
+		output["stepLabel"] = label
+		output["delayMs"] = maxInt(0, minInt(rpaDesignerConfigInt(step, "delayMs", 500), 600000))
+		stepOutputs = append(stepOutputs, output)
+
+		if index < len(steps)-1 {
+			if err := rpaDesignerSleep(ctx, output["delayMs"].(int)); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return rpaDesignerAttachFrameAwareOutput(map[string]interface{}{
+		"ok":         true,
+		"clicked":    true,
+		"mode":       "multi-clicks",
+		"clickCount": len(stepOutputs),
+		"steps":      stepOutputs,
+	}, meta), nil
 }
 
 func rpaDesignerClickOutputRequiresCoordinateClick(output map[string]interface{}, config map[string]any) bool {
@@ -10547,6 +10650,35 @@ func rpaDesignerDispatchCoordinateClick(ctx context.Context, wsURL string, x flo
 	return nil
 }
 
+func rpaDesignerDispatchLongPress(ctx context.Context, wsURL string, x float64, y float64, durationMS int) error {
+	if strings.TrimSpace(wsURL) == "" {
+		return fmt.Errorf("浏览器调试连接不可用")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if _, err := cdpCallWebSocket(wsURL, "Input.dispatchMouseEvent", map[string]any{
+		"type": "mouseMoved", "x": x, "y": y, "button": "none",
+	}); err != nil {
+		return err
+	}
+	if _, err := cdpCallWebSocket(wsURL, "Input.dispatchMouseEvent", map[string]any{
+		"type": "mousePressed", "x": x, "y": y, "button": "left", "clickCount": 1,
+	}); err != nil {
+		return err
+	}
+	if err := rpaDesignerSleep(ctx, durationMS); err != nil {
+		_, _ = cdpCallWebSocket(wsURL, "Input.dispatchMouseEvent", map[string]any{
+			"type": "mouseReleased", "x": x, "y": y, "button": "left", "clickCount": 1,
+		})
+		return err
+	}
+	_, err := cdpCallWebSocket(wsURL, "Input.dispatchMouseEvent", map[string]any{
+		"type": "mouseReleased", "x": x, "y": y, "button": "left", "clickCount": 1,
+	})
+	return err
+}
+
 func rpaDesignerClickMode(config map[string]any) string {
 	mode := strings.ToLower(strings.TrimSpace(firstNonEmptyString(config["clickMode"], config["mode"], config["listClickMode"])))
 	switch mode {
@@ -10554,6 +10686,10 @@ func rpaDesignerClickMode(config map[string]any) string {
 		return "collect-targets"
 	case "loop", "loop-target", "loop-targets", "target-loop", "list-loop":
 		return "loop-targets"
+	case "multi", "multi-click", "multi-clicks", "multiple", "multiple-click":
+		return "multi-clicks"
+	case "long-press", "long_press", "press-and-hold", "press_hold", "hold":
+		return "long-press"
 	case "current-row", "row":
 		return "current-row"
 	default:
@@ -18487,9 +18623,24 @@ func rpaDesignerClickExpression(config map[string]any) string {
     else window.location.href = directUrl;
     return { ok: true, selector: cfg.selector || "", tagName: "", text: "", href: directUrl, detailUrl: directUrl, normalizedUrl: normalizedClickUrl(directUrl), itemId: itemIdFromUrl(directUrl), skuId: queryParam(directUrl, "skuId"), directUrl, sourceUrl, fallbackUsed: true, clickSource: "direct-url" };
   }
-  if (!el) return { ok: false, error: "未找到元素", selector: cfg.selector || "" };
-  try { el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" }); } catch (_) {}
-  const rawHref = el.href || el.getAttribute && el.getAttribute("href") || directUrlRaw || "";
+	if (!el) return { ok: false, error: "未找到元素", selector: cfg.selector || "" };
+	try { el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" }); } catch (_) {}
+	const clickMode = String(cfg.clickMode || "").toLowerCase();
+	if (["long-press", "long_press", "press-and-hold", "press_hold", "hold"].includes(clickMode)) {
+		const point = rpaDesignerElementCenter(el);
+		return {
+			ok: true,
+			selector: resolved.selector || cfg.selector || "",
+			tagName: tagName(el),
+			text: textOf(el),
+			href: absoluteUrl(el.href || el.getAttribute && el.getAttribute("href") || ""),
+			clickMethod: "cdp-long-press",
+			clickPoint: point,
+			requiresPressDuration: true,
+			sourceUrl
+		};
+	}
+	const rawHref = el.href || el.getAttribute && el.getAttribute("href") || directUrlRaw || "";
   const href = absoluteUrl(rawHref);
   if (cfg.openInNewTab && href) {
     window.open(href, "_blank");
