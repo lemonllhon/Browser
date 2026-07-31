@@ -23578,6 +23578,13 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     '.__lemon-rpa-list-candidate { border: 2px solid #fbbf24; background: rgba(251, 191, 36, 0.10); }',
     '.__lemon-rpa-list-root { border: 2px dashed #2563eb; background: rgba(37, 99, 235, 0.04); }',
     '.__lemon-rpa-list-field { border: 2px solid #ef4444; background: rgba(239, 68, 68, 0.06); }',
+    '.__lemon-rpa-iframe-shield {',
+    'position: fixed;',
+    'z-index: 2147483645;',
+    'pointer-events: auto;',
+    'background: transparent;',
+    'cursor: crosshair;',
+    '}',
     '#__lemon-rpa-selector-tip {',
     'position: fixed;',
     'z-index: 2147483647;',
@@ -23601,6 +23608,8 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
   document.documentElement.appendChild(tip);
   const listBoxes = [];
   const selectorCleanups = [];
+  const iframeCaptureShields = [];
+  let iframeCaptureShieldTimer = null;
   let selectorPaused = false;
 
   const cssEscape = window.CSS && CSS.escape ? CSS.escape.bind(CSS) : (value) => String(value).replace(/[^a-zA-Z0-9_-]/g, '\\$&');
@@ -24470,6 +24479,43 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     tip.textContent = el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + '  ' + textOf(el);
   }
 
+  function clearIframeCaptureShields() {
+    while (iframeCaptureShields.length > 0) {
+      const shield = iframeCaptureShields.pop();
+      try { shield.remove(); } catch (_) {}
+    }
+  }
+
+  function refreshIframeCaptureShields() {
+    clearIframeCaptureShields();
+    try {
+      for (const frame of Array.from(document.querySelectorAll('iframe,frame'))) {
+        let sameOrigin = false;
+        try { sameOrigin = Boolean(frame.contentDocument); } catch (_) {}
+        if (sameOrigin) continue;
+        const rect = frame.getBoundingClientRect();
+        if (!rect || rect.width <= 0 || rect.height <= 0) continue;
+        const shield = document.createElement('div');
+        shield.className = '__lemon-rpa-iframe-shield';
+        shield.style.left = rect.left + 'px';
+        shield.style.top = rect.top + 'px';
+        shield.style.width = Math.max(rect.width, 1) + 'px';
+        shield.style.height = Math.max(rect.height, 1) + 'px';
+        shield.addEventListener('mouseover', () => {
+          if (!selectorPaused) moveOverlay(frame);
+        }, true);
+        shield.addEventListener('pointerdown', (event) => {
+          if (selectorPaused || Number(event && event.button) !== 0) return;
+          event.preventDefault();
+          event.stopPropagation();
+          onClick(event, frame);
+        }, true);
+        document.documentElement.appendChild(shield);
+        iframeCaptureShields.push(shield);
+      }
+    } catch (_) {}
+  }
+
   function selectorOverlayElement(el) {
     return el === box || el === tip || el === style || Boolean(el && el.classList && el.classList.contains('__lemon-rpa-list-box'));
   }
@@ -24547,9 +24593,9 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     moveOverlay(target);
   }
 
-  function onClick(event) {
+  function onClick(event, targetOverride) {
     if (selectorPaused) return;
-    const el = actualEventTarget(event);
+    const el = targetOverride || actualEventTarget(event);
     if (!el) {
       tip.style.display = 'block';
       tip.textContent = '未命中可选择元素，请点击验证组件或页面中的具体元素';
@@ -24706,6 +24752,11 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
       const cleanup = selectorCleanups.pop();
       try { cleanup && cleanup(); } catch (_) {}
     }
+    if (iframeCaptureShieldTimer !== null) {
+      window.clearInterval(iframeCaptureShieldTimer);
+      iframeCaptureShieldTimer = null;
+    }
+    clearIframeCaptureShields();
     clearListBoxes();
     box.remove();
     tip.remove();
@@ -24715,6 +24766,10 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
 
   if (selectorMode === 'list-field') drawFieldMode(null);
   installSameOriginFrameListeners(document, 0);
+  refreshIframeCaptureShields();
+  iframeCaptureShieldTimer = window.setInterval(() => {
+    if (!selectorPaused) refreshIframeCaptureShields();
+  }, 350);
   return true;
 })()`, rpaDesignerJSONLiteral(selectorMode), rpaDesignerJSONLiteral(selectorContext))
 }
