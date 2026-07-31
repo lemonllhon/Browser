@@ -113,6 +113,65 @@ func TestRpaDesignerRandomGeneratorOutputsMultipleIndependentVariables(t *testin
 	}
 }
 
+func TestRpaDesignerRandomGeneratorAdditionalContentSupportsPrefixAndSuffix(t *testing.T) {
+	cases := []struct {
+		name   string
+		config map[string]any
+		prefix string
+		suffix string
+	}{
+		{
+			name: "random word suffix",
+			config: map[string]any{
+				"generatorType":             "random-words",
+				"includeNumbers":            false,
+				"additionalContent":         "xxx",
+				"additionalContentPosition": "suffix",
+			},
+			suffix: "xxx",
+		},
+		{
+			name: "password phrase prefix",
+			config: map[string]any{
+				"generatorType":             "password-phrase",
+				"wordCount":                 3,
+				"additionalContent":         "pre-",
+				"additionalContentPosition": "prefix",
+			},
+			prefix: "pre-",
+		},
+		{
+			name: "password suffix",
+			config: map[string]any{
+				"generatorType":             "password",
+				"length":                    12,
+				"includeUppercase":          true,
+				"includeLowercase":          true,
+				"includeDigits":             true,
+				"includeSpecial":            false,
+				"additionalContent":         "-fixed",
+				"additionalContentPosition": "suffix",
+			},
+			suffix: "-fixed",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, value, err := rpaDesignerGenerateRandomGeneratorValue(tc.config)
+			if err != nil {
+				t.Fatalf("generate value: %v", err)
+			}
+			if tc.prefix != "" && !strings.HasPrefix(value, tc.prefix) {
+				t.Fatalf("expected prefix %q, got %q", tc.prefix, value)
+			}
+			if tc.suffix != "" && !strings.HasSuffix(value, tc.suffix) {
+				t.Fatalf("expected suffix %q, got %q", tc.suffix, value)
+			}
+		})
+	}
+}
+
 func TestRpaDesignerRandomGeneratorRejectsDuplicateOutputVariables(t *testing.T) {
 	app := &App{}
 	_, err := app.rpaDesignerRunRandomGenerator(context.Background(), map[string]any{

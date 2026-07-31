@@ -5752,10 +5752,36 @@ func rpaDesignerGenerateRandomGeneratorValue(config map[string]any) (string, str
 			return "", "", err
 		}
 	}
+	value = rpaDesignerApplyRandomGeneratorAdditionalContent(value, config)
 	if value == "" {
 		return "", "", fmt.Errorf("生成器未生成有效内容")
 	}
 	return generatorType, value, nil
+}
+
+func rpaDesignerApplyRandomGeneratorAdditionalContent(value string, config map[string]any) string {
+	additionalContent := rpaDesignerConfigString(config, "additionalContent", "")
+	if additionalContent == "" {
+		additionalContent = rpaDesignerConfigString(config, "fixedContent", "")
+	}
+	if additionalContent == "" {
+		additionalContent = rpaDesignerConfigString(config, "appendContent", "")
+	}
+	if additionalContent == "" {
+		return value
+	}
+	position := strings.ToLower(strings.TrimSpace(firstNonEmptyString(
+		config["additionalContentPosition"],
+		config["appendPosition"],
+		config["placement"],
+		"suffix",
+	)))
+	switch position {
+	case "prefix", "prepend", "before", "start", "开头":
+		return additionalContent + value
+	default:
+		return value + additionalContent
+	}
 }
 
 func rpaDesignerGenerateRandomWord(config map[string]any) string {

@@ -918,9 +918,15 @@ const generatorTypeOptions = [
   { value: 'password-phrase', label: '密码短语' },
   { value: 'password', label: '随机密码' },
 ]
+const randomGeneratorAdditionalContentPositionOptions = [
+  { value: 'prefix', label: '开头' },
+  { value: 'suffix', label: '结尾' },
+]
 const defaultRandomGeneratorOutput = {
   variableName: 'generatedValue',
   generatorType: 'random-words',
+  additionalContent: '',
+  additionalContentPosition: 'suffix',
   capitalizeWords: true,
   includeNumbers: true,
   wordNumberLength: 4,
@@ -1639,7 +1645,7 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
     },
   ],
   'random-generator': [
-    { title: '输出变量', description: '一次经过节点可以生成多个独立变量；每个输出项都可以单独选择随机单词、密码短语或随机密码及其规则。', fields: [{ key: 'outputs', label: '输出变量列表', kind: 'random-generator-list', span: 'full' }] },
+    { title: '输出变量', description: '一次经过节点可以生成多个独立变量；每个输出项都可以单独选择随机单词、密码短语或随机密码及其规则，并可在开头或结尾附加固定内容。', fields: [{ key: 'outputs', label: '输出变量列表', kind: 'random-generator-list', span: 'full' }] },
   ],
   'wait-connections': [
     { title: '等待连接', fields: [{ key: 'timeout', label: 'Timeout', kind: 'number', min: 0 }, { key: 'specificFlow', label: '指定连接流', kind: 'boolean' }, { key: 'flowBlockId', label: 'Flow block ID', kind: 'text', visible: configFieldVisibleBool('specificFlow') }] },
@@ -2039,7 +2045,7 @@ const automaBlockDefaults: Record<string, WorkflowNodeConfig> = {
   'block-package': { disableBlock: false, name: '', packageId: '', blocks: [] },
   clipboard: { disableBlock: false, description: '', type: 'get', assignVariable: false, variableName: '', saveData: true, dataColumn: '', dataToCopy: '', copySource: 'text', sourceVariableName: '', sourceDataColumn: '', copySelectedText: false },
   email: { disableBlock: false, description: '', mode: 'generate', provider: 'outlook-pool', checkMethod: 'auto', sessionKey: '', baseUrl: '', adminAuth: '', customAuth: '', poolStrategy: 'random', accountEmail: '', outlookAddressMode: 'account-email', aliasPrefix: 'trace', aliasRandomLength: 8, aliasPoolSize: 8, localPartPrefix: 'trace', domain: '', useRandomSubdomain: false, createPath: '/admin/new_address', createUrl: '', createMethod: 'POST', createHeaders: '{}', createBody: '{}', emailPath: 'email', sessionIdPath: 'sessionId', cloudflareTempEmailJson: designerSettingsDefaults.cloudflareTempEmailJson, emailApiJson: '{}', sender: '', subjectKeyword: '', codeRegex: defaultEmailCodeRegex, timeoutMs: 120000, pollIntervalMs: 5000, ignoreEmailTimeBaseline: false, emailTimeBufferMs: 15000, receiveUrl: '', receiveMethod: 'GET', receiveHeaders: '{}', receiveBody: '{}', messagesPath: 'messages', codePath: '', lookupMode: 'address', mailLimit: 20, fetchDetails: true, detailLimit: 5, deleteAfterRead: false, emailVariableName: 'emailAddress', codeVariableName: 'emailCode' },
-  'random-generator': { disableBlock: false, description: '', outputs: [defaultRandomGeneratorOutput], generatorType: 'random-words', variableName: 'generatedValue', capitalizeWords: true, includeNumbers: true, wordNumberLength: 4, wordCount: 6, wordSeparator: '-', length: 16, includeUppercase: true, includeLowercase: true, includeDigits: true, includeSpecial: false, specialCharacters: '!@#$%^&*', minDigits: 1, minSpecial: 0, avoidAmbiguous: false },
+  'random-generator': { disableBlock: false, description: '', outputs: [defaultRandomGeneratorOutput], generatorType: 'random-words', variableName: 'generatedValue', additionalContent: '', additionalContentPosition: 'suffix', capitalizeWords: true, includeNumbers: true, wordNumberLength: 4, wordCount: 6, wordSeparator: '-', length: 16, includeUppercase: true, includeLowercase: true, includeDigits: true, includeSpecial: false, specialCharacters: '!@#$%^&*', minDigits: 1, minSpecial: 0, avoidAmbiguous: false },
   'wait-connections': { disableBlock: false, description: '', timeout: 10000, specificFlow: false, flowBlockId: '' },
   notification: { disableBlock: false, description: '', message: '', iconUrl: '', imageUrl: '', title: 'Hello world!' },
   note: { disableBlock: false, note: '', drawing: false, width: 280, height: 168, color: 'white', fontSize: 'regular' },
@@ -8890,7 +8896,7 @@ function editorConfigForNode(node: WorkflowNode, definition?: WorkflowDefinition
     if (!hasExplicitOutputs) {
       config.outputs = [{ ...defaultRandomGeneratorOutput, ...node.config }]
     }
-    for (const key of ['generatorType', 'variableName', 'capitalizeWords', 'includeNumbers', 'wordNumberLength', 'wordCount', 'wordSeparator', 'length', 'includeUppercase', 'includeLowercase', 'includeDigits', 'includeSpecial', 'specialCharacters', 'minDigits', 'minSpecial', 'avoidAmbiguous']) {
+    for (const key of ['generatorType', 'variableName', 'additionalContent', 'additionalContentPosition', 'capitalizeWords', 'includeNumbers', 'wordNumberLength', 'wordCount', 'wordSeparator', 'length', 'includeUppercase', 'includeLowercase', 'includeDigits', 'includeSpecial', 'specialCharacters', 'minDigits', 'minSpecial', 'avoidAmbiguous']) {
       delete config[key]
     }
   }
@@ -9536,6 +9542,16 @@ function RandomGeneratorOutputRules({
   onChange: (key: string, value: unknown) => void
 }) {
   const generatorType = configToText(row.generatorType || 'random-words')
+  const additionalContentFields = (
+    <div className="mt-3 grid gap-3 border-t border-[var(--color-border-muted)] pt-3 md:grid-cols-2">
+      <FormItem label="附加内容" hint="固定内容，会拼接到随机结果">
+        <Input value={configToText(row.additionalContent)} placeholder="例如 xxx" onChange={event => onChange('additionalContent', event.target.value)} />
+      </FormItem>
+      <FormItem label="附加位置">
+        <Select value={configToText(row.additionalContentPosition || 'suffix')} onChange={event => onChange('additionalContentPosition', event.target.value)} options={displayOptions(randomGeneratorAdditionalContentPositionOptions)} />
+      </FormItem>
+    </div>
+  )
   const booleanField = (key: string, label: string, hint?: string) => (
     <FormItem label={label} hint={hint}>
       <Select value={configToBool(row[key]) ? 'true' : 'false'} onChange={event => onChange(key, event.target.value === 'true')} options={booleanOptions} />
@@ -9557,6 +9573,7 @@ function RandomGeneratorOutputRules({
         {booleanField('capitalizeWords', '首字母大写')}
         {booleanField('includeNumbers', '包含数字')}
         {configToBool(row.includeNumbers) ? numberField('wordNumberLength', '数字长度', 1, 8) : null}
+        {additionalContentFields}
       </div>
     )
   }
@@ -9577,6 +9594,7 @@ function RandomGeneratorOutputRules({
         {configToBool(row.includeDigits) ? numberField('minDigits', '数字最少个数', 0, 128) : null}
         {configToBool(row.includeSpecial) ? numberField('minSpecial', '符号最少个数', 0, 128) : null}
         {booleanField('avoidAmbiguous', '避免易混淆字符', '排除 0、1、I、l、O 等字符')}
+        {additionalContentFields}
       </div>
     )
   }
@@ -9586,6 +9604,7 @@ function RandomGeneratorOutputRules({
       {booleanField('capitalizeWords', '首字母大写')}
       {booleanField('includeNumbers', '包含数字')}
       {configToBool(row.includeNumbers) ? numberField('wordNumberLength', '数字长度', 1, 8) : null}
+      {additionalContentFields}
     </div>
   )
 }
