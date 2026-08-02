@@ -8337,6 +8337,24 @@ func rpaDesignerNormalizeEmailAddress(value string) string {
 	return ""
 }
 
+func rpaDesignerEmailCodeExtractionSource(config map[string]any, service map[string]any) string {
+	source := strings.ToLower(strings.TrimSpace(firstNonEmptyString(
+		config["codeExtractionSource"],
+		config["codeSource"],
+		service["codeExtractionSource"],
+		service["codeSource"],
+		"body",
+	)))
+	switch source {
+	case "subject", "title", "mail-subject":
+		return "subject"
+	case "subject-body", "title-body", "both", "all":
+		return "subject-body"
+	default:
+		return "body"
+	}
+}
+
 func rpaDesignerExtractEmailCode(response any, config map[string]any, service map[string]any) (string, any) {
 	codePattern := firstNonEmptyString(config["codeRegex"], service["codeRegex"])
 	codePath := strings.TrimSpace(firstNonEmptyString(config["codePath"], service["codePath"]))
@@ -8355,6 +8373,7 @@ func rpaDesignerExtractEmailCode(response any, config map[string]any, service ma
 		}
 	}
 	candidates = rpaDesignerEmailCandidatesLatestFirst(candidates)
+	codeSource := rpaDesignerEmailCodeExtractionSource(config, service)
 	filterAfter, hasFilterAfter := rpaDesignerEmailFilterAfterTime(config, service)
 	targetEmail := rpaDesignerEmailTargetAddress(config, service)
 	senderTerms := rpaDesignerEmailFilterTerms(config, service, "sender", "from", "senderFilter", "senderFilters")
@@ -8385,7 +8404,7 @@ func rpaDesignerExtractEmailCode(response any, config map[string]any, service ma
 		if code := rpaDesignerEmailDirectCodeCandidate(message, codePattern); code != "" {
 			return code, message
 		}
-		if code := rpaDesignerExtractVerificationCode(text, codePattern); code != "" {
+		if code := rpaDesignerExtractVerificationCode(rpaDesignerEmailMessageCodeText(message, codeSource), codePattern); code != "" {
 			return code, message
 		}
 	}
@@ -8777,22 +8796,91 @@ func rpaDesignerParseEmailTime(value string) (time.Time, bool) {
 }
 
 func rpaDesignerEmailMessageText(message any) string {
+	return rpaDesignerEmailMessageCodeText(message, "subject-body")
+}
+
+func rpaDesignerEmailMessageCodeText(message any, source string) string {
+	subject := rpaDesignerEmailMessageSubjectText(message)
+	body := rpaDesignerEmailMessageBodyText(message)
+	switch source {
+	case "subject":
+		return subject
+	case "subject-body":
+		return strings.TrimSpace(strings.Join([]string{subject, body}, "\n"))
+	default:
+		return body
+	}
+}
+
+func rpaDesignerEmailMessageSubjectText(message any) string {
 	mapped := anyMapFromAny(message)
-	body := rpaDesignerEmailMessageString(mapped, "bodyPreview", "preview", "body", "text", "content", "html", "message", "raw", "rawMessage")
-	if bodyMap := anyMapFromAny(rpaDesignerEmailMessageField(mapped, "body")); len(bodyMap) > 0 {
-		body = firstNonEmptyString(rpaDesignerEmailMessageField(bodyMap, "content"), rpaDesignerEmailMessageField(bodyMap, "text"), rpaDesignerEmailMessageField(bodyMap, "html"), body)
+	subject := rpaDesignerEmailMessageString(mapped, "subject", "title")
+	if subject == "" {
+		if raw := strings.TrimSpace(stringFromAny(firstNonEmptyAny(
+			rpaDesignerEmailMessageField(mapped, "raw"),
+			rpaDesignerEmailMessageField(mapped, "rawMessage"),
+			rpaDesignerEmailMessageField(mapped, "source"),
+		))); raw != "" {
+			subject = rpaDesignerEmailRawHeader(raw, "Subject")
+		}
 	}
-	parts := []string{
-		rpaDesignerDecodeMIMEHeader(rpaDesignerEmailMessageString(mapped, "subject", "title")),
-		rpaDesignerDecodeEmailText(body),
+	return rpaDesignerDecodeMIMEHeader(subject)
+}
+
+func rpaDesignerEmailMessageBodyText(message any) string {
+	mapped := anyMapFromAny(message)
+	bodyValue := rpaDesignerEmailMessageField(mapped, "body", "text", "content", "html", "htmlBody", "bodyContent", "messageBody", "plainTextBody", "bodyPreview", "preview", "message")
+	if bodyMap := anyMapFromAny(bodyValue); len(bodyMap) > 0 {
+		bodyValue = firstNonEmptyAny(
+			rpaDesignerEmailMessageField(bodyMap, "content"),
+			rpaDesignerEmailMessageField(bodyMap, "text"),
+			rpaDesignerEmailMessageField(bodyMap, "html"),
+			rpaDesignerEmailMessageField(bodyMap, "value"),
+			rpaDesignerEmailMessageField(bodyMap, "body"),
+		)
 	}
-	if raw := strings.TrimSpace(stringFromAny(firstNonEmptyAny(rpaDesignerEmailMessageField(mapped, "raw"), rpaDesignerEmailMessageField(mapped, "rawMessage"), rpaDesignerEmailMessageField(mapped, "source")))); raw != "" && raw != body {
-		parts = append(parts, rpaDesignerDecodeEmailText(raw))
+	body := rpaDesignerDecodeEmailText(stringFromAny(bodyValue))
+	raw := strings.TrimSpace(stringFromAny(firstNonEmptyAny(
+		rpaDesignerEmailMessageField(mapped, "raw"),
+		rpaDesignerEmailMessageField(mapped, "rawMessage"),
+		rpaDesignerEmailMessageField(mapped, "source"),
+	)))
+	if raw != "" {
+		if rawBody := rpaDesignerDecodeEmailBodyFromRaw(raw); rawBody != "" {
+			if body == "" || body == rpaDesignerDecodeEmailText(raw) {
+				return rawBody
+			}
+		} else if body == "" && !rpaDesignerEmailRawLooksLikeMessage(raw) {
+			body = rpaDesignerDecodeEmailText(raw)
+		}
 	}
-	if len(mapped) == 0 {
-		parts = append(parts, rpaDesignerDecodeEmailText(stringFromAny(message)))
+	if body == "" && len(mapped) == 0 {
+		body = rpaDesignerDecodeEmailText(stringFromAny(message))
 	}
-	return strings.Join(parts, "\n")
+	return body
+}
+
+func rpaDesignerEmailRawLooksLikeMessage(raw string) bool {
+	lower := strings.ToLower(strings.TrimSpace(raw))
+	for _, marker := range []string{"subject:", "from:", "to:", "date:", "received:", "content-type:", "mime-version:"} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func rpaDesignerDecodeEmailBodyFromRaw(raw string) string {
+	source := rpaDesignerEmailRawMessageCandidate(raw)
+	message, err := mail.ReadMessage(strings.NewReader(source))
+	if err != nil {
+		return ""
+	}
+	body, err := io.ReadAll(io.LimitReader(message.Body, 8<<20))
+	if err != nil {
+		return ""
+	}
+	return rpaDesignerDecodeEmailBody(message.Header.Get("Content-Type"), message.Header.Get("Content-Transfer-Encoding"), body)
 }
 
 func rpaDesignerEmailMessageFrom(message any) string {
@@ -9674,17 +9762,21 @@ func rpaDesignerIMAPFetchLatestCode(ctx context.Context, account map[string]any,
 			continue
 		}
 		message := map[string]interface{}{"raw": candidate.raw}
+		if body := rpaDesignerDecodeEmailBodyFromRaw(candidate.raw); body != "" {
+			message["body"] = body
+		}
 		if targetEmail != "" && !rpaDesignerEmailMessageMatchesTarget(message, targetEmail) {
 			continue
 		}
-		searchText := strings.ToLower(candidate.raw + "\n" + candidate.decoded)
+		searchText := strings.ToLower(rpaDesignerEmailMessageText(message))
 		if len(senderTerms) > 0 && !rpaDesignerEmailTextMatchesAnyFilter(searchText, senderTerms) {
 			continue
 		}
 		if len(subjectTerms) > 0 && !rpaDesignerEmailTextMatchesAnyFilter(searchText, subjectTerms) {
 			continue
 		}
-		if code := rpaDesignerExtractVerificationCode(candidate.decoded+"\n"+candidate.raw, rpaDesignerConfigString(config, "codeRegex", "")); code != "" {
+		codeSource := rpaDesignerEmailCodeExtractionSource(config, account)
+		if code := rpaDesignerExtractVerificationCode(rpaDesignerEmailMessageCodeText(message, codeSource), rpaDesignerConfigString(config, "codeRegex", "")); code != "" {
 			_, _ = client.command("LOGOUT")
 			message["id"] = candidate.uid
 			message["body"] = candidate.decoded

@@ -222,6 +222,60 @@ func TestRpaDesignerExtractEmailCodeUsesLatestMatchingAliasMessage(t *testing.T)
 	}
 }
 
+func TestRpaDesignerExtractEmailCodeUsesConfiguredBodySource(t *testing.T) {
+	response := map[string]interface{}{
+		"messages": []interface{}{
+			map[string]interface{}{
+				"receivedAt": "2026-08-02T05:00:00Z",
+				"subject":    "你的 ChatGPT 临时验证码 10195002",
+				"body":       "输入此临时验证码以继续：304862",
+			},
+		},
+	}
+	code, _ := rpaDesignerExtractEmailCode(response, map[string]any{
+		"codeRegex":            `\b[0-9]{4,8}\b`,
+		"codeExtractionSource": "body",
+	}, nil)
+	if code != "304862" {
+		t.Fatalf("expected body verification code instead of subject/header number, got %q", code)
+	}
+}
+
+func TestRpaDesignerExtractEmailCodeSupportsSubjectSource(t *testing.T) {
+	response := map[string]interface{}{
+		"messages": []interface{}{
+			map[string]interface{}{
+				"subject": "验证码 10195002",
+				"body":    "正文中的另一个数字 304862",
+			},
+		},
+	}
+	code, _ := rpaDesignerExtractEmailCode(response, map[string]any{
+		"codeRegex":            `\b[0-9]{4,8}\b`,
+		"codeExtractionSource": "subject",
+	}, nil)
+	if code != "10195002" {
+		t.Fatalf("expected subject verification code, got %q", code)
+	}
+}
+
+func TestRpaDesignerEmailMessageBodySourceDecodesRawMIMEWithoutHeaders(t *testing.T) {
+	response := map[string]interface{}{
+		"messages": []interface{}{
+			map[string]interface{}{
+				"raw": "From: noreply@example.com\r\nSubject: ChatGPT verification\r\nX-AntiSpam: 10195002\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n输入此临时验证码以继续：304862",
+			},
+		},
+	}
+	code, _ := rpaDesignerExtractEmailCode(response, map[string]any{
+		"codeRegex":            `\b[0-9]{4,8}\b`,
+		"codeExtractionSource": "body",
+	}, nil)
+	if code != "304862" {
+		t.Fatalf("expected raw MIME body code without anti-spam header, got %q", code)
+	}
+}
+
 func TestRpaDesignerEmailAccountSequentialPoolRotatesWithinRun(t *testing.T) {
 	app := &App{}
 	runCtx := &rpaDesignerRunContext{

@@ -910,6 +910,11 @@ const emailCheckMethodOptions = [
   { value: 'outlook', label: 'Outlook REST 查信' },
   { value: 'imap', label: 'IMAP OAuth2 / 密码查信' },
 ]
+const emailCodeExtractionSourceOptions = [
+  { value: 'body', label: '邮件正文（推荐）' },
+  { value: 'subject', label: '邮件标题' },
+  { value: 'subject-body', label: '标题 + 正文' },
+]
 const emailOutlookAddressModeOptions = [
   { value: 'account-email', label: '使用账号池原始邮箱' },
   { value: 'plus-alias', label: 'Plus 随机别名' },
@@ -1639,6 +1644,7 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
       fields: [
         { key: 'sender', label: '发件人邮箱', kind: 'text', placeholder: '留空接收最新邮件；多个用逗号/换行分隔', visible: configFieldVisibleEquals('mode', 'receive-code'), hint: '支持多个发件人过滤，命中任意一个即可。' },
         { key: 'subjectKeyword', label: '主题关键词', kind: 'text', placeholder: '验证码 / verification；多个用逗号/换行分隔', visible: configFieldVisibleEquals('mode', 'receive-code'), hint: '支持多个主题或正文关键词，命中任意一个即可。' },
+        { key: 'codeExtractionSource', label: '验证码提取位置', kind: 'select', options: emailCodeExtractionSourceOptions, visible: configFieldVisibleEquals('mode', 'receive-code'), hint: '默认只扫描邮件正文，避免命中标题或原始邮件头中的反垃圾编号。' },
         { key: 'codeRegex', label: '验证码正则', kind: 'text', placeholder: defaultEmailCodeRegex, visible: configFieldVisibleEquals('mode', 'receive-code') },
         { key: 'timeoutMs', label: '等待超时毫秒', kind: 'number', min: 1000, visible: configFieldVisibleEquals('mode', 'receive-code') },
         { key: 'pollIntervalMs', label: '轮询间隔毫秒', kind: 'number', min: 500, visible: configFieldVisibleEquals('mode', 'receive-code') },
@@ -2065,7 +2071,7 @@ const automaBlockDefaults: Record<string, WorkflowNodeConfig> = {
   'blocks-group': { disableBlock: false, name: '', packageId: '', blocks: [] },
   'block-package': { disableBlock: false, name: '', packageId: '', blocks: [] },
   clipboard: { disableBlock: false, description: '', type: 'get', assignVariable: false, variableName: '', saveData: true, dataColumn: '', dataToCopy: '', copySource: 'text', sourceVariableName: '', sourceDataColumn: '', copySelectedText: false },
-  email: { disableBlock: false, description: '', mode: 'generate', provider: 'outlook-pool', checkMethod: 'auto', sessionKey: '', baseUrl: '', adminAuth: '', customAuth: '', poolStrategy: 'random', accountEmail: '', outlookAddressMode: 'account-email', aliasPrefix: 'trace', aliasRandomLength: 8, aliasPoolSize: 8, localPartPrefix: 'trace', domain: '', useRandomSubdomain: false, createPath: '/admin/new_address', createUrl: '', createMethod: 'POST', createHeaders: '{}', createBody: '{}', emailPath: 'email', sessionIdPath: 'sessionId', cloudflareTempEmailJson: designerSettingsDefaults.cloudflareTempEmailJson, emailApiJson: '{}', sender: '', subjectKeyword: '', codeRegex: defaultEmailCodeRegex, timeoutMs: 120000, pollIntervalMs: 5000, ignoreEmailTimeBaseline: false, emailTimeBufferMs: 15000, receiveUrl: '', receiveMethod: 'GET', receiveHeaders: '{}', receiveBody: '{}', messagesPath: 'messages', codePath: '', lookupMode: 'address', mailLimit: 20, fetchDetails: true, detailLimit: 5, deleteAfterRead: false, emailVariableName: 'emailAddress', codeVariableName: 'emailCode' },
+  email: { disableBlock: false, description: '', mode: 'generate', provider: 'outlook-pool', checkMethod: 'auto', sessionKey: '', baseUrl: '', adminAuth: '', customAuth: '', poolStrategy: 'random', accountEmail: '', outlookAddressMode: 'account-email', aliasPrefix: 'trace', aliasRandomLength: 8, aliasPoolSize: 8, localPartPrefix: 'trace', domain: '', useRandomSubdomain: false, createPath: '/admin/new_address', createUrl: '', createMethod: 'POST', createHeaders: '{}', createBody: '{}', emailPath: 'email', sessionIdPath: 'sessionId', cloudflareTempEmailJson: designerSettingsDefaults.cloudflareTempEmailJson, emailApiJson: '{}', sender: '', subjectKeyword: '', codeExtractionSource: 'body', codeRegex: defaultEmailCodeRegex, timeoutMs: 120000, pollIntervalMs: 5000, ignoreEmailTimeBaseline: false, emailTimeBufferMs: 15000, receiveUrl: '', receiveMethod: 'GET', receiveHeaders: '{}', receiveBody: '{}', messagesPath: 'messages', codePath: '', lookupMode: 'address', mailLimit: 20, fetchDetails: true, detailLimit: 5, deleteAfterRead: false, emailVariableName: 'emailAddress', codeVariableName: 'emailCode' },
   'random-generator': { disableBlock: false, description: '', outputs: [defaultRandomGeneratorOutput], generatorType: 'random-words', variableName: 'generatedValue', additionalContent: '', additionalContentPosition: 'suffix', capitalizeWords: true, includeNumbers: true, wordNumberLength: 4, wordCount: 6, wordSeparator: '-', length: 16, includeUppercase: true, includeLowercase: true, includeDigits: true, includeSpecial: false, specialCharacters: '!@#$%^&*', minDigits: 1, minSpecial: 0, avoidAmbiguous: false, dateStart: '2020-01-01', dateEnd: '2030-12-31', dateOrder: 'ymd', dateSeparator: '-', numberMin: 0, numberMax: 100, numberDecimals: 0 },
   'wait-connections': { disableBlock: false, description: '', timeout: 10000, specificFlow: false, flowBlockId: '' },
   notification: { disableBlock: false, description: '', message: '', iconUrl: '', imageUrl: '', title: 'Hello world!' },
@@ -24879,8 +24885,12 @@ function normalizeNode(value: unknown): WorkflowNode | null {
 function normalizeNodeConfigForType(type: RpaBlockType, config: WorkflowNodeConfig, rawConfig: WorkflowNodeConfig): WorkflowNodeConfig {
   if (type === 'email') {
     const codeRegex = configToText(rawConfig.codeRegex).trim()
+    const codeExtractionSource = configToText(rawConfig.codeExtractionSource).trim().toLowerCase()
+    const normalizedSource = ['body', 'subject', 'subject-body'].includes(codeExtractionSource) ? codeExtractionSource : 'body'
     if (!codeRegex || codeRegex === '\\b([0-9]{4,8})\\b') {
-      config = { ...config, codeRegex: defaultEmailCodeRegex }
+      config = { ...config, codeRegex: defaultEmailCodeRegex, codeExtractionSource: normalizedSource }
+    } else if (config.codeExtractionSource !== normalizedSource) {
+      config = { ...config, codeExtractionSource: normalizedSource }
     }
   }
   if (type !== 'element-scroll') return config
