@@ -253,7 +253,7 @@ func (a *App) handleProtoBrowserProxyBatchTestSpeed(ctx context.Context, request
 	}
 
 	return protoipc.EncodeBrowserProxyTestResultListResponse(protoipc.BrowserProxyTestResultListResponse{
-		Results: proxyTestResultsToProto(a.BrowserProxyBatchTestSpeed(input.ProxyIDs, int(input.Concurrency))),
+		Results: proxyTestResultsToProto(a.browserProxyBatchTestSpeed(input.ProxyIDs, int(input.Concurrency), input.Trigger)),
 	}), nil
 }
 
@@ -305,7 +305,7 @@ func (a *App) handleProtoBrowserProxyBatchCheckIPHealth(ctx context.Context, req
 	}
 
 	return protoipc.EncodeBrowserProxyIPHealthResultListResponse(protoipc.BrowserProxyIPHealthResultListResponse{
-		Results: proxyIPHealthResultsToProto(a.BrowserProxyBatchCheckIPHealth(input.ProxyIDs, int(input.Concurrency))),
+		Results: proxyIPHealthResultsToProto(a.browserProxyBatchCheckIPHealth(input.ProxyIDs, int(input.Concurrency), input.Trigger)),
 	}), nil
 }
 

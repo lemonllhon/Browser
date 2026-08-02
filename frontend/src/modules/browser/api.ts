@@ -611,8 +611,8 @@ export async function browserProxyTestSpeed(proxyId: string): Promise<{ proxyId:
   return await testBrowserProxySpeedProto(proxyId)
 }
 
-export async function browserProxyBatchTestSpeed(proxyIds: string[], concurrency: number = 6): Promise<{ proxyId: string; ok: boolean; latencyMs: number; error: string }[]> {
-  return await testBrowserProxyBatchSpeedProto(proxyIds, concurrency)
+export async function browserProxyBatchTestSpeed(proxyIds: string[], concurrency: number = 6, trigger: string = 'unknown'): Promise<{ proxyId: string; ok: boolean; latencyMs: number; error: string }[]> {
+  return await testBrowserProxyBatchSpeedProto(proxyIds, concurrency, trigger)
 }
 
 export async function browserProxyPreviewBatchTestSpeed(items: { proxyId: string; proxyConfig: string }[], concurrency: number = 6): Promise<{ proxyId: string; ok: boolean; latencyMs: number; error: string }[]> {
@@ -623,8 +623,8 @@ export async function browserProxyCheckIPHealth(proxyId: string): Promise<ProxyI
   return await checkBrowserProxyIPHealthProto(proxyId)
 }
 
-export async function browserProxyBatchCheckIPHealth(proxyIds: string[], concurrency: number = 4): Promise<ProxyIPHealthResult[]> {
-  return await checkBrowserProxyBatchIPHealthProto(proxyIds, concurrency)
+export async function browserProxyBatchCheckIPHealth(proxyIds: string[], concurrency: number = 4, trigger: string = 'unknown'): Promise<ProxyIPHealthResult[]> {
+  return await checkBrowserProxyBatchIPHealthProto(proxyIds, concurrency, trigger)
 }
 
 export async function browserProxyPreviewBatchCheckIPHealth(items: { proxyId: string; proxyConfig: string }[], concurrency: number = 4): Promise<ProxyIPHealthResult[]> {

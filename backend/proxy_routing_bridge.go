@@ -129,7 +129,7 @@ func (b *proxyRoutingBridge) handleConnect(w http.ResponseWriter, r *http.Reques
 			break
 		}
 		lastErr = err
-		b.markCandidateFailed(candidate)
+		b.markCandidateFailed(candidate, target, err)
 	}
 	if dst == nil {
 		if lastErr == nil {
@@ -185,7 +185,7 @@ func (b *proxyRoutingBridge) handleConnect(w http.ResponseWriter, r *http.Reques
 			candidateConn, err = b.dialTarget(r.Context(), target, candidate)
 			if err != nil {
 				lastErr = err
-				b.markCandidateFailed(candidate)
+				b.markCandidateFailed(candidate, target, err)
 				continue
 			}
 		}
@@ -196,7 +196,7 @@ func (b *proxyRoutingBridge) handleConnect(w http.ResponseWriter, r *http.Reques
 		}
 		lastErr = err
 		_ = candidateConn.Close()
-		b.markCandidateFailed(candidate)
+		b.markCandidateFailed(candidate, target, err)
 		dst = nil
 	}
 	if dst == nil {
@@ -246,7 +246,7 @@ func (b *proxyRoutingBridge) handleHTTP(w http.ResponseWriter, r *http.Request) 
 			break
 		}
 		lastErr = err
-		b.markCandidateFailed(candidate)
+		b.markCandidateFailed(candidate, requestTarget, err)
 	}
 	if resp == nil {
 		if lastErr == nil {
@@ -737,13 +737,26 @@ func (c *releaseReadCloser) Close() error {
 	return err
 }
 
-func (b *proxyRoutingBridge) markCandidateFailed(item BrowserProxy) {
-	if b == nil || b.app == nil || b.app.browserMgr == nil || strings.TrimSpace(item.ProxyId) == "" || isDirectBrowserProxy(item) {
+func (b *proxyRoutingBridge) markCandidateFailed(item BrowserProxy, target string, routeErr error) {
+	if b == nil || strings.TrimSpace(item.ProxyId) == "" || isDirectBrowserProxy(item) {
 		return
 	}
-	if b.app.browserMgr.ProxyDAO != nil {
-		_ = b.app.browserMgr.ProxyDAO.UpdateSpeedResult(item.ProxyId, false, -1, time.Now().Format(time.RFC3339))
+	errorText := ""
+	if routeErr != nil {
+		errorText = routeErr.Error()
 	}
+	// 路由请求失败可能来自目标网站、TLS 握手、浏览器取消请求或瞬时网络
+	// 波动，并不等价于专门的代理测延迟失败。旧逻辑把它持久化为测速失败，
+	// 会在关闭全局自动刷新时仍让“删除超时/失败节点”计数跳动，并永久剔除
+	// 本来可用的路由节点。这里只记录诊断日志，健康状态仅由显式检测更新。
+	logger.New("ProxyRoute").Warn("代理路由候选请求失败",
+		logger.F("profile_id", b.profileID),
+		logger.F("route_id", b.routeID),
+		logger.F("target", target),
+		logger.F("proxy_id", item.ProxyId),
+		logger.F("proxy_name", item.ProxyName),
+		logger.F("error", errorText),
+	)
 }
 
 // resolveProxyUpstream converts a configured node into a standard local

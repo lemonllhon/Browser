@@ -116,6 +116,7 @@ type BrowserProxyTestRequest struct {
 type BrowserProxyIDListRequest struct {
 	ProxyIDs    []string
 	Concurrency int32
+	Trigger     string
 }
 
 type BrowserProxyPreviewTestInput struct {
@@ -584,6 +585,7 @@ func EncodeBrowserProxyIDListRequest(message BrowserProxyIDListRequest) []byte {
 	var out []byte
 	out = appendRepeatedStringField(out, 1, message.ProxyIDs)
 	out = appendInt32Field(out, 2, message.Concurrency)
+	out = appendStringField(out, 3, message.Trigger)
 	return out
 }
 
@@ -598,6 +600,10 @@ func DecodeBrowserProxyIDListRequest(payload []byte) (BrowserProxyIDListRequest,
 		case 2:
 			number, err := consumeVarintValue(wireType, value)
 			result.Concurrency = int32(number)
+			return err
+		case 3:
+			text, err := consumeStringValue(wireType, value)
+			result.Trigger = text
 			return err
 		default:
 			return nil

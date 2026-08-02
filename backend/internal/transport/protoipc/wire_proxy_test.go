@@ -137,11 +137,12 @@ func TestBrowserProxyOperationRoundTrip(t *testing.T) {
 	idListRequest, err := DecodeBrowserProxyIDListRequest(EncodeBrowserProxyIDListRequest(BrowserProxyIDListRequest{
 		ProxyIDs:    []string{"proxy-1", "proxy-2"},
 		Concurrency: 8,
+		Trigger:     "manual-button",
 	}))
 	if err != nil {
 		t.Fatalf("DecodeBrowserProxyIDListRequest failed: %v", err)
 	}
-	if len(idListRequest.ProxyIDs) != 2 || idListRequest.Concurrency != 8 {
+	if len(idListRequest.ProxyIDs) != 2 || idListRequest.Concurrency != 8 || idListRequest.Trigger != "manual-button" {
 		t.Fatalf("id list request was not preserved: %#v", idListRequest)
 	}
 

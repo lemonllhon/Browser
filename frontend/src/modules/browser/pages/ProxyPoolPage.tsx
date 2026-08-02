@@ -578,6 +578,10 @@ export function ProxyPoolPage() {
   }, [fetchLatestProxyList, refreshSingleSource])
 
   const handleGlobalAutoRefreshChange = useCallback((enabled: boolean) => {
+    if (!enabled) {
+      autoRefreshPendingRef.current = false
+      autoRefreshLastRunAtRef.current = 0
+    }
     setGlobalAutoRefreshEnabled(enabled)
     writeGlobalRefreshConfig(enabled, globalRefreshInterval)
   }, [globalRefreshInterval])
@@ -598,16 +602,29 @@ export function ProxyPoolPage() {
   }, [globalAutoRefreshEnabled, globalRefreshIntervalM])
 
   useEffect(() => {
-    const runAutoRefresh = async () => {
-      if (!globalAutoRefreshEnabled) {
-        autoRefreshLastRunAtRef.current = 0
-        autoRefreshPendingRef.current = false
-        return
+    let cancelled = false
+    if (!globalAutoRefreshEnabled) {
+      autoRefreshLastRunAtRef.current = 0
+      autoRefreshPendingRef.current = false
+      return () => {
+        cancelled = true
       }
+    }
+
+    const intervalMs = globalRefreshInterval * 60 * 1000
+    // 开启或重新进入代理池时，从现在开始等待完整间隔；不能一进入页面
+    // 就自主执行一轮检测。
+    if (autoRefreshLastRunAtRef.current <= 0) {
+      autoRefreshLastRunAtRef.current = Date.now()
+    }
+
+    const isAutoRefreshActive = () => !cancelled && readGlobalRefreshConfig().enabled
+
+    const runAutoRefresh = async () => {
+      if (!isAutoRefreshActive()) return
       if (document.visibilityState !== 'visible') {
         return
       }
-      const intervalMs = globalRefreshInterval * 60 * 1000
       const lastRunAt = autoRefreshLastRunAtRef.current
       if (autoRefreshRunningRef.current || refreshingAllSourcesRef.current || refreshingSourceIdsRef.current.size > 0) {
         if (autoRefreshRunningRef.current && lastRunAt > 0 && Date.now() - lastRunAt >= intervalMs) {
@@ -626,13 +643,16 @@ export function ProxyPoolPage() {
       autoRefreshLastRunAtRef.current = Date.now()
       try {
         const latestForProbe = await fetchLatestProxyList()
-        const probed = await runBatchProbe(toDisplayList(latestForProbe), false)
+        if (!isAutoRefreshActive()) return
+        const probed = await runBatchProbe(toDisplayList(latestForProbe), false, 'auto-timer', isAutoRefreshActive)
         if (!probed) return
+        if (!isAutoRefreshActive()) return
 
         // Probe results are persisted by the backend. Read them back before
         // cleanup so automatic deletion uses the same durable state as the
         // next route/proxy refresh.
         const latestAfterProbe = await fetchLatestProxyList()
+        if (!isAutoRefreshActive()) return
         const deleteIds = new Set(getCleanupProxyIds(latestAfterProbe))
         if (deleteIds.size > 0) {
           await saveProxies(latestAfterProbe.filter(proxy => !deleteIds.has(proxy.proxyId)))
@@ -646,29 +666,30 @@ export function ProxyPoolPage() {
 
         // 完成整轮检测和失效节点清理后，再统一刷新到期订阅，避免订阅刷新跟随批量检测过程触发。
         const latestForSubscriptionRefresh = await fetchLatestProxyList()
+        if (!isAutoRefreshActive()) return
         const metas = collectURLImportSources(latestForSubscriptionRefresh, sourceArchiveRef.current).filter(meta => {
           if (!isRefreshableSourceURL(meta.sourceUrl)) return false
           const last = parseTimestampMs(meta.sourceLastRefreshAt)
           return last <= 0 || Date.now() - last >= intervalMs
         })
         for (const meta of metas) {
+          if (!isAutoRefreshActive()) return
           // eslint-disable-next-line no-await-in-loop
           await refreshSingleSource(meta.sourceId, true)
         }
       } finally {
         autoRefreshRunningRef.current = false
         releaseProxyAutoRefreshLock(ownerId)
-        if (autoRefreshPendingRef.current && globalAutoRefreshEnabled) {
+        if (autoRefreshPendingRef.current && isAutoRefreshActive()) {
           autoRefreshPendingRef.current = false
           window.setTimeout(() => void runAutoRefresh(), 0)
         }
       }
     }
 
-    void runAutoRefresh()
     const timer = window.setInterval(() => {
       void runAutoRefresh()
-    }, globalRefreshInterval * 60 * 1000)
+    }, intervalMs)
     const runWhenVisible = () => {
       if (document.visibilityState === 'visible') {
         void runAutoRefresh()
@@ -678,7 +699,9 @@ export function ProxyPoolPage() {
     window.addEventListener('focus', runWhenVisible)
 
     return () => {
+      cancelled = true
       window.clearInterval(timer)
+      autoRefreshPendingRef.current = false
       document.removeEventListener('visibilitychange', runWhenVisible)
       window.removeEventListener('focus', runWhenVisible)
     }
@@ -912,7 +935,12 @@ export function ProxyPoolPage() {
     }
   }
 
-  const runBatchProbe = async (items: ProxyDisplayInfo[], notify = true) => {
+  const runBatchProbe = async (
+    items: ProxyDisplayInfo[],
+    notify = true,
+    trigger = 'manual',
+    shouldContinue: () => boolean = () => true,
+  ) => {
     if (batchProbeRunningRef.current) return false
     const testable = items.filter(p => p.proxyConfig !== 'direct://')
     if (testable.length === 0) {
@@ -923,8 +951,9 @@ export function ProxyPoolPage() {
     batchProbeRunningRef.current = true
     setBatchProbing(true)
     try {
-      await runTestAll(testable)
-      await runCheckAllIPHealth(testable, notify)
+      await runTestAll(testable, trigger)
+      if (!shouldContinue()) return false
+      await runCheckAllIPHealth(testable, notify, trigger)
       return true
     } catch (error: unknown) {
       if (notify) toast.error(error instanceof Error ? error.message : '批量检测失败')
@@ -936,7 +965,7 @@ export function ProxyPoolPage() {
   }
 
   const handleBatchProbe = () => {
-    void runBatchProbe(filteredList)
+    void runBatchProbe(filteredList, true, 'manual-button')
   }
 
   const handleToggleAllPreview = () => {

@@ -87,7 +87,7 @@ export function useProxyProbeState() {
     }
   }
 
-  const handleTestAll = async (testable: ProxyDisplayInfo[]) => {
+  const handleTestAll = async (testable: ProxyDisplayInfo[], trigger = 'manual') => {
     if (testable.length === 0) return []
     setTestingAll(true)
 
@@ -101,7 +101,7 @@ export function useProxyProbeState() {
           chunkIds.forEach(proxyId => { next[proxyId] = -1 })
           return next
         })
-        const results = await browserProxyBatchTestSpeed(chunkIds, SPEED_PROBE_CONCURRENCY)
+        const results = await browserProxyBatchTestSpeed(chunkIds, SPEED_PROBE_CONCURRENCY, trigger)
         allResults.push(...results)
         setLatencyMap(prev => {
           const next = { ...prev }
@@ -149,7 +149,7 @@ export function useProxyProbeState() {
     }
   }
 
-  const handleCheckAllIPHealth = async (testable: ProxyDisplayInfo[], notify = true) => {
+  const handleCheckAllIPHealth = async (testable: ProxyDisplayInfo[], notify = true, trigger = 'manual') => {
     if (testable.length === 0) return []
     setCheckingAllIPHealth(true)
 
@@ -161,7 +161,7 @@ export function useProxyProbeState() {
       for (let start = 0; start < ids.length; start += PROBE_CHUNK_SIZE) {
         const chunkIds = ids.slice(start, start + PROBE_CHUNK_SIZE)
         setCheckingIPHealthIds(prev => new Set([...Array.from(prev), ...chunkIds]))
-        const results = await browserProxyBatchCheckIPHealth(chunkIds, IP_HEALTH_PROBE_CONCURRENCY)
+        const results = await browserProxyBatchCheckIPHealth(chunkIds, IP_HEALTH_PROBE_CONCURRENCY, trigger)
         allResults.push(...results)
         setIPHealthMap(prev => {
           const next = { ...prev }

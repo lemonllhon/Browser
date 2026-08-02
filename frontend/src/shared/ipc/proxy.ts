@@ -174,13 +174,17 @@ export async function testBrowserProxySpeed(proxyId: string): Promise<ProtoProxy
   return decodeBrowserProxyTestResult(payload)
 }
 
-export async function testBrowserProxyBatchSpeed(proxyIds: string[], concurrency = 6): Promise<ProtoProxyTestResult[]> {
-  const payload = await proxyProtoClient.request(METHOD_BROWSER_PROXY_BATCH_TEST_SPEED, encodeBrowserProxyIDListRequest({ proxyIds, concurrency }), 120000)
+export async function testBrowserProxyBatchSpeed(proxyIds: string[], concurrency = 6, trigger = 'unknown'): Promise<ProtoProxyTestResult[]> {
+  const payload = await proxyProtoClient.request(
+    METHOD_BROWSER_PROXY_BATCH_TEST_SPEED,
+    encodeBrowserProxyIDListRequest({ proxyIds, concurrency, trigger }),
+    proxyBatchRequestTimeout(proxyIds.length, 45_000),
+  )
   return decodeBrowserProxyTestResultListResponse(payload).results
 }
 
 export async function testBrowserProxyPreviewBatchSpeed(items: ProtoProxyPreviewTestInput[], concurrency = 6): Promise<ProtoProxyTestResult[]> {
-  const payload = await proxyProtoClient.request(METHOD_BROWSER_PROXY_PREVIEW_BATCH_TEST_SPEED, encodeBrowserProxyPreviewTestRequest({ items, concurrency }), 120000)
+  const payload = await proxyProtoClient.request(METHOD_BROWSER_PROXY_PREVIEW_BATCH_TEST_SPEED, encodeBrowserProxyPreviewTestRequest({ items, concurrency }), proxyBatchRequestTimeout(items.length, 45_000))
   return decodeBrowserProxyTestResultListResponse(payload).results
 }
 
@@ -189,13 +193,17 @@ export async function checkBrowserProxyIPHealth(proxyId: string): Promise<ProtoP
   return decodeBrowserProxyIPHealthResult(payload)
 }
 
-export async function checkBrowserProxyBatchIPHealth(proxyIds: string[], concurrency = 4): Promise<ProtoProxyIPHealthResult[]> {
-  const payload = await proxyProtoClient.request(METHOD_BROWSER_PROXY_BATCH_CHECK_IP_HEALTH, encodeBrowserProxyIDListRequest({ proxyIds, concurrency }), 120000)
+export async function checkBrowserProxyBatchIPHealth(proxyIds: string[], concurrency = 4, trigger = 'unknown'): Promise<ProtoProxyIPHealthResult[]> {
+  const payload = await proxyProtoClient.request(
+    METHOD_BROWSER_PROXY_BATCH_CHECK_IP_HEALTH,
+    encodeBrowserProxyIDListRequest({ proxyIds, concurrency, trigger }),
+    proxyBatchRequestTimeout(proxyIds.length, 65_000),
+  )
   return decodeBrowserProxyIPHealthResultListResponse(payload).results
 }
 
 export async function checkBrowserProxyPreviewBatchIPHealth(items: ProtoProxyPreviewTestInput[], concurrency = 4): Promise<ProtoProxyIPHealthResult[]> {
-  const payload = await proxyProtoClient.request(METHOD_BROWSER_PROXY_PREVIEW_BATCH_CHECK_IP_HEALTH, encodeBrowserProxyPreviewTestRequest({ items, concurrency }), 120000)
+  const payload = await proxyProtoClient.request(METHOD_BROWSER_PROXY_PREVIEW_BATCH_CHECK_IP_HEALTH, encodeBrowserProxyPreviewTestRequest({ items, concurrency }), proxyBatchRequestTimeout(items.length, 65_000))
   return decodeBrowserProxyIPHealthResultListResponse(payload).results
 }
 
@@ -266,10 +274,16 @@ export function encodeBrowserProxyTestRequest(message: { proxyId: string; proxyC
   ])
 }
 
-export function encodeBrowserProxyIDListRequest(message: { proxyIds: string[]; concurrency: number }): Uint8Array {
+function proxyBatchRequestTimeout(itemCount: number, perItemMs: number): number {
+  const estimated = Math.max(0, itemCount) * perItemMs + 60_000
+  return Math.min(30 * 60_000, Math.max(120_000, estimated))
+}
+
+export function encodeBrowserProxyIDListRequest(message: { proxyIds: string[]; concurrency: number; trigger?: string }): Uint8Array {
   return concatBytes([
     ...message.proxyIds.map(proxyId => encodeStringField(1, proxyId)),
     encodeInt32Field(2, message.concurrency),
+    encodeStringField(3, message.trigger || ''),
   ])
 }
 
