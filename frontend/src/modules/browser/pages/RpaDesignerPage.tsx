@@ -918,10 +918,23 @@ const generatorTypeOptions = [
   { value: 'random-words', label: '随机单词' },
   { value: 'password-phrase', label: '密码短语' },
   { value: 'password', label: '随机密码' },
+  { value: 'random-date', label: '随机日期' },
+  { value: 'random-number', label: '随机数字' },
 ]
 const randomGeneratorAdditionalContentPositionOptions = [
   { value: 'prefix', label: '开头' },
   { value: 'suffix', label: '结尾' },
+]
+const randomGeneratorDateOrderOptions = [
+  { value: 'ymd', label: '年-月-日' },
+  { value: 'mdy', label: '月-日-年' },
+  { value: 'dmy', label: '日-月-年' },
+]
+const randomGeneratorDateSeparatorOptions = [
+  { value: '-', label: '短横线（-）' },
+  { value: '/', label: '斜线（/）' },
+  { value: '.', label: '点号（.）' },
+  { value: '', label: '无分隔符' },
 ]
 const defaultRandomGeneratorOutput = {
   variableName: 'generatedValue',
@@ -942,6 +955,13 @@ const defaultRandomGeneratorOutput = {
   minDigits: 1,
   minSpecial: 0,
   avoidAmbiguous: false,
+  dateStart: '2020-01-01',
+  dateEnd: '2030-12-31',
+  dateOrder: 'ymd',
+  dateSeparator: '-',
+  numberMin: 0,
+  numberMax: 100,
+  numberDecimals: 0,
 }
 const emailCloudflareLookupModeOptions = [
   { value: 'address', label: '按邮箱地址查询' },
@@ -2046,7 +2066,7 @@ const automaBlockDefaults: Record<string, WorkflowNodeConfig> = {
   'block-package': { disableBlock: false, name: '', packageId: '', blocks: [] },
   clipboard: { disableBlock: false, description: '', type: 'get', assignVariable: false, variableName: '', saveData: true, dataColumn: '', dataToCopy: '', copySource: 'text', sourceVariableName: '', sourceDataColumn: '', copySelectedText: false },
   email: { disableBlock: false, description: '', mode: 'generate', provider: 'outlook-pool', checkMethod: 'auto', sessionKey: '', baseUrl: '', adminAuth: '', customAuth: '', poolStrategy: 'random', accountEmail: '', outlookAddressMode: 'account-email', aliasPrefix: 'trace', aliasRandomLength: 8, aliasPoolSize: 8, localPartPrefix: 'trace', domain: '', useRandomSubdomain: false, createPath: '/admin/new_address', createUrl: '', createMethod: 'POST', createHeaders: '{}', createBody: '{}', emailPath: 'email', sessionIdPath: 'sessionId', cloudflareTempEmailJson: designerSettingsDefaults.cloudflareTempEmailJson, emailApiJson: '{}', sender: '', subjectKeyword: '', codeRegex: defaultEmailCodeRegex, timeoutMs: 120000, pollIntervalMs: 5000, ignoreEmailTimeBaseline: false, emailTimeBufferMs: 15000, receiveUrl: '', receiveMethod: 'GET', receiveHeaders: '{}', receiveBody: '{}', messagesPath: 'messages', codePath: '', lookupMode: 'address', mailLimit: 20, fetchDetails: true, detailLimit: 5, deleteAfterRead: false, emailVariableName: 'emailAddress', codeVariableName: 'emailCode' },
-  'random-generator': { disableBlock: false, description: '', outputs: [defaultRandomGeneratorOutput], generatorType: 'random-words', variableName: 'generatedValue', additionalContent: '', additionalContentPosition: 'suffix', capitalizeWords: true, includeNumbers: true, wordNumberLength: 4, wordCount: 6, wordSeparator: '-', length: 16, includeUppercase: true, includeLowercase: true, includeDigits: true, includeSpecial: false, specialCharacters: '!@#$%^&*', minDigits: 1, minSpecial: 0, avoidAmbiguous: false },
+  'random-generator': { disableBlock: false, description: '', outputs: [defaultRandomGeneratorOutput], generatorType: 'random-words', variableName: 'generatedValue', additionalContent: '', additionalContentPosition: 'suffix', capitalizeWords: true, includeNumbers: true, wordNumberLength: 4, wordCount: 6, wordSeparator: '-', length: 16, includeUppercase: true, includeLowercase: true, includeDigits: true, includeSpecial: false, specialCharacters: '!@#$%^&*', minDigits: 1, minSpecial: 0, avoidAmbiguous: false, dateStart: '2020-01-01', dateEnd: '2030-12-31', dateOrder: 'ymd', dateSeparator: '-', numberMin: 0, numberMax: 100, numberDecimals: 0 },
   'wait-connections': { disableBlock: false, description: '', timeout: 10000, specificFlow: false, flowBlockId: '' },
   notification: { disableBlock: false, description: '', message: '', iconUrl: '', imageUrl: '', title: 'Hello world!' },
   note: { disableBlock: false, note: '', drawing: false, width: 280, height: 168, color: 'white', fontSize: 'regular' },
@@ -8978,7 +8998,7 @@ function editorConfigForNode(node: WorkflowNode, definition?: WorkflowDefinition
     if (!hasExplicitOutputs) {
       config.outputs = [{ ...defaultRandomGeneratorOutput, ...node.config }]
     }
-    for (const key of ['generatorType', 'variableName', 'additionalContent', 'additionalContentPosition', 'capitalizeWords', 'includeNumbers', 'wordNumberLength', 'wordCount', 'wordSeparator', 'length', 'includeUppercase', 'includeLowercase', 'includeDigits', 'includeSpecial', 'specialCharacters', 'minDigits', 'minSpecial', 'avoidAmbiguous']) {
+    for (const key of ['generatorType', 'variableName', 'additionalContent', 'additionalContentPosition', 'capitalizeWords', 'includeNumbers', 'wordNumberLength', 'wordCount', 'wordSeparator', 'length', 'includeUppercase', 'includeLowercase', 'includeDigits', 'includeSpecial', 'specialCharacters', 'minDigits', 'minSpecial', 'avoidAmbiguous', 'dateStart', 'dateEnd', 'dateOrder', 'dateSeparator', 'numberMin', 'numberMax', 'numberDecimals']) {
       delete config[key]
     }
   }
@@ -9625,11 +9645,12 @@ function RandomGeneratorOutputRules({
 }) {
   const generatorType = configToText(row.generatorType || 'random-words')
   const additionalContentFields = (
-    <div className="mt-3 grid gap-3 border-t border-[var(--color-border-muted)] pt-3 md:grid-cols-2">
-      <FormItem label="附加内容" hint="固定内容，会拼接到随机结果">
+    <div className="mt-3 grid min-w-0 gap-3 border-t border-[var(--color-border-muted)] pt-3 md:col-span-2 md:grid-cols-[minmax(0,1fr)_minmax(180px,1fr)]">
+      <div className="md:col-span-2 text-xs text-[var(--color-text-muted)]">固定内容会拼接到随机结果，可选择放在开头或结尾。</div>
+      <FormItem label="附加内容" className="min-w-0">
         <Input value={configToText(row.additionalContent)} placeholder="例如 xxx" onChange={event => onChange('additionalContent', event.target.value)} />
       </FormItem>
-      <FormItem label="附加位置">
+      <FormItem label="附加位置" className="min-w-0">
         <Select value={configToText(row.additionalContentPosition || 'suffix')} onChange={event => onChange('additionalContentPosition', event.target.value)} options={displayOptions(randomGeneratorAdditionalContentPositionOptions)} />
       </FormItem>
     </div>
@@ -9644,6 +9665,43 @@ function RandomGeneratorOutputRules({
       <Input type="number" min={min} max={max} value={configToText(row[key])} onChange={event => onChange(key, Number(event.target.value))} />
     </FormItem>
   )
+
+  if (generatorType === 'random-date') {
+    return (
+      <div className="grid gap-3 md:grid-cols-2">
+        <FormItem label="开始日期" required hint="包含当天">
+          <Input type="date" value={configToText(row.dateStart || '2020-01-01')} onChange={event => onChange('dateStart', event.target.value)} />
+        </FormItem>
+        <FormItem label="结束日期" required hint="包含当天">
+          <Input type="date" value={configToText(row.dateEnd || '2030-12-31')} onChange={event => onChange('dateEnd', event.target.value)} />
+        </FormItem>
+        <FormItem label="日期顺序">
+          <Select value={configToText(row.dateOrder || 'ymd')} onChange={event => onChange('dateOrder', event.target.value)} options={displayOptions(randomGeneratorDateOrderOptions)} />
+        </FormItem>
+        <FormItem label="日期分隔符">
+          <Select value={configToText(row.dateSeparator === undefined ? '-' : row.dateSeparator)} onChange={event => onChange('dateSeparator', event.target.value)} options={displayOptions(randomGeneratorDateSeparatorOptions)} />
+        </FormItem>
+        {additionalContentFields}
+      </div>
+    )
+  }
+
+  if (generatorType === 'random-number') {
+    return (
+      <div className="grid gap-3 md:grid-cols-2">
+        <FormItem label="最小值" required>
+          <Input type="number" step="any" value={configToText(row.numberMin === undefined ? 0 : row.numberMin)} onChange={event => onChange('numberMin', Number(event.target.value))} />
+        </FormItem>
+        <FormItem label="最大值" required>
+          <Input type="number" step="any" value={configToText(row.numberMax === undefined ? 100 : row.numberMax)} onChange={event => onChange('numberMax', Number(event.target.value))} />
+        </FormItem>
+        <FormItem label="小数位数" hint="0 表示生成整数">
+          <Input type="number" min={0} max={8} step={1} value={configToText(row.numberDecimals === undefined ? 0 : row.numberDecimals)} onChange={event => onChange('numberDecimals', Number(event.target.value))} />
+        </FormItem>
+        {additionalContentFields}
+      </div>
+    )
+  }
 
   if (generatorType === 'password-phrase') {
     return (

@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -169,6 +170,43 @@ func TestRpaDesignerRandomGeneratorAdditionalContentSupportsPrefixAndSuffix(t *t
 				t.Fatalf("expected suffix %q, got %q", tc.suffix, value)
 			}
 		})
+	}
+}
+
+func TestRpaDesignerRandomGeneratorDateHonorsRangeOrderAndSeparator(t *testing.T) {
+	_, value, err := rpaDesignerGenerateRandomGeneratorValue(map[string]any{
+		"generatorType":             "random-date",
+		"dateStart":                 "2024-02-01",
+		"dateEnd":                   "2024-02-03",
+		"dateOrder":                 "dmy",
+		"dateSeparator":             "/",
+		"additionalContent":         "-fixed",
+		"additionalContentPosition": "suffix",
+	})
+	if err != nil {
+		t.Fatalf("generate random date: %v", err)
+	}
+	if !regexp.MustCompile(`^(01|02|03)/02/2024-fixed$`).MatchString(value) {
+		t.Fatalf("unexpected random date: %q", value)
+	}
+}
+
+func TestRpaDesignerRandomGeneratorNumberHonorsRangeAndDecimals(t *testing.T) {
+	_, value, err := rpaDesignerGenerateRandomGeneratorValue(map[string]any{
+		"generatorType":  "random-number",
+		"numberMin":      -2.5,
+		"numberMax":      4.5,
+		"numberDecimals": 2,
+	})
+	if err != nil {
+		t.Fatalf("generate random number: %v", err)
+	}
+	parsed, err := strconv.ParseFloat(value, 64)
+	if err != nil || parsed < -2.5 || parsed > 4.5 {
+		t.Fatalf("random number is outside range: %q", value)
+	}
+	if !regexp.MustCompile(`^-?[0-9]+\.[0-9]{2}$`).MatchString(value) {
+		t.Fatalf("expected two decimal places, got %q", value)
 	}
 }
 

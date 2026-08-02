@@ -21,6 +21,7 @@ import (
 	"html"
 	"io"
 	"math"
+	"math/big"
 	"mime"
 	"mime/multipart"
 	"mime/quotedprintable"
@@ -5735,6 +5736,10 @@ func rpaDesignerGenerateRandomGeneratorValue(config map[string]any) (string, str
 		generatorType = "password-phrase"
 	case "password", "random-password":
 		generatorType = "password"
+	case "date", "random-date", "date-range":
+		generatorType = "random-date"
+	case "number", "random-number", "integer", "random-integer":
+		generatorType = "random-number"
 	default:
 		return "", "", fmt.Errorf("未知生成器类型: %s", generatorType)
 	}
@@ -5751,12 +5756,129 @@ func rpaDesignerGenerateRandomGeneratorValue(config map[string]any) (string, str
 		if err != nil {
 			return "", "", err
 		}
+	case "random-date":
+		value, err = rpaDesignerGenerateRandomDate(config)
+		if err != nil {
+			return "", "", err
+		}
+	case "random-number":
+		value, err = rpaDesignerGenerateRandomNumber(config)
+		if err != nil {
+			return "", "", err
+		}
 	}
 	value = rpaDesignerApplyRandomGeneratorAdditionalContent(value, config)
 	if value == "" {
 		return "", "", fmt.Errorf("生成器未生成有效内容")
 	}
 	return generatorType, value, nil
+}
+
+func rpaDesignerGenerateRandomDate(config map[string]any) (string, error) {
+	now := time.Now().UTC()
+	defaultStart := time.Date(now.Year(), time.January, 1, 0, 0, 0, 0, time.UTC)
+	defaultEnd := time.Date(now.Year(), time.December, 31, 0, 0, 0, 0, time.UTC)
+	start, err := rpaDesignerParseGeneratorDate(rpaDesignerConfigString(config, "dateStart", ""), defaultStart)
+	if err != nil {
+		return "", fmt.Errorf("随机日期开始日期无效: %w", err)
+	}
+	end, err := rpaDesignerParseGeneratorDate(rpaDesignerConfigString(config, "dateEnd", ""), defaultEnd)
+	if err != nil {
+		return "", fmt.Errorf("随机日期结束日期无效: %w", err)
+	}
+	if start.After(end) {
+		return "", fmt.Errorf("随机日期开始日期不能晚于结束日期")
+	}
+	days := int64(end.Sub(start) / (24 * time.Hour))
+	offset, err := rpaDesignerRandomInt64Inclusive(0, days)
+	if err != nil {
+		return "", fmt.Errorf("随机日期生成失败: %w", err)
+	}
+	selected := start.AddDate(0, 0, int(offset))
+	parts := map[string]string{
+		"year":  selected.Format("2006"),
+		"month": selected.Format("01"),
+		"day":   selected.Format("02"),
+	}
+	order := strings.ToLower(strings.TrimSpace(firstNonEmptyString(config["dateOrder"], config["dateFormat"], "ymd")))
+	var ordered []string
+	switch order {
+	case "mdy", "month-day-year", "月日年":
+		ordered = []string{parts["month"], parts["day"], parts["year"]}
+	case "dmy", "day-month-year", "日月年":
+		ordered = []string{parts["day"], parts["month"], parts["year"]}
+	default:
+		ordered = []string{parts["year"], parts["month"], parts["day"]}
+	}
+	separator := rpaDesignerConfigString(config, "dateSeparator", "-")
+	switch strings.ToLower(strings.TrimSpace(separator)) {
+	case "none", "无", "无分隔符":
+		separator = ""
+	case "slash", "斜线":
+		separator = "/"
+	case "hyphen", "短横线":
+		separator = "-"
+	case "dot", "点号":
+		separator = "."
+	}
+	return strings.Join(ordered, separator), nil
+}
+
+func rpaDesignerParseGeneratorDate(value string, fallback time.Time) (time.Time, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return fallback, nil
+	}
+	for _, layout := range []string{"2006-01-02", "2006/01/02", "2006.01.02", time.RFC3339} {
+		if parsed, err := time.ParseInLocation(layout, value, time.UTC); err == nil {
+			return time.Date(parsed.Year(), parsed.Month(), parsed.Day(), 0, 0, 0, 0, time.UTC), nil
+		}
+	}
+	return time.Time{}, fmt.Errorf("%q，支持 YYYY-MM-DD、YYYY/MM/DD 或 RFC3339", value)
+}
+
+func rpaDesignerGenerateRandomNumber(config map[string]any) (string, error) {
+	min := rpaDesignerConfigFloat(config, "numberMin", 0)
+	max := rpaDesignerConfigFloat(config, "numberMax", 100)
+	if math.IsNaN(min) || math.IsInf(min, 0) || math.IsNaN(max) || math.IsInf(max, 0) {
+		return "", fmt.Errorf("随机数字范围必须是有效数字")
+	}
+	if min > max {
+		return "", fmt.Errorf("随机数字最小值不能大于最大值")
+	}
+	decimals := rpaDesignerConfigInt(config, "numberDecimals", 0)
+	if decimals < 0 {
+		decimals = 0
+	}
+	if decimals > 8 {
+		decimals = 8
+	}
+	scale := math.Pow10(decimals)
+	minScaledFloat := math.Ceil(min*scale - 1e-9)
+	maxScaledFloat := math.Floor(max*scale + 1e-9)
+	if minScaledFloat < -9.22e18 || maxScaledFloat > 9.22e18 || minScaledFloat > maxScaledFloat {
+		return "", fmt.Errorf("随机数字范围超出可生成范围，请缩小范围或调整小数位数")
+	}
+	minScaled := int64(minScaledFloat)
+	maxScaled := int64(maxScaledFloat)
+	selected, err := rpaDesignerRandomInt64Inclusive(minScaled, maxScaled)
+	if err != nil {
+		return "", fmt.Errorf("随机数字生成失败: %w", err)
+	}
+	return strconv.FormatFloat(float64(selected)/scale, 'f', decimals, 64), nil
+}
+
+func rpaDesignerRandomInt64Inclusive(min, max int64) (int64, error) {
+	if min > max {
+		return 0, fmt.Errorf("随机整数范围无效")
+	}
+	span := new(big.Int).Sub(big.NewInt(max), big.NewInt(min))
+	span.Add(span, big.NewInt(1))
+	value, err := cryptorand.Int(cryptorand.Reader, span)
+	if err != nil {
+		return 0, err
+	}
+	return value.Int64() + min, nil
 }
 
 func rpaDesignerApplyRandomGeneratorAdditionalContent(value string, config map[string]any) string {
@@ -23023,6 +23145,34 @@ func rpaDesignerConfigInt(config map[string]any, key string, fallback int) int {
 			return fallback
 		}
 		return int(number)
+	default:
+		return fallback
+	}
+}
+
+func rpaDesignerConfigFloat(config map[string]any, key string, fallback float64) float64 {
+	if config == nil {
+		return fallback
+	}
+	value, ok := config[key]
+	if !ok || value == nil {
+		return fallback
+	}
+	switch typed := value.(type) {
+	case float64:
+		return typed
+	case float32:
+		return float64(typed)
+	case int:
+		return float64(typed)
+	case int64:
+		return float64(typed)
+	case string:
+		parsed, err := strconv.ParseFloat(strings.TrimSpace(typed), 64)
+		if err != nil {
+			return fallback
+		}
+		return parsed
 	default:
 		return fallback
 	}
