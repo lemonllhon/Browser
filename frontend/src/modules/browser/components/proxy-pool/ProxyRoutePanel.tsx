@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, Check, CheckCircle, ChevronDown, HelpCircle, Pencil, Plus, Route, Trash2, X } from 'lucide-react'
+import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AlertTriangle, Check, CheckCircle, ChevronDown, Download, HelpCircle, Pencil, Plus, Route, Trash2, Upload, X } from 'lucide-react'
 import { Alert, Badge, Button, ConfirmModal, FormItem, Input, Modal, Select, Switch, Table, toast } from '../../../../shared/components'
 import { deleteBrowserProxyRoute, fetchBrowserProxyRoutes, saveBrowserProxyRoutes } from '../../api'
 import type { BrowserProxy, BrowserProxyRoute, BrowserProxyRouteRule, ProxyIPHealthResult } from '../../types'
 import type { TableColumn } from '../../../../shared/components/Table'
 import { onRuntimeEvent } from '../../../../shared/backend/runtime'
 import { resolveActionErrorMessage } from '../../utils/actionErrors'
+import { downloadTextFile } from '../../utils/browserListFormat'
 import { formatProxyNodeLabel, formatProxyNodeTooltip, proxyHealthCountryCode, resolveProxyIPHealth } from '../../utils/proxyDisplay'
+import { collectMissingProxyRouteIDs, mergeProxyRouteImport, parseProxyRouteImport, proxyRouteExportFilename, serializeProxyRoutes } from '../../utils/proxyRouteTransfer'
 
 type TargetType = 'proxy_id' | 'country'
 
@@ -563,12 +565,23 @@ interface ProxyRoutePanelProps {
   ipHealthResults?: Record<string, ProxyIPHealthResult>
 }
 
+interface PendingRouteImport {
+  fileName: string
+  importedRoutes: BrowserProxyRoute[]
+  added: number
+  replaced: number
+  missingProxyIds: string[]
+}
+
 export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePanelProps) {
   const [routes, setRoutes] = useState<BrowserProxyRoute[]>([])
   const [loading, setLoading] = useState(true)
   const [editing, setEditing] = useState<BrowserProxyRoute | null>(null)
   const [saving, setSaving] = useState(false)
   const [deleting, setDeleting] = useState<BrowserProxyRoute | null>(null)
+  const [transferAction, setTransferAction] = useState<'import' | 'export' | null>(null)
+  const [pendingImport, setPendingImport] = useState<PendingRouteImport | null>(null)
+  const importInputRef = useRef<HTMLInputElement>(null)
 
   const loadRoutes = useCallback(async () => {
     setLoading(true)
@@ -697,6 +710,79 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
     }
   }
 
+  const handleExportRoutes = async () => {
+    setTransferAction('export')
+    try {
+      const latestRoutes = await fetchBrowserProxyRoutes()
+      setRoutes(latestRoutes)
+      if (latestRoutes.length === 0) {
+        toast.info('当前没有可导出的代理路由')
+        return
+      }
+      downloadTextFile(
+        proxyRouteExportFilename(),
+        serializeProxyRoutes(latestRoutes),
+        'application/json;charset=utf-8',
+      )
+      toast.success(`已导出 ${latestRoutes.length} 条代理路由`)
+    } catch (error: unknown) {
+      toast.error(resolveActionErrorMessage(error, '代理路由导出失败'))
+    } finally {
+      setTransferAction(null)
+    }
+  }
+
+  const handleImportFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0]
+    event.currentTarget.value = ''
+    if (!file) return
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error('代理路由导入文件不能超过 5 MB')
+      return
+    }
+    setTransferAction('import')
+    try {
+      const importedRoutes = parseProxyRouteImport(await file.text())
+      const latestRoutes = await fetchBrowserProxyRoutes()
+      const mergeResult = mergeProxyRouteImport(latestRoutes, importedRoutes)
+      const missingProxyIds = collectMissingProxyRouteIDs(importedRoutes, new Set(proxies.map(proxy => proxy.proxyId)))
+      setRoutes(latestRoutes)
+      setPendingImport({
+        fileName: file.name,
+        importedRoutes,
+        added: mergeResult.added,
+        replaced: mergeResult.replaced,
+        missingProxyIds,
+      })
+    } catch (error: unknown) {
+      toast.error(resolveActionErrorMessage(error, '代理路由导入文件解析失败'))
+    } finally {
+      setTransferAction(null)
+    }
+  }
+
+  const handleConfirmImport = async () => {
+    if (!pendingImport) return
+    setTransferAction('import')
+    try {
+      // 确认时重新读取最新路由，避免导入确认框打开期间其他窗口的修改被覆盖。
+      const latestRoutes = await fetchBrowserProxyRoutes()
+      const mergeResult = mergeProxyRouteImport(latestRoutes, pendingImport.importedRoutes)
+      await saveBrowserProxyRoutes(mergeResult.routes)
+      const savedRoutes = await fetchBrowserProxyRoutes()
+      setRoutes(savedRoutes)
+      setPendingImport(null)
+      toast.success(`代理路由导入完成：新增 ${mergeResult.added} 条，覆盖 ${mergeResult.replaced} 条`)
+      if (pendingImport.missingProxyIds.length > 0) {
+        toast.warning(`有 ${pendingImport.missingProxyIds.length} 个节点引用在当前代理池中不存在，请检查路由健康提示`)
+      }
+    } catch (error: unknown) {
+      toast.error(resolveActionErrorMessage(error, '代理路由导入失败'))
+    } finally {
+      setTransferAction(null)
+    }
+  }
+
   const proxyOptions = useMemo<ProxyOption[]>(() => {
     const statusOrder: Record<HealthStatus, number> = { healthy: 0, untested: 1, failed: 2, missing: 3 }
     const options = proxies
@@ -810,14 +896,23 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
 
   return (
     <>
-      <div className="flex items-start justify-between gap-3 mb-4">
+      <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
         <div>
           <p className="text-sm font-medium text-[var(--color-text-primary)]">按网站分流代理</p>
           <p className="text-xs text-[var(--color-text-muted)] mt-1">绑定到实例后，浏览器通过本地路由代理按域名选择节点；健康检查结果变化后，国家/地区和指定节点会实时更新并标出失效项。</p>
         </div>
-        <Button size="sm" onClick={() => setEditing(createRoute())}>
-          <Plus className="w-4 h-4 mr-1" />新建路由
-        </Button>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <input ref={importInputRef} type="file" accept=".json,application/json" className="hidden" onChange={event => void handleImportFile(event)} />
+          <Button size="sm" variant="secondary" loading={transferAction === 'import'} disabled={transferAction !== null} onClick={() => importInputRef.current?.click()}>
+            <Upload className="w-4 h-4" />导入
+          </Button>
+          <Button size="sm" variant="secondary" loading={transferAction === 'export'} disabled={transferAction !== null || loading || routes.length === 0} onClick={() => void handleExportRoutes()}>
+            <Download className="w-4 h-4" />导出
+          </Button>
+          <Button size="sm" onClick={() => setEditing(createRoute())}>
+            <Plus className="w-4 h-4" />新建路由
+          </Button>
+        </div>
       </div>
       {actionableRouteIssues.length > 0 && (
         <Alert
@@ -962,6 +1057,36 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
         confirmText="删除"
         danger
       />
+
+      <Modal
+        open={!!pendingImport}
+        onClose={() => { if (transferAction !== 'import') setPendingImport(null) }}
+        title="导入代理路由"
+        width="520px"
+        footer={(
+          <>
+            <Button variant="secondary" disabled={transferAction === 'import'} onClick={() => setPendingImport(null)}>取消</Button>
+            <Button loading={transferAction === 'import'} onClick={() => void handleConfirmImport()}>确认导入</Button>
+          </>
+        )}
+      >
+        {pendingImport && (
+          <div className="space-y-4 text-sm text-[var(--color-text-secondary)]">
+            <div className="rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-muted)] p-3">
+              <p className="truncate font-medium text-[var(--color-text-primary)]" title={pendingImport.fileName}>{pendingImport.fileName}</p>
+              <p className="mt-1 text-xs text-[var(--color-text-muted)]">共 {pendingImport.importedRoutes.length} 条：新增 {pendingImport.added} 条，覆盖同 ID 路由 {pendingImport.replaced} 条。</p>
+            </div>
+            <p>未出现在导入文件中的现有路由会保留；同一 routeId 的路由会使用导入内容覆盖。</p>
+            {pendingImport.missingProxyIds.length > 0 && (
+              <Alert
+                type="warning"
+                title={`有 ${pendingImport.missingProxyIds.length} 个节点引用不存在`}
+                message={<p className="break-all text-xs">{pendingImport.missingProxyIds.slice(0, 12).join('、')}{pendingImport.missingProxyIds.length > 12 ? '……' : ''}<br />路由仍会导入，并在健康状态中提示更换节点。</p>}
+              />
+            )}
+          </div>
+        )}
+      </Modal>
     </>
   )
 }
