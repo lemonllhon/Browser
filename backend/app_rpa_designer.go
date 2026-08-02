@@ -6334,6 +6334,12 @@ func rpaDesignerResolveFormInputValue(config map[string]any, runCtx *rpaDesigner
 	out := cloneAnyMap(config)
 	source := strings.ToLower(strings.TrimSpace(firstNonEmptyString(out["valueSource"], out["inputSource"])))
 	if source == "" || source == "text" || source == "manual" {
+		if strings.TrimSpace(stringFromAny(out["value"])) == "" && rpaDesignerFormLooksLikeEmailCode(out) {
+			source = "email-code"
+			out["valueSource"] = source
+		}
+	}
+	if source == "" || source == "text" || source == "manual" {
 		return out
 	}
 	switch source {
@@ -6375,6 +6381,55 @@ func rpaDesignerResolveFormInputValue(config map[string]any, runCtx *rpaDesigner
 		out["value"] = code
 	}
 	return out
+}
+
+// 表单拾取有时只拿到验证码容器或把字段来源留成 text。对明显的验证码字段自动继承当前邮箱会话，避免空值直接写回页面。
+func rpaDesignerFormLooksLikeEmailCode(config map[string]any) bool {
+	if config == nil {
+		return false
+	}
+	labelParts := make([]string, 0, 5)
+	for _, key := range []string{"label", "name", "placeholder", "autocomplete", "ariaLabel", "aria-label"} {
+		if value := strings.TrimSpace(stringFromAny(config[key])); value != "" {
+			labelParts = append(labelParts, value)
+		}
+	}
+	selectorParts := make([]string, 0, 3)
+	for _, key := range []string{"selector", "id"} {
+		if value := strings.TrimSpace(stringFromAny(config[key])); value != "" {
+			selectorParts = append(selectorParts, value)
+		}
+	}
+	labelText := strings.ToLower(strings.Join(labelParts, " "))
+	selectorText := strings.ToLower(strings.Join(selectorParts, " "))
+	// OpenAI 等页面常见的验证码控件会使用 label=Code 或 id/selector 以 -code 结尾，
+	// 这类字段在拾取时容易被记录成普通 text，但实际值必须来自前面的接收验证码节点。
+	if strings.Contains(labelText, "code") ||
+		strings.HasSuffix(selectorText, "-code") ||
+		strings.Contains(selectorText, "-code[") ||
+		strings.Contains(selectorText, "_code") {
+		return true
+	}
+	parts := make([]string, 0, 10)
+	for _, key := range []string{"label", "name", "placeholder", "selector", "id", "autocomplete", "ariaLabel", "aria-label"} {
+		if value := strings.TrimSpace(stringFromAny(config[key])); value != "" {
+			parts = append(parts, value)
+		}
+	}
+	preview := rpaDesignerMapFromAny(config["formPreview"])
+	attributes := rpaDesignerMapFromAny(preview["attributes"])
+	for _, key := range []string{"name", "id", "placeholder", "autocomplete", "aria-label", "data-testid"} {
+		if value := strings.TrimSpace(stringFromAny(attributes[key])); value != "" {
+			parts = append(parts, value)
+		}
+	}
+	text := strings.ToLower(strings.Join(parts, " "))
+	for _, marker := range []string{"验证码", "安全代码", "一次性密码", "verification", "verify-code", "verification-code", "otp", "passcode", "one-time-code"} {
+		if strings.Contains(text, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 func rpaDesignerFormEmailSessionMissingMessage(sessionKey string) string {
@@ -11799,9 +11854,30 @@ func rpaDesignerFormFieldConfigs(value any) []map[string]any {
 		if strings.TrimSpace(firstNonEmptyString(field["selector"], field["cssSelector"], field["xpath"])) == "" {
 			continue
 		}
+		// 拾取器可能把表单标签的包裹层也保存成一个字段。若它明确不是表单控件且没有任何值，
+		// 运行时跳过它，避免它在验证码等真实输入控件之后用空值再次清空页面。
+		if rpaDesignerFormFieldIsNonInteractiveWrapper(field) {
+			continue
+		}
 		fields = append(fields, field)
 	}
 	return fields
+}
+
+func rpaDesignerFormFieldIsNonInteractiveWrapper(field map[string]any) bool {
+	preview := rpaDesignerMapFromAny(field["formPreview"])
+	if len(preview) == 0 || rpaDesignerConfigBool(preview, "isFormControl", true) || rpaDesignerConfigBool(preview, "contentEditable", false) {
+		return false
+	}
+	tagName := strings.ToLower(strings.TrimSpace(firstNonEmptyString(preview["tagName"], preview["tag"])))
+	if tagName == "" || tagName == "input" || tagName == "textarea" || tagName == "select" || tagName == "button" {
+		return false
+	}
+	source := strings.ToLower(strings.TrimSpace(firstNonEmptyString(field["valueSource"], field["inputSource"])))
+	if source != "" && source != "text" && source != "manual" {
+		return false
+	}
+	return strings.TrimSpace(stringFromAny(field["value"])) == ""
 }
 
 func (a *App) rpaDesignerRunSingleForm(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
@@ -19076,7 +19152,11 @@ func rpaDesignerFormsExpression(config map[string]any) string {
     });
     return { ok: true, selector: cfg.selector || "", tagName: tagName(elements[0]), value, count: elements.length, filledCount: cursor, splitValueAcrossElements: true, autoSplitEmailCode };
   }
-  const el = findOne(cfg);
+  let el = findOne(cfg);
+  if (el && !isFormFillTarget(el)) {
+    const nested = collectFormFillTargets([el]);
+    if (nested.length) el = nested[0];
+  }
   if (!el) return { ok: false, error: "未找到表单元素", selector: cfg.selector || "" };
   const tag = tagName(el);
   const type = String(cfg.type || "text-field");
@@ -19155,7 +19235,13 @@ func rpaDesignerFormsFocusExpression(config map[string]any) string {
 	return fmt.Sprintf(`(() => {
   const cfg = %s;
   %s
-  const el = findOne(cfg);
+  function formFillTarget(item) {
+    if (!item) return null;
+    if ("value" in item || item.isContentEditable) return item;
+    if (item.querySelector) return item.querySelector("input, textarea, select, [contenteditable='true'], [contenteditable='']");
+    return null;
+  }
+  const el = formFillTarget(findOne(cfg));
   if (!el) return { ok: false, error: "未找到表单元素", selector: cfg.selector || "" };
   const currentValue = "value" in el ? String(el.value || "") : "";
   try { el.focus(); } catch (_) {}

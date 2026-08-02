@@ -74,6 +74,33 @@ func TestRpaDesignerEmailNodeGenerateAndFormSource(t *testing.T) {
 	}
 }
 
+func TestRpaDesignerFormsAutoDetectsEmptyCodeFieldFromEmailSession(t *testing.T) {
+	runCtx := &rpaDesignerRunContext{
+		Variables: map[string]interface{}{
+			"emailAddress":          "signup@example.com",
+			"__lastEmailSessionKey": "default",
+			"__emailSessions": map[string]interface{}{
+				"default": map[string]interface{}{
+					"sessionKey": "default",
+					"address":    "signup@example.com",
+					"code":       "9F7-D0D",
+				},
+			},
+		},
+		LastOutput: map[string]interface{}{},
+	}
+
+	resolved := rpaDesignerResolveFormInputValue(map[string]any{
+		"label":       "Code",
+		"selector":    "#_R_35H5_-code",
+		"valueSource": "text",
+		"value":       "",
+	}, runCtx)
+	if resolved["valueSource"] != "email-code" || resolved["value"] != "9F7-D0D" {
+		t.Fatalf("expected empty Code field to inherit latest email code, got %#v", resolved)
+	}
+}
+
 func TestRpaDesignerEmailNodeGenerateOutlookPlusAlias(t *testing.T) {
 	app := &App{}
 	runCtx := &rpaDesignerRunContext{
@@ -996,6 +1023,7 @@ func TestRpaDesignerFormsExpressionSplitCanUseDescendantInputs(t *testing.T) {
 		"item.querySelectorAll",
 		"input, textarea, select",
 		"inputChunkSize",
+		"collectFormFillTargets([el])",
 		"beforeinput",
 		"KeyboardEvent",
 		"splitValueAcrossElements: true",
@@ -1003,6 +1031,16 @@ func TestRpaDesignerFormsExpressionSplitCanUseDescendantInputs(t *testing.T) {
 		if !strings.Contains(expression, fragment) {
 			t.Fatalf("forms expression does not include %q:\n%s", fragment, expression)
 		}
+	}
+}
+
+func TestRpaDesignerFormsFocusExpressionCanFocusDescendantInput(t *testing.T) {
+	expression := rpaDesignerFormsFocusExpression(map[string]any{
+		"selector": ".otp-field-wrapper",
+		"findBy":   "cssSelector",
+	})
+	if !strings.Contains(expression, "formFillTarget(findOne(cfg))") {
+		t.Fatalf("forms focus expression does not resolve a wrapper's descendant input:\n%s", expression)
 	}
 }
 
@@ -1037,6 +1075,26 @@ func TestRpaDesignerFormFieldConfigsKeepOnlyRunnableControls(t *testing.T) {
 	}
 	if got := stringFromAny(fields[1]["valueVariableName"]); got != "country" {
 		t.Fatalf("expected per-field variable binding to be preserved, got %q", got)
+	}
+}
+
+func TestRpaDesignerFormFieldConfigsSkipEmptyNonInteractiveWrapper(t *testing.T) {
+	fields := rpaDesignerFormFieldConfigs([]any{
+		map[string]any{
+			"selector":    "#code",
+			"valueSource": "email-code",
+			"value":       "",
+			"formPreview": map[string]any{"tagName": "input", "isFormControl": true},
+		},
+		map[string]any{
+			"selector":    "div.field-wrapper",
+			"valueSource": "text",
+			"value":       "",
+			"formPreview": map[string]any{"tagName": "div", "isFormControl": false, "contentEditable": false},
+		},
+	})
+	if len(fields) != 1 || stringFromAny(fields[0]["selector"]) != "#code" {
+		t.Fatalf("expected empty non-interactive wrapper to be skipped, got %#v", fields)
 	}
 }
 
