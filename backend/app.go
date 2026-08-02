@@ -362,21 +362,9 @@ func (a *App) startup(ctx context.Context) {
 		}
 	}
 
-	// 启动代理测速定时调度器（每5分钟一轮，并发5）
-	a.speedScheduler = browser.NewProxySpeedScheduler(
-		a.browserMgr.ProxyDAO,
-		func(proxyId string) (bool, int64, string) {
-			r := proxy.SpeedTestWithClash(proxyId, a.getLatestProxies(), a.xrayMgr, a.singboxMgr, a.clashBridgeMgr, nil)
-			return r.Ok, r.LatencyMs, r.Error
-		},
-		5*time.Minute,
-		5,
-		a.emitBrowserProxiesUpdated,
-	)
-	a.speedScheduler.SetSkipFunc(shouldSkipBackgroundProxyProbe)
-	a.speedScheduler.Start()
-	a.ipHealthScheduler = newProxyIPHealthScheduler(a, 15*time.Minute, proxyIPHealthFreshFor, 3)
-	a.ipHealthScheduler.Start()
+	// 代理池的自动测延迟、IP 健康和失效清理由前端“全局自动刷新”统一编排。
+	// 不在这里再启动旧的后台定时器，避免开关关闭时仍偷偷检测，或与批量检测
+	// 同时占用桥接进程导致批量结果失真。
 	a.rpaScheduler = newRpaScheduler(a)
 	a.rpaScheduler.Start()
 
@@ -1500,17 +1488,17 @@ func (a *App) TestProxyConnectivity(proxyId string, proxyConfig string) ProxyTes
 }
 
 // TestProxyRealConnectivity 通过真实 HTTP 请求测试代理连通性（Wails 绑定）
-// 参考 Clash URLTest 策略：多 URL fallback + 复用桥接 + TCP ping 降级
+// 单节点与批量节点共用同一套 HTTP HEAD 测延迟探测，不使用下载测速或 TCP 伪成功降级。
 func (a *App) TestProxyRealConnectivity(proxyId string) ProxyTestResult {
 	proxies := a.getLatestProxies()
-	r := proxy.SpeedTestWithClash(proxyId, proxies, a.xrayMgr, a.singboxMgr, a.clashBridgeMgr, nil)
+	r := runProxySpeedProbeWithRetry(proxyId, proxies, a.xrayMgr, a.singboxMgr, a.clashBridgeMgr)
 	return ProxyTestResult{ProxyId: r.ProxyId, Ok: r.Ok, LatencyMs: r.LatencyMs, Error: r.Error}
 }
 
-// BrowserProxyTestSpeed 手动触发单个代理测速并持久化结果
+// BrowserProxyTestSpeed 手动触发单个代理测延迟并持久化结果
 func (a *App) BrowserProxyTestSpeed(proxyId string) ProxyTestResult {
 	proxies := a.getLatestProxies()
-	r := proxy.SpeedTestWithClash(proxyId, proxies, a.xrayMgr, a.singboxMgr, a.clashBridgeMgr, nil)
+	r := runProxySpeedProbeWithRetry(proxyId, proxies, a.xrayMgr, a.singboxMgr, a.clashBridgeMgr)
 	if a.browserMgr.ProxyDAO != nil {
 		testedAt := time.Now().Format(time.RFC3339)
 		if err := a.browserMgr.ProxyDAO.UpdateSpeedResult(proxyId, r.Ok, r.LatencyMs, testedAt); err == nil {
@@ -1538,7 +1526,7 @@ func normalizeProxyProbeConcurrency(requested, fallback, maximum, itemCount int)
 	return requested
 }
 
-// BrowserProxyBatchTestSpeed 批量并发测速。后端固定并发上限，避免大量节点同时
+// BrowserProxyBatchTestSpeed 批量并发测延迟。后端固定并发上限，避免大量节点同时
 // 建立代理链路、创建连接和向前端广播结果，拖慢整个桌面进程。
 func (a *App) BrowserProxyBatchTestSpeed(proxyIds []string, concurrency int) []ProxyTestResult {
 	if len(proxyIds) == 0 {
@@ -1553,8 +1541,6 @@ func (a *App) BrowserProxyBatchTestSpeed(proxyIds []string, concurrency int) []P
 	}
 	jobs := make(chan speedJob)
 	var wg sync.WaitGroup
-	var persistedMu sync.Mutex
-	persistedAny := false
 
 	// 固定大小 worker 池，避免大量代理时创建过多 goroutine
 	for worker := 0; worker < concurrency; worker++ {
@@ -1562,15 +1548,7 @@ func (a *App) BrowserProxyBatchTestSpeed(proxyIds []string, concurrency int) []P
 		go func() {
 			defer wg.Done()
 			for job := range jobs {
-				r := proxy.SpeedTestWithClash(job.ProxyId, proxies, a.xrayMgr, a.singboxMgr, a.clashBridgeMgr, nil)
-				if a.browserMgr.ProxyDAO != nil {
-					testedAt := time.Now().Format(time.RFC3339)
-					if err := a.browserMgr.ProxyDAO.UpdateSpeedResult(job.ProxyId, r.Ok, r.LatencyMs, testedAt); err == nil {
-						persistedMu.Lock()
-						persistedAny = true
-						persistedMu.Unlock()
-					}
-				}
+				r := runProxySpeedProbeWithRetry(job.ProxyId, proxies, a.xrayMgr, a.singboxMgr, a.clashBridgeMgr)
 				result := ProxyTestResult{ProxyId: r.ProxyId, Ok: r.Ok, LatencyMs: r.LatencyMs, Error: r.Error}
 				results[job.Idx] = result
 				// 按单条结果通知前端，前端会按动画帧合并状态更新，既能实时显示又避免
@@ -1589,6 +1567,17 @@ func (a *App) BrowserProxyBatchTestSpeed(proxyIds []string, concurrency int) []P
 	close(jobs)
 
 	wg.Wait()
+	persistedAny := false
+	if a.browserMgr.ProxyDAO != nil {
+		// SQLite 使用单连接；探测完成后串行写入，避免批量结果和其他保存
+		// 操作相互争用写事务。
+		for i, result := range results {
+			testedAt := time.Now().Format(time.RFC3339)
+			if err := a.browserMgr.ProxyDAO.UpdateSpeedResult(proxyIds[i], result.Ok, result.LatencyMs, testedAt); err == nil {
+				persistedAny = true
+			}
+		}
+	}
 	if persistedAny {
 		a.emitBrowserProxiesUpdated()
 	}
@@ -1617,7 +1606,7 @@ func (a *App) BrowserProxyPreviewBatchTestSpeed(items []ProxyPreviewTestInput, c
 		go func() {
 			defer wg.Done()
 			for job := range jobs {
-				r := proxy.SpeedTestWithClash(job.ProxyId, proxies, a.xrayMgr, a.singboxMgr, a.clashBridgeMgr, nil)
+				r := runProxySpeedProbeWithRetry(job.ProxyId, proxies, a.xrayMgr, a.singboxMgr, a.clashBridgeMgr)
 				result := ProxyTestResult{ProxyId: r.ProxyId, Ok: r.Ok, LatencyMs: r.LatencyMs, Error: r.Error}
 				results[job.Idx] = result
 				if a.ctx != nil {
@@ -1639,7 +1628,7 @@ func (a *App) BrowserProxyPreviewBatchTestSpeed(items []ProxyPreviewTestInput, c
 // BrowserProxyCheckIPHealth 检测单个代理的出口 IP 健康信息（通过 IPPure 接口）
 func (a *App) BrowserProxyCheckIPHealth(proxyId string) ProxyIPHealthResult {
 	proxies := a.getLatestProxies()
-	data, err := proxy.FetchIPPureInfoWithClash(proxyId, proxies, a.xrayMgr, a.singboxMgr, a.clashBridgeMgr)
+	data, err := runProxyIPHealthProbeWithRetry(proxyId, proxies, a.xrayMgr, a.singboxMgr, a.clashBridgeMgr)
 	result := buildProxyIPHealthResult(proxyId, data, err)
 	preserveProxyHealthLocation(&result, proxies)
 	if a.persistProxyIPHealthResult(result) {
@@ -1667,22 +1656,15 @@ func (a *App) BrowserProxyBatchCheckIPHealth(proxyIds []string, concurrency int)
 	}
 	jobs := make(chan healthJob)
 	var wg sync.WaitGroup
-	var persistedMu sync.Mutex
-	persistedAny := false
 
 	for worker := 0; worker < concurrency; worker++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for job := range jobs {
-				data, err := proxy.FetchIPPureInfoWithClash(job.ProxyId, proxies, a.xrayMgr, a.singboxMgr, a.clashBridgeMgr)
+				data, err := runProxyIPHealthProbeWithRetry(job.ProxyId, proxies, a.xrayMgr, a.singboxMgr, a.clashBridgeMgr)
 				result := buildProxyIPHealthResult(job.ProxyId, data, err)
 				preserveProxyHealthLocation(&result, proxies)
-				if a.persistProxyIPHealthResult(result) {
-					persistedMu.Lock()
-					persistedAny = true
-					persistedMu.Unlock()
-				}
 				results[job.Idx] = result
 				if a.ctx != nil {
 					a.emitProxyIPHealthResultEvent("proxy:iphealth:result", result)
@@ -1697,6 +1679,12 @@ func (a *App) BrowserProxyBatchCheckIPHealth(proxyIds []string, concurrency int)
 	close(jobs)
 
 	wg.Wait()
+	persistedAny := false
+	for _, result := range results {
+		if a.persistProxyIPHealthResult(result) {
+			persistedAny = true
+		}
+	}
 	if persistedAny {
 		a.emitBrowserProxiesUpdated()
 	}
@@ -1725,7 +1713,7 @@ func (a *App) BrowserProxyPreviewBatchCheckIPHealth(items []ProxyPreviewTestInpu
 		go func() {
 			defer wg.Done()
 			for job := range jobs {
-				data, err := proxy.FetchIPPureInfoWithClash(job.ProxyId, proxies, a.xrayMgr, a.singboxMgr, a.clashBridgeMgr)
+				data, err := runProxyIPHealthProbeWithRetry(job.ProxyId, proxies, a.xrayMgr, a.singboxMgr, a.clashBridgeMgr)
 				result := buildProxyIPHealthResult(job.ProxyId, data, err)
 				results[job.Idx] = result
 				if a.ctx != nil {

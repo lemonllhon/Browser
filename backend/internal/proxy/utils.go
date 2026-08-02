@@ -255,14 +255,18 @@ func TestRealConnectivityWithBridges(
 	}
 
 	start := time.Now()
-	resp, err := client.Get(targetURL)
+	req, err := http.NewRequest(http.MethodHead, targetURL, nil)
+	if err != nil {
+		return TestResult{ProxyId: proxyId, Ok: false, Error: fmt.Sprintf("URL 解析失败: %v", err)}
+	}
+	resp, err := client.Do(req)
 	latency := time.Since(start).Milliseconds()
 	if err != nil {
 		return TestResult{ProxyId: proxyId, Ok: false, LatencyMs: latency, Error: err.Error()}
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode != http.StatusNoContent {
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		return TestResult{ProxyId: proxyId, Ok: false, LatencyMs: latency, Error: fmt.Sprintf("HTTP %d", resp.StatusCode)}
 	}
 	return TestResult{ProxyId: proxyId, Ok: true, LatencyMs: latency}

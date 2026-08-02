@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"net"
+	"net/http"
+	"net/url"
 	"testing"
 )
 
@@ -44,6 +46,49 @@ func TestProxyRoutePatternMatchesMultipleDomainsAndRequestPaths(t *testing.T) {
 		if got := proxyRoutePatternMatches(item.pattern, item.target); got != item.want {
 			t.Fatalf("proxyRoutePatternMatches(%q, %q) = %v, want %v", item.pattern, item.target, got, item.want)
 		}
+	}
+}
+
+func TestProxyRouteConnectTargetSupportsAllHTTPAuthorityForms(t *testing.T) {
+	tests := []struct {
+		name string
+		req  *http.Request
+		want string
+	}{
+		{
+			name: "request host",
+			req:  &http.Request{Host: "ippure.com:443"},
+			want: "ippure.com:443",
+		},
+		{
+			name: "url host",
+			req:  &http.Request{URL: &url.URL{Host: "ippure.com:443"}},
+			want: "ippure.com:443",
+		},
+		{
+			name: "opaque authority",
+			req:  &http.Request{URL: &url.URL{Opaque: "ippure.com:443"}},
+			want: "ippure.com:443",
+		},
+		{
+			name: "authority wins over host header",
+			req:  &http.Request{Host: "127.0.0.1:19001", URL: &url.URL{Opaque: "ippure.com:443"}},
+			want: "ippure.com:443",
+		},
+	}
+	for _, item := range tests {
+		t.Run(item.name, func(t *testing.T) {
+			if got := proxyRouteConnectTarget(item.req); got != item.want {
+				t.Fatalf("proxyRouteConnectTarget() = %q, want %q", got, item.want)
+			}
+			host := proxyRouteHost(item.want)
+			if host != "ippure.com" {
+				t.Fatalf("proxyRouteHost(%q) = %q, want ippure.com", item.want, host)
+			}
+			if !proxyRoutePatternMatches("*.ippure.com", host) {
+				t.Fatalf("expected *.ippure.com to match %q", host)
+			}
+		})
 	}
 }
 

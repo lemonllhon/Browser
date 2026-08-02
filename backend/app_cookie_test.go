@@ -161,6 +161,62 @@ func TestBrowserClearCookiesResetsStoppedProfileFingerprintFromDefaultConfig(t *
 	}
 }
 
+func TestBrowserClearCookiesPreservesExplicitProfileRegion(t *testing.T) {
+	root := t.TempDir()
+	cfg := config.DefaultConfig()
+	cfg.Browser.DefaultFingerprintArgs = []string{
+		"--fingerprint-auto-hardware=true",
+		"--fingerprint-region=JP",
+		"--lang=ja-JP",
+		"--timezone=Asia/Tokyo",
+		"--fingerprint-platform=mac",
+	}
+	app := NewApp(root)
+	app.config = cfg
+	app.browserMgr = browser.NewManager(cfg, root)
+	app.browserMgr.Profiles = map[string]*BrowserProfile{
+		"profile-1": {
+			ProfileId:   "profile-1",
+			ProfileName: "Profile 1",
+			UserDataDir: "profile-1",
+			FingerprintArgs: []string{
+				"--fingerprint=123",
+				"--fingerprint-region=GB",
+				"--lang=en-GB",
+				"--timezone=Europe/London",
+				"--fingerprint-platform=windows",
+			},
+			Running: false,
+		},
+	}
+
+	userDataDir := filepath.Join(root, "data", "profile-1")
+	if err := os.MkdirAll(userDataDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(userDataDir, "Preferences"), []byte("{}"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := app.BrowserClearCookies("profile-1"); err != nil {
+		t.Fatalf("BrowserClearCookies returned error: %v", err)
+	}
+
+	args := app.browserMgr.Profiles["profile-1"].FingerprintArgs
+	if !containsLaunchArg(args, "--fingerprint-region=GB") || !containsLaunchArg(args, "--lang=en-GB") || !containsLaunchArg(args, "--timezone=Europe/London") {
+		t.Fatalf("explicit profile region, language and timezone should be preserved: %v", args)
+	}
+	if containsLaunchArg(args, "--fingerprint-region=JP") || containsLaunchArg(args, "--lang=ja-JP") || containsLaunchArg(args, "--timezone=Asia/Tokyo") {
+		t.Fatalf("default locale must not replace the explicit profile region: %v", args)
+	}
+	if value := launchArgValue(args, "--fingerprint-platform"); value != "mac" {
+		t.Fatalf("non-locale fingerprint fields should still reset from defaults, got %q in %v", value, args)
+	}
+	if value := launchArgValue(args, "--fingerprint"); value == "" || value == "123" {
+		t.Fatalf("fingerprint seed should still be regenerated, got %q in %v", value, args)
+	}
+}
+
 func TestBrowserClearCookiesUsesLatestSharedBrowserSettings(t *testing.T) {
 	root := t.TempDir()
 	cfg := config.DefaultConfig()

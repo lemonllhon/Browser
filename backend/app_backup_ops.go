@@ -6,7 +6,6 @@ import (
 	"ant-chrome/backend/internal/browser"
 	"ant-chrome/backend/internal/config"
 	"ant-chrome/backend/internal/logger"
-	"ant-chrome/backend/internal/proxy"
 	"archive/zip"
 	"crypto/sha256"
 	"database/sql"
@@ -479,22 +478,8 @@ func (a *App) backupReloadAfterMutation() error {
 		a.browserMgr.CodeProvider = a.launchCodeSvc
 	}
 
-	if a.browserMgr != nil && a.browserMgr.ProxyDAO != nil {
-		a.speedScheduler = browser.NewProxySpeedScheduler(
-			a.browserMgr.ProxyDAO,
-			func(proxyID string) (bool, int64, string) {
-				r := proxy.SpeedTestWithClash(proxyID, a.getLatestProxies(), a.xrayMgr, a.singboxMgr, a.clashBridgeMgr, nil)
-				return r.Ok, r.LatencyMs, r.Error
-			},
-			5*time.Minute,
-			5,
-			a.emitBrowserProxiesUpdated,
-		)
-		a.speedScheduler.SetSkipFunc(shouldSkipBackgroundProxyProbe)
-		a.speedScheduler.Start()
-		a.ipHealthScheduler = newProxyIPHealthScheduler(a, 15*time.Minute, proxyIPHealthFreshFor, 3)
-		a.ipHealthScheduler.Start()
-	}
+	// 代理池探测由前端全局自动刷新统一调度；恢复数据时不要重新启动
+	// 独立的后台定时探测，避免自动刷新关闭后仍然产生检测任务。
 	a.rpaScheduler = newRpaScheduler(a)
 	a.rpaScheduler.Start()
 	return nil

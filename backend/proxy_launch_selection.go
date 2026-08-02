@@ -2,7 +2,6 @@ package backend
 
 import (
 	"ant-chrome/backend/internal/config"
-	"ant-chrome/backend/internal/proxy"
 	"encoding/json"
 	"strings"
 	"time"
@@ -72,7 +71,7 @@ func (a *App) refreshProxyIPHealthIfStale(item BrowserProxy, proxies []BrowserPr
 	if hasFreshProxyIPHealth(item, proxyIPHealthFreshFor) {
 		return item, false
 	}
-	data, err := proxy.FetchIPPureInfoWithClash(item.ProxyId, proxies, a.xrayMgr, a.singboxMgr, a.clashBridgeMgr)
+	data, err := runProxyIPHealthProbeWithRetry(item.ProxyId, proxies, a.xrayMgr, a.singboxMgr, a.clashBridgeMgr)
 	result := buildProxyIPHealthResult(item.ProxyId, data, err)
 	preserveProxyHealthLocation(&result, proxies)
 	payload, marshalErr := json.Marshal(result)

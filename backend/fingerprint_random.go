@@ -106,6 +106,47 @@ func regenerateFingerprintArgsFromConfig(args []string) []string {
 	return out
 }
 
+// preserveExplicitFingerprintRegion keeps the user-selected locale boundary
+// when the rest of a profile fingerprint is regenerated. The region marker is
+// only written by an explicit country/region selection in the UI; when it is
+// absent, the generated defaults remain unchanged and launch-time auto locale
+// resolution can continue to work normally.
+func preserveExplicitFingerprintRegion(generated []string, current []string) []string {
+	region := ""
+	for _, item := range parseFingerprintArgs(current) {
+		if strings.EqualFold(strings.TrimSpace(item.key), "--fingerprint-region") {
+			region = strings.TrimSpace(item.val)
+			break
+		}
+	}
+	if region == "" {
+		return generated
+	}
+
+	localeKeys := map[string]struct{}{
+		"--fingerprint-region": {},
+		"--lang":               {},
+		"--timezone":           {},
+	}
+	next := make([]string, 0, len(generated)+3)
+	for _, item := range parseFingerprintArgs(generated) {
+		if _, replace := localeKeys[strings.ToLower(strings.TrimSpace(item.key))]; replace {
+			continue
+		}
+		next = append(next, item.raw)
+	}
+	for _, item := range parseFingerprintArgs(current) {
+		if _, preserve := localeKeys[strings.ToLower(strings.TrimSpace(item.key))]; !preserve || strings.TrimSpace(item.val) == "" {
+			continue
+		}
+		next = append(next, item.raw)
+	}
+
+	// Older profiles may contain the explicit region marker without the linked
+	// language or timezone. Fill only the missing values from the same region.
+	return applyAutoLocaleFingerprintArgs(next, "")
+}
+
 func resolveFingerprintArgsForLaunch(args []string) []string {
 	parsed := parseFingerprintArgs(args)
 	autoHardware := false

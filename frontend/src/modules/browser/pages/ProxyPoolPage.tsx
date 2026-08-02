@@ -692,7 +692,7 @@ export function ProxyPoolPage() {
   const getLatencySortTuple = (proxyId: string): [number, number] => {
     const v = latencyMap[proxyId]
     if (v === undefined) return [4, Number.MAX_SAFE_INTEGER]
-    if (v === -1) return [1, Number.MAX_SAFE_INTEGER] // 测速中
+    if (v === -1) return [1, Number.MAX_SAFE_INTEGER] // 测延迟中
     if (v === -2) return [2, Number.MAX_SAFE_INTEGER] // 超时
     if (v === -3) return [3, Number.MAX_SAFE_INTEGER] // 不支持
     return [0, v] // 正常延迟
@@ -885,7 +885,7 @@ export function ProxyPoolPage() {
     const deleteIds = new Set(cleanupProxyIds)
     if (deleteIds.size === 0) {
       setDeleteTimeoutConfirmOpen(false)
-      toast.info('没有可删除的测速超时或 IP 健康失败节点')
+      toast.info('没有可删除的测延迟超时或 IP 健康失败节点')
       return
     }
     try {
@@ -901,9 +901,9 @@ export function ProxyPoolPage() {
         return next
       })
       if (removedCount === 0) {
-        toast.info('测速超时或 IP 健康失败节点已经被其他窗口处理')
+        toast.info('测延迟超时或 IP 健康失败节点已经被其他窗口处理')
       } else {
-        toast.success(`已删除 ${removedCount} 个测速超时或 IP 健康失败节点`)
+        toast.success(`已删除 ${removedCount} 个测延迟超时或 IP 健康失败节点`)
       }
     } catch (error: unknown) {
       toast.error(resolveActionErrorMessage(error, '删除失败'))
@@ -1039,7 +1039,7 @@ export function ProxyPoolPage() {
     }
     const val = latencyMap[record.proxyId]
     if (val === undefined) return <span className="text-[var(--color-text-muted)] text-xs">-</span>
-    if (val === -1) return <span className="text-[var(--color-text-muted)] text-xs animate-pulse">测速中...</span>
+    if (val === -1) return <span className="text-[var(--color-text-muted)] text-xs animate-pulse">测延迟中...</span>
     if (val === -2) return <span className="text-red-500 text-xs">超时</span>
     if (val === -3) return <span className="text-gray-400 text-xs">不支持</span>
     const color = val < 200 ? 'text-green-500' : val < 500 ? 'text-yellow-500' : 'text-red-500'
@@ -1089,7 +1089,7 @@ export function ProxyPoolPage() {
     }
     const val = previewLatencyMap[record.proxyId]
     if (val === undefined) return <span className="text-[var(--color-text-muted)] text-xs">-</span>
-    if (val === -1) return <span className="text-[var(--color-text-muted)] text-xs animate-pulse">测速中...</span>
+    if (val === -1) return <span className="text-[var(--color-text-muted)] text-xs animate-pulse">测延迟中...</span>
     if (val === -2) return <span className="text-red-500 text-xs">超时</span>
     if (val === -3) return <span className="text-gray-400 text-xs">不支持</span>
     const color = val < 200 ? 'text-green-500' : val < 500 ? 'text-yellow-500' : 'text-red-500'
@@ -1848,7 +1848,7 @@ export function ProxyPoolPage() {
         title="批量删除" content={`确定要删除选中的 ${selectedCount} 个代理吗？此操作不可恢复。`} confirmText="删除" danger />
 
       <ConfirmModal open={deleteTimeoutConfirmOpen} onClose={() => setDeleteTimeoutConfirmOpen(false)} onConfirm={handleDeleteTimeoutConfirm}
-        title="删除超时/健康失败节点" content={`确定要删除 ${cleanupProxyIds.length} 个测速超时或 IP 健康检查失败节点吗？直连和应用代理会保留，此操作不可恢复。`} confirmText="删除超时/失败节点" danger />
+        title="删除超时/健康失败节点" content={`确定要删除 ${cleanupProxyIds.length} 个测延迟超时或 IP 健康检查失败节点吗？直连和应用代理会保留，此操作不可恢复。`} confirmText="删除超时/失败节点" danger />
 
       <ConfirmModal open={sourceDeleteConfirmOpen} onClose={() => setSourceDeleteConfirmOpen(false)} onConfirm={handleDeleteSourceConfirm}
         title="删除订阅" content={`确定删除订阅「${deletingSource ? sourceHostLabel(deletingSource.sourceUrl) : ''}」及其 ${deletingSource?.proxyCount || 0} 个节点吗？此操作不可恢复。`} confirmText="删除订阅" danger />

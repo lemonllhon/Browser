@@ -69,7 +69,7 @@ export function useProxyProbeState() {
 
   const handleTestOne = async (record: ProxyDisplayInfo) => {
     if (record.proxyConfig === 'direct://') {
-      toast.info('直连模式无需测速')
+      toast.info('直连模式无需测延迟')
       return
     }
     setLatencyMap(prev => ({ ...prev, [record.proxyId]: -1 }))
@@ -83,7 +83,7 @@ export function useProxyProbeState() {
         delete next[record.proxyId]
         return next
       })
-      toast.error(error instanceof Error ? error.message : `${record.proxyName} 测速失败`)
+      toast.error(error instanceof Error ? error.message : `${record.proxyName} 测延迟失败`)
     }
   }
 

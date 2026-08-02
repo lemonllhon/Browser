@@ -112,7 +112,7 @@ func (b *proxyRoutingBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (b *proxyRoutingBridge) handleConnect(w http.ResponseWriter, r *http.Request) {
-	target := strings.TrimSpace(r.Host)
+	target := proxyRouteConnectTarget(r)
 	selection, err := b.selectRoute(proxyRouteHost(target))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
@@ -218,11 +218,17 @@ func (b *proxyRoutingBridge) handleConnect(w http.ResponseWriter, r *http.Reques
 }
 
 func (b *proxyRoutingBridge) handleHTTP(w http.ResponseWriter, r *http.Request) {
-	host := r.Host
+	host := strings.TrimSpace(r.Host)
 	requestTarget := host
 	if r.URL != nil && r.URL.Hostname() != "" {
 		host = r.URL.Host
 		requestTarget = r.URL.String()
+	} else if r.URL != nil && strings.TrimSpace(r.URL.Opaque) != "" {
+		// Go stores the authority-form target of CONNECT-like requests in
+		// URL.Opaque in a few proxy/client combinations.  Treat it as the
+		// destination instead of accidentally using the route default.
+		host = r.URL.Opaque
+		requestTarget = r.URL.Opaque
 	} else if r.URL != nil {
 		requestTarget = strings.TrimSpace(host) + r.URL.RequestURI()
 	}
@@ -542,6 +548,37 @@ func proxyRouteHost(value string) string {
 	}
 	value = strings.Trim(value, "[]")
 	return strings.TrimSuffix(value, ".")
+}
+
+// proxyRouteConnectTarget returns the authority-form destination used for a
+// CONNECT tunnel. Chromium normally fills Request.Host, but Go can expose the
+// same target through URL.Host or URL.Opaque depending on the request form.
+// Prefer the authority-form fields so the browser's destination is not
+// confused with the local proxy listener address.
+func proxyRouteConnectTarget(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	for _, candidate := range []string{
+		func() string {
+			if r.URL == nil {
+				return ""
+			}
+			return strings.TrimSpace(r.URL.Opaque)
+		}(),
+		func() string {
+			if r.URL == nil {
+				return ""
+			}
+			return strings.TrimSpace(r.URL.Host)
+		}(),
+		strings.TrimSpace(r.Host),
+	} {
+		if candidate != "" {
+			return candidate
+		}
+	}
+	return ""
 }
 
 func (b *proxyRoutingBridge) dialTarget(ctx context.Context, target string, item BrowserProxy) (net.Conn, error) {

@@ -22,8 +22,8 @@ export interface ProxyFilterableItem {
 
 export const PREVIEW_LATENCY_FILTER_OPTIONS: { value: PreviewLatencyFilter; label: string }[] = [
   { value: 'all', label: '全部延迟' },
-  { value: 'untested', label: '未测速' },
-  { value: 'testing', label: '测速中' },
+  { value: 'untested', label: '未测延迟' },
+  { value: 'testing', label: '测延迟中' },
   { value: 'ok', label: '可用' },
   { value: 'fast', label: '低延迟' },
   { value: 'slow', label: '高延迟' },

@@ -43,14 +43,14 @@ export function ProxyPoolHeader({
         >
           刷新订阅
         </Button>
-        <Button size="sm" variant="secondary" className="shrink-0" onClick={onBatchProbe} loading={batchProbing} disabled={filteredCount === 0}>批量检测</Button>
+        <Button size="sm" variant="secondary" className="shrink-0" onClick={onBatchProbe} loading={batchProbing} disabled={filteredCount === 0}>批量测延迟/健康</Button>
         <Button
           size="sm"
           variant="danger"
           className="shrink-0"
           onClick={onDeleteTimeout}
            disabled={cleanupCount === 0}
-           title="删除除直连和应用代理之外，最近测速超时或 IP 健康检查失败的节点"
+           title="删除除直连和应用代理之外，最近测延迟超时或 IP 健康检查失败的节点"
          >
           删除超时/失败节点{cleanupCount > 0 ? ` (${cleanupCount})` : ''}
         </Button>

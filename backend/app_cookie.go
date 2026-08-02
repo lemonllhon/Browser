@@ -331,6 +331,9 @@ func (a *App) resetStoppedProfileFingerprint(profileId string) error {
 	if !ok || profile == nil {
 		return fmt.Errorf("profile not found: %s", profileId)
 	}
+	// 清空用户数据只重置指纹身份。实例已明确选择的地区国家属于用户配置，
+	// 必须连同其语言和时区联动保留；原本未指定地区时继续使用默认/自动逻辑。
+	nextArgs = preserveExplicitFingerprintRegion(nextArgs, profile.FingerprintArgs)
 	profile.FingerprintArgs = nextArgs
 	profile.UpdatedAt = time.Now().Format(time.RFC3339)
 	if a.browserMgr.ProfileDAO != nil {

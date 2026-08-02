@@ -33,7 +33,7 @@ export function ProxyRowActions({
         onClick={(e) => { e.stopPropagation(); onTest(record) }}
         loading={latencyValue === -1}
         disabled={record.proxyConfig === 'direct://'}
-      >测速</Button>
+      >测延迟</Button>
       <Button
         size="sm" variant="ghost"
         className="shrink-0 !px-2"

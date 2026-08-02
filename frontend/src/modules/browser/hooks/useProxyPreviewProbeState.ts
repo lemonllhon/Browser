@@ -45,7 +45,7 @@ export function useProxyPreviewProbeState() {
 
   const handlePreviewTestAll = async (testable: ProxyDisplayInfo[]) => {
     if (testable.length === 0) {
-      toast.info('当前筛选没有可测速的代理')
+      toast.info('当前筛选没有可测延迟的代理')
       return
     }
     setPreviewTestingAll(true)
@@ -99,9 +99,9 @@ export function useProxyPreviewProbeState() {
       }
       const failed = allResults.filter(result => !result.ok).length
       if (failed > 0) {
-        toast.info(`预览测速完成：可用 ${allResults.length - failed}，异常 ${failed}`)
+        toast.info(`预览测延迟完成：可用 ${allResults.length - failed}，异常 ${failed}`)
       } else {
-        toast.success(`预览测速完成：共 ${allResults.length} 条`)
+        toast.success(`预览测延迟完成：共 ${allResults.length} 条`)
       }
     } finally {
       eventQueue.flush()

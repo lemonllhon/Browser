@@ -244,7 +244,7 @@ export function ProxyPickerModal({ open, currentProxyId, onSelect, onClose }: Pr
                 className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-lg border border-[var(--color-border)] text-[var(--color-text-secondary)] hover:text-[var(--color-primary)] hover:border-[var(--color-primary)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
               >
                 <Wifi className="w-3.5 h-3.5" />
-                全部测速
+                全部测延迟
               </button>
             </div>
 
@@ -335,7 +335,7 @@ function ProxyRow({ proxy, selected, testing, speedResult, onSelect, onTest }: P
       <button
         onClick={onTest}
         disabled={testing}
-        title="测速"
+        title="测延迟"
         className="shrink-0 p-1 rounded text-[var(--color-text-muted)] hover:text-[var(--color-primary)] hover:bg-[var(--color-primary)]/10 disabled:opacity-40 transition-colors"
       >
         <Wifi className="w-3.5 h-3.5" />

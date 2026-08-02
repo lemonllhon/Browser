@@ -17,12 +17,12 @@ import (
 	"ant-chrome/backend/internal/logger"
 )
 
-// ─── Clash 标准测速 URL ───
-// 使用 HTTP 与 Clash 客户端保持一致
+// ─── Clash 标准测延迟 URL ───
+// 使用轻量 HTTP HEAD 请求与 Clash 客户端保持一致
 
 const defaultTestURL = "http://www.gstatic.com/generate_204"
 
-// SpeedTestConfig 测速参数
+// SpeedTestConfig 测延迟参数
 type SpeedTestConfig struct {
 	Timeout    time.Duration
 	TCPTimeout time.Duration
@@ -36,9 +36,8 @@ var DefaultSpeedTestConfig = SpeedTestConfig{
 
 // ─── 对外入口 ───
 
-// SpeedTest 使用 mihomo 代理适配器进行测速。
-// 采用 unified-delay 策略：先建立连接（预热），再单独计时 HTTP 往返，
-// 与 Clash 客户端 unified-delay: true 的延迟结果一致。
+// SpeedTest 使用代理链路执行轻量延迟探测。
+// 这里只测一次 HTTP HEAD 往返延迟，不下载页面或文件。
 func SpeedTest(
 	proxyId string,
 	proxies []config.BrowserProxy,
@@ -98,25 +97,25 @@ func SpeedTestWithClash(
 	// 将代理配置转换为 mihomo mapping
 	mapping, err := proxyConfigToMapping(src)
 	if err != nil {
-		log.Warn("代理配置解析失败，降级到 TCP ping",
+		log.Warn("延迟探测代理配置解析失败",
 			logger.F("proxy_id", proxyId),
 			logger.F("error", err.Error()),
 		)
-		return tcpPingFallback(proxyId, src, cfg.TCPTimeout, log)
+		return TestResult{ProxyId: proxyId, Ok: false, Error: fmt.Sprintf("代理配置解析失败: %v", err)}
 	}
 
 	// 使用 mihomo adapter.ParseProxy 创建代理实例
 	proxyInstance, err := adapter.ParseProxy(mapping)
 	if err != nil {
-		log.Warn("mihomo 代理创建失败，降级到 TCP ping",
+		log.Warn("延迟探测 mihomo 代理创建失败",
 			logger.F("proxy_id", proxyId),
 			logger.F("error", err.Error()),
 			logger.F("type", mapping["type"]),
 		)
-		return tcpPingFallback(proxyId, src, cfg.TCPTimeout, log)
+		return TestResult{ProxyId: proxyId, Ok: false, Error: fmt.Sprintf("代理创建失败: %v", err)}
 	}
 
-	// unified-delay 测速：分离连接建立和 HTTP 往返计时
+	// 对普通代理也使用同一套一次请求的测延迟口径
 	return unifiedDelayTest(proxyId, proxyInstance, testURL, cfg.Timeout)
 }
 
@@ -142,7 +141,7 @@ func httpClientDelayTest(proxyId string, client *http.Client, testURL string, ti
 	defer cancel()
 	defer client.CloseIdleConnections()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, testURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, testURL, nil)
 	if err != nil {
 		return TestResult{ProxyId: proxyId, Ok: false, Error: fmt.Sprintf("URL 解析失败: %v", err)}
 	}
@@ -154,40 +153,28 @@ func httpClientDelayTest(proxyId string, client *http.Client, testURL string, ti
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		return TestResult{ProxyId: proxyId, Ok: false, LatencyMs: latency, Error: fmt.Sprintf("HTTP %d", resp.StatusCode)}
 	}
 	return TestResult{ProxyId: proxyId, Ok: true, LatencyMs: latency}
 }
 
-// unifiedDelayTest 模拟 Clash unified-delay 模式：
-// 1. 通过代理建立到目标的 TCP 连接（预热，不计入延迟）
-// 2. 发送第一次 HTTP 请求预热连接（不计入延迟）
-// 3. 在已建立的连接上发送第二次 HTTP 请求，只计这次的 RTT
-// 这样测出的延迟 = 纯 HTTP 往返时间，和 Clash unified-delay: true 一致。
+// unifiedDelayTest 通过 mihomo 代理适配器执行一次端到端 HTTP HEAD 请求。
+// 旧实现会先预热连接，再复用同一条 net.Conn 发送第二个请求。该做法既
+// 不能反映一次真实代理请求的延迟，也容易在批量并发时复用到已关闭的连接。
 func unifiedDelayTest(proxyId string, px C.Proxy, testURL string, timeout time.Duration) TestResult {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-
 	// 解析目标地址
 	addr, err := urlToMeta(testURL)
 	if err != nil {
 		return TestResult{ProxyId: proxyId, Ok: false, Error: fmt.Sprintf("URL 解析失败: %v", err)}
 	}
 
-	// 步骤 1：通过代理 DialContext 建立连接（预热）
-	conn, err := px.DialContext(ctx, &addr)
-	if err != nil {
-		return TestResult{ProxyId: proxyId, Ok: false, Error: fmt.Sprintf("代理连接失败: %v", err)}
-	}
-	defer conn.Close()
-
-	// 构造复用此连接的 HTTP client
+	// 让 Transport 为这一次请求建立独立连接，避免手工复用 net.Conn。
 	transport := &http.Transport{
-		DialContext: func(context.Context, string, string) (net.Conn, error) {
-			return conn, nil
+		DialContext: func(dialCtx context.Context, _, _ string) (net.Conn, error) {
+			return px.DialContext(dialCtx, &addr)
 		},
-		DisableKeepAlives: false,
+		DisableKeepAlives: true,
 	}
 	client := &http.Client{
 		Transport: transport,
@@ -198,31 +185,7 @@ func unifiedDelayTest(proxyId string, px C.Proxy, testURL string, timeout time.D
 	}
 	defer client.CloseIdleConnections()
 
-	// 步骤 2：第一次请求预热（不计时）
-	req1, _ := http.NewRequestWithContext(ctx, http.MethodHead, testURL, nil)
-	resp1, err := client.Do(req1)
-	if err != nil {
-		return TestResult{ProxyId: proxyId, Ok: false, Error: err.Error()}
-	}
-	resp1.Body.Close()
-
-	// 步骤 3：第二次请求计时（纯 HTTP RTT）
-	start := time.Now()
-	req2, _ := http.NewRequestWithContext(ctx, http.MethodHead, testURL, nil)
-	resp2, err := client.Do(req2)
-	latency := time.Since(start).Milliseconds()
-
-	if err != nil {
-		return TestResult{ProxyId: proxyId, Ok: false, LatencyMs: latency, Error: err.Error()}
-	}
-	resp2.Body.Close()
-
-	if resp2.StatusCode != http.StatusOK && resp2.StatusCode != http.StatusNoContent {
-		return TestResult{ProxyId: proxyId, Ok: false, LatencyMs: latency,
-			Error: fmt.Sprintf("HTTP %d", resp2.StatusCode)}
-	}
-
-	return TestResult{ProxyId: proxyId, Ok: true, LatencyMs: latency}
+	return httpClientDelayTest(proxyId, client, testURL, timeout)
 }
 
 // urlToMeta 将 URL 转换为 mihomo Metadata
@@ -353,30 +316,4 @@ func splitHostPort(hostport string) (string, int) {
 	port := 0
 	fmt.Sscanf(hostport[idx+1:], "%d", &port)
 	return host, port
-}
-
-// ─── TCP Ping 降级 ───
-
-func tcpPingFallback(proxyId, src string, timeout time.Duration, log *logger.Logger) TestResult {
-	endpoint, err := proxyEndpoint(src)
-	if err != nil {
-		return TestResult{ProxyId: proxyId, Ok: false, Error: fmt.Sprintf("无法解析代理地址: %v", err)}
-	}
-
-	start := time.Now()
-	conn, err := net.DialTimeout("tcp", endpoint, timeout)
-	latency := time.Since(start).Milliseconds()
-
-	if err != nil {
-		return TestResult{ProxyId: proxyId, Ok: false, LatencyMs: latency, Error: fmt.Sprintf("TCP 连接失败: %v", err)}
-	}
-	conn.Close()
-	return TestResult{ProxyId: proxyId, Ok: true, LatencyMs: latency}
-}
-
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
 }
