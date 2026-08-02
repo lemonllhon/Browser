@@ -296,6 +296,27 @@ func TestRpaDesignerEmailMessageBodySourceDecodesRawMIMEWithoutHeaders(t *testin
 	}
 }
 
+func TestRpaDesignerEmailSenderFilterReadsRawFromHeader(t *testing.T) {
+	message := map[string]any{
+		"raw": "From: OpenAI <noreply@tm.openai.com>\r\nTo: base.user+trace-abc123@outlook.com\r\nSubject: 你的 ChatGPT 临时验证码\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n输入此临时验证码以继续：304862",
+	}
+	searchText := rpaDesignerEmailMessageSenderFilterText(message)
+	if !rpaDesignerEmailTextMatchesAnyFilter(searchText, []string{"noreply@tm.openai.com"}) {
+		t.Fatalf("expected sender filter to include the MIME From header, got %q", searchText)
+	}
+	if code := rpaDesignerExtractVerificationCode(rpaDesignerEmailMessageCodeText(message, "body"), `\b[0-9]{6}\b`); code != "304862" {
+		t.Fatalf("expected sender filtering to preserve body-only code extraction, got %q", code)
+	}
+}
+
+func TestRpaDesignerEmailCodeFallsBackWhenTemplateLanguageChanges(t *testing.T) {
+	body := "Enter this temporary verification code to continue:\n463256"
+	chineseOnlyPattern := `(?i)(?:输入此临时验证码以继续|临时验证码|验证码)[^0-9]{0,40}([0-9]{6})`
+	if code := rpaDesignerExtractVerificationCodeWithFallback(body, chineseOnlyPattern); code != "463256" {
+		t.Fatalf("expected built-in body fallback to handle the English template, got %q", code)
+	}
+}
+
 func TestRpaDesignerEmailAccountSequentialPoolRotatesWithinRun(t *testing.T) {
 	app := &App{}
 	runCtx := &rpaDesignerRunContext{

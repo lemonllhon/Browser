@@ -8401,8 +8401,7 @@ func rpaDesignerExtractEmailCode(response any, config map[string]any, service ma
 		text := rpaDesignerEmailMessageText(message)
 		mapped := anyMapFromAny(message)
 		if len(senderTerms) > 0 {
-			from := strings.ToLower(rpaDesignerEmailMessageFrom(message) + "\n" + text)
-			if !rpaDesignerEmailTextMatchesAnyFilter(from, senderTerms) {
+			if !rpaDesignerEmailTextMatchesAnyFilter(rpaDesignerEmailMessageSenderFilterText(message), senderTerms) {
 				continue
 			}
 		}
@@ -8415,7 +8414,7 @@ func rpaDesignerExtractEmailCode(response any, config map[string]any, service ma
 		if code := rpaDesignerEmailDirectCodeCandidate(message, codePattern); code != "" {
 			return code, message
 		}
-		if code := rpaDesignerExtractVerificationCode(rpaDesignerEmailMessageCodeText(message, codeSource), codePattern); code != "" {
+		if code := rpaDesignerExtractVerificationCodeWithFallback(rpaDesignerEmailMessageCodeText(message, codeSource), codePattern); code != "" {
 			return code, message
 		}
 	}
@@ -8573,6 +8572,10 @@ func rpaDesignerEmailTextMatchesAnyFilter(text string, filters []string) bool {
 		}
 	}
 	return false
+}
+
+func rpaDesignerEmailMessageSenderFilterText(message any) string {
+	return strings.ToLower(strings.TrimSpace(rpaDesignerEmailMessageFrom(message) + "\n" + rpaDesignerEmailMessageText(message)))
 }
 
 func rpaDesignerEmailTargetAddress(config map[string]any, service map[string]any) string {
@@ -9529,6 +9532,20 @@ func rpaDesignerExtractVerificationCode(text string, pattern string) string {
 	return best.value
 }
 
+func rpaDesignerExtractVerificationCodeWithFallback(text string, pattern string) string {
+	if code := rpaDesignerExtractVerificationCode(text, pattern); code != "" {
+		return code
+	}
+	// Mail providers can switch the same verification template between Chinese
+	// and English. A saved language-specific regex should remain the first choice,
+	// but a miss may fall back to the built-in multilingual rule inside the
+	// already-selected subject/body scope. Raw MIME headers are not scanned here.
+	if strings.TrimSpace(pattern) != "" {
+		return rpaDesignerExtractVerificationCode(text, "")
+	}
+	return ""
+}
+
 func rpaDesignerExtractLabeledEmailCode(text string) string {
 	matcher := regexp.MustCompile(`(?i)(?:code|验证码|安全代码|verification(?:\s+code)?|security(?:\s+code)?|otp|pin|passcode)[^A-Za-z0-9]{0,40}([A-Za-z0-9]{2,12}(?:-[A-Za-z0-9]{2,12})?)`)
 	matches := matcher.FindAllStringSubmatch(text, -1)
@@ -9810,14 +9827,14 @@ func rpaDesignerIMAPFetchLatestCode(ctx context.Context, account map[string]any,
 			continue
 		}
 		searchText := strings.ToLower(rpaDesignerEmailMessageText(message))
-		if len(senderTerms) > 0 && !rpaDesignerEmailTextMatchesAnyFilter(searchText, senderTerms) {
+		if len(senderTerms) > 0 && !rpaDesignerEmailTextMatchesAnyFilter(rpaDesignerEmailMessageSenderFilterText(message), senderTerms) {
 			continue
 		}
 		if len(subjectTerms) > 0 && !rpaDesignerEmailTextMatchesAnyFilter(searchText, subjectTerms) {
 			continue
 		}
 		codeSource := rpaDesignerEmailCodeExtractionSource(config, account)
-		if code := rpaDesignerExtractVerificationCode(rpaDesignerEmailMessageCodeText(message, codeSource), rpaDesignerConfigString(config, "codeRegex", "")); code != "" {
+		if code := rpaDesignerExtractVerificationCodeWithFallback(rpaDesignerEmailMessageCodeText(message, codeSource), rpaDesignerConfigString(config, "codeRegex", "")); code != "" {
 			_, _ = client.command("LOGOUT")
 			message["id"] = candidate.uid
 			message["body"] = candidate.decoded
