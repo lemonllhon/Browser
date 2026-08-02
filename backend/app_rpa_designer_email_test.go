@@ -222,6 +222,26 @@ func TestRpaDesignerExtractEmailCodeUsesLatestMatchingAliasMessage(t *testing.T)
 	}
 }
 
+func TestRpaDesignerEmailAliasMatchingAcceptsRewrittenBaseMailbox(t *testing.T) {
+	config := map[string]any{}
+	session := map[string]interface{}{
+		"address":        "base.user+trace-abc123@outlook.com",
+		"accountEmail":   "base.user@outlook.com",
+		"generatedAlias": true,
+	}
+	withBaseline := rpaDesignerEmailConfigWithSessionBaseline(config, map[string]any{}, session)
+	targets := rpaDesignerEmailTargetAddresses(withBaseline, nil)
+	if len(targets) != 2 {
+		t.Fatalf("expected alias and base mailbox targets, got %#v", targets)
+	}
+	if !rpaDesignerEmailMessageMatchesTargets(map[string]any{"to": "base.user@outlook.com"}, targets) {
+		t.Fatalf("expected rewritten base mailbox recipient to match alias targets: %#v", targets)
+	}
+	if rpaDesignerEmailMessageMatchesTargets(map[string]any{"to": "other.user@outlook.com"}, targets) {
+		t.Fatalf("unrelated mailbox must not match alias targets: %#v", targets)
+	}
+}
+
 func TestRpaDesignerExtractEmailCodeUsesConfiguredBodySource(t *testing.T) {
 	response := map[string]interface{}{
 		"messages": []interface{}{

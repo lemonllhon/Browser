@@ -6871,6 +6871,17 @@ func rpaDesignerEmailConfigWithSessionBaseline(config map[string]any, service ma
 			out["targetEmail"] = targetEmail
 		}
 	}
+	// Outlook plus addressing is receive-only. The message may be delivered with
+	// the alias in To/Delivered-To, or with the original mailbox after the
+	// provider rewrites the recipient header. Keep both candidates tied to the
+	// current session so another account's message cannot satisfy the filter.
+	if rpaDesignerConfigBool(session, "generatedAlias", false) {
+		aliasEmail := rpaDesignerNormalizeEmailAddress(firstNonEmptyString(session["address"], session["email"]))
+		accountEmail := rpaDesignerNormalizeEmailAddress(firstNonEmptyString(session["accountEmail"], session["mailboxEmail"], service["email"], service["address"]))
+		if aliasEmail != "" && accountEmail != "" && !strings.EqualFold(aliasEmail, accountEmail) {
+			out["targetEmailAliases"] = []interface{}{aliasEmail, accountEmail}
+		}
+	}
 	if rpaDesignerEmailTimeBaselineDisabled(out, service) || rpaDesignerEmailHasFilterAfter(out) || rpaDesignerEmailHasFilterAfter(service) {
 		return out
 	}
@@ -8375,7 +8386,7 @@ func rpaDesignerExtractEmailCode(response any, config map[string]any, service ma
 	candidates = rpaDesignerEmailCandidatesLatestFirst(candidates)
 	codeSource := rpaDesignerEmailCodeExtractionSource(config, service)
 	filterAfter, hasFilterAfter := rpaDesignerEmailFilterAfterTime(config, service)
-	targetEmail := rpaDesignerEmailTargetAddress(config, service)
+	targetEmails := rpaDesignerEmailTargetAddresses(config, service)
 	senderTerms := rpaDesignerEmailFilterTerms(config, service, "sender", "from", "senderFilter", "senderFilters")
 	subjectTerms := rpaDesignerEmailFilterTerms(config, service, "subjectKeyword", "subjectKeywords", "subjectFilter", "subjectFilters", "requiredKeyword", "requiredKeywords", "keyword", "keywords")
 	for _, message := range candidates {
@@ -8384,7 +8395,7 @@ func rpaDesignerExtractEmailCode(response any, config map[string]any, service ma
 				continue
 			}
 		}
-		if targetEmail != "" && !rpaDesignerEmailMessageMatchesTarget(message, targetEmail) {
+		if len(targetEmails) > 0 && !rpaDesignerEmailMessageMatchesTargets(message, targetEmails) {
 			continue
 		}
 		text := rpaDesignerEmailMessageText(message)
@@ -8575,9 +8586,39 @@ func rpaDesignerEmailTargetAddress(config map[string]any, service map[string]any
 	return ""
 }
 
+func rpaDesignerEmailTargetAddresses(config map[string]any, service map[string]any) []string {
+	valuesList := []map[string]any{config, service}
+	addresses := []string{}
+	for _, values := range valuesList {
+		for _, key := range []string{"targetEmail", "recipientEmail", "expectedRecipient", "originalRecipient", "targetEmailAliases", "targetEmails", "recipientEmails", "expectedRecipients", "originalRecipients"} {
+			addresses = append(addresses, rpaDesignerEmailAddressListFromAny(values[key])...)
+		}
+	}
+	seen := map[string]bool{}
+	unique := make([]string, 0, len(addresses)+1)
+	for _, address := range addresses {
+		normalized := rpaDesignerNormalizeEmailAddress(address)
+		if normalized == "" || seen[normalized] {
+			continue
+		}
+		seen[normalized] = true
+		unique = append(unique, normalized)
+	}
+	return unique
+}
+
 func rpaDesignerEmailMessageMatchesTarget(message any, targetEmail string) bool {
-	target := rpaDesignerNormalizeEmailAddress(targetEmail)
-	if target == "" {
+	return rpaDesignerEmailMessageMatchesTargets(message, []string{targetEmail})
+}
+
+func rpaDesignerEmailMessageMatchesTargets(message any, targetEmails []string) bool {
+	targets := map[string]bool{}
+	for _, targetEmail := range targetEmails {
+		if target := rpaDesignerNormalizeEmailAddress(targetEmail); target != "" {
+			targets[target] = true
+		}
+	}
+	if len(targets) == 0 {
 		return true
 	}
 	recipients := rpaDesignerEmailMessageRecipients(message)
@@ -8585,7 +8626,7 @@ func rpaDesignerEmailMessageMatchesTarget(message any, targetEmail string) bool 
 		return true
 	}
 	for _, recipient := range recipients {
-		if strings.EqualFold(rpaDesignerNormalizeEmailAddress(recipient), target) {
+		if targets[rpaDesignerNormalizeEmailAddress(recipient)] {
 			return true
 		}
 	}
@@ -9718,7 +9759,7 @@ func rpaDesignerIMAPFetchLatestCode(ctx context.Context, account map[string]any,
 	senderTerms := rpaDesignerEmailFilterTerms(config, account, "sender", "from", "senderFilter", "senderFilters")
 	subjectTerms := rpaDesignerEmailFilterTerms(config, account, "subjectKeyword", "subjectKeywords", "subjectFilter", "subjectFilters", "requiredKeyword", "requiredKeywords", "keyword", "keywords")
 	filterAfter, hasFilterAfter := rpaDesignerEmailFilterAfterTime(config, account)
-	targetEmail := rpaDesignerEmailTargetAddress(config, account)
+	targetEmails := rpaDesignerEmailTargetAddresses(config, account)
 	type imapCandidate struct {
 		index      int
 		uid        string
@@ -9765,7 +9806,7 @@ func rpaDesignerIMAPFetchLatestCode(ctx context.Context, account map[string]any,
 		if body := rpaDesignerDecodeEmailBodyFromRaw(candidate.raw); body != "" {
 			message["body"] = body
 		}
-		if targetEmail != "" && !rpaDesignerEmailMessageMatchesTarget(message, targetEmail) {
+		if len(targetEmails) > 0 && !rpaDesignerEmailMessageMatchesTargets(message, targetEmails) {
 			continue
 		}
 		searchText := strings.ToLower(rpaDesignerEmailMessageText(message))
