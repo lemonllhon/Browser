@@ -945,7 +945,11 @@ function encodeBrowserProxyMaintenanceConfig(config: ProtoBrowserProxyMaintenanc
 }
 
 function decodeBrowserProxyMaintenanceConfig(payload: Uint8Array): ProtoBrowserProxyMaintenanceConfig {
-  const result: ProtoBrowserProxyMaintenanceConfig = { enabled: false, intervalM: 10, autoDelete: true, updatedAt: '' }
+  // Protobuf omits scalar boolean fields whose value is false. The database is
+  // responsible for the first-run default (auto delete enabled); an omitted
+  // field on the wire must therefore decode to false, otherwise a saved
+  // "disabled" value is immediately shown as enabled again.
+  const result: ProtoBrowserProxyMaintenanceConfig = { enabled: false, intervalM: 10, autoDelete: false, updatedAt: '' }
   for (const field of readFields(payload)) {
     if (field.wireType === WireType.Varint) {
       const number = Number(decodeVarintField(field.value))

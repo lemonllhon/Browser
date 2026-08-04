@@ -258,7 +258,7 @@ export function ProxyResourcePanel({
         </div>
       )}
       {resourceView === 'routes' && (
-        <div className="min-h-0 flex-1 overflow-auto overscroll-contain">
+        <div className="min-h-0 min-w-0 flex-1">
           {routePanel}
         </div>
       )}

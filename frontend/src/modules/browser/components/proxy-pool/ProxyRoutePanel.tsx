@@ -51,6 +51,61 @@ interface RouteHealthIssue {
   message: string
 }
 
+interface ModeRouteHealthIssue {
+  route: BrowserProxyRoute
+  issue: RouteHealthIssue
+}
+
+function ModeHealthIndicator({
+  label,
+  routeCount,
+  issues,
+}: {
+  label: string
+  routeCount: number
+  issues: ModeRouteHealthIssue[]
+}) {
+  const hasError = issues.some(item => item.issue.severity === 'error')
+  const hasIssue = issues.length > 0
+  const toneClass = hasError
+    ? 'bg-[var(--color-error-muted)] text-[var(--color-error)]'
+    : hasIssue
+      ? 'bg-[var(--color-warning-muted)] text-[var(--color-warning)]'
+      : 'bg-[var(--color-success-muted)] text-[var(--color-success)]'
+
+  return (
+    <span className="group relative inline-flex shrink-0 rounded-full focus-visible:!outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]/30 focus-visible:ring-offset-1" tabIndex={0}>
+      <span
+        role="img"
+        aria-label={hasIssue ? `${label}存在 ${issues.length} 个健康问题` : `${label}状态正常`}
+        className={`inline-flex h-5 w-5 items-center justify-center rounded-full ${toneClass}`}
+      >
+        {hasIssue ? <AlertTriangle className="h-3.5 w-3.5" /> : <CheckCircle className="h-3.5 w-3.5" />}
+      </span>
+      <span role="tooltip" className="pointer-events-none absolute left-0 top-full z-40 mt-2 hidden w-80 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-elevated)] p-3 text-left text-xs font-normal leading-5 text-[var(--color-text-secondary)] shadow-[var(--shadow-lg)] group-hover:block group-focus:block">
+        <span className="block font-medium text-[var(--color-text-primary)]">
+          {label} · {hasIssue ? `${issues.length} 个问题` : '状态正常'}
+        </span>
+        {!hasIssue ? (
+          <span className="mt-1 block text-[var(--color-success)]">
+            {routeCount > 0 ? `${routeCount} 条路由均未发现失效目标。` : '当前暂无路由，未发现失效目标。'}
+          </span>
+        ) : (
+          <span className="mt-1.5 block space-y-1">
+            {issues.slice(0, 5).map(({ route, issue }, index) => (
+              <span key={`${route.routeId}:${issue.scope}:${issue.target}:${index}`} className="block">
+                <span className="font-medium text-[var(--color-text-primary)]">{route.routeName}：</span>
+                {issue.message}
+              </span>
+            ))}
+            {issues.length > 5 && <span className="block text-[var(--color-text-muted)]">另有 {issues.length - 5} 个问题，请在表格健康状态中查看。</span>}
+          </span>
+        )}
+      </span>
+    </span>
+  )
+}
+
 const targetOptions = [
   { value: 'proxy_id', label: '指定代理节点' },
   { value: 'country', label: '指定国家/地区' },
@@ -990,12 +1045,21 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {}, visibleColumnKe
   )
 
   const editingHealthIssues = useMemo(() => editing?.routeId ? buildRouteHealthIssues(editing, proxies, ipHealthResults) : [], [editing, ipHealthResults, proxies])
-  const actionableRouteIssues = useMemo(
-    () => visibleRoutes.flatMap(route => (routeIssueMap.get(route.routeId) || [])
-      .filter(issue => issue.severity !== 'info')
-      .map(issue => ({ route, issue }))),
-    [routeIssueMap, visibleRoutes],
-  )
+  const modeHealthSummaries = useMemo(() => {
+    const summaries: Record<RouteMode, { routeCount: number; issues: ModeRouteHealthIssue[] }> = {
+      split: { routeCount: 0, issues: [] },
+      chain: { routeCount: 0, issues: [] },
+      hybrid: { routeCount: 0, issues: [] },
+    }
+    routes.forEach(route => {
+      const mode: RouteMode = route.mode === 'chain' || route.mode === 'hybrid' ? route.mode : 'split'
+      summaries[mode].routeCount += 1
+      ;(routeIssueMap.get(route.routeId) || [])
+        .filter(issue => issue.severity !== 'info')
+        .forEach(issue => summaries[mode].issues.push({ route, issue }))
+    })
+    return summaries
+  }, [routeIssueMap, routes])
 
   const openRouteForHealthIssue = (route: BrowserProxyRoute) => {
     setEditing(normalizeEditableRoute(route, proxies))
@@ -1073,9 +1137,18 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {}, visibleColumnKe
       <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" variant={activeMode === 'split' ? 'primary' : 'secondary'} onClick={() => setActiveMode('split')}><Route className="h-4 w-4" />路由分流</Button>
-            <Button size="sm" variant={activeMode === 'chain' ? 'primary' : 'secondary'} onClick={() => setActiveMode('chain')}><Link2 className="h-4 w-4" />前置链式代理</Button>
-            <Button size="sm" variant={activeMode === 'hybrid' ? 'primary' : 'secondary'} onClick={() => setActiveMode('hybrid')}><Link2 className="h-4 w-4" />混合模式</Button>
+            {([
+              { mode: 'split' as const, label: '路由分流', Icon: Route },
+              { mode: 'chain' as const, label: '前置链式代理', Icon: Link2 },
+              { mode: 'hybrid' as const, label: '混合模式', Icon: Link2 },
+            ]).map(({ mode, label, Icon }) => (
+              <div key={mode} className="inline-flex items-center gap-1.5">
+                <Button size="sm" variant={activeMode === mode ? 'primary' : 'secondary'} onClick={() => setActiveMode(mode)}>
+                  <Icon className="h-4 w-4" />{label}
+                </Button>
+                <ModeHealthIndicator label={label} routeCount={modeHealthSummaries[mode].routeCount} issues={modeHealthSummaries[mode].issues} />
+              </div>
+            ))}
           </div>
           <p className="text-xs text-[var(--color-text-muted)] mt-2">{activeMode === 'split' ? '按域名和路径选择不同出口；未命中规则时使用默认策略。' : activeMode === 'chain' ? '全部流量先经过可切换的前置节点，再连接固定最终出口；最终出口不会被静默替换。' : '先按域名和路径选择最终出口，再通过共享前置代理建立链路。'}</p>
         </div>
@@ -1092,25 +1165,6 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {}, visibleColumnKe
           </Button>
         </div>
       </div>
-      {actionableRouteIssues.length > 0 && (
-        <Alert
-          type={actionableRouteIssues.some(item => item.issue.severity === 'error') ? 'error' : 'warning'}
-          title="代理路由健康状态已变化"
-          message={(
-            <div className="space-y-2">
-              <p>健康检查发现已有路由目标失效，请点击对应路由检查并更换。候选国家/地区和节点会按最新健康结果动态刷新。</p>
-              <div className="flex flex-wrap gap-2">
-                {actionableRouteIssues.slice(0, 6).map(({ route, issue }) => (
-                  <button key={`${route.routeId}:${issue.scope}:${issue.target}`} type="button" className="rounded-md border border-current/20 px-2 py-1 text-xs font-medium transition-colors hover:bg-black/5" onClick={() => openRouteForHealthIssue(route)}>
-                    {route.routeName} · {issue.target} · 检查并更换
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-          className="mb-4"
-        />
-      )}
       <Table
         columns={visibleColumns}
         data={visibleRoutes}

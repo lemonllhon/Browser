@@ -8,7 +8,8 @@ export interface Notification {
     time: string
     read: boolean
     action?: {
-        route: string
+        route?: string
+        event?: string
     }
 }
 

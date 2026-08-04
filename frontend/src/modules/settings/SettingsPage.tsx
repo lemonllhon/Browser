@@ -25,6 +25,7 @@ import {
 import type { AppSettings } from './types'
 import { defaultSettings } from './types'
 import { useBackupStore } from '../../store/backupStore'
+import { appUpdateReleaseKey, hasDeferredAppUpdate, rememberDeferredAppUpdate } from '../../shared/appUpdateUi'
 
 interface BackupExportLogItem {
   id: number
@@ -441,6 +442,14 @@ export function SettingsPage() {
   const isManualUpdate = updateInfo?.recommendedPackageKind === 'manual'
   const isPortableUpdate = updateInfo?.distributionKind === 'portable'
   const canApplyOfficialUpdate = isOfficialInstallableUpdate(updateInfo?.recommendedPackageKind) && !!updateInfo?.installerAsset
+  const updateReleaseKey = appUpdateReleaseKey(updateInfo?.latestVersion, updateInfo?.releaseUrl)
+  const canDeferUpdate = updateAction === 'none' && !hasDeferredAppUpdate(updateReleaseKey)
+
+  const handleDeferUpdate = () => {
+    if (!canDeferUpdate) return
+    rememberDeferredAppUpdate(updateReleaseKey)
+    setUpdateModalOpen(false)
+  }
 
   if (loading) {
     return (
@@ -764,18 +773,17 @@ export function SettingsPage() {
 
       <Modal
         open={updateModalOpen}
-        onClose={() => {
-          if (updateAction !== 'none') return
-          setUpdateModalOpen(false)
-        }}
+        onClose={handleDeferUpdate}
         title="发现新版本"
         width="560px"
-        closable={updateAction === 'none'}
+        closable={canDeferUpdate}
         footer={
           <>
-            <Button variant="secondary" onClick={() => setUpdateModalOpen(false)} disabled={updateAction !== 'none'}>
-              稍后
-            </Button>
+            {canDeferUpdate && (
+              <Button variant="secondary" onClick={handleDeferUpdate}>
+                稍后
+              </Button>
+            )}
             <Button variant={isManualUpdate ? 'primary' : 'secondary'} onClick={() => openAppReleasePage(updateInfo?.releaseUrl || appConfig.projectGithubUrl)} disabled={updateAction !== 'none'}>
               <ExternalLink className="w-4 h-4" />
               打开下载页
@@ -810,6 +818,11 @@ export function SettingsPage() {
                 ? '当前为便携版：下载并校验更新包后，只替换主程序，不会覆盖配置、数据、内核和代理运行时。'
                 : '当前为安装版：下载当前平台安装包后会打开安装程序，并自动退出当前应用。'}
           </p>
+          {!canDeferUpdate && updateAction === 'none' && (
+            <p className="text-xs font-medium text-[var(--color-warning)]">
+              该版本已经使用过一次“稍后”，本次提示需要选择下载或安装操作，不能再次关闭。
+            </p>
+          )}
           {updateInfo?.body && (
             <div className="max-h-36 overflow-y-auto rounded border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] px-3 py-2 text-xs whitespace-pre-wrap">
               {updateInfo.body}

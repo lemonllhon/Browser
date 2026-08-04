@@ -3,6 +3,7 @@ import { Bell, Search, User, Settings, Check, Trash2, Info, AlertCircle, CheckCi
 import { Link, useNavigate } from 'react-router-dom'
 import clsx from 'clsx'
 import { useNotificationStore, type Notification } from '../../store/notificationStore'
+import { APP_UPDATE_OPEN_PENDING_EVENT } from '../appUpdateUi'
 import {
   SYNC_AUTH_CHANGED_EVENT,
   fetchSyncAuthSession,
@@ -102,7 +103,7 @@ function NotificationDropdown({
                   <p className="text-xs text-[var(--color-text-muted)] mt-0.5 line-clamp-2">
                     {notification.message}
                   </p>
-                  {notification.action?.route && (
+                  {(notification.action?.route || notification.action?.event) && (
                     <p className="text-[10px] text-[var(--color-accent)] mt-1">
                       点击查看
                     </p>
@@ -142,9 +143,14 @@ export function Topbar() {
 
   const handleNotificationClick = (notification: Notification) => {
     markAsRead(notification.id)
-    if (!notification.action?.route) return
+    if (!notification.action?.route && !notification.action?.event) return
     setShowNotifications(false)
-    navigate(notification.action.route)
+    if (notification.action.event === APP_UPDATE_OPEN_PENDING_EVENT) {
+      window.dispatchEvent(new CustomEvent(APP_UPDATE_OPEN_PENDING_EVENT))
+    }
+    if (notification.action.route) {
+      navigate(notification.action.route)
+    }
   }
 
   // 点击外部关闭

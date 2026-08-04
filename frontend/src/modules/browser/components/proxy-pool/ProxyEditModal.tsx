@@ -89,11 +89,11 @@ export function ProxyEditModal({
               </FormItem>
               <FormItem label="端口" required>
                 <Input
-                  type="number"
-                  min={1}
-                  max={65535}
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
                   value={form.proxyPort}
-                  onChange={e => onFormChange(prev => ({ ...prev, proxyPort: e.target.value }))}
+                  onChange={e => onFormChange(prev => ({ ...prev, proxyPort: e.target.value.replace(/\D/g, '') }))}
                   placeholder="7890"
                 />
               </FormItem>

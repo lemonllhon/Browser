@@ -51,6 +51,12 @@ import { getBrowserSharedDataSnapshot, refreshBrowserSharedData, useBrowserShare
 
 type ProxyImportMode = 'clash' | 'direct'
 
+type ProxyMaintenanceSettings = {
+  enabled: boolean
+  intervalM: number
+  autoDelete: boolean
+}
+
 function defaultProbePolicy(mode: BrowserProxyProbePolicy['mode'] = 'direct'): BrowserProxyProbePolicy {
   return { mode, frontTargetType: 'auto', frontProxyIds: [], frontCountry: '', allowAutoFallback: true, autoPoolScope: 'all_healthy' }
 }
@@ -178,6 +184,13 @@ export function ProxyPoolPage() {
   const [globalAutoRefreshEnabled, setGlobalAutoRefreshEnabled] = useState(false)
   const [globalRefreshIntervalM, setGlobalRefreshIntervalM] = useState(String(DEFAULT_PROXY_REFRESH_INTERVAL_M))
   const [globalAutoDeleteEnabled, setGlobalAutoDeleteEnabled] = useState(true)
+  const maintenanceConfigRef = useRef<ProxyMaintenanceSettings>({
+    enabled: false,
+    intervalM: DEFAULT_PROXY_REFRESH_INTERVAL_M,
+    autoDelete: true,
+  })
+  const maintenanceSaveQueueRef = useRef<Promise<void>>(Promise.resolve())
+  const maintenanceSaveRevisionRef = useRef(0)
   const [batchProbing, setBatchProbing] = useState(false)
   const [sourceEditModalOpen, setSourceEditModalOpen] = useState(false)
   const [sourcePolicies, setSourcePolicies] = useState<Record<string, ProtoBrowserProxySourcePolicy>>({})
@@ -264,15 +277,28 @@ export function ProxyPoolPage() {
     setSourcePolicies(Object.fromEntries(items.map(item => [item.sourceId, item])))
   }, [])
 
+  const applyMaintenanceConfig = useCallback((config: ProxyMaintenanceSettings) => {
+    const normalized = {
+      enabled: config.enabled,
+      intervalM: normalizeRefreshIntervalM(config.intervalM) || DEFAULT_PROXY_REFRESH_INTERVAL_M,
+      autoDelete: config.autoDelete,
+    }
+    maintenanceConfigRef.current = normalized
+    setGlobalAutoRefreshEnabled(normalized.enabled)
+    setGlobalRefreshIntervalM(String(normalized.intervalM))
+    setGlobalAutoDeleteEnabled(normalized.autoDelete)
+  }, [])
+
   useEffect(() => {
     loadProxies()
   }, [])
 
   useEffect(() => {
+    const loadRevision = maintenanceSaveRevisionRef.current
     void fetchBrowserProxyMaintenanceConfig().then(cfg => {
-      setGlobalAutoRefreshEnabled(cfg.enabled)
-      setGlobalRefreshIntervalM(String(cfg.intervalM || DEFAULT_PROXY_REFRESH_INTERVAL_M))
-      setGlobalAutoDeleteEnabled(cfg.autoDelete)
+      if (maintenanceSaveRevisionRef.current === loadRevision) {
+        applyMaintenanceConfig(cfg)
+      }
     }).catch(() => undefined)
     void loadSourcePolicies().catch(() => undefined)
     const syncSourceArchive = () => {
@@ -284,7 +310,7 @@ export function ProxyPoolPage() {
     return () => {
       offSourceMetas()
     }
-  }, [])
+  }, [applyMaintenanceConfig, loadSourcePolicies])
 
 
   useEffect(() => {
@@ -542,43 +568,67 @@ export function ProxyPoolPage() {
     }
   }, [fetchLatestProxyList, refreshSingleSource])
 
-  const persistMaintenanceConfig = useCallback(async (enabled: boolean, intervalM: number, autoDelete: boolean) => {
-    const saved = await saveBrowserProxyMaintenanceConfig({ enabled, intervalM, autoDelete })
-    setGlobalAutoRefreshEnabled(saved.enabled)
-    setGlobalRefreshIntervalM(String(saved.intervalM))
-    setGlobalAutoDeleteEnabled(saved.autoDelete)
-  }, [loadSourcePolicies])
+  const persistMaintenanceConfig = useCallback((nextConfig: ProxyMaintenanceSettings) => {
+    const normalized = {
+      enabled: nextConfig.enabled,
+      intervalM: normalizeRefreshIntervalM(nextConfig.intervalM) || DEFAULT_PROXY_REFRESH_INTERVAL_M,
+      autoDelete: nextConfig.autoDelete,
+    }
+    applyMaintenanceConfig(normalized)
+    const revision = ++maintenanceSaveRevisionRef.current
+    const saveTask = maintenanceSaveQueueRef.current
+      .catch(() => undefined)
+      .then(() => saveBrowserProxyMaintenanceConfig(normalized))
+    maintenanceSaveQueueRef.current = saveTask.then(() => undefined, () => undefined)
+
+    return saveTask.then(saved => {
+      if (maintenanceSaveRevisionRef.current === revision) {
+        applyMaintenanceConfig(saved)
+      }
+      return saved
+    }).catch(async error => {
+      if (maintenanceSaveRevisionRef.current === revision) {
+        try {
+          const latest = await fetchBrowserProxyMaintenanceConfig()
+          if (maintenanceSaveRevisionRef.current === revision) {
+            applyMaintenanceConfig(latest)
+          }
+        } catch {
+          // 保留用户最后一次选择，并由错误提示说明未保存成功。
+        }
+      }
+      throw error
+    })
+  }, [applyMaintenanceConfig])
 
   const handleGlobalAutoRefreshChange = useCallback((enabled: boolean) => {
-    setGlobalAutoRefreshEnabled(enabled)
-    void persistMaintenanceConfig(enabled, globalRefreshInterval, globalAutoDeleteEnabled).catch(error => {
+    void persistMaintenanceConfig({ ...maintenanceConfigRef.current, enabled }).catch(error => {
       toast.error(resolveActionErrorMessage(error, '保存全局自动刷新失败'))
     })
-  }, [globalAutoDeleteEnabled, globalRefreshInterval, persistMaintenanceConfig])
+  }, [persistMaintenanceConfig])
 
   const handleGlobalAutoDeleteChange = useCallback((enabled: boolean) => {
-    setGlobalAutoDeleteEnabled(enabled)
-    void persistMaintenanceConfig(globalAutoRefreshEnabled, globalRefreshInterval, enabled).catch(error => {
+    void persistMaintenanceConfig({ ...maintenanceConfigRef.current, autoDelete: enabled }).catch(error => {
       toast.error(resolveActionErrorMessage(error, '保存自动删除设置失败'))
     })
-  }, [globalAutoRefreshEnabled, globalRefreshInterval, persistMaintenanceConfig])
+  }, [persistMaintenanceConfig])
 
   const handleGlobalRefreshIntervalChange = useCallback((value: string) => {
     const nextValue = value.replace(/\D/g, '')
     setGlobalRefreshIntervalM(nextValue)
     const numericValue = Number(nextValue)
     if (numericValue >= MIN_PROXY_REFRESH_INTERVAL_M && numericValue <= MAX_PROXY_REFRESH_INTERVAL_M) {
-      void persistMaintenanceConfig(globalAutoRefreshEnabled, numericValue, globalAutoDeleteEnabled).catch(() => undefined)
+      void persistMaintenanceConfig({ ...maintenanceConfigRef.current, intervalM: numericValue }).catch(() => undefined)
     }
-  }, [globalAutoDeleteEnabled, globalAutoRefreshEnabled, persistMaintenanceConfig])
+  }, [persistMaintenanceConfig])
 
   const handleGlobalRefreshIntervalBlur = useCallback(() => {
     const normalized = normalizeRefreshIntervalM(Number(globalRefreshIntervalM || 0)) || DEFAULT_PROXY_REFRESH_INTERVAL_M
     setGlobalRefreshIntervalM(String(normalized))
-    void persistMaintenanceConfig(globalAutoRefreshEnabled, normalized, globalAutoDeleteEnabled).catch(error => {
+    void persistMaintenanceConfig({ ...maintenanceConfigRef.current, intervalM: normalized }).catch(error => {
       toast.error(resolveActionErrorMessage(error, '保存定时间隔失败'))
     })
-  }, [globalAutoDeleteEnabled, globalAutoRefreshEnabled, globalRefreshIntervalM, persistMaintenanceConfig])
+  }, [globalRefreshIntervalM, persistMaintenanceConfig])
 
   const protocolOptions = useMemo(
     () => ['all', ...Array.from(new Set(displayList.filter(p => p.proxyId !== '__direct__').map(p => p.type).filter(t => t !== '-')))],

@@ -196,11 +196,11 @@ export function ProxyImportModal({
               </FormItem>
               <FormItem label="单条端口">
                 <Input
-                  type="number"
-                  min={1}
-                  max={65535}
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
                   value={directForm.port}
-                  onChange={e => onDirectFormChange(prev => ({ ...prev, port: e.target.value }))}
+                  onChange={e => onDirectFormChange(prev => ({ ...prev, port: e.target.value.replace(/\D/g, '') }))}
                   placeholder="例如：1080"
                 />
               </FormItem>

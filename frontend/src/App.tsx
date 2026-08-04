@@ -8,6 +8,12 @@ import { AlertCircle } from 'lucide-react'
 import { useNotificationStore } from './store/notificationStore'
 import { useBackupStore } from './store/backupStore'
 import {
+  APP_UPDATE_OPEN_PENDING_EVENT,
+  appUpdateReleaseKey,
+  hasDeferredAppUpdate,
+  rememberDeferredAppUpdate,
+} from './shared/appUpdateUi'
+import {
   consumePendingProfileTransferDeepLink,
   forceQuitApp,
   onRpaDesignerNotificationEvent,
@@ -322,12 +328,21 @@ function useAutoUpdateCheck() {
         type: 'info',
         title: '更新已准备好',
         message: data?.version ? `版本 ${data.version} 已下载，可选择现在安装` : '更新安装包已下载，可选择现在安装',
+        action: { event: APP_UPDATE_OPEN_PENDING_EVENT },
       })
     })
     return () => {
       off?.()
     }
   }, [addNotification])
+
+  useEffect(() => {
+    const handleOpenPendingUpdate = () => {
+      if (pendingUpdate) setOpen(true)
+    }
+    window.addEventListener(APP_UPDATE_OPEN_PENDING_EVENT, handleOpenPendingUpdate)
+    return () => window.removeEventListener(APP_UPDATE_OPEN_PENDING_EVENT, handleOpenPendingUpdate)
+  }, [pendingUpdate])
 
   useEffect(() => {
     const off = onAppUpdateDownloadProgress((data: UpdateProgressInfo) => {
@@ -393,21 +408,32 @@ function useAutoUpdateCheck() {
   const isManualUpdate = updateInfo?.recommendedPackageKind === 'manual'
   const isPortableUpdate = updateInfo?.distributionKind === 'portable'
   const canApplyOfficialUpdate = isOfficialInstallableUpdate(updateInfo?.recommendedPackageKind) && !!updateInfo?.installerAsset
+  const updateReleaseKey = appUpdateReleaseKey(
+    pendingUpdate?.version || updateInfo?.latestVersion,
+    pendingUpdate?.releaseUrl || updateInfo?.releaseUrl,
+  )
+  const canDeferUpdate = action === 'none' && !hasDeferredAppUpdate(updateReleaseKey)
+
+  const handleDeferUpdate = () => {
+    if (!canDeferUpdate) return
+    rememberDeferredAppUpdate(updateReleaseKey)
+    setOpen(false)
+  }
 
   const modal = (
     <Modal
       open={open}
-      onClose={() => {
-        if (action === 'none') setOpen(false)
-      }}
-      title="发现新版本"
+      onClose={handleDeferUpdate}
+      title={pendingUpdate ? '更新已准备好' : '发现新版本'}
       width="540px"
-      closable={action === 'none'}
+      closable={canDeferUpdate}
       footer={
         <>
-          <Button variant="secondary" onClick={() => setOpen(false)} disabled={action !== 'none'}>
-            稍后
-          </Button>
+          {canDeferUpdate && (
+            <Button variant="secondary" onClick={handleDeferUpdate}>
+              稍后
+            </Button>
+          )}
           <Button variant={isManualUpdate ? 'primary' : 'secondary'} onClick={() => openAppReleasePage(updateInfo?.releaseUrl || pendingUpdate?.releaseUrl || '')} disabled={action !== 'none'}>
             下载页
           </Button>
@@ -455,6 +481,11 @@ function useAutoUpdateCheck() {
                 ? '当前为便携版：下载并校验更新包后，只替换主程序，不会覆盖配置、数据、内核和代理运行时。'
                 : '当前为安装版：下载当前平台安装包后会打开安装程序，并自动退出当前应用。'}
         </p>
+        {!canDeferUpdate && action === 'none' && (
+          <p className="text-xs font-medium text-[var(--color-warning)]">
+            该版本已经使用过一次“稍后”，本次提示需要选择下载或安装操作，不能再次关闭。
+          </p>
+        )}
         {updateProgress && (
           <div className="rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-3 py-2 space-y-2">
             <div className="flex items-center justify-between text-xs">

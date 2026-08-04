@@ -139,11 +139,14 @@ func (a *App) BrowserProxyMaintenanceConfigSave(configValue BrowserProxyMaintena
 	if configValue.IntervalM < 10 || configValue.IntervalM > 60 {
 		return configValue, fmt.Errorf("定时间隔必须为 10 至 60 分钟")
 	}
+	previous, previousErr := a.proxyMaintenanceConfigDAO.Get()
 	configValue.ConfigID, configValue.UpdatedAt = "global", time.Now().Format(time.RFC3339)
 	if err := a.proxyMaintenanceConfigDAO.Save(configValue); err != nil {
 		return configValue, err
 	}
-	if a.proxyMaintenanceCoordinator != nil {
+	// 自动删除只影响维护轮次中的清理阶段，不应重置下一次定时维护。
+	// 只有开关或间隔改变时才重新编排后端独立定时器。
+	if a.proxyMaintenanceCoordinator != nil && (previousErr != nil || previous.Enabled != configValue.Enabled || previous.IntervalM != configValue.IntervalM) {
 		a.proxyMaintenanceCoordinator.Wake()
 	}
 	return configValue, nil

@@ -221,6 +221,14 @@ func (c *ProxyMaintenanceCoordinator) maintenanceEnabled() bool {
 	return err == nil && config.Enabled
 }
 
+func (c *ProxyMaintenanceCoordinator) autoDeleteEnabled() bool {
+	if c == nil || c.app == nil || c.app.proxyMaintenanceConfigDAO == nil {
+		return false
+	}
+	config, err := c.app.proxyMaintenanceConfigDAO.Get()
+	return err == nil && config.Enabled && config.AutoDelete
+}
+
 type proxyMaintenanceStats struct {
 	Existing         int
 	Direct           int
@@ -320,14 +328,18 @@ func (c *ProxyMaintenanceCoordinator) runRound(scheduledAt time.Time) {
 	}
 
 	// E/F: calculate once after both complete phases, then delete/quarantine once.
-	latestConfig, _ := c.app.proxyMaintenanceConfigDAO.Get()
-	if latestConfig.Enabled && latestConfig.AutoDelete {
+	if c.autoDeleteEnabled() {
 		latest := c.app.getLatestProxies()
 		for _, item := range latest {
 			if !c.maintenanceEnabled() {
 				stats.Cancelled = true
 				c.logRoundComplete(log, runID, startedAt, stats)
 				return
+			}
+			// 自动删除可以在维护轮次运行期间单独关闭；关闭后立即停止
+			// 本轮后续清理，但继续完成订阅刷新和结果通知。
+			if !c.autoDeleteEnabled() {
+				break
 			}
 			meta := config.BrowserProxyProbeMeta{}
 			if json.Unmarshal([]byte(item.LastProbeMetaJSON), &meta) != nil || meta.Status != ProxyProbeTargetFailed || meta.ConsecutiveTargetFailures < 2 {
@@ -393,8 +405,6 @@ func (c *ProxyMaintenanceCoordinator) runRound(scheduledAt time.Time) {
 	// I/J: one authoritative refresh notification after all writes.
 	c.app.emitBrowserProxiesUpdated()
 	c.app.emitEvent("proxy:maintenance:completed", map[string]interface{}{"runId": runID})
-	configValue.UpdatedAt = time.Now().Format(time.RFC3339)
-	_ = c.app.proxyMaintenanceConfigDAO.Save(configValue)
 	c.logRoundComplete(log, runID, startedAt, stats)
 }
 
