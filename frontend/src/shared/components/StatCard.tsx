@@ -5,13 +5,14 @@ interface StatCardProps {
   title: string
   value: string | number
   icon?: ReactNode
+  compact?: boolean
   trend?: {
     value: number
     label: string
   }
 }
 
-export function StatCard({ title, value, icon, trend }: StatCardProps) {
+export function StatCard({ title, value, icon, compact = false, trend }: StatCardProps) {
   return (
     <div 
       className={clsx(
@@ -22,17 +23,17 @@ export function StatCard({ title, value, icon, trend }: StatCardProps) {
         'group'
       )}
     >
-      <div className="p-5">
-        <div className="flex items-start justify-between gap-4">
-          <div className="flex-1 min-w-0">
+      <div className={clsx(compact ? 'px-4 py-3' : 'p-5')}>
+        <div className={clsx('flex justify-between gap-4', compact ? 'items-center' : 'items-start')}>
+          <div className={clsx('flex-1 min-w-0', compact && 'flex items-center gap-3')}>
             <p className="text-xs text-[var(--color-text-muted)] font-medium tracking-wide uppercase">
               {title}
             </p>
-            <p className="text-2xl font-semibold text-[var(--color-text-primary)] mt-2 tabular-nums">
+            <p className={clsx('font-semibold text-[var(--color-text-primary)] tabular-nums', compact ? 'text-xl' : 'mt-2 text-2xl')}>
               {value}
             </p>
             {trend && (
-              <div className="flex items-center gap-1.5 mt-2">
+              <div className={clsx('flex items-center gap-1.5', compact ? 'ml-auto' : 'mt-2')}>
                 <span className={clsx(
                   'text-xs font-medium',
                   trend.value >= 0 ? 'text-[var(--color-success)]' : 'text-[var(--color-error)]'
@@ -46,7 +47,10 @@ export function StatCard({ title, value, icon, trend }: StatCardProps) {
             )}
           </div>
           {icon && (
-            <div className="w-11 h-11 rounded-xl bg-[var(--color-bg-muted)] flex items-center justify-center text-[var(--color-text-secondary)] transition-colors group-hover:bg-[var(--color-accent-muted)]">
+            <div className={clsx(
+              'bg-[var(--color-bg-muted)] flex shrink-0 items-center justify-center text-[var(--color-text-secondary)] transition-colors group-hover:bg-[var(--color-accent-muted)]',
+              compact ? 'h-9 w-9 rounded-lg' : 'h-11 w-11 rounded-xl',
+            )}>
               {icon}
             </div>
           )}

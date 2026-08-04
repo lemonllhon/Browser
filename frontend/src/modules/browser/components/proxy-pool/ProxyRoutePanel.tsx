@@ -10,6 +10,7 @@ import { downloadTextFile } from '../../utils/browserListFormat'
 import { formatProxyNodeLabel, formatProxyNodeTooltip, proxyHealthCountryCode, resolveProxyIPHealth } from '../../utils/proxyDisplay'
 import { collectMissingProxyRouteIDs, mergeProxyRouteImport, parseProxyRouteImport, proxyRouteExportFilename, serializeProxyRoutes } from '../../utils/proxyRouteTransfer'
 import { ProxySelect } from '../BrowserThemeControls'
+import { PROXY_POOL_TABLE_VIEWPORT_CLASS } from './proxyPoolLayout'
 
 type TargetType = 'proxy_id' | 'country'
 type RouteMode = 'split' | 'chain' | 'hybrid'
@@ -1118,6 +1119,8 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {}, visibleColumnKe
         emptyText={activeMode === 'chain' ? '暂无前置链式代理，点击右上角新建' : activeMode === 'hybrid' ? '暂无混合路由，点击右上角新建' : '暂无路由分流，点击右上角新建'}
         tableLayout="fixed"
         autoMinWidth
+        maxHeight="none"
+        className={PROXY_POOL_TABLE_VIEWPORT_CLASS}
       />
 
       <Modal

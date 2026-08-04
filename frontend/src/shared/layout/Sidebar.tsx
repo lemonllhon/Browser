@@ -60,7 +60,7 @@ export function Sidebar() {
 
   return (
     <aside className={clsx(
-      'bg-[var(--color-bg-surface)] flex flex-col transition-all duration-300 border-r border-[var(--color-border-default)]',
+      'flex h-full min-h-0 shrink-0 flex-col overflow-hidden border-r border-[var(--color-border-default)] bg-[var(--color-bg-surface)] transition-all duration-300',
       sidebarCollapsed ? 'w-16' : 'w-60'
     )}>
       {/* Logo */}
@@ -109,7 +109,7 @@ export function Sidebar() {
       </div>
 
       {/* Navigation */}
-      <nav className="flex-1 py-4 px-3 space-y-6 overflow-y-auto">
+      <nav className="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain px-3 py-4">
         {navigationConfig.map((section) => (
           <div key={section.title}>
             {!sidebarCollapsed && (

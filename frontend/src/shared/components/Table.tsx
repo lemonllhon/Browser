@@ -98,7 +98,7 @@ export function Table<T extends object>({
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center py-16" style={{ maxHeight }}>
+      <div className={clsx('flex items-center justify-center py-16', className)} style={{ maxHeight }}>
         <div className="flex flex-col items-center gap-3">
           <div className="w-6 h-6 border-2 border-[var(--color-border-default)] border-t-[var(--color-accent)] rounded-full animate-spin" />
           <span className="text-sm text-[var(--color-text-muted)]">加载中...</span>

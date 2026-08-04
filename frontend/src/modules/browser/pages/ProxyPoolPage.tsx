@@ -1805,7 +1805,7 @@ export function ProxyPoolPage() {
       : toggleVisibleColumn
 
   return (
-    <div className="space-y-5 animate-fade-in">
+    <div className="flex h-full min-h-0 flex-col gap-5 overflow-hidden animate-fade-in">
       <ProxyPoolHeader
         refreshingAllSources={refreshingAllSources}
         hasURLImportSources={hasURLImportSources}

@@ -1,9 +1,10 @@
-import type { ReactNode } from 'react'
-import { Button, Card, Input, Switch, Table } from '../../../../shared/components'
-import type { SortOrder, TableColumn } from '../../../../shared/components/Table'
-import type { URLImportSourceMeta } from '../../utils/proxySourceMeta'
-import type { ProxyDisplayInfo } from '../../utils/proxyDisplay'
-import { ProxyCheckbox, ProxySelect } from '../BrowserThemeControls'
+import type {ReactNode} from 'react'
+import {Button, Card, Input, Switch, Table} from '../../../../shared/components'
+import type {SortOrder, TableColumn} from '../../../../shared/components/Table'
+import type {URLImportSourceMeta} from '../../utils/proxySourceMeta'
+import type {ProxyDisplayInfo} from '../../utils/proxyDisplay'
+import {ProxyCheckbox, ProxySelect} from '../BrowserThemeControls'
+import {PROXY_POOL_TABLE_VIEWPORT_CLASS} from './proxyPoolLayout'
 
 export type ProxyResourceView = 'proxies' | 'sources' | 'routes'
 
@@ -98,8 +99,8 @@ export function ProxyResourcePanel({
   }))
 
   return (
-    <Card overflow="visible">
-      <div className="flex items-center gap-2 mb-4">
+    <Card overflow="visible" className="min-h-0 flex-1" contentClassName="flex h-full min-h-0 flex-col">
+      <div className="mb-4 flex shrink-0 items-center gap-2">
         <Button
           size="sm"
           variant={resourceView === 'proxies' ? undefined : 'secondary'}
@@ -138,11 +139,13 @@ export function ProxyResourcePanel({
           emptyText="暂无订阅来源，点击「添加资源」添加 Clash 订阅 URL"
           tableLayout="fixed"
           autoMinWidth
+          maxHeight="none"
+          className={PROXY_POOL_TABLE_VIEWPORT_CLASS}
         />
       )}
       {resourceView === 'proxies' && (
-        <>
-          <div className="mb-4 space-y-2">
+        <div className="flex min-h-0 flex-1 flex-col">
+          <div className="mb-4 shrink-0 space-y-2">
             <div className="overflow-x-auto pb-1">
               <div className="flex min-w-max items-center gap-3">
                 <Input
@@ -179,7 +182,7 @@ export function ProxyResourcePanel({
                   surface="muted"
                   className="w-36 shrink-0"
                   options={[
-                    { value: 'all', label: '全部检测方式' },
+                    { value: 'all', label: '检测方式' },
                     { value: 'direct', label: '直接检测' },
                     { value: 'chain', label: '链式检测' },
                     { value: 'auto', label: '自动前置' },
@@ -191,7 +194,7 @@ export function ProxyResourcePanel({
                   <Button size="sm" variant="ghost" className="shrink-0" onClick={onClearFilters}>清除筛选</Button>
                 )}
                 <div className="flex h-9 shrink-0 items-center gap-2 rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-2.5 shadow-[var(--shadow-sm)]">
-                  <span className="text-xs text-[var(--color-text-muted)]">全局自动刷新</span>
+                  <span className="text-xs text-[var(--color-text-muted)]">自动刷新</span>
                   <Switch
                     checked={globalAutoRefreshEnabled}
                     onChange={onGlobalAutoRefreshChange}
@@ -208,7 +211,7 @@ export function ProxyResourcePanel({
                     aria-label="全局自动刷新间隔分钟"
                   />
                   <span className="text-xs text-[var(--color-text-muted)]">分钟</span>
-                  <span className="ml-1 text-xs text-[var(--color-text-muted)]">自动删除确认失效</span>
+                  <span className="ml-1 text-xs text-[var(--color-text-muted)]">自动删除</span>
                   <Switch checked={globalAutoDeleteEnabled} onChange={onGlobalAutoDeleteChange} />
                 </div>
               </div>
@@ -249,10 +252,16 @@ export function ProxyResourcePanel({
             onSort={onSort}
             tableLayout="fixed"
             autoMinWidth
+            maxHeight="none"
+            className={PROXY_POOL_TABLE_VIEWPORT_CLASS}
           />
-        </>
+        </div>
       )}
-      {resourceView === 'routes' && routePanel}
+      {resourceView === 'routes' && (
+        <div className="min-h-0 flex-1 overflow-auto overscroll-contain">
+          {routePanel}
+        </div>
+      )}
     </Card>
   )
 }

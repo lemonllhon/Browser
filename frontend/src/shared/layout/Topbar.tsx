@@ -186,7 +186,7 @@ export function Topbar() {
   const syncUserDisplayName = formatSyncUserDisplayName(syncSession, 'Admin')
 
   return (
-    <header className="h-14 bg-[var(--color-bg-surface)] border-b border-[var(--color-border-default)] px-4 flex items-center justify-between gap-4">
+    <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-4">
       {/* 搜索框 - 固定宽度，不随容器拉伸 */}
       <div className="w-64">
         <div className="relative">
