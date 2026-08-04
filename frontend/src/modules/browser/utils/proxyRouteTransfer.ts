@@ -1,7 +1,7 @@
 import type { BrowserProxyRoute, BrowserProxyRouteRule } from '../types'
 
 export const PROXY_ROUTE_TRANSFER_FORMAT = 'trace-browser-proxy-routes'
-export const PROXY_ROUTE_TRANSFER_VERSION = 1
+export const PROXY_ROUTE_TRANSFER_VERSION = 3
 
 export interface ProxyRouteImportMergeResult {
   routes: BrowserProxyRoute[]
@@ -85,6 +85,41 @@ function normalizeImportedRoute(value: unknown, index: number): BrowserProxyRout
   if (!isRecord(value)) throw new Error(`第 ${index + 1} 条代理路由格式无效`)
   const routeName = textFor(value, 'routeName', 'route_name')
   if (!routeName) throw new Error(`第 ${index + 1} 条代理路由缺少路由名称`)
+  const rawMode = textFor(value, 'mode').toLowerCase()
+  const mode = rawMode === 'chain' || rawMode === 'hybrid' ? rawMode : 'split'
+  let chain: BrowserProxyRoute['chain'] | undefined
+  if (mode !== 'split') {
+    const rawChain = valueFor(value, 'chain')
+    if (!isRecord(rawChain)) throw new Error(`第 ${index + 1} 条前置链式代理缺少链路配置`)
+    const frontTargetType = normalizeTargetType(textFor(rawChain, 'frontTargetType', 'front_target_type'), `第 ${index + 1} 条前置链式代理`)
+    if (frontTargetType === 'direct') throw new Error(`第 ${index + 1} 条前置链式代理不能使用直连作为前置节点`)
+    const frontProxyIds = stringList(valueFor(rawChain, 'frontProxyIds', 'front_proxy_ids'))
+    const frontCountry = textFor(rawChain, 'frontCountry', 'front_country')
+    const finalProxyId = textFor(rawChain, 'finalProxyId', 'final_proxy_id')
+    if (mode === 'chain' && !finalProxyId) throw new Error(`第 ${index + 1} 条前置链式代理没有指定最终出口节点`)
+    if (frontTargetType === 'proxy_id' && frontProxyIds.length === 0) throw new Error(`第 ${index + 1} 条前置链式代理没有指定前置节点`)
+    if (frontTargetType === 'country' && !frontCountry) throw new Error(`第 ${index + 1} 条前置链式代理没有指定前置国家/地区`)
+    if (mode === 'chain' && frontProxyIds.some(id => id.toLowerCase() === finalProxyId.toLowerCase())) throw new Error(`第 ${index + 1} 条前置链式代理的前置节点不能与最终出口相同`)
+    chain = {
+      frontTargetType,
+      frontProxyIds: frontTargetType === 'proxy_id' ? frontProxyIds : [],
+      frontCountry: frontTargetType === 'country' ? frontCountry : '',
+      finalProxyId: mode === 'chain' ? finalProxyId : '',
+    }
+    if (mode === 'chain') {
+      return {
+        routeId: textFor(value, 'routeId', 'route_id') || newTransferID('route'),
+        routeName,
+        enabled: boolFor(value, true, 'enabled'),
+        mode,
+        chain,
+        defaultTargetType: 'direct',
+        rules: [],
+        createdAt: textFor(value, 'createdAt', 'created_at') || undefined,
+        updatedAt: textFor(value, 'updatedAt', 'updated_at') || undefined,
+      }
+    }
+  }
   const defaultTargetType = normalizeTargetType(textFor(value, 'defaultTargetType', 'default_target_type'), `第 ${index + 1} 条代理路由`)
   const defaultProxyId = textFor(value, 'defaultProxyId', 'default_proxy_id')
   const defaultCountry = textFor(value, 'defaultCountry', 'default_country')
@@ -97,6 +132,8 @@ function normalizeImportedRoute(value: unknown, index: number): BrowserProxyRout
     routeId: textFor(value, 'routeId', 'route_id') || newTransferID('route'),
     routeName,
     enabled: boolFor(value, true, 'enabled'),
+    mode,
+    chain,
     defaultTargetType,
     defaultProxyId: defaultTargetType === 'proxy_id' ? defaultProxyId : '',
     defaultCountry: defaultTargetType === 'country' ? defaultCountry : '',
@@ -145,7 +182,11 @@ export function parseProxyRouteImport(content: string): BrowserProxyRoute[] {
 }
 
 export function mergeProxyRouteImport(existing: BrowserProxyRoute[], imported: BrowserProxyRoute[]): ProxyRouteImportMergeResult {
-  const routes: BrowserProxyRoute[] = existing.map(route => ({ ...route, rules: route.rules.map(rule => ({ ...rule, proxyIds: [...(rule.proxyIds || [])] })) }))
+  const routes: BrowserProxyRoute[] = existing.map(route => ({
+    ...route,
+    chain: route.chain ? { ...route.chain, frontProxyIds: [...(route.chain.frontProxyIds || [])] } : undefined,
+    rules: route.rules.map(rule => ({ ...rule, proxyIds: [...(rule.proxyIds || [])] })),
+  }))
   const indexes = new Map(routes.map((route, index) => [route.routeId.trim().toLowerCase(), index]))
   let added = 0
   let replaced = 0
@@ -168,6 +209,13 @@ export function collectMissingProxyRouteIDs(routes: BrowserProxyRoute[], availab
   const available = new Set(Array.from(availableProxyIDs, id => id.trim().toLowerCase()))
   const missing = new Set<string>()
   routes.forEach(route => {
+    if (route.mode === 'chain' || route.mode === 'hybrid') {
+      const chainProxyIds = [...(route.chain?.frontProxyIds || []), route.chain?.finalProxyId || ''].filter(Boolean)
+      chainProxyIds.forEach(id => {
+        if (!available.has(id.trim().toLowerCase())) missing.add(id)
+      })
+      if (route.mode === 'chain') return
+    }
     if (route.defaultTargetType === 'proxy_id' && route.defaultProxyId && !available.has(route.defaultProxyId.trim().toLowerCase())) {
       missing.add(route.defaultProxyId)
     }

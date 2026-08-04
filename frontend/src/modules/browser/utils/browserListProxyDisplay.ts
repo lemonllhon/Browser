@@ -20,7 +20,7 @@ export const getBrowserProfileProxyDisplayName = (
 ) => {
   if (profile.proxyRouteId) {
     const route = proxyRoutes.find(item => item.routeId === profile.proxyRouteId)
-    return `代理路由: ${route?.routeName || '代理路由'}`
+    return `${route?.mode === 'chain' ? '前置链式' : route?.mode === 'hybrid' ? '混合模式' : '路由分流'}: ${route?.routeName || '代理路由'}`
   }
   if (profile.autoProxySwitchEnabled) {
     const proxyId = getBrowserProfileEffectiveProxyId(profile)

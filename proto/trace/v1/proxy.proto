@@ -50,6 +50,9 @@ message BrowserProxyRoute {
   string rules_json = 7;
   string created_at = 8;
   string updated_at = 9;
+  string default_fallback_country = 10;
+  string mode = 11;
+  string chain_json = 12;
 }
 
 message BrowserProxyRouteListResponse {

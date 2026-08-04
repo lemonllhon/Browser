@@ -13,7 +13,19 @@ const (
 	proxyRouteTargetProxyID = "proxy_id"
 	proxyRouteTargetCountry = "country"
 	proxyRouteTargetDirect  = "direct"
+	proxyRouteModeSplit     = "split"
+	proxyRouteModeChain     = "chain"
+	proxyRouteModeHybrid    = "hybrid"
 )
+
+func normalizeProxyRouteMode(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case proxyRouteModeChain, proxyRouteModeHybrid:
+		return strings.ToLower(strings.TrimSpace(value))
+	default:
+		return proxyRouteModeSplit
+	}
+}
 
 func normalizeProxyRouteTargetType(value string) string {
 	switch strings.ToLower(strings.TrimSpace(value)) {
@@ -166,6 +178,56 @@ func normalizeProxyRoute(route config.BrowserProxyRoute) (config.BrowserProxyRou
 	route.RouteName = strings.TrimSpace(route.RouteName)
 	if route.RouteName == "" {
 		return config.BrowserProxyRoute{}, fmt.Errorf("代理路由名称不能为空")
+	}
+	route.Mode = normalizeProxyRouteMode(route.Mode)
+	if route.Mode == proxyRouteModeChain || route.Mode == proxyRouteModeHybrid {
+		route.Chain.FrontTargetType = normalizeProxyRouteTargetType(route.Chain.FrontTargetType)
+		route.Chain.FrontProxyIds = normalizeProxyRouteProxyIDs(route.Chain.FrontProxyIds)
+		route.Chain.FrontCountry = joinProxyRouteCountryValues(normalizeProxyRouteCountryValues(route.Chain.FrontCountry))
+		route.Chain.FinalProxyId = strings.TrimSpace(route.Chain.FinalProxyId)
+		if route.Mode == proxyRouteModeChain && route.Chain.FinalProxyId == "" {
+			return config.BrowserProxyRoute{}, fmt.Errorf("前置链式代理必须选择最终出口节点")
+		}
+		switch route.Chain.FrontTargetType {
+		case proxyRouteTargetProxyID:
+			if len(route.Chain.FrontProxyIds) == 0 {
+				return config.BrowserProxyRoute{}, fmt.Errorf("前置链式代理必须选择至少一个前置节点")
+			}
+			for _, proxyID := range route.Chain.FrontProxyIds {
+				if route.Mode == proxyRouteModeChain && strings.EqualFold(proxyID, route.Chain.FinalProxyId) {
+					return config.BrowserProxyRoute{}, fmt.Errorf("前置节点不能与最终出口节点相同")
+				}
+			}
+			route.Chain.FrontCountry = ""
+		case proxyRouteTargetCountry:
+			if route.Chain.FrontCountry == "" {
+				return config.BrowserProxyRoute{}, fmt.Errorf("前置链式代理必须选择前置国家/地区")
+			}
+			route.Chain.FrontProxyIds = nil
+		default:
+			return config.BrowserProxyRoute{}, fmt.Errorf("前置代理选择方式无效")
+		}
+		if route.Mode == proxyRouteModeHybrid {
+			route.Chain.FinalProxyId = ""
+		}
+	}
+	if route.Mode == proxyRouteModeChain {
+		// 链式模式不参与按网站匹配。保留固定最终出口，禁止分流默认值
+		// 在异常情况下静默接管连接。
+		route.DefaultTargetType = proxyRouteTargetDirect
+		route.DefaultProxyId = ""
+		route.DefaultCountry = ""
+		route.DefaultFallbackCountry = ""
+		route.Rules = []config.BrowserProxyRouteRule{}
+		now := time.Now().Format(time.RFC3339)
+		if strings.TrimSpace(route.CreatedAt) == "" {
+			route.CreatedAt = now
+		}
+		route.UpdatedAt = now
+		return route, nil
+	}
+	if route.Mode == proxyRouteModeSplit {
+		route.Chain = config.BrowserProxyRouteChain{}
 	}
 	route.DefaultTargetType = normalizeProxyRouteTargetType(route.DefaultTargetType)
 	route.DefaultProxyId = strings.TrimSpace(route.DefaultProxyId)

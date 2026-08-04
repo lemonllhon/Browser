@@ -476,6 +476,10 @@ func browserProxyRouteToProto(route BrowserProxyRoute) protoipc.BrowserProxyRout
 	if err != nil {
 		rulesJSON = []byte("[]")
 	}
+	chainJSON, err := json.Marshal(route.Chain)
+	if err != nil {
+		chainJSON = []byte("{}")
+	}
 	return protoipc.BrowserProxyRoute{
 		RouteID:                route.RouteId,
 		RouteName:              route.RouteName,
@@ -484,6 +488,8 @@ func browserProxyRouteToProto(route BrowserProxyRoute) protoipc.BrowserProxyRout
 		DefaultProxyID:         route.DefaultProxyId,
 		DefaultCountry:         route.DefaultCountry,
 		DefaultFallbackCountry: route.DefaultFallbackCountry,
+		Mode:                   route.Mode,
+		ChainJSON:              string(chainJSON),
 		RulesJSON:              string(rulesJSON),
 		CreatedAt:              route.CreatedAt,
 		UpdatedAt:              route.UpdatedAt,
@@ -501,8 +507,14 @@ func browserProxyRoutesFromProto(routes []protoipc.BrowserProxyRoute) ([]Browser
 			DefaultProxyId:         item.DefaultProxyID,
 			DefaultCountry:         item.DefaultCountry,
 			DefaultFallbackCountry: item.DefaultFallbackCountry,
+			Mode:                   item.Mode,
 			CreatedAt:              item.CreatedAt,
 			UpdatedAt:              item.UpdatedAt,
+		}
+		if strings.TrimSpace(item.ChainJSON) != "" {
+			if err := json.Unmarshal([]byte(item.ChainJSON), &route.Chain); err != nil {
+				return nil, err
+			}
 		}
 		if strings.TrimSpace(item.RulesJSON) != "" {
 			if err := json.Unmarshal([]byte(item.RulesJSON), &route.Rules); err != nil {

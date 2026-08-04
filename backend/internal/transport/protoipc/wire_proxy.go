@@ -69,6 +69,8 @@ type BrowserProxyRoute struct {
 	DefaultProxyID         string
 	DefaultCountry         string
 	DefaultFallbackCountry string
+	Mode                   string
+	ChainJSON              string
 	RulesJSON              string
 	CreatedAt              string
 	UpdatedAt              string
@@ -369,6 +371,8 @@ func EncodeBrowserProxyRoute(message BrowserProxyRoute) []byte {
 	out = appendStringField(out, 8, message.CreatedAt)
 	out = appendStringField(out, 9, message.UpdatedAt)
 	out = appendStringField(out, 10, message.DefaultFallbackCountry)
+	out = appendStringField(out, 11, message.Mode)
+	out = appendStringField(out, 12, message.ChainJSON)
 	return out
 }
 
@@ -415,6 +419,14 @@ func DecodeBrowserProxyRoute(payload []byte) (BrowserProxyRoute, error) {
 		case 10:
 			text, err := consumeStringValue(wireType, value)
 			result.DefaultFallbackCountry = text
+			return err
+		case 11:
+			text, err := consumeStringValue(wireType, value)
+			result.Mode = text
+			return err
+		case 12:
+			text, err := consumeStringValue(wireType, value)
+			result.ChainJSON = text
 			return err
 		default:
 			return nil

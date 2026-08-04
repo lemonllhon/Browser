@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -148,13 +149,23 @@ func RequiresBridge(proxyConfig string, proxies []config.BrowserProxy, proxyId s
 
 // EnsureBridge 确保 Xray 桥接进程运行，用于临时请求场景。
 func (m *XrayManager) EnsureBridge(proxyConfig string, proxies []config.BrowserProxy, proxyId string) (string, error) {
-	socksURL, _, err := m.ensureBridge(proxyConfig, proxies, proxyId, false)
+	socksURL, _, err := m.ensureBridge(proxyConfig, proxies, proxyId, "", false)
 	return socksURL, err
 }
 
 // AcquireBridge 获取一个带引用计数的 Xray 桥接，用于浏览器实例等长生命周期场景。
 func (m *XrayManager) AcquireBridge(proxyConfig string, proxies []config.BrowserProxy, proxyId string) (string, string, error) {
-	return m.ensureBridge(proxyConfig, proxies, proxyId, true)
+	return m.ensureBridge(proxyConfig, proxies, proxyId, "", true)
+}
+
+// AcquireChainedBridge starts (or reuses) an Xray bridge whose final outbound
+// establishes its own transport through frontUpstream. frontUpstream must be a
+// standard HTTP/HTTPS/SOCKS5 URL, usually returned by another bridge manager.
+func (m *XrayManager) AcquireChainedBridge(proxyConfig string, proxies []config.BrowserProxy, proxyId string, frontUpstream string) (string, string, error) {
+	if strings.TrimSpace(frontUpstream) == "" {
+		return "", "", fmt.Errorf("前置代理地址不能为空")
+	}
+	return m.ensureBridge(proxyConfig, proxies, proxyId, frontUpstream, true)
 }
 
 // ReleaseBridge 释放一个已占用的桥接引用；空闲桥接会由后台回收协程延迟清理。
@@ -199,7 +210,7 @@ func (m *XrayManager) StopAll() {
 	}
 }
 
-func (m *XrayManager) ensureBridge(proxyConfig string, proxies []config.BrowserProxy, proxyId string, pin bool) (string, string, error) {
+func (m *XrayManager) ensureBridge(proxyConfig string, proxies []config.BrowserProxy, proxyId string, frontUpstream string, pin bool) (string, string, error) {
 	log := logger.New("Xray")
 	src := strings.TrimSpace(proxyConfig)
 	dnsServers := ""
@@ -221,13 +232,34 @@ func (m *XrayManager) ensureBridge(proxyConfig string, proxies []config.BrowserP
 		log.Error("节点解析失败", logger.F("error", err))
 		return "", "", err
 	}
-	if standardProxy != "" {
+	if standardProxy != "" && strings.TrimSpace(frontUpstream) == "" {
 		return standardProxy, "", nil
+	}
+	var frontOutbound map[string]interface{}
+	if strings.TrimSpace(frontUpstream) != "" {
+		if standardProxy != "" {
+			outbound, err = buildXrayStandardOutbound(standardProxy, "proxy-out")
+			if err != nil {
+				return "", "", fmt.Errorf("最终出口节点无法用于链式代理: %w", err)
+			}
+		}
+		if outbound == nil {
+			return "", "", fmt.Errorf("最终出口节点解析失败")
+		}
+		frontOutbound, err = buildXrayStandardOutbound(frontUpstream, "chain-front")
+		if err != nil {
+			return "", "", fmt.Errorf("前置代理无法用于链式代理: %w", err)
+		}
+		outbound["tag"] = "proxy-out"
+		outbound["proxySettings"] = map[string]interface{}{
+			"tag":            "chain-front",
+			"transportLayer": true,
+		}
 	}
 	if outbound == nil {
 		return "", "", fmt.Errorf("节点解析失败")
 	}
-	key := computeNodeKey(src + "\x00" + dnsServers)
+	key := computeNodeKey(src + "\x00" + dnsServers + "\x00chain:" + strings.TrimSpace(frontUpstream))
 
 	if socksURL, reused := m.tryReuseBridge(key, pin); reused {
 		log.Info("复用桥接进程", logger.F("key", shortNodeKey(key)), logger.F("socks_url", socksURL))
@@ -259,7 +291,7 @@ func (m *XrayManager) ensureBridge(proxyConfig string, proxies []config.BrowserP
 			continue
 		}
 		port := reservation.Port
-		cfgPath, err := m.buildRuntimeConfig(key, outbound, port, dnsServers)
+		cfgPath, err := m.buildRuntimeConfig(key, outbound, frontOutbound, port, dnsServers)
 		if err != nil {
 			reservation.Close()
 			log.Error("xray 配置生成失败", logger.F("error", err))
@@ -638,12 +670,26 @@ func isXrayDnsAddr(s string) bool {
 	return true
 }
 
-func (m *XrayManager) buildRuntimeConfig(key string, outbound map[string]interface{}, port int, dnsServers string) (string, error) {
+func (m *XrayManager) buildRuntimeConfig(key string, outbound map[string]interface{}, frontOutbound map[string]interface{}, port int, dnsServers string) (string, error) {
 	baseDir := m.resolveWorkdir(key)
 	if err := os.MkdirAll(baseDir, 0755); err != nil {
 		return "", err
 	}
 	cfgPath := filepath.Join(baseDir, "xray-config.json")
+	outbounds := []interface{}{outbound}
+	if frontOutbound != nil {
+		outbounds = append(outbounds, frontOutbound)
+	}
+	outbounds = append(outbounds,
+		map[string]interface{}{
+			"protocol": "direct",
+			"tag":      "direct",
+		},
+		map[string]interface{}{
+			"protocol": "blackhole",
+			"tag":      "block",
+		},
+	)
 	cfg := map[string]interface{}{
 		"log": map[string]interface{}{
 			"loglevel": "info",
@@ -663,17 +709,7 @@ func (m *XrayManager) buildRuntimeConfig(key string, outbound map[string]interfa
 				},
 			},
 		},
-		"outbounds": []interface{}{
-			outbound,
-			map[string]interface{}{
-				"protocol": "direct",
-				"tag":      "direct",
-			},
-			map[string]interface{}{
-				"protocol": "blackhole",
-				"tag":      "block",
-			},
-		},
+		"outbounds": outbounds,
 		"routing": map[string]interface{}{
 			"rules": []interface{}{
 				map[string]interface{}{
@@ -695,6 +731,46 @@ func (m *XrayManager) buildRuntimeConfig(key string, outbound map[string]interfa
 		return "", err
 	}
 	return cfgPath, nil
+}
+
+func buildXrayStandardOutbound(rawURL string, tag string) (map[string]interface{}, error) {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Hostname() == "" {
+		return nil, fmt.Errorf("代理地址格式无效")
+	}
+	port, err := strconv.Atoi(u.Port())
+	if err != nil || port <= 0 {
+		return nil, fmt.Errorf("代理地址缺少有效端口")
+	}
+	server := map[string]interface{}{"address": u.Hostname(), "port": port}
+	if u.User != nil {
+		username := u.User.Username()
+		password, _ := u.User.Password()
+		if username != "" || password != "" {
+			server["users"] = []interface{}{map[string]interface{}{"user": username, "pass": password}}
+		}
+	}
+	outbound := map[string]interface{}{"tag": tag}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https":
+		outbound["protocol"] = "http"
+		outbound["settings"] = map[string]interface{}{"servers": []interface{}{server}}
+		if strings.EqualFold(u.Scheme, "https") {
+			outbound["streamSettings"] = map[string]interface{}{
+				"network":  "tcp",
+				"security": "tls",
+				"tlsSettings": map[string]interface{}{
+					"serverName": u.Hostname(),
+				},
+			}
+		}
+	case "socks5", "socks":
+		outbound["protocol"] = "socks"
+		outbound["settings"] = map[string]interface{}{"servers": []interface{}{server}}
+	default:
+		return nil, fmt.Errorf("不支持的标准代理协议: %s", u.Scheme)
+	}
+	return outbound, nil
 }
 
 func (m *XrayManager) resolveWorkdir(key string) string {

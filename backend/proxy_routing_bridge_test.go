@@ -193,6 +193,128 @@ func TestProxyRouteCountryValuesSupportMultipleSelections(t *testing.T) {
 	}
 }
 
+func TestNormalizeProxyRouteChainKeepsFixedExitAndClearsSplitRules(t *testing.T) {
+	route, err := normalizeProxyRoute(config.BrowserProxyRoute{
+		RouteId:           "chain-1",
+		RouteName:         "海外前置到英国出口",
+		Mode:              proxyRouteModeChain,
+		DefaultTargetType: proxyRouteTargetCountry,
+		DefaultCountry:    "JP",
+		Chain: config.BrowserProxyRouteChain{
+			FrontTargetType: proxyRouteTargetProxyID,
+			FrontProxyIds:   []string{"front-2", "front-1", "front-2"},
+			FinalProxyId:    "exit-uk",
+		},
+		Rules: []config.BrowserProxyRouteRule{{Pattern: "*.example.com", TargetType: proxyRouteTargetDirect, Enabled: true}},
+	})
+	if err != nil {
+		t.Fatalf("normalizeProxyRoute chain failed: %v", err)
+	}
+	if route.Mode != proxyRouteModeChain || route.Chain.FinalProxyId != "exit-uk" {
+		t.Fatalf("unexpected normalized chain: %#v", route)
+	}
+	if len(route.Chain.FrontProxyIds) != 2 || route.Chain.FrontProxyIds[1] != "front-1" {
+		t.Fatalf("unexpected front proxy ids: %#v", route.Chain.FrontProxyIds)
+	}
+	if route.DefaultTargetType != proxyRouteTargetDirect || len(route.Rules) != 0 {
+		t.Fatalf("chain route retained split configuration: %#v", route)
+	}
+
+	_, err = normalizeProxyRoute(config.BrowserProxyRoute{
+		RouteName: "invalid chain",
+		Mode:      proxyRouteModeChain,
+		Chain: config.BrowserProxyRouteChain{
+			FrontTargetType: proxyRouteTargetProxyID,
+			FrontProxyIds:   []string{"same-node"},
+			FinalProxyId:    "same-node",
+		},
+	})
+	if err == nil {
+		t.Fatal("expected identical front and final nodes to be rejected")
+	}
+}
+
+func TestNormalizeProxyRouteHybridKeepsFrontAndSplitRules(t *testing.T) {
+	route, err := normalizeProxyRoute(config.BrowserProxyRoute{
+		RouteId:           "hybrid-1",
+		RouteName:         "海外前置与网站分流",
+		Mode:              proxyRouteModeHybrid,
+		DefaultTargetType: proxyRouteTargetCountry,
+		DefaultCountry:    "JP",
+		Chain: config.BrowserProxyRouteChain{
+			FrontTargetType: proxyRouteTargetProxyID,
+			FrontProxyIds:   []string{"front-2", "front-1", "front-2"},
+			FinalProxyId:    "legacy-exit",
+		},
+		Rules: []config.BrowserProxyRouteRule{{Pattern: "*.example.com", TargetType: proxyRouteTargetCountry, Country: "GB", Enabled: true}},
+	})
+	if err != nil {
+		t.Fatalf("normalizeProxyRoute hybrid failed: %v", err)
+	}
+	if route.Mode != proxyRouteModeHybrid || route.Chain.FinalProxyId != "" {
+		t.Fatalf("unexpected normalized hybrid route: %#v", route)
+	}
+	if len(route.Chain.FrontProxyIds) != 2 || route.Chain.FrontProxyIds[1] != "front-1" {
+		t.Fatalf("unexpected hybrid front proxy ids: %#v", route.Chain.FrontProxyIds)
+	}
+	if route.DefaultTargetType != proxyRouteTargetCountry || route.DefaultCountry != "JP" || len(route.Rules) != 1 || route.Rules[0].Country != "GB" {
+		t.Fatalf("hybrid route lost split configuration: %#v", route)
+	}
+}
+
+func TestSelectChainedRouteKeepsFailedDirectCheckExitAndRotatesOnlyFronts(t *testing.T) {
+	bridge := &proxyRoutingBridge{}
+	route := BrowserProxyRoute{
+		Mode: proxyRouteModeChain,
+		Chain: config.BrowserProxyRouteChain{
+			FrontTargetType: proxyRouteTargetProxyID,
+			FrontProxyIds:   []string{"front-failed", "front-ok"},
+			FinalProxyId:    "fixed-exit",
+		},
+	}
+	proxies := []BrowserProxy{
+		{ProxyId: "front-failed", ProxyName: "Front failed", ProxyConfig: "socks5://127.0.0.1:1001", LastTestedAt: "2026-08-04T00:00:00Z", LastTestOk: false},
+		{ProxyId: "front-ok", ProxyName: "Front OK", ProxyConfig: "socks5://127.0.0.1:1002", LastTestedAt: "2026-08-04T00:00:00Z", LastTestOk: true},
+		// A wall-in-wall final node may fail its direct probe. Chain selection
+		// must still keep it fixed and validate it through the selected front.
+		{ProxyId: "fixed-exit", ProxyName: "Fixed exit", ProxyConfig: "http://exit.example.com:8080", LastTestedAt: "2026-08-04T00:00:00Z", LastTestOk: false},
+	}
+	selection, err := bridge.selectChainedRoute(route, proxies)
+	if err != nil {
+		t.Fatalf("selectChainedRoute failed: %v", err)
+	}
+	if selection.primary.ProxyId != "fixed-exit" {
+		t.Fatalf("fixed final exit changed: %#v", selection.primary)
+	}
+	if len(selection.candidates) != 1 || selection.candidates[0].front.ProxyId != "front-ok" || selection.candidates[0].exit.ProxyId != "fixed-exit" || !selection.candidates[0].chained {
+		t.Fatalf("unexpected front candidates: %#v", selection.candidates)
+	}
+}
+
+func TestBuildHybridRouteSelectionKeepsFinalPriorityAcrossFrontFailover(t *testing.T) {
+	selection := proxyRouteSelection{
+		targetType: proxyRouteTargetProxyID,
+		primary:    BrowserProxy{ProxyId: "exit-primary"},
+		candidates: proxyRouteExitCandidates([]BrowserProxy{{ProxyId: "exit-primary"}, {ProxyId: "exit-fallback"}}),
+	}
+	selection = buildHybridRouteSelection(selection, []BrowserProxy{{ProxyId: "front-a"}, {ProxyId: "front-b"}})
+
+	want := [][2]string{
+		{"exit-primary", "front-a"},
+		{"exit-primary", "front-b"},
+		{"exit-fallback", "front-a"},
+		{"exit-fallback", "front-b"},
+	}
+	if selection.targetType != proxyRouteModeHybrid || len(selection.candidates) != len(want) {
+		t.Fatalf("unexpected hybrid selection: %#v", selection)
+	}
+	for index, candidate := range selection.candidates {
+		if candidate.exit.ProxyId != want[index][0] || candidate.front.ProxyId != want[index][1] || !candidate.chained {
+			t.Fatalf("hybrid candidate %d = %#v, want exit=%s front=%s", index, candidate, want[index][0], want[index][1])
+		}
+	}
+}
+
 func TestProxyRouteLocationMatchesHealthCountryAndRegion(t *testing.T) {
 	health := ProxyIPHealthResult{
 		ProxyId: "proxy-1",

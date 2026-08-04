@@ -68,6 +68,13 @@ export type ProtoBrowserProxyRoute = {
   routeId: string
   routeName: string
   enabled: boolean
+  mode?: 'split' | 'chain' | 'hybrid' | string
+  chain?: {
+    frontTargetType: 'proxy_id' | 'country' | string
+    frontProxyIds?: string[]
+    frontCountry?: string
+    finalProxyId: string
+  }
   defaultTargetType: 'proxy_id' | 'country' | 'direct' | string
   defaultProxyId?: string
   defaultCountry?: string
@@ -253,6 +260,8 @@ export function encodeBrowserProxyRoute(route: ProtoBrowserProxyRoute): Uint8Arr
     encodeStringField(8, route.createdAt ?? ''),
     encodeStringField(9, route.updatedAt ?? ''),
     encodeStringField(10, route.defaultFallbackCountry ?? ''),
+    encodeStringField(11, route.mode ?? 'split'),
+    encodeStringField(12, JSON.stringify(route.chain ?? {})),
   ])
 }
 
@@ -570,6 +579,7 @@ export function decodeBrowserProxyRoute(payload: Uint8Array): ProtoBrowserProxyR
     routeId: '',
     routeName: '',
     enabled: false,
+    mode: 'split',
     defaultTargetType: 'direct',
     rules: [],
   }
@@ -608,6 +618,17 @@ export function decodeBrowserProxyRoute(payload: Uint8Array): ProtoBrowserProxyR
           break
         case 10:
           route.defaultFallbackCountry = text
+          break
+        case 11:
+          route.mode = text
+          break
+        case 12:
+          try {
+            const parsed = JSON.parse(text)
+            route.chain = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : undefined
+          } catch {
+            route.chain = undefined
+          }
           break
       }
       continue

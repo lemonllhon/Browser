@@ -482,6 +482,14 @@ var migrations = []migration{
 			`ALTER TABLE browser_proxy_routes ADD COLUMN default_fallback_country TEXT NOT NULL DEFAULT ''`,
 		},
 	},
+	{
+		version: 24,
+		desc:    "添加前置链式代理路由模式",
+		stmts: []string{
+			`ALTER TABLE browser_proxy_routes ADD COLUMN mode TEXT NOT NULL DEFAULT 'split'`,
+			`ALTER TABLE browser_proxy_routes ADD COLUMN chain_json TEXT NOT NULL DEFAULT '{}'`,
+		},
+	},
 	// ── 新版本在此追加，格式：
 	// {
 	//     version: 4,

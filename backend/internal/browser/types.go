@@ -164,6 +164,7 @@ type GroupWithCount struct {
 type Proxy = config.BrowserProxy
 type ProxyRoute = config.BrowserProxyRoute
 type ProxyRouteRule = config.BrowserProxyRouteRule
+type ProxyRouteChain = config.BrowserProxyRouteChain
 type Core = config.BrowserCore
 type Environment = config.BrowserEnvironment
 type ProfileConfig = config.BrowserProfileConfig

@@ -25,6 +25,34 @@ func newSQLiteBrowserTestDB(t *testing.T) *database.DB {
 	return db
 }
 
+func TestSQLiteProxyRouteDAOChainRoundTrip(t *testing.T) {
+	db := newSQLiteBrowserTestDB(t)
+	dao := NewSQLiteProxyRouteDAO(db.GetConn())
+	want := ProxyRoute{
+		RouteId:   "chain-route-1",
+		RouteName: "海外前置到固定出口",
+		Enabled:   true,
+		Mode:      "chain",
+		Chain: ProxyRouteChain{
+			FrontTargetType: "proxy_id",
+			FrontProxyIds:   []string{"front-1", "front-2"},
+			FinalProxyId:    "exit-1",
+		},
+		DefaultTargetType: "direct",
+		Rules:             []ProxyRouteRule{},
+	}
+	if err := dao.Upsert(want); err != nil {
+		t.Fatalf("保存前置链式代理失败: %v", err)
+	}
+	got, err := dao.GetByID(want.RouteId)
+	if err != nil {
+		t.Fatalf("读取前置链式代理失败: %v", err)
+	}
+	if got.Mode != "chain" || got.Chain.FinalProxyId != "exit-1" || len(got.Chain.FrontProxyIds) != 2 || got.Chain.FrontProxyIds[1] != "front-2" {
+		t.Fatalf("前置链式代理未完整持久化: %#v", got)
+	}
+}
+
 func TestSQLiteCoreDAOSetDefaultMissingKeepsExistingDefault(t *testing.T) {
 	db := newSQLiteBrowserTestDB(t)
 	dao := NewSQLiteCoreDAO(db.GetConn())

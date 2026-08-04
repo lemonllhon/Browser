@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -89,12 +90,21 @@ func ValidateClashNativeConfig(proxyConfig string) error {
 }
 
 func (m *ClashBridgeManager) EnsureBridge(proxyConfig string, proxies []config.BrowserProxy, proxyId string) (string, error) {
-	socksURL, _, err := m.ensureBridge(proxyConfig, proxies, proxyId, false)
+	socksURL, _, err := m.ensureBridge(proxyConfig, proxies, proxyId, "", false)
 	return socksURL, err
 }
 
 func (m *ClashBridgeManager) AcquireBridge(proxyConfig string, proxies []config.BrowserProxy, proxyId string) (string, string, error) {
-	return m.ensureBridge(proxyConfig, proxies, proxyId, true)
+	return m.ensureBridge(proxyConfig, proxies, proxyId, "", true)
+}
+
+// AcquireChainedBridge configures the selected Mihomo node to dial through a
+// standard front proxy. The selected node remains the fixed public exit.
+func (m *ClashBridgeManager) AcquireChainedBridge(proxyConfig string, proxies []config.BrowserProxy, proxyId string, frontUpstream string) (string, string, error) {
+	if strings.TrimSpace(frontUpstream) == "" {
+		return "", "", fmt.Errorf("前置代理地址不能为空")
+	}
+	return m.ensureBridge(proxyConfig, proxies, proxyId, frontUpstream, true)
 }
 
 func (m *ClashBridgeManager) ReleaseBridge(key string) {
@@ -137,7 +147,7 @@ func (m *ClashBridgeManager) StopAll() {
 	}
 }
 
-func (m *ClashBridgeManager) ensureBridge(proxyConfig string, proxies []config.BrowserProxy, proxyId string, pin bool) (string, string, error) {
+func (m *ClashBridgeManager) ensureBridge(proxyConfig string, proxies []config.BrowserProxy, proxyId string, frontUpstream string, pin bool) (string, string, error) {
 	log := logger.New("Mihomo")
 	src := strings.TrimSpace(proxyConfig)
 	dnsServers := ""
@@ -159,7 +169,7 @@ func (m *ClashBridgeManager) ensureBridge(proxyConfig string, proxies []config.B
 		return "", "", err
 	}
 
-	key := computeNodeKey(src + "\x00" + dnsServers)
+	key := computeNodeKey(src + "\x00" + dnsServers + "\x00chain:" + strings.TrimSpace(frontUpstream))
 	if socksURL, reused := m.tryReuseBridge(key, pin); reused {
 		log.Info("复用 mihomo 桥接", logger.F("key", shortNodeKey(key)), logger.F("socks_url", socksURL))
 		return socksURL, key, nil
@@ -190,7 +200,7 @@ func (m *ClashBridgeManager) ensureBridge(proxyConfig string, proxies []config.B
 			continue
 		}
 		port := reservation.Port
-		cfgPath, err := m.buildRuntimeConfig(key, src, port, dnsServers)
+		cfgPath, err := m.buildRuntimeConfig(key, src, frontUpstream, port, dnsServers)
 		if err != nil {
 			reservation.Close()
 			log.Error("mihomo 配置生成失败", logger.F("error", err))
@@ -543,13 +553,13 @@ func binaryVersionSnippet(text string) string {
 	return text
 }
 
-func (m *ClashBridgeManager) buildRuntimeConfig(key string, src string, port int, dnsServers string) (string, error) {
+func (m *ClashBridgeManager) buildRuntimeConfig(key string, src string, frontUpstream string, port int, dnsServers string) (string, error) {
 	baseDir := m.resolveWorkdir(key)
 	if err := os.MkdirAll(baseDir, 0755); err != nil {
 		return "", err
 	}
 
-	cfg, err := buildClashBridgeConfig(src, port, dnsServers)
+	cfg, err := buildClashBridgeConfig(src, frontUpstream, port, dnsServers)
 	if err != nil {
 		return "", err
 	}
@@ -580,7 +590,7 @@ func (m *ClashBridgeManager) resolveWorkdir(key string) string {
 	return filepath.Join(root, "_mihomo", key)
 }
 
-func buildClashBridgeConfig(src string, port int, dnsServers string) (map[string]interface{}, error) {
+func buildClashBridgeConfig(src string, frontUpstream string, port int, dnsServers string) (map[string]interface{}, error) {
 	node, root, err := parseClashBridgeNode(src)
 	if err != nil {
 		return nil, err
@@ -590,6 +600,22 @@ func buildClashBridgeConfig(src string, port int, dnsServers string) (map[string
 	if proxyName == "" {
 		proxyName = "TRACE-PROXY"
 		node["name"] = proxyName
+	}
+	proxyNodes := []interface{}{node}
+	if strings.TrimSpace(frontUpstream) != "" {
+		frontNode, err := buildClashStandardProxyNode(frontUpstream, "TRACE-FRONT")
+		if err != nil {
+			return nil, fmt.Errorf("前置代理无法用于链式代理: %w", err)
+		}
+		nodeType := strings.ToLower(strings.TrimSpace(getMapString(node, "type")))
+		frontType := strings.ToLower(strings.TrimSpace(getMapString(frontNode, "type")))
+		if frontType == "http" && (nodeType == "hysteria" || nodeType == "hysteria2" || nodeType == "tuic" || nodeType == "wireguard") {
+			return nil, fmt.Errorf("HTTP/HTTPS 前置代理不支持需要 UDP 的 %s 最终节点，请改用 SOCKS5 前置节点", nodeType)
+		}
+		proxyName = "TRACE-EXIT"
+		node["name"] = proxyName
+		node["dialer-proxy"] = "TRACE-FRONT"
+		proxyNodes = []interface{}{frontNode, node}
 	}
 
 	groupName := "TRACE-SELECT"
@@ -606,7 +632,7 @@ func buildClashBridgeConfig(src string, port int, dnsServers string) (map[string
 			"store-selected": false,
 			"store-fake-ip":  false,
 		},
-		"proxies": []interface{}{node},
+		"proxies": proxyNodes,
 		"proxy-groups": []interface{}{
 			map[string]interface{}{
 				"name":    groupName,
@@ -628,6 +654,43 @@ func buildClashBridgeConfig(src string, port int, dnsServers string) (map[string
 	}
 
 	return cfg, nil
+}
+
+func buildClashStandardProxyNode(rawURL string, name string) (map[string]interface{}, error) {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Hostname() == "" {
+		return nil, fmt.Errorf("代理地址格式无效")
+	}
+	port, err := strconv.Atoi(u.Port())
+	if err != nil || port <= 0 {
+		return nil, fmt.Errorf("代理地址缺少有效端口")
+	}
+	node := map[string]interface{}{
+		"name":   name,
+		"server": u.Hostname(),
+		"port":   port,
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https":
+		node["type"] = "http"
+		if strings.EqualFold(u.Scheme, "https") {
+			node["tls"] = true
+			node["sni"] = u.Hostname()
+		}
+	case "socks5", "socks":
+		node["type"] = "socks5"
+	default:
+		return nil, fmt.Errorf("不支持的标准代理协议: %s", u.Scheme)
+	}
+	if u.User != nil {
+		if username := u.User.Username(); username != "" {
+			node["username"] = username
+		}
+		if password, ok := u.User.Password(); ok && password != "" {
+			node["password"] = password
+		}
+	}
+	return node, nil
 }
 
 func parseClashBridgeNode(src string) (map[string]interface{}, map[string]interface{}, error) {

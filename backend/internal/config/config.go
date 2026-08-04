@@ -189,12 +189,24 @@ type BrowserProxyRouteRule struct {
 	Enabled         bool     `yaml:"enabled" json:"enabled"`
 }
 
+// BrowserProxyRouteChain describes a fail-closed two-hop route. The front
+// target may contain multiple candidates (explicit nodes or a country pool),
+// while FinalProxyId always identifies the fixed public exit node.
+type BrowserProxyRouteChain struct {
+	FrontTargetType string   `yaml:"front_target_type" json:"frontTargetType"`
+	FrontProxyIds   []string `yaml:"front_proxy_ids,omitempty" json:"frontProxyIds,omitempty"`
+	FrontCountry    string   `yaml:"front_country,omitempty" json:"frontCountry,omitempty"`
+	FinalProxyId    string   `yaml:"final_proxy_id" json:"finalProxyId"`
+}
+
 // BrowserProxyRoute is a reusable per-domain proxy routing profile that can be
 // bound to one or more browser instances.
 type BrowserProxyRoute struct {
 	RouteId                string                  `yaml:"route_id" json:"routeId"`
 	RouteName              string                  `yaml:"route_name" json:"routeName"`
 	Enabled                bool                    `yaml:"enabled" json:"enabled"`
+	Mode                   string                  `yaml:"mode,omitempty" json:"mode,omitempty"`
+	Chain                  BrowserProxyRouteChain  `yaml:"chain,omitempty" json:"chain,omitempty"`
 	DefaultTargetType      string                  `yaml:"default_target_type" json:"defaultTargetType"`
 	DefaultProxyId         string                  `yaml:"default_proxy_id,omitempty" json:"defaultProxyId,omitempty"`
 	DefaultCountry         string                  `yaml:"default_country,omitempty" json:"defaultCountry,omitempty"`

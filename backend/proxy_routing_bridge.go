@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"ant-chrome/backend/internal/config"
 	"ant-chrome/backend/internal/logger"
 	"ant-chrome/backend/internal/proxy"
 	"context"
@@ -33,7 +34,13 @@ type proxyRoutingBridge struct {
 type proxyRouteSelection struct {
 	targetType string
 	primary    BrowserProxy
-	candidates []BrowserProxy
+	candidates []proxyRouteCandidate
+}
+
+type proxyRouteCandidate struct {
+	exit    BrowserProxy
+	front   BrowserProxy
+	chained bool
 }
 
 func newProxyRoutingBridge(app *App, profile *BrowserProfile, route BrowserProxyRoute) *proxyRoutingBridge {
@@ -57,7 +64,7 @@ func (b *proxyRoutingBridge) start() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if normalizeProxyRouteTargetType(route.DefaultTargetType) != proxyRouteTargetDirect {
+	if normalizeProxyRouteMode(route.Mode) != proxyRouteModeSplit || normalizeProxyRouteTargetType(route.DefaultTargetType) != proxyRouteTargetDirect {
 		if _, err := b.selectRoute(""); err != nil {
 			return "", err
 		}
@@ -267,6 +274,40 @@ func (b *proxyRoutingBridge) selectRoute(host string) (proxyRouteSelection, erro
 		return proxyRouteSelection{}, err
 	}
 	proxies := b.app.getLatestProxies()
+	mode := normalizeProxyRouteMode(route.Mode)
+	if mode == proxyRouteModeChain {
+		return b.selectChainedRoute(route, proxies)
+	}
+	selection, err := b.selectSplitRoute(route, host, proxies)
+	if err != nil || mode != proxyRouteModeHybrid || selection.targetType == proxyRouteTargetDirect {
+		return selection, err
+	}
+	excludeIDs := make([]string, 0, len(selection.candidates))
+	for _, candidate := range selection.candidates {
+		excludeIDs = append(excludeIDs, candidate.exit.ProxyId)
+	}
+	fronts, err := b.selectFrontCandidates(route.Chain, proxies, excludeIDs...)
+	if err != nil {
+		return proxyRouteSelection{}, err
+	}
+	return buildHybridRouteSelection(selection, fronts), nil
+}
+
+func buildHybridRouteSelection(selection proxyRouteSelection, fronts []BrowserProxy) proxyRouteSelection {
+	combined := make([]proxyRouteCandidate, 0, len(selection.candidates)*len(fronts))
+	// Preserve the route target priority: exhaust all healthy front candidates
+	// for the preferred final exit before falling back to another split target.
+	for _, finalCandidate := range selection.candidates {
+		for _, front := range fronts {
+			combined = append(combined, proxyRouteCandidate{exit: finalCandidate.exit, front: front, chained: true})
+		}
+	}
+	selection.targetType = proxyRouteModeHybrid
+	selection.candidates = combined
+	return selection
+}
+
+func (b *proxyRoutingBridge) selectSplitRoute(route BrowserProxyRoute, host string, proxies []BrowserProxy) (proxyRouteSelection, error) {
 	targetType := normalizeProxyRouteTargetType(route.DefaultTargetType)
 	proxyIDs := normalizeProxyRouteProxyIDs([]string{route.DefaultProxyId})
 	country := route.DefaultCountry
@@ -284,10 +325,11 @@ func (b *proxyRoutingBridge) selectRoute(host string) (proxyRouteSelection, erro
 	}
 
 	if targetType == proxyRouteTargetDirect {
+		direct := BrowserProxy{ProxyId: "__direct__", ProxyName: "直连", ProxyConfig: "direct://"}
 		return proxyRouteSelection{
 			targetType: targetType,
-			primary:    BrowserProxy{ProxyId: "__direct__", ProxyName: "直连", ProxyConfig: "direct://"},
-			candidates: []BrowserProxy{{ProxyId: "__direct__", ProxyName: "直连", ProxyConfig: "direct://"}},
+			primary:    direct,
+			candidates: []proxyRouteCandidate{{exit: direct}},
 		}, nil
 	}
 
@@ -327,7 +369,7 @@ func (b *proxyRoutingBridge) selectRoute(host string) (proxyRouteSelection, erro
 		if len(candidates) == 0 {
 			return proxyRouteSelection{}, fmt.Errorf("路由节点已失效，且没有可替换的相同国家/地区节点")
 		}
-		return proxyRouteSelection{targetType: targetType, primary: selected[0], candidates: candidates}, nil
+		return proxyRouteSelection{targetType: targetType, primary: selected[0], candidates: proxyRouteExitCandidates(candidates)}, nil
 	}
 
 	if len(normalizeProxyRouteCountryValues(country)) == 0 {
@@ -337,7 +379,82 @@ func (b *proxyRoutingBridge) selectRoute(host string) (proxyRouteSelection, erro
 	if len(candidates) == 0 {
 		return proxyRouteSelection{}, fmt.Errorf("没有找到国家/地区 %s 的健康代理节点", country)
 	}
-	return proxyRouteSelection{targetType: targetType, primary: candidates[0], candidates: candidates}, nil
+	return proxyRouteSelection{targetType: targetType, primary: candidates[0], candidates: proxyRouteExitCandidates(candidates)}, nil
+}
+
+func proxyRouteExitCandidates(items []BrowserProxy) []proxyRouteCandidate {
+	candidates := make([]proxyRouteCandidate, 0, len(items))
+	for _, item := range items {
+		candidates = append(candidates, proxyRouteCandidate{exit: item})
+	}
+	return candidates
+}
+
+func (b *proxyRoutingBridge) selectChainedRoute(route BrowserProxyRoute, proxies []BrowserProxy) (proxyRouteSelection, error) {
+	finalID := strings.TrimSpace(route.Chain.FinalProxyId)
+	finalProxy, ok := findBrowserProxyByID(proxies, finalID)
+	if !ok || isDirectBrowserProxy(finalProxy) {
+		return proxyRouteSelection{}, fmt.Errorf("前置链式代理的最终出口节点不存在: %s", finalID)
+	}
+
+	fronts, err := b.selectFrontCandidates(route.Chain, proxies, finalID)
+	if err != nil {
+		return proxyRouteSelection{}, err
+	}
+	candidates := make([]proxyRouteCandidate, 0, len(fronts))
+	for _, front := range fronts {
+		candidates = append(candidates, proxyRouteCandidate{exit: finalProxy, front: front, chained: true})
+	}
+	return proxyRouteSelection{
+		targetType: proxyRouteModeChain,
+		primary:    finalProxy,
+		candidates: candidates,
+	}, nil
+}
+
+func (b *proxyRoutingBridge) selectFrontCandidates(chain config.BrowserProxyRouteChain, proxies []BrowserProxy, excludeIDs ...string) ([]BrowserProxy, error) {
+	excluded := make(map[string]struct{}, len(excludeIDs))
+	for _, proxyID := range excludeIDs {
+		if normalized := strings.ToLower(strings.TrimSpace(proxyID)); normalized != "" {
+			excluded[normalized] = struct{}{}
+		}
+	}
+	var fronts []BrowserProxy
+	switch normalizeProxyRouteTargetType(chain.FrontTargetType) {
+	case proxyRouteTargetProxyID:
+		frontIDs := normalizeProxyRouteProxyIDs(chain.FrontProxyIds)
+		if len(frontIDs) == 0 {
+			return nil, fmt.Errorf("前置代理未选择前置节点")
+		}
+		missing := make([]string, 0)
+		for _, frontID := range frontIDs {
+			if _, skip := excluded[strings.ToLower(strings.TrimSpace(frontID))]; skip {
+				continue
+			}
+			front, found := findBrowserProxyByID(proxies, frontID)
+			if !found || isDirectBrowserProxy(front) {
+				missing = append(missing, frontID)
+				continue
+			}
+			if !isBrowserProxyKnownFailed(front) {
+				fronts = append(fronts, front)
+			}
+		}
+		if len(fronts) == 0 {
+			if len(missing) > 0 {
+				return nil, fmt.Errorf("前置代理不可用：前置节点不存在或已失效（%s）", strings.Join(missing, ", "))
+			}
+			return nil, fmt.Errorf("前置代理不可用：所选前置节点均已失效")
+		}
+	case proxyRouteTargetCountry:
+		fronts = b.sameCountryCandidates(proxies, chain.FrontCountry, excludeIDs...)
+		if len(fronts) == 0 {
+			return nil, fmt.Errorf("前置代理不可用：国家/地区 %s 没有健康前置节点", chain.FrontCountry)
+		}
+	default:
+		return nil, fmt.Errorf("前置代理的选择方式无效")
+	}
+	return fronts, nil
 }
 
 func (b *proxyRoutingBridge) sameCountryCandidates(proxies []BrowserProxy, country string, excludeIDs ...string) []BrowserProxy {
@@ -581,8 +698,8 @@ func proxyRouteConnectTarget(r *http.Request) string {
 	return ""
 }
 
-func (b *proxyRoutingBridge) dialTarget(ctx context.Context, target string, item BrowserProxy) (net.Conn, error) {
-	upstream, release, err := b.app.resolveProxyUpstream(item)
+func (b *proxyRoutingBridge) dialTarget(ctx context.Context, target string, candidate proxyRouteCandidate) (net.Conn, error) {
+	upstream, release, err := b.resolveSelectionUpstream(candidate)
 	if err != nil {
 		return nil, err
 	}
@@ -616,8 +733,8 @@ func (b *proxyRoutingBridge) dialTarget(ctx context.Context, target string, item
 	return newReleaseOnCloseConn(conn, release), nil
 }
 
-func (b *proxyRoutingBridge) roundTripHTTP(r *http.Request, item BrowserProxy) (*http.Response, error) {
-	upstream, release, err := b.app.resolveProxyUpstream(item)
+func (b *proxyRoutingBridge) roundTripHTTP(r *http.Request, candidate proxyRouteCandidate) (*http.Response, error) {
+	upstream, release, err := b.resolveSelectionUpstream(candidate)
 	if err != nil {
 		return nil, err
 	}
@@ -651,6 +768,13 @@ func (b *proxyRoutingBridge) roundTripHTTP(r *http.Request, item BrowserProxy) (
 	// reference count reaches zero.
 	resp.Body = &releaseReadCloser{ReadCloser: resp.Body, release: release}
 	return resp, nil
+}
+
+func (b *proxyRoutingBridge) resolveSelectionUpstream(candidate proxyRouteCandidate) (string, func(), error) {
+	if candidate.chained {
+		return b.app.resolveChainedProxyUpstream(candidate.exit, candidate.front)
+	}
+	return b.app.resolveProxyUpstream(candidate.exit)
 }
 
 const (
@@ -737,8 +861,8 @@ func (c *releaseReadCloser) Close() error {
 	return err
 }
 
-func (b *proxyRoutingBridge) markCandidateFailed(item BrowserProxy, target string, routeErr error) {
-	if b == nil || strings.TrimSpace(item.ProxyId) == "" || isDirectBrowserProxy(item) {
+func (b *proxyRoutingBridge) markCandidateFailed(candidate proxyRouteCandidate, target string, routeErr error) {
+	if b == nil || strings.TrimSpace(candidate.exit.ProxyId) == "" || isDirectBrowserProxy(candidate.exit) {
 		return
 	}
 	errorText := ""
@@ -753,8 +877,10 @@ func (b *proxyRoutingBridge) markCandidateFailed(item BrowserProxy, target strin
 		logger.F("profile_id", b.profileID),
 		logger.F("route_id", b.routeID),
 		logger.F("target", target),
-		logger.F("proxy_id", item.ProxyId),
-		logger.F("proxy_name", item.ProxyName),
+		logger.F("proxy_id", candidate.exit.ProxyId),
+		logger.F("proxy_name", candidate.exit.ProxyName),
+		logger.F("front_proxy_id", candidate.front.ProxyId),
+		logger.F("front_proxy_name", candidate.front.ProxyName),
 		logger.F("error", errorText),
 	)
 }
@@ -815,4 +941,73 @@ func (a *App) resolveProxyUpstream(item BrowserProxy) (string, func(), error) {
 		return "", noopRelease, fmt.Errorf("代理节点无法转换为标准中转地址")
 	}
 	return standard, noopRelease, nil
+}
+
+// resolveChainedProxyUpstream creates a standard local SOCKS endpoint for the
+// fixed final node, while forcing that node's transport through the selected
+// front node. Both bridge references remain alive for the request lifetime.
+func (a *App) resolveChainedProxyUpstream(final BrowserProxy, front BrowserProxy) (string, func(), error) {
+	noopRelease := func() {}
+	if strings.TrimSpace(final.ProxyId) == "" || isDirectBrowserProxy(final) {
+		return "", noopRelease, fmt.Errorf("前置链式代理的最终出口节点无效")
+	}
+	if strings.TrimSpace(front.ProxyId) == "" || isDirectBrowserProxy(front) {
+		return "", noopRelease, fmt.Errorf("前置链式代理的前置节点无效")
+	}
+	if strings.EqualFold(final.ProxyId, front.ProxyId) {
+		return "", noopRelease, fmt.Errorf("前置节点不能与最终出口节点相同")
+	}
+
+	frontUpstream, releaseFront, err := a.resolveProxyUpstream(front)
+	if err != nil {
+		return "", noopRelease, fmt.Errorf("前置节点「%s」连接准备失败: %w", front.ProxyName, err)
+	}
+	if strings.TrimSpace(frontUpstream) == "" {
+		releaseFront()
+		return "", noopRelease, fmt.Errorf("前置节点「%s」不能是直连", front.ProxyName)
+	}
+
+	proxies := a.getLatestProxies()
+	finalConfig := strings.TrimSpace(final.ProxyConfig)
+	var upstream string
+	var releaseFinal = noopRelease
+	if proxy.RequiresClashBridge(finalConfig, proxies, final.ProxyId) {
+		if a.clashBridgeMgr == nil {
+			releaseFront()
+			return "", noopRelease, fmt.Errorf("mihomo 管理器未初始化")
+		}
+		var bridgeKey string
+		upstream, bridgeKey, err = a.clashBridgeMgr.AcquireChainedBridge(finalConfig, proxies, final.ProxyId, frontUpstream)
+		if bridgeKey != "" {
+			releaseFinal = func() { a.clashBridgeMgr.ReleaseBridge(bridgeKey) }
+		}
+	} else if proxy.IsSingBoxProtocol(finalConfig) {
+		if a.singboxMgr == nil {
+			releaseFront()
+			return "", noopRelease, fmt.Errorf("sing-box 管理器未初始化")
+		}
+		upstream, err = a.singboxMgr.EnsureChainedBridge(finalConfig, proxies, final.ProxyId, frontUpstream)
+	} else {
+		if a.xrayMgr == nil {
+			releaseFront()
+			return "", noopRelease, fmt.Errorf("xray 管理器未初始化")
+		}
+		var bridgeKey string
+		upstream, bridgeKey, err = a.xrayMgr.AcquireChainedBridge(finalConfig, proxies, final.ProxyId, frontUpstream)
+		if bridgeKey != "" {
+			releaseFinal = func() { a.xrayMgr.ReleaseBridge(bridgeKey) }
+		}
+	}
+	if err != nil {
+		releaseFinal()
+		releaseFront()
+		return "", noopRelease, fmt.Errorf("最终出口节点「%s」无法通过前置节点「%s」建立链路: %w", final.ProxyName, front.ProxyName, err)
+	}
+	var once sync.Once
+	return upstream, func() {
+		once.Do(func() {
+			releaseFinal()
+			releaseFront()
+		})
+	}, nil
 }

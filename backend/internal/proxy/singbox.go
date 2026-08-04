@@ -7,10 +7,12 @@ import (
 	"ant-chrome/backend/internal/logger"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -49,6 +51,19 @@ func NewSingBoxManager(cfg *config.Config, appRoot string) *SingBoxManager {
 
 // EnsureBridge 确保 sing-box 桥接进程运行，返回 socks5://127.0.0.1:port
 func (m *SingBoxManager) EnsureBridge(proxyConfig string, proxies []config.BrowserProxy, proxyId string) (string, error) {
+	return m.ensureBridge(proxyConfig, proxies, proxyId, "")
+}
+
+// EnsureChainedBridge configures the final sing-box outbound to detour through
+// a standard front proxy.
+func (m *SingBoxManager) EnsureChainedBridge(proxyConfig string, proxies []config.BrowserProxy, proxyId string, frontUpstream string) (string, error) {
+	if strings.TrimSpace(frontUpstream) == "" {
+		return "", fmt.Errorf("前置代理地址不能为空")
+	}
+	return m.ensureBridge(proxyConfig, proxies, proxyId, frontUpstream)
+}
+
+func (m *SingBoxManager) ensureBridge(proxyConfig string, proxies []config.BrowserProxy, proxyId string, frontUpstream string) (string, error) {
 	log := logger.New("SingBox")
 	src := strings.TrimSpace(proxyConfig)
 	if proxyId != "" {
@@ -69,8 +84,21 @@ func (m *SingBoxManager) EnsureBridge(proxyConfig string, proxies []config.Brows
 		log.Error("节点解析失败", logger.F("error", err))
 		return "", err
 	}
+	var frontOutbound map[string]interface{}
+	if strings.TrimSpace(frontUpstream) != "" {
+		frontOutbound, err = buildSingBoxStandardOutbound(frontUpstream, "chain-front")
+		if err != nil {
+			return "", fmt.Errorf("前置代理无法用于链式代理: %w", err)
+		}
+		frontType := strings.ToLower(fmt.Sprint(frontOutbound["type"]))
+		finalType := strings.ToLower(fmt.Sprint(outbound["type"]))
+		if frontType == "http" && (finalType == "hysteria" || finalType == "hysteria2" || finalType == "tuic") {
+			return "", fmt.Errorf("HTTP/HTTPS 前置代理不支持需要 UDP 的 %s 最终节点，请改用 SOCKS5 前置节点", finalType)
+		}
+		outbound["detour"] = "chain-front"
+	}
 
-	key := computeNodeKey(src)
+	key := computeNodeKey(src + "\x00chain:" + strings.TrimSpace(frontUpstream))
 
 	if socksURL, reused := m.tryReuseBridge(key); reused {
 		log.Info("复用 sing-box 桥接", logger.F("key", shortNodeKey(key)), logger.F("socks_url", socksURL))
@@ -103,7 +131,7 @@ func (m *SingBoxManager) EnsureBridge(proxyConfig string, proxies []config.Brows
 		}
 		port := reservation.Port
 
-		cfgPath, err := m.buildConfig(key, outbound, port)
+		cfgPath, err := m.buildConfig(key, outbound, frontOutbound, port)
 		if err != nil {
 			reservation.Close()
 			return "", fmt.Errorf("sing-box 配置生成失败: %w", err)
@@ -367,12 +395,20 @@ func (m *SingBoxManager) resolveBinary() (string, error) {
 	return "", fmt.Errorf("未找到 sing-box 可执行文件。请将 sing-box 放到 bin/%s/ 或 bin/ 目录，或在配置中设置 SingBoxBinaryPath", platformDirs[0])
 }
 
-func (m *SingBoxManager) buildConfig(key string, outbound map[string]interface{}, port int) (string, error) {
+func (m *SingBoxManager) buildConfig(key string, outbound map[string]interface{}, frontOutbound map[string]interface{}, port int) (string, error) {
 	baseDir := m.resolveWorkdir(key)
 	if err := os.MkdirAll(baseDir, 0755); err != nil {
 		return "", err
 	}
 
+	outbounds := []interface{}{outbound}
+	if frontOutbound != nil {
+		outbounds = append(outbounds, frontOutbound)
+	}
+	outbounds = append(outbounds, map[string]interface{}{
+		"type": "direct",
+		"tag":  "direct",
+	})
 	cfg := map[string]interface{}{
 		"log": map[string]interface{}{
 			"level":     "info",
@@ -387,13 +423,7 @@ func (m *SingBoxManager) buildConfig(key string, outbound map[string]interface{}
 				"listen_port": port,
 			},
 		},
-		"outbounds": []interface{}{
-			outbound,
-			map[string]interface{}{
-				"type": "direct",
-				"tag":  "direct",
-			},
-		},
+		"outbounds": outbounds,
 		"route": map[string]interface{}{
 			"rules": []interface{}{
 				map[string]interface{}{
@@ -414,6 +444,40 @@ func (m *SingBoxManager) buildConfig(key string, outbound map[string]interface{}
 		return "", err
 	}
 	return cfgPath, nil
+}
+
+func buildSingBoxStandardOutbound(rawURL string, tag string) (map[string]interface{}, error) {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Hostname() == "" {
+		return nil, fmt.Errorf("代理地址格式无效")
+	}
+	port, err := strconv.Atoi(u.Port())
+	if err != nil || port <= 0 {
+		return nil, fmt.Errorf("代理地址缺少有效端口")
+	}
+	outbound := map[string]interface{}{
+		"tag":         tag,
+		"server":      u.Hostname(),
+		"server_port": port,
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https":
+		outbound["type"] = "http"
+		if strings.EqualFold(u.Scheme, "https") {
+			outbound["tls"] = map[string]interface{}{"enabled": true, "server_name": u.Hostname()}
+		}
+	case "socks5", "socks":
+		outbound["type"] = "socks"
+	default:
+		return nil, fmt.Errorf("不支持的标准代理协议: %s", u.Scheme)
+	}
+	if u.User != nil {
+		outbound["username"] = u.User.Username()
+		if password, ok := u.User.Password(); ok {
+			outbound["password"] = password
+		}
+	}
+	return outbound, nil
 }
 
 func (m *SingBoxManager) resolveWorkdir(key string) string {

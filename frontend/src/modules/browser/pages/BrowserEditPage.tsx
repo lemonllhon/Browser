@@ -266,7 +266,7 @@ export function BrowserEditPage() {
 
   const handleAutoProxySwitchToggle = () => {
     if (formData.proxyRouteId) {
-      toast.info('当前已绑定网站代理路由，请先解除路由绑定')
+      toast.info('当前已绑定代理路由，请先解除路由绑定')
       return
     }
     markDirty('autoProxySwitchEnabled', 'proxyId', 'proxyConfig')
@@ -417,6 +417,7 @@ export function BrowserEditPage() {
   const proxyGroupOptions = Array.from(new Set(proxies.map(p => (p.groupName || '').trim()).filter(Boolean))).sort()
   const autoProxySwitchEnabled = !!formData.autoProxySwitchEnabled
   const proxyRouteEnabled = !!formData.proxyRouteId
+  const selectedProxyRoute = proxyRoutes.find(route => route.routeId === formData.proxyRouteId)
   const showRotateByGroupButton = autoProxySwitchEnabled && !formData.autoProxySwitchGroupName
   const currentFingerprint = deserializeFingerprint(formData.fingerprintArgs)
   const selectedRegionCode = currentFingerprint.region && findRegionPreset(currentFingerprint.region)
@@ -516,20 +517,24 @@ export function BrowserEditPage() {
 
       <Card title="代理配置" subtitle="选择代理池中的代理或手动输入">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <FormItem label="网站代理路由" hint="按网站选择节点/国家；绑定后优先于静态代理和自动切换">
+          <FormItem label="代理路由" hint="可选择按网站分流或前置链式代理；绑定后优先于静态代理和自动切换">
             <Select
               value={formData.proxyRouteId || ''}
               onChange={event => handleProxyRouteChange(event.target.value)}
               options={[
                 { value: '', label: '不启用代理路由模式' },
-                ...proxyRoutes.map(route => ({ value: route.routeId, label: `${route.routeName}${route.enabled ? '' : '（已停用）'}` })),
+                ...proxyRoutes.map(route => ({ value: route.routeId, label: `${route.mode === 'chain' ? '前置链式' : route.mode === 'hybrid' ? '混合模式' : '路由分流'} · ${route.routeName}${route.enabled ? '' : '（已停用）'}` })),
               ]}
             />
           </FormItem>
           {proxyRouteEnabled && (
             <div className="flex items-end">
               <div className="w-full rounded-lg border border-[var(--color-accent)]/30 bg-[var(--color-accent)]/5 px-3 py-2 text-xs text-[var(--color-text-muted)]">
-                已启用网站代理路由。浏览器会通过本地路由代理按域名转发，节点失效时按路由规则寻找健康替代节点。
+                {selectedProxyRoute?.mode === 'chain'
+                  ? '已启用前置链式代理。全部流量先经过健康前置节点，再连接固定最终出口；失败时不会静默直连或替换最终出口。'
+                  : selectedProxyRoute?.mode === 'hybrid'
+                    ? '已启用混合模式。浏览器先按网站规则选择最终出口，再通过共享前置代理建立链路。'
+                  : '已启用路由分流。浏览器会通过本地路由代理按域名转发，节点失效时按路由规则寻找健康替代节点。'}
               </div>
             </div>
           )}

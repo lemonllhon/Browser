@@ -16,7 +16,7 @@ func TestBuildClashBridgeConfigSingleTrojanNode(t *testing.T) {
     alpn:
       - h2
       - http/1.1
-`, 23001, `dns:
+`, "", 23001, `dns:
   enable: true
   nameserver:
     - 1.1.1.1
@@ -51,7 +51,7 @@ func TestBuildClashBridgeConfigAddsDefaultProxyName(t *testing.T) {
 server: example.com
 port: 443
 password: secret
-`, 23002, "")
+`, "", 23002, "")
 	if err != nil {
 		t.Fatalf("buildClashBridgeConfig returned error: %v", err)
 	}
@@ -65,6 +65,45 @@ password: secret
 	names := group["proxies"].([]interface{})
 	if len(names) != 1 || names[0] != "TRACE-PROXY" {
 		t.Fatalf("expected proxy group to point at default proxy name, got %#v", names)
+	}
+}
+
+func TestBuildClashBridgeConfigChainsFixedExitThroughFront(t *testing.T) {
+	cfg, err := buildClashBridgeConfig(`type: trojan
+name: final-exit
+server: exit.example.com
+port: 443
+password: secret
+`, "socks5://front:pass@127.0.0.1:1080", 23003, "")
+	if err != nil {
+		t.Fatalf("build chained Mihomo config failed: %v", err)
+	}
+	proxies := cfg["proxies"].([]interface{})
+	if len(proxies) != 2 {
+		t.Fatalf("expected front and final nodes, got %#v", proxies)
+	}
+	front := proxies[0].(map[string]interface{})
+	exit := proxies[1].(map[string]interface{})
+	if front["name"] != "TRACE-FRONT" || front["type"] != "socks5" {
+		t.Fatalf("unexpected front node: %#v", front)
+	}
+	if exit["name"] != "TRACE-EXIT" || exit["dialer-proxy"] != "TRACE-FRONT" {
+		t.Fatalf("final node was not chained: %#v", exit)
+	}
+}
+
+func TestStandardChainOutboundBuilders(t *testing.T) {
+	xrayOutbound, err := buildXrayStandardOutbound("https://user:pass@front.example.com:8443", "chain-front")
+	if err != nil || xrayOutbound["protocol"] != "http" || xrayOutbound["tag"] != "chain-front" {
+		t.Fatalf("unexpected Xray standard outbound: %#v, err=%v", xrayOutbound, err)
+	}
+	if _, ok := xrayOutbound["streamSettings"]; !ok {
+		t.Fatalf("HTTPS front did not enable Xray TLS: %#v", xrayOutbound)
+	}
+
+	singBoxOutbound, err := buildSingBoxStandardOutbound("socks5://127.0.0.1:1080", "chain-front")
+	if err != nil || singBoxOutbound["type"] != "socks" || singBoxOutbound["tag"] != "chain-front" {
+		t.Fatalf("unexpected sing-box standard outbound: %#v, err=%v", singBoxOutbound, err)
 	}
 }
 

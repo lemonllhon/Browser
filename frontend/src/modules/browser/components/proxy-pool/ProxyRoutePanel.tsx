@@ -1,5 +1,5 @@
 import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, Check, CheckCircle, ChevronDown, Download, HelpCircle, Pencil, Plus, Route, Trash2, Upload, X } from 'lucide-react'
+import { AlertTriangle, ArrowRight, Check, CheckCircle, ChevronDown, Download, HelpCircle, Link2, Pencil, Plus, Route, Trash2, Upload, X } from 'lucide-react'
 import { Alert, Badge, Button, ConfirmModal, FormItem, Input, Modal, Select, Switch, Table, toast } from '../../../../shared/components'
 import { deleteBrowserProxyRoute, fetchBrowserProxyRoutes, saveBrowserProxyRoutes } from '../../api'
 import type { BrowserProxy, BrowserProxyRoute, BrowserProxyRouteRule, ProxyIPHealthResult } from '../../types'
@@ -11,6 +11,7 @@ import { formatProxyNodeLabel, formatProxyNodeTooltip, proxyHealthCountryCode, r
 import { collectMissingProxyRouteIDs, mergeProxyRouteImport, parseProxyRouteImport, proxyRouteExportFilename, serializeProxyRoutes } from '../../utils/proxyRouteTransfer'
 
 type TargetType = 'proxy_id' | 'country'
+type RouteMode = 'split' | 'chain' | 'hybrid'
 
 interface LocationOption {
   value: string
@@ -60,11 +61,30 @@ function createRule(): BrowserProxyRouteRule {
   return { ruleId: id, pattern: '', targetType: 'country', proxyIds: [], country: '', fallbackCountry: '', enabled: true }
 }
 
-function createRoute(): BrowserProxyRoute {
+function createRoute(mode: RouteMode = 'split'): BrowserProxyRoute {
+  if (mode === 'chain') {
+    return {
+      routeId: '',
+      routeName: '',
+      enabled: true,
+      mode: 'chain',
+      chain: { frontTargetType: 'proxy_id', frontProxyIds: [], frontCountry: '', finalProxyId: '' },
+      defaultTargetType: 'direct',
+      rules: [],
+    }
+  }
+  if (mode === 'hybrid') {
+    return {
+      ...createRoute('split'),
+      mode: 'hybrid',
+      chain: { frontTargetType: 'proxy_id', frontProxyIds: [], frontCountry: '', finalProxyId: '' },
+    }
+  }
   return {
     routeId: '',
     routeName: '',
     enabled: true,
+    mode: 'split',
     defaultTargetType: 'country',
     defaultProxyId: '',
     defaultCountry: '',
@@ -480,6 +500,19 @@ function buildRouteHealthIssues(route: BrowserProxyRoute, proxies: BrowserProxy[
     }
   }
 
+  if (route.mode === 'chain' || route.mode === 'hybrid') {
+    if (route.mode === 'chain') {
+      const finalProxyId = route.chain?.finalProxyId?.trim() || ''
+      const finalProxy = proxies.find(proxy => proxy.proxyId.toLowerCase() === finalProxyId.toLowerCase())
+      if (!finalProxyId || !finalProxy || isDirectProxy(finalProxy)) {
+        issues.push({ severity: 'error', scope: '最终出口', target: finalProxyId || '未选择', message: '最终出口节点不存在，请重新选择；链式模式不会自动替换最终出口。' })
+      }
+    }
+    if (route.chain?.frontTargetType === 'country') addLocationIssues('前置代理', route.chain.frontCountry)
+    else addProxyIssues('前置代理', route.chain?.frontProxyIds || [])
+    if (route.mode === 'chain') return issues
+  }
+
   if (route.defaultTargetType === 'proxy_id') addProxyIssues('默认策略', route.defaultProxyId ? [route.defaultProxyId] : [])
   if (route.defaultTargetType === 'country') addLocationIssues('默认策略', route.defaultCountry)
   route.rules.forEach((rule, index) => {
@@ -492,6 +525,20 @@ function buildRouteHealthIssues(route: BrowserProxyRoute, proxies: BrowserProxy[
 }
 
 function normalizeEditableRoute(route: BrowserProxyRoute, proxies: BrowserProxy[]): BrowserProxyRoute {
+  if (route.mode === 'chain') {
+    return {
+      ...route,
+      mode: 'chain',
+      chain: {
+        frontTargetType: route.chain?.frontTargetType === 'country' ? 'country' : 'proxy_id',
+        frontProxyIds: [...(route.chain?.frontProxyIds || [])],
+        frontCountry: route.chain?.frontCountry || '',
+        finalProxyId: route.chain?.finalProxyId || '',
+      },
+      defaultTargetType: 'direct',
+      rules: [],
+    }
+  }
   const selectableProxies = proxies.filter(proxy => !isDirectProxy(proxy))
   const defaultProxyId = route.defaultProxyId?.trim() || ''
   const defaultTargetType: TargetType = route.defaultTargetType === 'proxy_id'
@@ -513,6 +560,13 @@ function normalizeEditableRoute(route: BrowserProxyRoute, proxies: BrowserProxy[
 
   return {
     ...route,
+    mode: route.mode === 'hybrid' ? 'hybrid' : 'split',
+    chain: route.mode === 'hybrid' ? {
+      frontTargetType: route.chain?.frontTargetType === 'country' ? 'country' : 'proxy_id',
+      frontProxyIds: [...(route.chain?.frontProxyIds || [])],
+      frontCountry: route.chain?.frontCountry || '',
+      finalProxyId: '',
+    } : undefined,
     defaultTargetType,
     defaultProxyId: defaultTargetType === 'proxy_id'
       ? defaultProxyId
@@ -575,6 +629,7 @@ interface PendingRouteImport {
 
 export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePanelProps) {
   const [routes, setRoutes] = useState<BrowserProxyRoute[]>([])
+  const [activeMode, setActiveMode] = useState<RouteMode>('split')
   const [loading, setLoading] = useState(true)
   const [editing, setEditing] = useState<BrowserProxyRoute | null>(null)
   const [saving, setSaving] = useState(false)
@@ -635,13 +690,46 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
     updateEditing({ defaultTargetType, defaultProxyId: '', defaultCountry: '', defaultFallbackCountry: '' })
   }
 
+  const updateChain = (patch: Partial<NonNullable<BrowserProxyRoute['chain']>>) => {
+    setEditing(current => current ? {
+      ...current,
+      chain: {
+        frontTargetType: current.chain?.frontTargetType || 'proxy_id',
+        frontProxyIds: current.chain?.frontProxyIds || [],
+        frontCountry: current.chain?.frontCountry || '',
+        finalProxyId: current.chain?.finalProxyId || '',
+        ...patch,
+      },
+    } : current)
+  }
+
   const handleSave = async () => {
     if (!editing) return
     if (!editing.routeName.trim()) {
       toast.error('请输入路由名称')
       return
     }
-    if (editing.defaultTargetType !== 'proxy_id' && editing.defaultTargetType !== 'country') {
+    const mode: RouteMode = editing.mode === 'chain' ? 'chain' : editing.mode === 'hybrid' ? 'hybrid' : 'split'
+    if (mode !== 'split') {
+      const chain = editing.chain
+      if (mode === 'chain' && !chain?.finalProxyId) {
+        toast.error('请选择固定的最终出口节点')
+        return
+      }
+      if (!chain || (chain.frontTargetType === 'proxy_id' && (chain.frontProxyIds || []).length === 0)) {
+        toast.error('请选择至少一个前置节点')
+        return
+      }
+      if (chain.frontTargetType === 'country' && splitLocationValues(chain.frontCountry).length === 0) {
+        toast.error('请选择前置国家/地区')
+        return
+      }
+      if (mode === 'chain' && (chain.frontProxyIds || []).some(proxyId => proxyId === chain.finalProxyId)) {
+        toast.error('前置节点不能与最终出口节点相同')
+        return
+      }
+    }
+    if (mode !== 'chain' && editing.defaultTargetType !== 'proxy_id' && editing.defaultTargetType !== 'country') {
       toast.error('请选择默认代理节点或国家/地区策略')
       return
     }
@@ -651,38 +739,62 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
         ...rule,
         targetType: rule.targetType === 'proxy_id' ? 'proxy_id' as const : 'country' as const,
       }))
-    if (rules.some(rule => rule.targetType === 'proxy_id' && ruleProxyIds(rule).length === 0)) {
+    if (mode !== 'chain' && rules.some(rule => rule.targetType === 'proxy_id' && ruleProxyIds(rule).length === 0)) {
       toast.error('指定代理节点的规则必须选择节点')
       return
     }
-    if (rules.some(rule => rule.targetType === 'country' && splitLocationValues(rule.country).length === 0)) {
+    if (mode !== 'chain' && rules.some(rule => rule.targetType === 'country' && splitLocationValues(rule.country).length === 0)) {
       toast.error('指定国家/地区的规则必须填写国家代码或名称')
       return
     }
-    if (editing.defaultTargetType === 'proxy_id' && !editing.defaultProxyId) {
+    if (mode !== 'chain' && editing.defaultTargetType === 'proxy_id' && !editing.defaultProxyId) {
       toast.error('默认策略必须选择代理节点')
       return
     }
-    if (editing.defaultTargetType === 'country' && splitLocationValues(editing.defaultCountry).length === 0) {
+    if (mode !== 'chain' && editing.defaultTargetType === 'country' && splitLocationValues(editing.defaultCountry).length === 0) {
       toast.error('默认策略必须填写国家代码或名称')
       return
     }
     setSaving(true)
     try {
-      const nextRoute: BrowserProxyRoute = {
-        ...editing,
-        routeName: editing.routeName.trim(),
-        defaultCountry: joinLocationValues(splitLocationValues(editing.defaultCountry)),
-        defaultFallbackCountry: joinLocationValues(splitLocationValues(editing.defaultFallbackCountry)),
-        rules: rules.map(rule => ({
-          ...rule,
-          pattern: normalizeRulePatterns(rule.pattern),
-          proxyId: ruleProxyIds(rule)[0] || '',
-          proxyIds: rule.targetType === 'proxy_id' ? ruleProxyIds(rule) : [],
-          country: joinLocationValues(splitLocationValues(rule.country)),
-          fallbackCountry: joinLocationValues(splitLocationValues(rule.fallbackCountry)),
-        })),
-      }
+      const nextRoute: BrowserProxyRoute = mode === 'chain'
+        ? {
+            ...editing,
+            mode: 'chain',
+            routeName: editing.routeName.trim(),
+            chain: {
+              frontTargetType: editing.chain?.frontTargetType === 'country' ? 'country' : 'proxy_id',
+              frontProxyIds: editing.chain?.frontTargetType === 'country' ? [] : [...(editing.chain?.frontProxyIds || [])],
+              frontCountry: editing.chain?.frontTargetType === 'country' ? joinLocationValues(splitLocationValues(editing.chain?.frontCountry)) : '',
+              finalProxyId: editing.chain?.finalProxyId || '',
+            },
+            defaultTargetType: 'direct',
+            defaultProxyId: '',
+            defaultCountry: '',
+            defaultFallbackCountry: '',
+            rules: [],
+          }
+        : {
+            ...editing,
+            mode,
+            chain: mode === 'hybrid' ? {
+              frontTargetType: editing.chain?.frontTargetType === 'country' ? 'country' : 'proxy_id',
+              frontProxyIds: editing.chain?.frontTargetType === 'country' ? [] : [...(editing.chain?.frontProxyIds || [])],
+              frontCountry: editing.chain?.frontTargetType === 'country' ? joinLocationValues(splitLocationValues(editing.chain?.frontCountry)) : '',
+              finalProxyId: '',
+            } : undefined,
+            routeName: editing.routeName.trim(),
+            defaultCountry: joinLocationValues(splitLocationValues(editing.defaultCountry)),
+            defaultFallbackCountry: joinLocationValues(splitLocationValues(editing.defaultFallbackCountry)),
+            rules: rules.map(rule => ({
+              ...rule,
+              pattern: normalizeRulePatterns(rule.pattern),
+              proxyId: ruleProxyIds(rule)[0] || '',
+              proxyIds: rule.targetType === 'proxy_id' ? ruleProxyIds(rule) : [],
+              country: joinLocationValues(splitLocationValues(rule.country)),
+              fallbackCountry: joinLocationValues(splitLocationValues(rule.fallbackCountry)),
+            })),
+          }
       const nextRoutes = editing.routeId
         ? routes.map(route => route.routeId === editing.routeId ? nextRoute : route)
         : [...routes, nextRoute]
@@ -801,7 +913,9 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
         }
       })
       .sort((left, right) => statusOrder[left.status] - statusOrder[right.status] || left.label.localeCompare(right.label))
-    const missingDefaultProxyId = editing?.defaultTargetType === 'proxy_id' ? (editing.defaultProxyId || '') : ''
+    const missingDefaultProxyId = editing?.mode === 'chain'
+      ? (editing.chain?.finalProxyId || '')
+      : editing?.defaultTargetType === 'proxy_id' ? (editing.defaultProxyId || '') : ''
     const missingDefaultProxy = missingDefaultProxyId && !options.some(option => option.value === missingDefaultProxyId)
     return [
       { value: '', label: '请选择代理节点', status: 'healthy', statusText: '请选择' },
@@ -833,12 +947,17 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
     return map
   }, [ipHealthResults, proxies, routes])
 
-  const editingHealthIssues = useMemo(() => editing ? buildRouteHealthIssues(editing, proxies, ipHealthResults) : [], [editing, ipHealthResults, proxies])
+  const visibleRoutes = useMemo(
+    () => routes.filter(route => (route.mode === 'chain' || route.mode === 'hybrid' ? route.mode : 'split') === activeMode),
+    [activeMode, routes],
+  )
+
+  const editingHealthIssues = useMemo(() => editing?.routeId ? buildRouteHealthIssues(editing, proxies, ipHealthResults) : [], [editing, ipHealthResults, proxies])
   const actionableRouteIssues = useMemo(
-    () => routes.flatMap(route => (routeIssueMap.get(route.routeId) || [])
+    () => visibleRoutes.flatMap(route => (routeIssueMap.get(route.routeId) || [])
       .filter(issue => issue.severity !== 'info')
       .map(issue => ({ route, issue }))),
-    [routeIssueMap, routes],
+    [routeIssueMap, visibleRoutes],
   )
 
   const openRouteForHealthIssue = (route: BrowserProxyRoute) => {
@@ -852,14 +971,27 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
       width: '260px',
       render: (_, route) => (
         <div className="flex items-center gap-2 min-w-0">
-          <Route className="w-4 h-4 shrink-0 text-[var(--color-accent)]" />
+          {route.mode === 'chain' || route.mode === 'hybrid' ? <Link2 className="w-4 h-4 shrink-0 text-[var(--color-accent)]" /> : <Route className="w-4 h-4 shrink-0 text-[var(--color-accent)]" />}
           <span className="truncate" title={route.routeName}>{route.routeName}</span>
         </div>
       ),
     },
     { key: 'enabled', title: '状态', width: '100px', render: value => value ? <span className="text-[var(--color-success)]">已启用</span> : <span className="text-[var(--color-text-muted)]">已停用</span> },
-    { key: 'rules', title: '域名规则', width: '110px', render: (_, route) => `${route.rules.length} 条` },
-    { key: 'defaultTargetType', title: '默认策略', width: '240px', render: (_, route) => targetSummary(route.defaultTargetType, route.defaultProxyId, route.defaultCountry, proxies, ipHealthResults) },
+    { key: 'rules', title: activeMode === 'chain' ? '作用范围' : '域名规则', width: '110px', render: (_, route) => route.mode === 'chain' ? '全部流量' : `${route.rules.length} 条` },
+    {
+      key: 'defaultTargetType',
+      title: activeMode === 'chain' ? '链路' : activeMode === 'hybrid' ? '前置与出口' : '默认策略',
+      width: '300px',
+      render: (_, route) => {
+        if (route.mode === 'split' || !route.mode) return targetSummary(route.defaultTargetType, route.defaultProxyId, route.defaultCountry, proxies, ipHealthResults)
+        const front = route.chain?.frontTargetType === 'country'
+          ? (route.chain.frontCountry || '未选择前置地区')
+          : `${route.chain?.frontProxyIds?.length || 0} 个前置节点`
+        const finalProxy = proxies.find(proxy => proxy.proxyId === route.chain?.finalProxyId)
+        const finalLabel = route.mode === 'hybrid' ? '按规则选择出口' : finalProxy?.proxyName || route.chain?.finalProxyId || '未选择最终出口'
+        return <span className="flex min-w-0 items-center gap-1.5" title={`${front} → ${finalLabel}`}><span className="truncate">{front}</span><ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)]" /><span className="truncate">{finalLabel}</span></span>
+      },
+    },
     {
       key: 'health',
       title: '健康状态',
@@ -898,8 +1030,12 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
     <>
       <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
         <div>
-          <p className="text-sm font-medium text-[var(--color-text-primary)]">按网站分流代理</p>
-          <p className="text-xs text-[var(--color-text-muted)] mt-1">绑定到实例后，浏览器通过本地路由代理按域名选择节点；健康检查结果变化后，国家/地区和指定节点会实时更新并标出失效项。</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant={activeMode === 'split' ? 'primary' : 'secondary'} onClick={() => setActiveMode('split')}><Route className="h-4 w-4" />路由分流</Button>
+            <Button size="sm" variant={activeMode === 'chain' ? 'primary' : 'secondary'} onClick={() => setActiveMode('chain')}><Link2 className="h-4 w-4" />前置链式代理</Button>
+            <Button size="sm" variant={activeMode === 'hybrid' ? 'primary' : 'secondary'} onClick={() => setActiveMode('hybrid')}><Link2 className="h-4 w-4" />混合模式</Button>
+          </div>
+          <p className="text-xs text-[var(--color-text-muted)] mt-2">{activeMode === 'split' ? '按域名和路径选择不同出口；未命中规则时使用默认策略。' : activeMode === 'chain' ? '全部流量先经过可切换的前置节点，再连接固定最终出口；最终出口不会被静默替换。' : '先按域名和路径选择最终出口，再通过共享前置代理建立链路。'}</p>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
           <input ref={importInputRef} type="file" accept=".json,application/json" className="hidden" onChange={event => void handleImportFile(event)} />
@@ -909,8 +1045,8 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
           <Button size="sm" variant="secondary" loading={transferAction === 'export'} disabled={transferAction !== null || loading || routes.length === 0} onClick={() => void handleExportRoutes()}>
             <Download className="w-4 h-4" />导出
           </Button>
-          <Button size="sm" onClick={() => setEditing(createRoute())}>
-            <Plus className="w-4 h-4" />新建路由
+          <Button size="sm" onClick={() => setEditing(createRoute(activeMode))}>
+            <Plus className="w-4 h-4" />{activeMode === 'chain' ? '新建链式代理' : activeMode === 'hybrid' ? '新建混合路由' : '新建路由分流'}
           </Button>
         </div>
       </div>
@@ -935,10 +1071,10 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
       )}
       <Table
         columns={columns}
-        data={routes}
+        data={visibleRoutes}
         rowKey="routeId"
         loading={loading}
-        emptyText="暂无代理路由，点击右上角新建"
+        emptyText={activeMode === 'chain' ? '暂无前置链式代理，点击右上角新建' : activeMode === 'hybrid' ? '暂无混合路由，点击右上角新建' : '暂无路由分流，点击右上角新建'}
         tableLayout="fixed"
         tableMinWidth="1120px"
       />
@@ -946,7 +1082,7 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
       <Modal
         open={!!editing}
         onClose={() => setEditing(null)}
-        title={editing?.routeId ? '编辑代理路由' : '新建代理路由'}
+        title={`${editing?.routeId ? '编辑' : '新建'}${editing?.mode === 'chain' ? '前置链式代理' : editing?.mode === 'hybrid' ? '混合模式' : '路由分流'}`}
         width="900px"
         footer={<><Button variant="secondary" onClick={() => setEditing(null)}>取消</Button><Button onClick={() => void handleSave()} loading={saving}>保存路由</Button></>}
       >
@@ -965,7 +1101,7 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
               />
             )}
             <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_auto] gap-4 items-end">
-              <FormItem label="路由名称" required hint="例如：社交网站美国节点">
+              <FormItem label="路由名称" required hint={editing.mode === 'chain' ? '例如：海外前置 → 英国住宅出口' : editing.mode === 'hybrid' ? '例如：海外前置 + 网站分流' : '例如：社交网站美国节点'}>
                 <Input value={editing.routeName} onChange={event => updateEditing({ routeName: event.target.value })} placeholder="请输入路由名称" />
               </FormItem>
               <div className="flex items-center gap-2 pb-2 text-sm text-[var(--color-text-secondary)]">
@@ -974,6 +1110,101 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
               </div>
             </div>
 
+            {editing.mode === 'chain' ? (
+              <div className="space-y-4">
+                <Alert
+                  type="info"
+                  title="固定出口的两跳链路"
+                  message="浏览器 → 前置代理 → 最终出口 → 网站。仅前置候选可按健康状态切换；前置全部不可用或最终出口连接失败时会明确报错并阻断，不会降级为直连。"
+                />
+                <div className="rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-4 space-y-3">
+                  <div>
+                    <p className="text-sm font-medium text-[var(--color-text-primary)]">1. 前置代理</p>
+                    <p className="mt-1 text-xs text-[var(--color-text-muted)]">负责提供可访问最终节点的海外网络环境；多个候选会按健康状态依次故障切换。</p>
+                  </div>
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    <FormItem label="选择方式">
+                      <Select
+                        value={editing.chain?.frontTargetType || 'proxy_id'}
+                        onChange={event => updateChain({ frontTargetType: event.target.value as TargetType, frontProxyIds: [], frontCountry: '' })}
+                        options={targetOptions}
+                      />
+                    </FormItem>
+                    {editing.chain?.frontTargetType === 'country' ? (
+                      <FormItem label="前置国家/地区">
+                        <LocationMultiSelect value={editing.chain.frontCountry} options={locationOptions} getValueStatus={getLocationValueStatus} onChange={frontCountry => updateChain({ frontCountry })} placeholder="选择一个或多个前置国家/地区" />
+                      </FormItem>
+                    ) : (
+                      <FormItem label="前置节点（可多选）">
+                        <ProxyMultiSelect
+                          value={editing.chain?.frontProxyIds || []}
+                          options={proxyOptions.slice(1).filter(option => option.value !== editing.chain?.finalProxyId)}
+                          onChange={frontProxyIds => updateChain({ frontProxyIds })}
+                          placeholder="选择一个或多个健康前置节点"
+                        />
+                      </FormItem>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-center gap-2 text-xs font-medium text-[var(--color-text-muted)]">
+                  <span>前置代理</span><ArrowRight className="h-4 w-4 text-[var(--color-accent)]" /><span>固定最终出口</span>
+                </div>
+
+                <div className="rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-4 space-y-3">
+                  <div>
+                    <p className="text-sm font-medium text-[var(--color-text-primary)]">2. 最终出口节点</p>
+                    <p className="mt-1 text-xs text-[var(--color-text-muted)]">网站看到的是该节点的出口 IP。支持已导入的 HTTP、HTTPS、SOCKS5、订阅及复杂协议节点。</p>
+                  </div>
+                  <FormItem label="固定最终出口" required hint="最终出口不会因健康状态或连接失败而自动换成其他节点">
+                    <Select
+                      value={editing.chain?.finalProxyId || ''}
+                      onChange={event => updateChain({ finalProxyId: event.target.value, frontProxyIds: (editing.chain?.frontProxyIds || []).filter(id => id !== event.target.value) })}
+                      options={proxyOptions.filter(option => !editing.chain?.frontProxyIds?.includes(option.value))}
+                    />
+                  </FormItem>
+                  <p className="text-[11px] text-[var(--color-text-muted)]">最终节点可能只能通过前置网络访问，因此这里不会仅凭“直连健康检查失败”自动剥夺选择；实际请求时会验证完整链路并返回明确错误。</p>
+                </div>
+              </div>
+            ) : (
+              <>
+            {editing.mode === 'hybrid' && (
+              <div className="space-y-4">
+                <Alert
+                  type="info"
+                  title="前置代理与路由分流组合"
+                  message="浏览器先按网站规则选出最终出口，再通过下方共享前置代理连接该出口。前置候选全部不可用时会明确报错，不会绕过前置代理。"
+                />
+                <div className="rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-4 space-y-3">
+                  <div>
+                    <p className="text-sm font-medium text-[var(--color-text-primary)]">1. 共享前置代理</p>
+                    <p className="mt-1 text-xs text-[var(--color-text-muted)]">所有非直连的默认策略和网站规则都会通过这组前置候选建立链路。</p>
+                  </div>
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    <FormItem label="选择方式">
+                      <Select
+                        value={editing.chain?.frontTargetType || 'proxy_id'}
+                        onChange={event => updateChain({ frontTargetType: event.target.value as TargetType, frontProxyIds: [], frontCountry: '' })}
+                        options={targetOptions}
+                      />
+                    </FormItem>
+                    {editing.chain?.frontTargetType === 'country' ? (
+                      <FormItem label="前置国家/地区">
+                        <LocationMultiSelect value={editing.chain.frontCountry} options={locationOptions} getValueStatus={getLocationValueStatus} onChange={frontCountry => updateChain({ frontCountry })} placeholder="选择一个或多个前置国家/地区" />
+                      </FormItem>
+                    ) : (
+                      <FormItem label="前置节点（可多选）">
+                        <ProxyMultiSelect value={editing.chain?.frontProxyIds || []} options={proxyOptions.slice(1)} onChange={frontProxyIds => updateChain({ frontProxyIds })} placeholder="选择一个或多个健康前置节点" />
+                      </FormItem>
+                    )}
+                  </div>
+                </div>
+                <div className="flex items-center justify-center gap-2 text-xs font-medium text-[var(--color-text-muted)]">
+                  <span>网站规则选择出口</span><ArrowRight className="h-4 w-4 text-[var(--color-accent)]" /><span>通过共享前置建立链路</span>
+                </div>
+                <p className="text-xs font-medium text-[var(--color-text-primary)]">2. 最终出口分流规则</p>
+              </div>
+            )}
             <div className="rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-4 space-y-3">
               <div>
                 <p className="text-sm font-medium text-[var(--color-text-primary)]">默认策略</p>
@@ -1044,6 +1275,8 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
               ))}
               {editing.rules.length === 0 && <p className="text-sm text-[var(--color-text-muted)] py-4 text-center">暂无网站规则，将使用默认策略。</p>}
             </div>
+              </>
+            )}
           </div>
         )}
       </Modal>

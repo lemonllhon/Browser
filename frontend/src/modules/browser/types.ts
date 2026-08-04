@@ -127,10 +127,19 @@ export interface BrowserProxyRouteRule {
   enabled: boolean
 }
 
+export interface BrowserProxyRouteChain {
+  frontTargetType: 'proxy_id' | 'country' | string
+  frontProxyIds?: string[]
+  frontCountry?: string
+  finalProxyId: string
+}
+
 export interface BrowserProxyRoute {
   routeId: string
   routeName: string
   enabled: boolean
+  mode?: 'split' | 'chain' | 'hybrid' | string
+  chain?: BrowserProxyRouteChain
   defaultTargetType: 'proxy_id' | 'country' | 'direct' | string
   defaultProxyId?: string
   defaultCountry?: string
