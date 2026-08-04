@@ -6949,13 +6949,22 @@ func rpaDesignerEmailConfigWithSessionBaseline(config map[string]any, service ma
 		out["targetEmail"] = targetEmail
 	}
 	if rpaDesignerConfigBool(session, "generatedAlias", false) {
-		// 同一 Outlook 主账号可能同时收到多个 +alias 的验证码。别名收码必须
-		// 精确匹配当前输出地址，不能回退到主账号或同账号下其他别名。
+		// Outlook Plus Addressing 只改变收件地址：认证和拉信始终使用原始账号。
+		// Graph/Outlook REST/IMAP 可能保留 +alias，也可能把收件头重写为原始邮箱，
+		// 因此同时接受本轮别名和它所属的原始邮箱；其他别名仍不会命中。
+		aliasEmail := rpaDesignerNormalizeEmailAddress(firstNonEmptyString(session["address"], session["email"]))
+		accountEmail := rpaDesignerNormalizeEmailAddress(firstNonEmptyString(session["mailboxEmail"], session["accountEmail"], service["email"], service["address"]))
 		delete(out, "targetEmailAliases")
 		delete(out, "targetEmails")
-		out["exactTargetEmailOnly"] = true
-		out["strictRecipientMatch"] = true
-		out["requireEmailMessageTime"] = true
+		out["exactTargetEmailOnly"] = false
+		out["strictRecipientMatch"] = false
+		out["requireEmailMessageTime"] = false
+		if aliasEmail != "" && accountEmail != "" && !strings.EqualFold(aliasEmail, accountEmail) {
+			out["targetEmailAliases"] = []interface{}{aliasEmail, accountEmail}
+		}
+		out["mailboxEmail"] = accountEmail
+		out["aliasRecipientEmail"] = aliasEmail
+		out["preferAliasRecipient"] = true
 		if _, exists := out["imapFetchLimit"]; !exists {
 			out["imapFetchLimit"] = 50
 		}
@@ -8468,6 +8477,7 @@ func rpaDesignerExtractEmailCode(response any, config map[string]any, service ma
 		}
 	}
 	candidates = rpaDesignerEmailCandidatesLatestFirst(candidates)
+	candidates = rpaDesignerEmailCandidatesAliasFirst(candidates, config, service)
 	codeSource := rpaDesignerEmailCodeExtractionSource(config, service)
 	filterAfter, hasFilterAfter := rpaDesignerEmailFilterAfterTime(config, service)
 	targetEmails := rpaDesignerEmailTargetAddresses(config, service)
@@ -8735,6 +8745,51 @@ func rpaDesignerEmailMessageMatchesTargetsWithPolicy(message any, targetEmails [
 	return false
 }
 
+func rpaDesignerEmailCandidatesAliasFirst(candidates []interface{}, config map[string]any, service map[string]any) []interface{} {
+	if len(candidates) <= 1 || !rpaDesignerConfigBool(config, "preferAliasRecipient", rpaDesignerConfigBool(service, "preferAliasRecipient", false)) {
+		return candidates
+	}
+	if _, ok := rpaDesignerEmailAliasRecipientTier(candidates[0], config, service); !ok {
+		return candidates
+	}
+	groups := [4][]interface{}{}
+	for _, candidate := range candidates {
+		tier, _ := rpaDesignerEmailAliasRecipientTier(candidate, config, service)
+		groups[tier] = append(groups[tier], candidate)
+	}
+	ordered := make([]interface{}, 0, len(candidates))
+	for _, group := range groups {
+		ordered = append(ordered, group...)
+	}
+	return ordered
+}
+
+func rpaDesignerEmailAliasRecipientTier(message any, config map[string]any, service map[string]any) (int, bool) {
+	if !rpaDesignerConfigBool(config, "preferAliasRecipient", rpaDesignerConfigBool(service, "preferAliasRecipient", false)) {
+		return 0, false
+	}
+	aliasEmail := rpaDesignerNormalizeEmailAddress(firstNonEmptyString(config["aliasRecipientEmail"], service["aliasRecipientEmail"]))
+	mailboxEmail := rpaDesignerNormalizeEmailAddress(firstNonEmptyString(config["mailboxEmail"], service["mailboxEmail"], service["accountEmail"], service["email"], service["address"]))
+	if aliasEmail == "" {
+		return 0, false
+	}
+	recipients := rpaDesignerEmailMessageRecipients(message)
+	if len(recipients) == 0 {
+		return 2, true
+	}
+	tier := 3
+	for _, recipient := range recipients {
+		normalized := rpaDesignerNormalizeEmailAddress(recipient)
+		if normalized == aliasEmail {
+			return 0, true
+		}
+		if tier > 1 && mailboxEmail != "" && normalized == mailboxEmail {
+			tier = 1
+		}
+	}
+	return tier, true
+}
+
 func rpaDesignerEmailMessageRecipients(message any) []string {
 	mapped := anyMapFromAny(message)
 	out := []string{}
@@ -8744,8 +8799,15 @@ func rpaDesignerEmailMessageRecipients(message any) []string {
 	for _, key := range []string{"to", "toRecipients", "ToRecipients", "to_recipients", "cc", "ccRecipients", "CcRecipients", "cc_recipients", "bcc", "bccRecipients", "BccRecipients", "bcc_recipients"} {
 		out = append(out, rpaDesignerEmailAddressListFromAny(mapped[key])...)
 	}
+	for _, key := range []string{"headers", "Headers", "internetMessageHeaders", "InternetMessageHeaders", "messageHeaders", "MessageHeaders"} {
+		out = append(out, rpaDesignerEmailRecipientHeaderAddresses(mapped[key])...)
+	}
 	if raw := strings.TrimSpace(stringFromAny(firstNonEmptyAny(mapped["raw"], mapped["rawMessage"], mapped["source"]))); raw != "" {
-		for _, key := range []string{"To", "Cc", "Bcc", "Delivered-To", "X-Original-To"} {
+		for _, key := range []string{
+			"To", "Cc", "Bcc", "Delivered-To", "Envelope-To", "X-Envelope-To",
+			"X-Original-To", "Original-Recipient", "X-Original-Recipient",
+			"X-MS-Exchange-Organization-OriginalEnvelopeRecipients",
+		} {
 			out = append(out, rpaDesignerEmailAddressListFromAny(rpaDesignerEmailRawHeader(raw, key))...)
 		}
 	}
@@ -8760,6 +8822,31 @@ func rpaDesignerEmailMessageRecipients(message any) []string {
 		unique = append(unique, normalized)
 	}
 	return unique
+}
+
+func rpaDesignerEmailRecipientHeaderAddresses(value any) []string {
+	recipientHeaders := map[string]bool{
+		"to": true, "cc": true, "bcc": true,
+		"delivered-to": true, "envelope-to": true, "x-envelope-to": true,
+		"x-original-to": true, "original-recipient": true, "x-original-recipient": true,
+		"x-ms-exchange-organization-originalenveloperecipients": true,
+	}
+	out := []string{}
+	if mapped := anyMapFromAny(value); len(mapped) > 0 {
+		name := strings.ToLower(strings.TrimSpace(firstNonEmptyString(mapped["name"], mapped["key"], mapped["header"])))
+		if recipientHeaders[name] {
+			out = append(out, rpaDesignerEmailAddressListFromAny(firstNonEmptyAny(mapped["value"], mapped["values"], mapped["content"]))...)
+		}
+		for key, item := range mapped {
+			if recipientHeaders[strings.ToLower(strings.TrimSpace(key))] {
+				out = append(out, rpaDesignerEmailAddressListFromAny(item)...)
+			}
+		}
+	}
+	for _, item := range anySliceFromAny(value) {
+		out = append(out, rpaDesignerEmailRecipientHeaderAddresses(item)...)
+	}
+	return out
 }
 
 func rpaDesignerEmailAddressListFromAny(value any) []string {
@@ -9114,7 +9201,12 @@ func rpaDesignerEmailRawMessageCandidate(raw string) string {
 		return text
 	}
 	best := -1
-	for _, marker := range []string{"\r\nsubject:", "\nsubject:", "\r\nfrom:", "\nfrom:", "\r\ndate:", "\ndate:", "\r\ncontent-type:", "\ncontent-type:"} {
+	for _, marker := range []string{
+		"\r\nreceived:", "\nreceived:", "\r\ndelivered-to:", "\ndelivered-to:",
+		"\r\nx-original-to:", "\nx-original-to:", "\r\nto:", "\nto:",
+		"\r\nsubject:", "\nsubject:", "\r\nfrom:", "\nfrom:", "\r\ndate:", "\ndate:",
+		"\r\ncontent-type:", "\ncontent-type:",
+	} {
 		if index := strings.Index(lower, marker); index >= 0 && (best < 0 || index < best) {
 			best = index + len(marker) - len(strings.TrimLeft(marker, "\r\n"))
 		}
@@ -9277,7 +9369,7 @@ func rpaDesignerGraphFetchMessages(ctx context.Context, account map[string]any, 
 		params := url.Values{}
 		params.Set("$top", strconv.Itoa(limit))
 		params.Set("$orderby", "receivedDateTime desc")
-		params.Set("$select", "id,subject,from,toRecipients,ccRecipients,bccRecipients,receivedDateTime,bodyPreview,body")
+		params.Set("$select", "id,subject,from,toRecipients,ccRecipients,bccRecipients,receivedDateTime,bodyPreview,body,internetMessageHeaders")
 		messagesURL = baseURL + root + "/mailFolders/inbox/messages?" + params.Encode()
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, messagesURL, nil)
@@ -9880,12 +9972,13 @@ func rpaDesignerIMAPFetchLatestCode(ctx context.Context, account map[string]any,
 	strictRecipientMatch := rpaDesignerConfigBool(config, "strictRecipientMatch", rpaDesignerConfigBool(account, "strictRecipientMatch", false))
 	requireMessageTime := rpaDesignerConfigBool(config, "requireEmailMessageTime", rpaDesignerConfigBool(account, "requireEmailMessageTime", false))
 	type imapCandidate struct {
-		index      int
-		uid        string
-		raw        string
-		decoded    string
-		receivedAt time.Time
-		hasTime    bool
+		index         int
+		uid           string
+		raw           string
+		decoded       string
+		receivedAt    time.Time
+		hasTime       bool
+		recipientTier int
 	}
 	candidates := make([]imapCandidate, 0, limit)
 	for count, index := 0, len(uids)-1; index >= 0 && count < limit; index, count = index-1, count+1 {
@@ -9896,13 +9989,16 @@ func rpaDesignerIMAPFetchLatestCode(ctx context.Context, account map[string]any,
 		}
 		rawMessage := rpaDesignerIMAPMessageLiteral(messageLines)
 		messageDate, hasMessageDate := rpaDesignerEmailMessageTime(map[string]any{"raw": rawMessage})
+		message := map[string]interface{}{"raw": rawMessage}
+		recipientTier, _ := rpaDesignerEmailAliasRecipientTier(message, config, account)
 		candidates = append(candidates, imapCandidate{
-			index:      count,
-			uid:        uid,
-			raw:        rawMessage,
-			decoded:    rpaDesignerDecodeEmailText(rawMessage),
-			receivedAt: messageDate,
-			hasTime:    hasMessageDate,
+			index:         count,
+			uid:           uid,
+			raw:           rawMessage,
+			decoded:       rpaDesignerDecodeEmailText(rawMessage),
+			receivedAt:    messageDate,
+			hasTime:       hasMessageDate,
+			recipientTier: recipientTier,
 		})
 	}
 	// UID 通常按到达顺序递增，但邮件 Date 可能被转发、延迟或服务端重写。
@@ -9917,6 +10013,11 @@ func rpaDesignerIMAPFetchLatestCode(ctx context.Context, account map[string]any,
 		}
 		return candidates[i].index < candidates[j].index
 	})
+	if rpaDesignerConfigBool(config, "preferAliasRecipient", rpaDesignerConfigBool(account, "preferAliasRecipient", false)) {
+		sort.SliceStable(candidates, func(i, j int) bool {
+			return candidates[i].recipientTier < candidates[j].recipientTier
+		})
+	}
 	for _, candidate := range candidates {
 		if hasFilterAfter && !candidate.hasTime && requireMessageTime {
 			continue

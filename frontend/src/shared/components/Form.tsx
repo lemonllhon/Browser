@@ -1,5 +1,7 @@
 ﻿import { ReactNode, InputHTMLAttributes, SelectHTMLAttributes, TextareaHTMLAttributes } from 'react'
 import clsx from 'clsx'
+import { forwardRef, type MouseEventHandler, type PointerEventHandler } from 'react'
+import { Check, Minus } from 'lucide-react'
 
 interface FormItemProps {
   label?: ReactNode
@@ -12,9 +14,9 @@ interface FormItemProps {
 
 export function FormItem({ label, required, hint, error, children, className }: FormItemProps) {
   return (
-    <div className={clsx('space-y-1.5', className)}>
+    <div data-form-item className={clsx('min-w-0 space-y-1.5', className)}>
       {label && (
-        <label className="block text-sm font-medium text-[var(--color-text-secondary)]">
+        <label className="block text-sm font-medium leading-5 text-[var(--color-text-secondary)]">
           {label}
           {required && <span className="text-[var(--color-error)] ml-0.5">*</span>}
           {hint && <span className="text-xs font-normal text-[var(--color-text-muted)] ml-1">({hint})</span>}
@@ -30,9 +32,10 @@ interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
   error?: boolean
 }
 
-export function Input({ error, className, ...props }: InputProps) {
+export const Input = forwardRef<HTMLInputElement, InputProps>(function Input({ error, className, ...props }, ref) {
   return (
     <input
+      ref={ref}
       className={clsx(
         'block h-9 px-3 text-sm',
         'bg-[var(--color-bg-surface)] text-[var(--color-text-primary)]',
@@ -49,7 +52,7 @@ export function Input({ error, className, ...props }: InputProps) {
       {...props}
     />
   )
-}
+})
 
 interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement> {
   error?: boolean
@@ -139,6 +142,65 @@ export function Switch({ checked, onChange, disabled, ariaLabel }: SwitchProps) 
           checked ? 'translate-x-4' : 'translate-x-0'
         )}
       />
+    </button>
+  )
+}
+
+interface CheckboxProps {
+  checked: boolean
+  onChange: (checked: boolean) => void
+  label?: ReactNode
+  disabled?: boolean
+  indeterminate?: boolean
+  ariaLabel?: string
+  className?: string
+  onClick?: MouseEventHandler<HTMLButtonElement>
+  onPointerDown?: PointerEventHandler<HTMLButtonElement>
+}
+
+export function Checkbox({
+  checked,
+  onChange,
+  label,
+  disabled,
+  indeterminate,
+  ariaLabel,
+  className,
+  onClick,
+  onPointerDown,
+}: CheckboxProps) {
+  const active = checked || indeterminate
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={indeterminate ? 'mixed' : checked}
+      aria-label={ariaLabel || (typeof label === 'string' ? label : undefined)}
+      disabled={disabled}
+      onPointerDown={onPointerDown}
+      onClick={event => {
+        onClick?.(event)
+        if (!event.defaultPrevented) onChange(!checked)
+      }}
+      className={clsx(
+        'inline-flex min-w-0 items-center gap-1.5 text-sm text-[var(--color-text-secondary)] transition-colors',
+        'focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] focus-visible:ring-offset-2',
+        'disabled:cursor-not-allowed disabled:opacity-50',
+        className,
+      )}
+    >
+      <span
+        aria-hidden="true"
+        className={clsx(
+          'flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors',
+          active
+            ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-white'
+            : 'border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-transparent',
+        )}
+      >
+        {indeterminate ? <Minus className="h-3 w-3" strokeWidth={2.5} /> : <Check className="h-3 w-3" strokeWidth={2.5} />}
+      </span>
+      {label ? <span className="min-w-0">{label}</span> : null}
     </button>
   )
 }

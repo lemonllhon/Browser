@@ -74,7 +74,7 @@ import {
   Workflow,
   X,
 } from 'lucide-react'
-import {Badge, Button, ConfirmModal, FormItem, Input, Modal, Select, Textarea, toast} from '../../../shared/components'
+import {Badge, Button, Checkbox, ConfirmModal, FormItem, Input, Modal, Select, Textarea, toast} from '../../../shared/components'
 import {
   cancelRpaDesignerRun,
   chooseRpaDesignerExportDirectory,
@@ -344,6 +344,12 @@ type WorkflowDefinition = {
   edges: WorkflowEdge[]
   variables: Record<string, string>
   settings: Record<string, string>
+}
+
+type WorkflowNodeClipboard = {
+  nodes: WorkflowNode[]
+  edges: WorkflowEdge[]
+  pasteCount: number
 }
 
 type StorageVariableRow = {
@@ -1754,7 +1760,7 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
       title: '关闭标签页/窗口/实例',
       description: '选择“当前运行实例”时，该节点会关闭本次工作流实际绑定的浏览器实例并立即结束工作流；其后连线的节点不会执行。',
       fields: [
-        { key: 'closeType', label: '关闭类型', kind: 'select', options: [{ value: 'tab', label: '标签页' }, { value: 'window', label: '浏览器窗口' }, { value: 'instance', label: '当前运行实例（终止工作流）' }], hint: '关闭实例不允许选择其他实例，只会关闭当前工作流实际绑定的实例。' },
+        { key: 'closeType', label: '关闭类型', kind: 'select', options: [{ value: 'tab', label: '标签页' }, { value: 'window', label: '浏览器窗口' }, { value: 'instance', label: '当前运行实例（终止工作流）' }] },
         { key: 'closeTarget', label: '关闭目标', kind: 'select', options: [{ value: 'active-tab', label: '当前活动标签页' }, { value: 'last-detail-target', label: '上次详情标签页' }, { value: 'url-match', label: '按 URL 匹配' }], visible: configFieldVisibleEquals('closeType', 'tab') },
         { key: 'activeTab', label: '关闭活动标签页', kind: 'boolean', visible: configFieldsAll(configFieldVisibleEquals('closeType', 'tab'), configFieldVisibleEmptyOrEquals('closeTarget', 'active-tab')) },
         { key: 'url', label: 'Match pattern', kind: 'text', placeholder: 'http://example.com/*', visible: configFieldsAll(configFieldVisibleEquals('closeType', 'tab'), configFieldVisibleEquals('closeTarget', 'url-match')) },
@@ -6791,6 +6797,7 @@ function DesignerCanvas({
   const panStateRef = useRef<CanvasPanState | null>(null)
   const selectionStateRef = useRef<CanvasSelectionState | null>(null)
   const canvasOffsetRef = useRef({ offsetX: 0, offsetY: 0 })
+  const nodeClipboardRef = useRef<WorkflowNodeClipboard | null>(null)
   const suppressSelectedNodeSyncRef = useRef(false)
   const suppressCanvasClickClearRef = useRef(false)
   const [connectDrag, setConnectDrag] = useState<ConnectDragState | null>(null)
@@ -7062,6 +7069,67 @@ function DesignerCanvas({
     if (editingNodeId && nodeIds.has(editingNodeId)) setEditingNodeId('')
     setSelectedNodeIds(new Set())
     setSelectedEdgeId('')
+  }
+
+  function copySelectedNodes(): boolean {
+    const nodeIds = new Set(selectedNodeIds)
+    if (nodeIds.size === 0 && selectedNodeId) nodeIds.add(selectedNodeId)
+    if (nodeIds.size === 0) return false
+
+    const nodes = definition.nodes.filter(node => nodeIds.has(node.id))
+    if (nodes.length === 0) return false
+    const edges = definition.edges.filter(edge => nodeIds.has(edge.source) && nodeIds.has(edge.target))
+    nodeClipboardRef.current = {
+      nodes: cloneConfig(nodes),
+      edges: cloneConfig(edges),
+      pasteCount: 0,
+    }
+    toast.success(`已复制 ${nodes.length} 个节点`)
+    return true
+  }
+
+  function pasteCopiedNodes(): boolean {
+    const clipboard = nodeClipboardRef.current
+    if (!clipboard || clipboard.nodes.length === 0) return false
+
+    const pasteCount = clipboard.pasteCount + 1
+    const offset = pasteCount * 32
+    const nodeIdMap = new Map<string, string>()
+    clipboard.nodes.forEach(node => nodeIdMap.set(node.id, makeNodeID(node.type)))
+    const pastedNodes = clipboard.nodes.map(node => ({
+      ...cloneConfig(node),
+      id: nodeIdMap.get(node.id) || makeNodeID(node.type),
+      x: node.x + offset,
+      y: node.y + offset,
+      config: cloneConfig(node.config),
+    }))
+    const pastedEdges = clipboard.edges.flatMap(edge => {
+      const source = nodeIdMap.get(edge.source)
+      const target = nodeIdMap.get(edge.target)
+      if (!source || !target) return []
+      return [{
+        ...cloneConfig(edge),
+        id: `${makeShortID('edge-copy')}-${source}-${target}`,
+        source,
+        target,
+      }]
+    })
+    const pastedNodeIds = new Set(pastedNodes.map(node => node.id))
+
+    onCanvasInteraction()
+    onDefinitionChange(current => ({
+      ...current,
+      nodes: [...current.nodes, ...pastedNodes],
+      edges: [...current.edges, ...pastedEdges],
+    }))
+    nodeClipboardRef.current = { ...clipboard, pasteCount }
+    suppressSelectedNodeSyncRef.current = pastedNodeIds.size > 1
+    setSelectedNodeIds(pastedNodeIds)
+    onSelectNode(pastedNodes[0]?.id || '')
+    setSelectedEdgeId('')
+    canvasRef.current?.focus({ preventScroll: true })
+    toast.success(`已粘贴 ${pastedNodes.length} 个节点`)
+    return true
   }
 
   useEffect(() => {
@@ -7383,6 +7451,7 @@ function DesignerCanvas({
   function handleNodePointerDown(event: ReactPointerEvent<HTMLDivElement>, node: WorkflowNode) {
     if (event.button !== 0) return
     onCanvasInteraction()
+    event.currentTarget.focus({ preventScroll: true })
     setSelectedEdgeId('')
     const dragNodeIds = selectedNodeIds.has(node.id) && selectedNodeIds.size > 1
       ? selectedNodeIds
@@ -7446,7 +7515,20 @@ function DesignerCanvas({
     if (target instanceof Element && target.closest('input, textarea, select, [contenteditable="true"]')) return
 
     const key = event.key.toLowerCase()
-    if ((event.ctrlKey || event.metaKey) && key === 'z') {
+    const commandKey = event.ctrlKey || event.metaKey
+    if (commandKey && !event.altKey && !event.shiftKey && key === 'c') {
+      if (!copySelectedNodes()) return
+      event.preventDefault()
+      event.stopPropagation()
+      return
+    }
+    if (commandKey && !event.altKey && !event.shiftKey && key === 'v') {
+      if (!pasteCopiedNodes()) return
+      event.preventDefault()
+      event.stopPropagation()
+      return
+    }
+    if (commandKey && key === 'z') {
       event.preventDefault()
       event.stopPropagation()
       if (event.shiftKey) {
@@ -7456,7 +7538,7 @@ function DesignerCanvas({
       }
       return
     }
-    if ((event.ctrlKey || event.metaKey) && key === 'y') {
+    if (commandKey && key === 'y') {
       event.preventDefault()
       event.stopPropagation()
       onRedo()
@@ -8235,7 +8317,7 @@ function NodeEditModal({
         </>
       }
     >
-      <div className="space-y-4">
+      <div data-rpa-node-editor className="space-y-4">
         <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3 py-2">
           <div className="text-xs text-[var(--color-text-muted)]">节点类型 ID</div>
           <div className="mt-1 font-mono text-xs text-[var(--color-text-primary)]">{node.type}</div>
@@ -8264,7 +8346,7 @@ function NodeEditModal({
         {node.type === 'trigger' ? (
           <TriggerBlockEditor node={node} onUpdateConfig={(key, value) => onUpdateConfig(node.id, key, value)} />
         ) : null}
-        <div className="grid gap-3 md:grid-cols-2">
+        <div className="grid items-end gap-3 md:grid-cols-2">
           <ConfigFields node={node} definition={definition} skipKeys={skippedConfigKeys} onChange={(key, value) => onUpdateConfig(node.id, key, value)} />
         </div>
         {node.type === 'email' && (() => {
@@ -8320,7 +8402,7 @@ function EdgeEditModal({
       <div className="space-y-4">
         <section className="rounded-lg border border-[var(--color-border-muted)] p-3">
           <div className="mb-3 text-sm font-semibold text-[var(--color-text-primary)]">重连</div>
-          <div className="grid gap-3 md:grid-cols-2">
+          <div className="grid items-end gap-3 md:grid-cols-2">
             <FormItem label="起点节点">
               <Select
                 value={edge.source}
@@ -8340,7 +8422,7 @@ function EdgeEditModal({
 
         <section className="rounded-lg border border-[var(--color-border-muted)] p-3">
           <div className="mb-3 text-sm font-semibold text-[var(--color-text-primary)]">边属性</div>
-          <div className="grid gap-3 md:grid-cols-2">
+          <div className="grid items-end gap-3 md:grid-cols-2">
             <FormItem label="连线标签">
               <Input value={edge.label || ''} placeholder="例如 success / false / retry" onChange={event => onUpdate(edge.id, { label: event.target.value })} />
             </FormItem>
@@ -8532,7 +8614,7 @@ function TriggerBlockEditor({
             </div>
           ) : parameters.map((parameter, index) => (
             <div key={`${parameter.name}-${index}`} className="rounded-lg border border-[var(--color-border-muted)] p-3">
-              <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_150px_minmax(0,1fr)]">
+              <div className="grid items-end gap-3 md:grid-cols-[minmax(0,1fr)_150px_minmax(0,1fr)]">
                 <FormItem label="名称">
                   <Input value={parameter.name} onChange={event => updateParameter(index, { name: event.target.value.replace(/\s/g, '_') })} />
                 </FormItem>
@@ -8547,7 +8629,7 @@ function TriggerBlockEditor({
                   <Input value={parameter.placeholder} onChange={event => updateParameter(index, { placeholder: event.target.value })} />
                 </FormItem>
               </div>
-              <div className="mt-3 grid gap-3 md:grid-cols-[minmax(0,1fr)_130px]">
+              <div className="mt-3 grid items-end gap-3 md:grid-cols-[minmax(0,1fr)_130px]">
                 <FormItem label="默认值">
                   {parameter.type === 'checkbox' ? (
                     <Select
@@ -8571,12 +8653,12 @@ function TriggerBlockEditor({
                   />
                 </FormItem>
               </div>
-              <div className="mt-3 grid gap-3 md:grid-cols-[minmax(0,1fr)_90px]">
+              <div className="mt-3 grid items-end gap-3 md:grid-cols-[minmax(0,1fr)_90px]">
                 <FormItem label="说明">
                   <Textarea value={parameter.description} rows={2} onChange={event => updateParameter(index, { description: event.target.value })} />
                 </FormItem>
                 <div className="flex items-end">
-                  <Button size="sm" variant="ghost" className="mb-1 text-red-500 hover:text-red-600" onClick={() => deleteParameter(index)}>
+                  <Button size="sm" variant="ghost" className="h-9 text-red-500 hover:text-red-600" onClick={() => deleteParameter(index)}>
                     <Trash2 className="h-3.5 w-3.5" />
                     删除
                   </Button>
@@ -8602,7 +8684,7 @@ function WorkflowTriggerForm({
   if (trigger.type === 'interval') {
     const fixedDelay = configToBool(data.fixedDelay)
     return (
-      <div className="grid gap-3 md:grid-cols-3">
+      <div className="grid items-end gap-3 md:grid-cols-3">
         <FormItem label="间隔秒数">
           <Input type="number" min={1} max={360} value={configToText(data.interval || 60)} onChange={event => onChange({ interval: clamp(Number(event.target.value || 1), 1, 360) })} />
         </FormItem>
@@ -8656,7 +8738,7 @@ function WorkflowTriggerForm({
 
   if (trigger.type === 'date') {
     return (
-      <div className="grid gap-3 md:grid-cols-2">
+      <div className="grid items-end gap-3 md:grid-cols-2">
         <FormItem label="日期">
           <Input type="date" value={configToText(data.date)} onChange={event => onChange({ date: event.target.value })} />
         </FormItem>
@@ -8697,7 +8779,7 @@ function WorkflowTriggerForm({
         <FormItem label="网址">
           <Input value={configToText(data.url)} onChange={event => onChange({ url: event.target.value })} />
         </FormItem>
-        <div className="grid gap-3 md:grid-cols-2">
+        <div className="grid items-end gap-3 md:grid-cols-2">
           <FormItem label="使用正则">
             <Select
               value={configToBool(data.isUrlRegex) ? 'true' : 'false'}
@@ -8719,7 +8801,7 @@ function WorkflowTriggerForm({
 
   if (trigger.type === 'keyboard-shortcut') {
     return (
-      <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_180px]">
+      <div className="grid items-end gap-3 md:grid-cols-[minmax(0,1fr)_180px]">
         <FormItem label="快捷键">
           <Input value={configToText(data.shortcut)} placeholder="Ctrl+Shift+K" onChange={event => onChange({ shortcut: event.target.value })} />
         </FormItem>
@@ -8799,7 +8881,7 @@ function WorkflowParametersField({
         </div>
       ) : parameters.map((parameter, index) => (
         <div key={`${parameter.name}-${index}`} className="rounded-lg border border-[var(--color-border-muted)] p-3">
-          <div className="grid gap-2 md:grid-cols-[minmax(0,1fr)_140px]">
+          <div className="grid items-center gap-2 md:grid-cols-[minmax(0,1fr)_140px]">
             <Input value={parameter.name} placeholder="参数名称" onChange={event => updateParameter(index, { name: event.target.value.replace(/\s/g, '_') })} />
             <Select
               value={parameter.type}
@@ -8807,7 +8889,7 @@ function WorkflowParametersField({
               options={workflowParameterTypes.map(item => ({ value: item.value, label: item.label }))}
             />
           </div>
-          <div className="mt-2 grid gap-2 md:grid-cols-2">
+          <div className="mt-2 grid items-center gap-2 md:grid-cols-2">
             <Input value={parameter.placeholder} placeholder="占位提示" onChange={event => updateParameter(index, { placeholder: event.target.value })} />
             {parameter.type === 'checkbox' ? (
               <Select
@@ -8827,7 +8909,7 @@ function WorkflowParametersField({
               />
             )}
           </div>
-          <div className="mt-2 grid gap-2 md:grid-cols-[minmax(0,1fr)_110px_80px]">
+          <div className="mt-2 grid items-end gap-2 md:grid-cols-[minmax(0,1fr)_110px_80px]">
             <Textarea value={parameter.description} rows={2} placeholder="说明" onChange={event => updateParameter(index, { description: event.target.value })} />
             <Select
               value={configToBool(parameter.data?.required) ? 'true' : 'false'}
@@ -8837,7 +8919,7 @@ function WorkflowParametersField({
                 { value: 'true', label: '必填' },
               ]}
             />
-            <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => deleteParameter(index)}>
+            <Button size="sm" variant="ghost" className="h-9 text-red-500 hover:text-red-600" onClick={() => deleteParameter(index)}>
               <Trash2 className="h-3.5 w-3.5" />
               删除
             </Button>
@@ -8937,7 +9019,7 @@ function NodeConfigPanel({
   }
 
   return (
-    <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] p-3">
+    <div data-rpa-node-editor className="space-y-3 rounded-lg border border-[var(--color-border-muted)] p-3">
       <div>
         <div className="text-sm font-semibold text-[var(--color-text-primary)]">工作流设置</div>
         <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">名称、备注和节点配置会保存到 SQLite。</div>
@@ -9130,7 +9212,7 @@ function ConfigFieldSectionView({
         <div className="text-sm font-semibold text-[var(--color-text-primary)]">{displayText(section.title)}</div>
         {section.description ? <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{displayText(section.description)}</div> : null}
       </div>
-      <div className="grid gap-3 md:grid-cols-2">
+      <div className="grid items-end gap-3 md:grid-cols-2">
         {section.fields.map(field => (
           <ConfigFieldView
             key={field.key}
@@ -9281,7 +9363,7 @@ function renderConfigControl({
     const options = field.options || emailOutlookAddressModeOptions
     const selected = configToText(value || options[0]?.value || 'account-email')
     return (
-      <div className="grid gap-2 sm:grid-cols-2">
+      <div className="grid items-stretch gap-2 sm:grid-cols-2">
         {options.map(option => (
           <button
             key={option.value}
@@ -9340,7 +9422,7 @@ function renderConfigControl({
   if (kind === 'folder-path') {
     const pathText = configToText(value)
     return (
-      <div className="grid gap-2 md:grid-cols-[minmax(0,1fr)_116px_72px]">
+      <div className="grid items-center gap-2 md:grid-cols-[minmax(0,1fr)_116px_72px]">
         <Input
           value={pathText}
           placeholder={field.placeholder ? displayText(field.placeholder) : undefined}
@@ -9623,7 +9705,7 @@ function RandomGeneratorOutputsField({
               删除
             </Button>
           </div>
-          <div className="grid gap-3 md:grid-cols-2">
+          <div className="grid items-end gap-3 md:grid-cols-2">
             <FormItem label="输出变量名" required hint="后续节点使用 {{variables.变量名}}">
               <Input value={configToText(row.variableName)} placeholder="例如 username" onChange={event => updateRow(index, 'variableName', event.target.value)} />
             </FormItem>
@@ -9653,7 +9735,7 @@ function RandomGeneratorOutputRules({
 }) {
   const generatorType = configToText(row.generatorType || 'random-words')
   const additionalContentFields = (
-    <div className="mt-3 grid min-w-0 gap-3 border-t border-[var(--color-border-muted)] pt-3 md:col-span-2 md:grid-cols-[minmax(0,1fr)_minmax(180px,1fr)]">
+    <div className="mt-3 grid min-w-0 items-end gap-3 border-t border-[var(--color-border-muted)] pt-3 md:col-span-2 md:grid-cols-[minmax(0,1fr)_minmax(180px,1fr)]">
       <div className="md:col-span-2 text-xs text-[var(--color-text-muted)]">固定内容会拼接到随机结果，可选择放在开头或结尾。</div>
       <FormItem label="附加内容" className="min-w-0">
         <Input value={configToText(row.additionalContent)} placeholder="例如 xxx" onChange={event => onChange('additionalContent', event.target.value)} />
@@ -9676,7 +9758,7 @@ function RandomGeneratorOutputRules({
 
   if (generatorType === 'random-date') {
     return (
-      <div className="grid gap-3 md:grid-cols-2">
+      <div className="grid items-end gap-3 md:grid-cols-2">
         <FormItem label="开始日期" required hint="包含当天">
           <Input type="date" value={configToText(row.dateStart || '2020-01-01')} onChange={event => onChange('dateStart', event.target.value)} />
         </FormItem>
@@ -9696,7 +9778,7 @@ function RandomGeneratorOutputRules({
 
   if (generatorType === 'random-number') {
     return (
-      <div className="grid gap-3 md:grid-cols-2">
+      <div className="grid items-end gap-3 md:grid-cols-2">
         <FormItem label="最小值" required>
           <Input type="number" step="any" value={configToText(row.numberMin === undefined ? 0 : row.numberMin)} onChange={event => onChange('numberMin', Number(event.target.value))} />
         </FormItem>
@@ -9713,7 +9795,7 @@ function RandomGeneratorOutputRules({
 
   if (generatorType === 'password-phrase') {
     return (
-      <div className="grid gap-3 md:grid-cols-2">
+      <div className="grid items-end gap-3 md:grid-cols-2">
         {numberField('wordCount', '单词个数', 3, 20)}
         <FormItem label="单词分隔符">
           <Input value={configToText(row.wordSeparator)} placeholder="-" onChange={event => onChange('wordSeparator', event.target.value)} />
@@ -9728,7 +9810,7 @@ function RandomGeneratorOutputRules({
 
   if (generatorType === 'password') {
     return (
-      <div className="grid gap-3 md:grid-cols-2">
+      <div className="grid items-end gap-3 md:grid-cols-2">
         {numberField('length', '密码长度', 5, 128)}
         {booleanField('includeUppercase', '包含大写字母 A-Z')}
         {booleanField('includeLowercase', '包含小写字母 a-z')}
@@ -9748,7 +9830,7 @@ function RandomGeneratorOutputRules({
   }
 
   return (
-    <div className="grid gap-3 md:grid-cols-2">
+    <div className="grid items-end gap-3 md:grid-cols-2">
       {booleanField('capitalizeWords', '首字母大写')}
       {booleanField('includeNumbers', '包含数字')}
       {configToBool(row.includeNumbers) ? numberField('wordNumberLength', '数字长度', 1, 8) : null}
@@ -9797,7 +9879,7 @@ function MultiClickStepsField({
               删除
             </Button>
           </div>
-          <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_150px_150px]">
+          <div className="grid items-end gap-3 md:grid-cols-[minmax(0,1fr)_150px_150px]">
             <FormItem label="选择器" required hint="支持 CSS Selector / XPath">
               <Input value={configToText(row.selector)} placeholder="例如 .delete-button" onChange={event => updateRow(index, 'selector', event.target.value)} />
             </FormItem>
@@ -9808,7 +9890,7 @@ function MultiClickStepsField({
               <Input type="number" min={0} max={600000} value={configToText(row.delayMs)} onChange={event => updateRow(index, 'delayMs', Math.max(0, Number(event.target.value) || 0))} />
             </FormItem>
           </div>
-          <div className="mt-3 grid gap-3 md:grid-cols-2">
+          <div className="mt-3 grid items-end gap-3 md:grid-cols-2">
             <FormItem label="等待元素出现">
               <Select value={configToBool(row.waitForSelector) ? 'true' : 'false'} onChange={event => updateRow(index, 'waitForSelector', event.target.value === 'true')} options={booleanOptions} />
             </FormItem>
@@ -9873,7 +9955,7 @@ function FormControlListField({
                 删除
               </Button>
             </div>
-            <div className="grid gap-3 md:grid-cols-2">
+            <div className="grid items-end gap-3 md:grid-cols-2">
               <FormItem label="控件名称">
                 <Input value={configToText(row.label)} placeholder="例如 First name" onChange={event => updateRow(index, 'label', event.target.value)} />
               </FormItem>
@@ -9881,7 +9963,7 @@ function FormControlListField({
                 <Select value={type} onChange={event => updateRow(index, 'type', event.target.value)} options={formControlTypeOptions} />
               </FormItem>
             </div>
-            <div className="mt-3 grid gap-3 md:grid-cols-[minmax(0,1fr)_130px]">
+            <div className="mt-3 grid items-end gap-3 md:grid-cols-[minmax(0,1fr)_130px]">
               <FormItem label="选择器" required hint="列表拾取会自动写入；也可以手动调整为更稳定的 CSS/XPath。">
                 <Input value={configToText(row.selector)} placeholder="CSS Selector" onChange={event => updateRow(index, 'selector', event.target.value)} />
               </FormItem>
@@ -9889,7 +9971,7 @@ function FormControlListField({
                 <Select value={selectorCandidateKind(configToText(row.findBy))} onChange={event => updateRow(index, 'findBy', event.target.value)} options={selectorFindOptions} />
               </FormItem>
             </div>
-            <div className="mt-3 grid gap-3 md:grid-cols-2">
+            <div className="mt-3 grid items-end gap-3 md:grid-cols-2">
               <FormItem label="输入值来源">
                 <Select value={source} onChange={event => updateRow(index, 'valueSource', event.target.value)} options={formValueSourceOptions} />
               </FormItem>
@@ -9898,7 +9980,7 @@ function FormControlListField({
               </FormItem>
             </div>
             {type === 'checkbox' || type === 'radio' ? (
-              <div className="mt-3 grid gap-3 md:grid-cols-2">
+              <div className="mt-3 grid items-end gap-3 md:grid-cols-2">
                 <FormItem label="目标状态">
                   <Select value={configToBool(row.selected) ? 'true' : 'false'} onChange={event => updateRow(index, 'selected', event.target.value === 'true')} options={booleanOptions} />
                 </FormItem>
@@ -9934,7 +10016,7 @@ function FormControlListField({
                   </FormItem>
                 )}
                 {type === 'select' ? (
-                  <div className="grid gap-3 md:grid-cols-2">
+                  <div className="grid items-end gap-3 md:grid-cols-2">
                     <FormItem label="下拉选择方式">
                       <Select value={normalizeFormSelectOptionBy(row.selectOptionBy)} onChange={event => updateRow(index, 'selectOptionBy', normalizeFormSelectOptionBy(event.target.value))} options={[
                         { value: 'value', label: '按 value' },
@@ -9951,7 +10033,7 @@ function FormControlListField({
                     ) : null}
                   </div>
                 ) : null}
-                <div className="grid gap-3 md:grid-cols-2">
+                <div className="grid items-end gap-3 md:grid-cols-2">
                   <FormItem label="输入前清空">
                     <Select value={configToBool(row.clearValue) ? 'true' : 'false'} onChange={event => updateRow(index, 'clearValue', event.target.value === 'true')} options={booleanOptions} />
                   </FormItem>
@@ -10006,9 +10088,9 @@ function StringListField({
           暂无条目
         </div>
       ) : items.map((item, index) => (
-        <div key={`${item}-${index}`} className="grid gap-2 md:grid-cols-[minmax(0,1fr)_72px]">
+        <div key={`${item}-${index}`} className="grid items-center gap-2 md:grid-cols-[minmax(0,1fr)_72px]">
           <Input value={item} placeholder={placeholder ? displayText(placeholder) : undefined} onChange={event => updateItem(index, event.target.value)} />
-          <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => deleteItem(index)}>
+          <Button size="sm" variant="ghost" className="h-9 text-red-500 hover:text-red-600" onClick={() => deleteItem(index)}>
             <Trash2 className="h-3.5 w-3.5" />
             删除
           </Button>
@@ -10073,14 +10155,14 @@ function ExportFieldMappingsField({
         </div>
       ) : (
         <div className="divide-y divide-[var(--color-border-muted)] rounded-lg border border-[var(--color-border-muted)]">
-          <div className="hidden gap-2 px-3 py-2 text-[11px] font-medium text-[var(--color-text-muted)] lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_96px_72px]">
+          <div className="hidden items-center gap-2 px-3 py-2 text-[11px] font-medium text-[var(--color-text-muted)] lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_96px_72px]">
             <div>原字段</div>
             <div>导出字段名</div>
             <div>是否导出</div>
             <div>操作</div>
           </div>
           {rows.map((row, index) => (
-            <div key={row.id} className="grid gap-2 px-3 py-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_96px_72px]">
+            <div key={row.id} className="grid items-end gap-2 px-3 py-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_96px_72px]">
               <FormItem label={`原字段 ${index + 1}`}>
                 <Input value={row.source} placeholder="shopName / price" onChange={event => updateRow(row.id, { source: event.target.value })} />
               </FormItem>
@@ -10090,7 +10172,7 @@ function ExportFieldMappingsField({
               <FormItem label="导出">
                 <Select value={row.enabled ? 'true' : 'false'} options={booleanOptions} onChange={event => updateRow(row.id, { enabled: event.target.value === 'true' })} />
               </FormItem>
-              <Button size="sm" variant="ghost" className="self-end text-red-500 hover:text-red-600" onClick={() => deleteRow(row.id)}>
+              <Button size="sm" variant="ghost" className="h-9 self-end text-red-500 hover:text-red-600" onClick={() => deleteRow(row.id)}>
                 <Trash2 className="h-3.5 w-3.5" />
                 删除
               </Button>
@@ -10336,7 +10418,7 @@ function ObjectListField({
         </div>
       ) : rows.map((row, index) => (
         <div key={index} className="rounded-lg border border-[var(--color-border-muted)] p-2">
-          <div className="grid gap-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_72px]">
+          <div className="grid items-start gap-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_72px]">
             {fields.map(field => (
               <ObjectListCell
                 key={field.key}
@@ -10346,7 +10428,7 @@ function ObjectListField({
                 onChange={nextValue => updateRow(index, field.key, nextValue)}
               />
             ))}
-            <Button size="sm" variant="ghost" className="self-end text-red-500 hover:text-red-600" onClick={() => deleteRow(index)}>
+            <Button size="sm" variant="ghost" className="mt-6 h-9 self-start text-red-500 hover:text-red-600" onClick={() => deleteRow(index)}>
               <Trash2 className="h-3.5 w-3.5" />
               删除
             </Button>
@@ -10630,9 +10712,9 @@ function FileListField({
           暂无文件路径
         </div>
       ) : items.map((item, index) => (
-        <div key={`${item}-${index}`} className="grid gap-2 md:grid-cols-[minmax(0,1fr)_72px]">
+        <div key={`${item}-${index}`} className="grid items-center gap-2 md:grid-cols-[minmax(0,1fr)_72px]">
           <Input value={item} placeholder={placeholder ? displayText(placeholder) : 'C:\\\\path\\\\file.txt'} onChange={event => updateItem(index, event.target.value)} />
-          <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => deleteItem(index)}>
+          <Button size="sm" variant="ghost" className="h-9 text-red-500 hover:text-red-600" onClick={() => deleteItem(index)}>
             <Trash2 className="h-3.5 w-3.5" />
             删除
           </Button>
@@ -10959,7 +11041,7 @@ function DynamicCaptureConfigField({
           </div>
           <Badge variant="info">{actionGroups.length} 组 / {captureFields.length} 字段</Badge>
         </div>
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
+        <div className="grid items-end gap-3 md:grid-cols-2 xl:grid-cols-5">
           <FormItem label="点击后等待毫秒">
             <Input type="number" min={0} value={configToText(config.waitAfterActionMs ?? 500)} onChange={event => patchNumber('waitAfterActionMs', event.target.value)} />
           </FormItem>
@@ -10977,7 +11059,7 @@ function DynamicCaptureConfigField({
           </FormItem>
         </div>
         {waitNeedsSelector ? (
-          <div className="mt-3 grid gap-3 md:grid-cols-[140px_minmax(0,1fr)_minmax(160px,220px)]">
+          <div className="mt-3 grid items-end gap-3 md:grid-cols-[140px_minmax(0,1fr)_minmax(160px,220px)]">
             <FormItem label="变化查找方式">
               <Select value={configToText(config.waitForChangeFindBy || 'cssSelector')} options={selectorFindOptions} onChange={event => patchConfig({ waitForChangeFindBy: event.target.value })} />
             </FormItem>
@@ -11038,7 +11120,7 @@ function DynamicCaptureConfigField({
                 删除
               </Button>
             </div>
-            <div className="grid gap-3 md:grid-cols-[92px_minmax(0,1fr)_minmax(0,1fr)]">
+            <div className="grid items-end gap-3 md:grid-cols-[92px_minmax(0,1fr)_minmax(0,1fr)]">
               <FormItem label="状态">
                 <Select value={group.enabled === false ? 'false' : 'true'} options={booleanOptions} onChange={event => patchActionGroup(index, { enabled: event.target.value === 'true' })} />
               </FormItem>
@@ -11049,7 +11131,7 @@ function DynamicCaptureConfigField({
                 <Input value={configToText(group.key || group.dataColumn)} placeholder="color / size" onChange={event => patchActionGroup(index, { key: event.target.value })} />
               </FormItem>
             </div>
-            <div className="mt-3 grid gap-3 md:grid-cols-[140px_minmax(0,1fr)]">
+            <div className="mt-3 grid items-end gap-3 md:grid-cols-[140px_minmax(0,1fr)]">
               <FormItem label="组查找方式">
                 <Select value={configToText(group.groupFindBy || group.findBy || 'cssSelector')} options={selectorFindOptions} onChange={event => patchActionGroup(index, { groupFindBy: event.target.value })} />
               </FormItem>
@@ -11072,7 +11154,7 @@ function DynamicCaptureConfigField({
                 <Input value={configToText(group.disabledTextPattern)} placeholder="售罄|缺货|无货|sold\\s*out" onChange={event => patchActionGroup(index, { disabledTextPattern: event.target.value })} />
               </FormItem>
             </div>
-            <div className="mt-3 grid gap-3 md:grid-cols-3">
+            <div className="mt-3 grid items-end gap-3 md:grid-cols-3">
               <FormItem label="包含隐藏选项">
                 <Select value={configToBool(group.includeHidden) ? 'true' : 'false'} options={booleanOptions} onChange={event => patchActionGroup(index, { includeHidden: event.target.value === 'true' })} />
               </FormItem>
@@ -11131,7 +11213,7 @@ function DynamicCaptureConfigField({
                   删除
                 </Button>
               </div>
-              <div className="grid gap-3 md:grid-cols-[92px_minmax(0,1fr)_140px]">
+              <div className="grid items-end gap-3 md:grid-cols-[92px_minmax(0,1fr)_140px]">
                 <FormItem label="状态">
                   <Select value={field.enabled === false ? 'false' : 'true'} options={booleanOptions} onChange={event => patchCaptureField(index, { enabled: event.target.value === 'true' })} />
                 </FormItem>
@@ -11142,7 +11224,7 @@ function DynamicCaptureConfigField({
                   <Select value={source} options={dynamicCaptureFieldSourceOptions} onChange={event => patchCaptureField(index, { source: event.target.value })} />
                 </FormItem>
               </div>
-              <div className="mt-3 grid gap-3 md:grid-cols-[140px_minmax(0,1fr)]">
+              <div className="mt-3 grid items-end gap-3 md:grid-cols-[140px_minmax(0,1fr)]">
                 <FormItem label="查找方式">
                   <Select value={configToText(field.findBy || 'cssSelector')} options={selectorFindOptions} onChange={event => patchCaptureField(index, { findBy: event.target.value })} />
                 </FormItem>
@@ -11160,7 +11242,7 @@ function DynamicCaptureConfigField({
               </FormItem>
               {attributeLike ? (
                 <div className="mt-3 space-y-3 rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
-                  <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+                  <div className="grid items-end gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
                     <FormItem label="下级 CSS 选择器">
                       <Input value={configToText(field.attributeChildSelector || field.childSelector)} placeholder="例如 a、img、nobr a:nth-of-type(1)，可留空" onChange={event => patchCaptureField(index, { attributeChildSelector: event.target.value })} />
                     </FormItem>
@@ -11195,7 +11277,7 @@ function DynamicCaptureConfigField({
                   </FormItem>
                 </div>
               ) : null}
-              <div className="mt-3 grid gap-3 md:grid-cols-2">
+              <div className="mt-3 grid items-end gap-3 md:grid-cols-2">
                 <FormItem label="匹配多个">
                   <Select value={configToBool(field.multiple || field.elementMultiple) ? 'true' : 'false'} options={booleanOptions} onChange={event => patchCaptureField(index, { multiple: event.target.value === 'true', elementMultiple: event.target.value === 'true' })} />
                 </FormItem>
@@ -11280,7 +11362,7 @@ function DynamicCapturePreviewPanel({
           </Button>
         </div>
       </div>
-      <div className="grid gap-2 md:grid-cols-4">
+      <div className="grid items-stretch gap-2 md:grid-cols-4">
         <SelectorInfoTile label="规格组" value={`${preview.groups.length}`} />
         <SelectorInfoTile label="执行组合" value={combinationText} />
         <SelectorInfoTile label="最大组合数" value={`${preview.maxCombinations}`} />
@@ -11312,7 +11394,7 @@ function DynamicCapturePreviewPanel({
               </div>
               <div className="mt-2 space-y-1">
                 {source.selectors.length > 0 ? source.selectors.map(selector => (
-                  <div key={`${source.name}-${selector.kind}-${selector.index}-${selector.selector}`} className="grid gap-2 text-[11px] md:grid-cols-[74px_minmax(0,1fr)]">
+                  <div key={`${source.name}-${selector.kind}-${selector.index}-${selector.selector}`} className="grid items-center gap-2 text-[11px] md:grid-cols-[74px_minmax(0,1fr)]">
                     <span className="text-[var(--color-text-muted)]">{selector.label}</span>
                     <code className="truncate rounded bg-[var(--color-bg-muted)] px-1.5 py-0.5 text-[var(--color-text-secondary)]" title={selector.selector}>{selector.selector}</code>
                   </div>
@@ -11383,7 +11465,7 @@ function DynamicCapturePageScanPanel({
       </div>
       {ok ? (
         <>
-          <div className="grid gap-2 md:grid-cols-4">
+          <div className="grid items-stretch gap-2 md:grid-cols-4">
             <SelectorInfoTile label="实测规格组" value={`${groups.length}`} />
             <SelectorInfoTile label="实测组合" value={estimatedCombinations > 0 ? `${estimatedCombinations}` : '待确认'} />
             <SelectorInfoTile label="采集字段" value={`${fields.length}`} />
@@ -11496,7 +11578,7 @@ function DynamicCaptureFieldScanRow({
       </div>
       <div className="mt-2 space-y-1">
         {selectors.map((selector, selectorIndex) => (
-          <div key={`${configToText(selector.selector)}-${selectorIndex}`} className="grid gap-2 text-[11px] md:grid-cols-[64px_52px_minmax(0,1fr)]">
+          <div key={`${configToText(selector.selector)}-${selectorIndex}`} className="grid items-center gap-2 text-[11px] md:grid-cols-[64px_52px_minmax(0,1fr)]">
             <span className="text-[var(--color-text-muted)]">{configToText(selector.label || selector.source || 'selector')}</span>
             <span className={numberFromUnknown(selector.count, 0) > 0 ? 'text-emerald-600 dark:text-emerald-300' : 'text-amber-600 dark:text-amber-200'}>{numberFromUnknown(selector.count, 0)} 命中</span>
             <code className="truncate rounded bg-[var(--color-bg-muted)] px-1.5 py-0.5 text-[var(--color-text-secondary)]" title={configToText(selector.selector)}>{configToText(selector.selector || ':scope')}</code>
@@ -11864,7 +11946,7 @@ function SelectorActionConfigField({
         <MousePointer2 className="h-3.5 w-3.5" />
         元素拾取/录制回填的执行建议
       </div>
-      <div className="grid gap-2 md:grid-cols-2">
+      <div className="grid items-end gap-2 md:grid-cols-2">
         <FormItem label="查找方式">
           <Select value={configToText(action.findBy || 'cssSelector')} onChange={event => patchAction({ findBy: event.target.value })} options={selectorFindOptions} />
         </FormItem>
@@ -11875,7 +11957,7 @@ function SelectorActionConfigField({
       <FormItem label="推荐选择器">
         <Textarea rows={2} value={configToText(action.recommendedSelector)} onChange={event => patchAction({ recommendedSelector: event.target.value })} />
       </FormItem>
-      <div className="grid gap-2 md:grid-cols-2">
+      <div className="grid items-end gap-2 md:grid-cols-2">
         <FormItem label="点击 X">
           <Input type="number" value={configToText(clickPoint.x)} onChange={event => patchClickPoint({ x: Number(event.target.value || 0) })} />
         </FormItem>
@@ -11931,7 +12013,7 @@ function InsertDataListField({
                 删除
               </Button>
             </div>
-            <div className="mt-2 grid gap-3 md:grid-cols-[130px_minmax(0,1fr)_120px]">
+            <div className="mt-2 grid items-start gap-3 md:grid-cols-[130px_minmax(0,1fr)_120px]">
               <FormItem label="写入目标">
                 <Select value={itemType || 'column'} onChange={event => updateRow(index, { type: event.target.value })} options={[{ value: 'column', label: '数据列' }, { value: 'variable', label: '变量' }]} />
               </FormItem>
@@ -11949,7 +12031,7 @@ function InsertDataListField({
               </FormItem>
             </div>
             {isFile ? (
-              <div className="mt-3 grid gap-3 md:grid-cols-[minmax(0,1fr)_160px]">
+              <div className="mt-3 grid items-end gap-3 md:grid-cols-[minmax(0,1fr)_160px]">
                 <FormItem label="文件路径 / URL / Data URL">
                   <Input value={configToText(row.filePath)} placeholder="C:\\data.csv / https://... / data:..." onChange={event => updateRow(index, { filePath: event.target.value })} />
                 </FormItem>
@@ -12015,7 +12097,7 @@ function DetailMergeConfigField({
         默认会合并当前点击对象、上次详情字段和上次 SKU。这里填写任意细化规则后，即使上方“追加到商品详情结果”为否，仍会按本规则执行；如需临时关闭，请把“启用细化合并”设为否。
       </div>
 
-      <div className="grid gap-3 md:grid-cols-3">
+      <div className="grid items-end gap-3 md:grid-cols-3">
         <FormItem label="启用细化合并">
           <Select
             value={enabled ? 'true' : 'false'}
@@ -12138,7 +12220,7 @@ function DetailMergeFieldList({
       ) : (
         <div className="divide-y divide-[var(--color-border-muted)]">
           {rows.map((row, index) => (
-            <div key={row.id} className="grid gap-2 px-3 py-3 lg:grid-cols-[180px_minmax(0,1fr)_74px]">
+            <div key={row.id} className="grid items-start gap-2 px-3 py-3 lg:grid-cols-[180px_minmax(0,1fr)_74px]">
               <FormItem label={`字段名 ${index + 1}`}>
                 <Input value={row.name} placeholder="shopName / price / itemId" onChange={event => updateRow(row.id, { name: event.target.value })} />
               </FormItem>
@@ -12151,7 +12233,7 @@ function DetailMergeFieldList({
                   />
                 </div>
               </FormItem>
-              <Button size="sm" variant="ghost" className="self-end text-red-500 hover:text-red-600" onClick={() => deleteRow(row.id)}>
+              <Button size="sm" variant="ghost" className="mt-6 h-9 self-start text-red-500 hover:text-red-600" onClick={() => deleteRow(row.id)}>
                 <Trash2 className="h-3.5 w-3.5" />
                 删除
               </Button>
@@ -12224,14 +12306,14 @@ function DataMappingListField({
         </div>
       ) : (
         <div className="divide-y divide-[var(--color-border-muted)] rounded-lg border border-[var(--color-border-muted)]">
-          <div className="hidden gap-2 px-3 py-2 text-[11px] font-medium text-[var(--color-text-muted)] lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1fr)_72px]">
+          <div className="hidden items-center gap-2 px-3 py-2 text-[11px] font-medium text-[var(--color-text-muted)] lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1fr)_72px]">
             <div>来源字段</div>
             <div>嵌套路径</div>
             <div>输出字段名</div>
             <div>操作</div>
           </div>
           {rows.map((row, index) => (
-            <div key={row.id} className="grid gap-2 px-3 py-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1fr)_72px]">
+            <div key={row.id} className="grid items-start gap-2 px-3 py-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1fr)_72px]">
               <FormItem label={`来源字段 ${index + 1}`}>
                 <ReferenceInputField
                   value={row.sourceName}
@@ -12266,7 +12348,7 @@ function DataMappingListField({
               <FormItem label="输出字段名">
                 <Input value={row.outputName} placeholder={row.sourceName || dataMappingLastPathSegment(row.sourcePath) || '输出字段'} onChange={event => updateRow(row.id, { outputName: event.target.value })} />
               </FormItem>
-              <Button size="sm" variant="ghost" className="self-end text-red-500 hover:text-red-600" onClick={() => deleteRow(row.id)}>
+              <Button size="sm" variant="ghost" className="mt-6 h-9 self-start text-red-500 hover:text-red-600" onClick={() => deleteRow(row.id)}>
                 <Trash2 className="h-3.5 w-3.5" />
                 删除
               </Button>
@@ -12324,8 +12406,8 @@ function ConditionBuilderField({
       {paths.map((path, pathIndex) => (
         <div key={path.id} className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           {scope === 'paths' ? (
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div className="grid min-w-0 flex-1 gap-2 md:grid-cols-[140px_minmax(0,1fr)]">
+            <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
+              <div className="grid min-w-0 flex-1 items-end gap-2 md:grid-cols-[140px_minmax(0,1fr)]">
                 <FormItem label="路径 ID">
                   <Input value={path.id} onChange={event => updatePath(pathIndex, { id: event.target.value || makeShortID('path') })} />
                 </FormItem>
@@ -12333,7 +12415,7 @@ function ConditionBuilderField({
                   <Input value={path.name} onChange={event => updatePath(pathIndex, { name: event.target.value })} />
                 </FormItem>
               </div>
-              <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => deletePath(pathIndex)}>
+              <Button size="sm" variant="ghost" className="h-9 text-red-500 hover:text-red-600" onClick={() => deletePath(pathIndex)}>
                 <Trash2 className="h-3.5 w-3.5" />
                 删除路径
               </Button>
@@ -12441,7 +12523,7 @@ function ConditionRuleEditor({
         </Button>
       </div>
       {rule.mode === 'compare' ? (
-        <div className="grid gap-3 md:grid-cols-[150px_minmax(0,1fr)]">
+        <div className="grid items-start gap-3 md:grid-cols-[150px_minmax(0,1fr)]">
           <FormItem label="左值来源">
             <Select value={rule.leftSource} onChange={event => onChange({ ...rule, leftSource: event.target.value })} options={conditionLeftSourceOptions} />
           </FormItem>
@@ -12459,7 +12541,7 @@ function ConditionRuleEditor({
         </div>
       ) : null}
       {rule.mode === 'element' ? (
-        <div className="grid gap-3 md:grid-cols-2">
+        <div className="grid items-end gap-3 md:grid-cols-2">
           <FormItem label="元素条件">
             <Select value={rule.elementType} onChange={event => onChange({ ...rule, elementType: event.target.value })} options={conditionElementTypeOptions} />
           </FormItem>
@@ -12513,7 +12595,7 @@ function ConditionLeftValueEditor({
   }
   if (rule.leftSource === 'element-text' || rule.leftSource === 'element-attribute' || rule.leftSource === 'element-count') {
     return (
-      <div className="grid gap-2 md:grid-cols-[120px_minmax(0,1fr)]">
+      <div className="grid items-end gap-2 md:grid-cols-[120px_minmax(0,1fr)]">
         <FormItem label="查找方式">
           <Select value={rule.findBy} onChange={event => onChange({ ...rule, findBy: event.target.value })} options={selectorFindOptions} />
         </FormItem>
@@ -15097,9 +15179,9 @@ function SearchableSelect({
         <div className="absolute left-0 right-0 top-[calc(100%+4px)] z-50 rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-2 shadow-lg">
           <div className="relative mb-2">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--color-text-muted)]" />
-            <input
+            <Input
               ref={searchRef}
-              className="block h-8 w-full rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] pl-8 pr-3 text-xs text-[var(--color-text-primary)] transition-colors focus:border-[var(--color-border-strong)] focus:outline-none focus:ring-1 focus:ring-[var(--color-border-strong)]"
+              className="h-8 w-full pl-8 pr-3 text-xs"
               value={keyword}
               onChange={event => setKeyword(event.target.value)}
               onKeyDown={event => {
@@ -15107,6 +15189,7 @@ function SearchableSelect({
                 if (event.key === 'Enter' && visibleOptions[0]) selectValue(visibleOptions[0].value)
               }}
               placeholder={searchPlaceholder}
+              aria-label={searchPlaceholder}
             />
           </div>
           <div className="max-h-56 overflow-auto">
@@ -16307,6 +16390,7 @@ function EmailAccountPoolEditor({
         ? visibleAccountGroups.disabled
         : [...visibleAccountGroups.unused, ...visibleAccountGroups.used, ...visibleAccountGroups.disabled]
   const visibleSelectedCount = visibleAccountItems.filter(item => selectedAccountIndexes.has(item.index)).length
+  const selectedAccountCount = accounts.filter((_, index) => selectedAccountIndexes.has(index)).length
   const selectedUsedCount = accounts.filter((account, index) => selectedAccountIndexes.has(index) && account.used).length
   const unavailableAccountIndexes = accounts.map((account, index) => isEmailAccountUnavailable(account) ? index : -1).filter(index => index >= 0)
 
@@ -16369,6 +16453,19 @@ function EmailAccountPoolEditor({
     commit(accounts.filter((_, index) => !unavailable.has(index)))
     setSelectedAccountIndexes(new Set())
     setCheckMessage(`已删除 ${unavailableAccountIndexes.length} 个不可用账号，请保存账号池生效`)
+  }
+
+  function deleteSelectedAccounts() {
+    const indexes = accounts.map((_, index) => selectedAccountIndexes.has(index) ? index : -1).filter(index => index >= 0)
+    if (indexes.length === 0) {
+      setCheckMessage('请先选择至少一个要删除的账号')
+      return
+    }
+    if (!window.confirm(`确定删除选中的 ${indexes.length} 个账号吗？此操作需要点击“保存账号池”后才会生效。`)) return
+    const selected = new Set(indexes)
+    commit(accounts.filter((_, index) => !selected.has(index)))
+    setSelectedAccountIndexes(new Set())
+    setCheckMessage(`已删除选中的 ${indexes.length} 个账号，请保存账号池生效`)
   }
 
   function addAccount() {
@@ -16586,21 +16683,30 @@ function EmailAccountPoolEditor({
       </div>
 
       <div className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-2 py-1.5">
-        <label className="flex items-center gap-1.5 text-xs text-[var(--color-text-muted)]">
-          <input
-            type="checkbox"
-            checked={visibleAccountItems.length > 0 && visibleSelectedCount === visibleAccountItems.length}
-            onChange={event => toggleVisibleSelection(event.target.checked)}
-            disabled={visibleAccountItems.length === 0}
-            className="h-3.5 w-3.5 accent-[var(--color-accent)]"
-          />
-          全选当前列表
-        </label>
-        <span className="text-xs text-[var(--color-text-muted)]">已选 {selectedAccountIndexes.size} 个</span>
+        <Checkbox
+          checked={visibleAccountItems.length > 0 && visibleSelectedCount === visibleAccountItems.length}
+          indeterminate={visibleSelectedCount > 0 && visibleSelectedCount < visibleAccountItems.length}
+          onChange={toggleVisibleSelection}
+          disabled={visibleAccountItems.length === 0}
+          label="全选当前列表"
+          className="text-xs text-[var(--color-text-muted)]"
+        />
+        <span className="text-xs text-[var(--color-text-muted)]">已选 {selectedAccountCount} 个</span>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          className="text-red-500 hover:text-red-600"
+          onClick={deleteSelectedAccounts}
+          disabled={selectedAccountCount === 0 || testing}
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+          删除所选
+        </Button>
         <Button type="button" size="sm" variant="secondary" onClick={clearSelectedUsed} disabled={selectedUsedCount === 0 || testing}>
           清除已使用状态
         </Button>
-        {selectedAccountIndexes.size > 0 ? (
+        {selectedAccountCount > 0 ? (
           <Button type="button" size="sm" variant="ghost" onClick={() => setSelectedAccountIndexes(new Set())}>
             清除选择
           </Button>
@@ -16677,14 +16783,13 @@ function EmailAccountCard({
   return (
     <details className={`group rounded-md border bg-[var(--color-bg-primary)] ${selected ? 'border-[var(--color-accent)] ring-1 ring-[var(--color-accent)]/30' : 'border-[var(--color-border-muted)]'}`}>
       <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 px-3 py-2 marker:content-none">
-        <input
-          type="checkbox"
+        <Checkbox
           checked={selected}
-          onChange={event => onToggleSelected(index, event.target.checked)}
+          onChange={checked => onToggleSelected(index, checked)}
           onClick={event => event.stopPropagation()}
           onPointerDown={event => event.stopPropagation()}
-          aria-label={`选择账号 ${account.email || index + 1}`}
-          className="h-3.5 w-3.5 shrink-0 accent-[var(--color-accent)]"
+          ariaLabel={`选择账号 ${account.email || index + 1}`}
+          className="shrink-0"
         />
         <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)] transition-transform group-open:rotate-90" />
         <Badge variant={account.enabled ? (account.used ? 'default' : 'success') : 'warning'}>{account.enabled ? (account.used ? '已使用' : '未使用') : '禁用'}</Badge>
@@ -16692,7 +16797,7 @@ function EmailAccountCard({
         {testStatus ? <Badge variant={testVariant}>{testStatus === 'ok' ? `检测可用 · ${account.testMethod || account.checkMethod}` : '检测失败'}</Badge> : null}
         <span className="text-[11px] text-[var(--color-text-muted)]">展开编辑</span>
       </summary>
-      <div className="grid gap-2 border-t border-[var(--color-border-muted)] p-2 md:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)_minmax(0,1fr)_72px]">
+      <div className="grid items-center gap-2 border-t border-[var(--color-border-muted)] p-2 md:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)_minmax(0,1fr)_72px]">
       <div className="md:col-span-4 flex flex-wrap items-center gap-2">
         <Badge variant={account.enabled ? (account.used ? 'default' : 'success') : 'warning'}>{account.enabled ? (account.used ? '已使用' : '未使用') : '禁用'}</Badge>
         {testStatus ? <Badge variant={testVariant}>{testStatus === 'ok' ? '检测可用' : '检测失败'}</Badge> : null}
@@ -16707,7 +16812,7 @@ function EmailAccountCard({
         <Trash2 className="h-3.5 w-3.5" />
         删除
       </Button>
-      <div className="grid gap-2 md:col-span-4 md:grid-cols-[140px_minmax(0,1fr)_90px_110px_118px]">
+      <div className="grid items-center gap-2 md:col-span-4 md:grid-cols-[140px_minmax(0,1fr)_90px_110px_118px]">
         <Select value={account.checkMethod || 'auto'} onChange={event => updateAccount(index, { checkMethod: event.target.value })} options={emailCheckMethodOptions} />
         <Input value={account.imapHost} onChange={event => updateAccount(index, { imapHost: event.target.value })} placeholder="IMAP Host" />
         <Input value={account.imapPort} onChange={event => updateAccount(index, { imapPort: event.target.value })} placeholder="993" />
@@ -16715,48 +16820,48 @@ function EmailAccountCard({
         <Select value={account.used ? 'true' : 'false'} onChange={event => updateAccount(index, { used: event.target.value === 'true', usedAt: event.target.value === 'true' ? new Date().toISOString() : '' })} options={[{ value: 'false', label: '未使用' }, { value: 'true', label: '已使用' }]} />
       </div>
       <div className="md:col-span-4 text-[11px] font-medium text-[var(--color-text-muted)]">IMAP OAuth2（四段账号优先使用）</div>
-      <div className="grid gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <div className="grid items-center gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <Input value={account.imapClientId} onChange={event => updateAccount(index, { imapClientId: event.target.value })} placeholder="IMAP OAuth Client ID" />
         <Input value={account.imapRefreshToken} onChange={event => updateAccount(index, { imapRefreshToken: event.target.value })} placeholder="IMAP OAuth Refresh Token" type="password" />
       </div>
-      <div className="grid gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_120px]">
+      <div className="grid items-center gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_120px]">
         <Input value={account.imapAccessToken} onChange={event => updateAccount(index, { imapAccessToken: event.target.value })} placeholder="IMAP OAuth Access Token（可选）" type="password" />
         <Input value={account.imapClientSecret} onChange={event => updateAccount(index, { imapClientSecret: event.target.value })} placeholder="Client Secret（公开客户端留空）" type="password" />
         <Input value={account.imapTenantId} onChange={event => updateAccount(index, { imapTenantId: event.target.value })} placeholder="common" />
       </div>
-      <div className="grid gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <div className="grid items-center gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <Input value={account.imapScope} onChange={event => updateAccount(index, { imapScope: event.target.value })} placeholder="IMAP OAuth Scope（可选，导入账号建议留空沿用原授权）" />
         <Input value={account.imapTokenUrl} onChange={event => updateAccount(index, { imapTokenUrl: event.target.value })} placeholder="IMAP OAuth Token URL（可选）" />
       </div>
       <div className="md:col-span-4 text-[11px] font-medium text-[var(--color-text-muted)]">Microsoft Graph</div>
-      <div className="grid gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <div className="grid items-center gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <Input value={account.graphAccessToken} onChange={event => updateAccount(index, { graphAccessToken: event.target.value })} placeholder="Graph Access Token（可选）" type="password" />
         <Input value={account.graphRefreshToken} onChange={event => updateAccount(index, { graphRefreshToken: event.target.value })} placeholder="Graph Refresh Token（可选）" type="password" />
       </div>
-      <div className="grid gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_120px]">
+      <div className="grid items-center gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_120px]">
         <Input value={account.graphClientId} onChange={event => updateAccount(index, { graphClientId: event.target.value })} placeholder="Graph Client ID" />
         <Input value={account.graphClientSecret} onChange={event => updateAccount(index, { graphClientSecret: event.target.value })} placeholder="Graph Client Secret（可选）" type="password" />
         <Input value={account.graphTenantId} onChange={event => updateAccount(index, { graphTenantId: event.target.value })} placeholder="common" />
       </div>
-      <div className="grid gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <div className="grid items-center gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <Input value={account.graphScope} onChange={event => updateAccount(index, { graphScope: event.target.value })} placeholder="Graph Scope（可选，批量导入账号建议留空）" />
         <Input value={account.graphTokenUrl} onChange={event => updateAccount(index, { graphTokenUrl: event.target.value })} placeholder="Graph Token URL（可选）" />
       </div>
       <div className="md:col-span-4 text-[11px] font-medium text-[var(--color-text-muted)]">Outlook REST</div>
-      <div className="grid gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <div className="grid items-center gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <Input value={account.outlookAccessToken} onChange={event => updateAccount(index, { outlookAccessToken: event.target.value })} placeholder="Outlook Access Token（可选）" type="password" />
         <Input value={account.outlookRefreshToken} onChange={event => updateAccount(index, { outlookRefreshToken: event.target.value })} placeholder="Outlook Refresh Token（可选）" type="password" />
       </div>
-      <div className="grid gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_120px]">
+      <div className="grid items-center gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_120px]">
         <Input value={account.outlookClientId} onChange={event => updateAccount(index, { outlookClientId: event.target.value })} placeholder="Outlook Client ID" />
         <Input value={account.outlookClientSecret} onChange={event => updateAccount(index, { outlookClientSecret: event.target.value })} placeholder="Outlook Client Secret（可选）" type="password" />
         <Input value={account.outlookTenantId} onChange={event => updateAccount(index, { outlookTenantId: event.target.value })} placeholder="common" />
       </div>
-      <div className="grid gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <div className="grid items-center gap-2 md:col-span-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <Input value={account.outlookBaseUrl} onChange={event => updateAccount(index, { outlookBaseUrl: event.target.value })} placeholder="Outlook API Base URL（默认 https://outlook.office.com/api/v2.0）" />
         <Input value={account.outlookMessagesUrl} onChange={event => updateAccount(index, { outlookMessagesUrl: event.target.value })} placeholder="Messages URL 覆盖（可选）" />
       </div>
-      <div className="grid gap-2 md:col-span-4">
+      <div className="grid items-stretch gap-2 md:col-span-4">
         <Input value={account.outlookScope} onChange={event => updateAccount(index, { outlookScope: event.target.value })} placeholder="Outlook Token Scope（可选；留空兼容 GuJumpgate Outlook transport）" />
         <Input value={account.outlookTokenUrl} onChange={event => updateAccount(index, { outlookTokenUrl: event.target.value })} placeholder="Outlook Token URL（可选）" />
       </div>
