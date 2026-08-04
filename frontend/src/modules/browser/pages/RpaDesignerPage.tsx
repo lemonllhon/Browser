@@ -16353,6 +16353,9 @@ function EmailAccountPoolEditor({
   }, [accounts])
   const [batchText, setBatchText] = useState('')
   const [batchOpen, setBatchOpen] = useState(false)
+  const [exportOpen, setExportOpen] = useState(false)
+  const [exportScope, setExportScope] = useState<'all' | 'visible' | 'selected'>('all')
+  const [exportFormat, setExportFormat] = useState<'text' | 'json'>('text')
   const [groupFilter, setGroupFilter] = useState<'all' | 'unused' | 'used' | 'disabled'>('all')
   const [searchKeyword, setSearchKeyword] = useState('')
   const [selectedAccountIndexes, setSelectedAccountIndexes] = useState<Set<number>>(() => new Set())
@@ -16526,20 +16529,46 @@ function EmailAccountPoolEditor({
   }
 
   function importBatch() {
-    const imported = batchText
-      .split(/\r?\n/)
-      .map(line => line.trim())
-      .filter(Boolean)
-      .map((line, index) => parseEmailAccountImportLine(line, index))
-      .filter((account): account is EmailAccountDraft => Boolean(account?.email && looksLikeEmailAddress(account.email)))
+    const imported = parseEmailAccountImportText(batchText)
     if (imported.length === 0) {
-      setCheckMessage('没有识别到可导入账号；支持“邮箱----密码----client_id----refresh_token”和“邮箱----密码----refresh_token----client_id”。')
+      setCheckMessage('没有识别到可导入账号；支持四段文本和账号池完整 JSON。')
       return
     }
     commit([...accounts, ...imported])
     setBatchText('')
     setBatchOpen(false)
     setCheckMessage(`已导入 ${imported.length} 个账号`)
+  }
+
+  function exportAccounts() {
+    const selectedAccounts = exportScope === 'selected'
+      ? accounts.filter((_, index) => selectedAccountIndexes.has(index))
+      : exportScope === 'visible'
+        ? visibleAccountItems.map(item => item.account)
+        : accounts
+    if (selectedAccounts.length === 0) {
+      setCheckMessage(exportScope === 'selected' ? '请先选择至少一个要导出的账号' : '当前范围内没有可导出的账号')
+      return
+    }
+    const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
+    const scopeName = exportScope === 'selected' ? 'selected' : exportScope === 'visible' ? 'filtered' : 'all'
+    if (exportFormat === 'json') {
+      downloadJsonFile(`trace-rpa-email-accounts-${scopeName}-${timestamp}.json`, {
+        schemaVersion: 1,
+        kind: 'trace-rpa-email-account-pool',
+        exportedAt: new Date().toISOString(),
+        count: selectedAccounts.length,
+        accounts: selectedAccounts,
+      })
+    } else {
+      downloadTextFile(
+        `trace-rpa-email-accounts-${scopeName}-${timestamp}.txt`,
+        selectedAccounts.map(serializeEmailAccountImportLine).join('\n'),
+        'text/plain;charset=utf-8',
+      )
+    }
+    setExportOpen(false)
+    setCheckMessage(`已导出 ${selectedAccounts.length} 个账号；导出文件包含密码或 Token，请妥善保管`)
   }
 
   async function checkAccounts() {
@@ -16604,9 +16633,26 @@ function EmailAccountPoolEditor({
           <Plus className="h-3.5 w-3.5" />
           添加账号
         </Button>
-        <Button type="button" size="sm" variant="secondary" onClick={() => setBatchOpen(current => !current)}>
+        <Button type="button" size="sm" variant="secondary" onClick={() => {
+          setExportOpen(false)
+          setBatchOpen(current => !current)
+        }}>
           <UploadCloud className="h-3.5 w-3.5" />
           批量导入
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          onClick={() => {
+            setBatchOpen(false)
+            setExportScope(selectedAccountCount > 0 ? 'selected' : 'all')
+            setExportOpen(current => !current)
+          }}
+          disabled={accounts.length === 0}
+        >
+          <Download className="h-3.5 w-3.5" />
+          批量导出
         </Button>
         <Button type="button" size="sm" variant="ghost" onClick={() => void checkAccounts()} loading={testing}>
           {testing ? null : <CheckCircle2 className="h-3.5 w-3.5" />}
@@ -16644,7 +16690,7 @@ function EmailAccountPoolEditor({
             rows={5}
             value={batchText}
             onChange={event => setBatchText(event.target.value)}
-            placeholder={'支持两种格式，每行一个账号：\n邮箱----密码----client_id----refresh_token\n邮箱----密码----refresh_token----client_id'}
+            placeholder={'支持四段文本，每行一个账号：\n邮箱----密码----client_id----refresh_token\n邮箱----密码----refresh_token----client_id\n也可粘贴“完整 JSON”导出内容'}
           />
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="text-[11px] text-[var(--color-text-muted)]">系统会按 UUID 格式自动识别 Client ID，导入后默认归入“未使用账号”。</div>
@@ -16658,6 +16704,50 @@ function EmailAccountPoolEditor({
                 确认导入
               </Button>
             </div>
+          </div>
+        </div>
+      ) : null}
+
+      {exportOpen ? (
+        <div className="space-y-3 rounded-md border border-[var(--color-accent)]/35 bg-[var(--color-accent-muted)]/35 p-3">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <div className="text-xs font-semibold text-[var(--color-text-primary)]">批量导出 Hotmail / Outlook 账号</div>
+              <div className="mt-1 text-[11px] text-[var(--color-text-muted)]">导出文件包含密码、Client ID 或 Token，请在可信设备中保存。</div>
+            </div>
+            <Button type="button" size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={() => setExportOpen(false)} title="关闭批量导出">
+              <X className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+          <div className="grid items-end gap-3 md:grid-cols-2">
+            <FormItem label="导出范围">
+              <Select
+                value={exportScope}
+                onChange={event => setExportScope(event.target.value as 'all' | 'visible' | 'selected')}
+                options={[
+                  { value: 'all', label: `全部账号（${accounts.length}）` },
+                  { value: 'visible', label: `当前筛选结果（${visibleAccountItems.length}）` },
+                  { value: 'selected', label: `已选账号（${selectedAccountCount}）`, disabled: selectedAccountCount === 0 },
+                ]}
+              />
+            </FormItem>
+            <FormItem label="导出格式">
+              <Select
+                value={exportFormat}
+                onChange={event => setExportFormat(event.target.value as 'text' | 'json')}
+                options={[
+                  { value: 'text', label: '四段文本（可直接批量导入）' },
+                  { value: 'json', label: '完整 JSON（保留全部配置）' },
+                ]}
+              />
+            </FormItem>
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button type="button" size="sm" variant="ghost" onClick={() => setExportOpen(false)}>取消</Button>
+            <Button type="button" size="sm" variant="secondary" onClick={exportAccounts}>
+              <Download className="h-3.5 w-3.5" />
+              确认导出
+            </Button>
           </div>
         </div>
       ) : null}
@@ -16878,6 +16968,47 @@ function EmailAccountCard({
 
 function isEmailAccountUnavailable(account: EmailAccountDraft): boolean {
   return !account.enabled || account.testStatus === 'failed' || !looksLikeEmailAddress(account.email)
+}
+
+function parseEmailAccountImportText(value: string): EmailAccountDraft[] {
+  const source = value.replace(/^\uFEFF/, '').trim()
+  if (!source) return []
+  try {
+    const parsed = JSON.parse(source) as unknown
+    const records = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === 'object' && Array.isArray((parsed as Record<string, unknown>).accounts)
+        ? (parsed as Record<string, unknown>).accounts
+        : null
+    if (records) {
+      return parseEmailAccountPool(JSON.stringify(records))
+        .filter(account => Boolean(account.email && looksLikeEmailAddress(account.email)))
+    }
+  } catch (_) {
+    // 非 JSON 内容继续按四段文本解析。
+  }
+  return source
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(Boolean)
+    .map((line, index) => parseEmailAccountImportLine(line, index))
+    .filter((account): account is EmailAccountDraft => Boolean(account?.email && looksLikeEmailAddress(account.email)))
+}
+
+function serializeEmailAccountImportLine(account: EmailAccountDraft): string {
+  const method = normalizeEmailCheckMethod(account.checkMethod || account.testMethod)
+  const candidates = method === 'imap'
+    ? [[account.imapClientId, account.imapRefreshToken], [account.outlookClientId, account.outlookRefreshToken], [account.graphClientId, account.graphRefreshToken]]
+    : method === 'outlook'
+      ? [[account.outlookClientId, account.outlookRefreshToken], [account.imapClientId, account.imapRefreshToken], [account.graphClientId, account.graphRefreshToken]]
+      : [[account.graphClientId, account.graphRefreshToken], [account.imapClientId, account.imapRefreshToken], [account.outlookClientId, account.outlookRefreshToken]]
+  const credentials = candidates.find(([clientId, refreshToken]) => Boolean(stringFromUnknown(clientId) || stringFromUnknown(refreshToken))) || ['', '']
+  return [
+    account.email.trim(),
+    stringFromUnknown(account.appPassword || account.password),
+    stringFromUnknown(credentials[0]),
+    stringFromUnknown(credentials[1]),
+  ].join('----')
 }
 
 function parseEmailAccountImportLine(line: string, index: number): EmailAccountDraft | null {
