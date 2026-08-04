@@ -73,6 +73,8 @@ type App struct {
 	updateRuntimeMu             sync.Mutex
 	updateCheckMu               sync.Mutex
 	updateRuntime               *wailsUpdateRuntime
+	portableUpdateMu            sync.Mutex
+	portableUpdatePayload       string
 	instanceMarkerMu            sync.Mutex
 	instanceMarkers             map[string]int
 	coreDownloadMu              sync.Mutex
@@ -221,7 +223,7 @@ func (a *App) emitProtoEvent(eventName string, payload []byte) {
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	if err := apppath.EnsureWritableLayout(a.appRoot); err != nil {
-		a.appRuntime().LogFatal(ctx, fmt.Sprintf("初始化 Linux 用户数据目录失败: %v", err))
+		a.appRuntime().LogFatal(ctx, fmt.Sprintf("初始化用户数据目录失败: %v", err))
 		a.markLocalDataReady()
 		a.markStartupReady()
 		return

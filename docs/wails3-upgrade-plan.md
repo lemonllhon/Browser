@@ -10,7 +10,7 @@
 - 前端大量导入 `frontend/src/wailsjs/go/main/App` 和 `frontend/src/wailsjs/runtime/runtime`。
 - 后端事件使用 Wails2 `runtime.EventsEmit`，前端使用 `EventsOn`。
 - 窗口同步工具栏当前通过再次启动当前 exe 的方式运行为独立 Wails 子进程，并通过本地 HTTP JSON 接口 `/state`、`/command` 与主进程通信。
-- 原软件更新是自研 GitHub Releases 检查、下载、安装器启动和 ZIP 便携包自更新逻辑；当前已收敛为 Wails3 官方 updater，解压版改为手动下载解压。
+- 原软件更新是自研 GitHub Releases 检查、下载、安装器启动和 ZIP 便携包自更新逻辑；当前已收敛为 Wails3 官方 updater，便携版通过校验后的更新助手自动替换主程序并重启。
 
 本方案目标是把当前分支升级为 Wails3 架构，同时重构通信层、窗口同步工具栏和软件内更新能力。
 
@@ -20,7 +20,7 @@
 - 前后端业务通信已切到 Protobuf binary WebSocket transport；Wails3 generated bindings 不再暴露业务 service 方法，也不作为旧 binding 兜底。
 - React 页面不整体重写，后端访问层已收敛到 `frontend/src/shared/backend` 与 `frontend/src/shared/ipc`，业务模块 `api.ts` 保持原函数语义并改走 Protobuf。
 - 窗口同步工具栏已从独立子进程 + HTTP JSON 控制面改为 Wails3 同进程多窗口 + Protobuf command/event。
-- 软件更新已接入 Wails3 官方 `app.Updater` / GitHub provider：检查、下载走官方 updater，安装版下载 `TraceBrowser-Setup-<version>.exe` 后启动官方安装器；前端仍只走项目 Protobuf 通道，不暴露 Wails binding 业务方法。
+- 软件更新已接入 Wails3 官方 `app.Updater` / GitHub provider：检查走官方 provider，安装版下载 `TraceBrowser-Setup-<version>.exe` 后启动官方安装器，便携版下载 self-update/Portable ZIP 后由更新助手替换主程序；前端仍只走项目 Protobuf 通道，不暴露 Wails binding 业务方法。
 
 ## 参考资料
 
@@ -60,7 +60,7 @@
 | 文件对话框 | `OpenFileDialog` / `SaveFileDialog` | 已完成：后端平台层封装 Wails3 dialogs，前端经 Protobuf API 调用 |
 | 窗口控制 | `WindowSetSize`、`WindowSetPosition`、`WindowSetAlwaysOnTop` | 已完成：主窗口和工具栏窗口控制收口到 Wails3 platform/window adapter |
 | 同步工具栏 | 独立 exe 子进程 + HTTP JSON | 已完成：同进程 Wails3 子窗口 + Protobuf command/event，旧 HTTP 控制面不再作为兜底 |
-| 软件更新 | 自研 GitHub Releases 更新器 | 已完成：后端更新运行时切到 Wails3 官方 `app.Updater`，安装版匹配 `TraceBrowser-Setup-<version>.exe`，解压版走发布页手动下载 ZIP |
+| 软件更新 | 自研 GitHub Releases 更新器 | 已完成：后端更新运行时切到 Wails3 官方 provider，安装版匹配 Setup EXE，便携版匹配 self-update/Portable ZIP 并自动替换主程序 |
 | 打包脚本 | `wails build`、`wails generate module` | 已完成：脚本和 GitHub Actions 使用 `wails3 build` / `wails3 generate bindings` |
 
 ## 总体架构
@@ -186,7 +186,7 @@ message RpcResponse {
 - 已新增前端 `frontend/src/shared/ipc` 和 `frontend/src/shared/backend/client.ts`，具备 request id、超时、并发请求映射、错误解码和 Ping client。
 - 最终承载层已切为本地 `127.0.0.1` WebSocket binary transport，使用一次性随机 token，迁移后的业务请求只走 binary WebSocket。
 - 当前 request/response 已具备真正二进制帧承载；已补齐 WebSocket binary event 广播和前端订阅/取消订阅入口。代码生成链路和功能域协议仍按后续阶段继续收敛。
-- R5 设置、备份、更新通信层已接入 Protobuf-only：AppConfig、打开路径、打开 release 页面、备份初始化/导出/导入、更新检查、官方安装包下载/安装器启动、解压版手动下载提示及相关进度事件均不再保留旧 Wails binding 兜底；更新运行时已切到 Wails3 官方 `pkg/updater`。
+- R5 设置、备份、更新通信层已接入 Protobuf-only：AppConfig、打开路径、打开 release 页面、备份初始化/导出/导入、更新检查、官方安装包下载/安装器启动、便携版自动更新及相关进度事件均不再保留旧 Wails binding 兜底；更新运行时已切到 Wails3 官方 `pkg/updater`。
 - 当前 `github.com/wailsapp/wails/v3 v3.0.0-alpha.96` 已提供 `pkg/updater` 和 `pkg/updater/providers/github`，本项目直接通过 `app.Updater` 驱动检查、下载、安装准备和重启；前端仍只走项目 Protobuf 通道。
 - R6 低频浏览器 API 已继续收敛：默认书签、默认打开页、默认内容联动规则、浏览器实例快照、Cookie 管理、用户数据目录打开动作、扩展管理、浏览器设置已接入 Protobuf-only，旧 Wails binding/mock 兜底已移除。
 - R7 窗口同步通信层已完成：主窗口侧候选列表、启动/停止、暂停/恢复、展示窗口、布局、同步设置和状态变化事件已接入 Protobuf-only；Wails3 悬浮工具栏已改为同进程多窗口，并通过同一套 Protobuf client 调用命令和同步尺寸。
@@ -237,7 +237,7 @@ React 不做整体重写，页面组件和现有交互优先保留。重构范�
 | R2 | Protobuf client | 新增 `shared/ipc` 和 `shared/backend/client.ts`，完成 request/response/event POC | Ping、错误返回、超时、并发请求、事件订阅和取消订阅正常 | 已完成 2A/2B：binary request/response/event POC；代码生成链路待功能域迁移时扩展 |
 | R3 | 浏览器实例 API | 迁移 `modules/browser/api.ts` 中实例列表、启动、停止、重启、复制、标签、分组基础能力 | 浏览器列表、新建/编辑/复制/删除、启动/停止/重启、分组筛选正常 | 已完成：实例列表/按标签筛选/新建/编辑/复制/删除/启动/停止/重启/LaunchCode/标签/关键字/分组/实例辅助操作已接入 Proto，旧 binding 兜底已移除 |
 | R4 | 代理与内核 API | 迁移代理池、测速、IP 健康检测、内核下载和下载进度事件 | 代理导入、测速、IP 检测、内核下载进度和错误提示正常 | 已完成：代理池、测速/IP 健康、Clash 导入、内核管理和下载进度事件已接入 Proto，旧 binding/mock 兜底已移除 |
-| R5 | 设置、备份、更新 API | 迁移设置页后端调用、备份导入导出、官方 updater 适配和进度事件 | 初始化、导入、导出、检查更新、下载更新、安装更新流程正常 | 已完成：设置、备份、更新 API 和事件均为 Protobuf-only；更新运行时切到 Wails3 官方 `app.Updater`；Windows 发布链路生成 Setup EXE 和 Portable ZIP |
+| R5 | 设置、备份、更新 API | 迁移设置页后端调用、备份导入导出、官方 updater 适配和进度事件 | 初始化、导入、导出、检查更新、下载更新、安装更新流程正常 | 已完成：设置、备份、更新 API 和事件均为 Protobuf-only；Windows 发布链路生成 Setup EXE、Portable ZIP 和 self-update ZIP |
 | R6 | 扩展、书签、默认内容、快照 API | 迁移扩展管理、书签、默认内容、快照等低频 CRUD | 列表、详情、创建、编辑、删除、导入/导出类操作正常 | 已完成：默认书签、默认打开页、默认内容联动规则、快照、Cookie 管理、用户数据目录打开动作、扩展管理、浏览器设置已接入 Protobuf-only |
 | R7 | 窗口同步窗口 API | 工具栏窗口改为多窗口入口，命令和状态事件走 Protobuf client | 开始同步、工具栏显示、暂停/恢复、停止、布局、批量输入、标签控制正常 | 已完成：主窗口和悬浮工具栏均为 Protobuf-only；Wails3 工具栏已切到同进程多窗口，旧子进程 HTTP JSON 不再作为兜底 |
 | R8 | 清理旧访问层 | 删除业务页面对 `wailsjs/go/main/App` 和旧 runtime 的直接依赖 | `rg "wailsjs/go/main/App" frontend/src` 无业务页面直接引用，前端构建通过 | 已完成：业务源码无 `wailsjs`、`window.go`、`appBindings` 和旧 runtime 空壳调用；旧 Wails2 生成目录已删除 |
@@ -309,7 +309,7 @@ React 不做整体重写，页面组件和现有交互优先保留。重构范�
 
 ### 官方内置更新
 
-当前 `backend/app_update.go` 已完成 Protobuf-only 通信层，并把更新检查和下载替换为 Wails3 官方 `app.Updater` / `pkg/updater`。检查更新走官方 GitHub provider，下载进度由 updater 事件转成 Protobuf event；安装版优先匹配 `TraceBrowser-Setup-<version>.exe`，下载校验后启动官方安装器并退出当前应用；解压版只打开发布页，用户自行下载 `TraceBrowser-Portable-<version>-win-x64.zip` 并解压。
+当前 `backend/app_update.go` 已完成 Protobuf-only 通信层，并把更新检查和下载替换为 Wails3 官方 `app.Updater` / `pkg/updater`。检查更新走官方 GitHub provider，下载进度由 updater 事件转成 Protobuf event；安装版优先匹配 `TraceBrowser-Setup-<version>.exe`，下载校验后启动官方安装器并退出当前应用；便携版匹配 self-update/Portable ZIP，校验后由更新助手只替换主程序并自动重启，不覆盖用户数据。
 
 保留前端功能语义：
 
@@ -318,14 +318,14 @@ React 不做整体重写，页面组件和现有交互优先保留。重构范�
 - 安装版下载更新。
 - 显示下载进度。
 - 启动安装器并退出当前应用。
-- 解压版和失败场景打开发布页作为兜底。
+- 便携版自动更新失败和其他失败场景打开发布页作为兜底。
 
 改造方向：
 
-- 后端通过 Wails3 官方 GitHub provider 检查 GitHub Releases，安装版匹配 `TraceBrowser-Setup-{version}.exe`，解压版使用 `TraceBrowser-Portable-{version}-win-x64.zip` 作为手动下载包。
-- 发布流程生成安装包、便携包和 `SHA256SUMS` checksum sidecar；签名字段等待官方最终格式确认后补齐。
+- 后端通过 Wails3 官方 GitHub provider 检查 GitHub Releases，安装版匹配 `TraceBrowser-Setup-{version}.exe`，便携版优先匹配 `TraceBrowser-SelfUpdate-{version}-windows-amd64.zip`，缺少时兼容 `TraceBrowser-Portable-{version}-win-x64.zip`。
+- 发布流程生成安装包、便携包、便携版 self-update 包和 `SHA256SUMS` checksum sidecar；签名字段等待官方最终格式确认后补齐。
 - 前端 `settings/api.ts` 保留函数名，但返回结构改为由官方 updater 适配。
-- 官方安装版更新包使用完整 Setup EXE；便携版 ZIP 不做应用内替换，由用户自行下载解压。
+- 官方安装版更新包使用完整 Setup EXE；便携版更新包只替换主程序，配置、数据、内核和代理运行时保留不变；安装目录不可写时由 Windows UAC 提权更新助手执行替换。
 
 发布脚本影响：
 
@@ -565,16 +565,17 @@ React 不做整体重写，页面组件和现有交互优先保留。重构范�
 前端任务：
 
 - 设置页更新面板保留检查、打开下载页和官方更新操作。
-- 解压版不再展示应用内 ZIP 下载/解压按钮，提示用户打开发布页自行下载解压。
+- 便携版展示应用内自动更新按钮；仅在没有匹配更新包或自动更新失败时提示用户打开发布页。
 - 下载、安装、失败提示仍清晰可见。
 
 发布任务：
 
 - 生成安装版 EXE。进度：Windows workflow 已完成 `TraceBrowser-Setup-<version>.exe`。
 - 生成便携版 ZIP。进度：Windows workflow 已完成 `TraceBrowser-Portable-<version>-win-x64.zip`。
-- 生成 checksum sidecar。进度：Windows workflow 已完成 `SHA256SUMS`，覆盖安装版 EXE 和便携版 ZIP。
+- 生成便携版 self-update ZIP。进度：Windows workflow 已完成 `TraceBrowser-SelfUpdate-<version>-windows-amd64.zip`。
+- 生成 checksum sidecar。进度：Windows workflow 已完成 `SHA256SUMS`，覆盖安装版 EXE、便携版 ZIP 和 self-update ZIP。
 - 生成平台资产 hash / signature。进度：SHA256 已完成，signature 等待官方格式确认。
-- 发布脚本上传安装包、便携包和 checksum。进度：Windows workflow 已完成。
+- 发布脚本上传安装包、便携包、self-update 包和 checksum。进度：Windows workflow 已完成。
 - 文档化更新服务器或发布源配置。
 
 验收标准：
@@ -583,7 +584,7 @@ React 不做整体重写，页面组件和现有交互优先保留。重构范�
 - 下载进度正常。
 - 安装包启动并退出当前应用流程正常。
 - 更新失败不影响当前版本继续使用。
-- 发布产物包含 updater 必需文件：安装版 EXE、便携版 ZIP 和 `SHA256SUMS`。
+- 发布产物包含 updater 必需文件：安装版 EXE、便携版 ZIP、self-update ZIP 和 `SHA256SUMS`。
 
 完成后暂停点：
 
@@ -662,14 +663,14 @@ React 不做整体重写，页面组件和现有交互优先保留。重构范�
 风险：
 
 - 官方 updater 对运行时资产格式、签名和更新源有约束。
-- 便携版 ZIP 不走应用内自动替换，用户需要从发布页自行下载并解压。
+- 便携版自动更新只替换主程序，避免覆盖用户配置、数据、浏览器内核和代理运行时；安装目录不可写时需要 UAC 授权。
 - GitHub 发布 token、公开发布仓库和签名密钥需要按环境隔离，避免测试发布误用生产凭据。
 
 应对：
 
 - 阶段 5 先用本地更新源模拟。
 - 安装版优先闭环。
-- 便携版固定为下载提示，不阻断安装版官方 updater 闭环。
+- 便携版优先走自更新 ZIP；匹配不到更新资产或 UAC 取消时保留发布页下载兜底。
 - GitHub Actions 使用 `staging` / `production` Environments；类似 `PUBLIC_RELEASE_TOKEN` 的敏感值放到 Environment secrets，同名变量如 `PUBLIC_RELEASE_REPOSITORY` 放到 Environment variables。
 
 ### 发布脚本兼容风险
@@ -707,7 +708,7 @@ React 不做整体重写，页面组件和现有交互优先保留。重构范�
 - [x] 确认 Wails3 配置文件最终格式：当前使用 `build/config.yml` + `Taskfile.yml`。
 - [x] 确认 Wails3 alpha raw message/bindings 当前不适合作为最终二进制承载，已选择本地 binary WebSocket 作为 Protobuf 传输层。
 - [ ] 确认 Wails3 updater 对 Windows 资产的签名要求；SHA256 sidecar 链路已落地。
-- [x] 确认官方运行时更新策略：安装版优先使用 `TraceBrowser-Setup-<version>.exe`，便携版使用 `TraceBrowser-Portable-<version>-win-x64.zip` 并由用户自行解压。
+- [x] 确认官方运行时更新策略：安装版使用 `TraceBrowser-Setup-<version>.exe`，便携版优先使用 self-update ZIP，兼容 Portable ZIP，并由更新助手替换主程序后重启。
 - [x] GitHub Actions 发布 workflow 已支持选择 `staging` / `production` Environments；`PUBLIC_RELEASE_TOKEN` 可按环境配置为 Environment secret，`PUBLIC_RELEASE_REPOSITORY` 可按环境配置为 Environment variable。
 - [x] 确认窗口同步工具栏策略：当前只保留一个 `window-sync-toolbar` 子窗口，状态由后端统一广播。
 - [x] 建立 React 后端访问层调用面清单。

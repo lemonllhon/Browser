@@ -7,6 +7,9 @@ export interface Notification {
     message: string
     time: string
     read: boolean
+    action?: {
+        route: string
+    }
 }
 
 interface NotificationState {

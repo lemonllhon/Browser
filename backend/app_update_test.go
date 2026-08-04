@@ -1,6 +1,9 @@
 package backend
 
 import (
+	"archive/zip"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/wailsapp/wails/v3/pkg/updater"
@@ -30,6 +33,101 @@ func TestMatchOfficialPlatformAssetRejectsPortableAndSelfUpdateOnWindows(t *test
 	got := matchOfficialPlatformAsset(updater.CheckRequest{Platform: "windows", Arch: "amd64"}, assets)
 	if got != -1 {
 		t.Fatalf("expected no installable asset, got %d", got)
+	}
+}
+
+func TestMatchOfficialPlatformAssetSelectsSelfUpdateForPortableWindows(t *testing.T) {
+	assets := []updatergithub.ReleaseAsset{
+		{Name: "TraceBrowser-Portable-0.2.7-win-x64.zip"},
+		{Name: "TraceBrowser-SelfUpdate-0.2.7-windows-amd64.zip"},
+		{Name: "TraceBrowser-Setup-0.2.7.exe"},
+	}
+
+	got := matchOfficialPlatformAssetForDistribution(updater.CheckRequest{Platform: "windows", Arch: "amd64"}, assets, "portable")
+	if got != 1 {
+		t.Fatalf("expected self-update ZIP at index 1, got %d", got)
+	}
+}
+
+func TestMatchOfficialPlatformAssetSelectsFullPortableZipForPortableWindows(t *testing.T) {
+	assets := []updatergithub.ReleaseAsset{
+		{Name: "SHA256SUMS"},
+		{Name: "TraceBrowser-Portable-2.1.53-win-x64.zip"},
+		{Name: "TraceBrowser-Setup-2.1.53.exe"},
+	}
+
+	got := matchOfficialPlatformAssetForDistribution(updater.CheckRequest{Platform: "windows", Arch: "amd64"}, assets, "portable")
+	if got != 1 {
+		t.Fatalf("expected full portable ZIP at index 1, got %d", got)
+	}
+}
+
+func TestRecommendedAppUpdatePackageKindForPortableWindows(t *testing.T) {
+	if got := recommendedAppUpdatePackageKind("portable"); got != appUpdatePackageSelfUpdate {
+		t.Fatalf("expected portable distribution to use self-update, got %q", got)
+	}
+}
+
+func TestExtractPortableUpdateExecutable(t *testing.T) {
+	root := t.TempDir()
+	archivePath := filepath.Join(root, "update.zip")
+	file, err := os.Create(archivePath)
+	if err != nil {
+		t.Fatalf("create archive: %v", err)
+	}
+	writer := zip.NewWriter(file)
+	entry, err := writer.Create("trace-browser.exe")
+	if err != nil {
+		file.Close()
+		t.Fatalf("create archive entry: %v", err)
+	}
+	if _, err := entry.Write([]byte("new executable")); err != nil {
+		file.Close()
+		t.Fatalf("write archive entry: %v", err)
+	}
+	if err := writer.Close(); err != nil {
+		file.Close()
+		t.Fatalf("close archive: %v", err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatalf("close archive file: %v", err)
+	}
+
+	payloadDir := filepath.Join(root, "payload")
+	if err := extractPortableUpdateExecutable(archivePath, payloadDir); err != nil {
+		t.Fatalf("extract portable update executable: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(payloadDir, "trace-browser.exe"))
+	if err != nil {
+		t.Fatalf("read extracted executable: %v", err)
+	}
+	if string(data) != "new executable" {
+		t.Fatalf("unexpected extracted executable: %q", string(data))
+	}
+}
+
+func TestPreparePortableUpdateHelperCopiesExecutable(t *testing.T) {
+	root := t.TempDir()
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatalf("locate test executable: %v", err)
+	}
+	helperPath, err := preparePortableUpdateHelper(executable, filepath.Join(root, "update-plan.json"))
+	if err != nil {
+		t.Fatalf("prepare portable update helper: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Remove(helperPath) })
+
+	sourceInfo, err := os.Stat(executable)
+	if err != nil {
+		t.Fatalf("stat source executable: %v", err)
+	}
+	helperInfo, err := os.Stat(helperPath)
+	if err != nil {
+		t.Fatalf("stat helper executable: %v", err)
+	}
+	if helperInfo.Size() != sourceInfo.Size() {
+		t.Fatalf("expected helper size %d, got %d", sourceInfo.Size(), helperInfo.Size())
 	}
 }
 

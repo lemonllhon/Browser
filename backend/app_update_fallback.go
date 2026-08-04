@@ -90,7 +90,7 @@ func appUpdateInfoFromGithubRelease(currentVersion string, distributionKind stri
 	}
 	recommendedPackageKind := recommendedAppUpdatePackageKind(distributionKind)
 	canApplyInApp := canApplyOfficialUpdateInApp(recommendedPackageKind)
-	asset := appUpdateAssetFromGithubRelease(release)
+	asset := appUpdateAssetFromGithubRelease(release, distributionKind)
 
 	info := &AppUpdateInfo{
 		CurrentVersion:         currentVersion,
@@ -102,6 +102,7 @@ func appUpdateInfoFromGithubRelease(currentVersion string, distributionKind stri
 		HasUpdate:              appReleaseVersionsDiffer(latestVersion, currentVersion),
 		Asset:                  asset,
 		InstallerAsset:         assetForInAppUpdate(asset, canApplyInApp),
+		PortableAsset:          assetForPortableUpdate(asset, distributionKind),
 		DistributionKind:       distributionKind,
 		RecommendedPackageKind: recommendedPackageKind,
 		CanSelfUpdatePortable:  recommendedPackageKind == appUpdatePackageSelfUpdate,
@@ -120,7 +121,7 @@ func appUpdateInfoFromGithubRelease(currentVersion string, distributionKind stri
 	return info
 }
 
-func appUpdateAssetFromGithubRelease(release githubReleaseResponse) *AppUpdateAsset {
+func appUpdateAssetFromGithubRelease(release githubReleaseResponse, distributionKind string) *AppUpdateAsset {
 	assets := make([]updatergithub.ReleaseAsset, 0, len(release.Assets))
 	for _, asset := range release.Assets {
 		assets = append(assets, updatergithub.ReleaseAsset{
@@ -130,10 +131,10 @@ func appUpdateAssetFromGithubRelease(release githubReleaseResponse) *AppUpdateAs
 			URL:         asset.BrowserDownloadURL,
 		})
 	}
-	idx := matchOfficialPlatformAsset(updater.CheckRequest{
+	idx := matchOfficialPlatformAssetForDistribution(updater.CheckRequest{
 		Platform: currentUpdatePlatform(),
 		Arch:     currentUpdateArch(),
-	}, assets)
+	}, assets, distributionKind)
 	if idx < 0 || idx >= len(assets) {
 		return nil
 	}

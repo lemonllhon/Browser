@@ -36,7 +36,7 @@ func IsDetached(appRoot string) bool {
 }
 
 // Resolve 将相对路径解析到安装目录或用户状态目录。
-// 已安装的 Linux / macOS 应用在启用 detached 模式后，除 bin/ 外的相对路径都会落到用户可写目录。
+// 已安装的 Linux / macOS / Windows 应用在启用 detached 模式后，除 bin/ 外的相对路径都会落到用户可写目录。
 func Resolve(appRoot, p string) string {
 	return resolveForOS(appRoot, p, goruntime.GOOS)
 }
@@ -133,6 +133,11 @@ func normalizeGOOS(goos string) string {
 
 func shouldDetachStateRoot(goos, installRoot string) bool {
 	switch normalizeGOOS(goos) {
+	case "windows":
+		// Windows 安装器通常把应用放在 Program Files 下，普通用户对该目录
+		// 没有写权限。与 Linux 的只读安装目录保持一致，把运行时状态放到
+		// 当前用户的 LocalAppData，避免 SQLite、配置和实例用户数据初始化失败。
+		return !dirWritable(installRoot)
 	case "linux":
 		return !dirWritable(installRoot)
 	case "darwin":
@@ -160,6 +165,18 @@ func normalizeRoot(appRoot string) string {
 
 func userStateRootForOS(goos, fallback string) string {
 	switch normalizeGOOS(goos) {
+	case "windows":
+		if base := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); base != "" {
+			return filepath.Join(base, appStateDirName)
+		}
+		// LOCALAPPDATA 是 Windows 的标准本地应用数据目录；保留 APPDATA
+		// 作为精简系统或测试环境下的兼容回退。
+		if base := strings.TrimSpace(os.Getenv("APPDATA")); base != "" {
+			return filepath.Join(base, appStateDirName)
+		}
+		if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
+			return filepath.Join(home, "AppData", "Local", appStateDirName)
+		}
 	case "linux":
 		if base := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); base != "" {
 			return filepath.Join(base, appStateDirName)

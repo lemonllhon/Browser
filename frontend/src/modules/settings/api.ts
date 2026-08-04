@@ -59,6 +59,7 @@ export interface AppUpdateAsset {
   name: string
   size: number
   downloadUrl: string
+  checksum?: string
 }
 
 export interface AppUpdateInfo {
@@ -246,5 +247,6 @@ function normalizeAppUpdateAsset(asset: any): AppUpdateAsset | undefined {
     name: String(asset.name || ''),
     size: Number(asset.size) || 0,
     downloadUrl: String(asset.downloadUrl || ''),
+    checksum: asset.checksum ? String(asset.checksum) : undefined,
   }
 }

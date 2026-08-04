@@ -587,13 +587,16 @@ function New-WindowsSelfUpdatePackage {
 function New-WailsUpdaterChecksums {
     Write-Host "[Windows] 生成 Wails3 updater SHA256SUMS..."
     $outputDir = Join-Path $repoRoot "publish/output"
-    $selfUpdates = @(Get-ChildItem -LiteralPath $outputDir -Filter "TraceBrowser-SelfUpdate-*.zip" -ErrorAction SilentlyContinue)
-    if ($selfUpdates.Count -eq 0) {
-        throw "未找到 Wails3 self-update ZIP，无法生成 SHA256SUMS"
+    $assets = @()
+    foreach ($pattern in @("TraceBrowser-Setup-*.exe", "TraceBrowser-Portable-*-win-x64.zip", "TraceBrowser-SelfUpdate-*-windows-amd64.zip")) {
+        $assets += @(Get-ChildItem -LiteralPath $outputDir -Filter $pattern -ErrorAction SilentlyContinue)
+    }
+    if ($assets.Count -eq 0) {
+        throw "未找到 Windows 更新包，无法生成 SHA256SUMS"
     }
 
     $lines = @()
-    foreach ($asset in $selfUpdates) {
+    foreach ($asset in ($assets | Sort-Object Name)) {
         $checksum = (Get-FileHash -Algorithm SHA256 -LiteralPath $asset.FullName).Hash.ToLowerInvariant()
         $lines += "$checksum  $($asset.Name)"
     }

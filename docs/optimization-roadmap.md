@@ -24,7 +24,7 @@
 
 | 序号 | 模块 | 优化目标 | 文件范围 | 验证方式 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| 1 | 应用路径与安装布局 | 修复并固化 Linux 只读安装目录识别，避免配置/数据写回安装目录 | `backend/internal/apppath/*` | `go test ./backend/internal/apppath` | 已完成 |
+| 1 | 应用路径与安装布局 | 修复并固化 Linux/macOS/Windows 只读安装目录识别，避免配置/数据写回安装目录 | `backend/internal/apppath/*` | `go test ./backend/internal/apppath` | 已完成 |
 | 2 | 代理池页面 | 拆分超大页面，把订阅导入、测速/IP 健康检测、表格列配置和批量操作拆为独立组件/Hook | `frontend/src/modules/browser/pages/ProxyPoolPage.tsx` 及新增同目录组件/Hook | `npm run build`，必要时补充组件级人工检查 | 已完成：表格列配置、直连导入解析、Clash/订阅解析、来源元数据、检测缓存、预览过滤、展示模型、来源刷新、刷新配置、导入/预览/编辑/详情弹窗拆分、测速/IP 健康检测 Hook、主工具栏/筛选栏、订阅资源列表、代理主表行操作拆分均已落地 |
 | 3 | 浏览器实例列表 | 拆分筛选、实例操作、批量操作、状态订阅和弹窗管理，降低列表页耦合 | `frontend/src/modules/browser/pages/BrowserListPage.tsx` 及相关组件 | `npm run build`，实例启动/停止/筛选人工检查 | 已完成：表格列配置、拖拽顺序存储、显示列菜单、批量操作工具栏、顶部操作区、统计/筛选区、实例行操作、卡片操作区、运行状态订阅 Hook、基础配置/内核管理弹窗、窗口同步弹窗、轻量反馈/确认弹窗、列表单元格组件、拖拽排序 Hook、列表格式化工具、视图偏好 Hook、列表数据加载 Hook、窗口同步状态 Hook、列表筛选/核心解析工具、基础配置/内核管理 Hook、批量/复制/删除 Hook、单实例运行时动作 Hook 和代理展示工具拆分均已落地 |
 | 4 | 窗口同步后端 | 按状态管理、窗口枚举/布局、事件广播、平台差异拆分，补充核心状态测试 | `backend/window_sync.go` 及拆分后的后端文件 | `go test ./backend/...` 中不依赖 WebView 的子包，新增单测 | 已完成：类型/常量、状态管理、候选窗口/自动启动前置逻辑、布局、事件/toolbar、DevTools/输入动作、平台窗口边界拆分与补充测试均已落地 |
@@ -39,6 +39,7 @@
 - 问题集中在 `backend/internal/apppath`，不需要改动前端或其他业务模块。
 - 风险点是 Linux 打包安装目录可能被设置为 `0555` 等只读权限，但测试/运行进程如果具备 root 或 capability，单纯创建临时文件仍可能成功，从而误判安装目录可写。
 - 预期行为是：无写位的安装目录应启用 detached state，除 `bin/` 之外的配置、数据、`chrome/` 目录迁移到用户状态目录。
+- Windows 安装到 `Program Files` 等不可写目录时，同样启用 detached state，状态目录使用 `%LOCALAPPDATA%\ant-browser`。
 
 ### 落地内容
 

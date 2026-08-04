@@ -83,6 +83,26 @@ func TestResolveDarwinAppBundleUsesApplicationSupportStateRoot(t *testing.T) {
 	}
 }
 
+func TestResolveWindowsUnavailableInstallUsesLocalAppData(t *testing.T) {
+	localAppData := t.TempDir()
+	t.Setenv("LOCALAPPDATA", localAppData)
+	t.Setenv("APPDATA", "")
+
+	// 使用尚未创建的安装目录模拟不可写的受保护安装目录；dirWritable
+	// 会将其识别为不可写，从而验证 Windows 的 detached 路径策略。
+	installRoot := filepath.Join(t.TempDir(), "Program Files", "Trace Browser")
+	configPath := resolveForOS(installRoot, "config.yaml", "windows")
+	binPath := resolveForOS(installRoot, "bin", "windows")
+
+	expectedStateRoot := filepath.Join(localAppData, appStateDirName)
+	if configPath != filepath.Join(expectedStateRoot, "config.yaml") {
+		t.Fatalf("windows config path 应落到 LocalAppData，got=%s want=%s", configPath, filepath.Join(expectedStateRoot, "config.yaml"))
+	}
+	if binPath != filepath.Join(installRoot, "bin") {
+		t.Fatalf("bin path 不应迁移到用户目录，got=%s", binPath)
+	}
+}
+
 func TestEnsureWritableLayoutSeedsConfigAndChrome(t *testing.T) {
 	if goruntime.GOOS != "linux" {
 		t.Skip("linux-only path behavior")

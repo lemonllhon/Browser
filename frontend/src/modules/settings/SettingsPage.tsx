@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { Save, RotateCcw, Upload, Download, RefreshCw, ExternalLink } from 'lucide-react'
 import { Card, Button, FormItem, Input, Select, Switch, ThemeSwitcher, toast, Modal, Progress } from '../../shared/components'
 import {
@@ -73,6 +74,7 @@ export function SettingsPage() {
   const savingRef = useRef(false)
   const setImportState = useBackupStore((s) => s.setImportState)
   const clearImportState = useBackupStore((s) => s.clearImportState)
+  const [searchParams, setSearchParams] = useSearchParams()
 
   useEffect(() => {
     loadSettings()
@@ -295,6 +297,14 @@ export function SettingsPage() {
     }
   }
 
+  useEffect(() => {
+    if (searchParams.get('update') !== '1') return
+    const nextParams = new URLSearchParams(searchParams)
+    nextParams.delete('update')
+    setSearchParams(nextParams, { replace: true })
+    void handleCheckUpdate(true)
+  }, [searchParams, setSearchParams])
+
   const handleDownloadUpdate = async (installOnRestart: boolean) => {
     if (!updateInfo) return
     if (installOnRestart || !isOfficialInstallableUpdate(updateInfo.recommendedPackageKind)) {
@@ -306,7 +316,7 @@ export function SettingsPage() {
     try {
       const res = await downloadAppUpdate(updateInfo, installOnRestart)
       toast.success(res.message || '当前平台安装包已下载')
-      await installDownloadedAppUpdate(res.installerPath || '')
+      await installDownloadedAppUpdate(res.installerPath || res.extractedPath || res.packagePath || '')
     } catch (error: any) {
       toast.error(error?.message || '更新失败')
     } finally {
@@ -429,6 +439,7 @@ export function SettingsPage() {
 
   const importRunning = actionLoading === 'import-reset' || actionLoading === 'import-merge'
   const isManualUpdate = updateInfo?.recommendedPackageKind === 'manual'
+  const isPortableUpdate = updateInfo?.distributionKind === 'portable'
   const canApplyOfficialUpdate = isOfficialInstallableUpdate(updateInfo?.recommendedPackageKind) && !!updateInfo?.installerAsset
 
   if (loading) {
@@ -771,7 +782,7 @@ export function SettingsPage() {
             </Button>
             {!isManualUpdate && (
               <Button variant="danger" onClick={() => handleDownloadUpdate(false)} loading={updateAction === 'download-now'} disabled={!canApplyOfficialUpdate || (updateAction !== 'none' && updateAction !== 'download-now')}>
-                下载并安装官方更新
+                {isPortableUpdate ? '下载并自动更新' : '下载并安装官方更新'}
               </Button>
             )}
           </>
@@ -795,7 +806,9 @@ export function SettingsPage() {
           <p className="text-xs text-[var(--color-text-muted)]">
             {isManualUpdate
               ? '当前为解压版或开发版，请打开下载页手动下载适合当前平台的发布包并自行安装或解压使用。'
-              : '当前为安装版：下载当前平台安装包后会打开安装程序，并自动退出当前应用。'}
+              : isPortableUpdate
+                ? '当前为便携版：下载并校验更新包后，只替换主程序，不会覆盖配置、数据、内核和代理运行时。'
+                : '当前为安装版：下载当前平台安装包后会打开安装程序，并自动退出当前应用。'}
           </p>
           {updateInfo?.body && (
             <div className="max-h-36 overflow-y-auto rounded border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] px-3 py-2 text-xs whitespace-pre-wrap">

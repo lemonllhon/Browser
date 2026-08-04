@@ -678,6 +678,13 @@ func resolveAppRoot() {
 }
 
 func main() {
+	if handled, err := backend.HandlePortableUpdateHelper(os.Args); handled {
+		if err != nil {
+			log.Printf("便携版更新助手失败: %v", err)
+			os.Exit(1)
+		}
+		return
+	}
 	resolveAppRoot()
 	bootstrapLogFile := initBootstrapLogFile(appRoot)
 	if bootstrapLogFile != nil {

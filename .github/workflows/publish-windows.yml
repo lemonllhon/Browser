@@ -278,6 +278,22 @@ jobs:
           }
           Write-Host "Portable package: $portable"
 
+      - name: Build portable self-update package
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $selfUpdate = "publish/output/TraceBrowser-SelfUpdate-$env:VERSION-windows-amd64.zip"
+          $selfUpdateRoot = Join-Path $env:RUNNER_TEMP "trace-browser-self-update"
+          Remove-Item -LiteralPath $selfUpdateRoot -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item -LiteralPath $selfUpdate -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Path $selfUpdateRoot -Force | Out-Null
+          Copy-Item -LiteralPath "publish/staging/trace-browser.exe" -Destination (Join-Path $selfUpdateRoot "trace-browser.exe") -Force
+          Compress-Archive -Path (Join-Path $selfUpdateRoot "trace-browser.exe") -DestinationPath $selfUpdate -CompressionLevel Optimal
+          if (-not (Test-Path -LiteralPath $selfUpdate -PathType Leaf)) {
+            throw "Portable self-update package was not created: $selfUpdate"
+          }
+          Write-Host "Portable self-update package: $selfUpdate"
+
       - name: Build installer package
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -299,7 +315,7 @@ jobs:
       - name: Generate Wails updater checksums
         run: |
           $assets = @()
-          foreach ($pattern in @("TraceBrowser-Setup-*.exe", "TraceBrowser-Portable-*-win-x64.zip")) {
+          foreach ($pattern in @("TraceBrowser-Setup-*.exe", "TraceBrowser-Portable-*-win-x64.zip", "TraceBrowser-SelfUpdate-*-windows-amd64.zip")) {
             $assets += @(Get-ChildItem -LiteralPath "publish/output" -Filter $pattern)
           }
           $setupAssets = @($assets | Where-Object { $_.Name -like "TraceBrowser-Setup-*.exe" })
@@ -333,6 +349,7 @@ jobs:
           path: |
             publish/output/TraceBrowser-Setup-*.exe
             publish/output/TraceBrowser-Portable-*-win-x64.zip
+            publish/output/TraceBrowser-SelfUpdate-*-windows-amd64.zip
             publish/output/SHA256SUMS
 
       - name: Checkout public release repository
@@ -381,6 +398,7 @@ jobs:
           files: |
             publish/output/TraceBrowser-Setup-*.exe
             publish/output/TraceBrowser-Portable-*-win-x64.zip
+            publish/output/TraceBrowser-SelfUpdate-*-windows-amd64.zip
             publish/output/SHA256SUMS
 
       - name: Upload packages to public release repository
@@ -397,4 +415,5 @@ jobs:
           files: |
             publish/output/TraceBrowser-Setup-*.exe
             publish/output/TraceBrowser-Portable-*-win-x64.zip
+            publish/output/TraceBrowser-SelfUpdate-*-windows-amd64.zip
             publish/output/SHA256SUMS

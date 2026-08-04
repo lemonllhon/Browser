@@ -1,6 +1,6 @@
 ﻿import { useState, useRef, useEffect } from 'react'
 import { Bell, Search, User, Settings, Check, Trash2, Info, AlertCircle, CheckCircle } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import clsx from 'clsx'
 import { useNotificationStore, type Notification } from '../../store/notificationStore'
 import {
@@ -14,12 +14,12 @@ import {
 
 function NotificationDropdown({
   notifications,
-  onMarkAsRead,
+  onNotificationClick,
   onMarkAllAsRead,
   onClear
-}: {
+  }: {
   notifications: Notification[]
-  onMarkAsRead: (id: string) => void
+  onNotificationClick: (notification: Notification) => void
   onMarkAllAsRead: () => void
   onClear: () => void
 }) {
@@ -77,7 +77,7 @@ function NotificationDropdown({
           notifications.map((notification) => (
             <div
               key={notification.id}
-              onClick={() => onMarkAsRead(notification.id)}
+              onClick={() => onNotificationClick(notification)}
               className={clsx(
                 'px-4 py-3 border-b border-[var(--color-border-muted)] last:border-0 cursor-pointer transition-colors hover:bg-[var(--color-bg-muted)]',
                 !notification.read && 'bg-[var(--color-accent)]/5'
@@ -102,6 +102,11 @@ function NotificationDropdown({
                   <p className="text-xs text-[var(--color-text-muted)] mt-0.5 line-clamp-2">
                     {notification.message}
                   </p>
+                  {notification.action?.route && (
+                    <p className="text-[10px] text-[var(--color-accent)] mt-1">
+                      点击查看
+                    </p>
+                  )}
                   <p className="text-[10px] text-[var(--color-text-muted)] mt-1">
                     {notification.time}
                   </p>
@@ -125,6 +130,7 @@ function NotificationDropdown({
 }
 
 export function Topbar() {
+  const navigate = useNavigate()
   const [showNotifications, setShowNotifications] = useState(false)
   const [syncSession, setSyncSession] = useState<SyncAuthSession | null>(() => loadSyncAuthSession())
   const [syncOnline, setSyncOnline] = useState(() => isSyncSessionOnline(loadSyncAuthSession()))
@@ -133,6 +139,13 @@ export function Topbar() {
   const dropdownRef = useRef<HTMLDivElement>(null)
 
   const unreadCount = notifications.filter(n => !n.read).length
+
+  const handleNotificationClick = (notification: Notification) => {
+    markAsRead(notification.id)
+    if (!notification.action?.route) return
+    setShowNotifications(false)
+    navigate(notification.action.route)
+  }
 
   // 点击外部关闭
   useEffect(() => {
@@ -214,7 +227,7 @@ export function Topbar() {
           {showNotifications && (
             <NotificationDropdown
               notifications={notifications}
-              onMarkAsRead={markAsRead}
+              onNotificationClick={handleNotificationClick}
               onMarkAllAsRead={markAllAsRead}
               onClear={() => {
                 clearNotifications()

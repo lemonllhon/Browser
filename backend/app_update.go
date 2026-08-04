@@ -86,6 +86,7 @@ type wailsUpdateRuntime struct {
 	checksumAsset    string
 	platform         string
 	arch             string
+	distributionKind string
 	initialized      bool
 	eventsRegistered bool
 }
@@ -164,6 +165,7 @@ func (a *App) checkAppUpdateFromOfficialWailsRuntime(ctx context.Context, curren
 		HasUpdate:              appReleaseVersionsDiffer(latestVersion, currentVersion),
 		Asset:                  asset,
 		InstallerAsset:         assetForInAppUpdate(asset, canApplyInApp),
+		PortableAsset:          assetForPortableUpdate(asset, distributionKind),
 		DistributionKind:       distributionKind,
 		RecommendedPackageKind: recommendedPackageKind,
 		CanSelfUpdatePortable:  recommendedPackageKind == appUpdatePackageSelfUpdate,
@@ -249,6 +251,7 @@ func (a *App) officialWailsUpdateRuntime(ctx context.Context) (*wailsUpdateRunti
 	}
 	platform := currentUpdatePlatform()
 	arch := currentUpdateArch()
+	distributionKind := a.currentUpdateDistributionKind()
 
 	a.updateRuntimeMu.Lock()
 	defer a.updateRuntimeMu.Unlock()
@@ -260,7 +263,8 @@ func (a *App) officialWailsUpdateRuntime(ctx context.Context) (*wailsUpdateRunti
 		a.updateRuntime.repo == repo &&
 		a.updateRuntime.checksumAsset == checksumAsset &&
 		a.updateRuntime.platform == platform &&
-		a.updateRuntime.arch == arch {
+		a.updateRuntime.arch == arch &&
+		a.updateRuntime.distributionKind == distributionKind {
 		return a.updateRuntime, nil
 	}
 
@@ -268,7 +272,9 @@ func (a *App) officialWailsUpdateRuntime(ctx context.Context) (*wailsUpdateRunti
 		Repository:    owner + "/" + repo,
 		Token:         strings.TrimSpace(os.Getenv("TRACE_BROWSER_UPDATE_TOKEN")),
 		ChecksumAsset: checksumAsset,
-		AssetMatcher:  matchOfficialPlatformAsset,
+		AssetMatcher: func(req updater.CheckRequest, assets []updatergithub.ReleaseAsset) int {
+			return matchOfficialPlatformAssetForDistribution(req, assets, distributionKind)
+		},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("初始化 Wails3 GitHub updater provider 失败: %w", err)
@@ -296,6 +302,7 @@ func (a *App) officialWailsUpdateRuntime(ctx context.Context) (*wailsUpdateRunti
 	a.updateRuntime.checksumAsset = checksumAsset
 	a.updateRuntime.platform = platform
 	a.updateRuntime.arch = arch
+	a.updateRuntime.distributionKind = distributionKind
 	a.updateRuntime.initialized = true
 	return a.updateRuntime, nil
 }
@@ -381,6 +388,9 @@ func (a *App) downloadOfficialInstallerUpdate(info AppUpdateInfo, installOnResta
 func (a *App) downloadOfficialSelfUpdate(info AppUpdateInfo, installOnRestart bool) (*AppUpdateDownloadResult, error) {
 	if installOnRestart {
 		return nil, fmt.Errorf("当前平台更新不支持保留下次启动安装，请选择立即下载并应用更新")
+	}
+	if goruntime.GOOS == "windows" && strings.EqualFold(a.currentUpdateDistributionKind(), "portable") {
+		return a.downloadWindowsPortableUpdate(info)
 	}
 	runtime, err := a.officialWailsUpdateRuntime(context.Background())
 	if err != nil {
@@ -480,6 +490,9 @@ func (a *App) launchOfficialDownloadedInstallerUpdate(installerPath string) erro
 }
 
 func (a *App) restartIntoOfficialDownloadedSelfUpdate(packagePath string) error {
+	if goruntime.GOOS == "windows" && strings.EqualFold(a.currentUpdateDistributionKind(), "portable") {
+		return a.restartIntoWindowsPortableUpdate(packagePath)
+	}
 	target, err := a.officialDownloadedUpdatePath(packagePath, appUpdatePackageSelfUpdate)
 	if err != nil {
 		return err
@@ -601,6 +614,10 @@ func (a *App) registerOfficialWailsUpdateEvents(wailsApp *application.App) {
 }
 
 func matchOfficialPlatformAsset(req updater.CheckRequest, assets []updatergithub.ReleaseAsset) int {
+	return matchOfficialPlatformAssetForDistribution(req, assets, appUpdatePackageInstaller)
+}
+
+func matchOfficialPlatformAssetForDistribution(req updater.CheckRequest, assets []updatergithub.ReleaseAsset, distributionKind string) int {
 	if len(assets) == 0 {
 		return -1
 	}
@@ -616,7 +633,7 @@ func matchOfficialPlatformAsset(req updater.CheckRequest, assets []updatergithub
 		if shouldSkipOfficialUpdateAsset(name) {
 			continue
 		}
-		score := platformUpdateAssetScore(name, platform, platformAliases, archAliases)
+		score := platformUpdateAssetScoreForDistribution(name, platform, platformAliases, archAliases, distributionKind)
 		if score > bestScore {
 			bestScore = score
 			bestIndex = i
@@ -640,7 +657,14 @@ func shouldSkipOfficialUpdateAsset(name string) bool {
 }
 
 func platformUpdateAssetScore(name string, platform string, platformAliases []string, archAliases []string) int {
+	return platformUpdateAssetScoreForDistribution(name, platform, platformAliases, archAliases, appUpdatePackageInstaller)
+}
+
+func platformUpdateAssetScoreForDistribution(name string, platform string, platformAliases []string, archAliases []string, distributionKind string) int {
 	if platform == "windows" {
+		if strings.EqualFold(strings.TrimSpace(distributionKind), "portable") {
+			return windowsPortableAssetScore(name, platformAliases, archAliases)
+		}
 		return windowsInstallerAssetScore(name, archAliases)
 	}
 	if platform == "darwin" {
@@ -650,6 +674,16 @@ func platformUpdateAssetScore(name string, platform string, platformAliases []st
 		return linuxUpdateAssetScore(name, platformAliases, archAliases)
 	}
 	return platformArchiveAssetScore(name, platformAliases, archAliases)
+}
+
+func windowsPortableAssetScore(name string, platformAliases []string, archAliases []string) int {
+	if looksLikeOfficialSelfUpdateAsset(name) {
+		return 250 + platformArchTokenScore(name, platformAliases, archAliases)
+	}
+	if !looksLikeOfficialPortableAsset(name) {
+		return 0
+	}
+	return 180 + platformArchTokenScore(name, platformAliases, archAliases)
 }
 
 func windowsInstallerAssetScore(name string, archAliases []string) int {
@@ -740,6 +774,27 @@ func looksLikeOfficialInstallerAsset(name string) bool {
 	return strings.Contains(name, "setup") || strings.Contains(name, "installer")
 }
 
+func looksLikeOfficialSelfUpdateAsset(name string) bool {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if !strings.HasSuffix(name, ".zip") || (!strings.Contains(name, "windows") && !strings.Contains(name, "win")) {
+		return false
+	}
+	if !strings.Contains(name, "selfupdate") && !strings.Contains(name, "self-update") {
+		return false
+	}
+	compact := strings.NewReplacer("-", "", "_", "", " ", "").Replace(name)
+	return strings.Contains(compact, "tracebrowser")
+}
+
+func looksLikeOfficialPortableAsset(name string) bool {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if !strings.HasSuffix(name, ".zip") || strings.Contains(name, "selfupdate") || strings.Contains(name, "self-update") || !strings.Contains(name, "portable") {
+		return false
+	}
+	compact := strings.NewReplacer("-", "", "_", "", " ", "").Replace(name)
+	return strings.Contains(compact, "tracebrowser")
+}
+
 func looksLikeOfficialDarwinInstallerAsset(name string) bool {
 	name = strings.ToLower(strings.TrimSpace(name))
 	if !strings.HasSuffix(name, ".dmg") {
@@ -770,6 +825,8 @@ func looksLikeOfficialSelfUpdatePath(path string) bool {
 		return false
 	}
 	switch goruntime.GOOS {
+	case "windows":
+		return strings.EqualFold(filepath.Base(path), "trace-browser.exe")
 	case "darwin":
 		return strings.HasSuffix(strings.ToLower(path), ".app")
 	case "linux":
@@ -797,9 +854,19 @@ func assetForInAppUpdate(asset *AppUpdateAsset, canApply bool) *AppUpdateAsset {
 	return asset
 }
 
+func assetForPortableUpdate(asset *AppUpdateAsset, distributionKind string) *AppUpdateAsset {
+	if !strings.EqualFold(strings.TrimSpace(distributionKind), "portable") {
+		return nil
+	}
+	return asset
+}
+
 func recommendedAppUpdatePackageKind(distributionKind string) string {
 	if shouldUseManualPackageUpdate(distributionKind) {
 		return appUpdatePackageManual
+	}
+	if strings.EqualFold(strings.TrimSpace(distributionKind), "portable") {
+		return appUpdatePackageSelfUpdate
 	}
 	switch goruntime.GOOS {
 	case "windows":
@@ -1043,7 +1110,7 @@ func (a *App) currentUpdateDistributionKind() string {
 
 func shouldUseManualPackageUpdate(distributionKind string) bool {
 	switch strings.ToLower(strings.TrimSpace(distributionKind)) {
-	case "dev", "portable":
+	case "dev":
 		return true
 	default:
 		return false

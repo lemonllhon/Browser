@@ -163,6 +163,7 @@ function useWailsNotifications() {
           type: 'info',
           title: '更新已准备好',
           message: data?.message || (data?.version ? `版本 ${data.version} 已下载，可在系统设置中完成安装` : '更新安装包已下载，可在系统设置中完成安装'),
+          action: { route: '/settings?update=1' },
         })
       }
     )
@@ -173,6 +174,7 @@ function useWailsNotifications() {
           type: 'error',
           title: '自动安装更新失败',
           message: data?.error || '启动安装程序失败，可在更新弹窗中手动重试',
+          action: { route: '/settings?update=1' },
         })
       }
     )
@@ -300,6 +302,7 @@ function useAutoUpdateCheck() {
           message: manual
             ? `Trace Browser ${info.latestVersion} 已发布，可打开下载页手动下载当前平台发布包`
             : `Trace Browser ${info.latestVersion} 已发布，可下载当前平台安装包更新`,
+          action: { route: '/settings?update=1' },
         })
       } catch (error) {
         console.warn('Auto update check failed', error)
@@ -356,10 +359,12 @@ function useAutoUpdateCheck() {
       const res = await downloadAppUpdate(updateInfo, installOnRestart)
       addNotification({
         type: 'success',
-        title: '当前平台安装包已下载',
-        message: '安装程序即将打开，应用会自动退出',
+        title: updateInfo.distributionKind === 'portable' ? '便携版更新包已下载' : '当前平台安装包已下载',
+        message: updateInfo.distributionKind === 'portable'
+          ? '便携版更新包已下载，应用将自动替换并重启'
+          : '安装程序即将打开，应用会自动退出',
       })
-      await installDownloadedAppUpdate(res?.installerPath || '')
+      await installDownloadedAppUpdate(res?.installerPath || res?.extractedPath || res?.packagePath || '')
     } catch (error) {
       addNotification({
         type: 'error',
@@ -386,6 +391,7 @@ function useAutoUpdateCheck() {
   }
 
   const isManualUpdate = updateInfo?.recommendedPackageKind === 'manual'
+  const isPortableUpdate = updateInfo?.distributionKind === 'portable'
   const canApplyOfficialUpdate = isOfficialInstallableUpdate(updateInfo?.recommendedPackageKind) && !!updateInfo?.installerAsset
 
   const modal = (
@@ -412,8 +418,8 @@ function useAutoUpdateCheck() {
           ) : (
             <>
               {!isManualUpdate && (
-                <Button variant="danger" onClick={() => handleDownload(false)} loading={action === 'download-now'} disabled={!canApplyOfficialUpdate || (action !== 'none' && action !== 'download-now')}>
-                  下载并安装官方更新
+              <Button variant="danger" onClick={() => handleDownload(false)} loading={action === 'download-now'} disabled={!canApplyOfficialUpdate || (action !== 'none' && action !== 'download-now')}>
+                  {isPortableUpdate ? '下载并自动更新' : '下载并安装官方更新'}
                 </Button>
               )}
             </>
@@ -445,7 +451,9 @@ function useAutoUpdateCheck() {
             ? '安装程序启动后应用会自动退出，方便更新文件完成替换。'
             : isManualUpdate
               ? '解压版不在应用内自动下载或替换文件，请下载适合当前平台的发布包后手动安装或解压。'
-              : '当前为安装版：下载当前平台安装包后会打开安装程序，并自动退出当前应用。'}
+              : isPortableUpdate
+                ? '当前为便携版：下载并校验更新包后，只替换主程序，不会覆盖配置、数据、内核和代理运行时。'
+                : '当前为安装版：下载当前平台安装包后会打开安装程序，并自动退出当前应用。'}
         </p>
         {updateProgress && (
           <div className="rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-3 py-2 space-y-2">
