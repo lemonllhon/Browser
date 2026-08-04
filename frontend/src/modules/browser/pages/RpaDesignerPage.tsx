@@ -4714,7 +4714,6 @@ export function RpaDesignerPage() {
                 designerStorage={designerStorage}
                 workflowVersions={workflowVersions}
                 workflowVersionsLoading={workflowVersionsLoading}
-                selectedNode={selectedNode}
                 selectedNodeId={selectedNodeId}
                 connectSourceId={connectSourceId}
                 runtimeProfileId={resolvedRunProfileId}
@@ -4742,7 +4741,6 @@ export function RpaDesignerPage() {
                 onSelectNode={setSelectedNodeId}
                 onSelectedNodeIdsChange={setSelectedCanvasNodeIds}
                 onConnectSourceChange={setConnectSourceId}
-                onSaveMeta={saveWorkflow}
                 onRunNode={nodeId => void runDesignerWorkflow('single-node', nodeId)}
                 workflowImportBusy={actionBusy === 'workflow-import'}
                 recorder={recorder}
@@ -4860,7 +4858,6 @@ function WorkflowsPanel({
   designerStorage,
   workflowVersions,
   workflowVersionsLoading,
-  selectedNode,
   selectedNodeId,
   connectSourceId,
   runtimeProfileId,
@@ -4888,7 +4885,6 @@ function WorkflowsPanel({
   onSelectNode,
   onSelectedNodeIdsChange,
   onConnectSourceChange,
-  onSaveMeta,
   onRunNode,
   workflowImportBusy,
   recorder,
@@ -4908,7 +4904,6 @@ function WorkflowsPanel({
   designerStorage: ProtoRpaDesignerStorageSnapshot | null
   workflowVersions: ProtoRpaDesignerWorkflowVersionItem[]
   workflowVersionsLoading: boolean
-  selectedNode: WorkflowNode | null
   selectedNodeId: string
   connectSourceId: string
   runtimeProfileId?: string
@@ -4936,7 +4931,6 @@ function WorkflowsPanel({
   onSelectNode: (nodeId: string) => void
   onSelectedNodeIdsChange: (nodeIds: string[]) => void
   onConnectSourceChange: (nodeId: string) => void
-  onSaveMeta: (input?: Partial<ProtoRpaWorkflowInput>) => Promise<void>
   onRunNode: (nodeId: string) => void
   workflowImportBusy: boolean
   recorder: RecorderState
@@ -4948,7 +4942,6 @@ function WorkflowsPanel({
   onAppendRecorderEvents: () => void
   bundleBusy: boolean
 }) {
-  const [inspectorCollapsed, setInspectorCollapsed] = useState(true)
   const [workflowListCollapsed, setWorkflowListCollapsed] = useState(false)
   const workspaceHeightClass = activeWorkflow ? 'h-[calc(100vh-230px)] min-h-[660px]' : 'h-[640px]'
 
@@ -4991,12 +4984,8 @@ function WorkflowsPanel({
       <div className={[
         'grid min-h-0 flex-1 items-stretch gap-2',
         workflowListCollapsed
-          ? inspectorCollapsed
-            ? 'lg:grid-cols-[64px_minmax(0,1fr)_64px]'
-            : 'lg:grid-cols-[64px_minmax(0,1fr)_300px]'
-          : inspectorCollapsed
-            ? 'lg:grid-cols-[218px_minmax(0,1fr)_64px]'
-            : 'lg:grid-cols-[218px_minmax(0,1fr)_300px]',
+          ? 'lg:grid-cols-[64px_minmax(0,1fr)]'
+          : 'lg:grid-cols-[218px_minmax(0,1fr)]',
       ].join(' ')}>
         <WorkflowListPanel
           workflows={workflows}
@@ -5021,8 +5010,11 @@ function WorkflowsPanel({
           workflow={activeWorkflow}
           definition={definition}
           designerRun={designerRun}
+          designerStorage={designerStorage}
           selectedNodeId={selectedNodeId}
           connectSourceId={connectSourceId}
+          runtimeProfileId={runtimeProfileId}
+          onAddSelectorHistory={onAddSelectorHistory}
           onDefinitionChange={onDefinitionChange}
           onUndo={onUndo}
           onRedo={onRedo}
@@ -5032,47 +5024,6 @@ function WorkflowsPanel({
           onRunNode={onRunNode}
           onCanvasInteraction={() => setWorkflowListCollapsed(true)}
         />
-        {inspectorCollapsed ? (
-          <button
-            type="button"
-            className="group flex h-full min-h-[88px] w-full flex-col items-center justify-start rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-1.5 py-2 text-[var(--color-text-muted)] shadow-sm transition-colors hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
-            onClick={() => setInspectorCollapsed(false)}
-            title="展开工作流设置和节点配置"
-            aria-label="展开工作流设置和节点配置"
-          >
-            <span className="flex h-8 w-10 items-center justify-center rounded-md bg-[var(--color-bg-secondary)] transition-colors group-hover:bg-[var(--color-accent-muted)]">
-              <ChevronLeft className="h-4 w-4" />
-            </span>
-            <span className="mt-2 flex h-8 w-full items-center justify-center gap-1 rounded-md text-[var(--color-text-secondary)] transition-colors group-hover:text-[var(--color-accent)]">
-              <SlidersHorizontal className="h-4 w-4" />
-              <span className="whitespace-nowrap text-[12px] font-semibold leading-none">配置</span>
-            </span>
-            {selectedNode ? <span className="mt-2 h-2 w-2 rounded-full bg-[var(--color-accent)] shadow-sm" title="已选择节点" /> : null}
-          </button>
-        ) : (
-          <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
-            <div className="mb-2 flex shrink-0 justify-end">
-              <Button size="sm" variant="ghost" onClick={() => setInspectorCollapsed(true)} title="折叠工作流设置和节点配置">
-                <ChevronRight className="h-3.5 w-3.5" />
-                折叠配置
-              </Button>
-            </div>
-            <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden pr-1">
-              <NodeConfigPanel
-                workflow={activeWorkflow}
-                definition={definition}
-                designerRun={designerRun}
-                designerStorage={designerStorage}
-                node={selectedNode}
-                runtimeProfileId={runtimeProfileId}
-                onAddSelectorHistory={onAddSelectorHistory}
-                onSaveMeta={onSaveMeta}
-                onDefinitionChange={onDefinitionChange}
-                onSelectNode={onSelectNode}
-              />
-            </div>
-          </div>
-        )}
       </div>
     </div>
   )
@@ -6767,8 +6718,11 @@ function DesignerCanvas({
   workflow,
   definition,
   designerRun,
+  designerStorage,
   selectedNodeId,
   connectSourceId,
+  runtimeProfileId,
+  onAddSelectorHistory,
   onDefinitionChange,
   onUndo,
   onRedo,
@@ -6781,8 +6735,11 @@ function DesignerCanvas({
   workflow: ProtoRpaWorkflow | null
   definition: WorkflowDefinition
   designerRun: ProtoRpaDesignerRunResult | null
+  designerStorage: ProtoRpaDesignerStorageSnapshot | null
   selectedNodeId: string
   connectSourceId: string
+  runtimeProfileId?: string
+  onAddSelectorHistory?: (items: ProtoRpaElementSelectorResult[]) => void
   onDefinitionChange: DefinitionChangeHandler
   onUndo: () => void
   onRedo: () => void
@@ -8052,6 +8009,10 @@ function DesignerCanvas({
             node={editingNode}
             definition={definition}
             workflowId={workflow?.workflowId || ''}
+            designerRun={designerRun}
+            designerStorage={designerStorage}
+            runtimeProfileId={runtimeProfileId}
+            onAddSelectorHistory={onAddSelectorHistory}
             runtimeRefreshToken={designerRun && isDesignerRunFinalStatus(designerRun.status) ? `${designerRun.runId}:${designerRun.status}` : ''}
             onClose={() => setEditingNodeId('')}
             onUpdateLabel={updateNodeLabel}
@@ -8263,6 +8224,10 @@ function NodeEditModal({
   node,
   definition,
   workflowId,
+  designerRun,
+  designerStorage,
+  runtimeProfileId,
+  onAddSelectorHistory,
   runtimeRefreshToken,
   onClose,
   onUpdateLabel,
@@ -8274,6 +8239,10 @@ function NodeEditModal({
   node: WorkflowNode | null
   definition: WorkflowDefinition
   workflowId: string
+  designerRun: ProtoRpaDesignerRunResult | null
+  designerStorage: ProtoRpaDesignerStorageSnapshot | null
+  runtimeProfileId?: string
+  onAddSelectorHistory?: (items: ProtoRpaElementSelectorResult[]) => void
   runtimeRefreshToken?: string
   onClose: () => void
   onUpdateLabel: (nodeId: string, value: string) => void
@@ -8282,6 +8251,36 @@ function NodeEditModal({
   onToggleEnabled: (node: WorkflowNode) => void
   onToggleBreakpoint: (node: WorkflowNode) => void
 }) {
+  const [packageOptions, setPackageOptions] = useState<ConfigFieldOption[]>([])
+  const exportPreviewContext = useMemo<ExportPreviewRuntimeContext>(() => ({
+    storage: resolveDesignerStorage(designerStorage, designerRun),
+    run: designerRun,
+  }), [designerRun, designerStorage])
+
+  useEffect(() => {
+    if (!workflowId) {
+      setPackageOptions([])
+      return
+    }
+    let cancelled = false
+    async function loadPackageOptions() {
+      try {
+        const packages = await listRpaDesignerPackages(workflowId)
+        if (cancelled) return
+        setPackageOptions(packages.map(item => ({
+          value: item.packageId,
+          label: `${item.name} / ${designerPackageTypeText(item.packageType)} / ${item.nodeCount} 节点`,
+        })))
+      } catch (error) {
+        if (!cancelled) toast.error(errorToMessage(error, '加载 Designer 包引用失败'))
+      }
+    }
+    void loadPackageOptions()
+    return () => {
+      cancelled = true
+    }
+  }, [workflowId])
+
   if (!node) return null
   const disabled = isNodeDisabled(node)
   const breakpoint = isNodeBreakpoint(node)
@@ -8347,7 +8346,16 @@ function NodeEditModal({
           <TriggerBlockEditor node={node} onUpdateConfig={(key, value) => onUpdateConfig(node.id, key, value)} />
         ) : null}
         <div className="grid items-end gap-3 md:grid-cols-2">
-          <ConfigFields node={node} definition={definition} skipKeys={skippedConfigKeys} onChange={(key, value) => onUpdateConfig(node.id, key, value)} />
+          <ConfigFields
+            node={node}
+            definition={definition}
+            skipKeys={skippedConfigKeys}
+            packageOptions={packageOptions}
+            exportPreviewContext={exportPreviewContext}
+            runtimeProfileId={runtimeProfileId}
+            onAddSelectorHistory={onAddSelectorHistory}
+            onChange={(key, value) => onUpdateConfig(node.id, key, value)}
+          />
         </div>
         {node.type === 'email' && (() => {
           const provider = configToText(node.config.provider || blockTemplateFor(node.type).defaultConfig.provider)
@@ -8930,142 +8938,6 @@ function WorkflowParametersField({
         <Plus className="h-3.5 w-3.5" />
         添加参数
       </Button>
-    </div>
-  )
-}
-
-function NodeConfigPanel({
-  workflow,
-  definition,
-  designerRun,
-  designerStorage,
-  node,
-  runtimeProfileId,
-  onAddSelectorHistory,
-  onSaveMeta,
-  onDefinitionChange,
-  onSelectNode,
-}: {
-  workflow: ProtoRpaWorkflow | null
-  definition: WorkflowDefinition
-  designerRun: ProtoRpaDesignerRunResult | null
-  designerStorage: ProtoRpaDesignerStorageSnapshot | null
-  node: WorkflowNode | null
-  runtimeProfileId?: string
-  onAddSelectorHistory?: (items: ProtoRpaElementSelectorResult[]) => void
-  onSaveMeta: (input?: Partial<ProtoRpaWorkflowInput>) => Promise<void>
-  onDefinitionChange: DefinitionChangeHandler
-  onSelectNode: (nodeId: string) => void
-}) {
-  const [name, setName] = useState('')
-  const [remark, setRemark] = useState('')
-  const [packageOptions, setPackageOptions] = useState<ConfigFieldOption[]>([])
-  const exportPreviewContext = useMemo<ExportPreviewRuntimeContext>(() => ({
-    storage: resolveDesignerStorage(designerStorage, designerRun),
-    run: designerRun,
-  }), [designerRun, designerStorage])
-
-  useEffect(() => {
-    setName(workflow?.name || '')
-    setRemark(workflow?.remark || '')
-  }, [workflow?.name, workflow?.remark, workflow?.workflowId])
-
-  useEffect(() => {
-    if (!workflow?.workflowId) {
-      setPackageOptions([])
-      return
-    }
-    const targetWorkflowId = workflow.workflowId
-    let cancelled = false
-    async function loadPackageOptions() {
-      try {
-        const packages = await listRpaDesignerPackages(targetWorkflowId)
-        if (cancelled) return
-        setPackageOptions(packages.map(item => ({
-          value: item.packageId,
-          label: `${item.name} / ${designerPackageTypeText(item.packageType)} / ${item.nodeCount} 节点`,
-        })))
-      } catch (error) {
-        if (!cancelled) toast.error(errorToMessage(error, '加载 Designer 包引用失败'))
-      }
-    }
-    void loadPackageOptions()
-    return () => {
-      cancelled = true
-    }
-  }, [workflow?.workflowId])
-
-  function updateNodeConfig(key: string, value: unknown) {
-    if (!node) return
-    onDefinitionChange(current => updateWorkflowNodeConfigWithRuntimeRenames(current, node.id, key, value))
-  }
-
-  function updateNodeLabel(value: string) {
-    if (!node) return
-    onDefinitionChange(current => ({
-      ...current,
-      nodes: current.nodes.map(item => item.id === node.id ? { ...item, label: value } : item),
-    }))
-  }
-
-  function deleteNode() {
-    if (!node) return
-    onDefinitionChange(current => ({
-      ...current,
-      nodes: current.nodes.filter(item => item.id !== node.id),
-      edges: current.edges.filter(edge => edge.source !== node.id && edge.target !== node.id),
-    }))
-    onSelectNode('')
-  }
-
-  return (
-    <div data-rpa-node-editor className="space-y-3 rounded-lg border border-[var(--color-border-muted)] p-3">
-      <div>
-        <div className="text-sm font-semibold text-[var(--color-text-primary)]">工作流设置</div>
-        <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">名称、备注和节点配置会保存到 SQLite。</div>
-      </div>
-      {workflow ? (
-        <div className="space-y-3">
-          <FormItem label="名称">
-            <Input value={name} onChange={event => setName(event.target.value)} />
-          </FormItem>
-          <FormItem label="备注">
-            <Textarea value={remark} onChange={event => setRemark(event.target.value)} rows={2} />
-          </FormItem>
-          <Button size="sm" variant="secondary" onClick={() => void onSaveMeta({ name: name.trim() || workflow.name, remark })}>
-            <Save className="h-3.5 w-3.5" />
-            保存元信息
-          </Button>
-        </div>
-      ) : null}
-
-      <div className="border-t border-[var(--color-border-muted)] pt-3">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <div className="text-sm font-semibold text-[var(--color-text-primary)]">节点配置</div>
-            <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{definition.nodes.length} 节点 / {definition.edges.length} 连线</div>
-          </div>
-          {node ? (
-            <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={deleteNode}>
-              <Trash2 className="h-3.5 w-3.5" />
-              删除
-            </Button>
-          ) : null}
-        </div>
-
-        {node ? (
-          <div className="mt-3 space-y-3">
-            <FormItem label="节点名称">
-              <Input value={node.label} onChange={event => updateNodeLabel(event.target.value)} />
-            </FormItem>
-            <ConfigFields node={node} definition={definition} packageOptions={packageOptions} exportPreviewContext={exportPreviewContext} runtimeProfileId={runtimeProfileId} onAddSelectorHistory={onAddSelectorHistory} onChange={updateNodeConfig} />
-          </div>
-        ) : (
-          <div className="mt-3 rounded-lg border border-dashed border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-3 py-8 text-center text-sm text-[var(--color-text-muted)]">
-            选择画布节点后编辑配置。
-          </div>
-        )}
-      </div>
     </div>
   )
 }
