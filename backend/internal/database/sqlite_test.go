@@ -69,6 +69,12 @@ func TestMigrateRepairsSchemaWhenMigrationVersionIsAlreadyLatest(t *testing.T) {
 			"group_name",
 			"last_ip_health_json",
 			"source_filter_json",
+			"probe_policy_json",
+			"last_probe_meta_json",
+			"allow_auto_probe_front",
+		},
+		"browser_proxy_source_probe_policies": {
+			"source_meta_json",
 		},
 	}
 	for table, columns := range requiredColumns {
@@ -83,10 +89,21 @@ func TestMigrateRepairsSchemaWhenMigrationVersionIsAlreadyLatest(t *testing.T) {
 		"browser_extensions",
 		"browser_profile_extensions",
 		"rpa_scheduler_states",
+		"browser_proxy_source_probe_policies",
+		"browser_proxy_source_quarantine",
+		"browser_proxy_maintenance_config",
 	} {
 		if !testTableExists(t, db, table) {
 			t.Fatalf("expected repaired table %s", table)
 		}
+	}
+	var enabled, intervalM, autoDelete int
+	if err := db.conn.QueryRow(`SELECT enabled, interval_m, auto_delete
+		FROM browser_proxy_maintenance_config WHERE config_id='global'`).Scan(&enabled, &intervalM, &autoDelete); err != nil {
+		t.Fatalf("expected default proxy maintenance config: %v", err)
+	}
+	if enabled != 0 || intervalM != 10 || autoDelete != 1 {
+		t.Fatalf("unexpected default proxy maintenance config: enabled=%d interval=%d autoDelete=%d", enabled, intervalM, autoDelete)
 	}
 }
 

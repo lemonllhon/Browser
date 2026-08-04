@@ -3,6 +3,7 @@ package browser
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -15,6 +16,10 @@ type ProxyDAO interface {
 	Delete(proxyId string) error
 	UpdateSpeedResult(proxyId string, ok bool, latencyMs int64, testedAt string) error
 	UpdateIPHealthResult(proxyId string, healthJSON string) error
+}
+
+type ProxyProbeMetaDAO interface {
+	UpdateProbeMeta(proxyId string, metaJSON string) error
 }
 
 // SQLiteProxyDAO 基于 SQLite 的 ProxyDAO 实现
@@ -35,7 +40,8 @@ func (d *SQLiteProxyDAO) List() ([]Proxy, error) {
 		       COALESCE(source_filter_json, ''), COALESCE(source_auto_refresh, 0),
 		       COALESCE(source_refresh_interval_m, 0), COALESCE(source_last_refresh_at, ''),
 		       COALESCE(last_latency_ms, -1), COALESCE(last_test_ok, 0), COALESCE(last_tested_at, ''),
-		       COALESCE(last_ip_health_json, ''),
+		       COALESCE(last_ip_health_json, ''), COALESCE(probe_policy_json, '{"mode":"inherit"}'),
+		       COALESCE(last_probe_meta_json, ''), COALESCE(allow_auto_probe_front, 1),
 		       sort_order
 		FROM browser_proxies ORDER BY sort_order ASC, created_at ASC`)
 	if err != nil {
@@ -53,7 +59,8 @@ func (d *SQLiteProxyDAO) ListByGroup(groupName string) ([]Proxy, error) {
 		       COALESCE(source_filter_json, ''), COALESCE(source_auto_refresh, 0),
 		       COALESCE(source_refresh_interval_m, 0), COALESCE(source_last_refresh_at, ''),
 		       COALESCE(last_latency_ms, -1), COALESCE(last_test_ok, 0), COALESCE(last_tested_at, ''),
-		       COALESCE(last_ip_health_json, ''),
+		       COALESCE(last_ip_health_json, ''), COALESCE(probe_policy_json, '{"mode":"inherit"}'),
+		       COALESCE(last_probe_meta_json, ''), COALESCE(allow_auto_probe_front, 1),
 		       sort_order
 		FROM browser_proxies WHERE group_name = ?
 		ORDER BY sort_order ASC, created_at ASC`, groupName)
@@ -92,14 +99,28 @@ func (d *SQLiteProxyDAO) Upsert(proxy Proxy) error {
 	if proxy.SourceAutoRefresh {
 		autoRefreshInt = 1
 	}
+	allowAutoFrontInt := 0
+	// Legacy callers do not know this field; an empty policy means an old
+	// payload and must preserve the migration's default-allow behavior.
+	if strings.TrimSpace(proxy.ProbePolicyJSON) == "" {
+		proxy.AllowAutoProbeFront = true
+	}
+	if proxy.AllowAutoProbeFront {
+		allowAutoFrontInt = 1
+	}
+	probePolicyJSON := strings.TrimSpace(proxy.ProbePolicyJSON)
+	if probePolicyJSON == "" {
+		probePolicyJSON = `{"mode":"inherit"}`
+	}
 	_, err := d.db.Exec(`
 		INSERT INTO browser_proxies (
 		  proxy_id, proxy_name, proxy_config, dns_servers, group_name,
 		  source_id, source_url, source_name_prefix, source_filter_json,
 		  source_auto_refresh, source_refresh_interval_m, source_last_refresh_at,
+		  probe_policy_json, allow_auto_probe_front,
 		  sort_order, created_at
 		)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(proxy_id) DO UPDATE SET
 		  proxy_name   = excluded.proxy_name,
 		  proxy_config = excluded.proxy_config,
@@ -112,6 +133,11 @@ func (d *SQLiteProxyDAO) Upsert(proxy Proxy) error {
 		  source_auto_refresh = excluded.source_auto_refresh,
 		  source_refresh_interval_m = excluded.source_refresh_interval_m,
 		  source_last_refresh_at = excluded.source_last_refresh_at,
+		  probe_policy_json = CASE
+		    WHEN excluded.probe_policy_json = '' THEN browser_proxies.probe_policy_json
+		    ELSE excluded.probe_policy_json
+		  END,
+		  allow_auto_probe_front = excluded.allow_auto_probe_front,
 		  last_latency_ms = CASE WHEN browser_proxies.proxy_config != excluded.proxy_config THEN -1 ELSE browser_proxies.last_latency_ms END,
 		  last_test_ok = CASE WHEN browser_proxies.proxy_config != excluded.proxy_config THEN 0 ELSE browser_proxies.last_test_ok END,
 		  last_tested_at = CASE WHEN browser_proxies.proxy_config != excluded.proxy_config THEN '' ELSE browser_proxies.last_tested_at END,
@@ -120,7 +146,7 @@ func (d *SQLiteProxyDAO) Upsert(proxy Proxy) error {
 		proxy.ProxyId, proxy.ProxyName, proxy.ProxyConfig, proxy.DnsServers, proxy.GroupName,
 		proxy.SourceID, proxy.SourceURL, proxy.SourceNamePrefix, proxy.SourceFilterJSON,
 		autoRefreshInt, proxy.SourceRefreshIntervalM, proxy.SourceLastRefreshAt,
-		proxy.SortOrder, now,
+		probePolicyJSON, allowAutoFrontInt, proxy.SortOrder, now,
 	)
 	if err != nil {
 		return fmt.Errorf("保存代理失败: %w", err)
@@ -163,22 +189,35 @@ func (d *SQLiteProxyDAO) UpdateIPHealthResult(proxyId string, healthJSON string)
 	return nil
 }
 
+// UpdateProbeMeta updates only the structured status. Legacy successful
+// latency and IP-health values are deliberately managed by their own methods.
+func (d *SQLiteProxyDAO) UpdateProbeMeta(proxyId string, metaJSON string) error {
+	_, err := d.db.Exec(`UPDATE browser_proxies SET last_probe_meta_json=? WHERE proxy_id=?`, metaJSON, proxyId)
+	if err != nil {
+		return fmt.Errorf("更新代理结构化检测结果失败: %w", err)
+	}
+	return nil
+}
+
 func scanProxies(rows *sql.Rows) ([]Proxy, error) {
 	var list []Proxy
 	for rows.Next() {
 		var p Proxy
 		var okInt int
 		var autoRefreshInt int
+		var allowAutoFrontInt int
 		if err := rows.Scan(
 			&p.ProxyId, &p.ProxyName, &p.ProxyConfig, &p.DnsServers, &p.GroupName,
 			&p.SourceID, &p.SourceURL, &p.SourceNamePrefix, &p.SourceFilterJSON,
 			&autoRefreshInt, &p.SourceRefreshIntervalM, &p.SourceLastRefreshAt,
-			&p.LastLatencyMs, &okInt, &p.LastTestedAt, &p.LastIPHealthJSON, &p.SortOrder,
+			&p.LastLatencyMs, &okInt, &p.LastTestedAt, &p.LastIPHealthJSON,
+			&p.ProbePolicyJSON, &p.LastProbeMetaJSON, &allowAutoFrontInt, &p.SortOrder,
 		); err != nil {
 			return nil, fmt.Errorf("读取代理行失败: %w", err)
 		}
 		p.LastTestOk = okInt == 1
 		p.SourceAutoRefresh = autoRefreshInt == 1
+		p.AllowAutoProbeFront = allowAutoFrontInt == 1
 		list = append(list, p)
 	}
 	return list, rows.Err()

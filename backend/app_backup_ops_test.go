@@ -352,13 +352,15 @@ func TestBackupMergeDatabaseFromLegacySourceFillsMissingColumns(t *testing.T) {
 		t.Fatalf("legacy profile defaults mismatch: mode=%q rotate=%d group=%q", switchMode, rotateByGroup, groupID)
 	}
 
-	var sourceFilter string
+	var sourceFilter, probePolicy, probeMeta string
 	var lastLatency int
-	if err := db.GetConn().QueryRow(`SELECT source_filter_json, last_latency_ms FROM browser_proxies WHERE proxy_id = 'proxy-old'`).Scan(&sourceFilter, &lastLatency); err != nil {
+	var allowAutoFront int
+	if err := db.GetConn().QueryRow(`SELECT source_filter_json, last_latency_ms, probe_policy_json, last_probe_meta_json, allow_auto_probe_front
+		FROM browser_proxies WHERE proxy_id = 'proxy-old'`).Scan(&sourceFilter, &lastLatency, &probePolicy, &probeMeta, &allowAutoFront); err != nil {
 		t.Fatal(err)
 	}
-	if sourceFilter != "" || lastLatency != -1 {
-		t.Fatalf("legacy proxy defaults mismatch: source_filter=%q latency=%d", sourceFilter, lastLatency)
+	if sourceFilter != "" || lastLatency != -1 || probePolicy != `{"mode":"inherit"}` || probeMeta != "" || allowAutoFront != 1 {
+		t.Fatalf("legacy proxy defaults mismatch: source_filter=%q latency=%d policy=%q meta=%q allow=%d", sourceFilter, lastLatency, probePolicy, probeMeta, allowAutoFront)
 	}
 
 	var autoBindEnabled int
@@ -376,6 +378,69 @@ func TestBackupMergeDatabaseFromLegacySourceFillsMissingColumns(t *testing.T) {
 	}
 	if bindingCount != 1 {
 		t.Fatalf("expected extension binding to be imported, got %d", bindingCount)
+	}
+}
+
+func TestBackupMergeDatabasePreservesProxyProbePolicies(t *testing.T) {
+	app, db := newBackupMergeDatabaseTestApp(t)
+	srcPath := filepath.Join(t.TempDir(), "proxy-probe.db")
+	src, err := database.NewDB(srcPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := src.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	srcConn := src.GetConn()
+	statements := []string{
+		`INSERT INTO browser_proxies (proxy_id, proxy_name, proxy_config, source_id, source_url, probe_policy_json, last_probe_meta_json, allow_auto_probe_front)
+		 VALUES ('proxy-chain', '链式节点', 'http://example.test:8080', 'source-1', 'https://example.test/sub', '{"mode":"chain"}', '{"status":"passed"}', 0)`,
+		`INSERT INTO browser_proxy_source_probe_policies (source_id, probe_policy_json, fetch_policy_json, source_meta_json, updated_at)
+		 VALUES ('source-1', '{"mode":"chain"}', '{"mode":"chain","frontCountry":"US"}', '{"sourceId":"source-1","sourceUrl":"https://example.test/sub"}', '2026-08-04T00:00:00Z')`,
+		`INSERT INTO browser_proxy_source_quarantine (source_id, node_key, proxy_name, config_hash, reason, first_failed_at, last_failed_at, retry_after)
+		 VALUES ('source-1', 'node-key', '失效节点', 'hash', 'target_failed', 'first', 'last', 'retry')`,
+		`UPDATE browser_proxy_maintenance_config SET enabled=1, interval_m=60, auto_delete=0, updated_at='now' WHERE config_id='global'`,
+	}
+	for _, statement := range statements {
+		if _, err := srcConn.Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := src.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.backupClearBusinessTables(); err != nil {
+		t.Fatal(err)
+	}
+	stats := &backupMergeStats{}
+	if err := app.backupMergeDatabaseFromSource(srcPath, true, stats); err != nil {
+		t.Fatalf("restore proxy probe state failed: %v", err)
+	}
+
+	var policy, meta string
+	var allow int
+	if err := db.GetConn().QueryRow(`SELECT probe_policy_json, last_probe_meta_json, allow_auto_probe_front FROM browser_proxies WHERE proxy_id='proxy-chain'`).Scan(&policy, &meta, &allow); err != nil {
+		t.Fatal(err)
+	}
+	if policy != `{"mode":"chain"}` || meta != `{"status":"passed"}` || allow != 0 {
+		t.Fatalf("proxy probe state not restored: policy=%q meta=%q allow=%d", policy, meta, allow)
+	}
+	var fetchPolicy, sourceMeta string
+	if err := db.GetConn().QueryRow(`SELECT fetch_policy_json, source_meta_json FROM browser_proxy_source_probe_policies WHERE source_id='source-1'`).Scan(&fetchPolicy, &sourceMeta); err != nil {
+		t.Fatal(err)
+	}
+	if fetchPolicy == "" || sourceMeta == "" {
+		t.Fatalf("source policy metadata not restored: fetch=%q meta=%q", fetchPolicy, sourceMeta)
+	}
+	var quarantineCount, enabled, intervalM, autoDelete int
+	if err := db.GetConn().QueryRow(`SELECT COUNT(1) FROM browser_proxy_source_quarantine WHERE source_id='source-1' AND node_key='node-key'`).Scan(&quarantineCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.GetConn().QueryRow(`SELECT enabled, interval_m, auto_delete FROM browser_proxy_maintenance_config WHERE config_id='global'`).Scan(&enabled, &intervalM, &autoDelete); err != nil {
+		t.Fatal(err)
+	}
+	if quarantineCount != 1 || enabled != 1 || intervalM != 60 || autoDelete != 0 {
+		t.Fatalf("maintenance state not restored: quarantine=%d enabled=%d interval=%d autoDelete=%d", quarantineCount, enabled, intervalM, autoDelete)
 	}
 }
 

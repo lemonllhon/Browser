@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Card, ConfirmModal, toast } from '../../../shared/components'
 import type { SortOrder, TableColumn } from '../../../shared/components/Table'
-import type { BrowserProxy, ProxyIPHealthResult } from '../types'
-import { saveBrowserProxies, browserProxyPreviewBatchTestSpeed, browserProxyPreviewBatchCheckIPHealth, fetchClashImportFromURL } from '../api'
+import type { BrowserProxy, BrowserProxyProbeMeta, BrowserProxyProbePolicy, ProxyIPHealthResult } from '../types'
+import { saveBrowserProxies, fetchClashImportFromURL, fetchBrowserProxyMaintenanceConfig, saveBrowserProxyMaintenanceConfig, fetchBrowserProxySourcePolicies, saveBrowserProxySourcePolicy, deleteBrowserProxySourcePolicy, fetchBrowserProxySourceQuarantine, recoverBrowserProxySourceQuarantine, retryBrowserProxySourceQuarantine, refreshBrowserProxySource } from '../api'
+import type { ProtoBrowserProxySourcePolicy, ProtoBrowserProxySourceQuarantine } from '../../../shared/ipc/proxy'
 import { ProxyImportModal } from '../components/proxy-pool/ProxyImportModal'
 import { ProxyImportPreviewModal } from '../components/proxy-pool/ProxyImportPreviewModal'
 import { ProxyEditModal } from '../components/proxy-pool/ProxyEditModal'
 import type { ProxyEditForm } from '../components/proxy-pool/ProxyEditModal'
+import { ProxyBatchProbePolicyModal } from '../components/proxy-pool/ProxyBatchProbePolicyModal'
 import { ProxySourceEditModal } from '../components/proxy-pool/ProxySourceEditModal'
 import { ProxyIPHealthDetailModal } from '../components/proxy-pool/ProxyIPHealthDetailModal'
 import { ProxyPoolHeader } from '../components/proxy-pool/ProxyPoolHeader'
@@ -18,19 +20,16 @@ import { onRuntimeEvent } from '../../../shared/backend/runtime'
 import type { ProxyResourceView } from '../components/proxy-pool/ProxyResourcePanel'
 import { PROXY_COLUMN_OPTIONS, getLockedProxyColumnKeys, readStoredProxyColumnKeys, writeStoredProxyColumnKeys } from '../config/proxyPoolColumns'
 import { INITIAL_DIRECT_IMPORT_FORM, buildDirectImportCandidate, buildDirectProxyConfigFromParts, parseDirectProxyBatchText, parseDirectProxyConfig } from '../utils/directProxyImport'
-import { parseClashImportText, proxyToYaml } from '../utils/clashProxyImport'
+import { parseClashImportText } from '../utils/clashProxyImport'
 import type { DirectImportForm } from '../utils/directProxyImport'
-import type { ClashProxy } from '../utils/clashProxyImport'
 import { buildManualSourceURL, collectURLImportSources, defaultImportSourceName, isRefreshableSourceURL, normalizeSourceMeta, onStoredSourceMetasChanged, parseManualSourceURL, readStoredSourceMetas, resolveImportSourceID, sourceHostLabel, writeStoredSourceMetas } from '../utils/proxySourceMeta'
 import type { URLImportSourceMeta } from '../utils/proxySourceMeta'
-import { toLatencyValue } from '../utils/proxyProbeCache'
 import { buildSourceRefreshFilterSnapshot, normalizePreviewSearchText, parseSourceRefreshFilter, previewHealthMatchesFilter, previewItemMatchesSourceRefreshFilter, previewLatencyMatchesFilter, sourceRefreshFilterLabel } from '../utils/proxyPreviewFilters'
-import type { PreviewHealthFilter, PreviewLatencyFilter, SourceRefreshFilter } from '../utils/proxyPreviewFilters'
-import { BUILTIN_PROXY_IDS, buildImportPreview, ensureBuiltinProxies, isBuiltinProxy, parseProxyInfo, proxyHealthCountryCode, proxyHealthIPTypeLabel, resolveProxyIPHealth, toDisplayList } from '../utils/proxyDisplay'
+import type { PreviewHealthFilter, PreviewLatencyFilter } from '../utils/proxyPreviewFilters'
+import { BUILTIN_PROXY_IDS, buildImportPreview, ensureBuiltinProxies, isBuiltinProxy, proxyHealthCountryCode, proxyHealthIPTypeLabel, toDisplayList } from '../utils/proxyDisplay'
 import type { ProxyDisplayInfo } from '../utils/proxyDisplay'
-import { appendSourceIgnoredProxyNames, applyIgnoredProxyNamesForSource, buildImportCandidatesFromClash, buildRefreshedSourceProxies, createExistingProxyIDPicker, nextProxyID, readSourceIgnoredProxyNames, renameSourceProxyName, resolveImportedProxyName } from '../utils/proxySourceRefresh'
-import { DEFAULT_PROXY_REFRESH_INTERVAL_M, MAX_PROXY_REFRESH_INTERVAL_M, MIN_PROXY_REFRESH_INTERVAL_M, normalizeRefreshIntervalM, onGlobalRefreshConfigChanged, parseTimestampMs, readGlobalRefreshConfig, writeGlobalRefreshConfig } from '../utils/proxyRefreshConfig'
-import { acquireProxyAutoRefreshLock, createProxyAutoRefreshOwnerId, releaseProxyAutoRefreshLock } from '../utils/proxyAutoRefreshLock'
+import { appendSourceIgnoredProxyNames, buildImportCandidatesFromClash, createExistingProxyIDPicker, nextProxyID, renameSourceProxyName } from '../utils/proxySourceRefresh'
+import { DEFAULT_PROXY_REFRESH_INTERVAL_M, MAX_PROXY_REFRESH_INTERVAL_M, MIN_PROXY_REFRESH_INTERVAL_M, normalizeRefreshIntervalM } from '../utils/proxyRefreshConfig'
 import { useProxyProbeState } from '../hooks/useProxyProbeState'
 import { useProxyPreviewProbeState } from '../hooks/useProxyPreviewProbeState'
 import { useVisibleRefresh } from '../hooks/useVisibleRefresh'
@@ -39,19 +38,39 @@ import { getBrowserSharedDataSnapshot, refreshBrowserSharedData, useBrowserShare
 
 type ProxyImportMode = 'clash' | 'direct'
 
-type PreviewProbeItem = { proxyId: string; proxyConfig: string }
+function defaultProbePolicy(mode: BrowserProxyProbePolicy['mode'] = 'direct'): BrowserProxyProbePolicy {
+  return { mode, frontTargetType: 'auto', frontProxyIds: [], frontCountry: '', allowAutoFallback: true, autoPoolScope: 'all_healthy' }
+}
 
-const PREVIEW_PROBE_CHUNK_SIZE = 25
+function parseProbePolicy(raw?: string, fallback: BrowserProxyProbePolicy['mode'] = 'inherit'): BrowserProxyProbePolicy {
+  try {
+    const parsed = JSON.parse(raw || '{}') as BrowserProxyProbePolicy
+    if (parsed.mode === 'direct' || parsed.mode === 'chain' || parsed.mode === 'inherit') {
+      return { ...defaultProbePolicy(parsed.mode), ...parsed, allowAutoFallback: true }
+    }
+  } catch { /* ignore invalid historical data */ }
+  return defaultProbePolicy(fallback)
+}
+
+function parseProbeMeta(raw?: string): BrowserProxyProbeMeta | null {
+  try {
+    const parsed = JSON.parse(raw || '{}') as BrowserProxyProbeMeta
+    return parsed && typeof parsed.status === 'string' ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+function probePolicyLabel(policy: BrowserProxyProbePolicy): string {
+  if (policy.mode === 'direct') return '直接检测'
+  if (policy.mode === 'inherit') return '继承资源'
+  if (policy.frontTargetType === 'proxy_id' && (policy.frontProxyIds?.length || 0) > 0) return `优先指定节点（${policy.frontProxyIds?.length}），失效自动补位`
+  if (policy.frontTargetType === 'country' && policy.frontCountry?.trim()) return `优先 ${policy.frontCountry.trim()}，失效自动补位`
+  return '自动健康前置'
+}
+
 const IP_HEALTH_CELL_CLASS = 'flex h-11 w-[180px] min-w-[180px] max-w-[180px] items-center gap-1 overflow-hidden'
 const IP_HEALTH_INFO_CLASS = 'w-[100px] min-w-[100px] max-w-[100px] shrink-0 overflow-hidden'
-
-async function runPreviewProbeInChunks<T>(items: PreviewProbeItem[], run: (chunk: PreviewProbeItem[]) => Promise<T[]>): Promise<T[]> {
-  const results: T[] = []
-  for (let start = 0; start < items.length; start += PREVIEW_PROBE_CHUNK_SIZE) {
-    results.push(...await run(items.slice(start, start + PREVIEW_PROBE_CHUNK_SIZE)))
-  }
-  return results
-}
 
 function readPersistedIPHealthMap(proxyList: BrowserProxy[]): Record<string, ProxyIPHealthResult> {
   const result: Record<string, ProxyIPHealthResult> = {}
@@ -71,92 +90,21 @@ function readPersistedIPHealthMap(proxyList: BrowserProxy[]): Record<string, Pro
 
 function getCleanupProxyIds(
   proxyList: BrowserProxy[],
-  latencyResults: Record<string, number> = {},
-  healthResults: Record<string, ProxyIPHealthResult> = {},
 ): string[] {
   return proxyList
     .filter(proxy => {
       if (isBuiltinProxy(proxy)) return false
-      const cachedLatency = latencyResults[proxy.proxyId]
-      if (cachedLatency === -2) return true
-      if (cachedLatency === undefined && !!proxy.lastTestedAt && proxy.lastTestOk === false) return true
-      const health = resolveProxyIPHealth(
-        proxy,
-        Object.prototype.hasOwnProperty.call(healthResults, proxy.proxyId) ? healthResults[proxy.proxyId] : undefined,
-      )
-      return !!health && !health.ok
+	  try {
+	    const meta = JSON.parse(proxy.lastProbeMetaJson || '{}') as { status?: string }
+	    return meta.status === 'target_failed'
+	  } catch {
+	    return false
+	  }
     })
     .map(proxy => proxy.proxyId)
 }
 
-async function applySourceRefreshFilterToParsedProxies(
-  parsedProxies: ClashProxy[],
-  meta: URLImportSourceMeta,
-  filter: SourceRefreshFilter | null
-): Promise<ClashProxy[]> {
-  if (!filter) return parsedProxies
-
-  const prefix = meta.sourceNamePrefix.trim()
-  const groupName = meta.sourceGroupName.trim()
-  const probeItems = parsedProxies.map((proxy, idx) => {
-    const proxyName = resolveImportedProxyName(proxy, idx, prefix)
-    const proxyConfig = proxyToYaml(proxy)
-    const parsed = parseProxyInfo(proxyConfig)
-    const display: ProxyDisplayInfo = {
-      proxyId: `refresh-preview-${idx}`,
-      proxyName,
-      proxyConfig,
-      groupName,
-      sourceId: meta.sourceId,
-      sourceUrl: meta.sourceUrl,
-      sourceFilterJson: meta.sourceFilterJson,
-      sourceAutoRefresh: meta.sourceAutoRefresh,
-      sourceRefreshIntervalM: meta.sourceRefreshIntervalM,
-      sourceLastRefreshAt: meta.sourceLastRefreshAt,
-      ...parsed,
-    }
-    return { proxy, display }
-  })
-
-  const latencyMap: Record<string, number> = {}
-  const needsLatency = !!filter.requiresLatency ||
-    (!!filter.latencyFilter && filter.latencyFilter !== 'all' && filter.latencyFilter !== 'untested')
-  if (needsLatency) {
-    const results = await runPreviewProbeInChunks(
-      probeItems.map(item => ({ proxyId: item.display.proxyId, proxyConfig: item.display.proxyConfig })),
-      chunk => browserProxyPreviewBatchTestSpeed(chunk, 5)
-    )
-    results.forEach(result => {
-      latencyMap[result.proxyId] = toLatencyValue(result.ok, result.latencyMs, result.error)
-    })
-  }
-
-  const healthMap: Record<string, ProxyIPHealthResult> = {}
-  const needsIPHealth = !!filter.requiresIPHealth ||
-    (!!filter.countryFilter && filter.countryFilter !== 'all') ||
-    (!!filter.healthFilter && filter.healthFilter !== 'all' && filter.healthFilter !== 'untested')
-  if (needsIPHealth) {
-    const results = await runPreviewProbeInChunks(
-      probeItems.map(item => ({ proxyId: item.display.proxyId, proxyConfig: item.display.proxyConfig })),
-      chunk => browserProxyPreviewBatchCheckIPHealth(chunk, 5)
-    )
-    results.forEach(result => {
-      healthMap[result.proxyId] = result
-    })
-  }
-
-  return probeItems
-    .filter(item => previewItemMatchesSourceRefreshFilter(
-      item.display,
-      filter,
-      latencyMap[item.display.proxyId],
-      healthMap[item.display.proxyId]
-    ))
-    .map(item => item.proxy)
-}
-
 export function ProxyPoolPage() {
-  const initialRefreshConfig = useMemo(() => readGlobalRefreshConfig(), [])
   const [proxies, setProxies] = useState<BrowserProxy[]>([])
   const [sourceArchive, setSourceArchive] = useState<URLImportSourceMeta[]>(readStoredSourceMetas)
   const [displayList, setDisplayList] = useState<ProxyDisplayInfo[]>([])
@@ -166,6 +114,7 @@ export function ProxyPoolPage() {
   const [filterProtocol, setFilterProtocol] = useState<string>('all')
   const [filterKeyword, setFilterKeyword] = useState('')
   const [filterGroup, setFilterGroup] = useState<string>('all')
+  const [filterProbeMode, setFilterProbeMode] = useState<string>('all')
   const [visibleColumnKeys, setVisibleColumnKeys] = useState<string[]>(readStoredProxyColumnKeys)
   const [resourceView, setResourceView] = useState<ProxyResourceView>('proxies')
   const [sortColumn, setSortColumn] = useState<string>('') // 默认不排序
@@ -173,6 +122,8 @@ export function ProxyPoolPage() {
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [batchDeleteConfirmOpen, setBatchDeleteConfirmOpen] = useState(false)
+  const [batchProbePolicyModalOpen, setBatchProbePolicyModalOpen] = useState(false)
+  const [batchProbePolicy, setBatchProbePolicy] = useState<BrowserProxyProbePolicy>(() => defaultProbePolicy('inherit'))
   const [deleteTimeoutConfirmOpen, setDeleteTimeoutConfirmOpen] = useState(false)
 
   const [importModalOpen, setImportModalOpen] = useState(false)
@@ -184,6 +135,8 @@ export function ProxyPoolPage() {
   const [importNamePrefix, setImportNamePrefix] = useState('')
   const [importGroupName, setImportGroupName] = useState('')
   const [importSourceName, setImportSourceName] = useState('')
+  const [importProbePolicy, setImportProbePolicy] = useState<BrowserProxyProbePolicy>(() => defaultProbePolicy('direct'))
+  const [importSourceFetchPolicy, setImportSourceFetchPolicy] = useState<BrowserProxyProbePolicy>(() => defaultProbePolicy('direct'))
   const [directImportForm, setDirectImportForm] = useState<DirectImportForm>(() => ({ ...INITIAL_DIRECT_IMPORT_FORM }))
   const [directImportText, setDirectImportText] = useState('')
   const [previewModalOpen, setPreviewModalOpen] = useState(false)
@@ -200,12 +153,19 @@ export function ProxyPoolPage() {
   const [fetchingImportUrl, setFetchingImportUrl] = useState(false)
   const [refreshingAllSources, setRefreshingAllSources] = useState(false)
   const [refreshingSourceIds, setRefreshingSourceIds] = useState<Set<string>>(new Set())
-  const [globalAutoRefreshEnabled, setGlobalAutoRefreshEnabled] = useState(initialRefreshConfig.enabled)
-  const [globalRefreshIntervalM, setGlobalRefreshIntervalM] = useState(String(initialRefreshConfig.intervalM))
+  const [globalAutoRefreshEnabled, setGlobalAutoRefreshEnabled] = useState(false)
+  const [globalRefreshIntervalM, setGlobalRefreshIntervalM] = useState(String(DEFAULT_PROXY_REFRESH_INTERVAL_M))
+  const [globalAutoDeleteEnabled, setGlobalAutoDeleteEnabled] = useState(true)
   const [batchProbing, setBatchProbing] = useState(false)
   const [sourceEditModalOpen, setSourceEditModalOpen] = useState(false)
+  const [sourcePolicies, setSourcePolicies] = useState<Record<string, ProtoBrowserProxySourcePolicy>>({})
+  const [sourceQuarantine, setSourceQuarantine] = useState<ProtoBrowserProxySourceQuarantine[]>([])
+  const [sourceQuarantineActionKey, setSourceQuarantineActionKey] = useState('')
   const [editingSource, setEditingSource] = useState<URLImportSourceMeta | null>(null)
-  const [sourceEditForm, setSourceEditForm] = useState({ sourceUrl: '', groupName: '', namePrefix: '', dnsServers: '' })
+  const [sourceEditForm, setSourceEditForm] = useState({
+    sourceUrl: '', groupName: '', namePrefix: '', dnsServers: '',
+    nodeProbePolicy: defaultProbePolicy('direct'), sourceFetchPolicy: defaultProbePolicy('direct'),
+  })
   const [sourceDeleteConfirmOpen, setSourceDeleteConfirmOpen] = useState(false)
   const [deletingSource, setDeletingSource] = useState<URLImportSourceMeta | null>(null)
 
@@ -221,6 +181,8 @@ export function ProxyPoolPage() {
     proxyPort: '',
     proxyUsername: '',
     proxyPassword: '',
+    probePolicy: defaultProbePolicy('inherit'),
+    allowAutoProbeFront: true,
   })
   const [saving, setSaving] = useState(false)
 
@@ -228,7 +190,6 @@ export function ProxyPoolPage() {
   const [deletingId, setDeletingId] = useState<string | null>(null)
   const sourceArchiveRef = useRef<URLImportSourceMeta[]>(sourceArchive)
   const refreshingSourceIdsRef = useRef<Set<string>>(new Set())
-  const autoRefreshOwnerIdRef = useRef(createProxyAutoRefreshOwnerId())
   const loadProxiesInFlightRef = useRef<Promise<void> | null>(null)
   const proxyWriteInFlightRef = useRef<Promise<void> | null>(null)
   const proxyDataRevisionRef = useRef(0)
@@ -263,9 +224,6 @@ export function ProxyPoolPage() {
     handlePreviewTestAll: runPreviewTestAll,
     handlePreviewCheckIPHealth: runPreviewCheckIPHealth,
   } = useProxyPreviewProbeState()
-  const autoRefreshRunningRef = useRef(false)
-  const autoRefreshLastRunAtRef = useRef(0)
-  const autoRefreshPendingRef = useRef(false)
   const refreshingAllSourcesRef = useRef(false)
   const batchProbeRunningRef = useRef(false)
   const globalRefreshInterval = useMemo(() => {
@@ -279,25 +237,29 @@ export function ProxyPoolPage() {
     return ensureBuiltinProxies(raw)
   }, [])
 
+  const loadSourcePolicies = useCallback(async () => {
+    const items = await fetchBrowserProxySourcePolicies()
+    setSourcePolicies(Object.fromEntries(items.map(item => [item.sourceId, item])))
+  }, [])
+
   useEffect(() => {
     loadProxies()
   }, [])
 
   useEffect(() => {
-    const syncRefreshConfig = () => {
-      const cfg = readGlobalRefreshConfig()
+    void fetchBrowserProxyMaintenanceConfig().then(cfg => {
       setGlobalAutoRefreshEnabled(cfg.enabled)
-      setGlobalRefreshIntervalM(String(cfg.intervalM))
-    }
+      setGlobalRefreshIntervalM(String(cfg.intervalM || DEFAULT_PROXY_REFRESH_INTERVAL_M))
+      setGlobalAutoDeleteEnabled(cfg.autoDelete)
+    }).catch(() => undefined)
+    void loadSourcePolicies().catch(() => undefined)
     const syncSourceArchive = () => {
       const stored = readStoredSourceMetas()
       sourceArchiveRef.current = stored
       setSourceArchive(stored)
     }
-    const offRefreshConfig = onGlobalRefreshConfigChanged(syncRefreshConfig)
     const offSourceMetas = onStoredSourceMetasChanged(syncSourceArchive)
     return () => {
-      offRefreshConfig()
       offSourceMetas()
     }
   }, [])
@@ -405,11 +367,12 @@ export function ProxyPoolPage() {
   useEffect(() => {
     const offProxiesUpdated = onRuntimeEvent('browser:proxies:updated', () => {
       void loadProxies(true)
+      void loadSourcePolicies().catch(() => undefined)
     })
     return () => {
       offProxiesUpdated?.()
     }
-  }, [])
+  }, [loadSourcePolicies])
 
   const canVisibleRefreshProxies = !saving &&
     !importing &&
@@ -422,6 +385,7 @@ export function ProxyPoolPage() {
     !previewModalOpen &&
     !deleteConfirmOpen &&
     !batchDeleteConfirmOpen &&
+    !batchProbePolicyModalOpen &&
     !deleteTimeoutConfirmOpen &&
     !sourceDeleteConfirmOpen
 
@@ -494,39 +458,10 @@ export function ProxyPoolPage() {
     })
 
     try {
-      const result = await fetchClashImportFromURL(meta.sourceUrl)
-      const parsed = parseClashImportText(result.content || '')
-      if (!parsed.length) {
-        throw new Error('订阅内容未解析到可用代理')
-      }
-      const sourceFilter = parseSourceRefreshFilter(meta.sourceFilterJson)
-      const sourceFilteredParsed = await applySourceRefreshFilterToParsedProxies(parsed, meta, sourceFilter)
-      const ignoredNameMap = readSourceIgnoredProxyNames()
-      const sourceIgnoredNames = ignoredNameMap[sourceId] || []
-      const filteredParsed = applyIgnoredProxyNamesForSource(sourceFilteredParsed, meta.sourceNamePrefix, sourceIgnoredNames)
-      if (filteredParsed.length === 0) {
-        throw new Error('刷新后没有符合当前订阅筛选的节点，已保留原有节点')
-      }
-
-      const latest = await fetchLatestProxyList()
-      const latestMeta = collectURLImportSources(latest, sourceArchiveRef.current).find(item => item.sourceId === sourceId) || meta
-      const oldSourceProxies = latest.filter(item => (item.sourceId || '').trim() === sourceId)
-      const refreshedAt = new Date().toISOString()
-      const effectiveMeta: URLImportSourceMeta = {
-        ...latestMeta,
-        sourceAutoRefresh: globalAutoRefreshEnabled,
-        sourceRefreshIntervalM: globalRefreshInterval,
-        proxyCount: latestMeta.proxyCount,
-      }
-      const refreshedSourceProxies = buildRefreshedSourceProxies(filteredParsed, oldSourceProxies, effectiveMeta, refreshedAt)
-
-      const merged = latest
-        .filter(item => (item.sourceId || '').trim() !== sourceId)
-        .concat(refreshedSourceProxies)
-
-      await saveProxies(merged)
+      await refreshBrowserProxySource(sourceId)
+      await loadProxies(true)
       if (!silent) {
-        toast.success(`订阅刷新成功：${meta.sourceUrl}（${refreshedSourceProxies.length} 条）`)
+        toast.success(`订阅刷新成功：${meta.sourceUrl}`)
       }
       return true
     } catch (error: unknown) {
@@ -541,7 +476,7 @@ export function ProxyPoolPage() {
         return next
       })
     }
-  }, [fetchLatestProxyList, globalAutoRefreshEnabled, globalRefreshInterval, saveProxies])
+  }, [fetchLatestProxyList])
 
   const handleRefreshAllSources = useCallback(async (silent = false) => {
     const latest = await fetchLatestProxyList()
@@ -577,135 +512,43 @@ export function ProxyPoolPage() {
     }
   }, [fetchLatestProxyList, refreshSingleSource])
 
+  const persistMaintenanceConfig = useCallback(async (enabled: boolean, intervalM: number, autoDelete: boolean) => {
+    const saved = await saveBrowserProxyMaintenanceConfig({ enabled, intervalM, autoDelete })
+    setGlobalAutoRefreshEnabled(saved.enabled)
+    setGlobalRefreshIntervalM(String(saved.intervalM))
+    setGlobalAutoDeleteEnabled(saved.autoDelete)
+  }, [loadSourcePolicies])
+
   const handleGlobalAutoRefreshChange = useCallback((enabled: boolean) => {
-    if (!enabled) {
-      autoRefreshPendingRef.current = false
-      autoRefreshLastRunAtRef.current = 0
-    }
     setGlobalAutoRefreshEnabled(enabled)
-    writeGlobalRefreshConfig(enabled, globalRefreshInterval)
-  }, [globalRefreshInterval])
+    void persistMaintenanceConfig(enabled, globalRefreshInterval, globalAutoDeleteEnabled).catch(error => {
+      toast.error(resolveActionErrorMessage(error, '保存全局自动刷新失败'))
+    })
+  }, [globalAutoDeleteEnabled, globalRefreshInterval, persistMaintenanceConfig])
+
+  const handleGlobalAutoDeleteChange = useCallback((enabled: boolean) => {
+    setGlobalAutoDeleteEnabled(enabled)
+    void persistMaintenanceConfig(globalAutoRefreshEnabled, globalRefreshInterval, enabled).catch(error => {
+      toast.error(resolveActionErrorMessage(error, '保存自动删除设置失败'))
+    })
+  }, [globalAutoRefreshEnabled, globalRefreshInterval, persistMaintenanceConfig])
 
   const handleGlobalRefreshIntervalChange = useCallback((value: string) => {
     const nextValue = value.replace(/\D/g, '')
     setGlobalRefreshIntervalM(nextValue)
     const numericValue = Number(nextValue)
     if (numericValue >= MIN_PROXY_REFRESH_INTERVAL_M && numericValue <= MAX_PROXY_REFRESH_INTERVAL_M) {
-      writeGlobalRefreshConfig(globalAutoRefreshEnabled, numericValue)
+      void persistMaintenanceConfig(globalAutoRefreshEnabled, numericValue, globalAutoDeleteEnabled).catch(() => undefined)
     }
-  }, [globalAutoRefreshEnabled])
+  }, [globalAutoDeleteEnabled, globalAutoRefreshEnabled, persistMaintenanceConfig])
 
   const handleGlobalRefreshIntervalBlur = useCallback(() => {
     const normalized = normalizeRefreshIntervalM(Number(globalRefreshIntervalM || 0)) || DEFAULT_PROXY_REFRESH_INTERVAL_M
     setGlobalRefreshIntervalM(String(normalized))
-    writeGlobalRefreshConfig(globalAutoRefreshEnabled, normalized)
-  }, [globalAutoRefreshEnabled, globalRefreshIntervalM])
-
-  useEffect(() => {
-    let cancelled = false
-    if (!globalAutoRefreshEnabled) {
-      autoRefreshLastRunAtRef.current = 0
-      autoRefreshPendingRef.current = false
-      return () => {
-        cancelled = true
-      }
-    }
-
-    const intervalMs = globalRefreshInterval * 60 * 1000
-    // 开启或重新进入代理池时，从现在开始等待完整间隔；不能一进入页面
-    // 就自主执行一轮检测。
-    if (autoRefreshLastRunAtRef.current <= 0) {
-      autoRefreshLastRunAtRef.current = Date.now()
-    }
-
-    const isAutoRefreshActive = () => !cancelled && readGlobalRefreshConfig().enabled
-
-    const runAutoRefresh = async () => {
-      if (!isAutoRefreshActive()) return
-      if (document.visibilityState !== 'visible') {
-        return
-      }
-      const lastRunAt = autoRefreshLastRunAtRef.current
-      if (autoRefreshRunningRef.current || refreshingAllSourcesRef.current || refreshingSourceIdsRef.current.size > 0) {
-        if (autoRefreshRunningRef.current && lastRunAt > 0 && Date.now() - lastRunAt >= intervalMs) {
-          autoRefreshPendingRef.current = true
-        }
-        return
-      }
-      if (lastRunAt > 0 && Date.now() - lastRunAt < intervalMs) {
-        return
-      }
-      const ownerId = autoRefreshOwnerIdRef.current
-      if (!(await acquireProxyAutoRefreshLock(ownerId))) {
-        return
-      }
-      autoRefreshRunningRef.current = true
-      autoRefreshLastRunAtRef.current = Date.now()
-      try {
-        const latestForProbe = await fetchLatestProxyList()
-        if (!isAutoRefreshActive()) return
-        const probed = await runBatchProbe(toDisplayList(latestForProbe), false, 'auto-timer', isAutoRefreshActive)
-        if (!probed) return
-        if (!isAutoRefreshActive()) return
-
-        // Probe results are persisted by the backend. Read them back before
-        // cleanup so automatic deletion uses the same durable state as the
-        // next route/proxy refresh.
-        const latestAfterProbe = await fetchLatestProxyList()
-        if (!isAutoRefreshActive()) return
-        const deleteIds = new Set(getCleanupProxyIds(latestAfterProbe))
-        if (deleteIds.size > 0) {
-          await saveProxies(latestAfterProbe.filter(proxy => !deleteIds.has(proxy.proxyId)))
-          removeProbeResults(deleteIds)
-          setSelectedIds(prev => {
-            const next = new Set(prev)
-            deleteIds.forEach(id => next.delete(id))
-            return next
-          })
-        }
-
-        // 完成整轮检测和失效节点清理后，再统一刷新到期订阅，避免订阅刷新跟随批量检测过程触发。
-        const latestForSubscriptionRefresh = await fetchLatestProxyList()
-        if (!isAutoRefreshActive()) return
-        const metas = collectURLImportSources(latestForSubscriptionRefresh, sourceArchiveRef.current).filter(meta => {
-          if (!isRefreshableSourceURL(meta.sourceUrl)) return false
-          const last = parseTimestampMs(meta.sourceLastRefreshAt)
-          return last <= 0 || Date.now() - last >= intervalMs
-        })
-        for (const meta of metas) {
-          if (!isAutoRefreshActive()) return
-          // eslint-disable-next-line no-await-in-loop
-          await refreshSingleSource(meta.sourceId, true)
-        }
-      } finally {
-        autoRefreshRunningRef.current = false
-        releaseProxyAutoRefreshLock(ownerId)
-        if (autoRefreshPendingRef.current && isAutoRefreshActive()) {
-          autoRefreshPendingRef.current = false
-          window.setTimeout(() => void runAutoRefresh(), 0)
-        }
-      }
-    }
-
-    const timer = window.setInterval(() => {
-      void runAutoRefresh()
-    }, intervalMs)
-    const runWhenVisible = () => {
-      if (document.visibilityState === 'visible') {
-        void runAutoRefresh()
-      }
-    }
-    document.addEventListener('visibilitychange', runWhenVisible)
-    window.addEventListener('focus', runWhenVisible)
-
-    return () => {
-      cancelled = true
-      window.clearInterval(timer)
-      autoRefreshPendingRef.current = false
-      document.removeEventListener('visibilitychange', runWhenVisible)
-      window.removeEventListener('focus', runWhenVisible)
-    }
-  }, [fetchLatestProxyList, globalAutoRefreshEnabled, globalRefreshInterval, refreshSingleSource])
+    void persistMaintenanceConfig(globalAutoRefreshEnabled, normalized, globalAutoDeleteEnabled).catch(error => {
+      toast.error(resolveActionErrorMessage(error, '保存定时间隔失败'))
+    })
+  }, [globalAutoDeleteEnabled, globalAutoRefreshEnabled, globalRefreshIntervalM, persistMaintenanceConfig])
 
   const protocolOptions = useMemo(
     () => ['all', ...Array.from(new Set(displayList.filter(p => p.proxyId !== '__direct__').map(p => p.type).filter(t => t !== '-')))],
@@ -753,7 +596,15 @@ export function ProxyPoolPage() {
       const matchProtocol = filterProtocol === 'all' || p.type === filterProtocol
       const matchKeyword = !filterKeyword || p.proxyName.toLowerCase().includes(filterKeyword.toLowerCase()) || p.server.toLowerCase().includes(filterKeyword.toLowerCase())
       const matchGroup = filterGroup === 'all' || p.groupName === filterGroup
-      return matchProtocol && matchKeyword && matchGroup
+      const policy = parseProbePolicy(p.probePolicyJson)
+      const meta = parseProbeMeta(p.lastProbeMetaJson)
+      const matchProbe = filterProbeMode === 'all' ||
+        (filterProbeMode === 'direct' && (meta?.probeMode === 'direct' || policy.mode === 'direct')) ||
+        (filterProbeMode === 'chain' && (meta?.probeMode === 'chain' || policy.mode === 'chain')) ||
+        (filterProbeMode === 'auto' && policy.mode === 'chain' && (!policy.frontTargetType || policy.frontTargetType === 'auto')) ||
+        (filterProbeMode === 'front_unavailable' && meta?.status === 'front_unavailable') ||
+        (filterProbeMode === 'config_error' && meta?.status === 'config_error')
+      return matchProtocol && matchKeyword && matchGroup && matchProbe
     })
 
     if (!sortColumn || !sortOrder) return filtered
@@ -762,13 +613,13 @@ export function ProxyPoolPage() {
       const cmp = compareByColumn(a, b, sortColumn)
       return sortOrder === 'asc' ? cmp : -cmp
     })
-  }, [displayList, filterProtocol, filterKeyword, filterGroup, sortColumn, sortOrder, latencyMap])
+  }, [displayList, filterProtocol, filterKeyword, filterGroup, filterProbeMode, sortColumn, sortOrder, latencyMap])
 
   const allFilteredSelected = filteredList.length > 0 && filteredList.every(p => selectedIds.has(p.proxyId))
   const someFilteredSelected = filteredList.some(p => selectedIds.has(p.proxyId))
   const cleanupProxyIds = useMemo(
-    () => getCleanupProxyIds(proxies, latencyMap, ipHealthMap),
-    [ipHealthMap, latencyMap, proxies],
+    () => getCleanupProxyIds(proxies),
+    [proxies],
   )
 
   const previewCountryOptions = useMemo(() => {
@@ -964,6 +815,35 @@ export function ProxyPoolPage() {
     }
   }
 
+  const handleOpenBatchProbePolicy = () => {
+    if (selectedIds.size === 0) return
+    setBatchProbePolicy(defaultProbePolicy('inherit'))
+    setBatchProbePolicyModalOpen(true)
+  }
+
+  const handleSaveBatchProbePolicy = async () => {
+    const selected = new Set(selectedIds)
+    if (selected.size === 0) {
+      setBatchProbePolicyModalOpen(false)
+      return
+    }
+    setSaving(true)
+    try {
+      let updatedCount = 0
+      await saveLatestProxies(latest => latest.map(proxy => {
+        if (!selected.has(proxy.proxyId) || BUILTIN_PROXY_IDS.has(proxy.proxyId)) return proxy
+        updatedCount += 1
+        return { ...proxy, probePolicyJson: JSON.stringify(batchProbePolicy) }
+      }))
+      setBatchProbePolicyModalOpen(false)
+      toast.success(`已更新 ${updatedCount} 个节点的检测路径`)
+    } catch (error: unknown) {
+      toast.error(resolveActionErrorMessage(error, '批量设置检测路径失败'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const handleBatchProbe = () => {
     void runBatchProbe(filteredList, true, 'manual-button')
   }
@@ -1066,6 +946,9 @@ export function ProxyPoolPage() {
     if (record.proxyConfig === 'direct://') {
       return <span className="text-[var(--color-text-muted)] text-xs">不适用</span>
     }
+    const meta = parseProbeMeta(record.lastProbeMetaJson)
+    if (meta?.status === 'front_unavailable') return <span className="text-amber-600 text-xs" title={meta.error}>等待前置</span>
+    if (meta?.status === 'config_error') return <span className="text-amber-600 text-xs" title={meta.error}>配置错误</span>
     const val = latencyMap[record.proxyId]
     if (val === undefined) return <span className="text-[var(--color-text-muted)] text-xs">-</span>
     if (val === -1) return <span className="text-[var(--color-text-muted)] text-xs animate-pulse">测延迟中...</span>
@@ -1083,6 +966,13 @@ export function ProxyPoolPage() {
       return <div className={IP_HEALTH_CELL_CLASS}><span className="text-[var(--color-text-muted)] text-xs animate-pulse">检测中...</span></div>
     }
 
+    const meta = parseProbeMeta(record.lastProbeMetaJson)
+    if (meta?.status === 'front_unavailable') {
+      return <div className={IP_HEALTH_CELL_CLASS}><span className="text-xs text-amber-600 truncate" title={meta.error || '当前没有健康且协议兼容的前置节点'}>等待前置</span></div>
+    }
+    if (meta?.status === 'config_error') {
+      return <div className={IP_HEALTH_CELL_CLASS}><span className="text-xs text-amber-600 truncate" title={meta.error || '检测路径配置错误'}>配置错误</span></div>
+    }
     const result = ipHealthMap[record.proxyId]
     if (!result) return <div className={IP_HEALTH_CELL_CLASS}><span className="text-[var(--color-text-muted)] text-xs">-</span></div>
     if (!result.ok) {
@@ -1221,6 +1111,13 @@ export function ProxyPoolPage() {
       render: (_, record) => renderLatency(record),
     },
     {
+      key: 'probePath',
+      title: '检测路径',
+      width: '170px',
+      headerAlign: 'center',
+      render: (_, record) => renderProbePath(record),
+    },
+    {
       key: 'ipHealth',
       title: 'IP健康',
       width: '220px',
@@ -1302,6 +1199,12 @@ export function ProxyPoolPage() {
       render: (_, record) => renderPreviewIPHealth(record),
     },
     {
+      key: 'probePath',
+      title: '检测路径',
+      width: '170px',
+      render: (_, record) => renderProbePath(record),
+    },
+    {
       key: 'actions',
       title: '操作',
       width: '96px',
@@ -1332,9 +1235,34 @@ export function ProxyPoolPage() {
         proxyPort: localConfig?.port || '',
         proxyUsername: localConfig?.username || '',
         proxyPassword: localConfig?.password || '',
+        probePolicy: proxy.proxyId === '__local__' || proxy.proxyId === '__direct__'
+          ? defaultProbePolicy('direct')
+          : parseProbePolicy(proxy.probePolicyJson, 'inherit'),
+        allowAutoProbeFront: proxy.proxyId === '__local__' || proxy.proxyId === '__direct__'
+          ? false
+          : proxy.allowAutoProbeFront !== false,
       })
       setEditModalOpen(true)
     }
+  }
+
+  const renderProbePath = (record: ProxyDisplayInfo) => {
+    const policy = parseProbePolicy(record.probePolicyJson)
+    const meta = parseProbeMeta(record.lastProbeMetaJson)
+    if (meta?.status === 'front_unavailable') {
+      return <div className="text-xs text-amber-600" title={meta.error}><div>等待前置</div><div className="truncate text-[11px] text-[var(--color-text-muted)]">目标节点未判定失效</div></div>
+    }
+    if (meta?.status === 'config_error') return <div className="text-xs text-amber-600" title={meta.error}>配置错误</div>
+    if (meta?.probeMode === 'chain' || policy.mode === 'chain') {
+      const front = meta?.actualFrontProxyName || meta?.actualFrontProxyId || (policy.frontTargetType === 'country' ? policy.frontCountry : '') || '自动健康前置'
+      const replaced = meta?.frontSelection === 'auto_fallback' ? ' · 已自动替换' : ''
+      return <div className="text-xs"><div className="text-[var(--color-text-primary)]">链式检测{replaced}</div><div className="truncate text-[11px] text-[var(--color-text-muted)]" title={front}>{front} → 当前节点</div></div>
+    }
+    if (policy.mode === 'inherit') {
+      const inherited = record.sourceId ? parseProbePolicy(sourcePolicies[record.sourceId]?.probePolicyJson, 'direct') : defaultProbePolicy('direct')
+      return <span className="text-xs text-[var(--color-text-muted)]" title={probePolicyLabel(inherited)}>继承资源 · {probePolicyLabel(inherited)}</span>
+    }
+    return <span className="text-xs text-[var(--color-text-muted)]">直接检测</span>
   }
 
   const handleSaveProxy = async () => {
@@ -1366,7 +1294,15 @@ export function ProxyPoolPage() {
       }
       const newProxies = latest.map(p =>
         p.proxyId === editingProxy.proxyId
-          ? { ...p, proxyName: editForm.proxyName, proxyConfig: nextProxyConfig, dnsServers: editForm.dnsServers, groupName: editForm.groupName }
+          ? {
+              ...p,
+              proxyName: editForm.proxyName,
+              proxyConfig: nextProxyConfig,
+              dnsServers: editForm.dnsServers,
+              groupName: editForm.groupName,
+              probePolicyJson: JSON.stringify(editingProxy.proxyId === '__local__' ? defaultProbePolicy('direct') : editForm.probePolicy),
+              allowAutoProbeFront: editingProxy.proxyId === '__local__' ? false : editForm.allowAutoProbeFront,
+            }
           : p
       )
       await saveProxies(newProxies)
@@ -1419,14 +1355,26 @@ export function ProxyPoolPage() {
   }
 
   const handleEditSource = (source: URLImportSourceMeta) => {
+    const policy = sourcePolicies[source.sourceId]
     setEditingSource(source)
     setSourceEditForm({
       sourceUrl: source.sourceUrl,
       groupName: source.sourceGroupName,
       namePrefix: source.sourceNamePrefix,
       dnsServers: source.sourceDnsServers,
+      nodeProbePolicy: parseProbePolicy(policy?.probePolicyJson, 'direct'),
+      sourceFetchPolicy: parseProbePolicy(policy?.fetchPolicyJson, 'direct'),
     })
+    setSourceQuarantine([])
+    void fetchBrowserProxySourceQuarantine(source.sourceId)
+      .then(setSourceQuarantine)
+      .catch(() => undefined)
     setSourceEditModalOpen(true)
+  }
+
+  const handleImportProbePolicyChange = (policy: BrowserProxyProbePolicy) => {
+    setImportProbePolicy(policy)
+    setPreviewList(current => current.map(item => ({ ...item, probePolicyJson: JSON.stringify(policy) })))
   }
 
   const handleSaveSource = async () => {
@@ -1473,6 +1421,13 @@ export function ProxyPoolPage() {
         }
       })
       await saveProxies(updated)
+      const savedPolicy = await saveBrowserProxySourcePolicy({
+        sourceId: editingSource.sourceId,
+        probePolicyJson: JSON.stringify(sourceEditForm.nodeProbePolicy),
+        fetchPolicyJson: JSON.stringify(sourceEditForm.sourceFetchPolicy),
+        updatedAt: '',
+      })
+      setSourcePolicies(current => ({ ...current, [savedPolicy.sourceId]: savedPolicy }))
       updateSourceArchive(current => current.map(item => {
         if (item.sourceId !== editingSource.sourceId) return item
         return normalizeSourceMeta({
@@ -1496,6 +1451,35 @@ export function ProxyPoolPage() {
     setSourceDeleteConfirmOpen(true)
   }
 
+  const handleRecoverSourceQuarantine = async (item: ProtoBrowserProxySourceQuarantine) => {
+    const actionKey = `${item.sourceId}:${item.nodeKey}:recover`
+    setSourceQuarantineActionKey(actionKey)
+    try {
+      await recoverBrowserProxySourceQuarantine(item.sourceId, item.nodeKey)
+      setSourceQuarantine(current => current.filter(value => value.nodeKey !== item.nodeKey))
+      toast.success('已解除节点隔离；下次订阅刷新可重新导入')
+    } catch (error: unknown) {
+      toast.error(resolveActionErrorMessage(error, '解除隔离失败'))
+    } finally {
+      setSourceQuarantineActionKey('')
+    }
+  }
+
+  const handleRetrySourceQuarantine = async (item: ProtoBrowserProxySourceQuarantine) => {
+    const actionKey = `${item.sourceId}:${item.nodeKey}:retry`
+    setSourceQuarantineActionKey(actionKey)
+    try {
+      await retryBrowserProxySourceQuarantine(item.sourceId, item.nodeKey)
+      setSourceQuarantine(await fetchBrowserProxySourceQuarantine(item.sourceId))
+      await loadProxies(true)
+      toast.success('已重新拉取订阅并恢复可重试节点')
+    } catch (error: unknown) {
+      toast.error(resolveActionErrorMessage(error, '立即重试失败'))
+    } finally {
+      setSourceQuarantineActionKey('')
+    }
+  }
+
   const handleDeleteSourceConfirm = async () => {
     if (!deletingSource) return
     try {
@@ -1508,6 +1492,12 @@ export function ProxyPoolPage() {
       }
       const updated = latest.filter(item => (item.sourceId || '').trim() !== deletingSource.sourceId)
       await saveProxies(updated)
+      await deleteBrowserProxySourcePolicy(deletingSource.sourceId)
+      setSourcePolicies(current => {
+        const next = { ...current }
+        delete next[deletingSource.sourceId]
+        return next
+      })
       updateSourceArchive(current => current.filter(item => item.sourceId !== deletingSource.sourceId))
       setDeletingSource(null)
       toast.success('订阅已删除')
@@ -1525,7 +1515,7 @@ export function ProxyPoolPage() {
 
     setFetchingImportUrl(true)
     try {
-      const result = await fetchClashImportFromURL(targetURL)
+      const result = await fetchClashImportFromURL(targetURL, JSON.stringify(importSourceFetchPolicy))
       const content = (result?.content || '').trim()
       if (!content) {
         throw new Error('订阅内容为空')
@@ -1566,6 +1556,7 @@ export function ProxyPoolPage() {
         return
       }
       const preview = buildImportPreview(candidates, importGroupName.trim())
+        .map(item => ({ ...item, probePolicyJson: JSON.stringify(importProbePolicy) }))
       resetPreviewDetectionState()
       setRemovedPreviewProxyNames([])
       setPreviewList(preview)
@@ -1609,24 +1600,46 @@ export function ProxyPoolPage() {
         : []
       const pickExistingID = createExistingProxyIDPicker(oldSourceProxies)
 
-      const newProxies: BrowserProxy[] = selectedPreviewList.map((p) => ({
-        proxyId: pickExistingID(p.proxyName, p.proxyConfig) || nextProxyID(),
-        proxyName: p.proxyName,
-        proxyConfig: p.proxyConfig,
-        dnsServers: importMode === 'clash' ? importDnsServers.trim() || undefined : undefined,
-        groupName: sourceGroupName || undefined,
-        sourceId: sourceID || undefined,
-        sourceUrl: effectiveSourceURL || undefined,
-        sourceNamePrefix: sourceNamePrefix || undefined,
-        sourceFilterJson: sourceFilterJson || undefined,
-        sourceAutoRefresh,
-        sourceRefreshIntervalM,
-        sourceLastRefreshAt: sourceLastRefreshAt || undefined,
-      }))
+      const oldSourceByID = new Map(oldSourceProxies.map(item => [item.proxyId, item]))
+      const newProxies: BrowserProxy[] = selectedPreviewList.map((p) => {
+        const proxyId = pickExistingID(p.proxyName, p.proxyConfig) || nextProxyID()
+        const old = oldSourceByID.get(proxyId)
+        const unchanged = old?.proxyConfig.trim() === p.proxyConfig.trim()
+        return {
+          proxyId,
+          proxyName: p.proxyName,
+          proxyConfig: p.proxyConfig,
+          dnsServers: importMode === 'clash' ? importDnsServers.trim() || undefined : undefined,
+          groupName: sourceGroupName || undefined,
+          sourceId: sourceID || undefined,
+          sourceUrl: effectiveSourceURL || undefined,
+          sourceNamePrefix: sourceNamePrefix || undefined,
+          sourceFilterJson: sourceFilterJson || undefined,
+          sourceAutoRefresh,
+          sourceRefreshIntervalM,
+          sourceLastRefreshAt: sourceLastRefreshAt || undefined,
+          probePolicyJson: old?.probePolicyJson || JSON.stringify(defaultProbePolicy('inherit')),
+          allowAutoProbeFront: old?.allowAutoProbeFront !== false,
+          lastLatencyMs: unchanged ? old?.lastLatencyMs : undefined,
+          lastTestOk: unchanged ? old?.lastTestOk : undefined,
+          lastTestedAt: unchanged ? old?.lastTestedAt : undefined,
+          lastIPHealthJson: unchanged ? old?.lastIPHealthJson : undefined,
+          lastProbeMetaJson: unchanged ? old?.lastProbeMetaJson : undefined,
+        }
+      })
       const allProxies = sourceID
         ? latest.filter(item => (item.sourceId || '').trim() !== sourceID).concat(newProxies)
         : [...latest, ...newProxies]
       await saveProxies(allProxies)
+      if (sourceID) {
+        const savedPolicy = await saveBrowserProxySourcePolicy({
+          sourceId: sourceID,
+          probePolicyJson: JSON.stringify(importProbePolicy),
+          fetchPolicyJson: JSON.stringify(importMode === 'clash' ? importSourceFetchPolicy : defaultProbePolicy('direct')),
+          updatedAt: '',
+        })
+        setSourcePolicies(current => ({ ...current, [savedPolicy.sourceId]: savedPolicy }))
+      }
       const unselectedPreviewProxyNames = previewList
         .filter(item => !previewSelectedIds.has(item.proxyId))
         .filter(item => !sourceFilter || previewItemMatchesSourceRefreshFilter(
@@ -1648,6 +1661,8 @@ export function ProxyPoolPage() {
       setImportNamePrefix('')
       setImportGroupName('')
       setImportSourceName('')
+      setImportProbePolicy(defaultProbePolicy('direct'))
+      setImportSourceFetchPolicy(defaultProbePolicy('direct'))
       setDirectImportForm({ ...INITIAL_DIRECT_IMPORT_FORM })
       setDirectImportText('')
       setPreviewList([])
@@ -1684,6 +1699,20 @@ export function ProxyPoolPage() {
     { key: 'sourceGroupName', title: '分组', width: '120px', render: (val) => val ? <span className="px-1.5 py-0.5 text-xs rounded bg-[var(--color-accent)]/10 text-[var(--color-accent)]">{String(val)}</span> : '-' },
     { key: 'sourceNamePrefix', title: '名称前缀', width: '120px', render: (val) => String(val ?? '-') || '-' },
     { key: 'sourceFilterJson', title: '刷新筛选', width: '150px', render: (_, record) => <span title={sourceRefreshFilterLabel(record.sourceFilterJson)}>{sourceRefreshFilterLabel(record.sourceFilterJson)}</span> },
+    {
+      key: 'probePath',
+      title: '检测路径',
+      width: '190px',
+      render: (_, record) => probePolicyLabel(parseProbePolicy(sourcePolicies[record.sourceId]?.probePolicyJson, 'direct')),
+    },
+    {
+      key: 'fetchPath',
+      title: 'URL 拉取路径',
+      width: '190px',
+      render: (_, record) => parseManualSourceURL(record.sourceUrl)
+        ? '不适用'
+        : probePolicyLabel(parseProbePolicy(sourcePolicies[record.sourceId]?.fetchPolicyJson, 'direct')),
+    },
     {
       key: 'sourceRefreshIntervalM',
       title: '刷新策略',
@@ -1756,10 +1785,12 @@ export function ProxyPoolPage() {
         filterKeyword={filterKeyword}
         filterProtocol={filterProtocol}
         filterGroup={filterGroup}
+        filterProbeMode={filterProbeMode}
         protocolOptions={protocolOptions}
         groups={groups}
         globalAutoRefreshEnabled={globalAutoRefreshEnabled}
         globalRefreshIntervalM={globalRefreshIntervalM}
+        globalAutoDeleteEnabled={globalAutoDeleteEnabled}
         allFilteredSelected={allFilteredSelected}
         someFilteredSelected={someFilteredSelected}
         selectedCount={selectedCount}
@@ -1770,11 +1801,14 @@ export function ProxyPoolPage() {
         onFilterKeywordChange={setFilterKeyword}
         onFilterProtocolChange={setFilterProtocol}
         onFilterGroupChange={setFilterGroup}
-        onClearFilters={() => { setFilterProtocol('all'); setFilterKeyword(''); setFilterGroup('all') }}
+        onFilterProbeModeChange={setFilterProbeMode}
+        onClearFilters={() => { setFilterProtocol('all'); setFilterKeyword(''); setFilterGroup('all'); setFilterProbeMode('all') }}
         onGlobalAutoRefreshChange={handleGlobalAutoRefreshChange}
         onGlobalRefreshIntervalChange={handleGlobalRefreshIntervalChange}
         onGlobalRefreshIntervalBlur={handleGlobalRefreshIntervalBlur}
+        onGlobalAutoDeleteChange={handleGlobalAutoDeleteChange}
         onToggleAll={handleToggleAll}
+        onBatchSetProbePolicy={handleOpenBatchProbePolicy}
         onBatchDelete={() => setBatchDeleteConfirmOpen(true)}
         onSort={({ column, order }) => {
           setSortColumn(column)
@@ -1797,6 +1831,9 @@ export function ProxyPoolPage() {
         directText={directImportText}
         fetching={fetchingImportUrl}
         canParse={canParseImport}
+        probePolicy={importProbePolicy}
+        sourceFetchPolicy={importSourceFetchPolicy}
+        probeCandidates={proxies}
         onClose={() => setImportModalOpen(false)}
         onParse={handleParseImport}
         onModeChange={handleImportModeChange}
@@ -1810,6 +1847,8 @@ export function ProxyPoolPage() {
         onGroupNameChange={setImportGroupName}
         onDirectTextChange={setDirectImportText}
         onDirectFormChange={setDirectImportForm}
+        onProbePolicyChange={handleImportProbePolicyChange}
+        onSourceFetchPolicyChange={setImportSourceFetchPolicy}
       />
 
       <ProxyImportPreviewModal
@@ -1830,6 +1869,8 @@ export function ProxyPoolPage() {
         checkingAllIPHealth={previewCheckingAllIPHealth}
         importing={importing}
         columns={previewColumns}
+        probePolicy={importProbePolicy}
+        probeCandidates={proxies}
         onClose={() => setPreviewModalOpen(false)}
         onBackToImport={() => { setPreviewModalOpen(false); setImportModalOpen(true) }}
         onConfirmImport={handleConfirmImport}
@@ -1842,12 +1883,14 @@ export function ProxyPoolPage() {
         onSelectOnlyFiltered={handleSelectOnlyFilteredPreview}
         onSelectAll={() => { setPreviewSelectedIds(new Set(previewList.map(item => item.proxyId))); setPreviewSourceFilterJson('') }}
         onClearSelection={() => { setPreviewSelectedIds(new Set()); setPreviewSourceFilterJson('') }}
+        onProbePolicyChange={handleImportProbePolicyChange}
       />
 
       <ProxyEditModal
         open={editModalOpen}
         form={editForm}
         groups={groups}
+        probeCandidates={proxies}
         isLocalProxy={editingProxy?.proxyId === '__local__'}
         saving={saving}
         onClose={() => setEditModalOpen(false)}
@@ -1855,13 +1898,29 @@ export function ProxyPoolPage() {
         onFormChange={setEditForm}
       />
 
+      <ProxyBatchProbePolicyModal
+        open={batchProbePolicyModalOpen}
+        selectedCount={selectedCount}
+        policy={batchProbePolicy}
+        candidates={proxies}
+        saving={saving}
+        onClose={() => setBatchProbePolicyModalOpen(false)}
+        onSave={handleSaveBatchProbePolicy}
+        onChange={setBatchProbePolicy}
+      />
+
       <ProxySourceEditModal
         open={sourceEditModalOpen}
         form={sourceEditForm}
         groups={groups}
+        probeCandidates={proxies}
+        quarantineItems={sourceQuarantine}
+        quarantineActionKey={sourceQuarantineActionKey}
         onClose={() => setSourceEditModalOpen(false)}
         onSave={handleSaveSource}
         onFormChange={setSourceEditForm}
+        onRecoverQuarantine={item => void handleRecoverSourceQuarantine(item)}
+        onRetryQuarantine={item => void handleRetrySourceQuarantine(item)}
       />
 
       <ProxyIPHealthDetailModal
@@ -1877,7 +1936,7 @@ export function ProxyPoolPage() {
         title="批量删除" content={`确定要删除选中的 ${selectedCount} 个代理吗？此操作不可恢复。`} confirmText="删除" danger />
 
       <ConfirmModal open={deleteTimeoutConfirmOpen} onClose={() => setDeleteTimeoutConfirmOpen(false)} onConfirm={handleDeleteTimeoutConfirm}
-        title="删除超时/健康失败节点" content={`确定要删除 ${cleanupProxyIds.length} 个测延迟超时或 IP 健康检查失败节点吗？直连和应用代理会保留，此操作不可恢复。`} confirmText="删除超时/失败节点" danger />
+        title="删除已确认失效节点" content={`确定要删除 ${cleanupProxyIds.length} 个已被结构化检测确认为目标失效的节点吗？等待前置、配置错误、未检测、直连和应用代理都会保留，此操作不可恢复。`} confirmText="删除确认失效节点" danger />
 
       <ConfirmModal open={sourceDeleteConfirmOpen} onClose={() => setSourceDeleteConfirmOpen(false)} onConfirm={handleDeleteSourceConfirm}
         title="删除订阅" content={`确定删除订阅「${deletingSource ? sourceHostLabel(deletingSource.sourceUrl) : ''}」及其 ${deletingSource?.proxyCount || 0} 个节点吗？此操作不可恢复。`} confirmText="删除订阅" danger />

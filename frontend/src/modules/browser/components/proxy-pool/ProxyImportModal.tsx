@@ -1,6 +1,8 @@
 import { Button, FormItem, Input, Modal, Select, Textarea } from '../../../../shared/components'
 import { DIRECT_PROXY_PROTOCOL_OPTIONS } from '../../utils/directProxyImport'
 import type { DirectImportForm } from '../../utils/directProxyImport'
+import type { BrowserProxy, BrowserProxyProbePolicy } from '../../types'
+import { ProxyProbePolicyFields } from './ProxyProbePolicyFields'
 
 type ProxyImportMode = 'clash' | 'direct'
 
@@ -19,6 +21,9 @@ interface ProxyImportModalProps {
   directText: string
   fetching: boolean
   canParse: boolean
+  probePolicy: BrowserProxyProbePolicy
+  sourceFetchPolicy: BrowserProxyProbePolicy
+  probeCandidates: BrowserProxy[]
   onClose: () => void
   onParse: () => void
   onModeChange: (mode: ProxyImportMode) => void
@@ -32,6 +37,8 @@ interface ProxyImportModalProps {
   onGroupNameChange: (value: string) => void
   onDirectTextChange: (value: string) => void
   onDirectFormChange: (updater: (prev: DirectImportForm) => DirectImportForm) => void
+  onProbePolicyChange: (policy: BrowserProxyProbePolicy) => void
+  onSourceFetchPolicyChange: (policy: BrowserProxyProbePolicy) => void
 }
 
 export function ProxyImportModal({
@@ -49,6 +56,9 @@ export function ProxyImportModal({
   directText,
   fetching,
   canParse,
+  probePolicy,
+  sourceFetchPolicy,
+  probeCandidates,
   onClose,
   onParse,
   onModeChange,
@@ -62,6 +72,8 @@ export function ProxyImportModal({
   onGroupNameChange,
   onDirectTextChange,
   onDirectFormChange,
+  onProbePolicyChange,
+  onSourceFetchPolicyChange,
 }: ProxyImportModalProps) {
   return (
     <Modal open={open} onClose={onClose} title="订阅与代理导入" width="640px"
@@ -102,6 +114,10 @@ export function ProxyImportModal({
           />
           <p className="text-xs text-[var(--color-text-muted)] mt-1">本次添加会作为一条资源出现在订阅管理中；不填写时会自动生成名称。</p>
         </FormItem>
+        <ProxyProbePolicyFields policy={probePolicy} candidates={probeCandidates} onChange={onProbePolicyChange} />
+        {mode === 'clash' && (
+          <ProxyProbePolicyFields label="订阅 URL 拉取路径" policy={sourceFetchPolicy} candidates={probeCandidates} onChange={onSourceFetchPolicyChange} />
+        )}
         {mode === 'clash' && (
           <>
             <FormItem label="订阅 URL（可选）">

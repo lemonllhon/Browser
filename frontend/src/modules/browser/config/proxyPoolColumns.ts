@@ -4,8 +4,8 @@ export type ProxyPoolColumnOption = {
   locked?: boolean
 }
 
-export const PROXY_COLUMNS_STORAGE_KEY = 'browser:proxyPoolColumns:v1'
-export const DEFAULT_PROXY_COLUMN_KEYS = ['checkbox', 'proxyName', 'type', 'server', 'port', 'latency', 'ipHealth', 'actions']
+export const PROXY_COLUMNS_STORAGE_KEY = 'browser:proxyPoolColumns:v2'
+export const DEFAULT_PROXY_COLUMN_KEYS = ['checkbox', 'proxyName', 'type', 'server', 'port', 'latency', 'probePath', 'ipHealth', 'actions']
 
 export const PROXY_COLUMN_OPTIONS: ProxyPoolColumnOption[] = [
   { key: 'checkbox', label: '选择', locked: true },
@@ -16,6 +16,7 @@ export const PROXY_COLUMN_OPTIONS: ProxyPoolColumnOption[] = [
   { key: 'server', label: '服务器' },
   { key: 'port', label: '端口' },
   { key: 'latency', label: '延迟' },
+  { key: 'probePath', label: '检测路径' },
   { key: 'ipHealth', label: 'IP健康' },
   { key: 'actions', label: '操作', locked: true },
 ]

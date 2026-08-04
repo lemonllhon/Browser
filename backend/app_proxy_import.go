@@ -86,6 +86,35 @@ func (a *App) BrowserProxyFetchClashByURL(rawURL string) (map[string]interface{}
 	}, nil
 }
 
+// BrowserProxyFetchClashByURLWithPolicy is used by the import dialog. A chain
+// policy lets the very first subscription request enter the same healthy-front
+// selection path used by manual and scheduled refreshes.
+func (a *App) BrowserProxyFetchClashByURLWithPolicy(rawURL, policyJSON string) (map[string]interface{}, error) {
+	policy := parseProxyProbePolicy(policyJSON, "direct")
+	if policy.Mode != "chain" {
+		return a.BrowserProxyFetchClashByURL(rawURL)
+	}
+	content, _, err := a.fetchProxySourceContent("import-preview", rawURL, policy, a.getLatestProxies())
+	if err != nil {
+		return nil, err
+	}
+	payload, ok := parseClashPayload(content)
+	if !ok || clashProxyCount(payload) <= 0 {
+		return nil, fmt.Errorf("未检测到可导入的 proxies 节点")
+	}
+	parsedURL, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return nil, fmt.Errorf("URL 格式无效")
+	}
+	return map[string]interface{}{
+		"url":            parsedURL.String(),
+		"content":        content,
+		"proxyCount":     clashProxyCount(payload),
+		"dnsServers":     extractClashDNSYAML(payload),
+		"suggestedGroup": suggestClashGroupName(payload, parsedURL.Hostname()),
+	}, nil
+}
+
 func normalizeClashSubscriptionContent(body []byte) (string, interface{}, error) {
 	baseText := strings.TrimSpace(strings.ReplaceAll(string(body), "\r\n", "\n"))
 	if baseText == "" {

@@ -82,6 +82,39 @@ func FetchIPPureInfoWithClash(
 	return result, nil
 }
 
+// FetchIPPureInfoWithUpstream checks the final exit of an already-established
+// complete chain rather than the front proxy alone.
+func FetchIPPureInfoWithUpstream(proxyID, upstream string, timeout time.Duration) (map[string]interface{}, error) {
+	if timeout <= 0 {
+		timeout = 20 * time.Second
+	}
+	client, err := buildProxyHTTPClient(upstream, proxyID, nil, nil, nil, nil, timeout)
+	if err != nil {
+		return nil, err
+	}
+	defer client.CloseIdleConnections()
+	req, _ := http.NewRequest(http.MethodGet, defaultIPPureInfoURL, nil)
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "AntChrome/1.0")
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("调用 IPPure 接口失败: %w", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("读取 IPPure 响应失败: %w", err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("IPPure HTTP %d: %s", resp.StatusCode, bodySnippet(body, 180))
+	}
+	var result map[string]interface{}
+	if err := json.Unmarshal(body, &result); err != nil {
+		return nil, fmt.Errorf("IPPure JSON 解析失败: %w", err)
+	}
+	return result, nil
+}
+
 func buildIPPureHTTPClient(
 	src string,
 	proxyId string,

@@ -273,6 +273,18 @@ func (d *CachedProxyDAO) UpdateIPHealthResult(proxyId string, healthJSON string)
 	return nil
 }
 
+func (d *CachedProxyDAO) UpdateProbeMeta(proxyId string, metaJSON string) error {
+	inner, ok := d.inner.(ProxyProbeMetaDAO)
+	if !ok {
+		return nil
+	}
+	if err := inner.UpdateProbeMeta(proxyId, metaJSON); err != nil {
+		return err
+	}
+	d.InvalidateCache()
+	return nil
+}
+
 type CachedCoreDAO struct {
 	inner CoreDAO
 	mu    sync.RWMutex

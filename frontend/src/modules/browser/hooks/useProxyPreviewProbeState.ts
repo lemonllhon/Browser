@@ -76,7 +76,7 @@ export function useProxyPreviewProbeState() {
     })
 
     try {
-      const allItems = testable.map(p => ({ proxyId: p.proxyId, proxyConfig: p.proxyConfig }))
+      const allItems = testable.map(p => ({ proxyId: p.proxyId, proxyConfig: p.proxyConfig, probePolicyJson: p.probePolicyJson }))
       const allResults: { proxyId: string; ok: boolean; latencyMs: number; error: string }[] = []
       for (let start = 0; start < allItems.length; start += PROBE_CHUNK_SIZE) {
         const chunk = allItems.slice(start, start + PROBE_CHUNK_SIZE)
@@ -145,7 +145,7 @@ export function useProxyPreviewProbeState() {
     })
 
     try {
-      const allItems = testable.map(p => ({ proxyId: p.proxyId, proxyConfig: p.proxyConfig }))
+      const allItems = testable.map(p => ({ proxyId: p.proxyId, proxyConfig: p.proxyConfig, probePolicyJson: p.probePolicyJson }))
       const allResults: ProxyIPHealthResult[] = []
       for (let start = 0; start < allItems.length; start += PROBE_CHUNK_SIZE) {
         const chunk = allItems.slice(start, start + PROBE_CHUNK_SIZE)

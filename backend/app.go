@@ -35,47 +35,51 @@ const (
 
 // App 应用结构体
 type App struct {
-	ctx                context.Context
-	config             *config.Config
-	configReloadMu     sync.Mutex
-	configReloadPath   string
-	configReloadMod    time.Time
-	configReloadSize   int64
-	configReloadCheck  time.Time
-	db                 *database.DB
-	interceptor        *logger.MethodInterceptor
-	browserMgr         *browser.Manager
-	rpaDAO             *rpa.SQLiteDAO
-	xrayMgr            *proxy.XrayManager
-	clashMgr           *proxy.ClashManager
-	clashBridgeMgr     *proxy.ClashBridgeManager
-	singboxMgr         *proxy.SingBoxManager
-	proxyRouteDAO      browser.ProxyRouteDAO
-	launchCodeSvc      *launchcode.LaunchCodeService
-	launchServer       *launchcode.LaunchServer
-	speedScheduler     *browser.ProxySpeedScheduler
-	ipHealthScheduler  *proxyIPHealthScheduler
-	rpaScheduler       *rpaScheduler
-	cloudSync          *cloudsync.Manager
-	platformRuntime    platform.Runtime
-	protoEventMu       sync.RWMutex
-	protoEventSink     func(eventName string, payload []byte)
-	appRoot            string
-	version            string
-	localDataReady     chan struct{}
-	localDataReadyOnce sync.Once
-	startupReady       chan struct{}
-	startupReadyOnce   sync.Once
-	updateRuntimeMu    sync.Mutex
-	updateCheckMu      sync.Mutex
-	updateRuntime      *wailsUpdateRuntime
-	instanceMarkerMu   sync.Mutex
-	instanceMarkers    map[string]int
-	coreDownloadMu     sync.Mutex
-	coreDownloadCancel context.CancelFunc
-	coreDownloadSeq    uint64
-	deepLinkMu         sync.Mutex
-	pendingDeepLink    *ProfileTransferDeepLink
+	ctx                         context.Context
+	config                      *config.Config
+	configReloadMu              sync.Mutex
+	configReloadPath            string
+	configReloadMod             time.Time
+	configReloadSize            int64
+	configReloadCheck           time.Time
+	db                          *database.DB
+	interceptor                 *logger.MethodInterceptor
+	browserMgr                  *browser.Manager
+	rpaDAO                      *rpa.SQLiteDAO
+	xrayMgr                     *proxy.XrayManager
+	clashMgr                    *proxy.ClashManager
+	clashBridgeMgr              *proxy.ClashBridgeManager
+	singboxMgr                  *proxy.SingBoxManager
+	proxyRouteDAO               browser.ProxyRouteDAO
+	proxySourcePolicyDAO        browser.ProxySourcePolicyDAO
+	proxyQuarantineDAO          browser.ProxyQuarantineDAO
+	proxyMaintenanceConfigDAO   browser.ProxyMaintenanceConfigDAO
+	proxyChainService           *ProxyChainService
+	proxyProbeService           *ProxyProbeService
+	proxyMaintenanceCoordinator *ProxyMaintenanceCoordinator
+	launchCodeSvc               *launchcode.LaunchCodeService
+	launchServer                *launchcode.LaunchServer
+	rpaScheduler                *rpaScheduler
+	cloudSync                   *cloudsync.Manager
+	platformRuntime             platform.Runtime
+	protoEventMu                sync.RWMutex
+	protoEventSink              func(eventName string, payload []byte)
+	appRoot                     string
+	version                     string
+	localDataReady              chan struct{}
+	localDataReadyOnce          sync.Once
+	startupReady                chan struct{}
+	startupReadyOnce            sync.Once
+	updateRuntimeMu             sync.Mutex
+	updateCheckMu               sync.Mutex
+	updateRuntime               *wailsUpdateRuntime
+	instanceMarkerMu            sync.Mutex
+	instanceMarkers             map[string]int
+	coreDownloadMu              sync.Mutex
+	coreDownloadCancel          context.CancelFunc
+	coreDownloadSeq             uint64
+	deepLinkMu                  sync.Mutex
+	pendingDeepLink             *ProfileTransferDeepLink
 
 	forceQuit                bool       // 强制退出标志，用于跳过 OnBeforeClose 的拦截
 	quitMode                 quitMode   // 退出模式：全量退出 / 仅退出应用
@@ -309,6 +313,9 @@ func (a *App) startup(ctx context.Context) {
 	a.browserMgr.ProfileDAO = browser.NewCachedProfileDAO(browser.NewSQLiteProfileDAO(conn))
 	a.browserMgr.ProxyDAO = browser.NewCachedProxyDAO(browser.NewSQLiteProxyDAO(conn))
 	a.proxyRouteDAO = browser.NewCachedProxyRouteDAO(browser.NewSQLiteProxyRouteDAO(conn))
+	a.proxySourcePolicyDAO = browser.NewSQLiteProxySourcePolicyDAO(conn)
+	a.proxyQuarantineDAO = browser.NewSQLiteProxyQuarantineDAO(conn)
+	a.proxyMaintenanceConfigDAO = browser.NewSQLiteProxyMaintenanceConfigDAO(conn)
 	a.browserMgr.CoreDAO = browser.NewCachedCoreDAO(browser.NewSQLiteCoreDAO(conn))
 	a.browserMgr.BookmarkDAO = browser.NewSQLiteBookmarkDAO(conn)
 	a.browserMgr.GroupDAO = browser.NewCachedGroupDAO(browser.NewSQLiteGroupDAO(conn))
@@ -321,6 +328,10 @@ func (a *App) startup(ctx context.Context) {
 	a.browserMgr.InitData()
 	a.loadProxies()
 	a.reconcileProfileProxyBindings()
+	a.proxyChainService = NewProxyChainService(a)
+	a.proxyProbeService = NewProxyProbeService(a)
+	a.proxyMaintenanceCoordinator = NewProxyMaintenanceCoordinator(a)
+	a.proxyMaintenanceCoordinator.Start()
 	a.markLocalDataReady()
 
 	// 初始化 LaunchCode 服务
@@ -1450,34 +1461,45 @@ func (a *App) ValidateProxyConfig(proxyConfig string, proxyId string) ProxyValid
 
 // ProxyTestResult 代理测试结果
 type ProxyTestResult struct {
-	ProxyId   string `json:"proxyId"`
-	Ok        bool   `json:"ok"`
-	LatencyMs int64  `json:"latencyMs"`
-	Error     string `json:"error"`
+	ProxyId            string `json:"proxyId"`
+	Ok                 bool   `json:"ok"`
+	LatencyMs          int64  `json:"latencyMs"`
+	Error              string `json:"error"`
+	Status             string `json:"status"`
+	ProbeMode          string `json:"probeMode"`
+	ActualFrontProxyId string `json:"actualFrontProxyId"`
+	FrontSelection     string `json:"frontSelection"`
+	FailureStage       string `json:"failureStage"`
 }
 
 // ProxyPreviewTestInput 导入预览阶段的临时代理测试输入。
 type ProxyPreviewTestInput struct {
-	ProxyId     string `json:"proxyId"`
-	ProxyConfig string `json:"proxyConfig"`
+	ProxyId         string `json:"proxyId"`
+	ProxyConfig     string `json:"proxyConfig"`
+	ProbePolicyJSON string `json:"probePolicyJson"`
 }
 
 // ProxyIPHealthResult 代理出口 IP 健康信息（透传第三方接口结果）
 type ProxyIPHealthResult struct {
-	ProxyId        string                 `json:"proxyId"`
-	Ok             bool                   `json:"ok"`
-	Source         string                 `json:"source"`
-	Error          string                 `json:"error"`
-	IP             string                 `json:"ip"`
-	FraudScore     int64                  `json:"fraudScore"`
-	IsResidential  bool                   `json:"isResidential"`
-	IsBroadcast    bool                   `json:"isBroadcast"`
-	Country        string                 `json:"country"`
-	Region         string                 `json:"region"`
-	City           string                 `json:"city"`
-	AsOrganization string                 `json:"asOrganization"`
-	RawData        map[string]interface{} `json:"rawData"`
-	UpdatedAt      string                 `json:"updatedAt"`
+	ProxyId            string                 `json:"proxyId"`
+	Ok                 bool                   `json:"ok"`
+	Source             string                 `json:"source"`
+	Error              string                 `json:"error"`
+	IP                 string                 `json:"ip"`
+	FraudScore         int64                  `json:"fraudScore"`
+	IsResidential      bool                   `json:"isResidential"`
+	IsBroadcast        bool                   `json:"isBroadcast"`
+	Country            string                 `json:"country"`
+	Region             string                 `json:"region"`
+	City               string                 `json:"city"`
+	AsOrganization     string                 `json:"asOrganization"`
+	RawData            map[string]interface{} `json:"rawData"`
+	UpdatedAt          string                 `json:"updatedAt"`
+	Status             string                 `json:"status"`
+	ProbeMode          string                 `json:"probeMode"`
+	ActualFrontProxyId string                 `json:"actualFrontProxyId"`
+	FrontSelection     string                 `json:"frontSelection"`
+	FailureStage       string                 `json:"failureStage"`
 }
 
 // TestProxyConnectivity 测试代理连通性
@@ -1490,29 +1512,19 @@ func (a *App) TestProxyConnectivity(proxyId string, proxyConfig string) ProxyTes
 // TestProxyRealConnectivity 通过真实 HTTP 请求测试代理连通性（Wails 绑定）
 // 单节点与批量节点共用同一套 HTTP HEAD 测延迟探测，不使用下载测速或 TCP 伪成功降级。
 func (a *App) TestProxyRealConnectivity(proxyId string) ProxyTestResult {
-	proxies := a.getLatestProxies()
-	trace := proxyProbeTrace{RunID: newProxyProbeRunID("speed"), Trigger: "real-connectivity", Mode: "single", Index: 1, Total: 1}
-	r := runProxySpeedProbeWithRetryTrace(proxyId, proxies, a.xrayMgr, a.singboxMgr, a.clashBridgeMgr, trace)
-	return ProxyTestResult{ProxyId: r.ProxyId, Ok: r.Ok, LatencyMs: r.LatencyMs, Error: r.Error}
+	return proxyProbeExecutionToTestResult(a.proxyProbeService.Probe(proxyId, ProxyProbeLatency, nil))
 }
 
 // BrowserProxyTestSpeed 手动触发单个代理测延迟并持久化结果
 func (a *App) BrowserProxyTestSpeed(proxyId string) ProxyTestResult {
-	proxies := a.getLatestProxies()
-	trace := proxyProbeTrace{RunID: newProxyProbeRunID("speed"), Trigger: "manual-single", Mode: "single", Index: 1, Total: 1}
-	r := runProxySpeedProbeWithRetryTrace(proxyId, proxies, a.xrayMgr, a.singboxMgr, a.clashBridgeMgr, trace)
-	if a.browserMgr.ProxyDAO != nil {
-		testedAt := time.Now().Format(time.RFC3339)
-		if err := a.browserMgr.ProxyDAO.UpdateSpeedResult(proxyId, r.Ok, r.LatencyMs, testedAt); err == nil {
-			a.emitBrowserProxiesUpdated()
-		}
-	}
-	return ProxyTestResult{ProxyId: r.ProxyId, Ok: r.Ok, LatencyMs: r.LatencyMs, Error: r.Error}
+	result := proxyProbeExecutionToTestResult(a.proxyProbeService.Probe(proxyId, ProxyProbeLatency, nil))
+	a.emitBrowserProxiesUpdated()
+	return result
 }
 
 const (
-	maxBrowserProxySpeedConcurrency    = 6
-	maxBrowserProxyIPHealthConcurrency = 4
+	maxBrowserProxySpeedConcurrency    = 5
+	maxBrowserProxyIPHealthConcurrency = 5
 )
 
 func normalizeProxyProbeConcurrency(requested, fallback, maximum, itemCount int) int {
@@ -1564,9 +1576,9 @@ func (a *App) browserProxyBatchTestSpeed(proxyIds []string, concurrency int, tri
 		go func() {
 			defer wg.Done()
 			for job := range jobs {
-				trace := proxyProbeTrace{RunID: runID, Trigger: trigger, Mode: "batch", Index: job.Idx + 1, Total: len(proxyIds)}
-				r := runProxySpeedProbeAttempt(job.ProxyId, proxies, a.xrayMgr, a.singboxMgr, a.clashBridgeMgr, trace, 1)
-				result := ProxyTestResult{ProxyId: r.ProxyId, Ok: r.Ok, LatencyMs: r.LatencyMs, Error: r.Error}
+				result := proxyProbeExecutionToTestResult(a.proxyProbeService.probe(job.ProxyId, ProxyProbeLatency, nil, proxyProbeOptions{
+					Persist: true, Trigger: trigger, Proxies: proxies,
+				}))
 				results[job.Idx] = result
 				// 按单条结果通知前端，前端会按动画帧合并状态更新，既能实时显示又避免
 				// 每个结果都触发一次完整页面重渲染。
@@ -1585,36 +1597,7 @@ func (a *App) browserProxyBatchTestSpeed(proxyIds []string, concurrency int, tri
 
 	wg.Wait()
 
-	// 并发首测全部结束后，再串行确认瞬时失败。旧逻辑在其他 worker 仍占用
-	// 本机端口、桥接进程或同一代理服务器时立即重试，导致批量失败、随后
-	// 手动单测却成功。确认阶段脱离并发压力，并与单节点保持相同的两次判定。
-	for i, result := range results {
-		if result.Ok || !shouldRetryProxyProbe(result.Error) {
-			continue
-		}
-		time.Sleep(300 * time.Millisecond)
-		trace := proxyProbeTrace{RunID: runID, Trigger: trigger, Mode: "batch-confirm", Index: i + 1, Total: len(proxyIds)}
-		retried := runProxySpeedProbeAttempt(proxyIds[i], proxies, a.xrayMgr, a.singboxMgr, a.clashBridgeMgr, trace, 2)
-		results[i] = ProxyTestResult{ProxyId: retried.ProxyId, Ok: retried.Ok, LatencyMs: retried.LatencyMs, Error: retried.Error}
-		if a.ctx != nil {
-			a.emitProxyTestResultEvent("proxy:speed:result", results[i])
-		}
-	}
-
-	persistedAny := false
-	if a.browserMgr.ProxyDAO != nil {
-		// SQLite 使用单连接；探测完成后串行写入，避免批量结果和其他保存
-		// 操作相互争用写事务。
-		for i, result := range results {
-			testedAt := time.Now().Format(time.RFC3339)
-			if err := a.browserMgr.ProxyDAO.UpdateSpeedResult(proxyIds[i], result.Ok, result.LatencyMs, testedAt); err == nil {
-				persistedAny = true
-			}
-		}
-	}
-	if persistedAny {
-		a.emitBrowserProxiesUpdated()
-	}
+	a.emitBrowserProxiesUpdated()
 	failedCount := 0
 	for _, result := range results {
 		if !result.Ok {
@@ -1654,8 +1637,15 @@ func (a *App) BrowserProxyPreviewBatchTestSpeed(items []ProxyPreviewTestInput, c
 		go func() {
 			defer wg.Done()
 			for job := range jobs {
-				r := runProxySpeedProbeWithRetry(job.ProxyId, proxies, a.xrayMgr, a.singboxMgr, a.clashBridgeMgr)
-				result := ProxyTestResult{ProxyId: r.ProxyId, Ok: r.Ok, LatencyMs: r.LatencyMs, Error: r.Error}
+				var policy *config.BrowserProxyProbePolicy
+				for _, item := range items {
+					if strings.EqualFold(item.ProxyId, job.ProxyId) {
+						parsed := parseProxyProbePolicy(item.ProbePolicyJSON, "direct")
+						policy = &parsed
+						break
+					}
+				}
+				result := proxyProbeExecutionToTestResult(a.proxyProbeService.ProbePreview(job.ProxyId, ProxyProbeLatency, policy, proxies))
 				results[job.Idx] = result
 				if a.ctx != nil {
 					a.emitProxyTestResultEvent("proxy:preview:speed:result", result)
@@ -1675,14 +1665,9 @@ func (a *App) BrowserProxyPreviewBatchTestSpeed(items []ProxyPreviewTestInput, c
 
 // BrowserProxyCheckIPHealth 检测单个代理的出口 IP 健康信息（通过 IPPure 接口）
 func (a *App) BrowserProxyCheckIPHealth(proxyId string) ProxyIPHealthResult {
-	proxies := a.getLatestProxies()
-	trace := proxyProbeTrace{RunID: newProxyProbeRunID("health"), Trigger: "manual-single", Mode: "single", Index: 1, Total: 1}
-	data, err := runProxyIPHealthProbeWithRetryTrace(proxyId, proxies, a.xrayMgr, a.singboxMgr, a.clashBridgeMgr, trace)
-	result := buildProxyIPHealthResult(proxyId, data, err)
-	preserveProxyHealthLocation(&result, proxies)
-	if a.persistProxyIPHealthResult(result) {
-		a.emitBrowserProxiesUpdated()
-	}
+	execution := a.proxyProbeService.Probe(proxyId, ProxyProbeIPHealth, nil)
+	result := proxyProbeExecutionToIPHealthResult(execution, a.getLatestProxies())
+	a.emitBrowserProxiesUpdated()
 	if a.ctx != nil {
 		a.emitProxyIPHealthResultEvent("proxy:iphealth:result", result)
 	}
@@ -1725,10 +1710,10 @@ func (a *App) browserProxyBatchCheckIPHealth(proxyIds []string, concurrency int,
 		go func() {
 			defer wg.Done()
 			for job := range jobs {
-				trace := proxyProbeTrace{RunID: runID, Trigger: trigger, Mode: "batch", Index: job.Idx + 1, Total: len(proxyIds)}
-				data, err := runProxyIPHealthProbeAttempt(job.ProxyId, proxies, a.xrayMgr, a.singboxMgr, a.clashBridgeMgr, trace, 1)
-				result := buildProxyIPHealthResult(job.ProxyId, data, err)
-				preserveProxyHealthLocation(&result, proxies)
+				execution := a.proxyProbeService.probe(job.ProxyId, ProxyProbeIPHealth, nil, proxyProbeOptions{
+					Persist: true, Trigger: trigger, Proxies: proxies,
+				})
+				result := proxyProbeExecutionToIPHealthResult(execution, proxies)
 				results[job.Idx] = result
 				if a.ctx != nil {
 					a.emitProxyIPHealthResultEvent("proxy:iphealth:result", result)
@@ -1744,30 +1729,7 @@ func (a *App) browserProxyBatchCheckIPHealth(proxyIds []string, concurrency int,
 
 	wg.Wait()
 
-	for i, result := range results {
-		if result.Ok || !shouldRetryProxyProbe(result.Error) {
-			continue
-		}
-		time.Sleep(500 * time.Millisecond)
-		trace := proxyProbeTrace{RunID: runID, Trigger: trigger, Mode: "batch-confirm", Index: i + 1, Total: len(proxyIds)}
-		data, err := runProxyIPHealthProbeAttempt(proxyIds[i], proxies, a.xrayMgr, a.singboxMgr, a.clashBridgeMgr, trace, 2)
-		result = buildProxyIPHealthResult(proxyIds[i], data, err)
-		preserveProxyHealthLocation(&result, proxies)
-		results[i] = result
-		if a.ctx != nil {
-			a.emitProxyIPHealthResultEvent("proxy:iphealth:result", result)
-		}
-	}
-
-	persistedAny := false
-	for _, result := range results {
-		if a.persistProxyIPHealthResult(result) {
-			persistedAny = true
-		}
-	}
-	if persistedAny {
-		a.emitBrowserProxiesUpdated()
-	}
+	a.emitBrowserProxiesUpdated()
 	failedCount := 0
 	for _, result := range results {
 		if !result.Ok {
@@ -1807,8 +1769,16 @@ func (a *App) BrowserProxyPreviewBatchCheckIPHealth(items []ProxyPreviewTestInpu
 		go func() {
 			defer wg.Done()
 			for job := range jobs {
-				data, err := runProxyIPHealthProbeWithRetry(job.ProxyId, proxies, a.xrayMgr, a.singboxMgr, a.clashBridgeMgr)
-				result := buildProxyIPHealthResult(job.ProxyId, data, err)
+				var policy *config.BrowserProxyProbePolicy
+				for _, item := range items {
+					if strings.EqualFold(item.ProxyId, job.ProxyId) {
+						parsed := parseProxyProbePolicy(item.ProbePolicyJSON, "direct")
+						policy = &parsed
+						break
+					}
+				}
+				execution := a.proxyProbeService.ProbePreview(job.ProxyId, ProxyProbeIPHealth, policy, proxies)
+				result := proxyProbeExecutionToIPHealthResult(execution, proxies)
 				results[job.Idx] = result
 				if a.ctx != nil {
 					a.emitProxyIPHealthResultEvent("proxy:preview:iphealth:result", result)
@@ -1834,11 +1804,33 @@ func previewInputsToBrowserProxies(items []ProxyPreviewTestInput) []config.Brows
 			continue
 		}
 		proxies = append(proxies, config.BrowserProxy{
-			ProxyId:     proxyId,
-			ProxyConfig: strings.TrimSpace(item.ProxyConfig),
+			ProxyId:             proxyId,
+			ProxyConfig:         strings.TrimSpace(item.ProxyConfig),
+			ProbePolicyJSON:     strings.TrimSpace(item.ProbePolicyJSON),
+			AllowAutoProbeFront: true,
 		})
 	}
 	return proxies
+}
+
+func proxyProbeExecutionToTestResult(result ProxyProbeExecutionResult) ProxyTestResult {
+	return ProxyTestResult{
+		ProxyId: result.ProxyID, Ok: result.OK, LatencyMs: result.Latency, Error: result.Error,
+		Status: result.Meta.Status, ProbeMode: result.Meta.ProbeMode,
+		ActualFrontProxyId: result.Meta.ActualFrontProxyId, FrontSelection: result.Meta.FrontSelection,
+		FailureStage: result.Meta.FailureStage,
+	}
+}
+
+func proxyProbeExecutionToIPHealthResult(result ProxyProbeExecutionResult, proxies []config.BrowserProxy) ProxyIPHealthResult {
+	health := buildProxyIPHealthResult(result.ProxyID, result.Data, errorFromString(result.Error))
+	health.Status = result.Meta.Status
+	health.ProbeMode = result.Meta.ProbeMode
+	health.ActualFrontProxyId = result.Meta.ActualFrontProxyId
+	health.FrontSelection = result.Meta.FrontSelection
+	health.FailureStage = result.Meta.FailureStage
+	preserveProxyHealthLocation(&health, proxies)
+	return health
 }
 
 func buildProxyIPHealthResult(proxyId string, data map[string]interface{}, err error) ProxyIPHealthResult {

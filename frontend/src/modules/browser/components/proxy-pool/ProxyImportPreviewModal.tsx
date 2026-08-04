@@ -1,8 +1,10 @@
 import { Button, Input, Modal, Select, Table } from '../../../../shared/components'
 import type { TableColumn } from '../../../../shared/components/Table'
 import type { ProxyDisplayInfo } from '../../utils/proxyDisplay'
+import type { BrowserProxy, BrowserProxyProbePolicy } from '../../types'
 import { PREVIEW_HEALTH_FILTER_OPTIONS, PREVIEW_LATENCY_FILTER_OPTIONS } from '../../utils/proxyPreviewFilters'
 import type { PreviewHealthFilter, PreviewLatencyFilter } from '../../utils/proxyPreviewFilters'
+import { ProxyProbePolicyFields } from './ProxyProbePolicyFields'
 
 interface ProxyImportPreviewModalProps {
   open: boolean
@@ -22,6 +24,8 @@ interface ProxyImportPreviewModalProps {
   checkingAllIPHealth: boolean
   importing: boolean
   columns: TableColumn<ProxyDisplayInfo>[]
+  probePolicy: BrowserProxyProbePolicy
+  probeCandidates: BrowserProxy[]
   onClose: () => void
   onBackToImport: () => void
   onConfirmImport: () => void
@@ -34,6 +38,7 @@ interface ProxyImportPreviewModalProps {
   onSelectOnlyFiltered: () => void
   onSelectAll: () => void
   onClearSelection: () => void
+  onProbePolicyChange: (policy: BrowserProxyProbePolicy) => void
 }
 
 export function ProxyImportPreviewModal({
@@ -54,6 +59,8 @@ export function ProxyImportPreviewModal({
   checkingAllIPHealth,
   importing,
   columns,
+  probePolicy,
+  probeCandidates,
   onClose,
   onBackToImport,
   onConfirmImport,
@@ -66,6 +73,7 @@ export function ProxyImportPreviewModal({
   onSelectOnlyFiltered,
   onSelectAll,
   onClearSelection,
+  onProbePolicyChange,
 }: ProxyImportPreviewModalProps) {
   return (
     <Modal
@@ -86,6 +94,12 @@ export function ProxyImportPreviewModal({
         {importMode === 'clash' && dnsServers.trim() && (
           <p className="text-xs text-[var(--color-text-muted)] bg-[var(--color-bg-secondary)] px-3 py-2 rounded">已配置批量 DNS，将应用到以下所有代理</p>
         )}
+        <ProxyProbePolicyFields
+          label="批量检测路径"
+          policy={probePolicy}
+          candidates={probeCandidates}
+          onChange={onProbePolicyChange}
+        />
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(260px,1fr)_170px_170px_170px] gap-2">
           <Input
             value={keyword}

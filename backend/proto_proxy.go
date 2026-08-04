@@ -29,6 +29,16 @@ func registerProtoProxyHandlers(app *App, dispatcher *protoipc.Dispatcher) {
 	dispatcher.Register(protoipc.MethodBrowserProxyCheckIPHealth, app.handleProtoBrowserProxyCheckIPHealth)
 	dispatcher.Register(protoipc.MethodBrowserProxyBatchCheckIPHealth, app.handleProtoBrowserProxyBatchCheckIPHealth)
 	dispatcher.Register(protoipc.MethodBrowserProxyPreviewBatchCheckIPHealth, app.handleProtoBrowserProxyPreviewBatchCheckIPHealth)
+	dispatcher.Register(protoipc.MethodBrowserProxySourcePolicyList, app.handleProtoBrowserProxySourcePolicyList)
+	dispatcher.Register(protoipc.MethodBrowserProxySourcePolicySave, app.handleProtoBrowserProxySourcePolicySave)
+	dispatcher.Register(protoipc.MethodBrowserProxySourcePolicyDelete, app.handleProtoBrowserProxySourcePolicyDelete)
+	dispatcher.Register(protoipc.MethodBrowserProxySourceQuarantineList, app.handleProtoBrowserProxySourceQuarantineList)
+	dispatcher.Register(protoipc.MethodBrowserProxySourceQuarantineRecover, app.handleProtoBrowserProxySourceQuarantineRecover)
+	dispatcher.Register(protoipc.MethodBrowserProxySourceQuarantineRetry, app.handleProtoBrowserProxySourceQuarantineRetry)
+	dispatcher.Register(protoipc.MethodBrowserProxySourceRefresh, app.handleProtoBrowserProxySourceRefresh)
+	dispatcher.Register(protoipc.MethodBrowserProxyMaintenanceConfigGet, app.handleProtoBrowserProxyMaintenanceConfigGet)
+	dispatcher.Register(protoipc.MethodBrowserProxyMaintenanceConfigSave, app.handleProtoBrowserProxyMaintenanceConfigSave)
+	dispatcher.Register(protoipc.MethodBrowserProxyMaintenanceRunOnce, app.handleProtoBrowserProxyMaintenanceRunOnce)
 }
 
 func (a *App) handleProtoBrowserProxyList(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
@@ -158,7 +168,7 @@ func (a *App) handleProtoBrowserProxyFetchClashByURL(ctx context.Context, reques
 		}
 	}
 
-	result, err := a.BrowserProxyFetchClashByURL(input.URL)
+	result, err := a.BrowserProxyFetchClashByURLWithPolicy(input.URL, input.FetchPolicyJSON)
 	if err != nil {
 		return nil, protoBrowserOperationError("拉取 Clash 订阅失败", err)
 	}
@@ -327,6 +337,149 @@ func (a *App) handleProtoBrowserProxyPreviewBatchCheckIPHealth(ctx context.Conte
 	}), nil
 }
 
+func (a *App) handleProtoBrowserProxySourcePolicyList(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	if rpcErr := a.ensureProtoBrowserReady(ctx); rpcErr != nil {
+		return nil, rpcErr
+	}
+	items := a.BrowserProxySourcePolicyList()
+	policies := make([]protoipc.BrowserProxySourcePolicy, 0, len(items))
+	for _, item := range items {
+		policies = append(policies, protoipc.BrowserProxySourcePolicy{SourceID: item.SourceID, ProbePolicyJSON: item.ProbePolicyJSON, FetchPolicyJSON: item.FetchPolicyJSON, UpdatedAt: item.UpdatedAt})
+	}
+	return protoipc.EncodeBrowserProxySourcePolicyListResponse(protoipc.BrowserProxySourcePolicyListResponse{Policies: policies}), nil
+}
+
+func (a *App) handleProtoBrowserProxySourcePolicySave(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	if rpcErr := a.ensureProtoBrowserReady(ctx); rpcErr != nil {
+		return nil, rpcErr
+	}
+	input, err := protoipc.DecodeBrowserProxySourcePolicySaveRequest(request.Payload)
+	if err != nil {
+		return nil, protoBrowserOperationError("资源检测策略格式无效", err)
+	}
+	saved, err := a.BrowserProxySourcePolicySave(BrowserProxySourcePolicy{SourceID: input.Policy.SourceID, ProbePolicyJSON: input.Policy.ProbePolicyJSON, FetchPolicyJSON: input.Policy.FetchPolicyJSON})
+	if err != nil {
+		return nil, protoBrowserOperationError("保存资源检测策略失败", err)
+	}
+	return protoipc.EncodeBrowserProxySourcePolicy(protoipc.BrowserProxySourcePolicy{SourceID: saved.SourceID, ProbePolicyJSON: saved.ProbePolicyJSON, FetchPolicyJSON: saved.FetchPolicyJSON, UpdatedAt: saved.UpdatedAt}), nil
+}
+
+func (a *App) decodeProtoSourceRequest(payload []byte) (protoipc.BrowserProxySourceRequest, *protoipc.RPCError) {
+	input, err := protoipc.DecodeBrowserProxySourceRequest(payload)
+	if err != nil {
+		return input, protoBrowserOperationError("资源请求格式无效", err)
+	}
+	return input, nil
+}
+
+func (a *App) handleProtoBrowserProxySourcePolicyDelete(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	if rpcErr := a.ensureProtoBrowserReady(ctx); rpcErr != nil {
+		return nil, rpcErr
+	}
+	input, rpcErr := a.decodeProtoSourceRequest(request.Payload)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	if err := a.BrowserProxySourcePolicyDelete(input.SourceID); err != nil {
+		return nil, protoBrowserOperationError("删除资源检测策略失败", err)
+	}
+	return protoipc.EncodeBrowserActionResponse(protoipc.BrowserActionResponse{OK: true}), nil
+}
+
+func (a *App) handleProtoBrowserProxySourceQuarantineList(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	if rpcErr := a.ensureProtoBrowserReady(ctx); rpcErr != nil {
+		return nil, rpcErr
+	}
+	input, rpcErr := a.decodeProtoSourceRequest(request.Payload)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	stored := a.BrowserProxySourceQuarantineList(input.SourceID)
+	items := make([]protoipc.BrowserProxySourceQuarantine, 0, len(stored))
+	for _, item := range stored {
+		items = append(items, protoipc.BrowserProxySourceQuarantine{SourceID: item.SourceID, NodeKey: item.NodeKey, ProxyName: item.ProxyName, ConfigHash: item.ConfigHash, Reason: item.Reason, FirstFailedAt: item.FirstFailedAt, LastFailedAt: item.LastFailedAt, RetryAfter: item.RetryAfter})
+	}
+	return protoipc.EncodeBrowserProxySourceQuarantineListResponse(protoipc.BrowserProxySourceQuarantineListResponse{Items: items}), nil
+}
+
+func (a *App) handleProtoBrowserProxySourceQuarantineRecover(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	if rpcErr := a.ensureProtoBrowserReady(ctx); rpcErr != nil {
+		return nil, rpcErr
+	}
+	input, rpcErr := a.decodeProtoSourceRequest(request.Payload)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	if err := a.BrowserProxySourceQuarantineRecover(input.SourceID, input.NodeKey); err != nil {
+		return nil, protoBrowserOperationError("恢复隔离节点失败", err)
+	}
+	return protoipc.EncodeBrowserActionResponse(protoipc.BrowserActionResponse{OK: true}), nil
+}
+
+func (a *App) handleProtoBrowserProxySourceQuarantineRetry(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	if rpcErr := a.ensureProtoBrowserReady(ctx); rpcErr != nil {
+		return nil, rpcErr
+	}
+	input, rpcErr := a.decodeProtoSourceRequest(request.Payload)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	if err := a.BrowserProxySourceQuarantineRetry(input.SourceID, input.NodeKey); err != nil {
+		return nil, protoBrowserOperationError("重试隔离节点失败", err)
+	}
+	return protoipc.EncodeBrowserActionResponse(protoipc.BrowserActionResponse{OK: true}), nil
+}
+
+func (a *App) handleProtoBrowserProxySourceRefresh(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	if rpcErr := a.ensureProtoBrowserReady(ctx); rpcErr != nil {
+		return nil, rpcErr
+	}
+	input, rpcErr := a.decodeProtoSourceRequest(request.Payload)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	if err := a.BrowserProxySourceRefresh(input.SourceID); err != nil {
+		return nil, protoBrowserOperationError("刷新订阅失败", err)
+	}
+	return protoipc.EncodeBrowserActionResponse(protoipc.BrowserActionResponse{OK: true}), nil
+}
+
+func maintenanceConfigToProto(item BrowserProxyMaintenanceConfig) protoipc.BrowserProxyMaintenanceConfig {
+	return protoipc.BrowserProxyMaintenanceConfig{Enabled: item.Enabled, IntervalM: int32(item.IntervalM), AutoDelete: item.AutoDelete, UpdatedAt: item.UpdatedAt}
+}
+
+func (a *App) handleProtoBrowserProxyMaintenanceConfigGet(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	if rpcErr := a.ensureProtoBrowserReady(ctx); rpcErr != nil {
+		return nil, rpcErr
+	}
+	return protoipc.EncodeBrowserProxyMaintenanceConfig(maintenanceConfigToProto(a.BrowserProxyMaintenanceConfigGet())), nil
+}
+
+func (a *App) handleProtoBrowserProxyMaintenanceConfigSave(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	if rpcErr := a.ensureProtoBrowserReady(ctx); rpcErr != nil {
+		return nil, rpcErr
+	}
+	input, err := protoipc.DecodeBrowserProxyMaintenanceConfigSaveRequest(request.Payload)
+	if err != nil {
+		return nil, protoBrowserOperationError("维护配置格式无效", err)
+	}
+	saved, err := a.BrowserProxyMaintenanceConfigSave(BrowserProxyMaintenanceConfig{Enabled: input.Config.Enabled, IntervalM: int(input.Config.IntervalM), AutoDelete: input.Config.AutoDelete})
+	if err != nil {
+		return nil, protoBrowserOperationError("保存维护配置失败", err)
+	}
+	return protoipc.EncodeBrowserProxyMaintenanceConfig(maintenanceConfigToProto(saved)), nil
+}
+
+func (a *App) handleProtoBrowserProxyMaintenanceRunOnce(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	if rpcErr := a.ensureProtoBrowserReady(ctx); rpcErr != nil {
+		return nil, rpcErr
+	}
+	if _, err := a.BrowserProxyMaintenanceRunOnce(); err != nil {
+		return nil, protoBrowserOperationError("启动统一维护失败", err)
+	}
+	return protoipc.EncodeBrowserActionResponse(protoipc.BrowserActionResponse{OK: true}), nil
+}
+
 func browserProxiesToProto(proxies []BrowserProxy) []protoipc.BrowserProxy {
 	out := make([]protoipc.BrowserProxy, 0, len(proxies))
 	for _, item := range proxies {
@@ -339,8 +492,7 @@ func proxyPreviewTestInputsFromProto(items []protoipc.BrowserProxyPreviewTestInp
 	out := make([]ProxyPreviewTestInput, 0, len(items))
 	for _, item := range items {
 		out = append(out, ProxyPreviewTestInput{
-			ProxyId:     item.ProxyID,
-			ProxyConfig: item.ProxyConfig,
+			ProxyId: item.ProxyID, ProxyConfig: item.ProxyConfig, ProbePolicyJSON: item.ProbePolicyJSON,
 		})
 	}
 	return out
@@ -360,6 +512,8 @@ func proxyTestResultToProto(item ProxyTestResult) protoipc.BrowserProxyTestResul
 		OK:        item.Ok,
 		LatencyMS: item.LatencyMs,
 		Error:     item.Error,
+		Status:    item.Status, ProbeMode: item.ProbeMode, ActualFrontProxyID: item.ActualFrontProxyId,
+		FrontSelection: item.FrontSelection, FailureStage: item.FailureStage,
 	}
 }
 
@@ -387,6 +541,8 @@ func proxyIPHealthResultToProto(item ProxyIPHealthResult) protoipc.BrowserProxyI
 		AsOrganization: item.AsOrganization,
 		RawDataJSON:    rawDataToJSON(item.RawData),
 		UpdatedAt:      item.UpdatedAt,
+		Status:         item.Status, ProbeMode: item.ProbeMode, ActualFrontProxyID: item.ActualFrontProxyId,
+		FrontSelection: item.FrontSelection, FailureStage: item.FailureStage,
 	}
 }
 
@@ -434,6 +590,9 @@ func browserProxyToProto(item BrowserProxy) protoipc.BrowserProxy {
 		LastTestOK:             item.LastTestOk,
 		LastTestedAt:           item.LastTestedAt,
 		LastIPHealthJSON:       item.LastIPHealthJSON,
+		ProbePolicyJSON:        item.ProbePolicyJSON,
+		LastProbeMetaJSON:      item.LastProbeMetaJSON,
+		AllowAutoProbeFront:    item.AllowAutoProbeFront,
 	}
 }
 
@@ -458,6 +617,9 @@ func browserProxiesFromProto(proxies []protoipc.BrowserProxy) []BrowserProxy {
 			LastTestOk:             item.LastTestOK,
 			LastTestedAt:           item.LastTestedAt,
 			LastIPHealthJSON:       item.LastIPHealthJSON,
+			ProbePolicyJSON:        item.ProbePolicyJSON,
+			LastProbeMetaJSON:      item.LastProbeMetaJSON,
+			AllowAutoProbeFront:    item.AllowAutoProbeFront,
 		})
 	}
 	return out

@@ -22,10 +22,12 @@ import {
   deleteBrowserGroup as deleteBrowserGroupProto,
   deleteBrowserProfile as deleteBrowserProfileProto,
   deleteBrowserProxyRoute as deleteBrowserProxyRouteProto,
+  deleteBrowserProxySourcePolicy as deleteBrowserProxySourcePolicyProto,
   deleteBrowserSnapshot as deleteBrowserSnapshotProto,
   downloadBrowserCore as downloadBrowserCoreProto,
   exportBrowserProfileBackup as exportBrowserProfileBackupProto,
   fetchClashImportFromURL as fetchClashImportFromURLProto,
+  getBrowserProxyMaintenanceConfig as getBrowserProxyMaintenanceConfigProto,
   getBrowserCoreExtendedInfo as getBrowserCoreExtendedInfoProto,
   getBrowserSettings as getBrowserSettingsProto,
   getBrowserProfileCode as getBrowserProfileCodeProto,
@@ -53,6 +55,8 @@ import {
   listBrowserProxies as listBrowserProxiesProto,
   listBrowserProxyGroups as listBrowserProxyGroupsProto,
   listBrowserProxyRoutes as listBrowserProxyRoutesProto,
+  listBrowserProxySourcePolicies as listBrowserProxySourcePoliciesProto,
+  listBrowserProxySourceQuarantine as listBrowserProxySourceQuarantineProto,
   listBrowserProfiles as listBrowserProfilesProto,
   listBrowserSnapshots as listBrowserSnapshotsProto,
   listBrowserTabs as listBrowserTabsProto,
@@ -77,6 +81,8 @@ import {
   prepareCloudSyncProfileBackupRestore as prepareCloudSyncProfileBackupRestoreProto,
   prepareCloudSyncProfileTransferShareRestore as prepareCloudSyncProfileTransferShareRestoreProto,
   regenerateBrowserProfileCode as regenerateBrowserProfileCodeProto,
+  recoverBrowserProxySourceQuarantine as recoverBrowserProxySourceQuarantineProto,
+  refreshBrowserProxySource as refreshBrowserProxySourceProto,
   renameBrowserCorePath as renameBrowserCorePathProto,
   renameBrowserTag as renameBrowserTagProto,
   resetBrowserBookmarks as resetBrowserBookmarksProto,
@@ -84,6 +90,8 @@ import {
   resumeWindowSync as resumeWindowSyncProto,
   resizeWindowSyncToolbar as resizeWindowSyncToolbarProto,
   restartBrowserInstance as restartBrowserInstanceProto,
+  retryBrowserProxySourceQuarantine as retryBrowserProxySourceQuarantineProto,
+  runBrowserProxyMaintenanceOnce as runBrowserProxyMaintenanceOnceProto,
   restoreBrowserSnapshot as restoreBrowserSnapshotProto,
   resolveCloudSyncProfileTransferShare as resolveCloudSyncProfileTransferShareProto,
   saveBrowserBookmarks as saveBrowserBookmarksProto,
@@ -93,6 +101,8 @@ import {
   saveBrowserSettings as saveBrowserSettingsProto,
   saveBrowserProxies as saveBrowserProxiesProto,
   saveBrowserProxyRoutes as saveBrowserProxyRoutesProto,
+  saveBrowserProxyMaintenanceConfig as saveBrowserProxyMaintenanceConfigProto,
+  saveBrowserProxySourcePolicy as saveBrowserProxySourcePolicyProto,
   saveWindowSyncLayoutSettings as saveWindowSyncLayoutSettingsProto,
   saveWindowSyncSettings as saveWindowSyncSettingsProto,
   scanBrowserCores as scanBrowserCoresProto,
@@ -126,7 +136,7 @@ import {
   windowSyncCloseOtherTabs as windowSyncCloseOtherTabsProto,
   windowSyncOpenUrls as windowSyncOpenUrlsProto,
 } from '../../shared/backend/client'
-import type { ProtoBrowserProfileBackupActionResult, ProtoBrowserProfileBackupExportInput, ProtoBrowserProfileBackupImportInput, ProtoBackupProgress, ProtoCloudSyncBackupItem, ProtoCloudSyncBackupListResult, ProtoCloudSyncProfileBackupUploadResult, ProtoCloudSyncProfileTransferShareCreateInput, ProtoCloudSyncProfileTransferShareCreateResult, ProtoCloudSyncProfileTransferShareResolveResult } from '../../shared/backend/client'
+import type { ProtoBrowserProfileBackupActionResult, ProtoBrowserProfileBackupExportInput, ProtoBrowserProfileBackupImportInput, ProtoBackupProgress, ProtoBrowserProxyMaintenanceConfig, ProtoBrowserProxySourcePolicy, ProtoBrowserProxySourceQuarantine, ProtoCloudSyncBackupItem, ProtoCloudSyncBackupListResult, ProtoCloudSyncProfileBackupUploadResult, ProtoCloudSyncProfileTransferShareCreateInput, ProtoCloudSyncProfileTransferShareCreateResult, ProtoCloudSyncProfileTransferShareResolveResult } from '../../shared/backend/client'
 
 // ============================================================================
 // Profile API
@@ -575,8 +585,8 @@ export interface ClashImportURLResult {
   suggestedGroup?: string
 }
 
-export async function fetchClashImportFromURL(targetURL: string): Promise<ClashImportURLResult> {
-  return await fetchClashImportFromURLProto(targetURL)
+export async function fetchClashImportFromURL(targetURL: string, fetchPolicyJson = ''): Promise<ClashImportURLResult> {
+  return await fetchClashImportFromURLProto(targetURL, fetchPolicyJson)
 }
 
 export async function saveBrowserProxies(proxies: BrowserProxy[]): Promise<boolean> {
@@ -593,6 +603,46 @@ export async function saveBrowserProxyRoutes(routes: BrowserProxyRoute[]): Promi
 
 export async function deleteBrowserProxyRoute(routeId: string): Promise<boolean> {
   return await deleteBrowserProxyRouteProto(routeId)
+}
+
+export async function fetchBrowserProxySourcePolicies(): Promise<ProtoBrowserProxySourcePolicy[]> {
+  return await listBrowserProxySourcePoliciesProto()
+}
+
+export async function saveBrowserProxySourcePolicy(policy: ProtoBrowserProxySourcePolicy): Promise<ProtoBrowserProxySourcePolicy> {
+  return await saveBrowserProxySourcePolicyProto(policy)
+}
+
+export async function deleteBrowserProxySourcePolicy(sourceId: string): Promise<boolean> {
+  return await deleteBrowserProxySourcePolicyProto(sourceId)
+}
+
+export async function fetchBrowserProxySourceQuarantine(sourceId = ''): Promise<ProtoBrowserProxySourceQuarantine[]> {
+  return await listBrowserProxySourceQuarantineProto(sourceId)
+}
+
+export async function recoverBrowserProxySourceQuarantine(sourceId: string, nodeKey: string): Promise<boolean> {
+  return await recoverBrowserProxySourceQuarantineProto(sourceId, nodeKey)
+}
+
+export async function retryBrowserProxySourceQuarantine(sourceId: string, nodeKey: string): Promise<boolean> {
+  return await retryBrowserProxySourceQuarantineProto(sourceId, nodeKey)
+}
+
+export async function refreshBrowserProxySource(sourceId: string): Promise<boolean> {
+  return await refreshBrowserProxySourceProto(sourceId)
+}
+
+export async function fetchBrowserProxyMaintenanceConfig(): Promise<ProtoBrowserProxyMaintenanceConfig> {
+  return await getBrowserProxyMaintenanceConfigProto()
+}
+
+export async function saveBrowserProxyMaintenanceConfig(config: ProtoBrowserProxyMaintenanceConfig): Promise<ProtoBrowserProxyMaintenanceConfig> {
+  return await saveBrowserProxyMaintenanceConfigProto(config)
+}
+
+export async function runBrowserProxyMaintenanceOnce(): Promise<boolean> {
+  return await runBrowserProxyMaintenanceOnceProto()
 }
 
 export async function validateProxyConfig(proxyConfig: string, proxyId: string): Promise<{ supported: boolean; errorMsg: string }> {
@@ -615,7 +665,7 @@ export async function browserProxyBatchTestSpeed(proxyIds: string[], concurrency
   return await testBrowserProxyBatchSpeedProto(proxyIds, concurrency, trigger)
 }
 
-export async function browserProxyPreviewBatchTestSpeed(items: { proxyId: string; proxyConfig: string }[], concurrency: number = 6): Promise<{ proxyId: string; ok: boolean; latencyMs: number; error: string }[]> {
+export async function browserProxyPreviewBatchTestSpeed(items: { proxyId: string; proxyConfig: string; probePolicyJson?: string }[], concurrency: number = 5): Promise<{ proxyId: string; ok: boolean; latencyMs: number; error: string; status: string; probeMode: string; actualFrontProxyId: string; frontSelection: string; failureStage: string }[]> {
   return await testBrowserProxyPreviewBatchSpeedProto(items, concurrency)
 }
 
@@ -627,7 +677,7 @@ export async function browserProxyBatchCheckIPHealth(proxyIds: string[], concurr
   return await checkBrowserProxyBatchIPHealthProto(proxyIds, concurrency, trigger)
 }
 
-export async function browserProxyPreviewBatchCheckIPHealth(items: { proxyId: string; proxyConfig: string }[], concurrency: number = 4): Promise<ProxyIPHealthResult[]> {
+export async function browserProxyPreviewBatchCheckIPHealth(items: { proxyId: string; proxyConfig: string; probePolicyJson?: string }[], concurrency: number = 5): Promise<ProxyIPHealthResult[]> {
   return await checkBrowserProxyPreviewBatchIPHealthProto(items, concurrency)
 }
 

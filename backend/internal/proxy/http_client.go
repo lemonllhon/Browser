@@ -1,7 +1,9 @@
 package proxy
 
 import (
+	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -11,6 +13,48 @@ import (
 
 	xproxy "golang.org/x/net/proxy"
 )
+
+// FetchBytesWithUpstream fetches a source URL through a resolved standard
+// upstream. The caller supplies limits and headers; credentials are never
+// logged by this layer.
+func FetchBytesWithUpstream(rawURL, upstream string, headers map[string]string, timeout time.Duration, maxBytes int64) ([]byte, int, error) {
+	if timeout <= 0 {
+		timeout = 25 * time.Second
+	}
+	client, err := buildProxyHTTPClient(upstream, "source-fetch", nil, nil, nil, nil, timeout)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer client.CloseIdleConnections()
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	for key, value := range headers {
+		req.Header.Set(key, value)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer resp.Body.Close()
+	if maxBytes <= 0 {
+		maxBytes = 8 * 1024 * 1024
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil {
+		return nil, resp.StatusCode, err
+	}
+	if int64(len(body)) > maxBytes {
+		return nil, resp.StatusCode, fmt.Errorf("响应内容超过限制")
+	}
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return nil, resp.StatusCode, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return body, resp.StatusCode, nil
+}
 
 // buildProxyHTTPClient 根据代理配置构建 HTTP 客户端，统一用于测速/健康检测场景。
 func buildProxyHTTPClient(

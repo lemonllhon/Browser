@@ -114,6 +114,9 @@ export interface BrowserProxy {
   lastTestOk?: boolean
   lastTestedAt?: string
   lastIPHealthJson?: string
+  probePolicyJson?: string
+  lastProbeMetaJson?: string
+  allowAutoProbeFront?: boolean
 }
 
 export interface BrowserProxyRouteRule {
@@ -164,6 +167,36 @@ export interface ProxyIPHealthResult {
   asOrganization: string
   rawData: ProtoJSONObject
   updatedAt: string
+  status?: string
+  probeMode?: string
+  actualFrontProxyId?: string
+  frontSelection?: string
+  failureStage?: string
+}
+
+export interface BrowserProxyProbePolicy {
+  mode: 'inherit' | 'direct' | 'chain'
+  frontTargetType?: 'proxy_id' | 'country' | 'auto'
+  frontProxyIds?: string[]
+  frontCountry?: string
+  allowAutoFallback?: boolean
+  autoPoolScope?: 'all_healthy' | 'group'
+}
+
+export interface BrowserProxyProbeMeta {
+  status: 'passed' | 'target_failed' | 'front_unavailable' | 'config_error' | 'untested' | string
+  probeKind?: 'latency' | 'ip_health' | string
+  probeMode: 'direct' | 'chain' | string
+  frontSelection?: string
+  preferredFrontProxyIds?: string[]
+  actualFrontProxyId?: string
+  actualFrontProxyName?: string
+  attemptedFrontProxyIds?: string[]
+  failureStage?: string
+  error?: string
+  latencyMs?: number
+  consecutiveTargetFailures?: number
+  updatedAt?: string
 }
 
 export interface BrowserCoreExtended {

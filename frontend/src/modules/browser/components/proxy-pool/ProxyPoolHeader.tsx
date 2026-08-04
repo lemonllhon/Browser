@@ -50,9 +50,9 @@ export function ProxyPoolHeader({
           className="shrink-0"
           onClick={onDeleteTimeout}
            disabled={cleanupCount === 0}
-           title="删除除直连和应用代理之外，最近测延迟超时或 IP 健康检查失败的节点"
+           title="只删除已被结构化检测连续确认目标失效的节点"
          >
-          删除超时/失败节点{cleanupCount > 0 ? ` (${cleanupCount})` : ''}
+          删除确认失效节点{cleanupCount > 0 ? ` (${cleanupCount})` : ''}
         </Button>
         <ProxyColumnVisibilityMenu visibleColumnKeys={visibleColumnKeys} onToggleColumn={onToggleColumn} />
       </div>

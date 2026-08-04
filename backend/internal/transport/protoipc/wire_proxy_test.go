@@ -21,6 +21,9 @@ func TestBrowserProxyRoundTrip(t *testing.T) {
 		LastTestOK:             true,
 		LastTestedAt:           "2026-05-24T00:01:00Z",
 		LastIPHealthJSON:       `{"ip":"127.0.0.1"}`,
+		ProbePolicyJSON:        `{"mode":"chain","frontProxyIds":["front-1"]}`,
+		LastProbeMetaJSON:      `{"status":"passed","probeMode":"chain"}`,
+		AllowAutoProbeFront:    true,
 	}
 
 	decodedProxy, err := DecodeBrowserProxy(EncodeBrowserProxy(proxyItem))
@@ -35,6 +38,9 @@ func TestBrowserProxyRoundTrip(t *testing.T) {
 	}
 	if !decodedProxy.LastTestOK || decodedProxy.LastLatencyMS != 123 {
 		t.Fatalf("proxy runtime fields were not preserved: %#v", decodedProxy)
+	}
+	if decodedProxy.ProbePolicyJSON != proxyItem.ProbePolicyJSON || decodedProxy.LastProbeMetaJSON != proxyItem.LastProbeMetaJSON || !decodedProxy.AllowAutoProbeFront {
+		t.Fatalf("proxy chain probe fields were not preserved: %#v", decodedProxy)
 	}
 
 	listRequest, err := DecodeBrowserProxyListRequest(EncodeBrowserProxyListRequest(BrowserProxyListRequest{GroupName: "HK"}))
@@ -78,12 +84,12 @@ func TestBrowserProxyRoundTrip(t *testing.T) {
 
 func TestBrowserProxyOperationRoundTrip(t *testing.T) {
 	clashRequest, err := DecodeBrowserProxyFetchClashByURLRequest(EncodeBrowserProxyFetchClashByURLRequest(BrowserProxyFetchClashByURLRequest{
-		URL: "https://example.test/sub",
+		URL: "https://example.test/sub", FetchPolicyJSON: `{"mode":"chain"}`,
 	}))
 	if err != nil {
 		t.Fatalf("DecodeBrowserProxyFetchClashByURLRequest failed: %v", err)
 	}
-	if clashRequest.URL != "https://example.test/sub" {
+	if clashRequest.URL != "https://example.test/sub" || clashRequest.FetchPolicyJSON != `{"mode":"chain"}` {
 		t.Fatalf("clash request was not preserved: %#v", clashRequest)
 	}
 
@@ -148,15 +154,16 @@ func TestBrowserProxyOperationRoundTrip(t *testing.T) {
 
 	previewRequest, err := DecodeBrowserProxyPreviewTestRequest(EncodeBrowserProxyPreviewTestRequest(BrowserProxyPreviewTestRequest{
 		Items: []BrowserProxyPreviewTestInput{{
-			ProxyID:     "preview-1",
-			ProxyConfig: "socks5://127.0.0.1:1081",
+			ProxyID:         "preview-1",
+			ProxyConfig:     "socks5://127.0.0.1:1081",
+			ProbePolicyJSON: `{"mode":"chain"}`,
 		}},
 		Concurrency: 4,
 	}))
 	if err != nil {
 		t.Fatalf("DecodeBrowserProxyPreviewTestRequest failed: %v", err)
 	}
-	if len(previewRequest.Items) != 1 || previewRequest.Items[0].ProxyID != "preview-1" || previewRequest.Concurrency != 4 {
+	if len(previewRequest.Items) != 1 || previewRequest.Items[0].ProxyID != "preview-1" || previewRequest.Items[0].ProbePolicyJSON != `{"mode":"chain"}` || previewRequest.Concurrency != 4 {
 		t.Fatalf("preview request was not preserved: %#v", previewRequest)
 	}
 }
@@ -193,16 +200,15 @@ func TestBrowserProxyRouteRoundTrip(t *testing.T) {
 
 func TestBrowserProxyResultRoundTrip(t *testing.T) {
 	testResult := BrowserProxyTestResult{
-		ProxyID:   "proxy-1",
-		OK:        true,
-		LatencyMS: 123,
-		Error:     "",
+		ProxyID: "proxy-1", OK: true, LatencyMS: 123, Status: "passed", ProbeMode: "chain",
+		ActualFrontProxyID: "front-1", FrontSelection: "auto_fallback", FailureStage: "",
 	}
 	decodedTestResult, err := DecodeBrowserProxyTestResult(EncodeBrowserProxyTestResult(testResult))
 	if err != nil {
 		t.Fatalf("DecodeBrowserProxyTestResult failed: %v", err)
 	}
-	if decodedTestResult.ProxyID != testResult.ProxyID || !decodedTestResult.OK || decodedTestResult.LatencyMS != 123 {
+	if decodedTestResult.ProxyID != testResult.ProxyID || !decodedTestResult.OK || decodedTestResult.LatencyMS != 123 ||
+		decodedTestResult.Status != "passed" || decodedTestResult.ProbeMode != "chain" || decodedTestResult.ActualFrontProxyID != "front-1" || decodedTestResult.FrontSelection != "auto_fallback" {
 		t.Fatalf("test result was not preserved: %#v", decodedTestResult)
 	}
 
@@ -217,25 +223,30 @@ func TestBrowserProxyResultRoundTrip(t *testing.T) {
 	}
 
 	healthResult := BrowserProxyIPHealthResult{
-		ProxyID:        "proxy-1",
-		OK:             true,
-		Source:         "ippure",
-		IP:             "127.0.0.1",
-		FraudScore:     8,
-		IsResidential:  true,
-		IsBroadcast:    false,
-		Country:        "CN",
-		Region:         "GD",
-		City:           "Shenzhen",
-		AsOrganization: "Example ISP",
-		RawDataJSON:    `{"ip":"127.0.0.1"}`,
-		UpdatedAt:      "2026-05-24T00:00:00Z",
+		ProxyID:            "proxy-1",
+		OK:                 true,
+		Source:             "ippure",
+		IP:                 "127.0.0.1",
+		FraudScore:         8,
+		IsResidential:      true,
+		IsBroadcast:        false,
+		Country:            "CN",
+		Region:             "GD",
+		City:               "Shenzhen",
+		AsOrganization:     "Example ISP",
+		RawDataJSON:        `{"ip":"127.0.0.1"}`,
+		UpdatedAt:          "2026-05-24T00:00:00Z",
+		Status:             "passed",
+		ProbeMode:          "chain",
+		ActualFrontProxyID: "front-1",
+		FrontSelection:     "preferred",
 	}
 	decodedHealthResult, err := DecodeBrowserProxyIPHealthResult(EncodeBrowserProxyIPHealthResult(healthResult))
 	if err != nil {
 		t.Fatalf("DecodeBrowserProxyIPHealthResult failed: %v", err)
 	}
-	if decodedHealthResult.ProxyID != healthResult.ProxyID || !decodedHealthResult.OK || decodedHealthResult.RawDataJSON == "" {
+	if decodedHealthResult.ProxyID != healthResult.ProxyID || !decodedHealthResult.OK || decodedHealthResult.RawDataJSON == "" ||
+		decodedHealthResult.Status != "passed" || decodedHealthResult.ProbeMode != "chain" || decodedHealthResult.ActualFrontProxyID != "front-1" {
 		t.Fatalf("health result was not preserved: %#v", decodedHealthResult)
 	}
 
@@ -247,5 +258,31 @@ func TestBrowserProxyResultRoundTrip(t *testing.T) {
 	}
 	if len(healthList.Results) != 1 || healthList.Results[0].City != "Shenzhen" {
 		t.Fatalf("health result list was not preserved: %#v", healthList)
+	}
+}
+
+func TestBrowserProxyPolicyStateRoundTrip(t *testing.T) {
+	policy := BrowserProxySourcePolicy{
+		SourceID: "source-1", ProbePolicyJSON: `{"mode":"chain"}`,
+		FetchPolicyJSON: `{"mode":"chain","frontCountry":"US"}`, UpdatedAt: "2026-08-04T00:00:00Z",
+	}
+	decodedPolicy, err := DecodeBrowserProxySourcePolicy(EncodeBrowserProxySourcePolicy(policy))
+	if err != nil || decodedPolicy.SourceID != policy.SourceID || decodedPolicy.ProbePolicyJSON != policy.ProbePolicyJSON || decodedPolicy.FetchPolicyJSON != policy.FetchPolicyJSON {
+		t.Fatalf("source policy was not preserved: got=%#v err=%v", decodedPolicy, err)
+	}
+
+	quarantine := BrowserProxySourceQuarantine{
+		SourceID: "source-1", NodeKey: "node-1", ProxyName: "HTTP-01", ConfigHash: "hash",
+		Reason: "target_failed", FirstFailedAt: "first", LastFailedAt: "last", RetryAfter: "retry",
+	}
+	decodedQuarantine, err := DecodeBrowserProxySourceQuarantine(EncodeBrowserProxySourceQuarantine(quarantine))
+	if err != nil || decodedQuarantine.NodeKey != quarantine.NodeKey || decodedQuarantine.RetryAfter != quarantine.RetryAfter {
+		t.Fatalf("quarantine was not preserved: got=%#v err=%v", decodedQuarantine, err)
+	}
+
+	maintenance := BrowserProxyMaintenanceConfig{Enabled: true, IntervalM: 60, AutoDelete: true, UpdatedAt: "now"}
+	decodedMaintenance, err := DecodeBrowserProxyMaintenanceConfig(EncodeBrowserProxyMaintenanceConfig(maintenance))
+	if err != nil || !decodedMaintenance.Enabled || decodedMaintenance.IntervalM != 60 || !decodedMaintenance.AutoDelete || decodedMaintenance.UpdatedAt != "now" {
+		t.Fatalf("maintenance config was not preserved: got=%#v err=%v", decodedMaintenance, err)
 	}
 }

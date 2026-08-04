@@ -159,6 +159,20 @@ func httpClientDelayTest(proxyId string, client *http.Client, testURL string, ti
 	return TestResult{ProxyId: proxyId, Ok: true, LatencyMs: latency}
 }
 
+// DelayTestWithUpstream measures the complete chain exposed by a standard
+// HTTP/HTTPS/SOCKS5 upstream. It uses exactly the same one-HEAD-request metric
+// as direct single-node and batch probes.
+func DelayTestWithUpstream(proxyID, upstream string, timeout time.Duration) TestResult {
+	if timeout <= 0 {
+		timeout = DefaultSpeedTestConfig.Timeout
+	}
+	client, err := buildProxyHTTPClient(upstream, proxyID, nil, nil, nil, nil, timeout)
+	if err != nil {
+		return TestResult{ProxyId: proxyID, Ok: false, Error: err.Error()}
+	}
+	return httpClientDelayTest(proxyID, client, defaultTestURL, timeout)
+}
+
 // unifiedDelayTest 通过 mihomo 代理适配器执行一次端到端 HTTP HEAD 请求。
 // 旧实现会先预热连接，再复用同一条 net.Conn 发送第二个请求。该做法既
 // 不能反映一次真实代理请求的延迟，也容易在批量并发时复用到已关闭的连接。

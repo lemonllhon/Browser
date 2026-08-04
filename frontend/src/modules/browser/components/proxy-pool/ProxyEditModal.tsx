@@ -1,6 +1,8 @@
-import { Button, FormItem, Input, Modal, Select, Textarea } from '../../../../shared/components'
+import { Button, FormItem, Input, Modal, Select, Switch, Textarea } from '../../../../shared/components'
 import { DIRECT_PROXY_PROTOCOL_OPTIONS } from '../../utils/directProxyImport'
 import type { DirectProxyProtocol } from '../../utils/directProxyImport'
+import type { BrowserProxy, BrowserProxyProbePolicy } from '../../types'
+import { ProxyProbePolicyFields } from './ProxyProbePolicyFields'
 
 export interface ProxyEditForm {
   proxyName: string
@@ -12,12 +14,15 @@ export interface ProxyEditForm {
   proxyPort: string
   proxyUsername: string
   proxyPassword: string
+  probePolicy: BrowserProxyProbePolicy
+  allowAutoProbeFront: boolean
 }
 
 interface ProxyEditModalProps {
   open: boolean
   form: ProxyEditForm
   groups: string[]
+  probeCandidates: BrowserProxy[]
   isLocalProxy: boolean
   saving: boolean
   onClose: () => void
@@ -29,6 +34,7 @@ export function ProxyEditModal({
   open,
   form,
   groups,
+  probeCandidates,
   isLocalProxy,
   saving,
   onClose,
@@ -135,6 +141,31 @@ export function ProxyEditModal({
           />
           <p className="text-xs text-[var(--color-text-muted)] mt-1">支持 Clash dns: YAML 格式，主要用于 Clash / 桥接代理；直连 HTTP/SOCKS5 通常不会使用这里的 DNS 配置</p>
         </FormItem>
+        {isLocalProxy ? (
+          <p className="rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-3 text-xs text-[var(--color-text-muted)]">
+            应用本地代理固定直接检测，且不能作为自动前置。
+          </p>
+        ) : (
+          <>
+            <ProxyProbePolicyFields
+              policy={form.probePolicy}
+              candidates={probeCandidates.filter(item => item.proxyId !== '__local__')}
+              allowInherit
+              onChange={probePolicy => onFormChange(prev => ({ ...prev, probePolicy }))}
+            />
+            <div className="flex items-center justify-between rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-3">
+              <div>
+                <p className="text-sm font-medium text-[var(--color-text-primary)]">允许作为自动前置</p>
+                <p className="mt-1 text-xs text-[var(--color-text-muted)]">仅直接可用且健康的节点会进入自动前置候选池。</p>
+              </div>
+              <Switch
+                checked={form.allowAutoProbeFront}
+                onChange={allowAutoProbeFront => onFormChange(prev => ({ ...prev, allowAutoProbeFront }))}
+                ariaLabel="允许作为自动前置"
+              />
+            </div>
+          </>
+        )}
       </div>
     </Modal>
   )

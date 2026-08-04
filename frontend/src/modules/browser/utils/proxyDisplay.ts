@@ -87,6 +87,9 @@ export interface ProxyDisplayInfo {
   sourceAutoRefresh: boolean
   sourceRefreshIntervalM: number
   sourceLastRefreshAt: string
+  probePolicyJson?: string
+  lastProbeMetaJson?: string
+  allowAutoProbeFront?: boolean
   type: string
   server: string
   port: number
@@ -148,6 +151,9 @@ export function toDisplayList(proxies: BrowserProxy[]): ProxyDisplayInfo[] {
       sourceAutoRefresh: !!p.sourceAutoRefresh,
       sourceRefreshIntervalM: Math.max(0, Number(p.sourceRefreshIntervalM || 0)),
       sourceLastRefreshAt: p.sourceLastRefreshAt || '',
+      probePolicyJson: p.probePolicyJson || '{"mode":"inherit"}',
+      lastProbeMetaJson: p.lastProbeMetaJson || '',
+      allowAutoProbeFront: p.allowAutoProbeFront !== false,
       ...info,
     }
   })
@@ -167,6 +173,9 @@ export function buildImportPreview(candidates: ImportCandidate[], groupName: str
       sourceAutoRefresh: false,
       sourceRefreshIntervalM: 0,
       sourceLastRefreshAt: '',
+      probePolicyJson: '{"mode":"direct"}',
+      lastProbeMetaJson: '',
+      allowAutoProbeFront: true,
       type: info.type || '-',
       server: info.server || '-',
       port: info.port || 0,

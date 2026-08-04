@@ -1,0 +1,500 @@
+package backend
+
+import (
+	"ant-chrome/backend/internal/browser"
+	"ant-chrome/backend/internal/config"
+	"ant-chrome/backend/internal/logger"
+	"encoding/json"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	proxyMaintenanceBatchSize    = 25
+	proxyMaintenanceWorkers      = 5
+	proxyMaintenancePollInterval = time.Second
+)
+
+type ProxyMaintenanceCoordinator struct {
+	app             *App
+	mu              sync.Mutex
+	running         bool
+	pending         bool
+	nextRunAt       time.Time
+	lastCompletedAt time.Time
+	stopCh          chan struct{}
+	wakeCh          chan struct{}
+	stopOnce        sync.Once
+	wg              sync.WaitGroup
+}
+
+func NewProxyMaintenanceCoordinator(app *App) *ProxyMaintenanceCoordinator {
+	return &ProxyMaintenanceCoordinator{app: app, stopCh: make(chan struct{}), wakeCh: make(chan struct{}, 1)}
+}
+
+func (c *ProxyMaintenanceCoordinator) Start() {
+	if c == nil || c.app == nil {
+		return
+	}
+	c.resetNextRun()
+	c.wg.Add(1)
+	go c.loop()
+}
+
+func (c *ProxyMaintenanceCoordinator) Stop() {
+	if c == nil {
+		return
+	}
+	c.stopOnce.Do(func() { close(c.stopCh) })
+	c.wg.Wait()
+}
+
+func (c *ProxyMaintenanceCoordinator) Wake() {
+	if c == nil {
+		return
+	}
+	select {
+	case c.wakeCh <- struct{}{}:
+	default:
+	}
+}
+
+func (c *ProxyMaintenanceCoordinator) RunOnce() bool {
+	if c == nil || !c.maintenanceEnabled() {
+		return false
+	}
+	return c.startRound(time.Now())
+}
+
+func (c *ProxyMaintenanceCoordinator) State() map[string]interface{} {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return map[string]interface{}{
+		"running": c.running, "pending": c.pending,
+		"nextRunAt": formatOptionalTime(c.nextRunAt), "lastCompletedAt": formatOptionalTime(c.lastCompletedAt),
+	}
+}
+
+func formatOptionalTime(value time.Time) string {
+	if value.IsZero() {
+		return ""
+	}
+	return value.Format(time.RFC3339)
+}
+
+func (c *ProxyMaintenanceCoordinator) loop() {
+	defer c.wg.Done()
+	ticker := time.NewTicker(proxyMaintenancePollInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-c.stopCh:
+			return
+		case <-c.wakeCh:
+			c.resetNextRun()
+		case now := <-ticker.C:
+			if !c.maintenanceEnabled() {
+				continue
+			}
+			c.mu.Lock()
+			due := !c.nextRunAt.IsZero() && !now.Before(c.nextRunAt)
+			if due && c.running {
+				c.pending = true
+			}
+			c.mu.Unlock()
+			if due {
+				c.startRound(now)
+			}
+		}
+	}
+}
+
+func (c *ProxyMaintenanceCoordinator) resetNextRun() {
+	config, err := c.app.proxyMaintenanceConfigDAO.Get()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err != nil || !config.Enabled {
+		c.nextRunAt = time.Time{}
+		c.pending = false
+		return
+	}
+	c.nextRunAt = time.Now().Add(time.Duration(config.IntervalM) * time.Minute)
+}
+
+func (c *ProxyMaintenanceCoordinator) startRound(scheduledAt time.Time) bool {
+	c.mu.Lock()
+	if c.running {
+		c.pending = true
+		c.mu.Unlock()
+		return false
+	}
+	c.running = true
+	configValue, _ := c.app.proxyMaintenanceConfigDAO.Get()
+	c.nextRunAt = scheduledAt.Add(time.Duration(configValue.IntervalM) * time.Minute)
+	c.mu.Unlock()
+	c.wg.Add(1)
+	go func() {
+		defer c.wg.Done()
+		c.runRound(scheduledAt)
+		config, _ := c.app.proxyMaintenanceConfigDAO.Get()
+		completedAt := time.Now()
+		c.mu.Lock()
+		c.running = false
+		c.lastCompletedAt = completedAt
+		pending := c.pending && config.Enabled
+		c.pending = false
+		if pending {
+			c.nextRunAt = completedAt
+		} else if config.Enabled {
+			c.nextRunAt = completedAt.Add(time.Duration(config.IntervalM) * time.Minute)
+		} else {
+			c.nextRunAt = time.Time{}
+		}
+		c.mu.Unlock()
+	}()
+	return true
+}
+
+func (c *ProxyMaintenanceCoordinator) maintenanceEnabled() bool {
+	if c == nil || c.app == nil || c.app.proxyMaintenanceConfigDAO == nil {
+		return false
+	}
+	config, err := c.app.proxyMaintenanceConfigDAO.Get()
+	return err == nil && config.Enabled
+}
+
+type proxyMaintenanceStats struct {
+	Existing         int
+	Direct           int
+	Chain            int
+	FrontUnavailable int
+	TargetFailed     int
+	DeletedManual    int
+	Quarantined      int
+	SourceSuccess    int
+	SourceFailed     int
+	Delta            int
+	Cancelled        bool
+}
+
+func (c *ProxyMaintenanceCoordinator) runRound(scheduledAt time.Time) {
+	configValue, err := c.app.proxyMaintenanceConfigDAO.Get()
+	if err != nil || !configValue.Enabled {
+		return
+	}
+	runID := newProxyProbeRunID("maintenance")
+	startedAt := time.Now()
+	stats := proxyMaintenanceStats{}
+	log := logger.New("ProxyMaintenance")
+	proxies := c.app.getLatestProxies()
+	stats.Existing = len(proxies)
+	log.Info("代理池统一维护开始",
+		logger.F("maintenance_run_id", runID), logger.F("scheduled_at", scheduledAt.Format(time.RFC3339)),
+		logger.F("started_at", startedAt.Format(time.RFC3339)), logger.F("interval_m", configValue.IntervalM),
+		logger.F("existing_proxy_count", stats.Existing))
+
+	// B: preflight stale/untested direct candidates before chain targets use the pool.
+	for _, item := range proxies {
+		if !c.maintenanceEnabled() {
+			stats.Cancelled = true
+			c.logRoundComplete(log, runID, startedAt, stats)
+			return
+		}
+		if isDirectBrowserProxy(item) || !item.AllowAutoProbeFront || proxyFrontRecentlyHealthy(item) {
+			continue
+		}
+		if c.app.proxyProbeService.effectivePolicy(item, nil).Mode == "chain" {
+			continue
+		}
+		direct := defaultProxyProbePolicy("direct")
+		_ = c.app.proxyProbeService.probe(item.ProxyId, ProxyProbeLatency, &direct, proxyProbeOptions{
+			Persist: true, Trigger: "maintenance-preflight", Proxies: proxies, ShouldPersist: c.maintenanceEnabled,
+		})
+	}
+	proxies = c.app.getLatestProxies()
+
+	// C and D: complete all old nodes in fixed chunks. No subscription refresh occurs here.
+	latencyResults, cancelled := c.runProbePhase(proxies, ProxyProbeLatency, false)
+	stats.Cancelled = cancelled
+	for _, result := range latencyResults {
+		if result.Meta.ProbeMode == "chain" {
+			stats.Chain++
+		} else {
+			stats.Direct++
+		}
+	}
+	if cancelled {
+		c.logRoundComplete(log, runID, startedAt, stats)
+		return
+	}
+	healthResults, cancelled := c.runProbePhase(proxies, ProxyProbeIPHealth, false)
+	stats.Cancelled = cancelled
+	for _, result := range healthResults {
+		switch result.Meta.Status {
+		case ProxyProbeFrontUnavailable:
+			stats.FrontUnavailable++
+		case ProxyProbeTargetFailed:
+			stats.TargetFailed++
+		}
+	}
+	if cancelled || !c.maintenanceEnabled() {
+		stats.Cancelled = true
+		c.logRoundComplete(log, runID, startedAt, stats)
+		return
+	}
+	c.persistRoundStatuses(proxies, latencyResults, healthResults)
+	stats.FrontUnavailable, stats.TargetFailed = 0, 0
+	for _, item := range c.app.getLatestProxies() {
+		meta := config.BrowserProxyProbeMeta{}
+		if json.Unmarshal([]byte(item.LastProbeMetaJSON), &meta) == nil {
+			switch meta.Status {
+			case ProxyProbeFrontUnavailable:
+				stats.FrontUnavailable++
+			case ProxyProbeTargetFailed:
+				stats.TargetFailed++
+			}
+		}
+	}
+	if !c.maintenanceEnabled() {
+		stats.Cancelled = true
+		c.logRoundComplete(log, runID, startedAt, stats)
+		return
+	}
+
+	// E/F: calculate once after both complete phases, then delete/quarantine once.
+	latestConfig, _ := c.app.proxyMaintenanceConfigDAO.Get()
+	if latestConfig.Enabled && latestConfig.AutoDelete {
+		latest := c.app.getLatestProxies()
+		for _, item := range latest {
+			if !c.maintenanceEnabled() {
+				stats.Cancelled = true
+				c.logRoundComplete(log, runID, startedAt, stats)
+				return
+			}
+			meta := config.BrowserProxyProbeMeta{}
+			if json.Unmarshal([]byte(item.LastProbeMetaJSON), &meta) != nil || meta.Status != ProxyProbeTargetFailed || meta.ConsecutiveTargetFailures < 2 {
+				continue
+			}
+			if strings.TrimSpace(item.SourceID) != "" && strings.HasPrefix(strings.ToLower(strings.TrimSpace(item.SourceURL)), "http") {
+				quarantine := browser.ProxySourceQuarantine{
+					SourceID: item.SourceID, NodeKey: browser.ProxyQuarantineNodeKey(item), ProxyName: item.ProxyName,
+					ConfigHash: browser.ProxyConfigHash(item.ProxyConfig), Reason: meta.Error,
+				}
+				if c.app.proxyQuarantineDAO.Upsert(quarantine) == nil {
+					stats.Quarantined++
+				}
+			} else {
+				stats.DeletedManual++
+			}
+			_ = c.app.browserMgr.ProxyDAO.Delete(item.ProxyId)
+		}
+	}
+	if !c.maintenanceEnabled() {
+		stats.Cancelled = true
+		c.logRoundComplete(log, runID, startedAt, stats)
+		return
+	}
+
+	// G: refresh each due source exactly once after cleanup.
+	latest := c.app.getLatestProxies()
+	deltaIDs := make([]string, 0)
+	for _, sourceID := range c.app.dueProxySourceIDs(latest, configValue.IntervalM, time.Now()) {
+		if !c.maintenanceEnabled() {
+			stats.Cancelled = true
+			c.logRoundComplete(log, runID, startedAt, stats)
+			return
+		}
+		refresh := c.app.refreshProxySourceWithGuard(sourceID, c.app.getLatestProxies(), c.maintenanceEnabled)
+		if refresh.Success {
+			stats.SourceSuccess++
+			deltaIDs = append(deltaIDs, refresh.ChangedIDs...)
+		} else {
+			stats.SourceFailed++
+		}
+	}
+
+	// H: delta-probe only new/changed nodes; first failure never increments delete count.
+	deltaIDs = uniqueStrings(deltaIDs)
+	stats.Delta = len(deltaIDs)
+	if len(deltaIDs) > 0 {
+		snapshot := c.app.getLatestProxies()
+		for _, kind := range []ProxyProbeKind{ProxyProbeLatency, ProxyProbeIPHealth} {
+			for _, id := range deltaIDs {
+				if !c.maintenanceEnabled() {
+					stats.Cancelled = true
+					c.logRoundComplete(log, runID, startedAt, stats)
+					return
+				}
+				_ = c.app.proxyProbeService.probe(id, kind, nil, proxyProbeOptions{
+					Persist: true, Trigger: "maintenance-delta", Proxies: snapshot, ShouldPersist: c.maintenanceEnabled,
+				})
+			}
+		}
+	}
+
+	// I/J: one authoritative refresh notification after all writes.
+	c.app.emitBrowserProxiesUpdated()
+	c.app.emitEvent("proxy:maintenance:completed", map[string]interface{}{"runId": runID})
+	configValue.UpdatedAt = time.Now().Format(time.RFC3339)
+	_ = c.app.proxyMaintenanceConfigDAO.Save(configValue)
+	c.logRoundComplete(log, runID, startedAt, stats)
+}
+
+func (c *ProxyMaintenanceCoordinator) runProbePhase(proxies []config.BrowserProxy, kind ProxyProbeKind, countFailure bool) ([]ProxyProbeExecutionResult, bool) {
+	all := make([]ProxyProbeExecutionResult, 0, len(proxies))
+	for _, batch := range splitProxyMaintenanceBatches(proxies) {
+		if !c.maintenanceEnabled() {
+			return all, true
+		}
+		jobs := make(chan config.BrowserProxy)
+		results := make(chan ProxyProbeExecutionResult, len(batch))
+		var wg sync.WaitGroup
+		workers := proxyMaintenanceWorkers
+		if workers > len(batch) {
+			workers = len(batch)
+		}
+		for worker := 0; worker < workers; worker++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for item := range jobs {
+					if !c.maintenanceEnabled() {
+						continue
+					}
+					if isDirectBrowserProxy(item) {
+						continue
+					}
+					result := c.app.proxyProbeService.probe(item.ProxyId, kind, nil, proxyProbeOptions{
+						Persist: true, CountFailure: countFailure, Trigger: "maintenance", Proxies: proxies, ShouldPersist: c.maintenanceEnabled,
+					})
+					results <- result
+					if kind == ProxyProbeLatency {
+						c.app.emitProxyTestResultEvent("proxy:speed:result", proxyProbeExecutionToTestResult(result))
+					} else {
+						c.app.emitProxyIPHealthResultEvent("proxy:iphealth:result", proxyProbeExecutionToIPHealthResult(result, proxies))
+					}
+				}
+			}()
+		}
+		for _, item := range batch {
+			if !c.maintenanceEnabled() {
+				break
+			}
+			jobs <- item
+		}
+		close(jobs)
+		wg.Wait()
+		close(results)
+		for result := range results {
+			all = append(all, result)
+		}
+	}
+	return all, !c.maintenanceEnabled()
+}
+
+func splitProxyMaintenanceBatches(proxies []config.BrowserProxy) [][]config.BrowserProxy {
+	if len(proxies) == 0 {
+		return nil
+	}
+	batches := make([][]config.BrowserProxy, 0, (len(proxies)+proxyMaintenanceBatchSize-1)/proxyMaintenanceBatchSize)
+	for start := 0; start < len(proxies); start += proxyMaintenanceBatchSize {
+		end := start + proxyMaintenanceBatchSize
+		if end > len(proxies) {
+			end = len(proxies)
+		}
+		batches = append(batches, proxies[start:end])
+	}
+	return batches
+}
+
+// persistRoundStatuses combines latency and IP-health conclusions into the
+// single deletion status. Either probe can confirm a target failure; waiting
+// for a front or a configuration problem never increments the delete counter.
+func (c *ProxyMaintenanceCoordinator) persistRoundStatuses(initial []config.BrowserProxy, latencyResults, healthResults []ProxyProbeExecutionResult) {
+	if c == nil || c.app == nil || c.app.browserMgr == nil || c.app.browserMgr.ProxyDAO == nil {
+		return
+	}
+	metaDAO, ok := c.app.browserMgr.ProxyDAO.(interface{ UpdateProbeMeta(string, string) error })
+	if !ok {
+		return
+	}
+	byID := func(results []ProxyProbeExecutionResult) map[string]ProxyProbeExecutionResult {
+		mapped := make(map[string]ProxyProbeExecutionResult, len(results))
+		for _, result := range results {
+			mapped[result.ProxyID] = result
+		}
+		return mapped
+	}
+	latencyByID, healthByID := byID(latencyResults), byID(healthResults)
+	priority := func(status string) int {
+		switch status {
+		case ProxyProbeTargetFailed:
+			return 4
+		case ProxyProbeConfigError:
+			return 3
+		case ProxyProbeFrontUnavailable:
+			return 2
+		case ProxyProbePassed:
+			return 1
+		default:
+			return 0
+		}
+	}
+	for _, item := range initial {
+		if !c.maintenanceEnabled() || isDirectBrowserProxy(item) {
+			continue
+		}
+		latency, hasLatency := latencyByID[item.ProxyId]
+		health, hasHealth := healthByID[item.ProxyId]
+		if !hasLatency && !hasHealth {
+			continue
+		}
+		chosen := latency
+		if !hasLatency || (hasHealth && priority(health.Meta.Status) > priority(latency.Meta.Status)) {
+			chosen = health
+		}
+		previous := config.BrowserProxyProbeMeta{}
+		_ = json.Unmarshal([]byte(item.LastProbeMetaJSON), &previous)
+		switch chosen.Meta.Status {
+		case ProxyProbePassed:
+			chosen.Meta.ConsecutiveTargetFailures = 0
+		case ProxyProbeTargetFailed:
+			chosen.Meta.ConsecutiveTargetFailures = previous.ConsecutiveTargetFailures + 1
+		default:
+			chosen.Meta.ConsecutiveTargetFailures = previous.ConsecutiveTargetFailures
+		}
+		chosen.Meta.ProbeKind = "maintenance_round"
+		chosen.Meta.UpdatedAt = time.Now().Format(time.RFC3339)
+		payload, _ := json.Marshal(chosen.Meta)
+		_ = metaDAO.UpdateProbeMeta(item.ProxyId, string(payload))
+	}
+}
+
+func uniqueStrings(values []string) []string {
+	seen := make(map[string]struct{})
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			continue
+		}
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		result = append(result, value)
+	}
+	return result
+}
+
+func (c *ProxyMaintenanceCoordinator) logRoundComplete(log *logger.Logger, runID string, startedAt time.Time, stats proxyMaintenanceStats) {
+	log.Info("代理池统一维护结束",
+		logger.F("maintenance_run_id", runID), logger.F("existing_proxy_count", stats.Existing),
+		logger.F("direct_probe_count", stats.Direct), logger.F("chain_probe_count", stats.Chain),
+		logger.F("front_unavailable_count", stats.FrontUnavailable), logger.F("target_failed_count", stats.TargetFailed),
+		logger.F("deleted_manual_count", stats.DeletedManual), logger.F("quarantined_source_count", stats.Quarantined),
+		logger.F("source_refresh_success_count", stats.SourceSuccess), logger.F("source_refresh_failed_count", stats.SourceFailed),
+		logger.F("delta_probe_count", stats.Delta), logger.F("cancelled_by_switch", stats.Cancelled),
+		logger.F("completed_at", time.Now().Format(time.RFC3339)), logger.F("duration_ms", time.Since(startedAt).Milliseconds()))
+}

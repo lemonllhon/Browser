@@ -25,6 +25,10 @@ func (a *App) stopRuntimeServices() {
 			a.rpaScheduler.Stop()
 			a.rpaScheduler = nil
 		}
+		if a.proxyMaintenanceCoordinator != nil {
+			a.proxyMaintenanceCoordinator.Stop()
+			a.proxyMaintenanceCoordinator = nil
+		}
 
 		a.stopAllBrowserProcessesForExit(log)
 		a.clearProfileSwitchBridges()
@@ -47,15 +51,6 @@ func (a *App) stopRuntimeServices() {
 
 		if a.clashMgr != nil {
 			a.clashMgr.StopAll()
-		}
-
-		if a.speedScheduler != nil {
-			a.speedScheduler.Stop()
-			a.speedScheduler = nil
-		}
-		if a.ipHealthScheduler != nil {
-			a.ipHealthScheduler.Stop()
-			a.ipHealthScheduler = nil
 		}
 
 		a.updateRuntimeMu.Lock()

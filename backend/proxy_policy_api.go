@@ -1,0 +1,171 @@
+package backend
+
+import (
+	"ant-chrome/backend/internal/browser"
+	"ant-chrome/backend/internal/config"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+)
+
+type BrowserProxySourcePolicy = browser.ProxySourceProbePolicy
+type BrowserProxySourceQuarantine = browser.ProxySourceQuarantine
+type BrowserProxyMaintenanceConfig = browser.ProxyMaintenanceConfig
+
+func validateProbePolicyJSON(raw, fallback string) (string, error) {
+	if strings.TrimSpace(raw) != "" {
+		var submitted struct {
+			Mode string `json:"mode"`
+		}
+		if err := json.Unmarshal([]byte(raw), &submitted); err != nil {
+			return "", fmt.Errorf("检测策略 JSON 无效: %w", err)
+		}
+		if submitted.Mode != "" && submitted.Mode != "inherit" && submitted.Mode != "direct" && submitted.Mode != "chain" {
+			return "", fmt.Errorf("检测方式无效")
+		}
+	}
+	policy := parseProxyProbePolicy(raw, fallback)
+	if policy.Mode == "inherit" && fallback == "direct" {
+		policy.Mode = "direct"
+	}
+	if policy.Mode != "inherit" && policy.Mode != "direct" && policy.Mode != "chain" {
+		return "", fmt.Errorf("检测方式无效")
+	}
+	data, err := json.Marshal(policy)
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
+}
+
+func (a *App) BrowserProxySourcePolicyList() []BrowserProxySourcePolicy {
+	if a == nil || a.proxySourcePolicyDAO == nil {
+		return []BrowserProxySourcePolicy{}
+	}
+	items, err := a.proxySourcePolicyDAO.List()
+	if err != nil {
+		return []BrowserProxySourcePolicy{}
+	}
+	return items
+}
+
+func (a *App) BrowserProxySourcePolicySave(policy BrowserProxySourcePolicy) (BrowserProxySourcePolicy, error) {
+	if strings.TrimSpace(policy.SourceID) == "" {
+		return policy, fmt.Errorf("资源 ID 不能为空")
+	}
+	probeJSON, err := validateProbePolicyJSON(policy.ProbePolicyJSON, "direct")
+	if err != nil {
+		return policy, err
+	}
+	fetchJSON, err := validateProbePolicyJSON(policy.FetchPolicyJSON, "direct")
+	if err != nil {
+		return policy, err
+	}
+	policy.ProbePolicyJSON, policy.FetchPolicyJSON = probeJSON, fetchJSON
+	if strings.TrimSpace(policy.SourceMetaJSON) == "" {
+		policy.SourceMetaJSON = proxySourceMetaJSONForSource(policy.SourceID, a.getLatestProxies())
+	}
+	policy.UpdatedAt = time.Now().Format(time.RFC3339)
+	if err := a.proxySourcePolicyDAO.Upsert(policy); err != nil {
+		return policy, err
+	}
+	a.emitBrowserProxiesUpdated()
+	return policy, nil
+}
+
+func (a *App) BrowserProxySourcePolicyDelete(sourceID string) error {
+	if a == nil || a.proxySourcePolicyDAO == nil {
+		return fmt.Errorf("资源策略服务未初始化")
+	}
+	return a.proxySourcePolicyDAO.Delete(sourceID)
+}
+
+func (a *App) BrowserProxySourceQuarantineList(sourceID string) []BrowserProxySourceQuarantine {
+	if a == nil || a.proxyQuarantineDAO == nil {
+		return []BrowserProxySourceQuarantine{}
+	}
+	items, err := a.proxyQuarantineDAO.List(sourceID)
+	if err != nil {
+		return []BrowserProxySourceQuarantine{}
+	}
+	return items
+}
+
+func (a *App) BrowserProxySourceQuarantineRecover(sourceID, nodeKey string) error {
+	if a == nil || a.proxyQuarantineDAO == nil {
+		return fmt.Errorf("隔离区服务未初始化")
+	}
+	return a.proxyQuarantineDAO.Delete(sourceID, nodeKey)
+}
+
+func (a *App) BrowserProxySourceQuarantineRetry(sourceID, nodeKey string) error {
+	if err := a.BrowserProxySourceQuarantineRecover(sourceID, nodeKey); err != nil {
+		return err
+	}
+	result := a.refreshProxySource(sourceID, a.getLatestProxies())
+	if !result.Success {
+		return fmt.Errorf("立即重试失败: %s", result.Error)
+	}
+	a.emitBrowserProxiesUpdated()
+	return nil
+}
+
+func (a *App) BrowserProxySourceRefresh(sourceID string) error {
+	result := a.refreshProxySource(strings.TrimSpace(sourceID), a.getLatestProxies())
+	if !result.Success {
+		return fmt.Errorf("%s", firstNonEmpty(result.Error, "订阅刷新失败"))
+	}
+	a.emitBrowserProxiesUpdated()
+	return nil
+}
+
+func (a *App) BrowserProxyMaintenanceConfigGet() BrowserProxyMaintenanceConfig {
+	if a == nil || a.proxyMaintenanceConfigDAO == nil {
+		return BrowserProxyMaintenanceConfig{ConfigID: "global", IntervalM: 10, AutoDelete: true}
+	}
+	configValue, err := a.proxyMaintenanceConfigDAO.Get()
+	if err != nil {
+		return BrowserProxyMaintenanceConfig{ConfigID: "global", IntervalM: 10, AutoDelete: true}
+	}
+	return configValue
+}
+
+func (a *App) BrowserProxyMaintenanceConfigSave(configValue BrowserProxyMaintenanceConfig) (BrowserProxyMaintenanceConfig, error) {
+	if a == nil || a.proxyMaintenanceConfigDAO == nil {
+		return configValue, fmt.Errorf("维护配置服务未初始化")
+	}
+	if configValue.IntervalM < 10 || configValue.IntervalM > 60 {
+		return configValue, fmt.Errorf("定时间隔必须为 10 至 60 分钟")
+	}
+	configValue.ConfigID, configValue.UpdatedAt = "global", time.Now().Format(time.RFC3339)
+	if err := a.proxyMaintenanceConfigDAO.Save(configValue); err != nil {
+		return configValue, err
+	}
+	if a.proxyMaintenanceCoordinator != nil {
+		a.proxyMaintenanceCoordinator.Wake()
+	}
+	return configValue, nil
+}
+
+func (a *App) BrowserProxyMaintenanceRunOnce() (map[string]interface{}, error) {
+	if a == nil || a.proxyMaintenanceCoordinator == nil {
+		return nil, fmt.Errorf("维护协调器未初始化")
+	}
+	if !a.proxyMaintenanceCoordinator.RunOnce() {
+		return a.proxyMaintenanceCoordinator.State(), fmt.Errorf("全局自动刷新已关闭或维护任务正在运行")
+	}
+	return a.proxyMaintenanceCoordinator.State(), nil
+}
+
+func (a *App) browserProxySourcePolicy(sourceID string) config.BrowserProxyProbePolicy {
+	if a == nil || a.proxySourcePolicyDAO == nil {
+		return defaultProxyProbePolicy("direct")
+	}
+	item, err := a.proxySourcePolicyDAO.Get(sourceID)
+	if err == sql.ErrNoRows || err != nil {
+		return defaultProxyProbePolicy("direct")
+	}
+	return parseProxyProbePolicy(item.ProbePolicyJSON, "direct")
+}

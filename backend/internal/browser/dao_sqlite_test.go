@@ -158,6 +158,47 @@ func TestSQLiteProxyDAOUpsertClearsProbeCacheWhenConfigChanges(t *testing.T) {
 	}
 }
 
+func TestSQLiteProxyPolicyAndQuarantineRoundTrip(t *testing.T) {
+	db := newSQLiteBrowserTestDB(t)
+	policyDAO := NewSQLiteProxySourcePolicyDAO(db.GetConn())
+	maintenanceDAO := NewSQLiteProxyMaintenanceConfigDAO(db.GetConn())
+	quarantineDAO := NewSQLiteProxyQuarantineDAO(db.GetConn())
+
+	policy := ProxySourceProbePolicy{
+		SourceID: "source-1", ProbePolicyJSON: `{"mode":"chain","frontTargetType":"auto"}`,
+		FetchPolicyJSON: `{"mode":"chain","frontTargetType":"country","frontCountry":"US"}`,
+		SourceMetaJSON:  `{"sourceUrl":"https://example.test/sub"}`,
+	}
+	if err := policyDAO.Upsert(policy); err != nil {
+		t.Fatalf("保存来源检测策略失败: %v", err)
+	}
+	gotPolicy, err := policyDAO.Get("source-1")
+	if err != nil || gotPolicy.ProbePolicyJSON != policy.ProbePolicyJSON || gotPolicy.FetchPolicyJSON != policy.FetchPolicyJSON || gotPolicy.SourceMetaJSON != policy.SourceMetaJSON {
+		t.Fatalf("来源检测策略往返失败: got=%#v err=%v", gotPolicy, err)
+	}
+
+	if err := maintenanceDAO.Save(ProxyMaintenanceConfig{Enabled: true, IntervalM: 3, AutoDelete: true}); err != nil {
+		t.Fatalf("保存维护配置失败: %v", err)
+	}
+	maintenance, err := maintenanceDAO.Get()
+	if err != nil || !maintenance.Enabled || maintenance.IntervalM != 10 || !maintenance.AutoDelete {
+		t.Fatalf("维护配置应持久化并限制最小间隔: got=%#v err=%v", maintenance, err)
+	}
+
+	proxyItem := Proxy{ProxyName: "特殊 HTTP 节点", ProxyConfig: "http://user:pass@example.test:8080"}
+	item := ProxySourceQuarantine{
+		SourceID: "source-1", NodeKey: ProxyQuarantineNodeKey(proxyItem), ProxyName: proxyItem.ProxyName,
+		ConfigHash: ProxyConfigHash(proxyItem.ProxyConfig), Reason: "target_failed",
+	}
+	if err := quarantineDAO.Upsert(item); err != nil {
+		t.Fatalf("保存隔离记录失败: %v", err)
+	}
+	items, err := quarantineDAO.List("source-1")
+	if err != nil || len(items) != 1 || items[0].NodeKey != item.NodeKey || items[0].RetryAfter == "" {
+		t.Fatalf("隔离记录往返失败: got=%#v err=%v", items, err)
+	}
+}
+
 func TestSQLiteGroupDAODeleteMovesChildrenAndProfilesInTransaction(t *testing.T) {
 	db := newSQLiteBrowserTestDB(t)
 	groupDAO := NewSQLiteGroupDAO(db.GetConn())

@@ -18,10 +18,12 @@ interface ProxyResourcePanelProps {
   filterKeyword: string
   filterProtocol: string
   filterGroup: string
+  filterProbeMode: string
   protocolOptions: string[]
   groups: string[]
   globalAutoRefreshEnabled: boolean
   globalRefreshIntervalM: string
+  globalAutoDeleteEnabled: boolean
   allFilteredSelected: boolean
   someFilteredSelected: boolean
   selectedCount: number
@@ -32,11 +34,14 @@ interface ProxyResourcePanelProps {
   onFilterKeywordChange: (value: string) => void
   onFilterProtocolChange: (value: string) => void
   onFilterGroupChange: (value: string) => void
+  onFilterProbeModeChange: (value: string) => void
   onClearFilters: () => void
   onGlobalAutoRefreshChange: (checked: boolean) => void
   onGlobalRefreshIntervalChange: (value: string) => void
   onGlobalRefreshIntervalBlur: () => void
+  onGlobalAutoDeleteChange: (checked: boolean) => void
   onToggleAll: () => void
+  onBatchSetProbePolicy: () => void
   onBatchDelete: () => void
   onSort: (input: { column: string; order: SortOrder }) => void
 }
@@ -53,10 +58,12 @@ export function ProxyResourcePanel({
   filterKeyword,
   filterProtocol,
   filterGroup,
+  filterProbeMode,
   protocolOptions,
   groups,
   globalAutoRefreshEnabled,
   globalRefreshIntervalM,
+  globalAutoDeleteEnabled,
   allFilteredSelected,
   someFilteredSelected,
   selectedCount,
@@ -67,11 +74,14 @@ export function ProxyResourcePanel({
   onFilterKeywordChange,
   onFilterProtocolChange,
   onFilterGroupChange,
+  onFilterProbeModeChange,
   onClearFilters,
   onGlobalAutoRefreshChange,
   onGlobalRefreshIntervalChange,
   onGlobalRefreshIntervalBlur,
+  onGlobalAutoDeleteChange,
   onToggleAll,
+  onBatchSetProbePolicy,
   onBatchDelete,
   onSort,
 }: ProxyResourcePanelProps) {
@@ -154,7 +164,20 @@ export function ProxyResourcePanel({
                 ...groups.map(g => ({ value: g, label: g })),
               ]}
             />
-            {(filterProtocol !== 'all' || filterKeyword || filterGroup !== 'all') && (
+            <Select
+              value={filterProbeMode}
+              onChange={e => onFilterProbeModeChange(e.target.value)}
+              className="w-40 bg-[var(--color-bg-secondary)]"
+              options={[
+                { value: 'all', label: '全部检测方式' },
+                { value: 'direct', label: '直接检测' },
+                { value: 'chain', label: '链式检测' },
+                { value: 'auto', label: '自动前置' },
+                { value: 'front_unavailable', label: '等待前置' },
+                { value: 'config_error', label: '配置错误' },
+              ]}
+            />
+            {(filterProtocol !== 'all' || filterKeyword || filterGroup !== 'all' || filterProbeMode !== 'all') && (
               <Button size="sm" variant="ghost" onClick={onClearFilters}>清除筛选</Button>
             )}
             <div className="flex shrink-0 items-center gap-2 rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-2 py-1.5">
@@ -174,6 +197,8 @@ export function ProxyResourcePanel({
                 disabled={!globalAutoRefreshEnabled}
               />
               <span className="text-xs text-[var(--color-text-muted)]">分钟</span>
+              <span className="ml-1 text-xs text-[var(--color-text-muted)]">自动删除确认失效</span>
+              <Switch checked={globalAutoDeleteEnabled} onChange={onGlobalAutoDeleteChange} />
             </div>
             <div className="flex-1" />
             {proxies.length > 0 && (
@@ -189,9 +214,14 @@ export function ProxyResourcePanel({
               </label>
             )}
             {selectedCount > 0 && (
-              <Button size="sm" variant="danger" onClick={onBatchDelete}>
-                删除所选 ({selectedCount})
-              </Button>
+              <div className="flex items-center gap-2">
+                <Button size="sm" variant="secondary" onClick={onBatchSetProbePolicy}>
+                  设置检测路径 ({selectedCount})
+                </Button>
+                <Button size="sm" variant="danger" onClick={onBatchDelete}>
+                  删除所选 ({selectedCount})
+                </Button>
+              </div>
             )}
           </div>
           <Table

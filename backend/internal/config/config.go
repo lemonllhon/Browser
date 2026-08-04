@@ -174,6 +174,40 @@ type BrowserProxy struct {
 	LastTestedAt  string `yaml:"-" json:"lastTestedAt"`
 	// IP 健康检测原始结果（运行时字段，不写入 yaml）
 	LastIPHealthJSON string `yaml:"-" json:"lastIPHealthJson,omitempty"`
+	// 节点检测路径、最近一次结构化检测结果以及是否允许作为自动前置。
+	// 旧节点读取时由数据库默认值保持 inherit + 允许作为前置。
+	ProbePolicyJSON     string `yaml:"probe_policy_json,omitempty" json:"probePolicyJson,omitempty"`
+	LastProbeMetaJSON   string `yaml:"-" json:"lastProbeMetaJson,omitempty"`
+	AllowAutoProbeFront bool   `yaml:"allow_auto_probe_front,omitempty" json:"allowAutoProbeFront"`
+}
+
+// BrowserProxyProbePolicy defines how a node or a source reaches its probe
+// endpoint. A chain policy always allows healthy automatic fallback in v1.
+type BrowserProxyProbePolicy struct {
+	Mode              string   `json:"mode"`
+	FrontTargetType   string   `json:"frontTargetType,omitempty"`
+	FrontProxyIds     []string `json:"frontProxyIds,omitempty"`
+	FrontCountry      string   `json:"frontCountry,omitempty"`
+	AllowAutoFallback bool     `json:"allowAutoFallback"`
+	AutoPoolScope     string   `json:"autoPoolScope,omitempty"`
+}
+
+// BrowserProxyProbeMeta is persisted separately from the legacy latency and
+// IP-health payloads so unavailable fronts never erase the last good result.
+type BrowserProxyProbeMeta struct {
+	Status                    string   `json:"status"`
+	ProbeKind                 string   `json:"probeKind,omitempty"`
+	ProbeMode                 string   `json:"probeMode"`
+	FrontSelection            string   `json:"frontSelection,omitempty"`
+	PreferredFrontProxyIds    []string `json:"preferredFrontProxyIds,omitempty"`
+	ActualFrontProxyId        string   `json:"actualFrontProxyId,omitempty"`
+	ActualFrontProxyName      string   `json:"actualFrontProxyName,omitempty"`
+	AttemptedFrontProxyIds    []string `json:"attemptedFrontProxyIds,omitempty"`
+	FailureStage              string   `json:"failureStage,omitempty"`
+	Error                     string   `json:"error,omitempty"`
+	LatencyMs                 int64    `json:"latencyMs,omitempty"`
+	ConsecutiveTargetFailures int      `json:"consecutiveTargetFailures,omitempty"`
+	UpdatedAt                 string   `json:"updatedAt"`
 }
 
 // BrowserProxyRouteRule describes how a destination domain selects an upstream

@@ -418,13 +418,9 @@ func (a *App) backupStopRuntimeForMaintenance() {
 	if a.singboxMgr != nil {
 		a.singboxMgr.StopAll()
 	}
-	if a.speedScheduler != nil {
-		a.speedScheduler.Stop()
-		a.speedScheduler = nil
-	}
-	if a.ipHealthScheduler != nil {
-		a.ipHealthScheduler.Stop()
-		a.ipHealthScheduler = nil
+	if a.proxyMaintenanceCoordinator != nil {
+		a.proxyMaintenanceCoordinator.Stop()
+		a.proxyMaintenanceCoordinator = nil
 	}
 	if a.rpaScheduler != nil {
 		a.rpaScheduler.Stop()
@@ -479,7 +475,11 @@ func (a *App) backupReloadAfterMutation() error {
 	}
 
 	// 代理池探测由前端全局自动刷新统一调度；恢复数据时不要重新启动
-	// 独立的后台定时探测，避免自动刷新关闭后仍然产生检测任务。
+	// 独立的后台定时探测，统一协调器读取后端持久化开关。
+	a.proxyChainService = NewProxyChainService(a)
+	a.proxyProbeService = NewProxyProbeService(a)
+	a.proxyMaintenanceCoordinator = NewProxyMaintenanceCoordinator(a)
+	a.proxyMaintenanceCoordinator.Start()
 	a.rpaScheduler = newRpaScheduler(a)
 	a.rpaScheduler.Start()
 	return nil
@@ -516,7 +516,7 @@ func (a *App) backupClearBusinessTables() error {
 	}
 	defer tx.Rollback()
 
-	tables := []string{"browser_profile_extensions", "browser_extensions", "launch_codes", "browser_profiles", "browser_proxy_routes", "browser_proxies", "browser_cores", "browser_bookmarks", "browser_groups"}
+	tables := []string{"browser_profile_extensions", "browser_extensions", "launch_codes", "browser_profiles", "browser_proxy_routes", "browser_proxy_source_quarantine", "browser_proxy_source_probe_policies", "browser_proxy_maintenance_config", "browser_proxies", "browser_cores", "browser_bookmarks", "browser_groups"}
 	for _, table := range tables {
 		if _, err := tx.Exec("DELETE FROM " + table); err != nil && !backupIsNoSuchTableError(err) {
 			return fmt.Errorf("清空数据表失败(%s): %w", table, err)
@@ -1084,11 +1084,56 @@ func backupDatabaseMergeTables() []backupDatabaseMergeTable {
 				intCol("last_test_ok", "0"),
 				text("last_tested_at"),
 				text("last_ip_health_json"),
+				{name: "probe_policy_json", defaultSQL: `'{' || '"mode":"inherit"' || '}'`},
+				text("last_probe_meta_json"),
+				intCol("allow_auto_probe_front", "1"),
 				intCol("sort_order", "0"),
 				ts("created_at"),
 			},
 			safeWhere: func(expr func(string) string) string {
 				return fmt.Sprintf(`t.proxy_id = %s OR lower(t.proxy_config) = lower(%s)`, expr("proxy_id"), expr("proxy_config"))
+			},
+		},
+		{
+			name: "browser_proxy_source_probe_policies",
+			columns: []backupDatabaseColumn{
+				requiredText("source_id"),
+				{name: "probe_policy_json", defaultSQL: `'{' || '"mode":"direct"' || '}'`},
+				{name: "fetch_policy_json", defaultSQL: `'{' || '"mode":"direct"' || '}'`},
+				text("source_meta_json"),
+				ts("updated_at"),
+			},
+			safeWhere: func(expr func(string) string) string {
+				return fmt.Sprintf(`t.source_id = %s`, expr("source_id"))
+			},
+		},
+		{
+			name: "browser_proxy_source_quarantine",
+			columns: []backupDatabaseColumn{
+				requiredText("source_id"),
+				requiredText("node_key"),
+				text("proxy_name"),
+				text("config_hash"),
+				text("reason"),
+				ts("first_failed_at"),
+				ts("last_failed_at"),
+				ts("retry_after"),
+			},
+			safeWhere: func(expr func(string) string) string {
+				return fmt.Sprintf(`t.source_id = %s AND t.node_key = %s`, expr("source_id"), expr("node_key"))
+			},
+		},
+		{
+			name: "browser_proxy_maintenance_config",
+			columns: []backupDatabaseColumn{
+				requiredText("config_id"),
+				intCol("enabled", "0"),
+				intCol("interval_m", "10"),
+				intCol("auto_delete", "1"),
+				ts("updated_at"),
+			},
+			safeWhere: func(expr func(string) string) string {
+				return fmt.Sprintf(`t.config_id = %s`, expr("config_id"))
 			},
 		},
 		{
@@ -1133,6 +1178,8 @@ func backupDatabaseMergeTables() []backupDatabaseMergeTable {
 				text("default_proxy_id"),
 				text("default_country"),
 				text("default_fallback_country"),
+				{name: "mode", defaultSQL: "'split'"},
+				{name: "chain_json", defaultSQL: "'{}'"},
 				jsonText("rules_json"),
 				ts("created_at"),
 				ts("updated_at"),

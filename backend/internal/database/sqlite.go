@@ -490,6 +490,45 @@ var migrations = []migration{
 			`ALTER TABLE browser_proxy_routes ADD COLUMN chain_json TEXT NOT NULL DEFAULT '{}'`,
 		},
 	},
+	{
+		version: 25,
+		desc:    "添加链式检测策略、来源策略、隔离区与统一维护配置",
+		stmts: []string{
+			`ALTER TABLE browser_proxies ADD COLUMN probe_policy_json TEXT NOT NULL DEFAULT '{"mode":"inherit"}'`,
+			`ALTER TABLE browser_proxies ADD COLUMN last_probe_meta_json TEXT NOT NULL DEFAULT ''`,
+			`ALTER TABLE browser_proxies ADD COLUMN allow_auto_probe_front INTEGER NOT NULL DEFAULT 1`,
+			`CREATE TABLE IF NOT EXISTS browser_proxy_source_probe_policies (
+				source_id         TEXT PRIMARY KEY,
+				probe_policy_json TEXT NOT NULL DEFAULT '{"mode":"direct"}',
+				fetch_policy_json TEXT NOT NULL DEFAULT '{"mode":"direct"}',
+				source_meta_json  TEXT NOT NULL DEFAULT '',
+				updated_at        TEXT NOT NULL DEFAULT ''
+			)`,
+			`ALTER TABLE browser_proxy_source_probe_policies ADD COLUMN source_meta_json TEXT NOT NULL DEFAULT ''`,
+			`CREATE TABLE IF NOT EXISTS browser_proxy_source_quarantine (
+				source_id       TEXT NOT NULL,
+				node_key        TEXT NOT NULL,
+				proxy_name      TEXT NOT NULL DEFAULT '',
+				config_hash     TEXT NOT NULL DEFAULT '',
+				reason          TEXT NOT NULL DEFAULT '',
+				first_failed_at TEXT NOT NULL DEFAULT '',
+				last_failed_at  TEXT NOT NULL DEFAULT '',
+				retry_after     TEXT NOT NULL DEFAULT '',
+				PRIMARY KEY (source_id, node_key)
+			)`,
+			`CREATE INDEX IF NOT EXISTS idx_browser_proxy_source_quarantine_retry_after ON browser_proxy_source_quarantine(retry_after)`,
+			`CREATE TABLE IF NOT EXISTS browser_proxy_maintenance_config (
+				config_id  TEXT PRIMARY KEY,
+				enabled    INTEGER NOT NULL DEFAULT 0,
+				interval_m INTEGER NOT NULL DEFAULT 10,
+				auto_delete INTEGER NOT NULL DEFAULT 1,
+				updated_at TEXT NOT NULL DEFAULT ''
+			)`,
+			`INSERT OR IGNORE INTO browser_proxy_maintenance_config
+				(config_id, enabled, interval_m, auto_delete, updated_at)
+			 VALUES ('global', 0, 10, 1, CURRENT_TIMESTAMP)`,
+		},
+	},
 	// ── 新版本在此追加，格式：
 	// {
 	//     version: 4,

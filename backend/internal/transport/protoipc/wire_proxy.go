@@ -23,6 +23,16 @@ const (
 	MethodBrowserProxyCheckIPHealth             = "trace.browser.ProxyCheckIPHealth"
 	MethodBrowserProxyBatchCheckIPHealth        = "trace.browser.ProxyBatchCheckIPHealth"
 	MethodBrowserProxyPreviewBatchCheckIPHealth = "trace.browser.ProxyPreviewBatchCheckIPHealth"
+	MethodBrowserProxySourcePolicyList          = "trace.browser.ProxySourcePolicyList"
+	MethodBrowserProxySourcePolicySave          = "trace.browser.ProxySourcePolicySave"
+	MethodBrowserProxySourcePolicyDelete        = "trace.browser.ProxySourcePolicyDelete"
+	MethodBrowserProxySourceQuarantineList      = "trace.browser.ProxySourceQuarantineList"
+	MethodBrowserProxySourceQuarantineRecover   = "trace.browser.ProxySourceQuarantineRecover"
+	MethodBrowserProxySourceQuarantineRetry     = "trace.browser.ProxySourceQuarantineRetry"
+	MethodBrowserProxySourceRefresh             = "trace.browser.ProxySourceRefresh"
+	MethodBrowserProxyMaintenanceConfigGet      = "trace.browser.ProxyMaintenanceConfigGet"
+	MethodBrowserProxyMaintenanceConfigSave     = "trace.browser.ProxyMaintenanceConfigSave"
+	MethodBrowserProxyMaintenanceRunOnce        = "trace.browser.ProxyMaintenanceRunOnce"
 )
 
 type BrowserProxy struct {
@@ -43,6 +53,9 @@ type BrowserProxy struct {
 	LastTestOK             bool
 	LastTestedAt           string
 	LastIPHealthJSON       string
+	ProbePolicyJSON        string
+	LastProbeMetaJSON      string
+	AllowAutoProbeFront    bool
 }
 
 type BrowserProxyListRequest struct {
@@ -89,7 +102,8 @@ type BrowserProxyRouteDeleteRequest struct {
 }
 
 type BrowserProxyFetchClashByURLRequest struct {
-	URL string
+	URL             string
+	FetchPolicyJSON string
 }
 
 type BrowserProxyFetchClashByURLResponse struct {
@@ -122,8 +136,9 @@ type BrowserProxyIDListRequest struct {
 }
 
 type BrowserProxyPreviewTestInput struct {
-	ProxyID     string
-	ProxyConfig string
+	ProxyID         string
+	ProxyConfig     string
+	ProbePolicyJSON string
 }
 
 type BrowserProxyPreviewTestRequest struct {
@@ -132,10 +147,15 @@ type BrowserProxyPreviewTestRequest struct {
 }
 
 type BrowserProxyTestResult struct {
-	ProxyID   string
-	OK        bool
-	LatencyMS int64
-	Error     string
+	ProxyID            string
+	OK                 bool
+	LatencyMS          int64
+	Error              string
+	Status             string
+	ProbeMode          string
+	ActualFrontProxyID string
+	FrontSelection     string
+	FailureStage       string
 }
 
 type BrowserProxyTestResultListResponse struct {
@@ -143,21 +163,62 @@ type BrowserProxyTestResultListResponse struct {
 }
 
 type BrowserProxyIPHealthResult struct {
-	ProxyID        string
-	OK             bool
-	Source         string
-	Error          string
-	IP             string
-	FraudScore     int64
-	IsResidential  bool
-	IsBroadcast    bool
-	Country        string
-	Region         string
-	City           string
-	AsOrganization string
-	RawDataJSON    string
-	UpdatedAt      string
+	ProxyID            string
+	OK                 bool
+	Source             string
+	Error              string
+	IP                 string
+	FraudScore         int64
+	IsResidential      bool
+	IsBroadcast        bool
+	Country            string
+	Region             string
+	City               string
+	AsOrganization     string
+	RawDataJSON        string
+	UpdatedAt          string
+	Status             string
+	ProbeMode          string
+	ActualFrontProxyID string
+	FrontSelection     string
+	FailureStage       string
 }
+
+type BrowserProxySourcePolicy struct {
+	SourceID        string
+	ProbePolicyJSON string
+	FetchPolicyJSON string
+	UpdatedAt       string
+}
+
+type BrowserProxySourcePolicyListResponse struct{ Policies []BrowserProxySourcePolicy }
+type BrowserProxySourcePolicySaveRequest struct{ Policy BrowserProxySourcePolicy }
+type BrowserProxySourceRequest struct {
+	SourceID string
+	NodeKey  string
+}
+
+type BrowserProxySourceQuarantine struct {
+	SourceID      string
+	NodeKey       string
+	ProxyName     string
+	ConfigHash    string
+	Reason        string
+	FirstFailedAt string
+	LastFailedAt  string
+	RetryAfter    string
+}
+type BrowserProxySourceQuarantineListResponse struct {
+	Items []BrowserProxySourceQuarantine
+}
+
+type BrowserProxyMaintenanceConfig struct {
+	Enabled    bool
+	IntervalM  int32
+	AutoDelete bool
+	UpdatedAt  string
+}
+type BrowserProxyMaintenanceConfigSaveRequest struct{ Config BrowserProxyMaintenanceConfig }
 
 type BrowserProxyIPHealthResultListResponse struct {
 	Results []BrowserProxyIPHealthResult
@@ -441,6 +502,7 @@ func DecodeBrowserProxyRoute(payload []byte) (BrowserProxyRoute, error) {
 func EncodeBrowserProxyFetchClashByURLRequest(message BrowserProxyFetchClashByURLRequest) []byte {
 	var out []byte
 	out = appendStringField(out, 1, message.URL)
+	out = appendStringField(out, 2, message.FetchPolicyJSON)
 	return out
 }
 
@@ -451,6 +513,10 @@ func DecodeBrowserProxyFetchClashByURLRequest(payload []byte) (BrowserProxyFetch
 		case 1:
 			text, err := consumeStringValue(wireType, value)
 			result.URL = text
+			return err
+		case 2:
+			text, err := consumeStringValue(wireType, value)
+			result.FetchPolicyJSON = text
 			return err
 		default:
 			return nil
@@ -669,6 +735,7 @@ func EncodeBrowserProxyPreviewTestInput(message BrowserProxyPreviewTestInput) []
 	var out []byte
 	out = appendStringField(out, 1, message.ProxyID)
 	out = appendStringField(out, 2, message.ProxyConfig)
+	out = appendStringField(out, 3, message.ProbePolicyJSON)
 	return out
 }
 
@@ -683,6 +750,10 @@ func DecodeBrowserProxyPreviewTestInput(payload []byte) (BrowserProxyPreviewTest
 		case 2:
 			text, err := consumeStringValue(wireType, value)
 			result.ProxyConfig = text
+			return err
+		case 3:
+			text, err := consumeStringValue(wireType, value)
+			result.ProbePolicyJSON = text
 			return err
 		default:
 			return nil
@@ -700,6 +771,11 @@ func EncodeBrowserProxyTestResult(message BrowserProxyTestResult) []byte {
 	out = appendBoolField(out, 2, message.OK)
 	out = appendInt64Field(out, 3, message.LatencyMS)
 	out = appendStringField(out, 4, message.Error)
+	out = appendStringField(out, 6, message.Status)
+	out = appendStringField(out, 7, message.ProbeMode)
+	out = appendStringField(out, 8, message.ActualFrontProxyID)
+	out = appendStringField(out, 9, message.FrontSelection)
+	out = appendStringField(out, 10, message.FailureStage)
 	return out
 }
 
@@ -722,6 +798,26 @@ func DecodeBrowserProxyTestResult(payload []byte) (BrowserProxyTestResult, error
 		case 4:
 			text, err := consumeStringValue(wireType, value)
 			result.Error = text
+			return err
+		case 6:
+			text, err := consumeStringValue(wireType, value)
+			result.Status = text
+			return err
+		case 7:
+			text, err := consumeStringValue(wireType, value)
+			result.ProbeMode = text
+			return err
+		case 8:
+			text, err := consumeStringValue(wireType, value)
+			result.ActualFrontProxyID = text
+			return err
+		case 9:
+			text, err := consumeStringValue(wireType, value)
+			result.FrontSelection = text
+			return err
+		case 10:
+			text, err := consumeStringValue(wireType, value)
+			result.FailureStage = text
 			return err
 		default:
 			return nil
@@ -782,6 +878,11 @@ func EncodeBrowserProxyIPHealthResult(message BrowserProxyIPHealthResult) []byte
 	out = appendStringField(out, 12, message.AsOrganization)
 	out = appendStringField(out, 13, message.RawDataJSON)
 	out = appendStringField(out, 14, message.UpdatedAt)
+	out = appendStringField(out, 15, message.Status)
+	out = appendStringField(out, 16, message.ProbeMode)
+	out = appendStringField(out, 17, message.ActualFrontProxyID)
+	out = appendStringField(out, 18, message.FrontSelection)
+	out = appendStringField(out, 19, message.FailureStage)
 	return out
 }
 
@@ -845,6 +946,26 @@ func DecodeBrowserProxyIPHealthResult(payload []byte) (BrowserProxyIPHealthResul
 			text, err := consumeStringValue(wireType, value)
 			result.UpdatedAt = text
 			return err
+		case 15:
+			text, err := consumeStringValue(wireType, value)
+			result.Status = text
+			return err
+		case 16:
+			text, err := consumeStringValue(wireType, value)
+			result.ProbeMode = text
+			return err
+		case 17:
+			text, err := consumeStringValue(wireType, value)
+			result.ActualFrontProxyID = text
+			return err
+		case 18:
+			text, err := consumeStringValue(wireType, value)
+			result.FrontSelection = text
+			return err
+		case 19:
+			text, err := consumeStringValue(wireType, value)
+			result.FailureStage = text
+			return err
 		default:
 			return nil
 		}
@@ -907,6 +1028,9 @@ func EncodeBrowserProxy(message BrowserProxy) []byte {
 	out = appendBoolField(out, 15, message.LastTestOK)
 	out = appendStringField(out, 16, message.LastTestedAt)
 	out = appendStringField(out, 17, message.LastIPHealthJSON)
+	out = appendStringField(out, 18, message.ProbePolicyJSON)
+	out = appendStringField(out, 19, message.LastProbeMetaJSON)
+	out = appendBoolField(out, 20, message.AllowAutoProbeFront)
 	return out
 }
 
@@ -982,6 +1106,18 @@ func DecodeBrowserProxy(payload []byte) (BrowserProxy, error) {
 			text, err := consumeStringValue(wireType, value)
 			result.LastIPHealthJSON = text
 			return err
+		case 18:
+			text, err := consumeStringValue(wireType, value)
+			result.ProbePolicyJSON = text
+			return err
+		case 19:
+			text, err := consumeStringValue(wireType, value)
+			result.LastProbeMetaJSON = text
+			return err
+		case 20:
+			value, err := consumeBoolValue(wireType, value)
+			result.AllowAutoProbeFront = value
+			return err
 		default:
 			return nil
 		}
@@ -990,4 +1126,234 @@ func DecodeBrowserProxy(payload []byte) (BrowserProxy, error) {
 		return BrowserProxy{}, fmt.Errorf("decode browser proxy: %w", err)
 	}
 	return result, nil
+}
+
+func EncodeBrowserProxySourcePolicy(message BrowserProxySourcePolicy) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.SourceID)
+	out = appendStringField(out, 2, message.ProbePolicyJSON)
+	out = appendStringField(out, 3, message.FetchPolicyJSON)
+	out = appendStringField(out, 4, message.UpdatedAt)
+	return out
+}
+
+func DecodeBrowserProxySourcePolicy(payload []byte) (BrowserProxySourcePolicy, error) {
+	var result BrowserProxySourcePolicy
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		text, err := consumeStringValue(wireType, value)
+		if err != nil {
+			return err
+		}
+		switch field {
+		case 1:
+			result.SourceID = text
+		case 2:
+			result.ProbePolicyJSON = text
+		case 3:
+			result.FetchPolicyJSON = text
+		case 4:
+			result.UpdatedAt = text
+		}
+		return nil
+	})
+	return result, err
+}
+
+func EncodeBrowserProxySourcePolicyListResponse(message BrowserProxySourcePolicyListResponse) []byte {
+	var out []byte
+	for _, item := range message.Policies {
+		out = appendBytesField(out, 1, EncodeBrowserProxySourcePolicy(item))
+	}
+	return out
+}
+
+func DecodeBrowserProxySourcePolicyListResponse(payload []byte) (BrowserProxySourcePolicyListResponse, error) {
+	var result BrowserProxySourcePolicyListResponse
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		if field != 1 {
+			return nil
+		}
+		data, err := consumeBytesValue(wireType, value)
+		if err != nil {
+			return err
+		}
+		item, err := DecodeBrowserProxySourcePolicy(data)
+		if err != nil {
+			return err
+		}
+		result.Policies = append(result.Policies, item)
+		return nil
+	})
+	return result, err
+}
+
+func EncodeBrowserProxySourcePolicySaveRequest(message BrowserProxySourcePolicySaveRequest) []byte {
+	return appendBytesField(nil, 1, EncodeBrowserProxySourcePolicy(message.Policy))
+}
+
+func DecodeBrowserProxySourcePolicySaveRequest(payload []byte) (BrowserProxySourcePolicySaveRequest, error) {
+	var result BrowserProxySourcePolicySaveRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		if field != 1 {
+			return nil
+		}
+		data, err := consumeBytesValue(wireType, value)
+		if err != nil {
+			return err
+		}
+		result.Policy, err = DecodeBrowserProxySourcePolicy(data)
+		return err
+	})
+	return result, err
+}
+
+func EncodeBrowserProxySourceRequest(message BrowserProxySourceRequest) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.SourceID)
+	out = appendStringField(out, 2, message.NodeKey)
+	return out
+}
+
+func DecodeBrowserProxySourceRequest(payload []byte) (BrowserProxySourceRequest, error) {
+	var result BrowserProxySourceRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		text, err := consumeStringValue(wireType, value)
+		if err != nil {
+			return err
+		}
+		if field == 1 {
+			result.SourceID = text
+		} else if field == 2 {
+			result.NodeKey = text
+		}
+		return nil
+	})
+	return result, err
+}
+
+func EncodeBrowserProxySourceQuarantine(message BrowserProxySourceQuarantine) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.SourceID)
+	out = appendStringField(out, 2, message.NodeKey)
+	out = appendStringField(out, 3, message.ProxyName)
+	out = appendStringField(out, 4, message.ConfigHash)
+	out = appendStringField(out, 5, message.Reason)
+	out = appendStringField(out, 6, message.FirstFailedAt)
+	out = appendStringField(out, 7, message.LastFailedAt)
+	out = appendStringField(out, 8, message.RetryAfter)
+	return out
+}
+
+func DecodeBrowserProxySourceQuarantine(payload []byte) (BrowserProxySourceQuarantine, error) {
+	var result BrowserProxySourceQuarantine
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		text, err := consumeStringValue(wireType, value)
+		if err != nil {
+			return err
+		}
+		switch field {
+		case 1:
+			result.SourceID = text
+		case 2:
+			result.NodeKey = text
+		case 3:
+			result.ProxyName = text
+		case 4:
+			result.ConfigHash = text
+		case 5:
+			result.Reason = text
+		case 6:
+			result.FirstFailedAt = text
+		case 7:
+			result.LastFailedAt = text
+		case 8:
+			result.RetryAfter = text
+		}
+		return nil
+	})
+	return result, err
+}
+
+func EncodeBrowserProxySourceQuarantineListResponse(message BrowserProxySourceQuarantineListResponse) []byte {
+	var out []byte
+	for _, item := range message.Items {
+		out = appendBytesField(out, 1, EncodeBrowserProxySourceQuarantine(item))
+	}
+	return out
+}
+
+func DecodeBrowserProxySourceQuarantineListResponse(payload []byte) (BrowserProxySourceQuarantineListResponse, error) {
+	var result BrowserProxySourceQuarantineListResponse
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		if field != 1 {
+			return nil
+		}
+		data, err := consumeBytesValue(wireType, value)
+		if err != nil {
+			return err
+		}
+		item, err := DecodeBrowserProxySourceQuarantine(data)
+		if err != nil {
+			return err
+		}
+		result.Items = append(result.Items, item)
+		return nil
+	})
+	return result, err
+}
+
+func EncodeBrowserProxyMaintenanceConfig(message BrowserProxyMaintenanceConfig) []byte {
+	var out []byte
+	out = appendBoolField(out, 1, message.Enabled)
+	out = appendInt32Field(out, 2, message.IntervalM)
+	out = appendBoolField(out, 3, message.AutoDelete)
+	out = appendStringField(out, 4, message.UpdatedAt)
+	return out
+}
+
+func DecodeBrowserProxyMaintenanceConfig(payload []byte) (BrowserProxyMaintenanceConfig, error) {
+	var result BrowserProxyMaintenanceConfig
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			v, err := consumeBoolValue(wireType, value)
+			result.Enabled = v
+			return err
+		case 2:
+			v, err := consumeVarintValue(wireType, value)
+			result.IntervalM = int32(v)
+			return err
+		case 3:
+			v, err := consumeBoolValue(wireType, value)
+			result.AutoDelete = v
+			return err
+		case 4:
+			v, err := consumeStringValue(wireType, value)
+			result.UpdatedAt = v
+			return err
+		default:
+			return nil
+		}
+	})
+	return result, err
+}
+
+func EncodeBrowserProxyMaintenanceConfigSaveRequest(message BrowserProxyMaintenanceConfigSaveRequest) []byte {
+	return appendBytesField(nil, 1, EncodeBrowserProxyMaintenanceConfig(message.Config))
+}
+
+func DecodeBrowserProxyMaintenanceConfigSaveRequest(payload []byte) (BrowserProxyMaintenanceConfigSaveRequest, error) {
+	var result BrowserProxyMaintenanceConfigSaveRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		if field != 1 {
+			return nil
+		}
+		data, err := consumeBytesValue(wireType, value)
+		if err != nil {
+			return err
+		}
+		result.Config, err = DecodeBrowserProxyMaintenanceConfig(data)
+		return err
+	})
+	return result, err
 }

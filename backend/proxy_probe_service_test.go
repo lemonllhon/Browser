@@ -1,0 +1,120 @@
+package backend
+
+import (
+	"ant-chrome/backend/internal/browser"
+	"ant-chrome/backend/internal/config"
+	"ant-chrome/backend/internal/database"
+	"fmt"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func healthyProbeFront(id, proxyConfig string, latency int64) config.BrowserProxy {
+	return config.BrowserProxy{
+		ProxyId: id, ProxyName: id, ProxyConfig: proxyConfig,
+		ProbePolicyJSON: `{"mode":"direct"}`, AllowAutoProbeFront: true,
+		LastTestOk: true, LastLatencyMs: latency, LastTestedAt: time.Now().Format(time.RFC3339),
+	}
+}
+
+func TestDueProxySourceIDsUsesPersistedMetadataWithoutActiveNodes(t *testing.T) {
+	db, err := database.NewDB(filepath.Join(t.TempDir(), "source-meta.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	dao := browser.NewSQLiteProxySourcePolicyDAO(db.GetConn())
+	meta := config.BrowserProxy{
+		SourceID: "source-all-quarantined", SourceURL: "https://example.test/sub",
+		SourceLastRefreshAt: time.Now().Add(-20 * time.Minute).Format(time.RFC3339),
+	}
+	if err := dao.Upsert(browser.ProxySourceProbePolicy{
+		SourceID: meta.SourceID, ProbePolicyJSON: `{"mode":"chain"}`,
+		FetchPolicyJSON: `{"mode":"chain"}`, SourceMetaJSON: proxySourceMetaJSON(meta),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{proxySourcePolicyDAO: dao}
+	ids := app.dueProxySourceIDs(nil, 10, time.Now())
+	if len(ids) != 1 || ids[0] != meta.SourceID {
+		t.Fatalf("persisted source must remain schedulable after all active nodes are quarantined: %#v", ids)
+	}
+}
+
+func TestNormalizeProxyProbePolicy(t *testing.T) {
+	policy := normalizeProxyProbePolicy(config.BrowserProxyProbePolicy{
+		Mode: "CHAIN", FrontTargetType: "proxy_id",
+		FrontProxyIds:     []string{" front-1 ", "FRONT-1", "", "front-2"},
+		AllowAutoFallback: false,
+	}, "direct")
+	if policy.Mode != "chain" || !policy.AllowAutoFallback || policy.AutoPoolScope != "all_healthy" {
+		t.Fatalf("unexpected normalized policy: %#v", policy)
+	}
+	if len(policy.FrontProxyIds) != 2 || policy.FrontProxyIds[0] != "front-1" || policy.FrontProxyIds[1] != "front-2" {
+		t.Fatalf("front candidates should be trimmed and deduplicated: %#v", policy.FrontProxyIds)
+	}
+}
+
+func TestSelectFrontCandidatesExcludesInvalidAndHonorsPreference(t *testing.T) {
+	service := NewProxyProbeService(nil)
+	target := config.BrowserProxy{ProxyId: "target", ProxyName: "target", ProxyConfig: "tuic://target.example:443"}
+	preferred := healthyProbeFront("preferred", "socks5://127.0.0.1:1080", 80)
+	auto := healthyProbeFront("auto", "ss://cipher@example:443", 20)
+	httpOnly := healthyProbeFront("http-only", "http://127.0.0.1:8080", 5)
+	disallowed := healthyProbeFront("disallowed", "socks5://127.0.0.1:1081", 1)
+	disallowed.AllowAutoProbeFront = false
+	chainDependent := healthyProbeFront("chain-dependent", "socks5://127.0.0.1:1082", 1)
+	chainDependent.ProbePolicyJSON = `{"mode":"chain"}`
+
+	policy := config.BrowserProxyProbePolicy{Mode: "chain", FrontTargetType: "proxy_id", FrontProxyIds: []string{"preferred"}}
+	candidates, incompatible := service.selectFrontCandidates(target, policy, []config.BrowserProxy{
+		target, auto, httpOnly, disallowed, chainDependent, preferred,
+	})
+	if incompatible {
+		t.Fatal("a SOCKS5 candidate is compatible with the UDP target")
+	}
+	if len(candidates) != 2 {
+		t.Fatalf("expected preferred and auto fallback only, got %#v", candidates)
+	}
+	if candidates[0].Proxy.ProxyId != "preferred" || candidates[0].Selection != "preferred" {
+		t.Fatalf("explicit healthy candidate must win: %#v", candidates)
+	}
+	if candidates[1].Proxy.ProxyId != "auto" || candidates[1].Selection != "auto_fallback" {
+		t.Fatalf("compatible automatic fallback must remain available: %#v", candidates)
+	}
+}
+
+func TestSelectFrontCandidatesReportsUDPIncompatibility(t *testing.T) {
+	service := NewProxyProbeService(nil)
+	target := config.BrowserProxy{ProxyId: "target", ProxyConfig: "hysteria2://target.example:443"}
+	candidates, incompatible := service.selectFrontCandidates(target, defaultProxyProbePolicy("chain"), []config.BrowserProxy{
+		healthyProbeFront("http-only", "https://127.0.0.1:8080", 10),
+	})
+	if len(candidates) != 0 || !incompatible {
+		t.Fatalf("HTTP front must be rejected for UDP target: candidates=%#v incompatible=%v", candidates, incompatible)
+	}
+}
+
+func TestSplitProxyMaintenanceBatches(t *testing.T) {
+	proxies := make([]config.BrowserProxy, 96)
+	for i := range proxies {
+		proxies[i].ProxyId = fmt.Sprintf("proxy-%03d", i+1)
+	}
+	batches := splitProxyMaintenanceBatches(proxies)
+	want := []int{25, 25, 25, 21}
+	if len(batches) != len(want) {
+		t.Fatalf("unexpected batch count: got=%d want=%d", len(batches), len(want))
+	}
+	for i := range want {
+		if len(batches[i]) != want[i] {
+			t.Fatalf("batch %d size: got=%d want=%d", i, len(batches[i]), want[i])
+		}
+	}
+	if proxyMaintenanceWorkers != 5 {
+		t.Fatalf("maintenance worker limit changed: got=%d want=5", proxyMaintenanceWorkers)
+	}
+}

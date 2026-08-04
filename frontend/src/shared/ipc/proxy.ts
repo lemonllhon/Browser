@@ -15,6 +15,16 @@ import {
   METHOD_BROWSER_PROXY_TEST_REAL_CONNECTIVITY,
   METHOD_BROWSER_PROXY_TEST_SPEED,
   METHOD_BROWSER_PROXY_VALIDATE_CONFIG,
+  METHOD_BROWSER_PROXY_SOURCE_POLICY_LIST,
+  METHOD_BROWSER_PROXY_SOURCE_POLICY_SAVE,
+  METHOD_BROWSER_PROXY_SOURCE_POLICY_DELETE,
+  METHOD_BROWSER_PROXY_SOURCE_QUARANTINE_LIST,
+  METHOD_BROWSER_PROXY_SOURCE_QUARANTINE_RECOVER,
+  METHOD_BROWSER_PROXY_SOURCE_QUARANTINE_RETRY,
+  METHOD_BROWSER_PROXY_SOURCE_REFRESH,
+  METHOD_BROWSER_PROXY_MAINTENANCE_CONFIG_GET,
+  METHOD_BROWSER_PROXY_MAINTENANCE_CONFIG_SAVE,
+  METHOD_BROWSER_PROXY_MAINTENANCE_RUN_ONCE,
 } from './envelope'
 import {
   WireType,
@@ -51,6 +61,9 @@ export type ProtoBrowserProxy = {
   lastTestOk?: boolean
   lastTestedAt?: string
   lastIPHealthJson?: string
+  probePolicyJson?: string
+  lastProbeMetaJson?: string
+  allowAutoProbeFront?: boolean
 }
 
 export type ProtoBrowserProxyRouteRule = {
@@ -102,11 +115,17 @@ export type ProtoProxyTestResult = {
   ok: boolean
   latencyMs: number
   error: string
+  status: string
+  probeMode: string
+  actualFrontProxyId: string
+  frontSelection: string
+  failureStage: string
 }
 
 export type ProtoProxyPreviewTestInput = {
   proxyId: string
   proxyConfig: string
+  probePolicyJson?: string
 }
 
 export type ProtoProxyIPHealthResult = {
@@ -124,6 +143,36 @@ export type ProtoProxyIPHealthResult = {
   asOrganization: string
   rawData: ProtoJSONObject
   updatedAt: string
+  status: string
+  probeMode: string
+  actualFrontProxyId: string
+  frontSelection: string
+  failureStage: string
+}
+
+export type ProtoBrowserProxySourcePolicy = {
+  sourceId: string
+  probePolicyJson: string
+  fetchPolicyJson: string
+  updatedAt: string
+}
+
+export type ProtoBrowserProxySourceQuarantine = {
+  sourceId: string
+  nodeKey: string
+  proxyName: string
+  configHash: string
+  reason: string
+  firstFailedAt: string
+  lastFailedAt: string
+  retryAfter: string
+}
+
+export type ProtoBrowserProxyMaintenanceConfig = {
+  enabled: boolean
+  intervalM: number
+  autoDelete: boolean
+  updatedAt?: string
 }
 
 export async function listBrowserProxies(groupName = ''): Promise<ProtoBrowserProxy[]> {
@@ -156,8 +205,8 @@ export async function deleteBrowserProxyRoute(routeId: string): Promise<boolean>
   return decodeBrowserActionResponse(payload).ok
 }
 
-export async function fetchClashImportFromURL(targetURL: string): Promise<ProtoClashImportURLResult> {
-  const payload = await proxyProtoClient.request(METHOD_BROWSER_PROXY_FETCH_CLASH_BY_URL, encodeBrowserProxyFetchClashByURLRequest({ url: targetURL }), 30000)
+export async function fetchClashImportFromURL(targetURL: string, fetchPolicyJson = ''): Promise<ProtoClashImportURLResult> {
+  const payload = await proxyProtoClient.request(METHOD_BROWSER_PROXY_FETCH_CLASH_BY_URL, encodeBrowserProxyFetchClashByURLRequest({ url: targetURL, fetchPolicyJson }), 30000)
   return decodeBrowserProxyFetchClashByURLResponse(payload)
 }
 
@@ -239,6 +288,56 @@ export function encodeBrowserProxySaveRequest(message: { proxies: ProtoBrowserPr
   return concatBytes(proxies.map(item => encodeBytesField(1, encodeBrowserProxy(normalizeBrowserProxy(item)))))
 }
 
+export async function listBrowserProxySourcePolicies(): Promise<ProtoBrowserProxySourcePolicy[]> {
+  const payload = await proxyProtoClient.request(METHOD_BROWSER_PROXY_SOURCE_POLICY_LIST, new Uint8Array())
+  return decodeBrowserProxySourcePolicyListResponse(payload)
+}
+
+export async function saveBrowserProxySourcePolicy(policy: ProtoBrowserProxySourcePolicy): Promise<ProtoBrowserProxySourcePolicy> {
+  const payload = await proxyProtoClient.request(METHOD_BROWSER_PROXY_SOURCE_POLICY_SAVE, encodeBytesField(1, encodeBrowserProxySourcePolicy(policy)))
+  return decodeBrowserProxySourcePolicy(payload)
+}
+
+export async function deleteBrowserProxySourcePolicy(sourceId: string): Promise<boolean> {
+  const payload = await proxyProtoClient.request(METHOD_BROWSER_PROXY_SOURCE_POLICY_DELETE, encodeBrowserProxySourceRequest(sourceId))
+  return decodeBrowserActionResponse(payload).ok
+}
+
+export async function listBrowserProxySourceQuarantine(sourceId = ''): Promise<ProtoBrowserProxySourceQuarantine[]> {
+  const payload = await proxyProtoClient.request(METHOD_BROWSER_PROXY_SOURCE_QUARANTINE_LIST, encodeBrowserProxySourceRequest(sourceId))
+  return decodeBrowserProxySourceQuarantineListResponse(payload)
+}
+
+export async function recoverBrowserProxySourceQuarantine(sourceId: string, nodeKey: string): Promise<boolean> {
+  const payload = await proxyProtoClient.request(METHOD_BROWSER_PROXY_SOURCE_QUARANTINE_RECOVER, encodeBrowserProxySourceRequest(sourceId, nodeKey))
+  return decodeBrowserActionResponse(payload).ok
+}
+
+export async function retryBrowserProxySourceQuarantine(sourceId: string, nodeKey: string): Promise<boolean> {
+  const payload = await proxyProtoClient.request(METHOD_BROWSER_PROXY_SOURCE_QUARANTINE_RETRY, encodeBrowserProxySourceRequest(sourceId, nodeKey), 120_000)
+  return decodeBrowserActionResponse(payload).ok
+}
+
+export async function refreshBrowserProxySource(sourceId: string): Promise<boolean> {
+  const payload = await proxyProtoClient.request(METHOD_BROWSER_PROXY_SOURCE_REFRESH, encodeBrowserProxySourceRequest(sourceId), 120_000)
+  return decodeBrowserActionResponse(payload).ok
+}
+
+export async function getBrowserProxyMaintenanceConfig(): Promise<ProtoBrowserProxyMaintenanceConfig> {
+  const payload = await proxyProtoClient.request(METHOD_BROWSER_PROXY_MAINTENANCE_CONFIG_GET, new Uint8Array())
+  return decodeBrowserProxyMaintenanceConfig(payload)
+}
+
+export async function saveBrowserProxyMaintenanceConfig(config: ProtoBrowserProxyMaintenanceConfig): Promise<ProtoBrowserProxyMaintenanceConfig> {
+  const payload = await proxyProtoClient.request(METHOD_BROWSER_PROXY_MAINTENANCE_CONFIG_SAVE, encodeBytesField(1, encodeBrowserProxyMaintenanceConfig(config)))
+  return decodeBrowserProxyMaintenanceConfig(payload)
+}
+
+export async function runBrowserProxyMaintenanceOnce(): Promise<boolean> {
+  const payload = await proxyProtoClient.request(METHOD_BROWSER_PROXY_MAINTENANCE_RUN_ONCE, new Uint8Array())
+  return decodeBrowserActionResponse(payload).ok
+}
+
 export function encodeBrowserProxyRouteSaveRequest(message: { routes: ProtoBrowserProxyRoute[] }): Uint8Array {
   const routes = Array.isArray(message.routes) ? message.routes : []
   return concatBytes(routes.map(route => encodeBytesField(1, encodeBrowserProxyRoute(route))))
@@ -265,8 +364,8 @@ export function encodeBrowserProxyRoute(route: ProtoBrowserProxyRoute): Uint8Arr
   ])
 }
 
-export function encodeBrowserProxyFetchClashByURLRequest(message: { url: string }): Uint8Array {
-  return concatBytes([encodeStringField(1, message.url)])
+export function encodeBrowserProxyFetchClashByURLRequest(message: { url: string; fetchPolicyJson?: string }): Uint8Array {
+  return concatBytes([encodeStringField(1, message.url), encodeStringField(2, message.fetchPolicyJson ?? '')])
 }
 
 export function encodeBrowserProxyValidateConfigRequest(message: { proxyConfig: string; proxyId: string }): Uint8Array {
@@ -307,6 +406,7 @@ export function encodeBrowserProxyPreviewTestInput(message: ProtoProxyPreviewTes
   return concatBytes([
     encodeStringField(1, message.proxyId),
     encodeStringField(2, message.proxyConfig),
+    encodeStringField(3, message.probePolicyJson ?? ''),
   ])
 }
 
@@ -326,6 +426,9 @@ export function encodeBrowserProxy(proxy: ProtoBrowserProxy): Uint8Array {
     encodeBoolField(11, item.sourceAutoRefresh === true),
     encodeInt32Field(12, item.sourceRefreshIntervalM ?? 0),
     encodeStringField(13, item.sourceLastRefreshAt ?? ''),
+    encodeStringField(18, item.probePolicyJson ?? '{"mode":"inherit"}'),
+    encodeStringField(19, item.lastProbeMetaJson ?? ''),
+    encodeBoolField(20, item.allowAutoProbeFront !== false),
   ])
 }
 
@@ -354,6 +457,9 @@ function normalizeBrowserProxy(proxy: ProtoBrowserProxy): ProtoBrowserProxy {
     sourceAutoRefresh,
     sourceRefreshIntervalM: sourceAutoRefresh ? normalizeInt32(item.sourceRefreshIntervalM) : 0,
     sourceLastRefreshAt: sourceUrl ? normalizeOptionalString(item.sourceLastRefreshAt) : undefined,
+    probePolicyJson: normalizeOptionalString(item.probePolicyJson) || '{"mode":"inherit"}',
+    lastProbeMetaJson: normalizeOptionalString(item.lastProbeMetaJson),
+    allowAutoProbeFront: item.allowAutoProbeFront !== false,
   }
 }
 
@@ -431,6 +537,11 @@ export function decodeBrowserProxyTestResult(payload: Uint8Array): ProtoProxyTes
     ok: false,
     latencyMs: 0,
     error: '',
+    status: '',
+    probeMode: '',
+    actualFrontProxyId: '',
+    frontSelection: '',
+    failureStage: '',
   }
 
   for (const field of readFields(payload)) {
@@ -440,6 +551,16 @@ export function decodeBrowserProxyTestResult(payload: Uint8Array): ProtoProxyTes
         result.proxyId = text
       } else if (field.fieldNumber === 4) {
         result.error = text
+      } else if (field.fieldNumber === 6) {
+        result.status = text
+      } else if (field.fieldNumber === 7) {
+        result.probeMode = text
+      } else if (field.fieldNumber === 8) {
+        result.actualFrontProxyId = text
+      } else if (field.fieldNumber === 9) {
+        result.frontSelection = text
+      } else if (field.fieldNumber === 10) {
+        result.failureStage = text
       }
       continue
     }
@@ -482,6 +603,11 @@ export function decodeBrowserProxyIPHealthResult(payload: Uint8Array): ProtoProx
     asOrganization: '',
     rawData: {},
     updatedAt: '',
+    status: '',
+    probeMode: '',
+    actualFrontProxyId: '',
+    frontSelection: '',
+    failureStage: '',
   }
 
   for (const field of readFields(payload)) {
@@ -517,6 +643,21 @@ export function decodeBrowserProxyIPHealthResult(payload: Uint8Array): ProtoProx
           break
         case 14:
           result.updatedAt = text
+          break
+        case 15:
+          result.status = text
+          break
+        case 16:
+          result.probeMode = text
+          break
+        case 17:
+          result.actualFrontProxyId = text
+          break
+        case 18:
+          result.frontSelection = text
+          break
+        case 19:
+          result.failureStage = text
           break
       }
       continue
@@ -697,6 +838,12 @@ export function decodeBrowserProxy(payload: Uint8Array): ProtoBrowserProxy {
         case 17:
           proxy.lastIPHealthJson = text
           break
+        case 18:
+          proxy.probePolicyJson = text
+          break
+        case 19:
+          proxy.lastProbeMetaJson = text
+          break
       }
       continue
     }
@@ -719,11 +866,97 @@ export function decodeBrowserProxy(payload: Uint8Array): ProtoBrowserProxy {
         case 15:
           proxy.lastTestOk = number !== 0
           break
+        case 20:
+          proxy.allowAutoProbeFront = number !== 0
+          break
       }
     }
   }
 
   return proxy
+}
+
+function encodeBrowserProxySourceRequest(sourceId: string, nodeKey = ''): Uint8Array {
+  return concatBytes([encodeStringField(1, sourceId), encodeStringField(2, nodeKey)])
+}
+
+function encodeBrowserProxySourcePolicy(item: ProtoBrowserProxySourcePolicy): Uint8Array {
+  return concatBytes([
+    encodeStringField(1, item.sourceId),
+    encodeStringField(2, item.probePolicyJson),
+    encodeStringField(3, item.fetchPolicyJson),
+    encodeStringField(4, item.updatedAt || ''),
+  ])
+}
+
+function decodeBrowserProxySourcePolicy(payload: Uint8Array): ProtoBrowserProxySourcePolicy {
+  const result: ProtoBrowserProxySourcePolicy = { sourceId: '', probePolicyJson: '{"mode":"direct"}', fetchPolicyJson: '{"mode":"direct"}', updatedAt: '' }
+  for (const field of readFields(payload)) {
+    if (field.wireType !== WireType.LengthDelimited) continue
+    const text = decodeString(field.value)
+    if (field.fieldNumber === 1) result.sourceId = text
+    if (field.fieldNumber === 2) result.probePolicyJson = text
+    if (field.fieldNumber === 3) result.fetchPolicyJson = text
+    if (field.fieldNumber === 4) result.updatedAt = text
+  }
+  return result
+}
+
+function decodeBrowserProxySourcePolicyListResponse(payload: Uint8Array): ProtoBrowserProxySourcePolicy[] {
+  const result: ProtoBrowserProxySourcePolicy[] = []
+  for (const field of readFields(payload)) {
+    if (field.fieldNumber === 1 && field.wireType === WireType.LengthDelimited) result.push(decodeBrowserProxySourcePolicy(field.value))
+  }
+  return result
+}
+
+function decodeBrowserProxySourceQuarantine(payload: Uint8Array): ProtoBrowserProxySourceQuarantine {
+  const result: ProtoBrowserProxySourceQuarantine = { sourceId: '', nodeKey: '', proxyName: '', configHash: '', reason: '', firstFailedAt: '', lastFailedAt: '', retryAfter: '' }
+  for (const field of readFields(payload)) {
+    if (field.wireType !== WireType.LengthDelimited) continue
+    const text = decodeString(field.value)
+    if (field.fieldNumber === 1) result.sourceId = text
+    if (field.fieldNumber === 2) result.nodeKey = text
+    if (field.fieldNumber === 3) result.proxyName = text
+    if (field.fieldNumber === 4) result.configHash = text
+    if (field.fieldNumber === 5) result.reason = text
+    if (field.fieldNumber === 6) result.firstFailedAt = text
+    if (field.fieldNumber === 7) result.lastFailedAt = text
+    if (field.fieldNumber === 8) result.retryAfter = text
+  }
+  return result
+}
+
+function decodeBrowserProxySourceQuarantineListResponse(payload: Uint8Array): ProtoBrowserProxySourceQuarantine[] {
+  const result: ProtoBrowserProxySourceQuarantine[] = []
+  for (const field of readFields(payload)) {
+    if (field.fieldNumber === 1 && field.wireType === WireType.LengthDelimited) result.push(decodeBrowserProxySourceQuarantine(field.value))
+  }
+  return result
+}
+
+function encodeBrowserProxyMaintenanceConfig(config: ProtoBrowserProxyMaintenanceConfig): Uint8Array {
+  return concatBytes([
+    encodeBoolField(1, config.enabled),
+    encodeInt32Field(2, config.intervalM),
+    encodeBoolField(3, config.autoDelete),
+    encodeStringField(4, config.updatedAt || ''),
+  ])
+}
+
+function decodeBrowserProxyMaintenanceConfig(payload: Uint8Array): ProtoBrowserProxyMaintenanceConfig {
+  const result: ProtoBrowserProxyMaintenanceConfig = { enabled: false, intervalM: 10, autoDelete: true, updatedAt: '' }
+  for (const field of readFields(payload)) {
+    if (field.wireType === WireType.Varint) {
+      const number = Number(decodeVarintField(field.value))
+      if (field.fieldNumber === 1) result.enabled = number !== 0
+      if (field.fieldNumber === 2) result.intervalM = number
+      if (field.fieldNumber === 3) result.autoDelete = number !== 0
+    } else if (field.fieldNumber === 4 && field.wireType === WireType.LengthDelimited) {
+      result.updatedAt = decodeString(field.value)
+    }
+  }
+  return result
 }
 
 function decodeSignedInt64(value: Uint8Array): number {

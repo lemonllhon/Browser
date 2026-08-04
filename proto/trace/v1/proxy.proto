@@ -22,6 +22,9 @@ message BrowserProxy {
   bool last_test_ok = 15;
   string last_tested_at = 16;
   string last_ip_health_json = 17;
+	string probe_policy_json = 18;
+	string last_probe_meta_json = 19;
+	bool allow_auto_probe_front = 20;
 }
 
 message BrowserProxyListRequest {
@@ -69,6 +72,7 @@ message BrowserProxyRouteDeleteRequest {
 
 message BrowserProxyFetchClashByURLRequest {
   string url = 1;
+  string fetch_policy_json = 2;
 }
 
 message BrowserProxyFetchClashByURLResponse {
@@ -102,6 +106,7 @@ message BrowserProxyIDListRequest {
 message BrowserProxyPreviewTestInput {
   string proxy_id = 1;
   string proxy_config = 2;
+	string probe_policy_json = 3;
 }
 
 message BrowserProxyPreviewTestRequest {
@@ -114,6 +119,11 @@ message BrowserProxyTestResult {
   bool ok = 2;
   int64 latency_ms = 3;
   string error = 4;
+	string status = 6;
+	string probe_mode = 7;
+	string actual_front_proxy_id = 8;
+	string front_selection = 9;
+	string failure_stage = 10;
 }
 
 message BrowserProxyTestResultListResponse {
@@ -135,8 +145,44 @@ message BrowserProxyIPHealthResult {
   string as_organization = 12;
   string raw_data_json = 13;
   string updated_at = 14;
+	string status = 15;
+	string probe_mode = 16;
+	string actual_front_proxy_id = 17;
+	string front_selection = 18;
+	string failure_stage = 19;
 }
 
 message BrowserProxyIPHealthResultListResponse {
   repeated BrowserProxyIPHealthResult results = 1;
 }
+
+message BrowserProxySourcePolicy {
+  string source_id = 1;
+  string probe_policy_json = 2;
+  string fetch_policy_json = 3;
+  string updated_at = 4;
+}
+
+message BrowserProxySourcePolicyListResponse { repeated BrowserProxySourcePolicy policies = 1; }
+message BrowserProxySourcePolicySaveRequest { BrowserProxySourcePolicy policy = 1; }
+message BrowserProxySourceRequest { string source_id = 1; string node_key = 2; }
+
+message BrowserProxySourceQuarantine {
+  string source_id = 1;
+  string node_key = 2;
+  string proxy_name = 3;
+  string config_hash = 4;
+  string reason = 5;
+  string first_failed_at = 6;
+  string last_failed_at = 7;
+  string retry_after = 8;
+}
+message BrowserProxySourceQuarantineListResponse { repeated BrowserProxySourceQuarantine items = 1; }
+
+message BrowserProxyMaintenanceConfig {
+  bool enabled = 1;
+  int32 interval_m = 2;
+  bool auto_delete = 3;
+  string updated_at = 4;
+}
+message BrowserProxyMaintenanceConfigSaveRequest { BrowserProxyMaintenanceConfig config = 1; }
