@@ -474,8 +474,8 @@ func (a *App) backupReloadAfterMutation() error {
 		a.browserMgr.CodeProvider = a.launchCodeSvc
 	}
 
-	// 代理池探测由前端全局自动刷新统一调度；恢复数据时不要重新启动
-	// 独立的后台定时探测，统一协调器读取后端持久化开关。
+	// 代理池探测由后端统一维护协调器调度；恢复数据时先前的协调器已停止，
+	// 此处只启动一个新实例并读取后端持久化开关。
 	a.proxyChainService = NewProxyChainService(a)
 	a.proxyProbeService = NewProxyProbeService(a)
 	a.proxyMaintenanceCoordinator = NewProxyMaintenanceCoordinator(a)

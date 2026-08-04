@@ -11,9 +11,8 @@ import (
 )
 
 const (
-	proxyMaintenanceBatchSize    = 25
-	proxyMaintenanceWorkers      = 5
-	proxyMaintenancePollInterval = time.Second
+	proxyMaintenanceBatchSize = 25
+	proxyMaintenanceWorkers   = 5
 )
 
 type ProxyMaintenanceCoordinator struct {
@@ -21,6 +20,7 @@ type ProxyMaintenanceCoordinator struct {
 	mu              sync.Mutex
 	running         bool
 	pending         bool
+	scheduleVersion uint64
 	nextRunAt       time.Time
 	lastCompletedAt time.Time
 	stopCh          chan struct{}
@@ -51,6 +51,14 @@ func (c *ProxyMaintenanceCoordinator) Stop() {
 }
 
 func (c *ProxyMaintenanceCoordinator) Wake() {
+	if c == nil || c.app == nil {
+		return
+	}
+	c.resetNextRun()
+	c.signalScheduleChange()
+}
+
+func (c *ProxyMaintenanceCoordinator) signalScheduleChange() {
 	if c == nil {
 		return
 	}
@@ -85,35 +93,73 @@ func formatOptionalTime(value time.Time) string {
 
 func (c *ProxyMaintenanceCoordinator) loop() {
 	defer c.wg.Done()
-	ticker := time.NewTicker(proxyMaintenancePollInterval)
-	defer ticker.Stop()
+	var timer *time.Timer
+	var timerCh <-chan time.Time
+	stopTimer := func() {
+		if timer == nil {
+			return
+		}
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+		timerCh = nil
+	}
+	resetTimer := func() {
+		stopTimer()
+		c.mu.Lock()
+		nextRunAt, running := c.nextRunAt, c.running
+		c.mu.Unlock()
+		if running || nextRunAt.IsZero() {
+			return
+		}
+		delay := time.Until(nextRunAt)
+		if delay < 0 {
+			delay = 0
+		}
+		if timer == nil {
+			timer = time.NewTimer(delay)
+		} else {
+			timer.Reset(delay)
+		}
+		timerCh = timer.C
+	}
+	resetTimer()
+	defer stopTimer()
 	for {
 		select {
 		case <-c.stopCh:
 			return
 		case <-c.wakeCh:
-			c.resetNextRun()
-		case now := <-ticker.C:
-			if !c.maintenanceEnabled() {
-				continue
-			}
+			resetTimer()
+		case <-timerCh:
+			timerCh = nil
+			now := time.Now()
 			c.mu.Lock()
-			due := !c.nextRunAt.IsZero() && !now.Before(c.nextRunAt)
+			scheduledAt := c.nextRunAt
+			due := !scheduledAt.IsZero() && !now.Before(scheduledAt)
 			if due && c.running {
 				c.pending = true
 			}
 			c.mu.Unlock()
 			if due {
-				c.startRound(now)
+				c.startRound(scheduledAt)
 			}
+			resetTimer()
 		}
 	}
 }
 
 func (c *ProxyMaintenanceCoordinator) resetNextRun() {
+	if c == nil || c.app == nil || c.app.proxyMaintenanceConfigDAO == nil {
+		return
+	}
 	config, err := c.app.proxyMaintenanceConfigDAO.Get()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.scheduleVersion++
 	if err != nil || !config.Enabled {
 		c.nextRunAt = time.Time{}
 		c.pending = false
@@ -130,9 +176,11 @@ func (c *ProxyMaintenanceCoordinator) startRound(scheduledAt time.Time) bool {
 		return false
 	}
 	c.running = true
+	roundScheduleVersion := c.scheduleVersion
 	configValue, _ := c.app.proxyMaintenanceConfigDAO.Get()
 	c.nextRunAt = scheduledAt.Add(time.Duration(configValue.IntervalM) * time.Minute)
 	c.mu.Unlock()
+	c.signalScheduleChange()
 	c.wg.Add(1)
 	go func() {
 		defer c.wg.Done()
@@ -142,16 +190,25 @@ func (c *ProxyMaintenanceCoordinator) startRound(scheduledAt time.Time) bool {
 		c.mu.Lock()
 		c.running = false
 		c.lastCompletedAt = completedAt
-		pending := c.pending && config.Enabled
+		overdue := !c.nextRunAt.IsZero() && !completedAt.Before(c.nextRunAt)
+		scheduleChanged := c.scheduleVersion != roundScheduleVersion
+		enabled := config.Enabled
+		if scheduleChanged {
+			enabled = !c.nextRunAt.IsZero()
+		}
+		pending := (c.pending || overdue) && enabled
 		c.pending = false
 		if pending {
 			c.nextRunAt = completedAt
-		} else if config.Enabled {
+		} else if scheduleChanged {
+			// 配置变更已经通过 Wake 写入新的 nextRunAt，不要再用旧轮次覆盖。
+		} else if enabled {
 			c.nextRunAt = completedAt.Add(time.Duration(config.IntervalM) * time.Minute)
 		} else {
 			c.nextRunAt = time.Time{}
 		}
 		c.mu.Unlock()
+		c.signalScheduleChange()
 	}()
 	return true
 }
