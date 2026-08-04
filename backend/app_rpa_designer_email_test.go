@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -222,7 +223,7 @@ func TestRpaDesignerExtractEmailCodeUsesLatestMatchingAliasMessage(t *testing.T)
 	}
 }
 
-func TestRpaDesignerEmailAliasMatchingAcceptsOriginalMailboxDelivery(t *testing.T) {
+func TestRpaDesignerEmailAliasMatchingRequiresCurrentAlias(t *testing.T) {
 	config := map[string]any{}
 	session := map[string]interface{}{
 		"address":        "base.user+trace-abc123@outlook.com",
@@ -232,24 +233,41 @@ func TestRpaDesignerEmailAliasMatchingAcceptsOriginalMailboxDelivery(t *testing.
 	}
 	withBaseline := rpaDesignerEmailConfigWithSessionBaseline(config, map[string]any{}, session)
 	targets := rpaDesignerEmailTargetAddresses(withBaseline, nil)
-	if len(targets) != 2 || targets[0] != "base.user+trace-abc123@outlook.com" || targets[1] != "base.user@outlook.com" {
-		t.Fatalf("expected current alias and original mailbox targets, got %#v", targets)
+	if len(targets) != 1 || targets[0] != "base.user+trace-abc123@outlook.com" {
+		t.Fatalf("expected only the current alias target, got %#v", targets)
 	}
 	if withBaseline["mailboxEmail"] != "base.user@outlook.com" || withBaseline["aliasRecipientEmail"] != "base.user+trace-abc123@outlook.com" {
 		t.Fatalf("expected original mailbox and alias roles to remain separate: %#v", withBaseline)
 	}
+	if !rpaDesignerConfigBool(withBaseline, "requireEmailMessageTime", false) {
+		t.Fatalf("expected alias sessions to require a reliable message time: %#v", withBaseline)
+	}
 	if !rpaDesignerEmailMessageMatchesTargets(map[string]any{"to": "base.user+trace-abc123@outlook.com"}, targets) {
 		t.Fatalf("current alias recipient must match: %#v", targets)
 	}
-	if !rpaDesignerEmailMessageMatchesTargets(map[string]any{"to": "base.user@outlook.com"}, targets) {
-		t.Fatalf("provider-rewritten original mailbox recipient must match: %#v", targets)
+	if rpaDesignerEmailMessageMatchesTargetsWithPolicy(map[string]any{"to": "base.user@outlook.com"}, targets, true) {
+		t.Fatalf("original mailbox must never satisfy an alias session: %#v", targets)
 	}
 	if rpaDesignerEmailMessageMatchesTargets(map[string]any{"to": "base.user+trace-other@outlook.com"}, targets) {
 		t.Fatalf("another alias on the same mailbox must not match: %#v", targets)
 	}
 }
 
-func TestRpaDesignerExtractEmailCodePrefersCurrentAliasBeforeMailboxFallback(t *testing.T) {
+func TestRpaDesignerEmailAliasMatchingReadsUnknownDeliveryHeader(t *testing.T) {
+	targets := []string{"base.user+trace-current@outlook.com"}
+	message := map[string]any{
+		"raw": "To: base.user@outlook.com\r\nX-Microsoft-Original-Target: base.user+trace-current@outlook.com\r\nFrom: noreply@x.ai\r\n\r\nCode N84-LMN",
+	}
+	if !rpaDesignerEmailMessageMatchesTargetsWithPolicy(message, targets, true) {
+		t.Fatal("expected strict alias matching to recognize the current alias in delivery headers")
+	}
+	message["raw"] = "To: base.user@outlook.com\r\nFrom: noreply@x.ai\r\n\r\nQuoted base.user+trace-current@outlook.com"
+	if rpaDesignerEmailMessageMatchesTargetsWithPolicy(message, targets, true) {
+		t.Fatal("alias text in the message body must not satisfy strict recipient matching")
+	}
+}
+
+func TestRpaDesignerExtractEmailCodeRequiresCurrentAliasInsteadOfMailboxFallback(t *testing.T) {
 	config := rpaDesignerEmailConfigWithSessionBaseline(map[string]any{}, map[string]any{}, map[string]interface{}{
 		"address":        "base.user+trace-current@outlook.com",
 		"mailboxEmail":   "base.user@outlook.com",
@@ -271,6 +289,65 @@ func TestRpaDesignerExtractEmailCodePrefersCurrentAliasBeforeMailboxFallback(t *
 	}, config, map[string]any{})
 	if code != "222222" {
 		t.Fatalf("expected current alias code before rewritten mailbox fallback, got %q", code)
+	}
+}
+
+func TestRpaDesignerExtractEmailCodeRejectsOriginalMailboxOnlyMessageForAlias(t *testing.T) {
+	config := rpaDesignerEmailConfigWithSessionBaseline(map[string]any{}, map[string]any{}, map[string]interface{}{
+		"address":        "base.user+trace-current@outlook.com",
+		"mailboxEmail":   "base.user@outlook.com",
+		"generatedAlias": true,
+	})
+	code, _ := rpaDesignerExtractEmailCode(map[string]any{
+		"messages": []any{
+			map[string]any{
+				"receivedAt": "2026-08-04T10:05:00Z",
+				"to":         "base.user@outlook.com",
+				"body":       "wrong mailbox code 111111",
+			},
+		},
+	}, config, map[string]any{})
+	if code != "" {
+		t.Fatalf("expected original mailbox message to be rejected for alias session, got %q", code)
+	}
+}
+
+func TestRpaDesignerIMAPMessageLiteralKeepsAliasRecipientHeader(t *testing.T) {
+	raw := "To: base.user+trace-current@outlook.com\r\nFrom: noreply@x.ai\r\nSubject: SpaceXAI confirmation code: HEI-QM6\r\nDate: Tue, 04 Aug 2026 19:27:00 +0800\r\nContent-Type: text/plain\r\n\r\nHEI-QM6"
+	literal := rpaDesignerIMAPMessageLiteral([]string{
+		"* 42 FETCH (UID 9001 BODY[] {" + strconv.Itoa(len(raw)) + "}",
+		raw,
+		")",
+		"A0004 OK FETCH completed",
+	})
+	if literal != raw {
+		t.Fatalf("expected RFC message literal without FETCH wrapper, got %q", literal)
+	}
+	recipients := rpaDesignerEmailMessageRecipients(map[string]any{"raw": literal})
+	if len(recipients) != 1 || recipients[0] != "base.user+trace-current@outlook.com" {
+		t.Fatalf("expected alias recipient from IMAP literal, got %#v", recipients)
+	}
+}
+
+func TestRpaDesignerIMAPMessageLiteralIgnoresLongFetchWrapper(t *testing.T) {
+	raw := "To: a+b@outlook.com\r\n\r\n123456"
+	literal := rpaDesignerIMAPMessageLiteral([]string{
+		"* 42 FETCH (UID 9001 FLAGS (\\Seen \\Answered \\Flagged) INTERNALDATE \"04-Aug-2026 19:27:32 +0800\" BODY[] {" + strconv.Itoa(len(raw)) + "}",
+		raw,
+		")",
+		"A0004 OK FETCH completed",
+	})
+	if literal != raw {
+		t.Fatalf("expected the RFC message instead of the longer FETCH wrapper, got %q", literal)
+	}
+}
+
+func TestRpaDesignerIMAPInternalDate(t *testing.T) {
+	parsed, ok := rpaDesignerIMAPInternalDate([]string{
+		`* 115 FETCH (UID 115 INTERNALDATE "04-Aug-2026 19:27:32 +0800" BODY[] {42}`,
+	})
+	if !ok || parsed.Format(time.RFC3339) != "2026-08-04T19:27:32+08:00" {
+		t.Fatalf("expected IMAP INTERNALDATE to be parsed, got %s, %v", parsed.Format(time.RFC3339), ok)
 	}
 }
 

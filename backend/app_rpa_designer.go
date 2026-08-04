@@ -6950,18 +6950,15 @@ func rpaDesignerEmailConfigWithSessionBaseline(config map[string]any, service ma
 	}
 	if rpaDesignerConfigBool(session, "generatedAlias", false) {
 		// Outlook Plus Addressing 只改变收件地址：认证和拉信始终使用原始账号。
-		// Graph/Outlook REST/IMAP 可能保留 +alias，也可能把收件头重写为原始邮箱，
-		// 因此同时接受本轮别名和它所属的原始邮箱；其他别名仍不会命中。
+		// 验证码归属必须精确匹配本轮 +alias。原始邮箱只用于认证和承载邮件，
+		// 绝不能作为验证码回退目标，否则同一账号的旧邮件或其他别名会串码。
 		aliasEmail := rpaDesignerNormalizeEmailAddress(firstNonEmptyString(session["address"], session["email"]))
 		accountEmail := rpaDesignerNormalizeEmailAddress(firstNonEmptyString(session["mailboxEmail"], session["accountEmail"], service["email"], service["address"]))
 		delete(out, "targetEmailAliases")
 		delete(out, "targetEmails")
-		out["exactTargetEmailOnly"] = false
-		out["strictRecipientMatch"] = false
-		out["requireEmailMessageTime"] = false
-		if aliasEmail != "" && accountEmail != "" && !strings.EqualFold(aliasEmail, accountEmail) {
-			out["targetEmailAliases"] = []interface{}{aliasEmail, accountEmail}
-		}
+		out["exactTargetEmailOnly"] = true
+		out["strictRecipientMatch"] = true
+		out["requireEmailMessageTime"] = true
 		out["mailboxEmail"] = accountEmail
 		out["aliasRecipientEmail"] = aliasEmail
 		out["preferAliasRecipient"] = true
@@ -8734,11 +8731,34 @@ func rpaDesignerEmailMessageMatchesTargetsWithPolicy(message any, targetEmails [
 		return true
 	}
 	recipients := rpaDesignerEmailMessageRecipients(message)
-	if len(recipients) == 0 {
-		return !requireRecipient
-	}
 	for _, recipient := range recipients {
 		if targets[rpaDesignerNormalizeEmailAddress(recipient)] {
+			return true
+		}
+	}
+	// Outlook IMAP 有时会把 To 重写为原始账号，但仍会在其他投递头中保留
+	// 本轮 +alias。严格匹配时只扫描邮件头，不扫描正文，避免引用内容误命中。
+	if requireRecipient && rpaDesignerEmailRawHeadersMatchTargets(message, targets) {
+		return true
+	}
+	return len(recipients) == 0 && !requireRecipient
+}
+
+func rpaDesignerEmailRawHeadersMatchTargets(message any, targets map[string]bool) bool {
+	mapped := anyMapFromAny(message)
+	raw := strings.TrimSpace(stringFromAny(firstNonEmptyAny(mapped["raw"], mapped["rawMessage"], mapped["source"])))
+	if raw == "" || len(targets) == 0 {
+		return false
+	}
+	source := rpaDesignerEmailRawMessageCandidate(raw)
+	headerEnd := len(source)
+	if index := strings.Index(source, "\r\n\r\n"); index >= 0 {
+		headerEnd = index
+	} else if index := strings.Index(source, "\n\n"); index >= 0 {
+		headerEnd = index
+	}
+	for _, address := range rpaDesignerEmailAddressListFromAny(source[:headerEnd]) {
+		if targets[rpaDesignerNormalizeEmailAddress(address)] {
 			return true
 		}
 	}
@@ -9197,8 +9217,14 @@ func rpaDesignerDecodeEmailMessage(raw string) (string, bool) {
 func rpaDesignerEmailRawMessageCandidate(raw string) string {
 	text := strings.TrimSpace(raw)
 	lower := strings.ToLower(text)
-	if strings.HasPrefix(lower, "subject:") || strings.HasPrefix(lower, "from:") || strings.HasPrefix(lower, "date:") || strings.HasPrefix(lower, "content-type:") {
-		return text
+	for _, prefix := range []string{
+		"received:", "delivered-to:", "envelope-to:", "x-envelope-to:",
+		"x-original-to:", "original-recipient:", "to:", "cc:", "bcc:",
+		"subject:", "from:", "date:", "content-type:", "mime-version:",
+	} {
+		if strings.HasPrefix(lower, prefix) {
+			return text
+		}
 	}
 	best := -1
 	for _, marker := range []string{
@@ -9983,12 +10009,15 @@ func rpaDesignerIMAPFetchLatestCode(ctx context.Context, account map[string]any,
 	candidates := make([]imapCandidate, 0, limit)
 	for count, index := 0, len(uids)-1; index >= 0 && count < limit; index, count = index-1, count+1 {
 		uid := uids[index]
-		messageLines, err := client.command(fmt.Sprintf("UID FETCH %s BODY.PEEK[]", uid))
+		messageLines, err := client.command(fmt.Sprintf("UID FETCH %s (INTERNALDATE BODY.PEEK[])", uid))
 		if err != nil {
 			continue
 		}
 		rawMessage := rpaDesignerIMAPMessageLiteral(messageLines)
-		messageDate, hasMessageDate := rpaDesignerEmailMessageTime(map[string]any{"raw": rawMessage})
+		messageDate, hasMessageDate := rpaDesignerIMAPInternalDate(messageLines)
+		if !hasMessageDate {
+			messageDate, hasMessageDate = rpaDesignerEmailMessageTime(map[string]any{"raw": rawMessage})
+		}
 		message := map[string]interface{}{"raw": rawMessage}
 		recipientTier, _ := rpaDesignerEmailAliasRecipientTier(message, config, account)
 		candidates = append(candidates, imapCandidate{
@@ -10018,6 +10047,8 @@ func rpaDesignerIMAPFetchLatestCode(ctx context.Context, account map[string]any,
 			return candidates[i].recipientTier < candidates[j].recipientTier
 		})
 	}
+	observedRecipients := make([]string, 0, 8)
+	observedRecipientSet := map[string]bool{}
 	for _, candidate := range candidates {
 		if hasFilterAfter && !candidate.hasTime && requireMessageTime {
 			continue
@@ -10028,6 +10059,12 @@ func rpaDesignerIMAPFetchLatestCode(ctx context.Context, account map[string]any,
 		message := map[string]interface{}{"raw": candidate.raw}
 		if body := rpaDesignerDecodeEmailBodyFromRaw(candidate.raw); body != "" {
 			message["body"] = body
+		}
+		for _, recipient := range rpaDesignerEmailMessageRecipients(message) {
+			if !observedRecipientSet[recipient] && len(observedRecipients) < 8 {
+				observedRecipientSet[recipient] = true
+				observedRecipients = append(observedRecipients, recipient)
+			}
 		}
 		if len(targetEmails) > 0 && !rpaDesignerEmailMessageMatchesTargetsWithPolicy(message, targetEmails, strictRecipientMatch) {
 			continue
@@ -10051,20 +10088,52 @@ func rpaDesignerIMAPFetchLatestCode(ctx context.Context, account map[string]any,
 		}
 	}
 	_, _ = client.command("LOGOUT")
+	if aliasEmail := rpaDesignerNormalizeEmailAddress(firstNonEmptyString(config["aliasRecipientEmail"], config["targetEmail"])); aliasEmail != "" {
+		observed := "未识别到收件人头"
+		if len(observedRecipients) > 0 {
+			observed = strings.Join(observedRecipients, ", ")
+		}
+		return "", nil, fmt.Errorf("最近 %d 封邮件未找到当前别名 %s；已识别收件人: %s", len(candidates), aliasEmail, observed)
+	}
 	return "", nil, nil
 }
 
 func rpaDesignerIMAPMessageLiteral(lines []string) string {
-	best := strings.Join(lines, "\n")
-	bestLen := len(best)
+	best := ""
+	fallback := ""
 	for _, line := range lines {
 		text := strings.TrimSpace(line)
-		if len(text) > bestLen {
-			best = text
-			bestLen = len(text)
+		if len(text) > len(fallback) {
+			fallback = text
+		}
+		candidate := rpaDesignerEmailRawMessageCandidate(text)
+		if _, err := mail.ReadMessage(strings.NewReader(candidate)); err == nil && len(candidate) > len(best) {
+			best = candidate
 		}
 	}
+	if best == "" {
+		if fallback != "" {
+			return rpaDesignerEmailRawMessageCandidate(fallback)
+		}
+		return strings.TrimSpace(strings.Join(lines, "\n"))
+	}
 	return best
+}
+
+func rpaDesignerIMAPInternalDate(lines []string) (time.Time, bool) {
+	pattern := regexp.MustCompile(`(?i)INTERNALDATE\s+"([^"]+)"`)
+	for _, line := range lines {
+		match := pattern.FindStringSubmatch(line)
+		if len(match) != 2 {
+			continue
+		}
+		for _, layout := range []string{"02-Jan-2006 15:04:05 -0700", "_2-Jan-2006 15:04:05 -0700"} {
+			if parsed, err := time.Parse(layout, strings.TrimSpace(match[1])); err == nil {
+				return parsed, true
+			}
+		}
+	}
+	return time.Time{}, false
 }
 
 func rpaDesignerOpenIMAPClient(ctx context.Context, account map[string]any) (*rpaDesignerIMAPClient, error) {
