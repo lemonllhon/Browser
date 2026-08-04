@@ -3,7 +3,7 @@ import { Button, Card, Input, Switch, Table } from '../../../../shared/component
 import type { SortOrder, TableColumn } from '../../../../shared/components/Table'
 import type { URLImportSourceMeta } from '../../utils/proxySourceMeta'
 import type { ProxyDisplayInfo } from '../../utils/proxyDisplay'
-import { ProxyCheckbox, ProxySelect } from './ProxyThemeControls'
+import { ProxyCheckbox, ProxySelect } from '../BrowserThemeControls'
 
 export type ProxyResourceView = 'proxies' | 'sources' | 'routes'
 
@@ -142,88 +142,99 @@ export function ProxyResourcePanel({
       )}
       {resourceView === 'proxies' && (
         <>
-          <div className="flex flex-wrap items-center gap-3 mb-4">
-            <Input
-              value={filterKeyword}
-              onChange={e => onFilterKeywordChange(e.target.value)}
-              placeholder="搜索名称或服务器..."
-              className="w-[220px]"
-            />
-            <ProxySelect
-              value={filterProtocol}
-              onChange={onFilterProtocolChange}
-              className="w-36 bg-[var(--color-bg-secondary)]"
-              options={protocolOptions.map(p => ({
-                value: p,
-                label: p === 'all' ? '全部协议' : p.toUpperCase(),
-              }))}
-            />
-            <ProxySelect
-              value={filterGroup}
-              onChange={onFilterGroupChange}
-              searchable
-              searchPlaceholder="搜索分组"
-              className="w-40 bg-[var(--color-bg-secondary)]"
-              options={[
-                { value: 'all', label: '全部分组' },
-                ...groups.map(g => ({ value: g, label: g })),
-              ]}
-            />
-            <ProxySelect
-              value={filterProbeMode}
-              onChange={onFilterProbeModeChange}
-              className="w-40 bg-[var(--color-bg-secondary)]"
-              options={[
-                { value: 'all', label: '全部检测方式' },
-                { value: 'direct', label: '直接检测' },
-                { value: 'chain', label: '链式检测' },
-                { value: 'auto', label: '自动前置' },
-                { value: 'front_unavailable', label: '等待前置' },
-                { value: 'config_error', label: '配置错误' },
-              ]}
-            />
-            {(filterProtocol !== 'all' || filterKeyword || filterGroup !== 'all' || filterProbeMode !== 'all') && (
-              <Button size="sm" variant="ghost" onClick={onClearFilters}>清除筛选</Button>
-            )}
-            <div className="flex shrink-0 items-center gap-2 rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-2 py-1.5">
-              <span className="text-xs text-[var(--color-text-muted)]">全局自动刷新</span>
-              <Switch
-                checked={globalAutoRefreshEnabled}
-                onChange={onGlobalAutoRefreshChange}
-              />
-              <Input
-                type="number"
-                min={10}
-                max={60}
-                value={globalRefreshIntervalM}
-                onChange={e => onGlobalRefreshIntervalChange(e.target.value)}
-                onBlur={onGlobalRefreshIntervalBlur}
-                className="w-24"
-                disabled={!globalAutoRefreshEnabled}
-              />
-              <span className="text-xs text-[var(--color-text-muted)]">分钟</span>
-              <span className="ml-1 text-xs text-[var(--color-text-muted)]">自动删除确认失效</span>
-              <Switch checked={globalAutoDeleteEnabled} onChange={onGlobalAutoDeleteChange} />
+          <div className="mb-4 space-y-2">
+            <div className="overflow-x-auto pb-1">
+              <div className="flex min-w-max items-center gap-3">
+                <Input
+                  value={filterKeyword}
+                  onChange={e => onFilterKeywordChange(e.target.value)}
+                  placeholder="搜索名称或服务器..."
+                  className="w-52 shrink-0"
+                />
+                <ProxySelect
+                  value={filterProtocol}
+                  onChange={onFilterProtocolChange}
+                  surface="muted"
+                  className="w-32 shrink-0"
+                  options={protocolOptions.map(p => ({
+                    value: p,
+                    label: p === 'all' ? '全部协议' : p.toUpperCase(),
+                  }))}
+                />
+                <ProxySelect
+                  value={filterGroup}
+                  onChange={onFilterGroupChange}
+                  searchable
+                  surface="muted"
+                  searchPlaceholder="搜索分组"
+                  className="w-36 shrink-0"
+                  options={[
+                    { value: 'all', label: '全部分组' },
+                    ...groups.map(g => ({ value: g, label: g })),
+                  ]}
+                />
+                <ProxySelect
+                  value={filterProbeMode}
+                  onChange={onFilterProbeModeChange}
+                  surface="muted"
+                  className="w-36 shrink-0"
+                  options={[
+                    { value: 'all', label: '全部检测方式' },
+                    { value: 'direct', label: '直接检测' },
+                    { value: 'chain', label: '链式检测' },
+                    { value: 'auto', label: '自动前置' },
+                    { value: 'front_unavailable', label: '等待前置' },
+                    { value: 'config_error', label: '配置错误' },
+                  ]}
+                />
+                {(filterProtocol !== 'all' || filterKeyword || filterGroup !== 'all' || filterProbeMode !== 'all') && (
+                  <Button size="sm" variant="ghost" className="shrink-0" onClick={onClearFilters}>清除筛选</Button>
+                )}
+                <div className="flex h-9 shrink-0 items-center gap-2 rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-2.5 shadow-[var(--shadow-sm)]">
+                  <span className="text-xs text-[var(--color-text-muted)]">全局自动刷新</span>
+                  <Switch
+                    checked={globalAutoRefreshEnabled}
+                    onChange={onGlobalAutoRefreshChange}
+                  />
+                  <Input
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    value={globalRefreshIntervalM}
+                    onChange={e => onGlobalRefreshIntervalChange(e.target.value)}
+                    onBlur={onGlobalRefreshIntervalBlur}
+                    className="h-7 w-16 bg-[var(--color-bg-surface)] text-center"
+                    disabled={!globalAutoRefreshEnabled}
+                    aria-label="全局自动刷新间隔分钟"
+                  />
+                  <span className="text-xs text-[var(--color-text-muted)]">分钟</span>
+                  <span className="ml-1 text-xs text-[var(--color-text-muted)]">自动删除确认失效</span>
+                  <Switch checked={globalAutoDeleteEnabled} onChange={onGlobalAutoDeleteChange} />
+                </div>
+              </div>
             </div>
-            <div className="flex-1" />
-            {proxies.length > 0 && (
-              <ProxyCheckbox
-                checked={allFilteredSelected}
-                indeterminate={someFilteredSelected && !allFilteredSelected}
-                onChange={onToggleAll}
-                ariaLabel="选择当前筛选的全部代理节点"
-                label="全选"
-                className="gap-1.5 select-none text-sm text-[var(--color-text-muted)]"
-              />
-            )}
-            {selectedCount > 0 && (
-              <div className="flex items-center gap-2">
-                <Button size="sm" variant="secondary" onClick={onBatchSetProbePolicy}>
-                  设置检测路径 ({selectedCount})
-                </Button>
-                <Button size="sm" variant="danger" onClick={onBatchDelete}>
-                  删除所选 ({selectedCount})
-                </Button>
+            {(proxies.length > 0 || selectedCount > 0) && (
+              <div className="flex min-h-8 flex-wrap items-center justify-end gap-2">
+                {proxies.length > 0 && (
+                  <ProxyCheckbox
+                    checked={allFilteredSelected}
+                    indeterminate={someFilteredSelected && !allFilteredSelected}
+                    onChange={onToggleAll}
+                    ariaLabel="选择当前筛选的全部代理节点"
+                    label="全选"
+                    className="gap-1.5 select-none text-sm text-[var(--color-text-muted)]"
+                  />
+                )}
+                {selectedCount > 0 && (
+                  <>
+                    <Button size="sm" variant="secondary" onClick={onBatchSetProbePolicy}>
+                      设置检测路径 ({selectedCount})
+                    </Button>
+                    <Button size="sm" variant="danger" onClick={onBatchDelete}>
+                      删除所选 ({selectedCount})
+                    </Button>
+                  </>
+                )}
               </div>
             )}
           </div>

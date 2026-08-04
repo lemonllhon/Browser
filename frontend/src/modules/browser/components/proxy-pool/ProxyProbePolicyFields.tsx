@@ -2,7 +2,8 @@ import { useMemo } from 'react'
 import { FormItem } from '../../../../shared/components'
 import type { BrowserProxy, BrowserProxyProbePolicy, ProxyIPHealthResult } from '../../types'
 import { proxyHealthCountryCode, resolveProxyIPHealth } from '../../utils/proxyDisplay'
-import { ProxyMultiSelect, ProxySelect } from './ProxyThemeControls'
+import { ProxyMultiSelect, ProxySelect } from '../BrowserThemeControls'
+import type { ProxySelectOption } from '../BrowserThemeControls'
 
 interface ProxyProbePolicyFieldsProps {
   label?: string
@@ -95,16 +96,23 @@ export function ProxyProbePolicyFields({
   }, [candidates, ipHealthResults])
   const selectedLocation = (policy.frontCountry || '').trim()
   const selectedLocationHealthy = !selectedLocation || healthyLocationOptions.some(option => option.value.toLocaleLowerCase() === selectedLocation.toLocaleLowerCase())
-  const locationSelectOptions = [
+  const locationSelectOptions: ProxySelectOption[] = [
     {
       value: '',
       label: healthyLocationOptions.length > 0 ? '请选择健康前置国家/地区' : '暂无健康前置国家/地区',
       disabled: healthyLocationOptions.length > 0,
     },
-    ...(!selectedLocationHealthy ? [{ value: selectedLocation, label: `${selectedLocation}（当前无健康候选，请更换）` }] : []),
+    ...(!selectedLocationHealthy ? [{
+      value: selectedLocation,
+      label: selectedLocation,
+      meta: '当前无健康候选',
+      metaTone: 'error' as const,
+    }] : []),
     ...healthyLocationOptions.map(option => ({
       value: option.value,
-      label: `${option.kind === 'country' ? '国家' : '地区'} · ${option.label} · ${option.healthyCount} 个健康前置`,
+      label: `${option.kind === 'country' ? '国家' : '地区'} · ${option.label}`,
+      meta: `${option.healthyCount} 个健康前置`,
+      metaTone: 'success' as const,
     })),
   ]
   return (
@@ -138,12 +146,20 @@ export function ProxyProbePolicyFields({
               <ProxyMultiSelect
                 value={policy.frontProxyIds || []}
                 onChange={frontProxyIds => onChange({ ...policy, frontProxyIds, allowAutoFallback: true })}
-                options={candidates.filter(item => item.proxyConfig !== 'direct://').map(item => ({
-                  value: item.proxyId,
-                  label: item.proxyName,
-                  title: item.proxyName,
-                  keywords: `${item.proxyId} ${item.proxyConfig}`,
-                }))}
+                options={candidates.filter(item => item.proxyConfig !== 'direct://').map(item => {
+                  const latestResult = Object.prototype.hasOwnProperty.call(ipHealthResults, item.proxyId)
+                    ? ipHealthResults[item.proxyId]
+                    : undefined
+                  const health = resolveProxyIPHealth(item, latestResult)
+                  return {
+                    value: item.proxyId,
+                    label: item.proxyName,
+                    title: item.proxyName,
+                    keywords: `${item.proxyId} ${item.proxyConfig}`,
+                    meta: health?.ok ? '健康' : health ? '检测失败' : '未检查',
+                    metaTone: health?.ok ? 'success' as const : health ? 'error' as const : 'warning' as const,
+                  }
+                })}
                 placeholder="输入名称、服务器或节点 ID 搜索"
                 emptyText="暂无匹配的可用前置节点"
               />

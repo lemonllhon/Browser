@@ -56,7 +56,7 @@ export function BrowserListSettingsModal({
             </div>
           </div>
           <Card padding="none">
-            <Table columns={coreColumns} data={cores} rowKey="coreId" />
+            <Table columns={coreColumns} data={cores} rowKey="coreId" tableLayout="fixed" autoMinWidth />
           </Card>
         </div>
 

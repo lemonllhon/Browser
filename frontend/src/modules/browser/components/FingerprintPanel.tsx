@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ChevronDown, ChevronUp, RefreshCw, Wand2 } from 'lucide-react'
-import { Alert, ConfirmModal, FormItem, Input, Select, Textarea } from '../../../shared/components'
+import { Alert, ConfirmModal, FormItem, Input, Textarea } from '../../../shared/components'
 import {
   type FingerprintConfig,
   FINGERPRINT_PRESETS,
@@ -11,6 +11,7 @@ import {
   serialize,
 } from '../utils/fingerprintSerializer'
 import { REGION_PRESETS, findRegionPresetByLocale, regionTimezones } from '../config/regionPresets'
+import { BrowserSelect } from './BrowserThemeControls'
 
 interface FingerprintPanelProps {
   value: string[]
@@ -584,10 +585,13 @@ export function FingerprintPanel({ value, onChange }: FingerprintPanelProps) {
       <div className="flex items-center gap-3 p-3 rounded-lg bg-[var(--color-bg-hover)] border border-[var(--color-border)]">
         <Wand2 className="w-4 h-4 text-[var(--color-text-muted)] shrink-0" />
         <div className="flex-1 min-w-0">
-          <Select
+          <BrowserSelect
             value=""
-            onChange={e => handlePresetChange(e.target.value)}
+            onChange={handlePresetChange}
             options={PRESET_OPTIONS}
+            searchable
+            searchPlaceholder="搜索指纹预设"
+            ariaLabel="选择指纹预设"
           />
         </div>
         <span className="text-xs text-[var(--color-text-muted)] shrink-0">选择后覆盖当前配置</span>
@@ -643,20 +647,20 @@ export function FingerprintPanel({ value, onChange }: FingerprintPanelProps) {
         <p className="text-xs font-medium text-[var(--color-text-muted)] mb-2 uppercase tracking-wide">基础身份</p>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <FormItem label="浏览器品牌">
-            <Select value={config.brand ?? ''} onChange={e => update({ brand: e.target.value || undefined, autoHardware: e.target.value ? false : true })} options={BRAND_OPTIONS} />
+            <BrowserSelect value={config.brand ?? ''} onChange={value => update({ brand: value || undefined, autoHardware: value ? false : true })} options={BRAND_OPTIONS} ariaLabel="选择浏览器品牌" />
           </FormItem>
           <FormItem label="操作系统">
-            <Select value={config.platform ?? ''} onChange={e => update({ platform: e.target.value || undefined, autoHardware: e.target.value ? false : true })} options={PLATFORM_OPTIONS} />
+            <BrowserSelect value={config.platform ?? ''} onChange={value => update({ platform: value || undefined, autoHardware: value ? false : true })} options={PLATFORM_OPTIONS} ariaLabel="选择操作系统" />
           </FormItem>
           <FormItem label="语言">
-            <Select value={config.lang ?? ''} onChange={e => update({ region: undefined, lang: e.target.value || undefined })} options={ALL_LANG_OPTIONS} />
+            <BrowserSelect value={config.lang ?? ''} onChange={value => update({ region: undefined, lang: value || undefined })} options={ALL_LANG_OPTIONS} searchable searchPlaceholder="搜索语言" ariaLabel="选择语言" />
           </FormItem>
           <FormItem label="时区">
-            <Select value={config.timezone ?? ''} onChange={e => update({ region: undefined, timezone: e.target.value || undefined })} options={ALL_TIMEZONE_OPTIONS.map(opt =>
+            <BrowserSelect value={config.timezone ?? ''} onChange={value => update({ region: undefined, timezone: value || undefined })} options={ALL_TIMEZONE_OPTIONS.map(opt =>
               opt.value === 'system'
                 ? { ...opt, label: `跟随系统时区 (当前: ${getSystemTimezone()})` }
                 : opt
-            )} />
+            )} searchable searchPlaceholder="搜索时区" ariaLabel="选择时区" />
           </FormItem>
         </div>
       </div>
@@ -666,7 +670,7 @@ export function FingerprintPanel({ value, onChange }: FingerprintPanelProps) {
         <p className="text-xs font-medium text-[var(--color-text-muted)] mb-2 uppercase tracking-wide">严格画像参数</p>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <FormItem label="虚拟架构" hint="auto、x64 或 arm64">
-            <Select value={config.architecture ?? ''} onChange={e => update({ architecture: e.target.value || undefined, autoHardware: false })} options={ARCHITECTURE_OPTIONS} />
+            <BrowserSelect value={config.architecture ?? ''} onChange={value => update({ architecture: value || undefined, autoHardware: false })} options={ARCHITECTURE_OPTIONS} ariaLabel="选择虚拟架构" />
           </FormItem>
           <FormItem label="系统版本画像 ID" hint="留空或 auto 由种子稳定选择">
             <Input value={config.platformVersion ?? ''} onChange={e => update({ platformVersion: e.target.value.trim() || undefined, autoHardware: false })} placeholder="auto 或版本画像 ID" />
@@ -678,7 +682,7 @@ export function FingerprintPanel({ value, onChange }: FingerprintPanelProps) {
             <Input value={config.fontDir ?? ''} onChange={e => update({ fontDir: e.target.value.trim() || undefined, autoHardware: false })} placeholder="D:\\TraceBrowser\\fonts\\windows" />
           </FormItem>
           <FormItem label="虚拟字体模式" hint="严格画像最终固定为 strict">
-            <Select value={config.fontMode ?? ''} onChange={e => update({ fontMode: e.target.value || undefined, autoHardware: false })} options={FONT_MODE_OPTIONS} />
+            <BrowserSelect value={config.fontMode ?? ''} onChange={value => update({ fontMode: value || undefined, autoHardware: false })} options={FONT_MODE_OPTIONS} ariaLabel="选择虚拟字体模式" />
           </FormItem>
         </div>
       </div>
@@ -688,10 +692,13 @@ export function FingerprintPanel({ value, onChange }: FingerprintPanelProps) {
         <p className="text-xs font-medium text-[var(--color-text-muted)] mb-2 uppercase tracking-wide">屏幕与硬件</p>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <FormItem label="分辨率">
-            <Select
+            <BrowserSelect
               value={config.resolution ?? ''}
-              onChange={e => update({ resolution: e.target.value || undefined, customResolution: undefined, autoHardware: e.target.value ? false : true })}
+              onChange={value => update({ resolution: value || undefined, customResolution: undefined, autoHardware: value ? false : true })}
               options={RESOLUTION_OPTIONS}
+              searchable
+              searchPlaceholder="搜索分辨率"
+              ariaLabel="选择分辨率"
             />
           </FormItem>
           {config.resolution === 'custom' && (
@@ -700,16 +707,16 @@ export function FingerprintPanel({ value, onChange }: FingerprintPanelProps) {
             </FormItem>
           )}
           <FormItem label="色深">
-            <Select value={config.colorDepth ?? ''} onChange={e => update({ colorDepth: e.target.value || undefined, autoHardware: e.target.value ? false : true })} options={COLOR_DEPTH_OPTIONS} />
+            <BrowserSelect value={config.colorDepth ?? ''} onChange={value => update({ colorDepth: value || undefined, autoHardware: value ? false : true })} options={COLOR_DEPTH_OPTIONS} ariaLabel="选择色深" />
           </FormItem>
           <FormItem label="CPU 核心数">
-            <Select value={config.hardwareConcurrency ?? ''} onChange={e => update({ hardwareConcurrency: e.target.value || undefined, autoHardware: e.target.value ? false : true })} options={HARDWARE_CONCURRENCY_OPTIONS} />
+            <BrowserSelect value={config.hardwareConcurrency ?? ''} onChange={value => update({ hardwareConcurrency: value || undefined, autoHardware: value ? false : true })} options={HARDWARE_CONCURRENCY_OPTIONS} ariaLabel="选择 CPU 核心数" />
           </FormItem>
           <FormItem label="设备内存">
-            <Select value={config.deviceMemory ?? ''} onChange={e => update({ deviceMemory: e.target.value || undefined, autoHardware: e.target.value ? false : true })} options={DEVICE_MEMORY_OPTIONS} />
+            <BrowserSelect value={config.deviceMemory ?? ''} onChange={value => update({ deviceMemory: value || undefined, autoHardware: value ? false : true })} options={DEVICE_MEMORY_OPTIONS} ariaLabel="选择设备内存" />
           </FormItem>
           <FormItem label="触摸点数">
-            <Select value={config.touchPoints ?? ''} onChange={e => update({ touchPoints: e.target.value || undefined, autoHardware: e.target.value ? false : true })} options={TOUCH_POINTS_OPTIONS} />
+            <BrowserSelect value={config.touchPoints ?? ''} onChange={value => update({ touchPoints: value || undefined, autoHardware: value ? false : true })} options={TOUCH_POINTS_OPTIONS} ariaLabel="选择触摸点数" />
           </FormItem>
         </div>
       </div>
@@ -719,14 +726,17 @@ export function FingerprintPanel({ value, onChange }: FingerprintPanelProps) {
         <p className="text-xs font-medium text-[var(--color-text-muted)] mb-2 uppercase tracking-wide">渲染指纹</p>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <FormItem label="WebGL 供应商">
-            <Select
+            <BrowserSelect
               value={config.webglVendor ?? ''}
-              onChange={e => {
-                const vendor = e.target.value || undefined
+              onChange={value => {
+                const vendor = value || undefined
                 const renderer = vendor ? randomRendererForVendor(vendor) : undefined
                 update({ webglVendor: vendor, webglRenderer: renderer, autoHardware: vendor ? false : true })
               }}
               options={WEBGL_VENDOR_OPTIONS}
+              searchable
+              searchPlaceholder="搜索 WebGL 供应商"
+              ariaLabel="选择 WebGL 供应商"
             />
           </FormItem>
           <FormItem label="WebGL 渲染器">
@@ -737,33 +747,38 @@ export function FingerprintPanel({ value, onChange }: FingerprintPanelProps) {
                 placeholder="自定义渲染器名称"
               />
             ) : (
-              <Select
+              <BrowserSelect
                 value={config.webglRenderer ?? ''}
-                onChange={e => {
-                  if (e.target.value === 'custom') {
+                onChange={value => {
+                  if (value === 'custom') {
                     setCustomRenderer('')
                     update({ webglRenderer: undefined })
                   } else {
-                    update({ webglRenderer: e.target.value || undefined })
+                    update({ webglRenderer: value || undefined })
                   }
                 }}
                 options={rendererOptions}
                 disabled={!config.webglVendor}
+                searchable
+                searchPlaceholder="搜索 WebGL 渲染器"
+                ariaLabel="选择 WebGL 渲染器"
               />
             )}
           </FormItem>
           <FormItem label="Canvas 噪声">
-            <Select
+            <BrowserSelect
               value={config.canvasNoise === undefined ? '' : String(config.canvasNoise)}
-              onChange={e => { const v = e.target.value; update({ canvasNoise: v === '' ? undefined : v === 'true', autoHardware: v ? false : true }) }}
+              onChange={value => { update({ canvasNoise: value === '' ? undefined : value === 'true', autoHardware: value ? false : true }) }}
               options={BOOL_OPTIONS}
+              ariaLabel="选择 Canvas 噪声策略"
             />
           </FormItem>
           <FormItem label="Audio 噪声">
-            <Select
+            <BrowserSelect
               value={config.audioNoise === undefined ? '' : String(config.audioNoise)}
-              onChange={e => { const v = e.target.value; update({ audioNoise: v === '' ? undefined : v === 'true', autoHardware: v ? false : true }) }}
+              onChange={value => { update({ audioNoise: value === '' ? undefined : value === 'true', autoHardware: value ? false : true }) }}
               options={BOOL_OPTIONS}
+              ariaLabel="选择 Audio 噪声策略"
             />
           </FormItem>
         </div>
@@ -774,13 +789,14 @@ export function FingerprintPanel({ value, onChange }: FingerprintPanelProps) {
         <p className="text-xs font-medium text-[var(--color-text-muted)] mb-2 uppercase tracking-wide">网络与隐私</p>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <FormItem label="WebRTC 策略">
-            <Select value={config.webrtcPolicy ?? ''} onChange={e => update({ webrtcPolicy: e.target.value || undefined, autoHardware: e.target.value ? false : true })} options={WEBRTC_OPTIONS} />
+            <BrowserSelect value={config.webrtcPolicy ?? ''} onChange={value => update({ webrtcPolicy: value || undefined, autoHardware: value ? false : true })} options={WEBRTC_OPTIONS} ariaLabel="选择 WebRTC 策略" />
           </FormItem>
           <FormItem label="Do Not Track">
-            <Select
+            <BrowserSelect
               value={config.doNotTrack === undefined ? '' : String(config.doNotTrack)}
-              onChange={e => { const v = e.target.value; update({ doNotTrack: v === '' ? undefined : v === 'true', autoHardware: v ? false : true }) }}
+              onChange={value => { update({ doNotTrack: value === '' ? undefined : value === 'true', autoHardware: value ? false : true }) }}
               options={BOOL_OPTIONS}
+              ariaLabel="选择 Do Not Track 策略"
             />
           </FormItem>
           <FormItem label="媒体设备 (摄像头,麦克风,扬声器)">

@@ -27,6 +27,7 @@ import { useBrowserProfileRuntimeActions } from '../hooks/useBrowserProfileRunti
 import { InstanceBackupRestoreModal } from '../components/InstanceBackupRestoreModal'
 import { ProfileTransferShareModal } from '../components/ProfileTransferShareModal'
 import { BatchRandomFingerprintModal } from '../components/BatchRandomFingerprintModal'
+import { BrowserCheckbox } from '../components/BrowserThemeControls'
 import {
   BROWSER_LIST_BACKUP_DEMO_EVENT,
   type BackupRestoreDemoTab,
@@ -547,33 +548,29 @@ export function BrowserListPage() {
       title: (
         <div className="flex items-center justify-center gap-1">
           <span className="h-7 w-7 shrink-0" aria-hidden="true" />
-          <input
-            type="checkbox"
-            className="w-4 h-4 rounded cursor-pointer accent-[var(--color-accent)]"
+          <BrowserCheckbox
             checked={currentPageFullySelected}
-            ref={(input) => {
-              if (input) {
-                input.indeterminate = selectedCurrentPageCount > 0 && selectedCurrentPageCount < currentPageProfileIds.length
-              }
-            }}
-            onChange={(e) => {
-              if (e.target.checked) handleSelectCurrentPage()
+            indeterminate={selectedCurrentPageCount > 0 && selectedCurrentPageCount < currentPageProfileIds.length}
+            onChange={(checked) => {
+              if (checked) handleSelectCurrentPage()
               else handleDeselectCurrentPage()
             }}
+            ariaLabel="选择当前页实例"
             title="选择当前页"
           />
         </div>
       ),
       width: 76,
+      fixedWidth: true,
       align: 'center',
       render: (_, record) => (
         <div className="flex items-center justify-center gap-1">
           {renderProfileDragHandle(record)}
-          <input
-            type="checkbox"
-            className="w-4 h-4 rounded cursor-pointer accent-[var(--color-accent)]"
+          <BrowserCheckbox
             checked={selectedIds.has(record.profileId)}
             onChange={() => toggleSelect(record.profileId)}
+            stopPropagation
+            ariaLabel={`选择实例 ${record.profileName}`}
           />
         </div>
       ),
@@ -582,6 +579,7 @@ export function BrowserListPage() {
       key: 'instanceMarkerIndex',
       title: '标识',
       width: 76,
+      fixedWidth: true,
       align: 'center',
       render: (_, record) => {
         const label = instanceMarkerLabels.get(record.profileId) || formatInstanceMarkerLabel(record)
@@ -598,10 +596,12 @@ export function BrowserListPage() {
     {
       key: 'profileName',
       title: '实例名称',
+      width: 220,
+      minWidth: 200,
       sortable: true,
       render: (value, record) => (
-        <div className="flex flex-col gap-1">
-          <div className="flex items-center gap-1.5 min-w-0">
+        <div className="flex flex-col items-center gap-1 text-center">
+          <div className="flex min-w-0 items-center justify-center gap-1.5">
             <Link className="text-[var(--color-accent)] text-sm font-medium hover:underline truncate" to={`/browser/detail/${record.profileId}`}>
               {String(value ?? '')}
             </Link>
@@ -613,7 +613,7 @@ export function BrowserListPage() {
             )}
           </div>
           {record.tags && record.tags.length > 0 && (
-            <div className="flex gap-1 flex-wrap">
+            <div className="flex flex-wrap justify-center gap-1">
               {record.tags.map(tag => <Badge variant="default" key={tag}>{tag}</Badge>)}
             </div>
           )}
@@ -623,7 +623,8 @@ export function BrowserListPage() {
     {
       key: 'running',
       title: '状态',
-      width: 120,
+      width: 110,
+      fixedWidth: true,
       render: (_, record) => {
         const status = getProfileStatus(record)
         return <Badge variant={status.variant} dot className="whitespace-nowrap">{status.label}</Badge>
@@ -632,26 +633,35 @@ export function BrowserListPage() {
     {
       key: 'coreId',
       title: '核心',
+      width: 160,
+      minWidth: 140,
       render: (_, record) => {
-        return <span className="text-xs">{getProfileCoreLabel(record)}</span>
+        const label = getProfileCoreLabel(record)
+        return <span className="block truncate text-xs" title={label}>{label}</span>
       },
     },
     {
       key: 'proxyId',
       title: '代理',
+      width: 220,
+      minWidth: 180,
       render: (_, record) => {
-        return <span className="text-xs">{getProxyDisplayName(record)}</span>
+        const label = getProxyDisplayName(record)
+        return <span className="block truncate text-xs" title={label}>{label}</span>
       },
     },
     {
       key: 'launchCode',
       title: '快捷打开码',
+      width: 150,
+      fixedWidth: true,
       render: (value, record) => <LaunchCodeCell profileId={record.profileId} code={typeof value === 'string' ? value : ''} onRefresh={loadProfiles} />,
     },
     {
       key: 'keywords',
       title: '关键字',
-      width: 200,
+      width: 220,
+      minWidth: 200,
       render: (value, record) => (
         <KeywordInlineRow
           keywords={Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []}
@@ -662,13 +672,19 @@ export function BrowserListPage() {
     {
       key: 'updatedAt',
       title: '上次更新',
+      width: 160,
+      fixedWidth: true,
       sortable: true,
       render: value => formatTime(typeof value === 'string' ? value : undefined),
     },
     {
       key: 'actions',
       title: '操作',
-      align: 'right',
+      width: 420,
+      fixedWidth: true,
+      fixed: 'right',
+      align: 'center',
+      headerAlign: 'center',
       render: (_, record) => {
         const isStarting = isProfileStarting(record.profileId)
         const isStopping = isProfileStopping(record.profileId)
@@ -713,24 +729,36 @@ export function BrowserListPage() {
 
   const columns = allColumns
     .filter(column => visibleColumnKeys.includes(column.key))
-    .map(column => ({ ...column, headerAlign: 'center' as const }))
+    .map(column => ({
+      ...column,
+      align: column.align || 'center' as const,
+      headerAlign: column.headerAlign || column.align || 'center' as const,
+    }))
 
   const showKeywords = visibleColumnKeys.includes('keywords')
 
   const coreColumns: TableColumn<BrowserCore>[] = [
-    { key: 'coreName', title: '名称' },
-    { key: 'corePath', title: '路径' },
+    { key: 'coreName', title: '名称', width: 160, minWidth: 140, align: 'center', headerAlign: 'center' },
+    { key: 'corePath', title: '路径', width: 300, minWidth: 240, align: 'center', headerAlign: 'center', render: value => <span className="block truncate" title={String(value || '')}>{String(value || '')}</span> },
     {
       key: 'isDefault',
       title: '默认',
+      width: 80,
+      fixedWidth: true,
+      align: 'center',
+      headerAlign: 'center',
       render: (value) => value ? <Star className="w-4 h-4 text-yellow-500 fill-yellow-500" /> : null,
     },
     {
       key: 'actions',
       title: '操作',
-      align: 'right',
+      width: 148,
+      fixedWidth: true,
+      fixed: 'right',
+      align: 'center',
+      headerAlign: 'center',
       render: (_, record) => (
-        <div className="flex justify-end gap-1">
+        <div className="flex justify-center gap-1">
           {!record.isDefault && (
             <Button size="sm" variant="ghost" onClick={() => handleSetDefaultCore(record.coreId)} title="设为默认"><Star className="w-4 h-4" /></Button>
           )}
@@ -785,7 +813,7 @@ export function BrowserListPage() {
       />
 
       <Card padding="none">
-        <div className="overflow-auto" style={{ maxHeight: 'calc(100vh - 320px)' }}>
+        <div className={viewMode === 'table' ? 'overflow-hidden' : 'overflow-auto'} style={viewMode === 'table' ? undefined : { maxHeight: 'calc(100vh - 320px)' }}>
           {/* Replace table with Flex column of Cards */}
           {loading ? (
             <div className="py-16 flex items-center justify-center text-sm text-[var(--color-text-muted)]">加载中...</div>
@@ -796,6 +824,8 @@ export function BrowserListPage() {
               columns={columns}
               data={pagedProfiles}
               rowKey="profileId"
+              tableLayout="fixed"
+              autoMinWidth
               sortColumn={sortColumn}
               sortOrder={sortOrder}
               onSort={({ column, order }) => {
@@ -842,11 +872,11 @@ export function BrowserListPage() {
                       <div className="flex justify-between items-start gap-2">
                         <div className="flex items-center gap-2 flex-wrap">
                           {renderProfileDragHandle(record)}
-                          <input
-                            type="checkbox"
-                            className="w-4 h-4 rounded cursor-pointer accent-[var(--color-accent)] mt-0.5 shrink-0"
+                          <BrowserCheckbox
                             checked={isSelected}
                             onChange={() => toggleSelect(record.profileId)}
+                            ariaLabel={`选择实例 ${record.profileName}`}
+                            className="mt-0.5"
                           />
                           <span
                             className="inline-flex h-6 min-w-[3.25rem] items-center justify-center rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-2 font-mono text-xs font-semibold text-[var(--color-text-primary)]"

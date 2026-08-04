@@ -15,6 +15,7 @@ import {
 } from '../api'
 import type { BrowserProfile } from '../types'
 import { resolveActionErrorMessage } from '../utils/actionErrors'
+import { BrowserCheckbox } from './BrowserThemeControls'
 
 interface Props {
   open: boolean
@@ -365,19 +366,19 @@ export function ProfileTransferShareModal({
                 {stoppedProfiles.length === 0 ? (
                   <div className="py-10 text-center text-sm text-[var(--color-text-muted)]">没有已停止实例</div>
                 ) : stoppedProfiles.map(profile => (
-                  <label
+                  <BrowserCheckbox
                     key={profile.profileId}
-                    className="flex items-center gap-2 rounded px-2 py-1.5 text-sm text-[var(--color-text-primary)] hover:bg-[var(--color-bg-muted)] cursor-pointer"
-                  >
-                    <input
-                      type="checkbox"
-                      className="w-4 h-4 accent-[var(--color-accent)]"
-                      checked={selectedIds.has(profile.profileId)}
-                      onChange={() => toggleProfile(profile.profileId)}
-                    />
-                    <span className="min-w-0 flex-1 truncate">{profile.profileName || profile.profileId}</span>
-                    <span className="text-xs text-[var(--color-text-muted)] shrink-0">{profile.profileId}</span>
-                  </label>
+                    className="w-full justify-start gap-2 rounded px-2 py-1.5 text-sm text-[var(--color-text-primary)] hover:bg-[var(--color-bg-muted)] [&>span:last-child]:flex [&>span:last-child]:min-w-0 [&>span:last-child]:flex-1 [&>span:last-child]:items-center [&>span:last-child]:gap-2"
+                    checked={selectedIds.has(profile.profileId)}
+                    onChange={() => toggleProfile(profile.profileId)}
+                    ariaLabel={`选择分享实例 ${profile.profileName || profile.profileId}`}
+                    label={(
+                      <>
+                        <span className="min-w-0 flex-1 truncate">{profile.profileName || profile.profileId}</span>
+                        <span className="shrink-0 text-xs text-[var(--color-text-muted)]">{profile.profileId}</span>
+                      </>
+                    )}
+                  />
                 ))}
               </div>
             </div>
@@ -556,19 +557,19 @@ export function ProfileTransferShareModal({
                     {restoreProfiles.length > 0 && (
                       <div className="max-h-48 overflow-y-auto space-y-1 pr-1">
                         {restoreProfiles.map(profile => (
-                          <label
+                          <BrowserCheckbox
                             key={profile.profileId}
-                            className="flex items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-white/40 cursor-pointer"
-                          >
-                            <input
-                              type="checkbox"
-                              className="w-4 h-4 accent-[var(--color-accent)]"
-                              checked={restoreProfileIds.has(profile.profileId)}
-                              onChange={() => toggleRestoreProfile(profile.profileId)}
-                            />
-                            <span className="min-w-0 flex-1 truncate">{profile.profileName || profile.profileId}</span>
-                            <span className="shrink-0 text-xs opacity-75">{profile.hasCookies ? '含 Cookie' : '无 Cookie'}</span>
-                          </label>
+                            className="w-full justify-start gap-2 rounded px-2 py-1.5 text-sm hover:bg-white/40 [&>span:last-child]:flex [&>span:last-child]:min-w-0 [&>span:last-child]:flex-1 [&>span:last-child]:items-center [&>span:last-child]:gap-2"
+                            checked={restoreProfileIds.has(profile.profileId)}
+                            onChange={() => toggleRestoreProfile(profile.profileId)}
+                            ariaLabel={`选择恢复实例 ${profile.profileName || profile.profileId}`}
+                            label={(
+                              <>
+                                <span className="min-w-0 flex-1 truncate">{profile.profileName || profile.profileId}</span>
+                                <span className="shrink-0 text-xs opacity-75">{profile.hasCookies ? '含 Cookie' : '无 Cookie'}</span>
+                              </>
+                            )}
+                          />
                         ))}
                       </div>
                     )}
@@ -597,18 +598,7 @@ function SegmentButton({ active, label, onClick }: { active: boolean; label: str
 }
 
 function CheckboxRow({ checked, onChange, label, disabled = false }: { checked: boolean; onChange: (checked: boolean) => void; label: string; disabled?: boolean }) {
-  return (
-    <label className={`flex items-center gap-2 text-sm text-[var(--color-text-primary)] ${disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}>
-      <input
-        type="checkbox"
-        className="w-4 h-4 accent-[var(--color-accent)]"
-        checked={checked}
-        disabled={disabled}
-        onChange={event => onChange(event.target.checked)}
-      />
-      <span>{label}</span>
-    </label>
-  )
+  return <BrowserCheckbox checked={checked} onChange={onChange} disabled={disabled} ariaLabel={label} className="justify-start gap-2 text-sm text-[var(--color-text-primary)]" label={label} />
 }
 
 function InfoItem({ label, value }: { label: string; value: string }) {

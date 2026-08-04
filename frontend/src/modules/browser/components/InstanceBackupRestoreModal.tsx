@@ -17,6 +17,7 @@ import {
 import type { BrowserProfile } from '../types'
 import { resolveActionErrorMessage } from '../utils/actionErrors'
 import type { BackupRestoreDemoTab } from '../browserOnboardingEvents'
+import { BrowserCheckbox } from './BrowserThemeControls'
 
 type ExportScope = 'all' | 'selected' | 'filtered' | 'custom'
 
@@ -400,48 +401,27 @@ export function InstanceBackupRestoreModal({
                 </div>
                 <div className="max-h-44 overflow-y-auto space-y-1 pr-1">
                   {profiles.map(profile => (
-                    <label
+                    <BrowserCheckbox
                       key={profile.profileId}
-                      className="flex items-center gap-2 rounded px-2 py-1.5 text-sm text-[var(--color-text-primary)] hover:bg-[var(--color-bg-muted)] cursor-pointer"
-                    >
-                      <input
-                        type="checkbox"
-                        className="w-4 h-4 accent-[var(--color-accent)]"
-                        checked={customProfileIds.has(profile.profileId)}
-                        onChange={() => toggleCustomProfile(profile.profileId)}
-                      />
-                      <span className="min-w-0 flex-1 truncate">{profile.profileName || profile.profileId}</span>
-                      <span className="text-xs text-[var(--color-text-muted)] shrink-0">{profile.running ? '运行中' : '已停止'}</span>
-                    </label>
+                      className="w-full justify-start gap-2 rounded px-2 py-1.5 text-sm text-[var(--color-text-primary)] hover:bg-[var(--color-bg-muted)] [&>span:last-child]:flex [&>span:last-child]:min-w-0 [&>span:last-child]:flex-1 [&>span:last-child]:items-center [&>span:last-child]:gap-2"
+                      checked={customProfileIds.has(profile.profileId)}
+                      onChange={() => toggleCustomProfile(profile.profileId)}
+                      ariaLabel={`选择实例 ${profile.profileName || profile.profileId}`}
+                      label={(
+                        <>
+                          <span className="min-w-0 flex-1 truncate">{profile.profileName || profile.profileId}</span>
+                          <span className="shrink-0 text-xs text-[var(--color-text-muted)]">{profile.running ? '运行中' : '已停止'}</span>
+                        </>
+                      )}
+                    />
                   ))}
                 </div>
               </div>
             )}
 
             <div className="space-y-2">
-              <label className="flex items-center gap-2 text-sm text-[var(--color-text-primary)]">
-                <input
-                  type="checkbox"
-                  className="w-4 h-4 accent-[var(--color-accent)]"
-                  checked={includeCookies}
-                  onChange={event => {
-                    setIncludeCookies(event.target.checked)
-                  }}
-                />
-                包含非无痕持久 Cookie
-              </label>
-              <label className="flex items-center gap-2 text-sm text-[var(--color-text-primary)]">
-                <input
-                  type="checkbox"
-                  className="w-4 h-4 accent-[var(--color-accent)]"
-                  checked={includePlainCookies}
-                  onChange={event => {
-                    setIncludePlainCookies(event.target.checked)
-                  }}
-                  disabled={!includeCookies}
-                />
-                运行中实例额外导出明文 Cookie 快照
-              </label>
+              <BrowserCheckbox checked={includeCookies} onChange={setIncludeCookies} ariaLabel="包含非无痕持久 Cookie" className="justify-start gap-2 text-sm text-[var(--color-text-primary)]" label="包含非无痕持久 Cookie" />
+              <BrowserCheckbox checked={includePlainCookies} onChange={setIncludePlainCookies} disabled={!includeCookies} ariaLabel="运行中实例额外导出明文 Cookie 快照" className="justify-start gap-2 text-sm text-[var(--color-text-primary)]" label="运行中实例额外导出明文 Cookie 快照" />
             </div>
 
             <div className="rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-3 py-2 text-sm text-[var(--color-text-secondary)]">
@@ -540,15 +520,7 @@ export function InstanceBackupRestoreModal({
                   <SummaryItem label="创建时间" value={formatSummaryTime(preview.summary.createdAt || preview.createdAt)} />
                   <SummaryItem label="来源系统" value={preview.summary.sourceOs || '-'} />
                 </div>
-                <label className="flex items-center gap-2 text-sm text-[var(--color-text-primary)]">
-                  <input
-                    type="checkbox"
-                    className="w-4 h-4 accent-[var(--color-accent)]"
-                    checked={restoreCookies}
-                    onChange={event => setRestoreCookies(event.target.checked)}
-                  />
-                  恢复非无痕持久 Cookie
-                </label>
+                <BrowserCheckbox checked={restoreCookies} onChange={setRestoreCookies} ariaLabel="恢复非无痕持久 Cookie" className="justify-start gap-2 text-sm text-[var(--color-text-primary)]" label="恢复非无痕持久 Cookie" />
                 {restoreProfiles.length > 0 && (
                   <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
@@ -570,24 +542,22 @@ export function InstanceBackupRestoreModal({
                     </div>
                     <div className="max-h-48 overflow-y-auto rounded border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] divide-y divide-[var(--color-border-muted)]">
                       {restoreProfiles.map(profile => (
-                        <label
+                        <BrowserCheckbox
                           key={profile.profileId}
-                          className="flex items-center gap-2 px-3 py-2 text-sm text-[var(--color-text-primary)] hover:bg-[var(--color-bg-muted)] cursor-pointer"
-                        >
-                          <input
-                            type="checkbox"
-                            className="w-4 h-4 accent-[var(--color-accent)]"
-                            checked={restoreProfileIds.has(profile.profileId)}
-                            onChange={() => toggleRestoreProfile(profile.profileId)}
-                          />
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate">{profile.profileName || profile.profileId}</span>
-                            <span className="block text-xs text-[var(--color-text-muted)] truncate">{profile.userDataDir || profile.profileId}</span>
-                          </span>
-                          <span className="text-xs text-[var(--color-text-muted)] shrink-0">
-                            {profile.hasCookies ? `Cookie ${profile.cookieFileCount}` : '无 Cookie'}
-                          </span>
-                        </label>
+                          className="w-full justify-start gap-2 px-3 py-2 text-sm text-[var(--color-text-primary)] hover:bg-[var(--color-bg-muted)] [&>span:last-child]:flex [&>span:last-child]:min-w-0 [&>span:last-child]:flex-1 [&>span:last-child]:items-center [&>span:last-child]:gap-2"
+                          checked={restoreProfileIds.has(profile.profileId)}
+                          onChange={() => toggleRestoreProfile(profile.profileId)}
+                          ariaLabel={`选择恢复实例 ${profile.profileName || profile.profileId}`}
+                          label={(
+                            <>
+                              <span className="min-w-0 flex-1 text-left">
+                                <span className="block truncate">{profile.profileName || profile.profileId}</span>
+                                <span className="block truncate text-xs text-[var(--color-text-muted)]">{profile.userDataDir || profile.profileId}</span>
+                              </span>
+                              <span className="shrink-0 text-xs text-[var(--color-text-muted)]">{profile.hasCookies ? `Cookie ${profile.cookieFileCount}` : '无 Cookie'}</span>
+                            </>
+                          )}
+                        />
                       ))}
                     </div>
                   </div>

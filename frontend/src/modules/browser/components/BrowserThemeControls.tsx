@@ -8,6 +8,8 @@ export interface ProxySelectOption {
   title?: string
   keywords?: string
   disabled?: boolean
+  meta?: string
+  metaTone?: 'success' | 'warning' | 'error' | 'info' | 'muted'
 }
 
 interface ProxySelectProps {
@@ -20,8 +22,40 @@ interface ProxySelectProps {
   searchable?: boolean
   disabled?: boolean
   error?: boolean
+  surface?: 'default' | 'muted'
   className?: string
   ariaLabel?: string
+}
+
+function optionMetaToneClass(tone: ProxySelectOption['metaTone']): string {
+  switch (tone) {
+    case 'success': return 'text-[var(--color-success)]'
+    case 'warning': return 'text-[var(--color-warning)]'
+    case 'error': return 'text-[var(--color-error)]'
+    case 'info': return 'text-[var(--color-info)]'
+    default: return 'text-[var(--color-text-muted)]'
+  }
+}
+
+function ProxySelectOptionContent({ option, selected }: { option: ProxySelectOption; selected: boolean }) {
+  return (
+    <>
+      <span className="min-w-0 flex-1 truncate">{option.label}</span>
+      <span className="flex shrink-0 items-center justify-end gap-2">
+        {option.meta && (
+          <span className={`min-w-[7rem] text-right text-[11px] font-medium ${optionMetaToneClass(option.metaTone)}`}>
+            {option.meta}
+          </span>
+        )}
+        {selected && (
+          <span className="inline-flex items-center gap-1 rounded-md bg-[var(--color-accent-muted)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--color-accent)]">
+            <Check className="h-3.5 w-3.5" aria-hidden="true" />
+            已选
+          </span>
+        )}
+      </span>
+    </>
+  )
 }
 
 function optionMatches(option: ProxySelectOption, query: string): boolean {
@@ -54,6 +88,7 @@ export function ProxySelect({
   searchable = false,
   disabled = false,
   error = false,
+  surface = 'default',
   className = '',
   ariaLabel,
 }: ProxySelectProps) {
@@ -134,11 +169,12 @@ export function ProxySelect({
   const borderClass = error
     ? 'border-[var(--color-error)] focus-within:border-[var(--color-error)] focus-within:ring-[var(--color-error)]/20'
     : 'border-[var(--color-border-default)] focus-within:border-[var(--color-border-strong)] focus-within:ring-[var(--color-border-strong)]/20'
+  const surfaceClass = surface === 'muted' ? 'bg-[var(--color-bg-secondary)]' : 'bg-[var(--color-bg-surface)]'
 
   return (
     <div ref={rootRef} className={`relative min-w-0 ${className}`}>
       <div
-        className={`flex h-9 w-full items-center gap-2 rounded-lg border bg-[var(--color-bg-surface)] px-3 text-sm text-[var(--color-text-primary)] shadow-[var(--shadow-sm)] transition-colors focus-within:ring-2 ${borderClass} ${disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:border-[var(--color-border-strong)]'}`}
+        className={`flex h-9 w-full items-center gap-2 rounded-lg border px-3 text-sm text-[var(--color-text-primary)] shadow-[var(--shadow-sm)] transition-colors focus-within:ring-2 ${surfaceClass} ${borderClass} ${disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:border-[var(--color-border-strong)]'}`}
         role="combobox"
         aria-expanded={open}
         aria-controls={listboxId}
@@ -150,20 +186,25 @@ export function ProxySelect({
       >
         {searchable && open && <Search className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]" aria-hidden="true" />}
         {searchable ? (
-          <input
-            ref={inputRef}
-            value={open ? query : (selectedOption?.label || (value ? value : ''))}
-            onChange={event => { setQuery(event.target.value); setOpen(true) }}
-            onFocus={openList}
-            placeholder={open ? searchPlaceholder : placeholder}
-            disabled={disabled}
-            className="min-w-0 flex-1 appearance-none border-0 bg-transparent p-0 text-sm text-[var(--color-text-primary)] outline-none ring-0 placeholder:text-[var(--color-text-muted)] focus:outline-none focus:ring-0"
-          />
+          <>
+            <input
+              ref={inputRef}
+              value={open ? query : (selectedOption?.label || (value ? value : ''))}
+              onChange={event => { setQuery(event.target.value); setOpen(true) }}
+              onFocus={openList}
+              placeholder={open ? searchPlaceholder : placeholder}
+              disabled={disabled}
+              className="min-w-0 flex-1 appearance-none border-0 bg-transparent p-0 text-sm text-[var(--color-text-primary)] outline-none ring-0 placeholder:text-[var(--color-text-muted)] focus:outline-none focus:ring-0 focus-visible:!outline-none"
+            />
+            {!open && selectedOption?.meta && (
+              <span className={`shrink-0 text-[11px] font-medium ${optionMetaToneClass(selectedOption.metaTone)}`}>{selectedOption.meta}</span>
+            )}
+          </>
         ) : (
           <button
             type="button"
             disabled={disabled}
-            className="min-w-0 flex-1 truncate border-0 bg-transparent p-0 text-left text-sm text-[var(--color-text-primary)] outline-none disabled:cursor-not-allowed"
+            className="min-w-0 flex-1 truncate border-0 bg-transparent p-0 text-left text-sm text-[var(--color-text-primary)] outline-none focus-visible:!outline-none disabled:cursor-not-allowed"
             onClick={event => { event.stopPropagation(); open ? closeList() : openList() }}
           >
             <span className={selectedOption || value ? '' : 'text-[var(--color-text-muted)]'} title={selectedOption?.title || selectedOption?.label || value}>
@@ -193,12 +234,11 @@ export function ProxySelect({
                 aria-selected={option.value === value}
                 disabled={option.disabled}
                 title={option.title || option.label}
-                className={`flex w-full items-center justify-between gap-3 rounded-md border-0 px-2.5 py-2 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${index === activeIndex ? 'bg-[var(--color-bg-muted)] text-[var(--color-text-primary)]' : 'bg-transparent text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)] hover:text-[var(--color-text-primary)]'} disabled:cursor-not-allowed disabled:opacity-45`}
+                className={`flex w-full items-center gap-3 rounded-md border-0 px-2.5 py-2 text-left text-sm transition-colors focus-visible:!outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${option.value === value ? 'bg-[var(--color-accent-muted)] text-[var(--color-text-primary)]' : index === activeIndex ? 'bg-[var(--color-bg-muted)] text-[var(--color-text-primary)]' : 'bg-transparent text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)] hover:text-[var(--color-text-primary)]'} disabled:cursor-not-allowed disabled:opacity-45`}
                 onMouseEnter={() => { if (!option.disabled) setActiveIndex(index) }}
                 onClick={() => selectOption(option)}
               >
-                <span className="min-w-0 truncate">{option.label}</span>
-                {option.value === value && <Check className="h-4 w-4 shrink-0 text-[var(--color-accent)]" aria-hidden="true" />}
+                <ProxySelectOptionContent option={option} selected={option.value === value} />
               </button>
             ))}
             {visibleOptions.length === 0 && <p className="px-2.5 py-3 text-xs text-[var(--color-text-muted)]">{emptyText}</p>}
@@ -292,7 +332,7 @@ export function ProxyEditableSelect({
           }}
           placeholder={placeholder}
           disabled={disabled}
-          className="min-w-0 flex-1 appearance-none border-0 bg-transparent p-0 text-sm text-[var(--color-text-primary)] outline-none ring-0 placeholder:text-[var(--color-text-muted)] focus:outline-none focus:ring-0 disabled:cursor-not-allowed"
+          className="min-w-0 flex-1 appearance-none border-0 bg-transparent p-0 text-sm text-[var(--color-text-primary)] outline-none ring-0 placeholder:text-[var(--color-text-muted)] focus:outline-none focus:ring-0 focus-visible:!outline-none disabled:cursor-not-allowed"
         />
         <button
           type="button"
@@ -316,7 +356,7 @@ export function ProxyEditableSelect({
                 aria-selected={option.value === value}
                 disabled={option.disabled}
                 title={option.title || option.label}
-                className={`flex w-full items-center justify-between gap-3 rounded-md border-0 px-2.5 py-2 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${index === activeIndex ? 'bg-[var(--color-bg-muted)] text-[var(--color-text-primary)]' : 'bg-transparent text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)] hover:text-[var(--color-text-primary)]'} disabled:cursor-not-allowed disabled:opacity-45`}
+                className={`flex w-full items-center justify-between gap-3 rounded-md border-0 px-2.5 py-2 text-left text-sm transition-colors focus-visible:!outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${index === activeIndex ? 'bg-[var(--color-bg-muted)] text-[var(--color-text-primary)]' : 'bg-transparent text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)] hover:text-[var(--color-text-primary)]'} disabled:cursor-not-allowed disabled:opacity-45`}
                 onMouseEnter={() => { if (!option.disabled) setActiveIndex(index) }}
                 onClick={() => chooseOption(option)}
               >
@@ -364,8 +404,8 @@ export function ProxyMultiSelect({
   const selectedValues = useMemo(() => Array.from(new Set(value.filter(Boolean))), [value])
   const selectedKeys = useMemo(() => new Set(selectedValues), [selectedValues])
   const visibleOptions = useMemo(
-    () => options.filter(option => !selectedKeys.has(option.value) && optionMatches(option, query)),
-    [options, query, selectedKeys],
+    () => options.filter(option => optionMatches(option, query)),
+    [options, query],
   )
 
   useEffect(() => {
@@ -381,9 +421,11 @@ export function ProxyMultiSelect({
     return () => document.removeEventListener('pointerdown', handlePointerDown)
   }, [open, visibleOptions])
 
-  const addValue = (option: ProxySelectOption) => {
-    if (option.disabled || selectedKeys.has(option.value)) return
-    onChange([...selectedValues, option.value])
+  const toggleValue = (option: ProxySelectOption) => {
+    if (option.disabled) return
+    onChange(selectedKeys.has(option.value)
+      ? selectedValues.filter(item => item !== option.value)
+      : [...selectedValues, option.value])
     setQuery('')
     requestAnimationFrame(() => inputRef.current?.focus())
   }
@@ -412,7 +454,7 @@ export function ProxyMultiSelect({
                   <button
                     type="button"
                     aria-label={`移除 ${option?.label || selected}`}
-                    className="shrink-0 rounded-sm border-0 bg-transparent p-0.5 text-[var(--color-text-muted)] hover:bg-[var(--color-bg-surface)] hover:text-[var(--color-error)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-accent)]"
+                    className="shrink-0 rounded-sm border-0 bg-transparent p-0.5 text-[var(--color-text-muted)] hover:bg-[var(--color-bg-surface)] hover:text-[var(--color-error)] focus-visible:!outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-accent)]"
                     onClick={event => { event.stopPropagation(); removeValue(selected) }}
                   >
                     <X className="h-3 w-3" />
@@ -434,7 +476,7 @@ export function ProxyMultiSelect({
                 setActiveIndex(current => nextEnabledIndex(visibleOptions, current, event.key === 'ArrowDown' ? 1 : -1))
               } else if (event.key === 'Enter' && activeIndex >= 0) {
                 event.preventDefault()
-                addValue(visibleOptions[activeIndex])
+                toggleValue(visibleOptions[activeIndex])
               } else if (event.key === 'Backspace' && !query && selectedValues.length > 0) {
                 removeValue(selectedValues[selectedValues.length - 1])
               } else if (event.key === 'Escape') {
@@ -446,7 +488,7 @@ export function ProxyMultiSelect({
             }}
             placeholder={selectedValues.length === 0 ? placeholder : searchPlaceholder}
             disabled={disabled}
-            className="min-w-[140px] flex-1 appearance-none border-0 bg-transparent px-1 py-0.5 text-sm leading-6 text-[var(--color-text-primary)] outline-none ring-0 placeholder:text-[var(--color-text-muted)] focus:outline-none focus:ring-0 disabled:cursor-not-allowed"
+            className="min-w-[140px] flex-1 appearance-none border-0 bg-transparent px-1 py-0.5 text-sm leading-6 text-[var(--color-text-primary)] outline-none ring-0 placeholder:text-[var(--color-text-muted)] focus:outline-none focus:ring-0 focus-visible:!outline-none disabled:cursor-not-allowed"
           />
           <button
             type="button"
@@ -463,22 +505,24 @@ export function ProxyMultiSelect({
       {open && !disabled && (
         <div className="absolute left-0 right-0 z-[70] mt-1 overflow-hidden rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-elevated)] text-[var(--color-text-primary)] shadow-[var(--shadow-lg)]">
           <div id={listboxId} role="listbox" aria-multiselectable="true" className="max-h-60 overflow-y-auto bg-[var(--color-bg-elevated)] p-1">
-            {visibleOptions.map((option, index) => (
-              <button
-                key={`${option.value}:${index}`}
-                type="button"
-                role="option"
-                aria-selected={false}
-                disabled={option.disabled}
-                title={option.title || option.label}
-                className={`flex w-full items-center justify-between gap-3 rounded-md border-0 px-2.5 py-2 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${index === activeIndex ? 'bg-[var(--color-bg-muted)] text-[var(--color-text-primary)]' : 'bg-transparent text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)] hover:text-[var(--color-text-primary)]'} disabled:cursor-not-allowed disabled:opacity-45`}
-                onMouseEnter={() => { if (!option.disabled) setActiveIndex(index) }}
-                onClick={() => addValue(option)}
-              >
-                <span className="min-w-0 truncate">{option.label}</span>
-                <Check className="h-4 w-4 shrink-0 text-[var(--color-accent)]" aria-hidden="true" />
-              </button>
-            ))}
+            {visibleOptions.map((option, index) => {
+              const selected = selectedKeys.has(option.value)
+              return (
+                <button
+                  key={`${option.value}:${index}`}
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  disabled={option.disabled}
+                  title={option.title || option.label}
+                  className={`flex w-full items-center gap-3 rounded-md border-0 px-2.5 py-2 text-left text-sm transition-colors focus-visible:!outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${selected ? 'bg-[var(--color-accent-muted)] text-[var(--color-text-primary)]' : index === activeIndex ? 'bg-[var(--color-bg-muted)] text-[var(--color-text-primary)]' : 'bg-transparent text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)] hover:text-[var(--color-text-primary)]'} disabled:cursor-not-allowed disabled:opacity-45`}
+                  onMouseEnter={() => { if (!option.disabled) setActiveIndex(index) }}
+                  onClick={() => toggleValue(option)}
+                >
+                  <ProxySelectOptionContent option={option} selected={selected} />
+                </button>
+              )
+            })}
             {visibleOptions.length === 0 && <p className="px-2.5 py-3 text-xs text-[var(--color-text-muted)]">{emptyText}</p>}
           </div>
         </div>
@@ -512,7 +556,7 @@ export function ProxyCheckbox({
 }: ProxyCheckboxProps) {
   return (
     <label
-      className={`inline-flex shrink-0 items-center justify-center align-middle ${disabled ? 'cursor-not-allowed opacity-35' : 'cursor-pointer'} ${className}`}
+      className={`inline-flex shrink-0 items-center align-middle ${disabled ? 'cursor-not-allowed opacity-35' : 'cursor-pointer'} ${className}`}
       title={title}
       onClick={event => { if (stopPropagation) event.stopPropagation() }}
     >
@@ -532,3 +576,75 @@ export function ProxyCheckbox({
     </label>
   )
 }
+
+interface BrowserRadioProps {
+  checked: boolean
+  onChange: () => void
+  name: string
+  disabled?: boolean
+  ariaLabel: string
+  title?: string
+  className?: string
+  label?: ReactNode
+}
+
+export function BrowserRadio({
+  checked,
+  onChange,
+  name,
+  disabled = false,
+  ariaLabel,
+  title,
+  className = '',
+  label,
+}: BrowserRadioProps) {
+  return (
+    <label className={`inline-flex shrink-0 items-center gap-2 align-middle ${disabled ? 'cursor-not-allowed opacity-35' : 'cursor-pointer'} ${className}`} title={title}>
+      <input
+        type="radio"
+        name={name}
+        className="peer sr-only"
+        checked={checked}
+        disabled={disabled}
+        aria-label={ariaLabel}
+        onChange={onChange}
+      />
+      <span className={`flex h-4 w-4 items-center justify-center rounded-full border bg-[var(--color-bg-surface)] transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-[var(--color-accent)]/35 peer-focus-visible:ring-offset-1 peer-focus-visible:ring-offset-[var(--color-bg-surface)] ${checked ? 'border-[var(--color-accent)]' : 'border-[var(--color-border-strong)] hover:border-[var(--color-accent)]'}`} aria-hidden="true">
+        <span className={`h-2 w-2 rounded-full bg-[var(--color-accent)] transition-transform ${checked ? 'scale-100' : 'scale-0'}`} />
+      </span>
+      {label && <span>{label}</span>}
+    </label>
+  )
+}
+
+interface BrowserColorPickerProps {
+  value: string
+  onChange: (value: string) => void
+  ariaLabel: string
+  disabled?: boolean
+  className?: string
+}
+
+export function BrowserColorPicker({ value, onChange, ariaLabel, disabled = false, className = '' }: BrowserColorPickerProps) {
+  return (
+    <label className={`relative inline-flex h-9 w-12 shrink-0 overflow-hidden rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-1 shadow-[var(--shadow-sm)] transition-colors focus-within:border-[var(--color-border-strong)] focus-within:ring-2 focus-within:ring-[var(--color-border-strong)]/20 ${disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:border-[var(--color-border-strong)]'} ${className}`}>
+      <input
+        type="color"
+        value={value}
+        onChange={event => onChange(event.target.value)}
+        disabled={disabled}
+        aria-label={ariaLabel}
+        className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
+      />
+      <span className="h-full w-full rounded border border-black/10" style={{ backgroundColor: value }} aria-hidden="true" />
+    </label>
+  )
+}
+
+export {
+  ProxyCheckbox as BrowserCheckbox,
+  ProxyEditableSelect as BrowserEditableSelect,
+  ProxyMultiSelect as BrowserMultiSelect,
+  ProxySelect as BrowserSelect,
+}
+export type { ProxySelectOption as BrowserSelectOption }

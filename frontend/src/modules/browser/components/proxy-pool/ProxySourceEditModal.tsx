@@ -2,7 +2,7 @@ import { Button, FormItem, Input, Modal, Textarea } from '../../../../shared/com
 import type { BrowserProxy, BrowserProxyProbePolicy, ProxyIPHealthResult } from '../../types'
 import type { ProtoBrowserProxySourceQuarantine } from '../../../../shared/ipc/proxy'
 import { ProxyProbePolicyFields } from './ProxyProbePolicyFields'
-import { ProxyEditableSelect } from './ProxyThemeControls'
+import { ProxyEditableSelect } from '../BrowserThemeControls'
 
 export interface ProxySourceEditForm {
   sourceUrl: string

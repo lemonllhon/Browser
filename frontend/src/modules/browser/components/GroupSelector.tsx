@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
-import { Select } from '../../../shared/components'
 import type { BrowserGroup } from '../types'
+import { BrowserSelect } from './BrowserThemeControls'
 
 interface GroupSelectorProps {
   groups: BrowserGroup[]
@@ -45,10 +45,13 @@ export function GroupSelector({ groups, value, onChange, placeholder = '选择�
   const flatGroups = useMemo(() => flattenGroups(groups), [groups])
 
   return (
-    <Select
+    <BrowserSelect
       value={value}
-      onChange={e => onChange(e.target.value)}
+      onChange={onChange}
       className={className}
+      searchable
+      searchPlaceholder="搜索实例分组"
+      ariaLabel={placeholder}
       options={[
         { value: '', label: placeholder },
         ...flatGroups.map(g => ({

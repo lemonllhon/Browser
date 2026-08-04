@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Wand2 } from 'lucide-react'
-import { Button, FormItem, Input, Modal, Progress, Select, Textarea, toast } from '../../../shared/components'
+import { Button, FormItem, Input, Modal, Progress, Textarea, toast } from '../../../shared/components'
 import type { BrowserCore, BrowserGroupWithCount, BrowserProfile, BrowserProfileInput, BrowserProxy, BrowserSettings } from '../types'
 import { createBrowserProfile } from '../api'
 import { FingerprintPanel } from './FingerprintPanel'
@@ -17,6 +17,7 @@ import {
 import { resolveActionErrorMessage } from '../utils/actionErrors'
 import { formatProxyNodeLabel, formatProxyNodeTooltip } from '../utils/proxyDisplay'
 import { getBrowserSharedDataSnapshot, refreshBrowserSharedData, useBrowserSharedData } from '../stores/browserSharedDataStore'
+import { BrowserCheckbox, BrowserSelect } from './BrowserThemeControls'
 
 type FingerprintBatchMode = 'randomHardware' | 'seedOnly' | 'keepTemplate'
 type ProxyMode = 'none' | 'pool' | 'manual' | 'autoSwitch'
@@ -399,7 +400,7 @@ export function BatchRandomFingerprintModal({
             </div>
           </FormItem>
           <FormItem label="内核" className="md:col-span-2">
-            <Select value={coreId} onChange={event => setCoreId(event.target.value)} options={coreOptions} />
+            <BrowserSelect value={coreId} onChange={setCoreId} options={coreOptions} searchable searchPlaceholder="搜索浏览器内核" ariaLabel="选择浏览器内核" />
           </FormItem>
           <FormItem label="分组" className="md:col-span-2">
             <GroupSelector groups={groups} value={groupId} onChange={setGroupId} placeholder="未分组" className="w-full h-9 bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] border-[var(--color-border-default)] rounded-lg" />
@@ -414,11 +415,11 @@ export function BatchRandomFingerprintModal({
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <FormItem label="代理方式">
-            <Select value={proxyMode} onChange={event => setProxyMode(event.target.value as ProxyMode)} options={PROXY_MODE_OPTIONS} />
+            <BrowserSelect value={proxyMode} onChange={value => setProxyMode(value as ProxyMode)} options={PROXY_MODE_OPTIONS} ariaLabel="选择代理方式" />
           </FormItem>
           {proxyMode === 'pool' && (
             <FormItem label="代理池节点">
-              <Select value={proxyId} onChange={event => setProxyId(event.target.value)} options={proxyOptions} />
+              <BrowserSelect value={proxyId} onChange={setProxyId} options={proxyOptions} searchable searchPlaceholder="搜索代理节点" ariaLabel="选择代理池节点" />
             </FormItem>
           )}
           {proxyMode === 'manual' && (
@@ -429,23 +430,27 @@ export function BatchRandomFingerprintModal({
           {proxyMode === 'autoSwitch' && (
             <>
               <FormItem label="轮询代理池分组" hint="留空为全部节点；按代理分组轮换仅在全部节点时可用">
-                <Select
+                <BrowserSelect
                   value={autoProxySwitchGroupName}
-                  onChange={event => {
-                    setAutoProxySwitchGroupName(event.target.value)
-                    if (event.target.value) setAutoProxySwitchRotateByGroup(false)
+                  onChange={value => {
+                    setAutoProxySwitchGroupName(value)
+                    if (value) setAutoProxySwitchRotateByGroup(false)
                   }}
                   options={[{ value: '', label: '全部代理池节点' }, ...selectedProxyGroups.map(group => ({ value: group, label: group }))]}
+                  searchable
+                  searchPlaceholder="搜索代理分组"
+                  ariaLabel="选择轮询代理池分组"
                 />
               </FormItem>
               <FormItem label="切换模式">
-                <Select
+                <BrowserSelect
                   value={autoProxySwitchMode}
-                  onChange={event => setAutoProxySwitchMode(event.target.value as 'interval' | 'manual')}
+                  onChange={value => setAutoProxySwitchMode(value as 'interval' | 'manual')}
                   options={[
                     { value: 'interval', label: '定时轮询切换' },
                     { value: 'manual', label: '仅手动切换' },
                   ]}
+                  ariaLabel="选择代理切换模式"
                 />
               </FormItem>
               {autoProxySwitchMode === 'interval' && (
@@ -460,15 +465,13 @@ export function BatchRandomFingerprintModal({
                 </FormItem>
               )}
               {!autoProxySwitchGroupName && (
-                <label className="flex items-center gap-2 text-sm text-[var(--color-text-primary)] md:col-span-2">
-                  <input
-                    type="checkbox"
-                    className="w-4 h-4 accent-[var(--color-accent)]"
-                    checked={autoProxySwitchRotateByGroup}
-                    onChange={event => setAutoProxySwitchRotateByGroup(event.target.checked)}
-                  />
-                  按代理分组轮换（仅全部节点）
-                </label>
+                <BrowserCheckbox
+                  checked={autoProxySwitchRotateByGroup}
+                  onChange={setAutoProxySwitchRotateByGroup}
+                  ariaLabel="按代理分组轮换"
+                  className="justify-start gap-2 text-sm text-[var(--color-text-primary)] md:col-span-2"
+                  label="按代理分组轮换（仅全部节点）"
+                />
               )}
             </>
           )}
@@ -496,10 +499,10 @@ export function BatchRandomFingerprintModal({
         <div className="rounded-md border border-[var(--color-border-default)] p-3 space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_240px] gap-4">
             <FormItem label="指纹生成策略">
-              <Select value={fingerprintMode} onChange={event => setFingerprintMode(event.target.value as FingerprintBatchMode)} options={FINGERPRINT_BATCH_OPTIONS} />
+              <BrowserSelect value={fingerprintMode} onChange={value => setFingerprintMode(value as FingerprintBatchMode)} options={FINGERPRINT_BATCH_OPTIONS} ariaLabel="选择指纹生成策略" />
             </FormItem>
             <FormItem label="地区国家" hint="选择后自动写入语言和时区，多时区国家会随机选择候选时区；留空为自动">
-              <Select value={selectedRegionCode} onChange={event => handleRegionChange(event.target.value)} options={REGION_OPTIONS} />
+              <BrowserSelect value={selectedRegionCode} onChange={handleRegionChange} options={REGION_OPTIONS} searchable searchPlaceholder="搜索国家或地区" ariaLabel="选择地区国家" />
             </FormItem>
           </div>
           {selectedRegionCode && selectedRegionTimezones.length > 1 && (

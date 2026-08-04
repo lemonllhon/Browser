@@ -3,7 +3,7 @@ import { DIRECT_PROXY_PROTOCOL_OPTIONS } from '../../utils/directProxyImport'
 import type { DirectImportForm } from '../../utils/directProxyImport'
 import type { BrowserProxy, BrowserProxyProbePolicy, ProxyIPHealthResult } from '../../types'
 import { ProxyProbePolicyFields } from './ProxyProbePolicyFields'
-import { ProxyEditableSelect, ProxySelect } from './ProxyThemeControls'
+import { ProxyEditableSelect, ProxySelect } from '../BrowserThemeControls'
 
 type ProxyImportMode = 'clash' | 'direct'
 

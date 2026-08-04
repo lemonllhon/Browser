@@ -16,7 +16,7 @@ import { ProxyRowActions } from '../components/proxy-pool/ProxyRowActions'
 import { ProxySourceRowActions } from '../components/proxy-pool/ProxySourceRowActions'
 import { ProxyResourcePanel } from '../components/proxy-pool/ProxyResourcePanel'
 import { ProxyRoutePanel } from '../components/proxy-pool/ProxyRoutePanel'
-import { ProxyCheckbox } from '../components/proxy-pool/ProxyThemeControls'
+import { ProxyCheckbox } from '../components/BrowserThemeControls'
 import { onRuntimeEvent } from '../../../shared/backend/runtime'
 import type { ProxyResourceView } from '../components/proxy-pool/ProxyResourcePanel'
 import {

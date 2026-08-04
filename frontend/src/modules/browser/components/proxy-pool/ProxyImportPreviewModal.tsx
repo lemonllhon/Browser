@@ -5,7 +5,7 @@ import type { BrowserProxy, BrowserProxyProbePolicy, ProxyIPHealthResult } from 
 import { PREVIEW_HEALTH_FILTER_OPTIONS, PREVIEW_LATENCY_FILTER_OPTIONS } from '../../utils/proxyPreviewFilters'
 import type { PreviewHealthFilter, PreviewLatencyFilter } from '../../utils/proxyPreviewFilters'
 import { ProxyProbePolicyFields } from './ProxyProbePolicyFields'
-import { ProxySelect } from './ProxyThemeControls'
+import { ProxySelect } from '../BrowserThemeControls'
 
 interface ProxyImportPreviewModalProps {
   open: boolean

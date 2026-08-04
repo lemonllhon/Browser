@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { Layers, LayoutGrid, RefreshCw, Search, Sliders, X } from 'lucide-react'
 import { Badge, Button, FormItem, Input, Modal, Switch } from '../../../../shared/components'
 import type { WindowSyncCandidate, WindowSyncLayoutSettings, WindowSyncSettings, WindowSyncState } from '../../types'
+import { BrowserCheckbox, BrowserColorPicker, BrowserRadio, BrowserSelect } from '../BrowserThemeControls'
 
 type WindowSyncModalProps = {
   open: boolean
@@ -133,27 +134,31 @@ export function BrowserWindowSyncModal({
               </button>
             )}
           </div>
-          <select
+          <BrowserSelect
             value={syncFilter}
-            onChange={event => setSyncFilter(event.target.value as WindowSyncCandidateSyncFilter)}
+            onChange={value => setSyncFilter(value as WindowSyncCandidateSyncFilter)}
             disabled={!!state?.active}
-            className="h-8 rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-2 text-xs text-[var(--color-text-primary)] outline-none focus:border-[var(--color-border-strong)]"
-          >
-            <option value="all">同步状态：全部</option>
-            <option value="syncable">可同步</option>
-            <option value="autostart">将启动</option>
-            <option value="unavailable">不可用</option>
-          </select>
-          <select
+            className="w-36 [&>div:first-child]:h-8 [&>div:first-child]:text-xs"
+            ariaLabel="同步状态筛选"
+            options={[
+              { value: 'all', label: '同步状态：全部' },
+              { value: 'syncable', label: '可同步' },
+              { value: 'autostart', label: '将启动' },
+              { value: 'unavailable', label: '不可用' },
+            ]}
+          />
+          <BrowserSelect
             value={runFilter}
-            onChange={event => setRunFilter(event.target.value as WindowSyncCandidateRunFilter)}
+            onChange={value => setRunFilter(value as WindowSyncCandidateRunFilter)}
             disabled={!!state?.active}
-            className="h-8 rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-2 text-xs text-[var(--color-text-primary)] outline-none focus:border-[var(--color-border-strong)]"
-          >
-            <option value="all">运行状态：全部</option>
-            <option value="running">运行中</option>
-            <option value="stopped">未运行</option>
-          </select>
+            className="w-36 [&>div:first-child]:h-8 [&>div:first-child]:text-xs"
+            ariaLabel="运行状态筛选"
+            options={[
+              { value: 'all', label: '运行状态：全部' },
+              { value: 'running', label: '运行中' },
+              { value: 'stopped', label: '未运行' },
+            ]}
+          />
         </div>
 
         <div className="border border-[var(--color-border-default)] rounded-lg overflow-hidden">
@@ -185,12 +190,11 @@ export function BrowserWindowSyncModal({
                     key={candidate.profileId}
                     className={`grid grid-cols-[44px_1.4fr_120px_120px_96px] gap-3 items-center px-3 py-2 text-sm ${selectable ? 'text-[var(--color-text-primary)]' : 'text-[var(--color-text-muted)] bg-[var(--color-bg-muted)]/30'}`}
                   >
-                    <input
-                      type="checkbox"
-                      className="w-4 h-4 accent-[var(--color-accent)]"
+                    <BrowserCheckbox
                       checked={checked}
                       disabled={!selectable || !!state?.active}
                       onChange={() => onToggleCandidate(candidate.profileId)}
+                      ariaLabel={`选择窗口 ${candidate.profileName}`}
                     />
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 min-w-0">
@@ -204,17 +208,14 @@ export function BrowserWindowSyncModal({
                     <Badge variant={statusVariant} size="sm" dot>
                       {statusLabel}
                     </Badge>
-                    <label className="inline-flex items-center gap-2">
-                      <input
-                        type="radio"
-                        name="window-sync-master"
-                        className="w-4 h-4 accent-[var(--color-accent)]"
-                        checked={isMaster}
-                        disabled={!selectable || !checked || !!state?.active}
-                        onChange={() => onMasterChange(candidate.profileId)}
-                      />
-                      <span className="text-xs">{isMaster ? '主控' : '设为主控'}</span>
-                    </label>
+                    <BrowserRadio
+                      name="window-sync-master"
+                      checked={isMaster}
+                      disabled={!selectable || !checked || !!state?.active}
+                      onChange={() => onMasterChange(candidate.profileId)}
+                      ariaLabel={`将 ${candidate.profileName} 设为主控窗口`}
+                      label={<span className="text-xs">{isMaster ? '主控' : '设为主控'}</span>}
+                    />
                     <span className="text-xs font-mono text-[var(--color-text-muted)]">{candidate.debugPort || '-'}</span>
                   </div>
                 )
@@ -407,11 +408,10 @@ export function BrowserWindowSyncSettingsModal({
       <div className="space-y-5">
         <FormItem label="主控窗口颜色">
           <div className="flex items-center gap-3">
-            <input
-              type="color"
+            <BrowserColorPicker
               value={settings.masterColor || '#2563eb'}
-              onChange={e => onSettingsChange({ masterColor: e.target.value })}
-              className="h-9 w-12 rounded border border-[var(--color-border-default)] bg-transparent"
+              onChange={value => onSettingsChange({ masterColor: value })}
+              ariaLabel="选择主控窗口颜色"
             />
             <Input
               value={settings.masterColor || '#2563eb'}

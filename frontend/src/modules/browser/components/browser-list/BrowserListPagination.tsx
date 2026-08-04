@@ -1,5 +1,6 @@
 import { ChevronsLeft, ChevronLeft, ChevronRight, ChevronsRight } from 'lucide-react'
-import { Button, Select } from '../../../../shared/components'
+import { Button } from '../../../../shared/components'
+import { BrowserSelect } from '../BrowserThemeControls'
 
 interface BrowserListPaginationProps {
   currentPage: number
@@ -31,9 +32,9 @@ export function BrowserListPagination({
     <div className="flex flex-col gap-3 border-t border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-4 py-3 text-sm text-[var(--color-text-secondary)] md:flex-row md:items-center md:justify-between">
       <div className="flex items-center gap-2">
         <span className="text-xs text-[var(--color-text-muted)]">每页</span>
-        <Select
+        <BrowserSelect
           value={String(pageSize)}
-          onChange={event => onPageSizeChange(normalizeBrowserListPageSize(Number(event.target.value)))}
+          onChange={value => onPageSizeChange(normalizeBrowserListPageSize(Number(value)))}
           options={BROWSER_LIST_PAGE_SIZE_OPTIONS.map(value => ({ value: String(value), label: `${value} 条` }))}
           className="w-24"
         />

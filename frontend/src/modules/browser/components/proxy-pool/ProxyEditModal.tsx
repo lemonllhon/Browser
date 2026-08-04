@@ -3,7 +3,7 @@ import { DIRECT_PROXY_PROTOCOL_OPTIONS } from '../../utils/directProxyImport'
 import type { DirectProxyProtocol } from '../../utils/directProxyImport'
 import type { BrowserProxy, BrowserProxyProbePolicy, ProxyIPHealthResult } from '../../types'
 import { ProxyProbePolicyFields } from './ProxyProbePolicyFields'
-import { ProxyEditableSelect, ProxySelect } from './ProxyThemeControls'
+import { ProxyEditableSelect, ProxySelect } from '../BrowserThemeControls'
 
 export interface ProxyEditForm {
   proxyName: string

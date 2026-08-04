@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { ChevronDown, ChevronRight, Filter, X } from 'lucide-react'
-import { Input, Select } from '../../../shared/components'
+import { Input } from '../../../shared/components'
 import { TagFilterBar } from './TagFilterBar'
 import type { BrowserCore, BrowserProxy, BrowserGroupWithCount } from '../types'
 import { formatProxyNodeLabel, formatProxyNodeTooltip } from '../utils/proxyDisplay'
+import { BrowserSelect } from './BrowserThemeControls'
 
 export interface InstanceFilters {
   keyword: string
@@ -72,44 +73,50 @@ export function InstanceFilterBar({ filters, onChange, proxies, cores, allTags, 
               placeholder="搜索名称..."
               style={{ width: '180px' }}
             />
-            <Select
+            <BrowserSelect
               value={filters.status}
-              onChange={e => set('status', e.target.value as InstanceFilters['status'])}
+              onChange={value => set('status', value as InstanceFilters['status'])}
               options={[
                 { value: '', label: '全部状态' },
                 { value: 'running', label: '运行中' },
                 { value: 'stopped', label: '已停止' },
               ]}
-              style={{ width: '120px' }}
+              className="w-[120px]"
             />
-            <Select
+            <BrowserSelect
               value={filters.proxyId}
-              onChange={e => set('proxyId', e.target.value)}
+              onChange={value => set('proxyId', value)}
               options={[
                 { value: '', label: '全部代理' },
                 { value: '__none__', label: '无代理' },
                 ...proxies.map(p => ({ value: p.proxyId, label: formatProxyNodeLabel(p), title: formatProxyNodeTooltip(p) })),
               ]}
-              style={{ width: '150px' }}
+              searchable
+              searchPlaceholder="搜索代理节点"
+              className="w-[180px]"
             />
-            <Select
+            <BrowserSelect
               value={filters.coreId}
-              onChange={e => set('coreId', e.target.value)}
+              onChange={value => set('coreId', value)}
               options={[
                 { value: '', label: '全部内核' },
                 ...cores.map(c => ({ value: c.coreId, label: c.coreName })),
               ]}
-              style={{ width: '140px' }}
+              searchable
+              searchPlaceholder="搜索浏览器内核"
+              className="w-[160px]"
             />
-            <Select
+            <BrowserSelect
               value={filters.groupId}
-              onChange={e => set('groupId', e.target.value)}
+              onChange={value => set('groupId', value)}
               options={[
                 { value: '', label: '全部分组' },
                 { value: '__ungrouped__', label: '未分组' },
                 ...groups.map(g => ({ value: g.groupId, label: g.groupName })),
               ]}
-              style={{ width: '140px' }}
+              searchable
+              searchPlaceholder="搜索实例分组"
+              className="w-[160px]"
             />
             <Input
               value={filters.kwSearch}

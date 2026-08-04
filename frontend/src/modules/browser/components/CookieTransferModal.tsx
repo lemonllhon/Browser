@@ -6,6 +6,7 @@ import type { CookieExportFormat, CookieImportResult } from '../types'
 import { exportBrowserCookies, importBrowserCookies } from '../api'
 import { resolveActionErrorMessage } from '../utils/actionErrors'
 import { downloadTextFile, sanitizeFilenamePart } from '../utils/browserListFormat'
+import { BrowserSelect } from './BrowserThemeControls'
 
 interface Props {
   open: boolean
@@ -132,15 +133,16 @@ export function CookieTransferModal({
             <div className="flex items-end gap-3">
               <label className="flex-1 space-y-1.5">
                 <span className="text-sm font-medium text-[var(--color-text-secondary)]">导出格式</span>
-                <select
+                <BrowserSelect
                   value={format}
-                  onChange={event => setFormat(event.target.value as CookieExportFormat)}
-                  className="bg-input h-10 w-full rounded-lg px-3 text-sm"
+                  onChange={value => setFormat(value as CookieExportFormat)}
                   disabled={exporting}
-                >
-                  <option value="netscape">Netscape 文本（.txt）</option>
-                  <option value="json">JSON 数组（.json）</option>
-                </select>
+                  ariaLabel="Cookie 导出格式"
+                  options={[
+                    { value: 'netscape', label: 'Netscape 文本（.txt）' },
+                    { value: 'json', label: 'JSON 数组（.json）' },
+                  ]}
+                />
               </label>
               <Button onClick={handleExport} loading={exporting} disabled={!canExportCookies}>
                 <Download className="w-4 h-4" />
