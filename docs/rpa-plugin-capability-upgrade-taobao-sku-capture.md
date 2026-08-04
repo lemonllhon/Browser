@@ -577,19 +577,25 @@ itemId,detailUrl,shopName,detailTitle,颜色分类,尺寸,price,stockStatus,disa
 
 ### 7.3 `close-tab` 关闭标签页增强
 
-新增能力：
+当前能力（2026-08-04 代码已实现，待发行版验收）：
 
-- 关闭上一步详情页 targetId。
-- 关闭后自动激活来源列表页 `sourceTargetId`。
+- 关闭当前活动标签页、上一步详情页 targetId，或按 URL 匹配关闭多个标签页。
+- 使用 `Target.closeTarget` 后确认 target 已真实消失，CDP 返回失败或目标仍存在时节点直接失败。
+- 关闭后可自动激活来源列表页 `sourceTargetId`。
+- 关闭浏览器窗口时通过 `Browser.getWindowForTarget` 定位真实 `windowId`，关闭该窗口的全部页面，而不是只关闭当前 tab。
+- 关闭最后一个窗口或全部已有窗口时创建独立空白替代窗口，保留当前实例继续运行。
+- 新增 `closeType=instance`：复用实例列表的 `BrowserInstanceStop(profileId)`，关闭工作流实际绑定的实例、清理 Designer 会话并终止当前工作流。
+- `closeType=instance` 是终止动作：Runner 仅使用当前运行会话的 `session.ProfileID`，不接受任意实例 ID；节点成功后返回 `stopWorkflow=true`，因此其后的普通连线节点不会再执行。
 - 如果详情页没有新开标签，而是在当前页打开，则支持 `go-back` 或 `switch-tab` 回列表页。
 
-新增配置：
+主要配置：
 
 ```json
 {
-  "closeTarget": "last.detailTargetId",
-  "activateAfterClose": "last.sourceTargetId",
-  "fallbackAction": "go-back"
+  "closeType": "tab | window | instance",
+  "closeTarget": "active-tab | last-detail-target | url-match",
+  "activateAfterClose": "auto | source-target",
+  "allWindows": false
 }
 ```
 

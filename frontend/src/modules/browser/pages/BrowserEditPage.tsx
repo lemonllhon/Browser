@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { FolderOpen, Layers } from 'lucide-react'
-import { Button, Card, ConfirmModal, FormItem, Input, Modal, Select, Textarea, toast } from '../../../shared/components'
+import { Button, Card, ConfirmModal, FormItem, Input, Modal, Textarea, toast } from '../../../shared/components'
 import type { BrowserCore, BrowserProfile, BrowserProfileInput, BrowserProxy, BrowserProxyRoute, BrowserGroup, BrowserSettings } from '../types'
 import { createBrowserProfile, fetchBrowserProxyRoutes, openProfileUserDataDir, openUserDataDir, updateBrowserProfile } from '../api'
 import { resolveActionErrorMessage } from '../utils/actionErrors'
@@ -10,6 +10,7 @@ import { TagInput } from '../components/TagInput'
 import { GroupSelector } from '../components/GroupSelector'
 import { ProxyPickerModal } from '../components/ProxyPickerModal'
 import { ExtensionStartupSettings } from '../components/ExtensionStartupSettings'
+import { BrowserSelect } from '../components/BrowserThemeControls'
 import { REGION_OPTIONS, findRegionPreset, findRegionPresetByLocale, pickRegionTimezone, regionTimezones } from '../config/regionPresets'
 import { deserialize as deserializeFingerprint, serialize as serializeFingerprint } from '../utils/fingerprintSerializer'
 import { formatProxyNodeLabel, formatProxyNodeTooltip } from '../utils/proxyDisplay'
@@ -463,7 +464,7 @@ export function BrowserEditPage() {
         </div>
       </div>
 
-      <Card title="基础信息" subtitle="实例与配置名称">
+      <Card title="基础信息" subtitle="实例与配置名称" overflow="visible">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <FormItem label="配置名称" required>
             <Input value={formData.profileName} onChange={e => handleChange('profileName', e.target.value)} placeholder="请输入配置名称" />
@@ -482,9 +483,12 @@ export function BrowserEditPage() {
             </div>
           </FormItem>
           <FormItem label="内核">
-            <Select
+            <BrowserSelect
               value={formData.coreId}
-              onChange={e => handleChange('coreId', e.target.value)}
+              onChange={value => handleChange('coreId', value)}
+              searchable
+              searchPlaceholder="搜索浏览器内核"
+              ariaLabel="选择浏览器内核"
               options={
                 cores.length > 0 ? [
                   { value: '', label: defaultCore ? `使用默认 (${defaultCore.coreName})` : '使用默认内核' },
@@ -515,12 +519,15 @@ export function BrowserEditPage() {
         </div>
       </Card>
 
-      <Card title="代理配置" subtitle="选择代理池中的代理或手动输入">
+      <Card title="代理配置" subtitle="选择代理池中的代理或手动输入" overflow="visible">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <FormItem label="代理路由" hint="可选择按网站分流或前置链式代理；绑定后优先于静态代理和自动切换">
-            <Select
+            <BrowserSelect
               value={formData.proxyRouteId || ''}
-              onChange={event => handleProxyRouteChange(event.target.value)}
+              onChange={handleProxyRouteChange}
+              searchable
+              searchPlaceholder="搜索代理路由"
+              ariaLabel="选择代理路由"
               options={[
                 { value: '', label: '不启用代理路由模式' },
                 ...proxyRoutes.map(route => ({ value: route.routeId, label: `${route.mode === 'chain' ? '前置链式' : route.mode === 'hybrid' ? '混合模式' : '路由分流'} · ${route.routeName}${route.enabled ? '' : '（已停用）'}` })),
@@ -540,10 +547,13 @@ export function BrowserEditPage() {
           )}
           <FormItem label="代理池选择">
             <div className="flex gap-2">
-              <Select
+              <BrowserSelect
                 value={formData.proxyId}
-                onChange={e => handleChange('proxyId', e.target.value)}
+                onChange={value => handleChange('proxyId', value)}
                 disabled={autoProxySwitchEnabled || proxyRouteEnabled}
+                searchable
+                searchPlaceholder="搜索代理名称、服务器或地区"
+                ariaLabel="选择代理池节点"
                 options={[
                   { value: '', label: '不使用代理池' },
                   ...proxies.map(p => ({ value: p.proxyId, label: formatProxyNodeLabel(p), title: formatProxyNodeTooltip(p) })),
@@ -595,9 +605,12 @@ export function BrowserEditPage() {
           {formData.autoProxySwitchEnabled && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
               <FormItem label="轮询代理池分组" hint="留空为全部代理池节点；按代理分组切换仅在全部节点时可用">
-                <Select
+                <BrowserSelect
                   value={formData.autoProxySwitchGroupName || ''}
-                  onChange={e => handleAutoProxySwitchGroupChange(e.target.value)}
+                  onChange={handleAutoProxySwitchGroupChange}
+                  searchable
+                  searchPlaceholder="搜索代理池分组"
+                  ariaLabel="选择轮询代理池分组"
                   options={[
                     { value: '', label: '全部代理池节点' },
                     ...proxyGroupOptions.map(group => ({ value: group, label: group })),
@@ -605,9 +618,10 @@ export function BrowserEditPage() {
                 />
               </FormItem>
               <FormItem label="切换模式">
-                <Select
+                <BrowserSelect
                   value={formData.autoProxySwitchMode || 'interval'}
-                  onChange={e => handleChange('autoProxySwitchMode', e.target.value)}
+                  onChange={value => handleChange('autoProxySwitchMode', value)}
+                  ariaLabel="选择代理池切换模式"
                   options={[
                     { value: 'interval', label: '定时轮询切换' },
                     { value: 'manual', label: '仅手动切换' },
@@ -617,12 +631,13 @@ export function BrowserEditPage() {
               {(formData.autoProxySwitchMode || 'interval') === 'interval' && (
               <FormItem label="切换间隔（分钟）">
                 <Input
-                  type="number"
-                  min={1}
-                  max={1440}
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
                   value={String(formData.autoProxySwitchIntervalM || 5)}
-                  onChange={e => handleChange('autoProxySwitchIntervalM', Math.max(1, Math.min(1440, Number(e.target.value) || 5)))}
+                  onChange={e => handleChange('autoProxySwitchIntervalM', Math.max(1, Math.min(1440, Number(e.target.value.replace(/\D/g, '')) || 5)))}
                   placeholder="5"
+                  aria-label="代理池切换间隔分钟"
                 />
               </FormItem>
               )}
@@ -654,13 +669,16 @@ export function BrowserEditPage() {
         onClose={() => setProxyPickerOpen(false)}
       />
 
-      <Card title="指纹配置" subtitle="配置浏览器指纹参数">
+      <Card title="指纹配置" subtitle="配置浏览器指纹参数" overflow="visible">
         <div className="mb-4 rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-4">
           <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_auto] gap-3 items-end">
             <FormItem label="地区国家" hint="选择后自动写入语言和时区，多时区国家会随机选择候选时区；留空为自动">
-              <Select
+              <BrowserSelect
                 value={selectedRegionCode}
-                onChange={e => handleRegionChange(e.target.value)}
+                onChange={handleRegionChange}
+                searchable
+                searchPlaceholder="搜索国家或地区"
+                ariaLabel="选择地区国家"
                 options={REGION_OPTIONS}
               />
             </FormItem>

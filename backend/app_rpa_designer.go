@@ -6193,11 +6193,18 @@ func (a *App) rpaDesignerRunEmailGenerate(ctx context.Context, config map[string
 }
 
 func (a *App) rpaDesignerRunEmailReceiveCode(ctx context.Context, config map[string]any, runCtx *rpaDesignerRunContext, provider string, sessionKey string) (map[string]interface{}, error) {
-	session, effectiveSessionKey, ok := rpaDesignerEmailSessionWithKey(runCtx, sessionKey)
+	session, effectiveSessionKey, ok := rpaDesignerEmailSessionForReceive(runCtx, config, sessionKey)
 	if !ok {
+		if variableName, address := rpaDesignerEmailReceiveAddressVariable(config, runCtx); address != "" {
+			return nil, fmt.Errorf("邮箱变量 %s 当前值 %s 未找到对应邮箱会话，请确认接收节点连接的是本轮生成邮箱节点", variableName, address)
+		}
 		return nil, fmt.Errorf("未找到邮箱会话: %s，请先在同一流程前面执行“生成邮箱”节点", sessionKey)
 	}
 	sessionKey = effectiveSessionKey
+	if variableName, address := rpaDesignerEmailReceiveAddressVariable(config, runCtx); address != "" {
+		session["resolvedEmailVariableName"] = variableName
+		session["resolvedEmailAddress"] = address
+	}
 	config = rpaDesignerRenderEmailServiceConfig(config, runCtx, session)
 	requestedProvider := provider
 	sessionProvider := strings.ToLower(strings.TrimSpace(stringFromAny(session["provider"])))
@@ -6547,6 +6554,8 @@ func rpaDesignerEmailSessionOutput(config map[string]any, runCtx *rpaDesignerRun
 		"aliasBatchCreated",
 		"accountUsageStatus",
 		"accountUsageKey",
+		"resolvedEmailVariableName",
+		"resolvedEmailAddress",
 		"filterAfterTimestamp",
 		"receivedAt",
 		"generatedAt",
@@ -6753,6 +6762,75 @@ func rpaDesignerEmailSession(runCtx *rpaDesignerRunContext, sessionKey string) (
 	return session, ok
 }
 
+func rpaDesignerEmailSessionForReceive(runCtx *rpaDesignerRunContext, config map[string]any, sessionKey string) (map[string]interface{}, string, bool) {
+	requestedKey := strings.TrimSpace(sessionKey)
+	_, address := rpaDesignerEmailReceiveAddressVariable(config, runCtx)
+	if address != "" {
+		// 当前邮箱输出变量优先级高于 session key。循环或导入工作流可能保留
+		// 旧 key，但收码不能因此退回上一轮邮箱或其他 Outlook 别名。
+		if session, key, ok := rpaDesignerLatestEmailSessionForAddress(runCtx, address); ok {
+			return session, key, true
+		}
+		return nil, "", false
+	}
+	return rpaDesignerEmailSessionWithKey(runCtx, requestedKey)
+}
+
+func rpaDesignerEmailReceiveAddressVariable(config map[string]any, runCtx *rpaDesignerRunContext) (string, string) {
+	variableName := strings.TrimSpace(firstNonEmptyString(
+		config["sourceEmailVariableName"],
+		config["receiveEmailVariableName"],
+		config["emailVariableName"],
+		"emailAddress",
+	))
+	if runCtx == nil || variableName == "" {
+		return variableName, ""
+	}
+	if value, ok := rpaDesignerLookupRunValue(variableName, runCtx); ok {
+		if address := rpaDesignerNormalizeEmailAddress(stringFromAny(value)); address != "" {
+			return variableName, address
+		}
+	}
+	return variableName, ""
+}
+
+func rpaDesignerLatestEmailSessionForAddress(runCtx *rpaDesignerRunContext, address string) (map[string]interface{}, string, bool) {
+	if runCtx == nil || rpaDesignerNormalizeEmailAddress(address) == "" {
+		return nil, "", false
+	}
+	type matchedSession struct {
+		key       string
+		session   map[string]interface{}
+		createdAt time.Time
+		hasTime   bool
+	}
+	matches := make([]matchedSession, 0)
+	for key, rawSession := range anyMapFromAny(runCtx.Variables["__emailSessions"]) {
+		session := anyMapFromAny(rawSession)
+		if len(session) == 0 || !rpaDesignerEmailSessionMatchesAddress(session, address) {
+			continue
+		}
+		resolvedKey := strings.TrimSpace(firstNonEmptyString(session["sessionKey"], key))
+		createdAt, hasTime := rpaDesignerEmailSessionBaselineTime(session)
+		matches = append(matches, matchedSession{key: resolvedKey, session: session, createdAt: createdAt, hasTime: hasTime})
+	}
+	if last := anyMapFromAny(runCtx.Variables["__lastEmailSession"]); len(last) > 0 && rpaDesignerEmailSessionMatchesAddress(last, address) {
+		key := strings.TrimSpace(firstNonEmptyString(last["sessionKey"], runCtx.Variables["__lastEmailSessionKey"], "default"))
+		createdAt, hasTime := rpaDesignerEmailSessionBaselineTime(last)
+		matches = append(matches, matchedSession{key: key, session: last, createdAt: createdAt, hasTime: hasTime})
+	}
+	if len(matches) == 0 {
+		return nil, "", false
+	}
+	sort.SliceStable(matches, func(i, j int) bool {
+		if matches[i].hasTime && matches[j].hasTime {
+			return matches[i].createdAt.After(matches[j].createdAt)
+		}
+		return matches[i].hasTime && !matches[j].hasTime
+	})
+	return matches[0].session, matches[0].key, true
+}
+
 func rpaDesignerEmailSessionWithKey(runCtx *rpaDesignerRunContext, sessionKey string) (map[string]interface{}, string, bool) {
 	if runCtx == nil {
 		return nil, "", false
@@ -6866,20 +6944,26 @@ func rpaDesignerEmailSessionFromOutput(output map[string]interface{}, requestedK
 
 func rpaDesignerEmailConfigWithSessionBaseline(config map[string]any, service map[string]any, session map[string]interface{}) map[string]any {
 	out := cloneAnyMap(config)
-	if !rpaDesignerEmailHasTargetAddress(out) {
-		if targetEmail := rpaDesignerNormalizeEmailAddress(firstNonEmptyString(session["address"], session["email"])); targetEmail != "" {
-			out["targetEmail"] = targetEmail
-		}
+	if targetEmail := rpaDesignerNormalizeEmailAddress(firstNonEmptyString(session["address"], session["email"])); targetEmail != "" {
+		// 当前会话地址必须覆盖导入配置或旧运行残留，收码始终跟随本轮邮箱输出。
+		out["targetEmail"] = targetEmail
 	}
-	// Outlook plus addressing is receive-only. The message may be delivered with
-	// the alias in To/Delivered-To, or with the original mailbox after the
-	// provider rewrites the recipient header. Keep both candidates tied to the
-	// current session so another account's message cannot satisfy the filter.
 	if rpaDesignerConfigBool(session, "generatedAlias", false) {
-		aliasEmail := rpaDesignerNormalizeEmailAddress(firstNonEmptyString(session["address"], session["email"]))
-		accountEmail := rpaDesignerNormalizeEmailAddress(firstNonEmptyString(session["accountEmail"], session["mailboxEmail"], service["email"], service["address"]))
-		if aliasEmail != "" && accountEmail != "" && !strings.EqualFold(aliasEmail, accountEmail) {
-			out["targetEmailAliases"] = []interface{}{aliasEmail, accountEmail}
+		// 同一 Outlook 主账号可能同时收到多个 +alias 的验证码。别名收码必须
+		// 精确匹配当前输出地址，不能回退到主账号或同账号下其他别名。
+		delete(out, "targetEmailAliases")
+		delete(out, "targetEmails")
+		out["exactTargetEmailOnly"] = true
+		out["strictRecipientMatch"] = true
+		out["requireEmailMessageTime"] = true
+		if _, exists := out["imapFetchLimit"]; !exists {
+			out["imapFetchLimit"] = 50
+		}
+		if _, exists := out["graphFetchLimit"]; !exists {
+			out["graphFetchLimit"] = 50
+		}
+		if _, exists := out["outlookFetchLimit"]; !exists {
+			out["outlookFetchLimit"] = 50
 		}
 	}
 	if rpaDesignerEmailTimeBaselineDisabled(out, service) || rpaDesignerEmailHasFilterAfter(out) || rpaDesignerEmailHasFilterAfter(service) {
@@ -8387,15 +8471,21 @@ func rpaDesignerExtractEmailCode(response any, config map[string]any, service ma
 	codeSource := rpaDesignerEmailCodeExtractionSource(config, service)
 	filterAfter, hasFilterAfter := rpaDesignerEmailFilterAfterTime(config, service)
 	targetEmails := rpaDesignerEmailTargetAddresses(config, service)
+	strictRecipientMatch := rpaDesignerConfigBool(config, "strictRecipientMatch", rpaDesignerConfigBool(service, "strictRecipientMatch", false))
+	requireMessageTime := rpaDesignerConfigBool(config, "requireEmailMessageTime", rpaDesignerConfigBool(service, "requireEmailMessageTime", false))
 	senderTerms := rpaDesignerEmailFilterTerms(config, service, "sender", "from", "senderFilter", "senderFilters")
 	subjectTerms := rpaDesignerEmailFilterTerms(config, service, "subjectKeyword", "subjectKeywords", "subjectFilter", "subjectFilters", "requiredKeyword", "requiredKeywords", "keyword", "keywords")
 	for _, message := range candidates {
 		if hasFilterAfter {
-			if receivedAt, ok := rpaDesignerEmailMessageTime(message); ok && receivedAt.Before(filterAfter) {
+			receivedAt, ok := rpaDesignerEmailMessageTime(message)
+			if !ok && requireMessageTime {
+				continue
+			}
+			if ok && receivedAt.Before(filterAfter) {
 				continue
 			}
 		}
-		if len(targetEmails) > 0 && !rpaDesignerEmailMessageMatchesTargets(message, targetEmails) {
+		if len(targetEmails) > 0 && !rpaDesignerEmailMessageMatchesTargetsWithPolicy(message, targetEmails, strictRecipientMatch) {
 			continue
 		}
 		text := rpaDesignerEmailMessageText(message)
@@ -8590,6 +8680,11 @@ func rpaDesignerEmailTargetAddress(config map[string]any, service map[string]any
 }
 
 func rpaDesignerEmailTargetAddresses(config map[string]any, service map[string]any) []string {
+	if rpaDesignerConfigBool(config, "exactTargetEmailOnly", false) {
+		if address := rpaDesignerEmailTargetAddress(config, nil); address != "" {
+			return []string{address}
+		}
+	}
 	valuesList := []map[string]any{config, service}
 	addresses := []string{}
 	for _, values := range valuesList {
@@ -8615,6 +8710,10 @@ func rpaDesignerEmailMessageMatchesTarget(message any, targetEmail string) bool 
 }
 
 func rpaDesignerEmailMessageMatchesTargets(message any, targetEmails []string) bool {
+	return rpaDesignerEmailMessageMatchesTargetsWithPolicy(message, targetEmails, false)
+}
+
+func rpaDesignerEmailMessageMatchesTargetsWithPolicy(message any, targetEmails []string, requireRecipient bool) bool {
 	targets := map[string]bool{}
 	for _, targetEmail := range targetEmails {
 		if target := rpaDesignerNormalizeEmailAddress(targetEmail); target != "" {
@@ -8626,7 +8725,7 @@ func rpaDesignerEmailMessageMatchesTargets(message any, targetEmails []string) b
 	}
 	recipients := rpaDesignerEmailMessageRecipients(message)
 	if len(recipients) == 0 {
-		return true
+		return !requireRecipient
 	}
 	for _, recipient := range recipients {
 		if targets[rpaDesignerNormalizeEmailAddress(recipient)] {
@@ -9107,10 +9206,11 @@ func rpaDesignerStripHTML(value string) string {
 func rpaDesignerEmailMessageSummary(message any) map[string]interface{} {
 	mapped := anyMapFromAny(message)
 	return map[string]interface{}{
-		"from":    rpaDesignerEmailMessageFrom(message),
-		"subject": rpaDesignerDecodeMIMEHeader(rpaDesignerEmailMessageString(mapped, "subject", "title")),
-		"id":      rpaDesignerEmailMessageString(mapped, "id", "messageId"),
-		"date":    rpaDesignerEmailMessageString(mapped, "date", "receivedAt", "receivedDateTime", "createdAt"),
+		"from":       rpaDesignerEmailMessageFrom(message),
+		"recipients": rpaDesignerEmailMessageRecipients(message),
+		"subject":    rpaDesignerDecodeMIMEHeader(rpaDesignerEmailMessageString(mapped, "subject", "title")),
+		"id":         rpaDesignerEmailMessageString(mapped, "id", "messageId"),
+		"date":       rpaDesignerEmailMessageString(mapped, "date", "receivedAt", "receivedDateTime", "createdAt"),
 	}
 }
 
@@ -9777,6 +9877,8 @@ func rpaDesignerIMAPFetchLatestCode(ctx context.Context, account map[string]any,
 	subjectTerms := rpaDesignerEmailFilterTerms(config, account, "subjectKeyword", "subjectKeywords", "subjectFilter", "subjectFilters", "requiredKeyword", "requiredKeywords", "keyword", "keywords")
 	filterAfter, hasFilterAfter := rpaDesignerEmailFilterAfterTime(config, account)
 	targetEmails := rpaDesignerEmailTargetAddresses(config, account)
+	strictRecipientMatch := rpaDesignerConfigBool(config, "strictRecipientMatch", rpaDesignerConfigBool(account, "strictRecipientMatch", false))
+	requireMessageTime := rpaDesignerConfigBool(config, "requireEmailMessageTime", rpaDesignerConfigBool(account, "requireEmailMessageTime", false))
 	type imapCandidate struct {
 		index      int
 		uid        string
@@ -9816,6 +9918,9 @@ func rpaDesignerIMAPFetchLatestCode(ctx context.Context, account map[string]any,
 		return candidates[i].index < candidates[j].index
 	})
 	for _, candidate := range candidates {
+		if hasFilterAfter && !candidate.hasTime && requireMessageTime {
+			continue
+		}
 		if hasFilterAfter && candidate.hasTime && candidate.receivedAt.Before(filterAfter) {
 			continue
 		}
@@ -9823,7 +9928,7 @@ func rpaDesignerIMAPFetchLatestCode(ctx context.Context, account map[string]any,
 		if body := rpaDesignerDecodeEmailBodyFromRaw(candidate.raw); body != "" {
 			message["body"] = body
 		}
-		if len(targetEmails) > 0 && !rpaDesignerEmailMessageMatchesTargets(message, targetEmails) {
+		if len(targetEmails) > 0 && !rpaDesignerEmailMessageMatchesTargetsWithPolicy(message, targetEmails, strictRecipientMatch) {
 			continue
 		}
 		searchText := strings.ToLower(rpaDesignerEmailMessageText(message))
@@ -10428,6 +10533,13 @@ func (a *App) rpaDesignerRunCloseTab(ctx context.Context, session *rpaDesignerTa
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	closeType := strings.TrimSpace(strings.ToLower(rpaDesignerConfigString(config, "closeType", "tab")))
+	if closeType == "instance" {
+		return a.rpaDesignerRunCloseInstance(ctx, session)
+	}
+	if closeType != "window" {
+		closeType = "tab"
+	}
 	targets, err := pageWebSocketTargets(session.DebugPort)
 	if err != nil {
 		return nil, err
@@ -10435,13 +10547,45 @@ func (a *App) rpaDesignerRunCloseTab(ctx context.Context, session *rpaDesignerTa
 	if len(targets) == 0 {
 		return nil, fmt.Errorf("没有可关闭的标签页或窗口")
 	}
-	closeType := strings.TrimSpace(rpaDesignerConfigString(config, "closeType", "tab"))
 	closeTarget := strings.TrimSpace(rpaDesignerConfigString(config, "closeTarget", ""))
 	toClose := []windowSyncTarget{}
+	windowIDs := []int{}
 	if closeType == "window" && rpaDesignerConfigBool(config, "allWindows", false) {
 		toClose = append(toClose, targets...)
+		seenWindowIDs := map[int]struct{}{}
+		for _, target := range targets {
+			windowID, windowErr := rpaDesignerWindowIDForTarget(session.DebugPort, target.Id)
+			if windowErr != nil {
+				continue
+			}
+			if _, seen := seenWindowIDs[windowID]; seen {
+				continue
+			}
+			seenWindowIDs[windowID] = struct{}{}
+			windowIDs = append(windowIDs, windowID)
+		}
 	} else if closeType == "window" {
-		toClose = append(toClose, session.Target)
+		current, _, ok := rpaDesignerFindTargetByIDOrURL(targets, session.Target.Id, session.Target.Url, "")
+		if !ok {
+			_, current = activeWindowSyncTarget(targets)
+		}
+		if strings.TrimSpace(current.Id) == "" {
+			return nil, fmt.Errorf("未找到当前浏览器窗口的活动标签页")
+		}
+		windowID, windowErr := rpaDesignerWindowIDForTarget(session.DebugPort, current.Id)
+		if windowErr != nil {
+			return nil, windowErr
+		}
+		windowIDs = append(windowIDs, windowID)
+		for _, target := range targets {
+			targetWindowID, targetWindowErr := rpaDesignerWindowIDForTarget(session.DebugPort, target.Id)
+			if targetWindowErr != nil {
+				return nil, targetWindowErr
+			}
+			if targetWindowID == windowID {
+				toClose = append(toClose, target)
+			}
+		}
 	} else if closeTarget == "last-detail-target" {
 		targetID := rpaDesignerLastOutputString(runCtx, "detailTargetId", "targetId")
 		targetURL := rpaDesignerLastOutputString(runCtx, "detailUrl", "href", "url")
@@ -10456,15 +10600,28 @@ func (a *App) rpaDesignerRunCloseTab(ctx context.Context, session *rpaDesignerTa
 		}
 	} else if closeTarget == "url-match" {
 		pattern := strings.TrimSpace(rpaDesignerConfigString(config, "url", ""))
+		if pattern == "" {
+			return nil, fmt.Errorf("按 URL 匹配关闭标签页时必须填写 URL 匹配规则")
+		}
 		for _, target := range targets {
 			if rpaDesignerURLMatchesFilter(target.Url, pattern) {
 				toClose = append(toClose, target)
 			}
 		}
-	} else if rpaDesignerConfigBool(config, "activeTab", true) {
-		toClose = append(toClose, session.Target)
+	} else if closeTarget == "active-tab" || (closeTarget == "" && rpaDesignerConfigBool(config, "activeTab", true)) {
+		current, _, ok := rpaDesignerFindTargetByIDOrURL(targets, session.Target.Id, session.Target.Url, "")
+		if !ok {
+			_, current = activeWindowSyncTarget(targets)
+		}
+		if strings.TrimSpace(current.Id) == "" {
+			return nil, fmt.Errorf("未找到当前活动标签页")
+		}
+		toClose = append(toClose, current)
 	} else {
 		pattern := strings.TrimSpace(rpaDesignerConfigString(config, "url", ""))
+		if pattern == "" {
+			return nil, fmt.Errorf("关闭非活动标签页时必须填写 URL 匹配规则")
+		}
 		for _, target := range targets {
 			if rpaDesignerURLMatchesFilter(target.Url, pattern) {
 				toClose = append(toClose, target)
@@ -10474,9 +10631,15 @@ func (a *App) rpaDesignerRunCloseTab(ctx context.Context, session *rpaDesignerTa
 	if len(toClose) == 0 {
 		return nil, fmt.Errorf("未找到需要关闭的目标")
 	}
+	replacementTarget := windowSyncTarget{}
 	if len(toClose) >= len(targets) {
-		if _, err := createWindowSyncTarget(session.DebugPort, "about:blank"); err != nil {
-			return nil, err
+		if closeType == "window" {
+			replacementTarget, err = rpaDesignerCreateReplacementWindow(session.DebugPort)
+		} else {
+			replacementTarget, err = createWindowSyncTarget(session.DebugPort, "about:blank")
+		}
+		if err != nil {
+			return nil, fmt.Errorf("关闭前创建替代页面失败: %w", err)
 		}
 	}
 	closedIDs := make([]string, 0, len(toClose))
@@ -10485,6 +10648,9 @@ func (a *App) rpaDesignerRunCloseTab(ctx context.Context, session *rpaDesignerTa
 			continue
 		}
 		if err := closeWindowSyncTarget(session.DebugPort, target.Id); err != nil {
+			return nil, err
+		}
+		if err := rpaDesignerWaitForTargetClosed(ctx, session.DebugPort, target.Id, 3*time.Second); err != nil {
 			return nil, err
 		}
 		closedIDs = append(closedIDs, target.Id)
@@ -10504,6 +10670,14 @@ func (a *App) rpaDesignerRunCloseTab(ctx context.Context, session *rpaDesignerTa
 			}
 		}
 	}
+	if strings.TrimSpace(activatedTarget.Id) == "" && strings.TrimSpace(replacementTarget.Id) != "" {
+		if err := activateWindowSyncTarget(session.DebugPort, replacementTarget); err == nil {
+			activatedTarget = replacementTarget
+			session.Target = replacementTarget
+			session.TargetURL = replacementTarget.Url
+			storeRpaDesignerSession(*session)
+		}
+	}
 	if strings.TrimSpace(activatedTarget.Id) == "" {
 		next, nextErr := a.ensureRpaDesignerInjectableTarget(*session)
 		if nextErr == nil {
@@ -10518,11 +10692,127 @@ func (a *App) rpaDesignerRunCloseTab(ctx context.Context, session *rpaDesignerTa
 		"targetIds": closedIDs,
 		"nextUrl":   session.Target.Url,
 	}
+	if len(windowIDs) > 0 {
+		output["windowIds"] = windowIDs
+	}
+	if strings.TrimSpace(replacementTarget.Id) != "" {
+		output["replacementTargetId"] = replacementTarget.Id
+	}
 	if strings.TrimSpace(activatedTarget.Id) != "" {
 		output["activatedTargetId"] = activatedTarget.Id
 		output["activatedUrl"] = activatedTarget.Url
 	}
 	return output, nil
+}
+
+func (a *App) rpaDesignerRunCloseInstance(ctx context.Context, session *rpaDesignerTargetSession) (map[string]interface{}, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	profileID := strings.TrimSpace(session.ProfileID)
+	if profileID == "" {
+		return nil, fmt.Errorf("当前工作流没有绑定可关闭的浏览器实例")
+	}
+
+	// Closing the bound instance is terminal for this run: clean Designer-owned
+	// browser hooks first, then reuse the instance list's graceful stop path.
+	rpaDesignerSelectorStopTargets(session)
+	if session.RecorderActive {
+		rpaDesignerRecorderRemoveTargetScripts(session)
+	}
+	_ = rpaDesignerRecorderDownloadMonitorStop(profileID)
+	profile, err := a.BrowserInstanceStop(profileID)
+	if err != nil {
+		return nil, fmt.Errorf("关闭运行实例失败: %w", err)
+	}
+	rpaDesignerSessions.mu.Lock()
+	delete(rpaDesignerSessions.sessions, profileID)
+	rpaDesignerSessions.mu.Unlock()
+	profileName := strings.TrimSpace(session.ProfileName)
+	if profile != nil && strings.TrimSpace(profile.ProfileName) != "" {
+		profileName = strings.TrimSpace(profile.ProfileName)
+	}
+	*session = rpaDesignerTargetSession{ProfileID: profileID, ProfileName: profileName}
+	return map[string]interface{}{
+		"ok":             true,
+		"closeType":      "instance",
+		"instanceClosed": true,
+		"profileId":      profileID,
+		"profileName":    profileName,
+		"stopWorkflow":   true,
+	}, nil
+}
+
+func rpaDesignerWindowIDForTarget(debugPort int, targetID string) (int, error) {
+	targetID = strings.TrimSpace(targetID)
+	if targetID == "" {
+		return 0, fmt.Errorf("缺少用于定位浏览器窗口的 target id")
+	}
+	windowInfo, err := cdpBrowserCallResult(debugPort, "Browser.getWindowForTarget", map[string]any{"targetId": targetID})
+	if err != nil {
+		return 0, fmt.Errorf("获取 target 所属浏览器窗口失败: %w", err)
+	}
+	windowID, ok := numericResult(windowInfo["windowId"])
+	if !ok || windowID <= 0 {
+		return 0, fmt.Errorf("target %s 没有有效的浏览器 windowId", targetID)
+	}
+	return windowID, nil
+}
+
+func rpaDesignerCreateReplacementWindow(debugPort int) (windowSyncTarget, error) {
+	created, err := cdpBrowserCallResult(debugPort, "Target.createTarget", map[string]any{
+		"url":       "about:blank",
+		"newWindow": true,
+	})
+	if err != nil {
+		return windowSyncTarget{}, err
+	}
+	invalidatePageWebSocketTargets(debugPort)
+	targetID := strings.TrimSpace(stringFromAny(created["targetId"]))
+	if targetID == "" {
+		return windowSyncTarget{}, fmt.Errorf("CDP 未返回替代窗口 target id")
+	}
+	return rpaDesignerTargetByID(debugPort, targetID, "about:blank")
+}
+
+func rpaDesignerWaitForTargetClosed(ctx context.Context, debugPort int, targetID string, timeout time.Duration) error {
+	targetID = strings.TrimSpace(targetID)
+	if targetID == "" {
+		return fmt.Errorf("缺少待确认关闭的 target id")
+	}
+	if timeout <= 0 {
+		timeout = 3 * time.Second
+	}
+	deadline := time.Now().Add(timeout)
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		invalidatePageWebSocketTargets(debugPort)
+		targets, err := pageWebSocketTargets(debugPort)
+		if err == nil {
+			found := false
+			for _, target := range targets {
+				if strings.EqualFold(strings.TrimSpace(target.Id), targetID) {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return nil
+			}
+		} else if !canConnectDebugPort(debugPort, 200*time.Millisecond) {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("关闭 target %s 超时，目标仍然存在", targetID)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(80 * time.Millisecond):
+		}
+	}
 }
 
 func rpaDesignerRunTabURL(session *rpaDesignerTargetSession, config map[string]any) (map[string]interface{}, error) {

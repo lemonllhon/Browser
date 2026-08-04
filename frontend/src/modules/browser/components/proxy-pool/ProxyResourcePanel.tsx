@@ -98,7 +98,7 @@ export function ProxyResourcePanel({
   }))
 
   return (
-    <Card>
+    <Card overflow="visible">
       <div className="flex items-center gap-2 mb-4">
         <Button
           size="sm"

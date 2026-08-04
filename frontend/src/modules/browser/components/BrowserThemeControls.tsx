@@ -1,5 +1,6 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { Check, ChevronDown, Minus, Search, X } from 'lucide-react'
 
 export interface ProxySelectOption {
@@ -78,6 +79,46 @@ function nextEnabledIndex(options: readonly ProxySelectOption[], current: number
   return -1
 }
 
+function useAnchoredPopup<T extends HTMLElement>(open: boolean, anchorRef: { current: T | null }): CSSProperties | undefined {
+  const [style, setStyle] = useState<CSSProperties>()
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setStyle(undefined)
+      return
+    }
+    const updatePosition = () => {
+      const anchor = anchorRef.current
+      if (!anchor) return
+      const rect = anchor.getBoundingClientRect()
+      const gap = 4
+      const availableBelow = window.innerHeight - rect.bottom - gap - 8
+      const availableAbove = rect.top - gap - 8
+      const openAbove = availableBelow < 160 && availableAbove > availableBelow
+      const nextStyle: CSSProperties = {
+        position: 'fixed',
+        left: Math.max(8, rect.left),
+        width: Math.min(rect.width, window.innerWidth - 16),
+        maxHeight: Math.max(120, openAbove ? availableAbove : availableBelow),
+        zIndex: 200,
+      }
+      if (openAbove) nextStyle.bottom = window.innerHeight - rect.top + gap
+      else nextStyle.top = rect.bottom + gap
+      setStyle(nextStyle)
+    }
+
+    updatePosition()
+    window.addEventListener('resize', updatePosition)
+    window.addEventListener('scroll', updatePosition, true)
+    return () => {
+      window.removeEventListener('resize', updatePosition)
+      window.removeEventListener('scroll', updatePosition, true)
+    }
+  }, [anchorRef, open])
+
+  return style
+}
+
 export function ProxySelect({
   value,
   options,
@@ -93,6 +134,7 @@ export function ProxySelect({
   ariaLabel,
 }: ProxySelectProps) {
   const rootRef = useRef<HTMLDivElement>(null)
+  const popupRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const listboxId = useId()
   const [open, setOpen] = useState(false)
@@ -103,13 +145,15 @@ export function ProxySelect({
     () => searchable ? options.filter(option => optionMatches(option, query)) : [...options],
     [options, query, searchable],
   )
+  const popupStyle = useAnchoredPopup(open && !disabled, rootRef)
 
   useEffect(() => {
     if (!open) return
     const selectedIndex = visibleOptions.findIndex(option => option.value === value && !option.disabled)
     setActiveIndex(selectedIndex >= 0 ? selectedIndex : firstEnabledIndex(visibleOptions))
     const handlePointerDown = (event: PointerEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) {
+      const target = event.target as Node
+      if (!rootRef.current?.contains(target) && !popupRef.current?.contains(target)) {
         setOpen(false)
         setQuery('')
       }
@@ -223,8 +267,8 @@ export function ProxySelect({
           <ChevronDown className={`h-4 w-4 transition-transform ${open ? 'rotate-180' : ''}`} />
         </button>
       </div>
-      {open && !disabled && (
-        <div className="absolute left-0 right-0 z-[70] mt-1 overflow-hidden rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-elevated)] text-[var(--color-text-primary)] shadow-[var(--shadow-lg)]">
+      {open && !disabled && popupStyle && createPortal(
+        <div ref={popupRef} style={popupStyle} className="overflow-x-hidden overflow-y-auto rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-elevated)] text-[var(--color-text-primary)] shadow-[var(--shadow-lg)]">
           <div id={listboxId} role="listbox" className="max-h-60 overflow-y-auto bg-[var(--color-bg-elevated)] p-1">
             {visibleOptions.map((option, index) => (
               <button
@@ -243,7 +287,8 @@ export function ProxySelect({
             ))}
             {visibleOptions.length === 0 && <p className="px-2.5 py-3 text-xs text-[var(--color-text-muted)]">{emptyText}</p>}
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   )
@@ -403,6 +448,23 @@ export function ProxyMultiSelect({
   const [activeIndex, setActiveIndex] = useState(-1)
   const selectedValues = useMemo(() => Array.from(new Set(value.filter(Boolean))), [value])
   const selectedKeys = useMemo(() => new Set(selectedValues), [selectedValues])
+  const selectedOptions = useMemo(
+    () => selectedValues.map(selected => ({
+      value: selected,
+      option: options.find(item => item.value === selected),
+    })),
+    [options, selectedValues],
+  )
+  const selectedSummary = useMemo(
+    () => selectedOptions.map(({ value: selected, option }) => `${option?.label || selected}${option?.meta ? ` · ${option.meta}` : ''}`).join('、'),
+    [selectedOptions],
+  )
+  const selectedSummaryClass = useMemo(() => {
+    if (selectedOptions.some(({ option }) => !option || option.metaTone === 'error')) return 'border-[var(--color-error)]/50 bg-[var(--color-error)]/10'
+    if (selectedOptions.some(({ option }) => option?.metaTone === 'warning')) return 'border-[var(--color-warning)]/50 bg-[var(--color-warning)]/10'
+    if (selectedOptions.length > 0 && selectedOptions.every(({ option }) => option?.metaTone === 'success')) return 'border-[var(--color-success)]/50 bg-[var(--color-success-muted)]'
+    return 'border-[var(--color-border-muted)] bg-[var(--color-bg-muted)]'
+  }, [selectedOptions])
   const visibleOptions = useMemo(
     () => options.filter(option => optionMatches(option, query)),
     [options, query],
@@ -444,25 +506,23 @@ export function ProxyMultiSelect({
         className={`min-h-9 w-full rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-2 py-1.5 text-sm text-[var(--color-text-primary)] shadow-[var(--shadow-sm)] transition-colors focus-within:border-[var(--color-border-strong)] focus-within:ring-2 focus-within:ring-[var(--color-border-strong)]/20 ${disabled ? 'cursor-not-allowed opacity-50' : 'cursor-text hover:border-[var(--color-border-strong)]'}`}
         onClick={() => { if (!disabled) { setOpen(true); inputRef.current?.focus() } }}
       >
-        <div className="flex min-h-6 flex-wrap items-center gap-1">
-          {selectedValues.map(selected => {
-            const option = options.find(item => item.value === selected)
-            return (
-              <span key={selected} className="inline-flex max-w-full items-center gap-1 rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-muted)] px-2 py-0.5 text-xs text-[var(--color-text-primary)]" title={option?.title || option?.label || selected}>
-                <span className="max-w-52 truncate">{option?.label || selected}</span>
-                {!disabled && (
-                  <button
-                    type="button"
-                    aria-label={`移除 ${option?.label || selected}`}
-                    className="shrink-0 rounded-sm border-0 bg-transparent p-0.5 text-[var(--color-text-muted)] hover:bg-[var(--color-bg-surface)] hover:text-[var(--color-error)] focus-visible:!outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-accent)]"
-                    onClick={event => { event.stopPropagation(); removeValue(selected) }}
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                )}
-              </span>
-            )
-          })}
+        <div className="flex min-h-6 flex-nowrap items-center gap-1 overflow-hidden">
+          {selectedValues.length > 0 && (
+            <span className={`inline-flex min-w-0 flex-1 items-center gap-1 rounded-md border px-2 py-0.5 text-xs text-[var(--color-text-primary)] ${selectedSummaryClass}`} title={selectedSummary}>
+              <span className="min-w-0 flex-1 truncate">{selectedSummary}</span>
+              {selectedValues.length > 1 && <span className="shrink-0 text-[10px] text-[var(--color-text-muted)]">{selectedValues.length} 项</span>}
+              {!disabled && (
+                <button
+                  type="button"
+                  aria-label={`清空 ${selectedValues.length} 个已选项`}
+                  className="shrink-0 rounded-sm border-0 bg-transparent p-0.5 text-[var(--color-text-muted)] hover:bg-[var(--color-bg-surface)] hover:text-[var(--color-error)] focus-visible:!outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-accent)]"
+                  onClick={event => { event.stopPropagation(); onChange([]) }}
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </span>
+          )}
           <Search className="h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)]" aria-hidden="true" />
           <input
             ref={inputRef}
@@ -486,9 +546,9 @@ export function ProxyMultiSelect({
                 setOpen(false)
               }
             }}
-            placeholder={selectedValues.length === 0 ? placeholder : searchPlaceholder}
+            placeholder={selectedValues.length === 0 ? placeholder : open ? searchPlaceholder : ''}
             disabled={disabled}
-            className="min-w-[140px] flex-1 appearance-none border-0 bg-transparent px-1 py-0.5 text-sm leading-6 text-[var(--color-text-primary)] outline-none ring-0 placeholder:text-[var(--color-text-muted)] focus:outline-none focus:ring-0 focus-visible:!outline-none disabled:cursor-not-allowed"
+            className={`${selectedValues.length === 0 ? 'min-w-[140px] flex-1' : open ? 'min-w-20 max-w-28 flex-1' : 'w-1 flex-none'} appearance-none border-0 bg-transparent px-1 py-0.5 text-sm leading-6 text-[var(--color-text-primary)] outline-none ring-0 placeholder:text-[var(--color-text-muted)] focus:outline-none focus:ring-0 focus-visible:!outline-none disabled:cursor-not-allowed`}
           />
           <button
             type="button"

@@ -222,7 +222,7 @@ func TestRpaDesignerExtractEmailCodeUsesLatestMatchingAliasMessage(t *testing.T)
 	}
 }
 
-func TestRpaDesignerEmailAliasMatchingAcceptsRewrittenBaseMailbox(t *testing.T) {
+func TestRpaDesignerEmailAliasMatchingRequiresExactAlias(t *testing.T) {
 	config := map[string]any{}
 	session := map[string]interface{}{
 		"address":        "base.user+trace-abc123@outlook.com",
@@ -231,14 +231,17 @@ func TestRpaDesignerEmailAliasMatchingAcceptsRewrittenBaseMailbox(t *testing.T) 
 	}
 	withBaseline := rpaDesignerEmailConfigWithSessionBaseline(config, map[string]any{}, session)
 	targets := rpaDesignerEmailTargetAddresses(withBaseline, nil)
-	if len(targets) != 2 {
-		t.Fatalf("expected alias and base mailbox targets, got %#v", targets)
+	if len(targets) != 1 || targets[0] != "base.user+trace-abc123@outlook.com" {
+		t.Fatalf("expected only the current alias target, got %#v", targets)
 	}
-	if !rpaDesignerEmailMessageMatchesTargets(map[string]any{"to": "base.user@outlook.com"}, targets) {
-		t.Fatalf("expected rewritten base mailbox recipient to match alias targets: %#v", targets)
+	if rpaDesignerEmailMessageMatchesTargetsWithPolicy(map[string]any{"to": "base.user@outlook.com"}, targets, true) {
+		t.Fatalf("base mailbox must not match the current alias target: %#v", targets)
 	}
-	if rpaDesignerEmailMessageMatchesTargets(map[string]any{"to": "other.user@outlook.com"}, targets) {
-		t.Fatalf("unrelated mailbox must not match alias targets: %#v", targets)
+	if !rpaDesignerEmailMessageMatchesTargetsWithPolicy(map[string]any{"to": "base.user+trace-abc123@outlook.com"}, targets, true) {
+		t.Fatalf("current alias recipient must match: %#v", targets)
+	}
+	if rpaDesignerEmailMessageMatchesTargetsWithPolicy(map[string]any{"body": "验证码 654321"}, targets, true) {
+		t.Fatalf("message without recipient metadata must not satisfy strict alias matching")
 	}
 }
 

@@ -9,6 +9,7 @@ interface CardProps {
   padding?: 'none' | 'sm' | 'md' | 'lg'
   actions?: ReactNode
   hover?: boolean
+  overflow?: 'hidden' | 'visible'
 }
 
 export function Card({ 
@@ -18,7 +19,8 @@ export function Card({
   className,
   padding = 'md',
   actions,
-  hover = false
+  hover = false,
+  overflow = 'hidden',
 }: CardProps) {
   const paddings = {
     none: '',
@@ -30,7 +32,8 @@ export function Card({
   return (
     <div 
       className={clsx(
-        'bg-[var(--color-bg-surface)] rounded-xl overflow-hidden',
+        'bg-[var(--color-bg-surface)] rounded-xl',
+        overflow === 'visible' ? 'overflow-visible' : 'overflow-hidden',
         'border border-[var(--color-border-default)]',
         'transition-all duration-200',
         hover && 'hover:shadow-[var(--shadow-md)] hover:border-[var(--color-border-strong)]',

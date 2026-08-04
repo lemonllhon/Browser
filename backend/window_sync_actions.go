@@ -691,9 +691,15 @@ func closeWindowSyncTarget(debugPort int, targetID string) error {
 	if targetID == "" {
 		return fmt.Errorf("缺少标签页 target id")
 	}
-	_, err := cdpBrowserCallResult(debugPort, "Target.closeTarget", map[string]any{"targetId": targetID})
+	result, err := cdpBrowserCallResult(debugPort, "Target.closeTarget", map[string]any{"targetId": targetID})
 	invalidatePageWebSocketTargets(debugPort)
-	return err
+	if err != nil {
+		return err
+	}
+	if success, ok := result["success"].(bool); ok && !success {
+		return fmt.Errorf("CDP 未能关闭标签页 target: %s", targetID)
+	}
+	return nil
 }
 
 func (a *App) applyWindowSyncMasterMarker(state *WindowSyncState) {

@@ -209,6 +209,17 @@ function LocationMultiSelect({ value, options, placeholder, helperText, getValue
   const [query, setQuery] = useState('')
   const selectedValues = useMemo(() => splitLocationValues(value), [value])
   const selectedKeys = useMemo(() => new Set(selectedValues.map(item => item.toLocaleLowerCase())), [selectedValues])
+  const selectedDetails = useMemo(() => selectedValues.map(selected => {
+    const option = options.find(item => item.value.toLocaleLowerCase() === selected.toLocaleLowerCase())
+    return { selected, option, status: getValueStatus?.(selected) }
+  }), [getValueStatus, options, selectedValues])
+  const selectedSummary = useMemo(() => selectedDetails.map(({ selected, option, status }) => `${option?.label || selected}${status ? ` · ${status.text}` : ''}`).join('、'), [selectedDetails])
+  const selectedSummaryClass = useMemo(() => {
+    if (selectedDetails.some(({ status }) => status?.tone === 'error')) return 'border-[var(--color-error)]/50 bg-[var(--color-error)]/10'
+    if (selectedDetails.some(({ status }) => status?.tone === 'warning')) return 'border-[var(--color-warning)]/50 bg-[var(--color-warning)]/10'
+    if (selectedDetails.length > 0 && selectedDetails.every(({ status }) => status?.tone === 'success')) return 'border-[var(--color-success)]/50 bg-[var(--color-success-muted)]'
+    return 'border-[var(--color-border-muted)] bg-[var(--color-bg-muted)]'
+  }, [selectedDetails])
   const visibleOptions = useMemo(() => {
     const keyword = query.trim().toLocaleLowerCase()
     return options.filter(option => {
@@ -256,27 +267,16 @@ function LocationMultiSelect({ value, options, placeholder, helperText, getValue
         className="min-h-9 w-full cursor-text rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-2 py-1.5 text-sm text-[var(--color-text-primary)] shadow-[var(--shadow-sm)] transition-colors focus-within:border-[var(--color-border-strong)] focus-within:ring-1 focus-within:ring-[var(--color-border-strong)]"
         onClick={() => setOpen(true)}
       >
-        <div className="flex min-h-6 flex-wrap items-center gap-1">
-          {selectedValues.map(selected => {
-            const option = options.find(item => item.value.toLocaleLowerCase() === selected.toLocaleLowerCase())
-            const status = getValueStatus?.(selected)
-            const statusClass = status?.tone === 'error'
-              ? 'border-[var(--color-error)]/50 bg-[var(--color-error)]/10'
-              : status?.tone === 'warning'
-                ? 'border-[var(--color-warning)]/50 bg-[var(--color-warning)]/10'
-                : status?.tone === 'success'
-                  ? 'border-[var(--color-success)]/50 bg-[var(--color-success-muted)]'
-                : 'border-[var(--color-border-muted)] bg-[var(--color-bg-muted)]'
-            return (
-              <span key={selected} className={`inline-flex max-w-full items-center gap-1 rounded-md border px-2 py-0.5 text-xs text-[var(--color-text-primary)] ${statusClass}`} title={status?.title || option?.label || selected}>
-                <span className="truncate" title={option?.label || selected}>{option?.label || selected}</span>
-                {status && <span className={`shrink-0 text-[10px] ${status.tone === 'error' ? 'text-[var(--color-error)]' : status.tone === 'warning' ? 'text-[var(--color-warning)]' : status.tone === 'success' ? 'text-[var(--color-success)]' : 'text-[var(--color-accent)]'}`}>{status.text}</span>}
-                <button type="button" aria-label={`移除 ${option?.label || selected}`} className="shrink-0 rounded-sm bg-transparent p-0.5 text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-bg-surface)] hover:text-[var(--color-error)] focus-visible:!outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-accent)]" onClick={event => { event.stopPropagation(); removeValue(selected) }}>
-                  <X className="h-3 w-3" />
-                </button>
-              </span>
-            )
-          })}
+        <div className="flex min-h-6 flex-nowrap items-center gap-1 overflow-hidden">
+          {selectedValues.length > 0 && (
+            <span className={`inline-flex min-w-0 flex-1 items-center gap-1 rounded-md border px-2 py-0.5 text-xs text-[var(--color-text-primary)] ${selectedSummaryClass}`} title={selectedSummary}>
+              <span className="min-w-0 flex-1 truncate">{selectedSummary}</span>
+              {selectedValues.length > 1 && <span className="shrink-0 text-[10px] text-[var(--color-text-muted)]">{selectedValues.length} 项</span>}
+              <button type="button" aria-label={`清空 ${selectedValues.length} 个已选国家或地区`} className="shrink-0 rounded-sm bg-transparent p-0.5 text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-bg-surface)] hover:text-[var(--color-error)] focus-visible:!outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-accent)]" onClick={event => { event.stopPropagation(); emitValues([]) }}>
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          )}
           <input
             value={query}
             onChange={event => { setQuery(event.target.value); setOpen(true) }}
@@ -290,8 +290,8 @@ function LocationMultiSelect({ value, options, placeholder, helperText, getValue
                 setOpen(false)
               }
             }}
-            placeholder={selectedValues.length === 0 ? placeholder : '继续输入或选择'}
-            className="min-w-[120px] flex-1 appearance-none border-0 bg-transparent px-1 py-0.5 text-sm leading-6 text-[var(--color-text-primary)] outline-none ring-0 caret-[var(--color-accent)] placeholder:text-[var(--color-text-muted)] focus:outline-none focus:ring-0 focus-visible:!outline-none"
+            placeholder={selectedValues.length === 0 ? placeholder : open ? '继续搜索' : ''}
+            className={`${selectedValues.length === 0 ? 'min-w-[120px] flex-1' : open ? 'min-w-20 max-w-28 flex-1' : 'w-1 flex-none'} appearance-none border-0 bg-transparent px-1 py-0.5 text-sm leading-6 text-[var(--color-text-primary)] outline-none ring-0 caret-[var(--color-accent)] placeholder:text-[var(--color-text-muted)] focus:outline-none focus:ring-0 focus-visible:!outline-none`}
             aria-label={placeholder}
             style={{ colorScheme: 'normal' }}
           />
@@ -355,6 +355,16 @@ function ProxyMultiSelect({ value, options, placeholder, onChange }: ProxyMultiS
   const [query, setQuery] = useState('')
   const selectedValues = useMemo(() => Array.from(new Set((value || []).map(item => item.trim()).filter(Boolean))), [value])
   const selectedKeys = useMemo(() => new Set(selectedValues.map(item => item.toLowerCase())), [selectedValues])
+  const selectedDetails = useMemo(() => selectedValues.map(selected => ({
+    selected,
+    option: options.find(item => item.value.toLowerCase() === selected.toLowerCase()),
+  })), [options, selectedValues])
+  const selectedSummary = useMemo(() => selectedDetails.map(({ selected, option }) => `${option?.label || selected} · ${option?.statusText || '节点已失效'}`).join('、'), [selectedDetails])
+  const selectedSummaryClass = useMemo(() => {
+    if (selectedDetails.some(({ option }) => !option || option.status === 'failed' || option.status === 'missing')) return 'border-[var(--color-error)]/50 bg-[var(--color-error)]/10'
+    if (selectedDetails.some(({ option }) => option?.status === 'untested')) return 'border-[var(--color-warning)]/50 bg-[var(--color-warning)]/10'
+    return 'border-[var(--color-border-muted)] bg-[var(--color-bg-muted)]'
+  }, [selectedDetails])
   const visibleOptions = useMemo(() => {
     const keyword = query.trim().toLowerCase()
     return options.filter(option => !keyword || `${option.label} ${option.title || ''}`.toLowerCase().includes(keyword))
@@ -385,25 +395,16 @@ function ProxyMultiSelect({ value, options, placeholder, onChange }: ProxyMultiS
         className="min-h-9 w-full cursor-text rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-2 py-1.5 text-sm text-[var(--color-text-primary)] shadow-[var(--shadow-sm)] transition-colors focus-within:border-[var(--color-border-strong)] focus-within:ring-1 focus-within:ring-[var(--color-border-strong)]"
         onClick={() => setOpen(true)}
       >
-        <div className="flex min-h-6 flex-wrap items-center gap-1">
-          {selectedValues.map(selected => {
-            const option = options.find(item => item.value.toLowerCase() === selected.toLowerCase())
-            const status = option?.status || 'missing'
-            const statusClass = status === 'failed' || status === 'missing'
-              ? 'border-[var(--color-error)]/50 bg-[var(--color-error)]/10'
-              : status === 'untested'
-                ? 'border-[var(--color-warning)]/50 bg-[var(--color-warning)]/10'
-                : 'border-[var(--color-border-muted)] bg-[var(--color-bg-muted)]'
-            return (
-              <span key={selected} className={`inline-flex max-w-full items-center gap-1 rounded-md border px-2 py-0.5 text-xs text-[var(--color-text-primary)] ${statusClass}`} title={option?.title || `${selected} · ${healthStatusText(status)}`}>
-                <span className="truncate" title={option?.title || option?.label || selected}>{option?.label || selected}</span>
-                {status !== 'healthy' && <span className={`shrink-0 text-[10px] ${status === 'untested' ? 'text-[var(--color-warning)]' : 'text-[var(--color-error)]'}`}>{option?.statusText || healthStatusText(status)}</span>}
-                <button type="button" aria-label={`移除 ${option?.label || selected}`} className="shrink-0 rounded-sm bg-transparent p-0.5 text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-bg-surface)] hover:text-[var(--color-error)] focus-visible:!outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-accent)]" onClick={event => { event.stopPropagation(); onChange(selectedValues.filter(item => item !== selected)) }}>
-                  <X className="h-3 w-3" />
-                </button>
-              </span>
-            )
-          })}
+        <div className="flex min-h-6 flex-nowrap items-center gap-1 overflow-hidden">
+          {selectedValues.length > 0 && (
+            <span className={`inline-flex min-w-0 flex-1 items-center gap-1 rounded-md border px-2 py-0.5 text-xs text-[var(--color-text-primary)] ${selectedSummaryClass}`} title={selectedSummary}>
+              <span className="min-w-0 flex-1 truncate">{selectedSummary}</span>
+              {selectedValues.length > 1 && <span className="shrink-0 text-[10px] text-[var(--color-text-muted)]">{selectedValues.length} 项</span>}
+              <button type="button" aria-label={`清空 ${selectedValues.length} 个已选前置节点`} className="shrink-0 rounded-sm bg-transparent p-0.5 text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-bg-surface)] hover:text-[var(--color-error)] focus-visible:!outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-accent)]" onClick={event => { event.stopPropagation(); onChange([]) }}>
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          )}
           <input
             value={query}
             onChange={event => { setQuery(event.target.value); setOpen(true) }}
@@ -415,8 +416,8 @@ function ProxyMultiSelect({ value, options, placeholder, onChange }: ProxyMultiS
                 toggleValue(visibleOptions[0].value)
               }
             }}
-            placeholder={selectedValues.length === 0 ? placeholder : '继续输入或选择'}
-            className="min-w-[150px] flex-1 appearance-none border-0 bg-transparent px-1 py-0.5 text-sm leading-6 text-[var(--color-text-primary)] outline-none ring-0 caret-[var(--color-accent)] placeholder:text-[var(--color-text-muted)] focus:outline-none focus:ring-0 focus-visible:!outline-none"
+            placeholder={selectedValues.length === 0 ? placeholder : open ? '继续搜索' : ''}
+            className={`${selectedValues.length === 0 ? 'min-w-[150px] flex-1' : open ? 'min-w-20 max-w-28 flex-1' : 'w-1 flex-none'} appearance-none border-0 bg-transparent px-1 py-0.5 text-sm leading-6 text-[var(--color-text-primary)] outline-none ring-0 caret-[var(--color-accent)] placeholder:text-[var(--color-text-muted)] focus:outline-none focus:ring-0 focus-visible:!outline-none`}
             aria-label={placeholder}
           />
           <ChevronDown className={`h-4 w-4 shrink-0 text-[var(--color-text-muted)] transition-transform ${open ? 'rotate-180' : ''}`} />

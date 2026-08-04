@@ -1642,6 +1642,7 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
     {
       title: '接收验证码',
       fields: [
+        { key: 'sourceEmailVariableName', label: '接收邮箱变量名', kind: 'variable-ref', placeholder: 'emailAddress', visible: configFieldVisibleEquals('mode', 'receive-code'), hint: '默认读取 emailAddress 的当前值，并只接收该邮箱或 Outlook 别名最新收到的邮件。自定义生成邮箱输出变量时，请填写同一个变量名。' },
         { key: 'sender', label: '发件人邮箱', kind: 'text', placeholder: '留空接收最新邮件；多个用逗号/换行分隔', visible: configFieldVisibleEquals('mode', 'receive-code'), hint: '支持多个发件人过滤，命中任意一个即可。' },
         { key: 'subjectKeyword', label: '主题关键词', kind: 'text', placeholder: '验证码 / verification；多个用逗号/换行分隔', visible: configFieldVisibleEquals('mode', 'receive-code'), hint: '支持多个主题或正文关键词，命中任意一个即可。' },
         { key: 'codeExtractionSource', label: '验证码提取位置', kind: 'select', options: emailCodeExtractionSourceOptions, visible: configFieldVisibleEquals('mode', 'receive-code'), hint: '默认只扫描邮件正文，避免命中标题或原始邮件头中的反垃圾编号。' },
@@ -1750,14 +1751,15 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
   ],
   'close-tab': [
     {
-      title: '关闭标签页/窗口',
+      title: '关闭标签页/窗口/实例',
+      description: '选择“当前运行实例”时，该节点会关闭本次工作流实际绑定的浏览器实例并立即结束工作流；其后连线的节点不会执行。',
       fields: [
-        { key: 'closeType', label: '关闭类型', kind: 'select', options: [{ value: 'tab', label: '标签页' }, { value: 'window', label: '窗口' }] },
+        { key: 'closeType', label: '关闭类型', kind: 'select', options: [{ value: 'tab', label: '标签页' }, { value: 'window', label: '浏览器窗口' }, { value: 'instance', label: '当前运行实例（终止工作流）' }], hint: '关闭实例不允许选择其他实例，只会关闭当前工作流实际绑定的实例。' },
         { key: 'closeTarget', label: '关闭目标', kind: 'select', options: [{ value: 'active-tab', label: '当前活动标签页' }, { value: 'last-detail-target', label: '上次详情标签页' }, { value: 'url-match', label: '按 URL 匹配' }], visible: configFieldVisibleEquals('closeType', 'tab') },
         { key: 'activeTab', label: '关闭活动标签页', kind: 'boolean', visible: configFieldsAll(configFieldVisibleEquals('closeType', 'tab'), configFieldVisibleEmptyOrEquals('closeTarget', 'active-tab')) },
         { key: 'url', label: 'Match pattern', kind: 'text', placeholder: 'http://example.com/*', visible: configFieldsAll(configFieldVisibleEquals('closeType', 'tab'), configFieldVisibleEquals('closeTarget', 'url-match')) },
         { key: 'activateAfterClose', label: '关闭后激活', kind: 'select', options: [{ value: 'auto', label: '自动' }, { value: 'source-target', label: '上次来源标签页' }], visible: configFieldVisibleEquals('closeType', 'tab') },
-        { key: 'allWindows', label: '全部窗口', kind: 'boolean', visible: configFieldVisibleEquals('closeType', 'window') },
+        { key: 'allWindows', label: '关闭全部已有窗口（保留实例）', kind: 'boolean', visible: configFieldVisibleEquals('closeType', 'window') },
       ],
     },
   ],
@@ -2071,7 +2073,7 @@ const automaBlockDefaults: Record<string, WorkflowNodeConfig> = {
   'blocks-group': { disableBlock: false, name: '', packageId: '', blocks: [] },
   'block-package': { disableBlock: false, name: '', packageId: '', blocks: [] },
   clipboard: { disableBlock: false, description: '', type: 'get', assignVariable: false, variableName: '', saveData: true, dataColumn: '', dataToCopy: '', copySource: 'text', sourceVariableName: '', sourceDataColumn: '', copySelectedText: false },
-  email: { disableBlock: false, description: '', mode: 'generate', provider: 'outlook-pool', checkMethod: 'auto', sessionKey: '', baseUrl: '', adminAuth: '', customAuth: '', poolStrategy: 'random', accountEmail: '', outlookAddressMode: 'account-email', aliasPrefix: 'trace', aliasRandomLength: 8, aliasPoolSize: 8, localPartPrefix: 'trace', domain: '', useRandomSubdomain: false, createPath: '/admin/new_address', createUrl: '', createMethod: 'POST', createHeaders: '{}', createBody: '{}', emailPath: 'email', sessionIdPath: 'sessionId', cloudflareTempEmailJson: designerSettingsDefaults.cloudflareTempEmailJson, emailApiJson: '{}', sender: '', subjectKeyword: '', codeExtractionSource: 'body', codeRegex: defaultEmailCodeRegex, timeoutMs: 120000, pollIntervalMs: 5000, ignoreEmailTimeBaseline: false, emailTimeBufferMs: 15000, receiveUrl: '', receiveMethod: 'GET', receiveHeaders: '{}', receiveBody: '{}', messagesPath: 'messages', codePath: '', lookupMode: 'address', mailLimit: 20, fetchDetails: true, detailLimit: 5, deleteAfterRead: false, emailVariableName: 'emailAddress', codeVariableName: 'emailCode' },
+  email: { disableBlock: false, description: '', mode: 'generate', provider: 'outlook-pool', checkMethod: 'auto', sessionKey: '', baseUrl: '', adminAuth: '', customAuth: '', poolStrategy: 'random', accountEmail: '', outlookAddressMode: 'account-email', aliasPrefix: 'trace', aliasRandomLength: 8, aliasPoolSize: 8, localPartPrefix: 'trace', domain: '', useRandomSubdomain: false, createPath: '/admin/new_address', createUrl: '', createMethod: 'POST', createHeaders: '{}', createBody: '{}', emailPath: 'email', sessionIdPath: 'sessionId', cloudflareTempEmailJson: designerSettingsDefaults.cloudflareTempEmailJson, emailApiJson: '{}', sender: '', subjectKeyword: '', codeExtractionSource: 'body', codeRegex: defaultEmailCodeRegex, timeoutMs: 120000, pollIntervalMs: 5000, ignoreEmailTimeBaseline: false, emailTimeBufferMs: 15000, receiveUrl: '', receiveMethod: 'GET', receiveHeaders: '{}', receiveBody: '{}', messagesPath: 'messages', codePath: '', lookupMode: 'address', mailLimit: 20, fetchDetails: true, detailLimit: 5, deleteAfterRead: false, sourceEmailVariableName: 'emailAddress', emailVariableName: 'emailAddress', codeVariableName: 'emailCode' },
   'random-generator': { disableBlock: false, description: '', outputs: [defaultRandomGeneratorOutput], generatorType: 'random-words', variableName: 'generatedValue', additionalContent: '', additionalContentPosition: 'suffix', capitalizeWords: true, includeNumbers: true, wordNumberLength: 4, wordCount: 6, wordSeparator: '-', length: 16, includeUppercase: true, includeLowercase: true, includeDigits: true, includeSpecial: false, specialCharacters: '!@#$%^&*', minDigits: 1, minSpecial: 0, avoidAmbiguous: false, dateStart: '2020-01-01', dateEnd: '2030-12-31', dateOrder: 'ymd', dateSeparator: '-', numberMin: 0, numberMax: 100, numberDecimals: 0 },
   'wait-connections': { disableBlock: false, description: '', timeout: 10000, specificFlow: false, flowBlockId: '' },
   notification: { disableBlock: false, description: '', message: '', iconUrl: '', imageUrl: '', title: 'Hello world!' },
@@ -2147,7 +2149,7 @@ const blockTemplates: BlockTemplate[] = [
   defineBlock('new-window', '新建窗口', '浏览器', Square, '创建新浏览器窗口', { url: '', windowState: 'normal', incognito: 'false', waitTabLoaded: 'false', waitTabLoadedTimeout: '30000' }),
   defineBlock('go-back', '返回', '浏览器', ArrowLeft, '返回上一页'),
   defineBlock('forward-page', '前进', '浏览器', History, '前进到下一页'),
-  defineBlock('close-tab', '关闭标签页/窗口', '浏览器', X, '关闭活动标签页或窗口', { closeType: 'tab', activeTab: 'true' }),
+  defineBlock('close-tab', '关闭标签页/窗口/实例', '浏览器', X, '关闭标签页、浏览器窗口或当前工作流绑定实例', { closeType: 'tab', activeTab: 'true' }),
   defineBlock('take-screenshot', '截屏', '浏览器', Square, '截取当前页面或元素', { type: 'page', fullPage: 'false', fileName: '' }),
   defineBlock('browser-event', '浏览器事件', '浏览器', Bell, '等待标签页加载等浏览器事件', { eventName: 'tab:loaded', timeout: '10000' }),
   defineBlock('handle-dialog', '处理对话框', '浏览器', MessageSquare, '接受或取消页面对话框', { accept: 'true', promptText: '' }),
@@ -24893,6 +24895,23 @@ function normalizeNodeConfigForType(type: RpaBlockType, config: WorkflowNodeConf
       config = { ...config, codeExtractionSource: normalizedSource }
     }
   }
+  if (type === 'close-tab') {
+    const requestedCloseType = configToText(rawConfig.closeType || config.closeType).trim().toLowerCase()
+    const closeType = ['tab', 'window', 'instance'].includes(requestedCloseType) ? requestedCloseType : 'tab'
+    const explicitCloseTarget = configToText(rawConfig.closeTarget).trim().toLowerCase()
+    const legacyActiveTab = configToBool(rawConfig.activeTab ?? config.activeTab ?? true)
+    const requestedCloseTarget = explicitCloseTarget || (legacyActiveTab ? 'active-tab' : configToText(rawConfig.url).trim() ? 'url-match' : 'active-tab')
+    const closeTarget = ['active-tab', 'last-detail-target', 'url-match'].includes(requestedCloseTarget)
+      ? requestedCloseTarget
+      : 'active-tab'
+    return {
+      ...config,
+      closeType,
+      closeTarget,
+      activeTab: closeTarget === 'active-tab',
+      allWindows: configToBool(rawConfig.allWindows ?? config.allWindows ?? false),
+    }
+  }
   if (type !== 'element-scroll') return config
   const scrollStrategy = configToText(rawConfig.scrollStrategy || rawConfig.scrollMode).trim()
   const withStrategy = scrollStrategy
@@ -26599,7 +26618,8 @@ function renameRuntimeVariableReferences(
 ): unknown {
   if (typeof value === 'string') {
     const templateValue = replaceRuntimeVariableTemplate(value, renames)
-    if (!variableObject && contextKey !== 'valueVariableName' && contextKey !== 'varSourceName') return templateValue
+    const directVariableReference = ['valueVariableName', 'varSourceName', 'sourceEmailVariableName', 'receiveEmailVariableName'].includes(contextKey)
+    if (!variableObject && !directVariableReference) return templateValue
     const matchingRename = renames.find(rename => rename.from === value.trim())
     return matchingRename ? value.replace(value.trim(), matchingRename.to) : templateValue
   }

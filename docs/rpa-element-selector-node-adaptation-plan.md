@@ -174,7 +174,7 @@
 | 新建窗口 `new-window` | 窗口创建，不依赖 DOM。 |
 | 返回 `go-back` | 浏览历史操作，不依赖 DOM。 |
 | 前进 `forward-page` | 浏览历史操作，不依赖 DOM。 |
-| 关闭标签页/窗口 `close-tab` | 标签页/窗口关闭，不依赖 DOM。 |
+| 关闭标签页/窗口/实例 `close-tab` | 标签页、真实浏览器窗口或当前工作流绑定实例的生命周期控制，不依赖 DOM；关闭实例会终止当前工作流。 |
 | 浏览器事件 `browser-event` | 标签页加载等事件，不依赖 DOM selector。 |
 | 处理对话框 `handle-dialog` | 原生 dialog 处理，不依赖 DOM。 |
 | 处理下载 `handle-download` | 下载事件处理，不依赖 DOM。 |
