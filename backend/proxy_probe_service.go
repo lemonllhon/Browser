@@ -458,7 +458,13 @@ func proxyMatchesCountries(item config.BrowserProxy, countries []string) bool {
 	if len(countries) == 0 {
 		return false
 	}
-	haystack := strings.ToLower(item.ProxyName + " " + item.GroupName + " " + item.LastIPHealthJSON)
+	if _, parsed := parseProxyIPHealth(item.LastIPHealthJSON); parsed {
+		return proxyHealthLocationMatches(BrowserProxy(item), countries)
+	}
+	// Retain the historical name/group fallback only for nodes that have never
+	// produced a structured IP-health result. Once checked, failed or changed
+	// locations must not continue matching stale free-text hints.
+	haystack := strings.ToLower(item.ProxyName + " " + item.GroupName)
 	for _, country := range countries {
 		if strings.Contains(haystack, country) {
 			return true

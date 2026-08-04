@@ -1,7 +1,8 @@
 import { Button, FormItem, Input, Modal, Textarea } from '../../../../shared/components'
-import type { BrowserProxy, BrowserProxyProbePolicy } from '../../types'
+import type { BrowserProxy, BrowserProxyProbePolicy, ProxyIPHealthResult } from '../../types'
 import type { ProtoBrowserProxySourceQuarantine } from '../../../../shared/ipc/proxy'
 import { ProxyProbePolicyFields } from './ProxyProbePolicyFields'
+import { ProxyEditableSelect } from './ProxyThemeControls'
 
 export interface ProxySourceEditForm {
   sourceUrl: string
@@ -17,6 +18,7 @@ interface ProxySourceEditModalProps {
   form: ProxySourceEditForm
   groups: string[]
   probeCandidates: BrowserProxy[]
+  ipHealthResults: Record<string, ProxyIPHealthResult>
   quarantineItems: ProtoBrowserProxySourceQuarantine[]
   quarantineActionKey: string
   onClose: () => void
@@ -31,6 +33,7 @@ export function ProxySourceEditModal({
   form,
   groups,
   probeCandidates,
+  ipHealthResults,
   quarantineItems,
   quarantineActionKey,
   onClose,
@@ -62,15 +65,12 @@ export function ProxySourceEditModal({
           <p className="text-xs text-[var(--color-text-muted)] mt-1">手动添加资源会使用 manual-* 标识；补充为 http/https URL 后即可刷新。</p>
         </FormItem>
         <FormItem label="分组名称（可选）">
-          <Input
+          <ProxyEditableSelect
             value={form.groupName}
-            onChange={e => onFormChange(prev => ({ ...prev, groupName: e.target.value }))}
-            placeholder="例如：香港、美国、机场A"
-            list="edit-source-groups-datalist"
+            onChange={value => onFormChange(prev => ({ ...prev, groupName: value }))}
+            options={groups.map(group => ({ value: group, label: group }))}
+            placeholder="输入或选择分组，例如：香港、美国、机场A"
           />
-          <datalist id="edit-source-groups-datalist">
-            {groups.map(g => <option key={g} value={g} />)}
-          </datalist>
         </FormItem>
         <FormItem label="名称前缀（可选）">
           <Input
@@ -91,6 +91,7 @@ export function ProxySourceEditModal({
           label="节点检测路径"
           policy={form.nodeProbePolicy}
           candidates={probeCandidates}
+          ipHealthResults={ipHealthResults}
           onChange={nodeProbePolicy => onFormChange(prev => ({ ...prev, nodeProbePolicy }))}
         />
         <div className="space-y-2 rounded-lg border border-[var(--color-border-default)] p-3">
@@ -125,6 +126,7 @@ export function ProxySourceEditModal({
           label="订阅 URL 拉取路径"
           policy={form.sourceFetchPolicy}
           candidates={probeCandidates}
+          ipHealthResults={ipHealthResults}
           onChange={sourceFetchPolicy => onFormChange(prev => ({ ...prev, sourceFetchPolicy }))}
         />
         <p className="text-xs text-[var(--color-text-muted)]">

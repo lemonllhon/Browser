@@ -26,7 +26,7 @@ export function ProxyRowActions({
   const canEdit = !isBuiltin || isLocalBuiltin
 
   return (
-    <div className="flex flex-nowrap justify-start gap-0">
+    <div className="flex flex-nowrap justify-center gap-0 whitespace-nowrap">
       <Button
         size="sm" variant="ghost"
         className="shrink-0 !px-2"

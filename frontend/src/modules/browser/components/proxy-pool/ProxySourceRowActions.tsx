@@ -22,7 +22,7 @@ export function ProxySourceRowActions({
   const refreshable = isRefreshableSourceURL(record.sourceUrl)
 
   return (
-    <div className="flex gap-2">
+    <div className="flex flex-nowrap justify-center gap-1 whitespace-nowrap">
       <Button
         size="sm"
         variant="secondary"

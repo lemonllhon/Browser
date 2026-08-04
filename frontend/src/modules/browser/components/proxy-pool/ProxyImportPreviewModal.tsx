@@ -1,10 +1,11 @@
-import { Button, Input, Modal, Select, Table } from '../../../../shared/components'
+import { Button, Input, Modal, Table } from '../../../../shared/components'
 import type { TableColumn } from '../../../../shared/components/Table'
 import type { ProxyDisplayInfo } from '../../utils/proxyDisplay'
-import type { BrowserProxy, BrowserProxyProbePolicy } from '../../types'
+import type { BrowserProxy, BrowserProxyProbePolicy, ProxyIPHealthResult } from '../../types'
 import { PREVIEW_HEALTH_FILTER_OPTIONS, PREVIEW_LATENCY_FILTER_OPTIONS } from '../../utils/proxyPreviewFilters'
 import type { PreviewHealthFilter, PreviewLatencyFilter } from '../../utils/proxyPreviewFilters'
 import { ProxyProbePolicyFields } from './ProxyProbePolicyFields'
+import { ProxySelect } from './ProxyThemeControls'
 
 interface ProxyImportPreviewModalProps {
   open: boolean
@@ -26,6 +27,7 @@ interface ProxyImportPreviewModalProps {
   columns: TableColumn<ProxyDisplayInfo>[]
   probePolicy: BrowserProxyProbePolicy
   probeCandidates: BrowserProxy[]
+  ipHealthResults: Record<string, ProxyIPHealthResult>
   onClose: () => void
   onBackToImport: () => void
   onConfirmImport: () => void
@@ -61,6 +63,7 @@ export function ProxyImportPreviewModal({
   columns,
   probePolicy,
   probeCandidates,
+  ipHealthResults,
   onClose,
   onBackToImport,
   onConfirmImport,
@@ -98,6 +101,7 @@ export function ProxyImportPreviewModal({
           label="批量检测路径"
           policy={probePolicy}
           candidates={probeCandidates}
+          ipHealthResults={ipHealthResults}
           onChange={onProbePolicyChange}
         />
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(260px,1fr)_170px_170px_170px] gap-2">
@@ -106,19 +110,21 @@ export function ProxyImportPreviewModal({
             onChange={e => onKeywordChange(e.target.value)}
             placeholder="搜索名称、服务器、国家、地区、IP、运营商"
           />
-          <Select
+          <ProxySelect
             value={latencyFilter}
-            onChange={e => onLatencyFilterChange(e.target.value as PreviewLatencyFilter)}
+            onChange={value => onLatencyFilterChange(value as PreviewLatencyFilter)}
             options={PREVIEW_LATENCY_FILTER_OPTIONS}
           />
-          <Select
+          <ProxySelect
             value={healthFilter}
-            onChange={e => onHealthFilterChange(e.target.value as PreviewHealthFilter)}
+            onChange={value => onHealthFilterChange(value as PreviewHealthFilter)}
             options={PREVIEW_HEALTH_FILTER_OPTIONS}
           />
-          <Select
+          <ProxySelect
             value={countryFilter}
-            onChange={e => onCountryFilterChange(e.target.value)}
+            onChange={onCountryFilterChange}
+            searchable
+            searchPlaceholder="搜索国家或地区"
             options={countryOptions}
           />
         </div>

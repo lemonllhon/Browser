@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react'
-import { Button, Card, Input, Select, Switch, Table } from '../../../../shared/components'
+import { Button, Card, Input, Switch, Table } from '../../../../shared/components'
 import type { SortOrder, TableColumn } from '../../../../shared/components/Table'
 import type { URLImportSourceMeta } from '../../utils/proxySourceMeta'
 import type { ProxyDisplayInfo } from '../../utils/proxyDisplay'
+import { ProxyCheckbox, ProxySelect } from './ProxyThemeControls'
 
 export type ProxyResourceView = 'proxies' | 'sources' | 'routes'
 
@@ -87,10 +88,12 @@ export function ProxyResourcePanel({
 }: ProxyResourcePanelProps) {
   const centeredSourceColumns = sourceColumns.map(column => ({
     ...column,
+    align: column.align || 'center',
     headerAlign: column.headerAlign || 'center',
   }))
   const centeredProxyColumns = proxyColumns.map(column => ({
     ...column,
+    align: column.align || 'center',
     headerAlign: column.headerAlign || 'center',
   }))
 
@@ -134,7 +137,7 @@ export function ProxyResourcePanel({
           loading={loading}
           emptyText="暂无订阅来源，点击「添加资源」添加 Clash 订阅 URL"
           tableLayout="fixed"
-          tableMinWidth="1280px"
+          autoMinWidth
         />
       )}
       {resourceView === 'proxies' && (
@@ -146,27 +149,29 @@ export function ProxyResourcePanel({
               placeholder="搜索名称或服务器..."
               className="w-[220px]"
             />
-            <Select
+            <ProxySelect
               value={filterProtocol}
-              onChange={e => onFilterProtocolChange(e.target.value)}
+              onChange={onFilterProtocolChange}
               className="w-36 bg-[var(--color-bg-secondary)]"
               options={protocolOptions.map(p => ({
                 value: p,
                 label: p === 'all' ? '全部协议' : p.toUpperCase(),
               }))}
             />
-            <Select
+            <ProxySelect
               value={filterGroup}
-              onChange={e => onFilterGroupChange(e.target.value)}
+              onChange={onFilterGroupChange}
+              searchable
+              searchPlaceholder="搜索分组"
               className="w-40 bg-[var(--color-bg-secondary)]"
               options={[
                 { value: 'all', label: '全部分组' },
                 ...groups.map(g => ({ value: g, label: g })),
               ]}
             />
-            <Select
+            <ProxySelect
               value={filterProbeMode}
-              onChange={e => onFilterProbeModeChange(e.target.value)}
+              onChange={onFilterProbeModeChange}
               className="w-40 bg-[var(--color-bg-secondary)]"
               options={[
                 { value: 'all', label: '全部检测方式' },
@@ -202,16 +207,14 @@ export function ProxyResourcePanel({
             </div>
             <div className="flex-1" />
             {proxies.length > 0 && (
-              <label className="flex items-center gap-1.5 text-sm text-[var(--color-text-muted)] cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={allFilteredSelected}
-                  ref={el => { if (el) el.indeterminate = someFilteredSelected && !allFilteredSelected }}
-                  onChange={onToggleAll}
-                  className="w-4 h-4 rounded border-[var(--color-border)] accent-[var(--color-primary)] cursor-pointer"
-                />
-                全选
-              </label>
+              <ProxyCheckbox
+                checked={allFilteredSelected}
+                indeterminate={someFilteredSelected && !allFilteredSelected}
+                onChange={onToggleAll}
+                ariaLabel="选择当前筛选的全部代理节点"
+                label="全选"
+                className="gap-1.5 select-none text-sm text-[var(--color-text-muted)]"
+              />
             )}
             {selectedCount > 0 && (
               <div className="flex items-center gap-2">
@@ -233,6 +236,8 @@ export function ProxyResourcePanel({
             sortColumn={sortColumn}
             sortOrder={sortOrder}
             onSort={onSort}
+            tableLayout="fixed"
+            autoMinWidth
           />
         </>
       )}

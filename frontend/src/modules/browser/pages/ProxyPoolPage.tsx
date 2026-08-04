@@ -16,9 +16,22 @@ import { ProxyRowActions } from '../components/proxy-pool/ProxyRowActions'
 import { ProxySourceRowActions } from '../components/proxy-pool/ProxySourceRowActions'
 import { ProxyResourcePanel } from '../components/proxy-pool/ProxyResourcePanel'
 import { ProxyRoutePanel } from '../components/proxy-pool/ProxyRoutePanel'
+import { ProxyCheckbox } from '../components/proxy-pool/ProxyThemeControls'
 import { onRuntimeEvent } from '../../../shared/backend/runtime'
 import type { ProxyResourceView } from '../components/proxy-pool/ProxyResourcePanel'
-import { PROXY_COLUMN_OPTIONS, getLockedProxyColumnKeys, readStoredProxyColumnKeys, writeStoredProxyColumnKeys } from '../config/proxyPoolColumns'
+import {
+  PROXY_COLUMN_OPTIONS,
+  PROXY_ROUTE_COLUMN_OPTIONS,
+  PROXY_SOURCE_COLUMN_OPTIONS,
+  getLockedProxyColumnKeys,
+  readStoredProxyColumnKeys,
+  readStoredProxyRouteColumnKeys,
+  readStoredProxySourceColumnKeys,
+  writeStoredProxyColumnKeys,
+  writeStoredProxyRouteColumnKeys,
+  writeStoredProxySourceColumnKeys,
+} from '../config/proxyPoolColumns'
+import type { ProxyPoolColumnOption } from '../config/proxyPoolColumns'
 import { INITIAL_DIRECT_IMPORT_FORM, buildDirectImportCandidate, buildDirectProxyConfigFromParts, parseDirectProxyBatchText, parseDirectProxyConfig } from '../utils/directProxyImport'
 import { parseClashImportText } from '../utils/clashProxyImport'
 import type { DirectImportForm } from '../utils/directProxyImport'
@@ -69,7 +82,7 @@ function probePolicyLabel(policy: BrowserProxyProbePolicy): string {
   return '自动健康前置'
 }
 
-const IP_HEALTH_CELL_CLASS = 'flex h-11 w-[180px] min-w-[180px] max-w-[180px] items-center gap-1 overflow-hidden'
+const IP_HEALTH_CELL_CLASS = 'mx-auto flex h-11 w-[180px] min-w-[180px] max-w-[180px] items-center justify-center gap-1 overflow-hidden'
 const IP_HEALTH_INFO_CLASS = 'w-[100px] min-w-[100px] max-w-[100px] shrink-0 overflow-hidden'
 
 function readPersistedIPHealthMap(proxyList: BrowserProxy[]): Record<string, ProxyIPHealthResult> {
@@ -104,6 +117,13 @@ function getCleanupProxyIds(
     .map(proxy => proxy.proxyId)
 }
 
+function toggleColumnKeys(current: string[], key: string, options: ProxyPoolColumnOption[]) {
+  const option = options.find(item => item.key === key)
+  if (!option || option.locked) return current
+  const next = current.includes(key) ? current.filter(item => item !== key) : [...current, key]
+  return Array.from(new Set([...getLockedProxyColumnKeys(options), ...next]))
+}
+
 export function ProxyPoolPage() {
   const [proxies, setProxies] = useState<BrowserProxy[]>([])
   const [sourceArchive, setSourceArchive] = useState<URLImportSourceMeta[]>(readStoredSourceMetas)
@@ -116,6 +136,8 @@ export function ProxyPoolPage() {
   const [filterGroup, setFilterGroup] = useState<string>('all')
   const [filterProbeMode, setFilterProbeMode] = useState<string>('all')
   const [visibleColumnKeys, setVisibleColumnKeys] = useState<string[]>(readStoredProxyColumnKeys)
+  const [visibleSourceColumnKeys, setVisibleSourceColumnKeys] = useState<string[]>(readStoredProxySourceColumnKeys)
+  const [visibleRouteColumnKeys, setVisibleRouteColumnKeys] = useState<string[]>(readStoredProxyRouteColumnKeys)
   const [resourceView, setResourceView] = useState<ProxyResourceView>('proxies')
   const [sortColumn, setSortColumn] = useState<string>('') // 默认不排序
   const [sortOrder, setSortOrder] = useState<SortOrder>(undefined)
@@ -268,6 +290,14 @@ export function ProxyPoolPage() {
   useEffect(() => {
     writeStoredProxyColumnKeys(visibleColumnKeys)
   }, [visibleColumnKeys])
+
+  useEffect(() => {
+    writeStoredProxySourceColumnKeys(visibleSourceColumnKeys)
+  }, [visibleSourceColumnKeys])
+
+  useEffect(() => {
+    writeStoredProxyRouteColumnKeys(visibleRouteColumnKeys)
+  }, [visibleRouteColumnKeys])
 
   useEffect(() => {
     sourceArchiveRef.current = sourceArchive
@@ -1057,12 +1087,15 @@ export function ProxyPoolPage() {
   }
 
   const toggleVisibleColumn = (key: string) => {
-    const option = PROXY_COLUMN_OPTIONS.find(item => item.key === key)
-    if (option?.locked) return
-    setVisibleColumnKeys(prev => {
-      const next = prev.includes(key) ? prev.filter(item => item !== key) : [...prev, key]
-      return Array.from(new Set([...getLockedProxyColumnKeys(), ...next]))
-    })
+    setVisibleColumnKeys(prev => toggleColumnKeys(prev, key, PROXY_COLUMN_OPTIONS))
+  }
+
+  const toggleVisibleSourceColumn = (key: string) => {
+    setVisibleSourceColumnKeys(prev => toggleColumnKeys(prev, key, PROXY_SOURCE_COLUMN_OPTIONS))
+  }
+
+  const toggleVisibleRouteColumn = (key: string) => {
+    setVisibleRouteColumnKeys(prev => toggleColumnKeys(prev, key, PROXY_ROUTE_COLUMN_OPTIONS))
   }
 
   const allColumns: TableColumn<ProxyDisplayInfo>[] = [
@@ -1071,13 +1104,12 @@ export function ProxyPoolPage() {
       title: '',
       width: '40px',
       render: (_, record) => (
-        <input
-          type="checkbox"
+        <ProxyCheckbox
           checked={selectedIds.has(record.proxyId)}
           disabled={BUILTIN_PROXY_IDS.has(record.proxyId)}
           onChange={() => handleToggleOne(record.proxyId)}
-          onClick={e => e.stopPropagation()}
-          className="w-4 h-4 rounded border-[var(--color-border)] accent-[var(--color-primary)] cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+          stopPropagation
+          ariaLabel={`选择代理节点 ${record.proxyName}`}
         />
       ),
     },
@@ -1129,6 +1161,8 @@ export function ProxyPoolPage() {
       title: '操作',
       width: '220px',
       headerAlign: 'center',
+      fixed: 'right',
+      fixedWidth: true,
       render: (_, record) => (
         <ProxyRowActions
           record={record}
@@ -1151,24 +1185,22 @@ export function ProxyPoolPage() {
     {
       key: 'checkbox',
       title: (
-        <input
-          type="checkbox"
+        <ProxyCheckbox
           checked={previewAllFilteredSelected}
-          ref={el => { if (el) el.indeterminate = previewSomeFilteredSelected && !previewAllFilteredSelected }}
+          indeterminate={previewSomeFilteredSelected && !previewAllFilteredSelected}
           onChange={handleToggleAllPreview}
-          onClick={e => e.stopPropagation()}
-          className="h-3.5 w-3.5 rounded border-[var(--color-border)] accent-[var(--color-primary)] cursor-pointer"
+          stopPropagation
+          ariaLabel="选择当前筛选结果"
           title="选择当前筛选结果"
         />
       ),
       width: '36px',
       render: (_, record) => (
-        <input
-          type="checkbox"
+        <ProxyCheckbox
           checked={previewSelectedIds.has(record.proxyId)}
           onChange={() => handleTogglePreviewOne(record.proxyId)}
-          onClick={e => e.stopPropagation()}
-          className="h-3.5 w-3.5 rounded border-[var(--color-border)] accent-[var(--color-primary)] cursor-pointer"
+          stopPropagation
+          ariaLabel={`选择待导入代理 ${record.proxyName}`}
         />
       ),
     },
@@ -1687,7 +1719,7 @@ export function ProxyPoolPage() {
       title: '订阅',
       width: '300px',
       render: (_, record) => (
-        <div className="text-xs leading-5 min-w-0 max-w-[280px] overflow-hidden">
+        <div className="mx-auto min-w-0 max-w-[280px] overflow-hidden text-center text-xs leading-5">
           <div className="text-[var(--color-text-primary)] truncate" title={record.sourceUrl}>{sourceHostLabel(record.sourceUrl)}</div>
           <div className="text-[var(--color-text-muted)] truncate" title={record.sourceUrl}>
             {parseManualSourceURL(record.sourceUrl) ? '手动添加资源' : record.sourceUrl}
@@ -1729,6 +1761,8 @@ export function ProxyPoolPage() {
       key: 'actions',
       title: '操作',
       width: '320px',
+      fixed: 'right',
+      fixedWidth: true,
       render: (_, record) => (
         <ProxySourceRowActions
           record={record}
@@ -1748,6 +1782,27 @@ export function ProxyPoolPage() {
   ]
 
   const columns = allColumns.filter(column => visibleColumnKeys.includes(column.key))
+  const visibleSourceColumns = sourceColumns.filter(column => visibleSourceColumnKeys.includes(column.key))
+  const activeColumnOptions = resourceView === 'sources'
+    ? PROXY_SOURCE_COLUMN_OPTIONS
+    : resourceView === 'routes'
+      ? PROXY_ROUTE_COLUMN_OPTIONS
+      : PROXY_COLUMN_OPTIONS
+  const activeVisibleColumnKeys = resourceView === 'sources'
+    ? visibleSourceColumnKeys
+    : resourceView === 'routes'
+      ? visibleRouteColumnKeys
+      : visibleColumnKeys
+  const activeColumnMenuLabel = resourceView === 'sources'
+    ? '订阅管理显示列'
+    : resourceView === 'routes'
+      ? '代理路由显示列'
+      : '代理节点显示列'
+  const toggleActiveColumn = resourceView === 'sources'
+    ? toggleVisibleSourceColumn
+    : resourceView === 'routes'
+      ? toggleVisibleRouteColumn
+      : toggleVisibleColumn
 
   return (
     <div className="space-y-5 animate-fade-in">
@@ -1757,11 +1812,13 @@ export function ProxyPoolPage() {
         batchProbing={batchProbing}
         filteredCount={filteredList.length}
          cleanupCount={cleanupProxyIds.length}
-        visibleColumnKeys={visibleColumnKeys}
+        visibleColumnKeys={activeVisibleColumnKeys}
+        columnOptions={activeColumnOptions}
+        columnMenuLabel={activeColumnMenuLabel}
         onRefreshAllSources={() => void handleRefreshAllSources(false)}
         onBatchProbe={handleBatchProbe}
         onDeleteTimeout={() => setDeleteTimeoutConfirmOpen(true)}
-        onToggleColumn={toggleVisibleColumn}
+        onToggleColumn={toggleActiveColumn}
       />
 
       <Card>
@@ -1776,8 +1833,8 @@ export function ProxyPoolPage() {
       <ProxyResourcePanel
         resourceView={resourceView}
         sourceCount={sourceMetas.length}
-        routePanel={<ProxyRoutePanel proxies={proxies} ipHealthResults={ipHealthMap} />}
-        sourceColumns={sourceColumns}
+        routePanel={<ProxyRoutePanel proxies={proxies} ipHealthResults={ipHealthMap} visibleColumnKeys={visibleRouteColumnKeys} />}
+        sourceColumns={visibleSourceColumns}
         sourceMetas={sourceMetas}
         proxyColumns={columns}
         proxies={filteredList}
@@ -1834,6 +1891,7 @@ export function ProxyPoolPage() {
         probePolicy={importProbePolicy}
         sourceFetchPolicy={importSourceFetchPolicy}
         probeCandidates={proxies}
+        ipHealthResults={ipHealthMap}
         onClose={() => setImportModalOpen(false)}
         onParse={handleParseImport}
         onModeChange={handleImportModeChange}
@@ -1871,6 +1929,7 @@ export function ProxyPoolPage() {
         columns={previewColumns}
         probePolicy={importProbePolicy}
         probeCandidates={proxies}
+        ipHealthResults={ipHealthMap}
         onClose={() => setPreviewModalOpen(false)}
         onBackToImport={() => { setPreviewModalOpen(false); setImportModalOpen(true) }}
         onConfirmImport={handleConfirmImport}
@@ -1891,6 +1950,7 @@ export function ProxyPoolPage() {
         form={editForm}
         groups={groups}
         probeCandidates={proxies}
+        ipHealthResults={ipHealthMap}
         isLocalProxy={editingProxy?.proxyId === '__local__'}
         saving={saving}
         onClose={() => setEditModalOpen(false)}
@@ -1903,6 +1963,7 @@ export function ProxyPoolPage() {
         selectedCount={selectedCount}
         policy={batchProbePolicy}
         candidates={proxies}
+        ipHealthResults={ipHealthMap}
         saving={saving}
         onClose={() => setBatchProbePolicyModalOpen(false)}
         onSave={handleSaveBatchProbePolicy}
@@ -1914,6 +1975,7 @@ export function ProxyPoolPage() {
         form={sourceEditForm}
         groups={groups}
         probeCandidates={proxies}
+        ipHealthResults={ipHealthMap}
         quarantineItems={sourceQuarantine}
         quarantineActionKey={sourceQuarantineActionKey}
         onClose={() => setSourceEditModalOpen(false)}

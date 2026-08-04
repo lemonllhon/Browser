@@ -276,9 +276,12 @@ func proxyHealthLocationMatches(item BrowserProxy, targets []string) bool {
 	if !ok || !health.Ok {
 		return false
 	}
+	normalizeLocationText := func(value string) string {
+		return strings.ToUpper(strings.Join(strings.Fields(strings.TrimSpace(value)), " "))
+	}
 	country := proxyHealthResultCountryCode(health)
-	countryName := normalizeProxyRouteCountry(health.Country)
-	region := normalizeProxyRouteCountry(health.Region)
+	countryName := normalizeLocationText(health.Country)
+	region := normalizeLocationText(health.Region)
 	locations := make([]string, 0, 6)
 	if country != "" {
 		locations = append(locations, country)

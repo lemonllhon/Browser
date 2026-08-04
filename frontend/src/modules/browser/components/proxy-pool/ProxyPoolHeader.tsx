@@ -1,4 +1,5 @@
 import { Button } from '../../../../shared/components'
+import type { ProxyPoolColumnOption } from '../../config/proxyPoolColumns'
 import { ProxyColumnVisibilityMenu } from './ProxyColumnVisibilityMenu'
 
 interface ProxyPoolHeaderProps {
@@ -8,6 +9,8 @@ interface ProxyPoolHeaderProps {
   filteredCount: number
   cleanupCount: number
   visibleColumnKeys: string[]
+  columnOptions: ProxyPoolColumnOption[]
+  columnMenuLabel: string
   onRefreshAllSources: () => void
   onBatchProbe: () => void
   onDeleteTimeout: () => void
@@ -21,6 +24,8 @@ export function ProxyPoolHeader({
   filteredCount,
   cleanupCount,
   visibleColumnKeys,
+  columnOptions,
+  columnMenuLabel,
   onRefreshAllSources,
   onBatchProbe,
   onDeleteTimeout,
@@ -54,7 +59,12 @@ export function ProxyPoolHeader({
          >
           删除确认失效节点{cleanupCount > 0 ? ` (${cleanupCount})` : ''}
         </Button>
-        <ProxyColumnVisibilityMenu visibleColumnKeys={visibleColumnKeys} onToggleColumn={onToggleColumn} />
+        <ProxyColumnVisibilityMenu
+          visibleColumnKeys={visibleColumnKeys}
+          onToggleColumn={onToggleColumn}
+          options={columnOptions}
+          label={columnMenuLabel}
+        />
       </div>
     </div>
   )

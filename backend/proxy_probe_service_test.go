@@ -6,6 +6,7 @@ import (
 	"ant-chrome/backend/internal/database"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -96,6 +97,22 @@ func TestSelectFrontCandidatesReportsUDPIncompatibility(t *testing.T) {
 	})
 	if len(candidates) != 0 || !incompatible {
 		t.Fatalf("HTTP front must be rejected for UDP target: candidates=%#v incompatible=%v", candidates, incompatible)
+	}
+}
+
+func TestProxyMatchesCountriesUsesLatestHealthyIPLocation(t *testing.T) {
+	item := config.BrowserProxy{
+		ProxyName:        "front-node",
+		LastIPHealthJSON: `{"ok":true,"country":"United States","region":"California","rawData":{"countryCode":"US"}}`,
+	}
+	for _, target := range []string{"US", "United States", "California", "US / California", "United States / California"} {
+		if !proxyMatchesCountries(item, []string{strings.ToLower(target)}) {
+			t.Fatalf("healthy IP location should match %q", target)
+		}
+	}
+	item.LastIPHealthJSON = `{"ok":false,"country":"United States","region":"California","rawData":{"countryCode":"US"}}`
+	if proxyMatchesCountries(item, []string{"us"}) {
+		t.Fatal("failed IP-health result must not remain a preferred country candidate")
 	}
 }
 

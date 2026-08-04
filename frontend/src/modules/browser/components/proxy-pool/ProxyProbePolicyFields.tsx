@@ -1,12 +1,40 @@
-import { FormItem, Input, Select } from '../../../../shared/components'
-import type { BrowserProxy, BrowserProxyProbePolicy } from '../../types'
+import { useMemo } from 'react'
+import { FormItem } from '../../../../shared/components'
+import type { BrowserProxy, BrowserProxyProbePolicy, ProxyIPHealthResult } from '../../types'
+import { proxyHealthCountryCode, resolveProxyIPHealth } from '../../utils/proxyDisplay'
+import { ProxyMultiSelect, ProxySelect } from './ProxyThemeControls'
 
 interface ProxyProbePolicyFieldsProps {
   label?: string
   policy: BrowserProxyProbePolicy
   candidates: BrowserProxy[]
+  ipHealthResults?: Record<string, ProxyIPHealthResult>
   allowInherit?: boolean
   onChange: (policy: BrowserProxyProbePolicy) => void
+}
+
+type HealthyLocationOption = {
+  value: string
+  label: string
+  kind: 'country' | 'region'
+  healthyCount: number
+}
+
+function addHealthyLocationOption(
+  options: Map<string, HealthyLocationOption>,
+  value: string,
+  label: string,
+  kind: HealthyLocationOption['kind'],
+) {
+  const normalized = value.trim()
+  if (!normalized) return
+  const key = normalized.toLocaleLowerCase()
+  const existing = options.get(key)
+  if (existing) {
+    existing.healthyCount += 1
+    return
+  }
+  options.set(key, { value: normalized, label: label.trim() || normalized, kind, healthyCount: 1 })
 }
 
 export function normalizeProbePolicyForUI(policy?: Partial<BrowserProxyProbePolicy>, fallback: 'inherit' | 'direct' = 'direct'): BrowserProxyProbePolicy {
@@ -28,14 +56,63 @@ export function parseProbePolicyForUI(raw: string | undefined, fallback: 'inheri
   }
 }
 
-export function ProxyProbePolicyFields({ label = '节点检测方式', policy, candidates, allowInherit = false, onChange }: ProxyProbePolicyFieldsProps) {
+export function ProxyProbePolicyFields({
+  label = '节点检测方式',
+  policy,
+  candidates,
+  ipHealthResults = {},
+  allowInherit = false,
+  onChange,
+}: ProxyProbePolicyFieldsProps) {
   const chain = policy.mode === 'chain'
+  const healthyLocationOptions = useMemo(() => {
+    const options = new Map<string, HealthyLocationOption>()
+    candidates.forEach(candidate => {
+      if (candidate.proxyConfig.trim().toLowerCase() === 'direct://' || candidate.allowAutoProbeFront === false) return
+      const latestResult = Object.prototype.hasOwnProperty.call(ipHealthResults, candidate.proxyId)
+        ? ipHealthResults[candidate.proxyId]
+        : undefined
+      const health = resolveProxyIPHealth(candidate, latestResult)
+      if (!health?.ok) return
+      const countryCode = proxyHealthCountryCode(health)
+      const country = health.country.trim()
+      const region = health.region.trim()
+      const countryValue = countryCode || country
+      const countryLabel = country && countryCode && country.toLocaleLowerCase() !== countryCode.toLocaleLowerCase()
+        ? `${country} (${countryCode})`
+        : country || countryCode
+      if (countryValue) addHealthyLocationOption(options, countryValue, countryLabel, 'country')
+      if (region) {
+        const regionValue = countryValue ? `${countryValue} / ${region}` : region
+        const regionLabel = countryLabel ? `${countryLabel} / ${region}` : region
+        addHealthyLocationOption(options, regionValue, regionLabel, 'region')
+      }
+    })
+    return Array.from(options.values()).sort((left, right) => {
+      if (left.kind !== right.kind) return left.kind === 'country' ? -1 : 1
+      return left.label.localeCompare(right.label)
+    })
+  }, [candidates, ipHealthResults])
+  const selectedLocation = (policy.frontCountry || '').trim()
+  const selectedLocationHealthy = !selectedLocation || healthyLocationOptions.some(option => option.value.toLocaleLowerCase() === selectedLocation.toLocaleLowerCase())
+  const locationSelectOptions = [
+    {
+      value: '',
+      label: healthyLocationOptions.length > 0 ? '请选择健康前置国家/地区' : '暂无健康前置国家/地区',
+      disabled: healthyLocationOptions.length > 0,
+    },
+    ...(!selectedLocationHealthy ? [{ value: selectedLocation, label: `${selectedLocation}（当前无健康候选，请更换）` }] : []),
+    ...healthyLocationOptions.map(option => ({
+      value: option.value,
+      label: `${option.kind === 'country' ? '国家' : '地区'} · ${option.label} · ${option.healthyCount} 个健康前置`,
+    })),
+  ]
   return (
     <div className="space-y-3 rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-3">
       <FormItem label={label}>
-        <Select
+        <ProxySelect
           value={policy.mode}
-          onChange={event => onChange(normalizeProbePolicyForUI({ ...policy, mode: event.target.value as BrowserProxyProbePolicy['mode'] }, allowInherit ? 'inherit' : 'direct'))}
+          onChange={value => onChange(normalizeProbePolicyForUI({ ...policy, mode: value as BrowserProxyProbePolicy['mode'] }, allowInherit ? 'inherit' : 'direct'))}
           options={[
             ...(allowInherit ? [{ value: 'inherit', label: '继承订阅或导入资源' }] : []),
             { value: 'direct', label: '直接检测' },
@@ -46,9 +123,9 @@ export function ProxyProbePolicyFields({ label = '节点检测方式', policy, c
       {chain && (
         <>
           <FormItem label="前置选择">
-            <Select
+            <ProxySelect
               value={policy.frontTargetType || 'auto'}
-              onChange={event => onChange({ ...policy, frontTargetType: event.target.value as BrowserProxyProbePolicy['frontTargetType'], allowAutoFallback: true })}
+              onChange={value => onChange({ ...policy, frontTargetType: value as BrowserProxyProbePolicy['frontTargetType'], allowAutoFallback: true })}
               options={[
                 { value: 'auto', label: '自动选择健康前置' },
                 { value: 'proxy_id', label: '优先指定节点' },
@@ -58,21 +135,39 @@ export function ProxyProbePolicyFields({ label = '节点检测方式', policy, c
           </FormItem>
           {policy.frontTargetType === 'proxy_id' && (
             <FormItem label="优先前置节点（可多选）">
-              <select
-                multiple
+              <ProxyMultiSelect
                 value={policy.frontProxyIds || []}
-                onChange={event => onChange({ ...policy, frontProxyIds: Array.from(event.currentTarget.selectedOptions).map(option => option.value), allowAutoFallback: true })}
-                className="min-h-28 w-full rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-primary)] px-3 py-2 text-sm text-[var(--color-text-primary)] focus:border-[var(--color-primary)] focus:outline-none"
-              >
-                {candidates.filter(item => item.proxyConfig !== 'direct://').map(item => (
-                  <option key={item.proxyId} value={item.proxyId}>{item.proxyName}</option>
-                ))}
-              </select>
+                onChange={frontProxyIds => onChange({ ...policy, frontProxyIds, allowAutoFallback: true })}
+                options={candidates.filter(item => item.proxyConfig !== 'direct://').map(item => ({
+                  value: item.proxyId,
+                  label: item.proxyName,
+                  title: item.proxyName,
+                  keywords: `${item.proxyId} ${item.proxyConfig}`,
+                }))}
+                placeholder="输入名称、服务器或节点 ID 搜索"
+                emptyText="暂无匹配的可用前置节点"
+              />
             </FormItem>
           )}
           {policy.frontTargetType === 'country' && (
             <FormItem label="优先国家和地区">
-              <Input value={policy.frontCountry || ''} onChange={event => onChange({ ...policy, frontCountry: event.target.value, allowAutoFallback: true })} placeholder="例如：US, United States, Singapore" />
+              <ProxySelect
+                value={policy.frontCountry || ''}
+                error={!selectedLocationHealthy}
+                disabled={healthyLocationOptions.length === 0 && !selectedLocation}
+                onChange={frontCountry => onChange({ ...policy, frontCountry, allowAutoFallback: true })}
+                options={locationSelectOptions}
+                searchable
+                searchPlaceholder="搜索健康国家或地区"
+                emptyText="暂无匹配的健康国家/地区"
+              />
+              {healthyLocationOptions.length === 0 ? (
+                <p className="mt-1 text-xs text-[var(--color-warning)]">暂无 IP 健康检查通过的前置国家/地区，请先对可作为前置的节点执行 IP 健康检查。</p>
+              ) : !selectedLocationHealthy ? (
+                <p className="mt-1 text-xs text-[var(--color-error)]">已选国家/地区当前没有健康前置候选，请从最新候选中重新选择。</p>
+              ) : (
+                <p className="mt-1 text-xs text-[var(--color-text-muted)]">候选项来自最新 IP 健康检查结果；节点健康或地区变化后会自动更新。</p>
+              )}
             </FormItem>
           )}
           <p className="text-xs leading-5 text-[var(--color-text-muted)]">

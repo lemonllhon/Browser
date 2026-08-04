@@ -1,8 +1,9 @@
-import { Button, FormItem, Input, Modal, Select, Switch, Textarea } from '../../../../shared/components'
+import { Button, FormItem, Input, Modal, Switch, Textarea } from '../../../../shared/components'
 import { DIRECT_PROXY_PROTOCOL_OPTIONS } from '../../utils/directProxyImport'
 import type { DirectProxyProtocol } from '../../utils/directProxyImport'
-import type { BrowserProxy, BrowserProxyProbePolicy } from '../../types'
+import type { BrowserProxy, BrowserProxyProbePolicy, ProxyIPHealthResult } from '../../types'
 import { ProxyProbePolicyFields } from './ProxyProbePolicyFields'
+import { ProxyEditableSelect, ProxySelect } from './ProxyThemeControls'
 
 export interface ProxyEditForm {
   proxyName: string
@@ -23,6 +24,7 @@ interface ProxyEditModalProps {
   form: ProxyEditForm
   groups: string[]
   probeCandidates: BrowserProxy[]
+  ipHealthResults: Record<string, ProxyIPHealthResult>
   isLocalProxy: boolean
   saving: boolean
   onClose: () => void
@@ -35,6 +37,7 @@ export function ProxyEditModal({
   form,
   groups,
   probeCandidates,
+  ipHealthResults,
   isLocalProxy,
   saving,
   onClose,
@@ -66,24 +69,21 @@ export function ProxyEditModal({
           />
         </FormItem>
         <FormItem label="分组名称（可选）">
-          <Input
+          <ProxyEditableSelect
             value={form.groupName}
-            onChange={e => onFormChange(prev => ({ ...prev, groupName: e.target.value }))}
-            placeholder="例如：香港、美国"
-            list="edit-proxy-groups-datalist"
+            onChange={value => onFormChange(prev => ({ ...prev, groupName: value }))}
+            options={groups.map(group => ({ value: group, label: group }))}
+            placeholder="输入或选择分组，例如：香港、美国"
           />
-          <datalist id="edit-proxy-groups-datalist">
-            {groups.map(g => <option key={g} value={g} />)}
-          </datalist>
         </FormItem>
         {isLocalProxy ? (
           <div className="rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-3 space-y-3">
             <p className="text-sm font-medium text-[var(--color-text-primary)]">应用代理配置</p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <FormItem label="代理类型" required>
-                <Select
+                <ProxySelect
                   value={form.proxyType}
-                  onChange={e => onFormChange(prev => ({ ...prev, proxyType: e.target.value as DirectProxyProtocol }))}
+                  onChange={value => onFormChange(prev => ({ ...prev, proxyType: value as DirectProxyProtocol }))}
                   options={[...DIRECT_PROXY_PROTOCOL_OPTIONS]}
                 />
               </FormItem>
@@ -150,6 +150,7 @@ export function ProxyEditModal({
             <ProxyProbePolicyFields
               policy={form.probePolicy}
               candidates={probeCandidates.filter(item => item.proxyId !== '__local__')}
+              ipHealthResults={ipHealthResults}
               allowInherit
               onChange={probePolicy => onFormChange(prev => ({ ...prev, probePolicy }))}
             />

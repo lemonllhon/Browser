@@ -1,8 +1,9 @@
-import { Button, FormItem, Input, Modal, Select, Textarea } from '../../../../shared/components'
+import { Button, FormItem, Input, Modal, Textarea } from '../../../../shared/components'
 import { DIRECT_PROXY_PROTOCOL_OPTIONS } from '../../utils/directProxyImport'
 import type { DirectImportForm } from '../../utils/directProxyImport'
-import type { BrowserProxy, BrowserProxyProbePolicy } from '../../types'
+import type { BrowserProxy, BrowserProxyProbePolicy, ProxyIPHealthResult } from '../../types'
 import { ProxyProbePolicyFields } from './ProxyProbePolicyFields'
+import { ProxyEditableSelect, ProxySelect } from './ProxyThemeControls'
 
 type ProxyImportMode = 'clash' | 'direct'
 
@@ -24,6 +25,7 @@ interface ProxyImportModalProps {
   probePolicy: BrowserProxyProbePolicy
   sourceFetchPolicy: BrowserProxyProbePolicy
   probeCandidates: BrowserProxy[]
+  ipHealthResults: Record<string, ProxyIPHealthResult>
   onClose: () => void
   onParse: () => void
   onModeChange: (mode: ProxyImportMode) => void
@@ -59,6 +61,7 @@ export function ProxyImportModal({
   probePolicy,
   sourceFetchPolicy,
   probeCandidates,
+  ipHealthResults,
   onClose,
   onParse,
   onModeChange,
@@ -114,9 +117,9 @@ export function ProxyImportModal({
           />
           <p className="text-xs text-[var(--color-text-muted)] mt-1">本次添加会作为一条资源出现在订阅管理中；不填写时会自动生成名称。</p>
         </FormItem>
-        <ProxyProbePolicyFields policy={probePolicy} candidates={probeCandidates} onChange={onProbePolicyChange} />
+        <ProxyProbePolicyFields policy={probePolicy} candidates={probeCandidates} ipHealthResults={ipHealthResults} onChange={onProbePolicyChange} />
         {mode === 'clash' && (
-          <ProxyProbePolicyFields label="订阅 URL 拉取路径" policy={sourceFetchPolicy} candidates={probeCandidates} onChange={onSourceFetchPolicyChange} />
+          <ProxyProbePolicyFields label="订阅 URL 拉取路径" policy={sourceFetchPolicy} candidates={probeCandidates} ipHealthResults={ipHealthResults} onChange={onSourceFetchPolicyChange} />
         )}
         {mode === 'clash' && (
           <>
@@ -171,10 +174,10 @@ export function ProxyImportModal({
             </FormItem>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <FormItem label="单条协议">
-                <Select
+                <ProxySelect
                   options={[...DIRECT_PROXY_PROTOCOL_OPTIONS]}
                   value={directForm.protocol}
-                  onChange={e => onDirectFormChange(prev => ({ ...prev, protocol: e.target.value as DirectImportForm['protocol'] }))}
+                  onChange={value => onDirectFormChange(prev => ({ ...prev, protocol: value as DirectImportForm['protocol'] }))}
                 />
               </FormItem>
               <FormItem label="单条名称（可选）">
@@ -220,17 +223,12 @@ export function ProxyImportModal({
           </div>
         )}
         <FormItem label="分组名称（可选）">
-          <Input
+          <ProxyEditableSelect
             value={groupName}
-            onChange={e => onGroupNameChange(e.target.value)}
-            placeholder="例如：香港、美国、机场A"
-            list="proxy-groups-datalist"
+            onChange={onGroupNameChange}
+            options={groups.map(group => ({ value: group, label: group }))}
+            placeholder="输入或选择分组，例如：香港、美国、机场A"
           />
-          {groups.length > 0 && (
-            <datalist id="proxy-groups-datalist">
-              {groups.map(g => <option key={g} value={g} />)}
-            </datalist>
-          )}
           <p className="text-xs text-[var(--color-text-muted)] mt-1">填写后本次导入的代理将归入该分组，可按分组筛选</p>
         </FormItem>
         {mode === 'clash' && (

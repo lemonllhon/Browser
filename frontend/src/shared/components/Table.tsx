@@ -1,4 +1,4 @@
-import type { HTMLAttributes, MouseEvent, ReactNode } from 'react'
+import type { CSSProperties, HTMLAttributes, MouseEvent, ReactNode } from 'react'
 import clsx from 'clsx'
 import { ArrowUp, ArrowDown } from 'lucide-react'
 
@@ -13,6 +13,10 @@ export interface TableColumn<T> {
   key: string
   title: ReactNode
   width?: string | number
+  minWidth?: string | number
+  maxWidth?: string | number
+  fixed?: 'left' | 'right'
+  fixedWidth?: boolean
   align?: 'left' | 'center' | 'right'
   headerAlign?: 'left' | 'center' | 'right'
   render?: (value: unknown, record: T, index: number) => ReactNode
@@ -34,6 +38,7 @@ interface TableProps<T> {
   sortOrder?: SortOrder // 当前排序方式
   tableLayout?: 'auto' | 'fixed'
   tableMinWidth?: string
+  autoMinWidth?: boolean
   getRowProps?: (record: T, index: number) => HTMLAttributes<HTMLTableRowElement>
 }
 
@@ -52,6 +57,7 @@ export function Table<T extends object>({
   sortOrder,
   tableLayout = 'auto',
   tableMinWidth,
+  autoMinWidth = false,
   getRowProps,
 }: TableProps<T>) {
   const getRowKey = (record: T, index: number): string => {
@@ -69,6 +75,25 @@ export function Table<T extends object>({
     if (typeof value === 'string' || typeof value === 'number') return value
     if (typeof value === 'boolean') return value ? '是' : '否'
     return String(value)
+  }
+
+  const pixelWidth = (value: string | number | undefined) => {
+    if (typeof value === 'number') return value
+    const matched = typeof value === 'string' ? value.trim().match(/^(\d+(?:\.\d+)?)px$/) : null
+    return matched ? Number(matched[1]) : 0
+  }
+
+  const resolvedTableMinWidth = tableMinWidth || (autoMinWidth
+    ? `${columns.reduce((total, column) => total + (pixelWidth(column.minWidth) || pixelWidth(column.width) || 120), 0)}px`
+    : undefined)
+
+  const columnStyle = (column: TableColumn<T>): CSSProperties => {
+    const fixedWidth = column.fixedWidth ? column.width : undefined
+    return {
+      width: column.width,
+      minWidth: fixedWidth || column.minWidth,
+      maxWidth: fixedWidth || column.maxWidth,
+    }
   }
 
   if (loading) {
@@ -120,7 +145,10 @@ export function Table<T extends object>({
       className={clsx('overflow-auto', className)}
       style={{ maxHeight }}
     >
-      <table className="min-w-full w-full" style={{ tableLayout, minWidth: tableMinWidth, width: '100%' }}>
+      <table className="min-w-full w-full" style={{ tableLayout, minWidth: resolvedTableMinWidth, width: '100%' }}>
+        <colgroup>
+          {columns.map(column => <col key={column.key} style={columnStyle(column)} />)}
+        </colgroup>
         <thead className={clsx(stickyHeader && 'sticky top-0 z-10')}>
           <tr>
             {columns.map((col) => (
@@ -131,9 +159,11 @@ export function Table<T extends object>({
                   (col.headerAlign || col.align) === 'center' && 'text-center',
                   (col.headerAlign || col.align) === 'right' && 'text-right',
                   !(col.headerAlign || col.align) && 'text-left',
-                  col.sortable && 'cursor-pointer group hover:text-[var(--color-text-primary)]'
+                  col.sortable && 'cursor-pointer group hover:text-[var(--color-text-primary)]',
+                  col.fixed === 'right' && 'sticky right-0 z-20 border-l border-[var(--color-border-default)]',
+                  col.fixed === 'left' && 'sticky left-0 z-20 border-r border-[var(--color-border-default)]'
                 )}
-                style={{ width: col.width }}
+                style={columnStyle(col)}
                 onClick={() => col.sortable && handleSortClick(col)}
               >
                 <span
@@ -178,7 +208,7 @@ export function Table<T extends object>({
                   key={getRowKey(record, index)}
                   {...restRowProps}
                   className={clsx(
-                    'hover:bg-[var(--color-bg-muted)]/50 transition-colors duration-150',
+                    'group hover:bg-[var(--color-bg-muted)]/50 transition-colors duration-150',
                     onRowClick && 'cursor-pointer',
                     rowClassName
                   )}
@@ -195,8 +225,11 @@ export function Table<T extends object>({
                       className={clsx(
                         'px-4 py-3.5 text-sm text-[var(--color-text-secondary)]',
                         col.align === 'center' && 'text-center',
-                        col.align === 'right' && 'text-right'
+                        col.align === 'right' && 'text-right',
+                        col.fixed === 'right' && 'sticky right-0 z-[5] border-l border-[var(--color-border-default)] bg-[var(--color-bg-surface)] group-hover:bg-[var(--color-bg-muted)]',
+                        col.fixed === 'left' && 'sticky left-0 z-[5] border-r border-[var(--color-border-default)] bg-[var(--color-bg-surface)] group-hover:bg-[var(--color-bg-muted)]'
                       )}
+                      style={columnStyle(col)}
                     >
                       {col.render
                         ? col.render(getRecordValue(record, col.key), record, index)

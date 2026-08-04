@@ -1,6 +1,6 @@
 import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, ArrowRight, Check, CheckCircle, ChevronDown, Download, HelpCircle, Link2, Pencil, Plus, Route, Trash2, Upload, X } from 'lucide-react'
-import { Alert, Badge, Button, ConfirmModal, FormItem, Input, Modal, Select, Switch, Table, toast } from '../../../../shared/components'
+import { Alert, Badge, Button, ConfirmModal, FormItem, Input, Modal, Switch, Table, toast } from '../../../../shared/components'
 import { deleteBrowserProxyRoute, fetchBrowserProxyRoutes, saveBrowserProxyRoutes } from '../../api'
 import type { BrowserProxy, BrowserProxyRoute, BrowserProxyRouteRule, ProxyIPHealthResult } from '../../types'
 import type { TableColumn } from '../../../../shared/components/Table'
@@ -9,6 +9,7 @@ import { resolveActionErrorMessage } from '../../utils/actionErrors'
 import { downloadTextFile } from '../../utils/browserListFormat'
 import { formatProxyNodeLabel, formatProxyNodeTooltip, proxyHealthCountryCode, resolveProxyIPHealth } from '../../utils/proxyDisplay'
 import { collectMissingProxyRouteIDs, mergeProxyRouteImport, parseProxyRouteImport, proxyRouteExportFilename, serializeProxyRoutes } from '../../utils/proxyRouteTransfer'
+import { ProxySelect } from './ProxyThemeControls'
 
 type TargetType = 'proxy_id' | 'country'
 type RouteMode = 'split' | 'chain' | 'hybrid'
@@ -617,6 +618,7 @@ function PatternHelp() {
 interface ProxyRoutePanelProps {
   proxies: BrowserProxy[]
   ipHealthResults?: Record<string, ProxyIPHealthResult>
+  visibleColumnKeys: string[]
 }
 
 interface PendingRouteImport {
@@ -627,7 +629,7 @@ interface PendingRouteImport {
   missingProxyIds: string[]
 }
 
-export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePanelProps) {
+export function ProxyRoutePanel({ proxies, ipHealthResults = {}, visibleColumnKeys }: ProxyRoutePanelProps) {
   const [routes, setRoutes] = useState<BrowserProxyRoute[]>([])
   const [activeMode, setActiveMode] = useState<RouteMode>('split')
   const [loading, setLoading] = useState(true)
@@ -970,7 +972,7 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
       title: '路由名称',
       width: '260px',
       render: (_, route) => (
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center justify-center gap-2 min-w-0">
           {route.mode === 'chain' || route.mode === 'hybrid' ? <Link2 className="w-4 h-4 shrink-0 text-[var(--color-accent)]" /> : <Route className="w-4 h-4 shrink-0 text-[var(--color-accent)]" />}
           <span className="truncate" title={route.routeName}>{route.routeName}</span>
         </div>
@@ -989,7 +991,7 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
           : `${route.chain?.frontProxyIds?.length || 0} 个前置节点`
         const finalProxy = proxies.find(proxy => proxy.proxyId === route.chain?.finalProxyId)
         const finalLabel = route.mode === 'hybrid' ? '按规则选择出口' : finalProxy?.proxyName || route.chain?.finalProxyId || '未选择最终出口'
-        return <span className="flex min-w-0 items-center gap-1.5" title={`${front} → ${finalLabel}`}><span className="truncate">{front}</span><ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)]" /><span className="truncate">{finalLabel}</span></span>
+        return <span className="flex min-w-0 items-center justify-center gap-1.5" title={`${front} → ${finalLabel}`}><span className="truncate">{front}</span><ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)]" /><span className="truncate">{finalLabel}</span></span>
       },
     },
     {
@@ -1002,7 +1004,7 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
         if (!firstIssue) return <Badge variant="success" size="sm" dot><CheckCircle className="h-3 w-3" />可用</Badge>
         const variant = firstIssue.severity === 'error' ? 'error' : firstIssue.severity === 'warning' ? 'warning' : 'info'
         return (
-          <button type="button" className="flex min-w-0 items-center gap-2 text-left" title={firstIssue.message} onClick={() => openRouteForHealthIssue(route)}>
+          <button type="button" className="mx-auto flex min-w-0 items-center justify-center gap-2 text-center" title={firstIssue.message} onClick={() => openRouteForHealthIssue(route)}>
             <Badge variant={variant} size="sm" dot><AlertTriangle className="h-3 w-3" />{firstIssue.severity === 'error' ? '需更换' : firstIssue.severity === 'warning' ? '部分失效' : '待检查'}</Badge>
             <span className="min-w-0 truncate text-xs text-[var(--color-text-muted)]">{firstIssue.message}</span>
           </button>
@@ -1013,8 +1015,10 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
       key: 'actions',
       title: '操作',
       width: '190px',
+      fixed: 'right',
+      fixedWidth: true,
       render: (_, route) => (
-        <div className="flex items-center justify-end gap-1 whitespace-nowrap">
+        <div className="flex items-center justify-center gap-1 whitespace-nowrap">
           <Button size="sm" variant="ghost" onClick={() => setEditing(normalizeEditableRoute(route, proxies))}>
             <Pencil className="w-3.5 h-3.5 mr-1" />编辑
           </Button>
@@ -1025,6 +1029,9 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
       ),
     },
   ]
+  const visibleColumns = columns
+    .filter(column => visibleColumnKeys.includes(column.key))
+    .map(column => ({ ...column, align: column.align || 'center', headerAlign: column.headerAlign || 'center' } as TableColumn<BrowserProxyRoute>))
 
   return (
     <>
@@ -1070,13 +1077,13 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
         />
       )}
       <Table
-        columns={columns}
+        columns={visibleColumns}
         data={visibleRoutes}
         rowKey="routeId"
         loading={loading}
         emptyText={activeMode === 'chain' ? '暂无前置链式代理，点击右上角新建' : activeMode === 'hybrid' ? '暂无混合路由，点击右上角新建' : '暂无路由分流，点击右上角新建'}
         tableLayout="fixed"
-        tableMinWidth="1120px"
+        autoMinWidth
       />
 
       <Modal
@@ -1124,9 +1131,9 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
                   </div>
                   <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                     <FormItem label="选择方式">
-                      <Select
+                      <ProxySelect
                         value={editing.chain?.frontTargetType || 'proxy_id'}
-                        onChange={event => updateChain({ frontTargetType: event.target.value as TargetType, frontProxyIds: [], frontCountry: '' })}
+                        onChange={value => updateChain({ frontTargetType: value as TargetType, frontProxyIds: [], frontCountry: '' })}
                         options={targetOptions}
                       />
                     </FormItem>
@@ -1157,10 +1164,12 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
                     <p className="mt-1 text-xs text-[var(--color-text-muted)]">网站看到的是该节点的出口 IP。支持已导入的 HTTP、HTTPS、SOCKS5、订阅及复杂协议节点。</p>
                   </div>
                   <FormItem label="固定最终出口" required hint="最终出口不会因健康状态或连接失败而自动换成其他节点">
-                    <Select
+                    <ProxySelect
                       value={editing.chain?.finalProxyId || ''}
-                      onChange={event => updateChain({ finalProxyId: event.target.value, frontProxyIds: (editing.chain?.frontProxyIds || []).filter(id => id !== event.target.value) })}
+                      onChange={finalProxyId => updateChain({ finalProxyId, frontProxyIds: (editing.chain?.frontProxyIds || []).filter(id => id !== finalProxyId) })}
                       options={proxyOptions.filter(option => !editing.chain?.frontProxyIds?.includes(option.value))}
+                      searchable
+                      searchPlaceholder="搜索最终出口节点"
                     />
                   </FormItem>
                   <p className="text-[11px] text-[var(--color-text-muted)]">最终节点可能只能通过前置网络访问，因此这里不会仅凭“直连健康检查失败”自动剥夺选择；实际请求时会验证完整链路并返回明确错误。</p>
@@ -1182,9 +1191,9 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
                   </div>
                   <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                     <FormItem label="选择方式">
-                      <Select
+                      <ProxySelect
                         value={editing.chain?.frontTargetType || 'proxy_id'}
-                        onChange={event => updateChain({ frontTargetType: event.target.value as TargetType, frontProxyIds: [], frontCountry: '' })}
+                        onChange={value => updateChain({ frontTargetType: value as TargetType, frontProxyIds: [], frontCountry: '' })}
                         options={targetOptions}
                       />
                     </FormItem>
@@ -1211,10 +1220,10 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
                 <p className="text-xs text-[var(--color-text-muted)] mt-1">没有命中域名规则时使用；请选择代理节点或国家/地区策略。</p>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <Select value={editing.defaultTargetType} onChange={event => handleDefaultTargetTypeChange(event.target.value as TargetType)} options={targetOptions} />
+                <ProxySelect value={editing.defaultTargetType} onChange={value => handleDefaultTargetTypeChange(value as TargetType)} options={targetOptions} />
                 {editing.defaultTargetType === 'proxy_id' && (
                   <>
-                    <Select value={editing.defaultProxyId || ''} onChange={event => updateEditing({ defaultProxyId: event.target.value })} options={proxyOptions} />
+                    <ProxySelect value={editing.defaultProxyId || ''} onChange={defaultProxyId => updateEditing({ defaultProxyId })} options={proxyOptions} searchable searchPlaceholder="搜索默认代理节点" />
                     <FormItem className="md:col-span-2" label="失效替换国家与地区 (可选)">
                       <LocationMultiSelect value={editing.defaultFallbackCountry} options={locationOptions} getValueStatus={getLocationValueStatus} helperText="可多选；候选项会随最新健康检查更新，留空时使用原节点最近一次健康国家与地区" onChange={defaultFallbackCountry => updateEditing({ defaultFallbackCountry })} placeholder="选择或输入替换国家/地区" />
                     </FormItem>
@@ -1242,7 +1251,7 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {} }: ProxyRoutePan
                       <Input value={rule.pattern} onChange={event => updateRule(index, { pattern: event.target.value })} placeholder="例如 api.example.com, *.example.com/v1/*" />
                     </FormItem>
                     <FormItem label="目标类型">
-                      <Select value={rule.targetType} onChange={event => handleTargetTypeChange(index, event.target.value as TargetType)} options={targetOptions} />
+                      <ProxySelect value={rule.targetType} onChange={value => handleTargetTypeChange(index, value as TargetType)} options={targetOptions} />
                     </FormItem>
                     <div className="flex items-center gap-2 pb-1">
                       <Switch checked={rule.enabled} onChange={enabled => updateRule(index, { enabled })} ariaLabel="启用域名规则" />

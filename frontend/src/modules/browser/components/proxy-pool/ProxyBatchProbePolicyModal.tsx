@@ -1,5 +1,5 @@
 import { Button, Modal } from '../../../../shared/components'
-import type { BrowserProxy, BrowserProxyProbePolicy } from '../../types'
+import type { BrowserProxy, BrowserProxyProbePolicy, ProxyIPHealthResult } from '../../types'
 import { ProxyProbePolicyFields } from './ProxyProbePolicyFields'
 
 interface ProxyBatchProbePolicyModalProps {
@@ -7,6 +7,7 @@ interface ProxyBatchProbePolicyModalProps {
   selectedCount: number
   policy: BrowserProxyProbePolicy
   candidates: BrowserProxy[]
+  ipHealthResults: Record<string, ProxyIPHealthResult>
   saving: boolean
   onClose: () => void
   onSave: () => void
@@ -18,6 +19,7 @@ export function ProxyBatchProbePolicyModal({
   selectedCount,
   policy,
   candidates,
+  ipHealthResults,
   saving,
   onClose,
   onSave,
@@ -43,6 +45,7 @@ export function ProxyBatchProbePolicyModal({
         <ProxyProbePolicyFields
           policy={policy}
           candidates={candidates}
+          ipHealthResults={ipHealthResults}
           allowInherit
           onChange={onChange}
         />
