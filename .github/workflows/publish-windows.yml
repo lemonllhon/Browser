@@ -391,7 +391,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           pattern: trace-browser-windows-*
-          path: .
+          path: publish/output
           merge-multiple: true
 
       - name: Resolve version
