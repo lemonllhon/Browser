@@ -22,7 +22,7 @@ interface CoreDisplayInfo {
   instanceCount: number
 }
 
-type CoreDownloadSource = 'github' | 'custom'
+type CoreDownloadSource = 'official' | 'custom'
 type CoreRuntimePlatform = 'windows' | 'darwin' | 'linux' | 'unknown'
 type CoreRuntimeArchitecture = 'x64' | 'arm64' | 'unknown'
 type CoreAssetPackageKind = 'zip' | 'tar.xz' | 'appimage' | 'dmg' | 'unknown'
@@ -34,7 +34,7 @@ type CoreDownloadProgressInfo = {
   corePath?: string
 }
 
-interface GithubCoreAsset {
+interface OfficialCoreAsset {
   id: number
   releaseName: string
   tagName: string
@@ -47,23 +47,27 @@ interface GithubCoreAsset {
   packageKind: CoreAssetPackageKind
 }
 
-type GithubReleasePayload = {
+type OfficialReleasePayload = {
+  ok?: unknown
+  version?: unknown
   name?: unknown
-  tag_name?: unknown
+  tagName?: unknown
   assets?: unknown
-  published_at?: unknown
+  publishedAt?: unknown
 }
 
-type GithubAssetPayload = {
+type OfficialAssetPayload = {
   id?: unknown
   name?: unknown
+  downloadUrl?: unknown
   browser_download_url?: unknown
   size?: unknown
+  updatedAt?: unknown
   updated_at?: unknown
 }
 
-const CHROMIUM_RELEASES_API = 'https://api.github.com/repos/lemon-casino/chromium/releases'
-const CHROMIUM_RELEASES_PAGE = 'https://github.com/lemon-casino/chromium/releases'
+const CHROMIUM_RELEASES_API = 'https://browser.lemon.vin/api/chromium/latest'
+const CHROMIUM_RELEASES_PAGE = 'https://browser.lemon.vin/#downloads'
 const CORE_DOWNLOAD_TERMINAL_PHASES = new Set(['done', 'error', 'cancelled'])
 const SUPPORTED_CORE_ASSET_PATTERN = /\.(zip|tar\.xz|txz|appimage|dmg)$/i
 
@@ -141,7 +145,7 @@ const detectCoreAssetArchitecture = (assetName: string): CoreRuntimeArchitecture
 }
 
 const isCoreAssetSupportedOnPlatform = (
-  asset: Pick<GithubCoreAsset, 'platform' | 'architecture' | 'packageKind'>,
+  asset: Pick<OfficialCoreAsset, 'platform' | 'architecture' | 'packageKind'>,
   platform: CoreRuntimePlatform,
   architecture: CoreRuntimeArchitecture,
 ) => {
@@ -154,7 +158,7 @@ const isCoreAssetSupportedOnPlatform = (
   return false
 }
 
-const coreAssetPlatformPreference = (asset: Pick<GithubCoreAsset, 'packageKind'>, platform: CoreRuntimePlatform) => {
+const coreAssetPlatformPreference = (asset: Pick<OfficialCoreAsset, 'packageKind'>, platform: CoreRuntimePlatform) => {
   if (platform === 'linux') return asset.packageKind === 'tar.xz' ? 0 : asset.packageKind === 'appimage' ? 1 : 9
   if (platform === 'darwin') return asset.packageKind === 'dmg' ? 0 : 9
   if (platform === 'windows') return asset.packageKind === 'zip' ? 0 : 9
@@ -197,7 +201,7 @@ const formatAssetSize = (bytes: number) => {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
 
-const deriveCoreNameFromAsset = (asset: GithubCoreAsset) => {
+const deriveCoreNameFromAsset = (asset: OfficialCoreAsset) => {
   const base = asset.assetName
     .replace(/\.(zip|tar\.xz|txz|appimage|dmg)$/i, '')
     .replace(/[^\w.-]+/g, '-')
@@ -246,7 +250,7 @@ export function CoreManagementPage() {
 
   // 内核下载
   const [downloadModalOpen, setDownloadModalOpen] = useState(false)
-  const [downloadForm, setDownloadForm] = useState({ name: '', url: '', proxyMode: 'system', proxyId: '', source: 'github' as CoreDownloadSource, selectedAssetUrl: '' })
+  const [downloadForm, setDownloadForm] = useState({ name: '', url: '', proxyMode: 'system', proxyId: '', source: 'official' as CoreDownloadSource, selectedAssetUrl: '' })
   const [runtimePlatform, setRuntimePlatform] = useState<CoreRuntimePlatform>(() => detectBrowserRuntimePlatform())
   const [runtimeArchitecture, setRuntimeArchitecture] = useState<CoreRuntimeArchitecture>(() => detectBrowserRuntimeArchitecture())
   const [downloadProgress, setDownloadProgress] = useState<CoreDownloadProgressInfo | null>(null)
@@ -255,9 +259,9 @@ export function CoreManagementPage() {
   const [downloadRenaming, setDownloadRenaming] = useState(false)
   const [downloadRenameValue, setDownloadRenameValue] = useState('')
   const [proxies, setProxies] = useState<BrowserProxy[]>([])
-  const [githubAssets, setGithubAssets] = useState<GithubCoreAsset[]>([])
-  const [githubLoading, setGithubLoading] = useState(false)
-  const [githubError, setGithubError] = useState('')
+  const [officialAssets, setOfficialAssets] = useState<OfficialCoreAsset[]>([])
+  const [officialLoading, setOfficialLoading] = useState(false)
+  const [officialError, setOfficialError] = useState('')
   const lastDownloadPhaseRef = useRef('')
   const refreshCoreData = useSingleFlightCallback(() => loadData())
   const refreshDownloadProxies = useSingleFlightCallback(() => loadDownloadProxies())
@@ -432,10 +436,10 @@ export function CoreManagementPage() {
   }, [sharedData.loaded.proxies, sharedData.proxies])
 
   useEffect(() => {
-    setGithubAssets([])
-    setGithubError('')
+    setOfficialAssets([])
+    setOfficialError('')
     setDownloadForm(prev => {
-      if (prev.source !== 'github') return prev
+      if (prev.source !== 'official') return prev
       return { ...prev, selectedAssetUrl: '', url: '', name: '' }
     })
   }, [runtimePlatform, runtimeArchitecture])
@@ -465,26 +469,24 @@ export function CoreManagementPage() {
     return () => clearTimeout(timer)
   }, [editForm.corePath, editModalOpen, validatePath])
 
-  const loadGithubCoreAssets = useCallback(async () => {
-    setGithubLoading(true)
-    setGithubError('')
+  const loadOfficialCoreAssets = useCallback(async () => {
+    setOfficialLoading(true)
+    setOfficialError('')
     try {
-      const response = await fetch(CHROMIUM_RELEASES_API, {
-        headers: { Accept: 'application/vnd.github+json' },
-      })
+      const response = await fetch(CHROMIUM_RELEASES_API, { headers: { Accept: 'application/json' } })
       if (!response.ok) {
-        throw new Error(`GitHub Releases 获取失败：HTTP ${response.status}`)
+        throw new Error(`官网内核版本接口获取失败：HTTP ${response.status}`)
       }
-      const releases = await response.json()
-      const releaseItems = Array.isArray(releases) ? releases as GithubReleasePayload[] : []
-      const assets: (GithubCoreAsset & { releaseIndex: number; assetIndex: number })[] = []
+      const payload = await response.json() as OfficialReleasePayload
+      const releaseItems = payload && typeof payload === 'object' ? [payload] : []
+      const assets: (OfficialCoreAsset & { releaseIndex: number; assetIndex: number })[] = []
       releaseItems.forEach((release, releaseIndex) => {
-        const releaseName = String(release.name || release.tag_name || '未命名版本')
-        const tagName = String(release.tag_name || '')
-        const assetItems = Array.isArray(release.assets) ? release.assets as GithubAssetPayload[] : []
+        const releaseName = String(release.name || release.tagName || release.version || '未命名版本')
+        const tagName = String(release.tagName || release.version || '')
+        const assetItems = Array.isArray(release.assets) ? release.assets as OfficialAssetPayload[] : []
         assetItems.forEach((asset, assetIndex) => {
           const assetName = String(asset.name || '')
-          const url = String(asset.browser_download_url || '')
+          const url = String(asset.downloadUrl || asset.browser_download_url || '')
           if (!assetName || !url || SUPPORTED_CORE_ASSET_PATTERN.test(assetName) === false) return
           const packageKind = detectCoreAssetPackageKind(assetName)
           const platform = detectCoreAssetPlatform(assetName, packageKind)
@@ -496,7 +498,7 @@ export function CoreManagementPage() {
             assetName,
             url,
             size: Number(asset.size || 0),
-            updatedAt: String(asset.updated_at || release.published_at || ''),
+            updatedAt: String(asset.updatedAt || asset.updated_at || release.publishedAt || ''),
             platform,
             architecture,
             packageKind,
@@ -513,14 +515,14 @@ export function CoreManagementPage() {
         if (packageOrder !== 0) return packageOrder
         return a.assetIndex - b.assetIndex
       })
-      const visibleAssets: GithubCoreAsset[] = assets.map(({ releaseIndex: _releaseIndex, assetIndex: _assetIndex, ...asset }) => asset)
-      setGithubAssets(visibleAssets)
+      const visibleAssets: OfficialCoreAsset[] = assets.map(({ releaseIndex: _releaseIndex, assetIndex: _assetIndex, ...asset }) => asset)
+      setOfficialAssets(visibleAssets)
       if (visibleAssets.length === 0) {
-        setGithubError(`未找到适用于 ${CORE_PLATFORM_LABELS[runtimePlatform]} / ${CORE_ARCHITECTURE_LABELS[runtimeArchitecture]} 的内核包`)
+        setOfficialError(`官网未找到适用于 ${CORE_PLATFORM_LABELS[runtimePlatform]} / ${CORE_ARCHITECTURE_LABELS[runtimeArchitecture]} 的内核包`)
         return
       }
       setDownloadForm(prev => {
-        if (prev.source !== 'github') return prev
+        if (prev.source !== 'official') return prev
         if (visibleAssets.some(item => item.url === prev.selectedAssetUrl)) return prev
         const selected = visibleAssets[0]
         return {
@@ -531,21 +533,21 @@ export function CoreManagementPage() {
         }
       })
     } catch (error: unknown) {
-      setGithubError(resolveActionErrorMessage(error, '获取 GitHub 版本失败'))
-      setGithubAssets([])
+      setOfficialError(resolveActionErrorMessage(error, '获取官网内核版本失败'))
+      setOfficialAssets([])
     } finally {
-      setGithubLoading(false)
+      setOfficialLoading(false)
     }
   }, [runtimeArchitecture, runtimePlatform])
 
   useEffect(() => {
-    if (downloadModalOpen && downloadForm.source === 'github' && githubAssets.length === 0 && !githubLoading && !githubError) {
-      void loadGithubCoreAssets()
+    if (downloadModalOpen && downloadForm.source === 'official' && officialAssets.length === 0 && !officialLoading && !officialError) {
+      void loadOfficialCoreAssets()
     }
-  }, [downloadModalOpen, downloadForm.source, githubAssets.length, githubLoading, githubError, loadGithubCoreAssets])
+  }, [downloadModalOpen, downloadForm.source, officialAssets.length, officialLoading, officialError, loadOfficialCoreAssets])
 
-  const handleSelectGithubAsset = (assetUrl: string) => {
-    const asset = githubAssets.find(item => item.url === assetUrl)
+  const handleSelectOfficialAsset = (assetUrl: string) => {
+    const asset = officialAssets.find(item => item.url === assetUrl)
     setDownloadForm(prev => ({
       ...prev,
       selectedAssetUrl: assetUrl,
@@ -1099,12 +1101,12 @@ export function CoreManagementPage() {
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-2">
             <Button
-              variant={downloadForm.source === 'github' ? undefined : 'secondary'}
-              onClick={() => setDownloadForm(prev => ({ ...prev, source: 'github' }))}
+              variant={downloadForm.source === 'official' ? undefined : 'secondary'}
+              onClick={() => setDownloadForm(prev => ({ ...prev, source: 'official' }))}
               disabled={downloadFormLocked}
             >
               <Download className="w-4 h-4" />
-              GitHub 版本
+              官网版本
             </Button>
             <Button
               variant={downloadForm.source === 'custom' ? undefined : 'secondary'}
@@ -1115,32 +1117,32 @@ export function CoreManagementPage() {
             </Button>
           </div>
 
-          {downloadForm.source === 'github' && (
+          {downloadForm.source === 'official' && (
             <Card padding="sm">
               <div className="flex items-center justify-between gap-3 mb-3">
                 <div>
-                  <p className="text-sm font-medium text-[var(--color-text-primary)]">lemon-casino/chromium Releases</p>
+                  <p className="text-sm font-medium text-[var(--color-text-primary)]">官网 Chromium 内核</p>
                   <p className="text-xs text-[var(--color-text-muted)] mt-0.5">自动筛选当前平台可用的内核包，选择后会自动回填名称和地址</p>
                   <p className="text-xs text-[var(--color-text-muted)] mt-0.5">当前平台：{CORE_PLATFORM_LABELS[runtimePlatform]} · 架构：{CORE_ARCHITECTURE_LABELS[runtimeArchitecture]}</p>
                 </div>
                 <div className="flex gap-2 shrink-0">
-                  <Button size="sm" variant="ghost" onClick={loadGithubCoreAssets} loading={githubLoading} disabled={downloadFormLocked}>
-                    {!githubLoading && <RefreshCw className="w-4 h-4" />}
+                  <Button size="sm" variant="ghost" onClick={loadOfficialCoreAssets} loading={officialLoading} disabled={downloadFormLocked}>
+                    {!officialLoading && <RefreshCw className="w-4 h-4" />}
                     刷新
                   </Button>
                   <Button size="sm" variant="ghost" onClick={() => openExternalURL(CHROMIUM_RELEASES_PAGE)}>打开页面</Button>
                 </div>
               </div>
 
-              {githubError ? (
+              {officialError ? (
                 <div className="rounded-md border border-[var(--color-error)]/35 bg-[var(--color-error-muted)] px-3 py-2 text-sm text-[var(--color-error)]">
-                  {githubError}
+                  {officialError}
                 </div>
-              ) : githubLoading ? (
+              ) : officialLoading ? (
                 <div className="rounded-md border border-[var(--color-border-default)] px-3 py-6 text-center text-sm text-[var(--color-text-muted)]">正在获取版本...</div>
               ) : (
                 <div className="space-y-2 max-h-64 overflow-auto pr-1">
-                  {githubAssets.map(asset => (
+                  {officialAssets.map(asset => (
                     <label
                       key={`${asset.id}-${asset.url}`}
                       className={`flex items-start gap-3 rounded-lg border p-3 cursor-pointer transition-colors ${
@@ -1151,10 +1153,10 @@ export function CoreManagementPage() {
                     >
                       <input
                         type="radio"
-                        name="github-core-asset"
+                        name="official-core-asset"
                         className="mt-1 accent-[var(--color-accent)]"
                         checked={downloadForm.selectedAssetUrl === asset.url}
-                        onChange={() => handleSelectGithubAsset(asset.url)}
+                        onChange={() => handleSelectOfficialAsset(asset.url)}
                         disabled={downloadFormLocked}
                       />
                       <div className="min-w-0 flex-1">
@@ -1168,7 +1170,7 @@ export function CoreManagementPage() {
                       </div>
                     </label>
                   ))}
-                  {githubAssets.length === 0 && (
+                  {officialAssets.length === 0 && (
                     <div className="rounded-md border border-[var(--color-border-default)] px-3 py-6 text-center text-sm text-[var(--color-text-muted)]">暂无可选版本</div>
                   )}
                 </div>
@@ -1185,11 +1187,11 @@ export function CoreManagementPage() {
             />
             <p className="text-xs text-[var(--color-text-muted)] mt-1">该名称将同时作为数据存放的子文件夹名。</p>
           </FormItem>
-          <FormItem label={downloadForm.source === 'github' ? '下载地址（已从版本选择回填，也可手动微调）' : '下载地址（支持 ZIP / tar.xz / AppImage / DMG）'} required>
+          <FormItem label={downloadForm.source === 'official' ? '下载地址（已从官网版本选择回填，也可手动微调）' : '下载地址（支持 ZIP / tar.xz / AppImage / DMG）'} required>
             <Input
               value={downloadForm.url}
               onChange={e => setDownloadForm(prev => ({ ...prev, url: e.target.value }))}
-              placeholder="https://github.com/.../release.zip 或 .tar.xz / .AppImage / .dmg"
+              placeholder="https://browser.lemon.vin/download/... 或 .zip / .tar.xz / .AppImage / .dmg"
               disabled={downloadFormLocked}
             />
             {downloadForm.source === 'custom' && (

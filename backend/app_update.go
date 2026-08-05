@@ -19,7 +19,11 @@ import (
 	updatergithub "github.com/wailsapp/wails/v3/pkg/updater/providers/github"
 )
 
-const PROJECT_GITHUB_URL = "https://github.com/lemon-casino/trace-browser-release/releases"
+const (
+	PROJECT_OFFICIAL_URL    = "https://browser.lemon.vin"
+	PROJECT_RELEASE_URL     = PROJECT_OFFICIAL_URL + "/#downloads"
+	OFFICIAL_UPDATE_API_URL = PROJECT_OFFICIAL_URL + "/api/trace-browser/latest"
+)
 
 const defaultWailsChecksumAssetName = "SHA256SUMS"
 
@@ -81,8 +85,7 @@ type pendingAppUpdate struct {
 
 type wailsUpdateRuntime struct {
 	app              *application.App
-	owner            string
-	repo             string
+	sourceURL        string
 	checksumAsset    string
 	platform         string
 	arch             string
@@ -115,8 +118,8 @@ func (a *App) CheckAppUpdate() (*AppUpdateInfo, error) {
 	defer cancel()
 	info, err := a.checkAppUpdateFromOfficialWailsRuntime(ctx, currentVersion)
 	if err != nil {
-		logger.New("App").Warn("官方 updater 检查失败，尝试备用 GitHub Releases 检查", logger.F("error", err.Error()))
-		fallback, fallbackErr := a.checkAppUpdateFromGithubRelease(context.Background(), currentVersion)
+		logger.New("App").Warn("官网 updater 检查失败，尝试备用官网 API 检查", logger.F("error", err.Error()))
+		fallback, fallbackErr := a.checkAppUpdateFromWebsite(context.Background(), currentVersion)
 		if fallbackErr == nil {
 			return fallback, nil
 		}
@@ -140,7 +143,7 @@ func (a *App) checkAppUpdateFromOfficialWailsRuntime(ctx context.Context, curren
 		return &AppUpdateInfo{
 			CurrentVersion:         currentVersion,
 			LatestVersion:          currentVersion,
-			ReleaseURL:             PROJECT_GITHUB_URL + "/latest",
+			ReleaseURL:             PROJECT_RELEASE_URL,
 			HasUpdate:              false,
 			DistributionKind:       distributionKind,
 			RecommendedPackageKind: recommendedPackageKind,
@@ -159,7 +162,7 @@ func (a *App) checkAppUpdateFromOfficialWailsRuntime(ctx context.Context, curren
 		CurrentVersion:         currentVersion,
 		LatestVersion:          latestVersion,
 		ReleaseName:            firstNonEmpty(result.Name, "v"+latestVersion, result.Version),
-		ReleaseURL:             firstNonEmpty(officialReleaseURL(result), PROJECT_GITHUB_URL+"/latest"),
+		ReleaseURL:             firstNonEmpty(officialReleaseURL(result), PROJECT_RELEASE_URL),
 		PublishedAt:            formatOfficialReleaseTime(result.PublishedAt),
 		Body:                   strings.TrimSpace(result.Notes),
 		HasUpdate:              appReleaseVersionsDiffer(latestVersion, currentVersion),
@@ -204,6 +207,9 @@ func officialReleaseURL(release *updater.Release) string {
 	if release == nil || release.Metadata == nil {
 		return ""
 	}
+	if value, ok := release.Metadata["official.website.release.url"].(string); ok {
+		return strings.TrimSpace(value)
+	}
 	if value, ok := release.Metadata["github.release.htmlURL"].(string); ok {
 		return strings.TrimSpace(value)
 	}
@@ -213,6 +219,9 @@ func officialReleaseURL(release *updater.Release) string {
 func officialReleaseDownloadURL(release *updater.Release) string {
 	if release == nil || release.Metadata == nil {
 		return ""
+	}
+	if value, ok := release.Metadata["official.website.asset.url"].(string); ok {
+		return strings.TrimSpace(value)
 	}
 	if value, ok := release.Metadata["github.asset.url"].(string); ok {
 		return strings.TrimSpace(value)
@@ -241,9 +250,9 @@ func (a *App) officialWailsUpdateRuntime(ctx context.Context) (*wailsUpdateRunti
 	if a == nil {
 		return nil, fmt.Errorf("app is nil")
 	}
-	owner, repo, err := resolveOfficialUpdateRepository()
-	if err != nil {
-		return nil, err
+	sourceURL := strings.TrimSpace(os.Getenv("TRACE_BROWSER_UPDATE_API_URL"))
+	if sourceURL == "" {
+		sourceURL = OFFICIAL_UPDATE_API_URL
 	}
 	checksumAsset := strings.TrimSpace(os.Getenv("TRACE_BROWSER_UPDATE_CHECKSUM_ASSET"))
 	if checksumAsset == "" {
@@ -259,8 +268,7 @@ func (a *App) officialWailsUpdateRuntime(ctx context.Context) (*wailsUpdateRunti
 		return nil, fmt.Errorf("Wails3 官方 updater 尚未初始化")
 	}
 	if a.updateRuntime.initialized &&
-		a.updateRuntime.owner == owner &&
-		a.updateRuntime.repo == repo &&
+		a.updateRuntime.sourceURL == sourceURL &&
 		a.updateRuntime.checksumAsset == checksumAsset &&
 		a.updateRuntime.platform == platform &&
 		a.updateRuntime.arch == arch &&
@@ -268,20 +276,9 @@ func (a *App) officialWailsUpdateRuntime(ctx context.Context) (*wailsUpdateRunti
 		return a.updateRuntime, nil
 	}
 
-	provider, err := updatergithub.New(updatergithub.Config{
-		Repository:    owner + "/" + repo,
-		Token:         strings.TrimSpace(os.Getenv("TRACE_BROWSER_UPDATE_TOKEN")),
-		ChecksumAsset: checksumAsset,
-		AssetMatcher: func(req updater.CheckRequest, assets []updatergithub.ReleaseAsset) int {
-			return matchOfficialPlatformAssetForDistribution(req, assets, distributionKind)
-		},
-	})
-	if err != nil {
-		return nil, fmt.Errorf("初始化 Wails3 GitHub updater provider 失败: %w", err)
-	}
+	provider := newOfficialWebsiteUpdateProvider(sourceURL, checksumAsset, distributionKind)
 	wrappedProvider := &concurrentOfficialUpdateProvider{
 		delegate: provider,
-		token:    strings.TrimSpace(os.Getenv("TRACE_BROWSER_UPDATE_TOKEN")),
 		emit:     a.emitAppUpdateDownloadProgress,
 	}
 	if err := a.updateRuntime.app.Updater.Init(updater.Config{
@@ -297,8 +294,7 @@ func (a *App) officialWailsUpdateRuntime(ctx context.Context) (*wailsUpdateRunti
 		a.registerOfficialWailsUpdateEvents(a.updateRuntime.app)
 		a.updateRuntime.eventsRegistered = true
 	}
-	a.updateRuntime.owner = owner
-	a.updateRuntime.repo = repo
+	a.updateRuntime.sourceURL = sourceURL
 	a.updateRuntime.checksumAsset = checksumAsset
 	a.updateRuntime.platform = platform
 	a.updateRuntime.arch = arch
@@ -307,26 +303,10 @@ func (a *App) officialWailsUpdateRuntime(ctx context.Context) (*wailsUpdateRunti
 	return a.updateRuntime, nil
 }
 
-func resolveOfficialUpdateRepository() (string, string, error) {
-	value := firstNonEmpty(
-		os.Getenv("TRACE_BROWSER_UPDATE_REPOSITORY"),
-		os.Getenv("PUBLIC_RELEASE_REPOSITORY"),
-		"lemon-casino/trace-browser-release",
-	)
-	value = strings.TrimSpace(strings.TrimSuffix(value, ".git"))
-	value = strings.TrimPrefix(value, "https://github.com/")
-	value = strings.TrimPrefix(value, "http://github.com/")
-	parts := strings.Split(value, "/")
-	if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
-		return "", "", fmt.Errorf("官方 updater 仓库格式无效: %s", value)
-	}
-	return strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1]), nil
-}
-
 func (a *App) OpenAppReleasePage(url string) error {
 	target := strings.TrimSpace(url)
 	if target == "" {
-		target = PROJECT_GITHUB_URL + "/latest"
+		target = PROJECT_RELEASE_URL
 	}
 	if a.ctx != nil {
 		a.appRuntime().OpenExternalURL(a.ctx, target)

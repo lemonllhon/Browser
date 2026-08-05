@@ -64,7 +64,7 @@ export function SettingsPage() {
   const [exportProgress, setExportProgress] = useState<BackupProgress | null>(null)
   const [importProgress, setImportProgress] = useState<BackupProgress | null>(null)
   const [exportLogs, setExportLogs] = useState<BackupExportLogItem[]>([])
-  const [appConfig, setAppConfig] = useState<AppConfigInfo>({ name: defaultSettings.appName, version: 'unknown', projectGithubUrl: 'https://github.com/lemon-casino/trace-browser-release/releases' })
+  const [appConfig, setAppConfig] = useState<AppConfigInfo>({ name: defaultSettings.appName, version: 'unknown', projectGithubUrl: 'https://browser.lemon.vin/#downloads' })
   const [checkingUpdate, setCheckingUpdate] = useState(false)
   const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null)
   const [updateProgress, setUpdateProgress] = useState<AppUpdateDownloadProgress | null>(null)

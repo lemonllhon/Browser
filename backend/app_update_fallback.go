@@ -2,71 +2,38 @@ package backend
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/updater"
-	updatergithub "github.com/wailsapp/wails/v3/pkg/updater/providers/github"
 )
 
-type githubReleaseResponse struct {
-	TagName     string                    `json:"tag_name"`
-	Name        string                    `json:"name"`
-	Body        string                    `json:"body"`
-	HTMLURL     string                    `json:"html_url"`
-	PublishedAt time.Time                 `json:"published_at"`
-	Assets      []githubReleaseAssetEntry `json:"assets"`
-}
-
-type githubReleaseAssetEntry struct {
-	Name               string `json:"name"`
-	ContentType        string `json:"content_type"`
-	Size               int64  `json:"size"`
-	BrowserDownloadURL string `json:"browser_download_url"`
-}
-
-func (a *App) checkAppUpdateFromGithubRelease(ctx context.Context, currentVersion string) (*AppUpdateInfo, error) {
-	owner, repo, err := resolveOfficialUpdateRepository()
+func (a *App) checkAppUpdateFromWebsite(ctx context.Context, currentVersion string) (*AppUpdateInfo, error) {
+	if a == nil {
+		return nil, fmt.Errorf("app is nil")
+	}
+	endpoint := strings.TrimSpace(os.Getenv("TRACE_BROWSER_UPDATE_API_URL"))
+	if endpoint == "" {
+		endpoint = OFFICIAL_UPDATE_API_URL
+	}
+	checksumAsset := strings.TrimSpace(os.Getenv("TRACE_BROWSER_UPDATE_CHECKSUM_ASSET"))
+	if checksumAsset == "" {
+		checksumAsset = defaultWailsChecksumAssetName
+	}
+	provider := newOfficialWebsiteUpdateProvider(endpoint, checksumAsset, a.currentUpdateDistributionKind())
+	release, err := provider.Check(ctx, updater.CheckRequest{
+		CurrentVersion: currentVersion,
+		Platform:       currentUpdatePlatform(),
+		Arch:           currentUpdateArch(),
+	})
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-
-	endpoint := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/latest", owner, repo)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, err
+	if release == nil {
+		return appUpdateNoUpdateInfo(currentVersion, a.currentUpdateDistributionKind(), "当前已是最新版本"), nil
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	if token := strings.TrimSpace(os.Getenv("TRACE_BROWSER_UPDATE_TOKEN")); token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("GitHub Releases 请求失败: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
-		return appUpdateNoUpdateInfo(currentVersion, a.currentUpdateDistributionKind(), "未找到官方发布版本"), nil
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return nil, fmt.Errorf("GitHub Releases 返回 HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
-	}
-
-	var release githubReleaseResponse
-	if err := json.NewDecoder(resp.Body).Decode(&release); err != nil {
-		return nil, fmt.Errorf("解析 GitHub Releases 响应失败: %w", err)
-	}
-	return appUpdateInfoFromGithubRelease(currentVersion, a.currentUpdateDistributionKind(), release), nil
+	return appUpdateInfoFromWebsiteRelease(currentVersion, a.currentUpdateDistributionKind(), release), nil
 }
 
 func appUpdateNoUpdateInfo(currentVersion string, distributionKind string, message string) *AppUpdateInfo {
@@ -74,7 +41,7 @@ func appUpdateNoUpdateInfo(currentVersion string, distributionKind string, messa
 	return &AppUpdateInfo{
 		CurrentVersion:         currentVersion,
 		LatestVersion:          currentVersion,
-		ReleaseURL:             PROJECT_GITHUB_URL + "/latest",
+		ReleaseURL:             PROJECT_RELEASE_URL,
 		HasUpdate:              false,
 		DistributionKind:       distributionKind,
 		RecommendedPackageKind: recommendedPackageKind,
@@ -83,22 +50,18 @@ func appUpdateNoUpdateInfo(currentVersion string, distributionKind string, messa
 	}
 }
 
-func appUpdateInfoFromGithubRelease(currentVersion string, distributionKind string, release githubReleaseResponse) *AppUpdateInfo {
-	latestVersion := normalizeVersion(firstNonEmpty(release.TagName, release.Name))
-	if latestVersion == "" {
-		latestVersion = normalizeVersion(currentVersion)
-	}
+func appUpdateInfoFromWebsiteRelease(currentVersion string, distributionKind string, release *updater.Release) *AppUpdateInfo {
 	recommendedPackageKind := recommendedAppUpdatePackageKind(distributionKind)
 	canApplyInApp := canApplyOfficialUpdateInApp(recommendedPackageKind)
-	asset := appUpdateAssetFromGithubRelease(release, distributionKind)
-
+	latestVersion := normalizeVersion(release.Version)
+	asset := appUpdateAssetFromOfficialRelease(release)
 	info := &AppUpdateInfo{
 		CurrentVersion:         currentVersion,
 		LatestVersion:          latestVersion,
-		ReleaseName:            firstNonEmpty(release.Name, "v"+latestVersion, release.TagName),
-		ReleaseURL:             firstNonEmpty(release.HTMLURL, PROJECT_GITHUB_URL+"/latest"),
+		ReleaseName:            firstNonEmpty(release.Name, "v"+latestVersion, release.Version),
+		ReleaseURL:             firstNonEmpty(officialReleaseURL(release), PROJECT_RELEASE_URL),
 		PublishedAt:            formatOfficialReleaseTime(release.PublishedAt),
-		Body:                   strings.TrimSpace(release.Body),
+		Body:                   release.Notes,
 		HasUpdate:              appReleaseVersionsDiffer(latestVersion, currentVersion),
 		Asset:                  asset,
 		InstallerAsset:         assetForInAppUpdate(asset, canApplyInApp),
@@ -119,29 +82,4 @@ func appUpdateInfoFromGithubRelease(currentVersion string, distributionKind stri
 		info.Message = "检测到新版本，可下载当前平台安装包进行更新"
 	}
 	return info
-}
-
-func appUpdateAssetFromGithubRelease(release githubReleaseResponse, distributionKind string) *AppUpdateAsset {
-	assets := make([]updatergithub.ReleaseAsset, 0, len(release.Assets))
-	for _, asset := range release.Assets {
-		assets = append(assets, updatergithub.ReleaseAsset{
-			Name:        asset.Name,
-			ContentType: asset.ContentType,
-			Size:        asset.Size,
-			URL:         asset.BrowserDownloadURL,
-		})
-	}
-	idx := matchOfficialPlatformAssetForDistribution(updater.CheckRequest{
-		Platform: currentUpdatePlatform(),
-		Arch:     currentUpdateArch(),
-	}, assets, distributionKind)
-	if idx < 0 || idx >= len(assets) {
-		return nil
-	}
-	picked := assets[idx]
-	return &AppUpdateAsset{
-		Name:        firstNonEmpty(picked.Name, fileNameFromURL(picked.URL), "TraceBrowser-Setup.exe"),
-		Size:        picked.Size,
-		DownloadURL: strings.TrimSpace(picked.URL),
-	}
 }

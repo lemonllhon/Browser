@@ -1058,7 +1058,7 @@ func (a *App) GetAppConfig() map[string]interface{} {
 	return map[string]interface{}{
 		"name":             a.appName(),
 		"version":          a.appVersion(),
-		"projectGithubUrl": PROJECT_GITHUB_URL,
+		"projectGithubUrl": PROJECT_RELEASE_URL,
 	}
 }
 

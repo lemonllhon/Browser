@@ -119,7 +119,7 @@ export function UsageTutorialPage() {
         <pre className="text-xs font-mono bg-[var(--color-bg-secondary)] border border-[var(--color-border-muted)] rounded-lg p-3 overflow-x-auto">
 {`左侧菜单 -> 指纹浏览器 -> 内核管理 -> 下载内核`}
         </pre>
-        <p>如果应用内下载失败，再使用 GitHub 手动下载 ZIP 包，下载后解压到项目目录的 <code>chrome/</code> 下。</p>
+        <p>如果应用内下载失败，再使用 Trace Browser 官网手动下载 ZIP 包，下载后解压到项目目录的 <code>chrome/</code> 下。</p>
         <p>建议目录结构示例：</p>
         <pre className="text-xs font-mono bg-[var(--color-bg-secondary)] border border-[var(--color-border-muted)] rounded-lg p-3 overflow-x-auto">
 {`chrome/
@@ -128,8 +128,8 @@ export function UsageTutorialPage() {
     ...`}
         </pre>
         <div className="flex items-center gap-2 flex-wrap">
-          <LinkButton url="https://github.com/lemon-casino/chromium">项目主页</LinkButton>
-          <LinkButton url="https://github.com/lemon-casino/chromium/releases">Releases 下载</LinkButton>
+          <LinkButton url="https://browser.lemon.vin/#downloads">官网主页</LinkButton>
+          <LinkButton url="https://browser.lemon.vin/#downloads">内核下载</LinkButton>
         </div>
       </StepCard>
 

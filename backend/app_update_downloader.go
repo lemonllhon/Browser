@@ -16,7 +16,6 @@ import (
 
 type concurrentOfficialUpdateProvider struct {
 	delegate updater.Provider
-	token    string
 	emit     func(phase string, progress int, message string)
 }
 
@@ -44,10 +43,6 @@ func (p *concurrentOfficialUpdateProvider) Download(ctx context.Context, rel *up
 
 	headers := http.Header{}
 	headers.Set("Accept", "application/octet-stream")
-	headers.Set("X-GitHub-Api-Version", "2022-11-28")
-	if strings.TrimSpace(p.token) != "" {
-		headers.Set("Authorization", "Bearer "+strings.TrimSpace(p.token))
-	}
 
 	p.emitProgress("downloading", 0, "正在检测服务器分片下载能力...")
 	result, err := downloader.DownloadToFile(ctx, officialUpdateHTTPClient(), target, tempFile, downloader.Options{

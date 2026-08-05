@@ -161,13 +161,13 @@ export async function fetchAppConfig(): Promise<AppConfigInfo> {
     return {
       name: defaultSettings.appName,
       version: getBundledAppVersion(),
-      projectGithubUrl: 'https://github.com/lemon-casino/trace-browser-release/releases',
+      projectGithubUrl: 'https://browser.lemon.vin/#downloads',
     }
   }
   return {
     name: String(data.name || defaultSettings.appName),
     version: normalizeBuildVersion(data.version) || getBundledAppVersion(),
-    projectGithubUrl: String(data.projectGithubUrl || 'https://github.com/lemon-casino/trace-browser-release/releases'),
+    projectGithubUrl: String(data.projectGithubUrl || 'https://browser.lemon.vin/#downloads'),
   }
 }
 
