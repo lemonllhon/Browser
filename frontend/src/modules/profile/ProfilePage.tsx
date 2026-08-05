@@ -726,7 +726,7 @@ export function ProfilePage() {
         </div>
       </Card>
 
-      <div className="grid gap-4 md:grid-cols-3">
+      <div className="grid gap-4 md:grid-cols-4">
         {authorInfo.channels.map((channel) => {
           const Icon = getIcon(channel.icon)
           const iconClassName = CHANNEL_ICON_CLASS[channel.icon || 'globe'] || 'text-[var(--color-text-primary)]'
