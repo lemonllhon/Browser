@@ -23,6 +23,12 @@ type ProxyMaintenanceConfig struct {
 	UpdatedAt  string `json:"updatedAt"`
 }
 
+const (
+	DefaultProxyMaintenanceIntervalM = 60
+	MinProxyMaintenanceIntervalM     = 60
+	MaxProxyMaintenanceIntervalM     = 24 * 60
+)
+
 type ProxySourcePolicyDAO interface {
 	List() ([]ProxySourceProbePolicy, error)
 	Get(sourceID string) (ProxySourceProbePolicy, error)
@@ -116,11 +122,11 @@ func (d *SQLiteProxySourcePolicyDAO) Delete(sourceID string) error {
 
 func normalizeMaintenanceConfig(config ProxyMaintenanceConfig) ProxyMaintenanceConfig {
 	config.ConfigID = "global"
-	if config.IntervalM < 10 {
-		config.IntervalM = 10
+	if config.IntervalM < MinProxyMaintenanceIntervalM {
+		config.IntervalM = MinProxyMaintenanceIntervalM
 	}
-	if config.IntervalM > 60 {
-		config.IntervalM = 60
+	if config.IntervalM > MaxProxyMaintenanceIntervalM {
+		config.IntervalM = MaxProxyMaintenanceIntervalM
 	}
 	if strings.TrimSpace(config.UpdatedAt) == "" {
 		config.UpdatedAt = time.Now().Format(time.RFC3339)
@@ -136,7 +142,7 @@ func (d *SQLiteProxyMaintenanceConfigDAO) Get() (ProxyMaintenanceConfig, error) 
 		&config.ConfigID, &enabled, &config.IntervalM, &autoDelete, &config.UpdatedAt,
 	)
 	if err == sql.ErrNoRows {
-		config = normalizeMaintenanceConfig(ProxyMaintenanceConfig{AutoDelete: true, IntervalM: 10})
+		config = normalizeMaintenanceConfig(ProxyMaintenanceConfig{AutoDelete: true, IntervalM: DefaultProxyMaintenanceIntervalM})
 		if saveErr := d.Save(config); saveErr != nil {
 			return ProxyMaintenanceConfig{}, saveErr
 		}

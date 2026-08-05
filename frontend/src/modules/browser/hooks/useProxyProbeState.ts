@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { toast } from '../../../shared/components'
-import { browserProxyBatchCheckIPHealth, browserProxyBatchTestSpeed, browserProxyCheckIPHealth, browserProxyTestSpeed } from '../api'
+import { browserProxyBatchCheckIPHealth, browserProxyBatchTestSpeed, browserProxyCheckIPHealth, browserProxyTestSpeed, onBrowserProxyIPHealthResult } from '../api'
 import type { ProxyIPHealthResult } from '../types'
 import { readIPHealthCache, readLatencyCache, toLatencyValue, writeIPHealthCache, writeLatencyCache } from '../utils/proxyProbeCache'
 import type { ProxyDisplayInfo } from '../utils/proxyDisplay'
@@ -8,6 +8,32 @@ import type { ProxyDisplayInfo } from '../utils/proxyDisplay'
 const PROBE_CHUNK_SIZE = 25
 const SPEED_PROBE_CONCURRENCY = 5
 const IP_HEALTH_PROBE_CONCURRENCY = 5
+const RISK_SUPPLEMENT_KEYS = ['riskSupplement', 'riskSupplementStatus', 'riskSupplementCheckedAt', 'riskSupplementError'] as const
+
+function mergeIPHealthResult(current: ProxyIPHealthResult | undefined, incoming: ProxyIPHealthResult): ProxyIPHealthResult {
+  if (!current || !current.ok || !incoming.ok || !current.ip || current.ip.toLowerCase() !== incoming.ip.toLowerCase()) {
+    return incoming
+  }
+  if (current.rawData?.riskSupplementCheckedAt === undefined || incoming.rawData?.riskSupplementCheckedAt !== undefined) {
+    return incoming
+  }
+
+  const rawData = { ...incoming.rawData }
+  RISK_SUPPLEMENT_KEYS.forEach(key => {
+    const value = current.rawData?.[key]
+    if (value !== undefined) rawData[key] = value
+  })
+  const enriched = current.source.toLowerCase().includes('ippure')
+  return {
+    ...incoming,
+    source: enriched ? current.source : incoming.source,
+    fraudScore: enriched ? current.fraudScore : incoming.fraudScore,
+    isResidential: enriched ? current.isResidential : incoming.isResidential,
+    isBroadcast: enriched ? current.isBroadcast : incoming.isBroadcast,
+    rawData,
+    updatedAt: current.updatedAt || incoming.updatedAt,
+  }
+}
 
 export function useProxyProbeState() {
   const [latencyMap, setLatencyMap] = useState<Record<string, number>>(readLatencyCache)
@@ -25,6 +51,12 @@ export function useProxyProbeState() {
   useEffect(() => {
     writeIPHealthCache(ipHealthMap)
   }, [ipHealthMap])
+
+  useEffect(() => onBrowserProxyIPHealthResult(result => {
+    if (!result?.proxyId) return
+    setIPHealthMap(prev => ({ ...prev, [result.proxyId]: mergeIPHealthResult(prev[result.proxyId], result) }))
+    setCurrentIPHealthDetail(current => current?.proxyId === result.proxyId ? mergeIPHealthResult(current, result) : current)
+  }), [])
 
   const pruneProbeCaches = (validIds: Set<string>) => {
     setLatencyMap(prev => {
@@ -134,7 +166,7 @@ export function useProxyProbeState() {
     setCheckingIPHealthIds(prev => new Set(prev).add(record.proxyId))
     try {
       const result = await browserProxyCheckIPHealth(record.proxyId)
-      setIPHealthMap(prev => ({ ...prev, [record.proxyId]: result }))
+      setIPHealthMap(prev => ({ ...prev, [record.proxyId]: mergeIPHealthResult(prev[record.proxyId], result) }))
       if (!result.ok) {
         toast.error(result.error || `${record.proxyName} 检测失败`)
       }
@@ -167,7 +199,7 @@ export function useProxyProbeState() {
           const next = { ...prev }
           results.forEach(result => {
             if (result?.proxyId && idSet.has(result.proxyId)) {
-              next[result.proxyId] = result
+              next[result.proxyId] = mergeIPHealthResult(prev[result.proxyId], result)
             }
           })
           return next

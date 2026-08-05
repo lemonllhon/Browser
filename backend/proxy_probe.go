@@ -18,9 +18,9 @@ import (
 // batch mode. Plain HTTP/SOCKS5 probes remain concurrent.
 var bridgeProbeMu sync.Mutex
 
-// IPPure 对同一检测端点的请求不适合按测速并发度同时冲击；限制为两个
-// 请求槽，避免批量时被端点限流或本机连接资源争用。
-var ipHealthProbeSlots = make(chan struct{}, 2)
+// 自有 Cloudflare Worker 不执行上游子请求，可按批量 worker 上限并发；
+// 桥接型协议仍由 bridgeProbeMu 串行保护本地进程与端口资源。
+var ipHealthProbeSlots = make(chan struct{}, 5)
 
 var proxyProbeRunSequence atomic.Uint64
 
@@ -177,7 +177,7 @@ func runProxyIPHealthProbe(proxyID string, proxies []config.BrowserProxy, xrayMg
 		bridgeProbeMu.Lock()
 		defer bridgeProbeMu.Unlock()
 	}
-	return proxy.FetchIPPureInfoWithClash(proxyID, proxies, xrayMgr, singboxMgr, clashMgr)
+	return proxy.FetchProxyHealthInfoWithClash(proxyID, proxies, xrayMgr, singboxMgr, clashMgr)
 }
 
 func shouldRetryProxyProbe(errorText string) bool {

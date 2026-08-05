@@ -520,13 +520,21 @@ var migrations = []migration{
 			`CREATE TABLE IF NOT EXISTS browser_proxy_maintenance_config (
 				config_id  TEXT PRIMARY KEY,
 				enabled    INTEGER NOT NULL DEFAULT 0,
-				interval_m INTEGER NOT NULL DEFAULT 10,
+				interval_m INTEGER NOT NULL DEFAULT 60,
 				auto_delete INTEGER NOT NULL DEFAULT 1,
 				updated_at TEXT NOT NULL DEFAULT ''
 			)`,
 			`INSERT OR IGNORE INTO browser_proxy_maintenance_config
 				(config_id, enabled, interval_m, auto_delete, updated_at)
-			 VALUES ('global', 0, 10, 1, CURRENT_TIMESTAMP)`,
+			 VALUES ('global', 0, 60, 1, CURRENT_TIMESTAMP)`,
+		},
+	},
+	{
+		version: 26,
+		desc:    "代理池自动维护默认及最小周期调整为 60 分钟",
+		stmts: []string{
+			`UPDATE browser_proxy_maintenance_config SET interval_m=60 WHERE interval_m < 60`,
+			`UPDATE browser_proxies SET source_refresh_interval_m=60 WHERE source_refresh_interval_m > 0 AND source_refresh_interval_m < 60`,
 		},
 	},
 	// ── 新版本在此追加，格式：

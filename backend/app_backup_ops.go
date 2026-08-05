@@ -405,6 +405,10 @@ func (a *App) backupStopRuntimeForMaintenance() {
 		a.browserMgr.BrowserProcesses = make(map[string]*exec.Cmd)
 		a.browserMgr.Mutex.Unlock()
 	}
+	if a.proxyProbeService != nil {
+		a.proxyProbeService.Stop()
+		a.proxyProbeService = nil
+	}
 
 	if a.xrayMgr != nil {
 		a.xrayMgr.StopAll()

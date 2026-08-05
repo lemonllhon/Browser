@@ -31,7 +31,7 @@ func TestDueProxySourceIDsUsesPersistedMetadataWithoutActiveNodes(t *testing.T) 
 	dao := browser.NewSQLiteProxySourcePolicyDAO(db.GetConn())
 	meta := config.BrowserProxy{
 		SourceID: "source-all-quarantined", SourceURL: "https://example.test/sub",
-		SourceLastRefreshAt: time.Now().Add(-20 * time.Minute).Format(time.RFC3339),
+		SourceLastRefreshAt: time.Now().Add(-70 * time.Minute).Format(time.RFC3339),
 	}
 	if err := dao.Upsert(browser.ProxySourceProbePolicy{
 		SourceID: meta.SourceID, ProbePolicyJSON: `{"mode":"chain"}`,
@@ -40,7 +40,7 @@ func TestDueProxySourceIDsUsesPersistedMetadataWithoutActiveNodes(t *testing.T) 
 		t.Fatal(err)
 	}
 	app := &App{proxySourcePolicyDAO: dao}
-	ids := app.dueProxySourceIDs(nil, 10, time.Now())
+	ids := app.dueProxySourceIDs(nil, 60, time.Now())
 	if len(ids) != 1 || ids[0] != meta.SourceID {
 		t.Fatalf("persisted source must remain schedulable after all active nodes are quarantined: %#v", ids)
 	}

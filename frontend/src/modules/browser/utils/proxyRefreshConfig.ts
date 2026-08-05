@@ -1,9 +1,9 @@
 export const PROXY_GLOBAL_AUTO_REFRESH_KEY = 'browser:proxyPool:globalAutoRefreshEnabled:v1'
 export const PROXY_GLOBAL_REFRESH_INTERVAL_KEY = 'browser:proxyPool:globalRefreshIntervalM:v1'
 const PROXY_GLOBAL_REFRESH_CHANGED_EVENT = 'browser:proxyPool:globalRefreshConfigChanged'
-export const DEFAULT_PROXY_REFRESH_INTERVAL_M = 10
-export const MIN_PROXY_REFRESH_INTERVAL_M = 10
-export const MAX_PROXY_REFRESH_INTERVAL_M = 60
+export const DEFAULT_PROXY_REFRESH_INTERVAL_M = 60
+export const MIN_PROXY_REFRESH_INTERVAL_M = 60
+export const MAX_PROXY_REFRESH_INTERVAL_M = 24 * 60
 
 function dispatchGlobalRefreshConfigChanged() {
   window.dispatchEvent(new Event(PROXY_GLOBAL_REFRESH_CHANGED_EVENT))

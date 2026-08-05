@@ -40,7 +40,7 @@ function parseTimestampMs(value: string): number {
 function normalizeRefreshIntervalM(value: number): number {
   if (!Number.isFinite(value)) return 0
   if (value <= 0) return 0
-  if (value < 5) return 5
+  if (value < 60) return 60
   if (value > 24 * 60) return 24 * 60
   return Math.round(value)
 }

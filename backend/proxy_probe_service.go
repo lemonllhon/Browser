@@ -55,12 +55,39 @@ type ProxyProbeService struct {
 	mu           sync.Mutex
 	activeChain  map[string]int
 	frontPenalty map[string]int64
+	riskQueue    chan proxyRiskSupplementJob
+	riskStop     chan struct{}
+	riskDone     chan struct{}
+	riskMu       sync.Mutex
+	riskPending  map[string]struct{}
+	riskStopOnce sync.Once
 }
 
 func NewProxyProbeService(app *App) *ProxyProbeService {
-	return &ProxyProbeService{
+	service := &ProxyProbeService{
 		app: app, chainSlots: make(chan struct{}, 2),
 		activeChain: make(map[string]int), frontPenalty: make(map[string]int64),
+	}
+	if app != nil {
+		service.riskQueue = make(chan proxyRiskSupplementJob, 256)
+		service.riskStop = make(chan struct{})
+		service.riskDone = make(chan struct{})
+		service.riskPending = make(map[string]struct{})
+		go service.runRiskSupplementLoop()
+		if app.browserMgr != nil && app.config != nil {
+			service.scheduleStoredRiskSupplements(app.getLatestProxies())
+		}
+	}
+	return service
+}
+
+func (s *ProxyProbeService) Stop() {
+	if s == nil || s.riskStop == nil {
+		return
+	}
+	s.riskStopOnce.Do(func() { close(s.riskStop) })
+	if s.riskDone != nil {
+		<-s.riskDone
 	}
 }
 
@@ -181,6 +208,9 @@ func (s *ProxyProbeService) probe(targetProxyID string, kind ProxyProbeKind, ove
 		result = s.configError(target.ProxyId, kind, "resolve_policy", "检测策略无法解析")
 	}
 	s.persistResult(target, kind, result, options)
+	if kind == ProxyProbeIPHealth && result.OK && options.Persist {
+		s.scheduleRiskSupplement(target, result, options.Proxies)
+	}
 	logFields := []logger.Field{
 		logger.F("run_id", runID), logger.F("trigger", options.Trigger),
 		logger.F("target_proxy_id", target.ProxyId), logger.F("probe_kind", kind),
@@ -344,7 +374,7 @@ func (s *ProxyProbeService) executeChainAttempt(target, front config.BrowserProx
 		return ProxyProbeExecutionResult{ProxyID: target.ProxyId, OK: true, Latency: r.LatencyMs}, "", nil
 	}
 	ipHealthProbeSlots <- struct{}{}
-	data, healthErr := proxy.FetchIPPureInfoWithUpstream(target.ProxyId, upstream, 20*time.Second)
+	data, healthErr := proxy.FetchProxyHealthInfoWithUpstream(target.ProxyId, upstream, 20*time.Second)
 	<-ipHealthProbeSlots
 	if healthErr != nil {
 		return ProxyProbeExecutionResult{ProxyID: target.ProxyId}, "ip_health_request", healthErr
@@ -556,6 +586,7 @@ func (s *ProxyProbeService) persistResult(target config.BrowserProxy, kind Proxy
 	}
 	health := buildProxyIPHealthResult(target.ProxyId, result.Data, errorFromString(result.Error))
 	preserveProxyHealthLocation(&health, options.Proxies)
+	preserveProxyRiskSupplement(&health, options.Proxies)
 	if payload, err := json.Marshal(health); err == nil {
 		_ = s.app.browserMgr.ProxyDAO.UpdateIPHealthResult(target.ProxyId, string(payload))
 	}

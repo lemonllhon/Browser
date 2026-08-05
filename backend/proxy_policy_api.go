@@ -123,11 +123,11 @@ func (a *App) BrowserProxySourceRefresh(sourceID string) error {
 
 func (a *App) BrowserProxyMaintenanceConfigGet() BrowserProxyMaintenanceConfig {
 	if a == nil || a.proxyMaintenanceConfigDAO == nil {
-		return BrowserProxyMaintenanceConfig{ConfigID: "global", IntervalM: 10, AutoDelete: true}
+		return BrowserProxyMaintenanceConfig{ConfigID: "global", IntervalM: browser.DefaultProxyMaintenanceIntervalM, AutoDelete: true}
 	}
 	configValue, err := a.proxyMaintenanceConfigDAO.Get()
 	if err != nil {
-		return BrowserProxyMaintenanceConfig{ConfigID: "global", IntervalM: 10, AutoDelete: true}
+		return BrowserProxyMaintenanceConfig{ConfigID: "global", IntervalM: browser.DefaultProxyMaintenanceIntervalM, AutoDelete: true}
 	}
 	return configValue
 }
@@ -136,8 +136,8 @@ func (a *App) BrowserProxyMaintenanceConfigSave(configValue BrowserProxyMaintena
 	if a == nil || a.proxyMaintenanceConfigDAO == nil {
 		return configValue, fmt.Errorf("维护配置服务未初始化")
 	}
-	if configValue.IntervalM < 10 || configValue.IntervalM > 60 {
-		return configValue, fmt.Errorf("定时间隔必须为 10 至 60 分钟")
+	if configValue.IntervalM < browser.MinProxyMaintenanceIntervalM || configValue.IntervalM > browser.MaxProxyMaintenanceIntervalM {
+		return configValue, fmt.Errorf("定时间隔必须为 60 至 1440 分钟")
 	}
 	previous, previousErr := a.proxyMaintenanceConfigDAO.Get()
 	configValue.ConfigID, configValue.UpdatedAt = "global", time.Now().Format(time.RFC3339)

@@ -181,14 +181,14 @@ func TestSQLiteProxyPolicyAndQuarantineRoundTrip(t *testing.T) {
 		t.Fatalf("保存维护配置失败: %v", err)
 	}
 	maintenance, err := maintenanceDAO.Get()
-	if err != nil || !maintenance.Enabled || maintenance.IntervalM != 10 || !maintenance.AutoDelete {
+	if err != nil || !maintenance.Enabled || maintenance.IntervalM != 60 || !maintenance.AutoDelete {
 		t.Fatalf("维护配置应持久化并限制最小间隔: got=%#v err=%v", maintenance, err)
 	}
-	if err := maintenanceDAO.Save(ProxyMaintenanceConfig{Enabled: true, IntervalM: 30, AutoDelete: false}); err != nil {
+	if err := maintenanceDAO.Save(ProxyMaintenanceConfig{Enabled: true, IntervalM: 120, AutoDelete: false}); err != nil {
 		t.Fatalf("关闭自动删除配置失败: %v", err)
 	}
 	maintenance, err = maintenanceDAO.Get()
-	if err != nil || !maintenance.Enabled || maintenance.IntervalM != 30 || maintenance.AutoDelete {
+	if err != nil || !maintenance.Enabled || maintenance.IntervalM != 120 || maintenance.AutoDelete {
 		t.Fatalf("自动删除关闭值应完整持久化: got=%#v err=%v", maintenance, err)
 	}
 

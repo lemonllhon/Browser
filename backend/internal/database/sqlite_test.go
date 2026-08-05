@@ -102,7 +102,7 @@ func TestMigrateRepairsSchemaWhenMigrationVersionIsAlreadyLatest(t *testing.T) {
 		FROM browser_proxy_maintenance_config WHERE config_id='global'`).Scan(&enabled, &intervalM, &autoDelete); err != nil {
 		t.Fatalf("expected default proxy maintenance config: %v", err)
 	}
-	if enabled != 0 || intervalM != 10 || autoDelete != 1 {
+	if enabled != 0 || intervalM != 60 || autoDelete != 1 {
 		t.Fatalf("unexpected default proxy maintenance config: enabled=%d interval=%d autoDelete=%d", enabled, intervalM, autoDelete)
 	}
 }

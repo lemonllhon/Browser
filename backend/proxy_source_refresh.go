@@ -508,6 +508,12 @@ func dueProxySourceIDs(proxies []config.BrowserProxy, intervalM int, now time.Ti
 		if minutes <= 0 {
 			minutes = intervalM
 		}
+		if minutes < browser.MinProxyMaintenanceIntervalM {
+			minutes = browser.MinProxyMaintenanceIntervalM
+		}
+		if minutes > browser.MaxProxyMaintenanceIntervalM {
+			minutes = browser.MaxProxyMaintenanceIntervalM
+		}
 		last, err := time.Parse(time.RFC3339, item.SourceLastRefreshAt)
 		due := err != nil || now.Sub(last) >= time.Duration(minutes)*time.Minute
 		states[sourceID] = sourceState{due: due}

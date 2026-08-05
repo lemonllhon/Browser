@@ -1481,7 +1481,7 @@ type ProxyPreviewTestInput struct {
 	ProbePolicyJSON string `json:"probePolicyJson"`
 }
 
-// ProxyIPHealthResult 代理出口 IP 健康信息（透传第三方接口结果）
+// ProxyIPHealthResult 代理出口 IP 健康信息（自有 Worker 主检测，可附加第三方风险数据）
 type ProxyIPHealthResult struct {
 	ProxyId            string                 `json:"proxyId"`
 	Ok                 bool                   `json:"ok"`
@@ -1665,7 +1665,8 @@ func (a *App) BrowserProxyPreviewBatchTestSpeed(items []ProxyPreviewTestInput, c
 	return results
 }
 
-// BrowserProxyCheckIPHealth 检测单个代理的出口 IP 健康信息（通过 IPPure 接口）
+// BrowserProxyCheckIPHealth 通过 Trace 专属接口检测单个代理的出口 IP 健康信息，
+// 成功后再异步排队补充 IPPure 风险数据。
 func (a *App) BrowserProxyCheckIPHealth(proxyId string) ProxyIPHealthResult {
 	execution := a.proxyProbeService.Probe(proxyId, ProxyProbeIPHealth, nil)
 	result := proxyProbeExecutionToIPHealthResult(execution, a.getLatestProxies())
@@ -1677,7 +1678,7 @@ func (a *App) BrowserProxyCheckIPHealth(proxyId string) ProxyIPHealthResult {
 }
 
 // BrowserProxyBatchCheckIPHealth 批量并发检测代理出口 IP 健康信息。
-// IPPure 请求和代理桥接都比普通测速更重，单独设置更低的并发上限。
+// 主健康请求和代理桥接都比普通测延迟更重，单独设置并发上限。
 func (a *App) BrowserProxyBatchCheckIPHealth(proxyIds []string, concurrency int) []ProxyIPHealthResult {
 	return a.browserProxyBatchCheckIPHealth(proxyIds, concurrency, "unknown")
 }
@@ -1832,6 +1833,7 @@ func proxyProbeExecutionToIPHealthResult(result ProxyProbeExecutionResult, proxi
 	health.FrontSelection = result.Meta.FrontSelection
 	health.FailureStage = result.Meta.FailureStage
 	preserveProxyHealthLocation(&health, proxies)
+	preserveProxyRiskSupplement(&health, proxies)
 	return health
 }
 
@@ -1840,7 +1842,7 @@ func buildProxyIPHealthResult(proxyId string, data map[string]interface{}, err e
 		return ProxyIPHealthResult{
 			ProxyId:   proxyId,
 			Ok:        false,
-			Source:    "ippure",
+			Source:    "trace-cloudflare",
 			Error:     err.Error(),
 			RawData:   map[string]interface{}{},
 			UpdatedAt: time.Now().Format(time.RFC3339),
@@ -1851,10 +1853,14 @@ func buildProxyIPHealthResult(proxyId string, data map[string]interface{}, err e
 		data = map[string]interface{}{}
 	}
 
+	source := mapString(data, "source")
+	if source == "" {
+		source = "trace-cloudflare"
+	}
 	return ProxyIPHealthResult{
 		ProxyId:        proxyId,
 		Ok:             true,
-		Source:         "ippure",
+		Source:         source,
 		Error:          "",
 		IP:             mapString(data, "ip"),
 		FraudScore:     mapInt64(data, "fraudScore"),
@@ -1907,6 +1913,39 @@ func preserveProxyHealthLocation(result *ProxyIPHealthResult, proxies []BrowserP
 		}
 		if value, exists := previous.RawData[key]; exists {
 			result.RawData[key] = value
+		}
+	}
+}
+
+// preserveProxyRiskSupplement keeps the latest slow IPPure enrichment while
+// the authoritative Worker refreshes connectivity and exit metadata. Risk
+// fields are retained only while the observed exit IP remains unchanged.
+func preserveProxyRiskSupplement(result *ProxyIPHealthResult, proxies []BrowserProxy) {
+	if result == nil || !result.Ok || strings.TrimSpace(result.IP) == "" {
+		return
+	}
+	item, found := findBrowserProxyByID(proxies, result.ProxyId)
+	if !found {
+		return
+	}
+	previous, ok := parseProxyIPHealth(item.LastIPHealthJSON)
+	if !ok || !previous.Ok || !strings.EqualFold(strings.TrimSpace(previous.IP), strings.TrimSpace(result.IP)) {
+		return
+	}
+	if result.RawData == nil {
+		result.RawData = map[string]interface{}{}
+	}
+	for _, key := range []string{"riskSupplement", "riskSupplementStatus", "riskSupplementCheckedAt", "riskSupplementError"} {
+		if value, exists := previous.RawData[key]; exists {
+			result.RawData[key] = value
+		}
+	}
+	if _, exists := previous.RawData["riskSupplementCheckedAt"]; exists {
+		result.FraudScore = previous.FraudScore
+		result.IsResidential = previous.IsResidential
+		result.IsBroadcast = previous.IsBroadcast
+		if strings.Contains(strings.ToLower(previous.Source), "ippure") {
+			result.Source = "trace-cloudflare+ippure"
 		}
 	}
 }
@@ -2037,12 +2076,12 @@ func (a *App) SaveBrowserProxies(proxies []BrowserProxy) error {
 		if sourceRefreshIntervalM < 0 {
 			sourceRefreshIntervalM = 0
 		}
-		if sourceRefreshIntervalM > 24*60 {
-			sourceRefreshIntervalM = 24 * 60
+		if sourceRefreshIntervalM > browser.MaxProxyMaintenanceIntervalM {
+			sourceRefreshIntervalM = browser.MaxProxyMaintenanceIntervalM
 		}
 		sourceAutoRefresh := item.SourceAutoRefresh && sourceURL != ""
-		if sourceAutoRefresh && sourceRefreshIntervalM <= 0 {
-			sourceRefreshIntervalM = 60
+		if sourceAutoRefresh && sourceRefreshIntervalM < browser.MinProxyMaintenanceIntervalM {
+			sourceRefreshIntervalM = browser.MinProxyMaintenanceIntervalM
 		}
 		if !sourceAutoRefresh {
 			sourceRefreshIntervalM = 0

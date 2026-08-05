@@ -46,7 +46,7 @@ func (d *countingProxyMaintenanceConfigDAO) getCount() int {
 }
 
 func TestProxyMaintenanceCoordinatorDisabledDoesNotPollConfig(t *testing.T) {
-	dao := &countingProxyMaintenanceConfigDAO{config: browser.ProxyMaintenanceConfig{IntervalM: 10}}
+	dao := &countingProxyMaintenanceConfigDAO{config: browser.ProxyMaintenanceConfig{IntervalM: 60}}
 	coordinator := NewProxyMaintenanceCoordinator(&App{proxyMaintenanceConfigDAO: dao})
 	coordinator.Start()
 	t.Cleanup(coordinator.Stop)
@@ -64,7 +64,7 @@ func TestProxyMaintenanceCoordinatorDisabledDoesNotPollConfig(t *testing.T) {
 }
 
 func TestProxyMaintenanceCoordinatorWakeResetsEventTimer(t *testing.T) {
-	dao := &countingProxyMaintenanceConfigDAO{config: browser.ProxyMaintenanceConfig{IntervalM: 10}}
+	dao := &countingProxyMaintenanceConfigDAO{config: browser.ProxyMaintenanceConfig{IntervalM: 60}}
 	coordinator := NewProxyMaintenanceCoordinator(&App{proxyMaintenanceConfigDAO: dao})
 	coordinator.Start()
 	t.Cleanup(coordinator.Stop)
@@ -89,7 +89,7 @@ func TestProxyMaintenanceCoordinatorWakeResetsEventTimer(t *testing.T) {
 }
 
 func TestProxyMaintenanceCoordinatorReadsLatestAutoDeleteSetting(t *testing.T) {
-	dao := &countingProxyMaintenanceConfigDAO{config: browser.ProxyMaintenanceConfig{Enabled: true, IntervalM: 10, AutoDelete: true}}
+	dao := &countingProxyMaintenanceConfigDAO{config: browser.ProxyMaintenanceConfig{Enabled: true, IntervalM: 60, AutoDelete: true}}
 	coordinator := NewProxyMaintenanceCoordinator(&App{proxyMaintenanceConfigDAO: dao})
 	if !coordinator.autoDeleteEnabled() {
 		t.Fatal("自动删除开启时应允许维护轮次进入清理阶段")
@@ -102,7 +102,7 @@ func TestProxyMaintenanceCoordinatorReadsLatestAutoDeleteSetting(t *testing.T) {
 }
 
 func TestSavingAutoDeleteDoesNotRescheduleMaintenance(t *testing.T) {
-	dao := &countingProxyMaintenanceConfigDAO{config: browser.ProxyMaintenanceConfig{Enabled: true, IntervalM: 10, AutoDelete: true}}
+	dao := &countingProxyMaintenanceConfigDAO{config: browser.ProxyMaintenanceConfig{Enabled: true, IntervalM: 60, AutoDelete: true}}
 	app := &App{proxyMaintenanceConfigDAO: dao}
 	coordinator := NewProxyMaintenanceCoordinator(app)
 	app.proxyMaintenanceCoordinator = coordinator
@@ -112,7 +112,7 @@ func TestSavingAutoDeleteDoesNotRescheduleMaintenance(t *testing.T) {
 	coordinator.mu.Lock()
 	before := coordinator.nextRunAt
 	coordinator.mu.Unlock()
-	saved, err := app.BrowserProxyMaintenanceConfigSave(BrowserProxyMaintenanceConfig{Enabled: true, IntervalM: 10, AutoDelete: false})
+	saved, err := app.BrowserProxyMaintenanceConfigSave(BrowserProxyMaintenanceConfig{Enabled: true, IntervalM: 60, AutoDelete: false})
 	if err != nil {
 		t.Fatalf("关闭自动删除失败: %v", err)
 	}
@@ -132,7 +132,7 @@ func TestSavingAutoDeleteDoesNotRescheduleMaintenance(t *testing.T) {
 }
 
 func TestSavingMaintenanceScheduleReprogramsAndCancelsTimer(t *testing.T) {
-	dao := &countingProxyMaintenanceConfigDAO{config: browser.ProxyMaintenanceConfig{Enabled: true, IntervalM: 10, AutoDelete: true}}
+	dao := &countingProxyMaintenanceConfigDAO{config: browser.ProxyMaintenanceConfig{Enabled: true, IntervalM: 60, AutoDelete: true}}
 	app := &App{proxyMaintenanceConfigDAO: dao}
 	coordinator := NewProxyMaintenanceCoordinator(app)
 	app.proxyMaintenanceCoordinator = coordinator
@@ -142,17 +142,17 @@ func TestSavingMaintenanceScheduleReprogramsAndCancelsTimer(t *testing.T) {
 	coordinator.mu.Lock()
 	before := coordinator.nextRunAt
 	coordinator.mu.Unlock()
-	if _, err := app.BrowserProxyMaintenanceConfigSave(BrowserProxyMaintenanceConfig{Enabled: true, IntervalM: 20, AutoDelete: true}); err != nil {
+	if _, err := app.BrowserProxyMaintenanceConfigSave(BrowserProxyMaintenanceConfig{Enabled: true, IntervalM: 120, AutoDelete: true}); err != nil {
 		t.Fatalf("修改定时维护间隔失败: %v", err)
 	}
 	coordinator.mu.Lock()
 	afterIntervalChange := coordinator.nextRunAt
 	coordinator.mu.Unlock()
-	if !afterIntervalChange.After(before.Add(9 * time.Minute)) {
-		t.Fatalf("间隔改为 20 分钟后应重新编排后端定时器: before=%s after=%s", before, afterIntervalChange)
+	if !afterIntervalChange.After(before.Add(59 * time.Minute)) {
+		t.Fatalf("间隔改为 120 分钟后应重新编排后端定时器: before=%s after=%s", before, afterIntervalChange)
 	}
 
-	if _, err := app.BrowserProxyMaintenanceConfigSave(BrowserProxyMaintenanceConfig{Enabled: false, IntervalM: 20, AutoDelete: true}); err != nil {
+	if _, err := app.BrowserProxyMaintenanceConfigSave(BrowserProxyMaintenanceConfig{Enabled: false, IntervalM: 120, AutoDelete: true}); err != nil {
 		t.Fatalf("关闭定时维护失败: %v", err)
 	}
 	coordinator.mu.Lock()

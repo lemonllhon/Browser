@@ -29,6 +29,10 @@ func (a *App) stopRuntimeServices() {
 			a.proxyMaintenanceCoordinator.Stop()
 			a.proxyMaintenanceCoordinator = nil
 		}
+		if a.proxyProbeService != nil {
+			a.proxyProbeService.Stop()
+			a.proxyProbeService = nil
+		}
 
 		a.stopAllBrowserProcessesForExit(log)
 		a.clearProfileSwitchBridges()

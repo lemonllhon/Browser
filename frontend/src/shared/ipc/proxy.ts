@@ -949,7 +949,7 @@ function decodeBrowserProxyMaintenanceConfig(payload: Uint8Array): ProtoBrowserP
   // responsible for the first-run default (auto delete enabled); an omitted
   // field on the wire must therefore decode to false, otherwise a saved
   // "disabled" value is immediately shown as enabled again.
-  const result: ProtoBrowserProxyMaintenanceConfig = { enabled: false, intervalM: 10, autoDelete: false, updatedAt: '' }
+  const result: ProtoBrowserProxyMaintenanceConfig = { enabled: false, intervalM: 60, autoDelete: false, updatedAt: '' }
   for (const field of readFields(payload)) {
     if (field.wireType === WireType.Varint) {
       const number = Number(decodeVarintField(field.value))
