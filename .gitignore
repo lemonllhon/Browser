@@ -79,6 +79,7 @@ docs/*
 !docs/rpa-element-selector-node-adaptation-plan.md
 !docs/fingerprint-browser-instance-parameters.md
 !docs/proxy-chain-probe-plan.md
+!docs/trace-browser-feature-overview.md
 DEPLOYMENT_GUIDE.md
 plan.md
 pic/

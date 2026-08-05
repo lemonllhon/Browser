@@ -1,0 +1,4 @@
+interface:
+  display_name: "Desktop Admin Frontend Theme"
+  short_description: "Build coherent themes for desktop admin frontends"
+  default_prompt: "Use $desktop-admin-frontend-theme to design or refine a desktop admin frontend theme."
