@@ -132,7 +132,7 @@ SectionEnd
 Section "Proxy Runtime (xray / sing-box / mihomo)" SecRuntime
   SectionIn RO
   SetOutPath "$INSTDIR\bin"
-  File "${STAGINGDIR}\bin\*.*"
+  File /r "${STAGINGDIR}\bin\*"
 SectionEnd
 
 Section /o "Desktop Shortcut" SecDesktop
