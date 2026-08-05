@@ -1,6 +1,6 @@
-import { Button } from '../../../../shared/components'
-import type { ProxyPoolColumnOption } from '../../config/proxyPoolColumns'
-import { ProxyColumnVisibilityMenu } from './ProxyColumnVisibilityMenu'
+import {Button} from '../../../../shared/components'
+import type {ProxyPoolColumnOption} from '../../config/proxyPoolColumns'
+import {ProxyColumnVisibilityMenu} from './ProxyColumnVisibilityMenu'
 
 interface ProxyPoolHeaderProps {
   refreshingAllSources: boolean
@@ -34,7 +34,7 @@ export function ProxyPoolHeader({
   return (
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div>
-        <h1 className="text-xl font-semibold text-[var(--color-text-primary)]">代理资源中心</h1>
+        <h1 className="text-xl font-semibold text-[var(--color-text-primary)]">代理资源调度</h1>
         <p className="text-sm text-[var(--color-text-muted)] mt-1">统一管理订阅、YAML 节点与 HTTP / HTTPS / SOCKS5 批量导入</p>
       </div>
       <div className="flex flex-wrap justify-end gap-2">

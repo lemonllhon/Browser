@@ -1,12 +1,70 @@
-import { useEffect, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
-import { Archive, BadgeCheck, DownloadCloud, ExternalLink, Eye, EyeOff, FileCode2, FolderOpen, ImageOff, Info, Link2, PackageCheck, RefreshCw, Search, Settings2, ShieldCheck, Star, Store, Trash2, UploadCloud } from 'lucide-react'
-import { Badge, Button, Card, ConfirmModal, FormItem, Input, Modal, Select, Switch, Table, toast } from '../../../shared/components'
-import type { TableColumn } from '../../../shared/components/Table'
-import type { BrowserExtension, BrowserExtensionBinding, BrowserExtensionImportResult, BrowserExtensionStoreItem, BrowserProfile } from '../types'
-import { assignBrowserExtensionProfiles, chooseBrowserExtensionArchive, chooseBrowserExtensionDirectory, deleteBrowserExtension, fetchBrowserExtension, fetchBrowserExtensionProfileBindings, fetchBrowserExtensionStoreDetail, importBrowserExtensionArchive, importBrowserExtensionDirectory, importBrowserExtensionURL, searchBrowserExtensionStore, setBrowserExtensionAutoBind, syncBrowserExtensionData, unassignBrowserExtensionProfiles } from '../api'
-import { clearRuntimeFileDrop, onRuntimeEvent, onRuntimeFileDrop, openExternalURL } from '../../../shared/backend/runtime'
-import { useVisibleRefresh } from '../hooks/useVisibleRefresh'
-import { getBrowserSharedDataSnapshot, refreshBrowserSharedData, useBrowserSharedData } from '../stores/browserSharedDataStore'
+import {type CSSProperties, type FormEvent, type ReactNode, useEffect, useMemo, useState} from 'react'
+import {
+  Archive,
+  BadgeCheck,
+  DownloadCloud,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  FileCode2,
+  FolderOpen,
+  ImageOff,
+  Info,
+  Link2,
+  PackageCheck,
+  RefreshCw,
+  Search,
+  Settings2,
+  ShieldCheck,
+  Star,
+  Store,
+  Trash2,
+  UploadCloud
+} from 'lucide-react'
+import {
+  Badge,
+  Button,
+  Card,
+  ConfirmModal,
+  FormItem,
+  Input,
+  Modal,
+  Select,
+  Switch,
+  Table,
+  toast
+} from '../../../shared/components'
+import type {TableColumn} from '../../../shared/components/Table'
+import type {
+  BrowserExtension,
+  BrowserExtensionBinding,
+  BrowserExtensionImportResult,
+  BrowserExtensionStoreItem,
+  BrowserProfile
+} from '../types'
+import {
+  assignBrowserExtensionProfiles,
+  chooseBrowserExtensionArchive,
+  chooseBrowserExtensionDirectory,
+  deleteBrowserExtension,
+  fetchBrowserExtension,
+  fetchBrowserExtensionProfileBindings,
+  fetchBrowserExtensionStoreDetail,
+  importBrowserExtensionArchive,
+  importBrowserExtensionDirectory,
+  importBrowserExtensionURL,
+  searchBrowserExtensionStore,
+  setBrowserExtensionAutoBind,
+  syncBrowserExtensionData,
+  unassignBrowserExtensionProfiles
+} from '../api'
+import {clearRuntimeFileDrop, onRuntimeEvent, onRuntimeFileDrop, openExternalURL} from '../../../shared/backend/runtime'
+import {useVisibleRefresh} from '../hooks/useVisibleRefresh'
+import {
+  getBrowserSharedDataSnapshot,
+  refreshBrowserSharedData,
+  useBrowserSharedData
+} from '../stores/browserSharedDataStore'
 
 const sourceTypeText: Record<string, string> = {
   zip: '压缩包',
@@ -1019,7 +1077,7 @@ export function ExtensionManagementPage() {
       )}
       <div className="flex items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-semibold text-[var(--color-text-primary)]">扩展插件管理</h1>
+          <h1 className="text-xl font-semibold text-[var(--color-text-primary)]">插件管理</h1>
           <p className="text-sm text-[var(--color-text-muted)] mt-1">管理已登记的浏览器扩展插件，支持拖拽 ZIP、CRX 或扩展目录导入</p>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">

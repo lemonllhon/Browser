@@ -245,13 +245,13 @@ function getStepTarget(step: OnboardingStep): OnboardingTargetConfig | null {
     case 'core-entry':
       return { text: '内核管理', label: '左侧菜单：内核管理', role: 'button' }
     case 'proxy-entry':
-      return { text: '代理池管理', label: '左侧菜单：代理池管理', role: 'button' }
+      return { text: '代理管理', label: '左侧菜单：代理管理', role: 'button' }
     case 'list-entry':
       return { text: '实例列表', label: '左侧菜单：实例列表', role: 'button' }
     case 'organization-entry':
       return { text: '组织管理', label: '左侧菜单：组织管理', role: 'button' }
     case 'extension-entry':
-      return { text: '扩展插件管理', label: '左侧菜单：扩展插件管理', role: 'button' }
+      return { text: '插件管理', label: '左侧菜单：插件管理', role: 'button' }
     case 'settings-entry':
       return { text: '系统设置', label: '左侧菜单：系统设置', role: 'button' }
     case 'tutorial-entry':
@@ -442,7 +442,7 @@ const FIRST_RUN_ONBOARDING_STEPS: OnboardingStep[] = [
     id: 'proxy-entry',
     sceneKey: 'proxy',
     icon: <Globe2 className="h-4 w-4" />,
-    section: '代理池管理',
+    section: '代理管理',
     title: '把代理节点集中放进代理池',
     description: '进入代理池后，演示会继续说明资源订阅、代理节点、超时清理、刷新订阅、IP 健康和测试全部。',
     actionLabel: '进入代理池并继续',
@@ -453,7 +453,7 @@ const FIRST_RUN_ONBOARDING_STEPS: OnboardingStep[] = [
     id: 'proxy-resource',
     sceneKey: 'proxy-tools',
     icon: <Upload className="h-4 w-4" />,
-    section: '代理池管理',
+    section: '代理管理',
     title: '添加资源与订阅管理',
     description: '添加资源可以导入 Clash 订阅、YAML、Base64 分享链接或批量代理，导入后会在订阅管理中形成来源记录。',
     routePath: '/browser/proxy-pool',
@@ -463,7 +463,7 @@ const FIRST_RUN_ONBOARDING_STEPS: OnboardingStep[] = [
     id: 'proxy-node',
     sceneKey: 'proxy-tools',
     icon: <Globe2 className="h-4 w-4" />,
-    section: '代理池管理',
+    section: '代理管理',
     title: '代理节点列表',
     description: '代理节点列表用于查看每个节点协议、来源、延迟、IP 健康状态和分组，实例编辑页会复用这些节点。',
     routePath: '/browser/proxy-pool',
@@ -473,7 +473,7 @@ const FIRST_RUN_ONBOARDING_STEPS: OnboardingStep[] = [
     id: 'proxy-maintain',
     sceneKey: 'proxy-tools',
     icon: <RefreshCw className="h-4 w-4" />,
-    section: '代理池管理',
+    section: '代理管理',
     title: '刷新订阅、IP 健康、测试全部和删除超时节点',
     description: '这些维护动作可以快速把代理池从“有节点”变成“可用节点”，同时删除超时节点会保留直连和应用代理。',
     routePath: '/browser/proxy-pool',
@@ -646,10 +646,10 @@ const FIRST_RUN_ONBOARDING_STEPS: OnboardingStep[] = [
     id: 'extension-entry',
     sceneKey: 'extension',
     icon: <Puzzle className="h-4 w-4" />,
-    section: '扩展插件管理',
-    title: '进入扩展插件管理',
-    description: '扩展插件管理用于导入本地插件、查看插件库，并设置插件与实例的绑定关系。',
-    actionLabel: '进入扩展插件管理并继续',
+    section: '插件管理',
+    title: '进入插件管理',
+    description: '插件管理用于导入本地插件、查看插件库，并设置插件与实例的绑定关系。',
+    actionLabel: '进入插件管理并继续',
     actionPath: '/browser/extensions',
     actionNextId: 'extension-import',
   },
@@ -657,7 +657,7 @@ const FIRST_RUN_ONBOARDING_STEPS: OnboardingStep[] = [
     id: 'extension-import',
     sceneKey: 'extension',
     icon: <Upload className="h-4 w-4" />,
-    section: '扩展插件管理',
+    section: '插件管理',
     title: '导入插件',
     description: '可以导入扩展目录、ZIP 或 CRX，也支持拖拽导入。导入后会复制到扩展库中统一管理。',
     routePath: '/browser/extensions',
@@ -667,7 +667,7 @@ const FIRST_RUN_ONBOARDING_STEPS: OnboardingStep[] = [
     id: 'extension-manage',
     sceneKey: 'extension',
     icon: <Puzzle className="h-4 w-4" />,
-    section: '扩展插件管理',
+    section: '插件管理',
     title: '插件管理',
     description: '插件管理可以查看扩展信息、批量绑定实例，也可以设置新建、复制和启动实例时自动绑定。',
     routePath: '/browser/extensions',

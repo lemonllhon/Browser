@@ -10,7 +10,7 @@
 - `03-core-management.png`：内核管理与全局设置
 - `04-organization-tags.png` / `05-organization-groups.png` / `06-organization-defaults.png`：组织管理
 - `07-proxy-pool.png`：代理节点
-- `08-extensions.png`：扩展插件管理
+- `08-extensions.png`：插件管理
 - `09-rpa-management.png`：RPA 任务中心
 - `11-automation-guide.png`：外部自动化接口
 - `12-launch-api.png`：Launch Server / CDP 接入界面

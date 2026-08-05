@@ -1,8 +1,5 @@
-import { Switch } from '../../../shared/components'
-import {
-  readExtensionStartupSettings,
-  writeExtensionStartupSettings,
-} from '../utils/extensionStartupSettings'
+import {Switch} from '../../../shared/components'
+import {readExtensionStartupSettings, writeExtensionStartupSettings,} from '../utils/extensionStartupSettings'
 
 interface ExtensionStartupSettingsProps {
   value: string[]
@@ -39,7 +36,7 @@ export function ExtensionStartupSettings({ value, onChange }: ExtensionStartupSe
       <div>
         <p className="text-sm font-medium text-[var(--color-text-primary)]">扩展启动设置</p>
         <p className="text-xs text-[var(--color-text-muted)] mt-1">
-          这里是对所有扩展的全局设置；未启用全局设置时，可在扩展插件管理中绑定某个插件与实例进行精细控制。
+          这里是对所有扩展的全局设置；未启用全局设置时，可在插件管理中绑定某个插件与实例进行精细控制。
         </p>
       </div>
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-2">

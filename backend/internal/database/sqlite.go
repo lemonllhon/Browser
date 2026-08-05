@@ -154,7 +154,7 @@ var migrations = []migration{
 	},
 	{
 		version: 9,
-		desc:    "添加浏览器扩展插件管理表",
+		desc:    "添加浏览器插件管理表",
 		stmts: []string{
 			`CREATE TABLE IF NOT EXISTS browser_extensions (
 				extension_id     TEXT PRIMARY KEY,
