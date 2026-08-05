@@ -132,6 +132,7 @@ function normalizeImmutableAppInfo(settings: AppSettings): AppSettings {
   delete cleanSettings.maxUploadSize
   delete cleanSettings.sessionTimeout
   delete cleanSettings.cacheEnabled
+  delete cleanSettings.enableAutoUpdate
   return {
     ...cleanSettings,
     appName: defaultSettings.appName,

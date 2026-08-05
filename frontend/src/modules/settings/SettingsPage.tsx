@@ -546,19 +546,6 @@ export function SettingsPage() {
           </div>
           
           <div className="h-px bg-[var(--color-border-muted)]" />
-
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm font-medium text-[var(--color-text-primary)]">自动检查更新</p>
-              <p className="text-xs text-[var(--color-text-muted)] mt-0.5">启动后检测新版本，并通过通知和弹窗提示下载更新</p>
-            </div>
-            <Switch
-              checked={settings.enableAutoUpdate}
-              onChange={v => handleChange('enableAutoUpdate', v)}
-            />
-          </div>
-
-          <div className="h-px bg-[var(--color-border-muted)]" />
           
           <div className="flex items-center justify-between">
             <div>

@@ -15,7 +15,6 @@ export interface AppSettings {
   enableNotifications: boolean
   enableAutoSave: boolean
   autoSaveInterval: number
-  enableAutoUpdate: boolean
 
   // 日志设置
   logLevel: 'debug' | 'info' | 'warn' | 'error'
@@ -34,7 +33,6 @@ export const defaultSettings: AppSettings = {
   enableNotifications: true,
   enableAutoSave: true,
   autoSaveInterval: 30,
-  enableAutoUpdate: true,
   logLevel: 'error',
   maxMemoryMB: 1024,
   gcPercent: 100,

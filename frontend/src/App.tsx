@@ -282,6 +282,52 @@ function isOfficialInstallableUpdate(kind?: string) {
   return kind === 'installer' || kind === 'selfupdate'
 }
 
+const AUTO_UPDATE_STATE_STORAGE_KEY = 'trace_app_update_auto_check_state'
+const AUTO_UPDATE_INTERVAL_MS = 5 * 60 * 1000
+const AUTO_UPDATE_FOCUS_COOLDOWN_MS = 10 * 60 * 1000
+
+type AutoUpdateCheckState = {
+  lastCheckedAt: string
+  lastNotifiedVersion: string
+  deferredVersions: string[]
+}
+
+function readAutoUpdateCheckState(): AutoUpdateCheckState {
+  const fallback: AutoUpdateCheckState = {
+    lastCheckedAt: '',
+    lastNotifiedVersion: '',
+    deferredVersions: [],
+  }
+  if (typeof window === 'undefined') return fallback
+  try {
+    const raw = window.localStorage.getItem(AUTO_UPDATE_STATE_STORAGE_KEY)
+    if (!raw) return fallback
+    const parsed = JSON.parse(raw) as Partial<AutoUpdateCheckState>
+    return {
+      lastCheckedAt: typeof parsed.lastCheckedAt === 'string' ? parsed.lastCheckedAt : '',
+      lastNotifiedVersion: typeof parsed.lastNotifiedVersion === 'string' ? parsed.lastNotifiedVersion : '',
+      deferredVersions: Array.isArray(parsed.deferredVersions)
+        ? Array.from(new Set(parsed.deferredVersions.filter((version): version is string => typeof version === 'string' && version.trim().length > 0)))
+        : [],
+    }
+  } catch {
+    return fallback
+  }
+}
+
+function writeAutoUpdateCheckState(state: AutoUpdateCheckState) {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.setItem(AUTO_UPDATE_STATE_STORAGE_KEY, JSON.stringify({
+      lastCheckedAt: state.lastCheckedAt,
+      lastNotifiedVersion: state.lastNotifiedVersion,
+      deferredVersions: state.deferredVersions.slice(-20),
+    }))
+  } catch {
+    // localStorage 不可用时不阻断更新检查。
+  }
+}
+
 function useAutoUpdateCheck() {
   const addNotification = useNotificationStore((s) => s.addNotification)
   const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null)
@@ -292,31 +338,86 @@ function useAutoUpdateCheck() {
 
   useEffect(() => {
     let cancelled = false
-    const timer = window.setTimeout(async () => {
+    let checkInFlight: Promise<void> | null = null
+
+    const runAutoCheck = async (reason: string) => {
+      if (cancelled || checkInFlight) return
+
+      const task = (async () => {
+        try {
+          const info = await checkAppUpdate()
+          if (cancelled) return
+
+          const state = readAutoUpdateCheckState()
+          state.lastCheckedAt = new Date().toISOString()
+
+          if (info?.hasUpdate) {
+            const releaseKey = appUpdateReleaseKey(info.latestVersion, info.releaseUrl)
+            const version = String(info.latestVersion || releaseKey).trim()
+            const alreadyNotified = state.lastNotifiedVersion === version
+              || state.deferredVersions.includes(version)
+              || hasDeferredAppUpdate(releaseKey)
+
+            setUpdateInfo(info)
+            setOpen(true)
+            if (!alreadyNotified) {
+              state.lastNotifiedVersion = version
+              const manual = info.recommendedPackageKind === 'manual'
+              addNotification({
+                type: 'info',
+                title: '发现新版本',
+                message: manual
+                  ? `Trace Browser ${info.latestVersion} 已发布，可打开下载页手动下载当前平台发布包`
+                  : `Trace Browser ${info.latestVersion} 已发布，可下载当前平台安装包更新`,
+                action: { route: '/settings?update=1' },
+              })
+            }
+          }
+
+          writeAutoUpdateCheckState(state)
+        } catch (error) {
+          console.warn(`Auto update check failed (${reason})`, error)
+        }
+      })()
+
+      checkInFlight = task
       try {
-        const raw = localStorage.getItem('app_settings')
-        const settings = raw ? JSON.parse(raw) : {}
-        if (settings.enableAutoUpdate === false) return
-        const info = await checkAppUpdate()
-        if (cancelled || !info?.hasUpdate) return
-        setUpdateInfo(info)
-        setOpen(true)
-        const manual = info.recommendedPackageKind === 'manual'
-        addNotification({
-          type: 'info',
-          title: '发现新版本',
-          message: manual
-            ? `Trace Browser ${info.latestVersion} 已发布，可打开下载页手动下载当前平台发布包`
-            : `Trace Browser ${info.latestVersion} 已发布，可下载当前平台安装包更新`,
-          action: { route: '/settings?update=1' },
-        })
-      } catch (error) {
-        console.warn('Auto update check failed', error)
+        await task
+      } finally {
+        if (checkInFlight === task) checkInFlight = null
       }
+    }
+
+    const shouldCheckOnFocus = () => {
+      if (document.visibilityState !== 'visible') return false
+      const lastCheckedAt = Date.parse(readAutoUpdateCheckState().lastCheckedAt)
+      return !Number.isFinite(lastCheckedAt) || Date.now() - lastCheckedAt >= AUTO_UPDATE_FOCUS_COOLDOWN_MS
+    }
+
+    const handleFocus = () => {
+      if (shouldCheckOnFocus()) void runAutoCheck('focus')
+    }
+
+    const handleVisibilityChange = () => {
+      if (shouldCheckOnFocus()) void runAutoCheck('visibility')
+    }
+
+    const startupTimer = window.setTimeout(() => {
+      void runAutoCheck('startup')
     }, 1800)
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void runAutoCheck('interval')
+    }, AUTO_UPDATE_INTERVAL_MS)
+
+    window.addEventListener('focus', handleFocus)
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+
     return () => {
       cancelled = true
-      window.clearTimeout(timer)
+      window.clearTimeout(startupTimer)
+      window.clearInterval(interval)
+      window.removeEventListener('focus', handleFocus)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
   }, [addNotification])
 
@@ -416,6 +517,10 @@ function useAutoUpdateCheck() {
 
   const handleDeferUpdate = () => {
     if (!canDeferUpdate) return
+    const version = String(updateInfo?.latestVersion || pendingUpdate?.version || updateReleaseKey).trim()
+    const state = readAutoUpdateCheckState()
+    state.deferredVersions = Array.from(new Set([...state.deferredVersions, version])).slice(-20)
+    writeAutoUpdateCheckState(state)
     rememberDeferredAppUpdate(updateReleaseKey)
     setOpen(false)
   }
