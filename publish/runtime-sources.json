@@ -14,6 +14,39 @@
       "destPath": "bin/mihomo.exe"
     },
     {
+      "id": "xray-windows-arm64",
+      "target": "windows-arm64",
+      "runtime": "xray",
+      "version": "26.2.6",
+      "archiveType": "zip",
+      "url": "https://github.com/XTLS/Xray-core/releases/download/v26.2.6/Xray-windows-arm64-v8a.zip",
+      "archiveSha256": "d3c26e82261d3907b07573bd28193913781add9d89c72bc2d9adfd6c5bdd1fd5",
+      "archiveBinaryPath": "xray.exe",
+      "destPath": "bin/windows-arm64/xray.exe"
+    },
+    {
+      "id": "sing-box-windows-arm64",
+      "target": "windows-arm64",
+      "runtime": "sing-box",
+      "version": "1.12.17",
+      "archiveType": "zip",
+      "url": "https://github.com/SagerNet/sing-box/releases/download/v1.12.17/sing-box-1.12.17-windows-arm64.zip",
+      "archiveSha256": "56e13a030b00a63ba5b529569cda1b6fd261cb173f2759c4acaee5bd20bce884",
+      "archiveBinaryPath": "sing-box-1.12.17-windows-arm64/sing-box.exe",
+      "destPath": "bin/windows-arm64/sing-box.exe"
+    },
+    {
+      "id": "mihomo-windows-arm64",
+      "target": "windows-arm64",
+      "runtime": "mihomo",
+      "version": "1.19.27",
+      "archiveType": "zip",
+      "url": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.27/mihomo-windows-arm64-v1.19.27.zip",
+      "archiveSha256": "dcbfe6f81a72dfb6b8b549f1aec32eb47644e592ac7dffefc026b15e9c25213a",
+      "archiveBinaryPath": "mihomo-windows-arm64.exe",
+      "destPath": "bin/windows-arm64/mihomo.exe"
+    },
+    {
       "id": "xray-linux-amd64",
       "target": "linux-amd64",
       "runtime": "xray",

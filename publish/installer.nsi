@@ -9,6 +9,9 @@ Unicode True
 !ifndef STAGINGDIR
   !define STAGINGDIR "..\publish\staging"
 !endif
+!ifndef ARCH
+  !define ARCH "win-x64"
+!endif
 
 !define PRODUCT_NAME    "Trace Browser"
 !define PRODUCT_EXE     "trace-browser.exe"
@@ -67,7 +70,7 @@ done:
 FunctionEnd
 
 Name "${PRODUCT_NAME} ${VERSION}"
-OutFile "..\publish\output\TraceBrowser-Setup-${VERSION}.exe"
+OutFile "..\publish\output\TraceBrowser-Setup-${VERSION}-${ARCH}.exe"
 InstallDir "${INSTALL_DIR}"
 InstallDirRegKey HKLM "${UNINSTALL_KEY}" "InstallLocation"
 RequestExecutionLevel admin

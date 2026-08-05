@@ -69,20 +69,26 @@ export const profilePageConfig: ProfilePageLocalConfig = {
     name: 'Lemon-指纹浏览器',
     initial: 'L',
     title: '全栈开发工程师',
-    bio: '热爱开源，专注于 Web 和桌面应用开发。致力于打造优雅、高效的开发工具和框架。',
+    bio: '步履不停，热爱不止',
     location: '中国',
     joinDate: '2017',
     email: 'lemon@lemon.vin',
-    website: 'https://openai.lemon.vin',
+    website: 'https://browser.lemon.vin',
     github: 'https://github.com/lemon-casino',
     skills: ['Java', 'Vue','React', 'TypeScript', 'Node.js', 'Go','Docker'],
     channels: [
       {
-        name: 'AI',
-        description: '专为开发者而生,让开发更加智能更加高效',
-        detail: 'openai.lemon.vin',
-        href: 'https://openai.lemon.vin/admin-next/api-stats',
+        name: 'Browser',
+        description: '指纹浏览器',
+        detail: 'browser.lemon.vin',
+        href: 'https://browser.lemon.vin',
         icon: 'book-open',
+      },{
+        name: 'Monitor',
+        description: '监控面板',
+        detail: 'install.lemon.vin',
+        href: 'https://install.lemon.vin',
+        icon: 'globe',
       },
       {
         name: 'Nodes',
@@ -103,7 +109,7 @@ export const profilePageConfig: ProfilePageLocalConfig = {
   project: {
     name: projectConfig.name,
     introBadge: projectConfig.name,
-    introText: '是一个面向多账号隔离、代理绑定和本地环境管理的桌面浏览器工具。',
+    introText: '是一个面向多账号隔离、代理绑定和资源流转管理的桌面浏览器软件',
     techStack: ['Wails', 'React', 'TypeScript'],
     description: '项目当前聚焦浏览器实例隔离、代理池配置、浏览器内核管理、标签检索和快捷启动等核心能力，适合跨境电商、社媒运营、本地测试以及需要统一管理浏览器环境的团队场景。',
     actions: [

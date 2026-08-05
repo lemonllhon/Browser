@@ -27,6 +27,27 @@
       "note": "legacy windows path"
     },
     {
+      "path": "bin/windows-arm64/xray.exe",
+      "sha256": "3c354cef07ca954994588e289c85e55f969bb0f39ec1965369b4192e259e9502",
+      "targets": [
+        "windows-arm64"
+      ]
+    },
+    {
+      "path": "bin/windows-arm64/sing-box.exe",
+      "sha256": "c9eb823ec0469066f697af2c97011337429954c854f27b9e8441c8a5606c9b01",
+      "targets": [
+        "windows-arm64"
+      ]
+    },
+    {
+      "path": "bin/windows-arm64/mihomo.exe",
+      "sha256": "2ec7792c5ce02414bb0b3eb4de93f2ba4b95030c07d1d0883cd1775d24ccc9ea",
+      "targets": [
+        "windows-arm64"
+      ]
+    },
+    {
       "path": "bin/linux-amd64/xray",
       "sha256": "3f650abf1fc4a4fbf5abe7fc9990a2658020907cd984214e9c075b4b00989fea",
       "targets": [

@@ -31,11 +31,27 @@ permissions:
 
 jobs:
   build:
-    runs-on: windows-2022
+    name: Build Windows ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            goarch: amd64
+            runner: windows-2022
+            runtime_target: windows-amd64
+            portable_suffix: win-x64
+          - arch: arm64
+            goarch: arm64
+            runner: windows-11-arm
+            runtime_target: windows-arm64
+            portable_suffix: win-arm64
+    runs-on: ${{ matrix.runner }}
     environment: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'production' }}
     env:
       PUBLIC_RELEASE_REPOSITORY: ${{ vars.PUBLIC_RELEASE_REPOSITORY }}
       PUBLIC_RELEASE_TOKEN_AVAILABLE: ${{ secrets.PUBLIC_RELEASE_TOKEN != '' }}
+      GOARCH: ${{ matrix.goarch }}
 
     defaults:
       run:
@@ -194,6 +210,37 @@ jobs:
           Pop-Location
           & ./scripts/build-wails3-windows.ps1 -Output build/bin/trace-browser.exe
 
+      - name: Verify Windows executable architecture
+        run: |
+          $expectedGoArch = "${{ matrix.goarch }}"
+          $actualGoArch = (go env GOARCH).Trim()
+          if ($actualGoArch -ne $expectedGoArch) {
+            throw "Go architecture mismatch: expected $expectedGoArch, got $actualGoArch"
+          }
+
+          $exe = "build/bin/trace-browser.exe"
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+            throw "Missing built executable: $exe"
+          }
+          $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $exe).Path)
+          if ($bytes.Length -lt 0x40 -or $bytes[0] -ne 0x4d -or $bytes[1] -ne 0x5a) {
+            throw "Built executable is not a valid PE file: $exe"
+          }
+          $peOffset = [System.BitConverter]::ToInt32($bytes, 0x3c)
+          if ($peOffset -lt 0 -or $peOffset + 6 -gt $bytes.Length) {
+            throw "Invalid PE header offset: $peOffset"
+          }
+          $machine = [System.BitConverter]::ToUInt16($bytes, $peOffset + 4)
+          $expectedMachine = switch ($expectedGoArch) {
+            "amd64" { 0x8664 }
+            "arm64" { 0xaa64 }
+            default { throw "Unsupported Go architecture: $expectedGoArch" }
+          }
+          if ($machine -ne $expectedMachine) {
+            throw ("PE architecture mismatch: expected 0x{0:x4}, got 0x{1:x4}" -f $expectedMachine, $machine)
+          }
+          Write-Host ("Verified Windows {0} executable: PE machine 0x{1:x4}" -f $expectedGoArch, $machine)
+
       - name: Build installer cleanup helper
         env:
           GOPROXY: https://proxy.golang.org,direct
@@ -207,9 +254,9 @@ jobs:
       - name: Verify runtime binaries
         run: |
           $manifest = Get-Content -LiteralPath "publish/runtime-manifest.json" -Raw | ConvertFrom-Json
-          $entries = @($manifest.files | Where-Object { $_.targets -contains "windows-amd64" })
+          $entries = @($manifest.files | Where-Object { $_.targets -contains "${{ matrix.runtime_target }}" })
           if ($entries.Count -eq 0) {
-            throw "No windows-amd64 runtime entries found in publish/runtime-manifest.json"
+            throw "No ${{ matrix.runtime_target }} runtime entries found in publish/runtime-manifest.json"
           }
 
           foreach ($entry in $entries) {
@@ -244,9 +291,9 @@ jobs:
 
           New-Item -ItemType Directory -Path (Join-Path $staging "bin") -Force | Out-Null
           $manifest = Get-Content -LiteralPath "publish/runtime-manifest.json" -Raw | ConvertFrom-Json
-          $runtimeEntries = @($manifest.files | Where-Object { @($_.targets) -contains "windows-amd64" })
+          $runtimeEntries = @($manifest.files | Where-Object { @($_.targets) -contains "${{ matrix.runtime_target }}" })
           if ($runtimeEntries.Count -eq 0) {
-            throw "No windows-amd64 runtime entries found in publish/runtime-manifest.json"
+            throw "No ${{ matrix.runtime_target }} runtime entries found in publish/runtime-manifest.json"
           }
           foreach ($entry in $runtimeEntries) {
             $source = ([string]$entry.path).Replace("/", [string][System.IO.Path]::DirectorySeparatorChar)
@@ -270,7 +317,7 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          $portable = "publish/output/TraceBrowser-Portable-$env:VERSION-win-x64.zip"
+          $portable = "publish/output/TraceBrowser-Portable-$env:VERSION-${{ matrix.portable_suffix }}.zip"
           Remove-Item -LiteralPath $portable -Force -ErrorAction SilentlyContinue
           Compress-Archive -Path "publish/staging/*" -DestinationPath $portable -CompressionLevel Optimal
           if (-not (Test-Path -LiteralPath $portable -PathType Leaf)) {
@@ -282,7 +329,7 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          $selfUpdate = "publish/output/TraceBrowser-SelfUpdate-$env:VERSION-windows-amd64.zip"
+          $selfUpdate = "publish/output/TraceBrowser-SelfUpdate-$env:VERSION-${{ matrix.runtime_target }}.zip"
           $selfUpdateRoot = Join-Path $env:RUNNER_TEMP "trace-browser-self-update"
           Remove-Item -LiteralPath $selfUpdateRoot -Recurse -Force -ErrorAction SilentlyContinue
           Remove-Item -LiteralPath $selfUpdate -Force -ErrorAction SilentlyContinue
@@ -301,31 +348,137 @@ jobs:
           $makensis = (Get-Command makensis.exe).Source
           $staging = (Resolve-Path "publish/staging").Path
           $cleanupHelper = (Resolve-Path "publish/output/trace-installer-cleanup.exe").Path
-          & $makensis /NOCONFIG "/DVERSION=$env:VERSION" "/DSTAGINGDIR=$staging" "/DCLEANUPHELPER=$cleanupHelper" "publish/installer.nsi"
+          & $makensis /NOCONFIG "/DVERSION=$env:VERSION" "/DARCH=${{ matrix.portable_suffix }}" "/DSTAGINGDIR=$staging" "/DCLEANUPHELPER=$cleanupHelper" "publish/installer.nsi"
           if ($LASTEXITCODE -ne 0) {
             throw "makensis failed with exit code $LASTEXITCODE"
           }
 
-          $installer = "publish/output/TraceBrowser-Setup-$env:VERSION.exe"
+          $installer = "publish/output/TraceBrowser-Setup-$env:VERSION-${{ matrix.portable_suffix }}.exe"
           if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) {
             throw "Installer package was not created: $installer"
           }
           Write-Host "Installer package: $installer"
 
-      - name: Generate Wails updater checksums
+      - name: Upload Windows packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: trace-browser-windows-${{ matrix.arch }}-${{ steps.version.outputs.version }}
+          if-no-files-found: error
+          retention-days: 1
+          path: |
+            publish/output/TraceBrowser-Setup-*-${{ matrix.portable_suffix }}.exe
+            publish/output/TraceBrowser-Portable-*-${{ matrix.portable_suffix }}.zip
+            publish/output/TraceBrowser-SelfUpdate-*-${{ matrix.runtime_target }}.zip
+
+  publish:
+    name: Publish Windows packages
+    needs: build
+    runs-on: windows-2022
+    environment: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'production' }}
+    env:
+      PUBLIC_RELEASE_REPOSITORY: ${{ vars.PUBLIC_RELEASE_REPOSITORY }}
+      PUBLIC_RELEASE_TOKEN_AVAILABLE: ${{ secrets.PUBLIC_RELEASE_TOKEN != '' }}
+
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download Windows packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: trace-browser-windows-*
+          path: .
+          merge-multiple: true
+
+      - name: Resolve version
+        id: version
+        run: |
+          $inputVersion = "${{ inputs.version }}".Trim()
+          $inputReleaseTag = "${{ inputs.release_tag }}".Trim()
+          $releaseEventTag = "${{ github.event.release.tag_name }}".Trim()
+          $refType = "${{ github.ref_type }}".Trim()
+          $refName = "${{ github.ref_name }}".Trim()
+
+          $tag = ""
+          if ($releaseEventTag) {
+            $tag = $releaseEventTag
+          } elseif ($refType -eq "tag") {
+            $tag = $refName
+          } elseif ($inputReleaseTag) {
+            $tag = $inputReleaseTag
+          }
+
+          if ($inputVersion) {
+            $version = $inputVersion
+          } elseif ($tag) {
+            $version = $tag -replace '^[vV][\.\-_]*', ''
+          } else {
+            $buildConfigText = Get-Content -LiteralPath "build/config.yml" -Raw
+            $match = [regex]::Match($buildConfigText, '(?m)^\s{2}version:\s*["'']?([^"''\r\n]+)')
+            if (-not $match.Success) {
+              throw "Cannot resolve info.version from build/config.yml"
+            }
+            $version = [string]$match.Groups[1].Value
+          }
+
+          $version = $version.Trim()
+          if ($version -match '^0\.0\.0\.(\d+)$') {
+            $version = "0.0.$([int]$Matches[1])"
+          } elseif ($version -match '^0\.(\d)(\d)$') {
+            $version = "0.$($Matches[1]).$([int]$Matches[2])"
+          } elseif ($version -match '^\d+\.\d+$') {
+            $version = "$version.0"
+          }
+
+          if ($version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z\.-]+)?(?:\+[0-9A-Za-z\.-]+)?$') {
+            throw "Invalid version: $version"
+          }
+
+          if (-not $tag) {
+            $tag = "v$version"
+          }
+
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Version: $version"
+          Write-Host "Release tag: $tag"
+
+      - name: Resolve release notes from commit message
+        id: release_notes
+        run: |
+          $notesPath = Join-Path $env:RUNNER_TEMP "release-notes.md"
+          git log -1 --pretty=%B | Out-File -FilePath $notesPath -Encoding utf8
+          $notes = Get-Content -LiteralPath $notesPath -Raw
+          if ([string]::IsNullOrWhiteSpace($notes)) {
+            "Trace Browser ${{ steps.version.outputs.version }}" | Out-File -FilePath $notesPath -Encoding utf8
+          }
+          "path=$notesPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Release notes:"
+          Get-Content -LiteralPath $notesPath
+
+      - name: Generate combined Wails updater checksums
         run: |
           $assets = @()
-          foreach ($pattern in @("TraceBrowser-Setup-*.exe", "TraceBrowser-Portable-*-win-x64.zip", "TraceBrowser-SelfUpdate-*-windows-amd64.zip")) {
-            $assets += @(Get-ChildItem -LiteralPath "publish/output" -Filter $pattern)
+          foreach ($pattern in @("TraceBrowser-Setup-*.exe", "TraceBrowser-Portable-*.zip", "TraceBrowser-SelfUpdate-*.zip")) {
+            $assets += @(Get-ChildItem -LiteralPath "publish/output" -Filter $pattern -File)
           }
           $setupAssets = @($assets | Where-Object { $_.Name -like "TraceBrowser-Setup-*.exe" })
-          $portableAssets = @($assets | Where-Object { $_.Name -like "TraceBrowser-Portable-*-win-x64.zip" })
-          if ($setupAssets.Count -eq 0) {
-            throw "Missing installer package for SHA256SUMS"
+          $portableAssets = @($assets | Where-Object { $_.Name -like "TraceBrowser-Portable-*.zip" })
+          $selfUpdateAssets = @($assets | Where-Object { $_.Name -like "TraceBrowser-SelfUpdate-*.zip" })
+          if ($setupAssets.Count -lt 2) {
+            throw "Expected amd64 and arm64 installer packages"
           }
-          if ($portableAssets.Count -eq 0) {
-            throw "Missing portable package for SHA256SUMS"
+          if ($portableAssets.Count -lt 2) {
+            throw "Expected amd64 and arm64 portable packages"
           }
+          if ($selfUpdateAssets.Count -lt 2) {
+            throw "Expected amd64 and arm64 self-update packages"
+          }
+
           $lines = @()
           foreach ($asset in ($assets | Sort-Object Name)) {
             $checksum = (Get-FileHash -Algorithm SHA256 -LiteralPath $asset.FullName).Hash.ToLowerInvariant()
@@ -339,18 +492,7 @@ jobs:
             $utf8NoBom
           )
           Write-Host "Updater checksums: $checksumPath"
-
-      - name: Upload Windows packages
-        uses: actions/upload-artifact@v4
-        with:
-          name: trace-browser-windows-${{ steps.version.outputs.version }}
-          if-no-files-found: error
-          retention-days: 1
-          path: |
-            publish/output/TraceBrowser-Setup-*.exe
-            publish/output/TraceBrowser-Portable-*-win-x64.zip
-            publish/output/TraceBrowser-SelfUpdate-*-windows-amd64.zip
-            publish/output/SHA256SUMS
+          Get-Content -LiteralPath $checksumPath
 
       - name: Checkout public release repository
         if: ${{ env.PUBLIC_RELEASE_REPOSITORY != '' && env.PUBLIC_RELEASE_TOKEN_AVAILABLE == 'true' }}
@@ -397,8 +539,8 @@ jobs:
           fail_on_unmatched_files: true
           files: |
             publish/output/TraceBrowser-Setup-*.exe
-            publish/output/TraceBrowser-Portable-*-win-x64.zip
-            publish/output/TraceBrowser-SelfUpdate-*-windows-amd64.zip
+            publish/output/TraceBrowser-Portable-*.zip
+            publish/output/TraceBrowser-SelfUpdate-*.zip
             publish/output/SHA256SUMS
 
       - name: Upload packages to public release repository
@@ -414,6 +556,6 @@ jobs:
           fail_on_unmatched_files: true
           files: |
             publish/output/TraceBrowser-Setup-*.exe
-            publish/output/TraceBrowser-Portable-*-win-x64.zip
-            publish/output/TraceBrowser-SelfUpdate-*-windows-amd64.zip
+            publish/output/TraceBrowser-Portable-*.zip
+            publish/output/TraceBrowser-SelfUpdate-*.zip
             publish/output/SHA256SUMS
