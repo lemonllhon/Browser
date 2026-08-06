@@ -2865,6 +2865,23 @@ func TestRpaElementSelectorTurnstileCoordinateClickSupport(t *testing.T) {
 	}
 }
 
+func TestRpaElementSelectorClickTargetCapturesSubmitButtonOnPointerDown(t *testing.T) {
+	script := rpaElementSelectorInjectionScript("single", `{"purpose":"click-target"}`)
+	for _, expected := range []string{
+		"selectorSemanticTarget",
+		"el.closest('button, a[href]",
+		"suppressFollowupActivation",
+		"doc.addEventListener('submit', block, true)",
+		"event.stopImmediatePropagation",
+		"clickTargetPick",
+		"onClick(event, target)",
+	} {
+		if !strings.Contains(script, expected) {
+			t.Fatalf("selector click-target script missing %q", expected)
+		}
+	}
+}
+
 func TestRpaDesignerSelectorScriptSignatureTracksModeAndContext(t *testing.T) {
 	base := &rpaDesignerTargetSession{SelectorMode: "list-root", SelectorContext: ""}
 	field := &rpaDesignerTargetSession{SelectorMode: "list-field", SelectorContext: `{"itemSelector":".item"}`}

@@ -25375,6 +25375,16 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     return Boolean(el && el.nodeType === 1 && !selectorOverlayElement(el) && !selectorPageRootElement(el));
   }
 
+  function selectorSemanticTarget(el) {
+    if (!selectorUsableTarget(el)) return null;
+    if (String(selectorContext.purpose || '').trim() !== 'click-target') return el;
+    try {
+      const actionable = el.closest('button, a[href], input:not([type="hidden"]), select, textarea, summary, label[for], [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="menuitem"], [role="option"], [role="tab"], [role="switch"], [onclick], [contenteditable="true"]');
+      if (selectorUsableTarget(actionable)) return actionable;
+    } catch (_) {}
+    return el;
+  }
+
   function selectorElementAtEventPoint(event) {
     const doc = (event && event.currentTarget && event.currentTarget.nodeType === 9)
       ? event.currentTarget
@@ -25389,7 +25399,7 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
         if (item && item.nodeType === 1 && turnstileInfo(item).detected) return turnstileHostElement(item);
       }
       const found = doc.elementFromPoint(x, y);
-      return selectorUsableTarget(found) ? found : null;
+      return selectorSemanticTarget(found);
     } catch (_) {
       return null;
     }
@@ -25402,15 +25412,43 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
       for (const item of path) {
         if (!item || item.nodeType !== 1 || selectorOverlayElement(item)) continue;
         if (turnstileInfo(item).detected) return turnstileHostElement(item);
-        if (selectorUsableTarget(item)) return item;
+        const semanticTarget = selectorSemanticTarget(item);
+        if (semanticTarget) return semanticTarget;
         if (!fallback) fallback = item;
       }
     }
     const pointTarget = selectorElementAtEventPoint(event);
     if (pointTarget) return pointTarget;
     const eventTarget = event && event.target;
-    if (selectorUsableTarget(eventTarget)) return eventTarget;
-    return selectorUsableTarget(fallback) ? fallback : null;
+    const semanticEventTarget = selectorSemanticTarget(eventTarget);
+    if (semanticEventTarget) return semanticEventTarget;
+    return selectorSemanticTarget(fallback);
+  }
+
+  function suppressFollowupActivation(doc) {
+    if (!doc || !doc.addEventListener) return;
+    let timeoutId = null;
+    const release = function() {
+      try {
+        doc.removeEventListener('click', block, true);
+        doc.removeEventListener('submit', block, true);
+      } catch (_) {}
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+    };
+    const block = function(event) {
+      try {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+      } catch (_) {}
+      release();
+    };
+    doc.addEventListener('click', block, true);
+    doc.addEventListener('submit', block, true);
+    timeoutId = window.setTimeout(release, 1200);
   }
 
   function onMouseOver(event) {
@@ -25450,6 +25488,7 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     if (selectorOverlayElement(el)) return;
     event.preventDefault();
     event.stopPropagation();
+    if (event.stopImmediatePropagation) event.stopImmediatePropagation();
     let listData = {};
     let pickedElement = el;
     if (selectorMode === 'list-root') {
@@ -25557,8 +25596,10 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     if (selectorPaused || Number(event && event.button) !== 0) return;
     const target = selectorElementAtEventPoint(event) || actualEventTarget(event);
     const tag = String(target && target.tagName || '').toLowerCase();
-    if (tag === 'iframe' || tag === 'frame' || (target && turnstileInfo(target).detected)) {
-      onClick(event);
+    const clickTargetPick = selectorMode === 'single' && String(selectorContext.purpose || '').trim() === 'click-target';
+    if (clickTargetPick || tag === 'iframe' || tag === 'frame' || (target && turnstileInfo(target).detected)) {
+      if (clickTargetPick) suppressFollowupActivation(elementOwnerDocument(target));
+      onClick(event, target);
     }
   }
 

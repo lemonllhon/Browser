@@ -17337,6 +17337,8 @@ function ElementSelectorPanel({
           })
         : mode === 'list-root' && selectedNode?.type === 'forms'
           ? JSON.stringify({ purpose: 'form-controls' })
+        : mode === 'single' && selectedNode?.type === 'event-click'
+          ? JSON.stringify({ purpose: 'click-target' })
         : ''
       const info = await startRpaElementSelector(currentSession.profileId, mode, selectorContext)
       onSelectorStateChange({ session: info, result: null, formControls: [] })
