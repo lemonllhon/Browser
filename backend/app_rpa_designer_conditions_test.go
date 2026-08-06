@@ -2870,10 +2870,13 @@ func TestRpaElementSelectorClickTargetCapturesSubmitButtonOnPointerDown(t *testi
 	for _, expected := range []string{
 		"selectorSemanticTarget",
 		"el.closest('button, a[href]",
+		"const label = el.closest('label')",
+		"label.control || label.querySelector('input:not([type=\"hidden\"]), select, textarea, button')",
 		"suppressFollowupActivation",
 		"doc.addEventListener('submit', block, true)",
 		"event.stopImmediatePropagation",
 		"clickTargetPick",
+		"? (actualEventTarget(event) || selectorElementAtEventPoint(event))",
 		"onClick(event, target)",
 	} {
 		if !strings.Contains(script, expected) {

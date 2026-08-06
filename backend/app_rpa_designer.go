@@ -25379,8 +25379,14 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     if (!selectorUsableTarget(el)) return null;
     if (String(selectorContext.purpose || '').trim() !== 'click-target') return el;
     try {
-      const actionable = el.closest('button, a[href], input:not([type="hidden"]), select, textarea, summary, label[for], [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="menuitem"], [role="option"], [role="tab"], [role="switch"], [onclick], [contenteditable="true"]');
+      const actionable = el.closest('button, a[href], input:not([type="hidden"]), select, textarea, summary, [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="menuitem"], [role="option"], [role="tab"], [role="switch"], [onclick], [contenteditable="true"]');
       if (selectorUsableTarget(actionable)) return actionable;
+      const label = el.closest('label');
+      if (selectorUsableTarget(label)) {
+        const control = label.control || label.querySelector('input:not([type="hidden"]), select, textarea, button');
+        if (selectorUsableTarget(control)) return control;
+        return label;
+      }
     } catch (_) {}
     return el;
   }
@@ -25594,9 +25600,11 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
 
   function onPointerDown(event) {
     if (selectorPaused || Number(event && event.button) !== 0) return;
-    const target = selectorElementAtEventPoint(event) || actualEventTarget(event);
-    const tag = String(target && target.tagName || '').toLowerCase();
     const clickTargetPick = selectorMode === 'single' && String(selectorContext.purpose || '').trim() === 'click-target';
+    const target = clickTargetPick
+      ? (actualEventTarget(event) || selectorElementAtEventPoint(event))
+      : (selectorElementAtEventPoint(event) || actualEventTarget(event));
+    const tag = String(target && target.tagName || '').toLowerCase();
     if (clickTargetPick || tag === 'iframe' || tag === 'frame' || (target && turnstileInfo(target).detected)) {
       if (clickTargetPick) suppressFollowupActivation(elementOwnerDocument(target));
       onClick(event, target);
