@@ -907,6 +907,35 @@ func rpaDesignerIsCloudflareTurnstileURL(raw string) bool {
 	return strings.Contains(lower, "challenges.cloudflare.com") || strings.Contains(lower, "cf-chl-widget")
 }
 
+func rpaDesignerTurnstileStableHostSelector() string {
+	return `div:has(> input[name="cf-turnstile-response"])`
+}
+
+func rpaDesignerSelectorResultIsTurnstile(result *RpaElementSelectorResult) bool {
+	if result == nil {
+		return false
+	}
+	action := anyMapFromAny(result.SelectorAction)
+	targetKind := strings.ToLower(strings.TrimSpace(stringFromAny(action["targetKind"])))
+	if strings.HasPrefix(targetKind, "cloudflare-turnstile") {
+		return true
+	}
+	selectorSignal := strings.ToLower(strings.Join([]string{
+		result.CSSSelector,
+		stringFromAny(action["selector"]),
+		stringFromAny(action["recommendedSelector"]),
+	}, " "))
+	if strings.Contains(selectorSignal, "cf-turnstile-response") || strings.Contains(selectorSignal, "cf-chl-widget") || strings.Contains(selectorSignal, "turnstile") {
+		return true
+	}
+	for _, raw := range []string{result.FrameURL, result.TargetURL, result.PageURL, stringFromAny(action["frameUrl"]), stringFromAny(action["targetUrl"])} {
+		if rpaDesignerIsCloudflareTurnstileURL(raw) {
+			return true
+		}
+	}
+	return false
+}
+
 func rpaDesignerSelectorParentPageTarget(session *rpaDesignerTargetSession, frameTarget windowSyncTarget) (windowSyncTarget, rpaDesignerFrameViewportOffset, bool) {
 	if session == nil || session.DebugPort <= 0 {
 		return windowSyncTarget{}, rpaDesignerFrameViewportOffset{}, false
@@ -967,15 +996,23 @@ func rpaDesignerTurnstileClickPoint(result *RpaElementSelectorResult) (float64, 
 }
 
 func rpaDesignerNormalizeTurnstileSelectorResult(session *rpaDesignerTargetSession, target windowSyncTarget, result *RpaElementSelectorResult) (*RpaElementSelectorResult, bool) {
-	if result == nil || !result.Picked || !rpaDesignerTargetTypeIsIframe(target.Type) || !rpaDesignerIsCloudflareTurnstileURL(target.Url) {
+	if result == nil || !result.Picked || !rpaDesignerSelectorResultIsTurnstile(result) {
 		return result, false
 	}
-	pageTarget, offset, ok := rpaDesignerSelectorParentPageTarget(session, target)
-	if !ok {
-		return result, false
+
+	pageTarget := target
+	offset := rpaDesignerFrameViewportOffset{}
+	isFrameTarget := rpaDesignerTargetTypeIsIframe(target.Type) || rpaDesignerIsCloudflareTurnstileURL(target.Url)
+	if isFrameTarget {
+		var ok bool
+		pageTarget, offset, ok = rpaDesignerSelectorParentPageTarget(session, target)
+		if !ok {
+			return result, false
+		}
 	}
+
 	localX, localY, hasLocalPoint := rpaDesignerTurnstileClickPoint(result)
-	if !hasLocalPoint {
+	if !hasLocalPoint && isFrameTarget {
 		localX = offset.Width * 0.13
 		if localX < 26 {
 			localX = 26
@@ -985,9 +1022,43 @@ func rpaDesignerNormalizeTurnstileSelectorResult(session *rpaDesignerTargetSessi
 		}
 		localY = offset.Height / 2
 	}
-	pageX := offset.X + localX
-	pageY := offset.Y + localY
-	hostSelector := `div:has(> input[name="cf-turnstile-response"])`
+	pageX := localX
+	pageY := localY
+	boundingRect := cloneAnyMap(result.BoundingRect)
+	if isFrameTarget {
+		pageX = offset.X + localX
+		pageY = offset.Y + localY
+		boundingRect = map[string]any{
+			"x": offset.X, "y": offset.Y, "left": offset.X, "top": offset.Y,
+			"right": offset.X + offset.Width, "bottom": offset.Y + offset.Height,
+			"width": offset.Width, "height": offset.Height,
+			"centerX": offset.X + offset.Width/2, "centerY": offset.Y + offset.Height/2,
+			"pageX": offset.X + offset.ParentScrollX, "pageY": offset.Y + offset.ParentScrollY,
+			"coordinateSpace": "top-page-viewport",
+		}
+	}
+	if len(boundingRect) == 0 {
+		boundingRect = map[string]any{
+			"x": pageX, "y": pageY, "left": pageX, "top": pageY,
+			"right": pageX, "bottom": pageY, "width": 0, "height": 0,
+			"centerX": pageX, "centerY": pageY, "coordinateSpace": "top-page-viewport",
+		}
+	}
+	hostSelector := rpaDesignerTurnstileStableHostSelector()
+	actionPoint := map[string]any{
+		"x":               pageX,
+		"y":               pageY,
+		"targetViewportX": localX,
+		"targetViewportY": localY,
+		"coordinateSpace": "top-page-viewport",
+	}
+	if point := anyMapFromAny(anyMapFromAny(result.SelectorAction)["clickPoint"]); len(point) > 0 && !isFrameTarget {
+		for _, key := range []string{"pageX", "pageY", "targetOffsetX", "targetOffsetY", "source"} {
+			if value, exists := point[key]; exists {
+				actionPoint[key] = value
+			}
+		}
+	}
 	selectorAction := map[string]any{
 		"findBy":                  "cssSelector",
 		"selector":                hostSelector,
@@ -1000,24 +1071,15 @@ func rpaDesignerNormalizeTurnstileSelectorResult(session *rpaDesignerTargetSessi
 		"requiresCoordinateClick": true,
 		"targetKind":              "cloudflare-turnstile-host",
 		"actionHint":              "coordinate-click",
-		"actionReason":            "Cloudflare Turnstile 跨域 iframe 已转换为外层宿主坐标点击",
-		"clickPoint": map[string]any{
-			"x":               pageX,
-			"y":               pageY,
-			"pageX":           pageX + offset.ParentScrollX,
-			"pageY":           pageY + offset.ParentScrollY,
-			"targetViewportX": localX,
-			"targetViewportY": localY,
-			"coordinateSpace": "top-page-viewport",
-		},
-	}
-	boundingRect := map[string]any{
-		"x": offset.X, "y": offset.Y, "left": offset.X, "top": offset.Y,
-		"right": offset.X + offset.Width, "bottom": offset.Y + offset.Height,
-		"width": offset.Width, "height": offset.Height,
-		"centerX": offset.X + offset.Width/2, "centerY": offset.Y + offset.Height/2,
-		"pageX": offset.X + offset.ParentScrollX, "pageY": offset.Y + offset.ParentScrollY,
-		"coordinateSpace": "top-page-viewport",
+		"actionReason":            "Cloudflare Turnstile 使用稳定宿主标识，运行时重新定位当前验证框并计算点击位置",
+		"locatorStrategy":         "dynamic-turnstile-host",
+		"dynamicHost":             true,
+		"recomputeClickPoint":     true,
+		"hostSelector":            hostSelector,
+		"responseSelector":        `input[name="cf-turnstile-response"]`,
+		"frameUrl":                firstNonEmptyString(result.FrameURL, target.Url),
+		"targetUrl":               pageTarget.Url,
+		"clickPoint":              actionPoint,
 	}
 	candidate := map[string]any{
 		"kind": "cssSelector", "label": "Cloudflare Turnstile 宿主 / 坐标点击", "selector": hostSelector,
@@ -1028,7 +1090,7 @@ func rpaDesignerNormalizeTurnstileSelectorResult(session *rpaDesignerTargetSessi
 	result.Text = "Cloudflare Turnstile"
 	result.CSSSelector = hostSelector
 	result.XPath = ""
-	result.FrameURL = target.Url
+	result.FrameURL = ""
 	result.PageURL = firstNonEmptyString(pageTarget.Url, offset.ParentURL)
 	result.PageTitle = firstNonEmptyString(pageTarget.Title, offset.ParentTitle)
 	result.TargetID = pageTarget.Id
@@ -1042,6 +1104,17 @@ func rpaDesignerNormalizeTurnstileSelectorResult(session *rpaDesignerTargetSessi
 	result.ShadowPath = []map[string]any{}
 	result.SelectorAction = selectorAction
 	result.StabilityScore = 92
+	if result.ListData == nil {
+		result.ListData = map[string]any{}
+	}
+	result.ListData["turnstile"] = map[string]any{
+		"dynamic":            true,
+		"locatorStrategy":    "dynamic-turnstile-host",
+		"hostSelector":       hostSelector,
+		"responseSelector":   `input[name="cf-turnstile-response"]`,
+		"coordinateClick":    true,
+		"requiresUserAction": true,
+	}
 	return result, true
 }
 
@@ -11218,9 +11291,24 @@ const rpaDesignerTurnstileHostReadyExpression = `(() => {
     const style = window.getComputedStyle ? window.getComputedStyle(el) : null;
     return rect.width > 0 && rect.height > 0 && (!style || (style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0'));
   };
+  const hostForResponse = (input) => {
+    if (!input || !input.parentElement) return null;
+    let node = input.parentElement;
+    let fallback = node;
+    for (let depth = 0; node && depth < 4; depth += 1) {
+      const tag = String(node.tagName || '').toLowerCase();
+      if (tag === 'form' || tag === 'body' || tag === 'html') break;
+      const rect = node.getBoundingClientRect ? node.getBoundingClientRect() : null;
+      if (rect && rect.width >= 120 && rect.height >= 36 && visible(node)) return node;
+      fallback = fallback || node;
+      node = node.parentElement;
+    }
+    return fallback && visible(fallback) ? fallback : null;
+  };
   const responses = Array.from(document.querySelectorAll('input[name="cf-turnstile-response"], input[id$="_response"]'));
-  const visibleResponses = responses.filter((input) => visible(input.parentElement));
-  if (visibleResponses.some((input) => !String(input.value || '').trim())) return true;
+  const visibleResponses = responses.map((input) => ({ input, host: hostForResponse(input) })).filter((item) => item.host);
+  const pendingResponses = visibleResponses.filter((item) => !String(item.input.value || '').trim());
+  if (pendingResponses.length > 0) return true;
   if (visibleResponses.length > 0) return false;
   return Array.from(document.querySelectorAll('iframe, frame')).some((frame) => {
     const src = String(frame.getAttribute && (frame.getAttribute('src') || frame.src) || '').toLowerCase();
@@ -11356,8 +11444,12 @@ func (a *App) rpaDesignerRunMultiClick(ctx context.Context, session *rpaDesigner
 			execConfig["waitSelectorTimeout"] = value
 		}
 		if selectorAction, ok := step["selectorAction"]; ok {
-			execConfig["selectorAction"] = selectorAction
-			execConfig["lastSelectorPick"] = selectorAction
+			action := anyMapFromAny(selectorAction)
+			if nested := anyMapFromAny(action["selectorAction"]); len(nested) > 0 && stringFromAny(action["targetKind"]) == "" {
+				action = nested
+			}
+			execConfig["selectorAction"] = action
+			execConfig["lastSelectorPick"] = action
 		}
 		if rpaDesignerConfigHasTurnstileTarget(execConfig) {
 			waitTimeoutMS := rpaDesignerConfigInt(execConfig, "waitSelectorTimeout", 15000)
@@ -12437,6 +12529,7 @@ func (a *App) rpaDesignerRunForms(ctx context.Context, session *rpaDesignerTarge
 				"index":       index + 1,
 				"id":          firstNonEmptyString(field["id"], field["fieldId"]),
 				"label":       firstNonEmptyString(field["label"], field["name"], field["placeholder"], fmt.Sprintf("控件 %d", index+1)),
+				"groupName":   firstNonEmptyString(field["groupName"], field["name"], rpaDesignerMapFromAny(field["formPreview"])["name"]),
 				"selector":    selector,
 				"findBy":      firstNonEmptyString(field["findBy"], "cssSelector"),
 				"type":        firstNonEmptyString(field["type"], "text-field"),
@@ -12444,6 +12537,11 @@ func (a *App) rpaDesignerRunForms(ctx context.Context, session *rpaDesignerTarge
 				"value":       fieldOutput["value"],
 				"filledCount": fieldOutput["filledCount"],
 				"inputMethod": fieldOutput["inputMethod"],
+				"selected":    fieldOutput["selected"],
+				"checked":     fieldOutput["checked"],
+				"changed":     fieldOutput["changed"],
+				"clickMethod": fieldOutput["clickMethod"],
+				"warning":     fieldOutput["warning"],
 				"source":      firstNonEmptyString(field["valueSource"], "text"),
 			})
 		}
@@ -18653,6 +18751,13 @@ func rpaDesignerConfigHasTurnstileTarget(config map[string]any) bool {
 		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(stringFromAny(record["targetKind"]))), "cloudflare-turnstile") {
 			return true
 		}
+		if boolFromAny(record["dynamicHost"]) && strings.Contains(strings.ToLower(strings.Join([]string{
+			stringFromAny(record["locatorStrategy"]),
+			stringFromAny(record["hostSelector"]),
+			stringFromAny(record["responseSelector"]),
+		}, " ")), "turnstile") {
+			return true
+		}
 		if strings.EqualFold(strings.TrimSpace(stringFromAny(record["actionHint"])), "coordinate-click") && rpaDesignerIsCloudflareTurnstileURL(firstNonEmptyString(stringFromAny(record["frameUrl"]), stringFromAny(record["targetUrl"]))) {
 			return true
 		}
@@ -19377,7 +19482,7 @@ func rpaDesignerClickExpression(config map[string]any) string {
   }
   const selectorAction = cfg.selectorAction && typeof cfg.selectorAction === "object" ? cfg.selectorAction : {};
   const selectorPick = cfg.lastSelectorPick && typeof cfg.lastSelectorPick === "object" ? cfg.lastSelectorPick : {};
-  const isTurnstileAction = (record) => String(record && record.targetKind || '').startsWith('cloudflare-turnstile') || (String(record && record.actionHint || '') === 'coordinate-click' && String(record && (record.frameUrl || record.targetUrl) || '').toLowerCase().includes('challenges.cloudflare.com'));
+  const isTurnstileAction = (record) => String(record && record.targetKind || '').startsWith('cloudflare-turnstile') || Boolean(record && record.dynamicHost) && String(record && (record.locatorStrategy || record.responseSelector || record.hostSelector) || '').toLowerCase().includes('turnstile') || (String(record && record.actionHint || '') === 'coordinate-click' && String(record && (record.frameUrl || record.targetUrl) || '').toLowerCase().includes('challenges.cloudflare.com'));
   const coordinateClickRequired = Boolean(selectorAction.requiresCoordinateClick) || Boolean(selectorPick.requiresCoordinateClick) || String(selectorAction.actionHint || "") === "coordinate-click" || String(selectorPick.actionHint || "") === "coordinate-click" || isTurnstileAction(selectorAction) || isTurnstileAction(selectorPick);
   const isTurnstileTarget = isTurnstileAction(selectorAction) || isTurnstileAction(selectorPick);
   function visibleTurnstileElement(element) {
@@ -19387,12 +19492,27 @@ func rpaDesignerClickExpression(config map[string]any) string {
     return rect.width > 0 && rect.height > 0 && (!style || (style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0'));
   }
   function findTurnstileHost() {
+    const hostForResponse = (response) => {
+      if (!response || !response.parentElement) return null;
+      let node = response.parentElement;
+      let fallback = node;
+      for (let depth = 0; node && depth < 4; depth += 1) {
+        const tag = String(node.tagName || '').toLowerCase();
+        if (tag === 'form' || tag === 'body' || tag === 'html') break;
+        const rect = node.getBoundingClientRect ? node.getBoundingClientRect() : null;
+        if (rect && rect.width >= 120 && rect.height >= 36 && visibleTurnstileElement(node)) return node;
+        fallback = fallback || node;
+        node = node.parentElement;
+      }
+      return fallback && visibleTurnstileElement(fallback) ? fallback : null;
+    };
     try {
       const responses = Array.from(document.querySelectorAll('input[name="cf-turnstile-response"], input[id$="_response"]'));
-      const visibleResponses = responses.filter((response) => response && response.parentElement && visibleTurnstileElement(response.parentElement));
+      const visibleResponses = responses.filter((response) => Boolean(hostForResponse(response)));
       const pendingResponses = visibleResponses.filter((response) => !String(response.value || '').trim());
       for (const response of pendingResponses.concat(visibleResponses)) {
-        if (response && response.parentElement && visibleTurnstileElement(response.parentElement)) return response.parentElement;
+        const host = hostForResponse(response);
+        if (host) return host;
       }
       const frames = Array.from(document.querySelectorAll('iframe,frame'));
       for (const frame of frames) {
@@ -19410,7 +19530,7 @@ func rpaDesignerClickExpression(config map[string]any) string {
   const resolved = findClickElement();
   let el = resolved.el;
   let resolvedSelector = resolved.selector || cfg.selector || "";
-  if (isTurnstileTarget && (!el || /^(html|body)$/i.test(tagName(el)))) {
+  if (isTurnstileTarget) {
     const host = findTurnstileHost();
     if (host) {
       el = host;
@@ -19432,6 +19552,7 @@ func rpaDesignerClickExpression(config map[string]any) string {
     return { x, y };
   }
   if (coordinateClickRequired) {
+    if (isTurnstileTarget && !el) return { ok: false, error: "当前 Cloudflare 验证组件尚未出现或不可见，请等待验证框显示后重试" };
     let point = isTurnstileTarget ? null : configuredCoordinatePoint();
     if (coordinateElement) {
       try { coordinateElement.scrollIntoView({ block: "center", inline: "center", behavior: "instant" }); } catch (_) {}
@@ -19458,6 +19579,8 @@ func rpaDesignerClickExpression(config map[string]any) string {
       clickPoint: point,
       targetKind: String(selectorAction.targetKind || "coordinate-target"),
       turnstileHostResolved: isTurnstileTarget && Boolean(coordinateElement),
+      turnstileLocatorStrategy: isTurnstileTarget ? "dynamic-turnstile-host" : "",
+      turnstileHostSelector: isTurnstileTarget ? 'div:has(> input[name="cf-turnstile-response"])' : "",
       sourceUrl
     };
   }
@@ -19722,7 +19845,58 @@ func rpaDesignerFormsExpression(config map[string]any) string {
     return Math.min(1, remaining);
   }
   function isFormFillTarget(item) {
-    return !!(item && ("value" in item || item.isContentEditable));
+    return !!(item && ("value" in item || item.isContentEditable || isCheckable(item)));
+  }
+  function isCheckable(item) {
+    if (!item) return false;
+    const tag = tagName(item);
+    const inputType = String(item.type || item.getAttribute && item.getAttribute("type") || "").toLowerCase();
+    const role = String(item.getAttribute && item.getAttribute("role") || "").toLowerCase();
+    return (tag === "input" && (inputType === "checkbox" || inputType === "radio")) || ["checkbox", "radio", "switch", "menuitemcheckbox", "menuitemradio"].includes(role);
+  }
+  function checkedState(item) {
+    if (!item) return false;
+    if (typeof item.checked === "boolean") return item.checked;
+    const ariaChecked = String(item.getAttribute && item.getAttribute("aria-checked") || "").toLowerCase();
+    return ariaChecked === "true" || ariaChecked === "mixed";
+  }
+  function checkableType(item, configuredType) {
+    const inputType = String(item && (item.type || item.getAttribute && item.getAttribute("type")) || "").toLowerCase();
+    const role = String(item && item.getAttribute && item.getAttribute("role") || "").toLowerCase();
+    if (inputType === "radio" || role === "radio" || role === "menuitemradio") return "radio";
+    if (inputType === "checkbox" || ["checkbox", "switch", "menuitemcheckbox"].includes(role)) return "checkbox";
+    return configuredType === "radio" ? "radio" : "checkbox";
+  }
+  function setCheckedState(item, desired, configuredType) {
+    const type = checkableType(item, configuredType);
+    const before = checkedState(item);
+    if (type === "radio" && desired === false) {
+      return { ok: true, before, after: before, changed: false, clicked: false, warning: "原生单选框不能取消整个分组，已保留当前选择" };
+    }
+    if (before === desired) return { ok: true, before, after: before, changed: false, clicked: false, warning: "" };
+    let clicked = false;
+    try {
+      if (typeof item.click === "function") {
+        item.click();
+        clicked = true;
+      }
+    } catch (_) {}
+    let after = checkedState(item);
+    if (after !== desired) {
+      try {
+        if ("checked" in item) {
+          const proto = item.constructor && item.constructor.prototype ? item.constructor.prototype : HTMLInputElement.prototype;
+          const descriptor = Object.getOwnPropertyDescriptor(proto, "checked") || Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "checked");
+          if (descriptor && typeof descriptor.set === "function") descriptor.set.call(item, desired);
+          else item.checked = desired;
+        } else if (item.setAttribute) {
+          item.setAttribute("aria-checked", desired ? "true" : "false");
+        }
+      } catch (_) {}
+      dispatchInputEvents(item, desired);
+      after = checkedState(item);
+    }
+    return { ok: after === desired, before, after, changed: before !== after, clicked, warning: after === desired ? "" : "控件点击后状态未确认" };
   }
   function collectFormFillTargets(items) {
     const out = [];
@@ -19736,7 +19910,7 @@ func rpaDesignerFormsExpression(config map[string]any) string {
     (items || []).forEach(item => {
       push(item);
       if (item && item.querySelectorAll) {
-        Array.from(item.querySelectorAll("input, textarea, select, [contenteditable='true'], [contenteditable='']")).forEach(push);
+        Array.from(item.querySelectorAll("input, textarea, select, [contenteditable='true'], [contenteditable=''], [role='checkbox'], [role='radio'], [role='switch'], [role='menuitemcheckbox'], [role='menuitemradio']")).forEach(push);
       }
     });
     return out;
@@ -19772,12 +19946,23 @@ func rpaDesignerFormsExpression(config map[string]any) string {
   const type = String(cfg.type || "text-field");
   const wantsValue = Boolean(cfg.getValue);
   if (wantsValue) {
-    const value = tag === "input" && /checkbox|radio/i.test(el.type || "") ? Boolean(el.checked) : ("value" in el ? el.value : textOf(el));
+    const value = isCheckable(el) || type === "checkbox" || type === "radio" ? checkedState(el) : ("value" in el ? el.value : textOf(el));
     return { ok: true, selector: cfg.selector || "", tagName: tag, value };
   }
   try { el.focus(); } catch (_) {}
-  if (type === "checkbox" || type === "radio" || /checkbox|radio/i.test(el.type || "")) {
-    el.checked = cfg.selected !== false && cfg.selected !== "false";
+  if (isCheckable(el) || type === "checkbox" || type === "radio") {
+    const checkResult = setCheckedState(el, cfg.selected !== false && cfg.selected !== "false", type);
+    return {
+      ok: checkResult.ok,
+      selector: cfg.selector || "",
+      tagName: tag,
+      value: checkResult.after,
+      selected: checkResult.after,
+      checked: checkResult.after,
+      changed: checkResult.changed,
+      clickMethod: checkResult.clicked ? "dom-click" : "none",
+      warning: checkResult.warning
+    };
   } else if (tag === "select" || type === "select") {
     const desired = String(cfg.value || "");
     let by = String(cfg.selectOptionBy || "value");
@@ -19791,7 +19976,9 @@ func rpaDesignerFormsExpression(config map[string]any) string {
     else if (by === "last") option = options[options.length - 1];
     else if (by === "position") option = options[Math.max(0, Number(cfg.optionPosition || 1) - 1)];
     else option = options.find(item => String(item.value) === desired);
-    if (option) el.value = option.value;
+    if (option) {
+      setFormValue(el, option.value);
+    }
   } else if (el.isContentEditable) {
     setFormValue(el, String(cfg.value || ""));
   } else if ("value" in el) {
@@ -24673,14 +24860,14 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     const role = String(el.getAttribute && el.getAttribute('role') || '').toLowerCase();
     const inputType = tag === 'input' ? String(el.getAttribute('type') || 'text').toLowerCase() : '';
     const isContentEditable = Boolean(el.isContentEditable);
-    const isFormControl = ['input', 'select', 'textarea', 'button'].includes(tag) || isContentEditable || ['textbox', 'searchbox', 'combobox', 'checkbox', 'radio', 'spinbutton'].includes(role);
+    const isFormControl = ['input', 'select', 'textarea', 'button'].includes(tag) || isContentEditable || ['textbox', 'searchbox', 'combobox', 'checkbox', 'radio', 'switch', 'menuitemcheckbox', 'menuitemradio', 'spinbutton'].includes(role);
     let suggestedType = 'text-field';
     if (tag === 'select' || role === 'combobox') suggestedType = 'select';
-    else if (inputType === 'checkbox' || role === 'checkbox') suggestedType = 'checkbox';
-    else if (inputType === 'radio' || role === 'radio') suggestedType = 'radio';
+    else if (inputType === 'checkbox' || role === 'checkbox' || role === 'switch' || role === 'menuitemcheckbox') suggestedType = 'checkbox';
+    else if (inputType === 'radio' || role === 'radio' || role === 'menuitemradio') suggestedType = 'radio';
 
     let currentValue = '';
-    if (tag === 'input' && /checkbox|radio/i.test(inputType)) currentValue = Boolean(el.checked);
+    if ((tag === 'input' && /checkbox|radio/i.test(inputType)) || ['checkbox', 'radio', 'switch', 'menuitemcheckbox', 'menuitemradio'].includes(role)) currentValue = typeof el.checked === 'boolean' ? Boolean(el.checked) : String(el.getAttribute && el.getAttribute('aria-checked') || '').toLowerCase() === 'true';
     else if ('value' in el) currentValue = String(el.value || '');
     else currentValue = textOf(el);
 
@@ -24713,7 +24900,7 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
       placeholder: String(el.getAttribute && el.getAttribute('placeholder') || ''),
       labelText,
       currentValue,
-      checked: Boolean(el.checked),
+      checked: typeof el.checked === 'boolean' ? Boolean(el.checked) : String(el.getAttribute && el.getAttribute('aria-checked') || '').toLowerCase() === 'true',
       disabled: Boolean(el.disabled),
       readOnly: Boolean(el.readOnly),
       required: Boolean(el.required),
@@ -24731,7 +24918,7 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     for (let depth = 0; current && depth < 12; depth += 1) {
       const tag = String(current.tagName || '').toLowerCase();
       const role = String(current.getAttribute && current.getAttribute('role') || '').toLowerCase();
-      const controls = current.querySelectorAll ? current.querySelectorAll('input, select, textarea, [contenteditable="true"], [contenteditable=""], [role="textbox"], [role="searchbox"], [role="combobox"], [role="checkbox"], [role="radio"]') : [];
+      const controls = current.querySelectorAll ? current.querySelectorAll('input, select, textarea, [contenteditable="true"], [contenteditable=""], [role="textbox"], [role="searchbox"], [role="combobox"], [role="checkbox"], [role="radio"], [role="switch"], [role="menuitemcheckbox"], [role="menuitemradio"]') : [];
       if (tag === 'form' || tag === 'fieldset' || role === 'form') return current;
       if (tag !== 'body' && tag !== 'html' && controls.length >= 2 && !fallback) fallback = current;
       current = current.parentElement;
@@ -24741,7 +24928,7 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
 
   function formControlsFor(root) {
     if (!root || !root.querySelectorAll) return [];
-    const selector = 'input, select, textarea, [contenteditable="true"], [contenteditable=""], [role="textbox"], [role="searchbox"], [role="combobox"], [role="checkbox"], [role="radio"]';
+      const selector = 'input, select, textarea, [contenteditable="true"], [contenteditable=""], [role="textbox"], [role="searchbox"], [role="combobox"], [role="checkbox"], [role="radio"], [role="switch"], [role="menuitemcheckbox"], [role="menuitemradio"]';
     const controls = [];
     const seen = new Set();
     const add = (el) => {
@@ -25193,12 +25380,19 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     try {
       responseInput = el.querySelector && el.querySelector('input[name="cf-turnstile-response"], input[id$="_response"]');
     } catch (_) {}
-    if (responseInput && responseInput.id) {
-      const candidate = tag + ':has(> #' + cssEscape(responseInput.id) + ')';
+    const candidates = [
+      tag + ':has(> input[name="cf-turnstile-response"])',
+      tag + ':has(input[name="cf-turnstile-response"])',
+      '[data-sitekey].cf-turnstile',
+      '[data-sitekey]:has(input[name="cf-turnstile-response"])'
+    ];
+    for (const candidate of candidates) {
       if (queryCount(root, candidate) === 1) return candidate;
     }
-    const candidate = tag + ':has(> input[name="cf-turnstile-response"])';
-    if (queryCount(root, candidate) === 1) return candidate;
+    if (responseInput && responseInput.id) {
+      const idCandidate = tag + ':has(> #' + cssEscape(responseInput.id) + ')';
+      if (queryCount(root, idCandidate) === 1) return idCandidate;
+    }
     return '';
   }
 
@@ -25231,7 +25425,12 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
       requiresCoordinateClick: coordinateClick,
       targetKind: turnstile.kind || (coordinateClick ? 'frame' : 'element'),
       actionHint: turnstile.detected ? 'coordinate-click' : (tagName === 'iframe' || tagName === 'frame' ? 'switch-frame' : 'element'),
-      actionReason: turnstile.reason || ''
+      actionReason: turnstile.reason || '',
+      ...(turnstile.detected ? {
+        locatorStrategy: 'dynamic-turnstile-host',
+        dynamicHost: true,
+        recomputeClickPoint: true
+      } : {})
     };
   }
 
@@ -25271,7 +25470,9 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     const framePath = framePathFor(doc);
     const shadowPath = shadowPathFor(el);
     const turnstileDetected = turnstileInfo(el).detected;
-    for (const selector of cssSelectorCandidates(el).slice(0, 6)) {
+    const stableTurnstileSelector = turnstileDetected ? turnstileHostSelector(el, root) : '';
+    const cssSelectors = uniqueValues([stableTurnstileSelector, ...cssSelectorCandidates(el)]).slice(0, 6);
+    for (const selector of cssSelectors) {
       const matches = cssMatches(selector, root);
       const score = selectorScore(selector, 'cssSelector', matches, el, root);
       candidates.push({
@@ -25332,6 +25533,56 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     }
   }
 
+  function turnstileHostForResponse(response) {
+    if (!response || response.nodeType !== 1) return null;
+    let node = response.parentElement;
+    let fallback = node;
+    for (let depth = 0; node && depth < 4; depth += 1) {
+      const tag = String(node.tagName || '').toLowerCase();
+      if (tag === 'form' || tag === 'body' || tag === 'html') break;
+      const rect = node.getBoundingClientRect ? node.getBoundingClientRect() : null;
+      if (rect && rect.width >= 120 && rect.height >= 36) return node;
+      fallback = fallback || node;
+      node = node.parentElement;
+    }
+    return fallback;
+  }
+
+  function appendTurnstileCaptureShields() {
+    if (selectorMode !== 'single' || String(selectorContext.purpose || '').trim() !== 'click-target') return;
+    try {
+      const responses = Array.from(document.querySelectorAll('input[name="cf-turnstile-response"], input[id$="_response"]'));
+      const seen = new Set();
+      for (const response of responses) {
+        const host = turnstileHostForResponse(response);
+        if (!host || seen.has(host)) continue;
+        seen.add(host);
+        const rect = host.getBoundingClientRect();
+        if (!rect || rect.width <= 0 || rect.height <= 0) continue;
+        const shield = document.createElement('div');
+        shield.className = '__lemon-rpa-iframe-shield __lemon-rpa-turnstile-shield';
+        shield.dataset.lemonRpaKind = 'cloudflare-turnstile-host';
+        shield.style.left = rect.left + 'px';
+        shield.style.top = rect.top + 'px';
+        shield.style.width = Math.max(rect.width, 1) + 'px';
+        shield.style.height = Math.max(rect.height, 1) + 'px';
+        shield.addEventListener('mouseover', () => {
+          if (!selectorPaused) moveOverlay(host);
+        }, true);
+        shield.addEventListener('pointerdown', (event) => {
+          if (selectorPaused || Number(event && event.button) !== 0) return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+          suppressFollowupActivation(elementOwnerDocument(host));
+          onClick(event, host);
+        }, true);
+        document.documentElement.appendChild(shield);
+        iframeCaptureShields.push(shield);
+      }
+    } catch (_) {}
+  }
+
   function refreshIframeCaptureShields() {
     clearIframeCaptureShields();
     try {
@@ -25359,6 +25610,7 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
         document.documentElement.appendChild(shield);
         iframeCaptureShields.push(shield);
       }
+      appendTurnstileCaptureShields();
     } catch (_) {}
   }
 
@@ -25554,6 +25806,8 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     const offset = frameOffsetFor(elementOwnerDocument(pickedElement));
     const candidates = selectorCandidates(pickedElement);
     const bestCandidate = candidates[0] || null;
+    const pickedTurnstileSelector = turnstileHostSelector(pickedElement, queryRootFor(pickedElement));
+    const pickedCSSSelector = pickedTurnstileSelector || cssSelector(pickedElement);
     const framePath = framePathFor(elementOwnerDocument(pickedElement));
     const shadowPath = shadowPathFor(pickedElement);
     const baseAction = bestCandidate ? bestCandidate.selectorAction : selectorActionFor(pickedElement, cssSelector(pickedElement), 'cssSelector', 1);
@@ -25562,8 +25816,8 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
       picked: true,
       tagName: pickedElement.tagName.toLowerCase(),
       text: textOf(pickedElement),
-      cssSelector: cssSelector(pickedElement),
-      xpath: xpath(pickedElement),
+      cssSelector: pickedCSSSelector,
+      xpath: pickedTurnstileSelector ? '' : xpath(pickedElement),
       attributes: attributesOf(pickedElement),
       frameUrl: window.location.href,
       pageUrl: window.location.href,

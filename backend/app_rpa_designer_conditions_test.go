@@ -2822,6 +2822,9 @@ func TestRpaElementSelectorTurnstileCoordinateClickSupport(t *testing.T) {
 		"source: 'selector-pointer'",
 		"iframeCaptureShields",
 		"refreshIframeCaptureShields",
+		"turnstileHostForResponse",
+		"appendTurnstileCaptureShields",
+		"__lemon-rpa-turnstile-shield",
 		"__lemon-rpa-iframe-shield",
 		"requiresCoordinateClick",
 		"cloudflare-turnstile-host",
@@ -2833,18 +2836,23 @@ func TestRpaElementSelectorTurnstileCoordinateClickSupport(t *testing.T) {
 			t.Fatalf("selector script missing Turnstile coordinate-click support %q", expected)
 		}
 	}
+	stableSelector := `tag + ':has(> input[name="cf-turnstile-response"])'`
+	dynamicSelector := `const idCandidate = tag + ':has(> #'`
+	if stableIndex, dynamicIndex := strings.Index(script, stableSelector), strings.Index(script, dynamicSelector); stableIndex < 0 || dynamicIndex < 0 || stableIndex > dynamicIndex {
+		t.Fatalf("Turnstile selector should prefer the stable response name before the dynamic widget id")
+	}
 
 	clickScript := rpaDesignerClickExpression(map[string]any{
 		"selector":       "div:has(> input[name=\"cf-turnstile-response\"])",
 		"findBy":         "cssSelector",
 		"selectorAction": map[string]any{"requiresCoordinateClick": true, "targetKind": "cloudflare-turnstile-host", "clickPoint": map[string]any{"x": 120, "y": 240}},
 	})
-	for _, expected := range []string{"coordinateClickRequired", "selectorPick", "isTurnstileTarget", "visibleTurnstileElement", "findTurnstileHost", "configuredTargetOffset", "targetOffsetX", "resolvedSelector", "cf-turnstile-response", "Math.min(Math.max(26, rect.width * 0.13), 46)", "turnstileHostResolved", "当前验证组件尚未出现或不可见", "cdp-coordinate-click"} {
+	for _, expected := range []string{"coordinateClickRequired", "selectorPick", "isTurnstileTarget", "visibleTurnstileElement", "findTurnstileHost", "configuredTargetOffset", "targetOffsetX", "resolvedSelector", "cf-turnstile-response", "Math.min(Math.max(26, rect.width * 0.13), 46)", "turnstileHostResolved", "turnstileLocatorStrategy", "dynamic-turnstile-host", "当前验证组件尚未出现或不可见", "cdp-coordinate-click"} {
 		if !strings.Contains(clickScript, expected) {
 			t.Fatalf("click script missing coordinate fallback %q", expected)
 		}
 	}
-	for _, expected := range []string{"visibleResponses", "input.value", "cf-turnstile-response", "challenges.cloudflare.com"} {
+	for _, expected := range []string{"visibleResponses", "pendingResponses", "hostForResponse", "input.value", "cf-turnstile-response", "challenges.cloudflare.com"} {
 		if !strings.Contains(rpaDesignerTurnstileHostReadyExpression, expected) {
 			t.Fatalf("turnstile host readiness expression missing current-widget check %q", expected)
 		}
@@ -2881,6 +2889,44 @@ func TestRpaElementSelectorClickTargetCapturesSubmitButtonOnPointerDown(t *testi
 	} {
 		if !strings.Contains(script, expected) {
 			t.Fatalf("selector click-target script missing %q", expected)
+		}
+	}
+}
+
+func TestRpaDesignerFormsSupportsCheckableControls(t *testing.T) {
+	formsScript := rpaDesignerFormsExpression(map[string]any{
+		"selector": "input[name=choice]",
+		"findBy":   "cssSelector",
+		"type":     "radio",
+		"selected": true,
+	})
+	for _, expected := range []string{
+		"function isCheckable(item)",
+		"menuitemcheckbox",
+		"function checkedState(item)",
+		"function setCheckedState(item, desired, configuredType)",
+		"item.click()",
+		"原生单选框不能取消整个分组",
+		"clickMethod: checkResult.clicked ? \"dom-click\" : \"none\"",
+		"dispatchInputEvents(item, desired)",
+		"[role='menuitemradio']",
+		"setFormValue(el, option.value)",
+	} {
+		if !strings.Contains(formsScript, expected) {
+			t.Fatalf("forms script missing checkable control support %q", expected)
+		}
+	}
+
+	selectorScript := rpaElementSelectorInjectionScript("form-controls", "")
+	for _, expected := range []string{
+		"menuitemcheckbox",
+		"menuitemradio",
+		"role === 'switch'",
+		"checked:",
+		"suggestedType",
+	} {
+		if !strings.Contains(selectorScript, expected) {
+			t.Fatalf("form selector script missing checkable metadata %q", expected)
 		}
 	}
 }

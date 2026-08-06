@@ -19,7 +19,6 @@ import {
   ArrowLeftRight,
   Bell,
   Blocks,
-  BookOpen,
   Braces,
   CheckCircle2,
   ChevronDown,
@@ -1002,6 +1001,7 @@ const defaultFormField: WorkflowNodeConfig = {
   valueVariableName: '',
   emailSessionKey: '',
   selected: true,
+  groupName: '',
   clearValue: true,
   splitValueAcrossElements: false,
   selectOptionBy: 'value',
@@ -6993,10 +6993,6 @@ function DesignerCanvas({
     })
   }
 
-  function openBlockDocs(template: BlockTemplate) {
-    window.open(template.docsUrl, '_blank', 'noopener,noreferrer')
-  }
-
   function deleteNode(nodeId: string) {
     onCanvasInteraction()
     onDefinitionChange(current => ({
@@ -7600,10 +7596,6 @@ function DesignerCanvas({
                             template.label,
                             template.type,
                             template.description,
-                            `Automa 分类: ${template.automaCategory}`,
-                            `Edit 组件: ${template.editComponent}`,
-                            `Runner Handler: ${template.runnerHandler}`,
-                            `文档: ${template.docsUrl}`,
                             '拖拽到画布可指定位置，点击可快速添加。',
                           ].join('\n')}
                         >
@@ -7629,13 +7621,7 @@ function DesignerCanvas({
                                 >
                                   <Pin className="h-3 w-3" />
                                 </BlockLibraryIconButton>
-                                <BlockLibraryIconButton title="打开 Automa 文档" onClick={() => openBlockDocs(template)}>
-                                  <BookOpen className="h-3 w-3" />
-                                </BlockLibraryIconButton>
                               </span>
-                            </span>
-                            <span className="mt-1 flex flex-wrap items-center gap-1">
-                              <span className="rounded bg-[var(--color-bg-secondary)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-muted)]">{template.editComponent}</span>
                             </span>
                           </span>
                         </div>
@@ -9821,6 +9807,7 @@ function FormControlListField({
               <div className="flex min-w-0 items-center gap-2">
                 <Badge variant="info">控件 {index + 1}</Badge>
                 <span className="truncate text-sm font-semibold text-[var(--color-text-primary)]" title={configToText(row.label)}>{configToText(row.label) || '未命名控件'}</span>
+                {type === 'radio' && configToText(row.groupName) ? <Badge size="sm" variant="default">单选组：{configToText(row.groupName)}</Badge> : null}
               </div>
               <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => deleteRow(index)} title="删除此控件">
                 <Trash2 className="h-3.5 w-3.5" />
@@ -9853,8 +9840,14 @@ function FormControlListField({
             </div>
             {type === 'checkbox' || type === 'radio' ? (
               <div className="mt-3 grid items-end gap-3 md:grid-cols-2">
-                <FormItem label="目标状态">
-                  <Select value={configToBool(row.selected) ? 'true' : 'false'} onChange={event => updateRow(index, 'selected', event.target.value === 'true')} options={booleanOptions} />
+                <FormItem label={type === 'radio' ? '目标状态（单选组）' : '目标状态'} hint={type === 'radio' ? '单选框只能选择同组中的一个；“保持当前”不会取消整个单选组。' : '多个复选框可以分别设置为选中或取消选中。'}>
+                  <Select value={configToBool(row.selected) ? 'true' : 'false'} onChange={event => updateRow(index, 'selected', event.target.value === 'true')} options={type === 'radio' ? [
+                    { value: 'true', label: '选择此项' },
+                    { value: 'false', label: '保持当前选择' },
+                  ] : [
+                    { value: 'true', label: '选中' },
+                    { value: 'false', label: '取消选中' },
+                  ]} />
                 </FormItem>
                 <FormItem label="读取当前状态">
                   <Select value={configToBool(row.getValue) ? 'true' : 'false'} onChange={event => updateRow(index, 'getValue', event.target.value === 'true')} options={booleanOptions} />
@@ -17547,10 +17540,11 @@ function ElementSelectorPanel({
       return
     }
     const coordinateClick = selectorResultRequiresCoordinateClick(currentResult)
+    const turnstileSelector = coordinateClick ? selectorTurnstileStableSelector(currentResult) : ''
     const proxyCandidate = coordinateClick ? null : selectorRecommendedClickableCandidate(currentResult)
     const proxySelector = stringFromUnknown(proxyCandidate?.selector)
-    const selectorValue = proxySelector || currentResult.cssSelector || currentResult.xpath
-    const kind: SelectorValueKind = proxySelector ? selectorCandidateKind(stringFromUnknown(proxyCandidate?.findBy) || 'cssSelector') : (currentResult.cssSelector ? 'cssSelector' : 'xpath')
+    const selectorValue = turnstileSelector || proxySelector || currentResult.cssSelector || currentResult.xpath
+    const kind: SelectorValueKind = turnstileSelector || proxySelector ? 'cssSelector' : (currentResult.cssSelector ? 'cssSelector' : 'xpath')
     const currentClickMode = configToText(selectedNode.config.clickMode || 'single').toLowerCase()
     applyClickSelectorPatch(
       {
@@ -17564,6 +17558,7 @@ function ElementSelectorPanel({
       currentResult,
       currentClickMode === 'long-press'
         ? '已写入持续按压目标，保留持续按压模式'
+        : turnstileSelector ? '已回填 Cloudflare 验证组件；运行时会重新定位当前验证框和点击位置'
         : proxySelector && numberFromUnknown(proxyCandidate?.distance, 0) > 0 ? '已识别父级点击代理，并写入单个点击选择器' : '已写入点击元素的单个点击选择器',
     )
   }
@@ -17636,14 +17631,15 @@ function ElementSelectorPanel({
     const currentResult = await readLatestSelectorResult('请先使用“开始拾取”选择一个点击元素')
     if (!currentResult) return
     const coordinateClick = selectorResultRequiresCoordinateClick(currentResult)
+    const turnstileSelector = coordinateClick ? selectorTurnstileStableSelector(currentResult) : ''
     const proxyCandidate = coordinateClick ? null : selectorRecommendedClickableCandidate(currentResult)
     const proxySelector = stringFromUnknown(proxyCandidate?.selector)
-    const selectorValue = overrideSelector || proxySelector || currentResult.cssSelector || currentResult.xpath
+    const selectorValue = overrideSelector || turnstileSelector || proxySelector || currentResult.cssSelector || currentResult.xpath
     if (!selectorValue) {
       toast.warning('当前拾取结果没有可回填的选择器')
       return
     }
-    const kind = overrideKind || (proxySelector ? selectorCandidateKind(stringFromUnknown(proxyCandidate?.findBy) || 'cssSelector') : (currentResult.cssSelector ? 'cssSelector' : 'xpath'))
+    const kind = overrideKind || (turnstileSelector || proxySelector ? 'cssSelector' : (currentResult.cssSelector ? 'cssSelector' : 'xpath'))
     const existing = configArray<unknown>(selectedNode.config.multiClicks).map(item => isPlainObject(item) ? { ...defaultMultiClickStep, ...item } : { ...defaultMultiClickStep })
     const stepIndex = existing.length + 1
     updateMultiClickSteps([...existing, {
@@ -17652,7 +17648,7 @@ function ElementSelectorPanel({
       label: `点击步骤 ${stepIndex}`,
       selector: selectorValue,
       findBy: kind,
-      selectorAction: coordinateClick ? currentResult : undefined,
+      selectorAction: coordinateClick ? cloneConfig(currentResult.selectorAction || {}) : undefined,
     }])
     toast.success(`已添加多元素点击步骤 ${stepIndex}，可继续“开始拾取”添加下一个元素`)
   }
@@ -17724,6 +17720,7 @@ function ElementSelectorPanel({
       value: stringFromUnknown(node.config.value),
       valueVariableName: stringFromUnknown(node.config.valueVariableName),
       emailSessionKey: stringFromUnknown(node.config.emailSessionKey),
+      groupName: stringFromUnknown(node.config.groupName),
       selected: node.config.selected === undefined ? true : configToBool(node.config.selected),
       clearValue: node.config.clearValue === undefined ? true : configToBool(node.config.clearValue),
       splitValueAcrossElements: configToBool(node.config.splitValueAcrossElements),
@@ -17762,6 +17759,7 @@ function ElementSelectorPanel({
       selector,
       findBy: selectorCandidateKind(stringFromUnknown(control.findBy) || 'cssSelector'),
       type,
+      groupName: stringFromUnknown(control.name),
       formPreview: cloneConfig(control),
       value: type === 'select' ? stringFromUnknown(selectedOption?.value || selectedOption?.text) : (typeof currentValue === 'string' ? currentValue : ''),
       selected: type === 'checkbox' || type === 'radio' ? configToBool(control.checked) : true,
@@ -19602,7 +19600,7 @@ function SelectorClickElementPanel({
               {clickMode === 'multi-clicks' ? '开始拾取' : clickMode === 'long-press' ? '持续按压拾取' : '单个点击拾取'}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => void (clickMode === 'multi-clicks' ? onUsePickedAsMultiClick() : onUsePickedAsSingle())} disabled={busy || !canPickSingle}>
-              {clickMode === 'multi-clicks' ? '回填为下一步' : clickMode === 'long-press' ? '回填持续按压目标' : '回填当前拾取'}
+              {clickMode === 'multi-clicks' ? '回填为下一步' : clickMode === 'long-press' ? '回填持续按压目标' : coordinateClick ? '回填验证组件' : '回填当前拾取'}
             </Button>
           </div>
         </div>
@@ -19690,7 +19688,7 @@ function SelectorClickElementPanel({
       <div className="mt-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
         {result ? (
           coordinateClick
-            ? '已识别为需要坐标点击的验证组件（可能位于跨域 iframe 或 closed Shadow DOM）。回填后将使用浏览器鼠标事件点击保存的坐标，不会把目标降级为 body；验证码挑战仍由页面和用户完成。'
+            ? '已识别为需要坐标点击的验证组件（可能位于跨域 iframe 或 closed Shadow DOM）。回填后每次运行都会重新查找当前验证框并按当前尺寸计算点击位置，不会保存易变化的内部 iframe；验证码挑战仍由页面和用户完成。'
             : proxyDistance > 0
             ? `当前拾取元素本身不一定可点击，已识别父级点击代理：${proxyReason || '可点击元素'}${proxyText ? ` · ${proxyText.slice(0, 48)}` : ''}。回填时会优先使用该代理。`
             : pickedLooksClickable ? '当前拾取结果看起来是可点击元素，可回填为单个点击或列表点击目标。' : '当前拾取结果不是标准 a/button/role=button；如果页面用 div 绑定点击事件也可以回填，但建议试运行确认。'
@@ -19898,6 +19896,7 @@ function SelectorFormsPanel({
             <div>
               <div className="text-sm font-semibold text-[var(--color-text-primary)]">已识别表单控件</div>
               <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">列表拾取会自动识别输入框、下拉框、复选框和单选框；可逐行选择，也可一键全选后回填。</div>
+              <div className="mt-1 text-xs text-[var(--color-text-muted)]">复选框/开关支持同时选择多个；单选框按 name 分组，同组运行时以最后一个“选择此项”的控件为准。</div>
             </div>
             <div className="flex items-center gap-2">
               <Button size="sm" variant="ghost" onClick={() => setSelectedControlKeys([])} disabled={selectedControlKeys.length === 0}>清空选择</Button>
@@ -19912,14 +19911,17 @@ function SelectorFormsPanel({
           <div className="mt-3 grid gap-2 lg:grid-cols-2">
             {detectedControls.map((control, index) => {
               const key = selectorFormControlKey(control, index)
-              const checked = selectedControlKeys.includes(key)
+              const selectedByUser = selectedControlKeys.includes(key)
               const meta = recordFromUnknown(control)
               const type = selectorFormControlTypeFromConfig(meta.suggestedType || meta.controlType || meta.type)
               const label = firstNonEmptyText(meta.labelText, meta.name, meta.placeholder, meta.text, `控件 ${index + 1}`)
+              const isCheckable = type === 'checkbox' || type === 'radio'
+              const currentChecked = configToBool(meta.checked)
+              const groupName = type === 'radio' ? stringFromUnknown(meta.name) : ''
               return (
-                <button key={key} type="button" className={["flex items-start gap-2 rounded-md border p-2 text-left transition-colors", checked ? 'border-[var(--color-accent)] bg-[var(--color-bg-surface)]' : 'border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] opacity-60'].join(' ')} onClick={() => setSelectedControlKeys(current => current.includes(key) ? current.filter(item => item !== key) : [...current, key])}>
-                  <span className={["mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border", checked ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-accent-foreground)]' : 'border-[var(--color-border-default)]'].join(' ')}>
-                    {checked ? <CheckCircle2 className="h-3 w-3" /> : null}
+                <button key={key} type="button" aria-pressed={selectedByUser} className={["flex items-start gap-2 rounded-md border p-2 text-left transition-colors", selectedByUser ? 'border-[var(--color-accent)] bg-[var(--color-bg-surface)]' : 'border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] opacity-60'].join(' ')} onClick={() => setSelectedControlKeys(current => current.includes(key) ? current.filter(item => item !== key) : [...current, key])}>
+                  <span className={["mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border", selectedByUser ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-accent-foreground)]' : 'border-[var(--color-border-default)]'].join(' ')}>
+                    {selectedByUser ? <CheckCircle2 className="h-3 w-3" /> : null}
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="flex flex-wrap items-center gap-1.5">
@@ -19928,6 +19930,7 @@ function SelectorFormsPanel({
                     </span>
                     <code className="mt-1 block truncate text-[11px] text-[var(--color-text-muted)]" title={stringFromUnknown(meta.selector)}>{stringFromUnknown(meta.selector) || '-'}</code>
                     <span className="mt-1 block truncate text-[11px] text-[var(--color-text-muted)]">当前值：{String(meta.currentValue ?? meta.text ?? '-')}</span>
+                    {isCheckable ? <span className="mt-1 block text-[11px] text-[var(--color-text-muted)]">当前状态：{currentChecked ? '已选中' : '未选中'}{groupName ? ` · 单选组：${groupName}` : ''}</span> : null}
                   </span>
                 </button>
               )
@@ -20001,11 +20004,14 @@ function SelectorFormsPanel({
               回填后会启用“获取表单值”，默认写入数据列。当前预览值：{String(currentValue === '' ? '空' : currentValue)}
             </div>
           ) : formType === 'checkbox' || formType === 'radio' ? (
-            <FormItem label="目标状态">
+            <FormItem label={formType === 'radio' ? '目标状态（单选组）' : '目标状态'} hint={formType === 'radio' ? '选择此项会触发真实点击；保持当前不会尝试取消原生单选组。' : '运行时会触发真实点击，并同步 input/change 事件。'}>
               <Select
                 value={selected ? 'true' : 'false'}
                 onChange={event => setSelected(event.target.value === 'true')}
-                options={[
+                options={formType === 'radio' ? [
+                  { value: 'true', label: '选择此项' },
+                  { value: 'false', label: '保持当前选择' },
+                ] : [
                   { value: 'true', label: '选中' },
                   { value: 'false', label: '取消选中' },
                 ]}
@@ -22529,7 +22535,7 @@ function SelectorPathPanel({
 
 function SelectorActionPanel({ action }: { action: Record<string, unknown> }) {
   const entries = Object.entries(action || {})
-    .filter(([key]) => ['findBy', 'recommendedSelector', 'needsFrameSwitch', 'needsShadowPierce', 'requiresCoordinateClick', 'targetKind', 'actionHint', 'actionReason', 'stabilityScore'].includes(key))
+    .filter(([key]) => ['findBy', 'recommendedSelector', 'needsFrameSwitch', 'needsShadowPierce', 'requiresCoordinateClick', 'targetKind', 'actionHint', 'actionReason', 'stabilityScore', 'locatorStrategy', 'dynamicHost', 'recomputeClickPoint', 'hostSelector'].includes(key))
     .map(([key, value]) => [selectorActionKeyText(key), String(value ?? '')] as [string, string])
 
   return (
@@ -23738,8 +23744,8 @@ function selectorFormControlType(result: ProtoRpaElementSelectorResult | null, f
   const inputType = selectorFormMetaText(meta, 'inputType').toLowerCase()
   const role = selectorFormMetaText(meta, 'role').toLowerCase()
   if (tagName === 'select' || role === 'combobox') return 'select'
-  if (inputType === 'checkbox' || role === 'checkbox') return 'checkbox'
-  if (inputType === 'radio' || role === 'radio') return 'radio'
+  if (inputType === 'checkbox' || role === 'checkbox' || role === 'switch' || role === 'menuitemcheckbox') return 'checkbox'
+  if (inputType === 'radio' || role === 'radio' || role === 'menuitemradio') return 'radio'
   if (tagName === 'textarea' || tagName === 'input' || configToBool(meta.contentEditable)) return 'text-field'
   return fallback
 }
@@ -24535,8 +24541,29 @@ function selectorResultRequiresCoordinateClick(result: ProtoRpaElementSelectorRe
   if (!result) return false
   const action = recordFromUnknown(result.selectorAction)
   return configToBool(action.requiresCoordinateClick)
+    || configToBool(action.dynamicHost)
     || stringFromUnknown(action.actionHint).toLowerCase() === 'coordinate-click'
     || stringFromUnknown(action.targetKind).toLowerCase().startsWith('cloudflare-turnstile')
+}
+
+function selectorTurnstileStableSelector(result: ProtoRpaElementSelectorResult | null | undefined): string {
+  if (!result) return ''
+  const action = recordFromUnknown(result.selectorAction)
+  const targetKind = stringFromUnknown(action.targetKind).toLowerCase()
+  const signal = [
+    targetKind,
+    stringFromUnknown(action.locatorStrategy),
+    stringFromUnknown(action.hostSelector),
+    stringFromUnknown(action.recommendedSelector),
+    stringFromUnknown(result.cssSelector),
+    stringFromUnknown(result.frameUrl),
+  ].join(' ').toLowerCase()
+  if (!targetKind.startsWith('cloudflare-turnstile') && !configToBool(action.dynamicHost) && !signal.includes('turnstile') && !signal.includes('challenges.cloudflare.com') && !signal.includes('cf-chl-widget')) return ''
+  const hostSelector = stringFromUnknown(action.hostSelector)
+  if (hostSelector && /cf-turnstile-response|data-sitekey|turnstile/i.test(hostSelector) && !/cf-chl-widget-[a-z0-9_-]+/i.test(hostSelector)) return hostSelector
+  const recommended = stringFromUnknown(action.recommendedSelector)
+  if (recommended && /cf-turnstile-response|data-sitekey|turnstile/i.test(recommended) && !/cf-chl-widget-[a-z0-9_-]+/i.test(recommended)) return recommended
+  return 'div:has(> input[name="cf-turnstile-response"])'
 }
 
 function selectorResultLooksClickable(result: ProtoRpaElementSelectorResult): boolean {
@@ -28052,6 +28079,10 @@ function selectorActionKeyText(key: string): string {
     actionHint: '动作提示',
     actionReason: '动作说明',
     stabilityScore: '稳定性分数',
+    locatorStrategy: '定位策略',
+    dynamicHost: '动态宿主',
+    recomputeClickPoint: '运行时重算坐标',
+    hostSelector: '宿主选择器',
   }
   return labels[key] || key
 }
