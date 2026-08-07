@@ -210,23 +210,27 @@ func (m *ClashBridgeManager) ensureBridge(proxyConfig string, proxies []config.B
 		cmd := exec.Command(binaryPath, "-f", cfgPath, "-d", filepath.Dir(cfgPath))
 		hideWindow(cmd)
 		cmd.Dir = filepath.Dir(cfgPath)
-		stderrPath := filepath.Join(filepath.Dir(cfgPath), "mihomo-stderr.log")
-		stderrFile, _ := os.Create(stderrPath)
-		if stderrFile != nil {
-			cmd.Stderr = stderrFile
+		outputPath := filepath.Join(filepath.Dir(cfgPath), "mihomo-stderr.log")
+		outputFile, _ := os.Create(outputPath)
+		if outputFile != nil {
+			// Mihomo writes startup and configuration diagnostics to stdout on
+			// several platforms. Capture both streams so a failed bridge never
+			// leaves an empty diagnostic file.
+			cmd.Stdout = outputFile
+			cmd.Stderr = outputFile
 		}
 
 		if err := reservation.Close(); err != nil {
-			if stderrFile != nil {
-				stderrFile.Close()
+			if outputFile != nil {
+				outputFile.Close()
 			}
 			log.Error("mihomo 端口释放失败", logger.F("error", err), logger.F("port", port), logger.F("attempt", attempt))
 			lastErr = err
 			continue
 		}
 		if err := cmd.Start(); err != nil {
-			if stderrFile != nil {
-				stderrFile.Close()
+			if outputFile != nil {
+				outputFile.Close()
 			}
 			log.Error("mihomo 启动失败", logger.F("error", err), logger.F("attempt", attempt))
 			lastErr = err
@@ -243,24 +247,24 @@ func (m *ClashBridgeManager) ensureBridge(proxyConfig string, proxies []config.B
 		}
 		log.Info("mihomo 启动", logger.F("key", shortNodeKey(key)), logger.F("pid", bridge.Pid), logger.F("port", bridge.Port), logger.F("attempt", attempt))
 		if err := waitPortReadyForProcess("127.0.0.1", port, cmd, 10*time.Second); err != nil {
-			if stderrFile != nil {
-				stderrFile.Close()
-			}
-			if content, readErr := os.ReadFile(stderrPath); readErr == nil && len(content) > 0 {
-				log.Error("mihomo stderr", logger.F("output", string(content)))
-			}
 			bridge.Stopping = true
 			m.stopBridgeProcess(bridge)
 			bridge.Running = false
 			bridge.Pid = 0
 			bridge.LastError = err.Error()
+			if outputFile != nil {
+				outputFile.Close()
+			}
+			if content, readErr := os.ReadFile(outputPath); readErr == nil && len(content) > 0 {
+				log.Error("mihomo stderr", logger.F("output", string(content)))
+			}
 			log.Error("mihomo 端口不可用，重试", logger.F("key", shortNodeKey(key)), logger.F("error", err), logger.F("port", port), logger.F("attempt", attempt))
 			lastErr = err
 			time.Sleep(200 * time.Millisecond)
 			continue
 		}
-		if stderrFile != nil {
-			stderrFile.Close()
+		if outputFile != nil {
+			outputFile.Close()
 		}
 
 		if socksURL, reused := m.registerBridge(key, bridge, pin); reused {
@@ -620,14 +624,15 @@ func buildClashBridgeConfig(src string, frontUpstream string, port int, dnsServe
 
 	groupName := "TRACE-SELECT"
 	cfg := map[string]interface{}{
-		"mixed-port":     port,
-		"allow-lan":      false,
-		"bind-address":   "127.0.0.1",
-		"mode":           "rule",
-		"log-level":      "info",
-		"unified-delay":  true,
-		"tcp-concurrent": true,
-		"ipv6":           true,
+		"mixed-port":      port,
+		"allow-lan":       false,
+		"bind-address":    "127.0.0.1",
+		"mode":            "rule",
+		"log-level":       "info",
+		"unified-delay":   true,
+		"tcp-concurrent":  true,
+		"ipv6":            true,
+		"geo-auto-update": false,
 		"profile": map[string]interface{}{
 			"store-selected": false,
 			"store-fake-ip":  false,
@@ -646,10 +651,10 @@ func buildClashBridgeConfig(src string, frontUpstream string, port int, dnsServe
 	}
 
 	if dns := parseClashDNSConfig(dnsServers); dns != nil {
-		cfg["dns"] = dns
+		cfg["dns"] = sanitizeClashBridgeDNSConfig(dns)
 	} else if root != nil {
 		if dnsRaw, ok := root["dns"]; ok && dnsRaw != nil {
-			cfg["dns"] = normalizeClashYAMLValue(dnsRaw)
+			cfg["dns"] = sanitizeClashBridgeDNSConfig(dnsRaw)
 		}
 	}
 
@@ -749,6 +754,62 @@ func parseClashDNSConfig(raw string) interface{} {
 		return m
 	}
 	return nil
+}
+
+// sanitizeClashBridgeDNSConfig keeps the imported DNS endpoints but removes
+// geodata-backed matching that is unnecessary for a one-node bridge. Without
+// this, every per-node Mihomo home directory downloads its own geoip.metadb
+// before opening the local port, making healthy nodes fail the 10-second
+// startup check in bulk probes.
+func sanitizeClashBridgeDNSConfig(input interface{}) interface{} {
+	normalized := normalizeClashYAMLValue(input)
+	dns := toStringMap(normalized)
+	if dns == nil {
+		return normalized
+	}
+
+	if fallback, ok := dns["fallback"].([]interface{}); ok && len(fallback) > 0 {
+		filter := toStringMap(dns["fallback-filter"])
+		if filter == nil {
+			filter = make(map[string]interface{})
+		}
+		filter["geoip"] = false
+		delete(filter, "geoip-code")
+		delete(filter, "geosite")
+		dns["fallback-filter"] = filter
+	}
+
+	for _, key := range []string{"nameserver-policy", "proxy-server-nameserver-policy"} {
+		policy := toStringMap(dns[key])
+		if policy == nil {
+			continue
+		}
+		for matcher := range policy {
+			lower := strings.ToLower(strings.TrimSpace(matcher))
+			if strings.Contains(lower, "geosite:") || strings.Contains(lower, "geoip:") || strings.Contains(lower, "rule-set:") {
+				delete(policy, matcher)
+			}
+		}
+		if len(policy) == 0 {
+			delete(dns, key)
+		} else {
+			dns[key] = policy
+		}
+	}
+
+	if filters, ok := dns["fake-ip-filter"].([]interface{}); ok {
+		filtered := make([]interface{}, 0, len(filters))
+		for _, item := range filters {
+			lower := strings.ToLower(strings.TrimSpace(fmt.Sprint(item)))
+			if strings.HasPrefix(lower, "geosite:") || strings.HasPrefix(lower, "geoip:") || strings.HasPrefix(lower, "rule-set:") {
+				continue
+			}
+			filtered = append(filtered, item)
+		}
+		dns["fake-ip-filter"] = filtered
+	}
+
+	return dns
 }
 
 func normalizeClashYAMLValue(input interface{}) interface{} {
