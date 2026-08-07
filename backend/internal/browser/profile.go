@@ -96,6 +96,7 @@ func (m *Manager) loadProfiles() {
 			AutoProxySwitchIntervalM:     item.AutoProxySwitchIntervalM,
 			AutoProxySwitchRotateByGroup: item.AutoProxySwitchRotateByGroup,
 			AutoProxySwitchLastProxyId:   item.AutoProxySwitchLastProxyId,
+			AutoProxySwitchUsedProxyIds:  append([]string{}, item.AutoProxySwitchUsedProxyIds...),
 			LaunchArgs:                   launchArgs,
 			Tags:                         append([]string{}, item.Tags...),
 			Keywords:                     append([]string{}, item.Keywords...),
@@ -148,6 +149,7 @@ func (m *Manager) SaveProfiles() error {
 			AutoProxySwitchIntervalM:     profile.AutoProxySwitchIntervalM,
 			AutoProxySwitchRotateByGroup: profile.AutoProxySwitchRotateByGroup,
 			AutoProxySwitchLastProxyId:   profile.AutoProxySwitchLastProxyId,
+			AutoProxySwitchUsedProxyIds:  append([]string{}, profile.AutoProxySwitchUsedProxyIds...),
 			LaunchArgs:                   append([]string{}, profile.LaunchArgs...),
 			Tags:                         append([]string{}, profile.Tags...),
 			Keywords:                     append([]string{}, profile.Keywords...),
@@ -360,24 +362,36 @@ func (m *Manager) Update(profileId string, input ProfileInput) (*Profile, error)
 	profile.UserDataDir = input.UserDataDir
 	profile.CoreId = normalizeProfileCoreID(input.CoreId)
 	profile.FingerprintArgs = fingerprintArgs
+	previousAutoSwitchEnabled := profile.AutoProxySwitchEnabled
+	previousAutoSwitchGroupName := strings.TrimSpace(profile.AutoProxySwitchGroupName)
+	previousAutoSwitchMode := normalizeAutoProxySwitchMode(profile.AutoProxySwitchMode)
+	previousAutoSwitchRotateByGroup := profile.AutoProxySwitchRotateByGroup
 	profile.AutoProxySwitchEnabled = input.AutoProxySwitchEnabled
 	profile.ProxyRouteID = strings.TrimSpace(input.ProxyRouteID)
 	profile.AutoProxySwitchGroupName = strings.TrimSpace(input.AutoProxySwitchGroupName)
 	profile.AutoProxySwitchMode = normalizeAutoProxySwitchMode(input.AutoProxySwitchMode)
 	profile.AutoProxySwitchIntervalM = normalizeAutoProxySwitchInterval(input.AutoProxySwitchIntervalM)
 	profile.AutoProxySwitchRotateByGroup = input.AutoProxySwitchRotateByGroup && profile.AutoProxySwitchGroupName == ""
+	if previousAutoSwitchEnabled != profile.AutoProxySwitchEnabled ||
+		previousAutoSwitchGroupName != profile.AutoProxySwitchGroupName ||
+		previousAutoSwitchMode != profile.AutoProxySwitchMode ||
+		previousAutoSwitchRotateByGroup != profile.AutoProxySwitchRotateByGroup {
+		profile.AutoProxySwitchUsedProxyIds = nil
+	}
 	if profile.ProxyRouteID != "" {
 		profile.ProxyId = ""
 		profile.ProxyConfig = ""
 		profile.AutoProxySwitchEnabled = false
 		profile.AutoProxySwitchGroupName = ""
 		profile.AutoProxySwitchLastProxyId = ""
+		profile.AutoProxySwitchUsedProxyIds = nil
 		_ = ClearProfileProxyBinding(profile)
 	} else if profile.AutoProxySwitchEnabled {
 		profile.ProxyId = ""
 		profile.ProxyConfig = ""
 		_ = ClearProfileProxyBinding(profile)
 	} else {
+		profile.AutoProxySwitchUsedProxyIds = nil
 		profile.ProxyId = strings.TrimSpace(input.ProxyId)
 		if profile.ProxyId != "" {
 			if proxyItem, ok := m.GetProxyByID(profile.ProxyId); ok {
@@ -525,6 +539,7 @@ func (m *Manager) Copy(profileId string, newName string) (*Profile, error) {
 		AutoProxySwitchIntervalM:     src.AutoProxySwitchIntervalM,
 		AutoProxySwitchRotateByGroup: src.AutoProxySwitchRotateByGroup,
 		AutoProxySwitchLastProxyId:   src.AutoProxySwitchLastProxyId,
+		AutoProxySwitchUsedProxyIds:  nil,
 		LaunchArgs:                   copyNormalizedLaunchArgs(src.LaunchArgs),
 		Tags:                         append([]string{}, src.Tags...),
 		Keywords:                     append([]string{}, src.Keywords...),

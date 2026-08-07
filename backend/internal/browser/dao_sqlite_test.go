@@ -4,6 +4,7 @@ import (
 	"ant-chrome/backend/internal/config"
 	"ant-chrome/backend/internal/database"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -23,6 +24,32 @@ func newSQLiteBrowserTestDB(t *testing.T) *database.DB {
 		_ = db.Close()
 	})
 	return db
+}
+
+func TestSQLiteProfileDAOPersistsProxyRotationCycle(t *testing.T) {
+	db := newSQLiteBrowserTestDB(t)
+	dao := NewSQLiteProfileDAO(db.GetConn())
+	want := &Profile{
+		ProfileId:                    "profile-rotation-cycle",
+		ProfileName:                  "Rotation Cycle",
+		AutoProxySwitchEnabled:       true,
+		AutoProxySwitchMode:          "manual",
+		AutoProxySwitchLastProxyId:   "p3",
+		AutoProxySwitchUsedProxyIds:  []string{"p1", "p2", "p3"},
+		AutoProxySwitchIntervalM:     5,
+		AutoProxySwitchGroupName:     "",
+		AutoProxySwitchRotateByGroup: true,
+	}
+	if err := dao.Upsert(want); err != nil {
+		t.Fatalf("保存代理轮换周期失败: %v", err)
+	}
+	got, err := dao.GetById(want.ProfileId)
+	if err != nil {
+		t.Fatalf("读取代理轮换周期失败: %v", err)
+	}
+	if got.AutoProxySwitchLastProxyId != "p3" || !reflect.DeepEqual(got.AutoProxySwitchUsedProxyIds, want.AutoProxySwitchUsedProxyIds) {
+		t.Fatalf("代理轮换周期未完整持久化: got=%#v want=%#v", got.AutoProxySwitchUsedProxyIds, want.AutoProxySwitchUsedProxyIds)
+	}
 }
 
 func TestSQLiteProxyRouteDAOChainRoundTrip(t *testing.T) {

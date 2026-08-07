@@ -36,17 +36,18 @@ type switchingProxyBridge struct {
 	server   *http.Server
 	listener net.Listener
 
-	mu          sync.RWMutex
-	switchMu    sync.Mutex
-	current     config.BrowserProxy
-	hasCurrent  bool
-	generation  uint64
-	recent      []string
-	stopped     chan struct{}
-	stopOnce    sync.Once
-	rng         *rand.Rand
-	activeMu    sync.Mutex
-	activeConns map[net.Conn]uint64
+	mu           sync.RWMutex
+	switchMu     sync.Mutex
+	current      config.BrowserProxy
+	hasCurrent   bool
+	generation   uint64
+	recent       []string
+	usedProxyIDs []string
+	stopped      chan struct{}
+	stopOnce     sync.Once
+	rng          *rand.Rand
+	activeMu     sync.Mutex
+	activeConns  map[net.Conn]uint64
 }
 
 func newSwitchingProxyBridge(app *App, profile *BrowserProfile) *switchingProxyBridge {
@@ -65,6 +66,7 @@ func newSwitchingProxyBridge(app *App, profile *BrowserProfile) *switchingProxyB
 		interval:      time.Duration(intervalM) * time.Minute,
 		rotateByGroup: profile.AutoProxySwitchRotateByGroup && strings.TrimSpace(profile.AutoProxySwitchGroupName) == "",
 		lastProxyID:   strings.TrimSpace(profile.AutoProxySwitchLastProxyId),
+		usedProxyIDs:  normalizeProxyRotationIDs(profile.AutoProxySwitchUsedProxyIds),
 		controlToken:  newSwitchProxyControlToken(),
 		stopped:       make(chan struct{}),
 		rng:           rand.New(rand.NewSource(time.Now().UnixNano())),
@@ -130,11 +132,14 @@ func (b *switchingProxyBridge) switchNow() error {
 	b.switchMu.Lock()
 	defer b.switchMu.Unlock()
 
-	next, currentID, currentConfig, ok := b.pickSwitchProxyCandidate(candidates)
+	next, currentID, currentConfig, cycleUsedProxyIDs, ok := b.pickSwitchProxyCandidate(candidates)
 	if !ok {
+		if strings.TrimSpace(currentID) != "" {
+			return fmt.Errorf("代理池没有可切换到的其他节点：每次启动或切换都必须与上次节点不同")
+		}
 		return fmt.Errorf("代理池分组 %q 没有可用代理", b.groupName)
 	}
-	next = b.ensureSwitchProxyReady(next, candidates)
+	next = b.ensureSwitchProxyReady(next, candidates, currentID, cycleUsedProxyIDs)
 
 	b.mu.Lock()
 	if !b.hasCurrent && b.lastProxyID != "" && currentID == "" {
@@ -147,6 +152,10 @@ func (b *switchingProxyBridge) switchNow() error {
 	b.current = next
 	b.hasCurrent = true
 	b.lastProxyID = next.ProxyId
+	if b.mode == proxySwitchModeManual {
+		b.usedProxyIDs = appendProxyRotationID(cycleUsedProxyIDs, next.ProxyId)
+	}
+	persistedUsedProxyIDs := append([]string{}, b.usedProxyIDs...)
 	changed := currentID != "" && (currentID != next.ProxyId || strings.TrimSpace(currentConfig) != strings.TrimSpace(next.ProxyConfig))
 	shouldSync := next.ProxyId != "" && (currentID == "" || currentID != next.ProxyId || strings.TrimSpace(currentConfig) != strings.TrimSpace(next.ProxyConfig))
 	closeBeforeGeneration := b.generation
@@ -175,19 +184,20 @@ func (b *switchingProxyBridge) switchNow() error {
 		logger.F("proxy_name", next.ProxyName),
 		logger.F("group", b.groupName),
 		logger.F("mode", b.mode),
+		logger.F("cycle_used_count", len(persistedUsedProxyIDs)),
 	)
 	if changed {
 		b.closeConnectionsBefore("代理出口切换", closeBeforeGeneration)
 	}
 	if shouldSync {
-		b.syncCurrentProxyToProfile(next.ProxyId)
+		b.syncCurrentProxyToProfile(next.ProxyId, persistedUsedProxyIDs)
 	}
 	return nil
 }
 
-func (b *switchingProxyBridge) pickSwitchProxyCandidate(candidates []config.BrowserProxy) (config.BrowserProxy, string, string, bool) {
+func (b *switchingProxyBridge) pickSwitchProxyCandidate(candidates []config.BrowserProxy) (config.BrowserProxy, string, string, []string, bool) {
 	if b == nil || len(candidates) == 0 {
-		return config.BrowserProxy{}, "", "", false
+		return config.BrowserProxy{}, "", "", nil, false
 	}
 
 	b.mu.RLock()
@@ -195,6 +205,7 @@ func (b *switchingProxyBridge) pickSwitchProxyCandidate(candidates []config.Brow
 	current := b.current
 	lastProxyID := b.lastProxyID
 	recentItems := append([]string{}, b.recent...)
+	usedProxyIDs := append([]string{}, b.usedProxyIDs...)
 	b.mu.RUnlock()
 
 	currentID := ""
@@ -213,17 +224,44 @@ func (b *switchingProxyBridge) pickSwitchProxyCandidate(candidates []config.Brow
 				currentConfig = item.ProxyConfig
 				currentForSelection = item
 				hasCurrentForSelection = true
-				if !b.rotateByGroup && !isBrowserProxyKnownFailed(BrowserProxy(item)) {
-					return item, currentID, currentConfig, true
+				if b.mode != proxySwitchModeManual && !b.rotateByGroup && !isBrowserProxyKnownFailed(BrowserProxy(item)) {
+					return item, currentID, currentConfig, usedProxyIDs, true
 				}
 				break
 			}
 		}
 	}
-	if b.rotateByGroup && b.groupName == "" {
-		candidates = b.pickNextGroupCandidates(candidates, strings.TrimSpace(currentForSelection.GroupName))
+	if b.mode == proxySwitchModeManual {
+		var ok bool
+		candidates, usedProxyIDs, ok = unusedManualCycleCandidates(candidates, usedProxyIDs, currentID)
+		if !ok {
+			return config.BrowserProxy{}, currentID, currentConfig, usedProxyIDs, false
+		}
+		if b.rotateByGroup && b.groupName == "" {
+			candidates = b.pickNextGroupCandidates(candidates, strings.TrimSpace(currentForSelection.GroupName))
+		}
+	} else {
+		if b.rotateByGroup && b.groupName == "" {
+			candidates = b.pickNextGroupCandidates(candidates, strings.TrimSpace(currentForSelection.GroupName))
+		}
+		// 运行中的定时切换不能选回当前节点。
+		alternatives := make([]config.BrowserProxy, 0, len(candidates))
+		for _, item := range candidates {
+			if !strings.EqualFold(strings.TrimSpace(item.ProxyId), strings.TrimSpace(currentID)) {
+				alternatives = append(alternatives, item)
+			}
+		}
+		if hasCurrent && len(alternatives) == 0 {
+			return config.BrowserProxy{}, currentID, currentConfig, usedProxyIDs, false
+		}
+		if hasCurrent {
+			candidates = alternatives
+		}
 	}
 	candidates = chooseSwitchProxyCandidates(candidates, currentForSelection, hasCurrentForSelection)
+	if b.mode == proxySwitchModeManual {
+		return candidates[b.rng.Intn(len(candidates))], currentID, currentConfig, usedProxyIDs, true
+	}
 	filtered := make([]config.BrowserProxy, 0, len(candidates))
 	recent := make(map[string]struct{}, len(recentItems)+1)
 	if currentID != "" {
@@ -247,10 +285,10 @@ func (b *switchingProxyBridge) pickSwitchProxyCandidate(candidates []config.Brow
 	if len(filtered) == 0 {
 		filtered = candidates
 	}
-	return filtered[b.rng.Intn(len(filtered))], currentID, currentConfig, true
+	return filtered[b.rng.Intn(len(filtered))], currentID, currentConfig, usedProxyIDs, true
 }
 
-func (b *switchingProxyBridge) ensureSwitchProxyReady(next config.BrowserProxy, candidates []config.BrowserProxy) config.BrowserProxy {
+func (b *switchingProxyBridge) ensureSwitchProxyReady(next config.BrowserProxy, candidates []config.BrowserProxy, avoidProxyID string, usedProxyIDs []string) config.BrowserProxy {
 	if b == nil || b.app == nil || strings.TrimSpace(next.ProxyId) == "" || isDirectBrowserProxy(BrowserProxy(next)) {
 		return next
 	}
@@ -259,12 +297,19 @@ func (b *switchingProxyBridge) ensureSwitchProxyReady(next config.BrowserProxy, 
 	}
 
 	attempted := map[string]struct{}{strings.TrimSpace(next.ProxyId): {}}
+	used := proxyRotationIDSet(usedProxyIDs)
 	current := next
 	for len(attempted) < len(candidates) {
 		remaining := make([]config.BrowserProxy, 0, len(candidates)-len(attempted))
 		for _, item := range candidates {
 			proxyID := strings.TrimSpace(item.ProxyId)
 			if proxyID == "" {
+				continue
+			}
+			if strings.EqualFold(proxyID, strings.TrimSpace(avoidProxyID)) {
+				continue
+			}
+			if _, alreadyUsed := used[strings.ToLower(proxyID)]; alreadyUsed {
 				continue
 			}
 			if _, ok := attempted[proxyID]; ok {
@@ -292,6 +337,118 @@ func (b *switchingProxyBridge) ensureSwitchProxyReady(next config.BrowserProxy, 
 		}
 	}
 	return next
+}
+
+func unusedManualCycleCandidates(candidates []config.BrowserProxy, usedProxyIDs []string, currentProxyID string) ([]config.BrowserProxy, []string, bool) {
+	if len(candidates) == 0 {
+		return nil, nil, false
+	}
+
+	// 已明确失败的节点不参与本轮；如果所有节点都被标记失败，则保留原
+	// 候选交给现有连接逻辑处理，避免旧缓存状态把整个代理池永久锁死。
+	usable := make([]config.BrowserProxy, 0, len(candidates))
+	for _, item := range candidates {
+		if !isBrowserProxyKnownFailed(BrowserProxy(item)) {
+			usable = append(usable, item)
+		}
+	}
+	if len(usable) > 0 {
+		candidates = usable
+	}
+
+	candidateIDs := make(map[string]struct{}, len(candidates))
+	for _, item := range candidates {
+		if id := strings.ToLower(strings.TrimSpace(item.ProxyId)); id != "" {
+			candidateIDs[id] = struct{}{}
+		}
+	}
+	used := make([]string, 0, len(usedProxyIDs)+1)
+	usedSet := make(map[string]struct{}, len(usedProxyIDs)+1)
+	for _, id := range normalizeProxyRotationIDs(usedProxyIDs) {
+		key := strings.ToLower(id)
+		if _, exists := candidateIDs[key]; !exists {
+			continue
+		}
+		if _, duplicate := usedSet[key]; duplicate {
+			continue
+		}
+		usedSet[key] = struct{}{}
+		used = append(used, id)
+	}
+	currentKey := strings.ToLower(strings.TrimSpace(currentProxyID))
+	if _, currentInPool := candidateIDs[currentKey]; currentKey != "" && currentInPool {
+		if _, alreadyUsed := usedSet[currentKey]; !alreadyUsed {
+			usedSet[currentKey] = struct{}{}
+			used = append(used, strings.TrimSpace(currentProxyID))
+		}
+	}
+
+	unused := make([]config.BrowserProxy, 0, len(candidates))
+	for _, item := range candidates {
+		if _, alreadyUsed := usedSet[strings.ToLower(strings.TrimSpace(item.ProxyId))]; !alreadyUsed {
+			unused = append(unused, item)
+		}
+	}
+	if len(unused) > 0 {
+		return unused, used, true
+	}
+
+	// 所有可用节点都完成过一轮后才清空历史。新一轮首个节点仍避开
+	// 上一轮最后节点，防止轮次边界出现连续相同出口。
+	unused = unused[:0]
+	for _, item := range candidates {
+		if currentKey == "" || !strings.EqualFold(strings.TrimSpace(item.ProxyId), strings.TrimSpace(currentProxyID)) {
+			unused = append(unused, item)
+		}
+	}
+	if len(unused) == 0 {
+		return nil, nil, false
+	}
+	return unused, []string{}, true
+}
+
+func normalizeProxyRotationIDs(ids []string) []string {
+	result := make([]string, 0, len(ids))
+	seen := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		key := strings.ToLower(id)
+		if key == "" {
+			continue
+		}
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		result = append(result, id)
+	}
+	return result
+}
+
+func appendProxyRotationID(ids []string, proxyID string) []string {
+	return normalizeProxyRotationIDs(append(append([]string{}, ids...), proxyID))
+}
+
+func proxyRotationIDSet(ids []string) map[string]struct{} {
+	result := make(map[string]struct{}, len(ids))
+	for _, id := range normalizeProxyRotationIDs(ids) {
+		result[strings.ToLower(id)] = struct{}{}
+	}
+	return result
+}
+
+func sameProxyRotationIDs(left, right []string) bool {
+	left = normalizeProxyRotationIDs(left)
+	right = normalizeProxyRotationIDs(right)
+	if len(left) != len(right) {
+		return false
+	}
+	for i := range left {
+		if !strings.EqualFold(left[i], right[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 func (b *switchingProxyBridge) pickNextGroupCandidates(candidates []config.BrowserProxy, currentGroup string) []config.BrowserProxy {
@@ -595,11 +752,11 @@ func (b *switchingProxyBridge) canFailoverOnRequestError() bool {
 	return b != nil && b.mode == proxySwitchModeInterval
 }
 
-func (b *switchingProxyBridge) syncCurrentProxyToProfile(proxyID string) {
+func (b *switchingProxyBridge) syncCurrentProxyToProfile(proxyID string, usedProxyIDs []string) {
 	if b == nil || b.app == nil || strings.TrimSpace(proxyID) == "" {
 		return
 	}
-	b.app.updateProfileSwitchProxyID(b.profileID, proxyID)
+	b.app.updateProfileSwitchRotationState(b.profileID, proxyID, usedProxyIDs)
 }
 
 func (b *switchingProxyBridge) trackConn(conn net.Conn, generation uint64) net.Conn {

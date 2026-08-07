@@ -1161,6 +1161,7 @@ func backupDatabaseMergeTables() []backupDatabaseMergeTable {
 				intCol("auto_proxy_switch_interval_m", "0"),
 				intCol("auto_proxy_switch_rotate_by_group", "0"),
 				text("auto_proxy_switch_last_proxy_id"),
+				jsonText("auto_proxy_switch_used_proxy_ids"),
 				jsonText("launch_args"),
 				jsonText("tags"),
 				jsonText("keywords"),

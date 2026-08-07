@@ -764,6 +764,7 @@ func (a *App) startProfileSwitchBridge(profile *BrowserProfile) (string, error) 
 	bridge.mu.RLock()
 	if bridge.hasCurrent {
 		profile.AutoProxySwitchLastProxyId = bridge.current.ProxyId
+		profile.AutoProxySwitchUsedProxyIds = append([]string{}, bridge.usedProxyIDs...)
 	}
 	bridge.mu.RUnlock()
 	a.bridgeMu.Lock()
@@ -924,6 +925,10 @@ func (a *App) BrowserProfileSwitchProxyNow(profileId string) (*BrowserProfile, e
 }
 
 func (a *App) saveProfileSwitchProxyID(profileId string, proxyID string) (*BrowserProfile, bool, error) {
+	return a.saveProfileSwitchRotationState(profileId, proxyID, nil, false)
+}
+
+func (a *App) saveProfileSwitchRotationState(profileId string, proxyID string, usedProxyIDs []string, replaceHistory bool) (*BrowserProfile, bool, error) {
 	profileId = strings.TrimSpace(profileId)
 	proxyID = strings.TrimSpace(proxyID)
 	if a == nil || a.browserMgr == nil {
@@ -940,12 +945,18 @@ func (a *App) saveProfileSwitchProxyID(profileId string, proxyID string) (*Brows
 		a.browserMgr.Mutex.Unlock()
 		return nil, false, fmt.Errorf("profile not found")
 	}
-	if profile.AutoProxySwitchLastProxyId == proxyID {
+	normalizedUsedProxyIDs := normalizeProxyRotationIDs(usedProxyIDs)
+	historyChanged := replaceHistory && !sameProxyRotationIDs(profile.AutoProxySwitchUsedProxyIds, normalizedUsedProxyIDs)
+	if profile.AutoProxySwitchLastProxyId == proxyID && !historyChanged {
 		snapshot := *profile
+		snapshot.AutoProxySwitchUsedProxyIds = append([]string{}, profile.AutoProxySwitchUsedProxyIds...)
 		a.browserMgr.Mutex.Unlock()
 		return &snapshot, false, nil
 	}
 	profile.AutoProxySwitchLastProxyId = proxyID
+	if replaceHistory {
+		profile.AutoProxySwitchUsedProxyIds = append([]string{}, normalizedUsedProxyIDs...)
+	}
 	profile.UpdatedAt = time.Now().Format(time.RFC3339)
 	var saveErr error
 	if a.browserMgr.ProfileDAO != nil {
@@ -954,11 +965,29 @@ func (a *App) saveProfileSwitchProxyID(profileId string, proxyID string) (*Brows
 		saveErr = a.browserMgr.SaveProfiles()
 	}
 	snapshot := *profile
+	snapshot.AutoProxySwitchUsedProxyIds = append([]string{}, profile.AutoProxySwitchUsedProxyIds...)
 	a.browserMgr.Mutex.Unlock()
 	if saveErr != nil {
 		return nil, false, saveErr
 	}
 	return &snapshot, true, nil
+}
+
+func (a *App) updateProfileSwitchRotationState(profileId string, proxyID string, usedProxyIDs []string) {
+	profileId = strings.TrimSpace(profileId)
+	proxyID = strings.TrimSpace(proxyID)
+	if a == nil || a.browserMgr == nil || profileId == "" || proxyID == "" {
+		return
+	}
+
+	snapshot, changed, err := a.saveProfileSwitchRotationState(profileId, proxyID, usedProxyIDs, true)
+	if err != nil {
+		logger.New("ProxySwitch").Warn("代理轮换周期持久化失败", logger.F("profile_id", profileId), logger.F("proxy_id", proxyID), logger.F("error", err.Error()))
+		return
+	}
+	if changed {
+		a.emitBrowserInstanceUpdated(snapshot)
+	}
 }
 
 func (a *App) updateProfileSwitchProxyID(profileId string, proxyID string) {

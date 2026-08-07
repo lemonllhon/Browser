@@ -64,6 +64,7 @@ func TestMigrateRepairsSchemaWhenMigrationVersionIsAlreadyLatest(t *testing.T) {
 			"proxy_bind_source_id",
 			"auto_proxy_switch_mode",
 			"auto_proxy_switch_rotate_by_group",
+			"auto_proxy_switch_used_proxy_ids",
 		},
 		"browser_proxies": {
 			"group_name",

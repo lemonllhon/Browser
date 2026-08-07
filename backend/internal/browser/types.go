@@ -27,6 +27,7 @@ type Profile struct {
 	AutoProxySwitchIntervalM     int      `json:"autoProxySwitchIntervalM"`
 	AutoProxySwitchRotateByGroup bool     `json:"autoProxySwitchRotateByGroup"`
 	AutoProxySwitchLastProxyId   string   `json:"autoProxySwitchLastProxyId"`
+	AutoProxySwitchUsedProxyIds  []string `json:"autoProxySwitchUsedProxyIds,omitempty"`
 	LaunchArgs                   []string `json:"launchArgs"`
 	Tags                         []string `json:"tags"`
 	Keywords                     []string `json:"keywords"`

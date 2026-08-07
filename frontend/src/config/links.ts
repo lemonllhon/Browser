@@ -1,1 +1,1 @@
-export const PROJECT_GITHUB_URL = 'https://github.com/lemon-casino/trace-browser-release/releases'
+export const PROJECT_GITHUB_URL = 'https://browser.lemon.vin/#downloads'

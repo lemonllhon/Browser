@@ -125,6 +125,7 @@ type profileBackupProfile struct {
 	AutoProxySwitchIntervalM     int      `json:"autoProxySwitchIntervalM,omitempty"`
 	AutoProxySwitchRotateByGroup bool     `json:"autoProxySwitchRotateByGroup,omitempty"`
 	AutoProxySwitchLastProxyID   string   `json:"autoProxySwitchLastProxyId,omitempty"`
+	AutoProxySwitchUsedProxyIDs  []string `json:"autoProxySwitchUsedProxyIds,omitempty"`
 	LaunchArgs                   []string `json:"launchArgs"`
 	Tags                         []string `json:"tags"`
 	Keywords                     []string `json:"keywords"`
@@ -911,6 +912,7 @@ func (a *App) profileBackupApplyRestoredFields(profileID string, item profileBac
 		profile.ProxyBindName = item.ProxyBindName
 		profile.ProxyBindUpdatedAt = item.ProxyBindUpdatedAt
 		profile.AutoProxySwitchLastProxyId = item.AutoProxySwitchLastProxyID
+		profile.AutoProxySwitchUsedProxyIds = append([]string{}, item.AutoProxySwitchUsedProxyIDs...)
 		copied := *profile
 		snapshot = &copied
 	}
@@ -1282,6 +1284,7 @@ func profileBackupProfileFromBrowser(profile BrowserProfile) profileBackupProfil
 		AutoProxySwitchIntervalM:     profile.AutoProxySwitchIntervalM,
 		AutoProxySwitchRotateByGroup: profile.AutoProxySwitchRotateByGroup,
 		AutoProxySwitchLastProxyID:   profile.AutoProxySwitchLastProxyId,
+		AutoProxySwitchUsedProxyIDs:  append([]string{}, profile.AutoProxySwitchUsedProxyIds...),
 		LaunchArgs:                   append([]string{}, profile.LaunchArgs...),
 		Tags:                         append([]string{}, profile.Tags...),
 		Keywords:                     append([]string{}, profile.Keywords...),

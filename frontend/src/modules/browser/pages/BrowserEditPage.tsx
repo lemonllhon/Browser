@@ -590,7 +590,7 @@ export function BrowserEditPage() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <p className="text-sm font-medium text-[var(--color-text-primary)]">代理池自动切换</p>
-              <p className="text-xs text-[var(--color-text-muted)] mt-1">启动时浏览器连接本地固定中转，初始出口从指定代理池随机选择；可按间隔自动换，也可仅手动切换。</p>
+              <p className="text-xs text-[var(--color-text-muted)] mt-1">启动时浏览器连接本地固定中转；仅手动切换模式会按实例记住本轮已用节点，所有可用节点完整轮换一遍后才会重复。按分组切换时优先改用仍有未使用节点的其他分组。</p>
             </div>
           <Button
             type="button"

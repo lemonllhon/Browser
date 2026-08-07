@@ -2,6 +2,7 @@ package backend
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -148,7 +149,7 @@ func TestStartProfileSwitchBridgePersistsInitialProxy(t *testing.T) {
 	}
 }
 
-func TestStartProfileSwitchBridgeReusesLastHealthyProxy(t *testing.T) {
+func TestStartProfileSwitchBridgeManualModeSelectsDifferentProxy(t *testing.T) {
 	app := newRuntimeStateTestApp(t.TempDir())
 	profileID := "profile-switch-reuse"
 	profile := &BrowserProfile{
@@ -176,15 +177,224 @@ func TestStartProfileSwitchBridgeReusesLastHealthyProxy(t *testing.T) {
 	if !strings.HasPrefix(proxyURL, "http://127.0.0.1:") {
 		t.Fatalf("unexpected switch proxy url: %s", proxyURL)
 	}
-	if profile.AutoProxySwitchLastProxyId != "p1" {
-		t.Fatalf("expected profile snapshot to reuse p1, got %q", profile.AutoProxySwitchLastProxyId)
+	if profile.AutoProxySwitchLastProxyId != "p2" {
+		t.Fatalf("expected profile snapshot to avoid previous p1 and select p2, got %q", profile.AutoProxySwitchLastProxyId)
 	}
 	persisted, err := profileDAO.GetById(profileID)
 	if err != nil {
 		t.Fatalf("expected persisted profile: %v", err)
 	}
-	if persisted.AutoProxySwitchLastProxyId != "p1" {
-		t.Fatalf("expected persisted proxy p1, got %q", persisted.AutoProxySwitchLastProxyId)
+	if persisted.AutoProxySwitchLastProxyId != "p2" {
+		t.Fatalf("expected persisted proxy p2, got %q", persisted.AutoProxySwitchLastProxyId)
+	}
+}
+
+func TestStartProfileSwitchBridgeManualModePrioritizesDifferenceBeforeHealthRanking(t *testing.T) {
+	app := newRuntimeStateTestApp(t.TempDir())
+	profileID := "profile-switch-different-before-health"
+	profile := &BrowserProfile{
+		ProfileId:                  profileID,
+		ProfileName:                "Switch Different Before Health",
+		AutoProxySwitchEnabled:     true,
+		AutoProxySwitchMode:        "manual",
+		AutoProxySwitchLastProxyId: "healthy-last",
+	}
+	app.browserMgr.Profiles[profileID] = profile
+	app.browserMgr.ProfileDAO = &profileDAOListStub{profiles: []*BrowserProfile{profile}}
+	app.browserMgr.ProxyDAO = &proxyDAOListStub{proxies: []BrowserProxy{
+		{ProxyId: "healthy-last", ProxyName: "Healthy Last", ProxyConfig: "http://127.0.0.1:18080", LastTestOk: true},
+		{ProxyId: "untested-next", ProxyName: "Untested Next", ProxyConfig: "http://127.0.0.1:18081"},
+	}}
+
+	proxyURL, err := app.startProfileSwitchBridge(profile)
+	if err != nil {
+		t.Fatalf("startProfileSwitchBridge returned error: %v", err)
+	}
+	defer app.releaseProfileSwitchBridge(profileID)
+	if !strings.HasPrefix(proxyURL, "http://127.0.0.1:") {
+		t.Fatalf("unexpected switch proxy url: %s", proxyURL)
+	}
+	if profile.AutoProxySwitchLastProxyId != "untested-next" {
+		t.Fatalf("expected hard exclusion of healthy-last, got %q", profile.AutoProxySwitchLastProxyId)
+	}
+}
+
+func TestStartProfileSwitchBridgeManualModeRejectsOnlyPreviousProxy(t *testing.T) {
+	app := newRuntimeStateTestApp(t.TempDir())
+	profileID := "profile-switch-no-alternative"
+	profile := &BrowserProfile{
+		ProfileId:                  profileID,
+		ProfileName:                "Switch No Alternative",
+		AutoProxySwitchEnabled:     true,
+		AutoProxySwitchMode:        "manual",
+		AutoProxySwitchLastProxyId: "only",
+	}
+	app.browserMgr.Profiles[profileID] = profile
+	app.browserMgr.ProfileDAO = &profileDAOListStub{profiles: []*BrowserProfile{profile}}
+	app.browserMgr.ProxyDAO = &proxyDAOListStub{proxies: []BrowserProxy{
+		{ProxyId: "only", ProxyName: "Only Proxy", ProxyConfig: "http://127.0.0.1:18080", LastTestOk: true},
+	}}
+
+	_, err := app.startProfileSwitchBridge(profile)
+	if err == nil || !strings.Contains(err.Error(), "必须与上次节点不同") {
+		t.Fatalf("expected explicit no-alternative error, got %v", err)
+	}
+	if profile.AutoProxySwitchLastProxyId != "only" {
+		t.Fatalf("failed startup must keep previous proxy id, got %q", profile.AutoProxySwitchLastProxyId)
+	}
+}
+
+func TestStartProfileSwitchBridgeManualModeChangesOnEveryLaunch(t *testing.T) {
+	app := newRuntimeStateTestApp(t.TempDir())
+	profileID := "profile-switch-every-launch"
+	profile := &BrowserProfile{
+		ProfileId:              profileID,
+		ProfileName:            "Switch Every Launch",
+		AutoProxySwitchEnabled: true,
+		AutoProxySwitchMode:    "manual",
+	}
+	app.browserMgr.Profiles[profileID] = profile
+	app.browserMgr.ProfileDAO = &profileDAOListStub{profiles: []*BrowserProfile{profile}}
+	app.browserMgr.ProxyDAO = &proxyDAOListStub{proxies: []BrowserProxy{
+		{ProxyId: "p1", ProxyName: "Proxy 1", ProxyConfig: "http://127.0.0.1:18080", LastTestOk: true},
+		{ProxyId: "p2", ProxyName: "Proxy 2", ProxyConfig: "http://127.0.0.1:18081", LastTestOk: true},
+	}}
+
+	if _, err := app.startProfileSwitchBridge(profile); err != nil {
+		t.Fatalf("first startProfileSwitchBridge returned error: %v", err)
+	}
+	firstProxyID := profile.AutoProxySwitchLastProxyId
+	app.releaseProfileSwitchBridge(profileID)
+	if firstProxyID == "" {
+		t.Fatal("first launch did not persist its selected proxy")
+	}
+
+	if _, err := app.startProfileSwitchBridge(profile); err != nil {
+		t.Fatalf("second startProfileSwitchBridge returned error: %v", err)
+	}
+	defer app.releaseProfileSwitchBridge(profileID)
+	if profile.AutoProxySwitchLastProxyId == firstProxyID {
+		t.Fatalf("second launch reused previous proxy %q", firstProxyID)
+	}
+}
+
+func TestStartProfileSwitchBridgeManualModeExhaustsCycleBeforeRepeat(t *testing.T) {
+	const proxyCount = 100
+	app := newRuntimeStateTestApp(t.TempDir())
+	profileID := "profile-switch-full-cycle"
+	profile := &BrowserProfile{
+		ProfileId:              profileID,
+		ProfileName:            "Switch Full Cycle",
+		AutoProxySwitchEnabled: true,
+		AutoProxySwitchMode:    "manual",
+	}
+	app.browserMgr.Profiles[profileID] = profile
+	app.browserMgr.ProfileDAO = &profileDAOListStub{profiles: []*BrowserProfile{profile}}
+	proxies := make([]BrowserProxy, 0, proxyCount)
+	for i := 1; i <= proxyCount; i++ {
+		proxies = append(proxies, BrowserProxy{
+			ProxyId:     fmt.Sprintf("p%d", i),
+			ProxyName:   fmt.Sprintf("Proxy %d", i),
+			ProxyConfig: fmt.Sprintf("http://127.0.0.1:%d", 18079+i),
+			LastTestOk:  true,
+		})
+	}
+	app.browserMgr.ProxyDAO = &proxyDAOListStub{proxies: proxies}
+
+	seen := make(map[string]struct{}, len(proxies))
+	sequence := make([]string, 0, len(proxies)+1)
+	for launch := 0; launch < len(proxies)+1; launch++ {
+		if _, err := app.startProfileSwitchBridge(profile); err != nil {
+			t.Fatalf("launch %d failed: %v", launch+1, err)
+		}
+		selected := profile.AutoProxySwitchLastProxyId
+		sequence = append(sequence, selected)
+		app.releaseProfileSwitchBridge(profileID)
+		if launch < len(proxies) {
+			if _, repeated := seen[selected]; repeated {
+				t.Fatalf("proxy repeated before full cycle completed: sequence=%v", sequence)
+			}
+			seen[selected] = struct{}{}
+		}
+	}
+	if len(seen) != len(proxies) {
+		t.Fatalf("first cycle did not use every proxy: seen=%v sequence=%v", seen, sequence)
+	}
+	if sequence[len(sequence)-1] == sequence[len(sequence)-2] {
+		t.Fatalf("new cycle repeated the previous cycle's final proxy: sequence=%v", sequence)
+	}
+	if _, known := seen[sequence[len(sequence)-1]]; !known {
+		t.Fatalf("new cycle selected unknown proxy: sequence=%v", sequence)
+	}
+}
+
+func TestStartProfileSwitchBridgeManualGroupModeExhaustsAllGroupsBeforeRepeat(t *testing.T) {
+	app := newRuntimeStateTestApp(t.TempDir())
+	profileID := "profile-switch-group-cycle"
+	profile := &BrowserProfile{
+		ProfileId:                    profileID,
+		ProfileName:                  "Switch Group Cycle",
+		AutoProxySwitchEnabled:       true,
+		AutoProxySwitchMode:          "manual",
+		AutoProxySwitchRotateByGroup: true,
+	}
+	app.browserMgr.Profiles[profileID] = profile
+	app.browserMgr.ProfileDAO = &profileDAOListStub{profiles: []*BrowserProfile{profile}}
+	proxies := []BrowserProxy{
+		{ProxyId: "a1", ProxyName: "A1", ProxyConfig: "http://127.0.0.1:18080", GroupName: "A", LastTestOk: true},
+		{ProxyId: "a2", ProxyName: "A2", ProxyConfig: "http://127.0.0.1:18081", GroupName: "A", LastTestOk: true},
+		{ProxyId: "b1", ProxyName: "B1", ProxyConfig: "http://127.0.0.1:18082", GroupName: "B", LastTestOk: true},
+		{ProxyId: "b2", ProxyName: "B2", ProxyConfig: "http://127.0.0.1:18083", GroupName: "B", LastTestOk: true},
+	}
+	app.browserMgr.ProxyDAO = &proxyDAOListStub{proxies: proxies}
+	groups := map[string]string{"a1": "A", "a2": "A", "b1": "B", "b2": "B"}
+	seen := make(map[string]struct{}, len(proxies))
+	lastGroup := ""
+	for launch := 0; launch < len(proxies); launch++ {
+		if _, err := app.startProfileSwitchBridge(profile); err != nil {
+			t.Fatalf("launch %d failed: %v", launch+1, err)
+		}
+		selected := profile.AutoProxySwitchLastProxyId
+		app.releaseProfileSwitchBridge(profileID)
+		if _, repeated := seen[selected]; repeated {
+			t.Fatalf("group mode repeated before full cycle: selected=%s seen=%v", selected, seen)
+		}
+		seen[selected] = struct{}{}
+		currentGroup := groups[selected]
+		if lastGroup != "" && currentGroup == lastGroup {
+			t.Fatalf("group mode did not move to another available group: previous=%s current=%s", lastGroup, currentGroup)
+		}
+		lastGroup = currentGroup
+	}
+}
+
+func TestStartProfileSwitchBridgeIntervalModeMayReuseLastHealthyProxy(t *testing.T) {
+	app := newRuntimeStateTestApp(t.TempDir())
+	profileID := "profile-switch-interval-reuse"
+	profile := &BrowserProfile{
+		ProfileId:                  profileID,
+		ProfileName:                "Interval Reuse",
+		AutoProxySwitchEnabled:     true,
+		AutoProxySwitchMode:        "interval",
+		AutoProxySwitchLastProxyId: "p1",
+	}
+	app.browserMgr.Profiles[profileID] = profile
+	app.browserMgr.ProfileDAO = &profileDAOListStub{profiles: []*BrowserProfile{profile}}
+	app.browserMgr.ProxyDAO = &proxyDAOListStub{proxies: []BrowserProxy{
+		{ProxyId: "p1", ProxyName: "Proxy 1", ProxyConfig: "http://127.0.0.1:18080", LastTestOk: true},
+		{ProxyId: "p2", ProxyName: "Proxy 2", ProxyConfig: "http://127.0.0.1:18081", LastTestOk: true},
+	}}
+
+	proxyURL, err := app.startProfileSwitchBridge(profile)
+	if err != nil {
+		t.Fatalf("startProfileSwitchBridge returned error: %v", err)
+	}
+	defer app.releaseProfileSwitchBridge(profileID)
+	if !strings.HasPrefix(proxyURL, "http://127.0.0.1:") {
+		t.Fatalf("unexpected switch proxy url: %s", proxyURL)
+	}
+	if profile.AutoProxySwitchLastProxyId != "p1" {
+		t.Fatalf("interval mode should preserve its existing startup behavior, got %q", profile.AutoProxySwitchLastProxyId)
 	}
 }
 

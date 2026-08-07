@@ -278,6 +278,7 @@ type BrowserProfileConfig struct {
 	AutoProxySwitchIntervalM     int      `yaml:"auto_proxy_switch_interval_m,omitempty" json:"autoProxySwitchIntervalM,omitempty"`
 	AutoProxySwitchRotateByGroup bool     `yaml:"auto_proxy_switch_rotate_by_group,omitempty" json:"autoProxySwitchRotateByGroup,omitempty"`
 	AutoProxySwitchLastProxyId   string   `yaml:"auto_proxy_switch_last_proxy_id,omitempty" json:"autoProxySwitchLastProxyId,omitempty"`
+	AutoProxySwitchUsedProxyIds  []string `yaml:"auto_proxy_switch_used_proxy_ids,omitempty" json:"autoProxySwitchUsedProxyIds,omitempty"`
 	LaunchArgs                   []string `yaml:"launch_args" json:"launchArgs"`
 	Tags                         []string `yaml:"tags" json:"tags"`
 	Keywords                     []string `yaml:"keywords,omitempty" json:"keywords,omitempty"`

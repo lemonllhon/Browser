@@ -621,6 +621,7 @@ func cloneProfile(profile *Profile) *Profile {
 	out.LaunchArgs = append([]string{}, profile.LaunchArgs...)
 	out.Tags = append([]string{}, profile.Tags...)
 	out.Keywords = append([]string{}, profile.Keywords...)
+	out.AutoProxySwitchUsedProxyIds = append([]string{}, profile.AutoProxySwitchUsedProxyIds...)
 	return &out
 }
 

@@ -534,6 +534,43 @@ func TestProfileSwitchProxyIDRefreshesProfilesBeforeWriting(t *testing.T) {
 	}
 }
 
+func TestProfileSwitchRotationStatePersistsHistoryWithLatestProfile(t *testing.T) {
+	app := newRuntimeStateTestApp(t.TempDir())
+	app.browserMgr.Profiles["profile-1"] = &BrowserProfile{
+		ProfileId:                   "profile-1",
+		ProfileName:                 "Stale name",
+		AutoProxySwitchLastProxyId:  "proxy-1",
+		AutoProxySwitchUsedProxyIds: []string{"proxy-1"},
+	}
+	dao := &profileDAOListStub{profiles: []*BrowserProfile{
+		{
+			ProfileId:                   "profile-1",
+			ProfileName:                 "Fresh name",
+			GroupId:                     "fresh-group",
+			AutoProxySwitchLastProxyId:  "proxy-1",
+			AutoProxySwitchUsedProxyIds: []string{"proxy-1"},
+		},
+	}}
+	app.browserMgr.ProfileDAO = dao
+
+	app.updateProfileSwitchRotationState("profile-1", "proxy-3", []string{"proxy-1", "proxy-2", "proxy-3"})
+
+	if len(dao.upsertedIDs) != 1 || dao.upsertedIDs[0] != "profile-1" {
+		t.Fatalf("expected rotation state to persist once, upserted=%v", dao.upsertedIDs)
+	}
+	persisted := dao.profiles[0]
+	if persisted.ProfileName != "Fresh name" || persisted.GroupId != "fresh-group" {
+		t.Fatalf("expected latest shared profile fields to be preserved, got %#v", persisted)
+	}
+	if persisted.AutoProxySwitchLastProxyId != "proxy-3" || !sameProxyRotationIDs(persisted.AutoProxySwitchUsedProxyIds, []string{"proxy-1", "proxy-2", "proxy-3"}) {
+		t.Fatalf("expected complete rotation history to be persisted, got %#v", persisted)
+	}
+	cached := app.browserMgr.Profiles["profile-1"]
+	if cached == nil || !sameProxyRotationIDs(cached.AutoProxySwitchUsedProxyIds, []string{"proxy-1", "proxy-2", "proxy-3"}) {
+		t.Fatalf("expected cached rotation history to match persistence, got %#v", cached)
+	}
+}
+
 func TestListGroupsCountsFromSharedProfileCacheWithoutProfileDAO(t *testing.T) {
 	app := newRuntimeStateTestApp(t.TempDir())
 	app.browserMgr.GroupDAO = &groupDAOListStub{groups: []*BrowserGroup{

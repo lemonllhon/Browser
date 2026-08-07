@@ -537,6 +537,13 @@ var migrations = []migration{
 			`UPDATE browser_proxies SET source_refresh_interval_m=60 WHERE source_refresh_interval_m > 0 AND source_refresh_interval_m < 60`,
 		},
 	},
+	{
+		version: 27,
+		desc:    "实例代理池切换保存完整轮换周期",
+		stmts: []string{
+			`ALTER TABLE browser_profiles ADD COLUMN auto_proxy_switch_used_proxy_ids TEXT NOT NULL DEFAULT '[]'`,
+		},
+	},
 	// ── 新版本在此追加，格式：
 	// {
 	//     version: 4,

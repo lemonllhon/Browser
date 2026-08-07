@@ -222,6 +222,7 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 			a.browserMgr.Mutex.Lock()
 			if currentProfile, ok := a.browserMgr.Profiles[profileId]; ok && currentProfile != nil {
 				currentProfile.AutoProxySwitchLastProxyId = profile.AutoProxySwitchLastProxyId
+				currentProfile.AutoProxySwitchUsedProxyIds = append([]string{}, profile.AutoProxySwitchUsedProxyIds...)
 			}
 			a.browserMgr.Mutex.Unlock()
 		}

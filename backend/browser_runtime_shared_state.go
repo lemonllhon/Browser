@@ -203,6 +203,7 @@ func browserProfilesFromConfig(items []config.BrowserProfileConfig) []*BrowserPr
 			AutoProxySwitchIntervalM:     item.AutoProxySwitchIntervalM,
 			AutoProxySwitchRotateByGroup: item.AutoProxySwitchRotateByGroup,
 			AutoProxySwitchLastProxyId:   item.AutoProxySwitchLastProxyId,
+			AutoProxySwitchUsedProxyIds:  append([]string{}, item.AutoProxySwitchUsedProxyIds...),
 			LaunchArgs:                   append([]string{}, item.LaunchArgs...),
 			Tags:                         append([]string{}, item.Tags...),
 			Keywords:                     append([]string{}, item.Keywords...),

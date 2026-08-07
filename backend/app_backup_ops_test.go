@@ -342,14 +342,14 @@ func TestBackupMergeDatabaseFromLegacySourceFillsMissingColumns(t *testing.T) {
 		t.Fatalf("backupMergeDatabaseFromSource failed: %v", err)
 	}
 
-	var switchMode string
+	var switchMode, usedProxyIDs string
 	var rotateByGroup int
 	var groupID string
-	if err := db.GetConn().QueryRow(`SELECT auto_proxy_switch_mode, auto_proxy_switch_rotate_by_group, group_id FROM browser_profiles WHERE profile_id = 'profile-old'`).Scan(&switchMode, &rotateByGroup, &groupID); err != nil {
+	if err := db.GetConn().QueryRow(`SELECT auto_proxy_switch_mode, auto_proxy_switch_rotate_by_group, auto_proxy_switch_used_proxy_ids, group_id FROM browser_profiles WHERE profile_id = 'profile-old'`).Scan(&switchMode, &rotateByGroup, &usedProxyIDs, &groupID); err != nil {
 		t.Fatal(err)
 	}
-	if switchMode != "interval" || rotateByGroup != 0 || groupID != "" {
-		t.Fatalf("legacy profile defaults mismatch: mode=%q rotate=%d group=%q", switchMode, rotateByGroup, groupID)
+	if switchMode != "interval" || rotateByGroup != 0 || usedProxyIDs != "[]" || groupID != "" {
+		t.Fatalf("legacy profile defaults mismatch: mode=%q rotate=%d used=%q group=%q", switchMode, rotateByGroup, usedProxyIDs, groupID)
 	}
 
 	var sourceFilter, probePolicy, probeMeta string
