@@ -162,3 +162,22 @@ func TestSavingMaintenanceScheduleReprogramsAndCancelsTimer(t *testing.T) {
 		t.Fatalf("关闭全局自动刷新后应立即取消后端定时器: nextRunAt=%s", afterDisabled)
 	}
 }
+
+func TestProxyMaintenanceSkipsRuntimeBuiltinProxies(t *testing.T) {
+	tests := []struct {
+		name string
+		item BrowserProxy
+		skip bool
+	}{
+		{name: "direct id", item: BrowserProxy{ProxyId: "__direct__", ProxyConfig: "direct://"}, skip: true},
+		{name: "local app proxy", item: BrowserProxy{ProxyId: "__local__", ProxyConfig: "http://127.0.0.1:7890"}, skip: true},
+		{name: "ordinary local socks node", item: BrowserProxy{ProxyId: "proxy-1", ProxyConfig: "socks5://127.0.0.1:1080"}, skip: false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := shouldSkipProxyMaintenance(test.item); got != test.skip {
+				t.Fatalf("shouldSkipProxyMaintenance() = %v, want %v", got, test.skip)
+			}
+		})
+	}
+}

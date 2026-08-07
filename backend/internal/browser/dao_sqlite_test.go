@@ -185,6 +185,27 @@ func TestSQLiteProxyDAOUpsertClearsProbeCacheWhenConfigChanges(t *testing.T) {
 	}
 }
 
+func TestSQLiteProxyDAOPreservesSourceDisplayName(t *testing.T) {
+	db := newSQLiteBrowserTestDB(t)
+	dao := NewSQLiteProxyDAO(db.GetConn())
+
+	proxy := Proxy{
+		ProxyId: "proxy-source-name", ProxyName: "US 01", ProxyConfig: "http://127.0.0.1:1080",
+		SourceID: "source-us", SourceURL: "https://example.test/sub", SourceDisplayName: "美国健康节点",
+		SourceNamePrefix: "US", SourceFilterJSON: `{"countryFilter":"US","healthFilter":"ok"}`,
+	}
+	if err := dao.Upsert(proxy); err != nil {
+		t.Fatalf("保存带资源名称的代理失败: %v", err)
+	}
+	list, err := dao.List()
+	if err != nil {
+		t.Fatalf("查询带资源名称的代理失败: %v", err)
+	}
+	if len(list) != 1 || list[0].SourceDisplayName != proxy.SourceDisplayName {
+		t.Fatalf("资源名称未完成数据库往返: %#v", list)
+	}
+}
+
 func TestSQLiteProxyPolicyAndQuarantineRoundTrip(t *testing.T) {
 	db := newSQLiteBrowserTestDB(t)
 	policyDAO := NewSQLiteProxySourcePolicyDAO(db.GetConn())

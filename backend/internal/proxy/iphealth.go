@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -14,8 +15,9 @@ import (
 )
 
 const (
-	defaultProxyHealthInfoURL = "https://browser.lemon.vin/api/proxy-health"
-	defaultIPPureInfoURL      = "https://my.ippure.com/v1/info"
+	defaultProxyHealthInfoURL     = "https://browser.lemon.vin/api/proxy-health"
+	defaultProxyHealthFallbackURL = "https://www.cloudflare.com/cdn-cgi/trace"
+	defaultIPPureInfoURL          = "https://my.ippure.com/v1/info"
 )
 
 // FetchProxyHealthInfoWithClash uses Trace Browser's own Cloudflare Worker as
@@ -49,10 +51,15 @@ func FetchProxyHealthInfoWithClash(
 		return nil, err
 	}
 	defer client.CloseIdleConnections()
-	data, err := fetchProxyHealthJSON(client, defaultProxyHealthInfoURL, "自有健康检查")
+	data, err := fetchProxyHealthWithFallback(client, defaultProxyHealthInfoURL, defaultProxyHealthFallbackURL)
 	if err != nil {
 		log.Error("自有健康检测请求失败", logger.F("proxy_id", proxyID), logger.F("error", err.Error()))
 		return nil, err
+	}
+	if strings.EqualFold(stringValue(data["source"]), "cloudflare-trace-fallback") {
+		log.Warn("自有健康接口异常，独立 HTTPS 出口检测通过",
+			logger.F("proxy_id", proxyID), logger.F("ip", stringValue(data["ip"])),
+			logger.F("primary_error", stringValue(data["primaryError"])))
 	}
 	log.Info("自有健康检测完成", logger.F("proxy_id", proxyID), logger.F("ip", stringValue(data["ip"])))
 	return data, nil
@@ -69,7 +76,27 @@ func FetchProxyHealthInfoWithUpstream(proxyID, upstream string, timeout time.Dur
 		return nil, err
 	}
 	defer client.CloseIdleConnections()
-	return fetchProxyHealthJSON(client, defaultProxyHealthInfoURL, "自有健康检查")
+	return fetchProxyHealthWithFallback(client, defaultProxyHealthInfoURL, defaultProxyHealthFallbackURL)
+}
+
+// fetchProxyHealthWithFallback keeps the first-party Worker authoritative for
+// complete metadata, but does not treat a transient Worker/CDN EOF as proof
+// that the proxy itself is dead. The fallback is an independent HTTPS request
+// made through the exact same proxy client and therefore still verifies TLS,
+// public-internet access and the final exit IP.
+func fetchProxyHealthWithFallback(client *http.Client, primaryEndpoint, fallbackEndpoint string) (map[string]interface{}, error) {
+	result, primaryErr := fetchProxyHealthJSON(client, primaryEndpoint, "自有健康检查")
+	if primaryErr == nil {
+		return result, nil
+	}
+
+	fallback, fallbackErr := fetchCloudflareTrace(client, fallbackEndpoint)
+	if fallbackErr == nil {
+		fallback["degraded"] = true
+		fallback["primaryError"] = primaryErr.Error()
+		return fallback, nil
+	}
+	return nil, fmt.Errorf("自有健康检查失败: %v；独立 HTTPS 出口检查失败: %v", primaryErr, fallbackErr)
 }
 
 func fetchProxyHealthJSON(client *http.Client, endpoint, provider string) (map[string]interface{}, error) {
@@ -115,6 +142,70 @@ func fetchProxyHealthJSON(client *http.Client, endpoint, provider string) (map[s
 		return nil, fmt.Errorf("%s响应缺少出口 IP", provider)
 	}
 	return result, nil
+}
+
+func fetchCloudflareTrace(client *http.Client, endpoint string) (map[string]interface{}, error) {
+	if client == nil {
+		return nil, fmt.Errorf("创建独立 HTTPS 出口检查客户端失败: client 为空")
+	}
+	ctx := context.Background()
+	cancel := func() {}
+	if client.Timeout > 0 {
+		ctx, cancel = context.WithTimeout(ctx, client.Timeout)
+	}
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, fmt.Errorf("创建独立 HTTPS 出口检查请求失败: %w", err)
+	}
+	req.Header.Set("Accept", "text/plain")
+	req.Header.Set("Cache-Control", "no-cache")
+	req.Header.Set("User-Agent", "Trace-Browser/1.0")
+	req.Header.Set("X-Trace-Health-Check", "fallback")
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("调用 Cloudflare Trace 失败: %w", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 16*1024))
+	if err != nil {
+		return nil, fmt.Errorf("读取 Cloudflare Trace 响应失败: %w", err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("Cloudflare Trace HTTP %d: %s", resp.StatusCode, bodySnippet(body, 180))
+	}
+
+	trace := make(map[string]string)
+	for _, line := range strings.Split(string(body), "\n") {
+		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if ok && strings.TrimSpace(key) != "" {
+			trace[strings.TrimSpace(key)] = strings.TrimSpace(value)
+		}
+	}
+	ip := strings.TrimSpace(trace["ip"])
+	parsedIP := net.ParseIP(ip)
+	if parsedIP == nil {
+		return nil, fmt.Errorf("Cloudflare Trace 响应缺少有效出口 IP")
+	}
+	ipVersion := "IPv6"
+	if parsedIP.To4() != nil {
+		ipVersion = "IPv4"
+	}
+	countryCode := strings.ToUpper(strings.TrimSpace(trace["loc"]))
+	checkedAt := time.Now().UTC().Format(time.RFC3339Nano)
+	return map[string]interface{}{
+		"ok":           true,
+		"source":       "cloudflare-trace-fallback",
+		"ip":           ip,
+		"ipVersion":    ipVersion,
+		"country":      countryCode,
+		"countryCode":  countryCode,
+		"colo":         strings.TrimSpace(trace["colo"]),
+		"httpProtocol": strings.TrimSpace(trace["http"]),
+		"tlsVersion":   strings.TrimSpace(trace["tls"]),
+		"checkedAt":    checkedAt,
+		"trace":        trace,
+	}, nil
 }
 
 func stringValue(value interface{}) string {

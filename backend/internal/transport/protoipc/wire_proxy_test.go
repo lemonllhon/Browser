@@ -12,6 +12,7 @@ func TestBrowserProxyRoundTrip(t *testing.T) {
 		SortOrder:              10,
 		SourceID:               "source-1",
 		SourceURL:              "https://example.test/sub",
+		SourceDisplayName:      "美国健康节点",
 		SourceNamePrefix:       "HK",
 		SourceFilterJSON:       `{"keyword":"hk"}`,
 		SourceAutoRefresh:      true,
@@ -35,6 +36,9 @@ func TestBrowserProxyRoundTrip(t *testing.T) {
 	}
 	if !decodedProxy.SourceAutoRefresh || decodedProxy.SourceRefreshIntervalM != 60 {
 		t.Fatalf("proxy source refresh fields were not preserved: %#v", decodedProxy)
+	}
+	if decodedProxy.SourceDisplayName != proxyItem.SourceDisplayName {
+		t.Fatalf("proxy source display name was not preserved: %#v", decodedProxy)
 	}
 	if !decodedProxy.LastTestOK || decodedProxy.LastLatencyMS != 123 {
 		t.Fatalf("proxy runtime fields were not preserved: %#v", decodedProxy)

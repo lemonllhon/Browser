@@ -26,6 +26,7 @@ type proxySourceRefreshResult struct {
 type proxySourcePersistentMeta struct {
 	SourceID               string `json:"sourceId"`
 	SourceURL              string `json:"sourceUrl"`
+	SourceDisplayName      string `json:"sourceDisplayName,omitempty"`
 	SourceNamePrefix       string `json:"sourceNamePrefix,omitempty"`
 	SourceFilterJSON       string `json:"sourceFilterJson,omitempty"`
 	SourceAutoRefresh      bool   `json:"sourceAutoRefresh"`
@@ -37,7 +38,7 @@ type proxySourcePersistentMeta struct {
 
 func proxySourceMetaFromProxy(item config.BrowserProxy) proxySourcePersistentMeta {
 	return proxySourcePersistentMeta{
-		SourceID: item.SourceID, SourceURL: item.SourceURL, SourceNamePrefix: item.SourceNamePrefix,
+		SourceID: item.SourceID, SourceURL: item.SourceURL, SourceDisplayName: item.SourceDisplayName, SourceNamePrefix: item.SourceNamePrefix,
 		SourceFilterJSON: item.SourceFilterJSON, SourceAutoRefresh: item.SourceAutoRefresh,
 		SourceRefreshIntervalM: item.SourceRefreshIntervalM, SourceLastRefreshAt: item.SourceLastRefreshAt,
 		GroupName: item.GroupName, DNSServers: item.DnsServers,
@@ -46,7 +47,7 @@ func proxySourceMetaFromProxy(item config.BrowserProxy) proxySourcePersistentMet
 
 func (meta proxySourcePersistentMeta) browserProxy() config.BrowserProxy {
 	return config.BrowserProxy{
-		SourceID: meta.SourceID, SourceURL: meta.SourceURL, SourceNamePrefix: meta.SourceNamePrefix,
+		SourceID: meta.SourceID, SourceURL: meta.SourceURL, SourceDisplayName: meta.SourceDisplayName, SourceNamePrefix: meta.SourceNamePrefix,
 		SourceFilterJSON: meta.SourceFilterJSON, SourceAutoRefresh: meta.SourceAutoRefresh,
 		SourceRefreshIntervalM: meta.SourceRefreshIntervalM, SourceLastRefreshAt: meta.SourceLastRefreshAt,
 		GroupName: meta.GroupName, DnsServers: meta.DNSServers,
@@ -164,12 +165,13 @@ func sourceNodeConfig(node map[string]interface{}) (string, error) {
 }
 
 type backendSourceRefreshFilter struct {
-	Keyword         string `json:"keyword"`
-	LatencyFilter   string `json:"latencyFilter"`
-	HealthFilter    string `json:"healthFilter"`
-	CountryFilter   string `json:"countryFilter"`
-	RequiresLatency bool   `json:"requiresLatency"`
-	RequiresHealth  bool   `json:"requiresIPHealth"`
+	Keyword         string   `json:"keyword"`
+	LatencyFilter   string   `json:"latencyFilter"`
+	HealthFilter    string   `json:"healthFilter"`
+	CountryFilter   string   `json:"countryFilter"`
+	RequiresLatency bool     `json:"requiresLatency"`
+	RequiresHealth  bool     `json:"requiresIPHealth"`
+	IncludedNames   []string `json:"includedProxyNames"`
 }
 
 func parseBackendSourceRefreshFilter(raw string) *backendSourceRefreshFilter {
@@ -181,6 +183,20 @@ func parseBackendSourceRefreshFilter(raw string) *backendSourceRefreshFilter {
 	filter.LatencyFilter = strings.TrimSpace(filter.LatencyFilter)
 	filter.HealthFilter = strings.TrimSpace(filter.HealthFilter)
 	filter.CountryFilter = strings.TrimSpace(filter.CountryFilter)
+	allowedNames := make([]string, 0, len(filter.IncludedNames))
+	seenNames := make(map[string]struct{}, len(filter.IncludedNames))
+	for _, name := range filter.IncludedNames {
+		name = strings.ToLower(strings.TrimSpace(name))
+		if name == "" {
+			continue
+		}
+		if _, exists := seenNames[name]; exists {
+			continue
+		}
+		seenNames[name] = struct{}{}
+		allowedNames = append(allowedNames, name)
+	}
+	filter.IncludedNames = allowedNames
 	if filter.LatencyFilter == "" {
 		filter.LatencyFilter = "all"
 	}
@@ -190,7 +206,7 @@ func parseBackendSourceRefreshFilter(raw string) *backendSourceRefreshFilter {
 	if filter.CountryFilter == "" {
 		filter.CountryFilter = "all"
 	}
-	if filter.Keyword == "" && filter.LatencyFilter == "all" && filter.HealthFilter == "all" && filter.CountryFilter == "all" {
+	if filter.Keyword == "" && filter.LatencyFilter == "all" && filter.HealthFilter == "all" && filter.CountryFilter == "all" && len(filter.IncludedNames) == 0 {
 		return nil
 	}
 	return &filter
@@ -253,7 +269,7 @@ func sourceHealthMatches(filter string, result *ProxyProbeExecutionResult, item 
 
 func (a *App) filterRefreshedSourceProxies(items []config.BrowserProxy, snapshot []config.BrowserProxy, sourcePolicy config.BrowserProxyProbePolicy, rawFilter string) []config.BrowserProxy {
 	filter := parseBackendSourceRefreshFilter(rawFilter)
-	if filter == nil || a.proxyProbeService == nil {
+	if filter == nil {
 		return items
 	}
 	combined := make([]config.BrowserProxy, 0, len(snapshot)+len(items))
@@ -269,12 +285,28 @@ func (a *App) filterRefreshedSourceProxies(items []config.BrowserProxy, snapshot
 	combined = append(combined, items...)
 	filtered := make([]config.BrowserProxy, 0, len(items))
 	for _, item := range items {
+		if len(filter.IncludedNames) > 0 {
+			matched := false
+			name := strings.ToLower(strings.TrimSpace(item.ProxyName))
+			for _, included := range filter.IncludedNames {
+				if name == included {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				continue
+			}
+		}
 		effectivePolicy := sourcePolicy
 		if nodePolicy := parseProxyProbePolicy(item.ProbePolicyJSON, "inherit"); nodePolicy.Mode != "inherit" {
 			effectivePolicy = nodePolicy
 		}
 		needsLatency := filter.RequiresLatency || (filter.LatencyFilter != "all" && filter.LatencyFilter != "untested")
 		needsHealth := filter.RequiresHealth || filter.CountryFilter != "all" || (filter.HealthFilter != "all" && filter.HealthFilter != "untested")
+		if (needsLatency || needsHealth) && a.proxyProbeService == nil {
+			continue
+		}
 		var latencyResult, healthResult *ProxyProbeExecutionResult
 		if needsLatency {
 			result := a.proxyProbeService.ProbePreview(item.ProxyId, ProxyProbeLatency, &effectivePolicy, combined)
@@ -431,7 +463,7 @@ func (a *App) refreshProxySourceWithGuard(sourceID string, snapshot []config.Bro
 			old.AllowAutoProbeFront = true
 		}
 		old.ProxyName, old.ProxyConfig = name, proxyConfig
-		old.SourceID, old.SourceURL = sourceID, meta.SourceURL
+		old.SourceID, old.SourceURL, old.SourceDisplayName = sourceID, meta.SourceURL, meta.SourceDisplayName
 		old.SourceNamePrefix, old.SourceFilterJSON = meta.SourceNamePrefix, meta.SourceFilterJSON
 		old.SourceAutoRefresh, old.SourceRefreshIntervalM = meta.SourceAutoRefresh, meta.SourceRefreshIntervalM
 		old.SourceLastRefreshAt = now.Format(time.RFC3339)

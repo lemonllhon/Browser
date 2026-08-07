@@ -2098,6 +2098,7 @@ func (a *App) SaveBrowserProxies(proxies []BrowserProxy) error {
 		}
 		sourceURL := strings.TrimSpace(item.SourceURL)
 		sourceID := strings.TrimSpace(item.SourceID)
+		sourceDisplayName := strings.TrimSpace(item.SourceDisplayName)
 		sourceNamePrefix := strings.TrimSpace(item.SourceNamePrefix)
 		sourceFilterJSON := strings.TrimSpace(item.SourceFilterJSON)
 		sourceLastRefreshAt := strings.TrimSpace(item.SourceLastRefreshAt)
@@ -2117,6 +2118,7 @@ func (a *App) SaveBrowserProxies(proxies []BrowserProxy) error {
 		}
 		if sourceURL == "" {
 			sourceID = ""
+			sourceDisplayName = ""
 			sourceNamePrefix = ""
 			sourceFilterJSON = ""
 			sourceLastRefreshAt = ""
@@ -2131,6 +2133,7 @@ func (a *App) SaveBrowserProxies(proxies []BrowserProxy) error {
 			GroupName:              strings.TrimSpace(item.GroupName),
 			SourceID:               sourceID,
 			SourceURL:              sourceURL,
+			SourceDisplayName:      sourceDisplayName,
 			SourceNamePrefix:       sourceNamePrefix,
 			SourceFilterJSON:       sourceFilterJSON,
 			SourceAutoRefresh:      sourceAutoRefresh,

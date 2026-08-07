@@ -8,6 +8,7 @@ type ProxyImportMode = 'clash' | 'direct'
 export interface URLImportSourceMeta {
   sourceId: string
   sourceUrl: string
+  sourceDisplayName: string
   sourceNamePrefix: string
   sourceGroupName: string
   sourceDnsServers: string
@@ -91,8 +92,8 @@ export function normalizeSourceURL(sourceURL: string): string {
   }
 }
 
-function buildStableSourceID(sourceURL: string, sourceNamePrefix: string, sourceGroupName: string): string {
-  const key = `${normalizeSourceURL(sourceURL)}|||${sourceGroupName.trim()}|||${sourceNamePrefix.trim()}`
+function buildStableSourceID(sourceURL: string, sourceDisplayName: string, sourceNamePrefix: string, sourceGroupName: string, sourceFilterJson: string): string {
+  const key = `${normalizeSourceURL(sourceURL)}|||${sourceDisplayName.trim()}|||${sourceGroupName.trim()}|||${sourceNamePrefix.trim()}|||${sourceFilterJson.trim()}`
   // djb2 变体，输出稳定且实现简单。
   let hash = 5381
   for (let i = 0; i < key.length; i += 1) {
@@ -113,30 +114,36 @@ export function defaultImportSourceName(mode: ProxyImportMode, groupName: string
   if (group) return group
   if (namePrefix) return namePrefix
   return mode === 'clash'
-    ? `手动订阅 ${new Date().toLocaleString()}`
+    ? `订阅资源 ${new Date().toLocaleString()}`
     : `${selectedCount > 1 ? '批量代理' : '单个代理'} ${new Date().toLocaleString()}`
 }
 
-export function resolveImportSourceID(list: BrowserProxy[], sourceURL: string, sourceNamePrefix: string, sourceGroupName: string): string {
+export function resolveImportSourceID(list: BrowserProxy[], sourceURL: string, sourceDisplayName: string, sourceNamePrefix: string, sourceGroupName: string, sourceFilterJson: string): string {
   const normalizedURL = normalizeSourceURL(sourceURL)
+  const normalizedDisplayName = sourceDisplayName.trim()
   const normalizedPrefix = sourceNamePrefix.trim()
   const normalizedGroup = sourceGroupName.trim()
+  const normalizedFilter = sourceFilterJson.trim()
   const existing = list.find(item =>
     normalizeSourceURL(item.sourceUrl || '') === normalizedURL &&
+    (item.sourceDisplayName || '').trim() === normalizedDisplayName &&
     (item.groupName || '').trim() === normalizedGroup &&
     (item.sourceNamePrefix || '').trim() === normalizedPrefix &&
+    (item.sourceFilterJson || '').trim() === normalizedFilter &&
     (item.sourceId || '').trim() !== ''
   )
   if (existing?.sourceId?.trim()) {
     return existing.sourceId.trim()
   }
-  const candidate = buildStableSourceID(sourceURL, sourceNamePrefix, sourceGroupName)
+  const candidate = buildStableSourceID(sourceURL, sourceDisplayName, sourceNamePrefix, sourceGroupName, sourceFilterJson)
   const collidesWithDifferentSource = list.some(item =>
     (item.sourceId || '').trim() === candidate &&
     (
       normalizeSourceURL(item.sourceUrl || '') !== normalizedURL ||
+      (item.sourceDisplayName || '').trim() !== normalizedDisplayName ||
       (item.groupName || '').trim() !== normalizedGroup ||
-      (item.sourceNamePrefix || '').trim() !== normalizedPrefix
+      (item.sourceNamePrefix || '').trim() !== normalizedPrefix ||
+      (item.sourceFilterJson || '').trim() !== normalizedFilter
     )
   )
   if (collidesWithDifferentSource) {
@@ -149,6 +156,7 @@ export function normalizeSourceMeta(meta: URLImportSourceMeta): URLImportSourceM
   return {
     sourceId: meta.sourceId.trim(),
     sourceUrl: meta.sourceUrl.trim(),
+    sourceDisplayName: meta.sourceDisplayName.trim(),
     sourceNamePrefix: meta.sourceNamePrefix.trim(),
     sourceGroupName: meta.sourceGroupName.trim(),
     sourceDnsServers: meta.sourceDnsServers.trim(),
@@ -174,6 +182,7 @@ export function readStoredSourceMetas(): URLImportSourceMeta[] {
         return normalizeSourceMeta({
           sourceId,
           sourceUrl,
+          sourceDisplayName: String(record.sourceDisplayName || ''),
           sourceNamePrefix: String(record.sourceNamePrefix || ''),
           sourceGroupName: String(record.sourceGroupName || ''),
           sourceDnsServers: String(record.sourceDnsServers || ''),
@@ -235,6 +244,7 @@ export function collectURLImportSources(list: BrowserProxy[], archived: URLImpor
       sourceMap.set(sourceId, {
         sourceId,
         sourceUrl,
+        sourceDisplayName: (item.sourceDisplayName || '').trim(),
         sourceNamePrefix: (item.sourceNamePrefix || '').trim(),
         sourceGroupName: (item.groupName || '').trim(),
         sourceDnsServers: (item.dnsServers || '').trim(),
@@ -249,6 +259,7 @@ export function collectURLImportSources(list: BrowserProxy[], archived: URLImpor
 
     last.proxyCount += 1
     last.sourceUrl = sourceUrl
+    last.sourceDisplayName = (item.sourceDisplayName || '').trim()
     last.sourceNamePrefix = (item.sourceNamePrefix || '').trim()
     last.sourceGroupName = (item.groupName || '').trim()
     last.sourceDnsServers = (item.dnsServers || '').trim()

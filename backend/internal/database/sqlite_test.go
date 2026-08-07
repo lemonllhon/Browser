@@ -69,6 +69,7 @@ func TestMigrateRepairsSchemaWhenMigrationVersionIsAlreadyLatest(t *testing.T) {
 		"browser_proxies": {
 			"group_name",
 			"last_ip_health_json",
+			"source_display_name",
 			"source_filter_json",
 			"probe_policy_json",
 			"last_probe_meta_json",

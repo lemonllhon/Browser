@@ -81,6 +81,7 @@ export function buildRefreshedSourceProxies(
       groupName: sourceGroupName || undefined,
       sourceId: meta.sourceId,
       sourceUrl: meta.sourceUrl,
+      sourceDisplayName: meta.sourceDisplayName || undefined,
       sourceNamePrefix: prefix || undefined,
       sourceFilterJson: meta.sourceFilterJson || undefined,
       sourceAutoRefresh: meta.sourceAutoRefresh,

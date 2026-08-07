@@ -105,6 +105,7 @@ export interface BrowserProxy {
   groupName?: string
   sourceId?: string
   sourceUrl?: string
+  sourceDisplayName?: string
   sourceNamePrefix?: string
   sourceFilterJson?: string
   sourceAutoRefresh?: boolean

@@ -160,6 +160,8 @@ type BrowserProxy struct {
 	SortOrder   int    `yaml:"sort_order,omitempty" json:"sortOrder,omitempty"`
 	SourceID    string `yaml:"source_id,omitempty" json:"sourceId,omitempty"`
 	SourceURL   string `yaml:"source_url,omitempty" json:"sourceUrl,omitempty"`
+	// 资源显示名称，用于区分同一订阅 URL 的多个筛选/归类记录
+	SourceDisplayName string `yaml:"source_display_name,omitempty" json:"sourceDisplayName,omitempty"`
 	// URL 导入时的名称前缀，用于后续自动刷新时重建同名策略
 	SourceNamePrefix string `yaml:"source_name_prefix,omitempty" json:"sourceNamePrefix,omitempty"`
 	// URL 导入时的预览筛选策略，用于刷新订阅时定向重建节点

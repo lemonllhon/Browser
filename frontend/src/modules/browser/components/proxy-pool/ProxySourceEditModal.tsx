@@ -6,6 +6,7 @@ import { ProxyEditableSelect } from '../BrowserThemeControls'
 
 export interface ProxySourceEditForm {
   sourceUrl: string
+  sourceDisplayName: string
   groupName: string
   namePrefix: string
   dnsServers: string
@@ -56,6 +57,13 @@ export function ProxySourceEditModal({
       }
     >
       <div className="space-y-4">
+        <FormItem label="资源名称" required>
+          <Input
+            value={form.sourceDisplayName}
+            onChange={e => onFormChange(prev => ({ ...prev, sourceDisplayName: e.target.value }))}
+            placeholder="例如：美国健康节点、韩国住宅节点"
+          />
+        </FormItem>
         <FormItem label="订阅 URL / 手动资源标识" required>
           <Input
             value={form.sourceUrl}

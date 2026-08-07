@@ -266,7 +266,7 @@ func (c *ProxyMaintenanceCoordinator) runRound(scheduledAt time.Time) {
 			c.logRoundComplete(log, runID, startedAt, stats)
 			return
 		}
-		if isDirectBrowserProxy(item) || !item.AllowAutoProbeFront || proxyFrontRecentlyHealthy(item) {
+		if shouldSkipProxyMaintenance(item) || !item.AllowAutoProbeFront || proxyFrontRecentlyHealthy(item) {
 			continue
 		}
 		if c.app.proxyProbeService.effectivePolicy(item, nil).Mode == "chain" {
@@ -340,6 +340,9 @@ func (c *ProxyMaintenanceCoordinator) runRound(scheduledAt time.Time) {
 			// 本轮后续清理，但继续完成订阅刷新和结果通知。
 			if !c.autoDeleteEnabled() {
 				break
+			}
+			if shouldSkipProxyMaintenance(item) {
+				continue
 			}
 			meta := config.BrowserProxyProbeMeta{}
 			if json.Unmarshal([]byte(item.LastProbeMetaJSON), &meta) != nil || meta.Status != ProxyProbeTargetFailed || meta.ConsecutiveTargetFailures < 2 {
@@ -429,7 +432,7 @@ func (c *ProxyMaintenanceCoordinator) runProbePhase(proxies []config.BrowserProx
 					if !c.maintenanceEnabled() {
 						continue
 					}
-					if isDirectBrowserProxy(item) {
+					if shouldSkipProxyMaintenance(item) {
 						continue
 					}
 					result := c.app.proxyProbeService.probe(item.ProxyId, kind, nil, proxyProbeOptions{
@@ -509,7 +512,7 @@ func (c *ProxyMaintenanceCoordinator) persistRoundStatuses(initial []config.Brow
 		}
 	}
 	for _, item := range initial {
-		if !c.maintenanceEnabled() || isDirectBrowserProxy(item) {
+		if !c.maintenanceEnabled() || shouldSkipProxyMaintenance(item) {
 			continue
 		}
 		latency, hasLatency := latencyByID[item.ProxyId]
@@ -536,6 +539,15 @@ func (c *ProxyMaintenanceCoordinator) persistRoundStatuses(initial []config.Brow
 		payload, _ := json.Marshal(chosen.Meta)
 		_ = metaDAO.UpdateProbeMeta(item.ProxyId, string(payload))
 	}
+}
+
+// Built-in direct and local application proxies are runtime facilities, not
+// managed pool nodes. In particular, __local__ legitimately refuses 7890 while
+// the application proxy is not running and must never accumulate maintenance
+// failures or be auto-deleted for that reason.
+func shouldSkipProxyMaintenance(item BrowserProxy) bool {
+	id := strings.ToLower(strings.TrimSpace(item.ProxyId))
+	return id == "__direct__" || id == "__local__" || isDirectBrowserProxy(item)
 }
 
 func uniqueStrings(values []string) []string {

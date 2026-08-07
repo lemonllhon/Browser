@@ -51,3 +51,65 @@ func TestFetchProxyHealthJSONKeepsServiceFailureDistinct(t *testing.T) {
 		t.Fatalf("expected service HTTP error, got %v", err)
 	}
 }
+
+func TestFetchProxyHealthWithFallbackAcceptsIndependentHTTPSExit(t *testing.T) {
+	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			t.Fatal("test server does not support hijacking")
+		}
+		conn, _, err := hj.Hijack()
+		if err != nil {
+			t.Fatalf("hijack primary connection: %v", err)
+		}
+		_ = conn.Close()
+	}))
+	defer primary.Close()
+	fallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Trace-Health-Check") != "fallback" {
+			http.Error(w, "missing fallback header", http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write([]byte("ip=2001:db8::8\nloc=GB\ncolo=LHR\nhttp=http/2\ntls=TLSv1.3\n"))
+	}))
+	defer fallback.Close()
+
+	result, err := fetchProxyHealthWithFallback(fallback.Client(), primary.URL, fallback.URL)
+	if err != nil {
+		t.Fatalf("fallback health check: %v", err)
+	}
+	if result["source"] != "cloudflare-trace-fallback" || result["ip"] != "2001:db8::8" || result["ipVersion"] != "IPv6" {
+		t.Fatalf("unexpected fallback result: %#v", result)
+	}
+	if result["countryCode"] != "GB" || result["degraded"] != true || !strings.Contains(stringValue(result["primaryError"]), "EOF") {
+		t.Fatalf("fallback metadata not retained: %#v", result)
+	}
+}
+
+func TestFetchProxyHealthWithFallbackRequiresBothTargetsToFail(t *testing.T) {
+	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "primary unavailable", http.StatusServiceUnavailable)
+	}))
+	defer primary.Close()
+	fallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "fallback unavailable", http.StatusBadGateway)
+	}))
+	defer fallback.Close()
+
+	_, err := fetchProxyHealthWithFallback(primary.Client(), primary.URL, fallback.URL)
+	if err == nil || !strings.Contains(err.Error(), "HTTP 503") || !strings.Contains(err.Error(), "HTTP 502") {
+		t.Fatalf("expected combined primary and fallback error, got %v", err)
+	}
+}
+
+func TestFetchCloudflareTraceRejectsInvalidExitIP(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("loc=US\ncolo=LAX\n"))
+	}))
+	defer server.Close()
+
+	_, err := fetchCloudflareTrace(server.Client(), server.URL)
+	if err == nil || !strings.Contains(err.Error(), "有效出口 IP") {
+		t.Fatalf("expected invalid exit IP error, got %v", err)
+	}
+}

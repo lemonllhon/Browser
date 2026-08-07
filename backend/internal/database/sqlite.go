@@ -544,6 +544,13 @@ var migrations = []migration{
 			`ALTER TABLE browser_profiles ADD COLUMN auto_proxy_switch_used_proxy_ids TEXT NOT NULL DEFAULT '[]'`,
 		},
 	},
+	{
+		version: 28,
+		desc:    "代理订阅保存资源显示名称",
+		stmts: []string{
+			`ALTER TABLE browser_proxies ADD COLUMN source_display_name TEXT NOT NULL DEFAULT ''`,
+		},
+	},
 	// ── 新版本在此追加，格式：
 	// {
 	//     version: 4,

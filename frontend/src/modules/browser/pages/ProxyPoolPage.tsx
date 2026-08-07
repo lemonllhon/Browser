@@ -6,6 +6,7 @@ import { saveBrowserProxies, fetchClashImportFromURL, fetchBrowserProxyMaintenan
 import type { ProtoBrowserProxySourcePolicy, ProtoBrowserProxySourceQuarantine } from '../../../shared/ipc/proxy'
 import { ProxyImportModal } from '../components/proxy-pool/ProxyImportModal'
 import { ProxyImportPreviewModal } from '../components/proxy-pool/ProxyImportPreviewModal'
+import type { ProxyImportSavedBatch, ProxyImportWorkspaceStep } from '../components/proxy-pool/ProxyImportPreviewModal'
 import { ProxyEditModal } from '../components/proxy-pool/ProxyEditModal'
 import type { ProxyEditForm } from '../components/proxy-pool/ProxyEditModal'
 import { ProxyBatchProbePolicyModal } from '../components/proxy-pool/ProxyBatchProbePolicyModal'
@@ -37,11 +38,11 @@ import { parseClashImportText } from '../utils/clashProxyImport'
 import type { DirectImportForm } from '../utils/directProxyImport'
 import { buildManualSourceURL, collectURLImportSources, defaultImportSourceName, isRefreshableSourceURL, normalizeSourceMeta, onStoredSourceMetasChanged, parseManualSourceURL, readStoredSourceMetas, resolveImportSourceID, sourceHostLabel, writeStoredSourceMetas } from '../utils/proxySourceMeta'
 import type { URLImportSourceMeta } from '../utils/proxySourceMeta'
-import { buildSourceRefreshFilterSnapshot, normalizePreviewSearchText, parseSourceRefreshFilter, previewHealthMatchesFilter, previewItemMatchesSourceRefreshFilter, previewLatencyMatchesFilter, sourceRefreshFilterLabel } from '../utils/proxyPreviewFilters'
+import { buildExactSourceRefreshFilter, buildSourceRefreshFilterSnapshot, normalizePreviewSearchText, previewHealthMatchesFilter, previewLatencyMatchesFilter, sourceRefreshFilterLabel } from '../utils/proxyPreviewFilters'
 import type { PreviewHealthFilter, PreviewLatencyFilter } from '../utils/proxyPreviewFilters'
 import { BUILTIN_PROXY_IDS, buildImportPreview, ensureBuiltinProxies, isBuiltinProxy, proxyHealthCountryCode, proxyHealthIPTypeLabel, toDisplayList } from '../utils/proxyDisplay'
 import type { ProxyDisplayInfo } from '../utils/proxyDisplay'
-import { appendSourceIgnoredProxyNames, buildImportCandidatesFromClash, createExistingProxyIDPicker, nextProxyID, renameSourceProxyName } from '../utils/proxySourceRefresh'
+import { buildImportCandidatesFromClash, createExistingProxyIDPicker, nextProxyID, renameSourceProxyName } from '../utils/proxySourceRefresh'
 import { DEFAULT_PROXY_REFRESH_INTERVAL_M, MAX_PROXY_REFRESH_INTERVAL_M, MIN_PROXY_REFRESH_INTERVAL_M, normalizeRefreshIntervalM } from '../utils/proxyRefreshConfig'
 import { useProxyProbeState } from '../hooks/useProxyProbeState'
 import { useProxyPreviewProbeState } from '../hooks/useProxyPreviewProbeState'
@@ -55,6 +56,12 @@ type ProxyMaintenanceSettings = {
   enabled: boolean
   intervalM: number
   autoDelete: boolean
+}
+
+function applyImportNamePrefix(name: string, prefix: string): string {
+  const normalizedName = name.trim()
+  const normalizedPrefix = prefix.trim()
+  return normalizedPrefix ? `${normalizedPrefix}-${normalizedName}` : normalizedName
 }
 
 function defaultProbePolicy(mode: BrowserProxyProbePolicy['mode'] = 'direct'): BrowserProxyProbePolicy {
@@ -168,6 +175,8 @@ export function ProxyPoolPage() {
   const [directImportForm, setDirectImportForm] = useState<DirectImportForm>(() => ({ ...INITIAL_DIRECT_IMPORT_FORM }))
   const [directImportText, setDirectImportText] = useState('')
   const [previewModalOpen, setPreviewModalOpen] = useState(false)
+  const [previewWorkspaceStep, setPreviewWorkspaceStep] = useState<ProxyImportWorkspaceStep>('select')
+  const [savedImportBatches, setSavedImportBatches] = useState<ProxyImportSavedBatch[]>([])
   const [previewList, setPreviewList] = useState<ProxyDisplayInfo[]>([])
   const [previewSelectedIds, setPreviewSelectedIds] = useState<Set<string>>(new Set())
   const [previewKeyword, setPreviewKeyword] = useState('')
@@ -176,7 +185,6 @@ export function ProxyPoolPage() {
   const [previewCountryFilter, setPreviewCountryFilter] = useState('all')
   const [previewSelectionSyncTick, setPreviewSelectionSyncTick] = useState(0)
   const [removedPreviewProxyNames, setRemovedPreviewProxyNames] = useState<string[]>([])
-  const [previewSourceFilterJson, setPreviewSourceFilterJson] = useState('')
   const [importing, setImporting] = useState(false)
   const [fetchingImportUrl, setFetchingImportUrl] = useState(false)
   const [refreshingAllSources, setRefreshingAllSources] = useState(false)
@@ -198,7 +206,7 @@ export function ProxyPoolPage() {
   const [sourceQuarantineActionKey, setSourceQuarantineActionKey] = useState('')
   const [editingSource, setEditingSource] = useState<URLImportSourceMeta | null>(null)
   const [sourceEditForm, setSourceEditForm] = useState({
-    sourceUrl: '', groupName: '', namePrefix: '', dnsServers: '',
+    sourceUrl: '', sourceDisplayName: '', groupName: '', namePrefix: '', dnsServers: '',
     nodeProbePolicy: defaultProbePolicy('direct'), sourceFetchPolicy: defaultProbePolicy('direct'),
   })
   const [sourceDeleteConfirmOpen, setSourceDeleteConfirmOpen] = useState(false)
@@ -755,6 +763,10 @@ export function ProxyPoolPage() {
   ])
 
   const previewSelectedCount = previewSelectedIds.size
+  const previewSelectedItems = useMemo(
+    () => previewList.filter(item => previewSelectedIds.has(item.proxyId)),
+    [previewList, previewSelectedIds],
+  )
   const previewAllFilteredSelected = filteredPreviewList.length > 0 && filteredPreviewList.every(p => previewSelectedIds.has(p.proxyId))
   const previewSomeFilteredSelected = filteredPreviewList.some(p => previewSelectedIds.has(p.proxyId))
   const previewHasActiveFilter = !!previewKeyword.trim() || previewLatencyFilter !== 'all' || previewHealthFilter !== 'all' || previewCountryFilter !== 'all'
@@ -763,9 +775,6 @@ export function ProxyPoolPage() {
   useEffect(() => {
     if (previewSelectionSyncTick === 0) return
     setPreviewSelectedIds(new Set(filteredPreviewList.map(item => item.proxyId)))
-    // The source filter is rebuilt at confirmation time after the user has
-    // finished any manual selection adjustments.
-    setPreviewSourceFilterJson('')
   }, [previewSelectionSyncTick])
 
   const requestPreviewSelectionSync = () => {
@@ -780,6 +789,20 @@ export function ProxyPoolPage() {
     Object.keys(previewIPHealthMap).length > 0
   )
 
+  const previewSelectedIsWholeFilteredSet = previewHasActiveFilter &&
+    previewSelectedItems.length === filteredPreviewList.length &&
+    filteredPreviewList.every(item => previewSelectedIds.has(item.proxyId))
+  const previewFirstBatchContainsEveryNode = savedImportBatches.length === 0 &&
+    !previewHasActiveFilter && previewSelectedItems.length === previewList.length
+  const previewSelectionRuleJson = previewSelectedIsWholeFilteredSet
+    ? buildCurrentPreviewSourceFilterJson()
+    : previewFirstBatchContainsEveryNode
+      ? ''
+      : buildExactSourceRefreshFilter(previewSelectedItems.map(item => applyImportNamePrefix(item.proxyName, importNamePrefix)))
+  const previewSelectionRuleLabel = sourceRefreshFilterLabel(previewSelectionRuleJson) === '-'
+    ? '全部节点'
+    : sourceRefreshFilterLabel(previewSelectionRuleJson)
+
   const resetPreviewDetectionState = () => {
     setPreviewSelectedIds(new Set())
     setPreviewKeyword('')
@@ -788,7 +811,6 @@ export function ProxyPoolPage() {
     setPreviewCountryFilter('all')
     setPreviewSelectionSyncTick(0)
     resetPreviewProbeState()
-    setPreviewSourceFilterJson('')
   }
 
   const handleToggleAll = () => {
@@ -941,24 +963,10 @@ export function ProxyPoolPage() {
         filteredPreviewList.forEach(p => next.add(p.proxyId))
         return next
       })
-      if (previewSourceFilterJson && buildCurrentPreviewSourceFilterJson() !== previewSourceFilterJson) {
-        setPreviewSourceFilterJson('')
-      }
     }
   }
 
   const handleTogglePreviewOne = (proxyId: string) => {
-    const selectedNow = previewSelectedIds.has(proxyId)
-    const sourceFilter = parseSourceRefreshFilter(previewSourceFilterJson)
-    const record = previewList.find(item => item.proxyId === proxyId)
-    if (
-      sourceFilter &&
-      !selectedNow &&
-      record &&
-      !previewItemMatchesSourceRefreshFilter(record, sourceFilter, previewLatencyMap[proxyId], previewIPHealthMap[proxyId])
-    ) {
-      setPreviewSourceFilterJson('')
-    }
     setPreviewSelectedIds(prev => {
       const next = new Set(prev)
       next.has(proxyId) ? next.delete(proxyId) : next.add(proxyId)
@@ -972,7 +980,6 @@ export function ProxyPoolPage() {
       return
     }
     setPreviewSelectedIds(new Set(filteredPreviewList.map(item => item.proxyId)))
-    setPreviewSourceFilterJson(buildCurrentPreviewSourceFilterJson())
   }
 
   const removePreviewItems = (removeIds: Set<string>, trackIgnored = true) => {
@@ -1436,11 +1443,34 @@ export function ProxyPoolPage() {
     setImportModalOpen(true)
   }
 
+  const handleCloseImportWorkspace = () => {
+    if (importing || fetchingImportUrl) return
+    setImportModalOpen(false)
+    setPreviewModalOpen(false)
+    setPreviewWorkspaceStep('select')
+    setSavedImportBatches([])
+    setImportUrl('')
+    setImportResolvedUrl('')
+    setImportText('')
+    setImportDnsServers('')
+    setImportNamePrefix('')
+    setImportGroupName('')
+    setImportSourceName('')
+    setImportProbePolicy(defaultProbePolicy('direct'))
+    setImportSourceFetchPolicy(defaultProbePolicy('direct'))
+    setDirectImportForm({ ...INITIAL_DIRECT_IMPORT_FORM })
+    setDirectImportText('')
+    setPreviewList([])
+    resetPreviewDetectionState()
+    setRemovedPreviewProxyNames([])
+  }
+
   const handleEditSource = (source: URLImportSourceMeta) => {
     const policy = sourcePolicies[source.sourceId]
     setEditingSource(source)
     setSourceEditForm({
       sourceUrl: source.sourceUrl,
+      sourceDisplayName: source.sourceDisplayName,
       groupName: source.sourceGroupName,
       namePrefix: source.sourceNamePrefix,
       dnsServers: source.sourceDnsServers,
@@ -1480,8 +1510,13 @@ export function ProxyPoolPage() {
     }
 
     const nextGroup = sourceEditForm.groupName.trim()
+    const nextDisplayName = sourceEditForm.sourceDisplayName.trim()
     const nextPrefix = sourceEditForm.namePrefix.trim()
     const nextDNS = sourceEditForm.dnsServers.trim()
+    if (!nextDisplayName) {
+      toast.error('资源名称不能为空')
+      return
+    }
 
     try {
       const latest = await fetchLatestProxyList()
@@ -1496,6 +1531,7 @@ export function ProxyPoolPage() {
         return {
           ...item,
           proxyName: renameSourceProxyName(item.proxyName, editingSource.sourceNamePrefix, nextPrefix),
+          sourceDisplayName: nextDisplayName,
           groupName: nextGroup || undefined,
           dnsServers: nextDNS || undefined,
           sourceUrl: nextURL,
@@ -1514,6 +1550,7 @@ export function ProxyPoolPage() {
         if (item.sourceId !== editingSource.sourceId) return item
         return normalizeSourceMeta({
           ...item,
+          sourceDisplayName: nextDisplayName,
           sourceUrl: nextURL,
           sourceGroupName: nextGroup,
           sourceNamePrefix: nextPrefix,
@@ -1624,9 +1661,8 @@ export function ProxyPoolPage() {
 
   const handleParseImport = () => {
     try {
-      const prefix = importNamePrefix.trim()
       const candidates = importMode === 'clash'
-        ? buildImportCandidatesFromClash(parseClashImportText(importText), prefix)
+        ? buildImportCandidatesFromClash(parseClashImportText(importText), '')
         : [
             ...parseDirectProxyBatchText(directImportText, directImportForm.protocol),
             ...(directImportForm.server.trim() || directImportForm.port.trim()
@@ -1637,10 +1673,14 @@ export function ProxyPoolPage() {
         toast.error('未解析到可导入代理')
         return
       }
-      const preview = buildImportPreview(candidates, importGroupName.trim())
+      const preview = buildImportPreview(candidates, '')
         .map(item => ({ ...item, probePolicyJson: JSON.stringify(importProbePolicy) }))
       resetPreviewDetectionState()
       setRemovedPreviewProxyNames([])
+      setSavedImportBatches([])
+      setPreviewWorkspaceStep('select')
+      setImportSourceName('')
+      setImportNamePrefix('')
       setPreviewList(preview)
       setPreviewSelectedIds(new Set(preview.map(item => item.proxyId)))
       setImportModalOpen(false)
@@ -1650,33 +1690,48 @@ export function ProxyPoolPage() {
     }
   }
 
-  const handleConfirmImport = async () => {
+  const handleBeginImportClassification = () => {
+    if (previewSelectedCount === 0) {
+      toast.error('请至少选择 1 个节点')
+      return
+    }
+    setPreviewWorkspaceStep('classify')
+  }
+
+  const handleSaveImportBatch = async () => {
     const selectedPreviewList = previewList.filter(item => previewSelectedIds.has(item.proxyId))
     if (selectedPreviewList.length === 0) {
-      toast.error('请至少选择 1 个代理后再导入')
+      toast.error('请至少选择 1 个节点后再保存')
       return
     }
     setImporting(true)
     try {
       const sourceURL = importMode === 'clash' ? (importResolvedUrl.trim() || importUrl.trim()) : ''
       const isURLImport = isRefreshableSourceURL(sourceURL)
-      const sourceNamePrefix = importMode === 'clash' ? importNamePrefix.trim() : ''
+      const sourceNamePrefix = importNamePrefix.trim()
       const sourceGroupName = importGroupName.trim()
       const sourceDisplayName = importSourceName.trim() || defaultImportSourceName(importMode, sourceGroupName, sourceNamePrefix, selectedPreviewList.length)
       const effectiveSourceURL = isURLImport ? sourceURL : buildManualSourceURL(importMode, sourceDisplayName)
       const sourceAutoRefresh = isURLImport ? globalAutoRefreshEnabled : false
       const sourceRefreshIntervalM = sourceAutoRefresh ? globalRefreshInterval : 0
       const sourceLastRefreshAt = isURLImport ? new Date().toISOString() : ''
-      let sourceFilterJson = isURLImport ? previewSourceFilterJson : ''
-      if (isURLImport && previewHasActiveFilter) {
-        // The active preview filters are the source of truth for subsequent
-        // subscription refreshes, even when the user manually unchecks one
-        // of the currently visible nodes before importing.
-        sourceFilterJson = buildCurrentPreviewSourceFilterJson()
+      let sourceFilterJson = ''
+      if (isURLImport) {
+        const selectedIsWholeFilteredSet = previewHasActiveFilter &&
+          selectedPreviewList.length === filteredPreviewList.length &&
+          filteredPreviewList.every(item => previewSelectedIds.has(item.proxyId))
+        const firstBatchContainsEveryNode = savedImportBatches.length === 0 &&
+          !previewHasActiveFilter && selectedPreviewList.length === previewList.length
+        if (selectedIsWholeFilteredSet) {
+          sourceFilterJson = buildCurrentPreviewSourceFilterJson()
+        } else if (!firstBatchContainsEveryNode) {
+          sourceFilterJson = buildExactSourceRefreshFilter(
+            selectedPreviewList.map(item => applyImportNamePrefix(item.proxyName, sourceNamePrefix)),
+          )
+        }
       }
-      const sourceFilter = parseSourceRefreshFilter(sourceFilterJson)
       const latest = await fetchLatestProxyList()
-      const sourceID = resolveImportSourceID(latest, effectiveSourceURL, sourceNamePrefix, sourceGroupName)
+      const sourceID = resolveImportSourceID(latest, effectiveSourceURL, sourceDisplayName, sourceNamePrefix, sourceGroupName, sourceFilterJson)
       const oldSourceProxies = sourceID
         ? latest.filter(item => (item.sourceId || '').trim() === sourceID)
         : []
@@ -1684,17 +1739,19 @@ export function ProxyPoolPage() {
 
       const oldSourceByID = new Map(oldSourceProxies.map(item => [item.proxyId, item]))
       const newProxies: BrowserProxy[] = selectedPreviewList.map((p) => {
-        const proxyId = pickExistingID(p.proxyName, p.proxyConfig) || nextProxyID()
+        const proxyName = applyImportNamePrefix(p.proxyName, sourceNamePrefix)
+        const proxyId = pickExistingID(proxyName, p.proxyConfig) || nextProxyID()
         const old = oldSourceByID.get(proxyId)
         const unchanged = old?.proxyConfig.trim() === p.proxyConfig.trim()
         return {
           proxyId,
-          proxyName: p.proxyName,
+          proxyName,
           proxyConfig: p.proxyConfig,
           dnsServers: importMode === 'clash' ? importDnsServers.trim() || undefined : undefined,
           groupName: sourceGroupName || undefined,
           sourceId: sourceID || undefined,
           sourceUrl: effectiveSourceURL || undefined,
+          sourceDisplayName: sourceDisplayName || undefined,
           sourceNamePrefix: sourceNamePrefix || undefined,
           sourceFilterJson: sourceFilterJson || undefined,
           sourceAutoRefresh,
@@ -1722,37 +1779,29 @@ export function ProxyPoolPage() {
         })
         setSourcePolicies(current => ({ ...current, [savedPolicy.sourceId]: savedPolicy }))
       }
-      const unselectedPreviewProxyNames = previewList
-        .filter(item => !previewSelectedIds.has(item.proxyId))
-        .filter(item => !sourceFilter || previewItemMatchesSourceRefreshFilter(
-          item,
-          sourceFilter,
-          previewLatencyMap[item.proxyId],
-          previewIPHealthMap[item.proxyId]
-        ))
-        .map(item => item.proxyName)
-      const ignoredProxyNames = [...removedPreviewProxyNames, ...unselectedPreviewProxyNames]
-      if (sourceID && ignoredProxyNames.length > 0) {
-        appendSourceIgnoredProxyNames(sourceID, ignoredProxyNames)
-      }
-      setPreviewModalOpen(false)
-      setImportUrl('')
-      setImportResolvedUrl('')
-      setImportText('')
-      setImportDnsServers('')
+      setSavedImportBatches(current => [...current, {
+        sourceId: sourceID,
+        sourceDisplayName,
+        count: newProxies.length,
+        groupName: sourceGroupName,
+        namePrefix: sourceNamePrefix,
+        filterLabel: sourceRefreshFilterLabel(sourceFilterJson),
+      }])
+      const assignedIDs = new Set(selectedPreviewList.map(item => item.proxyId))
+      setPreviewList(current => current.filter(item => !assignedIDs.has(item.proxyId)))
+      removePreviewProbeResults(assignedIDs)
+      setPreviewSelectedIds(new Set())
+      setPreviewKeyword('')
+      setPreviewLatencyFilter('all')
+      setPreviewHealthFilter('all')
+      setPreviewCountryFilter('all')
+      setPreviewWorkspaceStep('select')
       setImportNamePrefix('')
       setImportGroupName('')
       setImportSourceName('')
-      setImportProbePolicy(defaultProbePolicy('direct'))
-      setImportSourceFetchPolicy(defaultProbePolicy('direct'))
-      setDirectImportForm({ ...INITIAL_DIRECT_IMPORT_FORM })
-      setDirectImportText('')
-      setPreviewList([])
-      resetPreviewDetectionState()
-      setRemovedPreviewProxyNames([])
-      toast.success(`成功导入 ${newProxies.length} 个代理`)
+      toast.success(`已保存资源“${sourceDisplayName}”，包含 ${newProxies.length} 个节点`)
     } catch (error: unknown) {
-      toast.error(resolveActionErrorMessage(error, '导入失败'))
+      toast.error(resolveActionErrorMessage(error, '保存这一批失败'))
     } finally {
       setImporting(false)
     }
@@ -1766,13 +1815,13 @@ export function ProxyPoolPage() {
   const sourceColumns: TableColumn<URLImportSourceMeta>[] = [
     {
       key: 'sourceUrl',
-      title: '订阅',
+      title: '资源 / 订阅',
       width: '300px',
       render: (_, record) => (
         <div className="mx-auto min-w-0 max-w-[280px] overflow-hidden text-center text-xs leading-5">
-          <div className="text-[var(--color-text-primary)] truncate" title={record.sourceUrl}>{sourceHostLabel(record.sourceUrl)}</div>
+          <div className="text-[var(--color-text-primary)] truncate" title={record.sourceDisplayName || sourceHostLabel(record.sourceUrl)}>{record.sourceDisplayName || sourceHostLabel(record.sourceUrl)}</div>
           <div className="text-[var(--color-text-muted)] truncate" title={record.sourceUrl}>
-            {parseManualSourceURL(record.sourceUrl) ? '手动添加资源' : record.sourceUrl}
+            {parseManualSourceURL(record.sourceUrl) ? '手动添加资源' : `${sourceHostLabel(record.sourceUrl)} · ${record.sourceUrl}`}
           </div>
         </div>
       ),
@@ -1926,14 +1975,10 @@ export function ProxyPoolPage() {
       <ProxyImportModal
         open={importModalOpen}
         mode={importMode}
-        sourceName={importSourceName}
         importUrl={importUrl}
         resolvedUrl={importResolvedUrl}
         importText={importText}
         dnsServers={importDnsServers}
-        namePrefix={importNamePrefix}
-        groupName={importGroupName}
-        groups={groups}
         directForm={directImportForm}
         directText={directImportText}
         fetching={fetchingImportUrl}
@@ -1942,17 +1987,14 @@ export function ProxyPoolPage() {
         sourceFetchPolicy={importSourceFetchPolicy}
         probeCandidates={proxies}
         ipHealthResults={ipHealthMap}
-        onClose={() => setImportModalOpen(false)}
+        onClose={handleCloseImportWorkspace}
         onParse={handleParseImport}
         onModeChange={handleImportModeChange}
-        onSourceNameChange={setImportSourceName}
         onImportUrlChange={setImportUrl}
         onResolvedUrlChange={setImportResolvedUrl}
         onFetchImportURL={handleFetchImportURL}
         onImportTextChange={setImportText}
         onDnsServersChange={setImportDnsServers}
-        onNamePrefixChange={setImportNamePrefix}
-        onGroupNameChange={setImportGroupName}
         onDirectTextChange={setDirectImportText}
         onDirectFormChange={setDirectImportForm}
         onProbePolicyChange={handleImportProbePolicyChange}
@@ -1961,7 +2003,13 @@ export function ProxyPoolPage() {
 
       <ProxyImportPreviewModal
         open={previewModalOpen}
+        step={previewWorkspaceStep}
         importMode={importMode}
+        sourceLabel={importResolvedUrl.trim() || importUrl.trim() || (importMode === 'clash' ? '手动订阅内容' : '手动代理内容')}
+        sourceName={importSourceName}
+        groupName={importGroupName}
+        namePrefix={importNamePrefix}
+        groups={groups}
         dnsServers={importDnsServers}
         keyword={previewKeyword}
         latencyFilter={previewLatencyFilter}
@@ -1969,6 +2017,7 @@ export function ProxyPoolPage() {
         countryFilter={previewCountryFilter}
         countryOptions={previewCountryOptions}
         previewList={previewList}
+        selectedItems={previewSelectedItems}
         filteredPreviewList={filteredPreviewList}
         selectedCount={previewSelectedCount}
         removedCount={removedPreviewProxyNames.length}
@@ -1980,9 +2029,16 @@ export function ProxyPoolPage() {
         probePolicy={importProbePolicy}
         probeCandidates={proxies}
         ipHealthResults={ipHealthMap}
-        onClose={() => setPreviewModalOpen(false)}
+        savedBatches={savedImportBatches}
+        selectionRuleLabel={previewSelectionRuleLabel}
+        onClose={handleCloseImportWorkspace}
         onBackToImport={() => { setPreviewModalOpen(false); setImportModalOpen(true) }}
-        onConfirmImport={handleConfirmImport}
+        onBeginClassify={handleBeginImportClassification}
+        onBackToSelection={() => setPreviewWorkspaceStep('select')}
+        onSaveBatch={handleSaveImportBatch}
+        onSourceNameChange={setImportSourceName}
+        onGroupNameChange={setImportGroupName}
+        onNamePrefixChange={setImportNamePrefix}
         onKeywordChange={handlePreviewKeywordChange}
         onLatencyFilterChange={handlePreviewLatencyFilterChange}
         onHealthFilterChange={handlePreviewHealthFilterChange}
@@ -1990,8 +2046,8 @@ export function ProxyPoolPage() {
         onTestAll={handlePreviewTestAll}
         onCheckIPHealth={handlePreviewCheckIPHealth}
         onSelectOnlyFiltered={handleSelectOnlyFilteredPreview}
-        onSelectAll={() => { setPreviewSelectedIds(new Set(previewList.map(item => item.proxyId))); setPreviewSourceFilterJson('') }}
-        onClearSelection={() => { setPreviewSelectedIds(new Set()); setPreviewSourceFilterJson('') }}
+        onSelectAll={() => setPreviewSelectedIds(new Set(previewList.map(item => item.proxyId)))}
+        onClearSelection={() => setPreviewSelectedIds(new Set())}
         onProbePolicyChange={handleImportProbePolicyChange}
       />
 

@@ -44,6 +44,7 @@ type BrowserProxy struct {
 	SortOrder              int32
 	SourceID               string
 	SourceURL              string
+	SourceDisplayName      string
 	SourceNamePrefix       string
 	SourceFilterJSON       string
 	SourceAutoRefresh      bool
@@ -1031,6 +1032,7 @@ func EncodeBrowserProxy(message BrowserProxy) []byte {
 	out = appendStringField(out, 18, message.ProbePolicyJSON)
 	out = appendStringField(out, 19, message.LastProbeMetaJSON)
 	out = appendBoolField(out, 20, message.AllowAutoProbeFront)
+	out = appendStringField(out, 21, message.SourceDisplayName)
 	return out
 }
 
@@ -1117,6 +1119,10 @@ func DecodeBrowserProxy(payload []byte) (BrowserProxy, error) {
 		case 20:
 			value, err := consumeBoolValue(wireType, value)
 			result.AllowAutoProbeFront = value
+			return err
+		case 21:
+			text, err := consumeStringValue(wireType, value)
+			result.SourceDisplayName = text
 			return err
 		default:
 			return nil

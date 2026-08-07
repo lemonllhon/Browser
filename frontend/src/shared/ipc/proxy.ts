@@ -52,6 +52,7 @@ export type ProtoBrowserProxy = {
   sortOrder?: number
   sourceId?: string
   sourceUrl?: string
+  sourceDisplayName?: string
   sourceNamePrefix?: string
   sourceFilterJson?: string
   sourceAutoRefresh?: boolean
@@ -429,6 +430,7 @@ export function encodeBrowserProxy(proxy: ProtoBrowserProxy): Uint8Array {
     encodeStringField(18, item.probePolicyJson ?? '{"mode":"inherit"}'),
     encodeStringField(19, item.lastProbeMetaJson ?? ''),
     encodeBoolField(20, item.allowAutoProbeFront !== false),
+    encodeStringField(21, item.sourceDisplayName ?? ''),
   ])
 }
 
@@ -452,6 +454,7 @@ function normalizeBrowserProxy(proxy: ProtoBrowserProxy): ProtoBrowserProxy {
     sortOrder: normalizeInt32(item.sortOrder),
     sourceId: sourceUrl ? normalizeOptionalString(item.sourceId) : undefined,
     sourceUrl: sourceUrl || undefined,
+    sourceDisplayName: sourceUrl ? normalizeOptionalString(item.sourceDisplayName) : undefined,
     sourceNamePrefix: sourceUrl ? normalizeOptionalString(item.sourceNamePrefix) : undefined,
     sourceFilterJson: sourceUrl ? normalizeOptionalString(item.sourceFilterJson) : undefined,
     sourceAutoRefresh,
@@ -843,6 +846,9 @@ export function decodeBrowserProxy(payload: Uint8Array): ProtoBrowserProxy {
           break
         case 19:
           proxy.lastProbeMetaJson = text
+          break
+        case 21:
+          proxy.sourceDisplayName = text
           break
       }
       continue

@@ -10,6 +10,7 @@ export interface SourceRefreshFilter {
   countryFilter?: string
   requiresLatency?: boolean
   requiresIPHealth?: boolean
+  includedProxyNames?: string[]
 }
 
 export interface ProxyFilterableItem {
@@ -56,8 +57,11 @@ function normalizeSourceRefreshFilter(input: unknown): SourceRefreshFilter | nul
     : 'all'
   const requiresLatency = !!record.requiresLatency
   const requiresIPHealth = !!record.requiresIPHealth
+  const includedProxyNames = Array.isArray(record.includedProxyNames)
+    ? Array.from(new Set(record.includedProxyNames.map(value => String(value || '').trim()).filter(Boolean)))
+    : []
 
-  const active = !!keyword || latencyFilter !== 'all' || healthFilter !== 'all' || countryFilter !== 'all'
+  const active = !!keyword || latencyFilter !== 'all' || healthFilter !== 'all' || countryFilter !== 'all' || includedProxyNames.length > 0
   if (!active) return null
   return {
     keyword: keyword || undefined,
@@ -66,6 +70,7 @@ function normalizeSourceRefreshFilter(input: unknown): SourceRefreshFilter | nul
     countryFilter,
     requiresLatency,
     requiresIPHealth,
+    includedProxyNames: includedProxyNames.length > 0 ? includedProxyNames : undefined,
   }
 }
 
@@ -104,6 +109,10 @@ export function buildSourceRefreshFilterSnapshot(
   return encodeSourceRefreshFilter(filter)
 }
 
+export function buildExactSourceRefreshFilter(proxyNames: string[]): string {
+  return encodeSourceRefreshFilter({ includedProxyNames: proxyNames })
+}
+
 export function sourceRefreshFilterLabel(raw: string): string {
   const filter = parseSourceRefreshFilter(raw)
   if (!filter) return '-'
@@ -116,6 +125,7 @@ export function sourceRefreshFilterLabel(raw: string): string {
     parts.push(PREVIEW_LATENCY_FILTER_OPTIONS.find(item => item.value === filter.latencyFilter)?.label || filter.latencyFilter)
   }
   if (filter.keyword) parts.push(`搜索:${filter.keyword}`)
+  if (filter.includedProxyNames?.length) parts.push(`指定节点:${filter.includedProxyNames.length}`)
   return parts.join(' / ') || '-'
 }
 
@@ -152,6 +162,7 @@ export function previewItemMatchesSourceRefreshFilter(
   latency: number | undefined,
   health: ProxyIPHealthResult | undefined
 ): boolean {
+  if (filter.includedProxyNames?.length && !filter.includedProxyNames.includes(item.proxyName)) return false
   const latencyFilter = filter.latencyFilter || 'all'
   if (!previewLatencyMatchesFilter(latency, latencyFilter)) return false
 
