@@ -75,7 +75,9 @@ interface ModalProps {
   children: ReactNode
   footer?: ReactNode
   width?: string
+  maxWidth?: string
   closable?: boolean
+  closeOnOverlayClick?: boolean
 }
 
 export function Modal({
@@ -85,7 +87,9 @@ export function Modal({
   children,
   footer,
   width = '500px',
+  maxWidth = '90vw',
   closable = true,
+  closeOnOverlayClick = true,
 }: ModalProps) {
   const isTopModal = useModalStack(open)
 
@@ -100,14 +104,14 @@ export function Modal({
       {isTopModal && (
         <div
           className="absolute inset-0 bg-black/50 backdrop-blur-sm animate-fade-in"
-          onClick={closable ? onClose : undefined}
+          onClick={closeOnOverlayClick && closable ? onClose : undefined}
         />
       )}
 
       {/* 弹窗内容 */}
       <div
         className="relative bg-[var(--color-bg-elevated)] rounded-xl shadow-2xl animate-scale-in max-h-[90vh] w-full flex flex-col"
-        style={{ width, maxWidth: '90vw' }}
+        style={{ width, maxWidth }}
         onClick={(e) => e.stopPropagation()}
       >
         {/* 标题栏 */}

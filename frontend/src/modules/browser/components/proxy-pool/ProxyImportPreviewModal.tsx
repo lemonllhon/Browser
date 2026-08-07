@@ -145,8 +145,10 @@ export function ProxyImportPreviewModal({
     <Modal
       open={open}
       onClose={onClose}
+      closeOnOverlayClick={false}
       title="订阅与代理导入 · 节点归类"
-      width="1080px"
+      width="1280px"
+      maxWidth="calc(100vw - 24px)"
       footer={footer}
     >
       <div className="space-y-3">
@@ -214,7 +216,7 @@ export function ProxyImportPreviewModal({
             <p className="text-xs text-[var(--color-text-muted)]">
               待归类 {previewList.length} 条，当前显示 {filteredPreviewList.length} 条，已选择 {selectedCount} 条，已排除 {removedCount} 条。筛选条件会保存到这一批资源，后续订阅刷新继续按相同规则筛选。
             </p>
-            <Table columns={columns} data={filteredPreviewList} rowKey="proxyId" maxHeight="400px" emptyText={savedBatches.length > 0 ? '所有节点均已完成归类' : '无代理数据'} tableMinWidth="980px" />
+            <Table columns={columns} data={filteredPreviewList} rowKey="proxyId" maxHeight="400px" density="compact" emptyText={savedBatches.length > 0 ? '所有节点均已完成归类' : '无代理数据'} tableMinWidth="980px" />
           </>
         ) : (
           <div className="space-y-4">

@@ -39,6 +39,7 @@ interface TableProps<T> {
   tableLayout?: 'auto' | 'fixed'
   tableMinWidth?: string
   autoMinWidth?: boolean
+  density?: 'default' | 'compact'
   getRowProps?: (record: T, index: number) => HTMLAttributes<HTMLTableRowElement>
 }
 
@@ -58,6 +59,7 @@ export function Table<T extends object>({
   tableLayout = 'auto',
   tableMinWidth,
   autoMinWidth = false,
+  density = 'default',
   getRowProps,
 }: TableProps<T>) {
   const getRowKey = (record: T, index: number): string => {
@@ -95,6 +97,13 @@ export function Table<T extends object>({
       maxWidth: fixedWidth || column.maxWidth,
     }
   }
+
+  const headerCellClassName = density === 'compact'
+    ? 'px-2.5 py-2 text-[11px] font-semibold text-[var(--color-text-muted)] uppercase tracking-wider bg-[var(--color-bg-muted)]'
+    : 'px-4 py-3 text-xs font-semibold text-[var(--color-text-muted)] uppercase tracking-wider bg-[var(--color-bg-muted)]'
+  const bodyCellClassName = density === 'compact'
+    ? 'px-2.5 py-2 text-xs text-[var(--color-text-secondary)]'
+    : 'px-4 py-3.5 text-sm text-[var(--color-text-secondary)]'
 
   if (loading) {
     return (
@@ -155,7 +164,7 @@ export function Table<T extends object>({
               <th
                 key={col.key}
                 className={clsx(
-                  'px-4 py-3 text-xs font-semibold text-[var(--color-text-muted)] uppercase tracking-wider bg-[var(--color-bg-muted)]',
+                  headerCellClassName,
                   (col.headerAlign || col.align) === 'center' && 'text-center',
                   (col.headerAlign || col.align) === 'right' && 'text-right',
                   !(col.headerAlign || col.align) && 'text-left',
@@ -223,7 +232,7 @@ export function Table<T extends object>({
                     <td
                       key={col.key}
                       className={clsx(
-                        'px-4 py-3.5 text-sm text-[var(--color-text-secondary)]',
+                        bodyCellClassName,
                         col.align === 'center' && 'text-center',
                         col.align === 'right' && 'text-right',
                         col.fixed === 'right' && 'sticky right-0 z-[5] border-l border-[var(--color-border-default)] bg-[var(--color-bg-surface)] group-hover:bg-[var(--color-bg-muted)]',

@@ -65,7 +65,7 @@ export function ProxyImportModal({
   onSourceFetchPolicyChange,
 }: ProxyImportModalProps) {
   return (
-    <Modal open={open} onClose={onClose} title="订阅与代理导入 · 输入资源" width="680px"
+    <Modal open={open} onClose={onClose} closeOnOverlayClick={false} title="订阅与代理导入 · 输入资源" width="680px"
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={fetching}>关闭</Button>
