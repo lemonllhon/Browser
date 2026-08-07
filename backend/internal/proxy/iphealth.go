@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -47,6 +48,7 @@ func FetchProxyHealthInfoWithClash(
 		log.Error("自有健康检测客户端创建失败", logger.F("proxy_id", proxyID), logger.F("error", err.Error()))
 		return nil, err
 	}
+	defer client.CloseIdleConnections()
 	data, err := fetchProxyHealthJSON(client, defaultProxyHealthInfoURL, "自有健康检查")
 	if err != nil {
 		log.Error("自有健康检测请求失败", logger.F("proxy_id", proxyID), logger.F("error", err.Error()))
@@ -71,7 +73,16 @@ func FetchProxyHealthInfoWithUpstream(proxyID, upstream string, timeout time.Dur
 }
 
 func fetchProxyHealthJSON(client *http.Client, endpoint, provider string) (map[string]interface{}, error) {
-	req, err := http.NewRequest(http.MethodGet, endpoint, nil)
+	if client == nil {
+		return nil, fmt.Errorf("创建%s客户端失败: client 为空", provider)
+	}
+	ctx := context.Background()
+	cancel := func() {}
+	if client.Timeout > 0 {
+		ctx, cancel = context.WithTimeout(ctx, client.Timeout)
+	}
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, fmt.Errorf("创建%s请求失败: %w", provider, err)
 	}

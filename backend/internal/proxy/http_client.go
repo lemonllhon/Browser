@@ -68,7 +68,10 @@ func buildProxyHTTPClient(
 ) (*http.Client, error) {
 	l := strings.ToLower(strings.TrimSpace(src))
 	if l == "" || l == "direct://" || l == "__direct__" {
-		return &http.Client{Timeout: timeout}, nil
+		// Do not use http.DefaultTransport here. DefaultTransport inherits
+		// HTTP_PROXY/HTTPS_PROXY from the process environment, which makes the
+		// explicit direct:// mode unexpectedly depend on a local proxy.
+		return &http.Client{Transport: newProxyHTTPTransport(timeout), Timeout: timeout}, nil
 	}
 
 	if RequiresClashBridge(src, proxies, proxyId) {
@@ -125,7 +128,8 @@ func buildProxyHTTPClient(
 		if !ok {
 			return nil, fmt.Errorf("SOCKS5 dialer 不支持 ContextDialer")
 		}
-		transport := &http.Transport{DialContext: contextDialer.DialContext}
+		transport := newProxyHTTPTransport(timeout)
+		transport.DialContext = contextDialer.DialContext
 		return &http.Client{Transport: transport, Timeout: timeout}, nil
 	}
 
@@ -133,8 +137,28 @@ func buildProxyHTTPClient(
 	if err != nil {
 		return nil, fmt.Errorf("代理地址解析失败: %w", err)
 	}
-	transport := &http.Transport{Proxy: http.ProxyURL(proxyURL)}
+	transport := newProxyHTTPTransport(timeout)
+	transport.Proxy = http.ProxyURL(proxyURL)
 	return &http.Client{Transport: transport, Timeout: timeout}, nil
+}
+
+func newProxyHTTPTransport(timeout time.Duration) *http.Transport {
+	if timeout <= 0 {
+		timeout = 20 * time.Second
+	}
+	tlsTimeout := timeout
+	if tlsTimeout > 10*time.Second {
+		tlsTimeout = 10 * time.Second
+	}
+	return &http.Transport{
+		TLSHandshakeTimeout:   tlsTimeout,
+		ResponseHeaderTimeout: timeout,
+		ExpectContinueTimeout: time.Second,
+		IdleConnTimeout:       30 * time.Second,
+		MaxIdleConns:          32,
+		MaxIdleConnsPerHost:   8,
+		ForceAttemptHTTP2:     true,
+	}
 }
 
 func buildSocks5HTTPClient(socks5Host string, timeout time.Duration) (*http.Client, error) {
@@ -146,6 +170,7 @@ func buildSocks5HTTPClient(socks5Host string, timeout time.Duration) (*http.Clie
 	if !ok {
 		return nil, fmt.Errorf("SOCKS5 dialer 不支持 ContextDialer")
 	}
-	transport := &http.Transport{DialContext: contextDialer.DialContext}
+	transport := newProxyHTTPTransport(timeout)
+	transport.DialContext = contextDialer.DialContext
 	return &http.Client{Transport: transport, Timeout: timeout}, nil
 }
