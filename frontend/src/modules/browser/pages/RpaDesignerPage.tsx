@@ -1236,6 +1236,25 @@ function pressDurationSummary(value: unknown): string {
   const seconds = Number((milliseconds / 1000).toFixed(3))
   return `≈ ${minutes} 分钟（${seconds} 秒）`
 }
+
+function millisecondsSummary(value: unknown): string {
+  return pressDurationSummary(value)
+}
+
+function configFieldUsesMilliseconds(field: ConfigFieldDefinition): boolean {
+  const fieldText = `${field.key} ${field.label || ''}`.toLowerCase()
+  if (/(毫秒|millisecond|milliseconds|\bms\b)/i.test(fieldText)) return true
+  const key = field.key.toLowerCase()
+  return key === 'time'
+    || key === 'delay'
+    || key.includes('timeout')
+    || key.includes('delayms')
+    || key.includes('durationms')
+    || key.includes('intervalms')
+    || key.includes('scrollwait')
+    || key.includes('presstime')
+}
+
 const getTextCaptureModeOptions = [
   { value: 'text', label: '普通内容' },
   { value: 'detail-fields', label: '详情字段' },
@@ -1524,7 +1543,10 @@ const blockEditLayouts: Record<string, ConfigFieldSection[]> = {
     },
   ],
   delay: [
-    { title: '延迟', fields: [{ key: 'time', label: 'Delay time (millisecond)', kind: 'number', min: 0, required: true }] },
+    { title: '延迟', fields: [
+      { key: 'time', label: 'Delay time (millisecond)', kind: 'number', min: 0, required: true },
+      { key: 'jitterMs', label: '随机上下浮动（毫秒）', kind: 'number', min: 0, max: 600000, hint: '例如填写 1000，实际等待会在基础延迟上下随机浮动最多 1000 毫秒。' },
+    ] },
   ],
   'export-data': [
     {
@@ -2073,7 +2095,7 @@ const defaultTriggerConfig: WorkflowNodeConfig = {
 const automaBlockDefaults: Record<string, WorkflowNodeConfig> = {
   trigger: defaultTriggerConfig,
   'execute-workflow': { disableBlock: false, executeId: '', workflowId: '', globalData: '', description: '', insertAllVars: false, insertAllGlobalData: false },
-  delay: { disableBlock: false, time: 500 },
+  delay: { disableBlock: false, time: 500, jitterMs: 0 },
   'export-data': { disableBlock: false, name: '', exportDir: '', refKey: '', type: 'json', description: '', variableName: '', csvDelimiter: ',', addBOMHeader: true, onConflict: 'uniquify', dataToExport: 'data-columns', fieldMappings: {}, fieldOrder: [], textTemplate: '', rowSeparator: '\\n', previewRows: 5, previewOnly: false },
   webhook: { disableBlock: false, description: '', url: '', body: '{}', headers: [], method: 'POST', timeout: 10000, dataPath: '', contentType: 'json', variableName: '', assignVariable: false, saveData: false, dataColumn: '', responseType: 'json' },
   'blocks-group': { disableBlock: false, name: '', packageId: '', blocks: [] },
@@ -2135,7 +2157,7 @@ const automaBlockDefaults: Record<string, WorkflowNodeConfig> = {
 const blockTemplates: BlockTemplate[] = [
   defineBlock('trigger', '触发器', '通用', Play, '工作流入口节点', defaultTriggerConfig),
   defineBlock('execute-workflow', '执行工作流', '通用', Workflow, '调用另一个 workflow', { workflowId: '', executeId: '' }),
-  defineBlock('delay', '延迟', '通用', Timer, '执行下一个模块前等待', { time: '500' }),
+  defineBlock('delay', '延迟', '通用', Timer, '执行下一个模块前等待，可配置随机上下浮动', { time: '500', jitterMs: '0' }),
   defineBlock('export-data', '导出数据', '通用', Download, '导出工作流数据', { type: 'json', dataToExport: 'data-columns' }),
   defineBlock('webhook', 'HTTP 请求', '通用', Link2, '发起 HTTP 请求', { method: 'POST', url: '', body: '{}', timeout: '10000' }),
   defineBlock('blocks-group', '模块组', '通用', Blocks, '分组复用多个模块', { groupName: '' }),
@@ -5926,7 +5948,10 @@ function EcommerceCaptureWizardModal({
             {textField('对象池 ID', 'poolId', 'taobaoItems')}
             {numberField('滚动补充次数', 'scrollRepeat', 1)}
             {numberField('每次纵向滚动增量', 'scrollY', 0)}
-            {numberField('滚动后等待毫秒', 'scrollWait', 0)}
+            <div>
+              {numberField('滚动后等待毫秒', 'scrollWait', 0)}
+              <div className="mt-1 text-xs leading-4 text-[var(--color-text-muted)]">{millisecondsSummary(configToText(config.scrollWait || 0))}</div>
+            </div>
             <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)] md:col-span-2">
               生成后，`repeat-task` 会按滚动次数控制 `element-scroll`，每轮滚动后联动“采集列表字段”和“补充详情对象池”。
             </div>
@@ -9265,15 +9290,18 @@ function renderConfigControl({
 
   if (kind === 'number') {
     return (
-      <Input
-        value={configToText(value)}
-        type="number"
-        min={field.min}
-        max={field.max}
-        placeholder={field.placeholder ? displayText(field.placeholder) : undefined}
-        error={hasError}
-        onChange={event => onChange(field.key, parseNumberConfigValue(event.target.value, field))}
-      />
+      <div className="space-y-1">
+        <Input
+          value={configToText(value)}
+          type="number"
+          min={field.min}
+          max={field.max}
+          placeholder={field.placeholder ? displayText(field.placeholder) : undefined}
+          error={hasError}
+          onChange={event => onChange(field.key, parseNumberConfigValue(event.target.value, field))}
+        />
+        {configFieldUsesMilliseconds(field) ? <div className="text-xs leading-4 text-[var(--color-text-muted)]">{millisecondsSummary(value)}</div> : null}
+      </div>
     )
   }
 
@@ -9745,7 +9773,10 @@ function MultiClickStepsField({
               <Select value={selectorCandidateKind(configToText(row.findBy) || 'cssSelector')} onChange={event => updateRow(index, 'findBy', event.target.value)} options={selectorFindOptions} />
             </FormItem>
             <FormItem label="点击后等待（毫秒）" hint="下一步前等待">
-              <Input type="number" min={0} max={600000} value={configToText(row.delayMs)} onChange={event => updateRow(index, 'delayMs', Math.max(0, Number(event.target.value) || 0))} />
+              <div className="space-y-1">
+                <Input type="number" min={0} max={600000} value={configToText(row.delayMs)} onChange={event => updateRow(index, 'delayMs', Math.max(0, Number(event.target.value) || 0))} />
+                <div className="text-xs leading-4 text-[var(--color-text-muted)]">{millisecondsSummary(row.delayMs)}</div>
+              </div>
             </FormItem>
           </div>
           <div className="mt-3 grid items-end gap-3 md:grid-cols-2">
@@ -9753,7 +9784,10 @@ function MultiClickStepsField({
               <Select value={configToBool(row.waitForSelector) ? 'true' : 'false'} onChange={event => updateRow(index, 'waitForSelector', event.target.value === 'true')} options={booleanOptions} />
             </FormItem>
             <FormItem label="等待元素超时（毫秒）">
-              <Input type="number" min={0} max={600000} value={configToText(row.waitSelectorTimeout)} onChange={event => updateRow(index, 'waitSelectorTimeout', Math.max(0, Number(event.target.value) || 0))} />
+              <div className="space-y-1">
+                <Input type="number" min={0} max={600000} value={configToText(row.waitSelectorTimeout)} onChange={event => updateRow(index, 'waitSelectorTimeout', Math.max(0, Number(event.target.value) || 0))} />
+                <div className="text-xs leading-4 text-[var(--color-text-muted)]">{millisecondsSummary(row.waitSelectorTimeout)}</div>
+              </div>
             </FormItem>
           </div>
         </div>
@@ -10908,13 +10942,19 @@ function DynamicCaptureConfigField({
         </div>
         <div className="grid items-end gap-3 md:grid-cols-2 xl:grid-cols-5">
           <FormItem label="点击后等待毫秒">
-            <Input type="number" min={0} value={configToText(config.waitAfterActionMs ?? 500)} onChange={event => patchNumber('waitAfterActionMs', event.target.value)} />
+            <div className="space-y-1">
+              <Input type="number" min={0} value={configToText(config.waitAfterActionMs ?? 500)} onChange={event => patchNumber('waitAfterActionMs', event.target.value)} />
+              <div className="text-xs leading-4 text-[var(--color-text-muted)]">{millisecondsSummary(config.waitAfterActionMs ?? 500)}</div>
+            </div>
           </FormItem>
           <FormItem label="等待变化方式">
             <Select value={waitMode} options={dynamicCaptureWaitModeOptions} onChange={event => patchConfig({ waitForChangeMode: event.target.value })} />
           </FormItem>
           <FormItem label="等待变化超时毫秒">
-            <Input type="number" min={0} value={configToText(config.waitForChangeTimeoutMs ?? 3000)} onChange={event => patchNumber('waitForChangeTimeoutMs', event.target.value)} />
+            <div className="space-y-1">
+              <Input type="number" min={0} value={configToText(config.waitForChangeTimeoutMs ?? 3000)} onChange={event => patchNumber('waitForChangeTimeoutMs', event.target.value)} />
+              <div className="text-xs leading-4 text-[var(--color-text-muted)]">{millisecondsSummary(config.waitForChangeTimeoutMs ?? 3000)}</div>
+            </div>
           </FormItem>
           <FormItem label="要求确认变化">
             <Select value={configToBool(config.requireChangeConfirmation) ? 'true' : 'false'} options={booleanOptions} onChange={event => patchConfig({ requireChangeConfirmation: event.target.value === 'true' })} />
@@ -18965,12 +19005,15 @@ function ElementSelectorPanel({
               disabled={busyAction !== null || selectorActive}
               placeholder="0"
             />
-            <div className="text-xs text-[var(--color-text-muted)]">
-              {selectorDelayRemainingMs > 0
-                ? `等待 ${Math.ceil(selectorDelayRemainingMs / 1000)} 秒后启动拾取`
-                : selectorStartDelayMs > 0
-                  ? `当前设置约 ${Math.ceil(selectorStartDelayMs / 1000)} 秒`
-                  : '0 表示点击后立即拾取'}
+            <div className="space-y-1 text-xs text-[var(--color-text-muted)]">
+              <div>
+                {selectorDelayRemainingMs > 0
+                  ? `等待 ${Math.ceil(selectorDelayRemainingMs / 1000)} 秒后启动拾取`
+                  : selectorStartDelayMs > 0
+                    ? `当前设置约 ${Math.ceil(selectorStartDelayMs / 1000)} 秒`
+                    : '0 表示点击后立即拾取'}
+              </div>
+              <div>{millisecondsSummary(selectorStartDelayMs)}</div>
             </div>
           </FormItem>
         </div>
@@ -19673,7 +19716,10 @@ function SelectorClickElementPanel({
                 <div className="mt-2 grid gap-2 sm:grid-cols-3">
                   <Input value={configToText(step.label)} placeholder="步骤名称" onChange={event => updateMultiClickStep(index, 'label', event.target.value)} />
                   <Select value={selectorCandidateKind(configToText(step.findBy) || 'cssSelector')} onChange={event => updateMultiClickStep(index, 'findBy', event.target.value)} options={selectorFindOptions} />
-                  <Input type="number" min={0} max={600000} value={configToText(step.delayMs)} placeholder="点击后等待毫秒" onChange={event => updateMultiClickStep(index, 'delayMs', Math.max(0, Number(event.target.value) || 0))} />
+                  <div className="space-y-1">
+                    <Input type="number" min={0} max={600000} value={configToText(step.delayMs)} placeholder="点击后等待毫秒" onChange={event => updateMultiClickStep(index, 'delayMs', Math.max(0, Number(event.target.value) || 0))} />
+                    <div className="text-xs leading-4 text-[var(--color-text-muted)]">{millisecondsSummary(step.delayMs)}</div>
+                  </div>
                 </div>
               </div>
             ))}
@@ -20253,7 +20299,10 @@ function SelectorElementScrollPanel({
 
           <div className="grid gap-3 md:grid-cols-3">
             <FormItem label="每次等待毫秒">
-              <Input value={scrollWait} onChange={event => setScrollWait(event.target.value)} placeholder="500" />
+              <div className="space-y-1">
+                <Input value={scrollWait} onChange={event => setScrollWait(event.target.value)} placeholder="500" />
+                <div className="text-xs leading-4 text-[var(--color-text-muted)]">{millisecondsSummary(scrollWait)}</div>
+              </div>
             </FormItem>
             <FormItem label="空转停止次数">
               <Input value={maxIdleScrolls} onChange={event => setMaxIdleScrolls(event.target.value)} placeholder="2" />
@@ -20984,7 +21033,10 @@ function SelectorElementExistsPanel({
               <Input value={tryCount} onChange={event => setTryCount(event.target.value)} placeholder="1" />
             </FormItem>
             <FormItem label="单次超时毫秒">
-              <Input value={timeout} onChange={event => setTimeoutValue(event.target.value)} placeholder="500" />
+              <div className="space-y-1">
+                <Input value={timeout} onChange={event => setTimeoutValue(event.target.value)} placeholder="500" />
+                <div className="text-xs leading-4 text-[var(--color-text-muted)]">{millisecondsSummary(timeout)}</div>
+              </div>
             </FormItem>
           </div>
         </div>
@@ -21597,7 +21649,10 @@ function SelectorHoverElementPanel({
           </FormItem>
           <div className="grid gap-3 md:grid-cols-2">
             <FormItem label="等待超时毫秒">
-              <Input value={waitAfterTimeout} onChange={event => setWaitAfterTimeout(event.target.value)} />
+              <div className="space-y-1">
+                <Input value={waitAfterTimeout} onChange={event => setWaitAfterTimeout(event.target.value)} />
+                <div className="text-xs leading-4 text-[var(--color-text-muted)]">{millisecondsSummary(waitAfterTimeout)}</div>
+              </div>
             </FormItem>
             <FormItem label="等待失败终止">
               <Select value={waitAfterRequired ? 'true' : 'false'} onChange={event => setWaitAfterRequired(event.target.value === 'true')} options={booleanOptions} />

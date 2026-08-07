@@ -5224,18 +5224,47 @@ func (a *App) executeRpaDesignerNode(ctx context.Context, session *rpaDesignerTa
 }
 
 func rpaDesignerRunDelay(ctx context.Context, config map[string]any) (map[string]interface{}, error) {
-	ms := rpaDesignerConfigInt(config, "time", 500)
-	if ms <= 0 {
-		ms = 500
+	baseMS, ms, jitterOffsetMS, err := rpaDesignerResolveDelayMS(config)
+	if err != nil {
+		return nil, err
 	}
+	jitterRangeMS := clampInt(rpaDesignerConfigInt(config, "jitterMs", 0), 0, 600000)
 	timer := time.NewTimer(time.Duration(ms) * time.Millisecond)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-timer.C:
-		return map[string]interface{}{"ok": true, "delayMs": ms}, nil
+		return map[string]interface{}{
+			"ok":             true,
+			"delayMs":        ms,
+			"baseDelayMs":    baseMS,
+			"jitterRangeMs":  jitterRangeMS,
+			"jitterOffsetMs": jitterOffsetMS,
+			"delayMinutes":   float64(ms) / 60000,
+		}, nil
 	}
+}
+
+func rpaDesignerResolveDelayMS(config map[string]any) (int, int, int, error) {
+	baseMS := rpaDesignerConfigInt(config, "time", 500)
+	if baseMS <= 0 {
+		baseMS = 500
+	}
+	jitterMS := clampInt(rpaDesignerConfigInt(config, "jitterMs", 0), 0, 600000)
+	offsetMS := int64(0)
+	if jitterMS > 0 {
+		randomOffset, err := rpaDesignerRandomInt64Inclusive(-int64(jitterMS), int64(jitterMS))
+		if err != nil {
+			return 0, 0, 0, fmt.Errorf("生成延迟随机浮动失败: %w", err)
+		}
+		offsetMS = randomOffset
+	}
+	actualMS := int64(baseMS) + offsetMS
+	if actualMS < 0 {
+		actualMS = 0
+	}
+	return baseMS, int(actualMS), int(offsetMS), nil
 }
 
 func (a *App) rpaDesignerRunExecuteWorkflow(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
