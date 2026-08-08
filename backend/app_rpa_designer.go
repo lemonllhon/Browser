@@ -24907,6 +24907,16 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
         const label = elementOwnerDocument(el).querySelector('label[for="' + cssEscape(el.id) + '"]');
         if (label) labelText = textOf(label);
       }
+      if (!labelText) {
+        let current = el.parentElement;
+        let depth = 0;
+        while (current && depth < 4 && !labelText) {
+          const siblingLabel = Array.from(current.children || []).find(child => String(child.tagName || '').toLowerCase() === 'label');
+          if (siblingLabel) labelText = textOf(siblingLabel);
+          current = current.parentElement;
+          depth += 1;
+        }
+      }
     } catch (_) {}
 
     const options = tag === 'select'
@@ -24940,6 +24950,26 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     };
   }
 
+  function formControlIsVisible(el) {
+    if (!el || el.nodeType !== 1 || isTurnstileResponseInput(el)) return false;
+    const tag = String(el.tagName || '').toLowerCase();
+    if (tag === 'input' && String(el.getAttribute && el.getAttribute('type') || '').toLowerCase() === 'hidden') return false;
+    if (String(el.getAttribute && el.getAttribute('aria-hidden') || '').toLowerCase() === 'true') return false;
+    try {
+      const style = getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  function formPickerControl(el) {
+    if (!el || el.nodeType !== 1 || !formControlIsVisible(el)) return false;
+    return Boolean(formMetadataFor(el).isFormControl);
+  }
+
   function formRootFor(el) {
     if (!el || el.nodeType !== 1) return null;
     let current = el;
@@ -24947,7 +24977,7 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     for (let depth = 0; current && depth < 12; depth += 1) {
       const tag = String(current.tagName || '').toLowerCase();
       const role = String(current.getAttribute && current.getAttribute('role') || '').toLowerCase();
-      const controls = current.querySelectorAll ? current.querySelectorAll('input, select, textarea, [contenteditable="true"], [contenteditable=""], [role="textbox"], [role="searchbox"], [role="combobox"], [role="checkbox"], [role="radio"], [role="switch"], [role="menuitemcheckbox"], [role="menuitemradio"]') : [];
+      const controls = current.querySelectorAll ? Array.from(current.querySelectorAll('input, select, textarea, [contenteditable="true"], [contenteditable=""], [role="textbox"], [role="searchbox"], [role="combobox"], [role="checkbox"], [role="radio"], [role="switch"], [role="menuitemcheckbox"], [role="menuitemradio"]')).filter(formPickerControl) : [];
       if (tag === 'form' || tag === 'fieldset' || role === 'form') return current;
       if (tag !== 'body' && tag !== 'html' && controls.length >= 2 && !fallback) fallback = current;
       current = current.parentElement;
@@ -24963,7 +24993,7 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     const add = (el) => {
       if (!el || el.nodeType !== 1 || seen.has(el)) return;
       const metadata = formMetadataFor(el);
-      if (!metadata.isFormControl || (metadata.tagName === 'input' && metadata.inputType === 'hidden')) return;
+      if (!metadata.isFormControl || !formControlIsVisible(el)) return;
       seen.add(el);
       controls.push({
         element: el,
@@ -25370,19 +25400,51 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     return out;
   }
 
+  function isTurnstileResponseInput(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const tag = String(el.tagName || '').toLowerCase();
+    if (tag !== 'input') return false;
+    const name = String(el.getAttribute && el.getAttribute('name') || '').toLowerCase();
+    const id = String(el.id || '').toLowerCase();
+    return name === 'cf-turnstile-response' || /_response$/.test(id);
+  }
+
+  function directTurnstileResponseInput(el) {
+    if (!el || el.nodeType !== 1) return null;
+    try {
+      return Array.from(el.children || []).find(child => isTurnstileResponseInput(child)) || null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function explicitTurnstileHost(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const id = String(el.id || '').toLowerCase();
+    const className = String(el.className || '').toLowerCase();
+    const siteKey = Boolean(el.getAttribute && el.getAttribute('data-sitekey'));
+    const explicitName = id.includes('cf-chl-widget') || className.includes('cf-turnstile') || className.includes('turnstile');
+    if (siteKey || explicitName) return true;
+    try {
+      return Array.from(el.children || []).some(child => {
+        const childTag = String(child && child.tagName || '').toLowerCase();
+        const src = String(child && child.getAttribute && (child.getAttribute('src') || child.src) || '').toLowerCase();
+        const childId = String(child && child.id || '').toLowerCase();
+        return (childTag === 'iframe' || childTag === 'frame') && (src.includes('challenges.cloudflare.com') || childId.includes('cf-chl-widget'));
+      });
+    } catch (_) {
+      return false;
+    }
+  }
+
   function turnstileInfo(el) {
     if (!el || el.nodeType !== 1) return { detected: false, kind: '', reason: '' };
     const tag = String(el.tagName || '').toLowerCase();
     const src = String(el.getAttribute && (el.getAttribute('src') || el.src) || '').toLowerCase();
     const id = String(el.id || '').toLowerCase();
     const title = String(el.getAttribute && el.getAttribute('title') || '').toLowerCase();
-    const outerHTML = String(el.outerHTML || '').toLowerCase();
     const frameSignal = tag === 'iframe' && (src.includes('challenges.cloudflare.com') || id.includes('cf-chl-widget') || title.includes('cloudflare'));
-    let responseInput = null;
-    try {
-      responseInput = el.querySelector && el.querySelector('input[name="cf-turnstile-response"], input[id$="_response"]');
-    } catch (_) {}
-    const hostSignal = Boolean(responseInput) || outerHTML.includes('challenges.cloudflare.com') || outerHTML.includes('cf-turnstile-response') || outerHTML.includes('cf-chl-widget');
+    const hostSignal = Boolean(directTurnstileResponseInput(el)) || explicitTurnstileHost(el);
     if (!frameSignal && !hostSignal) return { detected: false, kind: '', reason: '' };
     return {
       detected: true,
@@ -25405,16 +25467,15 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     const info = turnstileInfo(el);
     if (!info.detected || String(el.tagName || '').toLowerCase() === 'iframe') return '';
     const tag = String(el.tagName || 'div').toLowerCase();
-    let responseInput = null;
-    try {
-      responseInput = el.querySelector && el.querySelector('input[name="cf-turnstile-response"], input[id$="_response"]');
-    } catch (_) {}
-    const candidates = [
-      tag + ':has(> input[name="cf-turnstile-response"])',
-      tag + ':has(input[name="cf-turnstile-response"])',
-      '[data-sitekey].cf-turnstile',
-      '[data-sitekey]:has(input[name="cf-turnstile-response"])'
-    ];
+    const responseInput = directTurnstileResponseInput(el);
+    const candidates = [];
+    if (responseInput) candidates.push(tag + ':has(> input[name="cf-turnstile-response"])');
+    if (el.getAttribute && el.getAttribute('data-sitekey')) candidates.push('[data-sitekey].cf-turnstile', '[data-sitekey]');
+    if (!responseInput && !(el.getAttribute && el.getAttribute('data-sitekey'))) {
+      const id = String(el.id || '').toLowerCase();
+      const className = String(el.className || '').toLowerCase();
+      if (id.includes('cf-chl-widget') || className.includes('cf-turnstile') || className.includes('turnstile')) candidates.push(tag + (el.id ? '#' + cssEscape(el.id) : '.' + className.split(/\s+/).filter(Boolean).slice(0, 1).map(cssEscape).join('.')));
+    }
     for (const candidate of candidates) {
       if (queryCount(root, candidate) === 1) return candidate;
     }
@@ -25656,6 +25717,15 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     return Boolean(el && el.nodeType === 1 && !selectorOverlayElement(el) && !selectorPageRootElement(el));
   }
 
+  function selectorInteractiveFormTarget(el) {
+    if (!selectorUsableTarget(el) || !formControlIsVisible(el)) return null;
+    const tag = String(el.tagName || '').toLowerCase();
+    const role = String(el.getAttribute && el.getAttribute('role') || '').toLowerCase();
+    if (['input', 'select', 'textarea', 'button'].includes(tag) || el.isContentEditable) return el;
+    if (['textbox', 'searchbox', 'combobox', 'checkbox', 'radio', 'switch', 'menuitemcheckbox', 'menuitemradio'].includes(role)) return el;
+    return null;
+  }
+
   function selectorSemanticTarget(el) {
     if (!selectorUsableTarget(el)) return null;
     if (String(selectorContext.purpose || '').trim() !== 'click-target') return el;
@@ -25683,6 +25753,10 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     try {
       const stack = doc.elementsFromPoint ? doc.elementsFromPoint(x, y) : [];
       for (const item of stack) {
+        const interactive = selectorInteractiveFormTarget(item);
+        if (interactive) return interactive;
+      }
+      for (const item of stack) {
         if (item && item.nodeType === 1 && turnstileInfo(item).detected) return turnstileHostElement(item);
       }
       const found = doc.elementFromPoint(x, y);
@@ -25696,6 +25770,11 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     let fallback = null;
     if (event && event.composedPath) {
       const path = event.composedPath();
+      for (const item of path) {
+        if (!item || item.nodeType !== 1 || selectorOverlayElement(item)) continue;
+        const interactive = selectorInteractiveFormTarget(item);
+        if (interactive) return selectorSemanticTarget(interactive) || interactive;
+      }
       for (const item of path) {
         if (!item || item.nodeType !== 1 || selectorOverlayElement(item)) continue;
         if (turnstileInfo(item).detected) return turnstileHostElement(item);

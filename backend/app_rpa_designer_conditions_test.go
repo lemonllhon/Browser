@@ -2814,6 +2814,8 @@ func TestRpaElementSelectorTurnstileCoordinateClickSupport(t *testing.T) {
 		"selectorPageRootElement",
 		"onPointerDown",
 		"turnstileInfo",
+		"directTurnstileResponseInput",
+		"explicitTurnstileHost",
 		"turnstileHostElement",
 		"turnstileHostSelector",
 		"turnstileDetected",
@@ -2831,6 +2833,9 @@ func TestRpaElementSelectorTurnstileCoordinateClickSupport(t *testing.T) {
 		"isTurnstileBox",
 		"Math.min(Math.max(26, rect.width * 0.13), 46)",
 		"actionHint: turnstile.detected ? 'coordinate-click'",
+		"selectorInteractiveFormTarget",
+		"formControlIsVisible",
+		"siblingLabel",
 	} {
 		if !strings.Contains(script, expected) {
 			t.Fatalf("selector script missing Turnstile coordinate-click support %q", expected)
