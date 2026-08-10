@@ -8,7 +8,10 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"time"
 )
+
+const clashProcessCleanupInterval = 15 * time.Second
 
 // ClashManager Clash 进程管理器
 type ClashManager struct {
@@ -16,15 +19,24 @@ type ClashManager struct {
 	AppRoot   string // 应用根目录，所有相对路径基于此解析
 	Processes map[string]*exec.Cmd
 	mu        sync.Mutex
+	profiles  map[string]ClashProfile
+	stopping  map[string]bool
+	stopCh    chan struct{}
+	stopOnce  sync.Once
 }
 
 // NewClashManager 创建 Clash 管理器
 func NewClashManager(cfg *config.Config, appRoot string) *ClashManager {
-	return &ClashManager{
+	manager := &ClashManager{
 		Config:    cfg,
 		AppRoot:   appRoot,
 		Processes: make(map[string]*exec.Cmd),
+		profiles:  make(map[string]ClashProfile),
+		stopping:  make(map[string]bool),
+		stopCh:    make(chan struct{}),
 	}
+	go manager.cleanupLoop()
+	return manager
 }
 
 // ClashProfile Clash 配置接口
@@ -98,10 +110,13 @@ func (m *ClashManager) StartForProfile(profile ClashProfile, userDataDir string)
 		return err
 	}
 	m.Processes[profile.GetProfileId()] = cmd
+	m.profiles[profile.GetProfileId()] = profile
+	delete(m.stopping, profile.GetProfileId())
 	profile.SetClashRunning(true)
 	profile.SetClashPid(cmd.Process.Pid)
 	profile.SetClashLastError("")
 	log.Info("Clash 启动成功", logger.F("profile_id", profile.GetProfileId()), logger.F("pid", cmd.Process.Pid), logger.F("port", port))
+	go m.watchProcess(profile.GetProfileId(), cmd, profile)
 	return nil
 }
 
@@ -109,8 +124,11 @@ func (m *ClashManager) StartForProfile(profile ClashProfile, userDataDir string)
 func (m *ClashManager) StopForProfile(profile ClashProfile) {
 	log := logger.New("Clash")
 	m.mu.Lock()
-	cmd := m.Processes[profile.GetProfileId()]
-	delete(m.Processes, profile.GetProfileId())
+	profileID := profile.GetProfileId()
+	cmd := m.Processes[profileID]
+	m.stopping[profileID] = true
+	delete(m.Processes, profileID)
+	delete(m.profiles, profileID)
 	m.mu.Unlock()
 	if cmd != nil && cmd.Process != nil {
 		if err := stopProcessTree(cmd); err != nil {
@@ -129,10 +147,15 @@ func (m *ClashManager) StopAll() {
 		cmd       *exec.Cmd
 	}
 	m.mu.Lock()
+	if m.stopCh != nil {
+		m.stopOnce.Do(func() { close(m.stopCh) })
+	}
 	processes := make([]processSnapshot, 0, len(m.Processes))
 	for profileID, cmd := range m.Processes {
 		processes = append(processes, processSnapshot{profileID: profileID, cmd: cmd})
+		m.stopping[profileID] = true
 		delete(m.Processes, profileID)
+		delete(m.profiles, profileID)
 	}
 	m.mu.Unlock()
 
@@ -150,4 +173,80 @@ func (m *ClashManager) StopAll() {
 		}(item)
 	}
 	wg.Wait()
+}
+
+func (m *ClashManager) cleanupLoop() {
+	ticker := time.NewTicker(clashProcessCleanupInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ticker.C:
+			m.reclaimStoppedProcesses()
+		case <-m.stopCh:
+			return
+		}
+	}
+}
+
+func (m *ClashManager) reclaimStoppedProcesses() {
+	type processSnapshot struct {
+		profileID string
+		profile   ClashProfile
+		cmd       *exec.Cmd
+	}
+	stale := make([]processSnapshot, 0)
+
+	m.mu.Lock()
+	for profileID, cmd := range m.Processes {
+		profile := m.profiles[profileID]
+		if profile != nil && profile.GetClashRunning() {
+			continue
+		}
+		m.stopping[profileID] = true
+		stale = append(stale, processSnapshot{profileID: profileID, profile: profile, cmd: cmd})
+		delete(m.Processes, profileID)
+		delete(m.profiles, profileID)
+	}
+	m.mu.Unlock()
+
+	for _, item := range stale {
+		if item.cmd != nil && item.cmd.Process != nil {
+			if err := stopProcessTree(item.cmd); err != nil {
+				logger.New("Clash").Warn("自动回收已停止配置的 Clash 进程失败", logger.F("profile_id", item.profileID), logger.F("pid", item.cmd.Process.Pid), logger.F("error", err.Error()))
+			}
+		}
+		if item.profile != nil {
+			item.profile.SetClashRunning(false)
+			item.profile.SetClashPid(0)
+		}
+	}
+}
+
+func (m *ClashManager) watchProcess(profileID string, cmd *exec.Cmd, profile ClashProfile) {
+	if cmd == nil {
+		return
+	}
+	err := cmd.Wait()
+
+	m.mu.Lock()
+	current, tracked := m.Processes[profileID]
+	intentional := m.stopping[profileID]
+	if tracked && current == cmd {
+		delete(m.Processes, profileID)
+		delete(m.profiles, profileID)
+	}
+	delete(m.stopping, profileID)
+	m.mu.Unlock()
+
+	if profile != nil {
+		profile.SetClashRunning(false)
+		profile.SetClashPid(0)
+		if err != nil && !intentional {
+			profile.SetClashLastError(err.Error())
+		}
+	}
+	if err != nil && !intentional {
+		logger.New("Clash").Warn("Clash 进程已退出", logger.F("profile_id", profileID), logger.F("error", err.Error()))
+	}
 }
