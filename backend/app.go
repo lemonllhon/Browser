@@ -134,6 +134,8 @@ type App struct {
 	extensionAutoSyncBlocked map[string]struct{}
 	stopServicesOnce         sync.Once
 	finalizeOnce             sync.Once
+	startupMu                sync.Mutex
+	startupStarted           bool
 }
 
 // NewApp 创建新的应用实例
@@ -221,6 +223,24 @@ func (a *App) emitProtoEvent(eventName string, payload []byte) {
 
 // startup 应用启动时调用
 func (a *App) startup(ctx context.Context) {
+	if a == nil {
+		return
+	}
+	a.startupMu.Lock()
+	if a.startupStarted {
+		a.startupMu.Unlock()
+		logger.New("App").Warn("忽略重复的后端初始化请求")
+		return
+	}
+	a.startupStarted = true
+	a.startupMu.Unlock()
+
+	a.startupOnce(ctx)
+}
+
+// startupOnce 执行真正的后端初始化。startup 负责幂等保护，避免
+// ApplicationStarted、恢复流程或重复入口再次创建后台服务和定时器。
+func (a *App) startupOnce(ctx context.Context) {
 	a.ctx = ctx
 	if err := apppath.EnsureWritableLayout(a.appRoot); err != nil {
 		a.appRuntime().LogFatal(ctx, fmt.Sprintf("初始化用户数据目录失败: %v", err))
