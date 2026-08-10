@@ -12,6 +12,12 @@ import (
 
 const shutdownProcessCommandTimeout = 4 * time.Second
 
+// fullQuitCleanupDeadline is the last-resort boundary for the complete exit
+// action. Individual cleanup operations have their own shorter timeouts, but
+// this guard protects the UI from a future blocking subsystem or a runtime
+// process that ignores termination.
+const fullQuitCleanupDeadline = 15 * time.Second
+
 type browserProcessSnapshot struct {
 	profileID string
 	cmd       *exec.Cmd
@@ -167,7 +173,7 @@ func forceKillProcessTree(pid int) error {
 		return nil
 	}
 	if stdruntime.GOOS != "windows" {
-		return fmt.Errorf("force kill process tree unsupported on %s", stdruntime.GOOS)
+		return forceKillProcessTreePlatform(pid)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), shutdownProcessCommandTimeout)

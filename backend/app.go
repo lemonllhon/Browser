@@ -619,7 +619,26 @@ func (a *App) GetInterceptor() *logger.MethodInterceptor {
 // ForceQuit 设置强制退出标志并调用平台退出能力。
 func (a *App) ForceQuit() {
 	a.setQuitMode(quitModeFull)
-	a.stopRuntimeServices()
+	// Runtime cleanup includes process-tree termination and network-backed
+	// maintenance workers. Keep it off the Wails callback path and put a hard
+	// upper bound around it: a stuck child must never leave the desktop app in
+	// the task manager indefinitely.
+	cleanupDone := make(chan struct{})
+	go func() {
+		a.stopRuntimeServices()
+		close(cleanupDone)
+	}()
+	select {
+	case <-cleanupDone:
+	case <-time.After(fullQuitCleanupDeadline):
+		log := logger.New("App")
+		log.Error("退出清理超过最大等待时间，终止 Trace Browser 进程树")
+		if err := forceTerminateCurrentProcessTree(a.appRoot); err == nil {
+			return
+		} else {
+			log.Error("终止 Trace Browser 进程树失败，继续请求 Wails 退出", logger.F("error", err.Error()))
+		}
+	}
 	if a.ctx != nil {
 		if err := a.saveCurrentWindowState(a.ctx); err != nil {
 			logger.New("App").Warn("保存窗口尺寸失败", logger.F("error", err.Error()))

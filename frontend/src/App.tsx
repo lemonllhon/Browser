@@ -685,11 +685,13 @@ function CloseConfirmModal() {
       console.error('Save window state before ForceQuit failed', error)
     }
     // Send exactly one full-shutdown request. quitRuntime only provides a
-    // window-close fallback; it must not submit a second ForceQuit RPC.
+    // window-close fallback; it must not submit a second ForceQuit RPC. Give
+    // the backend enough time to stop browsers and proxy runtimes first, so a
+    // second Wails close callback cannot race the cleanup lock.
     void forceQuitApp().catch((error) => console.error('ForceQuit request failed', error))
     setOpen(false)
     setQuittingAction(null)
-    quitRuntime()
+    quitRuntime(16000)
   }
 
   return (

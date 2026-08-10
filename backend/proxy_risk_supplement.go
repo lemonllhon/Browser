@@ -114,6 +114,9 @@ func (s *ProxyProbeService) finishRiskSupplement(key string) {
 func (s *ProxyProbeService) runRiskSupplement(job proxyRiskSupplementJob) {
 	startedAt := time.Now()
 	data, err := s.fetchIPPureRiskSupplement(job)
+	if s.riskSupplementStopped() {
+		return
+	}
 	s.persistRiskSupplement(job, data, err)
 	fields := []logger.Field{
 		logger.F("proxy_id", job.ProxyID), logger.F("ip", job.PrimaryIP),
@@ -125,6 +128,18 @@ func (s *ProxyProbeService) runRiskSupplement(job proxyRiskSupplementJob) {
 		return
 	}
 	logger.New("ProxyRisk").Info("IPPure 风险补充完成", fields...)
+}
+
+func (s *ProxyProbeService) riskSupplementStopped() bool {
+	if s == nil || s.riskStop == nil {
+		return true
+	}
+	select {
+	case <-s.riskStop:
+		return true
+	default:
+		return false
+	}
 }
 
 func (s *ProxyProbeService) fetchIPPureRiskSupplement(job proxyRiskSupplementJob) (map[string]interface{}, error) {

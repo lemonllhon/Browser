@@ -99,10 +99,10 @@ export async function getRuntimeEnvironment(): Promise<RuntimeEnvironmentInfo> {
   }
 }
 
-export function quitRuntime() {
+export function quitRuntime(delayMs = 2500) {
   window.setTimeout(() => {
     window.close()
-  }, 2500)
+  }, delayMs)
 }
 
 export function onRuntimeFileDrop(callback: FileDropCallback, _useDropTarget: boolean) {

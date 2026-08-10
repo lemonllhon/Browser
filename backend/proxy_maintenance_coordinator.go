@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -27,6 +28,7 @@ type ProxyMaintenanceCoordinator struct {
 	wakeCh          chan struct{}
 	stopOnce        sync.Once
 	wg              sync.WaitGroup
+	stopped         atomic.Bool
 }
 
 func NewProxyMaintenanceCoordinator(app *App) *ProxyMaintenanceCoordinator {
@@ -46,8 +48,26 @@ func (c *ProxyMaintenanceCoordinator) Stop() {
 	if c == nil {
 		return
 	}
-	c.stopOnce.Do(func() { close(c.stopCh) })
-	c.wg.Wait()
+	c.stopOnce.Do(func() {
+		c.stopped.Store(true)
+		close(c.stopCh)
+	})
+
+	// A maintenance round may be waiting for a slow proxy request. Do not make
+	// application shutdown wait forever for that network operation. The round
+	// observes stopped=true between probes and will finish in the background;
+	// the application has a final process-tree fallback for anything that does
+	// not return within the global shutdown deadline.
+	done := make(chan struct{})
+	go func() {
+		c.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		logger.New("ProxyMaintenance").Warn("退出时等待代理维护停止超时，继续关闭应用")
+	}
 }
 
 func (c *ProxyMaintenanceCoordinator) Wake() {
@@ -69,7 +89,7 @@ func (c *ProxyMaintenanceCoordinator) signalScheduleChange() {
 }
 
 func (c *ProxyMaintenanceCoordinator) RunOnce() bool {
-	if c == nil || !c.maintenanceEnabled() {
+	if c == nil || c.stopped.Load() || !c.maintenanceEnabled() {
 		return false
 	}
 	return c.startRound(time.Now())
@@ -169,7 +189,14 @@ func (c *ProxyMaintenanceCoordinator) resetNextRun() {
 }
 
 func (c *ProxyMaintenanceCoordinator) startRound(scheduledAt time.Time) bool {
+	if c == nil || c.stopped.Load() {
+		return false
+	}
 	c.mu.Lock()
+	if c.stopped.Load() {
+		c.mu.Unlock()
+		return false
+	}
 	if c.running {
 		c.pending = true
 		c.mu.Unlock()
@@ -185,6 +212,14 @@ func (c *ProxyMaintenanceCoordinator) startRound(scheduledAt time.Time) bool {
 	go func() {
 		defer c.wg.Done()
 		c.runRound(scheduledAt)
+		if c.stopped.Load() {
+			c.mu.Lock()
+			c.running = false
+			c.pending = false
+			c.nextRunAt = time.Time{}
+			c.mu.Unlock()
+			return
+		}
 		config, _ := c.app.proxyMaintenanceConfigDAO.Get()
 		completedAt := time.Now()
 		c.mu.Lock()
@@ -214,7 +249,7 @@ func (c *ProxyMaintenanceCoordinator) startRound(scheduledAt time.Time) bool {
 }
 
 func (c *ProxyMaintenanceCoordinator) maintenanceEnabled() bool {
-	if c == nil || c.app == nil || c.app.proxyMaintenanceConfigDAO == nil {
+	if c == nil || c.stopped.Load() || c.app == nil || c.app.proxyMaintenanceConfigDAO == nil {
 		return false
 	}
 	config, err := c.app.proxyMaintenanceConfigDAO.Get()

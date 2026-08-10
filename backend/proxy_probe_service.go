@@ -87,7 +87,11 @@ func (s *ProxyProbeService) Stop() {
 	}
 	s.riskStopOnce.Do(func() { close(s.riskStop) })
 	if s.riskDone != nil {
-		<-s.riskDone
+		select {
+		case <-s.riskDone:
+		case <-time.After(3 * time.Second):
+			logger.New("ProxyRisk").Warn("退出时等待风险补充任务停止超时，继续关闭应用")
+		}
 	}
 }
 
