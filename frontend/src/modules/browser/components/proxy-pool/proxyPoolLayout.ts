@@ -1,3 +1,3 @@
-// 代理池三个主列表共用 300px 紧凑视口；窗口再大、数据再多也不会
-// 拉长滚动轨道，超出部分只在表格内部滚动。
-export const PROXY_POOL_TABLE_VIEWPORT_CLASS = 'h-[300px] shrink-0 overscroll-contain'
+// 代理池三个主列表共用卡片剩余空间；表格只在这个动态视口内滚动。
+// min-h-0 允许 flex 子项真正收缩，窗口高度变化时由外层卡片重新分配高度。
+export const PROXY_POOL_TABLE_VIEWPORT_CLASS = 'min-h-0 min-w-0 flex-1 overscroll-contain'

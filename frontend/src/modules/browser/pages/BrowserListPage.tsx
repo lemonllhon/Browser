@@ -770,55 +770,57 @@ export function BrowserListPage() {
   ]
 
   return (
-    <div className="overflow-auto space-y-5 animate-fade-in h-full">
-      <BrowserListHeaderPanel
-        profilesCount={profiles.length}
-        filteredCount={filteredProfiles.length}
-        runningCount={runningCount}
-        headerCollapsed={headerCollapsed}
-        viewMode={viewMode}
-        visibleColumnKeys={visibleColumnKeys}
-        filters={filters}
-        proxies={proxies}
-        cores={cores}
-        allTags={allTags}
-        groups={groups}
-        onToggleHeaderCollapsed={toggleHeaderCollapsed}
-        onRefresh={() => { void loadProfiles() }}
-        onOpenBatchRandom={() => setBatchRandomModalOpen(true)}
-        onOpenBackup={() => {
-          setBackupDemoTab(null)
-          setBackupModalOpen(true)
-        }}
-        onOpenProfileTransfer={() => { void openProfileTransferModal() }}
-        onOpenWindowSync={handleOpenWindowSyncModal}
-        onOpenSettings={handleOpenSettings}
-        onOpenExpand={() => setExpandModalOpen(true)}
-        profileTransferOpening={profileTransferOpening}
-        onViewModeChange={setViewMode}
-        onToggleColumn={toggleVisibleColumn}
-        onFiltersChange={setFilters}
-      />
+    <div className="flex h-full min-h-0 flex-col gap-5 overflow-hidden animate-fade-in">
+      <div className="shrink-0 space-y-5">
+        <BrowserListHeaderPanel
+          profilesCount={profiles.length}
+          filteredCount={filteredProfiles.length}
+          runningCount={runningCount}
+          headerCollapsed={headerCollapsed}
+          viewMode={viewMode}
+          visibleColumnKeys={visibleColumnKeys}
+          filters={filters}
+          proxies={proxies}
+          cores={cores}
+          allTags={allTags}
+          groups={groups}
+          onToggleHeaderCollapsed={toggleHeaderCollapsed}
+          onRefresh={() => { void loadProfiles() }}
+          onOpenBatchRandom={() => setBatchRandomModalOpen(true)}
+          onOpenBackup={() => {
+            setBackupDemoTab(null)
+            setBackupModalOpen(true)
+          }}
+          onOpenProfileTransfer={() => { void openProfileTransferModal() }}
+          onOpenWindowSync={handleOpenWindowSyncModal}
+          onOpenSettings={handleOpenSettings}
+          onOpenExpand={() => setExpandModalOpen(true)}
+          profileTransferOpening={profileTransferOpening}
+          onViewModeChange={setViewMode}
+          onToggleColumn={toggleVisibleColumn}
+          onFiltersChange={setFilters}
+        />
 
-      {/* 批量操作工具栏 */}
-      <BrowserBatchToolbar
-        selectedCount={selectedIds.size}
-        totalCount={filteredProfiles.length}
-        onSelectAll={handleSelectAll}
-        onDeselectAll={handleDeselectAll}
-        onBatchStart={handleBatchStart}
-        onBatchStop={handleBatchStop}
-        onBatchDelete={handleBatchDelete}
-        batchLoading={batchLoading}
-      />
+        {/* 批量操作工具栏 */}
+        <BrowserBatchToolbar
+          selectedCount={selectedIds.size}
+          totalCount={filteredProfiles.length}
+          onSelectAll={handleSelectAll}
+          onDeselectAll={handleDeselectAll}
+          onBatchStart={handleBatchStart}
+          onBatchStop={handleBatchStop}
+          onBatchDelete={handleBatchDelete}
+          batchLoading={batchLoading}
+        />
+      </div>
 
-      <Card padding="none">
-        <div className={viewMode === 'table' ? 'overflow-hidden' : 'overflow-auto'} style={viewMode === 'table' ? undefined : { maxHeight: 'calc(100vh - 320px)' }}>
+      <Card padding="none" className="min-h-0 flex-1" contentClassName="flex h-full min-h-0 flex-col">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {/* Replace table with Flex column of Cards */}
           {loading ? (
-            <div className="py-16 flex items-center justify-center text-sm text-[var(--color-text-muted)]">加载中...</div>
+            <div className="flex min-h-0 flex-1 items-center justify-center py-16 text-sm text-[var(--color-text-muted)]">加载中...</div>
           ) : filteredProfiles.length === 0 ? (
-            <div className="py-16 flex items-center justify-center text-sm text-[var(--color-text-muted)]">暂无数据</div>
+            <div className="flex min-h-0 flex-1 items-center justify-center py-16 text-sm text-[var(--color-text-muted)]">暂无数据</div>
           ) : viewMode === 'table' ? (
             <Table
               columns={columns}
@@ -826,6 +828,8 @@ export function BrowserListPage() {
               rowKey="profileId"
               tableLayout="fixed"
               autoMinWidth
+              maxHeight="none"
+              className="min-h-0 min-w-0 flex-1"
               sortColumn={sortColumn}
               sortOrder={sortOrder}
               onSort={({ column, order }) => {
@@ -840,7 +844,7 @@ export function BrowserListPage() {
               })}
             />
           ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 min-h-[500px] p-4 items-start content-start">
+            <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-auto p-4 items-start content-start lg:grid-cols-2">
               {pagedProfiles.map((record) => {
                 const isSelected = selectedIds.has(record.profileId)
                 const core = resolveProfileCore(record)

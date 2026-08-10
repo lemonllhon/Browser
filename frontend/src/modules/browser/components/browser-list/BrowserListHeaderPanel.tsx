@@ -59,15 +59,18 @@ export function BrowserListHeaderPanel({
 }: BrowserListHeaderPanelProps) {
   return (
     <>
-      <div className="flex flex-col gap-3 2xl:flex-row 2xl:items-start 2xl:justify-between">
-        <div className="shrink-0">
-          <h1 className="text-xl font-semibold text-[var(--color-text-primary)]">实例列表</h1>
-          <p className="text-sm text-[var(--color-text-muted)] mt-1">
-            当前配置总数 {profilesCount}
-            {filteredCount !== profilesCount && <span className="ml-1 text-[var(--color-accent)]">（已筛选 {filteredCount}）</span>}
-          </p>
+      <div className="flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-4">
+          <div className="shrink-0">
+            <h1 className="text-xl font-semibold text-[var(--color-text-primary)]">实例列表</h1>
+            <p className="text-sm text-[var(--color-text-muted)] mt-1">
+              当前配置总数 {profilesCount}
+              {filteredCount !== profilesCount && <span className="ml-1 text-[var(--color-accent)]">（已筛选 {filteredCount}）</span>}
+            </p>
+          </div>
+          <Link to="/browser/edit/new" className="shrink-0"><Button size="sm" className="shrink-0 whitespace-nowrap"><Play className="w-4 h-4" />新建配置</Button></Link>
         </div>
-        <div className="flex flex-wrap items-center justify-start 2xl:justify-end gap-2 min-w-0">
+        <div className="flex flex-wrap items-center justify-start gap-2 min-w-0">
           <Button variant="secondary" size="sm" className="shrink-0 whitespace-nowrap" onClick={onToggleHeaderCollapsed}>{headerCollapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}{headerCollapsed ? '展开面板' : '收起面板'}</Button>
           <Button variant="secondary" size="sm" className="shrink-0 whitespace-nowrap" onClick={onRefresh}><RefreshCw className="w-4 h-4" />刷新</Button>
           <Button variant="secondary" size="sm" className="shrink-0 whitespace-nowrap" onClick={onOpenBatchRandom}><Wand2 className="w-4 h-4" />批量生成</Button>
@@ -95,8 +98,6 @@ export function BrowserListHeaderPanel({
             </button>
           </div>
           <BrowserColumnVisibilityMenu visibleColumnKeys={visibleColumnKeys} onToggleColumn={onToggleColumn} />
-          <span className="w-px h-4 bg-[var(--color-border-muted)] mx-1 self-center shrink-0"></span>
-          <Link to="/browser/edit/new" className="shrink-0"><Button size="sm" className="shrink-0 whitespace-nowrap"><Play className="w-4 h-4" />新建配置</Button></Link>
         </div>
       </div>
 

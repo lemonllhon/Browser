@@ -29,7 +29,7 @@ export function BrowserListPagination({
   const end = total === 0 ? 0 : Math.min(total, safePage * pageSize)
 
   return (
-    <div className="flex flex-col gap-3 border-t border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-4 py-3 text-sm text-[var(--color-text-secondary)] md:flex-row md:items-center md:justify-between">
+    <div className="flex shrink-0 flex-col gap-3 border-t border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-4 py-3 text-sm text-[var(--color-text-secondary)] md:flex-row md:items-center md:justify-between">
       <div className="flex items-center gap-2">
         <span className="text-xs text-[var(--color-text-muted)]">每页</span>
         <BrowserSelect
