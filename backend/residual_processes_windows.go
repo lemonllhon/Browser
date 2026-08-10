@@ -106,14 +106,20 @@ function Get-TraceBrowserResidualProcesses {
     Get-CimInstance Win32_Process | Where-Object { Test-TraceBrowserResidualProcess $_ }
   )
 }
-$targets = @(Get-TraceBrowserResidualProcesses | Sort-Object ProcessId -Descending)
-foreach ($p in $targets) {
-  try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop } catch {}
-}
-Start-Sleep -Milliseconds 400
-$left = @(Get-TraceBrowserResidualProcesses)
-if ($left.Count -gt 0) {
-  $taskkill = Join-Path $env:SystemRoot 'System32\taskkill.exe'
+$taskkill = Join-Path $env:SystemRoot 'System32\taskkill.exe'
+$left = @()
+# A runtime can finish its own shutdown while taskkill is taking the process
+# tree snapshot. Repeat the sweep so a late conhost/mihomo child cannot survive
+# simply because it appeared between the first and second query.
+for ($round = 0; $round -lt 4; $round++) {
+  $targets = @(Get-TraceBrowserResidualProcesses | Sort-Object ProcessId -Descending)
+  foreach ($p in $targets) {
+    try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop } catch {}
+  }
+  Start-Sleep -Milliseconds 350
+
+  $left = @(Get-TraceBrowserResidualProcesses)
+  if ($left.Count -eq 0) { break }
   foreach ($p in $left) {
     try {
       if (Test-Path -LiteralPath $taskkill) {
@@ -121,7 +127,7 @@ if ($left.Count -gt 0) {
       }
     } catch {}
   }
-  Start-Sleep -Milliseconds 400
+  Start-Sleep -Milliseconds 600
 }
 $left = @(Get-TraceBrowserResidualProcesses)
 if ($left.Count -gt 0) {

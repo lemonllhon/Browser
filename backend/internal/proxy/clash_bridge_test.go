@@ -66,6 +66,9 @@ func TestBuildClashBridgeConfigSingleTrojanNode(t *testing.T) {
 	if _, exists := filter["geosite"]; exists {
 		t.Fatalf("expected bridge DNS to remove geosite fallback rules, got %#v", filter)
 	}
+	if _, exists := dns["listen"]; exists {
+		t.Fatalf("bridge DNS must not bind the imported fixed DNS listen port: %#v", dns["listen"])
+	}
 }
 
 func TestBuildClashBridgeConfigSanitizesImportedDNSPolicies(t *testing.T) {

@@ -253,6 +253,7 @@ func TestRealConnectivityWithBridges(
 	if err != nil {
 		return TestResult{ProxyId: proxyId, Ok: false, Error: err.Error()}
 	}
+	defer client.CloseIdleConnections()
 
 	start := time.Now()
 	req, err := http.NewRequest(http.MethodHead, targetURL, nil)

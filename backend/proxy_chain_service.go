@@ -55,8 +55,15 @@ func (s *ProxyChainService) ResolveProxyUpstreamWithProxies(item BrowserProxy, p
 		if s.app.singboxMgr == nil {
 			return "", noopRelease, fmt.Errorf("sing-box 管理器未初始化")
 		}
-		socksURL, err := s.app.singboxMgr.EnsureBridge(src, proxies, item.ProxyId)
-		return socksURL, noopRelease, err
+		socksURL, bridgeKey, err := s.app.singboxMgr.AcquireBridge(src, proxies, item.ProxyId)
+		if err != nil {
+			return "", noopRelease, err
+		}
+		return socksURL, func() {
+			if bridgeKey != "" {
+				s.app.singboxMgr.ReleaseBridge(bridgeKey)
+			}
+		}, nil
 	}
 	if proxy.RequiresBridge(src, proxies, item.ProxyId) {
 		if s.app.xrayMgr == nil {
@@ -134,7 +141,11 @@ func (s *ProxyChainService) ResolveChainedProxyUpstreamWithProxies(final Browser
 			releaseFront()
 			return "", noopRelease, fmt.Errorf("sing-box 管理器未初始化")
 		}
-		upstream, err = s.app.singboxMgr.EnsureChainedBridge(finalConfig, proxies, final.ProxyId, frontUpstream)
+		var bridgeKey string
+		upstream, bridgeKey, err = s.app.singboxMgr.AcquireChainedBridge(finalConfig, proxies, final.ProxyId, frontUpstream)
+		if bridgeKey != "" {
+			releaseFinal = func() { s.app.singboxMgr.ReleaseBridge(bridgeKey) }
+		}
 	} else {
 		if s.app.xrayMgr == nil {
 			releaseFront()

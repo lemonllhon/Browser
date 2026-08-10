@@ -5,7 +5,7 @@ import (
 	"ant-chrome/backend/internal/config"
 	"ant-chrome/backend/internal/fsutil"
 	"ant-chrome/backend/internal/logger"
-	"context"
+	"bytes"
 	"fmt"
 	"net/url"
 	"os"
@@ -46,6 +46,7 @@ type ClashBridgeManager struct {
 	mu           sync.Mutex
 	stopCh       chan struct{}
 	stopOnce     sync.Once
+	stopping     bool
 }
 
 func NewClashBridgeManager(cfg *config.Config, appRoot string) *ClashBridgeManager {
@@ -94,6 +95,17 @@ func (m *ClashBridgeManager) EnsureBridge(proxyConfig string, proxies []config.B
 	return socksURL, err
 }
 
+// EnsureProbeBridge creates a bridge for a short-lived probe. The returned
+// release function must be called after the HTTP client is closed; unlike the
+// legacy EnsureBridge path it does not leave the process in the idle cache.
+func (m *ClashBridgeManager) EnsureProbeBridge(proxyConfig string, proxies []config.BrowserProxy, proxyId string) (string, func(), error) {
+	socksURL, key, err := m.ensureBridge(proxyConfig, proxies, proxyId, "", true)
+	if err != nil {
+		return "", nil, err
+	}
+	return socksURL, func() { m.ReleaseProbeBridge(key) }, nil
+}
+
 func (m *ClashBridgeManager) AcquireBridge(proxyConfig string, proxies []config.BrowserProxy, proxyId string) (string, string, error) {
 	return m.ensureBridge(proxyConfig, proxies, proxyId, "", true)
 }
@@ -107,23 +119,53 @@ func (m *ClashBridgeManager) AcquireChainedBridge(proxyConfig string, proxies []
 	return m.ensureBridge(proxyConfig, proxies, proxyId, frontUpstream, true)
 }
 
+// BeginShutdown closes the admission gate before the application starts
+// stopping processes. An in-flight probe can then no longer register a new
+// mihomo after StopAll has taken its snapshot.
+func (m *ClashBridgeManager) BeginShutdown() {
+	m.mu.Lock()
+	m.stopping = true
+	m.mu.Unlock()
+}
+
 func (m *ClashBridgeManager) ReleaseBridge(key string) {
+	m.releaseBridge(key, false)
+}
+
+// ReleaseProbeBridge releases one temporary probe reference and stops the
+// process immediately when no long-lived browser reference still uses it.
+func (m *ClashBridgeManager) ReleaseProbeBridge(key string) {
+	m.releaseBridge(key, true)
+}
+
+func (m *ClashBridgeManager) releaseBridge(key string, immediate bool) {
 	key = strings.TrimSpace(key)
 	if key == "" {
 		return
 	}
 
+	var stop *ClashBridge
 	m.mu.Lock()
-	defer m.mu.Unlock()
-
 	bridge, ok := m.Bridges[key]
 	if !ok || bridge == nil {
+		m.mu.Unlock()
 		return
 	}
 	if bridge.RefCount > 0 {
 		bridge.RefCount--
 	}
 	bridge.LastUsedAt = time.Now()
+	if immediate && bridge.RefCount == 0 && !bridge.Stopping {
+		bridge.Stopping = true
+		delete(m.Bridges, key)
+		stop = bridge
+	}
+	m.mu.Unlock()
+
+	if stop != nil {
+		logger.New("Mihomo").Info("立即回收临时 mihomo 桥接进程", logger.F("key", shortNodeKey(key)), logger.F("pid", stop.Pid))
+		m.stopBridgeProcess(stop)
+	}
 }
 
 func (m *ClashBridgeManager) StopAll() {
@@ -147,6 +189,9 @@ func (m *ClashBridgeManager) StopAll() {
 
 func (m *ClashBridgeManager) ensureBridge(proxyConfig string, proxies []config.BrowserProxy, proxyId string, frontUpstream string, pin bool) (string, string, error) {
 	log := logger.New("Mihomo")
+	if m.isStopping() {
+		return "", "", fmt.Errorf("mihomo 管理器正在关闭")
+	}
 	src := strings.TrimSpace(proxyConfig)
 	dnsServers := ""
 	if proxyId != "" {
@@ -176,6 +221,9 @@ func (m *ClashBridgeManager) ensureBridge(proxyConfig string, proxies []config.B
 	launchLock := m.launchLockFor(key)
 	launchLock.Lock()
 	defer launchLock.Unlock()
+	if m.isStopping() {
+		return "", "", fmt.Errorf("mihomo 管理器正在关闭")
+	}
 
 	if socksURL, reused := m.tryReuseBridge(key, pin); reused {
 		log.Info("复用 mihomo 桥接", logger.F("key", shortNodeKey(key)), logger.F("socks_url", socksURL))
@@ -206,6 +254,7 @@ func (m *ClashBridgeManager) ensureBridge(proxyConfig string, proxies []config.B
 		}
 
 		cmd := exec.Command(binaryPath, "-f", cfgPath, "-d", filepath.Dir(cfgPath))
+		prepareManagedProcess(cmd)
 		hideWindow(cmd)
 		cmd.Dir = filepath.Dir(cfgPath)
 		outputPath := filepath.Join(filepath.Dir(cfgPath), "mihomo-stderr.log")
@@ -271,6 +320,11 @@ func (m *ClashBridgeManager) ensureBridge(proxyConfig string, proxies []config.B
 			m.stopBridgeProcess(bridge)
 			return socksURL, key, nil
 		}
+		if m.isStopping() {
+			bridge.Stopping = true
+			m.stopBridgeProcess(bridge)
+			return "", "", fmt.Errorf("mihomo 管理器正在关闭")
+		}
 
 		go m.watchBridge(bridge, key)
 		return fmt.Sprintf("socks5://127.0.0.1:%d", port), key, nil
@@ -291,6 +345,13 @@ func (m *ClashBridgeManager) launchLockFor(key string) *sync.Mutex {
 		m.launchLocks[key] = lock
 	}
 	return lock
+}
+
+func (m *ClashBridgeManager) isStopping() bool {
+	m.mu.Lock()
+	stopping := m.stopping
+	m.mu.Unlock()
+	return stopping
 }
 
 func (m *ClashBridgeManager) tryReuseBridge(key string, pin bool) (string, bool) {
@@ -325,6 +386,10 @@ func (m *ClashBridgeManager) registerBridge(key string, bridge *ClashBridge, pin
 	var duplicate *ClashBridge
 
 	m.mu.Lock()
+	if m.stopping {
+		m.mu.Unlock()
+		return "", false
+	}
 	if existing, ok := m.Bridges[key]; ok && existing != nil {
 		if existing == bridge {
 			m.mu.Unlock()
@@ -516,17 +581,38 @@ func ensureMihomoBinary(path string) (string, error) {
 }
 
 func verifyMihomoCompatibleBinary(path string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-
-	cmd := exec.CommandContext(ctx, path, "-v")
+	cmd := exec.Command(path, "-v")
+	prepareManagedProcess(cmd)
 	hideWindow(cmd)
-	output, err := cmd.CombinedOutput()
-	if ctx.Err() != nil {
-		return fmt.Errorf("mihomo 版本检测超时: %s: %w", path, ctx.Err())
+	var output bytes.Buffer
+	cmd.Stdout = &output
+	cmd.Stderr = &output
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("mihomo 版本检测启动失败: %s: %w", path, err)
 	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	timer := time.NewTimer(3 * time.Second)
+	defer timer.Stop()
+	select {
+	case err := <-done:
+		return validateMihomoVersionOutput(path, strings.TrimSpace(output.String()), err)
+	case <-timer.C:
+		// Do not let a context timeout kill only the parent and leave a
+		// version-check child behind. stopProcessTree uses taskkill /T on
+		// Windows and the isolated process group on Linux/macOS.
+		_ = stopProcessTree(cmd)
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			// The normal shutdown path will scan bundled runtimes again. Never
+			// block all future probes behind a broken version command.
+		}
+		return fmt.Errorf("mihomo 版本检测超时: %s", path)
+	}
+}
 
-	text := strings.TrimSpace(string(output))
+func validateMihomoVersionOutput(path, text string, err error) error {
 	if isMihomoVersionText(text) {
 		return nil
 	}
@@ -765,6 +851,13 @@ func sanitizeClashBridgeDNSConfig(input interface{}) interface{} {
 	if dns == nil {
 		return normalized
 	}
+
+	// A bridge owns only the HTTP/SOCKS listener on its reserved port. The
+	// imported DNS `listen` address belongs to the user's long-lived Clash
+	// runtime; copying it into every probe makes all bridges compete for one
+	// fixed UDP/TCP port (the installed app was repeatedly logging 5335 bind
+	// failures while accumulating mihomo processes).
+	delete(dns, "listen")
 
 	if fallback, ok := dns["fallback"].([]interface{}); ok && len(fallback) > 0 {
 		filter := toStringMap(dns["fallback-filter"])

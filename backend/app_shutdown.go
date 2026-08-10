@@ -27,6 +27,11 @@ func (a *App) stopRuntimeServices() {
 	a.stopServicesOnce.Do(func() {
 		log := logger.New("App")
 
+		// Close bridge admission before stopping any worker. Otherwise a probe
+		// that is between EnsureBridge and process registration can create one
+		// last mihomo/xray/sing-box after the managers have already been swept.
+		a.beginProxyRuntimeShutdown()
+
 		if a.rpaScheduler != nil {
 			a.rpaScheduler.Stop()
 			a.rpaScheduler = nil
@@ -68,6 +73,7 @@ func (a *App) stopRuntimeServices() {
 		proxyWG.Wait()
 		a.clearProfileXrayBridges()
 		a.clearProfileClashBridges()
+		a.clearProfileSingBoxBridges()
 
 		a.updateRuntimeMu.Lock()
 		updateRuntime := a.updateRuntime
@@ -88,6 +94,28 @@ func (a *App) stopRuntimeServices() {
 			log.Error("退出前清理残留进程失败", logger.F("error", err.Error()))
 		}
 	})
+}
+
+// beginProxyRuntimeShutdown is deliberately separate from stopRuntimeServices
+// so ForceQuit can close the admission gate synchronously, before its cleanup
+// goroutine is scheduled. This removes the last small window in which a
+// frontend request could launch a kernel after the user chose full exit.
+func (a *App) beginProxyRuntimeShutdown() {
+	if a == nil {
+		return
+	}
+	if a.xrayMgr != nil {
+		a.xrayMgr.BeginShutdown()
+	}
+	if a.clashBridgeMgr != nil {
+		a.clashBridgeMgr.BeginShutdown()
+	}
+	if a.singboxMgr != nil {
+		a.singboxMgr.BeginShutdown()
+	}
+	if a.clashMgr != nil {
+		a.clashMgr.BeginShutdown()
+	}
 }
 
 func (a *App) finalizeShutdown() {

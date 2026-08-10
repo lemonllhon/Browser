@@ -38,6 +38,7 @@ type XrayManager struct {
 	mu           sync.Mutex
 	stopCh       chan struct{}
 	stopOnce     sync.Once
+	stopping     bool
 }
 
 // NewXrayManager 创建 Xray 管理器
@@ -153,6 +154,16 @@ func (m *XrayManager) EnsureBridge(proxyConfig string, proxies []config.BrowserP
 	return socksURL, err
 }
 
+// EnsureProbeBridge creates a bridge for a short-lived probe. The returned
+// release function must be called after the HTTP client is closed.
+func (m *XrayManager) EnsureProbeBridge(proxyConfig string, proxies []config.BrowserProxy, proxyId string) (string, func(), error) {
+	socksURL, key, err := m.ensureBridge(proxyConfig, proxies, proxyId, "", true)
+	if err != nil {
+		return "", nil, err
+	}
+	return socksURL, func() { m.ReleaseProbeBridge(key) }, nil
+}
+
 // AcquireBridge 获取一个带引用计数的 Xray 桥接，用于浏览器实例等长生命周期场景。
 func (m *XrayManager) AcquireBridge(proxyConfig string, proxies []config.BrowserProxy, proxyId string) (string, string, error) {
 	return m.ensureBridge(proxyConfig, proxies, proxyId, "", true)
@@ -168,24 +179,54 @@ func (m *XrayManager) AcquireChainedBridge(proxyConfig string, proxies []config.
 	return m.ensureBridge(proxyConfig, proxies, proxyId, frontUpstream, true)
 }
 
+// BeginShutdown closes the admission gate before the application starts
+// stopping processes, preventing an in-flight probe from registering a new
+// xray after StopAll has taken its snapshot.
+func (m *XrayManager) BeginShutdown() {
+	m.mu.Lock()
+	m.stopping = true
+	m.mu.Unlock()
+}
+
 // ReleaseBridge 释放一个已占用的桥接引用；空闲桥接会由后台回收协程延迟清理。
 func (m *XrayManager) ReleaseBridge(key string) {
+	m.releaseBridge(key, false)
+}
+
+// ReleaseProbeBridge releases one temporary probe reference and stops the
+// process immediately when no long-lived browser reference still uses it.
+func (m *XrayManager) ReleaseProbeBridge(key string) {
+	m.releaseBridge(key, true)
+}
+
+func (m *XrayManager) releaseBridge(key string, immediate bool) {
 	key = strings.TrimSpace(key)
 	if key == "" {
 		return
 	}
 
+	var stop *XrayBridge
 	m.mu.Lock()
-	defer m.mu.Unlock()
-
 	bridge, ok := m.Bridges[key]
 	if !ok || bridge == nil {
+		m.mu.Unlock()
 		return
 	}
 	if bridge.RefCount > 0 {
 		bridge.RefCount--
 	}
 	bridge.LastUsedAt = time.Now()
+	if immediate && bridge.RefCount == 0 && !bridge.Stopping {
+		bridge.Stopping = true
+		delete(m.Bridges, key)
+		stop = bridge
+	}
+	m.mu.Unlock()
+
+	if stop != nil {
+		logger.New("Xray").Info("立即回收临时 xray 桥接进程", logger.F("key", shortNodeKey(key)), logger.F("pid", stop.Pid))
+		m.stopBridgeProcess(stop)
+	}
 }
 
 // StopAll 关闭所有 xray 桥接进程。
@@ -210,6 +251,9 @@ func (m *XrayManager) StopAll() {
 
 func (m *XrayManager) ensureBridge(proxyConfig string, proxies []config.BrowserProxy, proxyId string, frontUpstream string, pin bool) (string, string, error) {
 	log := logger.New("Xray")
+	if m.isStopping() {
+		return "", "", fmt.Errorf("xray 管理器正在关闭")
+	}
 	src := strings.TrimSpace(proxyConfig)
 	dnsServers := ""
 	if proxyId != "" {
@@ -267,6 +311,9 @@ func (m *XrayManager) ensureBridge(proxyConfig string, proxies []config.BrowserP
 	launchLock := m.launchLockFor(key)
 	launchLock.Lock()
 	defer launchLock.Unlock()
+	if m.isStopping() {
+		return "", "", fmt.Errorf("xray 管理器正在关闭")
+	}
 
 	if socksURL, reused := m.tryReuseBridge(key, pin); reused {
 		log.Info("复用桥接进程", logger.F("key", shortNodeKey(key)), logger.F("socks_url", socksURL))
@@ -296,6 +343,7 @@ func (m *XrayManager) ensureBridge(proxyConfig string, proxies []config.BrowserP
 			return "", "", err
 		}
 		cmd := exec.Command(binaryPath, "run", "-c", cfgPath)
+		prepareManagedProcess(cmd)
 		hideWindow(cmd)
 		cmd.Dir = filepath.Dir(cfgPath)
 		stderrPath := filepath.Join(filepath.Dir(cfgPath), "xray-stderr.log")
@@ -363,6 +411,11 @@ func (m *XrayManager) ensureBridge(proxyConfig string, proxies []config.BrowserP
 			m.stopBridgeProcess(bridge)
 			return socksURL, key, nil
 		}
+		if m.isStopping() {
+			bridge.Stopping = true
+			m.stopBridgeProcess(bridge)
+			return "", "", fmt.Errorf("xray 管理器正在关闭")
+		}
 
 		go m.watchBridge(bridge, key)
 		return fmt.Sprintf("socks5://127.0.0.1:%d", port), key, nil
@@ -383,6 +436,13 @@ func (m *XrayManager) launchLockFor(key string) *sync.Mutex {
 		m.launchLocks[key] = lock
 	}
 	return lock
+}
+
+func (m *XrayManager) isStopping() bool {
+	m.mu.Lock()
+	stopping := m.stopping
+	m.mu.Unlock()
+	return stopping
 }
 
 func (m *XrayManager) tryReuseBridge(key string, pin bool) (string, bool) {
@@ -417,6 +477,10 @@ func (m *XrayManager) registerBridge(key string, bridge *XrayBridge, pin bool) (
 	var duplicate *XrayBridge
 
 	m.mu.Lock()
+	if m.stopping {
+		m.mu.Unlock()
+		return "", false
+	}
 	if existing, ok := m.Bridges[key]; ok && existing != nil {
 		alive := existing.Running && existing.Cmd != nil && existing.Cmd.Process != nil && existing.Cmd.ProcessState == nil
 		if alive && waitPortReady("127.0.0.1", existing.Port, 800*time.Millisecond) == nil {

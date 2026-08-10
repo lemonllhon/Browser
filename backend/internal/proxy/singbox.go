@@ -32,6 +32,7 @@ type SingBoxBridge struct {
 	Running    bool
 	Stopping   bool
 	LastError  string
+	RefCount   int
 	LastUsedAt time.Time
 }
 
@@ -45,6 +46,7 @@ type SingBoxManager struct {
 	mu           sync.Mutex
 	stopCh       chan struct{}
 	stopOnce     sync.Once
+	stopping     bool
 }
 
 // NewSingBoxManager 创建 sing-box 管理器
@@ -62,7 +64,24 @@ func NewSingBoxManager(cfg *config.Config, appRoot string) *SingBoxManager {
 
 // EnsureBridge 确保 sing-box 桥接进程运行，返回 socks5://127.0.0.1:port
 func (m *SingBoxManager) EnsureBridge(proxyConfig string, proxies []config.BrowserProxy, proxyId string) (string, error) {
-	return m.ensureBridge(proxyConfig, proxies, proxyId, "")
+	socksURL, _, err := m.ensureBridge(proxyConfig, proxies, proxyId, "", false)
+	return socksURL, err
+}
+
+// EnsureProbeBridge creates a bridge for a short-lived probe. The returned
+// release function must be called after the HTTP client is closed.
+func (m *SingBoxManager) EnsureProbeBridge(proxyConfig string, proxies []config.BrowserProxy, proxyId string) (string, func(), error) {
+	socksURL, key, err := m.ensureBridge(proxyConfig, proxies, proxyId, "", true)
+	if err != nil {
+		return "", nil, err
+	}
+	return socksURL, func() { m.ReleaseProbeBridge(key) }, nil
+}
+
+// AcquireBridge keeps one reference for a long-lived browser instance or
+// routing bridge. The caller must release the key when that owner stops.
+func (m *SingBoxManager) AcquireBridge(proxyConfig string, proxies []config.BrowserProxy, proxyId string) (string, string, error) {
+	return m.ensureBridge(proxyConfig, proxies, proxyId, "", true)
 }
 
 // EnsureChainedBridge configures the final sing-box outbound to detour through
@@ -71,11 +90,45 @@ func (m *SingBoxManager) EnsureChainedBridge(proxyConfig string, proxies []confi
 	if strings.TrimSpace(frontUpstream) == "" {
 		return "", fmt.Errorf("前置代理地址不能为空")
 	}
-	return m.ensureBridge(proxyConfig, proxies, proxyId, frontUpstream)
+	socksURL, _, err := m.ensureBridge(proxyConfig, proxies, proxyId, frontUpstream, false)
+	return socksURL, err
 }
 
-func (m *SingBoxManager) ensureBridge(proxyConfig string, proxies []config.BrowserProxy, proxyId string, frontUpstream string) (string, error) {
+// AcquireChainedBridge keeps one reference for a long-lived complete chain.
+func (m *SingBoxManager) AcquireChainedBridge(proxyConfig string, proxies []config.BrowserProxy, proxyId string, frontUpstream string) (string, string, error) {
+	if strings.TrimSpace(frontUpstream) == "" {
+		return "", "", fmt.Errorf("前置代理地址不能为空")
+	}
+	return m.ensureBridge(proxyConfig, proxies, proxyId, frontUpstream, true)
+}
+
+// EnsureChainedProbeBridge is the short-lived equivalent used by health and
+// latency checks for a complete front-chain.
+func (m *SingBoxManager) EnsureChainedProbeBridge(proxyConfig string, proxies []config.BrowserProxy, proxyId string, frontUpstream string) (string, func(), error) {
+	if strings.TrimSpace(frontUpstream) == "" {
+		return "", nil, fmt.Errorf("前置代理地址不能为空")
+	}
+	socksURL, key, err := m.ensureBridge(proxyConfig, proxies, proxyId, frontUpstream, true)
+	if err != nil {
+		return "", nil, err
+	}
+	return socksURL, func() { m.ReleaseProbeBridge(key) }, nil
+}
+
+// BeginShutdown closes the admission gate before the application starts
+// stopping processes, preventing an in-flight probe from registering a new
+// sing-box after StopAll has taken its snapshot.
+func (m *SingBoxManager) BeginShutdown() {
+	m.mu.Lock()
+	m.stopping = true
+	m.mu.Unlock()
+}
+
+func (m *SingBoxManager) ensureBridge(proxyConfig string, proxies []config.BrowserProxy, proxyId string, frontUpstream string, pin bool) (string, string, error) {
 	log := logger.New("SingBox")
+	if m.isStopping() {
+		return "", "", fmt.Errorf("sing-box 管理器正在关闭")
+	}
 	src := strings.TrimSpace(proxyConfig)
 	if proxyId != "" {
 		for _, item := range proxies {
@@ -86,49 +139,52 @@ func (m *SingBoxManager) ensureBridge(proxyConfig string, proxies []config.Brows
 		}
 	}
 	if src == "" {
-		return "", fmt.Errorf("未找到代理节点")
+		return "", "", fmt.Errorf("未找到代理节点")
 	}
 
 	src = normalizeNodeScheme(src)
 	outbound, err := BuildSingBoxOutbound(src)
 	if err != nil {
 		log.Error("节点解析失败", logger.F("error", err))
-		return "", err
+		return "", "", err
 	}
 	var frontOutbound map[string]interface{}
 	if strings.TrimSpace(frontUpstream) != "" {
 		frontOutbound, err = buildSingBoxStandardOutbound(frontUpstream, "chain-front")
 		if err != nil {
-			return "", fmt.Errorf("前置代理无法用于链式代理: %w", err)
+			return "", "", fmt.Errorf("前置代理无法用于链式代理: %w", err)
 		}
 		frontType := strings.ToLower(fmt.Sprint(frontOutbound["type"]))
 		finalType := strings.ToLower(fmt.Sprint(outbound["type"]))
 		if frontType == "http" && (finalType == "hysteria" || finalType == "hysteria2" || finalType == "tuic") {
-			return "", fmt.Errorf("HTTP/HTTPS 前置代理不支持需要 UDP 的 %s 最终节点，请改用 SOCKS5 前置节点", finalType)
+			return "", "", fmt.Errorf("HTTP/HTTPS 前置代理不支持需要 UDP 的 %s 最终节点，请改用 SOCKS5 前置节点", finalType)
 		}
 		outbound["detour"] = "chain-front"
 	}
 
 	key := computeNodeKey(src + "\x00chain:" + strings.TrimSpace(frontUpstream))
 
-	if socksURL, reused := m.tryReuseBridge(key); reused {
+	if socksURL, reused := m.tryReuseBridge(key, pin); reused {
 		log.Info("复用 sing-box 桥接", logger.F("key", shortNodeKey(key)), logger.F("socks_url", socksURL))
-		return socksURL, nil
+		return socksURL, key, nil
 	}
 
 	launchLock := m.launchLockFor(key)
 	launchLock.Lock()
 	defer launchLock.Unlock()
+	if m.isStopping() {
+		return "", "", fmt.Errorf("sing-box 管理器正在关闭")
+	}
 
-	if socksURL, reused := m.tryReuseBridge(key); reused {
+	if socksURL, reused := m.tryReuseBridge(key, pin); reused {
 		log.Info("复用 sing-box 桥接", logger.F("key", shortNodeKey(key)), logger.F("socks_url", socksURL))
-		return socksURL, nil
+		return socksURL, key, nil
 	}
 
 	binaryPath, err := m.resolveBinary()
 	if err != nil {
 		log.Error("sing-box 不可用", logger.F("error", err), logger.F("appRoot", m.AppRoot))
-		return "", err
+		return "", "", err
 	}
 	log.Debug("sing-box binary", logger.F("path", binaryPath))
 
@@ -145,10 +201,11 @@ func (m *SingBoxManager) ensureBridge(proxyConfig string, proxies []config.Brows
 		cfgPath, err := m.buildConfig(key, outbound, frontOutbound, port)
 		if err != nil {
 			reservation.Close()
-			return "", fmt.Errorf("sing-box 配置生成失败: %w", err)
+			return "", "", fmt.Errorf("sing-box 配置生成失败: %w", err)
 		}
 
 		cmd := exec.Command(binaryPath, "run", "-c", cfgPath)
+		prepareManagedProcess(cmd)
 		hideWindow(cmd)
 		cmd.Dir = filepath.Dir(cfgPath)
 		stderrPath := filepath.Join(filepath.Dir(cfgPath), "singbox-stderr.log")
@@ -206,18 +263,23 @@ func (m *SingBoxManager) ensureBridge(proxyConfig string, proxies []config.Brows
 			stderrFile.Close()
 		}
 
-		if socksURL, reused := m.registerBridge(key, bridge); reused {
+		if socksURL, reused := m.registerBridge(key, bridge, pin); reused {
 			log.Info("复用已就绪 sing-box 桥接", logger.F("key", shortNodeKey(key)), logger.F("socks_url", socksURL))
 			bridge.Stopping = true
 			m.stopBridgeProcess(bridge)
-			return socksURL, nil
+			return socksURL, key, nil
+		}
+		if m.isStopping() {
+			bridge.Stopping = true
+			m.stopBridgeProcess(bridge)
+			return "", "", fmt.Errorf("sing-box 管理器正在关闭")
 		}
 
 		go m.watchBridge(bridge, key)
-		return fmt.Sprintf("socks5://127.0.0.1:%d", port), nil
+		return fmt.Sprintf("socks5://127.0.0.1:%d", port), key, nil
 	}
 
-	return "", fmt.Errorf("sing-box 启动失败（已重试 %d 次）: %w", maxRetries, lastErr)
+	return "", "", fmt.Errorf("sing-box 启动失败（已重试 %d 次）: %w", maxRetries, lastErr)
 }
 
 func (m *SingBoxManager) launchLockFor(key string) *sync.Mutex {
@@ -233,6 +295,13 @@ func (m *SingBoxManager) launchLockFor(key string) *sync.Mutex {
 		m.launchLocks[key] = lock
 	}
 	return lock
+}
+
+func (m *SingBoxManager) isStopping() bool {
+	m.mu.Lock()
+	stopping := m.stopping
+	m.mu.Unlock()
+	return stopping
 }
 
 // StopAll 关闭所有 sing-box 桥接进程
@@ -254,13 +323,58 @@ func (m *SingBoxManager) StopAll() {
 	stopBridgeProcessesConcurrently(bridges, m.stopBridgeProcess)
 }
 
-func (m *SingBoxManager) tryReuseBridge(key string) (string, bool) {
+// ReleaseBridge releases one long-lived owner reference. A bridge with no
+// remaining references is reclaimed by the idle cleanup loop.
+func (m *SingBoxManager) ReleaseBridge(key string) {
+	m.releaseBridge(key, false)
+}
+
+// ReleaseProbeBridge releases one temporary probe reference and stops the
+// process immediately when no long-lived user still references it.
+func (m *SingBoxManager) ReleaseProbeBridge(key string) {
+	m.releaseBridge(key, true)
+}
+
+func (m *SingBoxManager) releaseBridge(key string, immediate bool) {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return
+	}
+
+	var stop *SingBoxBridge
+	m.mu.Lock()
+	bridge, ok := m.Bridges[key]
+	if !ok || bridge == nil {
+		m.mu.Unlock()
+		return
+	}
+	if bridge.RefCount > 0 {
+		bridge.RefCount--
+	}
+	bridge.LastUsedAt = time.Now()
+	if immediate && bridge.RefCount == 0 && !bridge.Stopping {
+		bridge.Stopping = true
+		delete(m.Bridges, key)
+		stop = bridge
+	}
+	m.mu.Unlock()
+
+	if stop != nil {
+		logger.New("SingBox").Info("立即回收临时 sing-box 桥接进程", logger.F("key", shortNodeKey(key)), logger.F("pid", stop.Pid))
+		m.stopBridgeProcess(stop)
+	}
+}
+
+func (m *SingBoxManager) tryReuseBridge(key string, pin bool) (string, bool) {
 	var stale *SingBoxBridge
 
 	m.mu.Lock()
 	if bridge, ok := m.Bridges[key]; ok && bridge != nil {
 		alive := bridge.Running && bridge.Cmd != nil && bridge.Cmd.Process != nil && bridge.Cmd.ProcessState == nil
 		if alive && waitPortReady("127.0.0.1", bridge.Port, 800*time.Millisecond) == nil {
+			if pin {
+				bridge.RefCount++
+			}
 			bridge.LastUsedAt = time.Now()
 			socksURL := fmt.Sprintf("socks5://127.0.0.1:%d", bridge.Port)
 			m.mu.Unlock()
@@ -303,6 +417,9 @@ func (m *SingBoxManager) recycleIdleBridges() {
 			delete(m.Bridges, key)
 			continue
 		}
+		if bridge.RefCount > 0 {
+			continue
+		}
 		if bridge.Stopping || now.Sub(bridge.LastUsedAt) < singBoxBridgeIdleTTL {
 			continue
 		}
@@ -322,10 +439,15 @@ func (m *SingBoxManager) recycleIdleBridges() {
 	}
 }
 
-func (m *SingBoxManager) registerBridge(key string, bridge *SingBoxBridge) (string, bool) {
+func (m *SingBoxManager) registerBridge(key string, bridge *SingBoxBridge, pinOption ...bool) (string, bool) {
+	pin := len(pinOption) > 0 && pinOption[0]
 	var duplicate *SingBoxBridge
 
 	m.mu.Lock()
+	if m.stopping {
+		m.mu.Unlock()
+		return "", false
+	}
 	if existing, ok := m.Bridges[key]; ok && existing != nil {
 		if existing == bridge {
 			m.mu.Unlock()
@@ -334,6 +456,9 @@ func (m *SingBoxManager) registerBridge(key string, bridge *SingBoxBridge) (stri
 
 		alive := existing.Running && existing.Cmd != nil && existing.Cmd.Process != nil && existing.Cmd.ProcessState == nil
 		if alive && waitPortReady("127.0.0.1", existing.Port, 800*time.Millisecond) == nil {
+			if pin {
+				existing.RefCount++
+			}
 			duplicate = bridge
 			socksURL := fmt.Sprintf("socks5://127.0.0.1:%d", existing.Port)
 			m.mu.Unlock()
@@ -347,6 +472,9 @@ func (m *SingBoxManager) registerBridge(key string, bridge *SingBoxBridge) (stri
 		existing.Stopping = true
 		delete(m.Bridges, key)
 		duplicate = existing
+	}
+	if pin {
+		bridge.RefCount = 1
 	}
 	m.Bridges[key] = bridge
 	m.mu.Unlock()

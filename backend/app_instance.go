@@ -153,8 +153,10 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 	proxies = a.getLatestProxies()
 	acquiredXrayBridgeKey := ""
 	acquiredClashBridgeKey := ""
+	acquiredSingBoxBridgeKey := ""
 	releaseXrayBridge := false
 	releaseClashBridge := false
+	releaseSingBoxBridge := false
 	releaseSwitchBridge := false
 	releaseProxyRouteBridge := false
 	releaseAuthProxyBridge := false
@@ -164,6 +166,9 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 		}
 		if releaseClashBridge && acquiredClashBridgeKey != "" && a.clashBridgeMgr != nil {
 			a.clashBridgeMgr.ReleaseBridge(acquiredClashBridgeKey)
+		}
+		if releaseSingBoxBridge && acquiredSingBoxBridgeKey != "" && a.singboxMgr != nil {
+			a.singboxMgr.ReleaseBridge(acquiredSingBoxBridgeKey)
 		}
 		if releaseSwitchBridge {
 			a.releaseProfileSwitchBridge(profileId)
@@ -288,7 +293,7 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 		log.Info("mihomo 桥接成功", logger.F("socks_url", socksURL))
 	} else if !autoSwitchProxy && !routeProxy && proxy.IsSingBoxProtocol(resolvedProxyConfig) {
 		// hysteria2 / tuic / anytls → sing-box 桥接
-		socksURL, bridgeErr := a.singboxMgr.EnsureBridge(resolvedProxyConfig, proxies, profile.ProxyId)
+		socksURL, bridgeKey, bridgeErr := a.singboxMgr.AcquireBridge(resolvedProxyConfig, proxies, profile.ProxyId)
 		if bridgeErr != nil {
 			startErr := fmt.Errorf("实例启动失败：代理桥接启动失败（sing-box）。原因：%v。请检查代理节点配置、sing-box 可执行文件是否存在，以及本地端口是否被占用。", bridgeErr)
 			log.Error("代理桥接失败(sing-box)", logger.F("error", bridgeErr.Error()), logger.F("reason", startErr.Error()))
@@ -301,6 +306,8 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 			}
 			return a.setProfileLastError(profileId, profile, startErr.Error()), startErr
 		}
+		acquiredSingBoxBridgeKey = bridgeKey
+		releaseSingBoxBridge = bridgeKey != ""
 		effectiveProxy = socksURL
 		log.Info("sing-box 桥接成功", logger.F("socks_url", socksURL))
 	} else if !autoSwitchProxy && !routeProxy && proxy.RequiresBridge(resolvedProxyConfig, proxies, profile.ProxyId) {
@@ -435,6 +442,10 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 				a.bindProfileClashBridge(profileId, acquiredClashBridgeKey)
 				releaseClashBridge = false
 			}
+			if acquiredSingBoxBridgeKey != "" {
+				a.bindProfileSingBoxBridge(profileId, acquiredSingBoxBridgeKey)
+				releaseSingBoxBridge = false
+			}
 			releaseSwitchBridge = false
 			releaseProxyRouteBridge = false
 			releaseAuthProxyBridge = false
@@ -508,6 +519,10 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 		if acquiredClashBridgeKey != "" {
 			a.bindProfileClashBridge(profileId, acquiredClashBridgeKey)
 			releaseClashBridge = false
+		}
+		if acquiredSingBoxBridgeKey != "" {
+			a.bindProfileSingBoxBridge(profileId, acquiredSingBoxBridgeKey)
+			releaseSingBoxBridge = false
 		}
 		releaseSwitchBridge = false
 		releaseProxyRouteBridge = false
@@ -1078,6 +1093,7 @@ func (a *App) markProfileStoppedLocked(profileId string, profile *BrowserProfile
 	a.stopBrowserPageMonitor(profileId)
 	a.releaseProfileXrayBridge(profileId)
 	a.releaseProfileClashBridge(profileId)
+	a.releaseProfileSingBoxBridge(profileId)
 	a.releaseProfileSwitchBridge(profileId)
 	a.releaseProfileProxyRouteBridge(profileId)
 	a.releaseProfileAuthProxyBridge(profileId)

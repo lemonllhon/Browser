@@ -9,10 +9,21 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
 func hideWindow(cmd *exec.Cmd) {
 	// do nothing on non-windows platforms
+}
+
+// prepareManagedProcess puts every bundled proxy runtime in its own process
+// group. This is important on Linux/macOS because a runtime can spawn helper
+// processes after the original process-tree snapshot was taken.
+func prepareManagedProcess(cmd *exec.Cmd) {
+	if cmd == nil {
+		return
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 }
 
 func stopProcessTree(cmd *exec.Cmd) error {
@@ -20,14 +31,30 @@ func stopProcessTree(cmd *exec.Cmd) error {
 		return nil
 	}
 	rootPID := cmd.Process.Pid
-	pids, err := proxyProcessTreePIDs(rootPID)
-	if err != nil || len(pids) == 0 {
-		pids = []int{rootPID}
-	}
 	var firstErr error
-	for index := len(pids) - 1; index >= 0; index-- {
-		if killErr := syscall.Kill(pids[index], syscall.SIGKILL); killErr != nil && !errors.Is(killErr, syscall.ESRCH) && firstErr == nil {
-			firstErr = killErr
+	for round := 0; round < 4; round++ {
+		// The process group catches descendants that appeared after the
+		// previous ps snapshot. The Setpgid guard prevents touching the
+		// caller's process group for commands not created by us.
+		if cmd.SysProcAttr != nil && cmd.SysProcAttr.Setpgid {
+			if killErr := syscall.Kill(-rootPID, syscall.SIGKILL); killErr != nil && !errors.Is(killErr, syscall.ESRCH) && firstErr == nil {
+				firstErr = killErr
+			}
+		}
+		pids, err := proxyProcessTreePIDs(rootPID)
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+		if len(pids) == 0 {
+			pids = []int{rootPID}
+		}
+		for index := len(pids) - 1; index >= 0; index-- {
+			if killErr := syscall.Kill(pids[index], syscall.SIGKILL); killErr != nil && !errors.Is(killErr, syscall.ESRCH) && firstErr == nil {
+				firstErr = killErr
+			}
+		}
+		if round < 3 {
+			time.Sleep(50 * time.Millisecond)
 		}
 	}
 	return firstErr

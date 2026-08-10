@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"ant-chrome/backend/internal/config"
@@ -78,33 +79,45 @@ func buildProxyHTTPClient(
 		if clashMgr == nil {
 			return nil, fmt.Errorf("mihomo 管理器未初始化")
 		}
-		socks5Addr, err := clashMgr.EnsureBridge(src, proxies, proxyId)
+		socks5Addr, release, err := clashMgr.EnsureProbeBridge(src, proxies, proxyId)
 		if err != nil {
 			return nil, fmt.Errorf("mihomo 桥接启动失败: %w", err)
 		}
-		return buildSocks5HTTPClient(strings.TrimPrefix(socks5Addr, "socks5://"), timeout)
+		client, clientErr := buildSocks5HTTPClient(strings.TrimPrefix(socks5Addr, "socks5://"), timeout, release)
+		if clientErr != nil {
+			release()
+		}
+		return client, clientErr
 	}
 
 	if IsSingBoxProtocol(src) {
 		if singboxMgr == nil {
 			return nil, fmt.Errorf("sing-box 管理器未初始化")
 		}
-		socks5Addr, err := singboxMgr.EnsureBridge(src, proxies, proxyId)
+		socks5Addr, release, err := singboxMgr.EnsureProbeBridge(src, proxies, proxyId)
 		if err != nil {
 			return nil, fmt.Errorf("sing-box 桥接启动失败: %w", err)
 		}
-		return buildSocks5HTTPClient(strings.TrimPrefix(socks5Addr, "socks5://"), timeout)
+		client, clientErr := buildSocks5HTTPClient(strings.TrimPrefix(socks5Addr, "socks5://"), timeout, release)
+		if clientErr != nil {
+			release()
+		}
+		return client, clientErr
 	}
 
 	if RequiresBridge(src, proxies, proxyId) {
 		if xrayMgr == nil {
 			return nil, fmt.Errorf("xray 管理器未初始化")
 		}
-		socks5Addr, err := xrayMgr.EnsureBridge(src, proxies, proxyId)
+		socks5Addr, release, err := xrayMgr.EnsureProbeBridge(src, proxies, proxyId)
 		if err != nil {
 			return nil, fmt.Errorf("xray 桥接启动失败: %w", err)
 		}
-		return buildSocks5HTTPClient(strings.TrimPrefix(socks5Addr, "socks5://"), timeout)
+		client, clientErr := buildSocks5HTTPClient(strings.TrimPrefix(socks5Addr, "socks5://"), timeout, release)
+		if clientErr != nil {
+			release()
+		}
+		return client, clientErr
 	}
 
 	if strings.HasPrefix(l, "socks5://") {
@@ -161,7 +174,7 @@ func newProxyHTTPTransport(timeout time.Duration) *http.Transport {
 	}
 }
 
-func buildSocks5HTTPClient(socks5Host string, timeout time.Duration) (*http.Client, error) {
+func buildSocks5HTTPClient(socks5Host string, timeout time.Duration, cleanup ...func()) (*http.Client, error) {
 	dialer, err := xproxy.SOCKS5("tcp", socks5Host, nil, xproxy.Direct)
 	if err != nil {
 		return nil, fmt.Errorf("SOCKS5 dialer 创建失败: %w", err)
@@ -172,5 +185,29 @@ func buildSocks5HTTPClient(socks5Host string, timeout time.Duration) (*http.Clie
 	}
 	transport := newProxyHTTPTransport(timeout)
 	transport.DialContext = contextDialer.DialContext
+	if len(cleanup) > 0 && cleanup[0] != nil {
+		return &http.Client{Transport: &cleanupRoundTripper{transport: transport, cleanup: cleanup[0]}, Timeout: timeout}, nil
+	}
 	return &http.Client{Transport: transport, Timeout: timeout}, nil
+}
+
+// cleanupRoundTripper couples the lifetime of a temporary bridge to the HTTP
+// client's CloseIdleConnections call. All probe call sites close their client
+// with defer, so a failed request also releases its kernel immediately.
+type cleanupRoundTripper struct {
+	transport *http.Transport
+	cleanup   func()
+	once      sync.Once
+}
+
+func (t *cleanupRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	return t.transport.RoundTrip(req)
+}
+
+func (t *cleanupRoundTripper) CloseIdleConnections() {
+	if t == nil {
+		return
+	}
+	t.transport.CloseIdleConnections()
+	t.once.Do(t.cleanup)
 }

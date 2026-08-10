@@ -23,6 +23,7 @@ type ClashManager struct {
 	stopping  map[string]bool
 	stopCh    chan struct{}
 	stopOnce  sync.Once
+	shutdown  bool
 }
 
 // NewClashManager 创建 Clash 管理器
@@ -57,6 +58,9 @@ func (m *ClashManager) StartForProfile(profile ClashProfile, userDataDir string)
 	log := logger.New("Clash")
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.shutdown {
+		return fmt.Errorf("Clash 管理器正在关闭")
+	}
 	if !profile.GetClashEnabled() {
 		return nil
 	}
@@ -103,6 +107,7 @@ func (m *ClashManager) StartForProfile(profile ClashProfile, userDataDir string)
 		"-d", userDataDir,
 	}
 	cmd := exec.Command(clashBinaryPath, args...)
+	prepareManagedProcess(cmd)
 	hideWindow(cmd)
 	if err := cmd.Start(); err != nil {
 		profile.SetClashLastError(err.Error())
@@ -118,6 +123,14 @@ func (m *ClashManager) StartForProfile(profile ClashProfile, userDataDir string)
 	log.Info("Clash 启动成功", logger.F("profile_id", profile.GetProfileId()), logger.F("pid", cmd.Process.Pid), logger.F("port", port))
 	go m.watchProcess(profile.GetProfileId(), cmd, profile)
 	return nil
+}
+
+// BeginShutdown closes the admission gate before the application starts
+// stopping traditional Clash processes.
+func (m *ClashManager) BeginShutdown() {
+	m.mu.Lock()
+	m.shutdown = true
+	m.mu.Unlock()
 }
 
 // StopForProfile 停止配置的 Clash 进程

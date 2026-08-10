@@ -18,6 +18,10 @@ func hideWindow(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 }
 
+// Windows uses taskkill /T for the complete process tree; no extra process
+// group is needed and assigning one would change the native launch behavior.
+func prepareManagedProcess(cmd *exec.Cmd) {}
+
 func stopProcessTree(cmd *exec.Cmd) error {
 	if cmd == nil || cmd.Process == nil {
 		return nil

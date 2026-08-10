@@ -94,6 +94,7 @@ type App struct {
 	bridgeMu                 sync.Mutex
 	xrayBridgeRefs           map[string]string
 	clashBridgeRefs          map[string]string
+	singboxBridgeRefs        map[string]string
 	switchBridgeRefs         map[string]*switchingProxyBridge
 	proxyRouteBridgeRefs     map[string]*proxyRoutingBridge
 	authProxyBridgeRefs      map[string]*authenticatedProxyBridge
@@ -152,6 +153,7 @@ func NewApp(appRoot string, appVersion ...string) *App {
 		browserPageMonitors:  make(map[string]browserPageMonitorState),
 		xrayBridgeRefs:       make(map[string]string),
 		clashBridgeRefs:      make(map[string]string),
+		singboxBridgeRefs:    make(map[string]string),
 		switchBridgeRefs:     make(map[string]*switchingProxyBridge),
 		proxyRouteBridgeRefs: make(map[string]*proxyRoutingBridge),
 		authProxyBridgeRefs:  make(map[string]*authenticatedProxyBridge),
@@ -639,6 +641,9 @@ func (a *App) GetInterceptor() *logger.MethodInterceptor {
 // ForceQuit 设置强制退出标志并调用平台退出能力。
 func (a *App) ForceQuit() {
 	a.setQuitMode(quitModeFull)
+	// Close bridge admission synchronously. Cleanup itself remains bounded and
+	// asynchronous, but no new kernel can be launched after this click.
+	a.beginProxyRuntimeShutdown()
 	// Runtime cleanup includes process-tree termination and network-backed
 	// maintenance workers. Keep it off the Wails callback path and put a hard
 	// upper bound around it: a stuck child must never leave the desktop app in
@@ -787,6 +792,41 @@ func (a *App) clearProfileXrayBridges() {
 func (a *App) clearProfileClashBridges() {
 	a.bridgeMu.Lock()
 	a.clashBridgeRefs = make(map[string]string)
+	a.bridgeMu.Unlock()
+}
+
+func (a *App) bindProfileSingBoxBridge(profileId string, bridgeKey string) {
+	profileId = strings.TrimSpace(profileId)
+	bridgeKey = strings.TrimSpace(bridgeKey)
+	if profileId == "" || bridgeKey == "" {
+		return
+	}
+	a.bridgeMu.Lock()
+	if a.singboxBridgeRefs == nil {
+		a.singboxBridgeRefs = make(map[string]string)
+	}
+	a.singboxBridgeRefs[profileId] = bridgeKey
+	a.bridgeMu.Unlock()
+}
+
+func (a *App) releaseProfileSingBoxBridge(profileId string) {
+	profileId = strings.TrimSpace(profileId)
+	if profileId == "" {
+		return
+	}
+	a.bridgeMu.Lock()
+	bridgeKey := a.singboxBridgeRefs[profileId]
+	delete(a.singboxBridgeRefs, profileId)
+	a.bridgeMu.Unlock()
+
+	if bridgeKey != "" && a.singboxMgr != nil {
+		a.singboxMgr.ReleaseBridge(bridgeKey)
+	}
+}
+
+func (a *App) clearProfileSingBoxBridges() {
+	a.bridgeMu.Lock()
+	a.singboxBridgeRefs = make(map[string]string)
 	a.bridgeMu.Unlock()
 }
 

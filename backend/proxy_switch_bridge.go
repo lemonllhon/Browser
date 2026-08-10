@@ -721,8 +721,15 @@ func (b *switchingProxyBridge) effectiveProxyURL() (string, uint64, func(), erro
 		if b.app.singboxMgr == nil {
 			return "", generation, nil, fmt.Errorf("sing-box 管理器未初始化")
 		}
-		socksURL, err := b.app.singboxMgr.EnsureBridge(src, proxies, current.ProxyId)
-		return socksURL, generation, noopRelease, err
+		socksURL, bridgeKey, err := b.app.singboxMgr.AcquireBridge(src, proxies, current.ProxyId)
+		if err != nil {
+			return "", generation, nil, err
+		}
+		return socksURL, generation, func() {
+			if bridgeKey != "" {
+				b.app.singboxMgr.ReleaseBridge(bridgeKey)
+			}
+		}, nil
 	}
 	if proxy.RequiresBridge(src, proxies, current.ProxyId) {
 		if b.app.xrayMgr == nil {

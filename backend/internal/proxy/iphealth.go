@@ -259,6 +259,7 @@ func FetchIPPureRiskInfoWithClash(
 		log.Error("IPPure HTTP 客户端创建失败", logger.F("proxy_id", proxyId), logger.F("error", err.Error()))
 		return nil, err
 	}
+	defer client.CloseIdleConnections()
 
 	req, _ := http.NewRequest(http.MethodGet, defaultIPPureInfoURL, nil)
 	req.Header.Set("Accept", "application/json")
