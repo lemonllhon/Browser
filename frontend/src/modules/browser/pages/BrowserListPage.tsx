@@ -15,7 +15,7 @@ import { BrowserListFeedbackModals } from '../components/browser-list/BrowserLis
 import { CopyProfileNameButton, KeywordInlineRow, LaunchCodeCell } from '../components/browser-list/BrowserListCells'
 import { BrowserListPagination, normalizeBrowserListPageSize } from '../components/browser-list/BrowserListPagination'
 import { BrowserBatchToolbar } from '../components/browser-list/BrowserBatchToolbar'
-import { BrowserProfileActions } from '../components/browser-list/BrowserProfileActions'
+import { BrowserProfileActions, getBrowserProfileTableActionColumnWidth } from '../components/browser-list/BrowserProfileActions'
 import { useBrowserProfileOrderDnD } from '../hooks/useBrowserProfileOrderDnD'
 import { useBrowserListViewState } from '../hooks/useBrowserListViewState'
 import { useBrowserListData } from '../hooks/useBrowserListData'
@@ -505,6 +505,12 @@ export function BrowserListPage() {
   const selectedProfileIds = useMemo(() => Array.from(selectedIds), [selectedIds])
   const filteredProfileIds = useMemo(() => filteredProfiles.map(item => item.profileId), [filteredProfiles])
 
+  const showKeywords = visibleColumnKeys.includes('keywords')
+  const actionColumnWidth = useMemo(
+    () => getBrowserProfileTableActionColumnWidth(pagedProfiles, showKeywords),
+    [pagedProfiles, showKeywords],
+  )
+
   const {
     batchLoading,
     copyModal,
@@ -680,7 +686,7 @@ export function BrowserListPage() {
     {
       key: 'actions',
       title: '操作',
-      width: 420,
+      width: actionColumnWidth,
       fixedWidth: true,
       fixed: 'right',
       align: 'center',
@@ -734,8 +740,6 @@ export function BrowserListPage() {
       align: column.align || 'center' as const,
       headerAlign: column.headerAlign || column.align || 'center' as const,
     }))
-
-  const showKeywords = visibleColumnKeys.includes('keywords')
 
   const coreColumns: TableColumn<BrowserCore>[] = [
     { key: 'coreName', title: '名称', width: 160, minWidth: 140, align: 'center', headerAlign: 'center' },

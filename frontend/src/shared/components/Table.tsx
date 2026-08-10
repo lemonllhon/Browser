@@ -102,8 +102,8 @@ export function Table<T extends object>({
     ? 'px-2.5 py-2 text-[11px] font-semibold text-[var(--color-text-muted)] uppercase tracking-wider bg-[var(--color-bg-muted)]'
     : 'px-4 py-3 text-xs font-semibold text-[var(--color-text-muted)] uppercase tracking-wider bg-[var(--color-bg-muted)]'
   const bodyCellClassName = density === 'compact'
-    ? 'px-2.5 py-2 text-xs text-[var(--color-text-secondary)]'
-    : 'px-4 py-3.5 text-sm text-[var(--color-text-secondary)]'
+    ? 'px-2.5 py-2 text-xs text-[var(--color-text-secondary)] transition-colors duration-150 group-hover:bg-[var(--color-bg-muted)]'
+    : 'px-4 py-3.5 text-sm text-[var(--color-text-secondary)] transition-colors duration-150 group-hover:bg-[var(--color-bg-muted)]'
 
   if (loading) {
     return (

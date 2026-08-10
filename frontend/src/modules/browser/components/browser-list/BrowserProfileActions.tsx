@@ -29,6 +29,45 @@ interface BrowserProfileActionsProps {
   onDelete: (profileId: string) => void
 }
 
+const TABLE_ACTION_BUTTON_WIDTH = 36
+const TABLE_ACTION_GAP = 2
+const TABLE_ACTION_CELL_HORIZONTAL_PADDING = 32
+
+/**
+ * Keep the table action column sized to the controls that can actually be
+ * rendered for the current rows. The button classes below intentionally use
+ * a fixed 36px square in table mode, so the calculation stays in sync with
+ * the rendered toolbar without requiring a one-time DOM measurement.
+ */
+export function getBrowserProfileTableActionCount(record: BrowserProfile, showKeywordsAction: boolean) {
+  let count = 1 // start / stop
+
+  if (record.running && record.autoProxySwitchEnabled) count += 1 // switch proxy
+  if (record.running) count += 1 // pin center
+  if (record.running) count += 1 // restart
+  if (showKeywordsAction) count += 1
+  if (record.running) count += 1 // Cookie
+  count += 1 // clear Cookies / user data
+  if (!record.running) count += 1 // configure
+  count += 1 // clone
+  if (!record.running) count += 1 // delete
+
+  return count
+}
+
+export function getBrowserProfileTableActionColumnWidth(records: BrowserProfile[], showKeywordsAction: boolean) {
+  const maxActionCount = records.reduce(
+    (max, record) => Math.max(max, getBrowserProfileTableActionCount(record, showKeywordsAction)),
+    0,
+  )
+
+  if (maxActionCount === 0) return 96
+
+  return TABLE_ACTION_CELL_HORIZONTAL_PADDING
+    + maxActionCount * TABLE_ACTION_BUTTON_WIDTH
+    + Math.max(0, maxActionCount - 1) * TABLE_ACTION_GAP
+}
+
 export function BrowserProfileActions({
   record,
   mode,
