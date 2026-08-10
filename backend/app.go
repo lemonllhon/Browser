@@ -640,6 +640,8 @@ func (a *App) GetInterceptor() *logger.MethodInterceptor {
 
 // ForceQuit 设置强制退出标志并调用平台退出能力。
 func (a *App) ForceQuit() {
+	log := logger.New("App")
+	log.Info("收到退出所有应用与浏览器请求")
 	a.setQuitMode(quitModeFull)
 	// Close bridge admission synchronously. Cleanup itself remains bounded and
 	// asynchronous, but no new kernel can be launched after this click.
@@ -655,13 +657,17 @@ func (a *App) ForceQuit() {
 	}()
 	select {
 	case <-cleanupDone:
+		log.Info("退出清理完成，准备退出应用")
 	case <-time.After(fullQuitCleanupDeadline):
-		log := logger.New("App")
 		log.Error("退出清理超过最大等待时间，终止 Trace Browser 进程树")
-		if err := forceTerminateCurrentProcessTree(a.appRoot); err == nil {
-			return
-		} else {
+		if err := forceTerminateCurrentProcessTree(a.appRoot); err != nil {
 			log.Error("终止 Trace Browser 进程树失败，继续请求 Wails 退出", logger.F("error", err.Error()))
+		} else {
+			// The platform process-tree command is asynchronous on Windows.
+			// Do not return here: if taskkill is delayed or cannot terminate the
+			// current Wails process immediately, the runtime Quit call below is
+			// still required to close the main window and WebView2 host.
+			log.Warn("已发起 Trace Browser 进程树终止，继续请求 Wails 退出")
 		}
 	}
 	if a.ctx != nil {
@@ -669,6 +675,8 @@ func (a *App) ForceQuit() {
 			logger.New("App").Warn("保存窗口尺寸失败", logger.F("error", err.Error()))
 		}
 		a.appRuntime().Quit(a.ctx)
+	} else {
+		log.Warn("退出请求缺少运行时上下文")
 	}
 }
 
@@ -1589,7 +1597,7 @@ type ProxyPreviewTestInput struct {
 	ProbePolicyJSON string `json:"probePolicyJson"`
 }
 
-// ProxyIPHealthResult 代理出口 IP 健康信息（自有 Worker 主检测，可附加第三方风险数据）
+// ProxyIPHealthResult 代理出口 IP 健康信息（自有 Worker 主检测，可附加多源风险数据）
 type ProxyIPHealthResult struct {
 	ProxyId            string                 `json:"proxyId"`
 	Ok                 bool                   `json:"ok"`
@@ -2025,7 +2033,7 @@ func preserveProxyHealthLocation(result *ProxyIPHealthResult, proxies []BrowserP
 	}
 }
 
-// preserveProxyRiskSupplement keeps the latest slow IPPure enrichment while
+// preserveProxyRiskSupplement keeps the latest slow multi-provider enrichment while
 // the authoritative Worker refreshes connectivity and exit metadata. Risk
 // fields are retained only while the observed exit IP remains unchanged.
 func preserveProxyRiskSupplement(result *ProxyIPHealthResult, proxies []BrowserProxy) {
@@ -2052,8 +2060,9 @@ func preserveProxyRiskSupplement(result *ProxyIPHealthResult, proxies []BrowserP
 		result.FraudScore = previous.FraudScore
 		result.IsResidential = previous.IsResidential
 		result.IsBroadcast = previous.IsBroadcast
-		if strings.Contains(strings.ToLower(previous.Source), "ippure") {
-			result.Source = "trace-cloudflare+ippure"
+		previousSource := strings.ToLower(previous.Source)
+		if strings.Contains(previousSource, "ippure") || strings.Contains(previousSource, "risk-aggregate") {
+			result.Source = "trace-cloudflare+risk-aggregate"
 		}
 	}
 }

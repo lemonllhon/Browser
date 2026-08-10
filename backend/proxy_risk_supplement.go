@@ -113,7 +113,7 @@ func (s *ProxyProbeService) finishRiskSupplement(key string) {
 
 func (s *ProxyProbeService) runRiskSupplement(job proxyRiskSupplementJob) {
 	startedAt := time.Now()
-	data, err := s.fetchIPPureRiskSupplement(job)
+	data, err := s.fetchRiskSupplement(job)
 	if s.riskSupplementStopped() {
 		return
 	}
@@ -122,12 +122,18 @@ func (s *ProxyProbeService) runRiskSupplement(job proxyRiskSupplementJob) {
 		logger.F("proxy_id", job.ProxyID), logger.F("ip", job.PrimaryIP),
 		logger.F("duration_ms", time.Since(startedAt).Milliseconds()),
 	}
+	if data != nil {
+		fields = append(fields,
+			logger.F("successful_providers", data["successfulProviders"]),
+			logger.F("failed_providers", data["failedProviders"]),
+		)
+	}
 	if err != nil {
 		fields = append(fields, logger.F("error", err.Error()))
-		logger.New("ProxyRisk").Warn("IPPure 风险补充失败，不影响节点健康", fields...)
+		logger.New("ProxyRisk").Warn("风险补充全部失败，不影响节点健康", fields...)
 		return
 	}
-	logger.New("ProxyRisk").Info("IPPure 风险补充完成", fields...)
+	logger.New("ProxyRisk").Info("风险补充完成", fields...)
 }
 
 func (s *ProxyProbeService) riskSupplementStopped() bool {
@@ -142,7 +148,7 @@ func (s *ProxyProbeService) riskSupplementStopped() bool {
 	}
 }
 
-func (s *ProxyProbeService) fetchIPPureRiskSupplement(job proxyRiskSupplementJob) (map[string]interface{}, error) {
+func (s *ProxyProbeService) fetchRiskSupplement(job proxyRiskSupplementJob) (map[string]interface{}, error) {
 	target, ok := findProbeTarget(job.ProxyID, job.Proxies)
 	if !ok {
 		return nil, fmt.Errorf("补充检测时未找到代理节点")
@@ -157,13 +163,13 @@ func (s *ProxyProbeService) fetchIPPureRiskSupplement(job proxyRiskSupplementJob
 			return nil, err
 		}
 		defer release()
-		return proxy.FetchIPPureRiskInfoWithUpstream(job.ProxyID, upstream, 20*time.Second)
+		return proxy.FetchProxyRiskSupplementWithUpstream(job.ProxyID, job.PrimaryIP, upstream, 20*time.Second)
 	}
 	if proxyProbeNeedsBridge(job.ProxyID, job.Proxies) {
 		bridgeProbeMu.Lock()
 		defer bridgeProbeMu.Unlock()
 	}
-	return proxy.FetchIPPureRiskInfoWithClash(job.ProxyID, job.Proxies, s.app.xrayMgr, s.app.singboxMgr, s.app.clashBridgeMgr)
+	return proxy.FetchProxyRiskSupplementWithClash(job.ProxyID, job.PrimaryIP, job.Proxies, s.app.xrayMgr, s.app.singboxMgr, s.app.clashBridgeMgr)
 }
 
 func (s *ProxyProbeService) persistRiskSupplement(job proxyRiskSupplementJob, data map[string]interface{}, supplementErr error) {
@@ -194,7 +200,7 @@ func (s *ProxyProbeService) persistRiskSupplement(job proxyRiskSupplementJob, da
 		health.FraudScore = mapInt64(data, "fraudScore")
 		health.IsResidential = mapBool(data, "isResidential")
 		health.IsBroadcast = mapBool(data, "isBroadcast")
-		health.Source = "trace-cloudflare+ippure"
+		health.Source = "trace-cloudflare+risk-aggregate"
 	}
 	health.UpdatedAt = now
 	payload, err := json.Marshal(health)
