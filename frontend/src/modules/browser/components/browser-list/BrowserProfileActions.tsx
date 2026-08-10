@@ -85,8 +85,12 @@ export function BrowserProfileActions({
           {!compact && (isPinning ? '定位中' : '定位居中')}
         </Button>
       )}
-      {!compact && <span className="w-px h-4 bg-[var(--color-border-muted)] mx-1"></span>}
-      <Button size="sm" variant="ghost" onClick={() => onRestart(record.profileId)} title={disabledBySync ? '同步状态下无法修改主控窗口' : '重启'} className={ghostClass} disabled={disabledBySync || isBusy}><RotateCcw className={iconClass} />{!compact && '重启'}</Button>
+      {record.running && (
+        <>
+          {!compact && <span className="w-px h-4 bg-[var(--color-border-muted)] mx-1"></span>}
+          <Button size="sm" variant="ghost" onClick={() => onRestart(record.profileId)} title={disabledBySync ? '同步状态下无法修改主控窗口' : '重启'} className={ghostClass} disabled={disabledBySync || isBusy}><RotateCcw className={iconClass} />{!compact && '重启'}</Button>
+        </>
+      )}
       {showKeywordsAction && (
         <Button size="sm" variant="ghost" onClick={() => onOpenKeywords(record)} title={compact ? '关键字' : '关键字管理'} className={ghostClass} disabled={isBusy}><Key className={iconClass} />{!compact && '关键字'}</Button>
       )}
@@ -116,9 +120,13 @@ export function BrowserProfileActions({
       >
         {!isClearingCookies && <Eraser className={`${iconOnlyClass} text-[var(--color-error)]`} />}
       </Button>
-      <Link to={`/browser/edit/${record.profileId}`} className={compact ? 'shrink-0' : undefined}><Button size="sm" variant="ghost" title={disabledBySync ? '同步状态下无法修改主控窗口' : '配置'} className={ghostClass} disabled={disabledBySync || isBusy}><Settings className={iconClass} />{!compact && '配置'}</Button></Link>
+      {!record.running && (
+        <Link to={`/browser/edit/${record.profileId}`} className={compact ? 'shrink-0' : undefined}><Button size="sm" variant="ghost" title={disabledBySync ? '同步状态下无法修改主控窗口' : '配置'} className={ghostClass} disabled={disabledBySync || isBusy}><Settings className={iconClass} />{!compact && '配置'}</Button></Link>
+      )}
       <Button size="sm" variant="ghost" onClick={() => onCopy(record)} title="克隆" className={ghostClass} disabled={isBusy}><Copy className={iconClass} />{!compact && '克隆'}</Button>
-      <Button size="sm" variant="ghost" onClick={() => onDelete(record.profileId)} title={disabledBySync ? '同步状态下无法修改主控窗口' : '删除'} className={compact ? actionClass : 'px-3 shrink-0 text-[var(--color-error)] hover:text-[var(--color-error)] hover:bg-[var(--color-error-muted)]'} disabled={disabledBySync || isBusy}><Trash2 className={`${iconClass} text-[var(--color-error)]`} />{!compact && '删除'}</Button>
+      {!record.running && (
+        <Button size="sm" variant="ghost" onClick={() => onDelete(record.profileId)} title={disabledBySync ? '同步状态下无法修改主控窗口' : '删除'} className={compact ? actionClass : 'px-3 shrink-0 text-[var(--color-error)] hover:text-[var(--color-error)] hover:bg-[var(--color-error-muted)]'} disabled={disabledBySync || isBusy}><Trash2 className={`${iconClass} text-[var(--color-error)]`} />{!compact && '删除'}</Button>
+      )}
     </div>
   )
 }

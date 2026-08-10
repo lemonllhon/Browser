@@ -770,7 +770,7 @@ export function BrowserListPage() {
   ]
 
   return (
-    <div className="overflow-auto p-5 space-y-5 animate-fade-in h-full">
+    <div className="overflow-auto space-y-5 animate-fade-in h-full">
       <BrowserListHeaderPanel
         profilesCount={profiles.length}
         filteredCount={filteredProfiles.length}

@@ -22,7 +22,7 @@ export function OrganizationManagementPage() {
 
   return (
     <div className="h-full flex flex-col animate-fade-in">
-      <div className="px-5 pt-5 pb-3 border-b border-[var(--color-border-muted)] bg-[var(--color-bg-base)]">
+      <div className="pb-3 border-b border-[var(--color-border-muted)] bg-[var(--color-bg-base)]">
         <div className="flex items-center justify-between gap-4">
           <div>
             <h1 className="text-xl font-semibold text-[var(--color-text-primary)]">组织管理</h1>
