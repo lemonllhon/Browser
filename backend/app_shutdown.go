@@ -39,23 +39,29 @@ func (a *App) stopRuntimeServices() {
 		a.clearProfileProxyRouteBridges()
 		a.clearProfileAuthProxyBridges()
 
+		// Stop all proxy runtimes at the same time. Each manager owns its own
+		// process map and bounded taskkill, so a stalled mihomo must not delay
+		// sing-box/xray or keep the close dialog waiting behind it.
+		var proxyWG sync.WaitGroup
 		if a.xrayMgr != nil {
-			a.xrayMgr.StopAll()
+			proxyWG.Add(1)
+			go func() { defer proxyWG.Done(); a.xrayMgr.StopAll() }()
 		}
-		a.clearProfileXrayBridges()
-
 		if a.clashBridgeMgr != nil {
-			a.clashBridgeMgr.StopAll()
+			proxyWG.Add(1)
+			go func() { defer proxyWG.Done(); a.clashBridgeMgr.StopAll() }()
 		}
-		a.clearProfileClashBridges()
-
 		if a.singboxMgr != nil {
-			a.singboxMgr.StopAll()
+			proxyWG.Add(1)
+			go func() { defer proxyWG.Done(); a.singboxMgr.StopAll() }()
 		}
-
 		if a.clashMgr != nil {
-			a.clashMgr.StopAll()
+			proxyWG.Add(1)
+			go func() { defer proxyWG.Done(); a.clashMgr.StopAll() }()
 		}
+		proxyWG.Wait()
+		a.clearProfileXrayBridges()
+		a.clearProfileClashBridges()
 
 		a.updateRuntimeMu.Lock()
 		updateRuntime := a.updateRuntime

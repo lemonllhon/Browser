@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 )
 
 // ClashManager Clash 进程管理器
@@ -14,6 +15,7 @@ type ClashManager struct {
 	Config    *config.Config
 	AppRoot   string // 应用根目录，所有相对路径基于此解析
 	Processes map[string]*exec.Cmd
+	mu        sync.Mutex
 }
 
 // NewClashManager 创建 Clash 管理器
@@ -41,6 +43,8 @@ type ClashProfile interface {
 // StartForProfile 为配置启动 Clash 进程
 func (m *ClashManager) StartForProfile(profile ClashProfile, userDataDir string) error {
 	log := logger.New("Clash")
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if !profile.GetClashEnabled() {
 		return nil
 	}
@@ -104,13 +108,15 @@ func (m *ClashManager) StartForProfile(profile ClashProfile, userDataDir string)
 // StopForProfile 停止配置的 Clash 进程
 func (m *ClashManager) StopForProfile(profile ClashProfile) {
 	log := logger.New("Clash")
+	m.mu.Lock()
 	cmd := m.Processes[profile.GetProfileId()]
+	delete(m.Processes, profile.GetProfileId())
+	m.mu.Unlock()
 	if cmd != nil && cmd.Process != nil {
 		if err := stopProcessTree(cmd); err != nil {
 			log.Error("Clash 停止失败", logger.F("profile_id", profile.GetProfileId()), logger.F("error", err))
 		}
 	}
-	delete(m.Processes, profile.GetProfileId())
 	profile.SetClashRunning(false)
 	profile.SetClashPid(0)
 	log.Info("Clash 已停止", logger.F("profile_id", profile.GetProfileId()))
@@ -118,12 +124,30 @@ func (m *ClashManager) StopForProfile(profile ClashProfile) {
 
 // StopAll 停止所有 Clash 进程
 func (m *ClashManager) StopAll() {
+	type processSnapshot struct {
+		profileID string
+		cmd       *exec.Cmd
+	}
+	m.mu.Lock()
+	processes := make([]processSnapshot, 0, len(m.Processes))
 	for profileID, cmd := range m.Processes {
-		if cmd != nil && cmd.Process != nil {
-			if err := stopProcessTree(cmd); err != nil {
-				logger.New("Clash").Warn("Clash 进程停止失败", logger.F("profile_id", profileID), logger.F("pid", cmd.Process.Pid), logger.F("error", err.Error()))
-			}
-		}
+		processes = append(processes, processSnapshot{profileID: profileID, cmd: cmd})
 		delete(m.Processes, profileID)
 	}
+	m.mu.Unlock()
+
+	var wg sync.WaitGroup
+	for _, item := range processes {
+		if item.cmd == nil || item.cmd.Process == nil {
+			continue
+		}
+		wg.Add(1)
+		go func(item processSnapshot) {
+			defer wg.Done()
+			if err := stopProcessTree(item.cmd); err != nil {
+				logger.New("Clash").Warn("Clash 进程停止失败", logger.F("profile_id", item.profileID), logger.F("pid", item.cmd.Process.Pid), logger.F("error", err.Error()))
+			}
+		}(item)
+	}
+	wg.Wait()
 }

@@ -18,15 +18,21 @@ import (
 	"time"
 )
 
+const (
+	singBoxBridgeIdleTTL         = 45 * time.Second
+	singBoxBridgeCleanupInterval = 15 * time.Second
+)
+
 // SingBoxBridge sing-box 桥接进程
 type SingBoxBridge struct {
-	NodeKey   string
-	Port      int
-	Cmd       *exec.Cmd
-	Pid       int
-	Running   bool
-	Stopping  bool
-	LastError string
+	NodeKey    string
+	Port       int
+	Cmd        *exec.Cmd
+	Pid        int
+	Running    bool
+	Stopping   bool
+	LastError  string
+	LastUsedAt time.Time
 }
 
 // SingBoxManager sing-box 桥接管理器
@@ -37,16 +43,21 @@ type SingBoxManager struct {
 	launchLocks  map[string]*sync.Mutex
 	OnBridgeDied func(key string, err error)
 	mu           sync.Mutex
+	stopCh       chan struct{}
+	stopOnce     sync.Once
 }
 
 // NewSingBoxManager 创建 sing-box 管理器
 func NewSingBoxManager(cfg *config.Config, appRoot string) *SingBoxManager {
-	return &SingBoxManager{
+	manager := &SingBoxManager{
 		Config:      cfg,
 		AppRoot:     appRoot,
 		Bridges:     make(map[string]*SingBoxBridge),
 		launchLocks: make(map[string]*sync.Mutex),
+		stopCh:      make(chan struct{}),
 	}
+	go manager.cleanupLoop()
+	return manager
 }
 
 // EnsureBridge 确保 sing-box 桥接进程运行，返回 socks5://127.0.0.1:port
@@ -164,11 +175,12 @@ func (m *SingBoxManager) ensureBridge(proxyConfig string, proxies []config.Brows
 		}
 
 		bridge := &SingBoxBridge{
-			NodeKey: key,
-			Port:    port,
-			Cmd:     cmd,
-			Pid:     cmd.Process.Pid,
-			Running: true,
+			NodeKey:    key,
+			Port:       port,
+			Cmd:        cmd,
+			Pid:        cmd.Process.Pid,
+			Running:    true,
+			LastUsedAt: time.Now(),
 		}
 		log.Info("sing-box 启动", logger.F("key", shortNodeKey(key)), logger.F("pid", bridge.Pid), logger.F("port", port))
 
@@ -225,6 +237,9 @@ func (m *SingBoxManager) launchLockFor(key string) *sync.Mutex {
 
 // StopAll 关闭所有 sing-box 桥接进程
 func (m *SingBoxManager) StopAll() {
+	if m.stopCh != nil {
+		m.stopOnce.Do(func() { close(m.stopCh) })
+	}
 	m.mu.Lock()
 	bridges := make([]*SingBoxBridge, 0, len(m.Bridges))
 	for key, bridge := range m.Bridges {
@@ -236,9 +251,7 @@ func (m *SingBoxManager) StopAll() {
 	}
 	m.mu.Unlock()
 
-	for _, bridge := range bridges {
-		m.stopBridgeProcess(bridge)
-	}
+	stopBridgeProcessesConcurrently(bridges, m.stopBridgeProcess)
 }
 
 func (m *SingBoxManager) tryReuseBridge(key string) (string, bool) {
@@ -248,6 +261,7 @@ func (m *SingBoxManager) tryReuseBridge(key string) (string, bool) {
 	if bridge, ok := m.Bridges[key]; ok && bridge != nil {
 		alive := bridge.Running && bridge.Cmd != nil && bridge.Cmd.Process != nil && bridge.Cmd.ProcessState == nil
 		if alive && waitPortReady("127.0.0.1", bridge.Port, 800*time.Millisecond) == nil {
+			bridge.LastUsedAt = time.Now()
 			socksURL := fmt.Sprintf("socks5://127.0.0.1:%d", bridge.Port)
 			m.mu.Unlock()
 			return socksURL, true
@@ -263,6 +277,49 @@ func (m *SingBoxManager) tryReuseBridge(key string) (string, bool) {
 		m.stopBridgeProcess(stale)
 	}
 	return "", false
+}
+
+func (m *SingBoxManager) cleanupLoop() {
+	ticker := time.NewTicker(singBoxBridgeCleanupInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ticker.C:
+			m.recycleIdleBridges()
+		case <-m.stopCh:
+			return
+		}
+	}
+}
+
+func (m *SingBoxManager) recycleIdleBridges() {
+	now := time.Now()
+	stale := make([]*SingBoxBridge, 0)
+
+	m.mu.Lock()
+	for key, bridge := range m.Bridges {
+		if bridge == nil {
+			delete(m.Bridges, key)
+			continue
+		}
+		if bridge.Stopping || now.Sub(bridge.LastUsedAt) < singBoxBridgeIdleTTL {
+			continue
+		}
+		bridge.Stopping = true
+		stale = append(stale, bridge)
+		delete(m.Bridges, key)
+	}
+	m.mu.Unlock()
+
+	if len(stale) == 0 {
+		return
+	}
+	log := logger.New("SingBox")
+	for _, bridge := range stale {
+		log.Info("回收空闲 sing-box 桥接进程", logger.F("key", shortNodeKey(bridge.NodeKey)), logger.F("pid", bridge.Pid))
+		m.stopBridgeProcess(bridge)
+	}
 }
 
 func (m *SingBoxManager) registerBridge(key string, bridge *SingBoxBridge) (string, bool) {

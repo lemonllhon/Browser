@@ -410,3 +410,12 @@ func isDirectBrowserProxy(item BrowserProxy) bool {
 	return strings.EqualFold(strings.TrimSpace(item.ProxyId), "__direct__") ||
 		strings.EqualFold(strings.TrimSpace(item.ProxyConfig), "direct://")
 }
+
+// isLocalBrowserProxy identifies Trace's built-in application proxy. It is a
+// local control endpoint, not an independently testable public proxy node.
+// Health/latency probes must leave it untested instead of trying to route the
+// health request through 127.0.0.1:7890 and counting the refused connection
+// as a real node failure.
+func isLocalBrowserProxy(item BrowserProxy) bool {
+	return strings.EqualFold(strings.TrimSpace(item.ProxyId), "__local__")
+}

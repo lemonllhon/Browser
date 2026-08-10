@@ -665,22 +665,30 @@ function CloseConfirmModal() {
   const handleQuitAppOnly = async () => {
     setQuittingAction('app-only')
     try {
-      await saveNormalWindowSize()
-      await runWithTimeout(quitAppOnly(), 1200)
+      await runWithTimeout(saveNormalWindowSize(), 500)
     } catch (error) {
       console.error('QuitAppOnly failed', error)
-      setQuittingAction(null)
     }
+    // The backend quit handler is intentionally fire-and-forget. Do not keep
+    // the modal locked while Wails is waiting for the process to exit.
+    void quitAppOnly().catch((error) => console.error('QuitAppOnly request failed', error))
+    setOpen(false)
+    setQuittingAction(null)
+    quitRuntime()
   }
 
   const handleQuitAppAndBrowsers = async () => {
     setQuittingAction('app-and-browser')
     try {
-      await saveNormalWindowSize()
-      await runWithTimeout(forceQuitApp(), 1200)
+      await runWithTimeout(saveNormalWindowSize(), 500)
     } catch (error) {
-      console.error('ForceQuit failed, falling back to runtime quit', error)
+      console.error('Save window state before ForceQuit failed', error)
     }
+    // Send exactly one full-shutdown request. quitRuntime only provides a
+    // window-close fallback; it must not submit a second ForceQuit RPC.
+    void forceQuitApp().catch((error) => console.error('ForceQuit request failed', error))
+    setOpen(false)
+    setQuittingAction(null)
     quitRuntime()
   }
 

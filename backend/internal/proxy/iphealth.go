@@ -32,6 +32,10 @@ func FetchProxyHealthInfoWithClash(
 	clashMgr *ClashBridgeManager,
 ) (map[string]interface{}, error) {
 	log := logger.New("ProxyHealth")
+	if strings.EqualFold(strings.TrimSpace(proxyID), "__local__") {
+		log.Info("自有健康检测跳过内置应用代理", logger.F("proxy_id", proxyID))
+		return nil, fmt.Errorf("应用代理是本机控制端点，不参与公网健康检查")
+	}
 	src := ""
 	for _, item := range proxies {
 		if strings.EqualFold(item.ProxyId, proxyID) {

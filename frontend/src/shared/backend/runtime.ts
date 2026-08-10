@@ -1,5 +1,4 @@
 import {
-  forceQuitApp,
   getRuntimeEnvironment as requestRuntimeEnvironment,
   getWindowSize,
   getWindowState,
@@ -103,10 +102,7 @@ export async function getRuntimeEnvironment(): Promise<RuntimeEnvironmentInfo> {
 export function quitRuntime() {
   window.setTimeout(() => {
     window.close()
-  }, 1500)
-  void forceQuitApp().catch(() => {
-    window.close()
-  })
+  }, 2500)
 }
 
 export function onRuntimeFileDrop(callback: FileDropCallback, _useDropTarget: boolean) {

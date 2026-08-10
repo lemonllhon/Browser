@@ -60,6 +60,15 @@ func TestNormalizeProxyProbePolicy(t *testing.T) {
 	}
 }
 
+func TestIsLocalBrowserProxyOnlyMatchesBuiltInApplicationProxy(t *testing.T) {
+	if !isLocalBrowserProxy(BrowserProxy{ProxyId: "__local__", ProxyConfig: "http://127.0.0.1:7890"}) {
+		t.Fatal("built-in application proxy should be excluded from public probes")
+	}
+	if isLocalBrowserProxy(BrowserProxy{ProxyId: "user-local", ProxyConfig: "http://127.0.0.1:7890"}) {
+		t.Fatal("user-configured local proxy must not be treated as the built-in application proxy")
+	}
+}
+
 func TestSelectFrontCandidatesExcludesInvalidAndHonorsPreference(t *testing.T) {
 	service := NewProxyProbeService(nil)
 	target := config.BrowserProxy{ProxyId: "target", ProxyName: "target", ProxyConfig: "tuic://target.example:443"}

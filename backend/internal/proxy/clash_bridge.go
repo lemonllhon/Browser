@@ -142,9 +142,7 @@ func (m *ClashBridgeManager) StopAll() {
 	}
 	m.mu.Unlock()
 
-	for _, bridge := range bridges {
-		m.stopBridgeProcess(bridge)
-	}
+	stopBridgeProcessesConcurrently(bridges, m.stopBridgeProcess)
 }
 
 func (m *ClashBridgeManager) ensureBridge(proxyConfig string, proxies []config.BrowserProxy, proxyId string, frontUpstream string, pin bool) (string, string, error) {

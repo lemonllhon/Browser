@@ -190,6 +190,26 @@ func (s *ProxyProbeService) probe(targetProxyID string, kind ProxyProbeKind, ove
 		s.persistResult(target, kind, result, options)
 		return result
 	}
+	if isLocalBrowserProxy(BrowserProxy(target)) {
+		result := ProxyProbeExecutionResult{
+			ProxyID: target.ProxyId,
+			Error:   "应用代理是本机控制端点，不参与公网测延迟和 IP 健康检查",
+			Meta: config.BrowserProxyProbeMeta{
+				Status:       ProxyProbeUntested,
+				ProbeKind:    string(kind),
+				ProbeMode:    "local",
+				FailureStage: "skip_local_proxy",
+				Error:        "应用代理是本机控制端点，不参与公网测延迟和 IP 健康检查",
+				UpdatedAt:    time.Now().Format(time.RFC3339),
+			},
+		}
+		logger.New("ProxyProbe").Info("统一代理检测跳过内置应用代理",
+			logger.F("target_proxy_id", target.ProxyId),
+			logger.F("probe_kind", kind),
+			logger.F("proxy_config", target.ProxyConfig),
+		)
+		return result
+	}
 	policy := s.effectivePolicy(target, override)
 	runID := newProxyProbeRunID(string(kind))
 	log := logger.New("ProxyProbe")
