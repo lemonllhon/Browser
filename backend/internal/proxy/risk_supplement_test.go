@@ -1,6 +1,13 @@
 package proxy
 
-import "testing"
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+)
 
 func TestAggregateRiskProviderRecordsKeepsIPPureFailureAndIPWhoIsLocation(t *testing.T) {
 	result, passed := aggregateRiskProviderRecords("203.0.113.8", []riskProviderRecord{
@@ -86,5 +93,63 @@ func TestAggregateRiskProviderRecordsTreatsResidentialAndNonDatacenterAsAgreemen
 	summary := result["summary"].(map[string]interface{})
 	if summary["typeStatus"] != "agreed" {
 		t.Fatalf("compatible provider types should agree: %#v", summary)
+	}
+}
+
+func TestFetchIPAPIIsWithClientUsesSuppliedProxyClientAndValidatesExit(t *testing.T) {
+	const exitIP = "203.0.113.21"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.URL.Query().Get("q"); got != exitIP {
+			t.Fatalf("q = %q, want %q", got, exitIP)
+		}
+		if got := r.Header.Get("Accept"); got != "application/json" {
+			t.Fatalf("Accept = %q", got)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"ip":%q,"is_datacenter":true}`, exitIP)
+	}))
+	defer server.Close()
+
+	result, err := fetchIPAPIIsWithClientEndpointContext(context.Background(), server.Client(), exitIP, server.URL)
+	if err != nil {
+		t.Fatalf("fetchIPAPIIsWithClientEndpointContext() error = %v", err)
+	}
+	if got := result["ip"]; got != exitIP {
+		t.Fatalf("result ip = %#v, want %s", got, exitIP)
+	}
+}
+
+func TestFetchIPAPIIsWithClientRejectsDifferentExit(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"ip":"198.51.100.88"}`))
+	}))
+	defer server.Close()
+
+	if _, err := fetchIPAPIIsWithClientEndpointContext(context.Background(), server.Client(), "203.0.113.22", server.URL); err == nil {
+		t.Fatal("expected mismatched final exit IP to be rejected")
+	}
+}
+
+func TestIPAPIAnonymousBudgetIsIsolatedPerFinalExit(t *testing.T) {
+	ipAPIProviderState.Lock()
+	oldDay := ipAPIProviderState.utcDay
+	oldUsed := ipAPIProviderState.used
+	ipAPIProviderState.utcDay = time.Now().UTC().Format("2006-01-02")
+	ipAPIProviderState.used = map[string]int{
+		"203.0.113.31": ipAPIAnonymousDailyBudget,
+	}
+	ipAPIProviderState.Unlock()
+	t.Cleanup(func() {
+		ipAPIProviderState.Lock()
+		ipAPIProviderState.utcDay = oldDay
+		ipAPIProviderState.used = oldUsed
+		ipAPIProviderState.Unlock()
+	})
+
+	if err := reserveIPAPIRequest("203.0.113.31"); err == nil {
+		t.Fatal("expected exhausted exit to be rejected")
+	}
+	if err := reserveIPAPIRequest("203.0.113.32"); err != nil {
+		t.Fatalf("different exit must keep an independent budget: %v", err)
 	}
 }

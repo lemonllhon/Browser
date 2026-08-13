@@ -366,7 +366,7 @@ func FetchIPPureRiskInfoWithClashContext(
 		log.Warn("IPPure 检测跳过：未找到代理配置", logger.F("proxy_id", proxyId), logger.F("proxy_count", len(proxies)))
 		return nil, fmt.Errorf("未找到代理配置")
 	}
-	log.Info("IPPure 检测开始", logger.F("proxy_id", proxyId), logger.F("proxy_type", describeProxySource(src)))
+	log.Info("IPPure 检测开始", logger.F("proxy_id", proxyId), logger.F("proxy_type", describeProxySource(src)), logger.F("bridge_engine", ResolveProxyBridgeEngine(src, proxies, proxyId)), logger.F("request_route", "proxy_node"))
 
 	client, err := buildIPPureHTTPClient(src, proxyId, proxies, xrayMgr, singboxMgr, clashMgr, 20*time.Second)
 	if err != nil {
@@ -404,7 +404,7 @@ func FetchIPPureRiskInfoWithClashContext(
 		log.Warn("IPPure 补充 JSON 解析失败，不影响节点健康", logger.F("proxy_id", proxyId), logger.F("error", err.Error()))
 		return nil, fmt.Errorf("IPPure JSON 解析失败: %w", err)
 	}
-	log.Info("IPPure 检测完成", logger.F("proxy_id", proxyId), logger.F("status", resp.StatusCode))
+	log.Info("IPPure 检测完成", logger.F("proxy_id", proxyId), logger.F("status", resp.StatusCode), logger.F("request_route", "proxy_node"))
 	return result, nil
 }
 
@@ -421,6 +421,8 @@ func FetchIPPureRiskInfoWithUpstreamContext(ctx context.Context, proxyID, upstre
 	if timeout <= 0 {
 		timeout = 20 * time.Second
 	}
+	log := logger.New("IPPure")
+	log.Info("IPPure 检测开始", logger.F("proxy_id", proxyID), logger.F("request_route", "complete_chain"))
 	client, err := buildProxyHTTPClient(upstream, proxyID, nil, nil, nil, nil, timeout)
 	if err != nil {
 		return nil, err
@@ -445,6 +447,7 @@ func FetchIPPureRiskInfoWithUpstreamContext(ctx context.Context, proxyID, upstre
 	if err := json.Unmarshal(body, &result); err != nil {
 		return nil, fmt.Errorf("IPPure JSON 解析失败: %w", err)
 	}
+	log.Info("IPPure 检测完成", logger.F("proxy_id", proxyID), logger.F("status", resp.StatusCode), logger.F("request_route", "complete_chain"))
 	return result, nil
 }
 

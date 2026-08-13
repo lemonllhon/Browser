@@ -2,6 +2,29 @@ package proxy
 
 import "testing"
 
+func TestBuildSingBoxOutboundTUICURI(t *testing.T) {
+	out, err := BuildSingBoxOutbound("tuic://example-uuid:secret@example.com:443?sni=edge.example.com&allow_insecure=1&congestion_control=cubic")
+	if err != nil {
+		t.Fatalf("BuildSingBoxOutbound returned error: %v", err)
+	}
+	if got := out["type"]; got != "tuic" {
+		t.Fatalf("type = %#v, want tuic", got)
+	}
+	if got := out["uuid"]; got != "example-uuid" {
+		t.Fatalf("uuid = %#v", got)
+	}
+	if got := out["password"]; got != "secret" {
+		t.Fatalf("password = %#v", got)
+	}
+	if got := out["congestion_control"]; got != "cubic" {
+		t.Fatalf("congestion_control = %#v", got)
+	}
+	tls, ok := out["tls"].(map[string]interface{})
+	if !ok || tls["server_name"] != "edge.example.com" || tls["insecure"] != true {
+		t.Fatalf("tls = %#v", out["tls"])
+	}
+}
+
 func TestBuildSingBoxOutboundHysteria2AliasURI(t *testing.T) {
 	out, err := BuildSingBoxOutbound("hy2://secret@example.com:8443?sni=edge.example.com&insecure=1&obfs-password=obfs-secret&upmbps=50&downmbps=100#HY2")
 	if err != nil {

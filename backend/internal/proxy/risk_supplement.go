@@ -64,8 +64,8 @@ var ippureProviderState = struct {
 var ipAPIProviderState = struct {
 	sync.Mutex
 	utcDay string
-	used   int
-}{}
+	used   map[string]int
+}{used: make(map[string]int)}
 
 // FetchProxyRiskSupplementWithClash collects independent enrichment sources
 // for the same final exit IP. A partial result is successful: one unavailable
@@ -89,14 +89,21 @@ func FetchProxyRiskSupplementWithClashContext(
 	singboxMgr *SingBoxManager,
 	clashMgr *ClashBridgeManager,
 ) (map[string]interface{}, error) {
-	return fetchProxyRiskSupplementContext(ctx, primaryIP, func() (map[string]interface{}, error) {
-		return FetchIPPureRiskInfoWithClashContext(ctx, proxyID, proxies, xrayMgr, singboxMgr, clashMgr)
-	})
+	return fetchProxyRiskSupplementContext(
+		ctx,
+		primaryIP,
+		func() (map[string]interface{}, error) {
+			return FetchIPPureRiskInfoWithClashContext(ctx, proxyID, proxies, xrayMgr, singboxMgr, clashMgr)
+		},
+		func() (map[string]interface{}, error) {
+			return FetchIPAPIIsRiskInfoWithClashContext(ctx, proxyID, primaryIP, proxies, xrayMgr, singboxMgr, clashMgr)
+		},
+	)
 }
 
-// FetchProxyRiskSupplementWithUpstream is the chain-probe equivalent. IPPure
-// still observes the complete chain, while the IP-address lookup providers use
-// the already observed final IP and do not open another chain bridge.
+// FetchProxyRiskSupplementWithUpstream is the chain-probe equivalent. Both
+// exit-observing providers traverse the complete chain. ipwho.is only resolves
+// the already observed final IP and therefore does not need the chain.
 func FetchProxyRiskSupplementWithUpstream(
 	proxyID, primaryIP, upstream string,
 	timeout time.Duration,
@@ -105,16 +112,28 @@ func FetchProxyRiskSupplementWithUpstream(
 }
 
 func FetchProxyRiskSupplementWithUpstreamContext(ctx context.Context, proxyID, primaryIP, upstream string, timeout time.Duration) (map[string]interface{}, error) {
-	return fetchProxyRiskSupplementContext(ctx, primaryIP, func() (map[string]interface{}, error) {
-		return FetchIPPureRiskInfoWithUpstreamContext(ctx, proxyID, upstream, timeout)
-	})
+	return fetchProxyRiskSupplementContext(
+		ctx,
+		primaryIP,
+		func() (map[string]interface{}, error) {
+			return FetchIPPureRiskInfoWithUpstreamContext(ctx, proxyID, upstream, timeout)
+		},
+		func() (map[string]interface{}, error) {
+			return FetchIPAPIIsRiskInfoWithUpstreamContext(ctx, proxyID, primaryIP, upstream, timeout)
+		},
+	)
 }
 
 func fetchProxyRiskSupplement(primaryIP string, ippure func() (map[string]interface{}, error)) (map[string]interface{}, error) {
-	return fetchProxyRiskSupplementContext(context.Background(), primaryIP, ippure)
+	return fetchProxyRiskSupplementContext(context.Background(), primaryIP, ippure, nil)
 }
 
-func fetchProxyRiskSupplementContext(ctx context.Context, primaryIP string, ippure func() (map[string]interface{}, error)) (map[string]interface{}, error) {
+func fetchProxyRiskSupplementContext(
+	ctx context.Context,
+	primaryIP string,
+	ippure func() (map[string]interface{}, error),
+	ipapiis func() (map[string]interface{}, error),
+) (map[string]interface{}, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -160,9 +179,15 @@ func fetchProxyRiskSupplementContext(ctx context.Context, primaryIP string, ippu
 	// The anonymous ipapi.is quota is intentionally reserved for IPPure gaps.
 	// Successful IPPure results already contain the compatible type/score, so
 	// spending a second scarce lookup on every node would add pressure without
-	// improving the UI. This source never starts a proxy bridge.
+	// improving the UI. Production callers route this request through the same
+	// tested node or complete chain, so the provider sees the final exit IP.
 	if needIPAPI {
-		data, err = fetchIPAPIIsContext(ctx, primaryIP)
+		if ipapiis == nil {
+			err = fmt.Errorf("ipapi.is 被测节点请求器未配置")
+			data = nil
+		} else {
+			data, err = ipapiis()
+		}
 		record = riskProviderRecord{Name: "ipapiis", CheckedAt: time.Now().UTC().Format(time.RFC3339Nano)}
 		if err != nil {
 			record.Status = "failed"
@@ -245,57 +270,135 @@ func fetchIPWhoIsContext(ctx context.Context, ip string) (map[string]interface{}
 	})
 }
 
-func fetchIPAPIIs(ip string) (map[string]interface{}, error) {
-	return fetchIPAPIIsContext(context.Background(), ip)
+// FetchIPAPIIsRiskInfoWithClashContext sends ipapi.is through the tested node.
+// The local 127.0.0.1 socket visible in logs is only the application-to-kernel
+// bridge; the remote API observes the node's final public exit address.
+func FetchIPAPIIsRiskInfoWithClashContext(
+	ctx context.Context,
+	proxyID, primaryIP string,
+	proxies []config.BrowserProxy,
+	xrayMgr *XrayManager,
+	singboxMgr *SingBoxManager,
+	clashMgr *ClashBridgeManager,
+) (map[string]interface{}, error) {
+	src := ""
+	for _, item := range proxies {
+		if strings.EqualFold(item.ProxyId, proxyID) {
+			src = strings.TrimSpace(item.ProxyConfig)
+			break
+		}
+	}
+	if src == "" {
+		return nil, fmt.Errorf("未找到代理配置")
+	}
+	return fetchIPAPIIsWithProxyContext(ctx, proxyID, primaryIP, src, proxies, xrayMgr, singboxMgr, clashMgr, 20*time.Second, "proxy_node")
 }
 
-func fetchIPAPIIsContext(ctx context.Context, ip string) (map[string]interface{}, error) {
-	return fetchCachedRiskLookupContext(ctx, "ipapiis", ip, func() (map[string]interface{}, error) {
-		if err := reserveIPAPIRequest(); err != nil {
+// FetchIPAPIIsRiskInfoWithUpstreamContext sends ipapi.is through the already
+// resolved complete chain, including its front proxy when one is configured.
+func FetchIPAPIIsRiskInfoWithUpstreamContext(ctx context.Context, proxyID, primaryIP, upstream string, timeout time.Duration) (map[string]interface{}, error) {
+	if timeout <= 0 {
+		timeout = 20 * time.Second
+	}
+	return fetchIPAPIIsWithProxyContext(ctx, proxyID, primaryIP, upstream, nil, nil, nil, nil, timeout, "complete_chain")
+}
+
+func fetchIPAPIIsWithProxyContext(
+	ctx context.Context,
+	proxyID, primaryIP, src string,
+	proxies []config.BrowserProxy,
+	xrayMgr *XrayManager,
+	singboxMgr *SingBoxManager,
+	clashMgr *ClashBridgeManager,
+	timeout time.Duration,
+	route string,
+) (map[string]interface{}, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	primaryIP = strings.TrimSpace(primaryIP)
+	if net.ParseIP(primaryIP) == nil {
+		return nil, fmt.Errorf("ipapi.is 缺少有效出口 IP")
+	}
+	return fetchCachedRiskLookupContext(ctx, "ipapiis", primaryIP, func() (map[string]interface{}, error) {
+		log := logger.New("IPAPIIs")
+		log.Info("ipapi.is 补充请求开始", logger.F("proxy_id", proxyID), logger.F("exit_ip", primaryIP), logger.F("bridge_engine", ResolveProxyBridgeEngine(src, proxies, proxyID)), logger.F("request_route", route))
+		client, err := buildProxyHTTPClient(src, proxyID, proxies, xrayMgr, singboxMgr, clashMgr, timeout)
+		if err != nil {
+			return nil, fmt.Errorf("ipapi.is 被测节点客户端创建失败: %w", err)
+		}
+		defer client.CloseIdleConnections()
+		if err := reserveIPAPIRequest(primaryIP); err != nil {
 			return nil, err
 		}
-		endpoint := ipAPIIsLookupURL + "?q=" + url.QueryEscape(ip)
-		result, err := fetchRiskJSONContext(ctx, endpoint, riskSupplementHTTPTimeout)
+		result, err := fetchIPAPIIsWithClientContext(ctx, client, primaryIP)
 		if err != nil {
 			if strings.Contains(strings.ToLower(err.Error()), "http 429") {
-				exhaustIPAPIBudget()
+				exhaustIPAPIBudget(primaryIP)
 			}
 			return nil, err
 		}
-		if errorText := strings.TrimSpace(stringValue(result["error"])); errorText != "" {
-			return nil, fmt.Errorf("ipapi.is 返回错误: %s", errorText)
-		}
-		observedIP := strings.TrimSpace(stringValue(result["ip"]))
-		if net.ParseIP(observedIP) == nil {
-			return nil, fmt.Errorf("ipapi.is 响应缺少有效 ip")
-		}
-		if !strings.EqualFold(observedIP, strings.TrimSpace(ip)) {
-			return nil, fmt.Errorf("ipapi.is 返回 IP 与健康检查出口不一致")
-		}
+		log.Info("ipapi.is 补充请求完成", logger.F("proxy_id", proxyID), logger.F("exit_ip", primaryIP), logger.F("request_route", route))
 		return result, nil
 	})
 }
 
-func reserveIPAPIRequest() error {
+func fetchIPAPIIsWithClientContext(ctx context.Context, client *http.Client, ip string) (map[string]interface{}, error) {
+	return fetchIPAPIIsWithClientEndpointContext(ctx, client, ip, ipAPIIsLookupURL)
+}
+
+func fetchIPAPIIsWithClientEndpointContext(ctx context.Context, client *http.Client, ip, endpointBase string) (map[string]interface{}, error) {
+	if client == nil {
+		return nil, fmt.Errorf("ipapi.is HTTP 客户端未配置")
+	}
+	endpoint := strings.TrimRight(endpointBase, "?") + "?q=" + url.QueryEscape(ip)
+	result, err := fetchRiskJSONWithClientContext(ctx, client, endpoint)
+	if err != nil {
+		return nil, err
+	}
+	if errorText := strings.TrimSpace(stringValue(result["error"])); errorText != "" {
+		return nil, fmt.Errorf("ipapi.is 返回错误: %s", errorText)
+	}
+	observedIP := strings.TrimSpace(stringValue(result["ip"]))
+	if net.ParseIP(observedIP) == nil {
+		return nil, fmt.Errorf("ipapi.is 响应缺少有效 ip")
+	}
+	if !strings.EqualFold(observedIP, strings.TrimSpace(ip)) {
+		return nil, fmt.Errorf("ipapi.is 返回 IP 与健康检查出口不一致")
+	}
+	return result, nil
+}
+
+// ipapi.is applies its anonymous quota to the public client IP. Since the
+// request traverses the tested node, account separately per confirmed final
+// exit IP. A 90-request safety ceiling leaves room below the documented 100.
+func reserveIPAPIRequest(exitIP string) error {
 	today := time.Now().UTC().Format("2006-01-02")
+	exitIP = strings.TrimSpace(exitIP)
 	ipAPIProviderState.Lock()
 	defer ipAPIProviderState.Unlock()
 	if ipAPIProviderState.utcDay != today {
 		ipAPIProviderState.utcDay = today
-		ipAPIProviderState.used = 0
+		ipAPIProviderState.used = make(map[string]int)
 	}
-	if ipAPIProviderState.used >= ipAPIAnonymousDailyBudget {
-		return fmt.Errorf("ipapi.is 匿名日额度已保留用尽，UTC 次日再补充")
+	if ipAPIProviderState.used == nil {
+		ipAPIProviderState.used = make(map[string]int)
 	}
-	ipAPIProviderState.used++
+	if ipAPIProviderState.used[exitIP] >= ipAPIAnonymousDailyBudget {
+		return fmt.Errorf("ipapi.is 出口 %s 的匿名日额度已保留用尽，UTC 次日再补充", exitIP)
+	}
+	ipAPIProviderState.used[exitIP]++
 	return nil
 }
 
-func exhaustIPAPIBudget() {
+func exhaustIPAPIBudget(exitIP string) {
 	ipAPIProviderState.Lock()
+	defer ipAPIProviderState.Unlock()
 	ipAPIProviderState.utcDay = time.Now().UTC().Format("2006-01-02")
-	ipAPIProviderState.used = ipAPIAnonymousDailyBudget
-	ipAPIProviderState.Unlock()
+	if ipAPIProviderState.used == nil {
+		ipAPIProviderState.used = make(map[string]int)
+	}
+	ipAPIProviderState.used[strings.TrimSpace(exitIP)] = ipAPIAnonymousDailyBudget
 }
 
 func fetchCachedRiskLookup(provider, ip string, fetch func() (map[string]interface{}, error)) (map[string]interface{}, error) {
@@ -356,6 +459,16 @@ func fetchRiskJSONContext(ctx context.Context, endpoint string, timeout time.Dur
 	}
 	client := &http.Client{Transport: newProxyHTTPTransport(timeout), Timeout: timeout}
 	defer client.CloseIdleConnections()
+	return fetchRiskJSONWithClientContext(ctx, client, endpoint)
+}
+
+func fetchRiskJSONWithClientContext(ctx context.Context, client *http.Client, endpoint string) (map[string]interface{}, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if client == nil {
+		return nil, fmt.Errorf("HTTP 客户端未配置")
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err

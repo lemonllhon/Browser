@@ -86,16 +86,16 @@ func ValidateProxyConfig(proxyConfig string, proxies []config.BrowserProxy, prox
 	if strings.HasPrefix(l, "http://") || strings.HasPrefix(l, "https://") || strings.HasPrefix(l, "socks5://") {
 		return true, ""
 	}
-	// Clash YAML/config nodes are supported natively by mihomo/Clash.Meta.
-	if IsClashNativeProtocol(src) {
-		if err := ValidateClashNativeConfig(src); err != nil {
+	engine := ResolveProxyBridgeEngine(src, nil, "")
+	// Validate with the same protocol-oriented runtime selected for execution.
+	if engine == ProxyBridgeSingBox {
+		if _, err := BuildSingBoxOutbound(src); err != nil {
 			return false, fmt.Sprintf("代理配置解析失败: %v", err)
 		}
 		return true, ""
 	}
-	// hysteria2/tuic/anytls 通过 sing-box 支持，先做可解析性校验
-	if IsSingBoxProtocol(src) {
-		if _, err := BuildSingBoxOutbound(src); err != nil {
+	if engine == ProxyBridgeMihomo {
+		if err := ValidateClashNativeConfig(src); err != nil {
 			return false, fmt.Sprintf("代理配置解析失败: %v", err)
 		}
 		return true, ""
@@ -116,36 +116,7 @@ func ValidateProxyConfig(proxyConfig string, proxies []config.BrowserProxy, prox
 // 注意: Xray 仅支持 vless/vmess/trojan/shadowsocks 等协议
 // hysteria2/tuic/anytls 等协议需要使用 sing-box
 func RequiresBridge(proxyConfig string, proxies []config.BrowserProxy, proxyId string) bool {
-	src := strings.TrimSpace(proxyConfig)
-	if proxyId != "" {
-		for _, item := range proxies {
-			if strings.EqualFold(item.ProxyId, proxyId) {
-				src = strings.TrimSpace(item.ProxyConfig)
-				break
-			}
-		}
-	}
-	if src == "" {
-		return false
-	}
-	l := strings.ToLower(src)
-	// 标准代理格式，不需要桥接
-	if strings.HasPrefix(l, "http://") || strings.HasPrefix(l, "https://") || strings.HasPrefix(l, "socks5://") {
-		return false
-	}
-	// sing-box 协议不触发 Xray 桥接
-	if IsSingBoxProtocol(src) {
-		return false
-	}
-	// Xray 支持的协议
-	if strings.HasPrefix(l, "vmess://") || strings.HasPrefix(l, "vless://") || strings.HasPrefix(l, "trojan://") || strings.HasPrefix(l, "ss://") {
-		return true
-	}
-	// Clash 格式需要进一步检查类型
-	if strings.HasPrefix(l, "clash://") || strings.Contains(l, "type:") || strings.Contains(l, "proxies:") {
-		return true
-	}
-	return false
+	return ResolveProxyBridgeEngine(proxyConfig, proxies, proxyId) == ProxyBridgeXray
 }
 
 // EnsureBridge 确保 Xray 桥接进程运行，用于临时请求场景。

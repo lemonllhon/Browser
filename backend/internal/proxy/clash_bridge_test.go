@@ -182,7 +182,7 @@ func TestStandardChainOutboundBuilders(t *testing.T) {
 	}
 }
 
-func TestValidateProxyConfigAcceptsClashHysteria2ViaMihomo(t *testing.T) {
+func TestValidateProxyConfigAcceptsClashHysteria2ViaSingBox(t *testing.T) {
 	ok, msg := ValidateProxyConfig(`proxies:
   - name: hy2
     type: hysteria2
@@ -191,11 +191,11 @@ func TestValidateProxyConfigAcceptsClashHysteria2ViaMihomo(t *testing.T) {
     password: secret
 `, nil, "")
 	if !ok {
-		t.Fatalf("expected Clash hysteria2 YAML to validate through mihomo, msg=%s", msg)
+		t.Fatalf("expected Clash hysteria2 YAML to validate through sing-box, msg=%s", msg)
 	}
 }
 
-func TestRequiresClashBridgeResolvesProxyID(t *testing.T) {
+func TestBridgeEngineResolvesProxyIDByNodeProtocol(t *testing.T) {
 	proxies := []config.BrowserProxy{
 		{
 			ProxyId: "p1",
@@ -208,8 +208,33 @@ func TestRequiresClashBridgeResolvesProxyID(t *testing.T) {
 `,
 		},
 	}
-	if !RequiresClashBridge("", proxies, "p1") {
-		t.Fatalf("expected proxyId-backed Clash YAML to require mihomo bridge")
+	if RequiresClashBridge("", proxies, "p1") {
+		t.Fatalf("single Trojan node serialized as Clash YAML must not be forced through mihomo")
+	}
+	if !RequiresBridge("", proxies, "p1") {
+		t.Fatalf("single Trojan node serialized as Clash YAML should use xray")
+	}
+}
+
+func TestResolveProxyBridgeEngineBalancesProtocolRuntimes(t *testing.T) {
+	tests := []struct {
+		name   string
+		config string
+		want   ProxyBridgeEngine
+	}{
+		{name: "xray uri", config: "vless://id@example.com:443", want: ProxyBridgeXray},
+		{name: "sing-box uri", config: "hysteria2://secret@example.com:443", want: ProxyBridgeSingBox},
+		{name: "xray clash node", config: "type: vmess\nserver: example.com\nport: 443\nuuid: id", want: ProxyBridgeXray},
+		{name: "sing-box clash node", config: "type: hysteria2\nserver: example.com\nport: 443\npassword: secret", want: ProxyBridgeSingBox},
+		{name: "mihomo native node", config: "type: wireguard\nserver: example.com\nport: 443\nprivate-key: key", want: ProxyBridgeMihomo},
+		{name: "complex clash config", config: "proxies:\n  - {name: one, type: trojan, server: one.example, port: 443, password: a}\n  - {name: two, type: trojan, server: two.example, port: 443, password: b}\nrules:\n  - MATCH,one", want: ProxyBridgeMihomo},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := ResolveProxyBridgeEngine(test.config, nil, ""); got != test.want {
+				t.Fatalf("ResolveProxyBridgeEngine() = %s, want %s", got, test.want)
+			}
+		})
 	}
 }
 
