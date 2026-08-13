@@ -20,13 +20,16 @@ import (
 //
 // IPPure 的 /v1/info 是“检查请求的出口 IP”接口，适合通过节点调用，但容易
 // 因出口地址、请求频率或目标站策略返回 EOF。ipwho.is 只负责补充地理位置
-// 和 ASN，不与 IPPure 的欺诈评分混用。
+// 和 ASN；ipapi.is 按已经确认的出口 IP 补充数据中心/代理等网络属性。不同
+// 来源的评分口径不互相换算，也都不参与节点是否健康的结论。
 const (
 	ipWhoIsLookupURL = "https://ipwho.is/"
+	ipAPIIsLookupURL = "https://api.ipapi.is/"
 
 	riskSupplementHTTPTimeout = 8 * time.Second
 	riskLookupCacheTTL        = 30 * time.Minute
 	riskProviderMinInterval   = 2 * time.Second
+	ipAPIAnonymousDailyBudget = 90
 )
 
 type riskProviderRecord struct {
@@ -57,6 +60,12 @@ var ippureProviderState = struct {
 	failureStreak int
 	cooldownUntil time.Time
 }{gate: make(chan struct{}, 1)}
+
+var ipAPIProviderState = struct {
+	sync.Mutex
+	utcDay string
+	used   int
+}{}
 
 // FetchProxyRiskSupplementWithClash collects independent enrichment sources
 // for the same final exit IP. A partial result is successful: one unavailable
@@ -118,7 +127,7 @@ func fetchProxyRiskSupplementContext(ctx context.Context, primaryIP string, ippu
 	}
 
 	log := logger.New("ProxyRisk")
-	records := make([]riskProviderRecord, 0, 2)
+	records := make([]riskProviderRecord, 0, 3)
 	// ipwho.is 按 IP 查询，不经过被测节点，避免 IPPure 的失败影响基础信息。
 	data, err := fetchIPWhoIsContext(ctx, primaryIP)
 	record := riskProviderRecord{Name: "ipwhois", CheckedAt: time.Now().UTC().Format(time.RFC3339Nano)}
@@ -132,13 +141,33 @@ func fetchProxyRiskSupplementContext(ctx context.Context, primaryIP string, ippu
 	}
 	records = append(records, record)
 
+	needIPAPI := ippure == nil
 	if ippure != nil {
 		data, err := callIPPureProviderContext(ctx, ippure)
 		record := riskProviderRecord{Name: "ippure", CheckedAt: time.Now().UTC().Format(time.RFC3339Nano)}
 		if err != nil {
+			needIPAPI = true
 			record.Status = "failed"
 			record.Error = err.Error()
 			log.Warn("IPPure 补充源失败，不影响节点健康", logger.F("ip", primaryIP), logger.F("error", err.Error()))
+		} else {
+			record.Status = "passed"
+			record.Data = data
+		}
+		records = append(records, record)
+	}
+
+	// The anonymous ipapi.is quota is intentionally reserved for IPPure gaps.
+	// Successful IPPure results already contain the compatible type/score, so
+	// spending a second scarce lookup on every node would add pressure without
+	// improving the UI. This source never starts a proxy bridge.
+	if needIPAPI {
+		data, err = fetchIPAPIIsContext(ctx, primaryIP)
+		record = riskProviderRecord{Name: "ipapiis", CheckedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+		if err != nil {
+			record.Status = "failed"
+			record.Error = err.Error()
+			log.Warn("风险补充源失败，不影响节点健康", logger.F("provider", record.Name), logger.F("ip", primaryIP), logger.F("error", err.Error()))
 		} else {
 			record.Status = "passed"
 			record.Data = data
@@ -214,6 +243,59 @@ func fetchIPWhoIsContext(ctx context.Context, ip string) (map[string]interface{}
 		}
 		return result, nil
 	})
+}
+
+func fetchIPAPIIs(ip string) (map[string]interface{}, error) {
+	return fetchIPAPIIsContext(context.Background(), ip)
+}
+
+func fetchIPAPIIsContext(ctx context.Context, ip string) (map[string]interface{}, error) {
+	return fetchCachedRiskLookupContext(ctx, "ipapiis", ip, func() (map[string]interface{}, error) {
+		if err := reserveIPAPIRequest(); err != nil {
+			return nil, err
+		}
+		endpoint := ipAPIIsLookupURL + "?q=" + url.QueryEscape(ip)
+		result, err := fetchRiskJSONContext(ctx, endpoint, riskSupplementHTTPTimeout)
+		if err != nil {
+			if strings.Contains(strings.ToLower(err.Error()), "http 429") {
+				exhaustIPAPIBudget()
+			}
+			return nil, err
+		}
+		if errorText := strings.TrimSpace(stringValue(result["error"])); errorText != "" {
+			return nil, fmt.Errorf("ipapi.is 返回错误: %s", errorText)
+		}
+		observedIP := strings.TrimSpace(stringValue(result["ip"]))
+		if net.ParseIP(observedIP) == nil {
+			return nil, fmt.Errorf("ipapi.is 响应缺少有效 ip")
+		}
+		if !strings.EqualFold(observedIP, strings.TrimSpace(ip)) {
+			return nil, fmt.Errorf("ipapi.is 返回 IP 与健康检查出口不一致")
+		}
+		return result, nil
+	})
+}
+
+func reserveIPAPIRequest() error {
+	today := time.Now().UTC().Format("2006-01-02")
+	ipAPIProviderState.Lock()
+	defer ipAPIProviderState.Unlock()
+	if ipAPIProviderState.utcDay != today {
+		ipAPIProviderState.utcDay = today
+		ipAPIProviderState.used = 0
+	}
+	if ipAPIProviderState.used >= ipAPIAnonymousDailyBudget {
+		return fmt.Errorf("ipapi.is 匿名日额度已保留用尽，UTC 次日再补充")
+	}
+	ipAPIProviderState.used++
+	return nil
+}
+
+func exhaustIPAPIBudget() {
+	ipAPIProviderState.Lock()
+	ipAPIProviderState.utcDay = time.Now().UTC().Format("2006-01-02")
+	ipAPIProviderState.used = ipAPIAnonymousDailyBudget
+	ipAPIProviderState.Unlock()
 }
 
 func fetchCachedRiskLookup(provider, ip string, fetch func() (map[string]interface{}, error)) (map[string]interface{}, error) {
@@ -352,7 +434,7 @@ func aggregateRiskProviderRecords(primaryIP string, records []riskProviderRecord
 		}
 	}
 
-	// ipwho.is 只补充地理位置/ASN，不参与风险评分和节点类型结论。
+	// IP 查询源只补充可确认的字段，不把自己的口径伪装成 IPPure 分数。
 	if _, ok := result["countryCode"]; !ok {
 		if record, found := findRiskProvider(records, "ipwhois"); found {
 			result["countryCode"] = stringValue(record.Data["country_code"])
@@ -362,6 +444,27 @@ func aggregateRiskProviderRecords(primaryIP string, records []riskProviderRecord
 			if connection, valid := record.Data["connection"].(map[string]interface{}); valid {
 				result["asn"] = connection["asn"]
 				result["asOrganization"] = firstNonEmptyRiskString(connection["org"], connection["isp"])
+			}
+		}
+	}
+	if _, ok := result["countryCode"]; !ok {
+		if record, found := findRiskProvider(records, "ipapiis"); found {
+			if location, valid := record.Data["location"].(map[string]interface{}); valid {
+				result["countryCode"] = stringValue(location["country_code"])
+				result["country"] = stringValue(location["country"])
+				result["region"] = firstNonEmptyRiskString(location["state"], location["region"])
+				result["city"] = stringValue(location["city"])
+				result["timezone"] = stringValue(location["timezone"])
+			}
+			if strings.TrimSpace(stringValue(result["countryCode"])) == "" {
+				result["countryCode"] = strings.ToUpper(stringValue(record.Data["cc"]))
+			}
+			if asn, valid := record.Data["asn"].(map[string]interface{}); valid {
+				result["asn"] = asn["asn"]
+				result["asOrganization"] = firstNonEmptyRiskString(asn["org"], asn["descr"])
+			} else {
+				result["asn"] = record.Data["asn_num"]
+				result["asOrganization"] = stringValue(record.Data["asn_org"])
 			}
 		}
 	}
@@ -389,13 +492,26 @@ func buildRiskProviderSummary(records []riskProviderRecord) map[string]interface
 					"provider": record.Name, "field": "fraudScore", "value": score, "scale": "0-100",
 				})
 			}
+		case "ipapiis":
+			if datacenter, ok := record.Data["is_datacenter"].(bool); ok {
+				if datacenter {
+					typeValues[record.Name] = "datacenter"
+				} else {
+					// “非数据中心”不等于一定是住宅网络，因此保留独立语义。
+					typeValues[record.Name] = "non_datacenter"
+				}
+			}
 		}
 	}
 
 	typeStatus := "insufficient_data"
 	uniqueTypes := make(map[string]struct{})
 	for _, value := range typeValues {
-		uniqueTypes[value] = struct{}{}
+		normalized := value
+		if value == "residential" || value == "non_datacenter" {
+			normalized = "non_datacenter"
+		}
+		uniqueTypes[normalized] = struct{}{}
 	}
 	if len(typeValues) == 1 {
 		typeStatus = "single_source"

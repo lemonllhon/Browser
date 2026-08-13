@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -99,6 +100,41 @@ func TestFetchProxyHealthWithFallbackRequiresBothTargetsToFail(t *testing.T) {
 	_, err := fetchProxyHealthWithFallback(primary.Client(), primary.URL, fallback.URL)
 	if err == nil || !strings.Contains(err.Error(), "HTTP 503") || !strings.Contains(err.Error(), "HTTP 502") {
 		t.Fatalf("expected combined primary and fallback error, got %v", err)
+	}
+}
+
+func TestFetchProxyHealthWithFallbacksAcceptsDegradedHTTPExit(t *testing.T) {
+	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "primary unavailable", http.StatusServiceUnavailable)
+	}))
+	defer primary.Close()
+	httpsFallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "tls path unavailable", http.StatusBadGateway)
+	}))
+	defer httpsFallback.Close()
+	httpFallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Trace-Health-Check") != "fallback" {
+			http.Error(w, "missing fallback header", http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write([]byte("ip=198.51.100.19\nloc=SG\ncolo=SIN\nhttp=http/1.1\n"))
+	}))
+	defer httpFallback.Close()
+
+	result, err := fetchProxyHealthWithFallbacksContext(
+		context.Background(), httpFallback.Client(), primary.URL, httpsFallback.URL, httpFallback.URL,
+	)
+	if err != nil {
+		t.Fatalf("degraded HTTP health check: %v", err)
+	}
+	if result["source"] != "cloudflare-trace-http-fallback" || result["ip"] != "198.51.100.19" {
+		t.Fatalf("unexpected HTTP fallback result: %#v", result)
+	}
+	if result["httpsVerified"] != false || result["transportSecurity"] != "http-fallback" || result["degraded"] != true {
+		t.Fatalf("HTTP fallback must remain visibly degraded: %#v", result)
+	}
+	if !strings.Contains(stringValue(result["primaryError"]), "HTTP 503") || !strings.Contains(stringValue(result["httpsFallbackError"]), "HTTP 502") {
+		t.Fatalf("fallback errors were not retained: %#v", result)
 	}
 }
 

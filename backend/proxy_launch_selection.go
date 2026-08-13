@@ -74,6 +74,7 @@ func (a *App) refreshProxyIPHealthIfStale(item BrowserProxy, proxies []BrowserPr
 	data, err := runProxyIPHealthProbeWithRetry(item.ProxyId, proxies, a.xrayMgr, a.singboxMgr, a.clashBridgeMgr)
 	result := buildProxyIPHealthResult(item.ProxyId, data, err)
 	preserveProxyHealthLocation(&result, proxies)
+	preserveProxyRiskSupplement(&result, proxies)
 	payload, marshalErr := json.Marshal(result)
 	if marshalErr == nil {
 		item.LastIPHealthJSON = string(payload)

@@ -47,3 +47,44 @@ func TestAggregateRiskProviderRecordsKeepsIPPureFields(t *testing.T) {
 		t.Fatalf("unexpected provider summary: %#v", result["summary"])
 	}
 }
+
+func TestAggregateRiskProviderRecordsUsesIPAPITypeWhenIPPureFails(t *testing.T) {
+	result, passed := aggregateRiskProviderRecords("203.0.113.18", []riskProviderRecord{
+		{Name: "ipwhois", Status: "passed", Data: map[string]interface{}{
+			"country": "Singapore", "country_code": "SG",
+		}},
+		{Name: "ipapiis", Status: "passed", Data: map[string]interface{}{
+			"ip": "203.0.113.18", "is_datacenter": true,
+		}},
+		{Name: "ippure", Status: "failed", Error: "EOF"},
+	})
+	if passed != 2 {
+		t.Fatalf("passed providers = %d, want 2", passed)
+	}
+	if _, ok := result["fraudScore"]; ok {
+		t.Fatalf("IPPure failure must not manufacture a comparable score: %#v", result)
+	}
+	summary, ok := result["summary"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("missing provider summary: %#v", result)
+	}
+	types, ok := summary["typeValues"].(map[string]string)
+	if !ok || types["ipapiis"] != "datacenter" || summary["typeStatus"] != "single_source" {
+		t.Fatalf("ipapi.is type was not retained: %#v", summary)
+	}
+}
+
+func TestAggregateRiskProviderRecordsTreatsResidentialAndNonDatacenterAsAgreement(t *testing.T) {
+	result, _ := aggregateRiskProviderRecords("198.51.100.17", []riskProviderRecord{
+		{Name: "ipapiis", Status: "passed", Data: map[string]interface{}{
+			"ip": "198.51.100.17", "is_datacenter": false,
+		}},
+		{Name: "ippure", Status: "passed", Data: map[string]interface{}{
+			"isResidential": true, "fraudScore": float64(10),
+		}},
+	})
+	summary := result["summary"].(map[string]interface{})
+	if summary["typeStatus"] != "agreed" {
+		t.Fatalf("compatible provider types should agree: %#v", summary)
+	}
+}

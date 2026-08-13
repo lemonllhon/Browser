@@ -15,9 +15,10 @@ import (
 )
 
 const (
-	defaultProxyHealthInfoURL     = "https://browser.lemon.vin/api/proxy-health"
-	defaultProxyHealthFallbackURL = "https://www.cloudflare.com/cdn-cgi/trace"
-	defaultIPPureInfoURL          = "https://my.ippure.com/v1/info"
+	defaultProxyHealthInfoURL         = "https://browser.lemon.vin/api/proxy-health"
+	defaultProxyHealthFallbackURL     = "https://www.cloudflare.com/cdn-cgi/trace"
+	defaultProxyHealthHTTPFallbackURL = "http://www.cloudflare.com/cdn-cgi/trace"
+	defaultIPPureInfoURL              = "https://my.ippure.com/v1/info"
 )
 
 // FetchProxyHealthInfoWithClash uses Trace Browser's own Cloudflare Worker as
@@ -78,7 +79,12 @@ func FetchProxyHealthInfoWithClashContext(
 		return nil, err
 	}
 	defer client.CloseIdleConnections()
-	data, err := fetchProxyHealthWithFallbackContext(ctx, client, defaultProxyHealthInfoURL, defaultProxyHealthFallbackURL)
+	data, err := fetchProxyHealthWithFallbacksContext(
+		ctx, client,
+		defaultProxyHealthInfoURL,
+		defaultProxyHealthFallbackURL,
+		defaultProxyHealthHTTPFallbackURL,
+	)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -90,6 +96,11 @@ func FetchProxyHealthInfoWithClashContext(
 		log.Warn("自有健康接口异常，独立 HTTPS 出口检测通过",
 			logger.F("proxy_id", proxyID), logger.F("ip", stringValue(data["ip"])),
 			logger.F("primary_error", stringValue(data["primaryError"])))
+	} else if strings.EqualFold(stringValue(data["source"]), "cloudflare-trace-http-fallback") {
+		log.Warn("HTTPS 健康端点均异常，HTTP 基础公网与出口 IP 检测通过",
+			logger.F("proxy_id", proxyID), logger.F("ip", stringValue(data["ip"])),
+			logger.F("primary_error", stringValue(data["primaryError"])),
+			logger.F("https_fallback_error", stringValue(data["httpsFallbackError"])))
 	}
 	log.Info("自有健康检测完成", logger.F("proxy_id", proxyID), logger.F("ip", stringValue(data["ip"])))
 	return data, nil
@@ -110,7 +121,12 @@ func FetchProxyHealthInfoWithUpstreamContext(ctx context.Context, proxyID, upstr
 		return nil, err
 	}
 	defer client.CloseIdleConnections()
-	return fetchProxyHealthWithFallbackContext(ctx, client, defaultProxyHealthInfoURL, defaultProxyHealthFallbackURL)
+	return fetchProxyHealthWithFallbacksContext(
+		ctx, client,
+		defaultProxyHealthInfoURL,
+		defaultProxyHealthFallbackURL,
+		defaultProxyHealthHTTPFallbackURL,
+	)
 }
 
 // fetchProxyHealthWithFallback keeps the first-party Worker authoritative for
@@ -123,19 +139,49 @@ func fetchProxyHealthWithFallback(client *http.Client, primaryEndpoint, fallback
 }
 
 func fetchProxyHealthWithFallbackContext(ctx context.Context, client *http.Client, primaryEndpoint, fallbackEndpoint string) (map[string]interface{}, error) {
+	return fetchProxyHealthWithFallbacksContext(ctx, client, primaryEndpoint, fallbackEndpoint, "")
+}
+
+// fetchProxyHealthWithFallbacksContext separates authoritative health from
+// transport degradation. The HTTP trace is deliberately last: it can prove
+// public-network reachability and the final exit IP when a proxy has broken
+// HTTPS/TLS support, but the result is explicitly marked as degraded and must
+// never be presented as an HTTPS-verified result.
+func fetchProxyHealthWithFallbacksContext(ctx context.Context, client *http.Client, primaryEndpoint, httpsFallbackEndpoint, httpFallbackEndpoint string) (map[string]interface{}, error) {
 	result, primaryErr := fetchProxyHealthJSONContext(ctx, client, primaryEndpoint, "自有健康检查")
 	if primaryErr == nil {
+		result["httpsVerified"] = true
+		result["transportSecurity"] = "https"
 		return result, nil
 	}
 
 	if ctx != nil && ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	fallback, fallbackErr := fetchCloudflareTraceContext(ctx, client, fallbackEndpoint)
+	fallback, fallbackErr := fetchCloudflareTraceContext(ctx, client, httpsFallbackEndpoint)
 	if fallbackErr == nil {
 		fallback["degraded"] = true
+		fallback["httpsVerified"] = true
+		fallback["transportSecurity"] = "https-fallback"
 		fallback["primaryError"] = primaryErr.Error()
 		return fallback, nil
+	}
+
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if strings.TrimSpace(httpFallbackEndpoint) != "" {
+		httpFallback, httpFallbackErr := fetchCloudflareTraceContext(ctx, client, httpFallbackEndpoint)
+		if httpFallbackErr == nil {
+			httpFallback["source"] = "cloudflare-trace-http-fallback"
+			httpFallback["degraded"] = true
+			httpFallback["httpsVerified"] = false
+			httpFallback["transportSecurity"] = "http-fallback"
+			httpFallback["primaryError"] = primaryErr.Error()
+			httpFallback["httpsFallbackError"] = fallbackErr.Error()
+			return httpFallback, nil
+		}
+		return nil, fmt.Errorf("自有健康检查失败: %v；独立 HTTPS 出口检查失败: %v；HTTP 基础公网检查失败: %v", primaryErr, fallbackErr, httpFallbackErr)
 	}
 	return nil, fmt.Errorf("自有健康检查失败: %v；独立 HTTPS 出口检查失败: %v", primaryErr, fallbackErr)
 }
@@ -198,7 +244,7 @@ func fetchCloudflareTrace(client *http.Client, endpoint string) (map[string]inte
 
 func fetchCloudflareTraceContext(parent context.Context, client *http.Client, endpoint string) (map[string]interface{}, error) {
 	if client == nil {
-		return nil, fmt.Errorf("创建独立 HTTPS 出口检查客户端失败: client 为空")
+		return nil, fmt.Errorf("创建独立出口检查客户端失败: client 为空")
 	}
 	ctx := parent
 	if ctx == nil {
@@ -211,7 +257,7 @@ func fetchCloudflareTraceContext(parent context.Context, client *http.Client, en
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return nil, fmt.Errorf("创建独立 HTTPS 出口检查请求失败: %w", err)
+		return nil, fmt.Errorf("创建独立出口检查请求失败: %w", err)
 	}
 	req.Header.Set("Accept", "text/plain")
 	req.Header.Set("Cache-Control", "no-cache")

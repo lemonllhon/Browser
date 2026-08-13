@@ -51,6 +51,11 @@ type proxyFrontCandidate struct {
 	Explicit  int
 }
 
+type sharedProxyHealthProbe struct {
+	done   chan struct{}
+	result ProxyProbeExecutionResult
+}
+
 type ProxyProbeService struct {
 	app          *App
 	chainSlots   chan struct{}
@@ -68,6 +73,8 @@ type ProxyProbeService struct {
 	riskMu       sync.Mutex
 	riskPending  map[string]struct{}
 	riskStopOnce sync.Once
+	healthMu     sync.Mutex
+	healthActive map[string]*sharedProxyHealthProbe
 }
 
 func NewProxyProbeService(app *App) *ProxyProbeService {
@@ -75,6 +82,7 @@ func NewProxyProbeService(app *App) *ProxyProbeService {
 	service := &ProxyProbeService{
 		app: app, chainSlots: make(chan struct{}, 2), probeCtx: probeCtx, probeCancel: probeCancel,
 		activeChain: make(map[string]int), frontPenalty: make(map[string]int64),
+		healthActive: make(map[string]*sharedProxyHealthProbe),
 	}
 	if app != nil {
 		service.riskQueue = make(chan proxyRiskSupplementJob, 256)
@@ -284,13 +292,22 @@ func (s *ProxyProbeService) probe(targetProxyID string, kind ProxyProbeKind, ove
 		logger.F("probe_kind", kind), logger.F("probe_mode", policy.Mode),
 		logger.F("preferred_front_proxy_ids", strings.Join(policy.FrontProxyIds, ",")),
 	)
+	execute := func() ProxyProbeExecutionResult {
+		if policy.Mode == "chain" {
+			return s.probeChain(ctx, target, kind, policy, options.Proxies, runID, options.Trigger)
+		}
+		if policy.Mode == "direct" {
+			return s.probeDirect(ctx, target, kind, options.Proxies, runID, options.Trigger)
+		}
+		return s.configError(target.ProxyId, kind, "resolve_policy", "检测策略无法解析")
+	}
 	var result ProxyProbeExecutionResult
-	if policy.Mode == "chain" {
-		result = s.probeChain(ctx, target, kind, policy, options.Proxies, runID, options.Trigger)
-	} else if policy.Mode == "direct" {
-		result = s.probeDirect(ctx, target, kind, options.Proxies, runID, options.Trigger)
+	if kind == ProxyProbeIPHealth {
+		policyJSON, _ := json.Marshal(policy)
+		sharedKey := proxyHealthReuseKey(target) + "\x00effective:" + string(policyJSON)
+		result = s.runSharedIPHealthProbe(ctx, sharedKey, target.ProxyId, execute)
 	} else {
-		result = s.configError(target.ProxyId, kind, "resolve_policy", "检测策略无法解析")
+		result = execute()
 	}
 	if ctx.Err() != nil || s.isStopped() {
 		return s.stoppedResult(target.ProxyId, kind)
@@ -313,6 +330,62 @@ func (s *ProxyProbeService) probe(targetProxyID string, kind ProxyProbeKind, ove
 	} else {
 		log.Warn("统一代理检测未通过", logFields...)
 	}
+	return result
+}
+
+// runSharedIPHealthProbe prevents identical rows in split subscription
+// resources from starting separate kernels and issuing the same health request
+// concurrently. Every caller still persists/emits a result under its own ID.
+func (s *ProxyProbeService) runSharedIPHealthProbe(
+	ctx context.Context,
+	key string,
+	proxyID string,
+	execute func() ProxyProbeExecutionResult,
+) ProxyProbeExecutionResult {
+	if execute == nil {
+		return ProxyProbeExecutionResult{ProxyID: proxyID, Error: "IP 健康检测执行器未初始化"}
+	}
+	if s == nil || strings.TrimSpace(key) == "" {
+		return execute()
+	}
+	s.healthMu.Lock()
+	if s.healthActive == nil {
+		s.healthActive = make(map[string]*sharedProxyHealthProbe)
+	}
+	if active, exists := s.healthActive[key]; exists {
+		s.healthMu.Unlock()
+		select {
+		case <-ctx.Done():
+			return s.stoppedResult(proxyID, ProxyProbeIPHealth)
+		case <-active.done:
+			return cloneSharedIPHealthResult(active.result, proxyID)
+		}
+	}
+	active := &sharedProxyHealthProbe{done: make(chan struct{})}
+	s.healthActive[key] = active
+	s.healthMu.Unlock()
+
+	result := execute()
+	active.result = result
+	close(active.done)
+	s.healthMu.Lock()
+	delete(s.healthActive, key)
+	s.healthMu.Unlock()
+	return cloneSharedIPHealthResult(result, proxyID)
+}
+
+func cloneSharedIPHealthResult(result ProxyProbeExecutionResult, proxyID string) ProxyProbeExecutionResult {
+	result.ProxyID = proxyID
+	if result.Data != nil {
+		if payload, err := json.Marshal(result.Data); err == nil {
+			cloned := map[string]interface{}{}
+			if json.Unmarshal(payload, &cloned) == nil {
+				result.Data = cloned
+			}
+		}
+	}
+	result.Meta.PreferredFrontProxyIds = append([]string{}, result.Meta.PreferredFrontProxyIds...)
+	result.Meta.AttemptedFrontProxyIds = append([]string{}, result.Meta.AttemptedFrontProxyIds...)
 	return result
 }
 
@@ -713,9 +786,7 @@ func (s *ProxyProbeService) persistResult(target config.BrowserProxy, kind Proxy
 	health := buildProxyIPHealthResult(target.ProxyId, result.Data, errorFromString(result.Error))
 	preserveProxyHealthLocation(&health, options.Proxies)
 	preserveProxyRiskSupplement(&health, options.Proxies)
-	if payload, err := json.Marshal(health); err == nil {
-		_ = s.app.browserMgr.ProxyDAO.UpdateIPHealthResult(target.ProxyId, string(payload))
-	}
+	s.app.persistEquivalentProxyHealthResult(target, health, options.Proxies, false)
 }
 
 func errorFromString(value string) error {

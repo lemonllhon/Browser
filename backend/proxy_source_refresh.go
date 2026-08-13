@@ -509,6 +509,7 @@ func (a *App) refreshProxySourceWithGuard(sourceID string, snapshot []config.Bro
 			_ = a.browserMgr.ProxyDAO.Delete(item.ProxyId)
 		}
 	}
+	a.reconcileEquivalentProxyHealth(a.getLatestProxies())
 	policyJSON, _ := json.Marshal(probePolicy)
 	if a.proxySourcePolicyDAO != nil {
 		_ = a.proxySourcePolicyDAO.Upsert(browser.ProxySourceProbePolicy{

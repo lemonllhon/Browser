@@ -17,9 +17,13 @@ type proxyRiskSupplementJob struct {
 	ProbeMode    string
 	FrontProxyID string
 	Proxies      []config.BrowserProxy
+	PendingKey   string
 }
 
 func (s *ProxyProbeService) scheduleStoredRiskSupplements(proxies []config.BrowserProxy) {
+	if s != nil && s.app != nil {
+		proxies = s.app.reconcileEquivalentProxyHealth(proxies)
+	}
 	for _, target := range proxies {
 		health, ok := parseProxyIPHealth(target.LastIPHealthJSON)
 		if !ok || !health.Ok || strings.TrimSpace(health.IP) == "" {
@@ -44,7 +48,7 @@ func (s *ProxyProbeService) scheduleRiskSupplement(target config.BrowserProxy, r
 	if primaryIP == "" || !proxyRiskSupplementDue(target.LastIPHealthJSON, primaryIP) {
 		return
 	}
-	key := strings.ToLower(strings.TrimSpace(target.ProxyId))
+	key := riskSupplementPendingKey(target, primaryIP)
 	if key == "" {
 		return
 	}
@@ -59,7 +63,7 @@ func (s *ProxyProbeService) scheduleRiskSupplement(target config.BrowserProxy, r
 	job := proxyRiskSupplementJob{
 		ProxyID: target.ProxyId, PrimaryIP: primaryIP,
 		ProbeMode: result.Meta.ProbeMode, FrontProxyID: result.Meta.ActualFrontProxyId,
-		Proxies: append([]config.BrowserProxy{}, proxies...),
+		Proxies: append([]config.BrowserProxy{}, proxies...), PendingKey: key,
 	}
 	select {
 	case s.riskQueue <- job:
@@ -106,9 +110,20 @@ func (s *ProxyProbeService) runRiskSupplementLoop() {
 			return
 		case job := <-s.riskQueue:
 			s.runRiskSupplement(job)
-			s.finishRiskSupplement(strings.ToLower(strings.TrimSpace(job.ProxyID)))
+			s.finishRiskSupplement(job.PendingKey)
 		}
 	}
+}
+
+func riskSupplementPendingKey(target config.BrowserProxy, primaryIP string) string {
+	key := proxyHealthReuseKey(target)
+	if key == "" {
+		key = strings.ToLower(strings.TrimSpace(target.ProxyId))
+	}
+	if key == "" || strings.TrimSpace(primaryIP) == "" {
+		return ""
+	}
+	return key + "\x00ip:" + strings.ToLower(strings.TrimSpace(primaryIP))
 }
 
 func (s *ProxyProbeService) finishRiskSupplement(key string) {
@@ -232,8 +247,7 @@ func (s *ProxyProbeService) persistRiskSupplement(job proxyRiskSupplementJob, da
 		health.Source = "trace-cloudflare+risk-aggregate"
 	}
 	health.UpdatedAt = now
-	payload, err := json.Marshal(health)
-	if err != nil || s.app.browserMgr.ProxyDAO.UpdateIPHealthResult(job.ProxyID, string(payload)) != nil {
+	if s.app.persistEquivalentProxyHealthResult(item, health, latest, true) == 0 {
 		return
 	}
 	s.app.emitProxyIPHealthResultEvent("proxy:iphealth:result", health)

@@ -40,9 +40,23 @@ export function proxyHealthLocationLabel(result: ProxyIPHealthResult | null | un
 }
 
 export function proxyHealthIPTypeLabel(result: ProxyIPHealthResult): string {
-	if (!proxyHealthHasIPPureRisk(result)) return '待补充'
-	if (result.isBroadcast) return '广播'
-	return result.isResidential ? '住宅' : '机房'
+	if (proxyHealthHasIPPureRisk(result)) {
+		if (result.isBroadcast) return '广播'
+		return result.isResidential ? '住宅' : '机房'
+	}
+	const ipapi = proxyHealthProviderData(result, 'ipapiis')
+	if (ipapi && typeof ipapi.is_datacenter === 'boolean') {
+		return ipapi.is_datacenter ? '机房' : '非机房'
+	}
+	return '类型待补'
+}
+
+function proxyHealthProviderData(result: ProxyIPHealthResult, providerName: string) {
+	const supplement = result.rawData?.riskSupplement
+	if (!isProtoJSONObject(supplement) || !isProtoJSONObject(supplement.providers)) return null
+	const provider = supplement.providers[providerName]
+	if (!isProtoJSONObject(provider) || provider.status !== 'passed' || !isProtoJSONObject(provider.data)) return null
+	return provider.data
 }
 
 export function proxyHealthHasIPPureRisk(result: ProxyIPHealthResult): boolean {
@@ -58,20 +72,24 @@ export function proxyHealthHasIPPureRisk(result: ProxyIPHealthResult): boolean {
 }
 
 export function proxyHealthRiskScoreLabel(result: ProxyIPHealthResult): string {
-	if (!proxyHealthHasIPPureRisk(result)) return '未统一'
+	if (!proxyHealthHasIPPureRisk(result)) return '待评分'
 	return String(result.fraudScore)
 }
 
 export function proxyHealthRiskStatusLabel(result: ProxyIPHealthResult): string {
+	if (result.rawData?.transportSecurity === 'http-fallback') return 'HTTP回退'
 	const supplement = result.rawData?.riskSupplement
 	if (!isProtoJSONObject(supplement) || !isProtoJSONObject(supplement.summary)) {
-		return proxyHealthHasIPPureRisk(result) ? 'IPPure' : '待补充'
+		return proxyHealthHasIPPureRisk(result) ? 'IPPure' : '补充排队中'
 	}
 	const summary = supplement.summary
 	if (summary.typeStatus === 'disputed') return '类型分歧'
 	if (summary.riskScoreStatus === 'provider_specific') return '评分各源独立'
-	if (summary.riskScoreStatus === 'not_comparable') return '评分未统一'
-	return proxyHealthHasIPPureRisk(result) ? 'IPPure' : '待补充'
+	if (result.rawData?.riskSupplementStatus === 'partial') return '部分补充'
+	if (result.rawData?.riskSupplementStatus === 'failed') return '补充待重试'
+	if (result.rawData?.riskSupplementStatus === 'passed') return '补充完成'
+	if (summary.riskScoreStatus === 'not_comparable') return '待评分'
+	return proxyHealthHasIPPureRisk(result) ? 'IPPure' : '部分补充'
 }
 
 export function proxyHealthCountryCode(result: ProxyIPHealthResult): string {

@@ -2052,12 +2052,20 @@ func preserveProxyRiskSupplement(result *ProxyIPHealthResult, proxies []BrowserP
 		return
 	}
 	item, found := findBrowserProxyByID(proxies, result.ProxyId)
-	if !found {
-		return
+	previous := ProxyIPHealthResult{}
+	ok := false
+	if found {
+		previous, ok = parseProxyIPHealth(item.LastIPHealthJSON)
+		ok = ok && previous.Ok && strings.EqualFold(strings.TrimSpace(previous.IP), strings.TrimSpace(result.IP))
 	}
-	previous, ok := parseProxyIPHealth(item.LastIPHealthJSON)
-	if !ok || !previous.Ok || !strings.EqualFold(strings.TrimSpace(previous.IP), strings.TrimSpace(result.IP)) {
-		return
+	if !ok {
+		// The same transport may exist in several saved resource categories.
+		// Reuse its already completed slow supplement instead of replacing it
+		// with an empty "pending" result when another row is checked.
+		previous, ok = reusableEquivalentRiskHealth(*result, proxies)
+		if !ok {
+			return
+		}
 	}
 	if result.RawData == nil {
 		result.RawData = map[string]interface{}{}
@@ -2082,11 +2090,12 @@ func (a *App) persistProxyIPHealthResult(result ProxyIPHealthResult) bool {
 	if a == nil || a.browserMgr == nil || a.browserMgr.ProxyDAO == nil {
 		return false
 	}
-	payload, err := json.Marshal(result)
-	if err != nil {
+	proxies := a.getLatestProxies()
+	target, found := findBrowserProxyByID(proxies, result.ProxyId)
+	if !found {
 		return false
 	}
-	return a.browserMgr.ProxyDAO.UpdateIPHealthResult(result.ProxyId, string(payload)) == nil
+	return a.persistEquivalentProxyHealthResult(config.BrowserProxy(target), result, proxies, false) > 0
 }
 
 func mapString(m map[string]interface{}, key string) string {
@@ -2295,6 +2304,11 @@ func (a *App) SaveBrowserProxies(proxies []BrowserProxy) error {
 				return err
 			}
 		}
+		// A subscription may be saved repeatedly with different group/prefix
+		// rules. Backfill new rows from an identical already-checked transport
+		// instead of showing a blank IP-health column and probing it again.
+		latest := a.reconcileEquivalentProxyHealth(a.getLatestProxies())
+		a.config.Browser.Proxies = append([]BrowserProxy{}, latest...)
 		log.Info("代理列表已差异保存到数据库", logger.F("count", len(normalized)), logger.F("deleted", deletedCount))
 		a.reconcileProfileProxyBindings()
 		a.emitBrowserProxiesUpdated()
