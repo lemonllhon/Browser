@@ -56,6 +56,27 @@ func SpeedTestWithClash(
 	clashMgr *ClashBridgeManager,
 	cfg *SpeedTestConfig,
 ) TestResult {
+	return SpeedTestWithClashContext(context.Background(), proxyId, proxies, xrayMgr, singboxMgr, clashMgr, cfg)
+}
+
+// SpeedTestWithClashContext is the shutdown-aware variant used by the unified
+// probe service. The request and any bridge wait can be cancelled when the
+// desktop application begins to exit.
+func SpeedTestWithClashContext(
+	ctx context.Context,
+	proxyId string,
+	proxies []config.BrowserProxy,
+	xrayMgr *XrayManager,
+	singboxMgr *SingBoxManager,
+	clashMgr *ClashBridgeManager,
+	cfg *SpeedTestConfig,
+) TestResult {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return TestResult{ProxyId: proxyId, Error: err.Error()}
+	}
 	log := logger.New("SpeedTest")
 
 	if cfg == nil {
@@ -85,13 +106,13 @@ func SpeedTestWithClash(
 	}
 
 	if RequiresClashBridge(src, proxies, proxyId) && clashMgr != nil {
-		return bridgeDelayTest(proxyId, src, proxies, xrayMgr, singboxMgr, clashMgr, testURL, cfg.Timeout)
+		return bridgeDelayTestContext(ctx, proxyId, src, proxies, xrayMgr, singboxMgr, clashMgr, testURL, cfg.Timeout)
 	}
 	if IsSingBoxProtocol(src) && singboxMgr != nil {
-		return bridgeDelayTest(proxyId, src, proxies, xrayMgr, singboxMgr, clashMgr, testURL, cfg.Timeout)
+		return bridgeDelayTestContext(ctx, proxyId, src, proxies, xrayMgr, singboxMgr, clashMgr, testURL, cfg.Timeout)
 	}
 	if RequiresBridge(src, proxies, proxyId) && xrayMgr != nil {
-		return bridgeDelayTest(proxyId, src, proxies, xrayMgr, singboxMgr, clashMgr, testURL, cfg.Timeout)
+		return bridgeDelayTestContext(ctx, proxyId, src, proxies, xrayMgr, singboxMgr, clashMgr, testURL, cfg.Timeout)
 	}
 
 	// 将代理配置转换为 mihomo mapping
@@ -116,10 +137,24 @@ func SpeedTestWithClash(
 	}
 
 	// 对普通代理也使用同一套一次请求的测延迟口径
-	return unifiedDelayTest(proxyId, proxyInstance, testURL, cfg.Timeout)
+	return unifiedDelayTestContext(ctx, proxyId, proxyInstance, testURL, cfg.Timeout)
 }
 
 func bridgeDelayTest(
+	proxyId string,
+	src string,
+	proxies []config.BrowserProxy,
+	xrayMgr *XrayManager,
+	singboxMgr *SingBoxManager,
+	clashMgr *ClashBridgeManager,
+	testURL string,
+	timeout time.Duration,
+) TestResult {
+	return bridgeDelayTestContext(context.Background(), proxyId, src, proxies, xrayMgr, singboxMgr, clashMgr, testURL, timeout)
+}
+
+func bridgeDelayTestContext(
+	ctx context.Context,
 	proxyId string,
 	src string,
 	proxies []config.BrowserProxy,
@@ -133,11 +168,18 @@ func bridgeDelayTest(
 	if err != nil {
 		return TestResult{ProxyId: proxyId, Ok: false, Error: err.Error()}
 	}
-	return httpClientDelayTest(proxyId, client, testURL, timeout)
+	return httpClientDelayTestContext(ctx, proxyId, client, testURL, timeout)
 }
 
 func httpClientDelayTest(proxyId string, client *http.Client, testURL string, timeout time.Duration) TestResult {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	return httpClientDelayTestContext(context.Background(), proxyId, client, testURL, timeout)
+}
+
+func httpClientDelayTestContext(parent context.Context, proxyId string, client *http.Client, testURL string, timeout time.Duration) TestResult {
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	defer client.CloseIdleConnections()
 
@@ -163,6 +205,10 @@ func httpClientDelayTest(proxyId string, client *http.Client, testURL string, ti
 // HTTP/HTTPS/SOCKS5 upstream. It uses exactly the same one-HEAD-request metric
 // as direct single-node and batch probes.
 func DelayTestWithUpstream(proxyID, upstream string, timeout time.Duration) TestResult {
+	return DelayTestWithUpstreamContext(context.Background(), proxyID, upstream, timeout)
+}
+
+func DelayTestWithUpstreamContext(ctx context.Context, proxyID, upstream string, timeout time.Duration) TestResult {
 	if timeout <= 0 {
 		timeout = DefaultSpeedTestConfig.Timeout
 	}
@@ -170,13 +216,17 @@ func DelayTestWithUpstream(proxyID, upstream string, timeout time.Duration) Test
 	if err != nil {
 		return TestResult{ProxyId: proxyID, Ok: false, Error: err.Error()}
 	}
-	return httpClientDelayTest(proxyID, client, defaultTestURL, timeout)
+	return httpClientDelayTestContext(ctx, proxyID, client, defaultTestURL, timeout)
 }
 
 // unifiedDelayTest 通过 mihomo 代理适配器执行一次端到端 HTTP HEAD 请求。
 // 旧实现会先预热连接，再复用同一条 net.Conn 发送第二个请求。该做法既
 // 不能反映一次真实代理请求的延迟，也容易在批量并发时复用到已关闭的连接。
 func unifiedDelayTest(proxyId string, px C.Proxy, testURL string, timeout time.Duration) TestResult {
+	return unifiedDelayTestContext(context.Background(), proxyId, px, testURL, timeout)
+}
+
+func unifiedDelayTestContext(ctx context.Context, proxyId string, px C.Proxy, testURL string, timeout time.Duration) TestResult {
 	// 解析目标地址
 	addr, err := urlToMeta(testURL)
 	if err != nil {
@@ -199,7 +249,7 @@ func unifiedDelayTest(proxyId string, px C.Proxy, testURL string, timeout time.D
 	}
 	defer client.CloseIdleConnections()
 
-	return httpClientDelayTest(proxyId, client, testURL, timeout)
+	return httpClientDelayTestContext(ctx, proxyId, client, testURL, timeout)
 }
 
 // urlToMeta 将 URL 转换为 mihomo Metadata

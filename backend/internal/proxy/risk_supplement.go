@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -18,11 +19,10 @@ import (
 // 风险补充源只负责丰富已经通过自有健康检查的节点，不参与节点可用性判断。
 //
 // IPPure 的 /v1/info 是“检查请求的出口 IP”接口，适合通过节点调用，但容易
-// 因出口地址、请求频率或目标站策略返回 EOF。whatismyip.ai 和 ipwho.is 支持
-// 直接按 IP 查询，放在本机独立请求，避免再次让被测节点承担补充查询压力。
+// 因出口地址、请求频率或目标站策略返回 EOF。ipwho.is 只负责补充地理位置
+// 和 ASN，不与 IPPure 的欺诈评分混用。
 const (
-	whatIsMyIPLookupURL = "https://whatismyip.ai/api/lookup/"
-	ipWhoIsLookupURL    = "https://ipwho.is/"
+	ipWhoIsLookupURL = "https://ipwho.is/"
 
 	riskSupplementHTTPTimeout = 8 * time.Second
 	riskLookupCacheTTL        = 30 * time.Minute
@@ -69,8 +69,19 @@ func FetchProxyRiskSupplementWithClash(
 	singboxMgr *SingBoxManager,
 	clashMgr *ClashBridgeManager,
 ) (map[string]interface{}, error) {
-	return fetchProxyRiskSupplement(primaryIP, func() (map[string]interface{}, error) {
-		return FetchIPPureRiskInfoWithClash(proxyID, proxies, xrayMgr, singboxMgr, clashMgr)
+	return FetchProxyRiskSupplementWithClashContext(context.Background(), proxyID, primaryIP, proxies, xrayMgr, singboxMgr, clashMgr)
+}
+
+func FetchProxyRiskSupplementWithClashContext(
+	ctx context.Context,
+	proxyID, primaryIP string,
+	proxies []config.BrowserProxy,
+	xrayMgr *XrayManager,
+	singboxMgr *SingBoxManager,
+	clashMgr *ClashBridgeManager,
+) (map[string]interface{}, error) {
+	return fetchProxyRiskSupplementContext(ctx, primaryIP, func() (map[string]interface{}, error) {
+		return FetchIPPureRiskInfoWithClashContext(ctx, proxyID, proxies, xrayMgr, singboxMgr, clashMgr)
 	})
 }
 
@@ -81,42 +92,48 @@ func FetchProxyRiskSupplementWithUpstream(
 	proxyID, primaryIP, upstream string,
 	timeout time.Duration,
 ) (map[string]interface{}, error) {
-	return fetchProxyRiskSupplement(primaryIP, func() (map[string]interface{}, error) {
-		return FetchIPPureRiskInfoWithUpstream(proxyID, upstream, timeout)
+	return FetchProxyRiskSupplementWithUpstreamContext(context.Background(), proxyID, primaryIP, upstream, timeout)
+}
+
+func FetchProxyRiskSupplementWithUpstreamContext(ctx context.Context, proxyID, primaryIP, upstream string, timeout time.Duration) (map[string]interface{}, error) {
+	return fetchProxyRiskSupplementContext(ctx, primaryIP, func() (map[string]interface{}, error) {
+		return FetchIPPureRiskInfoWithUpstreamContext(ctx, proxyID, upstream, timeout)
 	})
 }
 
 func fetchProxyRiskSupplement(primaryIP string, ippure func() (map[string]interface{}, error)) (map[string]interface{}, error) {
+	return fetchProxyRiskSupplementContext(context.Background(), primaryIP, ippure)
+}
+
+func fetchProxyRiskSupplementContext(ctx context.Context, primaryIP string, ippure func() (map[string]interface{}, error)) (map[string]interface{}, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	primaryIP = strings.TrimSpace(primaryIP)
 	if net.ParseIP(primaryIP) == nil {
 		return nil, fmt.Errorf("风险补充缺少有效出口 IP")
 	}
 
 	log := logger.New("ProxyRisk")
-	records := make([]riskProviderRecord, 0, 3)
-	// 这两个源按 IP 查询，不经过被测节点，避免 IPPure 的失败影响基础信息。
-	for _, provider := range []struct {
-		name  string
-		fetch func(string) (map[string]interface{}, error)
-	}{
-		{name: "whatismyip", fetch: fetchWhatIsMyIP},
-		{name: "ipwhois", fetch: fetchIPWhoIs},
-	} {
-		data, err := provider.fetch(primaryIP)
-		record := riskProviderRecord{Name: provider.name, CheckedAt: time.Now().UTC().Format(time.RFC3339Nano)}
-		if err != nil {
-			record.Status = "failed"
-			record.Error = err.Error()
-			log.Warn("风险补充源失败，不影响节点健康", logger.F("provider", provider.name), logger.F("ip", primaryIP), logger.F("error", err.Error()))
-		} else {
-			record.Status = "passed"
-			record.Data = data
-		}
-		records = append(records, record)
+	records := make([]riskProviderRecord, 0, 2)
+	// ipwho.is 按 IP 查询，不经过被测节点，避免 IPPure 的失败影响基础信息。
+	data, err := fetchIPWhoIsContext(ctx, primaryIP)
+	record := riskProviderRecord{Name: "ipwhois", CheckedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	if err != nil {
+		record.Status = "failed"
+		record.Error = err.Error()
+		log.Warn("风险补充源失败，不影响节点健康", logger.F("provider", record.Name), logger.F("ip", primaryIP), logger.F("error", err.Error()))
+	} else {
+		record.Status = "passed"
+		record.Data = data
 	}
+	records = append(records, record)
 
 	if ippure != nil {
-		data, err := callIPPureProvider(ippure)
+		data, err := callIPPureProviderContext(ctx, ippure)
 		record := riskProviderRecord{Name: "ippure", CheckedAt: time.Now().UTC().Format(time.RFC3339Nano)}
 		if err != nil {
 			record.Status = "failed"
@@ -141,6 +158,13 @@ func fetchProxyRiskSupplement(primaryIP string, ippure func() (map[string]interf
 // repeatedly starting bridge kernels for every node while other sources still
 // enrich the same exit IP.
 func callIPPureProvider(fetch func() (map[string]interface{}, error)) (map[string]interface{}, error) {
+	return callIPPureProviderContext(context.Background(), fetch)
+}
+
+func callIPPureProviderContext(ctx context.Context, fetch func() (map[string]interface{}, error)) (map[string]interface{}, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	ippureProviderState.Lock()
 	if time.Now().Before(ippureProviderState.cooldownUntil) {
 		until := ippureProviderState.cooldownUntil
@@ -149,7 +173,11 @@ func callIPPureProvider(fetch func() (map[string]interface{}, error)) (map[strin
 	}
 	ippureProviderState.Unlock()
 
-	ippureProviderState.gate <- struct{}{}
+	select {
+	case ippureProviderState.gate <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	data, err := fetch()
 	<-ippureProviderState.gate
 
@@ -167,28 +195,14 @@ func callIPPureProvider(fetch func() (map[string]interface{}, error)) (map[strin
 	return data, nil
 }
 
-func fetchWhatIsMyIP(ip string) (map[string]interface{}, error) {
-	return fetchCachedRiskLookup("whatismyip", ip, func() (map[string]interface{}, error) {
-		endpoint := whatIsMyIPLookupURL + url.PathEscape(ip)
-		result, err := fetchRiskJSON(endpoint, riskSupplementHTTPTimeout)
-		if err != nil {
-			return nil, err
-		}
-		if success, exists := result["success"]; exists && !boolValue(success) {
-			return nil, fmt.Errorf("whatismyip 返回 success=false")
-		}
-		data, ok := result["data"].(map[string]interface{})
-		if !ok || strings.TrimSpace(stringValue(data["ip"])) == "" {
-			return nil, fmt.Errorf("whatismyip 响应缺少 data.ip")
-		}
-		return data, nil
-	})
+func fetchIPWhoIs(ip string) (map[string]interface{}, error) {
+	return fetchIPWhoIsContext(context.Background(), ip)
 }
 
-func fetchIPWhoIs(ip string) (map[string]interface{}, error) {
-	return fetchCachedRiskLookup("ipwhois", ip, func() (map[string]interface{}, error) {
+func fetchIPWhoIsContext(ctx context.Context, ip string) (map[string]interface{}, error) {
+	return fetchCachedRiskLookupContext(ctx, "ipwhois", ip, func() (map[string]interface{}, error) {
 		endpoint := ipWhoIsLookupURL + url.PathEscape(ip)
-		result, err := fetchRiskJSON(endpoint, riskSupplementHTTPTimeout)
+		result, err := fetchRiskJSONContext(ctx, endpoint, riskSupplementHTTPTimeout)
 		if err != nil {
 			return nil, err
 		}
@@ -203,6 +217,13 @@ func fetchIPWhoIs(ip string) (map[string]interface{}, error) {
 }
 
 func fetchCachedRiskLookup(provider, ip string, fetch func() (map[string]interface{}, error)) (map[string]interface{}, error) {
+	return fetchCachedRiskLookupContext(context.Background(), provider, ip, fetch)
+}
+
+func fetchCachedRiskLookupContext(ctx context.Context, provider, ip string, fetch func() (map[string]interface{}, error)) (map[string]interface{}, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	now := time.Now()
 	riskLookupState.Lock()
 	if byIP := riskLookupState.cache[provider]; byIP != nil {
@@ -215,7 +236,13 @@ func fetchCachedRiskLookup(provider, ip string, fetch func() (map[string]interfa
 	wait := riskProviderMinInterval - now.Sub(riskLookupState.lastRequest[provider])
 	if wait > 0 {
 		riskLookupState.Unlock()
-		time.Sleep(wait)
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
 		riskLookupState.Lock()
 		riskLookupState.lastRequest[provider] = time.Now()
 		riskLookupState.Unlock()
@@ -238,9 +265,16 @@ func fetchCachedRiskLookup(provider, ip string, fetch func() (map[string]interfa
 }
 
 func fetchRiskJSON(endpoint string, timeout time.Duration) (map[string]interface{}, error) {
+	return fetchRiskJSONContext(context.Background(), endpoint, timeout)
+}
+
+func fetchRiskJSONContext(ctx context.Context, endpoint string, timeout time.Duration) (map[string]interface{}, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	client := &http.Client{Transport: newProxyHTTPTransport(timeout), Timeout: timeout}
 	defer client.CloseIdleConnections()
-	req, err := http.NewRequest(http.MethodGet, endpoint, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -301,9 +335,10 @@ func aggregateRiskProviderRecords(primaryIP string, records []riskProviderRecord
 	result["successfulProviders"] = passedNames
 	result["failedProviders"] = failedNames
 	result["successfulProviderCount"] = passed
+	result["summary"] = buildRiskProviderSummary(records)
 
-	// IPPure 提供现有字段时优先保留；否则用免费 whatismyip 安全信号填充
-	// 兼容旧版前端字段。这里的 fraudScore 只是风险补充，不是节点健康值。
+	// 只有 IPPure 自身成功时才填充旧版兼容字段。不同供应商的分数和类型
+	// 口径不一致，不能把其他来源的值换算成 IPPure 的 fraudScore。
 	for _, record := range records {
 		if record.Status != "passed" || record.Data == nil {
 			continue
@@ -316,31 +351,8 @@ func aggregateRiskProviderRecords(primaryIP string, records []riskProviderRecord
 			}
 		}
 	}
-	if _, ok := result["fraudScore"]; !ok {
-		if record, ok := findRiskProvider(records, "whatismyip"); ok {
-			security, _ := record.Data["security"].(map[string]interface{})
-			score := numberValue(security["score"])
-			if score >= 0 && score <= 1 {
-				score *= 100
-			}
-			result["fraudScore"] = int64(score + 0.5)
-			result["riskScore"] = score
-			if network, valid := record.Data["network"].(map[string]interface{}); valid {
-				connectionType := strings.ToLower(strings.TrimSpace(stringValue(network["connectionType"])))
-				result["connectionType"] = connectionType
-				result["isResidential"] = connectionType == "residential" || connectionType == "mobile"
-				if result["isResidential"] == false && connectionType == "" {
-					delete(result, "isResidential")
-				}
-				if result["asOrganization"] == nil {
-					result["asOrganization"] = firstNonEmptyRiskString(network["org"], network["isp"])
-				}
-			}
-			if location, valid := record.Data["location"].(map[string]interface{}); valid {
-				copyRiskLocation(result, location)
-			}
-		}
-	}
+
+	// ipwho.is 只补充地理位置/ASN，不参与风险评分和节点类型结论。
 	if _, ok := result["countryCode"]; !ok {
 		if record, found := findRiskProvider(records, "ipwhois"); found {
 			result["countryCode"] = stringValue(record.Data["country_code"])
@@ -354,6 +366,56 @@ func aggregateRiskProviderRecords(primaryIP string, records []riskProviderRecord
 		}
 	}
 	return result, passed
+}
+
+func buildRiskProviderSummary(records []riskProviderRecord) map[string]interface{} {
+	typeValues := make(map[string]string)
+	riskScores := make([]map[string]interface{}, 0, 2)
+	for _, record := range records {
+		if record.Status != "passed" || record.Data == nil {
+			continue
+		}
+		switch record.Name {
+		case "ippure":
+			if residential, ok := record.Data["isResidential"].(bool); ok {
+				if residential {
+					typeValues[record.Name] = "residential"
+				} else {
+					typeValues[record.Name] = "datacenter"
+				}
+			}
+			if score, ok := record.Data["fraudScore"]; ok {
+				riskScores = append(riskScores, map[string]interface{}{
+					"provider": record.Name, "field": "fraudScore", "value": score, "scale": "0-100",
+				})
+			}
+		}
+	}
+
+	typeStatus := "insufficient_data"
+	uniqueTypes := make(map[string]struct{})
+	for _, value := range typeValues {
+		uniqueTypes[value] = struct{}{}
+	}
+	if len(typeValues) == 1 {
+		typeStatus = "single_source"
+	} else if len(uniqueTypes) == 1 {
+		typeStatus = "agreed"
+	} else if len(uniqueTypes) > 1 {
+		typeStatus = "disputed"
+	}
+	riskStatus := "not_comparable"
+	if len(riskScores) == 1 {
+		riskStatus = "single_source"
+	} else if len(riskScores) > 1 {
+		riskStatus = "provider_specific"
+	}
+	return map[string]interface{}{
+		"typeStatus":      typeStatus,
+		"typeValues":      typeValues,
+		"riskScoreStatus": riskStatus,
+		"riskScores":      riskScores,
+	}
 }
 
 func findRiskProvider(records []riskProviderRecord, name string) (riskProviderRecord, bool) {

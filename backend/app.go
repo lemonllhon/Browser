@@ -643,8 +643,19 @@ func (a *App) ForceQuit() {
 	log := logger.New("App")
 	log.Info("收到退出所有应用与浏览器请求")
 	a.setQuitMode(quitModeFull)
-	// Close bridge admission synchronously. Cleanup itself remains bounded and
-	// asynchronous, but no new kernel can be launched after this click.
+	// Cancel probes before waiting for the maintenance coordinator. A running
+	// maintenance round may be inside a network request; cancelling its probe
+	// context first lets the coordinator drain quickly instead of waiting for
+	// the request timeout while shutdown is already in progress.
+	if a.proxyProbeService != nil {
+		a.proxyProbeService.Stop()
+	}
+	if a.proxyMaintenanceCoordinator != nil {
+		a.proxyMaintenanceCoordinator.Stop()
+	}
+	// Close bridge admission synchronously after probes have drained. Cleanup
+	// itself remains bounded and asynchronous, but no new kernel can be launched
+	// after this click.
 	a.beginProxyRuntimeShutdown()
 	// Runtime cleanup includes process-tree termination and network-backed
 	// maintenance workers. Keep it off the Wails callback path and put a hard
@@ -2051,7 +2062,7 @@ func preserveProxyRiskSupplement(result *ProxyIPHealthResult, proxies []BrowserP
 	if result.RawData == nil {
 		result.RawData = map[string]interface{}{}
 	}
-	for _, key := range []string{"riskSupplement", "riskSupplementStatus", "riskSupplementCheckedAt", "riskSupplementError"} {
+	for _, key := range []string{"riskSupplement", "riskSupplementStatus", "riskSupplementCheckedAt", "riskSupplementNextRetryAt", "riskSupplementError"} {
 		if value, exists := previous.RawData[key]; exists {
 			result.RawData[key] = value
 		}

@@ -31,6 +31,26 @@ func FetchProxyHealthInfoWithClash(
 	singboxMgr *SingBoxManager,
 	clashMgr *ClashBridgeManager,
 ) (map[string]interface{}, error) {
+	return FetchProxyHealthInfoWithClashContext(context.Background(), proxyID, proxies, xrayMgr, singboxMgr, clashMgr)
+}
+
+// FetchProxyHealthInfoWithClashContext is the shutdown-aware authoritative
+// health probe. It cancels both the Worker request and its Cloudflare fallback
+// when the application is exiting.
+func FetchProxyHealthInfoWithClashContext(
+	ctx context.Context,
+	proxyID string,
+	proxies []config.BrowserProxy,
+	xrayMgr *XrayManager,
+	singboxMgr *SingBoxManager,
+	clashMgr *ClashBridgeManager,
+) (map[string]interface{}, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	log := logger.New("ProxyHealth")
 	if strings.EqualFold(strings.TrimSpace(proxyID), "__local__") {
 		log.Info("自有健康检测跳过内置应用代理", logger.F("proxy_id", proxyID))
@@ -51,12 +71,18 @@ func FetchProxyHealthInfoWithClash(
 
 	client, err := buildProxyHTTPClient(src, proxyID, proxies, xrayMgr, singboxMgr, clashMgr, 20*time.Second)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		log.Error("自有健康检测客户端创建失败", logger.F("proxy_id", proxyID), logger.F("error", err.Error()))
 		return nil, err
 	}
 	defer client.CloseIdleConnections()
-	data, err := fetchProxyHealthWithFallback(client, defaultProxyHealthInfoURL, defaultProxyHealthFallbackURL)
+	data, err := fetchProxyHealthWithFallbackContext(ctx, client, defaultProxyHealthInfoURL, defaultProxyHealthFallbackURL)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		log.Error("自有健康检测请求失败", logger.F("proxy_id", proxyID), logger.F("error", err.Error()))
 		return nil, err
 	}
@@ -72,6 +98,10 @@ func FetchProxyHealthInfoWithClash(
 // FetchProxyHealthInfoWithUpstream checks the final exit of an already-built
 // chained proxy through the same authoritative Worker endpoint.
 func FetchProxyHealthInfoWithUpstream(proxyID, upstream string, timeout time.Duration) (map[string]interface{}, error) {
+	return FetchProxyHealthInfoWithUpstreamContext(context.Background(), proxyID, upstream, timeout)
+}
+
+func FetchProxyHealthInfoWithUpstreamContext(ctx context.Context, proxyID, upstream string, timeout time.Duration) (map[string]interface{}, error) {
 	if timeout <= 0 {
 		timeout = 20 * time.Second
 	}
@@ -80,7 +110,7 @@ func FetchProxyHealthInfoWithUpstream(proxyID, upstream string, timeout time.Dur
 		return nil, err
 	}
 	defer client.CloseIdleConnections()
-	return fetchProxyHealthWithFallback(client, defaultProxyHealthInfoURL, defaultProxyHealthFallbackURL)
+	return fetchProxyHealthWithFallbackContext(ctx, client, defaultProxyHealthInfoURL, defaultProxyHealthFallbackURL)
 }
 
 // fetchProxyHealthWithFallback keeps the first-party Worker authoritative for
@@ -89,12 +119,19 @@ func FetchProxyHealthInfoWithUpstream(proxyID, upstream string, timeout time.Dur
 // made through the exact same proxy client and therefore still verifies TLS,
 // public-internet access and the final exit IP.
 func fetchProxyHealthWithFallback(client *http.Client, primaryEndpoint, fallbackEndpoint string) (map[string]interface{}, error) {
-	result, primaryErr := fetchProxyHealthJSON(client, primaryEndpoint, "自有健康检查")
+	return fetchProxyHealthWithFallbackContext(context.Background(), client, primaryEndpoint, fallbackEndpoint)
+}
+
+func fetchProxyHealthWithFallbackContext(ctx context.Context, client *http.Client, primaryEndpoint, fallbackEndpoint string) (map[string]interface{}, error) {
+	result, primaryErr := fetchProxyHealthJSONContext(ctx, client, primaryEndpoint, "自有健康检查")
 	if primaryErr == nil {
 		return result, nil
 	}
 
-	fallback, fallbackErr := fetchCloudflareTrace(client, fallbackEndpoint)
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	fallback, fallbackErr := fetchCloudflareTraceContext(ctx, client, fallbackEndpoint)
 	if fallbackErr == nil {
 		fallback["degraded"] = true
 		fallback["primaryError"] = primaryErr.Error()
@@ -104,10 +141,17 @@ func fetchProxyHealthWithFallback(client *http.Client, primaryEndpoint, fallback
 }
 
 func fetchProxyHealthJSON(client *http.Client, endpoint, provider string) (map[string]interface{}, error) {
+	return fetchProxyHealthJSONContext(context.Background(), client, endpoint, provider)
+}
+
+func fetchProxyHealthJSONContext(parent context.Context, client *http.Client, endpoint, provider string) (map[string]interface{}, error) {
 	if client == nil {
 		return nil, fmt.Errorf("创建%s客户端失败: client 为空", provider)
 	}
-	ctx := context.Background()
+	ctx := parent
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	cancel := func() {}
 	if client.Timeout > 0 {
 		ctx, cancel = context.WithTimeout(ctx, client.Timeout)
@@ -149,10 +193,17 @@ func fetchProxyHealthJSON(client *http.Client, endpoint, provider string) (map[s
 }
 
 func fetchCloudflareTrace(client *http.Client, endpoint string) (map[string]interface{}, error) {
+	return fetchCloudflareTraceContext(context.Background(), client, endpoint)
+}
+
+func fetchCloudflareTraceContext(parent context.Context, client *http.Client, endpoint string) (map[string]interface{}, error) {
 	if client == nil {
 		return nil, fmt.Errorf("创建独立 HTTPS 出口检查客户端失败: client 为空")
 	}
-	ctx := context.Background()
+	ctx := parent
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	cancel := func() {}
 	if client.Timeout > 0 {
 		ctx, cancel = context.WithTimeout(ctx, client.Timeout)
@@ -240,6 +291,23 @@ func FetchIPPureRiskInfoWithClash(
 	singboxMgr *SingBoxManager,
 	clashMgr *ClashBridgeManager,
 ) (map[string]interface{}, error) {
+	return FetchIPPureRiskInfoWithClashContext(context.Background(), proxyId, proxies, xrayMgr, singboxMgr, clashMgr)
+}
+
+func FetchIPPureRiskInfoWithClashContext(
+	ctx context.Context,
+	proxyId string,
+	proxies []config.BrowserProxy,
+	xrayMgr *XrayManager,
+	singboxMgr *SingBoxManager,
+	clashMgr *ClashBridgeManager,
+) (map[string]interface{}, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	log := logger.New("IPPure")
 	src := ""
 	for _, item := range proxies {
@@ -256,35 +324,38 @@ func FetchIPPureRiskInfoWithClash(
 
 	client, err := buildIPPureHTTPClient(src, proxyId, proxies, xrayMgr, singboxMgr, clashMgr, 20*time.Second)
 	if err != nil {
-		log.Error("IPPure HTTP 客户端创建失败", logger.F("proxy_id", proxyId), logger.F("error", err.Error()))
+		log.Warn("IPPure 补充请求客户端创建失败，不影响节点健康", logger.F("proxy_id", proxyId), logger.F("error", err.Error()))
 		return nil, err
 	}
 	defer client.CloseIdleConnections()
 
-	req, _ := http.NewRequest(http.MethodGet, defaultIPPureInfoURL, nil)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, defaultIPPureInfoURL, nil)
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "AntChrome/1.0")
 
 	resp, err := client.Do(req)
 	if err != nil {
-		log.Error("IPPure 请求失败", logger.F("proxy_id", proxyId), logger.F("error", err.Error()))
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		log.Warn("IPPure 补充请求失败，不影响节点健康", logger.F("proxy_id", proxyId), logger.F("error", err.Error()))
 		return nil, fmt.Errorf("调用 IPPure 接口失败: %w", err)
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		log.Error("IPPure 响应读取失败", logger.F("proxy_id", proxyId), logger.F("error", err.Error()))
+		log.Warn("IPPure 补充响应读取失败，不影响节点健康", logger.F("proxy_id", proxyId), logger.F("error", err.Error()))
 		return nil, fmt.Errorf("读取 IPPure 响应失败: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		log.Error("IPPure HTTP 状态异常", logger.F("proxy_id", proxyId), logger.F("status", resp.StatusCode), logger.F("body", bodySnippet(body, 180)))
+		log.Warn("IPPure 补充 HTTP 状态异常，不影响节点健康", logger.F("proxy_id", proxyId), logger.F("status", resp.StatusCode), logger.F("body", bodySnippet(body, 180)))
 		return nil, fmt.Errorf("IPPure HTTP %d: %s", resp.StatusCode, bodySnippet(body, 180))
 	}
 
 	var result map[string]interface{}
 	if err := json.Unmarshal(body, &result); err != nil {
-		log.Error("IPPure JSON 解析失败", logger.F("proxy_id", proxyId), logger.F("error", err.Error()))
+		log.Warn("IPPure 补充 JSON 解析失败，不影响节点健康", logger.F("proxy_id", proxyId), logger.F("error", err.Error()))
 		return nil, fmt.Errorf("IPPure JSON 解析失败: %w", err)
 	}
 	log.Info("IPPure 检测完成", logger.F("proxy_id", proxyId), logger.F("status", resp.StatusCode))
@@ -294,6 +365,13 @@ func FetchIPPureRiskInfoWithClash(
 // FetchIPPureRiskInfoWithUpstream checks the final exit of an already-established
 // complete chain rather than the front proxy alone.
 func FetchIPPureRiskInfoWithUpstream(proxyID, upstream string, timeout time.Duration) (map[string]interface{}, error) {
+	return FetchIPPureRiskInfoWithUpstreamContext(context.Background(), proxyID, upstream, timeout)
+}
+
+func FetchIPPureRiskInfoWithUpstreamContext(ctx context.Context, proxyID, upstream string, timeout time.Duration) (map[string]interface{}, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if timeout <= 0 {
 		timeout = 20 * time.Second
 	}
@@ -302,7 +380,7 @@ func FetchIPPureRiskInfoWithUpstream(proxyID, upstream string, timeout time.Dura
 		return nil, err
 	}
 	defer client.CloseIdleConnections()
-	req, _ := http.NewRequest(http.MethodGet, defaultIPPureInfoURL, nil)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, defaultIPPureInfoURL, nil)
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "AntChrome/1.0")
 	resp, err := client.Do(req)

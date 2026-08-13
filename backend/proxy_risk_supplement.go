@@ -4,6 +4,7 @@ import (
 	"ant-chrome/backend/internal/config"
 	"ant-chrome/backend/internal/logger"
 	"ant-chrome/backend/internal/proxy"
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -73,6 +74,11 @@ func proxyRiskSupplementDue(raw, primaryIP string) bool {
 	health, ok := parseProxyIPHealth(raw)
 	if !ok || !strings.EqualFold(strings.TrimSpace(health.IP), strings.TrimSpace(primaryIP)) {
 		return true
+	}
+	if retryAt := strings.TrimSpace(mapString(health.RawData, "riskSupplementNextRetryAt")); retryAt != "" {
+		if parsed, err := time.Parse(time.RFC3339, retryAt); err == nil && time.Now().Before(parsed) {
+			return false
+		}
 	}
 	if !strings.EqualFold(mapString(health.RawData, "riskSupplementStatus"), "passed") {
 		return true
@@ -149,6 +155,13 @@ func (s *ProxyProbeService) riskSupplementStopped() bool {
 }
 
 func (s *ProxyProbeService) fetchRiskSupplement(job proxyRiskSupplementJob) (map[string]interface{}, error) {
+	ctx := s.probeCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	target, ok := findProbeTarget(job.ProxyID, job.Proxies)
 	if !ok {
 		return nil, fmt.Errorf("补充检测时未找到代理节点")
@@ -163,13 +176,15 @@ func (s *ProxyProbeService) fetchRiskSupplement(job proxyRiskSupplementJob) (map
 			return nil, err
 		}
 		defer release()
-		return proxy.FetchProxyRiskSupplementWithUpstream(job.ProxyID, job.PrimaryIP, upstream, 20*time.Second)
+		return proxy.FetchProxyRiskSupplementWithUpstreamContext(ctx, job.ProxyID, job.PrimaryIP, upstream, 20*time.Second)
 	}
 	if proxyProbeNeedsBridge(job.ProxyID, job.Proxies) {
-		bridgeProbeMu.Lock()
-		defer bridgeProbeMu.Unlock()
+		if !acquireBridgeProbe(ctx) {
+			return nil, ctx.Err()
+		}
+		defer releaseBridgeProbe()
 	}
-	return proxy.FetchProxyRiskSupplementWithClash(job.ProxyID, job.PrimaryIP, job.Proxies, s.app.xrayMgr, s.app.singboxMgr, s.app.clashBridgeMgr)
+	return proxy.FetchProxyRiskSupplementWithClashContext(ctx, job.ProxyID, job.PrimaryIP, job.Proxies, s.app.xrayMgr, s.app.singboxMgr, s.app.clashBridgeMgr)
 }
 
 func (s *ProxyProbeService) persistRiskSupplement(job proxyRiskSupplementJob, data map[string]interface{}, supplementErr error) {
@@ -197,9 +212,23 @@ func (s *ProxyProbeService) persistRiskSupplement(job proxyRiskSupplementJob, da
 		health.RawData["riskSupplementStatus"] = "passed"
 		delete(health.RawData, "riskSupplementError")
 		health.RawData["riskSupplement"] = data
-		health.FraudScore = mapInt64(data, "fraudScore")
-		health.IsResidential = mapBool(data, "isResidential")
-		health.IsBroadcast = mapBool(data, "isBroadcast")
+		// 只有对应供应商真正返回兼容字段时才更新旧版顶层字段；不能用
+		// 其他来源的安全分数或连接类型不能冒充 IPPure 字段。
+		if _, exists := data["fraudScore"]; exists {
+			health.FraudScore = mapInt64(data, "fraudScore")
+		}
+		if _, exists := data["isResidential"]; exists {
+			health.IsResidential = mapBool(data, "isResidential")
+		}
+		if _, exists := data["isBroadcast"]; exists {
+			health.IsBroadcast = mapBool(data, "isBroadcast")
+		}
+		if riskSupplementHasFailedProviders(data) {
+			health.RawData["riskSupplementStatus"] = "partial"
+			health.RawData["riskSupplementNextRetryAt"] = time.Now().Add(10 * time.Minute).Format(time.RFC3339)
+		} else {
+			delete(health.RawData, "riskSupplementNextRetryAt")
+		}
 		health.Source = "trace-cloudflare+risk-aggregate"
 	}
 	health.UpdatedAt = now
@@ -209,4 +238,19 @@ func (s *ProxyProbeService) persistRiskSupplement(job proxyRiskSupplementJob, da
 	}
 	s.app.emitProxyIPHealthResultEvent("proxy:iphealth:result", health)
 	s.app.emitBrowserProxiesUpdated()
+}
+
+func riskSupplementHasFailedProviders(data map[string]interface{}) bool {
+	value, ok := data["failedProviders"]
+	if !ok {
+		return false
+	}
+	switch items := value.(type) {
+	case []string:
+		return len(items) > 0
+	case []interface{}:
+		return len(items) > 0
+	default:
+		return false
+	}
 }

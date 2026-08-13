@@ -56,15 +56,17 @@ func TestBuildClashBridgeConfigSingleTrojanNode(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected dns config to be preserved")
 	}
-	filter, ok := dns["fallback-filter"].(map[string]interface{})
-	if !ok || filter["geoip"] != false {
-		t.Fatalf("expected bridge DNS to disable per-node GeoIP downloads, got %#v", dns)
+	if dns["enhanced-mode"] != "redir-host" {
+		t.Fatalf("expected probe bridge DNS to use redir-host, got %#v", dns)
 	}
-	if _, exists := filter["geoip-code"]; exists {
-		t.Fatalf("expected bridge DNS to remove geoip-code, got %#v", filter)
+	if _, exists := dns["fallback"]; exists {
+		t.Fatalf("probe bridge must not inherit fallback DNS, got %#v", dns)
 	}
-	if _, exists := filter["geosite"]; exists {
-		t.Fatalf("expected bridge DNS to remove geosite fallback rules, got %#v", filter)
+	if _, exists := dns["fallback-filter"]; exists {
+		t.Fatalf("probe bridge must not inherit fallback-filter, got %#v", dns)
+	}
+	if _, exists := dns["fake-ip-range"]; exists {
+		t.Fatalf("probe bridge must not inherit fake-ip-range, got %#v", dns)
 	}
 	if _, exists := dns["listen"]; exists {
 		t.Fatalf("bridge DNS must not bind the imported fixed DNS listen port: %#v", dns["listen"])
@@ -80,6 +82,9 @@ func TestBuildClashBridgeConfigSanitizesImportedDNSPolicies(t *testing.T) {
     password: secret
 dns:
   enable: true
+  enhanced-mode: fake-ip
+  listen: 127.0.0.1:5335
+  fake-ip-range: 198.18.0.1/16
   nameserver:
     - 1.1.1.1
   fallback:
@@ -99,17 +104,17 @@ dns:
 		t.Fatalf("build imported Mihomo config failed: %v", err)
 	}
 	dns := cfg["dns"].(map[string]interface{})
-	filter := dns["fallback-filter"].(map[string]interface{})
-	if filter["geoip"] != false {
-		t.Fatalf("expected imported DNS GeoIP filter to be disabled: %#v", filter)
+	if dns["enhanced-mode"] != "redir-host" {
+		t.Fatalf("expected imported fake-ip mode to be disabled: %#v", dns)
 	}
-	policy := dns["nameserver-policy"].(map[string]interface{})
-	if len(policy) != 1 || policy["+.example.com"] != "1.1.1.1" {
-		t.Fatalf("expected only ordinary domain policy to remain: %#v", policy)
+	if _, exists := dns["nameserver-policy"]; exists {
+		t.Fatalf("expected imported DNS policies to be removed: %#v", dns)
 	}
-	fakeIPFilters := dns["fake-ip-filter"].([]interface{})
-	if len(fakeIPFilters) != 1 || fakeIPFilters[0] != "*.example.com" {
-		t.Fatalf("expected geodata-backed fake IP filters to be removed: %#v", fakeIPFilters)
+	if _, exists := dns["fake-ip-filter"]; exists {
+		t.Fatalf("expected imported fake-ip filters to be removed: %#v", dns)
+	}
+	if _, exists := dns["fallback"]; exists {
+		t.Fatalf("expected imported fallback DNS to be removed: %#v", dns)
 	}
 	if cfg["geo-auto-update"] != false {
 		t.Fatalf("expected bridge geodata auto update to be disabled")

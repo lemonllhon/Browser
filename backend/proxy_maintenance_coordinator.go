@@ -270,7 +270,8 @@ type proxyMaintenanceStats struct {
 	Chain            int
 	FrontUnavailable int
 	TargetFailed     int
-	DeletedManual    int
+	DeletedAuto      int
+	DeleteFailed     int
 	Quarantined      int
 	SourceSuccess    int
 	SourceFailed     int
@@ -363,6 +364,11 @@ func (c *ProxyMaintenanceCoordinator) runRound(scheduledAt time.Time) {
 	}
 
 	// E/F: calculate once after both complete phases, then delete/quarantine once.
+	//
+	// 自动删除与前端“删除确认失效节点”必须使用同一条判定：本轮结构化
+	// 检测已经确认目标失效就可以删除。前置不可用、配置错误、未检测和内置
+	// 代理不会进入这里。此前这里额外要求连续两轮失败，导致自动删除看起来
+	// 已开启但单轮确认失效的节点只能依靠用户手动点击删除。
 	if c.autoDeleteEnabled() {
 		latest := c.app.getLatestProxies()
 		for _, item := range latest {
@@ -380,7 +386,7 @@ func (c *ProxyMaintenanceCoordinator) runRound(scheduledAt time.Time) {
 				continue
 			}
 			meta := config.BrowserProxyProbeMeta{}
-			if json.Unmarshal([]byte(item.LastProbeMetaJSON), &meta) != nil || meta.Status != ProxyProbeTargetFailed || meta.ConsecutiveTargetFailures < 2 {
+			if !isConfirmedFailedProxy(item, &meta) {
 				continue
 			}
 			if strings.TrimSpace(item.SourceID) != "" && strings.HasPrefix(strings.ToLower(strings.TrimSpace(item.SourceURL)), "http") {
@@ -388,13 +394,25 @@ func (c *ProxyMaintenanceCoordinator) runRound(scheduledAt time.Time) {
 					SourceID: item.SourceID, NodeKey: browser.ProxyQuarantineNodeKey(item), ProxyName: item.ProxyName,
 					ConfigHash: browser.ProxyConfigHash(item.ProxyConfig), Reason: meta.Error,
 				}
-				if c.app.proxyQuarantineDAO.Upsert(quarantine) == nil {
+				if c.app.proxyQuarantineDAO != nil && c.app.proxyQuarantineDAO.Upsert(quarantine) == nil {
 					stats.Quarantined++
 				}
-			} else {
-				stats.DeletedManual++
 			}
-			_ = c.app.browserMgr.ProxyDAO.Delete(item.ProxyId)
+			if err := c.app.browserMgr.ProxyDAO.Delete(item.ProxyId); err != nil {
+				stats.DeleteFailed++
+				log.Error("自动删除确认失效节点失败", logger.F(
+					"proxy_id", item.ProxyId), logger.F("proxy_name", item.ProxyName), logger.F("error", err.Error()))
+				continue
+			}
+			stats.DeletedAuto++
+			log.Info("自动删除确认失效节点", logger.F(
+				"proxy_id", item.ProxyId), logger.F("proxy_name", item.ProxyName),
+				logger.F("status", meta.Status), logger.F("error", meta.Error))
+		}
+		if stats.DeletedAuto > 0 {
+			// 与手动保存代理列表保持一致：删除节点后立即清理实例对已删除
+			// 节点的绑定，避免实例继续引用已不存在的代理。
+			c.app.reconcileProfileProxyBindings()
 		}
 	}
 	if !c.maintenanceEnabled() {
@@ -482,11 +500,16 @@ func (c *ProxyMaintenanceCoordinator) runProbePhase(proxies []config.BrowserProx
 				}
 			}()
 		}
+	dispatch:
 		for _, item := range batch {
 			if !c.maintenanceEnabled() {
 				break
 			}
-			jobs <- item
+			select {
+			case <-c.stopCh:
+				break dispatch
+			case jobs <- item:
+			}
 		}
 		close(jobs)
 		wg.Wait()
@@ -585,6 +608,21 @@ func shouldSkipProxyMaintenance(item BrowserProxy) bool {
 	return id == "__direct__" || id == "__local__" || isDirectBrowserProxy(item)
 }
 
+// isConfirmedFailedProxy is the backend counterpart of the frontend cleanup
+// list. Keep the automatic and manual cleanup semantics identical: only a
+// persisted structured target_failed result is deletable. A missing or stale
+// result is deliberately retained so a node cannot be removed merely because
+// a batch was cancelled or its health front was unavailable.
+func isConfirmedFailedProxy(item BrowserProxy, meta *config.BrowserProxyProbeMeta) bool {
+	if meta == nil || shouldSkipProxyMaintenance(item) {
+		return false
+	}
+	if err := json.Unmarshal([]byte(item.LastProbeMetaJSON), meta); err != nil {
+		return false
+	}
+	return meta.Status == ProxyProbeTargetFailed
+}
+
 func uniqueStrings(values []string) []string {
 	seen := make(map[string]struct{})
 	result := make([]string, 0, len(values))
@@ -607,7 +645,8 @@ func (c *ProxyMaintenanceCoordinator) logRoundComplete(log *logger.Logger, runID
 		logger.F("maintenance_run_id", runID), logger.F("existing_proxy_count", stats.Existing),
 		logger.F("direct_probe_count", stats.Direct), logger.F("chain_probe_count", stats.Chain),
 		logger.F("front_unavailable_count", stats.FrontUnavailable), logger.F("target_failed_count", stats.TargetFailed),
-		logger.F("deleted_manual_count", stats.DeletedManual), logger.F("quarantined_source_count", stats.Quarantined),
+		logger.F("deleted_auto_count", stats.DeletedAuto), logger.F("delete_failed_count", stats.DeleteFailed),
+		logger.F("quarantined_source_count", stats.Quarantined),
 		logger.F("source_refresh_success_count", stats.SourceSuccess), logger.F("source_refresh_failed_count", stats.SourceFailed),
 		logger.F("delta_probe_count", stats.Delta), logger.F("cancelled_by_switch", stats.Cancelled),
 		logger.F("completed_at", time.Now().Format(time.RFC3339)), logger.F("duration_ms", time.Since(startedAt).Milliseconds()))

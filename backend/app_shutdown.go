@@ -27,23 +27,27 @@ func (a *App) stopRuntimeServices() {
 	a.stopServicesOnce.Do(func() {
 		log := logger.New("App")
 
-		// Close bridge admission before stopping any worker. Otherwise a probe
-		// that is between EnsureBridge and process registration can create one
-		// last mihomo/xray/sing-box after the managers have already been swept.
-		a.beginProxyRuntimeShutdown()
-
 		if a.rpaScheduler != nil {
 			a.rpaScheduler.Stop()
 			a.rpaScheduler = nil
+		}
+		// Cancel every in-flight probe before waiting for the maintenance
+		// coordinator. Closing mihomo first leaves a retrying health probe alive;
+		// its next attempt then reports "manager is shutting down" and can race
+		// with process cleanup. Probe cancellation is context-aware and drains the
+		// current workers before the coordinator and kernel managers are closed.
+		if a.proxyProbeService != nil {
+			a.proxyProbeService.Stop()
+			a.proxyProbeService = nil
 		}
 		if a.proxyMaintenanceCoordinator != nil {
 			a.proxyMaintenanceCoordinator.Stop()
 			a.proxyMaintenanceCoordinator = nil
 		}
-		if a.proxyProbeService != nil {
-			a.proxyProbeService.Stop()
-			a.proxyProbeService = nil
-		}
+		// Close bridge admission only after probes have stopped. This is also
+		// idempotent and protects non-probe runtime callers during the remainder
+		// of shutdown.
+		a.beginProxyRuntimeShutdown()
 
 		a.stopAllBrowserProcessesForExit(log)
 		a.clearProfileSwitchBridges()

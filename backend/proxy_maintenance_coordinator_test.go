@@ -2,6 +2,7 @@ package backend
 
 import (
 	"ant-chrome/backend/internal/browser"
+	"ant-chrome/backend/internal/config"
 	"sync"
 	"testing"
 	"time"
@@ -177,6 +178,33 @@ func TestProxyMaintenanceSkipsRuntimeBuiltinProxies(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			if got := shouldSkipProxyMaintenance(test.item); got != test.skip {
 				t.Fatalf("shouldSkipProxyMaintenance() = %v, want %v", got, test.skip)
+			}
+		})
+	}
+}
+
+func TestConfirmedFailedProxyMatchesManualCleanupWithoutTwoRoundDelay(t *testing.T) {
+	item := BrowserProxy{
+		ProxyId:           "proxy-failed",
+		ProxyConfig:       "socks5://127.0.0.1:1080",
+		LastProbeMetaJSON: `{"status":"target_failed","consecutiveTargetFailures":1}`,
+	}
+	meta := config.BrowserProxyProbeMeta{}
+	if !isConfirmedFailedProxy(item, &meta) {
+		t.Fatal("单轮结构化检测确认 target_failed 后，自动删除应与手动清理一样允许删除")
+	}
+
+	for _, test := range []struct {
+		name string
+		item BrowserProxy
+	}{
+		{name: "front unavailable", item: BrowserProxy{ProxyId: "proxy-front", ProxyConfig: "socks5://127.0.0.1:1080", LastProbeMetaJSON: `{"status":"front_unavailable"}`}},
+		{name: "builtin direct", item: BrowserProxy{ProxyId: "__direct__", ProxyConfig: "direct://", LastProbeMetaJSON: `{"status":"target_failed"}`}},
+		{name: "malformed", item: BrowserProxy{ProxyId: "proxy-malformed", ProxyConfig: "socks5://127.0.0.1:1080", LastProbeMetaJSON: "{"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if isConfirmedFailedProxy(test.item, &config.BrowserProxyProbeMeta{}) {
+				t.Fatalf("%s 不应进入自动删除", test.name)
 			}
 		})
 	}

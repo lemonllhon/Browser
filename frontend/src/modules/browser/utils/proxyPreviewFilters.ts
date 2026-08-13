@@ -1,4 +1,5 @@
 import type { ProxyIPHealthResult } from '../types'
+import { proxyHealthHasIPPureRisk } from './proxyDisplay'
 
 export type PreviewLatencyFilter = 'all' | 'untested' | 'testing' | 'ok' | 'fast' | 'slow' | 'timeout' | 'unsupported'
 export type PreviewHealthFilter = 'all' | 'untested' | 'ok' | 'failed' | 'highRisk' | 'residential' | 'datacenter'
@@ -150,9 +151,9 @@ export function previewHealthMatchesFilter(result: ProxyIPHealthResult | undefin
   if (filter === 'untested') return !checking && !result
   if (filter === 'ok') return !!result?.ok
   if (filter === 'failed') return !!result && !result.ok
-  if (filter === 'highRisk') return !!result?.ok && (result.fraudScore >= 70 || result.isBroadcast)
-  if (filter === 'residential') return !!result?.ok && result.isResidential
-  if (filter === 'datacenter') return !!result?.ok && !result.isResidential
+  if (filter === 'highRisk') return !!result?.ok && proxyHealthHasIPPureRisk(result) && (result.fraudScore >= 70 || result.isBroadcast)
+  if (filter === 'residential') return !!result?.ok && proxyHealthHasIPPureRisk(result) && result.isResidential
+  if (filter === 'datacenter') return !!result?.ok && proxyHealthHasIPPureRisk(result) && !result.isResidential
   return true
 }
 

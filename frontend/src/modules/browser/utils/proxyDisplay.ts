@@ -1,4 +1,5 @@
 import yaml from 'js-yaml'
+import { isProtoJSONObject } from '../../../shared/ipc/json'
 import type { BrowserProxy, ProxyIPHealthResult } from '../types'
 import type { ClashProxy } from './clashProxyImport'
 import type { ImportCandidate } from './directProxyImport'
@@ -39,8 +40,38 @@ export function proxyHealthLocationLabel(result: ProxyIPHealthResult | null | un
 }
 
 export function proxyHealthIPTypeLabel(result: ProxyIPHealthResult): string {
-  if (result.isBroadcast) return '广播'
-  return result.isResidential ? '住宅' : '机房'
+	if (!proxyHealthHasIPPureRisk(result)) return '待补充'
+	if (result.isBroadcast) return '广播'
+	return result.isResidential ? '住宅' : '机房'
+}
+
+export function proxyHealthHasIPPureRisk(result: ProxyIPHealthResult): boolean {
+	const supplement = result.rawData?.riskSupplement
+	if (isProtoJSONObject(supplement)) {
+		const providers = supplement.providers
+		if (isProtoJSONObject(providers)) {
+			const ippure = providers.ippure
+			return isProtoJSONObject(ippure) && ippure.status === 'passed'
+		}
+	}
+	return result.source.toLowerCase().includes('ippure')
+}
+
+export function proxyHealthRiskScoreLabel(result: ProxyIPHealthResult): string {
+	if (!proxyHealthHasIPPureRisk(result)) return '未统一'
+	return String(result.fraudScore)
+}
+
+export function proxyHealthRiskStatusLabel(result: ProxyIPHealthResult): string {
+	const supplement = result.rawData?.riskSupplement
+	if (!isProtoJSONObject(supplement) || !isProtoJSONObject(supplement.summary)) {
+		return proxyHealthHasIPPureRisk(result) ? 'IPPure' : '待补充'
+	}
+	const summary = supplement.summary
+	if (summary.typeStatus === 'disputed') return '类型分歧'
+	if (summary.riskScoreStatus === 'provider_specific') return '评分各源独立'
+	if (summary.riskScoreStatus === 'not_comparable') return '评分未统一'
+	return proxyHealthHasIPPureRisk(result) ? 'IPPure' : '待补充'
 }
 
 export function proxyHealthCountryCode(result: ProxyIPHealthResult): string {

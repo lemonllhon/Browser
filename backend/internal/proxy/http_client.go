@@ -167,10 +167,14 @@ func newProxyHTTPTransport(timeout time.Duration) *http.Transport {
 		TLSHandshakeTimeout:   tlsTimeout,
 		ResponseHeaderTimeout: timeout,
 		ExpectContinueTimeout: time.Second,
-		IdleConnTimeout:       30 * time.Second,
-		MaxIdleConns:          32,
-		MaxIdleConnsPerHost:   8,
-		ForceAttemptHTTP2:     true,
+		// Proxy health and supplement calls are one-shot observations. Reusing
+		// a connection that a node or its local bridge half-closed can turn the
+		// next independent endpoint into a local EOF/wsarecv. Match the probe
+		// pressure contract: every request gets a fresh TCP/TLS connection.
+		DisableKeepAlives:   true,
+		MaxIdleConns:        0,
+		MaxIdleConnsPerHost: 0,
+		ForceAttemptHTTP2:   false,
 	}
 }
 

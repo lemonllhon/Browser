@@ -4,11 +4,12 @@ import { browserProxyBatchCheckIPHealth, browserProxyBatchTestSpeed, browserProx
 import type { ProxyIPHealthResult } from '../types'
 import { readIPHealthCache, readLatencyCache, toLatencyValue, writeIPHealthCache, writeLatencyCache } from '../utils/proxyProbeCache'
 import type { ProxyDisplayInfo } from '../utils/proxyDisplay'
+import { proxyHealthHasIPPureRisk } from '../utils/proxyDisplay'
 
 const PROBE_CHUNK_SIZE = 25
 const SPEED_PROBE_CONCURRENCY = 5
 const IP_HEALTH_PROBE_CONCURRENCY = 5
-const RISK_SUPPLEMENT_KEYS = ['riskSupplement', 'riskSupplementStatus', 'riskSupplementCheckedAt', 'riskSupplementError'] as const
+const RISK_SUPPLEMENT_KEYS = ['riskSupplement', 'riskSupplementStatus', 'riskSupplementCheckedAt', 'riskSupplementNextRetryAt', 'riskSupplementError'] as const
 
 function mergeIPHealthResult(current: ProxyIPHealthResult | undefined, incoming: ProxyIPHealthResult): ProxyIPHealthResult {
   if (!current || !current.ok || !incoming.ok || !current.ip || current.ip.toLowerCase() !== incoming.ip.toLowerCase()) {
@@ -23,7 +24,7 @@ function mergeIPHealthResult(current: ProxyIPHealthResult | undefined, incoming:
     const value = current.rawData?.[key]
     if (value !== undefined) rawData[key] = value
   })
-  const enriched = current.source.toLowerCase().includes('ippure')
+  const enriched = proxyHealthHasIPPureRisk(current)
   return {
     ...incoming,
     source: enriched ? current.source : incoming.source,

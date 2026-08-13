@@ -4,11 +4,13 @@ import (
 	"ant-chrome/backend/internal/config"
 	"ant-chrome/backend/internal/logger"
 	"ant-chrome/backend/internal/proxy"
+	"context"
 	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -52,6 +54,11 @@ type proxyFrontCandidate struct {
 type ProxyProbeService struct {
 	app          *App
 	chainSlots   chan struct{}
+	probeCtx     context.Context
+	probeCancel  context.CancelFunc
+	probeGate    sync.RWMutex
+	probeStopped atomic.Bool
+	probeWG      sync.WaitGroup
 	mu           sync.Mutex
 	activeChain  map[string]int
 	frontPenalty map[string]int64
@@ -64,8 +71,9 @@ type ProxyProbeService struct {
 }
 
 func NewProxyProbeService(app *App) *ProxyProbeService {
+	probeCtx, probeCancel := context.WithCancel(context.Background())
 	service := &ProxyProbeService{
-		app: app, chainSlots: make(chan struct{}, 2),
+		app: app, chainSlots: make(chan struct{}, 2), probeCtx: probeCtx, probeCancel: probeCancel,
 		activeChain: make(map[string]int), frontPenalty: make(map[string]int64),
 	}
 	if app != nil {
@@ -82,10 +90,17 @@ func NewProxyProbeService(app *App) *ProxyProbeService {
 }
 
 func (s *ProxyProbeService) Stop() {
-	if s == nil || s.riskStop == nil {
+	if s == nil {
 		return
 	}
-	s.riskStopOnce.Do(func() { close(s.riskStop) })
+	s.probeGate.Lock()
+	if !s.probeStopped.Swap(true) && s.probeCancel != nil {
+		s.probeCancel()
+	}
+	s.probeGate.Unlock()
+	if s.riskStop != nil {
+		s.riskStopOnce.Do(func() { close(s.riskStop) })
+	}
 	if s.riskDone != nil {
 		select {
 		case <-s.riskDone:
@@ -93,6 +108,46 @@ func (s *ProxyProbeService) Stop() {
 			logger.New("ProxyRisk").Warn("退出时等待风险补充任务停止超时，继续关闭应用")
 		}
 	}
+	done := make(chan struct{})
+	go func() {
+		s.probeWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(4 * time.Second):
+		logger.New("ProxyProbe").Warn("退出时等待代理探测停止超时，继续关闭内核管理器")
+	}
+}
+
+func (s *ProxyProbeService) beginProbe() (context.Context, bool) {
+	if s == nil {
+		return nil, false
+	}
+	s.probeGate.RLock()
+	defer s.probeGate.RUnlock()
+	if s.probeStopped.Load() {
+		return nil, false
+	}
+	s.probeWG.Add(1)
+	if s.probeCtx == nil {
+		return context.Background(), true
+	}
+	return s.probeCtx, true
+}
+
+func (s *ProxyProbeService) stoppedResult(proxyID string, kind ProxyProbeKind) ProxyProbeExecutionResult {
+	return ProxyProbeExecutionResult{
+		ProxyID: proxyID,
+		Meta: config.BrowserProxyProbeMeta{
+			Status: ProxyProbeUntested, ProbeKind: string(kind), ProbeMode: "shutdown",
+			FailureStage: "application_shutdown", UpdatedAt: time.Now().Format(time.RFC3339),
+		},
+	}
+}
+
+func (s *ProxyProbeService) isStopped() bool {
+	return s == nil || s.probeStopped.Load()
 }
 
 func defaultProxyProbePolicy(mode string) config.BrowserProxyProbePolicy {
@@ -188,6 +243,12 @@ func findProbeTarget(id string, proxies []config.BrowserProxy) (config.BrowserPr
 }
 
 func (s *ProxyProbeService) probe(targetProxyID string, kind ProxyProbeKind, override *config.BrowserProxyProbePolicy, options proxyProbeOptions) ProxyProbeExecutionResult {
+	ctx, admitted := s.beginProbe()
+	if !admitted {
+		return s.stoppedResult(targetProxyID, kind)
+	}
+	defer s.probeWG.Done()
+
 	target, ok := findProbeTarget(targetProxyID, options.Proxies)
 	if !ok || strings.TrimSpace(target.ProxyConfig) == "" {
 		result := s.configError(targetProxyID, kind, "resolve_policy", "未找到代理配置")
@@ -225,11 +286,14 @@ func (s *ProxyProbeService) probe(targetProxyID string, kind ProxyProbeKind, ove
 	)
 	var result ProxyProbeExecutionResult
 	if policy.Mode == "chain" {
-		result = s.probeChain(target, kind, policy, options.Proxies, runID, options.Trigger)
+		result = s.probeChain(ctx, target, kind, policy, options.Proxies, runID, options.Trigger)
 	} else if policy.Mode == "direct" {
-		result = s.probeDirect(target, kind, options.Proxies, runID, options.Trigger)
+		result = s.probeDirect(ctx, target, kind, options.Proxies, runID, options.Trigger)
 	} else {
 		result = s.configError(target.ProxyId, kind, "resolve_policy", "检测策略无法解析")
+	}
+	if ctx.Err() != nil || s.isStopped() {
+		return s.stoppedResult(target.ProxyId, kind)
 	}
 	s.persistResult(target, kind, result, options)
 	if kind == ProxyProbeIPHealth && result.OK && options.Persist {
@@ -252,11 +316,11 @@ func (s *ProxyProbeService) probe(targetProxyID string, kind ProxyProbeKind, ove
 	return result
 }
 
-func (s *ProxyProbeService) probeDirect(target config.BrowserProxy, kind ProxyProbeKind, proxies []config.BrowserProxy, runID, trigger string) ProxyProbeExecutionResult {
+func (s *ProxyProbeService) probeDirect(ctx context.Context, target config.BrowserProxy, kind ProxyProbeKind, proxies []config.BrowserProxy, runID, trigger string) ProxyProbeExecutionResult {
 	trace := proxyProbeTrace{RunID: runID, Trigger: trigger, Mode: "direct", Index: 1, Total: 1}
 	meta := config.BrowserProxyProbeMeta{ProbeKind: string(kind), ProbeMode: "direct", UpdatedAt: time.Now().Format(time.RFC3339)}
 	if kind == ProxyProbeLatency {
-		r := runProxySpeedProbeWithRetryTrace(target.ProxyId, proxies, s.app.xrayMgr, s.app.singboxMgr, s.app.clashBridgeMgr, trace)
+		r := runProxySpeedProbeWithRetryTraceContext(ctx, target.ProxyId, proxies, s.app.xrayMgr, s.app.singboxMgr, s.app.clashBridgeMgr, trace)
 		meta.LatencyMs = r.LatencyMs
 		if r.Ok {
 			meta.Status = ProxyProbePassed
@@ -266,7 +330,7 @@ func (s *ProxyProbeService) probeDirect(target config.BrowserProxy, kind ProxyPr
 		meta.Error = r.Error
 		return ProxyProbeExecutionResult{ProxyID: target.ProxyId, Latency: r.LatencyMs, Error: r.Error, Meta: meta}
 	}
-	data, err := runProxyIPHealthProbeWithRetryTrace(target.ProxyId, proxies, s.app.xrayMgr, s.app.singboxMgr, s.app.clashBridgeMgr, trace)
+	data, err := runProxyIPHealthProbeWithRetryTraceContext(ctx, target.ProxyId, proxies, s.app.xrayMgr, s.app.singboxMgr, s.app.clashBridgeMgr, trace)
 	if err == nil {
 		meta.Status = ProxyProbePassed
 		return ProxyProbeExecutionResult{ProxyID: target.ProxyId, OK: true, Data: data, Meta: meta}
@@ -289,12 +353,12 @@ func classifyDirectProbeFailure(errorText, requestStage string) (string, string)
 	return ProxyProbeTargetFailed, requestStage
 }
 
-func (s *ProxyProbeService) probeChain(target config.BrowserProxy, kind ProxyProbeKind, policy config.BrowserProxyProbePolicy, proxies []config.BrowserProxy, runID, trigger string) ProxyProbeExecutionResult {
+func (s *ProxyProbeService) probeChain(ctx context.Context, target config.BrowserProxy, kind ProxyProbeKind, policy config.BrowserProxyProbePolicy, proxies []config.BrowserProxy, runID, trigger string) ProxyProbeExecutionResult {
 	meta := config.BrowserProxyProbeMeta{
 		ProbeKind: string(kind), ProbeMode: "chain", PreferredFrontProxyIds: append([]string{}, policy.FrontProxyIds...),
 		UpdatedAt: time.Now().Format(time.RFC3339),
 	}
-	candidates, incompatible := s.selectFrontCandidates(target, policy, proxies)
+	candidates, incompatible := s.selectFrontCandidatesContext(ctx, target, policy, proxies)
 	if len(candidates) == 0 {
 		meta.Status = ProxyProbeFrontUnavailable
 		meta.FailureStage = "select_front"
@@ -310,11 +374,14 @@ func (s *ProxyProbeService) probeChain(target config.BrowserProxy, kind ProxyPro
 	endpointFailures := 0
 	lastError := ""
 	for index, candidate := range candidates {
+		if ctx.Err() != nil {
+			return s.stoppedResult(target.ProxyId, kind)
+		}
 		if index >= 2 && endpointFailures >= 2 {
 			break
 		}
 		meta.AttemptedFrontProxyIds = append(meta.AttemptedFrontProxyIds, candidate.Proxy.ProxyId)
-		result, stage, err := s.executeChainAttempt(target, candidate.Proxy, kind, proxies)
+		result, stage, err := s.executeChainAttempt(ctx, target, candidate.Proxy, kind, proxies)
 		if err == nil {
 			meta.Status = ProxyProbePassed
 			meta.FrontSelection = candidate.Selection
@@ -348,9 +415,11 @@ func (s *ProxyProbeService) probeChain(target config.BrowserProxy, kind ProxyPro
 	if endpointFailures > 0 {
 		// One compatible front is retried once before declaring a target failure.
 		if len(candidates) == 1 && endpointFailures == 1 {
-			time.Sleep(400 * time.Millisecond)
+			if !waitForProbeContext(ctx, 400*time.Millisecond) {
+				return s.stoppedResult(target.ProxyId, kind)
+			}
 			meta.AttemptedFrontProxyIds = append(meta.AttemptedFrontProxyIds, candidates[0].Proxy.ProxyId)
-			result, stage, err := s.executeChainAttempt(target, candidates[0].Proxy, kind, proxies)
+			result, stage, err := s.executeChainAttempt(ctx, target, candidates[0].Proxy, kind, proxies)
 			if err == nil {
 				meta.Status = ProxyProbePassed
 				meta.FrontSelection = candidates[0].Selection
@@ -376,8 +445,12 @@ func (s *ProxyProbeService) probeChain(target config.BrowserProxy, kind ProxyPro
 	return ProxyProbeExecutionResult{ProxyID: target.ProxyId, Error: meta.Error, Meta: meta}
 }
 
-func (s *ProxyProbeService) executeChainAttempt(target, front config.BrowserProxy, kind ProxyProbeKind, proxies []config.BrowserProxy) (ProxyProbeExecutionResult, string, error) {
-	s.chainSlots <- struct{}{}
+func (s *ProxyProbeService) executeChainAttempt(ctx context.Context, target, front config.BrowserProxy, kind ProxyProbeKind, proxies []config.BrowserProxy) (ProxyProbeExecutionResult, string, error) {
+	select {
+	case s.chainSlots <- struct{}{}:
+	case <-ctx.Done():
+		return ProxyProbeExecutionResult{}, "shutdown", ctx.Err()
+	}
 	s.markActive(front.ProxyId, 1)
 	upstream, release, err := s.app.proxyChainService.ResolveChainedProxyUpstreamWithProxies(target, front, proxies)
 	s.markActive(front.ProxyId, -1)
@@ -389,16 +462,24 @@ func (s *ProxyProbeService) executeChainAttempt(target, front config.BrowserProx
 		}
 		return ProxyProbeExecutionResult{}, stage, err
 	}
+	if ctx.Err() != nil {
+		release()
+		return ProxyProbeExecutionResult{}, "shutdown", ctx.Err()
+	}
 	defer release()
 	if kind == ProxyProbeLatency {
-		r := proxy.DelayTestWithUpstream(target.ProxyId, upstream, 10*time.Second)
+		r := proxy.DelayTestWithUpstreamContext(ctx, target.ProxyId, upstream, 10*time.Second)
 		if !r.Ok {
 			return ProxyProbeExecutionResult{ProxyID: target.ProxyId, Latency: r.LatencyMs}, "latency_request", fmt.Errorf("%s", r.Error)
 		}
 		return ProxyProbeExecutionResult{ProxyID: target.ProxyId, OK: true, Latency: r.LatencyMs}, "", nil
 	}
-	ipHealthProbeSlots <- struct{}{}
-	data, healthErr := proxy.FetchProxyHealthInfoWithUpstream(target.ProxyId, upstream, 20*time.Second)
+	select {
+	case ipHealthProbeSlots <- struct{}{}:
+	case <-ctx.Done():
+		return ProxyProbeExecutionResult{}, "shutdown", ctx.Err()
+	}
+	data, healthErr := proxy.FetchProxyHealthInfoWithUpstreamContext(ctx, target.ProxyId, upstream, 20*time.Second)
 	<-ipHealthProbeSlots
 	if healthErr != nil {
 		return ProxyProbeExecutionResult{ProxyID: target.ProxyId}, "ip_health_request", healthErr
@@ -422,6 +503,10 @@ func isProbeConfigurationError(errorText string) bool {
 }
 
 func (s *ProxyProbeService) selectFrontCandidates(target config.BrowserProxy, policy config.BrowserProxyProbePolicy, proxies []config.BrowserProxy) ([]proxyFrontCandidate, bool) {
+	return s.selectFrontCandidatesContext(context.Background(), target, policy, proxies)
+}
+
+func (s *ProxyProbeService) selectFrontCandidatesContext(ctx context.Context, target config.BrowserProxy, policy config.BrowserProxyProbePolicy, proxies []config.BrowserProxy) ([]proxyFrontCandidate, bool) {
 	explicitOrder := make(map[string]int)
 	for i, id := range policy.FrontProxyIds {
 		explicitOrder[strings.ToLower(strings.TrimSpace(id))] = i
@@ -431,6 +516,9 @@ func (s *ProxyProbeService) selectFrontCandidates(target config.BrowserProxy, po
 	candidates := make([]proxyFrontCandidate, 0)
 	incompatible := false
 	for _, item := range proxies {
+		if ctx.Err() != nil {
+			return nil, false
+		}
 		id := strings.TrimSpace(item.ProxyId)
 		if id == "" || strings.EqualFold(id, target.ProxyId) || isDirectBrowserProxy(item) || !item.AllowAutoProbeFront {
 			continue
@@ -454,7 +542,7 @@ func (s *ProxyProbeService) selectFrontCandidates(target config.BrowserProxy, po
 				continue
 			}
 			trace := proxyProbeTrace{RunID: newProxyProbeRunID("front-preflight"), Trigger: "front-selection", Mode: "direct-preflight", Index: 1, Total: 1}
-			checked := runProxySpeedProbeWithRetryTrace(item.ProxyId, proxies, s.app.xrayMgr, s.app.singboxMgr, s.app.clashBridgeMgr, trace)
+			checked := runProxySpeedProbeWithRetryTraceContext(ctx, item.ProxyId, proxies, s.app.xrayMgr, s.app.singboxMgr, s.app.clashBridgeMgr, trace)
 			if !checked.Ok {
 				continue
 			}
@@ -480,6 +568,20 @@ func (s *ProxyProbeService) selectFrontCandidates(target config.BrowserProxy, po
 		return strings.ToLower(candidates[i].Proxy.ProxyId) < strings.ToLower(candidates[j].Proxy.ProxyId)
 	})
 	return candidates, incompatible && len(candidates) == 0
+}
+
+func waitForProbeContext(ctx context.Context, delay time.Duration) bool {
+	if delay <= 0 {
+		return ctx.Err() == nil
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
 }
 
 func proxyFrontRecentlyHealthy(item config.BrowserProxy) bool {

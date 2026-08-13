@@ -40,7 +40,7 @@ import { buildManualSourceURL, collectURLImportSources, defaultImportSourceName,
 import type { URLImportSourceMeta } from '../utils/proxySourceMeta'
 import { buildExactSourceRefreshFilter, buildSourceRefreshFilterSnapshot, normalizePreviewSearchText, previewHealthMatchesFilter, previewLatencyMatchesFilter, sourceRefreshFilterLabel } from '../utils/proxyPreviewFilters'
 import type { PreviewHealthFilter, PreviewLatencyFilter } from '../utils/proxyPreviewFilters'
-import { BUILTIN_PROXY_IDS, buildImportPreview, ensureBuiltinProxies, isBuiltinProxy, proxyHealthCountryCode, proxyHealthIPTypeLabel, toDisplayList } from '../utils/proxyDisplay'
+import { BUILTIN_PROXY_IDS, buildImportPreview, ensureBuiltinProxies, isBuiltinProxy, proxyHealthCountryCode, proxyHealthIPTypeLabel, proxyHealthRiskScoreLabel, proxyHealthRiskStatusLabel, toDisplayList } from '../utils/proxyDisplay'
 import type { ProxyDisplayInfo } from '../utils/proxyDisplay'
 import { buildImportCandidatesFromClash, createExistingProxyIDPicker, nextProxyID, renameSourceProxyName } from '../utils/proxySourceRefresh'
 import { DEFAULT_PROXY_REFRESH_INTERVAL_M, MAX_PROXY_REFRESH_INTERVAL_M, MIN_PROXY_REFRESH_INTERVAL_M, normalizeRefreshIntervalM } from '../utils/proxyRefreshConfig'
@@ -1075,7 +1075,7 @@ export function ProxyPoolPage() {
 
     const ipType = proxyHealthIPTypeLabel(result)
     const countryCode = proxyHealthCountryCode(result) || '-'
-    const compactHealth = `${ipType} · ${result.fraudScore} · ${countryCode}`
+    const compactHealth = `${ipType} · ${proxyHealthRiskScoreLabel(result)} · ${countryCode} · ${proxyHealthRiskStatusLabel(result)}`
     return (
       <div className={IP_HEALTH_CELL_CLASS}>
         <div className={IP_HEALTH_INFO_CLASS}>
@@ -1129,7 +1129,7 @@ export function ProxyPoolPage() {
 
     const ipType = proxyHealthIPTypeLabel(result)
     const countryCode = proxyHealthCountryCode(result) || '-'
-    const compactHealth = `${ipType} · ${result.fraudScore} · ${countryCode}`
+    const compactHealth = `${ipType} · ${proxyHealthRiskScoreLabel(result)} · ${countryCode} · ${proxyHealthRiskStatusLabel(result)}`
     return (
       <div className={IP_HEALTH_CELL_CLASS}>
         <div className={IP_HEALTH_INFO_CLASS}>

@@ -4,9 +4,9 @@ import (
 	"ant-chrome/backend/internal/config"
 	"ant-chrome/backend/internal/logger"
 	"ant-chrome/backend/internal/proxy"
+	"context"
 	"fmt"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -16,7 +16,7 @@ import (
 // starting several Xray/mihomo/sing-box bridge requests together can exhaust
 // local ports/process resources and makes otherwise healthy nodes fail only in
 // batch mode. Plain HTTP/SOCKS5 probes remain concurrent.
-var bridgeProbeMu sync.Mutex
+var bridgeProbeMu = make(chan struct{}, 1)
 
 // 自有 Cloudflare Worker 不执行上游子请求，可按批量 worker 上限并发；
 // 桥接型协议仍由 bridgeProbeMu 串行保护本地进程与端口资源。
@@ -104,11 +104,18 @@ func proxyProbeLogFields(trace proxyProbeTrace, proxyID string, proxies []config
 }
 
 func runProxySpeedProbeAttempt(proxyID string, proxies []config.BrowserProxy, xrayMgr *proxy.XrayManager, singboxMgr *proxy.SingBoxManager, clashMgr *proxy.ClashBridgeManager, trace proxyProbeTrace, attempt int) proxy.TestResult {
+	return runProxySpeedProbeAttemptContext(context.Background(), proxyID, proxies, xrayMgr, singboxMgr, clashMgr, trace, attempt)
+}
+
+func runProxySpeedProbeAttemptContext(ctx context.Context, proxyID string, proxies []config.BrowserProxy, xrayMgr *proxy.XrayManager, singboxMgr *proxy.SingBoxManager, clashMgr *proxy.ClashBridgeManager, trace proxyProbeTrace, attempt int) proxy.TestResult {
 	log := logger.New("ProxyProbe")
 	fields := proxyProbeLogFields(trace, proxyID, proxies, attempt)
 	log.Info("代理测延迟开始", fields...)
 	startedAt := time.Now()
-	result := runProxySpeedProbe(proxyID, proxies, xrayMgr, singboxMgr, clashMgr)
+	result := runProxySpeedProbeContext(ctx, proxyID, proxies, xrayMgr, singboxMgr, clashMgr)
+	if ctx.Err() != nil {
+		return result
+	}
 	fields = append(fields,
 		logger.F("ok", result.Ok),
 		logger.F("latency_ms", result.LatencyMs),
@@ -124,11 +131,18 @@ func runProxySpeedProbeAttempt(proxyID string, proxies []config.BrowserProxy, xr
 }
 
 func runProxyIPHealthProbeAttempt(proxyID string, proxies []config.BrowserProxy, xrayMgr *proxy.XrayManager, singboxMgr *proxy.SingBoxManager, clashMgr *proxy.ClashBridgeManager, trace proxyProbeTrace, attempt int) (map[string]interface{}, error) {
+	return runProxyIPHealthProbeAttemptContext(context.Background(), proxyID, proxies, xrayMgr, singboxMgr, clashMgr, trace, attempt)
+}
+
+func runProxyIPHealthProbeAttemptContext(ctx context.Context, proxyID string, proxies []config.BrowserProxy, xrayMgr *proxy.XrayManager, singboxMgr *proxy.SingBoxManager, clashMgr *proxy.ClashBridgeManager, trace proxyProbeTrace, attempt int) (map[string]interface{}, error) {
 	log := logger.New("ProxyProbe")
 	fields := proxyProbeLogFields(trace, proxyID, proxies, attempt)
 	log.Info("代理 IP 健康检测开始", fields...)
 	startedAt := time.Now()
-	data, err := runProxyIPHealthProbe(proxyID, proxies, xrayMgr, singboxMgr, clashMgr)
+	data, err := runProxyIPHealthProbeContext(ctx, proxyID, proxies, xrayMgr, singboxMgr, clashMgr)
+	if ctx.Err() != nil {
+		return data, ctx.Err()
+	}
 	errorText := ""
 	if err != nil {
 		errorText = err.Error()
@@ -163,21 +177,50 @@ func proxyProbeNeedsBridge(proxyID string, proxies []config.BrowserProxy) bool {
 }
 
 func runProxySpeedProbe(proxyID string, proxies []config.BrowserProxy, xrayMgr *proxy.XrayManager, singboxMgr *proxy.SingBoxManager, clashMgr *proxy.ClashBridgeManager) proxy.TestResult {
+	return runProxySpeedProbeContext(context.Background(), proxyID, proxies, xrayMgr, singboxMgr, clashMgr)
+}
+
+func runProxySpeedProbeContext(ctx context.Context, proxyID string, proxies []config.BrowserProxy, xrayMgr *proxy.XrayManager, singboxMgr *proxy.SingBoxManager, clashMgr *proxy.ClashBridgeManager) proxy.TestResult {
 	if proxyProbeNeedsBridge(proxyID, proxies) {
-		bridgeProbeMu.Lock()
-		defer bridgeProbeMu.Unlock()
+		if !acquireBridgeProbe(ctx) {
+			return proxy.TestResult{ProxyId: proxyID, Error: "代理检测已因应用关闭而取消"}
+		}
+		defer releaseBridgeProbe()
 	}
-	return proxy.SpeedTestWithClash(proxyID, proxies, xrayMgr, singboxMgr, clashMgr, nil)
+	return proxy.SpeedTestWithClashContext(ctx, proxyID, proxies, xrayMgr, singboxMgr, clashMgr, nil)
 }
 
 func runProxyIPHealthProbe(proxyID string, proxies []config.BrowserProxy, xrayMgr *proxy.XrayManager, singboxMgr *proxy.SingBoxManager, clashMgr *proxy.ClashBridgeManager) (map[string]interface{}, error) {
-	ipHealthProbeSlots <- struct{}{}
+	return runProxyIPHealthProbeContext(context.Background(), proxyID, proxies, xrayMgr, singboxMgr, clashMgr)
+}
+
+func runProxyIPHealthProbeContext(ctx context.Context, proxyID string, proxies []config.BrowserProxy, xrayMgr *proxy.XrayManager, singboxMgr *proxy.SingBoxManager, clashMgr *proxy.ClashBridgeManager) (map[string]interface{}, error) {
+	select {
+	case ipHealthProbeSlots <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	defer func() { <-ipHealthProbeSlots }()
 	if proxyProbeNeedsBridge(proxyID, proxies) {
-		bridgeProbeMu.Lock()
-		defer bridgeProbeMu.Unlock()
+		if !acquireBridgeProbe(ctx) {
+			return nil, ctx.Err()
+		}
+		defer releaseBridgeProbe()
 	}
-	return proxy.FetchProxyHealthInfoWithClash(proxyID, proxies, xrayMgr, singboxMgr, clashMgr)
+	return proxy.FetchProxyHealthInfoWithClashContext(ctx, proxyID, proxies, xrayMgr, singboxMgr, clashMgr)
+}
+
+func acquireBridgeProbe(ctx context.Context) bool {
+	select {
+	case bridgeProbeMu <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func releaseBridgeProbe() {
+	<-bridgeProbeMu
 }
 
 func shouldRetryProxyProbe(errorText string) bool {
@@ -202,12 +245,21 @@ func runProxySpeedProbeWithRetry(proxyID string, proxies []config.BrowserProxy, 
 }
 
 func runProxySpeedProbeWithRetryTrace(proxyID string, proxies []config.BrowserProxy, xrayMgr *proxy.XrayManager, singboxMgr *proxy.SingBoxManager, clashMgr *proxy.ClashBridgeManager, trace proxyProbeTrace) proxy.TestResult {
-	result := runProxySpeedProbeAttempt(proxyID, proxies, xrayMgr, singboxMgr, clashMgr, trace, 1)
+	return runProxySpeedProbeWithRetryTraceContext(context.Background(), proxyID, proxies, xrayMgr, singboxMgr, clashMgr, trace)
+}
+
+func runProxySpeedProbeWithRetryTraceContext(ctx context.Context, proxyID string, proxies []config.BrowserProxy, xrayMgr *proxy.XrayManager, singboxMgr *proxy.SingBoxManager, clashMgr *proxy.ClashBridgeManager, trace proxyProbeTrace) proxy.TestResult {
+	if ctx.Err() != nil {
+		return proxy.TestResult{ProxyId: proxyID, Error: ctx.Err().Error()}
+	}
+	result := runProxySpeedProbeAttemptContext(ctx, proxyID, proxies, xrayMgr, singboxMgr, clashMgr, trace, 1)
 	if result.Ok || !shouldRetryProxyProbe(result.Error) {
 		return result
 	}
-	time.Sleep(300 * time.Millisecond)
-	return runProxySpeedProbeAttempt(proxyID, proxies, xrayMgr, singboxMgr, clashMgr, trace, 2)
+	if !waitForProbeContext(ctx, 300*time.Millisecond) {
+		return proxy.TestResult{ProxyId: proxyID, Error: ctx.Err().Error()}
+	}
+	return runProxySpeedProbeAttemptContext(ctx, proxyID, proxies, xrayMgr, singboxMgr, clashMgr, trace, 2)
 }
 
 func runProxyIPHealthProbeWithRetry(proxyID string, proxies []config.BrowserProxy, xrayMgr *proxy.XrayManager, singboxMgr *proxy.SingBoxManager, clashMgr *proxy.ClashBridgeManager) (map[string]interface{}, error) {
@@ -216,10 +268,19 @@ func runProxyIPHealthProbeWithRetry(proxyID string, proxies []config.BrowserProx
 }
 
 func runProxyIPHealthProbeWithRetryTrace(proxyID string, proxies []config.BrowserProxy, xrayMgr *proxy.XrayManager, singboxMgr *proxy.SingBoxManager, clashMgr *proxy.ClashBridgeManager, trace proxyProbeTrace) (map[string]interface{}, error) {
-	data, err := runProxyIPHealthProbeAttempt(proxyID, proxies, xrayMgr, singboxMgr, clashMgr, trace, 1)
+	return runProxyIPHealthProbeWithRetryTraceContext(context.Background(), proxyID, proxies, xrayMgr, singboxMgr, clashMgr, trace)
+}
+
+func runProxyIPHealthProbeWithRetryTraceContext(ctx context.Context, proxyID string, proxies []config.BrowserProxy, xrayMgr *proxy.XrayManager, singboxMgr *proxy.SingBoxManager, clashMgr *proxy.ClashBridgeManager, trace proxyProbeTrace) (map[string]interface{}, error) {
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	data, err := runProxyIPHealthProbeAttemptContext(ctx, proxyID, proxies, xrayMgr, singboxMgr, clashMgr, trace, 1)
 	if err == nil || !shouldRetryProxyProbe(err.Error()) {
 		return data, err
 	}
-	time.Sleep(500 * time.Millisecond)
-	return runProxyIPHealthProbeAttempt(proxyID, proxies, xrayMgr, singboxMgr, clashMgr, trace, 2)
+	if !waitForProbeContext(ctx, 500*time.Millisecond) {
+		return nil, ctx.Err()
+	}
+	return runProxyIPHealthProbeAttemptContext(ctx, proxyID, proxies, xrayMgr, singboxMgr, clashMgr, trace, 2)
 }

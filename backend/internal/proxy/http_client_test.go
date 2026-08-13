@@ -21,4 +21,10 @@ func TestBuildProxyHTTPClientDirectDoesNotInheritEnvironmentProxy(t *testing.T) 
 	if transport.ResponseHeaderTimeout != 5*time.Second {
 		t.Fatalf("response header timeout = %s, want 5s", transport.ResponseHeaderTimeout)
 	}
+	if !transport.DisableKeepAlives {
+		t.Fatal("probe transport must use a fresh connection for every request")
+	}
+	if transport.ForceAttemptHTTP2 {
+		t.Fatal("probe transport must not force HTTP/2 through unstable proxy bridges")
+	}
 }

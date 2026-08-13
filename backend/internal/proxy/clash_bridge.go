@@ -735,10 +735,14 @@ func buildClashBridgeConfig(src string, frontUpstream string, port int, dnsServe
 	}
 
 	if dns := parseClashDNSConfig(dnsServers); dns != nil {
-		cfg["dns"] = sanitizeClashBridgeDNSConfig(dns)
+		if sanitized := sanitizeClashBridgeDNSConfig(dns); sanitized != nil {
+			cfg["dns"] = sanitized
+		}
 	} else if root != nil {
 		if dnsRaw, ok := root["dns"]; ok && dnsRaw != nil {
-			cfg["dns"] = sanitizeClashBridgeDNSConfig(dnsRaw)
+			if sanitized := sanitizeClashBridgeDNSConfig(dnsRaw); sanitized != nil {
+				cfg["dns"] = sanitized
+			}
 		}
 	}
 
@@ -840,67 +844,56 @@ func parseClashDNSConfig(raw string) interface{} {
 	return nil
 }
 
-// sanitizeClashBridgeDNSConfig keeps the imported DNS endpoints but removes
-// geodata-backed matching that is unnecessary for a one-node bridge. Without
-// this, every per-node Mihomo home directory downloads its own geoip.metadb
-// before opening the local port, making healthy nodes fail the 10-second
-// startup check in bulk probes.
+// sanitizeClashBridgeDNSConfig builds a small DNS configuration for a
+// short-lived one-node health bridge. A probe bridge must not inherit the
+// subscription runtime's fake-ip mode, fallback policies, rule-set matchers,
+// or fixed DNS listen address. Those settings belong to the user's long-lived
+// routing runtime; when copied into a probe, a proxy server hostname can be
+// resolved to a fake address such as 127.127.127.5 and every HTTPS endpoint
+// then fails with a local EOF/wsarecv even though the endpoint itself is fine.
 func sanitizeClashBridgeDNSConfig(input interface{}) interface{} {
 	normalized := normalizeClashYAMLValue(input)
 	dns := toStringMap(normalized)
 	if dns == nil {
-		return normalized
+		return nil
 	}
 
-	// A bridge owns only the HTTP/SOCKS listener on its reserved port. The
-	// imported DNS `listen` address belongs to the user's long-lived Clash
-	// runtime; copying it into every probe makes all bridges compete for one
-	// fixed UDP/TCP port (the installed app was repeatedly logging 5335 bind
-	// failures while accumulating mihomo processes).
-	delete(dns, "listen")
-
-	if fallback, ok := dns["fallback"].([]interface{}); ok && len(fallback) > 0 {
-		filter := toStringMap(dns["fallback-filter"])
-		if filter == nil {
-			filter = make(map[string]interface{})
+	// Keep only resolver addresses that are useful for resolving the proxy
+	// server itself. Do not copy fallback DoH, policy maps, fake-ip filters,
+	// geodata, or `listen`; each probe owns only one loopback mixed port.
+	probeDNS := make(map[string]interface{})
+	for _, key := range []string{"default-nameserver", "nameserver", "proxy-server-nameserver"} {
+		if value, ok := sanitizeProbeDNSServers(dns[key]); ok {
+			probeDNS[key] = value
 		}
-		filter["geoip"] = false
-		delete(filter, "geoip-code")
-		delete(filter, "geosite")
-		dns["fallback-filter"] = filter
 	}
+	if len(probeDNS) == 0 {
+		// No imported resolver is also valid: Mihomo will use its normal resolver
+		// path. Keeping an empty `dns` object would enable an ambiguous resolver
+		// mode on different Mihomo versions, so omit it entirely.
+		return nil
+	}
+	probeDNS["enable"] = true
+	probeDNS["enhanced-mode"] = "redir-host"
+	probeDNS["use-system-hosts"] = false
+	return probeDNS
+}
 
-	for _, key := range []string{"nameserver-policy", "proxy-server-nameserver-policy"} {
-		policy := toStringMap(dns[key])
-		if policy == nil {
-			continue
-		}
-		for matcher := range policy {
-			lower := strings.ToLower(strings.TrimSpace(matcher))
-			if strings.Contains(lower, "geosite:") || strings.Contains(lower, "geoip:") || strings.Contains(lower, "rule-set:") {
-				delete(policy, matcher)
+func sanitizeProbeDNSServers(value interface{}) (interface{}, bool) {
+	switch items := value.(type) {
+	case []interface{}:
+		filtered := make([]interface{}, 0, len(items))
+		for _, item := range items {
+			if strings.TrimSpace(fmt.Sprint(item)) != "" {
+				filtered = append(filtered, item)
 			}
 		}
-		if len(policy) == 0 {
-			delete(dns, key)
-		} else {
-			dns[key] = policy
-		}
+		return filtered, len(filtered) > 0
+	case string:
+		return items, strings.TrimSpace(items) != ""
+	default:
+		return nil, false
 	}
-
-	if filters, ok := dns["fake-ip-filter"].([]interface{}); ok {
-		filtered := make([]interface{}, 0, len(filters))
-		for _, item := range filters {
-			lower := strings.ToLower(strings.TrimSpace(fmt.Sprint(item)))
-			if strings.HasPrefix(lower, "geosite:") || strings.HasPrefix(lower, "geoip:") || strings.HasPrefix(lower, "rule-set:") {
-				continue
-			}
-			filtered = append(filtered, item)
-		}
-		dns["fake-ip-filter"] = filtered
-	}
-
-	return dns
 }
 
 func normalizeClashYAMLValue(input interface{}) interface{} {

@@ -144,3 +144,20 @@ func TestSplitProxyMaintenanceBatches(t *testing.T) {
 		t.Fatalf("maintenance worker limit changed: got=%d want=5", proxyMaintenanceWorkers)
 	}
 }
+
+func TestProxyProbeServiceStopCancelsAdmission(t *testing.T) {
+	service := NewProxyProbeService(nil)
+	ctx, admitted := service.beginProbe()
+	if !admitted || ctx == nil {
+		t.Fatal("停止前应允许探测进入")
+	}
+	service.probeWG.Done()
+
+	service.Stop()
+	if ctx.Err() == nil {
+		t.Fatal("停止服务应取消正在使用的探测上下文")
+	}
+	if _, admitted := service.beginProbe(); admitted {
+		t.Fatal("停止服务后不应再允许新的探测进入")
+	}
+}
