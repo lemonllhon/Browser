@@ -185,6 +185,33 @@ func TestSQLiteProxyDAOUpsertClearsProbeCacheWhenConfigChanges(t *testing.T) {
 	}
 }
 
+func TestSQLiteProxyDAOUpsertAcceptsFreshPreviewProbeForSameConfig(t *testing.T) {
+	db := newSQLiteBrowserTestDB(t)
+	dao := NewSQLiteProxyDAO(db.GetConn())
+	base := Proxy{ProxyId: "proxy-preview", ProxyName: "Preview", ProxyConfig: "http://127.0.0.1:1080"}
+	if err := dao.Upsert(base); err != nil {
+		t.Fatalf("保存代理失败: %v", err)
+	}
+
+	fresh := base
+	fresh.LastLatencyMs = 88
+	fresh.LastTestOk = true
+	fresh.LastTestedAt = "2026-08-14T08:00:00Z"
+	fresh.LastIPHealthJSON = `{"ok":true,"ip":"203.0.113.88"}`
+	fresh.LastProbeMetaJSON = `{"status":"passed","probeKind":"ip_health"}`
+	if err := dao.Upsert(fresh); err != nil {
+		t.Fatalf("保存预览检测结果失败: %v", err)
+	}
+
+	list, err := dao.List()
+	if err != nil {
+		t.Fatalf("查询代理失败: %v", err)
+	}
+	if len(list) != 1 || list[0].LastLatencyMs != 88 || !list[0].LastTestOk || list[0].LastIPHealthJSON != fresh.LastIPHealthJSON || list[0].LastProbeMetaJSON != fresh.LastProbeMetaJSON {
+		t.Fatalf("同配置代理应接收本次导入预览的最新检测结果: %#v", list)
+	}
+}
+
 func TestSQLiteProxyDAOPreservesSourceDisplayName(t *testing.T) {
 	db := newSQLiteBrowserTestDB(t)
 	dao := NewSQLiteProxyDAO(db.GetConn())

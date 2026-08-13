@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { toast } from '../../../shared/components'
 import { browserProxyPreviewBatchCheckIPHealth, browserProxyPreviewBatchTestSpeed, onBrowserProxyPreviewIPHealthResult, onBrowserProxyPreviewSpeedResult } from '../api'
 import type { ProxyIPHealthResult } from '../types'
@@ -10,12 +10,31 @@ const PROBE_CHUNK_SIZE = 25
 const SPEED_PROBE_CONCURRENCY = 5
 const IP_HEALTH_PROBE_CONCURRENCY = 5
 
+function preferPreviewHealth(current: ProxyIPHealthResult | undefined, incoming: ProxyIPHealthResult): ProxyIPHealthResult {
+  const currentSupplement = String(current?.rawData?.riskSupplementStatus || '')
+  const incomingSupplement = String(incoming.rawData?.riskSupplementStatus || '')
+  if (currentSupplement && !incomingSupplement) return current as ProxyIPHealthResult
+  return incoming
+}
+
 export function useProxyPreviewProbeState() {
   const [previewLatencyMap, setPreviewLatencyMap] = useState<Record<string, number>>({})
   const [previewIPHealthMap, setPreviewIPHealthMap] = useState<Record<string, ProxyIPHealthResult>>({})
   const [previewCheckingIPHealthIds, setPreviewCheckingIPHealthIds] = useState<Set<string>>(new Set())
   const [previewTestingAll, setPreviewTestingAll] = useState(false)
   const [previewCheckingAllIPHealth, setPreviewCheckingAllIPHealth] = useState(false)
+  const previewHealthEventIdsRef = useRef<Set<string>>(new Set())
+
+  // IPPure enrichment is intentionally asynchronous and serialized. Keep the
+  // preview listener alive after the authoritative batch request returns so a
+  // later supplement event can update the same table row immediately.
+  useEffect(() => {
+    const off = onBrowserProxyPreviewIPHealthResult(data => {
+      if (!data?.proxyId || !previewHealthEventIdsRef.current.has(data.proxyId)) return
+      setPreviewIPHealthMap(prev => ({ ...prev, [data.proxyId]: preferPreviewHealth(prev[data.proxyId], data) }))
+    })
+    return off
+  }, [])
 
   const resetPreviewProbeState = () => {
     setPreviewLatencyMap({})
@@ -23,6 +42,7 @@ export function useProxyPreviewProbeState() {
     setPreviewCheckingIPHealthIds(new Set())
     setPreviewTestingAll(false)
     setPreviewCheckingAllIPHealth(false)
+    previewHealthEventIdsRef.current.clear()
   }
 
   const removePreviewProbeResults = (removeIds: Set<string>) => {
@@ -41,6 +61,7 @@ export function useProxyPreviewProbeState() {
       removeIds.forEach(id => next.delete(id))
       return next
     })
+    removeIds.forEach(id => previewHealthEventIdsRef.current.delete(id))
   }
 
   const handlePreviewTestAll = async (testable: ProxyDisplayInfo[]) => {
@@ -118,31 +139,7 @@ export function useProxyPreviewProbeState() {
     }
     setPreviewCheckingAllIPHealth(true)
     const ids = testable.map(p => p.proxyId)
-
-    const idSet = new Set(ids)
-    const eventQueue = createProbeEventQueue<ProxyIPHealthResult>(
-      data => data.proxyId,
-      items => {
-        setPreviewIPHealthMap(prev => {
-          const next = { ...prev }
-          items.forEach(data => {
-            if (data?.proxyId && idSet.has(data.proxyId)) next[data.proxyId] = data
-          })
-          return next
-        })
-        setPreviewCheckingIPHealthIds(prev => {
-          const next = new Set(prev)
-          items.forEach(data => {
-            if (data?.proxyId && idSet.has(data.proxyId)) next.delete(data.proxyId)
-          })
-          return next
-        })
-      },
-    )
-    const off = onBrowserProxyPreviewIPHealthResult(data => {
-      if (!data?.proxyId || !idSet.has(data.proxyId)) return
-      eventQueue.push(data)
-    })
+    ids.forEach(id => previewHealthEventIdsRef.current.add(id))
 
     try {
       const allItems = testable.map(p => ({ proxyId: p.proxyId, proxyConfig: p.proxyConfig, probePolicyJson: p.probePolicyJson }))
@@ -157,7 +154,7 @@ export function useProxyPreviewProbeState() {
           const next = { ...prev }
           results.forEach(result => {
             if (result?.proxyId) {
-              next[result.proxyId] = result
+              next[result.proxyId] = preferPreviewHealth(next[result.proxyId], result)
             }
           })
           return next
@@ -175,9 +172,6 @@ export function useProxyPreviewProbeState() {
         toast.success(`预览 IP 健康检测完成：共 ${allResults.length} 条`)
       }
     } finally {
-      eventQueue.flush()
-      eventQueue.dispose()
-      off()
       setPreviewCheckingIPHealthIds(prev => {
         const next = new Set(prev)
         ids.forEach(id => next.delete(id))

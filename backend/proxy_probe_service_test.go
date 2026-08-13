@@ -4,6 +4,7 @@ import (
 	"ant-chrome/backend/internal/browser"
 	"ant-chrome/backend/internal/config"
 	"ant-chrome/backend/internal/database"
+	"context"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -160,4 +161,88 @@ func TestProxyProbeServiceStopCancelsAdmission(t *testing.T) {
 	if _, admitted := service.beginProbe(); admitted {
 		t.Fatal("停止服务后不应再允许新的探测进入")
 	}
+}
+
+func TestPriorityProbeGateRunsManualWaiterBeforeBatchWaiter(t *testing.T) {
+	var gate priorityProbeGate
+	if !gate.acquire(context.Background(), false) {
+		t.Fatal("initial gate acquisition failed")
+	}
+
+	normalReady := make(chan struct{}, 1)
+	priorityReady := make(chan struct{}, 1)
+	go func() {
+		if gate.acquire(context.Background(), false) {
+			normalReady <- struct{}{}
+		}
+	}()
+	waitForProbeWaiters(t, &gate, 0, 1)
+	go func() {
+		if gate.acquire(context.Background(), true) {
+			priorityReady <- struct{}{}
+		}
+	}()
+	waitForProbeWaiters(t, &gate, 1, 1)
+
+	gate.release()
+	select {
+	case <-priorityReady:
+	case <-normalReady:
+		t.Fatal("batch waiter ran before manual priority waiter")
+	case <-time.After(time.Second):
+		t.Fatal("priority waiter was not released")
+	}
+	gate.release()
+	select {
+	case <-normalReady:
+	case <-time.After(time.Second):
+		t.Fatal("normal waiter was not released after priority waiter")
+	}
+	gate.release()
+}
+
+func TestPriorityProbeGateRejectsCancelledContext(t *testing.T) {
+	var gate priorityProbeGate
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if gate.acquire(ctx, true) {
+		t.Fatal("cancelled probe must not acquire an idle bridge gate")
+	}
+}
+
+func TestIPHealthRetryDoesNotRepeatBoundedTimeout(t *testing.T) {
+	if shouldRetryIPHealthProbe("context deadline exceeded") {
+		t.Fatal("a bounded health timeout must not repeat the complete fallback chain")
+	}
+	if !shouldRetryIPHealthProbe("unexpected EOF") {
+		t.Fatal("transient EOF should retain one retry")
+	}
+}
+
+func TestManualBatchDoesNotUseSingleProbePriority(t *testing.T) {
+	if !isSingleInteractiveProbe("manual") {
+		t.Fatal("manual single probe should use bridge priority")
+	}
+	if isSingleInteractiveProbe(batchProxyProbeTrigger("manual")) {
+		t.Fatal("manual batch must not occupy the single-probe priority queue")
+	}
+	if got := batchProxyProbeTrigger("source-refresh"); got != "source-refresh-batch" {
+		t.Fatalf("all batch callers must be marked for round-managed enrichment, got %q", got)
+	}
+}
+
+func waitForProbeWaiters(t *testing.T, gate *priorityProbeGate, priority, normal int) {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		gate.mu.Lock()
+		priorityCount := len(gate.priority)
+		normalCount := len(gate.normal)
+		gate.mu.Unlock()
+		if priorityCount == priority && normalCount == normal {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("probe waiters did not reach priority=%d normal=%d", priority, normal)
 }

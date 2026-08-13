@@ -108,6 +108,14 @@ func (d *SQLiteProxyDAO) Upsert(proxy Proxy) error {
 	if proxy.AllowAutoProbeFront {
 		allowAutoFrontInt = 1
 	}
+	lastTestOKInt := 0
+	if proxy.LastTestOk {
+		lastTestOKInt = 1
+	}
+	lastLatencyMs := proxy.LastLatencyMs
+	if strings.TrimSpace(proxy.LastTestedAt) == "" && !proxy.LastTestOk && lastLatencyMs == 0 {
+		lastLatencyMs = -1
+	}
 	probePolicyJSON := strings.TrimSpace(proxy.ProbePolicyJSON)
 	if probePolicyJSON == "" {
 		probePolicyJSON = `{"mode":"inherit"}`
@@ -117,10 +125,11 @@ func (d *SQLiteProxyDAO) Upsert(proxy Proxy) error {
 		  proxy_id, proxy_name, proxy_config, dns_servers, group_name,
 		  source_id, source_url, source_display_name, source_name_prefix, source_filter_json,
 		  source_auto_refresh, source_refresh_interval_m, source_last_refresh_at,
-		  probe_policy_json, allow_auto_probe_front,
+		  last_latency_ms, last_test_ok, last_tested_at, last_ip_health_json,
+		  probe_policy_json, last_probe_meta_json, allow_auto_probe_front,
 		  sort_order, created_at
 		)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(proxy_id) DO UPDATE SET
 		  proxy_name   = excluded.proxy_name,
 		  proxy_config = excluded.proxy_config,
@@ -139,15 +148,17 @@ func (d *SQLiteProxyDAO) Upsert(proxy Proxy) error {
 		    ELSE excluded.probe_policy_json
 		  END,
 		  allow_auto_probe_front = excluded.allow_auto_probe_front,
-		  last_latency_ms = CASE WHEN browser_proxies.proxy_config != excluded.proxy_config THEN -1 ELSE browser_proxies.last_latency_ms END,
-		  last_test_ok = CASE WHEN browser_proxies.proxy_config != excluded.proxy_config THEN 0 ELSE browser_proxies.last_test_ok END,
-		  last_tested_at = CASE WHEN browser_proxies.proxy_config != excluded.proxy_config THEN '' ELSE browser_proxies.last_tested_at END,
-		  last_ip_health_json = CASE WHEN browser_proxies.proxy_config != excluded.proxy_config THEN '' ELSE browser_proxies.last_ip_health_json END,
+		  last_latency_ms = CASE WHEN browser_proxies.proxy_config != excluded.proxy_config OR excluded.last_tested_at != '' THEN excluded.last_latency_ms ELSE browser_proxies.last_latency_ms END,
+		  last_test_ok = CASE WHEN browser_proxies.proxy_config != excluded.proxy_config OR excluded.last_tested_at != '' THEN excluded.last_test_ok ELSE browser_proxies.last_test_ok END,
+		  last_tested_at = CASE WHEN browser_proxies.proxy_config != excluded.proxy_config OR excluded.last_tested_at != '' THEN excluded.last_tested_at ELSE browser_proxies.last_tested_at END,
+		  last_ip_health_json = CASE WHEN browser_proxies.proxy_config != excluded.proxy_config OR excluded.last_ip_health_json != '' THEN excluded.last_ip_health_json ELSE browser_proxies.last_ip_health_json END,
+		  last_probe_meta_json = CASE WHEN browser_proxies.proxy_config != excluded.proxy_config OR excluded.last_probe_meta_json != '' THEN excluded.last_probe_meta_json ELSE browser_proxies.last_probe_meta_json END,
 		  sort_order   = excluded.sort_order`,
 		proxy.ProxyId, proxy.ProxyName, proxy.ProxyConfig, proxy.DnsServers, proxy.GroupName,
 		proxy.SourceID, proxy.SourceURL, proxy.SourceDisplayName, proxy.SourceNamePrefix, proxy.SourceFilterJSON,
 		autoRefreshInt, proxy.SourceRefreshIntervalM, proxy.SourceLastRefreshAt,
-		probePolicyJSON, allowAutoFrontInt, proxy.SortOrder, now,
+		lastLatencyMs, lastTestOKInt, proxy.LastTestedAt, proxy.LastIPHealthJSON,
+		probePolicyJSON, proxy.LastProbeMetaJSON, allowAutoFrontInt, proxy.SortOrder, now,
 	)
 	if err != nil {
 		return fmt.Errorf("保存代理失败: %w", err)

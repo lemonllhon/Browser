@@ -57,6 +57,8 @@ type App struct {
 	proxyChainService           *ProxyChainService
 	proxyProbeService           *ProxyProbeService
 	proxyMaintenanceCoordinator *ProxyMaintenanceCoordinator
+	manualProxyHealthMu         sync.Mutex
+	manualProxyHealthActive     map[string]struct{}
 	launchCodeSvc               *launchcode.LaunchCodeService
 	launchServer                *launchcode.LaunchServer
 	rpaScheduler                *rpaScheduler
@@ -146,19 +148,20 @@ func NewApp(appRoot string, appVersion ...string) *App {
 		version = strings.TrimSpace(appVersion[0])
 	}
 	return &App{
-		appRoot:              strings.TrimSpace(appRoot),
-		version:              version,
-		platformRuntime:      platform.DefaultRuntime(),
-		profileOpLocks:       make(map[string]*sync.Mutex),
-		browserPageMonitors:  make(map[string]browserPageMonitorState),
-		xrayBridgeRefs:       make(map[string]string),
-		clashBridgeRefs:      make(map[string]string),
-		singboxBridgeRefs:    make(map[string]string),
-		switchBridgeRefs:     make(map[string]*switchingProxyBridge),
-		proxyRouteBridgeRefs: make(map[string]*proxyRoutingBridge),
-		authProxyBridgeRefs:  make(map[string]*authenticatedProxyBridge),
-		localDataReady:       make(chan struct{}),
-		startupReady:         make(chan struct{}),
+		appRoot:                 strings.TrimSpace(appRoot),
+		version:                 version,
+		platformRuntime:         platform.DefaultRuntime(),
+		profileOpLocks:          make(map[string]*sync.Mutex),
+		browserPageMonitors:     make(map[string]browserPageMonitorState),
+		xrayBridgeRefs:          make(map[string]string),
+		clashBridgeRefs:         make(map[string]string),
+		singboxBridgeRefs:       make(map[string]string),
+		switchBridgeRefs:        make(map[string]*switchingProxyBridge),
+		proxyRouteBridgeRefs:    make(map[string]*proxyRoutingBridge),
+		authProxyBridgeRefs:     make(map[string]*authenticatedProxyBridge),
+		manualProxyHealthActive: make(map[string]struct{}),
+		localDataReady:          make(chan struct{}),
+		startupReady:            make(chan struct{}),
 	}
 }
 
@@ -1682,6 +1685,7 @@ func (a *App) browserProxyBatchTestSpeed(proxyIds []string, concurrency int, tri
 	concurrency = normalizeProxyProbeConcurrency(concurrency, maxBrowserProxySpeedConcurrency, maxBrowserProxySpeedConcurrency, len(proxyIds))
 	proxies := a.getLatestProxies()
 	trigger = normalizeProxyProbeTrigger(trigger)
+	workerTrigger := batchProxyProbeTrigger(trigger)
 	runID := newProxyProbeRunID("speed-batch")
 	startedAt := time.Now()
 	probeLog := logger.New("ProxyProbe")
@@ -1706,7 +1710,7 @@ func (a *App) browserProxyBatchTestSpeed(proxyIds []string, concurrency int, tri
 			defer wg.Done()
 			for job := range jobs {
 				result := proxyProbeExecutionToTestResult(a.proxyProbeService.probe(job.ProxyId, ProxyProbeLatency, nil, proxyProbeOptions{
-					Persist: true, Trigger: trigger, Proxies: proxies,
+					Persist: true, Trigger: workerTrigger, Proxies: proxies,
 				}))
 				results[job.Idx] = result
 				// 按单条结果通知前端，前端会按动画帧合并状态更新，既能实时显示又避免
@@ -1804,6 +1808,48 @@ func (a *App) BrowserProxyCheckIPHealth(proxyId string) ProxyIPHealthResult {
 	return result
 }
 
+// StartBrowserProxyCheckIPHealth starts a user-requested single-node probe and
+// returns immediately. The final result is delivered by proxy:iphealth:result;
+// long-running bridge startup/fallback work must never occupy the UI IPC call.
+func (a *App) StartBrowserProxyCheckIPHealth(proxyId string) ProxyIPHealthResult {
+	proxyId = strings.TrimSpace(proxyId)
+	queued := ProxyIPHealthResult{
+		ProxyId: proxyId, Source: "trace-cloudflare", Status: "queued",
+		RawData: map[string]interface{}{}, UpdatedAt: time.Now().Format(time.RFC3339),
+	}
+	if proxyId == "" {
+		queued.Status = ProxyProbeConfigError
+		queued.Error = "代理 ID 不能为空"
+		return queued
+	}
+	if a == nil || a.proxyProbeService == nil {
+		queued.Status = ProxyProbeConfigError
+		queued.Error = "代理健康检测服务尚未初始化"
+		return queued
+	}
+	a.manualProxyHealthMu.Lock()
+	if a.manualProxyHealthActive == nil {
+		a.manualProxyHealthActive = make(map[string]struct{})
+	}
+	key := strings.ToLower(proxyId)
+	if _, exists := a.manualProxyHealthActive[key]; exists {
+		a.manualProxyHealthMu.Unlock()
+		return queued
+	}
+	a.manualProxyHealthActive[key] = struct{}{}
+	a.manualProxyHealthMu.Unlock()
+
+	go func() {
+		defer func() {
+			a.manualProxyHealthMu.Lock()
+			delete(a.manualProxyHealthActive, key)
+			a.manualProxyHealthMu.Unlock()
+		}()
+		a.BrowserProxyCheckIPHealth(proxyId)
+	}()
+	return queued
+}
+
 // BrowserProxyBatchCheckIPHealth 批量并发检测代理出口 IP 健康信息。
 // 主健康请求和代理桥接都比普通测延迟更重，单独设置并发上限。
 func (a *App) BrowserProxyBatchCheckIPHealth(proxyIds []string, concurrency int) []ProxyIPHealthResult {
@@ -1818,6 +1864,7 @@ func (a *App) browserProxyBatchCheckIPHealth(proxyIds []string, concurrency int,
 
 	proxies := a.getLatestProxies()
 	trigger = normalizeProxyProbeTrigger(trigger)
+	workerTrigger := batchProxyProbeTrigger(trigger)
 	runID := newProxyProbeRunID("health-batch")
 	startedAt := time.Now()
 	probeLog := logger.New("ProxyProbe")
@@ -1841,7 +1888,7 @@ func (a *App) browserProxyBatchCheckIPHealth(proxyIds []string, concurrency int,
 			defer wg.Done()
 			for job := range jobs {
 				execution := a.proxyProbeService.probe(job.ProxyId, ProxyProbeIPHealth, nil, proxyProbeOptions{
-					Persist: true, Trigger: trigger, Proxies: proxies,
+					Persist: true, Trigger: workerTrigger, Proxies: proxies,
 				})
 				result := proxyProbeExecutionToIPHealthResult(execution, proxies)
 				results[job.Idx] = result
@@ -1860,6 +1907,12 @@ func (a *App) browserProxyBatchCheckIPHealth(proxyIds []string, concurrency int,
 	wg.Wait()
 
 	a.emitBrowserProxiesUpdated()
+	// The authoritative trace-cloudflare results above are complete and visible
+	// before optional IPPure/risk aggregation begins. The round is serialized in
+	// the background and never participates in this batch's worker concurrency.
+	if a.proxyProbeService != nil {
+		a.proxyProbeService.scheduleRiskSupplementRound(proxyIds, trigger)
+	}
 	failedCount := 0
 	for _, result := range results {
 		if !result.Ok {
@@ -1875,6 +1928,14 @@ func (a *App) browserProxyBatchCheckIPHealth(proxyIds []string, concurrency int,
 		logger.F("duration_ms", time.Since(startedAt).Milliseconds()),
 	)
 	return results
+}
+
+func batchProxyProbeTrigger(trigger string) string {
+	trigger = normalizeProxyProbeTrigger(trigger)
+	if strings.HasSuffix(strings.ToLower(trigger), "-batch") {
+		return trigger
+	}
+	return trigger + "-batch"
 }
 
 // BrowserProxyPreviewBatchCheckIPHealth 批量检测导入预览里的临时代理出口 IP，不持久化结果。
@@ -1923,6 +1984,12 @@ func (a *App) BrowserProxyPreviewBatchCheckIPHealth(items []ProxyPreviewTestInpu
 	close(jobs)
 
 	wg.Wait()
+	// Import/subscription preview follows the same two-stage contract as saved
+	// nodes: return the authoritative health batch first, then enrich one preview
+	// row at a time without delaying the dialog or the next main-health chunk.
+	if a.proxyProbeService != nil {
+		a.proxyProbeService.schedulePreviewRiskSupplementRound(proxies, results, "import-preview")
+	}
 	return results
 }
 
@@ -2070,7 +2137,7 @@ func preserveProxyRiskSupplement(result *ProxyIPHealthResult, proxies []BrowserP
 	if result.RawData == nil {
 		result.RawData = map[string]interface{}{}
 	}
-	for _, key := range []string{"riskSupplement", "riskSupplementStatus", "riskSupplementCheckedAt", "riskSupplementNextRetryAt", "riskSupplementError"} {
+	for _, key := range []string{"riskSupplement", "riskSupplementStatus", "riskSupplementCheckedAt", "riskSupplementNextRetryAt", "riskSupplementError", "riskSupplementSource", "riskSupplementHistory"} {
 		if value, exists := previous.RawData[key]; exists {
 			result.RawData[key] = value
 		}
@@ -2079,10 +2146,6 @@ func preserveProxyRiskSupplement(result *ProxyIPHealthResult, proxies []BrowserP
 		result.FraudScore = previous.FraudScore
 		result.IsResidential = previous.IsResidential
 		result.IsBroadcast = previous.IsBroadcast
-		previousSource := strings.ToLower(previous.Source)
-		if strings.Contains(previousSource, "ippure") || strings.Contains(previousSource, "risk-aggregate") {
-			result.Source = "trace-cloudflare+risk-aggregate"
-		}
 	}
 }
 
@@ -2247,6 +2310,13 @@ func (a *App) SaveBrowserProxies(proxies []BrowserProxy) error {
 			SourceAutoRefresh:      sourceAutoRefresh,
 			SourceRefreshIntervalM: sourceRefreshIntervalM,
 			SourceLastRefreshAt:    sourceLastRefreshAt,
+			LastLatencyMs:          item.LastLatencyMs,
+			LastTestOk:             item.LastTestOk,
+			LastTestedAt:           strings.TrimSpace(item.LastTestedAt),
+			LastIPHealthJSON:       strings.TrimSpace(item.LastIPHealthJSON),
+			ProbePolicyJSON:        strings.TrimSpace(item.ProbePolicyJSON),
+			LastProbeMetaJSON:      strings.TrimSpace(item.LastProbeMetaJSON),
+			AllowAutoProbeFront:    item.AllowAutoProbeFront,
 			SortOrder:              i,
 		})
 	}
@@ -2279,6 +2349,10 @@ func (a *App) SaveBrowserProxies(proxies []BrowserProxy) error {
 			log.Error("查询代理列表失败", logger.F("error", err))
 			return err
 		}
+		existingByID := make(map[string]BrowserProxy, len(existing))
+		for _, item := range existing {
+			existingByID[strings.ToLower(strings.TrimSpace(item.ProxyId))] = item
+		}
 		nextIDs := make(map[string]struct{}, len(normalized))
 		for _, p := range normalized {
 			nextIDs[p.ProxyId] = struct{}{}
@@ -2309,6 +2383,22 @@ func (a *App) SaveBrowserProxies(proxies []BrowserProxy) error {
 		// instead of showing a blank IP-health column and probing it again.
 		latest := a.reconcileEquivalentProxyHealth(a.getLatestProxies())
 		a.config.Browser.Proxies = append([]BrowserProxy{}, latest...)
+		if a.proxyProbeService != nil {
+			a.proxyProbeService.scheduleStoredRiskSupplements(latest)
+			newHealthIDs := make([]string, 0)
+			for _, item := range latest {
+				if shouldSkipProxyMaintenance(item) || strings.TrimSpace(item.LastIPHealthJSON) != "" {
+					continue
+				}
+				previous, existed := existingByID[strings.ToLower(strings.TrimSpace(item.ProxyId))]
+				if !existed || strings.TrimSpace(previous.ProxyConfig) != strings.TrimSpace(item.ProxyConfig) {
+					newHealthIDs = append(newHealthIDs, item.ProxyId)
+				}
+			}
+			if len(newHealthIDs) > 0 {
+				go a.browserProxyBatchCheckIPHealth(newHealthIDs, maxBrowserProxyIPHealthConcurrency, "resource-save")
+			}
+		}
 		log.Info("代理列表已差异保存到数据库", logger.F("count", len(normalized)), logger.F("deleted", deletedCount))
 		a.reconcileProfileProxyBindings()
 		a.emitBrowserProxiesUpdated()

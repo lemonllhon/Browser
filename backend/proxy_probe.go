@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -16,7 +17,78 @@ import (
 // starting several Xray/mihomo/sing-box bridge requests together can exhaust
 // local ports/process resources and makes otherwise healthy nodes fail only in
 // batch mode. Plain HTTP/SOCKS5 probes remain concurrent.
-var bridgeProbeMu = make(chan struct{}, 1)
+var bridgeProbeMu priorityProbeGate
+
+type priorityProbeWaiter struct {
+	ready     chan struct{}
+	granted   bool
+	cancelled bool
+}
+
+// priorityProbeGate keeps bridge creation serialized while allowing a user's
+// single-node action to jump ahead of queued batch/background work after the
+// currently running probe releases the slot.
+type priorityProbeGate struct {
+	mu       sync.Mutex
+	held     bool
+	priority []*priorityProbeWaiter
+	normal   []*priorityProbeWaiter
+}
+
+func (g *priorityProbeGate) acquire(ctx context.Context, priority bool) bool {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return false
+	}
+	waiter := &priorityProbeWaiter{ready: make(chan struct{})}
+	g.mu.Lock()
+	if !g.held {
+		g.held = true
+		g.mu.Unlock()
+		return true
+	}
+	if priority {
+		g.priority = append(g.priority, waiter)
+	} else {
+		g.normal = append(g.normal, waiter)
+	}
+	g.mu.Unlock()
+
+	select {
+	case <-waiter.ready:
+		return true
+	case <-ctx.Done():
+		g.mu.Lock()
+		if waiter.granted {
+			g.mu.Unlock()
+			g.release()
+			return false
+		}
+		waiter.cancelled = true
+		g.mu.Unlock()
+		return false
+	}
+}
+
+func (g *priorityProbeGate) release() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, queue := range []*[]*priorityProbeWaiter{&g.priority, &g.normal} {
+		for len(*queue) > 0 {
+			waiter := (*queue)[0]
+			*queue = (*queue)[1:]
+			if waiter.cancelled {
+				continue
+			}
+			waiter.granted = true
+			close(waiter.ready)
+			return
+		}
+	}
+	g.held = false
+}
 
 // 自有 Cloudflare Worker 不执行上游子请求，可按批量 worker 上限并发；
 // 桥接型协议仍由 bridgeProbeMu 串行保护本地进程与端口资源。
@@ -112,7 +184,7 @@ func runProxySpeedProbeAttemptContext(ctx context.Context, proxyID string, proxi
 	fields := proxyProbeLogFields(trace, proxyID, proxies, attempt)
 	log.Info("代理测延迟开始", fields...)
 	startedAt := time.Now()
-	result := runProxySpeedProbeContext(ctx, proxyID, proxies, xrayMgr, singboxMgr, clashMgr)
+	result := runProxySpeedProbeContextWithPriority(ctx, proxyID, proxies, xrayMgr, singboxMgr, clashMgr, isSingleInteractiveProbe(trace.Trigger))
 	if ctx.Err() != nil {
 		return result
 	}
@@ -139,7 +211,7 @@ func runProxyIPHealthProbeAttemptContext(ctx context.Context, proxyID string, pr
 	fields := proxyProbeLogFields(trace, proxyID, proxies, attempt)
 	log.Info("代理 IP 健康检测开始", fields...)
 	startedAt := time.Now()
-	data, err := runProxyIPHealthProbeContext(ctx, proxyID, proxies, xrayMgr, singboxMgr, clashMgr)
+	data, err := runProxyIPHealthProbeContextWithPriority(ctx, proxyID, proxies, xrayMgr, singboxMgr, clashMgr, isSingleInteractiveProbe(trace.Trigger))
 	if ctx.Err() != nil {
 		return data, ctx.Err()
 	}
@@ -181,8 +253,12 @@ func runProxySpeedProbe(proxyID string, proxies []config.BrowserProxy, xrayMgr *
 }
 
 func runProxySpeedProbeContext(ctx context.Context, proxyID string, proxies []config.BrowserProxy, xrayMgr *proxy.XrayManager, singboxMgr *proxy.SingBoxManager, clashMgr *proxy.ClashBridgeManager) proxy.TestResult {
+	return runProxySpeedProbeContextWithPriority(ctx, proxyID, proxies, xrayMgr, singboxMgr, clashMgr, false)
+}
+
+func runProxySpeedProbeContextWithPriority(ctx context.Context, proxyID string, proxies []config.BrowserProxy, xrayMgr *proxy.XrayManager, singboxMgr *proxy.SingBoxManager, clashMgr *proxy.ClashBridgeManager, priority bool) proxy.TestResult {
 	if proxyProbeNeedsBridge(proxyID, proxies) {
-		if !acquireBridgeProbe(ctx) {
+		if !acquireBridgeProbe(ctx, priority) {
 			return proxy.TestResult{ProxyId: proxyID, Error: "代理检测已因应用关闭而取消"}
 		}
 		defer releaseBridgeProbe()
@@ -195,32 +271,39 @@ func runProxyIPHealthProbe(proxyID string, proxies []config.BrowserProxy, xrayMg
 }
 
 func runProxyIPHealthProbeContext(ctx context.Context, proxyID string, proxies []config.BrowserProxy, xrayMgr *proxy.XrayManager, singboxMgr *proxy.SingBoxManager, clashMgr *proxy.ClashBridgeManager) (map[string]interface{}, error) {
+	return runProxyIPHealthProbeContextWithPriority(ctx, proxyID, proxies, xrayMgr, singboxMgr, clashMgr, false)
+}
+
+func runProxyIPHealthProbeContextWithPriority(ctx context.Context, proxyID string, proxies []config.BrowserProxy, xrayMgr *proxy.XrayManager, singboxMgr *proxy.SingBoxManager, clashMgr *proxy.ClashBridgeManager, priority bool) (map[string]interface{}, error) {
+	// Bridge-backed protocols are already serialized by bridgeProbeMu. They
+	// must not occupy all five generic health slots while waiting for that
+	// bridge, otherwise a manual single-node check cannot overtake a batch.
+	if proxyProbeNeedsBridge(proxyID, proxies) {
+		if !acquireBridgeProbe(ctx, priority) {
+			return nil, ctx.Err()
+		}
+		defer releaseBridgeProbe()
+		return proxy.FetchProxyHealthInfoWithClashContext(ctx, proxyID, proxies, xrayMgr, singboxMgr, clashMgr)
+	}
 	select {
 	case ipHealthProbeSlots <- struct{}{}:
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
 	defer func() { <-ipHealthProbeSlots }()
-	if proxyProbeNeedsBridge(proxyID, proxies) {
-		if !acquireBridgeProbe(ctx) {
-			return nil, ctx.Err()
-		}
-		defer releaseBridgeProbe()
-	}
 	return proxy.FetchProxyHealthInfoWithClashContext(ctx, proxyID, proxies, xrayMgr, singboxMgr, clashMgr)
 }
 
-func acquireBridgeProbe(ctx context.Context) bool {
-	select {
-	case bridgeProbeMu <- struct{}{}:
-		return true
-	case <-ctx.Done():
-		return false
-	}
+func acquireBridgeProbe(ctx context.Context, priority bool) bool {
+	return bridgeProbeMu.acquire(ctx, priority)
 }
 
 func releaseBridgeProbe() {
-	<-bridgeProbeMu
+	bridgeProbeMu.release()
+}
+
+func isSingleInteractiveProbe(trigger string) bool {
+	return strings.EqualFold(strings.TrimSpace(trigger), "manual")
 }
 
 func shouldRetryProxyProbe(errorText string) bool {
@@ -237,6 +320,18 @@ func shouldRetryProxyProbe(errorText string) bool {
 		}
 	}
 	return false
+}
+
+func shouldRetryIPHealthProbe(errorText string) bool {
+	lower := strings.ToLower(strings.TrimSpace(errorText))
+	// A bounded endpoint timeout has already consumed the complete allowance
+	// for that endpoint and its fallbacks. Repeating the whole chain only makes
+	// a single click feel hung; transient EOF/reset/bridge-start failures still
+	// get one retry.
+	if strings.Contains(lower, "timeout") || strings.Contains(lower, "deadline") {
+		return false
+	}
+	return shouldRetryProxyProbe(errorText)
 }
 
 func runProxySpeedProbeWithRetry(proxyID string, proxies []config.BrowserProxy, xrayMgr *proxy.XrayManager, singboxMgr *proxy.SingBoxManager, clashMgr *proxy.ClashBridgeManager) proxy.TestResult {
@@ -276,7 +371,7 @@ func runProxyIPHealthProbeWithRetryTraceContext(ctx context.Context, proxyID str
 		return nil, ctx.Err()
 	}
 	data, err := runProxyIPHealthProbeAttemptContext(ctx, proxyID, proxies, xrayMgr, singboxMgr, clashMgr, trace, 1)
-	if err == nil || !shouldRetryProxyProbe(err.Error()) {
+	if err == nil || !shouldRetryIPHealthProbe(err.Error()) {
 		return data, err
 	}
 	if !waitForProbeContext(ctx, 500*time.Millisecond) {

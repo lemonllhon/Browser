@@ -20,6 +20,9 @@ const (
 	defaultProxyHealthFallbackURL     = "https://www.cloudflare.com/cdn-cgi/trace"
 	defaultProxyHealthHTTPFallbackURL = "http://www.cloudflare.com/cdn-cgi/trace"
 	defaultIPPureInfoURL              = "https://my.ippure.com/v1/info"
+	proxyHealthPrimaryTimeout         = 4 * time.Second
+	proxyHealthHTTPSFallbackTimeout   = 4 * time.Second
+	proxyHealthHTTPFallbackTimeout    = 3 * time.Second
 )
 
 // FetchProxyHealthInfoWithClash uses Trace Browser's own Cloudflare Worker as
@@ -199,10 +202,7 @@ func fetchProxyHealthJSONContext(parent context.Context, client *http.Client, en
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	cancel := func() {}
-	if client.Timeout > 0 {
-		ctx, cancel = context.WithTimeout(ctx, client.Timeout)
-	}
+	ctx, cancel := boundedRequestContext(ctx, client, proxyHealthPrimaryTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -251,10 +251,11 @@ func fetchCloudflareTraceContext(parent context.Context, client *http.Client, en
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	cancel := func() {}
-	if client.Timeout > 0 {
-		ctx, cancel = context.WithTimeout(ctx, client.Timeout)
+	requestTimeout := proxyHealthHTTPSFallbackTimeout
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(endpoint)), "http://") {
+		requestTimeout = proxyHealthHTTPFallbackTimeout
 	}
+	ctx, cancel := boundedRequestContext(ctx, client, requestTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -308,6 +309,19 @@ func fetchCloudflareTraceContext(parent context.Context, client *http.Client, en
 		"checkedAt":    checkedAt,
 		"trace":        trace,
 	}, nil
+}
+
+func boundedRequestContext(parent context.Context, client *http.Client, limit time.Duration) (context.Context, context.CancelFunc) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	if limit <= 0 {
+		limit = 6 * time.Second
+	}
+	if client != nil && client.Timeout > 0 && client.Timeout < limit {
+		limit = client.Timeout
+	}
+	return context.WithTimeout(parent, limit)
 }
 
 func stringValue(value interface{}) string {

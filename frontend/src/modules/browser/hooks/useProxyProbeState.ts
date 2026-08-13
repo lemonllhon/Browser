@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from '../../../shared/components'
 import { browserProxyBatchCheckIPHealth, browserProxyBatchTestSpeed, browserProxyCheckIPHealth, browserProxyTestSpeed, onBrowserProxyIPHealthResult } from '../api'
 import type { ProxyIPHealthResult } from '../types'
@@ -9,7 +9,7 @@ import { proxyHealthHasIPPureRisk } from '../utils/proxyDisplay'
 const PROBE_CHUNK_SIZE = 25
 const SPEED_PROBE_CONCURRENCY = 5
 const IP_HEALTH_PROBE_CONCURRENCY = 5
-const RISK_SUPPLEMENT_KEYS = ['riskSupplement', 'riskSupplementStatus', 'riskSupplementCheckedAt', 'riskSupplementNextRetryAt', 'riskSupplementError'] as const
+const RISK_SUPPLEMENT_KEYS = ['riskSupplement', 'riskSupplementStatus', 'riskSupplementCheckedAt', 'riskSupplementNextRetryAt', 'riskSupplementError', 'riskSupplementSource', 'riskSupplementHistory'] as const
 
 function mergeIPHealthResult(current: ProxyIPHealthResult | undefined, incoming: ProxyIPHealthResult): ProxyIPHealthResult {
   if (!current || !current.ok || !incoming.ok || !current.ip || current.ip.toLowerCase() !== incoming.ip.toLowerCase()) {
@@ -27,7 +27,9 @@ function mergeIPHealthResult(current: ProxyIPHealthResult | undefined, incoming:
   const enriched = proxyHealthHasIPPureRisk(current)
   return {
     ...incoming,
-    source: enriched ? current.source : incoming.source,
+    // risk-aggregate is metadata, never a replacement for the authoritative
+    // endpoint that proved connectivity and the exit IP.
+    source: incoming.source,
     fraudScore: enriched ? current.fraudScore : incoming.fraudScore,
     isResidential: enriched ? current.isResidential : incoming.isResidential,
     isBroadcast: enriched ? current.isBroadcast : incoming.isBroadcast,
@@ -44,6 +46,7 @@ export function useProxyProbeState() {
   const [checkingAllIPHealth, setCheckingAllIPHealth] = useState(false)
   const [ipHealthDetailOpen, setIPHealthDetailOpen] = useState(false)
   const [currentIPHealthDetail, setCurrentIPHealthDetail] = useState<ProxyIPHealthResult | null>(null)
+  const manualHealthIdsRef = useRef<Set<string>>(new Set())
 
   useEffect(() => {
     writeLatencyCache(latencyMap)
@@ -57,6 +60,16 @@ export function useProxyProbeState() {
     if (!result?.proxyId) return
     setIPHealthMap(prev => ({ ...prev, [result.proxyId]: mergeIPHealthResult(prev[result.proxyId], result) }))
     setCurrentIPHealthDetail(current => current?.proxyId === result.proxyId ? mergeIPHealthResult(current, result) : current)
+    if (result.rawData?.riskSupplementOnlyUpdate === true) return
+    const manuallyRequested = manualHealthIdsRef.current.delete(result.proxyId)
+    setCheckingIPHealthIds(prev => {
+      const next = new Set(prev)
+      next.delete(result.proxyId)
+      return next
+    })
+    if (manuallyRequested && !result.ok) {
+      toast.error(result.error || 'IP 健康检测失败')
+    }
   }), [])
 
   const pruneProbeCaches = (validIds: Set<string>) => {
@@ -165,20 +178,30 @@ export function useProxyProbeState() {
     if (checkingIPHealthIds.has(record.proxyId)) return
 
     setCheckingIPHealthIds(prev => new Set(prev).add(record.proxyId))
+    manualHealthIdsRef.current.add(record.proxyId)
+    let queued = false
     try {
       const result = await browserProxyCheckIPHealth(record.proxyId)
+      if (result.status === 'queued') {
+        queued = true
+        return
+      }
+      manualHealthIdsRef.current.delete(record.proxyId)
       setIPHealthMap(prev => ({ ...prev, [record.proxyId]: mergeIPHealthResult(prev[record.proxyId], result) }))
       if (!result.ok) {
         toast.error(result.error || `${record.proxyName} 检测失败`)
       }
     } catch (error: unknown) {
+      manualHealthIdsRef.current.delete(record.proxyId)
       toast.error(error instanceof Error ? error.message : `${record.proxyName} IP 健康检测失败`)
     } finally {
-      setCheckingIPHealthIds(prev => {
-        const next = new Set(prev)
-        next.delete(record.proxyId)
-        return next
-      })
+      if (!queued) {
+        setCheckingIPHealthIds(prev => {
+          const next = new Set(prev)
+          next.delete(record.proxyId)
+          return next
+        })
+      }
     }
   }
 
@@ -241,6 +264,11 @@ export function useProxyProbeState() {
     setIPHealthDetailOpen(true)
   }
 
+  const syncOpenIPHealthDetailResult = useCallback((result: ProxyIPHealthResult | undefined) => {
+    if (!result) return
+    setCurrentIPHealthDetail(current => current?.proxyId === result.proxyId ? mergeIPHealthResult(current, result) : current)
+  }, [])
+
   return {
     latencyMap,
     setLatencyMap,
@@ -260,5 +288,6 @@ export function useProxyProbeState() {
     handleCheckAllIPHealth,
     openIPHealthDetail,
     openIPHealthDetailResult,
+    syncOpenIPHealthDetailResult,
   }
 }

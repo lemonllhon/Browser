@@ -146,19 +146,10 @@ func fetchProxyRiskSupplementContext(
 
 	log := logger.New("ProxyRisk")
 	records := make([]riskProviderRecord, 0, 3)
-	// ipwho.is 按 IP 查询，不经过被测节点，避免 IPPure 的失败影响基础信息。
-	data, err := fetchIPWhoIsContext(ctx, primaryIP)
-	record := riskProviderRecord{Name: "ipwhois", CheckedAt: time.Now().UTC().Format(time.RFC3339Nano)}
-	if err != nil {
-		record.Status = "failed"
-		record.Error = err.Error()
-		log.Warn("风险补充源失败，不影响节点健康", logger.F("provider", record.Name), logger.F("ip", primaryIP), logger.F("error", err.Error()))
-	} else {
-		record.Status = "passed"
-		record.Data = data
-	}
-	records = append(records, record)
-
+	// IPPure is the preferred residential/datacenter and fraud-score source.
+	// Call it first through the tested node/final chain. A global geolocation
+	// lookup must never delay a user-triggered IPPure request behind its own
+	// provider throttle.
 	needIPAPI := ippure == nil
 	if ippure != nil {
 		data, err := callIPPureProviderContext(ctx, ippure)
@@ -174,6 +165,20 @@ func fetchProxyRiskSupplementContext(
 		}
 		records = append(records, record)
 	}
+
+	// ipwho.is only enriches the already-observed IP with location and ASN.
+	// It does not traverse the node and cannot replace IPPure semantics.
+	data, err := fetchIPWhoIsContext(ctx, primaryIP)
+	record := riskProviderRecord{Name: "ipwhois", CheckedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	if err != nil {
+		record.Status = "failed"
+		record.Error = err.Error()
+		log.Warn("风险补充源失败，不影响节点健康", logger.F("provider", record.Name), logger.F("ip", primaryIP), logger.F("error", err.Error()))
+	} else {
+		record.Status = "passed"
+		record.Data = data
+	}
+	records = append(records, record)
 
 	// The anonymous ipapi.is quota is intentionally reserved for IPPure gaps.
 	// Successful IPPure results already contain the compatible type/score, so

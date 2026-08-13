@@ -57,24 +57,26 @@ type sharedProxyHealthProbe struct {
 }
 
 type ProxyProbeService struct {
-	app          *App
-	chainSlots   chan struct{}
-	probeCtx     context.Context
-	probeCancel  context.CancelFunc
-	probeGate    sync.RWMutex
-	probeStopped atomic.Bool
-	probeWG      sync.WaitGroup
-	mu           sync.Mutex
-	activeChain  map[string]int
-	frontPenalty map[string]int64
-	riskQueue    chan proxyRiskSupplementJob
-	riskStop     chan struct{}
-	riskDone     chan struct{}
-	riskMu       sync.Mutex
-	riskPending  map[string]struct{}
-	riskStopOnce sync.Once
-	healthMu     sync.Mutex
-	healthActive map[string]*sharedProxyHealthProbe
+	app               *App
+	chainSlots        chan struct{}
+	probeCtx          context.Context
+	probeCancel       context.CancelFunc
+	probeGate         sync.RWMutex
+	probeStopped      atomic.Bool
+	probeWG           sync.WaitGroup
+	mu                sync.Mutex
+	activeChain       map[string]int
+	frontPenalty      map[string]int64
+	riskQueue         chan proxyRiskSupplementJob
+	riskPriorityQueue chan proxyRiskSupplementJob
+	riskRoundQueue    chan proxyRiskSupplementRound
+	riskStop          chan struct{}
+	riskDone          chan struct{}
+	riskMu            sync.Mutex
+	riskPending       map[string]struct{}
+	riskStopOnce      sync.Once
+	healthMu          sync.Mutex
+	healthActive      map[string]*sharedProxyHealthProbe
 }
 
 func NewProxyProbeService(app *App) *ProxyProbeService {
@@ -86,6 +88,13 @@ func NewProxyProbeService(app *App) *ProxyProbeService {
 	}
 	if app != nil {
 		service.riskQueue = make(chan proxyRiskSupplementJob, 256)
+		// Manual checks and import-preview checks must not wait behind a large
+		// startup/background enrichment backlog. IPPure itself remains
+		// single-consumer; this queue only gives user-triggered work priority.
+		service.riskPriorityQueue = make(chan proxyRiskSupplementJob, 512)
+		// Batch/import/maintenance enrichment is represented as complete rounds.
+		// A single consumer executes one node at a time and never overlaps rounds.
+		service.riskRoundQueue = make(chan proxyRiskSupplementRound, 512)
 		service.riskStop = make(chan struct{})
 		service.riskDone = make(chan struct{})
 		service.riskPending = make(map[string]struct{})
@@ -313,8 +322,13 @@ func (s *ProxyProbeService) probe(targetProxyID string, kind ProxyProbeKind, ove
 		return s.stoppedResult(target.ProxyId, kind)
 	}
 	s.persistResult(target, kind, result, options)
-	if kind == ProxyProbeIPHealth && result.OK && options.Persist {
-		s.scheduleRiskSupplement(target, result, options.Proxies, strings.EqualFold(strings.TrimSpace(options.Trigger), "manual"))
+	if kind == ProxyProbeIPHealth && result.OK {
+		if options.Persist {
+			trigger := strings.ToLower(strings.TrimSpace(options.Trigger))
+			if !riskSupplementManagedByRound(trigger) {
+				s.scheduleRiskSupplement(target, result, options.Proxies, trigger == "manual")
+			}
+		}
 	}
 	logFields := []logger.Field{
 		logger.F("run_id", runID), logger.F("trigger", options.Trigger),

@@ -118,6 +118,13 @@ func (a *App) BrowserProxySourceRefresh(sourceID string) error {
 		return fmt.Errorf("%s", firstNonEmpty(result.Error, "订阅刷新失败"))
 	}
 	a.emitBrowserProxiesUpdated()
+	// A manual subscription refresh may introduce nodes that have never been
+	// checked. Run only those changed rows through the authoritative health
+	// batch; its optional risk enrichment is queued as a separate serial round.
+	if len(result.ChangedIDs) > 0 && a.proxyProbeService != nil {
+		changedIDs := append([]string{}, result.ChangedIDs...)
+		go a.browserProxyBatchCheckIPHealth(changedIDs, maxBrowserProxyIPHealthConcurrency, "source-refresh")
+	}
 	return nil
 }
 

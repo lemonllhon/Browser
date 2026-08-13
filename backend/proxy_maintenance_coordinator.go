@@ -461,6 +461,18 @@ func (c *ProxyMaintenanceCoordinator) runRound(scheduledAt time.Time) {
 	// I/J: one authoritative refresh notification after all writes.
 	c.app.emitBrowserProxiesUpdated()
 	c.app.emitEvent("proxy:maintenance:completed", map[string]interface{}{"runId": runID})
+	// Optional risk providers run only after the complete authoritative round,
+	// source refresh and delta probes. The queue serializes this entire round;
+	// the next scheduled maintenance round cannot overlap its enrichment work.
+	if c.app.proxyProbeService != nil {
+		latestIDs := make([]string, 0)
+		for _, item := range c.app.getLatestProxies() {
+			if !shouldSkipProxyMaintenance(item) {
+				latestIDs = append(latestIDs, item.ProxyId)
+			}
+		}
+		c.app.proxyProbeService.scheduleRiskSupplementRound(latestIDs, "maintenance")
+	}
 	c.logRoundComplete(log, runID, startedAt, stats)
 }
 

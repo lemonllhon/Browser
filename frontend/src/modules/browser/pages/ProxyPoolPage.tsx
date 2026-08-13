@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Eye } from 'lucide-react'
 import { Button, Card, ConfirmModal, toast } from '../../../shared/components'
 import type { SortOrder, TableColumn } from '../../../shared/components/Table'
 import type { BrowserProxy, BrowserProxyProbeMeta, BrowserProxyProbePolicy, ProxyIPHealthResult } from '../types'
@@ -40,7 +41,7 @@ import { buildManualSourceURL, collectURLImportSources, defaultImportSourceName,
 import type { URLImportSourceMeta } from '../utils/proxySourceMeta'
 import { buildExactSourceRefreshFilter, buildSourceRefreshFilterSnapshot, normalizePreviewSearchText, previewHealthMatchesFilter, previewLatencyMatchesFilter, sourceRefreshFilterLabel } from '../utils/proxyPreviewFilters'
 import type { PreviewHealthFilter, PreviewLatencyFilter } from '../utils/proxyPreviewFilters'
-import { BUILTIN_PROXY_IDS, buildImportPreview, ensureBuiltinProxies, isBuiltinProxy, proxyHealthCountryCode, proxyHealthIPTypeLabel, proxyHealthRiskScoreLabel, proxyHealthRiskStatusLabel, toDisplayList } from '../utils/proxyDisplay'
+import { BUILTIN_PROXY_IDS, buildImportPreview, ensureBuiltinProxies, isBuiltinProxy, proxyHealthCountryCode, proxyHealthHasIPPureRisk, proxyHealthIPTypeLabel, proxyHealthRiskScoreLabel, proxyHealthRiskStatusLabel, toDisplayList } from '../utils/proxyDisplay'
 import type { ProxyDisplayInfo } from '../utils/proxyDisplay'
 import { buildImportCandidatesFromClash, createExistingProxyIDPicker, nextProxyID, renameSourceProxyName } from '../utils/proxySourceRefresh'
 import { DEFAULT_PROXY_REFRESH_INTERVAL_M, MAX_PROXY_REFRESH_INTERVAL_M, MIN_PROXY_REFRESH_INTERVAL_M, normalizeRefreshIntervalM } from '../utils/proxyRefreshConfig'
@@ -255,6 +256,7 @@ export function ProxyPoolPage() {
     handleCheckAllIPHealth: runCheckAllIPHealth,
     openIPHealthDetail,
     openIPHealthDetailResult,
+    syncOpenIPHealthDetailResult,
   } = useProxyProbeState()
   const {
     previewLatencyMap,
@@ -273,6 +275,15 @@ export function ProxyPoolPage() {
     const interval = normalizeRefreshIntervalM(Number(globalRefreshIntervalM || 0))
     return interval > 0 ? interval : DEFAULT_PROXY_REFRESH_INTERVAL_M
   }, [globalRefreshIntervalM])
+
+  const currentDetailProxyId = currentIPHealthDetail?.proxyId || ''
+
+  // Keep an already-open import-preview detail dialog in sync when its
+  // serialized background risk supplement arrives.
+  useEffect(() => {
+    if (!ipHealthDetailOpen || !currentDetailProxyId) return
+    syncOpenIPHealthDetailResult(previewIPHealthMap[currentDetailProxyId])
+  }, [currentDetailProxyId, ipHealthDetailOpen, previewIPHealthMap, syncOpenIPHealthDetailResult])
 
   const fetchLatestProxyList = useCallback(async () => {
     await refreshBrowserSharedData(['proxies'], { silent: true })
@@ -1068,23 +1079,25 @@ export function ProxyPoolPage() {
           <div className={IP_HEALTH_INFO_CLASS}>
             <span className="text-xs text-red-500 truncate" title={result.error || '检测失败'}>失败</span>
           </div>
-          <Button size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); openIPHealthDetail(record.proxyId) }}>原始</Button>
+          <Button size="sm" variant="ghost" className="h-7 w-7 px-0" title="查看健康来源与详情" aria-label="查看健康来源与详情" onClick={(e) => { e.stopPropagation(); openIPHealthDetail(record.proxyId) }}><Eye className="h-4 w-4" aria-hidden="true" /></Button>
         </div>
       )
     }
 
     const ipType = proxyHealthIPTypeLabel(result)
     const countryCode = proxyHealthCountryCode(result) || '-'
-    const compactHealth = `${ipType} · ${proxyHealthRiskScoreLabel(result)} · ${countryCode} · ${proxyHealthRiskStatusLabel(result)}`
+    const compactHealth = proxyHealthHasIPPureRisk(result)
+      ? `健康通过 · ${ipType} · 风险 ${proxyHealthRiskScoreLabel(result)} · ${countryCode}`
+      : `健康通过 · ${countryCode} · ${proxyHealthRiskStatusLabel(result)}`
     return (
       <div className={IP_HEALTH_CELL_CLASS}>
         <div className={IP_HEALTH_INFO_CLASS}>
           <div className="text-xs text-[var(--color-text-primary)] truncate" title={result.ip || '-'}>{result.ip || '-'}</div>
-          <div className="text-[11px] text-[var(--color-text-muted)] truncate" title={compactHealth}>
+          <div className="text-[11px] text-[var(--color-success)] truncate" title={compactHealth}>
             {compactHealth}
           </div>
         </div>
-        <Button size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); openIPHealthDetail(record.proxyId) }}>原始</Button>
+        <Button size="sm" variant="ghost" className="h-7 w-7 px-0" title="查看健康来源与详情" aria-label="查看健康来源与详情" onClick={(e) => { e.stopPropagation(); openIPHealthDetail(record.proxyId) }}><Eye className="h-4 w-4" aria-hidden="true" /></Button>
       </div>
     )
   }
@@ -1122,23 +1135,25 @@ export function ProxyPoolPage() {
           <div className={IP_HEALTH_INFO_CLASS}>
             <span className="text-xs text-red-500 truncate" title={result.error || '检测失败'}>失败</span>
           </div>
-          <Button size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); openPreviewIPHealthDetail(record.proxyId) }}>原始</Button>
+          <Button size="sm" variant="ghost" className="h-7 w-7 px-0" title="查看健康来源与详情" aria-label="查看健康来源与详情" onClick={(e) => { e.stopPropagation(); openPreviewIPHealthDetail(record.proxyId) }}><Eye className="h-4 w-4" aria-hidden="true" /></Button>
         </div>
       )
     }
 
     const ipType = proxyHealthIPTypeLabel(result)
     const countryCode = proxyHealthCountryCode(result) || '-'
-    const compactHealth = `${ipType} · ${proxyHealthRiskScoreLabel(result)} · ${countryCode} · ${proxyHealthRiskStatusLabel(result)}`
+    const compactHealth = proxyHealthHasIPPureRisk(result)
+      ? `健康通过 · ${ipType} · 风险 ${proxyHealthRiskScoreLabel(result)} · ${countryCode}`
+      : `健康通过 · ${countryCode} · ${proxyHealthRiskStatusLabel(result)}`
     return (
       <div className={IP_HEALTH_CELL_CLASS}>
         <div className={IP_HEALTH_INFO_CLASS}>
           <div className="text-xs text-[var(--color-text-primary)] truncate" title={result.ip || '-'}>{result.ip || '-'}</div>
-          <div className="text-[11px] text-[var(--color-text-muted)] truncate" title={compactHealth}>
+          <div className="text-[11px] text-[var(--color-success)] truncate" title={compactHealth}>
             {compactHealth}
           </div>
         </div>
-        <Button size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); openPreviewIPHealthDetail(record.proxyId) }}>原始</Button>
+        <Button size="sm" variant="ghost" className="h-7 w-7 px-0" title="查看健康来源与详情" aria-label="查看健康来源与详情" onClick={(e) => { e.stopPropagation(); openPreviewIPHealthDetail(record.proxyId) }}><Eye className="h-4 w-4" aria-hidden="true" /></Button>
       </div>
     )
   }
@@ -1743,6 +1758,24 @@ export function ProxyPoolPage() {
         const proxyId = pickExistingID(proxyName, p.proxyConfig) || nextProxyID()
         const old = oldSourceByID.get(proxyId)
         const unchanged = old?.proxyConfig.trim() === p.proxyConfig.trim()
+        const previewHealth = previewIPHealthMap[p.proxyId]
+        const previewLatency = previewLatencyMap[p.proxyId]
+        const hasPreviewLatency = previewLatency !== undefined && previewLatency !== -1
+        const healthForSavedProxy = previewHealth
+          ? { ...previewHealth, proxyId }
+          : undefined
+        const healthMeta = previewHealth
+          ? JSON.stringify({
+              status: previewHealth.status || (previewHealth.ok ? 'passed' : 'target_failed'),
+              probeKind: 'ip_health',
+              probeMode: previewHealth.probeMode || 'direct',
+              actualFrontProxyId: previewHealth.actualFrontProxyId || '',
+              frontSelection: previewHealth.frontSelection || '',
+              failureStage: previewHealth.failureStage || '',
+              error: previewHealth.error || '',
+              updatedAt: previewHealth.updatedAt || new Date().toISOString(),
+            })
+          : undefined
         return {
           proxyId,
           proxyName,
@@ -1759,11 +1792,11 @@ export function ProxyPoolPage() {
           sourceLastRefreshAt: sourceLastRefreshAt || undefined,
           probePolicyJson: old?.probePolicyJson || JSON.stringify(defaultProbePolicy('inherit')),
           allowAutoProbeFront: old?.allowAutoProbeFront !== false,
-          lastLatencyMs: unchanged ? old?.lastLatencyMs : undefined,
-          lastTestOk: unchanged ? old?.lastTestOk : undefined,
-          lastTestedAt: unchanged ? old?.lastTestedAt : undefined,
-          lastIPHealthJson: unchanged ? old?.lastIPHealthJson : undefined,
-          lastProbeMetaJson: unchanged ? old?.lastProbeMetaJson : undefined,
+          lastLatencyMs: hasPreviewLatency ? (previewLatency >= 0 ? previewLatency : -1) : (unchanged ? old?.lastLatencyMs : undefined),
+          lastTestOk: hasPreviewLatency ? previewLatency >= 0 : (unchanged ? old?.lastTestOk : undefined),
+          lastTestedAt: hasPreviewLatency ? new Date().toISOString() : (unchanged ? old?.lastTestedAt : undefined),
+          lastIPHealthJson: healthForSavedProxy ? JSON.stringify(healthForSavedProxy) : (unchanged ? old?.lastIPHealthJson : undefined),
+          lastProbeMetaJson: healthMeta || (unchanged ? old?.lastProbeMetaJson : undefined),
         }
       })
       const allProxies = sourceID
