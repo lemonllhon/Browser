@@ -153,3 +153,22 @@ func TestIPAPIAnonymousBudgetIsIsolatedPerFinalExit(t *testing.T) {
 		t.Fatalf("different exit must keep an independent budget: %v", err)
 	}
 }
+
+func TestIPPureFailureDoesNotBlockNextNode(t *testing.T) {
+	if _, err := callIPPureProvider(func() (map[string]interface{}, error) {
+		return nil, fmt.Errorf("first exit EOF")
+	}); err == nil {
+		t.Fatal("expected the first node failure")
+	}
+
+	want := map[string]interface{}{"ip": "203.0.113.44"}
+	got, err := callIPPureProvider(func() (map[string]interface{}, error) {
+		return want, nil
+	})
+	if err != nil {
+		t.Fatalf("a different node must still execute IPPure after a prior failure: %v", err)
+	}
+	if got["ip"] != want["ip"] {
+		t.Fatalf("unexpected IPPure result: %#v", got)
+	}
+}

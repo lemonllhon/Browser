@@ -36,16 +36,16 @@ func (s *ProxyProbeService) scheduleStoredRiskSupplements(proxies []config.Brows
 			OK:      true,
 			Data:    map[string]interface{}{"ip": health.IP},
 			Meta:    meta,
-		}, proxies)
+		}, proxies, false)
 	}
 }
 
-func (s *ProxyProbeService) scheduleRiskSupplement(target config.BrowserProxy, result ProxyProbeExecutionResult, proxies []config.BrowserProxy) {
+func (s *ProxyProbeService) scheduleRiskSupplement(target config.BrowserProxy, result ProxyProbeExecutionResult, proxies []config.BrowserProxy, force bool) {
 	if s == nil || s.app == nil || s.riskQueue == nil {
 		return
 	}
 	primaryIP := strings.TrimSpace(mapString(result.Data, "ip"))
-	if primaryIP == "" || !proxyRiskSupplementDue(target.LastIPHealthJSON, primaryIP) {
+	if primaryIP == "" || (!force && !proxyRiskSupplementDue(target.LastIPHealthJSON, primaryIP)) {
 		return
 	}
 	key := riskSupplementPendingKey(target, primaryIP)
@@ -67,7 +67,7 @@ func (s *ProxyProbeService) scheduleRiskSupplement(target config.BrowserProxy, r
 	}
 	select {
 	case s.riskQueue <- job:
-		logger.New("ProxyRisk").Info("IPPure 风险补充已排队", logger.F("proxy_id", target.ProxyId), logger.F("ip", primaryIP))
+		logger.New("ProxyRisk").Info("IPPure 风险补充已排队", logger.F("proxy_id", target.ProxyId), logger.F("ip", primaryIP), logger.F("forced", force))
 	default:
 		s.finishRiskSupplement(key)
 		logger.New("ProxyRisk").Warn("IPPure 风险补充队列已满，跳过本次补充", logger.F("proxy_id", target.ProxyId))

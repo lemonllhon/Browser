@@ -314,7 +314,7 @@ func (s *ProxyProbeService) probe(targetProxyID string, kind ProxyProbeKind, ove
 	}
 	s.persistResult(target, kind, result, options)
 	if kind == ProxyProbeIPHealth && result.OK && options.Persist {
-		s.scheduleRiskSupplement(target, result, options.Proxies)
+		s.scheduleRiskSupplement(target, result, options.Proxies, strings.EqualFold(strings.TrimSpace(options.Trigger), "manual"))
 	}
 	logFields := []logger.Field{
 		logger.F("run_id", runID), logger.F("trigger", options.Trigger),

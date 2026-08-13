@@ -3,6 +3,7 @@ package proxy
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -366,7 +367,7 @@ func FetchIPPureRiskInfoWithClashContext(
 		log.Warn("IPPure 检测跳过：未找到代理配置", logger.F("proxy_id", proxyId), logger.F("proxy_count", len(proxies)))
 		return nil, fmt.Errorf("未找到代理配置")
 	}
-	log.Info("IPPure 检测开始", logger.F("proxy_id", proxyId), logger.F("proxy_type", describeProxySource(src)), logger.F("bridge_engine", ResolveProxyBridgeEngine(src, proxies, proxyId)), logger.F("request_route", "proxy_node"))
+	log.Info("IPPure 检测开始", logger.F("proxy_id", proxyId), logger.F("proxy_type", describeProxySource(src)), logger.F("request_route", "proxy_node"))
 
 	client, err := buildIPPureHTTPClient(src, proxyId, proxies, xrayMgr, singboxMgr, clashMgr, 20*time.Second)
 	if err != nil {
@@ -375,36 +376,12 @@ func FetchIPPureRiskInfoWithClashContext(
 	}
 	defer client.CloseIdleConnections()
 
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, defaultIPPureInfoURL, nil)
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "AntChrome/1.0")
-
-	resp, err := client.Do(req)
+	result, status, attempts, err := fetchIPPureJSONWithClientContext(ctx, client, defaultIPPureInfoURL)
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		log.Warn("IPPure 补充请求失败，不影响节点健康", logger.F("proxy_id", proxyId), logger.F("error", err.Error()))
-		return nil, fmt.Errorf("调用 IPPure 接口失败: %w", err)
+		log.Warn("IPPure 补充请求失败，不影响节点健康", logger.F("proxy_id", proxyId), logger.F("attempts", attempts), logger.F("error", err.Error()))
+		return nil, err
 	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		log.Warn("IPPure 补充响应读取失败，不影响节点健康", logger.F("proxy_id", proxyId), logger.F("error", err.Error()))
-		return nil, fmt.Errorf("读取 IPPure 响应失败: %w", err)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		log.Warn("IPPure 补充 HTTP 状态异常，不影响节点健康", logger.F("proxy_id", proxyId), logger.F("status", resp.StatusCode), logger.F("body", bodySnippet(body, 180)))
-		return nil, fmt.Errorf("IPPure HTTP %d: %s", resp.StatusCode, bodySnippet(body, 180))
-	}
-
-	var result map[string]interface{}
-	if err := json.Unmarshal(body, &result); err != nil {
-		log.Warn("IPPure 补充 JSON 解析失败，不影响节点健康", logger.F("proxy_id", proxyId), logger.F("error", err.Error()))
-		return nil, fmt.Errorf("IPPure JSON 解析失败: %w", err)
-	}
-	log.Info("IPPure 检测完成", logger.F("proxy_id", proxyId), logger.F("status", resp.StatusCode), logger.F("request_route", "proxy_node"))
+	log.Info("IPPure 检测完成", logger.F("proxy_id", proxyId), logger.F("status", status), logger.F("attempts", attempts), logger.F("request_route", "proxy_node"))
 	return result, nil
 }
 
@@ -423,32 +400,92 @@ func FetchIPPureRiskInfoWithUpstreamContext(ctx context.Context, proxyID, upstre
 	}
 	log := logger.New("IPPure")
 	log.Info("IPPure 检测开始", logger.F("proxy_id", proxyID), logger.F("request_route", "complete_chain"))
-	client, err := buildProxyHTTPClient(upstream, proxyID, nil, nil, nil, nil, timeout)
+	client, err := buildIPPureHTTPClient(upstream, proxyID, nil, nil, nil, nil, timeout)
 	if err != nil {
 		return nil, err
 	}
 	defer client.CloseIdleConnections()
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, defaultIPPureInfoURL, nil)
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "AntChrome/1.0")
-	resp, err := client.Do(req)
+	result, status, attempts, err := fetchIPPureJSONWithClientContext(ctx, client, defaultIPPureInfoURL)
 	if err != nil {
-		return nil, fmt.Errorf("调用 IPPure 接口失败: %w", err)
+		return nil, err
 	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("读取 IPPure 响应失败: %w", err)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("IPPure HTTP %d: %s", resp.StatusCode, bodySnippet(body, 180))
-	}
-	var result map[string]interface{}
-	if err := json.Unmarshal(body, &result); err != nil {
-		return nil, fmt.Errorf("IPPure JSON 解析失败: %w", err)
-	}
-	log.Info("IPPure 检测完成", logger.F("proxy_id", proxyID), logger.F("status", resp.StatusCode), logger.F("request_route", "complete_chain"))
+	log.Info("IPPure 检测完成", logger.F("proxy_id", proxyID), logger.F("status", status), logger.F("attempts", attempts), logger.F("request_route", "complete_chain"))
 	return result, nil
+}
+
+func fetchIPPureJSONWithClientContext(ctx context.Context, client *http.Client, endpoint string) (map[string]interface{}, int, int, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if client == nil {
+		return nil, 0, 0, fmt.Errorf("IPPure HTTP 客户端未配置")
+	}
+	var lastErr error
+	for attempt := 1; attempt <= 2; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			return nil, 0, attempt, err
+		}
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("Cache-Control", "no-cache")
+		req.Header.Set("User-Agent", "AntChrome/1.0")
+		resp, err := client.Do(req)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, 0, attempt, ctx.Err()
+			}
+			lastErr = fmt.Errorf("调用 IPPure 接口失败: %w", err)
+			if attempt < 2 && isTransientIPPureError(err) {
+				if err := waitIPPureRetry(ctx); err != nil {
+					return nil, 0, attempt, err
+				}
+				continue
+			}
+			return nil, 0, attempt, lastErr
+		}
+		body, readErr := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if readErr != nil {
+			lastErr = fmt.Errorf("读取 IPPure 响应失败: %w", readErr)
+			if attempt < 2 && isTransientIPPureError(readErr) {
+				if err := waitIPPureRetry(ctx); err != nil {
+					return nil, resp.StatusCode, attempt, err
+				}
+				continue
+			}
+			return nil, resp.StatusCode, attempt, lastErr
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return nil, resp.StatusCode, attempt, fmt.Errorf("IPPure HTTP %d: %s", resp.StatusCode, bodySnippet(body, 180))
+		}
+		var result map[string]interface{}
+		if err := json.Unmarshal(body, &result); err != nil {
+			return nil, resp.StatusCode, attempt, fmt.Errorf("IPPure JSON 解析失败: %w", err)
+		}
+		return result, resp.StatusCode, attempt, nil
+	}
+	return nil, 0, 2, lastErr
+}
+
+func isTransientIPPureError(err error) bool {
+	if err == nil {
+		return false
+	}
+	text := strings.ToLower(err.Error())
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		strings.Contains(text, "connection reset") || strings.Contains(text, "connection was aborted") ||
+		strings.Contains(text, "wsarecv") || strings.Contains(text, "tls handshake timeout")
+}
+
+func waitIPPureRetry(ctx context.Context) error {
+	timer := time.NewTimer(250 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 func buildIPPureHTTPClient(
@@ -460,7 +497,36 @@ func buildIPPureHTTPClient(
 	clashMgr *ClashBridgeManager,
 	timeout time.Duration,
 ) (*http.Client, error) {
-	return buildProxyHTTPClient(src, proxyId, proxies, xrayMgr, singboxMgr, clashMgr, timeout)
+	client, err := buildProxyHTTPClient(src, proxyId, proxies, xrayMgr, singboxMgr, clashMgr, timeout)
+	if err != nil {
+		return nil, err
+	}
+	configureIPPureHTTPClient(client)
+	return client, nil
+}
+
+// IPPure worked reliably with HTTP/2 before the generic one-shot probe
+// transport was hardened for unrelated health endpoints. Restore those
+// provider-specific settings without changing the global probe transport.
+func configureIPPureHTTPClient(client *http.Client) {
+	if client == nil {
+		return
+	}
+	var transport *http.Transport
+	switch value := client.Transport.(type) {
+	case *http.Transport:
+		transport = value
+	case *cleanupRoundTripper:
+		transport = value.transport
+	}
+	if transport == nil {
+		return
+	}
+	transport.DisableKeepAlives = false
+	transport.IdleConnTimeout = 30 * time.Second
+	transport.MaxIdleConns = 4
+	transport.MaxIdleConnsPerHost = 2
+	transport.ForceAttemptHTTP2 = true
 }
 
 func bodySnippet(body []byte, max int) string {

@@ -11,7 +11,19 @@ import (
 
 // IsSingBoxProtocol 判断是否为 sing-box 支持的协议（hysteria2/tuic/anytls）
 func IsSingBoxProtocol(proxyConfig string) bool {
-	return ResolveProxyBridgeEngine(proxyConfig, nil, "") == ProxyBridgeSingBox
+	l := strings.ToLower(strings.TrimSpace(proxyConfig))
+	if strings.HasPrefix(l, "hysteria2://") || strings.HasPrefix(l, "hysteria://") || strings.HasPrefix(l, "hy2://") ||
+		strings.HasPrefix(l, "anytls://") {
+		return true
+	}
+	// Clash YAML 格式
+	if strings.Contains(l, "type: hysteria2") || strings.Contains(l, "type:hysteria2") ||
+		strings.Contains(l, "type: hysteria") || strings.Contains(l, "type:hysteria") ||
+		strings.Contains(l, "type: tuic") || strings.Contains(l, "type:tuic") ||
+		strings.Contains(l, "type: anytls") || strings.Contains(l, "type:anytls") {
+		return true
+	}
+	return false
 }
 
 // BuildSingBoxOutbound 解析节点配置，返回 sing-box outbound map
@@ -21,9 +33,6 @@ func BuildSingBoxOutbound(node string) (map[string]interface{}, error) {
 
 	if strings.HasPrefix(l, "hysteria2://") || strings.HasPrefix(l, "hysteria://") || strings.HasPrefix(l, "hy2://") {
 		return parseHysteria2URI(src)
-	}
-	if strings.HasPrefix(l, "tuic://") {
-		return parseTUICURI(src)
 	}
 	if strings.HasPrefix(l, "anytls://") {
 		return parseAnyTLSURI(src)
@@ -35,57 +44,6 @@ func BuildSingBoxOutbound(node string) (map[string]interface{}, error) {
 	}
 
 	return nil, fmt.Errorf("不支持的 sing-box 节点格式")
-}
-
-func parseTUICURI(node string) (map[string]interface{}, error) {
-	u, err := url.Parse(strings.TrimSpace(node))
-	if err != nil {
-		return nil, fmt.Errorf("tuic URI 解析失败: %v", err)
-	}
-	host := u.Hostname()
-	port, _ := strconv.Atoi(u.Port())
-	uuid := ""
-	password := ""
-	if u.User != nil {
-		uuid = u.User.Username()
-		password, _ = u.User.Password()
-	}
-	query := u.Query()
-	if uuid == "" {
-		uuid = query.Get("uuid")
-	}
-	if password == "" {
-		password = firstQuery(query, "password", "token")
-	}
-	if host == "" || port == 0 || uuid == "" {
-		return nil, fmt.Errorf("tuic 节点信息不完整")
-	}
-	tls := map[string]interface{}{
-		"enabled": true,
-		"insecure": isTruthyQuery(query.Get("allow_insecure")) ||
-			isTruthyQuery(query.Get("insecure")) ||
-			isTruthyQuery(query.Get("skip-cert-verify")),
-	}
-	if sni := firstQuery(query, "sni", "servername", "peer"); sni != "" {
-		tls["server_name"] = sni
-	}
-	if alpn := strings.TrimSpace(query.Get("alpn")); alpn != "" {
-		tls["alpn"] = strings.Split(alpn, ",")
-	}
-	congestionControl := firstQuery(query, "congestion_control", "congestion-controller")
-	if congestionControl == "" {
-		congestionControl = "bbr"
-	}
-	return map[string]interface{}{
-		"type":               "tuic",
-		"tag":                "proxy-out",
-		"server":             host,
-		"server_port":        port,
-		"uuid":               uuid,
-		"password":           password,
-		"congestion_control": congestionControl,
-		"tls":                tls,
-	}, nil
 }
 
 // parseHysteria2URI 解析 hysteria2:// URI

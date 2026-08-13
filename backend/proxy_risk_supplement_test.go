@@ -4,6 +4,7 @@ import (
 	"ant-chrome/backend/internal/config"
 	"encoding/json"
 	"testing"
+	"time"
 )
 
 func TestProxyRiskSupplementDueOnlyWhenCurrentExitLacksSupplement(t *testing.T) {
@@ -33,6 +34,33 @@ func TestProxyRiskSupplementDueOnlyWhenCurrentExitLacksSupplement(t *testing.T) 
 	}
 	if !proxyRiskSupplementDue(string(completeJSON), "198.51.100.9") {
 		t.Fatal("a changed exit IP must request a new supplement")
+	}
+}
+
+func TestManualRiskSupplementIgnoresStoredRetryDelay(t *testing.T) {
+	health := ProxyIPHealthResult{
+		Ok: true, IP: "203.0.113.18",
+		RawData: map[string]interface{}{
+			"riskSupplementStatus":      "partial",
+			"riskSupplementNextRetryAt": time.Now().Add(10 * time.Minute).Format(time.RFC3339),
+		},
+	}
+	raw, _ := json.Marshal(health)
+	target := config.BrowserProxy{ProxyId: "manual", ProxyConfig: "socks5://127.0.0.1:1080", LastIPHealthJSON: string(raw)}
+	service := &ProxyProbeService{
+		app:         &App{},
+		riskQueue:   make(chan proxyRiskSupplementJob, 1),
+		riskPending: make(map[string]struct{}),
+	}
+	result := ProxyProbeExecutionResult{ProxyID: target.ProxyId, OK: true, Data: map[string]interface{}{"ip": health.IP}}
+
+	service.scheduleRiskSupplement(target, result, []config.BrowserProxy{target}, false)
+	if len(service.riskQueue) != 0 {
+		t.Fatal("background retry must respect riskSupplementNextRetryAt")
+	}
+	service.scheduleRiskSupplement(target, result, []config.BrowserProxy{target}, true)
+	if len(service.riskQueue) != 1 {
+		t.Fatal("manual single health check must force a real supplement retry")
 	}
 }
 

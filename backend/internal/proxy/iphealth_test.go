@@ -2,11 +2,18 @@ package proxy
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 )
+
+type ippureRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (fn ippureRoundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
+	return fn(request)
+}
 
 func TestFetchProxyHealthJSONAcceptsAuthoritativeWorkerResult(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -147,5 +154,44 @@ func TestFetchCloudflareTraceRejectsInvalidExitIP(t *testing.T) {
 	_, err := fetchCloudflareTrace(server.Client(), server.URL)
 	if err == nil || !strings.Contains(err.Error(), "有效出口 IP") {
 		t.Fatalf("expected invalid exit IP error, got %v", err)
+	}
+}
+
+func TestFetchIPPureRetriesTransientEOFOnce(t *testing.T) {
+	attempts := 0
+	client := &http.Client{Transport: ippureRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		attempts++
+		if attempts == 1 {
+			return nil, io.EOF
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(`{"ip":"203.0.113.27","fraudScore":8}`)),
+			Request:    request,
+		}, nil
+	})}
+
+	result, status, usedAttempts, err := fetchIPPureJSONWithClientContext(context.Background(), client, "https://ippure.test/v1/info")
+	if err != nil {
+		t.Fatalf("transient IPPure EOF should recover: %v", err)
+	}
+	if attempts != 2 || usedAttempts != 2 || status != http.StatusOK || result["ip"] != "203.0.113.27" {
+		t.Fatalf("unexpected retry result: calls=%d attempts=%d status=%d result=%#v", attempts, usedAttempts, status, result)
+	}
+}
+
+func TestConfigureIPPureHTTPClientRestoresProviderTransport(t *testing.T) {
+	transport := newProxyHTTPTransport(20)
+	client := &http.Client{Transport: transport}
+	configureIPPureHTTPClient(client)
+	if transport.DisableKeepAlives {
+		t.Fatal("IPPure transport must allow its stable HTTP/2 connection")
+	}
+	if !transport.ForceAttemptHTTP2 {
+		t.Fatal("IPPure transport must restore HTTP/2 negotiation")
+	}
+	if transport.MaxIdleConnsPerHost != 2 {
+		t.Fatalf("MaxIdleConnsPerHost = %d, want 2", transport.MaxIdleConnsPerHost)
 	}
 }

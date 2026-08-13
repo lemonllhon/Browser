@@ -73,7 +73,16 @@ func IsClashNativeProtocol(proxyConfig string) bool {
 }
 
 func RequiresClashBridge(proxyConfig string, proxies []config.BrowserProxy, proxyId string) bool {
-	return ResolveProxyBridgeEngine(proxyConfig, proxies, proxyId) == ProxyBridgeMihomo
+	src := strings.TrimSpace(proxyConfig)
+	if proxyId != "" {
+		for _, item := range proxies {
+			if strings.EqualFold(item.ProxyId, proxyId) {
+				src = strings.TrimSpace(item.ProxyConfig)
+				break
+			}
+		}
+	}
+	return IsClashNativeProtocol(src)
 }
 
 func ValidateClashNativeConfig(proxyConfig string) error {

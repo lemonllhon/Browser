@@ -48,16 +48,15 @@ func normalizeProxyProbeTrigger(trigger string) string {
 	return trigger
 }
 
-func proxyProbeIdentity(proxyID string, proxies []config.BrowserProxy) (string, string, proxy.ProxyBridgeEngine, bool) {
+func proxyProbeIdentity(proxyID string, proxies []config.BrowserProxy) (string, string, bool) {
 	for _, item := range proxies {
 		if !strings.EqualFold(item.ProxyId, proxyID) {
 			continue
 		}
 		src := strings.TrimSpace(item.ProxyConfig)
-		engine := proxy.ResolveProxyBridgeEngine(src, proxies, proxyID)
-		return strings.TrimSpace(item.ProxyName), proxySourceTypeForLog(src), engine, engine != proxy.ProxyBridgeNone
+		return strings.TrimSpace(item.ProxyName), proxySourceTypeForLog(src), proxyProbeNeedsBridge(proxyID, proxies)
 	}
-	return "", "unknown", proxy.ProxyBridgeNone, false
+	return "", "unknown", false
 }
 
 func proxySourceTypeForLog(src string) string {
@@ -89,7 +88,7 @@ func proxySourceTypeForLog(src string) string {
 }
 
 func proxyProbeLogFields(trace proxyProbeTrace, proxyID string, proxies []config.BrowserProxy, attempt int) []logger.Field {
-	proxyName, proxyType, bridgeEngine, bridge := proxyProbeIdentity(proxyID, proxies)
+	proxyName, proxyType, bridge := proxyProbeIdentity(proxyID, proxies)
 	return []logger.Field{
 		logger.F("run_id", trace.RunID),
 		logger.F("trigger", normalizeProxyProbeTrigger(trace.Trigger)),
@@ -100,7 +99,6 @@ func proxyProbeLogFields(trace proxyProbeTrace, proxyID string, proxies []config
 		logger.F("proxy_id", proxyID),
 		logger.F("proxy_name", proxyName),
 		logger.F("proxy_type", proxyType),
-		logger.F("bridge_engine", bridgeEngine),
 		logger.F("bridge_serialized", bridge),
 	}
 }

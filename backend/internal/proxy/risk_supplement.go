@@ -54,12 +54,11 @@ var riskLookupState = struct {
 	lastRequest: make(map[string]time.Time),
 }
 
-var ippureProviderState = struct {
-	sync.Mutex
-	gate          chan struct{}
-	failureStreak int
-	cooldownUntil time.Time
-}{gate: make(chan struct{}, 1)}
+// IPPure enrichment is intentionally single-flight because it is a slow
+// secondary source. Failures must not open a global circuit breaker: every
+// request leaves through a different tested node/final exit, so one exit's EOF
+// says nothing about another exit and must never block a manual single check.
+var ippureProviderGate = make(chan struct{}, 1)
 
 var ipAPIProviderState = struct {
 	sync.Mutex
@@ -207,10 +206,8 @@ func fetchProxyRiskSupplementContext(
 	return result, nil
 }
 
-// callIPPureProvider serializes IPPure and opens a short circuit breaker after
-// repeated EOF/connection failures. This prevents a blocked provider from
-// repeatedly starting bridge kernels for every node while other sources still
-// enrich the same exit IP.
+// callIPPureProvider serializes IPPure requests without sharing failure state
+// across nodes. The caller controls retry timing per stored node/result.
 func callIPPureProvider(fetch func() (map[string]interface{}, error)) (map[string]interface{}, error) {
 	return callIPPureProviderContext(context.Background(), fetch)
 }
@@ -219,34 +216,13 @@ func callIPPureProviderContext(ctx context.Context, fetch func() (map[string]int
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	ippureProviderState.Lock()
-	if time.Now().Before(ippureProviderState.cooldownUntil) {
-		until := ippureProviderState.cooldownUntil
-		ippureProviderState.Unlock()
-		return nil, fmt.Errorf("IPPure 补充源暂时熔断，预计 %s 后重试", until.Format(time.RFC3339))
-	}
-	ippureProviderState.Unlock()
-
 	select {
-	case ippureProviderState.gate <- struct{}{}:
+	case ippureProviderGate <- struct{}{}:
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-	data, err := fetch()
-	<-ippureProviderState.gate
-
-	ippureProviderState.Lock()
-	defer ippureProviderState.Unlock()
-	if err != nil {
-		ippureProviderState.failureStreak++
-		if ippureProviderState.failureStreak >= 3 {
-			ippureProviderState.cooldownUntil = time.Now().Add(10 * time.Minute)
-		}
-		return nil, err
-	}
-	ippureProviderState.failureStreak = 0
-	ippureProviderState.cooldownUntil = time.Time{}
-	return data, nil
+	defer func() { <-ippureProviderGate }()
+	return fetch()
 }
 
 func fetchIPWhoIs(ip string) (map[string]interface{}, error) {
@@ -322,7 +298,7 @@ func fetchIPAPIIsWithProxyContext(
 	}
 	return fetchCachedRiskLookupContext(ctx, "ipapiis", primaryIP, func() (map[string]interface{}, error) {
 		log := logger.New("IPAPIIs")
-		log.Info("ipapi.is 补充请求开始", logger.F("proxy_id", proxyID), logger.F("exit_ip", primaryIP), logger.F("bridge_engine", ResolveProxyBridgeEngine(src, proxies, proxyID)), logger.F("request_route", route))
+		log.Info("ipapi.is 补充请求开始", logger.F("proxy_id", proxyID), logger.F("exit_ip", primaryIP), logger.F("request_route", route))
 		client, err := buildProxyHTTPClient(src, proxyID, proxies, xrayMgr, singboxMgr, clashMgr, timeout)
 		if err != nil {
 			return nil, fmt.Errorf("ipapi.is 被测节点客户端创建失败: %w", err)
