@@ -11,8 +11,15 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
+)
+
+const (
+	browserProxySnapshotPath       = "data/proxies.yaml"
+	legacyBrowserProxySnapshotPath = "proxies.yaml"
+	browserProxyStoreMarkerPath    = "data/proxy-store.initialized"
 )
 
 // ============================================================================
@@ -259,15 +266,89 @@ func normalizeBuiltinProxyNames(proxies []browser.Proxy) []browser.Proxy {
 	return proxies
 }
 
-// loadProxies 启动时加载代理数据。
-// 优先从 ProxyDAO（SQLite）读取；若 DAO 未注入则降级到 proxies.yaml，最后降级到 config.yaml。
-func (a *App) loadProxies() {
-	log := logger.New("Browser")
-
-	builtins := []browser.Proxy{
+func defaultBrowserProxies() []browser.Proxy {
+	return []browser.Proxy{
 		{ProxyId: "__direct__", ProxyName: "直连（不走代理）", ProxyConfig: "direct://"},
 		{ProxyId: "__local__", ProxyName: "应用代理", ProxyConfig: "http://127.0.0.1:7890"},
 	}
+}
+
+func (a *App) browserProxyStoreInitialized() bool {
+	if a == nil {
+		return false
+	}
+	_, err := os.Stat(a.resolveAppPath(browserProxyStoreMarkerPath))
+	return err == nil
+}
+
+// loadBrowserProxySnapshot prefers the data-directory snapshot because the
+// installer preserves data/ across upgrades and optional uninstalls. The root
+// snapshot remains a compatibility/backup mirror for older releases.
+func (a *App) loadBrowserProxySnapshot() ([]browser.Proxy, bool, error) {
+	if a == nil {
+		return nil, false, nil
+	}
+	var firstErr error
+	for _, relativePath := range []string{browserProxySnapshotPath, legacyBrowserProxySnapshotPath} {
+		path := a.resolveAppPath(relativePath)
+		if _, err := os.Stat(path); err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		items, err := config.LoadProxies(path)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		return items, true, nil
+	}
+	return nil, false, firstErr
+}
+
+// persistBrowserProxySnapshot mirrors SQLite's authoritative structural state
+// outside the database. This prevents an empty/recreated database from
+// importing deleted subscriptions from legacy config.yaml on a later upgrade.
+func (a *App) persistBrowserProxySnapshot(proxies []browser.Proxy) error {
+	if a == nil {
+		return fmt.Errorf("应用未初始化")
+	}
+	a.proxySnapshotMu.Lock()
+	defer a.proxySnapshotMu.Unlock()
+
+	snapshot := append([]browser.Proxy{}, proxies...)
+	if err := config.SaveProxies(a.resolveAppPath(browserProxySnapshotPath), snapshot); err != nil {
+		return fmt.Errorf("保存代理持久快照失败: %w", err)
+	}
+	// Keep the legacy root snapshot current for backups and old-version
+	// compatibility. The data snapshot above remains authoritative.
+	if err := config.SaveProxies(a.resolveAppPath(legacyBrowserProxySnapshotPath), snapshot); err != nil {
+		logger.New("Browser").Warn("同步兼容代理快照失败", logger.F("error", err.Error()))
+	}
+	markerPath := a.resolveAppPath(browserProxyStoreMarkerPath)
+	if err := os.MkdirAll(filepath.Dir(markerPath), 0755); err != nil {
+		return fmt.Errorf("创建代理存储标记目录失败: %w", err)
+	}
+	marker := fmt.Sprintf("initialized_at: %s\nversion: %s\n", time.Now().Format(time.RFC3339), strings.TrimSpace(a.version))
+	if err := os.WriteFile(markerPath, []byte(marker), 0644); err != nil {
+		return fmt.Errorf("保存代理存储标记失败: %w", err)
+	}
+	return nil
+}
+
+// loadProxies 启动时加载代理数据。
+// 优先从 ProxyDAO（SQLite）读取；若 DAO 未注入则降级到升级保留快照，
+// 仅在代理存储从未初始化时允许读取 config.yaml 的旧数据。
+func (a *App) loadProxies() {
+	log := logger.New("Browser")
+
+	builtins := defaultBrowserProxies()
 
 	ensureBuiltins := func(list []browser.Proxy) []browser.Proxy {
 		for _, b := range builtins {
@@ -292,20 +373,29 @@ func (a *App) loadProxies() {
 			log.Error("从数据库读取代理失败", logger.F("error", err.Error()))
 		} else if len(list) > 0 {
 			a.config.Browser.Proxies = normalizeBuiltinProxyNames(list)
+			if err := a.persistBrowserProxySnapshot(a.config.Browser.Proxies); err != nil {
+				log.Warn("同步数据库代理持久快照失败", logger.F("error", err.Error()))
+			}
 			log.Info("代理数据从数据库加载完成", logger.F("count", len(list)))
 			return
 		}
 	}
 
-	// 降级：从 proxies.yaml 加载
-	loaded, err := config.LoadProxies(a.resolveAppPath("proxies.yaml"))
+	// 降级：优先从升级保留的 data/proxies.yaml 加载，再兼容旧文件。
+	loaded, found, err := a.loadBrowserProxySnapshot()
 	if err != nil {
-		log.Warn("读取 proxies.yaml 失败", logger.F("error", err.Error()))
+		log.Warn("读取代理持久快照失败", logger.F("error", err.Error()))
 	}
-	if loaded != nil {
+	if found {
 		proxies := normalizeBuiltinProxyNames(ensureBuiltins(loaded))
 		a.config.Browser.Proxies = proxies
-		log.Info("代理数据从 proxies.yaml 加载完成", logger.F("count", len(proxies)))
+		log.Info("代理数据从持久快照加载完成", logger.F("count", len(proxies)))
+		return
+	}
+	if a.browserProxyStoreInitialized() {
+		proxies := normalizeBuiltinProxyNames(defaultBrowserProxies())
+		a.config.Browser.Proxies = proxies
+		log.Warn("代理存储已初始化但数据库和快照为空，跳过旧配置并恢复内置代理")
 		return
 	}
 

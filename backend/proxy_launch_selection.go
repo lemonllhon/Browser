@@ -413,10 +413,9 @@ func isDirectBrowserProxy(item BrowserProxy) bool {
 }
 
 // isLocalBrowserProxy identifies Trace's built-in application proxy. It is a
-// local control endpoint, not an independently testable public proxy node.
-// Health/latency probes must leave it untested instead of trying to route the
-// health request through 127.0.0.1:7890 and counting the refused connection
-// as a real node failure.
+// local control endpoint rather than a managed pool node: automatic and batch
+// probes must skip it. A user may still explicitly run one latency or IP-health
+// request against the exit currently exposed by the configured local port.
 func isLocalBrowserProxy(item BrowserProxy) bool {
 	return strings.EqualFold(strings.TrimSpace(item.ProxyId), "__local__")
 }

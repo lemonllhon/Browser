@@ -413,6 +413,9 @@ func (c *ProxyMaintenanceCoordinator) runRound(scheduledAt time.Time) {
 			// 与手动保存代理列表保持一致：删除节点后立即清理实例对已删除
 			// 节点的绑定，避免实例继续引用已不存在的代理。
 			c.app.reconcileProfileProxyBindings()
+			if err := c.app.persistBrowserProxySnapshot(c.app.getLatestProxies()); err != nil {
+				log.Error("自动删除后同步代理持久快照失败", logger.F("error", err.Error()))
+			}
 		}
 	}
 	if !c.maintenanceEnabled() {
@@ -451,9 +454,13 @@ func (c *ProxyMaintenanceCoordinator) runRound(scheduledAt time.Time) {
 					c.logRoundComplete(log, runID, startedAt, stats)
 					return
 				}
-				_ = c.app.proxyProbeService.probe(id, kind, nil, proxyProbeOptions{
+				options := proxyProbeOptions{
 					Persist: true, Trigger: "maintenance-delta", Proxies: snapshot, ShouldPersist: c.maintenanceEnabled,
-				})
+				}
+				if kind == ProxyProbeIPHealth {
+					options.Progress = c.app.proxyIPHealthProgressEmitter("proxy:iphealth:result", id)
+				}
+				_ = c.app.proxyProbeService.probe(id, kind, nil, options)
 			}
 		}
 	}
@@ -500,9 +507,13 @@ func (c *ProxyMaintenanceCoordinator) runProbePhase(proxies []config.BrowserProx
 					if shouldSkipProxyMaintenance(item) {
 						continue
 					}
-					result := c.app.proxyProbeService.probe(item.ProxyId, kind, nil, proxyProbeOptions{
+					options := proxyProbeOptions{
 						Persist: true, CountFailure: countFailure, Trigger: "maintenance", Proxies: proxies, ShouldPersist: c.maintenanceEnabled,
-					})
+					}
+					if kind == ProxyProbeIPHealth {
+						options.Progress = c.app.proxyIPHealthProgressEmitter("proxy:iphealth:result", item.ProxyId)
+					}
+					result := c.app.proxyProbeService.probe(item.ProxyId, kind, nil, options)
 					results <- result
 					if kind == ProxyProbeLatency {
 						c.app.emitProxyTestResultEvent("proxy:speed:result", proxyProbeExecutionToTestResult(result))

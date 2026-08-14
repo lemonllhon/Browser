@@ -45,6 +45,9 @@ func (s *ProxyProbeService) scheduleStoredRiskSupplements(proxies []config.Brows
 		proxies = s.app.reconcileEquivalentProxyHealth(proxies)
 	}
 	for _, target := range proxies {
+		if shouldSkipProxyMaintenance(target) {
+			continue
+		}
 		health, ok := parseProxyIPHealth(target.LastIPHealthJSON)
 		if !ok || !health.Ok || strings.TrimSpace(health.IP) == "" {
 			continue

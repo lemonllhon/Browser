@@ -41,7 +41,7 @@ import { buildManualSourceURL, collectURLImportSources, defaultImportSourceName,
 import type { URLImportSourceMeta } from '../utils/proxySourceMeta'
 import { buildExactSourceRefreshFilter, buildSourceRefreshFilterSnapshot, normalizePreviewSearchText, previewHealthMatchesFilter, previewLatencyMatchesFilter, sourceRefreshFilterLabel } from '../utils/proxyPreviewFilters'
 import type { PreviewHealthFilter, PreviewLatencyFilter } from '../utils/proxyPreviewFilters'
-import { BUILTIN_PROXY_IDS, buildImportPreview, ensureBuiltinProxies, isBuiltinProxy, proxyHealthCountryCode, proxyHealthHasIPPureRisk, proxyHealthIPTypeLabel, proxyHealthRiskScoreLabel, proxyHealthRiskStatusLabel, toDisplayList } from '../utils/proxyDisplay'
+import { BUILTIN_PROXY_IDS, buildImportPreview, ensureBuiltinProxies, isBuiltinProxy, proxyHealthCountryCode, proxyHealthHasIPPureRisk, toDisplayList } from '../utils/proxyDisplay'
 import type { ProxyDisplayInfo } from '../utils/proxyDisplay'
 import { buildImportCandidatesFromClash, createExistingProxyIDPicker, nextProxyID, renameSourceProxyName } from '../utils/proxySourceRefresh'
 import { DEFAULT_PROXY_REFRESH_INTERVAL_M, MAX_PROXY_REFRESH_INTERVAL_M, MIN_PROXY_REFRESH_INTERVAL_M, normalizeRefreshIntervalM } from '../utils/proxyRefreshConfig'
@@ -96,8 +96,39 @@ function probePolicyLabel(policy: BrowserProxyProbePolicy): string {
   return '自动健康前置'
 }
 
-const IP_HEALTH_CELL_CLASS = 'mx-auto flex h-11 w-[180px] min-w-[180px] max-w-[180px] items-center justify-center gap-1 overflow-hidden'
-const IP_HEALTH_INFO_CLASS = 'w-[100px] min-w-[100px] max-w-[100px] shrink-0 overflow-hidden'
+const IP_HEALTH_CELL_CLASS = 'mx-auto flex h-11 w-[210px] min-w-[210px] max-w-[210px] items-center justify-center gap-1 overflow-hidden'
+const IP_HEALTH_INFO_CLASS = 'w-[174px] min-w-[174px] max-w-[174px] shrink-0 overflow-hidden'
+
+function proxyIPHealthProgressLabel(stage?: string): string {
+  switch ((stage || '').trim()) {
+    case 'resolve_policy': return '解析检测策略...'
+    case 'select_front': return '选择健康前置...'
+    case 'prepare_chain': return '建立链式通道...'
+    case 'wait_bridge': return '等待代理内核...'
+    case 'wait_health_slot': return '等待检测通道...'
+    case 'wait_shared': return '复用相同节点检测...'
+    case 'ip_health_request': return '获取出口 IP...'
+    case 'retry_request': return '重试出口检测...'
+    case 'persist_result': return '保存健康结果...'
+    default: return '等待检测...'
+  }
+}
+
+function proxyIPHealthCompactData(result: ProxyIPHealthResult) {
+  const countryCode = proxyHealthCountryCode(result) || '-'
+  const country = result.country?.trim() || countryCode
+  const region = result.region?.trim() || result.city?.trim() || '-'
+  const healthValue = proxyHealthHasIPPureRisk(result)
+    ? String(100 - Math.max(0, Math.min(100, Math.round(result.fraudScore))))
+    : '-'
+  return {
+    country,
+    countryCode,
+    region,
+    healthValue,
+    title: `IP ${result.ip || '-'} · 国家 ${country} · 健康值 ${healthValue} · 地区 ${region}`,
+  }
+}
 
 function readPersistedIPHealthMap(proxyList: BrowserProxy[]): Record<string, ProxyIPHealthResult> {
   const result: Record<string, ProxyIPHealthResult> = {}
@@ -245,6 +276,7 @@ export function ProxyPoolPage() {
     ipHealthMap,
     setIPHealthMap,
     checkingIPHealthIds,
+    ipHealthProgressMap,
     ipHealthDetailOpen,
     currentIPHealthDetail,
     closeIPHealthDetail,
@@ -262,6 +294,7 @@ export function ProxyPoolPage() {
     previewLatencyMap,
     previewIPHealthMap,
     previewCheckingIPHealthIds,
+    previewIPHealthProgressMap,
     previewTestingAll,
     previewCheckingAllIPHealth,
     resetPreviewProbeState,
@@ -906,7 +939,7 @@ export function ProxyPoolPage() {
     shouldContinue: () => boolean = () => true,
   ) => {
     if (batchProbeRunningRef.current) return false
-    const testable = items.filter(p => p.proxyConfig !== 'direct://')
+    const testable = items.filter(p => p.proxyConfig !== 'direct://' && p.proxyId !== '__local__')
     if (testable.length === 0) {
       if (notify) toast.info('当前没有可批量检测的代理节点')
       return false
@@ -1061,7 +1094,8 @@ export function ProxyPoolPage() {
       return <div className={IP_HEALTH_CELL_CLASS}><span className="text-[var(--color-text-muted)] text-xs">不适用</span></div>
     }
     if (checkingIPHealthIds.has(record.proxyId)) {
-      return <div className={IP_HEALTH_CELL_CLASS}><span className="text-[var(--color-text-muted)] text-xs animate-pulse">检测中...</span></div>
+      const progress = proxyIPHealthProgressLabel(ipHealthProgressMap[record.proxyId])
+      return <div className={IP_HEALTH_CELL_CLASS}><span className="truncate text-xs text-[var(--color-text-muted)] animate-pulse" title={progress}>{progress}</span></div>
     }
 
     const meta = parseProbeMeta(record.lastProbeMetaJson)
@@ -1084,17 +1118,13 @@ export function ProxyPoolPage() {
       )
     }
 
-    const ipType = proxyHealthIPTypeLabel(result)
-    const countryCode = proxyHealthCountryCode(result) || '-'
-    const compactHealth = proxyHealthHasIPPureRisk(result)
-      ? `健康通过 · ${ipType} · 风险 ${proxyHealthRiskScoreLabel(result)} · ${countryCode}`
-      : `健康通过 · ${countryCode} · ${proxyHealthRiskStatusLabel(result)}`
+    const compactHealth = proxyIPHealthCompactData(result)
     return (
       <div className={IP_HEALTH_CELL_CLASS}>
         <div className={IP_HEALTH_INFO_CLASS}>
-          <div className="text-xs text-[var(--color-text-primary)] truncate" title={result.ip || '-'}>{result.ip || '-'}</div>
-          <div className="text-[11px] text-[var(--color-success)] truncate" title={compactHealth}>
-            {compactHealth}
+          <div className="truncate text-xs text-[var(--color-text-primary)]" title={compactHealth.title}>{result.ip || '-'} · {compactHealth.country}</div>
+          <div className="truncate text-[10px] text-[var(--color-success)]" title={compactHealth.title}>
+            健康值 {compactHealth.healthValue} · {compactHealth.region}
           </div>
         </div>
         <Button size="sm" variant="ghost" className="h-7 w-7 px-0" title="查看健康来源与详情" aria-label="查看健康来源与详情" onClick={(e) => { e.stopPropagation(); openIPHealthDetail(record.proxyId) }}><Eye className="h-4 w-4" aria-hidden="true" /></Button>
@@ -1124,7 +1154,8 @@ export function ProxyPoolPage() {
       return <div className={IP_HEALTH_CELL_CLASS}><span className="text-[var(--color-text-muted)] text-xs">不适用</span></div>
     }
     if (previewCheckingIPHealthIds.has(record.proxyId)) {
-      return <div className={IP_HEALTH_CELL_CLASS}><span className="text-[var(--color-text-muted)] text-xs animate-pulse">检测中...</span></div>
+      const progress = proxyIPHealthProgressLabel(previewIPHealthProgressMap[record.proxyId])
+      return <div className={IP_HEALTH_CELL_CLASS}><span className="truncate text-xs text-[var(--color-text-muted)] animate-pulse" title={progress}>{progress}</span></div>
     }
 
     const result = previewIPHealthMap[record.proxyId]
@@ -1140,17 +1171,13 @@ export function ProxyPoolPage() {
       )
     }
 
-    const ipType = proxyHealthIPTypeLabel(result)
-    const countryCode = proxyHealthCountryCode(result) || '-'
-    const compactHealth = proxyHealthHasIPPureRisk(result)
-      ? `健康通过 · ${ipType} · 风险 ${proxyHealthRiskScoreLabel(result)} · ${countryCode}`
-      : `健康通过 · ${countryCode} · ${proxyHealthRiskStatusLabel(result)}`
+    const compactHealth = proxyIPHealthCompactData(result)
     return (
       <div className={IP_HEALTH_CELL_CLASS}>
         <div className={IP_HEALTH_INFO_CLASS}>
-          <div className="text-xs text-[var(--color-text-primary)] truncate" title={result.ip || '-'}>{result.ip || '-'}</div>
-          <div className="text-[11px] text-[var(--color-success)] truncate" title={compactHealth}>
-            {compactHealth}
+          <div className="truncate text-xs text-[var(--color-text-primary)]" title={compactHealth.title}>{result.ip || '-'} · {compactHealth.country}</div>
+          <div className="truncate text-[10px] text-[var(--color-success)]" title={compactHealth.title}>
+            健康值 {compactHealth.healthValue} · {compactHealth.region}
           </div>
         </div>
         <Button size="sm" variant="ghost" className="h-7 w-7 px-0" title="查看健康来源与详情" aria-label="查看健康来源与详情" onClick={(e) => { e.stopPropagation(); openPreviewIPHealthDetail(record.proxyId) }}><Eye className="h-4 w-4" aria-hidden="true" /></Button>
@@ -1618,14 +1645,13 @@ export function ProxyPoolPage() {
     if (!deletingSource) return
     try {
       const latest = await fetchLatestProxyList()
-      if (!latest.some(item => (item.sourceId || '').trim() === deletingSource.sourceId)) {
-        updateSourceArchive(current => current.filter(item => item.sourceId !== deletingSource.sourceId))
-        setDeletingSource(null)
-        toast.info('这个订阅已经被其他窗口删除')
-        return
+      const sourceStillHasNodes = latest.some(item => (item.sourceId || '').trim() === deletingSource.sourceId)
+      if (sourceStillHasNodes) {
+        const updated = latest.filter(item => (item.sourceId || '').trim() !== deletingSource.sourceId)
+        await saveProxies(updated)
       }
-      const updated = latest.filter(item => (item.sourceId || '').trim() !== deletingSource.sourceId)
-      await saveProxies(updated)
+      // Even an empty subscription still has durable policy/quarantine state.
+      // Always remove it so an upgrade cannot reconstruct the deleted source.
       await deleteBrowserProxySourcePolicy(deletingSource.sourceId)
       setSourcePolicies(current => {
         const next = { ...current }
@@ -1634,7 +1660,7 @@ export function ProxyPoolPage() {
       })
       updateSourceArchive(current => current.filter(item => item.sourceId !== deletingSource.sourceId))
       setDeletingSource(null)
-      toast.success('订阅已删除')
+      toast.success(sourceStillHasNodes ? '订阅已删除' : '订阅记录已彻底删除')
     } catch (error: unknown) {
       toast.error(resolveActionErrorMessage(error, '订阅删除失败'))
     }

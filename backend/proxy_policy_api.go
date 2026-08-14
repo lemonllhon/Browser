@@ -79,7 +79,20 @@ func (a *App) BrowserProxySourcePolicyDelete(sourceID string) error {
 	if a == nil || a.proxySourcePolicyDAO == nil {
 		return fmt.Errorf("资源策略服务未初始化")
 	}
-	return a.proxySourcePolicyDAO.Delete(sourceID)
+	sourceID = strings.TrimSpace(sourceID)
+	if sourceID == "" {
+		return fmt.Errorf("资源 ID 不能为空")
+	}
+	if err := a.proxySourcePolicyDAO.Delete(sourceID); err != nil {
+		return err
+	}
+	if a.proxyQuarantineDAO != nil {
+		if err := a.proxyQuarantineDAO.DeleteSource(sourceID); err != nil {
+			return fmt.Errorf("删除代理资源隔离记录失败: %w", err)
+		}
+	}
+	a.emitBrowserProxiesUpdated()
+	return nil
 }
 
 func (a *App) BrowserProxySourceQuarantineList(sourceID string) []BrowserProxySourceQuarantine {

@@ -3,12 +3,58 @@ package backend
 import (
 	"ant-chrome/backend/internal/browser"
 	"ant-chrome/backend/internal/config"
+	"ant-chrome/backend/internal/database"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestMigrateToSQLiteDoesNotRestoreLegacyConfigAfterProxyStoreInitialized(t *testing.T) {
+	root := t.TempDir()
+	app := newRuntimeStateTestApp(root)
+	app.config.Browser.Proxies = []BrowserProxy{{
+		ProxyId: "deleted-subscription-node", ProxyName: "Deleted", ProxyConfig: "http://127.0.0.1:18080",
+		SourceID: "deleted-source", SourceURL: "https://example.test/deleted-subscription",
+	}}
+	markerPath := app.resolveAppPath(browserProxyStoreMarkerPath)
+	if err := os.MkdirAll(filepath.Dir(markerPath), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(markerPath, []byte("initialized\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	db, err := database.NewDB(filepath.Join(root, "data", "migration.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	conn := db.GetConn()
+	app.browserMgr.CoreDAO = browser.NewSQLiteCoreDAO(conn)
+	app.browserMgr.ProxyDAO = browser.NewSQLiteProxyDAO(conn)
+	app.browserMgr.ProfileDAO = browser.NewSQLiteProfileDAO(conn)
+	app.browserMgr.BookmarkDAO = browser.NewSQLiteBookmarkDAO(conn)
+	app.proxyRouteDAO = browser.NewSQLiteProxyRouteDAO(conn)
+
+	app.migrateToSQLite()
+	proxies, err := app.browserMgr.ProxyDAO.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range proxies {
+		if item.SourceID == "deleted-source" || item.ProxyId == "deleted-subscription-node" {
+			t.Fatalf("deleted subscription was restored from legacy config: %#v", proxies)
+		}
+	}
+	if len(proxies) != 2 {
+		t.Fatalf("expected only builtin proxies after initialized-store recovery, got %#v", proxies)
+	}
+}
 
 func TestBrowserProfileListReconcilesSharedRuntimeState(t *testing.T) {
 	ln := mustListenLoopback(t)
@@ -697,6 +743,20 @@ func TestSaveBrowserProxiesDiffSavesAndPreservesProbeResults(t *testing.T) {
 	}
 	if _, exists := byID["add"]; !exists {
 		t.Fatalf("expected new proxy to be inserted, got %#v", dao.proxies)
+	}
+	for _, relativePath := range []string{browserProxySnapshotPath, legacyBrowserProxySnapshotPath} {
+		snapshot, err := config.LoadProxies(app.resolveAppPath(relativePath))
+		if err != nil {
+			t.Fatalf("load proxy snapshot %s failed: %v", relativePath, err)
+		}
+		for _, item := range snapshot {
+			if item.ProxyId == "remove" {
+				t.Fatalf("deleted proxy resurrected in snapshot %s: %#v", relativePath, snapshot)
+			}
+		}
+	}
+	if _, err := os.Stat(app.resolveAppPath(browserProxyStoreMarkerPath)); err != nil {
+		t.Fatalf("expected proxy store marker after save: %v", err)
 	}
 }
 

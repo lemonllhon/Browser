@@ -509,7 +509,11 @@ func (a *App) refreshProxySourceWithGuard(sourceID string, snapshot []config.Bro
 			_ = a.browserMgr.ProxyDAO.Delete(item.ProxyId)
 		}
 	}
-	a.reconcileEquivalentProxyHealth(a.getLatestProxies())
+	latest := a.reconcileEquivalentProxyHealth(a.getLatestProxies())
+	if err := a.persistBrowserProxySnapshot(latest); err != nil {
+		result.Error = fmt.Sprintf("订阅已刷新，但持久快照同步失败: %v", err)
+		return result
+	}
 	policyJSON, _ := json.Marshal(probePolicy)
 	if a.proxySourcePolicyDAO != nil {
 		_ = a.proxySourcePolicyDAO.Upsert(browser.ProxySourceProbePolicy{

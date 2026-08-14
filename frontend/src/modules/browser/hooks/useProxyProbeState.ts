@@ -9,6 +9,7 @@ import { proxyHealthHasIPPureRisk } from '../utils/proxyDisplay'
 const PROBE_CHUNK_SIZE = 25
 const SPEED_PROBE_CONCURRENCY = 5
 const IP_HEALTH_PROBE_CONCURRENCY = 5
+const LOCAL_APPLICATION_PROXY_ID = '__local__'
 const RISK_SUPPLEMENT_KEYS = ['riskSupplement', 'riskSupplementStatus', 'riskSupplementCheckedAt', 'riskSupplementNextRetryAt', 'riskSupplementError', 'riskSupplementSource', 'riskSupplementHistory'] as const
 
 function mergeIPHealthResult(current: ProxyIPHealthResult | undefined, incoming: ProxyIPHealthResult): ProxyIPHealthResult {
@@ -43,6 +44,7 @@ export function useProxyProbeState() {
   const [testingAll, setTestingAll] = useState(false)
   const [ipHealthMap, setIPHealthMap] = useState<Record<string, ProxyIPHealthResult>>(readIPHealthCache)
   const [checkingIPHealthIds, setCheckingIPHealthIds] = useState<Set<string>>(new Set())
+  const [ipHealthProgressMap, setIPHealthProgressMap] = useState<Record<string, string>>({})
   const [checkingAllIPHealth, setCheckingAllIPHealth] = useState(false)
   const [ipHealthDetailOpen, setIPHealthDetailOpen] = useState(false)
   const [currentIPHealthDetail, setCurrentIPHealthDetail] = useState<ProxyIPHealthResult | null>(null)
@@ -58,10 +60,20 @@ export function useProxyProbeState() {
 
   useEffect(() => onBrowserProxyIPHealthResult(result => {
     if (!result?.proxyId) return
+    if (result.status === 'progress') {
+      setIPHealthProgressMap(prev => ({ ...prev, [result.proxyId]: result.failureStage || 'queued' }))
+      setCheckingIPHealthIds(prev => new Set(prev).add(result.proxyId))
+      return
+    }
     setIPHealthMap(prev => ({ ...prev, [result.proxyId]: mergeIPHealthResult(prev[result.proxyId], result) }))
     setCurrentIPHealthDetail(current => current?.proxyId === result.proxyId ? mergeIPHealthResult(current, result) : current)
     if (result.rawData?.riskSupplementOnlyUpdate === true) return
     const manuallyRequested = manualHealthIdsRef.current.delete(result.proxyId)
+    setIPHealthProgressMap(prev => {
+      const next = { ...prev }
+      delete next[result.proxyId]
+      return next
+    })
     setCheckingIPHealthIds(prev => {
       const next = new Set(prev)
       next.delete(result.proxyId)
@@ -98,6 +110,18 @@ export function useProxyProbeState() {
       })
       return changed ? next : prev
     })
+
+    setIPHealthProgressMap(prev => {
+      const next = Object.fromEntries(Object.entries(prev).filter(([proxyId]) => validIds.has(proxyId)))
+      return Object.keys(next).length === Object.keys(prev).length ? prev : next
+    })
+    setCheckingIPHealthIds(prev => {
+      const next = new Set(Array.from(prev).filter(proxyId => validIds.has(proxyId)))
+      return next.size === prev.size ? prev : next
+    })
+    manualHealthIdsRef.current.forEach(proxyId => {
+      if (!validIds.has(proxyId)) manualHealthIdsRef.current.delete(proxyId)
+    })
   }
 
   const removeProbeResults = (deleteIds: Set<string>) => {
@@ -111,6 +135,17 @@ export function useProxyProbeState() {
       deleteIds.forEach(id => { delete next[id] })
       return next
     })
+    setIPHealthProgressMap(prev => {
+      const next = { ...prev }
+      deleteIds.forEach(id => { delete next[id] })
+      return next
+    })
+    setCheckingIPHealthIds(prev => {
+      const next = new Set(prev)
+      deleteIds.forEach(id => next.delete(id))
+      return next
+    })
+    deleteIds.forEach(id => manualHealthIdsRef.current.delete(id))
   }
 
   const handleTestOne = async (record: ProxyDisplayInfo) => {
@@ -134,6 +169,7 @@ export function useProxyProbeState() {
   }
 
   const handleTestAll = async (testable: ProxyDisplayInfo[], trigger = 'manual') => {
+    testable = testable.filter(proxy => proxy.proxyId !== LOCAL_APPLICATION_PROXY_ID)
     if (testable.length === 0) return []
     setTestingAll(true)
 
@@ -178,6 +214,7 @@ export function useProxyProbeState() {
     if (checkingIPHealthIds.has(record.proxyId)) return
 
     setCheckingIPHealthIds(prev => new Set(prev).add(record.proxyId))
+    setIPHealthProgressMap(prev => ({ ...prev, [record.proxyId]: 'queued' }))
     manualHealthIdsRef.current.add(record.proxyId)
     let queued = false
     try {
@@ -196,6 +233,11 @@ export function useProxyProbeState() {
       toast.error(error instanceof Error ? error.message : `${record.proxyName} IP 健康检测失败`)
     } finally {
       if (!queued) {
+        setIPHealthProgressMap(prev => {
+          const next = { ...prev }
+          delete next[record.proxyId]
+          return next
+        })
         setCheckingIPHealthIds(prev => {
           const next = new Set(prev)
           next.delete(record.proxyId)
@@ -206,6 +248,7 @@ export function useProxyProbeState() {
   }
 
   const handleCheckAllIPHealth = async (testable: ProxyDisplayInfo[], notify = true, trigger = 'manual') => {
+    testable = testable.filter(proxy => proxy.proxyId !== LOCAL_APPLICATION_PROXY_ID)
     if (testable.length === 0) return []
     setCheckingAllIPHealth(true)
 
@@ -217,6 +260,11 @@ export function useProxyProbeState() {
       for (let start = 0; start < ids.length; start += PROBE_CHUNK_SIZE) {
         const chunkIds = ids.slice(start, start + PROBE_CHUNK_SIZE)
         setCheckingIPHealthIds(prev => new Set([...Array.from(prev), ...chunkIds]))
+        setIPHealthProgressMap(prev => {
+          const next = { ...prev }
+          chunkIds.forEach(proxyId => { next[proxyId] = 'queued' })
+          return next
+        })
         const results = await browserProxyBatchCheckIPHealth(chunkIds, IP_HEALTH_PROBE_CONCURRENCY, trigger)
         allResults.push(...results)
         setIPHealthMap(prev => {
@@ -233,6 +281,11 @@ export function useProxyProbeState() {
           chunkIds.forEach(id => next.delete(id))
           return next
         })
+        setIPHealthProgressMap(prev => {
+          const next = { ...prev }
+          chunkIds.forEach(id => { delete next[id] })
+          return next
+        })
       }
       const failed = allResults.filter(r => !r.ok).length
       if (notify && failed > 0) {
@@ -242,6 +295,11 @@ export function useProxyProbeState() {
       }
       return allResults
     } finally {
+      setIPHealthProgressMap(prev => {
+        const next = { ...prev }
+        ids.forEach(id => { delete next[id] })
+        return next
+      })
       setCheckingIPHealthIds(prev => {
         const next = new Set(prev)
         ids.forEach(id => next.delete(id))
@@ -276,6 +334,7 @@ export function useProxyProbeState() {
     ipHealthMap,
     setIPHealthMap,
     checkingIPHealthIds,
+    ipHealthProgressMap,
     checkingAllIPHealth,
     ipHealthDetailOpen,
     currentIPHealthDetail,

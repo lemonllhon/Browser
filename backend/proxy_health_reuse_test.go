@@ -87,6 +87,7 @@ func TestRunSharedIPHealthProbeExecutesEquivalentRequestOnce(t *testing.T) {
 
 	const count = 8
 	results := make([]ProxyProbeExecutionResult, count)
+	var waitSharedReported atomic.Bool
 	var wg sync.WaitGroup
 	wg.Add(count)
 	go func() {
@@ -98,7 +99,11 @@ func TestRunSharedIPHealthProbeExecutesEquivalentRequestOnce(t *testing.T) {
 		index := i
 		go func() {
 			defer wg.Done()
-			results[index] = service.runSharedIPHealthProbe(context.Background(), "same-transport", fmt.Sprintf("proxy-%d", index), execute)
+			results[index] = service.runSharedIPHealthProbe(context.Background(), "same-transport", fmt.Sprintf("proxy-%d", index), execute, func(stage string) {
+				if stage == "wait_shared" {
+					waitSharedReported.Store(true)
+				}
+			})
 		}()
 	}
 	time.Sleep(20 * time.Millisecond)
@@ -106,6 +111,9 @@ func TestRunSharedIPHealthProbeExecutesEquivalentRequestOnce(t *testing.T) {
 	wg.Wait()
 	if calls.Load() != 1 {
 		t.Fatalf("shared health probe executed %d times, want 1", calls.Load())
+	}
+	if !waitSharedReported.Load() {
+		t.Fatal("shared health probe waiter did not report wait_shared progress")
 	}
 	for index, result := range results {
 		if result.ProxyID != fmt.Sprintf("proxy-%d", index) || !result.OK {

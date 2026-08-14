@@ -57,6 +57,7 @@ type App struct {
 	proxyChainService           *ProxyChainService
 	proxyProbeService           *ProxyProbeService
 	proxyMaintenanceCoordinator *ProxyMaintenanceCoordinator
+	proxySnapshotMu             sync.Mutex
 	manualProxyHealthMu         sync.Mutex
 	manualProxyHealthActive     map[string]struct{}
 	launchCodeSvc               *launchcode.LaunchCodeService
@@ -1678,7 +1679,19 @@ func (a *App) BrowserProxyBatchTestSpeed(proxyIds []string, concurrency int) []P
 	return a.browserProxyBatchTestSpeed(proxyIds, concurrency, "unknown")
 }
 
+func excludeLocalApplicationProxyFromBatch(proxyIDs []string) []string {
+	filtered := make([]string, 0, len(proxyIDs))
+	for _, proxyID := range proxyIDs {
+		if strings.EqualFold(strings.TrimSpace(proxyID), "__local__") {
+			continue
+		}
+		filtered = append(filtered, proxyID)
+	}
+	return filtered
+}
+
 func (a *App) browserProxyBatchTestSpeed(proxyIds []string, concurrency int, trigger string) []ProxyTestResult {
+	proxyIds = excludeLocalApplicationProxyFromBatch(proxyIds)
 	if len(proxyIds) == 0 {
 		return []ProxyTestResult{}
 	}
@@ -1799,13 +1812,33 @@ func (a *App) BrowserProxyPreviewBatchTestSpeed(items []ProxyPreviewTestInput, c
 // BrowserProxyCheckIPHealth 通过 Trace 专属接口检测单个代理的出口 IP 健康信息，
 // 成功后再异步排队补充 IPPure 风险数据。
 func (a *App) BrowserProxyCheckIPHealth(proxyId string) ProxyIPHealthResult {
-	execution := a.proxyProbeService.Probe(proxyId, ProxyProbeIPHealth, nil)
-	result := proxyProbeExecutionToIPHealthResult(execution, a.getLatestProxies())
+	proxies := a.getLatestProxies()
+	execution := a.proxyProbeService.probe(proxyId, ProxyProbeIPHealth, nil, proxyProbeOptions{
+		Persist: true, Trigger: "manual", Proxies: proxies,
+		Progress: a.proxyIPHealthProgressEmitter("proxy:iphealth:result", proxyId),
+	})
+	result := proxyProbeExecutionToIPHealthResult(execution, proxies)
 	a.emitBrowserProxiesUpdated()
 	if a.ctx != nil {
 		a.emitProxyIPHealthResultEvent("proxy:iphealth:result", result)
 	}
 	return result
+}
+
+func (a *App) proxyIPHealthProgressEmitter(eventName, proxyID string) func(stage string) {
+	return func(stage string) {
+		if a == nil || a.ctx == nil || strings.TrimSpace(proxyID) == "" || strings.TrimSpace(stage) == "" {
+			return
+		}
+		a.emitProxyIPHealthResultEvent(eventName, ProxyIPHealthResult{
+			ProxyId:      proxyID,
+			Source:       "trace-cloudflare",
+			Status:       "progress",
+			FailureStage: stage,
+			RawData:      map[string]interface{}{},
+			UpdatedAt:    time.Now().Format(time.RFC3339),
+		})
+	}
 }
 
 // StartBrowserProxyCheckIPHealth starts a user-requested single-node probe and
@@ -1857,6 +1890,7 @@ func (a *App) BrowserProxyBatchCheckIPHealth(proxyIds []string, concurrency int)
 }
 
 func (a *App) browserProxyBatchCheckIPHealth(proxyIds []string, concurrency int, trigger string) []ProxyIPHealthResult {
+	proxyIds = excludeLocalApplicationProxyFromBatch(proxyIds)
 	if len(proxyIds) == 0 {
 		return []ProxyIPHealthResult{}
 	}
@@ -1889,6 +1923,7 @@ func (a *App) browserProxyBatchCheckIPHealth(proxyIds []string, concurrency int,
 			for job := range jobs {
 				execution := a.proxyProbeService.probe(job.ProxyId, ProxyProbeIPHealth, nil, proxyProbeOptions{
 					Persist: true, Trigger: workerTrigger, Proxies: proxies,
+					Progress: a.proxyIPHealthProgressEmitter("proxy:iphealth:result", job.ProxyId),
 				})
 				result := proxyProbeExecutionToIPHealthResult(execution, proxies)
 				results[job.Idx] = result
@@ -1968,7 +2003,10 @@ func (a *App) BrowserProxyPreviewBatchCheckIPHealth(items []ProxyPreviewTestInpu
 						break
 					}
 				}
-				execution := a.proxyProbeService.ProbePreview(job.ProxyId, ProxyProbeIPHealth, policy, proxies)
+				execution := a.proxyProbeService.probe(job.ProxyId, ProxyProbeIPHealth, policy, proxyProbeOptions{
+					Persist: false, Trigger: "preview", Proxies: proxies,
+					Progress: a.proxyIPHealthProgressEmitter("proxy:preview:iphealth:result", job.ProxyId),
+				})
 				result := proxyProbeExecutionToIPHealthResult(execution, proxies)
 				results[job.Idx] = result
 				if a.ctx != nil {
@@ -2383,6 +2421,10 @@ func (a *App) SaveBrowserProxies(proxies []BrowserProxy) error {
 		// instead of showing a blank IP-health column and probing it again.
 		latest := a.reconcileEquivalentProxyHealth(a.getLatestProxies())
 		a.config.Browser.Proxies = append([]BrowserProxy{}, latest...)
+		if err := a.persistBrowserProxySnapshot(latest); err != nil {
+			log.Error("同步代理持久快照失败", logger.F("error", err))
+			return err
+		}
 		if a.proxyProbeService != nil {
 			a.proxyProbeService.scheduleStoredRiskSupplements(latest)
 			newHealthIDs := make([]string, 0)
@@ -2407,7 +2449,7 @@ func (a *App) SaveBrowserProxies(proxies []BrowserProxy) error {
 	}
 
 	// 降级：写入 proxies.yaml
-	if err := config.SaveProxies(a.resolveAppPath("proxies.yaml"), normalized); err != nil {
+	if err := a.persistBrowserProxySnapshot(normalized); err != nil {
 		log.Error("代理列表保存失败", logger.F("error", err))
 		return err
 	}
@@ -2597,17 +2639,23 @@ func (a *App) migrateToSQLite() {
 	// 迁移/初始化代理
 	if proxies, err := a.browserMgr.ProxyDAO.List(); err == nil && len(proxies) == 0 {
 		var srcProxies []browser.Proxy
-		// 优先 proxies.yaml，其次 config.yaml
-		if loaded, err := config.LoadProxies(a.resolveAppPath("proxies.yaml")); err == nil && len(loaded) > 0 {
+		// 新的 data/proxies.yaml 是升级时保留的权威回退快照；旧根目录
+		// proxies.yaml 仅用于兼容。存储一旦初始化，数据库/快照为空也不能
+		// 再从陈旧 config.yaml 导入，否则用户删除的订阅会在升级后复活。
+		if loaded, found, loadErr := a.loadBrowserProxySnapshot(); loadErr != nil {
+			log.Warn("读取代理持久快照失败", logger.F("error", loadErr))
+		} else if found {
 			srcProxies = loaded
+			if len(srcProxies) == 0 {
+				srcProxies = defaultBrowserProxies()
+			}
+		} else if a.browserProxyStoreInitialized() {
+			srcProxies = defaultBrowserProxies()
 		} else if len(a.config.Browser.Proxies) > 0 {
 			srcProxies = a.config.Browser.Proxies
 		} else {
 			// 初始化默认代理
-			srcProxies = []browser.Proxy{
-				{ProxyId: "__direct__", ProxyName: "直连（不走代理）", ProxyConfig: "direct://"},
-				{ProxyId: "__local__", ProxyName: "应用代理", ProxyConfig: "http://127.0.0.1:7890"},
-			}
+			srcProxies = defaultBrowserProxies()
 			log.Info("代理表为空，初始化默认代理")
 		}
 		for _, p := range srcProxies {

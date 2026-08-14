@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { CSSProperties, ReactNode } from 'react'
+import type { CSSProperties, MouseEvent as ReactMouseEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, ChevronDown, Minus, Search, X } from 'lucide-react'
 
@@ -614,13 +614,31 @@ export function ProxyCheckbox({
   stopPropagation = false,
   label,
 }: ProxyCheckboxProps) {
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  const handleLabelClick = (event: ReactMouseEvent<HTMLLabelElement>) => {
+    if (!stopPropagation) return
+    event.stopPropagation()
+
+    // 表格中的隐藏 input 会在鼠标点击后被浏览器自动滚动到可视区域。
+    // 当它位于最后一行且选择工具栏随状态更新时，WebView2 可能把外层页面
+    // 一并滚到表格下方。由主题控件接管指针点击，并使用 preventScroll 聚焦，
+    // 同时保留 Tab / Space 操作 input 的原生键盘语义。
+    if (event.target === inputRef.current) return
+    event.preventDefault()
+    if (disabled) return
+    inputRef.current?.focus({ preventScroll: true })
+    onChange(indeterminate ? true : !checked)
+  }
+
   return (
     <label
       className={`inline-flex shrink-0 items-center align-middle ${disabled ? 'cursor-not-allowed opacity-35' : 'cursor-pointer'} ${className}`}
       title={title}
-      onClick={event => { if (stopPropagation) event.stopPropagation() }}
+      onClick={handleLabelClick}
     >
       <input
+        ref={inputRef}
         type="checkbox"
         className="peer sr-only"
         checked={checked}

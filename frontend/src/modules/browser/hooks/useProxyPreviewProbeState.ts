@@ -21,6 +21,7 @@ export function useProxyPreviewProbeState() {
   const [previewLatencyMap, setPreviewLatencyMap] = useState<Record<string, number>>({})
   const [previewIPHealthMap, setPreviewIPHealthMap] = useState<Record<string, ProxyIPHealthResult>>({})
   const [previewCheckingIPHealthIds, setPreviewCheckingIPHealthIds] = useState<Set<string>>(new Set())
+  const [previewIPHealthProgressMap, setPreviewIPHealthProgressMap] = useState<Record<string, string>>({})
   const [previewTestingAll, setPreviewTestingAll] = useState(false)
   const [previewCheckingAllIPHealth, setPreviewCheckingAllIPHealth] = useState(false)
   const previewHealthEventIdsRef = useRef<Set<string>>(new Set())
@@ -31,7 +32,23 @@ export function useProxyPreviewProbeState() {
   useEffect(() => {
     const off = onBrowserProxyPreviewIPHealthResult(data => {
       if (!data?.proxyId || !previewHealthEventIdsRef.current.has(data.proxyId)) return
+      if (data.status === 'progress') {
+        setPreviewIPHealthProgressMap(prev => ({ ...prev, [data.proxyId]: data.failureStage || 'queued' }))
+        setPreviewCheckingIPHealthIds(prev => new Set(prev).add(data.proxyId))
+        return
+      }
       setPreviewIPHealthMap(prev => ({ ...prev, [data.proxyId]: preferPreviewHealth(prev[data.proxyId], data) }))
+      if (data.rawData?.riskSupplementOnlyUpdate === true) return
+      setPreviewIPHealthProgressMap(prev => {
+        const next = { ...prev }
+        delete next[data.proxyId]
+        return next
+      })
+      setPreviewCheckingIPHealthIds(prev => {
+        const next = new Set(prev)
+        next.delete(data.proxyId)
+        return next
+      })
     })
     return off
   }, [])
@@ -40,6 +57,7 @@ export function useProxyPreviewProbeState() {
     setPreviewLatencyMap({})
     setPreviewIPHealthMap({})
     setPreviewCheckingIPHealthIds(new Set())
+    setPreviewIPHealthProgressMap({})
     setPreviewTestingAll(false)
     setPreviewCheckingAllIPHealth(false)
     previewHealthEventIdsRef.current.clear()
@@ -59,6 +77,11 @@ export function useProxyPreviewProbeState() {
     setPreviewCheckingIPHealthIds(prev => {
       const next = new Set(prev)
       removeIds.forEach(id => next.delete(id))
+      return next
+    })
+    setPreviewIPHealthProgressMap(prev => {
+      const next = { ...prev }
+      removeIds.forEach(id => { delete next[id] })
       return next
     })
     removeIds.forEach(id => previewHealthEventIdsRef.current.delete(id))
@@ -148,6 +171,11 @@ export function useProxyPreviewProbeState() {
         const chunk = allItems.slice(start, start + PROBE_CHUNK_SIZE)
         const chunkIds = chunk.map(item => item.proxyId)
         setPreviewCheckingIPHealthIds(prev => new Set([...Array.from(prev), ...chunkIds]))
+        setPreviewIPHealthProgressMap(prev => {
+          const next = { ...prev }
+          chunkIds.forEach(proxyId => { next[proxyId] = 'queued' })
+          return next
+        })
         const results = await browserProxyPreviewBatchCheckIPHealth(chunk, IP_HEALTH_PROBE_CONCURRENCY)
         allResults.push(...results)
         setPreviewIPHealthMap(prev => {
@@ -164,6 +192,11 @@ export function useProxyPreviewProbeState() {
           chunkIds.forEach(id => next.delete(id))
           return next
         })
+        setPreviewIPHealthProgressMap(prev => {
+          const next = { ...prev }
+          chunkIds.forEach(id => { delete next[id] })
+          return next
+        })
       }
       const failed = allResults.filter(result => !result.ok).length
       if (failed > 0) {
@@ -172,6 +205,11 @@ export function useProxyPreviewProbeState() {
         toast.success(`预览 IP 健康检测完成：共 ${allResults.length} 条`)
       }
     } finally {
+      setPreviewIPHealthProgressMap(prev => {
+        const next = { ...prev }
+        ids.forEach(id => { delete next[id] })
+        return next
+      })
       setPreviewCheckingIPHealthIds(prev => {
         const next = new Set(prev)
         ids.forEach(id => next.delete(id))
@@ -187,6 +225,7 @@ export function useProxyPreviewProbeState() {
     previewIPHealthMap,
     setPreviewIPHealthMap,
     previewCheckingIPHealthIds,
+    previewIPHealthProgressMap,
     previewTestingAll,
     previewCheckingAllIPHealth,
     resetPreviewProbeState,

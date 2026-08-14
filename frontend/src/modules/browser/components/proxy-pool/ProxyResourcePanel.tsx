@@ -217,7 +217,7 @@ export function ProxyResourcePanel({
               </div>
             </div>
             {(proxies.length > 0 || selectedCount > 0) && (
-              <div className="flex min-h-8 flex-wrap items-center justify-end gap-2">
+              <div className="flex h-8 min-w-0 flex-nowrap items-center justify-end gap-2 overflow-x-auto overflow-y-hidden">
                 {proxies.length > 0 && (
                   <ProxyCheckbox
                     checked={allFilteredSelected}
@@ -230,10 +230,10 @@ export function ProxyResourcePanel({
                 )}
                 {selectedCount > 0 && (
                   <>
-                    <Button size="sm" variant="secondary" onClick={onBatchSetProbePolicy}>
+                    <Button size="sm" variant="secondary" className="shrink-0" onClick={onBatchSetProbePolicy}>
                       设置检测路径 ({selectedCount})
                     </Button>
-                    <Button size="sm" variant="danger" onClick={onBatchDelete}>
+                    <Button size="sm" variant="danger" className="shrink-0" onClick={onBatchDelete}>
                       删除所选 ({selectedCount})
                     </Button>
                   </>

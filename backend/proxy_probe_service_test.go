@@ -20,6 +20,42 @@ func healthyProbeFront(id, proxyConfig string, latency int64) config.BrowserProx
 	}
 }
 
+func TestBrowserProxySourcePolicyDeleteAlsoClearsQuarantine(t *testing.T) {
+	db, err := database.NewDB(filepath.Join(t.TempDir(), "source-delete.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	policyDAO := browser.NewSQLiteProxySourcePolicyDAO(db.GetConn())
+	quarantineDAO := browser.NewSQLiteProxyQuarantineDAO(db.GetConn())
+	if err := policyDAO.Upsert(browser.ProxySourceProbePolicy{SourceID: "source-delete"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := quarantineDAO.Upsert(browser.ProxySourceQuarantine{
+		SourceID: "source-delete", NodeKey: "node-1", ProxyName: "Node 1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{proxySourcePolicyDAO: policyDAO, proxyQuarantineDAO: quarantineDAO}
+	if err := app.BrowserProxySourcePolicyDelete("source-delete"); err != nil {
+		t.Fatal(err)
+	}
+	policies, err := policyDAO.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	quarantine, err := quarantineDAO.List("source-delete")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(policies) != 0 || len(quarantine) != 0 {
+		t.Fatalf("expected source policy and quarantine to be deleted, policies=%#v quarantine=%#v", policies, quarantine)
+	}
+}
+
 func TestDueProxySourceIDsUsesPersistedMetadataWithoutActiveNodes(t *testing.T) {
 	db, err := database.NewDB(filepath.Join(t.TempDir(), "source-meta.db"))
 	if err != nil {
@@ -63,10 +99,39 @@ func TestNormalizeProxyProbePolicy(t *testing.T) {
 
 func TestIsLocalBrowserProxyOnlyMatchesBuiltInApplicationProxy(t *testing.T) {
 	if !isLocalBrowserProxy(BrowserProxy{ProxyId: "__local__", ProxyConfig: "http://127.0.0.1:7890"}) {
-		t.Fatal("built-in application proxy should be excluded from public probes")
+		t.Fatal("built-in application proxy should be recognized")
 	}
 	if isLocalBrowserProxy(BrowserProxy{ProxyId: "user-local", ProxyConfig: "http://127.0.0.1:7890"}) {
 		t.Fatal("user-configured local proxy must not be treated as the built-in application proxy")
+	}
+}
+
+func TestLocalApplicationProxyOnlyAllowsManualSingleProbes(t *testing.T) {
+	if !allowLocalApplicationProxyProbe(ProxyProbeIPHealth, "manual") {
+		t.Fatal("manual single IP health must be allowed for the application proxy")
+	}
+	if !allowLocalApplicationProxyProbe(ProxyProbeLatency, "manual") {
+		t.Fatal("manual single latency must be allowed for the application proxy")
+	}
+	for _, test := range []struct {
+		kind    ProxyProbeKind
+		trigger string
+	}{
+		{kind: ProxyProbeLatency, trigger: "manual-batch"},
+		{kind: ProxyProbeIPHealth, trigger: "manual-batch"},
+		{kind: ProxyProbeIPHealth, trigger: "maintenance"},
+		{kind: ProxyProbeIPHealth, trigger: "source-refresh-batch"},
+	} {
+		if allowLocalApplicationProxyProbe(test.kind, test.trigger) {
+			t.Fatalf("application proxy unexpectedly allowed kind=%s trigger=%s", test.kind, test.trigger)
+		}
+	}
+}
+
+func TestBatchProbeIDsExcludeLocalApplicationProxy(t *testing.T) {
+	got := excludeLocalApplicationProxyFromBatch([]string{"proxy-a", "__LOCAL__", "proxy-b"})
+	if len(got) != 2 || got[0] != "proxy-a" || got[1] != "proxy-b" {
+		t.Fatalf("unexpected filtered batch IDs: %#v", got)
 	}
 }
 
