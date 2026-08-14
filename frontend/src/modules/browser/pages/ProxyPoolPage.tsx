@@ -515,10 +515,13 @@ export function ProxyPoolPage() {
     const task = Promise.resolve().then(async () => {
       await saveBrowserProxies(nextList)
       await refreshBrowserSharedData(['proxies', 'proxyGroups'], { silent: true })
-      updateSourceArchive(current => collectURLImportSources(nextList, current))
-      setProxies(nextList)
-      setDisplayList(toDisplayList(nextList))
-      setIPHealthMap(readPersistedIPHealthMap(nextList))
+      // The backend canonicalizes duplicate/missing hidden proxy IDs. Always
+      // render that canonical list so two rows can never share probe state.
+      const savedList = ensureBuiltinProxies(getBrowserSharedDataSnapshot().proxies)
+      updateSourceArchive(current => collectURLImportSources(savedList, current))
+      setProxies(savedList)
+      setDisplayList(toDisplayList(savedList))
+      setIPHealthMap(readPersistedIPHealthMap(savedList))
       // 刷新分组列表（可能有新分组加入）
       setGroups(getBrowserSharedDataSnapshot().proxyGroups)
     })

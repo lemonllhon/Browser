@@ -10,7 +10,15 @@ const PROBE_CHUNK_SIZE = 25
 const SPEED_PROBE_CONCURRENCY = 5
 const IP_HEALTH_PROBE_CONCURRENCY = 5
 const LOCAL_APPLICATION_PROXY_ID = '__local__'
+const SINGLE_IP_HEALTH_WATCHDOG_MS = 45_000
 const RISK_SUPPLEMENT_KEYS = ['riskSupplement', 'riskSupplementStatus', 'riskSupplementCheckedAt', 'riskSupplementNextRetryAt', 'riskSupplementError', 'riskSupplementSource', 'riskSupplementHistory'] as const
+
+let manualIPHealthRunSequence = 0
+
+function nextManualIPHealthRunID(proxyId: string): string {
+  manualIPHealthRunSequence += 1
+  return `ui-health-${Date.now()}-${manualIPHealthRunSequence.toString(36)}-${proxyId.slice(-8)}`
+}
 
 function mergeIPHealthResult(current: ProxyIPHealthResult | undefined, incoming: ProxyIPHealthResult): ProxyIPHealthResult {
   if (!current || !current.ok || !incoming.ok || !current.ip || current.ip.toLowerCase() !== incoming.ip.toLowerCase()) {
@@ -49,6 +57,35 @@ export function useProxyProbeState() {
   const [ipHealthDetailOpen, setIPHealthDetailOpen] = useState(false)
   const [currentIPHealthDetail, setCurrentIPHealthDetail] = useState<ProxyIPHealthResult | null>(null)
   const manualHealthIdsRef = useRef<Set<string>>(new Set())
+  const manualHealthRunIDsRef = useRef<Map<string, string>>(new Map())
+  const manualHealthWatchdogsRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
+
+  const clearManualHealthWatchdog = (proxyId: string) => {
+    const timer = manualHealthWatchdogsRef.current.get(proxyId)
+    if (timer !== undefined) clearTimeout(timer)
+    manualHealthWatchdogsRef.current.delete(proxyId)
+  }
+
+  const armManualHealthWatchdog = (proxyId: string, runID: string, proxyName: string) => {
+    clearManualHealthWatchdog(proxyId)
+    manualHealthWatchdogsRef.current.set(proxyId, setTimeout(() => {
+      if (manualHealthRunIDsRef.current.get(proxyId) !== runID) return
+      manualHealthRunIDsRef.current.delete(proxyId)
+      manualHealthIdsRef.current.delete(proxyId)
+      manualHealthWatchdogsRef.current.delete(proxyId)
+      setIPHealthProgressMap(prev => {
+        const next = { ...prev }
+        delete next[proxyId]
+        return next
+      })
+      setCheckingIPHealthIds(prev => {
+        const next = new Set(prev)
+        next.delete(proxyId)
+        return next
+      })
+      toast.error(`${proxyName} 获取出口 IP 超时，请重试`)
+    }, SINGLE_IP_HEALTH_WATCHDOG_MS))
+  }
 
   useEffect(() => {
     writeLatencyCache(latencyMap)
@@ -58,31 +95,43 @@ export function useProxyProbeState() {
     writeIPHealthCache(ipHealthMap)
   }, [ipHealthMap])
 
-  useEffect(() => onBrowserProxyIPHealthResult(result => {
-    if (!result?.proxyId) return
-    if (result.status === 'progress') {
-      setIPHealthProgressMap(prev => ({ ...prev, [result.proxyId]: result.failureStage || 'queued' }))
-      setCheckingIPHealthIds(prev => new Set(prev).add(result.proxyId))
-      return
-    }
-    setIPHealthMap(prev => ({ ...prev, [result.proxyId]: mergeIPHealthResult(prev[result.proxyId], result) }))
-    setCurrentIPHealthDetail(current => current?.proxyId === result.proxyId ? mergeIPHealthResult(current, result) : current)
-    if (result.rawData?.riskSupplementOnlyUpdate === true) return
-    const manuallyRequested = manualHealthIdsRef.current.delete(result.proxyId)
-    setIPHealthProgressMap(prev => {
-      const next = { ...prev }
-      delete next[result.proxyId]
-      return next
+  useEffect(() => {
+    const off = onBrowserProxyIPHealthResult(result => {
+      if (!result?.proxyId) return
+      const supplementOnly = result.rawData?.riskSupplementOnlyUpdate === true
+      const expectedRunID = manualHealthRunIDsRef.current.get(result.proxyId)
+      if (!supplementOnly && expectedRunID && result.probeRunId !== expectedRunID) return
+      if (result.status === 'progress') {
+        setIPHealthProgressMap(prev => ({ ...prev, [result.proxyId]: result.failureStage || 'queued' }))
+        setCheckingIPHealthIds(prev => new Set(prev).add(result.proxyId))
+        return
+      }
+      setIPHealthMap(prev => ({ ...prev, [result.proxyId]: mergeIPHealthResult(prev[result.proxyId], result) }))
+      setCurrentIPHealthDetail(current => current?.proxyId === result.proxyId ? mergeIPHealthResult(current, result) : current)
+      if (supplementOnly) return
+      clearManualHealthWatchdog(result.proxyId)
+      manualHealthRunIDsRef.current.delete(result.proxyId)
+      const manuallyRequested = manualHealthIdsRef.current.delete(result.proxyId)
+      setIPHealthProgressMap(prev => {
+        const next = { ...prev }
+        delete next[result.proxyId]
+        return next
+      })
+      setCheckingIPHealthIds(prev => {
+        const next = new Set(prev)
+        next.delete(result.proxyId)
+        return next
+      })
+      if (manuallyRequested && !result.ok) {
+        toast.error(result.error || 'IP 健康检测失败')
+      }
     })
-    setCheckingIPHealthIds(prev => {
-      const next = new Set(prev)
-      next.delete(result.proxyId)
-      return next
-    })
-    if (manuallyRequested && !result.ok) {
-      toast.error(result.error || 'IP 健康检测失败')
+    return () => {
+      off()
+      manualHealthWatchdogsRef.current.forEach(timer => clearTimeout(timer))
+      manualHealthWatchdogsRef.current.clear()
     }
-  }), [])
+  }, [])
 
   const pruneProbeCaches = (validIds: Set<string>) => {
     setLatencyMap(prev => {
@@ -122,6 +171,12 @@ export function useProxyProbeState() {
     manualHealthIdsRef.current.forEach(proxyId => {
       if (!validIds.has(proxyId)) manualHealthIdsRef.current.delete(proxyId)
     })
+    manualHealthRunIDsRef.current.forEach((_runID, proxyId) => {
+      if (!validIds.has(proxyId)) {
+        manualHealthRunIDsRef.current.delete(proxyId)
+        clearManualHealthWatchdog(proxyId)
+      }
+    })
   }
 
   const removeProbeResults = (deleteIds: Set<string>) => {
@@ -145,7 +200,11 @@ export function useProxyProbeState() {
       deleteIds.forEach(id => next.delete(id))
       return next
     })
-    deleteIds.forEach(id => manualHealthIdsRef.current.delete(id))
+    deleteIds.forEach(id => {
+      manualHealthIdsRef.current.delete(id)
+      manualHealthRunIDsRef.current.delete(id)
+      clearManualHealthWatchdog(id)
+    })
   }
 
   const handleTestOne = async (record: ProxyDisplayInfo) => {
@@ -216,20 +275,32 @@ export function useProxyProbeState() {
     setCheckingIPHealthIds(prev => new Set(prev).add(record.proxyId))
     setIPHealthProgressMap(prev => ({ ...prev, [record.proxyId]: 'queued' }))
     manualHealthIdsRef.current.add(record.proxyId)
+    const runID = nextManualIPHealthRunID(record.proxyId)
+    manualHealthRunIDsRef.current.set(record.proxyId, runID)
+    armManualHealthWatchdog(record.proxyId, runID, record.proxyName)
     let queued = false
     try {
-      const result = await browserProxyCheckIPHealth(record.proxyId)
+      const result = await browserProxyCheckIPHealth(record.proxyId, runID)
       if (result.status === 'queued') {
+        if (result.probeRunId && result.probeRunId !== runID) {
+          manualHealthRunIDsRef.current.set(record.proxyId, result.probeRunId)
+          armManualHealthWatchdog(record.proxyId, result.probeRunId, record.proxyName)
+        }
         queued = true
         return
       }
+      if (result.probeRunId && manualHealthRunIDsRef.current.get(record.proxyId) !== result.probeRunId) return
       manualHealthIdsRef.current.delete(record.proxyId)
+      manualHealthRunIDsRef.current.delete(record.proxyId)
+      clearManualHealthWatchdog(record.proxyId)
       setIPHealthMap(prev => ({ ...prev, [record.proxyId]: mergeIPHealthResult(prev[record.proxyId], result) }))
       if (!result.ok) {
         toast.error(result.error || `${record.proxyName} 检测失败`)
       }
     } catch (error: unknown) {
       manualHealthIdsRef.current.delete(record.proxyId)
+      manualHealthRunIDsRef.current.delete(record.proxyId)
+      clearManualHealthWatchdog(record.proxyId)
       toast.error(error instanceof Error ? error.message : `${record.proxyName} IP 健康检测失败`)
     } finally {
       if (!queued) {

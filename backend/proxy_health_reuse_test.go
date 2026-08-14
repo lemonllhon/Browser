@@ -92,14 +92,14 @@ func TestRunSharedIPHealthProbeExecutesEquivalentRequestOnce(t *testing.T) {
 	wg.Add(count)
 	go func() {
 		defer wg.Done()
-		results[0] = service.runSharedIPHealthProbe(context.Background(), "same-transport", "proxy-0", execute)
+		results[0] = service.runSharedIPHealthProbe(context.Background(), "same-transport", "proxy-0", "run-0", execute)
 	}()
 	<-started
 	for i := 1; i < count; i++ {
 		index := i
 		go func() {
 			defer wg.Done()
-			results[index] = service.runSharedIPHealthProbe(context.Background(), "same-transport", fmt.Sprintf("proxy-%d", index), execute, func(stage string) {
+			results[index] = service.runSharedIPHealthProbe(context.Background(), "same-transport", fmt.Sprintf("proxy-%d", index), fmt.Sprintf("run-%d", index), execute, func(stage string) {
 				if stage == "wait_shared" {
 					waitSharedReported.Store(true)
 				}
@@ -116,7 +116,7 @@ func TestRunSharedIPHealthProbeExecutesEquivalentRequestOnce(t *testing.T) {
 		t.Fatal("shared health probe waiter did not report wait_shared progress")
 	}
 	for index, result := range results {
-		if result.ProxyID != fmt.Sprintf("proxy-%d", index) || !result.OK {
+		if result.ProxyID != fmt.Sprintf("proxy-%d", index) || result.RunID != fmt.Sprintf("run-%d", index) || !result.OK {
 			t.Fatalf("caller %d did not receive its own result ID: %#v", index, result)
 		}
 	}

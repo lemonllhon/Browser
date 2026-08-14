@@ -669,8 +669,8 @@ export async function browserProxyPreviewBatchTestSpeed(items: { proxyId: string
   return await testBrowserProxyPreviewBatchSpeedProto(items, concurrency)
 }
 
-export async function browserProxyCheckIPHealth(proxyId: string): Promise<ProxyIPHealthResult> {
-  return await checkBrowserProxyIPHealthProto(proxyId)
+export async function browserProxyCheckIPHealth(proxyId: string, probeRunId = ''): Promise<ProxyIPHealthResult> {
+  return await checkBrowserProxyIPHealthProto(proxyId, probeRunId)
 }
 
 export async function browserProxyBatchCheckIPHealth(proxyIds: string[], concurrency: number = 4, trigger: string = 'unknown'): Promise<ProxyIPHealthResult[]> {

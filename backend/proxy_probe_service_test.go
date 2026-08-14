@@ -4,6 +4,7 @@ import (
 	"ant-chrome/backend/internal/browser"
 	"ant-chrome/backend/internal/config"
 	"ant-chrome/backend/internal/database"
+	"ant-chrome/backend/internal/transport/protoipc"
 	"context"
 	"fmt"
 	"path/filepath"
@@ -11,6 +12,38 @@ import (
 	"testing"
 	"time"
 )
+
+func TestProxyIPHealthProgressCarriesNodeAndRunIdentity(t *testing.T) {
+	app := &App{ctx: context.Background()}
+	var eventName string
+	var payload []byte
+	app.setProtoEventSink(func(name string, data []byte) {
+		eventName = name
+		payload = append([]byte{}, data...)
+	})
+	app.proxyIPHealthProgressEmitter("proxy:iphealth:result", "proxy-unique", "health-run-unique")("fetch_exit_ip")
+	if eventName != "proxy:iphealth:result" {
+		t.Fatalf("event name = %q", eventName)
+	}
+	decoded, err := protoipc.DecodeBrowserProxyIPHealthResult(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decoded.ProxyID != "proxy-unique" || decoded.ProbeRunID != "health-run-unique" || decoded.FailureStage != "fetch_exit_ip" || decoded.Status != "progress" {
+		t.Fatalf("progress identity was not preserved: %#v", decoded)
+	}
+}
+
+func TestStartBrowserProxyCheckIPHealthReturnsExistingRunIdentity(t *testing.T) {
+	app := &App{
+		proxyProbeService:       &ProxyProbeService{},
+		manualProxyHealthActive: map[string]string{"proxy-unique": "active-run"},
+	}
+	result := app.StartBrowserProxyCheckIPHealth("proxy-unique", "new-run")
+	if result.Status != "queued" || result.ProbeRunID != "active-run" {
+		t.Fatalf("existing health run was not returned: %#v", result)
+	}
+}
 
 func healthyProbeFront(id, proxyConfig string, latency int64) config.BrowserProxy {
 	return config.BrowserProxy{

@@ -298,7 +298,7 @@ func (a *App) handleProtoBrowserProxyCheckIPHealth(ctx context.Context, request 
 		}
 	}
 
-	return protoipc.EncodeBrowserProxyIPHealthResult(proxyIPHealthResultToProto(a.StartBrowserProxyCheckIPHealth(input.ProxyID))), nil
+	return protoipc.EncodeBrowserProxyIPHealthResult(proxyIPHealthResultToProto(a.StartBrowserProxyCheckIPHealth(input.ProxyID, input.ProbeRunID))), nil
 }
 
 func (a *App) handleProtoBrowserProxyBatchCheckIPHealth(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
@@ -528,6 +528,7 @@ func proxyIPHealthResultsToProto(results []ProxyIPHealthResult) []protoipc.Brows
 func proxyIPHealthResultToProto(item ProxyIPHealthResult) protoipc.BrowserProxyIPHealthResult {
 	return protoipc.BrowserProxyIPHealthResult{
 		ProxyID:        item.ProxyId,
+		ProbeRunID:     item.ProbeRunID,
 		OK:             item.Ok,
 		Source:         item.Source,
 		Error:          item.Error,

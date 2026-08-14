@@ -760,6 +760,31 @@ func TestSaveBrowserProxiesDiffSavesAndPreservesProbeResults(t *testing.T) {
 	}
 }
 
+func TestSaveBrowserProxiesRepairsDuplicateHiddenIDs(t *testing.T) {
+	app := newRuntimeStateTestApp(t.TempDir())
+	dao := &proxyDAOListStub{}
+	app.browserMgr.ProxyDAO = dao
+	if err := app.SaveBrowserProxies([]BrowserProxy{
+		{ProxyId: "shared-id", ProxyName: "Node A", ProxyConfig: "http://127.0.0.1:18080"},
+		{ProxyId: "shared-id", ProxyName: "Node B", ProxyConfig: "http://127.0.0.1:18081"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ids := make(map[string]string)
+	for _, item := range dao.proxies {
+		if item.ProxyId == "__direct__" || item.ProxyId == "__local__" {
+			continue
+		}
+		if previous, exists := ids[strings.ToLower(item.ProxyId)]; exists {
+			t.Fatalf("duplicate hidden proxy ID %q remained on %q and %q", item.ProxyId, previous, item.ProxyName)
+		}
+		ids[strings.ToLower(item.ProxyId)] = item.ProxyName
+	}
+	if len(ids) != 2 {
+		t.Fatalf("expected two independently addressable nodes, got %#v", dao.proxies)
+	}
+}
+
 func TestBrowserProfileSwitchProxyNowUsesSharedSwitchBridge(t *testing.T) {
 	ln := mustListenLoopback(t)
 	defer ln.Close()

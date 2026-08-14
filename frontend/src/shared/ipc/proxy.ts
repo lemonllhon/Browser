@@ -131,6 +131,7 @@ export type ProtoProxyPreviewTestInput = {
 
 export type ProtoProxyIPHealthResult = {
   proxyId: string
+  probeRunId: string
   ok: boolean
   source: string
   error: string
@@ -245,8 +246,8 @@ export async function testBrowserProxyPreviewBatchSpeed(items: ProtoProxyPreview
   return decodeBrowserProxyTestResultListResponse(payload).results
 }
 
-export async function checkBrowserProxyIPHealth(proxyId: string): Promise<ProtoProxyIPHealthResult> {
-  const payload = await proxyProtoClient.request(METHOD_BROWSER_PROXY_CHECK_IP_HEALTH, encodeBrowserProxyTestRequest({ proxyId }), 30000)
+export async function checkBrowserProxyIPHealth(proxyId: string, probeRunId = ''): Promise<ProtoProxyIPHealthResult> {
+  const payload = await proxyProtoClient.request(METHOD_BROWSER_PROXY_CHECK_IP_HEALTH, encodeBrowserProxyTestRequest({ proxyId, probeRunId }), 30000)
   return decodeBrowserProxyIPHealthResult(payload)
 }
 
@@ -376,10 +377,11 @@ export function encodeBrowserProxyValidateConfigRequest(message: { proxyConfig: 
   ])
 }
 
-export function encodeBrowserProxyTestRequest(message: { proxyId: string; proxyConfig?: string }): Uint8Array {
+export function encodeBrowserProxyTestRequest(message: { proxyId: string; proxyConfig?: string; probeRunId?: string }): Uint8Array {
   return concatBytes([
     encodeStringField(1, message.proxyId),
     encodeStringField(2, message.proxyConfig ?? ''),
+    encodeStringField(3, message.probeRunId ?? ''),
   ])
 }
 
@@ -593,6 +595,7 @@ export function decodeBrowserProxyTestResultListResponse(payload: Uint8Array): {
 export function decodeBrowserProxyIPHealthResult(payload: Uint8Array): ProtoProxyIPHealthResult {
   const result: ProtoProxyIPHealthResult = {
     proxyId: '',
+    probeRunId: '',
     ok: false,
     source: '',
     error: '',
@@ -661,6 +664,9 @@ export function decodeBrowserProxyIPHealthResult(payload: Uint8Array): ProtoProx
           break
         case 19:
           result.failureStage = text
+          break
+        case 20:
+          result.probeRunId = text
           break
       }
       continue

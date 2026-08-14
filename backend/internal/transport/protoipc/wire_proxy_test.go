@@ -136,11 +136,12 @@ func TestBrowserProxyOperationRoundTrip(t *testing.T) {
 	testRequest, err := DecodeBrowserProxyTestRequest(EncodeBrowserProxyTestRequest(BrowserProxyTestRequest{
 		ProxyID:     "proxy-1",
 		ProxyConfig: "socks5://127.0.0.1:1080",
+		ProbeRunID:  "health-run-1",
 	}))
 	if err != nil {
 		t.Fatalf("DecodeBrowserProxyTestRequest failed: %v", err)
 	}
-	if testRequest.ProxyID != "proxy-1" || testRequest.ProxyConfig == "" {
+	if testRequest.ProxyID != "proxy-1" || testRequest.ProxyConfig == "" || testRequest.ProbeRunID != "health-run-1" {
 		t.Fatalf("test request was not preserved: %#v", testRequest)
 	}
 
@@ -228,6 +229,7 @@ func TestBrowserProxyResultRoundTrip(t *testing.T) {
 
 	healthResult := BrowserProxyIPHealthResult{
 		ProxyID:            "proxy-1",
+		ProbeRunID:         "health-run-1",
 		OK:                 true,
 		Source:             "ippure",
 		IP:                 "127.0.0.1",
@@ -250,7 +252,7 @@ func TestBrowserProxyResultRoundTrip(t *testing.T) {
 		t.Fatalf("DecodeBrowserProxyIPHealthResult failed: %v", err)
 	}
 	if decodedHealthResult.ProxyID != healthResult.ProxyID || !decodedHealthResult.OK || decodedHealthResult.RawDataJSON == "" ||
-		decodedHealthResult.Status != "passed" || decodedHealthResult.ProbeMode != "chain" || decodedHealthResult.ActualFrontProxyID != "front-1" {
+		decodedHealthResult.Status != "passed" || decodedHealthResult.ProbeMode != "chain" || decodedHealthResult.ActualFrontProxyID != "front-1" || decodedHealthResult.ProbeRunID != "health-run-1" {
 		t.Fatalf("health result was not preserved: %#v", decodedHealthResult)
 	}
 

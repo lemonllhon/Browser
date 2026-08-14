@@ -59,7 +59,7 @@ type App struct {
 	proxyMaintenanceCoordinator *ProxyMaintenanceCoordinator
 	proxySnapshotMu             sync.Mutex
 	manualProxyHealthMu         sync.Mutex
-	manualProxyHealthActive     map[string]struct{}
+	manualProxyHealthActive     map[string]string
 	launchCodeSvc               *launchcode.LaunchCodeService
 	launchServer                *launchcode.LaunchServer
 	rpaScheduler                *rpaScheduler
@@ -160,7 +160,7 @@ func NewApp(appRoot string, appVersion ...string) *App {
 		switchBridgeRefs:        make(map[string]*switchingProxyBridge),
 		proxyRouteBridgeRefs:    make(map[string]*proxyRoutingBridge),
 		authProxyBridgeRefs:     make(map[string]*authenticatedProxyBridge),
-		manualProxyHealthActive: make(map[string]struct{}),
+		manualProxyHealthActive: make(map[string]string),
 		localDataReady:          make(chan struct{}),
 		startupReady:            make(chan struct{}),
 	}
@@ -1615,6 +1615,7 @@ type ProxyPreviewTestInput struct {
 // ProxyIPHealthResult 代理出口 IP 健康信息（自有 Worker 主检测，可附加多源风险数据）
 type ProxyIPHealthResult struct {
 	ProxyId            string                 `json:"proxyId"`
+	ProbeRunID         string                 `json:"probeRunId"`
 	Ok                 bool                   `json:"ok"`
 	Source             string                 `json:"source"`
 	Error              string                 `json:"error"`
@@ -1812,10 +1813,18 @@ func (a *App) BrowserProxyPreviewBatchTestSpeed(items []ProxyPreviewTestInput, c
 // BrowserProxyCheckIPHealth 通过 Trace 专属接口检测单个代理的出口 IP 健康信息，
 // 成功后再异步排队补充 IPPure 风险数据。
 func (a *App) BrowserProxyCheckIPHealth(proxyId string) ProxyIPHealthResult {
+	return a.browserProxyCheckIPHealthWithRunID(proxyId, newProxyProbeRunID("manual-health"))
+}
+
+func (a *App) browserProxyCheckIPHealthWithRunID(proxyId, runID string) ProxyIPHealthResult {
+	runID = strings.TrimSpace(runID)
+	if runID == "" {
+		runID = newProxyProbeRunID("manual-health")
+	}
 	proxies := a.getLatestProxies()
 	execution := a.proxyProbeService.probe(proxyId, ProxyProbeIPHealth, nil, proxyProbeOptions{
-		Persist: true, Trigger: "manual", Proxies: proxies,
-		Progress: a.proxyIPHealthProgressEmitter("proxy:iphealth:result", proxyId),
+		RunID: runID, Persist: true, Trigger: "manual", Proxies: proxies,
+		Progress: a.proxyIPHealthProgressEmitter("proxy:iphealth:result", proxyId, runID),
 	})
 	result := proxyProbeExecutionToIPHealthResult(execution, proxies)
 	a.emitBrowserProxiesUpdated()
@@ -1825,13 +1834,14 @@ func (a *App) BrowserProxyCheckIPHealth(proxyId string) ProxyIPHealthResult {
 	return result
 }
 
-func (a *App) proxyIPHealthProgressEmitter(eventName, proxyID string) func(stage string) {
+func (a *App) proxyIPHealthProgressEmitter(eventName, proxyID, runID string) func(stage string) {
 	return func(stage string) {
 		if a == nil || a.ctx == nil || strings.TrimSpace(proxyID) == "" || strings.TrimSpace(stage) == "" {
 			return
 		}
 		a.emitProxyIPHealthResultEvent(eventName, ProxyIPHealthResult{
 			ProxyId:      proxyID,
+			ProbeRunID:   runID,
 			Source:       "trace-cloudflare",
 			Status:       "progress",
 			FailureStage: stage,
@@ -1844,10 +1854,17 @@ func (a *App) proxyIPHealthProgressEmitter(eventName, proxyID string) func(stage
 // StartBrowserProxyCheckIPHealth starts a user-requested single-node probe and
 // returns immediately. The final result is delivered by proxy:iphealth:result;
 // long-running bridge startup/fallback work must never occupy the UI IPC call.
-func (a *App) StartBrowserProxyCheckIPHealth(proxyId string) ProxyIPHealthResult {
+func (a *App) StartBrowserProxyCheckIPHealth(proxyId string, requestedRunIDs ...string) ProxyIPHealthResult {
 	proxyId = strings.TrimSpace(proxyId)
+	runID := ""
+	if len(requestedRunIDs) > 0 {
+		runID = strings.TrimSpace(requestedRunIDs[0])
+	}
+	if runID == "" {
+		runID = newProxyProbeRunID("manual-health")
+	}
 	queued := ProxyIPHealthResult{
-		ProxyId: proxyId, Source: "trace-cloudflare", Status: "queued",
+		ProxyId: proxyId, ProbeRunID: runID, Source: "trace-cloudflare", Status: "queued",
 		RawData: map[string]interface{}{}, UpdatedAt: time.Now().Format(time.RFC3339),
 	}
 	if proxyId == "" {
@@ -1862,14 +1879,15 @@ func (a *App) StartBrowserProxyCheckIPHealth(proxyId string) ProxyIPHealthResult
 	}
 	a.manualProxyHealthMu.Lock()
 	if a.manualProxyHealthActive == nil {
-		a.manualProxyHealthActive = make(map[string]struct{})
+		a.manualProxyHealthActive = make(map[string]string)
 	}
 	key := strings.ToLower(proxyId)
-	if _, exists := a.manualProxyHealthActive[key]; exists {
+	if activeRunID, exists := a.manualProxyHealthActive[key]; exists {
+		queued.ProbeRunID = activeRunID
 		a.manualProxyHealthMu.Unlock()
 		return queued
 	}
-	a.manualProxyHealthActive[key] = struct{}{}
+	a.manualProxyHealthActive[key] = runID
 	a.manualProxyHealthMu.Unlock()
 
 	go func() {
@@ -1878,7 +1896,7 @@ func (a *App) StartBrowserProxyCheckIPHealth(proxyId string) ProxyIPHealthResult
 			delete(a.manualProxyHealthActive, key)
 			a.manualProxyHealthMu.Unlock()
 		}()
-		a.BrowserProxyCheckIPHealth(proxyId)
+		a.browserProxyCheckIPHealthWithRunID(proxyId, runID)
 	}()
 	return queued
 }
@@ -1921,9 +1939,10 @@ func (a *App) browserProxyBatchCheckIPHealth(proxyIds []string, concurrency int,
 		go func() {
 			defer wg.Done()
 			for job := range jobs {
+				itemRunID := fmt.Sprintf("%s-%d", runID, job.Idx+1)
 				execution := a.proxyProbeService.probe(job.ProxyId, ProxyProbeIPHealth, nil, proxyProbeOptions{
-					Persist: true, Trigger: workerTrigger, Proxies: proxies,
-					Progress: a.proxyIPHealthProgressEmitter("proxy:iphealth:result", job.ProxyId),
+					RunID: itemRunID, Persist: true, Trigger: workerTrigger, Proxies: proxies,
+					Progress: a.proxyIPHealthProgressEmitter("proxy:iphealth:result", job.ProxyId, itemRunID),
 				})
 				result := proxyProbeExecutionToIPHealthResult(execution, proxies)
 				results[job.Idx] = result
@@ -1982,6 +2001,7 @@ func (a *App) BrowserProxyPreviewBatchCheckIPHealth(items []ProxyPreviewTestInpu
 
 	proxies := append([]config.BrowserProxy{}, a.getLatestProxies()...)
 	proxies = append(proxies, previewInputsToBrowserProxies(items)...)
+	runID := newProxyProbeRunID("preview-health-batch")
 	results := make([]ProxyIPHealthResult, len(items))
 	type healthJob struct {
 		Idx     int
@@ -1995,6 +2015,7 @@ func (a *App) BrowserProxyPreviewBatchCheckIPHealth(items []ProxyPreviewTestInpu
 		go func() {
 			defer wg.Done()
 			for job := range jobs {
+				itemRunID := fmt.Sprintf("%s-%d", runID, job.Idx+1)
 				var policy *config.BrowserProxyProbePolicy
 				for _, item := range items {
 					if strings.EqualFold(item.ProxyId, job.ProxyId) {
@@ -2004,8 +2025,8 @@ func (a *App) BrowserProxyPreviewBatchCheckIPHealth(items []ProxyPreviewTestInpu
 					}
 				}
 				execution := a.proxyProbeService.probe(job.ProxyId, ProxyProbeIPHealth, policy, proxyProbeOptions{
-					Persist: false, Trigger: "preview", Proxies: proxies,
-					Progress: a.proxyIPHealthProgressEmitter("proxy:preview:iphealth:result", job.ProxyId),
+					RunID: itemRunID, Persist: false, Trigger: "preview", Proxies: proxies,
+					Progress: a.proxyIPHealthProgressEmitter("proxy:preview:iphealth:result", job.ProxyId, itemRunID),
 				})
 				result := proxyProbeExecutionToIPHealthResult(execution, proxies)
 				results[job.Idx] = result
@@ -2059,6 +2080,7 @@ func proxyProbeExecutionToTestResult(result ProxyProbeExecutionResult) ProxyTest
 
 func proxyProbeExecutionToIPHealthResult(result ProxyProbeExecutionResult, proxies []config.BrowserProxy) ProxyIPHealthResult {
 	health := buildProxyIPHealthResult(result.ProxyID, result.Data, errorFromString(result.Error))
+	health.ProbeRunID = result.RunID
 	health.Status = result.Meta.Status
 	health.ProbeMode = result.Meta.ProbeMode
 	health.ActualFrontProxyId = result.Meta.ActualFrontProxyId
@@ -2295,6 +2317,7 @@ func (a *App) getLatestProxies() []BrowserProxy {
 func (a *App) SaveBrowserProxies(proxies []BrowserProxy) error {
 	log := logger.New("Browser")
 	normalized := make([]BrowserProxy, 0, len(proxies))
+	usedProxyIDs := make(map[string]struct{}, len(proxies))
 	for i, item := range proxies {
 		proxyName := strings.TrimSpace(item.ProxyName)
 		proxyConfig := strings.TrimSpace(item.ProxyConfig)
@@ -2305,6 +2328,22 @@ func (a *App) SaveBrowserProxies(proxies []BrowserProxy) error {
 		if proxyId == "" {
 			proxyId = generateUUID()
 		}
+		proxyIDKey := strings.ToLower(proxyId)
+		if _, duplicated := usedProxyIDs[proxyIDKey]; duplicated {
+			if proxyIDKey == "__direct__" || proxyIDKey == "__local__" {
+				continue
+			}
+			for {
+				proxyId = generateUUID()
+				proxyIDKey = strings.ToLower(proxyId)
+				if _, exists := usedProxyIDs[proxyIDKey]; !exists {
+					break
+				}
+			}
+			log.Warn("检测到重复代理隐藏 ID，已分配新的动态 ID",
+				logger.F("proxy_name", proxyName), logger.F("new_proxy_id", proxyId))
+		}
+		usedProxyIDs[proxyIDKey] = struct{}{}
 		sourceURL := strings.TrimSpace(item.SourceURL)
 		sourceID := strings.TrimSpace(item.SourceID)
 		sourceDisplayName := strings.TrimSpace(item.SourceDisplayName)

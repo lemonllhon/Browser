@@ -458,7 +458,8 @@ func (c *ProxyMaintenanceCoordinator) runRound(scheduledAt time.Time) {
 					Persist: true, Trigger: "maintenance-delta", Proxies: snapshot, ShouldPersist: c.maintenanceEnabled,
 				}
 				if kind == ProxyProbeIPHealth {
-					options.Progress = c.app.proxyIPHealthProgressEmitter("proxy:iphealth:result", id)
+					options.RunID = newProxyProbeRunID("maintenance-delta-health")
+					options.Progress = c.app.proxyIPHealthProgressEmitter("proxy:iphealth:result", id, options.RunID)
 				}
 				_ = c.app.proxyProbeService.probe(id, kind, nil, options)
 			}
@@ -511,7 +512,8 @@ func (c *ProxyMaintenanceCoordinator) runProbePhase(proxies []config.BrowserProx
 						Persist: true, CountFailure: countFailure, Trigger: "maintenance", Proxies: proxies, ShouldPersist: c.maintenanceEnabled,
 					}
 					if kind == ProxyProbeIPHealth {
-						options.Progress = c.app.proxyIPHealthProgressEmitter("proxy:iphealth:result", item.ProxyId)
+						options.RunID = newProxyProbeRunID("maintenance-health")
+						options.Progress = c.app.proxyIPHealthProgressEmitter("proxy:iphealth:result", item.ProxyId, options.RunID)
 					}
 					result := c.app.proxyProbeService.probe(item.ProxyId, kind, nil, options)
 					results <- result

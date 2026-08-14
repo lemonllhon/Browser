@@ -128,6 +128,7 @@ type BrowserProxyValidateConfigResponse struct {
 type BrowserProxyTestRequest struct {
 	ProxyID     string
 	ProxyConfig string
+	ProbeRunID  string
 }
 
 type BrowserProxyIDListRequest struct {
@@ -165,6 +166,7 @@ type BrowserProxyTestResultListResponse struct {
 
 type BrowserProxyIPHealthResult struct {
 	ProxyID            string
+	ProbeRunID         string
 	OK                 bool
 	Source             string
 	Error              string
@@ -635,6 +637,7 @@ func EncodeBrowserProxyTestRequest(message BrowserProxyTestRequest) []byte {
 	var out []byte
 	out = appendStringField(out, 1, message.ProxyID)
 	out = appendStringField(out, 2, message.ProxyConfig)
+	out = appendStringField(out, 3, message.ProbeRunID)
 	return out
 }
 
@@ -649,6 +652,10 @@ func DecodeBrowserProxyTestRequest(payload []byte) (BrowserProxyTestRequest, err
 		case 2:
 			text, err := consumeStringValue(wireType, value)
 			result.ProxyConfig = text
+			return err
+		case 3:
+			text, err := consumeStringValue(wireType, value)
+			result.ProbeRunID = text
 			return err
 		default:
 			return nil
@@ -884,6 +891,7 @@ func EncodeBrowserProxyIPHealthResult(message BrowserProxyIPHealthResult) []byte
 	out = appendStringField(out, 17, message.ActualFrontProxyID)
 	out = appendStringField(out, 18, message.FrontSelection)
 	out = appendStringField(out, 19, message.FailureStage)
+	out = appendStringField(out, 20, message.ProbeRunID)
 	return out
 }
 
@@ -966,6 +974,10 @@ func DecodeBrowserProxyIPHealthResult(payload []byte) (BrowserProxyIPHealthResul
 		case 19:
 			text, err := consumeStringValue(wireType, value)
 			result.FailureStage = text
+			return err
+		case 20:
+			text, err := consumeStringValue(wireType, value)
+			result.ProbeRunID = text
 			return err
 		default:
 			return nil

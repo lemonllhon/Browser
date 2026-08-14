@@ -23,7 +23,23 @@ const (
 	proxyHealthPrimaryTimeout         = 4 * time.Second
 	proxyHealthHTTPSFallbackTimeout   = 4 * time.Second
 	proxyHealthHTTPFallbackTimeout    = 3 * time.Second
+	proxyHealthUnknownLatencyTimeout  = 8 * time.Second
+	proxyHealthMaximumRequestTimeout  = 15 * time.Second
 )
+
+func proxyHealthRequestTimeoutForLatency(latencyMS int64) time.Duration {
+	if latencyMS <= 0 {
+		return proxyHealthUnknownLatencyTimeout
+	}
+	timeout := time.Duration(latencyMS)*2*time.Millisecond + 3*time.Second
+	if timeout < proxyHealthUnknownLatencyTimeout {
+		return proxyHealthUnknownLatencyTimeout
+	}
+	if timeout > proxyHealthMaximumRequestTimeout {
+		return proxyHealthMaximumRequestTimeout
+	}
+	return timeout
+}
 
 // FetchProxyHealthInfoWithClash uses Trace Browser's own Cloudflare Worker as
 // the authoritative connectivity and exit-IP probe. It intentionally does not
@@ -58,9 +74,11 @@ func FetchProxyHealthInfoWithClashContext(
 	}
 	log := logger.New("ProxyHealth")
 	src := ""
+	latencyMS := int64(0)
 	for _, item := range proxies {
 		if strings.EqualFold(item.ProxyId, proxyID) {
 			src = strings.TrimSpace(item.ProxyConfig)
+			latencyMS = item.LastLatencyMs
 			break
 		}
 	}
@@ -79,11 +97,13 @@ func FetchProxyHealthInfoWithClashContext(
 		return nil, err
 	}
 	defer client.CloseIdleConnections()
+	requestTimeout := proxyHealthRequestTimeoutForLatency(latencyMS)
 	data, err := fetchProxyHealthWithFallbacksContext(
 		ctx, client,
 		defaultProxyHealthInfoURL,
 		defaultProxyHealthFallbackURL,
 		defaultProxyHealthHTTPFallbackURL,
+		requestTimeout,
 	)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -126,6 +146,7 @@ func FetchProxyHealthInfoWithUpstreamContext(ctx context.Context, proxyID, upstr
 		defaultProxyHealthInfoURL,
 		defaultProxyHealthFallbackURL,
 		defaultProxyHealthHTTPFallbackURL,
+		timeout,
 	)
 }
 
@@ -147,8 +168,15 @@ func fetchProxyHealthWithFallbackContext(ctx context.Context, client *http.Clien
 // public-network reachability and the final exit IP when a proxy has broken
 // HTTPS/TLS support, but the result is explicitly marked as degraded and must
 // never be presented as an HTTPS-verified result.
-func fetchProxyHealthWithFallbacksContext(ctx context.Context, client *http.Client, primaryEndpoint, httpsFallbackEndpoint, httpFallbackEndpoint string) (map[string]interface{}, error) {
-	result, primaryErr := fetchProxyHealthJSONContext(ctx, client, primaryEndpoint, "自有健康检查")
+func fetchProxyHealthWithFallbacksContext(ctx context.Context, client *http.Client, primaryEndpoint, httpsFallbackEndpoint, httpFallbackEndpoint string, timeoutOverrides ...time.Duration) (map[string]interface{}, error) {
+	requestTimeout := time.Duration(0)
+	if len(timeoutOverrides) > 0 {
+		requestTimeout = timeoutOverrides[0]
+	}
+	if requestTimeout > proxyHealthMaximumRequestTimeout {
+		requestTimeout = proxyHealthMaximumRequestTimeout
+	}
+	result, primaryErr := fetchProxyHealthJSONContext(ctx, client, primaryEndpoint, "自有健康检查", requestTimeout)
 	if primaryErr == nil {
 		result["httpsVerified"] = true
 		result["transportSecurity"] = "https"
@@ -158,7 +186,7 @@ func fetchProxyHealthWithFallbacksContext(ctx context.Context, client *http.Clie
 	if ctx != nil && ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	fallback, fallbackErr := fetchCloudflareTraceContext(ctx, client, httpsFallbackEndpoint)
+	fallback, fallbackErr := fetchCloudflareTraceContext(ctx, client, httpsFallbackEndpoint, requestTimeout)
 	if fallbackErr == nil {
 		fallback["degraded"] = true
 		fallback["httpsVerified"] = true
@@ -171,7 +199,7 @@ func fetchProxyHealthWithFallbacksContext(ctx context.Context, client *http.Clie
 		return nil, ctx.Err()
 	}
 	if strings.TrimSpace(httpFallbackEndpoint) != "" {
-		httpFallback, httpFallbackErr := fetchCloudflareTraceContext(ctx, client, httpFallbackEndpoint)
+		httpFallback, httpFallbackErr := fetchCloudflareTraceContext(ctx, client, httpFallbackEndpoint, requestTimeout)
 		if httpFallbackErr == nil {
 			httpFallback["source"] = "cloudflare-trace-http-fallback"
 			httpFallback["degraded"] = true
@@ -190,7 +218,7 @@ func fetchProxyHealthJSON(client *http.Client, endpoint, provider string) (map[s
 	return fetchProxyHealthJSONContext(context.Background(), client, endpoint, provider)
 }
 
-func fetchProxyHealthJSONContext(parent context.Context, client *http.Client, endpoint, provider string) (map[string]interface{}, error) {
+func fetchProxyHealthJSONContext(parent context.Context, client *http.Client, endpoint, provider string, timeoutOverrides ...time.Duration) (map[string]interface{}, error) {
 	if client == nil {
 		return nil, fmt.Errorf("创建%s客户端失败: client 为空", provider)
 	}
@@ -198,7 +226,11 @@ func fetchProxyHealthJSONContext(parent context.Context, client *http.Client, en
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	ctx, cancel := boundedRequestContext(ctx, client, proxyHealthPrimaryTimeout)
+	requestTimeout := proxyHealthPrimaryTimeout
+	if len(timeoutOverrides) > 0 && timeoutOverrides[0] > requestTimeout {
+		requestTimeout = timeoutOverrides[0]
+	}
+	ctx, cancel := boundedRequestContext(ctx, client, requestTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -239,7 +271,7 @@ func fetchCloudflareTrace(client *http.Client, endpoint string) (map[string]inte
 	return fetchCloudflareTraceContext(context.Background(), client, endpoint)
 }
 
-func fetchCloudflareTraceContext(parent context.Context, client *http.Client, endpoint string) (map[string]interface{}, error) {
+func fetchCloudflareTraceContext(parent context.Context, client *http.Client, endpoint string, timeoutOverrides ...time.Duration) (map[string]interface{}, error) {
 	if client == nil {
 		return nil, fmt.Errorf("创建独立出口检查客户端失败: client 为空")
 	}
@@ -250,6 +282,9 @@ func fetchCloudflareTraceContext(parent context.Context, client *http.Client, en
 	requestTimeout := proxyHealthHTTPSFallbackTimeout
 	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(endpoint)), "http://") {
 		requestTimeout = proxyHealthHTTPFallbackTimeout
+	}
+	if len(timeoutOverrides) > 0 && timeoutOverrides[0] > requestTimeout {
+		requestTimeout = timeoutOverrides[0]
 	}
 	ctx, cancel := boundedRequestContext(ctx, client, requestTimeout)
 	defer cancel()

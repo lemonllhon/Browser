@@ -17,8 +17,9 @@ import (
 type ProxyProbeKind string
 
 const (
-	ProxyProbeLatency  ProxyProbeKind = "latency"
-	ProxyProbeIPHealth ProxyProbeKind = "ip_health"
+	ProxyProbeLatency             ProxyProbeKind = "latency"
+	ProxyProbeIPHealth            ProxyProbeKind = "ip_health"
+	proxyIPHealthExecutionTimeout                = 40 * time.Second
 
 	ProxyProbePassed           = "passed"
 	ProxyProbeTargetFailed     = "target_failed"
@@ -29,6 +30,7 @@ const (
 
 type ProxyProbeExecutionResult struct {
 	ProxyID string
+	RunID   string
 	OK      bool
 	Latency int64
 	Data    map[string]interface{}
@@ -37,6 +39,7 @@ type ProxyProbeExecutionResult struct {
 }
 
 type proxyProbeOptions struct {
+	RunID         string
 	Persist       bool
 	CountFailure  bool
 	Trigger       string
@@ -271,22 +274,35 @@ func allowLocalApplicationProxyProbe(kind ProxyProbeKind, trigger string) bool {
 }
 
 func (s *ProxyProbeService) probe(targetProxyID string, kind ProxyProbeKind, override *config.BrowserProxyProbePolicy, options proxyProbeOptions) ProxyProbeExecutionResult {
+	runID := strings.TrimSpace(options.RunID)
+	if runID == "" {
+		runID = newProxyProbeRunID(string(kind))
+	}
 	ctx, admitted := s.beginProbe()
 	if !admitted {
-		return s.stoppedResult(targetProxyID, kind)
+		result := s.stoppedResult(targetProxyID, kind)
+		result.RunID = runID
+		return result
 	}
 	defer s.probeWG.Done()
+	if kind == ProxyProbeIPHealth {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, proxyIPHealthExecutionTimeout)
+		defer cancel()
+	}
 	reportProxyProbeProgress(options.Progress, "resolve_policy")
 
 	target, ok := findProbeTarget(targetProxyID, options.Proxies)
 	if !ok || strings.TrimSpace(target.ProxyConfig) == "" {
 		result := s.configError(targetProxyID, kind, "resolve_policy", "未找到代理配置")
+		result.RunID = runID
 		s.persistResult(target, kind, result, options)
 		return result
 	}
 	if isLocalBrowserProxy(BrowserProxy(target)) && !allowLocalApplicationProxyProbe(kind, options.Trigger) {
 		result := ProxyProbeExecutionResult{
 			ProxyID: target.ProxyId,
+			RunID:   runID,
 			Error:   "应用代理仅支持用户手动单节点测延迟或 IP 健康检测，不参与批量或定时检测",
 			Meta: config.BrowserProxyProbeMeta{
 				Status:       ProxyProbeUntested,
@@ -305,7 +321,6 @@ func (s *ProxyProbeService) probe(targetProxyID string, kind ProxyProbeKind, ove
 		return result
 	}
 	policy := s.effectivePolicy(target, override)
-	runID := newProxyProbeRunID(string(kind))
 	log := logger.New("ProxyProbe")
 	log.Info("统一代理检测开始",
 		logger.F("run_id", runID), logger.F("trigger", options.Trigger),
@@ -326,12 +341,33 @@ func (s *ProxyProbeService) probe(targetProxyID string, kind ProxyProbeKind, ove
 	if kind == ProxyProbeIPHealth {
 		policyJSON, _ := json.Marshal(policy)
 		sharedKey := proxyHealthReuseKey(target) + "\x00effective:" + string(policyJSON)
-		result = s.runSharedIPHealthProbe(ctx, sharedKey, target.ProxyId, execute, options.Progress)
+		result = s.runSharedIPHealthProbe(ctx, sharedKey, target.ProxyId, runID, execute, options.Progress)
 	} else {
 		result = execute()
 	}
+	result.RunID = runID
 	if ctx.Err() != nil || s.isStopped() {
-		return s.stoppedResult(target.ProxyId, kind)
+		if kind == ProxyProbeIPHealth && ctx.Err() == context.DeadlineExceeded && !s.isStopped() {
+			timeoutError := fmt.Sprintf("获取出口 IP 超时（%d 秒）", int(proxyIPHealthExecutionTimeout/time.Second))
+			timedOut := ProxyProbeExecutionResult{
+				ProxyID: target.ProxyId,
+				RunID:   runID,
+				Error:   timeoutError,
+				Meta: config.BrowserProxyProbeMeta{
+					Status:       ProxyProbeTargetFailed,
+					ProbeKind:    string(kind),
+					ProbeMode:    policy.Mode,
+					FailureStage: "ip_health_timeout",
+					Error:        timeoutError,
+					UpdatedAt:    time.Now().Format(time.RFC3339),
+				},
+			}
+			s.persistResult(target, kind, timedOut, options)
+			return timedOut
+		}
+		stopped := s.stoppedResult(target.ProxyId, kind)
+		stopped.RunID = runID
+		return stopped
 	}
 	reportProxyProbeProgress(options.Progress, "persist_result")
 	s.persistResult(target, kind, result, options)
@@ -367,6 +403,7 @@ func (s *ProxyProbeService) runSharedIPHealthProbe(
 	ctx context.Context,
 	key string,
 	proxyID string,
+	runID string,
 	execute func() ProxyProbeExecutionResult,
 	progressCallbacks ...func(stage string),
 ) ProxyProbeExecutionResult {
@@ -375,7 +412,7 @@ func (s *ProxyProbeService) runSharedIPHealthProbe(
 		progress = progressCallbacks[0]
 	}
 	if execute == nil {
-		return ProxyProbeExecutionResult{ProxyID: proxyID, Error: "IP 健康检测执行器未初始化"}
+		return ProxyProbeExecutionResult{ProxyID: proxyID, RunID: runID, Error: "IP 健康检测执行器未初始化"}
 	}
 	if s == nil || strings.TrimSpace(key) == "" {
 		return execute()
@@ -389,9 +426,11 @@ func (s *ProxyProbeService) runSharedIPHealthProbe(
 		reportProxyProbeProgress(progress, "wait_shared")
 		select {
 		case <-ctx.Done():
-			return s.stoppedResult(proxyID, ProxyProbeIPHealth)
+			result := s.stoppedResult(proxyID, ProxyProbeIPHealth)
+			result.RunID = runID
+			return result
 		case <-active.done:
-			return cloneSharedIPHealthResult(active.result, proxyID)
+			return cloneSharedIPHealthResult(active.result, proxyID, runID)
 		}
 	}
 	active := &sharedProxyHealthProbe{done: make(chan struct{})}
@@ -404,11 +443,12 @@ func (s *ProxyProbeService) runSharedIPHealthProbe(
 	s.healthMu.Lock()
 	delete(s.healthActive, key)
 	s.healthMu.Unlock()
-	return cloneSharedIPHealthResult(result, proxyID)
+	return cloneSharedIPHealthResult(result, proxyID, runID)
 }
 
-func cloneSharedIPHealthResult(result ProxyProbeExecutionResult, proxyID string) ProxyProbeExecutionResult {
+func cloneSharedIPHealthResult(result ProxyProbeExecutionResult, proxyID, runID string) ProxyProbeExecutionResult {
 	result.ProxyID = proxyID
+	result.RunID = runID
 	if result.Data != nil {
 		if payload, err := json.Marshal(result.Data); err == nil {
 			cloned := map[string]interface{}{}

@@ -155,6 +155,7 @@ export interface BrowserProxyRoute {
 
 export interface ProxyIPHealthResult {
   proxyId: string
+  probeRunId?: string
   ok: boolean
   source: string
   error: string

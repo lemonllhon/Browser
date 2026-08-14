@@ -7,8 +7,11 @@ import type { URLImportSourceMeta } from './proxySourceMeta'
 export const PROXY_SOURCE_IGNORED_NAMES_KEY = 'browser:proxyPool:sourceIgnoredProxyNames:v1'
 const PROXY_SOURCE_IGNORED_NAMES_CHANGED_EVENT = 'browser:proxyPool:sourceIgnoredProxyNamesChanged'
 
+let proxyIDSequence = 0
+
 export function nextProxyID(): string {
-  return `proxy-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  proxyIDSequence += 1
+  return `proxy-${Date.now()}-${proxyIDSequence.toString(36)}-${Math.random().toString(36).slice(2, 8)}`
 }
 
 export function resolveImportedProxyName(proxy: ClashProxy, index: number, prefix: string): string {
@@ -26,6 +29,7 @@ export function buildImportCandidatesFromClash(parsedProxies: ClashProxy[], pref
 export function createExistingProxyIDPicker(oldSourceProxies: BrowserProxy[]) {
   const exactMap = new Map<string, BrowserProxy[]>()
   const nameMap = new Map<string, BrowserProxy[]>()
+  const usedProxyIDs = new Set<string>()
   oldSourceProxies.forEach(item => {
     const exactKey = `${item.proxyName}|||${item.proxyConfig}`
     const exactList = exactMap.get(exactKey) || []
@@ -38,20 +42,24 @@ export function createExistingProxyIDPicker(oldSourceProxies: BrowserProxy[]) {
     nameMap.set(nameKey, nameList)
   })
 
-  return (name: string, configText: string): string | null => {
-    const exactKey = `${name}|||${configText}`
-    const exactList = exactMap.get(exactKey)
-    if (exactList && exactList.length > 0) {
-      const item = exactList.shift()
-      if (item?.proxyId) return item.proxyId
-    }
-
-    const nameList = nameMap.get(name)
-    if (nameList && nameList.length > 0) {
-      const item = nameList.shift()
-      if (item?.proxyId) return item.proxyId
+  const takeUnused = (items: BrowserProxy[] | undefined): string | null => {
+    while (items && items.length > 0) {
+      const item = items.shift()
+      const proxyID = (item?.proxyId || '').trim()
+      const key = proxyID.toLowerCase()
+      if (!proxyID || usedProxyIDs.has(key)) continue
+      usedProxyIDs.add(key)
+      return proxyID
     }
     return null
+  }
+
+  return (name: string, configText: string): string | null => {
+    const exactKey = `${name}|||${configText}`
+    const exactID = takeUnused(exactMap.get(exactKey))
+    if (exactID) return exactID
+
+    return takeUnused(nameMap.get(name))
   }
 }
 

@@ -7,7 +7,23 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestProxyHealthRequestTimeoutAdaptsToHighLatency(t *testing.T) {
+	if got := proxyHealthRequestTimeoutForLatency(0); got != 8*time.Second {
+		t.Fatalf("unknown latency timeout = %s", got)
+	}
+	if got := proxyHealthRequestTimeoutForLatency(3000); got != 9*time.Second {
+		t.Fatalf("3000ms latency timeout = %s", got)
+	}
+	if got := proxyHealthRequestTimeoutForLatency(5000); got != 13*time.Second {
+		t.Fatalf("5000ms latency timeout = %s", got)
+	}
+	if got := proxyHealthRequestTimeoutForLatency(9000); got != 15*time.Second {
+		t.Fatalf("timeout cap = %s", got)
+	}
+}
 
 type ippureRoundTripFunc func(*http.Request) (*http.Response, error)
 
