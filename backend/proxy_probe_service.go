@@ -285,11 +285,6 @@ func (s *ProxyProbeService) probe(targetProxyID string, kind ProxyProbeKind, ove
 		return result
 	}
 	defer s.probeWG.Done()
-	if kind == ProxyProbeIPHealth {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, proxyIPHealthExecutionTimeout)
-		defer cancel()
-	}
 	reportProxyProbeProgress(options.Progress, "resolve_policy")
 
 	target, ok := findProbeTarget(targetProxyID, options.Proxies)
@@ -347,24 +342,6 @@ func (s *ProxyProbeService) probe(targetProxyID string, kind ProxyProbeKind, ove
 	}
 	result.RunID = runID
 	if ctx.Err() != nil || s.isStopped() {
-		if kind == ProxyProbeIPHealth && ctx.Err() == context.DeadlineExceeded && !s.isStopped() {
-			timeoutError := fmt.Sprintf("获取出口 IP 超时（%d 秒）", int(proxyIPHealthExecutionTimeout/time.Second))
-			timedOut := ProxyProbeExecutionResult{
-				ProxyID: target.ProxyId,
-				RunID:   runID,
-				Error:   timeoutError,
-				Meta: config.BrowserProxyProbeMeta{
-					Status:       ProxyProbeTargetFailed,
-					ProbeKind:    string(kind),
-					ProbeMode:    policy.Mode,
-					FailureStage: "ip_health_timeout",
-					Error:        timeoutError,
-					UpdatedAt:    time.Now().Format(time.RFC3339),
-				},
-			}
-			s.persistResult(target, kind, timedOut, options)
-			return timedOut
-		}
 		stopped := s.stoppedResult(target.ProxyId, kind)
 		stopped.RunID = runID
 		return stopped
@@ -629,9 +606,11 @@ func (s *ProxyProbeService) executeChainAttempt(ctx context.Context, target, fro
 		return ProxyProbeExecutionResult{}, "shutdown", ctx.Err()
 	}
 	reportProxyProbeProgress(progress, "ip_health_request")
-	data, healthErr := proxy.FetchProxyHealthInfoWithUpstreamContext(
-		ctx, target.ProxyId, upstream, proxy.ProxyHealthRequestTimeoutForLatency(target.LastLatencyMs),
-	)
+	data, healthErr := runBoundedProxyIPHealthRequest(ctx, proxyIPHealthExecutionTimeout, func(requestCtx context.Context) (map[string]interface{}, error) {
+		return proxy.FetchProxyHealthInfoWithUpstreamContext(
+			requestCtx, target.ProxyId, upstream, proxy.ProxyHealthRequestTimeoutForLatency(target.LastLatencyMs),
+		)
+	})
 	<-ipHealthProbeSlots
 	if healthErr != nil {
 		return ProxyProbeExecutionResult{ProxyID: target.ProxyId}, "ip_health_request", healthErr

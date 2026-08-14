@@ -5,6 +5,7 @@ import (
 	"ant-chrome/backend/internal/logger"
 	"ant-chrome/backend/internal/proxy"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -293,7 +294,9 @@ func runProxyIPHealthProbeContextWithPriorityProgress(ctx context.Context, proxy
 		}
 		defer releaseBridgeProbe()
 		reportProxyProbeProgress(progress, "ip_health_request")
-		return proxy.FetchProxyHealthInfoWithClashContext(ctx, proxyID, proxies, xrayMgr, singboxMgr, clashMgr)
+		return runBoundedProxyIPHealthRequest(ctx, proxyIPHealthExecutionTimeout, func(requestCtx context.Context) (map[string]interface{}, error) {
+			return proxy.FetchProxyHealthInfoWithClashContext(requestCtx, proxyID, proxies, xrayMgr, singboxMgr, clashMgr)
+		})
 	}
 	reportProxyProbeProgress(progress, "wait_health_slot")
 	select {
@@ -303,7 +306,23 @@ func runProxyIPHealthProbeContextWithPriorityProgress(ctx context.Context, proxy
 	}
 	defer func() { <-ipHealthProbeSlots }()
 	reportProxyProbeProgress(progress, "ip_health_request")
-	return proxy.FetchProxyHealthInfoWithClashContext(ctx, proxyID, proxies, xrayMgr, singboxMgr, clashMgr)
+	return runBoundedProxyIPHealthRequest(ctx, proxyIPHealthExecutionTimeout, func(requestCtx context.Context) (map[string]interface{}, error) {
+		return proxy.FetchProxyHealthInfoWithClashContext(requestCtx, proxyID, proxies, xrayMgr, singboxMgr, clashMgr)
+	})
+}
+
+// runBoundedProxyIPHealthRequest starts the request deadline only after the
+// worker has acquired its bridge/health slot. Batch queue time must not consume
+// a node's own exit-IP request budget; otherwise later nodes fail in a batch
+// even though the same node succeeds when checked alone.
+func runBoundedProxyIPHealthRequest(parent context.Context, timeout time.Duration, fetch func(context.Context) (map[string]interface{}, error)) (map[string]interface{}, error) {
+	requestCtx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+	data, err := fetch(requestCtx)
+	if errors.Is(requestCtx.Err(), context.DeadlineExceeded) && parent.Err() == nil {
+		return data, fmt.Errorf("获取出口 IP 超时（%d 秒）", int(timeout/time.Second))
+	}
+	return data, err
 }
 
 func acquireBridgeProbe(ctx context.Context, priority bool) bool {

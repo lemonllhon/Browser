@@ -348,6 +348,34 @@ func TestIPHealthRetryDoesNotRepeatBoundedTimeout(t *testing.T) {
 	}
 }
 
+func TestIPHealthRequestTimeoutStartsAfterWorkerQueue(t *testing.T) {
+	// Simulate a node waiting in the 25-item batch before one of the five
+	// workers/bridge slots can actually start its request.
+	time.Sleep(35 * time.Millisecond)
+	startedAt := time.Now()
+	data, err := runBoundedProxyIPHealthRequest(context.Background(), 60*time.Millisecond, func(ctx context.Context) (map[string]interface{}, error) {
+		select {
+		case <-time.After(30 * time.Millisecond):
+			return map[string]interface{}{"ok": true}, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	})
+	if err != nil || data["ok"] != true {
+		t.Fatalf("queue time consumed the request deadline: data=%#v err=%v", data, err)
+	}
+	if elapsed := time.Since(startedAt); elapsed < 25*time.Millisecond {
+		t.Fatalf("health request did not execute: elapsed=%s", elapsed)
+	}
+}
+
+func TestProxyLatencyProgressResultIdentifiesOnlyClaimedWorkerNode(t *testing.T) {
+	result := proxyLatencyProgressResult(" proxy-worker-5 ")
+	if result.ProxyId != "proxy-worker-5" || result.Status != "progress" || result.LatencyMs != -1 || result.FailureStage != "latency_request" {
+		t.Fatalf("unexpected latency progress result: %#v", result)
+	}
+}
+
 func TestManualBatchDoesNotUseSingleProbePriority(t *testing.T) {
 	if !isSingleInteractiveProbe("manual") {
 		t.Fatal("manual single probe should use bridge priority")

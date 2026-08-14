@@ -1736,6 +1736,9 @@ func (a *App) browserProxyBatchTestSpeed(proxyIds []string, concurrency int, tri
 		go func() {
 			defer wg.Done()
 			for job := range jobs {
+				if a.ctx != nil {
+					a.emitProxyTestResultEvent("proxy:speed:result", proxyLatencyProgressResult(job.ProxyId))
+				}
 				result := proxyProbeExecutionToTestResult(a.proxyProbeService.probe(job.ProxyId, ProxyProbeLatency, nil, proxyProbeOptions{
 					Persist: true, Trigger: workerTrigger, Proxies: proxies,
 				}))
@@ -1797,6 +1800,9 @@ func (a *App) BrowserProxyPreviewBatchTestSpeed(items []ProxyPreviewTestInput, c
 		go func() {
 			defer wg.Done()
 			for job := range jobs {
+				if a.ctx != nil {
+					a.emitProxyTestResultEvent("proxy:preview:speed:result", proxyLatencyProgressResult(job.ProxyId))
+				}
 				var policy *config.BrowserProxyProbePolicy
 				for _, item := range items {
 					if strings.EqualFold(item.ProxyId, job.ProxyId) {
@@ -2088,6 +2094,15 @@ func proxyProbeExecutionToTestResult(result ProxyProbeExecutionResult) ProxyTest
 		Status: result.Meta.Status, ProbeMode: result.Meta.ProbeMode,
 		ActualFrontProxyId: result.Meta.ActualFrontProxyId, FrontSelection: result.Meta.FrontSelection,
 		FailureStage: result.Meta.FailureStage,
+	}
+}
+
+func proxyLatencyProgressResult(proxyID string) ProxyTestResult {
+	return ProxyTestResult{
+		ProxyId:      strings.TrimSpace(proxyID),
+		LatencyMs:    -1,
+		Status:       "progress",
+		FailureStage: "latency_request",
 	}
 }
 

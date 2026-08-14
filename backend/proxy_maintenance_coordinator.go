@@ -508,6 +508,9 @@ func (c *ProxyMaintenanceCoordinator) runProbePhase(proxies []config.BrowserProx
 					if shouldSkipProxyMaintenance(item) {
 						continue
 					}
+					if kind == ProxyProbeLatency {
+						c.app.emitProxyTestResultEvent("proxy:speed:result", proxyLatencyProgressResult(item.ProxyId))
+					}
 					options := proxyProbeOptions{
 						Persist: true, CountFailure: countFailure, Trigger: "maintenance", Proxies: proxies, ShouldPersist: c.maintenanceEnabled,
 					}

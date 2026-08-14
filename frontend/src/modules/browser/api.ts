@@ -662,15 +662,27 @@ export async function testProxyRealConnectivity(proxyId: string): Promise<{ prox
   return await testProxyRealConnectivityProto(proxyId)
 }
 
-export async function browserProxyTestSpeed(proxyId: string): Promise<{ proxyId: string; ok: boolean; latencyMs: number; error: string }> {
+export type ProxyLatencyProbeResult = {
+  proxyId: string
+  ok: boolean
+  latencyMs: number
+  error: string
+  status: string
+  probeMode: string
+  actualFrontProxyId: string
+  frontSelection: string
+  failureStage: string
+}
+
+export async function browserProxyTestSpeed(proxyId: string): Promise<ProxyLatencyProbeResult> {
   return await testBrowserProxySpeedProto(proxyId)
 }
 
-export async function browserProxyBatchTestSpeed(proxyIds: string[], concurrency: number = 6, trigger: string = 'unknown'): Promise<{ proxyId: string; ok: boolean; latencyMs: number; error: string }[]> {
+export async function browserProxyBatchTestSpeed(proxyIds: string[], concurrency: number = 6, trigger: string = 'unknown'): Promise<ProxyLatencyProbeResult[]> {
   return await testBrowserProxyBatchSpeedProto(proxyIds, concurrency, trigger)
 }
 
-export async function browserProxyPreviewBatchTestSpeed(items: { proxyId: string; proxyConfig: string; probePolicyJson?: string }[], concurrency: number = 5): Promise<{ proxyId: string; ok: boolean; latencyMs: number; error: string; status: string; probeMode: string; actualFrontProxyId: string; frontSelection: string; failureStage: string }[]> {
+export async function browserProxyPreviewBatchTestSpeed(items: { proxyId: string; proxyConfig: string; probePolicyJson?: string }[], concurrency: number = 5): Promise<ProxyLatencyProbeResult[]> {
   return await testBrowserProxyPreviewBatchSpeedProto(items, concurrency)
 }
 
@@ -686,7 +698,7 @@ export async function browserProxyPreviewBatchCheckIPHealth(items: { proxyId: st
   return await checkBrowserProxyPreviewBatchIPHealthProto(items, concurrency)
 }
 
-export function onBrowserProxySpeedResult(callback: (result: { proxyId: string; ok: boolean; latencyMs: number; error: string }) => void): () => void {
+export function onBrowserProxySpeedResult(callback: (result: ProxyLatencyProbeResult) => void): () => void {
   return onBrowserProxySpeedResultProto(callback)
 }
 
@@ -694,7 +706,7 @@ export function onBrowserProxyIPHealthResult(callback: (result: ProxyIPHealthRes
   return onBrowserProxyIPHealthResultProto(callback)
 }
 
-export function onBrowserProxyPreviewSpeedResult(callback: (result: { proxyId: string; ok: boolean; latencyMs: number; error: string }) => void): () => void {
+export function onBrowserProxyPreviewSpeedResult(callback: (result: ProxyLatencyProbeResult) => void): () => void {
   return onBrowserProxyPreviewSpeedResultProto(callback)
 }
 
