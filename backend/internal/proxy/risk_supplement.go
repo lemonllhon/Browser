@@ -20,8 +20,9 @@ import (
 //
 // IPPure 的 /v1/info 是“检查请求的出口 IP”接口，适合通过节点调用，但容易
 // 因出口地址、请求频率或目标站策略返回 EOF。ipwho.is 只负责补充地理位置
-// 和 ASN；ipapi.is 按已经确认的出口 IP 补充数据中心/代理等网络属性。不同
-// 来源的评分口径不互相换算，也都不参与节点是否健康的结论。
+// 和 ASN；ipapi.is 按已经确认的出口 IP 补充数据中心/代理等网络属性。生产
+// 调用让三者依次复用被测节点的同一个桥接，避免本机网络限制与桥接反复启停。
+// 不同来源的评分口径不互相换算，也都不参与节点是否健康的结论。
 const (
 	ipWhoIsLookupURL = "https://ipwho.is/"
 	ipAPIIsLookupURL = "https://api.ipapi.is/"
@@ -88,21 +89,27 @@ func FetchProxyRiskSupplementWithClashContext(
 	singboxMgr *SingBoxManager,
 	clashMgr *ClashBridgeManager,
 ) (map[string]interface{}, error) {
-	return fetchProxyRiskSupplementContext(
-		ctx,
-		primaryIP,
-		func() (map[string]interface{}, error) {
-			return FetchIPPureRiskInfoWithClashContext(ctx, proxyID, proxies, xrayMgr, singboxMgr, clashMgr)
-		},
-		func() (map[string]interface{}, error) {
-			return FetchIPAPIIsRiskInfoWithClashContext(ctx, proxyID, primaryIP, proxies, xrayMgr, singboxMgr, clashMgr)
-		},
-	)
+	src := ""
+	for _, item := range proxies {
+		if strings.EqualFold(item.ProxyId, proxyID) {
+			src = strings.TrimSpace(item.ProxyConfig)
+			break
+		}
+	}
+	if src == "" {
+		return failedRiskSupplementTransport(primaryIP, fmt.Errorf("未找到代理配置"))
+	}
+	client, err := buildProxyHTTPClient(src, proxyID, proxies, xrayMgr, singboxMgr, clashMgr, 20*time.Second)
+	if err != nil {
+		return failedRiskSupplementTransport(primaryIP, fmt.Errorf("被测节点客户端创建失败: %w", err))
+	}
+	defer client.CloseIdleConnections()
+	configureIPPureHTTPClient(client)
+	return fetchProxyRiskSupplementWithClientContext(ctx, proxyID, primaryIP, client, "proxy_node")
 }
 
-// FetchProxyRiskSupplementWithUpstream is the chain-probe equivalent. Both
-// exit-observing providers traverse the complete chain. ipwho.is only resolves
-// the already observed final IP and therefore does not need the chain.
+// FetchProxyRiskSupplementWithUpstream is the chain-probe equivalent. Every
+// provider reuses the same complete-chain client for the duration of this job.
 func FetchProxyRiskSupplementWithUpstream(
 	proxyID, primaryIP, upstream string,
 	timeout time.Duration,
@@ -111,26 +118,80 @@ func FetchProxyRiskSupplementWithUpstream(
 }
 
 func FetchProxyRiskSupplementWithUpstreamContext(ctx context.Context, proxyID, primaryIP, upstream string, timeout time.Duration) (map[string]interface{}, error) {
+	if timeout <= 0 {
+		timeout = 20 * time.Second
+	}
+	client, err := buildProxyHTTPClient(upstream, proxyID, nil, nil, nil, nil, timeout)
+	if err != nil {
+		return failedRiskSupplementTransport(primaryIP, fmt.Errorf("完整链式客户端创建失败: %w", err))
+	}
+	defer client.CloseIdleConnections()
+	configureIPPureHTTPClient(client)
+	return fetchProxyRiskSupplementWithClientContext(ctx, proxyID, primaryIP, client, "complete_chain")
+}
+
+func fetchProxyRiskSupplement(primaryIP string, ippure func() (map[string]interface{}, error)) (map[string]interface{}, error) {
+	return fetchProxyRiskSupplementContext(context.Background(), primaryIP, ippure, nil, nil)
+}
+
+// fetchProxyRiskSupplementWithClientContext deliberately shares one client and
+// therefore one temporary kernel bridge across all providers in this job. Each
+// remote host still gets its own TCP/TLS connection, but the local bridge is no
+// longer repeatedly started and torn down between IPPure, ipwho.is and
+// ipapi.is. This avoids turning bridge lifecycle races into false provider
+// failures for an otherwise healthy node.
+func fetchProxyRiskSupplementWithClientContext(
+	ctx context.Context,
+	proxyID, primaryIP string,
+	client *http.Client,
+	route string,
+) (map[string]interface{}, error) {
+	if client == nil {
+		return failedRiskSupplementTransport(primaryIP, fmt.Errorf("补充检测 HTTP 客户端未配置"))
+	}
 	return fetchProxyRiskSupplementContext(
 		ctx,
 		primaryIP,
 		func() (map[string]interface{}, error) {
-			return FetchIPPureRiskInfoWithUpstreamContext(ctx, proxyID, upstream, timeout)
+			log := logger.New("IPPure")
+			log.Info("IPPure 检测开始", logger.F("proxy_id", proxyID), logger.F("request_route", route))
+			result, status, attempts, err := fetchIPPureJSONWithClientContext(ctx, client, defaultIPPureInfoURL)
+			if err != nil {
+				return nil, err
+			}
+			log.Info("IPPure 检测完成", logger.F("proxy_id", proxyID), logger.F("status", status), logger.F("attempts", attempts), logger.F("request_route", route))
+			return result, nil
 		},
 		func() (map[string]interface{}, error) {
-			return FetchIPAPIIsRiskInfoWithUpstreamContext(ctx, proxyID, primaryIP, upstream, timeout)
+			return fetchIPWhoIsWithClientContext(ctx, client, primaryIP)
+		},
+		func() (map[string]interface{}, error) {
+			return fetchIPAPIIsWithSharedClientContext(ctx, client, primaryIP)
 		},
 	)
 }
 
-func fetchProxyRiskSupplement(primaryIP string, ippure func() (map[string]interface{}, error)) (map[string]interface{}, error) {
-	return fetchProxyRiskSupplementContext(context.Background(), primaryIP, ippure, nil)
+func failedRiskSupplementTransport(primaryIP string, transportErr error) (map[string]interface{}, error) {
+	record := riskProviderRecord{
+		Name:      "proxy_transport",
+		Status:    "failed",
+		CheckedAt: time.Now().UTC().Format(time.RFC3339Nano),
+	}
+	if transportErr != nil {
+		record.Error = transportErr.Error()
+	} else {
+		transportErr = fmt.Errorf("未知的补充检测出口错误")
+		record.Error = transportErr.Error()
+	}
+	result, _ := aggregateRiskProviderRecords(strings.TrimSpace(primaryIP), []riskProviderRecord{record})
+	return result, fmt.Errorf("风险补充出口不可用: %w", transportErr)
 }
 
 func fetchProxyRiskSupplementContext(
 	ctx context.Context,
 	primaryIP string,
 	ippure func() (map[string]interface{}, error),
+	ipwhois func() (map[string]interface{}, error),
 	ipapiis func() (map[string]interface{}, error),
 ) (map[string]interface{}, error) {
 	if ctx == nil {
@@ -167,8 +228,14 @@ func fetchProxyRiskSupplementContext(
 	}
 
 	// ipwho.is only enriches the already-observed IP with location and ASN.
-	// It does not traverse the node and cannot replace IPPure semantics.
-	data, err := fetchIPWhoIsContext(ctx, primaryIP)
+	// Production passes a fetcher backed by the tested node; the nil fallback
+	// remains for isolated helpers/tests. It cannot replace IPPure semantics.
+	if ipwhois == nil {
+		ipwhois = func() (map[string]interface{}, error) {
+			return fetchIPWhoIsContext(ctx, primaryIP)
+		}
+	}
+	data, err := ipwhois()
 	record := riskProviderRecord{Name: "ipwhois", CheckedAt: time.Now().UTC().Format(time.RFC3339Nano)}
 	if err != nil {
 		record.Status = "failed"
@@ -235,9 +302,18 @@ func fetchIPWhoIs(ip string) (map[string]interface{}, error) {
 }
 
 func fetchIPWhoIsContext(ctx context.Context, ip string) (map[string]interface{}, error) {
+	client := &http.Client{Transport: newProxyHTTPTransport(riskSupplementHTTPTimeout), Timeout: riskSupplementHTTPTimeout}
+	defer client.CloseIdleConnections()
+	return fetchIPWhoIsWithClientContext(ctx, client, ip)
+}
+
+func fetchIPWhoIsWithClientContext(ctx context.Context, client *http.Client, ip string) (map[string]interface{}, error) {
+	if client == nil {
+		return nil, fmt.Errorf("ipwho.is HTTP 客户端未配置")
+	}
 	return fetchCachedRiskLookupContext(ctx, "ipwhois", ip, func() (map[string]interface{}, error) {
 		endpoint := ipWhoIsLookupURL + url.PathEscape(ip)
-		result, err := fetchRiskJSONContext(ctx, endpoint, riskSupplementHTTPTimeout)
+		result, err := fetchRiskJSONWithClientContext(ctx, client, endpoint)
 		if err != nil {
 			return nil, err
 		}
@@ -301,14 +377,27 @@ func fetchIPAPIIsWithProxyContext(
 	if net.ParseIP(primaryIP) == nil {
 		return nil, fmt.Errorf("ipapi.is 缺少有效出口 IP")
 	}
+	log := logger.New("IPAPIIs")
+	log.Info("ipapi.is 补充请求开始", logger.F("proxy_id", proxyID), logger.F("exit_ip", primaryIP), logger.F("request_route", route))
+	client, err := buildProxyHTTPClient(src, proxyID, proxies, xrayMgr, singboxMgr, clashMgr, timeout)
+	if err != nil {
+		return nil, fmt.Errorf("ipapi.is 被测节点客户端创建失败: %w", err)
+	}
+	defer client.CloseIdleConnections()
+	result, err := fetchIPAPIIsWithSharedClientContext(ctx, client, primaryIP)
+	if err != nil {
+		return nil, err
+	}
+	log.Info("ipapi.is 补充请求完成", logger.F("proxy_id", proxyID), logger.F("exit_ip", primaryIP), logger.F("request_route", route))
+	return result, nil
+}
+
+func fetchIPAPIIsWithSharedClientContext(ctx context.Context, client *http.Client, primaryIP string) (map[string]interface{}, error) {
+	primaryIP = strings.TrimSpace(primaryIP)
+	if net.ParseIP(primaryIP) == nil {
+		return nil, fmt.Errorf("ipapi.is 缺少有效出口 IP")
+	}
 	return fetchCachedRiskLookupContext(ctx, "ipapiis", primaryIP, func() (map[string]interface{}, error) {
-		log := logger.New("IPAPIIs")
-		log.Info("ipapi.is 补充请求开始", logger.F("proxy_id", proxyID), logger.F("exit_ip", primaryIP), logger.F("request_route", route))
-		client, err := buildProxyHTTPClient(src, proxyID, proxies, xrayMgr, singboxMgr, clashMgr, timeout)
-		if err != nil {
-			return nil, fmt.Errorf("ipapi.is 被测节点客户端创建失败: %w", err)
-		}
-		defer client.CloseIdleConnections()
 		if err := reserveIPAPIRequest(primaryIP); err != nil {
 			return nil, err
 		}
@@ -319,7 +408,6 @@ func fetchIPAPIIsWithProxyContext(
 			}
 			return nil, err
 		}
-		log.Info("ipapi.is 补充请求完成", logger.F("proxy_id", proxyID), logger.F("exit_ip", primaryIP), logger.F("request_route", route))
 		return result, nil
 	})
 }

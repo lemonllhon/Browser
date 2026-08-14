@@ -524,6 +524,11 @@ func applyRiskSupplementResult(health *ProxyIPHealthResult, data map[string]inte
 	now := time.Now().Format(time.RFC3339)
 	health.RawData["riskSupplementSource"] = "risk-aggregate"
 	health.RawData["riskSupplementLastAttemptAt"] = now
+	if data != nil {
+		health.RawData["riskSupplementLastAttempt"] = data
+	} else {
+		delete(health.RawData, "riskSupplementLastAttempt")
+	}
 	if supplementErr != nil {
 		previousStatus := strings.ToLower(strings.TrimSpace(mapString(health.RawData, "riskSupplementStatus")))
 		_, hasPreviousData := health.RawData["riskSupplement"].(map[string]interface{})
@@ -538,8 +543,14 @@ func applyRiskSupplementResult(health *ProxyIPHealthResult, data map[string]inte
 		} else {
 			health.RawData["riskSupplementCheckedAt"] = now
 			health.RawData["riskSupplementStatus"] = "failed"
+			if data != nil {
+				// With no older successful value to protect, expose the failed
+				// aggregate itself so the detail view can identify the provider
+				// and transport error instead of only showing a generic summary.
+				health.RawData["riskSupplement"] = data
+			}
 		}
-		storeRiskSupplementHistory(health, history, nil, "failed", supplementErr.Error(), now)
+		storeRiskSupplementHistory(health, history, data, "failed", supplementErr.Error(), now)
 		health.UpdatedAt = now
 		return
 	}
@@ -548,6 +559,7 @@ func applyRiskSupplementResult(health *ProxyIPHealthResult, data map[string]inte
 	delete(health.RawData, "riskSupplementError")
 	delete(health.RawData, "riskSupplementStale")
 	health.RawData["riskSupplement"] = data
+	health.RawData["riskSupplementLastAttempt"] = data
 	// Only IPPure-compatible aggregate fields may update the legacy top-level
 	// values. Location-only providers must not masquerade as an IPPure score.
 	if _, exists := data["fraudScore"]; exists {

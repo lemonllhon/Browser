@@ -247,7 +247,12 @@ func TestRiskSupplementFailureKeepsLastSuccessfulData(t *testing.T) {
 		},
 	}
 
-	applyRiskSupplementResult(&health, nil, fmt.Errorf("所有风险补充源均失败"))
+	failedAttempt := map[string]interface{}{
+		"providers": map[string]interface{}{
+			"ippure": map[string]interface{}{"status": "failed", "error": "EOF"},
+		},
+	}
+	applyRiskSupplementResult(&health, failedAttempt, fmt.Errorf("所有风险补充源均失败"))
 
 	if health.RawData["riskSupplementStatus"] != "passed" {
 		t.Fatalf("last successful status must be retained: %#v", health.RawData)
@@ -257,6 +262,9 @@ func TestRiskSupplementFailureKeepsLastSuccessfulData(t *testing.T) {
 	}
 	if health.RawData["riskSupplementLastAttemptStatus"] != "failed" || health.RawData["riskSupplementStale"] != true {
 		t.Fatalf("failed retry must be recorded without erasing data: %#v", health.RawData)
+	}
+	if health.RawData["riskSupplementLastAttempt"] == nil {
+		t.Fatalf("failed provider details must be retained: %#v", health.RawData)
 	}
 	if health.FraudScore != 15 {
 		t.Fatalf("last successful fraud score must be retained, got %d", health.FraudScore)
@@ -269,5 +277,27 @@ func TestRiskSupplementFailureKeepsLastSuccessfulData(t *testing.T) {
 	raw, _ = json.Marshal(health)
 	if !proxyRiskSupplementDue(string(raw), health.IP) {
 		t.Fatal("stale successful data must retry after the failed-attempt delay")
+	}
+}
+
+func TestRiskSupplementFirstFailureStoresProviderDetails(t *testing.T) {
+	health := ProxyIPHealthResult{
+		Ok: true, IP: "203.0.113.25", RawData: map[string]interface{}{},
+	}
+	failedAttempt := map[string]interface{}{
+		"checkedIP": "203.0.113.25",
+		"providers": map[string]interface{}{
+			"ippure":  map[string]interface{}{"status": "failed", "error": "EOF"},
+			"ipwhois": map[string]interface{}{"status": "failed", "error": "timeout"},
+		},
+	}
+
+	applyRiskSupplementResult(&health, failedAttempt, fmt.Errorf("所有风险补充源均失败"))
+
+	if health.RawData["riskSupplementStatus"] != "failed" {
+		t.Fatalf("unexpected status: %#v", health.RawData)
+	}
+	if health.RawData["riskSupplement"] == nil || health.RawData["riskSupplementLastAttempt"] == nil {
+		t.Fatalf("first failure must retain provider diagnostics: %#v", health.RawData)
 	}
 }

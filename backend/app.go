@@ -2210,7 +2210,7 @@ func preserveProxyRiskSupplement(result *ProxyIPHealthResult, proxies []BrowserP
 	if result.RawData == nil {
 		result.RawData = map[string]interface{}{}
 	}
-	for _, key := range []string{"riskSupplement", "riskSupplementStatus", "riskSupplementCheckedAt", "riskSupplementNextRetryAt", "riskSupplementError", "riskSupplementSource", "riskSupplementHistory", "riskSupplementLastAttemptAt", "riskSupplementLastAttemptStatus", "riskSupplementStale"} {
+	for _, key := range []string{"riskSupplement", "riskSupplementStatus", "riskSupplementCheckedAt", "riskSupplementNextRetryAt", "riskSupplementError", "riskSupplementSource", "riskSupplementHistory", "riskSupplementLastAttempt", "riskSupplementLastAttemptAt", "riskSupplementLastAttemptStatus", "riskSupplementStale"} {
 		if value, exists := previous.RawData[key]; exists {
 			result.RawData[key] = value
 		}

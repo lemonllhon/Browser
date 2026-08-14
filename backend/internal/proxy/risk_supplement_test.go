@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -170,5 +171,63 @@ func TestIPPureFailureDoesNotBlockNextNode(t *testing.T) {
 	}
 	if got["ip"] != want["ip"] {
 		t.Fatalf("unexpected IPPure result: %#v", got)
+	}
+}
+
+func TestFetchProxyRiskSupplementContextUsesAllConfiguredProviderFetchers(t *testing.T) {
+	called := map[string]int{}
+	result, err := fetchProxyRiskSupplementContext(
+		context.Background(),
+		"203.0.113.45",
+		func() (map[string]interface{}, error) {
+			called["ippure"]++
+			return nil, fmt.Errorf("IPPure EOF")
+		},
+		func() (map[string]interface{}, error) {
+			called["ipwhois"]++
+			return map[string]interface{}{
+				"ip": "203.0.113.45", "country": "Example", "country_code": "EX",
+			}, nil
+		},
+		func() (map[string]interface{}, error) {
+			called["ipapiis"]++
+			return map[string]interface{}{
+				"ip": "203.0.113.45", "is_datacenter": false,
+			}, nil
+		},
+	)
+	if err != nil {
+		t.Fatalf("partial supplement should succeed: %v", err)
+	}
+	for _, provider := range []string{"ippure", "ipwhois", "ipapiis"} {
+		if called[provider] != 1 {
+			t.Fatalf("provider %s calls = %d, want 1", provider, called[provider])
+		}
+	}
+	if result["successfulProviderCount"] != 2 {
+		t.Fatalf("unexpected aggregate: %#v", result)
+	}
+}
+
+func TestFetchProxyRiskSupplementContextReturnsProviderErrorsWhenAllFail(t *testing.T) {
+	result, err := fetchProxyRiskSupplementContext(
+		context.Background(),
+		"203.0.113.46",
+		func() (map[string]interface{}, error) { return nil, fmt.Errorf("ippure EOF") },
+		func() (map[string]interface{}, error) { return nil, fmt.Errorf("ipwhois timeout") },
+		func() (map[string]interface{}, error) { return nil, fmt.Errorf("ipapiis 429") },
+	)
+	if err == nil {
+		t.Fatal("expected aggregate failure")
+	}
+	providers, ok := result["providers"].(map[string]interface{})
+	if !ok || len(providers) != 3 {
+		t.Fatalf("provider errors must be returned with the failure: %#v", result)
+	}
+	for _, provider := range []string{"ippure", "ipwhois", "ipapiis"} {
+		record, valid := providers[provider].(map[string]interface{})
+		if !valid || record["status"] != "failed" || strings.TrimSpace(fmt.Sprint(record["error"])) == "" {
+			t.Fatalf("missing %s failure detail: %#v", provider, providers[provider])
+		}
 	}
 }
