@@ -838,17 +838,19 @@ func main() {
 	})
 
 	mainWindow = wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
-		Name:             "main",
-		Title:            cfg.App.Name,
-		Width:            windowWidth,
-		Height:           windowHeight,
-		MinWidth:         cfg.App.Window.MinWidth,
-		MinHeight:        cfg.App.Window.MinHeight,
-		BackgroundType:   application.BackgroundTypeSolid,
-		BackgroundColour: application.NewRGBA(245, 247, 250, 255),
-		EnableFileDrop:   true,
-		URL:              "/",
-		JS:               protoConfigScript,
+		Name:               "main",
+		Title:              cfg.App.Name,
+		Width:              windowWidth,
+		Height:             windowHeight,
+		MinWidth:           cfg.App.Window.MinWidth,
+		MinHeight:          cfg.App.Window.MinHeight,
+		Zoom:               1.0,
+		ZoomControlEnabled: false,
+		BackgroundType:     application.BackgroundTypeSolid,
+		BackgroundColour:   application.NewRGBA(245, 247, 250, 255),
+		EnableFileDrop:     true,
+		URL:                "/",
+		JS:                 protoConfigScript,
 	})
 	wailsRuntime.SetWindow(mainWindow)
 	if protoIPC != nil {

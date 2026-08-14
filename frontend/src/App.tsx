@@ -920,6 +920,33 @@ function App() {
   )
 
   useEffect(() => {
+    const preventPageZoomShortcut = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey)) return
+      if (!['+', '-', '=', '0', 'Add', 'Subtract'].includes(event.key)) return
+      event.preventDefault()
+    }
+    const preventPageZoomWheel = (event: WheelEvent) => {
+      if (!(event.ctrlKey || event.metaKey)) return
+      event.preventDefault()
+    }
+    const preventPageZoomGesture = (event: Event) => {
+      event.preventDefault()
+    }
+    const wheelOptions: AddEventListenerOptions = { capture: true, passive: false }
+
+    window.addEventListener('keydown', preventPageZoomShortcut, true)
+    window.addEventListener('wheel', preventPageZoomWheel, wheelOptions)
+    document.addEventListener('gesturestart', preventPageZoomGesture, wheelOptions)
+    document.addEventListener('gesturechange', preventPageZoomGesture, wheelOptions)
+    return () => {
+      window.removeEventListener('keydown', preventPageZoomShortcut, true)
+      window.removeEventListener('wheel', preventPageZoomWheel, wheelOptions)
+      document.removeEventListener('gesturestart', preventPageZoomGesture, wheelOptions)
+      document.removeEventListener('gesturechange', preventPageZoomGesture, wheelOptions)
+    }
+  }, [])
+
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing) return
       if (!(event.ctrlKey || event.metaKey)) return

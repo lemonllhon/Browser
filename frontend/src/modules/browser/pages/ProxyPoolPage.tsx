@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Eye } from 'lucide-react'
+import { ScanEye } from 'lucide-react'
 import { Button, Card, ConfirmModal, toast } from '../../../shared/components'
 import type { SortOrder, TableColumn } from '../../../shared/components/Table'
 import type { BrowserProxy, BrowserProxyProbeMeta, BrowserProxyProbePolicy, ProxyIPHealthResult } from '../types'
@@ -96,9 +96,9 @@ function probePolicyLabel(policy: BrowserProxyProbePolicy): string {
   return '自动健康前置'
 }
 
-const IP_HEALTH_CELL_CLASS = 'mx-auto flex h-11 w-[210px] min-w-[210px] max-w-[210px] items-center justify-center gap-1.5 overflow-hidden'
-const IP_HEALTH_INFO_CLASS = 'w-[166px] min-w-[166px] max-w-[166px] shrink-0 overflow-hidden'
-const IP_HEALTH_DETAIL_BUTTON_CLASS = '!h-8 !w-8 !min-w-8 shrink-0 !p-0 text-[var(--color-text-secondary)] hover:text-[var(--color-accent)]'
+const IP_HEALTH_CELL_CLASS = 'mx-auto flex h-11 w-full min-w-0 max-w-[190px] items-center justify-center gap-2 overflow-hidden pr-1'
+const IP_HEALTH_INFO_CLASS = 'min-w-0 flex-1 overflow-hidden text-center'
+const IP_HEALTH_DETAIL_BUTTON_CLASS = '!h-7 !w-7 !min-w-7 shrink-0 !rounded-full !border !border-[var(--color-border-default)] !bg-[var(--color-bg-surface)] !p-0 text-[var(--color-text-muted)] shadow-sm hover:!border-[var(--color-border-strong)] hover:!bg-[var(--color-bg-muted)] hover:text-[var(--color-accent)]'
 
 function IPHealthDetailButton({ onOpen }: { onOpen: () => void }) {
   return (
@@ -113,7 +113,7 @@ function IPHealthDetailButton({ onOpen }: { onOpen: () => void }) {
         onOpen()
       }}
     >
-      <Eye className="h-5 w-5" strokeWidth={2.2} aria-hidden="true" />
+      <ScanEye className="h-4 w-4" strokeWidth={1.8} aria-hidden="true" />
     </Button>
   )
 }
