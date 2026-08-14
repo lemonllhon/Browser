@@ -37,10 +37,10 @@ func (d *SQLiteProfileDAO) List() ([]*Profile, error) {
 		       COALESCE(proxy_bind_name, ''), COALESCE(proxy_bind_updated_at, ''),
 		       COALESCE(auto_proxy_switch_enabled, 0), COALESCE(auto_proxy_switch_group_name, ''),
 		       COALESCE(auto_proxy_switch_mode, 'interval'), COALESCE(auto_proxy_switch_interval_m, 0),
-		       COALESCE(auto_proxy_switch_rotate_by_group, 0), COALESCE(auto_proxy_switch_last_proxy_id, ''),
+		       COALESCE(auto_proxy_switch_rotate_by_group, 0), COALESCE(auto_proxy_switch_fixed, 0), COALESCE(auto_proxy_switch_last_proxy_id, ''),
 		       COALESCE(auto_proxy_switch_used_proxy_ids, '[]'),
 		       launch_args,
-		       tags, keywords, group_id, created_at, updated_at
+		       tags, keywords, group_id, COALESCE(is_locked, 0), created_at, updated_at
 		FROM browser_profiles ORDER BY created_at ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("查询实例列表失败: %w", err)
@@ -68,10 +68,10 @@ func (d *SQLiteProfileDAO) GetById(profileId string) (*Profile, error) {
 		       COALESCE(proxy_bind_name, ''), COALESCE(proxy_bind_updated_at, ''),
 		       COALESCE(auto_proxy_switch_enabled, 0), COALESCE(auto_proxy_switch_group_name, ''),
 		       COALESCE(auto_proxy_switch_mode, 'interval'), COALESCE(auto_proxy_switch_interval_m, 0),
-		       COALESCE(auto_proxy_switch_rotate_by_group, 0), COALESCE(auto_proxy_switch_last_proxy_id, ''),
+		       COALESCE(auto_proxy_switch_rotate_by_group, 0), COALESCE(auto_proxy_switch_fixed, 0), COALESCE(auto_proxy_switch_last_proxy_id, ''),
 		       COALESCE(auto_proxy_switch_used_proxy_ids, '[]'),
 		       launch_args,
-		       tags, keywords, group_id, created_at, updated_at
+		       tags, keywords, group_id, COALESCE(is_locked, 0), created_at, updated_at
 		FROM browser_profiles WHERE profile_id = ?`, profileId)
 	p, err := scanProfile(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -95,6 +95,14 @@ func (d *SQLiteProfileDAO) Upsert(profile *Profile) error {
 	if profile.AutoProxySwitchRotateByGroup && strings.TrimSpace(profile.AutoProxySwitchGroupName) == "" {
 		autoSwitchRotateByGroup = 1
 	}
+	autoSwitchFixed := 0
+	if profile.AutoProxySwitchFixed && normalizeAutoProxySwitchMode(profile.AutoProxySwitchMode) == "manual" {
+		autoSwitchFixed = 1
+	}
+	isLocked := 0
+	if profile.IsLocked {
+		isLocked = 1
+	}
 
 	now := time.Now().Format(time.RFC3339)
 	if profile.CreatedAt == "" {
@@ -109,10 +117,10 @@ func (d *SQLiteProfileDAO) Upsert(profile *Profile) error {
 		  (profile_id, profile_name, user_data_dir, core_id, fingerprint_args,
 		   proxy_id, proxy_config, proxy_route_id, proxy_bind_source_id, proxy_bind_source_url, proxy_bind_name, proxy_bind_updated_at,
 		   auto_proxy_switch_enabled, auto_proxy_switch_group_name, auto_proxy_switch_mode,
-		   auto_proxy_switch_interval_m, auto_proxy_switch_rotate_by_group, auto_proxy_switch_last_proxy_id,
+		   auto_proxy_switch_interval_m, auto_proxy_switch_rotate_by_group, auto_proxy_switch_fixed, auto_proxy_switch_last_proxy_id,
 		   auto_proxy_switch_used_proxy_ids,
-		   launch_args, tags, keywords, group_id, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		   launch_args, tags, keywords, group_id, is_locked, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(profile_id) DO UPDATE SET
 		  profile_name     = excluded.profile_name,
 		  user_data_dir    = excluded.user_data_dir,
@@ -130,19 +138,21 @@ func (d *SQLiteProfileDAO) Upsert(profile *Profile) error {
 		  auto_proxy_switch_mode = excluded.auto_proxy_switch_mode,
 		  auto_proxy_switch_interval_m = excluded.auto_proxy_switch_interval_m,
 		  auto_proxy_switch_rotate_by_group = excluded.auto_proxy_switch_rotate_by_group,
+		  auto_proxy_switch_fixed = excluded.auto_proxy_switch_fixed,
 		  auto_proxy_switch_last_proxy_id = excluded.auto_proxy_switch_last_proxy_id,
 		  auto_proxy_switch_used_proxy_ids = excluded.auto_proxy_switch_used_proxy_ids,
 		  launch_args      = excluded.launch_args,
 		  tags             = excluded.tags,
 		  keywords         = excluded.keywords,
 		  group_id         = excluded.group_id,
+		  is_locked        = excluded.is_locked,
 		  updated_at       = excluded.updated_at`,
 		profile.ProfileId, profile.ProfileName, profile.UserDataDir, profile.CoreId,
 		string(fingerprintArgs), profile.ProxyId, profile.ProxyConfig, profile.ProxyRouteID,
 		profile.ProxyBindSourceID, profile.ProxyBindSourceURL, profile.ProxyBindName, profile.ProxyBindUpdatedAt,
 		autoSwitchEnabled, profile.AutoProxySwitchGroupName, normalizeAutoProxySwitchMode(profile.AutoProxySwitchMode),
-		profile.AutoProxySwitchIntervalM, autoSwitchRotateByGroup, profile.AutoProxySwitchLastProxyId, string(autoSwitchUsedProxyIDs),
-		string(launchArgs), string(tags), string(keywords), profile.GroupId,
+		profile.AutoProxySwitchIntervalM, autoSwitchRotateByGroup, autoSwitchFixed, profile.AutoProxySwitchLastProxyId, string(autoSwitchUsedProxyIDs),
+		string(launchArgs), string(tags), string(keywords), profile.GroupId, isLocked,
 		profile.CreatedAt, profile.UpdatedAt,
 	)
 	if err != nil {
@@ -187,10 +197,10 @@ func (d *SQLiteProfileDAO) ListByGroup(groupId string, includeChildren bool, chi
 			       COALESCE(proxy_bind_name, ''), COALESCE(proxy_bind_updated_at, ''),
 			       COALESCE(auto_proxy_switch_enabled, 0), COALESCE(auto_proxy_switch_group_name, ''),
 			       COALESCE(auto_proxy_switch_mode, 'interval'), COALESCE(auto_proxy_switch_interval_m, 0),
-			       COALESCE(auto_proxy_switch_rotate_by_group, 0), COALESCE(auto_proxy_switch_last_proxy_id, ''),
+			       COALESCE(auto_proxy_switch_rotate_by_group, 0), COALESCE(auto_proxy_switch_fixed, 0), COALESCE(auto_proxy_switch_last_proxy_id, ''),
 			       COALESCE(auto_proxy_switch_used_proxy_ids, '[]'),
 			       launch_args,
-			       tags, keywords, group_id, created_at, updated_at
+			       tags, keywords, group_id, COALESCE(is_locked, 0), created_at, updated_at
 			FROM browser_profiles WHERE group_id IN (%s) ORDER BY created_at ASC`, inClause), args...)
 	} else {
 		// 仅查询指定分组
@@ -202,10 +212,10 @@ func (d *SQLiteProfileDAO) ListByGroup(groupId string, includeChildren bool, chi
 			       COALESCE(proxy_bind_name, ''), COALESCE(proxy_bind_updated_at, ''),
 			       COALESCE(auto_proxy_switch_enabled, 0), COALESCE(auto_proxy_switch_group_name, ''),
 			       COALESCE(auto_proxy_switch_mode, 'interval'), COALESCE(auto_proxy_switch_interval_m, 0),
-			       COALESCE(auto_proxy_switch_rotate_by_group, 0), COALESCE(auto_proxy_switch_last_proxy_id, ''),
+			       COALESCE(auto_proxy_switch_rotate_by_group, 0), COALESCE(auto_proxy_switch_fixed, 0), COALESCE(auto_proxy_switch_last_proxy_id, ''),
 			       COALESCE(auto_proxy_switch_used_proxy_ids, '[]'),
 			       launch_args,
-			       tags, keywords, group_id, created_at, updated_at
+			       tags, keywords, group_id, COALESCE(is_locked, 0), created_at, updated_at
 			FROM browser_profiles WHERE group_id = ? ORDER BY created_at ASC`, groupId)
 	}
 
@@ -257,16 +267,16 @@ func scanProfile(s scanner) (*Profile, error) {
 	var (
 		fingerprintArgsJSON, launchArgsJSON, tagsJSON, keywordsJSON, autoSwitchUsedProxyIDsJSON string
 		p                                                                                       Profile
-		autoSwitchEnabled, autoSwitchRotateByGroup                                              int
+		autoSwitchEnabled, autoSwitchRotateByGroup, autoSwitchFixed, isLocked                   int
 	)
 	err := s.Scan(
 		&p.ProfileId, &p.ProfileName, &p.UserDataDir, &p.CoreId,
 		&fingerprintArgsJSON, &p.ProxyId, &p.ProxyConfig, &p.ProxyRouteID,
 		&p.ProxyBindSourceID, &p.ProxyBindSourceURL, &p.ProxyBindName, &p.ProxyBindUpdatedAt,
 		&autoSwitchEnabled, &p.AutoProxySwitchGroupName, &p.AutoProxySwitchMode,
-		&p.AutoProxySwitchIntervalM, &autoSwitchRotateByGroup, &p.AutoProxySwitchLastProxyId, &autoSwitchUsedProxyIDsJSON,
+		&p.AutoProxySwitchIntervalM, &autoSwitchRotateByGroup, &autoSwitchFixed, &p.AutoProxySwitchLastProxyId, &autoSwitchUsedProxyIDsJSON,
 		&launchArgsJSON, &tagsJSON, &keywordsJSON, &p.GroupId,
-		&p.CreatedAt, &p.UpdatedAt,
+		&isLocked, &p.CreatedAt, &p.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err
@@ -279,6 +289,8 @@ func scanProfile(s scanner) (*Profile, error) {
 	p.AutoProxySwitchEnabled = autoSwitchEnabled == 1
 	p.AutoProxySwitchRotateByGroup = autoSwitchRotateByGroup == 1 && strings.TrimSpace(p.AutoProxySwitchGroupName) == ""
 	p.AutoProxySwitchMode = normalizeAutoProxySwitchMode(p.AutoProxySwitchMode)
+	p.AutoProxySwitchFixed = autoSwitchFixed == 1 && p.AutoProxySwitchMode == "manual"
+	p.IsLocked = isLocked == 1
 	if p.FingerprintArgs == nil {
 		p.FingerprintArgs = []string{}
 	}

@@ -17,6 +17,7 @@ export interface BrowserProfile {
   autoProxySwitchMode?: 'interval' | 'manual' | string
   autoProxySwitchIntervalM?: number
   autoProxySwitchRotateByGroup?: boolean
+  autoProxySwitchFixed?: boolean
   autoProxySwitchLastProxyId?: string
   proxyRouteId?: string
   launchArgs: string[]
@@ -36,6 +37,7 @@ export interface BrowserProfile {
   launchCode?: string
   instanceMarkerIndex?: number
   instanceMarker?: string
+  isLocked?: boolean
 }
 
 export interface BrowserProfileInput {
@@ -50,6 +52,7 @@ export interface BrowserProfileInput {
   autoProxySwitchMode?: 'interval' | 'manual' | string
   autoProxySwitchIntervalM?: number
   autoProxySwitchRotateByGroup?: boolean
+  autoProxySwitchFixed?: boolean
   proxyRouteId?: string
   launchArgs: string[]
   tags: string[]

@@ -108,6 +108,7 @@ import {
   scanBrowserCores as scanBrowserCoresProto,
   setBrowserProfileCode as setBrowserProfileCodeProto,
   setBrowserProfileKeywords as setBrowserProfileKeywordsProto,
+  setBrowserProfileLocked as setBrowserProfileLockedProto,
   setBrowserExtensionAutoBind as setBrowserExtensionAutoBindProto,
   setDefaultBrowserCore as setDefaultBrowserCoreProto,
   showAllWindowSyncWindows as showAllWindowSyncWindowsProto,
@@ -164,6 +165,10 @@ export async function updateBrowserProfile(profileId: string, input: BrowserProf
 
 export async function deleteBrowserProfile(profileId: string): Promise<boolean> {
   return await deleteBrowserProfileProto(profileId)
+}
+
+export async function setBrowserProfileLocked(profileId: string, locked: boolean): Promise<BrowserProfile | null> {
+  return await setBrowserProfileLockedProto(profileId, locked)
 }
 
 export async function copyBrowserProfile(profileId: string, newName: string): Promise<BrowserProfile | null> {

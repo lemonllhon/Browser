@@ -31,6 +31,7 @@ func TestBrowserProfileListRoundTrip(t *testing.T) {
 				AutoProxySwitchMode:          "interval",
 				AutoProxySwitchIntervalM:     15,
 				AutoProxySwitchRotateByGroup: true,
+				AutoProxySwitchFixed:         true,
 				AutoProxySwitchLastProxyID:   "proxy-0",
 				ProxyRouteID:                 "route-1",
 				LaunchArgs:                   []string{"--disable-gpu"},
@@ -50,6 +51,7 @@ func TestBrowserProfileListRoundTrip(t *testing.T) {
 				LastStopAt:                   "2026-05-24T00:03:00Z",
 				InstanceMarkerIndex:          2,
 				InstanceMarker:               "[Trace #02] 测试实例",
+				IsLocked:                     true,
 			},
 		},
 	}
@@ -68,7 +70,7 @@ func TestBrowserProfileListRoundTrip(t *testing.T) {
 	if len(profile.Tags) != 2 || profile.Tags[0] != "工作" || profile.Tags[1] != "默认" {
 		t.Fatalf("unexpected tags: %#v", profile.Tags)
 	}
-	if !profile.AutoProxySwitchEnabled || !profile.AutoProxySwitchRotateByGroup || !profile.Running || !profile.DebugReady {
+	if !profile.AutoProxySwitchEnabled || !profile.AutoProxySwitchRotateByGroup || !profile.AutoProxySwitchFixed || !profile.IsLocked || !profile.Running || !profile.DebugReady {
 		t.Fatalf("bool fields were not preserved: %#v", profile)
 	}
 	if profile.DebugPort != 9222 || profile.PID != 12345 {
@@ -95,6 +97,7 @@ func TestBrowserProfileMutationRoundTrip(t *testing.T) {
 		AutoProxySwitchMode:          "interval",
 		AutoProxySwitchIntervalM:     10,
 		AutoProxySwitchRotateByGroup: true,
+		AutoProxySwitchFixed:         true,
 		ProxyRouteID:                 "route-1",
 		LaunchArgs:                   []string{"--start-maximized"},
 		Tags:                         []string{"工作"},
@@ -108,7 +111,7 @@ func TestBrowserProfileMutationRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DecodeBrowserProfileCreateRequest failed: %v", err)
 	}
-	if createRequest.Profile.ProfileName != input.ProfileName || !createRequest.Profile.AutoProxySwitchEnabled {
+	if createRequest.Profile.ProfileName != input.ProfileName || !createRequest.Profile.AutoProxySwitchEnabled || !createRequest.Profile.AutoProxySwitchFixed {
 		t.Fatalf("create request was not preserved: %#v", createRequest)
 	}
 
@@ -139,6 +142,14 @@ func TestBrowserProfileMutationRoundTrip(t *testing.T) {
 	}
 	if !deleteResponse.Deleted {
 		t.Fatalf("delete response was not preserved: %#v", deleteResponse)
+	}
+
+	lockRequest, err := DecodeBrowserProfileSetLockedRequest(EncodeBrowserProfileSetLockedRequest(BrowserProfileSetLockedRequest{ProfileID: "profile-1", Locked: true}))
+	if err != nil {
+		t.Fatalf("DecodeBrowserProfileSetLockedRequest failed: %v", err)
+	}
+	if lockRequest.ProfileID != "profile-1" || !lockRequest.Locked {
+		t.Fatalf("lock request was not preserved: %#v", lockRequest)
 	}
 
 	copyRequest, err := DecodeBrowserProfileCopyRequest(EncodeBrowserProfileCopyRequest(BrowserProfileCopyRequest{

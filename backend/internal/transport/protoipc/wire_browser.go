@@ -11,6 +11,7 @@ const (
 	MethodBrowserProfileCreate          = "trace.browser.ProfileCreate"
 	MethodBrowserProfileUpdate          = "trace.browser.ProfileUpdate"
 	MethodBrowserProfileDelete          = "trace.browser.ProfileDelete"
+	MethodBrowserProfileSetLocked       = "trace.browser.ProfileSetLocked"
 	MethodBrowserProfileCopy            = "trace.browser.ProfileCopy"
 	MethodBrowserInstanceStart          = "trace.browser.InstanceStart"
 	MethodBrowserInstanceStop           = "trace.browser.InstanceStop"
@@ -53,6 +54,7 @@ type BrowserProfile struct {
 	AutoProxySwitchMode          string
 	AutoProxySwitchIntervalM     int32
 	AutoProxySwitchRotateByGroup bool
+	AutoProxySwitchFixed         bool
 	AutoProxySwitchLastProxyID   string
 	ProxyRouteID                 string
 	LaunchArgs                   []string
@@ -72,6 +74,7 @@ type BrowserProfile struct {
 	LastStopAt                   string
 	InstanceMarkerIndex          int32
 	InstanceMarker               string
+	IsLocked                     bool
 }
 
 type BrowserProfileListRequest struct {
@@ -94,6 +97,7 @@ type BrowserProfileInput struct {
 	AutoProxySwitchMode          string
 	AutoProxySwitchIntervalM     int32
 	AutoProxySwitchRotateByGroup bool
+	AutoProxySwitchFixed         bool
 	ProxyRouteID                 string
 	LaunchArgs                   []string
 	Tags                         []string
@@ -116,6 +120,11 @@ type BrowserProfileDeleteRequest struct {
 
 type BrowserProfileDeleteResponse struct {
 	Deleted bool
+}
+
+type BrowserProfileSetLockedRequest struct {
+	ProfileID string
+	Locked    bool
 }
 
 type BrowserProfileCopyRequest struct {
@@ -416,6 +425,35 @@ func DecodeBrowserProfileDeleteResponse(payload []byte) (BrowserProfileDeleteRes
 	})
 	if err != nil {
 		return BrowserProfileDeleteResponse{}, err
+	}
+	return result, nil
+}
+
+func EncodeBrowserProfileSetLockedRequest(message BrowserProfileSetLockedRequest) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.ProfileID)
+	out = appendBoolField(out, 2, message.Locked)
+	return out
+}
+
+func DecodeBrowserProfileSetLockedRequest(payload []byte) (BrowserProfileSetLockedRequest, error) {
+	var result BrowserProfileSetLockedRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.ProfileID = text
+			return err
+		case 2:
+			locked, err := consumeBoolValue(wireType, value)
+			result.Locked = locked
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return BrowserProfileSetLockedRequest{}, err
 	}
 	return result, nil
 }
@@ -1256,6 +1294,7 @@ func EncodeBrowserProfileInput(message BrowserProfileInput) []byte {
 	out = appendInt32Field(out, 10, message.AutoProxySwitchIntervalM)
 	out = appendBoolField(out, 15, message.AutoProxySwitchRotateByGroup)
 	out = appendStringField(out, 16, message.ProxyRouteID)
+	out = appendBoolField(out, 17, message.AutoProxySwitchFixed)
 	out = appendRepeatedStringField(out, 11, message.LaunchArgs)
 	out = appendRepeatedStringField(out, 12, message.Tags)
 	out = appendRepeatedStringField(out, 13, message.Keywords)
@@ -1315,6 +1354,10 @@ func DecodeBrowserProfileInput(payload []byte) (BrowserProfileInput, error) {
 			text, err := consumeStringValue(wireType, value)
 			result.ProxyRouteID = text
 			return err
+		case 17:
+			value, err := consumeBoolValue(wireType, value)
+			result.AutoProxySwitchFixed = value
+			return err
 		case 11:
 			text, err := consumeStringValue(wireType, value)
 			result.LaunchArgs = append(result.LaunchArgs, text)
@@ -1361,6 +1404,8 @@ func EncodeBrowserProfile(message BrowserProfile) []byte {
 	out = appendStringField(out, 16, message.AutoProxySwitchLastProxyID)
 	out = appendBoolField(out, 32, message.AutoProxySwitchRotateByGroup)
 	out = appendStringField(out, 35, message.ProxyRouteID)
+	out = appendBoolField(out, 36, message.AutoProxySwitchFixed)
+	out = appendBoolField(out, 37, message.IsLocked)
 	out = appendRepeatedStringField(out, 17, message.LaunchArgs)
 	out = appendRepeatedStringField(out, 18, message.Tags)
 	out = appendRepeatedStringField(out, 19, message.Keywords)
@@ -1524,6 +1569,14 @@ func DecodeBrowserProfile(payload []byte) (BrowserProfile, error) {
 		case 34:
 			text, err := consumeStringValue(wireType, value)
 			result.InstanceMarker = text
+			return err
+		case 36:
+			value, err := consumeBoolValue(wireType, value)
+			result.AutoProxySwitchFixed = value
+			return err
+		case 37:
+			value, err := consumeBoolValue(wireType, value)
+			result.IsLocked = value
 			return err
 		default:
 			return nil

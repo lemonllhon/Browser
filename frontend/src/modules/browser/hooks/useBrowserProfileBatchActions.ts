@@ -80,11 +80,20 @@ export function useBrowserProfileBatchActions({
       toast.error('实例不存在或已被删除')
       return
     }
+    if (profile.isLocked) {
+      toast.info('实例已锁定，请先解锁后再删除')
+      return
+    }
     setDeleteTarget(profile)
   }
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return
+    if (deleteTarget.isLocked) {
+      toast.info('实例已锁定，请先解锁后再删除')
+      setDeleteTarget(null)
+      return
+    }
     await deleteBrowserProfile(deleteTarget.profileId)
     toast.success('实例和用户数据目录已删除')
     setDeleteTarget(null)
@@ -193,13 +202,18 @@ export function useBrowserProfileBatchActions({
   }
 
   const handleBatchDelete = async () => {
-    const ids = Array.from(selectedIds)
-    if (ids.length === 0) return
+    const ids = Array.from(selectedIds).filter(id => !profiles.find(item => item.profileId === id)?.isLocked)
+    if (ids.length === 0) {
+      toast.info('所选实例均已锁定，请先解锁后再删除')
+      return
+    }
     setBatchDeleteConfirmOpen(true)
   }
 
   const handleConfirmBatchDelete = async () => {
-    const ids = Array.from(selectedIds)
+    const selected = Array.from(selectedIds)
+    const ids = selected.filter(id => !profiles.find(item => item.profileId === id)?.isLocked)
+    const lockedCount = selected.length - ids.length
     if (ids.length === 0) return
     setBatchDeleteConfirmOpen(false)
     setBatchLoading(true)
@@ -208,7 +222,7 @@ export function useBrowserProfileBatchActions({
         await deleteBrowserProfile(id)
       }
       setSelectedIds(new Set())
-      toast.success(`已删除 ${ids.length} 个实例`)
+      toast.success(`已删除 ${ids.length} 个实例${lockedCount > 0 ? `，跳过 ${lockedCount} 个锁定实例` : ''}`)
       await loadProfiles()
     } finally {
       setBatchLoading(false)

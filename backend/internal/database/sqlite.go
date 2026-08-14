@@ -551,6 +551,14 @@ var migrations = []migration{
 			`ALTER TABLE browser_proxies ADD COLUMN source_display_name TEXT NOT NULL DEFAULT ''`,
 		},
 	},
+	{
+		version: 29,
+		desc:    "实例锁定与手动轮询固定节点",
+		stmts: []string{
+			`ALTER TABLE browser_profiles ADD COLUMN is_locked INTEGER NOT NULL DEFAULT 0`,
+			`ALTER TABLE browser_profiles ADD COLUMN auto_proxy_switch_fixed INTEGER NOT NULL DEFAULT 0`,
+		},
+	},
 	// ── 新版本在此追加，格式：
 	// {
 	//     version: 4,

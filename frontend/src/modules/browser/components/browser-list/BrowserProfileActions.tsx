@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { Cookie, Copy, Eraser, Focus, Key, Play, RotateCcw, Settings, Shuffle, Square, Trash2 } from 'lucide-react'
+import { Cookie, Copy, Eraser, Focus, Key, Lock, Play, RotateCcw, Settings, Shuffle, Square, Trash2, Unlock } from 'lucide-react'
 import { Button } from '../../../../shared/components'
 import type { BrowserProfile } from '../../types'
 
@@ -12,6 +12,7 @@ interface BrowserProfileActionsProps {
   isSwitchingProxy: boolean
   isPinning: boolean
   isClearingCookies: boolean
+  isLocking: boolean
   isBusy: boolean
   canClearCookies: boolean
   showKeywordsAction: boolean
@@ -26,6 +27,7 @@ interface BrowserProfileActionsProps {
   onCookieTransfer: (record: BrowserProfile) => void
   onClearCookies: (record: BrowserProfile) => void
   onCopy: (record: BrowserProfile) => void
+  onToggleLock: (record: BrowserProfile) => void
   onDelete: (profileId: string) => void
 }
 
@@ -50,7 +52,8 @@ export function getBrowserProfileTableActionCount(record: BrowserProfile, showKe
   count += 1 // clear Cookies / user data
   if (!record.running) count += 1 // configure
   count += 1 // clone
-  if (!record.running) count += 1 // delete
+  count += 1 // lock / unlock
+  if (!record.running && !record.isLocked) count += 1 // delete
 
   return count
 }
@@ -77,6 +80,7 @@ export function BrowserProfileActions({
   isSwitchingProxy,
   isPinning,
   isClearingCookies,
+  isLocking,
   isBusy,
   canClearCookies,
   showKeywordsAction,
@@ -91,6 +95,7 @@ export function BrowserProfileActions({
   onCookieTransfer,
   onClearCookies,
   onCopy,
+  onToggleLock,
   onDelete,
 }: BrowserProfileActionsProps) {
   const compact = mode === 'table'
@@ -163,7 +168,20 @@ export function BrowserProfileActions({
         <Link to={`/browser/edit/${record.profileId}`} className={compact ? 'shrink-0' : undefined}><Button size="sm" variant="ghost" title={disabledBySync ? '同步状态下无法修改主控窗口' : '配置'} className={ghostClass} disabled={disabledBySync || isBusy}><Settings className={iconClass} />{!compact && '配置'}</Button></Link>
       )}
       <Button size="sm" variant="ghost" onClick={() => onCopy(record)} title="克隆" className={ghostClass} disabled={isBusy}><Copy className={iconClass} />{!compact && '克隆'}</Button>
-      {!record.running && (
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={() => onToggleLock(record)}
+        title={disabledBySync ? '同步状态下无法修改主控窗口' : record.isLocked ? '解锁实例，恢复删除按钮' : '锁定实例，隐藏删除按钮'}
+        aria-label={record.isLocked ? '解锁实例' : '锁定实例'}
+        className={`${ghostClass} ${record.isLocked ? 'bg-[var(--color-accent-muted)] text-[var(--color-accent)]' : ''}`}
+        loading={isLocking}
+        disabled={disabledBySync || (isBusy && !isLocking) || isLocking}
+      >
+        {!isLocking && (record.isLocked ? <Lock className={iconClass} /> : <Unlock className={iconClass} />)}
+        {!compact && (isLocking ? '保存中' : record.isLocked ? '解锁' : '锁定')}
+      </Button>
+      {!record.running && !record.isLocked && (
         <Button size="sm" variant="ghost" onClick={() => onDelete(record.profileId)} title={disabledBySync ? '同步状态下无法修改主控窗口' : '删除'} className={compact ? actionClass : 'px-3 shrink-0 text-[var(--color-error)] hover:text-[var(--color-error)] hover:bg-[var(--color-error-muted)]'} disabled={disabledBySync || isBusy}><Trash2 className={`${iconClass} text-[var(--color-error)]`} />{!compact && '删除'}</Button>
       )}
     </div>

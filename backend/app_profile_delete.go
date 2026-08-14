@@ -36,6 +36,10 @@ func (a *App) deleteProfileWithData(profileId string) error {
 		a.browserMgr.Mutex.Unlock()
 		return fmt.Errorf("profile not found")
 	}
+	if profile.IsLocked {
+		a.browserMgr.Mutex.Unlock()
+		return fmt.Errorf("实例已锁定，请先解锁后再删除")
+	}
 	wasRunning := profile.Running
 	snapshot = *profile
 	a.browserMgr.Mutex.Unlock()

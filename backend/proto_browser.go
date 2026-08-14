@@ -15,6 +15,7 @@ func registerProtoHandlers(app *App, dispatcher *protoipc.Dispatcher) {
 	dispatcher.Register(protoipc.MethodBrowserProfileCreate, app.handleProtoBrowserProfileCreate)
 	dispatcher.Register(protoipc.MethodBrowserProfileUpdate, app.handleProtoBrowserProfileUpdate)
 	dispatcher.Register(protoipc.MethodBrowserProfileDelete, app.handleProtoBrowserProfileDelete)
+	dispatcher.Register(protoipc.MethodBrowserProfileSetLocked, app.handleProtoBrowserProfileSetLocked)
 	dispatcher.Register(protoipc.MethodBrowserProfileCopy, app.handleProtoBrowserProfileCopy)
 	dispatcher.Register(protoipc.MethodBrowserProfileBackupExport, app.handleProtoBrowserProfileBackupExport)
 	dispatcher.Register(protoipc.MethodBrowserProfileBackupChooseImport, app.handleProtoBrowserProfileBackupChooseImport)
@@ -167,6 +168,21 @@ func (a *App) handleProtoBrowserProfileDelete(ctx context.Context, request proto
 		return nil, protoBrowserOperationError("删除浏览器实例失败", err)
 	}
 	return protoipc.EncodeBrowserProfileDeleteResponse(protoipc.BrowserProfileDeleteResponse{Deleted: true}), nil
+}
+
+func (a *App) handleProtoBrowserProfileSetLocked(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	if rpcErr := a.ensureProtoBrowserReady(ctx); rpcErr != nil {
+		return nil, rpcErr
+	}
+	input, err := protoipc.DecodeBrowserProfileSetLockedRequest(request.Payload)
+	if err != nil {
+		return nil, &protoipc.RPCError{Code: protoipc.ErrorCodeInvalidPayload, Message: "BrowserProfileSetLockedRequest 解码失败", Details: err.Error()}
+	}
+	profile, err := a.BrowserProfileSetLocked(strings.TrimSpace(input.ProfileID), input.Locked)
+	if err != nil {
+		return nil, protoBrowserOperationError("更新实例锁定状态失败", err)
+	}
+	return a.encodeProtoBrowserProfileResponse(profile)
 }
 
 func (a *App) handleProtoBrowserProfileCopy(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
@@ -642,6 +658,7 @@ func browserProfileInputFromProto(input protoipc.BrowserProfileInput) BrowserPro
 		AutoProxySwitchMode:          input.AutoProxySwitchMode,
 		AutoProxySwitchIntervalM:     int(input.AutoProxySwitchIntervalM),
 		AutoProxySwitchRotateByGroup: input.AutoProxySwitchRotateByGroup,
+		AutoProxySwitchFixed:         input.AutoProxySwitchFixed,
 		ProxyRouteID:                 input.ProxyRouteID,
 		LaunchArgs:                   append([]string{}, input.LaunchArgs...),
 		Tags:                         append([]string{}, input.Tags...),
@@ -790,6 +807,7 @@ func browserProfileToProto(profile BrowserProfile, identity browserInstanceIdent
 		AutoProxySwitchMode:          profile.AutoProxySwitchMode,
 		AutoProxySwitchIntervalM:     int32(profile.AutoProxySwitchIntervalM),
 		AutoProxySwitchRotateByGroup: profile.AutoProxySwitchRotateByGroup,
+		AutoProxySwitchFixed:         profile.AutoProxySwitchFixed,
 		AutoProxySwitchLastProxyID:   profile.AutoProxySwitchLastProxyId,
 		ProxyRouteID:                 profile.ProxyRouteID,
 		LaunchArgs:                   append([]string{}, profile.LaunchArgs...),
@@ -807,6 +825,7 @@ func browserProfileToProto(profile BrowserProfile, identity browserInstanceIdent
 		UpdatedAt:                    profile.UpdatedAt,
 		LastStartAt:                  profile.LastStartAt,
 		LastStopAt:                   profile.LastStopAt,
+		IsLocked:                     profile.IsLocked,
 	}
 	if identity.Index > 0 {
 		result.InstanceMarkerIndex = int32(identity.Index)

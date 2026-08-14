@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { FolderOpen, Layers } from 'lucide-react'
-import { Button, Card, ConfirmModal, FormItem, Input, Modal, Textarea, toast } from '../../../shared/components'
+import { Button, Card, ConfirmModal, FormItem, Input, Modal, Switch, Textarea, toast } from '../../../shared/components'
 import type { BrowserCore, BrowserProfile, BrowserProfileInput, BrowserProxy, BrowserProxyRoute, BrowserGroup, BrowserSettings } from '../types'
 import { createBrowserProfile, fetchBrowserProxyRoutes, openProfileUserDataDir, openUserDataDir, updateBrowserProfile } from '../api'
 import { resolveActionErrorMessage } from '../utils/actionErrors'
@@ -117,6 +117,7 @@ function snapshotToInput(current: BrowserProfile): { input: BrowserProfileInput;
       autoProxySwitchMode: current.autoProxySwitchMode || 'interval',
       autoProxySwitchIntervalM: current.autoProxySwitchIntervalM || 5,
       autoProxySwitchRotateByGroup: current.autoProxySwitchRotateByGroup || false,
+      autoProxySwitchFixed: current.autoProxySwitchFixed || false,
       launchArgs: currentLaunchArgs,
       tags: current.tags,
       keywords: current.keywords || [],
@@ -157,6 +158,7 @@ export function BrowserEditPage() {
     autoProxySwitchMode: 'interval',
     autoProxySwitchIntervalM: 5,
     autoProxySwitchRotateByGroup: false,
+    autoProxySwitchFixed: false,
     launchArgs: [],
     tags: [],
     keywords: [],
@@ -283,7 +285,7 @@ export function BrowserEditPage() {
   }
 
   const handleProxyRouteChange = (routeId: string) => {
-    markDirty('proxyRouteId', 'proxyId', 'proxyConfig', 'autoProxySwitchEnabled', 'autoProxySwitchGroupName', 'autoProxySwitchRotateByGroup')
+    markDirty('proxyRouteId', 'proxyId', 'proxyConfig', 'autoProxySwitchEnabled', 'autoProxySwitchGroupName', 'autoProxySwitchRotateByGroup', 'autoProxySwitchFixed')
     setFormData(prev => ({
       ...prev,
       proxyRouteId: routeId,
@@ -292,6 +294,7 @@ export function BrowserEditPage() {
       autoProxySwitchEnabled: routeId ? false : prev.autoProxySwitchEnabled,
       autoProxySwitchGroupName: routeId ? '' : prev.autoProxySwitchGroupName,
       autoProxySwitchRotateByGroup: routeId ? false : prev.autoProxySwitchRotateByGroup,
+      autoProxySwitchFixed: routeId ? false : prev.autoProxySwitchFixed,
     }))
   }
 
@@ -337,6 +340,11 @@ export function BrowserEditPage() {
     }))
   }
 
+  const handleAutoProxySwitchFixedToggle = (checked: boolean) => {
+    markDirty('autoProxySwitchFixed')
+    setFormData(prev => ({ ...prev, autoProxySwitchFixed: checked }))
+  }
+
   const handleIncognitoToggle = () => {
     const nextArgs = setLaunchArgEnabled(launchArgsText.split('\n'), incognitoArg, !incognitoEnabled)
     setLaunchArgsText(nextArgs.join('\n'))
@@ -358,8 +366,10 @@ export function BrowserEditPage() {
       payload.proxyId = ''
       payload.proxyConfig = ''
       payload.autoProxySwitchRotateByGroup = !payload.autoProxySwitchGroupName && payload.autoProxySwitchRotateByGroup === true
+      payload.autoProxySwitchFixed = payload.autoProxySwitchMode === 'manual' && payload.autoProxySwitchFixed === true
     } else {
       payload.autoProxySwitchRotateByGroup = false
+      payload.autoProxySwitchFixed = false
     }
     if (payload.proxyRouteId) {
       payload.proxyId = ''
@@ -367,6 +377,7 @@ export function BrowserEditPage() {
       payload.autoProxySwitchEnabled = false
       payload.autoProxySwitchGroupName = ''
       payload.autoProxySwitchRotateByGroup = false
+      payload.autoProxySwitchFixed = false
     }
     if (!payload.profileName) {
       setSaveError('实例名称不能为空')
@@ -419,7 +430,7 @@ export function BrowserEditPage() {
   const autoProxySwitchEnabled = !!formData.autoProxySwitchEnabled
   const proxyRouteEnabled = !!formData.proxyRouteId
   const selectedProxyRoute = proxyRoutes.find(route => route.routeId === formData.proxyRouteId)
-  const showRotateByGroupButton = autoProxySwitchEnabled && !formData.autoProxySwitchGroupName
+  const showManualSwitchOptions = autoProxySwitchEnabled && (formData.autoProxySwitchMode || 'interval') === 'manual'
   const currentFingerprint = deserializeFingerprint(formData.fingerprintArgs)
   const selectedRegionCode = currentFingerprint.region && findRegionPreset(currentFingerprint.region)
     ? currentFingerprint.region
@@ -641,20 +652,31 @@ export function BrowserEditPage() {
                 />
               </FormItem>
               )}
-              {showRotateByGroupButton && (
-                <div className="md:col-span-2 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-primary)] p-3">
-                  <div>
-                    <p className="text-sm font-medium text-[var(--color-text-primary)]">按代理分组切换</p>
-                    <p className="text-xs text-[var(--color-text-muted)] mt-1">仅适用于全部代理池节点；启用后每次切换都会先换到另一个代理分组，再从该分组内随机选择节点。</p>
+              {showManualSwitchOptions && (
+                <div className="md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div className={`flex min-h-[5.5rem] items-center justify-between gap-3 rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-primary)] p-3 ${formData.autoProxySwitchGroupName ? 'opacity-60' : ''}`}>
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-[var(--color-text-primary)]">按代理分组切换</p>
+                      <p className="mt-1 text-xs leading-5 text-[var(--color-text-muted)]">使用全部代理池时，每次优先切换到其他分组。</p>
+                    </div>
+                    <Switch
+                      checked={!!formData.autoProxySwitchRotateByGroup}
+                      onChange={() => handleRotateByGroupToggle()}
+                      disabled={!!formData.autoProxySwitchGroupName}
+                      ariaLabel="按代理分组切换"
+                    />
                   </div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={formData.autoProxySwitchRotateByGroup ? 'primary' : 'secondary'}
-                    onClick={handleRotateByGroupToggle}
-                  >
-                    {formData.autoProxySwitchRotateByGroup ? '已按分组切换' : '按分组切换'}
-                  </Button>
+                  <div className="flex min-h-[5.5rem] items-center justify-between gap-3 rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-primary)] p-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-[var(--color-text-primary)]">轮询代理池固定</p>
+                      <p className="mt-1 text-xs leading-5 text-[var(--color-text-muted)]">开启后每次启动复用上次节点；节点失效时自动按现有规则切换。</p>
+                    </div>
+                    <Switch
+                      checked={!!formData.autoProxySwitchFixed}
+                      onChange={handleAutoProxySwitchFixedToggle}
+                      ariaLabel="轮询代理池固定"
+                    />
+                  </div>
                 </div>
               )}
             </div>

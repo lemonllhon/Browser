@@ -95,6 +95,7 @@ func (m *Manager) loadProfiles() {
 			AutoProxySwitchMode:          normalizeAutoProxySwitchMode(item.AutoProxySwitchMode),
 			AutoProxySwitchIntervalM:     item.AutoProxySwitchIntervalM,
 			AutoProxySwitchRotateByGroup: item.AutoProxySwitchRotateByGroup,
+			AutoProxySwitchFixed:         item.AutoProxySwitchFixed,
 			AutoProxySwitchLastProxyId:   item.AutoProxySwitchLastProxyId,
 			AutoProxySwitchUsedProxyIds:  append([]string{}, item.AutoProxySwitchUsedProxyIds...),
 			LaunchArgs:                   launchArgs,
@@ -107,6 +108,7 @@ func (m *Manager) loadProfiles() {
 			LastError:                    "",
 			CreatedAt:                    createdAt,
 			UpdatedAt:                    updatedAt,
+			IsLocked:                     item.IsLocked,
 		}
 	}
 	log.Info("浏览器配置从文件加载完成", logger.F("count", len(m.Profiles)))
@@ -148,6 +150,7 @@ func (m *Manager) SaveProfiles() error {
 			AutoProxySwitchMode:          normalizeAutoProxySwitchMode(profile.AutoProxySwitchMode),
 			AutoProxySwitchIntervalM:     profile.AutoProxySwitchIntervalM,
 			AutoProxySwitchRotateByGroup: profile.AutoProxySwitchRotateByGroup,
+			AutoProxySwitchFixed:         profile.AutoProxySwitchFixed,
 			AutoProxySwitchLastProxyId:   profile.AutoProxySwitchLastProxyId,
 			AutoProxySwitchUsedProxyIds:  append([]string{}, profile.AutoProxySwitchUsedProxyIds...),
 			LaunchArgs:                   append([]string{}, profile.LaunchArgs...),
@@ -156,6 +159,7 @@ func (m *Manager) SaveProfiles() error {
 			GroupId:                      strings.TrimSpace(profile.GroupId),
 			CreatedAt:                    profile.CreatedAt,
 			UpdatedAt:                    profile.UpdatedAt,
+			IsLocked:                     profile.IsLocked,
 		})
 	}
 	m.Config.Browser.Profiles = profiles
@@ -310,6 +314,7 @@ func (m *Manager) Create(input ProfileInput) (*Profile, error) {
 		AutoProxySwitchMode:          normalizeAutoProxySwitchMode(input.AutoProxySwitchMode),
 		AutoProxySwitchIntervalM:     normalizeAutoProxySwitchInterval(input.AutoProxySwitchIntervalM),
 		AutoProxySwitchRotateByGroup: input.AutoProxySwitchRotateByGroup && strings.TrimSpace(input.AutoProxySwitchGroupName) == "",
+		AutoProxySwitchFixed:         input.AutoProxySwitchEnabled && input.AutoProxySwitchFixed && normalizeAutoProxySwitchMode(input.AutoProxySwitchMode) == "manual",
 		LaunchArgs:                   launchArgs,
 		Tags:                         input.Tags,
 		Keywords:                     append([]string{}, input.Keywords...),
@@ -325,6 +330,7 @@ func (m *Manager) Create(input ProfileInput) (*Profile, error) {
 		profile.AutoProxySwitchGroupName = ""
 		profile.AutoProxySwitchLastProxyId = ""
 		profile.AutoProxySwitchRotateByGroup = false
+		profile.AutoProxySwitchFixed = false
 	}
 	if hasSelectedProxy {
 		_ = BindProfileToProxy(profile, selectedProxy, true)
@@ -366,16 +372,19 @@ func (m *Manager) Update(profileId string, input ProfileInput) (*Profile, error)
 	previousAutoSwitchGroupName := strings.TrimSpace(profile.AutoProxySwitchGroupName)
 	previousAutoSwitchMode := normalizeAutoProxySwitchMode(profile.AutoProxySwitchMode)
 	previousAutoSwitchRotateByGroup := profile.AutoProxySwitchRotateByGroup
+	previousAutoSwitchFixed := profile.AutoProxySwitchFixed
 	profile.AutoProxySwitchEnabled = input.AutoProxySwitchEnabled
 	profile.ProxyRouteID = strings.TrimSpace(input.ProxyRouteID)
 	profile.AutoProxySwitchGroupName = strings.TrimSpace(input.AutoProxySwitchGroupName)
 	profile.AutoProxySwitchMode = normalizeAutoProxySwitchMode(input.AutoProxySwitchMode)
 	profile.AutoProxySwitchIntervalM = normalizeAutoProxySwitchInterval(input.AutoProxySwitchIntervalM)
 	profile.AutoProxySwitchRotateByGroup = input.AutoProxySwitchRotateByGroup && profile.AutoProxySwitchGroupName == ""
+	profile.AutoProxySwitchFixed = input.AutoProxySwitchFixed && profile.AutoProxySwitchMode == "manual"
 	if previousAutoSwitchEnabled != profile.AutoProxySwitchEnabled ||
 		previousAutoSwitchGroupName != profile.AutoProxySwitchGroupName ||
 		previousAutoSwitchMode != profile.AutoProxySwitchMode ||
-		previousAutoSwitchRotateByGroup != profile.AutoProxySwitchRotateByGroup {
+		previousAutoSwitchRotateByGroup != profile.AutoProxySwitchRotateByGroup ||
+		previousAutoSwitchFixed != profile.AutoProxySwitchFixed {
 		profile.AutoProxySwitchUsedProxyIds = nil
 	}
 	if profile.ProxyRouteID != "" {
@@ -385,6 +394,7 @@ func (m *Manager) Update(profileId string, input ProfileInput) (*Profile, error)
 		profile.AutoProxySwitchGroupName = ""
 		profile.AutoProxySwitchLastProxyId = ""
 		profile.AutoProxySwitchUsedProxyIds = nil
+		profile.AutoProxySwitchFixed = false
 		_ = ClearProfileProxyBinding(profile)
 	} else if profile.AutoProxySwitchEnabled {
 		profile.ProxyId = ""
@@ -392,6 +402,7 @@ func (m *Manager) Update(profileId string, input ProfileInput) (*Profile, error)
 		_ = ClearProfileProxyBinding(profile)
 	} else {
 		profile.AutoProxySwitchUsedProxyIds = nil
+		profile.AutoProxySwitchFixed = false
 		profile.ProxyId = strings.TrimSpace(input.ProxyId)
 		if profile.ProxyId != "" {
 			if proxyItem, ok := m.GetProxyByID(profile.ProxyId); ok {
@@ -422,9 +433,13 @@ func (m *Manager) Delete(profileId string) error {
 	m.InitData()
 	m.Mutex.Lock()
 	defer m.Mutex.Unlock()
-	if _, exists := m.Profiles[profileId]; !exists {
+	profile, exists := m.Profiles[profileId]
+	if !exists {
 		log.Error("浏览器配置不存在", logger.F("profile_id", profileId))
 		return fmt.Errorf("profile not found")
+	}
+	if profile.IsLocked {
+		return fmt.Errorf("实例已锁定，请先解锁后再删除")
 	}
 	delete(m.Profiles, profileId)
 	log.Info("浏览器配置删除", logger.F("profile_id", profileId))
@@ -538,6 +553,7 @@ func (m *Manager) Copy(profileId string, newName string) (*Profile, error) {
 		AutoProxySwitchMode:          normalizeAutoProxySwitchMode(src.AutoProxySwitchMode),
 		AutoProxySwitchIntervalM:     src.AutoProxySwitchIntervalM,
 		AutoProxySwitchRotateByGroup: src.AutoProxySwitchRotateByGroup,
+		AutoProxySwitchFixed:         src.AutoProxySwitchFixed,
 		AutoProxySwitchLastProxyId:   src.AutoProxySwitchLastProxyId,
 		AutoProxySwitchUsedProxyIds:  nil,
 		LaunchArgs:                   copyNormalizedLaunchArgs(src.LaunchArgs),
@@ -566,6 +582,24 @@ func (m *Manager) Copy(profileId string, newName string) (*Profile, error) {
 	}
 
 	return profile, nil
+}
+
+// SetLocked 独立更新实例删除锁，不覆盖其余配置字段。
+func (m *Manager) SetLocked(profileId string, locked bool) (*Profile, error) {
+	m.InitData()
+	m.Mutex.Lock()
+	defer m.Mutex.Unlock()
+	profile, exists := m.Profiles[strings.TrimSpace(profileId)]
+	if !exists {
+		return nil, fmt.Errorf("profile not found")
+	}
+	profile.IsLocked = locked
+	profile.UpdatedAt = time.Now().Format(time.RFC3339)
+	if err := m.saveProfile(profile); err != nil {
+		return nil, err
+	}
+	snapshot := *profile
+	return &snapshot, nil
 }
 
 // SetKeywords 设置实例关键字（独立接口，不影响其他字段）

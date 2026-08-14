@@ -1344,6 +1344,18 @@ func (a *App) BrowserProfileDelete(profileId string) error {
 	return nil
 }
 
+func (a *App) BrowserProfileSetLocked(profileId string, locked bool) (*BrowserProfile, error) {
+	if err := a.ensureWindowSyncProfileMutable(profileId); err != nil {
+		return nil, err
+	}
+	profile, err := a.browserMgr.SetLocked(profileId, locked)
+	if err != nil {
+		return nil, err
+	}
+	a.emitProfileDataUpdated()
+	return profile, nil
+}
+
 // BrowserProfileCopy 复制实例配置（除指纹参数外全部复制）
 func (a *App) BrowserProfileCopy(profileId string, newName string) (*BrowserProfile, error) {
 	_ = a.refreshConfigCacheFromDiskIfPresent()

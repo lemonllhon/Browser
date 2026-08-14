@@ -202,6 +202,7 @@ func browserProfilesFromConfig(items []config.BrowserProfileConfig) []*BrowserPr
 			AutoProxySwitchMode:          normalizeBrowserProfileAutoProxySwitchMode(item.AutoProxySwitchMode),
 			AutoProxySwitchIntervalM:     item.AutoProxySwitchIntervalM,
 			AutoProxySwitchRotateByGroup: item.AutoProxySwitchRotateByGroup,
+			AutoProxySwitchFixed:         item.AutoProxySwitchFixed,
 			AutoProxySwitchLastProxyId:   item.AutoProxySwitchLastProxyId,
 			AutoProxySwitchUsedProxyIds:  append([]string{}, item.AutoProxySwitchUsedProxyIds...),
 			LaunchArgs:                   append([]string{}, item.LaunchArgs...),
@@ -210,6 +211,7 @@ func browserProfilesFromConfig(items []config.BrowserProfileConfig) []*BrowserPr
 			GroupId:                      strings.TrimSpace(item.GroupId),
 			CreatedAt:                    createdAt,
 			UpdatedAt:                    updatedAt,
+			IsLocked:                     item.IsLocked,
 		})
 	}
 	return profiles

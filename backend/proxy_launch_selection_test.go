@@ -189,6 +189,65 @@ func TestStartProfileSwitchBridgeManualModeSelectsDifferentProxy(t *testing.T) {
 	}
 }
 
+func TestStartProfileSwitchBridgeManualFixedModeReusesHealthyLastProxy(t *testing.T) {
+	app := newRuntimeStateTestApp(t.TempDir())
+	profileID := "profile-switch-fixed"
+	profile := &BrowserProfile{
+		ProfileId:                  profileID,
+		ProfileName:                "Switch Fixed",
+		AutoProxySwitchEnabled:     true,
+		AutoProxySwitchMode:        "manual",
+		AutoProxySwitchFixed:       true,
+		AutoProxySwitchLastProxyId: "p1",
+	}
+	app.browserMgr.Profiles[profileID] = profile
+	app.browserMgr.ProfileDAO = &profileDAOListStub{profiles: []*BrowserProfile{profile}}
+	app.browserMgr.ProxyDAO = &proxyDAOListStub{proxies: []BrowserProxy{
+		{ProxyId: "p1", ProxyName: "Proxy 1", ProxyConfig: "http://127.0.0.1:18080", LastTestOk: true},
+		{ProxyId: "p2", ProxyName: "Proxy 2", ProxyConfig: "http://127.0.0.1:18081", LastTestOk: true},
+	}}
+
+	proxyURL, err := app.startProfileSwitchBridge(profile)
+	if err != nil {
+		t.Fatalf("startProfileSwitchBridge returned error: %v", err)
+	}
+	defer app.releaseProfileSwitchBridge(profileID)
+	if !strings.HasPrefix(proxyURL, "http://127.0.0.1:") {
+		t.Fatalf("unexpected switch proxy url: %s", proxyURL)
+	}
+	if profile.AutoProxySwitchLastProxyId != "p1" {
+		t.Fatalf("fixed mode should reuse healthy p1, got %q", profile.AutoProxySwitchLastProxyId)
+	}
+}
+
+func TestStartProfileSwitchBridgeManualFixedModeFallsBackFromFailedLastProxy(t *testing.T) {
+	app := newRuntimeStateTestApp(t.TempDir())
+	profileID := "profile-switch-fixed-fallback"
+	profile := &BrowserProfile{
+		ProfileId:                  profileID,
+		ProfileName:                "Switch Fixed Fallback",
+		AutoProxySwitchEnabled:     true,
+		AutoProxySwitchMode:        "manual",
+		AutoProxySwitchFixed:       true,
+		AutoProxySwitchLastProxyId: "failed",
+	}
+	app.browserMgr.Profiles[profileID] = profile
+	app.browserMgr.ProfileDAO = &profileDAOListStub{profiles: []*BrowserProfile{profile}}
+	app.browserMgr.ProxyDAO = &proxyDAOListStub{proxies: []BrowserProxy{
+		{ProxyId: "failed", ProxyName: "Failed", ProxyConfig: "http://127.0.0.1:18080", LastTestedAt: time.Now().Format(time.RFC3339)},
+		{ProxyId: "healthy", ProxyName: "Healthy", ProxyConfig: "http://127.0.0.1:18081", LastTestOk: true},
+	}}
+
+	_, err := app.startProfileSwitchBridge(profile)
+	if err != nil {
+		t.Fatalf("startProfileSwitchBridge returned error: %v", err)
+	}
+	defer app.releaseProfileSwitchBridge(profileID)
+	if profile.AutoProxySwitchLastProxyId != "healthy" {
+		t.Fatalf("fixed mode should fall back from failed node, got %q", profile.AutoProxySwitchLastProxyId)
+	}
+}
+
 func TestStartProfileSwitchBridgeManualModePrioritizesDifferenceBeforeHealthRanking(t *testing.T) {
 	app := newRuntimeStateTestApp(t.TempDir())
 	profileID := "profile-switch-different-before-health"

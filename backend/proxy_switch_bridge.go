@@ -29,6 +29,7 @@ type switchingProxyBridge struct {
 	mode          string
 	interval      time.Duration
 	rotateByGroup bool
+	fixed         bool
 	lastProxyID   string
 	proxyURL      string
 	controlToken  string
@@ -65,6 +66,7 @@ func newSwitchingProxyBridge(app *App, profile *BrowserProfile) *switchingProxyB
 		mode:          normalizeProxySwitchMode(profile.AutoProxySwitchMode),
 		interval:      time.Duration(intervalM) * time.Minute,
 		rotateByGroup: profile.AutoProxySwitchRotateByGroup && strings.TrimSpace(profile.AutoProxySwitchGroupName) == "",
+		fixed:         profile.AutoProxySwitchFixed && normalizeProxySwitchMode(profile.AutoProxySwitchMode) == proxySwitchModeManual,
 		lastProxyID:   strings.TrimSpace(profile.AutoProxySwitchLastProxyId),
 		usedProxyIDs:  normalizeProxyRotationIDs(profile.AutoProxySwitchUsedProxyIds),
 		controlToken:  newSwitchProxyControlToken(),
@@ -224,6 +226,9 @@ func (b *switchingProxyBridge) pickSwitchProxyCandidate(candidates []config.Brow
 				currentConfig = item.ProxyConfig
 				currentForSelection = item
 				hasCurrentForSelection = true
+				if b.mode == proxySwitchModeManual && b.fixed && !isBrowserProxyKnownFailed(BrowserProxy(item)) {
+					return item, currentID, currentConfig, usedProxyIDs, true
+				}
 				if b.mode != proxySwitchModeManual && !b.rotateByGroup && !isBrowserProxyKnownFailed(BrowserProxy(item)) {
 					return item, currentID, currentConfig, usedProxyIDs, true
 				}

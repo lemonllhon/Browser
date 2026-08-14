@@ -279,6 +279,7 @@ type BrowserProfileConfig struct {
 	AutoProxySwitchMode          string   `yaml:"auto_proxy_switch_mode,omitempty" json:"autoProxySwitchMode,omitempty"`
 	AutoProxySwitchIntervalM     int      `yaml:"auto_proxy_switch_interval_m,omitempty" json:"autoProxySwitchIntervalM,omitempty"`
 	AutoProxySwitchRotateByGroup bool     `yaml:"auto_proxy_switch_rotate_by_group,omitempty" json:"autoProxySwitchRotateByGroup,omitempty"`
+	AutoProxySwitchFixed         bool     `yaml:"auto_proxy_switch_fixed,omitempty" json:"autoProxySwitchFixed,omitempty"`
 	AutoProxySwitchLastProxyId   string   `yaml:"auto_proxy_switch_last_proxy_id,omitempty" json:"autoProxySwitchLastProxyId,omitempty"`
 	AutoProxySwitchUsedProxyIds  []string `yaml:"auto_proxy_switch_used_proxy_ids,omitempty" json:"autoProxySwitchUsedProxyIds,omitempty"`
 	LaunchArgs                   []string `yaml:"launch_args" json:"launchArgs"`
@@ -287,6 +288,7 @@ type BrowserProfileConfig struct {
 	GroupId                      string   `yaml:"group_id,omitempty" json:"groupId,omitempty"`
 	CreatedAt                    string   `yaml:"created_at" json:"createdAt"`
 	UpdatedAt                    string   `yaml:"updated_at" json:"updatedAt"`
+	IsLocked                     bool     `yaml:"is_locked,omitempty" json:"isLocked,omitempty"`
 }
 
 // LoggingConfig 日志配置

@@ -39,6 +39,8 @@ func TestSQLiteProfileDAOPersistsProxyRotationCycle(t *testing.T) {
 		AutoProxySwitchIntervalM:     5,
 		AutoProxySwitchGroupName:     "",
 		AutoProxySwitchRotateByGroup: true,
+		AutoProxySwitchFixed:         true,
+		IsLocked:                     true,
 	}
 	if err := dao.Upsert(want); err != nil {
 		t.Fatalf("保存代理轮换周期失败: %v", err)
@@ -49,6 +51,31 @@ func TestSQLiteProfileDAOPersistsProxyRotationCycle(t *testing.T) {
 	}
 	if got.AutoProxySwitchLastProxyId != "p3" || !reflect.DeepEqual(got.AutoProxySwitchUsedProxyIds, want.AutoProxySwitchUsedProxyIds) {
 		t.Fatalf("代理轮换周期未完整持久化: got=%#v want=%#v", got.AutoProxySwitchUsedProxyIds, want.AutoProxySwitchUsedProxyIds)
+	}
+	if !got.AutoProxySwitchFixed || !got.IsLocked {
+		t.Fatalf("实例固定轮询或锁定状态未持久化: fixed=%v locked=%v", got.AutoProxySwitchFixed, got.IsLocked)
+	}
+}
+
+func TestManagerLockedProfileRejectsDeleteUntilUnlocked(t *testing.T) {
+	db := newSQLiteBrowserTestDB(t)
+	dao := NewSQLiteProfileDAO(db.GetConn())
+	mgr := NewManager(config.DefaultConfig(), t.TempDir())
+	mgr.ProfileDAO = dao
+	mgr.InitData()
+	profile := &Profile{ProfileId: "locked-profile", ProfileName: "Locked", IsLocked: true}
+	mgr.Profiles[profile.ProfileId] = profile
+	if err := dao.Upsert(profile); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.Delete(profile.ProfileId); err == nil || !strings.Contains(err.Error(), "已锁定") {
+		t.Fatalf("expected locked delete rejection, got %v", err)
+	}
+	if _, err := mgr.SetLocked(profile.ProfileId, false); err != nil {
+		t.Fatalf("unlock profile: %v", err)
+	}
+	if err := mgr.Delete(profile.ProfileId); err != nil {
+		t.Fatalf("delete unlocked profile: %v", err)
 	}
 }
 

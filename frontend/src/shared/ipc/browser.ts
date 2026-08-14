@@ -20,6 +20,7 @@ import {
   METHOD_BROWSER_PROFILE_CODE_SET,
   METHOD_BROWSER_PROFILE_CREATE,
   METHOD_BROWSER_PROFILE_DELETE,
+  METHOD_BROWSER_PROFILE_SET_LOCKED,
   METHOD_BROWSER_PROFILE_LIST,
   METHOD_BROWSER_PROFILE_SET_KEYWORDS,
   METHOD_BROWSER_PROFILE_SWITCH_PROXY_NOW,
@@ -64,6 +65,7 @@ export type ProtoBrowserProfile = {
   autoProxySwitchMode?: string
   autoProxySwitchIntervalM?: number
   autoProxySwitchRotateByGroup?: boolean
+  autoProxySwitchFixed?: boolean
   autoProxySwitchLastProxyId?: string
   proxyRouteId?: string
   launchArgs: string[]
@@ -83,6 +85,7 @@ export type ProtoBrowserProfile = {
   lastStopAt?: string
   instanceMarkerIndex?: number
   instanceMarker?: string
+  isLocked?: boolean
 }
 
 export type ProtoBrowserProfileInput = {
@@ -97,6 +100,7 @@ export type ProtoBrowserProfileInput = {
   autoProxySwitchMode?: string
   autoProxySwitchIntervalM?: number
   autoProxySwitchRotateByGroup?: boolean
+  autoProxySwitchFixed?: boolean
   proxyRouteId?: string
   launchArgs: string[]
   tags: string[]
@@ -161,6 +165,11 @@ export async function updateBrowserProfile(profileId: string, input: ProtoBrowse
 export async function deleteBrowserProfile(profileId: string): Promise<boolean> {
   const payload = await browserProtoClient.request(METHOD_BROWSER_PROFILE_DELETE, encodeBrowserProfileDeleteRequest({ profileId }))
   return decodeBrowserProfileDeleteResponse(payload).deleted
+}
+
+export async function setBrowserProfileLocked(profileId: string, locked: boolean): Promise<ProtoBrowserProfile | null> {
+  const payload = await browserProtoClient.request(METHOD_BROWSER_PROFILE_SET_LOCKED, encodeBrowserProfileSetLockedRequest({ profileId, locked }))
+  return decodeBrowserProfileResponse(payload).profile
 }
 
 export async function copyBrowserProfile(profileId: string, newName: string): Promise<ProtoBrowserProfile | null> {
@@ -297,6 +306,13 @@ export function encodeBrowserProfileDeleteRequest(message: { profileId: string }
   return concatBytes([encodeStringField(1, message.profileId)])
 }
 
+export function encodeBrowserProfileSetLockedRequest(message: { profileId: string; locked: boolean }): Uint8Array {
+  return concatBytes([
+    encodeStringField(1, message.profileId),
+    encodeBoolField(2, message.locked),
+  ])
+}
+
 export function encodeBrowserProfileCopyRequest(message: { profileId: string; newName: string }): Uint8Array {
   return concatBytes([
     encodeStringField(1, message.profileId),
@@ -410,6 +426,7 @@ export function encodeBrowserProfileInput(input: ProtoBrowserProfileInput): Uint
     encodeStringField(14, input.groupId ?? ''),
     encodeBoolField(15, input.autoProxySwitchRotateByGroup === true),
     encodeStringField(16, input.proxyRouteId ?? ''),
+    encodeBoolField(17, input.autoProxySwitchFixed === true),
   ])
 }
 
@@ -811,6 +828,12 @@ function decodeBrowserProfile(payload: Uint8Array): ProtoBrowserProfile {
           break
         case 32:
           profile.autoProxySwitchRotateByGroup = number !== 0
+          break
+        case 36:
+          profile.autoProxySwitchFixed = number !== 0
+          break
+        case 37:
+          profile.isLocked = number !== 0
           break
         case 33:
           profile.instanceMarkerIndex = number

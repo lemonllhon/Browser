@@ -124,6 +124,7 @@ type profileBackupProfile struct {
 	AutoProxySwitchMode          string   `json:"autoProxySwitchMode,omitempty"`
 	AutoProxySwitchIntervalM     int      `json:"autoProxySwitchIntervalM,omitempty"`
 	AutoProxySwitchRotateByGroup bool     `json:"autoProxySwitchRotateByGroup,omitempty"`
+	AutoProxySwitchFixed         bool     `json:"autoProxySwitchFixed,omitempty"`
 	AutoProxySwitchLastProxyID   string   `json:"autoProxySwitchLastProxyId,omitempty"`
 	AutoProxySwitchUsedProxyIDs  []string `json:"autoProxySwitchUsedProxyIds,omitempty"`
 	LaunchArgs                   []string `json:"launchArgs"`
@@ -133,6 +134,7 @@ type profileBackupProfile struct {
 	LaunchCode                   string   `json:"launchCode,omitempty"`
 	CreatedAt                    string   `json:"createdAt,omitempty"`
 	UpdatedAt                    string   `json:"updatedAt,omitempty"`
+	IsLocked                     bool     `json:"isLocked,omitempty"`
 }
 
 type profileBackupCookieMeta struct {
@@ -892,6 +894,7 @@ func (a *App) profileBackupBuildCreateInput(item profileBackupProfile, coreIDs, 
 		AutoProxySwitchMode:          item.AutoProxySwitchMode,
 		AutoProxySwitchIntervalM:     item.AutoProxySwitchIntervalM,
 		AutoProxySwitchRotateByGroup: item.AutoProxySwitchRotateByGroup,
+		AutoProxySwitchFixed:         item.AutoProxySwitchFixed,
 		LaunchArgs:                   append([]string{}, item.LaunchArgs...),
 		Tags:                         append([]string{}, item.Tags...),
 		Keywords:                     append([]string{}, item.Keywords...),
@@ -913,6 +916,7 @@ func (a *App) profileBackupApplyRestoredFields(profileID string, item profileBac
 		profile.ProxyBindUpdatedAt = item.ProxyBindUpdatedAt
 		profile.AutoProxySwitchLastProxyId = item.AutoProxySwitchLastProxyID
 		profile.AutoProxySwitchUsedProxyIds = append([]string{}, item.AutoProxySwitchUsedProxyIDs...)
+		profile.IsLocked = item.IsLocked
 		copied := *profile
 		snapshot = &copied
 	}
@@ -1283,6 +1287,7 @@ func profileBackupProfileFromBrowser(profile BrowserProfile) profileBackupProfil
 		AutoProxySwitchMode:          profile.AutoProxySwitchMode,
 		AutoProxySwitchIntervalM:     profile.AutoProxySwitchIntervalM,
 		AutoProxySwitchRotateByGroup: profile.AutoProxySwitchRotateByGroup,
+		AutoProxySwitchFixed:         profile.AutoProxySwitchFixed,
 		AutoProxySwitchLastProxyID:   profile.AutoProxySwitchLastProxyId,
 		AutoProxySwitchUsedProxyIDs:  append([]string{}, profile.AutoProxySwitchUsedProxyIds...),
 		LaunchArgs:                   append([]string{}, profile.LaunchArgs...),
@@ -1292,6 +1297,7 @@ func profileBackupProfileFromBrowser(profile BrowserProfile) profileBackupProfil
 		LaunchCode:                   profile.LaunchCode,
 		CreatedAt:                    profile.CreatedAt,
 		UpdatedAt:                    profile.UpdatedAt,
+		IsLocked:                     profile.IsLocked,
 	}
 }
 

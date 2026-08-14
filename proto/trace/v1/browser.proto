@@ -38,6 +38,8 @@ message BrowserProfile {
   string last_stop_at = 31;
   bool auto_proxy_switch_rotate_by_group = 32;
   string proxy_route_id = 35;
+  bool auto_proxy_switch_fixed = 36;
+  bool is_locked = 37;
 }
 
 message BrowserProfileListRequest {
@@ -65,6 +67,7 @@ message BrowserProfileInput {
   string group_id = 14;
   bool auto_proxy_switch_rotate_by_group = 15;
   string proxy_route_id = 16;
+  bool auto_proxy_switch_fixed = 17;
 }
 
 message BrowserProfileCreateRequest {
@@ -82,6 +85,11 @@ message BrowserProfileDeleteRequest {
 
 message BrowserProfileDeleteResponse {
   bool deleted = 1;
+}
+
+message BrowserProfileSetLockedRequest {
+  string profile_id = 1;
+  bool locked = 2;
 }
 
 message BrowserProfileCopyRequest {

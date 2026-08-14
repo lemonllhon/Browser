@@ -4,7 +4,7 @@ import { Edit2, Star, Trash2 } from 'lucide-react'
 import { Badge, Button, Card, Table, toast } from '../../../shared/components'
 import type { SortOrder, TableColumn } from '../../../shared/components/Table'
 import type { BrowserCore, BrowserProfile, BrowserProxyRoute } from '../types'
-import { fetchBrowserProxyRoutes } from '../api'
+import { fetchBrowserProxyRoutes, setBrowserProfileLocked } from '../api'
 import { KeywordsModal } from '../components/KeywordsModal'
 import { CookieTransferModal } from '../components/CookieTransferModal'
 import { BrowserListHeaderPanel } from '../components/browser-list/BrowserListHeaderPanel'
@@ -162,6 +162,7 @@ export function BrowserListPage() {
   const [opError, setOpError] = useState('')
   const [startingIds, setStartingIds] = useState<Set<string>>(new Set())
   const [stoppingIds, setStoppingIds] = useState<Set<string>>(new Set())
+	const [lockingIds, setLockingIds] = useState<Set<string>>(new Set())
   const [backupModalOpen, setBackupModalOpen] = useState(false)
   const [profileTransferModalOpen, setProfileTransferModalOpen] = useState(false)
   const [profileTransferInitialShareText, setProfileTransferInitialShareText] = useState('')
@@ -213,6 +214,24 @@ export function BrowserListPage() {
     loadCores,
     loadProxies,
   } = useBrowserListData({ setStartingIds, setStoppingIds })
+
+	const handleToggleProfileLock = useCallback(async (record: BrowserProfile) => {
+	  if (lockingIds.has(record.profileId)) return
+	  setLockingIds(prev => new Set(prev).add(record.profileId))
+	  try {
+		const updated = await setBrowserProfileLocked(record.profileId, !record.isLocked)
+		mergeProfileState(updated)
+		toast.success(record.isLocked ? '实例已解锁' : '实例已锁定，删除按钮已隐藏')
+	  } catch (error: unknown) {
+		toast.error(error instanceof Error ? error.message : '更新实例锁定状态失败')
+	  } finally {
+		setLockingIds(prev => {
+		  const next = new Set(prev)
+		  next.delete(record.profileId)
+		  return next
+		})
+	  }
+	}, [lockingIds, mergeProfileState])
 
   useEffect(() => {
     let mounted = true
@@ -712,6 +731,7 @@ export function BrowserListPage() {
             isSwitchingProxy={isSwitchingProxy}
             isPinning={isPinning}
             isClearingCookies={isClearingCookies}
+            isLocking={lockingIds.has(record.profileId)}
             isBusy={isBusy}
             canClearCookies={canClearCookies}
             showKeywordsAction={showKeywords}
@@ -726,6 +746,7 @@ export function BrowserListPage() {
             onCookieTransfer={openCookieTransfer}
             onClearCookies={setCookieClearTarget}
             onCopy={openCopyModal}
+            onToggleLock={handleToggleProfileLock}
             onDelete={handleDelete}
           />
         )
@@ -924,6 +945,7 @@ export function BrowserListPage() {
                         isSwitchingProxy={isSwitchingProxy}
                         isPinning={isPinning}
                         isClearingCookies={isClearingCookies}
+                        isLocking={lockingIds.has(record.profileId)}
                         isBusy={isBusy}
                         canClearCookies={canClearCookies}
                         showKeywordsAction={showKeywords}
@@ -938,6 +960,7 @@ export function BrowserListPage() {
                         onCookieTransfer={openCookieTransfer}
                         onClearCookies={setCookieClearTarget}
                         onCopy={openCopyModal}
+                        onToggleLock={handleToggleProfileLock}
                         onDelete={handleDelete}
                       />
                     </div>

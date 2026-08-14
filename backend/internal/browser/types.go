@@ -26,6 +26,7 @@ type Profile struct {
 	AutoProxySwitchMode          string   `json:"autoProxySwitchMode"`
 	AutoProxySwitchIntervalM     int      `json:"autoProxySwitchIntervalM"`
 	AutoProxySwitchRotateByGroup bool     `json:"autoProxySwitchRotateByGroup"`
+	AutoProxySwitchFixed         bool     `json:"autoProxySwitchFixed"`
 	AutoProxySwitchLastProxyId   string   `json:"autoProxySwitchLastProxyId"`
 	AutoProxySwitchUsedProxyIds  []string `json:"autoProxySwitchUsedProxyIds,omitempty"`
 	LaunchArgs                   []string `json:"launchArgs"`
@@ -43,6 +44,7 @@ type Profile struct {
 	UpdatedAt                    string   `json:"updatedAt"`
 	LastStartAt                  string   `json:"lastStartAt"`
 	LastStopAt                   string   `json:"lastStopAt"`
+	IsLocked                     bool     `json:"isLocked"`
 }
 
 // ProfileInput 创建/更新配置文件的输入
@@ -59,6 +61,7 @@ type ProfileInput struct {
 	AutoProxySwitchMode          string   `json:"autoProxySwitchMode"`
 	AutoProxySwitchIntervalM     int      `json:"autoProxySwitchIntervalM"`
 	AutoProxySwitchRotateByGroup bool     `json:"autoProxySwitchRotateByGroup"`
+	AutoProxySwitchFixed         bool     `json:"autoProxySwitchFixed"`
 	LaunchArgs                   []string `json:"launchArgs"`
 	Tags                         []string `json:"tags"`
 	Keywords                     []string `json:"keywords"`
