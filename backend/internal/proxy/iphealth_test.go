@@ -14,14 +14,17 @@ func TestProxyHealthRequestTimeoutAdaptsToHighLatency(t *testing.T) {
 	if got := proxyHealthRequestTimeoutForLatency(0); got != 8*time.Second {
 		t.Fatalf("unknown latency timeout = %s", got)
 	}
-	if got := proxyHealthRequestTimeoutForLatency(3000); got != 9*time.Second {
+	if got := proxyHealthRequestTimeoutForLatency(3000); got != 13*time.Second {
 		t.Fatalf("3000ms latency timeout = %s", got)
 	}
-	if got := proxyHealthRequestTimeoutForLatency(5000); got != 13*time.Second {
+	if got := proxyHealthRequestTimeoutForLatency(5000); got != 19*time.Second {
 		t.Fatalf("5000ms latency timeout = %s", got)
 	}
-	if got := proxyHealthRequestTimeoutForLatency(9000); got != 15*time.Second {
+	if got := proxyHealthRequestTimeoutForLatency(9000); got != 25*time.Second {
 		t.Fatalf("timeout cap = %s", got)
+	}
+	if got := proxyHealthClientTimeout(19 * time.Second); got != 22*time.Second {
+		t.Fatalf("health client timeout = %s", got)
 	}
 }
 

@@ -24,14 +24,19 @@ const (
 	proxyHealthHTTPSFallbackTimeout   = 4 * time.Second
 	proxyHealthHTTPFallbackTimeout    = 3 * time.Second
 	proxyHealthUnknownLatencyTimeout  = 8 * time.Second
-	proxyHealthMaximumRequestTimeout  = 15 * time.Second
+	proxyHealthMaximumRequestTimeout  = 25 * time.Second
+	proxyHealthClientTimeoutSlack     = 3 * time.Second
 )
 
 func proxyHealthRequestTimeoutForLatency(latencyMS int64) time.Duration {
 	if latencyMS <= 0 {
 		return proxyHealthUnknownLatencyTimeout
 	}
-	timeout := time.Duration(latencyMS)*2*time.Millisecond + 3*time.Second
+	// A complete HTTPS observation needs more than one network round trip:
+	// proxy negotiation, TCP, TLS and the HTTP response all contribute. Giving
+	// only roughly two RTTs makes otherwise usable 3-5 second nodes fail while
+	// a browser can still open pages through them.
+	timeout := time.Duration(latencyMS)*3*time.Millisecond + 4*time.Second
 	if timeout < proxyHealthUnknownLatencyTimeout {
 		return proxyHealthUnknownLatencyTimeout
 	}
@@ -39,6 +44,22 @@ func proxyHealthRequestTimeoutForLatency(latencyMS int64) time.Duration {
 		return proxyHealthMaximumRequestTimeout
 	}
 	return timeout
+}
+
+// ProxyHealthRequestTimeoutForLatency exposes the same adaptive request budget
+// to chained probes so direct and chained nodes are judged consistently.
+func ProxyHealthRequestTimeoutForLatency(latencyMS int64) time.Duration {
+	return proxyHealthRequestTimeoutForLatency(latencyMS)
+}
+
+func proxyHealthClientTimeout(requestTimeout time.Duration) time.Duration {
+	if requestTimeout <= 0 {
+		requestTimeout = proxyHealthUnknownLatencyTimeout
+	}
+	if requestTimeout > proxyHealthMaximumRequestTimeout {
+		requestTimeout = proxyHealthMaximumRequestTimeout
+	}
+	return requestTimeout + proxyHealthClientTimeoutSlack
 }
 
 // FetchProxyHealthInfoWithClash uses Trace Browser's own Cloudflare Worker as
@@ -88,7 +109,8 @@ func FetchProxyHealthInfoWithClashContext(
 	}
 	log.Info("自有健康检测开始", logger.F("proxy_id", proxyID), logger.F("proxy_type", describeProxySource(src)))
 
-	client, err := buildProxyHTTPClient(src, proxyID, proxies, xrayMgr, singboxMgr, clashMgr, 20*time.Second)
+	requestTimeout := proxyHealthRequestTimeoutForLatency(latencyMS)
+	client, err := buildProxyHTTPClient(src, proxyID, proxies, xrayMgr, singboxMgr, clashMgr, proxyHealthClientTimeout(requestTimeout))
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -97,7 +119,6 @@ func FetchProxyHealthInfoWithClashContext(
 		return nil, err
 	}
 	defer client.CloseIdleConnections()
-	requestTimeout := proxyHealthRequestTimeoutForLatency(latencyMS)
 	data, err := fetchProxyHealthWithFallbacksContext(
 		ctx, client,
 		defaultProxyHealthInfoURL,
@@ -134,9 +155,12 @@ func FetchProxyHealthInfoWithUpstream(proxyID, upstream string, timeout time.Dur
 
 func FetchProxyHealthInfoWithUpstreamContext(ctx context.Context, proxyID, upstream string, timeout time.Duration) (map[string]interface{}, error) {
 	if timeout <= 0 {
-		timeout = 20 * time.Second
+		timeout = proxyHealthUnknownLatencyTimeout
 	}
-	client, err := buildProxyHTTPClient(upstream, proxyID, nil, nil, nil, nil, timeout)
+	if timeout > proxyHealthMaximumRequestTimeout {
+		timeout = proxyHealthMaximumRequestTimeout
+	}
+	client, err := buildProxyHTTPClient(upstream, proxyID, nil, nil, nil, nil, proxyHealthClientTimeout(timeout))
 	if err != nil {
 		return nil, err
 	}

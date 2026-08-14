@@ -11,7 +11,7 @@ const SPEED_PROBE_CONCURRENCY = 5
 const IP_HEALTH_PROBE_CONCURRENCY = 5
 const LOCAL_APPLICATION_PROXY_ID = '__local__'
 const SINGLE_IP_HEALTH_WATCHDOG_MS = 45_000
-const RISK_SUPPLEMENT_KEYS = ['riskSupplement', 'riskSupplementStatus', 'riskSupplementCheckedAt', 'riskSupplementNextRetryAt', 'riskSupplementError', 'riskSupplementSource', 'riskSupplementHistory'] as const
+const RISK_SUPPLEMENT_KEYS = ['riskSupplement', 'riskSupplementStatus', 'riskSupplementCheckedAt', 'riskSupplementNextRetryAt', 'riskSupplementError', 'riskSupplementSource', 'riskSupplementHistory', 'riskSupplementLastAttemptAt', 'riskSupplementLastAttemptStatus', 'riskSupplementStale'] as const
 
 let manualIPHealthRunSequence = 0
 

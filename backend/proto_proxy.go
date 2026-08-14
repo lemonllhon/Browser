@@ -381,7 +381,7 @@ func (a *App) handleProtoBrowserProxySourcePolicyDelete(ctx context.Context, req
 		return nil, rpcErr
 	}
 	if err := a.BrowserProxySourcePolicyDelete(input.SourceID); err != nil {
-		return nil, protoBrowserOperationError("删除资源检测策略失败", err)
+		return nil, protoBrowserOperationError("删除订阅及关联节点失败", err)
 	}
 	return protoipc.EncodeBrowserActionResponse(protoipc.BrowserActionResponse{OK: true}), nil
 }

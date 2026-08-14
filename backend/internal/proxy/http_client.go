@@ -160,8 +160,8 @@ func newProxyHTTPTransport(timeout time.Duration) *http.Transport {
 		timeout = 20 * time.Second
 	}
 	tlsTimeout := timeout
-	if tlsTimeout > 10*time.Second {
-		tlsTimeout = 10 * time.Second
+	if tlsTimeout > 20*time.Second {
+		tlsTimeout = 20 * time.Second
 	}
 	return &http.Transport{
 		TLSHandshakeTimeout:   tlsTimeout,

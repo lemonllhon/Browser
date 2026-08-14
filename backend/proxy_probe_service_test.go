@@ -54,7 +54,8 @@ func healthyProbeFront(id, proxyConfig string, latency int64) config.BrowserProx
 }
 
 func TestBrowserProxySourcePolicyDeleteAlsoClearsQuarantine(t *testing.T) {
-	db, err := database.NewDB(filepath.Join(t.TempDir(), "source-delete.db"))
+	root := t.TempDir()
+	db, err := database.NewDB(filepath.Join(root, "source-delete.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,6 +65,19 @@ func TestBrowserProxySourcePolicyDeleteAlsoClearsQuarantine(t *testing.T) {
 	}
 	policyDAO := browser.NewSQLiteProxySourcePolicyDAO(db.GetConn())
 	quarantineDAO := browser.NewSQLiteProxyQuarantineDAO(db.GetConn())
+	proxyDAO := browser.NewCachedProxyDAO(browser.NewSQLiteProxyDAO(db.GetConn()))
+	cfg := &config.Config{}
+	manager := browser.NewManager(cfg, root)
+	manager.ProxyDAO = proxyDAO
+	for _, item := range []config.BrowserProxy{
+		{ProxyId: "source-node-1", ProxyName: "Source 1", ProxyConfig: "http://127.0.0.1:18081", SourceID: "source-delete"},
+		{ProxyId: "source-node-2", ProxyName: "Source 2", ProxyConfig: "http://127.0.0.1:18082", SourceID: "source-delete"},
+		{ProxyId: "other-node", ProxyName: "Other", ProxyConfig: "http://127.0.0.1:18083", SourceID: "source-keep"},
+	} {
+		if err := proxyDAO.Upsert(item); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := policyDAO.Upsert(browser.ProxySourceProbePolicy{SourceID: "source-delete"}); err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +86,10 @@ func TestBrowserProxySourcePolicyDeleteAlsoClearsQuarantine(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	app := &App{proxySourcePolicyDAO: policyDAO, proxyQuarantineDAO: quarantineDAO}
+	app := &App{
+		db: db, config: cfg, appRoot: root, browserMgr: manager,
+		proxySourcePolicyDAO: policyDAO, proxyQuarantineDAO: quarantineDAO,
+	}
 	if err := app.BrowserProxySourcePolicyDelete("source-delete"); err != nil {
 		t.Fatal(err)
 	}
@@ -86,6 +103,20 @@ func TestBrowserProxySourcePolicyDeleteAlsoClearsQuarantine(t *testing.T) {
 	}
 	if len(policies) != 0 || len(quarantine) != 0 {
 		t.Fatalf("expected source policy and quarantine to be deleted, policies=%#v quarantine=%#v", policies, quarantine)
+	}
+	proxies, err := proxyDAO.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(proxies) != 1 || proxies[0].ProxyId != "other-node" {
+		t.Fatalf("expected only unrelated nodes to remain, got %#v", proxies)
+	}
+	snapshot, found, err := app.loadBrowserProxySnapshot()
+	if err != nil || !found {
+		t.Fatalf("deleted source snapshot was not persisted: found=%v err=%v", found, err)
+	}
+	if len(snapshot) != 1 || snapshot[0].ProxyId != "other-node" {
+		t.Fatalf("deleted source remained in durable snapshot: %#v", snapshot)
 	}
 }
 

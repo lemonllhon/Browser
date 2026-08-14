@@ -629,7 +629,9 @@ func (s *ProxyProbeService) executeChainAttempt(ctx context.Context, target, fro
 		return ProxyProbeExecutionResult{}, "shutdown", ctx.Err()
 	}
 	reportProxyProbeProgress(progress, "ip_health_request")
-	data, healthErr := proxy.FetchProxyHealthInfoWithUpstreamContext(ctx, target.ProxyId, upstream, 20*time.Second)
+	data, healthErr := proxy.FetchProxyHealthInfoWithUpstreamContext(
+		ctx, target.ProxyId, upstream, proxy.ProxyHealthRequestTimeoutForLatency(target.LastLatencyMs),
+	)
 	<-ipHealthProbeSlots
 	if healthErr != nil {
 		return ProxyProbeExecutionResult{ProxyID: target.ProxyId}, "ip_health_request", healthErr

@@ -57,6 +57,7 @@ type App struct {
 	proxyChainService           *ProxyChainService
 	proxyProbeService           *ProxyProbeService
 	proxyMaintenanceCoordinator *ProxyMaintenanceCoordinator
+	proxySourceMutationMu       sync.Mutex
 	proxySnapshotMu             sync.Mutex
 	manualProxyHealthMu         sync.Mutex
 	manualProxyHealthActive     map[string]string
@@ -2197,7 +2198,7 @@ func preserveProxyRiskSupplement(result *ProxyIPHealthResult, proxies []BrowserP
 	if result.RawData == nil {
 		result.RawData = map[string]interface{}{}
 	}
-	for _, key := range []string{"riskSupplement", "riskSupplementStatus", "riskSupplementCheckedAt", "riskSupplementNextRetryAt", "riskSupplementError", "riskSupplementSource", "riskSupplementHistory"} {
+	for _, key := range []string{"riskSupplement", "riskSupplementStatus", "riskSupplementCheckedAt", "riskSupplementNextRetryAt", "riskSupplementError", "riskSupplementSource", "riskSupplementHistory", "riskSupplementLastAttemptAt", "riskSupplementLastAttemptStatus", "riskSupplementStale"} {
 		if value, exists := previous.RawData[key]; exists {
 			result.RawData[key] = value
 		}

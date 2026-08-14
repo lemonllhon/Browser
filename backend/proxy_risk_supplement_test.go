@@ -3,6 +3,7 @@ package backend
 import (
 	"ant-chrome/backend/internal/config"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -231,5 +232,42 @@ func TestRiskSupplementHistorySeedsPreviousValueAndCapsStoredPoints(t *testing.T
 	storeRiskSupplementHistory(&health, history, map[string]interface{}{"fraudScore": 99}, "passed", "", "2026-08-14T02:00:00Z")
 	if got := len(riskSupplementHistoryValues(health.RawData["riskSupplementHistory"])); got != maxRiskSupplementHistory {
 		t.Fatalf("risk history must be capped at %d, got %d", maxRiskSupplementHistory, got)
+	}
+}
+
+func TestRiskSupplementFailureKeepsLastSuccessfulData(t *testing.T) {
+	health := ProxyIPHealthResult{
+		Ok: true, IP: "203.0.113.24", FraudScore: 15,
+		RawData: map[string]interface{}{
+			"riskSupplementStatus":    "passed",
+			"riskSupplementCheckedAt": "2026-08-14T01:44:21Z",
+			"riskSupplement": map[string]interface{}{
+				"fraudScore": float64(15),
+			},
+		},
+	}
+
+	applyRiskSupplementResult(&health, nil, fmt.Errorf("所有风险补充源均失败"))
+
+	if health.RawData["riskSupplementStatus"] != "passed" {
+		t.Fatalf("last successful status must be retained: %#v", health.RawData)
+	}
+	if health.RawData["riskSupplementCheckedAt"] != "2026-08-14T01:44:21Z" {
+		t.Fatalf("last successful timestamp must be retained: %#v", health.RawData)
+	}
+	if health.RawData["riskSupplementLastAttemptStatus"] != "failed" || health.RawData["riskSupplementStale"] != true {
+		t.Fatalf("failed retry must be recorded without erasing data: %#v", health.RawData)
+	}
+	if health.FraudScore != 15 {
+		t.Fatalf("last successful fraud score must be retained, got %d", health.FraudScore)
+	}
+	raw, _ := json.Marshal(health)
+	if proxyRiskSupplementDue(string(raw), health.IP) {
+		t.Fatal("failed retry must respect the retry delay")
+	}
+	health.RawData["riskSupplementNextRetryAt"] = time.Now().Add(-time.Minute).Format(time.RFC3339)
+	raw, _ = json.Marshal(health)
+	if !proxyRiskSupplementDue(string(raw), health.IP) {
+		t.Fatal("stale successful data must retry after the failed-attempt delay")
 	}
 }

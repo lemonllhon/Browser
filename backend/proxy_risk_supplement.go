@@ -214,6 +214,9 @@ func proxyRiskSupplementDue(raw, primaryIP string) bool {
 			return false
 		}
 	}
+	if strings.EqualFold(mapString(health.RawData, "riskSupplementLastAttemptStatus"), "failed") {
+		return true
+	}
 	if !strings.EqualFold(mapString(health.RawData, "riskSupplementStatus"), "passed") {
 		return true
 	}
@@ -519,18 +522,31 @@ func applyRiskSupplementResult(health *ProxyIPHealthResult, data map[string]inte
 	}
 	history := seedRiskSupplementHistory(health)
 	now := time.Now().Format(time.RFC3339)
-	health.RawData["riskSupplementCheckedAt"] = now
 	health.RawData["riskSupplementSource"] = "risk-aggregate"
+	health.RawData["riskSupplementLastAttemptAt"] = now
 	if supplementErr != nil {
-		health.RawData["riskSupplementStatus"] = "failed"
+		previousStatus := strings.ToLower(strings.TrimSpace(mapString(health.RawData, "riskSupplementStatus")))
+		_, hasPreviousData := health.RawData["riskSupplement"].(map[string]interface{})
+		health.RawData["riskSupplementLastAttemptStatus"] = "failed"
 		health.RawData["riskSupplementError"] = supplementErr.Error()
 		health.RawData["riskSupplementNextRetryAt"] = time.Now().Add(10 * time.Minute).Format(time.RFC3339)
+		if hasPreviousData && (previousStatus == "passed" || previousStatus == "partial") {
+			// A transient provider outage must not erase the most recent valid
+			// score/type result. Keep it as stale data and record the failed
+			// observation in history for the trend/detail view.
+			health.RawData["riskSupplementStale"] = true
+		} else {
+			health.RawData["riskSupplementCheckedAt"] = now
+			health.RawData["riskSupplementStatus"] = "failed"
+		}
 		storeRiskSupplementHistory(health, history, nil, "failed", supplementErr.Error(), now)
 		health.UpdatedAt = now
 		return
 	}
 	status := "passed"
+	health.RawData["riskSupplementCheckedAt"] = now
 	delete(health.RawData, "riskSupplementError")
+	delete(health.RawData, "riskSupplementStale")
 	health.RawData["riskSupplement"] = data
 	// Only IPPure-compatible aggregate fields may update the legacy top-level
 	// values. Location-only providers must not masquerade as an IPPure score.
@@ -550,6 +566,7 @@ func applyRiskSupplementResult(health *ProxyIPHealthResult, data map[string]inte
 		delete(health.RawData, "riskSupplementNextRetryAt")
 	}
 	health.RawData["riskSupplementStatus"] = status
+	health.RawData["riskSupplementLastAttemptStatus"] = status
 	// Keep Source authoritative: it identifies the endpoint that proved the
 	// node's connectivity and exit IP. Risk aggregation is enrichment metadata,
 	// not another health source and must never make the UI wait for a new source.

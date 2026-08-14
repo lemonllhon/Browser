@@ -366,9 +366,11 @@ func (a *App) refreshProxySourceWithGuard(sourceID string, snapshot []config.Bro
 	}
 	probePolicy, fetchPolicy := defaultProxyProbePolicy("direct"), defaultProxyProbePolicy("direct")
 	var storedPolicy browser.ProxySourceProbePolicy
+	storedPolicyExists := false
 	if a.proxySourcePolicyDAO != nil {
 		if stored, err := a.proxySourcePolicyDAO.Get(sourceID); err == nil {
 			storedPolicy = stored
+			storedPolicyExists = true
 			probePolicy = parseProxyProbePolicy(stored.ProbePolicyJSON, "direct")
 			fetchPolicy = parseProxyProbePolicy(stored.FetchPolicyJSON, "direct")
 		}
@@ -482,6 +484,18 @@ func (a *App) refreshProxySourceWithGuard(sourceID string, snapshot []config.Bro
 	if len(refreshed) == 0 {
 		result.Error = "刷新结果全部处于隔离期，已保留当前活动节点"
 		return result
+	}
+
+	// Only the final persistence phase is serialized. Network fetching and
+	// parsing stay outside the lock, while deletion is guaranteed to win either
+	// before this block (policy no longer exists) or after it (all rows removed).
+	a.proxySourceMutationMu.Lock()
+	defer a.proxySourceMutationMu.Unlock()
+	if storedPolicyExists && a.proxySourcePolicyDAO != nil {
+		if _, err := a.proxySourcePolicyDAO.Get(sourceID); err != nil {
+			result.Error = "订阅已删除，已丢弃本次刷新结果"
+			return result
+		}
 	}
 	seenIDs := make(map[string]struct{}, len(refreshed))
 	for _, item := range refreshed {

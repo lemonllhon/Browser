@@ -83,6 +83,58 @@ func (a *App) BrowserProxySourcePolicyDelete(sourceID string) error {
 	if sourceID == "" {
 		return fmt.Errorf("资源 ID 不能为空")
 	}
+
+	// Source deletion is a structural operation, not just policy cleanup. Keep
+	// it mutually exclusive with the final write phase of subscription refresh
+	// so an in-flight refresh cannot recreate nodes after the user deletes it.
+	a.proxySourceMutationMu.Lock()
+	defer a.proxySourceMutationMu.Unlock()
+
+	if a.db != nil && a.browserMgr != nil && a.browserMgr.ProxyDAO != nil {
+		tx, err := a.db.GetConn().Begin()
+		if err != nil {
+			return fmt.Errorf("开始删除订阅事务失败: %w", err)
+		}
+		rollback := true
+		defer func() {
+			if rollback {
+				_ = tx.Rollback()
+			}
+		}()
+
+		if _, err := tx.Exec(`DELETE FROM browser_proxies WHERE source_id=?`, sourceID); err != nil {
+			return fmt.Errorf("删除订阅关联节点失败: %w", err)
+		}
+		if _, err := tx.Exec(`DELETE FROM browser_proxy_source_probe_policies WHERE source_id=?`, sourceID); err != nil {
+			return fmt.Errorf("删除订阅策略失败: %w", err)
+		}
+		if _, err := tx.Exec(`DELETE FROM browser_proxy_source_quarantine WHERE source_id=?`, sourceID); err != nil {
+			return fmt.Errorf("删除订阅隔离记录失败: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("提交删除订阅事务失败: %w", err)
+		}
+		rollback = false
+
+		if cached, ok := a.browserMgr.ProxyDAO.(interface{ InvalidateCache() }); ok {
+			cached.InvalidateCache()
+		}
+		latest, err := a.browserMgr.ProxyDAO.List()
+		if err != nil {
+			return fmt.Errorf("读取删除后的代理列表失败: %w", err)
+		}
+		if a.config != nil {
+			a.config.Browser.Proxies = append([]BrowserProxy{}, latest...)
+		}
+		if err := a.persistBrowserProxySnapshot(latest); err != nil {
+			return fmt.Errorf("订阅已删除，但持久快照同步失败: %w", err)
+		}
+		a.emitBrowserProxiesUpdated()
+		return nil
+	}
+
+	// Reduced test/legacy environments may not have the shared SQLite handle.
+	// Keep the previous policy/quarantine cleanup behavior in that case.
 	if err := a.proxySourcePolicyDAO.Delete(sourceID); err != nil {
 		return err
 	}

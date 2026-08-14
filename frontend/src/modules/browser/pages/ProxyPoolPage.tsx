@@ -43,7 +43,7 @@ import { buildExactSourceRefreshFilter, buildSourceRefreshFilterSnapshot, normal
 import type { PreviewHealthFilter, PreviewLatencyFilter } from '../utils/proxyPreviewFilters'
 import { BUILTIN_PROXY_IDS, buildImportPreview, ensureBuiltinProxies, isBuiltinProxy, proxyHealthCountryCode, proxyHealthHasIPPureRisk, toDisplayList } from '../utils/proxyDisplay'
 import type { ProxyDisplayInfo } from '../utils/proxyDisplay'
-import { buildImportCandidatesFromClash, createExistingProxyIDPicker, nextProxyID, renameSourceProxyName } from '../utils/proxySourceRefresh'
+import { buildImportCandidatesFromClash, clearSourceIgnoredProxyNames, createExistingProxyIDPicker, nextProxyID, renameSourceProxyName } from '../utils/proxySourceRefresh'
 import { DEFAULT_PROXY_REFRESH_INTERVAL_M, MAX_PROXY_REFRESH_INTERVAL_M, MIN_PROXY_REFRESH_INTERVAL_M, normalizeRefreshIntervalM } from '../utils/proxyRefreshConfig'
 import { useProxyProbeState } from '../hooks/useProxyProbeState'
 import { useProxyPreviewProbeState } from '../hooks/useProxyPreviewProbeState'
@@ -96,8 +96,27 @@ function probePolicyLabel(policy: BrowserProxyProbePolicy): string {
   return '自动健康前置'
 }
 
-const IP_HEALTH_CELL_CLASS = 'mx-auto flex h-11 w-[210px] min-w-[210px] max-w-[210px] items-center justify-center gap-1 overflow-hidden'
-const IP_HEALTH_INFO_CLASS = 'w-[174px] min-w-[174px] max-w-[174px] shrink-0 overflow-hidden'
+const IP_HEALTH_CELL_CLASS = 'mx-auto flex h-11 w-[210px] min-w-[210px] max-w-[210px] items-center justify-center gap-1.5 overflow-hidden'
+const IP_HEALTH_INFO_CLASS = 'w-[166px] min-w-[166px] max-w-[166px] shrink-0 overflow-hidden'
+const IP_HEALTH_DETAIL_BUTTON_CLASS = '!h-8 !w-8 !min-w-8 shrink-0 !p-0 text-[var(--color-text-secondary)] hover:text-[var(--color-accent)]'
+
+function IPHealthDetailButton({ onOpen }: { onOpen: () => void }) {
+  return (
+    <Button
+      size="sm"
+      variant="ghost"
+      className={IP_HEALTH_DETAIL_BUTTON_CLASS}
+      title="查看健康来源与详情"
+      aria-label="查看健康来源与详情"
+      onClick={(event) => {
+        event.stopPropagation()
+        onOpen()
+      }}
+    >
+      <Eye className="h-5 w-5" strokeWidth={2.2} aria-hidden="true" />
+    </Button>
+  )
+}
 
 function proxyIPHealthProgressLabel(stage?: string): string {
   switch ((stage || '').trim()) {
@@ -122,7 +141,6 @@ function proxyIPHealthCompactData(result: ProxyIPHealthResult) {
     ? String(100 - Math.max(0, Math.min(100, Math.round(result.fraudScore))))
     : '-'
   return {
-    country,
     countryCode,
     region,
     healthValue,
@@ -1116,7 +1134,7 @@ export function ProxyPoolPage() {
           <div className={IP_HEALTH_INFO_CLASS}>
             <span className="text-xs text-red-500 truncate" title={result.error || '检测失败'}>失败</span>
           </div>
-          <Button size="sm" variant="ghost" className="h-7 w-7 px-0" title="查看健康来源与详情" aria-label="查看健康来源与详情" onClick={(e) => { e.stopPropagation(); openIPHealthDetail(record.proxyId) }}><Eye className="h-4 w-4" aria-hidden="true" /></Button>
+          <IPHealthDetailButton onOpen={() => openIPHealthDetail(record.proxyId)} />
         </div>
       )
     }
@@ -1125,12 +1143,12 @@ export function ProxyPoolPage() {
     return (
       <div className={IP_HEALTH_CELL_CLASS}>
         <div className={IP_HEALTH_INFO_CLASS}>
-          <div className="truncate text-xs text-[var(--color-text-primary)]" title={compactHealth.title}>{result.ip || '-'} · {compactHealth.country}</div>
+          <div className="truncate text-xs text-[var(--color-text-primary)]" title={compactHealth.title}>{result.ip || '-'}</div>
           <div className="truncate text-[10px] text-[var(--color-success)]" title={compactHealth.title}>
-            健康值 {compactHealth.healthValue} · {compactHealth.region}
+            {compactHealth.countryCode} · {compactHealth.healthValue} · {compactHealth.region}
           </div>
         </div>
-        <Button size="sm" variant="ghost" className="h-7 w-7 px-0" title="查看健康来源与详情" aria-label="查看健康来源与详情" onClick={(e) => { e.stopPropagation(); openIPHealthDetail(record.proxyId) }}><Eye className="h-4 w-4" aria-hidden="true" /></Button>
+        <IPHealthDetailButton onOpen={() => openIPHealthDetail(record.proxyId)} />
       </div>
     )
   }
@@ -1169,7 +1187,7 @@ export function ProxyPoolPage() {
           <div className={IP_HEALTH_INFO_CLASS}>
             <span className="text-xs text-red-500 truncate" title={result.error || '检测失败'}>失败</span>
           </div>
-          <Button size="sm" variant="ghost" className="h-7 w-7 px-0" title="查看健康来源与详情" aria-label="查看健康来源与详情" onClick={(e) => { e.stopPropagation(); openPreviewIPHealthDetail(record.proxyId) }}><Eye className="h-4 w-4" aria-hidden="true" /></Button>
+          <IPHealthDetailButton onOpen={() => openPreviewIPHealthDetail(record.proxyId)} />
         </div>
       )
     }
@@ -1178,12 +1196,12 @@ export function ProxyPoolPage() {
     return (
       <div className={IP_HEALTH_CELL_CLASS}>
         <div className={IP_HEALTH_INFO_CLASS}>
-          <div className="truncate text-xs text-[var(--color-text-primary)]" title={compactHealth.title}>{result.ip || '-'} · {compactHealth.country}</div>
+          <div className="truncate text-xs text-[var(--color-text-primary)]" title={compactHealth.title}>{result.ip || '-'}</div>
           <div className="truncate text-[10px] text-[var(--color-success)]" title={compactHealth.title}>
-            健康值 {compactHealth.healthValue} · {compactHealth.region}
+            {compactHealth.countryCode} · {compactHealth.healthValue} · {compactHealth.region}
           </div>
         </div>
-        <Button size="sm" variant="ghost" className="h-7 w-7 px-0" title="查看健康来源与详情" aria-label="查看健康来源与详情" onClick={(e) => { e.stopPropagation(); openPreviewIPHealthDetail(record.proxyId) }}><Eye className="h-4 w-4" aria-hidden="true" /></Button>
+        <IPHealthDetailButton onOpen={() => openPreviewIPHealthDetail(record.proxyId)} />
       </div>
     )
   }
@@ -1644,26 +1662,20 @@ export function ProxyPoolPage() {
     }
   }
 
-  const handleDeleteSourceConfirm = async () => {
-    if (!deletingSource) return
-    try {
-      const latest = await fetchLatestProxyList()
-      const sourceStillHasNodes = latest.some(item => (item.sourceId || '').trim() === deletingSource.sourceId)
-      if (sourceStillHasNodes) {
-        const updated = latest.filter(item => (item.sourceId || '').trim() !== deletingSource.sourceId)
-        await saveProxies(updated)
-      }
-      // Even an empty subscription still has durable policy/quarantine state.
-      // Always remove it so an upgrade cannot reconstruct the deleted source.
-      await deleteBrowserProxySourcePolicy(deletingSource.sourceId)
-      setSourcePolicies(current => {
+	const handleDeleteSourceConfirm = async () => {
+		if (!deletingSource) return
+		try {
+			await deleteBrowserProxySourcePolicy(deletingSource.sourceId)
+			clearSourceIgnoredProxyNames(deletingSource.sourceId)
+			setSourcePolicies(current => {
         const next = { ...current }
         delete next[deletingSource.sourceId]
         return next
-      })
-      updateSourceArchive(current => current.filter(item => item.sourceId !== deletingSource.sourceId))
-      setDeletingSource(null)
-      toast.success(sourceStillHasNodes ? '订阅已删除' : '订阅记录已彻底删除')
+			})
+			updateSourceArchive(current => current.filter(item => item.sourceId !== deletingSource.sourceId))
+			await loadProxies(true)
+			setDeletingSource(null)
+			toast.success('订阅及其关联节点已彻底删除')
     } catch (error: unknown) {
       toast.error(resolveActionErrorMessage(error, '订阅删除失败'))
     }

@@ -173,7 +173,16 @@ export function appendSourceIgnoredProxyNames(sourceId: string, names: string[])
 
   const existing = readSourceIgnoredProxyNames()
   existing[sourceKey] = [...(existing[sourceKey] || []), ...cleaned]
-  writeSourceIgnoredProxyNames(existing)
+	writeSourceIgnoredProxyNames(existing)
+}
+
+export function clearSourceIgnoredProxyNames(sourceId: string) {
+	const sourceKey = sourceId.trim()
+	if (!sourceKey) return
+	const existing = readSourceIgnoredProxyNames()
+	if (!(sourceKey in existing)) return
+	delete existing[sourceKey]
+	writeSourceIgnoredProxyNames(existing)
 }
 
 export function applyIgnoredProxyNamesForSource(
