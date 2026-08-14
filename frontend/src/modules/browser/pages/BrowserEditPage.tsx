@@ -430,7 +430,9 @@ export function BrowserEditPage() {
   const autoProxySwitchEnabled = !!formData.autoProxySwitchEnabled
   const proxyRouteEnabled = !!formData.proxyRouteId
   const selectedProxyRoute = proxyRoutes.find(route => route.routeId === formData.proxyRouteId)
-  const showManualSwitchOptions = autoProxySwitchEnabled && (formData.autoProxySwitchMode || 'interval') === 'manual'
+  const autoProxySwitchMode = formData.autoProxySwitchMode || 'interval'
+  const showIntervalSwitchOptions = autoProxySwitchEnabled && autoProxySwitchMode === 'interval'
+  const showManualSwitchOptions = autoProxySwitchEnabled && autoProxySwitchMode === 'manual'
   const currentFingerprint = deserializeFingerprint(formData.fingerprintArgs)
   const selectedRegionCode = currentFingerprint.region && findRegionPreset(currentFingerprint.region)
     ? currentFingerprint.region
@@ -461,6 +463,22 @@ export function BrowserEditPage() {
       toast.error(getErrorMessage(error, '打开目录失败'))
     }
   }
+
+  const rotateByGroupField = (
+    <FormItem label="按代理分组切换" hint="仅在全部代理池节点时可用">
+      <div className={`flex h-9 items-center justify-between gap-3 rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 ${formData.autoProxySwitchGroupName ? 'opacity-60' : ''}`}>
+        <span className="min-w-0 truncate text-xs text-[var(--color-text-muted)]" title="开启后每次优先切换到仍有未使用节点的其他分组">
+          开启后优先切换到其他可用分组
+        </span>
+        <Switch
+          checked={!!formData.autoProxySwitchRotateByGroup}
+          onChange={() => handleRotateByGroupToggle()}
+          disabled={!!formData.autoProxySwitchGroupName}
+          ariaLabel="按代理分组切换"
+        />
+      </div>
+    </FormItem>
+  )
 
   return (
     <div className="space-y-5 animate-fade-in">
@@ -639,45 +657,38 @@ export function BrowserEditPage() {
                   ]}
                 />
               </FormItem>
-              {(formData.autoProxySwitchMode || 'interval') === 'interval' && (
-              <FormItem label="切换间隔（分钟）">
-                <Input
-                  type="text"
-                  inputMode="numeric"
-                  pattern="[0-9]*"
-                  value={String(formData.autoProxySwitchIntervalM || 5)}
-                  onChange={e => handleChange('autoProxySwitchIntervalM', Math.max(1, Math.min(1440, Number(e.target.value.replace(/\D/g, '')) || 5)))}
-                  placeholder="5"
-                  aria-label="代理池切换间隔分钟"
-                />
-              </FormItem>
+              {showIntervalSwitchOptions && (
+                <>
+                  <FormItem label="切换间隔（分钟）">
+                    <Input
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      value={String(formData.autoProxySwitchIntervalM || 5)}
+                      onChange={e => handleChange('autoProxySwitchIntervalM', Math.max(1, Math.min(1440, Number(e.target.value.replace(/\D/g, '')) || 5)))}
+                      placeholder="5"
+                      aria-label="代理池切换间隔分钟"
+                    />
+                  </FormItem>
+                  {rotateByGroupField}
+                </>
               )}
               {showManualSwitchOptions && (
-                <div className="md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-3">
-                  <div className={`flex min-h-[5.5rem] items-center justify-between gap-3 rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-primary)] p-3 ${formData.autoProxySwitchGroupName ? 'opacity-60' : ''}`}>
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-[var(--color-text-primary)]">按代理分组切换</p>
-                      <p className="mt-1 text-xs leading-5 text-[var(--color-text-muted)]">使用全部代理池时，每次优先切换到其他分组。</p>
+                <>
+                  {rotateByGroupField}
+                  <FormItem label="轮询代理池固定">
+                    <div className="flex h-9 items-center justify-between gap-3 rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3">
+                      <span className="min-w-0 truncate text-xs text-[var(--color-text-muted)]" title="开启后每次启动复用上次节点；节点失效时自动按现有规则切换">
+                        开启后复用上次节点，失效时自动切换
+                      </span>
+                      <Switch
+                        checked={!!formData.autoProxySwitchFixed}
+                        onChange={handleAutoProxySwitchFixedToggle}
+                        ariaLabel="轮询代理池固定"
+                      />
                     </div>
-                    <Switch
-                      checked={!!formData.autoProxySwitchRotateByGroup}
-                      onChange={() => handleRotateByGroupToggle()}
-                      disabled={!!formData.autoProxySwitchGroupName}
-                      ariaLabel="按代理分组切换"
-                    />
-                  </div>
-                  <div className="flex min-h-[5.5rem] items-center justify-between gap-3 rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-primary)] p-3">
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-[var(--color-text-primary)]">轮询代理池固定</p>
-                      <p className="mt-1 text-xs leading-5 text-[var(--color-text-muted)]">开启后每次启动复用上次节点；节点失效时自动按现有规则切换。</p>
-                    </div>
-                    <Switch
-                      checked={!!formData.autoProxySwitchFixed}
-                      onChange={handleAutoProxySwitchFixedToggle}
-                      ariaLabel="轮询代理池固定"
-                    />
-                  </div>
-                </div>
+                  </FormItem>
+                </>
               )}
             </div>
           )}
