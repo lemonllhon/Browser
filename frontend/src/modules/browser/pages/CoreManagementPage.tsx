@@ -1,15 +1,51 @@
-import { useEffect, useState, useCallback, useRef } from 'react'
-import { Edit2, FolderOpen, RefreshCw, Settings, XCircle } from 'lucide-react'
-import { Badge, Button, Card, ConfirmModal, FormItem, Input, Modal, Select, Table, Textarea, toast } from '../../../shared/components'
-import type { TableColumn } from '../../../shared/components/Table'
-import type { BrowserCore, BrowserCoreInput, BrowserCoreValidateResult, BrowserSettings, BrowserCoreExtended, BrowserProxy } from '../types'
-import { saveBrowserCore, deleteBrowserCore, setDefaultBrowserCore, validateBrowserCorePath, openCorePath, saveBrowserSettings, fetchCoreExtendedInfo, scanBrowserCores, BrowserCoreDownload, onBrowserCoreDownloadProgress, cancelBrowserCoreDownload, renameBrowserCorePath } from '../api'
-import { getRuntimeEnvironment, onRuntimeEvent, openExternalURL } from '../../../shared/backend/runtime'
-import { resolveActionErrorMessage } from '../utils/actionErrors'
-import { useVisibleRefresh } from '../hooks/useVisibleRefresh'
-import { useSingleFlightCallback } from '../hooks/useSingleFlightCallback'
-import { getBrowserSharedDataSnapshot, refreshBrowserSharedData, useBrowserSharedData } from '../stores/browserSharedDataStore'
-import { formatProxyNodeLabel, formatProxyNodeTooltip } from '../utils/proxyDisplay'
+import {useCallback, useEffect, useRef, useState} from 'react'
+import {Edit2, FolderOpen, RefreshCw, Settings, XCircle} from 'lucide-react'
+import {
+  Badge,
+  Button,
+  Card,
+  ConfirmModal,
+  FormItem,
+  Input,
+  Modal,
+  Select,
+  Table,
+  Textarea,
+  toast
+} from '../../../shared/components'
+import type {TableColumn} from '../../../shared/components/Table'
+import type {
+  BrowserCore,
+  BrowserCoreExtended,
+  BrowserCoreInput,
+  BrowserCoreValidateResult,
+  BrowserProxy,
+  BrowserSettings
+} from '../types'
+import {
+  BrowserCoreDownload,
+  cancelBrowserCoreDownload,
+  deleteBrowserCore,
+  fetchCoreExtendedInfo,
+  onBrowserCoreDownloadProgress,
+  openCorePath,
+  renameBrowserCorePath,
+  saveBrowserCore,
+  saveBrowserSettings,
+  scanBrowserCores,
+  setDefaultBrowserCore,
+  validateBrowserCorePath
+} from '../api'
+import {getRuntimeEnvironment, onRuntimeEvent, openExternalURL} from '../../../shared/backend/runtime'
+import {resolveActionErrorMessage} from '../utils/actionErrors'
+import {useVisibleRefresh} from '../hooks/useVisibleRefresh'
+import {useSingleFlightCallback} from '../hooks/useSingleFlightCallback'
+import {
+  getBrowserSharedDataSnapshot,
+  refreshBrowserSharedData,
+  useBrowserSharedData
+} from '../stores/browserSharedDataStore'
+import {formatProxyNodeLabel, formatProxyNodeTooltip} from '../utils/proxyDisplay'
 
 interface CoreDisplayInfo {
   coreId: string
@@ -1182,7 +1218,7 @@ export function CoreManagementPage() {
             />
             <p className="text-xs text-[var(--color-text-muted)] mt-1">该名称将同时作为数据存放的子文件夹名。</p>
           </FormItem>
-          <FormItem label="下载地址（仅通过 browser.lemon.vin）" required>
+          <FormItem label="下载地址" required>
             <Input
               value={downloadForm.url}
               placeholder="选择上方版本后自动填充"

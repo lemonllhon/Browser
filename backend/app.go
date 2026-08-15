@@ -1496,6 +1496,12 @@ func (a *App) BrowserCoreExtendedInfo() []BrowserCoreExtendedInfo {
 
 // BrowserCoreScan 重新扫描 chrome 目录，自动注册新内核
 func (a *App) BrowserCoreScan() []BrowserCore {
+	if a == nil || a.browserMgr == nil {
+		return nil
+	}
+	// 手动扫描必须和启动阶段使用同一套发现、注册逻辑；此前这里只
+	// 校验已有配置，没有把 TraceBrowser/chrome 下的新内核写入列表。
+	a.ensureDefaultCores()
 	a.autoDetectCores()
 	cores := a.browserMgr.ListCores()
 	a.emitBrowserCoresUpdated()
