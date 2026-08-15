@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from 'react'
-import { Download, Edit2, FolderOpen, RefreshCw, Settings, XCircle } from 'lucide-react'
+import { Edit2, FolderOpen, RefreshCw, Settings, XCircle } from 'lucide-react'
 import { Badge, Button, Card, ConfirmModal, FormItem, Input, Modal, Select, Table, Textarea, toast } from '../../../shared/components'
 import type { TableColumn } from '../../../shared/components/Table'
 import type { BrowserCore, BrowserCoreInput, BrowserCoreValidateResult, BrowserSettings, BrowserCoreExtended, BrowserProxy } from '../types'
@@ -22,7 +22,6 @@ interface CoreDisplayInfo {
   instanceCount: number
 }
 
-type CoreDownloadSource = 'official' | 'custom'
 type CoreRuntimePlatform = 'windows' | 'darwin' | 'linux' | 'unknown'
 type CoreRuntimeArchitecture = 'x64' | 'arm64' | 'unknown'
 type CoreAssetPackageKind = 'zip' | 'tar.xz' | 'appimage' | 'dmg' | 'unknown'
@@ -49,6 +48,7 @@ interface OfficialCoreAsset {
 
 type OfficialReleasePayload = {
   ok?: unknown
+  id?: unknown
   version?: unknown
   name?: unknown
   tagName?: unknown
@@ -56,17 +56,21 @@ type OfficialReleasePayload = {
   publishedAt?: unknown
 }
 
+type OfficialReleasesPayload = OfficialReleasePayload & {
+  releases?: unknown
+}
+
 type OfficialAssetPayload = {
   id?: unknown
   name?: unknown
   downloadUrl?: unknown
-  browser_download_url?: unknown
   size?: unknown
   updatedAt?: unknown
   updated_at?: unknown
 }
 
-const CHROMIUM_RELEASES_API = 'https://browser.lemon.vin/api/chromium/latest'
+const OFFICIAL_BROWSER_ORIGIN = 'https://browser.lemon.vin'
+const CHROMIUM_RELEASES_API = `${OFFICIAL_BROWSER_ORIGIN}/api/chromium/releases`
 const CHROMIUM_RELEASES_PAGE = 'https://browser.lemon.vin/#downloads'
 const CORE_DOWNLOAD_TERMINAL_PHASES = new Set(['done', 'error', 'cancelled'])
 const SUPPORTED_CORE_ASSET_PATTERN = /\.(zip|tar\.xz|txz|appimage|dmg)$/i
@@ -250,7 +254,7 @@ export function CoreManagementPage() {
 
   // 内核下载
   const [downloadModalOpen, setDownloadModalOpen] = useState(false)
-  const [downloadForm, setDownloadForm] = useState({ name: '', url: '', proxyMode: 'system', proxyId: '', source: 'official' as CoreDownloadSource, selectedAssetUrl: '' })
+  const [downloadForm, setDownloadForm] = useState({ name: '', url: '', proxyMode: 'system', proxyId: '', selectedAssetUrl: '' })
   const [runtimePlatform, setRuntimePlatform] = useState<CoreRuntimePlatform>(() => detectBrowserRuntimePlatform())
   const [runtimeArchitecture, setRuntimeArchitecture] = useState<CoreRuntimeArchitecture>(() => detectBrowserRuntimeArchitecture())
   const [downloadProgress, setDownloadProgress] = useState<CoreDownloadProgressInfo | null>(null)
@@ -438,10 +442,7 @@ export function CoreManagementPage() {
   useEffect(() => {
     setOfficialAssets([])
     setOfficialError('')
-    setDownloadForm(prev => {
-      if (prev.source !== 'official') return prev
-      return { ...prev, selectedAssetUrl: '', url: '', name: '' }
-    })
+    setDownloadForm(prev => ({ ...prev, selectedAssetUrl: '', url: '', name: '' }))
   }, [runtimePlatform, runtimeArchitecture])
 
   // 防抖验证路径
@@ -477,8 +478,12 @@ export function CoreManagementPage() {
       if (!response.ok) {
         throw new Error(`官网内核版本接口获取失败：HTTP ${response.status}`)
       }
-      const payload = await response.json() as OfficialReleasePayload
-      const releaseItems = payload && typeof payload === 'object' ? [payload] : []
+      const payload = await response.json() as OfficialReleasesPayload | null
+      const releaseItems = Array.isArray(payload?.releases)
+        ? payload.releases.filter((release): release is OfficialReleasePayload => !!release && typeof release === 'object')
+        : payload && typeof payload === 'object'
+          ? [payload]
+          : []
       const assets: (OfficialCoreAsset & { releaseIndex: number; assetIndex: number })[] = []
       releaseItems.forEach((release, releaseIndex) => {
         const releaseName = String(release.name || release.tagName || release.version || '未命名版本')
@@ -486,7 +491,7 @@ export function CoreManagementPage() {
         const assetItems = Array.isArray(release.assets) ? release.assets as OfficialAssetPayload[] : []
         assetItems.forEach((asset, assetIndex) => {
           const assetName = String(asset.name || '')
-          const url = String(asset.downloadUrl || asset.browser_download_url || '')
+          const url = String(asset.downloadUrl || '')
           if (!assetName || !url || SUPPORTED_CORE_ASSET_PATTERN.test(assetName) === false) return
           const packageKind = detectCoreAssetPackageKind(assetName)
           const platform = detectCoreAssetPlatform(assetName, packageKind)
@@ -522,7 +527,6 @@ export function CoreManagementPage() {
         return
       }
       setDownloadForm(prev => {
-        if (prev.source !== 'official') return prev
         if (visibleAssets.some(item => item.url === prev.selectedAssetUrl)) return prev
         const selected = visibleAssets[0]
         return {
@@ -541,10 +545,10 @@ export function CoreManagementPage() {
   }, [runtimeArchitecture, runtimePlatform])
 
   useEffect(() => {
-    if (downloadModalOpen && downloadForm.source === 'official' && officialAssets.length === 0 && !officialLoading && !officialError) {
+    if (downloadModalOpen && officialAssets.length === 0 && !officialLoading && !officialError) {
       void loadOfficialCoreAssets()
     }
-  }, [downloadModalOpen, downloadForm.source, officialAssets.length, officialLoading, officialError, loadOfficialCoreAssets])
+  }, [downloadModalOpen, officialAssets.length, officialLoading, officialError, loadOfficialCoreAssets])
 
   const handleSelectOfficialAsset = (assetUrl: string) => {
     const asset = officialAssets.find(item => item.url === assetUrl)
@@ -735,6 +739,15 @@ export function CoreManagementPage() {
     }
     const coreName = downloadForm.name.trim()
     const downloadUrl = downloadForm.url.trim()
+    try {
+      if (new URL(downloadUrl).origin !== OFFICIAL_BROWSER_ORIGIN) {
+        toast.error('内核只能通过 browser.lemon.vin 下载')
+        return
+      }
+    } catch {
+      toast.error('内核下载地址无效')
+      return
+    }
     if (cores.some(c => c.coreName.toLowerCase() === coreName.toLowerCase())) {
       toast.error('该内核名称已存在')
       return
@@ -1099,84 +1112,66 @@ export function CoreManagementPage() {
           </>
         }>
         <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-2">
-            <Button
-              variant={downloadForm.source === 'official' ? undefined : 'secondary'}
-              onClick={() => setDownloadForm(prev => ({ ...prev, source: 'official' }))}
-              disabled={downloadFormLocked}
-            >
-              <Download className="w-4 h-4" />
-              官网版本
-            </Button>
-            <Button
-              variant={downloadForm.source === 'custom' ? undefined : 'secondary'}
-              onClick={() => setDownloadForm(prev => ({ ...prev, source: 'custom' }))}
-              disabled={downloadFormLocked}
-            >
-              自定义地址
-            </Button>
-          </div>
-
-          {downloadForm.source === 'official' && (
-            <Card padding="sm">
-              <div className="flex items-center justify-between gap-3 mb-3">
-                <div>
-                  <p className="text-sm font-medium text-[var(--color-text-primary)]">官网 Chromium 内核</p>
-                  <p className="text-xs text-[var(--color-text-muted)] mt-0.5">自动筛选当前平台可用的内核包，选择后会自动回填名称和地址</p>
-                  <p className="text-xs text-[var(--color-text-muted)] mt-0.5">当前平台：{CORE_PLATFORM_LABELS[runtimePlatform]} · 架构：{CORE_ARCHITECTURE_LABELS[runtimeArchitecture]}</p>
-                </div>
-                <div className="flex gap-2 shrink-0">
-                  <Button size="sm" variant="ghost" onClick={loadOfficialCoreAssets} loading={officialLoading} disabled={downloadFormLocked}>
-                    {!officialLoading && <RefreshCw className="w-4 h-4" />}
-                    刷新
-                  </Button>
-                  <Button size="sm" variant="ghost" onClick={() => openExternalURL(CHROMIUM_RELEASES_PAGE)}>打开页面</Button>
-                </div>
+          <Card padding="sm">
+            <div className="flex items-center justify-between gap-3 mb-3">
+              <div>
+                <p className="text-sm font-medium text-[var(--color-text-primary)]">选择内核版本</p>
+                <p className="text-xs text-[var(--color-text-muted)] mt-0.5">选择版本后自动回填内核名称和下载地址</p>
+                <p className="text-xs text-[var(--color-text-muted)] mt-0.5">当前平台：{CORE_PLATFORM_LABELS[runtimePlatform]} · 架构：{CORE_ARCHITECTURE_LABELS[runtimeArchitecture]}</p>
               </div>
+              <div className="flex gap-2 shrink-0">
+                <Button size="sm" variant="ghost" onClick={loadOfficialCoreAssets} loading={officialLoading} disabled={downloadFormLocked}>
+                  {!officialLoading && <RefreshCw className="w-4 h-4" />}
+                  刷新
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => openExternalURL(CHROMIUM_RELEASES_PAGE)}>打开页面</Button>
+              </div>
+            </div>
 
-              {officialError ? (
-                <div className="rounded-md border border-[var(--color-error)]/35 bg-[var(--color-error-muted)] px-3 py-2 text-sm text-[var(--color-error)]">
-                  {officialError}
-                </div>
-              ) : officialLoading ? (
-                <div className="rounded-md border border-[var(--color-border-default)] px-3 py-6 text-center text-sm text-[var(--color-text-muted)]">正在获取版本...</div>
-              ) : (
-                <div className="space-y-2 max-h-64 overflow-auto pr-1">
-                  {officialAssets.map(asset => (
-                    <label
-                      key={`${asset.id}-${asset.url}`}
-                      className={`flex items-start gap-3 rounded-lg border p-3 cursor-pointer transition-colors ${
-                        downloadForm.selectedAssetUrl === asset.url
-                          ? 'border-[var(--color-accent)] bg-[var(--color-accent)]/5'
-                          : 'border-[var(--color-border-default)] hover:border-[var(--color-border-strong)]'
-                      }`}
-                    >
-                      <input
-                        type="radio"
-                        name="official-core-asset"
-                        className="mt-1 accent-[var(--color-accent)]"
-                        checked={downloadForm.selectedAssetUrl === asset.url}
-                        onChange={() => handleSelectOfficialAsset(asset.url)}
-                        disabled={downloadFormLocked}
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-3">
-                          <span className="text-sm font-medium text-[var(--color-text-primary)] truncate">{asset.assetName}</span>
-                          <span className="text-xs text-[var(--color-text-muted)] shrink-0">{asset.packageKind} · {formatAssetSize(asset.size)}</span>
-                        </div>
-                        <div className="mt-1 text-xs text-[var(--color-text-muted)] truncate">
+            {officialError ? (
+              <div className="rounded-md border border-[var(--color-error)]/35 bg-[var(--color-error-muted)] px-3 py-2 text-sm text-[var(--color-error)]">
+                {officialError}
+              </div>
+            ) : officialLoading ? (
+              <div className="rounded-md border border-[var(--color-border-default)] px-3 py-6 text-center text-sm text-[var(--color-text-muted)]">正在获取版本...</div>
+            ) : (
+              <div className="space-y-2 max-h-64 overflow-auto pr-1">
+                {officialAssets.map(asset => (
+                  <label
+                    key={`${asset.id}-${asset.url}`}
+                    className={`flex items-start gap-3 rounded-lg border p-3 cursor-pointer transition-colors ${
+                      downloadForm.selectedAssetUrl === asset.url
+                        ? 'border-[var(--color-accent)] bg-[var(--color-accent)]/5'
+                        : 'border-[var(--color-border-default)] hover:border-[var(--color-border-strong)]'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="official-core-asset"
+                      className="mt-1 accent-[var(--color-accent)]"
+                      checked={downloadForm.selectedAssetUrl === asset.url}
+                      onChange={() => handleSelectOfficialAsset(asset.url)}
+                      disabled={downloadFormLocked}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-sm font-medium text-[var(--color-text-primary)] truncate">
                           {asset.releaseName}{asset.tagName ? ` / ${asset.tagName}` : ''}
-                        </div>
+                        </span>
+                        <span className="text-xs text-[var(--color-text-muted)] shrink-0">{asset.packageKind} · {formatAssetSize(asset.size)}</span>
                       </div>
-                    </label>
-                  ))}
-                  {officialAssets.length === 0 && (
-                    <div className="rounded-md border border-[var(--color-border-default)] px-3 py-6 text-center text-sm text-[var(--color-text-muted)]">暂无可选版本</div>
-                  )}
-                </div>
-              )}
-            </Card>
-          )}
+                      <div className="mt-1 text-xs text-[var(--color-text-muted)] truncate">
+                        {asset.assetName}
+                      </div>
+                    </div>
+                  </label>
+                ))}
+                {officialAssets.length === 0 && (
+                  <div className="rounded-md border border-[var(--color-border-default)] px-3 py-6 text-center text-sm text-[var(--color-text-muted)]">暂无可选版本</div>
+                )}
+              </div>
+            )}
+          </Card>
 
           <FormItem label="内核名称" required>
             <Input
@@ -1187,16 +1182,14 @@ export function CoreManagementPage() {
             />
             <p className="text-xs text-[var(--color-text-muted)] mt-1">该名称将同时作为数据存放的子文件夹名。</p>
           </FormItem>
-          <FormItem label={downloadForm.source === 'official' ? '下载地址（已从官网版本选择回填，也可手动微调）' : '下载地址（支持 ZIP / tar.xz / AppImage / DMG）'} required>
+          <FormItem label="下载地址（仅通过 browser.lemon.vin）" required>
             <Input
               value={downloadForm.url}
-              onChange={e => setDownloadForm(prev => ({ ...prev, url: e.target.value }))}
-              placeholder="https://browser.lemon.vin/download/... 或 .zip / .tar.xz / .AppImage / .dmg"
+              placeholder="选择上方版本后自动填充"
+              readOnly
               disabled={downloadFormLocked}
             />
-            {downloadForm.source === 'custom' && (
-              <p className="text-xs text-[var(--color-text-muted)] mt-1">可填写你自己构建、内部镜像或其他来源的内核包下载地址，支持 ZIP / tar.xz / AppImage / DMG。</p>
-            )}
+            <p className="text-xs text-[var(--color-text-muted)] mt-1">下载地址由 browser.lemon.vin 提供，不能改为其他来源。</p>
           </FormItem>
 
           <FormItem label="下载代理设置">
