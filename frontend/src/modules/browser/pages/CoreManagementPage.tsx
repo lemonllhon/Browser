@@ -124,6 +124,11 @@ const CORE_ARCHITECTURE_LABELS: Record<CoreRuntimeArchitecture, string> = {
   unknown: '当前架构',
 }
 
+const getCoreArchitectureLabel = (platform: CoreRuntimePlatform, architecture: CoreRuntimeArchitecture) => {
+  if (platform === 'darwin' && architecture === 'x64') return 'x86_64'
+  return CORE_ARCHITECTURE_LABELS[architecture]
+}
+
 const normalizeCoreRuntimePlatform = (value: string): CoreRuntimePlatform => {
   const text = String(value || '').trim().toLowerCase()
   if (text === 'darwin' || text === 'mac' || text === 'macos' || text === 'osx') return 'darwin'
@@ -559,7 +564,7 @@ export function CoreManagementPage() {
       const visibleAssets: OfficialCoreAsset[] = assets.map(({ releaseIndex: _releaseIndex, assetIndex: _assetIndex, ...asset }) => asset)
       setOfficialAssets(visibleAssets)
       if (visibleAssets.length === 0) {
-        setOfficialError(`官网未找到适用于 ${CORE_PLATFORM_LABELS[runtimePlatform]} / ${CORE_ARCHITECTURE_LABELS[runtimeArchitecture]} 的内核包`)
+        setOfficialError(`官网未找到适用于 ${CORE_PLATFORM_LABELS[runtimePlatform]} / ${getCoreArchitectureLabel(runtimePlatform, runtimeArchitecture)} 的内核包`)
         return
       }
       setDownloadForm(prev => {
@@ -1153,7 +1158,7 @@ export function CoreManagementPage() {
               <div>
                 <p className="text-sm font-medium text-[var(--color-text-primary)]">选择内核版本</p>
                 <p className="text-xs text-[var(--color-text-muted)] mt-0.5">选择版本后自动回填内核名称和下载地址</p>
-                <p className="text-xs text-[var(--color-text-muted)] mt-0.5">当前平台：{CORE_PLATFORM_LABELS[runtimePlatform]} · 架构：{CORE_ARCHITECTURE_LABELS[runtimeArchitecture]}</p>
+                <p className="text-xs text-[var(--color-text-muted)] mt-0.5">当前平台：{CORE_PLATFORM_LABELS[runtimePlatform]} · 架构：{getCoreArchitectureLabel(runtimePlatform, runtimeArchitecture)}</p>
               </div>
               <div className="flex gap-2 shrink-0">
                 <Button size="sm" variant="ghost" onClick={loadOfficialCoreAssets} loading={officialLoading} disabled={downloadFormLocked}>
