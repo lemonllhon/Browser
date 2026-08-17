@@ -2,6 +2,7 @@ package backend
 
 import (
 	"ant-chrome/backend/internal/logger"
+	"ant-chrome/backend/internal/platform"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -872,7 +873,7 @@ func currentUpdatePlatform() string {
 }
 
 func currentUpdateArch() string {
-	return normalizeUpdateArch(goruntime.GOARCH)
+	return normalizeUpdateArch(platform.NativeArchitecture())
 }
 
 func normalizeUpdatePlatform(platform string) string {

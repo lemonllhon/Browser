@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"ant-chrome/backend/internal/platform"
 	goruntime "runtime"
 	"time"
 )
@@ -43,7 +44,7 @@ func (a *App) GetPerformanceSnapshot() AppPerformanceSnapshot {
 		TimestampMS:    time.Now().UnixMilli(),
 		AppVersion:     appVersion,
 		Platform:       goruntime.GOOS,
-		Arch:           goruntime.GOARCH,
+		Arch:           platform.NativeArchitecture(),
 		MemAllocMB:     bytesToMB(mem.Alloc),
 		MemSysMB:       bytesToMB(mem.Sys),
 		MemHeapInuseMB: bytesToMB(mem.HeapInuse),

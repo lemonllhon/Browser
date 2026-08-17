@@ -154,7 +154,7 @@ const detectBrowserRuntimeArchitecture = (): CoreRuntimeArchitecture => {
   if (/(arm64|aarch64|armv8|windows arm)/i.test(value)) return 'arm64'
   if (/(amd64|x86_64|win64|x64)/i.test(value)) return 'x64'
   // Windows 桌面版本目前只发布 x64/ARM64 构建；未暴露架构时按常见 x64
-  // 处理，桌面运行时返回的 GOARCH 会在初始化时覆盖此推断。
+  // 处理，桌面运行时返回的原生主机架构会在初始化时覆盖此推断。
   if (normalizeCoreRuntimePlatform(window.navigator?.platform || '') === 'windows') return 'x64'
   return 'unknown'
 }

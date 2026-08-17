@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"ant-chrome/backend/internal/platform"
 	"ant-chrome/backend/internal/transport/protoipc"
 	"context"
 	"encoding/json"
@@ -245,7 +246,7 @@ func (a *App) handleProtoAppEnvironmentGet(ctx context.Context, request protoipc
 	return protoipc.EncodeAppEnvironmentInfo(protoipc.AppEnvironmentInfo{
 		BuildType: "desktop",
 		Platform:  goruntime.GOOS,
-		Arch:      goruntime.GOARCH,
+		Arch:      platform.NativeArchitecture(),
 	}), nil
 }
 
