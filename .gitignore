@@ -84,6 +84,7 @@ docs/*
 !docs/fingerprint-browser-instance-parameters.md
 !docs/proxy-chain-probe-plan.md
 !docs/trace-browser-feature-overview.md
+!docs/proxy-engine-library-migration-plan.md
 DEPLOYMENT_GUIDE.md
 plan.md
 pic/
