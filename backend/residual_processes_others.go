@@ -40,7 +40,6 @@ func killResidualRuntimeProcesses(appRoot string) error {
 			}
 			args := strings.Join(fields[1:], " ")
 			argsLower := strings.ToLower(args)
-			name := strings.ToLower(filepath.Base(fields[1]))
 			bundled := strings.Contains(argsLower, rootLower+"/chrome/")
 			if !bundled {
 				continue
