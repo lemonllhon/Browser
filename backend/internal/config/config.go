@@ -134,12 +134,9 @@ type BrowserConfig struct {
 	ProxyRoutes            []BrowserProxyRoute         `yaml:"proxy_routes,omitempty"`
 	Profiles               []BrowserProfileConfig      `yaml:"profiles,omitempty"`
 	// 废弃字段，保留用于迁移
-	ChromeBinaryPath     string               `yaml:"chrome_binary_path,omitempty"`
-	ClashBinaryPath      string               `yaml:"clash_binary_path,omitempty"`
-	XrayBinaryPath       string               `yaml:"xray_binary_path,omitempty"`
-	SingBoxBinaryPath    string               `yaml:"singbox_binary_path,omitempty"`
-	CoreRoot             string               `yaml:"core_root,omitempty"`
-	DefaultCoreId        string               `yaml:"default_core_id,omitempty"`
+	ChromeBinaryPath  string               `yaml:"chrome_binary_path,omitempty"`
+	CoreRoot          string               `yaml:"core_root,omitempty"`
+	DefaultCoreId     string               `yaml:"default_core_id,omitempty"`
 	DefaultConnectorType string               `yaml:"default_connector_type,omitempty"`
 	Environments         []BrowserEnvironment `yaml:"environments,omitempty"`
 }

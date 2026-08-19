@@ -2,11 +2,7 @@ package proxy
 
 import (
 	"ant-chrome/backend/internal/config"
-	"os"
-	"path/filepath"
-	"strings"
 	"testing"
-	"time"
 )
 
 func TestBuildClashBridgeConfigSingleTrojanNode(t *testing.T) {
@@ -210,73 +206,5 @@ func TestRequiresClashBridgeResolvesProxyID(t *testing.T) {
 	}
 	if !RequiresClashBridge("", proxies, "p1") {
 		t.Fatalf("expected proxyId-backed Clash YAML to require mihomo bridge")
-	}
-}
-
-func TestMihomoVersionTextDetection(t *testing.T) {
-	if !isMihomoVersionText("Mihomo Meta v1.19.27 windows amd64") {
-		t.Fatalf("expected Mihomo version text to be accepted")
-	}
-	if !isMihomoVersionText("Clash.Meta v1.18.0 linux amd64") {
-		t.Fatalf("expected Clash.Meta version text to be accepted")
-	}
-	if isMihomoVersionText("Clash v1.18.0 windows amd64") {
-		t.Fatalf("plain Clash must not be accepted as mihomo-compatible")
-	}
-}
-
-func TestMihomoBridgeStartsWithoutDownloadingPerNodeGeoIP(t *testing.T) {
-	binaryPath := strings.TrimSpace(os.Getenv("TRACE_TEST_MIHOMO_BINARY"))
-	if binaryPath == "" {
-		t.Skip("set TRACE_TEST_MIHOMO_BINARY to run the Mihomo integration test")
-	}
-	if _, err := os.Stat(binaryPath); err != nil {
-		t.Fatalf("Mihomo test binary is unavailable: %v", err)
-	}
-
-	root := t.TempDir()
-	cfg := &config.Config{Browser: config.BrowserConfig{
-		UserDataRoot:    root,
-		ClashBinaryPath: binaryPath,
-	}}
-	manager := NewClashBridgeManager(cfg, root)
-	defer manager.StopAll()
-
-	proxies := []config.BrowserProxy{{
-		ProxyId: "mihomo-no-geodata",
-		ProxyConfig: `type: socks5
-name: local-unreachable
-server: 127.0.0.1
-port: 9
-`,
-		DnsServers: `dns:
-  enable: true
-  nameserver:
-    - 1.1.1.1
-  fallback:
-    - https://dns.google/dns-query
-  fallback-filter:
-    geoip: true
-    geoip-code: CN
-`,
-	}}
-	startedAt := time.Now()
-	socksURL, err := manager.EnsureBridge("", proxies, proxies[0].ProxyId)
-	if err != nil {
-		t.Fatalf("sanitized Mihomo bridge did not start: %v", err)
-	}
-	if !strings.HasPrefix(socksURL, "socks5://127.0.0.1:") {
-		t.Fatalf("unexpected Mihomo bridge URL: %s", socksURL)
-	}
-	if elapsed := time.Since(startedAt); elapsed >= 10*time.Second {
-		t.Fatalf("Mihomo bridge still reached the old startup timeout: %s", elapsed)
-	}
-
-	geoIPFiles, err := filepath.Glob(filepath.Join(root, "_mihomo", "*", "geoip.metadb"))
-	if err != nil {
-		t.Fatalf("inspect Mihomo geodata files: %v", err)
-	}
-	if len(geoIPFiles) != 0 {
-		t.Fatalf("bridge unexpectedly created per-node GeoIP files: %v", geoIPFiles)
 	}
 }

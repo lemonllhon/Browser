@@ -1,23 +1,5 @@
 package proxy
 
-import (
-	"os/exec"
-	"time"
-)
-
-// XrayBridge Xray 桥接进程
-type XrayBridge struct {
-	NodeKey    string
-	Port       int
-	Cmd        *exec.Cmd
-	Pid        int
-	Running    bool
-	LastError  string
-	RefCount   int
-	LastUsedAt time.Time
-	Stopping   bool
-}
-
 // ProxyResult 代理解析结果
 type ProxyResult struct {
 	StandardProxy string                 // 标准代理 URL (http/socks5)

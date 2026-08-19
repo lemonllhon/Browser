@@ -464,6 +464,7 @@ func (a *App) launchOfficialDownloadedInstallerUpdate(installerPath string) erro
 			if err := a.saveCurrentWindowState(ctx); err != nil {
 				logger.New("App").Warn("保存窗口尺寸失败", logger.F("error", err.Error()))
 			}
+			a.appRuntime().CloseWindowAndWait(ctx)
 			a.appRuntime().Quit(ctx)
 		}
 	}(a.ctx)

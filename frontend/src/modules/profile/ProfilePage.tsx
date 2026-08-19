@@ -27,6 +27,7 @@ import {
 import { FormEvent, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Badge, Button, Card, Input, Modal, Progress, toast } from '../../shared/components'
+import { openExternalURL } from '../../shared/backend/runtime'
 import { createDefaultProfilePageData, loadProfilePageData } from './api'
 import {
   SYNC_AUTH_CHANGED_EVENT,
@@ -190,7 +191,7 @@ export function ProfilePage() {
   }
 
   const openExternal = (url: string) => {
-    window.open(url, '_blank', 'noopener,noreferrer')
+    void openExternalURL(url)
   }
 
   const handleSyncLogin = async (event: FormEvent<HTMLFormElement>) => {
@@ -757,12 +758,17 @@ export function ProfilePage() {
             return <div key={channel.name}>{content}</div>
           }
 
+          const channelHref = channel.href
           return (
             <a
               key={channel.name}
-              href={channel.href}
+              href={channelHref}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={(event) => {
+                event.preventDefault()
+                openExternal(channelHref)
+              }}
               className="block h-full"
             >
               {content}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from '../../../shared/components'
-import { browserProxyBatchCheckIPHealth, browserProxyBatchTestSpeed, browserProxyCheckIPHealth, browserProxyTestSpeed, onBrowserProxyIPHealthResult, onBrowserProxySpeedResult } from '../api'
+import { browserProxyBatchCheckIPHealth, browserProxyBatchTestSpeed, browserProxyCheckIPHealth, browserProxyGetManualIPHealthResult, browserProxyTestSpeed, onBrowserProxyIPHealthResult, onBrowserProxySpeedResult } from '../api'
 import type { ProxyLatencyProbeResult } from '../api'
 import type { ProxyIPHealthResult } from '../types'
 import { readIPHealthCache, readLatencyCache, toLatencyValue, writeIPHealthCache, writeLatencyCache } from '../utils/proxyProbeCache'
@@ -62,30 +62,51 @@ export function useProxyProbeState() {
   const manualHealthRunIDsRef = useRef<Map<string, string>>(new Map())
   const manualHealthWatchdogsRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
 
-  const clearManualHealthWatchdog = (proxyId: string) => {
+const clearManualHealthWatchdog = (proxyId: string) => {
     const timer = manualHealthWatchdogsRef.current.get(proxyId)
     if (timer !== undefined) clearTimeout(timer)
     manualHealthWatchdogsRef.current.delete(proxyId)
+  }
+
+  const finishManualHealthProbe = (proxyId: string, runID: string) => {
+    if (manualHealthRunIDsRef.current.get(proxyId) !== runID) return false
+    manualHealthRunIDsRef.current.delete(proxyId)
+    manualHealthIdsRef.current.delete(proxyId)
+    manualHealthWatchdogsRef.current.delete(proxyId)
+    setIPHealthProgressMap(prev => {
+      const next = { ...prev }
+      delete next[proxyId]
+      return next
+    })
+    setCheckingIPHealthIds(prev => {
+      const next = new Set(prev)
+      next.delete(proxyId)
+      return next
+    })
+    return true
   }
 
   const armManualHealthWatchdog = (proxyId: string, runID: string, proxyName: string) => {
     clearManualHealthWatchdog(proxyId)
     manualHealthWatchdogsRef.current.set(proxyId, setTimeout(() => {
       if (manualHealthRunIDsRef.current.get(proxyId) !== runID) return
-      manualHealthRunIDsRef.current.delete(proxyId)
-      manualHealthIdsRef.current.delete(proxyId)
-      manualHealthWatchdogsRef.current.delete(proxyId)
-      setIPHealthProgressMap(prev => {
-        const next = { ...prev }
-        delete next[proxyId]
-        return next
-      })
-      setCheckingIPHealthIds(prev => {
-        const next = new Set(prev)
-        next.delete(proxyId)
-        return next
-      })
-      toast.error(`${proxyName} 获取出口 IP 超时，请重试`)
+      void (async () => {
+        let result: ProxyIPHealthResult | null = null
+        try {
+          const found = await browserProxyGetManualIPHealthResult(proxyId, runID)
+          if (found && found.status !== 'queued' && found.status !== 'progress') result = found
+        } catch {
+          // 查询失败按真实超时处理
+        }
+        if (!finishManualHealthProbe(proxyId, runID)) return
+        if (result) {
+          setIPHealthMap(prev => ({ ...prev, [proxyId]: mergeIPHealthResult(prev[proxyId], result) }))
+          setCurrentIPHealthDetail(current => current?.proxyId === proxyId ? mergeIPHealthResult(current, result) : current)
+          if (!result.ok) toast.error(result.error || `${proxyName} IP 健康检测失败`)
+          return
+        }
+        toast.error(`${proxyName} 获取出口 IP 超时，请重试`)
+      })()
     }, SINGLE_IP_HEALTH_WATCHDOG_MS))
   }
 
@@ -292,7 +313,10 @@ export function useProxyProbeState() {
       toast.info('直连模式无需检测')
       return
     }
-    if (checkingIPHealthIds.has(record.proxyId)) return
+    if (checkingIPHealthIds.has(record.proxyId)) {
+      toast.info(`${record.proxyName} 正在检测中，请稍候`)
+      return
+    }
 
     setCheckingIPHealthIds(prev => new Set(prev).add(record.proxyId))
     setIPHealthProgressMap(prev => ({ ...prev, [record.proxyId]: 'queued' }))

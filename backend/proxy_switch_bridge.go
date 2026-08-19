@@ -18,7 +18,6 @@ import (
 
 	"ant-chrome/backend/internal/config"
 	"ant-chrome/backend/internal/logger"
-	"ant-chrome/backend/internal/proxy"
 	xproxy "golang.org/x/net/proxy"
 )
 
@@ -685,7 +684,6 @@ func (b *switchingProxyBridge) roundTripHTTP(r *http.Request) (*http.Response, f
 }
 
 func (b *switchingProxyBridge) effectiveProxyURL() (string, uint64, func(), error) {
-	noopRelease := func() {}
 	b.mu.RLock()
 	current := b.current
 	hasCurrent := b.hasCurrent
@@ -701,63 +699,11 @@ func (b *switchingProxyBridge) effectiveProxyURL() (string, uint64, func(), erro
 		b.mu.RUnlock()
 	}
 	proxies := b.app.getLatestProxies()
-	src := strings.TrimSpace(current.ProxyConfig)
-	if supported, errorMsg := proxy.ValidateProxyConfig(src, proxies, current.ProxyId); !supported {
-		return "", generation, nil, fmt.Errorf("%s", errorMsg)
-	}
-	if strings.EqualFold(src, "direct://") {
-		return "", generation, noopRelease, nil
-	}
-	if proxy.RequiresClashBridge(src, proxies, current.ProxyId) {
-		if b.app.clashBridgeMgr == nil {
-			return "", generation, nil, fmt.Errorf("mihomo 管理器未初始化")
-		}
-		socksURL, bridgeKey, err := b.app.clashBridgeMgr.AcquireBridge(src, proxies, current.ProxyId)
-		if err != nil {
-			return "", generation, nil, err
-		}
-		return socksURL, generation, func() {
-			if bridgeKey != "" {
-				b.app.clashBridgeMgr.ReleaseBridge(bridgeKey)
-			}
-		}, nil
-	}
-	if proxy.IsSingBoxProtocol(src) {
-		if b.app.singboxMgr == nil {
-			return "", generation, nil, fmt.Errorf("sing-box 管理器未初始化")
-		}
-		socksURL, bridgeKey, err := b.app.singboxMgr.AcquireBridge(src, proxies, current.ProxyId)
-		if err != nil {
-			return "", generation, nil, err
-		}
-		return socksURL, generation, func() {
-			if bridgeKey != "" {
-				b.app.singboxMgr.ReleaseBridge(bridgeKey)
-			}
-		}, nil
-	}
-	if proxy.RequiresBridge(src, proxies, current.ProxyId) {
-		if b.app.xrayMgr == nil {
-			return "", generation, nil, fmt.Errorf("xray 管理器未初始化")
-		}
-		socksURL, bridgeKey, err := b.app.xrayMgr.AcquireBridge(src, proxies, current.ProxyId)
-		if err != nil {
-			return "", generation, nil, err
-		}
-		return socksURL, generation, func() {
-			if bridgeKey != "" {
-				b.app.xrayMgr.ReleaseBridge(bridgeKey)
-			}
-		}, nil
-	}
-	standard, _, err := proxy.ParseProxyNode(src)
+	upstream, release, err := b.app.resolveProxyUpstreamWithProxies(current, proxies)
 	if err != nil {
 		return "", generation, nil, err
 	}
-	if standard == "" {
-		return "", generation, nil, fmt.Errorf("代理节点无法转换为标准中转地址")
-	}
-	return standard, generation, noopRelease, nil
+	return upstream, generation, release, nil
 }
 
 func (b *switchingProxyBridge) canFailoverOnRequestError() bool {

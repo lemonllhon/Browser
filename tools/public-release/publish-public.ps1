@@ -52,7 +52,6 @@ param(
     [switch]$PublishTag,
     [switch]$SkipTag,
     [switch]$AllowDirtyWorkingTree,
-    [switch]$SkipRuntimeCheck,
     [switch]$DryRun,
     [switch]$KeepTempDir,
     [switch]$NonInteractive,
@@ -798,29 +797,6 @@ try {
 
     Write-Step "Applying sanitized public config"
     Apply-PublicConfigTemplate -SnapshotDir $snapshotDir
-
-    if (-not $SkipRuntimeCheck) {
-        Write-Step "Checking required runtime files in snapshot"
-        $manifestPath = Join-Path $snapshotDir "publish/runtime-manifest.json"
-        $sourcesPath = Join-Path $snapshotDir "publish/runtime-sources.json"
-        foreach ($requiredMetadata in @($manifestPath, $sourcesPath)) {
-            if (-not (Test-Path -LiteralPath $requiredMetadata -PathType Leaf)) {
-                throw "Required runtime metadata missing in source snapshot: $requiredMetadata. Add it before publishing, or use -SkipRuntimeCheck."
-            }
-        }
-
-        $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
-        $requiredFiles = @($manifest.files | ForEach-Object { [string]$_.path } | Where-Object { (Get-TrimmedText $_) -ne "" } | Sort-Object -Unique)
-        if ($requiredFiles.Count -eq 0) {
-            throw "No runtime file entries found in publish/runtime-manifest.json. Add entries before publishing, or use -SkipRuntimeCheck."
-        }
-        foreach ($file in $requiredFiles) {
-            $path = Join-Path $snapshotDir ($file.Replace("/", [string][System.IO.Path]::DirectorySeparatorChar))
-            if (-not (Test-Path -LiteralPath $path)) {
-                throw "Required runtime file missing in source snapshot: $file. Add it before publishing, or use -SkipRuntimeCheck."
-            }
-        }
-    }
 
     Write-Step "Preparing temporary publish repository"
     Push-Location $workRepoDir

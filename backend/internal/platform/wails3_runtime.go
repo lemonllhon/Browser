@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"sync"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -53,6 +54,25 @@ func (r *Wails3Runtime) Quit(ctx context.Context) {
 		return
 	}
 	r.app.Quit()
+}
+
+// CloseWindowAndWait closes the main window and waits until it is destroyed.
+// See the Runtime interface comment for why this is required before Quit.
+func (r *Wails3Runtime) CloseWindowAndWait(ctx context.Context) {
+	window := r.currentWindow()
+	if window == nil {
+		return
+	}
+	window.Close()
+	const closeWaitTimeout = 3 * time.Second
+	deadline := time.Now().Add(closeWaitTimeout)
+	for time.Now().Before(deadline) {
+		if !window.IsVisible() {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	log.Println("[Wails3] 主窗口关闭等待超时，继续退出流程")
 }
 
 func (r *Wails3Runtime) OpenExternalURL(ctx context.Context, url string) {

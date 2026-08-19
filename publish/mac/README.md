@@ -9,7 +9,7 @@ The goal is to turn the current codebase into a macOS build that can:
 - build on a native macOS machine
 - launch from `/Applications`
 - keep user-writable state outside the `.app` bundle
-- bundle required proxy runtime binaries
+- embed proxy kernels (xray / sing-box / mihomo) in the main process instead of bundling external binaries
 - avoid breaking existing Windows and Linux packaging flows
 
 ## Current Entry Command
@@ -56,9 +56,7 @@ The repository already has:
 - partial Darwin runtime compatibility in backend code
 - `publish/mac/publish-mac.sh` packaging for native arm64 and Intel amd64 builds
 - initial `publish/config.init.mac.yaml` template
-- committed Darwin runtime binaries under `bin/darwin-amd64/` and `bin/darwin-arm64/`
-- Darwin runtime entries in `publish/runtime-manifest.json`
-- Darwin runtime source lock entries in `publish/runtime-sources.json`
+- proxy kernels (xray / sing-box / mihomo) embedded in the main process — no external runtime binaries (stage 7 of the proxy-engine library migration removed the process-mode code and the runtime tooling)
 
 The repository does not yet have:
 
@@ -73,15 +71,12 @@ The repository now includes the first macOS writable-state implementation for ap
 
 ## Current Implementation Note
 
-The current initial macOS packaging scaffold intentionally places helper binaries and seed files under:
+The current initial macOS packaging scaffold intentionally places seed files under:
 
-- `Trace Browser.app/Contents/MacOS/bin/darwin-arm64`
-- `Trace Browser.app/Contents/MacOS/bin/darwin-amd64`
-- `Trace Browser.app/Contents/MacOS/bin`
 - `Trace Browser.app/Contents/MacOS/config.yaml`
 - `Trace Browser.app/Contents/MacOS/chrome/README.md`
 
-This is not the prettiest final bundle layout, but it matches the current runtime path resolution and avoids a larger refactor in Phase 1. The flat `bin/` copy is kept as a compatibility fallback, while the platform-specific directory is the primary runtime lookup path.
+Since stage 7 of the proxy-engine library migration the proxy kernels (xray / sing-box / mihomo) run embedded in the main process, so no `bin/` helper binaries are bundled inside the `.app` anymore. The process-mode diagnostics tooling (`tools/runtime/*`, `publish/runtime-*.json`) has been deleted.
 
 After the first internal build is stable, the bundle layout can be reviewed and moved toward `Contents/Resources` if needed.
 
@@ -91,7 +86,7 @@ macOS is not difficult because of Wails alone. The real complexity comes from fo
 
 1. Installed `.app` bundles under `/Applications` should be treated as read-only.
 2. User data must not be written inside the `.app` bundle.
-3. External helper binaries such as `xray`, `sing-box` and `mihomo` must exist for Darwin and must be bundled correctly.
+3. Proxy kernels are embedded in the main process; no external `xray` / `sing-box` / `mihomo` binaries need to be bundled (stage 7 of the proxy-engine library migration).
 4. Public distribution usually requires code signing and notarization, otherwise Gatekeeper may block launch.
 
 ## Recommended Scope
@@ -130,9 +125,6 @@ Why:
 Recommended structure inside the built app:
 
 - `Trace Browser.app/Contents/MacOS/trace-browser`
-- `Trace Browser.app/Contents/Resources/bin/xray`
-- `Trace Browser.app/Contents/Resources/bin/sing-box`
-- `Trace Browser.app/Contents/Resources/bin/mihomo`
 - optional placeholder `chrome/README.md` if you want to keep behavior aligned with Linux
 
 ### User-Writable State
@@ -150,7 +142,7 @@ Recommended contents under the state root:
 
 Rule:
 
-- runtime binaries stay in the app bundle
+- proxy kernels run embedded in the main process (no external binaries)
 - config, database, browser cores, logs, and profile data stay in the user state root
 
 ## Code Changes Required
@@ -170,33 +162,9 @@ Expected result:
 
 - app launch from `/Applications` does not try to write config/data into the bundle
 
-### 2. Add Darwin Runtime Binaries
+### 2. Darwin Runtime Binaries (no longer needed)
 
-Current runtime manifest has Windows and Linux only:
-
-- `publish/runtime-manifest.json`
-
-Required additions:
-
-- `bin/darwin-arm64/xray`
-- `bin/darwin-arm64/sing-box`
-- `bin/darwin-arm64/mihomo`
-- optional `bin/darwin-amd64/xray`
-- optional `bin/darwin-amd64/sing-box`
-- optional `bin/darwin-amd64/mihomo`
-- manifest hash entries for the new targets
-
-Status:
-
-- implemented for both `darwin-arm64` and `darwin-amd64`
-- files are committed into the repository
-- runtime manifest verification now works for both Darwin targets
-
-Related scripts to extend:
-
-- `tools/runtime/sync-runtime.py`
-- `tools/runtime/update-runtime-manifest.py`
-- `tools/runtime/verify-runtime.sh`
+Proxy kernels are embedded in the main process since stage 7 of the migration; the former runtime manifest tooling (`tools/runtime/*`, `publish/runtime-manifest.json`, `publish/runtime-sources.json`) and `bin/<platform>/` binaries were removed. Nothing needs to be added for proxy runtimes on macOS.
 
 ### 3. Add macOS Publish Script
 
@@ -222,7 +190,7 @@ Current scaffold status:
 - requires a native macOS host
 - intentionally does not attempt notarization yet
 
-### 4. Add macOS Runtime Placement Logic
+### 4. macOS Runtime Placement Logic
 
 The app currently resolves most paths through shared runtime helpers, which is good.
 
@@ -232,14 +200,12 @@ Files likely involved:
 - `backend/app_paths.go`
 - `backend/app_utils.go`
 - `backend/internal/browser/types.go`
-- `backend/internal/proxy/xray.go`
-- `backend/internal/proxy/singbox.go`
 - `main.go`
 
 Goal:
 
 - all writable files go to the user state root
-- helper binaries continue to resolve from the app bundle
+- proxy kernels run embedded in the main process; no helper binaries to resolve
 
 ### 5. Signing and Notarization
 
@@ -264,13 +230,12 @@ Typical flow:
 
 1. Deliver `darwin/arm64` internal test build only.
 2. Add macOS detached state root.
-3. Add Darwin runtime binaries and manifest support.
-4. Add `publish/mac/publish-mac.sh`.
-5. Verify launch from `/Applications`.
-6. Verify browser core placement under user state root.
-7. Verify proxy runtime launch on macOS.
-8. Add signing and notarization only after the unsigned build is stable.
-9. Decide whether `darwin/amd64` is worth supporting.
+3. Add `publish/mac/publish-mac.sh`.
+4. Verify launch from `/Applications`.
+5. Verify browser core placement under user state root.
+6. Verify embedded proxy runtime on macOS.
+7. Add signing and notarization only after the unsigned build is stable.
+8. Decide whether `darwin/amd64` is worth supporting.
 
 ## Validation Checklist
 
@@ -281,7 +246,6 @@ The macOS work should not be considered complete until all items below are verif
 - build completes on native macOS
 - output `.app` exists
 - output `.dmg` exists
-- bundled helper binaries are executable
 
 ### First Launch
 
@@ -299,9 +263,8 @@ The macOS work should not be considered complete until all items below are verif
 
 ### Proxy Runtime
 
-- `xray` can be launched from the app bundle
-- `sing-box` can be launched from the app bundle
-- work directories are created under the user state root
+- embedded xray / sing-box / mihomo proxies work (bridge starts, node traffic flows)
+- no external proxy core processes appear in the process list
 
 ### Exit Behavior
 
@@ -323,7 +286,6 @@ Difficulty: medium
 
 Main blockers:
 
-- mac runtime binaries
 - detached writable state
 - mac packaging script
 
@@ -347,7 +309,7 @@ The safest first milestone is:
 - unsigned `.app`
 - DMG artifact for internal testing
 - detached writable state under `~/Library/Application Support/ant-browser`
-- bundled `xray` and `sing-box`
+- embedded proxy kernels (no bundled runtimes)
 
 Do not start with:
 
@@ -372,11 +334,6 @@ Likely updated files:
 - `backend/runtime_paths.go`
 - `backend/app.go`
 - `main.go`
-- `publish/runtime-manifest.json`
-- `publish/runtime-sources.json`
-- `tools/runtime/sync-runtime.py`
-- `tools/runtime/update-runtime-manifest.py`
-- `tools/runtime/verify-runtime.sh`
 
 ## Decision Record
 

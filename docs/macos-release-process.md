@@ -7,9 +7,6 @@
 - `.github/workflows/publish-macos.yml`
 - `publish/mac/publish-mac.sh`
 - `publish/config.init.mac.yaml`
-- `publish/runtime-manifest.json`
-- `bin/darwin-arm64/*`
-- `bin/darwin-amd64/*`
 
 ## 当前状态
 
@@ -34,14 +31,8 @@ GitHub Actions artifact 名称格式：
 
 - `Trace Browser.app/Contents/MacOS/trace-browser`
 - `Trace Browser.app/Contents/MacOS/config.yaml`
-- `Trace Browser.app/Contents/MacOS/bin/darwin-<arch>/xray`
-- `Trace Browser.app/Contents/MacOS/bin/darwin-<arch>/sing-box`
-- `Trace Browser.app/Contents/MacOS/bin/darwin-<arch>/mihomo`
-- `Trace Browser.app/Contents/MacOS/bin/xray`
-- `Trace Browser.app/Contents/MacOS/bin/sing-box`
-- `Trace Browser.app/Contents/MacOS/bin/mihomo`
 
-其中平铺的 `Contents/MacOS/bin/*` 是兼容兜底，平台目录 `Contents/MacOS/bin/darwin-<arch>/*` 是主要运行时查找位置。
+代理内核（xray / sing-box / mihomo）自阶段 7 起内嵌在主进程，`.app` 不再携带任何 `bin/` 运行时二进制。
 
 ## 发布前检查
 
@@ -58,12 +49,7 @@ git log --oneline -5 --decorate
 git add .github/workflows/publish-macos.yml publish/mac/publish-mac.sh docs/macos-release-process.md
 ```
 
-检查 Darwin runtime 是否存在并且 hash 正确：
-
-```powershell
-bash tools/runtime/verify-runtime.sh darwin-arm64
-bash tools/runtime/verify-runtime.sh darwin-amd64
-```
+代理内核已内嵌主进程，不再有独立的 Darwin runtime 校验步骤（`tools/runtime/verify-runtime.sh` 已随阶段 7 删除）。
 
 检查 shell 脚本语法：
 
@@ -285,30 +271,7 @@ build/bin/trace-browser
 
 ### Darwin runtime missing
 
-现象：
-
-```text
-runtime file missing for darwin-arm64
-runtime manifest has no entries for darwin-arm64
-```
-
-处理：
-
-```powershell
-bash tools/runtime/verify-runtime.sh darwin-arm64
-bash tools/runtime/verify-runtime.sh darwin-amd64
-```
-
-确认这些文件存在：
-
-- `bin/darwin-arm64/xray`
-- `bin/darwin-arm64/sing-box`
-- `bin/darwin-arm64/mihomo`
-- `bin/darwin-amd64/xray`
-- `bin/darwin-amd64/sing-box`
-- `bin/darwin-amd64/mihomo`
-
-如果需要重建 runtime manifest，使用项目里的 runtime 工具更新 `publish/runtime-manifest.json`，再重新 verify。
+该故障已随阶段 7 消除：代理内核内嵌主进程，发布流程不再校验、携带任何 Darwin runtime 二进制（`tools/runtime/*`、`publish/runtime-*.json`、`bin/darwin-*` 均已删除）。若构建仍报此类错误，说明发布脚本引用了已删除的路径，需同步清理。
 
 ### Release 在当前仓库查不到
 

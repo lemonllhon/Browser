@@ -353,7 +353,7 @@ try {
     if ($Version -and $Version.Trim() -ne "") {
         $versionArgText = " --version $Version"
     }
-    $linuxPublishCommand = 'for f in publish/linux/*.sh tools/runtime/*.sh; do if [ -f "$f" ]; then sed -i ''s/\r$//'' "$f"; fi; done && bash publish/linux/publish-linux.sh --arch {0}{1}' -f $linuxArch, $versionArgText
+    $linuxPublishCommand = 'for f in publish/linux/*.sh; do if [ -f "$f" ]; then sed -i ''s/\r$//'' "$f"; fi; done && bash publish/linux/publish-linux.sh --arch {0}{1}' -f $linuxArch, $versionArgText
 
     Write-Host "[Linux] 通过 Docker Desktop 执行发布脚本..."
     Write-Host "  镜像: $builderImage"

@@ -7,7 +7,6 @@ STAGING_ROOT="$ROOT_DIR/publish/staging/linux"
 ARCH=""
 VERSION=""
 SKIP_BUILD=0
-SKIP_RUNTIME_VERIFY=0
 KEEP_STAGING=0
 ALLOW_CROSS=0
 
@@ -20,7 +19,6 @@ Options:
   --arch <amd64|arm64>   Target architecture (required)
   --version <ver>        Package version (default: read from build/config.yml)
   --skip-build           Skip wails3 build step
-  --skip-runtime-verify  Skip runtime hash verification (not recommended)
   --keep-staging         Keep staging directory after packaging
   --allow-cross          Allow building target arch different from host arch
   -h, --help             Show help
@@ -39,10 +37,6 @@ while [[ $# -gt 0 ]]; do
       ;;
     --skip-build)
       SKIP_BUILD=1
-      shift
-      ;;
-    --skip-runtime-verify)
-      SKIP_RUNTIME_VERIFY=1
       shift
       ;;
     --keep-staging)
@@ -144,62 +138,6 @@ APP_HOMEPAGE="https://github.com/black-ant/Ant-Browser"
 BUILD_DATE_UTC="$(date -u +%F)"
 ICON_SIZES=(16 24 32 48 64 128 256 512)
 
-runtime_entries_for_target() {
-  python3 - "$ROOT_DIR/publish/runtime-manifest.json" "$TARGET" <<'PY'
-import json
-import sys
-
-manifest_path = sys.argv[1]
-target = sys.argv[2]
-
-with open(manifest_path, "r", encoding="utf-8") as f:
-    data = json.load(f)
-
-found = False
-for item in data.get("files", []):
-    if target in (item.get("targets") or []):
-        rel = str(item.get("path", "")).strip()
-        if rel:
-            print(rel)
-            found = True
-
-raise SystemExit(0 if found else 1)
-PY
-}
-
-assert_runtime_files_for_target() {
-  local found=0
-  while IFS= read -r rel_path; do
-    [[ -z "$rel_path" ]] && continue
-    found=1
-    if [[ ! -f "$ROOT_DIR/$rel_path" ]]; then
-      echo "[ERROR] runtime file missing for $TARGET: $ROOT_DIR/$rel_path" >&2
-      exit 1
-    fi
-  done < <(runtime_entries_for_target)
-
-  if [[ "$found" -ne 1 ]]; then
-    echo "[ERROR] runtime manifest has no entries for $TARGET" >&2
-    exit 1
-  fi
-}
-
-copy_runtime_files_for_target() {
-  local dest_dir="$1"
-  mkdir -p "$dest_dir"
-  while IFS= read -r rel_path; do
-    [[ -z "$rel_path" ]] && continue
-    local src="$ROOT_DIR/$rel_path"
-    local dest="$dest_dir/$(basename "$rel_path")"
-    if [[ ! -f "$src" ]]; then
-      echo "[ERROR] runtime file missing for $TARGET: $src" >&2
-      exit 1
-    fi
-    cp "$src" "$dest"
-    chmod +x "$dest"
-  done < <(runtime_entries_for_target)
-}
-
 echo "========================================"
 echo "  Trace Browser Linux Publish"
 echo "========================================"
@@ -207,14 +145,6 @@ echo "Target : $TARGET"
 echo "Version: $VERSION"
 echo "Root   : $ROOT_DIR"
 echo
-
-if [[ "$SKIP_RUNTIME_VERIFY" -ne 1 ]]; then
-  bash "$ROOT_DIR/tools/runtime/verify-runtime.sh" "$TARGET"
-else
-  echo "[WARN] runtime verification skipped"
-fi
-
-assert_runtime_files_for_target
 
 if [[ ! -f "$APP_ICON_SRC" ]]; then
   echo "[ERROR] app icon missing: $APP_ICON_SRC" >&2
@@ -257,7 +187,7 @@ PY
   rm -f "$APP_BIN"
   (
     cd "$ROOT_DIR"
-    TRACE_BROWSER_VERSION="$VERSION" VERSION="$VERSION" wails3 build
+    TRACE_BROWSER_VERSION="$VERSION" VERSION="$VERSION" GOFLAGS="-tags=with_quic" wails3 build
   )
 else
   echo "[WARN] skipping build step"
@@ -272,11 +202,10 @@ echo "[5/6] Assembling staging files..."
 APP_STAGE="$STAGING_ROOT/$TARGET/app"
 DEB_STAGE="$STAGING_ROOT/$TARGET/deb"
 rm -rf "$APP_STAGE" "$DEB_STAGE"
-mkdir -p "$APP_STAGE/bin" "$APP_STAGE/data" "$DEB_STAGE"
+mkdir -p "$APP_STAGE/data" "$DEB_STAGE"
 
 cp "$APP_BIN" "$APP_STAGE/trace-browser"
 cp "$ROOT_DIR/publish/config.init.linux.yaml" "$APP_STAGE/config.yaml"
-copy_runtime_files_for_target "$APP_STAGE/bin"
 chmod +x "$APP_STAGE/trace-browser"
 
 if [[ -f "$CHROME_README_SRC" ]]; then
@@ -294,7 +223,7 @@ DESKTOP_ROOT="$PKG_ROOT/usr/share/applications"
 ICON_THEME_ROOT="$PKG_ROOT/usr/share/icons/hicolor"
 PIXMAPS_ROOT="$PKG_ROOT/usr/share/pixmaps"
 METAINFO_ROOT="$PKG_ROOT/usr/share/metainfo"
-mkdir -p "$INSTALL_ROOT/bin" "$INSTALL_ROOT/data" "$PKG_ROOT/DEBIAN" "$DESKTOP_ROOT" "$PIXMAPS_ROOT" "$METAINFO_ROOT"
+mkdir -p "$INSTALL_ROOT/data" "$PKG_ROOT/DEBIAN" "$DESKTOP_ROOT" "$PIXMAPS_ROOT" "$METAINFO_ROOT"
 
 for size in "${ICON_SIZES[@]}"; do
   mkdir -p "$ICON_THEME_ROOT/${size}x${size}/apps"
@@ -302,7 +231,6 @@ done
 
 cp "$APP_STAGE/trace-browser" "$INSTALL_ROOT/trace-browser"
 cp "$APP_STAGE/config.yaml" "$INSTALL_ROOT/config.yaml"
-cp "$APP_STAGE/bin/"* "$INSTALL_ROOT/bin/"
 if [[ -f "$APP_STAGE/chrome/README.md" ]]; then
   mkdir -p "$INSTALL_ROOT/chrome"
   cp "$APP_STAGE/chrome/README.md" "$INSTALL_ROOT/chrome/README.md"
@@ -315,7 +243,7 @@ for size in "${ICON_SIZES[@]}"; do
 done
 ln -sf "../icons/hicolor/512x512/apps/${APP_ICON_NAME}.png" "$PIXMAPS_ROOT/${APP_ICON_NAME}.png"
 touch "$INSTALL_ROOT/data/.keep"
-chmod +x "$INSTALL_ROOT/trace-browser" "$INSTALL_ROOT/bin/"*
+chmod +x "$INSTALL_ROOT/trace-browser"
 
 cat > "$DESKTOP_ROOT/$APP_DESKTOP_ID" <<EOF
 [Desktop Entry]
@@ -396,7 +324,7 @@ cat > "$PKG_ROOT/DEBIAN/postinst" <<'EOF'
 #!/bin/sh
 set -e
 ln -sf /opt/trace-browser/trace-browser /usr/bin/trace-browser
-chmod +x /opt/trace-browser/trace-browser /opt/trace-browser/bin/* || true
+chmod +x /opt/trace-browser/trace-browser
 if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
 fi

@@ -27,6 +27,7 @@ func registerProtoProxyHandlers(app *App, dispatcher *protoipc.Dispatcher) {
 	dispatcher.Register(protoipc.MethodBrowserProxyBatchTestSpeed, app.handleProtoBrowserProxyBatchTestSpeed)
 	dispatcher.Register(protoipc.MethodBrowserProxyPreviewBatchTestSpeed, app.handleProtoBrowserProxyPreviewBatchTestSpeed)
 	dispatcher.Register(protoipc.MethodBrowserProxyCheckIPHealth, app.handleProtoBrowserProxyCheckIPHealth)
+	dispatcher.Register(protoipc.MethodBrowserProxyGetManualIPHealthResult, app.handleProtoBrowserProxyGetManualIPHealthResult)
 	dispatcher.Register(protoipc.MethodBrowserProxyBatchCheckIPHealth, app.handleProtoBrowserProxyBatchCheckIPHealth)
 	dispatcher.Register(protoipc.MethodBrowserProxyPreviewBatchCheckIPHealth, app.handleProtoBrowserProxyPreviewBatchCheckIPHealth)
 	dispatcher.Register(protoipc.MethodBrowserProxySourcePolicyList, app.handleProtoBrowserProxySourcePolicyList)
@@ -299,6 +300,22 @@ func (a *App) handleProtoBrowserProxyCheckIPHealth(ctx context.Context, request 
 	}
 
 	return protoipc.EncodeBrowserProxyIPHealthResult(proxyIPHealthResultToProto(a.StartBrowserProxyCheckIPHealth(input.ProxyID, input.ProbeRunID))), nil
+}
+
+func (a *App) handleProtoBrowserProxyGetManualIPHealthResult(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	if rpcErr := a.ensureProtoBrowserReady(ctx); rpcErr != nil {
+		return nil, rpcErr
+	}
+	input, err := protoipc.DecodeBrowserProxyTestRequest(request.Payload)
+	if err != nil {
+		return nil, &protoipc.RPCError{
+			Code:    protoipc.ErrorCodeInvalidPayload,
+			Message: "BrowserProxyTestRequest 解码失败",
+			Details: err.Error(),
+		}
+	}
+
+	return protoipc.EncodeBrowserProxyIPHealthResult(proxyIPHealthResultToProto(a.BrowserProxyGetManualIPHealthResult(input.ProxyID, input.ProbeRunID))), nil
 }
 
 func (a *App) handleProtoBrowserProxyBatchCheckIPHealth(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {

@@ -159,6 +159,7 @@ func (a *App) refreshBrowserProfileConfigCacheFromStore() {
 	for _, profileID := range cleanupProfileIDs {
 		a.releaseProfileXrayBridge(profileID)
 		a.releaseProfileClashBridge(profileID)
+		a.releaseProfileSingBoxBridge(profileID)
 		a.releaseProfileSwitchBridge(profileID)
 		a.releaseProfileProxyRouteBridge(profileID)
 		a.releaseProfileAuthProxyBridge(profileID)

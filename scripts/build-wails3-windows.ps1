@@ -171,6 +171,8 @@ try {
 
     $goArgs = @(
         "build",
+        "-tags",
+        "with_quic",
         "-trimpath",
         "-buildvcs=false",
         "-ldflags",

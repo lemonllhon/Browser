@@ -13,7 +13,7 @@ import (
 func IsSingBoxProtocol(proxyConfig string) bool {
 	l := strings.ToLower(strings.TrimSpace(proxyConfig))
 	if strings.HasPrefix(l, "hysteria2://") || strings.HasPrefix(l, "hysteria://") || strings.HasPrefix(l, "hy2://") ||
-		strings.HasPrefix(l, "anytls://") {
+		strings.HasPrefix(l, "anytls://") || strings.HasPrefix(l, "tuic://") {
 		return true
 	}
 	// Clash YAML 格式
@@ -36,6 +36,9 @@ func BuildSingBoxOutbound(node string) (map[string]interface{}, error) {
 	}
 	if strings.HasPrefix(l, "anytls://") {
 		return parseAnyTLSURI(src)
+	}
+	if strings.HasPrefix(l, "tuic://") {
+		return parseTuicURI(src)
 	}
 
 	// Clash YAML 格式
@@ -176,6 +179,67 @@ func parseAnyTLSURI(node string) (map[string]interface{}, error) {
 	putStringField(out, "idle_session_timeout", q.Get("idle_session_timeout"))
 	putIntField(out, "min_idle_session", q.Get("min_idle_session"))
 
+	return out, nil
+}
+
+// parseTuicURI 解析 tuic:// URI
+// 格式: tuic://uuid:password@host:port?sni=xxx&congestion_control=bbr&allow_insecure=1&alpn=h3
+func parseTuicURI(node string) (map[string]interface{}, error) {
+	u, err := url.Parse(node)
+	if err != nil {
+		return nil, fmt.Errorf("tuic URI 解析失败: %v", err)
+	}
+
+	host := u.Hostname()
+	port, _ := strconv.Atoi(u.Port())
+	q := u.Query()
+	uuid := firstQuery(q, "uuid")
+	password := ""
+	if u.User != nil {
+		uuid = firstNonEmptyString(uuid, u.User.Username())
+		password, _ = u.User.Password()
+	}
+	sni := firstQuery(q, "sni", "peer", "servername")
+	insecure := isTruthyQuery(q.Get("insecure")) ||
+		isTruthyQuery(q.Get("allowInsecure")) ||
+		isTruthyQuery(q.Get("allow_insecure")) ||
+		isTruthyQuery(q.Get("skip-cert-verify"))
+	congestionControl := firstQuery(q, "congestion_control", "congestion-control")
+	if congestionControl == "" {
+		congestionControl = "bbr"
+	}
+	udpRelayMode := firstQuery(q, "udp_relay_mode", "udp-relay-mode")
+
+	if host == "" || port == 0 || uuid == "" {
+		return nil, fmt.Errorf("tuic 节点信息不完整: host=%s port=%d uuid=%t", host, port, uuid != "")
+	}
+
+	tls := map[string]interface{}{
+		"enabled":  true,
+		"insecure": insecure,
+	}
+	if sni != "" {
+		tls["server_name"] = sni
+	}
+	if alpn := splitCSV(q.Get("alpn")); len(alpn) > 0 {
+		tls["alpn"] = alpn
+	}
+
+	out := map[string]interface{}{
+		"type":               "tuic",
+		"tag":                "proxy-out",
+		"server":             host,
+		"server_port":        port,
+		"uuid":               uuid,
+		"congestion_control": congestionControl,
+		"tls":                tls,
+	}
+	if password != "" {
+		out["password"] = password
+	}
+	if udpRelayMode != "" {
+		out["udp_relay_mode"] = udpRelayMode
+	}
 	return out, nil
 }
 

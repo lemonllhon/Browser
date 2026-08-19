@@ -241,6 +241,7 @@ func (a *App) restartIntoWindowsPortableUpdate(payloadPath string) error {
 	go func(ctx context.Context) {
 		time.Sleep(500 * time.Millisecond)
 		if ctx != nil {
+			a.appRuntime().CloseWindowAndWait(ctx)
 			a.appRuntime().Quit(ctx)
 		}
 	}(a.ctx)

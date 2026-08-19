@@ -19,10 +19,6 @@ func killResidualRuntimeProcesses(appRoot string) error {
 		return nil
 	}
 	rootLower := strings.ToLower(root)
-	knownRuntimes := map[string]struct{}{
-		"mihomo": {}, "mihomo-linux-amd64": {}, "mihomo-darwin-arm64": {}, "mihomo-darwin-amd64": {},
-		"clash": {}, "clash-meta": {}, "xray": {}, "sing-box": {},
-	}
 	currentPID := os.Getpid()
 	var firstErr error
 	for round := 0; round < 4; round++ {
@@ -45,12 +41,8 @@ func killResidualRuntimeProcesses(appRoot string) error {
 			args := strings.Join(fields[1:], " ")
 			argsLower := strings.ToLower(args)
 			name := strings.ToLower(filepath.Base(fields[1]))
-			bundled := strings.Contains(argsLower, rootLower+"/bin/") || strings.Contains(argsLower, rootLower+"/chrome/")
-			rootRuntime := false
-			if _, ok := knownRuntimes[name]; ok {
-				rootRuntime = strings.Contains(argsLower, rootLower)
-			}
-			if !bundled && !rootRuntime {
+			bundled := strings.Contains(argsLower, rootLower+"/chrome/")
+			if !bundled {
 				continue
 			}
 			if killErr := forceKillProcessTreePlatform(pid); killErr != nil && firstErr == nil {

@@ -180,6 +180,13 @@ func (a *App) resolveProxyUpstream(item BrowserProxy) (string, func(), error) {
 	return a.proxyChainService.ResolveProxyUpstream(item)
 }
 
+func (a *App) resolveProxyUpstreamWithProxies(item BrowserProxy, proxies []BrowserProxy) (string, func(), error) {
+	if a.proxyChainService == nil {
+		a.proxyChainService = NewProxyChainService(a)
+	}
+	return a.proxyChainService.ResolveProxyUpstreamWithProxies(item, proxies)
+}
+
 func (a *App) resolveChainedProxyUpstream(final BrowserProxy, front BrowserProxy) (string, func(), error) {
 	if a.proxyChainService == nil {
 		a.proxyChainService = NewProxyChainService(a)

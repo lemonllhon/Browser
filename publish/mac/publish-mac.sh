@@ -7,7 +7,6 @@ STAGING_ROOT="$ROOT_DIR/publish/staging/mac"
 ARCH=""
 VERSION=""
 SKIP_BUILD=0
-SKIP_RUNTIME_VERIFY=0
 KEEP_STAGING=0
 MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-12.0}"
 
@@ -20,7 +19,6 @@ Options:
   --arch <arm64|amd64>   Target architecture (required)
   --version <ver>        Package version (default: read from build/config.yml)
   --skip-build           Skip frontend and Wails build steps
-  --skip-runtime-verify  Skip runtime hash verification
   --keep-staging         Keep assembled .app bundle in publish/staging/mac
   -h, --help             Show help
 EOF
@@ -38,10 +36,6 @@ while [[ $# -gt 0 ]]; do
       ;;
     --skip-build)
       SKIP_BUILD=1
-      shift
-      ;;
-    --skip-runtime-verify)
-      SKIP_RUNTIME_VERIFY=1
       shift
       ;;
     --keep-staging)
@@ -263,47 +257,6 @@ create_app_bundle_from_binary() {
   create_icon_resource "$app_dir/Contents/Resources"
 }
 
-manifest_has_target() {
-  python3 -c 'import json, sys; data = json.load(open(sys.argv[1], encoding="utf-8")); target = sys.argv[2]; ok = any(target in (item.get("targets") or []) for item in data.get("files", [])); print("yes") if ok else None; sys.exit(0 if ok else 1)' "$ROOT_DIR/publish/runtime-manifest.json" "$TARGET"
-}
-
-runtime_entries_for_target() {
-  python3 -c 'import json, sys; data = json.load(open(sys.argv[1], encoding="utf-8")); target = sys.argv[2]; entries = [str(item.get("path", "")).strip() for item in data.get("files", []) if target in (item.get("targets") or []) and str(item.get("path", "")).strip()]; print("\n".join(entries)); sys.exit(0 if entries else 1)' "$ROOT_DIR/publish/runtime-manifest.json" "$TARGET"
-}
-
-assert_runtime_files_for_target() {
-  local found=0
-  while IFS= read -r rel_path; do
-    [[ -z "$rel_path" ]] && continue
-    found=1
-    if [[ ! -f "$ROOT_DIR/$rel_path" ]]; then
-      echo "[ERROR] runtime file missing for $TARGET: $ROOT_DIR/$rel_path" >&2
-      exit 1
-    fi
-  done < <(runtime_entries_for_target)
-
-  if [[ "$found" -ne 1 ]]; then
-    echo "[ERROR] runtime manifest has no entries for $TARGET" >&2
-    exit 1
-  fi
-}
-
-copy_runtime_files_for_target() {
-  local dest_dir="$1"
-  mkdir -p "$dest_dir"
-  while IFS= read -r rel_path; do
-    [[ -z "$rel_path" ]] && continue
-    local src="$ROOT_DIR/$rel_path"
-    local dest="$dest_dir/$(basename "$rel_path")"
-    if [[ ! -f "$src" ]]; then
-      echo "[ERROR] runtime file missing for $TARGET: $src" >&2
-      exit 1
-    fi
-    cp "$src" "$dest"
-    chmod +x "$dest"
-  done < <(runtime_entries_for_target)
-}
-
 echo "========================================"
 echo "  Trace Browser macOS Publish"
 echo "========================================"
@@ -312,21 +265,9 @@ echo "Version: $VERSION"
 echo "Root   : $ROOT_DIR"
 echo
 
-assert_runtime_files_for_target
-
 if [[ ! -f "$CONFIG_INIT_SRC" ]]; then
   echo "[ERROR] mac config template missing: $CONFIG_INIT_SRC" >&2
   exit 1
-fi
-
-if [[ "$SKIP_RUNTIME_VERIFY" -ne 1 ]]; then
-  if manifest_has_target >/dev/null 2>&1; then
-    bash "$ROOT_DIR/tools/runtime/verify-runtime.sh" "$TARGET"
-  else
-    echo "[WARN] runtime manifest does not yet define $TARGET, skipping hash verification"
-  fi
-else
-  echo "[WARN] runtime verification skipped"
 fi
 
 if [[ "$SKIP_BUILD" -ne 1 ]]; then
@@ -347,6 +288,7 @@ if [[ "$SKIP_BUILD" -ne 1 ]]; then
     CGO_LDFLAGS="${CGO_LDFLAGS:--mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET}" \
     TRACE_BROWSER_VERSION="$VERSION" \
     VERSION="$VERSION" \
+    GOFLAGS="-tags=with_quic" \
     wails3 build
   )
 else
@@ -400,9 +342,6 @@ if [[ ! -d "$APP_MACOS_DIR" ]]; then
   exit 1
 fi
 
-mkdir -p "$APP_MACOS_DIR/bin"
-copy_runtime_files_for_target "$APP_MACOS_DIR/bin/$TARGET"
-copy_runtime_files_for_target "$APP_MACOS_DIR/bin"
 cp "$CONFIG_INIT_SRC" "$APP_MACOS_DIR/config.yaml"
 
 if [[ -f "$CHROME_README_SRC" ]]; then

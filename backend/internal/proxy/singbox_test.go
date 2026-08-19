@@ -1,51 +1,62 @@
 package proxy
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
-func TestSingBoxRegisterBridgeStoresNewBridge(t *testing.T) {
-	manager := &SingBoxManager{
-		Bridges: make(map[string]*SingBoxBridge),
-	}
-	bridge := &SingBoxBridge{
-		NodeKey: "node-a",
-		Port:    21001,
-		Running: true,
+func TestEnginePoolRegisterStoresNewInstance(t *testing.T) {
+	pool := newEnginePool(EngineKindSingBox, enginePoolConfig{
+		IdleTTL:         45 * time.Second,
+		CleanupInterval: 15 * time.Second,
+	}, "SingBox")
+	inst := &EngineInstance{
+		ID:         nextEngineInstanceID(),
+		NodeKey:    "node-a",
+		Kind:       EngineKindSingBox,
+		Engine:     &fakeEngine{addr: "127.0.0.1:21001", status: EngineRunning, exitCh: make(chan struct{})},
+		ListenAddr: "127.0.0.1:21001",
+		Status:     EngineRunning,
 	}
 
-	socksURL, reused := manager.registerBridge("node-a", bridge)
+	socksURL, reused := pool.register("node-a", inst, false)
 	if reused {
-		t.Fatalf("expected new bridge registration, got reused with %q", socksURL)
+		t.Fatalf("expected new instance registration, got reused with %q", socksURL)
 	}
 	if socksURL != "" {
-		t.Fatalf("expected empty socksURL for new bridge registration, got %q", socksURL)
+		t.Fatalf("expected empty socksURL for new instance registration, got %q", socksURL)
 	}
-	if manager.Bridges["node-a"] != bridge {
-		t.Fatalf("bridge was not stored in manager")
+	if pool.instances["node-a"] != inst {
+		t.Fatalf("instance was not stored in pool")
 	}
 }
 
-func TestSingBoxRegisterBridgeIgnoresSamePointer(t *testing.T) {
-	manager := &SingBoxManager{
-		Bridges: make(map[string]*SingBoxBridge),
+func TestEnginePoolRegisterIgnoresSamePointer(t *testing.T) {
+	pool := newEnginePool(EngineKindSingBox, enginePoolConfig{
+		IdleTTL:         45 * time.Second,
+		CleanupInterval: 15 * time.Second,
+	}, "SingBox")
+	inst := &EngineInstance{
+		ID:         nextEngineInstanceID(),
+		NodeKey:    "node-a",
+		Kind:       EngineKindSingBox,
+		Engine:     &fakeEngine{addr: "127.0.0.1:21001", status: EngineRunning, exitCh: make(chan struct{})},
+		ListenAddr: "127.0.0.1:21001",
+		Status:     EngineRunning,
 	}
-	bridge := &SingBoxBridge{
-		NodeKey: "node-a",
-		Port:    21001,
-		Running: true,
-	}
-	manager.Bridges["node-a"] = bridge
+	pool.instances["node-a"] = inst
 
-	socksURL, reused := manager.registerBridge("node-a", bridge)
+	socksURL, reused := pool.register("node-a", inst, false)
 	if reused {
-		t.Fatalf("same bridge pointer must not be treated as duplicate, got reused with %q", socksURL)
+		t.Fatalf("same engine pointer must not be treated as duplicate, got reused with %q", socksURL)
 	}
 	if socksURL != "" {
 		t.Fatalf("expected empty socksURL when registering same pointer, got %q", socksURL)
 	}
-	if manager.Bridges["node-a"] != bridge {
-		t.Fatalf("bridge mapping changed unexpectedly")
+	if pool.instances["node-a"] != inst {
+		t.Fatalf("instance mapping changed unexpectedly")
 	}
-	if bridge.Stopping {
-		t.Fatalf("same bridge pointer should not be marked as stopping")
+	if inst.Stopping {
+		t.Fatalf("same engine pointer should not be marked as stopping")
 	}
 }

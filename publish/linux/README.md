@@ -12,42 +12,7 @@ Output artifacts:
 
 ## Runtime policy
 
-Linux publish uses repository-pinned runtime files and hash verification.
-
-Pinned upstream source lock file:
-
-- `publish/runtime-sources.json`
-
-Required files:
-
-- `bin/linux-amd64/xray`
-- `bin/linux-amd64/sing-box`
-- `bin/linux-amd64/mihomo`
-- `bin/linux-arm64/xray`
-- `bin/linux-arm64/sing-box`
-- `bin/linux-arm64/mihomo`
-
-Hashes are validated by:
-
-- `tools/runtime/verify-runtime.sh`
-- `publish/runtime-manifest.json`
-
-Recommended way to refresh runtime files (download + archive checksum + extract + manifest update):
-
-```bash
-python3 tools/runtime/sync-runtime.py
-python3 tools/runtime/sync-runtime.py --target linux-amd64
-python3 tools/runtime/sync-runtime.py --target linux-arm64
-```
-
-If you replace runtime files manually, update manifest hashes:
-
-```bash
-python3 tools/runtime/update-runtime-manifest.py --target linux-amd64
-python3 tools/runtime/update-runtime-manifest.py --target linux-arm64
-```
-
-If runtime file or hash is missing/mismatched, publish will fail.
+Linux publish no longer bundles proxy core binaries. Since stage 7 of the proxy-engine library migration the process-mode code paths (binary lookup, `exec.Cmd`, taskkill) are removed: xray / sing-box / mihomo run embedded in the main process exclusively. The former diagnostics tooling (`tools/runtime/*`, `publish/runtime-*.json`, `bin/<platform>/`) has been deleted.
 
 ## Commands
 
@@ -73,7 +38,6 @@ bash publish/linux/publish-linux-all.sh
 - The default Wails3 build uses GTK4 and WebKitGTK 6.0 and therefore targets Debian 13 / Ubuntu 24.04 or newer.
 - Older distributions that only provide GTK3 and WebKit2GTK 4.1 require a separate legacy `gtk3` build configuration.
 - `.deb` installs app files under `/opt/trace-browser`.
-- `.deb` bundles `xray`, `sing-box` and `mihomo` under `/opt/trace-browser/bin`.
 - Linux packages keep an empty `chrome/` placeholder with `README.md`, but do **not** bundle browser core binaries.
 - `.deb` registers an application launcher at `/usr/share/applications/trace-browser.desktop`.
 - `.deb` installs standard Linux desktop icons under `/usr/share/icons/hicolor/*/apps/trace-browser.png` and `/usr/share/pixmaps/trace-browser.png`, so menus and launchers are more likely to pick up the app icon correctly.

@@ -129,19 +129,12 @@ Section "Trace Browser (required)" SecMain
   CreateShortcut "$SMPROGRAMS\${PRODUCT_NAME}\Uninstall.lnk" "$INSTDIR\Uninstall.exe"
 SectionEnd
 
-Section "Proxy Runtime (xray / sing-box / mihomo)" SecRuntime
-  SectionIn RO
-  SetOutPath "$INSTDIR\bin"
-  File /r "${STAGINGDIR}\bin\*"
-SectionEnd
-
 Section /o "Desktop Shortcut" SecDesktop
   CreateShortcut "$DESKTOP\${PRODUCT_NAME}.lnk" "$INSTDIR\${PRODUCT_EXE}"
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SecMain}    "Trace Browser main program and default config (required)"
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecRuntime} "xray, sing-box and mihomo proxy tools (vless/vmess/hysteria2/Clash YAML)"
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "Create a shortcut on the desktop"
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 

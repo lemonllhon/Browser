@@ -1,20 +1,12 @@
 package proxy
 
 import (
-	"ant-chrome/backend/internal/apppath"
 	"ant-chrome/backend/internal/config"
-	"ant-chrome/backend/internal/fsutil"
 	"ant-chrome/backend/internal/logger"
-	"bytes"
 	"fmt"
 	"net/url"
-	"os"
-	"os/exec"
-	"path/filepath"
-	goruntime "runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -25,39 +17,31 @@ const (
 	clashBridgeCleanupInterval = 15 * time.Second
 )
 
-type ClashBridge struct {
-	NodeKey    string
-	Port       int
-	Cmd        *exec.Cmd
-	Pid        int
-	Running    bool
-	LastError  string
-	RefCount   int
-	LastUsedAt time.Time
-	Stopping   bool
-}
-
+// ClashBridgeManager mihomo/Clash.Meta 桥接管理器。单节点解析、DNS 清理和
+// 链式配置生成保留在本管理器内；实例生命周期由 EnginePool +
+// MihomoEmbeddedEngine 承担，公开方法签名保持不变。
 type ClashBridgeManager struct {
 	Config       *config.Config
 	AppRoot      string
-	Bridges      map[string]*ClashBridge
-	launchLocks  map[string]*sync.Mutex
 	OnBridgeDied func(key string, err error)
-	mu           sync.Mutex
-	stopCh       chan struct{}
-	stopOnce     sync.Once
-	stopping     bool
+	pool         *EnginePool
 }
 
 func NewClashBridgeManager(cfg *config.Config, appRoot string) *ClashBridgeManager {
 	manager := &ClashBridgeManager{
-		Config:      cfg,
-		AppRoot:     appRoot,
-		Bridges:     make(map[string]*ClashBridge),
-		launchLocks: make(map[string]*sync.Mutex),
-		stopCh:      make(chan struct{}),
+		Config:  cfg,
+		AppRoot: appRoot,
 	}
-	go manager.cleanupLoop()
+	manager.pool = newEnginePool(EngineKindMihomo, enginePoolConfig{
+		IdleTTL:         clashBridgeIdleTTL,
+		CleanupInterval: clashBridgeCleanupInterval,
+	}, "Mihomo")
+	manager.pool.SetOnDied(func(key string, err error) {
+		if manager.OnBridgeDied != nil {
+			manager.OnBridgeDied(key, err)
+		}
+	})
+	manager.pool.StartCleanupLoop()
 	return manager
 }
 
@@ -97,7 +81,7 @@ func (m *ClashBridgeManager) EnsureBridge(proxyConfig string, proxies []config.B
 
 // EnsureProbeBridge creates a bridge for a short-lived probe. The returned
 // release function must be called after the HTTP client is closed; unlike the
-// legacy EnsureBridge path it does not leave the process in the idle cache.
+// legacy EnsureBridge path it does not leave the instance in the idle cache.
 func (m *ClashBridgeManager) EnsureProbeBridge(proxyConfig string, proxies []config.BrowserProxy, proxyId string) (string, func(), error) {
 	socksURL, key, err := m.ensureBridge(proxyConfig, proxies, proxyId, "", true)
 	if err != nil {
@@ -120,76 +104,29 @@ func (m *ClashBridgeManager) AcquireChainedBridge(proxyConfig string, proxies []
 }
 
 // BeginShutdown closes the admission gate before the application starts
-// stopping processes. An in-flight probe can then no longer register a new
+// stopping engines. An in-flight probe can then no longer register a new
 // mihomo after StopAll has taken its snapshot.
 func (m *ClashBridgeManager) BeginShutdown() {
-	m.mu.Lock()
-	m.stopping = true
-	m.mu.Unlock()
+	m.pool.BeginShutdown()
 }
 
 func (m *ClashBridgeManager) ReleaseBridge(key string) {
-	m.releaseBridge(key, false)
+	m.pool.release(key, false)
 }
 
 // ReleaseProbeBridge releases one temporary probe reference and stops the
-// process immediately when no long-lived browser reference still uses it.
+// engine immediately when no long-lived browser reference still uses it.
 func (m *ClashBridgeManager) ReleaseProbeBridge(key string) {
-	m.releaseBridge(key, true)
-}
-
-func (m *ClashBridgeManager) releaseBridge(key string, immediate bool) {
-	key = strings.TrimSpace(key)
-	if key == "" {
-		return
-	}
-
-	var stop *ClashBridge
-	m.mu.Lock()
-	bridge, ok := m.Bridges[key]
-	if !ok || bridge == nil {
-		m.mu.Unlock()
-		return
-	}
-	if bridge.RefCount > 0 {
-		bridge.RefCount--
-	}
-	bridge.LastUsedAt = time.Now()
-	if immediate && bridge.RefCount == 0 && !bridge.Stopping {
-		bridge.Stopping = true
-		delete(m.Bridges, key)
-		stop = bridge
-	}
-	m.mu.Unlock()
-
-	if stop != nil {
-		logger.New("Mihomo").Info("立即回收临时 mihomo 桥接进程", logger.F("key", shortNodeKey(key)), logger.F("pid", stop.Pid))
-		m.stopBridgeProcess(stop)
-	}
+	m.pool.release(key, true)
 }
 
 func (m *ClashBridgeManager) StopAll() {
-	m.stopOnce.Do(func() {
-		close(m.stopCh)
-	})
-
-	m.mu.Lock()
-	bridges := make([]*ClashBridge, 0, len(m.Bridges))
-	for key, bridge := range m.Bridges {
-		if bridge != nil {
-			bridge.Stopping = true
-			bridges = append(bridges, bridge)
-		}
-		delete(m.Bridges, key)
-	}
-	m.mu.Unlock()
-
-	stopBridgeProcessesConcurrently(bridges, m.stopBridgeProcess)
+	m.pool.StopAll()
 }
 
 func (m *ClashBridgeManager) ensureBridge(proxyConfig string, proxies []config.BrowserProxy, proxyId string, frontUpstream string, pin bool) (string, string, error) {
 	log := logger.New("Mihomo")
-	if m.isStopping() {
+	if m.pool.isStopping() {
 		return "", "", fmt.Errorf("mihomo 管理器正在关闭")
 	}
 	src := strings.TrimSpace(proxyConfig)
@@ -213,469 +150,27 @@ func (m *ClashBridgeManager) ensureBridge(proxyConfig string, proxies []config.B
 	}
 
 	key := computeNodeKey(src + "\x00" + dnsServers + "\x00chain:" + strings.TrimSpace(frontUpstream))
-	if socksURL, reused := m.tryReuseBridge(key, pin); reused {
-		log.Info("复用 mihomo 桥接", logger.F("key", shortNodeKey(key)), logger.F("socks_url", socksURL))
-		return socksURL, key, nil
+	spec := &EngineSpec{
+		Kind:          EngineKindMihomo,
+		NodeKey:       key,
+		Config:        src,
+		DNSServers:    dnsServers,
+		FrontUpstream: strings.TrimSpace(frontUpstream),
+		ListenHost:    "127.0.0.1",
 	}
 
-	launchLock := m.launchLockFor(key)
-	launchLock.Lock()
-	defer launchLock.Unlock()
-	if m.isStopping() {
-		return "", "", fmt.Errorf("mihomo 管理器正在关闭")
-	}
-
-	if socksURL, reused := m.tryReuseBridge(key, pin); reused {
-		log.Info("复用 mihomo 桥接", logger.F("key", shortNodeKey(key)), logger.F("socks_url", socksURL))
-		return socksURL, key, nil
-	}
-
-	binaryPath, err := m.resolveBinary()
+	socksURL, err := m.pool.acquire(spec, pin, func(spec *EngineSpec, reservation *portReservation) (ProxyEngine, error) {
+		return m.buildEngine(key, src, frontUpstream, dnsServers, spec, reservation)
+	})
 	if err != nil {
-		log.Error("mihomo 不可用", logger.F("error", err))
 		return "", "", err
 	}
-
-	const maxLaunchRetries = 3
-	var lastErr error
-	for attempt := 1; attempt <= maxLaunchRetries; attempt++ {
-		reservation, err := reserveAvailablePort()
-		if err != nil {
-			log.Error("mihomo 端口分配失败", logger.F("error", err), logger.F("attempt", attempt))
-			lastErr = err
-			continue
-		}
-		port := reservation.Port
-		cfgPath, err := m.buildRuntimeConfig(key, src, frontUpstream, port, dnsServers)
-		if err != nil {
-			reservation.Close()
-			log.Error("mihomo 配置生成失败", logger.F("error", err))
-			return "", "", err
-		}
-
-		cmd := exec.Command(binaryPath, "-f", cfgPath, "-d", filepath.Dir(cfgPath))
-		prepareManagedProcess(cmd)
-		hideWindow(cmd)
-		cmd.Dir = filepath.Dir(cfgPath)
-		outputPath := filepath.Join(filepath.Dir(cfgPath), "mihomo-stderr.log")
-		outputFile, _ := os.Create(outputPath)
-		if outputFile != nil {
-			// Mihomo writes startup and configuration diagnostics to stdout on
-			// several platforms. Capture both streams so a failed bridge never
-			// leaves an empty diagnostic file.
-			cmd.Stdout = outputFile
-			cmd.Stderr = outputFile
-		}
-
-		if err := reservation.Close(); err != nil {
-			if outputFile != nil {
-				outputFile.Close()
-			}
-			log.Error("mihomo 端口释放失败", logger.F("error", err), logger.F("port", port), logger.F("attempt", attempt))
-			lastErr = err
-			continue
-		}
-		if err := cmd.Start(); err != nil {
-			if outputFile != nil {
-				outputFile.Close()
-			}
-			log.Error("mihomo 启动失败", logger.F("error", err), logger.F("attempt", attempt))
-			lastErr = err
-			continue
-		}
-
-		bridge := &ClashBridge{
-			NodeKey:    key,
-			Port:       port,
-			Cmd:        cmd,
-			Pid:        cmd.Process.Pid,
-			Running:    true,
-			LastUsedAt: time.Now(),
-		}
-		log.Info("mihomo 启动", logger.F("key", shortNodeKey(key)), logger.F("pid", bridge.Pid), logger.F("port", bridge.Port), logger.F("attempt", attempt))
-		if err := waitPortReadyForProcess("127.0.0.1", port, cmd, 10*time.Second); err != nil {
-			bridge.Stopping = true
-			m.stopBridgeProcess(bridge)
-			bridge.Running = false
-			bridge.Pid = 0
-			bridge.LastError = err.Error()
-			if outputFile != nil {
-				outputFile.Close()
-			}
-			if content, readErr := os.ReadFile(outputPath); readErr == nil && len(content) > 0 {
-				log.Error("mihomo stderr", logger.F("output", string(content)))
-			}
-			log.Error("mihomo 端口不可用，重试", logger.F("key", shortNodeKey(key)), logger.F("error", err), logger.F("port", port), logger.F("attempt", attempt))
-			lastErr = err
-			time.Sleep(200 * time.Millisecond)
-			continue
-		}
-		if outputFile != nil {
-			outputFile.Close()
-		}
-
-		if socksURL, reused := m.registerBridge(key, bridge, pin); reused {
-			log.Info("复用已就绪 mihomo 桥接", logger.F("key", shortNodeKey(key)), logger.F("socks_url", socksURL))
-			bridge.Stopping = true
-			m.stopBridgeProcess(bridge)
-			return socksURL, key, nil
-		}
-		if m.isStopping() {
-			bridge.Stopping = true
-			m.stopBridgeProcess(bridge)
-			return "", "", fmt.Errorf("mihomo 管理器正在关闭")
-		}
-
-		go m.watchBridge(bridge, key)
-		return fmt.Sprintf("socks5://127.0.0.1:%d", port), key, nil
-	}
-	return "", "", fmt.Errorf("mihomo 启动失败（已重试 %d 次）: %w", maxLaunchRetries, lastErr)
+	return socksURL, key, nil
 }
 
-func (m *ClashBridgeManager) launchLockFor(key string) *sync.Mutex {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	if m.launchLocks == nil {
-		m.launchLocks = make(map[string]*sync.Mutex)
-	}
-	lock, ok := m.launchLocks[key]
-	if !ok || lock == nil {
-		lock = &sync.Mutex{}
-		m.launchLocks[key] = lock
-	}
-	return lock
-}
-
-func (m *ClashBridgeManager) isStopping() bool {
-	m.mu.Lock()
-	stopping := m.stopping
-	m.mu.Unlock()
-	return stopping
-}
-
-func (m *ClashBridgeManager) tryReuseBridge(key string, pin bool) (string, bool) {
-	var stale *ClashBridge
-
-	m.mu.Lock()
-	if bridge, ok := m.Bridges[key]; ok && bridge != nil {
-		alive := bridge.Running && bridge.Cmd != nil && bridge.Cmd.Process != nil && bridge.Cmd.ProcessState == nil
-		if alive && waitPortReady("127.0.0.1", bridge.Port, 800*time.Millisecond) == nil {
-			if pin {
-				bridge.RefCount++
-			}
-			bridge.LastUsedAt = time.Now()
-			socksURL := fmt.Sprintf("socks5://127.0.0.1:%d", bridge.Port)
-			m.mu.Unlock()
-			return socksURL, true
-		}
-
-		bridge.Stopping = true
-		stale = bridge
-		delete(m.Bridges, key)
-	}
-	m.mu.Unlock()
-
-	if stale != nil {
-		m.stopBridgeProcess(stale)
-	}
-	return "", false
-}
-
-func (m *ClashBridgeManager) registerBridge(key string, bridge *ClashBridge, pin bool) (string, bool) {
-	var duplicate *ClashBridge
-
-	m.mu.Lock()
-	if m.stopping {
-		m.mu.Unlock()
-		return "", false
-	}
-	if existing, ok := m.Bridges[key]; ok && existing != nil {
-		if existing == bridge {
-			m.mu.Unlock()
-			return "", false
-		}
-
-		alive := existing.Running && existing.Cmd != nil && existing.Cmd.Process != nil && existing.Cmd.ProcessState == nil
-		if alive && waitPortReady("127.0.0.1", existing.Port, 800*time.Millisecond) == nil {
-			if pin {
-				existing.RefCount++
-			}
-			existing.LastUsedAt = time.Now()
-			duplicate = bridge
-			socksURL := fmt.Sprintf("socks5://127.0.0.1:%d", existing.Port)
-			m.mu.Unlock()
-			if duplicate != nil {
-				duplicate.Stopping = true
-				m.stopBridgeProcess(duplicate)
-			}
-			return socksURL, true
-		}
-
-		existing.Stopping = true
-		delete(m.Bridges, key)
-		duplicate = existing
-	}
-
-	if pin {
-		bridge.RefCount = 1
-	}
-	bridge.LastUsedAt = time.Now()
-	m.Bridges[key] = bridge
-	m.mu.Unlock()
-
-	if duplicate != nil {
-		m.stopBridgeProcess(duplicate)
-	}
-	return "", false
-}
-
-func (m *ClashBridgeManager) watchBridge(bridge *ClashBridge, key string) {
-	if bridge == nil || bridge.Cmd == nil {
-		return
-	}
-	_ = bridge.Cmd.Wait()
-
-	m.mu.Lock()
-	wasCurrent := false
-	if current, ok := m.Bridges[key]; ok && current == bridge {
-		delete(m.Bridges, key)
-		wasCurrent = true
-	}
-	bridge.Running = false
-	stopping := bridge.Stopping
-	m.mu.Unlock()
-
-	if wasCurrent && !stopping && m.OnBridgeDied != nil {
-		m.OnBridgeDied(key, fmt.Errorf("mihomo 桥接进程意外退出"))
-	}
-}
-
-func (m *ClashBridgeManager) cleanupLoop() {
-	ticker := time.NewTicker(clashBridgeCleanupInterval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ticker.C:
-			m.recycleIdleBridges()
-		case <-m.stopCh:
-			return
-		}
-	}
-}
-
-func (m *ClashBridgeManager) recycleIdleBridges() {
-	now := time.Now()
-	var stale []*ClashBridge
-
-	m.mu.Lock()
-	for key, bridge := range m.Bridges {
-		if bridge == nil {
-			delete(m.Bridges, key)
-			continue
-		}
-		if bridge.RefCount > 0 {
-			continue
-		}
-		if now.Sub(bridge.LastUsedAt) < clashBridgeIdleTTL {
-			continue
-		}
-
-		bridge.Stopping = true
-		stale = append(stale, bridge)
-		delete(m.Bridges, key)
-	}
-	m.mu.Unlock()
-
-	if len(stale) == 0 {
-		return
-	}
-
-	log := logger.New("Mihomo")
-	for _, bridge := range stale {
-		log.Info("回收空闲 mihomo 桥接进程", logger.F("key", shortNodeKey(bridge.NodeKey)), logger.F("pid", bridge.Pid))
-		m.stopBridgeProcess(bridge)
-	}
-}
-
-func (m *ClashBridgeManager) stopBridgeProcess(bridge *ClashBridge) {
-	if bridge == nil || bridge.Cmd == nil || bridge.Cmd.Process == nil {
-		return
-	}
-	if err := stopProcessTree(bridge.Cmd); err != nil {
-		logger.New("Mihomo").Warn("mihomo 桥接进程停止失败", logger.F("pid", bridge.Pid), logger.F("error", err.Error()))
-	}
-}
-
-func (m *ClashBridgeManager) resolveBinary() (string, error) {
-	configPath := ""
-	if m.Config != nil {
-		configPath = strings.TrimSpace(m.Config.Browser.ClashBinaryPath)
-	}
-	if configPath != "" {
-		resolved := resolveEnvPath(configPath, m.AppRoot)
-		if resolved != "" {
-			if _, err := os.Stat(resolved); err == nil {
-				return ensureMihomoBinary(resolved)
-			}
-		}
-	}
-	for _, envName := range []string{"MIHOMO_BINARY_PATH", "CLASH_META_BINARY_PATH"} {
-		env := strings.TrimSpace(os.Getenv(envName))
-		if env == "" {
-			continue
-		}
-		if _, err := os.Stat(env); err == nil {
-			return ensureMihomoBinary(env)
-		}
-	}
-
-	binaryNames := []string{"mihomo", "clash-meta"}
-	if goruntime.GOOS == "windows" {
-		binaryNames = []string{"mihomo.exe", "clash-meta.exe", "mihomo", "clash-meta"}
-	}
-	platformDirs := runtimePlatformDirs()
-
-	searchDirs := make([]string, 0, 4)
-	if m.AppRoot != "" {
-		for _, platformDir := range platformDirs {
-			searchDirs = append(searchDirs, filepath.Join(m.AppRoot, "bin", platformDir))
-		}
-		searchDirs = append(searchDirs, filepath.Join(m.AppRoot, "bin"))
-	}
-	if exePath, err := os.Executable(); err == nil {
-		exeDir := filepath.Dir(exePath)
-		for _, platformDir := range platformDirs {
-			searchDirs = append(searchDirs, filepath.Join(exeDir, "bin", platformDir))
-		}
-		searchDirs = append(searchDirs, filepath.Join(exeDir, "bin"))
-	}
-
-	for _, dir := range searchDirs {
-		for _, name := range binaryNames {
-			candidate := filepath.Join(dir, name)
-			if _, err := os.Stat(candidate); err == nil {
-				return ensureMihomoBinary(candidate)
-			}
-		}
-	}
-
-	for _, name := range binaryNames {
-		if path, err := exec.LookPath(name); err == nil {
-			return ensureMihomoBinary(path)
-		}
-	}
-
-	return "", fmt.Errorf("未找到 mihomo/Clash.Meta 可执行文件。请将 mihomo 放到 bin/%s/ 或 bin/ 目录，或在配置中设置 ClashBinaryPath", platformDirs[0])
-}
-
-func ensureMihomoBinary(path string) (string, error) {
-	if err := fsutil.EnsureExecutable(path); err != nil {
-		return "", fmt.Errorf("mihomo 文件不可执行: %s: %w", path, err)
-	}
-	if err := verifyMihomoCompatibleBinary(path); err != nil {
-		return "", err
-	}
-	return path, nil
-}
-
-func verifyMihomoCompatibleBinary(path string) error {
-	cmd := exec.Command(path, "-v")
-	prepareManagedProcess(cmd)
-	hideWindow(cmd)
-	var output bytes.Buffer
-	cmd.Stdout = &output
-	cmd.Stderr = &output
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("mihomo 版本检测启动失败: %s: %w", path, err)
-	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	timer := time.NewTimer(3 * time.Second)
-	defer timer.Stop()
-	select {
-	case err := <-done:
-		return validateMihomoVersionOutput(path, strings.TrimSpace(output.String()), err)
-	case <-timer.C:
-		// Do not let a context timeout kill only the parent and leave a
-		// version-check child behind. stopProcessTree uses taskkill /T on
-		// Windows and the isolated process group on Linux/macOS.
-		_ = stopProcessTree(cmd)
-		select {
-		case <-done:
-		case <-time.After(2 * time.Second):
-			// The normal shutdown path will scan bundled runtimes again. Never
-			// block all future probes behind a broken version command.
-		}
-		return fmt.Errorf("mihomo 版本检测超时: %s", path)
-	}
-}
-
-func validateMihomoVersionOutput(path, text string, err error) error {
-	if isMihomoVersionText(text) {
-		return nil
-	}
-	if err != nil && text == "" {
-		return fmt.Errorf("mihomo 版本检测失败: %s: %w", path, err)
-	}
-	return fmt.Errorf("不是 mihomo/Clash.Meta 兼容内核: %s: %s", path, binaryVersionSnippet(text))
-}
-
-func isMihomoVersionText(text string) bool {
-	lower := strings.ToLower(strings.TrimSpace(text))
-	return strings.Contains(lower, "mihomo") ||
-		strings.Contains(lower, "clash.meta") ||
-		strings.Contains(lower, "clash meta")
-}
-
-func binaryVersionSnippet(text string) string {
-	text = strings.TrimSpace(strings.ReplaceAll(text, "\r", " "))
-	text = strings.ReplaceAll(text, "\n", " ")
-	if text == "" {
-		return "版本输出为空"
-	}
-	if len(text) > 160 {
-		return text[:160] + "..."
-	}
-	return text
-}
-
-func (m *ClashBridgeManager) buildRuntimeConfig(key string, src string, frontUpstream string, port int, dnsServers string) (string, error) {
-	baseDir := m.resolveWorkdir(key)
-	if err := os.MkdirAll(baseDir, 0755); err != nil {
-		return "", err
-	}
-
-	cfg, err := buildClashBridgeConfig(src, frontUpstream, port, dnsServers)
-	if err != nil {
-		return "", err
-	}
-
-	data, err := yaml.Marshal(cfg)
-	if err != nil {
-		return "", err
-	}
-
-	cfgPath := filepath.Join(baseDir, "mihomo-config.yaml")
-	if err := os.WriteFile(cfgPath, data, 0644); err != nil {
-		return "", err
-	}
-	return cfgPath, nil
-}
-
-func (m *ClashBridgeManager) resolveWorkdir(key string) string {
-	root := "data"
-	if m.Config != nil {
-		root = strings.TrimSpace(m.Config.Browser.UserDataRoot)
-	}
-	if root == "" {
-		root = "data"
-	}
-	if !filepath.IsAbs(root) {
-		root = apppath.Resolve(m.AppRoot, root)
-	}
-	return filepath.Join(root, "_mihomo", key)
+// buildEngine constructs the embedded engine backend for the node.
+func (m *ClashBridgeManager) buildEngine(key string, src string, frontUpstream string, dnsServers string, spec *EngineSpec, reservation *portReservation) (ProxyEngine, error) {
+	return newMihomoEmbeddedEngine(spec, src, frontUpstream, dnsServers, reservation)
 }
 
 func buildClashBridgeConfig(src string, frontUpstream string, port int, dnsServers string) (map[string]interface{}, error) {

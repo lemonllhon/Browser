@@ -89,7 +89,6 @@ function Test-TraceBrowserResidualProcess($process) {
   $cmdline = [string]$process.CommandLine
 
   $isBundledRuntime = (
-    $exe.StartsWith(($root + 'bin\'), [System.StringComparison]::OrdinalIgnoreCase) -or
     $exe.StartsWith(($root + 'chrome\'), [System.StringComparison]::OrdinalIgnoreCase)
   )
   $isCurrentApp = $currentExe -ne '' -and $exe.Equals($currentExe, [System.StringComparison]::OrdinalIgnoreCase)

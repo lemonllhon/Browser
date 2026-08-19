@@ -70,10 +70,6 @@ func (a *App) stopRuntimeServices() {
 			proxyWG.Add(1)
 			go func() { defer proxyWG.Done(); a.singboxMgr.StopAll() }()
 		}
-		if a.clashMgr != nil {
-			proxyWG.Add(1)
-			go func() { defer proxyWG.Done(); a.clashMgr.StopAll() }()
-		}
 		proxyWG.Wait()
 		a.clearProfileXrayBridges()
 		a.clearProfileClashBridges()
@@ -116,9 +112,6 @@ func (a *App) beginProxyRuntimeShutdown() {
 	}
 	if a.singboxMgr != nil {
 		a.singboxMgr.BeginShutdown()
-	}
-	if a.clashMgr != nil {
-		a.clashMgr.BeginShutdown()
 	}
 }
 

@@ -230,9 +230,6 @@ jobs:
           GOPROXY: https://proxy.golang.org,direct
         run: go mod download
 
-      - name: Verify Darwin runtime binaries
-        run: bash tools/runtime/verify-runtime.sh darwin-${{ matrix.arch }}
-
       - name: Run focused compatibility tests
         run: go test ./backend/internal/config ./backend/internal/apppath ./backend/internal/proxy
 

@@ -419,11 +419,6 @@ func (a *App) backupStopRuntimeForMaintenance() {
 	}
 	a.clearProfileClashBridges()
 	a.clearProfileSingBoxBridges()
-	if a.clashMgr != nil {
-		// 传统 Clash 与 mihomo 桥接管理器是两套独立的进程表；恢复/初始化
-		// 前必须同时回收，否则 Reload 后会留下旧内核并再次创建新进程。
-		a.clashMgr.StopAll()
-	}
 	a.clearProfileSwitchBridges()
 	if a.singboxMgr != nil {
 		a.singboxMgr.StopAll()
@@ -459,9 +454,6 @@ func (a *App) backupReloadAfterMutation() error {
 	}
 	if a.xrayMgr != nil {
 		a.xrayMgr.Config = a.config
-	}
-	if a.clashMgr != nil {
-		a.clashMgr.Config = a.config
 	}
 	if a.clashBridgeMgr != nil {
 		a.clashBridgeMgr.Config = a.config

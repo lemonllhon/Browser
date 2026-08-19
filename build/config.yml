@@ -45,7 +45,7 @@ dev_mode:
       cwd: frontend
     - cmd: go mod download
       type: blocking
-    - cmd: go build -o build/bin/trace-browser-dev.exe .
+    - cmd: go build -tags with_quic -o build/bin/trace-browser-dev.exe .
       type: blocking
     - cmd: build/bin/trace-browser-dev.exe
       type: primary

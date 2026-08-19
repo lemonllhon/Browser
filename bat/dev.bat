@@ -267,7 +267,7 @@ if errorlevel 1 exit /b 1
 
 echo Building Wails3 dev binary...
 powershell -NoProfile -Command "New-Item -ItemType Directory -Force -Path 'build/bin' | Out-Null"
-go build -o build\bin\trace-browser-dev.exe .
+go build -tags with_quic -o build\bin\trace-browser-dev.exe .
 if errorlevel 1 (
     echo [ERROR] Failed to build Wails3 dev binary.
     exit /b 1

@@ -32,7 +32,7 @@ tasks:
     cmds:
       - mkdir -p {{.BIN_DIR}}
       - >-
-        sh -c 'version="${TRACE_BROWSER_VERSION:-${VERSION:-}}"; ldflags=""; if [ -n "$version" ]; then ldflags="-X main.appBuildVersion=$version"; fi; if [ -n "$ldflags" ]; then go build -trimpath -buildvcs=false -ldflags "$ldflags" -o "{{.BIN_DIR}}/{{.WAILS3_APP_NAME}}" .; else go build -trimpath -buildvcs=false -o "{{.BIN_DIR}}/{{.WAILS3_APP_NAME}}" .; fi'
+        sh -c 'version="${TRACE_BROWSER_VERSION:-${VERSION:-}}"; ldflags=""; if [ -n "$version" ]; then ldflags="-X main.appBuildVersion=$version"; fi; if [ -n "$ldflags" ]; then go build -trimpath -buildvcs=false -tags with_quic -ldflags "$ldflags" -o "{{.BIN_DIR}}/{{.WAILS3_APP_NAME}}" .; else go build -trimpath -buildvcs=false -tags with_quic -o "{{.BIN_DIR}}/{{.WAILS3_APP_NAME}}" .; fi'
 
   darwin:build:
     summary: Builds the experimental Wails3 application shell for macOS.
@@ -41,7 +41,7 @@ tasks:
     cmds:
       - mkdir -p {{.BIN_DIR}}
       - >-
-        sh -c 'version="${TRACE_BROWSER_VERSION:-${VERSION:-}}"; ldflags=""; if [ -n "$version" ]; then ldflags="-X main.appBuildVersion=$version"; fi; if [ -n "$ldflags" ]; then go build -trimpath -buildvcs=false -ldflags "$ldflags" -o "{{.BIN_DIR}}/{{.WAILS3_APP_NAME}}" .; else go build -trimpath -buildvcs=false -o "{{.BIN_DIR}}/{{.WAILS3_APP_NAME}}" .; fi'
+        sh -c 'version="${TRACE_BROWSER_VERSION:-${VERSION:-}}"; ldflags=""; if [ -n "$version" ]; then ldflags="-X main.appBuildVersion=$version"; fi; if [ -n "$ldflags" ]; then go build -trimpath -buildvcs=false -tags with_quic -ldflags "$ldflags" -o "{{.BIN_DIR}}/{{.WAILS3_APP_NAME}}" .; else go build -trimpath -buildvcs=false -tags with_quic -o "{{.BIN_DIR}}/{{.WAILS3_APP_NAME}}" .; fi'
 
   run:
     summary: Runs the experimental Wails3 application shell.

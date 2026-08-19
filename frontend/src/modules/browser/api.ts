@@ -5,6 +5,7 @@ import {
   batchSetBrowserProfileTags as batchSetBrowserProfileTagsProto,
   checkBrowserProxyBatchIPHealth as checkBrowserProxyBatchIPHealthProto,
   checkBrowserProxyIPHealth as checkBrowserProxyIPHealthProto,
+  getBrowserProxyManualIPHealthResult as getBrowserProxyManualIPHealthResultProto,
   checkBrowserProxyPreviewBatchIPHealth as checkBrowserProxyPreviewBatchIPHealthProto,
   clearBrowserCookies as clearBrowserCookiesProto,
   createCloudSyncProfileTransferShare as createCloudSyncProfileTransferShareProto,
@@ -688,6 +689,10 @@ export async function browserProxyPreviewBatchTestSpeed(items: { proxyId: string
 
 export async function browserProxyCheckIPHealth(proxyId: string, probeRunId = ''): Promise<ProxyIPHealthResult> {
   return await checkBrowserProxyIPHealthProto(proxyId, probeRunId)
+}
+
+export async function browserProxyGetManualIPHealthResult(proxyId: string, probeRunId = ''): Promise<ProxyIPHealthResult> {
+  return await getBrowserProxyManualIPHealthResultProto(proxyId, probeRunId)
 }
 
 export async function browserProxyBatchCheckIPHealth(proxyIds: string[], concurrency: number = 4, trigger: string = 'unknown'): Promise<ProxyIPHealthResult[]> {

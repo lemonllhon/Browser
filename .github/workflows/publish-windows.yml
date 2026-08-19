@@ -252,26 +252,6 @@ jobs:
             throw "Installer cleanup helper was not created"
           }
 
-      - name: Verify runtime binaries
-        run: |
-          $manifest = Get-Content -LiteralPath "publish/runtime-manifest.json" -Raw | ConvertFrom-Json
-          $entries = @($manifest.files | Where-Object { $_.targets -contains "${{ matrix.runtime_target }}" })
-          if ($entries.Count -eq 0) {
-            throw "No ${{ matrix.runtime_target }} runtime entries found in publish/runtime-manifest.json"
-          }
-
-          foreach ($entry in $entries) {
-            $path = [string]$entry.path
-            $expected = ([string]$entry.sha256).ToLowerInvariant()
-            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
-              throw "Missing runtime file: $path"
-            }
-            $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash.ToLowerInvariant()
-            if ($actual -ne $expected) {
-              throw "Runtime hash mismatch: $path expected=$expected actual=$actual"
-            }
-          }
-
       - name: Create staging directory
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -289,22 +269,6 @@ jobs:
           Copy-Item -LiteralPath $exe -Destination (Join-Path $staging "trace-browser.exe") -Force
 
           Copy-Item -LiteralPath "publish/config.init.yaml" -Destination (Join-Path $staging "config.yaml") -Force
-
-          New-Item -ItemType Directory -Path (Join-Path $staging "bin") -Force | Out-Null
-          $manifest = Get-Content -LiteralPath "publish/runtime-manifest.json" -Raw | ConvertFrom-Json
-          $runtimeEntries = @($manifest.files | Where-Object { @($_.targets) -contains "${{ matrix.runtime_target }}" })
-          if ($runtimeEntries.Count -eq 0) {
-            throw "No ${{ matrix.runtime_target }} runtime entries found in publish/runtime-manifest.json"
-          }
-          foreach ($entry in $runtimeEntries) {
-            $source = ([string]$entry.path).Replace("/", [string][System.IO.Path]::DirectorySeparatorChar)
-            if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
-              throw "Missing runtime file: $source"
-            }
-            $dest = Join-Path $staging $source
-            New-Item -ItemType Directory -Path (Split-Path $dest -Parent) -Force | Out-Null
-            Copy-Item -LiteralPath $source -Destination $dest -Force
-          }
 
           if (Test-Path -LiteralPath "chrome" -PathType Container) {
             New-Item -ItemType Directory -Path (Join-Path $staging "chrome") -Force | Out-Null

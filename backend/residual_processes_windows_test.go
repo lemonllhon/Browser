@@ -15,15 +15,16 @@ func TestResidualRuntimeCleanupScriptTargetsOtherAppInstances(t *testing.T) {
 		"$process.ProcessId -eq $CurrentPid",
 		"$isCurrentApp",
 		"$exe.Equals($currentExe",
-		"$root + 'bin\\'",
 		"$root + 'chrome\\'",
 		"taskkill.exe",
-		"mihomo.exe",
 	}
 	for _, needle := range required {
 		if !strings.Contains(script, needle) {
 			t.Fatalf("expected cleanup script to contain %q", needle)
 		}
+	}
+	if strings.Contains(script, "$root + 'bin\\'") {
+		t.Fatal("cleanup script must no longer sweep bundled runtime binaries under bin\\")
 	}
 	if strings.Contains(script, "ExcludePath") {
 		t.Fatal("cleanup script should exclude only the current PID, not every process using the same executable path")

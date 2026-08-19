@@ -1,7 +1,8 @@
 import {
   METHOD_BROWSER_PROXY_BATCH_CHECK_IP_HEALTH,
   METHOD_BROWSER_PROXY_BATCH_TEST_SPEED,
-  METHOD_BROWSER_PROXY_CHECK_IP_HEALTH,
+METHOD_BROWSER_PROXY_CHECK_IP_HEALTH,
+  METHOD_BROWSER_PROXY_GET_MANUAL_IP_HEALTH_RESULT,
   METHOD_BROWSER_PROXY_FETCH_CLASH_BY_URL,
   METHOD_BROWSER_PROXY_GROUP_LIST,
   METHOD_BROWSER_PROXY_LIST,
@@ -248,6 +249,11 @@ export async function testBrowserProxyPreviewBatchSpeed(items: ProtoProxyPreview
 
 export async function checkBrowserProxyIPHealth(proxyId: string, probeRunId = ''): Promise<ProtoProxyIPHealthResult> {
   const payload = await proxyProtoClient.request(METHOD_BROWSER_PROXY_CHECK_IP_HEALTH, encodeBrowserProxyTestRequest({ proxyId, probeRunId }), 30000)
+  return decodeBrowserProxyIPHealthResult(payload)
+}
+
+export async function getBrowserProxyManualIPHealthResult(proxyId: string, probeRunId = ''): Promise<ProtoProxyIPHealthResult> {
+  const payload = await proxyProtoClient.request(METHOD_BROWSER_PROXY_GET_MANUAL_IP_HEALTH_RESULT, encodeBrowserProxyTestRequest({ proxyId, probeRunId }), 15000)
   return decodeBrowserProxyIPHealthResult(payload)
 }
 

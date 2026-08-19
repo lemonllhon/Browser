@@ -36,6 +36,13 @@ type Runtime interface {
 	LogFatal(ctx context.Context, message string)
 	EmitEvent(ctx context.Context, eventName string, optionalData ...any)
 	Quit(ctx context.Context)
+	// CloseWindowAndWait closes the main window and waits until it is fully
+	// destroyed. Wails3's App.Quit cleanup closes windows asynchronously and
+	// detaches the window registry before those events are processed, which
+	// leaves the window alive and produces a "Window #N not found" message
+	// storm that can stall the process exit. Closing and waiting first makes
+	// the cleanup path a no-op for an already-destroyed window.
+	CloseWindowAndWait(ctx context.Context)
 	OpenExternalURL(ctx context.Context, url string)
 	OpenFileDialog(ctx context.Context, options OpenDialogOptions) (string, error)
 	OpenDirectoryDialog(ctx context.Context, options OpenDialogOptions) (string, error)
@@ -72,6 +79,8 @@ func (noopRuntime) LogFatal(ctx context.Context, message string) {}
 func (noopRuntime) EmitEvent(ctx context.Context, eventName string, optionalData ...any) {}
 
 func (noopRuntime) Quit(ctx context.Context) {}
+
+func (noopRuntime) CloseWindowAndWait(ctx context.Context) {}
 
 func (noopRuntime) OpenExternalURL(ctx context.Context, url string) {}
 

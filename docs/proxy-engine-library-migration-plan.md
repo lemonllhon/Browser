@@ -996,3 +996,116 @@ engine-kind
 | 浏览器进程监控 | `backend/browser_process_monitor.go` |
 | 运行时 Profile 清理 | `backend/browser_runtime_shared_state.go` |
 | 代理库依赖现状 | `go.mod`：当前直接依赖 Mihomo，未直接引入已验证的 Xray Core/sing-box runtime |
+
+## 16. 当前进度记录
+
+> 最后更新：2026-08-19。阶段 0、1、5 已完成；阶段 2 POC 完成；阶段 3 分派与回退完成（真机业务回归通过）；阶段 4 Xray embedded 完成；阶段 6 代码、发布侧与真机验收完成（默认 embedded + 发布包移除核心二进制 + 真机实例/切换/测速/健康/IP 检测/关闭流程通过、无子进程残留；路由/云同步/长时泄漏留待完整发布周期验收）。
+
+### 阶段 0、1 结论（已完成）
+
+- `internal/proxy` 全部 Manager 重构为 EnginePool 外观：`EnginePool`、`ProcessEngine`、`EngineSpec`/`EngineStatus`/`ProxyEngine` 合同落地，删除 `XrayBridge` 结构体与 `bridge_shutdown.go`。
+- 进程模式零行为变化：默认 process，环境变量 `TRACE_PROXY_ENGINE_MODE`（process|embedded|mixed）+ 每内核 `TRACE_PROXY_ENGINE_XRAY/SINGBOX/MIHOMO`，未知值回落 process。
+- 测试：`engine_pool_test.go`（fakeEngine，15 个用例）、`singbox_test.go` 池语义改写、`go test ./internal/proxy/...` 全绿。
+
+### 阶段 2 sing-box embedded POC（已完成）
+
+- 引入 `github.com/sagernet/sing-box v1.13.19`（含 sing、sing-mux、sing-tun、sing-vmess、smux、nftables 等新依赖；升级 zap、protobuf 等）。
+- 实现 `singbox_engine.go`：`newSingBoxEmbeddedEngine`（配置校验）+ `SingBoxEmbeddedEngine`（Start/Stop/ListenAddr/Status/LastError/ExitChannel，stop 幂等）。
+- 配置构建：`buildSingBoxStandardOutbound`（type=direct 时带 listen/listen_port 参数）+ outbound 字典，出口 `{tag: proxy-out}`；链式在 outbound 上追加 `detour: chain-front`。
+- 解析与启动 API（v1.13 已核对）：`json.UnmarshalExtendedContext[option.Options]`（注意必须传入 `include.Context(ctx)`，否则报 "missing inbound fields registry in context"）、`box.New(box.Options{Context, Options})`、`(*Box).Start()/Close()`。
+- 已知约束：
+  - hysteria2/tuic/wireguard 协议需要 `with_quic` 构建标签（`include/quic.go` vs `quic_stub.go`）；`go test -tags with_quic ./internal/proxy/...` 已验证通过。
+  - 与 mihomo embedded 相同：仅 TCP 中继（UDP Drop），QUIC 流量由浏览器回退 TCP。
+  - 无认证 socks listener（等价 mihomo `socks.New` 无 auth）。
+- 端到端测试 `singbox_engine_test.go` 全过：真实 HTTP 出口验证、SOCKS5 前置链式、双实例独立生命周期与端口释放、Stop 幂等、未知 outbound 类型拒绝。
+- 验证方式：浏览器经本地端点走 socks5 出口（测试内直接发起 HTTP 请求验证出口数据，满足“实际 HTTP/HTTPS 请求验证出口”完成条件）；无子进程（embedded 不 spawn）；NodeKey 复用由 EnginePool 承担（池测试覆盖）。
+- 依赖冲突处理：`go mod tidy` 曾报 `google.golang.org/genproto/googleapis/rpc/errdetails` ambiguous import（旧 monolith v0.0.0-20210602131652 vs 拆分模块）；将 monolith 升级到 v0.0.0-20260818201246-1b0934165a6f（拆分后版本，已移除 googleapis 子树）解决。
+- 回归：`go test ./...` 仅剩 6 个既有失败（RPA 邮箱相关，已在 HEAD 通过 git worktree 复现确认与本次改动无关）。
+
+### 阶段 3 sing-box Manager 灰度（已完成，待真机业务回归）
+
+- `SingBoxManager` 模式分派已在 `buildEngine`：`engineModeFor(EngineKindSingBox)` 返回 embedded 时构造 `SingBoxEmbeddedEngine`，失败回退 process（`resolveBinary` + `NewProcessEngine`）。
+- 关键修复：`box.New` 从 `Start()` 移到 `newSingBoxEmbeddedEngine` 构造阶段。原因：无 `with_quic` 构建时 hysteria2/tuic 的 outbound 构造器仍注册但返回 `ErrQUICNotIncluded`，失败只发生在 `box.New`；构造期失败让 buildEngine 把"协议不可用"识别为 adapter unavailability 并正确回退 process，而不是运行时启动错误。
+- 模式解析器新增 `resetProxyEngineModesForTest()`（仅测试用），使 `t.Setenv` 后能重新读取环境变量。
+- 新测试 `singbox_manager_embedded_test.go`：
+  - 启动类（with_quic 构建下运行）：EnsureBridge 启动 inbound、proxyId 解析、Acquire 复用/引用计数/StopAll 回收、链式配置、Probe 立即释放、StopAll 停端口。注意 sing-box 节点全是 QUIC 协议，本地无法起真实服务器，故用 `net.Dial` 验证监听存在（真实流量已由引擎层 socks outbound 测试覆盖）。
+  - 回退类（无 with_quic 构建下运行）：hy2 节点 → embedded 拒绝 → 回退 process → 断言二进制查找错误，证明回退路径真实执行。
+  - HTTP 前置 + UDP 节点拒绝（两种构建都运行）。
+  - `TestBuildSingBoxOutboundAllProtocols`：hy2/hysteria2/tuic/anytls URI + YAML 全协议解析。
+  - `TestBuildSingBoxStandardOutboundSchemes`：socks/http 前置 outbound 构建与鉴权字段。
+- 构建条件确认并落地：sing-box embedded 必须 `with_quic` 构建标签（hy2/tuic/wireguard）。已在全部应用构建入口添加：
+  - `scripts/build-wails3-windows.ps1`（正式 Windows 构建）
+  - `bat/dev.bat` 与 `build/config.yml`（dev 构建）
+  - `Taskfile.yml` linux/darwin 构建
+  - `publish/linux/publish-linux.sh`、`publish/mac/publish-mac.sh`（`GOFLAGS="-tags=with_quic"`）
+  - 说明：无 tag 构建中，sing-box embedded 对任何合法 sing-box 节点都回退 process（产品节点全部是 QUIC 协议）。
+- EngineHealthMonitor（§9 规划）未单独实现：pool 的 onDied/ExitChannel 机制已等效承载实例异常通知，`OnBridgeDied` 回调已接入。
+- 待办（需要真机）：固定 Profile、代理路由、自动切换、单节点/批量测速、IP 健康检查在 embedded 模式下的端到端回归。
+
+### 阶段 4 Xray embedded 迁移（已完成）
+
+- 固定依赖：`github.com/xtls/xray-core v1.260327.0`（要求 go >= 1.26，go.mod 已升级；本地 go1.25 自动切 toolchain go1.26.6，CI 用 `go-version-file: go.mod` 自动适配）。与 sing-box v1.13.19 / mihomo 无依赖冲突。
+- 实现 `xray_engine.go`（从 stub 替换为真实现）：
+  - 配置生成与 process 模式共用：`buildRuntimeConfig` 重构，提取 `buildXrayConfigJSON(outbound, frontOutbound, port, dnsServers, logFile)` 纯函数；空 logFile 时 `loglevel: none` 全静默，非空保留原有文件日志。
+  - 内存解析链：`serial.DecodeJSONConfig` → `conf.Config.Build()` → `core.New` → `Start/Close`（v25 无 FromJSON，配置从 reader 解码）。
+  - 必须 `_ import "github.com/xtls/xray-core/main/distro/all"`：core 的 app/protocol/transport 全部靠 init() 注册，漏掉会报 `*proxyman.InboundConfig is not registered`。
+  - 与 sing-box/mihomo 不同：Xray 协议（vmess/vless/trojan/ss）全内置无构建标签；socks inbound `udp: true` 原生支持 UDP 中继；HTTP/HTTPS 前置对 TCP 类节点合法（无 UDP 拒绝逻辑）。
+- 新测试：
+  - `xray_engine_test.go`：真实流量中继（socks outbound 本地服务器）、proxySettings 链式、双实例独立生命周期、Stop 幂等、未知协议拒绝、DNS 配置接受。
+  - `xray_manager_embedded_test.go`：EnsureBridge 启动、proxyId 解析、Acquire 复用、socks5/HTTP 前置链式、Probe 立即释放、StopAll、vmess/vless/trojan/ss 协议矩阵 smoke（无 XrayBinaryPath）、解析失败 surface。
+- 完成条件核对：协议矩阵全过 ✓；embedded 模式不再要求 `XrayBinaryPath` ✓（测试未设置二进制路径）；process 模式保留可回滚 ✓。
+- 说明：Xray embedded 的"构造失败→回退 process"路径与 sing-box 共享同一 `buildEngine` 结构（已由 sing-box 测试覆盖）；manager 可达的合法节点 embedded 均能构造，回退实际仅对配置 bug 生效。
+
+### 阶段 5 Mihomo 可行性 POC 与决策（已完成，门禁通过）
+
+- `mihomo_engine.go`：真 embedded 实现 `MihomoEmbeddedEngine` + `mihomoBridgeTunnel`（TCP relay、UDP Drop、`nat.New()`）+ `proxyAsDialer`（`C.Proxy` 不实现 `C.Dialer`，链式需包装）。
+- 关键踩坑记录：
+  - `init()` 必须调 `inbound.SetAllowedIPs([]netip.Prefix{0.0.0.0/0, ::/0})`：空 lanAllowedIPs 会让 socks accept 循环关闭所有连接。
+  - `ParseProxy` 前必须 `delete(node, "dialer-proxy")`。
+  - 必须 `_ "github.com/metacubex/mihomo/dns"`。
+  - mihomo HTTP outbound `HttpOption` 支持 `tls`/`sni` 字段。
+- 端到端测试 `mihomo_engine_test.go` 全过：直连中继、SOCKS5 前置链式、双实例独立生命周期/端口释放、HTTP 前置+UDP 节点拒绝、Stop 幂等。
+- 决策门结论：通过，可进入生产 adapter 阶段（阶段 5 的“实现 MihomoEmbeddedEngine”已完成）。
+- 遗留：mihomo embedded 仅 TCP（UDP Drop），作为已知限制记录，浏览器 QUIC 回退 TCP 可接受。
+
+### 阶段 6 路由、切换和全量默认切换（代码与发布侧已完成，待完整发布周期验收）
+
+- 依赖纯净性：`proxy_routing_bridge.go` 的 `resolveSelectionUpstream` 原本就只调用 `app.resolveProxyUpstream/resolveChainedProxyUpstream`（ProxyChainService 包装）✓；`proxy_switch_bridge.go` 的 `effectiveProxyURL` 原本直接分派三个 Manager（约 50 行与 ProxyChainService 重复的代码），已重构为 `app.resolveProxyUpstreamWithProxies`（新增兼容包装），自动切换桥现在也只依赖 ProxyChainService。ProxyChainService 仍是唯一的引擎分派实现。
+- 引擎运行指标：`EngineInstance` 已具备 `ID/NodeKey/Kind/ListenAddr/Status/LastError/RefCount/LastUsedAt/StartedAt/Stopping`，`EnginePool.snapshot()` 提供监控/测试读取；无需新增字段。
+- 默认模式切换：`engine_mode.go` 默认已从 process 切换为 embedded——全局 `TRACE_PROXY_ENGINE_MODE` 为空/未知 → Mixed，每内核默认 embedded；`TRACE_PROXY_ENGINE_MODE=process` 仍是诊断回退开关（保留至回滚窗口结束）。新增 `engine_mode_test.go` 三个用例（默认 embedded、process 开关、每内核覆盖）。
+- 发布包移除核心可执行文件（保留兼容代码与本地诊断工具）：
+  - `bat/build.ps1` [8/8] 不再复制 `bin/` 到 `build/bin/bin`（改为清理残留）。
+  - `.github/workflows/publish-windows.yml` 删除 "Verify runtime binaries" 步骤与 staging 中 runtime 复制；`publish/installer.nsi` 删除 SecRuntime 段（卸载清理保留，兼容旧安装残留）。
+  - `bat/publish.ps1` 删除 `Assert-RuntimeHashes` 与 staging runtime 复制。
+  - `publish/linux/publish-linux.sh`、`publish/mac/publish-mac.sh` 删除 runtime 函数、校验与 `bin/` 组装；`--skip-runtime-verify` 参数移除。
+  - `tools/runtime/*`、`publish/runtime-sources.json`、`publish/runtime-manifest.json` 阶段 6 保留（仅本地 process 诊断）；**阶段 7 已整体删除**（`bin/`、`tools/runtime/`、两个 manifest、`publish-macos.yml` 的 verify 步骤、`publish-public.ps1` 的 `-SkipRuntimeCheck` 校验与参数）。
+- 注意（阶段 6 回滚窗口语义，阶段 7 后不再适用）：`TRACE_PROXY_ENGINE_MODE=process` 在新发布包（无核心二进制）下会报"未找到可执行文件"。
+- 真机验收（2026-08-19，dev 版 `-tags with_quic`，仓库根开发数据）全部通过：
+  - 订阅导入 37 节点（clash-yaml 格式，hysteria2/vless 走 Mihomo embedded）；单节点测速（387ms ok）、批量测速（bridge 串行化）、批量 IP 健康检测（6/6 passed）、IPPure 批量 IP 检测（6/6 status=200，风险补充 ippure/ipwhois 成功）。
+  - 手动切换（ProxySwitch 出口更新正常）、实例启动使用代理池（`--proxy-server=http://127.0.0.1:3236` 引擎桥）、实例关闭无残留。
+  - 全程无 xray/sing-box/mihomo 子进程（embedded 生效）；探针桥"立即回收"正常；优雅退出（退出请求 → 清理完成 2.2s）后无残留进程、无残留端口。
+  - 观察到的引擎链路：检测/探针/IPPure 走 Mihomo embedded 桥（`EnsureProbeBridge`，设计如此）；节点流量走桥接引擎（xray/sing-box/mihomo 按协议/格式分派）。
+  - 验证期间临时使用 `TRACE_BROWSER_SKIP_UPDATE_CHECK` 环境变量关闭前端自动更新弹框干扰（`CheckAppUpdate` 短路返回"已跳过更新检查"）；真机验收完成后该控制已删除，恢复为始终检查（生产代码无该开关）。
+  - 完成条件缺口：路由（proxy routes）、云同步、长时间运行泄漏检查未在本次真机覆盖；代理池/固定 Profile、切换、测速、健康/IP 检测、关闭流程均已覆盖。
+- 阶段 6 完成条件中剩余的"路由、云同步、长时间运行泄漏"与完整发布周期验收合并，在真实发布版本上验收；验收通过后再进入阶段 7 进程模式代码清理。
+
+### 阶段 7 清理进程模式代码（已完成）
+
+> 说明：阶段 7 原计划要求阶段 6 完成一个完整发布周期后再执行；用户于 2026-08-19 真机验收通过后指示提前进入并执行完毕。
+
+- 删除 `ProcessEngine`（`engine_process.go`）与三个管理器的核心二进制查找（`resolveBinary`/`resolveEnvPath`/`runtimePlatformDirs`、`XRAY_BINARY_PATH`/`SINGBOX_BINARY_PATH`/`MIHOMO_BINARY_PATH`/`CLASH_META_BINARY_PATH` 环境变量）。
+- 删除代理核心的 `exec.Cmd`、PID、`cmd.Wait`、`taskkill`/`stopProcessTree`（`proxy/sysproc_*.go`）与 mihomo 版本兼容校验（`verifyMihomoCompatibleBinary` 系列）。
+- 删除未使用的 `ClashManager`（`clash.go`）及其调用点：`app.go` 字段/初始化/Config 刷新、`app_shutdown.go` 的 `StopAll` goroutine 与 `BeginShutdown`、`app_backup_ops.go` 备份恢复路径（已审计：`ClashProfile` 无实现者，备份路径仅需同步回收桥接管理器）。
+- 模式解析整体删除（`engine_mode.go` + `engine_mode_test.go`）：`TRACE_PROXY_ENGINE_MODE` 与每内核开关不再存在，三管理器 `buildEngine` 直接构造 embedded 引擎。
+- 残留进程扫描（`residual_processes_*.go`）：不再匹配 `<root>/bin/` 下的运行时；保留 `chrome\` 浏览器残留清理与旧版本孤儿代理进程（命令行含 root 路径）防御清理，不 spawn 任何新进程。
+- 配置：删除 `BrowserConfig.ClashBinaryPath/XrayBinaryPath/SingBoxBinaryPath`（`ChromeBinaryPath` 属浏览器内核，保留）。
+- 测试：删除 `TestMihomoVersionTextDetection`、`TestMihomoBridgeStartsWithoutDownloadingPerNodeGeoIP`、`TestSingBoxManagerEmbeddedFallbackToProcess`；移除 `forceXrayEmbeddedMode/forceSingBoxEmbeddedMode` 及所有 env 开关调用（默认即 embedded）。
+- 发布侧：删除 `bin/`（含 `README.md` 与平台目录）、`tools/runtime/`、`publish/runtime-manifest.json`、`publish/runtime-sources.json`；`publish-macos.yml` 删除 "Verify Darwin runtime binaries" 步骤；`publish-public.ps1` 删除 runtime 清单快照校验与 `-SkipRuntimeCheck` 参数；`publish-linux-docker.ps1` 的换行修复循环不再遍历 `tools/runtime/*.sh`；`publish/installer.nsi` 卸载时 `RMDir /r "$INSTDIR\bin"` 保留（兼容旧安装残留）。
+- 文档：`publish/linux/README.md`、`publish/mac/README.md`、`docs/macos-release-process.md` 更新（runtime 相关描述改为已删除）。
+- 保留（兼容要求）：数据库与 Profile 配置字段（`ProxyId`/`ProxyRouteID`/自动切换字段）不动；`apppath` 对 `bin` 的路径特例保留（旧安装兼容）。
+- 回归：`go vet ./backend/...` 干净；默认构建与 `-tags with_quic` 构建通过；`go test ./backend/internal/proxy/...` 双套全绿（见下节验证）。
+
+### 待办
+
+- 阶段 3/6 收尾（需完整发布周期）：完整发布版本上验收——浏览器实例、路由、切换、探测、云同步、关闭流程全部通过、无残留子进程、长时间运行无泄漏；真机本次已覆盖实例/切换/探测/关闭（无残留），路由与云同步待补。
+- 阶段 7 发布周期复验：阶段 7 代码在真实发布版本上回归（embedded 构建、发布包无核心二进制、升级自旧版本无孤儿进程）。

@@ -47,9 +47,8 @@ type App struct {
 	browserMgr                  *browser.Manager
 	rpaDAO                      *rpa.SQLiteDAO
 	xrayMgr                     *proxy.XrayManager
-	clashMgr                    *proxy.ClashManager
-	clashBridgeMgr              *proxy.ClashBridgeManager
-	singboxMgr                  *proxy.SingBoxManager
+clashBridgeMgr               *proxy.ClashBridgeManager
+	singboxMgr                   *proxy.SingBoxManager
 	proxyRouteDAO               browser.ProxyRouteDAO
 	proxySourcePolicyDAO        browser.ProxySourcePolicyDAO
 	proxyQuarantineDAO          browser.ProxyQuarantineDAO
@@ -61,6 +60,8 @@ type App struct {
 	proxySnapshotMu             sync.Mutex
 	manualProxyHealthMu         sync.Mutex
 	manualProxyHealthActive     map[string]string
+	manualIPHealthCacheMu       sync.Mutex
+	manualIPHealthCache         map[string]manualIPHealthCacheEntry
 	launchCodeSvc               *launchcode.LaunchCodeService
 	launchServer                *launchcode.LaunchServer
 	rpaScheduler                *rpaScheduler
@@ -162,6 +163,7 @@ func NewApp(appRoot string, appVersion ...string) *App {
 		proxyRouteBridgeRefs:    make(map[string]*proxyRoutingBridge),
 		authProxyBridgeRefs:     make(map[string]*authenticatedProxyBridge),
 		manualProxyHealthActive: make(map[string]string),
+		manualIPHealthCache:     make(map[string]manualIPHealthCacheEntry),
 		localDataReady:          make(chan struct{}),
 		startupReady:            make(chan struct{}),
 	}
@@ -333,7 +335,6 @@ func (a *App) startupOnce(ctx context.Context) {
 
 	a.browserMgr = browser.NewManager(cfg, a.appRoot)
 	a.xrayMgr = proxy.NewXrayManager(cfg, a.appRoot)
-	a.clashMgr = proxy.NewClashManager(cfg, a.appRoot)
 	a.clashBridgeMgr = proxy.NewClashBridgeManager(cfg, a.appRoot)
 	a.singboxMgr = proxy.NewSingBoxManager(cfg, a.appRoot)
 
@@ -533,9 +534,6 @@ func (a *App) ReloadConfig() error {
 	if a.xrayMgr != nil {
 		a.xrayMgr.Config = cfg
 	}
-	if a.clashMgr != nil {
-		a.clashMgr.Config = cfg
-	}
 	if a.clashBridgeMgr != nil {
 		a.clashBridgeMgr.Config = cfg
 	}
@@ -690,6 +688,10 @@ func (a *App) ForceQuit() {
 		if err := a.saveCurrentWindowState(a.ctx); err != nil {
 			logger.New("App").Warn("保存窗口尺寸失败", logger.F("error", err.Error()))
 		}
+		// Destroy the main window before Wails cleanup detaches the window
+		// registry. Otherwise the async close event is dropped ("Window #1 not
+		// found" storm) and the window stays alive, stalling the exit loop.
+		a.appRuntime().CloseWindowAndWait(a.ctx)
 		a.appRuntime().Quit(a.ctx)
 	} else {
 		log.Warn("退出请求缺少运行时上下文")
@@ -703,6 +705,7 @@ func (a *App) QuitAppOnly() {
 		if err := a.saveCurrentWindowState(a.ctx); err != nil {
 			logger.New("App").Warn("保存窗口尺寸失败", logger.F("error", err.Error()))
 		}
+		a.appRuntime().CloseWindowAndWait(a.ctx)
 		a.appRuntime().Quit(a.ctx)
 	}
 }
@@ -1921,9 +1924,71 @@ func (a *App) StartBrowserProxyCheckIPHealth(proxyId string, requestedRunIDs ...
 			delete(a.manualProxyHealthActive, key)
 			a.manualProxyHealthMu.Unlock()
 		}()
-		a.browserProxyCheckIPHealthWithRunID(proxyId, runID)
+		result := a.browserProxyCheckIPHealthWithRunID(proxyId, runID)
+		a.storeManualIPHealthResult(proxyId, runID, result)
 	}()
 	return queued
+}
+
+// manualIPHealthCacheTTL 手动 IP 健康检测结果的内存保留时长。结果事件
+// （proxy:iphealth:result）偶尔会在事件通道上丢失，前端看门狗触发时通过
+// BrowserProxyGetManualIPHealthResult 查询该缓存，避免把成功的检测误报为超时。
+const manualIPHealthCacheTTL = 3 * time.Minute
+
+type manualIPHealthCacheEntry struct {
+	RunID  string
+	Result ProxyIPHealthResult
+	Stored time.Time
+}
+
+func (a *App) storeManualIPHealthResult(proxyId, runID string, result ProxyIPHealthResult) {
+	if a == nil || strings.TrimSpace(proxyId) == "" {
+		return
+	}
+	a.manualIPHealthCacheMu.Lock()
+	if a.manualIPHealthCache == nil {
+		a.manualIPHealthCache = make(map[string]manualIPHealthCacheEntry)
+	}
+	a.manualIPHealthCache[strings.ToLower(proxyId)] = manualIPHealthCacheEntry{
+		RunID:  runID,
+		Result: result,
+		Stored: time.Now(),
+	}
+	a.manualIPHealthCacheMu.Unlock()
+}
+
+// BrowserProxyGetManualIPHealthResult 返回最近一次手动 IP 健康检测的最终结果。
+// runID 非空时要求精确匹配，避免返回旧一轮检测的过期结果；未命中返回 queued
+// 状态（即"暂无结果"），调用方据此决定是否真的报超时。
+func (a *App) BrowserProxyGetManualIPHealthResult(proxyId, runID string) ProxyIPHealthResult {
+	notFound := ProxyIPHealthResult{
+		ProxyId: proxyId, ProbeRunID: runID, Source: "trace-cloudflare", Status: "queued",
+		RawData: map[string]interface{}{}, UpdatedAt: time.Now().Format(time.RFC3339),
+	}
+	if a == nil || strings.TrimSpace(proxyId) == "" {
+		notFound.Error = "代理 ID 不能为空"
+		return notFound
+	}
+	key := strings.ToLower(proxyId)
+	a.manualIPHealthCacheMu.Lock()
+	if a.manualIPHealthCache == nil {
+		a.manualIPHealthCache = make(map[string]manualIPHealthCacheEntry)
+	}
+	now := time.Now()
+	for cachedKey, entry := range a.manualIPHealthCache {
+		if now.Sub(entry.Stored) > manualIPHealthCacheTTL {
+			delete(a.manualIPHealthCache, cachedKey)
+		}
+	}
+	entry, exists := a.manualIPHealthCache[key]
+	a.manualIPHealthCacheMu.Unlock()
+	if !exists || now.Sub(entry.Stored) > manualIPHealthCacheTTL {
+		return notFound
+	}
+	if strings.TrimSpace(runID) != "" && entry.RunID != runID {
+		return notFound
+	}
+	return entry.Result
 }
 
 // BrowserProxyBatchCheckIPHealth 批量并发检测代理出口 IP 健康信息。

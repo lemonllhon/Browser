@@ -170,14 +170,17 @@ try {
     }
 
     Write-Host ""
-    Write-Host "[8/8] Copying runtime dependencies..."
+    Write-Host "[8/8] Runtime core binaries no longer shipped..."
     $binDir = Join-Path $repoRoot "bin"
     $targetDir = Join-Path $repoRoot "build/bin/bin"
+    if (Test-Path -LiteralPath $targetDir -PathType Container) {
+        Remove-Item -LiteralPath $targetDir -Recurse -Force -ErrorAction SilentlyContinue
+        Write-Host "OK removed legacy build\bin\bin runtime directory"
+    }
     if (Test-Path -LiteralPath $binDir -PathType Container) {
-        Copy-Item -LiteralPath $binDir -Destination $targetDir -Recurse -Force
-        Write-Host "OK copied bin directory to build\bin\bin\"
+        Write-Host "NOTE local bin\ kept for process-mode diagnostics (not shipped)"
     } else {
-        Write-Host "[WARN] bin directory not found, skipping copy"
+        Write-Host "OK no local bin\ directory found"
     }
 
     Write-Host ""

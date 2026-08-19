@@ -21,6 +21,7 @@ const (
 	MethodBrowserProxyBatchTestSpeed            = "trace.browser.ProxyBatchTestSpeed"
 	MethodBrowserProxyPreviewBatchTestSpeed     = "trace.browser.ProxyPreviewBatchTestSpeed"
 	MethodBrowserProxyCheckIPHealth             = "trace.browser.ProxyCheckIPHealth"
+	MethodBrowserProxyGetManualIPHealthResult   = "trace.browser.ProxyGetManualIPHealthResult"
 	MethodBrowserProxyBatchCheckIPHealth        = "trace.browser.ProxyBatchCheckIPHealth"
 	MethodBrowserProxyPreviewBatchCheckIPHealth = "trace.browser.ProxyPreviewBatchCheckIPHealth"
 	MethodBrowserProxySourcePolicyList          = "trace.browser.ProxySourcePolicyList"
