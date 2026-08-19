@@ -257,6 +257,23 @@ create_app_bundle_from_binary() {
   create_icon_resource "$app_dir/Contents/Resources"
 }
 
+free_dmg_workspace() {
+  # hdiutil needs temporary space in addition to the DMG source tree.
+  # Keep only the exported app before creating the compressed image.
+  if [[ "${CI:-}" != "true" && "${GITHUB_ACTIONS:-}" != "true" ]]; then
+    return 0
+  fi
+  if [[ -n "$APP_SOURCE" && -d "$APP_SOURCE" ]]; then
+    rm -rf "$APP_SOURCE"
+  fi
+  rm -f "$APP_BINARY"
+  if [[ "$KEEP_STAGING" -ne 1 ]]; then
+    rm -rf "$APP_STAGE"
+  fi
+  rm -rf "$ROOT_DIR/frontend/node_modules"
+  (cd "$ROOT_DIR" && go clean -cache -modcache) || true
+}
+
 echo "========================================"
 echo "  Trace Browser macOS Publish"
 echo "========================================"
@@ -350,6 +367,8 @@ if [[ -f "$CHROME_README_SRC" ]]; then
 fi
 
 ditto "$APP_STAGE" "$APP_EXPORT"
+
+free_dmg_workspace
 
 echo "[5/5] Creating macOS DMG..."
 rm -rf "$DMG_ROOT"
