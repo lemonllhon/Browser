@@ -138,6 +138,7 @@ let state: BrowserSharedDataState = {
 
 const listeners = new Set<() => void>()
 const refreshInFlight: Partial<Record<BrowserSharedDataDomain, Promise<void>>> = {}
+const refreshRevisions: Partial<Record<BrowserSharedDataDomain, number>> = {}
 const refreshTimers: Partial<Record<BrowserSharedDataDomain, number>> = {}
 let initialized = false
 let broadcastChannel: BroadcastChannel | null = null
@@ -296,6 +297,7 @@ async function refreshDomain(domain: BrowserSharedDataDomain, silent: boolean): 
   if (refreshInFlight[domain]) {
     return refreshInFlight[domain]
   }
+  const requestRevision = refreshRevisions[domain] || 0
   const task = (async () => {
     if (!silent) patchLoading(domain, true)
     try {
@@ -325,7 +327,13 @@ async function refreshDomain(domain: BrowserSharedDataDomain, silent: boolean): 
           patchState({ extensions: await fetchBrowserExtensions() })
           break
         case 'settings':
-          patchState({ browserSettings: await fetchBrowserSettings() })
+          {
+            const browserSettings = await fetchBrowserSettings()
+            // 保存后如果有旧的设置请求晚返回，不能让旧快照覆盖刚保存的内容。
+            if (requestRevision === (refreshRevisions[domain] || 0)) {
+              patchState({ browserSettings })
+            }
+          }
           break
         case 'logs':
           patchState({ logs: await listAppLogs() })
@@ -349,6 +357,17 @@ async function refreshDomain(domain: BrowserSharedDataDomain, silent: boolean): 
 
 export function getBrowserSharedDataSnapshot(): BrowserSharedDataState {
   return state
+}
+
+export function setBrowserSharedSettings(settings: BrowserSettings) {
+  refreshRevisions.settings = (refreshRevisions.settings || 0) + 1
+  patchState({
+    browserSettings: settings,
+    loaded: {
+      ...state.loaded,
+      settings: true,
+    },
+  })
 }
 
 export function subscribeBrowserSharedData(listener: () => void): () => void {

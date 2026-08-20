@@ -367,10 +367,12 @@ function ChoicePills({
   definition,
   value,
   onChange,
+  compact = false,
 }: {
   definition: ParameterDefinition
   value: string
   onChange: (value: string) => void
+  compact?: boolean
 }) {
   if (!definition.options) return null
   return (
@@ -379,7 +381,7 @@ function ChoicePills({
         <button
           key={option.value}
           type="button"
-          className={`rounded-md border px-2 py-1 text-[11px] transition-colors ${
+          className={`rounded-md border transition-colors ${compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-1 text-[11px]'} ${
             option.value === value
               ? 'border-[var(--color-accent)] bg-[var(--color-accent)]/12 text-[var(--color-accent)]'
               : 'border-[var(--color-border-default)] text-[var(--color-text-muted)] hover:border-[var(--color-border-strong)] hover:text-[var(--color-text-primary)]'
@@ -503,28 +505,29 @@ function ParameterRow({
       onDragStart={event => onDragStart(event, index)}
       onDragOver={event => event.preventDefault()}
       onDrop={event => onDrop(event, index)}
-      className="flex items-start gap-2 rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-2"
+      className="flex items-start gap-1.5 rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-1.5"
     >
-      <GripVertical className="mt-2 h-4 w-4 shrink-0 cursor-grab text-[var(--color-text-muted)]" />
-      <span className="mt-2 flex h-5 min-w-5 items-center justify-center rounded bg-[var(--color-bg-subtle)] px-1 text-[10px] text-[var(--color-text-muted)]">
+      <GripVertical className="mt-1.5 h-3.5 w-3.5 shrink-0 cursor-grab text-[var(--color-text-muted)]" />
+      <span className="mt-1.5 flex h-5 min-w-5 items-center justify-center rounded bg-[var(--color-bg-subtle)] px-1 text-[10px] text-[var(--color-text-muted)]">
         {index + 1}
       </span>
-      <div className="min-w-0 flex-1 space-y-1.5">
+      <div className="min-w-0 flex-1">
         <Input
           value={arg}
           onChange={event => onChange(event.target.value)}
           disabled={disabled}
-          className="h-8 min-w-0 flex-1 px-2 font-mono text-xs"
+          className="h-8 w-full min-w-0 px-2 font-mono text-xs"
           aria-label={`${kind === 'fingerprint' ? '指纹' : '启动'}参数 ${index + 1}`}
         />
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[11px] text-[var(--color-text-muted)]">
+        <div className="mt-1 flex min-h-4 flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="shrink-0 text-[10px] text-[var(--color-text-muted)]">
             {definition?.label || '自定义参数'}
           </span>
           {definition?.options && (
             <ChoicePills
               definition={definition}
               value={value}
+              compact
               onChange={nextValue => onChange(replaceArgumentValue(arg, nextValue))}
             />
           )}
@@ -532,7 +535,7 @@ function ParameterRow({
       </div>
       <button
         type="button"
-        className="mt-1 rounded-md p-1.5 text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-error)]/10 hover:text-[var(--color-error)] disabled:cursor-not-allowed disabled:opacity-50"
+      className="mt-1 rounded-md p-1 text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-error)]/10 hover:text-[var(--color-error)] disabled:cursor-not-allowed disabled:opacity-50"
         onClick={onRemove}
         disabled={disabled}
         aria-label="移除参数"
@@ -599,8 +602,8 @@ function ParameterLane({
   }
 
   return (
-    <div className="min-w-0 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-3">
-      <div className="mb-3 flex items-start justify-between gap-3">
+    <div className="min-w-0 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-2.5">
+      <div className="mb-2.5 flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h4 className="text-sm font-medium text-[var(--color-text-primary)]">{title}</h4>
           <p className="mt-1 text-[11px] leading-4 text-[var(--color-text-muted)]">{summary}</p>
@@ -633,7 +636,7 @@ function ParameterLane({
       </div>
 
       <div
-        className="space-y-2"
+        className="space-y-1.5"
         onDragOver={event => {
           event.preventDefault()
           event.dataTransfer.dropEffect = 'copy'
@@ -660,13 +663,13 @@ function ParameterLane({
             }}
           />
         )) : (
-          <div className="rounded-lg border border-dashed border-[var(--color-border-strong)] px-3 py-5 text-center text-xs text-[var(--color-text-muted)]">
+          <div className="rounded-lg border border-dashed border-[var(--color-border-strong)] px-3 py-4 text-center text-xs text-[var(--color-text-muted)]">
             把上方“？”参数库中的参数拖到这里
           </div>
         )}
       </div>
 
-      <div className="mt-3 flex gap-2">
+      <div className="mt-2.5 flex gap-2">
         <Input
           value={customValue}
           onChange={event => setCustomValue(event.target.value)}

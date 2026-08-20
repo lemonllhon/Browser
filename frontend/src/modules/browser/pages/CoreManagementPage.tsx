@@ -25,6 +25,7 @@ import {
   cancelBrowserCoreDownload,
   deleteBrowserCore,
   fetchCoreExtendedInfo,
+  fetchBrowserSettings,
   onBrowserCoreDownloadProgress,
   openCorePath,
   renameBrowserCorePath,
@@ -41,6 +42,7 @@ import {useSingleFlightCallback} from '../hooks/useSingleFlightCallback'
 import {
   getBrowserSharedDataSnapshot,
   refreshBrowserSharedData,
+  setBrowserSharedSettings,
   useBrowserSharedData
 } from '../stores/browserSharedDataStore'
 import {formatProxyNodeLabel, formatProxyNodeTooltip} from '../utils/proxyDisplay'
@@ -984,8 +986,8 @@ export function CoreManagementPage() {
   // 打开设置编辑弹窗
   const handleEditSettings = async () => {
     dirtySettingsFieldsRef.current.clear()
-    await refreshBrowserSharedData(['settings'], { silent: true })
-    const latestSettings = getBrowserSharedDataSnapshot().browserSettings
+    const latestSettings = await fetchBrowserSettings()
+    setBrowserSharedSettings(latestSettings)
     setSettings(latestSettings)
     setSettingsForm(settingsToForm(latestSettings))
     setSettingsModalOpen(true)
@@ -1010,8 +1012,8 @@ export function CoreManagementPage() {
         startStableWindowMs: Math.max(0, Number(settingsForm.startStableWindowMs) || 1200),
       }
       await saveBrowserSettings(newSettings)
-      await refreshBrowserSharedData(['settings'], { silent: true })
-      const savedSettings = getBrowserSharedDataSnapshot().browserSettings
+      const savedSettings = await fetchBrowserSettings()
+      setBrowserSharedSettings(savedSettings)
       dirtySettingsFieldsRef.current.clear()
       setSettings(savedSettings)
       setSettingsModalOpen(false)
