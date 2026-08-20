@@ -1,5 +1,5 @@
 import {useCallback, useEffect, useRef, useState} from 'react'
-import {Edit2, FolderOpen, RefreshCw, Settings, XCircle} from 'lucide-react'
+import {Check, ChevronDown, Edit2, FolderOpen, RefreshCw, Settings, XCircle} from 'lucide-react'
 import {
   Badge,
   Button,
@@ -8,9 +8,7 @@ import {
   FormItem,
   Input,
   Modal,
-  Select,
   Table,
-  Textarea,
   toast
 } from '../../../shared/components'
 import type {TableColumn} from '../../../shared/components/Table'
@@ -46,6 +44,7 @@ import {
   useBrowserSharedData
 } from '../stores/browserSharedDataStore'
 import {formatProxyNodeLabel, formatProxyNodeTooltip} from '../utils/proxyDisplay'
+import {CoreParameterEditor, splitCoreParameterArgs} from '../components/CoreParameterEditor'
 
 interface CoreDisplayInfo {
   coreId: string
@@ -213,15 +212,108 @@ const coreAssetPlatformPreference = (asset: Pick<OfficialCoreAsset, 'packageKind
 
 type BrowserSettingsField = keyof BrowserSettings
 
-function settingsToForm(settings: BrowserSettings) {
+interface BrowserSettingsForm {
+  userDataRoot: string
+  defaultProxy: string
+  defaultFingerprintArgs: string[]
+  defaultLaunchArgs: string[]
+  startReadyTimeoutMs: number
+  startStableWindowMs: number
+}
+
+function settingsToForm(settings: BrowserSettings): BrowserSettingsForm {
+  const separatedArgs = splitCoreParameterArgs(settings.defaultFingerprintArgs || [], settings.defaultLaunchArgs || [])
   return {
     userDataRoot: settings.userDataRoot,
     defaultProxy: settings.defaultProxy,
-    defaultFingerprintArgs: (settings.defaultFingerprintArgs || []).join('\n'),
-    defaultLaunchArgs: (settings.defaultLaunchArgs || []).join('\n'),
+    defaultFingerprintArgs: separatedArgs.fingerprint,
+    defaultLaunchArgs: separatedArgs.launch,
     startReadyTimeoutMs: settings.startReadyTimeoutMs,
     startStableWindowMs: settings.startStableWindowMs,
   }
+}
+
+interface CoreChoiceOption {
+  value: string
+  label: string
+  title?: string
+}
+
+function CoreThemedChoice({
+  value,
+  options,
+  onChange,
+  disabled,
+  ariaLabel,
+}: {
+  value: string
+  options: CoreChoiceOption[]
+  onChange: (value: string) => void
+  disabled?: boolean
+  ariaLabel?: string
+}) {
+  const [open, setOpen] = useState(false)
+  const containerRef = useRef<HTMLDivElement>(null)
+  const selected = options.find(option => option.value === value) || options[0]
+
+  useEffect(() => {
+    if (!open) return
+    const handleDocumentPointerDown = (event: PointerEvent) => {
+      if (!containerRef.current?.contains(event.target as Node)) setOpen(false)
+    }
+    const handleDocumentKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('pointerdown', handleDocumentPointerDown)
+    document.addEventListener('keydown', handleDocumentKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', handleDocumentPointerDown)
+      document.removeEventListener('keydown', handleDocumentKeyDown)
+    }
+  }, [open])
+
+  return (
+    <div ref={containerRef} className="relative w-full">
+      <button
+        type="button"
+        role="combobox"
+        aria-expanded={open}
+        aria-label={ariaLabel}
+        disabled={disabled}
+        title={selected?.title}
+        onClick={() => setOpen(prev => !prev)}
+        className="flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 text-left text-sm text-[var(--color-text-primary)] transition-colors hover:border-[var(--color-border-strong)] focus:outline-none focus:ring-1 focus:ring-[var(--color-border-strong)] disabled:cursor-not-allowed disabled:bg-[var(--color-bg-muted)] disabled:text-[var(--color-text-muted)]"
+      >
+        <span className="min-w-0 truncate">{selected?.label || '请选择'}</span>
+        <ChevronDown className={`h-4 w-4 shrink-0 text-[var(--color-text-muted)] transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && !disabled && (
+        <div role="listbox" className="absolute left-0 right-0 top-10 z-[70] max-h-60 overflow-y-auto rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-elevated)] p-1.5 shadow-xl">
+          {options.map(option => (
+            <button
+              key={option.value}
+              type="button"
+              role="option"
+              aria-selected={option.value === value}
+              title={option.title}
+              onClick={() => {
+                onChange(option.value)
+                setOpen(false)
+              }}
+              className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-sm transition-colors ${
+                option.value === value
+                  ? 'bg-[var(--color-accent)]/10 text-[var(--color-accent)]'
+                  : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)] hover:text-[var(--color-text-primary)]'
+              }`}
+            >
+              <span className="min-w-0 truncate">{option.label}</span>
+              {option.value === value && <Check className="h-4 w-4 shrink-0" />}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
 }
 
 const isCoreDownloadActive = (progress: CoreDownloadProgressInfo | null) => {
@@ -270,11 +362,11 @@ export function CoreManagementPage() {
     startStableWindowMs: 1200,
   })
   const [settingsModalOpen, setSettingsModalOpen] = useState(false)
-  const [settingsForm, setSettingsForm] = useState({
+  const [settingsForm, setSettingsForm] = useState<BrowserSettingsForm>({
     userDataRoot: '',
     defaultProxy: '',
-    defaultFingerprintArgs: '',
-    defaultLaunchArgs: '',
+    defaultFingerprintArgs: [],
+    defaultLaunchArgs: [],
     startReadyTimeoutMs: 3000,
     startStableWindowMs: 1200,
   })
@@ -899,7 +991,7 @@ export function CoreManagementPage() {
     setSettingsModalOpen(true)
   }
 
-  const updateSettingsFormField = (field: BrowserSettingsField, value: string | number) => {
+  const updateSettingsFormField = <T extends BrowserSettingsField>(field: T, value: BrowserSettingsForm[T]) => {
     dirtySettingsFieldsRef.current.add(field)
     setSettingsForm(prev => ({ ...prev, [field]: value }))
   }
@@ -908,11 +1000,12 @@ export function CoreManagementPage() {
   const handleSaveSettings = async () => {
     setSavingSettings(true)
     try {
+      const separatedArgs = splitCoreParameterArgs(settingsForm.defaultFingerprintArgs, settingsForm.defaultLaunchArgs)
       const newSettings: BrowserSettings = {
         userDataRoot: settingsForm.userDataRoot.trim(),
         defaultProxy: settingsForm.defaultProxy.trim(),
-        defaultFingerprintArgs: settingsForm.defaultFingerprintArgs.split('\n').map(s => s.trim()).filter(Boolean),
-        defaultLaunchArgs: settingsForm.defaultLaunchArgs.split('\n').map(s => s.trim()).filter(Boolean),
+        defaultFingerprintArgs: separatedArgs.fingerprint,
+        defaultLaunchArgs: separatedArgs.launch,
         startReadyTimeoutMs: Math.max(1000, Number(settingsForm.startReadyTimeoutMs) || 3000),
         startStableWindowMs: Math.max(0, Number(settingsForm.startStableWindowMs) || 1200),
       }
@@ -1023,7 +1116,7 @@ export function CoreManagementPage() {
         open={settingsModalOpen}
         onClose={() => setSettingsModalOpen(false)}
         title="编辑全局设置"
-        width="550px"
+        width="980px"
         footer={
           <>
             <Button variant="secondary" onClick={() => setSettingsModalOpen(false)}>取消</Button>
@@ -1032,11 +1125,14 @@ export function CoreManagementPage() {
         }
       >
         <div className="space-y-4">
-          <FormItem label="用户数据根目录">
+          <FormItem label="用户数据根目录（只读）">
             <Input
               value={settingsForm.userDataRoot}
-              onChange={e => updateSettingsFormField('userDataRoot', e.target.value)}
-              placeholder="例如：data"
+              readOnly
+              aria-readonly="true"
+              title="用户数据目录由系统配置自动管理，不支持在此修改"
+              className="cursor-not-allowed bg-[var(--color-bg-muted)]"
+              placeholder="由系统自动管理"
             />
           </FormItem>
           <FormItem label="默认代理配置">
@@ -1046,38 +1142,48 @@ export function CoreManagementPage() {
               placeholder="例如：http://127.0.0.1:7890"
             />
           </FormItem>
-          <FormItem label="默认指纹参数">
-            <Textarea
-              value={settingsForm.defaultFingerprintArgs}
-              onChange={e => updateSettingsFormField('defaultFingerprintArgs', e.target.value)}
-              rows={4}
-              placeholder="每行一个参数，如 --fingerprint-brand=chrome"
-            />
-          </FormItem>
-          <FormItem label="默认启动参数">
-            <Textarea
-              value={settingsForm.defaultLaunchArgs}
-              onChange={e => updateSettingsFormField('defaultLaunchArgs', e.target.value)}
-              rows={4}
-              placeholder="每行一个参数，如 --disable-sync"
+          <FormItem label="默认参数配置" hint="移入 ? 查看中文说明；拖动参数卡片到对应区域">
+            <CoreParameterEditor
+              fingerprintArgs={settingsForm.defaultFingerprintArgs}
+              launchArgs={settingsForm.defaultLaunchArgs}
+              disabled={savingSettings}
+              onChange={(kind, args) => {
+                if (kind === 'fingerprint') {
+                  updateSettingsFormField('defaultFingerprintArgs', args)
+                } else {
+                  updateSettingsFormField('defaultLaunchArgs', args)
+                }
+              }}
             />
           </FormItem>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <FormItem label="启动就绪超时（毫秒）" hint="默认 3000，慢机器可调到 5000-10000">
+            <FormItem
+              label={(
+                <span className="block min-h-10 leading-5">
+                  启动就绪超时（毫秒）
+                  <span className="ml-1 text-xs font-normal text-[var(--color-text-muted)]">（默认 3000，慢机器可调到 5000-10000）</span>
+                </span>
+              )}
+            >
               <Input
-                type="number"
-                min={1000}
-                step={500}
+                type="text"
+                inputMode="numeric"
                 value={settingsForm.startReadyTimeoutMs}
                 onChange={e => updateSettingsFormField('startReadyTimeoutMs', Math.max(1000, Number(e.target.value) || 3000))}
                 placeholder="3000"
               />
             </FormItem>
-            <FormItem label="启动稳定窗口（毫秒）" hint="建议 1200-3000">
+            <FormItem
+              label={(
+                <span className="block min-h-10 leading-5">
+                  启动稳定窗口（毫秒）
+                  <span className="ml-1 text-xs font-normal text-[var(--color-text-muted)]">（建议 1200-3000）</span>
+                </span>
+              )}
+            >
               <Input
-                type="number"
-                min={0}
-                step={100}
+                type="text"
+                inputMode="numeric"
                 value={settingsForm.startStableWindowMs}
                 onChange={e => updateSettingsFormField('startStableWindowMs', Math.max(0, Number(e.target.value) || 1200))}
                 placeholder="1200"
@@ -1178,22 +1284,27 @@ export function CoreManagementPage() {
             ) : (
               <div className="space-y-2 max-h-64 overflow-auto pr-1">
                 {officialAssets.map(asset => (
-                  <label
+                  <button
+                    type="button"
                     key={`${asset.id}-${asset.url}`}
+                    disabled={downloadFormLocked}
+                    onClick={() => handleSelectOfficialAsset(asset.url)}
                     className={`flex items-start gap-3 rounded-lg border p-3 cursor-pointer transition-colors ${
                       downloadForm.selectedAssetUrl === asset.url
                         ? 'border-[var(--color-accent)] bg-[var(--color-accent)]/5'
                         : 'border-[var(--color-border-default)] hover:border-[var(--color-border-strong)]'
                     }`}
                   >
-                    <input
-                      type="radio"
-                      name="official-core-asset"
-                      className="mt-1 accent-[var(--color-accent)]"
-                      checked={downloadForm.selectedAssetUrl === asset.url}
-                      onChange={() => handleSelectOfficialAsset(asset.url)}
-                      disabled={downloadFormLocked}
-                    />
+                    <span
+                      aria-hidden="true"
+                      className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
+                        downloadForm.selectedAssetUrl === asset.url
+                          ? 'border-[var(--color-accent)] bg-[var(--color-accent)]'
+                          : 'border-[var(--color-border-strong)] bg-[var(--color-bg-surface)]'
+                      }`}
+                    >
+                      {downloadForm.selectedAssetUrl === asset.url && <span className="h-1.5 w-1.5 rounded-full bg-white" />}
+                    </span>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-3">
                         <span className="text-sm font-medium text-[var(--color-text-primary)] truncate">
@@ -1205,7 +1316,7 @@ export function CoreManagementPage() {
                         {asset.assetName}
                       </div>
                     </div>
-                  </label>
+                  </button>
                 ))}
                 {officialAssets.length === 0 && (
                   <div className="rounded-md border border-[var(--color-border-default)] px-3 py-6 text-center text-sm text-[var(--color-text-muted)]">暂无可选版本</div>
@@ -1234,10 +1345,9 @@ export function CoreManagementPage() {
           </FormItem>
 
           <FormItem label="下载代理设置">
-            <Select
+            <CoreThemedChoice
               value={downloadForm.proxyMode}
-              onChange={e => {
-                const mode = e.target.value
+              onChange={mode => {
                 setDownloadForm(prev => ({
                   ...prev,
                   proxyMode: mode,
@@ -1246,8 +1356,8 @@ export function CoreManagementPage() {
               }}
               disabled={downloadFormLocked}
               options={[
-                { value: 'system', label: '跟随系统全局代理' },
-                { value: 'direct', label: '直连模式 (不使用代理)' },
+                { value: 'system', label: '跟随系统全局代理', title: '使用系统配置的全局代理' },
+                { value: 'direct', label: '直连模式（不使用代理）', title: '不使用代理连接' },
                 ...(proxies.length > 0 ? [{ value: 'custom', label: '指定应用代理配置...' }] : []),
               ]}
             />
@@ -1255,9 +1365,9 @@ export function CoreManagementPage() {
 
           {downloadForm.proxyMode === 'custom' && (
             <FormItem label="选择代理池节点" required>
-              <Select
+              <CoreThemedChoice
                 value={downloadForm.proxyId}
-                onChange={e => setDownloadForm(prev => ({ ...prev, proxyId: e.target.value }))}
+                onChange={proxyId => setDownloadForm(prev => ({ ...prev, proxyId }))}
                 disabled={downloadFormLocked}
                 options={proxies.map(p => ({
                   value: p.proxyId,
