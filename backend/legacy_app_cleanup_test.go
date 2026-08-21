@@ -58,6 +58,24 @@ func TestMacAppBundleRootForExe(t *testing.T) {
 	}
 }
 
+func TestSanitizeTrashName(t *testing.T) {
+	cases := map[string]string{
+		"Ant Browser.app":            "Browser.app",
+		"com.antbrowser.app.plist":   "com.browser.app.plist",
+		"com.ant-browser.app":        "com.browser.app",
+		"ant.browser.savedState":     "browser.savedState",
+		"ANT_BROWSER_logs":                   "Browser_logs",
+		"trace-browser":              "trace-browser",
+		"com.tracebrowser.app.plist": "com.tracebrowser.app.plist",
+		"Preferences":                "Preferences",
+	}
+	for name, want := range cases {
+		if got := sanitizeTrashName(name); got != want {
+			t.Fatalf("sanitizeTrashName(%q)=%q want=%q", name, got, want)
+		}
+	}
+}
+
 func TestDetectLegacyAppBundleSkipsUnsupportedPlatform(t *testing.T) {
 	if goruntime.GOOS != "darwin" {
 		if _, found := DetectLegacyAppBundle(); found {

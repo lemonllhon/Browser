@@ -6,10 +6,13 @@ import (
 	"os"
 	"path/filepath"
 	goruntime "runtime"
+	"regexp"
 	"strings"
 )
 
 const legacyMacAppBundleName = "Ant Browser.app"
+
+var legacyBrandNamePattern = regexp.MustCompile(`(?i)ant[._\- ]?browser`)
 
 var legacyMacMetadataSubdirs = []string{
 	"Preferences",
@@ -203,7 +206,7 @@ func moveToTrash(src string) error {
 	if err := os.MkdirAll(trashDir, 0700); err != nil {
 		return err
 	}
-	base := filepath.Base(src)
+	base := sanitizeTrashName(filepath.Base(src))
 	target := filepath.Join(trashDir, base)
 	for i := 2; ; i++ {
 		if _, statErr := os.Stat(target); os.IsNotExist(statErr) {
@@ -217,6 +220,16 @@ func moveToTrash(src string) error {
 		return fmt.Errorf("移入废纸篓失败: %w", err)
 	}
 	return nil
+}
+
+// sanitizeTrashName 移除废纸篓条目名称中的旧品牌字样，避免在废纸篓中暴露来源。
+func sanitizeTrashName(name string) string {
+	return legacyBrandNamePattern.ReplaceAllStringFunc(name, func(match string) string {
+		if match != "" && match[0] >= 'A' && match[0] <= 'Z' {
+			return "Browser"
+		}
+		return "browser"
+	})
 }
 
 func ownMacAppBundleRoot() string {
