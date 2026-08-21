@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"ant-chrome/backend/internal/config"
-	"ant-chrome/backend/internal/logger"
+	"trace-browser/backend/internal/config"
+	"trace-browser/backend/internal/logger"
 )
 
 const (
@@ -497,7 +497,7 @@ func fetchIPPureJSONWithClientContext(ctx context.Context, client *http.Client, 
 		}
 		req.Header.Set("Accept", "application/json")
 		req.Header.Set("Cache-Control", "no-cache")
-		req.Header.Set("User-Agent", "AntChrome/1.0")
+		req.Header.Set("User-Agent", "TraceBrowser/1.0")
 		resp, err := client.Do(req)
 		if err != nil {
 			if ctx.Err() != nil {

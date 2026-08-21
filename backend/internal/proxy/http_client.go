@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"ant-chrome/backend/internal/config"
+	"trace-browser/backend/internal/config"
 
 	xproxy "golang.org/x/net/proxy"
 )

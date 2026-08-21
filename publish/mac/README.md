@@ -65,7 +65,7 @@ The repository does not yet have:
 The repository now includes the first macOS writable-state implementation for app bundle roots:
 
 - when the app root is inside `.app/Contents/MacOS` or `.app/Contents/Resources`
-- writable state is redirected to `~/Library/Application Support/ant-browser`
+- writable state is redirected to `~/Library/Application Support/trace-browser`
 - `bin/` stays in the app bundle
 - config, chrome, and data move to the user state root
 
@@ -131,7 +131,7 @@ Recommended structure inside the built app:
 
 Recommended macOS state root:
 
-- `~/Library/Application Support/ant-browser`
+- `~/Library/Application Support/trace-browser`
 
 Recommended contents under the state root:
 
@@ -251,7 +251,7 @@ The macOS work should not be considered complete until all items below are verif
 
 - app launches from Finder
 - app launches after copying to `/Applications`
-- first launch creates `~/Library/Application Support/ant-browser`
+- first launch creates `~/Library/Application Support/trace-browser`
 - `config.yaml` is seeded correctly
 - database and `data/` are created under the user state root
 
@@ -308,7 +308,7 @@ The safest first milestone is:
 - native build on a real Mac
 - unsigned `.app`
 - DMG artifact for internal testing
-- detached writable state under `~/Library/Application Support/ant-browser`
+- detached writable state under `~/Library/Application Support/trace-browser`
 - embedded proxy kernels (no bundled runtimes)
 
 Do not start with:

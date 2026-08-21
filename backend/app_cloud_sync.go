@@ -1,9 +1,9 @@
 package backend
 
 import (
-	"ant-chrome/backend/internal/apppath"
-	"ant-chrome/backend/internal/backup"
-	"ant-chrome/backend/internal/cloudsync"
+	"trace-browser/backend/internal/apppath"
+	"trace-browser/backend/internal/backup"
+	"trace-browser/backend/internal/cloudsync"
 	"context"
 	"fmt"
 	"os"

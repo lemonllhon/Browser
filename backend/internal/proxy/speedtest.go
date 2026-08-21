@@ -13,8 +13,8 @@ import (
 	C "github.com/metacubex/mihomo/constant"
 	"gopkg.in/yaml.v3"
 
-	"ant-chrome/backend/internal/config"
-	"ant-chrome/backend/internal/logger"
+	"trace-browser/backend/internal/config"
+	"trace-browser/backend/internal/logger"
 )
 
 // ─── Clash 标准测延迟 URL ───

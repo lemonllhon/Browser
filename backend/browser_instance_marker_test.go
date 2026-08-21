@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"ant-chrome/backend/internal/browser"
+	"trace-browser/backend/internal/browser"
 )
 
 func TestBrowserInstanceIdentityUsesStableProfileOrder(t *testing.T) {

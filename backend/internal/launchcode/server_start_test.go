@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"testing"
 
-	"ant-chrome/backend/internal/launchcode"
+	"trace-browser/backend/internal/launchcode"
 )
 
 func TestLaunchServerStartWithAutoPort(t *testing.T) {

@@ -1,8 +1,8 @@
 package backend
 
 import (
-	"ant-chrome/backend/internal/browser"
-	"ant-chrome/backend/internal/launchcode"
+	"trace-browser/backend/internal/browser"
+	"trace-browser/backend/internal/launchcode"
 	"fmt"
 )
 

@@ -1,7 +1,7 @@
 package main
 
 import (
-	"ant-chrome/backend"
+	"trace-browser/backend"
 	"context"
 	"embed"
 	"fmt"
@@ -691,7 +691,7 @@ func main() {
 		defer bootstrapLogFile.Close()
 	}
 
-	startupDebugEnabled := envFlagEnabled("ANT_BROWSER_DEBUG_STARTUP")
+	startupDebugEnabled := envFlagEnabled("TRACE_BROWSER_DEBUG_STARTUP")
 	if startupDebugEnabled {
 		log.Printf("应用根目录: %s (dev=%v, wails3=true)", appRoot, isDevMode)
 	}

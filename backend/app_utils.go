@@ -1,10 +1,10 @@
 package backend
 
 import (
-	"ant-chrome/backend/internal/apppath"
-	"ant-chrome/backend/internal/browser"
-	"ant-chrome/backend/internal/config"
-	"ant-chrome/backend/internal/logger"
+	"trace-browser/backend/internal/apppath"
+	"trace-browser/backend/internal/browser"
+	"trace-browser/backend/internal/config"
+	"trace-browser/backend/internal/logger"
 	"fmt"
 	"net"
 	"os"

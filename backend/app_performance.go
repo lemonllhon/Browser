@@ -1,7 +1,7 @@
 package backend
 
 import (
-	"ant-chrome/backend/internal/platform"
+	"trace-browser/backend/internal/platform"
 	goruntime "runtime"
 	"time"
 )

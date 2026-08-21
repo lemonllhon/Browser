@@ -1,7 +1,7 @@
 package backend
 
 import (
-	"ant-chrome/backend/internal/cloudsync"
+	"trace-browser/backend/internal/cloudsync"
 	"strings"
 	"testing"
 	"time"

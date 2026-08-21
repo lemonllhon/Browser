@@ -181,3 +181,83 @@ func assertFileContent(t *testing.T, path, want string) {
 		t.Fatalf("文件内容不符合预期 %s: got=%q want=%q", path, string(data), want)
 	}
 }
+
+func TestMigrateLegacyStateRootRenamesLegacyDir(t *testing.T) {
+	base := t.TempDir()
+	legacyDir := filepath.Join(base, legacyAppStateDirName)
+	if err := os.MkdirAll(filepath.Join(legacyDir, "data"), 0755); err != nil {
+		t.Fatalf("创建旧状态目录失败: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(legacyDir, "config.yaml"), []byte("legacy\n"), 0644); err != nil {
+		t.Fatalf("写入旧配置失败: %v", err)
+	}
+
+	migrateLegacyStateRoot(base)
+
+	newDir := filepath.Join(base, appStateDirName)
+	assertFileContent(t, filepath.Join(newDir, "config.yaml"), "legacy\n")
+	if _, err := os.Stat(filepath.Join(newDir, "data")); err != nil {
+		t.Fatalf("旧 data 目录未随迁移保留: %v", err)
+	}
+	if _, err := os.Stat(legacyDir); !os.IsNotExist(err) {
+		t.Fatalf("旧状态目录应已被重命名，stat err=%v", err)
+	}
+}
+
+func TestMigrateLegacyStateRootKeepsExistingNewDir(t *testing.T) {
+	base := t.TempDir()
+	legacyDir := filepath.Join(base, legacyAppStateDirName)
+	newDir := filepath.Join(base, appStateDirName)
+	for _, dir := range []string{legacyDir, newDir} {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatalf("创建状态目录失败 %s: %v", dir, err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(legacyDir, "legacy.txt"), []byte("old\n"), 0644); err != nil {
+		t.Fatalf("写入旧目录标记失败: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(newDir, "new.txt"), []byte("new\n"), 0644); err != nil {
+		t.Fatalf("写入新目录标记失败: %v", err)
+	}
+
+	migrateLegacyStateRoot(base)
+
+	assertFileContent(t, filepath.Join(newDir, "new.txt"), "new\n")
+	assertFileContent(t, filepath.Join(legacyDir, "legacy.txt"), "old\n")
+}
+
+func TestMigrateLegacyStateRootNoopWithoutLegacyDir(t *testing.T) {
+	base := t.TempDir()
+
+	migrateLegacyStateRoot(base)
+
+	entries, err := os.ReadDir(base)
+	if err != nil {
+		t.Fatalf("读取基准目录失败: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("无旧目录时不应创建任何内容，got=%d entries", len(entries))
+	}
+}
+
+func TestUserStateRootForOSMigratesLegacyDir(t *testing.T) {
+	base := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", base)
+
+	legacyDir := filepath.Join(base, legacyAppStateDirName)
+	if err := os.MkdirAll(legacyDir, 0755); err != nil {
+		t.Fatalf("创建旧状态目录失败: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(legacyDir, "config.yaml"), []byte("migrated\n"), 0644); err != nil {
+		t.Fatalf("写入旧配置失败: %v", err)
+	}
+
+	stateRoot := userStateRootForOS("linux", t.TempDir())
+	if stateRoot != filepath.Join(base, appStateDirName) {
+		t.Fatalf("状态目录不符合预期: got=%s want=%s", stateRoot, filepath.Join(base, appStateDirName))
+	}
+	assertFileContent(t, filepath.Join(stateRoot, "config.yaml"), "migrated\n")
+	if _, err := os.Stat(legacyDir); !os.IsNotExist(err) {
+		t.Fatalf("旧状态目录应已被重命名，stat err=%v", err)
+	}
+}

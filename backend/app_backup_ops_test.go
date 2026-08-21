@@ -1,8 +1,8 @@
 package backend
 
 import (
-	"ant-chrome/backend/internal/config"
-	"ant-chrome/backend/internal/database"
+	"trace-browser/backend/internal/config"
+	"trace-browser/backend/internal/database"
 	"archive/zip"
 	"os"
 	"path/filepath"

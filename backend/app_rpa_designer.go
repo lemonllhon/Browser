@@ -1,8 +1,8 @@
 package backend
 
 import (
-	"ant-chrome/backend/internal/rpa"
-	"ant-chrome/backend/internal/transport/protoipc"
+	"trace-browser/backend/internal/rpa"
+	"trace-browser/backend/internal/transport/protoipc"
 	"archive/zip"
 	"bufio"
 	"bytes"

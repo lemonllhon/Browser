@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"ant-chrome/backend/internal/logger"
+	"trace-browser/backend/internal/logger"
 )
 
 const maxRemoteProfileConfigBytes = 512 * 1024

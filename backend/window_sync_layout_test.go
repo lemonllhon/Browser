@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"ant-chrome/backend/internal/platform"
+	"trace-browser/backend/internal/platform"
 )
 
 func TestNormalizeWindowSyncLayoutSettings(t *testing.T) {

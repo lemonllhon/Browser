@@ -1,8 +1,8 @@
 package backend
 
 import (
-	"ant-chrome/backend/internal/apppath"
-	"ant-chrome/backend/internal/backup"
+	"trace-browser/backend/internal/apppath"
+	"trace-browser/backend/internal/backup"
 	"time"
 )
 

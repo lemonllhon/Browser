@@ -1,6 +1,6 @@
 package backend
 
-import "ant-chrome/backend/internal/browser"
+import "trace-browser/backend/internal/browser"
 
 const browserDefaultsUpdatedEvent = "browser:defaults:updated"
 const browserSettingsUpdatedEvent = "browser:settings:updated"

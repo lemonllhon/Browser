@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"ant-chrome/backend/internal/config"
-	"ant-chrome/backend/internal/logger"
+	"trace-browser/backend/internal/config"
+	"trace-browser/backend/internal/logger"
 )
 
 // 风险补充源只负责丰富已经通过自有健康检查的节点，不参与节点可用性判断。

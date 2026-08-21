@@ -1,7 +1,7 @@
 package backup
 
 import (
-	"ant-chrome/backend/internal/config"
+	"trace-browser/backend/internal/config"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,7 +13,7 @@ import (
 
 const (
 	// PackageFormat 标识导出包格式类型。
-	PackageFormat = "ant-chrome-full-backup"
+	PackageFormat = "trace-browser-full-backup"
 	// ManifestVersion 标识 manifest.json 的结构版本。
 	ManifestVersion = 1
 )

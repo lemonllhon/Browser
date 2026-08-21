@@ -1,7 +1,7 @@
 package backend
 
 import (
-	"ant-chrome/backend/internal/logger"
+	"trace-browser/backend/internal/logger"
 	"context"
 	"fmt"
 	"os/exec"

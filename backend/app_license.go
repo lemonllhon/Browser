@@ -1,7 +1,7 @@
 package backend
 
 import (
-	appconfig "ant-chrome/backend/internal/config"
+	appconfig "trace-browser/backend/internal/config"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"

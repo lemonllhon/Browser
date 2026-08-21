@@ -1,7 +1,7 @@
 package browser
 
 import (
-	"ant-chrome/backend/internal/config"
+	"trace-browser/backend/internal/config"
 	"os"
 	"path/filepath"
 	"runtime"

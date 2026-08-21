@@ -1,7 +1,7 @@
 package proxy
 
 import (
-	"ant-chrome/backend/internal/config"
+	"trace-browser/backend/internal/config"
 	"fmt"
 	"net"
 	"net/url"

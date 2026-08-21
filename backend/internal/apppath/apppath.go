@@ -1,7 +1,7 @@
 package apppath
 
 import (
-	"ant-chrome/backend/internal/fsutil"
+	"trace-browser/backend/internal/fsutil"
 	"io"
 	"os"
 	"path/filepath"
@@ -10,7 +10,10 @@ import (
 	"sync"
 )
 
-const appStateDirName = "ant-browser"
+const (
+	appStateDirName       = "trace-browser"
+	legacyAppStateDirName = "ant-browser"
+)
 
 type roots struct {
 	installRoot string
@@ -164,38 +167,66 @@ func normalizeRoot(appRoot string) string {
 }
 
 func userStateRootForOS(goos, fallback string) string {
+	base := userStateBaseDirForOS(goos)
+	if strings.TrimSpace(base) == "" {
+		if tmp := strings.TrimSpace(os.TempDir()); tmp != "" {
+			return filepath.Join(tmp, appStateDirName)
+		}
+		return fallback
+	}
+	stateRoot := filepath.Join(base, appStateDirName)
+	migrateLegacyStateRoot(base)
+	return stateRoot
+}
+
+func userStateBaseDirForOS(goos string) string {
 	switch normalizeGOOS(goos) {
 	case "windows":
 		if base := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); base != "" {
-			return filepath.Join(base, appStateDirName)
+			return base
 		}
 		// LOCALAPPDATA 是 Windows 的标准本地应用数据目录；保留 APPDATA
 		// 作为精简系统或测试环境下的兼容回退。
 		if base := strings.TrimSpace(os.Getenv("APPDATA")); base != "" {
-			return filepath.Join(base, appStateDirName)
+			return base
 		}
 		if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
-			return filepath.Join(home, "AppData", "Local", appStateDirName)
+			return filepath.Join(home, "AppData", "Local")
 		}
 	case "linux":
 		if base := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); base != "" {
-			return filepath.Join(base, appStateDirName)
+			return base
 		}
 		if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
-			return filepath.Join(home, ".local", "share", appStateDirName)
+			return filepath.Join(home, ".local", "share")
 		}
 	case "darwin":
 		if home := strings.TrimSpace(os.Getenv("HOME")); home != "" {
-			return filepath.Join(home, "Library", "Application Support", appStateDirName)
+			return filepath.Join(home, "Library", "Application Support")
 		}
 		if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
-			return filepath.Join(home, "Library", "Application Support", appStateDirName)
+			return filepath.Join(home, "Library", "Application Support")
 		}
 	}
-	if tmp := strings.TrimSpace(os.TempDir()); tmp != "" {
-		return filepath.Join(tmp, appStateDirName)
+	return ""
+}
+
+// migrateLegacyStateRoot 在首次以新状态目录运行时，把旧品牌目录一次性整体
+// 迁移到新目录。仅当旧目录存在且新目录不存在时执行同卷重命名；任何失败都
+// 静默跳过，应用将以全新状态目录继续运行，不会覆盖用户已有数据。
+func migrateLegacyStateRoot(baseDir string) {
+	legacyDir := filepath.Join(baseDir, legacyAppStateDirName)
+	info, err := os.Stat(legacyDir)
+	if err != nil || !info.IsDir() {
+		return
 	}
-	return fallback
+	newDir := filepath.Join(baseDir, appStateDirName)
+	if _, err := os.Stat(newDir); err == nil {
+		return
+	} else if !os.IsNotExist(err) {
+		return
+	}
+	_ = os.Rename(legacyDir, newDir)
 }
 
 func isMacAppBundleRoot(dir string) bool {
@@ -215,7 +246,7 @@ func dirWritable(dir string) bool {
 		return false
 	}
 
-	file, err := os.CreateTemp(dir, ".ant-browser-write-test-*")
+	file, err := os.CreateTemp(dir, ".trace-browser-write-test-*")
 	if err != nil {
 		return false
 	}

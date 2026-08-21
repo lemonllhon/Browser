@@ -17,9 +17,9 @@ import (
 	"strings"
 	"time"
 
-	"ant-chrome/backend/internal/browser"
-	"ant-chrome/backend/internal/downloader"
-	"ant-chrome/backend/internal/platform"
+	"trace-browser/backend/internal/browser"
+	"trace-browser/backend/internal/downloader"
+	"trace-browser/backend/internal/platform"
 
 	"github.com/google/uuid"
 )

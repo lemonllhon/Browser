@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"ant-chrome/backend/internal/config"
+	"trace-browser/backend/internal/config"
 	"gopkg.in/yaml.v3"
 )
 

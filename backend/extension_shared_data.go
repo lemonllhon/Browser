@@ -12,7 +12,7 @@ import (
 	"runtime"
 	"strings"
 
-	"ant-chrome/backend/internal/browser"
+	"trace-browser/backend/internal/browser"
 )
 
 type extensionSharedDataKind string

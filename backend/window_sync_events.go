@@ -1,8 +1,8 @@
 package backend
 
 import (
-	"ant-chrome/backend/internal/logger"
-	"ant-chrome/backend/internal/transport/protoipc"
+	"trace-browser/backend/internal/logger"
+	"trace-browser/backend/internal/transport/protoipc"
 	"fmt"
 	"strings"
 	"time"

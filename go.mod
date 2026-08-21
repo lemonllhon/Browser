@@ -1,4 +1,4 @@
-module ant-chrome
+module trace-browser
 
 go 1.26
 

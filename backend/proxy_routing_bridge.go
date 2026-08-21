@@ -1,8 +1,8 @@
 package backend
 
 import (
-	"ant-chrome/backend/internal/config"
-	"ant-chrome/backend/internal/logger"
+	"trace-browser/backend/internal/config"
+	"trace-browser/backend/internal/logger"
 	"context"
 	"encoding/binary"
 	"fmt"

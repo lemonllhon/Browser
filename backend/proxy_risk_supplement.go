@@ -1,9 +1,9 @@
 package backend
 
 import (
-	"ant-chrome/backend/internal/config"
-	"ant-chrome/backend/internal/logger"
-	"ant-chrome/backend/internal/proxy"
+	"trace-browser/backend/internal/config"
+	"trace-browser/backend/internal/logger"
+	"trace-browser/backend/internal/proxy"
 	"context"
 	"encoding/json"
 	"fmt"

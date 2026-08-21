@@ -39,7 +39,7 @@
 - 问题集中在 `backend/internal/apppath`，不需要改动前端或其他业务模块。
 - 风险点是 Linux 打包安装目录可能被设置为 `0555` 等只读权限，但测试/运行进程如果具备 root 或 capability，单纯创建临时文件仍可能成功，从而误判安装目录可写。
 - 预期行为是：无写位的安装目录应启用 detached state，除 `bin/` 之外的配置、数据、`chrome/` 目录迁移到用户状态目录。
-- Windows 安装到 `Program Files` 等不可写目录时，同样启用 detached state，状态目录使用 `%LOCALAPPDATA%\ant-browser`。
+- Windows 安装到 `Program Files` 等不可写目录时，同样启用 detached state，状态目录使用 `%LOCALAPPDATA%\trace-browser`。
 
 ### 落地内容
 

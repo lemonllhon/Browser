@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"ant-chrome/backend/internal/browser"
+	"trace-browser/backend/internal/browser"
 )
 
 func (a *App) buildExtensionLaunchArg(profileId string, profileArgs []string, extraArgs []string) (string, int, error) {

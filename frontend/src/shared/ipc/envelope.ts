@@ -233,6 +233,8 @@ export const METHOD_APP_UPDATE_CHECK = 'trace.app.UpdateCheck'
 export const METHOD_APP_UPDATE_DOWNLOAD = 'trace.app.UpdateDownload'
 export const METHOD_APP_UPDATE_INSTALL_DOWNLOADED = 'trace.app.UpdateInstallDownloaded'
 export const METHOD_APP_UPDATE_DOWNLOAD_PORTABLE = 'trace.app.UpdateDownloadPortable'
+export const METHOD_APP_LEGACY_DETECT = 'trace.app.LegacyAppDetect'
+export const METHOD_APP_LEGACY_TRASH = 'trace.app.LegacyAppTrash'
 
 export type RpcEnvelope = {
   requestId: string

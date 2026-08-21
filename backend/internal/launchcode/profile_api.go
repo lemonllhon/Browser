@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"ant-chrome/backend/internal/browser"
-	"ant-chrome/backend/internal/logger"
+	"trace-browser/backend/internal/browser"
+	"trace-browser/backend/internal/logger"
 )
 
 // ProfileWriteRequest 用于创建/更新实例配置。

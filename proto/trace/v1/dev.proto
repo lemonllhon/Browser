@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package trace.v1;
 
-option go_package = "ant-chrome/proto/trace/v1;tracev1";
+option go_package = "trace-browser/proto/trace/v1;tracev1";
 
 message PingRequest {
   string message = 1;

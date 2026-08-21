@@ -457,8 +457,8 @@ function Invoke-WindowsPackaging {
     [System.IO.File]::WriteAllText($installerPath, $installerContent, [System.Text.UTF8Encoding]::new($true))
 
     $stagingAbs = (Resolve-Path $StagingDir).Path
-    $compressionMode = if ($env:ANT_BROWSER_PUBLISH_BEST_COMPRESSION -eq "1") { "best" } else { "fast" }
-    $useNsisConfig = ($env:ANT_BROWSER_NSIS_USE_CONFIG -eq "1")
+    $compressionMode = if ($env:TRACE_BROWSER_PUBLISH_BEST_COMPRESSION -eq "1") { "best" } else { "fast" }
+    $useNsisConfig = ($env:TRACE_BROWSER_NSIS_USE_CONFIG -eq "1")
     Write-Host "  压缩模式: $compressionMode"
     if ($useNsisConfig) {
         Write-Host "  NSIS 全局配置: enabled"
@@ -571,7 +571,7 @@ function Publish-Linux {
     Write-Host ""
 
     $linuxScript = Join-Path $repoRoot "publish/linux/publish-linux-docker.ps1"
-    $archOutFile = Join-Path $env:TEMP ("ant-browser-linux-arch-" + [guid]::NewGuid().ToString("N") + ".txt")
+    $archOutFile = Join-Path $env:TEMP ("trace-browser-linux-arch-" + [guid]::NewGuid().ToString("N") + ".txt")
     if (Test-Path -LiteralPath $archOutFile) {
         Remove-Item -LiteralPath $archOutFile -Force
     }

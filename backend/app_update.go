@@ -1,8 +1,8 @@
 package backend
 
 import (
-	"ant-chrome/backend/internal/logger"
-	"ant-chrome/backend/internal/platform"
+	"trace-browser/backend/internal/logger"
+	"trace-browser/backend/internal/platform"
 	"context"
 	"encoding/hex"
 	"encoding/json"

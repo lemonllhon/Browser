@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"testing"
 
-	"ant-chrome/backend/internal/browser"
+	"trace-browser/backend/internal/browser"
 )
 
 func TestLaunchServerSelectorRefreshesProfileCatalogBeforeGroupMatch(t *testing.T) {

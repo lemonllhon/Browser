@@ -1,8 +1,8 @@
 package browser
 
 import (
-	"ant-chrome/backend/internal/apppath"
-	"ant-chrome/backend/internal/config"
+	"trace-browser/backend/internal/apppath"
+	"trace-browser/backend/internal/config"
 	"os/exec"
 	"sync"
 )

@@ -1,8 +1,8 @@
 package backend
 
 import (
-	appconfig "ant-chrome/backend/internal/config"
-	apptray "ant-chrome/backend/internal/tray"
+	appconfig "trace-browser/backend/internal/config"
+	apptray "trace-browser/backend/internal/tray"
 	"fmt"
 	"os"
 	"path/filepath"

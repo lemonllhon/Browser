@@ -25,7 +25,7 @@ func killResidualRuntimeProcesses(appRoot string) error {
 	exePath, _ := os.Executable()
 	psScript := residualRuntimeCleanupScript()
 
-	tempFile, err := os.CreateTemp("", "ant-chrome-cleanup-*.ps1")
+	tempFile, err := os.CreateTemp("", "trace-browser-cleanup-*.ps1")
 	if err != nil {
 		return fmt.Errorf("创建清理脚本失败: %w", err)
 	}

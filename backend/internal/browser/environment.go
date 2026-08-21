@@ -1,7 +1,7 @@
 package browser
 
 import (
-	"ant-chrome/backend/internal/logger"
+	"trace-browser/backend/internal/logger"
 	"path/filepath"
 	"strings"
 )

@@ -1,7 +1,7 @@
 package launchcode
 
 import (
-	"ant-chrome/backend/internal/browser"
+	"trace-browser/backend/internal/browser"
 	"fmt"
 	"net/http"
 	"sort"

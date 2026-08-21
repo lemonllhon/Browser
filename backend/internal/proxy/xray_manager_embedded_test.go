@@ -1,7 +1,7 @@
 package proxy
 
 import (
-	"ant-chrome/backend/internal/config"
+	"trace-browser/backend/internal/config"
 	"encoding/base64"
 	"encoding/json"
 	"net"

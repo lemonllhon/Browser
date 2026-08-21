@@ -1,9 +1,9 @@
 package backend
 
 import (
-	"ant-chrome/backend/internal/database"
-	"ant-chrome/backend/internal/rpa"
-	"ant-chrome/backend/internal/transport/protoipc"
+	"trace-browser/backend/internal/database"
+	"trace-browser/backend/internal/rpa"
+	"trace-browser/backend/internal/transport/protoipc"
 	"archive/zip"
 	"context"
 	"encoding/json"

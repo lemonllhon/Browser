@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"ant-chrome/backend/internal/logger"
+	"trace-browser/backend/internal/logger"
 )
 
 // engineStopTimeout bounds every Engine.Stop call made by the pool. Process

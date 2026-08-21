@@ -3,15 +3,15 @@ package backend
 import (
 	"encoding/json"
 
-	"ant-chrome/backend/internal/config"
-	"ant-chrome/backend/internal/database"
+	"trace-browser/backend/internal/config"
+	"trace-browser/backend/internal/database"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
-	"ant-chrome/backend/internal/browser"
+	"trace-browser/backend/internal/browser"
 )
 
 func TestChromeExtensionIDForDirectoryUsesManifestKey(t *testing.T) {

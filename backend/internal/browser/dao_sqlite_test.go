@@ -1,8 +1,8 @@
 package browser
 
 import (
-	"ant-chrome/backend/internal/config"
-	"ant-chrome/backend/internal/database"
+	"trace-browser/backend/internal/config"
+	"trace-browser/backend/internal/database"
 	"path/filepath"
 	"reflect"
 	"strings"

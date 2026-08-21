@@ -1,8 +1,8 @@
 package browser
 
 import (
-	"ant-chrome/backend/internal/fsutil"
-	"ant-chrome/backend/internal/logger"
+	"trace-browser/backend/internal/fsutil"
+	"trace-browser/backend/internal/logger"
 	"encoding/json"
 	"fmt"
 	"os"

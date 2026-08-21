@@ -134,7 +134,7 @@ APP_NAME="Trace Browser"
 APP_SUMMARY="Multi-profile browser launcher with proxy-pool management"
 APP_MAINTAINER="Trace Browser Team"
 APP_MAINTAINER_EMAIL="lemon@lemon.vin"
-APP_HOMEPAGE="https://github.com/black-ant/Ant-Browser"
+APP_HOMEPAGE="https://browser.lemon.vin"
 BUILD_DATE_UTC="$(date -u +%F)"
 ICON_SIZES=(16 24 32 48 64 128 256 512)
 

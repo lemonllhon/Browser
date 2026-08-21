@@ -1,7 +1,7 @@
 package browser
 
 import (
-	"ant-chrome/backend/internal/config"
+	"trace-browser/backend/internal/config"
 	"encoding/json"
 	"fmt"
 	"os"

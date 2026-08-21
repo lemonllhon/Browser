@@ -1,10 +1,10 @@
 package backend
 
 import (
-	"ant-chrome/backend/internal/browser"
-	"ant-chrome/backend/internal/config"
-	"ant-chrome/backend/internal/logger"
-	"ant-chrome/backend/internal/proxy"
+	"trace-browser/backend/internal/browser"
+	"trace-browser/backend/internal/config"
+	"trace-browser/backend/internal/logger"
+	"trace-browser/backend/internal/proxy"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -82,7 +82,7 @@ func (a *App) fetchProxySourceContent(sourceID, rawURL string, policy config.Bro
 		return "", "", fmt.Errorf("订阅 URL 无效")
 	}
 	headers := map[string]string{
-		"User-Agent":    "clash-verge/2.0 ant-chrome/1.0",
+		"User-Agent":    "clash-verge/2.0 trace-browser/1.0",
 		"Accept":        "application/yaml,text/yaml,text/plain,*/*",
 		"Cache-Control": "no-cache",
 	}

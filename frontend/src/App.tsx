@@ -3,7 +3,7 @@ import type { ComponentType, ReactNode } from 'react'
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { ThemeProvider } from './shared/theme'
 import { Layout } from './shared/layout'
-import { ToastContainer, Modal, Button, Loading, Progress, toast } from './shared/components'
+import { ToastContainer, Modal, Button, ConfirmModal, Loading, Progress, toast } from './shared/components'
 import { AlertCircle } from 'lucide-react'
 import { useNotificationStore } from './store/notificationStore'
 import { useBackupStore } from './store/backupStore'
@@ -15,11 +15,13 @@ import {
 } from './shared/appUpdateUi'
 import {
   consumePendingProfileTransferDeepLink,
+  detectLegacyAppBundle,
   forceQuitApp,
   onRpaDesignerNotificationEvent,
   quitAppOnly,
   saveWindowState,
   stopBrowserInstance,
+  trashLegacyAppBundle,
   type ProtoRpaDesignerNotification,
 } from './shared/backend/client'
 import {
@@ -611,6 +613,86 @@ function useAutoUpdateCheck() {
   return modal
 }
 
+const LEGACY_APP_CLEANUP_DISMISS_KEY = 'trace-browser.legacy-app-cleanup.dismissed'
+
+function LegacyAppCleanupModal() {
+  const addNotification = useNotificationStore((s) => s.addNotification)
+  const [legacyApp, setLegacyApp] = useState<{ appPath: string; metadataPaths: string[] }>({ appPath: '', metadataPaths: [] })
+  const [open, setOpen] = useState(false)
+
+  useEffect(() => {
+    let dismissed = false
+    try {
+      dismissed = window.localStorage.getItem(LEGACY_APP_CLEANUP_DISMISS_KEY) === '1'
+    } catch {
+      dismissed = false
+    }
+    if (dismissed) return
+
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      detectLegacyAppBundle()
+        .then((result) => {
+          if (!cancelled && result?.found && (result.appPath || result.metadataPaths.length > 0)) {
+            setLegacyApp(result)
+            setOpen(true)
+          }
+        })
+        .catch(() => {})
+    }, 2600)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [])
+
+  const dismiss = () => {
+    setOpen(false)
+    try {
+      window.localStorage.setItem(LEGACY_APP_CLEANUP_DISMISS_KEY, '1')
+    } catch {}
+  }
+
+  const handleConfirm = async () => {
+    try {
+      await trashLegacyAppBundle(legacyApp.appPath, legacyApp.metadataPaths)
+      dismiss()
+      addNotification({
+        type: 'success',
+        title: '旧版本已清理',
+        message: '旧版软件及残留数据已移入废纸篓，可随时从废纸篓恢复或彻底删除',
+      })
+    } catch (error) {
+      console.error('TrashLegacyAppBundle failed', error)
+      dismiss()
+      addNotification({
+        type: 'error',
+        title: '旧版本清理失败',
+        message: '移入废纸篓失败，请手动删除旧版软件及残留文件',
+      })
+    }
+  }
+
+  return (
+    <ConfirmModal
+      open={open}
+      onClose={dismiss}
+      onConfirm={handleConfirm}
+      title="检测到旧版本应用"
+      confirmText="移入废纸篓"
+      danger
+      content={
+        <div className="space-y-2 text-sm">
+          <p>系统中仍保留着旧版本软件。</p>
+          <p className="text-xs text-[var(--color-text-muted)]">
+            用户数据已自动迁移，确认后会把相关内容移入废纸篓，不会影响当前应用。
+          </p>
+        </div>
+      }
+    />
+  )
+}
+
 function CloseConfirmModal() {
   const [open, setOpen] = useState(false)
   const [platform, setPlatform] = useState('windows')
@@ -986,6 +1068,7 @@ function App() {
         <AppRoutes fallback={routeFallback} />
         <ToastContainer />
         {autoUpdateModal}
+        <LegacyAppCleanupModal />
         <CloseConfirmModal />
         <WindowSyncMasterClosedModal />
         <Suspense fallback={null}>

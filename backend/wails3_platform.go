@@ -1,7 +1,7 @@
 package backend
 
 import (
-	"ant-chrome/backend/internal/platform"
+	"trace-browser/backend/internal/platform"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )

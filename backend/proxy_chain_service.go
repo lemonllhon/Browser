@@ -1,7 +1,7 @@
 package backend
 
 import (
-	"ant-chrome/backend/internal/proxy"
+	"trace-browser/backend/internal/proxy"
 	"fmt"
 	"strings"
 	"sync"

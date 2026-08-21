@@ -1,8 +1,8 @@
 package backend
 
 import (
-	"ant-chrome/backend/internal/logger"
-	"ant-chrome/backend/internal/rpa"
+	"trace-browser/backend/internal/logger"
+	"trace-browser/backend/internal/rpa"
 	"context"
 	"encoding/json"
 	"fmt"

@@ -1,7 +1,7 @@
 package backend
 
 import (
-	"ant-chrome/backend/internal/transport/protoipc"
+	"trace-browser/backend/internal/transport/protoipc"
 	"context"
 	"strings"
 )

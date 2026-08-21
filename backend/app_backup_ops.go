@@ -1,11 +1,11 @@
 package backend
 
 import (
-	"ant-chrome/backend/internal/apppath"
-	"ant-chrome/backend/internal/backup"
-	"ant-chrome/backend/internal/browser"
-	"ant-chrome/backend/internal/config"
-	"ant-chrome/backend/internal/logger"
+	"trace-browser/backend/internal/apppath"
+	"trace-browser/backend/internal/backup"
+	"trace-browser/backend/internal/browser"
+	"trace-browser/backend/internal/config"
+	"trace-browser/backend/internal/logger"
 	"archive/zip"
 	"crypto/sha256"
 	"database/sql"
@@ -21,7 +21,7 @@ import (
 	"strings"
 	"time"
 
-	"ant-chrome/backend/internal/platform"
+	"trace-browser/backend/internal/platform"
 )
 
 // BackupInitializeSystem 初始化系统到最开始状态。
@@ -42,7 +42,7 @@ func (a *App) BackupExportPackage() (map[string]interface{}, error) {
 	}
 	a.backupEmitExportProgress("starting", 0, "等待选择导出路径...")
 
-	defaultName := fmt.Sprintf("ant-chrome-backup-%s.zip", time.Now().Format("20060102-150405"))
+	defaultName := fmt.Sprintf("trace-browser-backup-%s.zip", time.Now().Format("20060102-150405"))
 	savePath, err := a.appRuntime().SaveFileDialog(a.ctx, platform.SaveDialogOptions{
 		Title:           "导出配置",
 		DefaultFilename: defaultName,
@@ -752,7 +752,7 @@ func backupShouldSkipZipRelPath(rel string) bool {
 }
 
 func backupExtractAndValidate(zipPath string) (string, backup.Manifest, error) {
-	tmpDir, err := os.MkdirTemp("", "ant-chrome-import-*")
+	tmpDir, err := os.MkdirTemp("", "trace-browser-import-*")
 	if err != nil {
 		return "", backup.Manifest{}, err
 	}

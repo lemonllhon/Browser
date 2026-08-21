@@ -17,8 +17,8 @@ import (
 	"strings"
 	"time"
 
-	"ant-chrome/backend/internal/downloader"
-	"ant-chrome/backend/internal/logger"
+	"trace-browser/backend/internal/downloader"
+	"trace-browser/backend/internal/logger"
 )
 
 const maxPortableUpdateExecutableSize uint64 = 512 << 20

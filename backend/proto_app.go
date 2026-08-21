@@ -1,8 +1,8 @@
 package backend
 
 import (
-	"ant-chrome/backend/internal/platform"
-	"ant-chrome/backend/internal/transport/protoipc"
+	"trace-browser/backend/internal/platform"
+	"trace-browser/backend/internal/transport/protoipc"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -42,6 +42,7 @@ func registerProtoAppHandlers(app *App, dispatcher *protoipc.Dispatcher) {
 	dispatcher.Register(protoipc.MethodBackupExport, app.handleProtoBackupExport)
 	dispatcher.Register(protoipc.MethodBackupImport, app.handleProtoBackupImport)
 	registerProtoUpdateHandlers(app, dispatcher)
+	registerProtoLegacyAppHandlers(app, dispatcher)
 }
 
 func (a *App) handleProtoAppConfigGet(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {

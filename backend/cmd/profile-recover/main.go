@@ -1,10 +1,10 @@
 package main
 
 import (
-	"ant-chrome/backend/internal/apppath"
-	"ant-chrome/backend/internal/browser"
-	"ant-chrome/backend/internal/config"
-	"ant-chrome/backend/internal/database"
+	"trace-browser/backend/internal/apppath"
+	"trace-browser/backend/internal/browser"
+	"trace-browser/backend/internal/config"
+	"trace-browser/backend/internal/database"
 	"database/sql"
 	"encoding/binary"
 	"encoding/json"

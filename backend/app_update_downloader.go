@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"ant-chrome/backend/internal/downloader"
+	"trace-browser/backend/internal/downloader"
 
 	"github.com/wailsapp/wails/v3/pkg/updater"
 )

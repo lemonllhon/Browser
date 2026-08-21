@@ -1,7 +1,7 @@
 package backend
 
 import (
-	"ant-chrome/backend/internal/rpa"
+	"trace-browser/backend/internal/rpa"
 	"context"
 	"fmt"
 	"strings"

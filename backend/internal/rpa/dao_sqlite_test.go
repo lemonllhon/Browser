@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"ant-chrome/backend/internal/database"
+	"trace-browser/backend/internal/database"
 )
 
 func TestSQLiteDAOTaskCRUD(t *testing.T) {

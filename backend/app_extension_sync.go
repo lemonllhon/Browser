@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"ant-chrome/backend/internal/browser"
+	"trace-browser/backend/internal/browser"
 )
 
 // BrowserExtensionSyncDataInput 扩展插件数据同步输入。

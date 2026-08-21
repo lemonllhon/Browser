@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"ant-chrome/backend/internal/browser"
-	"ant-chrome/backend/internal/config"
+	"trace-browser/backend/internal/browser"
+	"trace-browser/backend/internal/config"
 )
 
 func TestProfileBackupZipIncludesProfilesAndCookieBundle(t *testing.T) {
