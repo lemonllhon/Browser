@@ -233,6 +233,38 @@ jobs:
       - name: Run focused compatibility tests
         run: go test ./backend/internal/config ./backend/internal/apppath ./backend/internal/proxy
 
+      - name: Free runner disk space
+        run: |
+          set -euo pipefail
+
+          echo "Disk space before cleanup:"
+          df -h /
+
+          # CLI 打包只需要 macOS SDK；移除预装的 iOS/TV/Watch 模拟器运行时与文档，
+          # 这些目录动辄占用十几 GB，是 hdiutil 创建 DMG 时磁盘耗尽的主因。
+          shopt -s nullglob
+          for xcode in /Applications/Xcode*.app; do
+            sudo rm -rf \
+              "$xcode/Contents/Developer/Platforms/iPhoneOS.platform" \
+              "$xcode/Contents/Developer/Platforms/iPhoneSimulator.platform" \
+              "$xcode/Contents/Developer/Platforms/AppleTVOS.platform" \
+              "$xcode/Contents/Developer/Platforms/AppleTVSimulator.platform" \
+              "$xcode/Contents/Developer/Platforms/WatchOS.platform" \
+              "$xcode/Contents/Developer/Platforms/WatchSimulator.platform" \
+              "$xcode/Contents/Developer/Platforms/XRPlatform.platform" \
+              "$xcode/Contents/Developer/Documentation" \
+              "$xcode/Contents/Developer/usr/share/doc"
+          done
+          shopt -u nullglob
+
+          rm -rf ~/Library/Developer/CoreSimulator || true
+          rm -rf ~/Library/Android/sdk || true
+          rm -rf /usr/local/Caskroom || true
+          brew cleanup --prune=all >/dev/null 2>&1 || true
+
+          echo "Disk space after cleanup:"
+          df -h /
+
       - name: Build macOS package
         env:
           GOPROXY: https://proxy.golang.org,direct

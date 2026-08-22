@@ -274,6 +274,23 @@ free_dmg_workspace() {
   (cd "$ROOT_DIR" && go clean -cache -modcache) || true
 }
 
+detach_stale_dmg_volume() {
+  local mount_root="/Volumes"
+  local target="$mount_root/Trace Browser ${VERSION}"
+  local attempt=0
+  while [[ -d "$target" && "$attempt" -lt 3 ]]; do
+    echo "[INFO] detaching stale DMG volume: $target"
+    hdiutil detach "$target" -force >/dev/null 2>&1 || true
+    sleep 2
+    attempt=$((attempt + 1))
+    [[ -d "$target" ]] || return 0
+  done
+}
+
+log_free_disk_space() {
+  df -h . || true
+}
+
 echo "========================================"
 echo "  Trace Browser macOS Publish"
 echo "========================================"
@@ -376,12 +393,15 @@ mkdir -p "$DMG_ROOT"
 ditto "$APP_EXPORT" "$DMG_ROOT/Trace Browser.app"
 ln -s /Applications "$DMG_ROOT/Applications"
 rm -f "$OUTPUT_DIR/$DMG_NAME"
+detach_stale_dmg_volume
+log_free_disk_space
 hdiutil create \
   -volname "Trace Browser ${VERSION}" \
   -srcfolder "$DMG_ROOT" \
   -ov \
   -format UDZO \
   "$OUTPUT_DIR/$DMG_NAME"
+log_free_disk_space
 
 echo "Artifacts generated:"
 echo "  - $APP_EXPORT"
