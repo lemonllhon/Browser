@@ -359,6 +359,18 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 		fmt.Sprintf("--remote-debugging-port=%d", assignedDebugPort),
 		"--disable-session-crashed-bubble",
 	}
+	if stdruntime.GOOS == "linux" {
+		if identity, ok := a.browserInstanceIdentityForProfileID(profileId); ok {
+			if err := a.ensureLinuxInstanceDesktopFile(identity, chromeBinaryPath); err != nil {
+				log.Warn("实例桌面图标文件准备失败",
+					logger.F("profile_id", profileId),
+					logger.F("error", err.Error()),
+				)
+			} else {
+				args = append(args, "--class="+linuxInstanceWindowClass(identity.Index))
+			}
+		}
+	}
 
 	localeCountry := a.profileLaunchProxyCountry(profile, proxies)
 	localeTimezone := a.profileLaunchProxyTimezone(profile, proxies)

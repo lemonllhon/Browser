@@ -243,7 +243,7 @@ func (a *App) applyBrowserInstanceIdentityMarker(identity browserInstanceIdentit
 	log := logger.New("Browser")
 	script := browserInstanceMarkerScript(identity.Marker)
 	iconPath := ""
-	if identity.Index > 0 && stdruntime.GOOS == "windows" {
+	if identity.Index > 0 && (stdruntime.GOOS == "windows" || stdruntime.GOOS == "darwin") {
 		if path, err := a.browserInstanceMarkerIconPath(identity.Index); err == nil {
 			iconPath = path
 		} else {
@@ -393,18 +393,24 @@ func (a *App) browserInstanceMarkerIconPath(index int) (string, error) {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return "", err
 	}
-	path := filepath.Join(dir, fmt.Sprintf("trace-instance-%02d.ico", index))
+	ext := "ico"
 	data, err := renderBrowserInstanceIcon(index)
+	switch stdruntime.GOOS {
+	case "darwin", "linux":
+		ext = "png"
+		data, err = renderBrowserInstanceDockIcon(index)
+	}
 	if err != nil {
 		return "", err
 	}
+	path := filepath.Join(dir, fmt.Sprintf("trace-instance-%02d.%s", index, ext))
 	if err := os.WriteFile(path, data, 0644); err != nil {
 		return "", err
 	}
 	return path, nil
 }
 
-func renderBrowserInstanceIcon(index int) ([]byte, error) {
+func browserInstanceIconLabel(index int) string {
 	if index <= 0 {
 		index = 1
 	}
@@ -412,6 +418,19 @@ func renderBrowserInstanceIcon(index int) ([]byte, error) {
 	if index > 99 {
 		label = "99"
 	}
+	return label
+}
+
+func renderBrowserInstanceDockIcon(index int) ([]byte, error) {
+	baseFrames, _ := decodeBrowserInstanceBaseIconFrames(browserInstanceBaseIconICO)
+	return renderBrowserInstanceIconPNG(256, browserInstanceIconLabel(index), browserInstanceIconColor(index), baseFrames[256])
+}
+
+func renderBrowserInstanceIcon(index int) ([]byte, error) {
+	if index <= 0 {
+		index = 1
+	}
+	label := browserInstanceIconLabel(index)
 	bg := browserInstanceIconColor(index)
 	baseFrames, _ := decodeBrowserInstanceBaseIconFrames(browserInstanceBaseIconICO)
 	frames := []struct {
