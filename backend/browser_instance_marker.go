@@ -243,7 +243,7 @@ func (a *App) applyBrowserInstanceIdentityMarker(identity browserInstanceIdentit
 	log := logger.New("Browser")
 	script := browserInstanceMarkerScript(identity.Marker)
 	iconPath := ""
-	if identity.Index > 0 && (stdruntime.GOOS == "windows" || stdruntime.GOOS == "darwin") {
+	if identity.Index > 0 && stdruntime.GOOS == "windows" {
 		if path, err := a.browserInstanceMarkerIconPath(identity.Index); err == nil {
 			iconPath = path
 		} else {
