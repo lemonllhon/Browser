@@ -1,12 +1,12 @@
 package browser
 
 import (
-	"trace-browser/backend/internal/logger"
 	"fmt"
 	"os/exec"
 	"sort"
 	"strings"
 	"time"
+	"trace-browser/backend/internal/logger"
 
 	"github.com/google/uuid"
 )
@@ -365,7 +365,12 @@ func (m *Manager) Update(profileId string, input ProfileInput) (*Profile, error)
 	}
 	fingerprintArgs, launchArgs := normalizeProfileFingerprintArgs(input.FingerprintArgs, input.LaunchArgs)
 	profile.ProfileName = profileName
-	profile.UserDataDir = input.UserDataDir
+	profile.UserDataDir = strings.TrimSpace(input.UserDataDir)
+	if profile.UserDataDir == "" {
+		// “留空自动生成”必须落成稳定的实例目录，不能每次启动
+		// 都依赖运行时回退，否则跨版本或跨平台后容易产生第二套资料。
+		profile.UserDataDir = profile.ProfileId
+	}
 	profile.CoreId = normalizeProfileCoreID(input.CoreId)
 	profile.FingerprintArgs = fingerprintArgs
 	previousAutoSwitchEnabled := profile.AutoProxySwitchEnabled
@@ -465,14 +470,18 @@ func (m *Manager) Delete(profileId string) error {
 // ApplyDefaults 应用默认配置
 func (m *Manager) ApplyDefaults(profile *Profile) bool {
 	log := logger.New("Browser")
+	changed := false
 	if profile.FingerprintArgs == nil || len(profile.FingerprintArgs) == 0 {
 		profile.FingerprintArgs = append([]string{}, m.Config.Browser.DefaultFingerprintArgs...)
+		changed = true
 	}
 	if profile.LaunchArgs == nil || len(profile.LaunchArgs) == 0 {
 		profile.LaunchArgs = append([]string{}, m.Config.Browser.DefaultLaunchArgs...)
+		changed = true
 	}
 	if strings.TrimSpace(profile.UserDataDir) == "" {
 		profile.UserDataDir = profile.ProfileId
+		changed = true
 	}
 	profile.CoreId = normalizeProfileCoreID(profile.CoreId)
 	if profile.CoreId == "" {
@@ -503,7 +512,7 @@ func (m *Manager) ApplyDefaults(profile *Profile) bool {
 		profile.ProxyConfig = m.Config.Browser.DefaultProxy
 		proxyChanged = true
 	}
-	return proxyChanged
+	return changed || proxyChanged
 }
 
 // Copy 复制实例配置（除指纹参数外全部复制，指纹使用默认值生成新种子）

@@ -1,9 +1,9 @@
 package browser
 
 import (
-	"trace-browser/backend/internal/config"
 	"errors"
 	"testing"
+	"trace-browser/backend/internal/config"
 )
 
 type proxyDAOStub struct {
@@ -64,5 +64,18 @@ func TestGetProxyConfigByIdFallbackToConfig(t *testing.T) {
 	}
 	if got != "http://127.0.0.1:7890" {
 		t.Fatalf("unexpected proxy config: %q", got)
+	}
+}
+
+func TestApplyDefaultsPersistsStableUserDataDirForBlankProfile(t *testing.T) {
+	cfg := config.DefaultConfig()
+	mgr := NewManager(cfg, t.TempDir())
+	profile := &Profile{ProfileId: "profile-mac-default", ProfileName: "默认实例"}
+
+	if !mgr.ApplyDefaults(profile) {
+		t.Fatal("blank user data directory should be reported as a persisted default change")
+	}
+	if profile.UserDataDir != profile.ProfileId {
+		t.Fatalf("blank user data directory should use profile id, got=%q", profile.UserDataDir)
 	}
 }

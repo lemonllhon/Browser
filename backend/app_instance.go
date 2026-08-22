@@ -35,6 +35,63 @@ func (a *App) BrowserInstanceStartWithParams(profileId string, extraLaunchArgs [
 	return a.browserInstanceStartInternal(profileId, extraLaunchArgs, startURLs, skipDefaultStartURLs, true, 0)
 }
 
+// adoptLegacyDefaultUserDataDirLocked 兼容早期默认实例使用的 data/default。
+// 调用方已持有 browserMgr.Mutex；只有当前实例是唯一未指定目录的实例时才
+// 采用旧目录，避免多个实例意外共享同一套 Chromium 资料。
+// 当所有受支持版本完成一次启动迁移、数据库中的 user_data_dir 全部非空后，
+// 可移除此兼容探测分支。
+func (a *App) adoptLegacyDefaultUserDataDirLocked(profile *browser.Profile) bool {
+	if a == nil || a.browserMgr == nil || profile == nil || strings.TrimSpace(profile.UserDataDir) != "" {
+		return false
+	}
+	profileID := strings.TrimSpace(profile.ProfileId)
+	if profileID == "" {
+		return false
+	}
+
+	for otherID, other := range a.browserMgr.Profiles {
+		if otherID == profileID || other == nil {
+			continue
+		}
+		otherDir := strings.TrimSpace(other.UserDataDir)
+		if otherDir == "" || strings.EqualFold(otherDir, "default") {
+			return false
+		}
+	}
+
+	root := strings.TrimSpace(a.browserMgr.Config.Browser.UserDataRoot)
+	if root == "" {
+		root = "data"
+	}
+	root = a.browserMgr.ResolveRelativePath(root)
+	legacyDir := filepath.Join(root, "default")
+	if filepath.Clean(legacyDir) == filepath.Clean(a.browserMgr.ResolveUserDataDir(profile)) {
+		return false
+	}
+	if !hasChromiumUserDataFiles(legacyDir) {
+		return false
+	}
+
+	profile.UserDataDir = "default"
+	logger.New("Browser").Info("实例沿用旧默认用户数据目录",
+		logger.F("profile_id", profileID),
+		logger.F("user_data_dir", legacyDir),
+	)
+	return true
+}
+
+func hasChromiumUserDataFiles(userDataDir string) bool {
+	for _, candidate := range []string{
+		filepath.Join(userDataDir, "Local State"),
+		filepath.Join(userDataDir, "Default", "Preferences"),
+	} {
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []string, startURLs []string, skipDefaultStartURLs bool, preferVisibleWindow bool, preferredMarkerIndex int) (*BrowserProfile, error) {
 	log := logger.New("Browser")
 	opLock := a.profileOperationLock(profileId)
@@ -107,8 +164,12 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 	sanitizedProfileLaunchArgs, managedProfileArgs := sanitizeManagedLaunchArgs(profile.LaunchArgs)
 	sanitizedExtraLaunchArgs, managedExtraArgs := sanitizeManagedLaunchArgs(normalizedExtraLaunchArgs)
 
-	proxyChanged := a.browserMgr.ApplyDefaults(profile)
-	if proxyChanged {
+	// 旧版/旧迁移可能把默认实例的 user_data_dir 留空，而旧资料仍在
+	// data/default。先在唯一且未被其他实例占用时复用这个目录，避免升级后
+	// 空值回退到 profile ID，导致登录态落到第二套资料中。
+	legacyUserDataChanged := a.adoptLegacyDefaultUserDataDirLocked(profile)
+	profileDefaultsChanged := a.browserMgr.ApplyDefaults(profile)
+	if legacyUserDataChanged || profileDefaultsChanged {
 		if a.browserMgr.ProfileDAO != nil {
 			_ = a.browserMgr.ProfileDAO.Upsert(profile)
 		} else {
@@ -134,6 +195,10 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 	}
 
 	userDataDir := a.browserMgr.ResolveUserDataDir(profile)
+	log.Info("实例用户数据目录已解析",
+		logger.F("profile_id", profileId),
+		logger.F("user_data_dir", userDataDir),
+	)
 	if err := os.MkdirAll(userDataDir, 0755); err != nil {
 		startErr := fmt.Errorf("实例启动失败：无法创建用户数据目录 %s。原因：%w。请检查目录权限或路径配置。", userDataDir, err)
 		log.Error("用户数据目录创建失败", logger.F("profile_id", profileId), logger.F("dir", userDataDir), logger.F("error", err.Error()), logger.F("reason", startErr.Error()))

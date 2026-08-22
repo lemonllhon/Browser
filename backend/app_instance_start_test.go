@@ -1,8 +1,6 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/browser"
-	"trace-browser/backend/internal/config"
 	"errors"
 	"fmt"
 	"net"
@@ -15,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"trace-browser/backend/internal/browser"
+	"trace-browser/backend/internal/config"
 )
 
 func TestEnsureNewWindowLaunchArgAddsFlagOnce(t *testing.T) {
@@ -30,6 +30,54 @@ func TestEnsureNewWindowLaunchArgAddsFlagOnce(t *testing.T) {
 	want = []string{"--new-window", "--lang=en-US"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("ensureNewWindowLaunchArg 不应重复追加: got=%v want=%v", got, want)
+	}
+}
+
+func TestAdoptLegacyDefaultUserDataDirForSingleBlankProfile(t *testing.T) {
+	root := t.TempDir()
+	app := newRuntimeStateTestApp(root)
+	profileID := "profile-legacy-default"
+	app.browserMgr.Profiles[profileID] = &BrowserProfile{
+		ProfileId:   profileID,
+		ProfileName: "默认实例",
+	}
+	legacyDir := filepath.Join(root, "data", "default")
+	if err := os.MkdirAll(filepath.Join(legacyDir, "Default"), 0o755); err != nil {
+		t.Fatalf("创建旧用户数据目录失败: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(legacyDir, "Local State"), []byte("{}"), 0o644); err != nil {
+		t.Fatalf("创建旧 Local State 失败: %v", err)
+	}
+
+	app.browserMgr.Mutex.Lock()
+	changed := app.adoptLegacyDefaultUserDataDirLocked(app.browserMgr.Profiles[profileID])
+	got := app.browserMgr.Profiles[profileID].UserDataDir
+	app.browserMgr.Mutex.Unlock()
+
+	if !changed || got != "default" {
+		t.Fatalf("expected legacy default directory to be adopted, changed=%v dir=%q", changed, got)
+	}
+}
+
+func TestDoNotAdoptLegacyDefaultUserDataDirWhenAnotherBlankProfileExists(t *testing.T) {
+	root := t.TempDir()
+	app := newRuntimeStateTestApp(root)
+	app.browserMgr.Profiles["profile-a"] = &BrowserProfile{ProfileId: "profile-a"}
+	app.browserMgr.Profiles["profile-b"] = &BrowserProfile{ProfileId: "profile-b"}
+	legacyDir := filepath.Join(root, "data", "default")
+	if err := os.MkdirAll(legacyDir, 0o755); err != nil {
+		t.Fatalf("创建旧用户数据目录失败: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(legacyDir, "Local State"), []byte("{}"), 0o644); err != nil {
+		t.Fatalf("创建旧 Local State 失败: %v", err)
+	}
+
+	app.browserMgr.Mutex.Lock()
+	changed := app.adoptLegacyDefaultUserDataDirLocked(app.browserMgr.Profiles["profile-a"])
+	app.browserMgr.Mutex.Unlock()
+
+	if changed {
+		t.Fatal("legacy directory must not be shared by multiple blank profiles")
 	}
 }
 
