@@ -372,23 +372,6 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 		}
 	}
 
-	if stdruntime.GOOS == "darwin" {
-		if identity, ok := a.browserInstanceIdentityForProfileID(profileId); ok {
-			if wrapped, err := a.prepareDarwinInstanceWrapper(identity, chromeBinaryPath); err != nil {
-				log.Warn("实例独立应用包准备失败，使用原始内核启动",
-					logger.F("profile_id", profileId),
-					logger.F("error", err.Error()),
-				)
-			} else if wrapped != "" && wrapped != chromeBinaryPath {
-				log.Info("实例将以独立应用包启动",
-					logger.F("profile_id", profileId),
-					logger.F("app_path", wrapped),
-				)
-				chromeBinaryPath = wrapped
-			}
-		}
-	}
-
 	localeCountry := a.profileLaunchProxyCountry(profile, proxies)
 	localeTimezone := a.profileLaunchProxyTimezone(profile, proxies)
 	effectiveFingerprintArgs := resolveFingerprintArgsForLaunch(applyAutoLocaleFingerprintArgs(profile.FingerprintArgs, localeCountry, localeTimezone))
