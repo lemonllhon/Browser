@@ -1,9 +1,6 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/browser"
-	"trace-browser/backend/internal/logger"
-	"trace-browser/backend/internal/proxy"
 	"context"
 	"fmt"
 	"os"
@@ -12,6 +9,10 @@ import (
 	stdruntime "runtime"
 	"strings"
 	"time"
+
+	"trace-browser/backend/internal/browser"
+	"trace-browser/backend/internal/logger"
+	"trace-browser/backend/internal/proxy"
 )
 
 // ============================================================================
@@ -373,20 +374,7 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 	}
 
 	if stdruntime.GOOS == "darwin" {
-		if identity, ok := a.browserInstanceIdentityForProfileID(profileId); ok {
-			if wrapped, err := a.prepareDarwinInstanceWrapper(identity, chromeBinaryPath); err != nil {
-				log.Warn("实例独立应用包准备失败，使用原始内核启动",
-					logger.F("profile_id", profileId),
-					logger.F("error", err.Error()),
-				)
-			} else if wrapped != "" && wrapped != chromeBinaryPath {
-				log.Info("实例将以独立应用包启动",
-					logger.F("profile_id", profileId),
-					logger.F("app_path", wrapped),
-				)
-				chromeBinaryPath = wrapped
-			}
-		}
+		chromeBinaryPath = a.resolveDarwinInstanceLaunchBinary(profileId, chromeBinaryPath)
 	}
 
 	localeCountry := a.profileLaunchProxyCountry(profile, proxies)
@@ -1138,6 +1126,7 @@ func (a *App) openBrowserWindowForRunningProfile(profile *BrowserProfile, extraL
 	if err != nil {
 		return err
 	}
+	chromeBinaryPath = a.resolveDarwinInstanceLaunchBinary(profile.ProfileId, chromeBinaryPath)
 
 	userDataDir := a.browserMgr.ResolveUserDataDir(profile)
 	if err := os.MkdirAll(userDataDir, 0755); err != nil {

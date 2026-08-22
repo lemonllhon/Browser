@@ -7,9 +7,12 @@ import (
 	"path/filepath"
 	stdruntime "runtime"
 	"strings"
+
+	"trace-browser/backend/internal/logger"
 )
 
 const darwinInstanceWrapperMarkerVersion = "trace-browser-instance-wrapper-v2"
+const darwinInstanceIconsetTempPattern = "trace-browser-iconset-*.iconset"
 
 // darwinInstanceBundleInfo 解析内核可执行路径所属的 .app bundle，
 // 返回 bundle 根目录与可执行文件名。仅接受 <root>/X.app/Contents/MacOS/<name> 布局。
@@ -76,6 +79,33 @@ func (a *App) prepareDarwinInstanceWrapper(identity browserInstanceIdentity, chr
 	return filepath.Join(wrapper, "Contents", "MacOS", execName), nil
 }
 
+func (a *App) resolveDarwinInstanceLaunchBinary(profileID, chromeBinaryPath string) string {
+	if stdruntime.GOOS != "darwin" {
+		return chromeBinaryPath
+	}
+	identity, ok := a.browserInstanceIdentityForProfileID(profileID)
+	if !ok {
+		return chromeBinaryPath
+	}
+
+	wrapped, err := a.prepareDarwinInstanceWrapper(identity, chromeBinaryPath)
+	if err != nil {
+		logger.New("Browser").Warn("实例独立应用包准备失败，使用原始内核启动",
+			logger.F("profile_id", profileID),
+			logger.F("error", err.Error()),
+		)
+		return chromeBinaryPath
+	}
+	if wrapped == "" || wrapped == chromeBinaryPath {
+		return chromeBinaryPath
+	}
+	logger.New("Browser").Info("实例将以独立应用包启动",
+		logger.F("profile_id", profileID),
+		logger.F("app_path", wrapped),
+	)
+	return wrapped
+}
+
 func buildDarwinInstanceWrapper(sourceBundle, wrapper string, index int, execName string) error {
 	if err := os.RemoveAll(wrapper); err != nil {
 		return fmt.Errorf("清理旧包装包失败: %w", err)
@@ -140,7 +170,7 @@ func cloneDarwinBundle(source, target string) error {
 
 func renderDarwinInstanceICNS(index int, outputPath string) error {
 	baseFrames, _ := decodeBrowserInstanceBaseIconFrames(browserInstanceBaseIconICO)
-	iconsetDir, err := os.MkdirTemp("", "trace-browser-iconset-*")
+	iconsetDir, err := os.MkdirTemp("", darwinInstanceIconsetTempPattern)
 	if err != nil {
 		return err
 	}
