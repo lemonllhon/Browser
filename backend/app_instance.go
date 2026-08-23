@@ -438,10 +438,6 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 		}
 	}
 
-	if stdruntime.GOOS == "darwin" {
-		chromeBinaryPath = a.resolveDarwinInstanceLaunchBinary(profileId, chromeBinaryPath)
-	}
-
 	localeCountry := a.profileLaunchProxyCountry(profile, proxies)
 	localeTimezone := a.profileLaunchProxyTimezone(profile, proxies)
 	effectiveFingerprintArgs := resolveFingerprintArgsForLaunch(applyAutoLocaleFingerprintArgs(profile.FingerprintArgs, localeCountry, localeTimezone))
@@ -483,6 +479,7 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 	args = append(args, sanitizedExtraLaunchArgs...)
 	args = appendEffectiveProxyLaunchArgs(args, effectiveProxy)
 	args = appendLaunchTargets(args, profile, normalizedStartURLs, skipDefaultStartURLs, a.DefaultStartURLValuesForProfile(profile))
+	args = a.finalizeBrowserInstanceIconLaunchArgs(profileId, preferredMarkerIndex, args)
 
 	cmd := exec.Command(chromeBinaryPath, args...)
 	cmd.Dir = filepath.Dir(chromeBinaryPath)
@@ -1191,7 +1188,6 @@ func (a *App) openBrowserWindowForRunningProfile(profile *BrowserProfile, extraL
 	if err != nil {
 		return err
 	}
-	chromeBinaryPath = a.resolveDarwinInstanceLaunchBinary(profile.ProfileId, chromeBinaryPath)
 
 	userDataDir := a.browserMgr.ResolveUserDataDir(profile)
 	if err := os.MkdirAll(userDataDir, 0755); err != nil {
@@ -1209,6 +1205,7 @@ func (a *App) openBrowserWindowForRunningProfile(profile *BrowserProfile, extraL
 	} else {
 		args = append(args, "about:blank")
 	}
+	args = a.finalizeBrowserInstanceIconLaunchArgs(profile.ProfileId, 0, args)
 
 	cmd := exec.Command(chromeBinaryPath, args...)
 	cmd.Dir = filepath.Dir(chromeBinaryPath)

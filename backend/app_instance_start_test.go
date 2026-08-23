@@ -557,6 +557,7 @@ func TestSanitizeManagedLaunchArgsRemovesSystemManagedFlags(t *testing.T) {
 		"--lang=en-US",
 		"--remote-debugging-port=9222",
 		"--user-data-dir", "D:\\profiles\\demo",
+		"--trace-browser-instance-icon", "D:\\icons\\instance-01.png",
 		"--proxy-server", "http://127.0.0.1:9000",
 		"--load-extension", "D:\\extensions\\demo",
 		"--remote-debugging-pipe",
@@ -571,6 +572,7 @@ func TestSanitizeManagedLaunchArgsRemovesSystemManagedFlags(t *testing.T) {
 	wantRemoved := []string{
 		"--remote-debugging-port",
 		"--user-data-dir",
+		"--trace-browser-instance-icon",
 		"--proxy-server",
 		"--load-extension",
 		"--remote-debugging-pipe",

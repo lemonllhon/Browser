@@ -1,9 +1,10 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/logger"
 	"fmt"
 	"strings"
+
+	"trace-browser/backend/internal/logger"
 )
 
 type managedLaunchArgSpec struct {
@@ -13,6 +14,7 @@ type managedLaunchArgSpec struct {
 
 var managedLaunchArgSpecs = []managedLaunchArgSpec{
 	{prefix: "--user-data-dir", takesValue: true},
+	{prefix: traceBrowserInstanceIconSwitch, takesValue: true},
 	{prefix: "--remote-debugging-port", takesValue: true},
 	{prefix: "--remote-debugging-address", takesValue: true},
 	{prefix: "--remote-debugging-pipe", takesValue: false},
