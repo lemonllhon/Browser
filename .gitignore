@@ -85,6 +85,7 @@ docs/*
 !docs/proxy-chain-probe-plan.md
 !docs/trace-browser-feature-overview.md
 !docs/proxy-engine-library-migration-plan.md
+!docs/proxy-kernel-go-embedded-development-guide.md
 DEPLOYMENT_GUIDE.md
 plan.md
 pic/

@@ -1,9 +1,6 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/config"
-	"trace-browser/backend/internal/logger"
-	"trace-browser/backend/internal/proxy"
 	"context"
 	"errors"
 	"fmt"
@@ -11,14 +8,18 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"trace-browser/backend/internal/config"
+	"trace-browser/backend/internal/logger"
+	"trace-browser/backend/internal/proxy"
 )
 
-// bridgeProbeMu protects the external bridge engines used by a probe. A
-// single-node probe is reliable because it starts/uses one bridge at a time;
-// starting several Xray/mihomo/sing-box bridge requests together can exhaust
-// local ports/process resources and makes otherwise healthy nodes fail only in
-// batch mode. Plain HTTP/SOCKS5 probes remain concurrent.
-var bridgeProbeMu priorityProbeGate
+// Embedded bridge probes share a global limit so overlapping manual, batch and
+// maintenance rounds cannot multiply their individual worker counts. Five
+// matches the public batch/maintenance worker limit; plain HTTP/SOCKS5 probes
+// remain independently concurrent.
+const maxConcurrentBridgeProbes = 5
+
+var bridgeProbeMu = priorityProbeGate{limit: maxConcurrentBridgeProbes}
 
 type priorityProbeWaiter struct {
 	ready     chan struct{}
@@ -26,14 +27,22 @@ type priorityProbeWaiter struct {
 	cancelled bool
 }
 
-// priorityProbeGate keeps bridge creation serialized while allowing a user's
-// single-node action to jump ahead of queued batch/background work after the
-// currently running probe releases the slot.
+// priorityProbeGate bounds concurrent bridge creation while allowing a user's
+// single-node action to jump ahead of queued batch/background work when a slot
+// is released. A zero-value gate retains a limit of one for small local uses.
 type priorityProbeGate struct {
 	mu       sync.Mutex
-	held     bool
+	active   int
+	limit    int
 	priority []*priorityProbeWaiter
 	normal   []*priorityProbeWaiter
+}
+
+func (g *priorityProbeGate) concurrencyLimit() int {
+	if g.limit > 0 {
+		return g.limit
+	}
+	return 1
 }
 
 func (g *priorityProbeGate) acquire(ctx context.Context, priority bool) bool {
@@ -45,8 +54,8 @@ func (g *priorityProbeGate) acquire(ctx context.Context, priority bool) bool {
 	}
 	waiter := &priorityProbeWaiter{ready: make(chan struct{})}
 	g.mu.Lock()
-	if !g.held {
-		g.held = true
+	if g.active < g.concurrencyLimit() {
+		g.active++
 		g.mu.Unlock()
 		return true
 	}
@@ -59,6 +68,10 @@ func (g *priorityProbeGate) acquire(ctx context.Context, priority bool) bool {
 
 	select {
 	case <-waiter.ready:
+		if ctx.Err() != nil {
+			g.release()
+			return false
+		}
 		return true
 	case <-ctx.Done():
 		g.mu.Lock()
@@ -88,11 +101,13 @@ func (g *priorityProbeGate) release() {
 			return
 		}
 	}
-	g.held = false
+	if g.active > 0 {
+		g.active--
+	}
 }
 
 // 自有 Cloudflare Worker 不执行上游子请求，可按批量 worker 上限并发；
-// 桥接型协议仍由 bridgeProbeMu 串行保护本地进程与端口资源。
+// 桥接型协议由 bridgeProbeMu 限制为全局最多五路并发。
 var ipHealthProbeSlots = make(chan struct{}, 5)
 
 var proxyProbeRunSequence atomic.Uint64
@@ -172,7 +187,8 @@ func proxyProbeLogFields(trace proxyProbeTrace, proxyID string, proxies []config
 		logger.F("proxy_id", proxyID),
 		logger.F("proxy_name", proxyName),
 		logger.F("proxy_type", proxyType),
-		logger.F("bridge_serialized", bridge),
+		logger.F("bridge_limited", bridge),
+		logger.F("bridge_concurrency_limit", maxConcurrentBridgeProbes),
 	}
 }
 
@@ -284,9 +300,9 @@ func runProxyIPHealthProbeContextWithPriority(ctx context.Context, proxyID strin
 }
 
 func runProxyIPHealthProbeContextWithPriorityProgress(ctx context.Context, proxyID string, proxies []config.BrowserProxy, xrayMgr *proxy.XrayManager, singboxMgr *proxy.SingBoxManager, clashMgr *proxy.ClashBridgeManager, priority bool, progress func(stage string)) (map[string]interface{}, error) {
-	// Bridge-backed protocols are already serialized by bridgeProbeMu. They
-	// must not occupy all five generic health slots while waiting for that
-	// bridge, otherwise a manual single-node check cannot overtake a batch.
+	// Bridge-backed protocols use their own priority-aware five-slot gate. They
+	// must not also occupy generic health slots while waiting for a bridge,
+	// otherwise a manual single-node check cannot overtake a queued batch.
 	if proxyProbeNeedsBridge(proxyID, proxies) {
 		reportProxyProbeProgress(progress, "wait_bridge")
 		if !acquireBridgeProbe(ctx, priority) {

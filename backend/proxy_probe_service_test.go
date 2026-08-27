@@ -1,16 +1,16 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/browser"
-	"trace-browser/backend/internal/config"
-	"trace-browser/backend/internal/database"
-	"trace-browser/backend/internal/transport/protoipc"
 	"context"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+	"trace-browser/backend/internal/browser"
+	"trace-browser/backend/internal/config"
+	"trace-browser/backend/internal/database"
+	"trace-browser/backend/internal/transport/protoipc"
 )
 
 func TestProxyIPHealthProgressCarriesNodeAndRunIdentity(t *testing.T) {
@@ -336,6 +336,150 @@ func TestPriorityProbeGateRejectsCancelledContext(t *testing.T) {
 	cancel()
 	if gate.acquire(ctx, true) {
 		t.Fatal("cancelled probe must not acquire an idle bridge gate")
+	}
+}
+
+func TestBridgeProbeGateAllowsFiveConcurrentAcquisitions(t *testing.T) {
+	gate := priorityProbeGate{limit: maxConcurrentBridgeProbes}
+	for index := 0; index < maxConcurrentBridgeProbes; index++ {
+		if !gate.acquire(context.Background(), false) {
+			t.Fatalf("bridge slot %d acquisition failed", index+1)
+		}
+	}
+
+	gate.mu.Lock()
+	active := gate.active
+	gate.mu.Unlock()
+	if active != 5 {
+		t.Fatalf("expected five active bridge probes, got %d", active)
+	}
+
+	sixthReady := make(chan struct{}, 1)
+	go func() {
+		if gate.acquire(context.Background(), false) {
+			sixthReady <- struct{}{}
+		}
+	}()
+	waitForProbeWaiters(t, &gate, 0, 1)
+	select {
+	case <-sixthReady:
+		t.Fatal("sixth bridge probe bypassed the global limit")
+	default:
+	}
+
+	gate.release()
+	select {
+	case <-sixthReady:
+	case <-time.After(time.Second):
+		t.Fatal("queued bridge probe did not receive the released slot")
+	}
+	for index := 0; index < maxConcurrentBridgeProbes; index++ {
+		gate.release()
+	}
+	gate.mu.Lock()
+	active = gate.active
+	gate.mu.Unlock()
+	if active != 0 {
+		t.Fatalf("bridge slots were not fully released: %d", active)
+	}
+}
+
+func TestPriorityProbeGateQueuedCancellationDoesNotLeakSlot(t *testing.T) {
+	gate := priorityProbeGate{limit: 1}
+	if !gate.acquire(context.Background(), false) {
+		t.Fatal("initial gate acquisition failed")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	result := make(chan bool, 1)
+	go func() { result <- gate.acquire(ctx, false) }()
+	waitForProbeWaiters(t, &gate, 0, 1)
+	cancel()
+	if acquired := <-result; acquired {
+		t.Fatal("cancelled queued waiter acquired a slot")
+	}
+	gate.release()
+	gate.mu.Lock()
+	active := gate.active
+	normal := len(gate.normal)
+	gate.mu.Unlock()
+	if active != 0 || normal != 0 {
+		t.Fatalf("cancelled waiter leaked gate state: active=%d normal=%d", active, normal)
+	}
+}
+
+func TestPriorityProbeGateCancellationDuringGrantReturnsTransferredSlot(t *testing.T) {
+	gate := priorityProbeGate{limit: 1}
+	if !gate.acquire(context.Background(), false) {
+		t.Fatal("initial gate acquisition failed")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	result := make(chan bool, 1)
+	go func() { result <- gate.acquire(ctx, true) }()
+	waitForProbeWaiters(t, &gate, 1, 0)
+
+	gate.mu.Lock()
+	waiter := gate.priority[0]
+	gate.priority = nil
+	cancel()
+	waiter.granted = true
+	close(waiter.ready)
+	gate.mu.Unlock()
+
+	if acquired := <-result; acquired {
+		t.Fatal("waiter acquired a slot after cancellation during grant")
+	}
+	gate.mu.Lock()
+	active := gate.active
+	gate.mu.Unlock()
+	if active != 0 {
+		t.Fatalf("cancelled granted waiter leaked a transferred slot: %d", active)
+	}
+}
+
+func TestBridgeProbeGatePrioritizesManualWhenFiveSlotsAreBusy(t *testing.T) {
+	gate := priorityProbeGate{limit: maxConcurrentBridgeProbes}
+	for index := 0; index < maxConcurrentBridgeProbes; index++ {
+		if !gate.acquire(context.Background(), false) {
+			t.Fatalf("bridge slot %d acquisition failed", index+1)
+		}
+	}
+	normalReady := make(chan struct{}, 1)
+	priorityReady := make(chan struct{}, 1)
+	go func() {
+		if gate.acquire(context.Background(), false) {
+			normalReady <- struct{}{}
+		}
+	}()
+	waitForProbeWaiters(t, &gate, 0, 1)
+	go func() {
+		if gate.acquire(context.Background(), true) {
+			priorityReady <- struct{}{}
+		}
+	}()
+	waitForProbeWaiters(t, &gate, 1, 1)
+
+	gate.release()
+	select {
+	case <-priorityReady:
+	case <-normalReady:
+		t.Fatal("batch waiter ran before manual priority waiter at limit five")
+	case <-time.After(time.Second):
+		t.Fatal("manual priority waiter was not released")
+	}
+	gate.release()
+	select {
+	case <-normalReady:
+	case <-time.After(time.Second):
+		t.Fatal("normal waiter was not released after priority waiter")
+	}
+	for index := 0; index < maxConcurrentBridgeProbes; index++ {
+		gate.release()
+	}
+	gate.mu.Lock()
+	active := gate.active
+	gate.mu.Unlock()
+	if active != 0 {
+		t.Fatalf("bridge slots were not fully released: %d", active)
 	}
 }
 
