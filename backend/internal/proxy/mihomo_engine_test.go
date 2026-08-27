@@ -381,6 +381,18 @@ func TestMihomoEmbeddedEngineUsesPerEngineDNSForProxyServer(t *testing.T) {
 	}
 }
 
+func TestMihomoEmbeddedEngineAcceptsDoHH3DNSConfig(t *testing.T) {
+	engine := newTestMihomoEngineWithDNS(
+		t,
+		"type: direct\nname: direct-h3-dns\n",
+		"",
+		"https://223.6.6.6/dns-query#h3=true",
+	)
+	if engine.Status() != EngineRunning {
+		t.Fatalf("expected running engine with DoH h3 DNS, got %s", engine.Status())
+	}
+}
+
 func TestMihomoEmbeddedEnginesKeepDNSResolversIsolated(t *testing.T) {
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, "isolated")

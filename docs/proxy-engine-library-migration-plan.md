@@ -1171,7 +1171,7 @@ engine-kind
 
 - 生命周期：`Start/Stop` admission 串行化；cleanup 异步且受每个调用方 context 约束；listener、活动 TCP、UDP association、proxy/front、DNS transport 和端口预留均归 engine 清理。并发 Stop、Close 阻塞、忽略 context 的 Dial 均有回归测试。
 - 协议：结构化识别 Clash YAML/JSON；单节点调用 Mihomo `ParseProxy` 真构造验证；多节点 map/顶层数组明确拒绝；HTTPS 保留 TLS；新增 VLESS XHTTP、Snell v5、GOST Relay、TrustTunnel 构造 smoke。
-- DNS：每 engine 独立 Mihomo resolver，通过 `WithDialerForAPI` 注入；自定义 DNS 实际收到代理服务器域名查询；双 engine resolver 隔离和 IPv6 DoT/DoH 地址测试通过；未写 Mihomo 全局 resolver。
+- DNS：每 engine 独立 Mihomo resolver，通过 `WithDialerForAPI` 注入；自定义 DNS 实际收到代理服务器域名查询；双 engine resolver 隔离和 IPv6 DoT/DoH 地址测试通过；兼容 Mihomo nameserver fragment 参数（如 `https://223.6.6.6/dns-query#h3=true`），同时继续拒绝依赖完整 proxy registry 的无键代理选择 fragment；未写 Mihomo 全局 resolver。
 - UDP：同一 loopback 端口启用 SOCKS TCP+UDP；association 按客户端源地址复用、上限 256、空闲 2 分钟；真实 SOCKS5 UDP ASSOCIATE -> UDP echo -> 变源地址回包及 Stop 回收通过。UDP 外层协议的前置链式仍在启动前拒绝；TCP MASQUE/OpenVPN/TrustTunnel 按配置放行。
 - 自动化证据：默认与 `with_quic` Mihomo/Clash 专项均通过；`go test -race ./backend/internal/proxy -run "Mihomo|Clash" -count=20`、`go test -race -tags with_quic ./backend/internal/proxy/... -run "Mihomo|Clash" -count=10`、非 race 专项 100 轮均通过；OpenVPN/ShadowQUIC/TrustTunnel 等 adapter 构造在 race 下重复 20 轮通过。
 - 压力验证发现并修复端口预留只占 TCP、可能选中 UDP 已占用端口的问题；`portReservation` 现同时保留同一 TCP+UDP 端口，双协议预留/释放 race 测试 1000 轮通过。一次无界 1000 轮全连接测试耗尽 Windows 13,977 个动态 TCP 端口并产生 14,506 个 TIME_WAIT，确认属于测试机端口池上限；端口自然回收后上述有界压力全部通过，不修改系统动态端口策略。

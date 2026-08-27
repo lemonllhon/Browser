@@ -120,11 +120,19 @@ func parseMihomoNameServer(server string) (MDNS.NameServer, error) {
 	if err != nil {
 		return MDNS.NameServer{}, fmt.Errorf("DNS 地址格式无效 %q: %w", server, err)
 	}
-	if u.Fragment != "" {
-		return MDNS.NameServer{}, fmt.Errorf("DNS 地址不支持代理或策略片段: %s", server)
+	params := map[string]string{}
+	for _, fragment := range strings.Split(u.Fragment, "&") {
+		if fragment == "" {
+			continue
+		}
+		parts := strings.SplitN(fragment, "=", 2)
+		if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" {
+			return MDNS.NameServer{}, fmt.Errorf("DNS 地址不支持代理选择片段: %s", server)
+		}
+		params[parts[0]] = parts[1]
 	}
 
-	nameserver := MDNS.NameServer{Params: map[string]string{}}
+	nameserver := MDNS.NameServer{Params: params}
 	switch strings.ToLower(u.Scheme) {
 	case "udp":
 		nameserver.Addr, err = hostWithDefaultPort(u.Host, "53")
