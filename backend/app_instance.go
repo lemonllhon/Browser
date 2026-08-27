@@ -425,18 +425,6 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 		fmt.Sprintf("--remote-debugging-port=%d", assignedDebugPort),
 		"--disable-session-crashed-bubble",
 	}
-	if stdruntime.GOOS == "linux" {
-		if identity, ok := a.browserInstanceIdentityForProfileID(profileId); ok {
-			if err := a.ensureLinuxInstanceDesktopFile(identity, chromeBinaryPath); err != nil {
-				log.Warn("实例桌面图标文件准备失败",
-					logger.F("profile_id", profileId),
-					logger.F("error", err.Error()),
-				)
-			} else {
-				args = append(args, "--class="+linuxInstanceWindowClass(identity.Index))
-			}
-		}
-	}
 
 	localeCountry := a.profileLaunchProxyCountry(profile, proxies)
 	localeTimezone := a.profileLaunchProxyTimezone(profile, proxies)
@@ -478,8 +466,8 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 	args = append(args, sanitizedProfileLaunchArgs...)
 	args = append(args, sanitizedExtraLaunchArgs...)
 	args = appendEffectiveProxyLaunchArgs(args, effectiveProxy)
+	args = a.finalizeBrowserInstanceIndexLaunchArgs(profileId, preferredMarkerIndex, args)
 	args = appendLaunchTargets(args, profile, normalizedStartURLs, skipDefaultStartURLs, a.DefaultStartURLValuesForProfile(profile))
-	args = a.finalizeBrowserInstanceIconLaunchArgs(profileId, preferredMarkerIndex, args)
 
 	cmd := exec.Command(chromeBinaryPath, args...)
 	cmd.Dir = filepath.Dir(chromeBinaryPath)
@@ -1200,12 +1188,12 @@ func (a *App) openBrowserWindowForRunningProfile(profile *BrowserProfile, extraL
 	sanitizedExtraLaunchArgs, managedExtraArgs := sanitizeManagedLaunchArgs(extraLaunchArgs)
 	logManagedLaunchArgOverrides(logger.New("Browser"), profile.ProfileId, "running-window.extraLaunchArgs", managedExtraArgs)
 	args = append(args, sanitizedExtraLaunchArgs...)
+	args = a.finalizeBrowserInstanceIndexLaunchArgs(profile.ProfileId, 0, args)
 	if len(startURLs) > 0 {
 		args = append(args, startURLs...)
 	} else {
 		args = append(args, "about:blank")
 	}
-	args = a.finalizeBrowserInstanceIconLaunchArgs(profile.ProfileId, 0, args)
 
 	cmd := exec.Command(chromeBinaryPath, args...)
 	cmd.Dir = filepath.Dir(chromeBinaryPath)

@@ -135,6 +135,7 @@ func SpeedTestWithClashContext(
 		)
 		return TestResult{ProxyId: proxyId, Ok: false, Error: fmt.Sprintf("代理创建失败: %v", err)}
 	}
+	defer proxyInstance.Close()
 
 	// 对普通代理也使用同一套一次请求的测延迟口径
 	return unifiedDelayTestContext(ctx, proxyId, proxyInstance, testURL, cfg.Timeout)

@@ -10201,6 +10201,18 @@ func rpaDesignerIMAPFetchLatestCode(ctx context.Context, account map[string]any,
 }
 
 func rpaDesignerIMAPMessageLiteral(lines []string) string {
+	literalPattern := regexp.MustCompile(`\{(\d+)\}\s*$`)
+	for index := 0; index+1 < len(lines); index++ {
+		match := literalPattern.FindStringSubmatch(strings.TrimSpace(lines[index]))
+		if len(match) != 2 {
+			continue
+		}
+		size, err := strconv.Atoi(match[1])
+		if err == nil && size >= 0 && len(lines[index+1]) >= size {
+			return lines[index+1][:size]
+		}
+	}
+
 	best := ""
 	fallback := ""
 	for _, line := range lines {

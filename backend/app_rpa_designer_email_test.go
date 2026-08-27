@@ -12,6 +12,10 @@ import (
 	"time"
 )
 
+func rpaDesignerTestEmailTimestamp(offset time.Duration) string {
+	return time.Now().Add(offset).UTC().Format(time.RFC3339Nano)
+}
+
 func TestNormalizeRpaDesignerSettingsPreservesEmailConfiguration(t *testing.T) {
 	pool := `[{"email":"pool@example.com","enabled":true}]`
 	service := `{"baseUrl":"https://worker.example.com","adminAuth":"secret"}`
@@ -486,7 +490,7 @@ func TestRpaDesignerEmailAccountPoolSkipsCompletedAccounts(t *testing.T) {
 	app := &App{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"messages":[{"receivedAt":"2026-07-30T10:03:00Z","from":"noreply@example.com","subject":"验证","body":"验证码 246810"}]}`))
+		_, _ = w.Write([]byte(`{"messages":[{"receivedAt":"` + rpaDesignerTestEmailTimestamp(time.Minute) + `","from":"noreply@example.com","subject":"验证","body":"验证码 246810"}]}`))
 	}))
 	defer server.Close()
 
@@ -843,7 +847,7 @@ func TestRpaDesignerEmailRegistrationLineGenerateReceiveAndFillForms(t *testing.
 			if r.URL.Query().Get("email") != "signup@example.com" || r.URL.Query().Get("sid") != "session-1" {
 				t.Fatalf("receive template values were not rendered: %s", r.URL.RawQuery)
 			}
-			_, _ = w.Write([]byte(`{"messages":[{"receivedAt":"2026-07-30T10:01:00Z","from":"updates@example.com","subject":"欢迎","body":"old code 111111"},{"receivedAt":"2026-07-30T10:03:00Z","from":"noreply@x.ai","subject":"验证您的邮箱","body":"您的验证码是 654321"}]}`))
+			_, _ = w.Write([]byte(`{"messages":[{"receivedAt":"` + rpaDesignerTestEmailTimestamp(time.Minute) + `","from":"updates@example.com","subject":"欢迎","body":"old code 111111"},{"receivedAt":"` + rpaDesignerTestEmailTimestamp(2*time.Minute) + `","from":"noreply@x.ai","subject":"验证您的邮箱","body":"您的验证码是 654321"}]}`))
 		default:
 			t.Fatalf("unexpected email API path: %s", r.URL.Path)
 		}
@@ -913,7 +917,7 @@ func TestRpaDesignerEmailInlineWorkflowKeepsSessionAcrossInterveningNode(t *test
 			if r.URL.Query().Get("email") != "runner-signup@example.com" || r.URL.Query().Get("sid") != "runner-session-1" {
 				t.Fatalf("receive template values were not rendered from runner session: %s", r.URL.RawQuery)
 			}
-			_, _ = w.Write([]byte(`{"messages":[{"receivedAt":"2026-07-30T10:03:00Z","from":"noreply@x.ai","subject":"验证您的邮箱","body":"验证码 864209"}]}`))
+			_, _ = w.Write([]byte(`{"messages":[{"receivedAt":"` + rpaDesignerTestEmailTimestamp(time.Minute) + `","from":"noreply@x.ai","subject":"验证您的邮箱","body":"验证码 864209"}]}`))
 		default:
 			t.Fatalf("unexpected email API path: %s", r.URL.Path)
 		}
@@ -1763,9 +1767,9 @@ func TestRpaDesignerCloudflareTempEmailGenerateAndReceiveCode(t *testing.T) {
 			if r.URL.Query().Get("address") != "signup@edu.example.com" {
 				t.Fatalf("unexpected list query: %s", r.URL.RawQuery)
 			}
-			_, _ = w.Write([]byte(`{"mails":[{"id":"mail-1","address":"signup@edu.example.com","mail_from":"noreply@x.ai","subject":"验证您的邮箱","created_at":"2026-07-30T10:01:00Z","bodyPreview":"需要查看详情"}]}`))
+			_, _ = w.Write([]byte(`{"mails":[{"id":"mail-1","address":"signup@edu.example.com","mail_from":"noreply@x.ai","subject":"验证您的邮箱","created_at":"` + rpaDesignerTestEmailTimestamp(time.Minute) + `","bodyPreview":"需要查看详情"}]}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/admin/mails/mail-1":
-			_, _ = w.Write([]byte(`{"mail":{"id":"mail-1","address":"signup@edu.example.com","mail_from":"noreply@x.ai","subject":"验证您的邮箱","body_html":"<p>验证码是 <b>246810</b></p>","created_at":"2026-07-30T10:02:00Z"}}`))
+			_, _ = w.Write([]byte(`{"mail":{"id":"mail-1","address":"signup@edu.example.com","mail_from":"noreply@x.ai","subject":"验证您的邮箱","body_html":"<p>验证码是 <b>246810</b></p>","created_at":"` + rpaDesignerTestEmailTimestamp(2*time.Minute) + `"}}`))
 		default:
 			t.Fatalf("unexpected cloudflare request: %s %s", r.Method, r.URL.String())
 		}
@@ -1887,7 +1891,7 @@ func TestRpaDesignerCloudflareReceiveIgnoresStaleGraphCheckMethod(t *testing.T) 
 		case r.Method == http.MethodPost && r.URL.Path == "/admin/new_address":
 			_, _ = w.Write([]byte(`{"address":"signup@edu.example.com","id":"addr-1"}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/admin/mails":
-			_, _ = w.Write([]byte(`{"mails":[{"id":"mail-1","address":"signup@edu.example.com","mail_from":"noreply@x.ai","subject":"验证","bodyPreview":"code 246810","created_at":"2026-07-30T10:02:00Z"}]}`))
+			_, _ = w.Write([]byte(`{"mails":[{"id":"mail-1","address":"signup@edu.example.com","mail_from":"noreply@x.ai","subject":"验证","bodyPreview":"code 246810","created_at":"` + rpaDesignerTestEmailTimestamp(time.Minute) + `"}]}`))
 		default:
 			t.Fatalf("unexpected cloudflare request: %s %s", r.Method, r.URL.String())
 		}

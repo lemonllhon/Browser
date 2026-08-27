@@ -29,6 +29,48 @@
 - 管理信息：名称、标签、关键字、分组、快捷启动码。
 - 运行态：进程 PID、调试端口、调试是否就绪、最近错误、最近启动/停止时间。
 
+## 实例序号与内核图标参数契约
+
+Trace Browser 在 Windows、macOS、Linux 三个平台统一向浏览器主进程传入：
+
+```text
+--trace-instance-index=<positive-decimal-integer>
+```
+
+示例：实例序号为 7 时，启动参数为 `--trace-instance-index=7`。
+
+### 实例管理端责任
+
+- 每次启动浏览器主进程时都传入且只传入一个 `--trace-instance-index`。
+- 参数值是当前运行态实例序号，最小值为 `1`；缺失或无法解析实例序号时，实例管理端回退传入 `1`。
+- 参数必须放在 URL、`about:blank` 等启动目标之前。
+- 用户在 `launchArgs` 或单次附加参数中填写的同名参数必须移除，以实例管理端生成的值为唯一有效值。
+- 运行中实例打开新窗口时继续传入同一个序号，不能重新分配。
+- 实例管理端不再生成、写入或替换任何实例图标，不再修改 Windows 窗口图标、macOS app bundle/Dock 图标或 Linux desktop/WM_CLASS。
+
+### Chromium 内核责任
+
+- 浏览器主进程只解析 `--trace-instance-index`；推荐在 command-line switch 常量中定义 `trace-instance-index`。
+- 参数值只接受十进制正整数。缺失、空值、非数字、零或负数时使用内核默认图标，不因该参数阻止浏览器启动。
+- 参数只决定实例图标中的数字下标，不参与指纹、用户数据目录、代理、扩展、窗口标题、单实例锁或业务身份计算。
+- Windows、macOS、Linux 使用同一套数字、位置、颜色和缩放规则；平台层只负责把同一个最终图像应用到对应的窗口/任务栏/Dock 表面。
+- 主进程负责生成图标并应用；应用层不会传递图标路径、位图、颜色或平台专用参数。
+- 需要子进程读取时，由主进程显式传播规范化后的参数；renderer/GPU/network 子进程不得各自重新解析或生成不同图标。
+- 同一主进程创建的新窗口必须复用启动时解析出的序号；运行期间不动态改变。
+
+### 推荐内核解析规则
+
+```text
+raw = command_line.GetSwitchValueASCII("trace-instance-index")
+if raw is a base-10 integer and raw > 0:
+    effective_index = raw
+    render_and_apply_instance_icon(effective_index)
+else:
+    keep_default_icon()
+```
+
+验收时应直接启动三个平台的内核并观察 `--trace-instance-index=1`、`7`、`12`；同一数字在三个平台的图案必须一致，非法值与缺失参数必须保持默认图标且正常启动。
+
 ## 参数总览
 
 | 参数 | 类型 | 创建/编辑可写 | 说明 |

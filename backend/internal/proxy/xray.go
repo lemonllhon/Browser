@@ -1,17 +1,18 @@
 package proxy
 
 import (
-	"trace-browser/backend/internal/config"
-	"trace-browser/backend/internal/logger"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
+	"trace-browser/backend/internal/config"
+	"trace-browser/backend/internal/logger"
 
 	"gopkg.in/yaml.v3"
 )
@@ -480,17 +481,25 @@ func waitPortReady(host string, port int, timeout time.Duration) error {
 }
 
 type portReservation struct {
-	Port     int
-	listener net.Listener
+	Port       int
+	listener   net.Listener
+	packetConn net.PacketConn
 }
 
 func (r *portReservation) Close() error {
-	if r == nil || r.listener == nil {
+	if r == nil {
 		return nil
 	}
-	err := r.listener.Close()
-	r.listener = nil
-	return err
+	var closeErr error
+	if r.listener != nil {
+		closeErr = errors.Join(closeErr, r.listener.Close())
+		r.listener = nil
+	}
+	if r.packetConn != nil {
+		closeErr = errors.Join(closeErr, r.packetConn.Close())
+		r.packetConn = nil
+	}
+	return closeErr
 }
 
 func reserveAvailablePort() (*portReservation, error) {
@@ -508,7 +517,12 @@ func reserveAvailablePortWithRetry(maxRetries int) (*portReservation, error) {
 			listener.Close()
 			continue
 		}
-		return &portReservation{Port: tcpAddr.Port, listener: listener}, nil
+		packetConn, err := net.ListenPacket("udp", fmt.Sprintf("127.0.0.1:%d", tcpAddr.Port))
+		if err != nil {
+			listener.Close()
+			continue
+		}
+		return &portReservation{Port: tcpAddr.Port, listener: listener, packetConn: packetConn}, nil
 	}
 	return nil, fmt.Errorf("无法保留可用端口，已重试 %d 次", maxRetries)
 }

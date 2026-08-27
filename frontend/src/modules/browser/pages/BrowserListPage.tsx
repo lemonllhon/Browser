@@ -96,8 +96,9 @@ const buildVisibleInstanceMarkerLabels = (profiles: BrowserProfile[], allProfile
   }
 
   return new Map(profiles.map(profile => {
-    const originalMarker = reservedRuntimeMarkers[profile.profileId] || parseInstanceMarkerIndex(profile)
-    const marker = profile.running && originalMarker > 0
+    const reservedMarker = reservedRuntimeMarkers[profile.profileId] || 0
+    const originalMarker = reservedMarker || parseInstanceMarkerIndex(profile)
+    const marker = (reservedMarker > 0 || profile.running) && originalMarker > 0
       ? originalMarker
       : availableMarkers[nextAvailableIndex++] || originalMarker
     return [profile.profileId, formatInstanceMarkerIndex(marker)]
@@ -221,7 +222,7 @@ export function BrowserListPage() {
 	  try {
 		const updated = await setBrowserProfileLocked(record.profileId, !record.isLocked)
 		mergeProfileState(updated)
-		toast.success(record.isLocked ? '实例已解锁' : '实例已锁定，删除按钮已隐藏')
+		toast.success(record.isLocked ? '实例已解锁' : '实例已锁定，清空与删除操作已隐藏')
 	  } catch (error: unknown) {
 		toast.error(error instanceof Error ? error.message : '更新实例锁定状态失败')
 	  } finally {
@@ -253,7 +254,7 @@ export function BrowserListPage() {
       const next = { ...prev }
       profiles.forEach(profile => {
         if (!profile.running) {
-          if (next[profile.profileId]) {
+          if (!startingIds.has(profile.profileId) && next[profile.profileId]) {
             delete next[profile.profileId]
             changed = true
           }
@@ -267,7 +268,7 @@ export function BrowserListPage() {
       })
       return changed ? next : prev
     })
-  }, [profiles])
+  }, [profiles, startingIds])
 
   const {
     settingsModalOpen,

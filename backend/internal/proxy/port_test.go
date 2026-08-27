@@ -22,6 +22,12 @@ func TestReserveAvailablePortHoldsPortUntilClosed(t *testing.T) {
 		reservation.Close()
 		t.Fatalf("expected %s to stay reserved until Close", addr)
 	}
+	packetConn, err := net.ListenPacket("udp", addr)
+	if err == nil {
+		packetConn.Close()
+		reservation.Close()
+		t.Fatalf("expected UDP %s to stay reserved until Close", addr)
+	}
 
 	if err := reservation.Close(); err != nil {
 		t.Fatalf("Close returned error: %v", err)
@@ -32,6 +38,11 @@ func TestReserveAvailablePortHoldsPortUntilClosed(t *testing.T) {
 		t.Fatalf("expected %s to be available after Close: %v", addr, err)
 	}
 	listener.Close()
+	packetConn, err = net.ListenPacket("udp", addr)
+	if err != nil {
+		t.Fatalf("expected UDP %s to be available after Close: %v", addr, err)
+	}
+	packetConn.Close()
 }
 
 func TestShortNodeKey(t *testing.T) {

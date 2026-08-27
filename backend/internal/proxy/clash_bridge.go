@@ -1,14 +1,15 @@
 package proxy
 
 import (
-	"trace-browser/backend/internal/config"
-	"trace-browser/backend/internal/logger"
 	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
+	"trace-browser/backend/internal/config"
+	"trace-browser/backend/internal/logger"
 
+	"github.com/metacubex/mihomo/adapter"
 	"gopkg.in/yaml.v3"
 )
 
@@ -46,14 +47,32 @@ func NewClashBridgeManager(cfg *config.Config, appRoot string) *ClashBridgeManag
 }
 
 func IsClashNativeProtocol(proxyConfig string) bool {
-	l := strings.ToLower(strings.TrimSpace(proxyConfig))
-	if l == "" {
+	src := strings.TrimSpace(proxyConfig)
+	if src == "" {
 		return false
 	}
-	if strings.HasPrefix(l, "clash://") {
+	if strings.HasPrefix(strings.ToLower(src), "clash://") {
 		return true
 	}
-	return strings.Contains(l, "proxies:") || strings.Contains(l, "proxy:") || strings.Contains(l, "type:")
+	payload, err := parseClashPayload(src)
+	if err != nil {
+		return false
+	}
+	if root := toStringMap(payload); root != nil {
+		if strings.TrimSpace(getMapString(root, "type")) != "" {
+			return true
+		}
+		if node := toStringMap(root["proxy"]); node != nil && strings.TrimSpace(getMapString(node, "type")) != "" {
+			return true
+		}
+		if proxies, ok := root["proxies"].([]interface{}); ok && len(proxies) > 0 {
+			return toStringMap(proxies[0]) != nil
+		}
+	}
+	if nodes, ok := payload.([]interface{}); ok && len(nodes) > 0 {
+		return strings.TrimSpace(getMapString(toStringMap(nodes[0]), "type")) != ""
+	}
+	return false
 }
 
 func RequiresClashBridge(proxyConfig string, proxies []config.BrowserProxy, proxyId string) bool {
@@ -70,8 +89,19 @@ func RequiresClashBridge(proxyConfig string, proxies []config.BrowserProxy, prox
 }
 
 func ValidateClashNativeConfig(proxyConfig string) error {
-	_, _, err := parseClashBridgeNode(proxyConfig)
-	return err
+	node, _, err := parseClashBridgeNode(proxyConfig)
+	if err != nil {
+		return err
+	}
+	delete(node, "dialer-proxy")
+	proxy, err := adapter.ParseProxy(node)
+	if err != nil {
+		return fmt.Errorf("Mihomo 节点构造失败: %w", err)
+	}
+	if err := proxy.Close(); err != nil {
+		return fmt.Errorf("Mihomo 节点验证清理失败: %w", err)
+	}
+	return nil
 }
 
 func (m *ClashBridgeManager) EnsureBridge(proxyConfig string, proxies []config.BrowserProxy, proxyId string) (string, error) {
@@ -191,9 +221,8 @@ func buildClashBridgeConfig(src string, frontUpstream string, port int, dnsServe
 			return nil, fmt.Errorf("前置代理无法用于链式代理: %w", err)
 		}
 		nodeType := strings.ToLower(strings.TrimSpace(getMapString(node, "type")))
-		frontType := strings.ToLower(strings.TrimSpace(getMapString(frontNode, "type")))
-		if frontType == "http" && (nodeType == "hysteria" || nodeType == "hysteria2" || nodeType == "tuic" || nodeType == "wireguard") {
-			return nil, fmt.Errorf("HTTP/HTTPS 前置代理不支持需要 UDP 的 %s 最终节点，请改用 SOCKS5 前置节点", nodeType)
+		if mihomoNodeRequiresPacketDialer(node) {
+			return nil, fmt.Errorf("前置链式代理暂不支持需要 UDP 的 %s 最终节点", nodeType)
 		}
 		proxyName = "TRACE-EXIT"
 		node["name"] = proxyName
@@ -282,41 +311,64 @@ func buildClashStandardProxyNode(rawURL string, name string) (map[string]interfa
 }
 
 func parseClashBridgeNode(src string) (map[string]interface{}, map[string]interface{}, error) {
-	data := strings.TrimSpace(src)
-	if strings.HasPrefix(strings.ToLower(data), "clash://") {
-		raw := data[len("clash://"):]
-		raw, _ = urlQueryUnescape(raw)
-		decoded, err := decodeBase64String(raw)
-		if err != nil {
-			return nil, nil, err
-		}
-		data = string(decoded)
+	payload, err := parseClashPayload(src)
+	if err != nil {
+		return nil, nil, err
 	}
-
-	var payload interface{}
-	if err := yaml.Unmarshal([]byte(data), &payload); err != nil {
-		return nil, nil, fmt.Errorf("Clash YAML 解析失败: %w", err)
-	}
-	payload = normalizeClashYAMLValue(payload)
 
 	root := toStringMap(payload)
+	if root != nil {
+		if proxies, ok := root["proxies"].([]interface{}); ok && len(proxies) > 1 {
+			return nil, root, fmt.Errorf("Clash 配置包含 %d 个节点，请先选择或导入单个节点", len(proxies))
+		}
+	}
+	if nodes, ok := payload.([]interface{}); ok && len(nodes) > 1 {
+		return nil, nil, fmt.Errorf("Clash 配置包含 %d 个节点，请先选择或导入单个节点", len(nodes))
+	}
 	node := pickClashNode(payload)
 	if node == nil {
 		return nil, root, fmt.Errorf("Clash 节点解析失败")
 	}
 	node = normalizeClashYAMLValue(node).(map[string]interface{})
 
-	nodeType := strings.ToLower(strings.TrimSpace(getMapString(node, "type")))
+	originalType := strings.ToLower(strings.TrimSpace(getMapString(node, "type")))
+	nodeType := normalizeMihomoProtocol(originalType)
 	if nodeType == "" {
 		return nil, root, fmt.Errorf("Clash 节点缺少 type 字段")
 	}
-	if getMapString(node, "server") == "" && nodeType != "direct" {
+	capability, supported := mihomoCapabilityFor(nodeType)
+	if !supported {
+		return nil, root, fmt.Errorf("当前 Mihomo embedded 不支持节点类型: %s", nodeType)
+	}
+	node["type"] = nodeType
+	if originalType == "https" {
+		node["tls"] = true
+	}
+	if capability.requiresServer && getMapString(node, "server") == "" {
 		return nil, root, fmt.Errorf("Clash 节点缺少 server 字段")
 	}
-	if getMapInt(node, "port") == 0 && nodeType != "direct" {
+	if capability.requiresPort && getMapInt(node, "port") == 0 {
 		return nil, root, fmt.Errorf("Clash 节点缺少 port 字段")
 	}
 	return node, root, nil
+}
+
+func parseClashPayload(src string) (interface{}, error) {
+	data := strings.TrimSpace(src)
+	if strings.HasPrefix(strings.ToLower(data), "clash://") {
+		raw := data[len("clash://"):]
+		raw, _ = urlQueryUnescape(raw)
+		decoded, err := decodeBase64String(raw)
+		if err != nil {
+			return nil, err
+		}
+		data = string(decoded)
+	}
+	var payload interface{}
+	if err := yaml.Unmarshal([]byte(data), &payload); err != nil {
+		return nil, fmt.Errorf("Clash YAML 解析失败: %w", err)
+	}
+	return normalizeClashYAMLValue(payload), nil
 }
 
 func parseClashDNSConfig(raw string) interface{} {

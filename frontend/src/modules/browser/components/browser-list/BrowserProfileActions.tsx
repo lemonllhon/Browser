@@ -49,7 +49,7 @@ export function getBrowserProfileTableActionCount(record: BrowserProfile, showKe
   if (record.running) count += 1 // restart
   if (showKeywordsAction) count += 1
   if (record.running) count += 1 // Cookie
-  count += 1 // clear Cookies / user data
+  if (!record.isLocked) count += 1 // clear Cookies / user data
   if (!record.running) count += 1 // configure
   count += 1 // clone
   count += 1 // lock / unlock
@@ -152,18 +152,20 @@ export function BrowserProfileActions({
           {!compact && 'Cookie'}
         </Button>
       )}
-      <Button
-        size="sm"
-        variant="ghost"
-        onClick={() => onClearCookies(record)}
-        aria-label={record.running ? '清空全部 Cookie' : '清空用户数据'}
-        title={clearCookieTitle}
-        className={compact ? actionClass : 'px-3 shrink-0 text-[var(--color-error)] hover:text-[var(--color-error)] hover:bg-[var(--color-error-muted)]'}
-        loading={isClearingCookies}
-        disabled={!canClearCookies || (isBusy && !isClearingCookies)}
-      >
-        {!isClearingCookies && <Eraser className={`${iconOnlyClass} text-[var(--color-error)]`} />}
-      </Button>
+      {!record.isLocked && (
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => onClearCookies(record)}
+          aria-label={record.running ? '清空全部 Cookie' : '清空用户数据'}
+          title={clearCookieTitle}
+          className={compact ? actionClass : 'px-3 shrink-0 text-[var(--color-error)] hover:text-[var(--color-error)] hover:bg-[var(--color-error-muted)]'}
+          loading={isClearingCookies}
+          disabled={!canClearCookies || (isBusy && !isClearingCookies)}
+        >
+          {!isClearingCookies && <Eraser className={`${iconOnlyClass} text-[var(--color-error)]`} />}
+        </Button>
+      )}
       {!record.running && (
         <Link to={`/browser/edit/${record.profileId}`} className={compact ? 'shrink-0' : undefined}><Button size="sm" variant="ghost" title={disabledBySync ? '同步状态下无法修改主控窗口' : '配置'} className={ghostClass} disabled={disabledBySync || isBusy}><Settings className={iconClass} />{!compact && '配置'}</Button></Link>
       )}
@@ -172,7 +174,7 @@ export function BrowserProfileActions({
         size="sm"
         variant="ghost"
         onClick={() => onToggleLock(record)}
-        title={disabledBySync ? '同步状态下无法修改主控窗口' : record.isLocked ? '解锁实例，恢复删除按钮' : '锁定实例，隐藏删除按钮'}
+        title={disabledBySync ? '同步状态下无法修改主控窗口' : record.isLocked ? '解锁实例，恢复清空与删除操作' : '锁定实例，隐藏清空与删除操作'}
         aria-label={record.isLocked ? '解锁实例' : '锁定实例'}
         className={`${ghostClass} ${record.isLocked ? 'bg-[var(--color-accent-muted)] text-[var(--color-accent)]' : ''}`}
         loading={isLocking}

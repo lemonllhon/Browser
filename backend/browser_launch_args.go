@@ -14,7 +14,8 @@ type managedLaunchArgSpec struct {
 
 var managedLaunchArgSpecs = []managedLaunchArgSpec{
 	{prefix: "--user-data-dir", takesValue: true},
-	{prefix: traceBrowserInstanceIconSwitch, takesValue: true},
+	{prefix: traceBrowserInstanceIndexSwitch, takesValue: true},
+	{prefix: legacyBrowserInstanceIconSwitch, takesValue: true},
 	{prefix: "--remote-debugging-port", takesValue: true},
 	{prefix: "--remote-debugging-address", takesValue: true},
 	{prefix: "--remote-debugging-pipe", takesValue: false},

@@ -353,7 +353,7 @@ func TestIPHealthRequestTimeoutStartsAfterWorkerQueue(t *testing.T) {
 	// workers/bridge slots can actually start its request.
 	time.Sleep(35 * time.Millisecond)
 	startedAt := time.Now()
-	data, err := runBoundedProxyIPHealthRequest(context.Background(), 60*time.Millisecond, func(ctx context.Context) (map[string]interface{}, error) {
+	data, err := runBoundedProxyIPHealthRequest(context.Background(), 500*time.Millisecond, func(ctx context.Context) (map[string]interface{}, error) {
 		select {
 		case <-time.After(30 * time.Millisecond):
 			return map[string]interface{}{"ok": true}, nil

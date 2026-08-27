@@ -1109,3 +1109,70 @@ engine-kind
 
 - 阶段 3/6 收尾（需完整发布周期）：完整发布版本上验收——浏览器实例、路由、切换、探测、云同步、关闭流程全部通过、无残留子进程、长时间运行无泄漏；真机本次已覆盖实例/切换/探测/关闭（无残留），路由与云同步待补。
 - 阶段 7 发布周期复验：阶段 7 代码在真实发布版本上回归（embedded 构建、发布包无核心二进制、升级自旧版本无孤儿进程）。
+
+### 阶段 8 Mihomo v1.19.30 嵌入强化（自动化完成）
+
+#### 目标和边界
+
+- 继续使用 `ClashBridgeManager -> EnginePool -> MihomoEmbeddedEngine` 作为唯一所有权链，不引入完整 Mihomo executor、规则引擎、controller、TUN 或外部进程回退。
+- Manager 公开方法与浏览器拿到的 `socks5://127.0.0.1:<port>` 契约保持不变。
+- Chromium 的 `--disable-quic` 与 WebRTC 防泄漏参数保持不变；SOCKS UDP 先作为桥接能力开放，不在本阶段改变浏览器流量策略。
+- 完整 Clash 配置仍按单节点桥接处理；多节点选择、规则和策略组不在本阶段实现。
+
+#### TDD 和验证路线
+
+- TDD mode：`off`；Decision：`skipped`；采用最小实现后专项回归，不要求严格 RED/GREEN。
+- 每个切片必须通过 `go test ./backend/internal/proxy -count=1`。
+- 阶段完成前必须通过：
+  - `go test ./... -count=1`
+  - `go test -tags with_quic ./backend/internal/proxy/... -count=1`
+  - `go vet ./backend/...`
+  - `go test -race ./backend/internal/proxy -run Mihomo -count=1`（平台工具链支持时）
+
+#### 8.1 生命周期与资源所有权
+
+- `MihomoEmbeddedEngine` 串行化 `Start/Stop`，启动失败也必须关闭端口预留、listener、最终 proxy 和前置 proxy。
+- 每个 engine 持有独立运行 context、活动 TCP 连接集合与 wait group；`Stop` 取消拨号、关闭活动连接并有界等待 relay 退出。
+- 测速临时创建的 `C.Proxy` 在成功、失败和取消路径都显式 `Close()`。
+- 验证：启动失败资源释放、活动连接被 Stop 中断、Stop 幂等、双实例互不影响、重复测速无资源累积。
+
+#### 8.2 协议能力矩阵与配置验证
+
+- Clash/Mihomo 识别由 YAML 解析结果驱动，禁止仅凭任意正文包含 `type:` 误判。
+- 维护单一的 embedded capability 判定：已知 Mihomo outbound、是否要求 `server/port`、是否支持 UDP、链式前置限制。
+- `ValidateClashNativeConfig` 除结构检查外调用 `adapter.ParseProxy` 做实际构造验证并立即关闭，未知或当前构建不可用的协议在启动前返回明确错误。
+- 明确拒绝有多个 `proxies` 且没有可确定单节点的配置，避免静默选择错误出口；订阅导入负责拆成单节点后再进入桥接。
+- 验证：VLESS XHTTP、TrustTunnel、OpenVPN、Snell、GOST Relay、ShadowQUIC 的配置构造 smoke；未知类型、缺字段、多节点和链式 UDP 负例。
+
+#### 8.3 每引擎 DNS
+
+- 不修改 Mihomo 的 `resolver.DefaultResolver` / `ProxyServerHostResolver` 全局变量，避免多实例串扰。
+- 从代理记录 `DnsServers` 或单节点 Clash DNS 中提取安全的 nameserver 列表，构造每引擎 Mihomo resolver。
+- 通过 `adapter.WithDialerForAPI` 注入 resolver-aware direct dialer；有前置代理时，前置节点负责最终节点服务器的拨号，DNS 行为保持链式边界一致。
+- 无有效自定义 DNS 时继续使用 Mihomo `SystemResolver`；不启用 fake-ip、固定 DNS listen、rule-set 或完整 Clash DNS 策略。
+- 验证：自定义 DNS 实际收到代理服务器域名查询、不同 engine resolver 隔离、无配置回落系统解析、无 fake-ip 串扰。
+
+#### 8.4 SOCKS UDP relay
+
+- TCP 与 UDP 在同一 loopback 端口分别创建 `socks.New` 和 `socks.NewUDP` listener。
+- `mihomoBridgeTunnel` 按客户端源地址维护有界 UDP association，调用最终 `C.Proxy.ListenPacketContext`，转发请求并将响应通过 `UDPPacket.WriteBack` 返回。
+- association 在 engine Stop、空闲超时、读写错误时关闭；不复用 Mihomo 全局 tunnel/NAT，保持实例隔离。
+- HTTP/HTTPS 前置代理继续拒绝 UDP-only 最终节点；SOCKS5 前置只有在其 UDP 能力通过端到端测试后才承诺 UDP 链式。
+- 验证：SOCKS5 UDP ASSOCIATE 数据报、DNS echo/STUN 风格变源端口回包、Stop 回收 UDP listener/association、双实例隔离、TCP 回归。
+
+#### 架构复核与完成条件
+
+- Ownership：Mihomo 资源只由 `MihomoEmbeddedEngine` 持有，Manager/Pool 不持有 kernel 类型。
+- Dependency direction：协议解析和能力判断留在 `internal/proxy`，backend service 仅消费标准 upstream。
+- Retirement：UDP Drop 实现、无效 DNS 参数路径和字符串式误判在替代实现验证后删除，不保留双路径。
+- 阶段完成需要自动化全绿；真实公网协议互操作、路由、云同步和长时间运行仍进入发布周期验收，不以本地 smoke 代替。
+
+#### 完成记录（2026-08-27）
+
+- 生命周期：`Start/Stop` admission 串行化；cleanup 异步且受每个调用方 context 约束；listener、活动 TCP、UDP association、proxy/front、DNS transport 和端口预留均归 engine 清理。并发 Stop、Close 阻塞、忽略 context 的 Dial 均有回归测试。
+- 协议：结构化识别 Clash YAML/JSON；单节点调用 Mihomo `ParseProxy` 真构造验证；多节点 map/顶层数组明确拒绝；HTTPS 保留 TLS；新增 VLESS XHTTP、Snell v5、GOST Relay、TrustTunnel 构造 smoke。
+- DNS：每 engine 独立 Mihomo resolver，通过 `WithDialerForAPI` 注入；自定义 DNS 实际收到代理服务器域名查询；双 engine resolver 隔离和 IPv6 DoT/DoH 地址测试通过；未写 Mihomo 全局 resolver。
+- UDP：同一 loopback 端口启用 SOCKS TCP+UDP；association 按客户端源地址复用、上限 256、空闲 2 分钟；真实 SOCKS5 UDP ASSOCIATE -> UDP echo -> 变源地址回包及 Stop 回收通过。UDP 外层协议的前置链式仍在启动前拒绝；TCP MASQUE/OpenVPN/TrustTunnel 按配置放行。
+- 自动化证据：默认与 `with_quic` Mihomo/Clash 专项均通过；`go test -race ./backend/internal/proxy -run "Mihomo|Clash" -count=20`、`go test -race -tags with_quic ./backend/internal/proxy/... -run "Mihomo|Clash" -count=10`、非 race 专项 100 轮均通过；OpenVPN/ShadowQUIC/TrustTunnel 等 adapter 构造在 race 下重复 20 轮通过。
+- 压力验证发现并修复端口预留只占 TCP、可能选中 UDP 已占用端口的问题；`portReservation` 现同时保留同一 TCP+UDP 端口，双协议预留/释放 race 测试 1000 轮通过。一次无界 1000 轮全连接测试耗尽 Windows 13,977 个动态 TCP 端口并产生 14,506 个 TIME_WAIT，确认属于测试机端口池上限；端口自然回收后上述有界压力全部通过，不修改系统动态端口策略。
+- 未覆盖：公网 OpenVPN/ShadowQUIC/TrustTunnel 等真实服务互操作仍需要可用节点凭据和服务端，不读取用户持久化代理数据，也不以本地构造 smoke 代替公网互操作。按用户要求，本轮未扩展到非 Mihomo backend/全仓 race。
