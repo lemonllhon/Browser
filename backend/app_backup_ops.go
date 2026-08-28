@@ -1,11 +1,6 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/apppath"
-	"trace-browser/backend/internal/backup"
-	"trace-browser/backend/internal/browser"
-	"trace-browser/backend/internal/config"
-	"trace-browser/backend/internal/logger"
 	"archive/zip"
 	"crypto/sha256"
 	"database/sql"
@@ -20,6 +15,11 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"trace-browser/backend/internal/apppath"
+	"trace-browser/backend/internal/backup"
+	"trace-browser/backend/internal/browser"
+	"trace-browser/backend/internal/config"
+	"trace-browser/backend/internal/logger"
 
 	"trace-browser/backend/internal/platform"
 )
@@ -1146,6 +1146,10 @@ func backupDatabaseMergeTables() []backupDatabaseMergeTable {
 				requiredText("user_data_dir"),
 				text("core_id"),
 				jsonText("fingerprint_args"),
+				jsonText("fingerprint_intent_json"),
+				text("fingerprint_root_seed"),
+				jsonText("fingerprint_legacy_snapshot"),
+				jsonText("fingerprint_runtime_json"),
 				text("proxy_id"),
 				text("proxy_config"),
 				text("proxy_route_id"),

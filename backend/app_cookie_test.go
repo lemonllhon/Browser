@@ -108,7 +108,7 @@ func TestBrowserClearCookiesClearsStoppedProfileUserData(t *testing.T) {
 	}
 }
 
-func TestBrowserClearCookiesResetsStoppedProfileFingerprintFromDefaultConfig(t *testing.T) {
+func TestBrowserClearCookiesPreservesStoppedProfileFingerprint(t *testing.T) {
 	root := t.TempDir()
 	cfg := config.DefaultConfig()
 	cfg.Browser.DefaultFingerprintArgs = []string{
@@ -144,20 +144,11 @@ func TestBrowserClearCookiesResetsStoppedProfileFingerprintFromDefaultConfig(t *
 	}
 
 	args := app.browserMgr.Profiles["profile-1"].FingerprintArgs
-	if containsLaunchArg(args, "--fingerprint-auto-hardware=true") {
-		t.Fatalf("auto hardware marker should be resolved when stored after reset: %v", args)
+	if value := launchArgValue(args, "--fingerprint"); value != "123" {
+		t.Fatalf("fingerprint seed should remain unchanged, got %q in %v", value, args)
 	}
-	if !containsLaunchArg(args, "--fingerprint-region=JP") || !containsLaunchArg(args, "--lang=ja-JP") || !containsLaunchArg(args, "--timezone=Asia/Tokyo") {
-		t.Fatalf("default locale fingerprint args should be preserved: %v", args)
-	}
-	if value := launchArgValue(args, "--fingerprint-platform"); value != "mac" {
-		t.Fatalf("configured platform should be preserved, got %q in %v", value, args)
-	}
-	if value := launchArgValue(args, "--fingerprint"); value == "" || value == "123" {
-		t.Fatalf("fingerprint seed should be regenerated, got %q in %v", value, args)
-	}
-	if launchArgValue(args, "--fingerprint-webgl-vendor") == "" || launchArgValue(args, "--fingerprint-fonts") == "" {
-		t.Fatalf("hardware fingerprint fields should be generated: %v", args)
+	if value := launchArgValue(args, "--fingerprint-platform"); value != "windows" {
+		t.Fatalf("fingerprint intent should remain unchanged, got %q in %v", value, args)
 	}
 }
 
@@ -209,11 +200,11 @@ func TestBrowserClearCookiesPreservesExplicitProfileRegion(t *testing.T) {
 	if containsLaunchArg(args, "--fingerprint-region=JP") || containsLaunchArg(args, "--lang=ja-JP") || containsLaunchArg(args, "--timezone=Asia/Tokyo") {
 		t.Fatalf("default locale must not replace the explicit profile region: %v", args)
 	}
-	if value := launchArgValue(args, "--fingerprint-platform"); value != "mac" {
-		t.Fatalf("non-locale fingerprint fields should still reset from defaults, got %q in %v", value, args)
+	if value := launchArgValue(args, "--fingerprint-platform"); value != "windows" {
+		t.Fatalf("fingerprint intent should remain unchanged, got %q in %v", value, args)
 	}
-	if value := launchArgValue(args, "--fingerprint"); value == "" || value == "123" {
-		t.Fatalf("fingerprint seed should still be regenerated, got %q in %v", value, args)
+	if value := launchArgValue(args, "--fingerprint"); value != "123" {
+		t.Fatalf("fingerprint seed should remain unchanged, got %q in %v", value, args)
 	}
 }
 
@@ -290,58 +281,11 @@ func TestBrowserClearCookiesUsesLatestSharedBrowserSettings(t *testing.T) {
 	}
 
 	args := app.browserMgr.Profiles["profile-1"].FingerprintArgs
-	if !containsLaunchArg(args, "--fingerprint-region=JP") || !containsLaunchArg(args, "--lang=ja-JP") || !containsLaunchArg(args, "--timezone=Asia/Tokyo") {
-		t.Fatalf("latest shared fingerprint defaults should be used: %v", args)
+	if value := launchArgValue(args, "--fingerprint"); value != "123" {
+		t.Fatalf("fingerprint seed should remain unchanged, got %q in %v", value, args)
 	}
-	if value := launchArgValue(args, "--fingerprint-platform"); value != "mac" {
-		t.Fatalf("latest shared platform should be used, got %q in %v", value, args)
-	}
-}
-
-func TestResetStoppedProfileFingerprintRefreshesProfileStoreBeforeSaving(t *testing.T) {
-	root := t.TempDir()
-	cfg := config.DefaultConfig()
-	cfg.Browser.DefaultFingerprintArgs = []string{"--fingerprint-platform=mac"}
-	app := NewApp(root)
-	app.config = cfg
-	app.browserMgr = browser.NewManager(cfg, root)
-	app.browserMgr.Profiles = map[string]*BrowserProfile{
-		"profile-1": {
-			ProfileId:       "profile-1",
-			ProfileName:     "Stale profile",
-			UserDataDir:     "profile-1",
-			FingerprintArgs: []string{"--fingerprint=old", "--fingerprint-platform=windows"},
-			Tags:            []string{"stale"},
-			GroupId:         "old-group",
-			Running:         false,
-		},
-	}
-	dao := &profileDAOListStub{profiles: []*BrowserProfile{
-		{
-			ProfileId:       "profile-1",
-			ProfileName:     "Fresh profile",
-			UserDataDir:     "profile-1",
-			FingerprintArgs: []string{"--fingerprint=old", "--fingerprint-platform=windows"},
-			Tags:            []string{"fresh"},
-			GroupId:         "fresh-group",
-			Running:         false,
-		},
-	}}
-	app.browserMgr.ProfileDAO = dao
-
-	if err := app.resetStoppedProfileFingerprint("profile-1"); err != nil {
-		t.Fatalf("resetStoppedProfileFingerprint returned error: %v", err)
-	}
-
-	persisted := dao.profiles[0]
-	if persisted.ProfileName != "Fresh profile" || persisted.GroupId != "fresh-group" || len(persisted.Tags) != 1 || persisted.Tags[0] != "fresh" {
-		t.Fatalf("expected reset to preserve latest shared profile fields, got %#v", persisted)
-	}
-	if value := launchArgValue(persisted.FingerprintArgs, "--fingerprint-platform"); value != "mac" {
-		t.Fatalf("expected fingerprint to be reset from latest defaults, got %q in %v", value, persisted.FingerprintArgs)
-	}
-	if value := launchArgValue(persisted.FingerprintArgs, "--fingerprint"); value == "" || value == "old" {
-		t.Fatalf("expected fingerprint seed to be regenerated, got %q in %v", value, persisted.FingerprintArgs)
+	if value := launchArgValue(args, "--fingerprint-platform"); value != "windows" {
+		t.Fatalf("fingerprint intent should remain unchanged, got %q in %v", value, args)
 	}
 }
 

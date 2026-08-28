@@ -1409,7 +1409,7 @@ func (a *App) SaveBrowserSettings(settings BrowserSettings) error {
 		}
 	}
 	a.config.Browser.UserDataRoot = strings.TrimSpace(settings.UserDataRoot)
-	a.config.Browser.DefaultFingerprintArgs = append([]string{}, settings.DefaultFingerprintArgs...)
+	a.config.Browser.DefaultFingerprintArgs = []string{}
 	a.config.Browser.DefaultLaunchArgs = append([]string{}, settings.DefaultLaunchArgs...)
 	a.config.Browser.DefaultProxy = strings.TrimSpace(settings.DefaultProxy)
 	if settings.StartReadyTimeoutMs > 0 {
@@ -2871,20 +2871,28 @@ func (a *App) migrateToSQLite() {
 			log.Info("实例数据已迁移", logger.F("count", len(a.config.Browser.Profiles)))
 		} else {
 			log.Info("实例表为空，自动创建默认实例")
-			defaultProfile := &browser.Profile{
-				ProfileId:       generateUUID(),
-				ProfileName:     "默认实例",
-				UserDataDir:     "default",
-				CoreId:          "",
-				FingerprintArgs: a.config.Browser.DefaultFingerprintArgs,
-				LaunchArgs:      a.config.Browser.DefaultLaunchArgs,
-				Tags:            []string{"默认"},
-				ProxyId:         a.config.Browser.DefaultProxy,
-				CreatedAt:       time.Now().Format(time.RFC3339),
-				UpdatedAt:       time.Now().Format(time.RFC3339),
-			}
-			if err := a.browserMgr.ProfileDAO.Upsert(defaultProfile); err != nil {
-				log.Error("自动创建默认实例失败", logger.F("error", err))
+			seed, seedErr := browser.NewFingerprintRootSeed()
+			if seedErr != nil {
+				log.Error("自动创建默认实例失败", logger.F("error", seedErr))
+			} else {
+				intent := browser.NormalizeFingerprintIntent(browser.FingerprintIntent{RequestedPlatform: "windows", RequestedProfileMode: "auto"})
+				defaultProfile := &browser.Profile{
+					ProfileId:           generateUUID(),
+					ProfileName:         "默认实例",
+					UserDataDir:         "default",
+					CoreId:              "",
+					FingerprintArgs:     []string{},
+					FingerprintIntent:   intent.Projection(seed),
+					FingerprintRootSeed: seed,
+					LaunchArgs:          a.config.Browser.DefaultLaunchArgs,
+					Tags:                []string{"默认"},
+					ProxyId:             a.config.Browser.DefaultProxy,
+					CreatedAt:           time.Now().Format(time.RFC3339),
+					UpdatedAt:           time.Now().Format(time.RFC3339),
+				}
+				if err := a.browserMgr.ProfileDAO.Upsert(defaultProfile); err != nil {
+					log.Error("自动创建默认实例失败", logger.F("error", err))
+				}
 			}
 		}
 	}

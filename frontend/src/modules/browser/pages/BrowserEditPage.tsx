@@ -12,13 +12,13 @@ import { ProxyPickerModal } from '../components/ProxyPickerModal'
 import { ExtensionStartupSettings } from '../components/ExtensionStartupSettings'
 import { BrowserSelect } from '../components/BrowserThemeControls'
 import { REGION_OPTIONS, findRegionPreset, findRegionPresetByLocale, pickRegionTimezone, regionTimezones } from '../config/regionPresets'
-import { deserialize as deserializeFingerprint, serialize as serializeFingerprint } from '../utils/fingerprintSerializer'
+import { defaultFingerprintIntent, validateFingerprintIntent } from '../utils/fingerprintSerializer'
 import { formatProxyNodeLabel, formatProxyNodeTooltip, hasSuccessfulProxyHealth } from '../utils/proxyDisplay'
 import { useVisibleRefresh } from '../hooks/useVisibleRefresh'
 import { useSingleFlightCallback } from '../hooks/useSingleFlightCallback'
 import { getBrowserSharedDataSnapshot, refreshBrowserSharedData, useBrowserSharedData, type BrowserSharedDataState } from '../stores/browserSharedDataStore'
 
-const fallbackLowLaunchArgs = ['--disable-sync', '--no-first-run', '--disable-gpu', '--disable-gpu-compositing']
+const fallbackLowLaunchArgs = ['--disable-sync', '--no-first-run']
 const incognitoArg = '--incognito'
 
 function isFingerprintLaunchArg(arg: string): boolean {
@@ -71,10 +71,6 @@ function normalizeLaunchArgs(args: string[]): string[] {
   return normalized
 }
 
-function isAbsolutePath(value: string): boolean {
-  return /^([a-z]:[\\/]|[\\/]{1,2})/i.test(value.trim())
-}
-
 function resolveDefaultLaunchArgs(args: string[]): string[] {
   const normalized = normalizeLaunchArgs(args)
   return normalized.length > 0 ? normalized : fallbackLowLaunchArgs
@@ -108,7 +104,7 @@ function snapshotToInput(current: BrowserProfile): { input: BrowserProfileInput;
       profileName: current.profileName,
       userDataDir: current.userDataDir,
       coreId: normalizedCoreId,
-      fingerprintArgs: current.fingerprintArgs,
+      fingerprintIntent: current.fingerprintIntent,
       proxyId: current.proxyId,
       proxyConfig: current.proxyConfig,
       proxyRouteId: current.proxyRouteId || '',
@@ -149,7 +145,7 @@ export function BrowserEditPage() {
     profileName: '',
     userDataDir: '',
     coreId: '',
-    fingerprintArgs: [],
+    fingerprintIntent: defaultFingerprintIntent(),
     proxyId: '',
     proxyConfig: '',
     proxyRouteId: '',
@@ -201,9 +197,6 @@ export function BrowserEditPage() {
     const resolvedDefaultLaunchArgs = resolveDefaultLaunchArgs(settings.defaultLaunchArgs || [])
     setFormData(prev => {
       const next = { ...prev }
-      if (!preserveDirty || !dirtyFields.has('fingerprintArgs')) {
-        next.fingerprintArgs = settings.defaultFingerprintArgs || []
-      }
       if (next.groupId && !groupList.some(group => group.groupId === next.groupId) && (!preserveDirty || !dirtyFields.has('groupId'))) {
         next.groupId = ''
       }
@@ -262,7 +255,7 @@ export function BrowserEditPage() {
 
   useVisibleRefresh(() => refreshData(true), 2000, !saving)
 
-  const handleChange = (field: keyof BrowserProfileInput, value: string | string[] | boolean | number) => {
+  const handleChange = <K extends keyof BrowserProfileInput>(field: K, value: BrowserProfileInput[K]) => {
     markDirty(field)
     setFormData(prev => ({ ...prev, [field]: value }))
   }
@@ -299,28 +292,24 @@ export function BrowserEditPage() {
   }
 
   const handleRegionChange = (code: string) => {
-    const current = deserializeFingerprint(formData.fingerprintArgs)
+    const current = formData.fingerprintIntent
     if (!code) {
       const nextFingerprint = {
         ...current,
-        region: undefined,
-        lang: undefined,
-        timezone: undefined,
+        localeIntent: {},
       }
-      markDirty('fingerprintArgs')
-      setFormData(prev => ({ ...prev, fingerprintArgs: serializeFingerprint(nextFingerprint) }))
+      markDirty('fingerprintIntent')
+      setFormData(prev => ({ ...prev, fingerprintIntent: nextFingerprint }))
       return
     }
     const preset = findRegionPreset(code)
     if (!preset) return
     const nextFingerprint = {
       ...current,
-      region: preset.code,
-      lang: preset.lang,
-      timezone: pickRegionTimezone(code) || preset.timezone,
+      localeIntent: { region: preset.code, lang: preset.lang, timezone: pickRegionTimezone(code) || preset.timezone },
     }
-    markDirty('fingerprintArgs')
-    setFormData(prev => ({ ...prev, fingerprintArgs: serializeFingerprint(nextFingerprint) }))
+    markDirty('fingerprintIntent')
+    setFormData(prev => ({ ...prev, fingerprintIntent: nextFingerprint }))
   }
 
   const handleAutoProxySwitchGroupChange = (groupName: string) => {
@@ -384,25 +373,17 @@ export function BrowserEditPage() {
       setSaving(false)
       return
     }
-    const fingerprintConfig = deserializeFingerprint(payload.fingerprintArgs)
-    const platform = (fingerprintConfig.platform || '').trim().toLowerCase()
-    if (!['windows', 'macos', 'linux'].includes(platform)) {
-      setSaveError('严格指纹画像必须设置有效的 --fingerprint-platform（windows、macos 或 linux）')
-      setSaving(false)
-      return
-    }
-    const reportArg = payload.fingerprintArgs.find(arg => arg.trim().toLowerCase().startsWith('--fingerprint-profile-report='))
-    if (reportArg && !isAbsolutePath(reportArg.slice(reportArg.indexOf('=') + 1))) {
-      setSaveError('--fingerprint-profile-report 必须使用绝对路径')
-      setSaving(false)
-      return
-    }
-    const fontDirArg = payload.fingerprintArgs.find(arg => arg.trim().toLowerCase().startsWith('--fingerprint-font-dir='))
-    if (fontDirArg && !isAbsolutePath(fontDirArg.slice(fontDirArg.indexOf('=') + 1))) {
-      setSaveError('--fingerprint-font-dir 必须使用绝对路径')
-      setSaving(false)
-      return
-    }
+	if (!isCreate && payload.fingerprintIntent.migration.status !== 'current') {
+		setSaveError('旧指纹配置需要先在迁移流程中确认，普通编辑不会自动迁移')
+		setSaving(false)
+		return
+	}
+	const fingerprintError = validateFingerprintIntent(payload.fingerprintIntent)
+	if (fingerprintError) {
+		setSaveError(fingerprintError)
+		setSaving(false)
+		return
+	}
     try {
       if (isCreate) {
         await createBrowserProfile(payload)
@@ -438,10 +419,10 @@ export function BrowserEditPage() {
   const autoProxySwitchMode = formData.autoProxySwitchMode || 'interval'
   const showIntervalSwitchOptions = autoProxySwitchEnabled && autoProxySwitchMode === 'interval'
   const showManualSwitchOptions = autoProxySwitchEnabled && autoProxySwitchMode === 'manual'
-  const currentFingerprint = deserializeFingerprint(formData.fingerprintArgs)
-  const selectedRegionCode = currentFingerprint.region && findRegionPreset(currentFingerprint.region)
-    ? currentFingerprint.region
-    : findRegionPresetByLocale(currentFingerprint.lang, currentFingerprint.timezone)?.code || ''
+  const currentFingerprint = formData.fingerprintIntent
+  const selectedRegionCode = currentFingerprint.localeIntent.region && findRegionPreset(currentFingerprint.localeIntent.region)
+    ? currentFingerprint.localeIntent.region
+    : findRegionPresetByLocale(currentFingerprint.localeIntent.lang, currentFingerprint.localeIntent.timezone)?.code || ''
   const selectedRegion = selectedRegionCode ? findRegionPreset(selectedRegionCode) : undefined
   const selectedRegionTimezones = selectedRegion ? regionTimezones(selectedRegion) : []
 
@@ -739,8 +720,9 @@ export function BrowserEditPage() {
           )}
         </div>
         <FingerprintPanel
-          value={formData.fingerprintArgs}
-          onChange={args => handleChange('fingerprintArgs', args)}
+		  value={formData.fingerprintIntent}
+		  runtime={!isCreate ? sharedData.profiles.find(item => item.profileId === id)?.fingerprintRuntime : undefined}
+		  onChange={intent => handleChange('fingerprintIntent', intent)}
         />
       </Card>
 

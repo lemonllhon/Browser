@@ -1144,15 +1144,13 @@ export function CoreManagementPage() {
               placeholder="例如：http://127.0.0.1:7890"
             />
           </FormItem>
-          <FormItem label="默认参数配置" hint="移入 ? 查看中文说明；拖动参数卡片到对应区域">
+          <FormItem label="默认启动参数配置" hint="指纹意图在新建实例页面配置，管理端不再保存默认硬件参数">
             <CoreParameterEditor
-              fingerprintArgs={settingsForm.defaultFingerprintArgs}
+              fingerprintArgs={[]}
               launchArgs={settingsForm.defaultLaunchArgs}
               disabled={savingSettings}
               onChange={(kind, args) => {
-                if (kind === 'fingerprint') {
-                  updateSettingsFormField('defaultFingerprintArgs', args)
-                } else {
+                if (kind === 'launch') {
                   updateSettingsFormField('defaultLaunchArgs', args)
                 }
               }}

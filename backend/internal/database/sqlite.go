@@ -559,6 +559,16 @@ var migrations = []migration{
 			`ALTER TABLE browser_profiles ADD COLUMN auto_proxy_switch_fixed INTEGER NOT NULL DEFAULT 0`,
 		},
 	},
+	{
+		version: 30,
+		desc:    "实例表添加结构化指纹契约 v2",
+		stmts: []string{
+			`ALTER TABLE browser_profiles ADD COLUMN fingerprint_intent_json TEXT NOT NULL DEFAULT '{}'`,
+			`ALTER TABLE browser_profiles ADD COLUMN fingerprint_root_seed TEXT NOT NULL DEFAULT ''`,
+			`ALTER TABLE browser_profiles ADD COLUMN fingerprint_legacy_snapshot TEXT NOT NULL DEFAULT '[]'`,
+			`ALTER TABLE browser_profiles ADD COLUMN fingerprint_runtime_json TEXT NOT NULL DEFAULT '{}'`,
+		},
+	},
 	// ── 新版本在此追加，格式：
 	// {
 	//     version: 4,

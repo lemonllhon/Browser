@@ -479,12 +479,12 @@ func TestBrowserProfileWriteRejectsDeletedSharedGroup(t *testing.T) {
 func TestBrowserProfileUpdateSavesOnlyTargetProfile(t *testing.T) {
 	app := newRuntimeStateTestApp(t.TempDir())
 	dao := &profileDAOListStub{profiles: []*BrowserProfile{
-		{ProfileId: "profile-1", ProfileName: "One", Tags: []string{"one"}},
+		{ProfileId: "profile-1", ProfileName: "One", Tags: []string{"one"}, FingerprintRootSeed: strings.Repeat("a", 64), FingerprintIntent: browser.NormalizeFingerprintIntent(browser.FingerprintIntent{RequestedGPUMode: "native"}).Projection(strings.Repeat("a", 64))},
 		{ProfileId: "profile-2", ProfileName: "Two", Tags: []string{"two"}},
 	}}
 	app.browserMgr.ProfileDAO = dao
 
-	if _, err := app.BrowserProfileUpdate("profile-1", BrowserProfileInput{ProfileName: "One Updated", Tags: []string{"one-updated"}}); err != nil {
+	if _, err := app.BrowserProfileUpdate("profile-1", BrowserProfileInput{ProfileName: "One Updated", Tags: []string{"one-updated"}, FingerprintIntent: browser.FingerprintIntent{RequestedGPUMode: "native"}}); err != nil {
 		t.Fatalf("BrowserProfileUpdate failed: %v", err)
 	}
 	if len(dao.upsertedIDs) != 1 || dao.upsertedIDs[0] != "profile-1" {

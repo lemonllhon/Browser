@@ -1,8 +1,6 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/browser"
-	"trace-browser/backend/internal/platform"
 	"archive/zip"
 	"encoding/json"
 	"fmt"
@@ -14,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"trace-browser/backend/internal/browser"
+	"trace-browser/backend/internal/platform"
 )
 
 const (
@@ -107,34 +107,35 @@ type profileBackupPayload struct {
 }
 
 type profileBackupProfile struct {
-	ProfileID                    string   `json:"profileId"`
-	ProfileName                  string   `json:"profileName"`
-	UserDataDir                  string   `json:"userDataDir"`
-	CoreID                       string   `json:"coreId"`
-	FingerprintArgs              []string `json:"fingerprintArgs"`
-	ProxyID                      string   `json:"proxyId"`
-	ProxyConfig                  string   `json:"proxyConfig"`
-	ProxyRouteID                 string   `json:"proxyRouteId,omitempty"`
-	ProxyBindSourceID            string   `json:"proxyBindSourceId,omitempty"`
-	ProxyBindSourceURL           string   `json:"proxyBindSourceUrl,omitempty"`
-	ProxyBindName                string   `json:"proxyBindName,omitempty"`
-	ProxyBindUpdatedAt           string   `json:"proxyBindUpdatedAt,omitempty"`
-	AutoProxySwitchEnabled       bool     `json:"autoProxySwitchEnabled,omitempty"`
-	AutoProxySwitchGroupName     string   `json:"autoProxySwitchGroupName,omitempty"`
-	AutoProxySwitchMode          string   `json:"autoProxySwitchMode,omitempty"`
-	AutoProxySwitchIntervalM     int      `json:"autoProxySwitchIntervalM,omitempty"`
-	AutoProxySwitchRotateByGroup bool     `json:"autoProxySwitchRotateByGroup,omitempty"`
-	AutoProxySwitchFixed         bool     `json:"autoProxySwitchFixed,omitempty"`
-	AutoProxySwitchLastProxyID   string   `json:"autoProxySwitchLastProxyId,omitempty"`
-	AutoProxySwitchUsedProxyIDs  []string `json:"autoProxySwitchUsedProxyIds,omitempty"`
-	LaunchArgs                   []string `json:"launchArgs"`
-	Tags                         []string `json:"tags"`
-	Keywords                     []string `json:"keywords"`
-	GroupID                      string   `json:"groupId,omitempty"`
-	LaunchCode                   string   `json:"launchCode,omitempty"`
-	CreatedAt                    string   `json:"createdAt,omitempty"`
-	UpdatedAt                    string   `json:"updatedAt,omitempty"`
-	IsLocked                     bool     `json:"isLocked,omitempty"`
+	ProfileID                    string                    `json:"profileId"`
+	ProfileName                  string                    `json:"profileName"`
+	UserDataDir                  string                    `json:"userDataDir"`
+	CoreID                       string                    `json:"coreId"`
+	FingerprintArgs              []string                  `json:"fingerprintArgs"`
+	FingerprintIntent            browser.FingerprintIntent `json:"fingerprintIntent"`
+	ProxyID                      string                    `json:"proxyId"`
+	ProxyConfig                  string                    `json:"proxyConfig"`
+	ProxyRouteID                 string                    `json:"proxyRouteId,omitempty"`
+	ProxyBindSourceID            string                    `json:"proxyBindSourceId,omitempty"`
+	ProxyBindSourceURL           string                    `json:"proxyBindSourceUrl,omitempty"`
+	ProxyBindName                string                    `json:"proxyBindName,omitempty"`
+	ProxyBindUpdatedAt           string                    `json:"proxyBindUpdatedAt,omitempty"`
+	AutoProxySwitchEnabled       bool                      `json:"autoProxySwitchEnabled,omitempty"`
+	AutoProxySwitchGroupName     string                    `json:"autoProxySwitchGroupName,omitempty"`
+	AutoProxySwitchMode          string                    `json:"autoProxySwitchMode,omitempty"`
+	AutoProxySwitchIntervalM     int                       `json:"autoProxySwitchIntervalM,omitempty"`
+	AutoProxySwitchRotateByGroup bool                      `json:"autoProxySwitchRotateByGroup,omitempty"`
+	AutoProxySwitchFixed         bool                      `json:"autoProxySwitchFixed,omitempty"`
+	AutoProxySwitchLastProxyID   string                    `json:"autoProxySwitchLastProxyId,omitempty"`
+	AutoProxySwitchUsedProxyIDs  []string                  `json:"autoProxySwitchUsedProxyIds,omitempty"`
+	LaunchArgs                   []string                  `json:"launchArgs"`
+	Tags                         []string                  `json:"tags"`
+	Keywords                     []string                  `json:"keywords"`
+	GroupID                      string                    `json:"groupId,omitempty"`
+	LaunchCode                   string                    `json:"launchCode,omitempty"`
+	CreatedAt                    string                    `json:"createdAt,omitempty"`
+	UpdatedAt                    string                    `json:"updatedAt,omitempty"`
+	IsLocked                     bool                      `json:"isLocked,omitempty"`
 }
 
 type profileBackupCookieMeta struct {
@@ -819,7 +820,6 @@ func (a *App) replayPlainCookiesIntoProfile(task profileBackupPlainCookieReplayT
 func profileBackupPlainCookieReplayLaunchArgs() []string {
 	return []string{
 		"--headless=new",
-		"--disable-gpu",
 		"--disable-background-networking",
 		"--disable-sync",
 		"--no-first-run",
@@ -885,7 +885,7 @@ func (a *App) profileBackupBuildCreateInput(item profileBackupProfile, coreIDs, 
 		ProfileName:                  name,
 		UserDataDir:                  "",
 		CoreId:                       coreID,
-		FingerprintArgs:              append([]string{}, item.FingerprintArgs...),
+		FingerprintIntent:            restoreFingerprintIntent(item),
 		ProxyId:                      proxyID,
 		ProxyConfig:                  proxyConfig,
 		ProxyRouteID:                 proxyRouteID,
@@ -928,6 +928,13 @@ func (a *App) profileBackupApplyRestoredFields(profileID string, item profileBac
 	if snapshot != nil {
 		_ = a.browserMgr.SaveProfiles()
 	}
+}
+
+func restoreFingerprintIntent(item profileBackupProfile) browser.FingerprintIntent {
+	if item.FingerprintIntent.ContractVersion == browser.FingerprintContractVersion {
+		return item.FingerprintIntent
+	}
+	return browser.PreflightLegacyFingerprint(item.FingerprintArgs).Intent
 }
 
 func (a *App) profileBackupCoreIDSet() map[string]struct{} {
@@ -1274,7 +1281,7 @@ func profileBackupProfileFromBrowser(profile BrowserProfile) profileBackupProfil
 		ProfileName:                  profile.ProfileName,
 		UserDataDir:                  profile.UserDataDir,
 		CoreID:                       profile.CoreId,
-		FingerprintArgs:              append([]string{}, profile.FingerprintArgs...),
+		FingerprintIntent:            profile.FingerprintIntent.FingerprintIntent,
 		ProxyID:                      profile.ProxyId,
 		ProxyConfig:                  profile.ProxyConfig,
 		ProxyRouteID:                 profile.ProxyRouteID,

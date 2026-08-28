@@ -509,16 +509,23 @@ func decodeProfileWriteRequest(r *http.Request) (ProfileWriteRequest, int, strin
 
 func normalizeProfileInput(input browser.ProfileInput) browser.ProfileInput {
 	return browser.ProfileInput{
-		ProfileName:     strings.TrimSpace(input.ProfileName),
-		UserDataDir:     strings.TrimSpace(input.UserDataDir),
-		CoreId:          strings.TrimSpace(input.CoreId),
-		FingerprintArgs: normalizeStringSlice(input.FingerprintArgs),
-		ProxyId:         strings.TrimSpace(input.ProxyId),
-		ProxyConfig:     strings.TrimSpace(input.ProxyConfig),
-		LaunchArgs:      normalizeStringSlice(input.LaunchArgs),
-		Tags:            normalizeStringSlice(input.Tags),
-		Keywords:        normalizeStringSlice(input.Keywords),
-		GroupId:         strings.TrimSpace(input.GroupId),
+		ProfileName:                  strings.TrimSpace(input.ProfileName),
+		UserDataDir:                  strings.TrimSpace(input.UserDataDir),
+		CoreId:                       strings.TrimSpace(input.CoreId),
+		FingerprintIntent:            input.FingerprintIntent,
+		ProxyId:                      strings.TrimSpace(input.ProxyId),
+		ProxyConfig:                  strings.TrimSpace(input.ProxyConfig),
+		LaunchArgs:                   normalizeStringSlice(input.LaunchArgs),
+		Tags:                         normalizeStringSlice(input.Tags),
+		Keywords:                     normalizeStringSlice(input.Keywords),
+		GroupId:                      strings.TrimSpace(input.GroupId),
+		ProxyRouteID:                 strings.TrimSpace(input.ProxyRouteID),
+		AutoProxySwitchEnabled:       input.AutoProxySwitchEnabled,
+		AutoProxySwitchGroupName:     strings.TrimSpace(input.AutoProxySwitchGroupName),
+		AutoProxySwitchMode:          input.AutoProxySwitchMode,
+		AutoProxySwitchIntervalM:     input.AutoProxySwitchIntervalM,
+		AutoProxySwitchRotateByGroup: input.AutoProxySwitchRotateByGroup,
+		AutoProxySwitchFixed:         input.AutoProxySwitchFixed,
 	}
 }
 
@@ -527,16 +534,23 @@ func profileToInput(profile *browser.Profile) browser.ProfileInput {
 		return browser.ProfileInput{}
 	}
 	return browser.ProfileInput{
-		ProfileName:     strings.TrimSpace(profile.ProfileName),
-		UserDataDir:     strings.TrimSpace(profile.UserDataDir),
-		CoreId:          strings.TrimSpace(profile.CoreId),
-		FingerprintArgs: append([]string{}, profile.FingerprintArgs...),
-		ProxyId:         strings.TrimSpace(profile.ProxyId),
-		ProxyConfig:     strings.TrimSpace(profile.ProxyConfig),
-		LaunchArgs:      append([]string{}, profile.LaunchArgs...),
-		Tags:            append([]string{}, profile.Tags...),
-		Keywords:        append([]string{}, profile.Keywords...),
-		GroupId:         strings.TrimSpace(profile.GroupId),
+		ProfileName:                  strings.TrimSpace(profile.ProfileName),
+		UserDataDir:                  strings.TrimSpace(profile.UserDataDir),
+		CoreId:                       strings.TrimSpace(profile.CoreId),
+		FingerprintIntent:            profile.FingerprintIntent.FingerprintIntent,
+		ProxyId:                      strings.TrimSpace(profile.ProxyId),
+		ProxyConfig:                  strings.TrimSpace(profile.ProxyConfig),
+		LaunchArgs:                   append([]string{}, profile.LaunchArgs...),
+		Tags:                         append([]string{}, profile.Tags...),
+		Keywords:                     append([]string{}, profile.Keywords...),
+		GroupId:                      strings.TrimSpace(profile.GroupId),
+		ProxyRouteID:                 strings.TrimSpace(profile.ProxyRouteID),
+		AutoProxySwitchEnabled:       profile.AutoProxySwitchEnabled,
+		AutoProxySwitchGroupName:     profile.AutoProxySwitchGroupName,
+		AutoProxySwitchMode:          profile.AutoProxySwitchMode,
+		AutoProxySwitchIntervalM:     profile.AutoProxySwitchIntervalM,
+		AutoProxySwitchRotateByGroup: profile.AutoProxySwitchRotateByGroup,
+		AutoProxySwitchFixed:         profile.AutoProxySwitchFixed,
 	}
 }
 

@@ -147,8 +147,8 @@ func TestBrowserInstanceStartAppliesLatestSharedBrowserDefaults(t *testing.T) {
 	}
 
 	_, err := app.browserInstanceStartInternal(profileID, nil, nil, false, false, 0)
-	if err == nil || !strings.Contains(err.Error(), "未配置可用浏览器内核") {
-		t.Fatalf("expected start to stop at missing core after applying defaults, got %v", err)
+	if err == nil || !strings.Contains(err.Error(), "fingerprint-migration-required") {
+		t.Fatalf("expected legacy profile to require migration, got %v", err)
 	}
 
 	app.browserMgr.Mutex.Lock()
@@ -190,8 +190,8 @@ func TestBrowserInstanceStartInternalRefreshesLatestSharedProfileFromDAO(t *test
 	}}
 
 	_, err := app.browserInstanceStartInternal(profileID, nil, nil, false, false, 0)
-	if err == nil || !strings.Contains(err.Error(), "未配置可用浏览器内核") {
-		t.Fatalf("expected start to stop at missing core after loading latest profile, got %v", err)
+	if err == nil || !strings.Contains(err.Error(), "fingerprint-migration-required") {
+		t.Fatalf("expected legacy profile to require migration, got %v", err)
 	}
 
 	app.browserMgr.Mutex.Lock()

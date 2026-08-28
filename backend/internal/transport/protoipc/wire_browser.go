@@ -43,6 +43,8 @@ type BrowserProfile struct {
 	UserDataDir                  string
 	CoreID                       string
 	FingerprintArgs              []string
+	FingerprintIntentJSON        string
+	FingerprintRuntimeJSON       string
 	ProxyID                      string
 	ProxyConfig                  string
 	ProxyBindSourceID            string
@@ -90,6 +92,7 @@ type BrowserProfileInput struct {
 	UserDataDir                  string
 	CoreID                       string
 	FingerprintArgs              []string
+	FingerprintIntentJSON        string
 	ProxyID                      string
 	ProxyConfig                  string
 	AutoProxySwitchEnabled       bool
@@ -1299,6 +1302,7 @@ func EncodeBrowserProfileInput(message BrowserProfileInput) []byte {
 	out = appendRepeatedStringField(out, 12, message.Tags)
 	out = appendRepeatedStringField(out, 13, message.Keywords)
 	out = appendStringField(out, 14, message.GroupID)
+	out = appendStringField(out, 18, message.FingerprintIntentJSON)
 	return out
 }
 
@@ -1374,6 +1378,10 @@ func DecodeBrowserProfileInput(payload []byte) (BrowserProfileInput, error) {
 			text, err := consumeStringValue(wireType, value)
 			result.GroupID = text
 			return err
+		case 18:
+			text, err := consumeStringValue(wireType, value)
+			result.FingerprintIntentJSON = text
+			return err
 		default:
 			return nil
 		}
@@ -1423,6 +1431,8 @@ func EncodeBrowserProfile(message BrowserProfile) []byte {
 	out = appendStringField(out, 31, message.LastStopAt)
 	out = appendInt32Field(out, 33, message.InstanceMarkerIndex)
 	out = appendStringField(out, 34, message.InstanceMarker)
+	out = appendStringField(out, 38, message.FingerprintIntentJSON)
+	out = appendStringField(out, 39, message.FingerprintRuntimeJSON)
 	return out
 }
 
@@ -1577,6 +1587,14 @@ func DecodeBrowserProfile(payload []byte) (BrowserProfile, error) {
 		case 37:
 			value, err := consumeBoolValue(wireType, value)
 			result.IsLocked = value
+			return err
+		case 38:
+			text, err := consumeStringValue(wireType, value)
+			result.FingerprintIntentJSON = text
+			return err
+		case 39:
+			text, err := consumeStringValue(wireType, value)
+			result.FingerprintRuntimeJSON = text
 			return err
 		default:
 			return nil

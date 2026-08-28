@@ -8,18 +8,13 @@ import { ExtensionStartupSettings } from './ExtensionStartupSettings'
 import { GroupSelector } from './GroupSelector'
 import { TagInput } from './TagInput'
 import { REGION_OPTIONS, findRegionPreset, findRegionPresetByLocale, pickRegionTimezone, regionTimezones } from '../config/regionPresets'
-import {
-  deserialize as deserializeFingerprint,
-  randomFingerprintSeed,
-  randomHardwareFingerprintConfig,
-  serialize as serializeFingerprint,
-} from '../utils/fingerprintSerializer'
+import { defaultFingerprintIntent, validateFingerprintIntent } from '../utils/fingerprintSerializer'
+import type { FingerprintIntent } from '../types'
 import { resolveActionErrorMessage } from '../utils/actionErrors'
 import { formatProxyNodeLabel, formatProxyNodeTooltip, hasSuccessfulProxyHealth } from '../utils/proxyDisplay'
 import { getBrowserSharedDataSnapshot, refreshBrowserSharedData, useBrowserSharedData } from '../stores/browserSharedDataStore'
 import { BrowserCheckbox, BrowserSelect } from './BrowserThemeControls'
 
-type FingerprintBatchMode = 'randomHardware' | 'seedOnly' | 'keepTemplate'
 type ProxyMode = 'none' | 'pool' | 'manual' | 'autoSwitch'
 
 interface Props {
@@ -33,13 +28,7 @@ interface Props {
   onGenerated: () => void
 }
 
-const fallbackLaunchArgs = ['--disable-sync', '--no-first-run', '--disable-gpu', '--disable-gpu-compositing']
-
-const FINGERPRINT_BATCH_OPTIONS: Array<{ value: FingerprintBatchMode; label: string }> = [
-  { value: 'randomHardware', label: '每个实例随机完整设备画像' },
-  { value: 'seedOnly', label: '固定模板参数，仅随机种子' },
-  { value: 'keepTemplate', label: '完全使用当前模板参数' },
-]
+const fallbackLaunchArgs = ['--disable-sync', '--no-first-run']
 
 const PROXY_MODE_OPTIONS: Array<{ value: ProxyMode; label: string }> = [
   { value: 'none', label: '不使用代理' },
@@ -55,10 +44,6 @@ function normalizeLines(text: string): string[] {
 function clampNumber(value: number, min: number, max: number, fallback: number) {
   if (!Number.isFinite(value)) return fallback
   return Math.max(min, Math.min(max, Math.round(value)))
-}
-
-function isAbsolutePath(value: string): boolean {
-  return /^([a-z]:[\\/]|[\\/]{1,2})/i.test(value.trim())
 }
 
 function makeProfileName(prefix: string, number: number, width: number) {
@@ -103,34 +88,6 @@ function uniqueProfileName(base: string, usedNames: Set<string>) {
   }
 }
 
-function buildBatchFingerprintArgs(templateArgs: string[], mode: FingerprintBatchMode): string[] {
-  const base = deserializeFingerprint(templateArgs)
-  if (mode === 'keepTemplate') {
-    return serializeFingerprint(base)
-  }
-  if (mode === 'seedOnly') {
-    return serializeFingerprint({
-      ...base,
-      autoHardware: false,
-      seed: randomFingerprintSeed(),
-    })
-  }
-  const next = randomHardwareFingerprintConfig(base)
-  return serializeFingerprint({
-    ...next,
-    region: base.region,
-    lang: base.lang,
-    timezone: base.timezone,
-    unknownArgs: base.unknownArgs,
-  })
-}
-
-function seedVisibleFingerprintArgs(args: string[]) {
-  const base = deserializeFingerprint(args)
-  if (base.seed || base.autoHardware) return args
-  return serializeFingerprint(randomHardwareFingerprintConfig(base))
-}
-
 export function BatchRandomFingerprintModal({
   open,
   onClose,
@@ -155,8 +112,7 @@ export function BatchRandomFingerprintModal({
   const [autoProxySwitchIntervalM, setAutoProxySwitchIntervalM] = useState(5)
   const [autoProxySwitchRotateByGroup, setAutoProxySwitchRotateByGroup] = useState(false)
   const [launchArgsText, setLaunchArgsText] = useState(fallbackLaunchArgs.join('\n'))
-  const [fingerprintArgs, setFingerprintArgs] = useState<string[]>([])
-  const [fingerprintMode, setFingerprintMode] = useState<FingerprintBatchMode>('randomHardware')
+  const [fingerprintIntent, setFingerprintIntent] = useState<FingerprintIntent>(defaultFingerprintIntent())
   const [busy, setBusy] = useState(false)
   const [progress, setProgress] = useState(0)
   const [progressText, setProgressText] = useState('')
@@ -171,7 +127,7 @@ export function BatchRandomFingerprintModal({
       setLaunchArgsText(launchArgs.join('\n'))
     }
     if (force || !fingerprintTemplateDirtyRef.current) {
-      setFingerprintArgs(seedVisibleFingerprintArgs(settings.defaultFingerprintArgs || []))
+      setFingerprintIntent(defaultFingerprintIntent())
     }
   }
 
@@ -192,7 +148,6 @@ export function BatchRandomFingerprintModal({
     setAutoProxySwitchMode('interval')
     setAutoProxySwitchIntervalM(5)
     setAutoProxySwitchRotateByGroup(false)
-    setFingerprintMode('randomHardware')
     setBusy(false)
     setProgress(0)
     setProgressText('')
@@ -201,7 +156,7 @@ export function BatchRandomFingerprintModal({
       applyDefaultSettingsTemplate(getBrowserSharedDataSnapshot().browserSettings, true)
     }).catch(() => {
       setLaunchArgsText(fallbackLaunchArgs.join('\n'))
-      setFingerprintArgs(seedVisibleFingerprintArgs([]))
+      setFingerprintIntent(defaultFingerprintIntent())
     })
   }, [open])
 
@@ -228,34 +183,30 @@ export function BatchRandomFingerprintModal({
 		...proxies.filter(hasSuccessfulProxyHealth).map(item => ({ value: item.proxyId, label: formatProxyNodeLabel(item), title: formatProxyNodeTooltip(item) })),
   ]
 
-  const currentFingerprint = deserializeFingerprint(fingerprintArgs)
-  const selectedRegionCode = currentFingerprint.region && findRegionPreset(currentFingerprint.region)
-    ? currentFingerprint.region
-    : findRegionPresetByLocale(currentFingerprint.lang, currentFingerprint.timezone)?.code || ''
+  const currentFingerprint = fingerprintIntent
+  const selectedRegionCode = currentFingerprint.localeIntent.region && findRegionPreset(currentFingerprint.localeIntent.region)
+    ? currentFingerprint.localeIntent.region
+    : findRegionPresetByLocale(currentFingerprint.localeIntent.lang, currentFingerprint.localeIntent.timezone)?.code || ''
   const selectedRegion = selectedRegionCode ? findRegionPreset(selectedRegionCode) : undefined
   const selectedRegionTimezones = selectedRegion ? regionTimezones(selectedRegion) : []
   const startIndex = useMemo(() => detectNextStartIndex(profiles, namePrefix), [profiles, namePrefix])
 
   const handleRegionChange = (code: string) => {
     fingerprintTemplateDirtyRef.current = true
-    const current = deserializeFingerprint(fingerprintArgs)
+    const current = fingerprintIntent
     if (!code) {
-      setFingerprintArgs(serializeFingerprint({
+      setFingerprintIntent({
         ...current,
-        region: undefined,
-        lang: undefined,
-        timezone: undefined,
-      }))
+        localeIntent: {},
+      })
       return
     }
     const preset = findRegionPreset(code)
     if (!preset) return
-    setFingerprintArgs(serializeFingerprint({
+    setFingerprintIntent({
       ...current,
-      region: preset.code,
-      lang: preset.lang,
-      timezone: pickRegionTimezone(code) || preset.timezone,
-    }))
+      localeIntent: { region: preset.code, lang: preset.lang, timezone: pickRegionTimezone(code) || preset.timezone },
+    })
   }
 
   const closeIfIdle = () => {
@@ -284,17 +235,9 @@ export function BatchRandomFingerprintModal({
       toast.error('请输入手动代理配置')
       return
     }
-    const fingerprintConfig = deserializeFingerprint(fingerprintArgs)
-    if (!['windows', 'macos', 'linux'].includes((fingerprintConfig.platform || '').trim().toLowerCase())) {
-      toast.error('严格指纹画像必须设置有效的 --fingerprint-platform')
-      return
-    }
-    if (fingerprintConfig.profileReport && !isAbsolutePath(fingerprintConfig.profileReport)) {
-      toast.error('--fingerprint-profile-report 必须使用绝对路径')
-      return
-    }
-    if (fingerprintConfig.fontDir && !isAbsolutePath(fingerprintConfig.fontDir)) {
-      toast.error('--fingerprint-font-dir 必须使用绝对路径')
+    const fingerprintError = validateFingerprintIntent(fingerprintIntent)
+    if (fingerprintError) {
+      toast.error(fingerprintError)
       return
     }
 
@@ -317,7 +260,7 @@ export function BatchRandomFingerprintModal({
           profileName,
           userDataDir: '',
           coreId,
-          fingerprintArgs: buildBatchFingerprintArgs(fingerprintArgs, fingerprintMode),
+          fingerprintIntent,
           proxyId: selectedProxy,
           proxyConfig: selectedProxyConfig,
           autoProxySwitchEnabled: proxyMode === 'autoSwitch',
@@ -375,7 +318,7 @@ export function BatchRandomFingerprintModal({
     >
       <div className="space-y-5">
         <div className="rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-3 py-2 text-xs leading-5 text-[var(--color-text-secondary)]">
-          按新建配置的参数模板批量创建实例；默认会为每个实例生成独立的完整设备画像和指纹种子。
+          每个实例复用同一结构化意图模板；后端为每个实例生成独立安全种子，完整 DevicePersona 由 Chromium 合成。
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
@@ -498,9 +441,6 @@ export function BatchRandomFingerprintModal({
 
         <div className="rounded-md border border-[var(--color-border-default)] p-3 space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_240px] gap-4">
-            <FormItem label="指纹生成策略">
-              <BrowserSelect value={fingerprintMode} onChange={value => setFingerprintMode(value as FingerprintBatchMode)} options={FINGERPRINT_BATCH_OPTIONS} ariaLabel="选择指纹生成策略" />
-            </FormItem>
             <FormItem label="地区国家" hint="选择后自动写入语言和时区，多时区国家会随机选择候选时区；留空为自动">
               <BrowserSelect value={selectedRegionCode} onChange={handleRegionChange} options={REGION_OPTIONS} searchable searchPlaceholder="搜索国家或地区" ariaLabel="选择地区国家" />
             </FormItem>
@@ -511,10 +451,10 @@ export function BatchRandomFingerprintModal({
             </Button>
           )}
           <FingerprintPanel
-            value={fingerprintArgs}
+            value={fingerprintIntent}
             onChange={value => {
               fingerprintTemplateDirtyRef.current = true
-              setFingerprintArgs(value)
+              setFingerprintIntent(value)
             }}
           />
         </div>

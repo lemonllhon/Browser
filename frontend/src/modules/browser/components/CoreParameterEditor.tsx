@@ -30,218 +30,6 @@ interface CoreParameterEditorProps {
   disabled?: boolean
 }
 
-const PLATFORM_OPTIONS: ParameterOption[] = [
-  { value: 'windows', label: 'Windows（win）' },
-  { value: 'linux', label: 'Linux' },
-  { value: 'macos', label: 'macOS（mac）' },
-]
-
-const BOOLEAN_OPTIONS: ParameterOption[] = [
-  { value: 'true', label: '开启' },
-  { value: 'false', label: '关闭' },
-]
-
-const FINGERPRINT_PARAMETERS: ParameterDefinition[] = [
-  {
-    key: '--fingerprint',
-    label: '指纹种子',
-    description: '整套指纹画像的稳定种子。相同种子会生成可复现的浏览器画像。',
-    defaultValue: '123456',
-  },
-  {
-    key: '--fingerprint-auto-hardware',
-    label: '自动硬件画像',
-    description: '由管理端按目标平台自动补齐 CPU、内存、GPU 等硬件参数。',
-    options: BOOLEAN_OPTIONS,
-    defaultValue: 'true',
-  },
-  {
-    key: '--fingerprint-brand',
-    label: '浏览器品牌',
-    description: '决定 UA、UA-CH 和品牌相关的浏览器画像。',
-    options: [
-      { value: 'chrome', label: 'Chrome' },
-      { value: 'chromium', label: 'Chromium' },
-      { value: 'edge', label: 'Edge' },
-      { value: 'brave', label: 'Brave' },
-      { value: 'opera', label: 'Opera' },
-      { value: 'vivaldi', label: 'Vivaldi' },
-    ],
-    defaultValue: 'chrome',
-  },
-  {
-    key: '--fingerprint-platform',
-    label: '操作系统画像',
-    description: '选择伪装的操作系统，会联动 navigator.platform、UA、字体和 UA-CH。',
-    options: PLATFORM_OPTIONS,
-    defaultValue: 'windows',
-  },
-  {
-    key: '--fingerprint-platform-version',
-    label: '系统版本画像',
-    description: '指定操作系统版本画像；auto 表示根据当前内核自动匹配。',
-    defaultValue: 'auto',
-  },
-  {
-    key: '--fingerprint-architecture',
-    label: 'CPU 架构画像',
-    description: '设置 x64 或 arm64 架构；auto 表示交给平台画像决定。',
-    options: [
-      { value: 'auto', label: '自动' },
-      { value: 'x64', label: 'x64' },
-      { value: 'arm64', label: 'ARM64' },
-    ],
-    defaultValue: 'auto',
-  },
-  {
-    key: '--fingerprint-region',
-    label: '区域画像',
-    description: '管理端使用的国家或地区信息，通常用于生成画像，可能不会直接传给 Chromium。',
-    defaultValue: 'CN',
-  },
-  {
-    key: '--lang',
-    label: '浏览器语言',
-    description: '设置浏览器的语言环境，例如 zh-CN、en-US。',
-    defaultValue: 'zh-CN',
-  },
-  {
-    key: '--timezone',
-    label: '时区',
-    description: '设置 JavaScript 和页面可见的 IANA 时区，例如 Asia/Shanghai。',
-    defaultValue: 'Asia/Shanghai',
-  },
-  {
-    key: '--window-size',
-    label: '窗口尺寸',
-    description: '设置实例初始窗口宽高，格式为 width,height，例如 1920,1080。',
-    defaultValue: '1920,1080',
-  },
-  {
-    key: '--fingerprint-color-depth',
-    label: '颜色深度',
-    description: '设置 screen.colorDepth 等页面可见的颜色深度，常用值为 24。',
-    defaultValue: '24',
-  },
-  {
-    key: '--fingerprint-hardware-concurrency',
-    label: '逻辑处理器数',
-    description: '设置 navigator.hardwareConcurrency 返回的逻辑 CPU 数量。',
-    defaultValue: '8',
-  },
-  {
-    key: '--fingerprint-device-memory',
-    label: '设备内存',
-    description: '设置 navigator.deviceMemory 返回的内存大小，单位为 GB。',
-    defaultValue: '8',
-  },
-  {
-    key: '--fingerprint-canvas-noise',
-    label: 'Canvas 噪声',
-    description: '为 Canvas 读回结果加入稳定噪声，降低 Canvas 指纹关联性。',
-    options: BOOLEAN_OPTIONS,
-    defaultValue: 'true',
-  },
-  {
-    key: '--fingerprint-audio-noise',
-    label: 'Audio 噪声',
-    description: '为 AudioContext 相关结果加入稳定噪声，降低音频指纹关联性。',
-    options: BOOLEAN_OPTIONS,
-    defaultValue: 'true',
-  },
-  {
-    key: '--fingerprint-webgl-vendor',
-    label: 'WebGL 厂商',
-    description: '设置 WebGL 返回的 GPU 厂商名称，应与渲染器和平台画像保持一致。',
-    defaultValue: 'Google Inc.',
-  },
-  {
-    key: '--fingerprint-webgl-renderer',
-    label: 'WebGL 渲染器',
-    description: '设置 WebGL 返回的 GPU 渲染器名称，建议使用与平台匹配的值。',
-    defaultValue: 'ANGLE (NVIDIA GeForce)',
-  },
-  {
-    key: '--fingerprint-fonts',
-    label: '字体集合',
-    description: '指定可见字体列表，多个字体用逗号分隔；需与操作系统画像匹配。',
-    defaultValue: 'Arial,Microsoft YaHei',
-  },
-  {
-    key: '--fingerprint-font-dir',
-    label: '字体目录',
-    description: '指定字体目录的绝对路径，用于实例字体隔离或补充字体。',
-    defaultValue: '',
-  },
-  {
-    key: '--fingerprint-font-mode',
-    label: '字体匹配模式',
-    description: 'strict 更强调字体隔离；compatible 更强调和宿主机的兼容性。',
-    options: [
-      { value: 'strict', label: '严格隔离' },
-      { value: 'compatible', label: '兼容模式' },
-    ],
-    defaultValue: 'strict',
-  },
-  {
-    key: '--webrtc-ip-handling-policy',
-    label: 'WebRTC IP 策略',
-    description: '控制 WebRTC 暴露 IP 的方式；使用代理时通常选择 disable_non_proxied_udp。',
-    options: [
-      { value: 'default', label: '默认' },
-      { value: 'default_public_interface_only', label: '仅公开接口' },
-      { value: 'disable_non_proxied_udp', label: '禁止非代理 UDP' },
-    ],
-    defaultValue: 'disable_non_proxied_udp',
-  },
-  {
-    key: '--fingerprint-do-not-track',
-    label: 'Do Not Track',
-    description: '设置页面是否发送 DNT（请勿跟踪）信号。',
-    options: BOOLEAN_OPTIONS,
-    defaultValue: 'false',
-  },
-  {
-    key: '--fingerprint-media-devices',
-    label: '媒体设备数量',
-    description: '设置摄像头、麦克风、扬声器数量，格式为 camera,mic,speaker。',
-    defaultValue: '1,1,1',
-  },
-  {
-    key: '--fingerprint-touch-points',
-    label: '触控点数量',
-    description: '设置最大触控点数量；桌面画像通常为 0。',
-    defaultValue: '0',
-  },
-  {
-    key: '--fingerprint-profile-report',
-    label: '画像报告路径',
-    description: '把最终指纹画像导出为 JSON 的绝对路径，主要用于调试和排查。',
-    defaultValue: '',
-  },
-  {
-    key: '--fingerprinting-canvas-image-data-noise',
-    label: '旧版 Canvas 噪声',
-    description: '兼容旧版 Canvas 噪声参数；新配置优先使用 --fingerprint-canvas-noise。',
-    options: BOOLEAN_OPTIONS,
-    defaultValue: 'true',
-  },
-  {
-    key: '--fingerprinting-canvas-measuretext-noise',
-    label: '旧版文字测量噪声',
-    description: '兼容旧版 Canvas measureText 噪声参数。',
-    options: BOOLEAN_OPTIONS,
-    defaultValue: 'true',
-  },
-  {
-    key: '--fingerprinting-client-rects-noise',
-    label: '旧版元素矩形噪声',
-    description: '兼容旧版 ClientRects 噪声参数。',
-    options: BOOLEAN_OPTIONS,
-    defaultValue: 'true',
-  },
-]
-
 const LAUNCH_PARAMETERS: ParameterDefinition[] = [
   {
     key: '--disable-sync',
@@ -252,16 +40,6 @@ const LAUNCH_PARAMETERS: ParameterDefinition[] = [
     key: '--no-first-run',
     label: '跳过首次运行',
     description: '跳过首次启动欢迎页和初始化向导，避免自动化启动被页面阻塞。',
-  },
-  {
-    key: '--disable-gpu',
-    label: '关闭 GPU',
-    description: '关闭 GPU 加速；可改善部分环境兼容性，但可能降低图形性能。',
-  },
-  {
-    key: '--disable-gpu-compositing',
-    label: '关闭 GPU 合成',
-    description: '关闭 GPU 合成，通常和关闭 GPU 一起用于排查渲染问题。',
   },
   {
     key: '--incognito',
@@ -342,7 +120,7 @@ export function splitCoreParameterArgs(fingerprintArgs: string[] = [], launchArg
   return { fingerprint, launch }
 }
 
-const getDefinitions = (kind: CoreParameterKind) => kind === 'fingerprint' ? FINGERPRINT_PARAMETERS : LAUNCH_PARAMETERS
+const getDefinitions = (_kind: CoreParameterKind) => LAUNCH_PARAMETERS
 
 const getDefinition = (kind: CoreParameterKind, arg: string) => {
   const key = getParameterKey(arg)
@@ -776,8 +554,7 @@ export function CoreParameterEditor({
   return (
     <div className="space-y-3">
       <div className="rounded-lg border border-[var(--color-accent)]/20 bg-[var(--color-accent)]/5 px-3 py-2 text-xs leading-5 text-[var(--color-text-secondary)]">
-        <span className="font-medium text-[var(--color-accent)]">怎么区分：</span>
-        指纹参数描述实例“看起来像谁”（系统、硬件、语言、字体和隐私画像）；启动参数描述浏览器进程“如何启动”。两个区域相互隔离，拖错区域会被拒绝。
+		指纹参数已迁移到实例的结构化 v2 意图；这里仅配置普通浏览器启动参数。
       </div>
 
       {notice && (
@@ -787,19 +564,7 @@ export function CoreParameterEditor({
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
-        <ParameterLane
-          kind="fingerprint"
-          args={fingerprintArgs}
-          disabled={disabled}
-          openPalette={openPalette}
-          setOpenPalette={setOpenPalette}
-          onChange={args => onChange('fingerprint', args)}
-          onParameterDragStart={(event, index) => handleDragStart(event, { kind: 'fingerprint', arg: fingerprintArgs[index], sourceIndex: index })}
-          onPaletteDragStart={handlePaletteDragStart}
-          onDrop={(event, targetIndex) => handleDrop('fingerprint', event, targetIndex)}
-          onAddCustom={value => addCustom('fingerprint', value)}
-        />
+      <div className="grid grid-cols-1 gap-3">
         <ParameterLane
           kind="launch"
           args={launchArgs}

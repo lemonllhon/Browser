@@ -6,7 +6,6 @@ import type { BrowserCore, BrowserSettings } from '../../types'
 type BrowserListSettingsModalProps = {
   open: boolean
   settings: BrowserSettings
-  fingerprintText: string
   launchText: string
   saving: boolean
   cores: BrowserCore[]
@@ -14,7 +13,6 @@ type BrowserListSettingsModalProps = {
   onClose: () => void
   onSave: () => void
   onSettingsFieldChange: <K extends keyof BrowserSettings>(field: K, value: BrowserSettings[K]) => void
-  onFingerprintTextChange: (value: string) => void
   onLaunchTextChange: (value: string) => void
   onOpenCoreModal: () => void
 }
@@ -22,7 +20,6 @@ type BrowserListSettingsModalProps = {
 export function BrowserListSettingsModal({
   open,
   settings,
-  fingerprintText,
   launchText,
   saving,
   cores,
@@ -30,7 +27,6 @@ export function BrowserListSettingsModal({
   onClose,
   onSave,
   onSettingsFieldChange,
-  onFingerprintTextChange,
   onLaunchTextChange,
   onOpenCoreModal,
 }: BrowserListSettingsModalProps) {
@@ -65,14 +61,6 @@ export function BrowserListSettingsModal({
             value={settings.userDataRoot}
             onChange={e => onSettingsFieldChange('userDataRoot', e.target.value)}
             placeholder="data"
-          />
-        </FormItem>
-        <FormItem label="默认指纹参数（每行一个）">
-          <Textarea
-            value={fingerprintText}
-            onChange={e => onFingerprintTextChange(e.target.value)}
-            rows={3}
-            placeholder="--fingerprint-brand=chrome"
           />
         </FormItem>
         <FormItem label="默认启动参数（每行一个）">

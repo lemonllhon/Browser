@@ -40,6 +40,8 @@ message BrowserProfile {
   string proxy_route_id = 35;
   bool auto_proxy_switch_fixed = 36;
   bool is_locked = 37;
+  string fingerprint_intent_json = 38;
+  string fingerprint_runtime_json = 39;
 }
 
 message BrowserProfileListRequest {
@@ -68,6 +70,7 @@ message BrowserProfileInput {
   bool auto_proxy_switch_rotate_by_group = 15;
   string proxy_route_id = 16;
   bool auto_proxy_switch_fixed = 17;
+  string fingerprint_intent_json = 18;
 }
 
 message BrowserProfileCreateRequest {

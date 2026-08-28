@@ -3,7 +3,6 @@ package config
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 )
 
@@ -55,19 +54,19 @@ browser: {}
 	if cfg.Browser.UserDataRoot != "data" {
 		t.Fatalf("Browser.UserDataRoot 未补齐: got=%q", cfg.Browser.UserDataRoot)
 	}
-	if len(cfg.Browser.DefaultFingerprintArgs) == 0 || len(cfg.Browser.DefaultLaunchArgs) == 0 {
+	if len(cfg.Browser.DefaultFingerprintArgs) != 0 || len(cfg.Browser.DefaultLaunchArgs) == 0 {
 		t.Fatalf("Browser 默认启动参数未补齐")
 	}
-	for _, required := range []string{"--disable-gpu", "--disable-gpu-compositing"} {
+	for _, forbidden := range []string{"--disable-gpu", "--disable-gpu-compositing"} {
 		found := false
 		for _, arg := range cfg.Browser.DefaultLaunchArgs {
-			if arg == required {
+			if arg == forbidden {
 				found = true
 				break
 			}
 		}
-		if !found {
-			t.Fatalf("Browser 默认启动参数缺少 %s: %#v", required, cfg.Browser.DefaultLaunchArgs)
+		if found {
+			t.Fatalf("Browser 默认启动参数不得包含 %s: %#v", forbidden, cfg.Browser.DefaultLaunchArgs)
 		}
 	}
 	if cfg.Browser.Cores == nil || cfg.Browser.Proxies == nil || cfg.Browser.Profiles == nil {
@@ -87,7 +86,7 @@ browser: {}
 	}
 }
 
-func TestLoadMigratesLegacyDefaultLaunchArgs(t *testing.T) {
+func TestLoadDoesNotInjectGPUPolicyArgs(t *testing.T) {
 	t.Parallel()
 
 	tempDir := t.TempDir()
@@ -106,16 +105,16 @@ browser:
 	if err != nil {
 		t.Fatalf("加载旧版配置失败: %v", err)
 	}
-	for _, required := range []string{"--disable-gpu", "--disable-gpu-compositing"} {
+	for _, forbidden := range []string{"--disable-gpu", "--disable-gpu-compositing"} {
 		found := false
 		for _, arg := range cfg.Browser.DefaultLaunchArgs {
-			if arg == required {
+			if arg == forbidden {
 				found = true
 				break
 			}
 		}
-		if !found {
-			t.Fatalf("旧版默认启动参数未迁移 %s: %#v", required, cfg.Browser.DefaultLaunchArgs)
+		if found {
+			t.Fatalf("默认启动参数不得注入 %s: %#v", forbidden, cfg.Browser.DefaultLaunchArgs)
 		}
 	}
 }
@@ -246,27 +245,9 @@ logging:
 	}
 }
 
-func TestDefaultFingerprintPlatformForOS(t *testing.T) {
-	cases := map[string]string{
-		"windows": "windows",
-		"linux":   "linux",
-		"darwin":  "macos",
-		"unknown": "windows",
-	}
-	for goos, want := range cases {
-		if got := defaultFingerprintPlatformForOS(goos); got != want {
-			t.Fatalf("defaultFingerprintPlatformForOS(%q)=%q, want %q", goos, got, want)
-		}
-	}
-}
-
-func TestDefaultConfigUsesCurrentOSFingerprintPlatform(t *testing.T) {
-	want := "--fingerprint-platform=" + defaultFingerprintPlatformForOS(runtime.GOOS)
+func TestDefaultConfigDoesNotWriteLegacyFingerprintArgs(t *testing.T) {
 	cfg := DefaultConfig()
-	if len(cfg.Browser.DefaultFingerprintArgs) < 2 {
-		t.Fatalf("DefaultFingerprintArgs too short: %#v", cfg.Browser.DefaultFingerprintArgs)
-	}
-	if got := cfg.Browser.DefaultFingerprintArgs[1]; got != want {
-		t.Fatalf("DefaultFingerprintArgs platform=%q, want %q", got, want)
+	if len(cfg.Browser.DefaultFingerprintArgs) != 0 {
+		t.Fatalf("DefaultFingerprintArgs must be migration-only: %#v", cfg.Browser.DefaultFingerprintArgs)
 	}
 }

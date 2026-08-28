@@ -4,6 +4,29 @@ import (
 	"strings"
 )
 
+type fingerprintArg struct {
+	raw string
+	key string
+	val string
+}
+
+func parseFingerprintArgs(args []string) []fingerprintArg {
+	out := make([]fingerprintArg, 0, len(args))
+	for _, raw := range args {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		equal := strings.Index(raw, "=")
+		if equal < 0 {
+			out = append(out, fingerprintArg{raw: raw, key: raw})
+			continue
+		}
+		out = append(out, fingerprintArg{raw: raw, key: raw[:equal], val: raw[equal+1:]})
+	}
+	return out
+}
+
 type localePreset struct {
 	code      string
 	lang      string

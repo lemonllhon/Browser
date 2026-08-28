@@ -97,7 +97,10 @@ func isInternalProfileFingerprintArg(arg string) bool {
 		}
 	}
 	for _, exact := range []string{
+		"--disable-gpu",
+		"--disable-gpu-compositing",
 		"--enable-unsafe-swiftshader",
+		"--enable-unsafe-webgpu",
 		"--disable-software-rasterizer",
 		"--disable-accelerated-video-decode",
 		"--disable-accelerated-video-encode",

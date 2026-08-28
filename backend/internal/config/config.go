@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	goruntime "runtime"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -118,25 +117,26 @@ type BrowserDefaultContentRule struct {
 }
 
 type BrowserConfig struct {
-	UserDataRoot           string                      `yaml:"user_data_root"`
-	DefaultFingerprintArgs []string                    `yaml:"default_fingerprint_args"`
-	DefaultLaunchArgs      []string                    `yaml:"default_launch_args"`
-	DefaultProxy           string                      `yaml:"default_proxy"`
-	StartReadyTimeoutMs    int                         `yaml:"start_ready_timeout_ms,omitempty"`
-	StartStableWindowMs    int                         `yaml:"start_stable_window_ms,omitempty"`
-	DefaultStartURLs       []BrowserStartURL           `yaml:"default_start_urls,omitempty"`
-	DefaultStartURLsSet    bool                        `yaml:"default_start_urls_set,omitempty"`
-	DefaultBookmarks       []BrowserBookmark           `yaml:"default_bookmarks,omitempty"`
-	DefaultBookmarksSet    bool                        `yaml:"default_bookmarks_set,omitempty"`
-	DefaultContentRules    []BrowserDefaultContentRule `yaml:"default_content_rules,omitempty"`
-	Cores                  []BrowserCore               `yaml:"cores,omitempty"`
-	Proxies                []BrowserProxy              `yaml:"proxies,omitempty"`
-	ProxyRoutes            []BrowserProxyRoute         `yaml:"proxy_routes,omitempty"`
-	Profiles               []BrowserProfileConfig      `yaml:"profiles,omitempty"`
+	UserDataRoot                 string                      `yaml:"user_data_root"`
+	DefaultFingerprintArgs       []string                    `yaml:"default_fingerprint_args"`
+	DefaultFingerprintIntentJSON string                      `yaml:"default_fingerprint_intent_json"`
+	DefaultLaunchArgs            []string                    `yaml:"default_launch_args"`
+	DefaultProxy                 string                      `yaml:"default_proxy"`
+	StartReadyTimeoutMs          int                         `yaml:"start_ready_timeout_ms,omitempty"`
+	StartStableWindowMs          int                         `yaml:"start_stable_window_ms,omitempty"`
+	DefaultStartURLs             []BrowserStartURL           `yaml:"default_start_urls,omitempty"`
+	DefaultStartURLsSet          bool                        `yaml:"default_start_urls_set,omitempty"`
+	DefaultBookmarks             []BrowserBookmark           `yaml:"default_bookmarks,omitempty"`
+	DefaultBookmarksSet          bool                        `yaml:"default_bookmarks_set,omitempty"`
+	DefaultContentRules          []BrowserDefaultContentRule `yaml:"default_content_rules,omitempty"`
+	Cores                        []BrowserCore               `yaml:"cores,omitempty"`
+	Proxies                      []BrowserProxy              `yaml:"proxies,omitempty"`
+	ProxyRoutes                  []BrowserProxyRoute         `yaml:"proxy_routes,omitempty"`
+	Profiles                     []BrowserProfileConfig      `yaml:"profiles,omitempty"`
 	// 废弃字段，保留用于迁移
-	ChromeBinaryPath  string               `yaml:"chrome_binary_path,omitempty"`
-	CoreRoot          string               `yaml:"core_root,omitempty"`
-	DefaultCoreId     string               `yaml:"default_core_id,omitempty"`
+	ChromeBinaryPath     string               `yaml:"chrome_binary_path,omitempty"`
+	CoreRoot             string               `yaml:"core_root,omitempty"`
+	DefaultCoreId        string               `yaml:"default_core_id,omitempty"`
 	DefaultConnectorType string               `yaml:"default_connector_type,omitempty"`
 	Environments         []BrowserEnvironment `yaml:"environments,omitempty"`
 }
@@ -264,6 +264,8 @@ type BrowserProfileConfig struct {
 	UserDataDir                  string   `yaml:"user_data_dir" json:"userDataDir"`
 	CoreId                       string   `yaml:"core_id" json:"coreId"`
 	FingerprintArgs              []string `yaml:"fingerprint_args" json:"fingerprintArgs"`
+	FingerprintIntentJSON        string   `yaml:"fingerprint_intent_json" json:"fingerprintIntentJson"`
+	FingerprintRootSeed          string   `yaml:"fingerprint_root_seed" json:"-"`
 	ProxyId                      string   `yaml:"proxy_id" json:"proxyId"`
 	ProxyConfig                  string   `yaml:"proxy_config" json:"proxyConfig"`
 	ProxyRouteID                 string   `yaml:"proxy_route_id,omitempty" json:"proxyRouteId,omitempty"`
@@ -493,19 +495,6 @@ func isLegacyDefaultLogPath(path string) bool {
 	return strings.EqualFold(filepath.ToSlash(strings.TrimSpace(path)), "logs/app.log")
 }
 
-func defaultFingerprintPlatformForOS(goos string) string {
-	switch strings.ToLower(strings.TrimSpace(goos)) {
-	case "darwin":
-		return "macos"
-	case "linux":
-		return "linux"
-	case "windows":
-		return "windows"
-	default:
-		return "windows"
-	}
-}
-
 func isLegacyDefaultLaunchArgs(args []string) bool {
 	if len(args) != 2 {
 		return false
@@ -550,12 +539,13 @@ func DefaultConfig() *Config {
 			GCPercent:   100, // 默认 100%
 		},
 		Browser: BrowserConfig{
-			UserDataRoot:           "data",
-			DefaultFingerprintArgs: []string{"--fingerprint-brand=chrome", "--fingerprint-platform=" + defaultFingerprintPlatformForOS(goruntime.GOOS)},
-			DefaultLaunchArgs:      []string{"--disable-sync", "--no-first-run", "--disable-gpu", "--disable-gpu-compositing"},
-			DefaultProxy:           "",
-			StartReadyTimeoutMs:    3000,
-			StartStableWindowMs:    1200,
+			UserDataRoot:                 "data",
+			DefaultFingerprintArgs:       []string{},
+			DefaultFingerprintIntentJSON: `{"contractVersion":2,"requestedPlatform":"windows","requestedProfileMode":"auto","manualConstraints":{},"localeIntent":{},"windowIntent":{},"privacyIntent":{"webrtcPolicy":"disable_non_proxied_udp","doNotTrack":false},"migration":{"status":"current","warnings":[],"journalRevision":1}}`,
+			DefaultLaunchArgs:            []string{"--disable-sync", "--no-first-run"},
+			DefaultProxy:                 "",
+			StartReadyTimeoutMs:          3000,
+			StartStableWindowMs:          1200,
 		},
 		Logging: LoggingConfig{
 			Level:           "info",

@@ -273,7 +273,6 @@ export function BrowserListPage() {
   const {
     settingsModalOpen,
     settings,
-    fingerprintText,
     launchText,
     savingSettings,
     coreModalOpen,
@@ -281,7 +280,6 @@ export function BrowserListPage() {
     coreValidation,
     savingCore,
     setSettingsModalOpen,
-    setFingerprintText,
     setLaunchText,
     handleSettingsFieldChange,
     setCoreModalOpen,
@@ -1062,7 +1060,6 @@ export function BrowserListPage() {
       <BrowserListSettingsModal
         open={settingsModalOpen}
         settings={settings}
-        fingerprintText={fingerprintText}
         launchText={launchText}
         saving={savingSettings}
         cores={cores}
@@ -1070,7 +1067,6 @@ export function BrowserListPage() {
         onClose={() => setSettingsModalOpen(false)}
         onSave={handleSaveSettings}
         onSettingsFieldChange={handleSettingsFieldChange}
-        onFingerprintTextChange={setFingerprintText}
         onLaunchTextChange={setLaunchText}
         onOpenCoreModal={() => handleOpenCoreModal()}
       />

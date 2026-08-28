@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"encoding/json"
 	"fmt"
 	"os/exec"
 	"sort"
@@ -45,6 +46,7 @@ func (m *Manager) loadProfiles() {
 			for _, p := range profiles {
 				p.CoreId = normalizeProfileCoreID(p.CoreId)
 				p.FingerprintArgs, p.LaunchArgs = normalizeProfileFingerprintArgs(p.FingerprintArgs, p.LaunchArgs)
+				prepareFingerprintProfileForRead(p)
 				m.Profiles[p.ProfileId] = p
 			}
 			if len(profiles) > 0 {
@@ -77,12 +79,16 @@ func (m *Manager) loadProfiles() {
 			updatedAt = createdAt
 		}
 		fingerprintArgs, launchArgs := normalizeProfileFingerprintArgs(item.FingerprintArgs, item.LaunchArgs)
+		var fingerprintIntent FingerprintIntent
+		_ = json.Unmarshal([]byte(item.FingerprintIntentJSON), &fingerprintIntent)
 		m.Profiles[profileId] = &Profile{
 			ProfileId:                    profileId,
 			ProfileName:                  item.ProfileName,
 			UserDataDir:                  item.UserDataDir,
 			CoreId:                       normalizeProfileCoreID(item.CoreId),
 			FingerprintArgs:              fingerprintArgs,
+			FingerprintIntent:            fingerprintIntent.Projection(item.FingerprintRootSeed),
+			FingerprintRootSeed:          item.FingerprintRootSeed,
 			ProxyId:                      item.ProxyId,
 			ProxyConfig:                  item.ProxyConfig,
 			ProxyRouteID:                 item.ProxyRouteID,
@@ -110,6 +116,7 @@ func (m *Manager) loadProfiles() {
 			UpdatedAt:                    updatedAt,
 			IsLocked:                     item.IsLocked,
 		}
+		prepareFingerprintProfileForRead(m.Profiles[profileId])
 	}
 	log.Info("浏览器配置从文件加载完成", logger.F("count", len(m.Profiles)))
 }
@@ -138,6 +145,8 @@ func (m *Manager) SaveProfiles() error {
 			UserDataDir:                  profile.UserDataDir,
 			CoreId:                       normalizeProfileCoreID(profile.CoreId),
 			FingerprintArgs:              append([]string{}, profile.FingerprintArgs...),
+			FingerprintIntentJSON:        marshalFingerprintIntent(profile.FingerprintIntent.FingerprintIntent),
+			FingerprintRootSeed:          profile.FingerprintRootSeed,
 			ProxyId:                      profile.ProxyId,
 			ProxyConfig:                  profile.ProxyConfig,
 			ProxyRouteID:                 profile.ProxyRouteID,
@@ -169,6 +178,11 @@ func (m *Manager) SaveProfiles() error {
 	}
 	log.Info("浏览器配置持久化成功（文件）", logger.F("count", len(profiles)))
 	return nil
+}
+
+func marshalFingerprintIntent(intent FingerprintIntent) string {
+	encoded, _ := json.Marshal(intent)
+	return string(encoded)
 }
 
 func (m *Manager) saveProfile(profile *Profile) error {
@@ -257,7 +271,15 @@ func (m *Manager) Create(input ProfileInput) (*Profile, error) {
 	if profileName == "" {
 		return nil, fmt.Errorf("实例名称不能为空")
 	}
-	fingerprintArgs, launchArgs := normalizeProfileFingerprintArgs(input.FingerprintArgs, input.LaunchArgs)
+	_, launchArgs := normalizeProfileFingerprintArgs(input.FingerprintArgs, input.LaunchArgs)
+	fingerprintIntent := NormalizeFingerprintIntent(input.FingerprintIntent)
+	if err := ValidateFingerprintIntent(fingerprintIntent); err != nil {
+		return nil, err
+	}
+	fingerprintSeed, err := NewFingerprintRootSeed()
+	if err != nil {
+		return nil, err
+	}
 
 	// Check Profile Limit
 	if m.Config.App.MaxProfileLimit > 0 && len(m.Profiles) >= m.Config.App.MaxProfileLimit {
@@ -305,7 +327,9 @@ func (m *Manager) Create(input ProfileInput) (*Profile, error) {
 		ProfileName:                  profileName,
 		UserDataDir:                  userDataDir,
 		CoreId:                       coreId,
-		FingerprintArgs:              fingerprintArgs,
+		FingerprintArgs:              []string{},
+		FingerprintIntent:            fingerprintIntent.Projection(fingerprintSeed),
+		FingerprintRootSeed:          fingerprintSeed,
 		ProxyId:                      proxyId,
 		ProxyConfig:                  proxyConfig,
 		ProxyRouteID:                 proxyRouteID,
@@ -363,7 +387,14 @@ func (m *Manager) Update(profileId string, input ProfileInput) (*Profile, error)
 	if profileName == "" {
 		return nil, fmt.Errorf("实例名称不能为空")
 	}
-	fingerprintArgs, launchArgs := normalizeProfileFingerprintArgs(input.FingerprintArgs, input.LaunchArgs)
+	_, launchArgs := normalizeProfileFingerprintArgs(input.FingerprintArgs, input.LaunchArgs)
+	fingerprintIntent := NormalizeFingerprintIntent(input.FingerprintIntent)
+	if err := ValidateFingerprintIntent(fingerprintIntent); err != nil {
+		return nil, err
+	}
+	if profile.FingerprintRootSeed == "" {
+		return nil, fmt.Errorf("fingerprint-migration-confirmation-required")
+	}
 	profile.ProfileName = profileName
 	profile.UserDataDir = strings.TrimSpace(input.UserDataDir)
 	if profile.UserDataDir == "" {
@@ -372,7 +403,8 @@ func (m *Manager) Update(profileId string, input ProfileInput) (*Profile, error)
 		profile.UserDataDir = profile.ProfileId
 	}
 	profile.CoreId = normalizeProfileCoreID(input.CoreId)
-	profile.FingerprintArgs = fingerprintArgs
+	profile.FingerprintArgs = []string{}
+	profile.FingerprintIntent = fingerprintIntent.Projection(profile.FingerprintRootSeed)
 	previousAutoSwitchEnabled := profile.AutoProxySwitchEnabled
 	previousAutoSwitchGroupName := strings.TrimSpace(profile.AutoProxySwitchGroupName)
 	previousAutoSwitchMode := normalizeAutoProxySwitchMode(profile.AutoProxySwitchMode)
@@ -533,6 +565,9 @@ func (m *Manager) Copy(profileId string, newName string) (*Profile, error) {
 		log.Error("源实例不存在", logger.F("profile_id", profileId))
 		return nil, fmt.Errorf("profile not found")
 	}
+	if src.FingerprintRootSeed == "" || src.FingerprintIntent.ContractVersion != FingerprintContractVersion {
+		return nil, fmt.Errorf("fingerprint-migration-confirmation-required")
+	}
 
 	now := time.Now().Format(time.RFC3339)
 	newId := uuid.NewString()
@@ -549,7 +584,7 @@ func (m *Manager) Copy(profileId string, newName string) (*Profile, error) {
 		ProfileName:                  profileName,
 		UserDataDir:                  newId, // 新的用户数据目录
 		CoreId:                       normalizeProfileCoreID(src.CoreId),
-		FingerprintArgs:              append([]string{}, m.Config.Browser.DefaultFingerprintArgs...), // 使用默认指纹（新种子）
+		FingerprintArgs:              []string{},
 		ProxyId:                      src.ProxyId,
 		ProxyConfig:                  src.ProxyConfig,
 		ProxyRouteID:                 src.ProxyRouteID,
@@ -576,6 +611,12 @@ func (m *Manager) Copy(profileId string, newName string) (*Profile, error) {
 		CreatedAt:                    now,
 		UpdatedAt:                    now,
 	}
+	seed, err := NewFingerprintRootSeed()
+	if err != nil {
+		return nil, err
+	}
+	profile.FingerprintRootSeed = seed
+	profile.FingerprintIntent = src.FingerprintIntent.FingerprintIntent.Projection(seed)
 
 	m.Profiles[newId] = profile
 	log.Info("实例复制成功", logger.F("src_id", profileId), logger.F("new_id", newId), logger.F("new_name", profileName))
@@ -591,6 +632,62 @@ func (m *Manager) Copy(profileId string, newName string) (*Profile, error) {
 	}
 
 	return profile, nil
+}
+
+func (m *Manager) FingerprintMigrationPreflight(profileId string) (FingerprintLegacyPreflight, error) {
+	m.InitData()
+	m.Mutex.Lock()
+	defer m.Mutex.Unlock()
+	profile := m.Profiles[strings.TrimSpace(profileId)]
+	if profile == nil {
+		return FingerprintLegacyPreflight{}, fmt.Errorf("profile not found")
+	}
+	if profile.FingerprintRootSeed != "" {
+		return FingerprintLegacyPreflight{Intent: profile.FingerprintIntent.FingerprintIntent}, nil
+	}
+	return PreflightLegacyFingerprint(profile.FingerprintArgs, profile.LaunchArgs), nil
+}
+
+func (m *Manager) ConfirmFingerprintMigration(profileId string, intent FingerprintIntent) (*Profile, error) {
+	m.InitData()
+	m.Mutex.Lock()
+	defer m.Mutex.Unlock()
+	profile := m.Profiles[strings.TrimSpace(profileId)]
+	if profile == nil {
+		return nil, fmt.Errorf("profile not found")
+	}
+	if profile.FingerprintRootSeed != "" {
+		snapshot := *profile
+		return &snapshot, nil
+	}
+	intent = NormalizeFingerprintIntent(intent)
+	if err := ValidateFingerprintIntent(intent); err != nil {
+		return nil, err
+	}
+	seed, err := NewFingerprintRootSeed()
+	if err != nil {
+		return nil, err
+	}
+	legacySnapshot := append(append([]string{}, profile.FingerprintArgs...), profile.LaunchArgs...)
+	if migrationDAO, ok := m.ProfileDAO.(FingerprintMigrationDAO); ok {
+		if err := migrationDAO.CommitFingerprintMigration(profile.ProfileId, intent, seed, legacySnapshot); err != nil {
+			return nil, err
+		}
+	} else {
+		return nil, fmt.Errorf("fingerprint migration transaction unavailable")
+	}
+	intent.Migration.Status = "current"
+	intent.Migration.LegacySnapshotID = profile.ProfileId + ":legacy-fingerprint-v1"
+	intent.Migration.JournalRevision++
+	if intent.Migration.JournalRevision < 1 {
+		intent.Migration.JournalRevision = 1
+	}
+	profile.FingerprintLegacySnapshot = legacySnapshot
+	profile.FingerprintArgs = []string{}
+	profile.FingerprintRootSeed = seed
+	profile.FingerprintIntent = intent.Projection(seed)
+	snapshot := *profile
+	return &snapshot, nil
 }
 
 // SetLocked 独立更新实例删除锁，不覆盖其余配置字段。

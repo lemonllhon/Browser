@@ -6,6 +6,8 @@ export interface BrowserProfile {
   userDataDir: string
   coreId: string
   fingerprintArgs: string[]
+  fingerprintIntent: FingerprintIntent
+  fingerprintRuntime?: FingerprintRuntimeProjection
   proxyId: string
   proxyConfig: string
   proxyBindSourceId?: string
@@ -44,7 +46,7 @@ export interface BrowserProfileInput {
   profileName: string
   userDataDir: string
   coreId: string
-  fingerprintArgs: string[]
+  fingerprintIntent: FingerprintIntent
   proxyId: string
   proxyConfig: string
   autoProxySwitchEnabled?: boolean
@@ -121,6 +123,56 @@ export interface BrowserProxy {
   probePolicyJson?: string
   lastProbeMetaJson?: string
   allowAutoProbeFront?: boolean
+}
+
+export interface FingerprintManualConstraints {
+  platformVersion?: string
+  architecture?: string
+  brand?: string
+  colorDepth?: number
+  hardwareConcurrency?: number
+  deviceMemory?: number
+  touchPoints?: number
+  canvasNoise?: boolean
+  webglVendor?: string
+  webglRenderer?: string
+  audioNoise?: boolean
+  fonts?: string
+  mediaDevices?: string
+  screenSize?: string
+  dpr?: number
+}
+
+export interface FingerprintIntent {
+  contractVersion: 2
+  requestedPlatform?: string
+  requestedProfileMode?: 'auto' | 'manual'
+  requestedGpuMode?: 'native' | 'swiftshader' | 'warp'
+  manualConstraints: FingerprintManualConstraints
+  localeIntent: { region?: string; lang?: string; timezone?: string }
+  windowIntent: { width?: number; height?: number }
+  privacyIntent: { webrtcPolicy?: string; doNotTrack: boolean }
+  migration: { status: string; reason?: string; legacySnapshotId?: string; warnings: string[]; journalRevision: number }
+  seedGenerated?: boolean
+  seedDigest?: string
+}
+
+export interface FingerprintRuntimeProjection {
+  requestedPlatform?: string
+  effectivePlatform?: string
+  requestedProfileMode?: string
+  effectiveProfileMode?: string
+  requestedGpuMode?: string
+  effectiveGpuMode?: string
+  configurationFallbackOccurred: boolean
+  configurationFallbackReason?: string
+  runtimeFallbackOccurred: boolean
+  runtimeFallbackReason?: string
+  effectiveRuntimeStatus?: string
+  isolationLevel?: string
+  personaId?: string
+  presentationGpu?: string
+  executionGpu?: string
 }
 
 export interface BrowserProxyRouteRule {

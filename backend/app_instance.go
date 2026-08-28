@@ -181,7 +181,11 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 
 	logManagedLaunchArgOverrides(log, profileId, "profile.launchArgs", managedProfileArgs)
 	logManagedLaunchArgOverrides(log, profileId, "start.extraLaunchArgs", managedExtraArgs)
-	if err := validateFingerprintArgsForLaunch(profile.FingerprintArgs); err != nil {
+	if profile.FingerprintIntent.ContractVersion != browser.FingerprintContractVersion || profile.FingerprintRootSeed == "" {
+		startErr := fmt.Errorf("实例启动失败：fingerprint-migration-required")
+		return a.setProfileLastError(profileId, profile, startErr.Error()), startErr
+	}
+	if err := browser.ValidateFingerprintIntent(profile.FingerprintIntent.FingerprintIntent); err != nil {
 		startErr := fmt.Errorf("实例启动失败：%w", err)
 		log.Error("指纹参数校验失败", logger.F("profile_id", profileId), logger.F("error", err.Error()), logger.F("reason", startErr.Error()))
 		return a.setProfileLastError(profileId, profile, startErr.Error()), startErr
@@ -429,25 +433,19 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 		"--disable-session-crashed-bubble",
 	}
 
-	localeCountry := a.profileLaunchProxyCountry(profile, proxies)
-	localeTimezone := a.profileLaunchProxyTimezone(profile, proxies)
-	effectiveFingerprintArgs := resolveFingerprintArgsForLaunch(applyAutoLocaleFingerprintArgs(profile.FingerprintArgs, localeCountry, localeTimezone))
-	hasFingerprint := false
-	for _, arg := range effectiveFingerprintArgs {
-		if strings.HasPrefix(arg, "--fingerprint=") {
-			hasFingerprint = true
-			break
+	effectiveIntent := profile.FingerprintIntent.FingerprintIntent
+	if effectiveIntent.LocaleIntent.Region == "" {
+		if effectiveIntent.LocaleIntent.Lang == "" {
+			effectiveIntent.LocaleIntent.Lang = a.profileLaunchProxyCountry(profile, proxies)
+		}
+		if effectiveIntent.LocaleIntent.Timezone == "" {
+			effectiveIntent.LocaleIntent.Timezone = a.profileLaunchProxyTimezone(profile, proxies)
 		}
 	}
-	if !hasFingerprint {
-		seed := 0
-		for _, char := range profile.ProfileId {
-			seed = (seed << 5) - seed + int(char)
-		}
-		if seed < 0 {
-			seed = -seed
-		}
-		args = append(args, fmt.Sprintf("--fingerprint=%d", seed))
+	effectiveFingerprintArgs, err := browser.FinalizeFingerprintCLI(effectiveIntent, profile.FingerprintRootSeed)
+	if err != nil {
+		startErr := fmt.Errorf("实例启动失败：%w", err)
+		return a.setProfileLastError(profileId, profile, startErr.Error()), startErr
 	}
 
 	extensionLaunchArg, extensionCount, extensionErr := a.buildExtensionLaunchArg(profileId, profile.LaunchArgs, normalizedExtraLaunchArgs)
@@ -533,7 +531,7 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 				logger.F("proxy", effectiveProxy),
 				logger.F("attempt", attempt),
 				logger.F("max_attempts", maxStartAttempts),
-				logger.F("args", strings.Join(args, " ")),
+				logger.F("args", strings.Join(redactFingerprintSeedArgs(args), " ")),
 			)
 			a.emitBrowserInstanceStarted(startedSnapshot, false)
 			a.startBrowserPageMonitor(profileId, stableDebugPort)
@@ -626,6 +624,16 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 	}
 	startErr := fmt.Errorf("实例启动失败：浏览器在等待窗口内仍未就绪")
 	return a.setProfileLastError(profileId, profile, startErr.Error()), startErr
+}
+
+func redactFingerprintSeedArgs(args []string) []string {
+	out := append([]string{}, args...)
+	for index, arg := range out {
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(arg)), "--fingerprint=") {
+			out[index] = "--fingerprint=<redacted>"
+		}
+	}
+	return out
 }
 
 func (a *App) BrowserInstanceStop(profileId string) (*BrowserProfile, error) {

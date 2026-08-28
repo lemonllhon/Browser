@@ -43,6 +43,8 @@ import {
   readFields,
 } from './protobuf'
 import { ProtoIpcClient, ProtoIpcError } from './transport'
+import type { FingerprintIntent, FingerprintRuntimeProjection } from '../../modules/browser/types'
+import { defaultFingerprintIntent } from '../../modules/browser/utils/fingerprintSerializer'
 
 const browserProtoClient = new ProtoIpcClient()
 const INSTANCE_START_TIMEOUT_MS = 120000
@@ -54,6 +56,8 @@ export type ProtoBrowserProfile = {
   userDataDir: string
   coreId: string
   fingerprintArgs: string[]
+  fingerprintIntent: FingerprintIntent
+  fingerprintRuntime?: FingerprintRuntimeProjection
   proxyId: string
   proxyConfig: string
   proxyBindSourceId?: string
@@ -92,7 +96,7 @@ export type ProtoBrowserProfileInput = {
   profileName: string
   userDataDir: string
   coreId: string
-  fingerprintArgs: string[]
+  fingerprintIntent: FingerprintIntent
   proxyId: string
   proxyConfig: string
   autoProxySwitchEnabled?: boolean
@@ -413,7 +417,6 @@ export function encodeBrowserProfileInput(input: ProtoBrowserProfileInput): Uint
     encodeStringField(1, input.profileName),
     encodeStringField(2, input.userDataDir),
     encodeStringField(3, input.coreId),
-    ...encodeRepeatedStringFields(4, input.fingerprintArgs),
     encodeStringField(5, input.proxyId),
     encodeStringField(6, input.proxyConfig),
     encodeBoolField(7, input.autoProxySwitchEnabled === true),
@@ -427,6 +430,7 @@ export function encodeBrowserProfileInput(input: ProtoBrowserProfileInput): Uint
     encodeBoolField(15, input.autoProxySwitchRotateByGroup === true),
     encodeStringField(16, input.proxyRouteId ?? ''),
     encodeBoolField(17, input.autoProxySwitchFixed === true),
+    encodeStringField(18, JSON.stringify(input.fingerprintIntent)),
   ])
 }
 
@@ -701,6 +705,7 @@ function decodeBrowserProfile(payload: Uint8Array): ProtoBrowserProfile {
     userDataDir: '',
     coreId: '',
     fingerprintArgs: [],
+    fingerprintIntent: { ...defaultFingerprintIntent(), migration: { status: 'needs-user-resolution', reason: 'legacy-profile-preflight-required', warnings: [], journalRevision: 0 } },
     proxyId: '',
     proxyConfig: '',
     launchArgs: [],
@@ -800,6 +805,12 @@ function decodeBrowserProfile(payload: Uint8Array): ProtoBrowserProfile {
           break
         case 34:
           profile.instanceMarker = text
+          break
+        case 38:
+		  try { profile.fingerprintIntent = JSON.parse(text) as FingerprintIntent } catch { profile.fingerprintIntent = defaultFingerprintIntent() }
+          break
+        case 39:
+		  try { profile.fingerprintRuntime = JSON.parse(text) as FingerprintRuntimeProjection } catch { profile.fingerprintRuntime = undefined }
           break
       }
       continue

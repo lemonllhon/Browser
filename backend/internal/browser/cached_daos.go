@@ -36,6 +36,18 @@ func (d *CachedProfileDAO) InvalidateCache() {
 	d.mu.Unlock()
 }
 
+func (d *CachedProfileDAO) CommitFingerprintMigration(profileId string, intent FingerprintIntent, seed string, legacySnapshot []string) error {
+	migrationDAO, ok := d.inner.(FingerprintMigrationDAO)
+	if !ok {
+		return errors.New("fingerprint migration transaction unavailable")
+	}
+	if err := migrationDAO.CommitFingerprintMigration(profileId, intent, seed, legacySnapshot); err != nil {
+		return err
+	}
+	d.InvalidateCache()
+	return nil
+}
+
 func (d *CachedProfileDAO) List() ([]*Profile, error) {
 	d.mu.RLock()
 	if d.ok {

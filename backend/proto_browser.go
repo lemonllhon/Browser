@@ -1,10 +1,12 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/transport/protoipc"
 	"context"
+	"encoding/json"
 	"strings"
 	"time"
+	"trace-browser/backend/internal/browser"
+	"trace-browser/backend/internal/transport/protoipc"
 )
 
 func registerProtoHandlers(app *App, dispatcher *protoipc.Dispatcher) {
@@ -646,11 +648,14 @@ func (a *App) encodeProtoBrowserProfileResponse(profile *BrowserProfile) ([]byte
 }
 
 func browserProfileInputFromProto(input protoipc.BrowserProfileInput) BrowserProfileInput {
+	var fingerprintIntent browser.FingerprintIntent
+	_ = json.Unmarshal([]byte(input.FingerprintIntentJSON), &fingerprintIntent)
 	return BrowserProfileInput{
 		ProfileName:                  input.ProfileName,
 		UserDataDir:                  input.UserDataDir,
 		CoreId:                       input.CoreID,
 		FingerprintArgs:              append([]string{}, input.FingerprintArgs...),
+		FingerprintIntent:            fingerprintIntent,
 		ProxyId:                      input.ProxyID,
 		ProxyConfig:                  input.ProxyConfig,
 		AutoProxySwitchEnabled:       input.AutoProxySwitchEnabled,
@@ -790,12 +795,16 @@ func (a *App) browserProfileToProto(profile BrowserProfile) protoipc.BrowserProf
 }
 
 func browserProfileToProto(profile BrowserProfile, identity browserInstanceIdentity) protoipc.BrowserProfile {
+	fingerprintIntentJSON, _ := json.Marshal(profile.FingerprintIntent)
+	fingerprintRuntimeJSON, _ := json.Marshal(profile.FingerprintRuntime)
 	result := protoipc.BrowserProfile{
 		ProfileID:                    profile.ProfileId,
 		ProfileName:                  profile.ProfileName,
 		UserDataDir:                  profile.UserDataDir,
 		CoreID:                       profile.CoreId,
-		FingerprintArgs:              append([]string{}, profile.FingerprintArgs...),
+		FingerprintArgs:              []string{},
+		FingerprintIntentJSON:        string(fingerprintIntentJSON),
+		FingerprintRuntimeJSON:       string(fingerprintRuntimeJSON),
 		ProxyID:                      profile.ProxyId,
 		ProxyConfig:                  profile.ProxyConfig,
 		ProxyBindSourceID:            profile.ProxyBindSourceID,
