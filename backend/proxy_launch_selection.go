@@ -1,17 +1,35 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/config"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
+	"trace-browser/backend/internal/config"
 )
 
 const proxyIPHealthFreshFor = 30 * time.Minute
 
-func (a *App) prepareProfileProxyForLaunch(profile *BrowserProfile, proxies []BrowserProxy) {
+func (a *App) prepareProfileProxyForLaunch(profile *BrowserProfile, proxies []BrowserProxy) error {
 	// A manually selected proxy is a fixed binding. Startup must not silently
 	// replace it with another node; rotation/fallback belongs to auto-switch.
+	if a == nil || profile == nil || profile.AutoProxySwitchEnabled || strings.TrimSpace(profile.ProxyRouteID) != "" || strings.TrimSpace(profile.ProxyId) == "" {
+		return nil
+	}
+	item, found := findBrowserProxyByID(proxies, profile.ProxyId)
+	if !found {
+		return fmt.Errorf("代理池节点已不存在: %s", profile.ProxyId)
+	}
+	if browserProxyHasFreshSuccessfulHealth(item, time.Now()) {
+		return nil
+	}
+	executions := a.probeProxyPoolCandidates([]config.BrowserProxy{item}, proxies)
+	item, found = findBrowserProxyByID(a.getLatestProxies(), profile.ProxyId)
+	if found && browserProxyHasFreshSuccessfulHealth(item, time.Now()) {
+		return nil
+	}
+	a.removeConfirmedFailedProxies(confirmedFailedProxyIDs(executions), "profile-launch")
+	return fmt.Errorf("代理池节点 %q 未通过最新 IP 健康检测", profile.ProxyId)
 }
 
 func (a *App) profileLaunchProxyCountry(profile *BrowserProfile, proxies []BrowserProxy) string {
@@ -124,7 +142,7 @@ func chooseProxyLaunchFailover(failed BrowserProxy, proxies []BrowserProxy) (Bro
 		if strings.TrimSpace(item.ProxyId) == "" || strings.TrimSpace(item.ProxyConfig) == "" || isDirectBrowserProxy(item) {
 			continue
 		}
-		if isBrowserProxyKnownFailed(item) {
+		if !browserProxyHasFreshSuccessfulHealth(item, time.Now()) {
 			continue
 		}
 		candidates = append(candidates, item)
@@ -147,7 +165,7 @@ func chooseProxyLaunchFailover(failed BrowserProxy, proxies []BrowserProxy) (Bro
 	return bestProxyCandidate(candidates), true
 }
 
-func chooseSwitchProxyCandidates(candidates []config.BrowserProxy, current config.BrowserProxy, hasCurrent bool) []config.BrowserProxy {
+func chooseSwitchProxyCandidates(candidates []config.BrowserProxy, current config.BrowserProxy, hasCurrent bool, maxAges ...time.Duration) []config.BrowserProxy {
 	if len(candidates) == 0 {
 		return candidates
 	}
@@ -158,13 +176,13 @@ func chooseSwitchProxyCandidates(candidates []config.BrowserProxy, current confi
 
 	available := make([]config.BrowserProxy, 0, len(candidates))
 	for _, item := range candidates {
-		if isBrowserProxyKnownFailed(BrowserProxy(item)) {
+		if !browserProxyHasFreshSuccessfulHealth(BrowserProxy(item), time.Now(), proxyHealthMaxAge(maxAges)) {
 			continue
 		}
 		available = append(available, item)
 	}
 	if len(available) == 0 {
-		available = candidates
+		return nil
 	}
 
 	if targetCountry != "" {
@@ -179,15 +197,6 @@ func chooseSwitchProxyCandidates(candidates []config.BrowserProxy, current confi
 		}
 	}
 
-	healthy := make([]config.BrowserProxy, 0, len(available))
-	for _, item := range available {
-		if browserProxyHasPositiveSignal(BrowserProxy(item)) {
-			healthy = append(healthy, item)
-		}
-	}
-	if len(healthy) > 0 {
-		return healthy
-	}
 	return available
 }
 

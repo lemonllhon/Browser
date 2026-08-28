@@ -2,11 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, Loader2, Search, Wifi, X } from 'lucide-react'
 import type { BrowserProxy } from '../types'
-import { browserProxyBatchTestSpeed, browserProxyTestSpeed, onBrowserProxySpeedResult } from '../api'
+import { browserProxyBatchCheckIPHealth, browserProxyBatchTestSpeed, browserProxyCheckIPHealth, browserProxyTestSpeed, onBrowserProxySpeedResult } from '../api'
 import type { ProxyLatencyProbeResult } from '../api'
 import { refreshBrowserSharedData, useBrowserSharedData } from '../stores/browserSharedDataStore'
 import { createProbeEventQueue } from '../utils/probeEventQueue'
-import { formatProxyNodeLabel, formatProxyNodeTooltip } from '../utils/proxyDisplay'
+import { BUILTIN_PROXY_IDS, formatProxyNodeLabel, formatProxyNodeTooltip, hasSuccessfulProxyHealth } from '../utils/proxyDisplay'
 
 interface ProxyPickerModalProps {
   open: boolean
@@ -124,6 +124,8 @@ export function ProxyPickerModal({ open, currentProxyId, onSelect, onClose }: Pr
     setTestingIds(prev => new Set(prev).add(proxyId))
     try {
       const result = await browserProxyTestSpeed(proxyId)
+      await browserProxyCheckIPHealth(proxyId)
+      await refreshBrowserSharedData(['proxies'], { silent: true })
       if (!abortRef.current) {
         setSpeedMap(prev => ({ ...prev, [proxyId]: { ok: result.ok, latencyMs: result.latencyMs, error: result.error } }))
       }
@@ -168,6 +170,8 @@ export function ProxyPickerModal({ open, currentProxyId, onSelect, onClose }: Pr
       for (let start = 0; start < ids.length; start += BATCH_TEST_CHUNK_SIZE) {
         const chunk = ids.slice(start, start + BATCH_TEST_CHUNK_SIZE)
         const results = await browserProxyBatchTestSpeed(chunk, BATCH_TEST_CONCURRENCY)
+        await browserProxyBatchCheckIPHealth(chunk, BATCH_TEST_CONCURRENCY, 'picker')
+        await refreshBrowserSharedData(['proxies'], { silent: true })
         if (!abortRef.current) {
           setSpeedMap(prev => {
             const next = { ...prev }
@@ -244,7 +248,7 @@ export function ProxyPickerModal({ open, currentProxyId, onSelect, onClose }: Pr
                 className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-lg border border-[var(--color-border)] text-[var(--color-text-secondary)] hover:text-[var(--color-primary)] hover:border-[var(--color-primary)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
               >
                 <Wifi className="w-3.5 h-3.5" />
-                全部测延迟
+                检测全部
               </button>
             </div>
 
@@ -262,6 +266,7 @@ export function ProxyPickerModal({ open, currentProxyId, onSelect, onClose }: Pr
                     selected={proxy.proxyId === currentProxyId}
                     testing={testingIds.has(proxy.proxyId)}
                     speedResult={speedMap[proxy.proxyId]}
+					selectable={BUILTIN_PROXY_IDS.has(proxy.proxyId) || hasSuccessfulProxyHealth(proxy)}
                     onSelect={() => { onSelect(proxy); onClose() }}
                     onTest={e => testOne(proxy.proxyId, e)}
                   />
@@ -273,7 +278,7 @@ export function ProxyPickerModal({ open, currentProxyId, onSelect, onClose }: Pr
 
         {/* Footer */}
         <div className="px-5 py-3 border-t border-[var(--color-border)] text-xs text-[var(--color-text-muted)]">
-          共 {displayProxies.length} 条，点击行即选中
+			共 {displayProxies.length} 条；检测成功的节点可选，启动时会按维护周期校验新鲜度
         </div>
       </div>
     </div>,
@@ -301,6 +306,7 @@ interface ProxyRowProps {
   proxy: BrowserProxy
   selected: boolean
   testing: boolean
+  selectable: boolean
   speedResult?: SpeedResult
   onSelect: () => void
   onTest: (e: React.MouseEvent) => void
@@ -314,11 +320,11 @@ function SpeedBadge({ testing, result }: { testing: boolean; result?: SpeedResul
   return <span className={`text-xs font-medium shrink-0 ${color}`}>{result.latencyMs}ms</span>
 }
 
-function ProxyRow({ proxy, selected, testing, speedResult, onSelect, onTest }: ProxyRowProps) {
+function ProxyRow({ proxy, selected, testing, selectable, speedResult, onSelect, onTest }: ProxyRowProps) {
   return (
     <div
-      onClick={onSelect}
-      className={`w-full px-4 py-2.5 flex items-center gap-3 cursor-pointer transition-colors border-b border-[var(--color-border)]/40 last:border-0 overflow-hidden ${
+      onClick={selectable ? onSelect : undefined}
+      className={`w-full px-4 py-2.5 flex items-center gap-3 transition-colors border-b border-[var(--color-border)]/40 last:border-0 overflow-hidden ${selectable ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'} ${
         selected ? 'bg-[var(--color-primary)]/10' : 'hover:bg-[var(--color-bg-hover)]'
       }`}
     >
@@ -332,10 +338,11 @@ function ProxyRow({ proxy, selected, testing, speedResult, onSelect, onTest }: P
         </div>
       </div>
       <SpeedBadge testing={testing} result={speedResult} />
+      {!selectable && !testing && <span className="text-xs text-amber-600 shrink-0">待健康检测</span>}
       <button
         onClick={onTest}
         disabled={testing}
-        title="测延迟"
+        title="测延迟并检查健康"
         className="shrink-0 p-1 rounded text-[var(--color-text-muted)] hover:text-[var(--color-primary)] hover:bg-[var(--color-primary)]/10 disabled:opacity-40 transition-colors"
       >
         <Wifi className="w-3.5 h-3.5" />

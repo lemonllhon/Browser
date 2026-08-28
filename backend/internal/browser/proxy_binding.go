@@ -117,6 +117,41 @@ func ClearProfileProxyBinding(profile *Profile) bool {
 	return changed
 }
 
+// ClearProfileProxy removes a fixed pool binding that no longer exists. It is
+// deliberately separate from normal reconciliation so transient catalog read
+// failures never erase a user's configured proxy.
+func ClearProfileProxy(profile *Profile) bool {
+	if profile == nil {
+		return false
+	}
+	changed := ClearFixedProfileProxy(profile)
+	if profile.AutoProxySwitchLastProxyId != "" {
+		profile.AutoProxySwitchLastProxyId = ""
+		changed = true
+	}
+	if len(profile.AutoProxySwitchUsedProxyIds) > 0 {
+		profile.AutoProxySwitchUsedProxyIds = nil
+		changed = true
+	}
+	return changed
+}
+
+func ClearFixedProfileProxy(profile *Profile) bool {
+	if profile == nil {
+		return false
+	}
+	changed := ClearProfileProxyBinding(profile)
+	if profile.ProxyId != "" {
+		profile.ProxyId = ""
+		changed = true
+	}
+	if profile.ProxyConfig != "" {
+		profile.ProxyConfig = ""
+		changed = true
+	}
+	return changed
+}
+
 // ResolveProfileProxyBinding 尝试修复实例代理绑定。
 // 返回值: changed 是否修改实例, boundInPool 是否在代理池成功定位, mode 重关联命中模式
 func (m *Manager) ResolveProfileProxyBinding(profile *Profile) (bool, bool, string) {

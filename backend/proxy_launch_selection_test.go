@@ -54,7 +54,7 @@ func TestChooseProxyLaunchFailoverUsesLastKnownCountryOnFailedHealth(t *testing.
 	}
 }
 
-func TestPrepareProfileProxyForLaunchKeepsSpecifiedProxy(t *testing.T) {
+func TestPrepareProfileProxyForLaunchKeepsFreshHealthySpecifiedProxy(t *testing.T) {
 	app := newRuntimeStateTestApp(t.TempDir())
 	profileID := "profile-fixed-proxy"
 	cached := &BrowserProfile{
@@ -68,13 +68,15 @@ func TestPrepareProfileProxyForLaunchKeepsSpecifiedProxy(t *testing.T) {
 	app.browserMgr.ProfileDAO = profileDAO
 
 	proxies := []BrowserProxy{
-		{ProxyId: "failed-us", ProxyName: "US Failed", ProxyConfig: "http://127.0.0.1:18080", LastTestedAt: time.Now().Format(time.RFC3339), LastTestOk: false, LastIPHealthJSON: testProxyHealthJSON(true, "US")},
+		testFreshHealthyProxy("failed-us", "US Healthy", "http://127.0.0.1:18080", ""),
 		{ProxyId: "us-ok", ProxyName: "US OK", ProxyConfig: "http://127.0.0.1:18082", LastTestOk: true, LastLatencyMs: 120, LastIPHealthJSON: testProxyHealthJSON(true, "US")},
 		{ProxyId: "jp-ok", ProxyName: "JP OK", ProxyConfig: "http://127.0.0.1:18083", LastTestOk: true, LastLatencyMs: 10, LastIPHealthJSON: testProxyHealthJSON(true, "JP")},
 	}
 	startSnapshot := *cached
 
-	app.prepareProfileProxyForLaunch(&startSnapshot, proxies)
+	if err := app.prepareProfileProxyForLaunch(&startSnapshot, proxies); err != nil {
+		t.Fatalf("fresh healthy proxy was rejected: %v", err)
+	}
 
 	if startSnapshot.ProxyId != "failed-us" {
 		t.Fatalf("expected start snapshot to keep specified proxy, got %s", startSnapshot.ProxyId)
@@ -102,7 +104,7 @@ func TestChooseSwitchProxyCandidatesAvoidsFailedAndKeepsCountry(t *testing.T) {
 	candidates := []BrowserProxy{
 		{ProxyId: "jp-ok", ProxyConfig: "http://127.0.0.1:18081", LastTestOk: true, LastIPHealthJSON: testProxyHealthJSON(true, "JP")},
 		{ProxyId: "us-ok", ProxyConfig: "http://127.0.0.1:18082", LastTestOk: true, LastIPHealthJSON: testProxyHealthJSON(true, "US")},
-		{ProxyId: "us-bad", ProxyConfig: "http://127.0.0.1:18083", LastTestedAt: time.Now().Format(time.RFC3339), LastTestOk: false, LastIPHealthJSON: testProxyHealthJSON(true, "US")},
+		{ProxyId: "us-bad", ProxyConfig: "http://127.0.0.1:18083", LastTestedAt: time.Now().Format(time.RFC3339), LastTestOk: false, LastIPHealthJSON: testProxyHealthJSON(false, "US")},
 	}
 
 	got := chooseSwitchProxyCandidates(candidates, current, true)
@@ -126,7 +128,7 @@ func TestStartProfileSwitchBridgePersistsInitialProxy(t *testing.T) {
 	profileDAO := &profileDAOListStub{profiles: []*BrowserProfile{profile}}
 	app.browserMgr.ProfileDAO = profileDAO
 	app.browserMgr.ProxyDAO = &proxyDAOListStub{proxies: []BrowserProxy{
-		{ProxyId: "p1", ProxyName: "Proxy 1", ProxyConfig: "http://127.0.0.1:18080", LastTestOk: true},
+		testFreshHealthyProxy("p1", "Proxy 1", "http://127.0.0.1:18080", ""),
 	}}
 
 	proxyURL, err := app.startProfileSwitchBridge(profile)
@@ -203,8 +205,8 @@ func TestStartProfileSwitchBridgeManualFixedModeReusesHealthyLastProxy(t *testin
 	app.browserMgr.Profiles[profileID] = profile
 	app.browserMgr.ProfileDAO = &profileDAOListStub{profiles: []*BrowserProfile{profile}}
 	app.browserMgr.ProxyDAO = &proxyDAOListStub{proxies: []BrowserProxy{
-		{ProxyId: "p1", ProxyName: "Proxy 1", ProxyConfig: "http://127.0.0.1:18080", LastTestOk: true},
-		{ProxyId: "p2", ProxyName: "Proxy 2", ProxyConfig: "http://127.0.0.1:18081", LastTestOk: true},
+		testFreshHealthyProxy("p1", "Proxy 1", "http://127.0.0.1:18080", ""),
+		testFreshHealthyProxy("p2", "Proxy 2", "http://127.0.0.1:18081", ""),
 	}}
 
 	proxyURL, err := app.startProfileSwitchBridge(profile)
@@ -235,7 +237,7 @@ func TestStartProfileSwitchBridgeManualFixedModeFallsBackFromFailedLastProxy(t *
 	app.browserMgr.ProfileDAO = &profileDAOListStub{profiles: []*BrowserProfile{profile}}
 	app.browserMgr.ProxyDAO = &proxyDAOListStub{proxies: []BrowserProxy{
 		{ProxyId: "failed", ProxyName: "Failed", ProxyConfig: "http://127.0.0.1:18080", LastTestedAt: time.Now().Format(time.RFC3339)},
-		{ProxyId: "healthy", ProxyName: "Healthy", ProxyConfig: "http://127.0.0.1:18081", LastTestOk: true},
+		testFreshHealthyProxy("healthy", "Healthy", "http://127.0.0.1:18081", ""),
 	}}
 
 	_, err := app.startProfileSwitchBridge(profile)
@@ -261,8 +263,8 @@ func TestStartProfileSwitchBridgeManualModePrioritizesDifferenceBeforeHealthRank
 	app.browserMgr.Profiles[profileID] = profile
 	app.browserMgr.ProfileDAO = &profileDAOListStub{profiles: []*BrowserProfile{profile}}
 	app.browserMgr.ProxyDAO = &proxyDAOListStub{proxies: []BrowserProxy{
-		{ProxyId: "healthy-last", ProxyName: "Healthy Last", ProxyConfig: "http://127.0.0.1:18080", LastTestOk: true},
-		{ProxyId: "untested-next", ProxyName: "Untested Next", ProxyConfig: "http://127.0.0.1:18081"},
+		testFreshHealthyProxy("healthy-last", "Healthy Last", "http://127.0.0.1:18080", ""),
+		testFreshHealthyProxy("healthy-next", "Healthy Next", "http://127.0.0.1:18081", ""),
 	}}
 
 	proxyURL, err := app.startProfileSwitchBridge(profile)
@@ -273,7 +275,7 @@ func TestStartProfileSwitchBridgeManualModePrioritizesDifferenceBeforeHealthRank
 	if !strings.HasPrefix(proxyURL, "http://127.0.0.1:") {
 		t.Fatalf("unexpected switch proxy url: %s", proxyURL)
 	}
-	if profile.AutoProxySwitchLastProxyId != "untested-next" {
+	if profile.AutoProxySwitchLastProxyId != "healthy-next" {
 		t.Fatalf("expected hard exclusion of healthy-last, got %q", profile.AutoProxySwitchLastProxyId)
 	}
 }
@@ -291,7 +293,7 @@ func TestStartProfileSwitchBridgeManualModeRejectsOnlyPreviousProxy(t *testing.T
 	app.browserMgr.Profiles[profileID] = profile
 	app.browserMgr.ProfileDAO = &profileDAOListStub{profiles: []*BrowserProfile{profile}}
 	app.browserMgr.ProxyDAO = &proxyDAOListStub{proxies: []BrowserProxy{
-		{ProxyId: "only", ProxyName: "Only Proxy", ProxyConfig: "http://127.0.0.1:18080", LastTestOk: true},
+		testFreshHealthyProxy("only", "Only Proxy", "http://127.0.0.1:18080", ""),
 	}}
 
 	_, err := app.startProfileSwitchBridge(profile)
@@ -315,8 +317,8 @@ func TestStartProfileSwitchBridgeManualModeChangesOnEveryLaunch(t *testing.T) {
 	app.browserMgr.Profiles[profileID] = profile
 	app.browserMgr.ProfileDAO = &profileDAOListStub{profiles: []*BrowserProfile{profile}}
 	app.browserMgr.ProxyDAO = &proxyDAOListStub{proxies: []BrowserProxy{
-		{ProxyId: "p1", ProxyName: "Proxy 1", ProxyConfig: "http://127.0.0.1:18080", LastTestOk: true},
-		{ProxyId: "p2", ProxyName: "Proxy 2", ProxyConfig: "http://127.0.0.1:18081", LastTestOk: true},
+		testFreshHealthyProxy("p1", "Proxy 1", "http://127.0.0.1:18080", ""),
+		testFreshHealthyProxy("p2", "Proxy 2", "http://127.0.0.1:18081", ""),
 	}}
 
 	if _, err := app.startProfileSwitchBridge(profile); err != nil {
@@ -351,12 +353,9 @@ func TestStartProfileSwitchBridgeManualModeExhaustsCycleBeforeRepeat(t *testing.
 	app.browserMgr.ProfileDAO = &profileDAOListStub{profiles: []*BrowserProfile{profile}}
 	proxies := make([]BrowserProxy, 0, proxyCount)
 	for i := 1; i <= proxyCount; i++ {
-		proxies = append(proxies, BrowserProxy{
-			ProxyId:     fmt.Sprintf("p%d", i),
-			ProxyName:   fmt.Sprintf("Proxy %d", i),
-			ProxyConfig: fmt.Sprintf("http://127.0.0.1:%d", 18079+i),
-			LastTestOk:  true,
-		})
+		proxies = append(proxies, testFreshHealthyProxy(
+			fmt.Sprintf("p%d", i), fmt.Sprintf("Proxy %d", i), fmt.Sprintf("http://127.0.0.1:%d", 18079+i), "",
+		))
 	}
 	app.browserMgr.ProxyDAO = &proxyDAOListStub{proxies: proxies}
 
@@ -400,10 +399,10 @@ func TestStartProfileSwitchBridgeManualGroupModeExhaustsAllGroupsBeforeRepeat(t 
 	app.browserMgr.Profiles[profileID] = profile
 	app.browserMgr.ProfileDAO = &profileDAOListStub{profiles: []*BrowserProfile{profile}}
 	proxies := []BrowserProxy{
-		{ProxyId: "a1", ProxyName: "A1", ProxyConfig: "http://127.0.0.1:18080", GroupName: "A", LastTestOk: true},
-		{ProxyId: "a2", ProxyName: "A2", ProxyConfig: "http://127.0.0.1:18081", GroupName: "A", LastTestOk: true},
-		{ProxyId: "b1", ProxyName: "B1", ProxyConfig: "http://127.0.0.1:18082", GroupName: "B", LastTestOk: true},
-		{ProxyId: "b2", ProxyName: "B2", ProxyConfig: "http://127.0.0.1:18083", GroupName: "B", LastTestOk: true},
+		testFreshHealthyProxy("a1", "A1", "http://127.0.0.1:18080", "A"),
+		testFreshHealthyProxy("a2", "A2", "http://127.0.0.1:18081", "A"),
+		testFreshHealthyProxy("b1", "B1", "http://127.0.0.1:18082", "B"),
+		testFreshHealthyProxy("b2", "B2", "http://127.0.0.1:18083", "B"),
 	}
 	app.browserMgr.ProxyDAO = &proxyDAOListStub{proxies: proxies}
 	groups := map[string]string{"a1": "A", "a2": "A", "b1": "B", "b2": "B"}
@@ -440,8 +439,8 @@ func TestStartProfileSwitchBridgeIntervalModeMayReuseLastHealthyProxy(t *testing
 	app.browserMgr.Profiles[profileID] = profile
 	app.browserMgr.ProfileDAO = &profileDAOListStub{profiles: []*BrowserProfile{profile}}
 	app.browserMgr.ProxyDAO = &proxyDAOListStub{proxies: []BrowserProxy{
-		{ProxyId: "p1", ProxyName: "Proxy 1", ProxyConfig: "http://127.0.0.1:18080", LastTestOk: true},
-		{ProxyId: "p2", ProxyName: "Proxy 2", ProxyConfig: "http://127.0.0.1:18081", LastTestOk: true},
+		testFreshHealthyProxy("p1", "Proxy 1", "http://127.0.0.1:18080", ""),
+		testFreshHealthyProxy("p2", "Proxy 2", "http://127.0.0.1:18081", ""),
 	}}
 
 	proxyURL, err := app.startProfileSwitchBridge(profile)
@@ -514,8 +513,8 @@ func TestStartProfileSwitchBridgeRotateByGroupDoesNotReuseLastProxy(t *testing.T
 	profileDAO := &profileDAOListStub{profiles: []*BrowserProfile{profile}}
 	app.browserMgr.ProfileDAO = profileDAO
 	app.browserMgr.ProxyDAO = &proxyDAOListStub{proxies: []BrowserProxy{
-		{ProxyId: "p1", ProxyName: "Proxy 1", ProxyConfig: "http://127.0.0.1:18080", GroupName: "A", LastTestOk: true},
-		{ProxyId: "p2", ProxyName: "Proxy 2", ProxyConfig: "http://127.0.0.1:18081", GroupName: "B", LastTestOk: true},
+		testFreshHealthyProxy("p1", "Proxy 1", "http://127.0.0.1:18080", "A"),
+		testFreshHealthyProxy("p2", "Proxy 2", "http://127.0.0.1:18081", "B"),
 	}}
 
 	proxyURL, err := app.startProfileSwitchBridge(profile)
@@ -677,4 +676,11 @@ func testProxyHealthJSON(ok bool, country string) string {
 	}
 	payload, _ := json.Marshal(result)
 	return string(payload)
+}
+
+func testFreshHealthyProxy(id, name, proxyConfig, group string) BrowserProxy {
+	return BrowserProxy{
+		ProxyId: id, ProxyName: name, ProxyConfig: proxyConfig, GroupName: group,
+		LastTestOk: true, LastTestedAt: time.Now().Format(time.RFC3339), LastIPHealthJSON: testProxyHealthJSON(true, "US"),
+	}
 }

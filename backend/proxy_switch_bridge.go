@@ -16,9 +16,9 @@ import (
 	"sync"
 	"time"
 
+	xproxy "golang.org/x/net/proxy"
 	"trace-browser/backend/internal/config"
 	"trace-browser/backend/internal/logger"
-	xproxy "golang.org/x/net/proxy"
 )
 
 type switchingProxyBridge struct {
@@ -125,20 +125,24 @@ func (b *switchingProxyBridge) rotationLoop() {
 }
 
 func (b *switchingProxyBridge) switchNow() error {
-	candidates := b.candidateProxies()
-	if len(candidates) == 0 {
-		return fmt.Errorf("代理池分组 %q 没有可用代理", b.groupName)
-	}
-
 	b.switchMu.Lock()
 	defer b.switchMu.Unlock()
 
-	next, currentID, currentConfig, cycleUsedProxyIDs, ok := b.pickSwitchProxyCandidate(candidates)
+	pool := b.poolProxies()
+	b.app.probeProxyPoolCandidates(pool, pool)
+	pool = b.poolProxies()
+	maxAge := b.app.proxyPoolHealthMaxAge()
+	candidates := freshHealthyProxyCandidates(pool, time.Now(), maxAge)
+	if len(candidates) == 0 {
+		return fmt.Errorf("代理池分组 %q 没有在当前维护周期内健康检测成功的代理", b.groupName)
+	}
+
+	next, currentID, currentConfig, cycleUsedProxyIDs, ok := b.pickSwitchProxyCandidate(candidates, pool, maxAge)
 	if !ok {
 		if strings.TrimSpace(currentID) != "" {
 			return fmt.Errorf("代理池没有可切换到的其他节点：每次启动或切换都必须与上次节点不同")
 		}
-		return fmt.Errorf("代理池分组 %q 没有可用代理", b.groupName)
+		return fmt.Errorf("代理池分组 %q 没有在当前维护周期内健康检测成功的代理", b.groupName)
 	}
 	next = b.ensureSwitchProxyReady(next, candidates, currentID, cycleUsedProxyIDs)
 
@@ -196,7 +200,7 @@ func (b *switchingProxyBridge) switchNow() error {
 	return nil
 }
 
-func (b *switchingProxyBridge) pickSwitchProxyCandidate(candidates []config.BrowserProxy) (config.BrowserProxy, string, string, []string, bool) {
+func (b *switchingProxyBridge) pickSwitchProxyCandidate(candidates []config.BrowserProxy, catalog []config.BrowserProxy, maxAge time.Duration) (config.BrowserProxy, string, string, []string, bool) {
 	if b == nil || len(candidates) == 0 {
 		return config.BrowserProxy{}, "", "", nil, false
 	}
@@ -219,16 +223,16 @@ func (b *switchingProxyBridge) pickSwitchProxyCandidate(candidates []config.Brow
 		currentForSelection = current
 		hasCurrentForSelection = true
 	} else if lastProxyID != "" {
-		for _, item := range candidates {
+		for _, item := range catalog {
 			if strings.EqualFold(strings.TrimSpace(item.ProxyId), lastProxyID) {
 				currentID = item.ProxyId
 				currentConfig = item.ProxyConfig
 				currentForSelection = item
 				hasCurrentForSelection = true
-				if b.mode == proxySwitchModeManual && b.fixed && !isBrowserProxyKnownFailed(BrowserProxy(item)) {
+				if b.mode == proxySwitchModeManual && b.fixed && browserProxyHasFreshSuccessfulHealth(BrowserProxy(item), time.Now(), maxAge) {
 					return item, currentID, currentConfig, usedProxyIDs, true
 				}
-				if b.mode != proxySwitchModeManual && !b.rotateByGroup && !isBrowserProxyKnownFailed(BrowserProxy(item)) {
+				if b.mode != proxySwitchModeManual && !b.rotateByGroup && browserProxyHasFreshSuccessfulHealth(BrowserProxy(item), time.Now(), maxAge) {
 					return item, currentID, currentConfig, usedProxyIDs, true
 				}
 				break
@@ -262,7 +266,10 @@ func (b *switchingProxyBridge) pickSwitchProxyCandidate(candidates []config.Brow
 			candidates = alternatives
 		}
 	}
-	candidates = chooseSwitchProxyCandidates(candidates, currentForSelection, hasCurrentForSelection)
+	candidates = chooseSwitchProxyCandidates(candidates, currentForSelection, hasCurrentForSelection, maxAge)
+	if len(candidates) == 0 {
+		return config.BrowserProxy{}, currentID, currentConfig, usedProxyIDs, false
+	}
 	if b.mode == proxySwitchModeManual {
 		return candidates[b.rng.Intn(len(candidates))], currentID, currentConfig, usedProxyIDs, true
 	}
@@ -327,7 +334,7 @@ func (b *switchingProxyBridge) ensureSwitchProxyReady(next config.BrowserProxy, 
 		if len(remaining) == 0 {
 			break
 		}
-		ordered := chooseSwitchProxyCandidates(remaining, current, true)
+		ordered := chooseSwitchProxyCandidates(remaining, current, true, b.app.proxyPoolHealthMaxAge())
 		candidate := ordered[b.rng.Intn(len(ordered))]
 		attempted[strings.TrimSpace(candidate.ProxyId)] = struct{}{}
 		current = candidate
@@ -491,6 +498,10 @@ func (b *switchingProxyBridge) pickNextGroupCandidates(candidates []config.Brows
 }
 
 func (b *switchingProxyBridge) candidateProxies() []config.BrowserProxy {
+	return freshHealthyProxyCandidates(b.poolProxies(), time.Now(), b.app.proxyPoolHealthMaxAge())
+}
+
+func (b *switchingProxyBridge) poolProxies() []config.BrowserProxy {
 	proxies := b.app.getLatestProxies()
 	items := make([]config.BrowserProxy, 0, len(proxies))
 	for _, item := range proxies {
@@ -504,6 +515,16 @@ func (b *switchingProxyBridge) candidateProxies() []config.BrowserProxy {
 			continue
 		}
 		items = append(items, item)
+	}
+	return items
+}
+
+func freshHealthyProxyCandidates(proxies []config.BrowserProxy, now time.Time, maxAge time.Duration) []config.BrowserProxy {
+	items := make([]config.BrowserProxy, 0, len(proxies))
+	for _, item := range proxies {
+		if browserProxyHasFreshSuccessfulHealth(BrowserProxy(item), now, maxAge) {
+			items = append(items, item)
+		}
 	}
 	return items
 }

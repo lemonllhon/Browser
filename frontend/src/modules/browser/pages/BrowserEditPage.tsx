@@ -13,7 +13,7 @@ import { ExtensionStartupSettings } from '../components/ExtensionStartupSettings
 import { BrowserSelect } from '../components/BrowserThemeControls'
 import { REGION_OPTIONS, findRegionPreset, findRegionPresetByLocale, pickRegionTimezone, regionTimezones } from '../config/regionPresets'
 import { deserialize as deserializeFingerprint, serialize as serializeFingerprint } from '../utils/fingerprintSerializer'
-import { formatProxyNodeLabel, formatProxyNodeTooltip } from '../utils/proxyDisplay'
+import { formatProxyNodeLabel, formatProxyNodeTooltip, hasSuccessfulProxyHealth } from '../utils/proxyDisplay'
 import { useVisibleRefresh } from '../hooks/useVisibleRefresh'
 import { useSingleFlightCallback } from '../hooks/useSingleFlightCallback'
 import { getBrowserSharedDataSnapshot, refreshBrowserSharedData, useBrowserSharedData, type BrowserSharedDataState } from '../stores/browserSharedDataStore'
@@ -427,6 +427,11 @@ export function BrowserEditPage() {
 
   const defaultCore = cores.find(c => c.isDefault)
   const proxyGroupOptions = Array.from(new Set(proxies.map(p => (p.groupName || '').trim()).filter(Boolean))).sort()
+
+	const selectableProxies = proxies.filter(hasSuccessfulProxyHealth)
+  const selectedUnhealthyProxy = formData.proxyId && !selectableProxies.some(proxy => proxy.proxyId === formData.proxyId)
+    ? proxies.find(proxy => proxy.proxyId === formData.proxyId)
+    : undefined
   const autoProxySwitchEnabled = !!formData.autoProxySwitchEnabled
   const proxyRouteEnabled = !!formData.proxyRouteId
   const selectedProxyRoute = proxyRoutes.find(route => route.routeId === formData.proxyRouteId)
@@ -585,7 +590,8 @@ export function BrowserEditPage() {
                 ariaLabel="选择代理池节点"
                 options={[
                   { value: '', label: '不使用代理池' },
-                  ...proxies.map(p => ({ value: p.proxyId, label: formatProxyNodeLabel(p), title: formatProxyNodeTooltip(p) })),
+                  ...(selectedUnhealthyProxy ? [{ value: selectedUnhealthyProxy.proxyId, label: `${formatProxyNodeLabel(selectedUnhealthyProxy)}（待健康检测）`, title: formatProxyNodeTooltip(selectedUnhealthyProxy), disabled: true }] : []),
+                  ...selectableProxies.map(p => ({ value: p.proxyId, label: formatProxyNodeLabel(p), title: formatProxyNodeTooltip(p) })),
                 ]}
                 className="flex-1"
               />

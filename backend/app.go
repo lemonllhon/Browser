@@ -1,16 +1,6 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/apppath"
-	"trace-browser/backend/internal/browser"
-	"trace-browser/backend/internal/cloudsync"
-	"trace-browser/backend/internal/config"
-	"trace-browser/backend/internal/database"
-	"trace-browser/backend/internal/launchcode"
-	"trace-browser/backend/internal/logger"
-	"trace-browser/backend/internal/platform"
-	"trace-browser/backend/internal/proxy"
-	"trace-browser/backend/internal/rpa"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -24,6 +14,16 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"trace-browser/backend/internal/apppath"
+	"trace-browser/backend/internal/browser"
+	"trace-browser/backend/internal/cloudsync"
+	"trace-browser/backend/internal/config"
+	"trace-browser/backend/internal/database"
+	"trace-browser/backend/internal/launchcode"
+	"trace-browser/backend/internal/logger"
+	"trace-browser/backend/internal/platform"
+	"trace-browser/backend/internal/proxy"
+	"trace-browser/backend/internal/rpa"
 )
 
 type quitMode uint8
@@ -47,8 +47,8 @@ type App struct {
 	browserMgr                  *browser.Manager
 	rpaDAO                      *rpa.SQLiteDAO
 	xrayMgr                     *proxy.XrayManager
-clashBridgeMgr               *proxy.ClashBridgeManager
-	singboxMgr                   *proxy.SingBoxManager
+	clashBridgeMgr              *proxy.ClashBridgeManager
+	singboxMgr                  *proxy.SingBoxManager
 	proxyRouteDAO               browser.ProxyRouteDAO
 	proxySourcePolicyDAO        browser.ProxySourcePolicyDAO
 	proxyQuarantineDAO          browser.ProxyQuarantineDAO
@@ -2017,6 +2017,7 @@ func (a *App) browserProxyBatchCheckIPHealth(proxyIds []string, concurrency int,
 		logger.F("concurrency", concurrency),
 	)
 	results := make([]ProxyIPHealthResult, len(proxyIds))
+	executions := make([]ProxyProbeExecutionResult, len(proxyIds))
 	type healthJob struct {
 		Idx     int
 		ProxyId string
@@ -2034,6 +2035,7 @@ func (a *App) browserProxyBatchCheckIPHealth(proxyIds []string, concurrency int,
 					RunID: itemRunID, Persist: true, Trigger: workerTrigger, Proxies: proxies,
 					Progress: a.proxyIPHealthProgressEmitter("proxy:iphealth:result", job.ProxyId, itemRunID),
 				})
+				executions[job.Idx] = execution
 				result := proxyProbeExecutionToIPHealthResult(execution, proxies)
 				results[job.Idx] = result
 				if a.ctx != nil {
@@ -2050,7 +2052,15 @@ func (a *App) browserProxyBatchCheckIPHealth(proxyIds []string, concurrency int,
 
 	wg.Wait()
 
-	a.emitBrowserProxiesUpdated()
+	deleteIDs := []string{}
+	if strings.EqualFold(strings.TrimSpace(trigger), "manual-button") {
+		deleteIDs = confirmedFailedProxyIDs(executions)
+	}
+	cleanup := a.removeConfirmedFailedProxies(deleteIDs, trigger)
+	if len(cleanup.Deleted) == 0 {
+		a.emitBrowserProxiesUpdated()
+		a.reconcileRunningSwitchBridges(nil)
+	}
 	// The authoritative trace-cloudflare results above are complete and visible
 	// before optional IPPure/risk aggregation begins. The round is serialized in
 	// the background and never participates in this batch's worker concurrency.
@@ -2534,6 +2544,7 @@ func (a *App) SaveBrowserProxies(proxies []BrowserProxy) error {
 			nextIDs[p.ProxyId] = struct{}{}
 		}
 		deletedCount := 0
+		removedIDs := make([]string, 0)
 		for _, existingProxy := range existing {
 			proxyId := strings.TrimSpace(existingProxy.ProxyId)
 			if proxyId == "" {
@@ -2547,6 +2558,7 @@ func (a *App) SaveBrowserProxies(proxies []BrowserProxy) error {
 				return err
 			}
 			deletedCount++
+			removedIDs = append(removedIDs, proxyId)
 		}
 		for _, p := range normalized {
 			if err := a.browserMgr.ProxyDAO.Upsert(p); err != nil {
@@ -2580,8 +2592,12 @@ func (a *App) SaveBrowserProxies(proxies []BrowserProxy) error {
 			}
 		}
 		log.Info("代理列表已差异保存到数据库", logger.F("count", len(normalized)), logger.F("deleted", deletedCount))
-		a.reconcileProfileProxyBindings()
-		a.emitBrowserProxiesUpdated()
+		if len(removedIDs) > 0 {
+			a.afterProxyCatalogChanged(removedIDs)
+		} else {
+			a.reconcileProfileProxyBindings()
+			a.emitBrowserProxiesUpdated()
+		}
 		a.emitProfileDataUpdated()
 		return nil
 	}

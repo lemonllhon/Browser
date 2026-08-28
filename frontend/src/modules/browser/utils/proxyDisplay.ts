@@ -31,6 +31,11 @@ export function parseProxyIPHealth(proxy: Pick<BrowserProxy, 'lastIPHealthJson'>
   return result?.ok ? result : null
 }
 
+export function hasSuccessfulProxyHealth(proxy: Pick<BrowserProxy, 'lastIPHealthJson'>): boolean {
+	const result = resolveProxyIPHealth(proxy)
+	return result?.ok === true
+}
+
 export function proxyHealthLocationLabel(result: ProxyIPHealthResult | null | undefined): string {
   if (!result?.ok) return ''
   return [result.country, result.region, result.city]

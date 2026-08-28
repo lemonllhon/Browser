@@ -1,14 +1,14 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/browser"
-	"trace-browser/backend/internal/config"
-	"trace-browser/backend/internal/database"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"trace-browser/backend/internal/browser"
+	"trace-browser/backend/internal/config"
+	"trace-browser/backend/internal/database"
 )
 
 func TestMigrateToSQLiteDoesNotRestoreLegacyConfigAfterProxyStoreInitialized(t *testing.T) {
@@ -792,8 +792,8 @@ func TestBrowserProfileSwitchProxyNowUsesSharedSwitchBridge(t *testing.T) {
 	appRoot := t.TempDir()
 	app1 := newRuntimeStateTestApp(appRoot)
 	app1.config.Browser.Proxies = []BrowserProxy{
-		{ProxyId: "proxy-a", ProxyName: "Proxy A", ProxyConfig: "http://127.0.0.1:18081"},
-		{ProxyId: "proxy-b", ProxyName: "Proxy B", ProxyConfig: "http://127.0.0.1:18082"},
+		testFreshHealthyProxy("proxy-a", "Proxy A", "http://127.0.0.1:18081", ""),
+		testFreshHealthyProxy("proxy-b", "Proxy B", "http://127.0.0.1:18082", ""),
 	}
 	profile := &BrowserProfile{
 		ProfileId:                "profile-1",

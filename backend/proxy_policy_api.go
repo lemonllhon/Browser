@@ -1,13 +1,13 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/browser"
-	"trace-browser/backend/internal/config"
 	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
+	"trace-browser/backend/internal/browser"
+	"trace-browser/backend/internal/config"
 )
 
 type BrowserProxySourcePolicy = browser.ProxySourceProbePolicy
@@ -88,9 +88,21 @@ func (a *App) BrowserProxySourcePolicyDelete(sourceID string) error {
 	// it mutually exclusive with the final write phase of subscription refresh
 	// so an in-flight refresh cannot recreate nodes after the user deletes it.
 	a.proxySourceMutationMu.Lock()
-	defer a.proxySourceMutationMu.Unlock()
+	removedIDs := make([]string, 0)
+	deleted := false
+	defer func() {
+		a.proxySourceMutationMu.Unlock()
+		if deleted {
+			a.afterProxyCatalogChanged(removedIDs)
+		}
+	}()
 
 	if a.db != nil && a.browserMgr != nil && a.browserMgr.ProxyDAO != nil {
+		for _, item := range a.getLatestProxies() {
+			if strings.EqualFold(strings.TrimSpace(item.SourceID), sourceID) {
+				removedIDs = append(removedIDs, item.ProxyId)
+			}
+		}
 		tx, err := a.db.GetConn().Begin()
 		if err != nil {
 			return fmt.Errorf("开始删除订阅事务失败: %w", err)
@@ -129,7 +141,7 @@ func (a *App) BrowserProxySourcePolicyDelete(sourceID string) error {
 		if err := a.persistBrowserProxySnapshot(latest); err != nil {
 			return fmt.Errorf("订阅已删除，但持久快照同步失败: %w", err)
 		}
-		a.emitBrowserProxiesUpdated()
+		deleted = true
 		return nil
 	}
 
@@ -182,7 +194,9 @@ func (a *App) BrowserProxySourceRefresh(sourceID string) error {
 	if !result.Success {
 		return fmt.Errorf("%s", firstNonEmpty(result.Error, "订阅刷新失败"))
 	}
-	a.emitBrowserProxiesUpdated()
+	if len(result.RemovedIDs) == 0 {
+		a.emitBrowserProxiesUpdated()
+	}
 	// A manual subscription refresh may introduce nodes that have never been
 	// checked. Run only those changed rows through the authoritative health
 	// batch; its optional risk enrichment is queued as a separate serial round.

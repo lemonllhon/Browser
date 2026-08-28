@@ -1,16 +1,16 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/browser"
-	"trace-browser/backend/internal/config"
-	"trace-browser/backend/internal/logger"
-	"trace-browser/backend/internal/proxy"
 	"encoding/json"
 	"fmt"
 	"net/url"
 	"sort"
 	"strings"
 	"time"
+	"trace-browser/backend/internal/browser"
+	"trace-browser/backend/internal/config"
+	"trace-browser/backend/internal/logger"
+	"trace-browser/backend/internal/proxy"
 
 	"github.com/google/uuid"
 	"gopkg.in/yaml.v3"
@@ -19,6 +19,7 @@ import (
 type proxySourceRefreshResult struct {
 	SourceID   string
 	ChangedIDs []string
+	RemovedIDs []string
 	Success    bool
 	Error      string
 }
@@ -490,7 +491,12 @@ func (a *App) refreshProxySourceWithGuard(sourceID string, snapshot []config.Bro
 	// parsing stay outside the lock, while deletion is guaranteed to win either
 	// before this block (policy no longer exists) or after it (all rows removed).
 	a.proxySourceMutationMu.Lock()
-	defer a.proxySourceMutationMu.Unlock()
+	defer func() {
+		a.proxySourceMutationMu.Unlock()
+		if result.Success && len(result.RemovedIDs) > 0 {
+			a.afterProxyCatalogChanged(result.RemovedIDs)
+		}
+	}()
 	if storedPolicyExists && a.proxySourcePolicyDAO != nil {
 		if _, err := a.proxySourcePolicyDAO.Get(sourceID); err != nil {
 			result.Error = "订阅已删除，已丢弃本次刷新结果"
@@ -520,7 +526,9 @@ func (a *App) refreshProxySourceWithGuard(sourceID string, snapshot []config.Bro
 	}
 	for _, item := range existing {
 		if _, ok := seenIDs[item.ProxyId]; !ok {
-			_ = a.browserMgr.ProxyDAO.Delete(item.ProxyId)
+			if a.browserMgr.ProxyDAO.Delete(item.ProxyId) == nil {
+				result.RemovedIDs = append(result.RemovedIDs, item.ProxyId)
+			}
 		}
 	}
 	latest := a.reconcileEquivalentProxyHealth(a.getLatestProxies())

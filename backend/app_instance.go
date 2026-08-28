@@ -215,7 +215,10 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 	}
 
 	proxies := a.getLatestProxies()
-	a.prepareProfileProxyForLaunch(profile, proxies)
+	if err := a.prepareProfileProxyForLaunch(profile, proxies); err != nil {
+		startErr := fmt.Errorf("实例启动失败：%w", err)
+		return a.setProfileLastError(profileId, profile, startErr.Error()), startErr
+	}
 	proxies = a.getLatestProxies()
 	acquiredXrayBridgeKey := ""
 	acquiredClashBridgeKey := ""

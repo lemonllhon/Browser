@@ -827,7 +827,31 @@ completed_at
 24. 前置节点被删除后，依赖节点自动重选健康前置，不发生连带删除。
 25. 自动刷新进行中关闭开关后，不再启动下一节点、下一批、下一订阅或删除阶段。
 
-## 22. 完成定义
+## 22. 实例代理池严格健康与删除闭环（自动化完成）
+
+### 22.1 用户确认的行为
+
+- `AutoDelete=true` 时，正式手动批量检测和自动维护均在本轮确认 `target_failed` 后立即删除节点。
+- 只允许删除 `target_failed`；`front_unavailable`、`config_error`、`untested`、直连和应用代理必须保留。
+- URL 订阅节点删除前写入隔离区，避免刷新后立即复活。
+- 实例代理池只选择“当前维护周期 + 5 分钟容差”内有成功 IP 健康结果的节点；维护关闭或配置不可读时使用默认 60 + 5 分钟。失败、未检测和过期节点不进入候选。
+- 候选没有新鲜结果时先执行并发健康检测，再重新读取代理池；仍无健康节点则明确失败，不回退失败节点。
+- 节点删除、订阅刷新移除节点或删除整个订阅后，统一修复 Profile 绑定；无法重关联的池绑定清空旧 ID/配置，禁止继续使用已删除配置。
+- 运行中的自动切换 bridge 如果当前节点被删除或不再健康，立即切换并关闭旧 generation 连接；无健康替代节点时后续请求明确失败。
+
+### 22.2 单一 owner
+
+- 确认失效节点删除、订阅隔离、快照同步、Profile 修复、事件广播和运行中 bridge 切换统一由 backend helper 负责。
+- 自动维护和正式手动批量检测调用同一删除 helper，不保留两套删除判定。
+- `LastProbeMetaJSON` 是删除判定 owner；新鲜成功 `LastIPHealthJSON` 是实例代理池候选 owner。旧 `LastTestOk` 不再单独把节点提升为可用候选。
+
+### 22.3 TDD 与验证
+
+- TDD mode：off；使用变更后回归，不要求严格 RED/GREEN。
+- 覆盖手动批量立即删除、维护删除、隔离、source refresh/source delete 绑定修复、全失败不回退、未测节点预检、过期成功排除、运行中 bridge 切换。
+- 运行 `go test ./backend -count=1`、`go test ./backend/internal/browser -count=1`、`go test ./... -count=1` 和 frontend build/typecheck。
+
+## 23. 完成定义
 
 只有同时满足以下条件，功能才算完成：
 

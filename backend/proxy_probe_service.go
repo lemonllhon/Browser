@@ -1,9 +1,6 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/config"
-	"trace-browser/backend/internal/logger"
-	"trace-browser/backend/internal/proxy"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -12,6 +9,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"trace-browser/backend/internal/config"
+	"trace-browser/backend/internal/logger"
+	"trace-browser/backend/internal/proxy"
 )
 
 type ProxyProbeKind string
@@ -168,7 +168,7 @@ func (s *ProxyProbeService) stoppedResult(proxyID string, kind ProxyProbeKind) P
 		ProxyID: proxyID,
 		Meta: config.BrowserProxyProbeMeta{
 			Status: ProxyProbeUntested, ProbeKind: string(kind), ProbeMode: "shutdown",
-			FailureStage: "application_shutdown", UpdatedAt: time.Now().Format(time.RFC3339),
+			FailureStage: "application_shutdown", UpdatedAt: time.Now().Format(time.RFC3339Nano),
 		},
 	}
 }
@@ -441,7 +441,7 @@ func cloneSharedIPHealthResult(result ProxyProbeExecutionResult, proxyID, runID 
 
 func (s *ProxyProbeService) probeDirect(ctx context.Context, target config.BrowserProxy, kind ProxyProbeKind, proxies []config.BrowserProxy, runID, trigger string, progress func(stage string)) ProxyProbeExecutionResult {
 	trace := proxyProbeTrace{RunID: runID, Trigger: trigger, Mode: "direct", Index: 1, Total: 1}
-	meta := config.BrowserProxyProbeMeta{ProbeKind: string(kind), ProbeMode: "direct", UpdatedAt: time.Now().Format(time.RFC3339)}
+	meta := config.BrowserProxyProbeMeta{ProbeKind: string(kind), ProbeMode: "direct", UpdatedAt: time.Now().Format(time.RFC3339Nano)}
 	if kind == ProxyProbeLatency {
 		r := runProxySpeedProbeWithRetryTraceContext(ctx, target.ProxyId, proxies, s.app.xrayMgr, s.app.singboxMgr, s.app.clashBridgeMgr, trace)
 		meta.LatencyMs = r.LatencyMs
@@ -479,7 +479,7 @@ func classifyDirectProbeFailure(errorText, requestStage string) (string, string)
 func (s *ProxyProbeService) probeChain(ctx context.Context, target config.BrowserProxy, kind ProxyProbeKind, policy config.BrowserProxyProbePolicy, proxies []config.BrowserProxy, runID, trigger string, progress func(stage string)) ProxyProbeExecutionResult {
 	meta := config.BrowserProxyProbeMeta{
 		ProbeKind: string(kind), ProbeMode: "chain", PreferredFrontProxyIds: append([]string{}, policy.FrontProxyIds...),
-		UpdatedAt: time.Now().Format(time.RFC3339),
+		UpdatedAt: time.Now().Format(time.RFC3339Nano),
 	}
 	reportProxyProbeProgress(progress, "select_front")
 	candidates, incompatible := s.selectFrontCandidatesContext(ctx, target, policy, proxies)
@@ -807,7 +807,7 @@ func (s *ProxyProbeService) frontFailurePenalty(id string) int64 {
 func (s *ProxyProbeService) configError(proxyID string, kind ProxyProbeKind, stage, errorText string) ProxyProbeExecutionResult {
 	return ProxyProbeExecutionResult{ProxyID: proxyID, Error: errorText, Meta: config.BrowserProxyProbeMeta{
 		Status: ProxyProbeConfigError, ProbeKind: string(kind), ProbeMode: "direct", FailureStage: stage,
-		Error: errorText, UpdatedAt: time.Now().Format(time.RFC3339),
+		Error: errorText, UpdatedAt: time.Now().Format(time.RFC3339Nano),
 	}}
 }
 

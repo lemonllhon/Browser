@@ -1,14 +1,13 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/browser"
-	"trace-browser/backend/internal/config"
-	"trace-browser/backend/internal/logger"
 	"encoding/json"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"trace-browser/backend/internal/config"
+	"trace-browser/backend/internal/logger"
 )
 
 const (
@@ -370,53 +369,10 @@ func (c *ProxyMaintenanceCoordinator) runRound(scheduledAt time.Time) {
 	// 代理不会进入这里。此前这里额外要求连续两轮失败，导致自动删除看起来
 	// 已开启但单轮确认失效的节点只能依靠用户手动点击删除。
 	if c.autoDeleteEnabled() {
-		latest := c.app.getLatestProxies()
-		for _, item := range latest {
-			if !c.maintenanceEnabled() {
-				stats.Cancelled = true
-				c.logRoundComplete(log, runID, startedAt, stats)
-				return
-			}
-			// 自动删除可以在维护轮次运行期间单独关闭；关闭后立即停止
-			// 本轮后续清理，但继续完成订阅刷新和结果通知。
-			if !c.autoDeleteEnabled() {
-				break
-			}
-			if shouldSkipProxyMaintenance(item) {
-				continue
-			}
-			meta := config.BrowserProxyProbeMeta{}
-			if !isConfirmedFailedProxy(item, &meta) {
-				continue
-			}
-			if strings.TrimSpace(item.SourceID) != "" && strings.HasPrefix(strings.ToLower(strings.TrimSpace(item.SourceURL)), "http") {
-				quarantine := browser.ProxySourceQuarantine{
-					SourceID: item.SourceID, NodeKey: browser.ProxyQuarantineNodeKey(item), ProxyName: item.ProxyName,
-					ConfigHash: browser.ProxyConfigHash(item.ProxyConfig), Reason: meta.Error,
-				}
-				if c.app.proxyQuarantineDAO != nil && c.app.proxyQuarantineDAO.Upsert(quarantine) == nil {
-					stats.Quarantined++
-				}
-			}
-			if err := c.app.browserMgr.ProxyDAO.Delete(item.ProxyId); err != nil {
-				stats.DeleteFailed++
-				log.Error("自动删除确认失效节点失败", logger.F(
-					"proxy_id", item.ProxyId), logger.F("proxy_name", item.ProxyName), logger.F("error", err.Error()))
-				continue
-			}
-			stats.DeletedAuto++
-			log.Info("自动删除确认失效节点", logger.F(
-				"proxy_id", item.ProxyId), logger.F("proxy_name", item.ProxyName),
-				logger.F("status", meta.Status), logger.F("error", meta.Error))
-		}
-		if stats.DeletedAuto > 0 {
-			// 与手动保存代理列表保持一致：删除节点后立即清理实例对已删除
-			// 节点的绑定，避免实例继续引用已不存在的代理。
-			c.app.reconcileProfileProxyBindings()
-			if err := c.app.persistBrowserProxySnapshot(c.app.getLatestProxies()); err != nil {
-				log.Error("自动删除后同步代理持久快照失败", logger.F("error", err.Error()))
-			}
-		}
+		cleanup := c.app.removeConfirmedFailedProxies(confirmedFailedProxyIDs(healthResults), "maintenance")
+		stats.DeletedAuto += len(cleanup.Deleted)
+		stats.DeleteFailed += cleanup.DeleteFailed
+		stats.Quarantined += cleanup.Quarantined
 	}
 	if !c.maintenanceEnabled() {
 		stats.Cancelled = true
@@ -447,6 +403,7 @@ func (c *ProxyMaintenanceCoordinator) runRound(scheduledAt time.Time) {
 	stats.Delta = len(deltaIDs)
 	if len(deltaIDs) > 0 {
 		snapshot := c.app.getLatestProxies()
+		deltaResults := make([]ProxyProbeExecutionResult, 0, len(deltaIDs)*2)
 		for _, kind := range []ProxyProbeKind{ProxyProbeLatency, ProxyProbeIPHealth} {
 			for _, id := range deltaIDs {
 				if !c.maintenanceEnabled() {
@@ -461,8 +418,20 @@ func (c *ProxyMaintenanceCoordinator) runRound(scheduledAt time.Time) {
 					options.RunID = newProxyProbeRunID("maintenance-delta-health")
 					options.Progress = c.app.proxyIPHealthProgressEmitter("proxy:iphealth:result", id, options.RunID)
 				}
-				_ = c.app.proxyProbeService.probe(id, kind, nil, options)
+				deltaResults = append(deltaResults, c.app.proxyProbeService.probe(id, kind, nil, options))
 			}
+		}
+		if c.maintenanceEnabled() {
+			healthOnly := make([]ProxyProbeExecutionResult, 0, len(deltaResults))
+			for _, result := range deltaResults {
+				if result.Meta.ProbeKind == string(ProxyProbeIPHealth) {
+					healthOnly = append(healthOnly, result)
+				}
+			}
+			cleanup := c.app.removeConfirmedFailedProxies(confirmedFailedProxyIDs(healthOnly), "maintenance-delta")
+			stats.DeletedAuto += len(cleanup.Deleted)
+			stats.DeleteFailed += cleanup.DeleteFailed
+			stats.Quarantined += cleanup.Quarantined
 		}
 	}
 
@@ -583,20 +552,6 @@ func (c *ProxyMaintenanceCoordinator) persistRoundStatuses(initial []config.Brow
 		return mapped
 	}
 	latencyByID, healthByID := byID(latencyResults), byID(healthResults)
-	priority := func(status string) int {
-		switch status {
-		case ProxyProbeTargetFailed:
-			return 4
-		case ProxyProbeConfigError:
-			return 3
-		case ProxyProbeFrontUnavailable:
-			return 2
-		case ProxyProbePassed:
-			return 1
-		default:
-			return 0
-		}
-	}
 	for _, item := range initial {
 		if !c.maintenanceEnabled() || shouldSkipProxyMaintenance(item) {
 			continue
@@ -607,8 +562,10 @@ func (c *ProxyMaintenanceCoordinator) persistRoundStatuses(initial []config.Brow
 			continue
 		}
 		chosen := latency
-		if !hasLatency || (hasHealth && priority(health.Meta.Status) > priority(latency.Meta.Status)) {
+		if hasHealth {
 			chosen = health
+		} else if !hasLatency {
+			continue
 		}
 		previous := config.BrowserProxyProbeMeta{}
 		_ = json.Unmarshal([]byte(item.LastProbeMetaJSON), &previous)
@@ -621,7 +578,7 @@ func (c *ProxyMaintenanceCoordinator) persistRoundStatuses(initial []config.Brow
 			chosen.Meta.ConsecutiveTargetFailures = previous.ConsecutiveTargetFailures
 		}
 		chosen.Meta.ProbeKind = "maintenance_round"
-		chosen.Meta.UpdatedAt = time.Now().Format(time.RFC3339)
+		chosen.Meta.UpdatedAt = time.Now().Format(time.RFC3339Nano)
 		payload, _ := json.Marshal(chosen.Meta)
 		_ = metaDAO.UpdateProbeMeta(item.ProxyId, string(payload))
 	}
