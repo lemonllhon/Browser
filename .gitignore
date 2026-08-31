@@ -109,6 +109,10 @@ profiles.yaml
 frontend/node_modules/
 frontend/dist/
 frontend/.vite/
+!frontend/src/modules/browser/components/rpa-designer/logs/
+!frontend/src/modules/browser/components/rpa-designer/logs/**
+!frontend/src/test/
+!frontend/src/test/**
 
 # Python cache
 __pycache__/
