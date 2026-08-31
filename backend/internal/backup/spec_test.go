@@ -45,6 +45,10 @@ func TestAIPrivatePathPolicy(t *testing.T) {
 	if err := os.Symlink(privateDir, link); err == nil && !IsAIPrivateSourcePath(root, filepath.Join(link, "rpa-assistant.db")) {
 		t.Fatal("symlinked private source path accepted")
 	}
+	rootLink := filepath.Join(t.TempDir(), "root-link")
+	if err := os.Symlink(root, rootLink); err == nil && !IsAIPrivateSourcePath(rootLink, filepath.Join(rootLink, "data", "local-private", "missing.db")) {
+		t.Fatal("nonexistent private source through symlinked root accepted")
+	}
 }
 
 func TestBuildScope_DefaultConfigKeepsCoreEntries(t *testing.T) {

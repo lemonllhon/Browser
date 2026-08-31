@@ -633,12 +633,18 @@ func resolveExtensionDataSyncTarget(targetPath string, allowedRoots []string) (s
 
 func isPathInsideAny(child string, parents []string) bool {
 	cleanChild := filepath.Clean(child)
+	resolvedChild, childErr := filepath.EvalSymlinks(cleanChild)
 	for _, parent := range parents {
 		parent = strings.TrimSpace(parent)
 		if parent == "" {
 			continue
 		}
-		if isPathInside(cleanChild, filepath.Clean(parent)) {
+		cleanParent := filepath.Clean(parent)
+		if isPathInside(cleanChild, cleanParent) {
+			return true
+		}
+		resolvedParent, parentErr := filepath.EvalSymlinks(cleanParent)
+		if childErr == nil && parentErr == nil && isPathInside(filepath.Clean(resolvedChild), filepath.Clean(resolvedParent)) {
 			return true
 		}
 	}

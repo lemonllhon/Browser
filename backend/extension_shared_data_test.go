@@ -704,6 +704,25 @@ func TestPrepareExtensionExclusiveDirCopiesLocalDirectorySource(t *testing.T) {
 	}
 }
 
+func TestIsPathInsideAnyAcceptsResolvedChildUnderAliasedRoot(t *testing.T) {
+	root := t.TempDir()
+	child := filepath.Join(root, "child")
+	if err := os.Mkdir(child, 0755); err != nil {
+		t.Fatal(err)
+	}
+	rootLink := filepath.Join(t.TempDir(), "root-link")
+	if err := os.Symlink(root, rootLink); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	resolvedChild, err := filepath.EvalSymlinks(filepath.Join(rootLink, "child"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !isPathInsideAny(resolvedChild, []string{rootLink}) {
+		t.Fatalf("resolved child rejected: child=%s root=%s", resolvedChild, rootLink)
+	}
+}
+
 func base64ForTest(data []byte) string {
 	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 	if len(data) == 0 {

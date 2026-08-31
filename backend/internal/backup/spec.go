@@ -51,11 +51,11 @@ func IsAIPrivateSourcePath(appRoot, sourcePath string) bool {
 	if err != nil {
 		return false
 	}
-	if resolved, resolveErr := filepath.EvalSymlinks(root); resolveErr == nil {
-		root = resolved
-	}
-	if resolved, resolveErr := filepath.EvalSymlinks(source); resolveErr == nil {
-		source = resolved
+	resolvedRoot, rootErr := filepath.EvalSymlinks(root)
+	resolvedSource, sourceErr := filepath.EvalSymlinks(source)
+	if rootErr == nil && sourceErr == nil {
+		root = resolvedRoot
+		source = resolvedSource
 	}
 	relative, err := filepath.Rel(root, source)
 	if err != nil {
