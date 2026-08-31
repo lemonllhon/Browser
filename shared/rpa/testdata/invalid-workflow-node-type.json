@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "nodes": [
+    {
+      "id": "invalid-1",
+      "type": "Invalid Type",
+      "label": "Invalid",
+      "x": 0,
+      "y": 0,
+      "config": {}
+    }
+  ],
+  "edges": [],
+  "variables": {},
+  "settings": {}
+}

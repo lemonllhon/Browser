@@ -105,7 +105,7 @@ export function BrowserProfileActions({
   const ghostClass = compact ? actionClass : 'px-3 shrink-0'
 
   return (
-    <div className={compact ? 'flex items-center justify-center gap-0.5' : 'flex items-center gap-1 flex-wrap'}>
+    <div className={compact ? 'flex items-center justify-start gap-0.5' : 'flex items-center gap-1 flex-wrap'}>
       {record.running ? (
         <Button size="sm" variant="secondary" className={actionClass} onClick={() => onStop(record.profileId)} title={disabledBySync ? '同步状态下无法修改主控窗口' : (isStopping ? '停止中' : '停止')} loading={isStopping} disabled={disabledBySync}>
           {!isStopping && <Square className={iconClass} />}

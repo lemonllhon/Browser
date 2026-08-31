@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://trace-browser.local/schemas/rpa/workflow-definition.v1.schema.json",
+  "title": "Trace RPA workflow definition v1",
+  "type": "object",
+  "required": ["schemaVersion", "nodes", "edges", "variables", "settings"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "nodes": { "type": "array", "maxItems": 10000, "items": { "$ref": "#/$defs/node" } },
+    "edges": { "type": "array", "maxItems": 1000, "items": { "$ref": "#/$defs/edge" } },
+    "variables": { "type": "object", "maxProperties": 1024, "additionalProperties": { "type": "string", "maxLength": 65536 } },
+    "settings": { "type": "object", "maxProperties": 1024, "additionalProperties": { "type": "string", "maxLength": 65536 } }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "node": {
+      "type": "object",
+      "required": ["id", "type", "label", "x", "y", "config"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "type": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" },
+        "label": { "type": "string", "maxLength": 128 },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "config": { "$ref": "#/$defs/jsonObject" }
+      },
+      "additionalProperties": false
+    },
+    "edge": {
+      "type": "object",
+      "required": ["id", "source", "target", "label", "condition", "edgeType", "pathStrategy", "description"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "source": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "target": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "label": { "type": "string", "maxLength": 128 },
+        "condition": { "type": "string", "maxLength": 1024 },
+        "edgeType": { "enum": ["normal", "success", "fallback", "condition-true", "condition-false"] },
+        "pathStrategy": { "enum": ["bezier", "straight", "step"] },
+        "description": { "type": "string", "maxLength": 1024 }
+      },
+      "additionalProperties": false
+    },
+    "jsonObject": {
+      "type": "object",
+      "maxProperties": 512,
+      "additionalProperties": { "$ref": "#/$defs/jsonValue" }
+    },
+    "jsonValue": {
+      "oneOf": [
+        { "type": "null" },
+        { "type": "boolean" },
+        { "type": "number" },
+        { "type": "string", "maxLength": 65536 },
+        { "type": "array", "maxItems": 512, "items": { "$ref": "#/$defs/jsonValue" } },
+        { "$ref": "#/$defs/jsonObject" }
+      ]
+    }
+  }
+}

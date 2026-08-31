@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "nodes": [
+    {
+      "id": "trigger-1",
+      "type": "trigger",
+      "label": "Trigger",
+      "x": 80,
+      "y": 160,
+      "config": { "type": "manual" }
+    },
+    {
+      "id": "delay-1",
+      "type": "delay",
+      "label": "Delay",
+      "x": 340,
+      "y": 160,
+      "config": { "time": 1000 }
+    }
+  ],
+  "edges": [
+    {
+      "id": "edge-trigger-delay",
+      "source": "trigger-1",
+      "target": "delay-1",
+      "label": "",
+      "condition": "",
+      "edgeType": "normal",
+      "pathStrategy": "bezier",
+      "description": ""
+    }
+  ],
+  "variables": {},
+  "settings": {}
+}

@@ -1,11 +1,11 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/rpa"
 	"context"
 	"fmt"
 	"strings"
 	"time"
+	"trace-browser/backend/internal/rpa"
 )
 
 type appRpaWorkflowExecutor struct {
@@ -32,12 +32,11 @@ func (e appRpaWorkflowExecutor) ExecuteInstance(ctx context.Context, input rpa.W
 	if strings.TrimSpace(input.Instance.RunInstanceID) == "" {
 		designerRunID = fmt.Sprintf("designer-rpa-task-%d", time.Now().UnixNano())
 	}
-	result, err := e.app.RpaDesignerRun(ctx, RpaDesignerRunInput{
+	result, err := e.app.rpaDesignerRunTask(ctx, RpaDesignerRunInput{
 		ProfileID:      profileID,
 		WorkflowID:     input.Workflow.WorkflowID,
 		TargetURL:      rpaWorkflowRunTargetURL(definitionJSON),
 		DefinitionJSON: definitionJSON,
-		RunMode:        "rpa-task",
 		RunID:          designerRunID,
 	})
 	if err != nil {

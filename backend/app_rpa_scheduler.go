@@ -1,8 +1,6 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/logger"
-	"trace-browser/backend/internal/rpa"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -11,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"trace-browser/backend/internal/logger"
+	"trace-browser/backend/internal/rpa"
 )
 
 const (
@@ -350,13 +350,12 @@ func (s *rpaScheduler) runDesignerPlan(plan rpa.DesignerPlanRecord, fixedDelay b
 	if s.app.ctx != nil {
 		ctx = s.app.ctx
 	}
-	result, err := s.app.RpaDesignerRun(ctx, RpaDesignerRunInput{
+	result, err := s.app.rpaDesignerRunPlan(ctx, RpaDesignerRunInput{
 		ProfileID:      profileID,
 		WorkflowID:     workflow.WorkflowID,
 		TargetURL:      targetURL,
 		DefinitionJSON: workflow.DefinitionJSON,
 		StartNodeID:    startNodeID,
-		RunMode:        "designer-plan",
 		RunID:          runID,
 	})
 	if err != nil {

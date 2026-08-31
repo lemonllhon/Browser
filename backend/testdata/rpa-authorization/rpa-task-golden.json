@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "fixture": "rpa-task-baseline",
+  "normalization": {
+    "startedAt": "<started-at>",
+    "endedAt": "<ended-at>",
+    "durationMs": "<duration-ms>"
+  },
+  "scenarios": [
+    {
+      "name": "sequential-success",
+      "instanceRunMode": "sequential",
+      "runStatus": "success",
+      "events": ["started", "step", "completed"],
+      "instances": [
+        {"sortOrder": 0, "status": "success", "designerStatus": "success", "designerStepCount": 1, "errorCode": ""},
+        {"sortOrder": 1, "status": "success", "designerStatus": "success", "designerStepCount": 1, "errorCode": ""}
+      ]
+    },
+    {
+      "name": "sequential-error",
+      "instanceRunMode": "sequential",
+      "runStatus": "failed",
+      "events": ["started", "step", "failed"],
+      "instances": [
+        {"sortOrder": 0, "status": "failed", "designerStatus": "failed", "designerStepCount": 1, "errorCode": "designer_node_failed"},
+        {"sortOrder": 1, "status": "cancelled", "designerStatus": "", "designerStepCount": 0, "errorCode": "sequential_predecessor_failed"}
+      ]
+    },
+    {
+      "name": "parallel-success",
+      "instanceRunMode": "parallel",
+      "runStatus": "success",
+      "events": ["started", "step", "completed"],
+      "instances": [
+        {"sortOrder": 0, "status": "success", "designerStatus": "success", "designerStepCount": 1, "errorCode": ""},
+        {"sortOrder": 1, "status": "success", "designerStatus": "success", "designerStepCount": 1, "errorCode": ""}
+      ]
+    },
+    {
+      "name": "parallel-error",
+      "instanceRunMode": "parallel",
+      "runStatus": "partial_failed",
+      "events": ["started", "step", "failed"],
+      "instances": [
+        {"sortOrder": 0, "status": "success", "designerStatus": "success", "designerStepCount": 1, "errorCode": ""},
+        {"sortOrder": 1, "status": "failed", "designerStatus": "failed", "designerStepCount": 1, "errorCode": "designer_node_failed"}
+      ]
+    }
+  ]
+}

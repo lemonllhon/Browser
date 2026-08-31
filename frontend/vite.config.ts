@@ -7,6 +7,7 @@ import yaml from 'js-yaml'
 
 const defaultDevPort = 5218
 const configDir = path.dirname(fileURLToPath(import.meta.url))
+const sharedRpaContractsDir = path.resolve(configDir, '..', 'shared', 'rpa')
 
 function resolveBoolean(rawValue: string | undefined, fallbackValue: boolean) {
   const raw = String(rawValue ?? '').trim().toLowerCase()
@@ -80,10 +81,18 @@ function resolveManualChunk(id: string) {
 
 export default defineConfig({
   plugins: [react()],
+  resolve: {
+    alias: {
+      '@rpa-contracts': sharedRpaContractsDir,
+    },
+  },
   define: {
     __TRACE_BROWSER_BUILD_VERSION__: JSON.stringify(buildVersion),
   },
   server: {
+    fs: {
+      allow: [configDir, sharedRpaContractsDir],
+    },
     port: devPort,
     strictPort: true,
     host: '127.0.0.1',

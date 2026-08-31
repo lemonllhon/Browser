@@ -1,9 +1,9 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/transport/protoipc"
 	"context"
 	"encoding/json"
+	"trace-browser/backend/internal/transport/protoipc"
 )
 
 func registerProtoRpaDesignerHandlers(app *App, dispatcher *protoipc.Dispatcher) {
@@ -21,6 +21,9 @@ func registerProtoRpaDesignerHandlers(app *App, dispatcher *protoipc.Dispatcher)
 	dispatcher.Register(protoipc.MethodRpaDesignerRecorderResultGet, app.handleProtoRpaDesignerRecorderResultGet)
 	dispatcher.Register(protoipc.MethodRpaDesignerRecorderStop, app.handleProtoRpaDesignerRecorderStop)
 	dispatcher.Register(protoipc.MethodRpaDesignerRun, app.handleProtoRpaDesignerRun)
+	dispatcher.Register(protoipc.MethodRpaDesignerRunPreflight, app.handleProtoRpaDesignerRunPreflight)
+	dispatcher.Register(protoipc.MethodRpaDesignerTrialPermitIssue, app.handleProtoRpaDesignerTrialPermitIssue)
+	dispatcher.Register(protoipc.MethodRpaDesignerTrialPermitRevoke, app.handleProtoRpaDesignerTrialPermitRevoke)
 	dispatcher.Register(protoipc.MethodRpaDesignerRunCancel, app.handleProtoRpaDesignerRunCancel)
 	dispatcher.Register(protoipc.MethodRpaDesignerRunHistoryList, app.handleProtoRpaDesignerRunHistoryList)
 	dispatcher.Register(protoipc.MethodRpaDesignerRunHistoryGet, app.handleProtoRpaDesignerRunHistoryGet)
@@ -199,18 +202,9 @@ func (a *App) handleProtoRpaDesignerRun(ctx context.Context, request protoipc.En
 	if err != nil {
 		return nil, protoRpaDesignerInvalidPayload("RpaDesignerRunRequest 解码失败", err)
 	}
-	result, err := a.RpaDesignerRun(ctx, RpaDesignerRunInput{
-		ProfileID:         input.ProfileID,
-		WorkflowID:        input.WorkflowID,
-		TargetURL:         input.TargetURL,
-		DefinitionJSON:    input.DefinitionJSON,
-		StartNodeID:       input.StartNodeID,
-		RunMode:           input.RunMode,
-		RunID:             input.RunID,
-		ResumeContextJSON: input.ResumeContextJSON,
-	})
+	result, err := a.RpaDesignerRun(ctx, rpaDesignerRunInputFromProto(input))
 	if err != nil {
-		return nil, protoRpaDesignerOperationError("Designer 试运行失败", err)
+		return nil, protoRpaDesignerTrialError("Designer 试运行失败", err)
 	}
 	resultJSON, err := json.Marshal(result)
 	if err != nil {
@@ -690,6 +684,9 @@ func rpaElementSelectorResultToProto(input *RpaElementSelectorResult) protoipc.R
 		SelectorActionJSON: selectorActionJSON,
 		StabilityScore:     int32(input.StabilityScore),
 		ListDataJSON:       listDataJSON,
+		UserPickToken:      input.UserPickToken,
+		UserPickExpiresAt:  input.UserPickExpiresAt,
+		SafeCandidateIDs:   input.SafeCandidateIDs,
 	}
 }
 

@@ -1,14 +1,15 @@
 package backup
 
 import (
-	"trace-browser/backend/internal/config"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
 	"time"
+	"trace-browser/backend/internal/config"
 )
 
 const (
@@ -17,6 +18,51 @@ const (
 	// ManifestVersion 标识 manifest.json 的结构版本。
 	ManifestVersion = 1
 )
+
+// IsAIPrivatePath reports whether an app-relative or backup-archive path targets data/local-private.
+func IsAIPrivatePath(relativePath string) bool {
+	normalized := strings.ToLower(NormalizePathAliases(relativePath))
+	normalized = strings.TrimPrefix(path.Clean("/"+strings.TrimLeft(normalized, "/")), "/")
+	normalized = strings.TrimPrefix(normalized, "payload/app/")
+	return normalized == "data/local-private" || strings.HasPrefix(normalized, "data/local-private/")
+}
+
+// NormalizePathAliases applies Win32 trailing-space/dot semantics while preserving traversal components.
+func NormalizePathAliases(value string) string {
+	parts := strings.Split(strings.ReplaceAll(strings.TrimSpace(value), "\\", "/"), "/")
+	for index := range parts {
+		withoutSpaces := strings.TrimRight(parts[index], " ")
+		if withoutSpaces == "." || withoutSpaces == ".." {
+			parts[index] = withoutSpaces
+		} else {
+			parts[index] = strings.TrimRight(withoutSpaces, ".")
+		}
+	}
+	return strings.Join(parts, "/")
+}
+
+// IsAIPrivateSourcePath applies the private-path policy to a canonical filesystem source.
+func IsAIPrivateSourcePath(appRoot, sourcePath string) bool {
+	root, err := filepath.Abs(strings.TrimSpace(appRoot))
+	if err != nil {
+		return false
+	}
+	source, err := filepath.Abs(strings.TrimSpace(sourcePath))
+	if err != nil {
+		return false
+	}
+	if resolved, resolveErr := filepath.EvalSymlinks(root); resolveErr == nil {
+		root = resolved
+	}
+	if resolved, resolveErr := filepath.EvalSymlinks(source); resolveErr == nil {
+		source = resolved
+	}
+	relative, err := filepath.Rel(root, source)
+	if err != nil {
+		return false
+	}
+	return IsAIPrivatePath(filepath.ToSlash(relative))
+}
 
 type Category string
 

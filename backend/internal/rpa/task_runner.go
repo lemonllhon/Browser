@@ -118,6 +118,13 @@ func (r *TaskRunner) executeRunInstances(ctx context.Context, task Task, workflo
 	if task.InstanceRunMode != InstanceRunModeParallel || len(run.Instances) == 1 {
 		for index, instance := range run.Instances {
 			outcomes[index] = r.executeRunInstance(ctx, task, workflow, run, instance)
+			if outcomes[index].Status == RunStatusSuccess {
+				continue
+			}
+			for remaining := index + 1; remaining < len(run.Instances); remaining++ {
+				outcomes[remaining] = r.cancelSequentialRunInstance(run.Instances[remaining])
+			}
+			break
 		}
 		return outcomes
 	}
@@ -148,6 +155,24 @@ func (r *TaskRunner) executeRunInstances(ctx context.Context, task Task, workflo
 	close(jobs)
 	wg.Wait()
 	return outcomes
+}
+
+func (r *TaskRunner) cancelSequentialRunInstance(instance RunInstance) instanceRunOutcome {
+	now := time.Now()
+	runError := "sequential predecessor failed"
+	outcome := instanceRunOutcome{
+		RunInstanceID: instance.RunInstanceID,
+		ProfileID:     instance.ProfileID,
+		SortOrder:     instance.SortOrder,
+		Status:        RunStatusCancelled,
+		Error:         runError,
+	}
+	if err := r.dao.CompleteRunInstanceWithResult(instance.RunInstanceID, RunStatusCancelled, now, now, runError, WorkflowExecutionResult{Status: RunStatusCancelled, Error: runError}); err != nil {
+		outcome.Status = RunStatusFailed
+		outcome.Error = fmt.Sprintf("保存实例运行结果失败: %v", err)
+		outcome.StoreError = err
+	}
+	return outcome
 }
 
 func (r *TaskRunner) executeRunInstance(ctx context.Context, task Task, workflow Workflow, run Run, instance RunInstance) instanceRunOutcome {

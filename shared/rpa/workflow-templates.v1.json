@@ -1,0 +1,1456 @@
+{
+  "schemaVersion": 1,
+  "kind": "trace-rpa-workflow-templates",
+  "templates": [
+    {
+      "key": "ecommerce-list-detail",
+      "title": "电商列表到详情采集",
+      "category": "电商采集",
+      "description": "从列表页滚动补充商品对象，循环进入详情页，采集详情字段和 SKU 规格价格后导出。",
+      "tags": [
+        "列表页",
+        "详情页",
+        "SKU",
+        "对象池"
+      ],
+      "kind": "wizard",
+      "schemaVersion": 1,
+      "nodes": [
+        {
+          "ref": "trigger",
+          "type": "trigger",
+          "label": "触发器",
+          "x": 80,
+          "y": 220,
+          "config": {
+            "type": "manual",
+            "interval": 60,
+            "delay": 5,
+            "date": "",
+            "time": "00:00",
+            "url": "",
+            "shortcut": "",
+            "activeInInput": false,
+            "isUrlRegex": false,
+            "days": [],
+            "contextMenuName": "",
+            "contextTypes": [],
+            "parameters": [],
+            "preferParamsInTab": false,
+            "observeElement": {
+              "selector": "",
+              "baseSelector": "",
+              "matchPattern": "",
+              "targetOptions": {
+                "subtree": false,
+                "childList": true,
+                "attributes": false,
+                "attributeFilter": [],
+                "characterData": false
+              },
+              "baseElOptions": {
+                "subtree": false,
+                "childList": true,
+                "attributes": false,
+                "attributeFilter": [],
+                "characterData": false
+              }
+            },
+            "description": "电商列表到详情采集模板入口。请先打开列表页实例，再按节点顺序回填选择器。"
+          }
+        },
+        {
+          "ref": "listTab",
+          "type": "switch-tab",
+          "label": "切换到列表页",
+          "x": 330,
+          "y": 220,
+          "config": {
+            "disableBlock": false,
+            "description": "把匹配规则改成你的列表页 URL；也可以改为“指定 targetId”。",
+            "url": "",
+            "tabIndex": 0,
+            "tabTitle": "",
+            "targetId": "",
+            "matchPattern": "*://s.taobao.com/*",
+            "activeTab": true,
+            "createIfNoMatch": false,
+            "waitTabLoaded": true,
+            "waitTabLoadedTimeout": 30000,
+            "findTabBy": "match-patterns"
+          }
+        },
+        {
+          "ref": "scrollLoop",
+          "type": "repeat-task",
+          "label": "滚动补充次数",
+          "x": 580,
+          "y": 220,
+          "config": {
+            "disableBlock": false,
+            "repeatFor": 5,
+            "loopId": "scrollItems",
+            "description": "真分支进入滚动补充；次数结束后走假分支开始循环详情对象池。"
+          }
+        },
+        {
+          "ref": "scroll",
+          "type": "element-scroll",
+          "label": "页面滚动补充",
+          "x": 830,
+          "y": 90,
+          "config": {
+            "disableBlock": false,
+            "description": "受重复任务控制，每轮滚动一步；后续连接获取内容和采集点击对象池。",
+            "scrollTarget": "page",
+            "scrollStrategy": "controlled",
+            "findBy": "cssSelector",
+            "waitForSelector": false,
+            "waitSelectorTimeout": 5000,
+            "selector": "",
+            "markEl": false,
+            "multiple": false,
+            "scrollY": 900,
+            "scrollX": 0,
+            "incX": false,
+            "incY": false,
+            "smooth": false,
+            "scrollIntoView": false,
+            "continuousScroll": false,
+            "scrollTimeout": 0,
+            "scrollWait": 900,
+            "maxIdleScrolls": 0,
+            "maxScrollSteps": 0
+          }
+        },
+        {
+          "ref": "listContent",
+          "type": "get-text",
+          "label": "采集列表字段",
+          "x": 1080,
+          "y": 90,
+          "config": {
+            "disableBlock": false,
+            "description": "用元素选择器列表拾取回填列表项和字段；滚动节点会在每轮滚动后追加采集。",
+            "captureMode": "text",
+            "findBy": "cssSelector",
+            "waitForSelector": true,
+            "waitSelectorTimeout": 15000,
+            "selector": "[data-item-id], [data-nid], [data-goods-id], .tbpc-col, .tb-pick-content-item, [class*=\"item-card\"], [class*=\"goods-card\"], [class*=\"product-card\"], li[class*=\"item\"], article",
+            "markEl": false,
+            "multiple": false,
+            "regex": "",
+            "prefixText": "",
+            "suffixText": "",
+            "regexExp": [],
+            "dataColumn": "$assignColumns",
+            "saveData": true,
+            "includeTags": false,
+            "addExtraRow": false,
+            "assignVariable": false,
+            "useTextContent": false,
+            "variableName": "",
+            "saveTo": "",
+            "appendMode": "variable",
+            "appendDetailResult": false,
+            "waitForDetailFields": true,
+            "detailFieldWaitTimeoutMs": 8000,
+            "failOnMissingRequired": true,
+            "extraRowValue": "",
+            "extraRowDataColumn": "",
+            "listCapture": {
+              "enabled": true,
+              "listId": "items",
+              "variableName": "items",
+              "outputMode": "table",
+              "itemSelector": "[data-item-id], [data-nid], [data-goods-id], .tbpc-col, .tb-pick-content-item, [class*=\"item-card\"], [class*=\"goods-card\"], [class*=\"product-card\"], li[class*=\"item\"], article",
+              "itemFindBy": "cssSelector",
+              "fields": [
+                {
+                  "name": "商品名",
+                  "dataColumn": "商品名",
+                  "selector": "a[href*=\"item.taobao.com\"], a[href*=\"detail.tmall.com\"]",
+                  "relativeSelector": "a[href*=\"item.taobao.com\"], a[href*=\"detail.tmall.com\"]",
+                  "findBy": "cssSelector",
+                  "source": "text"
+                },
+                {
+                  "name": "列表价格",
+                  "dataColumn": "列表价格",
+                  "selector": "[class*=\"price\"], .price",
+                  "relativeSelector": "[class*=\"price\"], .price",
+                  "findBy": "cssSelector",
+                  "source": "text"
+                },
+                {
+                  "name": "销量",
+                  "dataColumn": "销量",
+                  "selector": "[class*=\"sales\"], [class*=\"deal\"]",
+                  "relativeSelector": "[class*=\"sales\"], [class*=\"deal\"]",
+                  "findBy": "cssSelector",
+                  "source": "text"
+                },
+                {
+                  "name": "详情链接",
+                  "dataColumn": "详情链接",
+                  "selector": "a[href*=\"item.taobao.com\"], a[href*=\"detail.tmall.com\"]",
+                  "relativeSelector": "a[href*=\"item.taobao.com\"], a[href*=\"detail.tmall.com\"]",
+                  "findBy": "cssSelector",
+                  "source": "attribute",
+                  "attributeName": "href",
+                  "elementValue": "href",
+                  "elementValues": [
+                    "href"
+                  ],
+                  "elementMultiple": false
+                }
+              ]
+            },
+            "listCaptures": [],
+            "detailFields": [],
+            "dynamicCapture": {
+              "actionGroups": [],
+              "captureFields": [],
+              "waitAfterActionMs": 500,
+              "waitForChangeSelector": "",
+              "waitForChangeFindBy": "cssSelector",
+              "waitForChangeMode": "text-change",
+              "waitForChangeAttribute": "",
+              "waitForChangeTimeoutMs": 3000,
+              "requireChangeConfirmation": false,
+              "maxCombinations": 200,
+              "appendMode": "variable-and-table"
+            }
+          }
+        },
+        {
+          "ref": "collectTargets",
+          "type": "event-click",
+          "label": "补充详情对象池",
+          "x": 1330,
+          "y": 90,
+          "config": {
+            "disableBlock": false,
+            "description": "采集详情点击目标并追加去重；放在滚动循环内时不要清空对象池。",
+            "clickMode": "collect-targets",
+            "pressDurationMs": 5000,
+            "multiClicks": [],
+            "poolId": "taobaoitems",
+            "findBy": "cssSelector",
+            "waitForSelector": true,
+            "waitSelectorTimeout": 15000,
+            "selector": "",
+            "itemFindBy": "cssSelector",
+            "itemSelector": "[data-item-id], [data-nid], [data-goods-id], .tbpc-col, .tb-pick-content-item, [class*=\"item-card\"], [class*=\"goods-card\"], [class*=\"product-card\"], li[class*=\"item\"], article",
+            "targetFindBy": "cssSelector",
+            "targetSelector": "a[href*=\"item.taobao.com\"], a[href*=\"detail.tmall.com\"]",
+            "recoverTargetsFromContext": true,
+            "emptyTargetStrategy": "continue",
+            "openMode": "new-tab",
+            "waitNewTab": true,
+            "waitNewTabTimeout": 10000,
+            "retryMissingTargetByUrl": true,
+            "failureStrategy": "stop",
+            "maxRetries": 0,
+            "markEl": false,
+            "multiple": false,
+            "maxTargets": 0,
+            "resetPoolOnStart": false
+          }
+        },
+        {
+          "ref": "targetLoop",
+          "type": "event-click",
+          "label": "循环点击详情对象",
+          "x": 830,
+          "y": 360,
+          "config": {
+            "disableBlock": false,
+            "description": "对象池还有下一个时走真分支；全部处理完后走假分支导出。",
+            "clickMode": "loop-targets",
+            "pressDurationMs": 5000,
+            "multiClicks": [],
+            "poolId": "taobaoitems",
+            "findBy": "cssSelector",
+            "waitForSelector": true,
+            "waitSelectorTimeout": 5000,
+            "selector": "",
+            "itemFindBy": "cssSelector",
+            "itemSelector": "",
+            "targetFindBy": "cssSelector",
+            "targetSelector": "a[href]",
+            "recoverTargetsFromContext": true,
+            "emptyTargetStrategy": "continue",
+            "openMode": "new-tab",
+            "waitNewTab": true,
+            "waitNewTabTimeout": 15000,
+            "retryMissingTargetByUrl": true,
+            "failureStrategy": "skip",
+            "maxRetries": 1,
+            "markEl": false,
+            "multiple": false
+          }
+        },
+        {
+          "ref": "detailTab",
+          "type": "switch-tab",
+          "label": "切换到详情页",
+          "x": 1080,
+          "y": 360,
+          "config": {
+            "disableBlock": false,
+            "description": "优先切换到 loop-targets 打开的上次详情标签页。",
+            "url": "",
+            "tabIndex": 0,
+            "tabTitle": "",
+            "targetId": "",
+            "matchPattern": "",
+            "activeTab": true,
+            "createIfNoMatch": false,
+            "waitTabLoaded": true,
+            "waitTabLoadedTimeout": 30000,
+            "findTabBy": "last-detail-target"
+          }
+        },
+        {
+          "ref": "detailFields",
+          "type": "get-text",
+          "label": "采集详情字段",
+          "x": 1330,
+          "y": 360,
+          "config": {
+            "disableBlock": false,
+            "description": "回填详情页店铺名、商品名、基础价格、分类等 selector，结果写入 __lastDetail。",
+            "captureMode": "detail-fields",
+            "findBy": "cssSelector",
+            "waitForSelector": false,
+            "waitSelectorTimeout": 5000,
+            "selector": "",
+            "markEl": false,
+            "multiple": false,
+            "regex": "",
+            "prefixText": "",
+            "suffixText": "",
+            "regexExp": [],
+            "dataColumn": "",
+            "saveData": true,
+            "includeTags": false,
+            "addExtraRow": false,
+            "assignVariable": false,
+            "useTextContent": false,
+            "variableName": "",
+            "saveTo": "lastDetail",
+            "appendMode": "variable",
+            "appendDetailResult": false,
+            "waitForDetailFields": true,
+            "detailFieldWaitTimeoutMs": 15000,
+            "failOnMissingRequired": true,
+            "extraRowValue": "",
+            "extraRowDataColumn": "",
+            "listCapture": {},
+            "listCaptures": [],
+            "detailFields": [
+              {
+                "name": "店铺名",
+                "dataColumn": "店铺名",
+                "selector": ".shop-name, [class*=\"shop\"]",
+                "findBy": "cssSelector",
+                "source": "text",
+                "required": false,
+                "waitForSelector": true,
+                "waitTimeoutMs": 15000
+              },
+              {
+                "name": "详情商品名",
+                "dataColumn": "详情商品名",
+                "selector": "h1, [class*=\"title\"]",
+                "findBy": "cssSelector",
+                "source": "text",
+                "required": false,
+                "waitForSelector": true,
+                "waitTimeoutMs": 15000
+              },
+              {
+                "name": "基础价格",
+                "dataColumn": "基础价格",
+                "selector": "[class*=\"price\"], .price",
+                "findBy": "cssSelector",
+                "source": "text",
+                "required": false,
+                "waitForSelector": true,
+                "waitTimeoutMs": 15000
+              },
+              {
+                "name": "分类",
+                "dataColumn": "分类",
+                "selector": "[class*=\"category\"], [class*=\"crumb\"]",
+                "findBy": "cssSelector",
+                "source": "text",
+                "required": false,
+                "waitForSelector": true,
+                "waitTimeoutMs": 15000
+              }
+            ],
+            "dynamicCapture": {
+              "actionGroups": [],
+              "captureFields": [],
+              "waitAfterActionMs": 500,
+              "waitForChangeSelector": "",
+              "waitForChangeFindBy": "cssSelector",
+              "waitForChangeMode": "text-change",
+              "waitForChangeAttribute": "",
+              "waitForChangeTimeoutMs": 3000,
+              "requireChangeConfirmation": false,
+              "maxCombinations": 200,
+              "appendMode": "variable-and-table"
+            }
+          }
+        },
+        {
+          "ref": "skuCapture",
+          "type": "get-text",
+          "label": "采集规格价格",
+          "x": 1580,
+          "y": 360,
+          "config": {
+            "disableBlock": false,
+            "description": "回填颜色、尺寸、价格、库存 selector；该节点会生成 __lastSkus 和当前详情结果。",
+            "captureMode": "dynamic",
+            "findBy": "cssSelector",
+            "waitForSelector": false,
+            "waitSelectorTimeout": 5000,
+            "selector": "",
+            "markEl": false,
+            "multiple": false,
+            "regex": "",
+            "prefixText": "",
+            "suffixText": "",
+            "regexExp": [],
+            "dataColumn": "",
+            "saveData": true,
+            "includeTags": false,
+            "addExtraRow": false,
+            "assignVariable": false,
+            "useTextContent": false,
+            "variableName": "",
+            "saveTo": "skus",
+            "appendMode": "variable",
+            "appendDetailResult": false,
+            "waitForDetailFields": true,
+            "detailFieldWaitTimeoutMs": 8000,
+            "failOnMissingRequired": true,
+            "extraRowValue": "",
+            "extraRowDataColumn": "",
+            "listCapture": {},
+            "listCaptures": [],
+            "detailFields": [],
+            "dynamicCapture": {
+              "actionGroups": [
+                {
+                  "enabled": true,
+                  "name": "颜色分类",
+                  "key": "颜色分类",
+                  "groupFindBy": "cssSelector",
+                  "groupSelector": "",
+                  "optionFindBy": "cssSelector",
+                  "optionSelector": "[class*=\"sku\"] [title], [class*=\"prop\"] [title]",
+                  "valueAttribute": "title",
+                  "disabledSelector": ".disabled, .disable, .sold-out, .soldout, .no-stock, .out-of-stock, .unavailable, [aria-disabled=\"true\"], [disabled], [data-disabled=\"true\"], [data-unavailable=\"true\"]",
+                  "disabledTextPattern": "售罄|缺货|无货|不可选|sold\\s*out|out\\s*of\\s*stock|unavailable",
+                  "includeHidden": false,
+                  "optional": true
+                },
+                {
+                  "enabled": true,
+                  "name": "尺寸",
+                  "key": "尺寸",
+                  "groupFindBy": "cssSelector",
+                  "groupSelector": "",
+                  "optionFindBy": "cssSelector",
+                  "optionSelector": "[class*=\"sku\"] [title], [class*=\"prop\"] [title]",
+                  "valueAttribute": "title",
+                  "disabledSelector": ".disabled, .disable, .sold-out, .soldout, .no-stock, .out-of-stock, .unavailable, [aria-disabled=\"true\"], [disabled], [data-disabled=\"true\"], [data-unavailable=\"true\"]",
+                  "disabledTextPattern": "售罄|缺货|无货|不可选|sold\\s*out|out\\s*of\\s*stock|unavailable",
+                  "includeHidden": false,
+                  "optional": true
+                }
+              ],
+              "captureFields": [
+                {
+                  "enabled": true,
+                  "name": "价格",
+                  "dataColumn": "价格",
+                  "selector": "[class*=\"price\"], .price",
+                  "fallbackSelector": "[class*=\"Price\"], [class*=\"price\"], .price, [data-price]",
+                  "findBy": "cssSelector",
+                  "source": "text",
+                  "required": true
+                },
+                {
+                  "enabled": true,
+                  "name": "库存",
+                  "dataColumn": "库存",
+                  "selector": "[class*=\"stock\"], [class*=\"quantity\"]",
+                  "findBy": "cssSelector",
+                  "source": "text",
+                  "required": false
+                }
+              ],
+              "waitAfterActionMs": 600,
+              "waitForChangeSelector": "[class*=\"price\"], .price",
+              "waitForChangeFindBy": "cssSelector",
+              "waitForChangeMode": "text-change",
+              "waitForChangeAttribute": "",
+              "waitForChangeTimeoutMs": 3000,
+              "requireChangeConfirmation": true,
+              "maxCombinations": 200,
+              "appendMode": "variable"
+            }
+          }
+        },
+        {
+          "ref": "mergeDetail",
+          "type": "insert-data",
+          "label": "合并详情结果",
+          "x": 1830,
+          "y": 360,
+          "config": {
+            "disableBlock": false,
+            "description": "替换 get-text dynamic 自动追加的最后一条详情结果，统一合并点击对象、详情字段和 SKU。",
+            "dataList": [],
+            "appendDetailResult": true,
+            "detailMerge": {
+              "enabled": true,
+              "mode": "replace-last",
+              "rowRole": "details",
+              "includeLastDetail": true,
+              "includeInsertedRow": false,
+              "includeLastSkus": true,
+              "skusVariable": "__lastSkus",
+              "details": [],
+              "topLevel": []
+            },
+            "dataSource": "table",
+            "value": ""
+          }
+        },
+        {
+          "ref": "closeDetail",
+          "type": "close-tab",
+          "label": "关闭详情回列表",
+          "x": 2080,
+          "y": 360,
+          "config": {
+            "disableBlock": false,
+            "url": "",
+            "description": "关闭上次详情页，并激活来源列表页，然后回到对象池循环。",
+            "activeTab": false,
+            "closeType": "tab",
+            "closeTarget": "last-detail-target",
+            "activateAfterClose": "source-target",
+            "allWindows": false
+          }
+        },
+        {
+          "ref": "exportData",
+          "type": "export-data",
+          "label": "导出商品详情结果",
+          "x": 1080,
+          "y": 610,
+          "config": {
+            "disableBlock": false,
+            "name": "taobao-detail-results",
+            "exportDir": "",
+            "refKey": "",
+            "type": "json",
+            "description": "导出 __detailResults。JSON 保留父子结构；CSV 会按 SKU 展开；纯文本可使用模板。",
+            "variableName": "",
+            "csvDelimiter": ",",
+            "addBOMHeader": true,
+            "onConflict": "uniquify",
+            "dataToExport": "detail-results",
+            "fieldMappings": [
+              {
+                "source": "店铺名",
+                "target": "店铺名",
+                "enabled": true
+              },
+              {
+                "source": "详情商品名",
+                "target": "商品名",
+                "enabled": true
+              },
+              {
+                "source": "分类",
+                "target": "分类",
+                "enabled": true
+              },
+              {
+                "source": "颜色分类",
+                "target": "颜色分类",
+                "enabled": true
+              },
+              {
+                "source": "尺寸",
+                "target": "尺寸",
+                "enabled": true
+              },
+              {
+                "source": "价格",
+                "target": "价格",
+                "enabled": true
+              },
+              {
+                "source": "库存",
+                "target": "库存",
+                "enabled": true
+              }
+            ],
+            "fieldOrder": [
+              "店铺名",
+              "商品名",
+              "分类",
+              "颜色分类",
+              "尺寸",
+              "价格",
+              "库存",
+              "detailUrl",
+              "itemId"
+            ],
+            "textTemplate": "店铺：{{店铺名}}\\n商品：{{商品名}}\\n分类：{{分类}}\\n规格：{{颜色分类}} / {{尺寸}}\\n价格：{{价格}}\\n库存：{{库存}}\\n链接：{{detailUrl}}",
+            "rowSeparator": "\\n---\\n",
+            "previewRows": 10,
+            "previewOnly": false
+          }
+        }
+      ],
+      "edges": [
+        {
+          "sourceRef": "trigger",
+          "targetRef": "listTab",
+          "label": "",
+          "edgeType": "normal",
+          "pathStrategy": "bezier",
+          "condition": "",
+          "description": ""
+        },
+        {
+          "sourceRef": "listTab",
+          "targetRef": "scrollLoop",
+          "label": "",
+          "edgeType": "normal",
+          "pathStrategy": "bezier",
+          "condition": "",
+          "description": ""
+        },
+        {
+          "sourceRef": "scrollLoop",
+          "targetRef": "scroll",
+          "label": "真：继续滚动",
+          "edgeType": "condition-true",
+          "pathStrategy": "bezier",
+          "condition": "",
+          "description": ""
+        },
+        {
+          "sourceRef": "scroll",
+          "targetRef": "listContent",
+          "label": "",
+          "edgeType": "normal",
+          "pathStrategy": "bezier",
+          "condition": "",
+          "description": ""
+        },
+        {
+          "sourceRef": "listContent",
+          "targetRef": "collectTargets",
+          "label": "",
+          "edgeType": "normal",
+          "pathStrategy": "bezier",
+          "condition": "",
+          "description": ""
+        },
+        {
+          "sourceRef": "collectTargets",
+          "targetRef": "scrollLoop",
+          "label": "",
+          "edgeType": "normal",
+          "pathStrategy": "bezier",
+          "condition": "",
+          "description": ""
+        },
+        {
+          "sourceRef": "scrollLoop",
+          "targetRef": "targetLoop",
+          "label": "假：滚动结束",
+          "edgeType": "condition-false",
+          "pathStrategy": "bezier",
+          "condition": "",
+          "description": ""
+        },
+        {
+          "sourceRef": "targetLoop",
+          "targetRef": "detailTab",
+          "label": "真：处理详情",
+          "edgeType": "condition-true",
+          "pathStrategy": "bezier",
+          "condition": "",
+          "description": ""
+        },
+        {
+          "sourceRef": "detailTab",
+          "targetRef": "detailFields",
+          "label": "",
+          "edgeType": "normal",
+          "pathStrategy": "bezier",
+          "condition": "",
+          "description": ""
+        },
+        {
+          "sourceRef": "detailFields",
+          "targetRef": "skuCapture",
+          "label": "",
+          "edgeType": "normal",
+          "pathStrategy": "bezier",
+          "condition": "",
+          "description": ""
+        },
+        {
+          "sourceRef": "skuCapture",
+          "targetRef": "mergeDetail",
+          "label": "",
+          "edgeType": "normal",
+          "pathStrategy": "bezier",
+          "condition": "",
+          "description": ""
+        },
+        {
+          "sourceRef": "mergeDetail",
+          "targetRef": "closeDetail",
+          "label": "",
+          "edgeType": "normal",
+          "pathStrategy": "bezier",
+          "condition": "",
+          "description": ""
+        },
+        {
+          "sourceRef": "closeDetail",
+          "targetRef": "targetLoop",
+          "label": "",
+          "edgeType": "normal",
+          "pathStrategy": "bezier",
+          "condition": "",
+          "description": ""
+        },
+        {
+          "sourceRef": "targetLoop",
+          "targetRef": "exportData",
+          "label": "假：对象池完成",
+          "edgeType": "condition-false",
+          "pathStrategy": "bezier",
+          "condition": "",
+          "description": ""
+        }
+      ],
+      "variables": {
+        "__dataColumns": "[\"商品名\",\"列表价格\",\"销量\",\"详情链接\",\"店铺名\",\"详情商品名\",\"基础价格\",\"分类\",\"颜色分类\",\"尺寸\",\"价格\",\"库存\"]"
+      },
+      "settings": {
+        "template": "ecommerce-list-detail",
+        "templateVersion": "1",
+        "templateName": "电商列表到详情采集"
+      }
+    },
+    {
+      "key": "generic-list-capture",
+      "title": "通用列表采集",
+      "category": "通用采集",
+      "description": "适合新闻、表格、商品列表等懒加载页面，滚动后采集标题、链接和摘要并导出表格。",
+      "tags": [
+        "列表拾取",
+        "滚动",
+        "CSV"
+      ],
+      "kind": "definition",
+      "schemaVersion": 1,
+      "nodes": [
+        {
+          "ref": "trigger",
+          "type": "trigger",
+          "label": "触发器",
+          "x": 100,
+          "y": 180,
+          "config": {
+            "type": "manual",
+            "interval": 60,
+            "delay": 5,
+            "date": "",
+            "time": "00:00",
+            "url": "",
+            "shortcut": "",
+            "activeInInput": false,
+            "isUrlRegex": false,
+            "days": [],
+            "contextMenuName": "",
+            "contextTypes": [],
+            "parameters": [],
+            "preferParamsInTab": false,
+            "observeElement": {
+              "selector": "",
+              "baseSelector": "",
+              "matchPattern": "",
+              "targetOptions": {
+                "subtree": false,
+                "childList": true,
+                "attributes": false,
+                "attributeFilter": [],
+                "characterData": false
+              },
+              "baseElOptions": {
+                "subtree": false,
+                "childList": true,
+                "attributes": false,
+                "attributeFilter": [],
+                "characterData": false
+              }
+            },
+            "description": "通用列表采集模板入口。先用元素选择器回填列表项、标题、链接等字段。"
+          }
+        },
+        {
+          "ref": "scroll",
+          "type": "element-scroll",
+          "label": "页面持续滚动",
+          "x": 360,
+          "y": 180,
+          "config": {
+            "disableBlock": false,
+            "description": "用于懒加载列表页；如果不需要滚动，可禁用或改成 single。",
+            "scrollTarget": "page",
+            "scrollStrategy": "continuous",
+            "findBy": "cssSelector",
+            "waitForSelector": false,
+            "waitSelectorTimeout": 5000,
+            "selector": "",
+            "markEl": false,
+            "multiple": false,
+            "scrollY": 900,
+            "scrollX": 0,
+            "incX": false,
+            "incY": false,
+            "smooth": false,
+            "scrollIntoView": false,
+            "continuousScroll": false,
+            "scrollTimeout": 0,
+            "scrollWait": 800,
+            "maxIdleScrolls": 3,
+            "maxScrollSteps": 30
+          }
+        },
+        {
+          "ref": "listContent",
+          "type": "get-text",
+          "label": "采集列表内容",
+          "x": 620,
+          "y": 180,
+          "config": {
+            "disableBlock": false,
+            "description": "滚动结束后批量采集列表字段；可以用元素选择器列表拾取覆盖默认 selector。",
+            "captureMode": "text",
+            "findBy": "cssSelector",
+            "waitForSelector": true,
+            "waitSelectorTimeout": 15000,
+            "selector": ".rpa-list-item, .list-item, li, [class*=\"item\"]",
+            "markEl": false,
+            "multiple": false,
+            "regex": "",
+            "prefixText": "",
+            "suffixText": "",
+            "regexExp": [],
+            "dataColumn": "$assignColumns",
+            "saveData": true,
+            "includeTags": false,
+            "addExtraRow": false,
+            "assignVariable": false,
+            "useTextContent": false,
+            "variableName": "",
+            "saveTo": "",
+            "appendMode": "variable",
+            "appendDetailResult": false,
+            "waitForDetailFields": true,
+            "detailFieldWaitTimeoutMs": 8000,
+            "failOnMissingRequired": true,
+            "extraRowValue": "",
+            "extraRowDataColumn": "",
+            "listCapture": {
+              "enabled": true,
+              "listId": "items",
+              "variableName": "items",
+              "outputMode": "table",
+              "itemSelector": ".rpa-list-item, .list-item, li, [class*=\"item\"]",
+              "itemFindBy": "cssSelector",
+              "fields": [
+                {
+                  "name": "标题",
+                  "dataColumn": "标题",
+                  "selector": "a, h2, h3, [class*=\"title\"]",
+                  "relativeSelector": "a, h2, h3, [class*=\"title\"]",
+                  "findBy": "cssSelector",
+                  "source": "text"
+                },
+                {
+                  "name": "链接",
+                  "dataColumn": "链接",
+                  "selector": "a[href]",
+                  "relativeSelector": "a[href]",
+                  "findBy": "cssSelector",
+                  "source": "attribute",
+                  "attributeName": "href",
+                  "elementValue": "href",
+                  "elementValues": [
+                    "href"
+                  ],
+                  "elementMultiple": false
+                },
+                {
+                  "name": "摘要",
+                  "dataColumn": "摘要",
+                  "selector": "p, [class*=\"desc\"], [class*=\"summary\"]",
+                  "relativeSelector": "p, [class*=\"desc\"], [class*=\"summary\"]",
+                  "findBy": "cssSelector",
+                  "source": "text"
+                }
+              ]
+            },
+            "listCaptures": [],
+            "detailFields": [],
+            "dynamicCapture": {
+              "actionGroups": [],
+              "captureFields": [],
+              "waitAfterActionMs": 500,
+              "waitForChangeSelector": "",
+              "waitForChangeFindBy": "cssSelector",
+              "waitForChangeMode": "text-change",
+              "waitForChangeAttribute": "",
+              "waitForChangeTimeoutMs": 3000,
+              "requireChangeConfirmation": false,
+              "maxCombinations": 200,
+              "appendMode": "variable-and-table"
+            }
+          }
+        },
+        {
+          "ref": "exportData",
+          "type": "export-data",
+          "label": "导出列表数据",
+          "x": 880,
+          "y": 180,
+          "config": {
+            "disableBlock": false,
+            "name": "generic-list-capture",
+            "exportDir": "",
+            "refKey": "",
+            "type": "csv",
+            "description": "导出运行表格 __table；字段顺序可在节点配置里调整。",
+            "variableName": "",
+            "csvDelimiter": ",",
+            "addBOMHeader": true,
+            "onConflict": "uniquify",
+            "dataToExport": "data-columns",
+            "fieldMappings": {},
+            "fieldOrder": [
+              "标题",
+              "链接",
+              "摘要"
+            ],
+            "textTemplate": "",
+            "rowSeparator": "\\n",
+            "previewRows": 20,
+            "previewOnly": false
+          }
+        }
+      ],
+      "edges": [
+        {
+          "sourceRef": "trigger",
+          "targetRef": "scroll",
+          "label": "",
+          "edgeType": "normal",
+          "pathStrategy": "bezier",
+          "condition": "",
+          "description": ""
+        },
+        {
+          "sourceRef": "scroll",
+          "targetRef": "listContent",
+          "label": "",
+          "edgeType": "normal",
+          "pathStrategy": "bezier",
+          "condition": "",
+          "description": ""
+        },
+        {
+          "sourceRef": "listContent",
+          "targetRef": "exportData",
+          "label": "",
+          "edgeType": "normal",
+          "pathStrategy": "bezier",
+          "condition": "",
+          "description": ""
+        }
+      ],
+      "variables": {
+        "__dataColumns": "[\"标题\",\"链接\",\"摘要\"]"
+      },
+      "settings": {
+        "template": "generic-list-capture",
+        "templateVersion": "1",
+        "templateName": "通用列表采集"
+      }
+    },
+    {
+      "key": "sku-price-capture",
+      "title": "SKU 规格价格采集",
+      "category": "电商采集",
+      "description": "适合已经打开的详情页，点击颜色/尺寸组合，采集价格库存并生成父子详情结果。",
+      "tags": [
+        "详情页",
+        "规格联动",
+        "价格"
+      ],
+      "kind": "definition",
+      "schemaVersion": 1,
+      "nodes": [
+        {
+          "ref": "trigger",
+          "type": "trigger",
+          "label": "触发器",
+          "x": 100,
+          "y": 220,
+          "config": {
+            "type": "manual",
+            "interval": 60,
+            "delay": 5,
+            "date": "",
+            "time": "00:00",
+            "url": "",
+            "shortcut": "",
+            "activeInInput": false,
+            "isUrlRegex": false,
+            "days": [],
+            "contextMenuName": "",
+            "contextTypes": [],
+            "parameters": [],
+            "preferParamsInTab": false,
+            "observeElement": {
+              "selector": "",
+              "baseSelector": "",
+              "matchPattern": "",
+              "targetOptions": {
+                "subtree": false,
+                "childList": true,
+                "attributes": false,
+                "attributeFilter": [],
+                "characterData": false
+              },
+              "baseElOptions": {
+                "subtree": false,
+                "childList": true,
+                "attributes": false,
+                "attributeFilter": [],
+                "characterData": false
+              }
+            },
+            "description": "详情页 SKU 规格价格采集模板入口。请先让实例停在商品详情页。"
+          }
+        },
+        {
+          "ref": "detailFields",
+          "type": "get-text",
+          "label": "采集详情基础字段",
+          "x": 360,
+          "y": 220,
+          "config": {
+            "disableBlock": false,
+            "description": "用元素选择器回填店铺、标题、基础价格等详情字段。",
+            "captureMode": "detail-fields",
+            "findBy": "cssSelector",
+            "waitForSelector": false,
+            "waitSelectorTimeout": 5000,
+            "selector": "",
+            "markEl": false,
+            "multiple": false,
+            "regex": "",
+            "prefixText": "",
+            "suffixText": "",
+            "regexExp": [],
+            "dataColumn": "",
+            "saveData": true,
+            "includeTags": false,
+            "addExtraRow": false,
+            "assignVariable": false,
+            "useTextContent": false,
+            "variableName": "",
+            "saveTo": "",
+            "appendMode": "variable",
+            "appendDetailResult": false,
+            "waitForDetailFields": true,
+            "detailFieldWaitTimeoutMs": 15000,
+            "failOnMissingRequired": true,
+            "extraRowValue": "",
+            "extraRowDataColumn": "",
+            "listCapture": {},
+            "listCaptures": [],
+            "detailFields": [
+              {
+                "name": "店铺名",
+                "selector": ".shop-name, [class*=\"shop\"]",
+                "findBy": "cssSelector",
+                "valueType": "text",
+                "required": false,
+                "waitForSelector": true,
+                "waitTimeoutMs": 15000
+              },
+              {
+                "name": "商品名",
+                "selector": "h1, [class*=\"title\"]",
+                "findBy": "cssSelector",
+                "valueType": "text",
+                "required": true,
+                "waitForSelector": true,
+                "waitTimeoutMs": 15000
+              },
+              {
+                "name": "基础价格",
+                "selector": "[class*=\"price\"], .price",
+                "findBy": "cssSelector",
+                "valueType": "text",
+                "required": false,
+                "waitForSelector": true,
+                "waitTimeoutMs": 15000
+              },
+              {
+                "name": "详情页URL",
+                "selector": "html",
+                "findBy": "cssSelector",
+                "valueType": "attribute",
+                "attributeName": "cssSelector",
+                "required": false,
+                "waitForSelector": true,
+                "waitTimeoutMs": 15000
+              }
+            ],
+            "dynamicCapture": {
+              "actionGroups": [],
+              "captureFields": [],
+              "waitAfterActionMs": 500,
+              "waitForChangeSelector": "",
+              "waitForChangeFindBy": "cssSelector",
+              "waitForChangeMode": "text-change",
+              "waitForChangeAttribute": "",
+              "waitForChangeTimeoutMs": 3000,
+              "requireChangeConfirmation": false,
+              "maxCombinations": 200,
+              "appendMode": "variable-and-table"
+            }
+          }
+        },
+        {
+          "ref": "skuCapture",
+          "type": "get-text",
+          "label": "采集规格价格",
+          "x": 620,
+          "y": 220,
+          "config": {
+            "disableBlock": false,
+            "description": "点击颜色/尺寸组合并采集价格库存；不可选组合会被标记 disabled。",
+            "captureMode": "dynamic",
+            "findBy": "cssSelector",
+            "waitForSelector": false,
+            "waitSelectorTimeout": 5000,
+            "selector": "",
+            "markEl": false,
+            "multiple": false,
+            "regex": "",
+            "prefixText": "",
+            "suffixText": "",
+            "regexExp": [],
+            "dataColumn": "",
+            "saveData": true,
+            "includeTags": false,
+            "addExtraRow": false,
+            "assignVariable": false,
+            "useTextContent": false,
+            "variableName": "",
+            "saveTo": "",
+            "appendMode": "variable",
+            "appendDetailResult": false,
+            "waitForDetailFields": true,
+            "detailFieldWaitTimeoutMs": 8000,
+            "failOnMissingRequired": true,
+            "extraRowValue": "",
+            "extraRowDataColumn": "",
+            "listCapture": {},
+            "listCaptures": [],
+            "detailFields": [],
+            "dynamicCapture": {
+              "actionGroups": [
+                {
+                  "id": "color",
+                  "name": "颜色分类",
+                  "findBy": "cssSelector",
+                  "selector": "[class*=\"sku\"] [title], [class*=\"prop\"] [title]",
+                  "valueSource": "attribute",
+                  "valueAttribute": "title",
+                  "disabledSelector": ".disabled, .disable, .sold-out, .soldout, .no-stock, .out-of-stock, .unavailable, [aria-disabled=\"true\"], [disabled], [data-disabled=\"true\"], [data-unavailable=\"true\"]",
+                  "disabledTextPattern": "售罄|缺货|无货|不可选|sold\\s*out|out\\s*of\\s*stock|unavailable"
+                },
+                {
+                  "id": "size",
+                  "name": "尺寸",
+                  "findBy": "cssSelector",
+                  "selector": "[class*=\"sku\"] [title], [class*=\"prop\"] [title]",
+                  "valueSource": "attribute",
+                  "valueAttribute": "title",
+                  "disabledSelector": ".disabled, .disable, .sold-out, .soldout, .no-stock, .out-of-stock, .unavailable, [aria-disabled=\"true\"], [disabled], [data-disabled=\"true\"], [data-unavailable=\"true\"]",
+                  "disabledTextPattern": "售罄|缺货|无货|不可选|sold\\s*out|out\\s*of\\s*stock|unavailable"
+                }
+              ],
+              "captureFields": [
+                {
+                  "name": "价格",
+                  "selector": "[class*=\"price\"], .price",
+                  "fallbackSelector": "[class*=\"Price\"], [data-price]",
+                  "findBy": "cssSelector",
+                  "valueType": "text",
+                  "required": true
+                },
+                {
+                  "name": "库存",
+                  "selector": "[class*=\"stock\"], [class*=\"quantity\"]",
+                  "findBy": "cssSelector",
+                  "valueType": "text",
+                  "required": false
+                }
+              ],
+              "waitAfterActionMs": 600,
+              "waitForChangeSelector": "[class*=\"price\"], .price",
+              "waitForChangeFindBy": "cssSelector",
+              "waitForChangeMode": "text-change",
+              "waitForChangeTimeoutMs": 3000,
+              "requireChangeConfirmation": true,
+              "maxCombinations": 200,
+              "appendMode": "variable"
+            }
+          }
+        },
+        {
+          "ref": "mergeDetail",
+          "type": "insert-data",
+          "label": "合并 SKU 详情结果",
+          "x": 880,
+          "y": 220,
+          "config": {
+            "disableBlock": false,
+            "description": "把基础详情字段和 __lastSkus 合并成 __detailResults。",
+            "dataList": [],
+            "appendDetailResult": true,
+            "detailMerge": {
+              "enabled": true,
+              "mode": "replace-last",
+              "rowRole": "details",
+              "includeLastDetail": true,
+              "includeInsertedRow": false,
+              "includeLastSkus": true,
+              "skusVariable": "__lastSkus",
+              "details": [],
+              "topLevel": []
+            },
+            "dataSource": "table",
+            "value": ""
+          }
+        },
+        {
+          "ref": "exportData",
+          "type": "export-data",
+          "label": "导出 SKU 结果",
+          "x": 1140,
+          "y": 220,
+          "config": {
+            "disableBlock": false,
+            "name": "sku-price-results",
+            "exportDir": "",
+            "refKey": "",
+            "type": "csv",
+            "description": "CSV 会按 SKU 展开；JSON 会保留 skus 子数组。",
+            "variableName": "",
+            "csvDelimiter": ",",
+            "addBOMHeader": true,
+            "onConflict": "uniquify",
+            "dataToExport": "detail-results",
+            "fieldMappings": {},
+            "fieldOrder": [
+              "店铺名",
+              "商品名",
+              "颜色分类",
+              "尺寸",
+              "价格",
+              "库存"
+            ],
+            "textTemplate": "商品：{{商品名}}\\n规格：{{颜色分类}} / {{尺寸}}\\n价格：{{价格}}\\n库存：{{库存}}",
+            "rowSeparator": "\\n---\\n",
+            "previewRows": 20,
+            "previewOnly": false
+          }
+        }
+      ],
+      "edges": [
+        {
+          "sourceRef": "trigger",
+          "targetRef": "detailFields",
+          "label": "",
+          "edgeType": "normal",
+          "pathStrategy": "bezier",
+          "condition": "",
+          "description": ""
+        },
+        {
+          "sourceRef": "detailFields",
+          "targetRef": "skuCapture",
+          "label": "",
+          "edgeType": "normal",
+          "pathStrategy": "bezier",
+          "condition": "",
+          "description": ""
+        },
+        {
+          "sourceRef": "skuCapture",
+          "targetRef": "mergeDetail",
+          "label": "",
+          "edgeType": "normal",
+          "pathStrategy": "bezier",
+          "condition": "",
+          "description": ""
+        },
+        {
+          "sourceRef": "mergeDetail",
+          "targetRef": "exportData",
+          "label": "",
+          "edgeType": "normal",
+          "pathStrategy": "bezier",
+          "condition": "",
+          "description": ""
+        }
+      ],
+      "variables": {
+        "__dataColumns": "[\"店铺名\",\"商品名\",\"基础价格\",\"颜色分类\",\"尺寸\",\"价格\",\"库存\"]"
+      },
+      "settings": {
+        "template": "sku-price-capture",
+        "templateVersion": "1",
+        "templateName": "SKU 规格价格采集"
+      }
+    },
+    {
+      "key": "table-export",
+      "title": "表格导出",
+      "category": "数据导出",
+      "description": "为已有采集流程快速添加导出节点，支持 JSON、CSV、纯文本、字段映射和预览。",
+      "tags": [
+        "导出",
+        "字段映射",
+        "预览"
+      ],
+      "kind": "definition",
+      "schemaVersion": 1,
+      "nodes": [
+        {
+          "ref": "trigger",
+          "type": "trigger",
+          "label": "触发器",
+          "x": 100,
+          "y": 180,
+          "config": {
+            "type": "manual",
+            "interval": 60,
+            "delay": 5,
+            "date": "",
+            "time": "00:00",
+            "url": "",
+            "shortcut": "",
+            "activeInInput": false,
+            "isUrlRegex": false,
+            "days": [],
+            "contextMenuName": "",
+            "contextTypes": [],
+            "parameters": [],
+            "preferParamsInTab": false,
+            "observeElement": {
+              "selector": "",
+              "baseSelector": "",
+              "matchPattern": "",
+              "targetOptions": {
+                "subtree": false,
+                "childList": true,
+                "attributes": false,
+                "attributeFilter": [],
+                "characterData": false
+              },
+              "baseElOptions": {
+                "subtree": false,
+                "childList": true,
+                "attributes": false,
+                "attributeFilter": [],
+                "characterData": false
+              }
+            },
+            "description": "表格导出模板入口。适合接在已有采集流程后快速配置导出。"
+          }
+        },
+        {
+          "ref": "exportData",
+          "type": "export-data",
+          "label": "导出运行表格",
+          "x": 360,
+          "y": 180,
+          "config": {
+            "disableBlock": false,
+            "name": "trace-table-export",
+            "exportDir": "",
+            "refKey": "",
+            "type": "csv",
+            "description": "导出当前工作流运行表格 __table；可切换 JSON/CSV/纯文本并配置字段映射。",
+            "variableName": "",
+            "csvDelimiter": ",",
+            "addBOMHeader": true,
+            "onConflict": "uniquify",
+            "dataToExport": "data-columns",
+            "fieldMappings": [],
+            "fieldOrder": [],
+            "textTemplate": "",
+            "rowSeparator": "\\n",
+            "previewRows": 20,
+            "previewOnly": false
+          }
+        }
+      ],
+      "edges": [
+        {
+          "sourceRef": "trigger",
+          "targetRef": "exportData",
+          "label": "",
+          "edgeType": "normal",
+          "pathStrategy": "bezier",
+          "condition": "",
+          "description": ""
+        }
+      ],
+      "variables": {},
+      "settings": {
+        "template": "table-export",
+        "templateVersion": "1",
+        "templateName": "表格导出"
+      }
+    }
+  ]
+}

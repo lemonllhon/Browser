@@ -23,7 +23,8 @@
     /* Path Alias */
     "baseUrl": ".",
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "@rpa-contracts/*": ["../shared/rpa/*"]
     }
   },
   "include": ["src"],

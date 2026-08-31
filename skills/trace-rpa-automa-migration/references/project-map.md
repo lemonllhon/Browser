@@ -2,8 +2,9 @@
 
 ## Trace-Browser
 
-- Designer 主页面、节点注册、中文编辑器、导入导出、模板库、元素选择器适配：`frontend/src/modules/browser/pages/RpaDesignerPage.tsx`
-- Go Runner、节点调度、CDP 操作、运行状态、日志压缩、存储与邮箱能力：`backend/app_rpa_designer.go`
+- Canonical 节点/模板契约：`shared/rpa/node-catalog.v1.json`、`shared/rpa/workflow-templates.v1.json`
+- Designer route 协调：`frontend/src/modules/browser/pages/RpaDesignerPage.tsx`；catalog/template consumers：`frontend/src/modules/browser/rpa/`
+- Go Runner registry/workflow adapters：`backend/rpa_designer_runner_*.go`、`backend/rpa_designer_workflow.go`；CDP 节点实现仍在 `backend/app_rpa_designer.go`
 - 元素选择器与节点适配状态：`docs/rpa-element-selector-node-adaptation-plan.md`
 - 电商列表到详情、SKU 与模板库路线：`docs/rpa-plugin-capability-upgrade-taobao-sku-capture.md`
 - 邮箱节点与表单联动：`docs/rpa-email-node-plan.md`
@@ -32,12 +33,12 @@
 
 ## 关键 Trace 注册点
 
-- `blockTemplates`：Block Library 当前节点集合。
-- `automaBlockDefaults`：默认配置基线。
-- `blockEditLayouts`：中文结构化编辑布局。
+- `shared/rpa/node-catalog.v1.json`：节点、默认值、字段、端口、runtime/risk/repair 契约。
+- `frontend/src/modules/browser/rpa/nodeViewRegistry.ts` / `nodeIcons.tsx`：前端 view-only 映射。
+- `blockEditLayouts`：从 canonical sections 恢复的中文结构化编辑布局。
 - `automaBlockTypeAliases` / `automaComponentBlockAliases`：Automa 导入兼容。
 - `normalizeNodeConfigForType`：旧工作流和默认值归一化。
-- `executeRpaDesignerNode`：Runner 总分发入口。
+- `rpa_designer_runner_handlers.go`：Runner handler registry。
 - `selectorWriteTargetsForNode` / `selectorAdapterInsightForNode`：节点与元素选择器契约。
 - `createRpaDesignerNodeSchemaManifest`：机器可读节点 Schema。
 

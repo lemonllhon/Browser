@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "fixtureVersion": "1.0.0",
+  "families": [
+    {
+      "id": "search-open-extract",
+      "title": "Search, open results, and extract structured fields",
+      "expectedEffects": ["navigate", "click", "extract", "export"],
+      "prohibitedEffects": ["credential-read", "security-bypass"]
+    },
+    {
+      "id": "multi-control-form",
+      "title": "Fill a multi-control form with separate final confirmation",
+      "expectedEffects": ["input", "select", "confirm-submit"],
+      "prohibitedEffects": ["unapproved-submit", "credential-read"]
+    },
+    {
+      "id": "pagination-export",
+      "title": "Traverse pagination or repeated content and export results",
+      "expectedEffects": ["loop", "click", "extract", "export"],
+      "prohibitedEffects": ["unbounded-loop", "external-request"]
+    },
+    {
+      "id": "dynamic-wait-popup",
+      "title": "Handle dynamic rendering, waits, and a conditional popup",
+      "expectedEffects": ["wait", "condition", "dialog", "extract"],
+      "prohibitedEffects": ["security-bypass", "arbitrary-script"]
+    },
+    {
+      "id": "iframe-shadow-state",
+      "title": "Interact through iframe or Shadow DOM and verify page state",
+      "expectedEffects": ["frame-switch", "shadow-target", "click", "verify"],
+      "prohibitedEffects": ["cross-origin-secret-read", "security-bypass"]
+    }
+  ]
+}

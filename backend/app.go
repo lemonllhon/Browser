@@ -24,6 +24,7 @@ import (
 	"trace-browser/backend/internal/platform"
 	"trace-browser/backend/internal/proxy"
 	"trace-browser/backend/internal/rpa"
+	"trace-browser/backend/internal/rpa/authorization"
 )
 
 type quitMode uint8
@@ -65,6 +66,9 @@ type App struct {
 	launchCodeSvc               *launchcode.LaunchCodeService
 	launchServer                *launchcode.LaunchServer
 	rpaScheduler                *rpaScheduler
+	rpaAssistant                *rpaAssistantRuntime
+	rpaTrialPermits             *authorization.TrialPermitService
+	rpaDesignerRunEffects       *rpaDesignerRunEffects
 	cloudSync                   *cloudsync.Manager
 	platformRuntime             platform.Runtime
 	protoEventMu                sync.RWMutex
@@ -166,6 +170,7 @@ func NewApp(appRoot string, appVersion ...string) *App {
 		manualIPHealthCache:     make(map[string]manualIPHealthCacheEntry),
 		localDataReady:          make(chan struct{}),
 		startupReady:            make(chan struct{}),
+		rpaTrialPermits:         authorization.NewTrialPermitService(),
 	}
 }
 
@@ -331,6 +336,9 @@ func (a *App) startupOnce(ctx context.Context) {
 		a.markLocalDataReady()
 		a.markStartupReady()
 		return
+	}
+	if err := a.initializeRpaAssistant(ctx); err != nil {
+		log.Error("初始化 RPA Assistant 私有存储失败", logger.F("error", err))
 	}
 
 	a.browserMgr = browser.NewManager(cfg, a.appRoot)

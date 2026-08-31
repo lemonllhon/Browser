@@ -171,12 +171,14 @@ func (s *BinaryServer) handleWebSocket(ctx context.Context) http.HandlerFunc {
 			}
 
 			requestPayload := append([]byte(nil), payload...)
+			ZeroBytes(payload)
 			go s.dispatchAndWrite(ctx, client, requestPayload)
 		}
 	}
 }
 
 func (s *BinaryServer) dispatchAndWrite(ctx context.Context, client *binaryClient, payload []byte) {
+	defer ZeroBytes(payload)
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			log.Printf("Proto IPC binary dispatch panic: %v\n%s", recovered, debug.Stack())

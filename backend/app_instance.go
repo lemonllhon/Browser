@@ -672,6 +672,7 @@ func (a *App) browserInstanceStopWithProfileLock(profileId string) (*BrowserProf
 		a.browserMgr.Mutex.Unlock()
 
 		if wasRunning {
+			a.revokeRpaAssistantGroundingProfile(profileId)
 			a.handleWindowSyncProfileStopped(profileId, "stopped")
 			a.scheduleAutoSyncSharedExtensionDataAfterProfileStopped(profileId)
 			a.emitEvent("browser:instance:stopped", profileId)
@@ -719,6 +720,7 @@ func (a *App) browserInstanceStopWithProfileLock(profileId string) (*BrowserProf
 	a.browserMgr.Mutex.Unlock()
 
 	if wasRunning {
+		a.revokeRpaAssistantGroundingProfile(profileId)
 		a.handleWindowSyncProfileStopped(profileId, "stopped")
 		a.scheduleAutoSyncSharedExtensionDataAfterProfileStopped(profileId)
 		a.emitEvent("browser:instance:stopped", profileId)

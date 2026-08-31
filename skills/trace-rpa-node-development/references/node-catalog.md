@@ -1,5 +1,7 @@
 # 当前节点目录
 
+权威数据源：`shared/rpa/node-catalog.v1.json`。本页只提供人工可读分组；节点字段、默认值、端口、handler、runtime keys、AI eligibility/risk/repair 以 shared catalog 和 conformance tests 为准。
+
 ## 通用
 
 `trigger`、`execute-workflow`、`delay`、`export-data`、`webhook`、`blocks-group`、`block-package`、`clipboard`、`email`、`random-generator`、`wait-connections`、`notification`、`note`、`workflow-state`、`parameter-prompt`。

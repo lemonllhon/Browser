@@ -82,6 +82,10 @@ func zipDir(src, dest string) error {
 
 // unzipTo 解压 src zip 文件到 dest 目录
 func unzipTo(src, dest string) error {
+	return unzipToFiltered(src, dest, nil)
+}
+
+func unzipToFiltered(src, dest string, deny func(string) bool) error {
 	r, err := zip.OpenReader(src)
 	if err != nil {
 		return err
@@ -89,6 +93,9 @@ func unzipTo(src, dest string) error {
 	defer r.Close()
 
 	for _, f := range r.File {
+		if deny != nil && deny(f.Name) {
+			return fmt.Errorf("备份包包含禁止导入的私有路径: %s", f.Name)
+		}
 		target := filepath.Join(dest, filepath.FromSlash(f.Name))
 		// 防止 zip slip
 		if !strings.HasPrefix(filepath.Clean(target), filepath.Clean(dest)+string(os.PathSeparator)) &&
@@ -157,7 +164,10 @@ func (a *App) BrowserSnapshotCreate(profileId, name string) (SnapshotInfo, error
 		return SnapshotInfo{}, fmt.Errorf("请先停止实例再创建快照")
 	}
 
-	userDataDir := a.browserMgr.ResolveUserDataDir(profile)
+	userDataDir, err := a.safeProfileUserDataDir(profile)
+	if err != nil {
+		return SnapshotInfo{}, err
+	}
 	if _, err := os.Stat(userDataDir); os.IsNotExist(err) {
 		return SnapshotInfo{}, fmt.Errorf("用户数据目录不存在，无法创建快照")
 	}
@@ -249,6 +259,10 @@ func (a *App) BrowserSnapshotRestore(profileId, snapshotId string) error {
 	if profile.Running {
 		return fmt.Errorf("请先停止实例再恢复快照")
 	}
+	userDataDir, err := a.safeProfileUserDataDir(profile)
+	if err != nil {
+		return err
+	}
 
 	snapDir, err := a.snapshotDir(profileId)
 	if err != nil {
@@ -262,7 +276,6 @@ func (a *App) BrowserSnapshotRestore(profileId, snapshotId string) error {
 	}
 	_ = metaPath
 
-	userDataDir := a.browserMgr.ResolveUserDataDir(profile)
 	if err := os.RemoveAll(userDataDir); err != nil {
 		return fmt.Errorf("清空用户数据目录失败: %w", err)
 	}

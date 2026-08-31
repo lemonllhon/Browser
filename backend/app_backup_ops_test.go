@@ -1,12 +1,22 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/config"
-	"trace-browser/backend/internal/database"
 	"archive/zip"
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
+	"trace-browser/backend/internal/backup"
+	"trace-browser/backend/internal/config"
+	"trace-browser/backend/internal/database"
+	"trace-browser/backend/internal/rpa"
+	"trace-browser/backend/internal/rpaassistant/provider"
+	"trace-browser/backend/internal/rpaassistant/store"
 )
 
 func TestBackupEnsureZipSuffix(t *testing.T) {
@@ -167,7 +177,7 @@ func TestBackupZipAddDirSkipsCloudSyncSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	writer := zip.NewWriter(out)
-	count, err := backupZipAddDir(writer, src, "payload/app/data/", zipPath)
+	count, err := backupZipAddDir(writer, src, "payload/app/data/", zipPath, filepath.Dir(src))
 	closeErr := writer.Close()
 	fileCloseErr := out.Close()
 	if err != nil {
@@ -209,6 +219,268 @@ func TestBackupZipAddDirSkipsCloudSyncSession(t *testing.T) {
 	}
 }
 
+func TestFullBackupExcludesAIPrivate(t *testing.T) {
+	root, scope, manifest := createAIPrivateBackupFixture(t)
+	scope.Entries = append(scope.Entries, backup.ScopeEntry{
+		ID: "misconfigured_logs", Category: backup.CategoryLogs, EntryType: backup.EntryTypeDir,
+		SourcePath: root, ArchivePath: "payload/logs/", Description: "source-root bypass probe",
+	})
+	zipPath := filepath.Join(t.TempDir(), "manual.zip")
+	if _, _, _, err := backupWritePackageZip(zipPath, scope, manifest, nil); err != nil {
+		t.Fatal(err)
+	}
+	assertAIPrivateArchiveCanaries(t, zipPath)
+	if _, err := os.Stat(filepath.Join(root, "data", "local-private", "rpa-assistant.db")); err != nil {
+		t.Fatalf("export modified private source: %v", err)
+	}
+}
+
+func TestFullBackupRejectsSymlinkedPrivateStagingFile(t *testing.T) {
+	root, scope, manifest := createAIPrivateBackupFixture(t)
+	zipPath := filepath.Join(t.TempDir(), "manual.zip")
+	privateFile := filepath.Join(root, "data", "local-private", "rpa-assistant.db")
+	before, err := os.ReadFile(privateFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(privateFile, zipPath+".tmp"); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if _, _, _, err := backupWritePackageZip(zipPath, scope, manifest, nil); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(privateFile)
+	if err != nil || !bytes.Equal(data, before) {
+		t.Fatalf("export wrote through private staging symlink: data=%q err=%v", data, err)
+	}
+}
+
+func TestCloudFullBackupExcludesAIPrivate(t *testing.T) {
+	root, _, _ := createAIPrivateBackupFixture(t)
+	app := NewApp(root)
+	app.config = config.DefaultConfig()
+	app.config.Logging.FilePath = filepath.Join(root, "data", "local-private", "prompts", "raw.txt")
+	zipPath := filepath.Join(t.TempDir(), "cloud.zip")
+	if _, _, _, err := app.cloudSyncExportFullBackupToPath(zipPath, nil); err != nil {
+		t.Fatal(err)
+	}
+	assertAIPrivateArchiveCanaries(t, zipPath)
+}
+
+func TestWorkflowJSONV1BackupExportImportPreservesSelectorBindingWithoutElementRef(t *testing.T) {
+	source, sourceDB := newBackupMergeDatabaseTestApp(t)
+	if err := os.WriteFile(filepath.Join(source.appRoot, "config.yaml"), []byte("app: {}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	definition := `{"schemaVersion":1,"nodes":[{"id":"click","type":"event-click","label":"Click","x":0,"y":0,"config":{"selector":"#safe","selectorBindings":{"/config/selector":{"schemaVersion":1,"source":"ai-element-ref","pageOrigin":"https://example.test","selectedSelector":"#safe","fallbackSelectors":["[data-testid=safe]"],"capturedAt":"2026-08-31T00:00:00Z","semanticFingerprint":{"tag":"button","role":"button","nameHash":"abc"}}}}}],"edges":[],"variables":{},"settings":{}}`
+	created, err := rpa.NewSQLiteDAO(sourceDB.GetConn()).CreateWorkflow(rpa.WorkflowInput{Name: "selector binding v1", DefinitionJSON: definition})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sourceDB.GetConn().Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+		t.Fatal(err)
+	}
+	archive := filepath.Join(t.TempDir(), "workflow-v1.zip")
+	if _, _, _, err := source.cloudSyncExportFullBackupToPath(archive, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	target, targetDB := newBackupMergeDatabaseTestApp(t)
+	if err := os.WriteFile(filepath.Join(target.appRoot, "config.yaml"), []byte("app: {}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := zip.OpenReader(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	importDB := filepath.Join(t.TempDir(), "app.db")
+	found := false
+	for _, file := range reader.File {
+		if file.Name != "payload/app/data/app.db" {
+			continue
+		}
+		sourceFile, openErr := file.Open()
+		if openErr != nil {
+			t.Fatal(openErr)
+		}
+		data, readErr := io.ReadAll(sourceFile)
+		_ = sourceFile.Close()
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if writeErr := os.WriteFile(importDB, data, 0600); writeErr != nil {
+			t.Fatal(writeErr)
+		}
+		found = true
+		break
+	}
+	if !found {
+		t.Fatal("workflow database missing from backup")
+	}
+	if err := target.backupMergeDatabaseFromSource(importDB, false, &backupMergeStats{}); err != nil {
+		t.Fatal(err)
+	}
+	restoredWorkflows, err := rpa.NewSQLiteDAO(targetDB.GetConn()).ListWorkflows()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restored rpa.Workflow
+	for _, workflow := range restoredWorkflows {
+		if workflow.Name == created.Name {
+			restored = workflow
+			break
+		}
+	}
+	if restored.WorkflowID == "" {
+		t.Fatal("restored selector binding workflow missing")
+	}
+	if !strings.Contains(restored.DefinitionJSON, `"schemaVersion":1`) || !strings.Contains(restored.DefinitionJSON, `"selectorBindings"`) || !strings.Contains(restored.DefinitionJSON, `"source":"ai-element-ref"`) {
+		t.Fatalf("workflow v1 selector binding did not survive backup round trip: %s", restored.DefinitionJSON)
+	}
+	if strings.Contains(strings.ToLower(restored.DefinitionJSON), "elementref") || strings.Contains(strings.ToLower(restored.DefinitionJSON), "element_ref") {
+		t.Fatalf("transient ElementRef entered restored workflow: %s", restored.DefinitionJSON)
+	}
+}
+
+func TestBackupImportRejectsAIPrivate(t *testing.T) {
+	zipPath := filepath.Join(t.TempDir(), "malicious.zip")
+	out, err := os.Create(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer := zip.NewWriter(out)
+	manifest := backup.Manifest{Format: backup.PackageFormat, ManifestVersion: backup.ManifestVersion, CreatedAt: time.Now().UTC().Format(time.RFC3339), App: backup.ManifestAppInfo{Name: "test", Version: "1"}}
+	manifestData, _ := json.Marshal(manifest)
+	for name, content := range map[string][]byte{
+		"manifest.json": manifestData,
+		"payload/":      nil,
+		"payload/app/data/cache/../local-private/rpa-assistant.db": []byte("private"),
+	} {
+		entry, createErr := writer.Create(name)
+		if createErr != nil {
+			t.Fatal(createErr)
+		}
+		if _, writeErr := entry.Write(content); writeErr != nil {
+			t.Fatal(writeErr)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := out.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := backupExtractAndValidate(zipPath); err == nil || !strings.Contains(err.Error(), "私有路径") {
+		t.Fatalf("private archive entry accepted: %v", err)
+	}
+	app, _ := newBackupMergeDatabaseTestApp(t)
+	app.config.Browser.UserDataRoot = "data/local-private"
+	privateFile := writeAIPrivateResetCanary(t, app)
+	payloadRoot := t.TempDir()
+	incoming := filepath.Join(payloadRoot, "browser", "user-data", "imported.txt")
+	if err := os.MkdirAll(filepath.Dir(incoming), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(incoming, []byte("archive"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	issues := 0
+	app.backupImportFileTrees(payloadRoot, nil, true, &backupMergeStats{}, func(_, _ string, err error) {
+		if err != nil {
+			issues++
+		}
+	})
+	if issues == 0 {
+		t.Fatal("private import destination overlap accepted")
+	}
+	if data, err := os.ReadFile(privateFile); err != nil || string(data) != "private" {
+		t.Fatalf("private destination was modified: data=%q err=%v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(privateFile), "imported.txt")); !os.IsNotExist(err) {
+		t.Fatalf("archive wrote into private destination: %v", err)
+	}
+	app.config.Browser.UserDataRoot = "data"
+	nestedIncoming := filepath.Join(payloadRoot, "browser", "user-data", "local-private", "nested.txt")
+	if err := os.MkdirAll(filepath.Dir(nestedIncoming), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(nestedIncoming, []byte("archive"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	app.backupImportFileTrees(payloadRoot, nil, false, &backupMergeStats{}, nil)
+	if _, err := os.Stat(filepath.Join(filepath.Dir(privateFile), "nested.txt")); !os.IsNotExist(err) {
+		t.Fatalf("archive wrote through ancestor destination: %v", err)
+	}
+	externalSrc := filepath.Join(payloadRoot, "browser", "cores", "external", "external-01", "core.bin")
+	if err := os.MkdirAll(filepath.Dir(externalSrc), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(externalSrc, []byte("archive"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	incomingConfig := config.DefaultConfig()
+	incomingConfig.Browser.Cores = []config.BrowserCore{{CoreId: "private", CorePath: "data/local-private"}}
+	issues = 0
+	app.backupImportFileTrees(payloadRoot, incomingConfig, true, &backupMergeStats{}, func(_, _ string, err error) {
+		if err != nil {
+			issues++
+		}
+	})
+	if issues == 0 {
+		t.Fatal("external core private destination accepted")
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(privateFile), "core.bin")); !os.IsNotExist(err) {
+		t.Fatalf("external core wrote into private destination: %v", err)
+	}
+}
+
+func TestBackupRestorePreservesAIPrivate(t *testing.T) {
+	app, _ := newBackupMergeDatabaseTestApp(t)
+	app.config.Browser.UserDataRoot = "data/local-private"
+	privateFile := writeAIPrivateResetCanary(t, app)
+	purged := false
+	privateStore := &fakeRpaAssistantPrivateStore{path: app.resolveAppPath(store.PrivateDatabaseRelativePath)}
+	service := &fakeRpaAssistantSettingsService{onPurge: func() { purged = true }}
+	app.rpaAssistant = newMaintenanceTestRuntime(privateStore, service)
+	if !backupPathWithin(app.resolveAppPath("data/local-private."), filepath.Dir(privateFile)) {
+		t.Fatal("Win32 trailing-dot private alias was not normalized")
+	}
+	if _, err := app.backupInitializeLocked(false, backupResetRestore); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(privateFile); err != nil || string(data) != "private" {
+		t.Fatalf("restore reset removed private state: data=%q err=%v", data, err)
+	}
+	if purged {
+		t.Fatal("restore reset invoked RPA Assistant maintenance purge")
+	}
+}
+
+func TestExplicitInitializeRemovesAIPrivate(t *testing.T) {
+	app, _ := newBackupMergeDatabaseTestApp(t)
+	privateFile := writeAIPrivateResetCanary(t, app)
+	if _, err := app.backupInitializeLocked(false, backupResetInitializeSystem); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(privateFile); !os.IsNotExist(err) {
+		t.Fatalf("explicit initialization retained private state: %v", err)
+	}
+}
+
+func TestBackupResetIntents(t *testing.T) {
+	TestBackupRestorePreservesAIPrivate(t)
+	TestExplicitInitializeRemovesAIPrivate(t)
+}
+
+func TestAIPrivateBackupCanaries(t *testing.T) {
+	TestFullBackupExcludesAIPrivate(t)
+}
+
+func TestAIPrivateImportDeny(t *testing.T) {
+	TestBackupImportRejectsAIPrivate(t)
+}
+
 func TestBackupSyncDirSkipsAppDataRuntimeOnlyPaths(t *testing.T) {
 	src := filepath.Join(t.TempDir(), "src")
 	dst := filepath.Join(t.TempDir(), "dst")
@@ -217,6 +489,7 @@ func TestBackupSyncDirSkipsAppDataRuntimeOnlyPaths(t *testing.T) {
 		filepath.Join("cloud-sync", "session.json"):                            "secret",
 		filepath.Join("extensions", "tmp", "extension-1", "a.js"):              "temporary",
 		filepath.Join("extensions", "library", "extension-1", "manifest.json"): "extension",
+		filepath.Join("local-private", "rpa-assistant.db"):                     "private",
 	}
 	for rel, content := range sourceFiles {
 		target := filepath.Join(src, rel)
@@ -239,6 +512,7 @@ func TestBackupSyncDirSkipsAppDataRuntimeOnlyPaths(t *testing.T) {
 		"app.db",
 		filepath.Join("cloud-sync", "session.json"),
 		filepath.Join("extensions", "tmp", "extension-1", "a.js"),
+		filepath.Join("local-private", "rpa-assistant.db"),
 	}
 	for _, rel := range skipped {
 		if _, err := os.Stat(filepath.Join(dst, rel)); err == nil {
@@ -247,6 +521,164 @@ func TestBackupSyncDirSkipsAppDataRuntimeOnlyPaths(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+func TestBackupSyncDirRejectsSymlinkedPrivateTarget(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "src")
+	dst := filepath.Join(t.TempDir(), "dst")
+	privateRoot := filepath.Join(t.TempDir(), "data", "local-private")
+	if err := os.MkdirAll(filepath.Join(src, "escape"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "escape", "injected.txt"), []byte("archive"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(privateRoot, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dst, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(privateRoot, filepath.Join(dst, "escape")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if err := backupSyncDir(src, dst, true, &backupMergeStats{}, nil, privateRoot); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(privateRoot, "injected.txt")); !os.IsNotExist(err) {
+		t.Fatalf("sync wrote through private symlink: %v", err)
+	}
+}
+
+func TestBackupSyncDirRejectsSymlinkedPrivateStagingFile(t *testing.T) {
+	src := t.TempDir()
+	dst := t.TempDir()
+	privateRoot := filepath.Join(t.TempDir(), "data", "local-private")
+	if err := os.MkdirAll(privateRoot, 0755); err != nil {
+		t.Fatal(err)
+	}
+	privateFile := filepath.Join(privateRoot, "secret.txt")
+	if err := os.WriteFile(privateFile, []byte("private"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "public.txt"), []byte("archive"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(privateFile, filepath.Join(dst, "public.txt.tmp")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if err := backupSyncDir(src, dst, true, &backupMergeStats{}, nil, privateRoot); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(privateFile)
+	if err != nil || string(data) != "private" {
+		t.Fatalf("sync wrote through private staging symlink: data=%q err=%v", data, err)
+	}
+}
+
+func createAIPrivateBackupFixture(t *testing.T) (string, backup.Scope, backup.Manifest) {
+	t.Helper()
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "config.yaml"), []byte("app: {}\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	canaries := []string{
+		"prompts/raw.txt", "provider-metadata.json", "api-key.txt", "page-context.json", "selector-copy.json", "saved-selector.json",
+		"sessions/redacted-session.json", "sessions/raw-context-canary.json", "repair/evidence.json", "repair/attempts.json",
+		"repair/checkpoint-payload.json", "cleanup/tombstone.json",
+	}
+	for _, rel := range canaries {
+		path := filepath.Join(root, "data", "local-private", filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("private"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	privateStore, err := store.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = privateStore.Close() })
+	now := time.Now().UTC()
+	if err := store.NewSessionStore(privateStore).AppendEvent(context.Background(), store.AssistantEventRecord{
+		SessionID: "backup-session", RequestID: "backup-request", GlobalSequence: 1, EventType: "request",
+		RedactedUserText: "private-db-session-canary", CreatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := privateStore.ReserveRepairAttempt(context.Background(), store.FailureChainRecord{
+		ChainID: "backup-chain", RunID: "backup-run", StepID: "backup-step", WorkflowID: "backup-workflow", NodeID: "backup-node", ExpiresAt: now.Add(time.Hour),
+	}, "backup-scope", strings.Repeat("a", 64), now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := privateStore.SaveMetadata(context.Background(), 0, store.ProviderMetadata{
+		ServiceURL: "https://provider.invalid/v1", Protocol: provider.ProtocolResponses, Model: "private-provider-canary",
+		Endpoints: provider.EndpointSet{ResponsesURL: "https://provider.invalid/v1/responses"}, ScreenshotPolicy: "never",
+		ConversationRetentionEnabled: true, ConversationRetentionDays: 30,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	nativeSelector := filepath.Join(root, "data", "rpa", "selectors", "native-selector.json")
+	if err := os.MkdirAll(filepath.Dir(nativeSelector), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(nativeSelector, []byte(`{"selector":"#safe"}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	scope, err := backup.BuildScope(backup.BuildOptions{AppRoot: root, Config: config.DefaultConfig()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root, scope, backup.BuildManifest(scope, "test", "1", time.Now())
+}
+
+func assertAIPrivateArchiveCanaries(t *testing.T, zipPath string) {
+	t.Helper()
+	entries := readBackupZipEntries(t, zipPath)
+	for name := range entries {
+		if backup.IsAIPrivatePath(name) {
+			t.Fatalf("private canary archived: %s", name)
+		}
+	}
+	if !entries["payload/app/data/rpa/selectors/native-selector.json"] {
+		t.Fatal("native saved selector missing from backup")
+	}
+	reader, err := zip.OpenReader(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	for _, file := range reader.File {
+		if file.FileInfo().IsDir() {
+			continue
+		}
+		stream, err := file.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		content, readErr := io.ReadAll(stream)
+		stream.Close()
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if string(content) == "private" {
+			t.Fatalf("private canary rehomed in archive: %s", file.Name)
+		}
+	}
+}
+
+func writeAIPrivateResetCanary(t *testing.T, app *App) string {
+	t.Helper()
+	path := app.resolveAppPath("data/local-private/rpa-assistant.db")
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("private"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 func readBackupZipEntries(t *testing.T, zipPath string) map[string]bool {

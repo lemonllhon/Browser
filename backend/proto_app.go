@@ -1,14 +1,15 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/platform"
-	"trace-browser/backend/internal/transport/protoipc"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	goruntime "runtime"
 	"strings"
 	"time"
+	"trace-browser/backend/internal/platform"
+	"trace-browser/backend/internal/transport/protoipc"
 )
 
 func registerProtoAppHandlers(app *App, dispatcher *protoipc.Dispatcher) {
@@ -281,6 +282,10 @@ func (a *App) handleProtoAppWindowMinimise(ctx context.Context, request protoipc
 func (a *App) handleProtoBackupInitialize(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
 	result, err := a.BackupInitializeSystem()
 	if err != nil {
+		var assistantErr *rpaAssistantError
+		if errors.As(err, &assistantErr) {
+			return nil, protoRpaAssistantError(assistantErr)
+		}
 		return nil, protoBrowserOperationError("初始化系统失败", err)
 	}
 	return protoipc.EncodeBackupActionResult(backupActionResultToProto(result)), nil

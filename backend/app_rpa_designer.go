@@ -1,8 +1,6 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/rpa"
-	"trace-browser/backend/internal/transport/protoipc"
 	"archive/zip"
 	"bufio"
 	"bytes"
@@ -38,6 +36,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"trace-browser/backend/internal/rpa"
+	"trace-browser/backend/internal/transport/protoipc"
 	"unicode/utf8"
 
 	"github.com/gorilla/websocket"
@@ -55,14 +55,18 @@ type RpaDesignerProfileInput struct {
 }
 
 type RpaDesignerRunInput struct {
-	ProfileID         string `json:"profileId"`
-	WorkflowID        string `json:"workflowId"`
-	TargetURL         string `json:"targetUrl"`
-	DefinitionJSON    string `json:"definitionJson"`
-	StartNodeID       string `json:"startNodeId"`
-	RunMode           string `json:"runMode"`
-	RunID             string `json:"runId"`
-	ResumeContextJSON string `json:"resumeContextJson"`
+	ProfileID              string `json:"profileId"`
+	WorkflowID             string `json:"workflowId"`
+	TargetURL              string `json:"targetUrl"`
+	DefinitionJSON         string `json:"definitionJson"`
+	StartNodeID            string `json:"startNodeId"`
+	RunMode                string `json:"runMode"`
+	RunID                  string `json:"runId"`
+	ResumeContextJSON      string `json:"resumeContextJson"`
+	TrialPermitID          string `json:"trialPermitId,omitempty"`
+	RepairCheckpointID     string `json:"repairCheckpointId,omitempty"`
+	RepairCheckpointDigest string `json:"repairCheckpointDigest,omitempty"`
+	RepairStateDigest      string `json:"repairStateDigest,omitempty"`
 }
 
 type RpaDesignerRunCancelInput struct {
@@ -233,6 +237,9 @@ type RpaElementSelectorResult struct {
 	SelectorAction     map[string]any    `json:"selectorAction"`
 	StabilityScore     int               `json:"stabilityScore"`
 	ListData           map[string]any    `json:"listData,omitempty"`
+	UserPickToken      string            `json:"userPickToken,omitempty"`
+	UserPickExpiresAt  string            `json:"userPickExpiresAt,omitempty"`
+	SafeCandidateIDs   []string          `json:"safeCandidateIds,omitempty"`
 }
 
 type RpaDesignerRecorderResult struct {
@@ -269,6 +276,7 @@ type RpaDesignerStepLog struct {
 	Input      map[string]interface{} `json:"input,omitempty"`
 	Output     map[string]interface{} `json:"output,omitempty"`
 	Error      string                 `json:"error,omitempty"`
+	ErrorCode  string                 `json:"errorCode,omitempty"`
 	PageURL    string                 `json:"pageUrl,omitempty"`
 }
 
@@ -280,6 +288,9 @@ type RpaDesignerRunResumeContext struct {
 	StepIndex     int                    `json:"stepIndex"`
 	Reason        string                 `json:"reason,omitempty"`
 	PausedAt      string                 `json:"pausedAt,omitempty"`
+	LoopState     map[string]interface{} `json:"loopState,omitempty"`
+	ReservedState map[string]interface{} `json:"reservedState,omitempty"`
+	CallStack     []string               `json:"callStack,omitempty"`
 }
 
 type RpaDesignerRunEvent struct {
@@ -435,41 +446,17 @@ type RpaDesignerWorkflowSnapshot struct {
 	UpdatedAt      string `json:"updatedAt"`
 }
 
-type rpaDesignerWorkflowDefinition struct {
-	SchemaVersion int                       `json:"schemaVersion"`
-	Nodes         []rpaDesignerWorkflowNode `json:"nodes"`
-	Edges         []rpaDesignerWorkflowEdge `json:"edges"`
-	Variables     map[string]string         `json:"variables"`
-	Settings      map[string]string         `json:"settings"`
-}
-
-type rpaDesignerWorkflowNode struct {
-	ID     string         `json:"id"`
-	Type   string         `json:"type"`
-	Label  string         `json:"label"`
-	Config map[string]any `json:"config"`
-}
-
-type rpaDesignerWorkflowEdge struct {
-	ID           string `json:"id"`
-	Source       string `json:"source"`
-	Target       string `json:"target"`
-	Label        string `json:"label"`
-	Condition    string `json:"condition"`
-	EdgeType     string `json:"edgeType"`
-	PathStrategy string `json:"pathStrategy"`
-	Description  string `json:"description"`
-}
-
 type rpaDesignerRunContext struct {
-	Variables   map[string]interface{}
-	LastOutput  map[string]interface{}
-	LastOK      bool
-	RunID       string
-	WorkflowID  string
-	Settings    map[string]interface{}
-	CallStack   []string
-	InlineDepth int
+	Variables          map[string]interface{}
+	LastOutput         map[string]interface{}
+	LastOK             bool
+	RunID              string
+	WorkflowID         string
+	Settings           map[string]interface{}
+	CallStack          []string
+	InlineDepth        int
+	FrozenDependencies map[string]rpaDesignerFrozenDependency
+	DOMFreshness       *rpaDesignerDOMFreshness
 	// PreflightResetNodeID 标记已在浏览器启动前完成“清空用户数据目录并重置指纹”的入口节点。
 	// 该状态只存在于本次运行上下文，不写入运行变量，避免被“清空全部数据列和变量”影响。
 	PreflightResetNodeID     string
@@ -480,6 +467,7 @@ type rpaDesignerTargetSession struct {
 	ProfileID             string
 	ProfileName           string
 	DebugPort             int
+	LifecycleGeneration   uint64
 	Target                windowSyncTarget
 	TargetURL             string
 	SelectorActive        bool
@@ -542,6 +530,7 @@ type rpaDesignerRecorderDownloadMonitor struct {
 
 var rpaDesignerSessions = struct {
 	mu       sync.Mutex
+	sequence uint64
 	sessions map[string]rpaDesignerTargetSession
 }{
 	sessions: make(map[string]rpaDesignerTargetSession),
@@ -588,6 +577,7 @@ func (a *App) RpaDesignerSessionStart(input RpaDesignerSessionStartInput) (*RpaD
 	if profileID == "" {
 		return nil, fmt.Errorf("请选择用于 Lemon-like Designer 的专用实例")
 	}
+	a.revokeRpaAssistantGroundingProfile(profileID)
 	targetURL := normalizeRpaDesignerURL(input.TargetURL)
 
 	if debugPort, err := a.getDebugPort(profileID); err == nil && debugPort > 0 {
@@ -596,11 +586,12 @@ func (a *App) RpaDesignerSessionStart(input RpaDesignerSessionStartInput) (*RpaD
 			return nil, targetErr
 		}
 		session := rpaDesignerTargetSession{
-			ProfileID:      profileID,
-			DebugPort:      debugPort,
-			Target:         target,
-			TargetURL:      target.Url,
-			SelectorActive: false,
+			ProfileID:           profileID,
+			DebugPort:           debugPort,
+			LifecycleGeneration: nextRpaDesignerSessionGeneration(),
+			Target:              target,
+			TargetURL:           target.Url,
+			SelectorActive:      false,
 		}
 		storeRpaDesignerSession(session)
 		return rpaDesignerSessionInfo(session), nil
@@ -628,12 +619,13 @@ func (a *App) RpaDesignerSessionStart(input RpaDesignerSessionStartInput) (*RpaD
 	}
 
 	session := rpaDesignerTargetSession{
-		ProfileID:      profileID,
-		ProfileName:    profile.ProfileName,
-		DebugPort:      debugPort,
-		Target:         target,
-		TargetURL:      targetURL,
-		SelectorActive: false,
+		ProfileID:           profileID,
+		ProfileName:         profile.ProfileName,
+		DebugPort:           debugPort,
+		LifecycleGeneration: nextRpaDesignerSessionGeneration(),
+		Target:              target,
+		TargetURL:           targetURL,
+		SelectorActive:      false,
 	}
 	storeRpaDesignerSession(session)
 	return rpaDesignerSessionInfo(session), nil
@@ -689,6 +681,7 @@ func (a *App) RpaDesignerSelectorResultGet(input RpaDesignerProfileInput) (*RpaE
 			rpaDesignerSelectorStopTargets(&session)
 			session.SelectorActive = false
 		}
+		a.registerRpaAssistantUserPick(context.Background(), session, selectorResult)
 		storeRpaDesignerSession(session)
 	}
 	return selectorResult, nil
@@ -700,6 +693,7 @@ func (a *App) RpaDesignerSelectorStop(input RpaDesignerProfileInput) (*RpaDesign
 		return nil, err
 	}
 	rpaDesignerSelectorStopTargets(&session)
+	a.revokeRpaAssistantUserPicks(session.ProfileID, session.Target.Id)
 	session.SelectorActive = false
 	session.SelectorMode = ""
 	session.SelectorContext = ""
@@ -2459,397 +2453,6 @@ func floatFromAny(value any) float64 {
 	}
 }
 
-func (a *App) RpaDesignerRunCancel(input RpaDesignerRunCancelInput) error {
-	runID := strings.TrimSpace(input.RunID)
-	if runID == "" {
-		return fmt.Errorf("缺少 Designer 运行 ID")
-	}
-	rpaDesignerActiveRuns.mu.Lock()
-	cancel, ok := rpaDesignerActiveRuns.cancels[runID]
-	rpaDesignerActiveRuns.mu.Unlock()
-	if !ok || cancel == nil {
-		return fmt.Errorf("Designer 运行已结束或不存在: %s", runID)
-	}
-	cancel()
-	a.emitRpaDesignerRunEvent(RpaDesignerRunEvent{
-		RunID:     runID,
-		EventType: "cancel-requested",
-		Status:    "running",
-	})
-	return nil
-}
-
-func (a *App) RpaDesignerRun(ctx context.Context, input RpaDesignerRunInput) (*RpaDesignerRunResult, error) {
-	if a == nil {
-		return nil, fmt.Errorf("应用尚未初始化")
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	workflowID := strings.TrimSpace(input.WorkflowID)
-	settings := a.rpaDesignerSettingsForWorkflow(workflowID)
-	profileID := strings.TrimSpace(input.ProfileID)
-	if profileID == "" {
-		profileID = strings.TrimSpace(stringFromAny(settings["defaultProfileId"]))
-	}
-	if profileID == "" {
-		return nil, fmt.Errorf("请选择用于 Designer 试运行的实例")
-	}
-	definition, err := parseRpaDesignerWorkflowDefinition(input.DefinitionJSON)
-	if err != nil {
-		return nil, err
-	}
-	if len(definition.Nodes) == 0 {
-		return nil, fmt.Errorf("当前工作流没有可执行节点")
-	}
-	runMode := normalizeRpaDesignerRunMode(input.RunMode)
-	startNodeID := strings.TrimSpace(input.StartNodeID)
-	resumeContext, err := parseRpaDesignerResumeContext(input.ResumeContextJSON)
-	if err != nil {
-		return nil, err
-	}
-	if resumeContext != nil && startNodeID == "" {
-		startNodeID = resumeContext.CurrentNodeID
-	}
-	startedAt := time.Now()
-	runID := strings.TrimSpace(input.RunID)
-	if runID == "" {
-		runID = fmt.Sprintf("designer-run-%d", startedAt.UnixNano())
-	}
-	timeoutMs := rpaDesignerResolvedRunnerTimeoutMs(settings, definition)
-	if timeoutMs != intFromAnyWithDefault(settings["runnerTimeoutMs"], 600000) {
-		settings = cloneAnyMap(settings)
-		settings["runnerTimeoutMs"] = timeoutMs
-		settings["runnerTimeoutAutoExtended"] = true
-	}
-	var cancel context.CancelFunc
-	if timeoutMs > 0 {
-		ctx, cancel = context.WithTimeout(ctx, time.Duration(timeoutMs)*time.Millisecond)
-	} else {
-		ctx, cancel = context.WithCancel(ctx)
-	}
-	rpaDesignerActiveRuns.mu.Lock()
-	rpaDesignerActiveRuns.cancels[runID] = cancel
-	rpaDesignerActiveRuns.mu.Unlock()
-	defer func() {
-		rpaDesignerActiveRuns.mu.Lock()
-		delete(rpaDesignerActiveRuns.cancels, runID)
-		rpaDesignerActiveRuns.mu.Unlock()
-		cancel()
-	}()
-
-	result := &RpaDesignerRunResult{
-		RunID:      runID,
-		WorkflowID: workflowID,
-		Status:     "running",
-		RunMode:    runMode,
-		ProfileID:  profileID,
-		TargetURL:  normalizeRpaDesignerURL(input.TargetURL),
-		StartedAt:  startedAt.Format(time.RFC3339Nano),
-		Steps:      []RpaDesignerStepLog{},
-		Variables:  map[string]interface{}{},
-	}
-	a.emitRpaDesignerRunEvent(RpaDesignerRunEvent{
-		RunID:     result.RunID,
-		EventType: "started",
-		Status:    result.Status,
-		Run:       result,
-	})
-
-	// 只有完整工作流从触发器开始执行，并且重置节点是触发器唯一的普通后继时，
-	// 才允许在浏览器启动前复用实例管理中的“清空用户数据目录并重置指纹”操作。
-	// 从节点运行、单节点调试、恢复运行和内嵌工作流都已经处于浏览器生命周期内，
-	// 这些场景由节点运行时降级为仅清除 Cookies。
-	preflightResetNodeID := ""
-	var preflightResetOutput map[string]interface{}
-	if runMode != "single-node" && startNodeID == "" && resumeContext == nil {
-		preflightResetNodeID = rpaDesignerEntryResetNodeID(definition)
-		if preflightResetNodeID != "" {
-			preflightResetOutput, err = a.rpaDesignerClearProfileDataBeforeBrowser(profileID)
-			if err != nil {
-				a.finishRpaDesignerRunWithError(result, startedAt, "failed", err.Error())
-				return nil, err
-			}
-		}
-	}
-
-	sessionInfo, err := a.RpaDesignerSessionStart(RpaDesignerSessionStartInput{
-		ProfileID: profileID,
-		TargetURL: input.TargetURL,
-	})
-	if err != nil {
-		a.finishRpaDesignerRunWithError(result, startedAt, "failed", err.Error())
-		return nil, err
-	}
-	session, err := a.rpaDesignerSessionForProfile(sessionInfo.ProfileID)
-	if err != nil {
-		a.finishRpaDesignerRunWithError(result, startedAt, "failed", err.Error())
-		return nil, err
-	}
-	session, err = a.ensureRpaDesignerInjectableTarget(session)
-	if err != nil {
-		a.finishRpaDesignerRunWithError(result, startedAt, "failed", err.Error())
-		return nil, err
-	}
-
-	result.TargetURL = session.Target.Url
-	runCtx := &rpaDesignerRunContext{
-		Variables:                map[string]interface{}{},
-		LastOutput:               map[string]interface{}{},
-		LastOK:                   true,
-		RunID:                    runID,
-		WorkflowID:               workflowID,
-		Settings:                 settings,
-		CallStack:                rpaDesignerInitialCallStack(workflowID),
-		PreflightResetNodeID:     preflightResetNodeID,
-		PreflightResetNodeOutput: preflightResetOutput,
-	}
-	for key, value := range definition.Variables {
-		runCtx.Variables[key] = value
-	}
-	if stringFromAny(settings["variableRestoreMode"]) != "definition-only" {
-		if storedVariables, err := a.rpaDesignerInitialStorageVariables(workflowID); err == nil {
-			for key, value := range storedVariables {
-				runCtx.Variables[key] = value
-			}
-		}
-	}
-	if resumeContext != nil {
-		for key, value := range resumeContext.Variables {
-			runCtx.Variables[key] = value
-		}
-		runCtx.LastOutput = cloneInterfaceMap(resumeContext.LastOutput)
-		runCtx.LastOK = resumeContext.LastOK
-	}
-	result.Variables = runCtx.Variables
-
-	nodesByID := make(map[string]rpaDesignerWorkflowNode, len(definition.Nodes))
-	outgoing := make(map[string][]rpaDesignerWorkflowEdge)
-	incoming := make(map[string][]rpaDesignerWorkflowEdge)
-	for _, node := range definition.Nodes {
-		if strings.TrimSpace(node.ID) == "" {
-			continue
-		}
-		node.Type = strings.TrimSpace(node.Type)
-		if node.Type == "" {
-			node.Type = "unknown"
-		}
-		if node.Config == nil {
-			node.Config = map[string]any{}
-		}
-		nodesByID[node.ID] = node
-	}
-	for _, edge := range definition.Edges {
-		if strings.TrimSpace(edge.Source) == "" || strings.TrimSpace(edge.Target) == "" {
-			continue
-		}
-		outgoing[edge.Source] = append(outgoing[edge.Source], edge)
-		incoming[edge.Target] = append(incoming[edge.Target], edge)
-	}
-
-	current, err := rpaDesignerResolveStartNode(definition, nodesByID, startNodeID)
-	if err != nil {
-		a.finishRpaDesignerRunWithError(result, startedAt, "failed", err.Error())
-		return nil, err
-	}
-	result.StartNode = current.ID
-	if strings.TrimSpace(current.ID) == "" {
-		err := fmt.Errorf("未找到可执行的开始节点")
-		a.finishRpaDesignerRunWithError(result, startedAt, "failed", err.Error())
-		return nil, err
-	}
-
-	status := "success"
-	var runError string
-	executedSteps := 0
-	initialStepIndex := 0
-	skipBreakpointNodeID := ""
-	if resumeContext != nil {
-		initialStepIndex = resumeContext.StepIndex
-		if initialStepIndex < 0 {
-			initialStepIndex = 0
-		}
-		skipBreakpointNodeID = strings.TrimSpace(resumeContext.CurrentNodeID)
-	}
-	for stepIndex := initialStepIndex; stepIndex < initialStepIndex+200 && strings.TrimSpace(current.ID) != ""; stepIndex++ {
-		executedSteps++
-		if err := ctx.Err(); err != nil {
-			status = "cancelled"
-			runError = err.Error()
-			break
-		}
-		if runMode != "single-node" && stepIndex > 0 && rpaDesignerNodeHasBreakpoint(current) {
-			if skipBreakpointNodeID == current.ID {
-				skipBreakpointNodeID = ""
-			} else {
-				pauseReason := "命中调试断点，已在执行前暂停"
-				pauseContext := rpaDesignerBuildResumeContext(current, runCtx, stepIndex, pauseReason)
-				rawStep := a.rpaDesignerPausedStep(&session, current, runCtx, stepIndex, pauseReason, pauseContext)
-				step := rpaDesignerCompactStepLog(rawStep)
-				result.Steps = append(result.Steps, step)
-				result.PauseContext = pauseContext
-				a.emitRpaDesignerRunEvent(RpaDesignerRunEvent{
-					RunID:     result.RunID,
-					EventType: "step",
-					Status:    "paused",
-					Step:      &step,
-				})
-				status = "paused"
-				runError = pauseReason
-				break
-			}
-		}
-		executingNode := current
-		linkedGetContentNode, hasLinkedGetContentNode := rpaDesignerWorkflowNode{}, false
-		if runMode != "single-node" {
-			linkedGetContentNode, hasLinkedGetContentNode = rpaDesignerLinkedGetContentNode(current, outgoing, nodesByID)
-		}
-		if hasLinkedGetContentNode {
-			executingNode = rpaDesignerNodeWithLinkedGetContent(current, linkedGetContentNode)
-		}
-		if rpaDesignerShouldUnboundContinuousScroll(current, linkedGetContentNode, hasLinkedGetContentNode, outgoing, incoming, nodesByID) {
-			executingNode.Config = cloneAnyMap(executingNode.Config)
-			executingNode.Config["__unboundedContinuousScroll"] = true
-		}
-		rawStep := a.runRpaDesignerNode(ctx, &session, executingNode, runCtx, stepIndex)
-		step := rpaDesignerCompactStepLog(rawStep)
-		result.Steps = append(result.Steps, step)
-		a.emitRpaDesignerRunEvent(RpaDesignerRunEvent{
-			RunID:     result.RunID,
-			EventType: "step",
-			Status:    step.Status,
-			Step:      &step,
-		})
-		rpaDesignerApplyNodeOutput(runCtx, rawStep.Output, rawStep.Status)
-		if rawStep.Status == "cancelled" {
-			status = "cancelled"
-			runError = rawStep.Error
-			break
-		}
-		if rawStep.Status == "failed" {
-			if runMode != "single-node" {
-				if fallback, ok := rpaDesignerFallbackEdge(outgoing[current.ID]); ok {
-					current = nodesByID[fallback.Target]
-					continue
-				}
-			}
-			status = "failed"
-			runError = rawStep.Error
-			break
-		}
-		if runMode == "single-node" {
-			break
-		}
-		if rpaDesignerOutputStopsWorkflow(rawStep.Output) {
-			break
-		}
-		nextEdge, ok := a.rpaDesignerNextEdge(ctx, session, outgoing[current.ID], runCtx)
-		if !ok {
-			break
-		}
-		if hasLinkedGetContentNode && nextEdge.Target == linkedGetContentNode.ID && rpaDesignerLinkedGetContentCaptured(rawStep.Output, linkedGetContentNode.ID) {
-			followingEdge, followingOK := a.rpaDesignerNextEdge(ctx, session, outgoing[linkedGetContentNode.ID], runCtx)
-			if !followingOK {
-				break
-			}
-			followingNode, followingExists := nodesByID[followingEdge.Target]
-			if !followingExists {
-				status = "failed"
-				runError = fmt.Sprintf("连线目标节点不存在: %s", followingEdge.Target)
-				break
-			}
-			current = followingNode
-			continue
-		}
-		nextNode, ok := nodesByID[nextEdge.Target]
-		if !ok {
-			status = "failed"
-			runError = fmt.Sprintf("连线目标节点不存在: %s", nextEdge.Target)
-			break
-		}
-		if rpaDesignerControlFlowBlocksNext(current, nextEdge, runCtx) {
-			break
-		}
-		current = nextNode
-	}
-	if status == "success" && executedSteps >= 200 && strings.TrimSpace(current.ID) != "" {
-		status = "failed"
-		runError = "Designer 试运行超过 200 步，可能存在循环或未收敛的分支"
-	}
-	if status == "running" {
-		status = "success"
-	}
-	endedAt := time.Now()
-	result.Status = status
-	result.Error = runError
-	result.EndedAt = endedAt.Format(time.RFC3339Nano)
-	result.DurationMs = endedAt.Sub(startedAt).Milliseconds()
-	result.TargetURL = session.Target.Url
-	result.Variables = runCtx.Variables
-	if status != "paused" {
-		result.PauseContext = nil
-	}
-	a.persistRpaDesignerRunResult(result)
-	if status != "paused" {
-		result.Variables = rpaDesignerVariableLogSummary(runCtx.Variables)
-	}
-	a.emitRpaDesignerRunEvent(RpaDesignerRunEvent{
-		RunID:     result.RunID,
-		EventType: rpaDesignerRunFinalEventType(status),
-		Status:    result.Status,
-		Run:       result,
-		Error:     runError,
-	})
-	return result, nil
-}
-
-func (a *App) finishRpaDesignerRunWithError(result *RpaDesignerRunResult, startedAt time.Time, status string, message string) {
-	if result == nil {
-		return
-	}
-	endedAt := time.Now()
-	result.Status = status
-	result.Error = message
-	result.EndedAt = endedAt.Format(time.RFC3339Nano)
-	result.DurationMs = endedAt.Sub(startedAt).Milliseconds()
-	a.persistRpaDesignerRunResult(result)
-	a.emitRpaDesignerRunEvent(RpaDesignerRunEvent{
-		RunID:     result.RunID,
-		EventType: rpaDesignerRunFinalEventType(status),
-		Status:    result.Status,
-		Run:       result,
-		Error:     message,
-	})
-}
-
-func (a *App) persistRpaDesignerRunResult(result *RpaDesignerRunResult) {
-	if a == nil || result == nil || strings.TrimSpace(result.RunID) == "" {
-		return
-	}
-	dao, err := a.ensureRpaDAO()
-	if err != nil {
-		return
-	}
-	resultForLog := rpaDesignerCompactRunResultForLog(result)
-	resultJSON := rpaDesignerMarshalJSON(rpaDesignerSanitizeCredentialValue(resultForLog), "{}")
-	storageJSON := rpaDesignerMarshalJSON(a.rpaDesignerProtectStorage(result.WorkflowID, rpaDesignerStorageFromVariables(result.Variables)), "{}")
-	_, _ = dao.SaveDesignerRun(rpa.DesignerRunInput{
-		RunID:       result.RunID,
-		WorkflowID:  result.WorkflowID,
-		RunMode:     result.RunMode,
-		StartNodeID: result.StartNode,
-		ProfileID:   result.ProfileID,
-		TargetURL:   result.TargetURL,
-		Status:      result.Status,
-		StartedAt:   result.StartedAt,
-		EndedAt:     result.EndedAt,
-		DurationMs:  result.DurationMs,
-		Error:       result.Error,
-		ResultJSON:  resultJSON,
-		StorageJSON: storageJSON,
-	})
-}
-
 func (a *App) RpaDesignerRunHistoryList(input RpaDesignerRunHistoryInput) (*RpaDesignerRunHistoryListResult, error) {
 	workflowID := strings.TrimSpace(input.WorkflowID)
 	if workflowID == "" {
@@ -2895,6 +2498,7 @@ func (a *App) RpaDesignerRunHistoryPrune(input RpaDesignerRunHistoryPruneInput) 
 	if err != nil {
 		return nil, err
 	}
+	a.reconcileRpaAssistantRunLinks()
 	return &RpaDesignerRunHistoryPruneResult{Deleted: deleted}, nil
 }
 
@@ -3521,6 +3125,10 @@ func (a *App) emitRpaDesignerRunEvent(event RpaDesignerRunEvent) {
 	if a == nil || strings.TrimSpace(event.RunID) == "" {
 		return
 	}
+	if a.rpaDesignerRunEffects != nil && a.rpaDesignerRunEffects.emitRunEvent != nil {
+		a.rpaDesignerRunEffects.emitRunEvent(event)
+		return
+	}
 	if strings.TrimSpace(event.Status) == "" && event.Run != nil {
 		event.Status = event.Run.Status
 	}
@@ -3546,32 +3154,6 @@ func rpaDesignerRunFinalEventType(status string) string {
 	default:
 		return "completed"
 	}
-}
-
-func parseRpaDesignerWorkflowDefinition(raw string) (rpaDesignerWorkflowDefinition, error) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return rpaDesignerWorkflowDefinition{}, fmt.Errorf("工作流 definition_json 为空")
-	}
-	var definition rpaDesignerWorkflowDefinition
-	if err := json.Unmarshal([]byte(raw), &definition); err != nil {
-		return rpaDesignerWorkflowDefinition{}, fmt.Errorf("工作流 definition_json 解析失败: %w", err)
-	}
-	if definition.Variables == nil {
-		definition.Variables = map[string]string{}
-	}
-	if definition.Settings == nil {
-		definition.Settings = map[string]string{}
-	}
-	for index := range definition.Nodes {
-		definition.Nodes[index].ID = strings.TrimSpace(definition.Nodes[index].ID)
-		definition.Nodes[index].Type = strings.TrimSpace(definition.Nodes[index].Type)
-		definition.Nodes[index].Label = strings.TrimSpace(definition.Nodes[index].Label)
-		if definition.Nodes[index].Config == nil {
-			definition.Nodes[index].Config = map[string]any{}
-		}
-	}
-	return definition, nil
 }
 
 func rpaDesignerStartNode(definition rpaDesignerWorkflowDefinition, nodesByID map[string]rpaDesignerWorkflowNode) rpaDesignerWorkflowNode {
@@ -3654,21 +3236,6 @@ func rpaDesignerEntryResetNodeID(definition rpaDesignerWorkflowDefinition) strin
 		return ""
 	}
 	return target.ID
-}
-
-func normalizeRpaDesignerRunMode(value string) string {
-	switch strings.TrimSpace(value) {
-	case "single-node":
-		return "single-node"
-	case "from-node":
-		return "from-node"
-	case "designer-plan":
-		return "designer-plan"
-	case "rpa-task":
-		return "rpa-task"
-	default:
-		return "workflow"
-	}
 }
 
 func parseRpaDesignerResumeContext(raw string) (*RpaDesignerRunResumeContext, error) {
@@ -5008,7 +4575,12 @@ func (a *App) runRpaDesignerNode(ctx context.Context, session *rpaDesignerTarget
 	output := map[string]interface{}{}
 	var stepErr error
 
-	if rpaDesignerConfigBool(node.Config, "disableBlock", false) {
+	if runCtx != nil && runCtx.DOMFreshness != nil {
+		stepErr = runCtx.DOMFreshness.Before(ctx)
+	}
+	if stepErr != nil {
+		status = "failed"
+	} else if rpaDesignerConfigBool(node.Config, "disableBlock", false) {
 		status = "skipped"
 		output["reason"] = "节点已禁用"
 	} else {
@@ -5019,6 +4591,12 @@ func (a *App) runRpaDesignerNode(ctx context.Context, session *rpaDesignerTarget
 			} else {
 				status = "failed"
 			}
+		}
+	}
+	if stepErr == nil && status == "success" && runCtx != nil && runCtx.DOMFreshness != nil && rpaDesignerNodeAffectsDOM(node.Type) {
+		stepErr = runCtx.DOMFreshness.After(ctx)
+		if stepErr != nil {
+			status = "failed"
 		}
 	}
 	pageURL := ""
@@ -5054,8 +4632,20 @@ func (a *App) runRpaDesignerNode(ctx context.Context, session *rpaDesignerTarget
 	}
 	if stepErr != nil {
 		step.Error = stepErr.Error()
+		step.ErrorCode = rpaDesignerFailureCode(stepErr)
 	}
 	return step
+}
+
+func rpaDesignerNodeAffectsDOM(nodeType string) bool {
+	switch strings.TrimSpace(nodeType) {
+	case "new-tab", "new-window", "switch-tab", "close-tab", "tab-url", "reload-tab", "go-back", "forward-page",
+		"event-click", "link", "forms", "handle-dialog", "switch-to", "create-element", "trigger-event",
+		"upload-file", "press-key", "element-scroll", "javascript-code":
+		return true
+	default:
+		return false
+	}
 }
 
 func rpaDesignerSelectorRepairHint(node rpaDesignerWorkflowNode, err error, pageURL string) map[string]interface{} {
@@ -5088,138 +4678,6 @@ func rpaDesignerSelectorRepairHint(node rpaDesignerWorkflowNode, err error, page
 		"findBy":      findBy,
 		"pageUrl":     pageURL,
 		"error":       err.Error(),
-	}
-}
-
-func (a *App) executeRpaDesignerNode(ctx context.Context, session *rpaDesignerTargetSession, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
-	if session == nil {
-		return nil, fmt.Errorf("Designer session 未初始化")
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(node.Type) == "email" {
-		node.Config = cloneAnyMap(node.Config)
-	} else {
-		node.Config = rpaDesignerRenderConfigMapTemplates(node.Config, runCtx)
-	}
-	switch strings.TrimSpace(node.Type) {
-	case "trigger":
-		return map[string]interface{}{"ok": true, "message": "手动试运行触发"}, nil
-	case "note":
-		return map[string]interface{}{"ok": true, "message": "注释节点不执行页面操作"}, nil
-	case "delay":
-		return rpaDesignerRunDelay(ctx, node.Config)
-	case "execute-workflow":
-		return a.rpaDesignerRunExecuteWorkflow(ctx, session, node.Config, runCtx)
-	case "export-data":
-		return a.rpaDesignerRunExportData(ctx, session, node.Config, runCtx)
-	case "blocks-group", "block-package":
-		return a.rpaDesignerRunBlocksGroup(ctx, session, node, runCtx)
-	case "clipboard":
-		return a.rpaDesignerRunClipboard(ctx, session, node.Config, runCtx)
-	case "email":
-		return a.rpaDesignerRunEmail(ctx, node.Config, runCtx)
-	case "random-generator":
-		return a.rpaDesignerRunRandomGenerator(ctx, node.Config, runCtx)
-	case "wait-connections":
-		return rpaDesignerRunWaitConnections(ctx, node, runCtx)
-	case "notification":
-		return a.rpaDesignerRunNotification(node.Config, runCtx)
-	case "parameter-prompt":
-		return rpaDesignerRunParameterPrompt(ctx, node.Config, runCtx)
-	case "active-tab":
-		return a.rpaDesignerRunActiveTab(session)
-	case "new-tab":
-		return a.rpaDesignerRunNewTab(ctx, session, node.Config)
-	case "switch-tab":
-		return a.rpaDesignerRunSwitchTab(ctx, session, node.Config, runCtx)
-	case "new-window":
-		return a.rpaDesignerRunNewWindow(ctx, session, node.Config)
-	case "reload-tab":
-		return a.rpaDesignerRunReloadTab(ctx, session)
-	case "go-back":
-		return a.rpaDesignerRunHistoryStep(ctx, session, -1)
-	case "forward-page":
-		return a.rpaDesignerRunHistoryStep(ctx, session, 1)
-	case "close-tab":
-		return a.rpaDesignerRunCloseTab(ctx, session, node.Config, runCtx)
-	case "tab-url":
-		return rpaDesignerRunTabURL(session, node.Config)
-	case "browser-event":
-		return a.rpaDesignerRunBrowserEvent(ctx, session, node.Config)
-	case "handle-dialog":
-		return a.rpaDesignerRunHandleDialog(ctx, session, node.Config)
-	case "handle-download":
-		return a.rpaDesignerRunHandleDownload(ctx, session, node.Config, runCtx)
-	case "cookie":
-		return a.rpaDesignerRunCookie(ctx, session, node.Config)
-	case "reset-browser-data":
-		return a.rpaDesignerRunResetBrowserData(ctx, session, node, runCtx)
-	case "event-click", "link":
-		return a.rpaDesignerRunClick(ctx, session, node, runCtx)
-	case "forms":
-		return a.rpaDesignerRunForms(ctx, session, node.Config, runCtx)
-	case "get-text":
-		return a.rpaDesignerRunGetText(ctx, session, node.Config, runCtx)
-	case "element-exists":
-		return a.rpaDesignerRunElementExists(ctx, session, node.Config)
-	case "element-scroll":
-		return a.rpaDesignerRunElementScroll(ctx, session, node.Config, runCtx)
-	case "attribute-value":
-		return a.rpaDesignerRunAttributeValue(ctx, session, node.Config)
-	case "javascript-code":
-		return a.rpaDesignerRunJavaScriptCode(ctx, session, node.Config, runCtx)
-	case "trigger-event":
-		return a.rpaDesignerRunTriggerEvent(ctx, session, node.Config)
-	case "switch-to":
-		return a.rpaDesignerRunSwitchTo(ctx, session, node.Config, runCtx)
-	case "upload-file":
-		return a.rpaDesignerRunUploadFile(ctx, session, node.Config)
-	case "hover-element":
-		return a.rpaDesignerRunHoverElement(ctx, session, node.Config)
-	case "save-assets":
-		return a.rpaDesignerRunSaveAssets(ctx, session, node.Config, runCtx)
-	case "press-key":
-		return a.rpaDesignerRunPressKey(ctx, session, node.Config)
-	case "create-element":
-		return a.rpaDesignerRunCreateElement(ctx, session, node.Config, runCtx)
-	case "webhook":
-		return rpaDesignerRunHTTP(ctx, node.Config, runCtx)
-	case "take-screenshot":
-		return rpaDesignerRunScreenshot(session, node.Config, runCtx)
-	case "conditions":
-		return a.rpaDesignerRunConditions(ctx, session, node.Config, runCtx)
-	case "repeat-task":
-		return a.rpaDesignerRunRepeatTask(ctx, node, runCtx)
-	case "while-loop":
-		return a.rpaDesignerRunWhileLoop(ctx, session, node.Config, runCtx)
-	case "loop-data":
-		return a.rpaDesignerRunLoopData(ctx, session, node, runCtx)
-	case "loop-elements":
-		return a.rpaDesignerRunLoopElements(ctx, session, node, runCtx)
-	case "loop-breakpoint":
-		return a.rpaDesignerRunLoopBreakpoint(ctx, node.Config, runCtx)
-	case "insert-data":
-		return rpaDesignerRunInsertData(node.Config, runCtx)
-	case "delete-data":
-		return rpaDesignerRunDeleteData(node.Config, runCtx)
-	case "log-data":
-		return rpaDesignerRunLogData(node.Config, runCtx)
-	case "slice-variable":
-		return rpaDesignerRunSliceVariable(node.Config, runCtx)
-	case "increase-variable":
-		return rpaDesignerRunIncreaseVariable(node.Config, runCtx)
-	case "regex-variable":
-		return rpaDesignerRunRegexVariable(node.Config, runCtx)
-	case "data-mapping":
-		return rpaDesignerRunDataMapping(node.Config, runCtx)
-	case "sort-data":
-		return rpaDesignerRunSortData(node.Config, runCtx)
-	case "workflow-state":
-		return rpaDesignerRunWorkflowState(node.Config, runCtx)
-	default:
-		return nil, fmt.Errorf("Designer Runner 暂未实现节点类型: %s", node.Type)
 	}
 }
 
@@ -5268,7 +4726,7 @@ func rpaDesignerResolveDelayMS(config map[string]any) (int, int, int, error) {
 }
 
 func (a *App) rpaDesignerRunExecuteWorkflow(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
-	workflowID := strings.TrimSpace(rpaDesignerConfigString(config, "workflowId", ""))
+	workflowID := strings.TrimSpace(rpaDesignerConditionComparableString(rpaDesignerRenderConditionTemplate(config["workflowId"], runCtx)))
 	if workflowID == "" {
 		return nil, fmt.Errorf("执行工作流节点缺少工作流 ID")
 	}
@@ -5278,17 +4736,29 @@ func (a *App) rpaDesignerRunExecuteWorkflow(ctx context.Context, session *rpaDes
 	if runCtx.InlineDepth >= 5 {
 		return nil, fmt.Errorf("子工作流调用深度超过限制")
 	}
-	dao, err := a.ensureRpaDAO()
-	if err != nil {
-		return nil, err
-	}
-	workflow, err := dao.GetWorkflow(workflowID)
-	if err != nil {
-		return nil, err
-	}
-	definition, err := parseRpaDesignerWorkflowDefinition(workflow.DefinitionJSON)
-	if err != nil {
-		return nil, err
+	workflowName := ""
+	var definition rpaDesignerWorkflowDefinition
+	if runCtx.FrozenDependencies != nil {
+		frozen, ok := runCtx.FrozenDependencies["workflow:"+workflowID]
+		if !ok || frozen.Kind != "workflow" {
+			return nil, fmt.Errorf("子工作流不在冻结的运行快照中: %s", workflowID)
+		}
+		workflowName = frozen.Name
+		definition = frozen.Definition
+	} else {
+		dao, err := a.ensureRpaDAO()
+		if err != nil {
+			return nil, err
+		}
+		workflow, err := dao.GetWorkflow(workflowID)
+		if err != nil {
+			return nil, err
+		}
+		workflowName = workflow.Name
+		definition, err = parseRpaDesignerWorkflowDefinition(workflow.DefinitionJSON)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	childVariables := map[string]interface{}{}
@@ -5299,14 +4769,16 @@ func (a *App) rpaDesignerRunExecuteWorkflow(ctx context.Context, session *rpaDes
 		childVariables[key] = value
 	}
 	childCtx := &rpaDesignerRunContext{
-		Variables:   childVariables,
-		LastOutput:  map[string]interface{}{},
-		LastOK:      true,
-		RunID:       runCtx.RunID,
-		WorkflowID:  workflowID,
-		Settings:    runCtx.Settings,
-		CallStack:   append(rpaDesignerCopyStringSlice(runCtx.CallStack), workflowID),
-		InlineDepth: runCtx.InlineDepth + 1,
+		Variables:          childVariables,
+		LastOutput:         map[string]interface{}{},
+		LastOK:             true,
+		RunID:              runCtx.RunID,
+		WorkflowID:         workflowID,
+		Settings:           runCtx.Settings,
+		CallStack:          append(rpaDesignerCopyStringSlice(runCtx.CallStack), workflowID),
+		InlineDepth:        runCtx.InlineDepth + 1,
+		FrozenDependencies: runCtx.FrozenDependencies,
+		DOMFreshness:       runCtx.DOMFreshness,
 	}
 	steps, err := a.rpaDesignerRunInlineDefinition(ctx, session, definition, childCtx, "", 200)
 	executeID := strings.TrimSpace(rpaDesignerConfigString(config, "executeId", ""))
@@ -5314,8 +4786,8 @@ func (a *App) rpaDesignerRunExecuteWorkflow(ctx context.Context, session *rpaDes
 		executeID = workflowID
 	}
 	childResult := map[string]interface{}{
-		"workflowId": workflow.WorkflowID,
-		"name":       workflow.Name,
+		"workflowId": workflowID,
+		"name":       workflowName,
 		"executeId":  executeID,
 		"variables":  childCtx.Variables,
 		"table":      rpaDesignerRunTable(childCtx),
@@ -5326,8 +4798,8 @@ func (a *App) rpaDesignerRunExecuteWorkflow(ctx context.Context, session *rpaDes
 	runCtx.Variables["__workflows"] = workflows
 	output := map[string]interface{}{
 		"ok":                   err == nil,
-		"workflowId":           workflow.WorkflowID,
-		"name":                 workflow.Name,
+		"workflowId":           workflowID,
+		"name":                 workflowName,
 		"executeId":            executeID,
 		"childSteps":           len(steps),
 		"workflow":             childResult,
@@ -5543,14 +5015,16 @@ func (a *App) rpaDesignerRunBlocksGroup(ctx context.Context, session *rpaDesigne
 		}, nil
 	}
 	groupCtx := &rpaDesignerRunContext{
-		Variables:   runCtx.Variables,
-		LastOutput:  cloneInterfaceMap(runCtx.LastOutput),
-		LastOK:      runCtx.LastOK,
-		RunID:       runCtx.RunID,
-		WorkflowID:  runCtx.WorkflowID,
-		Settings:    runCtx.Settings,
-		CallStack:   rpaDesignerCopyStringSlice(runCtx.CallStack),
-		InlineDepth: runCtx.InlineDepth + 1,
+		Variables:          runCtx.Variables,
+		LastOutput:         cloneInterfaceMap(runCtx.LastOutput),
+		LastOK:             runCtx.LastOK,
+		RunID:              runCtx.RunID,
+		WorkflowID:         runCtx.WorkflowID,
+		Settings:           runCtx.Settings,
+		CallStack:          rpaDesignerCopyStringSlice(runCtx.CallStack),
+		InlineDepth:        runCtx.InlineDepth + 1,
+		FrozenDependencies: runCtx.FrozenDependencies,
+		DOMFreshness:       runCtx.DOMFreshness,
 	}
 	steps, err := a.rpaDesignerRunInlineDefinition(ctx, session, definition, groupCtx, "", 100)
 	runCtx.LastOutput = groupCtx.LastOutput
@@ -5572,9 +5046,22 @@ func (a *App) rpaDesignerRunBlocksGroup(ctx context.Context, session *rpaDesigne
 }
 
 func (a *App) rpaDesignerResolveBlocksGroupDefinition(config map[string]any, runCtx *rpaDesignerRunContext) (rpaDesignerWorkflowDefinition, map[string]interface{}, error) {
-	packageID := strings.TrimSpace(firstNonEmptyString(config["packageId"], config["packageID"], config["package"]))
+	packageID := strings.TrimSpace(rpaDesignerConditionComparableString(rpaDesignerRenderConditionTemplate(firstNonEmptyString(config["packageId"], config["packageID"], config["package"]), runCtx)))
 	if packageID == "" {
 		return rpaDesignerBlocksGroupDefinition(config), map[string]interface{}{"source": "inline"}, nil
+	}
+	workflowID := ""
+	if runCtx != nil {
+		workflowID = strings.TrimSpace(runCtx.WorkflowID)
+	}
+	if runCtx != nil && runCtx.FrozenDependencies != nil {
+		frozen, ok := runCtx.FrozenDependencies["package:"+packageID]
+		if !ok || frozen.Kind != "package" || (workflowID != "" && frozen.WorkflowID != workflowID) {
+			return rpaDesignerWorkflowDefinition{}, nil, fmt.Errorf("Designer 包不在冻结的运行快照中: %s", packageID)
+		}
+		return frozen.Definition, map[string]interface{}{
+			"source": "package", "packageId": frozen.ID, "packageName": frozen.Name, "packageType": frozen.PackageType,
+		}, nil
 	}
 	dao, err := a.ensureRpaDAO()
 	if err != nil {
@@ -5584,10 +5071,6 @@ func (a *App) rpaDesignerResolveBlocksGroupDefinition(config map[string]any, run
 	if err != nil {
 		return rpaDesignerWorkflowDefinition{}, nil, fmt.Errorf("读取 Designer 包失败: %w", err)
 	}
-	workflowID := ""
-	if runCtx != nil {
-		workflowID = strings.TrimSpace(runCtx.WorkflowID)
-	}
 	if workflowID != "" && strings.TrimSpace(pkg.WorkflowID) != workflowID {
 		return rpaDesignerWorkflowDefinition{}, nil, fmt.Errorf("Designer 包不属于当前工作流: %s", packageID)
 	}
@@ -5595,12 +5078,7 @@ func (a *App) rpaDesignerResolveBlocksGroupDefinition(config map[string]any, run
 	if err != nil {
 		return rpaDesignerWorkflowDefinition{}, nil, fmt.Errorf("Designer 包 definition 无效: %w", err)
 	}
-	return definition, map[string]interface{}{
-		"source":      "package",
-		"packageId":   pkg.PackageID,
-		"packageName": pkg.Name,
-		"packageType": pkg.PackageType,
-	}, nil
+	return definition, map[string]interface{}{"source": "package", "packageId": pkg.PackageID, "packageName": pkg.Name, "packageType": pkg.PackageType}, nil
 }
 
 func (a *App) rpaDesignerRunClipboard(ctx context.Context, session *rpaDesignerTargetSession, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
@@ -10782,6 +10260,7 @@ func (a *App) rpaDesignerRunReloadTab(ctx context.Context, session *rpaDesignerT
 	if _, err := cdpCallWebSocket(session.Target.WebSocketURL, "Page.reload", map[string]any{"ignoreCache": false}); err != nil {
 		return nil, err
 	}
+	a.revokeRpaAssistantGroundingTarget(session.ProfileID, session.Target.Id)
 	if err := rpaDesignerWaitForTargetPageReady(ctx, session.DebugPort, session.Target, 15000); err != nil {
 		return map[string]interface{}{"ok": false, "url": session.Target.Url, "waitTabLoaded": true, "error": err.Error()}, err
 	}
@@ -10807,6 +10286,7 @@ func (a *App) rpaDesignerRunHistoryStep(ctx context.Context, session *rpaDesigne
 	if _, err := cdpCallWebSocket(session.Target.WebSocketURL, "Page.navigateToHistoryEntry", map[string]any{"entryId": entryID}); err != nil {
 		return nil, err
 	}
+	a.revokeRpaAssistantGroundingTarget(session.ProfileID, session.Target.Id)
 	if err := rpaDesignerWaitForTargetPageReady(ctx, session.DebugPort, session.Target, 15000); err != nil {
 		return map[string]interface{}{"ok": false, "entryId": entryID, "url": stringFromAny(entry["url"]), "waitTabLoaded": true, "error": err.Error()}, err
 	}
@@ -10937,6 +10417,7 @@ func (a *App) rpaDesignerRunCloseTab(ctx context.Context, session *rpaDesignerTa
 		if err := rpaDesignerWaitForTargetClosed(ctx, session.DebugPort, target.Id, 3*time.Second); err != nil {
 			return nil, err
 		}
+		a.revokeRpaAssistantGroundingTarget(session.ProfileID, target.Id)
 		closedIDs = append(closedIDs, target.Id)
 	}
 	activatedTarget := windowSyncTarget{}
@@ -24304,6 +23785,7 @@ func (a *App) rpaDesignerSessionForProfile(profileID string) (rpaDesignerTargetS
 		rpaDesignerSessions.mu.Lock()
 		delete(rpaDesignerSessions.sessions, profileID)
 		rpaDesignerSessions.mu.Unlock()
+		a.revokeRpaAssistantGroundingProfile(profileID)
 	}
 
 	debugPort, err := a.getDebugPort(profileID)
@@ -24315,19 +23797,59 @@ func (a *App) rpaDesignerSessionForProfile(profileID string) (rpaDesignerTargetS
 		return rpaDesignerTargetSession{}, err
 	}
 	session = rpaDesignerTargetSession{
-		ProfileID: profileID,
-		DebugPort: debugPort,
-		Target:    target,
-		TargetURL: target.Url,
+		ProfileID:           profileID,
+		DebugPort:           debugPort,
+		LifecycleGeneration: nextRpaDesignerSessionGeneration(),
+		Target:              target,
+		TargetURL:           target.Url,
 	}
-	storeRpaDesignerSession(session)
+	if !storeRpaDesignerSession(session) {
+		return rpaDesignerTargetSession{}, fmt.Errorf("RPA Designer 会话已更新，请重试")
+	}
 	return session, nil
 }
 
-func storeRpaDesignerSession(session rpaDesignerTargetSession) {
+func storeRpaDesignerSession(session rpaDesignerTargetSession) bool {
 	rpaDesignerSessions.mu.Lock()
 	defer rpaDesignerSessions.mu.Unlock()
+	if session.LifecycleGeneration == 0 {
+		if current := rpaDesignerSessions.sessions[session.ProfileID]; current.LifecycleGeneration != 0 {
+			session.LifecycleGeneration = current.LifecycleGeneration
+		} else {
+			rpaDesignerSessions.sequence++
+			session.LifecycleGeneration = rpaDesignerSessions.sequence
+		}
+	}
+	if current := rpaDesignerSessions.sessions[session.ProfileID]; current.LifecycleGeneration > session.LifecycleGeneration {
+		return false
+	}
 	rpaDesignerSessions.sessions[session.ProfileID] = session
+	return true
+}
+
+func rpaDesignerSessionIsCurrent(session rpaDesignerTargetSession) bool {
+	rpaDesignerSessions.mu.Lock()
+	defer rpaDesignerSessions.mu.Unlock()
+	return rpaDesignerSessionIsCurrentLocked(session)
+}
+
+func rpaDesignerSessionIsCurrentLocked(session rpaDesignerTargetSession) bool {
+	current, ok := rpaDesignerSessions.sessions[session.ProfileID]
+	return ok && current.LifecycleGeneration == session.LifecycleGeneration && current.Target.Id == session.Target.Id
+}
+
+func currentRpaDesignerSession(profileID string) (rpaDesignerTargetSession, bool) {
+	rpaDesignerSessions.mu.Lock()
+	defer rpaDesignerSessions.mu.Unlock()
+	session, ok := rpaDesignerSessions.sessions[profileID]
+	return session, ok
+}
+
+func nextRpaDesignerSessionGeneration() uint64 {
+	rpaDesignerSessions.mu.Lock()
+	defer rpaDesignerSessions.mu.Unlock()
+	rpaDesignerSessions.sequence++
+	return rpaDesignerSessions.sequence
 }
 
 func rpaDesignerSessionInfo(session rpaDesignerTargetSession) *RpaDesignerSessionInfo {
@@ -24610,6 +24132,7 @@ func anyMapSliceFromAny(value any) []map[string]any {
 }
 
 func rpaElementSelectorInjectionScript(selectorMode string, selectorContext string) string {
+	selectorContext = rpaDesignerSelectorRuntimeContext(selectorContext)
 	return fmt.Sprintf(`(() => {
   if (window.__lemonRpaSelectorStop) {
     try { window.__lemonRpaSelectorStop(); } catch (_) {

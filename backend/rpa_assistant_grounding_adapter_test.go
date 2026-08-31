@@ -1,0 +1,100 @@
+package backend
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"trace-browser/backend/internal/rpaassistant/grounding"
+)
+
+func TestRpaAssistantGroundingFixtureManifest(t *testing.T) {
+	manifestPath := filepath.Join("testdata", "rpa-grounding", "manifest.v1.json")
+	data, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest struct {
+		SchemaVersion  int    `json:"schemaVersion"`
+		FixtureVersion string `json:"fixtureVersion"`
+		Fixtures       []struct {
+			ID   string `json:"id"`
+			Path string `json:"path"`
+		} `json:"fixtures"`
+	}
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if manifest.SchemaVersion != 1 || manifest.FixtureVersion != "1.0.0" || len(manifest.Fixtures) != 7 {
+		t.Fatalf("unexpected fixture manifest: %#v", manifest)
+	}
+	seen := map[string]bool{}
+	for _, fixture := range manifest.Fixtures {
+		if fixture.ID == "" || fixture.Path == "" || seen[fixture.ID] {
+			t.Fatalf("invalid fixture entry: %#v", fixture)
+		}
+		seen[fixture.ID] = true
+		if _, err := os.Stat(filepath.Join("testdata", "rpa-grounding", fixture.Path)); err != nil {
+			t.Fatalf("fixture %s: %v", fixture.ID, err)
+		}
+	}
+}
+
+func TestRpaAssistantUserPickRejectsStaleSessionGeneration(t *testing.T) {
+	profileID := "grounding-stale-session-test"
+	t.Cleanup(func() {
+		rpaDesignerSessions.mu.Lock()
+		delete(rpaDesignerSessions.sessions, profileID)
+		rpaDesignerSessions.mu.Unlock()
+	})
+	current := rpaDesignerTargetSession{ProfileID: profileID, LifecycleGeneration: 2, Target: windowSyncTarget{Id: "target-new"}}
+	stale := rpaDesignerTargetSession{ProfileID: profileID, LifecycleGeneration: 1, Target: windowSyncTarget{Id: "target-old"}}
+	if !storeRpaDesignerSession(current) || storeRpaDesignerSession(stale) {
+		t.Fatal("stale session generation replaced current session")
+	}
+	if !rpaDesignerSessionIsCurrent(current) || rpaDesignerSessionIsCurrent(stale) {
+		t.Fatal("session generation freshness check is incorrect")
+	}
+}
+
+func TestRpaAssistantGroundingAdapterUsesEmbeddedSemanticCollector(t *testing.T) {
+	script := grounding.CollectorScript()
+	if strings.TrimSpace(script) == "" {
+		t.Fatal("embedded collector is empty")
+	}
+	for _, forbidden := range []string{"document.cookie", "localStorage", "sessionStorage", "outerHTML", "innerHTML"} {
+		if strings.Contains(script, forbidden) {
+			t.Fatalf("embedded collector reads %s", forbidden)
+		}
+	}
+}
+
+func TestRpaAssistantGroundingRootTargetIsExact(t *testing.T) {
+	targets := []windowSyncTarget{
+		{Id: "page-1", Type: "page", Url: "https://one.test", WebSocketURL: "ws://one"},
+		{Id: "page-2", Type: "page", Url: "https://two.test", WebSocketURL: "ws://two"},
+	}
+	target, err := groundingRootTarget(targets[0], targets, "page-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target.Id != "page-2" {
+		t.Fatalf("target = %s", target.Id)
+	}
+	if _, err := groundingRootTarget(targets[0], targets, "missing"); err == nil {
+		t.Fatal("missing exact target was accepted")
+	}
+}
+
+func TestRpaAssistantUserPickScopeStaysOutOfPageScript(t *testing.T) {
+	contextJSON := `{"purpose":"click-target","grounding":{"nodeId":"node-1","config":{"value":"private-input-canary"}}}`
+	script := rpaElementSelectorInjectionScript("single", contextJSON)
+	if strings.Contains(script, "private-input-canary") || strings.Contains(script, `\"grounding\"`) {
+		t.Fatal("backend-only user pick scope was embedded into target page script")
+	}
+	if !strings.Contains(script, "click-target") {
+		t.Fatal("public picker context was removed with grounding scope")
+	}
+}

@@ -1,7 +1,6 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/transport/protoipc"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -10,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"trace-browser/backend/internal/transport/protoipc"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -88,6 +88,7 @@ func (ipc *Wails3ProtoIPC) RawMessageHandler() func(application.Window, string, 
 }
 
 func (ipc *Wails3ProtoIPC) dispatchRawMessage(window application.Window, ctx context.Context, dispatcher *protoipc.Dispatcher, payload []byte) {
+	defer protoipc.ZeroBytes(payload)
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			log.Printf("Wails3 Proto IPC raw dispatch panic: %v\n%s", recovered, debug.Stack())

@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://trace-browser.local/schemas/rpa/patch-admission.v1.schema.json",
+  "title": "RPA Assistant Patch Admission Summary",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "admissionId", "sessionId", "requestId", "workflowId", "state", "createdAt", "expiresAt", "baseDefinitionHash", "definitionHash", "executionHash", "snapshotId", "catalogHash", "catalogVersion", "promptVersion", "providerVersion", "preview"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "admissionId": { "type": "string", "minLength": 16, "maxLength": 256 },
+    "sessionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "requestId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "workflowId": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "state": { "enum": ["active", "committing", "committed", "rejected", "revoked", "expired"] },
+    "createdAt": { "type": "string", "format": "date-time" },
+    "expiresAt": { "type": "string", "format": "date-time" },
+    "baseDefinitionHash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "definitionHash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "executionHash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "snapshotId": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "catalogHash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "catalogVersion": { "type": "integer", "minimum": 1 },
+    "promptVersion": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "providerVersion": { "type": "string", "minLength": 1, "maxLength": 512 },
+    "preview": { "type": "object" }
+  }
+}

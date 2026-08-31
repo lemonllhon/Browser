@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://trace-browser.local/schemas/rpa/validation-report.v1.schema.json",
+  "title": "Trace RPA validation report v1",
+  "type": "object",
+  "required": ["schemaVersion", "status", "findings", "applyEnabled", "blockingReasons"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "status": { "enum": ["pass", "warning", "error"] },
+    "findings": { "type": "array", "maxItems": 1024, "items": { "$ref": "#/$defs/finding" } },
+    "applyEnabled": { "type": "boolean" },
+    "blockingReasons": { "type": "array", "maxItems": 256, "items": { "type": "string", "maxLength": 2048 } }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "finding": {
+      "type": "object",
+      "required": ["code", "severity", "message"],
+      "properties": {
+        "code": { "type": "string", "pattern": "^[a-z][a-z0-9_.-]{0,127}$" },
+        "severity": { "enum": ["warning", "error"] },
+        "message": { "type": "string", "maxLength": 4096 },
+        "operationId": { "type": "string", "maxLength": 128 },
+        "nodeId": { "type": "string", "maxLength": 128 },
+        "edgeId": { "type": "string", "maxLength": 256 },
+        "configPath": { "type": "string", "maxLength": 1024 },
+        "action": { "type": "string", "maxLength": 2048 }
+      },
+      "additionalProperties": false
+    }
+  }
+}

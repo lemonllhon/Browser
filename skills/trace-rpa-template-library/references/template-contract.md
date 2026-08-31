@@ -1,5 +1,7 @@
 # 模板图契约
 
+权威数据源：`shared/rpa/workflow-templates.v1.json`。前端通过 `frontend/src/modules/browser/rpa/workflowTemplates.ts` 注入 runtime IDs；业务向导只按 logical ref 覆盖字段。
+
 ## WorkflowDefinition
 
 ```text

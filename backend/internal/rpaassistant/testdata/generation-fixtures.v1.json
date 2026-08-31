@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    {
+      "id": "search-open-extract",
+      "prompt": "Search for a product, open matching results, extract title and price, then export rows.",
+      "expectedNodeTypes": ["forms", "event-click", "get-text", "export-data"]
+    },
+    {
+      "id": "multi-control-form",
+      "prompt": "Fill text, select, checkbox, and radio controls but stop before final submission.",
+      "expectedNodeTypes": ["forms"]
+    },
+    {
+      "id": "pagination-export",
+      "prompt": "Traverse repeated result pages, collect text fields, and export all rows.",
+      "expectedNodeTypes": ["loop-data", "event-click", "get-text", "export-data"]
+    },
+    {
+      "id": "dynamic-wait-popup",
+      "prompt": "Wait for dynamic content, close a conditional dialog, and extract the result.",
+      "expectedNodeTypes": ["delay", "conditions", "handle-dialog", "get-text"]
+    },
+    {
+      "id": "iframe-shadow-state",
+      "prompt": "Use grounded iframe and shadow targets, click the control, and verify resulting state.",
+      "expectedNodeTypes": ["event-click", "conditions"]
+    }
+  ]
+}

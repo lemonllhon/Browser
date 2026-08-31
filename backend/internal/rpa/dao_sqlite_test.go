@@ -856,6 +856,35 @@ func TestTaskRunnerSequentialAggregatesInstanceResults(t *testing.T) {
 	}
 }
 
+func TestTaskRunnerSequentialStopsAfterFirstFailure(t *testing.T) {
+	dao := newTestRpaDAO(t)
+	workflow, err := dao.CreateWorkflow(WorkflowInput{Name: "sequential stop", DefinitionJSON: `{"schemaVersion":1,"nodes":[],"edges":[]}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := dao.CreateTask(TaskInput{
+		TaskName: "sequential stop", WorkflowID: workflow.WorkflowID, TaskType: TaskTypeImmediate,
+		ProfileIDs: []string{"profile-a", "profile-b"}, InstanceRunMode: InstanceRunModeSequential,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	executor := &recordingWorkflowExecutor{results: map[string]WorkflowExecutionResult{
+		"profile-a": {Status: RunStatusFailed, Error: "first failed"},
+		"profile-b": {Status: RunStatusSuccess},
+	}}
+	result, err := NewTaskRunner(dao, executor).RunTask(context.Background(), task.TaskID, RunTriggerManual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := executor.order, []string{"profile-a"}; !sameStrings(got, want) {
+		t.Fatalf("execution order = %#v; want %#v", got, want)
+	}
+	if result.Run.Status != RunStatusFailed || result.Run.Instances[1].Status != RunStatusCancelled || result.Run.Instances[1].Error != "sequential predecessor failed" {
+		t.Fatalf("sequential stop result = %#v", result.Run)
+	}
+}
+
 func TestTaskRunnerParallelRunsInstancesConcurrently(t *testing.T) {
 	dao := newTestRpaDAO(t)
 	workflow, err := dao.CreateWorkflow(WorkflowInput{

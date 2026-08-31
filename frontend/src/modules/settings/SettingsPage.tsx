@@ -26,6 +26,7 @@ import type { AppSettings } from './types'
 import { defaultSettings } from './types'
 import { useBackupStore } from '../../store/backupStore'
 import { appUpdateReleaseKey, hasDeferredAppUpdate, rememberDeferredAppUpdate } from '../../shared/appUpdateUi'
+import { AIProviderSettingsSection } from './AIProviderSettingsSection'
 
 interface BackupExportLogItem {
   id: number
@@ -70,6 +71,7 @@ export function SettingsPage() {
   const [updateProgress, setUpdateProgress] = useState<AppUpdateDownloadProgress | null>(null)
   const [updateModalOpen, setUpdateModalOpen] = useState(false)
   const [updateAction, setUpdateAction] = useState<'none' | 'download-now'>('none')
+  const [aiSnapshotEpoch, setAiSnapshotEpoch] = useState(0)
   const exportLogsRef = useRef<HTMLDivElement | null>(null)
   const hasChangesRef = useRef(false)
   const savingRef = useRef(false)
@@ -345,6 +347,7 @@ export function SettingsPage() {
         toast.info('已取消初始化')
         return
       }
+      setAiSnapshotEpoch(current => current + 1)
       toast.success(res.message || '初始化完成')
     } catch (error: any) {
       toast.error(error?.message || '初始化失败')
@@ -483,6 +486,8 @@ export function SettingsPage() {
       <Card title="主题设置" subtitle="选择您喜欢的界面主题">
         <ThemeSwitcher />
       </Card>
+
+      <AIProviderSettingsSection key={aiSnapshotEpoch} returnRoute={searchParams.get('returnTo')} />
 
       {/* 基础设置 */}
       <Card title="基础设置" subtitle="应用的基本信息配置">

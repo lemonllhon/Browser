@@ -1,0 +1,193 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { useState, type ComponentProps } from 'react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  getRpaElementSelectorResult,
+  consumeRpaAssistantUserPick,
+  startRpaDesignerSession,
+  startRpaElementSelector,
+} from '../../../../../shared/backend/client'
+import type { DefinitionChangeHandler, WorkflowNode } from '../model/types'
+import { ElementSelectorPanel } from './ElementSelectorPanel'
+import { createSelectorListCaptureDraft } from './listCaptureModel'
+import type { ElementSelectorState, ElementSelectorStatePatch } from './types'
+
+vi.mock('../../../../../shared/backend/client', () => ({
+  getRpaElementSelectorResult: vi.fn(),
+  startRpaDesignerSession: vi.fn(),
+  startRpaElementSelector: vi.fn(),
+  stopRpaElementSelector: vi.fn(),
+  consumeRpaAssistantUserPick: vi.fn(),
+}))
+
+vi.mock('../../../stores/browserSharedDataStore', () => ({
+  useBrowserSharedData: () => ({
+    profiles: [{ profileId: 'profile-1', profileName: 'Profile 1', running: true }],
+    loading: { profiles: false },
+  }),
+}))
+
+const session = {
+  profileId: 'profile-1',
+  profileName: 'Profile 1',
+  debugPort: 9222,
+  targetId: 'target-1',
+  targetUrl: 'about:blank',
+  title: 'Page',
+  connected: true,
+  selectorActive: false,
+  recorderActive: false,
+}
+
+const pickedResult = {
+  picked: true,
+  tagName: 'button',
+  text: 'Submit',
+  cssSelector: '.submit',
+  xpath: '//button',
+  attributes: { role: 'button' },
+  frameUrl: '',
+  pageUrl: 'https://example.test/form',
+  pageTitle: 'Form',
+  targetId: 'target-1',
+  targetUrl: 'https://example.test/form',
+  targetTitle: 'Form',
+  targetType: 'page',
+  coordinateSpace: 'page-viewport',
+  boundingRect: { x: 10, y: 20, width: 100, height: 40 },
+  selectorCandidates: [],
+  framePath: [{ selector: 'iframe.form' }],
+  shadowPath: [{ hostSelector: 'form-shell', mode: 'open' }],
+  selectorAction: { needsFrameSwitch: true },
+  stabilityScore: 90,
+  listData: {},
+  userPickToken: 'pick_opaque',
+  userPickExpiresAt: '2026-08-31T00:05:00Z',
+  safeCandidateIds: ['candidate_opaque'],
+}
+
+function state(patch: Partial<ElementSelectorState> = {}): ElementSelectorState {
+  return {
+    profileId: 'profile-1',
+    targetUrl: 'about:blank',
+    selectorStartDelayMs: 0,
+    session: null,
+    result: null,
+    formControls: [],
+    history: [],
+    repair: null,
+    listCapture: createSelectorListCaptureDraft(),
+    listCaptureHistory: [],
+    autoStartRequest: null,
+    ...patch,
+  }
+}
+
+function Harness({
+  initialState,
+  node,
+  onDefinitionChange,
+  onResolvedSelectorAssignment,
+}: {
+  initialState: ElementSelectorState
+  node: WorkflowNode
+  onDefinitionChange: DefinitionChangeHandler
+  onResolvedSelectorAssignment?: ComponentProps<typeof ElementSelectorPanel>['onResolvedSelectorAssignment']
+}) {
+  const [selectorState, setSelectorState] = useState(initialState)
+  const patchState = (patch: ElementSelectorStatePatch) => {
+    setSelectorState(current => ({ ...current, ...(typeof patch === 'function' ? patch(current) : patch) }))
+  }
+  return (
+    <ElementSelectorPanel
+      selectedNode={node}
+      selectedNodeLabel={node.label}
+      selectorState={selectorState}
+      onSelectorStateChange={patchState}
+      onDefinitionChange={onDefinitionChange}
+      onResolvedSelectorAssignment={onResolvedSelectorAssignment}
+    />
+  )
+}
+
+const node: WorkflowNode = {
+  id: 'node-1',
+  type: 'event-click',
+  label: 'Submit button',
+  x: 0,
+  y: 0,
+  config: { clickMode: 'single', selector: '', findBy: 'cssSelector', waitForSelector: true },
+}
+
+beforeEach(() => {
+  vi.mocked(startRpaDesignerSession).mockReset().mockResolvedValue(session)
+  vi.mocked(startRpaElementSelector).mockReset().mockResolvedValue({ ...session, selectorActive: true })
+  vi.mocked(getRpaElementSelectorResult).mockReset().mockResolvedValue(pickedResult)
+  vi.mocked(consumeRpaAssistantUserPick).mockReset().mockResolvedValue({
+    operationId: 'pick-op-1', nodeId: 'node-1', clientRef: '', nodeType: 'event-click', configPath: '/config/selector',
+    nativeConfig: { selector: '.submit', findBy: 'cssSelector', selectorBindings: { '/config/selector': { source: 'user-pick', selected: { kind: 'cssSelector', selector: '.submit' } } } },
+  })
+})
+
+describe('ElementSelectorPanel', () => {
+  it('auto-starts a wizard request with the exact selector IPC sequence', async () => {
+    render(<Harness
+      initialState={state({ autoStartRequest: { id: 'wizard-1', mode: 'single', source: 'ecommerce-wizard', label: 'Title' } })}
+      node={{ ...node, type: 'get-text', label: 'Title', config: { selector: '', findBy: 'cssSelector' } }}
+      onDefinitionChange={vi.fn()}
+    />)
+
+    await waitFor(() => expect(startRpaElementSelector).toHaveBeenCalledTimes(1))
+    expect(startRpaDesignerSession).toHaveBeenCalledWith({ profileId: 'profile-1', targetUrl: 'about:blank' })
+    const selectorContext = JSON.parse(String(vi.mocked(startRpaElementSelector).mock.calls[0][2]))
+    expect(selectorContext.grounding).toMatchObject({ nodeId: 'node-1', nodeType: 'get-text', configPath: '/config/selector' })
+    expect(await screen.findByText('等待页面点击')).toBeInTheDocument()
+  })
+
+  it('polls the active profile and consumes a completed selector result', async () => {
+    vi.useFakeTimers()
+    render(<Harness
+      initialState={state({ session: { ...session, selectorActive: true } })}
+      node={node}
+      onDefinitionChange={vi.fn()}
+    />)
+
+    await act(async () => {
+      vi.advanceTimersByTime(1000)
+      await Promise.resolve()
+    })
+    expect(getRpaElementSelectorResult).toHaveBeenCalledWith('profile-1')
+    vi.useRealTimers()
+  })
+
+  it('consumes the one-use backend token before applying a selector patch', async () => {
+    const onDefinitionChange = vi.fn<Parameters<DefinitionChangeHandler>, ReturnType<DefinitionChangeHandler>>()
+    const onResolvedSelectorAssignment = vi.fn()
+    render(<Harness initialState={state({ result: pickedResult })} node={node} onDefinitionChange={onDefinitionChange} onResolvedSelectorAssignment={onResolvedSelectorAssignment} />)
+
+    fireEvent.click(screen.getByRole('button', { name: '回填 CSS Selector' }))
+    await waitFor(() => expect(onResolvedSelectorAssignment).toHaveBeenCalledTimes(1))
+    expect(consumeRpaAssistantUserPick).toHaveBeenCalledWith('pick_opaque', '')
+    expect(onResolvedSelectorAssignment.mock.calls[0][0]).toMatchObject({ nodeId: 'node-1', configPath: '/config/selector' })
+    expect(onDefinitionChange).not.toHaveBeenCalled()
+    expect(getRpaElementSelectorResult).not.toHaveBeenCalled()
+  })
+
+  it('routes coordinate host strategies through backend resolution', async () => {
+    const coordinateResult = {
+      ...pickedResult,
+      selectorAction: {
+        actionHint: 'coordinate-click', requiresCoordinateClick: true, dynamicHost: true,
+        hostSelector: '.submit', clickPoint: { x: 20, y: 30 },
+      },
+    }
+    const onDefinitionChange = vi.fn<Parameters<DefinitionChangeHandler>, ReturnType<DefinitionChangeHandler>>()
+    const onResolvedSelectorAssignment = vi.fn()
+    render(<Harness initialState={state({ result: coordinateResult })} node={node} onDefinitionChange={onDefinitionChange} onResolvedSelectorAssignment={onResolvedSelectorAssignment} />)
+
+    fireEvent.click(screen.getByRole('button', { name: '回填 CSS Selector' }))
+    await waitFor(() => expect(consumeRpaAssistantUserPick).toHaveBeenCalledTimes(1))
+    expect(onResolvedSelectorAssignment).toHaveBeenCalledTimes(1)
+    expect(onDefinitionChange).not.toHaveBeenCalled()
+  })
+})

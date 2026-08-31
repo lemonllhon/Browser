@@ -2,18 +2,18 @@
 
 ## 必改表面
 
-1. 类型与默认配置：`automaBlockDefaults`。
-2. Block Library：`blockTemplates`。
-3. 中文编辑布局：`blockEditLayouts`、`ConfigFieldDefinition`。
+1. 类型、默认配置、字段和端口：`shared/rpa/node-catalog.v1.json`。
+2. Block Library：canonical catalog consumer + frontend node view registry。
+3. 中文编辑布局：canonical sections 投影、`ConfigFieldDefinition` 和必要的 UI-only override。
 4. 配置归一化：`normalizeNodeConfigForType`。
-5. Runner 分发：`executeRpaDesignerNode`。
+5. Runner 分发：`rpa_designer_runner_handlers.go` registry。
 6. 节点专用 Go/CDP 执行函数。
 7. 输出变量、表格或专用运行状态。
 8. 控制流端口和下一节点选择。
 9. 元素选择器适配；非 DOM 节点记录不适配原因。
 10. Trace/Automa 导入别名和导出 Schema。
 11. 步骤日志、错误、超时和状态恢复。
-12. 聚焦测试、构建和文档。
+12. catalog schema、strict validator、Runner exact-set、前端聚焦测试、构建和文档。
 
 ## 配置规则
 

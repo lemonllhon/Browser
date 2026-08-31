@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "fixtureVersion": "1.0.0",
+  "fixtures": [
+    {
+      "id": "ordinary-controls",
+      "path": "ordinary.html",
+      "expectedElements": ["search", "submit-order"],
+      "expectedUnresolvedCapabilities": []
+    },
+    {
+      "id": "dynamic-identifiers",
+      "path": "dynamic.html",
+      "expectedElements": ["stable-checkout"],
+      "expectedUnresolvedCapabilities": []
+    },
+    {
+      "id": "same-origin-frame",
+      "path": "iframe.html",
+      "expectedElements": ["frame-confirm"],
+      "expectedUnresolvedCapabilities": []
+    },
+    {
+      "id": "open-shadow-root",
+      "path": "shadow.html",
+      "expectedElements": ["shadow-save"],
+      "expectedUnresolvedCapabilities": []
+    },
+    {
+      "id": "ambiguous-labels",
+      "path": "ambiguity.html",
+      "expectedElements": ["duplicate-primary", "duplicate-secondary"],
+      "expectedUnresolvedCapabilities": []
+    },
+    {
+      "id": "privacy-redaction",
+      "path": "redaction.html",
+      "expectedElements": ["redacted-submit"],
+      "forbiddenCanaries": ["private.user@example.test", "token_abcdEFGH12345678", "Order-99887766"]
+    },
+    {
+      "id": "closed-and-cross-origin-boundaries",
+      "path": "closed.html",
+      "expectedElements": [],
+      "expectedUnresolvedCapabilities": ["closed-or-inaccessible-shadow", "inaccessible-cross-origin-frame"]
+    }
+  ]
+}

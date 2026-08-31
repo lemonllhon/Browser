@@ -81,6 +81,7 @@ func registerProtoHandlers(app *App, dispatcher *protoipc.Dispatcher) {
 	registerProtoWindowSyncHandlers(app, dispatcher)
 	registerProtoRpaHandlers(app, dispatcher)
 	registerProtoRpaDesignerHandlers(app, dispatcher)
+	registerProtoRpaAssistantHandlers(app, dispatcher)
 	registerProtoAppHandlers(app, dispatcher)
 	registerProtoProxyHandlers(app, dispatcher)
 	registerProtoCoreHandlers(app, dispatcher)

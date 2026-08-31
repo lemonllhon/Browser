@@ -73,9 +73,13 @@ export type ProtoRpaDesignerRunInput = {
   targetUrl: string
   definitionJson: string
   startNodeId?: string
-  runMode?: ProtoRpaDesignerRunMode
+  runMode?: ProtoRpaDesignerInteractiveRunMode
   runId?: string
   resumeContextJson?: string
+  trialPermitId?: string
+  repairCheckpointId?: string
+  repairCheckpointDigest?: string
+  repairStateDigest?: string
 }
 
 export type ProtoRpaDesignerSessionInfo = {
@@ -112,9 +116,13 @@ export type ProtoRpaElementSelectorResult = {
   selectorAction: Record<string, unknown>
   stabilityScore: number
   listData: Record<string, unknown>
+  userPickToken?: string
+  userPickExpiresAt?: string
+  safeCandidateIds?: string[]
 }
 
 export type ProtoRpaElementSelectorCandidate = {
+  candidateId?: string
   kind: 'cssSelector' | 'xpath' | string
   label: string
   selector: string
@@ -189,7 +197,8 @@ export type ProtoRpaDesignerRecorderResult = {
 
 export type ProtoRpaDesignerRunStatus = 'running' | 'success' | 'failed' | 'cancelled' | 'paused'
 
-export type ProtoRpaDesignerRunMode = 'workflow' | 'from-node' | 'single-node' | 'designer-plan' | 'rpa-task'
+export type ProtoRpaDesignerInteractiveRunMode = 'workflow' | 'from-node' | 'single-node'
+export type ProtoRpaDesignerRunMode = ProtoRpaDesignerInteractiveRunMode | 'designer-plan' | 'rpa-task'
 
 export type ProtoRpaDesignerStepStatus = 'success' | 'failed' | 'skipped' | 'paused' | 'cancelled'
 
@@ -205,6 +214,7 @@ export type ProtoRpaDesignerStepLog = {
   input?: Record<string, unknown>
   output?: Record<string, unknown>
   error?: string
+  errorCode?: string
   pageUrl?: string
 }
 
@@ -822,6 +832,10 @@ export function encodeRpaDesignerRunRequest(message: ProtoRpaDesignerRunInput): 
     encodeStringField(6, message.runId || ''),
     encodeStringField(7, message.resumeContextJson || ''),
     encodeStringField(8, message.workflowId || ''),
+    encodeStringField(9, message.trialPermitId || ''),
+    encodeStringField(10, message.repairCheckpointId || ''),
+    encodeStringField(11, message.repairCheckpointDigest || ''),
+    encodeStringField(12, message.repairStateDigest || ''),
   ])
 }
 
@@ -1056,6 +1070,9 @@ export function decodeRpaElementSelectorResult(payload: Uint8Array): ProtoRpaEle
     selectorAction: {},
     stabilityScore: 0,
     listData: {},
+    userPickToken: '',
+    userPickExpiresAt: '',
+    safeCandidateIds: [],
   }
 
   for (const field of readFields(payload)) {
@@ -1127,6 +1144,15 @@ export function decodeRpaElementSelectorResult(payload: Uint8Array): ProtoRpaEle
         case 21:
           result.listData = parseJsonRecord(text)
           break
+        case 22:
+          result.userPickToken = text
+          break
+        case 23:
+          result.userPickExpiresAt = text
+          break
+        case 24:
+          result.safeCandidateIds?.push(text)
+          break
       }
     }
 
@@ -1134,6 +1160,11 @@ export function decodeRpaElementSelectorResult(payload: Uint8Array): ProtoRpaEle
       result.stabilityScore = Number(decodeVarintField(field.value))
     }
   }
+
+  result.selectorCandidates = result.selectorCandidates.map((candidate, index) => ({
+    ...candidate,
+    candidateId: result.safeCandidateIds?.[index] || '',
+  }))
 
   return result
 }
@@ -1549,6 +1580,7 @@ function normalizeDesignerStepLog(value: Partial<ProtoRpaDesignerStepLog>): Prot
     input: value.input && typeof value.input === 'object' ? value.input : undefined,
     output: value.output && typeof value.output === 'object' ? value.output : undefined,
     error: typeof value.error === 'string' ? value.error : '',
+    errorCode: typeof value.errorCode === 'string' ? value.errorCode : '',
     pageUrl: typeof value.pageUrl === 'string' ? value.pageUrl : '',
   }
 }
@@ -1596,6 +1628,7 @@ function parseSelectorCandidates(text: string): ProtoRpaElementSelectorCandidate
     return value.map(item => {
       const raw = item && typeof item === 'object' ? item as Record<string, unknown> : {}
       return {
+        candidateId: typeof raw.candidateId === 'string' ? raw.candidateId : '',
         kind: typeof raw.kind === 'string' ? raw.kind : '',
         label: typeof raw.label === 'string' ? raw.label : '',
         selector: typeof raw.selector === 'string' ? raw.selector : '',

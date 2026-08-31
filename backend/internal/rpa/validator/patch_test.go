@@ -1,0 +1,204 @@
+package validator
+
+import (
+	"fmt"
+	"testing"
+
+	sharedrpa "trace-browser/shared/rpa"
+)
+
+func TestValidatePatchAtomicity(t *testing.T) {
+	base := patchBaseDefinition()
+	baseHash, _ := sharedrpa.DefinitionHash(base)
+	delayHash, _ := sharedrpa.NodeHash(base.Nodes[1])
+	absentHash, _ := sharedrpa.ValueHash(nil, false)
+	patch := validPatch(baseHash, []sharedrpa.PatchOperation{
+		sharedrpa.UpdateNodeOperation{OperationBase: opBase("update", "updateNode"), NodeID: "delay", ExpectedNodeHash: delayHash, Set: map[string]any{"/config/time": 2}, Unset: []string{}},
+		sharedrpa.AddNodeOperation{OperationBase: opBase("add", "addNode"), ClientRef: "new-delay", NodeType: "delay", Label: "New Delay", Config: map[string]any{"time": 3}, X: 500, Y: 100},
+		sharedrpa.AddEdgeOperation{OperationBase: opBase("edge", "addEdge"), ClientRef: "new-edge", SourceRef: "delay", TargetRef: "new-delay", EdgeType: "normal", PathStrategy: "bezier"},
+		sharedrpa.SetVariableOperation{OperationBase: opBase("set", "setVariable"), Name: "temporary", ExpectedValueHash: absentHash, Value: "value"},
+		sharedrpa.RemoveVariableOperation{OperationBase: opBase("remove", "removeVariable"), Name: "temporary", ExpectedValueHash: absentHash},
+	})
+	evaluation, err := ValidatePatch(ValidationContext{}, base, patch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !evaluation.Report.ApplyEnabled {
+		t.Fatalf("valid patch rejected: %+v", evaluation.Report.Findings)
+	}
+	if evaluation.IDMap["new-delay"] == "" || evaluation.IDMap["new-edge"] == "" {
+		t.Fatalf("ID map incomplete: %+v", evaluation.IDMap)
+	}
+	if len(evaluation.Definition.Nodes) != 3 || len(evaluation.Definition.Edges) != 2 {
+		t.Fatalf("unexpected patched graph size")
+	}
+	if _, exists := evaluation.Definition.Variables["temporary"]; exists {
+		t.Fatal("declared operation order was not preserved")
+	}
+	if base.Nodes[1].Config["time"] != 1 || len(base.Nodes) != 2 {
+		t.Fatal("base definition was mutated")
+	}
+
+	stale := patch
+	stale.Operations = append([]sharedrpa.PatchOperation(nil), patch.Operations...)
+	stale.Operations[0] = sharedrpa.UpdateNodeOperation{OperationBase: opBase("update", "updateNode"), NodeID: "delay", ExpectedNodeHash: "stale", Set: map[string]any{"/config/time": 9}, Unset: []string{}}
+	staleEvaluation, err := ValidatePatch(ValidationContext{}, base, stale)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasFindingCode(staleEvaluation.Report, "node_hash_mismatch") {
+		t.Fatalf("stale precondition accepted: %+v", staleEvaluation.Report.Findings)
+	}
+	if fmt.Sprint(staleEvaluation.Definition.Nodes[1].Config["time"]) != "1" {
+		t.Fatal("invalid patch produced a partial definition")
+	}
+}
+
+func TestValidatePatchHashes(t *testing.T) {
+	base := patchBaseDefinition()
+	baseHash, _ := sharedrpa.DefinitionHash(base)
+	baseExecutionHash, _ := sharedrpa.ExecutionHash(base)
+	move := validPatch(baseHash, []sharedrpa.PatchOperation{
+		sharedrpa.MoveNodeOperation{OperationBase: opBase("move", "moveNode"), NodeID: "delay", ExpectedX: 300, ExpectedY: 100, X: 700, Y: 300},
+	})
+	moved, err := ValidatePatch(ValidationContext{}, base, move)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !moved.Report.ApplyEnabled {
+		t.Fatalf("move patch rejected: %+v", moved.Report.Findings)
+	}
+	if moved.DefinitionHash == baseHash {
+		t.Fatal("layout move did not change definition hash")
+	}
+	if moved.ExecutionHash != baseExecutionHash {
+		t.Fatal("layout move changed execution hash")
+	}
+
+	delayHash, _ := sharedrpa.NodeHash(base.Nodes[1])
+	semantic := validPatch(baseHash, []sharedrpa.PatchOperation{
+		sharedrpa.UpdateNodeOperation{OperationBase: opBase("update", "updateNode"), NodeID: "delay", ExpectedNodeHash: delayHash, Set: map[string]any{"/config/time": 99}, Unset: []string{}},
+	})
+	updated, err := ValidatePatch(ValidationContext{}, base, semantic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !updated.Report.ApplyEnabled {
+		t.Fatalf("semantic patch rejected: %+v", updated.Report.Findings)
+	}
+	if updated.ExecutionHash == baseExecutionHash {
+		t.Fatal("semantic patch did not change execution hash")
+	}
+}
+
+func TestValidatePatchPreservesUntouchedManualNodes(t *testing.T) {
+	base := graphDefinition(
+		[]sharedrpa.WorkflowNode{graphNode("trigger", "trigger", nil), graphNode("cookie", "cookie", map[string]any{"type": "get"})},
+		[]sharedrpa.WorkflowEdge{graphEdge("start", "trigger", "cookie", "normal")},
+	)
+	baseHash, _ := sharedrpa.DefinitionHash(base)
+	patch := validPatch(baseHash, []sharedrpa.PatchOperation{
+		sharedrpa.MoveNodeOperation{OperationBase: opBase("move", "moveNode"), NodeID: "trigger", ExpectedX: 0, ExpectedY: 0, X: 20, Y: 30},
+	})
+	evaluation, err := ValidatePatch(ValidationContext{}, base, patch)
+	if err != nil || !evaluation.Report.ApplyEnabled {
+		t.Fatalf("untouched manual node blocked unrelated patch: %+v %v", evaluation.Report.Findings, err)
+	}
+	cookieHash, _ := sharedrpa.NodeHash(base.Nodes[1])
+	touched := validPatch(baseHash, []sharedrpa.PatchOperation{
+		sharedrpa.UpdateNodeOperation{OperationBase: opBase("touch", "updateNode"), NodeID: "cookie", ExpectedNodeHash: cookieHash, Set: map[string]any{"/config/type": "get"}, Unset: []string{}},
+	})
+	blocked, err := ValidatePatch(ValidationContext{}, base, touched)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasFindingCode(blocked.Report, "ai_ineligible_node_operation") {
+		t.Fatalf("manual prohibited node modification accepted: %+v", blocked.Report.Findings)
+	}
+	edgeHash, _ := sharedrpa.EdgeHash(base.Edges[0])
+	edgeTouched := validPatch(baseHash, []sharedrpa.PatchOperation{
+		sharedrpa.UpdateEdgeOperation{OperationBase: opBase("edge", "updateEdge"), EdgeID: "start", ExpectedEdgeHash: edgeHash, Set: map[string]any{"label": "changed"}},
+	})
+	edgeBlocked, err := ValidatePatch(ValidationContext{}, base, edgeTouched)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasFindingCode(edgeBlocked.Report, "ai_ineligible_edge_operation") {
+		t.Fatalf("manual prohibited node edge modification accepted: %+v", edgeBlocked.Report.Findings)
+	}
+}
+
+func TestValidatePatchGrandfathersUnchangedLegacyFindings(t *testing.T) {
+	base := patchBaseDefinition()
+	base.Nodes = append(base.Nodes, graphNode("orphan", "delay", map[string]any{"time": 1}))
+	base.Variables["__dataColumns"] = "[]"
+	baseHash, _ := sharedrpa.DefinitionHash(base)
+	patch := validPatch(baseHash, []sharedrpa.PatchOperation{
+		sharedrpa.MoveNodeOperation{OperationBase: opBase("move", "moveNode"), NodeID: "delay", ExpectedX: 300, ExpectedY: 100, X: 320, Y: 100},
+	})
+	evaluation, err := ValidatePatch(ValidationContext{}, base, patch)
+	if err != nil || !evaluation.Report.ApplyEnabled {
+		t.Fatalf("unchanged legacy findings blocked patch: %+v %v", evaluation.Report.Findings, err)
+	}
+}
+
+func TestValidatePatchRejectsPickerOwnedMetadata(t *testing.T) {
+	base := patchBaseDefinition()
+	baseHash, _ := sharedrpa.DefinitionHash(base)
+	patch := validPatch(baseHash, []sharedrpa.PatchOperation{
+		sharedrpa.AddNodeOperation{OperationBase: opBase("click", "addNode"), ClientRef: "click", NodeType: "event-click", Label: "Click", Config: map[string]any{
+			"multiClicks": []any{map[string]any{"selector": "", "selectorAction": map[string]any{"requiresCoordinateClick": true, "clickPoint": map[string]any{"x": 10, "y": 20}}}},
+		}},
+	})
+	evaluation, err := ValidatePatch(ValidationContext{}, base, patch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasFindingCode(evaluation.Report, "picker_owned_config") {
+		t.Fatalf("picker-owned coordinate metadata accepted: %+v", evaluation.Report.Findings)
+	}
+}
+
+func TestValidatePatchRejectsAmbiguousBaseTargets(t *testing.T) {
+	base := patchBaseDefinition()
+	base.Nodes = append(base.Nodes, sharedrpa.WorkflowNode{ID: "delay", Type: "delay", Label: "Duplicate", X: 500, Y: 100, Config: map[string]any{"time": 2}})
+	base.Edges = append(base.Edges, graphEdge("start", "trigger", "delay", "normal"))
+	baseHash, _ := sharedrpa.DefinitionHash(base)
+	patch := validPatch(baseHash, []sharedrpa.PatchOperation{
+		sharedrpa.MoveNodeOperation{OperationBase: opBase("node", "moveNode"), NodeID: "delay", ExpectedX: 300, ExpectedY: 100, X: 320, Y: 100},
+		sharedrpa.RemoveEdgeOperation{OperationBase: opBase("edge", "removeEdge"), EdgeID: "start", ExpectedEdgeHash: "irrelevant"},
+	})
+	evaluation, err := ValidatePatch(ValidationContext{}, base, patch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, code := range []string{"ambiguous_node_target", "ambiguous_edge_target"} {
+		if !hasFindingCode(evaluation.Report, code) {
+			t.Fatalf("ambiguous target %q accepted: %+v", code, evaluation.Report.Findings)
+		}
+	}
+}
+
+func patchBaseDefinition() sharedrpa.WorkflowDefinition {
+	return graphDefinition(
+		[]sharedrpa.WorkflowNode{
+			{ID: "trigger", Type: "trigger", Label: "Trigger", X: 50, Y: 100, Config: map[string]any{}},
+			{ID: "delay", Type: "delay", Label: "Delay", X: 300, Y: 100, Config: map[string]any{"time": 1}},
+		},
+		[]sharedrpa.WorkflowEdge{graphEdge("start", "trigger", "delay", "normal")},
+	)
+}
+
+func validPatch(baseHash string, operations []sharedrpa.PatchOperation) sharedrpa.WorkflowPatch {
+	return sharedrpa.WorkflowPatch{
+		SchemaVersion: 1, CatalogVersion: 1, PatchID: "patch-1", SessionID: "session-1",
+		BaseDefinitionHash: baseHash, CatalogHash: sharedrpa.CatalogHash(), Operations: operations,
+		ElementAssignments: []sharedrpa.ElementAssignment{}, ReferencedElementRefs: []string{}, UnresolvedRequirements: []string{},
+		Rationale: "test", RiskSummary: sharedrpa.PatchRiskSummary{MinimumRisk: "low", Effects: []string{}},
+		Provider: sharedrpa.PatchProvider{ProviderID: "provider", ModelID: "model", Protocol: "responses"}, GeneratedAt: "2026-08-30T00:00:00Z",
+	}
+}
+
+func opBase(id, kind string) sharedrpa.OperationBase {
+	return sharedrpa.OperationBase{OpID: id, Kind: kind}
+}

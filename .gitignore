@@ -76,6 +76,8 @@ publish/output/
 docs/
 !docs/
 docs/*
+!docs/aegis/
+!docs/aegis/**
 !docs/wails3-upgrade-plan.md
 !docs/optimization-roadmap.md
 !docs/cpu-gpu-multiwindow-optimization-plan.md
@@ -125,6 +127,8 @@ website/
 coverage/
 *.out
 tmp-debug-port*/
+qa/rpa-assistant/evidence/
+/frontend/test-results/
 
 # Env files
 .env

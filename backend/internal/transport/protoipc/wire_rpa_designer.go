@@ -72,6 +72,10 @@ type RpaDesignerRunRequest struct {
 	RunMode           string
 	RunID             string
 	ResumeContextJSON string
+	TrialPermitID     string
+	RepairCheckpointID string
+	RepairCheckpointDigest string
+	RepairStateDigest string
 }
 
 type RpaDesignerRunResponse struct {
@@ -246,6 +250,9 @@ type RpaElementSelectorResult struct {
 	TargetType         string
 	CoordinateSpace    string
 	ListDataJSON       string
+	UserPickToken      string
+	UserPickExpiresAt  string
+	SafeCandidateIDs   []string
 }
 
 func EncodeRpaDesignerWindowOpenRequest(message RpaDesignerWindowOpenRequest) []byte {
@@ -345,6 +352,10 @@ func EncodeRpaDesignerRunRequest(message RpaDesignerRunRequest) []byte {
 	out = appendStringField(out, 6, message.RunID)
 	out = appendStringField(out, 7, message.ResumeContextJSON)
 	out = appendStringField(out, 8, message.WorkflowID)
+	out = appendStringField(out, 9, message.TrialPermitID)
+	out = appendStringField(out, 10, message.RepairCheckpointID)
+	out = appendStringField(out, 11, message.RepairCheckpointDigest)
+	out = appendStringField(out, 12, message.RepairStateDigest)
 	return out
 }
 
@@ -383,6 +394,22 @@ func DecodeRpaDesignerRunRequest(payload []byte) (RpaDesignerRunRequest, error) 
 		case 8:
 			text, err := consumeStringValue(wireType, value)
 			result.WorkflowID = text
+			return err
+		case 9:
+			text, err := consumeStringValue(wireType, value)
+			result.TrialPermitID = text
+			return err
+		case 10:
+			text, err := consumeStringValue(wireType, value)
+			result.RepairCheckpointID = text
+			return err
+		case 11:
+			text, err := consumeStringValue(wireType, value)
+			result.RepairCheckpointDigest = text
+			return err
+		case 12:
+			text, err := consumeStringValue(wireType, value)
+			result.RepairStateDigest = text
 			return err
 		default:
 			return nil
@@ -1277,6 +1304,11 @@ func EncodeRpaElementSelectorResult(message RpaElementSelectorResult) []byte {
 	out = appendStringField(out, 19, message.TargetType)
 	out = appendStringField(out, 20, message.CoordinateSpace)
 	out = appendStringField(out, 21, message.ListDataJSON)
+	out = appendStringField(out, 22, message.UserPickToken)
+	out = appendStringField(out, 23, message.UserPickExpiresAt)
+	for _, candidateID := range message.SafeCandidateIDs {
+		out = appendStringField(out, 24, candidateID)
+	}
 	return out
 }
 
@@ -1376,6 +1408,18 @@ func DecodeRpaElementSelectorResult(payload []byte) (RpaElementSelectorResult, e
 		case 21:
 			text, err := consumeStringValue(wireType, value)
 			result.ListDataJSON = text
+			return err
+		case 22:
+			text, err := consumeStringValue(wireType, value)
+			result.UserPickToken = text
+			return err
+		case 23:
+			text, err := consumeStringValue(wireType, value)
+			result.UserPickExpiresAt = text
+			return err
+		case 24:
+			text, err := consumeStringValue(wireType, value)
+			result.SafeCandidateIDs = append(result.SafeCandidateIDs, text)
 			return err
 		default:
 			return nil

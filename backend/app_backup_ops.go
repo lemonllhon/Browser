@@ -2,6 +2,7 @@ package backend
 
 import (
 	"archive/zip"
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -29,7 +30,7 @@ func (a *App) BackupInitializeSystem() (map[string]interface{}, error) {
 	a.maintenanceMu.Lock()
 	defer a.maintenanceMu.Unlock()
 
-	return a.backupInitializeLocked(true)
+	return a.backupInitializeLocked(true, backupResetInitializeSystem)
 }
 
 // BackupExportPackage 导出全量配置与数据到 ZIP。
@@ -132,6 +133,13 @@ type backupMergeStats struct {
 	Conflicts int
 }
 
+type backupResetIntent uint8
+
+const (
+	backupResetInitializeSystem backupResetIntent = iota
+	backupResetRestore
+)
+
 type backupImportIssue struct {
 	ComponentID   string `json:"componentId"`
 	ComponentName string `json:"componentName"`
@@ -197,10 +205,26 @@ func (a *App) backupEmitProgress(eventName, phase string, progress int, message 
 	a.emitBackupProgressEvent(eventName, evt)
 }
 
-func (a *App) backupInitializeLocked(applyReload bool) (map[string]interface{}, error) {
-	log := logger.New("Backup")
+func (a *App) backupInitializeLocked(applyReload bool, intent backupResetIntent) (map[string]interface{}, error) {
 	a.backupStopRuntimeForMaintenance()
+	if intent == backupResetInitializeSystem && a.rpaAssistant != nil {
+		maintenanceCtx := a.ctx
+		if maintenanceCtx == nil {
+			maintenanceCtx = context.Background()
+		}
+		var result map[string]interface{}
+		err := a.initializeRpaAssistantSystem(maintenanceCtx, func() error {
+			var resetErr error
+			result, resetErr = a.backupResetDataLocked(applyReload, intent, true)
+			return resetErr
+		})
+		return result, err
+	}
+	return a.backupResetDataLocked(applyReload, intent, false)
+}
 
+func (a *App) backupResetDataLocked(applyReload bool, intent backupResetIntent, preserveRpaAssistant bool) (map[string]interface{}, error) {
+	log := logger.New("Backup")
 	defaultCfg := config.DefaultConfig()
 	oldCfg := a.config
 	if oldCfg == nil {
@@ -211,6 +235,9 @@ func (a *App) backupInitializeLocked(applyReload bool) (map[string]interface{}, 
 		backupNormalizePath(activeDBPath):          {},
 		backupNormalizePath(activeDBPath + "-wal"): {},
 		backupNormalizePath(activeDBPath + "-shm"): {},
+	}
+	if intent == backupResetRestore || preserveRpaAssistant {
+		keepFiles[backupNormalizePath(a.resolveAppPath("data/local-private"))] = struct{}{}
 	}
 
 	if err := defaultCfg.Save(a.resolveAppPath("config.yaml")); err != nil {
@@ -226,18 +253,20 @@ func (a *App) backupInitializeLocked(applyReload bool) (map[string]interface{}, 
 
 	cleared := make([]string, 0, 3)
 	dataRoot := a.resolveAppPath("data")
-	if err := backupRemoveContentsExcept(dataRoot, keepFiles); err == nil {
-		cleared = append(cleared, dataRoot)
+	if err := backupRemoveContentsExcept(dataRoot, keepFiles); err != nil {
+		return nil, fmt.Errorf("清理应用数据失败: %w", err)
 	}
+	cleared = append(cleared, dataRoot)
 	oldUserRoot := a.backupResolveUserDataRoot(oldCfg)
 	newUserRoot := a.backupResolveUserDataRoot(defaultCfg)
 	for _, p := range backupUniqueNonEmpty([]string{oldUserRoot, newUserRoot}) {
 		if backupSamePath(p, dataRoot) {
 			continue
 		}
-		if err := backupRemoveContentsExcept(p, keepFiles); err == nil {
-			cleared = append(cleared, p)
+		if err := backupRemoveContentsExcept(p, keepFiles); err != nil {
+			return nil, fmt.Errorf("清理浏览器数据失败(%s): %w", p, err)
 		}
+		cleared = append(cleared, p)
 	}
 
 	if applyReload {
@@ -309,7 +338,7 @@ func (a *App) backupImportFromPathLockedWithEmitter(zipPath string, resetFirst b
 
 	if resetFirst {
 		emitProgress("preparing", 30, "正在初始化系统数据...")
-		if _, err := a.backupInitializeLocked(false); err != nil {
+		if _, err := a.backupInitializeLocked(false, backupResetRestore); err != nil {
 			return nil, err
 		}
 		emitProgress("preparing", 40, "初始化完成，继续加载备份内容...")
@@ -518,7 +547,14 @@ func (a *App) backupClearBusinessTables() error {
 	}
 	defer tx.Rollback()
 
-	tables := []string{"browser_profile_extensions", "browser_extensions", "launch_codes", "browser_profiles", "browser_proxy_routes", "browser_proxy_source_quarantine", "browser_proxy_source_probe_policies", "browser_proxy_maintenance_config", "browser_proxies", "browser_cores", "browser_bookmarks", "browser_groups"}
+	tables := []string{
+		"rpa_scheduler_states", "rpa_designer_workflow_versions", "rpa_designer_plans", "rpa_designer_packages",
+		"rpa_designer_storage_versions", "rpa_designer_storage", "rpa_designer_runs", "rpa_run_instances", "rpa_runs",
+		"rpa_task_instances", "rpa_tasks", "rpa_workflows", "rpa_scheduler_policy", "rpa_designer_settings",
+		"browser_profile_extensions", "browser_extensions", "launch_codes", "browser_profiles", "browser_proxy_routes",
+		"browser_proxy_source_quarantine", "browser_proxy_source_probe_policies", "browser_proxy_maintenance_config",
+		"browser_proxies", "browser_cores", "browser_bookmarks", "browser_groups",
+	}
 	for _, table := range tables {
 		if _, err := tx.Exec("DELETE FROM " + table); err != nil && !backupIsNoSuchTableError(err) {
 			return fmt.Errorf("清空数据表失败(%s): %w", table, err)
@@ -539,11 +575,11 @@ func backupWritePackageZip(zipPath string, scope backup.Scope, manifest backup.M
 	}
 	emit("writing", 18, "正在创建导出文件...", nil)
 
-	tmpPath := zipPath + ".tmp"
-	f, err := os.Create(tmpPath)
+	f, err := os.CreateTemp(filepath.Dir(zipPath), "."+filepath.Base(zipPath)+"-*.tmp")
 	if err != nil {
 		return 0, 0, 0, fmt.Errorf("创建导出文件失败: %w", err)
 	}
+	tmpPath := f.Name()
 	w := zip.NewWriter(f)
 
 	includedEntries := 0
@@ -579,6 +615,10 @@ func backupWritePackageZip(zipPath string, scope backup.Scope, manifest backup.M
 			startProgress := 20 + int(float64(i)/float64(totalEntries)*70)
 			emit("writing", startProgress, fmt.Sprintf("开始处理组件 %d/%d：%s", i+1, totalEntries, meta.ComponentName), meta)
 
+			if backup.IsAIPrivatePath(entry.ArchivePath) || backup.IsAIPrivateSourcePath(scope.AppRoot, entry.SourcePath) {
+				skippedEntries++
+				continue
+			}
 			info, err := os.Stat(entry.SourcePath)
 			if err != nil {
 				if os.IsNotExist(err) && !entry.Required {
@@ -591,14 +631,14 @@ func backupWritePackageZip(zipPath string, scope backup.Scope, manifest backup.M
 			}
 			entryAddedFiles := 0
 			if info.IsDir() {
-				n, err := backupZipAddDir(w, entry.SourcePath, entry.ArchivePath, zipPath)
+				n, err := backupZipAddDir(w, entry.SourcePath, entry.ArchivePath, tmpPath, scope.AppRoot)
 				if err != nil {
 					return fmt.Errorf("写入目录失败(%s): %w", entry.ID, err)
 				}
 				fileCount += n
 				entryAddedFiles = n
 			} else {
-				if backupSamePath(entry.SourcePath, zipPath) {
+				if backupSamePath(entry.SourcePath, zipPath) || backupSamePath(entry.SourcePath, tmpPath) {
 					skippedEntries++
 					progress := 20 + int(float64(i+1)/float64(totalEntries)*70)
 					emit("writing", progress, fmt.Sprintf("组件跳过：%s（导出文件本身）", meta.ComponentName), meta)
@@ -666,7 +706,7 @@ func backupResolveEntryComponentName(entry backup.ScopeEntry) string {
 	}
 }
 
-func backupZipAddDir(w *zip.Writer, srcDir, archiveBase, outputZipPath string) (int, error) {
+func backupZipAddDir(w *zip.Writer, srcDir, archiveBase, outputZipPath, appRoot string) (int, error) {
 	base := strings.TrimSuffix(filepath.ToSlash(strings.TrimSpace(archiveBase)), "/")
 	if base == "" {
 		return 0, fmt.Errorf("archive base 不能为空")
@@ -677,6 +717,12 @@ func backupZipAddDir(w *zip.Writer, srcDir, archiveBase, outputZipPath string) (
 			return err
 		}
 		if backupSamePath(path, outputZipPath) {
+			return nil
+		}
+		if backup.IsAIPrivateSourcePath(appRoot, path) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		if d.Type()&os.ModeSymlink != 0 {
@@ -697,6 +743,12 @@ func backupZipAddDir(w *zip.Writer, srcDir, archiveBase, outputZipPath string) (
 			return nil
 		}
 		targetName := base + "/" + rel
+		if backup.IsAIPrivatePath(targetName) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		if d.IsDir() {
 			_, err := w.Create(strings.TrimSuffix(targetName, "/") + "/")
 			return err
@@ -756,7 +808,7 @@ func backupExtractAndValidate(zipPath string) (string, backup.Manifest, error) {
 	if err != nil {
 		return "", backup.Manifest{}, err
 	}
-	if err := unzipTo(zipPath, tmpDir); err != nil {
+	if err := unzipToFiltered(zipPath, tmpDir, backup.IsAIPrivatePath); err != nil {
 		_ = os.RemoveAll(tmpDir)
 		return "", backup.Manifest{}, fmt.Errorf("解压备份包失败: %w", err)
 	}
@@ -1038,6 +1090,20 @@ func backupDatabaseMergeTables() []backupDatabaseMergeTable {
 	}
 
 	return []backupDatabaseMergeTable{
+		{
+			name: "rpa_workflows",
+			columns: []backupDatabaseColumn{
+				requiredText("workflow_id"),
+				requiredText("name"),
+				text("remark"),
+				{name: "definition_json", defaultSQL: "'{}'", required: true},
+				ts("created_at"),
+				ts("updated_at"),
+			},
+			safeWhere: func(expr func(string) string) string {
+				return fmt.Sprintf(`t.workflow_id = %s`, expr("workflow_id"))
+			},
+		},
 		{
 			name: "browser_groups",
 			columns: []backupDatabaseColumn{
@@ -1331,22 +1397,24 @@ func (a *App) backupImportFileTrees(payloadRoot string, incomingCfg *config.Conf
 
 	appDataSrc := filepath.Join(payloadRoot, "app", "data")
 	appDataDst := a.resolveAppPath("data")
+	privateRoot := a.resolveAppPath("data/local-private")
 	dbPath := a.backupResolveDBPath(a.config)
 	keepDB := map[string]struct{}{
 		backupNormalizePath(dbPath):          {},
 		backupNormalizePath(dbPath + "-wal"): {},
 		backupNormalizePath(dbPath + "-shm"): {},
 	}
+	keepDB[backupNormalizePath(a.resolveAppPath("data/local-private"))] = struct{}{}
 
 	if backupPathExists(appDataSrc) {
 		if resetFirst {
 			if err := backupRemoveContentsExcept(appDataDst, keepDB); err != nil {
 				report("app_data_root", "应用数据目录（含数据库、快照、扩展插件及默认浏览器数据）", err)
-			} else if err := backupSyncDir(appDataSrc, appDataDst, true, stats, backupShouldSkipAppDataImportRelPath); err != nil {
+			} else if err := backupSyncDir(appDataSrc, appDataDst, true, stats, backupShouldSkipAppDataImportRelPath, privateRoot); err != nil {
 				report("app_data_root", "应用数据目录（含数据库、快照、扩展插件及默认浏览器数据）", err)
 			}
 		} else {
-			if err := backupSyncDir(appDataSrc, appDataDst, false, stats, backupShouldSkipAppDataImportRelPath); err != nil {
+			if err := backupSyncDir(appDataSrc, appDataDst, false, stats, backupShouldSkipAppDataImportRelPath, privateRoot); err != nil {
 				report("app_data_root", "应用数据目录（含数据库、快照、扩展插件及默认浏览器数据）", err)
 			}
 		}
@@ -1355,15 +1423,41 @@ func (a *App) backupImportFileTrees(payloadRoot string, incomingCfg *config.Conf
 	userDataSrc := filepath.Join(payloadRoot, "browser", "user-data")
 	userDataDst := a.backupResolveUserDataRoot(a.config)
 	if backupPathExists(userDataSrc) {
-		if resetFirst {
-			_ = os.RemoveAll(userDataDst)
-			if err := os.MkdirAll(userDataDst, 0755); err != nil {
+		if backupPathWithin(userDataDst, privateRoot) {
+			report("browser_user_data_root", "浏览器用户数据根目录（若与 data 重合则自动去重）", fmt.Errorf("导入目标与 AI 私有目录重叠"))
+		} else if backupPathWithin(privateRoot, userDataDst) {
+			cleanupOK := true
+			if resetFirst {
+				if err := backupRemoveContentsExcept(userDataDst, map[string]struct{}{backupNormalizePath(privateRoot): {}}); err != nil {
+					report("browser_user_data_root", "浏览器用户数据根目录（若与 data 重合则自动去重）", err)
+					cleanupOK = false
+				}
+			}
+			skipPrivateTarget := func(rel string) bool {
+				if backupSamePath(userDataDst, appDataDst) && backupShouldSkipAppDataImportRelPath(rel) {
+					return true
+				}
+				return backupPathWithin(filepath.Join(userDataDst, filepath.FromSlash(rel)), privateRoot)
+			}
+			if cleanupOK {
+				if err := backupSyncDir(userDataSrc, userDataDst, resetFirst, stats, skipPrivateTarget, privateRoot); err != nil {
+					report("browser_user_data_root", "浏览器用户数据根目录（若与 data 重合则自动去重）", err)
+				}
+			}
+		} else if backupSamePath(userDataDst, appDataDst) {
+			if err := backupSyncDir(userDataSrc, userDataDst, resetFirst, stats, backupShouldSkipAppDataImportRelPath, privateRoot); err != nil {
 				report("browser_user_data_root", "浏览器用户数据根目录（若与 data 重合则自动去重）", err)
-			} else if err := backupSyncDir(userDataSrc, userDataDst, true, stats, nil); err != nil {
+			}
+		} else if resetFirst {
+			if err := os.RemoveAll(userDataDst); err != nil {
+				report("browser_user_data_root", "浏览器用户数据根目录（若与 data 重合则自动去重）", err)
+			} else if err := os.MkdirAll(userDataDst, 0755); err != nil {
+				report("browser_user_data_root", "浏览器用户数据根目录（若与 data 重合则自动去重）", err)
+			} else if err := backupSyncDir(userDataSrc, userDataDst, true, stats, nil, privateRoot); err != nil {
 				report("browser_user_data_root", "浏览器用户数据根目录（若与 data 重合则自动去重）", err)
 			}
 		} else {
-			if err := backupSyncDir(userDataSrc, userDataDst, false, stats, nil); err != nil {
+			if err := backupSyncDir(userDataSrc, userDataDst, false, stats, nil, privateRoot); err != nil {
 				report("browser_user_data_root", "浏览器用户数据根目录（若与 data 重合则自动去重）", err)
 			}
 		}
@@ -1372,15 +1466,18 @@ func (a *App) backupImportFileTrees(payloadRoot string, incomingCfg *config.Conf
 	chromeSrc := filepath.Join(payloadRoot, "browser", "cores", "chrome")
 	chromeDst := a.resolveAppPath("chrome")
 	if backupPathExists(chromeSrc) {
-		if resetFirst {
-			_ = os.RemoveAll(chromeDst)
-			if err := os.MkdirAll(chromeDst, 0755); err != nil {
+		if backupPathsOverlap(chromeDst, privateRoot) {
+			report("browser_core_root", "默认内核目录", fmt.Errorf("导入目标与 AI 私有目录重叠"))
+		} else if resetFirst {
+			if err := os.RemoveAll(chromeDst); err != nil {
 				report("browser_core_root", "默认内核目录", err)
-			} else if err := backupSyncDir(chromeSrc, chromeDst, true, stats, nil); err != nil {
+			} else if err := os.MkdirAll(chromeDst, 0755); err != nil {
+				report("browser_core_root", "默认内核目录", err)
+			} else if err := backupSyncDir(chromeSrc, chromeDst, true, stats, nil, privateRoot); err != nil {
 				report("browser_core_root", "默认内核目录", err)
 			}
 		} else {
-			if err := backupSyncDir(chromeSrc, chromeDst, false, stats, nil); err != nil {
+			if err := backupSyncDir(chromeSrc, chromeDst, false, stats, nil, privateRoot); err != nil {
 				report("browser_core_root", "默认内核目录", err)
 			}
 		}
@@ -1420,18 +1517,25 @@ func (a *App) backupImportFileTrees(payloadRoot string, incomingCfg *config.Conf
 				continue
 			}
 			dst := targetExternal[i]
+			if backupPathsOverlap(dst, privateRoot) {
+				report(componentID, "额外内核目录（来自配置 cores）", fmt.Errorf("导入目标与 AI 私有目录重叠"))
+				continue
+			}
 			if resetFirst {
-				_ = os.RemoveAll(dst)
+				if err := os.RemoveAll(dst); err != nil {
+					report(componentID, "额外内核目录（来自配置 cores）", err)
+					continue
+				}
 				if err := os.MkdirAll(dst, 0755); err != nil {
 					report(componentID, "额外内核目录（来自配置 cores）", err)
 					continue
 				}
-				if err := backupSyncDir(src, dst, true, stats, nil); err != nil {
+				if err := backupSyncDir(src, dst, true, stats, nil, privateRoot); err != nil {
 					report(componentID, "额外内核目录（来自配置 cores）", err)
 					continue
 				}
 			} else {
-				if err := backupSyncDir(src, dst, false, stats, nil); err != nil {
+				if err := backupSyncDir(src, dst, false, stats, nil, privateRoot); err != nil {
 					report(componentID, "额外内核目录（来自配置 cores）", err)
 					continue
 				}
@@ -1466,7 +1570,7 @@ func (a *App) backupCollectExternalCorePaths(cfg *config.Config) []string {
 	sort.Strings(result)
 	return result
 }
-func backupSyncDir(src, dst string, overwrite bool, stats *backupMergeStats, shouldSkip func(rel string) bool) error {
+func backupSyncDir(src, dst string, overwrite bool, stats *backupMergeStats, shouldSkip func(rel string) bool, deniedRoots ...string) error {
 	if !backupPathExists(src) {
 		return nil
 	}
@@ -1502,6 +1606,15 @@ func backupSyncDir(src, dst string, overwrite bool, stats *backupMergeStats, sho
 		}
 
 		target := filepath.Join(dst, filepath.FromSlash(rel))
+		for _, deniedRoot := range deniedRoots {
+			if backupPathWithin(target, deniedRoot) {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				stats.Skipped++
+				return nil
+			}
+		}
 		if d.IsDir() {
 			return os.MkdirAll(target, 0755)
 		}
@@ -1551,7 +1664,10 @@ func backupCopyFile(src, dst string) error {
 		return err
 	}
 	tmpPath := dst + ".tmp"
-	out, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, info.Mode())
+	if err := os.Remove(tmpPath); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	out, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, info.Mode())
 	if err != nil {
 		return err
 	}
@@ -1617,12 +1733,15 @@ func backupShouldSkipAppDataImportRelPath(rel string) bool {
 	if r == "" {
 		return false
 	}
-	return backupShouldSkipAppDBFile(r) || backupShouldSkipZipRelPath(r)
+	return backupShouldSkipAppDBFile(r) || backupShouldSkipZipRelPath(r) || backup.IsAIPrivatePath("data/"+r)
 }
 
 func backupRemoveContentsExcept(dir string, keep map[string]struct{}) error {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
+		return nil
+	}
+	if backupPathProtected(dir, keep) {
 		return nil
 	}
 	if err := os.MkdirAll(dir, 0755); err != nil {
@@ -1634,7 +1753,13 @@ func backupRemoveContentsExcept(dir string, keep map[string]struct{}) error {
 	}
 	for _, entry := range entries {
 		p := filepath.Join(dir, entry.Name())
-		if backupPathInSet(p, keep) {
+		if backupPathProtected(p, keep) {
+			continue
+		}
+		if backupPathContainsProtected(p, keep) && entry.IsDir() {
+			if err := backupRemoveContentsExcept(p, keep); err != nil {
+				return err
+			}
 			continue
 		}
 		if err := os.RemoveAll(p); err != nil {
@@ -1644,16 +1769,51 @@ func backupRemoveContentsExcept(dir string, keep map[string]struct{}) error {
 	return nil
 }
 
-func backupPathInSet(path string, set map[string]struct{}) bool {
-	if len(set) == 0 {
-		return false
+func backupPathProtected(path string, keep map[string]struct{}) bool {
+	for protected := range keep {
+		if backupPathWithin(path, protected) {
+			return true
+		}
 	}
-	_, ok := set[backupNormalizePath(path)]
-	return ok
+	return false
+}
+
+func backupPathContainsProtected(path string, keep map[string]struct{}) bool {
+	for protected := range keep {
+		if backupPathWithin(protected, path) {
+			return true
+		}
+	}
+	return false
 }
 
 func backupNormalizePath(path string) string {
-	return strings.ToLower(filepath.Clean(strings.TrimSpace(path)))
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return ""
+	}
+	path = filepath.FromSlash(backup.NormalizePathAliases(filepath.ToSlash(path)))
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		abs = filepath.Clean(path)
+	}
+	probe := abs
+	tail := []string{}
+	for {
+		if resolved, resolveErr := filepath.EvalSymlinks(probe); resolveErr == nil {
+			for index := len(tail) - 1; index >= 0; index-- {
+				resolved = filepath.Join(resolved, tail[index])
+			}
+			return strings.ToLower(filepath.Clean(resolved))
+		}
+		parent := filepath.Dir(probe)
+		if parent == probe {
+			break
+		}
+		tail = append(tail, filepath.Base(probe))
+		probe = parent
+	}
+	return strings.ToLower(filepath.Clean(abs))
 }
 
 func backupEnsureZipSuffix(path string) string {
@@ -1682,6 +1842,10 @@ func backupPathWithin(path, root string) bool {
 		r += string(filepath.Separator)
 	}
 	return strings.HasPrefix(p, r)
+}
+
+func backupPathsOverlap(left, right string) bool {
+	return backupPathWithin(left, right) || backupPathWithin(right, left)
 }
 
 func backupIsNoSuchTableError(err error) bool {

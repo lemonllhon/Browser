@@ -135,6 +135,10 @@ func (a *App) safeProfileUserDataDir(profile *browser.Profile) (string, error) {
 
 	cleanDir := filepath.Clean(absDir)
 	cleanRoot := filepath.Clean(rootAbs)
+	privateRoot := a.resolveAppPath("data/local-private")
+	if backupPathsOverlap(cleanDir, privateRoot) {
+		return "", fmt.Errorf("拒绝操作与 AI 私有目录重叠的用户数据目录: %s", cleanDir)
+	}
 	if strings.EqualFold(cleanDir, cleanRoot) {
 		return "", fmt.Errorf("拒绝删除用户数据根目录: %s", cleanDir)
 	}

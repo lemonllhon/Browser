@@ -57,6 +57,9 @@ func (d *Dispatcher) Dispatch(ctx context.Context, payload []byte) []byte {
 			Details: err.Error(),
 		}})
 	}
+	if request.Method == MethodRpaAssistantProviderKeyReplace {
+		defer request.Zero()
+	}
 
 	if request.RequestID == "" {
 		return EncodeResponse(Response{Error: &RPCError{

@@ -54,7 +54,7 @@ function applyRpaDesignerBootstrapRoute(searchParams: URLSearchParams) {
   window.history.replaceState(null, '', designerPath)
 }
 
-function bootstrap() {
+async function bootstrap() {
   notifyWailsRuntimeReady()
   ;(window as Window & { __ANT_APP_BOOTED__?: boolean }).__ANT_APP_BOOTED__ = true
 
@@ -62,11 +62,15 @@ function bootstrap() {
   const isWindowSyncToolbar = searchParams.get('toolbar') === '1'
   const isWindowSyncPrompt = searchParams.get('windowSyncPrompt') === 'master-closed'
   const isRpaDesigner = searchParams.get('rpaDesigner') === '1'
+  const isRpaAssistantFixture = import.meta.env.DEV && searchParams.get('rpaAssistantFixture') === '1'
 
   if (!isWindowSyncToolbar && !isWindowSyncPrompt && isRpaDesigner) {
     applyRpaDesignerBootstrapRoute(searchParams)
   }
 
+  const RpaAssistantFixture = isRpaAssistantFixture
+    ? (await import('./modules/browser/rpa-assistant/RpaAssistantE2EFixture')).RpaAssistantE2EFixture
+    : null
   ReactDOM.createRoot(document.getElementById('root')!).render(
     isWindowSyncToolbar ? (
       <WindowSyncFloatingToolbar />
@@ -74,11 +78,13 @@ function bootstrap() {
       <ThemeProvider>
         <WindowSyncMasterClosedPrompt />
       </ThemeProvider>
+    ) : RpaAssistantFixture ? (
+      <RpaAssistantFixture />
     ) : (
       <App />
     ),
   )
 }
 
-bootstrap()
+void bootstrap()
 

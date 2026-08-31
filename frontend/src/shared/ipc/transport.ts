@@ -85,6 +85,7 @@ export class RawProtoIpcClient {
       timestampMs: Date.now(),
     })
     const message = encodeRawMessage(envelope)
+    envelope.fill(0)
 
     return new Promise<Uint8Array>((resolve, reject) => {
       const timer = window.setTimeout(() => {
@@ -136,6 +137,7 @@ export class BinaryWebSocketProtoIpcClient {
 
     return new Promise<Uint8Array>((resolve, reject) => {
       const timer = window.setTimeout(() => {
+        envelope.fill(0)
         this.pending.delete(requestId)
         reject(new Error(`Protobuf IPC WebSocket 请求超时: ${method}`))
       }, timeoutMs)
@@ -143,9 +145,18 @@ export class BinaryWebSocketProtoIpcClient {
 
       this.openSocket(wsUrl)
         .then(socket => {
-          socket.send(envelope)
+          if (!this.pending.has(requestId)) {
+            envelope.fill(0)
+            return
+          }
+          try {
+            socket.send(envelope)
+          } finally {
+            envelope.fill(0)
+          }
         })
         .catch(error => {
+          envelope.fill(0)
           window.clearTimeout(timer)
           this.pending.delete(requestId)
           reject(error)

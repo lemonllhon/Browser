@@ -11,13 +11,13 @@ description: 设计、实现、扩展或校验 Trace-Browser Lemon-like Designer
 
 设计新模板前，先查 Automa 是否已有相近工作流、包、录制流程或节点组合。保留成熟的步骤组织和配置心智模型，但不要依赖插件运行时，也不把 Automa 模板能力视为上限；使用 Trace 的实例继承、元素选择器、Go CDP Runner、状态存储、日志、恢复和资源保护能力形成可验证增强。
 
-默认在 `frontend/src/modules/browser/pages/RpaDesignerPage.tsx` 中复用：
+默认复用 canonical template owner：
 
-- `createTemplateNode`
-- `createTemplateEdge`
-- `blockTemplateFor`
-- `makeNodeID`
-- `createRpaDesignerNodeSchemaManifest`
+- `shared/rpa/workflow-templates.v1.json`
+- `frontend/src/modules/browser/rpa/workflowTemplates.ts`
+- `instantiateWorkflowTemplate`
+- `workflowTemplateBlueprints`
+- `frontend/src/modules/browser/components/rpa-designer/model/nodeManifest.ts` 下载 envelope projection
 
 先读 [template-contract.md](references/template-contract.md)。设计业务路径时读 [built-in-patterns.md](references/built-in-patterns.md)。实现自检和发布兼容时读 [validation.md](references/validation.md)。
 
@@ -43,7 +43,7 @@ description: 设计、实现、扩展或校验 Trace-Browser Lemon-like Designer
 
 ### 3. 生成可编辑工作流
 
-- 节点配置从 `blockTemplateFor(type).defaultConfig` 合并，避免漏掉新增默认值。
+- 模板 blueprint 保存完整 canonical config；动态向导通过 logical ref 覆盖业务字段，不复制整张图。
 - 每次生成新 ID，边引用真实 ID。
 - `settings` 至少写入 `template`、`templateVersion`、`templateName`。
 - `variables` 只写模板需要的初始变量和 `__dataColumns` 等结构。

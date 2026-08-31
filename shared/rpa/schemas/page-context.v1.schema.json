@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://trace-browser.local/schemas/rpa/page-context.v1.schema.json",
+  "title": "Trace RPA page context v1",
+  "type": "object",
+  "required": ["schemaVersion", "kind", "snapshotId", "profileId", "targetId", "url", "title", "capturedAt", "domSignature", "elements", "textSummary", "classification", "redaction", "unresolvedCapabilities"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "kind": { "const": "untrusted-page-data" },
+    "snapshotId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "profileId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "url": { "type": "string", "maxLength": 4096 },
+    "title": { "type": "string", "maxLength": 512 },
+    "capturedAt": { "type": "string", "format": "date-time" },
+    "domSignature": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "textSummary": { "type": "string", "maxLength": 32768 },
+    "classification": { "enum": ["public", "sensitive", "restricted", "mixed"] },
+    "elements": { "type": "array", "maxItems": 512, "items": { "$ref": "#/$defs/element" } },
+    "viewport": { "$ref": "#/$defs/viewport" },
+    "screenshot": { "$ref": "#/$defs/screenshot" },
+    "unresolvedCapabilities": { "type": "array", "maxItems": 64, "items": { "type": "string", "minLength": 1, "maxLength": 256 }, "uniqueItems": true },
+    "redaction": {
+      "type": "object",
+      "required": ["redactedCount", "truncatedCount", "serializedBytes"],
+      "properties": {
+        "redactedCount": { "type": "integer", "minimum": 0 },
+        "truncatedCount": { "type": "integer", "minimum": 0 },
+        "serializedBytes": { "type": "integer", "minimum": 0, "maximum": 51200 }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "element": {
+      "type": "object",
+      "required": ["elementRef", "tag", "role", "name", "nameHash", "state", "attributes", "selectorCandidates", "framePath", "shadowPath"],
+      "properties": {
+        "elementRef": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "tag": { "type": "string", "maxLength": 64 },
+        "role": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 512 },
+        "nameHash": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "state": { "type": "object", "maxProperties": 32, "additionalProperties": { "$ref": "#/$defs/scalar" } },
+        "attributes": { "type": "object", "maxProperties": 32, "additionalProperties": { "type": "string", "maxLength": 512 } },
+        "selectorCandidates": { "type": "array", "maxItems": 16, "items": { "$ref": "#/$defs/selectorCandidate" } },
+        "framePath": { "type": "array", "maxItems": 16, "items": { "$ref": "#/$defs/pathSegment" } },
+        "shadowPath": { "type": "array", "maxItems": 16, "items": { "$ref": "#/$defs/pathSegment" } },
+        "boundingRect": { "$ref": "#/$defs/rect" }
+      },
+      "additionalProperties": false
+    },
+    "selectorCandidate": {
+      "type": "object",
+      "required": ["kind", "selector", "score", "stability"],
+      "properties": {
+        "kind": { "enum": ["cssSelector", "xpath"] },
+        "selector": { "type": "string", "minLength": 1, "maxLength": 4096 },
+        "score": { "type": "number", "minimum": 0, "maximum": 1 },
+        "stability": { "enum": ["high", "medium", "low"] }
+      },
+      "additionalProperties": false
+    },
+    "pathSegment": {
+      "type": "object",
+      "maxProperties": 16,
+      "additionalProperties": { "$ref": "#/$defs/scalar" }
+    },
+    "rect": {
+      "type": "object",
+      "required": ["x", "y", "width", "height"],
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "width": { "type": "number", "minimum": 0 },
+        "height": { "type": "number", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "viewport": {
+      "type": "object",
+      "required": ["width", "height", "deviceScaleFactor"],
+      "properties": {
+        "width": { "type": "number", "minimum": 0 },
+        "height": { "type": "number", "minimum": 0 },
+        "deviceScaleFactor": { "type": "number", "exclusiveMinimum": 0, "maximum": 16 }
+      },
+      "additionalProperties": false
+    },
+    "screenshot": {
+      "type": "object",
+      "required": ["available", "authorized", "mimeType", "byteLength"],
+      "properties": {
+        "available": { "type": "boolean" },
+        "authorized": { "type": "boolean" },
+        "mimeType": { "enum": ["", "image/png", "image/jpeg", "image/webp"] },
+        "byteLength": { "type": "integer", "minimum": 0, "maximum": 10485760 }
+      },
+      "additionalProperties": false
+    },
+    "scalar": {
+      "oneOf": [
+        { "type": "string", "maxLength": 1024 },
+        { "type": "number" },
+        { "type": "boolean" },
+        { "type": "null" }
+      ]
+    }
+  }
+}

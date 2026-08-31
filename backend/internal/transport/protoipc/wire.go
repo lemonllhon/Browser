@@ -16,6 +16,20 @@ type Envelope struct {
 	TimestampMS   int64
 }
 
+func (e *Envelope) Zero() {
+	if e == nil {
+		return
+	}
+	ZeroBytes(e.Payload)
+	e.Payload = nil
+}
+
+func ZeroBytes(value []byte) {
+	for index := range value {
+		value[index] = 0
+	}
+}
+
 type RPCError struct {
 	Code    string
 	Message string
@@ -309,6 +323,14 @@ func appendInt64Field(out []byte, field protowire.Number, value int64) []byte {
 	}
 	out = protowire.AppendTag(out, field, protowire.VarintType)
 	return protowire.AppendVarint(out, uint64(value))
+}
+
+func appendUint64Field(out []byte, field protowire.Number, value uint64) []byte {
+	if value == 0 {
+		return out
+	}
+	out = protowire.AppendTag(out, field, protowire.VarintType)
+	return protowire.AppendVarint(out, value)
 }
 
 func consumeFields(payload []byte, visit func(protowire.Number, protowire.Type, []byte) error) error {

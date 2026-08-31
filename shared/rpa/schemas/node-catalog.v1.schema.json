@@ -1,0 +1,283 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://trace-browser.local/schemas/rpa/node-catalog.v1.schema.json",
+  "title": "Trace RPA node catalog v1",
+  "type": "object",
+  "required": ["schemaVersion", "version", "kind", "reservedRuntimeKeys", "nodes"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "version": { "const": 1 },
+    "kind": { "const": "trace-rpa-node-catalog" },
+    "reservedRuntimeKeys": { "type": "array", "minItems": 1, "maxItems": 256, "items": { "type": "string", "pattern": "^__[A-Za-z0-9]+$", "maxLength": 128 }, "uniqueItems": true },
+    "nodes": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 256,
+      "items": { "$ref": "#/$defs/node" }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "node": {
+      "type": "object",
+      "required": ["type", "label", "group", "description", "aliases", "runnerHandler", "defaultConfig", "legacyDefaultConfig", "aiDefaultConfig", "sections", "ports", "controlFlow", "runtimeStateKeys", "selectorAssignments", "entry", "loopController", "ai", "repairPolicy"],
+      "properties": {
+        "type": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "group": { "enum": ["通用", "浏览器", "Web 点击互动", "控制流", "数据"] },
+        "description": { "type": "string", "maxLength": 1024 },
+        "aliases": { "type": "array", "maxItems": 32, "items": { "type": "string", "minLength": 1, "maxLength": 128 }, "uniqueItems": true },
+        "automaCategory": { "type": "string", "maxLength": 128 },
+        "automaId": { "type": "string", "maxLength": 128 },
+        "docsUrl": { "type": "string", "maxLength": 2048 },
+        "runnerHandler": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "registryStatus": { "type": "string", "maxLength": 64 },
+        "defaultConfig": { "$ref": "#/$defs/jsonObject" },
+        "legacyDefaultConfig": { "$ref": "#/$defs/jsonObject" },
+        "aiDefaultConfig": { "$ref": "#/$defs/jsonObject" },
+        "sections": { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/section" } },
+        "ports": { "type": "array", "minItems": 1, "maxItems": 16, "items": { "$ref": "#/$defs/port" } },
+        "controlFlow": { "type": "boolean" },
+        "runtimeStateKeys": { "type": "array", "maxItems": 128, "items": { "type": "string", "minLength": 1, "maxLength": 128 }, "uniqueItems": true },
+        "selectorAssignments": { "type": "array", "maxItems": 128, "items": { "$ref": "#/$defs/selectorAssignment" } },
+        "entry": { "type": "boolean" },
+        "loopController": { "type": "boolean" },
+        "loopControllerWhen": { "$ref": "#/$defs/portCondition" },
+        "ai": { "$ref": "#/$defs/ai" },
+        "repairPolicy": { "$ref": "#/$defs/repairPolicy" }
+      },
+      "additionalProperties": false
+    },
+    "section": {
+      "type": "object",
+      "required": ["title", "description", "fields"],
+      "properties": {
+        "title": { "type": "string", "maxLength": 128 },
+        "description": { "type": "string", "maxLength": 1024 },
+        "fields": { "type": "array", "maxItems": 256, "items": { "$ref": "#/$defs/field" } }
+      },
+      "additionalProperties": false
+    },
+    "field": {
+      "type": "object",
+      "required": ["key", "label", "kind", "required", "visibleCondition", "options", "objectFields", "aiWritable"],
+      "properties": {
+        "key": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "label": { "type": "string", "maxLength": 256 },
+        "kind": { "enum": ["text", "textarea", "number", "boolean", "select", "json", "parameters", "string-list", "object-list", "random-generator-list", "form-control-list", "multi-click-list", "package-select", "code", "condition-builder", "variable-ref", "selector-action", "file-list", "key-recorder", "table-column", "insert-data-list", "expression", "folder-path", "dynamic-capture", "detail-merge", "data-mapping-list", "export-field-mappings", "export-field-order", "export-preview", "email-address-mode", "click-mode", "press-duration"] },
+        "required": { "type": "boolean" },
+        "defaultValue": { "$ref": "#/$defs/jsonValue" },
+        "placeholder": { "type": "string", "maxLength": 4096 },
+        "hint": { "type": "string", "maxLength": 4096 },
+        "rows": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "min": { "type": ["number", "null"] },
+        "max": { "type": ["number", "null"] },
+        "span": { "type": "string", "maxLength": 32 },
+        "addLabel": { "type": "string", "maxLength": 256 },
+        "language": { "type": "string", "maxLength": 64 },
+        "conditionScope": { "type": "string", "maxLength": 64 },
+        "visibleCondition": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/visibleCondition" }
+          ]
+        },
+        "options": { "type": "array", "maxItems": 512, "items": { "$ref": "#/$defs/option" } },
+        "objectFields": { "type": "array", "maxItems": 128, "items": { "$ref": "#/$defs/objectField" } },
+        "aiWritable": { "type": "boolean" },
+        "uiHidden": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "port": {
+      "type": "object",
+      "required": ["edgeType", "label", "condition", "minEdges", "maxEdges"],
+      "properties": {
+        "edgeType": { "enum": ["normal", "success", "fallback", "condition-true", "condition-false"] },
+        "label": { "type": "string", "maxLength": 128 },
+        "condition": { "type": "string", "maxLength": 1024 },
+        "minEdges": { "type": "integer", "minimum": 0, "maximum": 16 },
+        "maxEdges": { "type": "integer", "minimum": 1, "maximum": 16 },
+        "requiredWhen": { "$ref": "#/$defs/portCondition" }
+      },
+      "additionalProperties": false
+    },
+    "portCondition": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["op", "path", "value"],
+          "properties": {
+            "op": { "const": "equals" },
+            "path": { "type": "string", "pattern": "^/config/", "maxLength": 1024 },
+            "value": { "$ref": "#/$defs/jsonValue" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["op", "path", "values"],
+          "properties": {
+            "op": { "const": "in" },
+            "path": { "type": "string", "pattern": "^/config/", "maxLength": 1024 },
+            "values": { "type": "array", "minItems": 1, "maxItems": 64, "items": { "$ref": "#/$defs/jsonValue" } }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "selectorAssignment": {
+      "type": "object",
+      "required": ["role", "bindingPath"],
+      "properties": {
+        "selectorPath": { "type": "string", "pattern": "^/config/" },
+        "selectorPathPattern": { "type": "string", "pattern": "^/config/" },
+        "findByPath": { "type": "string", "pattern": "^/config/" },
+        "findByPathPattern": { "type": "string", "pattern": "^/config/" },
+        "bindingPath": { "type": "string", "pattern": "^/config/", "maxLength": 1024 },
+        "selectorActionPath": { "type": "string", "pattern": "^/config/", "maxLength": 1024 },
+        "role": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "required": { "type": "boolean" },
+        "aiWritable": { "type": "boolean" }
+      },
+      "oneOf": [
+        { "required": ["selectorPath"] },
+        { "required": ["selectorPathPattern"] }
+      ],
+      "additionalProperties": false
+    },
+    "ai": {
+      "type": "object",
+      "required": ["eligible", "minimumRisk", "riskRules"],
+      "properties": {
+        "eligible": { "type": "boolean" },
+        "minimumRisk": { "enum": ["low", "medium", "high", "prohibited"] },
+        "riskRules": { "type": "array", "maxItems": 128, "items": { "$ref": "#/$defs/riskRule" } }
+      },
+      "additionalProperties": false
+    },
+    "repairPolicy": {
+      "type": "object",
+      "required": ["eligible", "writablePaths", "resumeSafePaths"],
+      "properties": {
+        "eligible": { "type": "boolean" },
+        "writablePaths": { "type": "array", "maxItems": 256, "items": { "type": "string", "pattern": "^/config/" }, "uniqueItems": true },
+        "resumeSafePaths": { "type": "array", "maxItems": 256, "items": { "type": "string", "pattern": "^/config/" }, "uniqueItems": true }
+      },
+      "additionalProperties": false
+    },
+    "visibleCondition": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["op", "key", "value"],
+          "properties": {
+            "op": { "enum": ["equals", "notEquals", "emptyOrEquals"] },
+            "key": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "value": { "$ref": "#/$defs/jsonValue" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["op", "key", "values"],
+          "properties": {
+            "op": { "enum": ["in", "notIn"] },
+            "key": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "values": { "type": "array", "maxItems": 128, "items": { "type": "string", "maxLength": 1024 } }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["op", "key"],
+          "properties": {
+            "op": { "enum": ["bool", "notBool", "empty", "hasObject"] },
+            "key": { "type": "string", "minLength": 1, "maxLength": 128 }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["op", "conditions"],
+          "properties": {
+            "op": { "enum": ["all", "any"] },
+            "conditions": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "$ref": "#/$defs/visibleCondition" } }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["op", "description"],
+          "properties": {
+            "op": { "const": "custom" },
+            "description": { "type": "string", "minLength": 1, "maxLength": 1024 }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "riskRule": {
+      "type": "object",
+      "required": ["when", "risk"],
+      "properties": {
+        "when": {
+          "type": "object",
+          "properties": {
+            "path": { "type": "string", "pattern": "^/config/", "maxLength": 1024 },
+            "setting": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "equals": { "$ref": "#/$defs/jsonValue" },
+            "in": { "type": "array", "maxItems": 128, "items": { "$ref": "#/$defs/jsonValue" } },
+            "resolvedSemantic": { "type": "array", "minItems": 1, "maxItems": 64, "items": { "type": "string", "maxLength": 128 } }
+          },
+          "anyOf": [
+            { "required": ["path"] },
+            { "required": ["setting"] },
+            { "required": ["resolvedSemantic"] }
+          ],
+          "additionalProperties": false
+        },
+        "risk": { "enum": ["low", "medium", "high", "prohibited"] },
+        "effect": { "type": "string", "maxLength": 128 }
+      },
+      "additionalProperties": false
+    },
+    "option": {
+      "type": "object",
+      "required": ["value", "label"],
+      "properties": {
+        "value": { "type": "string", "maxLength": 1024 },
+        "label": { "type": "string", "maxLength": 1024 },
+        "disabled": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "objectField": {
+      "type": "object",
+      "required": ["key", "label"],
+      "properties": {
+        "key": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "label": { "type": "string", "maxLength": 256 },
+        "kind": { "enum": ["text", "number", "boolean", "select", "textarea", "variable-ref", "table-column"] },
+        "placeholder": { "type": "string", "maxLength": 4096 },
+        "options": { "type": "array", "maxItems": 128, "items": { "$ref": "#/$defs/option" } }
+      },
+      "additionalProperties": false
+    },
+    "jsonObject": {
+      "type": "object",
+      "maxProperties": 512,
+      "additionalProperties": { "$ref": "#/$defs/jsonValue" }
+    },
+    "jsonValue": {
+      "oneOf": [
+        { "type": "null" },
+        { "type": "boolean" },
+        { "type": "number" },
+        { "type": "string", "maxLength": 65536 },
+        { "type": "array", "maxItems": 512, "items": { "$ref": "#/$defs/jsonValue" } },
+        { "$ref": "#/$defs/jsonObject" }
+      ]
+    }
+  }
+}

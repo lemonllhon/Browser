@@ -1,7 +1,6 @@
 package main
 
 import (
-	"trace-browser/backend"
 	"context"
 	"embed"
 	"fmt"
@@ -14,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"trace-browser/backend"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -678,6 +678,13 @@ func resolveAppRoot() {
 }
 
 func main() {
+	if handled, err := backend.HandleRpaAssistantSmoke(os.Args, os.Stdout); handled {
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if handled, err := backend.HandlePortableUpdateHelper(os.Args); handled {
 		if err != nil {
 			log.Printf("便携版更新助手失败: %v", err)

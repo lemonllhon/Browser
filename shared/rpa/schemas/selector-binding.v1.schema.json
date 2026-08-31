@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://trace-browser.local/schemas/rpa/selector-binding.v1.schema.json",
+  "title": "Trace RPA selector binding v1",
+  "type": "object",
+  "required": ["schemaVersion", "source", "pagePattern", "selected", "fallbacks", "framePath", "shadowPath", "capturedAt", "matchingVersion", "fingerprint"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "source": { "enum": ["ai-element-ref", "user-pick"] },
+    "pagePattern": { "type": "string", "maxLength": 256 },
+    "selected": { "$ref": "#/$defs/selectorCandidate" },
+    "fallbacks": { "type": "array", "maxItems": 15, "items": { "$ref": "#/$defs/selectorCandidate" } },
+    "framePath": { "type": "array", "maxItems": 16, "items": { "$ref": "#/$defs/pathSegment" } },
+    "shadowPath": { "type": "array", "maxItems": 16, "items": { "$ref": "#/$defs/pathSegment" } },
+    "capturedAt": { "type": "string", "format": "date-time" },
+    "matchingVersion": { "const": 1 },
+    "fingerprint": {
+      "type": "object",
+      "required": ["tag", "role", "nameHash", "stableAttributesHash", "coarsePathHash"],
+      "properties": {
+        "tag": { "type": "string", "maxLength": 64 },
+        "role": { "type": "string", "maxLength": 128 },
+        "nameHash": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "stableAttributesHash": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "coarsePathHash": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "selectorCandidate": {
+      "type": "object",
+      "required": ["kind", "selector", "score", "stability"],
+      "properties": {
+        "kind": { "enum": ["cssSelector", "xpath"] },
+        "selector": { "type": "string", "minLength": 1, "maxLength": 4096 },
+        "score": { "type": "number", "minimum": 0, "maximum": 1 },
+        "stability": { "enum": ["high", "medium", "low"] }
+      },
+      "additionalProperties": false
+    },
+    "pathSegment": {
+      "type": "object",
+      "maxProperties": 16,
+      "additionalProperties": {
+        "oneOf": [
+          { "type": "string", "maxLength": 1024 },
+          { "type": "number" },
+          { "type": "boolean" },
+          { "type": "null" }
+        ]
+      }
+    }
+  }
+}

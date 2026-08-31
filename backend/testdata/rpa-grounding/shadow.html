@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Open shadow root</title></head>
+<body>
+  <open-settings></open-settings>
+  <script>
+    customElements.define("open-settings", class extends HTMLElement {
+      connectedCallback() {
+        const root = this.attachShadow({ mode: "open" });
+        const button = document.createElement("button");
+        button.type = "button";
+        button.dataset.testid = "shadow-save";
+        button.textContent = "Save settings";
+        root.append(button);
+      }
+    });
+  </script>
+</body>
+</html>

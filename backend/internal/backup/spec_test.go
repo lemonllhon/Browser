@@ -1,11 +1,51 @@
 package backup
 
 import (
-	"trace-browser/backend/internal/config"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
+	"trace-browser/backend/internal/config"
 )
+
+func TestAIPrivatePathPolicy(t *testing.T) {
+	private := []string{
+		"data/local-private", "data/local-private/rpa-assistant.db", "DATA\\LOCAL-PRIVATE\\rpa-assistant.db-wal",
+		"payload/app/data/local-private/rpa-assistant.db-shm", "payload/app/data/cache/../local-private/provider.json",
+		"../data/local-private/prompts/raw.json", "data/local-private./provider.json", "data./local-private /provider.json",
+		"data/public/.. /local-private/provider.json",
+	}
+	for _, value := range private {
+		if !IsAIPrivatePath(value) {
+			t.Fatalf("private path accepted: %q", value)
+		}
+	}
+	public := []string{"data/app.db", "data/local-private-copy/value", "payload/browser/user-data/local-private/value", "local-private/value"}
+	for _, value := range public {
+		if IsAIPrivatePath(value) {
+			t.Fatalf("public path denied: %q", value)
+		}
+	}
+	root := t.TempDir()
+	privateFile := filepath.Join(root, "data", "local-private", "rpa-assistant.db")
+	if !IsAIPrivateSourcePath(root, privateFile) {
+		t.Fatalf("private source path accepted: %s", privateFile)
+	}
+	if IsAIPrivateSourcePath(root, filepath.Join(root, "data", "app.db")) {
+		t.Fatal("public source path denied")
+	}
+	privateDir := filepath.Dir(privateFile)
+	if err := os.MkdirAll(privateDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(privateFile, []byte("private"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "private-link")
+	if err := os.Symlink(privateDir, link); err == nil && !IsAIPrivateSourcePath(root, filepath.Join(link, "rpa-assistant.db")) {
+		t.Fatal("symlinked private source path accepted")
+	}
+}
 
 func TestBuildScope_DefaultConfigKeepsCoreEntries(t *testing.T) {
 	tempDir := t.TempDir()

@@ -180,6 +180,7 @@ func (a *App) handleBrowserPageTargetsGone(profileId string, debugPort int) {
 	}
 
 	a.handleWindowSyncProfileStopped(profileId, "stopped")
+	a.revokeRpaAssistantGroundingProfile(profileId)
 	a.scheduleAutoSyncSharedExtensionDataAfterProfileStopped(profileId)
 	if a.ctx != nil {
 		a.emitEvent("browser:instance:stopped", profileId)
@@ -211,6 +212,7 @@ func (a *App) handleBrowserDebugPortGone(profileId string, debugPort int) {
 	}
 
 	a.handleWindowSyncProfileStopped(profileId, "stopped")
+	a.revokeRpaAssistantGroundingProfile(profileId)
 	a.scheduleAutoSyncSharedExtensionDataAfterProfileStopped(profileId)
 	if a.ctx != nil {
 		a.emitEvent("browser:instance:stopped", profileId)

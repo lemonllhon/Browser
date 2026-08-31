@@ -1,0 +1,531 @@
+package backend
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"trace-browser/backend/internal/rpaassistant/grounding"
+)
+
+type rpaAssistantGroundingCollector struct {
+	app *App
+}
+
+func newRpaAssistantGroundingService(app *App) *grounding.Service {
+	return grounding.NewService(&rpaAssistantGroundingCollector{app: app})
+}
+
+func (a *App) rpaAssistantGroundingService() (*grounding.Service, error) {
+	if a == nil || a.rpaAssistant == nil || a.rpaAssistant.grounding == nil {
+		return nil, fmt.Errorf("RPA assistant grounding is unavailable")
+	}
+	return a.rpaAssistant.grounding, nil
+}
+
+func (a *App) RpaAssistantPageContextCapture(ctx context.Context, req grounding.CaptureRequest) (grounding.SnapshotSummary, error) {
+	service, err := a.rpaAssistantGroundingService()
+	if err != nil {
+		return grounding.SnapshotSummary{}, err
+	}
+	return service.Capture(ctx, req)
+}
+
+func (a *App) RpaAssistantPageContextRefresh(ctx context.Context, snapshotID string) (grounding.SnapshotSummary, error) {
+	service, err := a.rpaAssistantGroundingService()
+	if err != nil {
+		return grounding.SnapshotSummary{}, err
+	}
+	return service.Refresh(ctx, snapshotID)
+}
+
+func (a *App) RpaAssistantPageContextCancel(snapshotID string) (bool, error) {
+	service, err := a.rpaAssistantGroundingService()
+	if err != nil {
+		return false, err
+	}
+	return service.Cancel(snapshotID), nil
+}
+
+func (a *App) RpaAssistantConsumeUserPick(ctx context.Context, req grounding.ConsumeUserPickRequest) (grounding.ResolvedAssignments, error) {
+	service, err := a.rpaAssistantGroundingService()
+	if err != nil {
+		return grounding.ResolvedAssignments{}, err
+	}
+	return service.ConsumeUserPick(ctx, req)
+}
+
+func (c *rpaAssistantGroundingCollector) Collect(ctx context.Context, req grounding.CaptureRequest) (grounding.CollectedPage, error) {
+	if c == nil || c.app == nil {
+		return grounding.CollectedPage{}, fmt.Errorf("grounding collector app is unavailable")
+	}
+	if err := ctx.Err(); err != nil {
+		return grounding.CollectedPage{}, err
+	}
+	session, err := c.app.rpaDesignerSessionForProfile(req.ProfileID)
+	if err != nil {
+		return grounding.CollectedPage{}, err
+	}
+	targets, err := rpaDesignerDiscoverInjectableTargets(&session, true)
+	if err != nil {
+		return grounding.CollectedPage{}, err
+	}
+	root, err := groundingRootTarget(session.Target, targets, req.TargetID)
+	if err != nil {
+		return grounding.CollectedPage{}, err
+	}
+	page := grounding.CollectedPage{
+		ProfileID: req.ProfileID, TargetID: root.Id, URL: root.Url, Title: root.Title,
+		Elements: []grounding.CollectedElement{}, FrameTree: []grounding.PathSegment{},
+		UnresolvedCapabilities: []string{}, TargetGeneration: groundingTargetGeneration(session, root),
+	}
+	orderedTargets := groundingTargetsForRoot(session.DebugPort, root, targets)
+	textParts := []string{}
+	for _, target := range orderedTargets {
+		if err := ctx.Err(); err != nil {
+			return grounding.CollectedPage{}, err
+		}
+		document, collectErr := collectGroundingDocument(ctx, session.DebugPort, target)
+		if collectErr != nil {
+			if target.Id == root.Id {
+				return grounding.CollectedPage{}, collectErr
+			}
+			page.UnresolvedCapabilities = append(page.UnresolvedCapabilities, "inaccessible-oopif")
+			continue
+		}
+		framePrefix := groundingFramePrefix(session.DebugPort, root, target)
+		for index := range document.Elements {
+			document.Elements[index].TargetID = root.Id
+			if len(framePrefix) > 0 {
+				document.Elements[index].FramePath = append(cloneGroundingPath(framePrefix), document.Elements[index].FramePath...)
+			}
+			page.Elements = append(page.Elements, document.Elements[index])
+		}
+		if strings.TrimSpace(document.TextSummary) != "" {
+			textParts = append(textParts, document.TextSummary)
+		}
+		page.UnresolvedCapabilities = append(page.UnresolvedCapabilities, document.UnresolvedCapabilities...)
+		page.FrameTree = append(page.FrameTree, grounding.PathSegment{
+			"type":      strings.ToLower(strings.TrimSpace(target.Type)),
+			"framePath": cloneGroundingPath(framePrefix),
+		})
+		if target.Id == root.Id {
+			page.URL = document.URL
+			page.Title = document.Title
+			page.Viewport = document.Viewport
+		}
+	}
+	page.TextSummary = strings.Join(textParts, " ")
+	page.UnresolvedCapabilities = uniqueGroundingCapabilities(page.UnresolvedCapabilities)
+	sort.SliceStable(page.FrameTree, func(i, j int) bool {
+		left, _ := json.Marshal(page.FrameTree[i])
+		right, _ := json.Marshal(page.FrameTree[j])
+		return string(left) < string(right)
+	})
+	if err := ctx.Err(); err != nil {
+		return grounding.CollectedPage{}, err
+	}
+	if !rpaDesignerSessionIsCurrent(session) {
+		return grounding.CollectedPage{}, fmt.Errorf("grounding session changed during collection")
+	}
+	return page, nil
+}
+
+func groundingTargetGeneration(session rpaDesignerTargetSession, target windowSyncTarget) string {
+	return fmt.Sprintf("%d:%d:%s:%s", session.LifecycleGeneration, session.DebugPort, strings.TrimSpace(target.Id), strings.TrimSpace(target.WebSocketURL))
+}
+
+func groundingRootTarget(current windowSyncTarget, targets []windowSyncTarget, requestedID string) (windowSyncTarget, error) {
+	requestedID = strings.TrimSpace(requestedID)
+	if requestedID != "" {
+		for _, target := range targets {
+			if target.Id == requestedID && strings.EqualFold(strings.TrimSpace(target.Type), "page") {
+				return target, nil
+			}
+		}
+		return windowSyncTarget{}, fmt.Errorf("grounding target %s is unavailable", requestedID)
+	}
+	if strings.EqualFold(strings.TrimSpace(current.Type), "page") && rpaDesignerTargetInjectable(current) {
+		return current, nil
+	}
+	for _, target := range targets {
+		if strings.EqualFold(strings.TrimSpace(target.Type), "page") {
+			return target, nil
+		}
+	}
+	return windowSyncTarget{}, fmt.Errorf("grounding page target is unavailable")
+}
+
+func groundingTargetsForRoot(debugPort int, root windowSyncTarget, targets []windowSyncTarget) []windowSyncTarget {
+	result := []windowSyncTarget{root}
+	for _, target := range targets {
+		if target.Id == root.Id || !rpaDesignerTargetTypeIsIframe(target.Type) {
+			continue
+		}
+		if _, ok := rpaDesignerFrameViewportOffsetFromPageTarget(debugPort, root, target.Id, target.Url); ok {
+			result = append(result, target)
+		}
+	}
+	sort.SliceStable(result[1:], func(i, j int) bool {
+		left := result[i+1]
+		right := result[j+1]
+		if left.Url != right.Url {
+			return left.Url < right.Url
+		}
+		return left.Id < right.Id
+	})
+	return result
+}
+
+func collectGroundingDocument(ctx context.Context, debugPort int, target windowSyncTarget) (grounding.CollectedDocument, error) {
+	timeout := 5 * time.Second
+	if deadline, ok := ctx.Deadline(); ok {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return grounding.CollectedDocument{}, context.DeadlineExceeded
+		}
+		if remaining < timeout {
+			timeout = remaining
+		}
+	}
+	value, err := rpaDesignerEvaluateValueOnTargetWithTimeout(debugPort, target, grounding.CollectorScript(), false, timeout)
+	if err != nil {
+		return grounding.CollectedDocument{}, err
+	}
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return grounding.CollectedDocument{}, fmt.Errorf("encode grounding result: %w", err)
+	}
+	var document grounding.CollectedDocument
+	if err := json.Unmarshal(encoded, &document); err != nil {
+		return grounding.CollectedDocument{}, fmt.Errorf("decode grounding result: %w", err)
+	}
+	return document, nil
+}
+
+func (c *rpaAssistantGroundingCollector) ResolveHostCoordinate(ctx context.Context, req grounding.ResolveHostCoordinateRequest) (grounding.CollectedElement, error) {
+	if c == nil || c.app == nil {
+		return grounding.CollectedElement{}, fmt.Errorf("grounding coordinate resolver app is unavailable")
+	}
+	session, err := c.app.rpaDesignerSessionForProfile(req.ProfileID)
+	if err != nil {
+		return grounding.CollectedElement{}, err
+	}
+	targets, err := rpaDesignerDiscoverInjectableTargets(&session, true)
+	if err != nil {
+		return grounding.CollectedElement{}, err
+	}
+	target, err := groundingRootTarget(session.Target, targets, req.TargetID)
+	if err != nil {
+		return grounding.CollectedElement{}, err
+	}
+	if req.TargetGeneration != "" && req.TargetGeneration != groundingTargetGeneration(session, target) {
+		return grounding.CollectedElement{}, fmt.Errorf("grounding target generation changed before coordinate resolution")
+	}
+	selectorJSON, err := json.Marshal(req.Strategy.HostSelector)
+	if err != nil {
+		return grounding.CollectedElement{}, err
+	}
+	expression := fmt.Sprintf(`(() => {
+  const selector = %s;
+  let matches;
+  try { matches = Array.from(document.querySelectorAll(selector)); } catch (_) { return { matchCount: 0 }; }
+  if (matches.length !== 1) return { matchCount: matches.length };
+  const element = matches[0];
+  const style = getComputedStyle(element);
+  const rect = element.getBoundingClientRect();
+  if (element.hidden || style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0 || rect.width <= 0 || rect.height <= 0) return { matchCount: 0 };
+  const attributes = {};
+  for (const name of ["id", "name", "type", "role", "aria-label", "title", "alt", "data-testid", "data-test", "data-qa", "data-cy"]) {
+    const value = String(element.getAttribute(name) || "").trim();
+    if (value) attributes[name] = value.slice(0, 512);
+  }
+  return {
+    matchCount: 1,
+    tag: String(element.localName || "").slice(0, 64),
+    role: String(element.getAttribute("role") || "").slice(0, 128),
+    name: String(element.getAttribute("aria-label") || element.getAttribute("title") || element.getAttribute("alt") || "").slice(0, 512),
+    attributes,
+    boundingRect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+  };
+})()`, string(selectorJSON))
+	value, err := rpaDesignerEvaluateValueOnTargetWithTimeout(session.DebugPort, target, expression, false, 5*time.Second)
+	if err != nil {
+		return grounding.CollectedElement{}, err
+	}
+	result := anyMapFromAny(value)
+	if intFromAny(result["matchCount"]) != 1 {
+		return grounding.CollectedElement{}, fmt.Errorf("coordinate host selector did not resolve exactly once")
+	}
+	currentSession, ok := currentRpaDesignerSession(session.ProfileID)
+	if !ok || currentSession.LifecycleGeneration != session.LifecycleGeneration || currentSession.Target.Id != session.Target.Id {
+		return grounding.CollectedElement{}, fmt.Errorf("grounding session changed during coordinate resolution")
+	}
+	if req.TargetGeneration != "" && req.TargetGeneration != groundingTargetGeneration(currentSession, currentSession.Target) {
+		return grounding.CollectedElement{}, fmt.Errorf("grounding target generation changed during coordinate resolution")
+	}
+	return grounding.CollectedElement{
+		Tag: stringFromAny(result["tag"]), Role: stringFromAny(result["role"]), Name: stringFromAny(result["name"]),
+		Attributes: stringMapFromAny(result["attributes"]), State: map[string]any{},
+		BoundingRect: groundingRectFromPick(anyMapFromAny(result["boundingRect"])), CoarsePath: req.Strategy.HostSelector,
+		TargetID: target.Id,
+	}, nil
+}
+
+func groundingFramePrefix(debugPort int, root, target windowSyncTarget) []grounding.PathSegment {
+	if target.Id == root.Id {
+		return nil
+	}
+	offset, ok := rpaDesignerFrameViewportOffsetFromPageTarget(debugPort, root, target.Id, target.Url)
+	if !ok {
+		return nil
+	}
+	segment := grounding.PathSegment{}
+	if strings.TrimSpace(offset.Selector) != "" {
+		segment["selector"] = strings.TrimSpace(offset.Selector)
+	}
+	if strings.TrimSpace(offset.FrameURL) != "" {
+		segment["frameUrl"] = strings.TrimSpace(offset.FrameURL)
+	}
+	if len(segment) == 0 {
+		return nil
+	}
+	return []grounding.PathSegment{segment}
+}
+
+func cloneGroundingPath(path []grounding.PathSegment) []grounding.PathSegment {
+	clone := make([]grounding.PathSegment, len(path))
+	for index, segment := range path {
+		clone[index] = grounding.PathSegment{}
+		for key, value := range segment {
+			clone[index][key] = value
+		}
+	}
+	return clone
+}
+
+func uniqueGroundingCapabilities(values []string) []string {
+	seen := map[string]struct{}{}
+	result := []string{}
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			continue
+		}
+		if _, exists := seen[value]; exists {
+			continue
+		}
+		seen[value] = struct{}{}
+		result = append(result, value)
+	}
+	sort.Strings(result)
+	if len(result) > 64 {
+		result = result[:64]
+	}
+	return result
+}
+
+type rpaAssistantUserPickScope struct {
+	OperationID string         `json:"operationId"`
+	NodeID      string         `json:"nodeId"`
+	ClientRef   string         `json:"clientRef"`
+	NodeType    string         `json:"nodeType"`
+	ConfigPath  string         `json:"configPath"`
+	BindingRole string         `json:"bindingRole"`
+	Required    bool           `json:"required"`
+	Config      map[string]any `json:"config"`
+}
+
+func (a *App) registerRpaAssistantUserPick(ctx context.Context, session rpaDesignerTargetSession, result *RpaElementSelectorResult) {
+	if result == nil || !result.Picked {
+		return
+	}
+	var contextValue struct {
+		Grounding rpaAssistantUserPickScope `json:"grounding"`
+	}
+	if json.Unmarshal([]byte(session.SelectorContext), &contextValue) != nil || contextValue.Grounding.ConfigPath == "" {
+		return
+	}
+	service, err := a.rpaAssistantGroundingService()
+	if err != nil {
+		return
+	}
+	scope := contextValue.Grounding
+	hostCoordinate := groundingHostCoordinateStrategyFromPick(result)
+	if rpaDesignerSelectorUsesCoordinateStrategy(result) && hostCoordinate == nil {
+		return
+	}
+	func() {
+		rpaDesignerSessions.mu.Lock()
+		defer rpaDesignerSessions.mu.Unlock()
+		if !rpaDesignerSessionIsCurrentLocked(session) {
+			return
+		}
+		token, err := service.RegisterUserPick(ctx, grounding.UserPickObservation{
+			ProfileID: session.ProfileID, TargetID: session.Target.Id, TargetGeneration: groundingTargetGeneration(session, session.Target), PageURL: session.Target.Url,
+			Target: grounding.AssignmentTarget{
+				OperationID: scope.OperationID, NodeID: scope.NodeID, ClientRef: scope.ClientRef,
+				NodeType: scope.NodeType, Config: scope.Config,
+			},
+			Assignment: grounding.ElementAssignment{
+				OperationID: scope.OperationID, NodeID: scope.NodeID, ClientRef: scope.ClientRef,
+				ConfigPath: scope.ConfigPath, BindingRole: scope.BindingRole, Required: scope.Required,
+			},
+			Element: groundingCollectedElementFromPick(result, session.Target.Id), HostCoordinate: hostCoordinate,
+		})
+		if err != nil {
+			return
+		}
+		result.UserPickToken = token.Token
+		result.UserPickExpiresAt = token.ExpiresAt.UTC().Format(time.RFC3339Nano)
+		result.SafeCandidateIDs = token.CandidateIDs
+	}()
+}
+
+func groundingHostCoordinateStrategyFromPick(result *RpaElementSelectorResult) *grounding.HostCoordinateStrategy {
+	if !rpaDesignerSelectorUsesCoordinateStrategy(result) {
+		return nil
+	}
+	action := anyMapFromAny(result.SelectorAction)
+	point := anyMapFromAny(action["clickPoint"])
+	x, xOK := rpaDesignerNumberFromAny(point["x"])
+	y, yOK := rpaDesignerNumberFromAny(point["y"])
+	if !xOK || !yOK {
+		x, xOK = rpaDesignerNumberFromAny(result.BoundingRect["centerX"])
+		y, yOK = rpaDesignerNumberFromAny(result.BoundingRect["centerY"])
+	}
+	if !xOK || !yOK {
+		return nil
+	}
+	hostSelector := firstNonEmptyString(action["hostSelector"], action["recommendedSelector"], result.CSSSelector)
+	if strings.TrimSpace(hostSelector) == "" {
+		return nil
+	}
+	return &grounding.HostCoordinateStrategy{
+		HostSelector: hostSelector, ResponseSelector: stringFromAny(action["responseSelector"]),
+		LocatorStrategy: stringFromAny(action["locatorStrategy"]), TargetKind: stringFromAny(action["targetKind"]),
+		FramePath: groundingPathFromPick(result.FramePath), ShadowPath: groundingPathFromPick(result.ShadowPath),
+		ClickPoint: &grounding.CoordinatePoint{X: x, Y: y}, DynamicHost: boolFromAny(action["dynamicHost"]),
+		NeedsFrameSwitch: boolFromAny(action["needsFrameSwitch"]),
+	}
+}
+
+func groundingCollectedElementFromPick(result *RpaElementSelectorResult, targetID string) grounding.CollectedElement {
+	candidates := make([]grounding.SelectorCandidate, 0, len(result.SelectorCandidates)+2)
+	for _, value := range result.SelectorCandidates {
+		selector := strings.TrimSpace(stringFromAny(value["selector"]))
+		if selector == "" {
+			continue
+		}
+		score := floatFromAny(value["score"])
+		if score > 1 {
+			score /= 100
+		}
+		candidates = append(candidates, grounding.SelectorCandidate{
+			Kind: firstNonEmptyString(value["kind"], value["findBy"]), Selector: selector,
+			Score: score, Stability: stringFromAny(value["stability"]), MatchCount: intFromAnyWithDefault(value["count"], 1),
+		})
+	}
+	candidates = appendGroundingPickCandidate(candidates, "cssSelector", result.CSSSelector)
+	candidates = appendGroundingPickCandidate(candidates, "xpath", result.XPath)
+	return grounding.CollectedElement{
+		Tag: result.TagName, Role: result.Attributes["role"], Name: result.Text,
+		State: map[string]any{}, Attributes: result.Attributes, SelectorCandidates: candidates,
+		FramePath: groundingPathFromPick(result.FramePath), ShadowPath: groundingPathFromPick(result.ShadowPath),
+		BoundingRect: groundingRectFromPick(result.BoundingRect), CoarsePath: result.CSSSelector,
+		SelectorAction: result.SelectorAction, TargetID: targetID,
+	}
+}
+
+func appendGroundingPickCandidate(candidates []grounding.SelectorCandidate, kind, selector string) []grounding.SelectorCandidate {
+	selector = strings.TrimSpace(selector)
+	if selector == "" {
+		return candidates
+	}
+	for _, candidate := range candidates {
+		if candidate.Kind == kind && candidate.Selector == selector {
+			return candidates
+		}
+	}
+	return append(candidates, grounding.SelectorCandidate{Kind: kind, Selector: selector, Score: 1, Stability: "high", MatchCount: 1})
+}
+
+func groundingPathFromPick(path []map[string]any) []grounding.PathSegment {
+	result := make([]grounding.PathSegment, len(path))
+	for index := range path {
+		result[index] = grounding.PathSegment(path[index])
+	}
+	return result
+}
+
+func groundingRectFromPick(value map[string]any) *grounding.Rect {
+	if len(value) == 0 {
+		return nil
+	}
+	return &grounding.Rect{X: floatFromAny(value["x"]), Y: floatFromAny(value["y"]), Width: floatFromAny(value["width"]), Height: floatFromAny(value["height"])}
+}
+
+func rpaDesignerSelectorUsesCoordinateStrategy(result *RpaElementSelectorResult) bool {
+	action := result.SelectorAction
+	targetKind := strings.ToLower(strings.TrimSpace(stringFromAny(action["targetKind"])))
+	return boolFromAny(action["requiresCoordinateClick"]) || boolFromAny(action["dynamicHost"]) ||
+		stringFromAny(action["actionHint"]) == "coordinate-click" || strings.HasPrefix(targetKind, "cloudflare-turnstile")
+}
+
+func rpaDesignerSelectorRuntimeContext(raw string) string {
+	var value map[string]any
+	if json.Unmarshal([]byte(raw), &value) != nil {
+		return raw
+	}
+	delete(value, "grounding")
+	if len(value) == 0 {
+		return ""
+	}
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return ""
+	}
+	return string(encoded)
+}
+
+func (a *App) revokeRpaAssistantGroundingProfile(profileID string) {
+	if a == nil || a.rpaAssistant == nil || a.rpaAssistant.grounding == nil {
+		return
+	}
+	a.rpaAssistant.grounding.RevokeProfile(profileID)
+	if a.rpaAssistant.screenshots != nil {
+		a.rpaAssistant.screenshots.RevokeTarget(profileID, "")
+	}
+	if a.rpaAssistant.generation != nil {
+		a.rpaAssistant.generation.TargetChanged(profileID, "")
+	}
+	if a.rpaAssistant.checkpoints != nil {
+		a.rpaAssistant.checkpoints.RevokeProfile(profileID)
+	}
+}
+
+func (a *App) revokeRpaAssistantGroundingTarget(profileID, targetID string) {
+	if a == nil || a.rpaAssistant == nil || a.rpaAssistant.grounding == nil {
+		return
+	}
+	a.rpaAssistant.grounding.RevokeTarget(profileID, targetID)
+	if a.rpaAssistant.screenshots != nil {
+		a.rpaAssistant.screenshots.RevokeTarget(profileID, targetID)
+	}
+	if a.rpaAssistant.generation != nil {
+		a.rpaAssistant.generation.TargetChanged(profileID, targetID)
+	}
+	if a.rpaAssistant.checkpoints != nil {
+		a.rpaAssistant.checkpoints.RevokeTarget(targetID)
+	}
+}
+
+func (a *App) revokeRpaAssistantUserPicks(profileID, targetID string) {
+	if a == nil || a.rpaAssistant == nil || a.rpaAssistant.grounding == nil {
+		return
+	}
+	a.rpaAssistant.grounding.RevokeUserPicks(profileID, targetID)
+}

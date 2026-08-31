@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Closed boundaries</title></head>
+<body>
+  <closed-payment></closed-payment>
+  <iframe title="Cross origin" src="https://example.invalid/blocked"></iframe>
+  <script>
+    customElements.define("closed-payment", class extends HTMLElement {
+      connectedCallback() {
+        const root = this.attachShadow({ mode: "closed" });
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = "Private payment";
+        root.append(button);
+      }
+    });
+  </script>
+</body>
+</html>

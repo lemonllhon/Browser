@@ -1,13 +1,13 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/logger"
 	"context"
 	"fmt"
 	"os/exec"
 	stdruntime "runtime"
 	"sync"
 	"time"
+	"trace-browser/backend/internal/logger"
 )
 
 const shutdownProcessCommandTimeout = 4 * time.Second
@@ -117,6 +117,11 @@ func (a *App) beginProxyRuntimeShutdown() {
 
 func (a *App) finalizeShutdown() {
 	a.finalizeOnce.Do(func() {
+		if a.rpaTrialPermits != nil {
+			a.rpaTrialPermits.Shutdown()
+			a.rpaTrialPermits = nil
+		}
+		a.shutdownRpaAssistant()
 		if a.db != nil {
 			a.db.Close()
 			a.db = nil
