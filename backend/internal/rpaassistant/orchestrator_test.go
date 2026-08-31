@@ -16,6 +16,8 @@ import (
 	"trace-browser/backend/internal/rpaassistant/grounding"
 	"trace-browser/backend/internal/rpaassistant/provider"
 	"trace-browser/backend/internal/rpaassistant/providersettings"
+	"trace-browser/backend/internal/rpaassistant/secretstore"
+	"trace-browser/backend/internal/rpaassistant/store"
 	sharedrpa "trace-browser/shared/rpa"
 )
 
@@ -124,6 +126,41 @@ func TestGeneratePatchValid(t *testing.T) {
 	}
 }
 
+func TestChatReturnsTextWithoutAdmissionAndReusesConversationSession(t *testing.T) {
+	harness := newOrchestratorHarness(t, chatResult("first answer"), chatResult("second answer"))
+	harness.request.Mode = "chat"
+	harness.request.ProfileID = ""
+	harness.request.TargetID = ""
+	harness.request.ContextPolicy.IncludePage = false
+	harness.request.ContextPolicy.IncludeSelectedGraph = true
+	if err := harness.orchestrator.Start(context.Background(), harness.request); err != nil {
+		t.Fatal(err)
+	}
+	harness.request.RequestID = "request-2"
+	harness.request.Prompt = "follow up"
+	if err := harness.orchestrator.Start(context.Background(), harness.request); err != nil {
+		t.Fatal(err)
+	}
+	if harness.inference.callCount() != 2 {
+		t.Fatalf("chat provider calls=%d", harness.inference.callCount())
+	}
+	harness.inference.mu.Lock()
+	requests := append([]providersettings.InferenceRequest(nil), harness.inference.requests...)
+	harness.inference.mu.Unlock()
+	for _, request := range requests {
+		if request.StructuredMode != provider.StructuredText {
+			t.Fatalf("chat structured mode=%s", request.StructuredMode)
+		}
+	}
+	events := harness.events()
+	if eventTypeExists(events, "admission") {
+		t.Fatal("chat created a patch admission")
+	}
+	if len(events) == 0 || events[len(events)-1].Payload["text"] != "second answer" || events[len(events)-1].Stage != "chat_response" {
+		t.Fatalf("chat terminal=%#v", events)
+	}
+}
+
 func TestGeneratePatchCorrection(t *testing.T) {
 	invalid := provider.Result{SchemaVersion: 1, Protocol: provider.ProtocolResponses, StructuredMode: provider.StructuredJSONSchema, Text: `{"schemaVersion":1}`}
 	harness := newOrchestratorHarness(t, taskResult(), invalid, patchResult(""))
@@ -205,6 +242,43 @@ func TestGenerationContextPolicyAndFreshness(t *testing.T) {
 	}
 }
 
+func TestGenerationIncludesBoundedPriorConversation(t *testing.T) {
+	harness := newOrchestratorHarness(t, taskResult(), patchResult(""))
+	private, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer private.Close()
+	attachments, err := NewAttachmentService(private, secretstore.NewMemoryOnlyStore())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, message := range []ConversationMessage{
+		{SessionID: "session", WorkflowID: "workflow", Role: "assistant", RequestKind: "generate", Text: "keep this prior answer"},
+		{SessionID: "session", WorkflowID: "workflow", Role: "user", RequestKind: "generate", Text: harness.request.Prompt},
+	} {
+		if _, err := attachments.AppendMessage(context.Background(), message); err != nil {
+			t.Fatal(err)
+		}
+	}
+	harness.orchestrator.SetAttachmentService(attachments)
+	if err := harness.orchestrator.Start(context.Background(), harness.request); err != nil {
+		t.Fatal(err)
+	}
+	harness.inference.mu.Lock()
+	request := harness.inference.requests[0]
+	harness.inference.mu.Unlock()
+	var input struct {
+		RecentConversation []provider.Message `json:"recentConversation"`
+	}
+	if err := json.Unmarshal([]byte(request.Messages[0].Content), &input); err != nil {
+		t.Fatal(err)
+	}
+	if len(input.RecentConversation) != 1 || input.RecentConversation[0].Content != "keep this prior answer" {
+		t.Fatalf("recent conversation = %#v", input.RecentConversation)
+	}
+}
+
 func TestGenerationSnapshotIdentityMismatch(t *testing.T) {
 	harness := newOrchestratorHarness(t, taskResult(), patchResult(""))
 	harness.context.summary = testSnapshotSummary()
@@ -243,7 +317,7 @@ func TestScreenshotAuthorizationSurvivesClarificationAndAttachesBytes(t *testing
 	harness.inference.mu.Lock()
 	images := append([][]byte(nil), harness.inference.images...)
 	harness.inference.mu.Unlock()
-	if len(images) != 1 || !bytes.Equal(images[0], image) {
+	if len(images) != 3 || !bytes.Equal(images[0], image) || !bytes.Equal(images[1], image) || !bytes.Equal(images[2], image) {
 		t.Fatalf("provider image attachments=%d", len(images))
 	}
 }
@@ -426,8 +500,8 @@ func (s *inferenceStub) Invoke(ctx context.Context, request providersettings.Inf
 	index := s.calls
 	s.calls++
 	s.requests = append(s.requests, request)
-	if request.Image != nil {
-		s.images = append(s.images, append([]byte(nil), request.Image.Bytes...))
+	for _, image := range request.Images {
+		s.images = append(s.images, append([]byte(nil), image.Bytes...))
 	}
 	block := s.block
 	var outcome inferenceOutcome
@@ -564,6 +638,10 @@ func emptyRunSnapshotReader() authorization.RunSnapshotReader {
 
 func taskResult() provider.Result {
 	return provider.Result{SchemaVersion: 1, Protocol: provider.ProtocolResponses, StructuredMode: provider.StructuredJSONSchema, Text: `{"kind":"task_spec","taskSpec":{"outcome":"move start","startingState":"workflow open","inputs":[],"operations":["move start"],"expectedOutput":"moved node","stopCondition":"node moved","constraints":[],"prohibitedEffects":["execute"]}}`}
+}
+
+func chatResult(text string) provider.Result {
+	return provider.Result{SchemaVersion: 1, Protocol: provider.ProtocolResponses, StructuredMode: provider.StructuredText, Text: text}
 }
 
 func clarificationResult(round int) provider.Result {

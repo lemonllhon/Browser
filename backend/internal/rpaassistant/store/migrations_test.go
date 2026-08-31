@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
 
@@ -20,7 +21,7 @@ func TestPrivateMigrations(t *testing.T) {
 	if version != CurrentSchemaVersion {
 		t.Fatalf("schema version = %d", version)
 	}
-	for _, table := range []string{"provider_settings", "secret_operation_journal", "assistant_sessions", "assistant_events", "failure_chains", "repair_attempts", "cleanup_tombstones", "schema_migrations"} {
+	for _, table := range []string{"provider_settings", "secret_operation_journal", "assistant_sessions", "assistant_events", "assistant_messages", "assistant_attachments", "assistant_message_attachments", "failure_chains", "repair_attempts", "cleanup_tombstones", "schema_migrations"} {
 		var count int
 		if err := privateStore.db.QueryRowContext(ctx,
 			"SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?", table,
@@ -96,5 +97,25 @@ func TestPrivateMigrations(t *testing.T) {
 		if !columns[column] {
 			t.Fatalf("assistant event repair missed %s", column)
 		}
+	}
+}
+
+func TestPrivateMigrationRefusesFutureSchema(t *testing.T) {
+	root := t.TempDir()
+	privateStore, err := Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := privateStore.db.Exec("INSERT INTO schema_migrations(version, description) VALUES (?, ?)", CurrentSchemaVersion+1, "future"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := privateStore.db.Exec("PRAGMA user_version = 5"); err != nil {
+		t.Fatal(err)
+	}
+	if err := privateStore.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(root); err == nil || !strings.Contains(err.Error(), "newer than this build") {
+		t.Fatalf("future schema open error = %v", err)
 	}
 }

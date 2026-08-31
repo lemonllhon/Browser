@@ -96,7 +96,7 @@ type Request struct {
 	StructuredMode  StructuredMode        `json:"structuredMode"`
 	Instructions    string                `json:"instructions,omitempty"`
 	Messages        []Message             `json:"messages"`
-	Image           *ImageAttachment      `json:"-"`
+	Images          []ImageAttachment     `json:"-"`
 	JSONSchema      *JSONSchemaDefinition `json:"jsonSchema,omitempty"`
 	Tool            *FunctionTool         `json:"tool,omitempty"`
 	MaxOutputTokens int                   `json:"maxOutputTokens"`

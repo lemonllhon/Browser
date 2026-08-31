@@ -62,7 +62,7 @@ export function RpaAssistantDock({ assistant, selectedNodeCount, screenshotMetad
         recentFailure={recentFailure}
         onOpenSettings={onOpenSettings}
         onTrialRun={onTrialRun}
-      /> : <AssistantSessionList onOpenSettings={onOpenSettings} onOpenRun={onOpenRun} />}
+      /> : <AssistantSessionList currentWorkflowId={assistant.workflowId} onOpenSettings={onOpenSettings} onOpenRun={onOpenRun} onResumeSession={async sessionId => { await assistant.resumeConversation(sessionId); setView('assistant') }} />}
     </aside>
   )
 }

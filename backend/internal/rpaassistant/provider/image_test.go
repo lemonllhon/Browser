@@ -7,23 +7,36 @@ import (
 	"testing"
 )
 
-func TestProviderPayloadAttachesVerifiedImageBytes(t *testing.T) {
-	image := []byte("verified-image-bytes")
+func TestProviderPayloadAttachesVerifiedImagesInOrder(t *testing.T) {
+	first := []byte("first-verified-image")
+	second := []byte("second-verified-image")
 	request := Request{
 		Model: "model", Messages: []Message{{Role: RoleUser, Content: "Inspect page"}},
-		Image: &ImageAttachment{MIME: "image/png", Bytes: image}, StructuredMode: StructuredJSONSchema,
+		Images: []ImageAttachment{{MIME: "image/png", Bytes: first}, {MIME: "image/jpeg", Bytes: second}}, StructuredMode: StructuredJSONSchema,
 		JSONSchema: &JSONSchemaDefinition{Name: "result", Schema: json.RawMessage(`{"type":"object"}`)}, MaxOutputTokens: 64,
 	}
-	wantURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(image)
+	wantFirst := "data:image/png;base64," + base64.StdEncoding.EncodeToString(first)
+	wantSecond := "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(second)
 	for name, build := range map[string]func(Request) ([]byte, error){"responses": responsesPayload, "chat": chatCompletionsPayload} {
 		t.Run(name, func(t *testing.T) {
 			payload, err := build(request)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !strings.Contains(string(payload), wantURL) || strings.Contains(string(payload), "verified-image-bytes") {
+			encoded := string(payload)
+			if firstIndex, secondIndex := strings.Index(encoded, wantFirst), strings.Index(encoded, wantSecond); firstIndex < 0 || secondIndex <= firstIndex || strings.Contains(encoded, "verified-image") {
 				t.Fatalf("image payload=%s", payload)
 			}
 		})
+	}
+}
+
+func TestProviderRejectsFifthImage(t *testing.T) {
+	request := testRequest("https://provider.example/v1/responses", ProtocolResponses, StructuredText)
+	for range 5 {
+		request.Images = append(request.Images, ImageAttachment{MIME: "image/png", Bytes: []byte("png")})
+	}
+	if _, err := prepareRequest(request); err == nil {
+		t.Fatal("fifth image was accepted")
 	}
 }

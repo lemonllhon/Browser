@@ -62,6 +62,7 @@ type Request struct {
 	Evidence                  SanitizedEvidence
 	IncludeScreenshot         bool
 	ScreenshotAuthorizationID string
+	ImageAuthorizationID      string
 	Checkpoint                *CheckpointSummary
 }
 
@@ -164,16 +165,20 @@ func (s *Service) Start(ctx context.Context, request Request) (result Result, re
 	if err != nil {
 		return Result{}, err
 	}
-	var screenshot *rpaassistant.ScreenshotAuthorization
-	if request.IncludeScreenshot {
-		authorized, consumeErr := s.screenshots.Consume(request.ScreenshotAuthorizationID, request.RequestID, request.SnapshotID)
+	var images []rpaassistant.AuthorizedImage
+	authorizationID := request.ImageAuthorizationID
+	if authorizationID == "" {
+		authorizationID = request.ScreenshotAuthorizationID
+	}
+	if authorizationID != "" {
+		authorized, consumeErr := s.screenshots.ConsumeWorkflowImages(authorizationID, request.SessionID, request.Scope.WorkflowID, request.RequestID, request.SnapshotID)
 		if consumeErr != nil {
 			return Result{}, consumeErr
 		}
-		screenshot = &authorized
-		defer zeroRepairBytes(authorized.ImageBytes)
+		images = authorized.Images
+		defer zeroRepairAuthorizedImages(images)
 	}
-	initialRequest, err := s.preparePatchRequest(request, pageContext, screenshot, false)
+	initialRequest, err := s.preparePatchRequest(request, pageContext, images, false)
 	if err != nil {
 		return Result{}, err
 	}
@@ -414,7 +419,7 @@ func (s *Service) FinalizeCommittedAdmission(ctx context.Context, admissionID st
 	return post, nil
 }
 
-func (s *Service) preparePatchRequest(request Request, pageContext grounding.UntrustedPageContext, screenshot *rpaassistant.ScreenshotAuthorization, correction bool) (preparedPatchRequest, error) {
+func (s *Service) preparePatchRequest(request Request, pageContext grounding.UntrustedPageContext, images []rpaassistant.AuthorizedImage, correction bool) (preparedPatchRequest, error) {
 	schemaBytes, err := sharedrpa.SchemaBytes("workflow-patch.v1.schema.json")
 	if err != nil {
 		return preparedPatchRequest{}, err
@@ -430,8 +435,12 @@ func (s *Service) preparePatchRequest(request Request, pageContext grounding.Unt
 		"catalogVersion":           request.Scope.CatalogVersion,
 		"sessionId":                request.SessionID,
 	}
-	if screenshot != nil {
-		prompt["authorizedScreenshot"] = map[string]any{"imageSha256": screenshot.ImageSHA256, "mime": screenshot.MIME, "width": screenshot.Width, "height": screenshot.Height, "sizeBytes": screenshot.SizeBytes}
+	if len(images) > 0 {
+		metadata := make([]map[string]any, len(images))
+		for index, image := range images {
+			metadata[index] = map[string]any{"sourceKind": image.SourceKind, "referenceId": image.ReferenceID, "imageSha256": image.ImageSHA256, "mime": image.MIME, "width": image.Width, "height": image.Height, "sizeBytes": image.SizeBytes}
+		}
+		prompt["authorizedImages"] = metadata
 	}
 	operationID := request.RequestID + ":repair"
 	if correction {
@@ -452,10 +461,17 @@ func (s *Service) preparePatchRequest(request Request, pageContext grounding.Unt
 		JSONSchema:      &provider.JSONSchemaDefinition{Name: "trace_rpa_workflow_patch", Schema: schemaBytes, Strict: repairBoolPointer(false)},
 		MaxOutputTokens: provider.MaxProviderOutputTokens,
 	}
-	if screenshot != nil {
-		inferenceRequest.Image = &provider.ImageAttachment{MIME: screenshot.MIME, Bytes: screenshot.ImageBytes}
+	for _, image := range images {
+		inferenceRequest.Images = append(inferenceRequest.Images, provider.ImageAttachment{MIME: image.MIME, Bytes: image.ImageBytes})
 	}
 	return preparedPatchRequest{inference: inferenceRequest}, nil
+}
+
+func zeroRepairAuthorizedImages(images []rpaassistant.AuthorizedImage) {
+	for index := range images {
+		zeroRepairBytes(images[index].ImageBytes)
+		images[index].ImageBytes = nil
+	}
 }
 
 func (s *Service) requestPatch(ctx context.Context, request Request, prepared preparedPatchRequest, emit func(string, string, bool, map[string]any)) (sharedrpa.WorkflowPatch, string, *provider.Usage, error) {

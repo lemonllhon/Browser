@@ -12,7 +12,10 @@ for (const item of cases) {
   test(`repair release ${item.state} ${item.width}x${item.height}`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width: item.width, height: item.height })
     await page.goto(`/?rpaAssistantFixture=1&assistantState=${item.state}`)
-    if (item.state === 'patch') await page.getByRole('button', { name: 'Generate' }).click()
+	if (item.state === 'patch') {
+	  await page.getByRole('button', { name: 'Create' }).click()
+	  await page.getByRole('button', { name: 'Generate' }).click()
+	}
     const surface = page.locator(item.selector)
     await expect(surface).toBeVisible()
     await surface.scrollIntoViewIfNeeded()

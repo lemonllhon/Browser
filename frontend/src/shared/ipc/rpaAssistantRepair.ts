@@ -80,6 +80,7 @@ export type RpaAssistantRepairPreview = {
   resumeAvailable: boolean
   defaultRecovery: 'full_rerun'
   snapshotId: string
+  screenshotAvailable?: boolean
 }
 
 export type RpaAssistantRepairEvent = {
@@ -107,10 +108,10 @@ export async function previewRpaAssistantRepair<TDefinition>(input: { sessionId:
   return decodeRepairPreview(decodeJSONResponse(payload))
 }
 
-export async function startRpaAssistantRepair<TDefinition>(input: { sessionId: string; requestId: string; scopeId: string; scopeDigest: string; baseDefinition: TDefinition; includeScreenshot: boolean; screenshotAuthorizationId?: string }): Promise<void> {
+export async function startRpaAssistantRepair<TDefinition>(input: { sessionId: string; requestId: string; scopeId: string; scopeDigest: string; baseDefinition: TDefinition; includeScreenshot: boolean; screenshotAuthorizationId?: string; imageAuthorizationId?: string }): Promise<void> {
   const payload = await client.request(METHOD_RPA_ASSISTANT_REPAIR_START, concatBytes([
     encodeStringField(1, input.sessionId), encodeStringField(2, input.requestId), encodeStringField(3, input.scopeId), encodeStringField(4, input.scopeDigest),
-    encodeStringField(5, JSON.stringify(input.baseDefinition)), encodeBoolField(6, input.includeScreenshot), encodeStringField(7, input.screenshotAuthorizationId || ''),
+    encodeStringField(5, JSON.stringify(input.baseDefinition)), encodeBoolField(6, input.includeScreenshot), encodeStringField(7, input.screenshotAuthorizationId || ''), encodeStringField(8, input.imageAuthorizationId || ''),
   ]), 15_000)
   if (!decodeAccepted(payload)) throw new Error('Repair operation was not accepted.')
 }

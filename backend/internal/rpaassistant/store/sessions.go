@@ -19,9 +19,10 @@ const (
 )
 
 var (
-	ErrSessionPrivacyBoundary = errors.New("rpa assistant session payload crosses privacy boundary")
-	ErrSessionLimit           = errors.New("rpa assistant session limit exceeded")
-	ErrErasureIncomplete      = errors.New("erasure_incomplete")
+	ErrSessionPrivacyBoundary  = errors.New("rpa assistant session payload crosses privacy boundary")
+	ErrSessionLimit            = errors.New("rpa assistant session limit exceeded")
+	ErrSessionWorkflowMismatch = errors.New("rpa assistant session belongs to another workflow")
+	ErrErasureIncomplete       = errors.New("erasure_incomplete")
 )
 
 type AssistantEventRecord struct {
@@ -167,8 +168,12 @@ func (s *SessionStore) AppendEvent(ctx context.Context, event AssistantEventReco
 		return fmt.Errorf("create assistant session: %w", err)
 	}
 	var eventCount, sizeBytes int
-	if err := tx.QueryRowContext(ctx, "SELECT event_count, size_bytes FROM assistant_sessions WHERE session_id = ?", normalized.SessionID).Scan(&eventCount, &sizeBytes); err != nil {
+	var storedWorkflowID string
+	if err := tx.QueryRowContext(ctx, "SELECT workflow_id, event_count, size_bytes FROM assistant_sessions WHERE session_id = ?", normalized.SessionID).Scan(&storedWorkflowID, &eventCount, &sizeBytes); err != nil {
 		return fmt.Errorf("read assistant session limits: %w", err)
+	}
+	if storedWorkflowID != "" && normalized.WorkflowID != "" && storedWorkflowID != normalized.WorkflowID {
+		return ErrSessionWorkflowMismatch
 	}
 	eventBytes := len(payloadJSON) + len(usageJSON) + len(normalized.EventType) + len(normalized.Stage) + len(normalized.Provider) + len(normalized.Model) + len(normalized.Protocol)
 	if eventBytes > MaxEventBytes || eventCount >= MaxSessionEvents || sizeBytes+eventBytes+metadataBytes > MaxSessionBytes {
@@ -188,7 +193,7 @@ func (s *SessionStore) AppendEvent(ctx context.Context, event AssistantEventReco
 		return tx.Commit()
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE assistant_sessions SET
-		workflow_id = CASE WHEN ? <> '' THEN ? ELSE workflow_id END,
+		workflow_id = CASE WHEN workflow_id = '' AND ? <> '' THEN ? ELSE workflow_id END,
 		run_id = CASE WHEN ? <> '' THEN ? ELSE run_id END,
 		redacted_user_text = CASE WHEN ? <> '' THEN ? ELSE redacted_user_text END,
 		redacted_assistant_text = CASE WHEN ? <> '' THEN ? ELSE redacted_assistant_text END,
@@ -229,6 +234,9 @@ func (s *SessionStore) LoadSession(ctx context.Context, sessionID string) (Assis
 	if err != nil {
 		return AssistantSession{}, err
 	}
+	if !session.ExpiresAt.After(time.Now().UTC()) {
+		return AssistantSession{}, ErrAttachmentExpired
+	}
 	rows, err := s.private.db.QueryContext(ctx, `SELECT request_id, global_sequence, event_type, stage, payload_json,
 		provider, model, protocol, usage_json, created_at FROM assistant_events WHERE session_id = ? ORDER BY created_at, id`, session.SessionID)
 	if err != nil {
@@ -268,7 +276,7 @@ func (s *SessionStore) ListSessions(ctx context.Context, query SessionQuery) (Se
 	s.private.maintenance.RLock()
 	defer s.private.maintenance.RUnlock()
 	rows, err := s.private.db.QueryContext(ctx, `SELECT session_id FROM assistant_sessions
-		WHERE created_at < ? ORDER BY created_at DESC, session_id DESC LIMIT ?`, formatUTC(before), limit+1)
+		WHERE created_at < ? AND expires_at > ? ORDER BY created_at DESC, session_id DESC LIMIT ?`, formatUTC(before), formatUTC(time.Now().UTC()), limit+1)
 	if err != nil {
 		return SessionPage{}, fmt.Errorf("list assistant sessions: %w", err)
 	}
@@ -352,6 +360,10 @@ func (s *SessionStore) clearSessionsLocked(ctx context.Context, kind string) (Cl
 	if err := s.private.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM assistant_events").Scan(&events); err != nil {
 		return ClearResult{}, err
 	}
+	attachmentNames, err := s.private.attachmentCiphertextNames(ctx, "")
+	if err != nil {
+		return ClearResult{}, err
+	}
 	now := time.Now().UTC()
 	tombstoneID := fmt.Sprintf("cleanup-%d", now.UnixNano())
 	tx, err := s.private.beginTx(ctx, nil)
@@ -369,15 +381,19 @@ func (s *SessionStore) clearSessionsLocked(ctx context.Context, kind string) (Cl
 		(tombstone_id, kind, state, created_at, updated_at) VALUES (?, ?, 'pending', ?, ?)`, tombstoneID, kind, formatUTC(now), formatUTC(now)); err != nil {
 		return ClearResult{}, err
 	}
+	for index, name := range attachmentNames {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO cleanup_tombstones
+			(tombstone_id, kind, state, target_name, created_at, updated_at) VALUES (?, 'attachment_file', 'pending', ?, ?, ?)`,
+			fmt.Sprintf("%s-file-%d", tombstoneID, index), name, formatUTC(now), formatUTC(now)); err != nil {
+			return ClearResult{}, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return ClearResult{}, err
 	}
-	if err := s.private.secureEraseLocked(ctx); err != nil {
+	if err := s.private.retryPhysicalErasureLocked(ctx); err != nil {
 		_, _ = s.private.db.ExecContext(context.Background(), `UPDATE cleanup_tombstones
 			SET state = 'erasure_incomplete', detail_code = ?, updated_at = ? WHERE tombstone_id = ?`, boundedReason(err.Error()), formatUTC(time.Now().UTC()), tombstoneID)
-		return ClearResult{DeletedSessions: sessions, DeletedEvents: events, Code: "erasure_incomplete"}, errors.Join(ErrErasureIncomplete, err)
-	}
-	if err := s.private.completeCleanupTombstonesLocked(ctx); err != nil {
 		return ClearResult{DeletedSessions: sessions, DeletedEvents: events, Code: "erasure_incomplete"}, errors.Join(ErrErasureIncomplete, err)
 	}
 	return ClearResult{DeletedSessions: sessions, DeletedEvents: events, PhysicalErasureComplete: true, Code: "cleared"}, nil
@@ -396,6 +412,10 @@ func (s *SessionStore) PurgeExpired(ctx context.Context, now time.Time) (PurgeRe
 	}
 	defer tx.Rollback()
 	var result PurgeResult
+	attachmentNames, err := attachmentCiphertextNamesQuery(ctx, tx, formatUTC(now))
+	if err != nil {
+		return PurgeResult{}, err
+	}
 	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM assistant_events WHERE session_id IN (SELECT session_id FROM assistant_sessions WHERE expires_at <= ?)", formatUTC(now)).Scan(&result.DeletedEvents); err != nil {
 		return PurgeResult{}, err
 	}
@@ -409,11 +429,19 @@ func (s *SessionStore) PurgeExpired(ctx context.Context, now time.Time) (PurgeRe
 		return PurgeResult{}, err
 	}
 	result.DeletedChains, _ = chainResult.RowsAffected()
+	for index, name := range attachmentNames {
+		stamp := time.Now().UTC()
+		if _, err := tx.ExecContext(ctx, `INSERT INTO cleanup_tombstones
+			(tombstone_id, kind, state, target_name, created_at, updated_at) VALUES (?, 'attachment_file', 'pending', ?, ?, ?)`,
+			fmt.Sprintf("expiry-%d-%d", stamp.UnixNano(), index), name, formatUTC(stamp), formatUTC(stamp)); err != nil {
+			return PurgeResult{}, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return PurgeResult{}, err
 	}
 	if result.DeletedSessions+result.DeletedChains > 0 {
-		if err := s.private.secureEraseLocked(ctx); err != nil {
+		if err := s.private.retryPhysicalErasureLocked(ctx); err != nil {
 			tombstoneID := fmt.Sprintf("cleanup-%d", time.Now().UTC().UnixNano())
 			_, _ = s.private.db.ExecContext(context.Background(), `INSERT OR REPLACE INTO cleanup_tombstones
 				(tombstone_id, kind, state, detail_code, created_at, updated_at) VALUES (?, 'retention_purge', 'erasure_incomplete', ?, ?, ?)`,
@@ -491,6 +519,9 @@ func (s *Store) completeCleanupTombstonesLocked(ctx context.Context) error {
 }
 
 func (s *Store) retryPhysicalErasureLocked(ctx context.Context) error {
+	if err := s.eraseAttachmentTombstonesLocked(ctx); err != nil {
+		return errors.Join(ErrErasureIncomplete, err)
+	}
 	if err := s.secureEraseLocked(ctx); err != nil {
 		return errors.Join(ErrErasureIncomplete, err)
 	}

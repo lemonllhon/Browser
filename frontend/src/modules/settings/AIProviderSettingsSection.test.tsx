@@ -127,6 +127,16 @@ describe('AIProviderSettingsSection', () => {
     expect(api.deleteKey).not.toHaveBeenCalled()
   })
 
+  it('renders and saves the always-allow screenshot policy', async () => {
+	const user = userEvent.setup()
+	const api = createFakeApi()
+	render(<AIProviderSettingsSection api={api} />)
+
+	await user.click(await screen.findByRole('radio', { name: '始终允许' }))
+	await user.click(screen.getByRole('button', { name: '保存 AI 设置' }))
+	expect(api.saveMetadata).toHaveBeenCalledWith(expect.objectContaining({ screenshotPolicy: 'always' }))
+  })
+
   it('tests the saved protocol and renders every capability attempt', async () => {
     const user = userEvent.setup()
     const api = createFakeApi()

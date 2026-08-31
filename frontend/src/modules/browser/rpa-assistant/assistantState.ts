@@ -9,7 +9,7 @@ import type {
 } from '../../../shared/backend/client'
 import { decodePatchAdmission } from '../../../shared/ipc/rpaAssistantGeneration'
 
-export type AssistantMode = 'create' | 'modify' | 'repair'
+export type AssistantMode = 'chat' | 'create' | 'modify' | 'repair'
 export type AssistantStatus =
   | 'closed'
   | 'unconfigured'
@@ -67,6 +67,7 @@ export type AssistantAction =
   | { type: 'prompt'; prompt: string }
   | { type: 'screenshot'; enabled: boolean; authorizationId?: string }
   | { type: 'request'; sessionId: string; requestId: string; status: AssistantStatus }
+  | { type: 'request-failed'; error: AssistantError }
   | { type: 'context-ready'; context: RpaAssistantPageContextSummary }
   | { type: 'context-cached'; context: RpaAssistantPageContextSummary }
   | { type: 'context-clear' }
@@ -86,7 +87,7 @@ export function initialAssistantState(): AssistantState {
     open: false,
     configured: false,
     status: 'closed',
-    mode: 'create',
+    mode: 'chat',
     prompt: '',
     sessionId: '',
     requestId: '',
@@ -132,6 +133,8 @@ export function assistantReducer(state: AssistantState, action: AssistantAction)
         admission: action.status === 'context' ? null : state.admission,
         preview: action.status === 'context' ? null : state.preview,
       }
+    case 'request-failed':
+      return { ...state, status: errorState(action.error.code), error: action.error }
     case 'context-ready':
       return { ...state, context: action.context, status: 'interpretation' }
     case 'context-cached':
@@ -204,7 +207,7 @@ function reduceAssistantEvent(state: AssistantState, event: RpaAssistantGenerati
   }
   if (event.type === 'completed') {
     const admission = admissionFromPayload(event.payload)
-    return { ...next, status: admission ? 'patch' : next.status, admission: admission || next.admission, preview: admission?.preview || next.preview }
+	return { ...next, status: event.payload.result === 'chat_response' ? 'idle' : admission ? 'patch' : next.status, admission: admission || next.admission, preview: admission?.preview || next.preview }
   }
   return next
 }

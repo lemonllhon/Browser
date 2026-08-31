@@ -8,21 +8,29 @@ import {
   createRpaAssistantRequestId,
   getRpaAssistantCommittedResult,
   getRpaAssistantProviderSettings,
-  issueRpaAssistantScreenshotAuthorization,
+  issueRpaAssistantImageAuthorization,
+  appendRpaAssistantConversationMessage,
+  listRpaAssistantAttachments,
+	listRpaAssistantConversation,
+	listRpaAssistantSessions,
   onRpaAssistantGeneration,
   revokeRpaAssistantAdmission,
-  revokeRpaAssistantScreenshotAuthorization,
+  revokeRpaAssistantImageAuthorization,
   startRpaAssistantGeneration,
   submitRpaAssistantClarification,
+  uploadRpaAssistantAttachment,
   type RpaAssistantClarificationAnswer,
   type RpaAssistantCommitResult,
   type RpaAssistantGenerationEvent,
   type RpaAssistantGenerationStartInput,
   type RpaAssistantPageContextSummary,
   type RpaAssistantPatchAdmission,
-  type RpaAssistantScreenshotAuthorization,
+  type RpaAssistantImageAuthorization,
 } from '../../../shared/backend/client'
 import { assistantReducer, initialAssistantState, workflowDefinitionHash, type AssistantError, type AssistantMode } from './assistantState'
+import { useRpaAssistantAttachments, type RpaAssistantAttachmentAPI } from './useRpaAssistantAttachments'
+
+export type RpaAssistantImagePolicy = 'ask' | 'always' | 'never'
 
 export type RpaAssistantTransport = {
   providerConfigured: () => Promise<boolean>
@@ -35,8 +43,9 @@ export type RpaAssistantTransport = {
   recover: (admissionId: string) => Promise<RpaAssistantCommitResult<WorkflowDefinition>>
   revokeAdmission: (admissionId: string, reason?: string) => Promise<boolean>
   closeSession: (sessionId: string) => Promise<void>
-  issueScreenshot: (requestId: string, snapshotId: string) => Promise<RpaAssistantScreenshotAuthorization>
-  revokeScreenshot: (authorizationId: string, requestId?: string) => Promise<boolean>
+  imagePolicy: () => Promise<RpaAssistantImagePolicy>
+	issueImages: (input: { sessionId: string; workflowId: string; requestId: string; snapshotId?: string; attachmentIds: string[]; includeScreenshot: boolean }) => Promise<RpaAssistantImageAuthorization>
+  revokeImages: (authorizationId: string, sessionId?: string, requestId?: string) => Promise<boolean>
 }
 
 const defaultTransport: RpaAssistantTransport = {
@@ -53,8 +62,17 @@ const defaultTransport: RpaAssistantTransport = {
   recover: getRpaAssistantCommittedResult,
   revokeAdmission: revokeRpaAssistantAdmission,
   closeSession: closeRpaAssistantSession,
-  issueScreenshot: issueRpaAssistantScreenshotAuthorization,
-  revokeScreenshot: revokeRpaAssistantScreenshotAuthorization,
+  imagePolicy: async () => normalizeImagePolicy((await getRpaAssistantProviderSettings()).screenshotPolicy),
+  issueImages: issueRpaAssistantImageAuthorization,
+  revokeImages: revokeRpaAssistantImageAuthorization,
+}
+
+const defaultAttachmentAPI: RpaAssistantAttachmentAPI = {
+  upload: uploadRpaAssistantAttachment,
+  list: listRpaAssistantAttachments,
+  listMessages: listRpaAssistantConversation,
+	appendMessage: appendRpaAssistantConversationMessage,
+	restoreSessionId: async workflowId => (await listRpaAssistantSessions('', 50)).sessions.find(session => session.workflowId === workflowId && session.sessionId.startsWith('assistant-session-'))?.sessionId || '',
 }
 
 export type UseRpaAssistantInput = {
@@ -68,6 +86,7 @@ export type UseRpaAssistantInput = {
   releaseMutationLock: (token: string) => void
   onSelectNode?: (nodeId: string) => void
   transport?: RpaAssistantTransport
+  attachmentAPI?: RpaAssistantAttachmentAPI
 }
 
 export function useRpaAssistant({
@@ -81,10 +100,13 @@ export function useRpaAssistant({
   releaseMutationLock,
   onSelectNode,
   transport = defaultTransport,
+  attachmentAPI = defaultAttachmentAPI,
 }: UseRpaAssistantInput) {
   const [state, dispatch] = useReducer(assistantReducer, undefined, initialAssistantState)
   const [focusedChangeId, setFocusedChangeId] = useState('')
   const [lastCommitResult, setLastCommitResult] = useState<RpaAssistantCommitResult<WorkflowDefinition> | null>(null)
+  const [imagePolicy, setImagePolicy] = useState<RpaAssistantImagePolicy>('ask')
+  const attachments = useRpaAssistantAttachments({ workflowId, api: attachmentAPI, createSessionId: createConversationSessionId })
   const stateRef = useRef(state)
   const workflowIdRef = useRef(workflowId)
   const previousWorkflowIdRef = useRef(workflowId)
@@ -101,6 +123,9 @@ export function useRpaAssistant({
   const dockOpenRef = useRef(false)
   const profileIdRef = useRef(profileId)
   const targetIdRef = useRef(targetId)
+  const imageAuthorizationRef = useRef('')
+  const persistedTerminalRequestsRef = useRef(new Set<string>())
+	const requestKindsRef = useRef(new Map<string, string>())
 
   workflowIdRef.current = workflowId
   profileIdRef.current = profileId
@@ -112,7 +137,9 @@ export function useRpaAssistant({
 
   const refreshProvider = useCallback(async () => {
     try {
-      dispatch({ type: 'provider', configured: await transport.providerConfigured() })
+      const [configured, policy] = await Promise.all([transport.providerConfigured(), transport.imagePolicy()])
+      setImagePolicy(policy)
+      dispatch({ type: 'provider', configured })
     } catch {
       dispatch({ type: 'provider', configured: false })
     }
@@ -122,6 +149,18 @@ export function useRpaAssistant({
     void refreshProvider()
   }, [refreshProvider])
 
+  useEffect(() => {
+    if (imagePolicy !== 'never') return
+    dispatch({ type: 'screenshot', enabled: false })
+    attachments.clearSelection()
+  }, [attachments.clearSelection, imagePolicy])
+
+  const persistMessage = useCallback(async (sessionId: string, role: 'user' | 'assistant', requestKind: string, text: string, attachmentIds: string[] = []) => {
+    if (!attachmentAPI.appendMessage) return
+		const message = await attachmentAPI.appendMessage({ sessionId, workflowId: workflowIdRef.current, role, requestKind, text, attachmentIds })
+    attachments.addMessage(message)
+  }, [attachmentAPI, attachments.addMessage])
+
   const bindSession = useCallback((sessionId: string) => {
     const previousSessionId = subscribedSessionRef.current
     unsubscribeRef.current?.()
@@ -130,15 +169,30 @@ export function useRpaAssistant({
       else void transport.closeSession(previousSessionId)
     }
     subscribedSessionRef.current = sessionId
-    unsubscribeRef.current = transport.subscribe(sessionId, event => dispatch({ type: 'event', event }))
-  }, [transport])
+    unsubscribeRef.current = transport.subscribe(sessionId, event => {
+      dispatch({ type: 'event', event })
+      if (!event.terminal || persistedTerminalRequestsRef.current.has(event.requestId)) return
+      persistedTerminalRequestsRef.current.add(event.requestId)
+      while (persistedTerminalRequestsRef.current.size > 128) persistedTerminalRequestsRef.current.delete(persistedTerminalRequestsRef.current.values().next().value as string)
+      if (event.sessionId === stateRef.current.sessionId) {
+        imageAuthorizationRef.current = ''
+        dispatch({ type: 'screenshot', enabled: false })
+      }
+      const reply = terminalReply(event)
+	  const requestKind = requestKindsRef.current.get(event.requestId) || 'generate'
+	  requestKindsRef.current.delete(event.requestId)
+	  if (reply) void persistMessage(event.sessionId, 'assistant', requestKind, reply)
+      if (event.type === 'failed' || event.type === 'cancelled') void transport.closeSession(event.sessionId)
+    })
+  }, [persistMessage, transport])
 
-  const revokeScreenshot = useCallback(async () => {
-    const authorizationId = stateRef.current.screenshotAuthorizationId
+  const revokeImages = useCallback(async () => {
+    const authorizationId = imageAuthorizationRef.current
     if (!authorizationId) return
+    imageAuthorizationRef.current = ''
     dispatch({ type: 'screenshot', enabled: false })
     try {
-      await transport.revokeScreenshot(authorizationId, stateRef.current.requestId)
+      await transport.revokeImages(authorizationId, stateRef.current.sessionId, stateRef.current.requestId)
     } catch {
       // Local authorization state remains off; backend TTL/revocation owns cleanup.
     }
@@ -165,9 +219,10 @@ export function useRpaAssistant({
     const epoch = ++operationEpochRef.current
     dispatch({ type: 'open' })
     if (recoveryAdmissionRef.current?.workflowId === workflowId) dispatch({ type: 'restore-recovery', admission: recoveryAdmissionRef.current })
-    void refreshProvider()
-    if (profileId) void captureContext(epoch, workflowId, profileId, targetId).catch(() => {})
-  }, [captureContext, profileId, refreshProvider, targetId, workflowId])
+		void refreshProvider()
+		if (!attachments.sessionId) void attachments.restoreLatest()
+		if (profileId) void captureContext(epoch, workflowId, profileId, targetId).catch(() => {})
+	}, [attachments.restoreLatest, attachments.sessionId, captureContext, profileId, refreshProvider, targetId, workflowId])
 
   const close = useCallback(async () => {
     const current = stateRef.current
@@ -182,10 +237,12 @@ export function useRpaAssistant({
     const commitPending = Boolean(applyLockRef.current && pendingCommitSessionRef.current === current.sessionId)
     if (commitPending) detachedSessionRef.current = current.sessionId
     const cancellation = !commitPending && current.requestId ? transport.cancel(current.sessionId, current.requestId) : Promise.resolve(false)
-    const screenshotRevocation = current.screenshotAuthorizationId ? transport.revokeScreenshot(current.screenshotAuthorizationId, current.requestId) : Promise.resolve(false)
+    const imageAuthorizationId = imageAuthorizationRef.current
+    imageAuthorizationRef.current = ''
+    const imageRevocation = imageAuthorizationId ? transport.revokeImages(imageAuthorizationId, current.sessionId, current.requestId) : Promise.resolve(false)
     const admissionRevocation = !commitPending && current.admission ? transport.revokeAdmission(current.admission.admissionId, 'session_closed') : Promise.resolve(false)
     const sessionClose = !commitPending && current.sessionId ? transport.closeSession(current.sessionId) : Promise.resolve()
-    await Promise.allSettled([cancellation, screenshotRevocation, admissionRevocation, sessionClose])
+    await Promise.allSettled([cancellation, imageRevocation, admissionRevocation, sessionClose])
   }, [transport])
 
   useEffect(() => {
@@ -212,87 +269,120 @@ export function useRpaAssistant({
     const current = stateRef.current
     if (current.sessionId === pendingCommitSessionRef.current) detachedSessionRef.current = current.sessionId
     else if (current.sessionId) void transport.closeSession(current.sessionId)
-    if (current.screenshotAuthorizationId) void transport.revokeScreenshot(current.screenshotAuthorizationId, current.requestId)
+    if (imageAuthorizationRef.current) void transport.revokeImages(imageAuthorizationRef.current, current.sessionId, current.requestId)
     if (applyLockRef.current) releaseMutationLock(applyLockRef.current)
   }, [releaseMutationLock, transport])
 
   const setScreenshotEnabled = useCallback(async (enabled: boolean) => {
-    if (!enabled) {
-      await revokeScreenshot()
-      return
-    }
-    const expectedWorkflowId = workflowIdRef.current
-    const expectedProfileId = profileIdRef.current
-    const expectedTargetId = targetIdRef.current
-    const epoch = operationEpochRef.current
-    const context = await captureContext(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)
-    if (!scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId) || !context.screenshot) throw new Error('No snapshot-bound screenshot is available.')
-    const sessionId = pendingSessionRef.current || createRpaAssistantRequestId('assistant-session')
-    const requestId = pendingRequestRef.current || createRpaAssistantRequestId('assistant-request')
-    pendingSessionRef.current = sessionId
-    pendingRequestRef.current = requestId
-    const authorization = await transport.issueScreenshot(requestId, context.snapshotId)
-    if (!scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId) || (stateRef.current.context && stateRef.current.context.snapshotId !== context.snapshotId)) {
-      await transport.revokeScreenshot(authorization.authorizationId, requestId)
-      throw staleOperationError()
-    }
-    dispatch({ type: 'screenshot', enabled: true, authorizationId: authorization.authorizationId })
-  }, [captureContext, revokeScreenshot, scopeCurrent, transport])
+    if (imagePolicy !== 'ask') return
+    if (!enabled) await revokeImages()
+    dispatch({ type: 'screenshot', enabled })
+  }, [imagePolicy, revokeImages])
 
   const start = useCallback(async () => {
-    const current = stateRef.current
-    if (!current.configured) throw new Error('Configure and test an AI model first.')
-    if (!workflowId) throw new Error('Open a workflow first.')
-    if (!profileId) throw new Error('Select a running browser profile first.')
-    if (!current.prompt.trim()) throw new Error('Describe the workflow outcome first.')
-    if (current.mode === 'repair') throw new Error('Repair mode is available in Plan 6.')
+    if (['context', 'interpretation', 'retrieval', 'generation', 'cancelling', 'applying', 'discarding'].includes(stateRef.current.status)) return
     const expectedWorkflowId = workflowId
     const expectedProfileId = profileId
     const expectedTargetId = targetId
     const epoch = ++operationEpochRef.current
-    const configured = await transport.providerConfigured()
+    let request: RpaAssistantGenerationStartInput | undefined
+    let sessionId = ''
+    let requestId = ''
+    let authorizationId = ''
+    try {
+      const current = stateRef.current
+      if (!current.configured) throw new Error('Configure and test an AI model first.')
+      if (!workflowId) throw new Error('Open a workflow first.')
+	  if (current.mode !== 'chat' && !profileId) throw new Error('Select a running browser profile first.')
+      if (!current.prompt.trim()) throw new Error('Describe the workflow outcome first.')
+      if (current.mode === 'repair') throw new Error('Repair mode is available in Plan 6.')
+      const [configured, policy] = await Promise.all([transport.providerConfigured(), transport.imagePolicy()])
+      if (!scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)) throw staleOperationError()
+      if (!configured) throw new Error('Configure and test an AI model first.')
+      setImagePolicy(policy)
+      const before = structuredClone(definitionRef.current)
+      const baseDefinitionHash = await workflowDefinitionHash(before)
+      if (!scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)) throw staleOperationError()
+	  const context = expectedProfileId ? await captureContext(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId) : null
+	  if (!scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId) || (context && stateRef.current.context && stateRef.current.context.snapshotId !== context.snapshotId)) throw staleOperationError()
+      const currentDefinitionHash = await workflowDefinitionHash(definitionRef.current)
+      if (!scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)) throw staleOperationError()
+      if (baseDefinitionHash !== currentDefinitionHash) throw new Error('Workflow changed while page context was captured.')
+      sessionId = pendingSessionRef.current || attachments.sessionId || attachments.ensureSession()
+      requestId = pendingRequestRef.current || createRpaAssistantRequestId('assistant-request')
+      pendingSessionRef.current = ''
+      pendingRequestRef.current = ''
+	  const includeScreenshot = policy === 'always' ? Boolean(context?.screenshot) : policy === 'ask' && current.screenshotEnabled
+	  if (policy === 'ask' && current.screenshotEnabled && !context?.screenshot) throw new Error('No snapshot-bound screenshot is available.')
+      const selectedAttachmentIds = policy === 'never' ? [] : attachments.selectedIds
+      if (selectedAttachmentIds.length + (includeScreenshot ? 1 : 0) > 4) throw new Error('A request can include at most four images, including the current-page screenshot.')
+      if (includeScreenshot || selectedAttachmentIds.length > 0) {
+			const authorization = await transport.issueImages({
+			sessionId, workflowId, requestId, snapshotId: includeScreenshot ? context?.snapshotId : undefined, attachmentIds: selectedAttachmentIds, includeScreenshot,
+        })
+        authorizationId = authorization.authorizationId
+        imageAuthorizationRef.current = authorizationId
+        dispatch({ type: 'screenshot', enabled: current.screenshotEnabled, authorizationId })
+      }
+	  const requestKind = current.mode === 'create' ? 'generate' : current.mode
+	  await persistMessage(sessionId, 'user', requestKind, current.prompt.trim(), selectedAttachmentIds)
+	  if (!scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)) throw staleOperationError()
+	  requestKindsRef.current.set(requestId, requestKind)
+      bindSession(sessionId)
+      dispatch({ type: 'request', sessionId, requestId, status: 'context' })
+      request = {
+        sessionId,
+        requestId,
+        workflowId,
+        profileId,
+		targetId: context?.targetId || '',
+		snapshotId: context?.snapshotId,
+        prompt: current.prompt.trim(),
+        mode: current.mode,
+		selectedNodeIds: current.mode === 'modify' ? selectedNodeIds : [],
+        baseDefinition: before,
+        baseDefinitionHash,
+        contextPolicy: {
+		  includePage: Boolean(context),
+		  includeSelectedGraph: current.mode === 'modify' || current.mode === 'chat',
+          includeScreenshot,
+        },
+        imageAuthorizationId: authorizationId,
+      }
+    } catch (error) {
+	  if (requestId) requestKindsRef.current.delete(requestId)
+      if (authorizationId) {
+        imageAuthorizationRef.current = ''
+        void transport.revokeImages(authorizationId, sessionId, requestId)
+      }
+      if (scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)) {
+        dispatch({ type: 'request-failed', error: errorFromUnknown(error) })
+      }
+      return
+    }
     if (!scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)) throw staleOperationError()
-    if (!configured) throw new Error('Configure and test an AI model first.')
-    const before = structuredClone(definitionRef.current)
-    const baseDefinitionHash = await workflowDefinitionHash(before)
-    if (!scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)) throw staleOperationError()
-    const context = await captureContext(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)
-    if (!scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId) || (stateRef.current.context && stateRef.current.context.snapshotId !== context.snapshotId)) throw staleOperationError()
-    const currentDefinitionHash = await workflowDefinitionHash(definitionRef.current)
-    if (!scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)) throw staleOperationError()
-    if (baseDefinitionHash !== currentDefinitionHash) throw new Error('Workflow changed while page context was captured.')
-    const sessionId = pendingSessionRef.current || createRpaAssistantRequestId('assistant-session')
-    const requestId = pendingRequestRef.current || createRpaAssistantRequestId('assistant-request')
-    pendingSessionRef.current = ''
-    pendingRequestRef.current = ''
-    bindSession(sessionId)
-    dispatch({ type: 'request', sessionId, requestId, status: 'context' })
-    if (!scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)) throw staleOperationError()
-    await transport.start({
-      sessionId,
-      requestId,
-      workflowId,
-      profileId,
-      targetId: context.targetId,
-      snapshotId: context.snapshotId,
-      prompt: current.prompt.trim(),
-      mode: current.mode,
-      selectedNodeIds: current.mode === 'modify' ? selectedNodeIds : [],
-      baseDefinition: before,
-      baseDefinitionHash,
-      contextPolicy: {
-        includePage: true,
-        includeSelectedGraph: current.mode === 'modify',
-        includeScreenshot: current.screenshotEnabled,
-      },
-      screenshotAuthorizationId: current.screenshotAuthorizationId,
-    })
+    try {
+      await transport.start(request)
+      attachments.clearSelection()
+      dispatch({ type: 'prompt', prompt: '' })
+    } catch (error) {
+	  requestKindsRef.current.delete(requestId)
+      if (authorizationId) void transport.revokeImages(authorizationId, sessionId, requestId)
+      imageAuthorizationRef.current = ''
+      void transport.closeSession(sessionId)
+      if (scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)) {
+        const assistantError = errorFromUnknown(error)
+        dispatch({ type: 'request-failed', error: assistantError })
+        void persistMessage(sessionId, 'assistant', 'generate', assistantError.message)
+      }
+      return
+    }
     if (!scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)) {
       void transport.cancel(sessionId, requestId)
       void transport.closeSession(sessionId)
       throw staleOperationError()
     }
-  }, [bindSession, captureContext, definitionRef, profileId, scopeCurrent, selectedNodeIds, targetId, transport, workflowId])
+  }, [attachments, bindSession, captureContext, definitionRef, persistMessage, profileId, scopeCurrent, selectedNodeIds, targetId, transport, workflowId])
 
   const answerClarification = useCallback(async (answers: RpaAssistantClarificationAnswer[]) => {
     const current = stateRef.current
@@ -315,10 +405,10 @@ export function useRpaAssistant({
     dispatch({ type: 'cancelling' })
     operationEpochRef.current++
     const cancellation = transport.cancel(current.sessionId, current.requestId)
-    const screenshotRevocation = revokeScreenshot()
-    const [accepted] = await Promise.all([cancellation, screenshotRevocation])
+    const imageRevocation = revokeImages()
+    const [accepted] = await Promise.all([cancellation, imageRevocation])
     return accepted
-  }, [revokeScreenshot, transport])
+  }, [revokeImages, transport])
 
   const applyResult = useCallback(async (recover = false) => {
     const current = stateRef.current
@@ -365,6 +455,7 @@ export function useRpaAssistant({
       onSelectNode?.(admission.preview.nodes.find(change => change.after)?.after?.id || '')
       recoveryAdmissionRef.current = null
       dispatch({ type: 'applied' })
+      void transport.closeSession(current.sessionId)
       return true
     } catch (error) {
       const assistantError = errorFromUnknown(error)
@@ -389,10 +480,23 @@ export function useRpaAssistant({
     try {
       await transport.revokeAdmission(admission.admissionId, 'discard')
     } finally {
+      void transport.closeSession(stateRef.current.sessionId)
       recoveryAdmissionRef.current = null
       dispatch({ type: 'discarded' })
     }
   }, [transport])
+
+  const resumeConversation = useCallback(async (sessionId: string) => {
+    const current = stateRef.current
+    if (current.admission || ['context', 'interpretation', 'retrieval', 'generation', 'applying'].includes(current.status)) {
+      throw new Error('Please finish or discard the current Assistant request first.')
+    }
+    if (current.sessionId && current.sessionId !== sessionId) await transport.closeSession(current.sessionId)
+    await attachments.resume(sessionId)
+    pendingSessionRef.current = sessionId
+    dispatch({ type: 'reset-draft' })
+    dispatch({ type: 'prompt', prompt: '' })
+  }, [attachments, transport])
 
   const acceptRepairAdmission = useCallback((sessionId: string, requestId: string, admission: RpaAssistantPatchAdmission) => {
     dockOpenRef.current = true
@@ -402,7 +506,10 @@ export function useRpaAssistant({
   }, [])
 
   return {
+    workflowId,
     state,
+    imagePolicy,
+    attachments,
     open,
     close,
     refreshProvider,
@@ -415,6 +522,7 @@ export function useRpaAssistant({
     apply: () => applyResult(false),
     recover: () => applyResult(true),
     discard,
+    resumeConversation,
     acceptRepairAdmission,
     lastCommitResult,
     focusedChangeId,
@@ -432,9 +540,29 @@ function staleOperationError(): Error {
 
 function errorFromUnknown(error: unknown): AssistantError {
   const candidate = error as { code?: unknown; message?: unknown }
+  const code = typeof candidate?.code === 'string' ? candidate.code : 'assistant_failed'
   return {
-    code: typeof candidate?.code === 'string' ? candidate.code : 'assistant_failed',
-    message: typeof candidate?.message === 'string' ? candidate.message : 'Assistant operation failed.',
+    code,
+    message: code === 'collector_unavailable'
+      ? 'Current page is unavailable. Click “连接页面” to start the selected profile and open the target page, then try again.'
+      : typeof candidate?.message === 'string' ? candidate.message : 'Assistant operation failed.',
     retriable: false,
   }
+}
+
+function createConversationSessionId(): string {
+  return createRpaAssistantRequestId('assistant-session')
+}
+
+function normalizeImagePolicy(value: string): RpaAssistantImagePolicy {
+  return value === 'always' || value === 'never' ? value : 'ask'
+}
+
+function terminalReply(event: RpaAssistantGenerationEvent): string {
+  if (event.type === 'cancelled') return 'The request was cancelled.'
+  if (event.type === 'failed') return typeof event.payload.message === 'string' ? event.payload.message : 'Assistant generation failed.'
+  if (event.type !== 'completed') return ''
+	if (event.payload.result === 'chat_response' && typeof event.payload.text === 'string') return event.payload.text
+  if (event.stage === 'clarification_required') return 'More information is required before the workflow can be generated.'
+  return event.payload.result === 'patch_ready' ? 'A workflow draft is ready. Review the changes before applying it.' : 'The Assistant request completed.'
 }

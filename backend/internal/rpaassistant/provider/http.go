@@ -185,10 +185,7 @@ func (c *HTTPClient) postSSE(ctx context.Context, endpoint string, apiKey, paylo
 	return providerErr
 }
 
-func imageDataURL(image *ImageAttachment, encoded string) string {
-	if image == nil {
-		return ""
-	}
+func imageDataURL(image ImageAttachment, encoded string) string {
 	return "data:" + image.MIME + ";base64," + encoded
 }
 

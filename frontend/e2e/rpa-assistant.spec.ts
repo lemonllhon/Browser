@@ -11,7 +11,7 @@ for (const viewport of viewports) {
   test(`assistant viewport ${viewport.width}x${viewport.height}`, async ({ page }, testInfo) => {
     await page.setViewportSize(viewport)
     await page.goto('/?rpaAssistantFixture=1&assistantState=patch')
-    await page.getByRole('button', { name: 'Generate' }).click()
+	await generate(page)
     await expect(page.locator('[data-rpa-assistant-dock="true"]')).toBeVisible()
     await expect(page.locator('[data-rpa-assistant-ghost-id="node-fixed-1"]')).toBeVisible()
     const dock = await page.locator('[data-rpa-assistant-dock="true"]').boundingBox()
@@ -29,7 +29,7 @@ for (const state of states) {
   test(`assistant state ${state}`, async ({ page }) => {
     await page.setViewportSize({ width: 1360, height: 900 })
     await page.goto(`/?rpaAssistantFixture=1&assistantState=${state}`)
-    if (state !== 'unconfigured') await page.getByRole('button', { name: 'Generate' }).click()
+	if (state !== 'unconfigured') await generate(page)
     if (state === 'applying' || state === 'applied') {
       await expect(page.getByRole('button', { name: 'Apply draft' })).toBeEnabled()
       await page.getByRole('button', { name: 'Apply draft' }).click()
@@ -44,4 +44,9 @@ for (const state of states) {
     }
     await expect(page.locator('[data-rpa-assistant-dock="true"]')).toBeVisible()
   })
+}
+
+async function generate(page: import('@playwright/test').Page) {
+	await page.getByRole('button', { name: 'Create' }).click()
+	await page.getByRole('button', { name: 'Generate' }).click()
 }

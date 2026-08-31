@@ -13,6 +13,7 @@ import {
   Database,
   FileText,
   type LucideIcon,
+  Link2,
   MousePointer2,
   Package,
   Play,
@@ -264,6 +265,7 @@ export function RpaDesignerPage() {
     reset: resetDesignerRunController,
     pruneHistory: pruneDesignerRunHistory,
     openHistoryRun: openDesignerHistoryRun,
+    connect: connectDesignerTarget,
     runWorkflow: runDesignerWorkflow,
     cancel: cancelDesignerRun,
     resume: resumeDesignerRun,
@@ -641,7 +643,7 @@ export function RpaDesignerPage() {
                     className="w-[180px]"
                     value={runProfileId}
                     onChange={setRunProfileId}
-                    disabled={definitionMutationLocked || sharedLoading.profiles || actionBusy === 'designer-run'}
+                    disabled={definitionMutationLocked || sharedLoading.profiles || actionBusy === 'designer-run' || actionBusy === 'designer-connect'}
                     options={runProfileOptions}
                     searchPlaceholder="搜索实例"
                     title="Designer 试运行实例"
@@ -651,22 +653,26 @@ export function RpaDesignerPage() {
                     value={runTargetUrl}
                     onChange={event => setRunTargetUrl(event.target.value)}
                     placeholder="about:blank 或 https://example.com"
-                    disabled={definitionMutationLocked || actionBusy === 'designer-run'}
+                    disabled={definitionMutationLocked || actionBusy === 'designer-run' || actionBusy === 'designer-connect'}
                     title="试运行目标页面"
                   />
-                  <Button size="sm" variant="secondary" onClick={() => assistant.state.open ? void assistant.close() : assistant.open()} title="RPA Assistant">
+                  <Button size="sm" variant="secondary" onClick={() => void connectDesignerTarget()} loading={actionBusy === 'designer-connect'} disabled={definitionMutationLocked || !resolvedRunProfileId || actionBusy === 'designer-run'}>
+                    <Link2 className="h-3.5 w-3.5" />
+                    连接页面
+                  </Button>
+                  <Button size="sm" variant="secondary" onClick={() => assistant.state.open ? void assistant.close() : assistant.open()} disabled={actionBusy === 'designer-connect'} title="RPA Assistant">
                     <Bot className="h-3.5 w-3.5" />
                   </Button>
-                  <Button size="sm" variant="secondary" onClick={() => void runDesignerWorkflow('from-node', selectedNodeId)} loading={actionBusy === 'designer-run'} disabled={definitionMutationLocked || !resolvedRunProfileId || !selectedNodeId}>
+                  <Button size="sm" variant="secondary" onClick={() => void runDesignerWorkflow('from-node', selectedNodeId)} loading={actionBusy === 'designer-run'} disabled={definitionMutationLocked || !resolvedRunProfileId || !selectedNodeId || actionBusy === 'designer-connect'}>
                     <Play className="h-3.5 w-3.5" />
                     从当前节点
                   </Button>
-                  <Button size="sm" variant="secondary" onClick={() => void runDesignerWorkflow()} loading={actionBusy === 'designer-run'} disabled={definitionMutationLocked || !resolvedRunProfileId}>
+                  <Button size="sm" variant="secondary" onClick={() => void runDesignerWorkflow()} loading={actionBusy === 'designer-run'} disabled={definitionMutationLocked || !resolvedRunProfileId || actionBusy === 'designer-connect'}>
                     <Play className="h-3.5 w-3.5" />
                     试运行
                   </Button>
                   {designerPaused ? (
-                    <Button size="sm" variant="secondary" onClick={resumeDesignerRun} disabled={definitionMutationLocked || !resolvedRunProfileId || actionBusy === 'designer-run'}>
+                    <Button size="sm" variant="secondary" onClick={resumeDesignerRun} disabled={definitionMutationLocked || !resolvedRunProfileId || actionBusy === 'designer-run' || actionBusy === 'designer-connect'}>
                       <RotateCw className="h-3.5 w-3.5" />
                       继续
                     </Button>

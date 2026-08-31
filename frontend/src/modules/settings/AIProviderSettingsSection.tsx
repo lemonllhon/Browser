@@ -626,10 +626,10 @@ export function AIProviderSettingsSection({
             <div className="flex items-center justify-between gap-4">
               <div>
                 <p className="text-sm font-medium text-[var(--color-text-secondary)]">截图授权</p>
-                <p className="mt-0.5 text-xs text-[var(--color-text-muted)]">调用前询问或始终禁用</p>
+                <p className="mt-0.5 text-xs text-[var(--color-text-muted)]">调用前询问、自动授权或始终禁用</p>
               </div>
-              <div role="radiogroup" aria-label="截图授权" className="grid h-9 w-44 grid-cols-2 rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-0.5">
-                {(['ask', 'never'] as const).map(policy => (
+              <div role="radiogroup" aria-label="截图授权" className="grid h-9 w-64 grid-cols-3 rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-0.5">
+                {(['ask', 'always', 'never'] as const).map(policy => (
                   <button
                     key={policy}
                     type="button"
@@ -639,7 +639,7 @@ export function AIProviderSettingsSection({
                     className={`rounded-md px-2 text-xs font-medium ${draft.screenshotPolicy === policy ? 'bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] shadow-sm' : 'text-[var(--color-text-muted)]'}`}
                     onClick={() => updateDraft('screenshotPolicy', policy)}
                   >
-                    {policy === 'ask' ? '每次询问' : '从不允许'}
+                    {policy === 'ask' ? '每次询问' : policy === 'always' ? '始终允许' : '从不允许'}
                   </button>
                 ))}
               </div>
@@ -758,7 +758,7 @@ function snapshotToDraft(snapshot: RpaAssistantProviderSnapshot): ProviderDraft 
     protocol: snapshot.protocol,
     model: snapshot.model,
     endpoints: { ...snapshot.endpoints },
-    screenshotPolicy: snapshot.screenshotPolicy === 'never' ? 'never' : 'ask',
+    screenshotPolicy: snapshot.screenshotPolicy === 'always' || snapshot.screenshotPolicy === 'never' ? snapshot.screenshotPolicy : 'ask',
     conversationRetentionEnabled: snapshot.conversationRetentionEnabled,
     conversationRetentionDays: snapshot.conversationRetentionEnabled ? Math.max(1, snapshot.conversationRetentionDays) : 0,
   }

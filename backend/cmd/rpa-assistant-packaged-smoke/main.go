@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"trace-browser/backend/internal/rpaassistant/store"
 )
 
 type smokeProof struct {
@@ -67,7 +69,7 @@ func run(appPath, stateRoot string) error {
 	if err := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &proof); err != nil {
 		return fmt.Errorf("decode packaged smoke proof: %w", err)
 	}
-	if proof.SchemaVersion != 1 || proof.AppIdentity != "trace-browser" || proof.PrivatePath != "data/local-private/rpa-assistant.db" || proof.PrivateSchemaVersion < 3 || !proof.BackupDenied || !proof.MemoryOnlyState || proof.CredentialAccessed || proof.BrowserStarted {
+	if proof.SchemaVersion != 1 || proof.AppIdentity != "trace-browser" || proof.PrivatePath != "data/local-private/rpa-assistant.db" || proof.PrivateSchemaVersion != store.CurrentSchemaVersion || !proof.BackupDenied || !proof.MemoryOnlyState || proof.CredentialAccessed || proof.BrowserStarted {
 		return fmt.Errorf("packaged smoke proof failed boundary validation")
 	}
 	encoded := strings.ToLower(stdout.String())

@@ -18,18 +18,19 @@ import (
 )
 
 type RpaAssistantRepairPreview struct {
-	SchemaVersion   int                       `json:"schemaVersion"`
-	Eligible        bool                      `json:"eligible"`
-	Category        repair.FailureCategory    `json:"category"`
-	Scope           repair.RepairScope        `json:"scope"`
-	Evidence        RepairEvidencePreview     `json:"evidence"`
-	AttemptsUsed    int                       `json:"attemptsUsed"`
-	AttemptsMaximum int                       `json:"attemptsMaximum"`
-	Exhausted       bool                      `json:"exhausted"`
-	Checkpoint      *repair.CheckpointSummary `json:"checkpoint,omitempty"`
-	ResumeAvailable bool                      `json:"resumeAvailable"`
-	DefaultRecovery string                    `json:"defaultRecovery"`
-	SnapshotID      string                    `json:"snapshotId"`
+	SchemaVersion       int                       `json:"schemaVersion"`
+	Eligible            bool                      `json:"eligible"`
+	Category            repair.FailureCategory    `json:"category"`
+	Scope               repair.RepairScope        `json:"scope"`
+	Evidence            RepairEvidencePreview     `json:"evidence"`
+	AttemptsUsed        int                       `json:"attemptsUsed"`
+	AttemptsMaximum     int                       `json:"attemptsMaximum"`
+	Exhausted           bool                      `json:"exhausted"`
+	Checkpoint          *repair.CheckpointSummary `json:"checkpoint,omitempty"`
+	ResumeAvailable     bool                      `json:"resumeAvailable"`
+	DefaultRecovery     string                    `json:"defaultRecovery"`
+	SnapshotID          string                    `json:"snapshotId"`
+	ScreenshotAvailable bool                      `json:"screenshotAvailable"`
 }
 
 type RepairEvidencePreview struct {
@@ -88,6 +89,7 @@ func (a *App) RpaAssistantRepairPreview(ctx context.Context, input protoipc.RpaA
 	if err != nil {
 		return RpaAssistantRepairPreview{}, err
 	}
+	_, screenshotErr := a.captureRpaAssistantScreenshot(ctx, snapshot)
 	category := repair.ClassifyFailure(repair.FailedStepInput{
 		Status: step.Status, ErrorCode: step.ErrorCode, NodeType: node.Type,
 	}, catalogNode.RepairPolicy.Eligible)
@@ -146,7 +148,7 @@ func (a *App) RpaAssistantRepairPreview(ctx context.Context, input protoipc.RpaA
 		},
 		AttemptsUsed: attemptsUsed, AttemptsMaximum: repair.MaxAttempts, Exhausted: attemptsUsed >= repair.MaxAttempts,
 		Checkpoint: checkpoint, ResumeAvailable: checkpoint != nil, DefaultRecovery: "full_rerun",
-		SnapshotID: snapshot.SnapshotID,
+		SnapshotID: snapshot.SnapshotID, ScreenshotAvailable: screenshotErr == nil,
 	}
 	a.appendRpaAssistantAudit(store.AssistantEventRecord{
 		SessionID: input.SessionID, RequestID: input.RequestID, GlobalSequence: 1, EventType: "repair_scope", Stage: "issued",
@@ -220,7 +222,7 @@ func (a *App) RpaAssistantRepairStart(input protoipc.RpaAssistantRepairStartRequ
 			SessionID: input.SessionID, RequestID: input.RequestID, WorkflowID: issued.Scope.WorkflowID,
 			ProfileID: issued.ProfileID, TargetID: issued.TargetID, SnapshotID: issued.SnapshotID,
 			BaseDefinition: definition, Scope: issued.Scope, Evidence: issued.Evidence,
-			IncludeScreenshot: input.IncludeScreenshot, ScreenshotAuthorizationID: input.ScreenshotAuthorizationID,
+			IncludeScreenshot: input.IncludeScreenshot, ScreenshotAuthorizationID: input.ScreenshotAuthorizationID, ImageAuthorizationID: input.ImageAuthorizationID,
 			Checkpoint: issued.Checkpoint,
 		})
 		if runErr != nil && !repairOperationEmitsTerminal(runErr) {

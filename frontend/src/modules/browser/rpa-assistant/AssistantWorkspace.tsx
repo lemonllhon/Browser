@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
-import { AlertTriangle, Camera, Check, FileJson, Globe2, Loader2, MousePointer2, Play, RotateCcw, Send, Settings, Sparkles, Square, Wrench } from 'lucide-react'
+import { AlertTriangle, Camera, Check, FileJson, Globe2, Loader2, MessageCircle, MousePointer2, Play, RotateCcw, Send, Settings, Sparkles, Square } from 'lucide-react'
 import { Badge, Button } from '../../../shared/components'
 import type { RpaAssistantClarificationAnswer, RpaAssistantClarificationQuestion } from '../../../shared/ipc'
 import type { RpaAssistantScreenshotMetadata } from '../../../shared/backend/client'
 import type { useRpaAssistant } from './useRpaAssistant'
 import { PatchChangeList } from './PatchChangeList'
+import { AssistantImagePicker, pasteImages } from './AssistantImagePicker'
 
 type Controller = ReturnType<typeof useRpaAssistant>
 
@@ -26,6 +27,9 @@ export function AssistantWorkspace({
   const { state } = assistant
   const screenshotAvailable = Boolean(screenshotMetadata && state.context?.snapshotId)
   const busy = ['context', 'interpretation', 'retrieval', 'generation', 'cancelling', 'applying', 'discarding'].includes(state.status)
+  const screenshotChecked = assistant.imagePolicy === 'always' ? screenshotAvailable : assistant.imagePolicy === 'ask' && state.screenshotEnabled
+  const imagesDisabled = assistant.imagePolicy === 'never' || busy || state.status === 'patch'
+  const selectedImageLimit = 4 - (screenshotChecked ? 1 : 0)
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {state.status === 'unconfigured' ? (
@@ -47,23 +51,28 @@ export function AssistantWorkspace({
               {screenshotMetadata ? <span className="text-[var(--color-text-muted)]">{screenshotMetadata.width}x{screenshotMetadata.height} / {formatBytes(screenshotMetadata.sizeBytes)}</span> : null}
               <input
                 type="checkbox"
-                checked={state.screenshotEnabled}
-                disabled={!screenshotAvailable || busy}
+                checked={screenshotChecked}
+                disabled={assistant.imagePolicy !== 'ask' || !screenshotAvailable || busy}
                 onChange={event => void assistant.setScreenshotEnabled(event.target.checked)}
-                title={screenshotAvailable ? 'Authorize snapshot image for next request' : 'No snapshot image available'}
+                title={assistant.imagePolicy === 'always' ? '系统设置为始终自动授权' : assistant.imagePolicy === 'never' ? '系统设置已禁止图片发送' : screenshotAvailable ? 'Authorize snapshot image for next request' : 'No snapshot image available'}
               />
             </label>
+            <p className="pb-1 text-right text-[11px] text-[var(--color-text-muted)]">{assistant.imagePolicy === 'always' ? '始终允许：有截图时自动发送' : assistant.imagePolicy === 'never' ? '从不允许：图片发送已关闭' : '每次询问：仅本次请求生效'}</p>
           </div>
 
-          <label className="mt-3 block text-xs font-medium text-[var(--color-text-secondary)]" htmlFor="rpa-assistant-prompt">Outcome</label>
+          <ConversationHistory assistant={assistant} />
+
+		  <label className="mt-3 block text-xs font-medium text-[var(--color-text-secondary)]" htmlFor="rpa-assistant-prompt">{state.mode === 'chat' ? 'Message' : 'Outcome'}</label>
           <textarea
             id="rpa-assistant-prompt"
             value={state.prompt}
             disabled={busy || state.status === 'patch'}
             onChange={event => assistant.setPrompt(event.target.value)}
+            onPaste={event => pasteImages(event, imagesDisabled, (files, source) => assistant.attachments.addFiles(files, source, selectedImageLimit))}
             className="mt-1 min-h-[92px] w-full resize-y rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-primary)] px-3 py-2 text-sm text-[var(--color-text-primary)] outline-none focus:border-[var(--color-accent)]"
-            placeholder="Describe desired page outcome"
+			placeholder={state.mode === 'chat' ? 'Ask about the page or workflow; images can be pasted here' : 'Describe desired page outcome; images can be pasted here'}
           />
+          <AssistantImagePicker attachments={assistant.attachments} disabled={imagesDisabled} maximum={selectedImageLimit} />
 
           {state.task ? <TaskSummary task={state.task} /> : null}
           {state.status === 'clarification' && state.clarification ? <ClarificationForm clarification={state.clarification} onSubmit={assistant.answerClarification} /> : null}
@@ -93,8 +102,8 @@ export function AssistantWorkspace({
               Cancel
             </Button>
           ) : !state.admission && state.status !== 'applied' ? (
-            <Button size="sm" onClick={() => void assistant.start()} disabled={!state.prompt.trim() || state.mode === 'repair'}>
-              <Send className="h-3.5 w-3.5" />Generate
+            <Button size="sm" onClick={() => void assistant.start()} disabled={!state.prompt.trim() || state.mode === 'repair' || assistant.attachments.busy}>
+			  <Send className="h-3.5 w-3.5" />{state.mode === 'chat' ? 'Send' : 'Generate'}
             </Button>
           ) : null}
         </div>
@@ -105,6 +114,29 @@ export function AssistantWorkspace({
 
 function formatBytes(value: number): string {
   return value >= 1024 * 1024 ? `${(value / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(value / 1024))} KB`
+}
+
+function ConversationHistory({ assistant }: { assistant: Controller }) {
+  if (assistant.attachments.messages.length === 0) return null
+  const byId = new Map(assistant.attachments.attachments.map(item => [item.attachmentId, item]))
+  return (
+    <div className="mt-3 space-y-2" data-rpa-assistant-conversation="true">
+      {assistant.attachments.messages.map(message => (
+        <div key={message.messageId} className={`rounded-md px-3 py-2 text-xs ${message.role === 'user' ? 'ml-7 bg-[var(--color-accent-muted)] text-[var(--color-text-primary)]' : 'mr-7 bg-[var(--color-bg-muted)] text-[var(--color-text-secondary)]'}`}>
+          <p className="whitespace-pre-wrap break-words">{message.text}</p>
+          {message.attachmentIds.length > 0 ? (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {message.attachmentIds.map(id => {
+                const attachment = byId.get(id)
+                const preview = assistant.attachments.previewUrls[id]
+                return preview ? <img key={id} src={preview} alt={attachment?.displayName || '会话图片'} className="h-12 w-12 rounded border border-[var(--color-border-default)] object-cover" /> : <span key={id} className="rounded border border-[var(--color-border-default)] px-2 py-1 text-[10px]">{attachment?.displayName || '图片不可用'}</span>
+              })}
+            </div>
+          ) : null}
+        </div>
+      ))}
+    </div>
+  )
 }
 
 function BlockedPreview({ preview, focusedChangeId, onFocusChange }: {
@@ -131,9 +163,9 @@ function ModeSelector({ mode, selectedNodeCount, onChange, disabled }: {
   disabled: boolean
 }) {
   const modes = [
+	{ value: 'chat' as const, label: 'Chat', icon: MessageCircle, disabled: false },
     { value: 'create' as const, label: 'Create', icon: Sparkles, disabled: false },
     { value: 'modify' as const, label: 'Modify', icon: MousePointer2, disabled: selectedNodeCount === 0 },
-    { value: 'repair' as const, label: 'Repair', icon: Wrench, disabled: true },
   ]
   return (
     <div className="grid grid-cols-3 overflow-hidden rounded-md border border-[var(--color-border-default)]">
@@ -149,7 +181,7 @@ function ModeSelector({ mode, selectedNodeCount, onChange, disabled }: {
               'flex h-9 items-center justify-center gap-1 border-r border-[var(--color-border-default)] px-2 text-xs last:border-r-0 disabled:cursor-not-allowed disabled:opacity-45',
               mode === item.value ? 'bg-[var(--color-accent-muted)] text-[var(--color-accent)]' : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)]',
             ].join(' ')}
-            title={item.value === 'repair' ? 'Repair is available in Plan 6' : item.label}
+			title={item.label}
           >
             <Icon className="h-3.5 w-3.5" />{item.label}
           </button>

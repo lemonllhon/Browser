@@ -7,6 +7,10 @@ describe('RPA assistant reducer', () => {
     let state = assistantReducer(initialAssistantState(), { type: 'open' })
     expect(state.status).toBe('unconfigured')
     state = assistantReducer(state, { type: 'provider', configured: true })
+    state = assistantReducer(state, { type: 'screenshot', enabled: true, authorizationId: 'grant' })
+    state = assistantReducer(state, { type: 'request-failed', error: { code: 'collector_unavailable', message: 'Start the profile', retriable: true } })
+    expect(state.status).toBe('failure')
+    expect(state.screenshotAuthorizationId).toBe('grant')
     state = assistantReducer(state, { type: 'request', sessionId: 'session', requestId: 'request', status: 'context' })
     for (const [type, expected] of [
       ['context', 'context'], ['interpretation', 'interpretation'], ['retrieval', 'retrieval'], ['generation', 'generation'],
@@ -58,6 +62,14 @@ describe('RPA assistant reducer', () => {
     state = assistantReducer(state, { type: 'event', event: event('generation', 3, {}, false, 'repair') })
     expect(state).toBe(ordered)
   })
+
+	it('returns normal chat responses to idle without a patch admission', () => {
+		let state = configuredRequestState()
+		state = assistantReducer(state, { type: 'event', event: event('generation', 1) })
+		state = assistantReducer(state, { type: 'event', event: event('completed', 2, { result: 'chat_response', text: 'answer' }, true) })
+		expect(state.status).toBe('idle')
+		expect(state.admission).toBeNull()
+	})
 
   it('bounds retained terminal request identities', () => {
     let state = configuredRequestState()

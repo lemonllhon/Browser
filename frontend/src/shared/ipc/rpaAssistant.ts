@@ -67,7 +67,7 @@ export type RpaAssistantProviderSnapshot = {
   protocol: RpaAssistantProtocol
   model: string
   endpoints: RpaAssistantEndpointSet
-  screenshotPolicy: 'ask' | 'never' | string
+  screenshotPolicy: 'ask' | 'always' | 'never' | string
   conversationRetentionEnabled: boolean
   conversationRetentionDays: number
   capability: RpaAssistantCapabilityResult | null
@@ -82,7 +82,7 @@ export type RpaAssistantProviderMetadataInput = {
   protocol: RpaAssistantProtocol
   model: string
   endpoints: RpaAssistantEndpointSet
-  screenshotPolicy: 'ask' | 'never'
+  screenshotPolicy: 'ask' | 'always' | 'never'
   conversationRetentionEnabled: boolean
   conversationRetentionDays: number
   retentionDisableConfirmed?: boolean

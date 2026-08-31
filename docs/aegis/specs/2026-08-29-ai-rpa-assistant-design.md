@@ -1,7 +1,7 @@
 # AI-Assisted RPA Workflow Design
 
-Date: `2026-08-29`
-Status: `approved; Plans 1-5 verified; Plan 6 implemented pending Gate 6`
+Date: `2026-08-29`; multimodal addendum `2026-09-01`
+Status: `approved; Plans 1-5 verified; Plan 6 implemented pending Gate 6; multimodal conversation addendum approved pending implementation`
 Architecture review required: `yes`
 TDD route: `off; proportional verification remains required`
 
@@ -28,6 +28,17 @@ and does not become a second execution engine.
 6. The UI uses a contextual right-side assistant in the workflow workspace.
 7. AI model settings support endpoint discovery, model discovery, OpenAI
    Responses API, and OpenAI Chat Completions compatible services.
+8. Screenshot and image policy has three values: `ask`, `always`, and `never`.
+9. `always` automatically authorizes the current page screenshot for Assistant
+   Generate and bounded AI repair; it never automatically sends uploaded or
+   historical images that were not selected for the request.
+10. Assistant conversation supports text plus multiple images from upload,
+    clipboard paste, current-page capture, and prior messages in the same
+    retained session.
+11. Retained image references survive application restart and follow the same
+    retention, clear-history, and downgrade-purge lifecycle as the session.
+12. Authorized attachments are encrypted in the backup-excluded local-private
+    store. There is no plaintext, frontend-storage, backup, or cloud fallback.
 
 ## 3. Goals
 
@@ -103,6 +114,23 @@ and does not become a second execution engine.
    most two AI repair rounds are allowed before the workflow returns to manual
    picking or editing.
 
+### 5.4 Multimodal Conversation
+
+1. The user may send text with uploaded, pasted, current-page, or referenced
+   historical images in one Assistant turn.
+2. The conversation renders image thumbnails as named attachments. A later turn
+   may explicitly select any retained attachment in the same session.
+3. A normal conversation turn may explain or refine the intended workflow but
+   cannot mutate the workflow or execute the browser. `Generate`/`Modify` and
+   `Repair` remain explicit request kinds with their existing validation and
+   admission contracts.
+4. Provider context contains bounded recent text plus only images selected for
+   the current request. Historical images are never included merely because
+   they exist in the session.
+5. When retention is enabled, the encrypted conversation and attachment
+   references can be reopened after restart. When retention is disabled, the
+   same UI operates memory-only and is cleared on process exit.
+
 ## 6. User Interface Design
 
 ### 6.1 Assistant Workspace
@@ -115,6 +143,11 @@ and does not become a second execution engine.
   `repair failed step`.
 - Show current page, selected graph, recent failure, and screenshot authorization
   as explicit context attachments.
+- Add a message composer with upload and clipboard-paste support, selected-image
+  chips, a current-session attachment browser, and explicit historical-image
+  selection.
+- Keep conversation, Generate/Modify, and Repair visually distinct so a normal
+  message cannot be mistaken for a workflow mutation or execution command.
 - Stream generation status without changing canvas state.
 - Display draft changes both as canvas ghosts and as a compact patch list.
 - Keep `Apply draft`, `Discard`, `Trial run`, `Cancel`, and `Repair` as explicit
@@ -134,7 +167,20 @@ Fields and controls:
 - Fetch models action.
 - Test connection action.
 - Advanced resolved-endpoint display and manual endpoint override.
-- Context policy controls for screenshots and conversation retention.
+- Context policy controls for `每次询问`, `始终允许`, and `从不允许` image
+  authorization plus conversation retention.
+
+Policy behavior is explicit:
+
+- `ask`: a page screenshot requires the per-request UI control; uploading,
+  pasting, or selecting a historical image is itself explicit authorization for
+  that request.
+- `always`: Generate and Repair automatically include the current page
+  screenshot when available. Uploaded and historical images still require
+  explicit selection.
+- `never`: image upload, paste, historical selection, and page screenshot send
+  are disabled. Existing retained attachments are not deleted by this policy
+  change and remain governed by retention/clear-history.
 
 The frontend never receives the stored key. Saving without a replacement key
 must preserve the current credential.
@@ -192,6 +238,8 @@ RPA Designer Assistant
 | Diff interaction | Designer assistant and canvas integration |
 | Provider key | operating-system credential store |
 | Provider metadata and AI session audit | backup-excluded local-private assistant store |
+| Conversation messages and encrypted image attachments | backup-excluded local-private Assistant session/attachment store |
+| Per-request outbound image authority | backend Image Authorization service |
 
 ### 7.2 Dependency Direction
 
@@ -217,6 +265,7 @@ The implementation plan should establish focused owners for:
 - backend provider settings and endpoint discovery;
 - backend page context and redaction;
 - backend patch contracts, validation, risk, and orchestration;
+- backend encrypted attachment storage and per-request image authorization;
 - IPC request, response, and streaming event codecs.
 
 ### 7.4 Canonical Node Catalog
@@ -362,6 +411,26 @@ transport retry or fallback.
 - Do not automatically select an arbitrary first model.
 - Surface stale cached results and the last successful discovery time.
 
+### 8.6 Multimodal Provider Contract
+
+The internal Provider request uses an ordered `Images []ImageAttachment`
+collection. The old single-image field retires after all generation, repair,
+Responses, Chat Completions, mock-provider, and benchmark consumers migrate; no
+dual image owner or fallback remains.
+
+For each user turn, both provider adapters emit one ordered user-content array
+containing the text and selected images. Images are normalized before provider
+use to PNG or JPEG, at most 2048x2048 and 2 MiB each. A request accepts at most
+four images and a retained session at most 64 MiB of ciphertext. Browser-
+decodable upload and clipboard formats are accepted; animation is flattened to
+its first frame with a visible UI note. Invalid, oversized, corrupt, or policy-
+blocked images fail before provider bytes are sent.
+
+The backend, not the WebView, loads and decrypts attachment bytes after
+validating the session, attachment IDs, request ID, policy, expiry, and
+authorization. Provider adapters receive bytes only for the active operation
+and must release them after invocation.
+
 ## 9. Page Context And Element Grounding
 
 ### 9.1 PageContextSnapshot
@@ -432,6 +501,21 @@ policy, or create a direct action. Model output still passes the complete local
 validator, so successful prompt injection cannot become execution authority.
 
 ## 10. Workflow Generation Contract
+
+### 10.0 Conversation Turns
+
+Assistant sessions contain ordered user and assistant turns. A user turn has a
+request kind (`chat`, `generate`, or `modify`), text, and zero to four explicit
+attachment references. Repair remains a separately scoped request in the same
+session. A normal `chat` response is text-only and cannot create an admission,
+mutate the workflow, issue a run permit, or execute the Runner.
+
+The orchestrator builds bounded context from recent conversation text and a
+locally generated summary. Only current-turn attachment references are loaded
+as image bytes; older images appear to the Provider only when selected again.
+Within UI/history, attachments use stable session-local labels such as
+`Image 1`; model text may cite those labels, but Provider-visible content never
+contains filesystem paths, encryption locators, or attachment-store keys.
 
 ### 10.1 Task Understanding
 
@@ -699,10 +783,20 @@ context is rejected as stale.
 ### 14.3 Per-request Authorization
 
 - Screenshots.
+- Uploaded, pasted, and historically referenced images.
 - Long text or HTML excerpts.
 - File names or file content.
 
 The UI exposes a summary of outbound context categories before generation.
+One backend Image Authorization service owns all outbound images. Each grant is
+bound to one request, one session, the exact ordered attachment IDs and content
+digests, and an expiry; it is one-use, cancellable, and consumed before image
+bytes enter Provider input. The existing screenshot-only authorization owner is
+retired into this generalized owner rather than retained in parallel.
+
+`always` is persisted consent to auto-create a request grant for the current
+page screenshot in Generate and Repair. It does not create an unbounded grant,
+authorize future uploaded images, or include all historical attachments.
 
 ## 15. Secret And Settings Storage
 
@@ -718,6 +812,16 @@ The UI exposes a summary of outbound context categories before generation.
 - Never fall back to plaintext files, frontend local storage, workflow storage,
   logs, exports, or cloud backup.
 - Do not reuse the current host-derived RPA credential key for AI provider keys.
+- Use a separate versioned attachment-encryption key reference in the operating-
+  system credential store. Encrypt every attachment with AES-GCM and a fresh
+  random nonce before durable write; metadata and ciphertext never contain the
+  encryption key.
+
+If the attachment-encryption key is locked, denied, missing, or unavailable,
+retained attachments fail closed with an actionable state and are not deleted.
+There is no plaintext persistence fallback. A user may continue with text-only
+requests; creating or referencing a retained image remains disabled until the
+key becomes available.
 
 Key replacement uses a versioned credential reference: write the new secret,
 transactionally point metadata at the new reference, then delete the old
@@ -729,32 +833,49 @@ orphaned references without exposing secret values.
 
 ## 16. Session Persistence And Audit
 
-The first release stores local, redacted assistant session records in
+The first release stores local assistant session records in
 `data/local-private/rpa-assistant.db`, separate from `data/app.db` and excluded
 from full-config and cloud backup manifests. Default retention is 30 days. The
 allowlisted stored record may include:
 
-- user and assistant text after redaction;
+- encrypted user/assistant conversation text plus redacted audit projections;
 - task summary;
 - patch and validation report;
 - accept or reject decision;
 - provider, model, protocol, latency, and reported token use;
 - definition hash and timestamps.
 
-Raw `PageContextSnapshot` objects and screenshots are not persisted. Users may
-disable session retention and clear all assistant history. Disabling retention
-requires confirmation and atomically purges retained sessions before the
-setting changes; a cancelled purge leaves retention enabled. Purge runs at
-startup and every 24 hours using UTC creation time. Clear-all is transactional
-and reports failure without claiming deletion.
+Raw `PageContextSnapshot` objects are not persisted. An explicitly authorized
+page screenshot or user image may be persisted only as an encrypted Assistant
+attachment linked to its session. Attachment metadata in SQLite contains an
+opaque ID, session/message owner, source kind, display name, normalized MIME,
+dimensions, byte count, content digest, ciphertext locator, creation/expiry,
+and deletion state; it contains no image bytes or local user path. Ciphertext
+lives under the backup-excluded local-private Assistant attachment root.
 
-The backup specification must explicitly deny the local-private database and
-provider metadata. Archive canary tests must prove that prompts, assistant
-sessions, raw page context, assistant-private selector copies, provider
-metadata, and API keys are absent from full and cloud backup payloads. Native
-selectors and runtime-safe `selectorBinding` records intentionally saved in a
-workflow continue to follow the existing workflow backup policy. Existing RPA
-run history remains the authority for actual execution evidence.
+Durable writes use a staged ciphertext file, atomic rename, and metadata
+transaction. Startup reconciliation removes only proven orphan staging files
+and marks missing committed ciphertext unavailable; it never fabricates an
+attachment or silently drops a committed record. Content-digest deduplication
+is scoped to one session and never creates cross-session visibility.
+
+Users may disable session retention and clear all assistant history. Disabling
+retention requires confirmation and records deletion tombstones transactionally
+before the setting changes; a cancelled or incomplete purge leaves retention
+enabled. Purge runs at startup and every 24 hours using UTC creation time.
+Clear-all deletes ciphertext through the tombstones, then removes metadata, and
+reports incomplete physical erasure without claiming deletion. Session expiry,
+clear-history, and downgrade purge are the only attachment-cascade owners.
+Policy changes do not delete attachments.
+
+The backup specification must explicitly deny the local-private database,
+attachment ciphertext root, and provider metadata. Archive canary tests must
+prove that prompts, assistant sessions, attachment metadata/ciphertext, raw
+page context, assistant-private selector copies, provider metadata, and API
+keys are absent from full and cloud backup payloads. Native selectors and
+runtime-safe `selectorBinding` records intentionally saved in a workflow
+continue to follow the existing workflow backup policy. Existing RPA run
+history remains the authority for actual execution evidence.
 
 ## 17. IPC Surface
 
@@ -769,6 +890,9 @@ Required operations:
 - test provider capability;
 - capture or refresh page context;
 - start and cancel generation;
+- upload/normalize an attachment, list session attachments, and issue/revoke a
+  request-scoped image authorization;
+- append/list conversation turns and reopen a retained conversation;
 - validate a patch;
 - commit a preview admission through `CommitWorkflowPatch`;
 - preflight an interactive run and issue/revoke a one-use trial permit;
@@ -805,6 +929,11 @@ Typed errors include:
 - trial permit expired, consumed, or mismatched;
 - secret store locked, denied, unavailable, or missing after restart;
 - repair scope violated or checkpoint stale;
+- attachment format/size/count/session-quota invalid;
+- attachment key locked, denied, unavailable, or missing;
+- attachment missing, expired, wrong-session, digest-mismatched, or already
+  consumed for the request;
+- image policy prohibited;
 - cancelled.
 
 Rules:
@@ -820,8 +949,13 @@ Rules:
 - Generation, discovery, and repair are cancellable.
 - Stale page context is refreshed and re-grounded; stale workflow patches are
   regenerated or explicitly rebased, never applied as-is.
+- Attachment failures never downgrade to text-only after the user selected an
+  image. The request remains unsent until the user removes the failed image or
+  resolves the typed error.
 
 ## 19. Compatibility And Migration
+
+- Screenshot-only IPC fields, types, and methods are compatibility adapters over the generalized image authorization owner for one compatibility release. They own no parallel state, accept no new callers, and retire when repository search plus packaged compatibility tests show no old frontend consumer.
 
 - Existing workflow schema and Runner semantics remain unchanged in the first
   release.
@@ -832,6 +966,12 @@ Rules:
   plan, storage, and log paths remain available.
 - AI settings and sessions use new backend-owned persistence and are excluded
   from workflow bundles and all backup payloads.
+- Additive attachment/message tables and the ciphertext root are migrated by
+  the local-private Assistant store. Existing sessions remain readable with no
+  fabricated messages or attachments.
+- The internal single-image Provider field is replaced by the ordered multi-
+  image field in one migration slice; it is not retained as a compatibility
+  fallback.
 - Native selector fields plus additive `selectorBinding` metadata are saved in
   generated node configs. The workflow envelope version does not change and no
   existing workflow migration is required.
@@ -891,7 +1031,18 @@ Rules:
 - Complete the provider fault matrix, performance budgets, cleanup behavior,
   UI viewport checks, and selected real-site manual acceptance.
 - Decide whether evidence supports later multi-provider profiles, local models,
-  vision, autonomous multi-page exploration, or platform billing.
+  autonomous multi-page exploration, or platform billing.
+
+### M4: Persistent Multimodal Conversation
+
+- Add the `always` image policy across settings, Generate, and Repair while
+  preserving request-scoped authorization.
+- Add encrypted session attachments, conversation messages, upload/paste,
+  historical selection, and restart recovery.
+- Replace the internal single-image Provider contract with ordered multi-image
+  content for Responses and Chat Completions.
+- Extend retention, clear-history, downgrade purge, backup canaries, packaged
+  smoke, and cross-restart tests to cover attachment metadata and ciphertext.
 
 ## 21. Acceptance Criteria
 
@@ -958,6 +1109,13 @@ manual recovery path.
   window sizes.
 - Cancellation, stale state, provider error, validation error, risk approval,
   run failure, repair, and success states are exercised.
+- Settings render and persist `ask`/`always`/`never`; Generate and Repair obey
+  the same policy with no divergence.
+- Upload, paste, multi-image text send, explicit historical selection, restart
+  reopen, missing-key recovery, expiry, clear-history, and quota errors are
+  exercised.
+- Responses and Chat Completions fixtures prove ordered text-plus-images and
+  that unselected historical images never enter the payload.
 
 ### 21.5 Performance
 
@@ -968,6 +1126,10 @@ manual recovery path.
   manifest.
 - Cancellation changes local UI state within 250ms of the user action and
   prevents all later events for that request ID from enabling patch application.
+- Attachment thumbnail rendering does not decode original ciphertext in the
+  list view; decrypt/normalize work is bounded off the UI event path. A four-
+  image 8 MiB request must not exceed the existing provider timeout budget or
+  retain plaintext bytes after completion.
 
 ## 22. Verification Strategy
 
@@ -982,6 +1144,9 @@ manual recovery path.
   runtime conclusion and every generated field has a declared contract.
 - Add local deterministic web fixtures for page grounding and repair.
 - Add focused frontend tests for settings and assistant state transitions.
+- Add attachment codec, encryption/tamper, wrong-session, authorization consume,
+  retention cascade, crash reconciliation, restart, multi-image provider, and
+  backup-exclusion tests.
 - Add atomic patch tests for preallocation, declared operation order,
   precondition conflicts, explicit incident-edge deletion, canonical hashes,
   rollback, and layout-only versus semantic changes.
@@ -1067,13 +1232,27 @@ workflow lifecycle.
 Insufficient as the target experience. It is safe but does not achieve grounded
 page collaboration, executable workflow generation, or repair.
 
+### Images Embedded As Base64 Session Events
+
+Rejected. It duplicates bytes across IPC/audit records, defeats event-size
+limits, complicates erasure, and risks leaking image content into logs or
+backups.
+
+### Plain SQLite Image BLOBs
+
+Rejected. It makes sensitive screenshots durable without an independent
+encryption boundary and couples large binary lifecycle to the audit-event store.
+
 ## 26. Architecture Integrity And ADR Signal
 
 - Invariant: AI never becomes an execution owner.
 - Canonical contracts: Node Catalog, WorkflowPatch schema, backend Validator,
-  and existing Runner.
+  existing Runner, Assistant Session/Attachment Store, and Image Authorization
+  service.
 - Responsibility overlap to avoid: duplicate node catalogs, frontend-trusted
-  validation, model-authored selectors, and direct provider calls from WebView.
+  validation, model-authored selectors, direct provider calls from WebView,
+  frontend-owned durable image bytes, and separate screenshot/upload grant
+  owners.
 - Higher-level simplification: one generated capability manifest and one backend
   patch-admission path replace caller-specific checks.
 - Retirement trigger: the current inline manifest owner can retire only after
@@ -1083,7 +1262,8 @@ page collaboration, executable workflow generation, or repair.
 
 ADR signal: after implementation evidence exists, record the durable decisions
 for canonical node-catalog ownership, AI patch-admission authority, provider
-secret boundary, and the prohibition on direct model execution. Update the
+secret boundary, encrypted attachment ownership, generalized request-scoped
+image authorization, and the prohibition on direct model execution. Update the
 architecture baseline from target to runtime-ready only after verification.
 
 ## 27. Aegis Working Artifacts
@@ -1091,7 +1271,8 @@ architecture baseline from target to runtime-ready only after verification.
 ### TaskIntentDraft
 
 - Outcome: a mature page-aware AI assistant that generates and repairs native
-  RPA workflows under user control.
+  RPA workflows under user control and supports retained multimodal RPA
+  conversation.
 - Success evidence: provider compatibility, deterministic validation, zero
   tested secret leakage, grounded selectors, risk-gated execution, and measured
   task completion.
@@ -1100,7 +1281,8 @@ architecture baseline from target to runtime-ready only after verification.
   `release-ready` until M3 cross-platform, packaging, viewport, and real-site
   evidence also passes.
 - Non-goals: direct agent execution, platform billing, multi-provider profiles,
-  and uncontrolled scripts in the first release.
+  uncontrolled scripts, automatic sending of unselected historical images, and
+  attachment backup/cloud sync.
 
 ### BaselineReadSetHint
 
@@ -1112,7 +1294,8 @@ architecture baseline from target to runtime-ready only after verification.
 
 ### BaselineUsageDraft
 
-- Required baseline refs: initial dual baseline and this approved design.
+- Required baseline refs: initial dual baseline and this approved design plus
+  its 2026-09-01 multimodal addendum.
 - Acknowledged before plan refs: feature overview, AI schema/template constraint,
   element-selector boundary, and node end-to-end contract.
 - Missing refs resolved by this spec: AI product behavior, provider boundary,
@@ -1123,8 +1306,8 @@ architecture baseline from target to runtime-ready only after verification.
 ### ImpactStatementDraft
 
 - Affected layers: settings UI, Designer UI, binary IPC, Go services, CDP page
-  context, schema/validation, persistence, risk policy, tests, and release
-  verification.
+  context, schema/validation, encrypted attachment persistence, provider image
+  payloads, risk policy, tests, and release verification.
 - Preserved invariants: existing workflow compatibility, user-controlled apply
   and run, and Runner-only execution.
 - Compatibility: additive settings, sessions, IPC, and assistant UI; no first-

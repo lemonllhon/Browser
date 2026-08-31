@@ -53,6 +53,7 @@ func (c *rpaAssistantMaintenanceCoordinator) PurgeForDowngrade(ctx context.Conte
 	runtime.mu.RLock()
 	service := runtime.settings
 	privateStore := runtime.private
+	attachments := runtime.attachments
 	runtime.mu.RUnlock()
 	concrete, ok := privateStore.(*store.Store)
 	if service == nil || !ok || concrete == nil {
@@ -69,6 +70,9 @@ func (c *rpaAssistantMaintenanceCoordinator) PurgeForDowngrade(ctx context.Conte
 	if err != nil || !physical.PhysicalErasureComplete || !physical.ReadyForRemoval {
 		return rpaAssistantDowngradePurgeResult{}, newRpaAssistantError("downgrade_erasure_incomplete", "Assistant private erasure is incomplete; downgrade is blocked.", false, err)
 	}
+	if attachments != nil {
+		attachments.ClearMemory()
+	}
 	if err := privateStore.Close(); err != nil {
 		return rpaAssistantDowngradePurgeResult{}, newRpaAssistantError("downgrade_close_failed", "Assistant private storage could not be closed; downgrade is blocked.", false, err)
 	}
@@ -77,8 +81,11 @@ func (c *rpaAssistantMaintenanceCoordinator) PurgeForDowngrade(ctx context.Conte
 		runtime.purgeCancel()
 		runtime.purgeCancel = nil
 	}
-	runtime.private, runtime.settings, runtime.repair, runtime.sessions = nil, nil, nil, nil
+	runtime.private, runtime.settings, runtime.repair, runtime.sessions, runtime.attachments = nil, nil, nil, nil, nil
 	runtime.mu.Unlock()
+	if runtime.generation != nil {
+		runtime.generation.SetAttachmentService(nil)
+	}
 	if err := runtime.removeAll(privateDirectory); err != nil {
 		return rpaAssistantDowngradePurgeResult{}, newRpaAssistantError("downgrade_remove_failed", "Assistant private directory could not be removed; downgrade is blocked.", false, err)
 	}
@@ -152,6 +159,7 @@ func (c *rpaAssistantMaintenanceCoordinator) InitializeSystem(ctx context.Contex
 	runtime.mu.RLock()
 	service := runtime.settings
 	privateStore := runtime.private
+	attachments := runtime.attachments
 	runtime.mu.RUnlock()
 	if service == nil || privateStore == nil {
 		if err := c.openLocked(ctx); err != nil {
@@ -170,6 +178,9 @@ func (c *rpaAssistantMaintenanceCoordinator) InitializeSystem(ctx context.Contex
 	}
 	if err := service.PurgeAll(ctx); err != nil {
 		return newRpaAssistantError("provider_maintenance_purge_failed", "Provider credential or private metadata could not be purged.", false, err)
+	}
+	if attachments != nil {
+		attachments.ClearMemory()
 	}
 	if err := privateStore.Close(); err != nil {
 		if reopenErr := c.openLocked(ctx); reopenErr != nil {
@@ -192,7 +203,11 @@ func (c *rpaAssistantMaintenanceCoordinator) InitializeSystem(ctx context.Contex
 	runtime.settings = nil
 	runtime.repair = nil
 	runtime.sessions = nil
+	runtime.attachments = nil
 	runtime.mu.Unlock()
+	if runtime.generation != nil {
+		runtime.generation.SetAttachmentService(nil)
+	}
 
 	if err := runtime.removeAll(privateDirectory); err != nil {
 		reopenErr := c.openLocked(ctx)
@@ -234,6 +249,7 @@ func (c *rpaAssistantMaintenanceCoordinator) Shutdown(ctx context.Context) error
 	runtime := c.runtime
 	runtime.mu.Lock()
 	privateStore := runtime.private
+	attachments := runtime.attachments
 	if runtime.purgeCancel != nil {
 		runtime.purgeCancel()
 		runtime.purgeCancel = nil
@@ -242,7 +258,14 @@ func (c *rpaAssistantMaintenanceCoordinator) Shutdown(ctx context.Context) error
 	runtime.settings = nil
 	runtime.repair = nil
 	runtime.sessions = nil
+	runtime.attachments = nil
 	runtime.mu.Unlock()
+	if runtime.generation != nil {
+		runtime.generation.SetAttachmentService(nil)
+	}
+	if attachments != nil {
+		attachments.ClearMemory()
+	}
 	var closeErr error
 	if privateStore != nil {
 		closeErr = privateStore.Close()

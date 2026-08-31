@@ -59,6 +59,7 @@ type rpaAssistantRuntime struct {
 	checkpoints             *repair.CheckpointManager
 	resumeAuth              *authorization.ResumeAuthorizationCoordinator
 	sessions                *store.SessionStore
+	attachments             *rpaassistant.AttachmentService
 	screenshots             *rpaassistant.ScreenshotAuthorizations
 	generationErr           error
 	openStore               rpaAssistantOpenFunc
@@ -109,6 +110,20 @@ func (r *rpaAssistantRuntime) activatePrivateStore(privateStore rpaAssistantPriv
 	if !ok || concrete == nil {
 		return nil
 	}
+	var attachments *rpaassistant.AttachmentService
+	if r.persistent != nil {
+		var err error
+		attachments, err = rpaassistant.NewAttachmentService(concrete, r.persistent)
+		if err != nil {
+			return err
+		}
+		if r.screenshots != nil {
+			r.screenshots.SetAttachmentService(attachments)
+		}
+		if r.generation != nil {
+			r.generation.SetAttachmentService(attachments)
+		}
+	}
 	service, err := repair.NewService(repair.ServiceOptions{
 		Inference: rpaAssistantRuntimeInference{runtime: r}, Context: r.grounding, Admissions: r.generation,
 		Store: concrete, Screenshots: r.screenshots,
@@ -130,6 +145,7 @@ func (r *rpaAssistantRuntime) activatePrivateStore(privateStore rpaAssistantPriv
 	r.purgeCancel = purgeCancel
 	r.repair = service
 	r.sessions = store.NewSessionStore(concrete)
+	r.attachments = attachments
 	sessions := r.sessions
 	r.mu.Unlock()
 	go func() {

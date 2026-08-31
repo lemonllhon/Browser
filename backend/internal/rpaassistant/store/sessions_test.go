@@ -29,6 +29,11 @@ func TestSessionMigrationsRetentionAndClearHistory(t *testing.T) {
 	if err := sessions.AppendEvent(context.Background(), event); err != nil {
 		t.Fatal(err)
 	}
+	foreign := event
+	foreign.RequestID, foreign.GlobalSequence, foreign.WorkflowID = "request-2", 2, "other-workflow"
+	if err := sessions.AppendEvent(context.Background(), foreign); !errors.Is(err, ErrSessionWorkflowMismatch) {
+		t.Fatalf("workflow rebinding error = %v", err)
+	}
 	loaded, err := sessions.LoadSession(context.Background(), "session")
 	if err != nil {
 		t.Fatal(err)

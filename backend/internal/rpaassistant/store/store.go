@@ -16,8 +16,9 @@ import (
 )
 
 const (
-	PrivateDatabaseRelativePath = "data/local-private/rpa-assistant.db"
-	BusyTimeout                 = 5 * time.Second
+	PrivateDatabaseRelativePath   = "data/local-private/rpa-assistant.db"
+	PrivateAttachmentRelativePath = "data/local-private/rpa-assistant-attachments"
+	BusyTimeout                   = 5 * time.Second
 )
 
 var ErrClosed = errors.New("rpa assistant private store is closed")
@@ -25,6 +26,7 @@ var ErrClosed = errors.New("rpa assistant private store is closed")
 type Store struct {
 	db              *sql.DB
 	path            string
+	attachmentRoot  string
 	maintenance     sync.RWMutex
 	maintenanceExec func(context.Context, string) error
 	closeOnce       sync.Once
@@ -33,7 +35,8 @@ type Store struct {
 
 func Open(appRoot string) (*Store, error) {
 	databasePath := apppath.Resolve(appRoot, PrivateDatabaseRelativePath)
-	if databasePath == "" {
+	attachmentRoot := apppath.Resolve(appRoot, PrivateAttachmentRelativePath)
+	if databasePath == "" || attachmentRoot == "" {
 		return nil, errors.New("resolve rpa assistant private database path")
 	}
 
@@ -43,6 +46,12 @@ func Open(appRoot string) (*Store, error) {
 	}
 	if err := os.Chmod(privateDir, 0o700); err != nil {
 		return nil, fmt.Errorf("secure rpa assistant private directory: %w", err)
+	}
+	if err := os.MkdirAll(attachmentRoot, 0o700); err != nil {
+		return nil, fmt.Errorf("create rpa assistant attachment directory: %w", err)
+	}
+	if err := os.Chmod(attachmentRoot, 0o700); err != nil {
+		return nil, fmt.Errorf("secure rpa assistant attachment directory: %w", err)
 	}
 
 	file, err := os.OpenFile(databasePath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
@@ -64,7 +73,7 @@ func Open(appRoot string) (*Store, error) {
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 
-	privateStore := &Store{db: db, path: databasePath}
+	privateStore := &Store{db: db, path: databasePath, attachmentRoot: attachmentRoot}
 	if err := privateStore.initialize(context.Background()); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -91,6 +100,9 @@ func (s *Store) initialize(ctx context.Context) error {
 	if err := s.migrate(ctx); err != nil {
 		return err
 	}
+	if err := s.reconcileAttachmentFiles(ctx); err != nil {
+		return err
+	}
 	if _, err := s.RecoverInterruptedRepairAttempts(ctx, time.Now().UTC()); err != nil {
 		return err
 	}
@@ -112,6 +124,13 @@ func (s *Store) Path() string {
 		return ""
 	}
 	return s.path
+}
+
+func (s *Store) AttachmentRoot() string {
+	if s == nil {
+		return ""
+	}
+	return s.attachmentRoot
 }
 
 func (s *Store) Close() error {

@@ -5,6 +5,7 @@
 | governance | Baseline Governance | `docs/aegis/BASELINE-GOVERNANCE.md` | active |
 | baseline | Trace Browser Initial Baseline | `docs/aegis/baseline/2026-08-29-initial-baseline.md` | initial snapshot |
 | baseline | AI RPA Runtime Baseline | `docs/aegis/baseline/2026-08-31-ai-rpa-runtime-baseline.md` | remediation rerun pending |
+| baseline | AI RPA Multimodal Runtime Baseline | `docs/aegis/baseline/2026-09-01-ai-rpa-multimodal-runtime-baseline.md` | Windows local implementation verified |
 | adr | AI RPA Contract And Admission Authority | `docs/aegis/adr/0001-ai-rpa-contract-and-admission-authority.md` | remediation verification pending |
 | adr | AI Provider Secret And Private Storage Boundary | `docs/aegis/adr/0002-ai-provider-secret-and-private-storage-boundary.md` | remediation verification pending |
 | adr | AI RPA Run And Repair Authorization | `docs/aegis/adr/0003-ai-rpa-run-and-repair-authorization.md` | remediation verification pending |
@@ -17,3 +18,5 @@
 | plan | Plan 5: AI Generation, Patch Commit, And Designer UI | `docs/aegis/plans/2026-08-29-ai-rpa-assistant-05-generation-ui.md` | Gate 5 verified |
 | plan | Plan 6: Bounded Repair, Session Retention, Benchmarks, And Release | `docs/aegis/plans/2026-08-29-ai-rpa-assistant-06-repair-release.md` | remediation rerun pending |
 | plan | RPA Designer Page Decomposition | `docs/aegis/plans/2026-08-30-rpa-designer-page-decomposition.md` | verified prerequisite complete |
+| plan | Plan 7: Persistent Multimodal RPA Assistant | `docs/aegis/plans/2026-09-01-ai-rpa-multimodal-conversation.md` | Windows local implementation verified |
+| 2026-09-01 | adr | docs/aegis/adr/0002-ai-provider-secret-and-private-storage-boundary.md | ADR 0002: AI Provider Secret And Private Storage Boundary |

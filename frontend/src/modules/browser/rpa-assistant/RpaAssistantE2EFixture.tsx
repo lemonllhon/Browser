@@ -42,6 +42,7 @@ export function RpaAssistantE2EFixture() {
     },
     releaseMutationLock: token => { if (lockRef.current === token) lockRef.current = '' },
     transport: transportRef.current,
+    attachmentAPI: {},
   })
 
   useEffect(() => {
@@ -94,6 +95,7 @@ function createFixtureTransport(scenario: string, onCancelled: () => void): RpaA
   }
   return {
     providerConfigured: async () => scenario !== 'unconfigured',
+    imagePolicy: async () => 'ask',
     captureContext: async profileId => ({
       snapshotId: 'fixture-snapshot', profileId, targetId: 'fixture-target', url: 'https://fixture.invalid/search', title: 'Product search',
       capturedAt: new Date().toISOString(), domSignature: 'fixture-dom', elementCount: 12, classification: 'public',
@@ -140,8 +142,8 @@ function createFixtureTransport(scenario: string, onCancelled: () => void): RpaA
     recover: async () => { throw new Error('No committed fixture result.') },
     revokeAdmission: async () => true,
     closeSession: async () => {},
-    issueScreenshot: async () => { throw new Error('No screenshot fixture.') },
-    revokeScreenshot: async () => true,
+    issueImages: async () => { throw new Error('No image fixture.') },
+    revokeImages: async () => true,
   }
 }
 

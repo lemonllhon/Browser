@@ -116,6 +116,9 @@ func (a *App) handleProtoRpaAssistantSessionClear(ctx context.Context, request p
 	if err != nil {
 		return nil, protoRpaAssistantError(err)
 	}
+	if a.rpaAssistant.attachments != nil {
+		a.rpaAssistant.attachments.ClearMemory()
+	}
 	return encodeAssistantJSONResponse(result)
 }
 

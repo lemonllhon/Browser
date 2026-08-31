@@ -243,7 +243,7 @@ func validProtocol(protocol provider.Protocol) bool {
 }
 
 func validScreenshotPolicy(policy ScreenshotPolicy) bool {
-	return policy == ScreenshotPolicyAsk || policy == ScreenshotPolicyNever
+	return policy == ScreenshotPolicyAsk || policy == ScreenshotPolicyAlways || policy == ScreenshotPolicyNever
 }
 
 func metadataFingerprint(input MetadataInput) (string, error) {

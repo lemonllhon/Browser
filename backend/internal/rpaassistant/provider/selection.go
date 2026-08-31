@@ -12,8 +12,11 @@ import (
 
 const (
 	defaultMaxOutputTokens  = 4096
-	maxProviderRequestBytes = 2 << 20
+	maxProviderRequestBytes = 12 << 20
 	maxProviderMessages     = 256
+	maxProviderImages       = 4
+	maxProviderImageBytes   = 2 << 20
+	maxProviderImagesBytes  = 8 << 20
 )
 
 type Adapter struct {
@@ -204,9 +207,15 @@ func prepareRequest(req Request) (Request, error) {
 			return Request{}, newError(ErrorInvalidRequest, "Provider message is invalid.", nil)
 		}
 	}
-	if req.Image != nil {
-		req.Image.MIME = strings.ToLower(strings.TrimSpace(req.Image.MIME))
-		if (req.Image.MIME != "image/png" && req.Image.MIME != "image/jpeg") || len(req.Image.Bytes) == 0 || len(req.Image.Bytes) > 2<<20 || lastUserMessageIndex(req.Messages) < 0 {
+	if len(req.Images) > maxProviderImages || len(req.Images) > 0 && lastUserMessageIndex(req.Messages) < 0 {
+		return Request{}, newError(ErrorInvalidRequest, "Provider image attachments are invalid.", nil)
+	}
+	totalImageBytes := 0
+	for index := range req.Images {
+		image := &req.Images[index]
+		image.MIME = strings.ToLower(strings.TrimSpace(image.MIME))
+		totalImageBytes += len(image.Bytes)
+		if (image.MIME != "image/png" && image.MIME != "image/jpeg") || len(image.Bytes) == 0 || len(image.Bytes) > maxProviderImageBytes || totalImageBytes > maxProviderImagesBytes {
 			return Request{}, newError(ErrorInvalidRequest, "Provider image attachment is invalid.", nil)
 		}
 	}

@@ -144,7 +144,7 @@ export function LogsPanel({
         <div className="flex items-center justify-between gap-3 border-b border-[var(--color-border-muted)] px-4 py-3">
           <div><div className="text-sm font-semibold text-[var(--color-text-primary)]">步骤日志</div><div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{run.steps.length} 个节点步骤</div></div>
           <div className="flex items-center gap-2">
-            {run.status === 'paused' && run.pauseContext?.currentNodeId ? <Button size="sm" variant="secondary" onClick={onResumeRun}><RotateCw className="h-3.5 w-3.5" />继续</Button> : null}
+            {run.status === 'paused' && run.pauseContext?.currentNodeId ? <Button size="sm" variant="secondary" onClick={onResumeRun} disabled={actionBusy === 'designer-connect'}><RotateCw className="h-3.5 w-3.5" />继续</Button> : null}
             {run.status === 'running' ? <Button size="sm" variant="danger" onClick={onCancelRun} loading={cancelling}>{cancelling ? null : <Square className="h-3.5 w-3.5" />}停止</Button> : null}
             <Select className="w-28" value={exportFormat} onChange={event => setExportFormat(normalizeDesignerLogExportFormat(event.target.value))} options={exportFormatOptions} />
             <Button size="sm" variant="secondary" onClick={() => onExportRun(run, exportFormat)}><Download className="h-3.5 w-3.5" />导出</Button>
@@ -167,7 +167,7 @@ export function LogsPanel({
                 {step.error ? <div className="rounded-md border border-[var(--color-error)]/30 bg-[var(--color-error)]/10 px-3 py-2 text-xs text-[var(--color-error)]">{step.error}</div> : null}
                 {isAIRepairEligibleStep(step) ? <div className="flex flex-wrap gap-2"><Button size="sm" variant="secondary" onClick={() => void repair.previewFailure(run, step)}><Bot className="h-3.5 w-3.5" />AI 修复</Button></div> : null}
                 {canRepairSelector(step) ? <div className="rounded-md border border-[var(--color-warning)]/30 bg-[var(--color-warning)]/10 px-3 py-2"><div className="flex flex-wrap items-center justify-between gap-2"><div className="text-xs font-medium text-[var(--color-text-primary)]">选择器需要修复</div><Button size="sm" variant="secondary" onClick={() => onRepairSelector(step)}><MousePointer2 className="h-3.5 w-3.5" />修复选择器</Button></div></div> : null}
-                {repair.state.runId === run.runId && repair.state.stepId === step.stepId ? <RepairFailureView state={repair.state} onStart={() => void repair.start()} onRetry={repair.retry} onCancel={() => void repair.cancel()} onScreenshotChange={repair.setIncludeScreenshot} onFullRerun={repair.fullRerun} onResume={repair.resume} /> : null}
+                {repair.state.runId === run.runId && repair.state.stepId === step.stepId ? <RepairFailureView state={repair.state} imagePolicy={repair.imagePolicy} attachments={repair.attachments} onStart={() => void repair.start()} onRetry={repair.retry} onCancel={() => void repair.cancel()} onScreenshotChange={repair.setIncludeScreenshot} onFullRerun={repair.fullRerun} onResume={repair.resume} /> : null}
                 <LogJsonBlock title="输入" value={step.input || {}} compact />
               </div>
             </div>

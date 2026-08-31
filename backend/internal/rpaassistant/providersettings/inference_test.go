@@ -78,6 +78,48 @@ func TestInferenceServiceCredentialLease(t *testing.T) {
 	assertZeroed(t, adapter.discoveryRequest.APIKey)
 }
 
+func TestInferenceImagePolicy(t *testing.T) {
+	for _, test := range []struct {
+		policy  ScreenshotPolicy
+		wantErr error
+	}{
+		{policy: ScreenshotPolicyAsk},
+		{policy: ScreenshotPolicyAlways},
+		{policy: ScreenshotPolicyNever, wantErr: ErrScreenshotDisabled},
+	} {
+		t.Run(string(test.policy), func(t *testing.T) {
+			ctx := context.Background()
+			privateStore, err := store.Open(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer privateStore.Close()
+			service, err := NewService(ctx, privateStore, newFakeSecretStore(), newFakeSecretStore(), &fakeProvider{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			metadata := configuredMetadata(provider.ProtocolResponses, "model-a")
+			metadata.ScreenshotPolicy = test.policy
+			snapshot, err := service.SaveMetadata(ctx, 0, metadata)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = service.ReplaceKey(ctx, snapshot.Revision, []byte("image-policy-secret"), KeyModePersistent); err != nil {
+				t.Fatal(err)
+			}
+			_, err = service.Invoke(ctx, InferenceRequest{
+				OperationID:    "image-policy",
+				StructuredMode: provider.StructuredText,
+				Messages:       []provider.Message{{Role: provider.RoleUser, Content: "inspect"}},
+				Images:         []provider.ImageAttachment{{MIME: "image/png", Bytes: []byte("png")}},
+			}, nil)
+			if !errors.Is(err, test.wantErr) {
+				t.Fatalf("policy %q error = %v, want %v", test.policy, err, test.wantErr)
+			}
+		})
+	}
+}
+
 func TestCapabilityRevisionConflictPrecedesCredentialLease(t *testing.T) {
 	ctx := context.Background()
 	privateStore, err := store.Open(t.TempDir())

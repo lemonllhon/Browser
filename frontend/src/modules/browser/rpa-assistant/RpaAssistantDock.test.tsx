@@ -19,7 +19,8 @@ describe('RpaAssistantDock', () => {
   it('supports mode, keyboard focus, patch navigation, and backend apply eligibility', () => {
     const assistant = controller({ ...initialAssistantState(), open: true, configured: true, status: 'patch', prompt: 'Collect', admission: admission() })
     render(<RpaAssistantDock assistant={assistant} selectedNodeCount={1} screenshotMetadata={null} onOpenSettings={vi.fn()} onTrialRun={vi.fn()} onOpenRun={vi.fn()} />)
-    expect(screen.getByRole('button', { name: 'Repair' })).toBeDisabled()
+	fireEvent.click(screen.getByRole('button', { name: 'Modify' }))
+	expect(assistant.setMode).toHaveBeenCalledWith('modify')
     expect(screen.getByRole('checkbox')).toBeDisabled()
     fireEvent.click(screen.getByTitle('Focus node change'))
     expect(assistant.focusChange).toHaveBeenCalledWith('node-new')
@@ -47,15 +48,40 @@ describe('RpaAssistantDock', () => {
     expect(screen.getByText('800x600 / 2 KB')).toBeInTheDocument()
     expect(screen.getByRole('checkbox')).toBeEnabled()
   })
+
+  it('routes uploaded and pasted images into the Assistant composer', () => {
+    const assistant = controller({ ...initialAssistantState(), open: true, configured: true, status: 'idle', prompt: 'Inspect image' })
+    const { container } = render(<RpaAssistantDock assistant={assistant} selectedNodeCount={0} screenshotMetadata={null} onOpenSettings={vi.fn()} onTrialRun={vi.fn()} onOpenRun={vi.fn()} />)
+    const image = new File(['image'], 'reference.png', { type: 'image/png' })
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [image] } })
+    expect(assistant.attachments.addFiles).toHaveBeenCalledWith([image], 'upload', 4)
+	fireEvent.paste(screen.getByRole('textbox', { name: 'Message' }), { clipboardData: { files: [image] } })
+    expect(assistant.attachments.addFiles).toHaveBeenCalledWith([image], 'paste', 4)
+  })
+
+  it('disables all image-send controls under never policy', () => {
+    const assistant = controller({ ...initialAssistantState(), open: true, configured: true, status: 'idle' }, 'never')
+    render(<RpaAssistantDock assistant={assistant} selectedNodeCount={0} screenshotMetadata={null} onOpenSettings={vi.fn()} onTrialRun={vi.fn()} onOpenRun={vi.fn()} />)
+    expect(screen.getByText('从不允许：图片发送已关闭')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '上传图片' })).toBeDisabled()
+  })
 })
 
-function controller(state: ReturnType<typeof initialAssistantState>): ReturnType<typeof useRpaAssistant> {
+function controller(state: ReturnType<typeof initialAssistantState>, imagePolicy: 'ask' | 'always' | 'never' = 'ask'): ReturnType<typeof useRpaAssistant> {
   return {
+    workflowId: 'workflow',
     state,
+    imagePolicy,
+    attachments: {
+      sessionId: '', attachments: [], messages: [], selectedIds: [], previewUrls: {}, busy: false, error: '',
+		ensureSession: vi.fn(() => 'session'), beginSession: vi.fn(), resume: vi.fn(async () => {}), restoreLatest: vi.fn(async () => {}), addFiles: vi.fn(async () => {}),
+      toggle: vi.fn(), clearSelection: vi.fn(), addMessage: vi.fn(),
+    },
     open: vi.fn(), close: vi.fn(async () => {}), refreshProvider: vi.fn(async () => {}), setMode: vi.fn(), setPrompt: vi.fn(),
     setScreenshotEnabled: vi.fn(async () => {}), start: vi.fn(async () => {}), answerClarification: vi.fn(async () => {}),
     cancel: vi.fn(async () => true), apply: vi.fn(async () => true), recover: vi.fn(async () => true), discard: vi.fn(async () => {}),
     acceptRepairAdmission: vi.fn(), lastCommitResult: null,
+    resumeConversation: vi.fn(async () => {}),
     focusedChangeId: '', focusChange: vi.fn(),
   }
 }

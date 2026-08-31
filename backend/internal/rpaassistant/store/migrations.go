@@ -6,7 +6,7 @@ import (
 	"fmt"
 )
 
-const CurrentSchemaVersion = 3
+const CurrentSchemaVersion = 4
 
 type migration struct {
 	version     int
@@ -45,7 +45,63 @@ var privateMigrations = []migration{
 			cleanupTombstonesTableSQL,
 		},
 	},
+	{
+		version:     4,
+		description: "encrypted assistant messages and attachments",
+		statements: []string{
+			assistantMessagesTableSQL,
+			assistantAttachmentsTableSQL,
+			assistantAttachmentsDigestSQL,
+			assistantMessageAttachmentsTableSQL,
+			assistantMessagesSessionSQL,
+		},
+	},
 }
+
+const assistantMessagesTableSQL = `CREATE TABLE IF NOT EXISTS assistant_messages (
+	message_id TEXT PRIMARY KEY,
+	session_id TEXT NOT NULL REFERENCES assistant_sessions(session_id) ON DELETE CASCADE,
+	ordinal INTEGER NOT NULL CHECK (ordinal > 0),
+	role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+	request_kind TEXT NOT NULL DEFAULT 'chat',
+	ciphertext BLOB NOT NULL,
+	nonce BLOB NOT NULL,
+	redacted_text TEXT NOT NULL DEFAULT '[encrypted]',
+	created_at TEXT NOT NULL,
+	expires_at TEXT NOT NULL,
+	UNIQUE(session_id, ordinal)
+)`
+
+const assistantAttachmentsTableSQL = `CREATE TABLE IF NOT EXISTS assistant_attachments (
+	attachment_id TEXT PRIMARY KEY,
+	session_id TEXT NOT NULL REFERENCES assistant_sessions(session_id) ON DELETE CASCADE,
+	message_id TEXT NOT NULL DEFAULT '',
+	source_kind TEXT NOT NULL CHECK (source_kind IN ('upload', 'paste', 'page_screenshot')),
+	display_name TEXT NOT NULL,
+	mime TEXT NOT NULL CHECK (mime IN ('image/png', 'image/jpeg')),
+	width INTEGER NOT NULL CHECK (width BETWEEN 1 AND 2048),
+	height INTEGER NOT NULL CHECK (height BETWEEN 1 AND 2048),
+	size_bytes INTEGER NOT NULL CHECK (size_bytes BETWEEN 1 AND 2097152),
+	sha256 TEXT NOT NULL,
+	ciphertext_name TEXT NOT NULL UNIQUE,
+	state TEXT NOT NULL DEFAULT 'available' CHECK (state IN ('available', 'missing', 'pending_delete')),
+	created_at TEXT NOT NULL,
+	expires_at TEXT NOT NULL
+)`
+
+const assistantAttachmentsDigestSQL = `CREATE UNIQUE INDEX IF NOT EXISTS idx_assistant_attachments_session_digest
+	ON assistant_attachments(session_id, sha256)`
+
+const assistantMessageAttachmentsTableSQL = `CREATE TABLE IF NOT EXISTS assistant_message_attachments (
+	message_id TEXT NOT NULL REFERENCES assistant_messages(message_id) ON DELETE CASCADE,
+	attachment_id TEXT NOT NULL REFERENCES assistant_attachments(attachment_id) ON DELETE CASCADE,
+	ordinal INTEGER NOT NULL CHECK (ordinal BETWEEN 1 AND 4),
+	PRIMARY KEY (message_id, ordinal),
+	UNIQUE (message_id, attachment_id)
+)`
+
+const assistantMessagesSessionSQL = `CREATE INDEX IF NOT EXISTS idx_assistant_messages_session
+	ON assistant_messages(session_id, ordinal)`
 
 const assistantSessionsTableSQL = `CREATE TABLE IF NOT EXISTS assistant_sessions (
 	session_id TEXT PRIMARY KEY,
@@ -223,7 +279,24 @@ var repairAttemptRepairColumns = map[string]string{
 
 var cleanupTombstoneRepairColumns = map[string]string{
 	"kind": "TEXT NOT NULL DEFAULT ''", "state": "TEXT NOT NULL DEFAULT 'erasure_incomplete'", "detail_code": "TEXT NOT NULL DEFAULT ''",
-	"created_at": "TEXT NOT NULL DEFAULT ''", "updated_at": "TEXT NOT NULL DEFAULT ''",
+	"target_name": "TEXT NOT NULL DEFAULT ''", "created_at": "TEXT NOT NULL DEFAULT ''", "updated_at": "TEXT NOT NULL DEFAULT ''",
+}
+
+var assistantMessageRepairColumns = map[string]string{
+	"session_id": "TEXT NOT NULL DEFAULT ''", "ordinal": "INTEGER NOT NULL DEFAULT 0", "role": "TEXT NOT NULL DEFAULT 'user'",
+	"request_kind": "TEXT NOT NULL DEFAULT 'chat'", "ciphertext": "BLOB NOT NULL DEFAULT X''", "nonce": "BLOB NOT NULL DEFAULT X''",
+	"redacted_text": "TEXT NOT NULL DEFAULT '[encrypted]'", "created_at": "TEXT NOT NULL DEFAULT ''", "expires_at": "TEXT NOT NULL DEFAULT ''",
+}
+
+var assistantAttachmentRepairColumns = map[string]string{
+	"session_id": "TEXT NOT NULL DEFAULT ''", "message_id": "TEXT NOT NULL DEFAULT ''", "source_kind": "TEXT NOT NULL DEFAULT 'upload'",
+	"display_name": "TEXT NOT NULL DEFAULT ''", "mime": "TEXT NOT NULL DEFAULT 'image/png'", "width": "INTEGER NOT NULL DEFAULT 1",
+	"height": "INTEGER NOT NULL DEFAULT 1", "size_bytes": "INTEGER NOT NULL DEFAULT 1", "sha256": "TEXT NOT NULL DEFAULT ''",
+	"ciphertext_name": "TEXT NOT NULL DEFAULT ''", "state": "TEXT NOT NULL DEFAULT 'missing'", "created_at": "TEXT NOT NULL DEFAULT ''", "expires_at": "TEXT NOT NULL DEFAULT ''",
+}
+
+var assistantMessageAttachmentRepairColumns = map[string]string{
+	"message_id": "TEXT NOT NULL DEFAULT ''", "attachment_id": "TEXT NOT NULL DEFAULT ''", "ordinal": "INTEGER NOT NULL DEFAULT 0",
 }
 
 func (s *Store) migrate(ctx context.Context) error {
@@ -241,6 +314,13 @@ func (s *Store) migrate(ctx context.Context) error {
 	var current int
 	if err := s.db.QueryRowContext(ctx, "SELECT COALESCE(MAX(version), 0) FROM schema_migrations").Scan(&current); err != nil {
 		return fmt.Errorf("read rpa assistant schema version: %w", err)
+	}
+	var userVersion int
+	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&userVersion); err != nil {
+		return fmt.Errorf("read rpa assistant user version: %w", err)
+	}
+	if current > CurrentSchemaVersion || userVersion > CurrentSchemaVersion {
+		return fmt.Errorf("rpa assistant private schema is newer than this build: migrations=%d user_version=%d supported=%d", current, userVersion, CurrentSchemaVersion)
 	}
 	for _, next := range privateMigrations {
 		if next.version <= current {
@@ -302,7 +382,7 @@ func (s *Store) repairSchema(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, secretOperationJournalIndexSQL); err != nil {
 		return err
 	}
-	for _, statement := range []string{assistantSessionsTableSQL, assistantEventsTableSQL, failureChainsTableSQL, repairAttemptsTableSQL, cleanupTombstonesTableSQL} {
+	for _, statement := range []string{assistantSessionsTableSQL, assistantEventsTableSQL, failureChainsTableSQL, repairAttemptsTableSQL, cleanupTombstonesTableSQL, assistantMessagesTableSQL, assistantAttachmentsTableSQL, assistantMessageAttachmentsTableSQL} {
 		if _, err := s.db.ExecContext(ctx, statement); err != nil {
 			return err
 		}
@@ -310,13 +390,14 @@ func (s *Store) repairSchema(ctx context.Context) error {
 	for table, columns := range map[string]map[string]string{
 		"assistant_sessions": assistantSessionRepairColumns, "assistant_events": assistantEventRepairColumns,
 		"failure_chains": failureChainRepairColumns, "repair_attempts": repairAttemptRepairColumns,
-		"cleanup_tombstones": cleanupTombstoneRepairColumns,
+		"cleanup_tombstones": cleanupTombstoneRepairColumns, "assistant_messages": assistantMessageRepairColumns,
+		"assistant_attachments": assistantAttachmentRepairColumns, "assistant_message_attachments": assistantMessageAttachmentRepairColumns,
 	} {
 		if err := ensureColumns(ctx, s.db, table, columns); err != nil {
 			return err
 		}
 	}
-	for _, statement := range []string{assistantEventsUniqueSQL, assistantSessionsExpirySQL, failureChainsRunStepSQL} {
+	for _, statement := range []string{assistantEventsUniqueSQL, assistantSessionsExpirySQL, failureChainsRunStepSQL, assistantAttachmentsDigestSQL, assistantMessagesSessionSQL} {
 		if _, err := s.db.ExecContext(ctx, statement); err != nil {
 			return err
 		}

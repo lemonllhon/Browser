@@ -200,7 +200,7 @@ export type RpaAssistantGenerationStartInput = {
   targetId?: string
   snapshotId?: string
   prompt: string
-  mode: 'create' | 'modify'
+  mode: 'chat' | 'create' | 'modify'
   selectedNodeIds: string[]
   baseDefinition: unknown
   baseDefinitionHash: string
@@ -210,6 +210,7 @@ export type RpaAssistantGenerationStartInput = {
     includeScreenshot: boolean
   }
   screenshotAuthorizationId?: string
+  imageAuthorizationId?: string
 }
 
 export type RpaAssistantScreenshotMetadata = {
@@ -397,6 +398,7 @@ function encodeGenerationStart(input: RpaAssistantGenerationStartInput): Uint8Ar
     encodeStringField(10, JSON.stringify(input.baseDefinition)), encodeStringField(11, input.baseDefinitionHash),
     encodeBoolField(12, input.contextPolicy.includePage), encodeBoolField(13, input.contextPolicy.includeSelectedGraph),
     encodeBoolField(14, input.contextPolicy.includeScreenshot), encodeStringField(15, input.screenshotAuthorizationId || ''),
+    encodeStringField(16, input.imageAuthorizationId || ''),
   ])
 }
 

@@ -8,6 +8,7 @@ import {
   onRpaDesignerRunEvent,
   pruneRpaDesignerRunHistory,
   runRpaDesignerWorkflow,
+  startRpaDesignerSession,
   type ProtoRpaDesignerRunEvent,
   type ProtoRpaDesignerRunResult,
 } from '../../../../../shared/backend/client'
@@ -22,6 +23,7 @@ vi.mock('../../../../../shared/backend/client', () => ({
   onRpaDesignerRunEvent: vi.fn(),
   pruneRpaDesignerRunHistory: vi.fn(),
   runRpaDesignerWorkflow: vi.fn(),
+  startRpaDesignerSession: vi.fn(),
 }))
 
 vi.mock('../../../../../shared/components', () => ({
@@ -82,7 +84,7 @@ function failedStep(nodeId = 'node-failed') {
   }
 }
 
-function renderController() {
+function renderController(actionBusy = '') {
   const setActionBusy = vi.fn()
   const onSelectNode = vi.fn()
   const onOpenLogs = vi.fn()
@@ -92,7 +94,7 @@ function renderController() {
     stringifyDefinition: JSON.stringify,
     profileId: 'profile-1',
     targetUrl: 'https://example.com',
-    actionBusy: '',
+    actionBusy,
     setActionBusy,
     onSelectNode,
     onOpenLogs,
@@ -110,6 +112,10 @@ describe('useDesignerRunController', () => {
       return () => undefined
     })
     vi.mocked(runRpaDesignerWorkflow).mockReset().mockResolvedValue(runResult())
+    vi.mocked(startRpaDesignerSession).mockReset().mockResolvedValue({
+      profileId: 'profile-1', profileName: 'Profile 1', debugPort: 9222, targetId: 'target-1',
+      targetUrl: 'https://example.com', title: 'Example', connected: true, selectorActive: false, recorderActive: false,
+    })
     vi.mocked(cancelRpaDesignerRun).mockReset().mockResolvedValue(true)
     vi.mocked(listRpaDesignerRunHistory).mockReset().mockResolvedValue([])
     vi.mocked(getRpaDesignerRunHistory).mockReset().mockResolvedValue(null)
@@ -147,21 +153,33 @@ describe('useDesignerRunController', () => {
     await act(async () => resolveRun(runResult({ runId: activeRunId })))
   })
 
-  it('refreshes history and storage after a completed run', async () => {
+  it('connects the target explicitly and preserves a fresh from-node run', async () => {
     const { result } = renderController()
 
-    await act(async () => result.current.runWorkflow('single-node', 'node-1'))
+    await act(async () => { await result.current.connect() })
+    expect(startRpaDesignerSession).toHaveBeenCalledWith({ profileId: 'profile-1', targetUrl: 'https://example.com' })
+    vi.mocked(startRpaDesignerSession).mockClear()
+    await act(async () => result.current.runWorkflow('from-node', 'node-1'))
 
     expect(runRpaDesignerWorkflow).toHaveBeenCalledWith(expect.objectContaining({
       workflowId: 'workflow-1',
-      runMode: 'single-node',
+      runMode: 'from-node',
       startNodeId: 'node-1',
       definitionJson: JSON.stringify(definition),
     }))
+    expect(startRpaDesignerSession).not.toHaveBeenCalled()
     await waitFor(() => {
       expect(listRpaDesignerRunHistory).toHaveBeenCalledWith('workflow-1', expect.objectContaining({ limit: 30 }))
       expect(getRpaDesignerStorageSnapshot).toHaveBeenCalledWith('workflow-1')
     })
+  })
+
+  it('does not start a run while the target connection is in progress', async () => {
+    const { result } = renderController('designer-connect')
+
+    await act(async () => result.current.runWorkflow('single-node', 'node-1'))
+
+    expect(runRpaDesignerWorkflow).not.toHaveBeenCalled()
   })
 
   it('loads filtered history and opens persisted run details', async () => {
@@ -198,5 +216,6 @@ describe('useDesignerRunController', () => {
       targetUrl: 'https://paused.example',
       resumeContextJson: JSON.stringify(pauseContext),
     }))
+    expect(startRpaDesignerSession).not.toHaveBeenCalled()
   })
 })

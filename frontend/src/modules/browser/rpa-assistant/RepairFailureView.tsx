@@ -1,6 +1,8 @@
 import { Bot, Camera, Play, RotateCw, Square } from 'lucide-react'
 import { Badge, Button, Switch } from '../../../shared/components'
 import type { RpaRepairState } from './useRpaRepair'
+import { AssistantImagePicker } from './AssistantImagePicker'
+import type { RpaAssistantAttachmentsController } from './useRpaAssistantAttachments'
 
 const CATEGORY_TEXT: Record<string, string> = {
   selector_missing: '选择器缺失', selector_ambiguous: '选择器歧义', selector_stale: '选择器失效', timeout: '超时',
@@ -8,8 +10,10 @@ const CATEGORY_TEXT: Record<string, string> = {
   provider_independent_runtime: '运行时失败', policy: '策略拒绝', cancellation: '已取消', unsupported: '不支持修复',
 }
 
-export function RepairFailureView({ state, onStart, onRetry, onCancel, onScreenshotChange, onFullRerun, onResume }: {
+export function RepairFailureView({ state, imagePolicy = 'ask', attachments, onStart, onRetry, onCancel, onScreenshotChange, onFullRerun, onResume }: {
   state: RpaRepairState
+  imagePolicy?: 'ask' | 'always' | 'never'
+  attachments?: RpaAssistantAttachmentsController
   onStart: () => void
 	onRetry?: () => void
   onCancel: () => void
@@ -40,7 +44,8 @@ export function RepairFailureView({ state, onStart, onRetry, onCancel, onScreens
             <div>证据：{preview.evidence.categories.join(' / ')}</div>
             <div>{preview.evidence.contextBytes} bytes · {preview.evidence.redactionCount} 处脱敏</div>
           </div>
-          {state.phase === 'ready' && !preview.exhausted ? <div className="flex flex-wrap items-center justify-between gap-2"><div className="flex items-center gap-2 text-xs text-[var(--color-text-secondary)]"><Camera className="h-3.5 w-3.5" />本次截图授权<Switch ariaLabel="本次修复允许截图" checked={state.includeScreenshot} onChange={onScreenshotChange} /></div><Button size="sm" onClick={onStart}><Bot className="h-3.5 w-3.5" />生成修复</Button></div> : null}
+          {state.phase === 'ready' && !preview.exhausted && attachments ? <AssistantImagePicker attachments={attachments} disabled={imagePolicy === 'never'} maximum={4 - (preview.screenshotAvailable !== false && (imagePolicy === 'always' || imagePolicy === 'ask' && state.includeScreenshot) ? 1 : 0)} /> : null}
+          {state.phase === 'ready' && !preview.exhausted ? <div className="flex flex-wrap items-center justify-between gap-2"><div className="flex items-center gap-2 text-xs text-[var(--color-text-secondary)]"><Camera className="h-3.5 w-3.5" />{preview.screenshotAvailable === false ? '当前截图不可用' : imagePolicy === 'always' ? '截图将自动授权' : imagePolicy === 'never' ? '截图发送已关闭' : '本次截图授权'}<Switch ariaLabel="本次修复允许截图" checked={preview.screenshotAvailable !== false && (imagePolicy === 'always' || imagePolicy === 'ask' && state.includeScreenshot)} disabled={preview.screenshotAvailable === false || imagePolicy !== 'ask'} onChange={onScreenshotChange} /></div><Button size="sm" onClick={onStart}><Bot className="h-3.5 w-3.5" />生成修复</Button></div> : null}
           {preview.exhausted ? <p className="text-xs text-[var(--color-error)]">AI 修复次数已用尽，请使用手动选择器或编辑工作流。</p> : null}
         </>
       ) : null}

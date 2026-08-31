@@ -46,11 +46,13 @@ func chatCompletionsPayload(req Request) ([]byte, error) {
 	imageMessageIndex := lastUserMessageIndex(req.Messages)
 	for index, message := range req.Messages {
 		content := any(message.Content)
-		if req.Image != nil && index == imageMessageIndex {
-			content = []any{
-				map[string]any{"type": "text", "text": message.Content},
-				map[string]any{"type": "image_url", "image_url": map[string]any{"url": imageDataURL(req.Image, base64.StdEncoding.EncodeToString(req.Image.Bytes))}},
+		if len(req.Images) > 0 && index == imageMessageIndex {
+			parts := make([]any, 0, len(req.Images)+1)
+			parts = append(parts, map[string]any{"type": "text", "text": message.Content})
+			for _, image := range req.Images {
+				parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]any{"url": imageDataURL(image, base64.StdEncoding.EncodeToString(image.Bytes))}})
 			}
+			content = parts
 		}
 		messages = append(messages, map[string]any{"role": message.Role, "content": content})
 	}

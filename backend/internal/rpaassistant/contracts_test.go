@@ -1,6 +1,7 @@
 package rpaassistant
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -99,6 +100,36 @@ func TestScreenshotAuthorization(t *testing.T) {
 	zeroBytes(consumed.ImageBytes)
 	if _, err := store.Consume(grant.AuthorizationID, "request", "snapshot"); !IsErrorCode(err, CodeScreenshotConsumed) {
 		t.Fatalf("second consume error=%v", err)
+	}
+}
+
+func TestTransientSnapshotReplacementAndTimerExpiryRevokeIssuanceEpoch(t *testing.T) {
+	now := time.Date(2026, 8, 31, 12, 0, 0, 0, time.UTC)
+	store := NewScreenshotAuthorizations()
+	store.now = func() time.Time { return now }
+	callbacks := []func(){}
+	store.schedule = func(_ time.Duration, callback func()) { callbacks = append(callbacks, callback) }
+	image := []byte("verified-backend-image")
+	digest := sha256.Sum256(image)
+	input := ScreenshotImage{SnapshotID: "snapshot", ProfileID: "profile", TargetID: "target", ImageSHA256: hex.EncodeToString(digest[:]), MIME: "image/png", Width: 800, Height: 600, ImageBytes: image}
+	if _, err := store.RegisterSnapshot(input); err != nil {
+		t.Fatal(err)
+	}
+	first := store.transient["snapshot"].image.ImageBytes
+	epoch := store.revocationEpoch
+	if _, err := store.RegisterSnapshot(input); err != nil {
+		t.Fatal(err)
+	}
+	if store.revocationEpoch <= epoch || !bytes.Equal(first, make([]byte, len(first))) {
+		t.Fatal("snapshot replacement did not revoke the prior epoch and plaintext")
+	}
+	second := store.transient["snapshot"].image.ImageBytes
+	now = now.Add(imageAuthorizationTTL)
+	for _, callback := range callbacks {
+		callback()
+	}
+	if _, ok := store.transient["snapshot"]; ok || !bytes.Equal(second, make([]byte, len(second))) {
+		t.Fatal("snapshot timer did not remove and zero expired plaintext")
 	}
 }
 

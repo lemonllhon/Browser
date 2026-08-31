@@ -6,6 +6,7 @@ import {
   listRpaDesignerRunHistory,
   onRpaDesignerRunEvent,
   pruneRpaDesignerRunHistory,
+  startRpaDesignerSession,
 } from '../../../../../shared/backend/client'
 import type {
   ProtoRpaDesignerResumeContext,
@@ -186,7 +187,26 @@ export function useDesignerRunController({
     }
   }, [onOpenLogs, setActionBusy])
 
+  const connect = useCallback(async () => {
+    if (!profileId) {
+      toast.warning('请选择 Designer 试运行实例')
+      return false
+    }
+    setActionBusy('designer-connect')
+    try {
+      await startRpaDesignerSession({ profileId, targetUrl })
+      toast.success('Designer 目标页面已连接')
+      return true
+    } catch (error) {
+      toast.error(errorToMessage(error, '连接 Designer 目标页面失败'))
+      return false
+    } finally {
+      setActionBusy('')
+    }
+  }, [profileId, setActionBusy, targetUrl])
+
   const runWorkflow = useCallback(async (runMode: ProtoRpaDesignerInteractiveRunMode = 'workflow', startNodeId = '', options: RunDesignerOptions = {}) => {
+    if (actionBusy === 'designer-connect') return
     if (!workflowId) {
       toast.warning('请先创建或打开一个工作流')
       return
@@ -267,7 +287,7 @@ export function useDesignerRunController({
       setCancelling(false)
       setActionBusy('')
     }
-  }, [definitionJson, loadHistory, loadStorage, onSelectNode, profileId, setActionBusy, targetUrl, trial, workflowId])
+  }, [actionBusy, definitionJson, loadHistory, loadStorage, onSelectNode, profileId, setActionBusy, targetUrl, trial, workflowId])
 
   const cancel = useCallback(async () => {
     if (trial.approval) {
@@ -326,6 +346,7 @@ export function useDesignerRunController({
     reset,
     pruneHistory,
     openHistoryRun,
+    connect,
     runWorkflow,
     cancel,
     resume,

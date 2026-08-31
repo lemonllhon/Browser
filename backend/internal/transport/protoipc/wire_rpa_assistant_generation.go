@@ -36,6 +36,7 @@ type RpaAssistantGenerationStartRequest struct {
 	IncludeSelectedGraph      bool
 	IncludeScreenshot         bool
 	ScreenshotAuthorizationID string
+	ImageAuthorizationID      string
 }
 
 type RpaAssistantClarificationSubmitRequest struct {
@@ -118,6 +119,7 @@ func EncodeRpaAssistantGenerationStartRequest(message RpaAssistantGenerationStar
 	out = appendBoolField(out, 13, message.IncludeSelectedGraph)
 	out = appendBoolField(out, 14, message.IncludeScreenshot)
 	out = appendStringField(out, 15, message.ScreenshotAuthorizationID)
+	out = appendStringField(out, 16, message.ImageAuthorizationID)
 	return out
 }
 
@@ -135,7 +137,7 @@ func DecodeRpaAssistantGenerationStartRequest(payload []byte) (RpaAssistantGener
 			}
 			return err
 		}
-		if field < 1 || field > 15 {
+		if field < 1 || field > 16 {
 			return nil
 		}
 		text, err := consumeStringValue(wireType, value)
@@ -164,6 +166,8 @@ func DecodeRpaAssistantGenerationStartRequest(payload []byte) (RpaAssistantGener
 			result.BaseDefinitionHash = text
 		case 15:
 			result.ScreenshotAuthorizationID = text
+		case 16:
+			result.ImageAuthorizationID = text
 		}
 		return err
 	})

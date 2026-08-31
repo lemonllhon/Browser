@@ -19,7 +19,7 @@ export type AssistantSessionAPI = {
 
 const defaultSessionAPI: AssistantSessionAPI = { list: listRpaAssistantSessions, load: loadRpaAssistantSession, clear: clearRpaAssistantSessions, settings: getRpaAssistantProviderSettings }
 
-export function AssistantSessionList({ onOpenSettings, onOpenRun, api = defaultSessionAPI }: { onOpenSettings: () => void; onOpenRun: (runId: string) => void; api?: AssistantSessionAPI }) {
+export function AssistantSessionList({ onOpenSettings, onOpenRun, onResumeSession, currentWorkflowId = '', api = defaultSessionAPI }: { onOpenSettings: () => void; onOpenRun: (runId: string) => void; onResumeSession?: (sessionId: string) => Promise<void>; currentWorkflowId?: string; api?: AssistantSessionAPI }) {
   const [sessions, setSessions] = useState<RpaAssistantSessionSummary[]>([])
 	const [nextBefore, setNextBefore] = useState('')
   const [selected, setSelected] = useState<RpaAssistantSessionSummary | null>(null)
@@ -104,6 +104,7 @@ export function AssistantSessionList({ onOpenSettings, onOpenRun, api = defaultS
 		  {selected.redactedAssistantText ? <p className="whitespace-pre-wrap break-words text-xs text-[var(--color-text-secondary)]">{selected.redactedAssistantText}</p> : null}
           <div className="grid grid-cols-2 gap-2 text-xs text-[var(--color-text-secondary)]"><div>Provider<br /><span className="text-[var(--color-text-muted)]">{selected.provider || '-'}</span></div><div>Model<br /><span className="text-[var(--color-text-muted)]">{selected.model || '-'}</span></div><div>Protocol<br /><span className="text-[var(--color-text-muted)]">{selected.protocol || '-'}</span></div><div>Events<br /><span className="text-[var(--color-text-muted)]">{selected.eventCount}</span></div></div>
 		  {selected.usage ? <div className="text-xs text-[var(--color-text-secondary)]">Usage<br /><span className="text-[var(--color-text-muted)]">{formatUsage(selected.usage)}</span></div> : null}
+          {onResumeSession ? <Button size="sm" disabled={Boolean(currentWorkflowId && selected.workflowId !== currentWorkflowId)} onClick={async () => { try { await onResumeSession(selected.sessionId) } catch (cause) { setError(errorMessage(cause)) } }}>继续此会话</Button> : null}
           {selected.runId ? selected.runAvailable ? <Button size="sm" variant="secondary" onClick={() => onOpenRun(selected.runId)}><ExternalLink className="h-3.5 w-3.5" />打开运行</Button> : <Badge variant="warning">运行记录不可用</Badge> : null}
           <div className="divide-y divide-[var(--color-border-muted)] border-y border-[var(--color-border-muted)]">{(selected.events || []).map(event => <div key={`${event.requestId}-${event.globalSequence}`} className="py-2 text-xs"><div className="flex justify-between gap-2"><span className="font-medium text-[var(--color-text-secondary)]">{event.eventType}</span><span className="text-[var(--color-text-muted)]">{event.stage}</span></div><div className="mt-1 text-[11px] text-[var(--color-text-muted)]">{new Date(event.createdAt).toLocaleString()}</div></div>)}</div>
         </div>

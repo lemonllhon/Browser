@@ -36,6 +36,15 @@ func TestProviderSettings(t *testing.T) {
 	}
 }
 
+func TestProviderSettingsAcceptsAlwaysScreenshotPolicy(t *testing.T) {
+	input := configuredMetadata(provider.ProtocolResponses, "model-a")
+	input.ScreenshotPolicy = ScreenshotPolicyAlways
+	normalized, _, err := normalizeMetadata(input)
+	if err != nil || normalized.ScreenshotPolicy != ScreenshotPolicyAlways {
+		t.Fatalf("always policy normalization = %#v, %v", normalized.ScreenshotPolicy, err)
+	}
+}
+
 func TestProviderSettingsConcurrentSaves(t *testing.T) {
 	ctx := context.Background()
 	privateStore, err := store.Open(t.TempDir())

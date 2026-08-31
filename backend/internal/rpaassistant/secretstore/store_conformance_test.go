@@ -149,6 +149,18 @@ func TestReplacement(t *testing.T) {
 	}
 }
 
+func TestAttachmentKeyReferenceIsAccepted(t *testing.T) {
+	store := NewMemoryOnlyStore()
+	if _, err := store.Set(AttachmentKeyReference, []byte("01234567890123456789012345678901")); err != nil {
+		t.Fatal(err)
+	}
+	secret, state, err := store.Get(AttachmentKeyReference)
+	if err != nil || state != StateMemoryOnly || len(secret) != 32 {
+		t.Fatalf("attachment key state = %q, len = %d, err = %v", state, len(secret), err)
+	}
+	zero(secret)
+}
+
 func testReference(suffix string) Reference {
 	return Reference(DefaultProviderAccountPrefix + suffix)
 }

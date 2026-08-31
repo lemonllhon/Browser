@@ -18,8 +18,9 @@ const (
 type ScreenshotPolicy string
 
 const (
-	ScreenshotPolicyAsk   ScreenshotPolicy = "ask"
-	ScreenshotPolicyNever ScreenshotPolicy = "never"
+	ScreenshotPolicyAsk    ScreenshotPolicy = "ask"
+	ScreenshotPolicyAlways ScreenshotPolicy = "always"
+	ScreenshotPolicyNever  ScreenshotPolicy = "never"
 )
 
 type MetadataInput struct {
@@ -60,7 +61,7 @@ type InferenceRequest struct {
 	StructuredMode  provider.StructuredMode        `json:"structuredMode"`
 	Instructions    string                         `json:"instructions,omitempty"`
 	Messages        []provider.Message             `json:"messages"`
-	Image           *provider.ImageAttachment      `json:"-"`
+	Images          []provider.ImageAttachment     `json:"-"`
 	JSONSchema      *provider.JSONSchemaDefinition `json:"jsonSchema,omitempty"`
 	Tool            *provider.FunctionTool         `json:"tool,omitempty"`
 	MaxOutputTokens int                            `json:"maxOutputTokens"`

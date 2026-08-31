@@ -203,7 +203,7 @@ func (s MockInferenceService) Invoke(ctx context.Context, request providersettin
 	return s.Provider.Invoke(ctx, provider.Request{
 		OperationID: request.OperationID, Protocol: provider.ProtocolResponses, Model: "fixture-v1",
 		StructuredMode: request.StructuredMode, Instructions: request.Instructions, Messages: request.Messages,
-		Image: request.Image, JSONSchema: request.JSONSchema, Tool: request.Tool, MaxOutputTokens: request.MaxOutputTokens,
+		Images: request.Images, JSONSchema: request.JSONSchema, Tool: request.Tool, MaxOutputTokens: request.MaxOutputTokens,
 	}, emit)
 }
 

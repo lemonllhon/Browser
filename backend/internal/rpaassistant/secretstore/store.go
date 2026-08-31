@@ -9,6 +9,7 @@ import (
 const (
 	ServiceName                  = "trace-browser/rpa-ai"
 	DefaultProviderAccountPrefix = "default-provider/v1/"
+	AttachmentKeyReference       = Reference("attachment-store/v1")
 )
 
 type State string
@@ -102,6 +103,9 @@ func NewDefaultProviderAccountReference() (Reference, error) {
 
 func validReference(reference Reference) bool {
 	value := string(reference)
+	if reference == AttachmentKeyReference {
+		return true
+	}
 	if len(value) != len(DefaultProviderAccountPrefix)+32 || value[:len(DefaultProviderAccountPrefix)] != DefaultProviderAccountPrefix {
 		return false
 	}

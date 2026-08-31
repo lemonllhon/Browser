@@ -154,6 +154,43 @@ func TestRpaDesignerPreflightPinsLiveTargetAndRejectsPostStartSwap(t *testing.T)
 	}
 }
 
+func TestRpaDesignerPreflightRequiresConnectedTarget(t *testing.T) {
+	app, _, workflowID := newRpaAuthorizationTestApp(t, notificationWorkflowJSON())
+	effects := newRpaAuthorizationEffects()
+	hooks := effects.hooks()
+	hooks.resolveSession = func(string) (rpaDesignerTargetSession, error) {
+		return rpaDesignerTargetSession{}, errors.New("profile is stopped")
+	}
+	app.rpaDesignerRunEffects = hooks
+
+	_, err := app.RpaDesignerRunPreflight(context.Background(), rpaAuthorizationRunInput(workflowID, "target-unavailable-run"))
+	var authErr *authorization.Error
+	if !errors.As(err, &authErr) || authErr.Code != authorization.CodeInvalidRunRequest || authErr.Message != "请先在 Designer 点击“连接页面”启动实例并打开目标页面，然后重试" {
+		t.Fatalf("disconnected target error = %#v", err)
+	}
+
+	resume := rpaAuthorizationRunInput(workflowID, "resume-target-unavailable-run")
+	resume.RunMode = "from-node"
+	resume.StartNodeID = "notify"
+	resume.ResumeContextJSON = `{"currentNodeId":"notify","variables":{},"lastOutput":{},"lastOk":true,"stepIndex":1}`
+	_, err = app.RpaDesignerRunPreflight(context.Background(), resume)
+	if !errors.As(err, &authErr) || authErr.Code != authorization.CodeBindingStale || authErr.Message != "暂停运行绑定的页面已不可用，请执行完整重跑" {
+		t.Fatalf("disconnected resume target error = %#v", err)
+	}
+
+	repair := rpaAuthorizationRunInput(workflowID, "repair-target-unavailable-run")
+	repair.RunMode = "from-node"
+	repair.StartNodeID = "notify"
+	repair.RepairCheckpointID = "checkpoint"
+	repair.RepairCheckpointDigest = "checkpoint-digest"
+	repair.RepairStateDigest = "state-digest"
+	_, err = app.RpaDesignerRunPreflight(context.Background(), repair)
+	if !errors.As(err, &authErr) || authErr.Code != authorization.CodeRepairCheckpointStale || authErr.Message != "修复断点绑定的页面已不可用，请执行完整重跑" {
+		t.Fatalf("disconnected repair target error = %#v", err)
+	}
+	effects.assertNoSideEffects(t, "disconnected target")
+}
+
 func TestRpaDesignerRiskUsesFrozenSnapshot(t *testing.T) {
 	definition, err := parseRpaDesignerWorkflowDefinition(`{"schemaVersion":1,"nodes":[{"id":"delay","type":"delay","config":{"time":1}}],"edges":[],"variables":{},"settings":{}}`)
 	if err != nil {

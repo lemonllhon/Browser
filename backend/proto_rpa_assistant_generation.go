@@ -28,6 +28,12 @@ func registerProtoRpaAssistantGenerationHandlers(app *App, dispatcher *protoipc.
 	dispatcher.Register(protoipc.MethodRpaAssistantSessionClose, app.handleProtoRpaAssistantSessionClose)
 	dispatcher.Register(protoipc.MethodRpaAssistantScreenshotAuthorizationIssue, app.handleProtoRpaAssistantScreenshotAuthorizationIssue)
 	dispatcher.Register(protoipc.MethodRpaAssistantScreenshotAuthorizationRevoke, app.handleProtoRpaAssistantScreenshotAuthorizationRevoke)
+	dispatcher.Register(protoipc.MethodRpaAssistantAttachmentUpload, app.handleProtoRpaAssistantAttachmentUpload)
+	dispatcher.Register(protoipc.MethodRpaAssistantAttachmentList, app.handleProtoRpaAssistantAttachmentList)
+	dispatcher.Register(protoipc.MethodRpaAssistantConversationAppend, app.handleProtoRpaAssistantConversationAppend)
+	dispatcher.Register(protoipc.MethodRpaAssistantConversationList, app.handleProtoRpaAssistantConversationList)
+	dispatcher.Register(protoipc.MethodRpaAssistantImageAuthorizationIssue, app.handleProtoRpaAssistantImageAuthorizationIssue)
+	dispatcher.Register(protoipc.MethodRpaAssistantImageAuthorizationRevoke, app.handleProtoRpaAssistantImageAuthorizationRevoke)
 }
 
 func (a *App) handleProtoRpaAssistantGenerationStart(_ context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
@@ -57,6 +63,7 @@ func (a *App) handleProtoRpaAssistantGenerationStart(_ context.Context, request 
 			IncludePage: input.IncludePage, IncludeSelectedGraph: input.IncludeSelectedGraph, IncludeScreenshot: input.IncludeScreenshot,
 		},
 		ScreenshotAuthorizationID: input.ScreenshotAuthorizationID,
+		ImageAuthorizationID:      input.ImageAuthorizationID,
 	})
 	if err != nil {
 		return nil, protoRpaAssistantError(err)

@@ -80,6 +80,20 @@ func sanitizeRpaAssistantError(err error) *rpaAssistantError {
 		return newRpaAssistantError("assistant_session_limit", "Assistant session storage limit was reached.", false, err)
 	case errors.Is(err, store.ErrSessionPrivacyBoundary):
 		return newRpaAssistantError("assistant_session_privacy_rejected", "Assistant audit data crossed the private storage allowlist.", false, err)
+	case errors.Is(err, store.ErrSessionWorkflowMismatch):
+		return newRpaAssistantError("assistant_session_workflow_mismatch", "The Assistant conversation belongs to another workflow.", false, err)
+	case errors.Is(err, store.ErrAttachmentExpired):
+		return newRpaAssistantError("attachment_expired", "The selected Assistant image has expired.", false, err)
+	case errors.Is(err, store.ErrAttachmentNotFound):
+		return newRpaAssistantError("attachment_not_found", "The selected Assistant image is unavailable.", false, err)
+	case errors.Is(err, store.ErrAttachmentLimit):
+		return newRpaAssistantError("attachment_limit_exceeded", "Assistant image storage or request limits were exceeded.", false, err)
+	case errors.Is(err, store.ErrAttachmentInvalid):
+		return newRpaAssistantError("attachment_invalid", "The Assistant image is invalid or unsupported.", false, err)
+	case errors.Is(err, rpaassistant.ErrAttachmentKeyUnavailable):
+		return newRpaAssistantError("attachment_key_unavailable", "The Assistant image encryption key is unavailable.", true, err)
+	case errors.Is(err, rpaassistant.ErrAttachmentTampered):
+		return newRpaAssistantError("attachment_authentication_failed", "The Assistant image or conversation could not be authenticated.", false, err)
 	case errors.Is(err, providersettings.ErrProviderUnconfigured):
 		return newRpaAssistantError("provider_unconfigured", "Provider settings are incomplete.", false, err)
 	case errors.Is(err, providersettings.ErrCredentialUnavailable):

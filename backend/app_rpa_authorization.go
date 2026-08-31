@@ -125,7 +125,19 @@ func (a *App) prepareRpaDesignerAuthorization(ctx context.Context, input RpaDesi
 	if origin == authorization.RunOriginInteractive {
 		pinnedSession, err = a.resolveRpaDesignerRunSession(profileID)
 		if err != nil {
-			return rpaPreparedAuthorization{}, fmt.Errorf("resolve live RPA target: %w", err)
+			if repairCheckpointID != "" {
+				return rpaPreparedAuthorization{}, &authorization.Error{
+					Code: authorization.CodeRepairCheckpointStale, Message: "修复断点绑定的页面已不可用，请执行完整重跑", Cause: err,
+				}
+			}
+			if resume != nil {
+				return rpaPreparedAuthorization{}, &authorization.Error{
+					Code: authorization.CodeBindingStale, Message: "暂停运行绑定的页面已不可用，请执行完整重跑", Cause: err,
+				}
+			}
+			return rpaPreparedAuthorization{}, &authorization.Error{
+				Code: authorization.CodeInvalidRunRequest, Message: "请先在 Designer 点击“连接页面”启动实例并打开目标页面，然后重试", Retriable: true, Cause: err,
+			}
 		}
 		targetID = strings.TrimSpace(pinnedSession.Target.Id)
 		targetURL = strings.TrimSpace(pinnedSession.Target.Url)

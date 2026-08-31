@@ -33,7 +33,7 @@ func (s *Service) Invoke(ctx context.Context, req InferenceRequest, emit func(pr
 		return provider.Result{}, err
 	}
 	defer lease.release()
-	if req.Image != nil && settings.ScreenshotPolicy != string(ScreenshotPolicyAsk) {
+	if len(req.Images) > 0 && settings.ScreenshotPolicy == string(ScreenshotPolicyNever) {
 		return provider.Result{}, ErrScreenshotDisabled
 	}
 
@@ -41,6 +41,8 @@ func (s *Service) Invoke(ctx context.Context, req InferenceRequest, emit func(pr
 	if err != nil {
 		return provider.Result{}, err
 	}
+	images := cloneImages(req.Images)
+	defer zeroImages(images)
 	return s.provider.Invoke(ctx, provider.Request{
 		OperationID:     req.OperationID,
 		Endpoint:        endpoint,
@@ -49,13 +51,28 @@ func (s *Service) Invoke(ctx context.Context, req InferenceRequest, emit func(pr
 		StructuredMode:  req.StructuredMode,
 		Instructions:    req.Instructions,
 		Messages:        req.Messages,
-		Image:           req.Image,
+		Images:          images,
 		JSONSchema:      req.JSONSchema,
 		Tool:            req.Tool,
 		MaxOutputTokens: req.MaxOutputTokens,
 		Timeout:         req.Timeout,
 		APIKey:          lease.key,
 	}, emit)
+}
+
+func cloneImages(images []provider.ImageAttachment) []provider.ImageAttachment {
+	cloned := make([]provider.ImageAttachment, len(images))
+	for index, image := range images {
+		cloned[index] = provider.ImageAttachment{MIME: image.MIME, Bytes: append([]byte(nil), image.Bytes...)}
+	}
+	return cloned
+}
+
+func zeroImages(images []provider.ImageAttachment) {
+	for index := range images {
+		zeroBytes(images[index].Bytes)
+		images[index].Bytes = nil
+	}
 }
 
 func (s *Service) TestCapability(ctx context.Context, req InferenceCapabilityRequest, emit func(provider.Event) error) (provider.CapabilityResult, error) {

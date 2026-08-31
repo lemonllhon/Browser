@@ -36,6 +36,7 @@ type RpaAssistantRepairStartRequest struct {
 	BaseDefinitionJSON        string
 	IncludeScreenshot         bool
 	ScreenshotAuthorizationID string
+	ImageAuthorizationID      string
 }
 
 type RpaAssistantRepairCancelRequest struct {
@@ -130,6 +131,7 @@ func EncodeRpaAssistantRepairStartRequest(message RpaAssistantRepairStartRequest
 	out = appendStringField(out, 5, message.BaseDefinitionJSON)
 	out = appendBoolField(out, 6, message.IncludeScreenshot)
 	out = appendStringField(out, 7, message.ScreenshotAuthorizationID)
+	out = appendStringField(out, 8, message.ImageAuthorizationID)
 	return out
 }
 
@@ -141,7 +143,7 @@ func DecodeRpaAssistantRepairStartRequest(payload []byte) (RpaAssistantRepairSta
 			result.IncludeScreenshot = flag
 			return err
 		}
-		if field < 1 || field > 7 {
+		if field < 1 || field > 8 {
 			return nil
 		}
 		text, err := consumeStringValue(wireType, value)
@@ -158,6 +160,8 @@ func DecodeRpaAssistantRepairStartRequest(payload []byte) (RpaAssistantRepairSta
 			result.BaseDefinitionJSON = text
 		case 7:
 			result.ScreenshotAuthorizationID = text
+		case 8:
+			result.ImageAuthorizationID = text
 		}
 		return err
 	})

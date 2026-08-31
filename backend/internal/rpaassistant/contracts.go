@@ -21,29 +21,31 @@ const (
 type ErrorCode string
 
 const (
-	CodeInvalidRequest         ErrorCode = "assistant_invalid_request"
-	CodeSessionConflict        ErrorCode = "assistant_session_conflict"
-	CodeSessionNotFound        ErrorCode = "assistant_session_not_found"
-	CodeRequestStale           ErrorCode = "assistant_request_stale"
-	CodeWorkflowStale          ErrorCode = "workflow_stale"
-	CodeContextStale           ErrorCode = "context_stale"
-	CodeClarificationStale     ErrorCode = "clarification_stale"
-	CodeClarificationExhausted ErrorCode = "clarification_exhausted"
-	CodeTaskIncomplete         ErrorCode = "task_incomplete"
-	CodeRetrievalBudget        ErrorCode = "retrieval_budget_exceeded"
-	CodeRetrievalUnsupported   ErrorCode = "retrieval_unsupported"
-	CodeModelStructure         ErrorCode = "model_structure_invalid"
-	CodePatchValidation        ErrorCode = "patch_validation_failed"
-	CodePolicyProhibited       ErrorCode = "policy_prohibited"
-	CodeAdmissionNotFound      ErrorCode = "admission_not_found"
-	CodeAdmissionExpired       ErrorCode = "admission_expired"
-	CodeAdmissionRevoked       ErrorCode = "admission_revoked"
-	CodeAdmissionConsumed      ErrorCode = "admission_consumed"
-	CodeAdmissionRejected      ErrorCode = "admission_rejected"
-	CodeAdmissionConflict      ErrorCode = "admission_conflict"
-	CodeScreenshotUnauthorized ErrorCode = "screenshot_unauthorized"
-	CodeScreenshotConsumed     ErrorCode = "screenshot_authorization_consumed"
-	CodeCancelled              ErrorCode = "cancelled"
+	CodeInvalidRequest          ErrorCode = "assistant_invalid_request"
+	CodeSessionConflict         ErrorCode = "assistant_session_conflict"
+	CodeSessionNotFound         ErrorCode = "assistant_session_not_found"
+	CodeRequestStale            ErrorCode = "assistant_request_stale"
+	CodeWorkflowStale           ErrorCode = "workflow_stale"
+	CodeContextStale            ErrorCode = "context_stale"
+	CodeClarificationStale      ErrorCode = "clarification_stale"
+	CodeClarificationExhausted  ErrorCode = "clarification_exhausted"
+	CodeTaskIncomplete          ErrorCode = "task_incomplete"
+	CodeRetrievalBudget         ErrorCode = "retrieval_budget_exceeded"
+	CodeRetrievalUnsupported    ErrorCode = "retrieval_unsupported"
+	CodeModelStructure          ErrorCode = "model_structure_invalid"
+	CodePatchValidation         ErrorCode = "patch_validation_failed"
+	CodePolicyProhibited        ErrorCode = "policy_prohibited"
+	CodeAdmissionNotFound       ErrorCode = "admission_not_found"
+	CodeAdmissionExpired        ErrorCode = "admission_expired"
+	CodeAdmissionRevoked        ErrorCode = "admission_revoked"
+	CodeAdmissionConsumed       ErrorCode = "admission_consumed"
+	CodeAdmissionRejected       ErrorCode = "admission_rejected"
+	CodeAdmissionConflict       ErrorCode = "admission_conflict"
+	CodeScreenshotUnauthorized  ErrorCode = "screenshot_unauthorized"
+	CodeScreenshotConsumed      ErrorCode = "screenshot_authorization_consumed"
+	CodeAttachmentExpired       ErrorCode = "attachment_expired"
+	CodeSessionWorkflowMismatch ErrorCode = "assistant_session_workflow_mismatch"
+	CodeCancelled               ErrorCode = "cancelled"
 )
 
 type Error struct {
@@ -139,6 +141,7 @@ type GenerationRequest struct {
 	BaseDefinitionHash        string                       `json:"baseDefinitionHash"`
 	ContextPolicy             ContextPolicy                `json:"contextPolicy"`
 	ScreenshotAuthorizationID string                       `json:"screenshotAuthorizationId,omitempty"`
+	ImageAuthorizationID      string                       `json:"imageAuthorizationId,omitempty"`
 }
 
 type CapabilityQuery struct {
