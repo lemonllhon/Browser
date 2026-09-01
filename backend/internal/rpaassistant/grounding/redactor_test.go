@@ -57,6 +57,9 @@ func TestContextLimit(t *testing.T) {
 }
 
 func TestContextPolicyURLAndPattern(t *testing.T) {
+	if canonical, err := canonicalPageURL("about:blank"); err != nil || canonical != "about:blank" {
+		t.Fatalf("about:blank canonical URL = %q, %v", canonical, err)
+	}
 	canonical, err := canonicalPageURL("https://example.test/account/123?token=secret#fragment")
 	if err != nil {
 		t.Fatal(err)

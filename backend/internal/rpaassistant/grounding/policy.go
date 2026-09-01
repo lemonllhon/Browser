@@ -164,7 +164,11 @@ func selectorContainsSensitiveLiteral(selector string, terms []string) bool {
 }
 
 func canonicalPageURL(raw string) (string, error) {
-	parsed, err := url.Parse(strings.TrimSpace(raw))
+	raw = strings.TrimSpace(raw)
+	if strings.EqualFold(raw, "about:blank") {
+		return "about:blank", nil
+	}
+	parsed, err := url.Parse(raw)
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
 		return "", newError(CodeNavigationChanged, "page URL is invalid", true, err)
 	}
@@ -190,6 +194,11 @@ func canonicalPageURL(raw string) (string, error) {
 		}
 	}
 	return parsed.String(), nil
+}
+
+func PageURLGroundable(raw string) bool {
+	_, err := canonicalPageURL(raw)
+	return err == nil
 }
 
 func canonicalURLForComparison(raw string) string {

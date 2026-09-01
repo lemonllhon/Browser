@@ -205,8 +205,6 @@ export function useRpaAssistant({
 
   const captureContext = useCallback(async (epoch: number, expectedWorkflowId: string, expectedProfileId: string, expectedTargetId: string) => {
     if (!expectedProfileId) throw new Error('Select a running browser profile first.')
-    const cached = stateRef.current.context
-    if (cached && cached.profileId === expectedProfileId && (!expectedTargetId || cached.targetId === expectedTargetId)) return cached
     const context = await transport.captureContext(expectedProfileId, expectedTargetId)
     if (!scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)) throw staleOperationError()
     if (context.profileId !== expectedProfileId || (expectedTargetId && context.targetId !== expectedTargetId)) throw staleOperationError()
@@ -313,7 +311,7 @@ export function useRpaAssistant({
 		  if (!scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)) throw error
 		}
 	  }
-	  if (!scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId) || (context && stateRef.current.context && stateRef.current.context.snapshotId !== context.snapshotId)) throw staleOperationError()
+	  if (!scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)) throw staleOperationError()
       const currentDefinitionHash = await workflowDefinitionHash(definitionRef.current)
       if (!scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)) throw staleOperationError()
       if (baseDefinitionHash !== currentDefinitionHash) throw new Error('Workflow changed while page context was captured.')
@@ -351,9 +349,9 @@ export function useRpaAssistant({
 		selectedNodeIds: current.mode === 'modify' ? selectedNodeIds : [],
         baseDefinition: before,
         baseDefinitionHash,
-        contextPolicy: {
+		contextPolicy: {
 		  includePage: Boolean(context),
-		  includeSelectedGraph: current.mode === 'modify' || current.mode === 'chat',
+		  includeSelectedGraph: true,
           includeScreenshot,
         },
         imageAuthorizationId: authorizationId,

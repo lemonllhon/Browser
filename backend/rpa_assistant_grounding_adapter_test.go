@@ -97,7 +97,7 @@ func TestRpaAssistantGroundingRootTargetIsExact(t *testing.T) {
 	}
 }
 
-func TestRpaAssistantGroundingRootTargetRefreshesCachedMetadata(t *testing.T) {
+func TestRpaAssistantGroundingRootTargetAllowsAboutBlank(t *testing.T) {
 	current := windowSyncTarget{Id: "page-1", Type: "page", Url: "about:blank", WebSocketURL: "ws://old"}
 	targets := []windowSyncTarget{
 		{Id: "page-1", Type: "page", Url: "about:blank", WebSocketURL: "ws://old"},
@@ -107,8 +107,8 @@ func TestRpaAssistantGroundingRootTargetRefreshesCachedMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if target.Id != "page-2" {
-		t.Fatalf("non-web target was selected: %#v", target)
+	if target.Id != "page-1" {
+		t.Fatalf("about:blank target was not selected: %#v", target)
 	}
 }
 

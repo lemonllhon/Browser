@@ -300,6 +300,23 @@ func TestGenerationContextPolicyAndFreshness(t *testing.T) {
 	}
 }
 
+func TestProviderGraphProjectionIncludesWholeGraphAndSelection(t *testing.T) {
+	definition := sharedrpa.WorkflowDefinition{
+		SchemaVersion: 1,
+		Nodes: []sharedrpa.WorkflowNode{
+			{ID: "first", Type: "trigger", Config: map[string]any{}},
+			{ID: "second", Type: "new-tab", Config: map[string]any{"url": "https://www.baidu.com/"}},
+		},
+		Edges: []sharedrpa.WorkflowEdge{{ID: "edge", Source: "first", Target: "second"}},
+	}
+	projection := providerGraphProjection(definition, []string{"second"})
+	nodes := projection["nodes"].([]map[string]any)
+	edges := projection["edges"].([]map[string]any)
+	if len(nodes) != 2 || len(edges) != 1 || nodes[0]["selected"] != false || nodes[1]["selected"] != true {
+		t.Fatalf("current graph projection = %#v", projection)
+	}
+}
+
 func TestGenerationIncludesBoundedPriorConversation(t *testing.T) {
 	harness := newOrchestratorHarness(t, taskResult(), patchResult(""))
 	private, err := store.Open(t.TempDir())

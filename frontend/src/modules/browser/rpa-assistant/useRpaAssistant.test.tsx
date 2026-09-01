@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { WorkflowDefinition } from '../components/rpa-designer/model/types'
-import type { RpaAssistantCommitResult, RpaAssistantGenerationEvent, RpaAssistantPatchAdmission } from '../../../shared/backend/client'
+import type { RpaAssistantCommitResult, RpaAssistantGenerationEvent, RpaAssistantPageContextSummary, RpaAssistantPatchAdmission } from '../../../shared/backend/client'
 import { useRpaAssistant, type RpaAssistantTransport } from './useRpaAssistant'
 import type { RpaAssistantAttachmentAPI } from './useRpaAssistantAttachments'
 
@@ -108,6 +108,27 @@ describe('useRpaAssistant', () => {
     await act(async () => { await harness.result.current.start() })
     harness.transport.emit({ type: 'generation', stage: 'requesting_patch', sequence: 1 })
     await waitFor(() => expect(harness.result.current.state.status).toBe('generation'))
+  })
+
+  it('captures a fresh page snapshot for every workflow generation request', async () => {
+    let capture = 0
+    const captureContext = vi.fn(async (profileId: string): Promise<RpaAssistantPageContextSummary> => ({
+      snapshotId: `snapshot-${++capture}`, profileId, targetId: 'target', url: 'https://example.test/', title: 'Page',
+      capturedAt: '2026-08-31T00:00:00Z', domSignature: `dom-${capture}`, elementCount: 3, classification: 'public',
+      redactedCount: 0, truncatedCount: 0, serializedBytes: 512, unresolvedCapabilities: [], screenshot: null,
+    }))
+    const harness = renderAssistant({ captureContext })
+    await waitFor(() => expect(harness.result.current.state.configured).toBe(true))
+    act(() => harness.result.current.setMode('create'))
+    await waitFor(() => expect(harness.result.current.state.mode).toBe('create'))
+    act(() => { harness.result.current.open(); harness.result.current.setPrompt('Create nodes') })
+    await act(async () => { await harness.result.current.start() })
+    expect(vi.mocked(harness.transport.start).mock.calls[0][0]).toMatchObject({ snapshotId: 'snapshot-2', contextPolicy: { includeSelectedGraph: true } })
+    harness.transport.emit({ type: 'failed', stage: 'failed', terminal: true, payload: { code: 'model_structure_invalid' } })
+    await waitFor(() => expect(harness.result.current.state.status).toBe('failure'))
+    act(() => harness.result.current.setPrompt('Try again'))
+    await act(async () => { await harness.result.current.start() })
+    expect(vi.mocked(harness.transport.start).mock.calls[1][0].snapshotId).toBe('snapshot-3')
   })
 
   it('issues one request-scoped image authorization at Generate time and revokes it', async () => {

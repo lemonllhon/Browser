@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -168,9 +167,7 @@ func groundingRootTarget(current windowSyncTarget, targets []windowSyncTarget, r
 }
 
 func groundingPageTargetEligible(target windowSyncTarget) bool {
-	parsed, err := url.Parse(strings.TrimSpace(target.Url))
-	return err == nil && strings.EqualFold(strings.TrimSpace(target.Type), "page") && parsed.Host != "" &&
-		(strings.EqualFold(parsed.Scheme, "http") || strings.EqualFold(parsed.Scheme, "https"))
+	return strings.EqualFold(strings.TrimSpace(target.Type), "page") && grounding.PageURLGroundable(target.Url)
 }
 
 func groundingTargetsForRoot(debugPort int, root windowSyncTarget, targets []windowSyncTarget) []windowSyncTarget {
