@@ -196,13 +196,14 @@ func RetrieveCapabilities(catalog Catalog, query CapabilityQuery) (RetrievalResu
 
 func capabilityScore(node sharedrpa.CatalogNode, terms []string) (int, []string) {
 	haystack := normalizedText(strings.Join(append([]string{node.Type, node.Label, node.Group, node.Description, node.AutomaCategory}, node.Aliases...), " "))
+	aliases := normalizedTerms(append([]string{node.Type, node.Label}, node.Aliases...))
 	score := 0
 	reasons := []string{}
 	for _, term := range terms {
 		if term == normalizedText(node.Type) {
 			score += 120
 			reasons = append(reasons, "exact type")
-		} else if strings.Contains(haystack, term) {
+		} else if strings.Contains(haystack, term) || containsTerm(term, aliases) {
 			score += 35
 			reasons = append(reasons, "task term "+term)
 		}
@@ -253,6 +254,15 @@ func intentCapabilityTypes(terms []string) []string {
 		}
 	}
 	return uniqueStrings(result)
+}
+
+func containsTerm(value string, terms []string) bool {
+	for _, term := range terms {
+		if strings.Contains(value, term) {
+			return true
+		}
+	}
+	return false
 }
 
 func normalizedTerms(values []string) []string {

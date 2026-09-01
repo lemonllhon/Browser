@@ -142,6 +142,43 @@ func TestValidatePatchGrandfathersUnchangedLegacyFindings(t *testing.T) {
 	}
 }
 
+func TestValidatePatchPlacementFollowsCanvasSelection(t *testing.T) {
+	base := patchBaseDefinition()
+	baseHash, _ := sharedrpa.DefinitionHash(base)
+	detached := validPatch(baseHash, []sharedrpa.PatchOperation{
+		sharedrpa.AddNodeOperation{OperationBase: opBase("first", "addNode"), ClientRef: "first", NodeType: "delay", Label: "First", Config: map[string]any{"time": 1}, X: 600, Y: 300},
+		sharedrpa.AddNodeOperation{OperationBase: opBase("second", "addNode"), ClientRef: "second", NodeType: "delay", Label: "Second", Config: map[string]any{"time": 1}, X: 900, Y: 300},
+		sharedrpa.AddEdgeOperation{OperationBase: opBase("chain", "addEdge"), ClientRef: "chain", SourceRef: "first", TargetRef: "second", EdgeType: "normal"},
+	})
+	evaluation, err := ValidatePatch(ValidationContext{PatchPlacement: "detached"}, base, detached)
+	if err != nil || !evaluation.Report.ApplyEnabled {
+		t.Fatalf("detached segment rejected: %+v %v", evaluation.Report.Findings, err)
+	}
+
+	anchored := validPatch(baseHash, []sharedrpa.PatchOperation{
+		sharedrpa.AddNodeOperation{OperationBase: opBase("new", "addNode"), ClientRef: "new", NodeType: "delay", Label: "New", Config: map[string]any{"time": 1}, X: 600, Y: 100},
+		sharedrpa.AddEdgeOperation{OperationBase: opBase("attach", "addEdge"), ClientRef: "attach", SourceRef: "delay", TargetRef: "new", EdgeType: "normal"},
+	})
+	evaluation, err = ValidatePatch(ValidationContext{PatchPlacement: "after-selected", SelectedAnchorNodeIDs: []string{"delay"}}, base, anchored)
+	if err != nil || !evaluation.Report.ApplyEnabled {
+		t.Fatalf("selected anchor rejected: %+v %v", evaluation.Report.Findings, err)
+	}
+
+	blocked, err := ValidatePatch(ValidationContext{PatchPlacement: "detached"}, base, anchored)
+	if err != nil || !hasFindingCode(blocked.Report, "detached_segment_connected") {
+		t.Fatalf("detached segment attached to existing graph: %+v %v", blocked.Report.Findings, err)
+	}
+
+	split := validPatch(baseHash, []sharedrpa.PatchOperation{
+		sharedrpa.AddNodeOperation{OperationBase: opBase("left", "addNode"), ClientRef: "left", NodeType: "delay", Label: "Left", Config: map[string]any{"time": 1}, X: 600, Y: 300},
+		sharedrpa.AddNodeOperation{OperationBase: opBase("right", "addNode"), ClientRef: "right", NodeType: "delay", Label: "Right", Config: map[string]any{"time": 1}, X: 900, Y: 300},
+	})
+	blocked, err = ValidatePatch(ValidationContext{PatchPlacement: "detached"}, base, split)
+	if err != nil || !hasFindingCode(blocked.Report, "invalid_detached_segment") {
+		t.Fatalf("multiple detached segments accepted: %+v %v", blocked.Report.Findings, err)
+	}
+}
+
 func TestValidatePatchRejectsPickerOwnedMetadata(t *testing.T) {
 	base := patchBaseDefinition()
 	baseHash, _ := sharedrpa.DefinitionHash(base)

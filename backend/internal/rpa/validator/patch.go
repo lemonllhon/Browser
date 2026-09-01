@@ -53,6 +53,7 @@ func ValidatePatch(ctx ValidationContext, base sharedrpa.WorkflowDefinition, pat
 	if err != nil {
 		return sharedrpa.PatchEvaluation{}, err
 	}
+	findings = append(findings, validatePatchPlacement(baseClone, patch, ctx.PatchPlacement, ctx.SelectedAnchorNodeIDs)...)
 	findings = append(admissionFindings, findings...)
 	for ref, id := range nodeRefs {
 		evaluation.IDMap[ref] = id
@@ -106,7 +107,11 @@ func ValidatePatch(ctx ValidationContext, base sharedrpa.WorkflowDefinition, pat
 	if err != nil {
 		return sharedrpa.PatchEvaluation{}, err
 	}
-	findings = append(findings, findingsBeyondBaseline(baseReport.Findings, definitionReport.Findings)...)
+	definitionFindings := findingsBeyondBaseline(baseReport.Findings, definitionReport.Findings)
+	if ctx.PatchPlacement == "detached" {
+		definitionFindings = omitDetachedReachabilityFindings(definitionFindings, nodeRefs)
+	}
+	findings = append(findings, definitionFindings...)
 	if len(candidate.Nodes) > resultNodeLimit {
 		findings = append(findings, finding("result_node_limit", "error", fmt.Sprintf("patched workflow has %d nodes; limit is %d", len(candidate.Nodes), resultNodeLimit)))
 	}

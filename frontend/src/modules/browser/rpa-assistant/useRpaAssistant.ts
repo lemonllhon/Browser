@@ -345,7 +345,7 @@ export function useRpaAssistant({
 		snapshotId: context?.snapshotId,
         prompt: current.prompt.trim(),
         mode: current.mode,
-		selectedNodeIds: current.mode === 'modify' ? selectedNodeIds : [],
+		selectedNodeIds,
         baseDefinition: before,
         baseDefinitionHash,
 		contextPolicy: {

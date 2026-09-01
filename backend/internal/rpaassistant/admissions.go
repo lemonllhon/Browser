@@ -532,6 +532,8 @@ func cloneAdmission(input PatchAdmission) (PatchAdmission, error) {
 	output.SnapshotURL = input.SnapshotURL
 	output.ProfileID = input.ProfileID
 	output.TargetID = input.TargetID
+	output.PatchPlacement = input.PatchPlacement
+	output.SelectedNodeIDs = append([]string(nil), input.SelectedNodeIDs...)
 	return output, nil
 }
 

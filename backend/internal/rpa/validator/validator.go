@@ -18,6 +18,8 @@ type ValidationContext struct {
 	AllowedIneligibleNodeIDs           map[string]bool
 	AllowedReservedVariableDefinitions map[string]bool
 	AssignmentResolver                 AssignmentResolver
+	PatchPlacement                     string
+	SelectedAnchorNodeIDs              []string
 }
 
 type AssignmentResolution struct {

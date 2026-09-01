@@ -20,6 +20,7 @@ describe('useRpaAssistant', () => {
 		expect(harness.transport.start).toHaveBeenCalledWith(expect.objectContaining({ mode: 'chat' }))
 		const request = vi.mocked(harness.transport.start).mock.calls[0][0]
 		expect(request.contextPolicy).toMatchObject({ includePage: false, includeSelectedGraph: true })
+		expect(request.selectedNodeIds).toEqual(['trigger'])
 		expect(harness.transport.captureContext).not.toHaveBeenCalled()
 		harness.transport.emit({ type: 'completed', stage: 'chat_response', terminal: true, payload: { result: 'chat_response', text: 'This workflow starts here.' } })
 		await waitFor(() => expect(harness.result.current.state.status).toBe('idle'))
@@ -56,7 +57,7 @@ describe('useRpaAssistant', () => {
 		await act(async () => { await harness.result.current.start() })
 		expect(captureContext).toHaveBeenCalled()
 		expect(harness.transport.start).toHaveBeenCalledWith(expect.objectContaining({
-			mode: 'create', contextPolicy: expect.objectContaining({ includePage: false, includeSelectedGraph: true }),
+			mode: 'create', selectedNodeIds: ['trigger'], contextPolicy: expect.objectContaining({ includePage: false, includeSelectedGraph: true }),
 		}))
 		expect(harness.result.current.state.error).toBeNull()
 	})

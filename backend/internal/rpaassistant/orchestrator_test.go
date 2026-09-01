@@ -261,6 +261,10 @@ func TestGeneratePatchCorrection(t *testing.T) {
 	if !strings.Contains(detail, "missing") || !strings.Contains(detail, "catalogVersion") {
 		t.Fatalf("schema correction detail=%q", detail)
 	}
+	rejected, ok := correction["rejectedOutput"].(map[string]any)
+	if !ok || rejected["schemaVersion"] != float64(1) {
+		t.Fatalf("schema correction rejected output=%#v", correction["rejectedOutput"])
+	}
 }
 
 func TestGeneratePatchCorrectsStrictValidationFailure(t *testing.T) {

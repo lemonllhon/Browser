@@ -56,6 +56,23 @@ func TestCapabilityRetrievalSelectedNodes(t *testing.T) {
 	}
 }
 
+func TestCapabilityRetrievalUnderstandsChineseBrowserFlow(t *testing.T) {
+	catalog, err := NewStaticCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	selection, err := catalog.Select(CapabilityQuery{Terms: []string{"新建标签页并切换到百度，在搜索框输入北京天气，然后点击百度一下或按回车"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected := stringSet(selection.NodeTypes)
+	for _, nodeType := range []string{"new-tab", "forms", "event-click", "press-key"} {
+		if !selected[nodeType] {
+			t.Fatalf("Chinese browser flow did not retrieve %q: %v", nodeType, selection.NodeTypes)
+		}
+	}
+}
+
 func TestCapabilityRetrievalBudget(t *testing.T) {
 	template := sharedrpa.WorkflowTemplate{Key: "too-large"}
 	for index := 0; index < maxRetrievedNodes+1; index++ {

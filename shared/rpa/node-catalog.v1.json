@@ -739,7 +739,8 @@
       "description": "执行下一个模块前等待，可配置随机上下浮动",
       "aliases": [
         "wait.time",
-        "BlockDelay"
+        "BlockDelay",
+        "等待"
       ],
       "automaCategory": "general",
       "automaId": "delay",
@@ -6249,7 +6250,11 @@
       "group": "浏览器",
       "description": "创建并打开新标签页",
       "aliases": [
-        "browser.openUrl"
+        "browser.openUrl",
+        "新建标签页",
+        "新标签页",
+        "打开网页",
+        "访问网站"
       ],
       "automaCategory": "browser",
       "automaId": "new-tab",
@@ -6552,7 +6557,10 @@
       "label": "切换标签页",
       "group": "浏览器",
       "description": "按匹配规则切换标签页",
-      "aliases": [],
+      "aliases": [
+        "切换标签页",
+        "切换到标签页"
+      ],
       "automaCategory": "browser",
       "automaId": "switch-tab",
       "docsUrl": "https://docs.extension.automa.site/blocks/switch-tab.html",
@@ -10128,7 +10136,9 @@
       "description": "按 selector 点击页面元素，或采集并循环点击列表对象",
       "aliases": [
         "event.click",
-        "click-element"
+        "click-element",
+        "点击",
+        "提交搜索"
       ],
       "automaCategory": "web-interaction",
       "automaId": "event-click",
@@ -14292,7 +14302,10 @@
       "description": "批量输入、选择、勾选或读取表单控件",
       "aliases": [
         "form.input",
-        "form"
+        "form",
+        "输入",
+        "搜索框",
+        "填写表单"
       ],
       "automaCategory": "web-interaction",
       "automaId": "forms",
@@ -16993,7 +17006,10 @@
       "label": "按键",
       "group": "Web 点击互动",
       "description": "发送按键或组合键",
-      "aliases": [],
+      "aliases": [
+        "回车",
+        "按键"
+      ],
       "automaCategory": "web-interaction",
       "automaId": "press-key",
       "docsUrl": "https://docs.extension.automa.site/blocks/press-key.html",

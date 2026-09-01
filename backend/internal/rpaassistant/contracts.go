@@ -15,7 +15,10 @@ import (
 	sharedrpa "trace-browser/shared/rpa"
 )
 
-const schemaCorrectionDetailLimit = 2048
+const (
+	schemaCorrectionDetailLimit = 2048
+	schemaCorrectionOutputLimit = 32 * 1024
+)
 
 func SchemaCorrectionDetail(err error) string {
 	if err == nil {
@@ -35,6 +38,31 @@ func SchemaCorrectionDetail(err error) string {
 	return detail
 }
 
+type schemaCorrectionError struct {
+	cause  error
+	output []byte
+}
+
+func (e *schemaCorrectionError) Error() string { return e.cause.Error() }
+func (e *schemaCorrectionError) Unwrap() error { return e.cause }
+
+func NewSchemaCorrectionError(cause error, output []byte) error {
+	return &schemaCorrectionError{cause: cause, output: append([]byte(nil), output...)}
+}
+
+func SchemaCorrectionInput(err error) map[string]any {
+	result := map[string]any{"attempt": 1, "error": SchemaCorrectionDetail(err)}
+	var schemaErr *schemaCorrectionError
+	if !errors.As(err, &schemaErr) || len(schemaErr.output) == 0 || len(schemaErr.output) > schemaCorrectionOutputLimit {
+		return result
+	}
+	var output any
+	if json.Unmarshal(schemaErr.output, &output) == nil {
+		result["rejectedOutput"] = output
+	}
+	return result
+}
+
 func StampWorkflowPatchMetadata(raw []byte, patchProvider sharedrpa.PatchProvider, generatedAt time.Time) ([]byte, error) {
 	var patch map[string]any
 	if err := json.Unmarshal(raw, &patch); err != nil {
@@ -50,8 +78,8 @@ func StampWorkflowPatchMetadata(raw []byte, patchProvider sharedrpa.PatchProvide
 
 const (
 	SchemaVersion       = 1
-	PromptVersion       = "workflow-generation.v3"
-	RepairPromptVersion = "workflow-repair.v2"
+	PromptVersion       = "workflow-generation.v4"
+	RepairPromptVersion = "workflow-repair.v3"
 )
 
 type ErrorCode string
@@ -328,6 +356,8 @@ type PatchAdmission struct {
 	ProfileID         string                        `json:"-"`
 	TargetID          string                        `json:"-"`
 	SnapshotURL       string                        `json:"-"`
+	PatchPlacement    string                        `json:"-"`
+	SelectedNodeIDs   []string                      `json:"-"`
 }
 
 type RepairAdmissionInput struct {
@@ -384,7 +414,9 @@ type AdmissionDraft struct {
 }
 
 type EvaluationContext struct {
-	AssignmentResolver validator.AssignmentResolver
+	AssignmentResolver    validator.AssignmentResolver
+	PatchPlacement        string
+	SelectedAnchorNodeIDs []string
 }
 
 type Catalog interface {
