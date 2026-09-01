@@ -90,6 +90,26 @@ describe('useRpaAssistant', () => {
     expect(harness.result.current.state.admission).toBeNull()
   })
 
+  it('settles cancellation when the backend request already ended', async () => {
+    const harness = renderAssistant({ cancel: vi.fn(async () => false) })
+    await harness.start()
+    harness.transport.emit({ type: 'generation', stage: 'requesting_patch' })
+    await waitFor(() => expect(harness.result.current.state.status).toBe('generation'))
+    await act(async () => { await harness.result.current.cancel() })
+    expect(harness.result.current.state.status).toBe('cancelled')
+  })
+
+  it('accepts restarted event sequences for a follow-up in the same conversation', async () => {
+    const harness = renderAssistant()
+    await harness.start()
+    harness.transport.emit({ type: 'failed', stage: 'failed', terminal: true, sequence: 8, payload: { code: 'model_structure_invalid', message: 'invalid patch' } })
+    await waitFor(() => expect(harness.result.current.state.status).toBe('failure'))
+    act(() => harness.result.current.setPrompt('Continue'))
+    await act(async () => { await harness.result.current.start() })
+    harness.transport.emit({ type: 'generation', stage: 'requesting_patch', sequence: 1 })
+    await waitFor(() => expect(harness.result.current.state.status).toBe('generation'))
+  })
+
   it('issues one request-scoped image authorization at Generate time and revokes it', async () => {
     const harness = renderAssistant()
     expect(harness.result.current.state.screenshotEnabled).toBe(false)

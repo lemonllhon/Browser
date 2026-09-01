@@ -2,7 +2,9 @@ package rpaassistant
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"trace-browser/backend/internal/rpa/authorization"
@@ -12,6 +14,39 @@ import (
 	"trace-browser/backend/internal/rpaassistant/providersettings"
 	sharedrpa "trace-browser/shared/rpa"
 )
+
+const schemaCorrectionDetailLimit = 2048
+
+func SchemaCorrectionDetail(err error) string {
+	if err == nil {
+		return "Previous structured result did not match the required schema."
+	}
+	for errors.Unwrap(err) != nil {
+		err = errors.Unwrap(err)
+	}
+	detail := strings.TrimSpace(err.Error())
+	if detail == "" {
+		return "Previous structured result did not match the required schema."
+	}
+	runes := []rune(detail)
+	if len(runes) > schemaCorrectionDetailLimit {
+		detail = string(runes[:schemaCorrectionDetailLimit])
+	}
+	return detail
+}
+
+func StampWorkflowPatchMetadata(raw []byte, patchProvider sharedrpa.PatchProvider, generatedAt time.Time) ([]byte, error) {
+	var patch map[string]any
+	if err := json.Unmarshal(raw, &patch); err != nil {
+		return nil, err
+	}
+	if patch == nil {
+		return nil, errors.New("workflow patch must be a JSON object")
+	}
+	patch["provider"] = patchProvider
+	patch["generatedAt"] = generatedAt.UTC().Format(time.RFC3339Nano)
+	return json.Marshal(patch)
+}
 
 const (
 	SchemaVersion = 1

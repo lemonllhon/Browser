@@ -413,10 +413,15 @@ export function useRpaAssistant({
     if (!current.sessionId || !current.requestId) return false
     dispatch({ type: 'cancelling' })
     operationEpochRef.current++
-    const cancellation = transport.cancel(current.sessionId, current.requestId)
-    const imageRevocation = revokeImages()
-    const [accepted] = await Promise.all([cancellation, imageRevocation])
-    return accepted
+    try {
+      const [accepted] = await Promise.all([transport.cancel(current.sessionId, current.requestId), revokeImages()])
+      return accepted
+    } catch (error) {
+      dispatch({ type: 'request-failed', error: errorFromUnknown(error) })
+      return false
+    } finally {
+      dispatch({ type: 'cancel-settled', sessionId: current.sessionId, requestId: current.requestId })
+    }
   }, [revokeImages, transport])
 
   const applyResult = useCallback(async (recover = false) => {

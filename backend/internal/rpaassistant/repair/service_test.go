@@ -18,9 +18,10 @@ import (
 )
 
 type repairInferenceStub struct {
-	fail      error
-	malformed bool
-	started   chan struct{}
+	fail             error
+	malformed        bool
+	started          chan struct{}
+	correctionDetail string
 }
 
 func (s *repairInferenceStub) Invoke(ctx context.Context, request providersettings.InferenceRequest, _ func(provider.Event) error) (provider.Result, error) {
@@ -40,6 +41,9 @@ func (s *repairInferenceStub) Invoke(ctx context.Context, request providersettin
 	}
 	var prompt map[string]any
 	_ = json.Unmarshal([]byte(request.Messages[0].Content), &prompt)
+	if correction, ok := prompt["schemaCorrection"].(map[string]any); ok {
+		s.correctionDetail, _ = correction["error"].(string)
+	}
 	scope := prompt["repairScope"].(map[string]any)
 	graph := prompt["currentRepairGraph"].(map[string]any)
 	nodes := graph["nodes"].([]any)
@@ -91,7 +95,8 @@ func TestRepairGenerationTwoRoundsScopeCommitAndCorrection(t *testing.T) {
 	}
 	defer privateStore.Close()
 	request := repairServiceRequest(t)
-	service, err := NewService(ServiceOptions{Inference: &repairInferenceStub{malformed: true}, Context: &repairContextStub{}, Admissions: repairAdmissionStub{}, Store: privateStore})
+	inference := &repairInferenceStub{malformed: true}
+	service, err := NewService(ServiceOptions{Inference: inference, Context: &repairContextStub{}, Admissions: repairAdmissionStub{}, Store: privateStore})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,6 +106,9 @@ func TestRepairGenerationTwoRoundsScopeCommitAndCorrection(t *testing.T) {
 	}
 	if result.Attempt.Ordinal != 1 || result.Admission.RepairScopeID != request.Scope.ScopeID {
 		t.Fatalf("result=%+v", result)
+	}
+	if !strings.Contains(inference.correctionDetail, "JSON") {
+		t.Fatalf("repair correction detail=%q", inference.correctionDetail)
 	}
 	if err := service.RecordAdmissionDisposition(context.Background(), result.Admission.AdmissionID, DispositionDiscarded, "discard"); err != nil {
 		t.Fatal(err)

@@ -178,11 +178,7 @@ func (s *Service) Start(ctx context.Context, request Request) (result Result, re
 		images = authorized.Images
 		defer zeroRepairAuthorizedImages(images)
 	}
-	initialRequest, err := s.preparePatchRequest(request, pageContext, images, false)
-	if err != nil {
-		return Result{}, err
-	}
-	correctionRequest, err := s.preparePatchRequest(request, pageContext, nil, true)
+	initialRequest, err := s.preparePatchRequest(request, pageContext, images, nil)
 	if err != nil {
 		return Result{}, err
 	}
@@ -238,7 +234,12 @@ func (s *Service) Start(ctx context.Context, request Request) (result Result, re
 	patch, identity, usage, invokeErr := s.requestPatch(ctx, request, initialRequest, emit)
 	if invokeErr != nil && structuralRepairError(invokeErr) {
 		emit("correction", "schema_correction", false, map[string]any{"attempt": reserved.Ordinal, "withinRound": true})
-		patch, identity, usage, invokeErr = s.requestPatch(ctx, request, correctionRequest, emit)
+		correctionRequest, prepareErr := s.preparePatchRequest(request, pageContext, nil, invokeErr)
+		if prepareErr != nil {
+			invokeErr = prepareErr
+		} else {
+			patch, identity, usage, invokeErr = s.requestPatch(ctx, request, correctionRequest, emit)
+		}
 	}
 	if invokeErr != nil {
 		outcome := OutcomeProviderFailed
@@ -419,7 +420,7 @@ func (s *Service) FinalizeCommittedAdmission(ctx context.Context, admissionID st
 	return post, nil
 }
 
-func (s *Service) preparePatchRequest(request Request, pageContext grounding.UntrustedPageContext, images []rpaassistant.AuthorizedImage, correction bool) (preparedPatchRequest, error) {
+func (s *Service) preparePatchRequest(request Request, pageContext grounding.UntrustedPageContext, images []rpaassistant.AuthorizedImage, correction error) (preparedPatchRequest, error) {
 	schemaBytes, err := sharedrpa.SchemaBytes("workflow-patch.v1.schema.json")
 	if err != nil {
 		return preparedPatchRequest{}, err
@@ -443,9 +444,9 @@ func (s *Service) preparePatchRequest(request Request, pageContext grounding.Unt
 		prompt["authorizedImages"] = metadata
 	}
 	operationID := request.RequestID + ":repair"
-	if correction {
+	if correction != nil {
 		operationID = request.RequestID + ":repair-schema-correction"
-		prompt["schemaCorrection"] = map[string]any{"withinRound": true, "reason": "Previous structured result did not match WorkflowPatch schema."}
+		prompt["schemaCorrection"] = map[string]any{"withinRound": true, "error": rpaassistant.SchemaCorrectionDetail(correction)}
 	}
 	content, err := json.Marshal(prompt)
 	if err != nil {
@@ -502,12 +503,21 @@ func (s *Service) requestPatch(ctx context.Context, request Request, prepared pr
 	if err != nil {
 		return sharedrpa.WorkflowPatch{}, identity, usage, err
 	}
+	generatedAt := s.now().UTC()
+	patchProvider := sharedrpa.PatchProvider{ProviderID: "openai-compatible", ModelID: "configured", Protocol: string(result.Protocol)}
+	resultBytes, err = rpaassistant.StampWorkflowPatchMetadata(resultBytes, patchProvider, generatedAt)
+	if err != nil {
+		return sharedrpa.WorkflowPatch{}, identity, usage, &Error{Code: CodeInvalidOutput, Message: "Repair patch output could not be decoded strictly", Cause: err}
+	}
 	schema, err := sharedrpa.CompileSchema("workflow-patch.v1.schema.json")
 	if err != nil {
 		return sharedrpa.WorkflowPatch{}, identity, usage, err
 	}
 	var schemaValue any
-	if err := json.Unmarshal(resultBytes, &schemaValue); err != nil || schema.Validate(schemaValue) != nil {
+	if err := json.Unmarshal(resultBytes, &schemaValue); err != nil {
+		return sharedrpa.WorkflowPatch{}, identity, usage, &Error{Code: CodeInvalidOutput, Message: "Repair patch output is structurally invalid", Cause: err}
+	}
+	if err := schema.Validate(schemaValue); err != nil {
 		return sharedrpa.WorkflowPatch{}, identity, usage, &Error{Code: CodeInvalidOutput, Message: "Repair patch output is structurally invalid", Cause: err}
 	}
 	patch, err := strictvalidator.ParsePatchJSON(resultBytes, strictvalidator.DefaultLimits())
@@ -517,8 +527,8 @@ func (s *Service) requestPatch(ctx context.Context, request Request, prepared pr
 	if patch.SessionID != request.SessionID || patch.BaseDefinitionHash != request.Scope.BaseDefinitionHash || patch.CatalogHash != request.Scope.CatalogHash || patch.CatalogVersion != request.Scope.CatalogVersion || patch.SchemaVersion != sharedrpa.SchemaVersion {
 		return sharedrpa.WorkflowPatch{}, identity, usage, &Error{Code: CodeScopeStale, Message: "Repair patch identity or contract version is stale"}
 	}
-	patch.Provider = sharedrpa.PatchProvider{ProviderID: "openai-compatible", ModelID: "configured", Protocol: string(result.Protocol)}
-	patch.GeneratedAt = s.now().UTC().Format(time.RFC3339Nano)
+	patch.Provider = patchProvider
+	patch.GeneratedAt = generatedAt.Format(time.RFC3339Nano)
 	return patch, identity, usage, nil
 }
 

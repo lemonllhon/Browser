@@ -216,6 +216,18 @@ func TestGeneratePatchCorrection(t *testing.T) {
 	if !eventTypeExists(harness.events(), "correction") || harness.inference.callCount() != 3 {
 		t.Fatalf("correction calls=%d events=%#v", harness.inference.callCount(), harness.events())
 	}
+	harness.inference.mu.Lock()
+	correctionRequest := harness.inference.requests[2]
+	harness.inference.mu.Unlock()
+	var correctionInput map[string]any
+	if err := json.Unmarshal([]byte(correctionRequest.Messages[0].Content), &correctionInput); err != nil {
+		t.Fatal(err)
+	}
+	correction := correctionInput["schemaCorrection"].(map[string]any)
+	detail, _ := correction["error"].(string)
+	if !strings.Contains(detail, "missing") || !strings.Contains(detail, "catalogVersion") {
+		t.Fatalf("schema correction detail=%q", detail)
+	}
 }
 
 func TestGeneratePatchInvalidGraph(t *testing.T) {

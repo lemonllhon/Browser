@@ -75,6 +75,7 @@ export type AssistantAction =
   | { type: 'repair-admission'; sessionId: string; requestId: string; admission: RpaAssistantPatchAdmission }
   | { type: 'event'; event: RpaAssistantGenerationEvent }
   | { type: 'cancelling' }
+  | { type: 'cancel-settled'; sessionId: string; requestId: string }
   | { type: 'applying'; recovery: NonNullable<AssistantState['commitRecovery']> }
   | { type: 'apply-failed'; error: AssistantError; stale?: boolean }
   | { type: 'applied' }
@@ -126,8 +127,8 @@ export function assistantReducer(state: AssistantState, action: AssistantAction)
         ...state,
         sessionId: action.sessionId,
         requestId: action.requestId,
-        globalSequence: action.sessionId === state.sessionId ? state.globalSequence : 0,
-        terminalRequests: action.sessionId === state.sessionId ? state.terminalRequests : new Set(),
+        globalSequence: 0,
+        terminalRequests: new Set(),
         status: action.status,
         error: null,
         admission: action.status === 'context' ? null : state.admission,
@@ -152,6 +153,10 @@ export function assistantReducer(state: AssistantState, action: AssistantAction)
       return reduceAssistantEvent(state, action.event)
     case 'cancelling':
       return { ...state, status: 'cancelling', screenshotEnabled: false, screenshotAuthorizationId: '' }
+    case 'cancel-settled':
+      return state.status === 'cancelling' && state.sessionId === action.sessionId && state.requestId === action.requestId
+        ? { ...state, status: 'cancelled' }
+        : state
     case 'applying':
       return { ...state, status: 'applying', error: null, commitRecovery: action.recovery }
     case 'apply-failed':

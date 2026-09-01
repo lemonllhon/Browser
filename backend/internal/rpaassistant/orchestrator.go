@@ -717,7 +717,7 @@ func (o *Orchestrator) requestPatch(ctx context.Context, session *generationSess
 	}
 	messages := []provider.Message{}
 	if correction != nil {
-		input["schemaCorrection"] = map[string]any{"attempt": 1, "error": "Previous structured result did not match the required WorkflowPatch schema."}
+		input["schemaCorrection"] = map[string]any{"attempt": 1, "error": SchemaCorrectionDetail(correction)}
 	}
 	content, err := json.Marshal(input)
 	if err != nil {
@@ -745,6 +745,12 @@ func (o *Orchestrator) requestPatch(ctx context.Context, session *generationSess
 	if err != nil {
 		return sharedrpa.WorkflowPatch{}, identity, err
 	}
+	generatedAt := o.now().UTC()
+	patchProvider := sharedrpa.PatchProvider{ProviderID: identity.Provider, ModelID: identity.Model, Protocol: identity.Protocol}
+	resultBytes, err = StampWorkflowPatchMetadata(resultBytes, patchProvider, generatedAt)
+	if err != nil {
+		return sharedrpa.WorkflowPatch{}, identity, NewError(CodeModelStructure, "Model patch could not be decoded strictly", false, err)
+	}
 	if err := validateJSONSchema("workflow-patch.v1.schema.json", resultBytes); err != nil {
 		return sharedrpa.WorkflowPatch{}, identity, NewError(CodeModelStructure, "Model patch did not match the required WorkflowPatch schema", false, err)
 	}
@@ -755,8 +761,8 @@ func (o *Orchestrator) requestPatch(ctx context.Context, session *generationSess
 	if patch.SessionID != session.request.SessionID || patch.BaseDefinitionHash != session.request.BaseDefinitionHash || patch.CatalogHash != o.catalog.Hash() || patch.CatalogVersion != sharedrpa.CatalogVersion || patch.SchemaVersion != sharedrpa.SchemaVersion {
 		return sharedrpa.WorkflowPatch{}, identity, NewError(CodeModelStructure, "Model patch identity or contract version is stale", false, nil)
 	}
-	patch.Provider = sharedrpa.PatchProvider{ProviderID: identity.Provider, ModelID: identity.Model, Protocol: identity.Protocol}
-	patch.GeneratedAt = o.now().UTC().Format(time.RFC3339Nano)
+	patch.Provider = patchProvider
+	patch.GeneratedAt = generatedAt.Format(time.RFC3339Nano)
 	return patch, identity, nil
 }
 
