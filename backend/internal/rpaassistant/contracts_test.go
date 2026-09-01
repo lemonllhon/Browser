@@ -24,14 +24,14 @@ func TestAssistantContracts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	valid := map[string]any{"kind": "task_spec", "taskSpec": map[string]any{
+	valid := map[string]any{"kind": "task_spec", "message": nil, "clarification": nil, "taskSpec": map[string]any{
 		"outcome": "collect results", "startingState": "search page", "inputs": []any{}, "operations": []any{"search"},
 		"expectedOutput": "rows", "stopCondition": "results exhausted", "constraints": []any{}, "prohibitedEffects": []any{"submit"},
 	}}
 	if err := schema.Validate(valid); err != nil {
 		t.Fatalf("valid task rejected: %v", err)
 	}
-	if err := schema.Validate(map[string]any{"kind": "chat_response", "message": "I can explain the current workflow."}); err != nil {
+	if err := schema.Validate(map[string]any{"kind": "chat_response", "message": "I can explain the current workflow.", "taskSpec": nil, "clarification": nil}); err != nil {
 		t.Fatalf("valid chat response rejected: %v", err)
 	}
 	valid["unknown"] = true

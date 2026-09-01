@@ -201,6 +201,12 @@ func TestChatWorkflowRequestUsesPageContextAndGeneratesPatch(t *testing.T) {
 	}
 }
 
+func TestTaskInterpretationShapeRejectsMixedKind(t *testing.T) {
+	if validTaskInterpretationShape(TaskInterpretation{Kind: "chat_response", Message: "answer", TaskSpec: &TaskSpec{}}) {
+		t.Fatal("chat response accepted a task payload")
+	}
+}
+
 func TestGeneratePatchCorrection(t *testing.T) {
 	invalid := provider.Result{SchemaVersion: 1, Protocol: provider.ProtocolResponses, StructuredMode: provider.StructuredJSONSchema, Text: `{"schemaVersion":1}`}
 	harness := newOrchestratorHarness(t, taskResult(), invalid, patchResult(""))
@@ -686,16 +692,16 @@ func emptyRunSnapshotReader() authorization.RunSnapshotReader {
 }
 
 func taskResult() provider.Result {
-	return provider.Result{SchemaVersion: 1, Protocol: provider.ProtocolResponses, StructuredMode: provider.StructuredJSONSchema, Text: `{"kind":"task_spec","taskSpec":{"outcome":"move start","startingState":"workflow open","inputs":[],"operations":["move start"],"expectedOutput":"moved node","stopCondition":"node moved","constraints":[],"prohibitedEffects":["execute"]}}`}
+	return provider.Result{SchemaVersion: 1, Protocol: provider.ProtocolResponses, StructuredMode: provider.StructuredJSONSchema, Text: `{"kind":"task_spec","message":null,"taskSpec":{"outcome":"move start","startingState":"workflow open","inputs":[],"operations":["move start"],"expectedOutput":"moved node","stopCondition":"node moved","constraints":[],"prohibitedEffects":["execute"]},"clarification":null}`}
 }
 
 func chatResult(text string) provider.Result {
-	encoded, _ := json.Marshal(map[string]string{"kind": "chat_response", "message": text})
+	encoded, _ := json.Marshal(map[string]any{"kind": "chat_response", "message": text, "taskSpec": nil, "clarification": nil})
 	return provider.Result{SchemaVersion: 1, Protocol: provider.ProtocolResponses, StructuredMode: provider.StructuredJSONSchema, Text: string(encoded)}
 }
 
 func clarificationResult(round int) provider.Result {
-	return provider.Result{SchemaVersion: 1, Protocol: provider.ProtocolResponses, StructuredMode: provider.StructuredJSONSchema, Text: `{"kind":"clarification","clarification":{"round":` + string(rune('0'+round)) + `,"questions":[{"questionId":"question","prompt":"Choose an option","answerKind":"single_choice","options":["answer-1","answer-2"],"blockingReason":"required"}]}}`}
+	return provider.Result{SchemaVersion: 1, Protocol: provider.ProtocolResponses, StructuredMode: provider.StructuredJSONSchema, Text: `{"kind":"clarification","message":null,"taskSpec":null,"clarification":{"round":` + string(rune('0'+round)) + `,"questions":[{"questionId":"question","prompt":"Choose an option","answerKind":"single_choice","options":["answer-1","answer-2"],"blockingReason":"required"}]}}`}
 }
 
 func patchResult(extraConfig string) provider.Result {

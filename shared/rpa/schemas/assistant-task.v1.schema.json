@@ -3,21 +3,25 @@
   "$id": "https://trace-browser.local/schemas/rpa/assistant-task.v1.schema.json",
   "title": "RPA Assistant Task Interpretation",
   "type": "object",
-  "oneOf": [
-    { "$ref": "#/$defs/chatResult" },
-    { "$ref": "#/$defs/taskResult" },
-    { "$ref": "#/$defs/clarificationResult" }
-  ],
-  "$defs": {
-    "chatResult": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["kind", "message"],
-      "properties": {
-        "kind": { "const": "chat_response" },
-        "message": { "type": "string", "minLength": 1, "maxLength": 16384 }
-      }
+  "additionalProperties": false,
+  "required": ["kind", "message", "taskSpec", "clarification"],
+  "properties": {
+    "kind": { "enum": ["chat_response", "task_spec", "clarification"] },
+    "message": { "type": ["string", "null"], "minLength": 1, "maxLength": 16384 },
+    "taskSpec": {
+      "anyOf": [
+        { "$ref": "#/$defs/taskSpec" },
+        { "type": "null" }
+      ]
     },
+    "clarification": {
+      "anyOf": [
+        { "$ref": "#/$defs/clarification" },
+        { "type": "null" }
+      ]
+    }
+  },
+  "$defs": {
     "taskSpec": {
       "type": "object",
       "additionalProperties": false,
@@ -52,24 +56,6 @@
       "properties": {
         "round": { "type": "integer", "minimum": 1, "maximum": 2 },
         "questions": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "$ref": "#/$defs/clarificationQuestion" } }
-      }
-    },
-    "taskResult": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["kind", "taskSpec"],
-      "properties": {
-        "kind": { "const": "task_spec" },
-        "taskSpec": { "$ref": "#/$defs/taskSpec" }
-      }
-    },
-    "clarificationResult": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["kind", "clarification"],
-      "properties": {
-        "kind": { "const": "clarification" },
-        "clarification": { "$ref": "#/$defs/clarification" }
       }
     }
   }
