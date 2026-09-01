@@ -1152,7 +1152,7 @@ func GroundingRequest(definition sharedrpa.WorkflowDefinition, patch sharedrpa.W
 func buildPreview(base sharedrpa.WorkflowDefinition, evaluation sharedrpa.PatchEvaluation, patch sharedrpa.WorkflowPatch, risk authorization.RiskAssessment) PreviewDiff {
 	preview := PreviewDiff{
 		Nodes: diffNodes(base.Nodes, evaluation.Definition.Nodes), Edges: diffEdges(base, evaluation.Definition),
-		UnresolvedRequirements: append([]string(nil), patch.UnresolvedRequirements...), Validation: evaluation.Report,
+		UnresolvedRequirements: append([]string{}, patch.UnresolvedRequirements...), Validation: evaluation.Report,
 		Risk: risk, IDMap: cloneMap(evaluation.IDMap), ApplyEnabled: evaluation.Report.ApplyEnabled,
 		BlockingReasons: append([]string(nil), evaluation.Report.BlockingReasons...),
 	}

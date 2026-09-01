@@ -31,6 +31,17 @@ func TestTaskInterpretationComplete(t *testing.T) {
 	}
 }
 
+func TestBuildPreviewSerializesEmptyRequirementsAsArray(t *testing.T) {
+	preview := buildPreview(sharedrpa.WorkflowDefinition{}, sharedrpa.PatchEvaluation{}, sharedrpa.WorkflowPatch{}, authorization.RiskAssessment{})
+	data, err := json.Marshal(preview)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(data, []byte(`"unresolvedRequirements":[]`)) {
+		t.Fatalf("preview=%s", data)
+	}
+}
+
 func TestTaskInterpretationOneRound(t *testing.T) {
 	harness := newOrchestratorHarness(t, clarificationResult(1), taskResult(), patchResult(""))
 	if err := harness.orchestrator.Start(context.Background(), harness.request); err != nil {
