@@ -142,3 +142,29 @@ func TestRpaAssistantAccessibleNamePickMatchesSemanticCollector(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRpaAssistantPickCandidatesIncludeListAndDerivedTargets(t *testing.T) {
+	result := &RpaElementSelectorResult{
+		CSSSelector:        ".card",
+		SelectorCandidates: []map[string]any{{"kind": "cssSelector", "selector": ".card", "count": 1}},
+		FramePath:          []map[string]any{{"selector": "iframe.items"}},
+		ListData: map[string]any{
+			"itemSelector": ".list > .card", "itemCount": 12,
+			"relativeSelector": ".title", "fieldCount": 12,
+			"clickable":                  map[string]any{"recommended": map[string]any{"selector": ".card a", "findBy": "cssSelector"}},
+			"descendantAttributeOptions": []any{map[string]any{"childSelector": ".price"}},
+		},
+	}
+	appendRpaAssistantPickCandidates(result)
+	got := map[string]int{}
+	for _, candidate := range result.SelectorCandidates {
+		got[stringFromAny(candidate["selector"])] = intFromAny(candidate["count"])
+	}
+	for selector, count := range map[string]int{
+		".list > .card": 12, ".title": 12, ".card a": 1, ".card .price": 1, "iframe.items": 1,
+	} {
+		if got[selector] != count {
+			t.Fatalf("candidate %q count = %d; want %d (%#v)", selector, got[selector], count, got)
+		}
+	}
+}

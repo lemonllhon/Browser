@@ -25,9 +25,11 @@ type snapshotEntry struct {
 }
 
 type userPickEntry struct {
-	observation UserPickObservation
-	expires     time.Time
-	used        uint64
+	observation      UserPickObservation
+	expires          time.Time
+	used             uint64
+	claimed          bool
+	claimedCandidate string
 }
 
 type SnapshotStore struct {
@@ -250,6 +252,58 @@ func (s *SnapshotStore) ConsumeUserPick(token string) (UserPickObservation, erro
 		return UserPickObservation{}, newError(CodeUserPickExpired, "user pick token has expired", true, nil)
 	}
 	return cloneUserPick(entry.observation), nil
+}
+
+func (s *SnapshotStore) ClaimUserPick(token, candidateID string) (UserPickObservation, error) {
+	if s == nil {
+		return UserPickObservation{}, newError(CodeUserPickNotFound, "user pick was not found", true, nil)
+	}
+	token, candidateID = strings.TrimSpace(token), strings.TrimSpace(candidateID)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.shutdown {
+		return UserPickObservation{}, newError(CodeUserPickNotFound, "user pick store is shut down", true, nil)
+	}
+	entry, ok := s.userPicks[token]
+	if !ok {
+		return UserPickObservation{}, newError(CodeUserPickNotFound, "user pick token was not found", true, nil)
+	}
+	if !s.clock.Now().Before(entry.expires) {
+		delete(s.userPicks, token)
+		return UserPickObservation{}, newError(CodeUserPickExpired, "user pick token has expired", true, nil)
+	}
+	if entry.claimed && entry.claimedCandidate != candidateID {
+		return UserPickObservation{}, newError(CodeUserPickConsumed, "user pick token has already been consumed with another candidate", false, nil)
+	}
+	s.sequence++
+	entry.used = s.sequence
+	entry.claimed = true
+	entry.claimedCandidate = candidateID
+	s.userPicks[token] = entry
+	return cloneUserPick(entry.observation), nil
+}
+
+func (s *SnapshotStore) RestoreUserPick(token string, observation UserPickObservation) {
+	if s == nil {
+		return
+	}
+	token = strings.TrimSpace(token)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.shutdown || token == "" {
+		return
+	}
+	s.sequence++
+	entry, exists := s.userPicks[token]
+	if !exists {
+		entry = userPickEntry{observation: cloneUserPick(observation), expires: s.clock.Now().Add(s.userPickTTL)}
+	}
+	entry.used = s.sequence
+	entry.claimed = false
+	entry.claimedCandidate = ""
+	s.userPicks[token] = entry
+	delete(s.consumedPicks, token)
+	s.enforceUserPickLimitLocked(token)
 }
 
 func (s *SnapshotStore) Shutdown() {

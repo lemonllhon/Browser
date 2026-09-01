@@ -14615,6 +14615,14 @@
           "required": true,
           "bindingPath": "/config/selectorBindings",
           "selectorActionPath": "/config/formFields/*/selectorAction"
+        },
+        {
+          "selectorPath": "/config/formPickerRoot/selector",
+          "findByPath": "/config/formPickerRoot/findBy",
+          "role": "form-root",
+          "aiWritable": false,
+          "bindingPath": "/config/selectorBindings",
+          "selectorActionPath": "/config/formPickerRoot/selectorAction"
         }
       ],
       "entry": false,
@@ -14919,7 +14927,16 @@
       ],
       "controlFlow": false,
       "runtimeStateKeys": [],
-      "selectorAssignments": [],
+      "selectorAssignments": [
+        {
+          "selectorPath": "/config/selectorJavascript/selector",
+          "findByPath": "/config/selectorJavascript/findBy",
+          "role": "javascript-target",
+          "aiWritable": false,
+          "bindingPath": "/config/selectorBindings",
+          "selectorActionPath": "/config/selectorJavascript/selectorAction"
+        }
+      ],
       "entry": false,
       "loopController": false,
       "ai": {
@@ -17591,7 +17608,17 @@
       ],
       "controlFlow": false,
       "runtimeStateKeys": [],
-      "selectorAssignments": [],
+      "selectorAssignments": [
+        {
+          "selectorPath": "/config/selector",
+          "findByPath": "/config/findBy",
+          "role": "create-element-anchor",
+          "required": true,
+          "aiWritable": false,
+          "bindingPath": "/config/selectorBindings",
+          "selectorActionPath": "/config/selectorAction"
+        }
+      ],
       "entry": false,
       "loopController": false,
       "ai": {

@@ -22,7 +22,7 @@ type Policy struct {
 
 func DefaultPolicy() Policy {
 	stableAttributes := map[string]struct{}{}
-	for _, name := range []string{"id", "name", "type", "role", "aria-label", "title", "alt", "data-testid", "data-test", "data-qa", "data-cy"} {
+	for _, name := range []string{"id", "name", "type", "role", "aria-label", "title", "alt", "placeholder", "href", "data-testid", "data-test", "data-qa", "data-cy"} {
 		stableAttributes[name] = struct{}{}
 	}
 	return Policy{

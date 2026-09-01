@@ -117,10 +117,18 @@ func (s *Service) ConsumeUserPick(ctx context.Context, req ConsumeUserPickReques
 	if err := ctx.Err(); err != nil {
 		return ResolvedAssignments{}, err
 	}
-	observation, err := s.store.ConsumeUserPick(req.Token)
+	observation, err := s.store.ClaimUserPick(req.Token, req.CandidateID)
 	if err != nil {
 		return ResolvedAssignments{}, err
 	}
+	resolved, err := s.consumeUserPickObservation(ctx, req, observation)
+	if err != nil {
+		s.store.RestoreUserPick(req.Token, observation)
+	}
+	return resolved, err
+}
+
+func (s *Service) consumeUserPickObservation(ctx context.Context, req ConsumeUserPickRequest, observation UserPickObservation) (ResolvedAssignments, error) {
 	if candidateID := strings.TrimSpace(req.CandidateID); candidateID != "" {
 		candidate, ok := userPickCandidateByID(observation.Element.SelectorCandidates, candidateID)
 		if !ok {
@@ -151,12 +159,7 @@ func (s *Service) ConsumeUserPick(ctx context.Context, req ConsumeUserPickReques
 	if observation.HostCoordinate != nil {
 		return s.resolveHostCoordinatePick(ctx, observation, current)
 	}
-	previous.TargetGeneration = observation.TargetGeneration
-	request := ResolveAssignmentsRequest{
-		SnapshotID: previous.SnapshotID, Source: "user-pick",
-		Targets: []AssignmentTarget{observation.Target}, Assignments: []ElementAssignment{observation.Assignment},
-	}
-	return s.applyAssignments(previous, current, request)
+	return s.resolveUserPick(ctx, observation, current)
 }
 
 func (s *Service) VerifyBindings(ctx context.Context, req VerifyBindingsRequest) (BindingVerification, error) {
@@ -211,6 +214,20 @@ func (s *Service) VerifyBindings(ctx context.Context, req VerifyBindingsRequest)
 				if !pagePatternMatches(binding.PagePattern, current.CanonicalURL) {
 					result.Status, result.Reason = "stale", "page_pattern_mismatch"
 					verification.markBindingFailure(result)
+					continue
+				}
+				if binding.Source == "user-pick" {
+					matched, matchErr := s.resolveUserPickBinding(ctx, req.ProfileID, req.TargetID, current.TargetGeneration, binding)
+					if matchErr != nil {
+						result.Status, result.Reason = "stale", groundingErrorReason(matchErr)
+						verification.markBindingFailure(result)
+						continue
+					}
+					result.Score = 1
+					result.Tag = strings.ToLower(strings.TrimSpace(matched.Tag))
+					result.Role = strings.ToLower(strings.TrimSpace(matched.Role))
+					result.Semantic = bindingRiskSemantic(matched)
+					verification.Results = append(verification.Results, result)
 					continue
 				}
 				match, matchErr := MatchV1(expectationFromBinding(current.TargetID, binding), current.Elements, s.policy)
@@ -781,6 +798,103 @@ func (s *Service) resolveHostCoordinatePick(ctx context.Context, observation Use
 		Targets: []AssignmentTarget{observation.Target}, Assignments: []ElementAssignment{observation.Assignment},
 	}
 	return s.applyAssignments(previous, current, request)
+}
+
+func (s *Service) resolveUserPick(ctx context.Context, observation UserPickObservation, current PageContextSnapshot) (ResolvedAssignments, error) {
+	resolver, ok := s.collector.(UserPickResolver)
+	if !ok {
+		canonicalURL, err := canonicalPageURL(observation.PageURL)
+		if err != nil {
+			return ResolvedAssignments{}, err
+		}
+		previous := PageContextSnapshot{
+			SchemaVersion: SchemaVersion, Kind: ContextKind, SnapshotID: "user-pick-legacy",
+			ProfileID: observation.ProfileID, TargetID: observation.TargetID, URL: canonicalURL,
+			CanonicalURL: canonicalURL, TargetGeneration: observation.TargetGeneration, CapturedAt: s.store.clock.Now().UTC(),
+			Elements: []ElementRecord{elementFromCollected(observation.Element, observation.Assignment.ElementRef, 0, observation.TargetID)},
+		}
+		return s.applyAssignments(previous, current, ResolveAssignmentsRequest{
+			SnapshotID: previous.SnapshotID, Source: "user-pick",
+			Targets: []AssignmentTarget{observation.Target}, Assignments: []ElementAssignment{observation.Assignment},
+		})
+	}
+	candidate := bestUserPickCandidate(observation.Element.SelectorCandidates, observation.Assignment.PreferredCandidate)
+	if candidate.Selector == "" {
+		return ResolvedAssignments{}, newError(CodeElementNotFound, "user pick has no selected selector", false, nil)
+	}
+	if err := validateSelectorCandidate(candidate, s.policy); err != nil {
+		return ResolvedAssignments{}, err
+	}
+	collected, err := resolver.ResolveUserPick(ctx, ResolveUserPickRequest{
+		ProfileID: observation.ProfileID, TargetID: observation.TargetID, DocumentTargetID: observation.DocumentTargetID,
+		TargetGeneration: observation.TargetGeneration, Candidate: candidate,
+		FramePath: clonePath(observation.Element.FramePath), ShadowPath: clonePath(observation.Element.ShadowPath),
+	})
+	if err != nil {
+		return ResolvedAssignments{}, newError(CodeElementNotFound, "manually picked selector no longer matches the page", true, err)
+	}
+	collected.SelectorCandidates = []SelectorCandidate{{
+		Kind: candidate.Kind, Selector: candidate.Selector, Score: candidate.Score, Stability: candidate.Stability, MatchCount: 1,
+	}}
+	if collected.SelectorCandidates[0].Score <= 0 {
+		collected.SelectorCandidates[0].Score = 1
+	}
+	if stabilityRank(collected.SelectorCandidates[0].Stability) == 0 {
+		collected.SelectorCandidates[0].Stability = "high"
+	}
+	collected.FramePath = clonePath(observation.Element.FramePath)
+	collected.ShadowPath = clonePath(observation.Element.ShadowPath)
+	collected.SelectorAction = cloneAnyMap(observation.Element.SelectorAction)
+	element := elementFromCollected(collected, observation.Assignment.ElementRef, 0, observation.TargetID)
+	previous := current
+	previous.SnapshotID = "user-pick-manual"
+	previous.Elements = []ElementRecord{element}
+	current.Elements = []ElementRecord{cloneElement(element)}
+	preferred := element.SelectorCandidates[0]
+	observation.Assignment.PreferredCandidate = &preferred
+	return s.applyAssignments(previous, current, ResolveAssignmentsRequest{
+		SnapshotID: previous.SnapshotID, Source: "user-pick",
+		Targets: []AssignmentTarget{observation.Target}, Assignments: []ElementAssignment{observation.Assignment},
+	})
+}
+
+func (s *Service) resolveUserPickBinding(ctx context.Context, profileID, targetID, targetGeneration string, binding SelectorBinding) (ElementRecord, error) {
+	resolver, ok := s.collector.(UserPickResolver)
+	if !ok {
+		return ElementRecord{}, newError(CodeCollectorUnavailable, "manual selector resolver is unavailable", true, nil)
+	}
+	if err := validateSelectorCandidate(binding.Selected, s.policy); err != nil {
+		return ElementRecord{}, err
+	}
+	collected, err := resolver.ResolveUserPick(ctx, ResolveUserPickRequest{
+		ProfileID: profileID, TargetID: targetID, TargetGeneration: targetGeneration,
+		Candidate: binding.Selected, FramePath: clonePath(binding.FramePath), ShadowPath: clonePath(binding.ShadowPath),
+	})
+	if err != nil {
+		return ElementRecord{}, newError(CodeElementNotFound, "manual selector no longer matches the page", true, err)
+	}
+	return elementFromCollected(collected, "verified-user-pick", 0, targetID), nil
+}
+
+func bestUserPickCandidate(candidates []SelectorCandidate, preferred *SelectorCandidate) SelectorCandidate {
+	if preferred != nil {
+		for _, candidate := range candidates {
+			if candidate.Kind == preferred.Kind && candidate.Selector == preferred.Selector {
+				return candidate
+			}
+		}
+	}
+	best := SelectorCandidate{}
+	for _, candidate := range candidates {
+		if strings.TrimSpace(candidate.Selector) == "" || candidate.MatchCount == 0 {
+			continue
+		}
+		if best.Selector == "" || stabilityRank(candidate.Stability) > stabilityRank(best.Stability) ||
+			(stabilityRank(candidate.Stability) == stabilityRank(best.Stability) && candidate.Score > best.Score) {
+			best = candidate
+		}
+	}
+	return best
 }
 
 func setSelectorBoundaryPaths(config map[string]any, actionPath string, framePath, shadowPath []PathSegment, action map[string]any) error {

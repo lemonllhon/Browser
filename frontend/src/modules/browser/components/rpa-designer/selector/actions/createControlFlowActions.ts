@@ -14,6 +14,9 @@ import {
   selectorConditionPathConfigPath,
   selectorElementExistsModeFromConfig,
   selectorElementExistsModeLabel,
+  selectorJavascriptMergeCode,
+  selectorJavascriptSnippetFromPick,
+  selectorJavascriptSnippetKindFromConfig,
 } from '../conditionModel'
 import {
   selectorScrollNearestScrollable,
@@ -186,8 +189,29 @@ async function applyJavascriptCodeToNode(jsPatch: WorkflowNodeConfig) {
     }
     const currentResult = await readLatestSelectorResult('请先拾取要生成 JavaScript 片段的元素')
     if (!currentResult) return
-    void jsPatch
-    toast.error('JavaScript 节点没有目录声明的 selector 路径，不能写入未绑定的拾取 selector')
+    const selectorValue = currentResult.cssSelector || currentResult.xpath
+    if (!selectorValue) {
+      toast.warning('当前拾取结果没有可回填的选择器')
+      return
+    }
+    const kind: SelectorValueKind = currentResult.cssSelector ? 'cssSelector' : 'xpath'
+    const snippet = selectorJavascriptSnippetFromPick(
+      selectorJavascriptSnippetKindFromConfig(jsPatch.snippetKind), kind, selectorValue, currentResult, jsPatch,
+    )
+    const configPatch: WorkflowNodeConfig = {
+      ...jsPatch,
+      code: selectorJavascriptMergeCode(selectedNode.config.code, snippet, stringFromUnknown(jsPatch.codeInsertMode) || 'append'),
+      selectorJavascriptPreview: {
+        tagName: currentResult.tagName || '', text: currentResult.text || '', attributes: currentResult.attributes || {},
+      },
+    }
+    if (await applyUserPickPatch({
+      result: currentResult,
+      configPath: '/config/selectorJavascript/selector',
+      kind,
+      selector: selectorValue,
+      configPatch,
+    })) toast.success('已写入 JavaScript 元素片段')
   }
 
 async function applyLoopElementsListSelectorToNode(selectorValue: string, kind: SelectorValueKind, sourceResult: ProtoRpaElementSelectorResult, loopPatch: WorkflowNodeConfig = {}, successMessage = '已写入循环元素选择器') {

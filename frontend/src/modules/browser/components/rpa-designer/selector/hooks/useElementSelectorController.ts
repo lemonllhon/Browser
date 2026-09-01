@@ -626,7 +626,9 @@ function manualPickConfigPath(
   if (node.type === 'event-click' && mode === 'single' && configToText(node.config.clickMode) === 'multi-clicks') {
     return `/config/multiClicks/${arrayFromUnknown(node.config.multiClicks).length}/selector`
   }
+  if (node.type === 'forms' && mode === 'list-root') return '/config/formPickerRoot/selector'
   if (node.type === 'forms') return nextFormFieldSelectorConfigPath(node.config)
+  if (node.type === 'javascript-code') return '/config/selectorJavascript/selector'
   if (node.type === 'conditions') {
     return selectorConditionPathConfigPath(node.config.conditions, stringFromUnknown(node.config.conditionInsertMode) || 'append-first')
   }

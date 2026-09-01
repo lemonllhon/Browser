@@ -275,6 +275,126 @@ func (c *rpaAssistantGroundingCollector) ResolveHostCoordinate(ctx context.Conte
 	}, nil
 }
 
+func (c *rpaAssistantGroundingCollector) ResolveUserPick(ctx context.Context, req grounding.ResolveUserPickRequest) (grounding.CollectedElement, error) {
+	if c == nil || c.app == nil {
+		return grounding.CollectedElement{}, fmt.Errorf("grounding manual selector resolver app is unavailable")
+	}
+	session, err := c.app.rpaDesignerSessionForProfile(req.ProfileID)
+	if err != nil {
+		return grounding.CollectedElement{}, err
+	}
+	targets, err := rpaDesignerDiscoverInjectableTargets(&session, true)
+	if err != nil {
+		return grounding.CollectedElement{}, err
+	}
+	root, err := groundingRootTarget(session.Target, targets, req.TargetID)
+	if err != nil {
+		return grounding.CollectedElement{}, err
+	}
+	if req.TargetGeneration != "" && req.TargetGeneration != groundingTargetGeneration(session, root) {
+		return grounding.CollectedElement{}, fmt.Errorf("grounding target generation changed before manual selector resolution")
+	}
+	candidateJSON, err := json.Marshal(req.Candidate)
+	if err != nil {
+		return grounding.CollectedElement{}, err
+	}
+	shadowJSON, err := json.Marshal(req.ShadowPath)
+	if err != nil {
+		return grounding.CollectedElement{}, err
+	}
+	frameJSON, err := json.Marshal(req.FramePath)
+	if err != nil {
+		return grounding.CollectedElement{}, err
+	}
+	expression := fmt.Sprintf(`(() => {
+  const candidate = %s;
+  const shadowPath = %s;
+  const framePath = %s;
+  let root = document;
+  if (framePath.length > 0) {
+    let frameDocument = document;
+    let resolved = true;
+    for (const segment of framePath) {
+      const frameSelector = String(segment.selector || "").trim();
+      let frame = null;
+      try { frame = frameSelector ? frameDocument.querySelector(frameSelector) : null; } catch (_) {}
+      if (!frame || !frame.contentDocument) { resolved = false; break; }
+      frameDocument = frame.contentDocument;
+    }
+    if (resolved) root = frameDocument;
+  }
+  for (const segment of shadowPath) {
+    const hostSelector = String(segment.hostSelector || "").trim();
+    if (!hostSelector || !root.querySelector) return { matchCount: 0 };
+    const host = root.querySelector(hostSelector);
+    if (!host || !host.shadowRoot) return { matchCount: 0 };
+    root = host.shadowRoot;
+  }
+  let matches = [];
+  try {
+    if (candidate.kind === "xpath") {
+      const snapshot = document.evaluate(candidate.selector, root, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+      for (let index = 0; index < snapshot.snapshotLength; index += 1) {
+        const item = snapshot.snapshotItem(index);
+        if (item && item.nodeType === 1) matches.push(item);
+      }
+    } else {
+      matches = Array.from(root.querySelectorAll(candidate.selector));
+    }
+  } catch (_) { return { matchCount: 0 }; }
+  if (matches.length === 0) return { matchCount: 0 };
+  const element = matches[0];
+  const rect = element.getBoundingClientRect();
+  const attributes = {};
+  for (const name of ["id", "name", "type", "role", "aria-label", "title", "alt", "placeholder", "data-testid", "data-test", "data-qa", "data-cy"]) {
+    const value = String(element.getAttribute(name) || "").trim();
+    if (value) attributes[name] = value.slice(0, 512);
+  }
+  const role = String(element.getAttribute("role") || ({button:"button",a:"link",select:"combobox",textarea:"textbox"})[String(element.localName || "")] || "").slice(0, 128);
+  const name = String(element.getAttribute("aria-label") || element.getAttribute("title") || element.getAttribute("alt") || element.getAttribute("placeholder") || element.innerText || element.textContent || "").replace(/\s+/g, " ").trim().slice(0, 512);
+  return {
+    matchCount: matches.length,
+    tag: String(element.localName || "").slice(0, 64), role, name, attributes,
+    boundingRect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+  };
+})()`, string(candidateJSON), string(shadowJSON), string(frameJSON))
+	ordered := groundingTargetsForRoot(session.DebugPort, root, targets)
+	if len(req.FramePath) > 0 && len(ordered) > 1 {
+		ordered = append(append([]windowSyncTarget{}, ordered[1:]...), ordered[0])
+	}
+	if requested := strings.TrimSpace(req.DocumentTargetID); requested != "" {
+		for index, target := range ordered {
+			if target.Id == requested {
+				reordered := []windowSyncTarget{target}
+				reordered = append(reordered, ordered[:index]...)
+				reordered = append(reordered, ordered[index+1:]...)
+				ordered = reordered
+				break
+			}
+		}
+	}
+	for _, target := range ordered {
+		value, evaluateErr := rpaDesignerEvaluateValueOnTargetWithTimeout(session.DebugPort, target, expression, false, 5*time.Second)
+		if evaluateErr != nil {
+			continue
+		}
+		result := anyMapFromAny(value)
+		if intFromAny(result["matchCount"]) <= 0 {
+			continue
+		}
+		if !rpaDesignerSessionIsCurrent(session) {
+			return grounding.CollectedElement{}, fmt.Errorf("grounding session changed during manual selector resolution")
+		}
+		return grounding.CollectedElement{
+			Tag: stringFromAny(result["tag"]), Role: stringFromAny(result["role"]), Name: stringFromAny(result["name"]),
+			Attributes: stringMapFromAny(result["attributes"]), State: map[string]any{},
+			BoundingRect: groundingRectFromPick(anyMapFromAny(result["boundingRect"])), CoarsePath: req.Candidate.Selector,
+			TargetID: root.Id,
+		}, nil
+	}
+	return grounding.CollectedElement{}, fmt.Errorf("manual selector did not match any current element")
+}
+
 func groundingFramePrefix(debugPort int, root, target windowSyncTarget) []grounding.PathSegment {
 	if target.Id == root.Id {
 		return nil
@@ -354,6 +474,7 @@ func (a *App) registerRpaAssistantUserPick(ctx context.Context, session rpaDesig
 		return
 	}
 	scope := contextValue.Grounding
+	appendRpaAssistantPickCandidates(result)
 	hostCoordinate := groundingHostCoordinateStrategyFromPick(result)
 	if rpaDesignerSelectorUsesCoordinateStrategy(result) && hostCoordinate == nil {
 		return
@@ -365,7 +486,8 @@ func (a *App) registerRpaAssistantUserPick(ctx context.Context, session rpaDesig
 			return
 		}
 		token, err := service.RegisterUserPick(ctx, grounding.UserPickObservation{
-			ProfileID: session.ProfileID, TargetID: session.Target.Id, TargetGeneration: groundingTargetGeneration(session, session.Target), PageURL: session.Target.Url,
+			ProfileID: session.ProfileID, TargetID: session.Target.Id, DocumentTargetID: result.TargetID,
+			TargetGeneration: groundingTargetGeneration(session, session.Target), PageURL: session.Target.Url,
 			Target: grounding.AssignmentTarget{
 				OperationID: scope.OperationID, NodeID: scope.NodeID, ClientRef: scope.ClientRef,
 				NodeType: scope.NodeType, Config: scope.Config,
@@ -383,6 +505,81 @@ func (a *App) registerRpaAssistantUserPick(ctx context.Context, session rpaDesig
 		result.UserPickExpiresAt = token.ExpiresAt.UTC().Format(time.RFC3339Nano)
 		result.SafeCandidateIDs = token.CandidateIDs
 	}()
+}
+
+func appendRpaAssistantPickCandidates(result *RpaElementSelectorResult) {
+	if result == nil {
+		return
+	}
+	seen := map[string]struct{}{}
+	for _, candidate := range result.SelectorCandidates {
+		seen[firstNonEmptyString(candidate["kind"], candidate["findBy"])+"\x00"+strings.TrimSpace(stringFromAny(candidate["selector"]))] = struct{}{}
+	}
+	add := func(kind, selector string, count int) {
+		kind, selector = strings.TrimSpace(kind), strings.TrimSpace(selector)
+		if kind == "" || selector == "" || count <= 0 {
+			return
+		}
+		key := kind + "\x00" + selector
+		if _, exists := seen[key]; exists {
+			return
+		}
+		seen[key] = struct{}{}
+		result.SelectorCandidates = append(result.SelectorCandidates, map[string]any{
+			"kind": kind, "selector": selector, "score": 100, "stability": "high", "count": count,
+		})
+	}
+	list := anyMapFromAny(result.ListData)
+	add("cssSelector", stringFromAny(list["itemSelector"]), intFromAnyWithDefault(list["itemCount"], 1))
+	add("cssSelector", stringFromAny(list["relativeSelector"]), intFromAnyWithDefault(list["fieldCount"], 1))
+	add("cssSelector", stringFromAny(list["rootSelector"]), 1)
+	for _, key := range []string{"clickable", "scroll"} {
+		appendNestedPickSelectors(list[key], add)
+	}
+	for _, value := range anyMapSliceFromAny(list["formControls"]) {
+		add("cssSelector", stringFromAny(value["selector"]), 1)
+		add("xpath", stringFromAny(value["xpath"]), 1)
+	}
+	for _, value := range anyMapSliceFromAny(list["descendantAttributeOptions"]) {
+		child := strings.TrimSpace(stringFromAny(value["childSelector"]))
+		if result.CSSSelector != "" && child != "" {
+			child = strings.TrimPrefix(strings.TrimPrefix(child, ":scope > "), ":scope ")
+			add("cssSelector", strings.TrimSpace(result.CSSSelector+" "+child), 1)
+		}
+		appendEcommercePickCandidate(stringFromAny(value["preview"]), add)
+	}
+	appendEcommercePickCandidate(result.Attributes["href"], add)
+	for _, value := range result.FramePath {
+		add("cssSelector", firstNonEmptyString(value["selector"], value["hostSelector"]), 1)
+	}
+}
+
+func appendEcommercePickCandidate(href string, add func(string, string, int)) {
+	href = strings.ToLower(strings.TrimSpace(href))
+	switch {
+	case strings.Contains(href, "item.taobao.com/item.htm"), strings.Contains(href, "detail.tmall.com/item.htm"):
+		add("cssSelector", `a[href*="item.taobao.com/item.htm"], a[href*="detail.tmall.com/item.htm"]`, 1)
+	case strings.Contains(href, "item.jd.com/"):
+		add("cssSelector", `a[href*="item.jd.com/"]`, 1)
+	case strings.Contains(href, "detail.1688.com/offer/"):
+		add("cssSelector", `a[href*="detail.1688.com/offer/"]`, 1)
+	case strings.Contains(href, "yangkeduo.com/goods.html"), strings.Contains(href, "pinduoduo.com/goods.html"):
+		add("cssSelector", `a[href*="yangkeduo.com/goods.html"], a[href*="pinduoduo.com/goods.html"]`, 1)
+	}
+}
+
+func appendNestedPickSelectors(value any, add func(string, string, int)) {
+	switch typed := value.(type) {
+	case map[string]any:
+		add(firstNonEmptyString(typed["findBy"], "cssSelector"), stringFromAny(typed["selector"]), intFromAnyWithDefault(typed["count"], 1))
+		for _, child := range typed {
+			appendNestedPickSelectors(child, add)
+		}
+	case []any:
+		for _, child := range typed {
+			appendNestedPickSelectors(child, add)
+		}
+	}
 }
 
 func groundingHostCoordinateStrategyFromPick(result *RpaElementSelectorResult) *grounding.HostCoordinateStrategy {

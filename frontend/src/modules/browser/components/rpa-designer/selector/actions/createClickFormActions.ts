@@ -291,15 +291,31 @@ function formFieldFromDetectedControl(control: Record<string, unknown>, index: n
     }
   }
 
-function applyFormsControlListToNode(controls: unknown[], sourceResult: ProtoRpaElementSelectorResult) {
+async function applyFormsControlListToNode(controls: unknown[], sourceResult: ProtoRpaElementSelectorResult) {
     if (!selectedNode || selectedNode.type !== 'forms') return
     const detected = controls.map((item, index) => formFieldFromDetectedControl(recordFromUnknown(item), index)).filter((item): item is WorkflowNodeConfig => Boolean(item))
     if (detected.length === 0) {
       toast.warning('没有识别到可配置的表单控件，请在表单容器或控件集合上重新列表拾取')
       return
     }
+    const rootSelector = stringFromUnknown(sourceResult.listData?.rootSelector) || sourceResult.cssSelector || sourceResult.xpath
+    if (!rootSelector) {
+      toast.warning('当前表单列表没有可回填的根选择器，请重新拾取')
+      return
+    }
+    const existing = new Map(formFieldListFromNode(selectedNode).map(field => [stringFromUnknown(field.selector), field]))
+    const formFields = detected.map(field => ({ ...field, ...(existing.get(stringFromUnknown(field.selector)) || {}), selector: field.selector }))
+    const kind: SelectorValueKind = rootSelector === sourceResult.xpath ? 'xpath' : 'cssSelector'
+    const applied = await applyUserPickPatch({
+      result: sourceResult,
+      configPath: '/config/formPickerRoot/selector',
+      kind,
+      selector: rootSelector,
+      configPatch: { formFields },
+    })
+    if (!applied) return
     onSelectorStateChange({ result: sourceResult, formControls: controls })
-    toast.info(`已识别 ${detected.length} 个表单控件；请逐个拾取后回填，确保每个字段获得独立后端绑定`)
+    toast.success(`已回填 ${formFields.length} 个表单控件`)
   }
 
 async function applyFormsToNode(formPatch: WorkflowNodeConfig) {

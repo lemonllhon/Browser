@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
+import { selectorWriteTargetsForNode } from '../components/rpa-designer/selector/adapterRegistry'
+import { rpaNodeCatalog } from './nodeCatalog'
 import { parseWorkflowDefinitionEnvelope, stringifyWorkflowDefinition } from './workflowDefinition'
 import {
   applyResolvedSelectorAssignment,
@@ -7,6 +9,7 @@ import {
   nextFormFieldSelectorConfigPath,
   selectorAssignmentForPath,
   selectorCandidateID,
+  selectorConfigPath,
   stripPickerSelectorProvenance,
 } from './selectorAssignments'
 import type { WorkflowDefinition, WorkflowNode } from './types'
@@ -21,6 +24,23 @@ describe('selector assignments', () => {
     expect(selectorAssignmentForPath('event-click', '/config/selector')?.role).toBe('click-target')
     expect(selectorAssignmentForPath('event-click', '/config/multiClicks/3/selector')?.role).toBe('ordered-click-target')
     expect(selectorAssignmentForPath('event-click', '/config/customSelector')).toBeNull()
+    expect(selectorAssignmentForPath('create-element', '/config/selector')?.role).toBe('create-element-anchor')
+    expect(selectorAssignmentForPath('javascript-code', '/config/selectorJavascript/selector')?.role).toBe('javascript-target')
+    expect(selectorAssignmentForPath('forms', '/config/formPickerRoot/selector')?.role).toBe('form-root')
+  })
+
+  it('catalog-declares every generic selector picker target', () => {
+    for (const catalogNode of rpaNodeCatalog.nodes) {
+      if (catalogNode.type === 'forms') continue
+      const workflowNode: WorkflowNode = {
+        id: `audit-${catalogNode.type}`, type: catalogNode.type, label: catalogNode.label, x: 0, y: 0,
+        config: structuredClone(catalogNode.defaultConfig),
+      }
+      for (const target of selectorWriteTargetsForNode(workflowNode)) {
+        const path = selectorConfigPath(target.key, target.keyPath)
+        expect(selectorAssignmentForPath(catalogNode.type, path), `${catalogNode.type} ${path}`).not.toBeNull()
+      }
+    }
   })
 
   it('creates scope without mutating node config', () => {

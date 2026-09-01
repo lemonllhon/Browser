@@ -20,6 +20,17 @@ func (collector *coordinateResolverCollector) ResolveHostCoordinate(_ context.Co
 	}, nil
 }
 
+type userPickResolverCollector struct {
+	*queuedCollector
+	resolved CollectedElement
+}
+
+func (collector *userPickResolverCollector) ResolveUserPick(_ context.Context, req ResolveUserPickRequest) (CollectedElement, error) {
+	resolved := collector.resolved
+	resolved.CoarsePath = req.Candidate.Selector
+	return resolved, nil
+}
+
 func TestResolveAssignmentsAtomicNativeAndBinding(t *testing.T) {
 	page := samplePage("Buy private.user@example.test", "[data-testid='buy-button']")
 	collector := &queuedCollector{pages: []CollectedPage{page, page}}
@@ -165,9 +176,9 @@ func TestSelectorBindingPersistenceUsesNativePathKey(t *testing.T) {
 	}
 }
 
-func TestUserPickTokenResolvesOnce(t *testing.T) {
+func TestUserPickTokenIsIdempotentForSameCandidate(t *testing.T) {
 	page := samplePage("Buy", "[data-testid='buy-button']")
-	service := newTestService(t, &queuedCollector{pages: []CollectedPage{page}})
+	service := newTestService(t, &queuedCollector{pages: []CollectedPage{page, page}})
 	token, err := service.RegisterUserPick(context.Background(), UserPickObservation{
 		ProfileID: "profile-1", TargetID: "target-1", PageURL: page.URL,
 		Target: AssignmentTarget{
@@ -190,8 +201,69 @@ func TestUserPickTokenResolvesOnce(t *testing.T) {
 	if resolved.Bindings[0].Binding.Source != "user-pick" {
 		t.Fatalf("binding source = %q", resolved.Bindings[0].Binding.Source)
 	}
-	if _, err := service.ConsumeUserPick(context.Background(), ConsumeUserPickRequest{Token: token.Token}); !IsErrorCode(err, CodeUserPickConsumed) {
-		t.Fatalf("second consume = %v", err)
+	if _, err := service.ConsumeUserPick(context.Background(), ConsumeUserPickRequest{Token: token.Token}); err != nil {
+		t.Fatalf("idempotent retry = %v", err)
+	}
+}
+
+func TestFailedUserPickCanRetrySameToken(t *testing.T) {
+	page := samplePage("Buy", "[data-testid='buy-button']")
+	service := newTestService(t, &queuedCollector{pages: []CollectedPage{page}})
+	token, err := service.RegisterUserPick(context.Background(), UserPickObservation{
+		ProfileID: "profile-1", TargetID: "target-1", PageURL: page.URL,
+		Target:     AssignmentTarget{OperationID: "op", NodeID: "click", NodeType: "event-click", Config: map[string]any{"selector": "", "findBy": "cssSelector"}},
+		Assignment: ElementAssignment{OperationID: "op", NodeID: "click", ConfigPath: "/config/selector", BindingRole: "click-target", Required: true},
+		Element:    page.Elements[0],
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.ConsumeUserPick(context.Background(), ConsumeUserPickRequest{Token: token.Token, CandidateID: "not-scoped"}); err == nil {
+		t.Fatal("invalid candidate unexpectedly succeeded")
+	}
+	if _, err := service.ConsumeUserPick(context.Background(), ConsumeUserPickRequest{Token: token.Token, CandidateID: token.CandidateIDs[0]}); err != nil {
+		t.Fatalf("retry after failed resolution = %v", err)
+	}
+}
+
+func TestUserPickDirectResolverAllowsArbitraryAndListSelectors(t *testing.T) {
+	page := samplePage("Other semantic element", "[data-testid='other']")
+	page.TargetGeneration = "generation-1"
+	collector := &userPickResolverCollector{
+		queuedCollector: &queuedCollector{pages: []CollectedPage{page, page}},
+		resolved:        CollectedElement{Tag: "div", Name: "card", Attributes: map[string]string{"class": "card"}, State: map[string]any{}},
+	}
+	service := newTestService(t, collector)
+	token, err := service.RegisterUserPick(context.Background(), UserPickObservation{
+		ProfileID: "profile-1", TargetID: "target-1", TargetGeneration: "generation-1", PageURL: page.URL,
+		Target:     AssignmentTarget{OperationID: "op", NodeID: "loop", NodeType: "loop-elements", Config: map[string]any{"selector": "", "findBy": "cssSelector"}},
+		Assignment: ElementAssignment{OperationID: "op", NodeID: "loop", ConfigPath: "/config/selector", BindingRole: "loop-elements-source", Required: true},
+		Element: CollectedElement{
+			Tag: "div", Name: "card", State: map[string]any{}, Attributes: map[string]string{"class": "card"},
+			SelectorCandidates: []SelectorCandidate{{Kind: "cssSelector", Selector: ".card", Score: 1, Stability: "high", MatchCount: 12}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := service.ConsumeUserPick(context.Background(), ConsumeUserPickRequest{Token: token.Token, CandidateID: token.CandidateIDs[0]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved.Bindings[0].NativeSelector != ".card" || resolved.Bindings[0].Binding.Source != "user-pick" {
+		t.Fatalf("manual list selector was not resolved: %#v", resolved.Bindings)
+	}
+	verification, err := service.VerifyBindings(context.Background(), VerifyBindingsRequest{
+		ProfileID: "profile-1", TargetID: "target-1",
+		Definition: sharedrpa.WorkflowDefinition{SchemaVersion: 1, Nodes: []sharedrpa.WorkflowNode{{
+			ID: "loop", Type: "loop-elements", Config: resolved.Targets[0].Config,
+		}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !verification.Fresh || verification.CheckedBindingCount != 1 || verification.Results[0].Score != 1 {
+		t.Fatalf("manual list selector preflight = %#v", verification)
 	}
 }
 

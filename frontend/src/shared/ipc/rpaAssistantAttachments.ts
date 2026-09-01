@@ -144,7 +144,7 @@ function decodeMessage(value: unknown): RpaAssistantConversationMessage {
   const input = objectValue(value, 'conversation message')
   const role = stringValue(input.role, 'role')
   if (role !== 'user' && role !== 'assistant') throw new Error('Conversation role is invalid.')
-  return { messageId: stringValue(input.messageId, 'messageId'), sessionId: stringValue(input.sessionId, 'sessionId'), ordinal: numberValue(input.ordinal, 'ordinal'), role, requestKind: stringValue(input.requestKind, 'requestKind'), text: stringValue(input.text, 'text'), attachmentIds: arrayValue(input.attachmentIds, 'attachmentIds').map(value => stringValue(value, 'attachmentId')), createdAt: stringValue(input.createdAt, 'createdAt') }
+  return { messageId: stringValue(input.messageId, 'messageId'), sessionId: stringValue(input.sessionId, 'sessionId'), ordinal: numberValue(input.ordinal, 'ordinal'), role, requestKind: stringValue(input.requestKind, 'requestKind'), text: stringValue(input.text, 'text'), attachmentIds: arrayValue(input.attachmentIds ?? [], 'attachmentIds').map(value => stringValue(value, 'attachmentId')), createdAt: stringValue(input.createdAt, 'createdAt') }
 }
 
 function decodeJSONResponse(payload: Uint8Array): unknown {

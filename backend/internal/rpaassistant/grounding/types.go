@@ -331,6 +331,7 @@ type ResolvedAssignments struct {
 type UserPickObservation struct {
 	ProfileID        string
 	TargetID         string
+	DocumentTargetID string
 	TargetGeneration string
 	PageURL          string
 	Target           AssignmentTarget
@@ -365,6 +366,20 @@ type ResolveHostCoordinateRequest struct {
 
 type HostCoordinateResolver interface {
 	ResolveHostCoordinate(context.Context, ResolveHostCoordinateRequest) (CollectedElement, error)
+}
+
+type ResolveUserPickRequest struct {
+	ProfileID        string
+	TargetID         string
+	DocumentTargetID string
+	TargetGeneration string
+	Candidate        SelectorCandidate
+	FramePath        []PathSegment
+	ShadowPath       []PathSegment
+}
+
+type UserPickResolver interface {
+	ResolveUserPick(context.Context, ResolveUserPickRequest) (CollectedElement, error)
 }
 
 type UserPickToken struct {
