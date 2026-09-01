@@ -73,6 +73,22 @@ func TestCaptureDestinationUsesTheSnapshotItJustCaptured(t *testing.T) {
 	}
 }
 
+func TestCaptureDestinationWaitsForStablePageContext(t *testing.T) {
+	transitioning := samplePage("Loading", "#loading")
+	transitioning.URL = ""
+	ready := samplePage("Search", "#kw")
+	ready.URL = "https://www.baidu.com/"
+	service := newTestService(t, &queuedCollector{pages: []CollectedPage{transitioning, ready}})
+
+	captured, err := service.CaptureDestination(context.Background(), DestinationRequest{ProfileID: "profile-1", URL: ready.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if captured.Page.URL != ready.URL || captured.Page.Elements[0].Name != "Search" {
+		t.Fatalf("destination context did not wait for the stable page: %#v", captured.Page)
+	}
+}
+
 func TestCollectorCapabilitiesAreCategorical(t *testing.T) {
 	page := samplePage("Buy", "[data-testid='buy-button']")
 	page.UnresolvedCapabilities = []string{
