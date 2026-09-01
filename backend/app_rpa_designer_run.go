@@ -252,7 +252,7 @@ func (a *App) rpaDesignerRun(ctx context.Context, input RpaDesignerRunInput, ori
 	initialStepIndex := 0
 	skipBreakpointNodeID := ""
 	expectedDOMSignature := strings.TrimSpace(snapshot.BindingVerification.DOMSignature)
-	if origin == authorization.RunOriginInteractive && expectedDOMSignature != "" {
+	if rpaDesignerRunUsesAssistantDOMFreshness(origin, input.RepairCheckpointID) && expectedDOMSignature != "" {
 		currentSignature, signatureErr := a.captureRpaDesignerDOMSignature(ctx, profileID, session.Target.Id)
 		if signatureErr != nil {
 			return nil, signatureErr
@@ -470,6 +470,10 @@ func (a *App) captureRpaDesignerDOMSignature(ctx context.Context, profileID, tar
 
 func rpaDesignerDOMStaleError() error {
 	return &authorization.Error{Code: authorization.CodeBindingStale, Message: "page changed after run authorization", Retriable: true}
+}
+
+func rpaDesignerRunUsesAssistantDOMFreshness(origin authorization.RunOrigin, repairCheckpointID string) bool {
+	return origin == authorization.RunOriginInteractive && strings.TrimSpace(repairCheckpointID) != ""
 }
 
 func rpaDesignerRunDependencies(origin authorization.RunOrigin, input map[string]authorization.DependencySnapshot) map[string]rpaDesignerFrozenDependency {

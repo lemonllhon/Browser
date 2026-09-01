@@ -148,7 +148,7 @@ func TestChatReturnsTextWithoutAdmissionAndReusesConversationSession(t *testing.
 	requests := append([]providersettings.InferenceRequest(nil), harness.inference.requests...)
 	harness.inference.mu.Unlock()
 	for _, request := range requests {
-		if request.StructuredMode != provider.StructuredText {
+		if request.StructuredMode != provider.StructuredJSONSchema {
 			t.Fatalf("chat structured mode=%s", request.StructuredMode)
 		}
 	}
@@ -161,7 +161,7 @@ func TestChatReturnsTextWithoutAdmissionAndReusesConversationSession(t *testing.
 	}
 }
 
-func TestChatDoesNotCaptureUnrequestedPageContext(t *testing.T) {
+func TestChatStillAnswersWhenPageContextIsUnavailable(t *testing.T) {
 	harness := newOrchestratorHarness(t, chatResult("empty canvas answer"))
 	empty := sharedrpa.WorkflowDefinition{SchemaVersion: 1, Nodes: []sharedrpa.WorkflowNode{}, Edges: []sharedrpa.WorkflowEdge{}, Variables: map[string]string{}, Settings: map[string]string{}}
 	emptyHash, err := sharedrpa.DefinitionHash(empty)
@@ -177,8 +177,27 @@ func TestChatDoesNotCaptureUnrequestedPageContext(t *testing.T) {
 	if err := harness.orchestrator.Start(context.Background(), harness.request); err != nil {
 		t.Fatal(err)
 	}
-	if harness.context.captureCalls != 0 {
-		t.Fatalf("plain chat captured page context %d times", harness.context.captureCalls)
+	if harness.context.captureCalls != 1 {
+		t.Fatalf("plain chat page context attempts=%d", harness.context.captureCalls)
+	}
+}
+
+func TestChatWorkflowRequestUsesPageContextAndGeneratesPatch(t *testing.T) {
+	harness := newOrchestratorHarness(t, taskResult(), patchResult(""))
+	harness.request.Mode = "chat"
+	harness.request.ContextPolicy.IncludePage = false
+	harness.request.ContextPolicy.IncludeSelectedGraph = true
+	if err := harness.orchestrator.Start(context.Background(), harness.request); err != nil {
+		t.Fatal(err)
+	}
+	if harness.context.captureCalls != 1 || !eventTypeExists(harness.events(), "admission") {
+		t.Fatalf("captureCalls=%d events=%#v", harness.context.captureCalls, harness.events())
+	}
+	harness.inference.mu.Lock()
+	request := harness.inference.requests[0]
+	harness.inference.mu.Unlock()
+	if !strings.Contains(request.Messages[0].Content, "untrustedPageContext") {
+		t.Fatalf("chat workflow interpretation did not receive page context: %s", request.Messages[0].Content)
 	}
 }
 
@@ -671,7 +690,8 @@ func taskResult() provider.Result {
 }
 
 func chatResult(text string) provider.Result {
-	return provider.Result{SchemaVersion: 1, Protocol: provider.ProtocolResponses, StructuredMode: provider.StructuredText, Text: text}
+	encoded, _ := json.Marshal(map[string]string{"kind": "chat_response", "message": text})
+	return provider.Result{SchemaVersion: 1, Protocol: provider.ProtocolResponses, StructuredMode: provider.StructuredJSONSchema, Text: string(encoded)}
 }
 
 func clarificationResult(round int) provider.Result {

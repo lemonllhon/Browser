@@ -31,6 +31,9 @@ func TestAssistantContracts(t *testing.T) {
 	if err := schema.Validate(valid); err != nil {
 		t.Fatalf("valid task rejected: %v", err)
 	}
+	if err := schema.Validate(map[string]any{"kind": "chat_response", "message": "I can explain the current workflow."}); err != nil {
+		t.Fatalf("valid chat response rejected: %v", err)
+	}
 	valid["unknown"] = true
 	if err := schema.Validate(valid); err == nil {
 		t.Fatal("unknown task field accepted")

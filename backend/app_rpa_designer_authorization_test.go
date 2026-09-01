@@ -229,6 +229,15 @@ func TestRpaDesignerRunOriginSpoofRejected(t *testing.T) {
 	}
 }
 
+func TestRpaDesignerPlainRunDoesNotEnableAssistantDOMFreshness(t *testing.T) {
+	if rpaDesignerRunUsesAssistantDOMFreshness(authorization.RunOriginInteractive, "") {
+		t.Fatal("plain interactive run enabled Assistant DOM freshness")
+	}
+	if !rpaDesignerRunUsesAssistantDOMFreshness(authorization.RunOriginInteractive, "repair-checkpoint") {
+		t.Fatal("AI repair resume did not enable DOM freshness")
+	}
+}
+
 func TestRpaDesignerPlanTaskGoldenCompatibility(t *testing.T) {
 	for _, name := range []string{"designer-plan-golden.json", "rpa-task-golden.json"} {
 		golden := readRpaAuthorizationGolden(t, name)

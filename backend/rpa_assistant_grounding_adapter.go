@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -74,6 +75,11 @@ func (c *rpaAssistantGroundingCollector) Collect(ctx context.Context, req ground
 		return grounding.CollectedPage{}, err
 	}
 	root, err := groundingRootTarget(session.Target, targets, req.TargetID)
+	if strings.TrimSpace(req.TargetID) == "" {
+		if active, activeErr := activeWindowSyncTargetForPort(session.DebugPort); activeErr == nil && groundingPageTargetEligible(active) {
+			root, err = active, nil
+		}
+	}
 	if err != nil {
 		return grounding.CollectedPage{}, err
 	}
@@ -142,21 +148,29 @@ func groundingRootTarget(current windowSyncTarget, targets []windowSyncTarget, r
 	requestedID = strings.TrimSpace(requestedID)
 	if requestedID != "" {
 		for _, target := range targets {
-			if target.Id == requestedID && strings.EqualFold(strings.TrimSpace(target.Type), "page") {
+			if target.Id == requestedID && groundingPageTargetEligible(target) {
 				return target, nil
 			}
 		}
 		return windowSyncTarget{}, fmt.Errorf("grounding target %s is unavailable", requestedID)
 	}
-	if strings.EqualFold(strings.TrimSpace(current.Type), "page") && rpaDesignerTargetInjectable(current) {
-		return current, nil
+	for _, target := range targets {
+		if target.Id == current.Id && groundingPageTargetEligible(target) {
+			return target, nil
+		}
 	}
 	for _, target := range targets {
-		if strings.EqualFold(strings.TrimSpace(target.Type), "page") {
+		if groundingPageTargetEligible(target) {
 			return target, nil
 		}
 	}
 	return windowSyncTarget{}, fmt.Errorf("grounding page target is unavailable")
+}
+
+func groundingPageTargetEligible(target windowSyncTarget) bool {
+	parsed, err := url.Parse(strings.TrimSpace(target.Url))
+	return err == nil && strings.EqualFold(strings.TrimSpace(target.Type), "page") && parsed.Host != "" &&
+		(strings.EqualFold(parsed.Scheme, "http") || strings.EqualFold(parsed.Scheme, "https"))
 }
 
 func groundingTargetsForRoot(debugPort int, root windowSyncTarget, targets []windowSyncTarget) []windowSyncTarget {

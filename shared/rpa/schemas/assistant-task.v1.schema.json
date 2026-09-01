@@ -4,10 +4,20 @@
   "title": "RPA Assistant Task Interpretation",
   "type": "object",
   "oneOf": [
+    { "$ref": "#/$defs/chatResult" },
     { "$ref": "#/$defs/taskResult" },
     { "$ref": "#/$defs/clarificationResult" }
   ],
   "$defs": {
+    "chatResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "message"],
+      "properties": {
+        "kind": { "const": "chat_response" },
+        "message": { "type": "string", "minLength": 1, "maxLength": 16384 }
+      }
+    },
     "taskSpec": {
       "type": "object",
       "additionalProperties": false,

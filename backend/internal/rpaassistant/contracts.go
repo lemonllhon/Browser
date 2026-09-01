@@ -15,7 +15,7 @@ import (
 
 const (
 	SchemaVersion = 1
-	PromptVersion = "workflow-generation.v1"
+	PromptVersion = "workflow-generation.v2"
 )
 
 type ErrorCode string
@@ -117,6 +117,7 @@ type ClarificationSubmission struct {
 
 type TaskInterpretation struct {
 	Kind          string                `json:"kind"`
+	Message       string                `json:"message,omitempty"`
 	TaskSpec      *TaskSpec             `json:"taskSpec,omitempty"`
 	Clarification *ClarificationRequest `json:"clarification,omitempty"`
 }

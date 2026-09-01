@@ -97,6 +97,21 @@ func TestRpaAssistantGroundingRootTargetIsExact(t *testing.T) {
 	}
 }
 
+func TestRpaAssistantGroundingRootTargetRefreshesCachedMetadata(t *testing.T) {
+	current := windowSyncTarget{Id: "page-1", Type: "page", Url: "about:blank", WebSocketURL: "ws://old"}
+	targets := []windowSyncTarget{
+		{Id: "page-1", Type: "page", Url: "about:blank", WebSocketURL: "ws://old"},
+		{Id: "page-2", Type: "page", Url: "https://www.baidu.com/", WebSocketURL: "ws://fresh"},
+	}
+	target, err := groundingRootTarget(current, targets, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target.Id != "page-2" {
+		t.Fatalf("non-web target was selected: %#v", target)
+	}
+}
+
 func TestRpaAssistantUserPickScopeStaysOutOfPageScript(t *testing.T) {
 	contextJSON := `{"purpose":"click-target","grounding":{"nodeId":"node-1","config":{"value":"private-input-canary"}}}`
 	script := rpaElementSelectorInjectionScript("single", contextJSON)
