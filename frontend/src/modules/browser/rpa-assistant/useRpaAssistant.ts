@@ -221,7 +221,7 @@ export function useRpaAssistant({
     if (recoveryAdmissionRef.current?.workflowId === workflowId) dispatch({ type: 'restore-recovery', admission: recoveryAdmissionRef.current })
 		void refreshProvider()
 		if (!attachments.sessionId) void attachments.restoreLatest()
-		if (profileId) void captureContext(epoch, workflowId, profileId, targetId).catch(() => {})
+		if (profileId && stateRef.current.mode !== 'chat') void captureContext(epoch, workflowId, profileId, targetId).catch(() => {})
 	}, [attachments.restoreLatest, attachments.sessionId, captureContext, profileId, refreshProvider, targetId, workflowId])
 
   const close = useCallback(async () => {
@@ -303,7 +303,16 @@ export function useRpaAssistant({
       const before = structuredClone(definitionRef.current)
       const baseDefinitionHash = await workflowDefinitionHash(before)
       if (!scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)) throw staleOperationError()
-	  const context = expectedProfileId ? await captureContext(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId) : null
+	  let context: RpaAssistantPageContextSummary | null = null
+	  if (expectedProfileId && (current.mode !== 'chat' || (policy === 'ask' && current.screenshotEnabled))) {
+		context = await captureContext(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)
+	  } else if (expectedProfileId && policy === 'always') {
+		try {
+		  context = await captureContext(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)
+		} catch (error) {
+		  if (!scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)) throw error
+		}
+	  }
 	  if (!scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId) || (context && stateRef.current.context && stateRef.current.context.snapshotId !== context.snapshotId)) throw staleOperationError()
       const currentDefinitionHash = await workflowDefinitionHash(definitionRef.current)
       if (!scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)) throw staleOperationError()

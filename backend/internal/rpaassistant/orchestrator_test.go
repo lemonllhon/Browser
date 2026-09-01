@@ -161,6 +161,27 @@ func TestChatReturnsTextWithoutAdmissionAndReusesConversationSession(t *testing.
 	}
 }
 
+func TestChatDoesNotCaptureUnrequestedPageContext(t *testing.T) {
+	harness := newOrchestratorHarness(t, chatResult("empty canvas answer"))
+	empty := sharedrpa.WorkflowDefinition{SchemaVersion: 1, Nodes: []sharedrpa.WorkflowNode{}, Edges: []sharedrpa.WorkflowEdge{}, Variables: map[string]string{}, Settings: map[string]string{}}
+	emptyHash, err := sharedrpa.DefinitionHash(empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	harness.request.Mode = "chat"
+	harness.request.BaseDefinition = empty
+	harness.request.BaseDefinitionHash = emptyHash
+	harness.request.ContextPolicy.IncludePage = false
+	harness.request.ContextPolicy.IncludeScreenshot = false
+	harness.context.captureErr = errors.New("page URL is invalid")
+	if err := harness.orchestrator.Start(context.Background(), harness.request); err != nil {
+		t.Fatal(err)
+	}
+	if harness.context.captureCalls != 0 {
+		t.Fatalf("plain chat captured page context %d times", harness.context.captureCalls)
+	}
+}
+
 func TestGeneratePatchCorrection(t *testing.T) {
 	invalid := provider.Result{SchemaVersion: 1, Protocol: provider.ProtocolResponses, StructuredMode: provider.StructuredJSONSchema, Text: `{"schemaVersion":1}`}
 	harness := newOrchestratorHarness(t, taskResult(), invalid, patchResult(""))
@@ -528,16 +549,25 @@ func (s *inferenceStub) callCount() int {
 }
 
 type contextStub struct {
-	mu        sync.Mutex
-	calls     int
-	failAfter int
-	summary   grounding.SnapshotSummary
-	blockAt   int
-	entered   chan struct{}
-	release   chan struct{}
+	mu           sync.Mutex
+	calls        int
+	captureCalls int
+	captureErr   error
+	failAfter    int
+	summary      grounding.SnapshotSummary
+	blockAt      int
+	entered      chan struct{}
+	release      chan struct{}
 }
 
 func (s *contextStub) Capture(context.Context, grounding.CaptureRequest) (grounding.SnapshotSummary, error) {
+	s.mu.Lock()
+	s.captureCalls++
+	err := s.captureErr
+	s.mu.Unlock()
+	if err != nil {
+		return grounding.SnapshotSummary{}, err
+	}
 	if s.summary.SnapshotID != "" {
 		return s.summary, nil
 	}

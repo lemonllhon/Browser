@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { AlertTriangle, Camera, Check, FileJson, Globe2, Loader2, MessageCircle, MousePointer2, Play, RotateCcw, Send, Settings, Sparkles, Square } from 'lucide-react'
-import { Badge, Button } from '../../../shared/components'
+import { Badge, Button, Modal } from '../../../shared/components'
 import type { RpaAssistantClarificationAnswer, RpaAssistantClarificationQuestion } from '../../../shared/ipc'
 import type { RpaAssistantScreenshotMetadata } from '../../../shared/backend/client'
 import type { useRpaAssistant } from './useRpaAssistant'
@@ -117,25 +117,40 @@ function formatBytes(value: number): string {
 }
 
 function ConversationHistory({ assistant }: { assistant: Controller }) {
+  const [imagePreview, setImagePreview] = useState<{ src: string; name: string } | null>(null)
   if (assistant.attachments.messages.length === 0) return null
   const byId = new Map(assistant.attachments.attachments.map(item => [item.attachmentId, item]))
   return (
-    <div className="mt-3 space-y-2" data-rpa-assistant-conversation="true">
-      {assistant.attachments.messages.map(message => (
-        <div key={message.messageId} className={`rounded-md px-3 py-2 text-xs ${message.role === 'user' ? 'ml-7 bg-[var(--color-accent-muted)] text-[var(--color-text-primary)]' : 'mr-7 bg-[var(--color-bg-muted)] text-[var(--color-text-secondary)]'}`}>
-          <p className="whitespace-pre-wrap break-words">{message.text}</p>
-          {message.attachmentIds.length > 0 ? (
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {message.attachmentIds.map(id => {
-                const attachment = byId.get(id)
-                const preview = assistant.attachments.previewUrls[id]
-                return preview ? <img key={id} src={preview} alt={attachment?.displayName || '会话图片'} className="h-12 w-12 rounded border border-[var(--color-border-default)] object-cover" /> : <span key={id} className="rounded border border-[var(--color-border-default)] px-2 py-1 text-[10px]">{attachment?.displayName || '图片不可用'}</span>
-              })}
-            </div>
-          ) : null}
-        </div>
-      ))}
-    </div>
+    <>
+      <div className="mt-3 space-y-2" data-rpa-assistant-conversation="true">
+        {assistant.attachments.messages.map(message => (
+          <div key={message.messageId} className={`rounded-md px-3 py-2 text-xs ${message.role === 'user' ? 'ml-7 bg-[var(--color-accent-muted)] text-[var(--color-text-primary)]' : 'mr-7 bg-[var(--color-bg-muted)] text-[var(--color-text-secondary)]'}`}>
+            <p className="whitespace-pre-wrap break-words">{message.text}</p>
+            {message.attachmentIds.length > 0 ? (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {message.attachmentIds.map(id => {
+                  const attachment = byId.get(id)
+                  const preview = assistant.attachments.previewUrls[id]
+                  const name = attachment?.displayName || '会话图片'
+                  return preview ? (
+                    <button key={id} type="button" aria-label={`放大查看 ${name}`} title={name} onClick={() => setImagePreview({ src: preview, name })} className="h-20 w-28 overflow-hidden rounded border border-[var(--color-border-default)] bg-black/5 p-1 cursor-zoom-in hover:border-[var(--color-accent)]">
+                      <img src={preview} alt={name} className="h-full w-full object-contain" />
+                    </button>
+                  ) : <span key={id} className="rounded border border-[var(--color-border-default)] px-2 py-1 text-[10px]">{attachment?.displayName || '图片不可用'}</span>
+                })}
+              </div>
+            ) : null}
+          </div>
+        ))}
+      </div>
+      <Modal open={Boolean(imagePreview)} onClose={() => setImagePreview(null)} title={imagePreview?.name} width="900px" maxWidth="94vw">
+        {imagePreview ? (
+          <button type="button" aria-label="关闭图片预览" onClick={() => setImagePreview(null)} className="flex max-h-[74vh] w-full cursor-zoom-out items-center justify-center overflow-auto rounded bg-black/5">
+            <img src={imagePreview.src} alt={imagePreview.name} className="max-h-[74vh] max-w-full object-contain" />
+          </button>
+        ) : null}
+      </Modal>
+    </>
   )
 }
 

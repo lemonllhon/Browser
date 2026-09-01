@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -9,6 +10,14 @@ import (
 
 	"trace-browser/backend/internal/rpaassistant/grounding"
 )
+
+type singleGroundingPageCollector struct {
+	page grounding.CollectedPage
+}
+
+func (collector singleGroundingPageCollector) Collect(context.Context, grounding.CaptureRequest) (grounding.CollectedPage, error) {
+	return collector.page, nil
+}
 
 func TestRpaAssistantGroundingFixtureManifest(t *testing.T) {
 	manifestPath := filepath.Join("testdata", "rpa-grounding", "manifest.v1.json")
@@ -96,5 +105,40 @@ func TestRpaAssistantUserPickScopeStaysOutOfPageScript(t *testing.T) {
 	}
 	if !strings.Contains(script, "click-target") {
 		t.Fatal("public picker context was removed with grounding scope")
+	}
+}
+
+func TestRpaAssistantAccessibleNamePickMatchesSemanticCollector(t *testing.T) {
+	const selector = `button[data-testid="save"]`
+	page := grounding.CollectedPage{
+		ProfileID: "profile-1", TargetID: "target-1", URL: "https://example.test/form",
+		Elements: []grounding.CollectedElement{{
+			Tag: "button", Role: "button", Name: "Save", State: map[string]any{"disabled": false},
+			Attributes:         map[string]string{"data-testid": "save", "aria-label": "Save"},
+			SelectorCandidates: []grounding.SelectorCandidate{{Kind: "cssSelector", Selector: selector, Score: 1, Stability: "high", MatchCount: 1}},
+			FramePath:          []grounding.PathSegment{}, ShadowPath: []grounding.PathSegment{}, CoarsePath: "html > body > button[data-testid=save]",
+		}},
+	}
+	service := grounding.NewService(singleGroundingPageCollector{page: page})
+	token, err := service.RegisterUserPick(context.Background(), grounding.UserPickObservation{
+		ProfileID: "profile-1", TargetID: "target-1", PageURL: page.URL,
+		Target: grounding.AssignmentTarget{
+			OperationID: "op", NodeID: "click", NodeType: "event-click",
+			Config: map[string]any{"selector": "", "findBy": "cssSelector"},
+		},
+		Assignment: grounding.ElementAssignment{
+			OperationID: "op", NodeID: "click", ConfigPath: "/config/selector", BindingRole: "click-target", Required: true,
+		},
+		Element: groundingCollectedElementFromPick(&RpaElementSelectorResult{
+			TagName: "button", CSSSelector: selector,
+			Attributes:         map[string]string{"data-testid": "save", "aria-label": "Save"},
+			SelectorCandidates: []map[string]any{{"kind": "cssSelector", "selector": selector, "score": 100, "stability": "high", "count": 1}},
+		}, "target-1"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.ConsumeUserPick(context.Background(), grounding.ConsumeUserPickRequest{Token: token.Token, CandidateID: token.CandidateIDs[0]}); err != nil {
+		t.Fatal(err)
 	}
 }

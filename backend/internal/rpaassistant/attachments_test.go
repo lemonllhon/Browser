@@ -291,6 +291,20 @@ func TestImageAuthorizationBindsMixedImagesInOrderAndConsumesOnce(t *testing.T) 
 	if _, err := authorizations.ConsumeImages(grant.AuthorizationID, "mixed-session", "mixed-request", "mixed-snapshot"); !IsErrorCode(err, CodeScreenshotConsumed) {
 		t.Fatalf("consumed mixed grant error = %v", err)
 	}
+	attachmentGrant, err := authorizations.IssueImages(ctx, "attachment-request", "mixed-session", "", []string{first.AttachmentID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := authorizations.ConsumeImages(attachmentGrant.AuthorizationID, "mixed-session", "attachment-request", "current-page-snapshot"); err != nil {
+		t.Fatalf("attachment-only grant rejected current page context: %v", err)
+	}
+	screenshotGrant, err := authorizations.IssueImages(ctx, "screenshot-request", "mixed-session", "mixed-snapshot", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := authorizations.ConsumeImages(screenshotGrant.AuthorizationID, "mixed-session", "screenshot-request", "wrong-snapshot"); !IsErrorCode(err, CodeScreenshotUnauthorized) {
+		t.Fatalf("screenshot grant accepted wrong snapshot: %v", err)
+	}
 }
 
 func TestAttachmentWorkflowBindingExpiryAndReplacement(t *testing.T) {

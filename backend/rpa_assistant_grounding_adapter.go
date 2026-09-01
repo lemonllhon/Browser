@@ -432,12 +432,56 @@ func groundingCollectedElementFromPick(result *RpaElementSelectorResult, targetI
 	candidates = appendGroundingPickCandidate(candidates, "cssSelector", result.CSSSelector)
 	candidates = appendGroundingPickCandidate(candidates, "xpath", result.XPath)
 	return grounding.CollectedElement{
-		Tag: result.TagName, Role: result.Attributes["role"], Name: result.Text,
+		Tag: result.TagName, Role: groundingRoleFromPick(result), Name: groundingNameFromPick(result),
 		State: map[string]any{}, Attributes: result.Attributes, SelectorCandidates: candidates,
 		FramePath: groundingPathFromPick(result.FramePath), ShadowPath: groundingPathFromPick(result.ShadowPath),
 		BoundingRect: groundingRectFromPick(result.BoundingRect), CoarsePath: result.CSSSelector,
 		SelectorAction: result.SelectorAction, TargetID: targetID,
 	}
+}
+
+func groundingRoleFromPick(result *RpaElementSelectorResult) string {
+	role := strings.TrimSpace(result.Attributes["role"])
+	if role != "" {
+		return role
+	}
+	tag := strings.ToLower(strings.TrimSpace(result.TagName))
+	switch tag {
+	case "a":
+		if strings.TrimSpace(result.Attributes["href"]) != "" {
+			return "link"
+		}
+	case "button", "summary":
+		return "button"
+	case "select":
+		return "combobox"
+	case "textarea":
+		return "textbox"
+	case "input":
+		switch strings.ToLower(strings.TrimSpace(result.Attributes["type"])) {
+		case "checkbox":
+			return "checkbox"
+		case "radio":
+			return "radio"
+		case "button", "submit", "reset":
+			return "button"
+		default:
+			return "textbox"
+		}
+	}
+	return ""
+}
+
+func groundingNameFromPick(result *RpaElementSelectorResult) string {
+	form := anyMapFromAny(result.ListData["form"])
+	name := firstNonEmptyString(
+		result.Attributes["aria-label"], form["labelText"], result.Attributes["alt"],
+		result.Attributes["title"], result.Attributes["placeholder"],
+	)
+	if name == "" && strings.EqualFold(strings.TrimSpace(result.TagName), "input") {
+		name = strings.TrimSpace(result.Attributes["name"])
+	}
+	return firstNonEmptyString(name, result.Text)
 }
 
 func appendGroundingPickCandidate(candidates []grounding.SelectorCandidate, kind, selector string) []grounding.SelectorCandidate {

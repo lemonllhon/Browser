@@ -423,7 +423,7 @@ func (o *Orchestrator) runInitial(ctx context.Context, session *generationSessio
 	o.emitEvent(session, requestID, "context", "capturing", false, map[string]any{"policy": session.request.ContextPolicy})
 	var snapshot grounding.SnapshotSummary
 	var pageContext grounding.UntrustedPageContext
-	if session.request.Mode != "chat" || session.request.ProfileID != "" {
+	if session.request.Mode != "chat" || session.request.ContextPolicy.IncludePage || session.request.ContextPolicy.IncludeScreenshot {
 		var err error
 		snapshot, pageContext, err = o.loadContext(ctx, session.request)
 		if err != nil {
@@ -1422,7 +1422,7 @@ func validateGenerationRequest(request GenerationRequest) error {
 	if request.Mode != "chat" && request.Mode != "create" && request.Mode != "modify" {
 		return NewError(CodeInvalidRequest, "Assistant mode must be chat, create, or modify", false, nil)
 	}
-	if request.Mode == "chat" && request.ContextPolicy.IncludePage && request.ProfileID == "" {
+	if request.Mode == "chat" && (request.ContextPolicy.IncludePage || request.ContextPolicy.IncludeScreenshot) && request.ProfileID == "" {
 		return NewError(CodeInvalidRequest, "Chat page context requires a browser profile", false, nil)
 	}
 	if request.Mode == "modify" && len(request.SelectedNodeIDs) == 0 {

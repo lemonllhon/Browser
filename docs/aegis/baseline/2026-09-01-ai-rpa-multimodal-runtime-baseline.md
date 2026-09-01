@@ -7,8 +7,9 @@ Status: `Windows local implementation verified; external model and cross-platfor
 
 - Designer trial run and run-from-selected-node keep backend preflight, one-use permit, and Runner authority. Missing live-page state is surfaced with the explicit `连接页面` recovery action instead of a generic silent preflight failure.
 - Assistant Generate and automatic repair share one request-scoped image authorization owner. `ask`, `always`, and `never` are stored settings; `always` authorizes the current bound screenshot automatically when one exists.
-- Assistant Chat is a distinct, non-mutating text or multimodal path. It can run without a live browser profile and never enters patch admission, workflow apply, or Runner execution.
+- Assistant Chat is a distinct, non-mutating text or multimodal path. It does not load browser page context merely because a profile is selected, works on an empty canvas or invalid/blank page, and never enters patch admission, workflow apply, or Runner execution. Explicit screenshot use still requires valid page context.
 - Provider requests carry ordered PNG/JPEG image arrays with four-image, 2 MiB-per-image, and 8 MiB aggregate limits. The Provider layer never receives an unselected historical image.
+- Attachment-only authorizations remain bound to session, workflow, and request while allowing the same request to carry independent page context; snapshot equality is enforced whenever the authorization actually contains a page screenshot.
 - Upload, paste, retained attachment selection, and conversation reopen use typed binary IPC. Session/workflow ownership is immutable and validated by the backend on list, load, append, authorization, generation, and repair paths.
 
 ## Persistence And Privacy
@@ -30,10 +31,10 @@ Status: `Windows local implementation verified; external model and cross-platfor
 - `go test -count=1 ./...`: passed.
 - `go vet ./backend/...`: passed.
 - `go test -race -count=1 ./backend/internal/rpaassistant`: passed.
-- Frontend Vitest: 61 files, 227 tests passed; existing non-failing React `act(...)` warnings remain.
+- Frontend Vitest: 61 files, 229 tests passed; conversation images use uncropped aspect-fit thumbnails and open in a click-to-close large preview. Existing non-failing React `act(...)` warnings remain.
 - Frontend production build: passed.
 - Playwright Chromium: 18 tests passed.
-- Windows artifact: `build/bin/trace-browser-ai-rpa-multimodal.exe`, 124,528,128 bytes, SHA-256 `EF1C3DD7C7A3B465D4C6E50EE9B0A9837FC0DEA1483DA4F6BB021B697E169110`.
+- Windows artifact: `build/bin/trace-browser-ai-rpa-multimodal.exe`, 124,529,152 bytes, SHA-256 `6CB92AC444C07CD5F8BBD0FF6DB667BC1D39C8C58DF6ED39F51DFD844C051DD7`.
 - Fresh-state packaged smoke: passed.
 
 ## Evidence Gaps

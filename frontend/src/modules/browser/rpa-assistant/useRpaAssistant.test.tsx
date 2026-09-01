@@ -26,6 +26,23 @@ describe('useRpaAssistant', () => {
 		await waitFor(() => expect(appendMessage).toHaveBeenCalledWith(expect.objectContaining({ role: 'assistant', requestKind: 'chat', text: 'This workflow starts here.' })))
 	})
 
+	it('sends chat from an empty canvas without validating the selected browser page', async () => {
+		const captureContext = vi.fn(async () => { throw new Error('page URL is invalid') })
+		const emptyDefinition: WorkflowDefinition = { schemaVersion: 1, nodes: [], edges: [], variables: {}, settings: {} }
+		const harness = renderAssistant({ captureContext }, {}, 'profile', emptyDefinition)
+		await waitFor(() => expect(harness.result.current.state.configured).toBe(true))
+		act(() => {
+			harness.result.current.open()
+			harness.result.current.setPrompt('How should I start?')
+		})
+		await act(async () => { await harness.result.current.start() })
+		expect(captureContext).not.toHaveBeenCalled()
+		expect(harness.transport.start).toHaveBeenCalledWith(expect.objectContaining({
+			mode: 'chat', baseDefinition: emptyDefinition, contextPolicy: expect.objectContaining({ includePage: false, includeScreenshot: false }),
+		}))
+		expect(harness.result.current.state.error).toBeNull()
+	})
+
   it('applies one matching commit through one locked history update with fixed IDs', async () => {
     const harness = renderAssistant()
     await harness.start()
@@ -155,6 +172,7 @@ describe('useRpaAssistant', () => {
     act(() => {
       harness.result.current.open()
       harness.result.current.setPrompt('Move start')
+	  harness.result.current.setMode('create')
     })
     let start!: Promise<void>
     act(() => { start = harness.result.current.start() })
@@ -198,6 +216,7 @@ describe('useRpaAssistant', () => {
     act(() => {
       harness.result.current.open()
       harness.result.current.setPrompt('Collect the page')
+	  harness.result.current.setMode('create')
     })
 
     await act(async () => { await harness.result.current.start() })
@@ -242,8 +261,8 @@ describe('useRpaAssistant', () => {
   })
 })
 
-function renderAssistant(overrides: Partial<RpaAssistantTransport> = {}, attachmentAPI: RpaAssistantAttachmentAPI = {}, profileId = 'profile') {
-  const definition: WorkflowDefinition = { schemaVersion: 1, nodes: [{ id: 'trigger', type: 'trigger', label: 'Start', x: 0, y: 0, config: {} }], edges: [], variables: {}, settings: {} }
+function renderAssistant(overrides: Partial<RpaAssistantTransport> = {}, attachmentAPI: RpaAssistantAttachmentAPI = {}, profileId = 'profile', definitionOverride?: WorkflowDefinition) {
+  const definition: WorkflowDefinition = definitionOverride || { schemaVersion: 1, nodes: [{ id: 'trigger', type: 'trigger', label: 'Start', x: 0, y: 0, config: {} }], edges: [], variables: {}, settings: {} }
   const definitionRef = { current: definition }
   const transport = createTransport(overrides)
   const updateDefinition = vi.fn()

@@ -278,7 +278,7 @@ func (s *ImageAuthorizations) ConsumeWorkflowImages(authorizationID, sessionID, 
 		return ImageAuthorization{}, NewError(CodeScreenshotConsumed, "Image authorization is missing, expired, revoked, or already used", false, nil)
 	}
 	delete(s.available, authorization.AuthorizationID)
-	if authorization.RequestID != strings.TrimSpace(requestID) || authorization.SnapshotID != strings.TrimSpace(snapshotID) || authorization.SessionID != "" && authorization.SessionID != strings.TrimSpace(sessionID) || authorization.WorkflowID != "" && authorization.WorkflowID != strings.TrimSpace(workflowID) {
+	if authorization.RequestID != strings.TrimSpace(requestID) || authorization.SnapshotID != "" && authorization.SnapshotID != strings.TrimSpace(snapshotID) || authorization.SessionID != "" && authorization.SessionID != strings.TrimSpace(sessionID) || authorization.WorkflowID != "" && authorization.WorkflowID != strings.TrimSpace(workflowID) {
 		zeroAuthorizedImages(authorization.Images)
 		return ImageAuthorization{}, NewError(CodeScreenshotUnauthorized, "Image authorization scope does not match this request", false, nil)
 	}

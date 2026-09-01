@@ -19,7 +19,9 @@
 - Evidence: Go attachment codec/backend handler tests passed and the complete frontend TypeScript check passed.
 - Completed: Task 6 — upload/paste/history selection, automatic latest-session reopen, metadata-only image placeholders, stale-workflow suppression, and Generate/Repair policy-aware image grants are implemented.
 - Completed: Task 7 — non-mutating Chat, expiry and immutable workflow boundaries, authorization lifetime/capacity, workflow-bound metadata authentication, bounded prior conversation, future-schema refusal, full local tests, Windows build, packaged smoke, and independent-review remediation are implemented.
-- Evidence: see `90-evidence.md`; 61/227 Vitest, 18 Playwright, full Go, vet, race, production build, and packaged smoke passed.
+- Completed: follow-up regression — plain Chat now ignores an unrequested selected-profile page, including invalid URLs and empty canvases; Create/Modify and explicit screenshots retain strict page validation.
+- Completed: follow-up image regression — attachment-only grants no longer fail against an independent page snapshot; screenshot grants still require exact snapshots; conversation images preserve aspect ratio and support click-to-enlarge preview.
+- Evidence: see `90-evidence.md`; 61/229 Vitest, 18 Playwright, full Go, vet, race, production build, and packaged smoke passed.
 - Active: none.
 - Next: optional paid-model, real-site, and macOS/Linux release evidence when separately authorized/available.
 - Blocked on: none.

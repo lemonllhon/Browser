@@ -65,6 +65,19 @@ describe('RpaAssistantDock', () => {
     expect(screen.getByText('从不允许：图片发送已关闭')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '上传图片' })).toBeDisabled()
   })
+
+  it('shows complete conversation thumbnails and opens a large image preview', () => {
+    const assistant = controller({ ...initialAssistantState(), open: true, configured: true, status: 'idle' })
+    assistant.attachments.attachments = [{ attachmentId: 'image-1', sessionId: 'session', sourceKind: 'upload', displayName: 'reference.png', mime: 'image/png', width: 1200, height: 600, sizeBytes: 2048, sha256: 'a'.repeat(64), createdAt: '2026-09-01T00:00:00Z', expiresAt: '2026-10-01T00:00:00Z' }]
+    assistant.attachments.messages = [{ messageId: 'message-1', sessionId: 'session', role: 'user', requestKind: 'chat', text: '查看图片', attachmentIds: ['image-1'], ordinal: 1, createdAt: '2026-09-01T00:00:00Z' }]
+    assistant.attachments.previewUrls = { 'image-1': 'data:image/png;base64,AA==' }
+    render(<RpaAssistantDock assistant={assistant} selectedNodeCount={0} screenshotMetadata={null} onOpenSettings={vi.fn()} onTrialRun={vi.fn()} onOpenRun={vi.fn()} />)
+    const thumbnailButton = screen.getByRole('button', { name: '放大查看 reference.png' })
+    expect(thumbnailButton.querySelector('img')).toHaveClass('object-contain')
+    fireEvent.click(thumbnailButton)
+    const previewButton = screen.getByRole('button', { name: '关闭图片预览' })
+    expect(previewButton.querySelector('img')).toHaveAttribute('alt', 'reference.png')
+  })
 })
 
 function controller(state: ReturnType<typeof initialAssistantState>, imagePolicy: 'ask' | 'always' | 'never' = 'ask'): ReturnType<typeof useRpaAssistant> {
