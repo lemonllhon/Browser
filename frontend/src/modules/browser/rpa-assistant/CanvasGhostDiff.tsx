@@ -64,6 +64,7 @@ export function CanvasGhostDiff({
         const projection = change.kind === 'removed' ? change.before : change.after
         if (!projection) return null
         const focused = focusedChangeId === change.id
+		const active = Boolean(activity) && (!focusedChangeId || focused)
         return (
           <div
             key={change.id}
@@ -80,8 +81,8 @@ export function CanvasGhostDiff({
             ].join(' ')}
             style={{ left: projection.x + offsetX, top: projection.y + offsetY }}
           >
-            {activity ? <span className="absolute -inset-2 rounded-xl border-2 border-[var(--color-accent)]/45 motion-safe:animate-ping motion-reduce:hidden" /> : null}
-            {activity ? <span className="text-[11px] font-semibold text-[var(--color-accent)]">{activity}</span> : null}
+			{active ? <span className="absolute -inset-2 rounded-xl border-2 border-[var(--color-accent)]/45 motion-safe:animate-ping motion-reduce:hidden" /> : null}
+			{active ? <span className="text-[11px] font-semibold text-[var(--color-accent)]">{activity}</span> : null}
             <span className="text-xs font-semibold uppercase">{change.kind}</span>
             <span className="truncate text-sm font-semibold">{projection.label || projection.type}</span>
             <span className="truncate font-mono text-[11px] opacity-75">{projection.id}</span>

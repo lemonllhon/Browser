@@ -195,6 +195,9 @@ function reduceAssistantEvent(state: AssistantState, event: RpaAssistantGenerati
   if (event.type === 'generation' || event.type === 'correction') {
     return { ...next, status: 'generation' }
   }
+	if (event.type === 'draft') {
+		return { ...next, status: 'generation', preview: draftPreviewFromPayload(event.payload) || next.preview }
+	}
   if (event.type === 'usage') {
     return { ...next, usage: usageFromPayload(event.payload) }
   }
@@ -208,7 +211,7 @@ function reduceAssistantEvent(state: AssistantState, event: RpaAssistantGenerati
   }
   if (event.type === 'failed') {
     const error = errorFromPayload(event.payload)
-    return { ...next, status: errorState(error.code), error, screenshotEnabled: false, screenshotAuthorizationId: '' }
+		return { ...next, status: errorState(error.code), error, preview: next.admission ? next.preview : null, screenshotEnabled: false, screenshotAuthorizationId: '' }
   }
   if (event.type === 'completed') {
     const admission = admissionFromPayload(event.payload)
@@ -244,6 +247,22 @@ function previewFromPayload(payload: Record<string, unknown>): RpaAssistantPrevi
   const preview = payload.preview as Partial<RpaAssistantPreview>
   if (!Array.isArray(preview.nodes) || !Array.isArray(preview.edges) || typeof preview.applyEnabled !== 'boolean') return null
   return preview as RpaAssistantPreview
+}
+
+function draftPreviewFromPayload(payload: Record<string, unknown>): RpaAssistantPreview | null {
+	if (!payload.preview || typeof payload.preview !== 'object' || Array.isArray(payload.preview)) return null
+	const draft = payload.preview as Partial<RpaAssistantPreview>
+	if (!Array.isArray(draft.nodes) || !Array.isArray(draft.edges)) return null
+	return {
+		nodes: draft.nodes,
+		edges: draft.edges,
+		unresolvedRequirements: [],
+		validation: { schemaVersion: 1, status: 'draft', findings: [], applyEnabled: false, blockingReasons: [] },
+		risk: { level: 'low', findings: [], actionIds: [] },
+		idMap: {},
+		applyEnabled: false,
+		blockingReasons: [],
+	}
 }
 
 function usageFromPayload(payload: Record<string, unknown>): RpaAssistantUsage {

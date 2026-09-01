@@ -641,7 +641,7 @@ func containsForbiddenAssistantText(value string) bool {
 
 func allowedSessionEventType(value string) bool {
 	switch value {
-	case "request", "context", "interpretation", "clarification", "retrieval", "generation", "correction", "validation", "admission", "usage", "decision", "run_link", "repair_scope", "repair_attempt", "error", "cancelled", "completed":
+	case "request", "context", "interpretation", "clarification", "retrieval", "generation", "draft", "correction", "validation", "admission", "usage", "decision", "run_link", "repair_scope", "repair_attempt", "error", "cancelled", "completed":
 		return true
 	default:
 		return false

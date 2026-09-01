@@ -895,19 +895,7 @@ func createWindowSyncTarget(debugPort int, rawURL string) (windowSyncTarget, err
 	}
 	invalidatePageWebSocketTargets(debugPort)
 	createdID, _ := created["targetId"].(string)
-	targets, err := pageWebSocketTargets(debugPort)
-	if err != nil {
-		return windowSyncTarget{}, err
-	}
-	for _, target := range targets {
-		if target.Id == createdID {
-			return target, nil
-		}
-	}
-	if target := findWindowSyncTargetByURL(targets, targetURL); strings.TrimSpace(target.Id) != "" {
-		return target, nil
-	}
-	return windowSyncTarget{}, fmt.Errorf("新建标签页后未找到目标：%s", targetURL)
+	return rpaDesignerTargetByID(debugPort, createdID, targetURL)
 }
 
 func normalizeWindowSyncTargetURL(rawURL string) string {

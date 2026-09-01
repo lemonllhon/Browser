@@ -28,6 +28,7 @@ import {
   type RpaAssistantImageAuthorization,
 } from '../../../shared/backend/client'
 import { assistantReducer, initialAssistantState, workflowDefinitionHash, type AssistantError, type AssistantMode } from './assistantState'
+import { generatedSegment, type GeneratedSegment } from './generatedSegment'
 import { useRpaAssistantAttachments, type RpaAssistantAttachmentAPI } from './useRpaAssistantAttachments'
 
 export type RpaAssistantImagePolicy = 'ask' | 'always' | 'never'
@@ -85,6 +86,7 @@ export type UseRpaAssistantInput = {
   acquireMutationLock: () => string | null
   releaseMutationLock: (token: string) => void
   onSelectNode?: (nodeId: string) => void
+	autoApplyGenerated?: boolean
   transport?: RpaAssistantTransport
   attachmentAPI?: RpaAssistantAttachmentAPI
 }
@@ -99,12 +101,14 @@ export function useRpaAssistant({
   acquireMutationLock,
   releaseMutationLock,
   onSelectNode,
+	autoApplyGenerated = false,
   transport = defaultTransport,
   attachmentAPI = defaultAttachmentAPI,
 }: UseRpaAssistantInput) {
   const [state, dispatch] = useReducer(assistantReducer, undefined, initialAssistantState)
   const [focusedChangeId, setFocusedChangeId] = useState('')
   const [lastCommitResult, setLastCommitResult] = useState<RpaAssistantCommitResult<WorkflowDefinition> | null>(null)
+	const [lastGeneratedSegment, setLastGeneratedSegment] = useState<GeneratedSegment | null>(null)
   const [imagePolicy, setImagePolicy] = useState<RpaAssistantImagePolicy>('ask')
   const attachments = useRpaAssistantAttachments({ workflowId, api: attachmentAPI, createSessionId: createConversationSessionId })
   const stateRef = useRef(state)
@@ -125,6 +129,7 @@ export function useRpaAssistant({
   const targetIdRef = useRef(targetId)
   const imageAuthorizationRef = useRef('')
   const persistedTerminalRequestsRef = useRef(new Set<string>())
+	const autoAppliedAdmissionRef = useRef('')
 	const requestKindsRef = useRef(new Map<string, string>())
 
   workflowIdRef.current = workflowId
@@ -171,6 +176,11 @@ export function useRpaAssistant({
     subscribedSessionRef.current = sessionId
     unsubscribeRef.current = transport.subscribe(sessionId, event => {
       dispatch({ type: 'event', event })
+		if (event.type === 'draft' && typeof event.payload.workingNodeId === 'string') setFocusedChangeId(event.payload.workingNodeId)
+		if (event.type === 'validation') {
+			const preview = event.payload.preview as { nodes?: Array<{ id?: unknown }> } | undefined
+			if (typeof preview?.nodes?.[0]?.id === 'string') setFocusedChangeId(preview.nodes[0].id)
+		}
       if (!event.terminal || persistedTerminalRequestsRef.current.has(event.requestId)) return
       persistedTerminalRequestsRef.current.add(event.requestId)
       while (persistedTerminalRequestsRef.current.size > 128) persistedTerminalRequestsRef.current.delete(persistedTerminalRequestsRef.current.values().next().value as string)
@@ -246,7 +256,10 @@ export function useRpaAssistant({
   useEffect(() => {
     const previous = previousWorkflowIdRef.current
     previousWorkflowIdRef.current = workflowId
-    if (previous && previous !== workflowId && stateRef.current.sessionId) void close()
+		if (!previous || previous === workflowId) return
+		setLastCommitResult(null)
+		setLastGeneratedSegment(null)
+		if (stateRef.current.sessionId) void close()
   }, [close, workflowId])
 
   useEffect(() => {
@@ -463,6 +476,8 @@ export function useRpaAssistant({
         mutationBypassToken: lockToken,
       })
       setLastCommitResult(result)
+		const segment = generatedSegment(admission.admissionId, before, result.definition)
+		if (segment) setLastGeneratedSegment(segment)
       onSelectNode?.(admission.preview.nodes.find(change => change.after)?.after?.id || '')
       recoveryAdmissionRef.current = null
       dispatch({ type: 'applied' })
@@ -483,6 +498,13 @@ export function useRpaAssistant({
       }
     }
   }, [acquireMutationLock, definitionRef, onSelectNode, releaseMutationLock, transport, updateDefinition])
+
+	useEffect(() => {
+		const admission = state.admission
+		if (!autoApplyGenerated || state.status !== 'patch' || !admission?.preview.applyEnabled || autoAppliedAdmissionRef.current === admission.admissionId) return
+		autoAppliedAdmissionRef.current = admission.admissionId
+		void applyResult(false)
+	}, [applyResult, autoApplyGenerated, state.admission, state.status])
 
   const discard = useCallback(async () => {
     const admission = stateRef.current.admission
@@ -536,6 +558,7 @@ export function useRpaAssistant({
     resumeConversation,
     acceptRepairAdmission,
     lastCommitResult,
+	lastGeneratedSegment,
     focusedChangeId,
     focusChange: setFocusedChangeId,
   }

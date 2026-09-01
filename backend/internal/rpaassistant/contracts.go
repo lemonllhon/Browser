@@ -91,6 +91,7 @@ const (
 	CodeRequestStale            ErrorCode = "assistant_request_stale"
 	CodeWorkflowStale           ErrorCode = "workflow_stale"
 	CodeContextStale            ErrorCode = "context_stale"
+	CodeCollectorUnavailable    ErrorCode = "collector_unavailable"
 	CodeClarificationStale      ErrorCode = "clarification_stale"
 	CodeClarificationExhausted  ErrorCode = "clarification_exhausted"
 	CodeTaskIncomplete          ErrorCode = "task_incomplete"
@@ -431,6 +432,8 @@ type Inference interface {
 
 type ContextService interface {
 	Capture(context.Context, grounding.CaptureRequest) (grounding.SnapshotSummary, error)
+	CaptureContext(context.Context, grounding.CaptureRequest, grounding.ContextRequest) (grounding.SnapshotSummary, grounding.UntrustedPageContext, error)
+	SnapshotContext(context.Context, string, string, string, grounding.ContextRequest) (grounding.SnapshotSummary, grounding.UntrustedPageContext, error)
 	VerifySnapshot(context.Context, string, string, string) (grounding.SnapshotSummary, error)
 	ContextForProvider(context.Context, string, grounding.ContextRequest) (grounding.UntrustedPageContext, error)
 	ResolveAssignments(context.Context, grounding.ResolveAssignmentsRequest) (grounding.ResolvedAssignments, error)

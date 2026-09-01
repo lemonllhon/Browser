@@ -59,6 +59,8 @@ export function useRpaRepair({ workflowId, definitionRef, profileId, assistant, 
 	const failureRef = useRef<{ run: ProtoRpaDesignerRunResult; step: ProtoRpaDesignerStepLog } | null>(null)
 	const activeRequestRef = useRef<{ sessionId: string; requestId: string } | null>(null)
 	const repairSessionRef = useRef('')
+	const automaticRunIdRef = useRef('')
+	const automaticStartedRunIdRef = useRef('')
 	const operationEpochRef = useRef(0)
 
   const reset = useCallback(() => {
@@ -72,6 +74,8 @@ export function useRpaRepair({ workflowId, definitionRef, profileId, assistant, 
     imageAuthorizationRef.current = ''
 	failureRef.current = null
 	repairSessionRef.current = ''
+	automaticRunIdRef.current = ''
+	automaticStartedRunIdRef.current = ''
     setState(initialState)
   }, [])
 
@@ -220,11 +224,22 @@ export function useRpaRepair({ workflowId, definitionRef, profileId, assistant, 
   }, [assistant.lastCommitResult, state.admissionId])
 
 	useEffect(() => {
+		if (state.phase !== 'ready' || automaticRunIdRef.current !== state.runId || automaticStartedRunIdRef.current === state.runId) return
+		automaticStartedRunIdRef.current = state.runId
+		void start()
+	}, [start, state.phase, state.runId])
+
+	useEffect(() => {
 	  if (state.phase !== 'admission' || assistant.state.status !== 'idle' || assistant.state.admission) return
 	  setState(current => current.phase === 'admission' ? { ...current, phase: 'error', admissionId: '', error: current.preview?.exhausted ? 'Repair attempts exhausted.' : 'Repair draft discarded. Refresh scope before another attempt.' } : current)
 	}, [assistant.state.admission, assistant.state.status, state.phase])
 
   const fullRerun = useCallback(() => onFullRerun(), [onFullRerun])
+	const repairAutomatically = useCallback((run: ProtoRpaDesignerRunResult, step: ProtoRpaDesignerStepLog) => {
+		automaticRunIdRef.current = run.runId
+		automaticStartedRunIdRef.current = ''
+		void previewFailure(run, step)
+	}, [previewFailure])
   const resume = useCallback(() => {
     const recovery = state.recovery
     if (!recovery?.resumeSafe || !recovery.checkpointId || !recovery.checkpointDigest || !recovery.stateDigest) return
@@ -235,6 +250,8 @@ export function useRpaRepair({ workflowId, definitionRef, profileId, assistant, 
     state,
     attachments,
     previewFailure,
+	repairAutomatically,
+	automaticRunId: automaticRunIdRef.current,
     start,
     cancel,
 	retry,

@@ -38,6 +38,7 @@ export type RunDesignerOptions = {
   resumeContext?: ProtoRpaDesignerResumeContext
   targetUrl?: string
   repairCheckpoint?: { checkpointId: string; checkpointDigest: string; stateDigest: string }
+	definitionOverride?: WorkflowDefinition
 }
 
 type Options = {
@@ -245,7 +246,7 @@ export function useDesignerRunController({
         profileId,
         workflowId,
         targetUrl: effectiveTargetUrl,
-        definitionJson,
+		definitionJson: options.definitionOverride ? stringifyDefinition(options.definitionOverride) : definitionJson,
         startNodeId,
         runMode,
         runId,
@@ -287,7 +288,7 @@ export function useDesignerRunController({
       setCancelling(false)
       setActionBusy('')
     }
-  }, [actionBusy, definitionJson, loadHistory, loadStorage, onSelectNode, profileId, setActionBusy, targetUrl, trial, workflowId])
+	}, [actionBusy, definitionJson, loadHistory, loadStorage, onSelectNode, profileId, setActionBusy, stringifyDefinition, targetUrl, trial, workflowId])
 
   const cancel = useCallback(async () => {
     if (trial.approval) {

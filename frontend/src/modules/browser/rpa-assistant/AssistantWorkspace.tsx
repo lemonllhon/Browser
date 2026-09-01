@@ -82,7 +82,7 @@ export function AssistantWorkspace({
               applying={state.status === 'applying'}
               onTrialRun={onTrialRun}
             />
-          ) : state.preview ? <BlockedPreview preview={state.preview} focusedChangeId={assistant.focusedChangeId} onFocusChange={assistant.focusChange} /> : null}
+			) : state.preview && state.status !== 'generation' ? <BlockedPreview preview={state.preview} focusedChangeId={assistant.focusedChangeId} onFocusChange={assistant.focusChange} /> : null}
           {state.error ? <ErrorState code={state.error.code} message={state.error.message} /> : null}
           {state.status === 'applied' ? (
             <div className="mt-4 flex items-center justify-between border-y border-[var(--color-border-muted)] py-3">

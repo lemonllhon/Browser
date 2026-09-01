@@ -23,17 +23,33 @@ func (o *Orchestrator) groundPatchDestination(ctx context.Context, session *gene
 	if destinationURL == "" {
 		return RetrievalResult{}, false, nil
 	}
+	o.mu.Lock()
+	destinationReady := session.destination != nil && safeDestinationURL(session.snapshot.URL) == destinationURL
+	o.mu.Unlock()
+	if destinationReady {
+		return RetrievalResult{}, false, nil
+	}
 	o.emitEvent(session, requestID, "context", "opening_destination", false, map[string]any{"url": destinationURL})
+	o.mu.Lock()
+	session.destinationOpening = true
+	o.mu.Unlock()
 	captured, err := service.CaptureDestination(ctx, grounding.DestinationRequest{ProfileID: session.request.ProfileID, URL: destinationURL})
 	if err != nil {
+		o.mu.Lock()
+		session.destinationOpening = false
+		o.mu.Unlock()
 		return RetrievalResult{}, false, contextError(err)
 	}
 	if err := ctx.Err(); err != nil {
+		o.mu.Lock()
+		session.destinationOpening = false
+		o.mu.Unlock()
 		_ = service.ReleaseDestination(context.Background(), captured.Lease)
 		return RetrievalResult{}, false, err
 	}
 	o.mu.Lock()
 	if o.sessions[session.request.SessionID] != session || session.active[requestID] == nil || session.revoked[requestID] {
+		session.destinationOpening = false
 		o.mu.Unlock()
 		_ = service.ReleaseDestination(context.Background(), captured.Lease)
 		return RetrievalResult{}, false, NewError(CodeCancelled, "Assistant request was revoked while grounding the destination page", false, nil)
@@ -45,6 +61,7 @@ func (o *Orchestrator) groundPatchDestination(ctx context.Context, session *gene
 	session.request.ContextPolicy.IncludePage = true
 	lease := captured.Lease
 	session.destination = &lease
+	session.destinationOpening = false
 	o.mu.Unlock()
 	o.emitEvent(session, requestID, "context", "destination_ready", false, map[string]any{
 		"snapshotId": captured.Snapshot.SnapshotID, "profileId": captured.Snapshot.ProfileID,

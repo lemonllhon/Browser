@@ -35,22 +35,23 @@ type OrchestratorOptions struct {
 }
 
 type generationSession struct {
-	request       GenerationRequest
-	context       grounding.UntrustedPageContext
-	snapshot      grounding.SnapshotSummary
-	task          *TaskSpec
-	clarification *ClarificationRequest
-	clarifyFor    string
-	rounds        int
-	answers       []ClarificationSubmission
-	sequence      uint64
-	terminals     map[string]bool
-	active        map[string]context.CancelFunc
-	revoked       map[string]bool
-	admissionID   string
-	images        []AuthorizedImage
-	conversation  []provider.Message
-	destination   *grounding.DestinationLease
+	request            GenerationRequest
+	context            grounding.UntrustedPageContext
+	snapshot           grounding.SnapshotSummary
+	task               *TaskSpec
+	clarification      *ClarificationRequest
+	clarifyFor         string
+	rounds             int
+	answers            []ClarificationSubmission
+	sequence           uint64
+	terminals          map[string]bool
+	active             map[string]context.CancelFunc
+	revoked            map[string]bool
+	admissionID        string
+	images             []AuthorizedImage
+	conversation       []provider.Message
+	destination        *grounding.DestinationLease
+	destinationOpening bool
 }
 
 type Orchestrator struct {
@@ -402,6 +403,9 @@ func (o *Orchestrator) TargetChanged(profileID, targetID string) {
 	o.mu.Lock()
 	sessionIDs := []string{}
 	for sessionID, session := range o.sessions {
+		if session.destinationOpening || session.destination != nil {
+			continue
+		}
 		if session.request.ProfileID == profileID && (targetID == "" || session.request.TargetID == "" || session.request.TargetID == targetID || session.snapshot.TargetID == targetID) {
 			sessionIDs = append(sessionIDs, sessionID)
 		}
@@ -515,21 +519,30 @@ func (o *Orchestrator) runAfterClarification(ctx context.Context, session *gener
 	if strings.TrimSpace(session.snapshot.SnapshotID) == "" {
 		return o.interpretAndGenerate(ctx, session, requestID)
 	}
-	verified, err := o.context.VerifySnapshot(ctx, session.snapshot.SnapshotID, session.request.ProfileID, session.request.TargetID)
-	if err != nil {
-		return contextError(err)
-	}
+	var verified grounding.SnapshotSummary
+	var pageContext grounding.UntrustedPageContext
+	var err error
 	if session.request.ContextPolicy.IncludePage {
-		pageContext, contextErr := o.context.ContextForProvider(ctx, session.snapshot.SnapshotID, grounding.ContextRequest{})
-		if contextErr != nil {
-			return contextError(contextErr)
+		verified, pageContext, err = o.context.SnapshotContext(ctx, session.snapshot.SnapshotID, session.request.ProfileID, session.request.TargetID, grounding.ContextRequest{})
+	} else {
+		verified, err = o.context.VerifySnapshot(ctx, session.snapshot.SnapshotID, session.request.ProfileID, session.request.TargetID)
+	}
+	if err != nil {
+		if !refreshableContextError(err) {
+			return contextError(err)
 		}
-		o.mu.Lock()
-		session.context = pageContext
-		o.mu.Unlock()
+		verified, pageContext, err = o.context.CaptureContext(ctx, grounding.CaptureRequest{ProfileID: session.request.ProfileID}, grounding.ContextRequest{})
+		if err != nil {
+			return contextError(err)
+		}
 	}
 	o.mu.Lock()
 	session.snapshot = verified
+	session.request.SnapshotID = verified.SnapshotID
+	session.request.TargetID = verified.TargetID
+	if session.request.ContextPolicy.IncludePage {
+		session.context = pageContext
+	}
 	o.mu.Unlock()
 	return o.interpretAndGenerate(ctx, session, requestID)
 }
@@ -660,11 +673,6 @@ func (o *Orchestrator) generate(ctx context.Context, session *generationSession,
 		"templateKeys": templateKeys(retrieval.Templates.Templates),
 		"explanation":  append(append([]string{}, retrieval.Capabilities.Explanation...), retrieval.Templates.Explanation...),
 	})
-	if strings.TrimSpace(session.snapshot.SnapshotID) != "" {
-		if _, err := o.context.VerifySnapshot(ctx, session.snapshot.SnapshotID, session.request.ProfileID, session.request.TargetID); err != nil {
-			return contextError(err)
-		}
-	}
 	o.emitEvent(session, requestID, "generation", "requesting_patch", false, map[string]any{"promptVersion": PromptVersion})
 	defer func() {
 		zeroAuthorizedImages(session.images)
@@ -676,113 +684,147 @@ func (o *Orchestrator) generate(ctx context.Context, session *generationSession,
 			o.releaseSessionDestination(session)
 		}
 	}()
-	var groundingRetry []string
-	patch, providerInfo, err := o.requestPatch(ctx, session, requestID, retrieval, session.images, groundingRetry, nil)
-	if isSchemaCorrectionError(err) {
-		o.emitEvent(session, requestID, "correction", "schema_correction", false, map[string]any{"attempt": 1, "reason": "schema"})
-		patch, providerInfo, err = o.requestPatch(ctx, session, requestID, retrieval, session.images, groundingRetry, err)
-	}
-	if err != nil {
-		return err
-	}
-	if len(patch.UnresolvedRequirements) > 0 || workflowPatchDestinationURL(sharedrpa.WorkflowDefinition{}, patch) != "" {
-		groundedRetrieval, grounded, groundErr := o.groundPatchDestination(ctx, session, requestID, patch)
-		if groundErr != nil {
-			return groundErr
+	for contextAttempt := 0; contextAttempt < 2; contextAttempt++ {
+		refreshedRetrieval, refreshed, verifyErr := o.verifyOrRefreshContext(ctx, session, requestID, retrieval)
+		if verifyErr != nil {
+			return verifyErr
 		}
-		if grounded {
-			groundingRetry = append([]string(nil), patch.UnresolvedRequirements...)
-			if len(groundingRetry) == 0 {
-				groundingRetry = []string{"destination page was not observed before the navigation patch was proposed"}
+		retrieval = refreshedRetrieval
+		if refreshed && contextAttempt > 0 {
+			return NewError(CodeContextStale, "Page continued changing while the workflow was generated", true, nil)
+		}
+		var groundingRetry []string
+		patch, providerInfo, err := o.requestPatch(ctx, session, requestID, retrieval, session.images, groundingRetry, nil)
+		if isSchemaCorrectionError(err) {
+			o.emitEvent(session, requestID, "correction", "schema_correction", false, map[string]any{"attempt": 1, "reason": "schema"})
+			patch, providerInfo, err = o.requestPatch(ctx, session, requestID, retrieval, session.images, groundingRetry, err)
+		}
+		if err != nil {
+			return err
+		}
+		needsDestinationGrounding := len(patch.UnresolvedRequirements) > 0 || workflowPatchDestinationURL(sharedrpa.WorkflowDefinition{}, patch) != ""
+		if needsDestinationGrounding {
+			groundedRetrieval, grounded, groundErr := o.groundPatchDestination(ctx, session, requestID, patch)
+			if groundErr != nil {
+				return groundErr
 			}
-			retrieval = groundedRetrieval
-			patch, providerInfo, err = o.requestPatch(ctx, session, requestID, retrieval, session.images, groundingRetry, nil)
+			if grounded {
+				groundingRetry = append([]string(nil), patch.UnresolvedRequirements...)
+				if len(groundingRetry) == 0 {
+					groundingRetry = []string{"destination page was not observed before the navigation patch was proposed"}
+				}
+				retrieval = groundedRetrieval
+				patch, providerInfo, err = o.requestPatch(ctx, session, requestID, retrieval, session.images, groundingRetry, nil)
+				if isSchemaCorrectionError(err) {
+					o.emitEvent(session, requestID, "correction", "schema_correction", false, map[string]any{"attempt": 1, "reason": "schema"})
+					patch, providerInfo, err = o.requestPatch(ctx, session, requestID, retrieval, session.images, groundingRetry, err)
+				}
+				if err != nil {
+					return err
+				}
+				o.emitPatchDraft(session, requestID, patch)
+			} else {
+				o.emitPatchDraft(session, requestID, patch)
+			}
+		} else {
+			o.emitPatchDraft(session, requestID, patch)
+		}
+		refreshedRetrieval, refreshed, verifyErr = o.verifyOrRefreshContext(ctx, session, requestID, retrieval)
+		if verifyErr != nil {
+			return verifyErr
+		}
+		if refreshed {
+			retrieval = refreshedRetrieval
+			continue
+		}
+		evaluation, resolved, risk, err := o.evaluate(ctx, session, patch)
+		if isSchemaCorrectionError(err) {
+			o.emitEvent(session, requestID, "correction", "schema_correction", false, map[string]any{"attempt": 1, "reason": "schema"})
+			patch, providerInfo, err = o.requestPatch(ctx, session, requestID, retrieval, nil, groundingRetry, err)
+			if err == nil {
+				o.emitPatchDraft(session, requestID, patch)
+				evaluation, resolved, risk, err = o.evaluate(ctx, session, patch)
+			}
+		}
+		if err != nil {
+			return err
+		}
+		preview := buildPreview(session.request.BaseDefinition, evaluation, patch, risk)
+		if !preview.ApplyEnabled && risk.Level != authorization.RiskProhibited && len(patch.UnresolvedRequirements) == 0 && len(evaluation.Report.Findings) > 0 {
+			findings := append([]sharedrpa.ValidationFinding(nil), evaluation.Report.Findings...)
+			if len(findings) > validationCorrectionFindingLimit {
+				findings = findings[:validationCorrectionFindingLimit]
+			}
+			correction := &patchValidationCorrection{Patch: patch, Findings: findings}
+			o.emitEvent(session, requestID, "correction", "validation_correction", false, map[string]any{"attempt": 1, "reason": "strict_validation"})
+			patch, providerInfo, err = o.requestPatch(ctx, session, requestID, retrieval, session.images, groundingRetry, correction)
 			if isSchemaCorrectionError(err) {
+				correction.SchemaError = err
 				o.emitEvent(session, requestID, "correction", "schema_correction", false, map[string]any{"attempt": 1, "reason": "schema"})
-				patch, providerInfo, err = o.requestPatch(ctx, session, requestID, retrieval, session.images, groundingRetry, err)
+				patch, providerInfo, err = o.requestPatch(ctx, session, requestID, retrieval, session.images, groundingRetry, correction)
 			}
 			if err != nil {
 				return err
 			}
-		}
-	}
-	if _, err := o.context.VerifySnapshot(ctx, session.snapshot.SnapshotID, session.request.ProfileID, session.request.TargetID); err != nil {
-		return contextError(err)
-	}
-	evaluation, resolved, risk, err := o.evaluate(ctx, session, patch)
-	if isSchemaCorrectionError(err) {
-		o.emitEvent(session, requestID, "correction", "schema_correction", false, map[string]any{"attempt": 1, "reason": "schema"})
-		patch, providerInfo, err = o.requestPatch(ctx, session, requestID, retrieval, nil, groundingRetry, err)
-		if err == nil {
+			o.emitPatchDraft(session, requestID, patch)
+			refreshedRetrieval, refreshed, verifyErr = o.verifyOrRefreshContext(ctx, session, requestID, retrieval)
+			if verifyErr != nil {
+				return verifyErr
+			}
+			if refreshed {
+				retrieval = refreshedRetrieval
+				continue
+			}
 			evaluation, resolved, risk, err = o.evaluate(ctx, session, patch)
+			if err != nil {
+				return err
+			}
+			preview = buildPreview(session.request.BaseDefinition, evaluation, patch, risk)
 		}
-	}
-	if err != nil {
-		return err
-	}
-	preview := buildPreview(session.request.BaseDefinition, evaluation, patch, risk)
-	if !preview.ApplyEnabled && risk.Level != authorization.RiskProhibited && len(patch.UnresolvedRequirements) == 0 && len(evaluation.Report.Findings) > 0 {
-		findings := append([]sharedrpa.ValidationFinding(nil), evaluation.Report.Findings...)
-		if len(findings) > validationCorrectionFindingLimit {
-			findings = findings[:validationCorrectionFindingLimit]
+		if providerInfo.Model == "" {
+			providerInfo = interpretationProvider
 		}
-		correction := &patchValidationCorrection{Patch: patch, Findings: findings}
-		o.emitEvent(session, requestID, "correction", "validation_correction", false, map[string]any{"attempt": 1, "reason": "strict_validation"})
-		patch, providerInfo, err = o.requestPatch(ctx, session, requestID, retrieval, session.images, groundingRetry, correction)
-		if isSchemaCorrectionError(err) {
-			correction.SchemaError = err
-			o.emitEvent(session, requestID, "correction", "schema_correction", false, map[string]any{"attempt": 1, "reason": "schema"})
-			patch, providerInfo, err = o.requestPatch(ctx, session, requestID, retrieval, session.images, groundingRetry, correction)
+		o.emitEvent(session, requestID, "validation", "complete", false, map[string]any{"preview": preview})
+		if !preview.ApplyEnabled {
+			if risk.Level == authorization.RiskProhibited {
+				return NewError(CodePolicyProhibited, "Generated workflow contains a prohibited effect", false, nil)
+			}
+			return NewError(CodePatchValidation, "Generated workflow patch failed strict validation", false, nil)
 		}
-		if err != nil {
-			return err
+		providerVersion := providerInfo.String()
+		if providerVersion == "" {
+			providerVersion = "openai-compatible/unknown"
 		}
-		if _, err := o.context.VerifySnapshot(ctx, session.snapshot.SnapshotID, session.request.ProfileID, session.request.TargetID); err != nil {
-			return contextError(err)
+		refreshedRetrieval, refreshed, verifyErr = o.verifyOrRefreshContext(ctx, session, requestID, retrieval)
+		if verifyErr != nil {
+			return verifyErr
 		}
-		evaluation, resolved, risk, err = o.evaluate(ctx, session, patch)
-		if err != nil {
-			return err
+		if refreshed {
+			retrieval = refreshedRetrieval
+			continue
 		}
-		preview = buildPreview(session.request.BaseDefinition, evaluation, patch, risk)
-	}
-	if providerInfo.Model == "" {
-		providerInfo = interpretationProvider
-	}
-	o.emitEvent(session, requestID, "validation", "complete", false, map[string]any{"preview": preview})
-	if !preview.ApplyEnabled {
-		if risk.Level == authorization.RiskProhibited {
-			return NewError(CodePolicyProhibited, "Generated workflow contains a prohibited effect", false, nil)
-		}
-		return NewError(CodePatchValidation, "Generated workflow patch failed strict validation", false, nil)
-	}
-	providerVersion := providerInfo.String()
-	if providerVersion == "" {
-		providerVersion = "openai-compatible/unknown"
-	}
-	if _, err := o.context.VerifySnapshot(ctx, session.snapshot.SnapshotID, session.request.ProfileID, session.request.TargetID); err != nil {
-		return contextError(err)
-	}
-	_, err = o.publishAdmission(ctx, session, requestID, AdmissionDraft{
-		PatchAdmission: PatchAdmission{
-			PatchAdmissionSummary: PatchAdmissionSummary{
-				SchemaVersion: SchemaVersion, SessionID: session.request.SessionID, RequestID: requestID,
-				WorkflowID: session.request.WorkflowID, BaseDefinitionHash: session.request.BaseDefinitionHash,
-				DefinitionHash: evaluation.DefinitionHash, ExecutionHash: evaluation.ExecutionHash,
-				SnapshotID: session.snapshot.SnapshotID, CatalogHash: o.catalog.Hash(), CatalogVersion: sharedrpa.CatalogVersion,
-				PromptVersion: PromptVersion, ProviderVersion: providerVersion, Preview: preview,
+		_, err = o.publishAdmission(ctx, session, requestID, AdmissionDraft{
+			PatchAdmission: PatchAdmission{
+				PatchAdmissionSummary: PatchAdmissionSummary{
+					SchemaVersion: SchemaVersion, SessionID: session.request.SessionID, RequestID: requestID,
+					WorkflowID: session.request.WorkflowID, BaseDefinitionHash: session.request.BaseDefinitionHash,
+					DefinitionHash: evaluation.DefinitionHash, ExecutionHash: evaluation.ExecutionHash,
+					SnapshotID: session.snapshot.SnapshotID, CatalogHash: o.catalog.Hash(), CatalogVersion: sharedrpa.CatalogVersion,
+					PromptVersion: PromptVersion, ProviderVersion: providerVersion, Preview: preview,
+				},
+				Patch: patch, BaseDefinition: session.request.BaseDefinition, PreviewDefinition: evaluation.Definition, Bindings: resolved,
+				ProfileID: session.request.ProfileID, TargetID: session.snapshot.TargetID, SnapshotURL: session.snapshot.URL,
+				PatchPlacement: workflowPlacementMode(session.request.SelectedNodeIDs), SelectedNodeIDs: append([]string(nil), session.request.SelectedNodeIDs...),
 			},
-			Patch: patch, BaseDefinition: session.request.BaseDefinition, PreviewDefinition: evaluation.Definition, Bindings: resolved,
-			ProfileID: session.request.ProfileID, TargetID: session.snapshot.TargetID, SnapshotURL: session.snapshot.URL,
-			PatchPlacement: workflowPlacementMode(session.request.SelectedNodeIDs), SelectedNodeIDs: append([]string(nil), session.request.SelectedNodeIDs...),
-		},
-		Revalidate: o.revalidate,
-	})
-	if err != nil {
-		return err
+			Revalidate: o.revalidate,
+		})
+		if err != nil {
+			return err
+		}
+		keepDestination = true
+		return nil
 	}
-	keepDestination = true
-	return nil
+	return NewError(CodeContextStale, "Page continued changing while the workflow was generated", true, nil)
 }
 
 func (o *Orchestrator) requestPatch(ctx context.Context, session *generationSession, requestID string, retrieval RetrievalResult, images []AuthorizedImage, groundingRetry []string, correction error) (sharedrpa.WorkflowPatch, providerIdentity, error) {
@@ -963,7 +1005,16 @@ func (o *Orchestrator) revalidate(ctx context.Context, admission PatchAdmission,
 	}
 	verified, err := o.context.VerifySnapshot(ctx, admission.SnapshotID, admission.ProfileID, admission.TargetID)
 	if err != nil {
-		return CommitResult{}, contextError(err)
+		if !refreshableContextError(err) {
+			return CommitResult{}, contextError(err)
+		}
+		verified, _, err = o.context.CaptureContext(ctx, grounding.CaptureRequest{ProfileID: admission.ProfileID, TargetID: admission.TargetID}, grounding.ContextRequest{})
+		if err != nil {
+			return CommitResult{}, contextError(err)
+		}
+		if verified.URL != admission.SnapshotURL {
+			return CommitResult{}, NewError(CodeContextStale, "Page navigated after patch preview", true, nil)
+		}
 	}
 	bindings, err := o.context.VerifyBindings(ctx, grounding.VerifyBindingsRequest{
 		ProfileID: admission.ProfileID, TargetID: admission.TargetID, Definition: admission.PreviewDefinition,
@@ -1226,7 +1277,7 @@ func namespaceBindings(input grounding.BindingVerification, ownerID, callPath st
 
 func (o *Orchestrator) loadContext(ctx context.Context, request GenerationRequest) (grounding.SnapshotSummary, grounding.UntrustedPageContext, error) {
 	if request.SnapshotID == "" {
-		summary, err := o.context.Capture(ctx, grounding.CaptureRequest{ProfileID: request.ProfileID, TargetID: request.TargetID})
+		summary, pageContext, err := o.context.CaptureContext(ctx, grounding.CaptureRequest{ProfileID: request.ProfileID, TargetID: request.TargetID}, grounding.ContextRequest{})
 		if err != nil {
 			return grounding.SnapshotSummary{}, grounding.UntrustedPageContext{}, err
 		}
@@ -1236,25 +1287,18 @@ func (o *Orchestrator) loadContext(ctx context.Context, request GenerationReques
 		if !request.ContextPolicy.IncludePage {
 			return summary, grounding.UntrustedPageContext{}, nil
 		}
-		pageContext, err := o.context.ContextForProvider(ctx, summary.SnapshotID, grounding.ContextRequest{})
-		return summary, pageContext, err
-	}
-	summary, err := o.context.VerifySnapshot(ctx, request.SnapshotID, request.ProfileID, request.TargetID)
-	if err != nil {
-		return grounding.SnapshotSummary{}, grounding.UntrustedPageContext{}, err
+		return summary, pageContext, nil
 	}
 	if !request.ContextPolicy.IncludePage {
+		summary, err := o.context.VerifySnapshot(ctx, request.SnapshotID, request.ProfileID, request.TargetID)
+		if err != nil {
+			return grounding.SnapshotSummary{}, grounding.UntrustedPageContext{}, err
+		}
 		return summary, grounding.UntrustedPageContext{}, nil
 	}
-	pageContext, err := o.context.ContextForProvider(ctx, request.SnapshotID, grounding.ContextRequest{})
+	summary, pageContext, err := o.context.SnapshotContext(ctx, request.SnapshotID, request.ProfileID, request.TargetID, grounding.ContextRequest{})
 	if err != nil {
 		return grounding.SnapshotSummary{}, grounding.UntrustedPageContext{}, err
-	}
-	page := grounding.PageContextSnapshot(pageContext)
-	summary = grounding.SnapshotSummary{
-		SnapshotID: page.SnapshotID, ProfileID: page.ProfileID, TargetID: page.TargetID, URL: page.URL,
-		Title: page.Title, CapturedAt: page.CapturedAt, DOMSignature: page.DOMSignature, ElementCount: len(page.Elements),
-		Classification: page.Classification, Redaction: page.Redaction, UnresolvedCapabilities: page.UnresolvedCapabilities,
 	}
 	if summary.ProfileID != request.ProfileID || (request.TargetID != "" && summary.TargetID != request.TargetID) {
 		return grounding.SnapshotSummary{}, grounding.UntrustedPageContext{}, NewError(CodeContextStale, "Snapshot belongs to a different profile or target", true, nil)
@@ -1836,14 +1880,6 @@ func truncateAssistantText(value string, maximum int) string {
 		value = value[:len(value)-1]
 	}
 	return value
-}
-
-func contextError(err error) error {
-	var groundingErr *grounding.Error
-	if errors.As(err, &groundingErr) {
-		return NewError(CodeContextStale, "Page context changed or could not be grounded", groundingErr.Retriable, err)
-	}
-	return err
 }
 
 func isSchemaCorrectionError(err error) bool {

@@ -53,6 +53,57 @@ func (s *Service) Capture(ctx context.Context, req CaptureRequest) (SnapshotSumm
 	return summaryFromSnapshot(snapshot), nil
 }
 
+func (s *Service) CaptureContext(ctx context.Context, captureReq CaptureRequest, contextReq ContextRequest) (SnapshotSummary, UntrustedPageContext, error) {
+	summary, err := s.Capture(ctx, captureReq)
+	if err != nil {
+		return SnapshotSummary{}, UntrustedPageContext{}, err
+	}
+	stored, err := s.store.Get(summary.SnapshotID)
+	if err != nil {
+		s.RevokeSnapshot(summary.SnapshotID)
+		return SnapshotSummary{}, UntrustedPageContext{}, err
+	}
+	page, err := contextForProvider(stored, contextReq, s.policy)
+	if err != nil {
+		s.RevokeSnapshot(summary.SnapshotID)
+		return SnapshotSummary{}, UntrustedPageContext{}, err
+	}
+	return summary, page, nil
+}
+
+func (s *Service) SnapshotContext(ctx context.Context, snapshotID, profileID, targetID string, req ContextRequest) (SnapshotSummary, UntrustedPageContext, error) {
+	if err := s.requireCollector(); err != nil {
+		return SnapshotSummary{}, UntrustedPageContext{}, err
+	}
+	if s == nil || s.store == nil {
+		return SnapshotSummary{}, UntrustedPageContext{}, newError(CodeSnapshotNotFound, "snapshot store is unavailable", true, nil)
+	}
+	if err := ctx.Err(); err != nil {
+		return SnapshotSummary{}, UntrustedPageContext{}, err
+	}
+	snapshot, err := s.store.Get(strings.TrimSpace(snapshotID))
+	if err != nil {
+		return SnapshotSummary{}, UntrustedPageContext{}, err
+	}
+	profileID, targetID = strings.TrimSpace(profileID), strings.TrimSpace(targetID)
+	if profileID == "" || snapshot.ProfileID != profileID || (targetID != "" && snapshot.TargetID != targetID) {
+		return SnapshotSummary{}, UntrustedPageContext{}, newError(CodeTargetChanged, "snapshot profile or target does not match the request", true, nil)
+	}
+	current, err := s.collectCurrent(ctx, snapshot.ProfileID, snapshot.TargetID)
+	if err != nil {
+		return SnapshotSummary{}, UntrustedPageContext{}, err
+	}
+	if freshness := MaterialChange(snapshot, current, nil, s.policy); freshness.Material {
+		s.store.RevokeSnapshot(snapshot.SnapshotID)
+		return SnapshotSummary{}, UntrustedPageContext{}, freshnessError(freshness)
+	}
+	page, err := contextForProvider(snapshot, req, s.policy)
+	if err != nil {
+		return SnapshotSummary{}, UntrustedPageContext{}, err
+	}
+	return summaryFromSnapshot(snapshot), page, nil
+}
+
 func (s *Service) CaptureDestination(ctx context.Context, req DestinationRequest) (DestinationContext, error) {
 	collector, ok := s.collector.(DestinationCollector)
 	if !ok {
@@ -68,18 +119,8 @@ func (s *Service) CaptureDestination(ctx context.Context, req DestinationRequest
 			_ = collector.CloseDestination(context.Background(), lease)
 		}
 	}()
-	snapshot, err := s.Capture(ctx, CaptureRequest{ProfileID: lease.ProfileID, TargetID: lease.TargetID})
+	snapshot, page, err := s.CaptureContext(ctx, CaptureRequest{ProfileID: lease.ProfileID, TargetID: lease.TargetID}, ContextRequest{})
 	if err != nil {
-		return DestinationContext{}, err
-	}
-	stored, err := s.store.Get(snapshot.SnapshotID)
-	if err != nil {
-		s.RevokeSnapshot(snapshot.SnapshotID)
-		return DestinationContext{}, err
-	}
-	page, err := contextForProvider(stored, ContextRequest{}, s.policy)
-	if err != nil {
-		s.RevokeSnapshot(snapshot.SnapshotID)
 		return DestinationContext{}, err
 	}
 	release = false

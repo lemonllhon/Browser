@@ -790,6 +790,22 @@ func (s *contextStub) Capture(context.Context, grounding.CaptureRequest) (ground
 	}
 	return testSnapshotSummary(), nil
 }
+func (s *contextStub) CaptureContext(ctx context.Context, req grounding.CaptureRequest, _ grounding.ContextRequest) (grounding.SnapshotSummary, grounding.UntrustedPageContext, error) {
+	summary, err := s.Capture(ctx, req)
+	if err != nil {
+		return grounding.SnapshotSummary{}, grounding.UntrustedPageContext{}, err
+	}
+	page := grounding.UntrustedPageContext(grounding.PageContextSnapshot{SchemaVersion: 1, Kind: grounding.ContextKind, SnapshotID: summary.SnapshotID, ProfileID: summary.ProfileID, TargetID: summary.TargetID, URL: summary.URL, CapturedAt: summary.CapturedAt, Elements: []grounding.ElementRecord{}, Redaction: grounding.RedactionSummary{SerializedBytes: 512}})
+	return summary, page, nil
+}
+func (s *contextStub) SnapshotContext(ctx context.Context, snapshotID, profileID, targetID string, _ grounding.ContextRequest) (grounding.SnapshotSummary, grounding.UntrustedPageContext, error) {
+	summary, err := s.VerifySnapshot(ctx, snapshotID, profileID, targetID)
+	if err != nil {
+		return grounding.SnapshotSummary{}, grounding.UntrustedPageContext{}, err
+	}
+	page, err := s.ContextForProvider(ctx, snapshotID, grounding.ContextRequest{})
+	return summary, page, err
+}
 func (s *contextStub) VerifySnapshot(_ context.Context, snapshotID, _, _ string) (grounding.SnapshotSummary, error) {
 	s.mu.Lock()
 	s.calls++

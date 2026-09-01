@@ -186,7 +186,7 @@ export type RpaAssistantGenerationEvent = {
   sessionId: string
   requestId: string
   sequence: number
-  type: 'context' | 'interpretation' | 'clarification' | 'retrieval' | 'generation' | 'correction' | 'validation' | 'admission' | 'usage' | 'cancelled' | 'failed' | 'completed'
+	type: 'context' | 'interpretation' | 'clarification' | 'retrieval' | 'generation' | 'draft' | 'correction' | 'validation' | 'admission' | 'usage' | 'cancelled' | 'failed' | 'completed'
   stage: string
   terminal: boolean
   payload: Record<string, unknown>
@@ -511,7 +511,7 @@ function decodeRisk(value: unknown): RpaAssistantPreview['risk'] {
 }
 
 function generationEventType(value: string): RpaAssistantGenerationEvent['type'] {
-  const allowed: RpaAssistantGenerationEvent['type'][] = ['context', 'interpretation', 'clarification', 'retrieval', 'generation', 'correction', 'validation', 'admission', 'usage', 'cancelled', 'failed', 'completed']
+	const allowed: RpaAssistantGenerationEvent['type'][] = ['context', 'interpretation', 'clarification', 'retrieval', 'generation', 'draft', 'correction', 'validation', 'admission', 'usage', 'cancelled', 'failed', 'completed']
   if (!allowed.includes(value as RpaAssistantGenerationEvent['type'])) throw new Error('Assistant generation event type is invalid.')
   return value as RpaAssistantGenerationEvent['type']
 }

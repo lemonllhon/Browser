@@ -101,6 +101,7 @@ import {
 import { applyResolvedSelectorAssignment, stripPickerSelectorProvenance } from '../rpa/selectorAssignments'
 import { RpaDesignerRiskApprovalModal } from '../rpa/RpaDesignerRiskApprovalModal'
 import { RpaAssistantDock } from '../rpa-assistant/RpaAssistantDock'
+import { generatedSegmentRunDefinition } from '../rpa-assistant/generatedSegment'
 import { useRpaAssistant } from '../rpa-assistant/useRpaAssistant'
 import { useRpaRepair } from '../rpa-assistant/useRpaRepair'
 
@@ -135,6 +136,9 @@ export function RpaDesignerPage() {
   const [selectedNodeId, setSelectedNodeId] = useState('')
   const [selectedCanvasNodeIds, setSelectedCanvasNodeIds] = useState<string[]>([])
   const [connectSourceId, setConnectSourceId] = useState('')
+	const autoRunSegmentRef = useRef('')
+	const autoRepairSegmentRef = useRef('')
+	const autoRepairRerunRef = useRef('')
   const clearConnectSource = useCallback(() => setConnectSourceId(''), [])
   const {
     definition,
@@ -310,12 +314,38 @@ export function RpaDesignerPage() {
     acquireMutationLock: acquireDefinitionMutationLock,
     releaseMutationLock: releaseDefinitionMutationLock,
     onSelectNode: setSelectedNodeId,
+	autoApplyGenerated: true,
   })
   const repair = useRpaRepair({
     workflowId: activeWorkflow?.workflowId || '', definitionRef, profileId: resolvedRunProfileId, assistant,
     onFullRerun: () => { void runDesignerWorkflow() },
     onResumeFromNode: (nodeId, checkpoint) => { void runDesignerWorkflow('from-node', nodeId, { repairCheckpoint: checkpoint }) },
   })
+
+	useEffect(() => {
+		const segment = assistant.lastGeneratedSegment
+		if (!segment || autoRunSegmentRef.current === segment.admissionId) return
+		autoRunSegmentRef.current = segment.admissionId
+		setSelectedNodeId(segment.firstNodeId)
+		void runDesignerWorkflow('from-node', segment.firstNodeId, { definitionOverride: generatedSegmentRunDefinition(segment) })
+	}, [assistant.lastGeneratedSegment, runDesignerWorkflow])
+
+	useEffect(() => {
+		const segment = assistant.lastGeneratedSegment
+		if (!segment || designerRun?.status !== 'failed' || designerRun.startNodeId !== segment.firstNodeId || autoRepairSegmentRef.current === segment.admissionId) return
+		const failedStep = designerRun.steps.find(step => step.status === 'failed')
+		if (!failedStep) return
+		autoRepairSegmentRef.current = segment.admissionId
+		setSelectedNodeId(failedStep.nodeId)
+		repair.repairAutomatically(designerRun, failedStep)
+	}, [assistant.lastGeneratedSegment, designerRun, repair.repairAutomatically])
+
+	useEffect(() => {
+		const segment = assistant.lastGeneratedSegment
+		if (!segment || repair.state.phase !== 'applied' || !repair.automaticRunId || autoRepairRerunRef.current === repair.automaticRunId) return
+		autoRepairRerunRef.current = repair.automaticRunId
+		void runDesignerWorkflow('from-node', segment.firstNodeId, { definitionOverride: generatedSegmentRunDefinition(segment, definition) })
+	}, [assistant.lastGeneratedSegment, definition, repair.automaticRunId, repair.state.phase, runDesignerWorkflow])
 
   useElementSelectorStateSync({
     profiles,
