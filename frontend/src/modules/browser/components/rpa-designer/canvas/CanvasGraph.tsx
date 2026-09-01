@@ -52,6 +52,8 @@ export function CanvasGraph({
   onRunNode,
   controller,
   assistantPreview,
+  assistantActivity,
+  assistantWorkingPoint,
   focusedAssistantChangeId,
 }: {
   definition: WorkflowDefinition
@@ -63,6 +65,8 @@ export function CanvasGraph({
   onRunNode: (nodeId: string) => void
   controller: DesignerCanvasController
   assistantPreview?: RpaAssistantPreview | null
+  assistantActivity?: string
+  assistantWorkingPoint?: { x: number; y: number } | null
   focusedAssistantChangeId?: string
 }) {
   return (
@@ -123,6 +127,8 @@ export function CanvasGraph({
             width={controller.canvasSize.width}
             height={controller.canvasSize.height}
             focusedChangeId={focusedAssistantChangeId}
+            activity={assistantActivity}
+            workingPoint={assistantWorkingPoint}
           />
             <svg className="absolute left-0 top-0" width={controller.canvasSize.width} height={controller.canvasSize.height} aria-hidden="true">
             {controller.renderedEdges.map(edge => {

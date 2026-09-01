@@ -751,6 +751,7 @@ export function RpaDesignerPage() {
                 normalizeBlockType={normalizeBlockType}
                 controlFlowBlockTypes={controlFlowBlockTypes}
                 assistantPreview={assistant.state.preview}
+                assistantStatus={assistant.state.status}
                 focusedAssistantChangeId={assistant.focusedChangeId}
                 recordedEventId={recordedEventId}
                 workflowNodeDraftFromRecordedEvent={workflowNodeDraftFromRecordedEvent}

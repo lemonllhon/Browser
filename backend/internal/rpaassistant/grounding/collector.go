@@ -72,7 +72,12 @@ func (s *Service) CaptureDestination(ctx context.Context, req DestinationRequest
 	if err != nil {
 		return DestinationContext{}, err
 	}
-	page, err := s.ContextForProvider(ctx, snapshot.SnapshotID, ContextRequest{})
+	stored, err := s.store.Get(snapshot.SnapshotID)
+	if err != nil {
+		s.RevokeSnapshot(snapshot.SnapshotID)
+		return DestinationContext{}, err
+	}
+	page, err := contextForProvider(stored, ContextRequest{}, s.policy)
 	if err != nil {
 		s.RevokeSnapshot(snapshot.SnapshotID)
 		return DestinationContext{}, err

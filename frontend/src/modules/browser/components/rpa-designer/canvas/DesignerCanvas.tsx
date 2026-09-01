@@ -22,6 +22,7 @@ import { CanvasGraph } from './CanvasGraph'
 import { CanvasMiniMap } from './CanvasMiniMap'
 import { CanvasToolbar } from './CanvasToolbar'
 import { edgePathStrategyOptions, edgeTypeOptions } from './canvasModel'
+import type { AssistantStatus } from '../../../rpa-assistant/assistantState'
 import type { BlockTemplate } from './types'
 import { useDesignerCanvasController } from './useDesignerCanvasController'
 
@@ -48,6 +49,7 @@ export type DesignerCanvasProps = {
   onRunNode: (nodeId: string) => void
   onCanvasInteraction: () => void
   assistantPreview?: RpaAssistantPreview | null
+  assistantStatus?: AssistantStatus
   focusedAssistantChangeId?: string
 }
 
@@ -74,12 +76,23 @@ export function DesignerCanvas({
   onRunNode,
   onCanvasInteraction,
   assistantPreview = null,
+  assistantStatus = 'idle',
   focusedAssistantChangeId = '',
 }: DesignerCanvasProps) {
-  const ghostPoints = useMemo(() => assistantPreview?.nodes.flatMap(change => {
-    const projection = change.kind === 'removed' ? change.before : change.after
-    return projection ? [{ x: projection.x, y: projection.y }] : []
-  }) || [], [assistantPreview])
+  const assistantActivity = assistantCanvasActivity(assistantStatus, Boolean(assistantPreview))
+  const assistantWorkingPoint = useMemo(() => {
+    if (!assistantActivity || assistantPreview) return null
+    const anchor = definition.nodes.find(node => node.id === selectedNodeId)
+      || (definition.nodes.length > 0 ? definition.nodes.reduce((rightmost, node) => node.x > rightmost.x ? node : rightmost) : undefined)
+    return anchor ? { x: anchor.x + 300, y: anchor.y } : { x: 280, y: 120 }
+  }, [assistantActivity, assistantPreview, definition.nodes, selectedNodeId])
+  const ghostPoints = useMemo(() => [
+    ...(assistantPreview?.nodes.flatMap(change => {
+      const projection = change.kind === 'removed' ? change.before : change.after
+      return projection ? [{ x: projection.x, y: projection.y }] : []
+    }) || []),
+    ...(assistantWorkingPoint ? [assistantWorkingPoint] : []),
+  ], [assistantPreview, assistantWorkingPoint])
   const controller = useDesignerCanvasController({
     workflowId: workflow?.workflowId || '',
     definition,
@@ -148,6 +161,8 @@ export function DesignerCanvas({
             onRunNode={onRunNode}
             controller={controller}
             assistantPreview={assistantPreview}
+            assistantActivity={assistantActivity}
+            assistantWorkingPoint={assistantWorkingPoint}
             focusedAssistantChangeId={focusedAssistantChangeId}
           />
           <NodeEditModal
@@ -193,4 +208,16 @@ export function DesignerCanvas({
       </div>
     </div>
   )
+}
+
+function assistantCanvasActivity(status: AssistantStatus, hasPreview: boolean): string {
+  if (hasPreview && (status === 'context' || status === 'interpretation' || status === 'retrieval' || status === 'generation')) return 'AI 正在校验节点'
+  switch (status) {
+    case 'context': return 'AI 正在核对页面'
+    case 'interpretation': return 'AI 正在理解任务'
+    case 'retrieval': return 'AI 正在分析节点能力'
+    case 'generation': return 'AI 正在创建节点'
+    case 'cancelling': return 'AI 正在中断'
+    default: return ''
+  }
 }

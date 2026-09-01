@@ -7,6 +7,8 @@ export function CanvasGhostDiff({
   width,
   height,
   focusedChangeId,
+  activity,
+  workingPoint,
 }: {
   preview: RpaAssistantPreview | null
   offsetX: number
@@ -14,12 +16,14 @@ export function CanvasGhostDiff({
   width: number
   height: number
   focusedChangeId?: string
+  activity?: string
+  workingPoint?: { x: number; y: number } | null
 }) {
-  if (!preview) return null
+  if (!preview && !workingPoint) return null
   return (
-    <div className="pointer-events-none absolute inset-0 z-10" data-rpa-assistant-ghost-layer="true" aria-hidden="true">
+    <div className="pointer-events-none absolute inset-0 z-10" data-rpa-assistant-ghost-layer="true">
       <svg className="absolute left-0 top-0 overflow-visible" width={width} height={height}>
-        {preview.edges.flatMap(change => {
+        {preview?.edges.flatMap(change => {
           const projections = change.kind === 'removed'
             ? change.before ? [{ projection: change.before, tone: 'removed' }] : []
             : change.after ? [{ projection: change.after, tone: change.kind }] : []
@@ -43,13 +47,27 @@ export function CanvasGhostDiff({
           })
         })}
       </svg>
-      {preview.nodes.map(change => {
+      {workingPoint && !preview ? (
+        <div
+          role="status"
+          aria-live="polite"
+          data-rpa-assistant-working-node="true"
+          className="absolute flex h-[108px] w-[218px] flex-col items-center justify-center gap-2 overflow-visible rounded-lg border-2 border-dashed border-[var(--color-accent)] bg-[var(--color-accent)]/10 px-3 py-2.5 text-center text-[var(--color-text-primary)] shadow-sm motion-safe:animate-pulse"
+          style={{ left: workingPoint.x + offsetX, top: workingPoint.y + offsetY }}
+        >
+          <span aria-hidden="true" className="absolute -inset-2 rounded-xl border-2 border-[var(--color-accent)]/45 motion-safe:animate-ping motion-reduce:hidden" />
+          <span className="text-sm font-semibold">{activity || 'AI 正在处理节点'}</span>
+          <span className="text-[11px] text-[var(--color-text-muted)]">完成后将显示真实节点预览</span>
+        </div>
+      ) : null}
+      {preview?.nodes.map(change => {
         const projection = change.kind === 'removed' ? change.before : change.after
         if (!projection) return null
         const focused = focusedChangeId === change.id
         return (
           <div
             key={change.id}
+            aria-hidden="true"
             data-rpa-assistant-ghost-id={change.id}
             className={[
               'absolute flex h-[108px] w-[218px] flex-col justify-between rounded-lg border-2 border-dashed px-3 py-2.5 shadow-sm',
@@ -62,6 +80,8 @@ export function CanvasGhostDiff({
             ].join(' ')}
             style={{ left: projection.x + offsetX, top: projection.y + offsetY }}
           >
+            {activity ? <span className="absolute -inset-2 rounded-xl border-2 border-[var(--color-accent)]/45 motion-safe:animate-ping motion-reduce:hidden" /> : null}
+            {activity ? <span className="text-[11px] font-semibold text-[var(--color-accent)]">{activity}</span> : null}
             <span className="text-xs font-semibold uppercase">{change.kind}</span>
             <span className="truncate text-sm font-semibold">{projection.label || projection.type}</span>
             <span className="truncate font-mono text-[11px] opacity-75">{projection.id}</span>

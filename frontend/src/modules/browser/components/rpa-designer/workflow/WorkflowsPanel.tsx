@@ -92,6 +92,7 @@ export function WorkflowsPanel({
   normalizeBlockType,
   controlFlowBlockTypes,
   assistantPreview,
+  assistantStatus,
   focusedAssistantChangeId,
   recordedEventId,
   workflowNodeDraftFromRecordedEvent,
@@ -151,6 +152,7 @@ export function WorkflowsPanel({
   normalizeBlockType: DesignerCanvasProps['normalizeBlockType']
   controlFlowBlockTypes: DesignerCanvasProps['controlFlowBlockTypes']
   assistantPreview?: DesignerCanvasProps['assistantPreview']
+  assistantStatus?: DesignerCanvasProps['assistantStatus']
   focusedAssistantChangeId?: string
   recordedEventId: (event: ProtoRpaDesignerRecorderEvent, index: number) => string
   workflowNodeDraftFromRecordedEvent: (event: ProtoRpaDesignerRecorderEvent) => unknown
@@ -243,6 +245,7 @@ export function WorkflowsPanel({
           normalizeBlockType={normalizeBlockType}
           controlFlowBlockTypes={controlFlowBlockTypes}
           assistantPreview={assistantPreview}
+          assistantStatus={assistantStatus}
           focusedAssistantChangeId={focusedAssistantChangeId}
           onAddSelectorHistory={onAddSelectorHistory}
           onDefinitionChange={onDefinitionChange}

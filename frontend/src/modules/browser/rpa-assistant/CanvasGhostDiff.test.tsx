@@ -22,6 +22,14 @@ describe('CanvasGhostDiff', () => {
     expect(screen.getByText('Old wait')).toBeInTheDocument()
     expect(container.querySelectorAll('button')).toHaveLength(0)
   })
+
+  it('shows a non-persistent animated node while AI is creating the patch', () => {
+    const { container } = render(<CanvasGhostDiff preview={null} offsetX={20} offsetY={10} width={800} height={600} activity="AI 正在创建节点" workingPoint={{ x: 300, y: 120 }} />)
+    const node = container.querySelector('[data-rpa-assistant-working-node="true"]') as HTMLElement
+    expect(node).toHaveStyle({ left: '320px', top: '130px' })
+    expect(screen.getByText('AI 正在创建节点')).toBeInTheDocument()
+    expect(node.querySelector('.motion-safe\\:animate-ping')).toBeInTheDocument()
+  })
 })
 
 function preview(): RpaAssistantPreview {

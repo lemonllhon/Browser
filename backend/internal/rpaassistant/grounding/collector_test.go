@@ -58,6 +58,21 @@ func TestContextForProviderRejectsChangedTargetGeneration(t *testing.T) {
 	}
 }
 
+func TestCaptureDestinationUsesTheSnapshotItJustCaptured(t *testing.T) {
+	first := samplePage("Search", "#kw")
+	first.URL = "https://www.baidu.com/"
+	second := samplePage("Late loading content", "#late")
+	second.URL = first.URL
+	service := newTestService(t, &queuedCollector{pages: []CollectedPage{first, second}})
+	captured, err := service.CaptureDestination(context.Background(), DestinationRequest{ProfileID: "profile-1", URL: first.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if captured.Page.URL != first.URL || captured.Page.Elements[0].Name != "Search" {
+		t.Fatalf("destination context did not use captured snapshot: %#v", captured.Page)
+	}
+}
+
 func TestCollectorCapabilitiesAreCategorical(t *testing.T) {
 	page := samplePage("Buy", "[data-testid='buy-button']")
 	page.UnresolvedCapabilities = []string{
