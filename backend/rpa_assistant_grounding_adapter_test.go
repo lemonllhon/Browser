@@ -68,6 +68,25 @@ func TestRpaAssistantUserPickRejectsStaleSessionGeneration(t *testing.T) {
 	}
 }
 
+func TestRpaAssistantGroundingPinsExplicitTargetWithinSession(t *testing.T) {
+	profileID := "grounding-explicit-target-test"
+	t.Cleanup(func() {
+		rpaDesignerSessions.mu.Lock()
+		delete(rpaDesignerSessions.sessions, profileID)
+		rpaDesignerSessions.mu.Unlock()
+	})
+	captured := rpaDesignerTargetSession{ProfileID: profileID, DebugPort: 9001, LifecycleGeneration: 3, Target: windowSyncTarget{Id: "target-captured"}}
+	current := captured
+	current.Target = windowSyncTarget{Id: "target-active"}
+	storeRpaDesignerSession(current)
+	if !groundingSessionMatchesRequest(captured, "target-captured") {
+		t.Fatal("explicit grounding target was invalidated by an unrelated active-tab change")
+	}
+	if groundingSessionMatchesRequest(captured, "") {
+		t.Fatal("implicit grounding target ignored an active-tab change")
+	}
+}
+
 func TestRpaAssistantGroundingAdapterUsesEmbeddedSemanticCollector(t *testing.T) {
 	script := grounding.CollectorScript()
 	if strings.TrimSpace(script) == "" {
@@ -109,6 +128,15 @@ func TestRpaAssistantGroundingRootTargetAllowsAboutBlank(t *testing.T) {
 	}
 	if target.Id != "page-1" {
 		t.Fatalf("about:blank target was not selected: %#v", target)
+	}
+}
+
+func TestRpaAssistantDestinationTargetWaitsPastInitialBlank(t *testing.T) {
+	if groundingDestinationTargetReady(windowSyncTarget{Type: "page", Url: "about:blank"}) {
+		t.Fatal("initial about:blank document was treated as the destination page")
+	}
+	if !groundingDestinationTargetReady(windowSyncTarget{Type: "page", Url: "https://www.baidu.com/"}) {
+		t.Fatal("normal destination page was not accepted")
 	}
 }
 

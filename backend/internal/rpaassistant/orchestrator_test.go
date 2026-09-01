@@ -212,6 +212,28 @@ func TestChatWorkflowRequestUsesPageContextAndGeneratesPatch(t *testing.T) {
 	}
 }
 
+func TestWorkflowRequestCanNavigateFromUnavailablePageContext(t *testing.T) {
+	for _, mode := range []string{"chat", "create", "modify"} {
+		t.Run(mode, func(t *testing.T) {
+			harness := newOrchestratorHarness(t, taskResult(), destinationPatchResult(false), patchResult(""))
+			harness.request.Mode = mode
+			if mode == "modify" {
+				harness.request.SelectedNodeIDs = []string{"n1"}
+			}
+			harness.request.ContextPolicy.IncludePage = false
+			harness.context.captureErr = errors.New("page URL is invalid")
+			harness.context.rejectEmptySnapshot = true
+			if err := harness.orchestrator.Start(context.Background(), harness.request); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = harness.orchestrator.RevokeAdmission("admission-orchestrator-fixed", RevokeWorkflowClosed) })
+			if harness.context.destinationCalls != 1 || !eventTypeExists(harness.events(), "admission") {
+				t.Fatalf("destination calls=%d events=%#v", harness.context.destinationCalls, harness.events())
+			}
+		})
+	}
+}
+
 func TestTaskInterpretationShapeRejectsMixedKind(t *testing.T) {
 	if validTaskInterpretationShape(TaskInterpretation{Kind: "chat_response", Message: "answer", TaskSpec: &TaskSpec{}}) {
 		t.Fatal("chat response accepted a task payload")
@@ -394,8 +416,60 @@ func TestProviderGraphProjectionIncludesWholeGraphAndSelection(t *testing.T) {
 	projection := providerGraphProjection(definition, []string{"second"})
 	nodes := projection["nodes"].([]map[string]any)
 	edges := projection["edges"].([]map[string]any)
-	if len(nodes) != 2 || len(edges) != 1 || nodes[0]["selected"] != false || nodes[1]["selected"] != true {
+	if len(nodes) != 2 || len(edges) != 1 || nodes[0]["selected"] != false || nodes[1]["selected"] != true || nodes[1]["label"] != "" {
 		t.Fatalf("current graph projection = %#v", projection)
+	}
+}
+
+func TestProviderNodeSchemasUseOnlyCanonicalAIContract(t *testing.T) {
+	catalog, err := sharedrpa.LoadCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected := []sharedrpa.CatalogNode{}
+	for _, node := range catalog.Nodes {
+		if node.Type == "new-tab" || node.Type == "event-click" {
+			selected = append(selected, node)
+		}
+	}
+	raw, err := json.Marshal(ProviderNodeSchemas(selected))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	for _, forbidden := range []string{`"defaultConfig"`, `"legacyDefaultConfig"`} {
+		if strings.Contains(text, forbidden) {
+			t.Fatalf("provider node contract leaked %s: %s", forbidden, text)
+		}
+	}
+	for _, required := range []string{`"aiDefaultConfig"`, `"outputPorts"`, `"selectorAssignments"`, `"active":true`, `"waitTabLoadedTimeout":30000`} {
+		if !strings.Contains(text, required) {
+			t.Fatalf("provider node contract omitted %s: %s", required, text)
+		}
+	}
+}
+
+func TestProviderWorkflowTemplatesRemoveRawSelectorExamples(t *testing.T) {
+	catalog, err := sharedrpa.LoadCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	templates, err := sharedrpa.LoadWorkflowTemplates()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(ProviderWorkflowTemplates(templates.Templates, catalog.Nodes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	for _, forbidden := range []string{`"itemSelector":`, `"targetSelector":`, `"selectorBindings":`, `"selectorAction":`, `[data-item-id]`, `item.taobao.com`} {
+		if strings.Contains(text, forbidden) {
+			t.Fatalf("provider workflow template leaked %s", forbidden)
+		}
+	}
+	if !strings.Contains(text, `"clickMode":"collect-targets"`) || !strings.Contains(text, `"edges"`) {
+		t.Fatalf("provider workflow template lost structural guidance: %s", text)
 	}
 }
 
@@ -685,17 +759,18 @@ func (s *inferenceStub) callCount() int {
 }
 
 type contextStub struct {
-	mu               sync.Mutex
-	calls            int
-	captureCalls     int
-	captureErr       error
-	failAfter        int
-	summary          grounding.SnapshotSummary
-	blockAt          int
-	entered          chan struct{}
-	release          chan struct{}
-	destinationCalls int
-	releaseCalls     int
+	mu                  sync.Mutex
+	calls               int
+	captureCalls        int
+	captureErr          error
+	failAfter           int
+	summary             grounding.SnapshotSummary
+	blockAt             int
+	entered             chan struct{}
+	release             chan struct{}
+	destinationCalls    int
+	releaseCalls        int
+	rejectEmptySnapshot bool
 }
 
 func (s *contextStub) Capture(context.Context, grounding.CaptureRequest) (grounding.SnapshotSummary, error) {
@@ -711,7 +786,7 @@ func (s *contextStub) Capture(context.Context, grounding.CaptureRequest) (ground
 	}
 	return testSnapshotSummary(), nil
 }
-func (s *contextStub) VerifySnapshot(context.Context, string, string, string) (grounding.SnapshotSummary, error) {
+func (s *contextStub) VerifySnapshot(_ context.Context, snapshotID, _, _ string) (grounding.SnapshotSummary, error) {
 	s.mu.Lock()
 	s.calls++
 	call := s.calls
@@ -719,7 +794,11 @@ func (s *contextStub) VerifySnapshot(context.Context, string, string, string) (g
 	blockAt := s.blockAt
 	entered := s.entered
 	release := s.release
+	rejectEmptySnapshot := s.rejectEmptySnapshot
 	s.mu.Unlock()
+	if rejectEmptySnapshot && strings.TrimSpace(snapshotID) == "" {
+		return grounding.SnapshotSummary{}, &grounding.Error{Code: grounding.CodeSnapshotNotFound, Message: "snapshot is required", Retriable: true}
+	}
 	if blockAt > 0 && call == blockAt {
 		close(entered)
 		<-release

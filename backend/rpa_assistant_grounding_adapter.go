@@ -133,10 +133,18 @@ func (c *rpaAssistantGroundingCollector) Collect(ctx context.Context, req ground
 	if err := ctx.Err(); err != nil {
 		return grounding.CollectedPage{}, err
 	}
-	if !rpaDesignerSessionIsCurrent(session) {
+	if !groundingSessionMatchesRequest(session, req.TargetID) {
 		return grounding.CollectedPage{}, fmt.Errorf("grounding session changed during collection")
 	}
 	return page, nil
+}
+
+func groundingSessionMatchesRequest(session rpaDesignerTargetSession, requestedTargetID string) bool {
+	current, ok := currentRpaDesignerSession(session.ProfileID)
+	if !ok || current.LifecycleGeneration != session.LifecycleGeneration || current.DebugPort != session.DebugPort {
+		return false
+	}
+	return strings.TrimSpace(requestedTargetID) != "" || current.Target.Id == session.Target.Id
 }
 
 func groundingTargetGeneration(session rpaDesignerTargetSession, target windowSyncTarget) string {

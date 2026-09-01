@@ -302,13 +302,12 @@ export function useRpaAssistant({
       const baseDefinitionHash = await workflowDefinitionHash(before)
       if (!scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)) throw staleOperationError()
 	  let context: RpaAssistantPageContextSummary | null = null
-	  if (expectedProfileId && (current.mode !== 'chat' || (policy === 'ask' && current.screenshotEnabled))) {
-		context = await captureContext(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)
-	  } else if (expectedProfileId && policy === 'always') {
+	  const pageContextRequired = policy === 'ask' && current.screenshotEnabled
+	  if (expectedProfileId && (current.mode !== 'chat' || pageContextRequired || policy === 'always')) {
 		try {
 		  context = await captureContext(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)
 		} catch (error) {
-		  if (!scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)) throw error
+		  if (pageContextRequired || !scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)) throw error
 		}
 	  }
 	  if (!scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)) throw staleOperationError()

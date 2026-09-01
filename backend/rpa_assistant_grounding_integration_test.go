@@ -44,6 +44,31 @@ func TestRpaAssistantGroundingFixtures(t *testing.T) {
 	collector := &rpaAssistantGroundingCollector{app: &App{}}
 	service := grounding.NewService(collector)
 	defer service.Shutdown()
+	t.Run("destination-navigation", func(t *testing.T) {
+		source, err := createWindowSyncTarget(debugPort, "about:blank")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = closeWindowSyncTarget(debugPort, source.Id) }()
+		profileID := "grounding-destination-navigation"
+		storeRpaDesignerSession(rpaDesignerTargetSession{ProfileID: profileID, DebugPort: debugPort, Target: source, TargetURL: source.Url})
+		defer func() {
+			rpaDesignerSessions.mu.Lock()
+			delete(rpaDesignerSessions.sessions, profileID)
+			rpaDesignerSessions.mu.Unlock()
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		destinationURL := server.URL + "/" + manifest.Fixtures[0].Path
+		captured, err := service.CaptureDestination(ctx, grounding.DestinationRequest{ProfileID: profileID, URL: destinationURL})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = service.ReleaseDestination(context.Background(), captured.Lease) }()
+		if captured.Snapshot.URL == "about:blank" || !strings.HasPrefix(captured.Snapshot.URL, server.URL) {
+			t.Fatalf("destination snapshot URL = %q", captured.Snapshot.URL)
+		}
+	})
 	for _, fixture := range manifest.Fixtures {
 		fixture := fixture
 		t.Run(fixture.ID, func(t *testing.T) {

@@ -43,6 +43,24 @@ describe('useRpaAssistant', () => {
 		expect(harness.result.current.state.error).toBeNull()
 	})
 
+	it('lets Create navigate from about:blank when initial page capture is unavailable', async () => {
+		const captureContext = vi.fn(async () => { throw new Error('page URL is invalid') })
+		const harness = renderAssistant({ captureContext })
+		await waitFor(() => expect(harness.result.current.state.configured).toBe(true))
+		act(() => harness.result.current.setMode('create'))
+		await waitFor(() => expect(harness.result.current.state.mode).toBe('create'))
+		act(() => {
+			harness.result.current.open()
+			harness.result.current.setPrompt('Open Baidu and search for Beijing weather')
+		})
+		await act(async () => { await harness.result.current.start() })
+		expect(captureContext).toHaveBeenCalled()
+		expect(harness.transport.start).toHaveBeenCalledWith(expect.objectContaining({
+			mode: 'create', contextPolicy: expect.objectContaining({ includePage: false, includeSelectedGraph: true }),
+		}))
+		expect(harness.result.current.state.error).toBeNull()
+	})
+
   it('applies one matching commit through one locked history update with fixed IDs', async () => {
     const harness = renderAssistant()
     await harness.start()

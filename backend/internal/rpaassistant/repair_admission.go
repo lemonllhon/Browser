@@ -59,7 +59,7 @@ func (o *Orchestrator) AdmitRepair(ctx context.Context, input RepairAdmissionInp
 			SchemaVersion: SchemaVersion, SessionID: input.SessionID, RequestID: input.RequestID, WorkflowID: input.WorkflowID,
 			BaseDefinitionHash: input.BaseDefinitionHash, DefinitionHash: evaluation.DefinitionHash, ExecutionHash: evaluation.ExecutionHash,
 			SnapshotID: input.SnapshotID, CatalogHash: o.catalog.Hash(), CatalogVersion: sharedrpa.CatalogVersion,
-			PromptVersion: "workflow-repair.v1", ProviderVersion: input.ProviderVersion,
+			PromptVersion: RepairPromptVersion, ProviderVersion: input.ProviderVersion,
 			RepairScopeID: input.ScopeID, RepairScopeDigest: input.ScopeDigest, FailureChainID: input.FailureChainID,
 			RepairEvidenceDigest: input.EvidenceDigest, RepairAttempt: input.Attempt, Preview: preview,
 		},

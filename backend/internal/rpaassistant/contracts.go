@@ -49,8 +49,9 @@ func StampWorkflowPatchMetadata(raw []byte, patchProvider sharedrpa.PatchProvide
 }
 
 const (
-	SchemaVersion = 1
-	PromptVersion = "workflow-generation.v2"
+	SchemaVersion       = 1
+	PromptVersion       = "workflow-generation.v3"
+	RepairPromptVersion = "workflow-repair.v2"
 )
 
 type ErrorCode string

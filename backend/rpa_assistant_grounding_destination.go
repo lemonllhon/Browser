@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"trace-browser/backend/internal/rpaassistant/grounding"
 )
@@ -47,22 +48,66 @@ func (c *rpaAssistantGroundingCollector) OpenDestination(ctx context.Context, re
 		_ = c.CloseDestination(context.Background(), lease)
 		return grounding.DestinationLease{}, err
 	}
+	target, err = waitRpaAssistantDestinationPage(ctx, session.DebugPort, target, destinationURL, 10*time.Second)
+	if err != nil {
+		_ = c.CloseDestination(context.Background(), lease)
+		return grounding.DestinationLease{}, err
+	}
 	session.Target = target
-	session.TargetURL = destinationURL
+	session.TargetURL = target.Url
 	if !storeRpaDesignerSession(session) {
 		_ = c.CloseDestination(context.Background(), lease)
 		return grounding.DestinationLease{}, fmt.Errorf("RPA Designer session changed while opening the destination page")
 	}
-	if err := rpaDesignerWaitForTargetPageInteractive(ctx, session.DebugPort, target, 10000); err != nil {
-		_ = c.CloseDestination(context.Background(), lease)
-		return grounding.DestinationLease{}, err
-	}
-	if refreshed, refreshErr := rpaDesignerTargetByID(session.DebugPort, target.Id, destinationURL); refreshErr == nil {
-		session.Target = refreshed
-		session.TargetURL = refreshed.Url
-		storeRpaDesignerSession(session)
-	}
 	return lease, nil
+}
+
+func waitRpaAssistantDestinationPage(ctx context.Context, debugPort int, target windowSyncTarget, destinationURL string, timeout time.Duration) (windowSyncTarget, error) {
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	deadline := time.Now().Add(timeout)
+	var lastErr error
+	for {
+		if err := ctx.Err(); err != nil {
+			return windowSyncTarget{}, err
+		}
+		invalidatePageWebSocketTargets(debugPort)
+		targets, err := pageWebSocketTargets(debugPort)
+		if err != nil {
+			lastErr = err
+		} else {
+			for _, current := range targets {
+				if current.Id != target.Id {
+					continue
+				}
+				target = current
+				if groundingDestinationTargetReady(target) {
+					remaining := time.Until(deadline)
+					if remaining > 0 {
+						if err := rpaDesignerWaitForTargetPageInteractive(ctx, debugPort, target, int(remaining.Milliseconds())); err == nil {
+							return target, nil
+						} else {
+							lastErr = err
+						}
+					}
+				}
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			if lastErr != nil {
+				return windowSyncTarget{}, fmt.Errorf("destination page %s did not become ready: %w", destinationURL, lastErr)
+			}
+			return windowSyncTarget{}, fmt.Errorf("destination page %s did not become ready", destinationURL)
+		}
+		time.Sleep(120 * time.Millisecond)
+	}
+}
+
+func groundingDestinationTargetReady(target windowSyncTarget) bool {
+	pageURL := strings.TrimSpace(target.Url)
+	return pageURL != "" && !strings.EqualFold(pageURL, "about:blank") && grounding.PageURLGroundable(pageURL)
 }
 
 func (c *rpaAssistantGroundingCollector) CloseDestination(_ context.Context, lease grounding.DestinationLease) error {
