@@ -100,6 +100,16 @@ func TestValidateAllEligibleAIDefaults(t *testing.T) {
 				t.Fatalf("AI default for %q is invalid: %+v", catalogNode.Type, findings)
 			}
 		}
+		for _, assignment := range catalogNode.SelectorAssignments {
+			if assignment.AIWritable != nil && !*assignment.AIWritable {
+				continue
+			}
+			for _, path := range selectorContractPaths(assignment, catalogNode.AIDefaultConfig) {
+				if value, present := valueAtConfigPath(catalogNode.AIDefaultConfig, path); present && nonEmptyJSONValue(value) {
+					t.Fatalf("AI default for %q contains raw selector at %q", catalogNode.Type, path)
+				}
+			}
+		}
 	}
 }
 

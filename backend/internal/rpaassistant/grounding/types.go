@@ -256,6 +256,30 @@ type Collector interface {
 	Collect(context.Context, CaptureRequest) (CollectedPage, error)
 }
 
+type DestinationRequest struct {
+	ProfileID string
+	URL       string
+}
+
+type DestinationLease struct {
+	ProfileID        string
+	TargetID         string
+	PreviousTargetID string
+	PreviousURL      string
+	Created          bool
+}
+
+type DestinationContext struct {
+	Snapshot SnapshotSummary
+	Page     UntrustedPageContext
+	Lease    DestinationLease
+}
+
+type DestinationCollector interface {
+	OpenDestination(context.Context, DestinationRequest) (DestinationLease, error)
+	CloseDestination(context.Context, DestinationLease) error
+}
+
 type AssignmentTarget struct {
 	OperationID string
 	NodeID      string

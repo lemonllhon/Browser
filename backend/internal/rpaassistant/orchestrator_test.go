@@ -241,6 +241,77 @@ func TestGeneratePatchCorrection(t *testing.T) {
 	}
 }
 
+func TestGeneratePatchCorrectsStrictValidationFailure(t *testing.T) {
+	harness := newOrchestratorHarness(t, taskResult(), patchResult(""), patchResult(""))
+	validationCalls := 0
+	harness.orchestrator.validator = validatorFunc(func(base sharedrpa.WorkflowDefinition, patch sharedrpa.WorkflowPatch, _ EvaluationContext) (sharedrpa.PatchEvaluation, error) {
+		validationCalls++
+		definition, _ := cloneDefinition(base)
+		report := sharedrpa.ValidationReport{SchemaVersion: 1, Status: "error", ApplyEnabled: false, Findings: []sharedrpa.ValidationFinding{{Code: "port_cardinality", Severity: "error", Message: "normal output requires an edge", NodeID: "n1"}}, BlockingReasons: []string{"normal output requires an edge"}}
+		if validationCalls > 1 {
+			definition.Nodes[0].X = 40
+			report = sharedrpa.ValidationReport{SchemaVersion: 1, Status: "pass", ApplyEnabled: true, Findings: []sharedrpa.ValidationFinding{}, BlockingReasons: []string{}}
+		}
+		return sharedrpa.PatchEvaluation{Definition: definition, IDMap: map[string]string{}, DefinitionHash: strings.Repeat("b", 64), ExecutionHash: strings.Repeat("c", 64), Operations: patch.Operations, Report: report}, nil
+	})
+	if err := harness.orchestrator.Start(context.Background(), harness.request); err != nil {
+		t.Fatal(err)
+	}
+	if validationCalls != 2 || harness.inference.callCount() != 3 || !eventStageExists(harness.events(), "validation_correction") {
+		t.Fatalf("validation calls=%d inference calls=%d events=%#v", validationCalls, harness.inference.callCount(), harness.events())
+	}
+	harness.inference.mu.Lock()
+	request := harness.inference.requests[2]
+	harness.inference.mu.Unlock()
+	var input map[string]any
+	if err := json.Unmarshal([]byte(request.Messages[0].Content), &input); err != nil {
+		t.Fatal(err)
+	}
+	correction, ok := input["validationCorrection"].(map[string]any)
+	if !ok || correction["rejectedPatch"] == nil || len(correction["findings"].([]any)) != 1 {
+		t.Fatalf("validation correction=%#v", correction)
+	}
+}
+
+func TestGeneratePatchGroundsNavigationDestinationBeforeRetry(t *testing.T) {
+	harness := newOrchestratorHarness(t, taskResult(), destinationPatchResult(true), patchResult(""))
+	if err := harness.orchestrator.Start(context.Background(), harness.request); err != nil {
+		t.Fatal(err)
+	}
+	harness.context.mu.Lock()
+	destinationCalls := harness.context.destinationCalls
+	harness.context.mu.Unlock()
+	if destinationCalls != 1 || !eventStageExists(harness.events(), "destination_ready") {
+		t.Fatalf("destination calls=%d events=%#v", destinationCalls, harness.events())
+	}
+	harness.inference.mu.Lock()
+	request := harness.inference.requests[2]
+	harness.inference.mu.Unlock()
+	if !strings.Contains(request.Messages[0].Content, `"destinationGrounding"`) || !strings.Contains(request.Messages[0].Content, `"https://www.baidu.com/"`) {
+		t.Fatalf("destination retry input=%s", request.Messages[0].Content)
+	}
+	if err := harness.orchestrator.RevokeAdmission("admission-orchestrator-fixed", RevokeWorkflowClosed); err != nil {
+		t.Fatal(err)
+	}
+	harness.context.mu.Lock()
+	releaseCalls := harness.context.releaseCalls
+	harness.context.mu.Unlock()
+	if releaseCalls != 1 {
+		t.Fatalf("destination releases=%d", releaseCalls)
+	}
+}
+
+func TestGeneratePatchGroundsProposedNavigationWithoutUnresolvedFlag(t *testing.T) {
+	harness := newOrchestratorHarness(t, taskResult(), destinationPatchResult(false), patchResult(""))
+	if err := harness.orchestrator.Start(context.Background(), harness.request); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = harness.orchestrator.RevokeAdmission("admission-orchestrator-fixed", RevokeWorkflowClosed) })
+	if harness.context.destinationCalls != 1 || harness.inference.callCount() != 3 {
+		t.Fatalf("destination calls=%d inference calls=%d", harness.context.destinationCalls, harness.inference.callCount())
+	}
+}
+
 func TestGeneratePatchInvalidGraph(t *testing.T) {
 	harness := newOrchestratorHarness(t, taskResult(), patchResult(""))
 	harness.validator.applyEnabled = false
@@ -614,15 +685,17 @@ func (s *inferenceStub) callCount() int {
 }
 
 type contextStub struct {
-	mu           sync.Mutex
-	calls        int
-	captureCalls int
-	captureErr   error
-	failAfter    int
-	summary      grounding.SnapshotSummary
-	blockAt      int
-	entered      chan struct{}
-	release      chan struct{}
+	mu               sync.Mutex
+	calls            int
+	captureCalls     int
+	captureErr       error
+	failAfter        int
+	summary          grounding.SnapshotSummary
+	blockAt          int
+	entered          chan struct{}
+	release          chan struct{}
+	destinationCalls int
+	releaseCalls     int
 }
 
 func (s *contextStub) Capture(context.Context, grounding.CaptureRequest) (grounding.SnapshotSummary, error) {
@@ -667,6 +740,20 @@ func (s *contextStub) ResolveAssignments(context.Context, grounding.ResolveAssig
 }
 func (s *contextStub) VerifyBindings(context.Context, grounding.VerifyBindingsRequest) (grounding.BindingVerification, error) {
 	return grounding.BindingVerification{Fresh: true, DOMSignature: "dom", Results: []grounding.BindingResult{}}, nil
+}
+func (s *contextStub) CaptureDestination(context.Context, grounding.DestinationRequest) (grounding.DestinationContext, error) {
+	s.mu.Lock()
+	s.destinationCalls++
+	s.mu.Unlock()
+	summary := grounding.SnapshotSummary{SnapshotID: "destination-snapshot", ProfileID: "profile", TargetID: "destination-target", URL: "https://www.baidu.com/", Title: "百度一下", CapturedAt: time.Now(), ElementCount: 2, Classification: "public", Redaction: grounding.RedactionSummary{SerializedBytes: 1024}}
+	page := grounding.UntrustedPageContext(grounding.PageContextSnapshot{SchemaVersion: 1, Kind: grounding.ContextKind, SnapshotID: summary.SnapshotID, ProfileID: summary.ProfileID, TargetID: summary.TargetID, URL: summary.URL, Title: summary.Title, CapturedAt: summary.CapturedAt, Elements: []grounding.ElementRecord{{ElementRef: "search-box", Role: "searchbox"}, {ElementRef: "search-button", Role: "button"}}, Redaction: summary.Redaction})
+	return grounding.DestinationContext{Snapshot: summary, Page: page, Lease: grounding.DestinationLease{ProfileID: summary.ProfileID, TargetID: summary.TargetID, PreviousTargetID: "target", Created: true}}, nil
+}
+func (s *contextStub) ReleaseDestination(context.Context, grounding.DestinationLease) error {
+	s.mu.Lock()
+	s.releaseCalls++
+	s.mu.Unlock()
+	return nil
 }
 
 type catalogStub struct{ hash string }
@@ -751,6 +838,16 @@ func patchResult(extraConfig string) provider.Result {
 		operation = `{"opId":"add","kind":"addNode","clientRef":"new","nodeType":"event-click","label":"Click","config":{"selector":"#model-authored"},"x":40,"y":0,"rationale":"click"}`
 	}
 	text := `{"schemaVersion":1,"catalogVersion":1,"patchId":"patch","sessionId":"session","baseDefinitionHash":"` + baseHash + `","catalogHash":"` + strings.Repeat("d", 64) + `","operations":[` + operation + `],"elementAssignments":[],"referencedElementRefs":[],"unresolvedRequirements":[],"rationale":"move","riskSummary":{"minimumRisk":"low","actionCount":0,"effects":[]},"provider":{"providerId":"fake","modelId":"fake","protocol":"responses"},"generatedAt":"2026-08-31T12:00:00Z"}`
+	return provider.Result{SchemaVersion: 1, Protocol: provider.ProtocolResponses, StructuredMode: provider.StructuredJSONSchema, Text: text}
+}
+
+func destinationPatchResult(unresolved bool) provider.Result {
+	baseHash, _ := sharedrpa.DefinitionHash(sharedrpa.WorkflowDefinition{SchemaVersion: 1, Nodes: []sharedrpa.WorkflowNode{{ID: "n1", Type: "trigger", Label: "Start", X: 0, Y: 0, Config: map[string]any{}}}, Edges: []sharedrpa.WorkflowEdge{}, Variables: map[string]string{}, Settings: map[string]string{}})
+	requirements := `[]`
+	if unresolved {
+		requirements = `["Baidu search elements were not observed"]`
+	}
+	text := `{"schemaVersion":1,"catalogVersion":1,"patchId":"patch-navigation","sessionId":"session","baseDefinitionHash":"` + baseHash + `","catalogHash":"` + strings.Repeat("d", 64) + `","operations":[{"opId":"open","kind":"addNode","clientRef":"open-baidu","nodeType":"new-tab","label":"打开百度","config":{"url":"https://www.baidu.com/","active":true,"waitTabLoaded":true},"x":40,"y":0,"rationale":"open destination"}],"elementAssignments":[],"referencedElementRefs":[],"unresolvedRequirements":` + requirements + `,"rationale":"navigate before grounding","riskSummary":{"minimumRisk":"low","actionCount":0,"effects":[]},"provider":{"providerId":"fake","modelId":"fake","protocol":"responses"},"generatedAt":"2026-08-31T12:00:00Z"}`
 	return provider.Result{SchemaVersion: 1, Protocol: provider.ProtocolResponses, StructuredMode: provider.StructuredJSONSchema, Text: text}
 }
 

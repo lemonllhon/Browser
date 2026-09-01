@@ -96,10 +96,12 @@ func addNodeGroundingRequirements(opID, clientRef string, node sharedrpa.Workflo
 		}
 		paths := selectorContractPaths(contract, node.Config)
 		for _, path := range paths {
-			if value, present := valueAtConfigPath(providedConfig, path); present && nonEmptyJSONValue(value) {
+			value, present := valueAtConfigPath(providedConfig, path)
+			hasSelector := present && nonEmptyJSONValue(value)
+			if hasSelector {
 				*findings = append(*findings, operationFinding("raw_selector_not_allowed", opID, fmt.Sprintf("AI patch cannot provide raw selector at %q", path)))
 			}
-			if contract.Required || configPathPresent(providedConfig, path) {
+			if contract.Required || hasSelector {
 				requirements = append(requirements, groundingRequirement{opID: opID, clientRef: clientRef, path: path, role: contract.Role, required: contract.Required})
 			}
 		}
@@ -146,7 +148,9 @@ func updateNodeGroundingRequirements(opID, nodeID string, node sharedrpa.Workflo
 				continue
 			}
 			seen[selectorPath] = true
-			if value, present := valueAtConfigPath(prospective.Config, selectorPath); present && nonEmptyJSONValue(value) {
+			value, present := valueAtConfigPath(prospective.Config, selectorPath)
+			hasSelector := present && nonEmptyJSONValue(value)
+			if hasSelector {
 				*findings = append(*findings, operationFinding("raw_selector_not_allowed", opID, fmt.Sprintf("AI patch cannot provide raw selector at %q", selectorPath)))
 			}
 			for _, unsetPath := range unset {
@@ -154,7 +158,9 @@ func updateNodeGroundingRequirements(opID, nodeID string, node sharedrpa.Workflo
 					*findings = append(*findings, operationFinding("required_selector_unset", opID, fmt.Sprintf("required selector path %q cannot be unset", selectorPath)))
 				}
 			}
-			requirements = append(requirements, groundingRequirement{opID: opID, nodeID: nodeID, path: selectorPath, role: contract.Role, required: contract.Required})
+			if contract.Required || hasSelector {
+				requirements = append(requirements, groundingRequirement{opID: opID, nodeID: nodeID, path: selectorPath, role: contract.Role, required: contract.Required})
+			}
 		}
 	}
 	return requirements
@@ -261,10 +267,6 @@ func valueAtConfigPath(config map[string]any, path string) (any, bool) {
 	return current, true
 }
 
-func configPathPresent(config map[string]any, path string) bool {
-	_, present := valueAtConfigPath(config, path)
-	return present
-}
 func nonEmptyJSONValue(value any) bool { return !emptyRequiredValue(value) }
 
 func sameStringSet(left, right map[string]bool) bool {

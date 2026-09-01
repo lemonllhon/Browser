@@ -47,7 +47,7 @@ func TestValidatePatchGrounding(t *testing.T) {
 	base := patchBaseDefinition()
 	baseHash, _ := sharedrpa.DefinitionHash(base)
 	patch := validPatch(baseHash, []sharedrpa.PatchOperation{
-		sharedrpa.AddNodeOperation{OperationBase: opBase("add-click", "addNode"), ClientRef: "click", NodeType: "event-click", Label: "Click", Config: map[string]any{"clickMode": "single"}},
+		sharedrpa.AddNodeOperation{OperationBase: opBase("add-click", "addNode"), ClientRef: "click", NodeType: "event-click", Label: "Click", Config: map[string]any{"clickMode": "single", "itemSelector": "", "targetSelector": ""}},
 		sharedrpa.AddNodeOperation{OperationBase: opBase("add-next", "addNode"), ClientRef: "next", NodeType: "delay", Label: "Next", Config: map[string]any{"time": 1}},
 		sharedrpa.AddEdgeOperation{OperationBase: opBase("to-click", "addEdge"), ClientRef: "to-click", SourceRef: "delay", TargetRef: "click", EdgeType: "normal", PathStrategy: "bezier"},
 		sharedrpa.AddEdgeOperation{OperationBase: opBase("from-click", "addEdge"), ClientRef: "from-click", SourceRef: "click", TargetRef: "next", EdgeType: "normal", PathStrategy: "bezier"},
