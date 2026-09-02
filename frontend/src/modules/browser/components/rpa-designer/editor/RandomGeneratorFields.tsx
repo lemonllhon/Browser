@@ -53,7 +53,7 @@ export function RandomGeneratorOutputsField({
         <div key={index} className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           <div className="mb-3 flex items-center justify-between gap-2">
             <div className="text-sm font-semibold text-[var(--color-text-primary)]">输出 {index + 1}</div>
-            <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => deleteRow(index)}>
+            <Button size="sm" variant="ghost" className="text-[var(--color-error)] hover:text-[var(--color-error)]" onClick={() => deleteRow(index)}>
               <Trash2 className="h-3.5 w-3.5" />
               删除
             </Button>

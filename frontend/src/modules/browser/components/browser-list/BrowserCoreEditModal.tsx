@@ -65,7 +65,7 @@ export function BrowserCoreEditModal({
             <Button variant="secondary" onClick={onValidatePath}>验证</Button>
           </div>
           {validation && (
-            <div className={`flex items-center gap-1 mt-1 text-sm ${validation.valid ? 'text-green-600' : 'text-red-600'}`}>
+            <div className={`flex items-center gap-1 mt-1 text-sm ${validation.valid ? 'text-[var(--color-success)]' : 'text-[var(--color-error)]'}`}>
               {validation.valid ? <CheckCircle className="w-4 h-4" /> : <XCircle className="w-4 h-4" />}
               {validation.message}
             </div>

@@ -315,8 +315,8 @@ interface ProxyRowProps {
 function SpeedBadge({ testing, result }: { testing: boolean; result?: SpeedResult }) {
   if (testing) return <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--color-text-muted)] shrink-0" />
   if (!result) return null
-  if (!result.ok) return <span className="text-xs text-red-500 shrink-0">失败</span>
-  const color = result.latencyMs < 200 ? 'text-green-500' : result.latencyMs < 500 ? 'text-yellow-500' : 'text-red-500'
+  if (!result.ok) return <span className="text-xs text-[var(--color-error)] shrink-0">失败</span>
+  const color = result.latencyMs < 200 ? 'text-[var(--color-success)]' : result.latencyMs < 500 ? 'text-[var(--color-warning)]' : 'text-[var(--color-error)]'
   return <span className={`text-xs font-medium shrink-0 ${color}`}>{result.latencyMs}ms</span>
 }
 
@@ -338,7 +338,7 @@ function ProxyRow({ proxy, selected, testing, selectable, speedResult, onSelect,
         </div>
       </div>
       <SpeedBadge testing={testing} result={speedResult} />
-      {!selectable && !testing && <span className="text-xs text-amber-600 shrink-0">待健康检测</span>}
+      {!selectable && !testing && <span className="text-xs text-[var(--color-warning)] shrink-0">待健康检测</span>}
       <button
         onClick={onTest}
         disabled={testing}

@@ -327,7 +327,7 @@ export function InstanceBackupRestoreModal({
           <button
             type="button"
             aria-pressed={tab === 'export'}
-            className={`h-8 px-4 rounded-md text-sm font-medium transition-all duration-200 ${tab === 'export' ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)] shadow-md ring-1 ring-[var(--color-accent)]/40' : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)] hover:text-[var(--color-text-primary)]'}`}
+            className={`h-8 px-4 rounded-md text-sm font-medium transition-all duration-200 ${tab === 'export' ? 'bg-[var(--color-accent)] text-[var(--color-accent-foreground)] shadow-md ring-1 ring-[var(--color-accent)]/40' : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)] hover:text-[var(--color-text-primary)]'}`}
             onClick={() => setTab('export')}
           >
             导出
@@ -335,7 +335,7 @@ export function InstanceBackupRestoreModal({
           <button
             type="button"
             aria-pressed={tab === 'restore'}
-            className={`h-8 px-4 rounded-md text-sm font-medium transition-all duration-200 ${tab === 'restore' ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)] shadow-md ring-1 ring-[var(--color-accent)]/40' : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)] hover:text-[var(--color-text-primary)]'}`}
+            className={`h-8 px-4 rounded-md text-sm font-medium transition-all duration-200 ${tab === 'restore' ? 'bg-[var(--color-accent)] text-[var(--color-accent-foreground)] shadow-md ring-1 ring-[var(--color-accent)]/40' : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)] hover:text-[var(--color-text-primary)]'}`}
             onClick={() => setTab('restore')}
           >
             导入恢复
@@ -639,7 +639,7 @@ function ModeButton({ active, label, onClick }: { active: boolean; label: string
       type="button"
       aria-pressed={active}
       onClick={onClick}
-      className={`h-8 rounded-md px-4 text-sm font-medium transition-all duration-200 ${active ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)] shadow-sm' : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)] hover:text-[var(--color-text-primary)]'}`}
+      className={`h-8 rounded-md px-4 text-sm font-medium transition-all duration-200 ${active ? 'bg-[var(--color-accent)] text-[var(--color-accent-foreground)] shadow-sm' : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)] hover:text-[var(--color-text-primary)]'}`}
     >
       {label}
     </button>

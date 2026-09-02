@@ -762,7 +762,7 @@ export function BrowserEditPage() {
 
       <Card title="指纹配置" subtitle="配置浏览器指纹参数" overflow="visible">
         {!migrationUi.allowFingerprintEditing && !isCreate ? (
-          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-600">
+          <div className="rounded-lg border border-[var(--color-warning)]/30 bg-[var(--color-warning)]/10 p-4 text-sm text-[var(--color-warning)]">
             此实例仍使用旧指纹。请先点击页面顶部的“迁移旧指纹”，迁移完成后再编辑地区和指纹配置。
           </div>
         ) : (
@@ -871,7 +871,7 @@ export function BrowserEditPage() {
       >
         <div className="space-y-4 text-sm text-[var(--color-text-secondary)]">
           {migrationLoading && <p>正在只读分析旧指纹参数…</p>}
-          {migrationError && <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-red-500">{migrationError}</div>}
+          {migrationError && <div className="rounded-lg border border-[var(--color-error)]/30 bg-[var(--color-error)]/10 p-3 text-[var(--color-error)]">{migrationError}</div>}
           {migrationPreflight && (
             <>
               <div className="rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-3 space-y-1">
@@ -899,7 +899,7 @@ export function BrowserEditPage() {
                 </FormItem>
               )}
               {migrationPreflight.warnings.length > 0 && (
-                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 space-y-1 text-amber-600">
+                <div className="rounded-lg border border-[var(--color-warning)]/30 bg-[var(--color-warning)]/10 p-3 space-y-1 text-[var(--color-warning)]">
                   {migrationPreflight.warnings.map(warning => <p key={warning}>{fingerprintMigrationWarningLabels[warning] || warning}</p>)}
                 </div>
               )}

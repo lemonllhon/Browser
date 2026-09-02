@@ -130,7 +130,7 @@ export function Sidebar() {
                     className={clsx(
                       'flex items-center rounded-lg transition-all duration-150',
                       isActive
-                        ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)] shadow-sm'
+                        ? 'bg-[var(--color-accent)] text-[var(--color-accent-foreground)] shadow-sm'
                         : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-accent-muted)] hover:text-[var(--color-text-primary)]',
                       sidebarCollapsed 
                         ? 'justify-center w-10 h-10 mx-auto' 

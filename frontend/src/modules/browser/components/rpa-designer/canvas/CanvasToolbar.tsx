@@ -56,7 +56,7 @@ export function CanvasEdgeToolbar({
             <Settings className="h-3.5 w-3.5" />
             编辑
           </Button>
-          <Button size="sm" variant="ghost" className="h-7 px-2 text-red-500 hover:text-red-600" onClick={() => onDelete(edge.id)}>
+          <Button size="sm" variant="ghost" className="h-7 px-2 text-[var(--color-error)] hover:text-[var(--color-error)]" onClick={() => onDelete(edge.id)}>
             <Trash2 className="h-3.5 w-3.5" />
             删除
           </Button>

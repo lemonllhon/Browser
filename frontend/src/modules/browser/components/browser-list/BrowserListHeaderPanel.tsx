@@ -106,7 +106,7 @@ export function BrowserListHeaderPanel({
           <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
             <StatCard compact title="配置总数" value={`${profilesCount}`} icon={<FileText className="w-5 h-5" />} />
             <StatCard compact title="运行中实例" value={`${runningCount}`} icon={<Activity className="w-5 h-5" />} />
-            <StatCard compact title="停止实例" value={`${profilesCount - runningCount}`} icon={<Square className="w-5 h-5 text-gray-400" />} />
+            <StatCard compact title="停止实例" value={`${profilesCount - runningCount}`} icon={<Square className="w-5 h-5 text-[var(--color-text-muted)]" />} />
           </div>
 
           <InstanceFilterBar

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Trace RPA 原生节点开发"
+  short_description: "借鉴并超越 Automa，完整实现 Trace 原生 RPA 节点"
+  default_prompt: "Use $trace-rpa-node-development to build a native Trace RPA node that learns from and improves on the Automa baseline."

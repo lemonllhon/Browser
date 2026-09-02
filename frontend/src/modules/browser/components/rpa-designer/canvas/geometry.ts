@@ -129,13 +129,11 @@ export function edgePathD(edge: Pick<RenderedEdge, 'startX' | 'startY' | 'endX' 
 }
 
 export function edgeStrokeColor(edge: Pick<WorkflowEdge, 'edgeType'> & Partial<Pick<WorkflowEdge, 'id' | 'source' | 'target'>>): string {
-  if (edge.edgeType === 'condition-true') return 'hsl(152 66% 40%)'
-  if (edge.edgeType === 'condition-false') return 'hsl(352 78% 56%)'
-  if (edge.edgeType === 'fallback') return 'hsl(36 88% 48%)'
-  if (edge.edgeType === 'success') return 'hsl(204 76% 48%)'
-  const hash = stableEdgeHash(`${edge.id || 'preview'}|${edge.source || ''}|${edge.target || ''}|${edge.edgeType || 'normal'}`)
-  const hue = (hash * 137.508) % 360
-  return `hsl(${Math.round(hue)} 76% 52%)`
+  if (edge.edgeType === 'condition-true') return 'var(--color-success)'
+  if (edge.edgeType === 'condition-false') return 'var(--color-error)'
+  if (edge.edgeType === 'fallback') return 'var(--color-warning)'
+  if (edge.edgeType === 'success') return 'var(--color-info)'
+  return 'var(--color-border-strong)'
 }
 
 export function edgeStrokeDash(edge: Pick<WorkflowEdge, 'edgeType'>): string {

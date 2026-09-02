@@ -194,7 +194,7 @@ export function Checkbox({
         className={clsx(
           'flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors',
           active
-            ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-white'
+            ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-accent-foreground)]'
             : 'border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-transparent',
         )}
       >

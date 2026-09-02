@@ -31,14 +31,14 @@ const controlFlowOutputPorts: ControlFlowOutputPort[] = [
     label: '真',
     title: '真：条件成立、元素存在、次数/数据/元素仍在循环内时执行',
     y: workflowNodeControlTruePortY,
-    className: 'border-emerald-500 bg-emerald-500 text-white shadow-emerald-500/20',
+    className: 'border-[var(--color-success)] bg-[var(--color-success)] text-[var(--color-success-foreground)] shadow-[var(--color-success)]/20',
   },
   {
     edgeType: 'condition-false',
     label: '假',
     title: '假：条件不成立、元素不存在、循环结束或断点清除后执行',
     y: workflowNodeControlFalsePortY,
-    className: 'border-rose-500 bg-rose-500 text-white shadow-rose-500/20',
+    className: 'border-[var(--color-error)] bg-[var(--color-error)] text-[var(--color-error-foreground)] shadow-[var(--color-error)]/20',
   },
 ]
 
@@ -390,7 +390,7 @@ export function NodeToolButton({
       type="button"
       className={[
         'flex h-6 w-6 items-center justify-center rounded-md hover:bg-[var(--color-bg-muted)]',
-        danger ? 'text-red-500 hover:text-red-600' : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]',
+        danger ? 'text-[var(--color-error)] hover:text-[var(--color-error)]' : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]',
         active ? 'bg-[var(--color-warning)]/15 text-[var(--color-warning)] hover:text-[var(--color-warning)]' : '',
       ].join(' ')}
       title={title}

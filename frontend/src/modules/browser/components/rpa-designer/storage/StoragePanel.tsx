@@ -718,7 +718,7 @@ function StorageVariableEditor({
             <FormItem label="值（JSON）">
               <Textarea className="min-h-[72px] font-mono text-xs" value={row.valueText} placeholder={`"文本"、123、true、{"key":"value"}`} onChange={event => onChange(row.id, { valueText: event.target.value })} />
             </FormItem>
-            <Button size="sm" variant="ghost" className="self-end text-red-500 hover:text-red-600" onClick={() => onDelete(row.id)} title="删除变量">
+            <Button size="sm" variant="ghost" className="self-end text-[var(--color-error)] hover:text-[var(--color-error)]" onClick={() => onDelete(row.id)} title="删除变量">
               <Trash2 className="h-3.5 w-3.5" />
             </Button>
           </div>

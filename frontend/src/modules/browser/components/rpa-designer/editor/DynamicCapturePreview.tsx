@@ -199,7 +199,7 @@ export function DynamicCapturePageScanPanel({
                         ))}
                       </div>
                     ) : (
-                      <div className="mt-2 text-[11px] text-amber-600 dark:text-amber-200">{configToText(group.warning || '没有可用样例')}</div>
+                      <div className="mt-2 text-[11px] text-[var(--color-warning)]">{configToText(group.warning || '没有可用样例')}</div>
                     )}
                   </div>
                 )
@@ -221,7 +221,7 @@ export function DynamicCapturePageScanPanel({
                 <Badge variant={configToBool(waitTarget.ok) ? 'success' : 'warning'}>{numberFromUnknown(waitTarget.count, 0)} 命中</Badge>
               </div>
               <code className="mt-1 block truncate text-[11px] text-[var(--color-text-muted)]" title={configToText(waitTarget.selector)}>{configToText(waitTarget.selector || '未配置')}</code>
-              {configToText(waitTarget.warning) ? <div className="mt-1 text-[11px] text-amber-600 dark:text-amber-200">{configToText(waitTarget.warning)}</div> : null}
+              {configToText(waitTarget.warning) ? <div className="mt-1 text-[11px] text-[var(--color-warning)]">{configToText(waitTarget.warning)}</div> : null}
             </div>
           ) : null}
         </>
@@ -282,12 +282,12 @@ export function DynamicCaptureFieldScanRow({
         {selectors.map((selector, selectorIndex) => (
           <div key={`${configToText(selector.selector)}-${selectorIndex}`} className="grid items-center gap-2 text-[11px] md:grid-cols-[64px_52px_minmax(0,1fr)]">
             <span className="text-[var(--color-text-muted)]">{configToText(selector.label || selector.source || 'selector')}</span>
-            <span className={numberFromUnknown(selector.count, 0) > 0 ? 'text-emerald-600 dark:text-emerald-300' : 'text-amber-600 dark:text-amber-200'}>{numberFromUnknown(selector.count, 0)} 命中</span>
+            <span className={numberFromUnknown(selector.count, 0) > 0 ? 'text-[var(--color-success)]' : 'text-[var(--color-warning)]'}>{numberFromUnknown(selector.count, 0)} 命中</span>
             <code className="truncate rounded bg-[var(--color-bg-muted)] px-1.5 py-0.5 text-[var(--color-text-secondary)]" title={configToText(selector.selector)}>{configToText(selector.selector || ':scope')}</code>
           </div>
         ))}
       </div>
-      {configToText(field.warning) ? <div className="mt-2 text-[11px] text-amber-600 dark:text-amber-200">{configToText(field.warning)}</div> : null}
+      {configToText(field.warning) ? <div className="mt-2 text-[11px] text-[var(--color-warning)]">{configToText(field.warning)}</div> : null}
     </div>
   )
 }

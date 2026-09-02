@@ -412,7 +412,7 @@ export function ProfilePage() {
       <Card padding="lg" className="rounded-[26px]">
         <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
           <div className="flex min-w-0 flex-col gap-5 sm:flex-row sm:items-start">
-            <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-[20px] bg-[#1f2d46] text-[34px] font-bold tracking-[0.08em] text-white shadow-sm">
+            <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-[20px] bg-[var(--color-accent)] text-[34px] font-bold tracking-[0.08em] text-[var(--color-accent-foreground)] shadow-sm">
               {authorInfo.initial}
             </div>
 

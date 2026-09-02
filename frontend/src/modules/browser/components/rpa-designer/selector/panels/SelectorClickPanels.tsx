@@ -182,7 +182,7 @@ function SelectorClickElementPanel({
                 <div className="flex items-center gap-2">
                   <Badge variant="info">{index + 1}</Badge>
                   <Input className="h-8 min-w-0 flex-1" value={configToText(step.selector)} readOnly placeholder="selector" title={configToText(step.selector)} />
-                  <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => deleteMultiClickStep(index)} title="删除此步骤">
+                  <Button size="sm" variant="ghost" className="text-[var(--color-error)] hover:text-[var(--color-error)]" onClick={() => deleteMultiClickStep(index)} title="删除此步骤">
                     <Trash2 className="h-3.5 w-3.5" />
                   </Button>
                 </div>

@@ -83,7 +83,7 @@ export function BrowserListFeedbackModals({
       >
         <div className="space-y-3">
           <div className="flex items-start gap-3 p-3 rounded-lg bg-[var(--color-bg-secondary)]">
-            <XCircle className="w-5 h-5 text-red-500 mt-0.5 shrink-0" />
+            <XCircle className="w-5 h-5 text-[var(--color-error)] mt-0.5 shrink-0" />
             <p className="text-sm text-[var(--color-text-primary)]">{proxyErrorMessage}</p>
           </div>
           <p className="text-sm text-[var(--color-text-muted)]">请前往编辑页面重新选择可用链路；如果是订阅导入，先刷新订阅并确认该节点仍存在。</p>
@@ -162,7 +162,7 @@ export function BrowserListFeedbackModals({
         content={(
           <div className="space-y-2">
             <p>{cookieClearTarget?.running ? `确定清空实例「${cookieClearTarget?.profileName || ''}」的所有 Cookie？` : `确定清空实例「${cookieClearTarget?.profileName || ''}」的用户数据目录？`}</p>
-            <p className="text-sm text-red-500">
+            <p className="text-sm text-[var(--color-error)]">
               {cookieClearTarget?.running ? '该操作会删除当前浏览器会话中的全部 Cookie，无法恢复。' : '实例未运行时会删除该用户数据目录下的全部文件，无法恢复。'}
             </p>
           </div>
@@ -179,7 +179,7 @@ export function BrowserListFeedbackModals({
         content={(
           <div className="space-y-2">
             <p>确定删除实例「{deleteTarget?.profileName || ''}」？</p>
-            <p className="text-sm text-red-500">该操作会同时删除这个实例的用户数据目录，无法恢复。</p>
+            <p className="text-sm text-[var(--color-error)]">该操作会同时删除这个实例的用户数据目录，无法恢复。</p>
           </div>
         )}
         confirmText="删除实例"
@@ -194,7 +194,7 @@ export function BrowserListFeedbackModals({
         content={(
           <div className="space-y-2">
             <p>确定删除选中的 {selectedCount} 个实例？</p>
-            <p className="text-sm text-red-500">该操作会同时删除这些实例的用户数据目录，无法恢复。</p>
+            <p className="text-sm text-[var(--color-error)]">该操作会同时删除这些实例的用户数据目录，无法恢复。</p>
           </div>
         )}
         confirmText="删除所选"

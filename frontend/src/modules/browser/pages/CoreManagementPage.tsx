@@ -1224,7 +1224,7 @@ export function CoreManagementPage() {
               <p className="text-xs text-[var(--color-text-muted)] mt-1">验证中...</p>
             )}
             {!pathValidating && pathValidResult && (
-              <p className={`text-xs mt-1 ${pathValidResult.valid ? 'text-green-600' : 'text-red-500'}`}>
+              <p className={`text-xs mt-1 ${pathValidResult.valid ? 'text-[var(--color-success)]' : 'text-[var(--color-error)]'}`}>
                 {pathValidResult.message}
               </p>
             )}
@@ -1303,7 +1303,7 @@ export function CoreManagementPage() {
                           : 'border-[var(--color-border-strong)] bg-[var(--color-bg-surface)]'
                       }`}
                     >
-                      {downloadForm.selectedAssetUrl === asset.url && <span className="h-1.5 w-1.5 rounded-full bg-white" />}
+                      {downloadForm.selectedAssetUrl === asset.url && <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-accent-foreground)]" />}
                     </span>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-3">

@@ -327,7 +327,7 @@ function SelectorListCapturePanel({
                     </div>
                   ) : null}
                 </div>
-                <Button size="sm" variant="ghost" className="self-end text-red-500 hover:text-red-600" onClick={() => onDeleteField(field.id)} title={`删除第 ${index + 1} 列`}>
+                <Button size="sm" variant="ghost" className="self-end text-[var(--color-error)] hover:text-[var(--color-error)]" onClick={() => onDeleteField(field.id)} title={`删除第 ${index + 1} 列`}>
                   <Trash2 className="h-3.5 w-3.5" />
                   删除
                 </Button>
@@ -399,7 +399,7 @@ function SelectorSavedListGroupsPanel({
                   <Pencil className="h-3.5 w-3.5" />
                   载入编辑
                 </Button>
-                <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => onDelete(group.id)}>
+                <Button size="sm" variant="ghost" className="text-[var(--color-error)] hover:text-[var(--color-error)]" onClick={() => onDelete(group.id)}>
                   <Trash2 className="h-3.5 w-3.5" />
                   删除
                 </Button>

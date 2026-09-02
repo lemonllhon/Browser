@@ -446,7 +446,7 @@ export function PlansPanel({
                     {busy !== `sync:${plan.planId}` ? <UploadCloud className="h-3.5 w-3.5" /> : null}
                     写入触发器
                   </Button>
-                  <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => setDeleteTarget(plan)} disabled={busy === `delete:${plan.planId}`}>
+                  <Button size="sm" variant="ghost" className="text-[var(--color-error)] hover:text-[var(--color-error)]" onClick={() => setDeleteTarget(plan)} disabled={busy === `delete:${plan.planId}`}>
                     <Trash2 className="h-3.5 w-3.5" />
                     删除
                   </Button>

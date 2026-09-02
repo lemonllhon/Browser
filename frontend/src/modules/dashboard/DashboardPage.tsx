@@ -189,7 +189,7 @@ export function DashboardPage() {
                          hover:border-[var(--color-border-strong)] hover:bg-[var(--color-bg-muted)] transition-all duration-150"
               >
                 <div className="w-10 h-10 rounded-xl bg-[var(--color-accent-muted)] flex items-center justify-center text-[var(--color-text-secondary)]
-                              group-hover:bg-[var(--color-accent)] group-hover:text-[var(--color-text-inverse)] transition-colors shrink-0">
+                              group-hover:bg-[var(--color-accent)] group-hover:text-[var(--color-accent-foreground)] transition-colors shrink-0">
                   {link.icon}
                 </div>
                 <div className="flex-1 min-w-0">

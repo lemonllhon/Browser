@@ -5,6 +5,18 @@
     <link rel="icon" type="image/png" href="/favicon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Trace Browser</title>
+    <script>
+      // 首帧前预置主题，避免暗色主题下浅色闪帧（FOUC）
+      ;(function () {
+        var themes = ['dark', 'light', 'cream', 'mint', 'ocean', 'cinnabar', 'inkpurple']
+        try {
+          var saved = localStorage.getItem('app-theme')
+          if (saved && themes.indexOf(saved) !== -1) {
+            document.documentElement.setAttribute('data-theme', saved)
+          }
+        } catch (e) {}
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>

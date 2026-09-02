@@ -1353,7 +1353,7 @@ function DocTreeItem({
         className={[
           'w-full flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm transition-colors text-left',
           isActive && !hasChildren
-            ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]'
+            ? 'bg-[var(--color-accent)] text-[var(--color-accent-foreground)]'
             : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-accent-muted)] hover:text-[var(--color-text-primary)]',
         ].join(' ')}
         style={{ paddingLeft: `${12 + depth * 14}px` }}
@@ -1400,7 +1400,7 @@ function CopyButton({ text }: { text: string }) {
       }}
       className="flex items-center gap-1 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-accent)] transition-colors"
     >
-      {copied ? <CheckCircle className="w-3.5 h-3.5 text-green-500" /> : <Copy className="w-3.5 h-3.5" />}
+      {copied ? <CheckCircle className="w-3.5 h-3.5 text-[var(--color-success)]" /> : <Copy className="w-3.5 h-3.5" />}
       {copied ? '已复制' : '复制'}
     </button>
   )

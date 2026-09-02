@@ -48,7 +48,7 @@ export function EdgeEditModal({
       width="720px"
       footer={
         <>
-          <Button type="button" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => {
+          <Button type="button" variant="ghost" className="text-[var(--color-error)] hover:text-[var(--color-error)]" onClick={() => {
             onDelete(edge.id)
             onClose()
           }}>

@@ -90,7 +90,7 @@ code *,
 /* 选中文本样式 */
 ::selection {
   background: var(--color-accent);
-  color: var(--color-text-inverse);
+  color: var(--color-accent-foreground);
 }
 
 /* 滚动条样式 */
@@ -150,14 +150,20 @@ select,
 textarea {
   -webkit-appearance: none;
   appearance: none;
-  color-scheme: light dark;
+  color-scheme: var(--color-scheme, light);
 }
 
 select {
-  background-image: url("data:image/svg+xml,%3Csvg width='16' height='16' viewBox='0 0 16 16' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M4 6L8 10L12 6' stroke='%23818A97' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 0.65rem center;
-  background-size: 1rem 1rem;
+  background-image: none;
+  background-color: var(--color-text-muted);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg width='16' height='16' viewBox='0 0 16 16' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M4 6L8 10L12 6' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg width='16' height='16' viewBox='0 0 16 16' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M4 6L8 10L12 6' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: right 0.65rem center;
+  mask-position: right 0.65rem center;
+  -webkit-mask-size: 1rem 1rem;
+  mask-size: 1rem 1rem;
 }
 
 select:not([multiple]) {

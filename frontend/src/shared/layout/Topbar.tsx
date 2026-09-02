@@ -258,7 +258,7 @@ export function Topbar() {
           className="flex items-center gap-2 pl-1 pr-2.5 py-1 rounded-md hover:bg-[var(--color-accent-muted)] transition-colors duration-150"
         >
           <div className="w-7 h-7 bg-[var(--color-accent)] rounded-md flex items-center justify-center">
-            <User className="w-3.5 h-3.5 text-[var(--color-text-inverse)]" />
+            <User className="w-3.5 h-3.5 text-[var(--color-accent-foreground)]" />
           </div>
           <span className="max-w-40 truncate text-sm font-medium text-[var(--color-text-secondary)]" title={syncUserDisplayName}>
             {syncUserDisplayName}

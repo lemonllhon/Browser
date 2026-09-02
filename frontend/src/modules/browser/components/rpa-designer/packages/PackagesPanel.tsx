@@ -364,7 +364,7 @@ export function PackagesPanel({
                     <Download className="h-3.5 w-3.5" />
                     导出
                   </Button>
-                  <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => setDeleteTarget(item)} disabled={busy === `delete:${item.packageId}`}>
+                  <Button size="sm" variant="ghost" className="text-[var(--color-error)] hover:text-[var(--color-error)]" onClick={() => setDeleteTarget(item)} disabled={busy === `delete:${item.packageId}`}>
                     <Trash2 className="h-3.5 w-3.5" />
                     删除
                   </Button>

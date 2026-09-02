@@ -382,7 +382,7 @@ export function QuickLaunchModal({ open, onClose }: QuickLaunchModalProps) {
                 className={[
                   'shrink-0 px-3 py-1.5 rounded-md text-xs transition-colors',
                   groupFilter === GROUP_ALL
-                    ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]'
+                    ? 'bg-[var(--color-accent)] text-[var(--color-accent-foreground)]'
                     : 'text-[var(--color-text-secondary)] bg-[var(--color-bg-secondary)] hover:bg-[var(--color-accent-muted)] hover:text-[var(--color-text-primary)]',
                 ].join(' ')}
               >
@@ -399,7 +399,7 @@ export function QuickLaunchModal({ open, onClose }: QuickLaunchModalProps) {
                   className={[
                     'shrink-0 px-3 py-1.5 rounded-md text-xs transition-colors',
                     groupFilter === option.id
-                      ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]'
+                      ? 'bg-[var(--color-accent)] text-[var(--color-accent-foreground)]'
                       : 'text-[var(--color-text-secondary)] bg-[var(--color-bg-secondary)] hover:bg-[var(--color-accent-muted)] hover:text-[var(--color-text-primary)]',
                   ].join(' ')}
                 >
@@ -425,7 +425,7 @@ export function QuickLaunchModal({ open, onClose }: QuickLaunchModalProps) {
                     className={[
                       'w-full flex items-center justify-between rounded-md px-2.5 py-2 text-left transition-colors',
                       activeTag === section.tag
-                        ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)]'
+                        ? 'bg-[var(--color-accent)] text-[var(--color-accent-foreground)]'
                         : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-accent-muted)] hover:text-[var(--color-text-primary)]',
                     ].join(' ')}
                   >

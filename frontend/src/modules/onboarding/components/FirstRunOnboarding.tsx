@@ -378,7 +378,7 @@ function OnboardingTargetOverlay({
         }}
       />
       <div
-        className="fixed z-[55] pointer-events-none rounded-lg bg-[var(--color-accent)] px-3 py-1.5 text-xs font-medium text-[var(--color-text-inverse)] shadow-lg"
+        className="fixed z-[55] pointer-events-none rounded-lg bg-[var(--color-accent)] px-3 py-1.5 text-xs font-medium text-[var(--color-accent-foreground)] shadow-lg"
         style={{ left: labelLeft, top: labelTop }}
       >
         指向：{targetRect.label}

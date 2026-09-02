@@ -390,7 +390,7 @@ export function DynamicCaptureConfigField({
                 <Badge variant={group.enabled === false ? 'default' : 'success'}>{group.enabled === false ? '禁用' : '启用'}</Badge>
                 <span className="truncate text-sm font-medium text-[var(--color-text-primary)]">{configToText(group.name || `规格组 ${index + 1}`)}</span>
               </div>
-              <Button type="button" size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => deleteActionGroup(index)}>
+              <Button type="button" size="sm" variant="ghost" className="text-[var(--color-error)] hover:text-[var(--color-error)]" onClick={() => deleteActionGroup(index)}>
                 <Trash2 className="h-3.5 w-3.5" />
                 删除
               </Button>
@@ -483,7 +483,7 @@ export function DynamicCaptureConfigField({
                   <span className="truncate text-sm font-medium text-[var(--color-text-primary)]">{outputName}</span>
                   <span className="rounded-md bg-[var(--color-bg-secondary)] px-2 py-1 font-mono text-[11px] text-[var(--color-text-muted)]">{outputShape}</span>
                 </div>
-                <Button type="button" size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => deleteCaptureField(index)}>
+                <Button type="button" size="sm" variant="ghost" className="text-[var(--color-error)] hover:text-[var(--color-error)]" onClick={() => deleteCaptureField(index)}>
                   <Trash2 className="h-3.5 w-3.5" />
                   删除
                 </Button>

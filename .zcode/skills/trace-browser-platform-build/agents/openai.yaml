@@ -1,0 +1,4 @@
+interface:
+  display_name: "Trace Browser Platform Build"
+  short_description: "Trace Browser Win/Linux/macOS 构建与发布"
+  default_prompt: "Use $trace-browser-platform-build to audit exact Chromium source, select pause/resume/clean-room lifecycle mode, preserve or reset state only as that mode permits, and publish verified Trace Browser platform binaries."

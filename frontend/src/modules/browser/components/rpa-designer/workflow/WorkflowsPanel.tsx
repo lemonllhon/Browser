@@ -449,7 +449,7 @@ export function WorkflowVersionPanel({
                   {actionBusy !== `workflow-version:copy:${version.versionId}` ? <Copy className="h-3.5 w-3.5" /> : null}
                   复制
                 </Button>
-                <Button size="sm" variant="ghost" className="px-1.5 text-red-500 hover:text-red-600" onClick={() => onDelete(version)} loading={actionBusy === `workflow-version:delete:${version.versionId}`}>
+                <Button size="sm" variant="ghost" className="px-1.5 text-[var(--color-error)] hover:text-[var(--color-error)]" onClick={() => onDelete(version)} loading={actionBusy === `workflow-version:delete:${version.versionId}`}>
                   {actionBusy !== `workflow-version:delete:${version.versionId}` ? <Trash2 className="h-3.5 w-3.5" /> : null}
                   删除
                 </Button>

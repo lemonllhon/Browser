@@ -135,9 +135,9 @@ export function GroupTreeNav({ groups, selectedGroupId, onSelectGroup, onRefresh
             </button>
           ) : null}
           {isExpanded && hasChildren ? (
-            <FolderOpen className="w-4 h-4 text-yellow-500 shrink-0" />
+            <FolderOpen className="w-4 h-4 text-[var(--color-warning)] shrink-0" />
           ) : (
-            <Folder className="w-4 h-4 text-yellow-500 shrink-0" />
+            <Folder className="w-4 h-4 text-[var(--color-warning)] shrink-0" />
           )}
           <span className="flex-1 truncate text-sm">{node.groupName}</span>
           <span className="text-xs text-[var(--color-text-muted)]">{node.instanceCount}</span>
@@ -220,7 +220,7 @@ export function GroupTreeNav({ groups, selectedGroupId, onSelectGroup, onRefresh
               <button className="h-8 px-3 text-sm rounded-lg text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)]" onClick={() => setShowCreateModal(false)}>
                 取消
               </button>
-              <button className="h-8 px-3 text-sm rounded-lg bg-[var(--color-accent)] text-[var(--color-text-inverse)] hover:opacity-90" onClick={handleCreate}>
+              <button className="h-8 px-3 text-sm rounded-lg bg-[var(--color-accent)] text-[var(--color-accent-foreground)] hover:opacity-90" onClick={handleCreate}>
                 创建
               </button>
             </div>
@@ -245,7 +245,7 @@ export function GroupTreeNav({ groups, selectedGroupId, onSelectGroup, onRefresh
               <button className="h-8 px-3 text-sm rounded-lg text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)]" onClick={() => setEditingGroup(null)}>
                 取消
               </button>
-              <button className="h-8 px-3 text-sm rounded-lg bg-[var(--color-accent)] text-[var(--color-text-inverse)] hover:opacity-90" onClick={handleRename}>
+              <button className="h-8 px-3 text-sm rounded-lg bg-[var(--color-accent)] text-[var(--color-accent-foreground)] hover:opacity-90" onClick={handleRename}>
                 保存
               </button>
             </div>
@@ -273,7 +273,7 @@ export function GroupTreeNav({ groups, selectedGroupId, onSelectGroup, onRefresh
             <Pencil className="w-4 h-4" /> 重命名
           </button>
           <button
-            className="w-full px-4 py-1.5 text-sm text-left hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center gap-2 text-red-500"
+            className="w-full px-4 py-1.5 text-sm text-left hover:bg-[var(--color-bg-hover)] flex items-center gap-2 text-[var(--color-error)]"
             onClick={() => handleDelete(contextMenu.group.groupId)}
           >
             <Trash2 className="w-4 h-4" /> 删除

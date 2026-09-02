@@ -10,6 +10,12 @@ const ThemeContext = createContext<ThemeContextValue | undefined>(undefined)
 
 const THEME_STORAGE_KEY = 'app-theme'
 
+const VALID_THEMES: ThemeType[] = ['dark', 'light', 'cream', 'mint', 'ocean', 'cinnabar', 'inkpurple']
+
+function isValidTheme(value: string | null): value is ThemeType {
+  return value !== null && (VALID_THEMES as string[]).includes(value)
+}
+
 interface ThemeProviderProps {
   children: ReactNode
   defaultTheme?: ThemeType
@@ -19,8 +25,8 @@ export function ThemeProvider({ children, defaultTheme = DEFAULT_THEME }: ThemeP
   const [theme, setThemeState] = useState<ThemeType>(() => {
     // 从 localStorage 读取保存的主题
     const saved = localStorage.getItem(THEME_STORAGE_KEY)
-    if (saved && ['dark', 'light', 'cream', 'mint', 'ocean', 'cinnabar', 'inkpurple'].includes(saved)) {
-      return saved as ThemeType
+    if (isValidTheme(saved)) {
+      return saved
     }
     return defaultTheme
   })
@@ -34,6 +40,18 @@ export function ThemeProvider({ children, defaultTheme = DEFAULT_THEME }: ThemeP
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme)
   }, [theme])
+
+  // 跨窗口同步：其他窗口（如 window-sync 工具栏）切换主题时跟随
+  useEffect(() => {
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== THEME_STORAGE_KEY) return
+      if (isValidTheme(event.newValue)) {
+        setThemeState(event.newValue)
+      }
+    }
+    window.addEventListener('storage', handleStorage)
+    return () => window.removeEventListener('storage', handleStorage)
+  }, [])
 
   return (
     <ThemeContext.Provider value={{ theme, setTheme }}>

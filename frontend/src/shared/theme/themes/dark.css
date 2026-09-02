@@ -1,6 +1,7 @@
 /* 深色主题 - 沉稳专业 */
 
 [data-theme='dark'] {
+  --color-scheme: dark;
   --color-bg-base: #0c0c0e;
   --color-bg-surface: #18181b;
   --color-bg-elevated: #27272a;
@@ -16,11 +17,12 @@
   --color-text-muted: #71717a;
   --color-text-inverse: #f8fafc;
 
-  /* 低饱和蓝灰强调色，避免主按钮在深色背景上出现白块跳变 */
-  --color-accent: #5f6fb5;
-  --color-accent-hover: #7181c7;
+  /* 低饱和蓝灰强调色，避免主按钮在深色背景上出现白块跳变
+     提亮 accent 并配深色 foreground，保证 accent 字/标签/accent-muted 底对比度达标 */
+  --color-accent: #8a99dd;
+  --color-accent-hover: #a5b1e8;
   --color-accent-muted: #272d46;
-  --color-accent-foreground: #f8fafc;
+  --color-accent-foreground: #0c0c0e;
 
   --color-success: #4ade80;
   --color-success-muted: #193527;

@@ -800,7 +800,7 @@ export function RpaManagementPage() {
             <Pencil className="h-3.5 w-3.5" />
             修改
           </Button>
-          <Button size="sm" variant="ghost" className="px-2 text-red-500 hover:text-red-600" title="删除" onClick={() => setDeleteTarget(record)}>
+          <Button size="sm" variant="ghost" className="px-2 text-[var(--color-error)] hover:text-[var(--color-error)]" title="删除" onClick={() => setDeleteTarget(record)}>
             <Trash2 className="h-3.5 w-3.5" />
             删除
           </Button>

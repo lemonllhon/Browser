@@ -115,7 +115,7 @@ export function NodeEditModal({
             {disabled ? <CheckCircle2 className="h-4 w-4" /> : <Power className="h-4 w-4" />}
             {disabled ? '启用节点' : '禁用节点'}
           </Button>
-          <Button type="button" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => {
+          <Button type="button" variant="ghost" className="text-[var(--color-error)] hover:text-[var(--color-error)]" onClick={() => {
             onDelete(node.id)
             onClose()
           }}>

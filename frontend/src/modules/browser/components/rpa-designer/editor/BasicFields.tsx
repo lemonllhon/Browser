@@ -34,7 +34,7 @@ export function StringListField({
       ) : items.map((item, index) => (
         <div key={`${item}-${index}`} className="grid items-center gap-2 md:grid-cols-[minmax(0,1fr)_72px]">
           <Input value={item} placeholder={placeholder ? displayText(placeholder) : undefined} onChange={event => updateItem(index, event.target.value)} />
-          <Button size="sm" variant="ghost" className="h-9 text-red-500 hover:text-red-600" onClick={() => deleteItem(index)}>
+          <Button size="sm" variant="ghost" className="h-9 text-[var(--color-error)] hover:text-[var(--color-error)]" onClick={() => deleteItem(index)}>
             <Trash2 className="h-3.5 w-3.5" />
             删除
           </Button>
@@ -81,7 +81,7 @@ export function FileListField({
       ) : items.map((item, index) => (
         <div key={`${item}-${index}`} className="grid items-center gap-2 md:grid-cols-[minmax(0,1fr)_72px]">
           <Input value={item} placeholder={placeholder ? displayText(placeholder) : 'C:\\\\path\\\\file.txt'} onChange={event => updateItem(index, event.target.value)} />
-          <Button size="sm" variant="ghost" className="h-9 text-red-500 hover:text-red-600" onClick={() => deleteItem(index)}>
+          <Button size="sm" variant="ghost" className="h-9 text-[var(--color-error)] hover:text-[var(--color-error)]" onClick={() => deleteItem(index)}>
             <Trash2 className="h-3.5 w-3.5" />
             删除
           </Button>

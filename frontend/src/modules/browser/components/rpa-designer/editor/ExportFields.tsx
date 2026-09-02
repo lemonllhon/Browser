@@ -67,7 +67,7 @@ export function ExportFieldMappingsField({
               <FormItem label="导出">
                 <Select value={row.enabled ? 'true' : 'false'} options={booleanOptions} onChange={event => updateRow(row.id, { enabled: event.target.value === 'true' })} />
               </FormItem>
-              <Button size="sm" variant="ghost" className="h-9 self-end text-red-500 hover:text-red-600" onClick={() => deleteRow(row.id)}>
+              <Button size="sm" variant="ghost" className="h-9 self-end text-[var(--color-error)] hover:text-[var(--color-error)]" onClick={() => deleteRow(row.id)}>
                 <Trash2 className="h-3.5 w-3.5" />
                 删除
               </Button>
@@ -163,7 +163,7 @@ export function ExportFieldOrderField({
                 <Button size="sm" variant="ghost" onClick={() => moveItem(index, 1)} disabled={index === items.length - 1} title="下移">
                   <ChevronLeft className="h-3.5 w-3.5 -rotate-90" />
                 </Button>
-                <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => onChange(items.filter((_, itemIndex) => itemIndex !== index))} title="删除">
+                <Button size="sm" variant="ghost" className="text-[var(--color-error)] hover:text-[var(--color-error)]" onClick={() => onChange(items.filter((_, itemIndex) => itemIndex !== index))} title="删除">
                   <Trash2 className="h-3.5 w-3.5" />
                 </Button>
               </div>

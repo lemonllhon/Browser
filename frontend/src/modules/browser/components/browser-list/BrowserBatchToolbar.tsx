@@ -35,7 +35,7 @@ export function BrowserBatchToolbar({
         <Button size="sm" variant="secondary" onClick={onBatchStop} loading={batchLoading} title="批量停止">
           <Square className="w-3.5 h-3.5" />停止
         </Button>
-        <Button size="sm" variant="ghost" onClick={onBatchDelete} title="批量删除" className="text-red-500 hover:text-red-600">
+        <Button size="sm" variant="ghost" onClick={onBatchDelete} title="批量删除" className="text-[var(--color-error)] hover:text-[var(--color-error)]">
           <Trash2 className="w-3.5 h-3.5" />删除
         </Button>
       </div>

@@ -117,7 +117,7 @@ export function InsertDataListField({
           <div key={index} className="rounded-lg border border-[var(--color-border-muted)] p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs font-medium text-[var(--color-text-secondary)]">数据项 {index + 1}</div>
-              <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => deleteRow(index)}>
+              <Button size="sm" variant="ghost" className="text-[var(--color-error)] hover:text-[var(--color-error)]" onClick={() => deleteRow(index)}>
                 <Trash2 className="h-3.5 w-3.5" />
                 删除
               </Button>
@@ -313,7 +313,7 @@ export function DetailMergeFieldList({
                   <TemplateTokenChips tokens={editorContext.templateTokens} onInsert={token => updateRow(row.id, { value: appendTemplateToken(row.value, token) })} />
                 </div>
               </FormItem>
-              <Button size="sm" variant="ghost" className="mt-6 h-9 self-start text-red-500 hover:text-red-600" onClick={() => deleteRow(row.id)}>
+              <Button size="sm" variant="ghost" className="mt-6 h-9 self-start text-[var(--color-error)] hover:text-[var(--color-error)]" onClick={() => deleteRow(row.id)}>
                 <Trash2 className="h-3.5 w-3.5" />
                 删除
               </Button>
@@ -402,7 +402,7 @@ export function DataMappingListField({
               <FormItem label="输出字段名">
                 <Input value={row.outputName} placeholder={row.sourceName || dataMappingLastPathSegment(row.sourcePath) || '输出字段'} onChange={event => updateRow(row.id, { outputName: event.target.value })} />
               </FormItem>
-              <Button size="sm" variant="ghost" className="mt-6 h-9 self-start text-red-500 hover:text-red-600" onClick={() => deleteRow(row.id)}>
+              <Button size="sm" variant="ghost" className="mt-6 h-9 self-start text-[var(--color-error)] hover:text-[var(--color-error)]" onClick={() => deleteRow(row.id)}>
                 <Trash2 className="h-3.5 w-3.5" />
                 删除
               </Button>

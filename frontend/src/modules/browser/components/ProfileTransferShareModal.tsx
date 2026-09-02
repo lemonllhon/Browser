@@ -559,7 +559,7 @@ export function ProfileTransferShareModal({
                         {restoreProfiles.map(profile => (
                           <BrowserCheckbox
                             key={profile.profileId}
-                            className="w-full justify-start gap-2 rounded px-2 py-1.5 text-sm hover:bg-white/40 [&>span:last-child]:flex [&>span:last-child]:min-w-0 [&>span:last-child]:flex-1 [&>span:last-child]:items-center [&>span:last-child]:gap-2"
+                            className="w-full justify-start gap-2 rounded px-2 py-1.5 text-sm hover:bg-[var(--color-bg-muted)] [&>span:last-child]:flex [&>span:last-child]:min-w-0 [&>span:last-child]:flex-1 [&>span:last-child]:items-center [&>span:last-child]:gap-2"
                             checked={restoreProfileIds.has(profile.profileId)}
                             onChange={() => toggleRestoreProfile(profile.profileId)}
                             ariaLabel={`选择恢复实例 ${profile.profileName || profile.profileId}`}
@@ -589,7 +589,7 @@ function SegmentButton({ active, label, onClick }: { active: boolean; label: str
     <button
       type="button"
       aria-pressed={active}
-      className={`h-8 px-4 rounded-md text-sm font-medium transition-all duration-200 ${active ? 'bg-[var(--color-accent)] text-[var(--color-text-inverse)] shadow-md ring-1 ring-[var(--color-accent)]/40' : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)] hover:text-[var(--color-text-primary)]'}`}
+      className={`h-8 px-4 rounded-md text-sm font-medium transition-all duration-200 ${active ? 'bg-[var(--color-accent)] text-[var(--color-accent-foreground)] shadow-md ring-1 ring-[var(--color-accent)]/40' : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)] hover:text-[var(--color-text-primary)]'}`}
       onClick={onClick}
     >
       {label}

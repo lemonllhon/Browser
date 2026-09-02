@@ -25,7 +25,7 @@ export function AssistantImagePicker({ attachments, disabled, maximum }: { attac
             return (
               <button key={attachment.attachmentId} type="button" aria-pressed={active} disabled={disabled || (!active && selected.size >= maximum)} onClick={() => attachments.toggle(attachment.attachmentId, maximum)} className={`relative h-16 w-16 shrink-0 overflow-hidden rounded-md border-2 disabled:cursor-not-allowed disabled:opacity-50 ${active ? 'border-[var(--color-accent)]' : 'border-[var(--color-border-default)]'}`} title={`${attachment.displayName} / ${formatBytes(attachment.sizeBytes)}`}>
                 {attachments.previewUrls[attachment.attachmentId] ? <img src={attachments.previewUrls[attachment.attachmentId]} alt={attachment.displayName} className="h-full w-full object-cover" /> : <ImagePlus className="m-auto h-5 w-5 text-[var(--color-text-muted)]" />}
-                {active ? <span className="absolute right-0 top-0 flex h-4 w-4 items-center justify-center bg-[var(--color-accent)] text-white"><Check className="h-3 w-3" /></span> : null}
+                {active ? <span className="absolute right-0 top-0 flex h-4 w-4 items-center justify-center bg-[var(--color-accent)] text-[var(--color-accent-foreground)]"><Check className="h-3 w-3" /></span> : null}
               </button>
             )
           })}

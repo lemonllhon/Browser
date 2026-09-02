@@ -1,6 +1,7 @@
 /* 基础主题变量定义 - 默认使用浅色主题 */
 
 :root {
+  --color-scheme: light;
   --color-bg-base: #f8fafc;
   --color-bg-surface: #ffffff;
   --color-bg-elevated: #ffffff;
@@ -13,7 +14,7 @@
 
   --color-text-primary: #1e293b;
   --color-text-secondary: #475569;
-  --color-text-muted: #94a3b8;
+  --color-text-muted: #64748b;
   --color-text-inverse: #ffffff;
 
   --color-accent: #1e293b;
@@ -21,16 +22,16 @@
   --color-accent-muted: #f1f5f9;
   --color-accent-foreground: #ffffff;
 
-  --color-success: #22c55e;
+  --color-success: #15803d;
   --color-success-muted: #dcfce7;
   --color-success-foreground: #ffffff;
-  --color-warning: #f59e0b;
+  --color-warning: #b45309;
   --color-warning-muted: #fef3c7;
-  --color-warning-foreground: #1e293b;
+  --color-warning-foreground: #ffffff;
   --color-error: #dc2626;
   --color-error-muted: #fee2e2;
   --color-error-foreground: #ffffff;
-  --color-info: #3b82f6;
+  --color-info: #0369a1;
   --color-info-muted: #dbeafe;
   --color-info-foreground: #ffffff;
 

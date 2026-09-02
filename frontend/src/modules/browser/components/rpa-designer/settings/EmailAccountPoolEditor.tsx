@@ -336,11 +336,11 @@ export function EmailAccountPoolEditor({
           {testing ? null : <CheckCircle2 className="h-3.5 w-3.5" />}
           检测可用性
         </Button>
-        <Button type="button" size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={clearAllAccounts} disabled={accounts.length === 0 || testing}>
+        <Button type="button" size="sm" variant="ghost" className="text-[var(--color-error)] hover:text-[var(--color-error)]" onClick={clearAllAccounts} disabled={accounts.length === 0 || testing}>
           <Trash2 className="h-3.5 w-3.5" />
           一键删除全部
         </Button>
-        <Button type="button" size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={deleteUnavailableAccounts} disabled={unavailableAccountIndexes.length === 0 || testing}>
+        <Button type="button" size="sm" variant="ghost" className="text-[var(--color-error)] hover:text-[var(--color-error)]" onClick={deleteUnavailableAccounts} disabled={unavailableAccountIndexes.length === 0 || testing}>
           <Trash2 className="h-3.5 w-3.5" />
           删除不可用账号
         </Button>
@@ -464,7 +464,7 @@ export function EmailAccountPoolEditor({
           type="button"
           size="sm"
           variant="ghost"
-          className="text-red-500 hover:text-red-600"
+          className="text-[var(--color-error)] hover:text-[var(--color-error)]"
           onClick={deleteSelectedAccounts}
           disabled={selectedAccountCount === 0 || testing}
         >

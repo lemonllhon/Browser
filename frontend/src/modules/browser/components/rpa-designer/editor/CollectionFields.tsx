@@ -55,7 +55,7 @@ export function MultiClickStepsField({
               <Badge variant="info">步骤 {index + 1}</Badge>
               <Input className="h-8 max-w-56" value={configToText(row.label)} placeholder="例如 删除按钮" onChange={event => updateRow(index, 'label', event.target.value)} />
             </div>
-            <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => deleteRow(index)} title="删除此点击步骤">
+            <Button size="sm" variant="ghost" className="text-[var(--color-error)] hover:text-[var(--color-error)]" onClick={() => deleteRow(index)} title="删除此点击步骤">
               <Trash2 className="h-3.5 w-3.5" />
               删除
             </Button>
@@ -138,7 +138,7 @@ export function FormControlListField({
                 <span className="truncate text-sm font-semibold text-[var(--color-text-primary)]" title={configToText(row.label)}>{configToText(row.label) || '未命名控件'}</span>
                 {type === 'radio' && configToText(row.groupName) ? <Badge size="sm" variant="default">单选组：{configToText(row.groupName)}</Badge> : null}
               </div>
-              <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => deleteRow(index)} title="删除此控件">
+              <Button size="sm" variant="ghost" className="text-[var(--color-error)] hover:text-[var(--color-error)]" onClick={() => deleteRow(index)} title="删除此控件">
                 <Trash2 className="h-3.5 w-3.5" />
                 删除
               </Button>
@@ -245,7 +245,7 @@ export function FormControlListField({
           <Plus className="h-3.5 w-3.5" />
           添加表单控件
         </Button>
-        <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => onChange([])} disabled={rows.length === 0}>
+        <Button size="sm" variant="ghost" className="text-[var(--color-error)] hover:text-[var(--color-error)]" onClick={() => onChange([])} disabled={rows.length === 0}>
           <Trash2 className="h-3.5 w-3.5" />
           清空全部控件
         </Button>
@@ -296,7 +296,7 @@ export function ObjectListField({
                 onChange={nextValue => updateRow(index, field.key, nextValue)}
               />
             ))}
-            <Button size="sm" variant="ghost" className="mt-6 h-9 self-start text-red-500 hover:text-red-600" onClick={() => deleteRow(index)}>
+            <Button size="sm" variant="ghost" className="mt-6 h-9 self-start text-[var(--color-error)] hover:text-[var(--color-error)]" onClick={() => deleteRow(index)}>
               <Trash2 className="h-3.5 w-3.5" />
               删除
             </Button>

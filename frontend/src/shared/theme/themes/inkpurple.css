@@ -1,6 +1,7 @@
 /* 烟墨紫 - 沉静雅致的紫 */
 
 [data-theme='inkpurple'] {
+  --color-scheme: dark;
   --color-bg-base: #141019;
   --color-bg-surface: #1f1828;
   --color-bg-elevated: #2b2235;

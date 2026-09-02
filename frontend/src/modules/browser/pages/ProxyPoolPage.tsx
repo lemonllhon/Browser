@@ -1099,14 +1099,14 @@ export function ProxyPoolPage() {
       return <span className="text-[var(--color-text-muted)] text-xs">不适用</span>
     }
     const meta = parseProbeMeta(record.lastProbeMetaJson)
-    if (meta?.status === 'front_unavailable') return <span className="text-amber-600 text-xs" title={meta.error}>等待前置</span>
-    if (meta?.status === 'config_error') return <span className="text-amber-600 text-xs" title={meta.error}>配置错误</span>
+    if (meta?.status === 'front_unavailable') return <span className="text-[var(--color-warning)] text-xs" title={meta.error}>等待前置</span>
+    if (meta?.status === 'config_error') return <span className="text-[var(--color-warning)] text-xs" title={meta.error}>配置错误</span>
     const val = latencyMap[record.proxyId]
     if (val === undefined) return <span className="text-[var(--color-text-muted)] text-xs">-</span>
     if (val === -1) return <span className="text-[var(--color-text-muted)] text-xs animate-pulse">测延迟中...</span>
-    if (val === -2) return <span className="text-red-500 text-xs">超时</span>
-    if (val === -3) return <span className="text-gray-400 text-xs">不支持</span>
-    const color = val < 200 ? 'text-green-500' : val < 500 ? 'text-yellow-500' : 'text-red-500'
+    if (val === -2) return <span className="text-[var(--color-error)] text-xs">超时</span>
+    if (val === -3) return <span className="text-[var(--color-text-muted)] text-xs">不支持</span>
+    const color = val < 200 ? 'text-[var(--color-success)]' : val < 500 ? 'text-[var(--color-warning)]' : 'text-[var(--color-error)]'
     return <span className={`text-xs font-medium ${color}`}>{val} ms</span>
   }
 
@@ -1121,10 +1121,10 @@ export function ProxyPoolPage() {
 
     const meta = parseProbeMeta(record.lastProbeMetaJson)
     if (meta?.status === 'front_unavailable') {
-      return <div className={IP_HEALTH_CELL_CLASS}><span className="text-xs text-amber-600 truncate" title={meta.error || '当前没有健康且协议兼容的前置节点'}>等待前置</span></div>
+      return <div className={IP_HEALTH_CELL_CLASS}><span className="text-xs text-[var(--color-warning)] truncate" title={meta.error || '当前没有健康且协议兼容的前置节点'}>等待前置</span></div>
     }
     if (meta?.status === 'config_error') {
-      return <div className={IP_HEALTH_CELL_CLASS}><span className="text-xs text-amber-600 truncate" title={meta.error || '检测路径配置错误'}>配置错误</span></div>
+      return <div className={IP_HEALTH_CELL_CLASS}><span className="text-xs text-[var(--color-warning)] truncate" title={meta.error || '检测路径配置错误'}>配置错误</span></div>
     }
     const result = ipHealthMap[record.proxyId]
     if (!result) return <div className={IP_HEALTH_CELL_CLASS}><span className="text-[var(--color-text-muted)] text-xs">-</span></div>
@@ -1132,7 +1132,7 @@ export function ProxyPoolPage() {
       return (
         <div className={IP_HEALTH_CELL_CLASS}>
           <div className={IP_HEALTH_INFO_CLASS}>
-            <span className="text-xs text-red-500 truncate" title={result.error || '检测失败'}>失败</span>
+            <span className="text-xs text-[var(--color-error)] truncate" title={result.error || '检测失败'}>失败</span>
           </div>
           <IPHealthDetailButton onOpen={() => openIPHealthDetail(record.proxyId)} />
         </div>
@@ -1160,9 +1160,9 @@ export function ProxyPoolPage() {
     const val = previewLatencyMap[record.proxyId]
     if (val === undefined) return <span className="text-[var(--color-text-muted)] text-xs">-</span>
     if (val === -1) return <span className="text-[var(--color-text-muted)] text-xs animate-pulse">测延迟中...</span>
-    if (val === -2) return <span className="text-red-500 text-xs">超时</span>
-    if (val === -3) return <span className="text-gray-400 text-xs">不支持</span>
-    const color = val < 200 ? 'text-green-500' : val < 500 ? 'text-yellow-500' : 'text-red-500'
+    if (val === -2) return <span className="text-[var(--color-error)] text-xs">超时</span>
+    if (val === -3) return <span className="text-[var(--color-text-muted)] text-xs">不支持</span>
+    const color = val < 200 ? 'text-[var(--color-success)]' : val < 500 ? 'text-[var(--color-warning)]' : 'text-[var(--color-error)]'
     return <span className={`text-xs font-medium ${color}`}>{val} ms</span>
   }
 
@@ -1185,7 +1185,7 @@ export function ProxyPoolPage() {
       return (
         <div className={IP_HEALTH_CELL_CLASS}>
           <div className={IP_HEALTH_INFO_CLASS}>
-            <span className="text-xs text-red-500 truncate" title={result.error || '检测失败'}>失败</span>
+            <span className="text-xs text-[var(--color-error)] truncate" title={result.error || '检测失败'}>失败</span>
           </div>
           <IPHealthDetailButton onOpen={() => openPreviewIPHealthDetail(record.proxyId)} />
         </div>
@@ -1402,9 +1402,9 @@ export function ProxyPoolPage() {
     const policy = parseProbePolicy(record.probePolicyJson)
     const meta = parseProbeMeta(record.lastProbeMetaJson)
     if (meta?.status === 'front_unavailable') {
-      return <div className="text-xs text-amber-600" title={meta.error}><div>等待前置</div><div className="truncate text-[11px] text-[var(--color-text-muted)]">目标节点未判定失效</div></div>
+      return <div className="text-xs text-[var(--color-warning)]" title={meta.error}><div>等待前置</div><div className="truncate text-[11px] text-[var(--color-text-muted)]">目标节点未判定失效</div></div>
     }
-    if (meta?.status === 'config_error') return <div className="text-xs text-amber-600" title={meta.error}>配置错误</div>
+    if (meta?.status === 'config_error') return <div className="text-xs text-[var(--color-warning)]" title={meta.error}>配置错误</div>
     if (meta?.probeMode === 'chain' || policy.mode === 'chain') {
       const front = meta?.actualFrontProxyName || meta?.actualFrontProxyId || (policy.frontTargetType === 'country' ? policy.frontCountry : '') || '自动健康前置'
       const replaced = meta?.frontSelection === 'auto_fallback' ? ' · 已自动替换' : ''

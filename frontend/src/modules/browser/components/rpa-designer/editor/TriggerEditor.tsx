@@ -118,7 +118,7 @@ export function TriggerBlockEditor({
                     <div className="truncate text-sm font-medium text-[var(--color-text-primary)]">{triggerLabel}</div>
                     <div className="truncate font-mono text-[10px] text-[var(--color-text-muted)]">{trigger.type}</div>
                   </div>
-                  <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => deleteTrigger(index)}>
+                  <Button size="sm" variant="ghost" className="text-[var(--color-error)] hover:text-[var(--color-error)]" onClick={() => deleteTrigger(index)}>
                     <Trash2 className="h-3.5 w-3.5" />
                     删除
                   </Button>
@@ -209,7 +209,7 @@ export function TriggerBlockEditor({
                   <Textarea value={parameter.description} rows={2} onChange={event => updateParameter(index, { description: event.target.value })} />
                 </FormItem>
                 <div className="flex items-end">
-                  <Button size="sm" variant="ghost" className="h-9 text-red-500 hover:text-red-600" onClick={() => deleteParameter(index)}>
+                  <Button size="sm" variant="ghost" className="h-9 text-[var(--color-error)] hover:text-[var(--color-error)]" onClick={() => deleteParameter(index)}>
                     <Trash2 className="h-3.5 w-3.5" />
                     删除
                   </Button>
@@ -470,7 +470,7 @@ export function WorkflowParametersField({
                 { value: 'true', label: '必填' },
               ]}
             />
-            <Button size="sm" variant="ghost" className="h-9 text-red-500 hover:text-red-600" onClick={() => deleteParameter(index)}>
+            <Button size="sm" variant="ghost" className="h-9 text-[var(--color-error)] hover:text-[var(--color-error)]" onClick={() => deleteParameter(index)}>
               <Trash2 className="h-3.5 w-3.5" />
               删除
             </Button>

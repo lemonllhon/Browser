@@ -148,7 +148,7 @@ export function ConditionBuilderField({
                   <Input value={path.name} onChange={event => updatePath(pathIndex, { name: event.target.value })} />
                 </FormItem>
               </div>
-              <Button size="sm" variant="ghost" className="h-9 text-red-500 hover:text-red-600" onClick={() => deletePath(pathIndex)}>
+              <Button size="sm" variant="ghost" className="h-9 text-[var(--color-error)] hover:text-[var(--color-error)]" onClick={() => deletePath(pathIndex)}>
                 <Trash2 className="h-3.5 w-3.5" />
                 删除路径
               </Button>
@@ -203,7 +203,7 @@ function ConditionGroupEditor({
           <div key={group.id} className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs font-medium text-[var(--color-text-secondary)]">OR 分组 {groupIndex + 1} / 组内条件全部满足</div>
-              <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={() => deleteGroup(groupIndex)}>
+              <Button size="sm" variant="ghost" className="text-[var(--color-error)] hover:text-[var(--color-error)]" onClick={() => deleteGroup(groupIndex)}>
                 <Trash2 className="h-3.5 w-3.5" />
                 删除分组
               </Button>
@@ -250,7 +250,7 @@ function ConditionRuleEditor({
     <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <Select className="w-40" value={rule.mode} onChange={event => onChange({ ...rule, mode: event.target.value })} options={conditionModeOptions} />
-        <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-600" onClick={onDelete}>
+        <Button size="sm" variant="ghost" className="text-[var(--color-error)] hover:text-[var(--color-error)]" onClick={onDelete}>
           <Trash2 className="h-3.5 w-3.5" />
           删除
         </Button>

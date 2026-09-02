@@ -7,7 +7,7 @@ interface ThemeSwitcherProps {
 }
 
 const themePreview: Record<ThemeType, { bg: string; sidebar: string; accent: string }> = {
-  dark: { bg: '#0c0c0e', sidebar: '#18181b', accent: '#5f6fb5' },
+  dark: { bg: '#0c0c0e', sidebar: '#18181b', accent: '#8a99dd' },
   light: { bg: '#f8fafc', sidebar: '#ffffff', accent: '#1e293b' },
   cream: { bg: '#faf7f2', sidebar: '#fffdf8', accent: '#8b7355' },
   mint: { bg: '#f1f7ed', sidebar: '#fbfff8', accent: '#3f7f45' },
@@ -78,7 +78,7 @@ export function ThemeSwitcher({ className }: ThemeSwitcherProps) {
               {/* 选中标记 */}
               {isActive && (
                 <div className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-[var(--color-accent)] flex items-center justify-center shadow-sm">
-                  <Check className="w-3 h-3 text-[var(--color-text-inverse)]" />
+                  <Check className="w-3 h-3 text-[var(--color-accent-foreground)]" />
                 </div>
               )}
             </button>

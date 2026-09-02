@@ -771,7 +771,7 @@ export function BrowserListPage() {
       fixedWidth: true,
       align: 'center',
       headerAlign: 'center',
-      render: (value) => value ? <Star className="w-4 h-4 text-yellow-500 fill-yellow-500" /> : null,
+      render: (value) => value ? <Star className="w-4 h-4 text-[var(--color-warning)] fill-[var(--color-warning)]" /> : null,
     },
     {
       key: 'actions',
