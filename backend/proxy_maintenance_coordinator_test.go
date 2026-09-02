@@ -64,6 +64,49 @@ func TestProxyMaintenanceCoordinatorDisabledDoesNotPollConfig(t *testing.T) {
 	}
 }
 
+func TestProxyMaintenanceCoordinatorColdStartSchedulesImmediately(t *testing.T) {
+	dao := &countingProxyMaintenanceConfigDAO{config: browser.ProxyMaintenanceConfig{Enabled: true, IntervalM: 60, AutoDelete: true}}
+	app := &App{
+		proxyMaintenanceConfigDAO: dao,
+		browserMgr: &browser.Manager{
+			ProxyDAO: &proxyDAOListStub{proxies: []BrowserProxy{}},
+		},
+	}
+	coordinator := NewProxyMaintenanceCoordinator(app)
+	coordinator.Start()
+	t.Cleanup(coordinator.Stop)
+
+	coordinator.mu.Lock()
+	nextRunAt := coordinator.nextRunAt
+	coordinator.mu.Unlock()
+	if nextRunAt.IsZero() {
+		t.Fatal("冷启动开启维护后应立即可执行一轮维护，nextRunAt 不应为空")
+	}
+	if since := time.Since(nextRunAt); since < -time.Second || since > 5*time.Second {
+		t.Fatalf("冷启动应立即重排下一轮维护到当前时刻，而非等满一个周期: nextRunAt=%s", nextRunAt.Format(time.RFC3339Nano))
+	}
+}
+
+func TestProxyMaintenanceCoordinatorColdStartDisabledKeepsZero(t *testing.T) {
+	dao := &countingProxyMaintenanceConfigDAO{config: browser.ProxyMaintenanceConfig{Enabled: false, IntervalM: 60}}
+	app := &App{
+		proxyMaintenanceConfigDAO: dao,
+		browserMgr: &browser.Manager{
+			ProxyDAO: &proxyDAOListStub{proxies: []BrowserProxy{}},
+		},
+	}
+	coordinator := NewProxyMaintenanceCoordinator(app)
+	coordinator.Start()
+	t.Cleanup(coordinator.Stop)
+
+	coordinator.mu.Lock()
+	nextRunAt := coordinator.nextRunAt
+	coordinator.mu.Unlock()
+	if !nextRunAt.IsZero() {
+		t.Fatalf("冷启动关闭维护后不应调度任何轮次: nextRunAt=%s", nextRunAt.Format(time.RFC3339Nano))
+	}
+}
+
 func TestProxyMaintenanceCoordinatorWakeResetsEventTimer(t *testing.T) {
 	dao := &countingProxyMaintenanceConfigDAO{config: browser.ProxyMaintenanceConfig{IntervalM: 60}}
 	coordinator := NewProxyMaintenanceCoordinator(&App{proxyMaintenanceConfigDAO: dao})

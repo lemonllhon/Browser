@@ -41,6 +41,24 @@ func (c *ProxyMaintenanceCoordinator) Start() {
 	c.resetNextRun()
 	c.wg.Add(1)
 	go c.loop()
+	// 冷启动立即调度一轮维护（仍受全局自动刷新开关约束）：把下一轮维护时间
+	// 提前到当前时刻，loop 会立刻触发 runRound，提前铺健康/延迟数据，减少
+	// 实例启动时同步补测的等待。关闭时 resetNextRun 已把 nextRunAt 清空，这里无效果。
+	c.scheduleImmediateColdStart()
+}
+
+// scheduleImmediateColdStart 只在代理目录已就绪且维护开关开启（nextRunAt
+// 非零）时把下一轮置为当前时刻。不做额外 DAO 读取，避免改变既有调度计数。
+func (c *ProxyMaintenanceCoordinator) scheduleImmediateColdStart() {
+	if c == nil || c.app == nil || c.app.browserMgr == nil || c.app.browserMgr.ProxyDAO == nil {
+		return
+	}
+	c.mu.Lock()
+	if !c.nextRunAt.IsZero() {
+		c.nextRunAt = time.Now()
+	}
+	c.mu.Unlock()
+	c.signalScheduleChange()
 }
 
 func (c *ProxyMaintenanceCoordinator) Stop() {
