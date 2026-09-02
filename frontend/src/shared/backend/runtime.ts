@@ -50,8 +50,12 @@ export function openExternalURL(url: string) {
   })
 }
 
-export function hideRuntimeWindow() {
-  void hideWindow()
+export async function hideRuntimeWindow(): Promise<boolean> {
+  try {
+    return await hideWindow()
+  } catch {
+    return false
+  }
 }
 
 export function minimiseRuntimeWindow() {

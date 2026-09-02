@@ -696,7 +696,7 @@ function LegacyAppCleanupModal() {
 function CloseConfirmModal() {
   const [open, setOpen] = useState(false)
   const [platform, setPlatform] = useState('windows')
-  const [quittingAction, setQuittingAction] = useState<'app-only' | 'app-and-browser' | null>(null)
+  const [quittingAction, setQuittingAction] = useState<'minimize' | 'app-only' | 'app-and-browser' | null>(null)
   const importInProgress = useBackupStore((s) => s.importInProgress)
   const importProgress = useBackupStore((s) => s.importProgress)
   const importMessage = useBackupStore((s) => s.importMessage)
@@ -734,11 +734,18 @@ function CloseConfirmModal() {
     setOpen(false)
   }
 
-  const handleMinimize = () => {
+  const handleMinimize = async () => {
     if (quitting) return
     setOpen(false)
     if (supportsTray) {
-      hideRuntimeWindow()
+      // 等待后端确认窗口 SW_HIDE 完成，避免托盘 OnShow/焦点事件在隐藏
+      // RPC 到达前抢先 Show，导致任务栏按钮残留与通知区图标重复。
+      setQuittingAction('minimize')
+      try {
+        await hideRuntimeWindow()
+      } finally {
+        setQuittingAction(null)
+      }
       return
     }
     minimiseRuntimeWindow()
