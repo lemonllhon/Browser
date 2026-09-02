@@ -112,6 +112,26 @@ func TestPreflightLegacyFingerprint(t *testing.T) {
 	}
 }
 
+func TestPreflightLegacyFingerprintDropsAutoPlaceholdersFromManualConstraints(t *testing.T) {
+	preflight := PreflightLegacyFingerprint([]string{
+		"--fingerprint-platform=windows",
+		"--fingerprint-profile-mode=manual",
+		"--fingerprint-platform-version=auto",
+		"--fingerprint-architecture=auto",
+		"--fingerprint-brand=chrome",
+	})
+
+	if preflight.Intent.RequestedProfileMode != "manual" || preflight.Intent.ManualConstraints.Brand != "chrome" {
+		t.Fatalf("expected the real manual constraint to survive migration: %#v", preflight.Intent)
+	}
+	if preflight.Intent.ManualConstraints.PlatformVersion != "" || preflight.Intent.ManualConstraints.Architecture != "" {
+		t.Fatalf("legacy auto placeholders became hard constraints: %#v", preflight.Intent.ManualConstraints)
+	}
+	if err := ValidateFingerprintIntent(preflight.Intent); err != nil {
+		t.Fatalf("migrated legacy intent should validate: %v", err)
+	}
+}
+
 func TestValidateFingerprintIntentRejectsMalformedManualConstraints(t *testing.T) {
 	negative := -1
 	nan := math.NaN()

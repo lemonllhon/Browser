@@ -1,5 +1,17 @@
 import { FormItem, Input, Switch } from '../../../shared/components'
 import type { FingerprintIntent, FingerprintManualConstraints, FingerprintRuntimeProjection } from '../types'
+import {
+  architectureOptions,
+  brandOptions,
+  gpuRendererOptions,
+  gpuVendorOptions,
+  hardwareConstraintOptions,
+  MANUAL_CATALOG_VERSION,
+  mediaDeviceOptions,
+  platformVersionOptions,
+  reconcileCatalogConstraints,
+  vendorForRenderer,
+} from '../utils/fingerprintManualCatalog'
 import { normalizeFingerprintIntent } from '../utils/fingerprintSerializer'
 import { BrowserSelect } from './BrowserThemeControls'
 
@@ -9,31 +21,33 @@ interface FingerprintPanelProps {
   onChange: (intent: FingerprintIntent) => void
 }
 
-const manualFields: Array<{ key: keyof FingerprintManualConstraints; label: string; placeholder?: string }> = [
-  { key: 'platformVersion', label: '平台版本画像' },
-  { key: 'architecture', label: '目标架构', placeholder: 'x64 / arm64' },
-  { key: 'brand', label: '浏览器品牌目录约束' },
-  { key: 'colorDepth', label: '色深' },
-  { key: 'hardwareConcurrency', label: 'CPU 并发数' },
-  { key: 'deviceMemory', label: '内存 GB' },
-  { key: 'touchPoints', label: '触摸点数' },
-  { key: 'webglVendor', label: 'WebGL Vendor 目录约束' },
-  { key: 'webglRenderer', label: 'WebGL Renderer 目录约束' },
-  { key: 'fonts', label: '字体 allow-list' },
-  { key: 'mediaDevices', label: '媒体设备', placeholder: 'camera,mic,speaker' },
-  { key: 'screenSize', label: '逻辑屏幕', placeholder: '1920,1080' },
-  { key: 'dpr', label: 'DPR' },
-]
+const numericConstraintKeys: ReadonlyArray<keyof FingerprintManualConstraints> = ['colorDepth', 'hardwareConcurrency', 'deviceMemory', 'touchPoints', 'dpr']
 
 export function FingerprintPanel({ value, runtime, onChange }: FingerprintPanelProps) {
   const intent = normalizeFingerprintIntent(value)
   const platformMode = !!intent.requestedPlatform
+  const platform = intent.requestedPlatform || 'windows'
   const update = (patch: Partial<FingerprintIntent>) => onChange(normalizeFingerprintIntent({ ...intent, ...patch }))
-  const updateConstraint = (key: keyof FingerprintManualConstraints, raw: string) => {
-    const numeric = ['colorDepth', 'hardwareConcurrency', 'deviceMemory', 'touchPoints', 'dpr'].includes(key)
-    const nextValue = raw === '' ? undefined : numeric ? Number(raw) : raw
-    update({ manualConstraints: { ...intent.manualConstraints, [key]: nextValue } })
+  const updateCatalogConstraint = (key: keyof FingerprintManualConstraints, raw: string) => {
+    const constraints = { ...intent.manualConstraints, [key]: raw === '' ? undefined : numericConstraintKeys.includes(key) ? Number(raw) : raw }
+    if (key === 'webglRenderer' && raw) constraints.webglVendor = vendorForRenderer(platform, constraints.architecture, raw)
+    update({ manualConstraints: reconcileCatalogConstraints(platform, constraints) })
   }
+
+  const manualSelectFields = [
+    { key: 'platformVersion', label: '平台版本画像', options: platformVersionOptions(platform) },
+    { key: 'architecture', label: '目标架构', options: architectureOptions },
+    { key: 'brand', label: '浏览器品牌目录约束', options: brandOptions },
+    { key: 'webglVendor', label: 'WebGL Vendor 目录约束', options: gpuVendorOptions(platform, intent.manualConstraints) },
+    { key: 'webglRenderer', label: 'WebGL Renderer 目录约束', options: gpuRendererOptions(platform, intent.manualConstraints), searchable: true },
+    { key: 'screenSize', label: '逻辑屏幕', options: hardwareConstraintOptions('screenSize', platform, intent.manualConstraints) },
+    { key: 'dpr', label: 'DPR', options: hardwareConstraintOptions('dpr', platform, intent.manualConstraints) },
+    { key: 'colorDepth', label: '色深', options: hardwareConstraintOptions('colorDepth', platform, intent.manualConstraints) },
+    { key: 'hardwareConcurrency', label: 'CPU 并发数', options: hardwareConstraintOptions('hardwareConcurrency', platform, intent.manualConstraints) },
+    { key: 'deviceMemory', label: '内存', options: hardwareConstraintOptions('deviceMemory', platform, intent.manualConstraints) },
+    { key: 'touchPoints', label: '触摸点数', options: hardwareConstraintOptions('touchPoints', platform, intent.manualConstraints) },
+    { key: 'mediaDevices', label: '媒体设备', options: mediaDeviceOptions },
+  ] as const
 
   return (
     <div className="space-y-4">
@@ -50,7 +64,10 @@ export function FingerprintPanel({ value, runtime, onChange }: FingerprintPanelP
         </FormItem>
         {platformMode ? (
           <FormItem label="目标平台">
-            <BrowserSelect value={intent.requestedPlatform || 'windows'} onChange={requestedPlatform => update({ requestedPlatform })} options={[
+            <BrowserSelect value={platform} onChange={requestedPlatform => update({
+              requestedPlatform,
+              manualConstraints: reconcileCatalogConstraints(requestedPlatform, intent.manualConstraints),
+            })} options={[
               { value: 'windows', label: 'Windows' }, { value: 'linux', label: 'Linux' }, { value: 'macos', label: 'macOS' },
             ]} ariaLabel="选择目标平台" />
           </FormItem>
@@ -77,11 +94,20 @@ export function FingerprintPanel({ value, runtime, onChange }: FingerprintPanelP
           </FormItem>
           {intent.requestedProfileMode === 'manual' && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {manualFields.map(field => (
+              {manualSelectFields.map(field => (
                 <FormItem key={field.key} label={field.label}>
-                  <Input value={String(intent.manualConstraints[field.key] ?? '')} onChange={event => updateConstraint(field.key, event.target.value.trim())} placeholder={field.placeholder || '可选约束'} />
+                  <BrowserSelect
+                    value={String(intent.manualConstraints[field.key] ?? '')}
+                    onChange={raw => updateCatalogConstraint(field.key, raw)}
+                    options={field.options}
+                    searchable={'searchable' in field && field.searchable}
+                    ariaLabel={`选择${field.label}`}
+                  />
                 </FormItem>
               ))}
+              <FormItem label="字体 allow-list">
+                <Input value={intent.manualConstraints.fonts || ''} onChange={event => update({ manualConstraints: { ...intent.manualConstraints, fonts: event.target.value.trim() || undefined } })} placeholder="逗号分隔的字体名称" />
+              </FormItem>
               <FormItem label="Canvas 中央策略">
                 <Switch checked={intent.manualConstraints.canvasNoise === true} onChange={checked => update({ manualConstraints: { ...intent.manualConstraints, canvasNoise: checked } })} ariaLabel="Canvas 中央策略" />
               </FormItem>
@@ -107,7 +133,7 @@ export function FingerprintPanel({ value, runtime, onChange }: FingerprintPanelP
         <div>迁移状态：{intent.migration.status}{intent.migration.reason ? ` / ${intent.migration.reason}` : ''}</div>
         {runtime?.personaId && <div>Persona：{runtime.personaId}</div>}
         {runtime?.effectiveRuntimeStatus && <div>运行状态：{runtime.effectiveRuntimeStatus} / {runtime.isolationLevel || '-'}</div>}
-        <div>Manual 约束最终目录匹配将在 Chromium catalog/preflight 接口提供后启用。</div>
+        <div>Manual 候选来自 {MANUAL_CATALOG_VERSION}；最终目录匹配仍由 Chromium 启动预检确认。</div>
       </div>
     </div>
   )

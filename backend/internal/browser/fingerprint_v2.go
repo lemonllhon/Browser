@@ -453,6 +453,12 @@ func legacyManualConstraints(values map[string]string) FingerprintManualConstrai
 		WebGLVendor: values["--fingerprint-webgl-vendor"], WebGLRenderer: values["--fingerprint-webgl-renderer"], Fonts: values["--fingerprint-fonts"],
 		MediaDevices: values["--fingerprint-media-devices"], ScreenSize: values["--fingerprint-screen-size"],
 	}
+	if strings.EqualFold(strings.TrimSpace(constraints.PlatformVersion), "auto") {
+		constraints.PlatformVersion = ""
+	}
+	if strings.EqualFold(strings.TrimSpace(constraints.Architecture), "auto") {
+		constraints.Architecture = ""
+	}
 	constraints.ColorDepth = parseLegacyInt(values["--fingerprint-color-depth"])
 	constraints.HardwareConcurrency = parseLegacyInt(values["--fingerprint-hardware-concurrency"])
 	constraints.DeviceMemory = parseLegacyInt(values["--fingerprint-device-memory"])
