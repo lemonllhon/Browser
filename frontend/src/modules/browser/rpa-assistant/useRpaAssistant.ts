@@ -314,12 +314,14 @@ export function useRpaAssistant({
     let sessionId = ''
     let requestId = ''
     let authorizationId = ''
+    let screenshotEnabled = false
+    let selectedAttachmentIds: string[] = []
     try {
       const current = stateRef.current
 	  const prompt = (options?.prompt ?? current.prompt).trim()
 	  const mode = options?.mode ?? current.mode
 	  const requestedNodeIds = options?.selectedNodeIds ?? selectedNodeIds
-	  const screenshotEnabled = options?.screenshotEnabled ?? current.screenshotEnabled
+	  screenshotEnabled = options?.screenshotEnabled ?? current.screenshotEnabled
       if (!current.configured) throw new Error('Configure and test an AI model first.')
       if (!workflowId) throw new Error('Open a workflow first.')
 	  if (mode === 'repair') throw new Error('Repair mode is available in Plan 6.')
@@ -352,7 +354,7 @@ export function useRpaAssistant({
       pendingRequestRef.current = ''
 	  const includeScreenshot = policy === 'always' ? Boolean(context?.screenshot) : policy === 'ask' && screenshotEnabled
 	  if (policy === 'ask' && screenshotEnabled && !context?.screenshot) throw new Error('No snapshot-bound screenshot is available.')
-	  const selectedAttachmentIds = policy === 'never' ? [] : options?.attachmentIds ?? attachments.selectedIds
+	  selectedAttachmentIds = policy === 'never' ? [] : options?.attachmentIds ?? attachments.selectedIds
       if (selectedAttachmentIds.length + (includeScreenshot ? 1 : 0) > 4) throw new Error('A request can include at most four images, including the current-page screenshot.')
       if (includeScreenshot || selectedAttachmentIds.length > 0) {
 			const authorization = await transport.issueImages({
@@ -426,9 +428,9 @@ export function useRpaAssistant({
 	return true
   }, [attachments, bindSession, captureContext, definitionRef, persistMessage, profileId, scopeCurrent, selectedNodeIds, targetId, transport, workflowId])
 
-	const start = useCallback(() => {
+	const start = useCallback(async (): Promise<void> => {
 		continuationTaskRef.current = null
-		return startRequest()
+		await startRequest()
 	}, [startRequest])
 
 	const continueAfterNavigation = useCallback((nodeIds: string[]) => {
