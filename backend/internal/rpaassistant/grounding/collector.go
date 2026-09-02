@@ -3,10 +3,8 @@ package grounding
 import (
 	"context"
 	_ "embed"
-	"errors"
 	"sort"
 	"strings"
-	"time"
 )
 
 //go:embed collector.js
@@ -104,73 +102,6 @@ func (s *Service) SnapshotContext(ctx context.Context, snapshotID, profileID, ta
 		return SnapshotSummary{}, UntrustedPageContext{}, err
 	}
 	return summaryFromSnapshot(snapshot), page, nil
-}
-
-func (s *Service) CaptureDestination(ctx context.Context, req DestinationRequest) (DestinationContext, error) {
-	collector, ok := s.collector.(DestinationCollector)
-	if !ok {
-		return DestinationContext{}, newError(CodeCollectorUnavailable, "destination page grounding is unavailable", true, nil)
-	}
-	lease, err := collector.OpenDestination(ctx, req)
-	if err != nil {
-		return DestinationContext{}, newError(CodeCollectorUnavailable, "destination page could not be opened", true, err)
-	}
-	release := true
-	defer func() {
-		if release {
-			_ = collector.CloseDestination(context.Background(), lease)
-		}
-	}()
-	snapshot, page, err := s.captureStableDestinationContext(ctx, lease)
-	if err != nil {
-		return DestinationContext{}, err
-	}
-	release = false
-	return DestinationContext{Snapshot: snapshot, Page: page, Lease: lease}, nil
-}
-
-func (s *Service) captureStableDestinationContext(ctx context.Context, lease DestinationLease) (SnapshotSummary, UntrustedPageContext, error) {
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		snapshot, page, err := s.CaptureContext(ctx, CaptureRequest{ProfileID: lease.ProfileID, TargetID: lease.TargetID}, ContextRequest{})
-		if err == nil || !transientDestinationContextError(err) || time.Now().After(deadline) {
-			return snapshot, page, err
-		}
-		select {
-		case <-ctx.Done():
-			return SnapshotSummary{}, UntrustedPageContext{}, ctx.Err()
-		case <-time.After(120 * time.Millisecond):
-		}
-	}
-}
-
-func transientDestinationContextError(err error) bool {
-	var groundingErr *Error
-	if !errors.As(err, &groundingErr) || !groundingErr.Retriable {
-		return false
-	}
-	switch groundingErr.Code {
-	case CodeCollectorUnavailable, CodeSnapshotNotFound, CodeSnapshotExpired, CodeSnapshotRevoked,
-		CodeTargetChanged, CodeNavigationChanged, CodeDOMMaterialChange:
-		return true
-	default:
-		return false
-	}
-}
-
-func (s *Service) ReleaseDestination(ctx context.Context, lease DestinationLease) error {
-	if s == nil {
-		return nil
-	}
-	s.RevokeTarget(lease.ProfileID, lease.TargetID)
-	collector, ok := s.collector.(DestinationCollector)
-	if !ok {
-		return nil
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	return collector.CloseDestination(ctx, lease)
 }
 
 func (s *Service) Refresh(ctx context.Context, snapshotID string) (SnapshotSummary, error) {

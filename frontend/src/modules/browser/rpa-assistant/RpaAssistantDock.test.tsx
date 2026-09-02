@@ -91,7 +91,7 @@ function controller(state: ReturnType<typeof initialAssistantState>, imagePolicy
       toggle: vi.fn(), clearSelection: vi.fn(), addMessage: vi.fn(),
     },
     open: vi.fn(), close: vi.fn(async () => {}), refreshProvider: vi.fn(async () => {}), setMode: vi.fn(), setPrompt: vi.fn(),
-    setScreenshotEnabled: vi.fn(async () => {}), start: vi.fn(async () => {}), answerClarification: vi.fn(async () => {}),
+    setScreenshotEnabled: vi.fn(async () => {}), start: vi.fn(async () => true), continueAfterNavigation: vi.fn(async () => true), verifyAfterRun: vi.fn(async () => true), answerClarification: vi.fn(async () => {}),
     cancel: vi.fn(async () => true), apply: vi.fn(async () => true), recover: vi.fn(async () => true), discard: vi.fn(async () => {}),
     acceptRepairAdmission: vi.fn(), lastCommitResult: null, lastGeneratedSegment: null,
     resumeConversation: vi.fn(async () => {}),

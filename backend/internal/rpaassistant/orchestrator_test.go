@@ -215,7 +215,7 @@ func TestChatWorkflowRequestUsesPageContextAndGeneratesPatch(t *testing.T) {
 func TestWorkflowRequestCanNavigateFromUnavailablePageContext(t *testing.T) {
 	for _, mode := range []string{"chat", "create", "modify"} {
 		t.Run(mode, func(t *testing.T) {
-			harness := newOrchestratorHarness(t, taskResult(), destinationPatchResult(false), patchResult(""))
+			harness := newOrchestratorHarness(t, taskResult(), destinationPatchResult(false))
 			harness.request.Mode = mode
 			if mode == "modify" {
 				harness.request.SelectedNodeIDs = []string{"n1"}
@@ -227,8 +227,8 @@ func TestWorkflowRequestCanNavigateFromUnavailablePageContext(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = harness.orchestrator.RevokeAdmission("admission-orchestrator-fixed", RevokeWorkflowClosed) })
-			if harness.context.destinationCalls != 1 || !eventTypeExists(harness.events(), "admission") {
-				t.Fatalf("destination calls=%d events=%#v", harness.context.destinationCalls, harness.events())
+			if !eventTypeExists(harness.events(), "admission") {
+				t.Fatalf("navigation admission was not emitted: %#v", harness.events())
 			}
 		})
 	}
@@ -299,42 +299,49 @@ func TestGeneratePatchCorrectsStrictValidationFailure(t *testing.T) {
 	}
 }
 
-func TestGeneratePatchGroundsNavigationDestinationBeforeRetry(t *testing.T) {
-	harness := newOrchestratorHarness(t, taskResult(), destinationPatchResult(true), patchResult(""))
+func TestGeneratePatchStagesNavigationBeforePageGrounding(t *testing.T) {
+	harness := newOrchestratorHarness(t, taskResult(), destinationPatchResult(true))
 	if err := harness.orchestrator.Start(context.Background(), harness.request); err != nil {
 		t.Fatal(err)
 	}
-	harness.context.mu.Lock()
-	destinationCalls := harness.context.destinationCalls
-	harness.context.mu.Unlock()
-	if destinationCalls != 1 || !eventStageExists(harness.events(), "destination_ready") {
-		t.Fatalf("destination calls=%d events=%#v", destinationCalls, harness.events())
-	}
-	harness.inference.mu.Lock()
-	request := harness.inference.requests[2]
-	harness.inference.mu.Unlock()
-	if !strings.Contains(request.Messages[0].Content, `"destinationGrounding"`) || !strings.Contains(request.Messages[0].Content, `"https://www.baidu.com/"`) {
-		t.Fatalf("destination retry input=%s", request.Messages[0].Content)
-	}
-	if err := harness.orchestrator.RevokeAdmission("admission-orchestrator-fixed", RevokeWorkflowClosed); err != nil {
+	summary, err := harness.orchestrator.AdmissionSummary("admission-orchestrator-fixed")
+	if err != nil {
 		t.Fatal(err)
 	}
-	harness.context.mu.Lock()
-	releaseCalls := harness.context.releaseCalls
-	harness.context.mu.Unlock()
-	if releaseCalls != 1 {
-		t.Fatalf("destination releases=%d", releaseCalls)
+	if !summary.ContinuationRequired || harness.inference.callCount() != 2 || eventStageExists(harness.events(), "destination_ready") {
+		t.Fatalf("continuation=%v inference calls=%d events=%#v", summary.ContinuationRequired, harness.inference.callCount(), harness.events())
 	}
 }
 
-func TestGeneratePatchGroundsProposedNavigationWithoutUnresolvedFlag(t *testing.T) {
-	harness := newOrchestratorHarness(t, taskResult(), destinationPatchResult(false), patchResult(""))
+func TestNavigationStagePatchKeepsOnlyExecutableNavigation(t *testing.T) {
+	base := sharedrpa.WorkflowDefinition{SchemaVersion: 1, Nodes: []sharedrpa.WorkflowNode{{ID: "trigger", Type: "trigger"}}}
+	patch := sharedrpa.WorkflowPatch{
+		PatchID: "patch", UnresolvedRequirements: []string{"search box is not observed"},
+		Operations: []sharedrpa.PatchOperation{
+			&sharedrpa.AddNodeOperation{OperationBase: sharedrpa.OperationBase{OpID: "open", Kind: "addNode"}, ClientRef: "open", NodeType: "new-tab", Config: map[string]any{"url": "https://www.baidu.com/"}},
+			&sharedrpa.AddNodeOperation{OperationBase: sharedrpa.OperationBase{OpID: "input", Kind: "addNode"}, ClientRef: "input", NodeType: "forms"},
+			&sharedrpa.AddEdgeOperation{OperationBase: sharedrpa.OperationBase{OpID: "connect", Kind: "addEdge"}, ClientRef: "connect", SourceRef: "trigger", TargetRef: "open", EdgeType: "normal"},
+			&sharedrpa.AddEdgeOperation{OperationBase: sharedrpa.OperationBase{OpID: "continue", Kind: "addEdge"}, ClientRef: "continue", SourceRef: "open", TargetRef: "input", EdgeType: "normal"},
+		},
+	}
+	stage, continuation := navigationStagePatch(base, patch, "about:blank")
+	if !continuation || len(stage.Operations) != 2 || !workflowPatchIsNavigationOnly(base, stage) || len(stage.UnresolvedRequirements) != 0 {
+		t.Fatalf("continuation=%v operations=%#v unresolved=%#v", continuation, stage.Operations, stage.UnresolvedRequirements)
+	}
+}
+
+func TestGeneratePatchKeepsCompleteNavigationAsFinalPatch(t *testing.T) {
+	harness := newOrchestratorHarness(t, taskResult(), destinationPatchResult(false))
 	if err := harness.orchestrator.Start(context.Background(), harness.request); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = harness.orchestrator.RevokeAdmission("admission-orchestrator-fixed", RevokeWorkflowClosed) })
-	if harness.context.destinationCalls != 1 || harness.inference.callCount() != 3 {
-		t.Fatalf("destination calls=%d inference calls=%d", harness.context.destinationCalls, harness.inference.callCount())
+	summary, err := harness.orchestrator.AdmissionSummary("admission-orchestrator-fixed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.ContinuationRequired || harness.inference.callCount() != 2 {
+		t.Fatalf("continuation=%v inference calls=%d", summary.ContinuationRequired, harness.inference.callCount())
 	}
 }
 
@@ -772,8 +779,6 @@ type contextStub struct {
 	blockAt             int
 	entered             chan struct{}
 	release             chan struct{}
-	destinationCalls    int
-	releaseCalls        int
 	rejectEmptySnapshot bool
 }
 
@@ -839,20 +844,6 @@ func (s *contextStub) ResolveAssignments(context.Context, grounding.ResolveAssig
 }
 func (s *contextStub) VerifyBindings(context.Context, grounding.VerifyBindingsRequest) (grounding.BindingVerification, error) {
 	return grounding.BindingVerification{Fresh: true, DOMSignature: "dom", Results: []grounding.BindingResult{}}, nil
-}
-func (s *contextStub) CaptureDestination(context.Context, grounding.DestinationRequest) (grounding.DestinationContext, error) {
-	s.mu.Lock()
-	s.destinationCalls++
-	s.mu.Unlock()
-	summary := grounding.SnapshotSummary{SnapshotID: "destination-snapshot", ProfileID: "profile", TargetID: "destination-target", URL: "https://www.baidu.com/", Title: "百度一下", CapturedAt: time.Now(), ElementCount: 2, Classification: "public", Redaction: grounding.RedactionSummary{SerializedBytes: 1024}}
-	page := grounding.UntrustedPageContext(grounding.PageContextSnapshot{SchemaVersion: 1, Kind: grounding.ContextKind, SnapshotID: summary.SnapshotID, ProfileID: summary.ProfileID, TargetID: summary.TargetID, URL: summary.URL, Title: summary.Title, CapturedAt: summary.CapturedAt, Elements: []grounding.ElementRecord{{ElementRef: "search-box", Role: "searchbox"}, {ElementRef: "search-button", Role: "button"}}, Redaction: summary.Redaction})
-	return grounding.DestinationContext{Snapshot: summary, Page: page, Lease: grounding.DestinationLease{ProfileID: summary.ProfileID, TargetID: summary.TargetID, PreviousTargetID: "target", Created: true}}, nil
-}
-func (s *contextStub) ReleaseDestination(context.Context, grounding.DestinationLease) error {
-	s.mu.Lock()
-	s.releaseCalls++
-	s.mu.Unlock()
-	return nil
 }
 
 type catalogStub struct{ hash string }

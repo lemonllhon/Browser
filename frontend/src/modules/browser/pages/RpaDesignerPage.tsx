@@ -139,6 +139,8 @@ export function RpaDesignerPage() {
 	const autoRunSegmentRef = useRef('')
 	const autoRepairSegmentRef = useRef('')
 	const autoRepairRerunRef = useRef('')
+	const continuedSegmentRef = useRef('')
+	const verifiedSegmentRef = useRef('')
   const clearConnectSource = useCallback(() => setConnectSourceId(''), [])
   const {
     definition,
@@ -339,6 +341,21 @@ export function RpaDesignerPage() {
 		setSelectedNodeId(failedStep.nodeId)
 		repair.repairAutomatically(designerRun, failedStep)
 	}, [assistant.lastGeneratedSegment, designerRun, repair.repairAutomatically])
+
+	useEffect(() => {
+		const segment = assistant.lastGeneratedSegment
+		if (!segment?.continuationRequired || designerRun?.status !== 'success' || designerRun.startNodeId !== segment.firstNodeId || continuedSegmentRef.current === segment.admissionId) return
+		continuedSegmentRef.current = segment.admissionId
+		setSelectedNodeId(segment.lastNodeIds[0] || segment.firstNodeId)
+		void assistant.continueAfterNavigation(segment.lastNodeIds.length > 0 ? segment.lastNodeIds : [segment.firstNodeId])
+	}, [assistant.continueAfterNavigation, assistant.lastGeneratedSegment, designerRun])
+
+	useEffect(() => {
+		const segment = assistant.lastGeneratedSegment
+		if (!segment || segment.continuationRequired || designerRun?.status !== 'success' || designerRun.startNodeId !== segment.firstNodeId || verifiedSegmentRef.current === segment.admissionId) return
+		verifiedSegmentRef.current = segment.admissionId
+		void assistant.verifyAfterRun(segment.nodeIds)
+	}, [assistant.lastGeneratedSegment, assistant.verifyAfterRun, designerRun])
 
 	useEffect(() => {
 		const segment = assistant.lastGeneratedSegment

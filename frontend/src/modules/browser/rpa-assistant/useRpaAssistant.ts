@@ -28,10 +28,21 @@ import {
   type RpaAssistantImageAuthorization,
 } from '../../../shared/backend/client'
 import { assistantReducer, initialAssistantState, workflowDefinitionHash, type AssistantError, type AssistantMode } from './assistantState'
-import { generatedSegment, type GeneratedSegment } from './generatedSegment'
+import { extendGeneratedSegment, generatedSegment, type GeneratedSegment } from './generatedSegment'
 import { useRpaAssistantAttachments, type RpaAssistantAttachmentAPI } from './useRpaAssistantAttachments'
 
 export type RpaAssistantImagePolicy = 'ask' | 'always' | 'never'
+type WorkflowAssistantMode = Exclude<AssistantMode, 'repair'>
+type GenerationStartOptions = {
+	prompt: string
+	mode: WorkflowAssistantMode
+	selectedNodeIds: string[]
+	continuation: boolean
+	screenshotEnabled: boolean
+	attachmentIds: string[]
+	requestPrompt?: string
+	requirePageContext?: boolean
+}
 
 export type RpaAssistantTransport = {
   providerConfigured: () => Promise<boolean>
@@ -131,6 +142,7 @@ export function useRpaAssistant({
   const persistedTerminalRequestsRef = useRef(new Set<string>())
 	const autoAppliedAdmissionRef = useRef('')
 	const requestKindsRef = useRef(new Map<string, string>())
+	const continuationTaskRef = useRef<{ prompt: string; mode: WorkflowAssistantMode; nodeIds: string[]; screenshotEnabled: boolean; attachmentIds: string[]; verificationAttempts: number } | null>(null)
 
   workflowIdRef.current = workflowId
   profileIdRef.current = profileId
@@ -242,6 +254,7 @@ export function useRpaAssistant({
     subscribedSessionRef.current = ''
     pendingSessionRef.current = ''
     pendingRequestRef.current = ''
+	continuationTaskRef.current = null
     const commitPending = Boolean(applyLockRef.current && pendingCommitSessionRef.current === current.sessionId)
     if (commitPending) detachedSessionRef.current = current.sessionId
     const cancellation = !commitPending && current.requestId ? transport.cancel(current.sessionId, current.requestId) : Promise.resolve(false)
@@ -259,6 +272,7 @@ export function useRpaAssistant({
 		if (!previous || previous === workflowId) return
 		setLastCommitResult(null)
 		setLastGeneratedSegment(null)
+		continuationTaskRef.current = null
 		if (stateRef.current.sessionId) void close()
   }, [close, workflowId])
 
@@ -290,8 +304,8 @@ export function useRpaAssistant({
     dispatch({ type: 'screenshot', enabled })
   }, [imagePolicy, revokeImages])
 
-  const start = useCallback(async () => {
-    if (['context', 'interpretation', 'retrieval', 'generation', 'cancelling', 'applying', 'discarding'].includes(stateRef.current.status)) return
+  const startRequest = useCallback(async (options?: GenerationStartOptions): Promise<boolean> => {
+    if (['context', 'interpretation', 'retrieval', 'generation', 'cancelling', 'applying', 'discarding'].includes(stateRef.current.status)) return false
     const expectedWorkflowId = workflowId
     const expectedProfileId = profileId
     const expectedTargetId = targetId
@@ -302,11 +316,15 @@ export function useRpaAssistant({
     let authorizationId = ''
     try {
       const current = stateRef.current
+	  const prompt = (options?.prompt ?? current.prompt).trim()
+	  const mode = options?.mode ?? current.mode
+	  const requestedNodeIds = options?.selectedNodeIds ?? selectedNodeIds
+	  const screenshotEnabled = options?.screenshotEnabled ?? current.screenshotEnabled
       if (!current.configured) throw new Error('Configure and test an AI model first.')
       if (!workflowId) throw new Error('Open a workflow first.')
-	  if (current.mode !== 'chat' && !profileId) throw new Error('Select a running browser profile first.')
-      if (!current.prompt.trim()) throw new Error('Describe the workflow outcome first.')
-      if (current.mode === 'repair') throw new Error('Repair mode is available in Plan 6.')
+	  if (mode === 'repair') throw new Error('Repair mode is available in Plan 6.')
+	  if (mode !== 'chat' && !profileId) throw new Error('Select a running browser profile first.')
+	  if (!prompt) throw new Error('Describe the workflow outcome first.')
       const [configured, policy] = await Promise.all([transport.providerConfigured(), transport.imagePolicy()])
       if (!scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)) throw staleOperationError()
       if (!configured) throw new Error('Configure and test an AI model first.')
@@ -315,8 +333,9 @@ export function useRpaAssistant({
       const baseDefinitionHash = await workflowDefinitionHash(before)
       if (!scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)) throw staleOperationError()
 	  let context: RpaAssistantPageContextSummary | null = null
-	  const pageContextRequired = policy === 'ask' && current.screenshotEnabled
-	  if (expectedProfileId && (current.mode !== 'chat' || pageContextRequired || policy === 'always')) {
+	  const screenshotRequired = policy === 'ask' && screenshotEnabled
+	  const pageContextRequired = options?.requirePageContext === true || screenshotRequired
+	  if (expectedProfileId && (mode !== 'chat' || pageContextRequired || policy === 'always')) {
 		try {
 		  context = await captureContext(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)
 		} catch (error) {
@@ -331,9 +350,9 @@ export function useRpaAssistant({
       requestId = pendingRequestRef.current || createRpaAssistantRequestId('assistant-request')
       pendingSessionRef.current = ''
       pendingRequestRef.current = ''
-	  const includeScreenshot = policy === 'always' ? Boolean(context?.screenshot) : policy === 'ask' && current.screenshotEnabled
-	  if (policy === 'ask' && current.screenshotEnabled && !context?.screenshot) throw new Error('No snapshot-bound screenshot is available.')
-      const selectedAttachmentIds = policy === 'never' ? [] : attachments.selectedIds
+	  const includeScreenshot = policy === 'always' ? Boolean(context?.screenshot) : policy === 'ask' && screenshotEnabled
+	  if (policy === 'ask' && screenshotEnabled && !context?.screenshot) throw new Error('No snapshot-bound screenshot is available.')
+	  const selectedAttachmentIds = policy === 'never' ? [] : options?.attachmentIds ?? attachments.selectedIds
       if (selectedAttachmentIds.length + (includeScreenshot ? 1 : 0) > 4) throw new Error('A request can include at most four images, including the current-page screenshot.')
       if (includeScreenshot || selectedAttachmentIds.length > 0) {
 			const authorization = await transport.issueImages({
@@ -341,10 +360,10 @@ export function useRpaAssistant({
         })
         authorizationId = authorization.authorizationId
         imageAuthorizationRef.current = authorizationId
-        dispatch({ type: 'screenshot', enabled: current.screenshotEnabled, authorizationId })
+		dispatch({ type: 'screenshot', enabled: screenshotEnabled, authorizationId })
       }
-	  const requestKind = current.mode === 'create' ? 'generate' : current.mode
-	  await persistMessage(sessionId, 'user', requestKind, current.prompt.trim(), selectedAttachmentIds)
+	  const requestKind = mode === 'create' ? 'generate' : mode
+	  if (!options?.continuation) await persistMessage(sessionId, 'user', requestKind, prompt, selectedAttachmentIds)
 	  if (!scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)) throw staleOperationError()
 	  requestKindsRef.current.set(requestId, requestKind)
       bindSession(sessionId)
@@ -356,9 +375,9 @@ export function useRpaAssistant({
         profileId,
 		targetId: context?.targetId || '',
 		snapshotId: context?.snapshotId,
-        prompt: current.prompt.trim(),
-        mode: current.mode,
-		selectedNodeIds,
+		prompt: options?.requestPrompt ?? (options?.continuation ? continuationPrompt(prompt) : prompt),
+		mode,
+		selectedNodeIds: requestedNodeIds,
         baseDefinition: before,
         baseDefinitionHash,
 		contextPolicy: {
@@ -377,13 +396,16 @@ export function useRpaAssistant({
       if (scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)) {
         dispatch({ type: 'request-failed', error: errorFromUnknown(error) })
       }
-      return
+      return false
     }
     if (!scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)) throw staleOperationError()
     try {
       await transport.start(request)
-      attachments.clearSelection()
-      dispatch({ type: 'prompt', prompt: '' })
+	  if (!options?.continuation) {
+		continuationTaskRef.current = { prompt: request.prompt, mode: request.mode, nodeIds: [], screenshotEnabled, attachmentIds: selectedAttachmentIds, verificationAttempts: 0 }
+		attachments.clearSelection()
+		dispatch({ type: 'prompt', prompt: '' })
+	  }
     } catch (error) {
 	  requestKindsRef.current.delete(requestId)
       if (authorizationId) void transport.revokeImages(authorizationId, sessionId, requestId)
@@ -394,14 +416,37 @@ export function useRpaAssistant({
         dispatch({ type: 'request-failed', error: assistantError })
         void persistMessage(sessionId, 'assistant', 'generate', assistantError.message)
       }
-      return
+      return false
     }
     if (!scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)) {
       void transport.cancel(sessionId, requestId)
       void transport.closeSession(sessionId)
       throw staleOperationError()
     }
+	return true
   }, [attachments, bindSession, captureContext, definitionRef, persistMessage, profileId, scopeCurrent, selectedNodeIds, targetId, transport, workflowId])
+
+	const start = useCallback(() => {
+		continuationTaskRef.current = null
+		return startRequest()
+	}, [startRequest])
+
+	const continueAfterNavigation = useCallback((nodeIds: string[]) => {
+		const task = continuationTaskRef.current
+		if (!task || nodeIds.length === 0) return Promise.resolve(false)
+		return startRequest({ prompt: task.prompt, mode: task.mode, selectedNodeIds: nodeIds, continuation: true, screenshotEnabled: task.screenshotEnabled, attachmentIds: task.attachmentIds })
+	}, [startRequest])
+
+	const verifyAfterRun = useCallback((nodeIds: string[]) => {
+		const task = continuationTaskRef.current
+		if (!task || nodeIds.length === 0 || task.verificationAttempts >= 2) return Promise.resolve(false)
+		task.verificationAttempts++
+		return startRequest({
+			prompt: task.prompt, mode: 'chat', selectedNodeIds: nodeIds, continuation: true,
+			screenshotEnabled: task.screenshotEnabled, attachmentIds: task.attachmentIds,
+			requestPrompt: verificationPrompt(task.prompt), requirePageContext: true,
+		})
+	}, [startRequest])
 
   const answerClarification = useCallback(async (answers: RpaAssistantClarificationAnswer[]) => {
     const current = stateRef.current
@@ -476,8 +521,11 @@ export function useRpaAssistant({
         mutationBypassToken: lockToken,
       })
       setLastCommitResult(result)
-		const segment = generatedSegment(admission.admissionId, before, result.definition)
+		let segment = generatedSegment(admission.admissionId, before, result.definition, admission.continuationRequired === true, admission.preview.nodes.filter(change => change.after).map(change => change.id))
+		const continuation = continuationTaskRef.current
+		if (segment && continuation?.nodeIds.length) segment = extendGeneratedSegment(segment, continuation.nodeIds, result.definition)
 		if (segment) setLastGeneratedSegment(segment)
+		if (segment && continuation) continuation.nodeIds = segment.nodeIds
       onSelectNode?.(admission.preview.nodes.find(change => change.after)?.after?.id || '')
       recoveryAdmissionRef.current = null
       dispatch({ type: 'applied' })
@@ -550,6 +598,8 @@ export function useRpaAssistant({
     setPrompt: (prompt: string) => dispatch({ type: 'prompt', prompt }),
     setScreenshotEnabled,
     start,
+	continueAfterNavigation,
+	verifyAfterRun,
     answerClarification,
     cancel,
     apply: () => applyResult(false),
@@ -590,6 +640,14 @@ function createConversationSessionId(): string {
 
 function normalizeImagePolicy(value: string): RpaAssistantImagePolicy {
   return value === 'always' || value === 'never' ? value : 'ask'
+}
+
+function continuationPrompt(prompt: string): string {
+	return `${prompt}\n\nThe navigation stage is already present in the current graph and has run successfully. Continue from the selected navigation node using the newly captured page context. Do not recreate navigation that is already in the graph.`
+}
+
+function verificationPrompt(prompt: string): string {
+	return `Verify the current browser page and selected workflow nodes against this original task: ${prompt}\nIf the current page satisfies the requested outcome and stop condition, return a concise chat response. If it does not, return a task_spec that modifies the selected workflow nodes to correct the mismatch. Do not recreate steps that already work.`
 }
 
 function terminalReply(event: RpaAssistantGenerationEvent): string {

@@ -157,6 +157,7 @@ export type RpaAssistantPatchAdmission = {
   failureChainId?: string
   repairEvidenceDigest?: string
   repairAttempt?: number
+  continuationRequired?: boolean
   preview: RpaAssistantPreview
 }
 
@@ -351,10 +352,11 @@ export function decodeRpaAssistantGenerationEvent(payload: Uint8Array): RpaAssis
 export function decodePatchAdmission(value: unknown): RpaAssistantPatchAdmission {
   const input = expectObject(value, 'patch admission')
   const repairKeys = 'repairScopeId' in input ? ['repairScopeId', 'repairScopeDigest', 'failureChainId', 'repairEvidenceDigest', 'repairAttempt'] : []
+  const continuationKeys = 'continuationRequired' in input ? ['continuationRequired'] : []
   assertExactKeys(input, [
     'schemaVersion', 'admissionId', 'sessionId', 'requestId', 'workflowId', 'state', 'createdAt', 'expiresAt',
     'baseDefinitionHash', 'definitionHash', 'executionHash', 'snapshotId', 'catalogHash', 'catalogVersion',
-    'promptVersion', 'providerVersion', ...repairKeys, 'preview',
+    'promptVersion', 'providerVersion', ...repairKeys, ...continuationKeys, 'preview',
   ], 'patch admission')
   const admission: RpaAssistantPatchAdmission = {
     schemaVersion: expectNumber(input.schemaVersion, 'schemaVersion'),
@@ -373,6 +375,7 @@ export function decodePatchAdmission(value: unknown): RpaAssistantPatchAdmission
     catalogVersion: expectNumber(input.catalogVersion, 'catalogVersion'),
     promptVersion: expectString(input.promptVersion, 'promptVersion'),
     providerVersion: expectString(input.providerVersion, 'providerVersion'),
+    continuationRequired: continuationKeys.length > 0 ? expectBoolean(input.continuationRequired, 'continuationRequired') : false,
     preview: decodePreview(input.preview),
   }
   if (repairKeys.length > 0) {

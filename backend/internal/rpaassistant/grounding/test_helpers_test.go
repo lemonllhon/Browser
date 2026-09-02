@@ -57,14 +57,6 @@ func (collector *queuedCollector) Collect(ctx context.Context, _ CaptureRequest)
 	return page, nil
 }
 
-func (collector *queuedCollector) OpenDestination(_ context.Context, req DestinationRequest) (DestinationLease, error) {
-	return DestinationLease{ProfileID: req.ProfileID, TargetID: "target-1"}, nil
-}
-
-func (collector *queuedCollector) CloseDestination(context.Context, DestinationLease) error {
-	return nil
-}
-
 func samplePage(name, selector string) CollectedPage {
 	return CollectedPage{
 		ProfileID: "profile-1", TargetID: "target-1", URL: "https://example.test/products/42?token=secret#details",

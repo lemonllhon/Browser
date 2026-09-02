@@ -345,6 +345,7 @@ type PatchAdmissionSummary struct {
 	FailureChainID       string         `json:"failureChainId,omitempty"`
 	RepairEvidenceDigest string         `json:"repairEvidenceDigest,omitempty"`
 	RepairAttempt        int            `json:"repairAttempt,omitempty"`
+	ContinuationRequired bool           `json:"continuationRequired,omitempty"`
 	Preview              PreviewDiff    `json:"preview"`
 }
 

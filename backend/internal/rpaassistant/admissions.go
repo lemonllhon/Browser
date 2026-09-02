@@ -489,7 +489,9 @@ func validateAdmissionDraft(draft AdmissionDraft) error {
 	if draft.Revalidate == nil || strings.TrimSpace(draft.SessionID) == "" || strings.TrimSpace(draft.RequestID) == "" || strings.TrimSpace(draft.WorkflowID) == "" {
 		return NewError(CodeInvalidRequest, "Patch admission scope and revalidator are required", false, nil)
 	}
-	if strings.TrimSpace(draft.BaseDefinitionHash) == "" || strings.TrimSpace(draft.DefinitionHash) == "" || strings.TrimSpace(draft.ExecutionHash) == "" || strings.TrimSpace(draft.SnapshotID) == "" || strings.TrimSpace(draft.ProfileID) == "" || strings.TrimSpace(draft.TargetID) == "" {
+	contextScoped := strings.TrimSpace(draft.SnapshotID) != "" && strings.TrimSpace(draft.TargetID) != ""
+	contextFreeNavigation := strings.TrimSpace(draft.SnapshotID) == "" && workflowPatchIsNavigationOnly(draft.BaseDefinition, draft.Patch)
+	if strings.TrimSpace(draft.BaseDefinitionHash) == "" || strings.TrimSpace(draft.DefinitionHash) == "" || strings.TrimSpace(draft.ExecutionHash) == "" || strings.TrimSpace(draft.ProfileID) == "" || (!contextScoped && !contextFreeNavigation) {
 		return NewError(CodeInvalidRequest, "Patch admission hashes and snapshot are required", false, nil)
 	}
 	if !draft.Preview.ApplyEnabled || !draft.Preview.Validation.ApplyEnabled {
