@@ -46,6 +46,9 @@ type proxyProbeOptions struct {
 	Proxies       []config.BrowserProxy
 	ShouldPersist func() bool
 	Progress      func(stage string)
+	// ProbeCtx 可选：由调用方提供的探测上下文（如实例启动 60s 总超时）。
+	// 非 nil 时 probe 用它派生实际探测 ctx，优先于 service 级 ctx。
+	ProbeCtx context.Context
 }
 
 func reportProxyProbeProgress(progress func(stage string), stage string) {
@@ -283,6 +286,9 @@ func (s *ProxyProbeService) probe(targetProxyID string, kind ProxyProbeKind, ove
 		result := s.stoppedResult(targetProxyID, kind)
 		result.RunID = runID
 		return result
+	}
+	if options.ProbeCtx != nil {
+		ctx = options.ProbeCtx
 	}
 	defer s.probeWG.Done()
 	reportProxyProbeProgress(options.Progress, "resolve_policy")

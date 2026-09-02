@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"sync"
@@ -191,6 +192,10 @@ func (a *App) reconcileRunningSwitchBridges(removedIDs []string) {
 }
 
 func (a *App) probeProxyPoolCandidates(candidates []config.BrowserProxy, catalog []config.BrowserProxy) []ProxyProbeExecutionResult {
+	return a.probeProxyPoolCandidatesWithContext(context.Background(), candidates, catalog)
+}
+
+func (a *App) probeProxyPoolCandidatesWithContext(ctx context.Context, candidates []config.BrowserProxy, catalog []config.BrowserProxy) []ProxyProbeExecutionResult {
 	results := make([]ProxyProbeExecutionResult, len(candidates))
 	if a == nil || a.proxyProbeService == nil || len(candidates) == 0 {
 		return results
@@ -213,17 +218,24 @@ func (a *App) probeProxyPoolCandidates(candidates []config.BrowserProxy, catalog
 		go func() {
 			defer wg.Done()
 			for job := range jobs {
+				if ctx.Err() != nil {
+					continue
+				}
 				if browserProxyHasFreshHealthObservation(BrowserProxy(job.proxy), time.Now(), a.proxyPoolHealthMaxAge(), false) {
 					continue
 				}
 				results[job.index] = a.proxyProbeService.probe(job.proxy.ProxyId, ProxyProbeIPHealth, nil, proxyProbeOptions{
-					Persist: true, Trigger: "proxy-pool-preflight", Proxies: catalog,
+					Persist: true, Trigger: "proxy-pool-preflight", Proxies: catalog, ProbeCtx: ctx,
 				})
 			}
 		}()
 	}
 	for index, item := range candidates {
-		jobs <- probeJob{index: index, proxy: item}
+		select {
+		case <-ctx.Done():
+			break
+		case jobs <- probeJob{index: index, proxy: item}:
+		}
 	}
 	close(jobs)
 	wg.Wait()

@@ -124,6 +124,8 @@ type BrowserConfig struct {
 	DefaultProxy                 string                      `yaml:"default_proxy"`
 	StartReadyTimeoutMs          int                         `yaml:"start_ready_timeout_ms,omitempty"`
 	StartStableWindowMs          int                         `yaml:"start_stable_window_ms,omitempty"`
+	// SkipProfileProxyLaunchHealthCheck 为 true 时，跳过固定节点启动健康检查（仅用于代理服务不可探测的临时场景）。
+	SkipProfileProxyLaunchHealthCheck bool `yaml:"skip_profile_proxy_launch_health_check,omitempty" json:"skipProfileProxyLaunchHealthCheck,omitempty"`
 	DefaultStartURLs             []BrowserStartURL           `yaml:"default_start_urls,omitempty"`
 	DefaultStartURLsSet          bool                        `yaml:"default_start_urls_set,omitempty"`
 	DefaultBookmarks             []BrowserBookmark           `yaml:"default_bookmarks,omitempty"`

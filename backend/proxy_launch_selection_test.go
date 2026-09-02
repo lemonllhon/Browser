@@ -93,6 +93,118 @@ func TestPrepareProfileProxyForLaunchKeepsFreshHealthySpecifiedProxy(t *testing.
 	}
 }
 
+func TestPrepareProfileProxyForLaunchTimesOutWithExplicitHint(t *testing.T) {
+	app := newRuntimeStateTestApp(t.TempDir())
+	// 让 probe 立即返回（nil service），但调用侧 ctx 已取消，应命中超时分支。
+	profileID := "profile-timeout-proxy"
+	cached := &BrowserProfile{
+		ProfileId:   profileID,
+		ProfileName: "Timeout Proxy",
+		ProxyId:     "stale",
+		ProxyConfig: "http://127.0.0.1:18080",
+	}
+	app.browserMgr.Profiles[profileID] = cached
+	app.browserMgr.ProfileDAO = &profileDAOListStub{profiles: []*BrowserProfile{cached}}
+
+	proxies := []BrowserProxy{
+		{ProxyId: "stale", ProxyName: "Stale", ProxyConfig: "http://127.0.0.1:18080"},
+	}
+
+	// 覆盖 probeProxyPoolCandidatesWithContext 内部 ctx：先取消再调用，
+	// worker 分发/读取会立即看到 DeadlineExceeded。
+	startSnapshot := *cached
+	err := app.prepareProfileProxyForLaunchWithTimeout(&startSnapshot, proxies, -1*time.Millisecond)
+	if err == nil {
+		t.Fatal("expected timeout error for stale proxy with already-expired timeout")
+	}
+	if !strings.Contains(err.Error(), "健康检测超时") {
+		t.Fatalf("expected explicit timeout hint, got %v", err)
+	}
+	if startSnapshot.ProxyId != "stale" {
+		t.Fatalf("failed startup must keep specified proxy, got %q", startSnapshot.ProxyId)
+	}
+}
+
+func TestPrepareProfileProxyForLaunchStaleHealthStillFails(t *testing.T) {
+	app := newRuntimeStateTestApp(t.TempDir())
+	profileID := "profile-stale-fails"
+	cached := &BrowserProfile{
+		ProfileId:   profileID,
+		ProfileName: "Stale Fails",
+		ProxyId:     "dead",
+		ProxyConfig: "http://127.0.0.1:18080",
+	}
+	app.browserMgr.Profiles[profileID] = cached
+	app.browserMgr.ProfileDAO = &profileDAOListStub{profiles: []*BrowserProfile{cached}}
+
+	proxies := []BrowserProxy{
+		{
+			ProxyId: "dead", ProxyName: "Dead", ProxyConfig: "http://127.0.0.1:18080",
+			LastTestedAt: time.Now().Format(time.RFC3339), LastTestOk: false,
+			LastIPHealthJSON: testProxyHealthJSON(false, "US"),
+		},
+	}
+
+	startSnapshot := *cached
+	err := app.prepareProfileProxyForLaunchWithTimeout(&startSnapshot, proxies, 2*time.Second)
+	if err == nil {
+		t.Fatal("expected failure for confirmed-failed proxy")
+	}
+	if !strings.Contains(err.Error(), "未通过最新 IP 健康检测") {
+		t.Fatalf("expected stale-health failure hint, got %v", err)
+	}
+	if startSnapshot.ProxyId != "dead" {
+		t.Fatalf("failed startup must keep specified proxy, got %q", startSnapshot.ProxyId)
+	}
+}
+
+func TestPrepareProfileProxyForLaunchSkipsViaConfigSwitch(t *testing.T) {
+	app := newRuntimeStateTestApp(t.TempDir())
+	app.config.Browser.SkipProfileProxyLaunchHealthCheck = true
+	profileID := "profile-skip-check"
+	cached := &BrowserProfile{
+		ProfileId:   profileID,
+		ProfileName: "Skip Check",
+		ProxyId:     "dead",
+		ProxyConfig: "http://127.0.0.1:18080",
+	}
+	app.browserMgr.Profiles[profileID] = cached
+	app.browserMgr.ProfileDAO = &profileDAOListStub{profiles: []*BrowserProfile{cached}}
+
+	proxies := []BrowserProxy{
+		{
+			ProxyId: "dead", ProxyName: "Dead", ProxyConfig: "http://127.0.0.1:18080",
+			LastTestedAt: time.Now().Format(time.RFC3339), LastTestOk: false,
+			LastIPHealthJSON: testProxyHealthJSON(false, "US"),
+		},
+	}
+
+	if err := app.prepareProfileProxyForLaunch(cached, proxies); err != nil {
+		t.Fatalf("config skip switch must bypass health check: %v", err)
+	}
+}
+
+func TestLastHealthyProxyCandidatesAllowsStaleOkOnly(t *testing.T) {
+	proxies := []BrowserProxy{
+		{ProxyId: "fresh", ProxyName: "Fresh", ProxyConfig: "http://127.0.0.1:18080", LastTestOk: true, LastIPHealthJSON: testProxyHealthJSON(true, "US")},
+		{ProxyId: "stale-ok", ProxyName: "Stale OK", ProxyConfig: "http://127.0.0.1:18081", LastIPHealthJSON: testProxyHealthJSON(true, "US")},
+		{ProxyId: "known-failed", ProxyName: "Known Failed", ProxyConfig: "http://127.0.0.1:18082", LastTestOk: false, LastTestedAt: time.Now().Format(time.RFC3339), LastIPHealthJSON: testProxyHealthJSON(false, "US")},
+		{ProxyId: "never-tested", ProxyName: "Never Tested", ProxyConfig: "http://127.0.0.1:18083"},
+	}
+
+	got := lastHealthyProxyCandidates(proxies, time.Now())
+	if len(got) != 2 {
+		t.Fatalf("expected fresh+stale-ok only, got %d: %#v", len(got), got)
+	}
+	seen := map[string]bool{}
+	for _, item := range got {
+		seen[item.ProxyId] = true
+	}
+	if !seen["fresh"] || !seen["stale-ok"] {
+		t.Fatalf("expected fresh and stale-ok candidates, got %#v", got)
+	}
+}
+
 func TestPrepareProfileProxyForLaunchSkipsEmptyProxyID(t *testing.T) {
 	app := newRuntimeStateTestApp(t.TempDir())
 	profile := &BrowserProfile{

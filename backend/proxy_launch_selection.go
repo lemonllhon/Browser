@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -11,7 +12,15 @@ import (
 
 const proxyIPHealthFreshFor = 30 * time.Minute
 
-func (a *App) prepareProfileProxyForLaunch(profile *BrowserProfile, proxies []BrowserProxy) (err error) {
+// proxyLaunchProbeTimeout 是实例启动健康检查的同步补测总超时。
+// 超时后固定节点启动失败并给出明确提示；自动切换降级到最近一次健康通过节点。
+const proxyLaunchProbeTimeout = 60 * time.Second
+
+func (a *App) prepareProfileProxyForLaunch(profile *BrowserProfile, proxies []BrowserProxy) error {
+	return a.prepareProfileProxyForLaunchWithTimeout(profile, proxies, proxyLaunchProbeTimeout)
+}
+
+func (a *App) prepareProfileProxyForLaunchWithTimeout(profile *BrowserProfile, proxies []BrowserProxy, timeout time.Duration) (err error) {
 	profileID := ""
 	if profile != nil {
 		profileID = profile.ProfileId
@@ -33,6 +42,12 @@ func (a *App) prepareProfileProxyForLaunch(profile *BrowserProfile, proxies []Br
 	if a == nil || profile == nil || profile.AutoProxySwitchEnabled || strings.TrimSpace(profile.ProxyRouteID) != "" || strings.TrimSpace(profile.ProxyId) == "" {
 		return nil
 	}
+	// 运维级开关：代理服务不可探测的临时场景可整体跳过固定节点健康检查。
+	if a.config != nil && a.config.Browser.SkipProfileProxyLaunchHealthCheck {
+		launchLog.Info("实例启动健康检查被配置跳过",
+			logger.F("profile_id", profileID), logger.F("proxy_id", profile.ProxyId))
+		return nil
+	}
 	item, found := findBrowserProxyByID(proxies, profile.ProxyId)
 	if !found {
 		return fmt.Errorf("代理池节点已不存在: %s", profile.ProxyId)
@@ -42,7 +57,12 @@ func (a *App) prepareProfileProxyForLaunch(profile *BrowserProfile, proxies []Br
 	}
 	launchLog.Info("实例启动健康检查同步补测",
 		logger.F("profile_id", profileID), logger.F("proxy_id", profile.ProxyId))
-	executions := a.probeProxyPoolCandidates([]config.BrowserProxy{item}, proxies)
+	probeCtx, probeCancel := context.WithTimeout(context.Background(), timeout)
+	defer probeCancel()
+	executions := a.probeProxyPoolCandidatesWithContext(probeCtx, []config.BrowserProxy{item}, proxies)
+	if probeCtx.Err() != nil {
+		return fmt.Errorf("代理池节点 %q 健康检测超时（%ds），可在实例列表确认后重试或改用其他节点", profile.ProxyId, int(timeout/time.Second))
+	}
 	item, found = findBrowserProxyByID(a.getLatestProxies(), profile.ProxyId)
 	if found && browserProxyHasFreshSuccessfulHealth(item, time.Now()) {
 		return nil

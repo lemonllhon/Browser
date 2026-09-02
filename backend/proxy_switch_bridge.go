@@ -48,6 +48,8 @@ type switchingProxyBridge struct {
 	rng          *rand.Rand
 	activeMu     sync.Mutex
 	activeConns  map[net.Conn]uint64
+	// degradedStartup 标记本次启动因健康补测超时而降级使用「最近一次健康通过节点」。
+	degradedStartup bool
 }
 
 func newSwitchingProxyBridge(app *App, profile *BrowserProfile) *switchingProxyBridge {
@@ -132,14 +134,23 @@ func (b *switchingProxyBridge) switchNow() error {
 	defer func() {
 		logger.New("ProxyLaunch").Info("代理池切换启动健康准备结束",
 			logger.F("profile_id", b.profileID), logger.F("group", b.groupName),
-			logger.F("duration_ms", time.Since(switchStarted).Milliseconds()))
+			logger.F("duration_ms", time.Since(switchStarted).Milliseconds()),
+			logger.F("degraded", b.degradedStartup))
 	}()
 
 	pool := b.poolProxies()
-	b.app.probeProxyPoolCandidates(pool, pool)
+	probeCtx, probeCancel := context.WithTimeout(context.Background(), proxyLaunchProbeTimeout)
+	b.app.probeProxyPoolCandidatesWithContext(probeCtx, pool, pool)
+	probeCancel()
 	pool = b.poolProxies()
 	maxAge := b.app.proxyPoolHealthMaxAge()
 	candidates := freshHealthyProxyCandidates(pool, time.Now(), maxAge)
+	if len(candidates) == 0 && probeCtx.Err() != nil {
+		logger.New("ProxyLaunch").Warn("代理池切换启动健康补测超时，降级使用最近一次健康通过节点",
+			logger.F("profile_id", b.profileID), logger.F("group", b.groupName))
+		candidates = lastHealthyProxyCandidates(pool, time.Now())
+		b.degradedStartup = true
+	}
 	if len(candidates) == 0 {
 		return fmt.Errorf("代理池分组 %q 没有在当前维护周期内健康检测成功的代理", b.groupName)
 	}
@@ -530,6 +541,22 @@ func freshHealthyProxyCandidates(proxies []config.BrowserProxy, now time.Time, m
 	items := make([]config.BrowserProxy, 0, len(proxies))
 	for _, item := range proxies {
 		if browserProxyHasFreshSuccessfulHealth(BrowserProxy(item), now, maxAge) {
+			items = append(items, item)
+		}
+	}
+	return items
+}
+
+// lastHealthyProxyCandidates 在启动健康补测超时降级时使用：筛选「最近一次
+// IP 健康通过且未明确标记失败」的节点，不要求新鲜度。它只用于超时降级路径，
+// 正常运行仍走 freshHealthyProxyCandidates。
+func lastHealthyProxyCandidates(proxies []config.BrowserProxy, now time.Time) []config.BrowserProxy {
+	items := make([]config.BrowserProxy, 0, len(proxies))
+	for _, item := range proxies {
+		if isBrowserProxyKnownFailed(BrowserProxy(item)) {
+			continue
+		}
+		if health, ok := parseProxyIPHealth(item.LastIPHealthJSON); ok && health.Ok {
 			items = append(items, item)
 		}
 	}
