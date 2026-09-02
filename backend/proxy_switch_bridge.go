@@ -128,6 +128,13 @@ func (b *switchingProxyBridge) switchNow() error {
 	b.switchMu.Lock()
 	defer b.switchMu.Unlock()
 
+	switchStarted := time.Now()
+	defer func() {
+		logger.New("ProxyLaunch").Info("代理池切换启动健康准备结束",
+			logger.F("profile_id", b.profileID), logger.F("group", b.groupName),
+			logger.F("duration_ms", time.Since(switchStarted).Milliseconds()))
+	}()
+
 	pool := b.poolProxies()
 	b.app.probeProxyPoolCandidates(pool, pool)
 	pool = b.poolProxies()

@@ -15,6 +15,14 @@ type singleGroundingPageCollector struct {
 	page grounding.CollectedPage
 }
 
+// groundingDestinationTargetReady 校验测试用的目标页面是否满足「可落地」条件。
+// 原实现（已移除的 rpa_assistant_grounding_destination.go）被历史提交删除，
+// 测试残留引用。为保持测试可编译，按历史语义内联。
+func groundingDestinationTargetReady(target windowSyncTarget) bool {
+	pageURL := strings.TrimSpace(target.Url)
+	return pageURL != "" && !strings.EqualFold(pageURL, "about:blank") && grounding.PageURLGroundable(pageURL)
+}
+
 func (collector singleGroundingPageCollector) Collect(context.Context, grounding.CaptureRequest) (grounding.CollectedPage, error) {
 	return collector.page, nil
 }

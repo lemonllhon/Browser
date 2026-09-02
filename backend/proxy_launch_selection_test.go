@@ -93,6 +93,20 @@ func TestPrepareProfileProxyForLaunchKeepsFreshHealthySpecifiedProxy(t *testing.
 	}
 }
 
+func TestPrepareProfileProxyForLaunchSkipsEmptyProxyID(t *testing.T) {
+	app := newRuntimeStateTestApp(t.TempDir())
+	profile := &BrowserProfile{
+		ProfileId:   "profile-no-proxy",
+		ProfileName: "No Proxy",
+	}
+	proxies := []BrowserProxy{
+		testFreshHealthyProxy("p1", "Proxy 1", "http://127.0.0.1:18080", ""),
+	}
+	if err := app.prepareProfileProxyForLaunch(profile, proxies); err != nil {
+		t.Fatalf("empty proxy id must skip health check: %v", err)
+	}
+}
+
 func TestChooseSwitchProxyCandidatesAvoidsFailedAndKeepsCountry(t *testing.T) {
 	current := BrowserProxy{
 		ProxyId:          "failed-us",

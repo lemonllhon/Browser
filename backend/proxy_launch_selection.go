@@ -6,11 +6,28 @@ import (
 	"strings"
 	"time"
 	"trace-browser/backend/internal/config"
+	"trace-browser/backend/internal/logger"
 )
 
 const proxyIPHealthFreshFor = 30 * time.Minute
 
-func (a *App) prepareProfileProxyForLaunch(profile *BrowserProfile, proxies []BrowserProxy) error {
+func (a *App) prepareProfileProxyForLaunch(profile *BrowserProfile, proxies []BrowserProxy) (err error) {
+	profileID := ""
+	if profile != nil {
+		profileID = profile.ProfileId
+	}
+	launchLog := logger.New("ProxyLaunch")
+	started := time.Now()
+	defer func() {
+		errorText := ""
+		if err != nil {
+			errorText = err.Error()
+		}
+		launchLog.Info("实例启动健康检查完成",
+			logger.F("profile_id", profileID), logger.F("mode", "fixed_pool"),
+			logger.F("duration_ms", time.Since(started).Milliseconds()),
+			logger.F("ok", err == nil), logger.F("error", errorText))
+	}()
 	// A manually selected proxy is a fixed binding. Startup must not silently
 	// replace it with another node; rotation/fallback belongs to auto-switch.
 	if a == nil || profile == nil || profile.AutoProxySwitchEnabled || strings.TrimSpace(profile.ProxyRouteID) != "" || strings.TrimSpace(profile.ProxyId) == "" {
@@ -23,6 +40,8 @@ func (a *App) prepareProfileProxyForLaunch(profile *BrowserProfile, proxies []Br
 	if browserProxyHasFreshSuccessfulHealth(item, time.Now()) {
 		return nil
 	}
+	launchLog.Info("实例启动健康检查同步补测",
+		logger.F("profile_id", profileID), logger.F("proxy_id", profile.ProxyId))
 	executions := a.probeProxyPoolCandidates([]config.BrowserProxy{item}, proxies)
 	item, found = findBrowserProxyByID(a.getLatestProxies(), profile.ProxyId)
 	if found && browserProxyHasFreshSuccessfulHealth(item, time.Now()) {
