@@ -1,0 +1,17 @@
+{
+  "schemaVersion": "aegis.schema.v0",
+  "baselineRefs": [
+    "docs/fingerprint-profile-v2-manager-migration-guide.md §8"
+  ],
+  "impactStatement": "docs/aegis/work/2026-09-02-fingerprint-migration-flow/impact-statement-draft.json",
+  "compatPlan": "旧记录继续只读预检；普通编辑不隐式迁移；已是 current 的实例不显示迁移入口。",
+  "retirementPlan": "成功迁移后 fingerprint_args 清空、managed launch flags 不再回灌；只读旧转换器和快照保留至迁移窗口结束。",
+  "evidenceBundle": [
+    "docs/aegis/work/2026-09-02-fingerprint-migration-flow/evidence-bundle-draft-backend-migration-focused.json",
+    "docs/aegis/work/2026-09-02-fingerprint-migration-flow/evidence-bundle-draft-backend-migration-regression-final.json",
+    "docs/aegis/work/2026-09-02-fingerprint-migration-flow/evidence-bundle-draft-frontend-build-final.json",
+    "docs/aegis/work/2026-09-02-fingerprint-migration-flow/evidence-bundle-draft-frontend-build.json",
+    "docs/aegis/work/2026-09-02-fingerprint-migration-flow/evidence-bundle-draft-frontend-migration-unit.json",
+    "docs/aegis/work/2026-09-02-fingerprint-migration-flow/evidence-bundle-draft-full-suite-baseline-gaps.json"
+  ]
+}

@@ -91,10 +91,11 @@ type FingerprintRuntimeProjection struct {
 }
 
 type FingerprintLegacyPreflight struct {
-	Intent   FingerprintIntent `json:"intent"`
-	Warnings []string          `json:"warnings"`
-	Blocked  bool              `json:"blocked"`
-	Reason   string            `json:"reason,omitempty"`
+	Intent          FingerprintIntent `json:"intent"`
+	Warnings        []string          `json:"warnings"`
+	Blocked         bool              `json:"blocked"`
+	Reason          string            `json:"reason,omitempty"`
+	LegacyArgsCount int               `json:"legacyArgsCount"`
 }
 
 func NewFingerprintRootSeed() (string, error) {
@@ -346,7 +347,8 @@ func PreflightLegacyFingerprint(args []string, launchArgs ...[]string) Fingerpri
 	if len(launchArgs) > 0 {
 		args = append(append([]string{}, args...), launchArgs[0]...)
 	}
-	for _, raw := range args {
+	legacyArgsCount := len(args)
+	for _, raw := range coalesceLegacyFingerprintArgs(args) {
 		key, value := splitLegacyFingerprintArg(raw)
 		if key == "" {
 			continue
@@ -382,25 +384,56 @@ func PreflightLegacyFingerprint(args []string, launchArgs ...[]string) Fingerpri
 			intent.Migration.Reason = "legacy-gpu-intent-ambiguous"
 			intent.RequestedGPUMode = ""
 			intent.Migration.Warnings = append(warnings, "legacy-gpu-intent-ambiguous")
-			return FingerprintLegacyPreflight{Intent: intent, Warnings: intent.Migration.Warnings, Blocked: true, Reason: intent.Migration.Reason}
+			return FingerprintLegacyPreflight{Intent: intent, Warnings: intent.Migration.Warnings, Blocked: true, Reason: intent.Migration.Reason, LegacyArgsCount: legacyArgsCount}
 		}
 		intent.RequestedGPUMode = gpuMode
 	}
 	intent.Migration.Status = "preflight-ready"
 	intent.Migration.Warnings = warnings
-	return FingerprintLegacyPreflight{Intent: intent, Warnings: warnings}
+	return FingerprintLegacyPreflight{Intent: intent, Warnings: warnings, LegacyArgsCount: legacyArgsCount}
 }
 
-func prepareFingerprintProfileForRead(profile *Profile) {
+func coalesceLegacyFingerprintArgs(args []string) []string {
+	out := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		raw := strings.TrimSpace(args[i])
+		if raw == "" {
+			continue
+		}
+		if isProfileFingerprintArg(raw) && !strings.Contains(raw, "=") && i+1 < len(args) && hasSeparateValue(args[i+1]) {
+			raw += "=" + strings.TrimSpace(args[i+1])
+			i++
+		}
+		out = append(out, raw)
+	}
+	return out
+}
+
+// PrepareFingerprintProfileForRead captures legacy evidence before removing managed launch flags.
+func PrepareFingerprintProfileForRead(profile *Profile) {
 	if profile == nil {
 		return
 	}
+	if profile.FingerprintRootSeed == "" && len(profile.fingerprintLegacyEvidence) == 0 {
+		profile.fingerprintLegacyEvidence = append(append([]string{}, profile.FingerprintArgs...), profile.LaunchArgs...)
+	}
+	profile.FingerprintArgs, profile.LaunchArgs = normalizeProfileFingerprintArgs(profile.FingerprintArgs, profile.LaunchArgs)
 	if profile.FingerprintIntent.ContractVersion == FingerprintContractVersion {
 		profile.FingerprintIntent = profile.FingerprintIntent.FingerprintIntent.Projection(profile.FingerprintRootSeed)
 		return
 	}
-	preflight := PreflightLegacyFingerprint(profile.FingerprintArgs, profile.LaunchArgs)
+	preflight := PreflightLegacyFingerprint(profileLegacyFingerprintEvidence(profile))
 	profile.FingerprintIntent = preflight.Intent.Projection("")
+}
+
+func profileLegacyFingerprintEvidence(profile *Profile) []string {
+	if len(profile.fingerprintLegacyEvidence) > 0 {
+		return append([]string{}, profile.fingerprintLegacyEvidence...)
+	}
+	if len(profile.FingerprintLegacySnapshot) > 0 {
+		return append([]string{}, profile.FingerprintLegacySnapshot...)
+	}
+	return append(append([]string{}, profile.FingerprintArgs...), profile.LaunchArgs...)
 }
 
 func splitLegacyFingerprintArg(raw string) (string, string) {

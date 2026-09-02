@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { FolderOpen, Layers } from 'lucide-react'
 import { Button, Card, ConfirmModal, FormItem, Input, Modal, Switch, Textarea, toast } from '../../../shared/components'
-import type { BrowserCore, BrowserProfile, BrowserProfileInput, BrowserProxy, BrowserProxyRoute, BrowserGroup, BrowserSettings } from '../types'
-import { createBrowserProfile, fetchBrowserProxyRoutes, openProfileUserDataDir, openUserDataDir, updateBrowserProfile } from '../api'
+import type { BrowserCore, BrowserProfile, BrowserProfileInput, BrowserProxy, BrowserProxyRoute, BrowserGroup, BrowserSettings, FingerprintMigrationPreflight } from '../types'
+import { confirmBrowserFingerprintMigration, createBrowserProfile, fetchBrowserProxyRoutes, openProfileUserDataDir, openUserDataDir, preflightBrowserFingerprintMigration, updateBrowserProfile } from '../api'
 import { resolveActionErrorMessage } from '../utils/actionErrors'
 import { FingerprintPanel } from '../components/FingerprintPanel'
 import { TagInput } from '../components/TagInput'
@@ -13,13 +13,21 @@ import { ExtensionStartupSettings } from '../components/ExtensionStartupSettings
 import { BrowserSelect } from '../components/BrowserThemeControls'
 import { REGION_OPTIONS, findRegionPreset, findRegionPresetByLocale, pickRegionTimezone, regionTimezones } from '../config/regionPresets'
 import { defaultFingerprintIntent, validateFingerprintIntent } from '../utils/fingerprintSerializer'
+import { getFingerprintMigrationUiState } from '../utils/fingerprintMigrationUi'
 import { formatProxyNodeLabel, formatProxyNodeTooltip, hasSuccessfulProxyHealth } from '../utils/proxyDisplay'
 import { useVisibleRefresh } from '../hooks/useVisibleRefresh'
 import { useSingleFlightCallback } from '../hooks/useSingleFlightCallback'
-import { getBrowserSharedDataSnapshot, refreshBrowserSharedData, useBrowserSharedData, type BrowserSharedDataState } from '../stores/browserSharedDataStore'
+import { getBrowserSharedDataSnapshot, refreshBrowserSharedData, setBrowserSharedProfile, useBrowserSharedData, type BrowserSharedDataState } from '../stores/browserSharedDataStore'
 
 const fallbackLowLaunchArgs = ['--disable-sync', '--no-first-run']
 const incognitoArg = '--incognito'
+type FingerprintGpuMode = NonNullable<BrowserProfileInput['fingerprintIntent']['requestedGpuMode']>
+const fingerprintMigrationWarningLabels: Record<string, string> = {
+  'legacy-font-mode-retired': '旧字体模式已退役，将由 Chromium 的平台画像策略接管。',
+  'legacy-canvas-policy-merged': '旧 Canvas 选项将合并到新的中央策略。',
+  'legacy-client-rects-retired': '旧 ClientRects 选项已退役，仅保留在迁移快照中。',
+  'legacy-gpu-intent-ambiguous': '旧参数不足以判断 GPU 模式，需要你明确选择迁移后的模式。',
+}
 
 function isFingerprintLaunchArg(arg: string): boolean {
   const normalized = arg.trim().toLowerCase()
@@ -171,8 +179,16 @@ export function BrowserEditPage() {
   const [isDirty, setIsDirty] = useState(false)
   const [leaveConfirm, setLeaveConfirm] = useState(false)
   const [saveError, setSaveError] = useState('')
+  const [migrationOpen, setMigrationOpen] = useState(false)
+  const [migrationLoading, setMigrationLoading] = useState(false)
+  const [migrationSaving, setMigrationSaving] = useState(false)
+  const [migrationError, setMigrationError] = useState('')
+  const [migrationPreflight, setMigrationPreflight] = useState<FingerprintMigrationPreflight | null>(null)
+  const [migrationGpuMode, setMigrationGpuMode] = useState<FingerprintGpuMode | ''>('')
   const dirtyFieldsRef = useRef<Set<keyof BrowserProfileInput>>(new Set())
   const incognitoEnabled = hasLaunchArg(launchArgsText, incognitoArg)
+  const migrationUi = getFingerprintMigrationUiState(formData.fingerprintIntent)
+  const migrationRequired = !isCreate && migrationUi.showMigrationAction
   const sharedData = useBrowserSharedData(['profiles', 'cores', 'proxies', 'groups', 'tags', 'settings'])
 
   const markDirty = useCallback((...fields: Array<keyof BrowserProfileInput>) => {
@@ -233,7 +249,7 @@ export function BrowserEditPage() {
   }, [applySharedDataSnapshot])
 
   useEffect(() => {
-    if (saving) return
+    if (saving || migrationSaving) return
     const requiredLoaded = sharedData.loaded.cores
       && sharedData.loaded.proxies
       && sharedData.loaded.groups
@@ -242,7 +258,7 @@ export function BrowserEditPage() {
       && (isCreate || sharedData.loaded.profiles)
     if (!requiredLoaded) return
     applySharedDataSnapshot(sharedData, true)
-  }, [applySharedDataSnapshot, isCreate, saving, sharedData])
+  }, [applySharedDataSnapshot, isCreate, migrationSaving, saving, sharedData])
   const refreshData = useSingleFlightCallback((preserveDirty: boolean = true) => loadData(preserveDirty))
 
   useEffect(() => {
@@ -253,7 +269,7 @@ export function BrowserEditPage() {
     void fetchBrowserProxyRoutes().then(setProxyRoutes).catch(() => setProxyRoutes([]))
   }, [])
 
-  useVisibleRefresh(() => refreshData(true), 2000, !saving)
+  useVisibleRefresh(() => refreshData(true), 2000, !saving && !migrationSaving)
 
   const handleChange = <K extends keyof BrowserProfileInput>(field: K, value: BrowserProfileInput[K]) => {
     markDirty(field)
@@ -373,17 +389,17 @@ export function BrowserEditPage() {
       setSaving(false)
       return
     }
-	if (!isCreate && payload.fingerprintIntent.migration.status !== 'current') {
-		setSaveError('旧指纹配置需要先在迁移流程中确认，普通编辑不会自动迁移')
-		setSaving(false)
-		return
-	}
-	const fingerprintError = validateFingerprintIntent(payload.fingerprintIntent)
-	if (fingerprintError) {
-		setSaveError(fingerprintError)
-		setSaving(false)
-		return
-	}
+    if (!isCreate && payload.fingerprintIntent.migration.status !== 'current') {
+      setSaveError('旧指纹配置需要先在迁移流程中确认，普通编辑不会自动迁移')
+      setSaving(false)
+      return
+    }
+    const fingerprintError = validateFingerprintIntent(payload.fingerprintIntent)
+    if (fingerprintError) {
+      setSaveError(fingerprintError)
+      setSaving(false)
+      return
+    }
     try {
       if (isCreate) {
         await createBrowserProfile(payload)
@@ -399,6 +415,60 @@ export function BrowserEditPage() {
       setSaveError(resolveActionErrorMessage(error, '保存失败'))
     } finally {
       setSaving(false)
+    }
+  }
+
+  const closeFingerprintMigration = () => {
+    if (migrationSaving) return
+    setMigrationOpen(false)
+    setMigrationPreflight(null)
+    setMigrationError('')
+    setMigrationGpuMode('')
+  }
+
+  const openFingerprintMigration = async () => {
+    if (!id || isCreate || migrationLoading) return
+    setSaveError('')
+    setMigrationOpen(true)
+    setMigrationLoading(true)
+    setMigrationError('')
+    setMigrationPreflight(null)
+    setMigrationGpuMode('')
+    try {
+      const preflight = await preflightBrowserFingerprintMigration(id)
+      setMigrationPreflight(preflight)
+      setMigrationGpuMode(preflight.intent.requestedGpuMode || '')
+    } catch (error: unknown) {
+      setMigrationError(resolveActionErrorMessage(error, '旧指纹迁移预检失败'))
+    } finally {
+      setMigrationLoading(false)
+    }
+  }
+
+  const confirmFingerprintMigration = async () => {
+    if (!id || !migrationPreflight || migrationSaving) return
+    if (migrationPreflight.blocked && !migrationGpuMode) {
+      setMigrationError('请选择旧实例迁移后的 GPU 模式')
+      return
+    }
+    setMigrationSaving(true)
+    setMigrationError('')
+    try {
+      const migrated = await confirmBrowserFingerprintMigration(id, migrationPreflight.blocked ? migrationGpuMode || undefined : undefined)
+      if (!migrated) throw new Error('后端未返回迁移后的实例配置')
+      dirtyFieldsRef.current.delete('fingerprintIntent')
+      setIsDirty(dirtyFieldsRef.current.size > 0)
+      setBrowserSharedProfile(migrated)
+      applyProfileSnapshot(migrated, true)
+      void refreshBrowserSharedData(['profiles'], { silent: true }).catch(() => {})
+      setMigrationOpen(false)
+      setMigrationPreflight(null)
+      setMigrationGpuMode('')
+      toast.success('旧指纹已迁移，可以继续编辑或启动实例')
+    } catch (error: unknown) {
+      setMigrationError(resolveActionErrorMessage(error, '旧指纹迁移失败'))
+    } finally {
+      setMigrationSaving(false)
     }
   }
 
@@ -474,6 +544,7 @@ export function BrowserEditPage() {
           <p className="text-sm text-[var(--color-text-muted)] mt-1">完善指纹与启动参数</p>
         </div>
         <div className="flex gap-2">
+          {migrationRequired && <Button variant="secondary" size="sm" onClick={() => void openFingerprintMigration()}>迁移旧指纹</Button>}
           <Button variant="secondary" size="sm" onClick={handleBack}>返回列表</Button>
           <Button size="sm" onClick={handleSave} loading={saving}>保存配置</Button>
         </div>
@@ -690,6 +761,12 @@ export function BrowserEditPage() {
       />
 
       <Card title="指纹配置" subtitle="配置浏览器指纹参数" overflow="visible">
+        {!migrationUi.allowFingerprintEditing && !isCreate ? (
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-600">
+            此实例仍使用旧指纹。请先点击页面顶部的“迁移旧指纹”，迁移完成后再编辑地区和指纹配置。
+          </div>
+        ) : (
+          <>
         <div className="mb-4 rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-4">
           <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_auto] gap-3 items-end">
             <FormItem label="地区国家" hint="选择后自动写入语言和时区，多时区国家会随机选择候选时区；留空为自动">
@@ -720,10 +797,12 @@ export function BrowserEditPage() {
           )}
         </div>
         <FingerprintPanel
-		  value={formData.fingerprintIntent}
-		  runtime={!isCreate ? sharedData.profiles.find(item => item.profileId === id)?.fingerprintRuntime : undefined}
-		  onChange={intent => handleChange('fingerprintIntent', intent)}
+          value={formData.fingerprintIntent}
+          runtime={!isCreate ? sharedData.profiles.find(item => item.profileId === id)?.fingerprintRuntime : undefined}
+          onChange={intent => handleChange('fingerprintIntent', intent)}
         />
+          </>
+        )}
       </Card>
 
       <Card title="启动参数" subtitle={isCreate ? '新建时默认填入轻量参数模板，直接改这里即可' : '每行一个参数'}>
@@ -773,11 +852,71 @@ export function BrowserEditPage() {
       />
 
       <Modal
+        open={migrationOpen}
+        onClose={closeFingerprintMigration}
+        title="迁移旧指纹"
+        width="520px"
+        footer={(
+          <>
+            <Button variant="secondary" onClick={closeFingerprintMigration} disabled={migrationSaving}>取消</Button>
+            <Button
+              onClick={() => void confirmFingerprintMigration()}
+              loading={migrationSaving}
+              disabled={migrationLoading || !migrationPreflight || (migrationPreflight.blocked && !migrationGpuMode)}
+            >
+              确认迁移
+            </Button>
+          </>
+        )}
+      >
+        <div className="space-y-4 text-sm text-[var(--color-text-secondary)]">
+          {migrationLoading && <p>正在只读分析旧指纹参数…</p>}
+          {migrationError && <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-red-500">{migrationError}</div>}
+          {migrationPreflight && (
+            <>
+              <div className="rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-3 space-y-1">
+                <p className="font-medium text-[var(--color-text-primary)]">预检结果</p>
+                <p>将保存 {migrationPreflight.legacyArgsCount} 条原始参数到迁移快照</p>
+                <p>
+                  {migrationPreflight.intent.requestedPlatform
+                    ? `平台完整画像：${migrationPreflight.intent.requestedPlatform} / ${migrationPreflight.intent.requestedProfileMode || 'auto'}`
+                    : `无平台 GPU：${migrationPreflight.intent.requestedGpuMode || '需要用户确认'}`}
+                </p>
+              </div>
+              {migrationPreflight.blocked && (
+                <FormItem label="迁移后的 GPU 模式" required>
+                  <BrowserSelect
+                    value={migrationGpuMode}
+                    onChange={value => setMigrationGpuMode(value as FingerprintGpuMode)}
+                    ariaLabel="选择旧指纹迁移后的 GPU 模式"
+                    options={[
+                      { value: '', label: '请选择 GPU 模式', disabled: true },
+                      { value: 'native', label: 'Native（暴露宿主 GPU）' },
+                      { value: 'swiftshader', label: 'SwiftShader（软件 GPU）' },
+                      { value: 'warp', label: 'WARP（Windows-only / WebGL）' },
+                    ]}
+                  />
+                </FormItem>
+              )}
+              {migrationPreflight.warnings.length > 0 && (
+                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 space-y-1 text-amber-600">
+                  {migrationPreflight.warnings.map(warning => <p key={warning}>{fingerprintMigrationWarningLabels[warning] || warning}</p>)}
+                </div>
+              )}
+              <p>确认后会生成新的安全根种子，并在同一事务中保存 v2 配置和旧参数快照；不会删除用户数据目录、Cookie 或登录状态。</p>
+            </>
+          )}
+        </div>
+      </Modal>
+
+      <Modal
         open={!!saveError}
         onClose={() => setSaveError('')}
         title="保存失败"
         width="420px"
-        footer={<Button onClick={() => setSaveError('')}>知道了</Button>}
+        footer={!isCreate && migrationUi.saveErrorAction === 'migrate'
+          ? <Button onClick={() => void openFingerprintMigration()}>迁移旧指纹</Button>
+          : <Button onClick={() => setSaveError('')}>知道了</Button>}
       >
         <div className="text-[var(--color-text-secondary)]">{saveError}</div>
       </Modal>

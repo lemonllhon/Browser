@@ -1,13 +1,13 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/browser"
-	"trace-browser/backend/internal/config"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+	"trace-browser/backend/internal/browser"
+	"trace-browser/backend/internal/config"
 )
 
 type browserProfileRuntimeState struct {
@@ -136,7 +136,7 @@ func (a *App) refreshBrowserProfileConfigCacheFromStore() {
 			continue
 		}
 		snapshot := *persisted
-		snapshot.FingerprintArgs, snapshot.LaunchArgs = browser.NormalizeProfileFingerprintArgs(snapshot.FingerprintArgs, snapshot.LaunchArgs)
+		browser.PrepareFingerprintProfileForRead(&snapshot)
 		next[persisted.ProfileId] = &snapshot
 	}
 

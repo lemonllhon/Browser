@@ -45,8 +45,7 @@ func (m *Manager) loadProfiles() {
 			// SQLite 模式：无论是否为空都直接使用，不自动创建默认实例
 			for _, p := range profiles {
 				p.CoreId = normalizeProfileCoreID(p.CoreId)
-				p.FingerprintArgs, p.LaunchArgs = normalizeProfileFingerprintArgs(p.FingerprintArgs, p.LaunchArgs)
-				prepareFingerprintProfileForRead(p)
+				PrepareFingerprintProfileForRead(p)
 				m.Profiles[p.ProfileId] = p
 			}
 			if len(profiles) > 0 {
@@ -78,7 +77,6 @@ func (m *Manager) loadProfiles() {
 		if updatedAt == "" {
 			updatedAt = createdAt
 		}
-		fingerprintArgs, launchArgs := normalizeProfileFingerprintArgs(item.FingerprintArgs, item.LaunchArgs)
 		var fingerprintIntent FingerprintIntent
 		_ = json.Unmarshal([]byte(item.FingerprintIntentJSON), &fingerprintIntent)
 		m.Profiles[profileId] = &Profile{
@@ -86,7 +84,7 @@ func (m *Manager) loadProfiles() {
 			ProfileName:                  item.ProfileName,
 			UserDataDir:                  item.UserDataDir,
 			CoreId:                       normalizeProfileCoreID(item.CoreId),
-			FingerprintArgs:              fingerprintArgs,
+			FingerprintArgs:              append([]string{}, item.FingerprintArgs...),
 			FingerprintIntent:            fingerprintIntent.Projection(item.FingerprintRootSeed),
 			FingerprintRootSeed:          item.FingerprintRootSeed,
 			ProxyId:                      item.ProxyId,
@@ -104,7 +102,7 @@ func (m *Manager) loadProfiles() {
 			AutoProxySwitchFixed:         item.AutoProxySwitchFixed,
 			AutoProxySwitchLastProxyId:   item.AutoProxySwitchLastProxyId,
 			AutoProxySwitchUsedProxyIds:  append([]string{}, item.AutoProxySwitchUsedProxyIds...),
-			LaunchArgs:                   launchArgs,
+			LaunchArgs:                   append([]string{}, item.LaunchArgs...),
 			Tags:                         append([]string{}, item.Tags...),
 			Keywords:                     append([]string{}, item.Keywords...),
 			GroupId:                      strings.TrimSpace(item.GroupId),
@@ -116,7 +114,7 @@ func (m *Manager) loadProfiles() {
 			UpdatedAt:                    updatedAt,
 			IsLocked:                     item.IsLocked,
 		}
-		prepareFingerprintProfileForRead(m.Profiles[profileId])
+		PrepareFingerprintProfileForRead(m.Profiles[profileId])
 	}
 	log.Info("浏览器配置从文件加载完成", logger.F("count", len(m.Profiles)))
 }
@@ -503,13 +501,19 @@ func (m *Manager) Delete(profileId string) error {
 func (m *Manager) ApplyDefaults(profile *Profile) bool {
 	log := logger.New("Browser")
 	changed := false
-	if profile.FingerprintArgs == nil || len(profile.FingerprintArgs) == 0 {
+	if profile.FingerprintRootSeed != "" && len(profile.FingerprintArgs) > 0 {
+		profile.FingerprintArgs = []string{}
+		changed = true
+	} else if profile.FingerprintRootSeed == "" && len(profile.FingerprintArgs) == 0 {
 		profile.FingerprintArgs = append([]string{}, m.Config.Browser.DefaultFingerprintArgs...)
 		changed = true
 	}
-	if profile.LaunchArgs == nil || len(profile.LaunchArgs) == 0 {
-		profile.LaunchArgs = append([]string{}, m.Config.Browser.DefaultLaunchArgs...)
-		changed = true
+	if len(profile.LaunchArgs) == 0 {
+		launchArgs := copyNormalizedLaunchArgs(m.Config.Browser.DefaultLaunchArgs)
+		if len(launchArgs) > 0 {
+			profile.LaunchArgs = launchArgs
+			changed = true
+		}
 	}
 	if strings.TrimSpace(profile.UserDataDir) == "" {
 		profile.UserDataDir = profile.ProfileId
@@ -645,10 +649,10 @@ func (m *Manager) FingerprintMigrationPreflight(profileId string) (FingerprintLe
 	if profile.FingerprintRootSeed != "" {
 		return FingerprintLegacyPreflight{Intent: profile.FingerprintIntent.FingerprintIntent}, nil
 	}
-	return PreflightLegacyFingerprint(profile.FingerprintArgs, profile.LaunchArgs), nil
+	return PreflightLegacyFingerprint(profileLegacyFingerprintEvidence(profile)), nil
 }
 
-func (m *Manager) ConfirmFingerprintMigration(profileId string, intent FingerprintIntent) (*Profile, error) {
+func (m *Manager) ConfirmFingerprintMigration(profileId, requestedGPUMode string) (*Profile, error) {
 	m.InitData()
 	m.Mutex.Lock()
 	defer m.Mutex.Unlock()
@@ -660,6 +664,20 @@ func (m *Manager) ConfirmFingerprintMigration(profileId string, intent Fingerpri
 		snapshot := *profile
 		return &snapshot, nil
 	}
+	preflight := PreflightLegacyFingerprint(profileLegacyFingerprintEvidence(profile))
+	intent := preflight.Intent
+	if preflight.Blocked {
+		requestedGPUMode = strings.ToLower(strings.TrimSpace(requestedGPUMode))
+		if requestedGPUMode != "native" && requestedGPUMode != "swiftshader" && requestedGPUMode != "warp" {
+			return nil, fmt.Errorf("fingerprint-migration-needs-user-resolution")
+		}
+		intent.RequestedPlatform = ""
+		intent.RequestedProfileMode = ""
+		intent.RequestedGPUMode = requestedGPUMode
+		intent.ManualConstraints = FingerprintManualConstraints{}
+		intent.Migration.Status = "preflight-ready"
+		intent.Migration.Reason = ""
+	}
 	intent = NormalizeFingerprintIntent(intent)
 	if err := ValidateFingerprintIntent(intent); err != nil {
 		return nil, err
@@ -668,21 +686,22 @@ func (m *Manager) ConfirmFingerprintMigration(profileId string, intent Fingerpri
 	if err != nil {
 		return nil, err
 	}
-	legacySnapshot := append(append([]string{}, profile.FingerprintArgs...), profile.LaunchArgs...)
-	if migrationDAO, ok := m.ProfileDAO.(FingerprintMigrationDAO); ok {
-		if err := migrationDAO.CommitFingerprintMigration(profile.ProfileId, intent, seed, legacySnapshot); err != nil {
-			return nil, err
-		}
-	} else {
-		return nil, fmt.Errorf("fingerprint migration transaction unavailable")
-	}
 	intent.Migration.Status = "current"
 	intent.Migration.LegacySnapshotID = profile.ProfileId + ":legacy-fingerprint-v1"
 	intent.Migration.JournalRevision++
 	if intent.Migration.JournalRevision < 1 {
 		intent.Migration.JournalRevision = 1
 	}
+	legacySnapshot := profileLegacyFingerprintEvidence(profile)
+	if migrationDAO, ok := m.ProfileDAO.(FingerprintMigrationDAO); ok {
+		if err := migrationDAO.CommitFingerprintMigration(profile.ProfileId, intent, seed, legacySnapshot, profile.LaunchArgs); err != nil {
+			return nil, err
+		}
+	} else {
+		return nil, fmt.Errorf("fingerprint migration transaction unavailable")
+	}
 	profile.FingerprintLegacySnapshot = legacySnapshot
+	profile.fingerprintLegacyEvidence = nil
 	profile.FingerprintArgs = []string{}
 	profile.FingerprintRootSeed = seed
 	profile.FingerprintIntent = intent.Projection(seed)

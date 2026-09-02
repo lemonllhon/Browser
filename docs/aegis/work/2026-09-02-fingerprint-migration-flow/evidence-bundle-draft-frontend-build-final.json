@@ -1,0 +1,8 @@
+{
+  "schemaVersion": "aegis.schema.v0",
+  "artifactKey": "frontend-build-final",
+  "type": "build",
+  "source": "frontend: npm run build",
+  "summary": "TypeScript 与 Vite 生产构建通过；仅有既有 browserslist/chunk-size 警告。",
+  "verifier": "Codex fresh run 2026-09-02"
+}

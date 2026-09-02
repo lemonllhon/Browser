@@ -1,0 +1,8 @@
+{
+  "schemaVersion": "aegis.schema.v0",
+  "artifactKey": "backend-migration-focused",
+  "type": "test",
+  "source": "go test focused migration packages",
+  "summary": "协议往返、歧义确认、旧快照、launch_args 清洗和启动提示测试通过。",
+  "verifier": "go test ./backend/internal/transport/protoipc ./backend/internal/browser ./backend -run migration-focused -count=1"
+}

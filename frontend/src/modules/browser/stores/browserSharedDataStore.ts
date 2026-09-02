@@ -303,7 +303,12 @@ async function refreshDomain(domain: BrowserSharedDataDomain, silent: boolean): 
     try {
       switch (domain) {
         case 'profiles':
-          patchState({ profiles: await fetchBrowserProfiles() })
+          {
+            const profiles = await fetchBrowserProfiles()
+            if (requestRevision === (refreshRevisions[domain] || 0)) {
+              patchState({ profiles })
+            }
+          }
           break
         case 'groups':
           patchState({ groups: await fetchGroups() })
@@ -368,6 +373,15 @@ export function setBrowserSharedSettings(settings: BrowserSettings) {
       settings: true,
     },
   })
+}
+
+export function setBrowserSharedProfile(profile: BrowserProfile) {
+  refreshRevisions.profiles = (refreshRevisions.profiles || 0) + 1
+  const index = state.profiles.findIndex(item => item.profileId === profile.profileId)
+  const profiles = [...state.profiles]
+  if (index >= 0) profiles[index] = profile
+  else profiles.push(profile)
+  patchState({ profiles })
 }
 
 export function subscribeBrowserSharedData(listener: () => void): () => void {

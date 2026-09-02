@@ -20,6 +20,8 @@ import {
   METHOD_BROWSER_PROFILE_CODE_SET,
   METHOD_BROWSER_PROFILE_CREATE,
   METHOD_BROWSER_PROFILE_DELETE,
+  METHOD_BROWSER_FINGERPRINT_MIGRATION_CONFIRM,
+  METHOD_BROWSER_FINGERPRINT_MIGRATION_PREFLIGHT,
   METHOD_BROWSER_PROFILE_SET_LOCKED,
   METHOD_BROWSER_PROFILE_LIST,
   METHOD_BROWSER_PROFILE_SET_KEYWORDS,
@@ -43,7 +45,7 @@ import {
   readFields,
 } from './protobuf'
 import { ProtoIpcClient, ProtoIpcError } from './transport'
-import type { FingerprintIntent, FingerprintRuntimeProjection } from '../../modules/browser/types'
+import type { FingerprintIntent, FingerprintMigrationPreflight, FingerprintRuntimeProjection } from '../../modules/browser/types'
 import { defaultFingerprintIntent } from '../../modules/browser/utils/fingerprintSerializer'
 
 const browserProtoClient = new ProtoIpcClient()
@@ -163,6 +165,16 @@ export async function createBrowserProfile(input: ProtoBrowserProfileInput): Pro
 
 export async function updateBrowserProfile(profileId: string, input: ProtoBrowserProfileInput): Promise<ProtoBrowserProfile | null> {
   const payload = await browserProtoClient.request(METHOD_BROWSER_PROFILE_UPDATE, encodeBrowserProfileUpdateRequest({ profileId, profile: input }))
+  return decodeBrowserProfileResponse(payload).profile
+}
+
+export async function preflightBrowserFingerprintMigration(profileId: string): Promise<FingerprintMigrationPreflight> {
+  const payload = await browserProtoClient.request(METHOD_BROWSER_FINGERPRINT_MIGRATION_PREFLIGHT, encodeBrowserFingerprintMigrationPreflightRequest({ profileId }))
+  return decodeBrowserFingerprintMigrationPreflightResponse(payload)
+}
+
+export async function confirmBrowserFingerprintMigration(profileId: string, requestedGpuMode?: string): Promise<ProtoBrowserProfile | null> {
+  const payload = await browserProtoClient.request(METHOD_BROWSER_FINGERPRINT_MIGRATION_CONFIRM, encodeBrowserFingerprintMigrationConfirmRequest({ profileId, requestedGpuMode }))
   return decodeBrowserProfileResponse(payload).profile
 }
 
@@ -317,6 +329,17 @@ export function encodeBrowserProfileSetLockedRequest(message: { profileId: strin
   ])
 }
 
+export function encodeBrowserFingerprintMigrationPreflightRequest(message: { profileId: string }): Uint8Array {
+  return concatBytes([encodeStringField(1, message.profileId)])
+}
+
+export function encodeBrowserFingerprintMigrationConfirmRequest(message: { profileId: string; requestedGpuMode?: string }): Uint8Array {
+  return concatBytes([
+    encodeStringField(1, message.profileId),
+    encodeStringField(2, message.requestedGpuMode || ''),
+  ])
+}
+
 export function encodeBrowserProfileCopyRequest(message: { profileId: string; newName: string }): Uint8Array {
   return concatBytes([
     encodeStringField(1, message.profileId),
@@ -452,6 +475,27 @@ export function decodeBrowserProfileResponse(payload: Uint8Array): { profile: Pr
     }
   }
   return { profile }
+}
+
+export function decodeBrowserFingerprintMigrationPreflightResponse(payload: Uint8Array): FingerprintMigrationPreflight {
+  let intent = defaultFingerprintIntent()
+  const warnings: string[] = []
+  let blocked = false
+  let reason = ''
+  let legacyArgsCount = 0
+  for (const field of readFields(payload)) {
+    if (field.wireType === WireType.LengthDelimited) {
+      const text = decodeString(field.value)
+      if (field.fieldNumber === 1) intent = JSON.parse(text) as FingerprintIntent
+      if (field.fieldNumber === 2) warnings.push(text)
+      if (field.fieldNumber === 4) reason = text
+    } else if (field.fieldNumber === 3 && field.wireType === WireType.Varint) {
+      blocked = Number(decodeVarintField(field.value)) !== 0
+    } else if (field.fieldNumber === 5 && field.wireType === WireType.Varint) {
+      legacyArgsCount = Number(decodeVarintField(field.value))
+    }
+  }
+  return { intent, warnings, blocked, reason: reason || undefined, legacyArgsCount }
 }
 
 export function decodeBrowserProfileDeleteResponse(payload: Uint8Array): { deleted: boolean } {

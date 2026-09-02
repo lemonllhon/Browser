@@ -79,3 +79,21 @@ func TestApplyDefaultsPersistsStableUserDataDirForBlankProfile(t *testing.T) {
 		t.Fatalf("blank user data directory should use profile id, got=%q", profile.UserDataDir)
 	}
 }
+
+func TestApplyDefaultsDoesNotRestoreLegacyArgsForCurrentProfile(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Browser.DefaultFingerprintArgs = []string{"--fingerprint-platform=windows"}
+	cfg.Browser.DefaultLaunchArgs = []string{"--use-angle=swiftshader", "--disable-sync"}
+	mgr := NewManager(cfg, t.TempDir())
+	profile := &Profile{ProfileId: "current", FingerprintRootSeed: "seed", FingerprintArgs: []string{"--fingerprint-brand=legacy"}}
+
+	if !mgr.ApplyDefaults(profile) {
+		t.Fatal("current profile cleanup and safe launch defaults should be persisted")
+	}
+	if len(profile.FingerprintArgs) != 0 {
+		t.Fatalf("current profile restored legacy fingerprint args: %#v", profile.FingerprintArgs)
+	}
+	if len(profile.LaunchArgs) != 1 || profile.LaunchArgs[0] != "--disable-sync" {
+		t.Fatalf("current profile restored managed launch args: %#v", profile.LaunchArgs)
+	}
+}

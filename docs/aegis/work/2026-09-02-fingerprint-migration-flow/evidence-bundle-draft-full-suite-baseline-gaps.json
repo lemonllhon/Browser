@@ -1,0 +1,8 @@
+{
+  "schemaVersion": "aegis.schema.v0",
+  "artifactKey": "full-suite-baseline-gaps",
+  "type": "test",
+  "source": "go test ./... and frontend npm test -- --run",
+  "summary": "全量套件仍因本任务未触碰的 RPA/RPA-assistant 既有失败而非零；Go 失败集中于 rpaassistant/validator/shared-rpa，Vitest 为 2 个 rpa-assistant 测试。",
+  "verifier": "Codex observed run 2026-09-02"
+}

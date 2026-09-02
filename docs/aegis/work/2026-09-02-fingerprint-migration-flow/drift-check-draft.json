@@ -1,0 +1,15 @@
+{
+  "schemaVersion": "aegis.schema.v0",
+  "taskId": "2026-09-02-fingerprint-migration-flow",
+  "taskIntentRef": "docs/aegis/work/2026-09-02-fingerprint-migration-flow/task-intent-draft.json",
+  "baselineRefs": [
+    "docs/fingerprint-profile-v2-manager-migration-guide.md §8"
+  ],
+  "scopeStatus": "实现仍限于编辑页显式迁移、启动提示及其必要的持久化/默认值安全边界。",
+  "compatStatus": "普通编辑不自动迁移；current 实例不显示入口；完整旧参数仅保存在迁移快照，UDD/Cookie/登录态不变。",
+  "retirementStatus": "成功迁移后 fingerprint_args 清空、managed launch flags 不再回灌；只读旧转换器和快照保留至迁移窗口结束。",
+  "newRiskSignals": [
+    "真实实例手工交互与事务失败注入尚未执行，自动化证据覆盖协议、Owner、持久化和 UI 状态模型。"
+  ],
+  "decision": "continue"
+}

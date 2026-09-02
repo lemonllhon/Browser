@@ -18,28 +18,23 @@ type ProfileDAO interface {
 }
 
 type FingerprintMigrationDAO interface {
-	CommitFingerprintMigration(profileId string, intent FingerprintIntent, seed string, legacySnapshot []string) error
+	CommitFingerprintMigration(profileId string, intent FingerprintIntent, seed string, legacySnapshot, launchArgs []string) error
 }
 
-func (d *SQLiteProfileDAO) CommitFingerprintMigration(profileId string, intent FingerprintIntent, seed string, legacySnapshot []string) error {
+func (d *SQLiteProfileDAO) CommitFingerprintMigration(profileId string, intent FingerprintIntent, seed string, legacySnapshot, launchArgs []string) error {
 	intent = NormalizeFingerprintIntent(intent)
 	if err := ValidateFingerprintIntent(intent); err != nil {
 		return err
 	}
-	intent.Migration.Status = "current"
-	intent.Migration.LegacySnapshotID = profileId + ":legacy-fingerprint-v1"
-	intent.Migration.JournalRevision++
-	if intent.Migration.JournalRevision < 1 {
-		intent.Migration.JournalRevision = 1
-	}
 	intentJSON, _ := json.Marshal(intent)
 	snapshotJSON, _ := json.Marshal(legacySnapshot)
+	launchArgsJSON, _ := json.Marshal(launchArgs)
 	tx, err := d.db.Begin()
 	if err != nil {
 		return fmt.Errorf("start fingerprint migration: %w", err)
 	}
 	defer tx.Rollback()
-	result, err := tx.Exec(`UPDATE browser_profiles SET fingerprint_intent_json=?, fingerprint_root_seed=?, fingerprint_legacy_snapshot=?, fingerprint_args='[]', updated_at=? WHERE profile_id=? AND fingerprint_root_seed=''`, string(intentJSON), seed, string(snapshotJSON), time.Now().Format(time.RFC3339), profileId)
+	result, err := tx.Exec(`UPDATE browser_profiles SET fingerprint_intent_json=?, fingerprint_root_seed=?, fingerprint_legacy_snapshot=?, fingerprint_args='[]', launch_args=?, updated_at=? WHERE profile_id=? AND fingerprint_root_seed=''`, string(intentJSON), seed, string(snapshotJSON), string(launchArgsJSON), time.Now().Format(time.RFC3339), profileId)
 	if err != nil {
 		return fmt.Errorf("commit fingerprint migration: %w", err)
 	}

@@ -1,4 +1,4 @@
-import type { BrowserProfile, BrowserProfileInput, BrowserTab, BrowserSettings, BrowserCore, BrowserCoreInput, BrowserCoreValidateResult, BrowserProxy, BrowserProxyRoute, BrowserCoreExtended, BrowserExtension, BrowserExtensionAssignInput, BrowserExtensionAutoBindInput, BrowserExtensionBinding, BrowserExtensionImportInput, BrowserExtensionImportResult, BrowserExtensionStoreDetailResult, BrowserExtensionStoreItem, BrowserExtensionStoreSearchResult, BrowserExtensionSyncDataInput, BrowserExtensionUnassignInput, CookieExportFormat, CookieInfo, CookieImportResult, SnapshotInfo, BrowserBookmark, BrowserStartURL, BrowserGroup, BrowserGroupInput, BrowserGroupWithCount, ProxyIPHealthResult, DefaultContentRule, WindowSyncActionResult, WindowSyncBatchInputDifferentItem, WindowSyncBatchInputResult, WindowSyncCandidate, WindowSyncLayoutSettings, WindowSyncSettings, WindowSyncStartInput, WindowSyncState } from './types'
+import type { BrowserProfile, BrowserProfileInput, BrowserTab, BrowserSettings, BrowserCore, BrowserCoreInput, BrowserCoreValidateResult, BrowserProxy, BrowserProxyRoute, BrowserCoreExtended, BrowserExtension, BrowserExtensionAssignInput, BrowserExtensionAutoBindInput, BrowserExtensionBinding, BrowserExtensionImportInput, BrowserExtensionImportResult, BrowserExtensionStoreDetailResult, BrowserExtensionStoreItem, BrowserExtensionStoreSearchResult, BrowserExtensionSyncDataInput, BrowserExtensionUnassignInput, CookieExportFormat, CookieInfo, CookieImportResult, SnapshotInfo, BrowserBookmark, BrowserStartURL, BrowserGroup, BrowserGroupInput, BrowserGroupWithCount, FingerprintIntent, FingerprintMigrationPreflight, ProxyIPHealthResult, DefaultContentRule, WindowSyncActionResult, WindowSyncBatchInputDifferentItem, WindowSyncBatchInputResult, WindowSyncCandidate, WindowSyncLayoutSettings, WindowSyncSettings, WindowSyncStartInput, WindowSyncState } from './types'
 import {
   applyWindowSyncLayout as applyWindowSyncLayoutProto,
   batchRemoveBrowserProfileTags as batchRemoveBrowserProfileTagsProto,
@@ -8,6 +8,7 @@ import {
   getBrowserProxyManualIPHealthResult as getBrowserProxyManualIPHealthResultProto,
   checkBrowserProxyPreviewBatchIPHealth as checkBrowserProxyPreviewBatchIPHealthProto,
   clearBrowserCookies as clearBrowserCookiesProto,
+  confirmBrowserFingerprintMigration as confirmBrowserFingerprintMigrationProto,
   createCloudSyncProfileTransferShare as createCloudSyncProfileTransferShareProto,
   assignBrowserExtensionProfiles as assignBrowserExtensionProfilesProto,
   chooseBrowserProfileBackupImportPackage as chooseBrowserProfileBackupImportPackageProto,
@@ -79,6 +80,7 @@ import {
   openBrowserURL as openBrowserURLProto,
   pauseWindowSync as pauseWindowSyncProto,
   pinCenterBrowserInstance as pinCenterBrowserInstanceProto,
+  preflightBrowserFingerprintMigration as preflightBrowserFingerprintMigrationProto,
   prepareCloudSyncProfileBackupRestore as prepareCloudSyncProfileBackupRestoreProto,
   prepareCloudSyncProfileTransferShareRestore as prepareCloudSyncProfileTransferShareRestoreProto,
   regenerateBrowserProfileCode as regenerateBrowserProfileCodeProto,
@@ -162,6 +164,14 @@ export async function createBrowserProfile(input: BrowserProfileInput): Promise<
 
 export async function updateBrowserProfile(profileId: string, input: BrowserProfileInput): Promise<BrowserProfile | null> {
   return await updateBrowserProfileProto(profileId, input)
+}
+
+export async function preflightBrowserFingerprintMigration(profileId: string): Promise<FingerprintMigrationPreflight> {
+  return await preflightBrowserFingerprintMigrationProto(profileId)
+}
+
+export async function confirmBrowserFingerprintMigration(profileId: string, requestedGpuMode?: FingerprintIntent['requestedGpuMode']): Promise<BrowserProfile | null> {
+  return await confirmBrowserFingerprintMigrationProto(profileId, requestedGpuMode)
 }
 
 export async function deleteBrowserProfile(profileId: string): Promise<boolean> {

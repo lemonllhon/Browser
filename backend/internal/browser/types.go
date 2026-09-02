@@ -9,14 +9,15 @@ import (
 
 // Profile 浏览器配置文件
 type Profile struct {
-	ProfileId                    string                       `json:"profileId"`
-	ProfileName                  string                       `json:"profileName"`
-	UserDataDir                  string                       `json:"userDataDir"`
-	CoreId                       string                       `json:"coreId"`
-	FingerprintArgs              []string                     `json:"fingerprintArgs"`
-	FingerprintIntent            FingerprintIntentProjection  `json:"fingerprintIntent"`
-	FingerprintRootSeed          string                       `json:"-"`
-	FingerprintLegacySnapshot    []string                     `json:"-"`
+	ProfileId                    string                      `json:"profileId"`
+	ProfileName                  string                      `json:"profileName"`
+	UserDataDir                  string                      `json:"userDataDir"`
+	CoreId                       string                      `json:"coreId"`
+	FingerprintArgs              []string                    `json:"fingerprintArgs"`
+	FingerprintIntent            FingerprintIntentProjection `json:"fingerprintIntent"`
+	FingerprintRootSeed          string                      `json:"-"`
+	FingerprintLegacySnapshot    []string                    `json:"-"`
+	fingerprintLegacyEvidence    []string
 	FingerprintRuntime           FingerprintRuntimeProjection `json:"fingerprintRuntime"`
 	ProxyId                      string                       `json:"proxyId"`
 	ProxyConfig                  string                       `json:"proxyConfig"`

@@ -1,0 +1,18 @@
+{
+  "schemaVersion": "aegis.schema.v0",
+  "affectedLayers": [
+    "frontend",
+    "proto-ipc",
+    "backend-browser-manager"
+  ],
+  "owners": [
+    "backend/internal/browser.Manager migration methods"
+  ],
+  "invariants": [
+    "只有用户显式确认才能把旧 fingerprintArgs 原子迁移为 v2 intent，且保留旧参数快照。"
+  ],
+  "compatBoundary": "旧记录继续只读预检；普通编辑不隐式迁移；已是 current 的实例不显示迁移入口。",
+  "nonGoals": [
+    "不批量迁移真实实例，不改 Chromium persona/runtime 契约，不删除旧快照。"
+  ]
+}

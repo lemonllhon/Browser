@@ -178,6 +178,32 @@ func TestBrowserProfileMutationRoundTrip(t *testing.T) {
 	}
 }
 
+func TestBrowserFingerprintMigrationRoundTrip(t *testing.T) {
+	preflightRequest, err := DecodeBrowserFingerprintMigrationPreflightRequest(EncodeBrowserFingerprintMigrationPreflightRequest(BrowserFingerprintMigrationPreflightRequest{ProfileID: "legacy-profile"}))
+	if err != nil || preflightRequest.ProfileID != "legacy-profile" {
+		t.Fatalf("fingerprint migration preflight request round trip failed: %#v err=%v", preflightRequest, err)
+	}
+
+	preflightResponse, err := DecodeBrowserFingerprintMigrationPreflightResponse(EncodeBrowserFingerprintMigrationPreflightResponse(BrowserFingerprintMigrationPreflightResponse{
+		IntentJSON:      `{"contractVersion":2}`,
+		Warnings:        []string{"legacy-font-mode-retired", "legacy-gpu-intent-ambiguous"},
+		Blocked:         true,
+		Reason:          "legacy-gpu-intent-ambiguous",
+		LegacyArgsCount: 3,
+	}))
+	if err != nil || !preflightResponse.Blocked || preflightResponse.Reason != "legacy-gpu-intent-ambiguous" || len(preflightResponse.Warnings) != 2 || preflightResponse.LegacyArgsCount != 3 {
+		t.Fatalf("fingerprint migration preflight response round trip failed: %#v err=%v", preflightResponse, err)
+	}
+
+	confirmRequest, err := DecodeBrowserFingerprintMigrationConfirmRequest(EncodeBrowserFingerprintMigrationConfirmRequest(BrowserFingerprintMigrationConfirmRequest{
+		ProfileID:        "legacy-profile",
+		RequestedGPUMode: "native",
+	}))
+	if err != nil || confirmRequest.ProfileID != "legacy-profile" || confirmRequest.RequestedGPUMode != "native" {
+		t.Fatalf("fingerprint migration confirm request round trip failed: %#v err=%v", confirmRequest, err)
+	}
+}
+
 func TestBrowserInstanceRequestRoundTrip(t *testing.T) {
 	profileRequest, err := DecodeBrowserInstanceProfileRequest(EncodeBrowserInstanceProfileRequest(BrowserInstanceProfileRequest{
 		ProfileID: "profile-1",

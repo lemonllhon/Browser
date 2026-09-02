@@ -82,6 +82,23 @@ message BrowserProfileUpdateRequest {
   BrowserProfileInput profile = 2;
 }
 
+message BrowserFingerprintMigrationPreflightRequest {
+  string profile_id = 1;
+}
+
+message BrowserFingerprintMigrationPreflightResponse {
+  string intent_json = 1;
+  repeated string warnings = 2;
+  bool blocked = 3;
+  string reason = 4;
+  int32 legacy_args_count = 5;
+}
+
+message BrowserFingerprintMigrationConfirmRequest {
+  string profile_id = 1;
+  string requested_gpu_mode = 2;
+}
+
 message BrowserProfileDeleteRequest {
   string profile_id = 1;
 }

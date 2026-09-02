@@ -1,12 +1,12 @@
 package browser
 
 import (
-	"trace-browser/backend/internal/config"
-	"trace-browser/backend/internal/database"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"trace-browser/backend/internal/config"
+	"trace-browser/backend/internal/database"
 )
 
 func newSQLiteBrowserTestDB(t *testing.T) *database.DB {
@@ -76,6 +76,78 @@ func TestManagerLockedProfileRejectsDeleteUntilUnlocked(t *testing.T) {
 	}
 	if err := mgr.Delete(profile.ProfileId); err != nil {
 		t.Fatalf("delete unlocked profile: %v", err)
+	}
+}
+
+func TestManagerConfirmFingerprintMigrationPersistsResolutionAndSnapshot(t *testing.T) {
+	db := newSQLiteBrowserTestDB(t)
+	dao := NewSQLiteProfileDAO(db.GetConn())
+	legacy := &Profile{
+		ProfileId:       "legacy-profile",
+		ProfileName:     "Legacy",
+		FingerprintArgs: []string{"--fingerprint=123"},
+		LaunchArgs:      []string{"--fingerprint-font-mode=strict", "--disable-sync"},
+	}
+	if err := dao.Upsert(legacy); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := NewManager(config.DefaultConfig(), t.TempDir())
+	mgr.ProfileDAO = dao
+	preflight, err := mgr.FingerprintMigrationPreflight(legacy.ProfileId)
+	if err != nil || !preflight.Blocked || preflight.Reason != "legacy-gpu-intent-ambiguous" {
+		t.Fatalf("unexpected migration preflight: %#v err=%v", preflight, err)
+	}
+
+	if _, err := mgr.ConfirmFingerprintMigration(legacy.ProfileId, ""); err == nil || !strings.Contains(err.Error(), "fingerprint-migration-needs-user-resolution") {
+		t.Fatalf("ambiguous migration should require an explicit GPU resolution: %v", err)
+	}
+	migrated, err := mgr.ConfirmFingerprintMigration(legacy.ProfileId, "native")
+	if err != nil {
+		t.Fatalf("confirm fingerprint migration: %v", err)
+	}
+	if migrated.FingerprintRootSeed == "" || migrated.FingerprintIntent.Migration.Status != "current" || len(migrated.FingerprintArgs) != 0 {
+		t.Fatalf("migration did not produce a current v2 profile: %#v", migrated)
+	}
+
+	stored, err := dao.GetById(legacy.ProfileId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSnapshot := []string{"--fingerprint=123", "--fingerprint-font-mode=strict", "--disable-sync"}
+	if stored.FingerprintRootSeed == "" || stored.FingerprintIntent.Migration.Status != "current" || !reflect.DeepEqual(stored.FingerprintLegacySnapshot, wantSnapshot) || !reflect.DeepEqual(stored.LaunchArgs, []string{"--disable-sync"}) {
+		t.Fatalf("migration was not persisted atomically: %#v", stored)
+	}
+}
+
+func TestManagerFingerprintMigrationPreservesRawLaunchEvidence(t *testing.T) {
+	db := newSQLiteBrowserTestDB(t)
+	dao := NewSQLiteProfileDAO(db.GetConn())
+	legacy := &Profile{
+		ProfileId:   "legacy-swiftshader",
+		ProfileName: "Legacy SwiftShader",
+		LaunchArgs:  []string{"--use-angle=swiftshader", "--use-webgpu-adapter=swiftshader", "--disable-sync"},
+	}
+	if err := dao.Upsert(legacy); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := NewManager(config.DefaultConfig(), t.TempDir())
+	mgr.ProfileDAO = dao
+	preflight, err := mgr.FingerprintMigrationPreflight(legacy.ProfileId)
+	if err != nil || preflight.Blocked || preflight.Intent.RequestedGPUMode != "swiftshader" {
+		t.Fatalf("raw launch evidence was not classified: %#v err=%v", preflight, err)
+	}
+	if _, err := mgr.ConfirmFingerprintMigration(legacy.ProfileId, ""); err != nil {
+		t.Fatalf("confirm fingerprint migration: %v", err)
+	}
+
+	stored, err := dao.GetById(legacy.ProfileId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(stored.FingerprintLegacySnapshot, legacy.LaunchArgs) || !reflect.DeepEqual(stored.LaunchArgs, []string{"--disable-sync"}) {
+		t.Fatalf("raw launch evidence was not preserved and retired atomically: %#v", stored)
 	}
 }
 

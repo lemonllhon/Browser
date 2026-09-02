@@ -20,3 +20,22 @@
 | plan | RPA Designer Page Decomposition | `docs/aegis/plans/2026-08-30-rpa-designer-page-decomposition.md` | verified prerequisite complete |
 | plan | Plan 7: Persistent Multimodal RPA Assistant | `docs/aegis/plans/2026-09-01-ai-rpa-multimodal-conversation.md` | Windows local implementation verified |
 | 2026-09-01 | adr | docs/aegis/adr/0002-ai-provider-secret-and-private-storage-boundary.md | ADR 0002: AI Provider Secret And Private Storage Boundary |
+| 2026-09-02 | work | docs/aegis/work/2026-09-02-fingerprint-migration-flow/10-intent.md | 旧指纹显式迁移闭环 intent |
+| 2026-09-02 | work | docs/aegis/work/2026-09-02-fingerprint-migration-flow/20-checkpoint.md | 旧指纹显式迁移闭环 checkpoint |
+| 2026-09-02 | work | docs/aegis/work/2026-09-02-fingerprint-migration-flow/90-evidence.md | 旧指纹显式迁移闭环 evidence |
+| 2026-09-02 | work | docs/aegis/work/2026-09-02-fingerprint-migration-flow/99-reflection.md | 旧指纹显式迁移闭环 reflection |
+| 2026-09-02 | artifact | docs/aegis/work/2026-09-02-fingerprint-migration-flow/task-intent-draft.json | 旧指纹显式迁移闭环 task intent draft |
+| 2026-09-02 | artifact | docs/aegis/work/2026-09-02-fingerprint-migration-flow/baseline-read-set-hint.json | 旧指纹显式迁移闭环 baseline read-set hint |
+| 2026-09-02 | artifact | docs/aegis/work/2026-09-02-fingerprint-migration-flow/baseline-usage-draft.json | 旧指纹显式迁移闭环 baseline usage draft |
+| 2026-09-02 | artifact | docs/aegis/work/2026-09-02-fingerprint-migration-flow/impact-statement-draft.json | 旧指纹显式迁移闭环 impact statement draft |
+| 2026-09-02 | artifact | docs/aegis/work/2026-09-02-fingerprint-migration-flow/todo-checkpoint-draft.json | 旧指纹显式迁移闭环 todo checkpoint draft |
+| 2026-09-02 | artifact | docs/aegis/work/2026-09-02-fingerprint-migration-flow/drift-check-draft.json | 旧指纹显式迁移闭环 drift check draft |
+| 2026-09-02 | artifact | docs/aegis/work/2026-09-02-fingerprint-migration-flow/resume-state-hint.json | 2026-09-02-fingerprint-migration-flow resume state hint |
+| 2026-09-02 | artifact | docs/aegis/work/2026-09-02-fingerprint-migration-flow/evidence-bundle-draft-backend-migration-focused.json | 2026-09-02-fingerprint-migration-flow evidence backend-migration-focused |
+| 2026-09-02 | artifact | docs/aegis/work/2026-09-02-fingerprint-migration-flow/evidence-bundle-draft-frontend-migration-unit.json | 2026-09-02-fingerprint-migration-flow evidence frontend-migration-unit |
+| 2026-09-02 | artifact | docs/aegis/work/2026-09-02-fingerprint-migration-flow/evidence-bundle-draft-frontend-build.json | 2026-09-02-fingerprint-migration-flow evidence frontend-build |
+| 2026-09-02 | artifact | docs/aegis/work/2026-09-02-fingerprint-migration-flow/evidence-bundle-draft-backend-migration-regression-final.json | 2026-09-02-fingerprint-migration-flow evidence backend-migration-regression-final |
+| 2026-09-02 | artifact | docs/aegis/work/2026-09-02-fingerprint-migration-flow/evidence-bundle-draft-frontend-build-final.json | 2026-09-02-fingerprint-migration-flow evidence frontend-build-final |
+| 2026-09-02 | artifact | docs/aegis/work/2026-09-02-fingerprint-migration-flow/evidence-bundle-draft-full-suite-baseline-gaps.json | 2026-09-02-fingerprint-migration-flow evidence full-suite-baseline-gaps |
+| 2026-09-02 | artifact | docs/aegis/work/2026-09-02-fingerprint-migration-flow/gate-input-pack.json | 2026-09-02-fingerprint-migration-flow gate input pack |
+| 2026-09-02 | work | docs/aegis/work/2026-09-02-fingerprint-migration-flow/proof-bundle.md | 2026-09-02-fingerprint-migration-flow proof bundle |

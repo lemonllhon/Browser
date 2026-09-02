@@ -125,7 +125,7 @@ func TestIsBrowserProfileLiveKeepsPendingDebugProcessAlive(t *testing.T) {
 	}
 }
 
-func TestBrowserInstanceStartAppliesLatestSharedBrowserDefaults(t *testing.T) {
+func TestBrowserInstanceStartDoesNotApplyDefaultsBeforeFingerprintMigration(t *testing.T) {
 	appRoot := t.TempDir()
 	app := newRuntimeStateTestApp(appRoot)
 	app.config.Browser.DefaultFingerprintArgs = []string{"--fingerprint-brand=Stale"}
@@ -157,14 +157,14 @@ func TestBrowserInstanceStartAppliesLatestSharedBrowserDefaults(t *testing.T) {
 	if got == nil {
 		t.Fatal("expected profile to remain cached")
 	}
-	if !reflect.DeepEqual(got.FingerprintArgs, latest.Browser.DefaultFingerprintArgs) {
-		t.Fatalf("expected latest default fingerprint args, got %#v", got.FingerprintArgs)
+	if len(got.FingerprintArgs) != 0 {
+		t.Fatalf("legacy start must not inject default fingerprint args, got %#v", got.FingerprintArgs)
 	}
-	if !reflect.DeepEqual(got.LaunchArgs, latest.Browser.DefaultLaunchArgs) {
-		t.Fatalf("expected latest default launch args, got %#v", got.LaunchArgs)
+	if len(got.LaunchArgs) != 0 {
+		t.Fatalf("legacy start must not inject default launch args, got %#v", got.LaunchArgs)
 	}
-	if got.ProxyConfig != latest.Browser.DefaultProxy {
-		t.Fatalf("expected latest default proxy, got %q", got.ProxyConfig)
+	if got.ProxyConfig != "" {
+		t.Fatalf("legacy start must not mutate proxy defaults before migration, got %q", got.ProxyConfig)
 	}
 }
 
@@ -632,6 +632,13 @@ func TestSanitizeManagedLaunchArgsRemovesLegacyAndInternalFingerprintFlags(t *te
 	}
 	if !reflect.DeepEqual(removed, []string{"--fingerprinting-canvas-image-data-noise", "--trace-fingerprint"}) {
 		t.Fatalf("unexpected removed args: got=%v", removed)
+	}
+}
+
+func TestProtoBrowserStartMigrationErrorPointsToEditFlow(t *testing.T) {
+	rpcErr := protoBrowserStartOperationError("启动浏览器实例失败", fmt.Errorf("fingerprint-migration-required"))
+	if !strings.Contains(rpcErr.Message, "编辑配置") || !strings.Contains(rpcErr.Message, "迁移旧指纹") {
+		t.Fatalf("migration start error should point to the edit flow: %#v", rpcErr)
 	}
 }
 

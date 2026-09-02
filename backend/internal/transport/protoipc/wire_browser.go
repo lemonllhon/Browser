@@ -7,34 +7,36 @@ import (
 )
 
 const (
-	MethodBrowserProfileList            = "trace.browser.ProfileList"
-	MethodBrowserProfileCreate          = "trace.browser.ProfileCreate"
-	MethodBrowserProfileUpdate          = "trace.browser.ProfileUpdate"
-	MethodBrowserProfileDelete          = "trace.browser.ProfileDelete"
-	MethodBrowserProfileSetLocked       = "trace.browser.ProfileSetLocked"
-	MethodBrowserProfileCopy            = "trace.browser.ProfileCopy"
-	MethodBrowserInstanceStart          = "trace.browser.InstanceStart"
-	MethodBrowserInstanceStop           = "trace.browser.InstanceStop"
-	MethodBrowserInstanceRestart        = "trace.browser.InstanceRestart"
-	MethodBrowserInstanceStartByCode    = "trace.browser.InstanceStartByCode"
-	MethodBrowserTagList                = "trace.browser.TagList"
-	MethodBrowserProfileSetKeywords     = "trace.browser.ProfileSetKeywords"
-	MethodBrowserProfileBatchSetTags    = "trace.browser.ProfileBatchSetTags"
-	MethodBrowserProfileBatchRemoveTags = "trace.browser.ProfileBatchRemoveTags"
-	MethodBrowserTagRename              = "trace.browser.TagRename"
-	MethodBrowserGroupList              = "trace.browser.GroupList"
-	MethodBrowserGroupCreate            = "trace.browser.GroupCreate"
-	MethodBrowserGroupUpdate            = "trace.browser.GroupUpdate"
-	MethodBrowserGroupDelete            = "trace.browser.GroupDelete"
-	MethodBrowserGroupMoveProfiles      = "trace.browser.GroupMoveProfiles"
-	MethodBrowserInstancePinCenter      = "trace.browser.InstancePinCenter"
-	MethodBrowserProfileSwitchProxyNow  = "trace.browser.ProfileSwitchProxyNow"
-	MethodBrowserInstanceOpenURL        = "trace.browser.InstanceOpenURL"
-	MethodBrowserInstanceTabList        = "trace.browser.InstanceTabList"
-	MethodBrowserProfileCodeGet         = "trace.browser.ProfileCodeGet"
-	MethodBrowserProfileCodeRegenerate  = "trace.browser.ProfileCodeRegenerate"
-	MethodBrowserProfileCodeSet         = "trace.browser.ProfileCodeSet"
-	MethodBrowserLaunchServerInfo       = "trace.browser.LaunchServerInfo"
+	MethodBrowserProfileList                   = "trace.browser.ProfileList"
+	MethodBrowserProfileCreate                 = "trace.browser.ProfileCreate"
+	MethodBrowserProfileUpdate                 = "trace.browser.ProfileUpdate"
+	MethodBrowserFingerprintMigrationPreflight = "trace.browser.FingerprintMigrationPreflight"
+	MethodBrowserFingerprintMigrationConfirm   = "trace.browser.FingerprintMigrationConfirm"
+	MethodBrowserProfileDelete                 = "trace.browser.ProfileDelete"
+	MethodBrowserProfileSetLocked              = "trace.browser.ProfileSetLocked"
+	MethodBrowserProfileCopy                   = "trace.browser.ProfileCopy"
+	MethodBrowserInstanceStart                 = "trace.browser.InstanceStart"
+	MethodBrowserInstanceStop                  = "trace.browser.InstanceStop"
+	MethodBrowserInstanceRestart               = "trace.browser.InstanceRestart"
+	MethodBrowserInstanceStartByCode           = "trace.browser.InstanceStartByCode"
+	MethodBrowserTagList                       = "trace.browser.TagList"
+	MethodBrowserProfileSetKeywords            = "trace.browser.ProfileSetKeywords"
+	MethodBrowserProfileBatchSetTags           = "trace.browser.ProfileBatchSetTags"
+	MethodBrowserProfileBatchRemoveTags        = "trace.browser.ProfileBatchRemoveTags"
+	MethodBrowserTagRename                     = "trace.browser.TagRename"
+	MethodBrowserGroupList                     = "trace.browser.GroupList"
+	MethodBrowserGroupCreate                   = "trace.browser.GroupCreate"
+	MethodBrowserGroupUpdate                   = "trace.browser.GroupUpdate"
+	MethodBrowserGroupDelete                   = "trace.browser.GroupDelete"
+	MethodBrowserGroupMoveProfiles             = "trace.browser.GroupMoveProfiles"
+	MethodBrowserInstancePinCenter             = "trace.browser.InstancePinCenter"
+	MethodBrowserProfileSwitchProxyNow         = "trace.browser.ProfileSwitchProxyNow"
+	MethodBrowserInstanceOpenURL               = "trace.browser.InstanceOpenURL"
+	MethodBrowserInstanceTabList               = "trace.browser.InstanceTabList"
+	MethodBrowserProfileCodeGet                = "trace.browser.ProfileCodeGet"
+	MethodBrowserProfileCodeRegenerate         = "trace.browser.ProfileCodeRegenerate"
+	MethodBrowserProfileCodeSet                = "trace.browser.ProfileCodeSet"
+	MethodBrowserLaunchServerInfo              = "trace.browser.LaunchServerInfo"
 )
 
 type BrowserProfile struct {
@@ -115,6 +117,23 @@ type BrowserProfileCreateRequest struct {
 type BrowserProfileUpdateRequest struct {
 	ProfileID string
 	Profile   BrowserProfileInput
+}
+
+type BrowserFingerprintMigrationPreflightRequest struct {
+	ProfileID string
+}
+
+type BrowserFingerprintMigrationPreflightResponse struct {
+	IntentJSON      string
+	Warnings        []string
+	Blocked         bool
+	Reason          string
+	LegacyArgsCount int32
+}
+
+type BrowserFingerprintMigrationConfirmRequest struct {
+	ProfileID        string
+	RequestedGPUMode string
 }
 
 type BrowserProfileDeleteRequest struct {
@@ -380,6 +399,105 @@ func DecodeBrowserProfileUpdateRequest(payload []byte) (BrowserProfileUpdateRequ
 	})
 	if err != nil {
 		return BrowserProfileUpdateRequest{}, err
+	}
+	return result, nil
+}
+
+func EncodeBrowserFingerprintMigrationPreflightRequest(message BrowserFingerprintMigrationPreflightRequest) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.ProfileID)
+	return out
+}
+
+func DecodeBrowserFingerprintMigrationPreflightRequest(payload []byte) (BrowserFingerprintMigrationPreflightRequest, error) {
+	var result BrowserFingerprintMigrationPreflightRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		if field != 1 {
+			return nil
+		}
+		text, err := consumeStringValue(wireType, value)
+		result.ProfileID = text
+		return err
+	})
+	if err != nil {
+		return BrowserFingerprintMigrationPreflightRequest{}, err
+	}
+	return result, nil
+}
+
+func EncodeBrowserFingerprintMigrationPreflightResponse(message BrowserFingerprintMigrationPreflightResponse) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.IntentJSON)
+	for _, warning := range message.Warnings {
+		out = appendStringField(out, 2, warning)
+	}
+	out = appendBoolField(out, 3, message.Blocked)
+	out = appendStringField(out, 4, message.Reason)
+	out = appendInt32Field(out, 5, message.LegacyArgsCount)
+	return out
+}
+
+func DecodeBrowserFingerprintMigrationPreflightResponse(payload []byte) (BrowserFingerprintMigrationPreflightResponse, error) {
+	var result BrowserFingerprintMigrationPreflightResponse
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.IntentJSON = text
+			return err
+		case 2:
+			text, err := consumeStringValue(wireType, value)
+			if err == nil {
+				result.Warnings = append(result.Warnings, text)
+			}
+			return err
+		case 3:
+			blocked, err := consumeBoolValue(wireType, value)
+			result.Blocked = blocked
+			return err
+		case 4:
+			text, err := consumeStringValue(wireType, value)
+			result.Reason = text
+			return err
+		case 5:
+			number, err := consumeVarintValue(wireType, value)
+			result.LegacyArgsCount = int32(number)
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return BrowserFingerprintMigrationPreflightResponse{}, err
+	}
+	return result, nil
+}
+
+func EncodeBrowserFingerprintMigrationConfirmRequest(message BrowserFingerprintMigrationConfirmRequest) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.ProfileID)
+	out = appendStringField(out, 2, message.RequestedGPUMode)
+	return out
+}
+
+func DecodeBrowserFingerprintMigrationConfirmRequest(payload []byte) (BrowserFingerprintMigrationConfirmRequest, error) {
+	var result BrowserFingerprintMigrationConfirmRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.ProfileID = text
+			return err
+		case 2:
+			text, err := consumeStringValue(wireType, value)
+			result.RequestedGPUMode = text
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return BrowserFingerprintMigrationConfirmRequest{}, err
 	}
 	return result, nil
 }

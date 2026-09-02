@@ -1,0 +1,8 @@
+{
+  "schemaVersion": "aegis.schema.v0",
+  "artifactKey": "frontend-migration-unit",
+  "type": "test",
+  "source": "frontend: npm test -- --run src/modules/browser/utils/fingerprintMigrationUi.test.ts",
+  "summary": "迁移按钮显示、旧指纹编辑禁用和保存失败按钮替换的纯 UI 状态测试通过。",
+  "verifier": "Codex fresh run 2026-09-02"
+}

@@ -1,0 +1,20 @@
+{
+  "schemaVersion": "aegis.schema.v0",
+  "taskId": "2026-09-02-fingerprint-migration-flow",
+  "lastCheckpointRef": "docs/aegis/work/2026-09-02-fingerprint-migration-flow/todo-checkpoint-draft.json",
+  "resumeInstruction": "如需继续，先读取本工作记录和 git diff，再从真实实例手工验收或事务失败注入测试开始。",
+  "knownPartialWork": [
+    "启动失败迁移引导、编辑页条件入口、保存失败迁移按钮已完成。",
+    "Manager 重新预检并原子提交，完整旧证据和快照保留。",
+    "默认值回灌、分离值解析和前端 stale refresh 风险已修复。",
+    "相关 Go 包、前端 UI 状态测试和生产构建通过，独立复审无代码阻断项。"
+  ],
+  "mustReadBeforeContinuing": [
+    "docs/aegis/work/2026-09-02-fingerprint-migration-flow/10-intent.md",
+    "docs/aegis/work/2026-09-02-fingerprint-migration-flow/20-checkpoint.md",
+    "docs/aegis/work/2026-09-02-fingerprint-migration-flow/todo-checkpoint-draft.json"
+  ],
+  "unsafeToAssume": [
+    "不得假设已对任何真实用户实例执行迁移。"
+  ]
+}

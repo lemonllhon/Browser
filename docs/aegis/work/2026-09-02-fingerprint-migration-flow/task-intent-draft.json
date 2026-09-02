@@ -1,0 +1,19 @@
+{
+  "schemaVersion": "aegis.schema.v0",
+  "requestedOutcome": "旧指纹实例在启动和编辑场景得到明确迁移入口，并通过预检、用户确认和原子提交完成 v2 迁移。",
+  "goal": "旧指纹实例在启动和编辑场景得到明确迁移入口，并通过预检、用户确认和原子提交完成 v2 迁移。",
+  "successEvidence": [
+    "迁移 RPC、编辑页条件按钮、歧义选择、启动失败引导及聚焦测试和前端构建全部通过。"
+  ],
+  "stopCondition": "done=完整迁移闭环验证通过；blocked=现有协议或持久化 owner 无法安全复用；needs-verification=实现完成但构建或交互证据不足；scope-exceeded=必须修改 Chromium 契约。",
+  "nonGoals": [
+    "不批量迁移真实实例，不改 Chromium persona/runtime 契约，不删除旧快照。"
+  ],
+  "scope": "复用现有 FingerprintMigrationPreflight/ConfirmFingerprintMigration，补 Proto IPC、编辑页迁移交互和启动失败引导。",
+  "changeKinds": [
+    "bugfix"
+  ],
+  "riskHints": [
+    "跨前端、IPC 和 SQLite 原子迁移边界；不得自动迁移或丢失旧参数快照。"
+  ]
+}

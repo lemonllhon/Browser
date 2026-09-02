@@ -175,6 +175,14 @@ export interface FingerprintRuntimeProjection {
   executionGpu?: string
 }
 
+export interface FingerprintMigrationPreflight {
+  intent: FingerprintIntent
+  warnings: string[]
+  blocked: boolean
+  reason?: string
+  legacyArgsCount: number
+}
+
 export interface BrowserProxyRouteRule {
   ruleId: string
   pattern: string

@@ -56,6 +56,20 @@ func TestMigrateToSQLiteDoesNotRestoreLegacyConfigAfterProxyStoreInitialized(t *
 	}
 }
 
+func TestFingerprintMigrationPreflightPreservesRawEvidenceAcrossAppRefresh(t *testing.T) {
+	app := newRuntimeStateTestApp(t.TempDir())
+	app.browserMgr.ProfileDAO = &profileDAOListStub{profiles: []*BrowserProfile{{
+		ProfileId:   "legacy-swiftshader",
+		ProfileName: "Legacy SwiftShader",
+		LaunchArgs:  []string{"--use-angle=swiftshader", "--use-webgpu-adapter=swiftshader", "--disable-sync"},
+	}}}
+
+	preflight, err := app.BrowserProfileFingerprintMigrationPreflight("legacy-swiftshader")
+	if err != nil || preflight.Blocked || preflight.Intent.RequestedGPUMode != "swiftshader" || preflight.LegacyArgsCount != 3 {
+		t.Fatalf("app refresh discarded raw migration evidence: %#v err=%v", preflight, err)
+	}
+}
+
 func TestBrowserProfileListReconcilesSharedRuntimeState(t *testing.T) {
 	ln := mustListenLoopback(t)
 	defer ln.Close()

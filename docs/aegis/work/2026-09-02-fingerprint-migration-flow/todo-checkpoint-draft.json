@@ -1,0 +1,20 @@
+{
+  "schemaVersion": "aegis.schema.v0",
+  "taskId": "2026-09-02-fingerprint-migration-flow",
+  "currentTodo": "完成最终证据和交付说明。",
+  "completedTodos": [
+    "启动失败迁移引导、编辑页条件入口、保存失败迁移按钮已完成。",
+    "Manager 重新预检并原子提交，完整旧证据和快照保留。",
+    "默认值回灌、分离值解析和前端 stale refresh 风险已修复。",
+    "相关 Go 包、前端 UI 状态测试和生产构建通过，独立复审无代码阻断项。"
+  ],
+  "activeSlice": "最终收尾。",
+  "evidenceRefs": [
+    "go test ./backend/internal/transport/protoipc ./backend/internal/browser ./backend -count=1",
+    "npm test -- --run src/modules/browser/utils/fingerprintMigrationUi.test.ts",
+    "npm run build"
+  ],
+  "blockedOn": null,
+  "nextStep": "由用户在真实旧实例上执行一次可控迁移验收。",
+  "updatedAt": "2026-09-02"
+}

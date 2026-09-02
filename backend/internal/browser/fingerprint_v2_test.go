@@ -93,7 +93,9 @@ func TestPreflightLegacyFingerprint(t *testing.T) {
 		{name: "auto discards hardware", args: []string{"--fingerprint-platform=windows", "--fingerprint-auto-hardware=true", "--fingerprint-webgl-vendor=NVIDIA"}, platform: "windows", profileMode: "auto"},
 		{name: "manual keeps constraints", args: []string{"--fingerprint-platform=linux", "--fingerprint-architecture=x64"}, platform: "linux", profileMode: "manual"},
 		{name: "swiftshader", args: []string{"--use-angle=swiftshader", "--use-webgpu-adapter=swiftshader"}, gpuMode: "swiftshader"},
+		{name: "swiftshader separated values", args: []string{"--use-angle", "swiftshader", "--use-webgpu-adapter", "swiftshader"}, gpuMode: "swiftshader"},
 		{name: "warp", args: []string{"--use-angle=d3d11-warp", "--use-webgpu-adapter=disabled"}, gpuMode: "warp"},
+		{name: "platform separated value", args: []string{"--fingerprint-platform", "windows", "--fingerprint-auto-hardware", "true"}, platform: "windows", profileMode: "auto"},
 		{name: "native proof", args: []string{"--fingerprint-gpu-mode=native"}, gpuMode: "native"},
 		{name: "ambiguous", args: []string{"--fingerprint=123"}, blocked: true},
 	}

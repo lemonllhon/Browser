@@ -16,6 +16,8 @@ func registerProtoHandlers(app *App, dispatcher *protoipc.Dispatcher) {
 	dispatcher.Register(protoipc.MethodBrowserProfileList, app.handleProtoBrowserProfileList)
 	dispatcher.Register(protoipc.MethodBrowserProfileCreate, app.handleProtoBrowserProfileCreate)
 	dispatcher.Register(protoipc.MethodBrowserProfileUpdate, app.handleProtoBrowserProfileUpdate)
+	dispatcher.Register(protoipc.MethodBrowserFingerprintMigrationPreflight, app.handleProtoBrowserFingerprintMigrationPreflight)
+	dispatcher.Register(protoipc.MethodBrowserFingerprintMigrationConfirm, app.handleProtoBrowserFingerprintMigrationConfirm)
 	dispatcher.Register(protoipc.MethodBrowserProfileDelete, app.handleProtoBrowserProfileDelete)
 	dispatcher.Register(protoipc.MethodBrowserProfileSetLocked, app.handleProtoBrowserProfileSetLocked)
 	dispatcher.Register(protoipc.MethodBrowserProfileCopy, app.handleProtoBrowserProfileCopy)
@@ -154,6 +156,46 @@ func (a *App) handleProtoBrowserProfileUpdate(ctx context.Context, request proto
 	return a.encodeProtoBrowserProfileResponse(profile)
 }
 
+func (a *App) handleProtoBrowserFingerprintMigrationPreflight(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	if rpcErr := a.ensureProtoBrowserReady(ctx); rpcErr != nil {
+		return nil, rpcErr
+	}
+	input, err := protoipc.DecodeBrowserFingerprintMigrationPreflightRequest(request.Payload)
+	if err != nil || strings.TrimSpace(input.ProfileID) == "" {
+		return nil, &protoipc.RPCError{Code: protoipc.ErrorCodeInvalidPayload, Message: "FingerprintMigrationPreflightRequest 解码失败", Details: errOrRequired(err, "profile ID is required").Error()}
+	}
+	preflight, err := a.BrowserProfileFingerprintMigrationPreflight(strings.TrimSpace(input.ProfileID))
+	if err != nil {
+		return nil, protoBrowserOperationError("旧指纹迁移预检失败", err)
+	}
+	intentJSON, err := json.Marshal(preflight.Intent)
+	if err != nil {
+		return nil, &protoipc.RPCError{Code: protoipc.ErrorCodeInternal, Message: "旧指纹迁移预检结果编码失败", Details: err.Error()}
+	}
+	return protoipc.EncodeBrowserFingerprintMigrationPreflightResponse(protoipc.BrowserFingerprintMigrationPreflightResponse{
+		IntentJSON:      string(intentJSON),
+		Warnings:        append([]string{}, preflight.Warnings...),
+		Blocked:         preflight.Blocked,
+		Reason:          preflight.Reason,
+		LegacyArgsCount: int32(preflight.LegacyArgsCount),
+	}), nil
+}
+
+func (a *App) handleProtoBrowserFingerprintMigrationConfirm(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	if rpcErr := a.ensureProtoBrowserReady(ctx); rpcErr != nil {
+		return nil, rpcErr
+	}
+	input, err := protoipc.DecodeBrowserFingerprintMigrationConfirmRequest(request.Payload)
+	if err != nil || strings.TrimSpace(input.ProfileID) == "" {
+		return nil, &protoipc.RPCError{Code: protoipc.ErrorCodeInvalidPayload, Message: "FingerprintMigrationConfirmRequest 解码失败", Details: errOrRequired(err, "profile ID is required").Error()}
+	}
+	profile, err := a.BrowserProfileFingerprintMigrationConfirm(strings.TrimSpace(input.ProfileID), strings.TrimSpace(input.RequestedGPUMode))
+	if err != nil {
+		return nil, protoBrowserOperationError("旧指纹迁移失败", err)
+	}
+	return a.encodeProtoBrowserProfileResponse(profile)
+}
+
 func (a *App) handleProtoBrowserProfileDelete(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
 	if rpcErr := a.ensureProtoBrowserReady(ctx); rpcErr != nil {
 		return nil, rpcErr
@@ -223,7 +265,7 @@ func (a *App) handleProtoBrowserInstanceStart(ctx context.Context, request proto
 
 	profile, err := a.BrowserInstanceStartWithMarker(strings.TrimSpace(input.ProfileID), int(input.PreferredMarkerIndex))
 	if err != nil {
-		return nil, protoBrowserOperationError("启动浏览器实例失败", err)
+		return nil, protoBrowserStartOperationError("启动浏览器实例失败", err)
 	}
 	return a.encodeProtoBrowserProfileResponse(profile)
 }
@@ -263,7 +305,7 @@ func (a *App) handleProtoBrowserInstanceRestart(ctx context.Context, request pro
 
 	profile, err := a.BrowserInstanceRestart(strings.TrimSpace(input.ProfileID))
 	if err != nil {
-		return nil, protoBrowserOperationError("重启浏览器实例失败", err)
+		return nil, protoBrowserStartOperationError("重启浏览器实例失败", err)
 	}
 	return a.encodeProtoBrowserProfileResponse(profile)
 }
@@ -283,7 +325,7 @@ func (a *App) handleProtoBrowserInstanceStartByCode(ctx context.Context, request
 
 	profile, err := a.BrowserInstanceStartByCode(strings.TrimSpace(input.Code))
 	if err != nil {
-		return nil, protoBrowserOperationError("通过 LaunchCode 启动浏览器实例失败", err)
+		return nil, protoBrowserStartOperationError("通过 LaunchCode 启动浏览器实例失败", err)
 	}
 	return a.encodeProtoBrowserProfileResponse(profile)
 }
@@ -634,6 +676,13 @@ func protoBrowserOperationError(message string, err error) *protoipc.RPCError {
 		Message: message,
 		Details: err.Error(),
 	}
+}
+
+func protoBrowserStartOperationError(message string, err error) *protoipc.RPCError {
+	if err != nil && (strings.Contains(err.Error(), "fingerprint-migration-required") || strings.Contains(err.Error(), "fingerprint-migration-confirmation-required") || strings.Contains(err.Error(), "fingerprint-migration-needs-user-resolution")) {
+		message += "：该实例仍使用旧指纹配置，请前往编辑配置并点击“迁移旧指纹”，完成迁移后再启动"
+	}
+	return protoBrowserOperationError(message, err)
 }
 
 func (a *App) encodeProtoBrowserProfileResponse(profile *BrowserProfile) ([]byte, *protoipc.RPCError) {

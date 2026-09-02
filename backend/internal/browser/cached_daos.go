@@ -36,12 +36,12 @@ func (d *CachedProfileDAO) InvalidateCache() {
 	d.mu.Unlock()
 }
 
-func (d *CachedProfileDAO) CommitFingerprintMigration(profileId string, intent FingerprintIntent, seed string, legacySnapshot []string) error {
+func (d *CachedProfileDAO) CommitFingerprintMigration(profileId string, intent FingerprintIntent, seed string, legacySnapshot, launchArgs []string) error {
 	migrationDAO, ok := d.inner.(FingerprintMigrationDAO)
 	if !ok {
 		return errors.New("fingerprint migration transaction unavailable")
 	}
-	if err := migrationDAO.CommitFingerprintMigration(profileId, intent, seed, legacySnapshot); err != nil {
+	if err := migrationDAO.CommitFingerprintMigration(profileId, intent, seed, legacySnapshot, launchArgs); err != nil {
 		return err
 	}
 	d.InvalidateCache()

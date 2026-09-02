@@ -1342,6 +1342,24 @@ func (a *App) BrowserProfileUpdate(profileId string, input BrowserProfileInput) 
 	return profile, nil
 }
 
+func (a *App) BrowserProfileFingerprintMigrationPreflight(profileId string) (browser.FingerprintLegacyPreflight, error) {
+	a.refreshBrowserProfileConfigCacheFromStore()
+	return a.browserMgr.FingerprintMigrationPreflight(profileId)
+}
+
+func (a *App) BrowserProfileFingerprintMigrationConfirm(profileId, requestedGPUMode string) (*BrowserProfile, error) {
+	a.refreshBrowserProfileConfigCacheFromStore()
+	if err := a.ensureWindowSyncProfileMutable(profileId); err != nil {
+		return nil, err
+	}
+	profile, err := a.browserMgr.ConfirmFingerprintMigration(profileId, requestedGPUMode)
+	if err != nil {
+		return nil, err
+	}
+	a.emitProfileDataUpdated()
+	return profile, nil
+}
+
 func (a *App) BrowserProfileDelete(profileId string) error {
 	a.reconcileBrowserProfileRuntimeStates()
 	if err := a.ensureWindowSyncProfileMutable(profileId); err != nil {

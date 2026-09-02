@@ -1,0 +1,8 @@
+{
+  "schemaVersion": "aegis.schema.v0",
+  "artifactKey": "backend-migration-regression-final",
+  "type": "test",
+  "source": "go test ./backend/internal/transport/protoipc ./backend/internal/browser ./backend -count=1",
+  "summary": "相关三包全量回归通过，覆盖原始证据、分离值解析、Manager 确认、原子持久化、默认值不回灌和启动提示。",
+  "verifier": "Codex fresh run after review fixes 2026-09-02"
+}

@@ -2,6 +2,7 @@ export { batchRemoveBrowserProfileTags, batchSetBrowserProfileTags, cancelBrowse
 export { detectLegacyAppBundle, trashLegacyAppBundle } from '../ipc'
 export { listBrowserBookmarks, listBrowserDefaultContentRules, listBrowserDefaultStartURLs, resetBrowserBookmarks, resetBrowserDefaultStartURLs, saveBrowserBookmarks, saveBrowserDefaultContentRules, saveBrowserDefaultStartURLs } from '../ipc'
 export { setBrowserProfileLocked } from '../ipc'
+export { confirmBrowserFingerprintMigration, preflightBrowserFingerprintMigration } from '../ipc'
 export { createBrowserSnapshot, deleteBrowserSnapshot, listBrowserSnapshots, restoreBrowserSnapshot } from '../ipc'
 export { clearBrowserCookies, exportBrowserCookies, importBrowserCookies, listBrowserCookies } from '../ipc'
 export { openBrowserProfileUserDataDir, openBrowserUserDataDir } from '../ipc'
