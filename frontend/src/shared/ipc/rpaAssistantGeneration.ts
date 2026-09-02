@@ -370,7 +370,7 @@ export function decodePatchAdmission(value: unknown): RpaAssistantPatchAdmission
     baseDefinitionHash: expectHash(input.baseDefinitionHash, 'baseDefinitionHash'),
     definitionHash: expectHash(input.definitionHash, 'definitionHash'),
     executionHash: expectHash(input.executionHash, 'executionHash'),
-    snapshotId: expectString(input.snapshotId, 'snapshotId'),
+    snapshotId: input.snapshotId === '' ? '' : expectString(input.snapshotId, 'snapshotId'),
     catalogHash: expectHash(input.catalogHash, 'catalogHash'),
     catalogVersion: expectNumber(input.catalogVersion, 'catalogVersion'),
     promptVersion: expectString(input.promptVersion, 'promptVersion'),

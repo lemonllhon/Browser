@@ -146,6 +146,7 @@ describe('RPA Assistant provider protobuf IPC', () => {
     expect(decodeRpaAssistantGenerationEvent(event)).toMatchObject({ sessionId: 'session-a', requestId: 'request-a', sequence: 1 })
     const admission = admissionValue()
     expect(decodePatchAdmission(admission)).toMatchObject({ admissionId: 'admission-opaque-0001', preview: { applyEnabled: true } })
+    expect(decodePatchAdmission({ ...admission, snapshotId: '', continuationRequired: true })).toMatchObject({ snapshotId: '', continuationRequired: true })
     expect(() => decodePatchAdmission({ ...admission, unknown: true })).toThrow(/unknown fields/)
   })
 })
