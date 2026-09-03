@@ -370,7 +370,7 @@ export function PlansPanel({
         <DesignerPlanDetailPanel plan={selectedPlan} schedulerState={selectedPlanSchedulerState} />
       ) : null}
 
-      <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)]">
+      <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)]">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-border-muted)] px-4 py-3">
           <div>
             <div className="text-sm font-semibold text-[var(--color-text-primary)]">计划列表</div>
@@ -391,7 +391,7 @@ export function PlansPanel({
                 key={plan.planId}
                 role="button"
                 tabIndex={0}
-                className={['grid cursor-pointer gap-3 px-4 py-3 transition-colors hover:bg-[var(--color-bg-muted)] xl:grid-cols-[minmax(220px,1fr)_minmax(240px,0.8fr)_minmax(180px,0.5fr)_auto]', selected ? 'bg-[var(--color-accent)]/5' : ''].join(' ')}
+                className={['grid cursor-pointer gap-3 px-4 py-3 transition-colors hover:bg-[var(--color-bg-muted)] xl:grid-cols-[minmax(220px,1fr)_minmax(240px,0.8fr)_minmax(180px,0.5fr)_auto]', selected ? 'bg-[var(--color-accent-muted)]' : ''].join(' ')}
                 onClick={() => setSelectedPlanId(plan.planId)}
                 onKeyDown={event => {
                   if (event.key !== 'Enter' && event.key !== ' ') return
@@ -500,7 +500,7 @@ export function DesignerPlanDetailPanel({ plan, schedulerState }: { plan: ProtoR
 
   return (
     <div className="grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-      <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] px-4 py-3">
+      <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-4 py-3">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm font-semibold text-[var(--color-text-primary)]">{plan.name}</span>
           <Badge variant={designerPlanStatusBadgeVariant(plan.planStatus)}>{designerPlanStatusText(plan.planStatus)}</Badge>

@@ -74,7 +74,7 @@ export function CanvasGraph({
       ref={controller.canvasRef}
       tabIndex={0}
       className={[
-        'relative h-full min-h-0 overflow-auto bg-[radial-gradient(circle_at_1px_1px,var(--color-border-muted)_1px,transparent_0)] outline-none [background-size:24px_24px] focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]/30',
+        'relative h-full min-h-0 overflow-auto bg-[radial-gradient(circle_at_1px_1px,var(--color-border-strong)_1px,transparent_0)] outline-none [background-size:24px_24px] focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]/30',
         controller.isCanvasPanning ? 'cursor-grabbing' : controller.selectionBox ? 'cursor-crosshair' : 'cursor-default',
       ].join(' ')}
       onDragOver={controller.handleCanvasDragOver}

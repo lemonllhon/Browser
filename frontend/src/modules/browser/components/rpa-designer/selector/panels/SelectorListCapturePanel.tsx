@@ -111,7 +111,7 @@ function SelectorListCapturePanel({
   }
 
   return (
-    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="text-sm font-semibold text-[var(--color-text-primary)]">列表采集到存储</div>
@@ -378,7 +378,7 @@ function SelectorSavedListGroupsPanel({
       ) : (
         <div className="space-y-2 p-3">
           {groups.map((group, index) => (
-            <div key={group.id} className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-3">
+            <div key={group.id} className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="text-[11px] font-medium text-[var(--color-text-muted)]">第 {index + 1} 组功能名称</div>

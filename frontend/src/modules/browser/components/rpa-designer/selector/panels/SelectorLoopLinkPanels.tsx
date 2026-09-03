@@ -76,7 +76,7 @@ function SelectorLoopElementsPanel({
   }
 
   return (
-    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="text-sm font-semibold text-[var(--color-text-primary)]">循环元素拾取配置</div>
@@ -221,7 +221,7 @@ function SelectorLinkPanel({
   }
 
   return (
-    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="text-sm font-semibold text-[var(--color-text-primary)]">链接元素拾取配置</div>
@@ -335,7 +335,7 @@ function SelectorTriggerEventPanel({
   }
 
   return (
-    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="text-sm font-semibold text-[var(--color-text-primary)]">触发器事件拾取配置</div>

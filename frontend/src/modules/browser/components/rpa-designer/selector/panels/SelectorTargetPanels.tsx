@@ -47,7 +47,7 @@ function SelectorSwitchToPanel({
   }, [result?.cssSelector, result?.xpath, selectedNode.id])
 
   return (
-    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="text-sm font-semibold text-[var(--color-text-primary)]">切换框架拾取配置</div>
@@ -128,7 +128,7 @@ function SelectorUploadFilePanel({
   }, [result?.cssSelector, result?.xpath, selectedNode.id])
 
   return (
-    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="text-sm font-semibold text-[var(--color-text-primary)]">上传文件控件拾取配置</div>
@@ -212,7 +212,7 @@ function SelectorHoverElementPanel({
   }, [selectedNode.id, result?.cssSelector, result?.xpath])
 
   return (
-    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="text-sm font-semibold text-[var(--color-text-primary)]">悬停元素拾取配置</div>
@@ -295,7 +295,7 @@ function SelectorSaveAssetsPanel({
   }, [result?.cssSelector, result?.xpath, selectedNode.id])
 
   return (
-    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="text-sm font-semibold text-[var(--color-text-primary)]">保存资源拾取配置</div>

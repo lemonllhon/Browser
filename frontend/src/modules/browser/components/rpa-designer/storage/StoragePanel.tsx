@@ -660,7 +660,7 @@ function StorageEditorPanel({
 
   return (
     <div className="space-y-3">
-      <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] px-4 py-3">
+      <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-4 py-3">
         <div className="text-sm font-semibold text-[var(--color-text-primary)]">全部存储</div>
         <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">未选择卡片时显示所有可编辑存储区；点击上方卡片可只编辑对应区域。</div>
       </div>
@@ -696,7 +696,7 @@ function StorageVariableEditor({
   onChange: (rowId: string, patch: Partial<StorageVariableRow>) => void
 }) {
   return (
-    <div className="min-w-0 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)]">
+    <div className="min-w-0 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)]">
       <div className="flex items-center justify-between gap-3 border-b border-[var(--color-border-muted)] px-4 py-3">
         <div>
           <div className="text-sm font-semibold text-[var(--color-text-primary)]">变量</div>
@@ -740,7 +740,7 @@ function StorageEditableJsonPanel({
   onChange: (value: string) => void
 }) {
   return (
-    <div className="min-w-0 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)]">
+    <div className="min-w-0 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)]">
       <div className="border-b border-[var(--color-border-muted)] px-4 py-3">
         <div className="text-sm font-semibold text-[var(--color-text-primary)]">{title}</div>
         <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{description}</div>
@@ -752,7 +752,7 @@ function StorageEditableJsonPanel({
 
 export function StorageJsonPanel({ title, value, description = '' }: { title: string; value: unknown; description?: string }) {
   return (
-    <div className="min-w-0 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)]">
+    <div className="min-w-0 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)]">
       <div className="border-b border-[var(--color-border-muted)] px-4 py-3">
         <div className="text-sm font-semibold text-[var(--color-text-primary)]">{title}</div>
         {description ? <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{description}</div> : null}

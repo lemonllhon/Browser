@@ -373,7 +373,7 @@ export function AIProviderSettingsSection({
 
   if (loading) {
     return (
-      <Card title="AI 助手" subtitle="服务、模型与凭据" contentClassName="min-h-28">
+      <Card title="AI 助手" subtitle="服务、模型、隐私与会话" contentClassName="min-h-28" collapsible>
         <div role="status" className="flex items-center justify-center gap-2 py-6 text-sm text-[var(--color-text-muted)]">
           <RefreshCw className="h-4 w-4 animate-spin" />
           正在加载 AI 服务设置
@@ -385,8 +385,9 @@ export function AIProviderSettingsSection({
   return (
     <Card
       title="AI 助手"
-      subtitle="服务、模型与凭据"
+      subtitle="服务、模型、隐私与会话"
       overflow="visible"
+      collapsible
       actions={safeReturnRoute ? (
         <a href={safeReturnRoute} className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)]">
           <ArrowLeft className="h-3.5 w-3.5" />

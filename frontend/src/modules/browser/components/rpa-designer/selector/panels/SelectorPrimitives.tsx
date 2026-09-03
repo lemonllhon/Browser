@@ -157,7 +157,7 @@ function SelectorAttributeValuePicker({
                 type="button"
                 className={[
                   'flex w-full items-start gap-2 rounded px-2 py-2 text-left text-xs hover:bg-[var(--color-bg-muted)]',
-                  checked ? 'bg-[var(--color-accent)]/10 text-[var(--color-text-primary)]' : 'text-[var(--color-text-secondary)]',
+                  checked ? 'bg-[var(--color-accent-muted)] text-[var(--color-text-primary)]' : 'text-[var(--color-text-secondary)]',
                 ].join(' ')}
                 onClick={() => toggleValue(option.value)}
               >

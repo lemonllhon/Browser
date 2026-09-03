@@ -176,7 +176,7 @@ function SelectorWriteBackPanel({
               {insight.actions.length > 0 ? (
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {insight.actions.slice(0, 4).map(action => (
-                    <span key={action} className="rounded border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] px-2 py-0.5 text-[11px] text-[var(--color-text-secondary)]">
+                    <span key={action} className="rounded border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-2 py-0.5 text-[11px] text-[var(--color-text-secondary)]">
                       {action}
                     </span>
                   ))}

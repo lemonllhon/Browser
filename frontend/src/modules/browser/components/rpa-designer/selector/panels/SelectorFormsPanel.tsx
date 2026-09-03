@@ -117,7 +117,7 @@ function SelectorFormsPanel({
   }
 
   return (
-    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="text-sm font-semibold text-[var(--color-text-primary)]">表单控件拾取配置</div>
@@ -158,13 +158,13 @@ function SelectorFormsPanel({
               const currentChecked = configToBool(meta.checked)
               const groupName = type === 'radio' ? stringFromUnknown(meta.name) : ''
               return (
-                <button key={key} type="button" aria-pressed={selectedByUser} className={["flex items-start gap-2 rounded-md border p-2 text-left transition-colors", selectedByUser ? 'border-[var(--color-accent)] bg-[var(--color-bg-surface)]' : 'border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] opacity-60'].join(' ')} onClick={() => setSelectedControlKeys(current => current.includes(key) ? current.filter(item => item !== key) : [...current, key])}>
+                <button key={key} type="button" aria-pressed={selectedByUser} className={["flex items-start gap-2 rounded-md border p-2 text-left transition-colors", selectedByUser ? 'border-[var(--color-accent)] bg-[var(--color-bg-surface)]' : 'border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] text-[var(--color-text-muted)]'].join(' ')} onClick={() => setSelectedControlKeys(current => current.includes(key) ? current.filter(item => item !== key) : [...current, key])}>
                   <span className={["mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border", selectedByUser ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-accent-foreground)]' : 'border-[var(--color-border-default)]'].join(' ')}>
                     {selectedByUser ? <CheckCircle2 className="h-3 w-3" /> : null}
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="flex flex-wrap items-center gap-1.5">
-                      <span className="truncate text-xs font-medium text-[var(--color-text-primary)]">{label}</span>
+                      <span className={["truncate text-xs font-medium", selectedByUser ? 'text-[var(--color-text-primary)]' : 'text-[var(--color-text-muted)]'].join(' ')}>{label}</span>
                       <Badge size="sm" variant="default">{type === 'select' ? '下拉框' : type === 'checkbox' ? '复选框' : type === 'radio' ? '单选框' : '输入框'}</Badge>
                     </span>
                     <code className="mt-1 block truncate text-[11px] text-[var(--color-text-muted)]" title={stringFromUnknown(meta.selector)}>{stringFromUnknown(meta.selector) || '-'}</code>

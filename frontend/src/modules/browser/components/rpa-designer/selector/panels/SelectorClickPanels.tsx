@@ -94,7 +94,7 @@ function SelectorClickElementPanel({
   const proxyText = stringFromUnknown(clickableProxy?.text)
 
   return (
-    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="text-sm font-semibold text-[var(--color-text-primary)]">点击元素拾取配置</div>
@@ -257,7 +257,7 @@ function SelectorAttributeValuePanel({
   }, [configuredAttributeName, configuredElementValue, configuredElementValuesKey, result?.cssSelector, result?.xpath, selectedNode.id])
 
   return (
-    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="text-sm font-semibold text-[var(--color-text-primary)]">属性值拾取配置</div>
@@ -301,7 +301,7 @@ function SelectorAttributeValuePanel({
             {selectedOptions.length === 0 ? (
               <div className="px-1 py-2 text-xs text-[var(--color-text-muted)]">请选择至少一个属性内容。</div>
             ) : selectedOptions.map(option => (
-              <div key={option.value} className="rounded border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] px-2 py-1.5">
+              <div key={option.value} className="rounded border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-2 py-1.5">
                 <div className="truncate text-xs font-medium text-[var(--color-text-secondary)]" title={option.label}>{option.label}</div>
                 <div className="mt-0.5 truncate text-[11px] text-[var(--color-text-muted)]" title={option.preview || '无预览值'}>
                   {option.preview || '无预览值'}

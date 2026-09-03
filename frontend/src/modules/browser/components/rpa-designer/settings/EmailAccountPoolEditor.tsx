@@ -549,7 +549,7 @@ function EmailAccountCard({
   const testStatus = account.testStatus || ''
   const testVariant = testStatus === 'ok' ? 'success' : testStatus === 'failed' ? 'warning' : 'default'
   return (
-    <details className={`group rounded-md border bg-[var(--color-bg-primary)] ${selected ? 'border-[var(--color-accent)] ring-1 ring-[var(--color-accent)]/30' : 'border-[var(--color-border-muted)]'}`}>
+    <details className={`group rounded-md border bg-[var(--color-bg-secondary)] ${selected ? 'border-[var(--color-accent)] ring-1 ring-[var(--color-accent)]/30' : 'border-[var(--color-border-muted)]'}`}>
       <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 px-3 py-2 marker:content-none">
         <Checkbox
           checked={selected}

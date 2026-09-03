@@ -38,7 +38,7 @@ function SelectorPressKeyPanel({
   }, [selectedNode.id, result?.cssSelector, result?.xpath])
 
   return (
-    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="text-sm font-semibold text-[var(--color-text-primary)]">按键目标拾取配置</div>
@@ -111,7 +111,7 @@ function SelectorLoopDataPanel({
   }, [selectedNode.id, result?.cssSelector, result?.xpath])
 
   return (
-    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="text-sm font-semibold text-[var(--color-text-primary)]">循环数据元素拾取配置</div>
@@ -172,7 +172,7 @@ function SelectorScreenshotPanel({
   const preview = result ? selectorElementExistsPreview(result) : recordFromUnknown(selectedNode.config.screenshotPreview)
   const [mode, setMode] = useState(configToBool(selectedNode.config.fullPage) ? 'full-page' : 'element')
   return (
-    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="text-sm font-semibold text-[var(--color-text-primary)]">截图范围拾取配置</div>
@@ -231,7 +231,7 @@ function SelectorCreateElementPanel({
     setInsertAt(stringFromUnknown(selectedNode.config.insertAt) || 'after')
   }, [selectedNode.id, result?.cssSelector, result?.xpath])
   return (
-    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)] p-4">
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="text-sm font-semibold text-[var(--color-text-primary)]">创建元素插入锚点拾取配置</div>

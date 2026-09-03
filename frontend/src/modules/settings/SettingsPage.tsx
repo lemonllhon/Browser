@@ -487,8 +487,6 @@ export function SettingsPage() {
         <ThemeSwitcher />
       </Card>
 
-      <AIProviderSettingsSection key={aiSnapshotEpoch} returnRoute={searchParams.get('returnTo')} />
-
       {/* 基础设置 */}
       <Card title="基础设置" subtitle="应用的基本信息配置">
         <div className="space-y-4">
@@ -535,6 +533,8 @@ export function SettingsPage() {
           </FormItem>
         </div>
       </Card>
+
+      <AIProviderSettingsSection key={aiSnapshotEpoch} returnRoute={searchParams.get('returnTo')} />
 
       {/* 功能设置 */}
       <Card title="功能设置" subtitle="启用或禁用特定功能">

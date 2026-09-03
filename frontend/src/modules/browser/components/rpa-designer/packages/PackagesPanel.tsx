@@ -312,7 +312,7 @@ export function PackagesPanel({
         <MetricPanel label="最近更新" value={latestUpdatedAt ? formatDesignerDateTime(latestUpdatedAt).slice(0, 10) : '-'} hint={latestUpdatedAt ? formatDesignerDateTime(latestUpdatedAt) : '暂无记录'} icon={<Clock className="h-4 w-4" />} />
       </div>
 
-      <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-primary)]">
+      <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)]">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-border-muted)] px-4 py-3">
           <div>
             <div className="text-sm font-semibold text-[var(--color-text-primary)]">包列表</div>

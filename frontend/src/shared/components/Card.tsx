@@ -1,4 +1,5 @@
-import { ReactNode } from 'react'
+import { ReactNode, useState } from 'react'
+import { ChevronDown } from 'lucide-react'
 import clsx from 'clsx'
 
 interface CardProps {
@@ -11,6 +12,8 @@ interface CardProps {
   actions?: ReactNode
   hover?: boolean
   overflow?: 'hidden' | 'visible'
+  collapsible?: boolean
+  defaultCollapsed?: boolean
 }
 
 export function Card({ 
@@ -23,7 +26,10 @@ export function Card({
   actions,
   hover = false,
   overflow = 'hidden',
+  collapsible = false,
+  defaultCollapsed = false,
 }: CardProps) {
+  const [collapsed, setCollapsed] = useState(defaultCollapsed)
   const paddings = {
     none: '',
     sm: 'p-4',
@@ -44,22 +50,42 @@ export function Card({
     >
       {(title || actions) && (
         <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--color-border-muted)]">
-          <div>
-            {title && (
-              <h3 className="text-sm font-semibold text-[var(--color-text-primary)]">
-                {title}
-              </h3>
+          <div className="flex items-center gap-2 min-w-0">
+            {collapsible && (
+              <button
+                type="button"
+                aria-label={collapsed ? `展开${title || ''}` : `收起${title || ''}`}
+                aria-expanded={!collapsed}
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--color-text-muted)] hover:bg-[var(--color-bg-muted)] hover:text-[var(--color-text-primary)] transition-colors"
+                onClick={() => setCollapsed(v => !v)}
+              >
+                <ChevronDown className={clsx('h-4 w-4 transition-transform duration-200', collapsed && '-rotate-90')} />
+              </button>
             )}
-            {subtitle && (
-              <p className="text-xs text-[var(--color-text-muted)] mt-0.5">
-                {subtitle}
-              </p>
-            )}
+            <button
+              type="button"
+              disabled={!collapsible}
+              className={clsx('text-left min-w-0', collapsible && 'cursor-pointer')}
+              onClick={() => collapsible && setCollapsed(v => !v)}
+            >
+              {title && (
+                <h3 className="text-sm font-semibold text-[var(--color-text-primary)]">
+                  {title}
+                </h3>
+              )}
+              {subtitle && (
+                <p className="text-xs text-[var(--color-text-muted)] mt-0.5">
+                  {subtitle}
+                </p>
+              )}
+            </button>
           </div>
           {actions && <div className="flex items-center gap-2">{actions}</div>}
         </div>
       )}
-      <div className={clsx(paddings[padding], contentClassName)}>{children}</div>
+      {!collapsed && (
+        <div className={clsx(paddings[padding], contentClassName)}>{children}</div>
+      )}
     </div>
   )
 }

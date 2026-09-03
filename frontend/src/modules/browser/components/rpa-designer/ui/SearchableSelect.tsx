@@ -87,7 +87,7 @@ export function SearchableSelect({
                 <button
                   key={option.value || '__empty__'}
                   type="button"
-                  className={['flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-xs hover:bg-[var(--color-bg-muted)]', selected ? 'bg-[var(--color-accent)]/10 text-[var(--color-accent)]' : 'text-[var(--color-text-secondary)]'].join(' ')}
+                  className={['flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-xs hover:bg-[var(--color-bg-muted)]', selected ? 'bg-[var(--color-accent-muted)] text-[var(--color-accent)]' : 'text-[var(--color-text-secondary)]'].join(' ')}
                   onClick={() => selectValue(option.value)}
                 >
                   <span className="min-w-0 truncate">{option.label}</span>
