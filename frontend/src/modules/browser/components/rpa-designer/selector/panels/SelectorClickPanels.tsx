@@ -104,7 +104,7 @@ function SelectorClickElementPanel({
       </div>
 
       <div className="mt-4 grid gap-3 lg:grid-cols-3">
-        <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+        <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           <div className="flex items-center justify-between gap-2">
             <div className="text-xs font-medium text-[var(--color-text-secondary)]">{clickMode === 'long-press' ? '持续按压目标' : '单个点击元素'}</div>
             <Badge variant={singleSelector ? 'success' : 'warning'}>{singleSelector ? '已配置' : '未配置'}</Badge>
@@ -121,7 +121,7 @@ function SelectorClickElementPanel({
           </div>
         </div>
 
-        <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+        <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           <div className="flex items-center justify-between gap-2">
             <div className="text-xs font-medium text-[var(--color-text-secondary)]">列表项范围</div>
             <Badge variant={hasListItemSelector ? 'success' : 'warning'}>{hasListItemSelector ? selectorKindText(itemFindBy) : '可选'}</Badge>
@@ -138,7 +138,7 @@ function SelectorClickElementPanel({
           </div>
         </div>
 
-        <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+        <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           <div className="flex items-center justify-between gap-2">
             <div className="text-xs font-medium text-[var(--color-text-secondary)]">列表内点击目标</div>
             <Badge variant={targetSelector ? 'success' : 'warning'}>{targetSelector ? selectorKindText(targetFindBy) : '未配置'}</Badge>
@@ -163,7 +163,7 @@ function SelectorClickElementPanel({
       </div>
 
       {clickMode === 'multi-clicks' ? (
-        <div className="mt-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+        <div className="mt-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <div className="text-sm font-semibold text-[var(--color-text-primary)]">多元素点击步骤</div>
@@ -204,7 +204,7 @@ function SelectorClickElementPanel({
         </div>
       ) : null}
 
-      <div className="mt-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
+      <div className="mt-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
         {result ? (
           coordinateClick
             ? '已识别为需要坐标点击的验证组件（可能位于跨域 iframe 或 closed Shadow DOM）。回填后每次运行都会重新查找当前验证框并按当前尺寸计算点击位置，不会保存易变化的内部 iframe；验证码挑战仍由页面和用户完成。'
@@ -267,7 +267,7 @@ function SelectorAttributeValuePanel({
       </div>
 
       <div className="mt-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
-        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           <div>
             <div className="text-xs font-medium text-[var(--color-text-secondary)]">属性元素选择器</div>
             <Input className="mt-2" value={selector} readOnly placeholder="拾取后写入 selector" />
@@ -287,7 +287,7 @@ function SelectorAttributeValuePanel({
           </div>
         </div>
 
-        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           <div>
             <div className="text-xs font-medium text-[var(--color-text-secondary)]">属性内容</div>
             <div className="mt-1 text-[11px] text-[var(--color-text-muted)]">再次点击已选项可取消；点击外部会自动收起。预览值来自当前拾取元素。</div>
@@ -301,7 +301,7 @@ function SelectorAttributeValuePanel({
             {selectedOptions.length === 0 ? (
               <div className="px-1 py-2 text-xs text-[var(--color-text-muted)]">请选择至少一个属性内容。</div>
             ) : selectedOptions.map(option => (
-              <div key={option.value} className="rounded border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-2 py-1.5">
+              <div key={option.value} className="rounded border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-2 py-1.5">
                 <div className="truncate text-xs font-medium text-[var(--color-text-secondary)]" title={option.label}>{option.label}</div>
                 <div className="mt-0.5 truncate text-[11px] text-[var(--color-text-muted)]" title={option.preview || '无预览值'}>
                   {option.preview || '无预览值'}

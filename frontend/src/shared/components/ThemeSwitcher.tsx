@@ -9,9 +9,9 @@ interface ThemeSwitcherProps {
 const themePreview: Record<ThemeType, { bg: string; sidebar: string; accent: string }> = {
   dark: { bg: '#0c0c0e', sidebar: '#18181b', accent: '#8a99dd' },
   light: { bg: '#f8fafc', sidebar: '#ffffff', accent: '#1e293b' },
-  cream: { bg: '#faf7f2', sidebar: '#fffdf8', accent: '#8b7355' },
-  mint: { bg: '#f1f7ed', sidebar: '#fbfff8', accent: '#3f7f45' },
-  ocean: { bg: '#eef7ff', sidebar: '#f8fcff', accent: '#1479b8' },
+  cream: { bg: '#faf7f2', sidebar: '#fffdf8', accent: '#7a6349' },
+  mint: { bg: '#f1f7ed', sidebar: '#fbfff8', accent: '#356e3b' },
+  ocean: { bg: '#eef7ff', sidebar: '#f8fcff', accent: '#0c6098' },
   cinnabar: { bg: '#fff3ef', sidebar: '#fffaf7', accent: '#b83a2f' },
   inkpurple: { bg: '#141019', sidebar: '#1f1828', accent: '#a78bfa' },
 }

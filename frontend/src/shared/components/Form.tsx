@@ -138,7 +138,7 @@ export function Switch({ checked, onChange, disabled, ariaLabel }: SwitchProps) 
     >
       <span
         className={clsx(
-          'inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform duration-150 will-change-transform',
+          'inline-block h-4 w-4 transform rounded-full bg-[var(--color-bg-surface)] shadow-sm border border-[var(--color-border-strong)] transition-transform duration-150 will-change-transform',
           checked ? 'translate-x-4' : 'translate-x-0'
         )}
       />

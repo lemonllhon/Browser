@@ -709,7 +709,7 @@ function StorageVariableEditor({
       </div>
       <div className="max-h-[540px] space-y-3 overflow-auto px-4 py-3">
         {rows.length === 0 ? (
-          <div className="rounded-md bg-[var(--color-bg-secondary)] px-3 py-6 text-center text-xs text-[var(--color-text-muted)]">暂无变量</div>
+          <div className="rounded-md bg-[var(--color-bg-surface)] px-3 py-6 text-center text-xs text-[var(--color-text-muted)]">暂无变量</div>
         ) : rows.map(row => (
           <div key={row.id} className="grid gap-2 rounded-md border border-[var(--color-border-muted)] p-3 lg:grid-cols-[minmax(120px,0.45fr)_minmax(0,1fr)_40px]">
             <FormItem label="变量名">

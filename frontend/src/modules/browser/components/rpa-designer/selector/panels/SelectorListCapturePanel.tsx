@@ -378,7 +378,7 @@ function SelectorSavedListGroupsPanel({
       ) : (
         <div className="space-y-2 p-3">
           {groups.map((group, index) => (
-            <div key={group.id} className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+            <div key={group.id} className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="text-[11px] font-medium text-[var(--color-text-muted)]">第 {index + 1} 组功能名称</div>
@@ -389,7 +389,7 @@ function SelectorSavedListGroupsPanel({
                 </div>
                 <Input value={group.name} onChange={event => onRename(group.id, event.target.value)} placeholder="列表名称" />
               </div>
-              <div className="mt-2 min-w-0 space-y-1 rounded bg-[var(--color-bg-secondary)] px-2 py-1.5 text-[11px] text-[var(--color-text-muted)]">
+              <div className="mt-2 min-w-0 space-y-1 rounded bg-[var(--color-bg-surface)] px-2 py-1.5 text-[11px] text-[var(--color-text-muted)]">
                 {group.nodeLabel ? <div className="truncate" title={group.nodeLabel}>节点：{group.nodeLabel}</div> : null}
                 <div className="truncate" title={group.capture.itemSelector}>列表项：{group.capture.itemSelector || '-'}</div>
                 <div className="truncate" title={selectorListCaptureFieldSummary(group.capture)}>字段：{selectorListCaptureFieldSummary(group.capture) || '-'}</div>

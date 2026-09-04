@@ -305,7 +305,7 @@ export function EmailAccountPoolEditor({
   }
 
   return (
-    <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+    <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
       <div className="flex flex-wrap items-center gap-2">
         <Button type="button" size="sm" variant="secondary" onClick={addAccount}>
           <Plus className="h-3.5 w-3.5" />
@@ -549,7 +549,7 @@ function EmailAccountCard({
   const testStatus = account.testStatus || ''
   const testVariant = testStatus === 'ok' ? 'success' : testStatus === 'failed' ? 'warning' : 'default'
   return (
-    <details className={`group rounded-md border bg-[var(--color-bg-secondary)] ${selected ? 'border-[var(--color-accent)] ring-1 ring-[var(--color-accent)]/30' : 'border-[var(--color-border-muted)]'}`}>
+    <details className={`group rounded-md border bg-[var(--color-bg-surface)] ${selected ? 'border-[var(--color-accent)] ring-1 ring-[var(--color-accent)]/30' : 'border-[var(--color-border-muted)]'}`}>
       <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 px-3 py-2 marker:content-none">
         <Checkbox
           checked={selected}

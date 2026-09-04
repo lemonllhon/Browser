@@ -98,7 +98,7 @@ function SelectorConditionsPanel({
       </div>
 
       <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           <SelectorInfoTile label="当前 selector" value={selector || '-'} />
           <div className="grid gap-2 text-xs sm:grid-cols-2">
             <SelectorInfoTile label="标签" value={stringFromUnknown(preview.tagName) || stringFromUnknown(result?.tagName) || '-'} />
@@ -121,7 +121,7 @@ function SelectorConditionsPanel({
           </div>
         </div>
 
-        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           <div className="grid gap-3 md:grid-cols-2">
             <FormItem label="条件类型">
               <Select
@@ -283,7 +283,7 @@ function SelectorWhileLoopPanel({
       </div>
 
       <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           <SelectorInfoTile label="循环条件 selector" value={selector || '-'} />
           <div className="grid gap-2 text-xs sm:grid-cols-2">
             <SelectorInfoTile label="标签" value={stringFromUnknown(preview.tagName) || stringFromUnknown(result?.tagName) || '-'} />
@@ -306,7 +306,7 @@ function SelectorWhileLoopPanel({
           </div>
         </div>
 
-        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           <div className="grid gap-3 md:grid-cols-2">
             <FormItem label="循环条件类型">
               <Select
@@ -464,7 +464,7 @@ function SelectorElementExistsPanel({
       </div>
 
       <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           <div>
             <div className="text-xs font-medium text-[var(--color-text-secondary)]">判断元素选择器</div>
             <Input className="mt-2" value={selector} readOnly placeholder="拾取后写入 selector" />
@@ -490,7 +490,7 @@ function SelectorElementExistsPanel({
           </div>
         </div>
 
-        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           <div className="grid gap-3 md:grid-cols-2">
             <FormItem label="判断模式">
               <Select

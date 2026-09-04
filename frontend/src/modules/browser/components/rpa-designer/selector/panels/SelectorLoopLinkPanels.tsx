@@ -89,7 +89,7 @@ function SelectorLoopElementsPanel({
       </div>
 
       <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]">
-        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           <div>
             <div className="text-xs font-medium text-[var(--color-text-secondary)]">循环列表 selector</div>
             <Input className="mt-2" value={selector} readOnly placeholder="识别列表后写入 selector" />
@@ -114,7 +114,7 @@ function SelectorLoopElementsPanel({
           </div>
         </div>
 
-        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           <div className="grid gap-3 md:grid-cols-2">
             <FormItem label="Loop ID">
               <Input value={loopId} onChange={event => setLoopId(event.target.value)} placeholder="items" />
@@ -239,7 +239,7 @@ function SelectorLinkPanel({
       </div>
 
       <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           <div>
             <div className="text-xs font-medium text-[var(--color-text-secondary)]">链接 selector</div>
             <Input className="mt-2" value={configuredSelector} readOnly placeholder="拾取后写入 selector" />
@@ -264,7 +264,7 @@ function SelectorLinkPanel({
           </div>
         </div>
 
-        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           <FormItem label="链接候选">
             {candidates.length > 0 ? (
               <Select
@@ -348,7 +348,7 @@ function SelectorTriggerEventPanel({
       </div>
 
       <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           <div>
             <div className="text-xs font-medium text-[var(--color-text-secondary)]">事件目标 selector</div>
             <Input className="mt-2" value={selector} readOnly placeholder="拾取后写入 selector" />
@@ -371,7 +371,7 @@ function SelectorTriggerEventPanel({
           </div>
         </div>
 
-        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           <div className="grid gap-3 md:grid-cols-2">
             <FormItem label="事件名">
               <Select value={eventName} onChange={event => {

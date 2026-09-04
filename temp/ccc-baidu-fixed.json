@@ -1,0 +1,248 @@
+{
+  "schemaVersion": 1,
+  "kind": "trace-rpa-designer-workflow",
+  "exportedAt": "2026-09-03T04:20:00.000Z",
+  "workflow": {
+    "workflowId": "rpa-workflow-aeb9b8f6-b8a6-48c8-b6fb-20fe8dc7ff25",
+    "name": "ccc",
+    "remark": "",
+    "definitionJson": "{\"schemaVersion\":1,\"nodes\":[{\"id\":\"trigger-1788198288352-f0b506\",\"type\":\"trigger\",\"label\":\"触发器\",\"x\":43.33331298828125,\"y\":97.33331298828125,\"config\":{\"type\":\"manual\",\"interval\":60,\"delay\":5,\"date\":\"\",\"time\":\"00:00\",\"url\":\"\",\"shortcut\":\"\",\"activeInInput\":false,\"isUrlRegex\":false,\"days\":[],\"contextMenuName\":\"\",\"contextTypes\":[],\"parameters\":[],\"preferParamsInTab\":false,\"observeElement\":{\"baseElOptions\":{\"attributeFilter\":[],\"attributes\":false,\"characterData\":false,\"childList\":true,\"subtree\":false},\"baseSelector\":\"\",\"matchPattern\":\"\",\"selector\":\"\",\"targetOptions\":{\"attributeFilter\":[],\"attributes\":false,\"characterData\":false,\"childList\":true,\"subtree\":false}}}},{\"id\":\"node-5283d5df3aa72b43\",\"type\":\"switch-tab\",\"label\":\"打开百度\",\"x\":304,\"y\":98,\"config\":{\"disableBlock\":false,\"description\":\"打开或切换到百度首页，等待页面加载后继续。\",\"url\":\"https://www.baidu.com/\",\"tabIndex\":0,\"tabTitle\":\"\",\"targetId\":\"\",\"matchPattern\":\"*://www.baidu.com/*\",\"activeTab\":true,\"createIfNoMatch\":true,\"waitTabLoaded\":true,\"waitTabLoadedTimeout\":30000,\"findTabBy\":\"match-patterns\"}},{\"id\":\"node-1ac6ede93b07a909\",\"type\":\"forms\",\"label\":\"输入北京天气\",\"x\":560,\"y\":98,\"config\":{\"disableBlock\":false,\"description\":\"在百度主搜索框中输入“北京天气”。\",\"waitForSelector\":false,\"waitSelectorTimeout\":5000,\"markEl\":false,\"multiple\":false,\"delay\":0,\"formFields\":[{\"clearValue\":true,\"findBy\":\"cssSelector\",\"id\":\"form-field-search\",\"label\":\"百度搜索框\",\"selected\":true,\"selector\":\"#kw\",\"selectorAction\":{\"actionHint\":\"fill\",\"framePath\":[],\"shadowPath\":[],\"selectorCandidates\":[{\"findBy\":\"cssSelector\",\"framePath\":[],\"score\":0.98,\"selector\":\"#kw\",\"shadowPath\":[],\"stability\":\"high\"},{\"findBy\":\"cssSelector\",\"framePath\":[],\"score\":0.55,\"selector\":\"input#kw\",\"shadowPath\":[],\"stability\":\"medium\"}]},\"type\":\"text-field\",\"value\":\"北京天气\",\"valueSource\":\"text\"}],\"events\":[]}},{\"id\":\"node-77b4c0fc4203c4ec\",\"type\":\"event-click\",\"label\":\"点击百度一下\",\"x\":816,\"y\":98,\"config\":{\"disableBlock\":false,\"description\":\"点击百度主搜索按钮并提交“北京天气”搜索。\",\"clickMode\":\"single\",\"pressDurationMs\":5000,\"multiClicks\":[],\"poolId\":\"\",\"findBy\":\"cssSelector\",\"waitForSelector\":true,\"waitSelectorTimeout\":5000,\"selector\":\"#su\",\"itemFindBy\":\"cssSelector\",\"itemSelector\":\"\",\"targetFindBy\":\"cssSelector\",\"targetSelector\":\"\",\"recoverTargetsFromContext\":true,\"emptyTargetStrategy\":\"continue\",\"openMode\":\"new-tab\",\"waitNewTab\":true,\"waitNewTabTimeout\":10000,\"retryMissingTargetByUrl\":true,\"failureStrategy\":\"stop\",\"maxRetries\":0,\"markEl\":false,\"multiple\":false,\"selectorAction\":{\"actionHint\":\"click\",\"framePath\":[],\"shadowPath\":[],\"selectorCandidates\":[{\"findBy\":\"cssSelector\",\"framePath\":[],\"score\":0.98,\"selector\":\"#su\",\"shadowPath\":[],\"stability\":\"high\"},{\"findBy\":\"cssSelector\",\"framePath\":[],\"score\":0.55,\"selector\":\"input#su\",\"shadowPath\":[],\"stability\":\"medium\"}]}}},{\"id\":\"node-09f5ecff16a4d079\",\"type\":\"wait-connections\",\"label\":\"搜索已提交\",\"x\":1047.3333129882812,\"y\":208,\"config\":{\"disableBlock\":false,\"description\":\"搜索按钮执行完成后的终止节点。\",\"timeout\":0,\"specificFlow\":false,\"flowBlockId\":\"\"}}],\"edges\":[{\"id\":\"edge-602eb281d4bdda21\",\"source\":\"trigger-1788198288352-f0b506\",\"target\":\"node-5283d5df3aa72b43\",\"label\":\"\",\"condition\":\"\",\"edgeType\":\"normal\",\"pathStrategy\":\"bezier\",\"description\":\"触发后打开百度。\"},{\"id\":\"edge-338d6b387f2981e7\",\"source\":\"node-5283d5df3aa72b43\",\"target\":\"node-1ac6ede93b07a909\",\"label\":\"\",\"condition\":\"\",\"edgeType\":\"normal\",\"pathStrategy\":\"bezier\",\"description\":\"\"},{\"id\":\"edge-5d3035ba4d33640b\",\"source\":\"node-1ac6ede93b07a909\",\"target\":\"node-77b4c0fc4203c4ec\",\"label\":\"\",\"condition\":\"\",\"edgeType\":\"normal\",\"pathStrategy\":\"bezier\",\"description\":\"\"},{\"id\":\"edge-2d6f0c48e4a98fd5\",\"source\":\"node-77b4c0fc4203c4ec\",\"target\":\"node-09f5ecff16a4d079\",\"label\":\"\",\"condition\":\"\",\"edgeType\":\"normal\",\"pathStrategy\":\"bezier\",\"description\":\"\"}],\"variables\":{},\"settings\":{}}",
+    "definition": {
+      "schemaVersion": 1,
+      "nodes": [
+        {
+          "id": "trigger-1788198288352-f0b506",
+          "type": "trigger",
+          "label": "触发器",
+          "x": 43.33331298828125,
+          "y": 97.33331298828125,
+          "config": {
+            "type": "manual",
+            "interval": 60,
+            "delay": 5,
+            "date": "",
+            "time": "00:00",
+            "url": "",
+            "shortcut": "",
+            "activeInInput": false,
+            "isUrlRegex": false,
+            "days": [],
+            "contextMenuName": "",
+            "contextTypes": [],
+            "parameters": [],
+            "preferParamsInTab": false,
+            "observeElement": {
+              "baseElOptions": {
+                "attributeFilter": [],
+                "attributes": false,
+                "characterData": false,
+                "childList": true,
+                "subtree": false
+              },
+              "baseSelector": "",
+              "matchPattern": "",
+              "selector": "",
+              "targetOptions": {
+                "attributeFilter": [],
+                "attributes": false,
+                "characterData": false,
+                "childList": true,
+                "subtree": false
+              }
+            }
+          }
+        },
+        {
+          "id": "node-5283d5df3aa72b43",
+          "type": "switch-tab",
+          "label": "打开百度",
+          "x": 304,
+          "y": 98,
+          "config": {
+            "disableBlock": false,
+            "description": "打开或切换到百度首页，等待页面加载后继续。",
+            "url": "https://www.baidu.com/",
+            "tabIndex": 0,
+            "tabTitle": "",
+            "targetId": "",
+            "matchPattern": "*://www.baidu.com/*",
+            "activeTab": true,
+            "createIfNoMatch": true,
+            "waitTabLoaded": true,
+            "waitTabLoadedTimeout": 30000,
+            "findTabBy": "match-patterns"
+          }
+        },
+        {
+          "id": "node-1ac6ede93b07a909",
+          "type": "forms",
+          "label": "输入北京天气",
+          "x": 560,
+          "y": 98,
+          "config": {
+            "disableBlock": false,
+            "description": "在百度主搜索框中输入“北京天气”。",
+            "waitForSelector": false,
+            "waitSelectorTimeout": 5000,
+            "markEl": false,
+            "multiple": false,
+            "delay": 0,
+            "formFields": [
+              {
+                "clearValue": true,
+                "findBy": "cssSelector",
+                "id": "form-field-search",
+                "label": "百度搜索框",
+                "selected": true,
+                "selector": "#kw",
+                "selectorAction": {
+                  "actionHint": "fill",
+                  "framePath": [],
+                  "shadowPath": [],
+                  "selectorCandidates": [
+                    {
+                      "findBy": "cssSelector",
+                      "framePath": [],
+                      "score": 0.98,
+                      "selector": "#kw",
+                      "shadowPath": [],
+                      "stability": "high"
+                    },
+                    {
+                      "findBy": "cssSelector",
+                      "framePath": [],
+                      "score": 0.55,
+                      "selector": "input#kw",
+                      "shadowPath": [],
+                      "stability": "medium"
+                    }
+                  ]
+                },
+                "type": "text-field",
+                "value": "北京天气",
+                "valueSource": "text"
+              }
+            ],
+            "events": []
+          }
+        },
+        {
+          "id": "node-77b4c0fc4203c4ec",
+          "type": "event-click",
+          "label": "点击百度一下",
+          "x": 816,
+          "y": 98,
+          "config": {
+            "disableBlock": false,
+            "description": "点击百度主搜索按钮并提交“北京天气”搜索。",
+            "clickMode": "single",
+            "pressDurationMs": 5000,
+            "multiClicks": [],
+            "poolId": "",
+            "findBy": "cssSelector",
+            "waitForSelector": true,
+            "waitSelectorTimeout": 5000,
+            "selector": "#su",
+            "itemFindBy": "cssSelector",
+            "itemSelector": "",
+            "targetFindBy": "cssSelector",
+            "targetSelector": "",
+            "recoverTargetsFromContext": true,
+            "emptyTargetStrategy": "continue",
+            "openMode": "new-tab",
+            "waitNewTab": true,
+            "waitNewTabTimeout": 10000,
+            "retryMissingTargetByUrl": true,
+            "failureStrategy": "stop",
+            "maxRetries": 0,
+            "markEl": false,
+            "multiple": false,
+            "selectorAction": {
+              "actionHint": "click",
+              "framePath": [],
+              "shadowPath": [],
+              "selectorCandidates": [
+                {
+                  "findBy": "cssSelector",
+                  "framePath": [],
+                  "score": 0.98,
+                  "selector": "#su",
+                  "shadowPath": [],
+                  "stability": "high"
+                },
+                {
+                  "findBy": "cssSelector",
+                  "framePath": [],
+                  "score": 0.55,
+                  "selector": "input#su",
+                  "shadowPath": [],
+                  "stability": "medium"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "node-09f5ecff16a4d079",
+          "type": "wait-connections",
+          "label": "搜索已提交",
+          "x": 1047.3333129882812,
+          "y": 208,
+          "config": {
+            "disableBlock": false,
+            "description": "搜索按钮执行完成后的终止节点。",
+            "timeout": 0,
+            "specificFlow": false,
+            "flowBlockId": ""
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "edge-602eb281d4bdda21",
+          "source": "trigger-1788198288352-f0b506",
+          "target": "node-5283d5df3aa72b43",
+          "label": "",
+          "condition": "",
+          "edgeType": "normal",
+          "pathStrategy": "bezier",
+          "description": "触发后打开百度。"
+        },
+        {
+          "id": "edge-338d6b387f2981e7",
+          "source": "node-5283d5df3aa72b43",
+          "target": "node-1ac6ede93b07a909",
+          "label": "",
+          "condition": "",
+          "edgeType": "normal",
+          "pathStrategy": "bezier",
+          "description": ""
+        },
+        {
+          "id": "edge-5d3035ba4d33640b",
+          "source": "node-1ac6ede93b07a909",
+          "target": "node-77b4c0fc4203c4ec",
+          "label": "",
+          "condition": "",
+          "edgeType": "normal",
+          "pathStrategy": "bezier",
+          "description": ""
+        },
+        {
+          "id": "edge-2d6f0c48e4a98fd5",
+          "source": "node-77b4c0fc4203c4ec",
+          "target": "node-09f5ecff16a4d079",
+          "label": "",
+          "condition": "",
+          "edgeType": "normal",
+          "pathStrategy": "bezier",
+          "description": ""
+        }
+      ],
+      "variables": {},
+      "settings": {}
+    },
+    "createdAt": "2026-09-01T01:44:48+08:00",
+    "updatedAt": "2026-09-03T04:20:00.000Z"
+  }
+}

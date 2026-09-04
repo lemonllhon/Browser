@@ -50,7 +50,7 @@ export function StorageVersionPanel({
   }
 
   return (
-    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)]">
+    <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)]">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-border-muted)] px-4 py-3">
         <div>
           <div className="text-sm font-semibold text-[var(--color-text-primary)]">存储版本</div>

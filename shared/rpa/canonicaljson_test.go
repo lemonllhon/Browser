@@ -45,7 +45,7 @@ type stringEncodedNumber struct {
 }
 
 func TestCanonicalJSONAndHashes(t *testing.T) {
-	const expectedCatalogHash = "8a7ea10b717a497a0995f13a6a7046223692f1675ed5c4efd69cf27dc1fc7e18"
+	const expectedCatalogHash = "30af7f7eae7282469a76274be52a0ca8aee7cfa912cd59008f8fcb74d4812eeb"
 	expectedSchemaHashes := map[string]string{
 		"assistant-error.v1.schema.json":     "9df91f6fdbdc7d620e2263e20153ef93bb6e144668015ecf7ae5ca8989640894",
 		"node-catalog.v1.schema.json":        "0e066fced70e4eed089dda8cfd81da477771a8390276d275463882cd8e509b6a",

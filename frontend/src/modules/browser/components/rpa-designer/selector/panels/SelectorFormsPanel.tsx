@@ -158,7 +158,7 @@ function SelectorFormsPanel({
               const currentChecked = configToBool(meta.checked)
               const groupName = type === 'radio' ? stringFromUnknown(meta.name) : ''
               return (
-                <button key={key} type="button" aria-pressed={selectedByUser} className={["flex items-start gap-2 rounded-md border p-2 text-left transition-colors", selectedByUser ? 'border-[var(--color-accent)] bg-[var(--color-bg-surface)]' : 'border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] text-[var(--color-text-muted)]'].join(' ')} onClick={() => setSelectedControlKeys(current => current.includes(key) ? current.filter(item => item !== key) : [...current, key])}>
+                <button key={key} type="button" aria-pressed={selectedByUser} className={["flex items-start gap-2 rounded-md border p-2 text-left transition-colors", selectedByUser ? 'border-[var(--color-accent)] bg-[var(--color-bg-surface)]' : 'border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] text-[var(--color-text-muted)]'].join(' ')} onClick={() => setSelectedControlKeys(current => current.includes(key) ? current.filter(item => item !== key) : [...current, key])}>
                   <span className={["mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border", selectedByUser ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-accent-foreground)]' : 'border-[var(--color-border-default)]'].join(' ')}>
                     {selectedByUser ? <CheckCircle2 className="h-3 w-3" /> : null}
                   </span>
@@ -179,7 +179,7 @@ function SelectorFormsPanel({
       ) : null}
 
       <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           <div>
             <div className="text-xs font-medium text-[var(--color-text-secondary)]">控件选择器</div>
             <Input className="mt-2" value={selector} readOnly placeholder="拾取后写入 selector" />
@@ -211,7 +211,7 @@ function SelectorFormsPanel({
           </div>
         </div>
 
-        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           <div className="grid gap-3 md:grid-cols-2">
             <FormItem label="表单动作">
               <Select

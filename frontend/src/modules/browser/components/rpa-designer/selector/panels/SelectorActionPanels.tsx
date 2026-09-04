@@ -47,7 +47,7 @@ function SelectorPressKeyPanel({
         <Badge variant={configToBool(preview.focusable) ? 'success' : 'warning'}>{configToBool(preview.focusable) ? '可聚焦' : '可能不可聚焦'}</Badge>
       </div>
       <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           <SelectorInfoTile label="目标 selector" value={selector || '-'} />
           <SelectorInfoTile label="元素类型" value={stringFromUnknown(preview.kind) || '-'} />
           <SelectorInfoTile label="建议" value={stringFromUnknown(preview.suggestion) || '-'} />
@@ -62,7 +62,7 @@ function SelectorPressKeyPanel({
             </Button>
           </div>
         </div>
-        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           <div className="grid gap-3 md:grid-cols-2">
             <FormItem label="动作">
               <Select value={action} onChange={event => setAction(event.target.value)} options={[
@@ -120,7 +120,7 @@ function SelectorLoopDataPanel({
         <Badge variant={selector ? 'success' : 'warning'}>{selector ? '元素循环' : '未配置'}</Badge>
       </div>
       <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           <SelectorInfoTile label="元素 selector" value={selector || '-'} />
           <SelectorInfoTile label="已配置数量" value={String(numberFromUnknown(preview.itemCount, 0) || '-')} />
           <SelectorInfoTile label="当前拾取数量" value={String(pickedCount || '-')} />
@@ -138,7 +138,7 @@ function SelectorLoopDataPanel({
             运行时每轮会把当前元素作为循环上下文。后续与获取内容、点击元素配合时，可基于当前行/当前元素提取子内容。
           </div>
         </div>
-        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           <div className="grid gap-3 md:grid-cols-2">
             <FormItem label="Loop ID">
               <Input value={loopId} onChange={event => setLoopId(event.target.value)} />
@@ -181,7 +181,7 @@ function SelectorScreenshotPanel({
         <Badge variant={mode === 'full-page' ? 'info' : 'success'}>{mode === 'full-page' ? '全页截图' : '元素截图'}</Badge>
       </div>
       <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           <SelectorInfoTile label="元素 selector" value={stringFromUnknown(selectedNode.config.selector) || '-'} />
           <SelectorInfoTile label="元素尺寸" value={`${numberFromUnknown(recordFromUnknown(result?.boundingRect || {}).width, numberFromUnknown(recordFromUnknown(preview.boundingRect).width, 0)) || '-'} x ${numberFromUnknown(recordFromUnknown(result?.boundingRect || {}).height, numberFromUnknown(recordFromUnknown(preview.boundingRect).height, 0)) || '-'}`} />
           <div className="flex flex-wrap items-center gap-2">
@@ -195,7 +195,7 @@ function SelectorScreenshotPanel({
             </Button>
           </div>
         </div>
-        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           <FormItem label="截图模式">
             <Select value={mode} onChange={event => setMode(event.target.value)} options={[
               { value: 'element', label: '元素截图' },
@@ -240,7 +240,7 @@ function SelectorCreateElementPanel({
         <Badge variant={selector ? 'success' : 'warning'}>{selector ? '已配置锚点' : '未配置'}</Badge>
       </div>
       <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           <SelectorInfoTile label="锚点 selector" value={selector || '-'} />
           <SelectorInfoTile label="标签" value={stringFromUnknown(preview.tagName) || '-'} />
           <SelectorInfoTile label="匹配数量" value={String(numberFromUnknown(preview.count, 0) || '-')} />
@@ -255,7 +255,7 @@ function SelectorCreateElementPanel({
             </Button>
           </div>
         </div>
-        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           <FormItem label="插入方式">
             <Select value={insertAt} onChange={event => setInsertAt(event.target.value)} options={[
               { value: 'before', label: '插入到目标前' },

@@ -57,7 +57,7 @@ function SelectorSwitchToPanel({
       </div>
 
       <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           <div>
             <div className="text-xs font-medium text-[var(--color-text-secondary)]">iframe selector</div>
             <Input className="mt-2" value={selector} readOnly placeholder="拾取后写入 selector" />
@@ -80,7 +80,7 @@ function SelectorSwitchToPanel({
           </div>
         </div>
 
-        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           <FormItem label="iframe 候选">
             {candidates.length > 0 ? (
               <Select value={selectedCandidate?.id || candidateId} onChange={event => setCandidateId(event.target.value)} options={candidates.map(item => ({ value: item.id, label: item.label }))} />
@@ -138,7 +138,7 @@ function SelectorUploadFilePanel({
       </div>
 
       <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           <div>
             <div className="text-xs font-medium text-[var(--color-text-secondary)]">上传控件 selector</div>
             <Input className="mt-2" value={selector} readOnly placeholder="拾取后写入 selector" />
@@ -161,7 +161,7 @@ function SelectorUploadFilePanel({
           </div>
         </div>
 
-        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           <FormItem label="上传控件候选">
             {candidates.length > 0 ? (
               <Select value={selectedCandidate?.id || candidateId} onChange={event => setCandidateId(event.target.value)} options={candidates.map(item => ({ value: item.id, label: item.label }))} />
@@ -222,7 +222,7 @@ function SelectorHoverElementPanel({
       </div>
 
       <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           <SelectorInfoTile label="悬停目标" value={selector || '-'} />
           <SelectorInfoTile label="等待元素" value={waitAfterSelector || '-'} />
           <div className="flex flex-wrap items-center gap-2">
@@ -240,7 +240,7 @@ function SelectorHoverElementPanel({
           </div>
         </div>
 
-        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           <FormItem label="本次回填到">
             <Select value={writeTarget} onChange={event => setWriteTarget(event.target.value as 'target' | 'wait-after')} options={[
               { value: 'target', label: '悬停目标 selector' },
@@ -305,7 +305,7 @@ function SelectorSaveAssetsPanel({
       </div>
 
       <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           <SelectorInfoTile label="资源 selector" value={selector || '-'} />
           <SelectorInfoTile label="候选数量" value={String(candidates.length || '-')} />
           <div className="flex flex-wrap items-center gap-2">
@@ -320,7 +320,7 @@ function SelectorSaveAssetsPanel({
           </div>
         </div>
 
-        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
+        <div className="space-y-3 rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] p-3">
           <FormItem label="资源候选">
             {candidates.length > 0 ? (
               <Select value={selectedCandidate?.id || candidateId} onChange={event => setCandidateId(event.target.value)} options={candidates.map(item => ({ value: item.id, label: item.label }))} />

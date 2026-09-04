@@ -4343,7 +4343,7 @@
       "loopController": false,
       "ai": {
         "eligible": false,
-        "minimumRisk": "prohibited",
+        "minimumRisk": "high",
         "riskRules": []
       },
       "repairPolicy": {
@@ -10115,7 +10115,7 @@
       "loopController": false,
       "ai": {
         "eligible": false,
-        "minimumRisk": "prohibited",
+        "minimumRisk": "high",
         "riskRules": []
       },
       "repairPolicy": {
@@ -11157,7 +11157,7 @@
                 "turnstile"
               ]
             },
-            "risk": "prohibited"
+            "risk": "high"
           }
         ]
       },

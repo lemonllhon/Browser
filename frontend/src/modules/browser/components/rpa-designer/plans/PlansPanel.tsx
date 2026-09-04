@@ -515,7 +515,7 @@ export function DesignerPlanDetailPanel({ plan, schedulerState }: { plan: ProtoR
           <FlowLine label="重试次数" value={String(schedulerState?.retryCount || 0)} />
           <FlowLine label="运行状态" value={schedulerState?.running ? '运行中' : '空闲'} />
         </div>
-        {plan.description ? <div className="mt-3 rounded-md bg-[var(--color-bg-secondary)] px-3 py-2 text-xs text-[var(--color-text-secondary)]">{plan.description}</div> : null}
+        {plan.description ? <div className="mt-3 rounded-md bg-[var(--color-bg-surface)] px-3 py-2 text-xs text-[var(--color-text-secondary)]">{plan.description}</div> : null}
         {schedulerState?.lastError ? (
           <div className="mt-3 rounded-md border border-[var(--color-warning)]/30 bg-[var(--color-warning)]/10 px-3 py-2 text-xs text-[var(--color-warning)]">
             {schedulerState.lastError}
@@ -667,13 +667,13 @@ export function PlanSaveModal({
         ) : null}
 
         <FormItem label="触发器预览">
-          <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3 py-2 text-sm text-[var(--color-text-secondary)]">
+          <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-sm text-[var(--color-text-secondary)]">
             {designerPlanPreviewFromForm(form)}
           </div>
         </FormItem>
 
         <FormItem label="下一次运行预览">
-          <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3 py-2 text-sm text-[var(--color-text-secondary)]">
+          <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-sm text-[var(--color-text-secondary)]">
             {designerPlanNextRunText(form.triggerType, designerPlanTriggerFromForm(form), form.planStatus)}
           </div>
         </FormItem>
