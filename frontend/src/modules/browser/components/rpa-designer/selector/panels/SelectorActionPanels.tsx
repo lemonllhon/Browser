@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { MousePointer2, Save, Table2 } from 'lucide-react'
-import { Badge, Button, FormItem, Input, Select } from '../../../../../../shared/components'
+import { Badge, Button, FormItem, Input } from '../../../../../../shared/components'
+import { RpaSelect as Select } from '../../ui/RpaSelect'
 import type { ProtoRpaElementSelectorResult } from '../../../../../../shared/backend/client'
 import { booleanOptions } from '../../editor/fieldModel'
 import {

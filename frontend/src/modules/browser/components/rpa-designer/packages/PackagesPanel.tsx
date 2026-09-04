@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent as ReactChangeEvent, type FormEvent } from 'react'
 import { Blocks, Clock, Copy, Download, GitBranch, Package, Pencil, RefreshCw, Save, Trash2, UploadCloud } from 'lucide-react'
-import { Badge, Button, ConfirmModal, FormItem, Input, Modal, Select, Textarea, toast } from '../../../../../shared/components'
+import { Badge, Button, ConfirmModal, FormItem, Input, Modal, Textarea, toast } from '../../../../../shared/components'
+import { RpaSelect as Select } from '../ui/RpaSelect'
 import {
   copyRpaDesignerPackage,
   deleteRpaDesignerPackage,

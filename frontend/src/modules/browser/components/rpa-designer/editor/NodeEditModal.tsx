@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { CheckCircle2, CircleDot, Power, Trash2 } from 'lucide-react'
-import { Button, FormItem, Input, Modal, Select, Textarea, toast } from '../../../../../shared/components'
+import { Button, FormItem, Input, Modal, Textarea, toast } from '../../../../../shared/components'
+import { RpaSelect as Select } from '../ui/RpaSelect'
 import {
   listRpaDesignerPackages,
   type ProtoRpaDesignerRunResult,

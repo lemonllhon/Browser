@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { History, RefreshCw, RotateCw, Trash2 } from 'lucide-react'
-import { Badge, Button, Input, Select, toast } from '../../../../../shared/components'
+import { Badge, Button, toast } from '../../../../../shared/components'
+import { RpaSelect as Select } from '../ui/RpaSelect'
+import { RpaDateTimePicker } from '../ui/RpaDateTimeControls'
 import type { ProtoRpaDesignerStorageVersionItem, ProtoRpaDesignerStorageVersionPruneFilter } from '../../../../../shared/ipc/rpaDesigner'
 import { clamp } from '../model/configValue'
 import { formatDesignerDateTime, localDateTimeInputToISOString } from '../logs/runModel'
@@ -58,12 +60,11 @@ export function StorageVersionPanel({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Select className="w-32" value={pruneSource} onChange={event => setPruneSource(event.target.value)} options={storageVersionSourceOptions} />
-          <Input
+          <RpaDateTimePicker
             className="w-52"
-            type="datetime-local"
             value={pruneBefore}
             onChange={event => setPruneBefore(event.target.value)}
-            title="清理早于此时间的存储版本"
+            ariaLabel="清理早于此时间的存储版本"
           />
           <Button size="sm" variant="secondary" onClick={onRefresh} loading={loading}>
             {!loading ? <RefreshCw className="h-3.5 w-3.5" /> : null}

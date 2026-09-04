@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
-import { Badge, Button, FormItem, Input, Select, Textarea, toast } from '../../../../../shared/components'
+import { Badge, Button, FormItem, Input, Textarea, toast } from '../../../../../shared/components'
+import { RpaSelect as Select } from '../ui/RpaSelect'
 import {
   previewRpaDesignerDynamicCapture,
   type ProtoRpaDesignerDynamicCapturePreview,

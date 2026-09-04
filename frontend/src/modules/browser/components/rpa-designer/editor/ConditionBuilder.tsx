@@ -1,6 +1,7 @@
 import { type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { Code2, GitBranch, Plus, Trash2 } from 'lucide-react'
-import { Button, FormItem, Input, Select, Textarea } from '../../../../../shared/components'
+import { Button, FormItem, Input, Textarea } from '../../../../../shared/components'
+import { RpaSelect as Select } from '../ui/RpaSelect'
 import { configToText } from '../model/configValue'
 import { makeShortID } from '../model/ids'
 import { ReferenceInputField } from './EditorPrimitives'

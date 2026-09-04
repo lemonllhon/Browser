@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, Eye, MousePointer2, RotateCw, Sparkles } from 'lucide-react'
-import { Badge, Button, FormItem, Input, Modal, Select, Textarea } from '../../../../../shared/components'
+import { Badge, Button, FormItem, Input, Modal, Textarea } from '../../../../../shared/components'
+import { RpaSelect as Select } from '../ui/RpaSelect'
 import type { ProtoRpaElementSelectorResult } from '../../../../../shared/backend/client'
 import { millisecondsSummary } from '../editor/fieldModel'
 import { configToText, recordFromUnknown, stringFromUnknown } from '../model/configValue'

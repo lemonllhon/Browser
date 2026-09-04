@@ -23,9 +23,11 @@ describe('TriggerEditor', () => {
         parameters: [],
       },
     }
-    const { container } = render(<TriggerBlockEditor node={node} onUpdateConfig={onUpdateConfig} />)
+    render(<TriggerBlockEditor node={node} onUpdateConfig={onUpdateConfig} />)
 
-    fireEvent.change(container.querySelector('select')!, { target: { value: 'on-startup' } })
+    // 触发器类型下拉已主题化：combobox + option 交互
+    fireEvent.click(screen.getAllByRole('combobox')[0])
+    fireEvent.click(screen.getByRole('option', { name: /启动时触发/ }))
     fireEvent.click(screen.getByRole('button', { name: '添加触发器' }))
 
     expect(onUpdateConfig).not.toHaveBeenCalled()
@@ -34,7 +36,7 @@ describe('TriggerEditor', () => {
 
   it('preserves specific-day schedule fields', () => {
     const onChange = vi.fn()
-    const { container } = render(
+    render(
       <WorkflowTriggerForm
         trigger={trigger('specific-day', { days: [1], time: '09:30' })}
         onChange={onChange}
@@ -49,13 +51,21 @@ describe('TriggerEditor', () => {
       ],
     })
 
-    fireEvent.change(container.querySelector('input[type="time"]')!, { target: { value: '10:15' } })
-    expect(onChange).toHaveBeenLastCalledWith({ time: '10:15' })
+    // 时间选择器已主题化：弹层内先选小时再选分钟（每次从实时 DOM 重查）
+    fireEvent.click(screen.getByRole('combobox'))
+    const clickPickerOption = (text: string, index = 0) => {
+      const popup = document.querySelector('[data-rpa-picker-popup]')!
+      const matches = Array.from(popup.querySelectorAll('button')).filter(button => button.textContent === text)
+      fireEvent.click(matches[index])
+    }
+    clickPickerOption('10')
+    clickPickerOption('15', 1)
+    expect(onChange).toHaveBeenLastCalledWith({ time: '10:15:00' })
   })
 
   it('preserves context types and keyboard shortcut fields', () => {
     const contextChange = vi.fn()
-    const { unmount } = render(
+    const { unmount: unmountContext } = render(
       <WorkflowTriggerForm
         trigger={trigger('context-menu', { contextMenuName: 'Tools', contextTypes: ['page'] })}
         onChange={contextChange}
@@ -64,10 +74,10 @@ describe('TriggerEditor', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '图片' }))
     expect(contextChange).toHaveBeenCalledWith({ contextTypes: ['page', 'image'] })
-    unmount()
+    unmountContext()
 
     const shortcutChange = vi.fn()
-    const { container } = render(
+    const { unmount: unmountShortcut } = render(
       <WorkflowTriggerForm
         trigger={trigger('keyboard-shortcut', { shortcut: 'Ctrl+K', activeInInput: false })}
         onChange={shortcutChange}
@@ -75,8 +85,10 @@ describe('TriggerEditor', () => {
     )
     fireEvent.change(screen.getByPlaceholderText('Ctrl+Shift+K'), { target: { value: 'Ctrl+Shift+P' } })
     expect(shortcutChange).toHaveBeenLastCalledWith({ shortcut: 'Ctrl+Shift+P' })
-    fireEvent.change(container.querySelector('select')!, { target: { value: 'true' } })
+    fireEvent.click(screen.getByRole('combobox'))
+    fireEvent.click(screen.getByRole('option', { name: /^是/ }))
     expect(shortcutChange).toHaveBeenLastCalledWith({ activeInInput: true })
+    unmountShortcut()
   })
 
   it('keeps parameter add and type-change shapes', () => {
@@ -94,7 +106,7 @@ describe('TriggerEditor', () => {
     unmount()
 
     const typeChange = vi.fn()
-    const { container } = render(
+    render(
       <WorkflowParametersField
         value={[{
           name: 'accept',
@@ -107,7 +119,9 @@ describe('TriggerEditor', () => {
         onChange={typeChange}
       />,
     )
-    fireEvent.change(container.querySelector('select')!, { target: { value: 'checkbox' } })
+    // 参数卡内第一个下拉是类型，第二个是默认值布尔
+    fireEvent.click(screen.getAllByRole('combobox')[0])
+    fireEvent.click(screen.getByRole('option', { name: /勾选框/ }))
     expect(typeChange).toHaveBeenCalledWith([{
       name: 'accept',
       type: 'checkbox',

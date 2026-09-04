@@ -17,7 +17,9 @@ import {
   Trash2,
   Bot,
 } from 'lucide-react'
-import { Badge, Button, Input, Select, toast } from '../../../../../shared/components'
+import { Badge, Button, Input, toast } from '../../../../../shared/components'
+import { RpaSelect as Select } from '../ui/RpaSelect'
+import { RpaDateTimePicker } from '../ui/RpaDateTimeControls'
 import type {
   ProtoRpaDesignerRunHistoryItem,
   ProtoRpaDesignerRunPruneFilter,
@@ -202,7 +204,7 @@ function DesignerRunHistoryList({ history, loading, activeRunId, actionBusy, sta
         <div><div className="text-sm font-semibold text-[var(--color-text-primary)]">运行历史</div><div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{history.length} 条 Designer 试运行记录 / 清空与按条件删除不受设置保留数量限制</div></div>
         <div className="flex flex-wrap items-center gap-2">
           <Select className="w-28" value={statusFilter} onChange={event => onStatusChange(event.target.value as ProtoRpaDesignerRunStatus | 'all')} options={designerRunHistoryStatusOptions} />
-          <Input className="w-52" type="datetime-local" value={before} onChange={event => onBeforeChange(event.target.value)} title="筛选早于此时间的日志" />
+          <RpaDateTimePicker className="w-52" value={before} onChange={event => onBeforeChange(event.target.value)} ariaLabel="筛选早于此时间的日志" />
           <div className="relative w-52 max-w-full"><Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--color-text-muted)]" /><Input className="pl-8" placeholder="搜索日志" value={keyword} onChange={event => onKeywordChange(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') onApplyFilter() }} /></div>
           <Button size="sm" variant="secondary" onClick={onApplyFilter} loading={loading}>{!loading ? <Search className="h-3.5 w-3.5" /> : null}筛选</Button>
           <Button size="sm" variant="secondary" onClick={onRefresh} loading={loading}>{!loading ? <RefreshCw className="h-3.5 w-3.5" /> : null}刷新</Button>

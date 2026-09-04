@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { listRpaDesignerPackages } from '../../../../../shared/backend/client'
 import type { WorkflowDefinition, WorkflowNode } from '../model/types'
@@ -63,8 +63,10 @@ describe('NodeEditModal', () => {
     )
 
     expect(screen.getByText('编辑 Package node')).toBeInTheDocument()
-    const packageOption = await screen.findByRole('option', { name: 'Reusable package / 工作流片段 / 2 节点' })
-    fireEvent.change(packageOption.closest('select')!, { target: { value: 'package-1' } })
+    // 包选择下拉已主题化：调试断点下拉在前，包选择在下（初始值为空）
+    fireEvent.click(screen.getAllByRole('combobox')[1])
+    const packageOption = await screen.findByRole('option', { name: /Reusable package/ })
+    fireEvent.click(packageOption)
     expect(listRpaDesignerPackages).toHaveBeenCalledWith('workflow-1')
     expect(onUpdateConfig).toHaveBeenCalledWith('node-1', 'packageId', 'package-1')
 
@@ -111,14 +113,18 @@ describe('EdgeEditModal', () => {
     )
 
     expect(screen.getByText('编辑连线')).toBeInTheDocument()
-    fireEvent.change(screen.getByText('连线类型').closest('[data-form-item]')!.querySelector('select')!, { target: { value: 'success' } })
-    fireEvent.change(screen.getByText('路径策略').closest('[data-form-item]')!.querySelector('select')!, { target: { value: 'straight' } })
+    const edgeTypeItem = screen.getByText('连线类型').closest<HTMLElement>('[data-form-item]')!
+    fireEvent.click(within(edgeTypeItem).getByRole('combobox'))
+    fireEvent.click(screen.getByRole('option', { name: /成功连线/ }))
+    const pathItem = screen.getByText('路径策略').closest<HTMLElement>('[data-form-item]')!
+    fireEvent.click(within(pathItem).getByRole('combobox'))
+    fireEvent.click(screen.getByRole('option', { name: /直线/ }))
     fireEvent.change(screen.getByPlaceholderText('例如 {{status}} === "ok"'), { target: { value: '{{ready}}' } })
     fireEvent.change(screen.getByPlaceholderText('说明这条边的用途、分支含义或失败路径。'), { target: { value: 'Success path' } })
 
     expect(onUpdate).toHaveBeenCalledWith('edge-1', { edgeType: 'success' })
     expect(onUpdate).toHaveBeenCalledWith('edge-1', { pathStrategy: 'straight' })
-    expect(onUpdate).toHaveBeenCalledWith('edge-1', { condition: '{{ready}}' })
+    expect(onUpdate).toHaveBeenCalledWith('edge-1', { condition: '{{ready}}' } )
     expect(onUpdate).toHaveBeenCalledWith('edge-1', { description: 'Success path' })
   })
 })

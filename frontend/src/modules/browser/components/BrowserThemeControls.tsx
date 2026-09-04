@@ -26,6 +26,7 @@ interface ProxySelectProps {
   surface?: 'default' | 'muted'
   className?: string
   ariaLabel?: string
+  title?: string
 }
 
 function optionMetaToneClass(tone: ProxySelectOption['metaTone']): string {
@@ -79,7 +80,7 @@ function nextEnabledIndex(options: readonly ProxySelectOption[], current: number
   return -1
 }
 
-function useAnchoredPopup<T extends HTMLElement>(open: boolean, anchorRef: { current: T | null }): CSSProperties | undefined {
+export function useAnchoredPopup<T extends HTMLElement>(open: boolean, anchorRef: { current: T | null }): CSSProperties | undefined {
   const [style, setStyle] = useState<CSSProperties>()
 
   useLayoutEffect(() => {
@@ -132,6 +133,7 @@ export function ProxySelect({
   surface = 'default',
   className = '',
   ariaLabel,
+  title,
 }: ProxySelectProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   const popupRef = useRef<HTMLDivElement>(null)
@@ -225,6 +227,7 @@ export function ProxySelect({
         aria-haspopup="listbox"
         aria-label={ariaLabel || placeholder}
         aria-disabled={disabled}
+        title={title}
         onClick={openList}
         onKeyDown={handleKeyDown}
       >

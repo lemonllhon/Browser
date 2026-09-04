@@ -1,5 +1,6 @@
 import { AlertTriangle, CheckCircle2, Code2, MousePointer2 } from 'lucide-react'
-import { Badge, Button, FormItem, Select } from '../../../../../../shared/components'
+import { Badge, Button, FormItem } from '../../../../../../shared/components'
+import { RpaSelect as Select } from '../../ui/RpaSelect'
 import type { ProtoRpaElementSelectorResult } from '../../../../../../shared/backend/client'
 import type { WorkflowNode } from '../../model/types'
 import { selectorAdapterConfidenceText } from '../adapterRegistry'

@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
-import { Button, FormItem, Input, Select, Textarea, toast } from '../../../../../shared/components'
+import { Button, FormItem, Input, Textarea, toast } from '../../../../../shared/components'
+import { RpaSelect as Select } from '../ui/RpaSelect'
+import { RpaDatePicker, RpaTimePicker } from '../ui/RpaDateTimeControls'
 import { clamp, cloneConfig, configArray, configToBool, configToText } from '../model/configValue'
 import { makeShortID } from '../model/ids'
 import type { WorkflowNode, WorkflowNodeConfig, WorkflowParameterItem, WorkflowTriggerItem } from '../model/types'
@@ -291,10 +293,10 @@ export function WorkflowTriggerForm({
     return (
       <div className="grid items-end gap-3 md:grid-cols-2">
         <FormItem label="日期">
-          <Input type="date" value={configToText(data.date)} onChange={event => onChange({ date: event.target.value })} />
+          <RpaDatePicker value={configToText(data.date)} onChange={event => onChange({ date: event.target.value })} />
         </FormItem>
         <FormItem label="时间">
-          <Input type="time" step={1} value={configToText(data.time || '00:00')} onChange={event => onChange({ time: event.target.value || '00:00' })} />
+          <RpaTimePicker withSeconds value={configToText(data.time || '00:00')} onChange={event => onChange({ time: event.target.value || '00:00' })} />
         </FormItem>
       </div>
     )
@@ -318,7 +320,7 @@ export function WorkflowTriggerForm({
           </div>
         </div>
         <FormItem label="时间">
-          <Input type="time" step={1} value={configToText(data.time || '00:00')} onChange={event => onChange({ time: event.target.value || '00:00' })} />
+          <RpaTimePicker withSeconds value={configToText(data.time || '00:00')} onChange={event => onChange({ time: event.target.value || '00:00' })} />
         </FormItem>
       </div>
     )

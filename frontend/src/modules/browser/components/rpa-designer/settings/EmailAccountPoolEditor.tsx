@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { CheckCircle2, ChevronRight, Download, Plus, Search, Trash2, UploadCloud, X } from 'lucide-react'
-import { Badge, Button, Checkbox, FormItem, Input, Select, Textarea } from '../../../../../shared/components'
+import { Badge, Button, Checkbox, FormItem, Input, Textarea } from '../../../../../shared/components'
+import { RpaSelect as Select } from '../ui/RpaSelect'
 import { testRpaDesignerEmailAccount } from '../../../../../shared/backend/client'
 import { stringFromUnknown } from '../model/configValue'
 import { downloadJsonFile, downloadTextFile } from '../model/download'
@@ -545,12 +546,18 @@ function EmailAccountCard({
   onToggleSelected: (index: number, checked: boolean) => void
   onDeleteAccount: (index: number) => void
 }) {
+  const [accountExpanded, setAccountExpanded] = useState(false)
   const usedAt = account.usedAt || ''
   const testStatus = account.testStatus || ''
   const testVariant = testStatus === 'ok' ? 'success' : testStatus === 'failed' ? 'warning' : 'default'
   return (
-    <details className={`group rounded-md border bg-[var(--color-bg-surface)] ${selected ? 'border-[var(--color-accent)] ring-1 ring-[var(--color-accent)]/30' : 'border-[var(--color-border-muted)]'}`}>
-      <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 px-3 py-2 marker:content-none">
+    <div className={`rounded-md border bg-[var(--color-bg-surface)] ${selected ? 'border-[var(--color-accent)] ring-1 ring-[var(--color-accent)]/30' : 'border-[var(--color-border-muted)]'}`}>
+      <button
+        type="button"
+        aria-expanded={accountExpanded}
+        onClick={() => setAccountExpanded(current => !current)}
+        className="flex w-full cursor-pointer flex-wrap items-center gap-2 border-0 bg-transparent px-3 py-2 text-left"
+      >
         <Checkbox
           checked={selected}
           onChange={checked => onToggleSelected(index, checked)}
@@ -559,12 +566,13 @@ function EmailAccountCard({
           ariaLabel={`选择账号 ${account.email || index + 1}`}
           className="shrink-0"
         />
-        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)] transition-transform group-open:rotate-90" />
+        <ChevronRight className={`h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)] transition-transform ${accountExpanded ? 'rotate-90' : ''}`} />
         <Badge variant={account.enabled ? (account.used ? 'default' : 'success') : 'warning'}>{account.enabled ? (account.used ? '已使用' : '未使用') : '禁用'}</Badge>
         <span className="min-w-0 flex-1 truncate text-xs font-medium text-[var(--color-text-primary)]">{account.email || '未填写邮箱地址'}</span>
         {testStatus ? <Badge variant={testVariant}>{testStatus === 'ok' ? `检测可用 · ${account.testMethod || account.checkMethod}` : '检测失败'}</Badge> : null}
-        <span className="text-[11px] text-[var(--color-text-muted)]">展开编辑</span>
-      </summary>
+        <span className="text-[11px] text-[var(--color-text-muted)]">{accountExpanded ? '收起' : '展开编辑'}</span>
+      </button>
+      {accountExpanded ? (
       <div className="grid items-center gap-2 border-t border-[var(--color-border-muted)] p-2 md:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)_minmax(0,1fr)_72px]">
       <div className="md:col-span-4 flex flex-wrap items-center gap-2">
         <Badge variant={account.enabled ? (account.used ? 'default' : 'success') : 'warning'}>{account.enabled ? (account.used ? '已使用' : '未使用') : '禁用'}</Badge>
@@ -640,6 +648,7 @@ function EmailAccountCard({
         <Button type="button" size="sm" variant="ghost" onClick={() => updateAccount(index, { testStatus: '', testMessage: '', testMethod: '', testedAt: '' })}>清除检测状态</Button>
       </div>
       </div>
-    </details>
+      ) : null}
+    </div>
   )
 }

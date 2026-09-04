@@ -1,5 +1,6 @@
 import { Plus, Trash2 } from 'lucide-react'
-import { Badge, Button, FormItem, Input, Select, Textarea } from '../../../../../shared/components'
+import { Badge, Button, FormItem, Input, Textarea } from '../../../../../shared/components'
+import { RpaSelect as Select } from '../ui/RpaSelect'
 import { configArray, configToBool, configToText, isPlainObject, stringFromUnknown } from '../model/configValue'
 import { makeShortID } from '../model/ids'
 import type { WorkflowNodeConfig } from '../model/types'

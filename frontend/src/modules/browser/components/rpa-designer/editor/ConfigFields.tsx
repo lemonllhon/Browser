@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { FolderOpen, HelpCircle, X } from 'lucide-react'
-import { Button, FormItem, Input, Select, Textarea, toast } from '../../../../../shared/components'
+import { Button, FormItem, Input, Textarea, toast } from '../../../../../shared/components'
+import { RpaSelect as Select } from '../ui/RpaSelect'
 import { chooseRpaDesignerExportDirectory } from '../../../../../shared/backend/client'
 import { configToBool, configToText, parseJsonConfigValue } from '../model/configValue'
 import { errorToMessage } from '../model/errors'

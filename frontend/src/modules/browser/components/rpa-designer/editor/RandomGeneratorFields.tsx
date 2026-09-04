@@ -1,5 +1,7 @@
 import { Plus, Trash2 } from 'lucide-react'
-import { Button, FormItem, Input, Select } from '../../../../../shared/components'
+import { Button, FormItem, Input } from '../../../../../shared/components'
+import { RpaSelect as Select } from '../ui/RpaSelect'
+import { RpaDatePicker } from '../ui/RpaDateTimeControls'
 import { configArray, configToBool, configToText, isPlainObject } from '../model/configValue'
 import type { WorkflowNodeConfig } from '../model/types'
 import { displayOptions } from './display'
@@ -113,10 +115,10 @@ export function RandomGeneratorOutputRules({
     return (
       <div className="grid items-end gap-3 md:grid-cols-2">
         <FormItem label="开始日期" required hint="包含当天">
-          <Input type="date" value={configToText(row.dateStart || '2020-01-01')} onChange={event => onChange('dateStart', event.target.value)} />
+          <RpaDatePicker value={configToText(row.dateStart || '2020-01-01')} onChange={event => onChange('dateStart', event.target.value)} />
         </FormItem>
         <FormItem label="结束日期" required hint="包含当天">
-          <Input type="date" value={configToText(row.dateEnd || '2030-12-31')} onChange={event => onChange('dateEnd', event.target.value)} />
+          <RpaDatePicker value={configToText(row.dateEnd || '2030-12-31')} onChange={event => onChange('dateEnd', event.target.value)} />
         </FormItem>
         <FormItem label="日期顺序">
           <Select value={configToText(row.dateOrder || 'ymd')} onChange={event => onChange('dateOrder', event.target.value)} options={displayOptions(randomGeneratorDateOrderOptions)} />

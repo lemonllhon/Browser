@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { AlertTriangle, CheckCircle2, Clock, Copy, Download, GitBranch, Pencil, Play, Plus, RefreshCw, Repeat2, Trash2, UploadCloud } from 'lucide-react'
-import { Badge, Button, ConfirmModal, FormItem, Input, Modal, Select, Textarea, toast } from '../../../../../shared/components'
+import { Badge, Button, ConfirmModal, FormItem, Input, Modal, Textarea, toast } from '../../../../../shared/components'
+import { RpaSelect as Select } from '../ui/RpaSelect'
+import { RpaDatePicker, RpaTimePicker } from '../ui/RpaDateTimeControls'
 import {
   copyRpaDesignerPlan,
   deleteRpaDesignerPlan,
@@ -630,10 +632,10 @@ export function PlanSaveModal({
         {form.triggerType === 'date' ? (
           <div className="grid gap-3 md:grid-cols-2">
             <FormItem label="执行日期" required>
-              <Input type="date" value={form.date} onChange={event => patchForm({ date: event.target.value })} />
+              <RpaDatePicker value={form.date} onChange={event => patchForm({ date: event.target.value })} />
             </FormItem>
             <FormItem label="执行时间">
-              <Input type="time" value={form.time} onChange={event => patchForm({ time: event.target.value })} />
+              <RpaTimePicker value={form.time} onChange={event => patchForm({ time: event.target.value })} />
             </FormItem>
           </div>
         ) : null}
@@ -661,7 +663,7 @@ export function PlanSaveModal({
               </div>
             </FormItem>
             <FormItem label="执行时间">
-              <Input type="time" value={form.time} onChange={event => patchForm({ time: event.target.value })} />
+              <RpaTimePicker value={form.time} onChange={event => patchForm({ time: event.target.value })} />
             </FormItem>
           </div>
         ) : null}

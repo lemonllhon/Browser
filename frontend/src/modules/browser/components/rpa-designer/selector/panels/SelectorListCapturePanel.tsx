@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { MousePointer2, Pencil, Plus, RefreshCw, Save, Trash2 } from 'lucide-react'
-import { Badge, Button, FormItem, Input, Select } from '../../../../../../shared/components'
+import { Badge, Button, FormItem, Input } from '../../../../../../shared/components'
+import { RpaSelect as Select } from '../../ui/RpaSelect'
 import { numberFromUnknown, stringFromUnknown } from '../../model/configValue'
 import type { WorkflowNode } from '../../model/types'
 import {

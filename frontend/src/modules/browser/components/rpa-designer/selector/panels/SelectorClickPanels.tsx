@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { MousePointer2, Plus, Save, Table2, Trash2 } from 'lucide-react'
-import { Badge, Button, Input, Select } from '../../../../../../shared/components'
+import { Badge, Button, Input } from '../../../../../../shared/components'
+import { RpaSelect as Select } from '../../ui/RpaSelect'
 import type { ProtoRpaElementSelectorResult } from '../../../../../../shared/backend/client'
 import { clickModeOptions } from '../../editor/configFieldsModel'
 import {

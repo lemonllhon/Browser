@@ -1,5 +1,6 @@
 import { Trash2 } from 'lucide-react'
-import { Button, FormItem, Input, Modal, Select, Textarea } from '../../../../../shared/components'
+import { Button, FormItem, Input, Modal, Textarea } from '../../../../../shared/components'
+import { RpaSelect as Select } from '../ui/RpaSelect'
 import type {
   RpaBlockType,
   WorkflowEdge,

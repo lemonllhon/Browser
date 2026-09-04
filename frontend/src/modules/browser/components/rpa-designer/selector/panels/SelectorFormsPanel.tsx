@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { CheckCircle2, MousePointer2, Save, Table2 } from 'lucide-react'
-import { Badge, Button, FormItem, Input, Select, Textarea } from '../../../../../../shared/components'
+import { Badge, Button, FormItem, Input, Textarea } from '../../../../../../shared/components'
+import { RpaSelect as Select } from '../../ui/RpaSelect'
 import type { ProtoRpaElementSelectorResult } from '../../../../../../shared/backend/client'
 import {
   appendTemplateToken,

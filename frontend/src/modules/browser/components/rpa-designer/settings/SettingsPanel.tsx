@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { CheckCircle2, FolderOpen, Mail, RefreshCw, Save, Settings, X } from 'lucide-react'
-import { Button, FormItem, Input, Select, Textarea, toast } from '../../../../../shared/components'
+import { Button, FormItem, Input, Textarea, toast } from '../../../../../shared/components'
+import { RpaSelect as Select } from '../ui/RpaSelect'
 import {
   chooseRpaDesignerExportDirectory,
   getRpaDesignerSettings,
