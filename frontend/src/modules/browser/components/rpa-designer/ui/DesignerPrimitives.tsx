@@ -25,7 +25,7 @@ export function FlowLine({ label, value }: { label: string; value: string }) {
 export function MetricPanel({ label, value, hint, icon, active = false, onClick }: { label: string; value: string; hint: string; icon: ReactNode; active?: boolean; onClick?: () => void }) {
   const className = [
     'rounded-lg border px-4 py-3 text-left transition-colors',
-    active ? 'border-[var(--color-accent)] bg-[var(--color-accent)]/10 shadow-[0_0_0_2px_var(--color-accent-muted)]' : 'border-[var(--color-border-muted)] hover:border-[var(--color-border-strong)]',
+    active ? 'border-[var(--color-accent)] bg-[var(--color-accent-muted)] shadow-[0_0_0_2px_var(--color-accent-muted)]' : 'border-[var(--color-border-muted)] hover:border-[var(--color-border-strong)]',
     onClick ? 'cursor-pointer hover:bg-[var(--color-bg-muted)]' : '',
   ].join(' ')
   const content = (

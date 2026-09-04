@@ -33,8 +33,8 @@ export function RepairFailureView({ state, imagePolicy = 'ask', attachments, onS
       {preview ? (
         <>
           <div className="flex flex-wrap gap-2 text-xs"><Badge variant="warning">{CATEGORY_TEXT[preview.category] || preview.category}</Badge><span className="text-[var(--color-text-muted)]">范围只读 · {preview.scope.allowedNodeIds.length} 节点 · {preview.scope.allowedEdgeIds.length} 连线</span></div>
-          <div className="space-y-1 text-[11px] text-[var(--color-text-muted)]">
-            <div className="break-all font-mono">{preview.scope.scopeId}</div>
+          <div className="space-y-1 text-xs text-[var(--color-text-secondary)]">
+            <div className="break-all font-mono text-[11px] text-[var(--color-text-muted)]">{preview.scope.scopeId}</div>
 			<div>节点：{preview.scope.allowedNodeIds.join(', ') || '-'}</div>
 			<div>连线：{preview.scope.allowedEdgeIds.join(', ') || '-'}</div>
 			<div>操作：{preview.scope.operationKinds.join(', ') || '-'}</div>

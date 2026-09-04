@@ -100,7 +100,7 @@ function GroupPanel({
         <button
           onClick={onCreateRoot}
           title="新建根分组"
-          className="p-0.5 rounded text-[var(--color-text-muted)] hover:text-[var(--color-primary)] hover:bg-[var(--color-primary)]/10 transition-colors"
+          className="p-0.5 rounded text-[var(--color-text-muted)] hover:text-[var(--color-accent)] hover:bg-[var(--color-accent-muted)] transition-colors"
         >
           <Plus className="w-3.5 h-3.5" />
         </button>
@@ -111,30 +111,30 @@ function GroupPanel({
           onClick={() => onSelect('')}
           className={`w-full text-left px-4 py-2 text-sm flex items-center justify-between transition-colors ${
             selectedGroupId === ''
-              ? 'bg-[var(--color-primary)]/10 text-[var(--color-primary)] font-medium'
+              ? 'bg-[var(--color-accent-muted)] text-[var(--color-accent)] font-medium'
               : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]'
           }`}
         >
           <span className="flex items-center gap-1.5">
-            <Folder className="w-3.5 h-3.5 opacity-60" />
+            <Folder className="w-3.5 h-3.5 text-[var(--color-text-muted)]" />
             全部实例
           </span>
-          <span className="text-xs opacity-60">{totalCount}</span>
+          <span className="text-xs text-[var(--color-text-muted)]">{totalCount}</span>
         </button>
 
         <button
           onClick={() => onSelect('__ungrouped__')}
           className={`w-full text-left px-4 py-2 text-sm flex items-center justify-between transition-colors ${
             selectedGroupId === '__ungrouped__'
-              ? 'bg-[var(--color-primary)]/10 text-[var(--color-primary)] font-medium'
+              ? 'bg-[var(--color-accent-muted)] text-[var(--color-accent)] font-medium'
               : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]'
           }`}
         >
           <span className="flex items-center gap-1.5">
-            <FolderInput className="w-3.5 h-3.5 opacity-60" />
+            <FolderInput className="w-3.5 h-3.5 text-[var(--color-text-muted)]" />
             未分组
           </span>
-          <span className="text-xs opacity-60">{ungroupedCount}</span>
+          <span className="text-xs text-[var(--color-text-muted)]">{ungroupedCount}</span>
         </button>
 
         {flatGroups.length > 0 && (
@@ -145,25 +145,25 @@ function GroupPanel({
                 key={group.groupId}
                 className={`group flex items-center gap-2 px-4 py-2 text-sm cursor-pointer transition-colors ${
                   selectedGroupId === group.groupId
-                    ? 'bg-[var(--color-primary)]/10 text-[var(--color-primary)] font-medium'
+                    ? 'bg-[var(--color-accent-muted)] text-[var(--color-accent)] font-medium'
                     : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]'
                 }`}
                 style={{ paddingLeft: `${group.level * 16 + 16}px` }}
                 onClick={() => onSelect(group.groupId)}
               >
-                <Folder className="w-3.5 h-3.5 shrink-0 opacity-60" />
+                <Folder className="w-3.5 h-3.5 shrink-0 text-[var(--color-text-muted)]" />
                 <span className="flex-1 truncate">{group.groupName}</span>
-                <span className="text-xs opacity-60 shrink-0">{group.instanceCount}</span>
+                <span className="text-xs text-[var(--color-text-muted)] shrink-0">{group.instanceCount}</span>
                 <div className="hidden group-hover:flex items-center gap-0.5 shrink-0" onClick={event => event.stopPropagation()}>
                   <button
-                    className="p-0.5 rounded hover:bg-[var(--color-primary)]/10"
+                    className="p-0.5 rounded hover:bg-[var(--color-accent-muted)]"
                     title="新建子分组"
                     onClick={() => onCreateChild(group)}
                   >
                     <FolderPlus className="w-3.5 h-3.5" />
                   </button>
                   <button
-                    className="p-0.5 rounded hover:bg-[var(--color-primary)]/10"
+                    className="p-0.5 rounded hover:bg-[var(--color-accent-muted)]"
                     title="编辑分组"
                     onClick={() => onEdit(group)}
                   >
@@ -524,7 +524,7 @@ export function GroupManagementPage({ embedded = false }: { embedded?: boolean }
           </div>
           {selectedIds.size > 0 && (
             <div className="flex min-w-0 flex-1 items-center justify-end gap-2 text-sm">
-              <span className="text-[var(--color-primary)] font-medium shrink-0">已选 {selectedIds.size} 个</span>
+              <span className="text-[var(--color-accent)] font-medium shrink-0">已选 {selectedIds.size} 个</span>
               <Select
                 value={targetGroupId}
                 onChange={event => setTargetGroupId(event.target.value)}
@@ -573,7 +573,7 @@ export function GroupManagementPage({ embedded = false }: { embedded?: boolean }
                 ) : displayProfiles.map(profile => (
                   <tr
                     key={profile.profileId}
-                    className={`transition-colors cursor-pointer ${selectedIds.has(profile.profileId) ? 'bg-[var(--color-primary)]/5' : 'hover:bg-[var(--color-bg-muted)]/50'}`}
+                    className={`transition-colors cursor-pointer ${selectedIds.has(profile.profileId) ? 'bg-[var(--color-accent-muted)]' : 'hover:bg-[var(--color-bg-muted)]/50'}`}
                     onClick={() => toggleOne(profile.profileId)}
                   >
                     <td className="px-4 py-3" onClick={event => event.stopPropagation()}>

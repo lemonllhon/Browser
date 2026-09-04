@@ -1030,7 +1030,7 @@ export function RpaManagementPage() {
                   ].join(' ')}
                 >
                   <span className="block text-sm font-medium">顺序运行</span>
-                  <span className="mt-1 block text-xs opacity-80">一个实例完成后再执行下一个</span>
+                  <span className="mt-1 block text-xs text-[var(--color-text-secondary)]">一个实例完成后再执行下一个</span>
                 </button>
                 <button
                   type="button"
@@ -1043,7 +1043,7 @@ export function RpaManagementPage() {
                   ].join(' ')}
                 >
                   <span className="block text-sm font-medium">并发运行</span>
-                  <span className="mt-1 block text-xs opacity-80">多个实例同时运行同一个工作流</span>
+                  <span className="mt-1 block text-xs text-[var(--color-text-secondary)]">多个实例同时运行同一个工作流</span>
                 </button>
               </div>
             </FormItem>

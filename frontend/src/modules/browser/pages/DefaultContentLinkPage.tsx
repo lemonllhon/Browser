@@ -293,14 +293,14 @@ export function DefaultContentLinkPage() {
               key={rule.ruleId}
               type="button"
               onClick={() => setSelectedRuleId(rule.ruleId)}
-              className={`w-full px-4 py-3 text-left flex items-start gap-3 transition-colors ${selectedRule?.ruleId === rule.ruleId ? 'bg-[var(--color-primary)]/10 text-[var(--color-primary)]' : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]'}`}
+              className={`w-full px-4 py-3 text-left flex items-start gap-3 transition-colors ${selectedRule?.ruleId === rule.ruleId ? 'bg-[var(--color-accent-muted)] text-[var(--color-accent)]' : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]'}`}
             >
               {rule.scope === 'tag' ? <Tag className="w-4 h-4 mt-0.5 shrink-0" /> : <FolderTree className="w-4 h-4 mt-0.5 shrink-0" />}
               <span className="min-w-0 flex-1">
                 <span className="block text-sm font-medium truncate">{rule.targetName || '未命名'}</span>
-                <span className="block text-xs opacity-70 mt-0.5">{rule.startUrls.length} 打开页 / {rule.bookmarks.length} 书签</span>
+                <span className="block text-xs text-[var(--color-text-muted)] mt-0.5">{rule.startUrls.length} 打开页 / {rule.bookmarks.length} 书签</span>
               </span>
-              {!rule.enabled && <span className="text-xs opacity-60">停用</span>}
+              {!rule.enabled && <span className="text-xs text-[var(--color-text-muted)]">停用</span>}
             </button>
           ))}
         </div>

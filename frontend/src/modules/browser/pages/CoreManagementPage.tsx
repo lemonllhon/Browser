@@ -304,7 +304,7 @@ function CoreThemedChoice({
               }}
               className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-sm transition-colors ${
                 option.value === value
-                  ? 'bg-[var(--color-accent)]/10 text-[var(--color-accent)]'
+                  ? 'bg-[var(--color-accent-muted)] text-[var(--color-accent)]'
                   : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)] hover:text-[var(--color-text-primary)]'
               }`}
             >
@@ -1291,7 +1291,7 @@ export function CoreManagementPage() {
                     onClick={() => handleSelectOfficialAsset(asset.url)}
                     className={`flex items-start gap-3 rounded-lg border p-3 cursor-pointer transition-colors ${
                       downloadForm.selectedAssetUrl === asset.url
-                        ? 'border-[var(--color-accent)] bg-[var(--color-accent)]/5'
+                        ? 'border-[var(--color-accent)] bg-[var(--color-accent-muted)]'
                         : 'border-[var(--color-border-default)] hover:border-[var(--color-border-strong)]'
                     }`}
                   >

@@ -78,7 +78,7 @@ export function BrowserListHeaderPanel({
           <Button variant="secondary" size="sm" className="shrink-0 whitespace-nowrap" onClick={onOpenWindowSync}><MonitorUp className="w-4 h-4" />窗口同步</Button>
           <Button variant="secondary" size="sm" className="shrink-0 whitespace-nowrap" onClick={onOpenSettings}><Sliders className="w-4 h-4" />基础配置</Button>
           <Button variant="secondary" size="sm" className="shrink-0 whitespace-nowrap" loading={profileTransferOpening} onClick={onOpenProfileTransfer}><Share2 className="w-4 h-4" />接收流转分享</Button>
-          <Button variant="secondary" size="sm" onClick={onOpenExpand} className="shrink-0 whitespace-nowrap text-[var(--color-primary)] border-[var(--color-primary)] hover:bg-[var(--color-primary)]/10">
+          <Button variant="secondary" size="sm" onClick={onOpenExpand} className="shrink-0 whitespace-nowrap text-[var(--color-accent)] border-[var(--color-accent)] hover:bg-[var(--color-accent-muted)]">
             <Plus className="w-4 h-4" />扩容情况
           </Button>
           <div className="flex shrink-0 items-center bg-[var(--color-bg-secondary)] rounded-md border border-[var(--color-border-default)] p-0.5">

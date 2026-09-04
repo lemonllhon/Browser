@@ -120,7 +120,7 @@ export function GroupTreeNav({ groups, selectedGroupId, onSelectGroup, onRefresh
       <div key={node.groupId}>
         <div
           className={`flex items-center gap-2 px-3 py-1.5 cursor-pointer rounded transition-colors hover:bg-[var(--color-bg-hover)] ${
-            isSelected ? 'bg-[var(--color-primary)]/10 text-[var(--color-primary)] font-medium' : 'text-[var(--color-text-secondary)]'
+            isSelected ? 'bg-[var(--color-accent-muted)] text-[var(--color-accent)] font-medium' : 'text-[var(--color-text-secondary)]'
           }`}
           style={{ paddingLeft: `${node.level * 16 + 12}px` }}
           onClick={() => onSelectGroup(node.groupId)}
@@ -128,7 +128,7 @@ export function GroupTreeNav({ groups, selectedGroupId, onSelectGroup, onRefresh
         >
           {hasChildren ? (
             <button
-              className="p-0 rounded shrink-0 text-[var(--color-text-muted)] hover:bg-[var(--color-primary)]/10 hover:text-[var(--color-primary)]"
+              className="p-0 rounded shrink-0 text-[var(--color-text-muted)] hover:bg-[var(--color-accent-muted)] hover:text-[var(--color-accent)]"
               onClick={(e) => { e.stopPropagation(); toggleExpand(node.groupId) }}
             >
               {isExpanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
@@ -152,7 +152,7 @@ export function GroupTreeNav({ groups, selectedGroupId, onSelectGroup, onRefresh
       <div className="p-2 border-b border-[var(--color-border)] flex items-center justify-between">
         <span className="text-sm font-medium text-[var(--color-text-primary)]">分组</span>
         <button
-          className="p-1 rounded text-[var(--color-text-muted)] hover:bg-[var(--color-primary)]/10 hover:text-[var(--color-primary)]"
+          className="p-1 rounded text-[var(--color-text-muted)] hover:bg-[var(--color-accent-muted)] hover:text-[var(--color-accent)]"
           onClick={() => { setCreateParentId(''); setShowCreateModal(true) }}
           title="新建分组"
         >
@@ -164,7 +164,7 @@ export function GroupTreeNav({ groups, selectedGroupId, onSelectGroup, onRefresh
         {/* 全部 */}
         <div
           className={`flex items-center gap-2 px-3 py-1.5 cursor-pointer rounded mx-1 transition-colors hover:bg-[var(--color-bg-hover)] ${
-            selectedGroupId === null ? 'bg-[var(--color-primary)]/10 text-[var(--color-primary)] font-medium' : 'text-[var(--color-text-secondary)]'
+            selectedGroupId === null ? 'bg-[var(--color-accent-muted)] text-[var(--color-accent)] font-medium' : 'text-[var(--color-text-secondary)]'
           }`}
           onClick={() => onSelectGroup(null)}
         >
@@ -175,7 +175,7 @@ export function GroupTreeNav({ groups, selectedGroupId, onSelectGroup, onRefresh
         {/* 未分组 */}
         <div
           className={`flex items-center gap-2 px-3 py-1.5 cursor-pointer rounded mx-1 transition-colors hover:bg-[var(--color-bg-hover)] ${
-            selectedGroupId === '__ungrouped__' ? 'bg-[var(--color-primary)]/10 text-[var(--color-primary)] font-medium' : 'text-[var(--color-text-secondary)]'
+            selectedGroupId === '__ungrouped__' ? 'bg-[var(--color-accent-muted)] text-[var(--color-accent)] font-medium' : 'text-[var(--color-text-secondary)]'
           }`}
           onClick={() => onSelectGroup('__ungrouped__')}
         >

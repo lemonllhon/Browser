@@ -81,7 +81,7 @@ export function Sidebar() {
                   e.currentTarget.parentElement?.classList.add('fallback-logo');
                 }}
               />
-              <span className="text-xs font-bold text-[var(--color-text-inverse)] hidden fallback-content">
+              <span className="hidden fallback-content flex h-full w-full items-center justify-center rounded-md bg-[var(--color-accent)] text-xs font-bold text-[var(--color-accent-foreground)]">
                 {projectConfig.shortName.charAt(0)}
               </span>
             </div>
@@ -101,7 +101,7 @@ export function Sidebar() {
                 e.currentTarget.parentElement?.classList.add('fallback-logo');
               }}
             />
-            <span className="text-xs font-bold text-[var(--color-text-inverse)] hidden fallback-content">
+            <span className="hidden fallback-content flex h-full w-full items-center justify-center rounded-md bg-[var(--color-accent)] text-xs font-bold text-[var(--color-accent-foreground)]">
               {projectConfig.shortName.charAt(0)}
             </span>
           </div>
@@ -113,7 +113,7 @@ export function Sidebar() {
         {navigationConfig.map((section) => (
           <div key={section.title}>
             {!sidebarCollapsed && (
-              <h3 className="px-3 mb-2 text-[10px] font-semibold text-[var(--color-text-muted)] uppercase tracking-widest">
+              <h3 className="px-3 mb-2 text-xs font-semibold text-[var(--color-text-secondary)] uppercase tracking-widest">
                 {section.title}
               </h3>
             )}

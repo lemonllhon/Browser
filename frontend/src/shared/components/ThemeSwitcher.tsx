@@ -6,14 +6,14 @@ interface ThemeSwitcherProps {
   className?: string
 }
 
-const themePreview: Record<ThemeType, { bg: string; sidebar: string; accent: string }> = {
-  dark: { bg: '#0c0c0e', sidebar: '#18181b', accent: '#8a99dd' },
-  light: { bg: '#f8fafc', sidebar: '#ffffff', accent: '#1e293b' },
-  cream: { bg: '#faf7f2', sidebar: '#fffdf8', accent: '#7a6349' },
-  mint: { bg: '#f1f7ed', sidebar: '#fbfff8', accent: '#356e3b' },
-  ocean: { bg: '#eef7ff', sidebar: '#f8fcff', accent: '#0c6098' },
-  cinnabar: { bg: '#fff3ef', sidebar: '#fffaf7', accent: '#b83a2f' },
-  inkpurple: { bg: '#141019', sidebar: '#1f1828', accent: '#a78bfa' },
+const themePreview: Record<ThemeType, { bg: string; sidebar: string; accent: string; detail: string }> = {
+  dark: { bg: '#0c0c0e', sidebar: '#18181b', accent: '#8a99dd', detail: '#8c8c97' },
+  light: { bg: '#f8fafc', sidebar: '#ffffff', accent: '#1e293b', detail: '#64748b' },
+  cream: { bg: '#faf7f2', sidebar: '#fffdf8', accent: '#7a6349', detail: '#6f624f' },
+  mint: { bg: '#f1f7ed', sidebar: '#fbfff8', accent: '#356e3b', detail: '#556c54' },
+  ocean: { bg: '#eef7ff', sidebar: '#f8fcff', accent: '#0c6098', detail: '#456b85' },
+  cinnabar: { bg: '#fff3ef', sidebar: '#fffaf7', accent: '#b83a2f', detail: '#855e54' },
+  inkpurple: { bg: '#141019', sidebar: '#1f1828', accent: '#a78bfa', detail: '#9484a3' },
 }
 
 export function ThemeSwitcher({ className }: ThemeSwitcherProps) {
@@ -53,13 +53,13 @@ export function ThemeSwitcher({ className }: ThemeSwitcherProps) {
                     style={{ backgroundColor: preview.accent }}
                   />
                   <div className="mt-2 mx-1 space-y-1">
-                    <div className="h-0.5 rounded-full bg-black/10" />
-                    <div className="h-0.5 rounded-full bg-black/10" />
+                    <div className="h-0.5 rounded-full" style={{ backgroundColor: preview.detail }} />
+                    <div className="h-0.5 rounded-full" style={{ backgroundColor: preview.detail }} />
                   </div>
                 </div>
                 {/* 内容区 */}
                 <div className="p-1">
-                  <div className="h-1 w-1/2 rounded-full bg-black/10 mb-1" />
+                  <div className="h-1 w-1/2 rounded-full mb-1" style={{ backgroundColor: preview.detail }} />
                   <div className="grid grid-cols-2 gap-0.5">
                     <div className="h-2 rounded-sm" style={{ backgroundColor: preview.sidebar }} />
                     <div className="h-2 rounded-sm" style={{ backgroundColor: preview.sidebar }} />

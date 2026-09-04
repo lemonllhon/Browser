@@ -81,7 +81,7 @@ function NotificationDropdown({
               onClick={() => onNotificationClick(notification)}
               className={clsx(
                 'px-4 py-3 border-b border-[var(--color-border-muted)] last:border-0 cursor-pointer transition-colors hover:bg-[var(--color-bg-muted)]',
-                !notification.read && 'bg-[var(--color-accent)]/5'
+                !notification.read && 'bg-[var(--color-accent-muted)]'
               )}
             >
               <div className="flex gap-3">
@@ -104,11 +104,11 @@ function NotificationDropdown({
                     {notification.message}
                   </p>
                   {(notification.action?.route || notification.action?.event) && (
-                    <p className="text-[10px] text-[var(--color-accent)] mt-1">
+                    <p className="text-xs text-[var(--color-accent)] mt-1">
                       点击查看
                     </p>
                   )}
-                  <p className="text-[10px] text-[var(--color-text-muted)] mt-1">
+                  <p className="text-xs text-[var(--color-text-muted)] mt-1">
                     {notification.time}
                   </p>
                 </div>

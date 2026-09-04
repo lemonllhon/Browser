@@ -1181,7 +1181,7 @@ export function ExtensionManagementPage() {
                         }}
                         className={`grid cursor-pointer grid-cols-[48px_minmax(0,1fr)_auto] gap-3 border-l-2 px-3 py-3 transition-colors ${
                           selected
-                            ? 'border-l-[var(--color-accent)] bg-[var(--color-accent)]/10'
+                            ? 'border-l-[var(--color-accent)] bg-[var(--color-accent-muted)]'
                             : 'border-l-transparent hover:bg-[var(--color-bg-muted)]'
                         }`}
                       >
@@ -1567,7 +1567,7 @@ export function ExtensionManagementPage() {
                               title={`${label} (${profile.profileId})`}
                               className={`grid h-11 min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-2 rounded-md border px-2 text-xs transition-colors ${
                                 checked
-                                  ? 'border-[var(--color-accent)] bg-[var(--color-accent)]/10 text-[var(--color-text-primary)]'
+                                  ? 'border-[var(--color-accent)] bg-[var(--color-accent-muted)] text-[var(--color-text-primary)]'
                                   : 'border-[var(--color-border-default)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)]'
                               }`}
                             >

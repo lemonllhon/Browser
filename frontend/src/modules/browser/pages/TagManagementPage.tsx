@@ -43,7 +43,7 @@ function TagPanel({ tags, selected, profilesByTag, totalCount, onSelect, onCreat
         <button
           onClick={onCreate}
           title="新建标签"
-          className="p-0.5 rounded text-[var(--color-text-muted)] hover:text-[var(--color-primary)] hover:bg-[var(--color-primary)]/10 transition-colors"
+          className="p-0.5 rounded text-[var(--color-text-muted)] hover:text-[var(--color-accent)] hover:bg-[var(--color-accent-muted)] transition-colors"
         >
           <Plus className="w-3.5 h-3.5" />
         </button>
@@ -52,12 +52,12 @@ function TagPanel({ tags, selected, profilesByTag, totalCount, onSelect, onCreat
         <button
           onClick={() => onSelect(null)}
           className={`w-full text-left px-4 py-2 text-sm flex items-center justify-between transition-colors ${selected === null
-              ? 'bg-[var(--color-primary)]/10 text-[var(--color-primary)] font-medium'
+              ? 'bg-[var(--color-accent-muted)] text-[var(--color-accent)] font-medium'
               : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]'
             }`}
         >
           <span>全部实例</span>
-          <span className="text-xs opacity-60">{totalCount}</span>
+          <span className="text-xs text-[var(--color-text-muted)]">{totalCount}</span>
         </button>
         {tags.map(tag => (
           <div
@@ -65,7 +65,7 @@ function TagPanel({ tags, selected, profilesByTag, totalCount, onSelect, onCreat
             onContextMenu={e => { e.preventDefault(); startEdit(tag) }}
             onClick={() => onSelect(tag)}
             className={`w-full text-left px-4 py-2 text-sm flex items-center justify-between gap-2 transition-colors cursor-pointer group ${selected === tag
-                ? 'bg-[var(--color-primary)]/10 text-[var(--color-primary)] font-medium'
+                ? 'bg-[var(--color-accent-muted)] text-[var(--color-accent)] font-medium'
                 : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]'
               }`}
             title="右键可以重命名"
@@ -81,17 +81,17 @@ function TagPanel({ tags, selected, profilesByTag, totalCount, onSelect, onCreat
                   if (e.key === 'Escape') setEditingTag(null)
                 }}
                 onClick={e => e.stopPropagation()}
-                className="flex-1 min-w-0 px-1.5 py-0.5 text-xs rounded border border-[var(--color-primary)] bg-[var(--color-bg-input)] text-[var(--color-text-primary)] focus:outline-none"
+                className="flex-1 min-w-0 px-1.5 py-0.5 text-xs rounded border border-[var(--color-accent)] bg-[var(--color-bg-input)] text-[var(--color-text-primary)] focus:outline-none"
               />
             ) : (
               <span className="flex items-center gap-1.5 truncate">
-                <Tag className="w-3.5 h-3.5 shrink-0 opacity-60" />
+                <Tag className="w-3.5 h-3.5 shrink-0 text-[var(--color-text-muted)]" />
                 <span className="truncate">{tag}</span>
               </span>
             )}
 
             {editingTag !== tag && (
-              <span className="text-xs opacity-60 shrink-0">{profilesByTag[tag] ?? 0}</span>
+              <span className="text-xs text-[var(--color-text-muted)] shrink-0">{profilesByTag[tag] ?? 0}</span>
             )}
           </div>
         ))}
@@ -184,7 +184,7 @@ function ActionBar({ selectedCount, allTags, onAddTags, onRemoveTags, onClear }:
 
   return (
     <div className="flex min-w-0 flex-1 items-center justify-end gap-2 text-sm">
-      <span className="text-[var(--color-primary)] font-medium shrink-0">已选 {selectedCount} 个</span>
+      <span className="text-[var(--color-accent)] font-medium shrink-0">已选 {selectedCount} 个</span>
       <div className="flex min-w-0 items-center justify-end gap-1.5 flex-wrap">
         {/* 添加标签 */}
         <div className="flex items-center gap-1">
@@ -193,7 +193,7 @@ function ActionBar({ selectedCount, allTags, onAddTags, onRemoveTags, onClear }:
             onChange={e => setAddInput(e.target.value)}
             onKeyDown={e => e.key === 'Enter' && handleAdd()}
             placeholder="输入标签，逗号分隔"
-            className="px-2 py-1 text-xs rounded border border-[var(--color-border)] bg-[var(--color-bg-input)] text-[var(--color-text-primary)] placeholder-[var(--color-text-muted)] focus:outline-none focus:border-[var(--color-primary)] w-36"
+            className="px-2 py-1 text-xs rounded border border-[var(--color-border)] bg-[var(--color-bg-input)] text-[var(--color-text-primary)] placeholder-[var(--color-text-muted)] focus:outline-none focus:border-[var(--color-accent)] w-36"
           />
           <Button size="sm" onClick={handleAdd} disabled={!addInput.trim()}>
             <Plus className="w-3.5 h-3.5" />添加标签
@@ -421,7 +421,7 @@ export function TagManagementPage({ embedded = false }: { embedded?: boolean }) 
               <h1 className="text-xl font-semibold text-[var(--color-text-primary)]">标签管理</h1>
               <p className="text-sm text-[var(--color-text-muted)] mt-0.5">
                 {selectedTag ? (
-                  <>标签 <span className="text-[var(--color-primary)]">「{selectedTag}」</span> 下{profileSearch.trim() ? `筛选出 ${displayProfiles.length} / ${tagProfiles.length}` : `共 ${tagProfiles.length}`} 个实例</>
+                  <>标签 <span className="text-[var(--color-accent)]">「{selectedTag}」</span> 下{profileSearch.trim() ? `筛选出 ${displayProfiles.length} / ${tagProfiles.length}` : `共 ${tagProfiles.length}`} 个实例</>
                 ) : (
                   <>全部实例，{profileSearch.trim() ? `筛选出 ${displayProfiles.length} / ${tagProfiles.length}` : `共 ${tagProfiles.length}`} 个</>
                 )}
@@ -430,7 +430,7 @@ export function TagManagementPage({ embedded = false }: { embedded?: boolean }) 
           ) : (
             <p className="text-sm text-[var(--color-text-muted)]">
               {selectedTag ? (
-                <>标签 <span className="text-[var(--color-primary)]">「{selectedTag}」</span> 下{profileSearch.trim() ? `筛选出 ${displayProfiles.length} / ${tagProfiles.length}` : `共 ${tagProfiles.length}`} 个实例</>
+                <>标签 <span className="text-[var(--color-accent)]">「{selectedTag}」</span> 下{profileSearch.trim() ? `筛选出 ${displayProfiles.length} / ${tagProfiles.length}` : `共 ${tagProfiles.length}`} 个实例</>
               ) : (
                 <>全部实例，{profileSearch.trim() ? `筛选出 ${displayProfiles.length} / ${tagProfiles.length}` : `共 ${tagProfiles.length}`} 个</>
               )}
@@ -508,7 +508,7 @@ export function TagManagementPage({ embedded = false }: { embedded?: boolean }) 
                 ) : displayProfiles.map(p => (
                   <tr
                     key={p.profileId}
-                    className={`transition-colors cursor-pointer ${selectedIds.has(p.profileId) ? 'bg-[var(--color-primary)]/5' : 'hover:bg-[var(--color-bg-muted)]/50'}`}
+                    className={`transition-colors cursor-pointer ${selectedIds.has(p.profileId) ? 'bg-[var(--color-accent-muted)]' : 'hover:bg-[var(--color-bg-muted)]/50'}`}
                     onClick={() => toggleOne(p.profileId)}
                   >
                     <td className="px-4 py-3" onClick={e => e.stopPropagation()}>

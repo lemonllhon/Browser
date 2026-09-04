@@ -153,7 +153,7 @@ export function KeywordInlineRow({ keywords, onOpen }: { keywords: string[]; onO
             setExpanded(!expanded)
           }}
           onDoubleClick={event => event.stopPropagation()}
-          className="shrink-0 flex items-center gap-1 text-xs font-medium text-[var(--color-accent)] hover:text-indigo-400 mt-1 focus:outline-none"
+          className="shrink-0 flex items-center gap-1 text-xs font-medium text-[var(--color-accent)] hover:text-[var(--color-accent-hover)] mt-1 focus:outline-none"
         >
           {expanded ? (
             <>收回 <ChevronUp className="w-3.5 h-3.5" /></>

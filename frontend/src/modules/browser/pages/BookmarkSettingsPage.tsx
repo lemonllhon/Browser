@@ -63,7 +63,7 @@ function EditableURLList<T extends ManagedItem>({
             onDragEnd={() => setDragIndex(null)}
             className={`flex items-center gap-2 p-2 rounded-lg border transition-colors ${
               dragIndex === index
-                ? 'border-[var(--color-primary)] bg-[var(--color-bg-hover)]'
+                ? 'border-[var(--color-accent)] bg-[var(--color-bg-hover)]'
                 : 'border-[var(--color-border)] hover:border-[var(--color-border-hover)]'
             }`}
           >
@@ -101,7 +101,7 @@ function EditableURLList<T extends ManagedItem>({
       <button
         type="button"
         onClick={() => onChange([...items, { name: '', url: '' } as T])}
-        className="mt-3 w-full flex items-center justify-center gap-2 py-2 rounded-lg border border-dashed border-[var(--color-border)] text-sm text-[var(--color-text-muted)] hover:border-[var(--color-primary)] hover:text-[var(--color-primary)] transition-colors"
+        className="mt-3 w-full flex items-center justify-center gap-2 py-2 rounded-lg border border-dashed border-[var(--color-border)] text-sm text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] transition-colors"
       >
         <Plus className="w-4 h-4" />
         {addLabel}

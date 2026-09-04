@@ -243,7 +243,9 @@ input[type='radio'] {
 }
 
 .fallback-logo .fallback-content {
-  display: block;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 @keyframes traceLogoSpin {

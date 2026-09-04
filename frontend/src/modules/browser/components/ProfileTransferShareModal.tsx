@@ -333,7 +333,7 @@ export function ProfileTransferShareModal({
           <SegmentButton active={tab === 'receive'} label="接收恢复" onClick={() => setTab('receive')} />
         </div>
 
-        {canShare && tab === 'share' && <div className="rounded-md border border-sky-300/50 bg-sky-50 px-3 py-2 text-xs leading-5 text-sky-800">
+        {canShare && tab === 'share' && <div className="rounded-md border border-[var(--color-info)]/35 bg-[var(--color-info-muted)] px-3 py-2 text-xs leading-5 text-[var(--color-info)]">
           流转分享会上传未加密的实例备份包，并由 24 小时一次性授权码保护。请只发给可信接收方。
         </div>}
 

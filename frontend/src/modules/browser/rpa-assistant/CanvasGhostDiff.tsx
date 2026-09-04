@@ -73,7 +73,7 @@ export function CanvasGhostDiff({
             className={[
               'absolute flex h-[108px] w-[218px] flex-col justify-between rounded-lg border-2 border-dashed px-3 py-2.5 shadow-sm',
               change.kind === 'removed'
-                ? 'border-[var(--color-error)] bg-[var(--color-error-muted)]/70 text-[var(--color-error)] opacity-70'
+                ? 'border-[var(--color-error)] bg-[var(--color-error-muted)]/70 text-[var(--color-error)]'
                 : change.kind === 'updated' || change.kind === 'moved'
                   ? 'border-[var(--color-warning)] bg-[var(--color-warning)]/10 text-[var(--color-text-primary)]'
                   : 'border-[var(--color-success)] bg-[var(--color-success)]/10 text-[var(--color-text-primary)]',
@@ -85,7 +85,7 @@ export function CanvasGhostDiff({
 			{active ? <span className="text-[11px] font-semibold text-[var(--color-accent)]">{activity}</span> : null}
             <span className="text-xs font-semibold uppercase">{change.kind}</span>
             <span className="truncate text-sm font-semibold">{projection.label || projection.type}</span>
-            <span className="truncate font-mono text-[11px] opacity-75">{projection.id}</span>
+            <span className="truncate font-mono text-[11px] text-[var(--color-text-secondary)]">{projection.id}</span>
           </div>
         )
       })}

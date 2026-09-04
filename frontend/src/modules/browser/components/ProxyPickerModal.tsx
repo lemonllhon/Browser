@@ -239,13 +239,13 @@ export function ProxyPickerModal({ open, currentProxyId, onSelect, onClose }: Pr
                   value={search}
                   onChange={e => setSearch(e.target.value)}
                   placeholder="搜索代理名称或配置..."
-                  className="w-full pl-8 pr-3 py-1.5 text-sm bg-[var(--color-bg-input)] border border-[var(--color-border)] rounded-lg text-[var(--color-text-primary)] placeholder-[var(--color-text-muted)] focus:outline-none focus:border-[var(--color-primary)]"
+                  className="w-full pl-8 pr-3 py-1.5 text-sm bg-[var(--color-bg-input)] border border-[var(--color-border)] rounded-lg text-[var(--color-text-primary)] placeholder-[var(--color-text-muted)] focus:outline-none focus:border-[var(--color-accent)]"
                 />
               </div>
               <button
                 onClick={testAll}
                 disabled={testingIds.size > 0 || displayProxies.length === 0}
-                className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-lg border border-[var(--color-border)] text-[var(--color-text-secondary)] hover:text-[var(--color-primary)] hover:border-[var(--color-primary)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-lg border border-[var(--color-border)] text-[var(--color-text-secondary)] hover:text-[var(--color-accent)] hover:border-[var(--color-accent)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
               >
                 <Wifi className="w-3.5 h-3.5" />
                 检测全部
@@ -292,12 +292,12 @@ function GroupItem({ label, active, count, onClick }: { label: string; active: b
       onClick={onClick}
       className={`w-full text-left px-3 py-2 text-sm flex items-center justify-between gap-2 transition-colors ${
         active
-          ? 'bg-[var(--color-primary)]/10 text-[var(--color-primary)] font-medium'
+          ? 'bg-[var(--color-accent-muted)] text-[var(--color-accent)] font-medium'
           : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]'
       }`}
     >
       <span className="truncate">{label}</span>
-      <span className="text-xs opacity-60 shrink-0">{count}</span>
+      <span className="text-xs text-[var(--color-text-muted)] shrink-0">{count}</span>
     </button>
   )
 }
@@ -325,13 +325,13 @@ function ProxyRow({ proxy, selected, testing, selectable, speedResult, onSelect,
     <div
       onClick={selectable ? onSelect : undefined}
       className={`w-full px-4 py-2.5 flex items-center gap-3 transition-colors border-b border-[var(--color-border)]/40 last:border-0 overflow-hidden ${selectable ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'} ${
-        selected ? 'bg-[var(--color-primary)]/10' : 'hover:bg-[var(--color-bg-hover)]'
+        selected ? 'bg-[var(--color-accent-muted)]' : 'hover:bg-[var(--color-bg-hover)]'
       }`}
     >
       <div className="flex-1 min-w-0 overflow-hidden">
         <div className="text-sm font-medium text-[var(--color-text-primary)] truncate" title={formatProxyNodeTooltip(proxy)}>
           {formatProxyNodeLabel(proxy)}
-          {proxy.groupName && <span className="ml-2 text-xs text-[var(--color-primary)]/70 font-normal">[{proxy.groupName}]</span>}
+          {proxy.groupName && <span className="ml-2 text-xs text-[var(--color-text-secondary)] font-normal">[{proxy.groupName}]</span>}
         </div>
         <div className="text-xs text-[var(--color-text-muted)] truncate mt-0.5 w-0 min-w-full">
           {proxy.proxyConfig}
@@ -343,11 +343,11 @@ function ProxyRow({ proxy, selected, testing, selectable, speedResult, onSelect,
         onClick={onTest}
         disabled={testing}
         title="测延迟并检查健康"
-        className="shrink-0 p-1 rounded text-[var(--color-text-muted)] hover:text-[var(--color-primary)] hover:bg-[var(--color-primary)]/10 disabled:opacity-40 transition-colors"
+        className="shrink-0 p-1 rounded text-[var(--color-text-muted)] hover:text-[var(--color-accent)] hover:bg-[var(--color-accent-muted)] disabled:opacity-40 transition-colors"
       >
         <Wifi className="w-3.5 h-3.5" />
       </button>
-      {selected && <Check className="w-4 h-4 text-[var(--color-primary)] shrink-0" />}
+      {selected && <Check className="w-4 h-4 text-[var(--color-accent)] shrink-0" />}
     </div>
   )
 }

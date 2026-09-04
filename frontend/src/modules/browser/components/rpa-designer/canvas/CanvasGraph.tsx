@@ -253,7 +253,7 @@ export function CanvasGraph({
                 className={[
                   'absolute flex min-h-[108px] w-[218px] cursor-grab select-none flex-col rounded-lg border bg-[var(--color-bg-surface)] px-3 py-2.5 text-left shadow-sm transition-[background-color,border-color,box-shadow] active:cursor-grabbing',
                   runStep ? runStepNodeClass(runStep.status) : '',
-                  selected ? 'border-[var(--color-accent)] bg-[var(--color-accent)]/5 ring-2 ring-[var(--color-accent)] ring-offset-2 ring-offset-[var(--color-bg-primary)] shadow-lg' : runStep ? '' : 'border-[var(--color-border-default)]',
+                  selected ? 'border-[var(--color-accent)] bg-[var(--color-accent-muted)] ring-2 ring-[var(--color-accent)] ring-offset-2 ring-offset-[var(--color-bg-primary)] shadow-lg' : runStep ? '' : 'border-[var(--color-border-default)]',
                   connectSourceId === node.id ? 'ring-2 ring-[var(--color-warning)]' : '',
                   breakpoint ? 'border-l-4 border-l-[var(--color-warning)]' : '',
                   disabled ? 'opacity-60' : '',

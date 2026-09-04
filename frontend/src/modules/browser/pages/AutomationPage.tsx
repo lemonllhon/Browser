@@ -201,7 +201,7 @@ export function AutomationPage() {
                 className={[
                   'px-4 py-2 text-sm font-medium transition-colors whitespace-nowrap',
                   activeTab === tab.key
-                    ? 'border-b-2 border-[var(--color-primary)] text-[var(--color-primary)]'
+                    ? 'border-b-2 border-[var(--color-accent)] text-[var(--color-accent)]'
                     : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)]',
                 ].join(' ')}
               >

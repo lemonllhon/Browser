@@ -63,9 +63,9 @@ const ICON_MAP = {
 }
 
 const CHANNEL_ICON_CLASS: Partial<Record<IconKey, string>> = {
-  'book-open': 'text-[#1e80ff]',
-  globe: 'text-[#0f766e]',
-  'message-square': 'text-[#16a34a]',
+  'book-open': 'text-[var(--color-accent)]',
+  globe: 'text-[var(--color-accent)]',
+  'message-square': 'text-[var(--color-accent)]',
   github: 'text-[var(--color-text-primary)]',
   mail: 'text-[var(--color-accent)]',
 }
