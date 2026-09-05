@@ -295,9 +295,18 @@ function DraftPreview({ assistant, applying, onTrialRun }: { assistant: Controll
         </ul>
       ) : null}
       {preview.risk.findings.length > 0 ? (
-        <ul className="mt-3 space-y-1 text-xs text-[var(--color-warning)]">
-          {preview.risk.findings.map(finding => <li key={finding.actionId}>{finding.risk}: {finding.effect} / {finding.targetSummary}</li>)}
-        </ul>
+        <div className="mt-3 border-l-2 border-[var(--color-warning)] pl-2">
+          <p className="text-xs font-semibold text-[var(--color-warning)]">风险摘要</p>
+          <ul className="mt-1 space-y-1 text-xs text-[var(--color-warning)]">
+            {preview.risk.findings.map(finding => <li key={finding.actionId}>{finding.risk}: {finding.effect} / {finding.targetSummary}</li>)}
+          </ul>
+        </div>
+      ) : null}
+      {preview.unresolvedRequirements.length > 0 ? (
+        <div className="mt-3 border-l-2 border-[var(--color-accent)] pl-2">
+          <p className="text-xs font-semibold text-[var(--color-text-primary)]">待用户配置</p>
+          <ul className="mt-1 space-y-1 text-xs text-[var(--color-text-secondary)]">{preview.unresolvedRequirements.map(requirement => <li key={requirement}>{requirement}</li>)}</ul>
+        </div>
       ) : null}
       {preview.blockingReasons.length > 0 ? (
         <ul className="mt-3 space-y-1 text-xs text-[var(--color-error)]">{preview.blockingReasons.map(reason => <li key={reason}>{reason}</li>)}</ul>

@@ -91,6 +91,58 @@ func TestValidatePatchHashes(t *testing.T) {
 	}
 }
 
+func TestSevenPowerfulNodesAllowAIOperationMatrix(t *testing.T) {
+	catalog, err := sharedrpa.LoadCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	configs := map[string]map[string]any{
+		"email":             {"mode": "generate", "provider": "outlook-pool"},
+		"cookie":            {"type": "get", "name": "session"},
+		"reset-browser-data": {"description": "reset before test"},
+		"javascript-code":   {"code": "automaNextBlock()"},
+		"create-element":    {"html": "<div>Ready</div>", "insertAt": "after"},
+		"blocks-group":      {"name": "AI group", "blocks": []any{}},
+		"block-package":     {"name": "AI package", "packageId": "package-1"},
+	}
+	for nodeType, config := range configs {
+		t.Run(nodeType, func(t *testing.T) {
+			base := graphDefinition(
+				[]sharedrpa.WorkflowNode{graphNode("trigger", "trigger", nil), graphNode("target", nodeType, config)},
+				[]sharedrpa.WorkflowEdge{graphEdge("edge", "trigger", "target", "normal")},
+			)
+			nodes := map[string]sharedrpa.WorkflowNode{"trigger": base.Nodes[0], "target": base.Nodes[1]}
+			edges := map[string]sharedrpa.WorkflowEdge{"edge": base.Edges[0]}
+			addFindings := validateOperationPrecondition(sharedrpa.AddNodeOperation{OperationBase: opBase("add", "addNode"), ClientRef: "new", NodeType: nodeType, Config: config}, base, nodes, edges, catalog, map[string]string{}, map[string]string{})
+			if hasFindingCode(reportFromFindings(addFindings), "ai_ineligible_node") {
+				t.Fatalf("addNode remained AI-ineligible: %+v", addFindings)
+			}
+			target := nodes["target"]
+			targetHash := mustNodeHash(t, target)
+			for _, operation := range []sharedrpa.PatchOperation{
+				sharedrpa.UpdateNodeOperation{OperationBase: opBase("update", "updateNode"), NodeID: "target", ExpectedNodeHash: targetHash, Set: map[string]any{"/label": "Updated"}},
+				sharedrpa.MoveNodeOperation{OperationBase: opBase("move", "moveNode"), NodeID: "target", ExpectedX: target.X, ExpectedY: target.Y, X: target.X + 1, Y: target.Y + 1},
+				sharedrpa.RemoveNodeOperation{OperationBase: opBase("remove", "removeNode"), NodeID: "target", ExpectedNodeHash: targetHash, IncidentEdgeIDs: []string{"edge"}},
+			} {
+				findings := validateOperationPrecondition(operation, base, nodes, edges, catalog, map[string]string{}, map[string]string{})
+				if hasFindingCode(reportFromFindings(findings), "ai_ineligible_node_operation") {
+					t.Fatalf("%s remained AI-ineligible: %+v", operation.OperationKind(), findings)
+				}
+			}
+			edgeHash, _ := sharedrpa.EdgeHash(base.Edges[0])
+			for _, operation := range []sharedrpa.PatchOperation{
+				sharedrpa.UpdateEdgeOperation{OperationBase: opBase("edge-update", "updateEdge"), EdgeID: "edge", ExpectedEdgeHash: edgeHash, Set: map[string]any{"label": "next"}},
+				sharedrpa.RemoveEdgeOperation{OperationBase: opBase("edge-remove", "removeEdge"), EdgeID: "edge", ExpectedEdgeHash: edgeHash},
+			} {
+				findings := validateOperationPrecondition(operation, base, nodes, edges, catalog, map[string]string{}, map[string]string{})
+				if hasFindingCode(reportFromFindings(findings), "ai_ineligible_edge_operation") {
+					t.Fatalf("%s remained AI-ineligible: %+v", operation.OperationKind(), findings)
+				}
+			}
+		})
+	}
+}
+
 func TestValidatePatchPreservesUntouchedManualNodes(t *testing.T) {
 	base := graphDefinition(
 		[]sharedrpa.WorkflowNode{graphNode("trigger", "trigger", nil), graphNode("cookie", "cookie", map[string]any{"type": "get"})},
@@ -106,25 +158,22 @@ func TestValidatePatchPreservesUntouchedManualNodes(t *testing.T) {
 	}
 	cookieHash, _ := sharedrpa.NodeHash(base.Nodes[1])
 	touched := validPatch(baseHash, []sharedrpa.PatchOperation{
-		sharedrpa.UpdateNodeOperation{OperationBase: opBase("touch", "updateNode"), NodeID: "cookie", ExpectedNodeHash: cookieHash, Set: map[string]any{"/config/type": "get"}, Unset: []string{}},
+		sharedrpa.UpdateNodeOperation{OperationBase: opBase("touch", "updateNode"), NodeID: "cookie", ExpectedNodeHash: cookieHash, Set: map[string]any{"/config/value": "literal-secret"}, Unset: []string{}},
 	})
 	blocked, err := ValidatePatch(ValidationContext{}, base, touched)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !hasFindingCode(blocked.Report, "ai_ineligible_node_operation") {
-		t.Fatalf("manual prohibited node modification accepted: %+v", blocked.Report.Findings)
+	if !hasFindingCode(blocked.Report, "config_path_not_writable") {
+		t.Fatalf("sensitive cookie modification accepted: %+v", blocked.Report.Findings)
 	}
 	edgeHash, _ := sharedrpa.EdgeHash(base.Edges[0])
 	edgeTouched := validPatch(baseHash, []sharedrpa.PatchOperation{
 		sharedrpa.UpdateEdgeOperation{OperationBase: opBase("edge", "updateEdge"), EdgeID: "start", ExpectedEdgeHash: edgeHash, Set: map[string]any{"label": "changed"}},
 	})
-	edgeBlocked, err := ValidatePatch(ValidationContext{}, base, edgeTouched)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !hasFindingCode(edgeBlocked.Report, "ai_ineligible_edge_operation") {
-		t.Fatalf("manual prohibited node edge modification accepted: %+v", edgeBlocked.Report.Findings)
+	edgeUpdated, err := ValidatePatch(ValidationContext{}, base, edgeTouched)
+	if err != nil || !edgeUpdated.Report.ApplyEnabled {
+		t.Fatalf("eligible node edge modification rejected: %+v %v", edgeUpdated.Report.Findings, err)
 	}
 }
 
@@ -148,7 +197,7 @@ func TestValidatePatchPlacementFollowsCanvasSelection(t *testing.T) {
 	detached := validPatch(baseHash, []sharedrpa.PatchOperation{
 		sharedrpa.AddNodeOperation{OperationBase: opBase("first", "addNode"), ClientRef: "first", NodeType: "delay", Label: "First", Config: map[string]any{"time": 1}, X: 600, Y: 300},
 		sharedrpa.AddNodeOperation{OperationBase: opBase("second", "addNode"), ClientRef: "second", NodeType: "delay", Label: "Second", Config: map[string]any{"time": 1}, X: 900, Y: 300},
-		sharedrpa.AddEdgeOperation{OperationBase: opBase("chain", "addEdge"), ClientRef: "chain", SourceRef: "first", TargetRef: "second", EdgeType: "normal"},
+		sharedrpa.AddEdgeOperation{OperationBase: opBase("chain", "addEdge"), ClientRef: "chain", SourceRef: "first", TargetRef: "second", EdgeType: "normal", PathStrategy: "bezier"},
 	})
 	evaluation, err := ValidatePatch(ValidationContext{PatchPlacement: "detached"}, base, detached)
 	if err != nil || !evaluation.Report.ApplyEnabled {
@@ -157,7 +206,7 @@ func TestValidatePatchPlacementFollowsCanvasSelection(t *testing.T) {
 
 	anchored := validPatch(baseHash, []sharedrpa.PatchOperation{
 		sharedrpa.AddNodeOperation{OperationBase: opBase("new", "addNode"), ClientRef: "new", NodeType: "delay", Label: "New", Config: map[string]any{"time": 1}, X: 600, Y: 100},
-		sharedrpa.AddEdgeOperation{OperationBase: opBase("attach", "addEdge"), ClientRef: "attach", SourceRef: "delay", TargetRef: "new", EdgeType: "normal"},
+		sharedrpa.AddEdgeOperation{OperationBase: opBase("attach", "addEdge"), ClientRef: "attach", SourceRef: "delay", TargetRef: "new", EdgeType: "normal", PathStrategy: "bezier"},
 	})
 	evaluation, err = ValidatePatch(ValidationContext{PatchPlacement: "after-selected", SelectedAnchorNodeIDs: []string{"delay"}}, base, anchored)
 	if err != nil || !evaluation.Report.ApplyEnabled {

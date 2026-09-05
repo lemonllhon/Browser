@@ -441,9 +441,11 @@ func validateAddNodeOperation(operation sharedrpa.AddNodeOperation, catalog shar
 	}
 	findings := []sharedrpa.ValidationFinding{}
 	for key, value := range operation.Config {
-		if !catalogConfigPathWritable(catalogNode, "/config/"+key) {
+		path := "/config/" + encodeJSONPointerToken(key)
+		if !catalogConfigPathWritable(catalogNode, path) || protectedAIConfigRoot(catalogNode.Type, key) {
 			findings = append(findings, operationFinding("config_path_not_writable", operation.OpID, fmt.Sprintf("config path /config/%s is not AI writable", key)))
 		}
+		findings = append(findings, validatePowerfulAIConfig(operation.OpID, catalogNode.Type, key, value, catalog)...)
 		if path, found := pickerOwnedConfigPath(key, value); found {
 			findings = append(findings, operationFinding("picker_owned_config", operation.OpID, fmt.Sprintf("config path %q may only be populated by the trusted element resolver", path)))
 		}
@@ -467,19 +469,135 @@ func validateUpdateNodePrecondition(operation sharedrpa.UpdateNodeOperation, nod
 			if _, ok := operation.Set[path].(string); !ok {
 				findings = append(findings, operationFinding("invalid_label_type", operation.OpID, "node label update must be a string"))
 			}
-		} else if !catalogConfigPathWritable(catalogNode, path) {
+		} else if !catalogConfigPathWritable(catalogNode, path) || protectedAIConfigPath(catalogNode.Type, path) {
 			findings = append(findings, operationFinding("config_path_not_writable", operation.OpID, fmt.Sprintf("config path %q is not AI writable", path)))
+		} else if segments, err := configPathSegments(path); err == nil && len(segments) > 0 {
+			findings = append(findings, validatePowerfulAIConfig(operation.OpID, catalogNode.Type, segments[0], operation.Set[path], catalog)...)
 		}
 		if protectedPath, found := pickerOwnedUpdatePath(path, operation.Set[path]); found {
 			findings = append(findings, operationFinding("picker_owned_config", operation.OpID, fmt.Sprintf("config path %q may only be populated by the trusted element resolver", protectedPath)))
 		}
 	}
 	for _, path := range operation.Unset {
-		if path != "/label" && !catalogConfigPathWritable(catalogNode, path) {
+		if path != "/label" && (!catalogConfigPathWritable(catalogNode, path) || protectedAIConfigPath(catalogNode.Type, path)) {
 			findings = append(findings, operationFinding("config_path_not_writable", operation.OpID, fmt.Sprintf("config path %q is not AI writable", path)))
 		}
 		if protectedPath, found := pickerOwnedUpdatePath(path, nil); found {
 			findings = append(findings, operationFinding("picker_owned_config", operation.OpID, fmt.Sprintf("config path %q may only be changed by the trusted element resolver", protectedPath)))
+		}
+	}
+	return findings
+}
+
+var protectedAIConfigRoots = map[string]map[string]bool{
+	"email": {
+		"baseUrl": true, "adminAuth": true, "customAuth": true, "accountEmail": true, "domain": true,
+		"createPath": true, "createUrl": true, "createMethod": true, "createHeaders": true, "createBody": true,
+		"receiveUrl": true, "receiveMethod": true, "receiveHeaders": true, "receiveBody": true,
+		"emailPath": true, "sessionIdPath": true, "messagesPath": true, "codePath": true,
+		"cloudflareTempEmailJson": true, "emailApiJson": true,
+	},
+	"cookie":          {"value": true, "jsonCode": true, "useJson": true},
+	"javascript-code": {"preloadScripts": true},
+	"create-element":  {"preloadScripts": true, "selector": true, "findBy": true},
+	"block-package":   {"blocks": true},
+}
+
+func protectedAIConfigPath(nodeType, path string) bool {
+	segments, err := configPathSegments(path)
+	if err != nil || len(segments) == 0 {
+		return false
+	}
+	if protectedAIConfigRoot(nodeType, segments[0]) {
+		return true
+	}
+	return len(segments) > 1 && exactRootOnlyAIConfigFields[nodeType][segments[0]]
+}
+
+var exactRootOnlyAIConfigFields = map[string]map[string]bool{
+	"javascript-code": {"code": true},
+	"create-element":  {"html": true, "css": true, "javascript": true},
+	"blocks-group":    {"blocks": true, "packageId": true},
+	"block-package":   {"packageId": true},
+}
+
+func protectedAIConfigRoot(nodeType, root string) bool {
+	return protectedAIConfigRoots[nodeType][root]
+}
+
+var forbiddenAIScriptTokens = []string{
+	"document.cookie", "localstorage", "sessionstorage", "indexeddb", "credential", "password",
+	"authorization", "api_key", "apikey", "captcha", "turnstile", "security-control", "security check",
+	"xmlhttprequest", "websocket", "fetch(", "import(", "<script", "src=\"http", "src='http",
+}
+
+func validatePowerfulAIConfig(opID, nodeType, root string, value any, catalog sharedrpa.NodeCatalog) []sharedrpa.ValidationFinding {
+	switch nodeType {
+	case "javascript-code":
+		if root == "code" && containsForbiddenAIScriptContent(value) {
+			return []sharedrpa.ValidationFinding{operationFinding("unsafe_ai_script", opID, "AI-generated JavaScript contains prohibited credential, storage, network, or security-control access")}
+		}
+	case "create-element":
+		if (root == "html" || root == "css" || root == "javascript") && containsForbiddenAIScriptContent(value) {
+			return []sharedrpa.ValidationFinding{operationFinding("unsafe_ai_content", opID, "AI-generated element content contains prohibited credential, storage, network, remote script, or security-control access")}
+		}
+	case "blocks-group":
+		if root == "blocks" {
+			return validateInlineAIBlocks(opID, value, catalog)
+		}
+	}
+	return nil
+}
+
+func containsForbiddenAIScriptContent(value any) bool {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return true
+	}
+	lower := strings.ToLower(fmt.Sprint(value) + " " + string(encoded))
+	for _, token := range forbiddenAIScriptTokens {
+		if strings.Contains(lower, token) {
+			return true
+		}
+	}
+	return false
+}
+
+func validateInlineAIBlocks(opID string, value any, catalog sharedrpa.NodeCatalog) []sharedrpa.ValidationFinding {
+	blocks, ok := value.([]any)
+	if !ok {
+		return []sharedrpa.ValidationFinding{operationFinding("invalid_inline_blocks", opID, "blocks-group blocks must be an array")}
+	}
+	findings := []sharedrpa.ValidationFinding{}
+	for index, raw := range blocks {
+		block, ok := raw.(map[string]any)
+		if !ok {
+			findings = append(findings, operationFinding("invalid_inline_blocks", opID, fmt.Sprintf("inline block %d must be an object", index)))
+			continue
+		}
+		nodeType := strings.TrimSpace(fmt.Sprint(block["type"]))
+		if nodeType == "" {
+			nodeType = strings.TrimSpace(fmt.Sprint(block["id"]))
+		}
+		if nodeType == "blocks-group-2" {
+			nodeType = "blocks-group"
+		}
+		node, exists := catalogNode(catalog, nodeType)
+		if !exists || !node.AI.Eligible {
+			findings = append(findings, operationFinding("ai_ineligible_nested_node", opID, fmt.Sprintf("inline block %d type %q is not AI eligible", index, nodeType)))
+			continue
+		}
+		config, _ := block["data"].(map[string]any)
+		if config == nil {
+			config, _ = block["config"].(map[string]any)
+		}
+		for key, nestedValue := range config {
+			path := "/config/" + encodeJSONPointerToken(key)
+			if !catalogConfigPathWritable(node, path) || protectedAIConfigRoot(nodeType, key) {
+				findings = append(findings, operationFinding("config_path_not_writable", opID, fmt.Sprintf("inline block %d config path %s is not AI writable", index, path)))
+				continue
+			}
+			findings = append(findings, validatePowerfulAIConfig(opID, nodeType, key, nestedValue, catalog)...)
 		}
 	}
 	return findings

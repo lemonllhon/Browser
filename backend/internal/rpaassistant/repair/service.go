@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -646,12 +647,12 @@ func repairPathCarriesSelector(path string, assignments []sharedrpa.SelectorAssi
 }
 
 func repairPathPatternMatches(pattern, path string) bool {
-	if pattern == "" {
+	patternParts, ok := repairJSONPointerSegments(pattern, true)
+	if !ok {
 		return false
 	}
-	patternParts := strings.Split(strings.Trim(pattern, "/"), "/")
-	pathParts := strings.Split(strings.Trim(path, "/"), "/")
-	if len(patternParts) != len(pathParts) {
+	pathParts, ok := repairJSONPointerSegments(path, false)
+	if !ok || len(patternParts) != len(pathParts) {
 		return false
 	}
 	for index := range patternParts {
@@ -662,20 +663,75 @@ func repairPathPatternMatches(pattern, path string) bool {
 	return true
 }
 
+func repairJSONPointerSegments(pointer string, allowWildcard bool) ([]string, bool) {
+	if pointer == "" || pointer[0] != '/' {
+		return nil, false
+	}
+	rawParts := strings.Split(pointer[1:], "/")
+	parts := make([]string, len(rawParts))
+	for index, raw := range rawParts {
+		if allowWildcard && raw == "*" {
+			parts[index] = "*"
+			continue
+		}
+		decoded, ok := decodeRepairJSONPointerToken(raw)
+		if !ok {
+			return nil, false
+		}
+		parts[index] = decoded
+	}
+	return parts, true
+}
+
+func decodeRepairJSONPointerToken(value string) (string, bool) {
+	var builder strings.Builder
+	for index := 0; index < len(value); index++ {
+		if value[index] != '~' {
+			builder.WriteByte(value[index])
+			continue
+		}
+		if index+1 >= len(value) {
+			return "", false
+		}
+		index++
+		switch value[index] {
+		case '0':
+			builder.WriteByte('~')
+		case '1':
+			builder.WriteByte('/')
+		default:
+			return "", false
+		}
+	}
+	return builder.String(), true
+}
+
+func encodeRepairJSONPointerToken(value string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(value, "~", "~0"), "/", "~1")
+}
+
 func repairValueAtPath(value any, path string) (any, bool) {
 	if path == "" || path == "/" {
 		return value, true
 	}
+	segments, ok := repairJSONPointerSegments(path, false)
+	if !ok {
+		return nil, false
+	}
 	current := value
-	for _, raw := range strings.Split(strings.TrimPrefix(path, "/"), "/") {
-		segment := strings.ReplaceAll(strings.ReplaceAll(raw, "~1", "/"), "~0", "~")
+	for _, segment := range segments {
 		switch typed := current.(type) {
 		case map[string]any:
-			var ok bool
 			current, ok = typed[segment]
 			if !ok {
 				return nil, false
 			}
+		case []any:
+			index, err := strconv.Atoi(segment)
+			if err != nil || index < 0 || index >= len(typed) || (len(segment) > 1 && segment[0] == '0') {
+				return nil, false
+			}
+			current = typed[index]
 		default:
 			return nil, false
 		}

@@ -56,6 +56,30 @@ func TestContextLimit(t *testing.T) {
 	}
 }
 
+func TestSnapshotURLUsesRedactedPagePattern(t *testing.T) {
+	snapshot := PageContextSnapshot{
+		SchemaVersion: 1,
+		Kind:          ContextKind,
+		SnapshotID:    "snapshot",
+		ProfileID:     "profile",
+		TargetID:      "target",
+		URL:           "https://example.test/users/alice-smith/orders/12345?token=secret#fragment",
+		Title:         "Orders",
+		CapturedAt:    time.Now(),
+		DOMSignature:  strings.Repeat("a", 64),
+		Elements:      []ElementRecord{},
+		TextSummary:   "",
+		Classification: "public",
+	}
+	redacted := redactSnapshot(snapshot, DefaultPolicy(), []string{"alice-smith"})
+	if redacted.URL != "https://example.test/users/{dynamic}/orders/{dynamic}" {
+		t.Fatalf("redacted URL = %q", redacted.URL)
+	}
+	if strings.Contains(redacted.URL, "alice-smith") || strings.Contains(redacted.URL, "12345") || strings.Contains(redacted.URL, "token") {
+		t.Fatalf("redacted URL leaked sensitive path: %q", redacted.URL)
+	}
+}
+
 func TestContextPolicyURLAndPattern(t *testing.T) {
 	if canonical, err := canonicalPageURL("about:blank"); err != nil || canonical != "about:blank" {
 		t.Fatalf("about:blank canonical URL = %q, %v", canonical, err)

@@ -58,6 +58,16 @@ type CatalogRiskPolicy struct {
 	catalog sharedrpa.NodeCatalog
 }
 
+var highRiskAuthorizationNodeTypes = map[string]struct{}{
+	"email":              {},
+	"cookie":             {},
+	"reset-browser-data": {},
+	"javascript-code":    {},
+	"create-element":     {},
+	"blocks-group":       {},
+	"block-package":      {},
+}
+
 func NewCatalogRiskPolicy(catalog sharedrpa.NodeCatalog) *CatalogRiskPolicy {
 	return &CatalogRiskPolicy{catalog: catalog}
 }
@@ -269,7 +279,7 @@ func riskActionFromBinding(node sharedrpa.WorkflowNode, binding grounding.Bindin
 
 func riskForAction(catalogNode sharedrpa.CatalogNode, node sharedrpa.WorkflowNode, action riskAction, settings map[string]any) (RiskLevel, string) {
 	risk := RiskLevel(catalogNode.AI.MinimumRisk)
-	if risk == RiskProhibited && node.Type == "javascript-code" {
+	if _, requiresAuthorization := highRiskAuthorizationNodeTypes[node.Type]; requiresAuthorization {
 		risk = RiskHigh
 	}
 	effect := defaultEffect(node.Type, action.Semantic)

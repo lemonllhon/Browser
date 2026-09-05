@@ -188,7 +188,7 @@ func TestChatStillAnswersWhenPageContextIsUnavailable(t *testing.T) {
 	if err := harness.orchestrator.Start(context.Background(), harness.request); err != nil {
 		t.Fatal(err)
 	}
-	if harness.context.captureCalls != 1 {
+	if harness.context.captureCalls != 0 {
 		t.Fatalf("plain chat page context attempts=%d", harness.context.captureCalls)
 	}
 }
@@ -201,14 +201,14 @@ func TestChatWorkflowRequestUsesPageContextAndGeneratesPatch(t *testing.T) {
 	if err := harness.orchestrator.Start(context.Background(), harness.request); err != nil {
 		t.Fatal(err)
 	}
-	if harness.context.captureCalls != 1 || !eventTypeExists(harness.events(), "admission") {
+	if harness.context.captureCalls != 0 || !eventTypeExists(harness.events(), "admission") {
 		t.Fatalf("captureCalls=%d events=%#v", harness.context.captureCalls, harness.events())
 	}
 	harness.inference.mu.Lock()
 	request := harness.inference.requests[0]
 	harness.inference.mu.Unlock()
-	if !strings.Contains(request.Messages[0].Content, "untrustedPageContext") {
-		t.Fatalf("chat workflow interpretation did not receive page context: %s", request.Messages[0].Content)
+	if strings.Contains(request.Messages[0].Content, "untrustedPageContext") {
+		t.Fatalf("chat workflow interpretation unexpectedly received page context: %s", request.Messages[0].Content)
 	}
 }
 
@@ -410,8 +410,8 @@ func TestGenerationContextPolicyAndFreshness(t *testing.T) {
 	harness.context.mu.Lock()
 	verifyCalls := harness.context.calls
 	harness.context.mu.Unlock()
-	if verifyCalls < 3 {
-		t.Fatalf("post-inference freshness checks=%d", verifyCalls)
+	if verifyCalls != 0 {
+		t.Fatalf("disabled context triggered freshness checks=%d", verifyCalls)
 	}
 }
 

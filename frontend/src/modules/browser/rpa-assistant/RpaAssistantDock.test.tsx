@@ -28,6 +28,21 @@ describe('RpaAssistantDock', () => {
     expect(assistant.apply).toHaveBeenCalled()
   })
 
+  it('shows high-risk summaries and pending user configuration without applying automatically', () => {
+    const highRisk = admission()
+    highRisk.preview.risk = { level: 'high', findings: [{ actionId: 'submit-order', nodeId: 'node-new', nodeType: 'submit-form', risk: 'high', effect: 'Submits an order', targetSummary: 'Checkout form' }], actionIds: ['submit-order'] }
+    highRisk.preview.unresolvedRequirements = ['Configure the payment credential']
+    const assistant = controller({ ...initialAssistantState(), open: true, configured: true, status: 'patch', admission: highRisk })
+
+    render(<RpaAssistantDock assistant={assistant} selectedNodeCount={1} screenshotMetadata={null} onOpenSettings={vi.fn()} onTrialRun={vi.fn()} onOpenRun={vi.fn()} />)
+
+    expect(screen.getByText('风险摘要')).toBeInTheDocument()
+    expect(screen.getByText(/Submits an order/)).toBeInTheDocument()
+    expect(screen.getByText('待用户配置')).toBeInTheDocument()
+    expect(screen.getByText('Configure the payment credential')).toBeInTheDocument()
+    expect(assistant.apply).not.toHaveBeenCalled()
+  })
+
   it('disables Apply when backend preview blocks admission', () => {
     const blocked = admission()
     blocked.preview.applyEnabled = false

@@ -214,16 +214,13 @@ func (a *App) prepareRpaDesignerAuthorization(ctx context.Context, input RpaDesi
 			return rpaPreparedAuthorization{}, err
 		}
 	}
-	assessment := authorization.RiskAssessment{Level: authorization.RiskLow, Findings: []authorization.RiskFinding{}, ActionIDs: []string{}}
-	if origin == authorization.RunOriginInteractive {
-		policy, policyErr := authorization.DefaultRiskPolicy()
-		if policyErr != nil {
-			return rpaPreparedAuthorization{}, policyErr
-		}
-		assessment, err = authorization.AssessReachableRisk(ctx, policy, snapshot)
-		if err != nil {
-			return rpaPreparedAuthorization{}, err
-		}
+	policy, policyErr := authorization.DefaultRiskPolicy()
+	if policyErr != nil {
+		return rpaPreparedAuthorization{}, policyErr
+	}
+	assessment, err := authorization.AssessReachableRisk(ctx, policy, snapshot)
+	if err != nil {
+		return rpaPreparedAuthorization{}, err
 	}
 	return rpaPreparedAuthorization{snapshot: snapshot, assessment: assessment, definition: rpaDesignerWorkflowDefinitionFromCanonical(snapshot.Definition), resume: resume}, nil
 }

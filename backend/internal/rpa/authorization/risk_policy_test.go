@@ -30,6 +30,42 @@ func TestRiskPolicyAllCatalogNodes(t *testing.T) {
 	}
 }
 
+func TestRiskPolicySevenAuthorizationNodesAreHigh(t *testing.T) {
+	policy, err := DefaultRiskPolicy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, nodeType := range []string{
+		"email", "cookie", "reset-browser-data", "javascript-code", "create-element", "blocks-group", "block-package",
+	} {
+		t.Run(nodeType, func(t *testing.T) {
+			assessment := assessRiskTest(t, policy, sharedrpa.WorkflowNode{ID: "node", Type: nodeType, Config: map[string]any{}}, nil)
+			if assessment.Level != RiskHigh {
+				t.Fatalf("%s risk = %s; want high", nodeType, assessment.Level)
+			}
+		})
+	}
+}
+
+func TestRiskPolicySecurityControlSemanticsAreProhibitedForEveryOrigin(t *testing.T) {
+	policy, err := DefaultRiskPolicy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, origin := range []string{"interactive", "designer-plan", "rpa-task"} {
+		for _, semantic := range []string{"captcha", "turnstile", "security-control"} {
+			t.Run(origin+"/"+semantic, func(t *testing.T) {
+				assessment := assessRiskTest(t, policy, sharedrpa.WorkflowNode{ID: "click", Type: "event-click", Config: map[string]any{"selector": "#target"}}, []grounding.BindingResult{{
+					NodeID: "click", ConfigPath: "/config/selector", BindingRole: "click-target", Status: "valid", Semantic: semantic,
+				}})
+				if assessment.Level != RiskProhibited {
+					t.Fatalf("%s %s risk = %s; want prohibited", origin, semantic, assessment.Level)
+				}
+			})
+		}
+	}
+}
+
 func TestRiskPolicyConfigSensitive(t *testing.T) {
 	policy, _ := DefaultRiskPolicy()
 	assessment := assessRiskTest(t, policy, sharedrpa.WorkflowNode{ID: "close", Type: "close-tab", Config: map[string]any{"closeType": "instance"}}, nil)

@@ -51,14 +51,19 @@ func TestDependencyClosureFreezesWorkflowPackageInlineAndScriptCarriers(t *testi
 	}
 }
 
-func TestDynamicDependencyFailsClosed(t *testing.T) {
-	req := authorizationTestRequest()
-	req.Definition.Nodes[1] = sharedrpa.WorkflowNode{ID: "script", Type: "javascript-code", Config: map[string]any{"code": `automaExecWorkflow({workflowId: getWorkflow()})`}}
-	req.Definition.Edges[0].Target = "script"
-	_, err := BuildRunStartSnapshot(context.Background(), authorizationTestReader(), req, grounding.BindingVerification{Fresh: true})
-	var authErr *Error
-	if !errors.As(err, &authErr) || authErr.Code != CodeDynamicDependency {
-		t.Fatalf("dynamic dependency error = %v", err)
+func TestDynamicDependencyFailsClosedForEveryOrigin(t *testing.T) {
+	for _, origin := range []RunOrigin{RunOriginInteractive, RunOriginDesignerPlan, RunOriginRPATask} {
+		t.Run(origin.String(), func(t *testing.T) {
+			req := authorizationTestRequest()
+			req.Origin = origin
+			req.Definition.Nodes[1] = sharedrpa.WorkflowNode{ID: "script", Type: "javascript-code", Config: map[string]any{"code": `automaExecWorkflow({workflowId: getWorkflow()})`}}
+			req.Definition.Edges[0].Target = "script"
+			_, err := BuildRunStartSnapshot(context.Background(), authorizationTestReader(), req, grounding.BindingVerification{Fresh: true})
+			var authErr *Error
+			if !errors.As(err, &authErr) || authErr.Code != CodeDynamicDependency {
+				t.Fatalf("dynamic dependency error = %v", err)
+			}
+		})
 	}
 }
 

@@ -97,7 +97,6 @@ export type UseRpaAssistantInput = {
   acquireMutationLock: () => string | null
   releaseMutationLock: (token: string) => void
   onSelectNode?: (nodeId: string) => void
-	autoApplyGenerated?: boolean
   transport?: RpaAssistantTransport
   attachmentAPI?: RpaAssistantAttachmentAPI
 }
@@ -112,7 +111,6 @@ export function useRpaAssistant({
   acquireMutationLock,
   releaseMutationLock,
   onSelectNode,
-	autoApplyGenerated = false,
   transport = defaultTransport,
   attachmentAPI = defaultAttachmentAPI,
 }: UseRpaAssistantInput) {
@@ -140,7 +138,6 @@ export function useRpaAssistant({
   const targetIdRef = useRef(targetId)
   const imageAuthorizationRef = useRef('')
   const persistedTerminalRequestsRef = useRef(new Set<string>())
-	const autoAppliedAdmissionRef = useRef('')
 	const requestKindsRef = useRef(new Map<string, string>())
 	const continuationTaskRef = useRef<{ prompt: string; mode: WorkflowAssistantMode; nodeIds: string[]; screenshotEnabled: boolean; attachmentIds: string[]; verificationAttempts: number } | null>(null)
 
@@ -340,9 +337,9 @@ export function useRpaAssistant({
 	  if (expectedProfileId && (mode !== 'chat' || pageContextRequired || policy === 'always')) {
 		try {
 		  context = await captureContext(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)
-		} catch (error) {
-		  if (pageContextRequired || !scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)) throw error
-		}
+		  } catch (error) {
+			if (pageContextRequired || errorCode(error) === 'collector_unavailable' || !scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)) throw error
+		  }
 	  }
 	  if (!scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)) throw staleOperationError()
       const currentDefinitionHash = await workflowDefinitionHash(definitionRef.current)
@@ -455,15 +452,23 @@ export function useRpaAssistant({
     if (!current.clarification || !current.requestId || !current.sessionId) return
     const requestId = createRpaAssistantRequestId('assistant-clarification')
     const forRequestId = current.requestId
+	requestKindsRef.current.set(requestId, 'clarification')
     dispatch({ type: 'request', sessionId: current.sessionId, requestId, status: 'interpretation' })
-    await transport.clarify({
-      sessionId: current.sessionId,
-      requestId,
-      forRequestId,
-      round: current.clarification.round,
-      answers,
-    })
-  }, [transport])
+	try {
+	  await transport.clarify({
+	    sessionId: current.sessionId,
+	    requestId,
+	    forRequestId,
+	    round: current.clarification.round,
+	    answers,
+	  })
+	} catch (error) {
+	  requestKindsRef.current.delete(requestId)
+	  const assistantError = errorFromUnknown(error)
+	  dispatch({ type: 'request-failed', error: assistantError })
+	  void persistMessage(current.sessionId, 'assistant', 'clarification', assistantError.message)
+	}
+  }, [persistMessage, transport])
 
   const cancel = useCallback(async () => {
     const current = stateRef.current
@@ -549,13 +554,6 @@ export function useRpaAssistant({
     }
   }, [acquireMutationLock, definitionRef, onSelectNode, releaseMutationLock, transport, updateDefinition])
 
-	useEffect(() => {
-		const admission = state.admission
-		if (!autoApplyGenerated || state.status !== 'patch' || !admission?.preview.applyEnabled || autoAppliedAdmissionRef.current === admission.admissionId) return
-		autoAppliedAdmissionRef.current = admission.admissionId
-		void applyResult(false)
-	}, [applyResult, autoApplyGenerated, state.admission, state.status])
-
   const discard = useCallback(async () => {
     const admission = stateRef.current.admission
     if (!admission) return
@@ -570,6 +568,7 @@ export function useRpaAssistant({
   }, [transport])
 
   const resumeConversation = useCallback(async (sessionId: string) => {
+	if (!sessionId.startsWith('assistant-session-')) throw new Error('Repair conversations cannot be resumed in the workflow Assistant.')
     const current = stateRef.current
     if (current.admission || ['context', 'interpretation', 'retrieval', 'generation', 'applying'].includes(current.status)) {
       throw new Error('Please finish or discard the current Assistant request first.')
@@ -622,6 +621,11 @@ function staleError(message: string): AssistantError {
 
 function staleOperationError(): Error {
   return new Error('Assistant operation scope changed before request submission.')
+}
+
+function errorCode(error: unknown): string {
+  const candidate = error as { code?: unknown }
+  return typeof candidate?.code === 'string' ? candidate.code : ''
 }
 
 function errorFromUnknown(error: unknown): AssistantError {

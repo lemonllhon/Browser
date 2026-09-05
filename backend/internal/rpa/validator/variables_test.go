@@ -60,9 +60,6 @@ func TestValidateVariablesAndEligibility(t *testing.T) {
 		[]sharedrpa.WorkflowEdge{graphEdge("start", "trigger", "insert", "normal")},
 	)
 	assertVariableFinding(t, insertReserved, "reserved_variable_output")
-
-	cookie := graphDefinition([]sharedrpa.WorkflowNode{graphNode("trigger", "trigger", nil), graphNode("cookie", "cookie", nil)}, []sharedrpa.WorkflowEdge{graphEdge("start", "trigger", "cookie", "normal")})
-	assertVariableFinding(t, cookie, "ai_ineligible_node")
 }
 
 func assertNoVariableFinding(t *testing.T, definition sharedrpa.WorkflowDefinition) {

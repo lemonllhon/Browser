@@ -87,6 +87,61 @@ func TestRepairScopeRestrictsNewNodeConfigToCatalogRepairPaths(t *testing.T) {
 	}
 }
 
+func TestRepairPathWildcardMatchesOneDecodedPointerSegment(t *testing.T) {
+	tests := []struct {
+		name    string
+		pattern string
+		path    string
+		want    bool
+	}{
+		{name: "array index", pattern: "/config/items/*/value", path: "/config/items/0/value", want: true},
+		{name: "escaped slash key", pattern: "/config/items/*/value", path: "/config/items/a~1b/value", want: true},
+		{name: "escaped tilde literal", pattern: "/config/items/~0star/value", path: "/config/items/~0star/value", want: true},
+		{name: "wildcard does not cross segments", pattern: "/config/items/*/value", path: "/config/items/a/b/value", want: false},
+		{name: "escaped slash is not two segments", pattern: "/config/items/*/value", path: "/config/items/a~1b/extra/value", want: false},
+		{name: "invalid escape", pattern: "/config/items/*/value", path: "/config/items/~2/value", want: false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := repairPathPatternMatches(test.pattern, test.path); got != test.want {
+				t.Fatalf("repairPathPatternMatches(%q, %q) = %v, want %v", test.pattern, test.path, got, test.want)
+			}
+		})
+	}
+	if !pathsAllowed([]string{"/config/items/*/value"}, map[string]any{"/config/items/a~1b/value": "ok"}, nil) {
+		t.Fatal("scope rejected wildcard path with escaped concrete key")
+	}
+	if pathsAllowed([]string{"/config/items/*/value"}, map[string]any{"/config/items/a/b/value": "bad"}, nil) {
+		t.Fatal("scope wildcard crossed multiple path segments")
+	}
+}
+
+func TestRepairValueAtPathSupportsArraysAndEscapedKeys(t *testing.T) {
+	value := map[string]any{"items": []any{map[string]any{"a/b": "found"}}}
+	got, ok := repairValueAtPath(value, "/items/0/a~1b")
+	if !ok || got != "found" {
+		t.Fatalf("value = %v, ok = %v", got, ok)
+	}
+	if _, ok := repairValueAtPath(value, "/items/00/a~1b"); ok {
+		t.Fatal("non-canonical array index accepted")
+	}
+}
+
+func TestRepairUpdateEdgeUsesSharedFieldContract(t *testing.T) {
+	scope, patch := repairTestScopeAndPatch(t)
+	patch.Operations = []sharedrpa.PatchOperation{&sharedrpa.UpdateEdgeOperation{
+		OperationBase: sharedrpa.OperationBase{OpID: "edge", Kind: "updateEdge"}, EdgeID: "edge",
+		ExpectedEdgeHash: strings.Repeat("a", 64), Set: map[string]any{"label": "updated"},
+	}}
+	if err := ValidateScope(scope, patch, scope.IssuedAt); err != nil {
+		t.Fatalf("shared updateEdge field rejected: %v", err)
+	}
+	patch.Operations[0].(*sharedrpa.UpdateEdgeOperation).Set = map[string]any{"/label": "legacy"}
+	if err := ValidateScope(scope, patch, scope.IssuedAt); !IsErrorCode(err, CodeScopeViolation) {
+		t.Fatalf("slash-prefixed updateEdge field accepted: %v", err)
+	}
+}
+
 func repairBoundaryInsertionOperations(reverse bool) []sharedrpa.PatchOperation {
 	first := &sharedrpa.AddEdgeOperation{OperationBase: sharedrpa.OperationBase{OpID: "source-new", Kind: "addEdge"}, ClientRef: "edge-a", SourceRef: "trigger", TargetRef: "wait", EdgeType: "normal"}
 	second := &sharedrpa.AddEdgeOperation{OperationBase: sharedrpa.OperationBase{OpID: "new-target", Kind: "addEdge"}, ClientRef: "edge-b", SourceRef: "wait", TargetRef: "delay", EdgeType: "normal"}

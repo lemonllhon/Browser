@@ -133,7 +133,16 @@ func redactSnapshot(snapshot PageContextSnapshot, policy Policy, sensitiveTerms 
 	policy = policy.normalized()
 	redacted := cloneSnapshot(snapshot)
 	count := 0
-	redacted.URL, _ = canonicalPageURL(redacted.URL)
+	canonicalURL, _ := canonicalPageURL(redacted.URL)
+	redactedURL, patternErr := pagePattern(canonicalURL, sensitiveTerms)
+	if patternErr == nil {
+		redacted.URL = redactedURL
+		if redactedURL != canonicalURL {
+			count++
+		}
+	} else {
+		redacted.URL = canonicalURL
+	}
 	redacted.Title, count = redactText(redacted.Title, policy, sensitiveTerms)
 	redacted.Title = truncateUTF8(redacted.Title, 512)
 	text, textCount := redactText(redacted.TextSummary, policy, sensitiveTerms)

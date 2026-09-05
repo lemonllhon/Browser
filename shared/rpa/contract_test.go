@@ -23,6 +23,36 @@ func TestNodeCatalogSchema(t *testing.T) {
 	seen := map[string]bool{}
 	entryTypes := []string{}
 	loopTypes := []string{}
+	type aiSafetyPolicy struct {
+		writableFields []string
+		repairPaths    []string
+	}
+	aiSafetyPolicies := map[string]aiSafetyPolicy{
+		"email": {
+			writableFields: []string{"aliasPoolSize", "aliasPrefix", "aliasRandomLength", "checkMethod", "codeExtractionSource", "codeRegex", "codeVariableName", "description", "detailLimit", "disableBlock", "emailTimeBufferMs", "emailVariableName", "localPartPrefix", "lookupMode", "mailLimit", "mode", "outlookAddressMode", "pollIntervalMs", "poolStrategy", "provider", "sender", "sessionKey", "sourceEmailVariableName", "subjectKeyword", "timeoutMs", "useRandomSubdomain"},
+			repairPaths:    []string{"/config/timeoutMs"},
+		},
+		"cookie": {
+			writableFields: []string{"assignVariable", "dataColumn", "description", "disableBlock", "domain", "expirationDate", "getAll", "httpOnly", "name", "path", "sameSite", "saveData", "secure", "session", "type", "url", "variableName"},
+		},
+		"reset-browser-data": {
+			writableFields: []string{"description", "disableBlock"},
+		},
+		"javascript-code": {
+			writableFields: []string{"code", "context", "description", "disableBlock", "everyNewTab", "runBeforeLoad", "timeout"},
+			repairPaths:    []string{"/config/timeout"},
+		},
+		"create-element": {
+			writableFields: []string{"css", "description", "disableBlock", "html", "insertAt", "javascript", "runBeforeLoad", "waitForSelector", "waitSelectorTimeout"},
+			repairPaths:    []string{"/config/waitForSelector", "/config/waitSelectorTimeout"},
+		},
+		"blocks-group": {
+			writableFields: []string{"blocks", "disableBlock", "name", "packageId"},
+		},
+		"block-package": {
+			writableFields: []string{"disableBlock", "name", "packageId"},
+		},
+	}
 	for _, node := range catalog.Nodes {
 		if seen[node.Type] {
 			t.Fatalf("duplicate catalog node type %q", node.Type)
@@ -41,6 +71,7 @@ func TestNodeCatalogSchema(t *testing.T) {
 			loopTypes = append(loopTypes, node.Type)
 		}
 		writablePaths := map[string]bool{}
+		writableFields := []string{}
 		declaredFields := map[string]bool{}
 		for _, section := range node.Sections {
 			for _, field := range section.Fields {
@@ -50,6 +81,7 @@ func TestNodeCatalogSchema(t *testing.T) {
 				}
 				if field.AIWritable {
 					writablePaths["/config/"+field.Key] = true
+					writableFields = append(writableFields, field.Key)
 				}
 				if field.VisibleCondition != nil && field.VisibleCondition["op"] == "custom" && field.AIWritable {
 					t.Fatalf("node %q field %q has custom visibility but is AI writable", node.Type, field.Key)
@@ -85,6 +117,21 @@ func TestNodeCatalogSchema(t *testing.T) {
 				t.Fatalf("node %q repair path %q is not AI writable", node.Type, path)
 			}
 		}
+		if policy, ok := aiSafetyPolicies[node.Type]; ok {
+			sort.Strings(writableFields)
+			if !node.AI.Eligible || node.AI.MinimumRisk != "high" {
+				t.Fatalf("node %q AI policy = %+v; want eligible with high minimum risk", node.Type, node.AI)
+			}
+			if !reflect.DeepEqual(writableFields, policy.writableFields) {
+				t.Fatalf("node %q AI writable fields = %v; want %v", node.Type, writableFields, policy.writableFields)
+			}
+			if node.RepairPolicy.Eligible != (len(policy.repairPaths) > 0) {
+				t.Fatalf("node %q repair eligibility = %t; want %t", node.Type, node.RepairPolicy.Eligible, len(policy.repairPaths) > 0)
+			}
+			if !slices.Equal(node.RepairPolicy.WritablePaths, policy.repairPaths) || !slices.Equal(node.RepairPolicy.ResumeSafePaths, policy.repairPaths) {
+				t.Fatalf("node %q repair paths = writable %v, resume-safe %v; want %v", node.Type, node.RepairPolicy.WritablePaths, node.RepairPolicy.ResumeSafePaths, policy.repairPaths)
+			}
+		}
 		for _, port := range node.Ports {
 			if port.MinEdges < 0 || port.MaxEdges < port.MinEdges {
 				t.Fatalf("node %q has invalid port cardinality %+v", node.Type, port)
@@ -102,10 +149,6 @@ func TestNodeCatalogSchema(t *testing.T) {
 			assertContains(t, node.Aliases, "save-resource", "save-assets alias")
 		case "loop-breakpoint":
 			assertContains(t, node.Aliases, "BlockLoopBreakpoint", "loop-breakpoint alias")
-		case "cookie":
-			if node.AI.Eligible || node.AI.MinimumRisk != "prohibited" {
-				t.Fatalf("cookie node is not prohibited for AI: %+v", node.AI)
-			}
 		case "press-key":
 			if node.AI.MinimumRisk != "medium" || len(node.SelectorAssignments) != 1 || !node.SelectorAssignments[0].Required {
 				t.Fatalf("press-key grounding/risk contract is incomplete")
@@ -360,6 +403,20 @@ func TestWorkflowPatchSchemaOperations(t *testing.T) {
 			t.Fatalf("operation decode mismatch for %q", operation["kind"])
 		}
 	}
+	chatPatch := map[string]any{
+		"schemaVersion": 1, "catalogVersion": 1, "patchId": "patch-chat", "sessionId": "session-1",
+		"baseDefinitionHash": hash, "catalogHash": CatalogHash(),
+		"operations": []any{operations[0]}, "elementAssignments": []any{}, "referencedElementRefs": []any{},
+		"unresolvedRequirements": []any{}, "rationale": "chat protocol",
+		"riskSummary": map[string]any{"minimumRisk": "low", "actionCount": 0, "effects": []any{}},
+		"provider":    map[string]any{"providerId": "provider-1", "modelId": "model-1", "protocol": "chat_completions"},
+		"generatedAt": "2026-08-30T00:00:00Z",
+	}
+	chatData, err := json.Marshal(chatPatch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	validateSchemaJSON(t, schema, chatData)
 	if err := json.Unmarshal([]byte(`{"schemaVersion":1,"schemaVersion":1}`), &WorkflowPatch{}); err == nil || !strings.Contains(err.Error(), "duplicate JSON key") {
 		t.Fatalf("patch duplicate keys were not rejected: %v", err)
 	}

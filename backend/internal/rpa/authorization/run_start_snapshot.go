@@ -56,20 +56,20 @@ func ParseInteractiveRunMode(value string) (InteractiveRunMode, error) {
 }
 
 type InteractiveRunRequest struct {
-	RunID        string
-	WorkflowID   string
-	Definition   sharedrpa.WorkflowDefinition
-	ProfileID    string
-	TargetID     string
-	TargetURL    string
-	TargetOrigin string
-	Mode         InteractiveRunMode
-	StartNodeID  string
-	Resume       map[string]any
-	RepairCheckpointID string
+	RunID                  string
+	WorkflowID             string
+	Definition             sharedrpa.WorkflowDefinition
+	ProfileID              string
+	TargetID               string
+	TargetURL              string
+	TargetOrigin           string
+	Mode                   InteractiveRunMode
+	StartNodeID            string
+	Resume                 map[string]any
+	RepairCheckpointID     string
 	RepairCheckpointDigest string
-	RepairStateDigest string
-	Origin       RunOrigin
+	RepairStateDigest      string
+	Origin                 RunOrigin
 }
 
 type WorkflowDependency struct {
@@ -193,13 +193,9 @@ func BuildRunStartSnapshot(ctx context.Context, reader RunSnapshotReader, req In
 		return RunStartSnapshot{}, fmt.Errorf("hash execution definition: %w", err)
 	}
 	initial := initialVariables(req.Definition, data.Settings, data.Storage, req.Resume)
-	dependencies, rendered, dependencyErr := buildDependencyClosure(req, data, initial)
-	if dependencyErr != nil {
-		if req.Origin == RunOriginInteractive {
-			return RunStartSnapshot{}, dependencyErr
-		}
-		dependencies = map[string]DependencySnapshot{}
-		rendered = map[string]string{}
+	dependencies, rendered, err := buildDependencyClosure(req, data, initial)
+	if err != nil {
+		return RunStartSnapshot{}, err
 	}
 	reachable, err := projectReachable(req.WorkflowID, "root", req.Definition, req.Mode, req.StartNodeID)
 	if err != nil {

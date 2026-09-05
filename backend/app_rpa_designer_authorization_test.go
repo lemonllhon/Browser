@@ -107,6 +107,99 @@ func TestRpaDesignerNoBrowserSideEffect(t *testing.T) {
 	}
 }
 
+func TestRpaDesignerOriginRiskAuthorizationMatrix(t *testing.T) {
+	app := &App{}
+	for _, test := range []struct {
+		name     string
+		origin   authorization.RunOrigin
+		risk     authorization.RiskLevel
+		wantCode string
+	}{
+		{name: "interactive-low", origin: authorization.RunOriginInteractive, risk: authorization.RiskLow},
+		{name: "interactive-medium", origin: authorization.RunOriginInteractive, risk: authorization.RiskMedium},
+		{name: "interactive-high", origin: authorization.RunOriginInteractive, risk: authorization.RiskHigh, wantCode: authorization.CodeRiskApprovalRequired},
+		{name: "interactive-prohibited", origin: authorization.RunOriginInteractive, risk: authorization.RiskProhibited, wantCode: authorization.CodePolicyProhibited},
+		{name: "plan-low", origin: authorization.RunOriginDesignerPlan, risk: authorization.RiskLow},
+		{name: "plan-medium", origin: authorization.RunOriginDesignerPlan, risk: authorization.RiskMedium},
+		{name: "plan-high", origin: authorization.RunOriginDesignerPlan, risk: authorization.RiskHigh, wantCode: authorization.CodeRiskApprovalRequired},
+		{name: "plan-prohibited", origin: authorization.RunOriginDesignerPlan, risk: authorization.RiskProhibited, wantCode: authorization.CodePolicyProhibited},
+		{name: "task-low", origin: authorization.RunOriginRPATask, risk: authorization.RiskLow},
+		{name: "task-medium", origin: authorization.RunOriginRPATask, risk: authorization.RiskMedium},
+		{name: "task-high", origin: authorization.RunOriginRPATask, risk: authorization.RiskHigh, wantCode: authorization.CodeRiskApprovalRequired},
+		{name: "task-prohibited", origin: authorization.RunOriginRPATask, risk: authorization.RiskProhibited, wantCode: authorization.CodePolicyProhibited},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			err := app.authorizeRpaDesignerPreparedRun("", test.origin, rpaPreparedAuthorization{assessment: authorization.RiskAssessment{Level: test.risk}})
+			if test.wantCode == "" {
+				if err != nil {
+					t.Fatalf("authorization error = %v", err)
+				}
+				return
+			}
+			var authErr *authorization.Error
+			if !errors.As(err, &authErr) || authErr.Code != test.wantCode {
+				t.Fatalf("authorization error = %v; want %s", err, test.wantCode)
+			}
+		})
+	}
+}
+
+func TestRpaDesignerPlanTaskElevatedRiskHaveNoBrowserSideEffects(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		definition string
+		wantCode   string
+	}{
+		{name: "high", definition: notificationWorkflowJSON(), wantCode: authorization.CodeRiskApprovalRequired},
+		{name: "prohibited", definition: prohibitedSecurityControlWorkflowJSON(), wantCode: authorization.CodePolicyProhibited},
+	} {
+		for _, origin := range []authorization.RunOrigin{authorization.RunOriginDesignerPlan, authorization.RunOriginRPATask} {
+			t.Run(origin.String()+"/"+test.name, func(t *testing.T) {
+				app, dao, workflowID := newRpaAuthorizationTestApp(t, test.definition)
+				effects := newRpaAuthorizationEffects()
+				app.rpaDesignerRunEffects = effects.hooks()
+				input := rpaAuthorizationRunInputForDefinition(workflowID, origin.String()+"-"+test.name, test.definition)
+
+				var err error
+				if origin == authorization.RunOriginDesignerPlan {
+					_, err = app.rpaDesignerRunPlan(context.Background(), input)
+				} else {
+					_, err = app.rpaDesignerRunTask(context.Background(), input)
+				}
+				var authErr *authorization.Error
+				if !errors.As(err, &authErr) || authErr.Code != test.wantCode {
+					t.Fatalf("run error = %v; want %s", err, test.wantCode)
+				}
+				effects.assertNoSideEffects(t, origin.String()+" "+test.name+" rejection")
+				runs, listErr := dao.ListDesignerRunsFiltered(rpa.DesignerRunListFilter{WorkflowID: workflowID, Limit: 20})
+				if listErr != nil {
+					t.Fatal(listErr)
+				}
+				if len(runs) != 0 {
+					t.Fatalf("unauthorized run wrote history: %#v", runs)
+				}
+			})
+		}
+	}
+}
+
+func TestRpaDesignerDependenciesFrozenForEveryOrigin(t *testing.T) {
+	dependency := authorization.DependencySnapshot{
+		Key: "package:package", Kind: "package", ID: "package", WorkflowID: "workflow", Name: "frozen",
+	}
+	for _, origin := range []authorization.RunOrigin{authorization.RunOriginInteractive, authorization.RunOriginDesignerPlan, authorization.RunOriginRPATask} {
+		t.Run(origin.String(), func(t *testing.T) {
+			frozen := rpaDesignerRunDependencies(origin, map[string]authorization.DependencySnapshot{dependency.Key: dependency})
+			if frozen[dependency.Key].Name != "frozen" {
+				t.Fatalf("dependency was not frozen: %#v", frozen)
+			}
+			if empty := rpaDesignerRunDependencies(origin, map[string]authorization.DependencySnapshot{}); empty == nil {
+				t.Fatal("empty frozen dependency authority is nil")
+			}
+		})
+	}
+}
+
 func TestRpaDesignerPreflightPinsLiveTargetAndRejectsPostStartSwap(t *testing.T) {
 	app, dao, workflowID := newRpaAuthorizationTestApp(t, notificationWorkflowJSON())
 	effects := newRpaAuthorizationEffects()
@@ -382,11 +475,25 @@ func (g *appAuthorizationIDs) NewID(prefix string) (string, error) {
 	return fmt.Sprintf("%s%d", prefix, g.next), nil
 }
 
-func rpaAuthorizationRunInput(workflowID, runID string) RpaDesignerRunInput {
+func prohibitedSecurityControlWorkflowJSON() string {
+	definition := map[string]any{
+		"schemaVersion": 1,
+		"nodes":         []any{map[string]any{"id": "captcha", "type": "event-click", "label": "Captcha", "config": map[string]any{"selector": "#captcha"}}},
+		"edges":         []any{}, "variables": map[string]string{}, "settings": map[string]string{},
+	}
+	data, _ := json.Marshal(definition)
+	return string(data)
+}
+
+func rpaAuthorizationRunInputForDefinition(workflowID, runID, definitionJSON string) RpaDesignerRunInput {
 	return RpaDesignerRunInput{
 		ProfileID: "profile", WorkflowID: workflowID, TargetURL: "https://example.com",
-		DefinitionJSON: notificationWorkflowJSON(), RunMode: "workflow", RunID: runID,
+		DefinitionJSON: definitionJSON, RunMode: "workflow", RunID: runID,
 	}
+}
+
+func rpaAuthorizationRunInput(workflowID, runID string) RpaDesignerRunInput {
+	return rpaAuthorizationRunInputForDefinition(workflowID, runID, notificationWorkflowJSON())
 }
 
 func assertRpaRunAuthorizationError(t *testing.T, app *App, input RpaDesignerRunInput, code string) {

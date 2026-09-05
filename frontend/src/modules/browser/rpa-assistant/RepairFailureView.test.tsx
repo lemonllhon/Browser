@@ -21,9 +21,14 @@ describe('RepairFailureView', () => {
     expect(screen.getByText(/本次机会已消耗/)).toBeInTheDocument()
     rerender(<RepairFailureView state={{ ...state('ready'), preview: { ...state('ready').preview!, attemptsUsed: 2, exhausted: true } }} onStart={vi.fn()} onCancel={vi.fn()} onScreenshotChange={vi.fn()} onFullRerun={vi.fn()} onResume={vi.fn()} />)
     expect(screen.getByText(/次数已用尽/)).toBeInTheDocument()
-    rerender(<RepairFailureView state={{ ...state('applied'), recovery: { defaultRecovery: 'full_rerun', resumeSafe: true, resumeReasons: [], checkpointId: 'checkpoint', checkpointDigest: 'digest', stateDigest: 'state' } }} onStart={vi.fn()} onCancel={vi.fn()} onScreenshotChange={vi.fn()} onFullRerun={vi.fn()} onResume={vi.fn()} />)
-    expect(screen.getByRole('button', { name: '完整重跑' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '从失败节点继续' })).toBeInTheDocument()
+    const fullRerun = vi.fn()
+    const resume = vi.fn()
+    rerender(<RepairFailureView state={{ ...state('applied'), recovery: { defaultRecovery: 'full_rerun', resumeSafe: true, resumeReasons: [], checkpointId: 'checkpoint', checkpointDigest: 'digest', stateDigest: 'state' } }} onStart={vi.fn()} onCancel={vi.fn()} onScreenshotChange={vi.fn()} onFullRerun={fullRerun} onResume={resume} />)
+    expect(screen.getByText(/修复已应用但尚未运行/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '完整重跑' }))
+    fireEvent.click(screen.getByRole('button', { name: '从安全 checkpoint 继续' }))
+    expect(fullRerun).toHaveBeenCalledTimes(1)
+    expect(resume).toHaveBeenCalledTimes(1)
   })
 
   it('shows always policy as checked automatic authorization', () => {

@@ -128,7 +128,7 @@ export function assistantReducer(state: AssistantState, action: AssistantAction)
         sessionId: action.sessionId,
         requestId: action.requestId,
         globalSequence: 0,
-        terminalRequests: new Set(),
+        terminalRequests: state.terminalRequests,
         status: action.status,
         error: null,
         admission: action.status === 'context' ? null : state.admission,

@@ -1882,7 +1882,7 @@
               "visibleCondition": null,
               "options": [],
               "objectFields": [],
-              "aiWritable": false
+              "aiWritable": true
             },
             {
               "key": "blocks",
@@ -1974,7 +1974,7 @@
       "entry": false,
       "loopController": false,
       "ai": {
-        "eligible": false,
+        "eligible": true,
         "minimumRisk": "high",
         "riskRules": []
       },
@@ -2055,7 +2055,7 @@
               "visibleCondition": null,
               "options": [],
               "objectFields": [],
-              "aiWritable": false
+              "aiWritable": true
             },
             {
               "key": "blocks",
@@ -2076,7 +2076,7 @@
               },
               "options": [],
               "objectFields": [],
-              "aiWritable": true
+              "aiWritable": false
             }
           ]
         },
@@ -2120,7 +2120,7 @@
       "entry": false,
       "loopController": false,
       "ai": {
-        "eligible": false,
+        "eligible": true,
         "minimumRisk": "high",
         "riskRules": []
       },
@@ -2891,7 +2891,7 @@
               },
               "options": [],
               "objectFields": [],
-              "aiWritable": true
+              "aiWritable": false
             },
             {
               "key": "adminAuth",
@@ -2913,7 +2913,7 @@
               },
               "options": [],
               "objectFields": [],
-              "aiWritable": true
+              "aiWritable": false
             },
             {
               "key": "customAuth",
@@ -2935,7 +2935,7 @@
               },
               "options": [],
               "objectFields": [],
-              "aiWritable": true
+              "aiWritable": false
             }
           ]
         },
@@ -3014,7 +3014,7 @@
               },
               "options": [],
               "objectFields": [],
-              "aiWritable": true
+              "aiWritable": false
             },
             {
               "key": "outlookAddressMode",
@@ -3055,7 +3055,7 @@
                 }
               ],
               "objectFields": [],
-              "aiWritable": false
+              "aiWritable": true
             },
             {
               "key": "aliasPrefix",
@@ -3234,7 +3234,7 @@
               },
               "options": [],
               "objectFields": [],
-              "aiWritable": true
+              "aiWritable": false
             },
             {
               "key": "useRandomSubdomain",
@@ -3298,7 +3298,7 @@
               },
               "options": [],
               "objectFields": [],
-              "aiWritable": true
+              "aiWritable": false
             },
             {
               "key": "createBody",
@@ -3330,7 +3330,7 @@
               },
               "options": [],
               "objectFields": [],
-              "aiWritable": true
+              "aiWritable": false
             },
             {
               "key": "createUrl",
@@ -3362,7 +3362,7 @@
               },
               "options": [],
               "objectFields": [],
-              "aiWritable": true
+              "aiWritable": false
             },
             {
               "key": "createMethod",
@@ -3419,7 +3419,7 @@
                 }
               ],
               "objectFields": [],
-              "aiWritable": true
+              "aiWritable": false
             },
             {
               "key": "createHeaders",
@@ -3451,7 +3451,7 @@
               },
               "options": [],
               "objectFields": [],
-              "aiWritable": true
+              "aiWritable": false
             },
             {
               "key": "createBody",
@@ -3483,7 +3483,7 @@
               },
               "options": [],
               "objectFields": [],
-              "aiWritable": true
+              "aiWritable": false
             },
             {
               "key": "emailPath",
@@ -3515,7 +3515,7 @@
               },
               "options": [],
               "objectFields": [],
-              "aiWritable": true
+              "aiWritable": false
             },
             {
               "key": "sessionIdPath",
@@ -3547,7 +3547,7 @@
               },
               "options": [],
               "objectFields": [],
-              "aiWritable": true
+              "aiWritable": false
             }
           ]
         },
@@ -3744,7 +3744,7 @@
               },
               "options": [],
               "objectFields": [],
-              "aiWritable": true
+              "aiWritable": false
             },
             {
               "key": "emailTimeBufferMs",
@@ -3817,7 +3817,7 @@
               },
               "options": [],
               "objectFields": [],
-              "aiWritable": true
+              "aiWritable": false
             },
             {
               "key": "receiveMethod",
@@ -3883,7 +3883,7 @@
                 }
               ],
               "objectFields": [],
-              "aiWritable": true
+              "aiWritable": false
             },
             {
               "key": "receiveHeaders",
@@ -3924,7 +3924,7 @@
               },
               "options": [],
               "objectFields": [],
-              "aiWritable": true
+              "aiWritable": false
             },
             {
               "key": "receiveBody",
@@ -3965,7 +3965,7 @@
               },
               "options": [],
               "objectFields": [],
-              "aiWritable": true
+              "aiWritable": false
             },
             {
               "key": "messagesPath",
@@ -3987,7 +3987,7 @@
               },
               "options": [],
               "objectFields": [],
-              "aiWritable": true
+              "aiWritable": false
             },
             {
               "key": "codePath",
@@ -4009,7 +4009,7 @@
               },
               "options": [],
               "objectFields": [],
-              "aiWritable": true
+              "aiWritable": false
             },
             {
               "key": "lookupMode",
@@ -4116,7 +4116,7 @@
               },
               "options": [],
               "objectFields": [],
-              "aiWritable": true
+              "aiWritable": false
             },
             {
               "key": "detailLimit",
@@ -4186,7 +4186,7 @@
               },
               "options": [],
               "objectFields": [],
-              "aiWritable": true
+              "aiWritable": false
             }
           ]
         },
@@ -4296,7 +4296,7 @@
               "visibleCondition": null,
               "options": [],
               "objectFields": [],
-              "aiWritable": true
+              "aiWritable": false
             },
             {
               "key": "emailApiJson",
@@ -4314,7 +4314,7 @@
               "visibleCondition": null,
               "options": [],
               "objectFields": [],
-              "aiWritable": true
+              "aiWritable": false
             }
           ]
         }
@@ -4342,12 +4342,12 @@
       "entry": false,
       "loopController": false,
       "ai": {
-        "eligible": false,
+        "eligible": true,
         "minimumRisk": "high",
         "riskRules": []
       },
       "repairPolicy": {
-        "eligible": false,
+        "eligible": true,
         "writablePaths": [
           "/config/timeoutMs"
         ],
@@ -9478,7 +9478,7 @@
               "visibleCondition": null,
               "options": [],
               "objectFields": [],
-              "aiWritable": true
+              "aiWritable": false
             },
             {
               "key": "jsonCode",
@@ -9499,7 +9499,7 @@
               },
               "options": [],
               "objectFields": [],
-              "aiWritable": true
+              "aiWritable": false
             },
             {
               "key": "url",
@@ -9572,7 +9572,7 @@
               },
               "options": [],
               "objectFields": [],
-              "aiWritable": true
+              "aiWritable": false
             },
             {
               "key": "path",
@@ -9949,8 +9949,8 @@
       "entry": false,
       "loopController": false,
       "ai": {
-        "eligible": false,
-        "minimumRisk": "prohibited",
+        "eligible": true,
+        "minimumRisk": "high",
         "riskRules": [
           {
             "when": {
@@ -9960,7 +9960,7 @@
                 "remove"
               ]
             },
-            "risk": "prohibited",
+            "risk": "high",
             "effect": "cookie-write-or-remove"
           },
           {
@@ -9968,7 +9968,7 @@
               "path": "/config/useJson",
               "equals": true
             },
-            "risk": "prohibited",
+            "risk": "high",
             "effect": "opaque-cookie-operation"
           }
         ]
@@ -10052,7 +10052,7 @@
                 }
               ],
               "objectFields": [],
-              "aiWritable": true
+              "aiWritable": false
             }
           ]
         },
@@ -10114,7 +10114,7 @@
       "entry": false,
       "loopController": false,
       "ai": {
-        "eligible": false,
+        "eligible": true,
         "minimumRisk": "high",
         "riskRules": []
       },
@@ -10126,7 +10126,7 @@
       "aiDefaultConfig": {
         "disableBlock": false,
         "description": "",
-        "resetMode": "auto"
+        "resetMode": "cookies-only"
       }
     },
     {
@@ -14853,7 +14853,7 @@
               "visibleCondition": null,
               "options": [],
               "objectFields": [],
-              "aiWritable": false
+              "aiWritable": true
             },
             {
               "key": "preloadScripts",
@@ -14882,7 +14882,7 @@
                   "kind": "boolean"
                 }
               ],
-              "aiWritable": true
+              "aiWritable": false
             }
           ]
         },
@@ -14953,12 +14953,12 @@
       "entry": false,
       "loopController": false,
       "ai": {
-        "eligible": false,
-        "minimumRisk": "prohibited",
+        "eligible": true,
+        "minimumRisk": "high",
         "riskRules": []
       },
       "repairPolicy": {
-        "eligible": false,
+        "eligible": true,
         "writablePaths": [
           "/config/timeout"
         ],
@@ -14971,7 +14971,7 @@
         "description": "",
         "timeout": 20000,
         "context": "website",
-        "code": "console.log(\"Hello world!\");\nautomaNextBlock()",
+        "code": "automaNextBlock()",
         "preloadScripts": [],
         "everyNewTab": false,
         "runBeforeLoad": false
@@ -17352,7 +17352,7 @@
                 }
               ],
               "objectFields": [],
-              "aiWritable": true
+              "aiWritable": false
             },
             {
               "key": "selector",
@@ -17370,7 +17370,7 @@
               "visibleCondition": null,
               "options": [],
               "objectFields": [],
-              "aiWritable": true
+              "aiWritable": false
             },
             {
               "key": "insertAt",
@@ -17491,7 +17491,7 @@
               "visibleCondition": null,
               "options": [],
               "objectFields": [],
-              "aiWritable": false
+              "aiWritable": true
             },
             {
               "key": "css",
@@ -17509,7 +17509,7 @@
               "visibleCondition": null,
               "options": [],
               "objectFields": [],
-              "aiWritable": false
+              "aiWritable": true
             },
             {
               "key": "javascript",
@@ -17527,7 +17527,7 @@
               "visibleCondition": null,
               "options": [],
               "objectFields": [],
-              "aiWritable": false
+              "aiWritable": true
             },
             {
               "key": "preloadScripts",
@@ -17566,7 +17566,7 @@
                   "placeholder": "https://example.com/script.js"
                 }
               ],
-              "aiWritable": true
+              "aiWritable": false
             }
           ]
         },
@@ -17638,12 +17638,12 @@
       "entry": false,
       "loopController": false,
       "ai": {
-        "eligible": false,
-        "minimumRisk": "prohibited",
+        "eligible": true,
+        "minimumRisk": "high",
         "riskRules": []
       },
       "repairPolicy": {
-        "eligible": false,
+        "eligible": true,
         "writablePaths": [
           "/config/waitForSelector",
           "/config/waitSelectorTimeout"
@@ -17657,7 +17657,7 @@
         "disableBlock": false,
         "description": "",
         "javascript": "",
-        "html": "",
+        "html": "<div></div>",
         "css": "",
         "preloadScripts": [],
         "findBy": "cssSelector",

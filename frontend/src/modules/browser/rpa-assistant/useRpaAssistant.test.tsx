@@ -62,6 +62,36 @@ describe('useRpaAssistant', () => {
 		expect(harness.result.current.state.error).toBeNull()
 	})
 
+  it('keeps every admitted AI patch in preview until the user explicitly applies it', async () => {
+    const harness = renderAssistant()
+    await harness.start()
+    harness.transport.emitAdmission()
+    await waitFor(() => expect(harness.result.current.state.status).toBe('patch'))
+
+    expect(harness.transport.commit).not.toHaveBeenCalled()
+    expect(harness.updateDefinition).not.toHaveBeenCalled()
+  })
+
+  it('shows clarification submission failures instead of leaving interpretation pending', async () => {
+    const harness = renderAssistant({ clarify: vi.fn(async () => { throw new Error('clarification unavailable') }) })
+    await harness.start()
+    harness.transport.emit({ type: 'clarification', stage: 'clarification_required', payload: { round: 1, questions: [{ questionId: 'q', prompt: 'Choose', answerKind: 'single_choice', options: ['a'], blockingReason: 'required' }] } })
+    await waitFor(() => expect(harness.result.current.state.status).toBe('clarification'))
+
+    await act(async () => { await harness.result.current.answerClarification([{ questionId: 'q', values: ['a'] }]) })
+
+    expect(harness.result.current.state.status).toBe('failure')
+    expect(harness.result.current.state.error?.message).toBe('clarification unavailable')
+  })
+
+  it('rejects repair conversations from normal Assistant recovery', async () => {
+    const harness = renderAssistant()
+    await waitFor(() => expect(harness.result.current.state.configured).toBe(true))
+
+    await expect(harness.result.current.resumeConversation('repair-session-old')).rejects.toThrow('Repair conversations')
+    expect(harness.result.current.attachments.sessionId).toBe('')
+  })
+
   it('applies one matching commit through one locked history update with fixed IDs', async () => {
     const harness = renderAssistant()
     await harness.start()
@@ -177,13 +207,13 @@ describe('useRpaAssistant', () => {
     })
     await waitFor(() => expect(harness.result.current.state.configured).toBe(true))
     act(() => harness.result.current.open())
-    await act(async () => { await harness.result.current.resumeConversation('retained-session') })
+		await act(async () => { await harness.result.current.resumeConversation('assistant-session-retained') })
     act(() => {
       harness.result.current.attachments.toggle('attachment-1')
       harness.result.current.setPrompt('Use the retained image')
     })
     await act(async () => { await harness.result.current.start() })
-    expect(harness.transport.issueImages).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'retained-session', includeScreenshot: true, attachmentIds: ['attachment-1'] }))
+		expect(harness.transport.issueImages).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'assistant-session-retained', includeScreenshot: true, attachmentIds: ['attachment-1'] }))
     expect(appendMessage).toHaveBeenCalledWith(expect.objectContaining({ attachmentIds: ['attachment-1'], text: 'Use the retained image' }))
   })
 

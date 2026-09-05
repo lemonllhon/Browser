@@ -39,7 +39,6 @@ func TestValidateCatalogFields(t *testing.T) {
 	}{
 		{name: "unknown node", node: sharedrpa.WorkflowNode{ID: "unknown", Type: "missing", Config: map[string]any{}}, code: "unknown_node"},
 		{name: "compat alias rejected", node: sharedrpa.WorkflowNode{ID: "alias", Type: "go-forward", Config: map[string]any{}}, code: "unknown_node"},
-		{name: "AI ineligible", node: sharedrpa.WorkflowNode{ID: "cookie", Type: "cookie", Config: cloneConfig(catalogNodeByType(t, catalog, "cookie").DefaultConfig)}, code: "ai_ineligible_node"},
 		{name: "unknown field", node: sharedrpa.WorkflowNode{ID: "delay", Type: "delay", Config: map[string]any{"time": 1, "opaque": true}}, code: "unknown_config_field"},
 		{name: "invalid type", node: sharedrpa.WorkflowNode{ID: "delay", Type: "delay", Config: map[string]any{"time": "100"}}, code: "invalid_config_type"},
 		{name: "invalid option", node: sharedrpa.WorkflowNode{ID: "click", Type: "event-click", Config: map[string]any{"clickMode": "unknown"}}, code: "invalid_config_value"},

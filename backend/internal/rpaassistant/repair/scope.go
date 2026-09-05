@@ -239,7 +239,7 @@ func ValidateScope(scope RepairScope, patch sharedrpa.WorkflowPatch, now time.Ti
 		}
 		if assignment.ClientRef != "" {
 			for _, operation := range patch.Operations {
-				if added, ok := operation.(*sharedrpa.AddNodeOperation); ok && added.ClientRef == assignment.ClientRef && !stringSet(scope.AllowedNewNodePaths[added.NodeType])[assignment.ConfigPath] {
+				if added, ok := operation.(*sharedrpa.AddNodeOperation); ok && added.ClientRef == assignment.ClientRef && !pathAllowed(scope.AllowedNewNodePaths[added.NodeType], assignment.ConfigPath) {
 					return &Error{Code: CodeScopeViolation, Message: "Repair element assignment uses an out-of-scope new-node path"}
 				}
 			}
@@ -339,25 +339,32 @@ func stringSet(values []string) map[string]bool {
 }
 
 func pathsAllowed(allowed []string, set map[string]any, unset []string) bool {
-	paths := stringSet(allowed)
 	for path := range set {
-		if !paths[path] {
+		if !pathAllowed(allowed, path) {
 			return false
 		}
 	}
 	for _, path := range unset {
-		if !paths[path] {
+		if !pathAllowed(allowed, path) {
 			return false
 		}
 	}
 	return len(set)+len(unset) > 0
 }
 
+func pathAllowed(allowed []string, path string) bool {
+	for _, pattern := range allowed {
+		if repairPathPatternMatches(pattern, path) {
+			return true
+		}
+	}
+	return false
+}
+
 func addNodeConfigAllowed(allowed []string, config map[string]any) bool {
-	paths := stringSet(allowed)
 	for key := range config {
-		path := "/config/" + strings.ReplaceAll(strings.ReplaceAll(key, "~", "~0"), "/", "~1")
-		if !paths[path] {
+		path := "/config/" + encodeRepairJSONPointerToken(key)
+		if !pathAllowed(allowed, path) {
 			return false
 		}
 	}
@@ -370,7 +377,7 @@ func edgeFieldsAllowed(set map[string]any) bool {
 	}
 	for path := range set {
 		switch path {
-		case "/condition", "/edgeType", "/pathStrategy", "/description", "/label":
+		case "condition", "edgeType", "pathStrategy", "description", "label":
 		default:
 			return false
 		}

@@ -91,15 +91,15 @@ func addNodeGroundingRequirements(opID, clientRef string, node sharedrpa.Workflo
 	catalogNode, _ := catalogNode(catalog, node.Type)
 	requirements := []groundingRequirement{}
 	for _, contract := range catalogNode.SelectorAssignments {
-		if contract.AIWritable != nil && !*contract.AIWritable {
-			continue
-		}
 		paths := selectorContractPaths(contract, node.Config)
 		for _, path := range paths {
 			value, present := valueAtConfigPath(providedConfig, path)
 			hasSelector := present && nonEmptyJSONValue(value)
 			if hasSelector {
 				*findings = append(*findings, operationFinding("raw_selector_not_allowed", opID, fmt.Sprintf("AI patch cannot provide raw selector at %q", path)))
+			}
+			if contract.AIWritable != nil && !*contract.AIWritable {
+				continue
 			}
 			if contract.Required || hasSelector {
 				requirements = append(requirements, groundingRequirement{opID: opID, clientRef: clientRef, path: path, role: contract.Role, required: contract.Required})
@@ -132,9 +132,6 @@ func updateNodeGroundingRequirements(opID, nodeID string, node sharedrpa.Workflo
 	requirements := []groundingRequirement{}
 	seen := map[string]bool{}
 	for _, contract := range catalogNode.SelectorAssignments {
-		if contract.AIWritable != nil && !*contract.AIWritable {
-			continue
-		}
 		paths := selectorContractPaths(contract, prospective.Config)
 		for _, selectorPath := range paths {
 			affected := false
@@ -152,6 +149,9 @@ func updateNodeGroundingRequirements(opID, nodeID string, node sharedrpa.Workflo
 			hasSelector := present && nonEmptyJSONValue(value)
 			if hasSelector {
 				*findings = append(*findings, operationFinding("raw_selector_not_allowed", opID, fmt.Sprintf("AI patch cannot provide raw selector at %q", selectorPath)))
+			}
+			if contract.AIWritable != nil && !*contract.AIWritable {
+				continue
 			}
 			for _, unsetPath := range unset {
 				if contract.Required && pathsOverlap(unsetPath, selectorPath) {

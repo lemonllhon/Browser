@@ -11,7 +11,7 @@
     "requestId": { "type": "string", "minLength": 1, "maxLength": 128 },
     "sequence": { "type": "integer", "minimum": 1 },
     "type": {
-      "enum": ["context", "interpretation", "clarification", "retrieval", "generation", "correction", "validation", "admission", "usage", "cancelled", "failed", "completed"]
+      "enum": ["context", "interpretation", "clarification", "retrieval", "generation", "draft", "correction", "validation", "admission", "usage", "cancelled", "failed", "completed"]
     },
     "stage": { "type": "string", "minLength": 1, "maxLength": 128 },
     "terminal": { "type": "boolean" },

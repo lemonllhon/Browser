@@ -400,14 +400,17 @@ func (a *App) rpaDesignerRun(ctx context.Context, input RpaDesignerRunInput, ori
 }
 
 func (a *App) authorizeRpaDesignerPreparedRun(permitID string, origin authorization.RunOrigin, prepared rpaPreparedAuthorization) error {
-	if origin != authorization.RunOriginInteractive {
-		return nil
-	}
 	if prepared.assessment.Level == authorization.RiskProhibited {
-		return &authorization.Error{Code: authorization.CodePolicyProhibited, Message: "reachable run contains a prohibited effect"}
+		return &authorization.Error{Code: authorization.CodePolicyProhibited, Message: fmt.Sprintf("%s run contains a prohibited reachable effect", origin.String())}
 	}
 	if prepared.assessment.Level != authorization.RiskHigh {
 		return nil
+	}
+	if origin != authorization.RunOriginInteractive {
+		return &authorization.Error{
+			Code:    authorization.CodeRiskApprovalRequired,
+			Message: fmt.Sprintf("%s high-risk run is blocked because persistent authorization is unavailable", origin.String()),
+		}
 	}
 	if a.rpaTrialPermits == nil {
 		return &authorization.Error{Code: authorization.CodeRiskApprovalRequired, Message: "high-risk run requires a trial permit"}
@@ -477,9 +480,6 @@ func rpaDesignerRunUsesAssistantDOMFreshness(origin authorization.RunOrigin, rep
 }
 
 func rpaDesignerRunDependencies(origin authorization.RunOrigin, input map[string]authorization.DependencySnapshot) map[string]rpaDesignerFrozenDependency {
-	if origin != authorization.RunOriginInteractive && len(input) == 0 {
-		return nil
-	}
 	return rpaDesignerFrozenDependencies(input)
 }
 

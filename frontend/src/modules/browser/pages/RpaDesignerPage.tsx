@@ -136,9 +136,6 @@ export function RpaDesignerPage() {
   const [selectedNodeId, setSelectedNodeId] = useState('')
   const [selectedCanvasNodeIds, setSelectedCanvasNodeIds] = useState<string[]>([])
   const [connectSourceId, setConnectSourceId] = useState('')
-	const autoRunSegmentRef = useRef('')
-	const autoRepairSegmentRef = useRef('')
-	const autoRepairRerunRef = useRef('')
 	const continuedSegmentRef = useRef('')
 	const verifiedSegmentRef = useRef('')
   const clearConnectSource = useCallback(() => setConnectSourceId(''), [])
@@ -316,31 +313,12 @@ export function RpaDesignerPage() {
     acquireMutationLock: acquireDefinitionMutationLock,
     releaseMutationLock: releaseDefinitionMutationLock,
     onSelectNode: setSelectedNodeId,
-	autoApplyGenerated: true,
   })
   const repair = useRpaRepair({
     workflowId: activeWorkflow?.workflowId || '', definitionRef, profileId: resolvedRunProfileId, assistant,
     onFullRerun: () => { void runDesignerWorkflow() },
     onResumeFromNode: (nodeId, checkpoint) => { void runDesignerWorkflow('from-node', nodeId, { repairCheckpoint: checkpoint }) },
   })
-
-	useEffect(() => {
-		const segment = assistant.lastGeneratedSegment
-		if (!segment || autoRunSegmentRef.current === segment.admissionId) return
-		autoRunSegmentRef.current = segment.admissionId
-		setSelectedNodeId(segment.firstNodeId)
-		void runDesignerWorkflow('from-node', segment.firstNodeId, { definitionOverride: generatedSegmentRunDefinition(segment) })
-	}, [assistant.lastGeneratedSegment, runDesignerWorkflow])
-
-	useEffect(() => {
-		const segment = assistant.lastGeneratedSegment
-		if (!segment || designerRun?.status !== 'failed' || designerRun.startNodeId !== segment.firstNodeId || autoRepairSegmentRef.current === segment.admissionId) return
-		const failedStep = designerRun.steps.find(step => step.status === 'failed')
-		if (!failedStep) return
-		autoRepairSegmentRef.current = segment.admissionId
-		setSelectedNodeId(failedStep.nodeId)
-		repair.repairAutomatically(designerRun, failedStep)
-	}, [assistant.lastGeneratedSegment, designerRun, repair.repairAutomatically])
 
 	useEffect(() => {
 		const segment = assistant.lastGeneratedSegment
@@ -357,14 +335,7 @@ export function RpaDesignerPage() {
 		void assistant.verifyAfterRun(segment.nodeIds)
 	}, [assistant.lastGeneratedSegment, assistant.verifyAfterRun, designerRun])
 
-	useEffect(() => {
-		const segment = assistant.lastGeneratedSegment
-		if (!segment || repair.state.phase !== 'applied' || !repair.automaticRunId || autoRepairRerunRef.current === repair.automaticRunId) return
-		autoRepairRerunRef.current = repair.automaticRunId
-		void runDesignerWorkflow('from-node', segment.firstNodeId, { definitionOverride: generatedSegmentRunDefinition(segment, definition) })
-	}, [assistant.lastGeneratedSegment, definition, repair.automaticRunId, repair.state.phase, runDesignerWorkflow])
-
-  useElementSelectorStateSync({
+	useElementSelectorStateSync({
     profiles,
     resolvedRunProfileId,
     selectorState: elementSelector,
@@ -873,7 +844,15 @@ export function RpaDesignerPage() {
                 screenshotMetadata={assistant.state.context?.screenshot || null}
                 recentFailure={designerRun?.status === 'failed' ? designerRun.error || 'Run failed' : undefined}
                 onOpenSettings={() => navigate(`/settings?section=ai-model&returnTo=${encodeURIComponent(window.location.pathname)}`)}
-                onTrialRun={() => void runDesignerWorkflow()}
+                onTrialRun={() => {
+                  const segment = assistant.lastGeneratedSegment
+                  if (segment) {
+                    setSelectedNodeId(segment.firstNodeId)
+                    void runDesignerWorkflow('from-node', segment.firstNodeId, { definitionOverride: generatedSegmentRunDefinition(segment, definition) })
+                    return
+                  }
+                  void runDesignerWorkflow()
+                }}
                 onOpenRun={runId => { setActiveTab('logs'); void openDesignerHistoryRun(runId) }}
               />
             ) : null}

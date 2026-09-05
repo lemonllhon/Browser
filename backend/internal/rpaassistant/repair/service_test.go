@@ -62,6 +62,22 @@ type repairContextStub struct {
 func (s *repairContextStub) Capture(context.Context, grounding.CaptureRequest) (grounding.SnapshotSummary, error) {
 	return grounding.SnapshotSummary{SnapshotID: "refreshed", ProfileID: "profile", TargetID: "target", DOMSignature: strings.Repeat("e", 64)}, nil
 }
+func (s *repairContextStub) CaptureContext(ctx context.Context, request grounding.CaptureRequest, contextRequest grounding.ContextRequest) (grounding.SnapshotSummary, grounding.UntrustedPageContext, error) {
+	summary, err := s.Capture(ctx, request)
+	if err != nil {
+		return grounding.SnapshotSummary{}, grounding.UntrustedPageContext{}, err
+	}
+	page, err := s.ContextForProvider(ctx, summary.SnapshotID, contextRequest)
+	return summary, page, err
+}
+func (s *repairContextStub) SnapshotContext(ctx context.Context, snapshotID, profileID, targetID string, contextRequest grounding.ContextRequest) (grounding.SnapshotSummary, grounding.UntrustedPageContext, error) {
+	summary, err := s.VerifySnapshot(ctx, snapshotID, profileID, targetID)
+	if err != nil {
+		return grounding.SnapshotSummary{}, grounding.UntrustedPageContext{}, err
+	}
+	page, err := s.ContextForProvider(ctx, snapshotID, contextRequest)
+	return summary, page, err
+}
 func (s *repairContextStub) VerifySnapshot(context.Context, string, string, string) (grounding.SnapshotSummary, error) {
 	if s.fail {
 		return grounding.SnapshotSummary{}, errors.New("stale")

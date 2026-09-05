@@ -126,6 +126,10 @@ func decodeJSONPointerToken(value string) (string, error) {
 	return builder.String(), nil
 }
 
+func encodeJSONPointerToken(value string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(value, "~", "~0"), "/", "~1")
+}
+
 func parseArrayIndex(value string, length int) (int, error) {
 	if value == "-" {
 		return 0, fmt.Errorf("array append token is not allowed")
