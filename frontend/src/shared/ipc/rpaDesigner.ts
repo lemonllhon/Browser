@@ -26,6 +26,7 @@ import {
   METHOD_RPA_DESIGNER_AI_AGENT_RUN_DETAIL,
   METHOD_RPA_DESIGNER_AI_AGENT_SOLIDIFY_TRACE,
   METHOD_RPA_DESIGNER_AI_AGENT_CONTROL,
+  METHOD_RPA_DESIGNER_AI_FAILURE_CHAINS_LIST,
   METHOD_RPA_DESIGNER_SELECTOR_RESULT_GET,
   METHOD_RPA_DESIGNER_SELECTOR_START,
   METHOD_RPA_DESIGNER_SELECTOR_STOP,
@@ -1105,6 +1106,46 @@ export function encodeRpaDesignerAIAgentRunsListRequest(message: { workflowId: s
 
 export function encodeRpaDesignerAIAgentRunDetailRequest(message: { runId: string }): Uint8Array {
   return encodeStringField(1, message.runId)
+}
+
+export type ProtoRpaDesignerAIFailureChain = {
+  runId: string
+  workflowId: string
+  nodeId: string
+  nodeType: string
+  classification: string
+  bundle: Record<string, unknown>
+  outcome: string
+  summary: string
+  createdAt: string
+}
+
+export async function listRpaDesignerAIFailureChains(workflowId: string, limit = 50): Promise<ProtoRpaDesignerAIFailureChain[]> {
+  const payload = await rpaDesignerProtoClient.request(
+    METHOD_RPA_DESIGNER_AI_FAILURE_CHAINS_LIST,
+    encodeRpaDesignerAIFailureChainsListRequest({ workflowId, limit }),
+  )
+  const parsed = parseDesignerJsonResponse<{ chains?: Partial<ProtoRpaDesignerAIFailureChain>[] }>(payload, { chains: [] })
+  return Array.isArray(parsed.chains)
+    ? parsed.chains.map(chain => ({
+        runId: typeof chain.runId === 'string' ? chain.runId : '',
+        workflowId: typeof chain.workflowId === 'string' ? chain.workflowId : '',
+        nodeId: typeof chain.nodeId === 'string' ? chain.nodeId : '',
+        nodeType: typeof chain.nodeType === 'string' ? chain.nodeType : '',
+        classification: typeof chain.classification === 'string' ? chain.classification : '',
+        bundle: (chain.bundle && typeof chain.bundle === 'object' ? chain.bundle : {}) as Record<string, unknown>,
+        outcome: typeof chain.outcome === 'string' ? chain.outcome : '',
+        summary: typeof chain.summary === 'string' ? chain.summary : '',
+        createdAt: typeof chain.createdAt === 'string' ? chain.createdAt : '',
+      }))
+    : []
+}
+
+export function encodeRpaDesignerAIFailureChainsListRequest(message: { workflowId: string; limit: number }): Uint8Array {
+  return concatBytes([
+    encodeStringField(1, message.workflowId),
+    encodeInt32Field(2, Math.trunc(message.limit) || 0),
+  ])
 }
 
 export async function controlRpaDesignerAIAgent(input: { runId: string; nodeId: string; action: 'pause' | 'resume' | 'cancel' }): Promise<{ ok: boolean; action: string }> {

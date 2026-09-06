@@ -681,11 +681,11 @@ export function RpaDesignerPage() {
                     className="w-[220px]"
                     value={runTargetUrl}
                     onChange={event => setRunTargetUrl(event.target.value)}
-                    placeholder="about:blank 或 https://example.com"
+                    placeholder="留空则打开实例启动页"
                     disabled={definitionMutationLocked || actionBusy === 'designer-run' || actionBusy === 'designer-connect'}
-                    title="试运行目标页面"
+                    title="试运行目标页面（留空可直接冷启动运行，入口重置节点会在浏览器启动前清空数据并重置指纹）"
                   />
-                  <Button size="sm" variant="secondary" onClick={() => void connectDesignerTarget()} loading={actionBusy === 'designer-connect'} disabled={definitionMutationLocked || !resolvedRunProfileId || actionBusy === 'designer-run'}>
+                  <Button size="sm" variant="secondary" onClick={() => void connectDesignerTarget()} loading={actionBusy === 'designer-connect'} disabled={definitionMutationLocked || !resolvedRunProfileId || actionBusy === 'designer-run'} title="可选：启动实例并打开目标页面（不连接也可直接运行，冷启动会在浏览器启动前执行入口重置）">
                     <Link2 className="h-3.5 w-3.5" />
                     连接页面
                   </Button>

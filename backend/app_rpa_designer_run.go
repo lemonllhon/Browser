@@ -157,9 +157,32 @@ func (a *App) rpaDesignerRun(ctx context.Context, input RpaDesignerRunInput, ori
 
 	preflightResetNodeID := ""
 	var preflightResetOutput map[string]interface{}
-	if snapshot.Mode != authorization.InteractiveRunSingleNode && startNodeID == "" && resumeContext == nil {
-		preflightResetNodeID = rpaDesignerEntryResetNodeID(definition)
-		if preflightResetNodeID != "" {
+	// 入口重置预检：触发器后第一个节点是 reset-browser-data 时，在浏览器启动前
+	// 清空用户数据并重置指纹（这是 reset 唯一可用的执行时机）。
+	// workflow 模式与 from-node 模式均生效——from-node 的起始节点能到达 reset 时
+	// 同样先重置；single-node 单节点调试不重置；断点恢复不重置（保持现场）。
+	if snapshot.Mode != authorization.InteractiveRunSingleNode && resumeContext == nil {
+		entryResetNodeID := rpaDesignerEntryResetNodeID(definition)
+		if entryResetNodeID != "" && startNodeID != "" && startNodeID != entryResetNodeID {
+			// from-node 模式：这里还没构建执行用的索引，临时建一份做可达性判断。
+			tempNodesByID := make(map[string]rpaDesignerWorkflowNode, len(definition.Nodes))
+			for _, node := range definition.Nodes {
+				if strings.TrimSpace(node.ID) != "" {
+					tempNodesByID[node.ID] = node
+				}
+			}
+			tempOutgoing := make(map[string][]rpaDesignerWorkflowEdge)
+			for _, edge := range definition.Edges {
+				if strings.TrimSpace(edge.Source) != "" && strings.TrimSpace(edge.Target) != "" {
+					tempOutgoing[edge.Source] = append(tempOutgoing[edge.Source], edge)
+				}
+			}
+			if !rpaDesignerReachableFromStart(definition, tempNodesByID, tempOutgoing, startNodeID, entryResetNodeID) {
+				entryResetNodeID = ""
+			}
+		}
+		if entryResetNodeID != "" {
+			preflightResetNodeID = entryResetNodeID
 			preflightResetOutput, err = a.clearRpaDesignerRunProfileData(profileID)
 			if err != nil {
 				a.finishRpaDesignerRunWithError(result, startedAt, "failed", err.Error())
@@ -188,10 +211,14 @@ func (a *App) rpaDesignerRun(ctx context.Context, input RpaDesignerRunInput, ori
 		a.finishRpaDesignerRunWithError(result, startedAt, "failed", err.Error())
 		return nil, err
 	}
-	if preflightResetNodeID == "" && origin == authorization.RunOriginInteractive && !rpaDesignerTargetIdentityMatches(snapshot.TargetID, snapshot.TargetURL, session) {
+	// 目标身份严格校验仅针对已绑定在线目标的运行（TargetID 非空）。
+	// 冷启动（未连接页面，TargetID 为空）由会话启动逻辑按输入 URL 打开新目标。
+	if preflightResetNodeID == "" && origin == authorization.RunOriginInteractive && strings.TrimSpace(snapshot.TargetID) != "" && !rpaDesignerTargetIdentityMatches(snapshot.TargetID, snapshot.TargetURL, session) {
 		return nil, rpaDesignerTargetMismatchError()
 	}
-	if preflightResetNodeID != "" && normalizeRpaDesignerURL(snapshot.TargetURL) != normalizeRpaDesignerURL(session.Target.Url) {
+	// 入口重置节点的 URL 校验仅在显式输入了目标 URL 时生效；冷启动未填 URL 时
+	// 浏览器落在启动页即可——重置预检已在浏览器启动前完成，工作流会自行导航。
+	if preflightResetNodeID != "" && strings.TrimSpace(snapshot.TargetURL) != "" && normalizeRpaDesignerURL(snapshot.TargetURL) != normalizeRpaDesignerURL(session.Target.Url) {
 		return nil, rpaDesignerTargetMismatchError()
 	}
 	// 非交互来源（plan/task）目标身份软校验：目标偏移不阻断调度运行（运行畅通），

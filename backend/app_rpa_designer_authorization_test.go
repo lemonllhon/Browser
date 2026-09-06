@@ -218,6 +218,9 @@ func TestRpaDesignerPreflightPinsLiveTargetAndRejectsPostStartSwap(t *testing.T)
 }
 
 func TestRpaDesignerPreflightRequiresConnectedTarget(t *testing.T) {
+	// 运行畅通原则：未连接页面时普通运行冷启动放行（新会话按输入 URL 打开，
+	// 入口重置节点可在浏览器启动前清数据+重置指纹）；修复续跑与断点恢复
+	// 依赖当时的页面状态，仍保持严格绑定并要求完整重跑。
 	app, _, workflowID := newRpaAuthorizationTestApp(t, notificationWorkflowJSON())
 	effects := newRpaAuthorizationEffects()
 	hooks := effects.hooks()
@@ -226,10 +229,13 @@ func TestRpaDesignerPreflightRequiresConnectedTarget(t *testing.T) {
 	}
 	app.rpaDesignerRunEffects = hooks
 
-	_, err := app.RpaDesignerRunPreflight(context.Background(), rpaAuthorizationRunInput(workflowID, "target-unavailable-run"))
 	var authErr *authorization.Error
-	if !errors.As(err, &authErr) || authErr.Code != authorization.CodeInvalidRunRequest || authErr.Message != "请先在 Designer 点击“连接页面”启动实例并打开目标页面，然后重试" {
-		t.Fatalf("disconnected target error = %#v", err)
+	coldStart, err := app.RpaDesignerRunPreflight(context.Background(), rpaAuthorizationRunInput(workflowID, "cold-start-run"))
+	if err != nil {
+		t.Fatalf("cold-start preflight without connected target must pass: %#v", err)
+	}
+	if coldStart.TargetID != "" {
+		t.Fatalf("cold-start snapshot must not pin a live target ID, got %q", coldStart.TargetID)
 	}
 
 	resume := rpaAuthorizationRunInput(workflowID, "resume-target-unavailable-run")

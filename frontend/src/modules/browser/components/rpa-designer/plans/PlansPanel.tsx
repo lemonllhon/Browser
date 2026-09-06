@@ -18,6 +18,7 @@ import { errorToMessage } from '../model/errors'
 import type { DefinitionChangeHandler, SaveWorkflowDefinitionHandler, WorkflowDefinition, WorkflowNodeConfig, WorkflowTriggerItem } from '../model/types'
 import { formatDesignerDateTime } from '../logs/runModel'
 import { numberInputValue } from '../settings/settingsModel'
+import { planTriggerTakeoverOverride } from './planModel'
 import { StorageJsonPanel } from '../storage/StoragePanel'
 import { EmptyDashboardState, FlowLine, MetricPanel } from '../ui/DesignerPrimitives'
 import type { DesignerPlanForm, DesignerPlanStatus } from './types'
@@ -406,6 +407,11 @@ export function PlansPanel({
                     <span className="truncate text-sm font-medium text-[var(--color-text-primary)]" title={plan.name}>{plan.name}</span>
                     <Badge variant={designerPlanStatusBadgeVariant(plan.planStatus)}>{designerPlanStatusText(plan.planStatus)}</Badge>
                     <Badge variant={designerPlanTriggerBadgeVariant(plan.triggerType)}>{designerPlanTriggerText(plan.triggerType)}</Badge>
+                    {(() => {
+                      const mode = planTriggerTakeoverOverride(plan.trigger)
+                      const label = mode === 'on' ? '失败 AI 接管：开' : mode === 'off' ? '失败 AI 接管：关' : '失败 AI 接管：跟随'
+                      return <span title="失败时由 AI 接管（覆盖工作流设置）" className="inline-flex"><Badge variant={mode === 'on' ? 'warning' : mode === 'off' ? 'default' : 'info'}>{label}</Badge></span>
+                    })()}
                     {schedulerState?.running ? <Badge variant="info" dot>运行中</Badge> : null}
                   </div>
                   <div className="mt-1 truncate font-mono text-[11px] text-[var(--color-text-muted)]">{plan.planId}</div>

@@ -55,6 +55,7 @@ func registerProtoRpaDesignerHandlers(app *App, dispatcher *protoipc.Dispatcher)
 	dispatcher.Register(protoipc.MethodRpaDesignerAIAgentRunDetail, app.handleProtoRpaDesignerAIAgentRunDetail)
 	dispatcher.Register(protoipc.MethodRpaDesignerAIAgentSolidifyTrace, app.handleProtoRpaDesignerAIAgentSolidifyTrace)
 	dispatcher.Register(protoipc.MethodRpaDesignerAIAgentControl, app.handleProtoRpaDesignerAIAgentControl)
+	dispatcher.Register(protoipc.MethodRpaDesignerAIFailureChainsList, app.handleProtoRpaDesignerAIFailureChainsList)
 }
 
 func (a *App) handleProtoRpaDesignerWindowOpen(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
@@ -751,6 +752,21 @@ func (a *App) handleProtoRpaDesignerAIAgentControl(ctx context.Context, request 
 		return nil, protoRpaDesignerOperationError("AI 接管控制失败", err)
 	}
 	return encodeProtoRpaDesignerJSONResponse(result)
+}
+
+func (a *App) handleProtoRpaDesignerAIFailureChainsList(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	input, err := protoipc.DecodeRpaDesignerAIFailureChainsListRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerAIFailureChainsListRequest 解码失败", err)
+	}
+	chains, err := a.RpaDesignerAIFailureChains(RpaDesignerAIAgentRunsInput{
+		WorkflowID: input.WorkflowID,
+		Limit:      int(input.Limit),
+	})
+	if err != nil {
+		return nil, protoRpaDesignerOperationError("查询 AI 失败上下文失败", err)
+	}
+	return encodeProtoRpaDesignerJSONResponse(map[string]any{"chains": chains})
 }
 
 func (a *App) handleProtoRpaDesignerAIAgentSolidifyTrace(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {

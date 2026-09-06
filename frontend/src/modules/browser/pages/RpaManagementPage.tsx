@@ -778,6 +778,17 @@ export function RpaManagementPage() {
       render: (_, record) => renderTaskType(record),
     },
     {
+      key: 'aiTakeover',
+      title: '失败 AI 接管',
+      width: 110,
+      render: (_, record) => {
+        const mode = taskConfigOverrideMode(record.configJson)
+        const label = mode === 'on' ? '开启' : mode === 'off' ? '关闭' : '跟随工作流'
+        const variant = mode === 'on' ? 'warning' : mode === 'off' ? 'default' : 'info'
+        return <span title="失败时由 AI 接管（覆盖工作流设置）" className="inline-flex"><Badge size="sm" variant={variant}>{label}</Badge></span>
+      },
+    },
+    {
       key: 'startTime',
       title: '开始时间',
       width: 150,

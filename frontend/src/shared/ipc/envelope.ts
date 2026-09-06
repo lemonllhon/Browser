@@ -131,6 +131,7 @@ export const METHOD_RPA_DESIGNER_AI_AGENT_RUNS_LIST = 'trace.rpa.DesignerAIAgent
 export const METHOD_RPA_DESIGNER_AI_AGENT_RUN_DETAIL = 'trace.rpa.DesignerAIAgentRunDetail'
 export const METHOD_RPA_DESIGNER_AI_AGENT_SOLIDIFY_TRACE = 'trace.rpa.DesignerAIAgentSolidifyTrace'
 export const METHOD_RPA_DESIGNER_AI_AGENT_CONTROL = 'trace.rpa.DesignerAIAgentControl'
+export const METHOD_RPA_DESIGNER_AI_FAILURE_CHAINS_LIST = 'trace.rpa.DesignerAIFailureChainsList'
 export const METHOD_RPA_DESIGNER_PACKAGE_LIST = 'trace.rpa.DesignerPackageList'
 export const METHOD_RPA_DESIGNER_PACKAGE_SAVE = 'trace.rpa.DesignerPackageSave'
 export const METHOD_RPA_DESIGNER_PACKAGE_COPY = 'trace.rpa.DesignerPackageCopy'

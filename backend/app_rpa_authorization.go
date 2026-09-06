@@ -121,28 +121,33 @@ func (a *App) prepareRpaDesignerAuthorization(ctx context.Context, input RpaDesi
 	}
 	targetID := ""
 	targetURL := strings.TrimSpace(input.TargetURL)
-	var pinnedSession rpaDesignerTargetSession
+	coldStart := false
 	if origin == authorization.RunOriginInteractive {
-		pinnedSession, err = a.resolveRpaDesignerRunSession(profileID)
-		if err != nil {
+		pinnedSession, sessionErr := a.resolveRpaDesignerRunSession(profileID)
+		if sessionErr != nil {
+			// 修复续跑/断点恢复依赖当时的页面状态，必须保持严格绑定。
 			if repairCheckpointID != "" {
 				return rpaPreparedAuthorization{}, &authorization.Error{
-					Code: authorization.CodeRepairCheckpointStale, Message: "修复断点绑定的页面已不可用，请执行完整重跑", Cause: err,
+					Code: authorization.CodeRepairCheckpointStale, Message: "修复断点绑定的页面已不可用，请执行完整重跑", Cause: sessionErr,
 				}
 			}
 			if resume != nil {
 				return rpaPreparedAuthorization{}, &authorization.Error{
-					Code: authorization.CodeBindingStale, Message: "暂停运行绑定的页面已不可用，请执行完整重跑", Cause: err,
+					Code: authorization.CodeBindingStale, Message: "暂停运行绑定的页面已不可用，请执行完整重跑", Cause: sessionErr,
 				}
 			}
-			return rpaPreparedAuthorization{}, &authorization.Error{
-				Code: authorization.CodeInvalidRunRequest, Message: "请先在 Designer 点击“连接页面”启动实例并打开目标页面，然后重试", Retriable: true, Cause: err,
+			// 运行畅通原则：允许不连接页面直接冷启动试运行/从节点运行。
+			// 入口重置节点（清空用户数据并重置指纹）必须在此阶段执行——此时浏览器
+			// 尚未启动，这正是 reset 节点唯一可用的执行时机；若强制先连接页面，
+			// 浏览器已运行，重置永远无法完成。冷启动跳过在线绑定验证，
+			// 选择器绑定由运行时按节点重新解析。
+			coldStart = true
+		} else {
+			targetID = strings.TrimSpace(pinnedSession.Target.Id)
+			targetURL = strings.TrimSpace(pinnedSession.Target.Url)
+			if targetID == "" || targetURL == "" {
+				return rpaPreparedAuthorization{}, &authorization.Error{Code: authorization.CodeInvalidRunRequest, Message: "live RPA target ID and URL are required"}
 			}
-		}
-		targetID = strings.TrimSpace(pinnedSession.Target.Id)
-		targetURL = strings.TrimSpace(pinnedSession.Target.Url)
-		if targetID == "" || targetURL == "" {
-			return rpaPreparedAuthorization{}, &authorization.Error{Code: authorization.CodeInvalidRunRequest, Message: "live RPA target ID and URL are required"}
 		}
 	} else if session, sessionErr := a.resolveRpaDesignerRunSession(profileID); sessionErr == nil {
 		targetID = strings.TrimSpace(session.Target.Id)
@@ -167,7 +172,9 @@ func (a *App) prepareRpaDesignerAuthorization(ctx context.Context, input RpaDesi
 	}
 	bindings := grounding.BindingVerification{Fresh: true, Results: []grounding.BindingResult{}}
 	var groundingService *grounding.Service
-	if origin == authorization.RunOriginInteractive {
+	// 冷启动（未连接页面）没有在线目标可验证：绑定保持默认 Fresh 空结果，
+	// 与 plan/task 调度的语义一致；选择器绑定由运行时执行节点时重新解析。
+	if origin == authorization.RunOriginInteractive && !coldStart {
 		service, serviceErr := a.rpaAssistantGroundingService()
 		if serviceErr != nil {
 			return rpaPreparedAuthorization{}, serviceErr
@@ -197,7 +204,7 @@ func (a *App) prepareRpaDesignerAuthorization(ctx context.Context, input RpaDesi
 	if err != nil {
 		return rpaPreparedAuthorization{}, err
 	}
-	if origin == authorization.RunOriginInteractive && len(snapshot.Dependencies) > 0 {
+	if origin == authorization.RunOriginInteractive && !coldStart && len(snapshot.Dependencies) > 0 {
 		bindings, err = verifyDependencyBindings(ctx, groundingService, snapshot, bindings)
 		if err != nil {
 			return rpaPreparedAuthorization{}, err

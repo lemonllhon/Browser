@@ -36,6 +36,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"trace-browser/backend/internal/browser"
+	"trace-browser/backend/internal/logger"
 	"trace-browser/backend/internal/rpa"
 	"trace-browser/backend/internal/transport/protoipc"
 	"unicode/utf8"
@@ -14966,6 +14968,49 @@ func (a *App) rpaDesignerRunResetBrowserData(ctx context.Context, session *rpaDe
 // rpaDesignerClearProfileDataBeforeBrowser reuses the same stopped-profile
 // operation used by the instance list. It is deliberately guarded by the
 // per-profile operation lock and rejects a live profile.
+// rotateStoppedProfileFingerprintSeed 为已停止实例生成新的指纹根种子并按原意图重新投影，
+// 实例身份（硬件/画布/字体/Persona 等派生值）完全换新。仅限浏览器未运行时调用；
+// 内存实例表与持久化同步更新，确保下次启动即使用新指纹。
+func (a *App) rotateStoppedProfileFingerprintSeed(profileID string) error {
+	if a == nil || a.browserMgr == nil {
+		return fmt.Errorf("browser manager is not initialized")
+	}
+	a.browserMgr.Mutex.Lock()
+	profile, exists := a.browserMgr.Profiles[profileID]
+	if !exists || profile == nil {
+		a.browserMgr.Mutex.Unlock()
+		return fmt.Errorf("profile not found: %s", profileID)
+	}
+	if profile.Running {
+		a.browserMgr.Mutex.Unlock()
+		return fmt.Errorf("实例正在运行，无法重置指纹")
+	}
+	if profile.FingerprintIntent.ContractVersion != browser.FingerprintContractVersion {
+		a.browserMgr.Mutex.Unlock()
+		return fmt.Errorf("实例指纹契约版本过旧，无法自动重置指纹，请手动重新生成")
+	}
+	seed, seedErr := browser.NewFingerprintRootSeed()
+	if seedErr != nil {
+		a.browserMgr.Mutex.Unlock()
+		return fmt.Errorf("生成新指纹种子失败: %w", seedErr)
+	}
+	profile.FingerprintRootSeed = seed
+	profile.FingerprintIntent = profile.FingerprintIntent.Projection(seed)
+	profile.FingerprintLegacySnapshot = []string{}
+	profile.UpdatedAt = time.Now().Format(time.RFC3339)
+	a.browserMgr.Mutex.Unlock()
+
+	if a.browserMgr.ProfileDAO != nil {
+		if err := a.browserMgr.ProfileDAO.Upsert(profile); err != nil {
+			return fmt.Errorf("保存新指纹失败: %w", err)
+		}
+	} else if err := a.browserMgr.SaveProfiles(); err != nil {
+		return err
+	}
+	logger.New("Browser").Info("实例指纹已重置", logger.F("profile_id", profileID), logger.F("seed_digest", profile.FingerprintIntent.SeedDigest))
+	return nil
+}
+
 func (a *App) rpaDesignerClearProfileDataBeforeBrowser(profileID string) (map[string]interface{}, error) {
 	profileID = strings.TrimSpace(profileID)
 	if profileID == "" {
@@ -14996,14 +15041,20 @@ func (a *App) rpaDesignerClearProfileDataBeforeBrowser(profileID string) (map[st
 	if err := a.clearStoppedProfileUserData(snapshot); err != nil {
 		return nil, err
 	}
+	// 重置指纹：生成新的指纹根种子并按原意图重新投影，实例身份完全换新。
+	if err := a.rotateStoppedProfileFingerprintSeed(profileID); err != nil {
+		return nil, err
+	}
 	a.emitBrowserCookiesUpdated(profileID)
 	a.emitProfileDataUpdated()
 	return map[string]interface{}{
-		"ok":        true,
-		"operation": "clear-user-data-and-reset-fingerprint",
-		"mode":      "before-browser",
-		"profileId": profileID,
-		"message":   "已在实例启动前清空用户数据目录、重置指纹并清除 Cookies",
+		"ok":               true,
+		"operation":        "clear-user-data-and-reset-fingerprint",
+		"mode":             "before-browser",
+		"profileId":        profileID,
+		"seedDigest":       snapshot.FingerprintIntent.SeedDigest,
+		"fingerprintReset": true,
+		"message":          "已在实例启动前清空用户数据目录、重置指纹并清除 Cookies",
 	}, nil
 }
 
@@ -26173,4 +26224,37 @@ func rpaDesignerRecorderInjectionScript() string {
   };
   return true;
 })()`
+}
+
+// rpaDesignerReachableFromStart 从起始节点 BFS，判断目标节点是否可达。
+// 用于 from-node 运行判断入口重置节点是否在本次执行路径上。
+func rpaDesignerReachableFromStart(definition rpaDesignerWorkflowDefinition, nodesByID map[string]rpaDesignerWorkflowNode, outgoing map[string][]rpaDesignerWorkflowEdge, startNodeID, targetNodeID string) bool {
+	if strings.TrimSpace(startNodeID) == "" || strings.TrimSpace(targetNodeID) == "" {
+		return false
+	}
+	if startNodeID == targetNodeID {
+		return true
+	}
+	visited := map[string]bool{startNodeID: true}
+	queue := []string{startNodeID}
+	for len(queue) > 0 {
+		current := queue[0]
+		queue = queue[1:]
+		for _, edge := range outgoing[current] {
+			next := strings.TrimSpace(edge.Target)
+			if next == "" || visited[next] {
+				continue
+			}
+			if _, exists := nodesByID[next]; !exists {
+				continue
+			}
+			if next == targetNodeID {
+				return true
+			}
+			visited[next] = true
+			queue = append(queue, next)
+		}
+	}
+	_ = definition
+	return false
 }

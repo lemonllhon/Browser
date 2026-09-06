@@ -3,6 +3,8 @@ package backend
 import (
 	"strings"
 	"testing"
+
+	"trace-browser/backend/internal/browser"
 )
 
 func TestRpaDesignerClassifyFailure(t *testing.T) {
@@ -188,5 +190,88 @@ func TestRpaDesignerTakeoverOverrideJSONFromMap(t *testing.T) {
 	}
 	if rpaDesignerTakeoverOverrideJSONFromMap(map[string]any{"profileId": "p1"}) != "" {
 		t.Fatal("no allowed keys must yield empty override")
+	}
+}
+
+// stub ProfileDAO：仅记录 Upsert，供指纹重置测试使用。
+type recordingProfileDAO struct {
+	upserts []string
+}
+
+func (d *recordingProfileDAO) List() ([]*browser.Profile, error)        { return nil, nil }
+func (d *recordingProfileDAO) GetById(string) (*browser.Profile, error) { return nil, nil }
+func (d *recordingProfileDAO) Upsert(profile *browser.Profile) error {
+	if profile != nil {
+		d.upserts = append(d.upserts, profile.ProfileId)
+	}
+	return nil
+}
+func (d *recordingProfileDAO) Delete(string) error { return nil }
+
+// 入口重置节点预检：清空用户数据 + 重置指纹（新 seed、同意图、内存与 DAO 同步）。
+func TestRotateStoppedProfileFingerprintSeed(t *testing.T) {
+	oldSeed, err := browser.NewFingerprintRootSeed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent := browser.NormalizeFingerprintIntent(browser.FingerprintIntent{RequestedPlatform: "windows", RequestedProfileMode: "auto"})
+	profile := &browser.Profile{
+		ProfileId:           "profile-rotate-1",
+		ProfileName:         "轮换测试",
+		FingerprintRootSeed: oldSeed,
+		FingerprintIntent:   intent.Projection(oldSeed),
+	}
+	dao := &recordingProfileDAO{}
+	app := &App{browserMgr: &browser.Manager{
+		Profiles:   map[string]*browser.Profile{profile.ProfileId: profile},
+		ProfileDAO: dao,
+	}}
+
+	if err := app.rotateStoppedProfileFingerprintSeed(profile.ProfileId); err != nil {
+		t.Fatalf("rotate: %v", err)
+	}
+	if profile.FingerprintRootSeed == oldSeed {
+		t.Fatal("root seed must change after rotation")
+	}
+	if profile.FingerprintIntent.SeedDigest == "" || profile.FingerprintIntent.SeedDigest == intent.Projection(oldSeed).SeedDigest {
+		t.Fatal("seed digest must reflect the new seed")
+	}
+	if len(dao.upserts) != 1 || dao.upserts[0] != profile.ProfileId {
+		t.Fatalf("dao upserts = %v", dao.upserts)
+	}
+	if len(profile.FingerprintLegacySnapshot) != 0 {
+		t.Fatalf("legacy snapshot must be cleared: %v", profile.FingerprintLegacySnapshot)
+	}
+
+	// 运行中的实例禁止重置。
+	profile.Running = true
+	if err := app.rotateStoppedProfileFingerprintSeed(profile.ProfileId); err == nil {
+		t.Fatal("rotating a running profile must be rejected")
+	}
+}
+
+// rpaDesignerReachableFromStart：BFS 判断入口重置节点是否从起始节点可达。
+func TestRpaDesignerReachableFromStart(t *testing.T) {
+	nodesByID := map[string]rpaDesignerWorkflowNode{
+		"trigger": {ID: "trigger", Type: "trigger"},
+		"reset":   {ID: "reset", Type: "reset-browser-data"},
+		"email":   {ID: "email", Type: "email"},
+	}
+	outgoing := map[string][]rpaDesignerWorkflowEdge{
+		"trigger": {{ID: "e1", Source: "trigger", Target: "reset"}, {ID: "e2", Source: "trigger", Target: "email"}},
+		"reset":   {{ID: "e3", Source: "reset", Target: "email"}},
+	}
+	definition := rpaDesignerWorkflowDefinition{
+		Nodes: []rpaDesignerWorkflowNode{nodesByID["trigger"], nodesByID["reset"], nodesByID["email"]},
+		Edges: append(append([]rpaDesignerWorkflowEdge{}, outgoing["trigger"]...), outgoing["reset"]...),
+	}
+	if !rpaDesignerReachableFromStart(definition, nodesByID, outgoing, "trigger", "reset") {
+		t.Fatal("reset must be reachable from trigger")
+	}
+	if !rpaDesignerReachableFromStart(definition, nodesByID, outgoing, "reset", "reset") {
+		t.Fatal("start node equals target: reachable")
+	}
+	if rpaDesignerReachableFromStart(definition, nodesByID, outgoing, "email", "reset") {
+		t.Fatal("reset must not be reachable from email (downstream)")
 	}
 }

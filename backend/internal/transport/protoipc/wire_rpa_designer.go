@@ -50,6 +50,7 @@ const (
 	MethodRpaDesignerAIAgentRunDetail       = "trace.rpa.DesignerAIAgentRunDetail"
 	MethodRpaDesignerAIAgentSolidifyTrace   = "trace.rpa.DesignerAIAgentSolidifyTrace"
 	MethodRpaDesignerAIAgentControl         = "trace.rpa.DesignerAIAgentControl"
+	MethodRpaDesignerAIFailureChainsList    = "trace.rpa.DesignerAIFailureChainsList"
 	EventRpaDesignerRun                     = "rpa:designer:run-event"
 	EventRpaDesignerNotification            = "rpa:designer:notification"
 )
@@ -221,6 +222,11 @@ type RpaDesignerAIAgentControlRequest struct {
 	RunID  string
 	NodeID string
 	Action string
+}
+
+type RpaDesignerAIFailureChainsListRequest struct {
+	WorkflowID string
+	Limit      int32
 }
 
 type RpaDesignerWorkflowVersionSaveRequest struct {
@@ -1195,6 +1201,35 @@ func EncodeRpaDesignerAIAgentControlRequest(message RpaDesignerAIAgentControlReq
 	out = appendStringField(out, 2, message.NodeID)
 	out = appendStringField(out, 3, message.Action)
 	return out
+}
+
+func EncodeRpaDesignerAIFailureChainsListRequest(message RpaDesignerAIFailureChainsListRequest) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.WorkflowID)
+	out = appendInt32Field(out, 2, message.Limit)
+	return out
+}
+
+func DecodeRpaDesignerAIFailureChainsListRequest(payload []byte) (RpaDesignerAIFailureChainsListRequest, error) {
+	var result RpaDesignerAIFailureChainsListRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.WorkflowID = text
+			return err
+		case 2:
+			number, err := consumeVarintValue(wireType, value)
+			result.Limit = int32(number)
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaDesignerAIFailureChainsListRequest{}, fmt.Errorf("decode rpa designer ai failure chains list request: %w", err)
+	}
+	return result, nil
 }
 
 func DecodeRpaDesignerAIAgentControlRequest(payload []byte) (RpaDesignerAIAgentControlRequest, error) {
