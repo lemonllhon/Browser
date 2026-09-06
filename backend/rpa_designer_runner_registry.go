@@ -68,6 +68,7 @@ func buildRpaDesignerRunnerRegistry() *rpaDesignerRunnerRegistry {
 	registerRpaDesignerBrowserHandlers(registry)
 	registerRpaDesignerWebHandlers(registry)
 	registerRpaDesignerControlAndDataHandlers(registry)
+	registerRpaDesignerAIHandlers(registry)
 	return registry
 }
 

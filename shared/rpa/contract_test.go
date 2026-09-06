@@ -258,7 +258,7 @@ func catalogNodeForTest(catalog NodeCatalog, nodeType string) (CatalogNode, bool
 }
 
 func TestCatalog(t *testing.T) {
-	if len(mustCatalog(t).Nodes) != 59 {
+	if len(mustCatalog(t).Nodes) != 60 {
 		t.Fatal("canonical catalog is incomplete")
 	}
 }
@@ -274,12 +274,14 @@ func TestCatalogGroupBrowser15(t *testing.T) { assertCatalogGroupCount(t, "Brows
 func TestCatalogGroupWeb14(t *testing.T)     { assertCatalogGroupCount(t, "Web", 14) }
 func TestCatalogGroupControl7(t *testing.T)  { assertCatalogGroupCount(t, "Control", 7) }
 
-func TestCatalogGroupData8AndTotal59(t *testing.T) {
+func TestCatalogGroupData8AndTotal60(t *testing.T) {
 	assertCatalogGroupCount(t, "Data", 8)
-	if count := len(mustCatalog(t).Nodes); count != 59 {
-		t.Fatalf("catalog has %d nodes; want 59", count)
+	if count := len(mustCatalog(t).Nodes); count != 60 {
+		t.Fatalf("catalog has %d nodes; want 60", count)
 	}
 }
+
+func TestCatalogGroupAI1(t *testing.T) { assertCatalogGroupCount(t, "AI", 1) }
 
 func TestSharedTemplateBlueprints4(t *testing.T) {
 	schema := mustCompileSchema(t, "workflow-templates.v1.schema.json")
@@ -592,7 +594,7 @@ func TestFixtureManifestFiveFamilies(t *testing.T) {
 
 func assertCatalogGroupCount(t *testing.T, englishGroup string, want int) {
 	t.Helper()
-	groups := map[string]string{"General": "通用", "Browser": "浏览器", "Web": "Web 点击互动", "Control": "控制流", "Data": "数据"}
+	groups := map[string]string{"General": "通用", "Browser": "浏览器", "Web": "Web 点击互动", "Control": "控制流", "Data": "数据", "AI": "AI"}
 	group := groups[englishGroup]
 	count := 0
 	for _, node := range mustCatalog(t).Nodes {

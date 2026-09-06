@@ -1,0 +1,169 @@
+package backend
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestRpaDesignerClassifyFailure(t *testing.T) {
+	cases := []struct {
+		nodeType string
+		message  string
+		want     string
+	}{
+		{"click", "找不到元素: #submit-button", "element-not-found"},
+		{"click", "selector timeout waiting for .item", "element-not-found"},
+		{"get-text", "等待元素超时 (30000ms)", "element-not-found"},
+		{"forms", "operation timed out after 10s", "timeout"},
+		{"navigate", "net::ERR_CONNECTION_REFUSED", "navigation"},
+		{"email", "邮件接收失败：未找到验证码邮件", "email"},
+		{"cookie", "unknown error", "other"},
+	}
+	for _, testCase := range cases {
+		if got := rpaDesignerClassifyFailure(testCase.nodeType, testCase.message); got != testCase.want {
+			t.Fatalf("rpaDesignerClassifyFailure(%q, %q) = %q; want %q", testCase.nodeType, testCase.message, got, testCase.want)
+		}
+	}
+}
+
+func TestRpaDesignerResolveTakeoverSettingsDefaultOff(t *testing.T) {
+	resolved := rpaDesignerResolveTakeoverSettings(map[string]any{})
+	if resolved.Enabled {
+		t.Fatal("takeover must default to disabled")
+	}
+	if resolved.MaxSteps != rpaDesignerTakeoverDefaultMaxSteps || resolved.TimeoutMS != rpaDesignerTakeoverDefaultTimeoutMS {
+		t.Fatalf("unexpected defaults: %+v", resolved)
+	}
+}
+
+func TestRpaDesignerResolveTakeoverSettingsClamps(t *testing.T) {
+	resolved := rpaDesignerResolveTakeoverSettings(map[string]any{
+		"aiTakeoverOnFailure": true, "aiTakeoverMaxSteps": 99, "aiTakeoverTimeoutMs": 999999,
+	})
+	if !resolved.Enabled {
+		t.Fatal("takeover should be enabled")
+	}
+	if resolved.MaxSteps != rpaDesignerTakeoverMaxStepsCap {
+		t.Fatalf("max steps = %d; want clamped to %d", resolved.MaxSteps, rpaDesignerTakeoverMaxStepsCap)
+	}
+	if resolved.TimeoutMS != rpaDesignerTakeoverMaxTimeoutMS {
+		t.Fatalf("timeout = %d; want clamped to %d", resolved.TimeoutMS, rpaDesignerTakeoverMaxTimeoutMS)
+	}
+}
+
+func TestRpaDesignerTakeoverToolsForNode(t *testing.T) {
+	if tools := rpaDesignerTakeoverToolsForNode("click"); len(tools) == 0 || tools[0] != "click" {
+		t.Fatalf("click takeover tools = %v", tools)
+	}
+	if tools := rpaDesignerTakeoverToolsForNode("navigate"); len(tools) == 0 || tools[0] != "navigate" {
+		t.Fatalf("navigate takeover tools = %v", tools)
+	}
+	for _, nodeType := range []string{"cookie", "javascript-code", "unknown-node"} {
+		if tools := rpaDesignerTakeoverToolsForNode(nodeType); len(tools) != 0 {
+			t.Fatalf("node %q must fall back to analysis, got tools %v", nodeType, tools)
+		}
+	}
+}
+
+func TestRpaDesignerHighRiskTakeoverTypes(t *testing.T) {
+	for _, nodeType := range []string{"email", "cookie", "reset-browser-data", "javascript-code", "create-element", "blocks-group", "block-package", "ai-agent"} {
+		if !rpaDesignerHighRiskTakeoverTypes[nodeType] {
+			t.Fatalf("node %q must be high-risk takeover type", nodeType)
+		}
+	}
+	for _, nodeType := range []string{"click", "forms", "navigate", "wait", "get-text"} {
+		if rpaDesignerHighRiskTakeoverTypes[nodeType] {
+			t.Fatalf("node %q must not be high-risk takeover type", nodeType)
+		}
+	}
+}
+
+func TestRpaDesignerSanitizeTakeoverConfig(t *testing.T) {
+	config := map[string]any{
+		"selector":     "#login",
+		"findBy":       "css",
+		"timeout":      5000,
+		"retry":        true,
+		"value":        "secret-value",
+		"jsonCode":     "[{\"name\":\"x\"}]",
+		"code":         "return document.cookie",
+		"adminAuth":    "Basic xxx",
+		"refreshToken": "token",
+		"userPassword": "pw",
+		"empty":        "",
+		"long":         strings.Repeat("a", 300),
+		"nested":       map[string]any{"hidden": true},
+	}
+	projected := rpaDesignerSanitizeTakeoverConfig(config)
+	if projected["selector"] != "#login" || projected["findBy"] != "css" {
+		t.Fatalf("safe fields missing: %+v", projected)
+	}
+	for _, sensitive := range []string{"value", "jsonCode", "code", "adminAuth", "refreshToken", "userPassword", "nested", "empty"} {
+		if _, ok := projected[sensitive]; ok {
+			t.Fatalf("sensitive/unsupported key %q must be dropped", sensitive)
+		}
+	}
+	if text, _ := projected["long"].(string); len(text) != 200 {
+		t.Fatalf("long value must be truncated to 200, got %d", len(text))
+	}
+}
+
+func TestRpaDesignerBuildFailureBundleContextDirection(t *testing.T) {
+	app := &App{}
+	nodesByID := map[string]rpaDesignerWorkflowNode{
+		"nav":    {ID: "nav", Type: "navigate", Label: "打开列表页", Config: map[string]any{"url": "https://example.com/list"}},
+		"click":  {ID: "click", Type: "click", Label: "点击第一条", Config: map[string]any{"selector": "#list .item", "value": "leak"}},
+		"detail": {ID: "detail", Type: "get-text", Label: "读取详情", Config: map[string]any{"selector": ".title"}},
+	}
+	incoming := map[string][]rpaDesignerWorkflowEdge{
+		"click": {{ID: "e1", Source: "nav", Target: "click"}},
+	}
+	outgoing := map[string][]rpaDesignerWorkflowEdge{
+		"click": {{ID: "e2", Source: "click", Target: "detail"}},
+	}
+	bundle := app.rpaDesignerBuildFailureBundle(nil, nil, "run-1", "wf-1", 2, nodesByID["click"], incoming, outgoing, nodesByID, "找不到元素: #list .item", nil)
+	if bundle.Classification != "element-not-found" {
+		t.Fatalf("classification = %q", bundle.Classification)
+	}
+	if len(bundle.Upstream) != 1 || bundle.Upstream[0].ID != "nav" {
+		t.Fatalf("upstream = %+v; want [nav]", bundle.Upstream)
+	}
+	if len(bundle.Downstream) != 1 || bundle.Downstream[0].ID != "detail" {
+		t.Fatalf("downstream = %+v; want [detail]", bundle.Downstream)
+	}
+	if bundle.FailedNode.Config["value"] == "leak" {
+		t.Fatal("failed node config must be sanitized")
+	}
+	if bundle.Error != "找不到元素: #list .item" {
+		t.Fatalf("error = %q", bundle.Error)
+	}
+}
+
+func TestRpaDesignerTakeoverObjectiveBansSensitiveActions(t *testing.T) {
+	bundle := &rpaDesignerFailureBundle{
+		FailedNode:     rpaDesignerFailureNodeContext{ID: "n1", Type: "click", Label: "点击提交"},
+		Classification: "element-not-found",
+		Error:          "element not found",
+		Downstream:     []rpaDesignerFailureNodeContext{{ID: "n2", Type: "get-text", Label: "读取结果"}},
+	}
+	objective := rpaDesignerTakeoverObjective(bundle)
+	if !strings.Contains(objective, "点击提交") || !strings.Contains(objective, "读取结果") {
+		t.Fatalf("objective missing node names: %s", objective)
+	}
+	if !strings.Contains(objective, "不要尝试登录") {
+		t.Fatalf("objective must ban sensitive actions: %s", objective)
+	}
+}
+
+func TestRpaDesignerTakeoverAnalysisPromptContainsContext(t *testing.T) {
+	bundle := &rpaDesignerFailureBundle{
+		WorkflowID: "wf-1", Classification: "element-not-found", Error: "element not found",
+		FailedNode: rpaDesignerFailureNodeContext{ID: "n1", Type: "click"},
+	}
+	prompt := rpaDesignerTakeoverAnalysisPrompt(bundle)
+	for _, needle := range []string{"element-not-found", "element not found", "rootCauseHypothesis", "suggestedFix", "验证码"} {
+		if !strings.Contains(prompt, needle) {
+			t.Fatalf("prompt missing %q", needle)
+		}
+	}
+}

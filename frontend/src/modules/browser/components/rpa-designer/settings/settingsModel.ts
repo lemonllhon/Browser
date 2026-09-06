@@ -21,6 +21,8 @@ export type DesignerSettingsForm = {
   importConflictMode: string
   logRetention: number
   storageVersionRetention: number
+  aiTakeoverOnFailure: boolean
+  aiTakeoverMaxSteps: number
   emailAccountPoolJson: string
   cloudflareTempEmailJson: string
 }
@@ -78,6 +80,8 @@ export const designerSettingsDefaults: DesignerSettingsForm = {
   importConflictMode: 'uniquify',
   logRetention: 50,
   storageVersionRetention: 20,
+  aiTakeoverOnFailure: false,
+  aiTakeoverMaxSteps: 8,
   emailAccountPoolJson: '[]',
   cloudflareTempEmailJson: '{\n  "preset": "cloudflare-temp-email",\n  "baseUrl": "",\n  "adminAuth": "",\n  "customAuth": "",\n  "domain": "",\n  "createPath": "/admin/new_address",\n  "useRandomSubdomain": false,\n  "mailLimit": 20,\n  "fetchDetails": true,\n  "deleteAfterRead": false\n}',
 }
@@ -240,6 +244,8 @@ export function normalizeDesignerSettingsForm(value: Record<string, unknown> | u
     importConflictMode: optionValue(record.importConflictMode, importConflictModeOptions, designerSettingsDefaults.importConflictMode),
     logRetention: clamp(numberFromUnknown(record.logRetention, designerSettingsDefaults.logRetention), 1, 500),
     storageVersionRetention: clamp(numberFromUnknown(record.storageVersionRetention, designerSettingsDefaults.storageVersionRetention), 1, 200),
+    aiTakeoverOnFailure: configToBool(record.aiTakeoverOnFailure),
+    aiTakeoverMaxSteps: clamp(numberFromUnknown(record.aiTakeoverMaxSteps, designerSettingsDefaults.aiTakeoverMaxSteps), 1, 15),
     emailAccountPoolJson: designerSettingsJSONString(record.emailAccountPoolJson ?? record.emailAccountPool ?? record.emailAccounts, designerSettingsDefaults.emailAccountPoolJson),
     cloudflareTempEmailJson: designerSettingsJSONString(record.cloudflareTempEmailJson ?? record.cloudflareTempEmail ?? record.emailApi, designerSettingsDefaults.cloudflareTempEmailJson),
   }

@@ -21,6 +21,9 @@ import {
   METHOD_RPA_DESIGNER_SETTINGS_SAVE,
   METHOD_RPA_DESIGNER_EMAIL_ACCOUNT_TEST,
   METHOD_RPA_DESIGNER_EMAIL_SERVICE_TEST,
+  METHOD_RPA_DESIGNER_EMAIL_READINESS,
+  METHOD_RPA_DESIGNER_AI_AGENT_RUNS_LIST,
+  METHOD_RPA_DESIGNER_AI_AGENT_RUN_DETAIL,
   METHOD_RPA_DESIGNER_SELECTOR_RESULT_GET,
   METHOD_RPA_DESIGNER_SELECTOR_START,
   METHOD_RPA_DESIGNER_SELECTOR_STOP,
@@ -625,6 +628,113 @@ export async function testRpaDesignerEmailService(service: Record<string, unknow
   }
 }
 
+export type ProtoRpaDesignerEmailReadiness = {
+  ready: boolean
+  mode: string
+  provider: string
+  missing: string[]
+  availableAccounts: number
+  summary: string
+}
+
+export type ProtoRpaDesignerAIAgentRun = {
+  runId: string
+  workflowId: string
+  nodeId: string
+  kind: string
+  objective: string
+  status: string
+  stopReason: string
+  summary: string
+  stepCount: number
+  maxSteps: number
+  durationMs: number
+  startedAt: string
+  endedAt: string
+  createdAt: string
+}
+
+export type ProtoRpaDesignerAIAgentStep = {
+  runId: string
+  stepIndex: number
+  tool: string
+  ok: boolean
+  summary: string
+  error: string
+  durationMs: number
+  result: Record<string, unknown>
+  createdAt: string
+}
+
+function normalizeDesignerAIAgentRun(value: Partial<ProtoRpaDesignerAIAgentRun>): ProtoRpaDesignerAIAgentRun {
+  return {
+    runId: typeof value.runId === 'string' ? value.runId : '',
+    workflowId: typeof value.workflowId === 'string' ? value.workflowId : '',
+    nodeId: typeof value.nodeId === 'string' ? value.nodeId : '',
+    kind: typeof value.kind === 'string' ? value.kind : '',
+    objective: typeof value.objective === 'string' ? value.objective : '',
+    status: typeof value.status === 'string' ? value.status : '',
+    stopReason: typeof value.stopReason === 'string' ? value.stopReason : '',
+    summary: typeof value.summary === 'string' ? value.summary : '',
+    stepCount: typeof value.stepCount === 'number' ? value.stepCount : 0,
+    maxSteps: typeof value.maxSteps === 'number' ? value.maxSteps : 0,
+    durationMs: typeof value.durationMs === 'number' ? value.durationMs : 0,
+    startedAt: typeof value.startedAt === 'string' ? value.startedAt : '',
+    endedAt: typeof value.endedAt === 'string' ? value.endedAt : '',
+    createdAt: typeof value.createdAt === 'string' ? value.createdAt : '',
+  }
+}
+
+export async function listRpaDesignerAIAgentRuns(workflowId: string, limit = 50): Promise<ProtoRpaDesignerAIAgentRun[]> {
+  const payload = await rpaDesignerProtoClient.request(
+    METHOD_RPA_DESIGNER_AI_AGENT_RUNS_LIST,
+    encodeRpaDesignerAIAgentRunsListRequest({ workflowId, limit }),
+  )
+  const parsed = parseDesignerJsonResponse<{ runs?: Partial<ProtoRpaDesignerAIAgentRun>[] }>(payload, { runs: [] })
+  return Array.isArray(parsed.runs) ? parsed.runs.map(normalizeDesignerAIAgentRun) : []
+}
+
+export async function getRpaDesignerAIAgentRunDetail(runId: string): Promise<{ run: ProtoRpaDesignerAIAgentRun; steps: ProtoRpaDesignerAIAgentStep[] }> {
+  const payload = await rpaDesignerProtoClient.request(
+    METHOD_RPA_DESIGNER_AI_AGENT_RUN_DETAIL,
+    encodeRpaDesignerAIAgentRunDetailRequest({ runId }),
+  )
+  const parsed = parseDesignerJsonResponse<{
+    run?: Partial<ProtoRpaDesignerAIAgentRun>
+    steps?: Array<Partial<ProtoRpaDesignerAIAgentStep> & { ok?: boolean }>
+  }>(payload, {})
+  const steps = Array.isArray(parsed.steps)
+    ? parsed.steps.map(step => ({
+        runId: typeof step.runId === 'string' ? step.runId : '',
+        stepIndex: typeof step.stepIndex === 'number' ? step.stepIndex : 0,
+        tool: typeof step.tool === 'string' ? step.tool : '',
+        ok: Boolean(step.ok),
+        summary: typeof step.summary === 'string' ? step.summary : '',
+        error: typeof step.error === 'string' ? step.error : '',
+        durationMs: typeof step.durationMs === 'number' ? step.durationMs : 0,
+        result: (step.result && typeof step.result === 'object' ? step.result : {}) as Record<string, unknown>,
+        createdAt: typeof step.createdAt === 'string' ? step.createdAt : '',
+      }))
+    : []
+  return { run: normalizeDesignerAIAgentRun(parsed.run || {}), steps }
+}
+
+export async function getRpaDesignerEmailReadiness(workflowId: string, nodeConfig: Record<string, unknown>): Promise<ProtoRpaDesignerEmailReadiness> {
+  const payload = await rpaDesignerProtoClient.request(
+    METHOD_RPA_DESIGNER_EMAIL_READINESS,
+    encodeRpaDesignerEmailReadinessRequest({ workflowId, nodeConfigJson: JSON.stringify(nodeConfig || {}) }),
+  )
+  const parsed = parseDesignerJsonResponse<Partial<ProtoRpaDesignerEmailReadiness>>(payload, {})
+  return {
+    ready: Boolean(parsed.ready),
+    mode: typeof parsed.mode === 'string' ? parsed.mode : '',
+    provider: typeof parsed.provider === 'string' ? parsed.provider : '',
+    missing: Array.isArray(parsed.missing) ? parsed.missing.filter((item): item is string => typeof item === 'string') : [],
+    availableAccounts: typeof parsed.availableAccounts === 'number' ? parsed.availableAccounts : 0,
+    summary: typeof parsed.summary === 'string' ? parsed.summary : '',
+  }
+}
+
 export async function listRpaDesignerPackages(workflowId: string): Promise<ProtoRpaDesignerPackage[]> {
   const payload = await rpaDesignerProtoClient.request(
     METHOD_RPA_DESIGNER_PACKAGE_LIST,
@@ -919,6 +1029,24 @@ export function encodeRpaDesignerEmailAccountTestRequest(message: { accountJson:
 
 export function encodeRpaDesignerEmailServiceTestRequest(message: { serviceJson: string }): Uint8Array {
   return encodeStringField(1, message.serviceJson)
+}
+
+export function encodeRpaDesignerEmailReadinessRequest(message: { workflowId: string; nodeConfigJson: string }): Uint8Array {
+  return concatBytes([
+    encodeStringField(1, message.workflowId),
+    encodeStringField(2, message.nodeConfigJson),
+  ])
+}
+
+export function encodeRpaDesignerAIAgentRunsListRequest(message: { workflowId: string; limit: number }): Uint8Array {
+  return concatBytes([
+    encodeStringField(1, message.workflowId),
+    encodeInt32Field(2, Math.trunc(message.limit) || 0),
+  ])
+}
+
+export function encodeRpaDesignerAIAgentRunDetailRequest(message: { runId: string }): Uint8Array {
+  return encodeStringField(1, message.runId)
 }
 
 export function encodeRpaDesignerPackageListRequest(message: { workflowId: string }): Uint8Array {

@@ -56,6 +56,14 @@ func registerRpaDesignerGeneralHandlers(registry *rpaDesignerRunnerRegistry) {
 	)
 }
 
+func registerRpaDesignerAIHandlers(registry *rpaDesignerRunnerRegistry) {
+	mustRegisterRpaDesignerHandlers(registry,
+		rpaDesignerRunnerRegistration{NodeType: "ai-agent", HandlerID: "aiAgent", Handler: func(app *App, ctx context.Context, session *rpaDesignerTargetSession, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
+			return app.rpaDesignerRunAIAgent(ctx, session, node, runCtx)
+		}},
+	)
+}
+
 func registerRpaDesignerBrowserHandlers(registry *rpaDesignerRunnerRegistry) {
 	mustRegisterRpaDesignerHandlers(registry,
 		rpaDesignerRunnerRegistration{NodeType: "active-tab", HandlerID: "activeTab", Handler: func(app *App, _ context.Context, session *rpaDesignerTargetSession, _ rpaDesignerWorkflowNode, _ *rpaDesignerRunContext) (map[string]interface{}, error) {

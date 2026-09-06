@@ -37,6 +37,7 @@ func registerProtoRpaDesignerHandlers(app *App, dispatcher *protoipc.Dispatcher)
 	dispatcher.Register(protoipc.MethodRpaDesignerSettingsSave, app.handleProtoRpaDesignerSettingsSave)
 	dispatcher.Register(protoipc.MethodRpaDesignerEmailAccountTest, app.handleProtoRpaDesignerEmailAccountTest)
 	dispatcher.Register(protoipc.MethodRpaDesignerEmailServiceTest, app.handleProtoRpaDesignerEmailServiceTest)
+	dispatcher.Register(protoipc.MethodRpaDesignerEmailReadiness, app.handleProtoRpaDesignerEmailReadiness)
 	dispatcher.Register(protoipc.MethodRpaDesignerPackageList, app.handleProtoRpaDesignerPackageList)
 	dispatcher.Register(protoipc.MethodRpaDesignerPackageSave, app.handleProtoRpaDesignerPackageSave)
 	dispatcher.Register(protoipc.MethodRpaDesignerPackageCopy, app.handleProtoRpaDesignerPackageCopy)
@@ -50,6 +51,8 @@ func registerProtoRpaDesignerHandlers(app *App, dispatcher *protoipc.Dispatcher)
 	dispatcher.Register(protoipc.MethodRpaDesignerWorkflowVersionSave, app.handleProtoRpaDesignerWorkflowVersionSave)
 	dispatcher.Register(protoipc.MethodRpaDesignerWorkflowVersionRestore, app.handleProtoRpaDesignerWorkflowVersionRestore)
 	dispatcher.Register(protoipc.MethodRpaDesignerWorkflowVersionDelete, app.handleProtoRpaDesignerWorkflowVersionDelete)
+	dispatcher.Register(protoipc.MethodRpaDesignerAIAgentRunsList, app.handleProtoRpaDesignerAIAgentRunsList)
+	dispatcher.Register(protoipc.MethodRpaDesignerAIAgentRunDetail, app.handleProtoRpaDesignerAIAgentRunDetail)
 }
 
 func (a *App) handleProtoRpaDesignerWindowOpen(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
@@ -422,6 +425,21 @@ func (a *App) handleProtoRpaDesignerEmailServiceTest(ctx context.Context, reques
 	return encodeProtoRpaDesignerJSONResponse(result)
 }
 
+func (a *App) handleProtoRpaDesignerEmailReadiness(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	input, err := protoipc.DecodeRpaDesignerEmailReadinessRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerEmailReadinessRequest 解码失败", err)
+	}
+	result, err := a.RpaDesignerEmailReadiness(RpaDesignerEmailReadinessInput{
+		WorkflowID:     input.WorkflowID,
+		NodeConfigJSON: input.NodeConfigJSON,
+	})
+	if err != nil {
+		return nil, protoRpaDesignerOperationError("检查邮箱节点配置就绪状态失败", err)
+	}
+	return encodeProtoRpaDesignerJSONResponse(result)
+}
+
 func (a *App) handleProtoRpaDesignerPackageList(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
 	input, err := protoipc.DecodeRpaDesignerPackageListRequest(request.Payload)
 	if err != nil {
@@ -688,6 +706,33 @@ func rpaElementSelectorResultToProto(input *RpaElementSelectorResult) protoipc.R
 		UserPickExpiresAt:  input.UserPickExpiresAt,
 		SafeCandidateIDs:   input.SafeCandidateIDs,
 	}
+}
+
+func (a *App) handleProtoRpaDesignerAIAgentRunsList(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	input, err := protoipc.DecodeRpaDesignerAIAgentRunsListRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerAIAgentRunsListRequest 解码失败", err)
+	}
+	runs, err := a.RpaDesignerAIAgentRunsList(RpaDesignerAIAgentRunsInput{
+		WorkflowID: input.WorkflowID,
+		Limit:      int(input.Limit),
+	})
+	if err != nil {
+		return nil, protoRpaDesignerOperationError("查询 AI Agent 运行记录失败", err)
+	}
+	return encodeProtoRpaDesignerJSONResponse(map[string]any{"runs": runs})
+}
+
+func (a *App) handleProtoRpaDesignerAIAgentRunDetail(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	input, err := protoipc.DecodeRpaDesignerAIAgentRunDetailRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerAIAgentRunDetailRequest 解码失败", err)
+	}
+	detail, err := a.RpaDesignerAIAgentRunDetail(RpaDesignerAIAgentRunDetailInput{RunID: input.RunID})
+	if err != nil {
+		return nil, protoRpaDesignerOperationError("查询 AI Agent 运行明细失败", err)
+	}
+	return encodeProtoRpaDesignerJSONResponse(detail)
 }
 
 func protoRpaDesignerInvalidPayload(message string, err error) *protoipc.RPCError {

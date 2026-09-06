@@ -332,6 +332,33 @@ func (a *App) rpaDesignerRun(ctx context.Context, input RpaDesignerRunInput, ori
 					continue
 				}
 			}
+			takeoverConfig := rpaDesignerResolveTakeoverSettings(settings)
+			if takeoverConfig.Enabled {
+				takeoverStartedAt := time.Now()
+				bundle := a.rpaDesignerBuildFailureBundle(ctx, &session, runID, workflowID, stepIndex, current, incoming, outgoing, nodesByID, rawStep.Error, runCtx)
+				takeover := a.rpaDesignerFailureTakeover(ctx, &session, bundle, runCtx, takeoverConfig)
+				takeoverStep := rpaDesignerTakeoverStepLog(bundle, takeover, takeoverStartedAt)
+				result.Steps = append(result.Steps, takeoverStep)
+				a.emitRpaDesignerRunEvent(RpaDesignerRunEvent{RunID: result.RunID, EventType: "step", Status: takeoverStep.Status, Step: &takeoverStep})
+				a.revokeRpaDesignerRepairCheckpoint(checkpointID)
+				if takeover.Recovered {
+					rpaDesignerApplyNodeOutput(runCtx, takeover.Output, "success")
+					if snapshot.Mode == authorization.InteractiveRunSingleNode {
+						break
+					}
+					nextEdge, nextOK := a.rpaDesignerNextEdge(ctx, session, outgoing[current.ID], runCtx)
+					if nextOK {
+						if nextNode, nodeOK := nodesByID[nextEdge.Target]; nodeOK {
+							current = nextNode
+							continue
+						}
+					}
+					break
+				}
+				status = "failed"
+				runError = strings.TrimSpace(strings.TrimSpace(rawStep.Error) + "；" + takeover.Summary)
+				break
+			}
 			status = "failed"
 			runError = rawStep.Error
 			break

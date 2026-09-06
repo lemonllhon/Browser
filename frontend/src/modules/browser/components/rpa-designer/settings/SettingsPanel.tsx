@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { CheckCircle2, FolderOpen, Mail, RefreshCw, Save, Settings, X } from 'lucide-react'
-import { Button, FormItem, Input, Textarea, toast } from '../../../../../shared/components'
+import { Button, FormItem, Input, Switch, Textarea, toast } from '../../../../../shared/components'
 import { RpaSelect as Select } from '../ui/RpaSelect'
 import {
   chooseRpaDesignerExportDirectory,
@@ -190,6 +190,17 @@ export function SettingsPanel({
           <FormItem label="存储版本保留数量">
             <Input type="number" min={1} max={200} step={1} value={String(settings.storageVersionRetention)} onChange={event => updateSetting('storageVersionRetention', numberInputValue(event.target.value, designerSettingsDefaults.storageVersionRetention))} />
           </FormItem>
+          <FormItem label="失败时由 AI 接管" hint="节点失败后由 AI 分析并尝试在页面上恢复；高风险节点只产出分析，不会自动执行">
+            <div className="flex items-center gap-3">
+              <Switch checked={settings.aiTakeoverOnFailure} onChange={checked => updateSetting('aiTakeoverOnFailure', checked)} ariaLabel="失败时由 AI 接管" />
+              <span className="text-xs text-[var(--color-text-muted)]">{settings.aiTakeoverOnFailure ? '已开启' : '已关闭'}</span>
+            </div>
+          </FormItem>
+          {settings.aiTakeoverOnFailure ? (
+            <FormItem label="AI 接管最大步数" hint="单次接管最多执行的页面动作数（1-15）">
+              <Input type="number" min={1} max={15} step={1} value={String(settings.aiTakeoverMaxSteps)} onChange={event => updateSetting('aiTakeoverMaxSteps', numberInputValue(event.target.value, designerSettingsDefaults.aiTakeoverMaxSteps))} />
+            </FormItem>
+          ) : null}
         </div>
       </div>
 

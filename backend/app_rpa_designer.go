@@ -4000,6 +4000,9 @@ func normalizeRpaDesignerSettings(settings map[string]interface{}) map[string]in
 		"importConflictMode":      enumString(settings["importConflictMode"], "uniquify", []string{"uniquify", "overwrite", "skip"}),
 		"logRetention":            clampInt(intFromAnyWithDefault(settings["logRetention"], 50), 1, 500),
 		"storageVersionRetention": clampInt(intFromAnyWithDefault(settings["storageVersionRetention"], 20), 1, 200),
+		"aiTakeoverOnFailure":     boolFromAny(settings["aiTakeoverOnFailure"]),
+		"aiTakeoverMaxSteps":      clampInt(intFromAnyWithDefault(settings["aiTakeoverMaxSteps"], rpaDesignerTakeoverDefaultMaxSteps), 1, rpaDesignerTakeoverMaxStepsCap),
+		"aiTakeoverTimeoutMs":     clampInt(intFromAnyWithDefault(settings["aiTakeoverTimeoutMs"], rpaDesignerTakeoverDefaultTimeoutMS), 10000, rpaDesignerTakeoverMaxTimeoutMS),
 		"emailAccountPoolJson":    emailAccountPool,
 		"cloudflareTempEmailJson": cloudflareTempEmail,
 	}
@@ -5205,6 +5208,12 @@ func rpaDesignerClipboardInsertText(session *rpaDesignerTargetSession, config ma
 func (a *App) rpaDesignerRunEmail(ctx context.Context, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if runCtx != nil && !rpaDesignerConfigBool(config, "disableBlock", false) {
+		readiness := rpaDesignerEmailReadinessFromSettings(config, cloneInterfaceMap(runCtx.Settings))
+		if !readiness.Ready {
+			return nil, fmt.Errorf("邮箱节点待用户配置：%s", strings.Join(readiness.Missing, "；"))
+		}
 	}
 	mode := strings.ToLower(strings.TrimSpace(firstNonEmptyString(config["mode"], config["action"])))
 	if mode == "" {

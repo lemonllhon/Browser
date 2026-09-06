@@ -24,8 +24,8 @@ describe('shared RPA contracts alias', () => {
       schemaVersion: 1,
       kind: 'trace-rpa-node-catalog',
     })
-    expect(rpaNodeCatalog.nodes).toHaveLength(59)
-    expect(new Set(rpaNodeCatalog.nodes.map(node => node.type))).toHaveProperty('size', 59)
+    expect(rpaNodeCatalog.nodes).toHaveLength(60)
+    expect(new Set(rpaNodeCatalog.nodes.map(node => node.type))).toHaveProperty('size', 60)
     expect(rpaAICatalogNodes().every(node => node.ai.eligible)).toBe(true)
     expect(rpaCatalogNodeFor('delay')?.runnerHandler).toBe('delay')
     expect(normalizeRpaCatalogNodeType('go-forward')).toBe('forward-page')

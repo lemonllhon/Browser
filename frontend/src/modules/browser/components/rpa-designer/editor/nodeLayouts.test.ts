@@ -8,7 +8,7 @@ function field(nodeType: string, key: string) {
 
 describe('canonical node editor layouts', () => {
   it('covers all nodes and restores declarative visibility', () => {
-    expect(Object.keys(blockEditLayouts)).toHaveLength(59)
+    expect(Object.keys(blockEditLayouts)).toHaveLength(60)
     const visible = field('switch-tab', 'targetId')?.visible
     const node = { id: 'switch', type: 'switch-tab', label: '', x: 0, y: 0, config: {} } as WorkflowNode
     expect(visible?.({ findTabBy: 'target-id' }, node)).toBe(true)

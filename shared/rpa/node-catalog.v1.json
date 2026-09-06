@@ -21678,6 +21678,375 @@
         "assignVariable": false,
         "variableName": ""
       }
+    },
+    {
+      "type": "ai-agent",
+      "label": "AI 接管",
+      "group": "AI",
+      "description": "运行时由 AI 观察页面状态、调用受控工具并完成任务；现有节点无法表达或页面状态不可预知时使用。",
+      "aliases": [
+        "ai-agent",
+        "ai-takeover"
+      ],
+      "automaCategory": "general",
+      "automaId": "ai-agent",
+      "docsUrl": "",
+      "runnerHandler": "aiAgent",
+      "registryStatus": "aligned",
+      "defaultConfig": {
+        "disableBlock": false,
+        "description": "",
+        "objective": "",
+        "completionCriteria": "",
+        "allowedTools": [
+          "navigate",
+          "click",
+          "forms",
+          "wait",
+          "get-text"
+        ],
+        "maxSteps": 20,
+        "timeoutMs": 300000,
+        "contextMode": "dom",
+        "fallbackMode": "fail",
+        "outputVariableName": "aiAgentResult",
+        "persistTrace": true
+      },
+      "legacyDefaultConfig": {
+        "disableBlock": false,
+        "description": "",
+        "objective": "",
+        "completionCriteria": "",
+        "allowedTools": [
+          "navigate",
+          "click",
+          "forms",
+          "wait",
+          "get-text"
+        ],
+        "maxSteps": 20,
+        "timeoutMs": 300000,
+        "contextMode": "dom",
+        "fallbackMode": "fail",
+        "outputVariableName": "aiAgentResult",
+        "persistTrace": true
+      },
+      "sections": [
+        {
+          "title": "AI 目标",
+          "description": "描述本节点要完成的业务目标和可验证完成条件。",
+          "fields": [
+            {
+              "key": "objective",
+              "label": "接管目标",
+              "kind": "textarea",
+              "required": true,
+              "defaultValue": "",
+              "placeholder": "例如：在结果列表中找到目标商品并进入详情页",
+              "hint": "",
+              "rows": 4,
+              "span": "full",
+              "addLabel": "",
+              "language": "",
+              "conditionScope": "",
+              "visibleCondition": null,
+              "options": [],
+              "objectFields": [],
+              "aiWritable": true
+            },
+            {
+              "key": "completionCriteria",
+              "label": "完成条件",
+              "kind": "textarea",
+              "required": false,
+              "defaultValue": "",
+              "placeholder": "例如：页面出现订单确认文本并写入变量",
+              "hint": "",
+              "rows": 3,
+              "span": "full",
+              "addLabel": "",
+              "language": "",
+              "conditionScope": "",
+              "visibleCondition": null,
+              "options": [],
+              "objectFields": [],
+              "aiWritable": true
+            }
+          ]
+        },
+        {
+          "title": "工具与预算",
+          "description": "限制 Agent 可调用的能力、步数与耗时。",
+          "fields": [
+            {
+              "key": "allowedTools",
+              "label": "允许工具",
+              "kind": "string-list",
+              "required": false,
+              "defaultValue": [
+                "navigate",
+                "click",
+                "forms",
+                "wait",
+                "get-text"
+              ],
+              "placeholder": "",
+              "hint": "可选组：navigate/click/forms/wait/get-text/email/high-risk",
+              "rows": 0,
+              "span": "full",
+              "addLabel": "添加工具",
+              "language": "",
+              "conditionScope": "",
+              "visibleCondition": null,
+              "options": [],
+              "objectFields": [],
+              "aiWritable": true
+            },
+            {
+              "key": "maxSteps",
+              "label": "最大工具步数",
+              "kind": "number",
+              "required": false,
+              "defaultValue": 20,
+              "placeholder": "",
+              "hint": "上限 50",
+              "rows": 0,
+              "span": "",
+              "addLabel": "",
+              "language": "",
+              "conditionScope": "",
+              "visibleCondition": null,
+              "options": [],
+              "objectFields": [],
+              "aiWritable": true,
+              "min": 1,
+              "max": 50
+            },
+            {
+              "key": "timeoutMs",
+              "label": "超时毫秒",
+              "kind": "number",
+              "required": false,
+              "defaultValue": 300000,
+              "placeholder": "",
+              "hint": "上限 900000",
+              "rows": 0,
+              "span": "",
+              "addLabel": "",
+              "language": "",
+              "conditionScope": "",
+              "visibleCondition": null,
+              "options": [],
+              "objectFields": [],
+              "aiWritable": true,
+              "min": 10000,
+              "max": 900000
+            },
+            {
+              "key": "contextMode",
+              "label": "页面上下文",
+              "kind": "select",
+              "required": false,
+              "defaultValue": "dom",
+              "placeholder": "",
+              "hint": "",
+              "rows": 0,
+              "span": "",
+              "addLabel": "",
+              "language": "",
+              "conditionScope": "",
+              "visibleCondition": null,
+              "options": [
+                {
+                  "value": "dom",
+                  "label": "脱敏 DOM 摘要"
+                },
+                {
+                  "value": "dom+screenshot",
+                  "label": "DOM + 授权截图"
+                }
+              ],
+              "objectFields": [],
+              "aiWritable": true
+            },
+            {
+              "key": "fallbackMode",
+              "label": "失败策略",
+              "kind": "select",
+              "required": false,
+              "defaultValue": "fail",
+              "placeholder": "",
+              "hint": "",
+              "rows": 0,
+              "span": "",
+              "addLabel": "",
+              "language": "",
+              "conditionScope": "",
+              "visibleCondition": null,
+              "options": [
+                {
+                  "value": "fail",
+                  "label": "走失败分支"
+                },
+                {
+                  "value": "pause",
+                  "label": "暂停等待用户"
+                }
+              ],
+              "objectFields": [],
+              "aiWritable": true
+            },
+            {
+              "key": "outputVariableName",
+              "label": "结果输出变量",
+              "kind": "text",
+              "required": false,
+              "defaultValue": "aiAgentResult",
+              "placeholder": "",
+              "hint": "",
+              "rows": 0,
+              "span": "",
+              "addLabel": "",
+              "language": "",
+              "conditionScope": "",
+              "visibleCondition": null,
+              "options": [],
+              "objectFields": [],
+              "aiWritable": true
+            },
+            {
+              "key": "persistTrace",
+              "label": "保存脱敏轨迹",
+              "kind": "boolean",
+              "required": false,
+              "defaultValue": true,
+              "placeholder": "",
+              "hint": "遵循 AI 会话保留与清理策略",
+              "rows": 0,
+              "span": "",
+              "addLabel": "",
+              "language": "",
+              "conditionScope": "",
+              "visibleCondition": null,
+              "options": [],
+              "objectFields": [],
+              "aiWritable": true
+            }
+          ]
+        },
+        {
+          "title": "默认配置补充",
+          "description": "由节点默认配置自动补齐，确保 schema 覆盖 Runner 可读取的配置键。",
+          "fields": [
+            {
+              "key": "disableBlock",
+              "label": "禁用节点",
+              "kind": "boolean",
+              "required": false,
+              "defaultValue": false,
+              "placeholder": "",
+              "hint": "默认配置补充字段，当前编辑器没有单独表单项。",
+              "rows": 0,
+              "span": "",
+              "addLabel": "",
+              "language": "",
+              "conditionScope": "",
+              "visibleCondition": null,
+              "options": [],
+              "objectFields": [],
+              "aiWritable": true
+            },
+            {
+              "key": "description",
+              "label": "description",
+              "kind": "text",
+              "required": false,
+              "defaultValue": "",
+              "placeholder": "",
+              "hint": "默认配置补充字段，当前编辑器没有单独表单项。",
+              "rows": 0,
+              "span": "",
+              "addLabel": "",
+              "language": "",
+              "conditionScope": "",
+              "visibleCondition": null,
+              "options": [],
+              "objectFields": [],
+              "aiWritable": true
+            }
+          ]
+        }
+      ],
+      "ports": [
+        {
+          "edgeType": "normal",
+          "label": "成功",
+          "condition": "目标达成后继续执行",
+          "minEdges": 0,
+          "maxEdges": 1
+        },
+        {
+          "edgeType": "failure",
+          "label": "失败",
+          "condition": "目标未达成或预算耗尽",
+          "minEdges": 0,
+          "maxEdges": 1
+        },
+        {
+          "edgeType": "needs-user",
+          "label": "需要用户",
+          "condition": "缺少用户确认或配置",
+          "minEdges": 0,
+          "maxEdges": 1
+        }
+      ],
+      "controlFlow": false,
+      "runtimeStateKeys": [
+        "agentStatus",
+        "agentStepCount",
+        "agentStopReason"
+      ],
+      "selectorAssignments": [],
+      "entry": false,
+      "loopController": false,
+      "ai": {
+        "eligible": true,
+        "minimumRisk": "medium",
+        "riskRules": [
+          {
+            "when": {
+              "path": "/config/allowedTools",
+              "contains": "high-risk"
+            },
+            "risk": "high",
+            "effect": "agent-high-risk-tools"
+          }
+        ]
+      },
+      "repairPolicy": {
+        "eligible": false,
+        "writablePaths": [],
+        "resumeSafePaths": []
+      },
+      "aiDefaultConfig": {
+        "disableBlock": false,
+        "description": "",
+        "objective": "",
+        "completionCriteria": "",
+        "allowedTools": [
+          "navigate",
+          "click",
+          "forms",
+          "wait",
+          "get-text"
+        ],
+        "maxSteps": 20,
+        "timeoutMs": 300000,
+        "contextMode": "dom",
+        "fallbackMode": "fail",
+        "outputVariableName": "aiAgentResult",
+        "persistTrace": true
+      }
     }
   ]
 }

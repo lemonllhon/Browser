@@ -7,8 +7,8 @@ export function PatchChangeList({ preview, focusedChangeId, onFocusChange }: {
   onFocusChange: (id: string) => void
 }) {
   const changes = [
-    ...preview.nodes.map(change => ({ id: change.id, kind: change.kind, label: change.after?.label || change.before?.label || change.id, target: 'node' })),
-    ...preview.edges.map(change => ({ id: change.id, kind: change.kind, label: `${change.after?.source || change.before?.source || ''} -> ${change.after?.target || change.before?.target || ''}`, target: 'edge' })),
+    ...preview.nodes.map(change => ({ id: change.id, kind: change.kind, label: change.after?.label || change.before?.label || change.id, type: change.after?.type || change.before?.type || '', target: 'node' })),
+    ...preview.edges.map(change => ({ id: change.id, kind: change.kind, label: `${change.after?.source || change.before?.source || ''} -> ${change.after?.target || change.before?.target || ''}`, type: '', target: 'edge' })),
   ]
   return (
     <div className="divide-y divide-[var(--color-border-muted)] border-y border-[var(--color-border-muted)]">
@@ -27,6 +27,9 @@ export function PatchChangeList({ preview, focusedChangeId, onFocusChange }: {
           >
             <Icon className="h-3.5 w-3.5 shrink-0" />
             <span className="min-w-0 flex-1 truncate">{change.label}</span>
+            {change.type === 'email' ? (
+              <span className="shrink-0 rounded border border-[var(--color-warning)]/40 bg-[var(--color-warning)]/15 px-1.5 py-0.5 text-[10px] text-[var(--color-warning)]">待用户配置</span>
+            ) : null}
             <span className="uppercase opacity-70">{change.kind}</span>
             <ArrowRight className="h-3 w-3 shrink-0" />
           </button>
