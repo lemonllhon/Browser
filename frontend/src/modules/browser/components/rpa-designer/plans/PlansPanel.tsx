@@ -610,6 +610,17 @@ export function PlanSaveModal({
               <Select value={form.fixedDelay ? 'true' : 'false'} onChange={event => patchForm({ fixedDelay: event.target.value === 'true' })} options={booleanOptions} />
             </FormItem>
           ) : null}
+          <FormItem label="失败时由 AI 接管" hint="覆盖工作流设置中的同名开关；默认表示跟随工作流设置">
+            <Select
+              value={form.aiTakeoverOverride}
+              onChange={event => patchForm({ aiTakeoverOverride: event.target.value as 'default' | 'on' | 'off' })}
+              options={[
+                { value: 'default', label: '跟随工作流设置' },
+                { value: 'on', label: '开启（覆盖）' },
+                { value: 'off', label: '关闭（覆盖）' },
+              ]}
+            />
+          </FormItem>
         </div>
 
         {form.triggerType === 'interval' ? (

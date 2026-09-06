@@ -572,8 +572,7 @@ var migrations = []migration{
 	{
 		version: 31,
 		desc:    "添加 RPA AI 接管运行记录、步骤、失败链与工具许可表",
-		stmts: []string{
-			`CREATE TABLE IF NOT EXISTS rpa_ai_agent_runs (
+		stmts: []string{`CREATE TABLE IF NOT EXISTS rpa_ai_agent_runs (
 				run_id      TEXT PRIMARY KEY,
 				workflow_id TEXT NOT NULL DEFAULT '',
 				node_id     TEXT NOT NULL DEFAULT '',
@@ -632,6 +631,27 @@ var migrations = []migration{
 				created_at    TEXT NOT NULL
 			)`,
 			`CREATE INDEX IF NOT EXISTS idx_rpa_ai_tool_approvals_run ON rpa_ai_tool_approvals(run_id)`,
+		},
+	},
+	{
+		version: 32,
+		desc:    "AI Agent 步骤记录保存工具调用参数，用于轨迹固化",
+		stmts: []string{
+			`ALTER TABLE rpa_ai_agent_steps ADD COLUMN params_json TEXT NOT NULL DEFAULT '{}'`,
+		},
+	},
+	{
+		version: 33,
+		desc:    "工作流表添加版本号列，保存时乐观并发控制",
+		stmts: []string{
+			`ALTER TABLE rpa_workflows ADD COLUMN revision INTEGER NOT NULL DEFAULT 0`,
+		},
+	},
+	{
+		version: 34,
+		desc:    "任务表添加配置 JSON 列，支持任务级 AI 接管开关覆盖",
+		stmts: []string{
+			`ALTER TABLE rpa_tasks ADD COLUMN config_json TEXT NOT NULL DEFAULT '{}'`,
 		},
 	},
 	// ── 新版本在此追加，格式：

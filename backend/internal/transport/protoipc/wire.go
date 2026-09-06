@@ -2,6 +2,7 @@ package protoipc
 
 import (
 	"fmt"
+	"math"
 
 	"google.golang.org/protobuf/encoding/protowire"
 )
@@ -331,6 +332,25 @@ func appendUint64Field(out []byte, field protowire.Number, value uint64) []byte 
 	}
 	out = protowire.AppendTag(out, field, protowire.VarintType)
 	return protowire.AppendVarint(out, value)
+}
+
+func appendDoubleField(out []byte, field protowire.Number, value float64) []byte {
+	if value == 0 {
+		return out
+	}
+	out = protowire.AppendTag(out, field, protowire.Fixed64Type)
+	return protowire.AppendFixed64(out, math.Float64bits(value))
+}
+
+func consumeFixed64Value(wireType protowire.Type, payload []byte) (uint64, error) {
+	if wireType != protowire.Fixed64Type {
+		return 0, fmt.Errorf("unexpected wire type %d for fixed64", wireType)
+	}
+	value, bytes := protowire.ConsumeFixed64(payload)
+	if bytes < 0 {
+		return 0, protowire.ParseError(bytes)
+	}
+	return value, nil
 }
 
 func consumeFields(payload []byte, visit func(protowire.Number, protowire.Type, []byte) error) error {

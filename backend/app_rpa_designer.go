@@ -67,6 +67,10 @@ type RpaDesignerRunInput struct {
 	RepairCheckpointID     string `json:"repairCheckpointId,omitempty"`
 	RepairCheckpointDigest string `json:"repairCheckpointDigest,omitempty"`
 	RepairStateDigest      string `json:"repairStateDigest,omitempty"`
+	// SettingsOverrideJSON 计划/任务级运行设置覆盖（JSON 对象）。当前仅允许
+	// aiTakeoverOnFailure / aiTakeoverMaxSteps / aiTakeoverTimeoutMs 三个键，
+	// 在授权快照生成之后应用，不影响快照 digest 校验。
+	SettingsOverrideJSON string `json:"settingsOverrideJson,omitempty"`
 }
 
 type RpaDesignerRunCancelInput struct {
@@ -262,6 +266,8 @@ type RpaDesignerRunResult struct {
 	Steps        []RpaDesignerStepLog         `json:"steps"`
 	Variables    map[string]interface{}       `json:"variables,omitempty"`
 	PauseContext *RpaDesignerRunResumeContext `json:"pauseContext,omitempty"`
+	// Warnings 非阻断告警（如调度运行目标偏移），随运行结果持久化并展示。
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 type RpaDesignerStepLog struct {
@@ -444,6 +450,7 @@ type RpaDesignerWorkflowSnapshot struct {
 	DefinitionJSON string `json:"definitionJson"`
 	CreatedAt      string `json:"createdAt"`
 	UpdatedAt      string `json:"updatedAt"`
+	Revision       int64  `json:"revision"`
 }
 
 type rpaDesignerRunContext struct {
@@ -3712,6 +3719,7 @@ func rpaDesignerWorkflowSnapshotFromRecord(record rpa.Workflow) RpaDesignerWorkf
 		DefinitionJSON: record.DefinitionJSON,
 		CreatedAt:      record.CreatedAt,
 		UpdatedAt:      record.UpdatedAt,
+		Revision:       record.Revision,
 	}
 }
 

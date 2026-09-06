@@ -76,14 +76,28 @@ func TestProxyMaintenanceCoordinatorColdStartSchedulesImmediately(t *testing.T) 
 	coordinator.Start()
 	t.Cleanup(coordinator.Stop)
 
-	coordinator.mu.Lock()
-	nextRunAt := coordinator.nextRunAt
-	coordinator.mu.Unlock()
-	if nextRunAt.IsZero() {
-		t.Fatal("冷启动开启维护后应立即可执行一轮维护，nextRunAt 不应为空")
-	}
-	if since := time.Since(nextRunAt); since < -time.Second || since > 5*time.Second {
-		t.Fatalf("冷启动应立即重排下一轮维护到当前时刻，而非等满一个周期: nextRunAt=%s", nextRunAt.Format(time.RFC3339Nano))
+	// 冷启动的立即轮在空代理列表下毫秒级完成并重排到 +60min，因此不能在
+	// Start() 后同步断言 nextRunAt；改为轮询等待"立即轮已触发"的证据：
+	// 出现完成标记（lastCompletedAt 非零）即证明冷启动立即调度生效。
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		coordinator.mu.Lock()
+		nextRunAt, lastCompletedAt := coordinator.nextRunAt, coordinator.lastCompletedAt
+		coordinator.mu.Unlock()
+		if nextRunAt.IsZero() {
+			t.Fatal("冷启动开启维护后应立即可执行一轮维护，nextRunAt 不应为空")
+		}
+		if !lastCompletedAt.IsZero() {
+			break
+		}
+		if since := time.Since(nextRunAt); since >= -time.Second && since <= 5*time.Second {
+			// 立即轮已就绪但尚未执行完成，同样视为调度生效。
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("冷启动应立即调度一轮维护：nextRunAt=%s lastCompletedAt=%s", nextRunAt.Format(time.RFC3339Nano), lastCompletedAt.Format(time.RFC3339Nano))
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 

@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Bot, ChevronDown, ChevronRight, RefreshCw } from 'lucide-react'
+import { Bot, ChevronDown, ChevronRight, GitMerge, RefreshCw } from 'lucide-react'
 import {
   getRpaDesignerAIAgentRunDetail,
   listRpaDesignerAIAgentRuns,
+  solidifyRpaDesignerAIAgentTrace,
 } from '../../../shared/ipc/rpaDesigner'
 import type { ProtoRpaDesignerAIAgentRun, ProtoRpaDesignerAIAgentStep } from '../../../shared/ipc/rpaDesigner'
 import { formatDesignerDateTime } from '../components/rpa-designer/logs/runModel'
+import { Button, toast } from '../../../shared/components'
 
 // AI 接管记录列表：展示当前工作流最近的 Agent 运行（ai-agent 节点 + 失败接管），
 // 点击展开每一步工具调用明细。数据来自 rpa_ai_agent_runs / rpa_ai_agent_steps。
@@ -39,7 +41,7 @@ function kindLabel(kind: string): string {
   return kind === 'takeover' ? '失败接管' : 'AI 节点'
 }
 
-export function AssistantTakeoverList({ workflowId }: { workflowId: string }) {
+export function AssistantTakeoverList({ workflowId, anchorNodeId, onSolidifyNodes }: { workflowId: string; anchorNodeId?: string; onSolidifyNodes?: (nodes: unknown[], edges: unknown[]) => void }) {
   const [runs, setRuns] = useState<ProtoRpaDesignerAIAgentRun[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -84,6 +86,16 @@ export function AssistantTakeoverList({ workflowId }: { workflowId: string }) {
     }
   }
 
+  async function solidify(run: ProtoRpaDesignerAIAgentRun) {
+    try {
+      const result = await solidifyRpaDesignerAIAgentTrace({ runId: run.runId, afterNodeId: anchorNodeId || '', x: 120, y: 120 })
+      onSolidifyNodes?.(result.nodes, result.edges)
+      toast.success(`已把 ${result.count} 个成功步骤固化为普通节点，请检查后保存`)
+    } catch (caught) {
+      toast.error(caught instanceof Error ? caught.message : '固化 AI 轨迹失败')
+    }
+  }
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center justify-between gap-2 border-b border-[var(--color-border-muted)] px-3 py-2">
@@ -125,6 +137,11 @@ export function AssistantTakeoverList({ workflowId }: { workflowId: string }) {
                   {formatDesignerDateTime(run.startedAt)} · {run.durationMs}ms · 节点 {run.nodeId}
                 </div>
                 {run.stopReason ? <div className="text-[10px] text-[var(--color-text-muted)]">停止原因：{run.stopReason}</div> : null}
+                {run.status === 'success' && onSolidifyNodes ? (
+                  <Button size="sm" variant="secondary" onClick={() => void solidify(run)}>
+                    <GitMerge className="h-3.5 w-3.5" />固化为普通节点
+                  </Button>
+                ) : null}
                 {stepsLoading ? <div className="text-[10px] text-[var(--color-text-muted)]">读取明细…</div> : null}
                 {!stepsLoading && steps.length === 0 ? <div className="text-[10px] text-[var(--color-text-muted)]">无步骤明细</div> : null}
                 {steps.map(step => (

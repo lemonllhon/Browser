@@ -48,7 +48,7 @@ func (d *SQLiteDAO) ReadRunSnapshot(ctx context.Context, workflowID string) (Run
 
 func readRunSnapshotWorkflows(ctx context.Context, tx *sql.Tx, rootID string, snapshot *RunSnapshot) error {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT workflow_id, name, remark, definition_json, created_at, updated_at
+		SELECT workflow_id, name, remark, definition_json, created_at, updated_at, revision
 		FROM rpa_workflows
 		ORDER BY workflow_id`)
 	if err != nil {

@@ -24,6 +24,8 @@ import {
   METHOD_RPA_DESIGNER_EMAIL_READINESS,
   METHOD_RPA_DESIGNER_AI_AGENT_RUNS_LIST,
   METHOD_RPA_DESIGNER_AI_AGENT_RUN_DETAIL,
+  METHOD_RPA_DESIGNER_AI_AGENT_SOLIDIFY_TRACE,
+  METHOD_RPA_DESIGNER_AI_AGENT_CONTROL,
   METHOD_RPA_DESIGNER_SELECTOR_RESULT_GET,
   METHOD_RPA_DESIGNER_SELECTOR_START,
   METHOD_RPA_DESIGNER_SELECTOR_STOP,
@@ -203,7 +205,7 @@ export type ProtoRpaDesignerRunStatus = 'running' | 'success' | 'failed' | 'canc
 export type ProtoRpaDesignerInteractiveRunMode = 'workflow' | 'from-node' | 'single-node'
 export type ProtoRpaDesignerRunMode = ProtoRpaDesignerInteractiveRunMode | 'designer-plan' | 'rpa-task'
 
-export type ProtoRpaDesignerStepStatus = 'success' | 'failed' | 'skipped' | 'paused' | 'cancelled'
+export type ProtoRpaDesignerStepStatus = 'success' | 'failed' | 'skipped' | 'paused' | 'cancelled' | 'running'
 
 export type ProtoRpaDesignerStepLog = {
   stepId: string
@@ -236,6 +238,7 @@ export type ProtoRpaDesignerRunResult = {
   steps: ProtoRpaDesignerStepLog[]
   variables?: Record<string, unknown>
   pauseContext?: ProtoRpaDesignerResumeContext
+  warnings?: string[]
 }
 
 export type ProtoRpaDesignerResumeContext = {
@@ -416,6 +419,7 @@ export type ProtoRpaDesignerWorkflowSnapshot = {
   definitionJson: string
   createdAt: string
   updatedAt: string
+  revision: number
 }
 
 export type ProtoRpaDesignerWorkflowVersionRestoreResult = {
@@ -717,6 +721,60 @@ export async function getRpaDesignerAIAgentRunDetail(runId: string): Promise<{ r
       }))
     : []
   return { run: normalizeDesignerAIAgentRun(parsed.run || {}), steps }
+}
+
+export type ProtoRpaDesignerAIAgentSolidifyNode = {
+  id: string
+  type: string
+  label: string
+  x: number
+  y: number
+  config: Record<string, unknown>
+}
+
+export type ProtoRpaDesignerAIAgentSolidifyEdge = {
+  id: string
+  source: string
+  target: string
+  edgeType: string
+}
+
+export type ProtoRpaDesignerAIAgentSolidifyResult = {
+  nodes: ProtoRpaDesignerAIAgentSolidifyNode[]
+  edges: ProtoRpaDesignerAIAgentSolidifyEdge[]
+  count: number
+}
+
+export async function solidifyRpaDesignerAIAgentTrace(input: { runId: string; afterNodeId?: string; x?: number; y?: number }): Promise<ProtoRpaDesignerAIAgentSolidifyResult> {
+  const payload = await rpaDesignerProtoClient.request(
+    METHOD_RPA_DESIGNER_AI_AGENT_SOLIDIFY_TRACE,
+    encodeRpaDesignerAIAgentSolidifyTraceRequest({
+      runId: input.runId,
+      afterNodeId: input.afterNodeId || '',
+      x: input.x ?? 0,
+      y: input.y ?? 0,
+    }),
+  )
+  const parsed = parseDesignerJsonResponse<Partial<ProtoRpaDesignerAIAgentSolidifyResult>>(payload, {})
+  const nodes = Array.isArray(parsed.nodes)
+    ? parsed.nodes.map(node => ({
+        id: typeof node.id === 'string' ? node.id : '',
+        type: typeof node.type === 'string' ? node.type : '',
+        label: typeof node.label === 'string' ? node.label : '',
+        x: typeof node.x === 'number' ? node.x : 0,
+        y: typeof node.y === 'number' ? node.y : 0,
+        config: (node.config && typeof node.config === 'object' ? node.config : {}) as Record<string, unknown>,
+      }))
+    : []
+  const edges = Array.isArray(parsed.edges)
+    ? parsed.edges.map(edge => ({
+        id: typeof edge.id === 'string' ? edge.id : '',
+        source: typeof edge.source === 'string' ? edge.source : '',
+        target: typeof edge.target === 'string' ? edge.target : '',
+        edgeType: typeof edge.edgeType === 'string' ? edge.edgeType : 'normal',
+      }))
+    : []
+  return { nodes, edges, count: typeof parsed.count === 'number' ? parsed.count : nodes.length }
 }
 
 export async function getRpaDesignerEmailReadiness(workflowId: string, nodeConfig: Record<string, unknown>): Promise<ProtoRpaDesignerEmailReadiness> {
@@ -1047,6 +1105,32 @@ export function encodeRpaDesignerAIAgentRunsListRequest(message: { workflowId: s
 
 export function encodeRpaDesignerAIAgentRunDetailRequest(message: { runId: string }): Uint8Array {
   return encodeStringField(1, message.runId)
+}
+
+export async function controlRpaDesignerAIAgent(input: { runId: string; nodeId: string; action: 'pause' | 'resume' | 'cancel' }): Promise<{ ok: boolean; action: string }> {
+  const payload = await rpaDesignerProtoClient.request(
+    METHOD_RPA_DESIGNER_AI_AGENT_CONTROL,
+    encodeRpaDesignerAIAgentControlRequest({ runId: input.runId, nodeId: input.nodeId, action: input.action }),
+  )
+  const parsed = parseDesignerJsonResponse<Partial<{ ok: boolean; action: string }>>(payload, {})
+  return { ok: Boolean(parsed.ok), action: typeof parsed.action === 'string' ? parsed.action : input.action }
+}
+
+export function encodeRpaDesignerAIAgentControlRequest(message: { runId: string; nodeId: string; action: string }): Uint8Array {
+  return concatBytes([
+    encodeStringField(1, message.runId),
+    encodeStringField(2, message.nodeId),
+    encodeStringField(3, message.action),
+  ])
+}
+
+export function encodeRpaDesignerAIAgentSolidifyTraceRequest(message: { runId: string; afterNodeId: string; x: number; y: number }): Uint8Array {
+  return concatBytes([
+    encodeStringField(1, message.runId),
+    encodeStringField(2, message.afterNodeId),
+    encodeStringField(3, String(message.x ?? 0)),
+    encodeStringField(4, String(message.y ?? 0)),
+  ])
 }
 
 export function encodeRpaDesignerPackageListRequest(message: { workflowId: string }): Uint8Array {
@@ -1403,6 +1487,7 @@ function normalizeDesignerRunResult(value: Partial<ProtoRpaDesignerRunResult>): 
     steps,
     variables: value.variables && typeof value.variables === 'object' ? value.variables : {},
     pauseContext: normalizeDesignerResumeContext(value.pauseContext),
+    warnings: Array.isArray(value.warnings) ? value.warnings.filter((item): item is string => typeof item === 'string') : [],
   }
 }
 
@@ -1526,6 +1611,7 @@ function normalizeDesignerWorkflowSnapshot(value: Partial<ProtoRpaDesignerWorkfl
     definitionJson: typeof value.definitionJson === 'string' ? value.definitionJson : '{}',
     createdAt: typeof value.createdAt === 'string' ? value.createdAt : '',
     updatedAt: typeof value.updatedAt === 'string' ? value.updatedAt : '',
+    revision: typeof value.revision === 'number' ? value.revision : 0,
   }
 }
 

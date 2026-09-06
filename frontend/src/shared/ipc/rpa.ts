@@ -23,6 +23,7 @@ import {
   encodeInt32Field,
   encodeStringField,
   readFields,
+  encodeInt64Field,
 } from './protobuf'
 import { decodeBrowserActionResponse } from './browser'
 import { ProtoIpcClient } from './transport'
@@ -43,12 +44,14 @@ export type ProtoRpaWorkflow = {
   definitionJson: string
   createdAt: string
   updatedAt: string
+  revision: number
 }
 
 export type ProtoRpaWorkflowInput = {
   name: string
   remark: string
   definitionJson?: string
+  expectedRevision?: number
 }
 
 export type ProtoRpaTask = {
@@ -68,6 +71,7 @@ export type ProtoRpaTask = {
   updatedAt: string
   lastRunAt: string
   runCount: number
+  configJson: string
 }
 
 export type ProtoRpaTaskInput = {
@@ -80,6 +84,7 @@ export type ProtoRpaTaskInput = {
   instanceRunMode: ProtoRpaInstanceRunMode
   intervalValue: number
   intervalUnit: ProtoRpaIntervalUnit
+  configJson?: string
 }
 
 export type ProtoRpaRunInstance = {
@@ -241,6 +246,8 @@ export function encodeRpaWorkflowUpdateRequest(message: { workflowId: string; wo
   return concatBytes([
     encodeStringField(1, message.workflowId),
     encodeBytesField(2, encodeRpaWorkflowInput(message.workflow)),
+    encodeInt64Field(3, Math.trunc(message.workflow.expectedRevision ?? 0)),
+    encodeBoolField(4, message.workflow.expectedRevision !== undefined),
   ])
 }
 
@@ -300,6 +307,7 @@ export function encodeRpaTaskInput(input: ProtoRpaTaskInput): Uint8Array {
     encodeStringField(7, input.instanceRunMode),
     encodeInt32Field(8, input.intervalValue),
     encodeStringField(9, input.intervalUnit),
+    encodeStringField(10, input.configJson ?? ''),
   ])
 }
 
@@ -374,8 +382,15 @@ export function decodeRpaWorkflow(payload: Uint8Array): ProtoRpaWorkflow {
     definitionJson: '{}',
     createdAt: '',
     updatedAt: '',
+    revision: 0,
   }
   for (const field of readFields(payload)) {
+    if (field.fieldNumber === 7) {
+      if (field.wireType === WireType.Varint) {
+        workflow.revision = Number(decodeVarintField(field.value))
+      }
+      continue
+    }
     if (field.wireType !== WireType.LengthDelimited) continue
     const text = decodeString(field.value)
     switch (field.fieldNumber) {
@@ -420,6 +435,7 @@ export function decodeRpaTask(payload: Uint8Array): ProtoRpaTask {
     updatedAt: '',
     lastRunAt: '',
     runCount: 0,
+    configJson: '{}',
   }
 
   for (const field of readFields(payload)) {
@@ -455,6 +471,9 @@ export function decodeRpaTask(payload: Uint8Array): ProtoRpaTask {
           break
         case 12:
           task.intervalUnit = text as ProtoRpaIntervalUnit
+          break
+        case 17:
+          task.configJson = text
           break
         case 13:
           task.createdAt = text

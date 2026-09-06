@@ -47,7 +47,10 @@ func TestRiskPolicySevenAuthorizationNodesAreHigh(t *testing.T) {
 	}
 }
 
-func TestRiskPolicySecurityControlSemanticsAreProhibitedForEveryOrigin(t *testing.T) {
+func TestRiskPolicySecurityControlSemanticsRequireConfirmationForEveryOrigin(t *testing.T) {
+	// Turnstile/验证码宿主点击是产品功能（用户手动放置与 AI 生成运行权利一致）：
+	// 语义命中 security-control 时统一定为高风险需确认，不做无条件禁止；
+	// 凭据窃取/远程脚本等真正禁止项在 patch 校验层拦截。
 	policy, err := DefaultRiskPolicy()
 	if err != nil {
 		t.Fatal(err)
@@ -58,8 +61,11 @@ func TestRiskPolicySecurityControlSemanticsAreProhibitedForEveryOrigin(t *testin
 				assessment := assessRiskTest(t, policy, sharedrpa.WorkflowNode{ID: "click", Type: "event-click", Config: map[string]any{"selector": "#target"}}, []grounding.BindingResult{{
 					NodeID: "click", ConfigPath: "/config/selector", BindingRole: "click-target", Status: "valid", Semantic: semantic,
 				}})
-				if assessment.Level != RiskProhibited {
-					t.Fatalf("%s %s risk = %s; want prohibited", origin, semantic, assessment.Level)
+				if assessment.Level != RiskHigh {
+					t.Fatalf("%s %s risk = %s; want high", origin, semantic, assessment.Level)
+				}
+				if assessment.Level == RiskProhibited {
+					t.Fatalf("%s %s must not be prohibited at run time", origin, semantic)
 				}
 			})
 		}
@@ -108,8 +114,8 @@ func TestRiskPolicyConservative(t *testing.T) {
 	policy, _ := DefaultRiskPolicy()
 	node := sharedrpa.WorkflowNode{ID: "click", Type: "event-click", Config: map[string]any{"selector": "#challenge"}}
 	assessment := assessRiskTest(t, policy, node, []grounding.BindingResult{{NodeID: "click", ConfigPath: "/config/selector", BindingRole: "click-target", Status: "valid", Semantic: "security-control"}})
-	if assessment.Level != RiskProhibited {
-		t.Fatalf("security-control risk = %s", assessment.Level)
+	if assessment.Level != RiskHigh {
+		t.Fatalf("security-control risk = %s; want high (confirmable, not prohibited)", assessment.Level)
 	}
 }
 

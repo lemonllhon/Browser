@@ -60,6 +60,7 @@ export function createDesignerPlanForm(): DesignerPlanForm {
     date: '',
     time: '09:00',
     days: [1, 2, 3, 4, 5],
+    aiTakeoverOverride: 'default',
   }
 }
 
@@ -68,6 +69,7 @@ export function designerPlanFormFromRecord(plan: ProtoRpaDesignerPlan): Designer
   const triggerType = normalizeDesignerPlanTriggerType(plan.triggerType)
   return {
     ...createDesignerPlanForm(),
+    aiTakeoverOverride: planTriggerTakeoverOverride(trigger),
     planId: plan.planId,
     name: plan.name,
     description: plan.description,
@@ -84,10 +86,21 @@ export function designerPlanFormFromRecord(plan: ProtoRpaDesignerPlan): Designer
 }
 
 export function designerPlanTriggerFromForm(form: DesignerPlanForm): Record<string, unknown> {
-  if (form.triggerType === 'cron-job') return { expression: form.expression.trim() }
-  if (form.triggerType === 'date') return { date: form.date, time: form.time || '00:00' }
-  if (form.triggerType === 'specific-day') return { days: [...form.days].sort((left, right) => left - right), time: form.time || '00:00' }
-  return { interval: Math.max(1, form.interval), delay: Math.max(0, form.delay), fixedDelay: form.fixedDelay }
+  const trigger: Record<string, unknown> = (() => {
+    if (form.triggerType === 'cron-job') return { expression: form.expression.trim() }
+    if (form.triggerType === 'date') return { date: form.date, time: form.time || '00:00' }
+    if (form.triggerType === 'specific-day') return { days: [...form.days].sort((left, right) => left - right), time: form.time || '00:00' }
+    return { interval: Math.max(1, form.interval), delay: Math.max(0, form.delay), fixedDelay: form.fixedDelay }
+  })()
+  if (form.aiTakeoverOverride === 'on') trigger.aiTakeoverOnFailure = true
+  else if (form.aiTakeoverOverride === 'off') trigger.aiTakeoverOnFailure = false
+  return trigger
+}
+
+// 计划 trigger 中保存的 AI 接管覆盖；'default' 表示跟随工作流设置。
+export function planTriggerTakeoverOverride(trigger: Record<string, unknown> | undefined): 'default' | 'on' | 'off' {
+  if (!trigger || !('aiTakeoverOnFailure' in trigger)) return 'default'
+  return trigger.aiTakeoverOnFailure ? 'on' : 'off'
 }
 
 export function upsertDesignerPlanTriggerIntoDefinition(definition: WorkflowDefinition, plan: ProtoRpaDesignerPlan, triggerDefaultConfig: WorkflowNodeConfig): WorkflowDefinition {

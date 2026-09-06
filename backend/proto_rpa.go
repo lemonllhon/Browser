@@ -1,12 +1,12 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/rpa"
-	"trace-browser/backend/internal/transport/protoipc"
 	"context"
 	"encoding/json"
 	"strings"
 	"time"
+	"trace-browser/backend/internal/rpa"
+	"trace-browser/backend/internal/transport/protoipc"
 )
 
 func registerProtoRpaHandlers(app *App, dispatcher *protoipc.Dispatcher) {
@@ -64,7 +64,12 @@ func (a *App) handleProtoRpaWorkflowUpdate(ctx context.Context, request protoipc
 	if err != nil {
 		return nil, protoRpaInvalidPayload("RpaWorkflowUpdateRequest 解码失败", err)
 	}
-	workflow, err := a.RpaWorkflowUpdate(strings.TrimSpace(input.WorkflowID), rpaWorkflowInputFromProto(input.Workflow))
+	var expectedRevision *int64
+	if input.HasExpectedRevision {
+		expected := input.ExpectedRevision
+		expectedRevision = &expected
+	}
+	workflow, err := a.RpaWorkflowUpdate(strings.TrimSpace(input.WorkflowID), rpaWorkflowInputFromProto(input.Workflow), expectedRevision)
 	if err != nil {
 		return nil, protoRpaOperationError("更新 RPA 工作流失败", err)
 	}
@@ -293,6 +298,7 @@ func rpaTaskInputFromProto(input protoipc.RpaTaskInput) rpa.TaskInput {
 		InstanceRunMode: input.InstanceRunMode,
 		IntervalValue:   int(input.IntervalValue),
 		IntervalUnit:    input.IntervalUnit,
+		ConfigJSON:      input.ConfigJSON,
 	}
 }
 
@@ -349,6 +355,7 @@ func rpaTaskToProto(task rpa.Task) protoipc.RpaTask {
 		UpdatedAt:       task.UpdatedAt,
 		LastRunAt:       task.LastRunAt,
 		RunCount:        int32(task.RunCount),
+		ConfigJSON:      task.ConfigJSON,
 	}
 }
 

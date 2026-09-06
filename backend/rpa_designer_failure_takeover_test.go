@@ -167,3 +167,26 @@ func TestRpaDesignerTakeoverAnalysisPromptContainsContext(t *testing.T) {
 		}
 	}
 }
+
+func TestRpaDesignerApplyRunSettingsOverride(t *testing.T) {
+	settings := map[string]any{"aiTakeoverOnFailure": false, "runnerTimeoutMs": 600000}
+	override := `{"aiTakeoverOnFailure":true,"runnerTimeoutMs":999999}`
+	rpaDesignerApplyRunSettingsOverride(settings, override)
+	if !boolFromAny(settings["aiTakeoverOnFailure"]) {
+		t.Fatal("whitelisted override key must apply")
+	}
+	if intFromAnyWithDefault(settings["runnerTimeoutMs"], 0) != 600000 {
+		t.Fatalf("non-whitelisted key must not apply: %+v", settings)
+	}
+}
+
+func TestRpaDesignerTakeoverOverrideJSONFromMap(t *testing.T) {
+	source := map[string]any{"aiTakeoverOnFailure": true, "profileId": "p1", "url": "https://x"}
+	extracted := rpaDesignerTakeoverOverrideJSONFromMap(source)
+	if extracted == "" || !strings.Contains(extracted, "aiTakeoverOnFailure") || strings.Contains(extracted, "profileId") {
+		t.Fatalf("extracted = %q", extracted)
+	}
+	if rpaDesignerTakeoverOverrideJSONFromMap(map[string]any{"profileId": "p1"}) != "" {
+		t.Fatal("no allowed keys must yield empty override")
+	}
+}

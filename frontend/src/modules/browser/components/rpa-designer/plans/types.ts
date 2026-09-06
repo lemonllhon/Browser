@@ -24,4 +24,5 @@ export type DesignerPlanForm = {
   date: string
   time: string
   days: number[]
+  aiTakeoverOverride: 'default' | 'on' | 'off'
 }

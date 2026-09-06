@@ -30,6 +30,9 @@ export function PatchChangeList({ preview, focusedChangeId, onFocusChange }: {
             {change.type === 'email' ? (
               <span className="shrink-0 rounded border border-[var(--color-warning)]/40 bg-[var(--color-warning)]/15 px-1.5 py-0.5 text-[10px] text-[var(--color-warning)]">待用户配置</span>
             ) : null}
+            {change.type === 'ai-agent' ? (
+              <span className="shrink-0 rounded border border-[var(--color-accent)]/40 bg-[var(--color-accent-muted)] px-1.5 py-0.5 text-[10px] text-[var(--color-accent)]" title="该片段由 AI 运行时接管执行；运行成功后可在 AI Dock 接管记录中固化为普通节点">AI 接管片段</span>
+            ) : null}
             <span className="uppercase opacity-70">{change.kind}</span>
             <ArrowRight className="h-3 w-3 shrink-0" />
           </button>

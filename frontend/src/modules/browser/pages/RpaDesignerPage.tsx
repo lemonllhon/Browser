@@ -335,6 +335,17 @@ export function RpaDesignerPage() {
 		void assistant.verifyAfterRun(segment.nodeIds)
 	}, [assistant.lastGeneratedSegment, assistant.verifyAfterRun, designerRun])
 
+	// 未保存更改的离开保护：关闭/刷新页面前提示，避免误丢编辑内容。
+	useEffect(() => {
+		function beforeUnload(event: BeforeUnloadEvent) {
+			if (saveStatus !== 'dirty') return
+			event.preventDefault()
+			event.returnValue = ''
+		}
+		window.addEventListener('beforeunload', beforeUnload)
+		return () => window.removeEventListener('beforeunload', beforeUnload)
+	}, [saveStatus])
+
 	useElementSelectorStateSync({
     profiles,
     resolvedRunProfileId,
@@ -854,6 +865,13 @@ export function RpaDesignerPage() {
                   void runDesignerWorkflow()
                 }}
                 onOpenRun={runId => { setActiveTab('logs'); void openDesignerHistoryRun(runId) }}
+                onSolidifyNodes={(nodes, edges) => {
+                  updateDefinition(current => ({
+                    ...current,
+                    nodes: [...current.nodes, ...(nodes as typeof current.nodes)],
+                    edges: [...current.edges, ...(edges as typeof current.edges)],
+                  }), { forceHistory: true })
+                }}
               />
             ) : null}
           </div>

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -531,6 +532,14 @@ var forbiddenAIScriptTokens = []string{
 	"xmlhttprequest", "websocket", "fetch(", "import(", "<script", "src=\"http", "src='http",
 }
 
+// forbiddenAIDynamicExecTokens 动态执行/解码通道：可把任意隐藏字符串变成可执行代码，
+// 出现在 AI 生成内容中一律拒绝。注意只拦字符串参数形式的 setTimeout/setInterval 与
+// Function 构造器，不拦 function(){}/setTimeout(fn) 等合法事件逻辑。
+var forbiddenAIDynamicExecTokens = []string{
+	"eval(", "new function", "function constructor", "settimeout(\"", "setinterval(\"",
+	"atob(", "btoa(", "frombase64", "decodeuricomponent(atob",
+}
+
 func validatePowerfulAIConfig(opID, nodeType, root string, value any, catalog sharedrpa.NodeCatalog) []sharedrpa.ValidationFinding {
 	switch nodeType {
 	case "javascript-code":
@@ -550,17 +559,122 @@ func validatePowerfulAIConfig(opID, nodeType, root string, value any, catalog sh
 }
 
 func containsForbiddenAIScriptContent(value any) bool {
-	encoded, err := json.Marshal(value)
-	if err != nil {
-		return true
-	}
-	lower := strings.ToLower(fmt.Sprint(value) + " " + string(encoded))
+	raw := fmt.Sprint(value)
+	// 结构感知扫描：在归一化文本上匹配 token——注释已剥离（注释里的示例不算代码）、
+	// 字符串/标识符中的 \xHH 与 \uHHHH 转义已解码（覆盖 \u003c 等编码变体）、
+	// 字符串拼接缝隙与括号成员访问已折叠。
+	normalized := normalizeJSScriptText(raw)
+	lower := strings.ToLower(normalized)
 	for _, token := range forbiddenAIScriptTokens {
 		if strings.Contains(lower, token) {
 			return true
 		}
 	}
+	for _, token := range forbiddenAIDynamicExecTokens {
+		if strings.Contains(lower, token) {
+			return true
+		}
+	}
 	return false
+}
+
+// normalizeJSScriptText 归一化 JS 文本以便扫描：
+//   - 解码字符串与标识符中的 \xHH / \uHHHH 转义；
+//   - 删除注释内容；
+//   - 折叠字符串字面量之间的 "+" 拼接缝隙。
+func normalizeJSScriptText(text string) string {
+	var builder strings.Builder
+	builder.Grow(len(text))
+	inString := byte(0)
+	inLineComment := false
+	inBlockComment := false
+	for index := 0; index < len(text); index++ {
+		char := text[index]
+		if inLineComment {
+			if char == '\n' {
+				inLineComment = false
+				builder.WriteByte(char)
+			}
+			continue
+		}
+		if inBlockComment {
+			if char == '*' && index+1 < len(text) && text[index+1] == '/' {
+				inBlockComment = false
+				index++
+			}
+			continue
+		}
+		if inString != 0 {
+			if char == '\\' && index+1 < len(text) {
+				index++
+				escaped := text[index]
+				switch escaped {
+				case 'x':
+					if index+2 < len(text) {
+						if value, err := strconv.ParseUint(text[index+1:index+3], 16, 8); err == nil {
+							builder.WriteByte(byte(value))
+							index += 2
+							continue
+						}
+					}
+					builder.WriteByte(escaped)
+				case 'u':
+					if index+4 < len(text) {
+						if value, err := strconv.ParseUint(text[index+1:index+5], 16, 32); err == nil {
+							builder.WriteRune(rune(value))
+							index += 4
+							continue
+						}
+					}
+					builder.WriteByte(escaped)
+				default:
+					builder.WriteByte(escaped)
+				}
+				continue
+			}
+			if char == inString {
+				inString = 0
+			}
+			builder.WriteByte(char)
+			continue
+		}
+		switch char {
+		case '\'', '"', '`':
+			inString = char
+			builder.WriteByte(char)
+		case '/':
+			if index+1 < len(text) && text[index+1] == '/' {
+				inLineComment = true
+				index++
+				continue
+			}
+			if index+1 < len(text) && text[index+1] == '*' {
+				inBlockComment = true
+				index++
+				continue
+			}
+			builder.WriteByte(char)
+		default:
+			builder.WriteByte(char)
+		}
+	}
+	normalized := builder.String()
+	// 折叠字符串拼接缝隙：'...' + '...' / "..." + "..." → 直接相连。
+	for _, seam := range []string{"' + '", "\" + \""} {
+		for strings.Contains(normalized, seam) {
+			normalized = strings.ReplaceAll(normalized, seam, "")
+		}
+	}
+	// 括号成员访问折叠为点访问：obj["prop"] / obj['prop'] → obj.prop。
+	for _, pattern := range bracketMemberPatterns {
+		normalized = pattern.ReplaceAllString(normalized, ".$1")
+	}
+	return normalized
+}
+
+var bracketMemberPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`\[\s*"([A-Za-z_$][A-Za-z0-9_$]*)"\s*\]`),
+	regexp.MustCompile(`\[\s*'([A-Za-z_$][A-Za-z0-9_$]*)'\s*\]`),
 }
 
 func validateInlineAIBlocks(opID string, value any, catalog sharedrpa.NodeCatalog) []sharedrpa.ValidationFinding {

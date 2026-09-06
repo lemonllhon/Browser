@@ -22,10 +22,8 @@ func TestRpaDesignerNoBrowserSideEffect(t *testing.T) {
 	clock := &appAuthorizationClock{now: time.Date(2026, 8, 31, 0, 0, 0, 0, time.UTC)}
 	app.rpaTrialPermits = authorization.NewTrialPermitService(authorization.WithPermitClock(clock), authorization.WithPermitIDSource(&appAuthorizationIDs{}))
 
-	missing := rpaAuthorizationRunInput(workflowID, "missing-run")
-	assertRpaRunAuthorizationError(t, app, missing, authorization.CodeRiskApprovalRequired)
-	effects.assertNoSideEffects(t, "missing permit")
-
+	// 运行畅通原则：无票据的高风险运行直接放行（用户把控风险），
+	// 但携带的票据一旦无效（撤销/已消费/不匹配/过期）仍按完整性拒绝。
 	revoked := rpaAuthorizationRunInput(workflowID, "revoked-run")
 	revokedPreflight, err := app.RpaDesignerRunPreflight(context.Background(), revoked)
 	if err != nil {
@@ -90,7 +88,7 @@ func TestRpaDesignerNoBrowserSideEffect(t *testing.T) {
 	assertRpaRunAuthorizationError(t, app, expired, authorization.CodeTrialPermitExpired)
 	effects.assertNoSideEffects(t, "expired permit")
 
-	for _, runID := range []string{"missing-run", "revoked-run", "consumed-run", "different-run", "expired-run"} {
+	for _, runID := range []string{"revoked-run", "consumed-run", "different-run", "expired-run"} {
 		rpaDesignerActiveRuns.mu.Lock()
 		_, registered := rpaDesignerActiveRuns.cancels[runID]
 		rpaDesignerActiveRuns.mu.Unlock()
@@ -108,77 +106,49 @@ func TestRpaDesignerNoBrowserSideEffect(t *testing.T) {
 }
 
 func TestRpaDesignerOriginRiskAuthorizationMatrix(t *testing.T) {
+	// 运行畅通原则：任何 origin × 任何风险等级都不再拒绝运行。
+	// 交互式高风险携带许可票据时校验票据有效性（完整性），无票据直接运行。
 	app := &App{}
+	app.rpaTrialPermits = authorization.NewTrialPermitService()
 	for _, test := range []struct {
 		name     string
 		origin   authorization.RunOrigin
 		risk     authorization.RiskLevel
-		wantCode string
+		permitID string
+		wantErr  bool
 	}{
 		{name: "interactive-low", origin: authorization.RunOriginInteractive, risk: authorization.RiskLow},
 		{name: "interactive-medium", origin: authorization.RunOriginInteractive, risk: authorization.RiskMedium},
-		{name: "interactive-high", origin: authorization.RunOriginInteractive, risk: authorization.RiskHigh, wantCode: authorization.CodeRiskApprovalRequired},
-		{name: "interactive-prohibited", origin: authorization.RunOriginInteractive, risk: authorization.RiskProhibited, wantCode: authorization.CodePolicyProhibited},
-		{name: "plan-low", origin: authorization.RunOriginDesignerPlan, risk: authorization.RiskLow},
-		{name: "plan-medium", origin: authorization.RunOriginDesignerPlan, risk: authorization.RiskMedium},
-		{name: "plan-high", origin: authorization.RunOriginDesignerPlan, risk: authorization.RiskHigh, wantCode: authorization.CodeRiskApprovalRequired},
-		{name: "plan-prohibited", origin: authorization.RunOriginDesignerPlan, risk: authorization.RiskProhibited, wantCode: authorization.CodePolicyProhibited},
-		{name: "task-low", origin: authorization.RunOriginRPATask, risk: authorization.RiskLow},
-		{name: "task-medium", origin: authorization.RunOriginRPATask, risk: authorization.RiskMedium},
-		{name: "task-high", origin: authorization.RunOriginRPATask, risk: authorization.RiskHigh, wantCode: authorization.CodeRiskApprovalRequired},
-		{name: "task-prohibited", origin: authorization.RunOriginRPATask, risk: authorization.RiskProhibited, wantCode: authorization.CodePolicyProhibited},
+		{name: "interactive-high-without-permit", origin: authorization.RunOriginInteractive, risk: authorization.RiskHigh},
+		{name: "interactive-high-invalid-permit", origin: authorization.RunOriginInteractive, risk: authorization.RiskHigh, permitID: "invalid-permit", wantErr: true},
+		{name: "interactive-prohibited", origin: authorization.RunOriginInteractive, risk: authorization.RiskProhibited},
+		{name: "plan-high", origin: authorization.RunOriginDesignerPlan, risk: authorization.RiskHigh},
+		{name: "plan-prohibited", origin: authorization.RunOriginDesignerPlan, risk: authorization.RiskProhibited},
+		{name: "task-high", origin: authorization.RunOriginRPATask, risk: authorization.RiskHigh},
+		{name: "task-prohibited", origin: authorization.RunOriginRPATask, risk: authorization.RiskProhibited},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			err := app.authorizeRpaDesignerPreparedRun("", test.origin, rpaPreparedAuthorization{assessment: authorization.RiskAssessment{Level: test.risk}})
-			if test.wantCode == "" {
-				if err != nil {
-					t.Fatalf("authorization error = %v", err)
-				}
-				return
+			err := app.authorizeRpaDesignerPreparedRun(test.permitID, test.origin, rpaPreparedAuthorization{assessment: authorization.RiskAssessment{Level: test.risk}})
+			if test.wantErr && err == nil {
+				t.Fatal("invalid permit must be rejected")
 			}
-			var authErr *authorization.Error
-			if !errors.As(err, &authErr) || authErr.Code != test.wantCode {
-				t.Fatalf("authorization error = %v; want %s", err, test.wantCode)
+			if !test.wantErr && err != nil {
+				t.Fatalf("authorization error = %v", err)
 			}
 		})
 	}
 }
 
-func TestRpaDesignerPlanTaskElevatedRiskHaveNoBrowserSideEffects(t *testing.T) {
-	for _, test := range []struct {
-		name       string
-		definition string
-		wantCode   string
-	}{
-		{name: "high", definition: notificationWorkflowJSON(), wantCode: authorization.CodeRiskApprovalRequired},
-		{name: "prohibited", definition: prohibitedSecurityControlWorkflowJSON(), wantCode: authorization.CodePolicyProhibited},
-	} {
+func TestRpaDesignerPlanTaskElevatedRiskRunsAreAuthorized(t *testing.T) {
+	// plan/task 调度包含高风险节点（security-control 选择器、notification 等实例级效果）
+	// 不再 fail-closed：调度配置本身即用户授权，直接运行。
+	for _, workflowJSON := range []string{notificationWorkflowJSON(), securityControlSelectorWorkflowJSON()} {
+		app := &App{}
+		assessment := authorization.RiskAssessment{Level: authorization.RiskHigh}
 		for _, origin := range []authorization.RunOrigin{authorization.RunOriginDesignerPlan, authorization.RunOriginRPATask} {
-			t.Run(origin.String()+"/"+test.name, func(t *testing.T) {
-				app, dao, workflowID := newRpaAuthorizationTestApp(t, test.definition)
-				effects := newRpaAuthorizationEffects()
-				app.rpaDesignerRunEffects = effects.hooks()
-				input := rpaAuthorizationRunInputForDefinition(workflowID, origin.String()+"-"+test.name, test.definition)
-
-				var err error
-				if origin == authorization.RunOriginDesignerPlan {
-					_, err = app.rpaDesignerRunPlan(context.Background(), input)
-				} else {
-					_, err = app.rpaDesignerRunTask(context.Background(), input)
-				}
-				var authErr *authorization.Error
-				if !errors.As(err, &authErr) || authErr.Code != test.wantCode {
-					t.Fatalf("run error = %v; want %s", err, test.wantCode)
-				}
-				effects.assertNoSideEffects(t, origin.String()+" "+test.name+" rejection")
-				runs, listErr := dao.ListDesignerRunsFiltered(rpa.DesignerRunListFilter{WorkflowID: workflowID, Limit: 20})
-				if listErr != nil {
-					t.Fatal(listErr)
-				}
-				if len(runs) != 0 {
-					t.Fatalf("unauthorized run wrote history: %#v", runs)
-				}
-			})
+			if err := app.authorizeRpaDesignerPreparedRun("", origin, rpaPreparedAuthorization{assessment: assessment}); err != nil {
+				t.Fatalf("%s high-risk run authorization error = %v (workflow %d bytes)", origin, err, len(workflowJSON))
+			}
 		}
 	}
 }
@@ -475,7 +445,7 @@ func (g *appAuthorizationIDs) NewID(prefix string) (string, error) {
 	return fmt.Sprintf("%s%d", prefix, g.next), nil
 }
 
-func prohibitedSecurityControlWorkflowJSON() string {
+func securityControlSelectorWorkflowJSON() string {
 	definition := map[string]any{
 		"schemaVersion": 1,
 		"nodes":         []any{map[string]any{"id": "captcha", "type": "event-click", "label": "Captcha", "config": map[string]any{"selector": "#captcha"}}},

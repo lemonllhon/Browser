@@ -99,6 +99,7 @@ export function designerStepStatusText(status: string): string {
   if (status === 'skipped') return '跳过'
   if (status === 'paused') return '暂停'
   if (status === 'cancelled') return '已取消'
+  if (status === 'running') return '运行中'
   return status || '-'
 }
 

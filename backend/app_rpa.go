@@ -1,9 +1,9 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/rpa"
 	"context"
 	"fmt"
+	"trace-browser/backend/internal/rpa"
 )
 
 func (a *App) ensureRpaDAO() (*rpa.SQLiteDAO, error) {
@@ -36,12 +36,12 @@ func (a *App) RpaWorkflowCreate(input rpa.WorkflowInput) (*rpa.Workflow, error) 
 	return dao.CreateWorkflow(input)
 }
 
-func (a *App) RpaWorkflowUpdate(workflowID string, input rpa.WorkflowInput) (*rpa.Workflow, error) {
+func (a *App) RpaWorkflowUpdate(workflowID string, input rpa.WorkflowInput, expectedRevision *int64) (*rpa.Workflow, error) {
 	dao, err := a.ensureRpaDAO()
 	if err != nil {
 		return nil, err
 	}
-	return dao.UpdateWorkflow(workflowID, input)
+	return dao.UpdateWorkflowCAS(workflowID, input, expectedRevision)
 }
 
 func (a *App) RpaWorkflowDelete(workflowID string) error {

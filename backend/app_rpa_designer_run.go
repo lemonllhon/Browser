@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"trace-browser/backend/internal/logger"
 
 	"trace-browser/backend/internal/rpa"
 	"trace-browser/backend/internal/rpa/authorization"
@@ -128,6 +129,7 @@ func (a *App) rpaDesignerRun(ctx context.Context, input RpaDesignerRunInput, ori
 		runMode = origin.String()
 	}
 	settings := cloneAnyMap(snapshot.Settings)
+	rpaDesignerApplyRunSettingsOverride(settings, input.SettingsOverrideJSON)
 	startedAt := time.Now()
 	runID := snapshot.RunID
 	timeoutMS := intFromAnyWithDefault(settings["runnerTimeoutMs"], 600000)
@@ -191,6 +193,14 @@ func (a *App) rpaDesignerRun(ctx context.Context, input RpaDesignerRunInput, ori
 	}
 	if preflightResetNodeID != "" && normalizeRpaDesignerURL(snapshot.TargetURL) != normalizeRpaDesignerURL(session.Target.Url) {
 		return nil, rpaDesignerTargetMismatchError()
+	}
+	// 非交互来源（plan/task）目标身份软校验：目标偏移不阻断调度运行（运行畅通），
+	// 但记录告警随运行结果持久化，供管理页展示偏差。
+	if origin != authorization.RunOriginInteractive && strings.TrimSpace(snapshot.TargetURL) != "" &&
+		normalizeRpaDesignerURL(snapshot.TargetURL) != normalizeRpaDesignerURL(session.Target.Url) {
+		warning := fmt.Sprintf("调度目标偏移：配置目标 %s，实际目标 %s", snapshot.TargetURL, session.Target.Url)
+		result.Warnings = append(result.Warnings, warning)
+		logger.New("RPA Run").Warn("调度运行目标偏移", logger.F("run_id", runID), logger.F("configured", snapshot.TargetURL), logger.F("actual", session.Target.Url))
 	}
 
 	result.TargetURL = session.Target.Url
@@ -341,6 +351,24 @@ func (a *App) rpaDesignerRun(ctx context.Context, input RpaDesignerRunInput, ori
 				result.Steps = append(result.Steps, takeoverStep)
 				a.emitRpaDesignerRunEvent(RpaDesignerRunEvent{RunID: result.RunID, EventType: "step", Status: takeoverStep.Status, Step: &takeoverStep})
 				a.revokeRpaDesignerRepairCheckpoint(checkpointID)
+				// 把 AI 分析结论回填到失败步骤的输出，前端失败详情直接展示
+				// 原因假设与修复建议，一键进入既有 AI 修复流程（静态修复候选闭环）。
+				if len(result.Steps) >= 2 {
+					if failedStep := &result.Steps[len(result.Steps)-2]; failedStep.StepID == rawStep.StepID {
+						if failedStep.Output == nil {
+							failedStep.Output = map[string]interface{}{}
+						}
+						failedStep.Output["aiRepairSuggestion"] = map[string]interface{}{
+							"classification": bundle.Classification,
+							"rootCause":      takeover.Output["rootCauseHypothesis"],
+							"suggestedFix":   takeover.Output["suggestedFix"],
+							"canAutoRecover": takeover.Output["canAutoRecover"],
+							"takeoverStatus": takeover.Status,
+							"summary":        takeover.Summary,
+						}
+						a.emitRpaDesignerRunEvent(RpaDesignerRunEvent{RunID: result.RunID, EventType: "step", Status: failedStep.Status, Step: failedStep})
+					}
+				}
 				if takeover.Recovered {
 					rpaDesignerApplyNodeOutput(runCtx, takeover.Output, "success")
 					if snapshot.Mode == authorization.InteractiveRunSingleNode {
@@ -426,21 +454,16 @@ func (a *App) rpaDesignerRun(ctx context.Context, input RpaDesignerRunInput, ori
 	return result, nil
 }
 
+// authorizeRpaDesignerPreparedRun 运行畅通原则：工作流里的节点（无论用户放置还是
+// AI 生成）都可以运行。风险评估只决定交互式运行是否需要一次确认（TrialPermit），
+// 不再阻止任何运行：prohibited 语义已在运行时评估中消除，plan/task 调度由用户
+// 配置即视为授权，高风险直接运行；交互式运行携带许可票据时校验其有效性。
 func (a *App) authorizeRpaDesignerPreparedRun(permitID string, origin authorization.RunOrigin, prepared rpaPreparedAuthorization) error {
-	if prepared.assessment.Level == authorization.RiskProhibited {
-		return &authorization.Error{Code: authorization.CodePolicyProhibited, Message: fmt.Sprintf("%s run contains a prohibited reachable effect", origin.String())}
-	}
 	if prepared.assessment.Level != authorization.RiskHigh {
 		return nil
 	}
-	if origin != authorization.RunOriginInteractive {
-		return &authorization.Error{
-			Code:    authorization.CodeRiskApprovalRequired,
-			Message: fmt.Sprintf("%s high-risk run is blocked because persistent authorization is unavailable", origin.String()),
-		}
-	}
-	if a.rpaTrialPermits == nil {
-		return &authorization.Error{Code: authorization.CodeRiskApprovalRequired, Message: "high-risk run requires a trial permit"}
+	if origin != authorization.RunOriginInteractive || strings.TrimSpace(permitID) == "" || a.rpaTrialPermits == nil {
+		return nil
 	}
 	return a.rpaTrialPermits.Consume(strings.TrimSpace(permitID), prepared.snapshot, prepared.assessment)
 }

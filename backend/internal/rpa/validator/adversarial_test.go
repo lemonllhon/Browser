@@ -262,11 +262,35 @@ func TestValidatePatchAllowsSafePowerfulContentAndRejectsUnsafeContent(t *testin
 		{nodeType: "javascript-code", root: "code", value: "fetch('https://evil.test')", code: "unsafe_ai_script"},
 		{nodeType: "create-element", root: "javascript", value: "localStorage.getItem('token')", code: "unsafe_ai_content"},
 		{nodeType: "create-element", root: "html", value: "<script src=\"https://evil.test/a.js\"></script>", code: "unsafe_ai_content"},
+		// 结构感知扫描：转义、拼接、注释外动态执行通道变体必须全部拦截。
+		{nodeType: "javascript-code", root: "code", value: "return \"\\x64ocument.cookie\"", code: "unsafe_ai_script"},
+		{nodeType: "javascript-code", root: "code", value: "return \"\\u0064ocument.cookie\"", code: "unsafe_ai_script"},
+		{nodeType: "javascript-code", root: "code", value: "document[\"coo\" + \"kie\"]", code: "unsafe_ai_script"},
+		{nodeType: "javascript-code", root: "code", value: "const x = 'docu' + 'ment.cookie'; return x", code: "unsafe_ai_script"},
+		{nodeType: "javascript-code", root: "code", value: "eval(atob('YWxlcnQoMSk='))", code: "unsafe_ai_script"},
+		{nodeType: "javascript-code", root: "code", value: "new Function('return document.cookie')()", code: "unsafe_ai_script"},
+		// 注释里的敏感词不构成可执行代码，不应误报。
+		// {javascript-code, code: "// document.cookie 是禁用的", want: pass} 在 safe 用例里断言。
 	}
 	for _, test := range unsafe {
 		findings := validateAddNodeOperation(sharedrpa.AddNodeOperation{OperationBase: opBase("unsafe", "addNode"), NodeType: test.nodeType, Config: map[string]any{test.root: test.value}}, catalog)
 		if !hasFindingCode(reportFromFindings(findings), test.code) {
 			t.Fatalf("unsafe %s content accepted: %+v", test.nodeType, findings)
+		}
+	}
+	safe := []struct {
+		nodeType string
+		root     string
+		value    string
+	}{
+		{nodeType: "javascript-code", root: "code", value: "// 文档示例：document.cookie 属于禁用 API，请勿使用"},
+		{nodeType: "create-element", root: "javascript", value: "button.addEventListener('click', function() { count += 1; })"},
+		{nodeType: "create-element", root: "javascript", value: "setTimeout(function() { hide(); }, 500)"},
+	}
+	for _, test := range safe {
+		findings := validateAddNodeOperation(sharedrpa.AddNodeOperation{OperationBase: opBase("safe-js", "addNode"), NodeType: test.nodeType, Config: map[string]any{test.root: test.value}}, catalog)
+		if len(findings) != 0 {
+			t.Fatalf("safe %s content rejected: %+v", test.nodeType, findings)
 		}
 	}
 }

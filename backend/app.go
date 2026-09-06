@@ -2437,15 +2437,21 @@ func mapBool(m map[string]interface{}, key string) bool {
 	return false
 }
 
-// getLatestProxies 获取最新的代理列表，优先从数据库读取
+// getLatestProxies 获取最新的代理列表，优先从数据库读取。
+// 维护协调器可能在 App 配置未完成初始化（测试环境）时触发，需防御 nil。
 func (a *App) getLatestProxies() []BrowserProxy {
-	if a.browserMgr.ProxyDAO != nil {
+	if a.browserMgr != nil && a.browserMgr.ProxyDAO != nil {
 		if list, err := a.browserMgr.ProxyDAO.List(); err == nil {
-			a.config.Browser.Proxies = append([]BrowserProxy{}, list...)
+			if a.config != nil {
+				a.config.Browser.Proxies = append([]BrowserProxy{}, list...)
+			}
 			return list
 		}
 	}
 	_ = a.refreshConfigCacheFromDiskIfPresent()
+	if a.config == nil {
+		return []BrowserProxy{}
+	}
 	return append([]BrowserProxy{}, a.config.Browser.Proxies...)
 }
 

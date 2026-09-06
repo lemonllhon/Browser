@@ -53,6 +53,8 @@ func registerProtoRpaDesignerHandlers(app *App, dispatcher *protoipc.Dispatcher)
 	dispatcher.Register(protoipc.MethodRpaDesignerWorkflowVersionDelete, app.handleProtoRpaDesignerWorkflowVersionDelete)
 	dispatcher.Register(protoipc.MethodRpaDesignerAIAgentRunsList, app.handleProtoRpaDesignerAIAgentRunsList)
 	dispatcher.Register(protoipc.MethodRpaDesignerAIAgentRunDetail, app.handleProtoRpaDesignerAIAgentRunDetail)
+	dispatcher.Register(protoipc.MethodRpaDesignerAIAgentSolidifyTrace, app.handleProtoRpaDesignerAIAgentSolidifyTrace)
+	dispatcher.Register(protoipc.MethodRpaDesignerAIAgentControl, app.handleProtoRpaDesignerAIAgentControl)
 }
 
 func (a *App) handleProtoRpaDesignerWindowOpen(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
@@ -733,6 +735,39 @@ func (a *App) handleProtoRpaDesignerAIAgentRunDetail(ctx context.Context, reques
 		return nil, protoRpaDesignerOperationError("查询 AI Agent 运行明细失败", err)
 	}
 	return encodeProtoRpaDesignerJSONResponse(detail)
+}
+
+func (a *App) handleProtoRpaDesignerAIAgentControl(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	input, err := protoipc.DecodeRpaDesignerAIAgentControlRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerAIAgentControlRequest 解码失败", err)
+	}
+	result, err := a.RpaDesignerAIAgentControl(RpaDesignerAIAgentControlInput{
+		RunID:  input.RunID,
+		NodeID: input.NodeID,
+		Action: input.Action,
+	})
+	if err != nil {
+		return nil, protoRpaDesignerOperationError("AI 接管控制失败", err)
+	}
+	return encodeProtoRpaDesignerJSONResponse(result)
+}
+
+func (a *App) handleProtoRpaDesignerAIAgentSolidifyTrace(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	input, err := protoipc.DecodeRpaDesignerAIAgentSolidifyTraceRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerAIAgentSolidifyTraceRequest 解码失败", err)
+	}
+	result, err := a.RpaDesignerAIAgentSolidifyTrace(RpaDesignerAIAgentSolidifyInput{
+		RunID:       input.RunID,
+		AfterNodeID: input.AfterNodeID,
+		X:           input.X,
+		Y:           input.Y,
+	})
+	if err != nil {
+		return nil, protoRpaDesignerOperationError("固化 AI 轨迹失败", err)
+	}
+	return encodeProtoRpaDesignerJSONResponse(result)
 }
 
 func protoRpaDesignerInvalidPayload(message string, err error) *protoipc.RPCError {

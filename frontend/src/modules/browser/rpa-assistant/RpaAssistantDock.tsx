@@ -8,7 +8,7 @@ import { AssistantTakeoverList } from './AssistantTakeoverList'
 
 type Controller = ReturnType<typeof useRpaAssistant>
 
-export function RpaAssistantDock({ assistant, selectedNodeCount, screenshotMetadata, recentFailure, onOpenSettings, onTrialRun, onOpenRun }: {
+export function RpaAssistantDock({ assistant, selectedNodeCount, screenshotMetadata, recentFailure, onOpenSettings, onTrialRun, onOpenRun, onSolidifyNodes }: {
   assistant: Controller
   selectedNodeCount: number
   screenshotMetadata: RpaAssistantScreenshotMetadata | null
@@ -16,6 +16,7 @@ export function RpaAssistantDock({ assistant, selectedNodeCount, screenshotMetad
   onOpenSettings: () => void
   onTrialRun: () => void
   onOpenRun: (runId: string) => void
+  onSolidifyNodes?: (nodes: unknown[], edges: unknown[]) => void
 }) {
   const [width, setWidth] = useState(400)
   const [view, setView] = useState<'assistant' | 'sessions' | 'takeovers'>('assistant')
@@ -64,7 +65,7 @@ export function RpaAssistantDock({ assistant, selectedNodeCount, screenshotMetad
         recentFailure={recentFailure}
         onOpenSettings={onOpenSettings}
         onTrialRun={onTrialRun}
-      /> : view === 'sessions' ? <AssistantSessionList currentWorkflowId={assistant.workflowId} onOpenSettings={onOpenSettings} onOpenRun={onOpenRun} onResumeSession={async sessionId => { await assistant.resumeConversation(sessionId); setView('assistant') }} /> : <AssistantTakeoverList workflowId={assistant.workflowId} />}
+      /> : view === 'sessions' ? <AssistantSessionList currentWorkflowId={assistant.workflowId} onOpenSettings={onOpenSettings} onOpenRun={onOpenRun} onResumeSession={async sessionId => { await assistant.resumeConversation(sessionId); setView('assistant') }} /> : <AssistantTakeoverList workflowId={assistant.workflowId} anchorNodeId={assistant.lastGeneratedSegment?.firstNodeId} onSolidifyNodes={onSolidifyNodes} />}
     </aside>
   )
 }

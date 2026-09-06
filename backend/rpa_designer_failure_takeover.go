@@ -332,6 +332,16 @@ func (a *App) rpaDesignerTakeoverAct(ctx context.Context, session *rpaDesignerTa
 	runner := &aiAgentToolRunner{app: a, session: session, runCtx: runCtx, allowedTools: toolSet(tools)}
 	observer := &aiAgentPageObserver{app: a, session: session, contextMode: "dom"}
 	objective := rpaDesignerTakeoverObjective(bundle)
+
+	// 子级控制：cancel/pause/resume 只作用于接管自身，不影响整个工作流运行。
+	agentCtx, agentCancel := context.WithCancel(ctx)
+	control := &rpaDesignerAgentControl{cancel: agentCancel}
+	rpaDesignerRegisterAgentControl(bundle.RunID, bundle.FailedNode.ID, control)
+	defer func() {
+		rpaDesignerUnregisterAgentControl(bundle.RunID, bundle.FailedNode.ID)
+		agentCancel()
+	}()
+
 	loopStartedAt := time.Now()
 	loop := agent.NewLoop(agent.LoopOptions{
 		Inference:          agentLoopInference{inference: inference},
@@ -346,8 +356,10 @@ func (a *App) rpaDesignerTakeoverAct(ctx context.Context, session *rpaDesignerTa
 		NodeID:             bundle.FailedNode.ID,
 		ProfileID:          session.ProfileID,
 		TargetID:           session.Target.Id,
+		Emit:               a.rpaDesignerAgentProgressEmitter(bundle.RunID, bundle.FailedNode.ID, "AI 失败接管中"),
+		PauseCheck:         control.isPaused,
 	})
-	result, err := loop.Run(ctx)
+	result, err := loop.Run(agentCtx)
 	if err != nil {
 		return rpaDesignerTakeoverOutcome{Status: "failed", Summary: fmt.Sprintf("AI 页面接管失败：%v", err)}
 	}
@@ -361,7 +373,18 @@ func (a *App) rpaDesignerTakeoverAct(ctx context.Context, session *rpaDesignerTa
 		output["agentSummary"] = result.Summary
 	}
 	recovered := result.Status == agent.StatusSuccess
-	summary := fmt.Sprintf("AI 页面接管%s：共 %d 步。%s", map[bool]string{true: "成功", false: "未成功"}[recovered], result.StepCount, result.Summary)
+	statusText := "未成功"
+	switch result.Status {
+	case agent.StatusSuccess:
+		statusText = "成功"
+	case agent.StatusCancelled:
+		statusText = "已被用户终止"
+	case agent.StatusNeedsUser:
+		statusText = "需要人工接管"
+	case agent.StatusBudgetExceeded:
+		statusText = "步数耗尽"
+	}
+	summary := fmt.Sprintf("AI 页面接管%s：共 %d 步。%s", statusText, result.StepCount, result.Summary)
 	return rpaDesignerTakeoverOutcome{
 		Recovered: recovered,
 		Status:    map[bool]string{true: "success", false: "needs_user"}[recovered],
@@ -387,6 +410,32 @@ func nodeDisplayName(node rpaDesignerFailureNodeContext) string {
 		return node.Label
 	}
 	return node.Type
+}
+
+// rpaDesignerAgentProgressEmitter 把 Agent Loop 的脱敏事件转换成运行实时事件。
+// 伪步骤使用固定 stepId，前端按 stepId 原位更新，运行结束后的完整结果会整体覆盖。
+func (a *App) rpaDesignerAgentProgressEmitter(runID, nodeID, label string) func(agent.Event) {
+	return func(event agent.Event) {
+		if a == nil || strings.TrimSpace(runID) == "" {
+			return
+		}
+		data := event.Data
+		if data == nil {
+			data = map[string]interface{}{}
+		}
+		data["agentEvent"] = event.Type
+		data["agentStage"] = event.Stage
+		step := RpaDesignerStepLog{
+			StepID:    fmt.Sprintf("agent-progress-%s", nodeID),
+			NodeID:    nodeID,
+			NodeType:  rpaDesignerTakeoverNodeType,
+			NodeLabel: label,
+			Status:    "running",
+			StartedAt: time.Now().Format(time.RFC3339Nano),
+			Output:    data,
+		}
+		a.emitRpaDesignerRunEvent(RpaDesignerRunEvent{RunID: runID, EventType: "step", Status: "running", Step: &step})
+	}
 }
 
 // rpaDesignerTakeoverStepLog 把一次接管尝试记录为步骤日志。
@@ -431,4 +480,50 @@ func rpaDesignerCatalogNodeRisk(nodeType string) string {
 		}
 	}
 	return ""
+}
+
+// rpaDesignerAllowedRunSettingsOverride 计划/任务级允许覆盖的运行设置键。
+var rpaDesignerAllowedRunSettingsOverride = map[string]bool{
+	"aiTakeoverOnFailure": true,
+	"aiTakeoverMaxSteps":  true,
+	"aiTakeoverTimeoutMs": true,
+}
+
+// rpaDesignerTakeoverOverrideJSONFromMap 从计划 trigger / 任务 config 提取白名单覆盖键并序列化。
+func rpaDesignerTakeoverOverrideJSONFromMap(source map[string]any) string {
+	if len(source) == 0 {
+		return ""
+	}
+	override := map[string]any{}
+	for key := range rpaDesignerAllowedRunSettingsOverride {
+		if value, ok := source[key]; ok {
+			override[key] = value
+		}
+	}
+	if len(override) == 0 {
+		return ""
+	}
+	encoded, err := json.Marshal(override)
+	if err != nil {
+		return ""
+	}
+	return string(encoded)
+}
+
+// rpaDesignerApplyRunSettingsOverride 把计划/任务级设置覆盖应用到运行 settings。
+// 仅白名单键生效；覆盖发生在授权快照之后，不影响快照 digest 校验。
+func rpaDesignerApplyRunSettingsOverride(settings map[string]interface{}, overrideJSON string) {
+	if settings == nil || strings.TrimSpace(overrideJSON) == "" {
+		return
+	}
+	decoded := map[string]interface{}{}
+	if err := json.Unmarshal([]byte(overrideJSON), &decoded); err != nil {
+		return
+	}
+	for key, value := range decoded {
+		if !rpaDesignerAllowedRunSettingsOverride[key] {
+			continue
+		}
+		settings[key] = value
+	}
 }

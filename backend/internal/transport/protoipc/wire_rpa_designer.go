@@ -2,6 +2,7 @@ package protoipc
 
 import (
 	"fmt"
+	"strconv"
 
 	"google.golang.org/protobuf/encoding/protowire"
 )
@@ -47,6 +48,8 @@ const (
 	MethodRpaDesignerWorkflowVersionDelete  = "trace.rpa.DesignerWorkflowVersionDelete"
 	MethodRpaDesignerAIAgentRunsList        = "trace.rpa.DesignerAIAgentRunsList"
 	MethodRpaDesignerAIAgentRunDetail       = "trace.rpa.DesignerAIAgentRunDetail"
+	MethodRpaDesignerAIAgentSolidifyTrace   = "trace.rpa.DesignerAIAgentSolidifyTrace"
+	MethodRpaDesignerAIAgentControl         = "trace.rpa.DesignerAIAgentControl"
 	EventRpaDesignerRun                     = "rpa:designer:run-event"
 	EventRpaDesignerNotification            = "rpa:designer:notification"
 )
@@ -205,6 +208,19 @@ type RpaDesignerAIAgentRunsListRequest struct {
 
 type RpaDesignerAIAgentRunDetailRequest struct {
 	RunID string
+}
+
+type RpaDesignerAIAgentSolidifyTraceRequest struct {
+	RunID       string
+	AfterNodeID string
+	X           float64
+	Y           float64
+}
+
+type RpaDesignerAIAgentControlRequest struct {
+	RunID  string
+	NodeID string
+	Action string
 }
 
 type RpaDesignerWorkflowVersionSaveRequest struct {
@@ -1160,6 +1176,83 @@ func DecodeRpaDesignerAIAgentRunDetailRequest(payload []byte) (RpaDesignerAIAgen
 	})
 	if err != nil {
 		return RpaDesignerAIAgentRunDetailRequest{}, fmt.Errorf("decode rpa designer ai agent run detail request: %w", err)
+	}
+	return result, nil
+}
+
+func EncodeRpaDesignerAIAgentSolidifyTraceRequest(message RpaDesignerAIAgentSolidifyTraceRequest) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.RunID)
+	out = appendStringField(out, 2, message.AfterNodeID)
+	out = appendStringField(out, 3, strconv.FormatFloat(message.X, 'f', -1, 64))
+	out = appendStringField(out, 4, strconv.FormatFloat(message.Y, 'f', -1, 64))
+	return out
+}
+
+func EncodeRpaDesignerAIAgentControlRequest(message RpaDesignerAIAgentControlRequest) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.RunID)
+	out = appendStringField(out, 2, message.NodeID)
+	out = appendStringField(out, 3, message.Action)
+	return out
+}
+
+func DecodeRpaDesignerAIAgentControlRequest(payload []byte) (RpaDesignerAIAgentControlRequest, error) {
+	var result RpaDesignerAIAgentControlRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.RunID = text
+			return err
+		case 2:
+			text, err := consumeStringValue(wireType, value)
+			result.NodeID = text
+			return err
+		case 3:
+			text, err := consumeStringValue(wireType, value)
+			result.Action = text
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaDesignerAIAgentControlRequest{}, fmt.Errorf("decode rpa designer ai agent control request: %w", err)
+	}
+	return result, nil
+}
+
+func DecodeRpaDesignerAIAgentSolidifyTraceRequest(payload []byte) (RpaDesignerAIAgentSolidifyTraceRequest, error) {
+	var result RpaDesignerAIAgentSolidifyTraceRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.RunID = text
+			return err
+		case 2:
+			text, err := consumeStringValue(wireType, value)
+			result.AfterNodeID = text
+			return err
+		case 3:
+			text, err := consumeStringValue(wireType, value)
+			if err == nil && text != "" {
+				result.X, err = strconv.ParseFloat(text, 64)
+			}
+			return err
+		case 4:
+			text, err := consumeStringValue(wireType, value)
+			if err == nil && text != "" {
+				result.Y, err = strconv.ParseFloat(text, 64)
+			}
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaDesignerAIAgentSolidifyTraceRequest{}, fmt.Errorf("decode rpa designer ai agent solidify trace request: %w", err)
 	}
 	return result, nil
 }

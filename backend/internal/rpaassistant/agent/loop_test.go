@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 type fakeInference struct {
@@ -149,5 +150,71 @@ func TestLoopUnknownActionFailsClosed(t *testing.T) {
 	}
 	if result.Status != StatusFailed || !strings.Contains(result.StopReason, "jump") {
 		t.Fatalf("result = %+v", result)
+	}
+}
+
+// 子级暂停：暂停期间循环挂起，恢复后继续执行至完成。
+func TestLoopPauseResumesBetweenSteps(t *testing.T) {
+	paused := true
+	setPaused := func(value bool) {
+		paused = value
+	}
+	pauseCheck := func() bool { return paused }
+
+	inference := &fakeInference{turns: []ModelTurn{
+		{Action: "tool", Tool: "navigate", Rationale: "step 1"},
+		{Action: "finish", Summary: "done"},
+	}}
+	tools := &fakeTools{}
+	observer := &fakeObserver{}
+
+	loop := NewLoop(LoopOptions{
+		Inference: inference, Tools: tools, Observer: observer,
+		Objective: "test", MaxSteps: 5, Timeout: 10 * time.Second,
+		PauseCheck: pauseCheck,
+	})
+
+	done := make(chan Result, 1)
+	go func() {
+		result, runErr := loop.Run(context.Background())
+		if runErr != nil {
+			t.Error(runErr)
+			close(done)
+			return
+		}
+		done <- result
+	}()
+
+	time.Sleep(400 * time.Millisecond)
+	setPaused(false)
+	select {
+	case result := <-done:
+		if result.Status != StatusSuccess {
+			t.Fatalf("status = %s; want success after resume", result.Status)
+		}
+	case <-time.After(8 * time.Second):
+		t.Fatal("loop did not finish after resume")
+	}
+}
+
+// 子级取消：Agent ctx 取消后以 cancelled 结束，外部 ctx 不受影响。
+func TestLoopSubCancelReturnsCancelled(t *testing.T) {
+	agentCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	inference := &fakeInference{turns: []ModelTurn{{Action: "finish", Summary: "never"}}}
+	tools := &fakeTools{}
+	observer := &fakeObserver{}
+
+	loop := NewLoop(LoopOptions{
+		Inference: inference, Tools: tools, Observer: observer,
+		Objective: "test", MaxSteps: 5, Timeout: 10 * time.Second,
+	})
+	result, err := loop.Run(agentCtx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != StatusCancelled {
+		t.Fatalf("status = %s; want cancelled", result.Status)
 	}
 }

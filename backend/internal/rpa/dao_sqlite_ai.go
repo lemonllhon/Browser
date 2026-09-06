@@ -40,6 +40,7 @@ type AIAgentStep struct {
 	Error      string         `json:"error"`
 	DurationMs int            `json:"durationMs"`
 	Result     map[string]any `json:"result"`
+	Params     map[string]any `json:"params"`
 	CreatedAt  string         `json:"createdAt"`
 }
 
@@ -106,10 +107,20 @@ func (d *SQLiteDAO) RecordAIAgentSteps(runID string, steps []AIAgentStep) error 
 				}
 			}
 		}
+		paramsJSON := "{}"
+		if len(step.Params) > 0 {
+			if encoded, err := json.Marshal(step.Params); err == nil {
+				if len(encoded) > aiAgentRunJSONLimit {
+					paramsJSON = `{"truncated":true}`
+				} else {
+					paramsJSON = string(encoded)
+				}
+			}
+		}
 		if _, err := tx.Exec(`
-			INSERT INTO rpa_ai_agent_steps (run_id, step_index, tool, ok, summary, error, duration_ms, result_json, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			runID, step.StepIndex, step.Tool, boolToInt(step.OK), step.Summary, step.Error, step.DurationMs, resultJSON, now); err != nil {
+			INSERT INTO rpa_ai_agent_steps (run_id, step_index, tool, ok, summary, error, duration_ms, result_json, params_json, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			runID, step.StepIndex, step.Tool, boolToInt(step.OK), step.Summary, step.Error, step.DurationMs, resultJSON, paramsJSON, now); err != nil {
 			return fmt.Errorf("写入 AI Agent 步骤记录失败: %w", err)
 		}
 	}
@@ -177,7 +188,7 @@ func (d *SQLiteDAO) ListAIAgentRuns(workflowID string, limit int) ([]AIAgentRun,
 // GetAIAgentRunSteps 读取一次运行的步骤明细。
 func (d *SQLiteDAO) GetAIAgentRunSteps(runID string) ([]AIAgentStep, error) {
 	rows, err := d.db.Query(`
-		SELECT run_id, step_index, tool, ok, summary, error, duration_ms, result_json, created_at
+		SELECT run_id, step_index, tool, ok, summary, error, duration_ms, result_json, params_json, created_at
 		FROM rpa_ai_agent_steps
 		WHERE run_id = ?
 		ORDER BY step_index ASC`, runID)
@@ -189,14 +200,18 @@ func (d *SQLiteDAO) GetAIAgentRunSteps(runID string) ([]AIAgentStep, error) {
 	for rows.Next() {
 		var step AIAgentStep
 		var ok int
-		var resultJSON string
-		if err := rows.Scan(&step.RunID, &step.StepIndex, &step.Tool, &ok, &step.Summary, &step.Error, &step.DurationMs, &resultJSON, &step.CreatedAt); err != nil {
+		var resultJSON, paramsJSON string
+		if err := rows.Scan(&step.RunID, &step.StepIndex, &step.Tool, &ok, &step.Summary, &step.Error, &step.DurationMs, &resultJSON, &paramsJSON, &step.CreatedAt); err != nil {
 			return nil, fmt.Errorf("读取 AI Agent 步骤记录失败: %w", err)
 		}
 		step.OK = ok != 0
 		step.Result = map[string]any{}
 		if resultJSON != "" {
 			_ = json.Unmarshal([]byte(resultJSON), &step.Result)
+		}
+		step.Params = map[string]any{}
+		if paramsJSON != "" {
+			_ = json.Unmarshal([]byte(paramsJSON), &step.Params)
 		}
 		steps = append(steps, step)
 	}
@@ -241,4 +256,92 @@ func scanAIAgentRun(rows *sql.Rows) (*AIAgentRun, error) {
 		return nil, fmt.Errorf("读取 AI Agent 运行记录失败: %w", err)
 	}
 	return &run, nil
+}
+
+// AIToolApproval 一次 Agent 工具调用的审计记录。
+// 运行畅通原则下不做逐动作审批拦截，统一以 auto-granted 状态落库留痕，
+// 供运行明细追溯与后续需要时启用逐动作许可使用。
+type AIToolApproval struct {
+	ApprovalID string         `json:"approvalId"`
+	RunID      string         `json:"runId"`
+	NodeID     string         `json:"nodeId"`
+	Tool       string         `json:"tool"`
+	Params     map[string]any `json:"params"`
+	State      string         `json:"state"`
+	DecidedAt  string         `json:"decidedAt"`
+	CreatedAt  string         `json:"createdAt"`
+}
+
+// RecordAIToolApproval 写入一条工具调用审计记录。
+func (d *SQLiteDAO) RecordAIToolApproval(approval AIToolApproval) error {
+	if approval.RunID == "" || approval.Tool == "" {
+		return fmt.Errorf("AI 工具审计记录缺少 runId 或 tool")
+	}
+	if approval.CreatedAt == "" {
+		approval.CreatedAt = time.Now().Format(time.RFC3339)
+	}
+	if approval.State == "" {
+		approval.State = "auto_granted"
+	}
+	if approval.DecidedAt == "" {
+		approval.DecidedAt = approval.CreatedAt
+	}
+	paramsJSON := "{}"
+	if len(approval.Params) > 0 {
+		if encoded, err := json.Marshal(approval.Params); err == nil {
+			if len(encoded) > aiAgentRunJSONLimit {
+				paramsJSON = `{"truncated":true}`
+			} else {
+				paramsJSON = string(encoded)
+			}
+		}
+	}
+	_, err := d.db.Exec(`
+		INSERT INTO rpa_ai_tool_approvals
+			(approval_id, run_id, node_id, tool, params_json, state, issued_at, expires_at, decided_at, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, ?)
+		ON CONFLICT(approval_id) DO UPDATE SET
+			tool=excluded.tool, params_json=excluded.params_json, state=excluded.state, decided_at=excluded.decided_at`,
+		approval.ApprovalID, approval.RunID, approval.NodeID, approval.Tool, paramsJSON,
+		approval.State, approval.CreatedAt, approval.DecidedAt, approval.CreatedAt)
+	if err != nil {
+		return fmt.Errorf("写入 AI 工具审计记录失败: %w", err)
+	}
+	return nil
+}
+
+// ListAIToolApprovals 按运行列出工具调用审计记录。
+func (d *SQLiteDAO) ListAIToolApprovals(runID string, limit int) ([]AIToolApproval, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	query := `
+		SELECT approval_id, run_id, node_id, tool, params_json, state, decided_at, created_at
+		FROM rpa_ai_tool_approvals`
+	args := []any{}
+	if runID != "" {
+		query += ` WHERE run_id = ?`
+		args = append(args, runID)
+	}
+	query += ` ORDER BY created_at DESC LIMIT ?`
+	args = append(args, limit)
+	rows, err := d.db.Query(query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("查询 AI 工具审计记录失败: %w", err)
+	}
+	defer rows.Close()
+	approvals := []AIToolApproval{}
+	for rows.Next() {
+		var approval AIToolApproval
+		var paramsJSON string
+		if err := rows.Scan(&approval.ApprovalID, &approval.RunID, &approval.NodeID, &approval.Tool, &paramsJSON, &approval.State, &approval.DecidedAt, &approval.CreatedAt); err != nil {
+			return nil, fmt.Errorf("读取 AI 工具审计记录失败: %w", err)
+		}
+		approval.Params = map[string]any{}
+		if paramsJSON != "" {
+			_ = json.Unmarshal([]byte(paramsJSON), &approval.Params)
+		}
+		approvals = append(approvals, approval)
+	}
+	return approvals, rows.Err()
 }

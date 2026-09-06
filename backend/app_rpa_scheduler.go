@@ -351,12 +351,13 @@ func (s *rpaScheduler) runDesignerPlan(plan rpa.DesignerPlanRecord, fixedDelay b
 		ctx = s.app.ctx
 	}
 	result, err := s.app.rpaDesignerRunPlan(ctx, RpaDesignerRunInput{
-		ProfileID:      profileID,
-		WorkflowID:     workflow.WorkflowID,
-		TargetURL:      targetURL,
-		DefinitionJSON: workflow.DefinitionJSON,
-		StartNodeID:    startNodeID,
-		RunID:          runID,
+		ProfileID:            profileID,
+		WorkflowID:           workflow.WorkflowID,
+		TargetURL:            targetURL,
+		DefinitionJSON:       workflow.DefinitionJSON,
+		StartNodeID:          startNodeID,
+		RunID:                runID,
+		SettingsOverrideJSON: rpaDesignerTakeoverOverrideJSONFromMap(trigger),
 	})
 	if err != nil {
 		s.app.recordDesignerSchedulerFailure(workflow.WorkflowID, runID, "designer-plan", startNodeID, profileID, targetURL, err)

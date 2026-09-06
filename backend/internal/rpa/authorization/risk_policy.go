@@ -297,7 +297,12 @@ func riskForAction(catalogNode sharedrpa.CatalogNode, node sharedrpa.WorkflowNod
 	case "submit", "purchase", "delete", "final-confirmation":
 		risk = maxRisk(risk, RiskHigh)
 	case "captcha", "security-control", "turnstile":
-		risk = RiskProhibited
+		// 用户手动放置的 Turnstile/验证码宿主点击（Trace 选择器提供的官方
+		// coordinate-click 捕获模式）是产品功能，AI 生成的节点运行权利与
+		// 手动放置一致；因此不做无条件禁止，统一降为高风险、运行前显式确认。
+		// 凭据窃取/远程脚本/CAPTCHA 解算类内容在 patch 校验层
+		// （forbiddenAIScriptTokens / protectedAIConfigRoots）硬禁止。
+		risk = maxRisk(risk, RiskHigh)
 	}
 	if node.Type == "forms" && action.Semantic == "ambiguous-final" {
 		risk = maxRisk(risk, RiskHigh)

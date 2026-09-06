@@ -26,7 +26,7 @@ func NewSQLiteDAO(db *sql.DB) *SQLiteDAO {
 
 func (d *SQLiteDAO) ListWorkflows() ([]Workflow, error) {
 	rows, err := d.db.Query(`
-		SELECT workflow_id, name, remark, definition_json, created_at, updated_at
+		SELECT workflow_id, name, remark, definition_json, created_at, updated_at, revision
 		FROM rpa_workflows
 		ORDER BY updated_at DESC, created_at DESC`)
 	if err != nil {
@@ -48,7 +48,7 @@ func (d *SQLiteDAO) ListWorkflows() ([]Workflow, error) {
 func (d *SQLiteDAO) GetWorkflow(workflowID string) (*Workflow, error) {
 	workflowID = strings.TrimSpace(workflowID)
 	row := d.db.QueryRow(`
-		SELECT workflow_id, name, remark, definition_json, created_at, updated_at
+		SELECT workflow_id, name, remark, definition_json, created_at, updated_at, revision
 		FROM rpa_workflows
 		WHERE workflow_id = ?`, workflowID)
 	workflow, err := scanWorkflow(row)
@@ -87,6 +87,12 @@ func (d *SQLiteDAO) CreateWorkflow(input WorkflowInput) (*Workflow, error) {
 }
 
 func (d *SQLiteDAO) UpdateWorkflow(workflowID string, input WorkflowInput) (*Workflow, error) {
+	return d.UpdateWorkflowCAS(workflowID, input, nil)
+}
+
+// UpdateWorkflowCAS 乐观并发更新：expectedRevision 非 nil 时要求当前版本号一致，
+// 不一致返回保存冲突错误；nil 时退化为后写覆盖。
+func (d *SQLiteDAO) UpdateWorkflowCAS(workflowID string, input WorkflowInput, expectedRevision *int64) (*Workflow, error) {
 	workflowID = strings.TrimSpace(workflowID)
 	if workflowID == "" {
 		return nil, fmt.Errorf("RPA 工作流 ID 不能为空")
@@ -98,22 +104,31 @@ func (d *SQLiteDAO) UpdateWorkflow(workflowID string, input WorkflowInput) (*Wor
 	if err != nil {
 		return nil, err
 	}
+	expected := int64(-1)
+	if expectedRevision != nil {
+		expected = *expectedRevision
+	}
 	result, err := d.db.Exec(`
 		UPDATE rpa_workflows
-		SET name = ?, remark = ?, definition_json = ?, updated_at = ?
-		WHERE workflow_id = ?`,
+		SET name = ?, remark = ?, definition_json = ?, updated_at = ?, revision = revision + 1
+		WHERE workflow_id = ? AND (? < 0 OR revision = ?)`,
 		normalized.Name,
 		normalized.Remark,
 		normalized.DefinitionJSON,
 		time.Now().Format(time.RFC3339),
 		workflowID,
+		expected, expected,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("更新 RPA 工作流失败: %w", err)
 	}
 	affected, _ := result.RowsAffected()
 	if affected == 0 {
-		return nil, fmt.Errorf("RPA 工作流不存在: %s", workflowID)
+		current, getErr := d.GetWorkflow(workflowID)
+		if getErr != nil {
+			return nil, fmt.Errorf("RPA 工作流不存在: %s", workflowID)
+		}
+		return nil, fmt.Errorf("保存冲突：工作流已被其他会话修改（当前版本 %d，本地版本 %d），请刷新后重试", current.Revision, expected)
 	}
 	return d.GetWorkflow(workflowID)
 }
@@ -145,7 +160,7 @@ func (d *SQLiteDAO) ListTasks() ([]Task, error) {
 	rows, err := d.db.Query(`
 		SELECT task_id, task_name, workflow_id, remark, task_type, start_time,
 		       status, enabled, instance_run_mode, interval_value, interval_unit,
-		       created_at, updated_at, last_run_at, run_count
+		       created_at, updated_at, last_run_at, run_count, config_json
 		FROM rpa_tasks
 		ORDER BY updated_at DESC, created_at DESC`)
 	if err != nil {
@@ -175,7 +190,7 @@ func (d *SQLiteDAO) GetTask(taskID string) (*Task, error) {
 	row := d.db.QueryRow(`
 		SELECT task_id, task_name, workflow_id, remark, task_type, start_time,
 		       status, enabled, instance_run_mode, interval_value, interval_unit,
-		       created_at, updated_at, last_run_at, run_count
+		       created_at, updated_at, last_run_at, run_count, config_json
 		FROM rpa_tasks
 		WHERE task_id = ?`, taskID)
 	task, err := scanTask(row)
@@ -210,8 +225,8 @@ func (d *SQLiteDAO) CreateTask(input TaskInput) (*Task, error) {
 		INSERT INTO rpa_tasks
 			(task_id, task_name, workflow_id, remark, task_type, start_time,
 			 status, enabled, instance_run_mode, interval_value, interval_unit,
-			 created_at, updated_at, last_run_at, run_count)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			 created_at, updated_at, last_run_at, run_count, config_json)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		taskID,
 		normalized.TaskName,
 		normalized.WorkflowID,
@@ -227,6 +242,7 @@ func (d *SQLiteDAO) CreateTask(input TaskInput) (*Task, error) {
 		now,
 		"",
 		0,
+		normalized.ConfigJSON,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("创建 RPA 任务失败: %w", err)
@@ -270,6 +286,7 @@ func (d *SQLiteDAO) UpdateTask(taskID string, input TaskInput) (*Task, error) {
 		    instance_run_mode = ?,
 		    interval_value = ?,
 		    interval_unit = ?,
+		    config_json = ?,
 		    updated_at = ?
 		WHERE task_id = ?`,
 		normalized.TaskName,
@@ -280,6 +297,7 @@ func (d *SQLiteDAO) UpdateTask(taskID string, input TaskInput) (*Task, error) {
 		normalized.InstanceRunMode,
 		normalized.IntervalValue,
 		normalized.IntervalUnit,
+		normalized.ConfigJSON,
 		now,
 		taskID,
 	)
@@ -2464,6 +2482,7 @@ func scanWorkflow(s scanner) (*Workflow, error) {
 		&workflow.DefinitionJSON,
 		&workflow.CreatedAt,
 		&workflow.UpdatedAt,
+		&workflow.Revision,
 	)
 	if err != nil {
 		return nil, err
@@ -2490,6 +2509,7 @@ func scanTask(s scanner) (*Task, error) {
 		&task.UpdatedAt,
 		&task.LastRunAt,
 		&task.RunCount,
+		&task.ConfigJSON,
 	)
 	if err != nil {
 		return nil, err

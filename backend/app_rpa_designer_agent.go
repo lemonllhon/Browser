@@ -62,6 +62,15 @@ func (app *App) rpaDesignerRunAIAgent(ctx context.Context, session *rpaDesignerT
 	runner := &aiAgentToolRunner{app: app, session: session, runCtx: runCtx, allowedTools: toolSet(allowedTools)}
 	pageObserver := &aiAgentPageObserver{app: app, session: session, contextMode: contextMode}
 
+	// 子级控制：cancel/pause/resume 只作用于 Agent 自身，不影响整个工作流运行。
+	agentCtx, agentCancel := context.WithCancel(ctx)
+	control := &rpaDesignerAgentControl{cancel: agentCancel}
+	rpaDesignerRegisterAgentControl(runCtx.RunID, node.ID, control)
+	defer func() {
+		rpaDesignerUnregisterAgentControl(runCtx.RunID, node.ID)
+		agentCancel()
+	}()
+
 	loopStartedAt := time.Now()
 	loop := agent.NewLoop(agent.LoopOptions{
 		Inference:          agentLoopInference{inference: inference},
@@ -76,8 +85,10 @@ func (app *App) rpaDesignerRunAIAgent(ctx context.Context, session *rpaDesignerT
 		NodeID:             node.ID,
 		ProfileID:          session.ProfileID,
 		TargetID:           session.Target.Id,
+		Emit:               app.rpaDesignerAgentProgressEmitter(runCtx.RunID, node.ID, "AI 节点执行中"),
+		PauseCheck:         control.isPaused,
 	})
-	result, err := loop.Run(ctx)
+	result, err := loop.Run(agentCtx)
 	if err != nil {
 		return nil, err
 	}

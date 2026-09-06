@@ -125,6 +125,7 @@ export function useDesignerWorkflowController({
         name: nextInput?.name ?? activeWorkflow.name,
         remark: nextInput?.remark ?? activeWorkflow.remark,
         definitionJson: nextInput?.definitionJson ?? stringifyDefinition(definition),
+        expectedRevision: activeWorkflow.revision,
       })
       if (updated) {
         setWorkflows(current => current.map(item => item.workflowId === updated.workflowId ? updated : item))
@@ -189,6 +190,7 @@ export function useDesignerWorkflowController({
           definitionJson: result.workflow.definitionJson,
           createdAt: result.workflow.createdAt,
           updatedAt: result.workflow.updatedAt,
+          revision: result.workflow.revision,
         }
         setWorkflows(current => upsertRpaWorkflow(current, restoredWorkflow))
         onDefinitionRestored(parseWorkflowDefinition(restoredWorkflow.definitionJson))

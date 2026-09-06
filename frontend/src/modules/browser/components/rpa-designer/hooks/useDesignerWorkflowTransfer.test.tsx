@@ -65,6 +65,7 @@ function workflow(overrides: Partial<ProtoRpaWorkflow> = {}): ProtoRpaWorkflow {
     definitionJson: JSON.stringify({ ...definition, nodes: [] }),
     createdAt: '2026-08-30T00:00:00.000Z',
     updatedAt: '2026-08-30T00:00:00.000Z',
+    revision: 0,
     ...overrides,
   }
 }

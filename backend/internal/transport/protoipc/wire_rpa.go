@@ -29,6 +29,7 @@ type RpaWorkflow struct {
 	DefinitionJSON string
 	CreatedAt      string
 	UpdatedAt      string
+	Revision       int64
 }
 
 type RpaWorkflowInput struct {
@@ -46,8 +47,10 @@ type RpaWorkflowCreateRequest struct {
 }
 
 type RpaWorkflowUpdateRequest struct {
-	WorkflowID string
-	Workflow   RpaWorkflowInput
+	WorkflowID          string
+	Workflow            RpaWorkflowInput
+	ExpectedRevision    int64
+	HasExpectedRevision bool
 }
 
 type RpaWorkflowIDRequest struct {
@@ -75,6 +78,7 @@ type RpaTask struct {
 	UpdatedAt       string
 	LastRunAt       string
 	RunCount        int32
+	ConfigJSON      string
 }
 
 type RpaTaskInput struct {
@@ -87,6 +91,7 @@ type RpaTaskInput struct {
 	InstanceRunMode string
 	IntervalValue   int32
 	IntervalUnit    string
+	ConfigJSON      string
 }
 
 type RpaTaskListResponse struct {
@@ -231,6 +236,8 @@ func EncodeRpaWorkflowUpdateRequest(message RpaWorkflowUpdateRequest) []byte {
 	var out []byte
 	out = appendStringField(out, 1, message.WorkflowID)
 	out = appendBytesField(out, 2, EncodeRpaWorkflowInput(message.Workflow))
+	out = appendInt64Field(out, 3, message.ExpectedRevision)
+	out = appendBoolField(out, 4, message.HasExpectedRevision)
 	return out
 }
 
@@ -249,6 +256,14 @@ func DecodeRpaWorkflowUpdateRequest(payload []byte) (RpaWorkflowUpdateRequest, e
 			}
 			workflow, err := DecodeRpaWorkflowInput(data)
 			result.Workflow = workflow
+			return err
+		case 3:
+			number, err := consumeVarintValue(wireType, value)
+			result.ExpectedRevision = int64(number)
+			return err
+		case 4:
+			number, err := consumeVarintValue(wireType, value)
+			result.HasExpectedRevision = number != 0
 			return err
 		default:
 			return nil
@@ -628,6 +643,7 @@ func EncodeRpaWorkflow(message RpaWorkflow) []byte {
 	out = appendStringField(out, 4, message.DefinitionJSON)
 	out = appendStringField(out, 5, message.CreatedAt)
 	out = appendStringField(out, 6, message.UpdatedAt)
+	out = appendInt64Field(out, 7, message.Revision)
 	return out
 }
 
@@ -659,6 +675,10 @@ func DecodeRpaWorkflow(payload []byte) (RpaWorkflow, error) {
 			text, err := consumeStringValue(wireType, value)
 			result.UpdatedAt = text
 			return err
+		case 7:
+			number, err := consumeVarintValue(wireType, value)
+			result.Revision = int64(number)
+			return err
 		default:
 			return nil
 		}
@@ -680,6 +700,7 @@ func EncodeRpaTaskInput(message RpaTaskInput) []byte {
 	out = appendStringField(out, 7, message.InstanceRunMode)
 	out = appendInt32Field(out, 8, message.IntervalValue)
 	out = appendStringField(out, 9, message.IntervalUnit)
+	out = appendStringField(out, 10, message.ConfigJSON)
 	return out
 }
 
@@ -723,6 +744,10 @@ func DecodeRpaTaskInput(payload []byte) (RpaTaskInput, error) {
 			text, err := consumeStringValue(wireType, value)
 			result.IntervalUnit = text
 			return err
+		case 10:
+			text, err := consumeStringValue(wireType, value)
+			result.ConfigJSON = text
+			return err
 		default:
 			return nil
 		}
@@ -751,6 +776,7 @@ func EncodeRpaTask(message RpaTask) []byte {
 	out = appendStringField(out, 14, message.UpdatedAt)
 	out = appendStringField(out, 15, message.LastRunAt)
 	out = appendInt32Field(out, 16, message.RunCount)
+	out = appendStringField(out, 17, message.ConfigJSON)
 	return out
 }
 
@@ -821,6 +847,10 @@ func DecodeRpaTask(payload []byte) (RpaTask, error) {
 		case 16:
 			number, err := consumeVarintValue(wireType, value)
 			result.RunCount = int32(number)
+			return err
+		case 17:
+			text, err := consumeStringValue(wireType, value)
+			result.ConfigJSON = text
 			return err
 		default:
 			return nil

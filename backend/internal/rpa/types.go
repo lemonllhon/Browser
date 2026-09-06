@@ -42,6 +42,7 @@ type Workflow struct {
 	DefinitionJSON string
 	CreatedAt      string
 	UpdatedAt      string
+	Revision       int64
 }
 
 type WorkflowInput struct {
@@ -67,6 +68,7 @@ type Task struct {
 	UpdatedAt       string
 	LastRunAt       string
 	RunCount        int
+	ConfigJSON      string
 }
 
 type TaskInput struct {
@@ -79,6 +81,7 @@ type TaskInput struct {
 	InstanceRunMode string
 	IntervalValue   int
 	IntervalUnit    string
+	ConfigJSON      string
 }
 
 type Run struct {

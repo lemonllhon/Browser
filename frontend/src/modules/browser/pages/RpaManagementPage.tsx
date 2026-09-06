@@ -33,6 +33,7 @@ import {
   setRpaTaskEnabled,
   updateRpaTask,
   type ProtoRpaDesignerRunResult,
+  type ProtoRpaDesignerStepLog,
   type ProtoRpaInstanceRunMode,
   type ProtoRpaIntervalUnit,
   type ProtoRpaRun,
@@ -66,6 +67,7 @@ type RpaTaskForm = {
   startTime: string
   intervalValue: string
   intervalUnit: RpaIntervalUnit
+  aiTakeoverOverride: 'default' | 'on' | 'off'
 }
 
 type RpaTaskModalState = {
@@ -137,6 +139,7 @@ function createEmptyForm(workflowId = ''): RpaTaskForm {
     startTime: '',
     intervalValue: '10',
     intervalUnit: 'minute',
+    aiTakeoverOverride: 'default',
   }
 }
 
@@ -199,7 +202,38 @@ function formFromTask(task: RpaTask): RpaTaskForm {
     startTime: toLocalInputValue(task.startTime),
     intervalValue: String(task.intervalValue || 10),
     intervalUnit: task.intervalUnit || 'minute',
+    aiTakeoverOverride: taskConfigOverrideMode(task.configJson),
   }
+}
+
+// 任务 config_json 中的 AI 接管覆盖读取；'default' 表示跟随工作流设置。
+function taskConfigOverrideMode(configJson: string | undefined): 'default' | 'on' | 'off' {
+  if (!configJson) return 'default'
+  try {
+    const parsed = JSON.parse(configJson) as Record<string, unknown>
+    if (!('aiTakeoverOnFailure' in parsed)) return 'default'
+    return parsed.aiTakeoverOnFailure ? 'on' : 'off'
+  } catch {
+    return 'default'
+  }
+}
+
+function taskConfigJsonFromMode(mode: 'default' | 'on' | 'off', previousConfig: string | undefined): string {
+  const config: Record<string, unknown> = (() => {
+    if (!previousConfig) return {}
+    try {
+      const parsed = JSON.parse(previousConfig) as Record<string, unknown>
+      return parsed && typeof parsed === 'object' ? parsed : {}
+    } catch {
+      return {}
+    }
+  })()
+  if (mode === 'default') {
+    delete config.aiTakeoverOnFailure
+  } else {
+    config.aiTakeoverOnFailure = mode === 'on'
+  }
+  return JSON.stringify(config)
 }
 
 function taskMatchesSearch(
@@ -514,6 +548,7 @@ export function RpaManagementPage() {
       instanceRunMode: profileIds.length > 1 ? form.instanceRunMode : 'sequential',
       intervalValue,
       intervalUnit: form.intervalUnit,
+      configJson: taskConfigJsonFromMode(form.aiTakeoverOverride, taskModal.task?.configJson),
     }
 
     setSubmitting(true)
@@ -1091,6 +1126,18 @@ export function RpaManagementPage() {
             </div>
           ) : null}
 
+          <FormItem label="失败时由 AI 接管" hint="覆盖工作流设置中的同名开关；默认表示跟随工作流设置">
+            <Select
+              value={form.aiTakeoverOverride}
+              onChange={event => updateForm('aiTakeoverOverride', event.target.value as 'default' | 'on' | 'off')}
+              options={[
+                { value: 'default', label: '跟随工作流设置' },
+                { value: 'on', label: '开启（覆盖）' },
+                { value: 'off', label: '关闭（覆盖）' },
+              ]}
+            />
+          </FormItem>
+
           <FormItem label="备注">
             <Textarea
               value={form.remark}
@@ -1170,8 +1217,14 @@ export function RpaManagementPage() {
                                       {runStatusText[(instance.designerStatus || instance.status) as ProtoRpaRunStatus] || instance.designerStatus || instance.status}
                                     </Badge>
                                     <span className="text-[var(--color-text-muted)]">{instance.designerStepCount || designerRun?.steps.length || 0} steps</span>
+                                    <AiTakeoverBadge steps={designerRun?.steps || []} />
                                   </div>
                                 </div>
+                                {designerRun?.warnings && designerRun.warnings.length > 0 ? (
+                                  <div className="mt-1 text-[10px] text-[var(--color-warning)]" title={designerRun.warnings.join('；')}>
+                                    {designerRun.warnings.length} 条运行告警
+                                  </div>
+                                ) : null}
                                 {designerLogsLoading && !designerRun ? (
                                   <div className="mt-2 text-xs text-[var(--color-text-muted)]">正在加载 Designer step log...</div>
                                 ) : visibleSteps.length > 0 ? (
@@ -1281,4 +1334,21 @@ function errorToMessage(error: unknown, fallback: string): string {
   if (error instanceof Error && error.message) return error.message
   if (typeof error === 'string' && error.trim()) return error
   return fallback
+}
+
+// AI 失败接管统计徽标：从已加载的 Designer 步骤日志统计接管步骤结果（P1-5）。
+function AiTakeoverBadge({ steps }: { steps: ProtoRpaDesignerStepLog[] }) {
+  const takeoverSteps = steps.filter(step => step.nodeType === 'ai-agent-takeover' || step.nodeType === 'ai-agent-progress')
+  const succeeded = takeoverSteps.filter(step => step.status === 'success').length
+  const pending = takeoverSteps.filter(step => step.status !== 'success').length
+  if (takeoverSteps.length === 0) return null
+  const label = succeeded > 0 ? `AI 接管 ${succeeded} 次成功` : `AI 接管 ${pending} 次待人工`
+  return (
+    <span
+      className="rounded border border-[var(--color-warning)]/40 bg-[var(--color-warning)]/15 px-1.5 py-0.5 text-[10px] text-[var(--color-warning)]"
+      title={pending > 0 ? `${succeeded} 次成功 / ${pending} 次待人工` : '全部成功'}
+    >
+      {label}
+    </span>
+  )
 }

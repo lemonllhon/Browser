@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -32,12 +33,17 @@ func (e appRpaWorkflowExecutor) ExecuteInstance(ctx context.Context, input rpa.W
 	if strings.TrimSpace(input.Instance.RunInstanceID) == "" {
 		designerRunID = fmt.Sprintf("designer-rpa-task-%d", time.Now().UnixNano())
 	}
+	taskConfig := map[string]any{}
+	if strings.TrimSpace(input.Task.ConfigJSON) != "" {
+		_ = json.Unmarshal([]byte(input.Task.ConfigJSON), &taskConfig)
+	}
 	result, err := e.app.rpaDesignerRunTask(ctx, RpaDesignerRunInput{
-		ProfileID:      profileID,
-		WorkflowID:     input.Workflow.WorkflowID,
-		TargetURL:      rpaWorkflowRunTargetURL(definitionJSON),
-		DefinitionJSON: definitionJSON,
-		RunID:          designerRunID,
+		ProfileID:            profileID,
+		WorkflowID:           input.Workflow.WorkflowID,
+		TargetURL:            rpaWorkflowRunTargetURL(definitionJSON),
+		DefinitionJSON:       definitionJSON,
+		RunID:                designerRunID,
+		SettingsOverrideJSON: rpaDesignerTakeoverOverrideJSONFromMap(taskConfig),
 	})
 	if err != nil {
 		e.app.recordDesignerSchedulerFailure(input.Workflow.WorkflowID, designerRunID, "rpa-task", "", profileID, rpaWorkflowRunTargetURL(definitionJSON), err)

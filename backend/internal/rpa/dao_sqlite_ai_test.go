@@ -2,6 +2,7 @@ package rpa
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -116,5 +117,46 @@ func TestRecordAndListAIFailureChains(t *testing.T) {
 	}
 	if len(other) != 0 {
 		t.Fatalf("expected no chains for other workflow, got %d", len(other))
+	}
+}
+
+func TestUpdateWorkflowCASConflictDetection(t *testing.T) {
+	dao := newAIDAOForTest(t)
+	workflow, err := dao.CreateWorkflow(WorkflowInput{Name: "wf", DefinitionJSON: "{}"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if workflow.Revision != 0 {
+		t.Fatalf("initial revision = %d; want 0", workflow.Revision)
+	}
+
+	// 会话 A 基于版本 0 保存 → 成功，版本递增。
+	expected := workflow.Revision
+	updated, err := dao.UpdateWorkflowCAS(workflow.WorkflowID, WorkflowInput{Name: "a", DefinitionJSON: "{}"}, &expected)
+	if err != nil {
+		t.Fatalf("CAS save from session A failed: %v", err)
+	}
+	if updated.Revision != 1 {
+		t.Fatalf("revision after save = %d; want 1", updated.Revision)
+	}
+
+	// 会话 B 仍持有旧版本 0 → 冲突。
+	stale := workflow.Revision
+	if _, err := dao.UpdateWorkflowCAS(workflow.WorkflowID, WorkflowInput{Name: "b", DefinitionJSON: "{}"}, &stale); err == nil {
+		t.Fatal("stale revision save must be rejected")
+	} else if !strings.Contains(err.Error(), "保存冲突") {
+		t.Fatalf("conflict error = %v; want 保存冲突", err)
+	}
+
+	// 不带版本 → 后写覆盖仍可用。
+	if _, err := dao.UpdateWorkflow(workflow.WorkflowID, WorkflowInput{Name: "c", DefinitionJSON: "{}"}); err != nil {
+		t.Fatalf("last-write-wins save failed: %v", err)
+	}
+	final, err := dao.GetWorkflow(workflow.WorkflowID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if final.Revision != 2 {
+		t.Fatalf("revision after last-write-wins = %d; want 2", final.Revision)
 	}
 }

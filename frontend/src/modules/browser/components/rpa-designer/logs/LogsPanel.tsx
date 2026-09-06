@@ -27,7 +27,9 @@ import type {
   ProtoRpaDesignerRunStatus,
   ProtoRpaDesignerStepLog,
 } from '../../../../../shared/ipc/rpaDesigner'
+import { controlRpaDesignerAIAgent } from '../../../../../shared/ipc/rpaDesigner'
 import { arrayFromUnknown, configToBool, numberFromUnknown, recordFromUnknown, stringFromUnknown } from '../model/configValue'
+import { errorToMessage } from '../model/errors'
 import { EmptyDashboardState, MetricPanel } from '../ui/DesignerPrimitives'
 import { designerStepOutputInsightItems, frameAwareMatchedBadgeVariant, frameAwareMatchedText } from './runInsights'
 import type { DesignerExportFormat } from './runModel'
@@ -136,6 +138,11 @@ export function LogsPanel({
   return (
     <div className="space-y-4">
       <DesignerRunHistoryList history={history} loading={historyLoading} activeRunId={run.runId} actionBusy={actionBusy} statusFilter={historyStatusFilter} keyword={historyKeyword} before={historyBefore} onOpenRun={onOpenHistoryRun} onRefresh={onRefreshHistory} onStatusChange={onHistoryStatusChange} onKeywordChange={onHistoryKeywordChange} onBeforeChange={onHistoryBeforeChange} onApplyFilter={onApplyHistoryFilter} onPrune={onPruneHistory} />
+      {run.warnings && run.warnings.length > 0 ? (
+        <div className="rounded-lg border border-[var(--color-warning)]/30 bg-[var(--color-warning)]/10 px-3 py-2 text-xs text-[var(--color-warning)]">
+          {run.warnings.map((warning, index) => <div key={index}>{warning}</div>)}
+        </div>
+      ) : null}
       <div className="grid gap-3 md:grid-cols-4">
         <MetricPanel label="运行状态" value={designerRunStatusText(run.status)} hint={`${designerRunModeText(run.runMode)} / ${run.startNodeId || run.runId || '-'}`} icon={<Play className="h-4 w-4" />} />
         <MetricPanel label="节点成功" value={String(successCount)} hint={`${failedCount} 失败 / ${skippedCount} 跳过 / ${pausedCount} 暂停 / ${cancelledCount} 取消`} icon={<CheckCircle2 className="h-4 w-4" />} />
@@ -166,7 +173,11 @@ export function LogsPanel({
               </div>
               <LogJsonBlock title="输出" value={step.output || {}} />
               <div className="min-w-0 space-y-2">
+                {step.status === 'running' && (step.nodeType === 'ai-agent-takeover' || step.nodeType === 'ai-agent-progress') && run.status === 'running' ? (
+                  <AgentControlButtons runId={run.runId} nodeId={step.nodeId} />
+                ) : null}
                 {step.error ? <div className="rounded-md border border-[var(--color-error)]/30 bg-[var(--color-error)]/10 px-3 py-2 text-xs text-[var(--color-error)]">{step.error}</div> : null}
+                <AiRepairSuggestion step={step} onRepair={() => void repair.previewFailure(run, step)} canRepair={isAIRepairEligibleStep(step)} />
                 {isAIRepairEligibleStep(step) ? <div className="flex flex-wrap gap-2"><Button size="sm" variant="secondary" onClick={() => void repair.previewFailure(run, step)}><Bot className="h-3.5 w-3.5" />AI 修复</Button></div> : null}
                 {canRepairSelector(step) ? <div className="rounded-md border border-[var(--color-warning)]/30 bg-[var(--color-warning)]/10 px-3 py-2"><div className="flex flex-wrap items-center justify-between gap-2"><div className="text-xs font-medium text-[var(--color-text-primary)]">选择器需要修复</div><Button size="sm" variant="secondary" onClick={() => onRepairSelector(step)}><MousePointer2 className="h-3.5 w-3.5" />修复选择器</Button></div></div> : null}
                 {repair.state.runId === run.runId && repair.state.stepId === step.stepId ? <RepairFailureView state={repair.state} imagePolicy={repair.imagePolicy} attachments={repair.attachments} onStart={() => void repair.start()} onRetry={repair.retry} onCancel={() => void repair.cancel()} onScreenshotChange={repair.setIncludeScreenshot} onFullRerun={repair.fullRerun} onResume={repair.resume} /> : null}
@@ -183,6 +194,46 @@ export function LogsPanel({
 export function isAIRepairEligibleStep(step: ProtoRpaDesignerStepLog): boolean {
   if (step.status !== 'failed' || !rpaCatalogNodeFor(step.nodeType)?.repairPolicy.eligible) return false
   return !['policy', 'policy_prohibited', 'cancelled', 'unsupported'].includes(step.errorCode || '')
+}
+
+// 运行中 AI 接管/Agent 节点的子级控制：终止只结束 Agent 自身，
+// 运行按失败节点语义收尾；暂停/继续在步与步之间挂起。
+function AgentControlButtons({ runId, nodeId }: { runId: string; nodeId: string }) {
+  async function act(action: 'pause' | 'resume' | 'cancel') {
+    try {
+      await controlRpaDesignerAIAgent({ runId, nodeId, action })
+      toast.success(action === 'cancel' ? '已终止 AI 接管，运行按失败节点语义收尾' : action === 'pause' ? 'AI 接管已暂停' : 'AI 接管已继续')
+    } catch (error) {
+      toast.error(errorToMessage(error, 'AI 接管控制失败'))
+    }
+  }
+  return (
+    <div className="flex flex-wrap gap-2">
+      <Button size="sm" variant="secondary" onClick={() => void act('pause')}>暂停接管</Button>
+      <Button size="sm" variant="secondary" onClick={() => void act('resume')}>继续接管</Button>
+      <Button size="sm" variant="danger" onClick={() => void act('cancel')}>终止接管</Button>
+    </div>
+  )
+}
+
+// AI 失败接管分析结论（后端回填到失败步骤 output.aiRepairSuggestion）：
+// 展示原因假设与修复建议，并可一键进入既有 AI 修复流程生成静态修复候选。
+function AiRepairSuggestion({ step, onRepair, canRepair }: { step: ProtoRpaDesignerStepLog; onRepair: () => void; canRepair: boolean }) {
+  const suggestion = (step.output as Record<string, unknown> | undefined)?.aiRepairSuggestion as Record<string, unknown> | undefined
+  if (!suggestion) return null
+  const rootCause = typeof suggestion.rootCause === 'string' ? suggestion.rootCause : ''
+  const suggestedFix = typeof suggestion.suggestedFix === 'string' ? suggestion.suggestedFix : ''
+  const summary = typeof suggestion.summary === 'string' ? suggestion.summary : ''
+  if (!rootCause && !suggestedFix && !summary) return null
+  return (
+    <div className="rounded-md border border-[var(--color-accent)]/30 bg-[var(--color-accent-muted)] px-3 py-2">
+      <div className="mb-1 flex items-center gap-1.5 text-xs font-medium text-[var(--color-accent)]"><Bot className="h-3.5 w-3.5" />AI 失败分析</div>
+      {rootCause ? <div className="text-xs leading-5 text-[var(--color-text-secondary)]"><span className="text-[var(--color-text-muted)]">原因：</span>{rootCause}</div> : null}
+      {suggestedFix ? <div className="mt-0.5 text-xs leading-5 text-[var(--color-text-secondary)]"><span className="text-[var(--color-text-muted)]">建议：</span>{suggestedFix}</div> : null}
+      {!rootCause && !suggestedFix && summary ? <div className="text-xs leading-5 text-[var(--color-text-secondary)]">{summary}</div> : null}
+      {canRepair ? <Button size="sm" variant="secondary" className="mt-2" onClick={onRepair}><Bot className="h-3.5 w-3.5" />生成修复候选</Button> : null}
+    </div>
+  )
 }
 
 function DesignerRunHistoryList({ history, loading, activeRunId, actionBusy, statusFilter, keyword, before, onOpenRun, onRefresh, onStatusChange, onKeywordChange, onBeforeChange, onApplyFilter, onPrune }: {
