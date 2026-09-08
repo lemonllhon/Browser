@@ -11,6 +11,7 @@ import (
 	"reflect"
 	goruntime "runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"trace-browser/backend/internal/browser"
@@ -356,6 +357,75 @@ func TestWaitBrowserDebugPortStableReturnsProcessExitDetail(t *testing.T) {
 	}
 	if !strings.Contains(exitErr.Detail(), "missing libEGL.dll") {
 		t.Fatalf("期望 stderr 细节被捕获，实际=%q", exitErr.Detail())
+	}
+}
+
+// 复现历史偶发：子进程可能在捕获 goroutine 完成首次读之前就完成 echo+exit，
+// 旧实现（cmd.StderrPipe + Wait）会在进程退出瞬间关闭管道读端并丢弃缓冲中
+// 尚未读出的数据，导致 stderr 尾巴偶发丢失。用 CPU 自旋制造调度饥饿，循环
+// 验证 stderr 捕获在压力下始终完整。
+func TestBrowserProcessMonitorCapturesStderrUnderSchedulingPressure(t *testing.T) {
+	t.Parallel()
+
+	stop := make(chan struct{})
+	var spinners sync.WaitGroup
+	for i := 0; i < goruntime.GOMAXPROCS(0); i++ {
+		spinners.Add(1)
+		go func() {
+			defer spinners.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					goruntime.Gosched()
+				}
+			}
+		}()
+	}
+	defer close(stop)
+
+	const attempts = 48
+	work := make(chan int)
+	failures := make([]string, attempts)
+	var workers sync.WaitGroup
+	for worker := 0; worker < 4; worker++ {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			for idx := range work {
+				cmd := stderrFailingCommand("missing libEGL.dll")
+				monitor, err := newBrowserProcessMonitor(cmd)
+				if err != nil {
+					failures[idx] = fmt.Sprintf("初始化失败: %v", err)
+					continue
+				}
+				if err := cmd.Start(); err != nil {
+					failures[idx] = fmt.Sprintf("启动失败: %v", err)
+					continue
+				}
+				monitor.Start()
+				result := monitor.Result()
+				if result.Err == nil {
+					failures[idx] = fmt.Sprintf("期望退出错误，实际 nil，tail=%q", result.StderrTail)
+					continue
+				}
+				if !strings.Contains(result.StderrTail, "missing libEGL.dll") {
+					failures[idx] = fmt.Sprintf("stderr 尾巴丢失: %q", result.StderrTail)
+				}
+			}
+		}()
+	}
+	for idx := 0; idx < attempts; idx++ {
+		work <- idx
+	}
+	close(work)
+	workers.Wait()
+
+	for idx, failure := range failures {
+		if failure != "" {
+			t.Fatalf("第 %d 次迭代 stderr 捕获不完整: %s", idx, failure)
+		}
 	}
 }
 
