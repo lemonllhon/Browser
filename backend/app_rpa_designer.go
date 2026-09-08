@@ -465,6 +465,12 @@ type rpaDesignerRunContext struct {
 	// LastNodeID 记录运行循环即将执行节点的上一个节点 ID，供 wait-connections
 	// 判断本次到达来自哪条入边分支。
 	LastNodeID string
+	// Shared 是并行分支共享的运行状态（浏览器互斥、汇合点放行），
+	// 仅在出现并行扇出后创建；串行运行为 nil，行为与历史版本一致。
+	Shared *rpaDesignerRunShared
+	// StopRequested / HaltedJoinID 由分支运行循环设置，供并行分支协调器读取。
+	StopRequested bool
+	HaltedJoinID  string
 	Settings           map[string]interface{}
 	CallStack          []string
 	InlineDepth        int
@@ -3496,6 +3502,201 @@ func rpaDesignerControlFlowNodeType(nodeType string) bool {
 	}
 }
 
+// rpaDesignerRunShared 协调并行分支共享的运行资源：浏览器操作互斥锁
+// 保证同一浏览器会话的节点串行执行（页面操作不并发），joins 记录
+// wait-connections 汇合点的放行状态。
+type rpaDesignerRunShared struct {
+	browserMu sync.Mutex
+	joinsMu   sync.Mutex
+	joins     map[string]bool
+}
+
+func newRpaDesignerRunShared() *rpaDesignerRunShared {
+	return &rpaDesignerRunShared{joins: make(map[string]bool)}
+}
+
+func (s *rpaDesignerRunShared) joinReleased(nodeID string) bool {
+	if s == nil || nodeID == "" {
+		return false
+	}
+	s.joinsMu.Lock()
+	defer s.joinsMu.Unlock()
+	return s.joins[nodeID]
+}
+
+func (s *rpaDesignerRunShared) releaseJoin(nodeID string) {
+	if s == nil || nodeID == "" {
+		return
+	}
+	s.joinsMu.Lock()
+	defer s.joinsMu.Unlock()
+	s.joins[nodeID] = true
+}
+
+const rpaDesignerMaxParallelBranches = 8
+
+// rpaDesignerFanoutEdges 返回节点可并行扇出的普通连线分支。
+// 控制流节点通过端口选路，不参与扇出。
+func rpaDesignerFanoutEdges(node rpaDesignerWorkflowNode, outgoing map[string][]rpaDesignerWorkflowEdge, nodesByID map[string]rpaDesignerWorkflowNode) []rpaDesignerWorkflowEdge {
+	if rpaDesignerControlFlowNodeType(node.Type) {
+		return nil
+	}
+	edges := outgoing[strings.TrimSpace(node.ID)]
+	out := make([]rpaDesignerWorkflowEdge, 0, len(edges))
+	for _, edge := range edges {
+		switch strings.TrimSpace(edge.EdgeType) {
+		case "", "normal", "success":
+		default:
+			continue
+		}
+		if _, ok := nodesByID[strings.TrimSpace(edge.Target)]; !ok {
+			continue
+		}
+		out = append(out, edge)
+		if len(out) >= rpaDesignerMaxParallelBranches {
+			break
+		}
+	}
+	return out
+}
+
+// rpaDesignerCloneBranchContext 为分支克隆运行上下文：变量独立演进、
+// 汇合时合并；浏览器会话与 DOM 新鲜度共享，浏览器操作由
+// shared.browserMu 在节点粒度上互斥，页面动作永不并发。
+func rpaDesignerCloneBranchContext(runCtx *rpaDesignerRunContext) *rpaDesignerRunContext {
+	clone := *runCtx
+	clone.Variables = cloneAnyMap(runCtx.Variables)
+	clone.LastOutput = cloneAnyMap(runCtx.LastOutput)
+	clone.CallStack = rpaDesignerCopyStringSlice(runCtx.CallStack)
+	clone.StopRequested = false
+	clone.HaltedJoinID = ""
+	clone.LastNodeID = ""
+	return &clone
+}
+
+// rpaDesignerMergeBranchVariables 将分支变量合并进主运行变量：
+// 同名标量后到者覆盖；两侧均为 map 时按键合并，保留未冲突键。
+func rpaDesignerMergeBranchVariables(dst map[string]interface{}, src map[string]interface{}) {
+	for key, value := range src {
+		if existing, ok := dst[key].(map[string]interface{}); ok {
+			if incoming, ok := value.(map[string]interface{}); ok {
+				for innerKey, innerValue := range incoming {
+					existing[innerKey] = innerValue
+				}
+				continue
+			}
+		}
+		dst[key] = value
+	}
+}
+
+// rpaDesignerRunParallelBranches 实现 wait-connections 的多分支并行等待：
+// 扇出节点的每条普通连线各起一个分支 goroutine；分支推进到未放行的
+// wait-connections 汇合点（多入边）时登记到达并暂停。全部分支结束后
+// 按到达顺序写入汇合状态、放行汇合点、合并分支变量，并从首个汇合点
+// 继续主流程。任一分支失败会取消其余分支并让运行失败。
+func (a *App) rpaDesignerRunParallelBranches(ctx context.Context, session *rpaDesignerTargetSession, definition rpaDesignerWorkflowDefinition, runCtx *rpaDesignerRunContext, fanoutNode rpaDesignerWorkflowNode, fanoutEdges []rpaDesignerWorkflowEdge, steps []RpaDesignerStepLog, maxSteps int) ([]RpaDesignerStepLog, error) {
+	if runCtx.Shared == nil {
+		runCtx.Shared = newRpaDesignerRunShared()
+	}
+	forkCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	type rpaDesignerBranchOutcome struct {
+		vars        map[string]interface{}
+		haltedJoin  string
+		arrivedFrom string
+		stop        bool
+		err         error
+		steps       []RpaDesignerStepLog
+	}
+	outcomes := make([]rpaDesignerBranchOutcome, len(fanoutEdges))
+	var wg sync.WaitGroup
+	for index, edge := range fanoutEdges {
+		wg.Add(1)
+		go func(index int, edge rpaDesignerWorkflowEdge) {
+			defer wg.Done()
+			branchCtx := rpaDesignerCloneBranchContext(runCtx)
+			branchSteps, err := a.rpaDesignerRunInlineDefinition(forkCtx, session, definition, branchCtx, strings.TrimSpace(edge.Target), maxSteps)
+			outcomes[index] = rpaDesignerBranchOutcome{
+				vars:        branchCtx.Variables,
+				haltedJoin:  branchCtx.HaltedJoinID,
+				arrivedFrom: branchCtx.LastNodeID,
+				stop:        branchCtx.StopRequested,
+				err:         err,
+				steps:       branchSteps,
+			}
+			if err != nil {
+				cancel()
+			}
+		}(index, edge)
+	}
+	wg.Wait()
+
+	merged := steps
+	arrivedJoins := []string{}
+	firstErr := error(nil)
+	for _, outcome := range outcomes {
+		merged = append(merged, outcome.steps...)
+		if outcome.err != nil && firstErr == nil {
+			firstErr = outcome.err
+		}
+		if outcome.stop {
+			runCtx.StopRequested = true
+		}
+		if outcome.haltedJoin != "" && !slices.Contains(arrivedJoins, outcome.haltedJoin) {
+			arrivedJoins = append(arrivedJoins, outcome.haltedJoin)
+		}
+	}
+	if firstErr != nil {
+		return merged, firstErr
+	}
+
+	for _, outcome := range outcomes {
+		rpaDesignerMergeBranchVariables(runCtx.Variables, outcome.vars)
+	}
+	if runCtx.StopRequested {
+		return merged, nil
+	}
+	if len(arrivedJoins) == 0 {
+		return merged, nil
+	}
+
+	state := rpaDesignerWaitConnectionState(runCtx)
+	nowText := time.Now().Format(time.RFC3339Nano)
+	for _, joinID := range arrivedJoins {
+		entry := map[string]interface{}{}
+		if previous, ok := state[joinID].(map[string]interface{}); ok {
+			entry = previous
+		}
+		arrivals := []interface{}{}
+		if existing, ok := entry["arrivals"].([]interface{}); ok {
+			arrivals = existing
+		}
+		for _, outcome := range outcomes {
+			if outcome.haltedJoin != joinID {
+				continue
+			}
+			arrivals = append(arrivals, map[string]interface{}{
+				"arrivedAt":  nowText,
+				"fromNodeID": outcome.arrivedFrom,
+				"matched":    true,
+			})
+		}
+		entry["arrivals"] = arrivals
+		entry["arrivedAt"] = nowText
+		state[joinID] = entry
+	}
+	runCtx.Variables["__waitConnections"] = state
+
+	runCtx.LastNodeID = strings.TrimSpace(fanoutNode.ID)
+	for _, joinID := range arrivedJoins {
+		runCtx.Shared.releaseJoin(joinID)
+	}
+	postSteps, err := a.rpaDesignerRunInlineDefinition(ctx, session, definition, runCtx, arrivedJoins[0], maxSteps)
+	return append(merged, postSteps...), err
+}
+
 func (a *App) rpaDesignerRunInlineDefinition(ctx context.Context, session *rpaDesignerTargetSession, definition rpaDesignerWorkflowDefinition, runCtx *rpaDesignerRunContext, startNodeID string, maxSteps int) ([]RpaDesignerStepLog, error) {
 	if maxSteps <= 0 {
 		maxSteps = 100
@@ -3539,6 +3740,14 @@ func (a *App) rpaDesignerRunInlineDefinition(ctx context.Context, session *rpaDe
 		if runCtx != nil {
 			runCtx.LastNodeID = previousNodeID
 		}
+		// 并行分支在未放行的多入边汇合点前暂停，登记到达后返回分支结果。
+		if runCtx != nil && runCtx.Shared != nil &&
+			strings.TrimSpace(current.Type) == "wait-connections" &&
+			len(incoming[strings.TrimSpace(current.ID)]) > 1 &&
+			!runCtx.Shared.joinReleased(strings.TrimSpace(current.ID)) {
+			runCtx.HaltedJoinID = strings.TrimSpace(current.ID)
+			return steps, nil
+		}
 		executingNode := current
 		linkedGetContentNode, hasLinkedGetContentNode := rpaDesignerLinkedGetContentNode(current, outgoing, nodesByID)
 		if hasLinkedGetContentNode {
@@ -3548,7 +3757,13 @@ func (a *App) rpaDesignerRunInlineDefinition(ctx context.Context, session *rpaDe
 			executingNode.Config = cloneAnyMap(executingNode.Config)
 			executingNode.Config["__unboundedContinuousScroll"] = true
 		}
+		if runCtx != nil && runCtx.Shared != nil {
+			runCtx.Shared.browserMu.Lock()
+		}
 		rawStep := a.runRpaDesignerNode(ctx, session, executingNode, runCtx, stepIndex)
+		if runCtx != nil && runCtx.Shared != nil {
+			runCtx.Shared.browserMu.Unlock()
+		}
 		previousNodeID = strings.TrimSpace(executingNode.ID)
 		step := rpaDesignerCompactStepLog(rawStep)
 		steps = append(steps, step)
@@ -3571,7 +3786,13 @@ func (a *App) rpaDesignerRunInlineDefinition(ctx context.Context, session *rpaDe
 			return steps, fmt.Errorf("节点执行失败: %s", current.ID)
 		}
 		if rpaDesignerOutputStopsWorkflow(rawStep.Output) {
+			if runCtx != nil {
+				runCtx.StopRequested = true
+			}
 			return steps, nil
+		}
+		if fanoutEdges := rpaDesignerFanoutEdges(current, outgoing, nodesByID); len(fanoutEdges) > 1 {
+			return a.rpaDesignerRunParallelBranches(ctx, session, definition, runCtx, current, fanoutEdges, steps, maxSteps)
 		}
 		nextEdge, ok := a.rpaDesignerNextEdge(ctx, *session, outgoing[current.ID], runCtx)
 		if !ok {
@@ -4806,6 +5027,7 @@ func (a *App) rpaDesignerRunExecuteWorkflow(ctx context.Context, session *rpaDes
 		Settings:           runCtx.Settings,
 		CallStack:          append(rpaDesignerCopyStringSlice(runCtx.CallStack), workflowID),
 		InlineDepth:        runCtx.InlineDepth + 1,
+		Shared:             runCtx.Shared,
 		FrozenDependencies: runCtx.FrozenDependencies,
 		DOMFreshness:       runCtx.DOMFreshness,
 	}
@@ -5054,6 +5276,7 @@ func (a *App) rpaDesignerRunBlocksGroup(ctx context.Context, session *rpaDesigne
 		InlineDepth:        runCtx.InlineDepth + 1,
 		FrozenDependencies: runCtx.FrozenDependencies,
 		DOMFreshness:       runCtx.DOMFreshness,
+		Shared:             runCtx.Shared,
 	}
 	steps, err := a.rpaDesignerRunInlineDefinition(ctx, session, definition, groupCtx, "", 100)
 	runCtx.LastOutput = groupCtx.LastOutput

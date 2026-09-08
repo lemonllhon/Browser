@@ -113,6 +113,20 @@
 
 ## 后续阶段（本计划明确移交，不在本轮）
 
-1. **真实并发 runner**：多分支并行执行器落地时，wait-connections 改为真实多分支 barrier（注册表与到达元数据已为其预留 `__waitConnections` 结构）。
+1. ~~**真实并发 runner**：wait-connections 多分支并行等待~~ —— **已于 2026-09-09 完成**（见下方「并行分支执行器」节）。
 2. **邮箱开源服务接入**：用户自理；接入点 `rpaDesignerRunEmail` 与邮箱服务配置层。
 3. **SKU/选择器 21 项真实站点增强**：需用户真实环境验收，见 `docs/rpa-plugin-capability-upgrade-taobao-sku-capture.md` 第 15/16 节。
+
+## 并行分支执行器（2026-09-09 追加，已完成）
+
+**能力：** 扇出节点的多条普通连线各起一个分支 goroutine 并行推进；分支到达未放行的多入边 `wait-connections` 汇合点时登记到达并暂停；全部分支结束后按到达顺序写入汇合状态、放行汇合点、合并分支变量，并从首个汇合点继续主流程。任一分支失败即取消其余分支并让运行失败；分支内 stopWorkflow 同样终结运行。
+
+**并发安全模型：**
+- 每分支克隆运行上下文（变量独立演进，汇合时合并：标量后到覆盖、map 按键合并）。
+- 浏览器会话共享，`rpaDesignerRunShared.browserMu` 在节点粒度互斥——页面动作永不并发，真正并行的是延迟、HTTP、邮箱等待等非浏览器节点。
+- DOM 新鲜度指针共享，因浏览器互斥而与串行语义等价。
+- 扇出上限 8 分支；控制流节点（conditions/循环族）走端口选路不扇出；`edgeType` 非 normal/success 的连线不参与扇出。
+
+**实现位置：** `backend/app_rpa_designer.go`——`rpaDesignerRunShared`、`rpaDesignerFanoutEdges`、`rpaDesignerCloneBranchContext`、`rpaDesignerMergeBranchVariables`、`rpaDesignerRunParallelBranches`，主循环四处接线（halt-at-join、浏览器互斥、StopRequested、扇出检查）；`execute-workflow`/`blocks-group` 子上下文透传 Shared。
+
+**测试：** `app_rpa_designer_parallel_branches_test.go`——双 450ms 分支并行（耗时 <850ms 即并行成立）、webhook 真实执行、变量合并回主运行、汇合点恰好执行一次、到达记录 ≥2；失败分支取消兄弟分支并让运行失败、汇合不再执行。
