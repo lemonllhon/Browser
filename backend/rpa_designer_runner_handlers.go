@@ -47,8 +47,8 @@ func registerRpaDesignerGeneralHandlers(registry *rpaDesignerRunnerRegistry) {
 		rpaDesignerRunnerRegistration{NodeType: "note", HandlerID: "note", Handler: func(_ *App, _ context.Context, _ *rpaDesignerTargetSession, _ rpaDesignerWorkflowNode, _ *rpaDesignerRunContext) (map[string]interface{}, error) {
 			return map[string]interface{}{"ok": true, "message": "注释节点不执行页面操作"}, nil
 		}},
-		rpaDesignerRunnerRegistration{NodeType: "workflow-state", HandlerID: "workflowState", Handler: func(_ *App, _ context.Context, _ *rpaDesignerTargetSession, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
-			return rpaDesignerRunWorkflowState(node.Config, runCtx)
+		rpaDesignerRunnerRegistration{NodeType: "workflow-state", HandlerID: "workflowState", Handler: func(app *App, ctx context.Context, _ *rpaDesignerTargetSession, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
+			return app.rpaDesignerRunWorkflowState(ctx, node.Config, runCtx)
 		}},
 		rpaDesignerRunnerRegistration{NodeType: "parameter-prompt", HandlerID: "parameterPrompt", Handler: func(_ *App, ctx context.Context, _ *rpaDesignerTargetSession, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
 			return rpaDesignerRunParameterPrompt(ctx, node.Config, runCtx)

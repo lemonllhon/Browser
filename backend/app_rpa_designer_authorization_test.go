@@ -90,7 +90,7 @@ func TestRpaDesignerNoBrowserSideEffect(t *testing.T) {
 
 	for _, runID := range []string{"revoked-run", "consumed-run", "different-run", "expired-run"} {
 		rpaDesignerActiveRuns.mu.Lock()
-		_, registered := rpaDesignerActiveRuns.cancels[runID]
+		_, registered := rpaDesignerActiveRuns.runs[runID]
 		rpaDesignerActiveRuns.mu.Unlock()
 		if registered {
 			t.Fatalf("unauthorized run %s registered cancellation", runID)

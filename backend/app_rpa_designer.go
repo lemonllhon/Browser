@@ -31,6 +31,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -552,11 +553,18 @@ var rpaDesignerRecorderDownloadMonitors = struct {
 	monitors: make(map[string]*rpaDesignerRecorderDownloadMonitor),
 }
 
+// rpaDesignerActiveRun 记录一个进行中的 Designer 运行，供 RpaDesignerRunCancel
+// 与 workflow-state 节点的跨运行 stop-all / stop-specific 控制使用。
+type rpaDesignerActiveRun struct {
+	Cancel     context.CancelFunc
+	WorkflowID string
+}
+
 var rpaDesignerActiveRuns = struct {
-	mu      sync.Mutex
-	cancels map[string]context.CancelFunc
+	mu   sync.Mutex
+	runs map[string]rpaDesignerActiveRun
 }{
-	cancels: make(map[string]context.CancelFunc),
+	runs: make(map[string]rpaDesignerActiveRun),
 }
 
 func (a *App) SetRpaDesignerWindowAdapter(adapter RpaDesignerWindowAdapter) {
@@ -10036,7 +10044,34 @@ func rpaDesignerRunParameterPrompt(ctx context.Context, config map[string]any, r
 	return output, nil
 }
 
-func rpaDesignerRunWorkflowState(config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
+// rpaDesignerCancelOtherRuns 取消当前运行之外的活动 Designer 运行。
+// targets 为空表示取消全部其他运行；非空时仅取消 WorkflowID 命中目标的运行。
+// 返回被取消的运行 ID 列表（按 ID 排序）。
+func (a *App) rpaDesignerCancelOtherRuns(currentRunID string, targets []string) []string {
+	if a == nil {
+		return nil
+	}
+	rpaDesignerActiveRuns.mu.Lock()
+	defer rpaDesignerActiveRuns.mu.Unlock()
+	stopped := []string{}
+	for runID, run := range rpaDesignerActiveRuns.runs {
+		if runID == currentRunID || run.Cancel == nil {
+			continue
+		}
+		if len(targets) > 0 && !slices.Contains(targets, run.WorkflowID) {
+			continue
+		}
+		run.Cancel()
+		stopped = append(stopped, runID)
+	}
+	sort.Strings(stopped)
+	return stopped
+}
+
+func (a *App) rpaDesignerRunWorkflowState(ctx context.Context, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	action := strings.TrimSpace(rpaDesignerConfigString(config, "type", rpaDesignerConfigString(config, "action", "stop-current")))
 	if action == "" {
 		action = "stop-current"
@@ -10056,17 +10091,29 @@ func rpaDesignerRunWorkflowState(config map[string]any, runCtx *rpaDesignerRunCo
 			return output, fmt.Errorf("%s", message)
 		}
 	case "stop-all":
+		stopped := a.rpaDesignerCancelOtherRuns(runCtx.RunID, nil)
+		output["stoppedOtherRuns"] = stopped
 		if !rpaDesignerConfigBool(config, "exceptCurrent", false) {
 			output["stopWorkflow"] = true
 		}
-		output["message"] = "Designer MVP 仅能影响当前试运行；停止其他运行实例放到真实 runner 阶段"
+		if len(stopped) > 0 {
+			output["message"] = fmt.Sprintf("已停止 %d 个其他运行中的工作流", len(stopped))
+		} else {
+			output["message"] = "没有需要停止的其他运行"
+		}
 	case "stop-specific":
 		targets := rpaDesignerStringSliceFromAny(config["workflowsToStop"])
 		output["workflowsToStop"] = targets
+		stopped := a.rpaDesignerCancelOtherRuns(runCtx.RunID, targets)
+		output["stoppedRuns"] = stopped
 		if rpaDesignerCallStackContains(targets, runCtx.WorkflowID) {
 			output["stopWorkflow"] = true
 		}
-		output["message"] = "Designer MVP 已记录指定停止目标；跨运行状态控制放到真实 runner 阶段"
+		if len(stopped) > 0 {
+			output["message"] = fmt.Sprintf("已停止 %d 个匹配目标的工作流运行", len(stopped))
+		} else {
+			output["message"] = "没有匹配目标的活动运行"
+		}
 	default:
 		output["message"] = "未知工作流状态动作，已作为普通成功节点处理"
 	}

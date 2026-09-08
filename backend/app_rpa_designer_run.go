@@ -61,12 +61,12 @@ func (a *App) RpaDesignerRunCancel(input RpaDesignerRunCancelInput) error {
 		return fmt.Errorf("缺少 Designer 运行 ID")
 	}
 	rpaDesignerActiveRuns.mu.Lock()
-	cancel, ok := rpaDesignerActiveRuns.cancels[runID]
+	run, ok := rpaDesignerActiveRuns.runs[runID]
 	rpaDesignerActiveRuns.mu.Unlock()
-	if !ok || cancel == nil {
+	if !ok || run.Cancel == nil {
 		return fmt.Errorf("Designer 运行已结束或不存在: %s", runID)
 	}
-	cancel()
+	run.Cancel()
 	a.emitRpaDesignerRunEvent(RpaDesignerRunEvent{RunID: runID, EventType: "cancel-requested", Status: "running"})
 	return nil
 }
@@ -140,11 +140,11 @@ func (a *App) rpaDesignerRun(ctx context.Context, input RpaDesignerRunInput, ori
 		ctx, cancel = context.WithCancel(ctx)
 	}
 	rpaDesignerActiveRuns.mu.Lock()
-	rpaDesignerActiveRuns.cancels[runID] = cancel
+	rpaDesignerActiveRuns.runs[runID] = rpaDesignerActiveRun{Cancel: cancel, WorkflowID: workflowID}
 	rpaDesignerActiveRuns.mu.Unlock()
 	defer func() {
 		rpaDesignerActiveRuns.mu.Lock()
-		delete(rpaDesignerActiveRuns.cancels, runID)
+		delete(rpaDesignerActiveRuns.runs, runID)
 		rpaDesignerActiveRuns.mu.Unlock()
 		cancel()
 	}()

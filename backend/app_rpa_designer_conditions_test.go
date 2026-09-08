@@ -2758,7 +2758,7 @@ func TestRpaDesignerBlocksGroupRunsPackageDefinition(t *testing.T) {
 }
 
 func TestRpaDesignerWorkflowStateStopsCurrentRun(t *testing.T) {
-	output, err := rpaDesignerRunWorkflowState(map[string]any{"type": "stop-current"}, &rpaDesignerRunContext{})
+	output, err := (&App{}).rpaDesignerRunWorkflowState(context.Background(), map[string]any{"type": "stop-current"}, &rpaDesignerRunContext{})
 	if err != nil {
 		t.Fatalf("workflow state failed: %v", err)
 	}
