@@ -35,7 +35,7 @@ export const clickModeOptions = [
   { value: 'collect-targets', label: '采集点击对象' },
   { value: 'loop-targets', label: '循环点击对象池' },
   { value: 'long-press', label: '持续按压' },
-  { value: 'current-row', label: '当前行点击', disabled: true },
+  { value: 'current-row', label: '当前行点击' },
 ]
 
 const clickModeHelpText: Record<string, string> = {
@@ -44,7 +44,7 @@ const clickModeHelpText: Record<string, string> = {
   'collect-targets': '采集点击对象：只识别列表中的详情链接，不会打开详情。示例：滚动元素 → 采集点击对象 → 循环点击对象池 → 获取内容（text）→ 关闭标签页 → 回到循环节点 → 导出。',
   'loop-targets': '循环点击对象池：使用与采集节点相同的对象池 ID，逐个点击对象；真分支处理当前详情，假分支表示对象池完成。',
   'long-press': '持续按压：拾取一个可交互元素，按下后保持指定毫秒再释放；适合长按按钮、滑块或需要持续触发的控件。',
-  'current-row': '当前行点击暂未开放，当前版本不可用。',
+  'current-row': '当前行点击：在 loop-elements 循环体内使用，点击循环采集到的当前行元素；必须放在循环节点之后。',
 }
 
 export function clickModeHelp(mode: string): string {

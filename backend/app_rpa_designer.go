@@ -11062,6 +11062,43 @@ func rpaDesignerWaitForTurnstileHost(ctx context.Context, debugPort int, target 
 	}
 }
 
+// rpaDesignerCurrentRowClickTarget 解析「当前行点击」的目标元素：
+// 取最近一次循环（loop-elements）写入的当前行 item，用其 selector 作为点击目标。
+// 返回循环信息与改写后的点击配置。
+func rpaDesignerCurrentRowClickTarget(runCtx *rpaDesignerRunContext, config map[string]any) (map[string]any, map[string]any, error) {
+	loopID := rpaDesignerLastLoopID(runCtx)
+	if loopID == "" {
+		return nil, nil, fmt.Errorf("当前行点击需要在循环（loop-elements）体内使用")
+	}
+	item := anyMapFromAny(rpaDesignerLoopState(runCtx, loopID)["current"])
+	selector := strings.TrimSpace(firstNonEmptyString(item["selector"], item["elementSelector"]))
+	if selector == "" {
+		return nil, nil, fmt.Errorf("循环 %s 的当前行没有可点击的元素选择器，请改用 loop-elements 循环或配置固定选择器", loopID)
+	}
+	rowConfig := cloneAnyMap(config)
+	rowConfig["clickMode"] = "single"
+	rowConfig["selector"] = selector
+	rowConfig["findBy"] = strings.TrimSpace(firstNonEmptyString(item["findBy"], "cssSelector"))
+	info := map[string]any{"loopId": loopID, "selector": selector, "text": stringFromAny(item["text"])}
+	return info, rowConfig, nil
+}
+
+func (a *App) rpaDesignerRunClickCurrentRow(ctx context.Context, session *rpaDesignerTargetSession, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
+	info, rowConfig, err := rpaDesignerCurrentRowClickTarget(runCtx, node.Config)
+	if err != nil {
+		return nil, err
+	}
+	singleNode := node
+	singleNode.Config = rowConfig
+	output, err := a.rpaDesignerRunClick(ctx, session, singleNode, runCtx)
+	if err != nil {
+		return nil, err
+	}
+	output["currentRow"] = info
+	output["message"] = fmt.Sprintf("已点击循环 %s 的当前行元素", info["loopId"])
+	return output, nil
+}
+
 func (a *App) rpaDesignerRunClick(ctx context.Context, session *rpaDesignerTargetSession, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
 	config := node.Config
 	clickMode := rpaDesignerClickMode(config)
@@ -11072,6 +11109,8 @@ func (a *App) rpaDesignerRunClick(ctx context.Context, session *rpaDesignerTarge
 		return a.rpaDesignerRunClickLoopTargets(ctx, session, node, runCtx)
 	case "multi-clicks":
 		return a.rpaDesignerRunMultiClick(ctx, session, node, runCtx)
+	case "current-row":
+		return a.rpaDesignerRunClickCurrentRow(ctx, session, node, runCtx)
 	}
 	target, execConfig, meta := rpaDesignerExecutionTargetAndConfig(session, config)
 	if rpaDesignerConfigHasTurnstileTarget(execConfig) {
