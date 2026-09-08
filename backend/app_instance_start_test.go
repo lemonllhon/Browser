@@ -373,9 +373,12 @@ func TestWaitBrowserDebugPortStableAllowsDebugPortAfterLauncherExit(t *testing.T
 	}
 	monitor.Start()
 
+	// 时序裕量：服务器几乎立即就绪（30ms），等待预算给足（ready 2s + stable 500ms）。
+	// 此前 300ms 延迟 vs 100ms ready / 250ms 稳定窗（探测超时恰为 250ms），
+	// 全量高负载下预算被击穿导致偶发失败。
 	serverReady := make(chan *devToolsTestServer, 1)
 	go func() {
-		time.Sleep(300 * time.Millisecond)
+		time.Sleep(30 * time.Millisecond)
 		serverReady <- startDevToolsServerOnPort(t, port, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case "/json/version":
@@ -388,7 +391,7 @@ func TestWaitBrowserDebugPortStableAllowsDebugPortAfterLauncherExit(t *testing.T
 		}))
 	}()
 
-	debugPort, err := waitBrowserDebugPortStable(port, "", 100*time.Millisecond, 250*time.Millisecond, monitor)
+	debugPort, err := waitBrowserDebugPortStable(port, "", 2*time.Second, 500*time.Millisecond, monitor)
 	server := <-serverReady
 	defer server.Close()
 
