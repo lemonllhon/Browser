@@ -10013,35 +10013,159 @@ func (a *App) emitRpaDesignerNotification(notification map[string]interface{}) {
 	a.emitProtoEvent(protoipc.EventRpaDesignerNotification, protoipc.EncodeRpaDesignerJSONResponse(protoipc.RpaDesignerJSONResponse{ResultJSON: string(resultJSON)}))
 }
 
-func rpaDesignerRunParameterPrompt(ctx context.Context, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
+// rpaDesignerPendingParameterPrompts 保存等待前端用户输入的参数提醒。
+// parameter-prompt 节点发射交互事件后在 channel 上等待，前端通过
+// RpaDesignerParameterPromptResolve 提交取值；超时或无参数时回落默认值，
+// 保证运行永不被交互阻塞卡死。
+var rpaDesignerPendingParameterPrompts = struct {
+	mu      sync.Mutex
+	pending map[string]chan map[string]interface{}
+}{pending: make(map[string]chan map[string]interface{})}
+
+type rpaDesignerParameterPromptField struct {
+	Name         string
+	Label        string
+	DefaultValue string
+}
+
+type RpaDesignerParameterPromptResolveInput struct {
+	RunID      string `json:"runId"`
+	PromptID   string `json:"promptId"`
+	ValuesJSON string `json:"valuesJson"`
+}
+
+func (a *App) RpaDesignerParameterPromptResolve(input RpaDesignerParameterPromptResolveInput) error {
+	promptID := strings.TrimSpace(input.PromptID)
+	if promptID == "" {
+		return fmt.Errorf("缺少参数提醒 ID")
+	}
+	rpaDesignerPendingParameterPrompts.mu.Lock()
+	ch, ok := rpaDesignerPendingParameterPrompts.pending[promptID]
+	rpaDesignerPendingParameterPrompts.mu.Unlock()
+	if !ok {
+		return fmt.Errorf("参数提醒不存在或已结束: %s", promptID)
+	}
+	values := map[string]interface{}{}
+	if strings.TrimSpace(input.ValuesJSON) != "" {
+		if err := json.Unmarshal([]byte(input.ValuesJSON), &values); err != nil {
+			return fmt.Errorf("参数取值解析失败: %w", err)
+		}
+	}
+	select {
+	case ch <- values:
+		return nil
+	default:
+		return fmt.Errorf("参数提醒已被处理: %s", promptID)
+	}
+}
+
+func (a *App) rpaDesignerRunParameterPrompt(ctx context.Context, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	parameters := rpaDesignerMapList(config["parameters"])
-	assigned := map[string]interface{}{}
+	fields := make([]rpaDesignerParameterPromptField, 0, len(parameters))
 	for _, parameter := range parameters {
 		name := strings.TrimSpace(firstNonEmptyString(parameter["name"], parameter["variableName"], parameter["key"], parameter["id"]))
 		if name == "" {
 			continue
 		}
-		rawValue := rpaDesignerRenderConditionTemplate(rpaDesignerFirstConfiguredValue(parameter["defaultValue"], parameter["value"]), runCtx)
-		if parsed, err := rpaDesignerTypedConditionValue(rawValue); err == nil {
-			rawValue = parsed
+		fields = append(fields, rpaDesignerParameterPromptField{
+			Name:         name,
+			Label:        strings.TrimSpace(firstNonEmptyString(parameter["label"], parameter["title"], name)),
+			DefaultValue: stringFromAny(rpaDesignerRenderConditionTemplate(rpaDesignerFirstConfiguredValue(parameter["defaultValue"], parameter["value"]), runCtx)),
+		})
+	}
+
+	timeoutMS := rpaDesignerConfigInt(config, "timeout", 60000)
+	if timeoutMS <= 0 {
+		timeoutMS = 60000
+	}
+	mode := "default-values"
+	userValues := map[string]interface{}{}
+	if len(fields) > 0 {
+		promptID := fmt.Sprintf("param-prompt-%s-%d", strings.TrimSpace(runCtx.RunID), time.Now().UnixNano())
+		ch := make(chan map[string]interface{}, 1)
+		rpaDesignerPendingParameterPrompts.mu.Lock()
+		rpaDesignerPendingParameterPrompts.pending[promptID] = ch
+		rpaDesignerPendingParameterPrompts.mu.Unlock()
+		unregister := func() {
+			rpaDesignerPendingParameterPrompts.mu.Lock()
+			delete(rpaDesignerPendingParameterPrompts.pending, promptID)
+			rpaDesignerPendingParameterPrompts.mu.Unlock()
 		}
-		assigned[name] = rawValue
-		runCtx.Variables[name] = rawValue
+
+		a.emitRpaDesignerParameterPrompt(runCtx.RunID, promptID, timeoutMS, fields)
+		select {
+		case received := <-ch:
+			mode = "interactive"
+			userValues = received
+			unregister()
+		case <-time.After(time.Duration(timeoutMS) * time.Millisecond):
+			mode = "default-values-timeout"
+			unregister()
+		case <-ctx.Done():
+			unregister()
+			return nil, ctx.Err()
+		}
+	}
+
+	assigned := map[string]interface{}{}
+	for _, field := range fields {
+		rawValue := field.DefaultValue
+		if value, ok := userValues[field.Name]; ok && strings.TrimSpace(stringFromAny(value)) != "" {
+			rawValue = strings.TrimSpace(stringFromAny(value))
+		}
+		assignedValue := any(rawValue)
+		if parsed, err := rpaDesignerTypedConditionValue(rawValue); err == nil {
+			assignedValue = parsed
+		}
+		assigned[field.Name] = assignedValue
+		runCtx.Variables[field.Name] = assignedValue
 	}
 	output := map[string]interface{}{
 		"ok":         true,
-		"mode":       "default-values",
-		"timeout":    rpaDesignerConfigInt(config, "timeout", 60000),
+		"mode":       mode,
+		"timeout":    timeoutMS,
 		"parameters": assigned,
-		"message":    "Designer 后端试运行暂不弹出参数窗口，已使用参数默认值写入变量",
+	}
+	switch mode {
+	case "interactive":
+		output["message"] = fmt.Sprintf("已接收用户输入的 %d 个参数", len(assigned))
+	case "default-values-timeout":
+		output["message"] = fmt.Sprintf("等待参数输入超时（%dms），已使用默认值写入变量", timeoutMS)
+	default:
+		output["message"] = "节点未配置参数，已使用默认值写入变量"
 	}
 	for key, value := range assigned {
 		output["variable:"+key] = value
 	}
 	return output, nil
+}
+
+func (a *App) emitRpaDesignerParameterPrompt(runID string, promptID string, timeoutMS int, fields []rpaDesignerParameterPromptField) {
+	if a == nil || len(fields) == 0 {
+		return
+	}
+	fieldPayloads := make([]map[string]interface{}, 0, len(fields))
+	for _, field := range fields {
+		fieldPayloads = append(fieldPayloads, map[string]interface{}{
+			"name":     field.Name,
+			"label":    field.Label,
+			"default":  field.DefaultValue,
+		})
+	}
+	payload := map[string]interface{}{
+		"runId":     strings.TrimSpace(runID),
+		"promptId":  promptID,
+		"timeoutMs": timeoutMS,
+		"fields":    fieldPayloads,
+	}
+	resultJSON, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	a.emitProtoEvent(protoipc.EventRpaDesignerParameterPrompt, protoipc.EncodeRpaDesignerJSONResponse(protoipc.RpaDesignerJSONResponse{ResultJSON: string(resultJSON)}))
 }
 
 // rpaDesignerCancelOtherRuns 取消当前运行之外的活动 Designer 运行。

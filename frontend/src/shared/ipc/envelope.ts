@@ -114,6 +114,7 @@ export const METHOD_RPA_DESIGNER_RUN_PREFLIGHT = 'trace.rpa.DesignerRunPreflight
 export const METHOD_RPA_DESIGNER_TRIAL_PERMIT_ISSUE = 'trace.rpa.DesignerTrialPermitIssue'
 export const METHOD_RPA_DESIGNER_TRIAL_PERMIT_REVOKE = 'trace.rpa.DesignerTrialPermitRevoke'
 export const METHOD_RPA_DESIGNER_RUN_CANCEL = 'trace.rpa.DesignerRunCancel'
+export const METHOD_RPA_DESIGNER_PARAMETER_PROMPT_RESOLVE = 'trace.rpa.DesignerParameterPromptResolve'
 export const METHOD_RPA_DESIGNER_RUN_HISTORY_LIST = 'trace.rpa.DesignerRunHistoryList'
 export const METHOD_RPA_DESIGNER_RUN_HISTORY_GET = 'trace.rpa.DesignerRunHistoryGet'
 export const METHOD_RPA_DESIGNER_RUN_HISTORY_PRUNE = 'trace.rpa.DesignerRunHistoryPrune'

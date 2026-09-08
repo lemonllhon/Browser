@@ -50,8 +50,8 @@ func registerRpaDesignerGeneralHandlers(registry *rpaDesignerRunnerRegistry) {
 		rpaDesignerRunnerRegistration{NodeType: "workflow-state", HandlerID: "workflowState", Handler: func(app *App, ctx context.Context, _ *rpaDesignerTargetSession, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
 			return app.rpaDesignerRunWorkflowState(ctx, node.Config, runCtx)
 		}},
-		rpaDesignerRunnerRegistration{NodeType: "parameter-prompt", HandlerID: "parameterPrompt", Handler: func(_ *App, ctx context.Context, _ *rpaDesignerTargetSession, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
-			return rpaDesignerRunParameterPrompt(ctx, node.Config, runCtx)
+		rpaDesignerRunnerRegistration{NodeType: "parameter-prompt", HandlerID: "parameterPrompt", Handler: func(app *App, ctx context.Context, _ *rpaDesignerTargetSession, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
+			return app.rpaDesignerRunParameterPrompt(ctx, node.Config, runCtx)
 		}},
 	)
 }

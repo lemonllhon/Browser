@@ -2657,7 +2657,8 @@ func TestRpaDesignerClipboardAndParameterPromptUseRuntimeVariables(t *testing.T)
 		t.Fatalf("unexpected clipboard table column insert output: %#v variables=%#v", columnClipboard, runCtx.Variables)
 	}
 
-	paramOutput, err := rpaDesignerRunParameterPrompt(context.Background(), map[string]any{
+	paramOutput, err := (&App{}).rpaDesignerRunParameterPrompt(context.Background(), map[string]any{
+		"timeout": 50,
 		"parameters": []any{
 			map[string]any{"name": "count", "defaultValue": "number::3"},
 			map[string]any{"name": "enabled", "defaultValue": "boolean::true"},

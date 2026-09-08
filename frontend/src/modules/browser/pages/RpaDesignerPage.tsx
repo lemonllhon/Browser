@@ -44,6 +44,7 @@ import {
 } from '../components/rpa-designer/model/options'
 import { downloadDesignerRunLog } from '../components/rpa-designer/logs/runExport'
 import { LogsPanel } from '../components/rpa-designer/logs/LogsPanel'
+import { ParameterPromptDialog } from '../components/rpa-designer/logs/ParameterPromptDialog'
 import { blockEditLayouts } from '../components/rpa-designer/editor/nodeLayouts'
 import { blockTemplateFor, blockTemplates, normalizeBlockType } from '../components/rpa-designer/model/nodeCatalog'
 import { controlFlowBlockTypes, downloadRpaDesignerNodeSchemaManifest } from '../components/rpa-designer/model/nodeManifest'
@@ -929,6 +930,8 @@ export function RpaDesignerPage() {
         onConfirm={() => void confirmDesignerTrial()}
         onClose={() => void cancelDesignerTrial()}
       />
+
+      <ParameterPromptDialog />
     </div>
   )
 }

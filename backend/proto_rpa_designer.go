@@ -25,6 +25,7 @@ func registerProtoRpaDesignerHandlers(app *App, dispatcher *protoipc.Dispatcher)
 	dispatcher.Register(protoipc.MethodRpaDesignerTrialPermitIssue, app.handleProtoRpaDesignerTrialPermitIssue)
 	dispatcher.Register(protoipc.MethodRpaDesignerTrialPermitRevoke, app.handleProtoRpaDesignerTrialPermitRevoke)
 	dispatcher.Register(protoipc.MethodRpaDesignerRunCancel, app.handleProtoRpaDesignerRunCancel)
+	dispatcher.Register(protoipc.MethodRpaDesignerParameterPromptResolve, app.handleProtoRpaDesignerParameterPromptResolve)
 	dispatcher.Register(protoipc.MethodRpaDesignerRunHistoryList, app.handleProtoRpaDesignerRunHistoryList)
 	dispatcher.Register(protoipc.MethodRpaDesignerRunHistoryGet, app.handleProtoRpaDesignerRunHistoryGet)
 	dispatcher.Register(protoipc.MethodRpaDesignerRunHistoryPrune, app.handleProtoRpaDesignerRunHistoryPrune)
@@ -226,6 +227,21 @@ func (a *App) handleProtoRpaDesignerRunCancel(ctx context.Context, request proto
 	}
 	if err := a.RpaDesignerRunCancel(RpaDesignerRunCancelInput{RunID: input.RunID}); err != nil {
 		return nil, protoRpaDesignerOperationError("取消 Designer 运行失败", err)
+	}
+	return protoipc.EncodeBrowserActionResponse(protoipc.BrowserActionResponse{OK: true}), nil
+}
+
+func (a *App) handleProtoRpaDesignerParameterPromptResolve(ctx context.Context, request protoipc.Envelope) ([]byte, *protoipc.RPCError) {
+	input, err := protoipc.DecodeRpaDesignerParameterPromptResolveRequest(request.Payload)
+	if err != nil {
+		return nil, protoRpaDesignerInvalidPayload("RpaDesignerParameterPromptResolveRequest 解码失败", err)
+	}
+	if err := a.RpaDesignerParameterPromptResolve(RpaDesignerParameterPromptResolveInput{
+		RunID:      input.RunID,
+		PromptID:   input.PromptID,
+		ValuesJSON: input.ValuesJSON,
+	}); err != nil {
+		return nil, protoRpaDesignerOperationError("提交参数输入失败", err)
 	}
 	return protoipc.EncodeBrowserActionResponse(protoipc.BrowserActionResponse{OK: true}), nil
 }

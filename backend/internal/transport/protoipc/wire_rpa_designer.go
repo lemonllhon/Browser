@@ -20,6 +20,7 @@ const (
 	MethodRpaDesignerRecorderStop           = "trace.rpa.DesignerRecorderStop"
 	MethodRpaDesignerRun                    = "trace.rpa.DesignerRun"
 	MethodRpaDesignerRunCancel              = "trace.rpa.DesignerRunCancel"
+	MethodRpaDesignerParameterPromptResolve = "trace.rpa.DesignerParameterPromptResolve"
 	MethodRpaDesignerRunHistoryList         = "trace.rpa.DesignerRunHistoryList"
 	MethodRpaDesignerRunHistoryGet          = "trace.rpa.DesignerRunHistoryGet"
 	MethodRpaDesignerRunHistoryPrune        = "trace.rpa.DesignerRunHistoryPrune"
@@ -53,6 +54,7 @@ const (
 	MethodRpaDesignerAIFailureChainsList    = "trace.rpa.DesignerAIFailureChainsList"
 	EventRpaDesignerRun                     = "rpa:designer:run-event"
 	EventRpaDesignerNotification            = "rpa:designer:notification"
+	EventRpaDesignerParameterPrompt         = "rpa:designer:parameter-prompt"
 )
 
 type RpaDesignerWindowOpenRequest struct {
@@ -91,6 +93,12 @@ type RpaDesignerRunResponse struct {
 
 type RpaDesignerRunCancelRequest struct {
 	RunID string
+}
+
+type RpaDesignerParameterPromptResolveRequest struct {
+	RunID      string
+	PromptID   string
+	ValuesJSON string
 }
 
 type RpaDesignerRunHistoryListRequest struct {
@@ -488,6 +496,40 @@ func EncodeRpaDesignerRunCancelRequest(message RpaDesignerRunCancelRequest) []by
 	var out []byte
 	out = appendStringField(out, 1, message.RunID)
 	return out
+}
+
+func EncodeRpaDesignerParameterPromptResolveRequest(message RpaDesignerParameterPromptResolveRequest) []byte {
+	var out []byte
+	out = appendStringField(out, 1, message.RunID)
+	out = appendStringField(out, 2, message.PromptID)
+	out = appendStringField(out, 3, message.ValuesJSON)
+	return out
+}
+
+func DecodeRpaDesignerParameterPromptResolveRequest(payload []byte) (RpaDesignerParameterPromptResolveRequest, error) {
+	var result RpaDesignerParameterPromptResolveRequest
+	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
+		switch field {
+		case 1:
+			text, err := consumeStringValue(wireType, value)
+			result.RunID = text
+			return err
+		case 2:
+			text, err := consumeStringValue(wireType, value)
+			result.PromptID = text
+			return err
+		case 3:
+			text, err := consumeStringValue(wireType, value)
+			result.ValuesJSON = text
+			return err
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		return RpaDesignerParameterPromptResolveRequest{}, fmt.Errorf("decode rpa designer parameter prompt resolve request: %w", err)
+	}
+	return result, nil
 }
 
 func DecodeRpaDesignerRunCancelRequest(payload []byte) (RpaDesignerRunCancelRequest, error) {

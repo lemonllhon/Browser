@@ -1,5 +1,6 @@
 import {
   METHOD_RPA_DESIGNER_RUN,
+  METHOD_RPA_DESIGNER_PARAMETER_PROMPT_RESOLVE,
   METHOD_RPA_DESIGNER_RUN_CANCEL,
   METHOD_RPA_DESIGNER_RUN_HISTORY_GET,
   METHOD_RPA_DESIGNER_RUN_HISTORY_LIST,
@@ -917,6 +918,42 @@ export function onRpaDesignerRunEvent(callback: (event: ProtoRpaDesignerRunEvent
   return rpaDesignerProtoClient.onEvent('rpa:designer:run-event', event => callback(decodeRpaDesignerRunEvent(event.payload)))
 }
 
+export type ProtoRpaDesignerParameterPromptField = {
+  name: string
+  label: string
+  defaultValue: string
+}
+
+export type ProtoRpaDesignerParameterPrompt = {
+  runId: string
+  promptId: string
+  timeoutMs: number
+  fields: ProtoRpaDesignerParameterPromptField[]
+}
+
+export function onRpaDesignerParameterPrompt(callback: (prompt: ProtoRpaDesignerParameterPrompt) => void): () => void {
+  return rpaDesignerProtoClient.onEvent('rpa:designer:parameter-prompt', event => {
+    type rawPromptField = { name?: unknown; label?: unknown; default?: unknown }
+    type rawPrompt = { runId?: unknown; promptId?: unknown; timeoutMs?: unknown; fields?: rawPromptField[] }
+    const parsed = parseDesignerJsonResponse<rawPrompt>(event.payload, {})
+    const fields = Array.isArray(parsed.fields)
+      ? parsed.fields
+        .filter(field => field && typeof field.name === 'string' && field.name.length > 0)
+        .map(field => ({
+          name: String(field.name),
+          label: typeof field.label === 'string' && field.label.length > 0 ? field.label : String(field.name),
+          defaultValue: typeof field.default === 'string' ? field.default : field.default == null ? '' : String(field.default),
+        }))
+      : []
+    callback({
+      runId: typeof parsed.runId === 'string' ? parsed.runId : '',
+      promptId: typeof parsed.promptId === 'string' ? parsed.promptId : '',
+      timeoutMs: typeof parsed.timeoutMs === 'number' ? parsed.timeoutMs : 60000,
+      fields,
+    })
+  })
+}
+
 export function onRpaDesignerNotificationEvent(callback: (notification: ProtoRpaDesignerNotification) => void): () => void {
   return rpaDesignerProtoClient.onEvent('rpa:designer:notification', event => {
     const parsed = parseDesignerJsonResponse<Partial<ProtoRpaDesignerNotification>>(event.payload, {})
@@ -1010,6 +1047,22 @@ export function encodeRpaDesignerRunRequest(message: ProtoRpaDesignerRunInput): 
 
 export function encodeRpaDesignerRunCancelRequest(message: { runId: string }): Uint8Array {
   return encodeStringField(1, message.runId)
+}
+
+export function encodeRpaDesignerParameterPromptResolveRequest(message: { runId: string; promptId: string; valuesJson: string }): Uint8Array {
+  return concatBytes([
+    encodeStringField(1, message.runId),
+    encodeStringField(2, message.promptId),
+    encodeStringField(3, message.valuesJson),
+  ])
+}
+
+export async function resolveRpaDesignerParameterPrompt(input: { runId: string; promptId: string; values: Record<string, unknown> }): Promise<boolean> {
+  const payload = await rpaDesignerProtoClient.request(
+    METHOD_RPA_DESIGNER_PARAMETER_PROMPT_RESOLVE,
+    encodeRpaDesignerParameterPromptResolveRequest({ runId: input.runId, promptId: input.promptId, valuesJson: JSON.stringify(input.values ?? {}) }),
+  )
+  return decodeBrowserActionResponse(payload).ok
 }
 
 export function encodeRpaDesignerRunHistoryListRequest(message: { workflowId: string; limit: number; status?: string; keyword?: string; before?: string }): Uint8Array {
