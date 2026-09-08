@@ -9,7 +9,7 @@ import type {
 } from '../model/types'
 import type { BlockLibraryPinnedState, BlockTemplate, GroupedBlockTemplates } from './types'
 
-export const blockGroupOrder: BlockGroupKey[] = ['通用', '浏览器', 'Web 点击互动', '控制流', '数据']
+export const blockGroupOrder: BlockGroupKey[] = ['通用', '浏览器', 'Web 点击互动', '控制流', '数据', 'AI']
 export const canvasDropBlockMime = 'application/x-rpa-block'
 export const edgeTypeOptions = [
   { value: 'normal', label: '普通连线' },

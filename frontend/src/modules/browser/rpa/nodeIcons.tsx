@@ -1,5 +1,5 @@
 import {
-  ArrowLeft, ArrowLeftRight, Bell, Blocks, Braces, Clipboard as ClipboardIcon,
+  ArrowLeft, ArrowLeftRight, Bell, Blocks, Bot, Braces, Clipboard as ClipboardIcon,
   Code2, Cookie, Database, Download, Eraser, Eye, FileText, FileUp, GitBranch,
   Globe2, History, Keyboard, Link2, Mail, MessageSquare, MousePointer2, Package,
   Play, Power, Repeat2, RotateCw, ScrollText, SlidersHorizontal, Sparkles, Square,
@@ -26,7 +26,7 @@ const icons: Record<string, LucideIcon> = {
   'loop-elements': Repeat2, 'loop-breakpoint': Power, 'insert-data': Database,
   'delete-data': Trash2, 'log-data': FileText, 'slice-variable': Variable,
   'increase-variable': Variable, 'regex-variable': Braces, 'data-mapping': GitBranch,
-  'sort-data': Table2,
+  'sort-data': Table2, 'ai-agent': Bot,
 }
 
 export function rpaNodeIcon(iconKey: RpaNodeIconKey): LucideIcon {
