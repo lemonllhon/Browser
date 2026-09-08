@@ -26,6 +26,10 @@
 
 插入数据、删除数据、获取日志数据、切片变量、增加变量、RegEx 变量、数据映射、排序数据。
 
+### AI（Trace 原生，无 Automa 基线）
+
+AI 接管（ai-agent）：Agent Loop 运行时节点，工具经 `rpaDesignerAgentToolNodeType` 映射到真实节点类型，已进入 Block Library「AI」分组。
+
 ## Trace 原生增强
 
 - 实例选择、默认运行实例和元素选择器实例继承。

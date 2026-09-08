@@ -81,7 +81,7 @@
 - 修改：`frontend/src/modules/browser/components/rpa-designer/editor/configFieldsModel.ts:38,47`
 - 测试：后端既有 click 测试族核实 current-row 分支
 
-- [x] **步骤 1：核实后端**：`app_rpa_designer.go:11139` 已把 `current-row`/`row` 归一化，追踪其取目标路径（`__table` 当前行动作池），确认无未实现分支；若缺运行时支持则补齐并加测试。
+- [x] **步骤 1：补齐后端**：核实发现后端仅归一化了 `current-row` 但分发 switch 无分支（会静默退化为单击）。新增 `rpaDesignerCurrentRowClickTarget`（从 `__lastLoopId`/`__loops` 取当前行元素 selector）与 `rpaDesignerRunClickCurrentRow` 分发分支，单测覆盖无循环/无选择器/正常改写三条路径。
 - [x] **步骤 2：前端解除 disabled**，帮助文案改为描述真实行为。
 - [x] **步骤 3：`npm run build` + 后端相关测试** → **Commit** `feat(rpa): 启用 event-click 当前行点击模式`
 

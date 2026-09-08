@@ -22,4 +22,6 @@
 
 `insert-data`、`delete-data`、`log-data`、`slice-variable`、`increase-variable`、`regex-variable`、`data-mapping`、`sort-data`。
 
-新增节点前先确认现有节点模式或组合模板是否已能表达需求，避免为单一场景制造重复节点。
+## AI
+
+`ai-agent`：AI 接管运行时节点（Agent Loop + 工具分发）。该节点不出现在 Automa 基线中，属于 Trace 原生能力；工具名到节点类型的映射见 `docs/rpa-ai-takeover-roadmap.md`。新增节点前先确认现有节点模式或组合模板是否已能表达需求，避免为单一场景制造重复节点。
