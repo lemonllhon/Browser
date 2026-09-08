@@ -462,6 +462,9 @@ type rpaDesignerRunContext struct {
 	LastOK             bool
 	RunID              string
 	WorkflowID         string
+	// LastNodeID 记录运行循环即将执行节点的上一个节点 ID，供 wait-connections
+	// 判断本次到达来自哪条入边分支。
+	LastNodeID string
 	Settings           map[string]interface{}
 	CallStack          []string
 	InlineDepth        int
@@ -3528,9 +3531,13 @@ func (a *App) rpaDesignerRunInlineDefinition(ctx context.Context, session *rpaDe
 		return nil, fmt.Errorf("未找到可执行的开始节点")
 	}
 	steps := []RpaDesignerStepLog{}
+	previousNodeID := ""
 	for stepIndex := 0; stepIndex < maxSteps && strings.TrimSpace(current.ID) != ""; stepIndex++ {
 		if err := ctx.Err(); err != nil {
 			return steps, err
+		}
+		if runCtx != nil {
+			runCtx.LastNodeID = previousNodeID
 		}
 		executingNode := current
 		linkedGetContentNode, hasLinkedGetContentNode := rpaDesignerLinkedGetContentNode(current, outgoing, nodesByID)
@@ -3542,6 +3549,7 @@ func (a *App) rpaDesignerRunInlineDefinition(ctx context.Context, session *rpaDe
 			executingNode.Config["__unboundedContinuousScroll"] = true
 		}
 		rawStep := a.runRpaDesignerNode(ctx, session, executingNode, runCtx, stepIndex)
+		previousNodeID = strings.TrimSpace(executingNode.ID)
 		step := rpaDesignerCompactStepLog(rawStep)
 		steps = append(steps, step)
 		rpaDesignerApplyNodeOutput(runCtx, rawStep.Output, rawStep.Status)
@@ -9961,20 +9969,54 @@ func rpaDesignerRunWaitConnections(ctx context.Context, node rpaDesignerWorkflow
 	if nodeID == "" {
 		nodeID = strings.TrimSpace(rpaDesignerConfigString(node.Config, "id", "wait-connections"))
 	}
-	state[nodeID] = map[string]interface{}{
-		"arrivedAt":    time.Now().Format(time.RFC3339Nano),
-		"specificFlow": rpaDesignerConfigBool(node.Config, "specificFlow", false),
-		"flowBlockId":  rpaDesignerConfigString(node.Config, "flowBlockId", ""),
+	specificFlow := rpaDesignerConfigBool(node.Config, "specificFlow", false)
+	flowBlockID := strings.TrimSpace(rpaDesignerConfigString(node.Config, "flowBlockId", ""))
+	matched := !specificFlow || (flowBlockID != "" && flowBlockID == strings.TrimSpace(runCtx.LastNodeID))
+
+	entry := map[string]interface{}{}
+	if previous, ok := state[nodeID].(map[string]interface{}); ok {
+		entry = previous
 	}
+	arrivals := []interface{}{}
+	if existing, ok := entry["arrivals"].([]interface{}); ok {
+		arrivals = existing
+	}
+	arrival := map[string]interface{}{
+		"arrivedAt":  time.Now().Format(time.RFC3339Nano),
+		"fromNodeID": strings.TrimSpace(runCtx.LastNodeID),
+		"matched":    matched,
+	}
+	arrivals = append(arrivals, arrival)
+	entry["arrivals"] = arrivals
+	entry["arrivedAt"] = arrival["arrivedAt"]
+	entry["specificFlow"] = specificFlow
+	entry["flowBlockId"] = flowBlockID
+	entry["matched"] = matched
+	state[nodeID] = entry
 	runCtx.Variables["__waitConnections"] = state
-	return map[string]interface{}{
+
+	output := map[string]interface{}{
 		"ok":                          true,
 		"nodeId":                      nodeID,
 		"timeout":                     rpaDesignerConfigInt(node.Config, "timeout", 10000),
+		"specificFlow":                specificFlow,
+		"matched":                     matched,
+		"arrivedFlows":                arrivals,
 		"designerSingleWorkerBarrier": true,
 		"variable:__waitConnections":  state,
-		"message":                     "Designer 单线程试运行已记录连接到达；多分支并行等待在真实并发 runner 中完善",
-	}, nil
+	}
+	if specificFlow {
+		output["expectedFlows"] = []string{flowBlockID}
+		output["fromNodeID"] = arrival["fromNodeID"]
+		if matched {
+			output["message"] = fmt.Sprintf("已到达指定分支（来自 %s），继续执行", arrival["fromNodeID"])
+		} else {
+			output["message"] = fmt.Sprintf("到达节点来自 %s，未命中指定分支 %s", arrival["fromNodeID"], flowBlockID)
+		}
+	} else {
+		output["message"] = fmt.Sprintf("已记录连接到达（第 %d 次）；多分支并行等待将在真实并发 runner 阶段提供", len(arrivals))
+	}
+	return output, nil
 }
 
 func (a *App) rpaDesignerRunNotification(config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
