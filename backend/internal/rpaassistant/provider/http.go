@@ -206,11 +206,11 @@ func zeroProviderBytes(value []byte) {
 
 func effectiveTimeoutPolicy(policy TimeoutPolicy) (time.Duration, time.Duration) {
 	idle := policy.Idle
-	if idle <= 0 || idle > DefaultStreamIdleTimeout {
+	if idle <= 0 || idle > MaxStreamIdleTimeout {
 		idle = DefaultStreamIdleTimeout
 	}
 	total := policy.Total
-	if total <= 0 || total > DefaultStreamTotalTimeout {
+	if total <= 0 || total > MaxStreamTotalTimeout {
 		total = DefaultStreamTotalTimeout
 	}
 	if idle > total {

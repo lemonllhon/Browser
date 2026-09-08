@@ -112,7 +112,9 @@ func TestRetentionUsesSessionCreationTimeAndConfiguredDays(t *testing.T) {
 		t.Fatal(err)
 	}
 	sessions := NewSessionStore(privateStore)
-	created := time.Date(2026, 8, 31, 12, 0, 0, 0, time.UTC)
+	// 相对当前时间构造创建时刻：硬编码的过去日期会随真实时间推移跨过保留期
+	// （此前固定 2026-08-31 + 7 天保留，9 月 8 日起附件过期导致 LoadSession 失败）。
+	created := time.Now().UTC().Add(-24 * time.Hour).Truncate(time.Second)
 	for sequence, at := range []time.Time{created, created.Add(24 * time.Hour)} {
 		if err := sessions.AppendEvent(context.Background(), AssistantEventRecord{SessionID: "session", RequestID: "request", GlobalSequence: uint64(sequence + 1), EventType: "request", CreatedAt: at}); err != nil {
 			t.Fatal(err)

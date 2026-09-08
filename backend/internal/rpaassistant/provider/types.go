@@ -10,14 +10,19 @@ import (
 )
 
 const (
-	DefaultConnectTimeout     = 3 * time.Second
-	DefaultRequestTimeout     = 5 * time.Second
-	DefaultOperationTimeout   = 15 * time.Second
-	DefaultModelsBodyLimit    = int64(1 << 20)
-	DefaultOpenAPIBodyLimit   = int64(2 << 20)
-	MaxDiscoveryAttempts      = 6
-	DefaultStreamIdleTimeout  = 30 * time.Second
-	DefaultStreamTotalTimeout = 120 * time.Second
+	DefaultConnectTimeout   = 3 * time.Second
+	DefaultRequestTimeout   = 5 * time.Second
+	DefaultOperationTimeout = 15 * time.Second
+	DefaultModelsBodyLimit  = int64(1 << 20)
+	DefaultOpenAPIBodyLimit = int64(2 << 20)
+	MaxDiscoveryAttempts    = 6
+	// 流式推理超时：大工作流 WorkflowPatch 生成（几十个节点的完整 patch + 元素绑定）
+	// 与推理型模型的长思考都需要远超普通请求的时间；空闲超时防止流挂死，
+	// 总超时给足生成预算。上限允许调用方为慢速模型配置到 10 分钟。
+	DefaultStreamIdleTimeout  = 60 * time.Second
+	DefaultStreamTotalTimeout = 300 * time.Second
+	MaxStreamIdleTimeout      = 120 * time.Second
+	MaxStreamTotalTimeout     = 600 * time.Second
 	MaxStreamPayloadBytes     = int64(2 << 20)
 	MaxProviderOutputTokens   = 16000
 
