@@ -173,11 +173,22 @@ export function NodeEditModal({
         </div>
         {node.type === 'email' && (() => {
           const provider = configToText(node.config.provider || template.defaultConfig.provider)
+          const mode = configToText(node.config.mode || template.defaultConfig.mode)
+          const isGenerate = mode === '' || mode === 'generate'
           if (provider === 'outlook-pool') return <EmailNodeAccountPoolSettings workflowId={workflowId} runtimeRefreshToken={runtimeRefreshToken} />
           if (provider === 'cloudflare-temp' || provider === 'api') {
             return <EmailNodeServiceSettings provider={provider} config={node.config} onUpdateConfig={(key, value) => onUpdateConfig(node.id, key, value)} />
           }
           if (provider === 'lemon-mail') {
+            // 收码节点不配置服务：运行时自动复用同一条流程中前一个
+            // Lemon Mail 生成节点的服务配置与邮箱（按 sessionKey 匹配）。
+            if (!isGenerate) {
+              return (
+                <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] px-3 py-2 text-xs text-[var(--color-text-muted)]">
+                  接收验证码无需配置服务来源：运行时将自动使用本流程中前一个 Lemon Mail / Cloud Mail 生成邮箱节点的服务配置和邮箱地址（相同邮箱会话 Key 时匹配）。
+                </div>
+              )
+            }
             return <EmailNodeLemonMailSettings config={node.config} onUpdateConfig={(key, value) => onUpdateConfig(node.id, key, value)} />
           }
           return null
