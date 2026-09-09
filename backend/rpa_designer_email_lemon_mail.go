@@ -168,43 +168,90 @@ func rpaDesignerLemonMailLogin(ctx context.Context, service map[string]any) (str
 	return token, nil
 }
 
-// rpaDesignerLemonMailDomains 返回配置中选中的多个域名，兼容旧的单值 domain。
-func rpaDesignerLemonMailDomains(service map[string]any) []string {
-	result := []string{}
-	appendDomain := func(value any) {
-		text := strings.TrimSpace(stringFromAny(value))
-		if text == "" {
-			return
-		}
-		text = strings.TrimPrefix(strings.TrimPrefix(text, "@"), ".")
-		for _, existing := range result {
-			if strings.EqualFold(existing, text) {
+// rpaDesignerLemonMailDomainState 返回持久化域名状态：可用域名、用户选择域名、默认域名。
+// availableDomains 来自最近一次登录测试；domains 为空时默认全选可用域名。
+func rpaDesignerLemonMailDomainState(service map[string]any) (available, selected []string, defaultDomain string) {
+	collect := func(value any) []string {
+		result := []string{}
+		appendDomain := func(item any) {
+			text := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(stringFromAny(item)), "@"), ".")
+			if text == "" {
 				return
 			}
+			for _, existing := range result {
+				if strings.EqualFold(existing, text) {
+					return
+				}
+			}
+			result = append(result, text)
 		}
-		result = append(result, text)
+		switch typed := value.(type) {
+		case []any:
+			for _, item := range typed {
+				appendDomain(item)
+			}
+		case []string:
+			for _, item := range typed {
+				appendDomain(item)
+			}
+		case string:
+			for _, item := range strings.Split(typed, ",") {
+				appendDomain(item)
+			}
+		}
+		return result
 	}
-	if values, ok := service["domains"].([]any); ok {
-		for _, value := range values {
-			appendDomain(value)
+	available = collect(service["availableDomains"])
+	if len(available) == 0 {
+		available = collect(service["domains"])
+	}
+	selected = collect(service["domains"])
+	if len(selected) == 0 {
+		selected = append([]string{}, available...)
+	}
+	allowed := map[string]bool{}
+	for _, domain := range available {
+		allowed[strings.ToLower(domain)] = true
+	}
+	filtered := selected[:0]
+	for _, domain := range selected {
+		if len(available) == 0 || allowed[strings.ToLower(domain)] {
+			filtered = append(filtered, domain)
 		}
 	}
-	if values, ok := service["domains"].([]string); ok {
-		for _, value := range values {
-			appendDomain(value)
+	selected = filtered
+	defaultDomain = strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(stringFromAny(service["defaultDomain"])), "@"), ".")
+	if defaultDomain == "" || !containsDomain(selected, defaultDomain) {
+		if len(selected) > 0 {
+			defaultDomain = selected[0]
 		}
 	}
-	if text := strings.TrimSpace(stringFromAny(service["domains"])); text != "" {
-		for _, value := range strings.Split(text, ",") {
-			appendDomain(value)
+	return available, selected, defaultDomain
+}
+
+func containsDomain(domains []string, target string) bool {
+	for _, domain := range domains {
+		if strings.EqualFold(domain, target) {
+			return true
 		}
 	}
-	appendDomain(service["domain"])
-	return result
+	return false
+}
+
+// rpaDesignerLemonMailDomains 返回用户实际选中的生成域名；兼容旧单值 domain。
+func rpaDesignerLemonMailDomains(service map[string]any) []string {
+	_, selected, _ := rpaDesignerLemonMailDomainState(service)
+	if len(selected) > 0 {
+		return selected
+	}
+	return []string{}
 }
 
 func rpaDesignerLemonMailDomain(service map[string]any) string {
-	domains := rpaDesignerLemonMailDomains(service)
+	_, domains, defaultDomain := rpaDesignerLemonMailDomainState(service)
+	if defaultDomain != "" {
+		return defaultDomain
+	}
 	if len(domains) > 0 {
 		return domains[0]
 	}
@@ -216,14 +263,17 @@ func rpaDesignerLemonMailDomain(service map[string]any) string {
 }
 
 func rpaDesignerLemonMailSelectDomain(service, config map[string]any) string {
-	domains := rpaDesignerLemonMailDomains(config)
+	_, domains, defaultDomain := rpaDesignerLemonMailDomainState(config)
 	if len(domains) == 0 {
-		domains = rpaDesignerLemonMailDomains(service)
+		_, domains, defaultDomain = rpaDesignerLemonMailDomainState(service)
 	}
 	if len(domains) == 0 {
 		return ""
 	}
 	strategy := strings.ToLower(strings.TrimSpace(firstNonEmptyString(config["domainStrategy"], service["domainStrategy"], "random")))
+	if strategy == "default" || strategy == "fixed" {
+		return defaultDomain
+	}
 	if strategy == "round-robin" {
 		index := rpaDesignerConfigInt(config, "domainIndex", rpaDesignerConfigInt(service, "domainIndex", 0))
 		return domains[index%len(domains)]

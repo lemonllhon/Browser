@@ -402,12 +402,16 @@ export function EmailNodeLemonMailSettings({ config, onUpdateConfig }: {
   const value = configToText(config.lemonMailJson) || lemonMailConfigTemplate
   const [message, setMessage] = useState('')
   const [testing, setTesting] = useState(false)
-  const [domains, setDomains] = useState<string[]>([])
   const parsed = useMemo(() => parseLemonMailConfigSafe(value), [value])
+  const availableDomains = Array.isArray(parsed.availableDomains) ? parsed.availableDomains.filter((item): item is string => typeof item === 'string') : []
   const selectedDomains = Array.isArray(parsed.domains) ? parsed.domains.filter((item): item is string => typeof item === 'string') : []
 
   function updateConfigField(key: string, fieldValue: unknown) {
-    const next = { ...parsed, [key]: fieldValue }
+    updateConfigFields({ [key]: fieldValue })
+  }
+
+  function updateConfigFields(fields: Record<string, unknown>) {
+    const next = { ...parsed, ...fields }
     onUpdateConfig('lemonMailJson', JSON.stringify(next, null, 2))
   }
 
@@ -422,10 +426,11 @@ export function EmailNodeLemonMailSettings({ config, onUpdateConfig }: {
         setMessage(`测试失败：${result.message}`)
         return
       }
-      setDomains(available)
       if (available.length > 0) {
-        updateConfigField('domains', available)
-        setMessage(`测试通过，已读取 ${available.length} 个域名；请选择需要使用的域名。`)
+        const currentSelected = selectedDomains.filter(domain => available.includes(domain))
+        const nextSelected = currentSelected.length > 0 ? currentSelected : available
+        updateConfigFields({ availableDomains: available, domains: nextSelected, defaultDomain: nextSelected[0] })
+        setMessage(`测试通过，已读取 ${available.length} 个域名；当前已选择 ${nextSelected.length} 个。`)
       } else {
         setMessage('测试通过，但服务端未返回域名列表。')
       }
@@ -438,16 +443,19 @@ export function EmailNodeLemonMailSettings({ config, onUpdateConfig }: {
 
   function toggleDomain(domain: string) {
     const next = selectedDomains.includes(domain) ? selectedDomains.filter(item => item !== domain) : [...selectedDomains, domain]
-    updateConfigField('domains', next)
+    if (next.length === 0) {
+      toast.warning('至少选择一个可用域名')
+      return
+    }
+    updateConfigFields({ domains: next, defaultDomain: selectedDomains.includes(String(parsed.defaultDomain || '')) ? parsed.defaultDomain : next[0] })
   }
 
   async function pasteConfig() {
     try {
       const text = await navigator.clipboard.readText()
       if (!text.trim()) return
-      const pasted = parseLemonMailConfig(text)
+      parseLemonMailConfig(text)
       onUpdateConfig('lemonMailJson', text.trim())
-      if (Array.isArray(pasted.domains)) setDomains(pasted.domains.filter((item): item is string => typeof item === 'string'))
       toast.success('配置已粘贴')
     } catch (error) {
       toast.error(errorToMessage(error, '粘贴失败：请检查 JSON 或 # 注释'))
@@ -477,19 +485,23 @@ export function EmailNodeLemonMailSettings({ config, onUpdateConfig }: {
           <Input type="password" value={String(parsed.loginPassword || '')} onChange={event => updateConfigField('loginPassword', event.target.value)} placeholder="当前登录账号密码" />
         </FormItem>
       </div>
-      {domains.length > 0 ? (
+      {availableDomains.length > 0 ? (
         <div className="mt-2 rounded-md border border-[var(--color-border-muted)] p-2">
-          <div className="mb-1 text-xs font-medium text-[var(--color-text-primary)]">登录后可用域名（多选）</div>
+          <div className="mb-1 text-xs font-medium text-[var(--color-text-primary)]">已读取的可用域名（关闭并重新打开节点仍会保留）</div>
           <div className="flex flex-wrap gap-2">
-            {domains.map(domain => (
+            {availableDomains.map(domain => (
               <label key={domain} className="flex cursor-pointer items-center gap-1.5 text-xs text-[var(--color-text-secondary)]">
                 <Checkbox checked={selectedDomains.includes(domain)} onChange={() => toggleDomain(domain)} />
                 {domain}
+                {String(parsed.defaultDomain || '') === domain ? <span className="text-[var(--color-accent)]">默认</span> : null}
               </label>
             ))}
           </div>
+          <div className="mt-1 text-[10px] text-[var(--color-text-muted)]">domains 中的选中项用于生成；availableDomains 保存服务端完整列表。</div>
         </div>
-      ) : null}
+      ) : (
+        <div className="mt-2 rounded-md border border-dashed border-[var(--color-border-muted)] px-2 py-2 text-xs text-[var(--color-text-muted)]">尚未读取域名，请点击“测试联通并读取域名”。</div>
+      )}
       <div className="mt-2 grid gap-3 md:grid-cols-3">
         <FormItem label="域名策略">
           <Select value={String(parsed.domainStrategy || 'random')} onChange={event => updateConfigField('domainStrategy', event.target.value)} options={[{ value: 'random', label: '随机域名' }, { value: 'round-robin', label: '轮换域名' }]} />

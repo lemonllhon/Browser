@@ -18,8 +18,11 @@ export const lemonMailConfigTemplate = `{
   "loginEmail": "",
   # 当前登录账号密码
   "loginPassword": "",
-  # 登录后可从服务端读取并多选，也可以手动填写
+  # 登录后从服务端返回的全部可用域名（不要手动删除）
+  "availableDomains": [],
+  # 实际用于生成的域名，可从 availableDomains 多选
   "domains": [],
+  "defaultDomain": "",
   # random 或 round-robin
   "domainStrategy": "random",
   # fixed、random 或 prefix-random

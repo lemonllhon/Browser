@@ -29,7 +29,7 @@ func TestNodeCatalogSchema(t *testing.T) {
 	}
 	aiSafetyPolicies := map[string]aiSafetyPolicy{
 		"email": {
-			writableFields: []string{"aliasPoolSize", "aliasPrefix", "aliasRandomLength", "checkMethod", "codeExtractionSource", "codeRegex", "codeVariableName", "description", "detailLimit", "disableBlock", "emailTimeBufferMs", "emailVariableName", "localPartPrefix", "lookupMode", "mailLimit", "mode", "outlookAddressMode", "pollIntervalMs", "poolStrategy", "provider", "sender", "sessionKey", "sourceEmailVariableName", "subjectKeyword", "timeoutMs", "useRandomSubdomain"},
+			writableFields: []string{"aliasPoolSize", "aliasPrefix", "aliasRandomLength", "checkMethod", "codeExtractionSource", "codeRegex", "codeVariableName", "description", "detailLimit", "disableBlock", "domainStrategy", "emailTimeBufferMs", "emailVariableName", "localPartMode", "localPartPrefix", "lookupMode", "mailLimit", "mode", "outlookAddressMode", "pollIntervalMs", "poolStrategy", "provider", "randomLength", "sender", "sessionKey", "sourceEmailVariableName", "subjectKeyword", "timeoutMs", "useRandomSubdomain"},
 			repairPaths:    []string{"/config/timeoutMs"},
 		},
 		"cookie": {
