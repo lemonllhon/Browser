@@ -190,6 +190,9 @@ export function SettingsPanel({
           <FormItem label="存储版本保留数量">
             <Input type="number" min={1} max={200} step={1} value={String(settings.storageVersionRetention)} onChange={event => updateSetting('storageVersionRetention', numberInputValue(event.target.value, designerSettingsDefaults.storageVersionRetention))} />
           </FormItem>
+        </div>
+        <LemonMailServiceSettings settings={settings} onChange={patch => setSettings(current => ({ ...current, ...patch }))} />
+        <div className="grid gap-4 p-4 lg:grid-cols-2">
           <FormItem label="失败时由 AI 接管" hint="节点失败后由 AI 分析并尝试在页面上恢复；高风险节点只产出分析，不会自动执行">
             <div className="flex items-center gap-3">
               <Switch checked={settings.aiTakeoverOnFailure} onChange={checked => updateSetting('aiTakeoverOnFailure', checked)} ariaLabel="失败时由 AI 接管" />
@@ -384,6 +387,66 @@ export function EmailNodeAccountPoolSettings({
           }}
         />
       )}
+    </section>
+  )
+}
+
+// Lemon Mail 节点级配置：留空 JSON 跟随 Designer 设置的全局 lemonMailJson；
+// 填写则按节点覆盖（字段同全局：baseUrl/adminEmail/adminPassword/domain/emailPassword/roleId/...）。
+export function EmailNodeLemonMailSettings({ config, onUpdateConfig }: {
+  config: WorkflowNodeConfig
+  onUpdateConfig: (key: string, value: unknown) => void
+}) {
+  const value = configToText(config.lemonMailJson)
+  return (
+    <section className="rounded-lg border border-[var(--color-border-muted)] p-3">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div className="text-sm font-semibold text-[var(--color-text-primary)]">Lemon Mail / Cloud Mail 服务配置</div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">留空时使用 Designer 设置中的全局 Lemon Mail 配置。</div>
+        </div>
+        <Button type="button" size="sm" variant="ghost" onClick={() => onUpdateConfig('lemonMailJson', '')}>
+          <RefreshCw className="h-3.5 w-3.5" />
+          清空（跟随全局）
+        </Button>
+      </div>
+      <Textarea
+        rows={9}
+        value={value}
+        placeholder={'留空跟随全局设置；或填写完整 JSON 覆盖：\n{\n  "baseUrl": "https://mail.lemon.vin",\n  "adminEmail": "...",\n  "adminPassword": "...",\n  "domain": "lemon.vin"\n}'}
+        onChange={event => onUpdateConfig('lemonMailJson', event.target.value)}
+        spellCheck={false}
+      />
+    </section>
+  )
+}
+
+// Lemon Mail / Cloud Mail 全局服务配置：admin 登录凭据 + 生成域名。
+// 节点内同名 lemonMailJson 可按节点覆盖。
+export function LemonMailServiceSettings({ settings, onChange }: {
+  settings: DesignerSettingsForm
+  onChange: (patch: Partial<DesignerSettingsForm>) => void
+}) {
+  const value = settings.lemonMailJson || designerSettingsDefaults.lemonMailJson
+  return (
+    <section className="rounded-lg border border-[var(--color-border-muted)] p-3">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div className="text-sm font-semibold text-[var(--color-text-primary)]">Lemon Mail / Cloud Mail 服务配置</div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">管理员登录凭据用于生成邮箱与查询收件；emailPassword 是新建邮箱账户的登录密码。</div>
+        </div>
+        <Button type="button" size="sm" variant="ghost" onClick={() => onChange({ lemonMailJson: designerSettingsDefaults.lemonMailJson })}>
+          <RefreshCw className="h-3.5 w-3.5" />
+          重置模板
+        </Button>
+      </div>
+      <Textarea
+        rows={9}
+        value={value}
+        onChange={event => onChange({ lemonMailJson: event.target.value })}
+        spellCheck={false}
+      />
+      <div className="mt-2 text-xs text-[var(--color-text-muted)]">JSON 格式需合法；baseUrl 支持任意 Lemon Mail / Xi-Mail / Cloud Mail 部署；domain 填不带 @ 的邮箱域名。</div>
     </section>
   )
 }

@@ -2793,6 +2793,10 @@
                   "label": "Cloudflare Temp Email API"
                 },
                 {
+                  "value": "lemon-mail",
+                  "label": "Lemon Mail / Cloud Mail"
+                },
+                {
                   "value": "api",
                   "label": "自定义邮箱 API"
                 }

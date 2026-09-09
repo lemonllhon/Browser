@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "sourceBaseline": "1f8a02221828d2d240b7f390a412c2279516ddbd",
-  "uiCatalogHash": "fd361f0001f0a1ffdfee1f0d8c7b76ef4806673f6a1b523b12aa0e6709842bb2",
+  "uiCatalogHash": "cf2e4d105ebd620dd3d330562847f7f4340790d7a8f2b75c0d7c111ca5345856",
   "templateBlueprintHash": "b5e3756f76781bb25cf1b50528582a057248769d489bbb999a82d3837707639b",
   "nodeTypeOrderHash": "e44739635f5a606e15fb747350afca5793e6acf593672939c075ee11de03a144",
   "runtimeSemanticsHash": "4f42dd453c0a9da36cb7c173da809bb9340a46ef057f977a57f7eec091c7a3a6",
-  "manifestEnvelopeHash": "d6fb6fbd18f07bbdf2631cc2104a9c2c9f32a3154fd02b790e9d8c122d4872a7"
+  "manifestEnvelopeHash": "f21e4fef7df8051291d18084f6b51b8aaa675725dbc1163a207f752689b4ab0d"
 }

@@ -12,7 +12,7 @@ import { configToBool, configToText } from '../model/configValue'
 import { errorToMessage } from '../model/errors'
 import type { RpaBlockType, WorkflowDefinition, WorkflowNode, WorkflowNodeConfig } from '../model/types'
 import { designerPackageTypeText } from '../packages/packageModel'
-import { EmailNodeAccountPoolSettings, EmailNodeServiceSettings } from '../settings/SettingsPanel'
+import { EmailNodeAccountPoolSettings, EmailNodeLemonMailSettings, EmailNodeServiceSettings } from '../settings/SettingsPanel'
 import { resolveDesignerStorage } from '../storage/storageModel'
 import { ConfigFields } from './ConfigFields'
 import type { ExportPreviewRuntimeContext } from './exportModel'
@@ -176,6 +176,9 @@ export function NodeEditModal({
           if (provider === 'outlook-pool') return <EmailNodeAccountPoolSettings workflowId={workflowId} runtimeRefreshToken={runtimeRefreshToken} />
           if (provider === 'cloudflare-temp' || provider === 'api') {
             return <EmailNodeServiceSettings provider={provider} config={node.config} onUpdateConfig={(key, value) => onUpdateConfig(node.id, key, value)} />
+          }
+          if (provider === 'lemon-mail') {
+            return <EmailNodeLemonMailSettings config={node.config} onUpdateConfig={(key, value) => onUpdateConfig(node.id, key, value)} />
           }
           return null
         })()}

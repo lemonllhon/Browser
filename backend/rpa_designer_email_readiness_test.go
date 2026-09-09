@@ -159,3 +159,20 @@ func TestRpaDesignerEmailReadinessJSONRoundTrip(t *testing.T) {
 		t.Fatalf("round trip mismatch: %+v vs %+v", decoded, readiness)
 	}
 }
+
+func TestRpaDesignerEmailReadinessLemonMail(t *testing.T) {
+	settings := map[string]any{"lemonMailJson": "{}"}
+	readiness := rpaDesignerEmailReadinessFromSettings(map[string]any{"mode": "generate", "provider": "lemon-mail"}, settings)
+	if readiness.Ready {
+		t.Fatal("lemon-mail without service config must not be ready")
+	}
+	if len(readiness.Missing) == 0 || !strings.Contains(readiness.Missing[0], "Lemon Mail") {
+		t.Fatalf("missing = %v", readiness.Missing)
+	}
+
+	configured := map[string]any{"lemonMailJson": `{"baseUrl":"https://mail.lemon.vin","adminEmail":"admin@lemon.vin","adminPassword":"pw","domain":"lemon.vin"}`}
+	ready := rpaDesignerEmailReadinessFromSettings(map[string]any{"mode": "generate", "provider": "lemon-mail"}, configured)
+	if !ready.Ready {
+		t.Fatalf("configured lemon-mail must be ready: %+v", ready)
+	}
+}

@@ -457,11 +457,11 @@ type RpaDesignerWorkflowSnapshot struct {
 }
 
 type rpaDesignerRunContext struct {
-	Variables          map[string]interface{}
-	LastOutput         map[string]interface{}
-	LastOK             bool
-	RunID              string
-	WorkflowID         string
+	Variables  map[string]interface{}
+	LastOutput map[string]interface{}
+	LastOK     bool
+	RunID      string
+	WorkflowID string
 	// LastNodeID 记录运行循环即将执行节点的上一个节点 ID，供 wait-connections
 	// 判断本次到达来自哪条入边分支。
 	LastNodeID string
@@ -469,8 +469,8 @@ type rpaDesignerRunContext struct {
 	// 仅在出现并行扇出后创建；串行运行为 nil，行为与历史版本一致。
 	Shared *rpaDesignerRunShared
 	// StopRequested / HaltedJoinID 由分支运行循环设置，供并行分支协调器读取。
-	StopRequested bool
-	HaltedJoinID  string
+	StopRequested      bool
+	HaltedJoinID       string
 	Settings           map[string]interface{}
 	CallStack          []string
 	InlineDepth        int
@@ -4226,6 +4226,13 @@ func normalizeRpaDesignerSettings(settings map[string]interface{}) map[string]in
 	if emailAccountPool == nil {
 		emailAccountPool = "[]"
 	}
+	lemonMail := settings["lemonMailJson"]
+	if lemonMail == nil {
+		lemonMail = settings["lemonMail"]
+	}
+	if lemonMail == nil {
+		lemonMail = "{}"
+	}
 	cloudflareTempEmail := settings["cloudflareTempEmailJson"]
 	if cloudflareTempEmail == nil {
 		cloudflareTempEmail = settings["cloudflareTempEmail"]
@@ -4252,6 +4259,7 @@ func normalizeRpaDesignerSettings(settings map[string]interface{}) map[string]in
 		"aiTakeoverTimeoutMs":     clampInt(intFromAnyWithDefault(settings["aiTakeoverTimeoutMs"], rpaDesignerTakeoverDefaultTimeoutMS), 10000, rpaDesignerTakeoverMaxTimeoutMS),
 		"emailAccountPoolJson":    emailAccountPool,
 		"cloudflareTempEmailJson": cloudflareTempEmail,
+		"lemonMailJson":           lemonMail,
 	}
 }
 
@@ -6025,6 +6033,28 @@ func (a *App) rpaDesignerRunEmailGenerate(ctx context.Context, config map[string
 		}
 		rpaDesignerUpdateEmailAddressLifecycle(runCtx, session, "active")
 		return rpaDesignerEmailSessionOutput(config, runCtx, sessionKey, session, "", true), nil
+	case "lemon-mail", "cloud-mail", "xi-mail":
+		service := rpaDesignerMergedLemonMailConfig(runCtx, config)
+		address, err := a.rpaDesignerLemonMailCreate(ctx, service, config)
+		if err != nil {
+			return nil, err
+		}
+		if rpaDesignerEmailAddressGenerated(runCtx, address) {
+			return nil, fmt.Errorf("邮箱服务返回了本次运行已经使用的邮箱地址 %s，请检查邮箱服务是否支持生成新邮箱", address)
+		}
+		session := map[string]interface{}{
+			"provider":           "lemon-mail",
+			"sessionKey":         sessionKey,
+			"address":            address,
+			"email":              address,
+			"createdAt":          now,
+			"generatedAt":        now,
+			"lifecycleStatus":    "active",
+			"codeReceived":       false,
+			"codeInputCompleted": false,
+		}
+		rpaDesignerUpdateEmailAddressLifecycle(runCtx, session, "active")
+		return rpaDesignerEmailSessionOutput(config, runCtx, sessionKey, session, "", true), nil
 	default:
 		return nil, fmt.Errorf("未知邮箱服务来源: %s", provider)
 	}
@@ -6125,6 +6155,20 @@ func (a *App) rpaDesignerRunEmailReceiveCode(ctx context.Context, config map[str
 		receiveConfig := rpaDesignerEmailConfigWithSessionBaseline(config, service, session)
 		rpaDesignerEmailRecordFilterAfter(session, receiveConfig, service)
 		code, message, err := rpaDesignerCloudflareTempEmailWaitForCode(ctx, service, receiveConfig, session)
+		if err != nil {
+			return nil, err
+		}
+		session["code"] = code
+		session["receivedAt"] = time.Now().Format(time.RFC3339Nano)
+		session["lastMessage"] = rpaDesignerEmailMessageSummary(message)
+		return rpaDesignerEmailCodeSessionOutput(config, runCtx, sessionKey, session, code), nil
+	}
+	// Lemon-mail 收件：会话 provider 或设置里的 lemonMailJson 任一可用即走该分支。
+	lemonService := rpaDesignerMergedLemonMailConfig(runCtx, config)
+	if provider == "lemon-mail" || provider == "cloud-mail" || provider == "xi-mail" || rpaDesignerLemonMailConfigMeaningful(lemonService) {
+		receiveConfig := rpaDesignerEmailConfigWithSessionBaseline(config, lemonService, session)
+		rpaDesignerEmailRecordFilterAfter(session, receiveConfig, lemonService)
+		code, message, err := a.rpaDesignerLemonMailWaitForCode(ctx, lemonService, receiveConfig, session)
 		if err != nil {
 			return nil, err
 		}
@@ -7540,7 +7584,7 @@ func rpaDesignerEmailCheckMethodIsOutlook(method string) bool {
 
 func rpaDesignerEmailProviderUsesHTTPAPI(provider string) bool {
 	switch strings.ToLower(strings.TrimSpace(provider)) {
-	case "api", "custom-api", "email-api", "cloudflare-temp", "cloudflare", "cloudflare-temp-email":
+	case "api", "custom-api", "email-api", "cloudflare-temp", "cloudflare", "cloudflare-temp-email", "lemon-mail", "cloud-mail", "xi-mail":
 		return true
 	default:
 		return false
@@ -10415,9 +10459,9 @@ func (a *App) emitRpaDesignerParameterPrompt(runID string, promptID string, time
 	fieldPayloads := make([]map[string]interface{}, 0, len(fields))
 	for _, field := range fields {
 		fieldPayloads = append(fieldPayloads, map[string]interface{}{
-			"name":     field.Name,
-			"label":    field.Label,
-			"default":  field.DefaultValue,
+			"name":    field.Name,
+			"label":   field.Label,
+			"default": field.DefaultValue,
 		})
 	}
 	payload := map[string]interface{}{
