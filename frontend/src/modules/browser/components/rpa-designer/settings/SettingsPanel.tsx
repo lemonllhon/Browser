@@ -194,7 +194,6 @@ export function SettingsPanel({
             <Input type="number" min={1} max={200} step={1} value={String(settings.storageVersionRetention)} onChange={event => updateSetting('storageVersionRetention', numberInputValue(event.target.value, designerSettingsDefaults.storageVersionRetention))} />
           </FormItem>
         </div>
-        <LemonMailServiceSettings settings={settings} onChange={patch => setSettings(current => ({ ...current, ...patch }))} />
         <div className="grid gap-4 p-4 lg:grid-cols-2">
           <FormItem label="失败时由 AI 接管" hint="节点失败后由 AI 分析并尝试在页面上恢复；高风险节点只产出分析，不会自动执行">
             <div className="flex items-center gap-3">
@@ -394,146 +393,64 @@ export function EmailNodeAccountPoolSettings({
   )
 }
 
-// Lemon Mail 节点级配置：留空 JSON 跟随 Designer 设置的全局 lemonMailJson；
-// 填写则按节点覆盖（字段同全局：baseUrl/loginEmail/loginPassword/domains/前缀规则/...）。
-// 支持带 # 注释的 JSON，复制/粘贴/格式化与全局配置一致。
+// Lemon Mail 节点级配置：服务地址、登录凭据、域名与生成规则都属于当前 Email 节点。
+// 收码节点会自动继承同一 sessionKey 下前一个生成节点的私有服务配置。
 export function EmailNodeLemonMailSettings({ config, onUpdateConfig }: {
   config: WorkflowNodeConfig
   onUpdateConfig: (key: string, value: unknown) => void
 }) {
-  const value = configToText(config.lemonMailJson)
-  return (
-    <section className="rounded-lg border border-[var(--color-border-muted)] p-3">
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <div className="text-sm font-semibold text-[var(--color-text-primary)]">Lemon Mail / Cloud Mail 服务配置</div>
-          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">留空时使用 Designer 设置中的全局 Lemon Mail 配置。</div>
-        </div>
-        <Button type="button" size="sm" variant="ghost" onClick={() => onUpdateConfig('lemonMailJson', '')}>
-          <RefreshCw className="h-3.5 w-3.5" />
-          清空（跟随全局）
-        </Button>
-      </div>
-      <Textarea
-        rows={12}
-        value={value}
-        placeholder={lemonMailConfigTemplate}
-        onChange={event => onUpdateConfig('lemonMailJson', event.target.value)}
-        spellCheck={false}
-      />
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <Button type="button" size="sm" variant="secondary" onClick={() => {
-          void navigator.clipboard.writeText(value).then(() => toast.success('配置已复制')).catch(() => toast.error('复制失败'))
-        }}>复制 JSON</Button>
-        <Button type="button" size="sm" variant="secondary" onClick={async () => {
-          try {
-            const text = await navigator.clipboard.readText()
-            if (text.trim()) { onUpdateConfig('lemonMailJson', text.trim()); toast.success('配置已从剪贴板粘贴') }
-          } catch (error) {
-            toast.error(errorToMessage(error, '读取剪贴板失败'))
-          }
-        }}>粘贴 JSON</Button>
-        <Button type="button" size="sm" variant="ghost" onClick={() => {
-          try { onUpdateConfig('lemonMailJson', formatLemonMailConfig(value)); toast.success('配置已格式化') }
-          catch (error) { toast.error(errorToMessage(error, '格式化失败：JSON 或带 # 注释的配置不合法')) }
-        }}>格式化</Button>
-        <span className="text-xs text-[var(--color-text-muted)]">支持 # 注释；字符串内的 # 不会被移除。</span>
-      </div>
-    </section>
-  )
-}
-
-// Lemon Mail / Cloud Mail 全局服务配置：当前登录账号的凭据 + 域名/前缀生成规则。
-// 节点内同名 lemonMailJson 可按节点覆盖。管理员和普通用户使用同一套字段。
-export function LemonMailServiceSettings({ settings, onChange }: {
-  settings: DesignerSettingsForm
-  onChange: (patch: Partial<DesignerSettingsForm>) => void
-}) {
-  const value = settings.lemonMailJson || lemonMailConfigTemplate
+  const value = configToText(config.lemonMailJson) || lemonMailConfigTemplate
   const [message, setMessage] = useState('')
-  const [checking, setChecking] = useState(false)
-  const [selectedDomains, setSelectedDomains] = useState<string[]>([])
-  const availableDomains = useMemo(() => {
-    try { return (parseLemonMailConfig(value).domains as unknown[] | undefined)?.filter((item): item is string => typeof item === 'string') ?? [] } catch { return [] }
-  }, [value])
+  const [testing, setTesting] = useState(false)
+  const [domains, setDomains] = useState<string[]>([])
+  const parsed = useMemo(() => parseLemonMailConfigSafe(value), [value])
+  const selectedDomains = Array.isArray(parsed.domains) ? parsed.domains.filter((item): item is string => typeof item === 'string') : []
 
   function updateConfigField(key: string, fieldValue: unknown) {
-    let parsed: Record<string, unknown>
-    try { parsed = parseLemonMailConfig(value) } catch (error) {
-      toast.error(errorToMessage(error, 'JSON 解析失败，请修正后重试'))
-      return
+    const next = { ...parsed, [key]: fieldValue }
+    onUpdateConfig('lemonMailJson', JSON.stringify(next, null, 2))
+  }
+
+  async function testConnection() {
+    const service: Record<string, unknown> = { ...parsed, provider: 'lemon-mail' }
+    setTesting(true)
+    setMessage('正在测试 Lemon Mail 联通并读取域名...')
+    try {
+      const result = await testRpaDesignerEmailService(service)
+      const available = result.domains || []
+      if (!result.ok) {
+        setMessage(`测试失败：${result.message}`)
+        return
+      }
+      setDomains(available)
+      if (available.length > 0) {
+        updateConfigField('domains', available)
+        setMessage(`测试通过，已读取 ${available.length} 个域名；请选择需要使用的域名。`)
+      } else {
+        setMessage('测试通过，但服务端未返回域名列表。')
+      }
+    } catch (error) {
+      setMessage(errorToMessage(error, '测试 Lemon Mail 联通失败'))
+    } finally {
+      setTesting(false)
     }
-    parsed[key] = fieldValue
-    onChange({ lemonMailJson: JSON.stringify(parsed, null, 2) })
   }
 
   function toggleDomain(domain: string) {
     const next = selectedDomains.includes(domain) ? selectedDomains.filter(item => item !== domain) : [...selectedDomains, domain]
-    setSelectedDomains(next)
     updateConfigField('domains', next)
-  }
-
-  async function loginAndFetchDomains() {
-    let parsed: Record<string, unknown>
-    try { parsed = parseLemonMailConfig(value) } catch (error) {
-      toast.error(errorToMessage(error, 'JSON 解析失败，请先修正配置'))
-      return
-    }
-    const service: Record<string, unknown> = {
-      baseUrl: parsed.baseUrl,
-      loginEmail: parsed.loginEmail,
-      loginPassword: parsed.loginPassword,
-    }
-    if (!service.baseUrl || !service.loginEmail || !service.loginPassword) {
-      toast.warning('请先填写服务地址和登录账号密码')
-      return
-    }
-    setChecking(true)
-    setMessage('正在登录并读取域名...')
-    try {
-      const result = await testRpaDesignerEmailService(service)
-      const domains = result.domains ?? []
-      if (result.ok && domains.length > 0) {
-        setSelectedDomains(domains)
-        updateConfigField('domains', domains)
-        setMessage(`登录成功，可用域名：${domains.join('、')}（已全部勾选，可取消不需要的域名）`)
-      } else if (result.ok) {
-        setMessage('登录成功，但服务端未返回域名')
-      } else {
-        setMessage(`登录失败：${result.message}`)
-      }
-    } catch (error) {
-      setMessage(errorToMessage(error, '登录 Lemon Mail 失败'))
-    } finally {
-      setChecking(false)
-    }
-  }
-
-  function copyConfig() {
-    void navigator.clipboard.writeText(value).then(() => toast.success('配置已复制到剪贴板')).catch(() => toast.error('复制失败，请手动全选复制'))
   }
 
   async function pasteConfig() {
     try {
       const text = await navigator.clipboard.readText()
       if (!text.trim()) return
-      onChange({ lemonMailJson: text.trim() })
-      try {
-        const parsed = parseLemonMailConfig(text)
-        if (Array.isArray(parsed.domains)) setSelectedDomains(parsed.domains.filter((item): item is string => typeof item === 'string'))
-      } catch { /* 粘贴的文本允许先编辑再修正 */ }
-      toast.success('配置已从剪贴板粘贴')
+      const pasted = parseLemonMailConfig(text)
+      onUpdateConfig('lemonMailJson', text.trim())
+      if (Array.isArray(pasted.domains)) setDomains(pasted.domains.filter((item): item is string => typeof item === 'string'))
+      toast.success('配置已粘贴')
     } catch (error) {
-      toast.error(errorToMessage(error, '读取剪贴板失败'))
-    }
-  }
-
-  function formatConfig() {
-    try {
-      onChange({ lemonMailJson: formatLemonMailConfig(value) })
-      toast.success('配置已格式化')
-    } catch (error) {
-      toast.error(errorToMessage(error, '格式化失败：JSON 或带 # 注释的配置不合法'))
+      toast.error(errorToMessage(error, '粘贴失败：请检查 JSON 或 # 注释'))
     }
   }
 
@@ -541,41 +458,30 @@ export function LemonMailServiceSettings({ settings, onChange }: {
     <section className="rounded-lg border border-[var(--color-border-muted)] p-3">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div>
-          <div className="text-sm font-semibold text-[var(--color-text-primary)]">Lemon Mail / Cloud Mail 服务配置</div>
-          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">管理员和普通用户都填写自己的登录账号；邮箱归属于当前登录用户，不会创建独立用户。</div>
+          <div className="text-sm font-semibold text-[var(--color-text-primary)]">Lemon Mail / Cloud Mail 服务来源</div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">管理员和普通用户都填写自己的完整登录邮箱；邮箱只创建在当前登录账号下。</div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" size="sm" variant="ghost" onClick={() => { onChange({ lemonMailJson: lemonMailConfigTemplate }); setSelectedDomains([]) }}>
-            <RefreshCw className="h-3.5 w-3.5" />
-            重置模板
-          </Button>
-        </div>
+        <Button type="button" size="sm" variant="secondary" onClick={() => void testConnection()} loading={testing}>
+          {testing ? null : <CheckCircle2 className="h-3.5 w-3.5" />}
+          测试联通并读取域名
+        </Button>
       </div>
       <div className="grid gap-3 md:grid-cols-3">
         <FormItem label="服务地址">
-          <Input value={String(parseLemonMailConfigSafe(value).baseUrl ?? '')} onChange={event => updateConfigField('baseUrl', event.target.value)} placeholder="https://your-lemon-mail.example.com" />
+          <Input value={String(parsed.baseUrl || '')} onChange={event => updateConfigField('baseUrl', event.target.value)} placeholder="https://your-lemon-mail.example.com" />
         </FormItem>
         <FormItem label="登录邮箱">
-          <Input value={String(parseLemonMailConfigSafe(value).loginEmail ?? '')} onChange={event => updateConfigField('loginEmail', event.target.value)} placeholder="user@example.com" />
+          <Input value={String(parsed.loginEmail || '')} onChange={event => updateConfigField('loginEmail', event.target.value)} placeholder="user@example.com（必须是完整邮箱）" />
         </FormItem>
         <FormItem label="登录密码">
-          <Input type="password" value={String(parseLemonMailConfigSafe(value).loginPassword ?? '')} onChange={event => updateConfigField('loginPassword', event.target.value)} placeholder="当前账号的登录密码" />
+          <Input type="password" value={String(parsed.loginPassword || '')} onChange={event => updateConfigField('loginPassword', event.target.value)} placeholder="当前登录账号密码" />
         </FormItem>
       </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" size="sm" variant="secondary" onClick={() => void loginAndFetchDomains()} loading={checking}>
-          {checking ? null : <Mail className="h-3.5 w-3.5" />}
-          登录并读取域名
-        </Button>
-        <Button type="button" size="sm" variant="secondary" onClick={copyConfig}>复制 JSON</Button>
-        <Button type="button" size="sm" variant="secondary" onClick={() => void pasteConfig()}>粘贴 JSON</Button>
-        <Button type="button" size="sm" variant="ghost" onClick={formatConfig}>格式化</Button>
-      </div>
-      {availableDomains.length > 0 ? (
+      {domains.length > 0 ? (
         <div className="mt-2 rounded-md border border-[var(--color-border-muted)] p-2">
-          <div className="mb-1 text-xs font-medium text-[var(--color-text-primary)]">可用域名（多选）</div>
+          <div className="mb-1 text-xs font-medium text-[var(--color-text-primary)]">登录后可用域名（多选）</div>
           <div className="flex flex-wrap gap-2">
-            {availableDomains.map(domain => (
+            {domains.map(domain => (
               <label key={domain} className="flex cursor-pointer items-center gap-1.5 text-xs text-[var(--color-text-secondary)]">
                 <Checkbox checked={selectedDomains.includes(domain)} onChange={() => toggleDomain(domain)} />
                 {domain}
@@ -584,37 +490,29 @@ export function LemonMailServiceSettings({ settings, onChange }: {
           </div>
         </div>
       ) : null}
-      <Textarea
-        rows={12}
-        value={value}
-        onChange={event => { onChange({ lemonMailJson: event.target.value }) }}
-        spellCheck={false}
-      />
       <div className="mt-2 grid gap-3 md:grid-cols-3">
         <FormItem label="域名策略">
-          <Select
-            value={String(parseLemonMailConfigSafe(value).domainStrategy ?? 'random')}
-            onChange={event => updateConfigField('domainStrategy', event.target.value)}
-            options={[{ value: 'random', label: '随机域名' }, { value: 'round-robin', label: '轮换域名' }]}
-          />
+          <Select value={String(parsed.domainStrategy || 'random')} onChange={event => updateConfigField('domainStrategy', event.target.value)} options={[{ value: 'random', label: '随机域名' }, { value: 'round-robin', label: '轮换域名' }]} />
         </FormItem>
         <FormItem label="前缀模式">
-          <Select
-            value={String(parseLemonMailConfigSafe(value).localPartMode ?? 'prefix-random')}
-            onChange={event => updateConfigField('localPartMode', event.target.value)}
-            options={[{ value: 'prefix-random', label: '前缀 + 随机' }, { value: 'fixed', label: '固定前缀' }, { value: 'random', label: '仅随机' }]}
-          />
+          <Select value={String(parsed.localPartMode || 'prefix-random')} onChange={event => updateConfigField('localPartMode', event.target.value)} options={[{ value: 'prefix-random', label: '前缀 + 随机' }, { value: 'fixed', label: '固定前缀' }, { value: 'random', label: '仅随机' }]} />
         </FormItem>
         <div className="grid grid-cols-2 gap-2">
-          <FormItem label="前缀">
-            <Input value={String(parseLemonMailConfigSafe(value).localPartPrefix ?? 'trace')} onChange={event => updateConfigField('localPartPrefix', event.target.value)} />
+          <FormItem label="邮箱前缀">
+            <Input value={String(parsed.localPartPrefix || 'trace')} onChange={event => updateConfigField('localPartPrefix', event.target.value)} />
           </FormItem>
           <FormItem label="随机长度">
-            <Input type="number" min={1} max={32} value={String(numberFromUnknown(parseLemonMailConfigSafe(value).randomLength, 8))} onChange={event => updateConfigField('randomLength', numberInputValue(event.target.value, 8))} />
+            <Input type="number" min={1} max={32} value={String(numberFromUnknown(parsed.randomLength, 8))} onChange={event => updateConfigField('randomLength', numberInputValue(event.target.value, 8))} />
           </FormItem>
         </div>
       </div>
-      <div className="mt-1 text-xs text-[var(--color-text-muted)]">JSON 支持 # 注释（字符串内的 # 保留）；复制出去后可修改变量值再粘贴回来。</div>
+      <Textarea rows={12} value={value} onChange={event => onUpdateConfig('lemonMailJson', event.target.value)} spellCheck={false} />
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <Button type="button" size="sm" variant="secondary" onClick={() => { void navigator.clipboard.writeText(value).then(() => toast.success('配置已复制')).catch(() => toast.error('复制失败，请手动复制文本框内容')) }}>复制 JSON</Button>
+        <Button type="button" size="sm" variant="secondary" onClick={() => void pasteConfig()}>粘贴 JSON</Button>
+        <Button type="button" size="sm" variant="ghost" onClick={() => { try { onUpdateConfig('lemonMailJson', formatLemonMailConfig(value)); toast.success('配置已格式化') } catch (error) { toast.error(errorToMessage(error, '格式化失败：请检查 JSON 或 # 注释')) } }}>格式化</Button>
+      </div>
+      <div className="mt-1 text-xs text-[var(--color-text-muted)]">支持 # 整行/行尾注释；字符串中的 #（URL、邮箱、密码）会保留。登录邮箱必须填写完整地址，例如 user@example.com，不能只填 admin。</div>
       {message ? <div className="mt-1 text-xs text-[var(--color-text-muted)]">{message}</div> : null}
     </section>
   )

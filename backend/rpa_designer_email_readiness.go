@@ -88,24 +88,16 @@ func rpaDesignerEmailReadinessFromSettings(config map[string]any, settings map[s
 			}
 		}
 	}
-	// API 服务的 baseUrl/凭据校验交给运行时（rpaDesignerCloudflareTempEmailValidate），
-	// 因为节点配置可以内联自定义 endpoint，静态检查无法覆盖全部合法形态。
-	// Lemon Mail 是当前登录账号的服务，静态检查统一验证 loginEmail/loginPassword；
-	// 管理员和普通用户不再区分，也不创建独立用户邮箱。
+	// Lemon Mail 配置只来自当前 Email 节点；收码节点由运行期前一个生成会话继承。
 	if provider == "lemon-mail" || provider == "cloud-mail" {
-		lemonService := map[string]any{}
-		if text := strings.TrimSpace(stringFromAny(settings["lemonMailJson"])); text != "" && text != "{}" {
-			lemonService = rpaDesignerEmailAPIConfigFromAny(text)
+		// receive-code 不在这里检查节点配置：它必须使用前一个生成节点的
+		// 私有服务配置与 accountId，具体缺失错误由运行时给出。
+		if mode == "receive-code" {
+			return RpaDesignerEmailReadiness{Mode: mode, Provider: provider, Ready: true, Missing: []string{}, Summary: "收码配置将自动继承前一个生成邮箱节点"}
 		}
-		if nodeText := strings.TrimSpace(stringFromAny(config["lemonMailJson"])); nodeText != "" {
-			for key, value := range rpaDesignerEmailAPIConfigFromAny(nodeText) {
-				if value != nil {
-					lemonService[key] = value
-				}
-			}
-		}
+		lemonService := rpaDesignerEmailAPIConfigFromAny(config["lemonMailJson"])
 		if err := rpaDesignerLemonMailValidate(lemonService); err != nil {
-			missing = append(missing, fmt.Sprintf("Lemon Mail 服务配置不完整：%v（请在 Designer 设置 → Lemon Mail 服务中填写）", err))
+			missing = append(missing, fmt.Sprintf("Lemon Mail 服务配置不完整：%v（请在当前邮箱节点的 Lemon Mail / Cloud Mail 服务来源中填写）", err))
 		}
 	}
 	if mode == "generate" && (provider == "" || provider == "auto" || provider == "outlook-pool" || provider == "hotmail" || provider == "outlook") {

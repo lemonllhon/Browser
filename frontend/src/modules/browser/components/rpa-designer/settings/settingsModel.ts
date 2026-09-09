@@ -47,7 +47,6 @@ export type DesignerSettingsForm = {
   aiTakeoverMaxSteps: number
   emailAccountPoolJson: string
   cloudflareTempEmailJson: string
-  lemonMailJson: string
 }
 
 export type EmailAccountDraft = {
@@ -107,7 +106,6 @@ export const designerSettingsDefaults: DesignerSettingsForm = {
   aiTakeoverMaxSteps: 8,
   emailAccountPoolJson: '[]',
   cloudflareTempEmailJson: '{\n  "preset": "cloudflare-temp-email",\n  "baseUrl": "",\n  "adminAuth": "",\n  "customAuth": "",\n  "domain": "",\n  "createPath": "/admin/new_address",\n  "useRandomSubdomain": false,\n  "mailLimit": 20,\n  "fetchDetails": true,\n  "deleteAfterRead": false\n}',
-  lemonMailJson: lemonMailConfigTemplate,
 }
 
 export function parseJSONWithHashComments(raw: string): Record<string, unknown> {
@@ -319,7 +317,6 @@ export function normalizeDesignerSettingsForm(value: Record<string, unknown> | u
     aiTakeoverMaxSteps: clamp(numberFromUnknown(record.aiTakeoverMaxSteps, designerSettingsDefaults.aiTakeoverMaxSteps), 1, 15),
     emailAccountPoolJson: designerSettingsJSONString(record.emailAccountPoolJson ?? record.emailAccountPool ?? record.emailAccounts, designerSettingsDefaults.emailAccountPoolJson),
     cloudflareTempEmailJson: designerSettingsJSONString(record.cloudflareTempEmailJson ?? record.cloudflareTempEmail ?? record.emailApi, designerSettingsDefaults.cloudflareTempEmailJson),
-    lemonMailJson: designerSettingsJSONString(record.lemonMailJson ?? record.lemonMail, designerSettingsDefaults.lemonMailJson),
   }
 }
 

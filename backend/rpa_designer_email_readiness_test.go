@@ -161,7 +161,7 @@ func TestRpaDesignerEmailReadinessJSONRoundTrip(t *testing.T) {
 }
 
 func TestRpaDesignerEmailReadinessLemonMail(t *testing.T) {
-	settings := map[string]any{"lemonMailJson": "{}"}
+	settings := map[string]any{}
 	readiness := rpaDesignerEmailReadinessFromSettings(map[string]any{"mode": "generate", "provider": "lemon-mail"}, settings)
 	if readiness.Ready {
 		t.Fatal("lemon-mail without service config must not be ready")
@@ -170,8 +170,11 @@ func TestRpaDesignerEmailReadinessLemonMail(t *testing.T) {
 		t.Fatalf("missing = %v", readiness.Missing)
 	}
 
-	configured := map[string]any{"lemonMailJson": `{"baseUrl":"https://mail.lemon.vin","adminEmail":"admin@lemon.vin","adminPassword":"pw","domain":"lemon.vin"}`}
-	ready := rpaDesignerEmailReadinessFromSettings(map[string]any{"mode": "generate", "provider": "lemon-mail"}, configured)
+	configured := map[string]any{}
+	ready := rpaDesignerEmailReadinessFromSettings(map[string]any{
+		"mode": "generate", "provider": "lemon-mail",
+		"lemonMailJson": `{"baseUrl":"https://mail.example.com","loginEmail":"user@example.com","loginPassword":"pw","domain":"example.com"}`,
+	}, configured)
 	if !ready.Ready {
 		t.Fatalf("configured lemon-mail must be ready: %+v", ready)
 	}

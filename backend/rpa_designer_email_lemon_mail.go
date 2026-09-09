@@ -25,11 +25,9 @@ import (
 
 func rpaDesignerMergedLemonMailConfig(runCtx *rpaDesignerRunContext, config map[string]any) map[string]any {
 	out := map[string]any{}
-	for _, value := range []any{rpaDesignerSettingAny(runCtx, "lemonMail"), rpaDesignerSettingAny(runCtx, "lemonMailJson")} {
-		for key, item := range rpaDesignerEmailAPIConfigFromAny(value) {
-			out[key] = item
-		}
-	}
+	// Lemon Mail 配置属于 Email 节点；不从 Designer 全局 settings 读取。
+	// runCtx 参数保留是为了兼容既有调用签名，生成阶段不使用全局配置。
+	_ = runCtx
 	for _, key := range []string{"lemonMailJson", "lemonMail"} {
 		for name, item := range rpaDesignerEmailAPIConfigFromAny(config[key]) {
 			if item == nil {

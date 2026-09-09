@@ -52,11 +52,11 @@ describe('RPA Designer settings model', () => {
   })
 
   it('uses generic login credentials and blank deployment defaults', () => {
-    expect(designerSettingsDefaults.lemonMailJson).toContain('loginEmail')
-    expect(designerSettingsDefaults.lemonMailJson).toContain('loginPassword')
-    expect(designerSettingsDefaults.lemonMailJson).not.toContain('mail.lemon.vin')
-    expect(designerSettingsDefaults.lemonMailJson).not.toContain('adminEmail')
-    expect(designerSettingsDefaults.lemonMailJson).not.toContain('adminPassword')
-    expect(lemonMailConfigTemplate).toContain('# Lemon Mail')
+    expect(lemonMailConfigTemplate).toContain('loginEmail')
+    expect(lemonMailConfigTemplate).toContain('loginPassword')
+    expect(lemonMailConfigTemplate).not.toContain('mail.lemon.vin')
+    expect(lemonMailConfigTemplate).not.toContain('adminEmail')
+    expect(lemonMailConfigTemplate).not.toContain('adminPassword')
+    expect(designerSettingsDefaults).not.toHaveProperty('lemonMailJson')
   })
 })

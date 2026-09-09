@@ -481,6 +481,9 @@ type rpaDesignerRunContext struct {
 	// 该状态只存在于本次运行上下文，不写入运行变量，避免被“清空全部数据列和变量”影响。
 	PreflightResetNodeID     string
 	PreflightResetNodeOutput map[string]interface{}
+	// EmailServiceSessions 保存邮箱服务的运行期私有配置，不进入 workflow variables、
+	// 运行结果或 AI 上下文；收码节点通过前一个生成会话自动继承。
+	EmailServiceSessions map[string]map[string]interface{}
 }
 
 type rpaDesignerTargetSession struct {
@@ -3579,6 +3582,12 @@ func rpaDesignerCloneBranchContext(runCtx *rpaDesignerRunContext) *rpaDesignerRu
 	clone.StopRequested = false
 	clone.HaltedJoinID = ""
 	clone.LastNodeID = ""
+	if runCtx.EmailServiceSessions != nil {
+		clone.EmailServiceSessions = make(map[string]map[string]interface{}, len(runCtx.EmailServiceSessions))
+		for key, service := range runCtx.EmailServiceSessions {
+			clone.EmailServiceSessions[key] = cloneInterfaceMap(service)
+		}
+	}
 	return &clone
 }
 
@@ -4234,13 +4243,6 @@ func normalizeRpaDesignerSettings(settings map[string]interface{}) map[string]in
 	if emailAccountPool == nil {
 		emailAccountPool = "[]"
 	}
-	lemonMail := settings["lemonMailJson"]
-	if lemonMail == nil {
-		lemonMail = settings["lemonMail"]
-	}
-	if lemonMail == nil {
-		lemonMail = "{}"
-	}
 	cloudflareTempEmail := settings["cloudflareTempEmailJson"]
 	if cloudflareTempEmail == nil {
 		cloudflareTempEmail = settings["cloudflareTempEmail"]
@@ -4267,7 +4269,6 @@ func normalizeRpaDesignerSettings(settings map[string]interface{}) map[string]in
 		"aiTakeoverTimeoutMs":     clampInt(intFromAnyWithDefault(settings["aiTakeoverTimeoutMs"], rpaDesignerTakeoverDefaultTimeoutMS), 10000, rpaDesignerTakeoverMaxTimeoutMS),
 		"emailAccountPoolJson":    emailAccountPool,
 		"cloudflareTempEmailJson": cloudflareTempEmail,
-		"lemonMailJson":           lemonMail,
 	}
 }
 
@@ -6047,6 +6048,15 @@ func (a *App) rpaDesignerRunEmailGenerate(ctx context.Context, config map[string
 		if err != nil {
 			return nil, err
 		}
+		if runCtx != nil {
+			if runCtx.EmailServiceSessions == nil {
+				runCtx.EmailServiceSessions = map[string]map[string]interface{}{}
+			}
+			// 只保存本轮收码所需的服务配置和 accountId；仍属于内存私有状态。
+			privateService := cloneInterfaceMap(service)
+			privateService["accountId"] = accountID
+			runCtx.EmailServiceSessions[sessionKey] = privateService
+		}
 		if rpaDesignerEmailAddressGenerated(runCtx, address) {
 			return nil, fmt.Errorf("邮箱服务返回了本次运行已经使用的邮箱地址 %s，请检查邮箱服务是否支持生成新邮箱", address)
 		}
@@ -6150,6 +6160,30 @@ func (a *App) rpaDesignerRunEmailReceiveCode(ctx context.Context, config map[str
 		session["lastMessage"] = rpaDesignerEmailMessageSummary(message)
 		return rpaDesignerEmailCodeSessionOutput(config, runCtx, sessionKey, session, code), nil
 	}
+	// Lemon Mail 配置从当前节点读取，生成节点将其放入本次运行的私有 EmailServiceSessions；
+	// 收码节点优先按 sessionKey 继承，不再依赖 Designer 全局 lemonMailJson。
+	if provider == "lemon-mail" || provider == "cloud-mail" {
+		lemonService := map[string]any{}
+		if runCtx != nil && runCtx.EmailServiceSessions != nil {
+			if inherited := runCtx.EmailServiceSessions[sessionKey]; len(inherited) > 0 {
+				lemonService = cloneInterfaceMap(inherited)
+			}
+		}
+		if len(lemonService) == 0 {
+			return nil, fmt.Errorf("Lemon Mail 收码未找到前一个生成邮箱节点的服务配置，请先运行 Lemon Mail 生成邮箱节点")
+		}
+		receiveConfig := rpaDesignerEmailConfigWithSessionBaseline(config, lemonService, session)
+		rpaDesignerEmailRecordFilterAfter(session, receiveConfig, lemonService)
+		code, message, err := a.rpaDesignerLemonMailWaitForCode(ctx, lemonService, receiveConfig, session)
+		if err != nil {
+			return nil, err
+		}
+		session["code"] = code
+		session["receivedAt"] = time.Now().Format(time.RFC3339Nano)
+		session["lastMessage"] = rpaDesignerEmailMessageSummary(message)
+		return rpaDesignerEmailCodeSessionOutput(config, runCtx, sessionKey, session, code), nil
+	}
+
 	service := rpaDesignerMergedEmailAPIConfig(runCtx, config)
 	if strings.TrimSpace(firstNonEmptyString(service["receiveUrl"], service["receiveApiUrl"], service["apiUrl"], service["url"])) == "" {
 		if account, ok := rpaDesignerEmailAccountForSession(runCtx, session); ok {
@@ -6164,20 +6198,6 @@ func (a *App) rpaDesignerRunEmailReceiveCode(ctx context.Context, config map[str
 		receiveConfig := rpaDesignerEmailConfigWithSessionBaseline(config, service, session)
 		rpaDesignerEmailRecordFilterAfter(session, receiveConfig, service)
 		code, message, err := rpaDesignerCloudflareTempEmailWaitForCode(ctx, service, receiveConfig, session)
-		if err != nil {
-			return nil, err
-		}
-		session["code"] = code
-		session["receivedAt"] = time.Now().Format(time.RFC3339Nano)
-		session["lastMessage"] = rpaDesignerEmailMessageSummary(message)
-		return rpaDesignerEmailCodeSessionOutput(config, runCtx, sessionKey, session, code), nil
-	}
-	// Lemon-mail 收件：会话 provider 或设置里的 lemonMailJson 任一可用即走该分支。
-	lemonService := rpaDesignerMergedLemonMailConfig(runCtx, config)
-	if provider == "lemon-mail" || provider == "cloud-mail" || rpaDesignerLemonMailConfigMeaningful(lemonService) {
-		receiveConfig := rpaDesignerEmailConfigWithSessionBaseline(config, lemonService, session)
-		rpaDesignerEmailRecordFilterAfter(session, receiveConfig, lemonService)
-		code, message, err := a.rpaDesignerLemonMailWaitForCode(ctx, lemonService, receiveConfig, session)
 		if err != nil {
 			return nil, err
 		}
@@ -7861,10 +7881,14 @@ func rpaDesignerCloudflareTempEmailConfigMeaningful(service map[string]any) bool
 		return false
 	}
 	preset := strings.ToLower(strings.TrimSpace(firstNonEmptyString(service["preset"], service["provider"], service["service"], service["type"])))
+	if preset == "lemon-mail" || preset == "cloud-mail" {
+		return false
+	}
 	if preset == "cloudflare-temp-email" || preset == "cloudflare-temp" || preset == "cloudflare" {
 		return true
 	}
-	return strings.TrimSpace(firstNonEmptyString(service["baseUrl"], service["cloudflareTempEmailBaseUrl"])) != ""
+	// 兼容旧配置：只有出现 Cloudflare 专属配置键时，baseUrl 才按 Cloudflare 处理。
+	return strings.TrimSpace(firstNonEmptyString(service["cloudflareTempEmailBaseUrl"], service["adminAuth"], service["cloudflareTempEmailAdminAuth"], service["createPath"])) != ""
 }
 
 func rpaDesignerCloudflareTempEmailCreate(ctx context.Context, service map[string]any) (string, string, error) {
