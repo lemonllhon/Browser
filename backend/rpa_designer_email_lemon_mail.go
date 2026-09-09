@@ -7,25 +7,25 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
 
-// Lemon-mail（Xi-Mail，cloud-mail 二次开发版）邮箱服务来源。
+// Lemon Mail / Cloud Mail 服务来源。
 //
-// 单凭据链路（admin 邮箱 + 密码）：
-//  1. 登录   POST {baseUrl}/api/login            {email, password} → data.token
-//  2. 生成   POST {baseUrl}/api/user/add         {email, type: roleId, password}（每个地址一个独立用户）
-//  3. 收件   GET  {baseUrl}/api/allEmail/list    ?accountEmail=<完整地址>&size=N（admin 权限全库查，code 字段为服务端解析的验证码）
+// 管理员和普通用户共用同一条逻辑，只操作当前登录账号的 mailbox：
+//   1. 登录     POST /api/login
+//   2. 读取域名 GET  /api/setting/query
+//   3. 建邮箱   POST /api/account/add（不创建独立 user）
+//   4. 收件     GET  /api/email/list?accountId=...&type=0
 //
-// 配置来源：Designer 设置 lemonMailJson（节点 config 同名键可覆盖）。
+// 配置使用 loginEmail/loginPassword。旧 adminEmail/adminPassword 仅兼容读取，
+// 不写入默认模板、运行输出或错误详情。
 
 func rpaDesignerMergedLemonMailConfig(runCtx *rpaDesignerRunContext, config map[string]any) map[string]any {
 	out := map[string]any{}
-	for _, value := range []any{
-		rpaDesignerSettingAny(runCtx, "lemonMail"),
-		rpaDesignerSettingAny(runCtx, "lemonMailJson"),
-	} {
+	for _, value := range []any{rpaDesignerSettingAny(runCtx, "lemonMail"), rpaDesignerSettingAny(runCtx, "lemonMailJson")} {
 		for key, item := range rpaDesignerEmailAPIConfigFromAny(value) {
 			out[key] = item
 		}
@@ -41,7 +41,7 @@ func rpaDesignerMergedLemonMailConfig(runCtx *rpaDesignerRunContext, config map[
 			out[name] = item
 		}
 	}
-	for _, key := range []string{"baseUrl", "adminEmail", "adminPassword", "domain", "emailPassword", "roleId", "mailLimit", "timeoutMs", "pollIntervalMs"} {
+	for _, key := range []string{"baseUrl", "loginEmail", "loginPassword", "adminEmail", "adminPassword", "domains", "domain", "domainStrategy", "localPartMode", "localPartPrefix", "randomLength", "mailLimit", "timeoutMs", "pollIntervalMs", "accountId"} {
 		if item, exists := config[key]; exists && item != nil {
 			if text, ok := item.(string); ok && strings.TrimSpace(text) == "" {
 				continue
@@ -52,23 +52,52 @@ func rpaDesignerMergedLemonMailConfig(runCtx *rpaDesignerRunContext, config map[
 	return out
 }
 
-func rpaDesignerLemonMailConfigMeaningful(service map[string]any) bool {
-	if service == nil {
-		return false
+func rpaDesignerLemonMailLoginEmail(service map[string]any) string {
+	return strings.TrimSpace(firstNonEmptyString(service["loginEmail"], service["adminEmail"], service["lemonMailAdminEmail"]))
+}
+
+func rpaDesignerLemonMailLoginPassword(service map[string]any) string {
+	return firstNonEmptyString(service["loginPassword"], service["adminPassword"], service["lemonMailAdminPassword"])
+}
+
+func rpaDesignerLemonMailString(value any) string {
+	if value == nil {
+		return ""
 	}
-	return strings.TrimSpace(firstNonEmptyString(service["baseUrl"], service["lemonMailBaseUrl"])) != "" &&
-		strings.TrimSpace(firstNonEmptyString(service["adminEmail"], service["lemonMailAdminEmail"])) != ""
+	switch typed := value.(type) {
+	case string:
+		return strings.TrimSpace(typed)
+	case int:
+		return strconv.Itoa(typed)
+	case int32:
+		return strconv.FormatInt(int64(typed), 10)
+	case int64:
+		return strconv.FormatInt(typed, 10)
+	case float64:
+		if typed == float64(int64(typed)) {
+			return strconv.FormatInt(int64(typed), 10)
+		}
+		return strconv.FormatFloat(typed, 'f', -1, 64)
+	case json.Number:
+		return typed.String()
+	default:
+		return strings.TrimSpace(fmt.Sprint(value))
+	}
+}
+
+func rpaDesignerLemonMailConfigMeaningful(service map[string]any) bool {
+	return service != nil && strings.TrimSpace(firstNonEmptyString(service["baseUrl"], service["lemonMailBaseUrl"])) != "" && rpaDesignerLemonMailLoginEmail(service) != ""
 }
 
 func rpaDesignerLemonMailValidate(service map[string]any) error {
 	if strings.TrimSpace(firstNonEmptyString(service["baseUrl"], service["lemonMailBaseUrl"])) == "" {
 		return fmt.Errorf("Lemon Mail 服务地址 baseUrl 为空或格式无效")
 	}
-	if strings.TrimSpace(firstNonEmptyString(service["adminEmail"], service["lemonMailAdminEmail"])) == "" {
-		return fmt.Errorf("Lemon Mail 缺少管理员登录邮箱 adminEmail")
+	if rpaDesignerLemonMailLoginEmail(service) == "" {
+		return fmt.Errorf("Lemon Mail 缺少登录邮箱 loginEmail")
 	}
-	if strings.TrimSpace(firstNonEmptyString(service["adminPassword"], service["lemonMailAdminPassword"])) == "" {
-		return fmt.Errorf("Lemon Mail 缺少管理员登录密码 adminPassword")
+	if rpaDesignerLemonMailLoginPassword(service) == "" {
+		return fmt.Errorf("Lemon Mail 缺少登录密码 loginPassword")
 	}
 	return nil
 }
@@ -128,8 +157,8 @@ func rpaDesignerLemonMailRequest(ctx context.Context, service map[string]any, me
 // rpaDesignerLemonMailLogin 登录换取 JWT token。
 func rpaDesignerLemonMailLogin(ctx context.Context, service map[string]any) (string, error) {
 	decoded, err := rpaDesignerLemonMailRequest(ctx, service, http.MethodPost, "/api/login", map[string]any{
-		"email":    strings.TrimSpace(firstNonEmptyString(service["adminEmail"], service["lemonMailAdminEmail"])),
-		"password": firstNonEmptyString(service["adminPassword"], service["lemonMailAdminPassword"]),
+		"email":    rpaDesignerLemonMailLoginEmail(service),
+		"password": rpaDesignerLemonMailLoginPassword(service),
 	}, nil, "")
 	if err != nil {
 		return "", err
@@ -141,86 +170,298 @@ func rpaDesignerLemonMailLogin(ctx context.Context, service map[string]any) (str
 	return token, nil
 }
 
-// rpaDesignerLemonMailDomain 解析生成域名：配置 domain 优先，其次 adminEmail 的域名。
-func rpaDesignerLemonMailDomain(service map[string]any) string {
-	domain := strings.TrimSpace(firstNonEmptyString(service["domain"], service["lemonMailDomain"]))
-	if domain != "" {
-		return strings.TrimPrefix(strings.TrimPrefix(domain, "@"), ".")
+// rpaDesignerLemonMailDomains 返回配置中选中的多个域名，兼容旧的单值 domain。
+func rpaDesignerLemonMailDomains(service map[string]any) []string {
+	result := []string{}
+	appendDomain := func(value any) {
+		text := strings.TrimSpace(stringFromAny(value))
+		if text == "" {
+			return
+		}
+		text = strings.TrimPrefix(strings.TrimPrefix(text, "@"), ".")
+		for _, existing := range result {
+			if strings.EqualFold(existing, text) {
+				return
+			}
+		}
+		result = append(result, text)
 	}
-	adminEmail := strings.TrimSpace(firstNonEmptyString(service["adminEmail"], service["lemonMailAdminEmail"]))
-	if index := strings.LastIndex(adminEmail, "@"); index >= 0 && index < len(adminEmail)-1 {
-		return adminEmail[index+1:]
+	if values, ok := service["domains"].([]any); ok {
+		for _, value := range values {
+			appendDomain(value)
+		}
+	}
+	if values, ok := service["domains"].([]string); ok {
+		for _, value := range values {
+			appendDomain(value)
+		}
+	}
+	if text := strings.TrimSpace(stringFromAny(service["domains"])); text != "" {
+		for _, value := range strings.Split(text, ",") {
+			appendDomain(value)
+		}
+	}
+	appendDomain(service["domain"])
+	return result
+}
+
+func rpaDesignerLemonMailDomain(service map[string]any) string {
+	domains := rpaDesignerLemonMailDomains(service)
+	if len(domains) > 0 {
+		return domains[0]
+	}
+	loginEmail := rpaDesignerLemonMailLoginEmail(service)
+	if index := strings.LastIndex(loginEmail, "@"); index >= 0 {
+		return loginEmail[index+1:]
 	}
 	return ""
 }
 
-// rpaDesignerLemonMailCreate 生成一个新邮箱地址并在服务端注册（POST /api/user/add）。
-func (a *App) rpaDesignerLemonMailCreate(ctx context.Context, service map[string]any, config map[string]any) (string, error) {
-	if err := rpaDesignerLemonMailValidate(service); err != nil {
-		return "", err
+func rpaDesignerLemonMailSelectDomain(service, config map[string]any) string {
+	domains := rpaDesignerLemonMailDomains(config)
+	if len(domains) == 0 {
+		domains = rpaDesignerLemonMailDomains(service)
 	}
-	domain := rpaDesignerLemonMailDomain(service)
-	if domain == "" {
-		return "", fmt.Errorf("Lemon Mail 缺少生成域名 domain（或在 adminEmail 中可推导）")
+	if len(domains) == 0 {
+		return ""
 	}
-	localPrefix := strings.TrimSpace(firstNonEmptyString(config["localPartPrefix"], service["localPartPrefix"], "trace"))
-	address := rpaDesignerRandomEmailAddress(localPrefix, domain)
-	emailPassword := firstNonEmptyString(config["emailPassword"], service["emailPassword"], service["adminPassword"])
-	roleId := rpaDesignerConfigInt(service, "roleId", rpaDesignerConfigInt(config, "roleId", 1))
-	token, err := rpaDesignerLemonMailLogin(ctx, service)
-	if err != nil {
-		return "", err
+	strategy := strings.ToLower(strings.TrimSpace(firstNonEmptyString(config["domainStrategy"], service["domainStrategy"], "random")))
+	if strategy == "round-robin" {
+		index := rpaDesignerConfigInt(config, "domainIndex", rpaDesignerConfigInt(service, "domainIndex", 0))
+		return domains[index%len(domains)]
 	}
-	if _, err := rpaDesignerLemonMailRequest(ctx, service, http.MethodPost, "/api/user/add", map[string]any{
-		"email":    address,
-		"type":     roleId,
-		"password": emailPassword,
-	}, nil, token); err != nil {
-		// 地址已存在时换一个再试一次（随机碰撞）。
-		if strings.Contains(err.Error(), "已被注册") || strings.Contains(err.Error(), "isRegAccount") {
-			address = rpaDesignerRandomEmailAddress(localPrefix, domain)
-			if _, err := rpaDesignerLemonMailRequest(ctx, service, http.MethodPost, "/api/user/add", map[string]any{
-				"email": address, "type": roleId, "password": emailPassword,
-			}, nil, token); err != nil {
-				return "", err
-			}
-			return address, nil
-		}
-		return "", err
-	}
-	return address, nil
+	return domains[secureRandomIndex(len(domains))]
 }
 
-// rpaDesignerLemonMailListMessages 拉取目标地址的最新邮件，映射为通用消息形态。
-func rpaDesignerLemonMailListMessages(ctx context.Context, service map[string]any, token, targetEmail string, config map[string]any) ([]interface{}, error) {
-	query := url.Values{}
-	query.Set("accountEmail", targetEmail)
-	query.Set("size", fmt.Sprintf("%d", rpaDesignerConfigInt(config, "mailLimit", rpaDesignerConfigInt(service, "mailLimit", 20))))
-	decoded, err := rpaDesignerLemonMailRequest(ctx, service, http.MethodGet, "/api/allEmail/list", nil, query, token)
+func rpaDesignerLemonMailLocalPart(service, config map[string]any) string {
+	mode := strings.ToLower(strings.TrimSpace(firstNonEmptyString(config["localPartMode"], service["localPartMode"], "prefix-random")))
+	prefix := strings.Trim(strings.ToLower(firstNonEmptyString(config["localPartPrefix"], service["localPartPrefix"], "trace")), ".-_ ")
+	if prefix == "" {
+		prefix = "trace"
+	}
+	length := rpaDesignerConfigInt(config, "randomLength", rpaDesignerConfigInt(service, "randomLength", 8))
+	if length < 1 {
+		length = 1
+	}
+	if length > 32 {
+		length = 32
+	}
+	randomPart := rpaDesignerRandomAlphaNumeric(length)
+	switch mode {
+	case "fixed":
+		return prefix
+	case "random":
+		return randomPart
+	default:
+		return prefix + "-" + randomPart
+	}
+}
+
+// rpaDesignerLemonMailFetchDomains 登录后读取服务端 domainList，返回去重后的域名。
+func rpaDesignerLemonMailFetchDomains(ctx context.Context, service map[string]any) ([]string, error) {
+	if err := rpaDesignerLemonMailValidate(service); err != nil {
+		return nil, err
+	}
+	token, err := rpaDesignerLemonMailLogin(ctx, service)
 	if err != nil {
 		return nil, err
 	}
+	decoded, err := rpaDesignerLemonMailRequest(ctx, service, http.MethodGet, "/api/setting/query", nil, nil, token)
+	if err != nil {
+		return nil, err
+	}
+	result := []string{}
+	appendDomain := func(value any) {
+		text := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(stringFromAny(value)), "@"), ".")
+		if text == "" {
+			return
+		}
+		for _, existing := range result {
+			if strings.EqualFold(existing, text) {
+				return
+			}
+		}
+		result = append(result, text)
+	}
+	if values, ok := decoded["domainList"].([]any); ok {
+		for _, value := range values {
+			appendDomain(value)
+		}
+	}
+	if text := strings.TrimSpace(stringFromAny(decoded["domainList"])); text != "" {
+		for _, value := range strings.Split(text, ",") {
+			appendDomain(value)
+		}
+	}
+	if len(result) == 0 {
+		return nil, fmt.Errorf("Lemon Mail 登录成功但未返回可用域名")
+	}
+	return result, nil
+}
+
+// parseRpaDesignerJSONWithHashComments 支持字符串外的 # 整行/行尾注释。
+// 字符串内的 #（URL fragment、密码、邮箱地址等）保持不变。
+func parseRpaDesignerJSONWithHashComments(raw string) (map[string]any, error) {
+	var builder strings.Builder
+	inString, escaped, comment := false, false, false
+	for _, char := range raw {
+		if comment {
+			if char == '\n' {
+				comment = false
+				builder.WriteRune(char)
+			}
+			continue
+		}
+		if inString {
+			builder.WriteRune(char)
+			if escaped {
+				escaped = false
+				continue
+			}
+			if char == '\\' {
+				escaped = true
+				continue
+			}
+			if char == '"' {
+				inString = false
+			}
+			continue
+		}
+		if char == '"' {
+			inString = true
+			builder.WriteRune(char)
+			continue
+		}
+		if char == '#' {
+			comment = true
+			continue
+		}
+		builder.WriteRune(char)
+	}
+	decoded := map[string]any{}
+	if err := json.Unmarshal([]byte(builder.String()), &decoded); err != nil {
+		return nil, err
+	}
+	return decoded, nil
+}
+
+// rpaDesignerLemonMailCreateMailbox 在当前登录用户下创建 mailbox，不创建独立 user。
+func (a *App) rpaDesignerLemonMailCreateMailbox(ctx context.Context, service, config map[string]any) (string, string, error) {
+	if err := rpaDesignerLemonMailValidate(service); err != nil {
+		return "", "", err
+	}
+	domain := rpaDesignerLemonMailSelectDomain(service, config)
+	if domain == "" {
+		return "", "", fmt.Errorf("Lemon Mail 缺少可用域名，请先登录读取并选择域名")
+	}
+	address := rpaDesignerLemonMailLocalPart(service, config) + "@" + domain
+	token, err := rpaDesignerLemonMailLogin(ctx, service)
+	if err != nil {
+		return "", "", err
+	}
+	decoded, err := rpaDesignerLemonMailRequest(ctx, service, http.MethodPost, "/api/account/add", map[string]any{"email": address}, nil, token)
+	if err != nil {
+		return "", "", err
+	}
+	accountID := rpaDesignerLemonMailString(decoded["accountId"])
+	if accountID == "" {
+		accountID = rpaDesignerLemonMailString(decoded["id"])
+	}
+	if account := anyMapFromAny(decoded["account"]); len(account) > 0 {
+		if value := rpaDesignerLemonMailString(account["accountId"]); value != "" {
+			accountID = value
+		}
+		if value := rpaDesignerLemonMailString(account["id"]); value != "" && accountID == "" {
+			accountID = value
+		}
+	}
+	if accountID == "" {
+		// Lemon Mail 某些版本仅返回成功信封；通过当前用户的 /account/list 按邮箱回查。
+		accounts, listErr := rpaDesignerLemonMailRequest(ctx, service, http.MethodGet, "/api/account/list", nil, url.Values{"size": {"100"}}, token)
+		if listErr == nil {
+			for _, row := range rpaDesignerLemonMailAccountList(accounts) {
+				if strings.EqualFold(rpaDesignerLemonMailString(row["email"]), address) {
+					accountID = rpaDesignerLemonMailString(row["accountId"])
+					if accountID == "" {
+						accountID = rpaDesignerLemonMailString(row["id"])
+					}
+					break
+				}
+			}
+		}
+	}
+	if accountID == "" {
+		return "", "", fmt.Errorf("Lemon Mail 创建邮箱成功但未返回当前用户 accountId")
+	}
+	return address, accountID, nil
+}
+
+func rpaDesignerLemonMailAccountList(decoded map[string]any) []map[string]any {
+	for _, key := range []string{"data", "list", "accounts"} {
+		if values, ok := decoded[key].([]any); ok {
+			result := make([]map[string]any, 0, len(values))
+			for _, value := range values {
+				if item := anyMapFromAny(value); len(item) > 0 {
+					result = append(result, item)
+				}
+			}
+			return result
+		}
+	}
+	return nil
+}
+
+// rpaDesignerLemonMailCreate 保留单值调用兼容，内部仍使用统一当前用户逻辑。
+func (a *App) rpaDesignerLemonMailCreate(ctx context.Context, service, config map[string]any) (string, error) {
+	address, _, err := a.rpaDesignerLemonMailCreateMailbox(ctx, service, config)
+	return address, err
+}
+
+// rpaDesignerLemonMailListMessages 查询当前登录用户自己的 mailbox。
+// accountId 由 account/add 的返回值保存在本轮 email session 中。
+func rpaDesignerLemonMailListMessages(ctx context.Context, service map[string]any, token, targetEmail string, config map[string]any) ([]interface{}, error) {
+	accountID := rpaDesignerLemonMailString(config["accountId"])
+	if accountID == "" {
+		accountID = rpaDesignerLemonMailString(service["accountId"])
+	}
+	if accountID == "" {
+		return nil, fmt.Errorf("Lemon Mail 收件缺少当前用户邮箱 accountId")
+	}
+	query := url.Values{}
+	query.Set("accountId", accountID)
+	query.Set("size", fmt.Sprintf("%d", rpaDesignerConfigInt(config, "mailLimit", rpaDesignerConfigInt(service, "mailLimit", 20))))
+	query.Set("type", "0")
+	decoded, err := rpaDesignerLemonMailRequest(ctx, service, http.MethodGet, "/api/email/list", nil, query, token)
+	if err != nil {
+		return nil, err
+	}
+	return rpaDesignerLemonMailMessagesFromResponse(decoded), nil
+}
+
+func rpaDesignerLemonMailMessagesFromResponse(decoded map[string]any) []interface{} {
 	rawList, _ := decoded["list"].([]interface{})
 	messages := make([]interface{}, 0, len(rawList))
 	for _, item := range rawList {
 		mapped := anyMapFromAny(item)
-		// 归一为通用提取器认识的字段形态（sender/subject/text/code/time）。
-		normalized := map[string]any{
+		messages = append(messages, map[string]any{
 			"sender":  firstNonEmptyString(mapped["sendEmail"], mapped["name"]),
 			"subject": mapped["subject"],
 			"text":    firstNonEmptyString(mapped["text"], mapped["content"]),
 			"code":    mapped["code"],
 			"time":    mapped["createTime"],
-		}
-		messages = append(messages, normalized)
+		})
 	}
-	return messages, nil
+	return messages
 }
 
-// rpaDesignerLemonMailWaitForCode 轮询 allEmail/list 直到提取到验证码或超时。
+// rpaDesignerLemonMailWaitForCode 轮询 /api/email/list 直到提取验证码或超时。
 func (a *App) rpaDesignerLemonMailWaitForCode(ctx context.Context, service map[string]any, config map[string]any, session map[string]interface{}) (string, any, error) {
 	if err := rpaDesignerLemonMailValidate(service); err != nil {
 		return "", nil, err
+	}
+	if accountID := strings.TrimSpace(firstNonEmptyString(config["accountId"], session["accountId"], service["accountId"])); accountID != "" {
+		config = cloneAnyMap(config)
+		config["accountId"] = accountID
 	}
 	targetEmail := rpaDesignerNormalizeEmailAddress(firstNonEmptyString(config["targetEmail"], session["address"], session["email"]))
 	if targetEmail == "" {

@@ -8,6 +8,28 @@ import {
 } from '../model/options'
 
 export const defaultRunProfileOptionValue = '__trace-rpa-default-profile__'
+
+// 可复制的 Lemon Mail / Cloud Mail 配置模板。# 只作为字符串外部注释，
+// 解析时会被移除；模板不包含任何具体部署地址、账号或密码。
+export const lemonMailConfigTemplate = `{
+  # Lemon Mail / Cloud Mail 服务地址
+  "baseUrl": "",
+  # 当前登录账号邮箱：管理员和普通用户都填写自己的账号
+  "loginEmail": "",
+  # 当前登录账号密码
+  "loginPassword": "",
+  # 登录后可从服务端读取并多选，也可以手动填写
+  "domains": [],
+  # random 或 round-robin
+  "domainStrategy": "random",
+  # fixed、random 或 prefix-random
+  "localPartMode": "prefix-random",
+  "localPartPrefix": "trace",
+  "randomLength": 8,
+  "mailLimit": 20,
+  "timeoutMs": 120000,
+  "pollIntervalMs": 5000
+}`
 export const cloudflareTempEmailPresetJson = '{\n  "preset": "cloudflare-temp-email",\n  "baseUrl": "https://your-worker.example.com",\n  "adminAuth": "",\n  "customAuth": "",\n  "domain": "edu.example.com",\n  "createPath": "/admin/new_address",\n  "useRandomSubdomain": false,\n  "mailLimit": 20,\n  "fetchDetails": true,\n  "deleteAfterRead": false\n}'
 
 export type DesignerSettingsForm = {
@@ -85,7 +107,54 @@ export const designerSettingsDefaults: DesignerSettingsForm = {
   aiTakeoverMaxSteps: 8,
   emailAccountPoolJson: '[]',
   cloudflareTempEmailJson: '{\n  "preset": "cloudflare-temp-email",\n  "baseUrl": "",\n  "adminAuth": "",\n  "customAuth": "",\n  "domain": "",\n  "createPath": "/admin/new_address",\n  "useRandomSubdomain": false,\n  "mailLimit": 20,\n  "fetchDetails": true,\n  "deleteAfterRead": false\n}',
-  lemonMailJson: '{\n  "baseUrl": "https://mail.lemon.vin",\n  "adminEmail": "",\n  "adminPassword": "",\n  "domain": "lemon.vin",\n  "emailPassword": "",\n  "roleId": 1,\n  "mailLimit": 20,\n  "timeoutMs": 120000,\n  "pollIntervalMs": 5000\n}',
+  lemonMailJson: lemonMailConfigTemplate,
+}
+
+export function parseJSONWithHashComments(raw: string): Record<string, unknown> {
+  let result = ''
+  let inString = false
+  let escaped = false
+  let inComment = false
+  for (const char of raw) {
+    if (inComment) {
+      if (char === '\n' || char === '\r') {
+        inComment = false
+        result += char
+      }
+      continue
+    }
+    if (inString) {
+      result += char
+      if (escaped) {
+        escaped = false
+      } else if (char === '\\') {
+        escaped = true
+      } else if (char === '"') {
+        inString = false
+      }
+      continue
+    }
+    if (char === '"') {
+      inString = true
+      result += char
+    } else if (char === '#') {
+      inComment = true
+    } else {
+      result += char
+    }
+  }
+  const parsed: unknown = JSON.parse(result)
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('配置必须是 JSON 对象')
+  return parsed as Record<string, unknown>
+}
+
+export function parseLemonMailConfig(value: string): Record<string, unknown> {
+  return parseJSONWithHashComments(value)
+}
+
+export function formatLemonMailConfig(value: string): string {
+  const parsed = parseLemonMailConfig(value)
+  return JSON.stringify(parsed, null, 2)
 }
 
 export function isEmailAccountUnavailable(account: EmailAccountDraft): boolean {

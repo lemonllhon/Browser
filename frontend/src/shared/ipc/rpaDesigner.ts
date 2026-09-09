@@ -335,6 +335,7 @@ export type ProtoRpaDesignerEmailServiceTestResult = {
   method: string
   message: string
   checkedAt: string
+  domains?: string[]
 }
 
 export type ProtoRpaDesignerPackage = {
@@ -631,6 +632,7 @@ export async function testRpaDesignerEmailService(service: Record<string, unknow
     method: typeof parsed.method === 'string' ? parsed.method : '',
     message: typeof parsed.message === 'string' ? parsed.message : '',
     checkedAt: typeof parsed.checkedAt === 'string' ? parsed.checkedAt : '',
+    domains: Array.isArray(parsed.domains) ? parsed.domains.filter((item): item is string => typeof item === 'string') : [],
   }
 }
 

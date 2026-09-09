@@ -374,12 +374,13 @@ type RpaDesignerEmailAccountTestResult struct {
 }
 
 type RpaDesignerEmailServiceTestResult struct {
-	OK        bool   `json:"ok"`
-	Email     string `json:"email,omitempty"`
-	SessionID string `json:"sessionId,omitempty"`
-	Method    string `json:"method"`
-	Message   string `json:"message"`
-	CheckedAt string `json:"checkedAt"`
+	OK        bool     `json:"ok"`
+	Email     string   `json:"email,omitempty"`
+	SessionID string   `json:"sessionId,omitempty"`
+	Method    string   `json:"method"`
+	Message   string   `json:"message"`
+	CheckedAt string   `json:"checkedAt"`
+	Domains   []string `json:"domains,omitempty"`
 }
 
 type RpaDesignerPackageItem struct {
@@ -2832,6 +2833,13 @@ func (a *App) RpaDesignerEmailServiceTest(ctx context.Context, input RpaDesigner
 		service = map[string]interface{}{}
 	}
 	checkedAt := time.Now().Format(time.RFC3339Nano)
+	if rpaDesignerLemonMailConfigMeaningful(service) {
+		domains, err := rpaDesignerLemonMailFetchDomains(ctx, service)
+		if err != nil {
+			return &RpaDesignerEmailServiceTestResult{OK: false, Method: "lemon-mail-login", Message: err.Error(), CheckedAt: checkedAt}, nil
+		}
+		return &RpaDesignerEmailServiceTestResult{OK: true, Method: "lemon-mail-login", Message: "Lemon Mail 登录成功，域名读取成功", Domains: domains, CheckedAt: checkedAt}, nil
+	}
 	email := ""
 	sessionID := ""
 	if rpaDesignerCloudflareTempEmailConfigMeaningful(service) {
@@ -6035,7 +6043,7 @@ func (a *App) rpaDesignerRunEmailGenerate(ctx context.Context, config map[string
 		return rpaDesignerEmailSessionOutput(config, runCtx, sessionKey, session, "", true), nil
 	case "lemon-mail", "cloud-mail":
 		service := rpaDesignerMergedLemonMailConfig(runCtx, config)
-		address, err := a.rpaDesignerLemonMailCreate(ctx, service, config)
+		address, accountID, err := a.rpaDesignerLemonMailCreateMailbox(ctx, service, config)
 		if err != nil {
 			return nil, err
 		}
@@ -6047,6 +6055,7 @@ func (a *App) rpaDesignerRunEmailGenerate(ctx context.Context, config map[string
 			"sessionKey":         sessionKey,
 			"address":            address,
 			"email":              address,
+			"accountId":          accountID,
 			"createdAt":          now,
 			"generatedAt":        now,
 			"lifecycleStatus":    "active",
@@ -7694,6 +7703,9 @@ func rpaDesignerEmailAPIConfigFromAny(value any) map[string]any {
 	if text := strings.TrimSpace(stringFromAny(value)); text != "" {
 		var parsed any
 		if err := json.Unmarshal([]byte(text), &parsed); err == nil {
+			return rpaDesignerEmailAPIConfigFromAny(parsed)
+		}
+		if parsed, err := parseRpaDesignerJSONWithHashComments(text); err == nil {
 			return rpaDesignerEmailAPIConfigFromAny(parsed)
 		}
 	}

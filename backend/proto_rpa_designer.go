@@ -433,8 +433,13 @@ func (a *App) handleProtoRpaDesignerEmailServiceTest(ctx context.Context, reques
 	}
 	service := map[string]interface{}{}
 	if input.ServiceJSON != "" {
+		// 用户配置支持 # 注释（JSONC）；标准 JSON 优先，注释 JSON 兜底。
 		if err := json.Unmarshal([]byte(input.ServiceJSON), &service); err != nil {
-			return nil, protoRpaDesignerInvalidPayload("邮箱服务 JSON 解析失败", err)
+			if parsed, parseErr := parseRpaDesignerJSONWithHashComments(input.ServiceJSON); parseErr == nil {
+				service = parsed
+			} else {
+				return nil, protoRpaDesignerInvalidPayload("邮箱服务 JSON 解析失败", err)
+			}
 		}
 	}
 	result, err := a.RpaDesignerEmailServiceTest(ctx, RpaDesignerEmailServiceTestInput{Service: service})

@@ -90,15 +90,18 @@ func rpaDesignerEmailReadinessFromSettings(config map[string]any, settings map[s
 	}
 	// API 服务的 baseUrl/凭据校验交给运行时（rpaDesignerCloudflareTempEmailValidate），
 	// 因为节点配置可以内联自定义 endpoint，静态检查无法覆盖全部合法形态。
-	// Lemon-mail 是显式配置型服务（admin 邮箱+密码），静态可校验必填项。
+	// Lemon Mail 是当前登录账号的服务，静态检查统一验证 loginEmail/loginPassword；
+	// 管理员和普通用户不再区分，也不创建独立用户邮箱。
 	if provider == "lemon-mail" || provider == "cloud-mail" {
 		lemonService := map[string]any{}
 		if text := strings.TrimSpace(stringFromAny(settings["lemonMailJson"])); text != "" && text != "{}" {
-			_ = json.Unmarshal([]byte(text), &lemonService)
+			lemonService = rpaDesignerEmailAPIConfigFromAny(text)
 		}
-		for key, value := range rpaDesignerEmailAPIConfigFromAny(config["lemonMailJson"]) {
-			if value != nil {
-				lemonService[key] = value
+		if nodeText := strings.TrimSpace(stringFromAny(config["lemonMailJson"])); nodeText != "" {
+			for key, value := range rpaDesignerEmailAPIConfigFromAny(nodeText) {
+				if value != nil {
+					lemonService[key] = value
+				}
 			}
 		}
 		if err := rpaDesignerLemonMailValidate(lemonService); err != nil {
