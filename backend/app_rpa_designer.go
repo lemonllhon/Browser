@@ -6033,7 +6033,7 @@ func (a *App) rpaDesignerRunEmailGenerate(ctx context.Context, config map[string
 		}
 		rpaDesignerUpdateEmailAddressLifecycle(runCtx, session, "active")
 		return rpaDesignerEmailSessionOutput(config, runCtx, sessionKey, session, "", true), nil
-	case "lemon-mail", "cloud-mail", "xi-mail":
+	case "lemon-mail", "cloud-mail":
 		service := rpaDesignerMergedLemonMailConfig(runCtx, config)
 		address, err := a.rpaDesignerLemonMailCreate(ctx, service, config)
 		if err != nil {
@@ -6165,7 +6165,7 @@ func (a *App) rpaDesignerRunEmailReceiveCode(ctx context.Context, config map[str
 	}
 	// Lemon-mail 收件：会话 provider 或设置里的 lemonMailJson 任一可用即走该分支。
 	lemonService := rpaDesignerMergedLemonMailConfig(runCtx, config)
-	if provider == "lemon-mail" || provider == "cloud-mail" || provider == "xi-mail" || rpaDesignerLemonMailConfigMeaningful(lemonService) {
+	if provider == "lemon-mail" || provider == "cloud-mail" || rpaDesignerLemonMailConfigMeaningful(lemonService) {
 		receiveConfig := rpaDesignerEmailConfigWithSessionBaseline(config, lemonService, session)
 		rpaDesignerEmailRecordFilterAfter(session, receiveConfig, lemonService)
 		code, message, err := a.rpaDesignerLemonMailWaitForCode(ctx, lemonService, receiveConfig, session)
@@ -7584,7 +7584,7 @@ func rpaDesignerEmailCheckMethodIsOutlook(method string) bool {
 
 func rpaDesignerEmailProviderUsesHTTPAPI(provider string) bool {
 	switch strings.ToLower(strings.TrimSpace(provider)) {
-	case "api", "custom-api", "email-api", "cloudflare-temp", "cloudflare", "cloudflare-temp-email", "lemon-mail", "cloud-mail", "xi-mail":
+	case "api", "custom-api", "email-api", "cloudflare-temp", "cloudflare", "cloudflare-temp-email", "lemon-mail", "cloud-mail":
 		return true
 	default:
 		return false
