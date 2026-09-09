@@ -29,7 +29,6 @@ import {
   cloudflareTempEmailPresetJson,
   defaultRunProfileOptionValue,
   designerSettingsDefaults,
-  formatLemonMailConfig,
   isValidJSONText,
   lemonMailConfigTemplate,
   mergeEmailAccountPoolRuntimeUsage,
@@ -450,18 +449,6 @@ export function EmailNodeLemonMailSettings({ config, onUpdateConfig }: {
     updateConfigFields({ domains: next, defaultDomain: selectedDomains.includes(String(parsed.defaultDomain || '')) ? parsed.defaultDomain : next[0] })
   }
 
-  async function pasteConfig() {
-    try {
-      const text = await navigator.clipboard.readText()
-      if (!text.trim()) return
-      parseLemonMailConfig(text)
-      onUpdateConfig('lemonMailJson', text.trim())
-      toast.success('配置已粘贴')
-    } catch (error) {
-      toast.error(errorToMessage(error, '粘贴失败：请检查 JSON 或 # 注释'))
-    }
-  }
-
   return (
     <section className="rounded-lg border border-[var(--color-border-muted)] p-3">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -518,13 +505,7 @@ export function EmailNodeLemonMailSettings({ config, onUpdateConfig }: {
           </FormItem>
         </div>
       </div>
-      <Textarea rows={12} value={value} onChange={event => onUpdateConfig('lemonMailJson', event.target.value)} spellCheck={false} />
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <Button type="button" size="sm" variant="secondary" onClick={() => { void navigator.clipboard.writeText(value).then(() => toast.success('配置已复制')).catch(() => toast.error('复制失败，请手动复制文本框内容')) }}>复制 JSON</Button>
-        <Button type="button" size="sm" variant="secondary" onClick={() => void pasteConfig()}>粘贴 JSON</Button>
-        <Button type="button" size="sm" variant="ghost" onClick={() => { try { onUpdateConfig('lemonMailJson', formatLemonMailConfig(value)); toast.success('配置已格式化') } catch (error) { toast.error(errorToMessage(error, '格式化失败：请检查 JSON 或 # 注释')) } }}>格式化</Button>
-      </div>
-      <div className="mt-1 text-xs text-[var(--color-text-muted)]">支持 # 整行/行尾注释；字符串中的 #（URL、邮箱、密码）会保留。登录邮箱必须填写完整地址，例如 user@example.com，不能只填 admin。</div>
+      <div className="mt-1 text-xs text-[var(--color-text-muted)]">登录邮箱必须填写完整地址，例如 user@example.com，不能只填 admin。所有配置由上方表单组成并自动保存。</div>
       {message ? <div className="mt-1 text-xs text-[var(--color-text-muted)]">{message}</div> : null}
     </section>
   )
