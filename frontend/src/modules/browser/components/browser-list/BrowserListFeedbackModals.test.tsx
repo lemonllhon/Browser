@@ -36,9 +36,10 @@ function CopyDialog({ running = false }: { running?: boolean }) {
 }
 
 describe('instance copy extension option', () => {
-  it.each(['table', 'card'] as const)('only shows clone for stopped instances in %s mode', mode => {
-    const profile = { profileId: 'source', profileName: '油猴实例', running: false } as BrowserProfile
+  it.each(['table', 'card'] as const)('shows clone when stopped and one Cookie action when running in %s mode', mode => {
+    const profile = { profileId: 'source', profileName: '油猴实例', running: false, debugReady: true } as BrowserProfile
     const onCopy = vi.fn()
+    const onManageCookies = vi.fn()
     const actions = (running: boolean) => <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <BrowserProfileActions
         record={{ ...profile, running }} mode={mode} disabledBySync={false}
@@ -46,17 +47,22 @@ describe('instance copy extension option', () => {
         isClearingCookies={false} isLocking={false} isBusy={false} canClearCookies
         showKeywordsAction={false} clearCookieTitle="清空"
         onStart={vi.fn()} onStop={vi.fn()} onSwitchProxyNow={vi.fn()} onPinCenter={vi.fn()}
-        onRestart={vi.fn()} onOpenKeywords={vi.fn()} onCookieTransfer={vi.fn()}
+        onRestart={vi.fn()} onOpenKeywords={vi.fn()} onManageCookies={onManageCookies}
         onClearCookies={vi.fn()} onCopy={onCopy} onToggleLock={vi.fn()} onDelete={vi.fn()}
       />
     </MemoryRouter>
     const { rerender } = render(actions(false))
     fireEvent.click(screen.getByTitle('克隆'))
     expect(onCopy).toHaveBeenCalledWith(profile)
+    expect(screen.getByRole('button', { name: '清空用户数据' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Cookie 管理' })).not.toBeInTheDocument()
     expect(screen.getAllByRole('button')).toHaveLength(getBrowserProfileTableActionCount(profile, false))
 
     rerender(actions(true))
     expect(screen.queryByTitle('克隆')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Cookie 管理' }))
+    expect(onManageCookies).toHaveBeenCalledWith({ ...profile, running: true })
+    expect(screen.queryByRole('button', { name: /清空/ })).not.toBeInTheDocument()
     expect(screen.getAllByRole('button')).toHaveLength(getBrowserProfileTableActionCount({ ...profile, running: true }, false))
 
     rerender(actions(false))

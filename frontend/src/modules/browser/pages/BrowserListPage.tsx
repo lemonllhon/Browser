@@ -6,7 +6,7 @@ import type { SortOrder, TableColumn } from '../../../shared/components/Table'
 import type { BrowserCore, BrowserProfile, BrowserProxyRoute } from '../types'
 import { fetchBrowserProxyRoutes, setBrowserProfileLocked } from '../api'
 import { KeywordsModal } from '../components/KeywordsModal'
-import { CookieTransferModal } from '../components/CookieTransferModal'
+import { CookieManagementModal } from '../components/CookieManagementModal'
 import { BrowserListHeaderPanel } from '../components/browser-list/BrowserListHeaderPanel'
 import { BrowserListSettingsModal } from '../components/browser-list/BrowserListSettingsModal'
 import { BrowserCoreEditModal } from '../components/browser-list/BrowserCoreEditModal'
@@ -177,7 +177,7 @@ export function BrowserListPage() {
   const [sortColumn, setSortColumn] = useState<string>()
   const [sortOrder, setSortOrder] = useState<SortOrder>()
   const [reservedRuntimeMarkers, setReservedRuntimeMarkers] = useState<Record<string, number>>({})
-  const [cookieTransferTarget, setCookieTransferTarget] = useState<BrowserProfile | null>(null)
+  const [cookieManagementTarget, setCookieManagementTarget] = useState<BrowserProfile | null>(null)
   const [proxyRoutes, setProxyRoutes] = useState<BrowserProxyRoute[]>([])
 
   const setPageSize = useCallback((nextPageSize: number) => {
@@ -194,12 +194,12 @@ export function BrowserListPage() {
   const openKwModal = (profile: BrowserProfile) => setKwModal({ open: true, profile })
   const closeKwModal = () => setKwModal({ open: false, profile: null })
 
-  const openCookieTransfer = (profile: BrowserProfile) => {
+  const openCookieManagement = (profile: BrowserProfile) => {
     if (!profile.running || !profile.debugReady) {
-      toast.warning('实例运行且调试接口就绪后才能导入 Cookie')
+      toast.warning('实例运行且调试接口就绪后才能管理 Cookie')
       return
     }
-    setCookieTransferTarget(profile)
+    setCookieManagementTarget(profile)
   }
 
   const {
@@ -744,7 +744,7 @@ export function BrowserListPage() {
             onPinCenter={handlePinCenter}
             onRestart={handleRestart}
             onOpenKeywords={openKwModal}
-            onCookieTransfer={openCookieTransfer}
+            onManageCookies={openCookieManagement}
             onClearCookies={setCookieClearTarget}
             onCopy={openCopyModal}
             onToggleLock={handleToggleProfileLock}
@@ -958,7 +958,7 @@ export function BrowserListPage() {
                         onPinCenter={handlePinCenter}
                         onRestart={handleRestart}
                         onOpenKeywords={openKwModal}
-                        onCookieTransfer={openCookieTransfer}
+                        onManageCookies={openCookieManagement}
                         onClearCookies={setCookieClearTarget}
                         onCopy={openCopyModal}
                         onToggleLock={handleToggleProfileLock}
@@ -1151,13 +1151,16 @@ export function BrowserListPage() {
         onConfirmBatchDelete={handleConfirmBatchDelete}
       />
 
-      <CookieTransferModal
-        open={!!cookieTransferTarget}
-        profileId={cookieTransferTarget?.profileId || ''}
-        profileName={cookieTransferTarget?.profileName || ''}
+      <CookieManagementModal
+        open={!!cookieManagementTarget}
+        profileId={cookieManagementTarget?.profileId || ''}
+        profileName={cookieManagementTarget?.profileName || ''}
         canExportCookies={!cookieExportBlockedBySharePermission}
         exportDisabledReason={cookieExportDisabledReason}
-        onClose={() => setCookieTransferTarget(null)}
+        onClose={() => setCookieManagementTarget(null)}
+        onClearCookies={cookieManagementTarget && !cookieManagementTarget.isLocked
+          ? () => setCookieClearTarget(cookieManagementTarget)
+          : undefined}
         onImported={async () => { await loadProfiles({ silent: true, syncRuntimeState: true }) }}
       />
 

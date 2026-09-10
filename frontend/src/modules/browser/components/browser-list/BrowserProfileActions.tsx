@@ -24,7 +24,7 @@ interface BrowserProfileActionsProps {
   onPinCenter: (profileId: string) => void
   onRestart: (profileId: string) => void
   onOpenKeywords: (record: BrowserProfile) => void
-  onCookieTransfer: (record: BrowserProfile) => void
+  onManageCookies: (record: BrowserProfile) => void
   onClearCookies: (record: BrowserProfile) => void
   onCopy: (record: BrowserProfile) => void
   onToggleLock: (record: BrowserProfile) => void
@@ -49,7 +49,7 @@ export function getBrowserProfileTableActionCount(record: BrowserProfile, showKe
   if (record.running) count += 1 // restart
   if (showKeywordsAction) count += 1
   if (record.running) count += 1 // Cookie
-  if (!record.isLocked) count += 1 // clear Cookies / user data
+  if (!record.running && !record.isLocked) count += 1 // clear user data
   if (!record.running) count += 1 // configure
   if (!record.running) count += 1 // clone
   count += 1 // lock / unlock
@@ -92,7 +92,7 @@ export function BrowserProfileActions({
   onPinCenter,
   onRestart,
   onOpenKeywords,
-  onCookieTransfer,
+  onManageCookies,
   onClearCookies,
   onCopy,
   onToggleLock,
@@ -142,22 +142,23 @@ export function BrowserProfileActions({
         <Button
           size="sm"
           variant="ghost"
-          onClick={() => onCookieTransfer(record)}
-          aria-label="Cookie 导入导出"
-          title={record.debugReady ? 'Cookie 导入导出' : '调试接口就绪后才能管理 Cookie'}
+          onClick={() => onManageCookies(record)}
+          aria-label="Cookie 管理"
+          title={record.debugReady ? 'Cookie 管理' : '调试接口就绪后才能管理 Cookie'}
           className={ghostClass}
+          loading={isClearingCookies}
           disabled={!record.debugReady || isClearingCookies || isBusy}
         >
-          <Cookie className={iconClass} />
+          {!isClearingCookies && <Cookie className={iconClass} />}
           {!compact && 'Cookie'}
         </Button>
       )}
-      {!record.isLocked && (
+      {!record.running && !record.isLocked && (
         <Button
           size="sm"
           variant="ghost"
           onClick={() => onClearCookies(record)}
-          aria-label={record.running ? '清空全部 Cookie' : '清空用户数据'}
+          aria-label="清空用户数据"
           title={clearCookieTitle}
           className={compact ? actionClass : 'px-3 shrink-0 text-[var(--color-error)] hover:text-[var(--color-error)] hover:bg-[var(--color-error-muted)]'}
           loading={isClearingCookies}

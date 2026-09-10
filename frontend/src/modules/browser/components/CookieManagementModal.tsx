@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import type { ChangeEvent } from 'react'
-import { Download, FileUp } from 'lucide-react'
+import { Download, Eraser, FileUp } from 'lucide-react'
 import { Button, Modal, Textarea, toast } from '../../../shared/components'
 import type { CookieExportFormat, CookieImportResult } from '../types'
 import { exportBrowserCookies, importBrowserCookies } from '../api'
@@ -15,18 +15,20 @@ interface Props {
   canExportCookies: boolean
   exportDisabledReason?: string
   onClose: () => void
+  onClearCookies?: () => void
   onImported?: (result: CookieImportResult) => void | Promise<void>
 }
 
 type TransferMode = 'export' | 'import'
 
-export function CookieTransferModal({
+export function CookieManagementModal({
   open,
   profileId,
   profileName,
   canExportCookies,
   exportDisabledReason = '',
   onClose,
+  onClearCookies,
   onImported,
 }: Props) {
   const [mode, setMode] = useState<TransferMode>('export')
@@ -109,22 +111,34 @@ export function CookieTransferModal({
     <Modal
       open={open}
       onClose={close}
-      title="Cookie 导入导出"
+      title={`Cookie 管理 · ${profileName || profileId}`}
       width="680px"
       footer={(
         <Button variant="secondary" onClick={close} disabled={exporting || importing}>关闭</Button>
       )}
     >
       <div className="space-y-4">
-        <div className="flex gap-2 border-b border-[var(--color-border-muted)] pb-3">
-          <Button size="sm" variant={mode === 'export' ? 'secondary' : 'ghost'} onClick={() => setMode('export')}>
+        <div className="flex flex-wrap gap-2 border-b border-[var(--color-border-muted)] pb-3">
+          <Button size="sm" variant={mode === 'export' ? 'secondary' : 'ghost'} onClick={() => setMode('export')} disabled={exporting || importing}>
             <Download className="w-4 h-4" />
             导出 Cookie
           </Button>
-          <Button size="sm" variant={mode === 'import' ? 'secondary' : 'ghost'} onClick={() => setMode('import')}>
+          <Button size="sm" variant={mode === 'import' ? 'secondary' : 'ghost'} onClick={() => setMode('import')} disabled={exporting || importing}>
             <FileUp className="w-4 h-4" />
             导入 Cookie
           </Button>
+          {onClearCookies && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="ml-auto text-[var(--color-error)] hover:text-[var(--color-error)] hover:bg-[var(--color-error-muted)]"
+              disabled={exporting || importing}
+              onClick={() => { resetAndClose(); onClearCookies() }}
+            >
+              <Eraser className="w-4 h-4" />
+              清除全部 Cookie
+            </Button>
+          )}
         </div>
 
         {mode === 'export' ? (
