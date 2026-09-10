@@ -51,7 +51,7 @@ export function getBrowserProfileTableActionCount(record: BrowserProfile, showKe
   if (record.running) count += 1 // Cookie
   if (!record.isLocked) count += 1 // clear Cookies / user data
   if (!record.running) count += 1 // configure
-  count += 1 // clone
+  if (!record.running) count += 1 // clone
   count += 1 // lock / unlock
   if (!record.running && !record.isLocked) count += 1 // delete
 
@@ -169,7 +169,9 @@ export function BrowserProfileActions({
       {!record.running && (
         <Link to={`/browser/edit/${record.profileId}`} className={compact ? 'shrink-0' : undefined}><Button size="sm" variant="ghost" title={disabledBySync ? '同步状态下无法修改主控窗口' : '配置'} className={ghostClass} disabled={disabledBySync || isBusy}><Settings className={iconClass} />{!compact && '配置'}</Button></Link>
       )}
-      <Button size="sm" variant="ghost" onClick={() => onCopy(record)} title="克隆" className={ghostClass} disabled={isBusy}><Copy className={iconClass} />{!compact && '克隆'}</Button>
+      {!record.running && (
+        <Button size="sm" variant="ghost" onClick={() => onCopy(record)} title="克隆" className={ghostClass} disabled={isBusy}><Copy className={iconClass} />{!compact && '克隆'}</Button>
+      )}
       <Button
         size="sm"
         variant="ghost"

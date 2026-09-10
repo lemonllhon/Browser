@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
@@ -8,6 +8,7 @@ import { useBrowserProfileBatchActions } from '../../hooks/useBrowserProfileBatc
 import { encodeBrowserProfileCopyRequest } from '../../../../shared/ipc/browser'
 import { decodeVarintField, readFields } from '../../../../shared/ipc/protobuf'
 import { BrowserListFeedbackModals } from './BrowserListFeedbackModals'
+import { BrowserProfileActions, getBrowserProfileTableActionCount } from './BrowserProfileActions'
 
 vi.mock('../../api', () => ({ copyBrowserProfile: vi.fn().mockResolvedValue(null) }))
 
@@ -35,6 +36,33 @@ function CopyDialog({ running = false }: { running?: boolean }) {
 }
 
 describe('instance copy extension option', () => {
+  it.each(['table', 'card'] as const)('only shows clone for stopped instances in %s mode', mode => {
+    const profile = { profileId: 'source', profileName: '油猴实例', running: false } as BrowserProfile
+    const onCopy = vi.fn()
+    const actions = (running: boolean) => <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <BrowserProfileActions
+        record={{ ...profile, running }} mode={mode} disabledBySync={false}
+        isStarting={false} isStopping={false} isSwitchingProxy={false} isPinning={false}
+        isClearingCookies={false} isLocking={false} isBusy={false} canClearCookies
+        showKeywordsAction={false} clearCookieTitle="清空"
+        onStart={vi.fn()} onStop={vi.fn()} onSwitchProxyNow={vi.fn()} onPinCenter={vi.fn()}
+        onRestart={vi.fn()} onOpenKeywords={vi.fn()} onCookieTransfer={vi.fn()}
+        onClearCookies={vi.fn()} onCopy={onCopy} onToggleLock={vi.fn()} onDelete={vi.fn()}
+      />
+    </MemoryRouter>
+    const { rerender } = render(actions(false))
+    fireEvent.click(screen.getByTitle('克隆'))
+    expect(onCopy).toHaveBeenCalledWith(profile)
+    expect(screen.getAllByRole('button')).toHaveLength(getBrowserProfileTableActionCount(profile, false))
+
+    rerender(actions(true))
+    expect(screen.queryByTitle('克隆')).not.toBeInTheDocument()
+    expect(screen.getAllByRole('button')).toHaveLength(getBrowserProfileTableActionCount({ ...profile, running: true }, false))
+
+    rerender(actions(false))
+    expect(screen.getByTitle('克隆')).toBeEnabled()
+  })
+
   it('opts in, submits the flag, closes on success and resets for the next copy', async () => {
     const user = userEvent.setup()
     render(<CopyDialog />)
