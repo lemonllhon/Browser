@@ -1385,16 +1385,28 @@ func (a *App) BrowserProfileSetLocked(profileId string, locked bool) (*BrowserPr
 	return profile, nil
 }
 
-// BrowserProfileCopy 复制实例配置（除指纹参数外全部复制）
-func (a *App) BrowserProfileCopy(profileId string, newName string) (*BrowserProfile, error) {
+// BrowserProfileCopy 生成新指纹种子，可选复制已停止实例的插件及数据。
+func (a *App) BrowserProfileCopy(profileId string, newName string, copyExtensions bool) (*BrowserProfile, error) {
+	profileId = strings.TrimSpace(profileId)
+	opLock := a.profileOperationLock(profileId)
+	opLock.Lock()
+	defer opLock.Unlock()
 	_ = a.refreshConfigCacheFromDiskIfPresent()
 	a.refreshBrowserProfileConfigCacheFromStore()
+	if copyExtensions && a.isProfileRunning(profileId) {
+		return nil, fmt.Errorf("源实例正在运行，请先停止实例后再复制插件数据")
+	}
 	profile, err := a.browserMgr.Copy(profileId, newName)
 	if err != nil {
 		return nil, err
 	}
 	if err := a.applyAutoBindExtensionsForProfile(profile.ProfileId); err != nil {
-		return nil, err
+		return nil, a.rollbackProfileCopy(profile, err)
+	}
+	if copyExtensions {
+		if err := a.copyProfileExtensions(profileId, profile); err != nil {
+			return nil, a.rollbackProfileCopy(profile, err)
+		}
 	}
 	a.emitProfileDataUpdated()
 	a.emitGroupDataUpdated()

@@ -60,12 +60,14 @@ export function useBrowserProfileBatchActions({
   const [batchLoading, setBatchLoading] = useState(false)
   const [copyModal, setCopyModal] = useState<CopyModalState>({ open: false, profile: null })
   const [copyName, setCopyName] = useState('')
+  const [copyExtensions, setCopyExtensions] = useState(false)
   const [copying, setCopying] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<BrowserProfile | null>(null)
   const [batchDeleteConfirmOpen, setBatchDeleteConfirmOpen] = useState(false)
 
   const openCopyModal = (profile: BrowserProfile) => {
     setCopyName(`${profile.profileName} (副本)`)
+    setCopyExtensions(false)
     setCopyModal({ open: true, profile })
   }
 
@@ -230,10 +232,10 @@ export function useBrowserProfileBatchActions({
   }
 
   const handleCopy = async (profileId: string) => {
-    if (!copyModal.profile) return
+    if (!copyModal.profile || copying) return
     setCopying(true)
     try {
-      await copyBrowserProfile(profileId, copyName)
+      await copyBrowserProfile(profileId, copyName, copyExtensions)
       toast.success('实例已复制')
       closeCopyModal()
       void loadProfiles()
@@ -249,10 +251,12 @@ export function useBrowserProfileBatchActions({
     batchLoading,
     copyModal,
     copyName,
+    copyExtensions,
     copying,
     deleteTarget,
     batchDeleteConfirmOpen,
     setCopyName,
+    setCopyExtensions,
     setDeleteTarget,
     setBatchDeleteConfirmOpen,
     openCopyModal,

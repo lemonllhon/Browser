@@ -533,10 +533,12 @@ export function BrowserListPage() {
     batchLoading,
     copyModal,
     copyName,
+    copyExtensions,
     copying,
     deleteTarget,
     batchDeleteConfirmOpen,
     setCopyName,
+    setCopyExtensions,
     setDeleteTarget,
     setBatchDeleteConfirmOpen,
     openCopyModal,
@@ -1129,9 +1131,11 @@ export function BrowserListPage() {
         onCloseExpand={() => setExpandModalOpen(false)}
         copyModal={copyModal}
         copyName={copyName}
+        copyExtensions={copyExtensions}
         copying={copying}
         onCloseCopy={closeCopyModal}
         onCopyNameChange={setCopyName}
+        onCopyExtensionsChange={setCopyExtensions}
         onConfirmCopy={profileId => handleCopy(profileId)}
         operationError={opError}
         onCloseOperationError={() => setOpError('')}

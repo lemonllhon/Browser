@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom'
 import { XCircle } from 'lucide-react'
-import { Button, ConfirmModal, FormItem, Input, Modal } from '../../../../shared/components'
+import { Button, Checkbox, ConfirmModal, FormItem, Input, Modal } from '../../../../shared/components'
 import type { BrowserProfile } from '../../types'
 
 type CopyModalState = {
@@ -18,9 +18,11 @@ type BrowserListFeedbackModalsProps = {
   onCloseExpand: () => void
   copyModal: CopyModalState
   copyName: string
+  copyExtensions: boolean
   copying: boolean
   onCloseCopy: () => void
   onCopyNameChange: (value: string) => void
+  onCopyExtensionsChange: (value: boolean) => void
   onConfirmCopy: (profileId: string) => void
   operationError: string
   onCloseOperationError: () => void
@@ -46,9 +48,11 @@ export function BrowserListFeedbackModals({
   onCloseExpand,
   copyModal,
   copyName,
+  copyExtensions,
   copying,
   onCloseCopy,
   onCopyNameChange,
+  onCopyExtensionsChange,
   onConfirmCopy,
   operationError,
   onCloseOperationError,
@@ -119,13 +123,13 @@ export function BrowserListFeedbackModals({
 
       <Modal
         open={copyModal.open}
-        onClose={onCloseCopy}
+        onClose={() => { if (!copying) onCloseCopy() }}
         title="复制实例"
         width="420px"
         footer={(
           <>
-            <Button variant="secondary" onClick={onCloseCopy}>取消</Button>
-            <Button onClick={() => copyModal.profile && onConfirmCopy(copyModal.profile.profileId)} loading={copying}>确认复制</Button>
+            <Button variant="secondary" onClick={onCloseCopy} disabled={copying}>取消</Button>
+            <Button onClick={() => copyModal.profile && onConfirmCopy(copyModal.profile.profileId)} loading={copying} disabled={copyExtensions && !!copyModal.profile?.running}>确认复制</Button>
           </>
         )}
       >
@@ -138,9 +142,21 @@ export function BrowserListFeedbackModals({
               value={copyName}
               onChange={e => onCopyNameChange(e.target.value)}
               placeholder="请输入新实例名称"
+              disabled={copying}
               autoFocus
             />
           </FormItem>
+          <div className="space-y-2">
+            <Checkbox checked={copyExtensions} onChange={onCopyExtensionsChange} disabled={copying} label="复制插件及数据" />
+            <p className="text-xs text-[var(--color-text-muted)]">
+              保留插件设置、油猴脚本等数据及原有绑定方式，不复制网站 Cookie、登录状态和浏览记录。
+            </p>
+            {copyExtensions && (
+              <p className="text-xs text-[var(--color-text-muted)]" role="status">
+                {copyModal.profile?.running ? '源实例正在运行，请先停止实例后再复制插件数据。' : '请保持源实例关闭，确保插件数据已保存。'}
+              </p>
+            )}
+          </div>
         </div>
       </Modal>
 

@@ -3,6 +3,7 @@ package backend
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"unicode/utf16"
 
 	"trace-browser/backend/internal/browser"
 )
@@ -492,7 +494,102 @@ func chromeExtensionIDForDirectory(extensionDir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return chromeExtensionIDFromBytes([]byte(filepath.Clean(absDir))), nil
+	return chromeExtensionIDFromBytes(chromeExtensionPathBytes(filepath.Clean(absDir))), nil
+}
+
+func chromeExtensionPathBytes(path string) []byte {
+	// Chromium hashes FilePath::value(): UTF-16 on Windows, UTF-8 on macOS/Linux.
+	// https://chromium.googlesource.com/chromium/src/+/main/components/crx_file/id_util.cc
+	if runtime.GOOS == "windows" {
+		if len(path) >= 2 && path[1] == ':' && path[0] >= 'a' && path[0] <= 'z' {
+			path = strings.ToUpper(path[:1]) + path[1:]
+		}
+		var data []byte
+		for _, value := range utf16.Encode([]rune(path)) {
+			data = binary.LittleEndian.AppendUint16(data, value)
+		}
+		return data
+	}
+	return []byte(path)
+}
+
+// Keep a cloned unpacked extension's origin stable; IndexedDB embeds that origin.
+func pinClonedExtensionID(sourceDir, targetDir, sourceID string) error {
+	data, err := os.ReadFile(filepath.Join(sourceDir, "manifest.json"))
+	if err != nil {
+		return err
+	}
+	var source struct {
+		Key string `json:"key"`
+	}
+	if err := json.Unmarshal(data, &source); err != nil {
+		return err
+	}
+	key := source.Key
+	if key == "" {
+		abs, err := filepath.Abs(sourceDir)
+		if err != nil {
+			return err
+		}
+		key = base64.StdEncoding.EncodeToString(chromeExtensionPathBytes(filepath.Clean(abs)))
+	}
+	decoded, err := base64.StdEncoding.DecodeString(key)
+	if err != nil || chromeExtensionIDFromBytes(decoded) != sourceID {
+		return fmt.Errorf("插件 ID 与安装目录不一致，请先启动源实例确认插件后再复制")
+	}
+	return writeExtensionManifestKey(targetDir, key)
+}
+
+func writeExtensionManifestKey(dir, key string) error {
+	path := filepath.Join(dir, "manifest.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var manifest map[string]json.RawMessage
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return err
+	}
+	if manifest == nil {
+		return fmt.Errorf("插件 manifest 不能为空")
+	}
+	manifest["key"], _ = json.Marshal(key)
+	data, err = json.Marshal(manifest)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0644)
+}
+
+// Retain a pinned clone ID when refreshing code from a keyless local extension.
+func preserveExtensionManifestKey(previousDir, nextDir string) error {
+	var previous, next struct {
+		Key string `json:"key"`
+	}
+	data, err := os.ReadFile(filepath.Join(previousDir, "manifest.json"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(data, &previous); err != nil {
+		return err
+	}
+	if previous.Key == "" {
+		return nil
+	}
+	data, err = os.ReadFile(filepath.Join(nextDir, "manifest.json"))
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(data, &next); err != nil {
+		return err
+	}
+	if next.Key != "" {
+		return nil
+	}
+	return writeExtensionManifestKey(nextDir, previous.Key)
 }
 
 func chromeExtensionIDFromBytes(data []byte) string {

@@ -115,6 +115,8 @@ message BrowserProfileSetLockedRequest {
 message BrowserProfileCopyRequest {
   string profile_id = 1;
   string new_name = 2;
+  // Opt in to extension bindings and data; requires a stopped source. Cookies are never copied.
+  bool copy_extensions = 3;
 }
 
 message BrowserProfileResponse {

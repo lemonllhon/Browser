@@ -153,14 +153,19 @@ func TestBrowserProfileMutationRoundTrip(t *testing.T) {
 	}
 
 	copyRequest, err := DecodeBrowserProfileCopyRequest(EncodeBrowserProfileCopyRequest(BrowserProfileCopyRequest{
-		ProfileID: "profile-1",
-		NewName:   "副本",
+		ProfileID:      "profile-1",
+		NewName:        "副本",
+		CopyExtensions: true,
 	}))
 	if err != nil {
 		t.Fatalf("DecodeBrowserProfileCopyRequest failed: %v", err)
 	}
-	if copyRequest.ProfileID != "profile-1" || copyRequest.NewName != "副本" {
+	if copyRequest.ProfileID != "profile-1" || copyRequest.NewName != "副本" || !copyRequest.CopyExtensions {
 		t.Fatalf("copy request was not preserved: %#v", copyRequest)
+	}
+	legacyCopy, err := DecodeBrowserProfileCopyRequest(appendStringField(nil, 1, "profile-1"))
+	if err != nil || legacyCopy.CopyExtensions {
+		t.Fatalf("legacy copy must not opt in: %#v, %v", legacyCopy, err)
 	}
 
 	response, err := DecodeBrowserProfileResponse(EncodeBrowserProfileResponse(BrowserProfileResponse{

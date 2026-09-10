@@ -243,7 +243,7 @@ func (a *App) handleProtoBrowserProfileCopy(ctx context.Context, request protoip
 		}
 	}
 
-	profile, err := a.BrowserProfileCopy(strings.TrimSpace(input.ProfileID), strings.TrimSpace(input.NewName))
+	profile, err := a.BrowserProfileCopy(strings.TrimSpace(input.ProfileID), strings.TrimSpace(input.NewName), input.CopyExtensions)
 	if err != nil {
 		return nil, protoBrowserOperationError("复制浏览器实例失败", err)
 	}

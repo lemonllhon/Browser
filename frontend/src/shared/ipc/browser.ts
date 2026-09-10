@@ -188,8 +188,8 @@ export async function setBrowserProfileLocked(profileId: string, locked: boolean
   return decodeBrowserProfileResponse(payload).profile
 }
 
-export async function copyBrowserProfile(profileId: string, newName: string): Promise<ProtoBrowserProfile | null> {
-  const payload = await browserProtoClient.request(METHOD_BROWSER_PROFILE_COPY, encodeBrowserProfileCopyRequest({ profileId, newName }))
+export async function copyBrowserProfile(profileId: string, newName: string, copyExtensions = false): Promise<ProtoBrowserProfile | null> {
+  const payload = await browserProtoClient.request(METHOD_BROWSER_PROFILE_COPY, encodeBrowserProfileCopyRequest({ profileId, newName, copyExtensions }), copyExtensions ? 120000 : undefined)
   return decodeBrowserProfileResponse(payload).profile
 }
 
@@ -340,10 +340,11 @@ export function encodeBrowserFingerprintMigrationConfirmRequest(message: { profi
   ])
 }
 
-export function encodeBrowserProfileCopyRequest(message: { profileId: string; newName: string }): Uint8Array {
+export function encodeBrowserProfileCopyRequest(message: { profileId: string; newName: string; copyExtensions?: boolean }): Uint8Array {
   return concatBytes([
     encodeStringField(1, message.profileId),
     encodeStringField(2, message.newName),
+    encodeBoolField(3, message.copyExtensions ?? false),
   ])
 }
 

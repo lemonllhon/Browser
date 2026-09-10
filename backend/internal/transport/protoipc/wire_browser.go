@@ -150,8 +150,9 @@ type BrowserProfileSetLockedRequest struct {
 }
 
 type BrowserProfileCopyRequest struct {
-	ProfileID string
-	NewName   string
+	ProfileID      string
+	NewName        string
+	CopyExtensions bool
 }
 
 type BrowserProfileResponse struct {
@@ -583,6 +584,7 @@ func EncodeBrowserProfileCopyRequest(message BrowserProfileCopyRequest) []byte {
 	var out []byte
 	out = appendStringField(out, 1, message.ProfileID)
 	out = appendStringField(out, 2, message.NewName)
+	out = appendBoolField(out, 3, message.CopyExtensions)
 	return out
 }
 
@@ -597,6 +599,10 @@ func DecodeBrowserProfileCopyRequest(payload []byte) (BrowserProfileCopyRequest,
 		case 2:
 			text, err := consumeStringValue(wireType, value)
 			result.NewName = text
+			return err
+		case 3:
+			flag, err := consumeBoolValue(wireType, value)
+			result.CopyExtensions = flag
 			return err
 		default:
 			return nil

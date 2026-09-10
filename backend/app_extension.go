@@ -1073,6 +1073,12 @@ func (a *App) writeExtensionDirectory(sourceDir string, safeTargetDir string, ac
 		_ = os.RemoveAll(tmpTarget)
 		return err
 	}
+	if isPathInside(safeTargetDir, a.extensionExclusiveRoot()) {
+		if err := preserveExtensionManifestKey(safeTargetDir, tmpTarget); err != nil {
+			_ = os.RemoveAll(tmpTarget)
+			return err
+		}
+	}
 	if err := os.RemoveAll(safeTargetDir); err != nil {
 		_ = os.RemoveAll(tmpTarget)
 		return fmt.Errorf("清理旧扩展目录失败: %w", err)

@@ -182,8 +182,8 @@ export async function setBrowserProfileLocked(profileId: string, locked: boolean
   return await setBrowserProfileLockedProto(profileId, locked)
 }
 
-export async function copyBrowserProfile(profileId: string, newName: string): Promise<BrowserProfile | null> {
-  return await copyBrowserProfileProto(profileId, newName)
+export async function copyBrowserProfile(profileId: string, newName: string, copyExtensions = false): Promise<BrowserProfile | null> {
+  return await copyBrowserProfileProto(profileId, newName, copyExtensions)
 }
 
 export type BrowserProfileBackupActionResult = ProtoBrowserProfileBackupActionResult
