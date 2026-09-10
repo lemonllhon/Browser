@@ -147,7 +147,7 @@ export function BrowserListFeedbackModals({
             />
           </FormItem>
           <div className="space-y-2">
-            <Checkbox checked={copyExtensions} onChange={onCopyExtensionsChange} disabled={copying} label="复制插件及数据" />
+            <Checkbox checked={copyExtensions} onChange={onCopyExtensionsChange} disabled={copying} label="复制插件及插件数据" />
             <p className="text-xs text-[var(--color-text-muted)]">
               保留插件设置、油猴脚本等数据及原有绑定方式，不复制网站 Cookie、登录状态和浏览记录。
             </p>

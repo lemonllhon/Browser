@@ -71,7 +71,7 @@ export function BrowserCopyPage() {
             <Input value={targetName} onChange={e => setTargetName(e.target.value)} placeholder="请输入名称" />
           </FormItem>
           <div className="space-y-2 md:col-span-2">
-            <Checkbox checked={copyExtensions} onChange={setCopyExtensions} disabled={saving} label="复制插件及数据" />
+            <Checkbox checked={copyExtensions} onChange={setCopyExtensions} disabled={saving} label="复制插件及插件数据" />
             <p className="text-xs text-[var(--color-text-muted)]">保留插件设置、油猴脚本等数据及原有绑定方式，不复制网站 Cookie、登录状态和浏览记录。复制插件数据前请先停止源实例。</p>
           </div>
           {sourceProfile && (
