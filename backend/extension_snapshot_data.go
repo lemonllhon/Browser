@@ -401,7 +401,7 @@ func extensionSnapshotDigest(root string) (string, bool, error) {
 				if bytes.HasPrefix(value.Key, []byte("META")) {
 					continue
 				}
-				fmt.Fprintf(hash, "%s:%x:%x\n", rel, value.Key, value.Value())
+				fmt.Fprintf(hash, "%s:%x:%x\n", rel, value.Key, value.Value)
 				hasData = true
 			}
 		} else {
