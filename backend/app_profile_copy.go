@@ -31,112 +31,13 @@ func (a *App) copyProfileExtensions(sourceID string, target *BrowserProfile) err
 	if err != nil {
 		return err
 	}
-	sourceDir := a.browserMgr.ResolveUserDataDir(source)
-	targetDir := a.browserMgr.ResolveUserDataDir(target)
-	ids := map[string]bool{}
-	paths := map[string]string{}
-	if a.browserMgr.ExtensionDAO != nil {
-		dao, err := a.extensionDAO()
-		if err != nil {
-			return err
-		}
-		bindings, err := dao.ListBindingsByProfile(sourceID)
-		if err != nil {
-			return err
-		}
-		for _, binding := range bindings {
-			if isEnabledSharedExtensionBinding(binding) {
-				sharedBindings, err := dao.ListBindings(binding.ExtensionId)
-				if err != nil {
-					return err
-				}
-				for _, shared := range sharedBindings {
-					if isEnabledSharedExtensionBinding(shared) && a.isProfileRunning(shared.ProfileId) {
-						return fmt.Errorf("共享插件仍有实例正在运行，请先停止使用该插件的实例后再复制")
-					}
-				}
-			}
-			extension, err := dao.Get(binding.ExtensionId)
-			if err != nil {
-				return err
-			}
-			sourceChromeID, sourcePath, _, err := a.chromeExtensionIDForProfileBinding(source, binding, extension)
-			if err != nil {
-				return err
-			}
-			if err := a.assignExtensionToProfile(dao, extension, target.ProfileId, binding.Mode, binding.Enabled, false); err != nil {
-				return err
-			}
-			targetBindings, err := dao.ListBindingsByProfile(target.ProfileId)
-			if err != nil {
-				return err
-			}
-			for _, targetBinding := range targetBindings {
-				if targetBinding.ExtensionId != binding.ExtensionId {
-					continue
-				}
-				targetChromeID, targetPath, _, err := a.chromeExtensionIDForProfileBinding(target, targetBinding, extension)
-				if err != nil {
-					return err
-				}
-				if targetChromeID != sourceChromeID {
-					if normalizeExtensionBindingMode(targetBinding.Mode) != "exclusive" {
-						return fmt.Errorf("源实例插件 ID 与共享插件不一致，请先启动源实例确认插件后再复制")
-					}
-					if err := pinClonedExtensionID(sourcePath, targetPath, sourceChromeID); err != nil {
-						return err
-					}
-				}
-				ids[sourceChromeID] = true
-				paths[sourceChromeID] = targetPath
-			}
-		}
+	if a.browserMgr.ExtensionDAO == nil {
+		return nil
 	}
-	for _, name := range []string{"Preferences", "Secure Preferences"} {
-		if err := copyExtensionPreferences(sourceDir, targetDir, name, ids, paths); err != nil {
-			return err
-		}
-	}
-	// Include extensions installed directly in Chromium, including disabled ones.
-	for _, name := range []string{"Extensions", "Local Extension Settings", "Sync Extension Settings"} {
-		entries, err := os.ReadDir(filepath.Join(sourceDir, "Default", name))
-		if err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		for _, entry := range entries {
-			if id := entry.Name(); isChromeExtensionID(id) {
-				ids[id] = true
-			}
-		}
-	}
-	copyPath := func(rel string, kind extensionSharedDataKind) error {
-		_, err := a.syncExtensionDataPath(sourceDir, targetDir,
-			filepath.Join(sourceDir, "Default", filepath.FromSlash(rel)),
-			filepath.Join(targetDir, "Default", filepath.FromSlash(rel)), kind, false)
+	if err := a.migrateIndependentExtensionBindings(source); err != nil {
 		return err
 	}
-	if err := copyPath("Extension State", extensionSharedDataDir); err != nil {
-		return err
-	}
-	for sourceChromeID := range ids {
-		items := sharedExtensionDataPaths(sourceChromeID)
-		for _, rel := range []string{
-			"Extensions/" + sourceChromeID,
-			"IndexedDB/chrome-extension_" + sourceChromeID + "_0.indexeddb.blob",
-			"Storage/ext/" + sourceChromeID,
-			"Storage/ext/chrome-extension_" + sourceChromeID,
-			"Storage/ext/chrome-extension_" + sourceChromeID + "_0",
-		} {
-			items = append(items, extensionSharedDataPath{profileRel: rel, kind: extensionSharedDataDir})
-		}
-		// ponytail: mixed-origin Local/Session Storage and workers need origin-level export to exclude website state.
-		for _, item := range items {
-			if err := copyPath(item.profileRel, item.kind); err != nil {
-				return fmt.Errorf("复制插件数据 %s 失败: %w", item.profileRel, err)
-			}
-		}
-	}
-	return nil
+	return a.cloneIndependentProfileExtensions(source, target)
 }
 
 func copyExtensionPreferences(sourceDir, targetDir, name string, ids map[string]bool, paths map[string]string) error {

@@ -90,6 +90,10 @@ type BrowserProfileListResponse struct {
 }
 
 type BrowserProfileInput struct {
+	SyncGroupExtensions bool
+	ExtensionPlanID     string
+	ExtensionRequestID  string
+
 	ProfileName                  string
 	UserDataDir                  string
 	CoreID                       string
@@ -150,6 +154,11 @@ type BrowserProfileSetLockedRequest struct {
 }
 
 type BrowserProfileCopyRequest struct {
+	GroupID             string
+	SetGroup            bool
+	SyncGroupExtensions bool
+	ExtensionPlanID     string
+
 	ProfileID      string
 	NewName        string
 	CopyExtensions bool
@@ -231,6 +240,8 @@ type BrowserGroupDeleteRequest struct {
 }
 
 type BrowserGroupMoveProfilesRequest struct {
+	SyncGroupExtensions bool
+
 	ProfileIDs []string
 	GroupID    string
 }
@@ -585,6 +596,10 @@ func EncodeBrowserProfileCopyRequest(message BrowserProfileCopyRequest) []byte {
 	out = appendStringField(out, 1, message.ProfileID)
 	out = appendStringField(out, 2, message.NewName)
 	out = appendBoolField(out, 3, message.CopyExtensions)
+	out = appendStringField(out, 4, message.GroupID)
+	out = appendBoolField(out, 5, message.SetGroup)
+	out = appendBoolField(out, 6, message.SyncGroupExtensions)
+	out = appendStringField(out, 7, message.ExtensionPlanID)
 	return out
 }
 
@@ -603,6 +618,22 @@ func DecodeBrowserProfileCopyRequest(payload []byte) (BrowserProfileCopyRequest,
 		case 3:
 			flag, err := consumeBoolValue(wireType, value)
 			result.CopyExtensions = flag
+			return err
+		case 4:
+			x, err := consumeStringValue(wireType, value)
+			result.GroupID = x
+			return err
+		case 5:
+			x, err := consumeBoolValue(wireType, value)
+			result.SetGroup = x
+			return err
+		case 6:
+			x, err := consumeBoolValue(wireType, value)
+			result.SyncGroupExtensions = x
+			return err
+		case 7:
+			x, err := consumeStringValue(wireType, value)
+			result.ExtensionPlanID = x
 			return err
 		default:
 			return nil
@@ -958,6 +989,7 @@ func EncodeBrowserGroupMoveProfilesRequest(message BrowserGroupMoveProfilesReque
 	var out []byte
 	out = appendRepeatedStringField(out, 1, message.ProfileIDs)
 	out = appendStringField(out, 2, message.GroupID)
+	out = appendBoolField(out, 3, message.SyncGroupExtensions)
 	return out
 }
 
@@ -972,6 +1004,10 @@ func DecodeBrowserGroupMoveProfilesRequest(payload []byte) (BrowserGroupMoveProf
 		case 2:
 			text, err := consumeStringValue(wireType, value)
 			result.GroupID = text
+			return err
+		case 3:
+			x, err := consumeBoolValue(wireType, value)
+			result.SyncGroupExtensions = x
 			return err
 		default:
 			return nil
@@ -1427,6 +1463,9 @@ func EncodeBrowserProfileInput(message BrowserProfileInput) []byte {
 	out = appendRepeatedStringField(out, 13, message.Keywords)
 	out = appendStringField(out, 14, message.GroupID)
 	out = appendStringField(out, 18, message.FingerprintIntentJSON)
+	out = appendBoolField(out, 19, message.SyncGroupExtensions)
+	out = appendStringField(out, 20, message.ExtensionPlanID)
+	out = appendStringField(out, 21, message.ExtensionRequestID)
 	return out
 }
 
@@ -1505,6 +1544,18 @@ func DecodeBrowserProfileInput(payload []byte) (BrowserProfileInput, error) {
 		case 18:
 			text, err := consumeStringValue(wireType, value)
 			result.FingerprintIntentJSON = text
+			return err
+		case 19:
+			x, err := consumeBoolValue(wireType, value)
+			result.SyncGroupExtensions = x
+			return err
+		case 20:
+			x, err := consumeStringValue(wireType, value)
+			result.ExtensionPlanID = x
+			return err
+		case 21:
+			x, err := consumeStringValue(wireType, value)
+			result.ExtensionRequestID = x
 			return err
 		default:
 			return nil

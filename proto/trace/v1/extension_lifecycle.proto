@@ -1,0 +1,66 @@
+syntax = "proto3";
+package trace.v1;
+option go_package = "trace-browser/backend/internal/transport/protoipc";
+
+// RPC method: trace.browser.ExtensionLifecycle. Business data uses typed fields.
+message ExtensionLifecycleRequest {
+  string action = 1;
+  string extension_id = 2;
+  string group_id = 3;
+  string profile_id = 4;
+  string plan_id = 5;
+  string snapshot_id = 6;
+  repeated string group_ids = 7;
+  repeated string profile_ids = 8;
+  bool sync = 9;
+  repeated ExtensionPlanDecision decisions = 10;
+}
+message ExtensionPlanDecision { string extension_id = 1; string decision = 2; }
+message ExtensionLifecycleResponse {
+  repeated string ids = 1;
+  ExtensionInitPlan plan = 2;
+  repeated ExtensionSnapshotInfo snapshots = 3;
+  string head_id = 4;
+  string message = 5;
+  repeated string conflict_ids = 6;
+}
+message ExtensionInitPlan {
+  string id = 1;
+  string group_id = 2;
+  string profile_id = 3;
+  string created_at = 4;
+  string status = 5;
+  repeated ExtensionInitPlanItem items = 6;
+  string group_name = 7;
+  string profile_name = 8;
+}
+message ExtensionInitPlanItem {
+  string extension_id = 1;
+  string name = 2;
+  string version = 3;
+  string chrome_id = 4;
+  string snapshot_id = 5;
+  string source_profile_id = 6;
+  string source_profile_name = 7;
+  string closed_at = 8;
+  string status = 9;
+  string current_group_id = 10;
+  string restore_snapshot_id = 11;
+  string decision = 12;
+  bool has_data = 13;
+  bool source_conflict = 14;
+  string current_group_name = 15;
+}
+message ExtensionSnapshotInfo {
+  string id = 1;
+  string group_id = 2;
+  string extension_id = 3;
+  string chrome_id = 4;
+  string name = 5;
+  string version = 6;
+  string profile_id = 7;
+  string profile_name = 8;
+  string closed_at = 9;
+  string parent_id = 10;
+  bool has_data = 11;
+}

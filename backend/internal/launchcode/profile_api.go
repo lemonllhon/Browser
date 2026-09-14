@@ -509,6 +509,9 @@ func decodeProfileWriteRequest(r *http.Request) (ProfileWriteRequest, int, strin
 
 func normalizeProfileInput(input browser.ProfileInput) browser.ProfileInput {
 	return browser.ProfileInput{
+		SyncGroupExtensions:          input.SyncGroupExtensions,
+		ExtensionPlanID:              strings.TrimSpace(input.ExtensionPlanID),
+		ExtensionRequestID:           strings.TrimSpace(input.ExtensionRequestID),
 		ProfileName:                  strings.TrimSpace(input.ProfileName),
 		UserDataDir:                  strings.TrimSpace(input.UserDataDir),
 		CoreId:                       strings.TrimSpace(input.CoreId),

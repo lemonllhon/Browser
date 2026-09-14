@@ -43,6 +43,9 @@ export interface BrowserProfile {
 }
 
 export interface BrowserProfileInput {
+  syncGroupExtensions?: boolean
+  extensionPlanId?: string
+  extensionRequestId?: string
   profileName: string
   userDataDir: string
   coreId: string

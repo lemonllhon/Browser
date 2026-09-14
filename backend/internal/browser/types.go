@@ -54,6 +54,10 @@ type Profile struct {
 
 // ProfileInput 创建/更新配置文件的输入
 type ProfileInput struct {
+	SyncGroupExtensions bool   `json:"syncGroupExtensions"`
+	ExtensionPlanID     string `json:"extensionPlanId"`
+	ExtensionRequestID  string `json:"extensionRequestId"`
+
 	ProfileName                  string            `json:"profileName"`
 	UserDataDir                  string            `json:"userDataDir"`
 	CoreId                       string            `json:"coreId"`

@@ -380,6 +380,9 @@ func (a *App) BrowserExtensionAssignProfiles(input BrowserExtensionAssignInput) 
 
 // BrowserExtensionSetAutoBind 设置扩展自动绑定配置。
 func (a *App) BrowserExtensionSetAutoBind(input BrowserExtensionAutoBindInput) (*BrowserExtension, error) {
+	if input.Enabled {
+		return nil, fmt.Errorf("全局自动绑定已停用，请为插件分配组织分组")
+	}
 	dao, err := a.extensionDAO()
 	if err != nil {
 		return nil, err
@@ -430,25 +433,14 @@ func (a *App) BrowserExtensionUnassignProfiles(input BrowserExtensionUnassignInp
 		return nil, fmt.Errorf("请选择要解绑的实例")
 	}
 	a.refreshBrowserProfileConfigCacheFromStore()
-	for _, profileId := range profileIds {
-		exclusiveDir := ""
-		bindings, err := dao.ListBindingsByProfile(profileId)
-		if err != nil {
+	for _, profileID := range profileIds {
+		if err := a.ensureProfileExtensionDataIdle(profileID); err != nil {
 			return nil, err
 		}
-		for _, binding := range bindings {
-			if binding.ExtensionId == extensionId {
-				exclusiveDir = strings.TrimSpace(binding.ExclusiveDir)
-				break
-			}
-		}
-		if err := dao.DeleteBinding(profileId, extensionId); err != nil {
+	}
+	for _, profileID := range profileIds {
+		if err := a.removeProfileExtensionBinding(profileID, extensionId); err != nil {
 			return nil, err
-		}
-		if exclusiveDir != "" {
-			if err := a.removeExtensionExclusiveDir(exclusiveDir); err != nil {
-				return nil, err
-			}
 		}
 	}
 	bindings, err := dao.ListBindings(extensionId)
@@ -490,6 +482,24 @@ func (a *App) BrowserExtensionDelete(extensionId string) error {
 	}
 
 	installDir := strings.TrimSpace(extension.InstallDir)
+	unlockProfiles, err := a.lockStoppedExtensionProfiles(bindings)
+	if err != nil {
+		return err
+	}
+	defer unlockProfiles()
+	latestBindings, err := dao.ListBindings(extensionId)
+	if err != nil {
+		return err
+	}
+	lockedIDs := map[string]bool{}
+	for _, binding := range bindings {
+		lockedIDs[binding.ProfileId] = true
+	}
+	for _, binding := range latestBindings {
+		if !lockedIDs[binding.ProfileId] {
+			return fmt.Errorf("插件绑定已变化，请刷新后重试删除")
+		}
+	}
 	safeDir := ""
 	if installDir != "" {
 		absInstallDir := a.resolveAppPath(installDir)
@@ -506,6 +516,9 @@ func (a *App) BrowserExtensionDelete(extensionId string) error {
 		}
 	}
 	if err := dao.Delete(extensionId); err != nil {
+		return err
+	}
+	if err := a.removeExtensionGroupAllocations(extensionId); err != nil {
 		return err
 	}
 	extensionSharedDataDir := a.extensionSharedDataDir(extensionId)
@@ -654,6 +667,9 @@ func (a *App) extensionDAO() (browser.ExtensionDAO, error) {
 	if a.browserMgr == nil || a.browserMgr.ExtensionDAO == nil {
 		return nil, fmt.Errorf("扩展插件服务未初始化")
 	}
+	if cache, ok := a.browserMgr.ExtensionDAO.(interface{ InvalidateCache() }); ok {
+		cache.InvalidateCache()
+	}
 	if err := a.browserMgr.ExtensionDAO.EnsureSchema(); err != nil {
 		return nil, err
 	}
@@ -673,7 +689,28 @@ func (a *App) assignExtensionToProfile(dao browser.ExtensionDAO, extension *brow
 			return err
 		}
 	}
-	mode = normalizeExtensionBindingMode(mode)
+	if err := a.ensureProfileExtensionDataIdle(profileId); err != nil {
+		return err
+	}
+	lock := a.profileOperationLock(profileId)
+	lock.Lock()
+	defer lock.Unlock()
+	profile, err := a.requireProfile(profileId)
+	if err != nil {
+		return err
+	}
+	unlock, err := a.lockExtensionProfile(profile)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := a.ensureProfileExtensionDataIdle(profileId); err != nil {
+		return err
+	}
+	if err := a.migrateIndependentExtensionBindings(profile); err != nil {
+		return err
+	}
+	mode = "independent"
 	oldExclusiveDir := ""
 	oldBindings, err := dao.ListBindingsByProfile(profileId)
 	if err != nil {
@@ -686,9 +723,34 @@ func (a *App) assignExtensionToProfile(dao browser.ExtensionDAO, extension *brow
 		}
 	}
 	exclusiveDir := ""
-	if mode == "exclusive" {
-		exclusiveDir, err = a.prepareExtensionExclusiveDir(extension, profileId)
+	exclusiveDir = oldExclusiveDir
+	if exclusiveDir == "" {
+		code, err := a.extensionContentDir(extension)
 		if err != nil {
+			return err
+		}
+		id, err := chromeExtensionIDForDirectory(code)
+		if err != nil {
+			return err
+		}
+		for _, binding := range oldBindings {
+			other, err := dao.Get(binding.ExtensionId)
+			if err != nil {
+				return err
+			}
+			otherID, _, _, err := a.chromeExtensionIDForProfileBinding(profile, binding, other)
+			if err != nil {
+				return err
+			}
+			if otherID == id {
+				return fmt.Errorf("实例已有相同真实 ID 的插件，请通过分组初始化选择数据来源")
+			}
+		}
+		exclusiveDir = filepath.Join(a.extensionExclusiveRoot(), profileId, extension.ExtensionId+"-local")
+		if err := copyExtensionSnapshotPath(code, exclusiveDir, []string{code}); err != nil {
+			return err
+		}
+		if err := pinClonedExtensionID(code, exclusiveDir, id); err != nil {
 			return err
 		}
 	}
@@ -707,7 +769,7 @@ func (a *App) assignExtensionToProfile(dao browser.ExtensionDAO, extension *brow
 			return err
 		}
 	}
-	return nil
+	return a.invalidateExtensionInitialization(profileId)
 }
 
 func (a *App) applyAutoBindExtensionToAllProfiles(dao browser.ExtensionDAO, extension *browser.Extension) error {
@@ -723,33 +785,8 @@ func (a *App) applyAutoBindExtensionToAllProfiles(dao browser.ExtensionDAO, exte
 	return nil
 }
 
-func (a *App) applyAutoBindExtensionsForProfile(profileId string) error {
-	if a.browserMgr == nil || a.browserMgr.ExtensionDAO == nil {
-		return nil
-	}
-	profileId = strings.TrimSpace(profileId)
-	if profileId == "" {
-		return nil
-	}
-	if _, err := a.requireProfile(profileId); err != nil {
-		return nil
-	}
-	dao, err := a.extensionDAO()
-	if err != nil {
-		return err
-	}
-	extensions, err := dao.ListAutoBindEnabled()
-	if err != nil {
-		return err
-	}
-	for _, extension := range extensions {
-		ext := extension
-		if err := a.assignExtensionToProfile(dao, &ext, profileId, ext.AutoBindMode, true, false); err != nil {
-			return err
-		}
-	}
-	return nil
-}
+// Deprecated: global auto-binding no longer changes instance bindings on launch.
+func (a *App) applyAutoBindExtensionsForProfile(profileId string) error { return nil }
 
 func (a *App) isProfileRunning(profileId string) bool {
 	if a.browserMgr == nil {
@@ -1621,6 +1658,8 @@ func normalizeExtensionImportMode(mode string) string {
 
 func normalizeExtensionBindingMode(mode string) string {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "independent":
+		return "independent"
 	case "exclusive":
 		return "exclusive"
 	default:

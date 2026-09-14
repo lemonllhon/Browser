@@ -422,6 +422,9 @@ func boolToInt(value bool) int {
 }
 
 func normalizeExtensionModeForDAO(mode string) string {
+	if mode == "independent" {
+		return mode
+	}
 	if mode == "exclusive" {
 		return "exclusive"
 	}

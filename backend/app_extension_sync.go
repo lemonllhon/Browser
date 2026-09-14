@@ -21,93 +21,7 @@ type BrowserExtensionSyncDataInput struct {
 
 // BrowserExtensionSyncProfileData 将主实例中的扩展数据直接同步到副实例用户数据目录。
 func (a *App) BrowserExtensionSyncProfileData(input BrowserExtensionSyncDataInput) ([]BrowserExtensionBinding, error) {
-	dao, err := a.extensionDAO()
-	if err != nil {
-		return nil, err
-	}
-	extensionId := strings.TrimSpace(input.ExtensionId)
-	if extensionId == "" {
-		return nil, fmt.Errorf("扩展插件 ID 不能为空")
-	}
-	sourceProfileId := strings.TrimSpace(input.SourceProfileId)
-	if sourceProfileId == "" {
-		return nil, fmt.Errorf("请选择主实例")
-	}
-	targetProfileIds := normalizeStringList(input.TargetProfileIds)
-	if len(targetProfileIds) == 0 {
-		return nil, fmt.Errorf("请选择副实例")
-	}
-	for _, targetProfileId := range targetProfileIds {
-		if strings.EqualFold(targetProfileId, sourceProfileId) {
-			return nil, fmt.Errorf("主实例不能同时作为副实例")
-		}
-	}
-
-	if err := a.refreshConfigCacheFromDiskIfPresent(); err != nil {
-		return nil, fmt.Errorf("重载浏览器配置失败: %w", err)
-	}
-	a.refreshBrowserProfileSharedRuntimeOverlay()
-	extension, err := dao.Get(extensionId)
-	if err != nil {
-		return nil, err
-	}
-	sourceProfile, err := a.requireStoppedProfileForExtensionSync(sourceProfileId, "主实例")
-	if err != nil {
-		return nil, err
-	}
-	sourceBinding, err := a.requireExtensionBindingForProfile(dao, sourceProfileId, extensionId, "主实例")
-	if err != nil {
-		return nil, err
-	}
-	sourceChromeID, sourceExtensionDir, _, err := a.chromeExtensionIDForProfileBinding(sourceProfile, sourceBinding, extension)
-	if err != nil {
-		return nil, err
-	}
-
-	targets := make([]extensionDataSyncTarget, 0, len(targetProfileIds))
-	for _, targetProfileId := range targetProfileIds {
-		targetProfile, err := a.requireStoppedProfileForExtensionSync(targetProfileId, "副实例")
-		if err != nil {
-			return nil, err
-		}
-		targetBinding, err := a.requireExtensionBindingForProfile(dao, targetProfileId, extensionId, "副实例")
-		if err != nil {
-			return nil, err
-		}
-		if normalizeExtensionBindingMode(targetBinding.Mode) != "shared" {
-			return nil, fmt.Errorf("副实例「%s」不是共享绑定，请先将绑定模式改为共享", profileDisplayName(targetProfile))
-		}
-		targetChromeID, targetExtensionDir, targetIDFromProfile, err := a.chromeExtensionIDForProfileBinding(targetProfile, targetBinding, extension)
-		if err != nil {
-			return nil, err
-		}
-		if !strings.EqualFold(sourceChromeID, targetChromeID) {
-			if sameCleanPath(sourceExtensionDir, targetExtensionDir) && !targetIDFromProfile {
-				targetChromeID = sourceChromeID
-			} else {
-				return nil, fmt.Errorf("主实例与副实例「%s」的浏览器真实扩展 ID 不一致，无法安全同步数据", profileDisplayName(targetProfile))
-			}
-		}
-		targets = append(targets, extensionDataSyncTarget{
-			profile:  targetProfile,
-			chromeID: targetChromeID,
-		})
-	}
-
-	sourceUserDataDir := a.browserMgr.ResolveUserDataDir(sourceProfile)
-	for _, target := range targets {
-		targetUserDataDir := a.browserMgr.ResolveUserDataDir(target.profile)
-		if err := a.syncExtensionDataFromProfileToProfile(extension.ExtensionId, sourceUserDataDir, targetUserDataDir, sourceChromeID, target.chromeID); err != nil {
-			return nil, fmt.Errorf("同步到副实例「%s」失败: %w", profileDisplayName(target.profile), err)
-		}
-	}
-	a.clearExtensionAutoSyncBlocked(extensionId)
-	bindings, err := dao.ListBindings(extensionId)
-	if err != nil {
-		return nil, err
-	}
-	a.emitBrowserExtensionsUpdated()
-	return bindings, nil
+	return nil, fmt.Errorf("旧共享同步已停用，请在插件分组中采集来源，再对所选实例执行一次性初始化")
 }
 
 type extensionDataSyncTarget struct {
@@ -573,6 +487,20 @@ func pathExists(target string) bool {
 }
 
 func resolveExtensionDataSyncSource(sourcePath string, allowedRoots []string) (string, os.FileInfo, bool, error) {
+	// Accept a deliberately redirected user-data root on every supported OS,
+	// while still rejecting links that escape that root.
+	normalizedRoots := make([]string, 0, len(allowedRoots)*2)
+	for _, root := range allowedRoots {
+		absolute, err := filepath.Abs(root)
+		if err != nil {
+			return "", nil, false, err
+		}
+		normalizedRoots = append(normalizedRoots, absolute)
+		if resolved, err := filepath.EvalSymlinks(absolute); err == nil {
+			normalizedRoots = append(normalizedRoots, resolved)
+		}
+	}
+	allowedRoots = normalizedRoots
 	cleanSource, err := filepath.Abs(sourcePath)
 	if err != nil {
 		return "", nil, false, err

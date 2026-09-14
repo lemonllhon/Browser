@@ -1,4 +1,0 @@
-interface:
-  display_name: "Trace RPA 超越 Automa 规划"
-  short_description: "借鉴并超越 Automa，规划 Trace-Browser 原生 RPA 能力"
-  default_prompt: "Use $trace-rpa-automa-migration to analyze Automa as a baseline and design a superior native Trace-Browser RPA implementation."

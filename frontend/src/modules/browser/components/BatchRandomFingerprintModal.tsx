@@ -1,3 +1,5 @@
+import { GroupExtensionInitOption } from './ExtensionInitialization'
+import { createExtensionRequestId, prepareGroupExtensionPlan } from '../../../shared/ipc/extensionLifecycle'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Wand2 } from 'lucide-react'
 import { Button, FormItem, Input, Modal, Progress, Textarea, toast } from '../../../shared/components'
@@ -213,6 +215,10 @@ export function BatchRandomFingerprintModal({
     if (!busy) onClose()
   }
 
+  const [syncGroupExtensions, setSyncGroupExtensions] = useState(false)
+  const [extensionPlanId, setExtensionPlanId] = useState('')
+  const failedInputs = useRef<BrowserProfileInput[]>([])
+
   const handleGenerate = async () => {
     const total = clampNumber(count, 1, 200, 1)
     const start = clampNumber(startIndex, 1, 999999, 1)
@@ -250,6 +256,9 @@ export function BatchRandomFingerprintModal({
     const failures: string[] = []
 
     try {
+      const frozenPlanId = syncGroupExtensions && groupId ? extensionPlanId || (await prepareGroupExtensionPlan(groupId)).id : ''
+      const batchId = createExtensionRequestId()
+      failedInputs.current = []
       for (let i = 0; i < total; i++) {
         const number = start + i
         const baseName = makeProfileName(namePrefix, number, width)
@@ -257,6 +266,7 @@ export function BatchRandomFingerprintModal({
         setProgressText(`正在生成 ${i + 1}/${total}：${profileName}`)
 
         const input: BrowserProfileInput = {
+          syncGroupExtensions, extensionPlanId: frozenPlanId, extensionRequestId: `${batchId}:${i}`,
           profileName,
           userDataDir: '',
           coreId,
@@ -279,6 +289,7 @@ export function BatchRandomFingerprintModal({
           success++
         } catch (error: unknown) {
           failed++
+          failedInputs.current.push(input)
           failures.push(`${profileName}：${resolveActionErrorMessage(error, '创建失败')}`)
         }
         setProgress(Math.round(((i + 1) / total) * 100))
@@ -293,10 +304,27 @@ export function BatchRandomFingerprintModal({
       if (failures.length > 0) {
         toast.error(failures.slice(0, 3).join('\n'))
       }
+    } catch (error) {
+      toast.error(resolveActionErrorMessage(error, '准备插件来源失败'))
     } finally {
       setBusy(false)
       setProgressText('')
     }
+  }
+
+  const retryFailed = async () => {
+    const pending = [...failedInputs.current]
+    if (!pending.length || busy) return
+    failedInputs.current = []; setBusy(true)
+    let success = 0
+    try {
+      for (const input of pending) {
+        try { await createBrowserProfile(input); success++ }
+        catch (error) { failedInputs.current.push(input); toast.error(resolveActionErrorMessage(error, '重试失败')) }
+      }
+      setLastSummary(`重试完成：成功 ${success}，待重试 ${failedInputs.current.length}`)
+      if (success) onGenerated()
+    } finally { setBusy(false) }
   }
 
   return (
@@ -309,6 +337,7 @@ export function BatchRandomFingerprintModal({
       footer={
         <>
           <Button variant="secondary" onClick={closeIfIdle} disabled={busy}>关闭</Button>
+          {failedInputs.current.length > 0 && <Button variant="secondary" onClick={retryFailed} disabled={busy}>重试失败项（保留原来源）</Button>}
           <Button onClick={handleGenerate} loading={busy}>
             <Wand2 className="w-4 h-4" />
             开始生成
@@ -351,7 +380,8 @@ export function BatchRandomFingerprintModal({
           <FormItem label="标签" className="md:col-span-2">
             <TagInput value={tags} onChange={setTags} suggestions={allTags} placeholder="输入标签后按回车" />
           </FormItem>
-          <FormItem label="系统关键字" hint="每行一个" className="md:col-span-2">
+          <GroupExtensionInitOption groupId={groupId} value={syncGroupExtensions} onChange={setSyncGroupExtensions} onPlanChange={setExtensionPlanId} disabled={busy} className="md:col-span-2" />
+          <FormItem label="系统关键字" hint="每行一个" className="md:col-span-4">
             <Textarea value={keywordsText} onChange={event => setKeywordsText(event.target.value)} rows={3} placeholder="关键字" />
           </FormItem>
         </div>

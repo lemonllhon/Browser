@@ -2,43 +2,17 @@ package backend
 
 import (
 	"strings"
-	"time"
 
 	"trace-browser/backend/internal/browser"
 	"trace-browser/backend/internal/logger"
 )
 
 func (a *App) scheduleAutoSyncSharedExtensionDataAfterProfileStopped(profileId string) {
-	if a == nil {
-		return
-	}
-	go func() {
-		time.Sleep(500 * time.Millisecond)
-		a.autoSyncSharedExtensionDataAfterProfileStopped(profileId)
-	}()
+	a.scheduleExtensionSnapshotAfterStop(profileId)
 }
 
 func (a *App) autoSyncSharedExtensionDataAfterProfileStopped(profileId string) {
-	profileId = strings.TrimSpace(profileId)
-	if a == nil || profileId == "" {
-		return
-	}
-	dao, err := a.extensionDAO()
-	if err != nil {
-		logger.New("Extension").Error("自动数据同步初始化失败", logger.F("profile_id", profileId), logger.F("error", err.Error()))
-		return
-	}
-	sourceBindings, err := dao.ListBindingsByProfile(profileId)
-	if err != nil {
-		logger.New("Extension").Error("自动数据同步读取绑定失败", logger.F("profile_id", profileId), logger.F("error", err.Error()))
-		return
-	}
-	for _, sourceBinding := range sourceBindings {
-		if !isEnabledSharedExtensionBinding(sourceBinding) {
-			continue
-		}
-		a.autoSyncSharedExtensionBindingData(dao, sourceBinding)
-	}
+	a.scheduleExtensionSnapshotAfterStop(profileId)
 }
 
 func (a *App) autoSyncSharedExtensionBindingData(dao browser.ExtensionDAO, sourceBinding browser.ExtensionBinding) {

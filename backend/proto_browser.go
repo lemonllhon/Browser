@@ -67,6 +67,7 @@ func registerProtoHandlers(app *App, dispatcher *protoipc.Dispatcher) {
 	dispatcher.Register(protoipc.MethodBrowserUserDataDirOpen, app.handleProtoBrowserUserDataDirOpen)
 	dispatcher.Register(protoipc.MethodBrowserProfileUserDataDirOpen, app.handleProtoBrowserProfileUserDataDirOpen)
 	dispatcher.Register(protoipc.MethodBrowserExtensionList, app.handleProtoBrowserExtensionList)
+	dispatcher.Register("trace.browser.ExtensionLifecycle", app.handleProtoExtensionLifecycle)
 	dispatcher.Register(protoipc.MethodBrowserExtensionGet, app.handleProtoBrowserExtensionGet)
 	dispatcher.Register(protoipc.MethodBrowserExtensionDelete, app.handleProtoBrowserExtensionDelete)
 	dispatcher.Register(protoipc.MethodBrowserExtensionChooseArchive, app.handleProtoBrowserExtensionChooseArchive)
@@ -243,7 +244,7 @@ func (a *App) handleProtoBrowserProfileCopy(ctx context.Context, request protoip
 		}
 	}
 
-	profile, err := a.BrowserProfileCopy(strings.TrimSpace(input.ProfileID), strings.TrimSpace(input.NewName), input.CopyExtensions)
+	profile, err := a.BrowserProfileCopyWithOptions(strings.TrimSpace(input.ProfileID), strings.TrimSpace(input.NewName), input.CopyExtensions, input.GroupID, input.SetGroup, input.SyncGroupExtensions, input.ExtensionPlanID)
 	if err != nil {
 		return nil, protoBrowserOperationError("复制浏览器实例失败", err)
 	}
@@ -497,7 +498,7 @@ func (a *App) handleProtoBrowserGroupMoveProfiles(ctx context.Context, request p
 		}
 	}
 
-	if err := a.MoveInstancesToGroup(input.ProfileIDs, strings.TrimSpace(input.GroupID)); err != nil {
+	if err := a.MoveInstancesToGroupWithExtensions(input.ProfileIDs, strings.TrimSpace(input.GroupID), input.SyncGroupExtensions); err != nil {
 		return nil, protoBrowserOperationError("移动浏览器实例到分组失败", err)
 	}
 	return protoipc.EncodeBrowserActionResponse(protoipc.BrowserActionResponse{OK: true}), nil
@@ -701,6 +702,9 @@ func browserProfileInputFromProto(input protoipc.BrowserProfileInput) BrowserPro
 	var fingerprintIntent browser.FingerprintIntent
 	_ = json.Unmarshal([]byte(input.FingerprintIntentJSON), &fingerprintIntent)
 	return BrowserProfileInput{
+		SyncGroupExtensions:          input.SyncGroupExtensions,
+		ExtensionPlanID:              input.ExtensionPlanID,
+		ExtensionRequestID:           input.ExtensionRequestID,
 		ProfileName:                  input.ProfileName,
 		UserDataDir:                  input.UserDataDir,
 		CoreId:                       input.CoreID,

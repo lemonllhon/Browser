@@ -111,12 +111,28 @@ func (a *App) DeleteGroup(groupId string) error {
 		log.Error("获取待删除分组失败", logger.F("group_id", groupId), logger.F("error", err))
 		return err
 	}
+	movedIDs := []string{}
+	for _, profile := range a.browserMgr.List() {
+		if profile.GroupId == groupId {
+			movedIDs = append(movedIDs, profile.ProfileId)
+		}
+	}
 
 	if err := a.browserMgr.GroupDAO.Delete(groupId); err != nil {
 		log.Error("删除分组失败", logger.F("group_id", groupId), logger.F("error", err))
 		return err
 	}
 	a.syncProfilesMovedFromDeletedGroup(groupId, group.ParentId)
+	for _, id := range movedIDs {
+		if err := a.queueGroupExtensionInitialization(id, groupId, group.ParentId, false, ""); err != nil {
+			return fmt.Errorf("分组已删除，取消插件计划失败：%w", err)
+		}
+	}
+	if a.browserMgr.ExtensionDAO != nil {
+		if err := updateExtensionRecord[ExtensionGroupState](a, "group", groupId, func(state *ExtensionGroupState) error { state.ExtensionIDs = nil; return nil }); err != nil {
+			return err
+		}
+	}
 	log.Info("分组已删除", logger.F("group_id", groupId))
 	a.emitGroupDataUpdated()
 	a.emitProfileDataUpdated()
@@ -125,6 +141,10 @@ func (a *App) DeleteGroup(groupId string) error {
 
 // MoveInstancesToGroup 批量移动实例到分组
 func (a *App) MoveInstancesToGroup(profileIds []string, groupId string) error {
+	return a.MoveInstancesToGroupWithExtensions(profileIds, groupId, false)
+}
+
+func (a *App) MoveInstancesToGroupWithExtensions(profileIds []string, groupId string, syncExtensions bool) error {
 	log := logger.New("Group")
 	if err := a.validateProfileGroupID(groupId); err != nil {
 		return err
@@ -133,12 +153,29 @@ func (a *App) MoveInstancesToGroup(profileIds []string, groupId string) error {
 	if !ok {
 		return fmt.Errorf("ProfileDAO 不支持批量移动")
 	}
+	previous := map[string]string{}
+	for _, id := range normalizeStringList(profileIds) {
+		profile, err := a.requireProfile(id)
+		if err != nil {
+			return err
+		}
+		previous[id] = profile.GroupId
+	}
 
 	if err := dao.MoveToGroup(profileIds, groupId); err != nil {
 		log.Error("批量移动实例失败", logger.F("count", len(profileIds)), logger.F("error", err))
 		return err
 	}
 	a.syncProfilesMovedToGroup(profileIds, groupId)
+	for id, oldGroup := range previous {
+		if oldGroup != groupId || syncExtensions {
+			if err := a.queueGroupExtensionInitialization(id, oldGroup, groupId, syncExtensions, ""); err != nil {
+				a.emitGroupDataUpdated()
+				a.emitProfileDataUpdated()
+				return fmt.Errorf("分组已移动，插件初始化登记失败：%w", err)
+			}
+		}
+	}
 	log.Info("实例已移动到分组", logger.F("count", len(profileIds)), logger.F("group_id", groupId))
 	a.emitGroupDataUpdated()
 	a.emitProfileDataUpdated()

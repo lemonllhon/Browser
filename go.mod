@@ -13,6 +13,7 @@ require (
 	github.com/sagernet/sing v0.8.13
 	github.com/sagernet/sing-box v1.13.19
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.2
+	github.com/syndtr/goleveldb v1.0.0
 	github.com/wailsapp/wails/v3 v3.0.0-alpha.96
 	github.com/xtls/xray-core v1.260327.0
 	github.com/zalando/go-keyring v0.2.6

@@ -1,3 +1,5 @@
+import { GroupExtensionInitOption } from '../components/ExtensionInitialization'
+import { GroupSelector } from '../components/GroupSelector'
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { Button, Card, Checkbox, FormItem, Input, Select, toast } from '../../../shared/components'
@@ -11,7 +13,10 @@ export function BrowserCopyPage() {
   const [targetName, setTargetName] = useState('')
   const [saving, setSaving] = useState(false)
   const [copyExtensions, setCopyExtensions] = useState(false)
-  const sharedData = useBrowserSharedData(['profiles'])
+  const [groupId, setGroupId] = useState('')
+  const [syncGroupExtensions, setSyncGroupExtensions] = useState(false)
+  const [extensionPlanId, setExtensionPlanId] = useState('')
+  const sharedData = useBrowserSharedData(['profiles', 'groups'])
   const profiles = sharedData.profiles
 
   useEffect(() => {
@@ -22,20 +27,22 @@ export function BrowserCopyPage() {
     if (!sharedData.loaded.profiles) return
     setSourceId(current => {
       if (current && profiles.some(item => item.profileId === current)) return current
-      return profiles[0]?.profileId || ''
+      return profiles.find(item => !item.running)?.profileId || ''
     })
   }, [profiles, sharedData.loaded.profiles])
 
   const sourceProfile = profiles.find(item => item.profileId === sourceId)
 
+  useEffect(() => { setGroupId(sourceProfile?.groupId || ''); setExtensionPlanId('') }, [sourceProfile?.profileId])
+
   const handleCopy = async () => {
-    if (!sourceProfile || !targetName) {
+    if (!sourceProfile || !targetName.trim()) {
       toast.error('请填写目标名称')
       return
     }
     setSaving(true)
     try {
-      await copyBrowserProfile(sourceProfile.profileId, targetName, copyExtensions)
+      await copyBrowserProfile(sourceProfile.profileId, targetName.trim(), copyExtensions, { groupId, syncGroupExtensions, extensionPlanId })
       toast.success('配置已复制')
       navigate('/browser/list')
     } catch (error) {
@@ -54,7 +61,7 @@ export function BrowserCopyPage() {
         </div>
         <div className="flex gap-2">
           <Button variant="secondary" size="sm" onClick={() => navigate('/browser/list')}>返回列表</Button>
-          <Button size="sm" onClick={handleCopy} loading={saving} disabled={copyExtensions && !!sourceProfile?.running}>生成配置</Button>
+          <Button size="sm" onClick={handleCopy} loading={saving} disabled={!!sourceProfile?.running}>生成配置</Button>
         </div>
       </div>
 
@@ -64,15 +71,17 @@ export function BrowserCopyPage() {
             <Select
               value={sourceId}
               onChange={e => setSourceId(e.target.value)}
-              options={profiles.map(item => ({ value: item.profileId, label: item.profileName }))}
+              options={profiles.map(item => ({ value: item.profileId, label: `${item.profileName}${item.running ? '（运行中）' : ''}`, disabled: item.running }))}
             />
           </FormItem>
           <FormItem label="新配置名称">
             <Input value={targetName} onChange={e => setTargetName(e.target.value)} placeholder="请输入名称" />
           </FormItem>
+          <FormItem label="目标分组"><GroupSelector groups={sharedData.groups} value={groupId} onChange={setGroupId} placeholder="未分组" /></FormItem>
+          <GroupExtensionInitOption groupId={groupId} value={syncGroupExtensions} onChange={setSyncGroupExtensions} onPlanChange={setExtensionPlanId} disabled={saving} />
           <div className="space-y-2 md:col-span-2">
             <Checkbox checked={copyExtensions} onChange={setCopyExtensions} disabled={saving} label="复制插件及插件数据" />
-            <p className="text-xs text-[var(--color-text-muted)]">保留插件设置、油猴脚本等数据及原有绑定方式，不复制网站 Cookie、登录状态和浏览记录。复制插件数据前请先停止源实例。</p>
+            <p className="text-xs text-[var(--color-text-muted)]">保留插件设置、油猴脚本等数据及启用状态，每个副本独立保存，不复制网站 Cookie、登录状态和浏览记录。复制插件数据前请先停止源实例。</p>
           </div>
           {sourceProfile && (
             <div className="rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-3 py-2 text-xs text-[var(--color-text-muted)] md:self-end">

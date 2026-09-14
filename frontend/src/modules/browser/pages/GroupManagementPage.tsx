@@ -1,3 +1,4 @@
+import { ExtensionGroupManager } from '../components/ExtensionGroupManager'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Folder, FolderInput, FolderPlus, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
 import { Badge, Button, Card, FormItem, Input, Select, toast } from '../../../shared/components'
@@ -442,13 +443,16 @@ export function GroupManagementPage({ embedded = false }: { embedded?: boolean }
     }
   }
 
+  const [syncGroupExtensions, setSyncGroupExtensions] = useState(false)
+  const [extensionGroupsOpen, setExtensionGroupsOpen] = useState(false)
+
   const handleMoveSelected = async () => {
     const ids = Array.from(selectedIds)
     if (!ids.length) return
 
     setSaving(true)
     try {
-      await moveInstancesToGroup(ids, targetGroupId)
+      await moveInstancesToGroup(ids, targetGroupId, syncGroupExtensions)
       toast.success(`已移动 ${ids.length} 个实例`)
       setSelectedIds(new Set())
       await load()
@@ -461,6 +465,7 @@ export function GroupManagementPage({ embedded = false }: { embedded?: boolean }
 
   return (
     <div className="flex h-full animate-fade-in">
+      <ExtensionGroupManager open={extensionGroupsOpen} onClose={() => setExtensionGroupsOpen(false)} groupId={groups.some(item => item.groupId === selectedGroupId) ? selectedGroupId : ''} />
       <GroupPanel
         groups={groups}
         selectedGroupId={selectedGroupId}
@@ -475,6 +480,7 @@ export function GroupManagementPage({ embedded = false }: { embedded?: boolean }
 
       <div className="flex-1 flex flex-col overflow-hidden p-5 gap-4">
         <div className="flex items-center justify-between">
+          <Button size="sm" variant="secondary" onClick={() => setExtensionGroupsOpen(true)}>管理分组插件</Button>
           {!embedded ? (
             <div>
               <h1 className="text-xl font-semibold text-[var(--color-text-primary)]">分组管理</h1>
@@ -537,6 +543,7 @@ export function GroupManagementPage({ embedded = false }: { embedded?: boolean }
                 ]}
                 className="w-52"
               />
+              <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={syncGroupExtensions} disabled={!targetGroupId || saving} onChange={event => setSyncGroupExtensions(event.target.checked)} />下次启动补充目标组插件及数据</label>
               <Button size="sm" onClick={handleMoveSelected} loading={saving}>移动实例</Button>
               <button onClick={() => setSelectedIds(new Set())} className="shrink-0 text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]">
                 <X className="w-4 h-4" />

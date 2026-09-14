@@ -1,3 +1,5 @@
+import { createExtensionRequestId } from '../../../shared/ipc/extensionLifecycle'
+import { GroupExtensionInitOption } from '../components/ExtensionInitialization'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { FolderOpen, Layers } from 'lucide-react'
@@ -175,6 +177,9 @@ export function BrowserEditPage() {
   const [launchArgsText, setLaunchArgsText] = useState('')
   const [allTags, setAllTags] = useState<string[]>([])
   const [saving, setSaving] = useState(false)
+  const [syncGroupExtensions, setSyncGroupExtensions] = useState(false)
+  const [extensionPlanId, setExtensionPlanId] = useState('')
+  const createRequestId = useRef(createExtensionRequestId())
   const [proxyPickerOpen, setProxyPickerOpen] = useState(false)
   const [isDirty, setIsDirty] = useState(false)
   const [leaveConfirm, setLeaveConfirm] = useState(false)
@@ -360,6 +365,7 @@ export function BrowserEditPage() {
     setSaving(true)
     const payload: BrowserProfileInput = {
       ...formData,
+      syncGroupExtensions, extensionPlanId, extensionRequestId: isCreate ? createRequestId.current : undefined,
       profileName: formData.profileName.trim(),
       userDataDir: formData.userDataDir.trim(),
       proxyConfig: formData.proxyConfig.trim(),
@@ -597,11 +603,12 @@ export function BrowserEditPage() {
             <GroupSelector
               groups={groups}
               value={formData.groupId || ''}
-              onChange={groupId => handleChange('groupId', groupId)}
+              onChange={groupId => { handleChange('groupId', groupId); setExtensionPlanId('') }}
               placeholder="未分组"
               className="w-full"
             />
           </FormItem>
+          <GroupExtensionInitOption groupId={formData.groupId || ''} value={syncGroupExtensions} onChange={value => { setSyncGroupExtensions(value); setIsDirty(true) }} onPlanChange={setExtensionPlanId} disabled={saving} />
         </div>
       </Card>
 

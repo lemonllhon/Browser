@@ -86,6 +86,7 @@ func (a *App) markProfileRunningLocked(profileId string, profile *BrowserProfile
 	profile.DebugReady = debugReady
 	profile.Pid = pid
 	profile.LastStartAt = time.Now().Format(time.RFC3339)
+	a.recordExtensionSessionStarted(profile)
 	profile.RuntimeWarning = runtimeWarning
 	profile.LastError = ""
 	if cmd != nil {

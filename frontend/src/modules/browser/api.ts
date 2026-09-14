@@ -1,3 +1,4 @@
+import { withExtensionInitialization } from './components/ExtensionInitialization'
 import type { BrowserProfile, BrowserProfileInput, BrowserTab, BrowserSettings, BrowserCore, BrowserCoreInput, BrowserCoreValidateResult, BrowserProxy, BrowserProxyRoute, BrowserCoreExtended, BrowserExtension, BrowserExtensionAssignInput, BrowserExtensionAutoBindInput, BrowserExtensionBinding, BrowserExtensionImportInput, BrowserExtensionImportResult, BrowserExtensionStoreDetailResult, BrowserExtensionStoreItem, BrowserExtensionStoreSearchResult, BrowserExtensionSyncDataInput, BrowserExtensionUnassignInput, CookieExportFormat, CookieInfo, CookieImportResult, SnapshotInfo, BrowserBookmark, BrowserStartURL, BrowserGroup, BrowserGroupInput, BrowserGroupWithCount, FingerprintIntent, FingerprintMigrationPreflight, ProxyIPHealthResult, DefaultContentRule, WindowSyncActionResult, WindowSyncBatchInputDifferentItem, WindowSyncBatchInputResult, WindowSyncCandidate, WindowSyncLayoutSettings, WindowSyncSettings, WindowSyncStartInput, WindowSyncState } from './types'
 import {
   applyWindowSyncLayout as applyWindowSyncLayoutProto,
@@ -182,8 +183,8 @@ export async function setBrowserProfileLocked(profileId: string, locked: boolean
   return await setBrowserProfileLockedProto(profileId, locked)
 }
 
-export async function copyBrowserProfile(profileId: string, newName: string, copyExtensions = false): Promise<BrowserProfile | null> {
-  return await copyBrowserProfileProto(profileId, newName, copyExtensions)
+export async function copyBrowserProfile(profileId: string, newName: string, copyExtensions = false, options: { groupId?: string; syncGroupExtensions?: boolean; extensionPlanId?: string } = {}): Promise<BrowserProfile | null> {
+  return await copyBrowserProfileProto(profileId, newName, copyExtensions, options)
 }
 
 export type BrowserProfileBackupActionResult = ProtoBrowserProfileBackupActionResult
@@ -276,11 +277,11 @@ function isCloudProfileTransferProgress(progress: BrowserProfileBackupProgress):
 // ============================================================================
 
 export async function startBrowserInstance(profileId: string, preferredMarkerIndex?: number): Promise<BrowserProfile | null> {
-  return await startBrowserInstanceProto(profileId, preferredMarkerIndex)
+  return await withExtensionInitialization(() => startBrowserInstanceProto(profileId, preferredMarkerIndex))
 }
 
 export async function startBrowserInstanceByCode(code: string): Promise<BrowserProfile | null> {
-  return await startBrowserInstanceByCodeProto(code)
+  return await withExtensionInitialization(() => startBrowserInstanceByCodeProto(code))
 }
 
 export async function stopBrowserInstance(profileId: string): Promise<BrowserProfile | null> {
@@ -288,7 +289,7 @@ export async function stopBrowserInstance(profileId: string): Promise<BrowserPro
 }
 
 export async function restartBrowserInstance(profileId: string): Promise<BrowserProfile | null> {
-  return await restartBrowserInstanceProto(profileId)
+  return await withExtensionInitialization(() => restartBrowserInstanceProto(profileId))
 }
 
 export async function pinCenterBrowserInstance(profileId: string): Promise<boolean> {
@@ -948,6 +949,6 @@ export async function deleteGroup(groupId: string): Promise<boolean> {
   return await deleteBrowserGroupProto(groupId)
 }
 
-export async function moveInstancesToGroup(profileIds: string[], groupId: string): Promise<boolean> {
-  return await moveBrowserProfilesToGroupProto(profileIds, groupId)
+export async function moveInstancesToGroup(profileIds: string[], groupId: string, syncGroupExtensions = false): Promise<boolean> {
+  return await moveBrowserProfilesToGroupProto(profileIds, groupId, syncGroupExtensions)
 }

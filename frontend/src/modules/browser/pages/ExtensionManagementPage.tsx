@@ -1,3 +1,4 @@
+import { ExtensionGroupManager } from '../components/ExtensionGroupManager'
 import {type CSSProperties, type FormEvent, type ReactNode, useEffect, useMemo, useState} from 'react'
 import {
   Archive,
@@ -30,7 +31,6 @@ import {
   Input,
   Modal,
   Select,
-  Switch,
   Table,
   toast
 } from '../../../shared/components'
@@ -54,8 +54,6 @@ import {
   importBrowserExtensionDirectory,
   importBrowserExtensionURL,
   searchBrowserExtensionStore,
-  setBrowserExtensionAutoBind,
-  syncBrowserExtensionData,
   unassignBrowserExtensionProfiles
 } from '../api'
 import {clearRuntimeFileDrop, onRuntimeEvent, onRuntimeFileDrop, openExternalURL} from '../../../shared/backend/runtime'
@@ -73,11 +71,6 @@ const sourceTypeText: Record<string, string> = {
   directory: '目录',
 }
 
-const bindingModeText: Record<string, string> = {
-  shared: '共享',
-  exclusive: '独享',
-}
-
 const DEFAULT_EXTENSION_STORE_QUERY = ''
 const EXTENSION_STORE_SEARCH_LIMIT = 20
 
@@ -93,13 +86,6 @@ const sensitiveExtensionPermissions = new Set([
   'webRequestBlocking',
 ])
 
-type AutoDataSyncPayload = {
-  extensionId?: string
-  sourceProfileId?: string
-  targetProfileIds?: string[]
-  targetCount?: number
-}
-
 function formatTime(value: string) {
   if (!value) return '-'
   const date = new Date(value)
@@ -109,10 +95,6 @@ function formatTime(value: string) {
 
 function sourceLabel(value: string) {
   return sourceTypeText[value] || value || '-'
-}
-
-function bindingModeLabel(value: string) {
-  return bindingModeText[value] || value || '-'
 }
 
 function formatStoreCount(value: number | null | undefined) {
@@ -244,10 +226,6 @@ export function ExtensionManagementPage() {
   const [detailLoading, setDetailLoading] = useState(false)
   const [selectedExtension, setSelectedExtension] = useState<BrowserExtension | null>(null)
   const [bindingModalOpen, setBindingModalOpen] = useState(false)
-  const [autoBindModalOpen, setAutoBindModalOpen] = useState(false)
-  const [autoBindEnabled, setAutoBindEnabled] = useState(false)
-  const [autoBindMode, setAutoBindMode] = useState<'shared' | 'exclusive'>('shared')
-  const [autoBindSaving, setAutoBindSaving] = useState(false)
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
   const [deletingExtension, setDeletingExtension] = useState<BrowserExtension | null>(null)
   const [importModalOpen, setImportModalOpen] = useState(false)
@@ -271,12 +249,10 @@ export function ExtensionManagementPage() {
   const [bindings, setBindings] = useState<BrowserExtensionBinding[]>([])
   const [bindingsLoading, setBindingsLoading] = useState(false)
   const [selectedProfileIds, setSelectedProfileIds] = useState<Set<string>>(new Set())
-  const [bindingMode, setBindingMode] = useState<'shared' | 'exclusive'>('shared')
+  const bindingMode = 'independent'
+  const [extensionGroupsOpen, setExtensionGroupsOpen] = useState(false)
   const [bindingEnabled, setBindingEnabled] = useState(true)
   const [bindingSaving, setBindingSaving] = useState(false)
-  const [syncSourceProfileId, setSyncSourceProfileId] = useState('')
-  const [syncTargetProfileIds, setSyncTargetProfileIds] = useState<Set<string>>(new Set())
-  const [syncingData, setSyncingData] = useState(false)
   const sharedData = useBrowserSharedData(['extensions', 'profiles'])
 
   const selectedProfilesNeedRestart = useMemo(() => (
@@ -319,19 +295,6 @@ export function ExtensionManagementPage() {
     }
   }, [])
 
-  useEffect(() => {
-    return onRuntimeEvent<AutoDataSyncPayload>('browser:extension:auto-data-synced', payload => {
-      const targetCount = payload?.targetCount ?? payload?.targetProfileIds?.length ?? 0
-      if (targetCount > 0) {
-        toast.success(`自动数据同步完成：${targetCount} 个副实例已更新`)
-      }
-      void loadData(true)
-      if (bindingModalOpen && selectedExtension?.extensionId && payload?.extensionId === selectedExtension.extensionId) {
-        void loadBindings(selectedExtension.extensionId)
-      }
-    })
-  }, [bindingModalOpen, selectedExtension?.extensionId])
-
   const handleOpenDetail = async (record: BrowserExtension) => {
     setSelectedExtension(record)
     setDetailOpen(true)
@@ -352,9 +315,6 @@ export function ExtensionManagementPage() {
     setSelectedExtension(record)
     setBindingModalOpen(true)
     setSelectedProfileIds(new Set())
-    setSyncSourceProfileId('')
-    setSyncTargetProfileIds(new Set())
-    setBindingMode('shared')
     setBindingEnabled(true)
     setBindings([])
     try {
@@ -371,11 +331,9 @@ export function ExtensionManagementPage() {
     ])
   }
 
-  const handleOpenAutoBind = (record: BrowserExtension) => {
+  const handleOpenExtensionGroups = (record: BrowserExtension) => {
     setSelectedExtension(record)
-    setAutoBindEnabled(Boolean(record.autoBindEnabled))
-    setAutoBindMode(record.autoBindMode === 'exclusive' ? 'exclusive' : 'shared')
-    setAutoBindModalOpen(true)
+    setExtensionGroupsOpen(true)
   }
 
   const loadProfiles = async () => {
@@ -404,7 +362,7 @@ export function ExtensionManagementPage() {
     }
   }
 
-  const canVisibleRefresh = !detailOpen && !bindingModalOpen && !autoBindModalOpen && !deleteConfirmOpen && !importModalOpen && !importing && !bindingSaving && !autoBindSaving && !syncingData
+  const canVisibleRefresh = !detailOpen && !bindingModalOpen && !extensionGroupsOpen && !deleteConfirmOpen && !importModalOpen && !importing && !bindingSaving
   useVisibleRefresh(() => {
     void loadData(true)
     void loadProfiles()
@@ -420,7 +378,7 @@ export function ExtensionManagementPage() {
       } else {
         setDetailOpen(false)
         setBindingModalOpen(false)
-        setAutoBindModalOpen(false)
+        setExtensionGroupsOpen(false)
         setSelectedExtension(null)
         setBindings([])
       }
@@ -437,15 +395,6 @@ export function ExtensionManagementPage() {
       void loadProfiles().then(list => {
         const validIds = new Set(list.map(profile => profile.profileId))
         setSelectedProfileIds(prev => {
-          const next = new Set<string>()
-          prev.forEach(profileId => {
-            if (validIds.has(profileId)) {
-              next.add(profileId)
-            }
-          })
-          return next
-        })
-        setSyncTargetProfileIds(prev => {
           const next = new Set<string>()
           prev.forEach(profileId => {
             if (validIds.has(profileId)) {
@@ -715,55 +664,8 @@ export function ExtensionManagementPage() {
 
   const boundProfileIds = useMemo(() => new Set(bindings.map(item => item.profileId)), [bindings])
 
-  const syncSourceCandidates = useMemo(() => (
-    sortedProfiles.filter(profile => {
-      const binding = bindingMap.get(profile.profileId)
-      return Boolean(binding?.enabled) && !profile.running
-    })
-  ), [sortedProfiles, bindingMap])
-
-  const syncTargetCandidates = useMemo(() => (
-    sortedProfiles.filter(profile => {
-      const binding = bindingMap.get(profile.profileId)
-      return Boolean(binding?.enabled) && binding?.mode === 'shared' && !profile.running && profile.profileId !== syncSourceProfileId
-    })
-  ), [sortedProfiles, bindingMap, syncSourceProfileId])
-
-  const syncSourceOptions = useMemo(() => (
-    syncSourceCandidates.length > 0
-      ? syncSourceCandidates.map(profile => ({ value: profile.profileId, label: profile.profileName || profile.profileId }))
-      : [{ value: '', label: '暂无可选主实例' }]
-  ), [syncSourceCandidates])
-
-  const syncTargetCandidateIds = useMemo(() => new Set(syncTargetCandidates.map(profile => profile.profileId)), [syncTargetCandidates])
-
-  const syncSelectedTargetCount = useMemo(() => (
-    Array.from(syncTargetProfileIds).filter(profileId => syncTargetCandidateIds.has(profileId)).length
-  ), [syncTargetProfileIds, syncTargetCandidateIds])
-
-  useEffect(() => {
-    if (!bindingModalOpen) return
-    setSyncSourceProfileId(prev => (
-      prev && syncSourceCandidates.some(profile => profile.profileId === prev)
-        ? prev
-        : (syncSourceCandidates[0]?.profileId || '')
-    ))
-  }, [bindingModalOpen, syncSourceCandidates])
-
-  useEffect(() => {
-    setSyncTargetProfileIds(prev => {
-      const next = new Set<string>()
-      prev.forEach(profileId => {
-        if (syncTargetCandidateIds.has(profileId)) {
-          next.add(profileId)
-        }
-      })
-      return next
-    })
-  }, [syncTargetCandidateIds])
-
   const toggleProfileSelection = (profileId: string) => {
-    if (boundProfileIds.has(profileId)) return
+    if (boundProfileIds.has(profileId) || profiles.some(profile => profile.profileId === profileId && profile.running)) return
     setSelectedProfileIds(prev => {
       const next = new Set(prev)
       if (next.has(profileId)) {
@@ -776,32 +678,11 @@ export function ExtensionManagementPage() {
   }
 
   const handleSelectUnboundProfiles = () => {
-    setSelectedProfileIds(new Set(sortedProfiles.filter(profile => !boundProfileIds.has(profile.profileId)).map(profile => profile.profileId)))
+    setSelectedProfileIds(new Set(sortedProfiles.filter(profile => !profile.running && !boundProfileIds.has(profile.profileId)).map(profile => profile.profileId)))
   }
 
   const handleClearProfileSelection = () => {
     setSelectedProfileIds(new Set())
-  }
-
-  const toggleSyncTargetProfile = (profileId: string) => {
-    if (!syncTargetCandidateIds.has(profileId)) return
-    setSyncTargetProfileIds(prev => {
-      const next = new Set(prev)
-      if (next.has(profileId)) {
-        next.delete(profileId)
-      } else {
-        next.add(profileId)
-      }
-      return next
-    })
-  }
-
-  const handleSelectAllSyncTargets = () => {
-    setSyncTargetProfileIds(new Set(syncTargetCandidates.map(profile => profile.profileId)))
-  }
-
-  const handleClearSyncTargets = () => {
-    setSyncTargetProfileIds(new Set())
   }
 
   const refreshSelectedExtension = async () => {
@@ -811,32 +692,6 @@ export function ExtensionManagementPage() {
       setSelectedExtension(detail)
     }
     await loadData(true)
-  }
-
-  const handleSaveAutoBind = async () => {
-    if (!selectedExtension) return
-    setAutoBindSaving(true)
-    try {
-      const detail = await setBrowserExtensionAutoBind({
-        extensionId: selectedExtension.extensionId,
-        enabled: autoBindEnabled,
-        mode: autoBindMode,
-      })
-      if (detail) {
-        setSelectedExtension(detail)
-      }
-      await loadData(true)
-      if (bindingModalOpen) {
-        await loadBindings(selectedExtension.extensionId)
-      }
-      setAutoBindModalOpen(false)
-      const runningCount = profiles.filter(profile => profile.running).length
-      toast.success(autoBindEnabled && runningCount > 0 ? `自动绑定已开启，${runningCount} 个运行中实例需重启后生效` : (autoBindEnabled ? '自动绑定已开启' : '自动绑定已关闭'))
-    } catch (error: unknown) {
-      toast.error(errorMessage(error, '保存自动绑定失败'), 6000)
-    } finally {
-      setAutoBindSaving(false)
-    }
   }
 
   const handleAssignSelectedProfiles = async () => {
@@ -858,7 +713,7 @@ export function ExtensionManagementPage() {
       setSelectedProfileIds(new Set())
       await refreshSelectedExtension()
       const runningCount = profiles.filter(profile => profileIds.includes(profile.profileId) && profile.running).length
-      toast.success(runningCount > 0 ? `扩展绑定已保存，${runningCount} 个运行中实例需重启后生效` : '扩展绑定已保存')
+      toast.success(runningCount > 0 ? `扩展绑定已保存，${runningCount} 个请先停止所选运行中实例` : '扩展绑定已保存')
     } catch (error: unknown) {
       toast.error(errorMessage(error, '保存扩展绑定失败'), 6000)
     } finally {
@@ -882,7 +737,7 @@ export function ExtensionManagementPage() {
       })
       await refreshSelectedExtension()
       const runningCount = profiles.filter(profile => profileIds.includes(profile.profileId) && profile.running).length
-      toast.success(runningCount > 0 ? `扩展绑定已移除，${runningCount} 个运行中实例需重启后生效` : '扩展绑定已移除')
+      toast.success(runningCount > 0 ? `扩展绑定已移除，${runningCount} 个请先停止所选运行中实例` : '扩展绑定已移除')
     } catch (error: unknown) {
       toast.error(errorMessage(error, '移除扩展绑定失败'), 6000)
     } finally {
@@ -892,7 +747,7 @@ export function ExtensionManagementPage() {
 
   const handleUpdateBinding = async (binding: BrowserExtensionBinding, changes: Partial<Pick<BrowserExtensionBinding, 'mode' | 'enabled'>>) => {
     if (!selectedExtension) return
-    const nextMode = changes.mode || binding.mode || 'shared'
+    const nextMode = 'independent'
     const nextEnabled = changes.enabled ?? binding.enabled
     setBindingSaving(true)
     try {
@@ -906,39 +761,11 @@ export function ExtensionManagementPage() {
       await refreshSelectedExtension()
       const profile = profiles.find(item => item.profileId === binding.profileId)
       const message = '扩展绑定已更新'
-      toast.success(profile?.running ? `${message}，运行中实例需重启后生效` : message)
+      toast.success(profile?.running ? `${message}，请先停止所选运行中实例` : message)
     } catch (error: unknown) {
       toast.error(errorMessage(error, '更新扩展绑定失败'), 6000)
     } finally {
       setBindingSaving(false)
-    }
-  }
-
-  const handleSyncExtensionData = async () => {
-    if (!selectedExtension) return
-    const targetProfileIds = Array.from(syncTargetProfileIds).filter(profileId => syncTargetCandidateIds.has(profileId))
-    if (!syncSourceProfileId) {
-      toast.warning('请选择主实例')
-      return
-    }
-    if (targetProfileIds.length === 0) {
-      toast.warning('请选择副实例')
-      return
-    }
-    setSyncingData(true)
-    try {
-      const list = await syncBrowserExtensionData({
-        extensionId: selectedExtension.extensionId,
-        sourceProfileId: syncSourceProfileId,
-        targetProfileIds,
-      })
-      setBindings(list)
-      await refreshSelectedExtension()
-      toast.success(`数据同步完成：${targetProfileIds.length} 个副实例已更新`)
-    } catch (error: unknown) {
-      toast.error(errorMessage(error, '数据同步失败'), 6000)
-    } finally {
-      setSyncingData(false)
     }
   }
 
@@ -953,9 +780,7 @@ export function ExtensionManagementPage() {
           <div className="flex items-center gap-2">
             <FileCode2 className="w-4 h-4 text-[var(--color-text-muted)] shrink-0" />
             <span className="font-medium text-[var(--color-text-primary)] truncate" title={record.name || record.extensionId}>{record.name || record.extensionId}</span>
-            {record.autoBindEnabled && (
-              <Badge size="sm" variant="success">自动{bindingModeLabel(record.autoBindMode)}</Badge>
-            )}
+
           </div>
           {record.description && (
             <p className="mt-1 text-xs text-[var(--color-text-muted)] line-clamp-1">{record.description}</p>
@@ -1013,9 +838,9 @@ export function ExtensionManagementPage() {
           </Button>
           <Button
             size="sm"
-            variant={record.autoBindEnabled ? 'primary' : 'secondary'}
-            onClick={() => handleOpenAutoBind(record)}
-            title={record.autoBindEnabled ? `自动绑定：${bindingModeLabel(record.autoBindMode)}` : '自动绑定'}
+            variant="secondary"
+            onClick={() => handleOpenExtensionGroups(record)}
+            title="组织分组与数据来源"
           >
             <Settings2 className="w-4 h-4" />
           </Button>
@@ -1081,6 +906,7 @@ export function ExtensionManagementPage() {
           <p className="text-sm text-[var(--color-text-muted)] mt-1">管理已登记的浏览器扩展插件，支持拖拽 ZIP、CRX 或扩展目录导入</p>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
+          <Button size="sm" variant="secondary" onClick={() => { setSelectedExtension(null); setExtensionGroupsOpen(true) }}>分组管理／从实例收录</Button>
           <Button size="sm" variant="secondary" onClick={openStoreModal}>
             <Store className="w-4 h-4" />
             插件应用市场
@@ -1406,7 +1232,7 @@ export function ExtensionManagementPage() {
               <DetailItem label="Manifest 版本" value={selectedExtension.manifestVersion ? `MV${selectedExtension.manifestVersion}` : '-'} />
               <DetailItem label="来源" value={sourceLabel(selectedExtension.sourceType)} />
               <DetailItem label="绑定实例数量" value={String(selectedExtension.boundCount || 0)} />
-              <DetailItem label="自动绑定" value={selectedExtension.autoBindEnabled ? `开启 / ${bindingModeLabel(selectedExtension.autoBindMode)}` : '关闭'} />
+              <DetailItem label="数据保存" value="实例独立保存，按组织分组初始化" />
               <DetailItem label="更新时间" value={formatTime(selectedExtension.updatedAt)} />
               <DetailItem label="安装目录" value={selectedExtension.installDir || '-'} wide />
               <DetailItem label="来源地址" value={selectedExtension.sourceUrl || '-'} wide />
@@ -1427,11 +1253,11 @@ export function ExtensionManagementPage() {
       <Modal
         open={bindingModalOpen}
         onClose={() => {
-          if (!bindingSaving && !syncingData) setBindingModalOpen(false)
+          if (!bindingSaving) setBindingModalOpen(false)
         }}
         title="绑定实例"
         width="980px"
-        footer={<Button variant="secondary" onClick={() => setBindingModalOpen(false)} disabled={bindingSaving || syncingData}>关闭</Button>}
+        footer={<Button variant="secondary" onClick={() => setBindingModalOpen(false)} disabled={bindingSaving}>关闭</Button>}
       >
         {selectedExtension ? (
           <div className="space-y-4">
@@ -1466,7 +1292,7 @@ export function ExtensionManagementPage() {
                         type="checkbox"
                         checked={checked}
                         onChange={() => toggleProfileSelection(profile.profileId)}
-                        disabled={bindingSaving || Boolean(binding)}
+                        disabled={bindingSaving || profile.running || Boolean(binding)}
                         className="h-4 w-4"
                         title={binding ? '已绑定实例不能重复选择' : '选择后批量绑定'}
                       />
@@ -1479,27 +1305,18 @@ export function ExtensionManagementPage() {
                       <div className="flex items-center justify-end gap-1.5" onClick={(event) => event.stopPropagation()}>
                         {binding ? (
                           <>
-                            <Select
-                              value={binding.mode === 'exclusive' ? 'exclusive' : 'shared'}
-                              onChange={(event) => handleUpdateBinding(binding, { mode: event.target.value })}
-                              disabled={bindingSaving}
-                              className="w-24"
-                              options={[
-                                { value: 'shared', label: '共享' },
-                                { value: 'exclusive', label: '独享' },
-                              ]}
-                            />
+                            <Badge>{binding.mode === 'independent' ? '实例独立保存' : '下次启动迁移'}</Badge>
                             <Select
                               value={binding.enabled ? 'enabled' : 'disabled'}
                               onChange={(event) => handleUpdateBinding(binding, { enabled: event.target.value === 'enabled' })}
-                              disabled={bindingSaving}
+                              disabled={bindingSaving || profile.running}
                               className="w-20"
                               options={[
                                 { value: 'enabled', label: '启用' },
                                 { value: 'disabled', label: '停用' },
                               ]}
                             />
-                            <Button size="sm" variant="danger" onClick={() => handleUnassignProfiles([profile.profileId])} disabled={bindingSaving} title="解绑当前实例">
+                            <Button size="sm" variant="danger" onClick={() => handleUnassignProfiles([profile.profileId])} disabled={bindingSaving || profile.running} title="解绑当前实例">
                               <EyeOff className="w-4 h-4" />
                             </Button>
                           </>
@@ -1513,83 +1330,9 @@ export function ExtensionManagementPage() {
               </div>
             </div>
 
-            <div className="rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-3">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h4 className="text-sm font-semibold text-[var(--color-text-primary)]">数据同步</h4>
-                  <p className="mt-1 text-xs text-[var(--color-text-muted)]">主实例和副实例都需要处于未运行状态</p>
-                </div>
-              </div>
-
-              <div className="mt-3 space-y-3">
-                <div className="grid grid-cols-1 md:grid-cols-[minmax(260px,1fr)_auto_auto_auto] gap-2 items-end">
-                  <FormItem label="主实例">
-                    <Select
-                      value={syncSourceProfileId}
-                      onChange={(event) => {
-                        const nextSourceId = event.target.value
-                        setSyncSourceProfileId(nextSourceId)
-                        setSyncTargetProfileIds(prev => {
-                          const next = new Set(prev)
-                          next.delete(nextSourceId)
-                          return next
-                        })
-                      }}
-                      disabled={syncingData || syncSourceCandidates.length === 0}
-                      options={syncSourceOptions}
-                    />
-                  </FormItem>
-
-                  <Button className="md:self-end" onClick={handleSyncExtensionData} loading={syncingData} disabled={!syncSourceProfileId || syncSelectedTargetCount === 0}>
-                    {!syncingData && <RefreshCw className="w-4 h-4" />}
-                    执行数据同步
-                  </Button>
-                  <Button size="sm" variant="secondary" className="md:self-end" onClick={handleSelectAllSyncTargets} disabled={syncingData || syncTargetCandidates.length === 0}>选择副实例</Button>
-                  <Button size="sm" variant="ghost" className="md:self-end" onClick={handleClearSyncTargets} disabled={syncingData || syncTargetProfileIds.size === 0}>清空</Button>
-                </div>
-
-                <div>
-                  <div className="mb-1.5 flex items-center justify-between gap-2">
-                    <p className="text-sm font-medium text-[var(--color-text-secondary)]">副实例</p>
-                    <span className="text-xs text-[var(--color-text-muted)]">已选 {syncSelectedTargetCount} / {syncTargetCandidates.length}</span>
-                  </div>
-                  <div className="min-h-[96px] max-h-48 overflow-auto rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-elevated)] p-2">
-                    {syncTargetCandidates.length === 0 ? (
-                      <div className="flex min-h-[76px] items-center justify-center text-xs text-[var(--color-text-muted)]">暂无可选副实例</div>
-                    ) : (
-                      <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-1.5">
-                        {syncTargetCandidates.map(profile => {
-                          const checked = syncTargetProfileIds.has(profile.profileId)
-                          const label = profile.profileName || profile.profileId
-                          return (
-                            <label
-                              key={profile.profileId}
-                              title={`${label} (${profile.profileId})`}
-                              className={`grid h-11 min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-2 rounded-md border px-2 text-xs transition-colors ${
-                                checked
-                                  ? 'border-[var(--color-accent)] bg-[var(--color-accent-muted)] text-[var(--color-text-primary)]'
-                                  : 'border-[var(--color-border-default)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)]'
-                              }`}
-                            >
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                disabled={syncingData}
-                                onChange={() => toggleSyncTargetProfile(profile.profileId)}
-                                className="h-4 w-4"
-                              />
-                              <span className="min-w-0">
-                                <span className="block truncate font-medium">{label}</span>
-                                <span className="block truncate text-[10px] text-[var(--color-text-muted)]">{profile.profileId}</span>
-                              </span>
-                            </label>
-                          )
-                        })}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
+            <div className="rounded-lg border border-[var(--color-border-default)] p-3 space-y-2">
+              <p className="text-xs text-[var(--color-text-muted)]">每个实例独立保存插件数据。批量分发及数据来源统一在组织分组中管理。</p>
+              <Button size="sm" variant="secondary" onClick={() => { setBindingModalOpen(false); setExtensionGroupsOpen(true) }}>分组分配与数据来源</Button>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-[1fr_150px_120px_auto] gap-2 items-end">
@@ -1598,20 +1341,10 @@ export function ExtensionManagementPage() {
                 <Button size="sm" variant="ghost" onClick={handleClearProfileSelection} disabled={bindingSaving || selectedProfileIds.size === 0}>清空选择</Button>
                 <span className="text-xs text-[var(--color-text-muted)]">已选 {selectedProfileIds.size} 个实例</span>
                 {selectedProfilesNeedRestart && (
-                  <span className="text-xs text-[var(--color-warning)]">运行中实例需重启后生效</span>
+                  <span className="text-xs text-[var(--color-warning)]">请先停止所选运行中实例</span>
                 )}
               </div>
-              <FormItem label="绑定模式">
-                <Select
-                  value={bindingMode}
-                  onChange={(event) => setBindingMode(event.target.value as 'shared' | 'exclusive')}
-                  disabled={bindingSaving}
-                  options={[
-                    { value: 'shared', label: '共享' },
-                    { value: 'exclusive', label: '独享' },
-                  ]}
-                />
-              </FormItem>
+              <FormItem label="保存方式"><span className="text-sm">实例独立保存</span></FormItem>
               <FormItem label="状态">
                 <Select
                   value={bindingEnabled ? 'enabled' : 'disabled'}
@@ -1634,51 +1367,7 @@ export function ExtensionManagementPage() {
         )}
       </Modal>
 
-      <Modal
-        open={autoBindModalOpen}
-        onClose={() => {
-          if (!autoBindSaving) setAutoBindModalOpen(false)
-        }}
-        title="自动绑定"
-        width="520px"
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setAutoBindModalOpen(false)} disabled={autoBindSaving}>取消</Button>
-            <Button onClick={handleSaveAutoBind} loading={autoBindSaving}>保存</Button>
-          </>
-        }
-      >
-        {selectedExtension ? (
-          <div className="space-y-4">
-            <div className="min-w-0">
-              <h3 className="truncate text-base font-semibold text-[var(--color-text-primary)]">{selectedExtension.name || selectedExtension.extensionId}</h3>
-              <p className="mt-1 text-xs text-[var(--color-text-muted)]">{selectedExtension.extensionId}</p>
-            </div>
-            <FormItem label="自动绑定">
-              <div className="flex items-center gap-3 rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 py-2">
-                <Switch checked={autoBindEnabled} onChange={setAutoBindEnabled} disabled={autoBindSaving} />
-                <span className="text-sm text-[var(--color-text-secondary)]">{autoBindEnabled ? '开启' : '关闭'}</span>
-              </div>
-            </FormItem>
-            <FormItem label="自动绑定模式">
-              <Select
-                value={autoBindMode}
-                onChange={(event) => setAutoBindMode(event.target.value as 'shared' | 'exclusive')}
-                disabled={autoBindSaving || !autoBindEnabled}
-                options={[
-                  { value: 'shared', label: '共享' },
-                  { value: 'exclusive', label: '独享' },
-                ]}
-              />
-            </FormItem>
-            <div className="rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-muted)] p-3 text-xs text-[var(--color-text-secondary)]">
-              开启后，新建、复制和启动实例时会自动绑定该扩展；保存时也会立即绑定当前已有实例。
-            </div>
-          </div>
-        ) : (
-          <div className="py-10 text-center text-sm text-[var(--color-text-muted)]">未选择扩展</div>
-        )}
-      </Modal>
+      <ExtensionGroupManager open={extensionGroupsOpen} onClose={() => setExtensionGroupsOpen(false)} extensionId={selectedExtension?.extensionId} />
 
       <Modal
         open={importModalOpen}

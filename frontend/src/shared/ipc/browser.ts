@@ -95,6 +95,9 @@ export type ProtoBrowserProfile = {
 }
 
 export type ProtoBrowserProfileInput = {
+  syncGroupExtensions?: boolean
+  extensionPlanId?: string
+  extensionRequestId?: string
   profileName: string
   userDataDir: string
   coreId: string
@@ -159,7 +162,7 @@ export async function listBrowserProfiles(tag = ''): Promise<ProtoBrowserProfile
 }
 
 export async function createBrowserProfile(input: ProtoBrowserProfileInput): Promise<ProtoBrowserProfile | null> {
-  const payload = await browserProtoClient.request(METHOD_BROWSER_PROFILE_CREATE, encodeBrowserProfileCreateRequest({ profile: input }))
+  const payload = await browserProtoClient.request(METHOD_BROWSER_PROFILE_CREATE, encodeBrowserProfileCreateRequest({ profile: input }), input.syncGroupExtensions ? 180000 : undefined)
   return decodeBrowserProfileResponse(payload).profile
 }
 
@@ -188,8 +191,8 @@ export async function setBrowserProfileLocked(profileId: string, locked: boolean
   return decodeBrowserProfileResponse(payload).profile
 }
 
-export async function copyBrowserProfile(profileId: string, newName: string, copyExtensions = false): Promise<ProtoBrowserProfile | null> {
-  const payload = await browserProtoClient.request(METHOD_BROWSER_PROFILE_COPY, encodeBrowserProfileCopyRequest({ profileId, newName, copyExtensions }), copyExtensions ? 120000 : undefined)
+export async function copyBrowserProfile(profileId: string, newName: string, copyExtensions = false, options: { groupId?: string; syncGroupExtensions?: boolean; extensionPlanId?: string } = {}): Promise<ProtoBrowserProfile | null> {
+  const payload = await browserProtoClient.request(METHOD_BROWSER_PROFILE_COPY, encodeBrowserProfileCopyRequest({ profileId, newName, copyExtensions, ...options }), copyExtensions || options.syncGroupExtensions ? 180000 : undefined)
   return decodeBrowserProfileResponse(payload).profile
 }
 
@@ -298,8 +301,8 @@ export async function deleteBrowserGroup(groupId: string): Promise<boolean> {
   return decodeBrowserActionResponse(payload).ok
 }
 
-export async function moveBrowserProfilesToGroup(profileIds: string[], groupId: string): Promise<boolean> {
-  const payload = await browserProtoClient.request(METHOD_BROWSER_GROUP_MOVE_PROFILES, encodeBrowserGroupMoveProfilesRequest({ profileIds, groupId }))
+export async function moveBrowserProfilesToGroup(profileIds: string[], groupId: string, syncGroupExtensions = false): Promise<boolean> {
+  const payload = await browserProtoClient.request(METHOD_BROWSER_GROUP_MOVE_PROFILES, encodeBrowserGroupMoveProfilesRequest({ profileIds, groupId, syncGroupExtensions }))
   return decodeBrowserActionResponse(payload).ok
 }
 
@@ -340,11 +343,15 @@ export function encodeBrowserFingerprintMigrationConfirmRequest(message: { profi
   ])
 }
 
-export function encodeBrowserProfileCopyRequest(message: { profileId: string; newName: string; copyExtensions?: boolean }): Uint8Array {
+export function encodeBrowserProfileCopyRequest(message: { profileId: string; newName: string; copyExtensions?: boolean; groupId?: string; syncGroupExtensions?: boolean; extensionPlanId?: string }): Uint8Array {
   return concatBytes([
     encodeStringField(1, message.profileId),
     encodeStringField(2, message.newName),
     encodeBoolField(3, message.copyExtensions ?? false),
+    encodeStringField(4, message.groupId ?? ''),
+    encodeBoolField(5, message.groupId !== undefined),
+    encodeBoolField(6, message.syncGroupExtensions === true),
+    encodeStringField(7, message.extensionPlanId ?? ''),
   ])
 }
 
@@ -421,10 +428,11 @@ export function encodeBrowserGroupDeleteRequest(message: { groupId: string }): U
   return concatBytes([encodeStringField(1, message.groupId)])
 }
 
-export function encodeBrowserGroupMoveProfilesRequest(message: { profileIds: string[]; groupId: string }): Uint8Array {
+export function encodeBrowserGroupMoveProfilesRequest(message: { profileIds: string[]; groupId: string; syncGroupExtensions?: boolean }): Uint8Array {
   return concatBytes([
     ...encodeRepeatedStringFields(1, message.profileIds),
     encodeStringField(2, message.groupId),
+    encodeBoolField(3, message.syncGroupExtensions === true),
   ])
 }
 
@@ -455,6 +463,9 @@ export function encodeBrowserProfileInput(input: ProtoBrowserProfileInput): Uint
     encodeStringField(16, input.proxyRouteId ?? ''),
     encodeBoolField(17, input.autoProxySwitchFixed === true),
     encodeStringField(18, JSON.stringify(input.fingerprintIntent)),
+    encodeBoolField(19, input.syncGroupExtensions === true),
+    encodeStringField(20, input.extensionPlanId ?? ""),
+    encodeStringField(21, input.extensionRequestId ?? ""),
   ])
 }
 

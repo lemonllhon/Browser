@@ -14,8 +14,44 @@ func (a *App) buildExtensionLaunchArg(profileId string, profileArgs []string, ex
 	if err != nil {
 		return "", 0, err
 	}
-	dirs = append(dirs, extractLoadExtensionDirs(profileArgs, a.resolveAppPath)...)
-	dirs = append(dirs, extractLoadExtensionDirs(extraArgs, a.resolveAppPath)...)
+	rawDirs := append(extractLoadExtensionDirs(profileArgs, a.resolveAppPath), extractLoadExtensionDirs(extraArgs, a.resolveAppPath)...)
+	if a.browserMgr != nil && a.browserMgr.ExtensionDAO != nil && len(rawDirs) > 0 {
+		dao, err := a.extensionDAO()
+		if err != nil {
+			return "", 0, err
+		}
+		bindings, err := dao.ListBindingsByProfile(profileId)
+		if err != nil {
+			return "", 0, err
+		}
+		profile, err := a.requireProfile(profileId)
+		if err != nil {
+			return "", 0, err
+		}
+		managedIDs := map[string]bool{}
+		for _, binding := range bindings {
+			extension, err := dao.Get(binding.ExtensionId)
+			if err != nil {
+				return "", 0, err
+			}
+			id, _, _, err := a.chromeExtensionIDForProfileBinding(profile, binding, extension)
+			if err != nil {
+				return "", 0, err
+			}
+			managedIDs[id] = true
+		}
+		for _, dir := range rawDirs {
+			id, err := chromeExtensionIDForDirectory(dir)
+			if err != nil {
+				return "", 0, err
+			}
+			if !managedIDs[id] {
+				dirs = append(dirs, dir)
+			}
+		}
+	} else {
+		dirs = append(dirs, rawDirs...)
+	}
 	dirs = uniqueCleanPaths(dirs)
 	if len(dirs) == 0 {
 		return "", 0, nil
@@ -64,7 +100,7 @@ func (a *App) extensionDirForBinding(binding browser.ExtensionBinding, extension
 	}
 	mode := normalizeExtensionBindingMode(binding.Mode)
 	rawDir := strings.TrimSpace(extension.InstallDir)
-	if mode == "exclusive" {
+	if mode == "exclusive" || mode == "independent" {
 		rawDir = strings.TrimSpace(binding.ExclusiveDir)
 		if rawDir == "" {
 			return "", fmt.Errorf("扩展插件 %s 的独享目录为空，请重新保存绑定", binding.ExtensionId)
@@ -75,8 +111,13 @@ func (a *App) extensionDirForBinding(binding browser.ExtensionBinding, extension
 	}
 	absDir := ""
 	var err error
-	if mode == "exclusive" {
-		if err := a.refreshExtensionExclusiveDir(binding, extension); err != nil {
+	if mode == "exclusive" || mode == "independent" {
+		if err := func() error {
+			if mode == "independent" {
+				return nil
+			}
+			return a.refreshExtensionExclusiveDir(binding, extension)
+		}(); err != nil {
 			return "", err
 		}
 		absDir, err = a.safeExtensionExclusiveDir(rawDir)

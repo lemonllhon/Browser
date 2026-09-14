@@ -104,10 +104,6 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 	if a.browserMgr != nil && a.browserMgr.ProfileDAO != nil {
 		a.refreshBrowserProfileConfigCacheFromStore()
 	}
-	if err := a.applyAutoBindExtensionsForProfile(profileId); err != nil {
-		log.Error("自动绑定扩展失败", logger.F("profile_id", profileId), logger.F("error", err.Error()))
-		return nil, fmt.Errorf("实例启动失败：自动绑定扩展失败。原因：%w", err)
-	}
 	normalizedExtraLaunchArgs := normalizeNonEmptyStrings(extraLaunchArgs)
 	normalizedStartURLs := normalizeNonEmptyStrings(startURLs)
 	if preferVisibleWindow {
@@ -214,10 +210,15 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 	if err := browser.EnsureDefaultBookmarks(userDataDir, a.BookmarkListForProfile(profile)); err != nil {
 		log.Error("默认书签写入失败", logger.F("error", err.Error()))
 	}
-	if err := a.prepareSharedExtensionDataForProfile(profile); err != nil {
-		startErr := fmt.Errorf("实例启动失败：扩展插件共享数据目录准备失败。原因：%w", err)
-		log.Error("扩展插件共享数据目录准备失败", logger.F("profile_id", profileId), logger.F("error", err.Error()), logger.F("reason", startErr.Error()))
-		return a.setProfileLastError(profileId, profile, startErr.Error()), startErr
+	if a.browserMgr.ExtensionDAO != nil {
+		unlock, err := a.lockExtensionProfile(profile)
+		if err != nil {
+			return nil, err
+		}
+		defer unlock() // Also excludes another desktop window until the PID is persisted.
+		if err := a.prepareExtensionSession(profile); err != nil {
+			return a.setProfileLastError(profileId, profile, err.Error()), err
+		}
 	}
 
 	proxies := a.getLatestProxies()
@@ -1162,6 +1163,9 @@ func (a *App) setProfileLastError(profileId string, fallback *BrowserProfile, me
 }
 
 func (a *App) markProfileStoppedLocked(profileId string, profile *BrowserProfile) {
+	if profile != nil {
+		a.recordExtensionSessionStopped(profile)
+	}
 	if profile == nil {
 		return
 	}

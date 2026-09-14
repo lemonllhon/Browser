@@ -53,6 +53,9 @@ message BrowserProfileListResponse {
 }
 
 message BrowserProfileInput {
+  bool sync_group_extensions = 19;
+  string extension_plan_id = 20;
+  string extension_request_id = 21;
   string profile_name = 1;
   string user_data_dir = 2;
   string core_id = 3;
@@ -113,6 +116,10 @@ message BrowserProfileSetLockedRequest {
 }
 
 message BrowserProfileCopyRequest {
+  string group_id = 4;
+  bool set_group = 5;
+  bool sync_group_extensions = 6;
+  string extension_plan_id = 7;
   string profile_id = 1;
   string new_name = 2;
   // Opt in to extension bindings and data; requires a stopped source. Cookies are never copied.
@@ -195,6 +202,7 @@ message BrowserGroupDeleteRequest {
 }
 
 message BrowserGroupMoveProfilesRequest {
+  bool sync_group_extensions = 3;
   repeated string profile_ids = 1;
   string group_id = 2;
 }

@@ -265,6 +265,19 @@ func (m *Manager) Create(input ProfileInput) (*Profile, error) {
 	m.InitData()
 	m.Mutex.Lock()
 	defer m.Mutex.Unlock()
+	profileId := uuid.NewString()
+	if input.ExtensionRequestID != "" {
+		profileId = uuid.NewSHA1(uuid.NameSpaceOID, []byte("trace-profile-create:"+input.ExtensionRequestID)).String()
+		if existing, ok := m.Profiles[profileId]; ok {
+			return existing, nil
+		}
+		if m.ProfileDAO != nil {
+			if existing, err := m.ProfileDAO.GetById(profileId); err == nil && existing != nil {
+				m.Profiles[profileId] = existing
+				return existing, nil
+			}
+		}
+	}
 	profileName := strings.TrimSpace(input.ProfileName)
 	if profileName == "" {
 		return nil, fmt.Errorf("实例名称不能为空")
@@ -285,7 +298,6 @@ func (m *Manager) Create(input ProfileInput) (*Profile, error) {
 	}
 
 	now := time.Now().Format(time.RFC3339)
-	profileId := uuid.NewString()
 	userDataDir := strings.TrimSpace(input.UserDataDir)
 	if userDataDir == "" {
 		userDataDir = profileId
@@ -360,6 +372,7 @@ func (m *Manager) Create(input ProfileInput) (*Profile, error) {
 	m.Profiles[profileId] = profile
 	log.Info("浏览器配置创建", logger.F("profile_id", profileId), logger.F("profile_name", profileName))
 	if err := m.saveProfile(profile); err != nil {
+		delete(m.Profiles, profileId)
 		return nil, err
 	}
 	if m.CodeProvider != nil {
@@ -393,6 +406,7 @@ func (m *Manager) Update(profileId string, input ProfileInput) (*Profile, error)
 	if profile.FingerprintRootSeed == "" {
 		return nil, fmt.Errorf("fingerprint-migration-confirmation-required")
 	}
+	before := *profile
 	profile.ProfileName = profileName
 	profile.UserDataDir = strings.TrimSpace(input.UserDataDir)
 	if profile.UserDataDir == "" {
@@ -457,6 +471,7 @@ func (m *Manager) Update(profileId string, input ProfileInput) (*Profile, error)
 	profile.UpdatedAt = time.Now().Format(time.RFC3339)
 	log.Info("浏览器配置更新", logger.F("profile_id", profileId), logger.F("profile_name", profileName))
 	if err := m.saveProfile(profile); err != nil {
+		*profile = before
 		return nil, err
 	}
 	return profile, nil
@@ -482,11 +497,13 @@ func (m *Manager) Delete(profileId string) error {
 	// DAO 删除
 	if m.ProfileDAO != nil {
 		if err := m.ProfileDAO.Delete(profileId); err != nil {
+			m.Profiles[profileId] = profile
 			log.Error("数据库删除实例失败", logger.F("profile_id", profileId), logger.F("error", err))
 			return err
 		}
 	} else {
 		if err := m.SaveProfiles(); err != nil {
+			m.Profiles[profileId] = profile
 			return err
 		}
 	}
@@ -604,7 +621,7 @@ func (m *Manager) Copy(profileId string, newName string) (*Profile, error) {
 		AutoProxySwitchFixed:         src.AutoProxySwitchFixed,
 		AutoProxySwitchLastProxyId:   src.AutoProxySwitchLastProxyId,
 		AutoProxySwitchUsedProxyIds:  nil,
-		LaunchArgs:                   copyNormalizedLaunchArgs(src.LaunchArgs),
+		LaunchArgs:                   copyProfileLaunchArgsWithoutExtensionPaths(src.LaunchArgs),
 		Tags:                         append([]string{}, src.Tags...),
 		Keywords:                     append([]string{}, src.Keywords...),
 		GroupId:                      src.GroupId, // 复制分组
@@ -626,6 +643,7 @@ func (m *Manager) Copy(profileId string, newName string) (*Profile, error) {
 	log.Info("实例复制成功", logger.F("src_id", profileId), logger.F("new_id", newId), logger.F("new_name", profileName))
 
 	if err := m.saveProfile(profile); err != nil {
+		delete(m.Profiles, newId)
 		return nil, err
 	}
 
@@ -778,4 +796,25 @@ func normalizeAutoProxySwitchMode(mode string) string {
 	default:
 		return "interval"
 	}
+}
+
+// A clone may copy plugins only through the origin-scoped lifecycle service.
+func copyProfileLaunchArgsWithoutExtensionPaths(args []string) []string {
+	normalized := copyNormalizedLaunchArgs(args)
+	out := []string{}
+	for i := 0; i < len(normalized); i++ {
+		arg := normalized[i]
+		lower := strings.ToLower(strings.TrimSpace(arg))
+		if lower == "--load-extension" {
+			if i+1 < len(normalized) && !strings.HasPrefix(normalized[i+1], "--") {
+				i++
+			}
+			continue
+		}
+		if strings.HasPrefix(lower, "--load-extension=") {
+			continue
+		}
+		out = append(out, arg)
+	}
+	return out
 }

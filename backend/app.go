@@ -1301,6 +1301,21 @@ func (a *App) BrowserProfileSetKeywords(profileId string, keywords []string) (*B
 }
 
 func (a *App) BrowserProfileCreate(input BrowserProfileInput) (*BrowserProfile, error) {
+	if input.ExtensionRequestID != "" && a.browserMgr.ExtensionDAO != nil {
+		requestProfile := &browser.Profile{UserDataDir: filepath.Join(".extension-requests", extensionHash([]byte(input.ExtensionRequestID)))}
+		unlock, err := a.lockExtensionProfile(requestProfile)
+		if err != nil {
+			return nil, err
+		}
+		defer unlock()
+	}
+	if input.SyncGroupExtensions && input.GroupId != "" && input.ExtensionPlanID == "" {
+		plan, err := a.BrowserExtensionPrepareGroupPlan(input.GroupId)
+		if err != nil {
+			return nil, err
+		}
+		input.ExtensionPlanID = plan.ID
+	}
 	_ = a.refreshConfigCacheFromDiskIfPresent()
 	a.refreshBrowserProfileConfigCacheFromStore()
 	if err := a.validateProfileGroupID(input.GroupId); err != nil {
@@ -1313,7 +1328,7 @@ func (a *App) BrowserProfileCreate(input BrowserProfileInput) (*BrowserProfile, 
 	if err != nil {
 		return nil, err
 	}
-	if err := a.applyAutoBindExtensionsForProfile(profile.ProfileId); err != nil {
+	if err := a.initializeCreatedProfileExtensions(profile, input); err != nil {
 		return nil, err
 	}
 	a.emitProfileDataUpdated()
@@ -1323,7 +1338,31 @@ func (a *App) BrowserProfileCreate(input BrowserProfileInput) (*BrowserProfile, 
 }
 
 func (a *App) BrowserProfileUpdate(profileId string, input BrowserProfileInput) (*BrowserProfile, error) {
+	opLock := a.profileOperationLock(profileId)
+	opLock.Lock()
+	defer opLock.Unlock()
+	if a.isProfileRunning(profileId) {
+		return nil, fmt.Errorf("运行中的实例不能编辑配置，请先停止；可在组织管理中随时换组")
+	}
 	a.refreshBrowserProfileConfigCacheFromStore()
+	previous, err := a.requireProfile(profileId)
+	if err != nil {
+		return nil, err
+	}
+	oldGroupID := previous.GroupId
+	if a.browserMgr.ExtensionDAO != nil {
+		unlock, err := a.lockExtensionProfile(previous)
+		if err != nil {
+			return nil, err
+		}
+		defer unlock()
+		if a.isProfileRunning(profileId) {
+			return nil, fmt.Errorf("实例已启动，请停止后编辑配置")
+		}
+		if err := a.publishStoppedExtensionSession(previous); err != nil {
+			return nil, err
+		}
+	}
 	if err := a.ensureWindowSyncProfileMutable(profileId); err != nil {
 		return nil, err
 	}
@@ -1336,6 +1375,11 @@ func (a *App) BrowserProfileUpdate(profileId string, input BrowserProfileInput) 
 	profile, err := a.browserMgr.Update(profileId, input)
 	if err != nil {
 		return nil, err
+	}
+	if oldGroupID != profile.GroupId || input.SyncGroupExtensions {
+		if err := a.queueGroupExtensionInitialization(profileId, oldGroupID, profile.GroupId, input.SyncGroupExtensions, input.ExtensionPlanID); err != nil {
+			return nil, fmt.Errorf("配置已保存，插件初始化登记失败：%w", err)
+		}
 	}
 	a.emitProfileDataUpdated()
 	a.emitGroupDataUpdated()
@@ -1387,26 +1431,58 @@ func (a *App) BrowserProfileSetLocked(profileId string, locked bool) (*BrowserPr
 
 // BrowserProfileCopy 生成新指纹种子，可选复制已停止实例的插件及数据。
 func (a *App) BrowserProfileCopy(profileId string, newName string, copyExtensions bool) (*BrowserProfile, error) {
+	return a.BrowserProfileCopyWithOptions(profileId, newName, copyExtensions, "", false, false, "")
+}
+
+func (a *App) BrowserProfileCopyWithOptions(profileId, newName string, copyExtensions bool, groupID string, setGroup, syncGroup bool, templateID string) (*BrowserProfile, error) {
 	profileId = strings.TrimSpace(profileId)
 	opLock := a.profileOperationLock(profileId)
 	opLock.Lock()
 	defer opLock.Unlock()
 	_ = a.refreshConfigCacheFromDiskIfPresent()
 	a.refreshBrowserProfileConfigCacheFromStore()
-	if copyExtensions && a.isProfileRunning(profileId) {
+	if a.isProfileRunning(profileId) {
 		return nil, fmt.Errorf("源实例正在运行，请先停止实例后再复制插件数据")
+	}
+	if setGroup {
+		if err := a.validateProfileGroupID(groupID); err != nil {
+			return nil, err
+		}
+	}
+	source, err := a.requireProfile(profileId)
+	if err != nil {
+		return nil, err
+	}
+	if a.browserMgr.ExtensionDAO != nil {
+		unlock, err := a.lockExtensionProfile(source)
+		if err != nil {
+			return nil, err
+		}
+		defer unlock()
+		if a.isProfileRunning(profileId) {
+			return nil, fmt.Errorf("源实例正在运行")
+		}
+		if err := a.publishStoppedExtensionSession(source); err != nil {
+			return nil, err
+		}
 	}
 	profile, err := a.browserMgr.Copy(profileId, newName)
 	if err != nil {
 		return nil, err
 	}
-	if err := a.applyAutoBindExtensionsForProfile(profile.ProfileId); err != nil {
-		return nil, a.rollbackProfileCopy(profile, err)
+	if setGroup {
+		if err := a.MoveInstancesToGroupWithExtensions([]string{profile.ProfileId}, groupID, false); err != nil {
+			return nil, a.rollbackProfileCopy(profile, err)
+		}
+		profile.GroupId = groupID
 	}
 	if copyExtensions {
 		if err := a.copyProfileExtensions(profileId, profile); err != nil {
 			return nil, a.rollbackProfileCopy(profile, err)
 		}
+	}
+	if err := a.queueGroupExtensionInitialization(profile.ProfileId, source.GroupId, profile.GroupId, syncGroup, templateID); err != nil {
+		return nil, a.rollbackProfileCopy(profile, err)
 	}
 	a.emitProfileDataUpdated()
 	a.emitGroupDataUpdated()
