@@ -213,11 +213,15 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 	if a.browserMgr.ExtensionDAO != nil {
 		unlock, err := a.lockExtensionProfile(profile)
 		if err != nil {
-			return nil, err
+			startErr := fmt.Errorf("实例启动失败：无法锁定插件数据：%w", err)
+			log.Error("启动前锁定插件数据失败", logger.F("profile_id", profileId), logger.F("error", err.Error()))
+			return a.setProfileLastError(profileId, profile, startErr.Error()), startErr
 		}
 		defer unlock() // Also excludes another desktop window until the PID is persisted.
 		if err := a.prepareExtensionSession(profile); err != nil {
-			return a.setProfileLastError(profileId, profile, err.Error()), err
+			startErr := fmt.Errorf("实例启动失败：插件初始化失败：%w", err)
+			log.Error("启动前插件初始化失败", logger.F("profile_id", profileId), logger.F("error", err.Error()))
+			return a.setProfileLastError(profileId, profile, startErr.Error()), startErr
 		}
 	}
 

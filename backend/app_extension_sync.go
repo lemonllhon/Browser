@@ -491,6 +491,9 @@ func resolveExtensionDataSyncSource(sourcePath string, allowedRoots []string) (s
 	// while still rejecting links that escape that root.
 	normalizedRoots := make([]string, 0, len(allowedRoots)*2)
 	for _, root := range allowedRoots {
+		if strings.TrimSpace(root) == "" {
+			continue
+		}
 		absolute, err := filepath.Abs(root)
 		if err != nil {
 			return "", nil, false, err
@@ -506,7 +509,7 @@ func resolveExtensionDataSyncSource(sourcePath string, allowedRoots []string) (s
 		return "", nil, false, err
 	}
 	cleanSource = filepath.Clean(cleanSource)
-	if !isPathInsideAny(cleanSource, allowedRoots) {
+	if !isExtensionDataSourceAllowed(cleanSource, allowedRoots) {
 		return "", nil, false, fmt.Errorf("主实例扩展数据路径不在允许范围内: %s", cleanSource)
 	}
 	sourceInfo, err := os.Stat(cleanSource)
@@ -524,10 +527,26 @@ func resolveExtensionDataSyncSource(sourcePath string, allowedRoots []string) (s
 		}
 		resolvedSource = filepath.Clean(resolvedAbs)
 	}
-	if !isPathInsideAny(resolvedSource, allowedRoots) {
+	if !isExtensionDataSourceAllowed(resolvedSource, allowedRoots) {
 		return "", nil, false, fmt.Errorf("主实例扩展数据链接不在允许范围内: %s", resolvedSource)
 	}
 	return resolvedSource, sourceInfo, true, nil
+}
+
+// A snapshot may copy an explicitly allowed source directory itself. Keep this
+// inclusive check separate from the strict descendant checks used for writes
+// and deletion. The caller checks both the original and resolved source paths.
+func isExtensionDataSourceAllowed(source string, roots []string) bool {
+	for _, root := range roots {
+		if strings.TrimSpace(root) == "" {
+			continue
+		}
+		rel, err := filepath.Rel(root, source)
+		if err == nil && !filepath.IsAbs(rel) && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
 }
 
 func resolveExtensionDataSyncTarget(targetPath string, allowedRoots []string) (string, error) {

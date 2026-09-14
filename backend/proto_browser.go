@@ -682,6 +682,12 @@ func protoBrowserOperationError(message string, err error) *protoipc.RPCError {
 func protoBrowserStartOperationError(message string, err error) *protoipc.RPCError {
 	if err != nil && (strings.Contains(err.Error(), "fingerprint-migration-required") || strings.Contains(err.Error(), "fingerprint-migration-confirmation-required") || strings.Contains(err.Error(), "fingerprint-migration-needs-user-resolution")) {
 		message += "：该实例仍使用旧指纹配置，请前往编辑配置并点击“迁移旧指纹”，完成迁移后再启动"
+	} else if err != nil {
+		// Launch controls display Message; retain the actionable cause there as
+		// well as in Details, which is also used by initialization prompts.
+		if detail := strings.TrimSpace(err.Error()); detail != "" && !strings.Contains(message, detail) {
+			message += "：" + detail
+		}
 	}
 	return protoBrowserOperationError(message, err)
 }
