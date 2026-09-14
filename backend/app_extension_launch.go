@@ -29,6 +29,15 @@ func (a *App) buildExtensionLaunchArg(profileId string, profileArgs []string, ex
 			return "", 0, err
 		}
 		managedIDs := map[string]bool{}
+		state, _, err := readExtensionRecord[ExtensionProfileState](a, "profile", profileId)
+		if err != nil {
+			return "", 0, err
+		}
+		for id, retired := range state.RetiredChromeIDs {
+			if retired {
+				managedIDs[id] = true
+			}
+		}
 		for _, binding := range bindings {
 			extension, err := dao.Get(binding.ExtensionId)
 			if err != nil {

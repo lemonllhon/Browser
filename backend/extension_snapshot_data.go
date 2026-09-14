@@ -147,6 +147,93 @@ func copyExtensionSnapshotPath(source, target string, roots []string) error {
 
 var extensionPreferenceKeys = []string{"state", "disable_reasons", "incognito", "allow_file_access", "user_scripts_enabled", "user_script_enabled", "active_permissions", "granted_permissions", "runtime_granted_permissions", "withholding_permissions", "run_on_all_urls", "ack_external", "was_installed_by_default"}
 
+// The journal preserves the complete registration, including its original path
+// and manifest, when initialization switches between two extension origins.
+func readExtensionPreferenceEntry(userDir, name, id string) (json.RawMessage, error) {
+	data, err := os.ReadFile(filepath.Join(userDir, "Default", name))
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var root struct {
+		Extensions struct {
+			Settings map[string]json.RawMessage `json:"settings"`
+		} `json:"extensions"`
+	}
+	if err := json.Unmarshal(data, &root); err != nil {
+		return nil, err
+	}
+	return root.Extensions.Settings[id], nil
+}
+
+func replaceExtensionPreferenceEntry(userDir, name, id string, entry json.RawMessage) error {
+	if !isChromeExtensionID(id) || (name != "Preferences" && name != "Secure Preferences") {
+		return fmt.Errorf("插件偏好设置位置无效")
+	}
+	path := filepath.Join(userDir, "Default", name)
+	if err := ensureExtensionWritablePath(userDir, path); err != nil {
+		return err
+	}
+	remove := len(entry) == 0 || bytes.Equal(bytes.TrimSpace(entry), []byte("null"))
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) && remove {
+		return nil
+	}
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	root := map[string]json.RawMessage{}
+	if err == nil {
+		if err := json.Unmarshal(data, &root); err != nil {
+			return err
+		}
+	}
+	if root == nil {
+		root = map[string]json.RawMessage{}
+	}
+	extensions := map[string]json.RawMessage{}
+	if raw := root["extensions"]; len(raw) > 0 {
+		if err := json.Unmarshal(raw, &extensions); err != nil {
+			return err
+		}
+	}
+	if extensions == nil {
+		extensions = map[string]json.RawMessage{}
+	}
+	settings := map[string]json.RawMessage{}
+	if raw := extensions["settings"]; len(raw) > 0 {
+		if err := json.Unmarshal(raw, &settings); err != nil {
+			return err
+		}
+	}
+	if settings == nil {
+		settings = map[string]json.RawMessage{}
+	}
+	if remove {
+		delete(settings, id)
+	} else {
+		settings[id] = entry
+	}
+	extensions["settings"], err = json.Marshal(settings)
+	if err != nil {
+		return err
+	}
+	root["extensions"], err = json.Marshal(extensions)
+	if err != nil {
+		return err
+	}
+	data, err = json.Marshal(root)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	return writeExtensionAtomicFile(path, data)
+}
+
 func readExtensionPreference(userDir, name, id string) (map[string]json.RawMessage, error) {
 	data, err := os.ReadFile(filepath.Join(userDir, "Default", name))
 	if os.IsNotExist(err) {

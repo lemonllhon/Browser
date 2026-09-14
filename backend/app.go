@@ -1392,7 +1392,14 @@ func (a *App) BrowserProfileFingerprintMigrationPreflight(profileId string) (bro
 }
 
 func (a *App) BrowserProfileFingerprintMigrationConfirm(profileId, requestedGPUMode string) (*BrowserProfile, error) {
-	a.refreshBrowserProfileConfigCacheFromStore()
+	profileId = strings.TrimSpace(profileId)
+	opLock := a.profileOperationLock(profileId)
+	opLock.Lock()
+	defer opLock.Unlock()
+	a.reconcileBrowserProfileRuntimeStates()
+	if a.isProfileRunning(profileId) {
+		return nil, fmt.Errorf("实例正在运行，请先停止后再迁移旧指纹")
+	}
 	if err := a.ensureWindowSyncProfileMutable(profileId); err != nil {
 		return nil, err
 	}

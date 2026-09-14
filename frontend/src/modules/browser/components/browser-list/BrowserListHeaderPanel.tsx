@@ -1,12 +1,14 @@
 import { Link } from 'react-router-dom'
 import { Activity, ChevronRight, ChevronUp, Download, FileText, LayoutGrid, List, MonitorUp, Play, Plus, RefreshCw, Share2, Sliders, Square, Wand2 } from 'lucide-react'
 import { Button, StatCard } from '../../../../shared/components'
-import type { BrowserCore, BrowserGroupWithCount, BrowserProxy } from '../../types'
+import type { BrowserCore, BrowserGroupWithCount, BrowserProfile, BrowserProxy } from '../../types'
 import { EMPTY_FILTERS, InstanceFilterBar } from '../InstanceFilterBar'
 import type { InstanceFilters } from '../InstanceFilterBar'
 import { BrowserColumnVisibilityMenu } from './BrowserColumnVisibilityMenu'
+import { BrowserFingerprintMigrationAction } from './BrowserFingerprintMigrationAction'
 
 interface BrowserListHeaderPanelProps {
+  profiles: BrowserProfile[]
   profilesCount: number
   filteredCount: number
   runningCount: number
@@ -33,6 +35,7 @@ interface BrowserListHeaderPanelProps {
 }
 
 export function BrowserListHeaderPanel({
+  profiles,
   profilesCount,
   filteredCount,
   runningCount,
@@ -98,6 +101,7 @@ export function BrowserListHeaderPanel({
             </button>
           </div>
           <BrowserColumnVisibilityMenu visibleColumnKeys={visibleColumnKeys} onToggleColumn={onToggleColumn} />
+          <BrowserFingerprintMigrationAction profiles={profiles} />
         </div>
       </div>
 

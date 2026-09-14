@@ -88,6 +88,7 @@ func (a *App) invalidateExtensionInitialization(profileID string) error {
 			plan.Status = "ready"
 			for i := range plan.Items {
 				item := &plan.Items[i]
+				item.DecisionConfirmed = false
 				item.ExistingExtensionID = ""
 				item.BeforeSnapshotID = ""
 				item.BeforeCodeDir = ""

@@ -60,21 +60,23 @@ type ExtensionSession struct {
 }
 
 type ExtensionProfileState struct {
-	GroupID        string                            `json:"groupId"`
-	AppliedGroupID string                            `json:"appliedGroupId"`
-	GroupRevision  int64                             `json:"groupRevision"`
-	Pending        bool                              `json:"pending"`
-	PlanID         string                            `json:"planId"`
-	Status         string                            `json:"status"`
-	Error          string                            `json:"error"`
-	Origins        map[string]ExtensionProfileOrigin `json:"origins"`
-	Session        *ExtensionSession                 `json:"session,omitempty"`
-	LastStartAt    string                            `json:"lastStartAt"`
-	LastStopAt     string                            `json:"lastStopAt"`
-	JournalID      string                            `json:"journalId"`
+	RetiredChromeIDs map[string]bool                   `json:"retiredChromeIds,omitempty"`
+	GroupID          string                            `json:"groupId"`
+	AppliedGroupID   string                            `json:"appliedGroupId"`
+	GroupRevision    int64                             `json:"groupRevision"`
+	Pending          bool                              `json:"pending"`
+	PlanID           string                            `json:"planId"`
+	Status           string                            `json:"status"`
+	Error            string                            `json:"error"`
+	Origins          map[string]ExtensionProfileOrigin `json:"origins"`
+	Session          *ExtensionSession                 `json:"session,omitempty"`
+	LastStartAt      string                            `json:"lastStartAt"`
+	LastStopAt       string                            `json:"lastStopAt"`
+	JournalID        string                            `json:"journalId"`
 }
 
 type ExtensionPlanItem struct {
+	DecisionConfirmed   bool   `json:"decisionConfirmed,omitempty"`
 	DataOnly            bool   `json:"dataOnly"`
 	CurrentGroupName    string `json:"currentGroupName"`
 	ExtensionID         string `json:"extensionId"`

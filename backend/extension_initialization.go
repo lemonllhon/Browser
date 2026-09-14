@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -13,11 +14,32 @@ import (
 // The journal is persisted before touching any instance files. A crash or a
 // concurrent group move restores the previous datasets before another launch.
 type extensionInitializationJournal struct {
-	ID            string
-	Plan          ExtensionInitPlan
-	Bindings      []browser.ExtensionBinding
-	Before        map[string]string
-	InstalledDirs []string
+	ID                string
+	Plan              ExtensionInitPlan
+	Bindings          []browser.ExtensionBinding
+	Before            map[string]string
+	InstalledDirs     []string
+	AdditionalBefore  map[string]string
+	PreferenceEntries map[string]map[string]json.RawMessage
+}
+
+func (journal *extensionInitializationJournal) backupPreferences(userDir, chromeID string) error {
+	if journal.PreferenceEntries == nil {
+		journal.PreferenceEntries = map[string]map[string]json.RawMessage{}
+	}
+	if _, ok := journal.PreferenceEntries[chromeID]; ok {
+		return nil
+	}
+	entries := map[string]json.RawMessage{}
+	for _, name := range []string{"Preferences", "Secure Preferences"} {
+		entry, err := readExtensionPreferenceEntry(userDir, name, chromeID)
+		if err != nil {
+			return err
+		}
+		entries[name] = entry
+	}
+	journal.PreferenceEntries[chromeID] = entries
+	return nil
 }
 
 func (a *App) installExtensionSnapshot(profile *browser.Profile, snapshot ExtensionSnapshot, enabled bool) (string, error) {
@@ -101,6 +123,22 @@ func (a *App) recoverExtensionInitialization(profile *browser.Profile) error {
 			return err
 		}
 	}
+	for _, snapshotID := range journal.AdditionalBefore {
+		snapshot, err := a.loadExtensionSnapshot(snapshotID)
+		if err != nil {
+			return err
+		}
+		if err := a.restoreExtensionSnapshotData(snapshot, a.browserMgr.ResolveUserDataDir(profile), ""); err != nil {
+			return err
+		}
+	}
+	for chromeID, entries := range journal.PreferenceEntries {
+		for name, entry := range entries {
+			if err := replaceExtensionPreferenceEntry(a.browserMgr.ResolveUserDataDir(profile), name, chromeID, entry); err != nil {
+				return err
+			}
+		}
+	}
 	for _, dir := range journal.InstalledDirs {
 		if err := a.removeExtensionExclusiveDir(dir); err != nil {
 			return err
@@ -166,13 +204,39 @@ func (a *App) applyPendingExtensionInitialization(profile *browser.Profile) (err
 	if err != nil {
 		return err
 	}
-	journal := extensionInitializationJournal{ID: uuid.NewString(), Plan: plan, Bindings: bindings, Before: map[string]string{}}
+	journal := extensionInitializationJournal{ID: uuid.NewString(), Plan: plan, Bindings: bindings, Before: map[string]string{}, AdditionalBefore: map[string]string{}}
+	selectedChromeIDs := map[string]bool{}
 	for _, item := range plan.Items {
 		if item.Decision == "keep" || item.Decision == "skip" {
 			continue
 		}
-		if _, err := a.loadExtensionSnapshot(item.SnapshotID); err != nil {
+		snapshotID := item.SnapshotID
+		if item.Decision == "restore" {
+			snapshotID = item.RestoreSnapshotID
+		}
+		snapshot, err := a.loadExtensionSnapshot(snapshotID)
+		if err != nil {
 			return err
+		}
+		if selectedChromeIDs[snapshot.ChromeID] {
+			return fmt.Errorf("所选来源包含重复插件 ID，请重新选择插件数据来源")
+		}
+		selectedChromeIDs[snapshot.ChromeID] = true
+		for _, binding := range bindings {
+			if binding.ExtensionId == item.ExistingExtensionID {
+				continue
+			}
+			extension, err := dao.Get(binding.ExtensionId)
+			if err != nil {
+				return err
+			}
+			id, _, _, err := a.chromeExtensionIDForProfileBinding(profile, binding, extension)
+			if err != nil {
+				return err
+			}
+			if id == snapshot.ChromeID {
+				return fmt.Errorf("插件 %s 的目标 ID 已被另一条实例插件绑定使用，请先处理重复绑定后刷新计划", item.Name)
+			}
 		}
 		beforeID := item.BeforeSnapshotID
 		if beforeID == "" {
@@ -180,23 +244,42 @@ func (a *App) applyPendingExtensionInitialization(profile *browser.Profile) (err
 			if err != nil {
 				return err
 			}
-			source, err := a.extensionSnapshotDir(item.SnapshotID)
+			source, err := a.extensionSnapshotDir(snapshot.ID)
 			if err != nil {
 				return err
 			}
-			before, err := a.exportExtensionSnapshotFromDirectory(profile, extension, false, item.ChromeID, filepath.Join(source, "code"), state.AppliedGroupID, "", extensionNow())
+			before, err := a.exportExtensionSnapshotFromDirectory(profile, extension, false, snapshot.ChromeID, filepath.Join(source, "code"), state.AppliedGroupID, "", extensionNow())
 			if err != nil {
 				return err
 			}
 			beforeID = before.ID
 		}
 		journal.Before[item.ExtensionID] = beforeID
-		snapshotID := item.SnapshotID
-		if item.Decision == "restore" {
-			snapshotID = item.RestoreSnapshotID
-		}
-		if _, err := a.loadExtensionSnapshot(snapshotID); err != nil {
+		before, err := a.loadExtensionSnapshot(beforeID)
+		if err != nil {
 			return err
+		}
+		if before.ChromeID != snapshot.ChromeID {
+			// A legacy copy can switch origins. Back up the destination's existing
+			// data too: restoring only the old origin would leave a partial import.
+			extension, err := dao.Get(item.ExtensionID)
+			if err != nil {
+				return err
+			}
+			source, err := a.extensionSnapshotDir(snapshot.ID)
+			if err != nil {
+				return err
+			}
+			targetBefore, err := a.exportExtensionSnapshotFromDirectory(profile, extension, false, snapshot.ChromeID, filepath.Join(source, "code"), state.AppliedGroupID, "", extensionNow())
+			if err != nil {
+				return err
+			}
+			journal.AdditionalBefore[snapshot.ChromeID] = targetBefore.ID
+		}
+		for _, id := range []string{before.ChromeID, snapshot.ChromeID} {
+			if err := journal.backupPreferences(a.browserMgr.ResolveUserDataDir(profile), id); err != nil {
+				return err
+			}
 		}
 		journal.InstalledDirs = append(journal.InstalledDirs, filepath.Join(a.extensionExclusiveRoot(), profile.ProfileId, item.ExtensionID+"-"+journal.ID))
 	}
@@ -221,12 +304,28 @@ func (a *App) applyPendingExtensionInitialization(profile *browser.Profile) (err
 	if origins == nil {
 		origins = map[string]ExtensionProfileOrigin{}
 	}
+	retiredChromeIDs := state.RetiredChromeIDs
+	if retiredChromeIDs == nil {
+		retiredChromeIDs = map[string]bool{}
+	}
 	for _, item := range plan.Items {
 		if item.Decision == "skip" {
 			continue
 		}
 		previous := origins[item.ExistingExtensionID]
 		if item.Decision == "keep" {
+			if item.BeforeSnapshotID != "" {
+				before, err := a.loadExtensionSnapshot(item.BeforeSnapshotID)
+				if err != nil {
+					return err
+				}
+				previous.ChromeID = before.ChromeID
+				previous.Digest = before.Digest
+				previous.CodeDigest = before.CodeDigest
+				if previous.SnapshotID == "" {
+					previous.SnapshotID = before.ID
+				}
+			}
 			previous.Publish = previous.GroupID == plan.GroupID
 			if item.Status == "identical" {
 				previous.GroupID = plan.GroupID
@@ -245,18 +344,31 @@ func (a *App) applyPendingExtensionInitialization(profile *browser.Profile) (err
 			return loadErr
 		}
 		enabled := snapshot.Enabled
+		beforeChromeID := ""
 		if item.BeforeSnapshotID != "" {
 			before, err := a.loadExtensionSnapshot(item.BeforeSnapshotID)
 			if err != nil {
 				return err
 			}
 			enabled = before.Enabled
+			beforeChromeID = before.ChromeID
 		}
 		// Restored history can belong to the previous manager ID for the same Chrome ID.
 		snapshot.ExtensionID = item.ExtensionID
 		if _, err = a.installExtensionSnapshotAt(profile, snapshot, enabled, filepath.Join(a.extensionExclusiveRoot(), profile.ProfileId, item.ExtensionID+"-"+journal.ID)); err != nil {
 			return err
 		}
+		if beforeChromeID != "" && beforeChromeID != snapshot.ChromeID {
+			// Keep the previous origin's data and package for history/rollback,
+			// but remove its registration so Chromium runs only the chosen copy.
+			for _, name := range []string{"Preferences", "Secure Preferences"} {
+				if err = replaceExtensionPreferenceEntry(a.browserMgr.ResolveUserDataDir(profile), name, beforeChromeID, nil); err != nil {
+					return err
+				}
+			}
+			retiredChromeIDs[beforeChromeID] = true
+		}
+		delete(retiredChromeIDs, snapshot.ChromeID)
 		if item.ExistingExtensionID != "" && item.ExistingExtensionID != item.ExtensionID {
 			if err = dao.DeleteBinding(profile.ProfileId, item.ExistingExtensionID); err != nil {
 				return err
@@ -277,6 +389,7 @@ func (a *App) applyPendingExtensionInitialization(profile *browser.Profile) (err
 			return fmt.Errorf("分组已变化，本次插件修改已撤回")
 		}
 		current.Origins = origins
+		current.RetiredChromeIDs = retiredChromeIDs
 		current.AppliedGroupID = plan.GroupID
 		current.Pending = false
 		current.Status = "initialized"

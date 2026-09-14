@@ -21,7 +21,7 @@ export function ExtensionPlanEditor({ plan, decisions, onChange }: { plan: Exten
       </div>
       <p className="text-xs text-[var(--color-text-muted)]">来源：{item.sourceProfileName || '插件库（没有历史数据）'} · {dateLabel(item.closedAt)}</p>
       <p className="text-xs text-[var(--color-text-muted)] break-all">插件 ID：{item.chromeId}</p>
-      {item.status === 'conflict' && <p className="text-xs text-amber-600">实例已有此插件或其保留数据。选择分组数据前会备份当前数据；插件启用状态保持原设置。</p>}
+      {item.status === 'conflict' && <p className="text-xs text-amber-600">实例已有此插件或其保留数据。选择分组数据会使用来源插件及其 ID，并先备份现有数据；插件启用状态沿用原设置。旧版独享插件的 ID 可能因安装目录不同而不同，无需重新导入。</p>}
       {item.sourceConflict && <p className="text-xs text-amber-600">分组有并发产生的数据版本；当前使用已选定版本，可在插件分组管理中切换来源。</p>}
       {item.status === 'fallback-source' && <p className="text-xs text-amber-600">最新来源文件不可用，本次使用该插件的上一份完整版本。</p>}
       {item.status === 'unavailable' && <p className="text-xs text-amber-600">此插件已从插件库删除，本次跳过。</p>}

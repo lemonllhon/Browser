@@ -278,9 +278,9 @@ func (a *App) buildProfileExtensionPlan(profile *browser.Profile, state Extensio
 			if binding.ExtensionId != item.ExtensionID && chromeID != item.ChromeID {
 				continue
 			}
-			if binding.ExtensionId == item.ExtensionID && chromeID != item.ChromeID {
-				return plan, fmt.Errorf("插件 %s 的真实 ID 已改变，请将新代码作为新插件导入后再分配", item.Name)
-			}
+			// Legacy keyless copies of one library entry have path-derived IDs.
+			// Switching to a group snapshot changes the active origin; it is a
+			// data-source decision, not evidence that the snapshot is corrupt.
 			origin := state.Origins[binding.ExtensionId]
 			before, err := a.exportExtensionSnapshot(profile, extension, binding, origin.GroupID, origin.SnapshotID, extensionNow())
 			if err != nil {
@@ -300,9 +300,7 @@ func (a *App) buildProfileExtensionPlan(profile *browser.Profile, state Extensio
 			} else if !before.HasData && before.ChromeID == target.ChromeID {
 				item.Status = "empty-current"
 			} else {
-				item.Status = "conflict"
-				item.Decision = ""
-				plan.Status = "needs-confirmation"
+				markExtensionPlanConflict(&plan, item)
 			}
 			break
 		}
@@ -323,9 +321,7 @@ func (a *App) buildProfileExtensionPlan(profile *browser.Profile, state Extensio
 				item.BeforeSnapshotID = before.ID
 				item.BeforeCodeDir = entry.CodeDir
 				item.CurrentGroupID = state.AppliedGroupID
-				item.Status = "conflict"
-				item.Decision = ""
-				plan.Status = "needs-confirmation"
+				markExtensionPlanConflict(&plan, item)
 				break
 			}
 		}
@@ -354,9 +350,7 @@ func (a *App) buildProfileExtensionPlan(profile *browser.Profile, state Extensio
 			item.BeforeSnapshotID = before.ID
 			item.CurrentGroupID = state.AppliedGroupID
 			item.DataOnly = true
-			item.Status = "conflict"
-			item.Decision = ""
-			plan.Status = "needs-confirmation"
+			markExtensionPlanConflict(&plan, item)
 		}
 	}
 	for i := range plan.Items {
@@ -374,6 +368,15 @@ func (a *App) buildProfileExtensionPlan(profile *browser.Profile, state Extensio
 		return nil
 	})
 	return plan, err
+}
+
+func markExtensionPlanConflict(plan *ExtensionInitPlan, item *ExtensionPlanItem) {
+	item.Status = "conflict"
+	if item.DecisionConfirmed && (item.Decision == "keep" || item.Decision == "use-group" || (item.Decision == "restore" && item.RestoreSnapshotID != "")) {
+		return
+	}
+	item.Decision = ""
+	plan.Status = "needs-confirmation"
 }
 
 func (a *App) BrowserExtensionPendingPlan(profileID string) (ExtensionInitPlan, error) {
@@ -476,6 +479,7 @@ func (a *App) BrowserExtensionResolvePlan(planID string, decisions map[string]st
 				default:
 					return fmt.Errorf("无效的插件冲突选择")
 				}
+				item.DecisionConfirmed = true
 			}
 			if item.Status == "unavailable" && item.Decision != "skip" {
 				return fmt.Errorf("插件已被删除，只能跳过此项")

@@ -18,6 +18,10 @@ type collectedProfileExtension struct {
 
 func (a *App) discoverProfileExtensions(profile *browser.Profile) ([]collectedProfileExtension, error) {
 	userDir := a.browserMgr.ResolveUserDataDir(profile)
+	state, _, err := readExtensionRecord[ExtensionProfileState](a, "profile", profile.ProfileId)
+	if err != nil {
+		return nil, err
+	}
 	found := map[string]collectedProfileExtension{}
 	for _, codeDir := range extractLoadExtensionDirs(profile.LaunchArgs, a.resolveAppPath) {
 		if !pathExists(filepath.Join(codeDir, "manifest.json")) {
@@ -27,8 +31,13 @@ func (a *App) discoverProfileExtensions(profile *browser.Profile) ([]collectedPr
 		if err != nil {
 			return nil, err
 		}
+		if state.RetiredChromeIDs[id] {
+			continue
+		}
 		found[id] = collectedProfileExtension{ChromeID: id, CodeDir: codeDir, Enabled: true}
 	}
+	// A registered copy can have been explicitly installed again after a
+	// switch. Only ignore retired packages found via old args or leftover files.
 	for _, name := range []string{"Preferences", "Secure Preferences"} {
 		data, err := os.ReadFile(filepath.Join(userDir, "Default", name))
 		if os.IsNotExist(err) {
@@ -69,7 +78,7 @@ func (a *App) discoverProfileExtensions(profile *browser.Profile) ([]collectedPr
 	}
 	for _, entry := range entries {
 		id := entry.Name()
-		if !isChromeExtensionID(id) {
+		if !isChromeExtensionID(id) || state.RetiredChromeIDs[id] {
 			continue
 		}
 		if _, ok := found[id]; ok {
@@ -327,10 +336,19 @@ func (a *App) cloneIndependentProfileExtensions(source *browser.Profile, target 
 		if _, err := a.installExtensionSnapshot(target, snapshot, entry.Enabled); err != nil {
 			return err
 		}
+		seen[entry.ChromeID] = true
 		origins[extension.ExtensionId] = ExtensionProfileOrigin{GroupID: source.GroupId, ChromeID: entry.ChromeID, Digest: snapshot.Digest}
 	}
 	return updateExtensionRecord[ExtensionProfileState](a, "profile", target.ProfileId, func(state *ExtensionProfileState) error {
 		state.Origins = origins
+		// Cloning retains old data directories and launch arguments too. Keep
+		// retired copies inactive, unless the source explicitly installed one again.
+		state.RetiredChromeIDs = map[string]bool{}
+		for id, retired := range sourceState.RetiredChromeIDs {
+			if retired && !seen[id] {
+				state.RetiredChromeIDs[id] = true
+			}
+		}
 		state.AppliedGroupID = source.GroupId
 		return nil
 	})
