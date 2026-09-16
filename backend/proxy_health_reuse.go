@@ -1,11 +1,11 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/config"
-	"trace-browser/backend/internal/logger"
 	"encoding/json"
 	"strings"
 	"time"
+	"trace-browser/backend/internal/config"
+	"trace-browser/backend/internal/logger"
 )
 
 // proxyHealthReuseKey identifies the actual transport being checked, not the
@@ -22,16 +22,16 @@ func proxyHealthReuseKey(item config.BrowserProxy) string {
 	if policy == "" {
 		policy = `{"mode":"inherit"}`
 	}
-	// An inherited policy can differ between unrelated subscriptions. Restrict
-	// inherited reuse to rows created from the same URL while still allowing a
-	// single subscription to be split into multiple saved resources.
+	// Resources sharing a URL may have different inherited policies. Full IP
+	// health stays scoped to the resource; runtime availability is independently
+	// shared by the actual path signature.
 	sourceScope := ""
 	policyMode := struct {
 		Mode string `json:"mode"`
 	}{}
 	_ = json.Unmarshal([]byte(policy), &policyMode)
 	if strings.EqualFold(strings.TrimSpace(policyMode.Mode), "inherit") {
-		sourceScope = strings.TrimSpace(item.SourceURL)
+		sourceScope = strings.TrimSpace(item.SourceID) + "\x00" + strings.TrimSpace(item.SourceURL)
 	}
 	return proxyConfig + "\x00dns:" + strings.TrimSpace(item.DnsServers) + "\x00policy:" + policy + "\x00source:" + sourceScope
 }
@@ -120,10 +120,19 @@ func (a *App) persistEquivalentProxyHealthResult(
 		return 0
 	}
 	key := proxyHealthReuseKey(target)
+	currentCatalog := a.getLatestProxies()
 	written := 0
 	for _, candidate := range proxies {
 		isTarget := strings.EqualFold(strings.TrimSpace(candidate.ProxyId), strings.TrimSpace(target.ProxyId))
 		if !isTarget && (!health.Ok || key == "" || proxyHealthReuseKey(candidate) != key) {
+			continue
+		}
+		currentNode, found := findBrowserProxyByID(currentCatalog, candidate.ProxyId)
+		if !found || proxyRuntimeIdentity(currentNode) != proxyRuntimeIdentity(candidate) || proxyHealthReuseKey(currentNode) != proxyHealthReuseKey(candidate) {
+			continue
+		}
+		candidate = currentNode
+		if previous, ok := parseProxyIPHealth(candidate.LastIPHealthJSON); ok && proxyHealthUpdatedAt(previous).After(proxyHealthUpdatedAt(health)) {
 			continue
 		}
 		if requireCurrentIP {
@@ -134,18 +143,22 @@ func (a *App) persistEquivalentProxyHealthResult(
 		}
 		copy := cloneProxyHealthForID(health, candidate.ProxyId)
 		payload, err := json.Marshal(copy)
-		if err != nil || a.browserMgr.ProxyDAO.UpdateIPHealthResult(candidate.ProxyId, string(payload)) != nil {
+		if err != nil {
+			continue
+		}
+		if conditional, ok := a.browserMgr.ProxyDAO.(interface {
+			UpdateIPHealthResultIfCurrent(config.BrowserProxy, string) (bool, error)
+		}); ok {
+			updated, writeErr := conditional.UpdateIPHealthResultIfCurrent(candidate, string(payload))
+			if writeErr != nil || !updated {
+				continue
+			}
+		} else if a.browserMgr.ProxyDAO.UpdateIPHealthResult(candidate.ProxyId, string(payload)) != nil {
 			continue
 		}
 		written++
 	}
-	// A target absent from an old snapshot must still be persisted.
-	if written == 0 && !requireCurrentIP {
-		copy := cloneProxyHealthForID(health, target.ProxyId)
-		if payload, err := json.Marshal(copy); err == nil && a.browserMgr.ProxyDAO.UpdateIPHealthResult(target.ProxyId, string(payload)) == nil {
-			written = 1
-		}
-	}
+
 	return written
 }
 

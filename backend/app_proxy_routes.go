@@ -1,12 +1,12 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/config"
-	"trace-browser/backend/internal/logger"
 	"fmt"
 	"net/url"
 	"strings"
 	"time"
+	"trace-browser/backend/internal/config"
+	"trace-browser/backend/internal/logger"
 )
 
 const (
@@ -341,7 +341,8 @@ func (a *App) SaveBrowserProxyRoutes(routes []BrowserProxyRoute) error {
 		}
 	}
 	a.config.Browser.ProxyRoutes = append([]BrowserProxyRoute{}, normalized...)
-	a.reconcileProfileProxyRoutes(seenIDs)
+	// Keep missing route bindings so startup reports the dependency instead of
+	// silently changing an instance's network mode after deletion.
 	a.reconcileProxyRouteBridges(normalized)
 	log.Info("代理路由配置已保存", logger.F("count", len(normalized)))
 	a.emitEvent("browser:proxy-routes:updated")
@@ -383,33 +384,6 @@ func (a *App) validateProxyRouteID(routeID string) error {
 		return fmt.Errorf("代理路由已禁用: %s", route.RouteName)
 	}
 	return nil
-}
-
-func (a *App) reconcileProfileProxyRoutes(available map[string]struct{}) {
-	if a == nil || a.browserMgr == nil {
-		return
-	}
-	a.browserMgr.Mutex.Lock()
-	changed := make([]*BrowserProfile, 0)
-	for _, profile := range a.browserMgr.Profiles {
-		if profile == nil || strings.TrimSpace(profile.ProxyRouteID) == "" {
-			continue
-		}
-		if _, ok := available[strings.ToLower(strings.TrimSpace(profile.ProxyRouteID))]; ok {
-			continue
-		}
-		profile.ProxyRouteID = ""
-		profile.UpdatedAt = time.Now().Format(time.RFC3339)
-		changed = append(changed, profile)
-	}
-	a.browserMgr.Mutex.Unlock()
-	for _, profile := range changed {
-		if a.browserMgr.ProfileDAO != nil {
-			_ = a.browserMgr.ProfileDAO.Upsert(profile)
-		} else {
-			_ = a.browserMgr.SaveProfiles()
-		}
-	}
 }
 
 func (a *App) reconcileProxyRouteBridges(routes []BrowserProxyRoute) {

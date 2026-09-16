@@ -1,3 +1,5 @@
+import { useProxyDeletionImpact } from '../hooks/useProxyDeletionImpact'
+import { formatProxyAvailabilityLabel, formatProxyAvailabilityTooltip } from "../utils/proxyDisplay"
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ScanEye } from 'lucide-react'
 import { Button, Card, ConfirmModal, toast } from '../../../shared/components'
@@ -775,6 +777,12 @@ export function ProxyPoolPage() {
     [proxies],
   )
 
+  const deletionIDs = deleteConfirmOpen && deletingId ? [deletingId]
+    : sourceDeleteConfirmOpen && deletingSource ? proxies.filter(item => item.sourceId === deletingSource.sourceId).map(item => item.proxyId)
+    : batchDeleteConfirmOpen ? [...selectedIds]
+    : deleteTimeoutConfirmOpen ? cleanupProxyIds : []
+  const deletionImpact = useProxyDeletionImpact(deletionIDs.length ? JSON.stringify(deletionIDs.slice().sort()) : '')
+
   const previewCountryOptions = useMemo(() => {
     const countries = new Set<string>()
     Object.values(previewIPHealthMap).forEach(result => {
@@ -1233,7 +1241,9 @@ export function ProxyPoolPage() {
         />
       ),
     },
-    { key: 'proxyName', title: '代理名称', width: '180px', sortable: true },
+    { key: 'proxyName', title: '代理名称', width: '180px', sortable: true, render: (_, record) => (
+      <div className="min-w-0"><div className="truncate">{record.proxyName}</div><div className="text-[10px] text-[var(--color-text-muted)] truncate" title={formatProxyAvailabilityTooltip(proxies.find(item => item.proxyId === record.proxyId) || {})}>{formatProxyAvailabilityLabel(proxies.find(item => item.proxyId === record.proxyId) || {})}</div></div>
+    ) },
     { key: 'groupName', title: '分组', width: '100px', sortable: true, render: (val) => val ? <span className="px-1.5 py-0.5 text-xs rounded bg-[var(--color-accent)]/10 text-[var(--color-accent)]">{String(val)}</span> : '-' },
     {
       key: 'source',
@@ -2172,16 +2182,16 @@ export function ProxyPoolPage() {
       />
 
       <ConfirmModal open={deleteConfirmOpen} onClose={() => setDeleteConfirmOpen(false)} onConfirm={handleDeleteConfirm}
-        title="确认删除" content="确定要删除这个代理吗？此操作不可恢复。" confirmText="删除" danger />
+        title="确认删除" content={`确定要删除这个代理吗？${deletionImpact} 此操作不可恢复。绑定节点的实例会保留配置，节点缺失时需重新选择；路由将按已有规则尝试备用节点。`} confirmText="删除" danger />
 
       <ConfirmModal open={batchDeleteConfirmOpen} onClose={() => setBatchDeleteConfirmOpen(false)} onConfirm={handleBatchDeleteConfirm}
-        title="批量删除" content={`确定要删除选中的 ${selectedCount} 个代理吗？此操作不可恢复。`} confirmText="删除" danger />
+        title="批量删除" content={`确定要删除选中的 ${selectedCount} 个代理吗？${deletionImpact} 此操作不可恢复。绑定节点的实例会保留配置，节点缺失时需重新选择；路由将按已有规则尝试备用节点。`} confirmText="删除" danger />
 
       <ConfirmModal open={deleteTimeoutConfirmOpen} onClose={() => setDeleteTimeoutConfirmOpen(false)} onConfirm={handleDeleteTimeoutConfirm}
-        title="删除已确认失效节点" content={`确定要删除 ${cleanupProxyIds.length} 个已被结构化检测确认为目标失效的节点吗？等待前置、配置错误、未检测、直连和应用代理都会保留，此操作不可恢复。`} confirmText="删除确认失效节点" danger />
+        title="删除已确认失效节点" content={`确定要删除 ${cleanupProxyIds.length} 个已被结构化检测确认为目标失效的节点吗？${deletionImpact} 等待前置、配置错误、未检测、直连和应用代理都会保留，此操作不可恢复。绑定节点的实例会保留配置，节点缺失时需重新选择；路由将按已有规则尝试备用节点。`} confirmText="删除确认失效节点" danger />
 
       <ConfirmModal open={sourceDeleteConfirmOpen} onClose={() => setSourceDeleteConfirmOpen(false)} onConfirm={handleDeleteSourceConfirm}
-        title="删除订阅" content={`确定删除订阅「${deletingSource ? sourceHostLabel(deletingSource.sourceUrl) : ''}」及其 ${deletingSource?.proxyCount || 0} 个节点吗？此操作不可恢复。`} confirmText="删除订阅" danger />
+        title="删除订阅" content={`确定删除订阅「${deletingSource ? sourceHostLabel(deletingSource.sourceUrl) : ''}」及其 ${deletingSource?.proxyCount || 0} 个节点吗？${deletionImpact} 此操作不可恢复。绑定节点的实例会保留配置，节点缺失时需重新选择；路由将按已有规则尝试备用节点。`} confirmText="删除订阅" danger />
     </div>
   )
 }

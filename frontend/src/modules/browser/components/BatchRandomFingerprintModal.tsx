@@ -13,7 +13,7 @@ import { REGION_OPTIONS, findRegionPreset, findRegionPresetByLocale, pickRegionT
 import { defaultFingerprintIntent, validateFingerprintIntent } from '../utils/fingerprintSerializer'
 import type { FingerprintIntent } from '../types'
 import { resolveActionErrorMessage } from '../utils/actionErrors'
-import { formatProxyNodeLabel, formatProxyNodeTooltip, hasSuccessfulProxyHealth } from '../utils/proxyDisplay'
+import { formatProxyLaunchLabel, formatProxyNodeTooltip, isProxyLaunchSelectable } from '../utils/proxyDisplay'
 import { getBrowserSharedDataSnapshot, refreshBrowserSharedData, useBrowserSharedData } from '../stores/browserSharedDataStore'
 import { BrowserCheckbox, BrowserSelect } from './BrowserThemeControls'
 
@@ -172,7 +172,7 @@ export function BatchRandomFingerprintModal({
   }, [busy, open, sharedData.browserSettings, sharedData.loaded.settings])
 
   const selectedProxyGroups = useMemo(() => (
-		Array.from(new Set(proxies.filter(hasSuccessfulProxyHealth).map(item => (item.groupName || '').trim()).filter(Boolean))).sort()
+		Array.from(new Set(proxies.filter(isProxyLaunchSelectable).map(item => (item.groupName || '').trim()).filter(Boolean))).sort()
   ), [proxies])
 
   const coreOptions = [
@@ -182,7 +182,7 @@ export function BatchRandomFingerprintModal({
 
   const proxyOptions = [
     { value: '', label: '请选择代理池节点' },
-		...proxies.filter(hasSuccessfulProxyHealth).map(item => ({ value: item.proxyId, label: formatProxyNodeLabel(item), title: formatProxyNodeTooltip(item) })),
+		...proxies.filter(isProxyLaunchSelectable).map(item => ({ value: item.proxyId, label: formatProxyLaunchLabel(item), title: formatProxyNodeTooltip(item) })),
   ]
 
   const currentFingerprint = fingerprintIntent

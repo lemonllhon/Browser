@@ -83,6 +83,10 @@ func (d *SQLiteProxySourcePolicyDAO) Get(sourceID string) (ProxySourceProbePolic
 }
 
 func (d *SQLiteProxySourcePolicyDAO) Upsert(policy ProxySourceProbePolicy) error {
+	return upsertProxySourcePolicy(d.db, policy)
+}
+
+func upsertProxySourcePolicy(executor proxySQLExecutor, policy ProxySourceProbePolicy) error {
 	sourceID := strings.TrimSpace(policy.SourceID)
 	if sourceID == "" {
 		return fmt.Errorf("资源 ID 不能为空")
@@ -99,7 +103,7 @@ func (d *SQLiteProxySourcePolicyDAO) Upsert(policy ProxySourceProbePolicy) error
 	if updatedAt == "" {
 		updatedAt = time.Now().Format(time.RFC3339)
 	}
-	_, err := d.db.Exec(`INSERT INTO browser_proxy_source_probe_policies
+	_, err := executor.Exec(`INSERT INTO browser_proxy_source_probe_policies
 		(source_id, probe_policy_json, fetch_policy_json, source_meta_json, updated_at) VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT(source_id) DO UPDATE SET
 		probe_policy_json=excluded.probe_policy_json,

@@ -25,6 +25,7 @@ type browserProcessSnapshot struct {
 
 func (a *App) stopRuntimeServices() {
 	a.stopServicesOnce.Do(func() {
+		a.stopProxyAvailability()
 		log := logger.New("App")
 
 		if a.rpaScheduler != nil {

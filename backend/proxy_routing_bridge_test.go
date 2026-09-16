@@ -1,13 +1,14 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/config"
 	"bytes"
 	"encoding/json"
 	"net"
 	"net/http"
 	"net/url"
 	"testing"
+	"time"
+	"trace-browser/backend/internal/config"
 )
 
 func TestProxyRouteDomainMatches(t *testing.T) {
@@ -273,11 +274,11 @@ func TestSelectChainedRouteKeepsFailedDirectCheckExitAndRotatesOnlyFronts(t *tes
 		},
 	}
 	proxies := []BrowserProxy{
-		{ProxyId: "front-failed", ProxyName: "Front failed", ProxyConfig: "socks5://127.0.0.1:1001", LastTestedAt: "2026-08-04T00:00:00Z", LastTestOk: false},
+		{ProxyId: "front-failed", ProxyName: "Front failed", ProxyConfig: "socks5://127.0.0.1:1001", LastTestedAt: time.Now().Format(time.RFC3339), LastTestOk: false},
 		{ProxyId: "front-ok", ProxyName: "Front OK", ProxyConfig: "socks5://127.0.0.1:1002", LastTestedAt: "2026-08-04T00:00:00Z", LastTestOk: true},
 		// A wall-in-wall final node may fail its direct probe. Chain selection
 		// must still keep it fixed and validate it through the selected front.
-		{ProxyId: "fixed-exit", ProxyName: "Fixed exit", ProxyConfig: "http://exit.example.com:8080", LastTestedAt: "2026-08-04T00:00:00Z", LastTestOk: false},
+		{ProxyId: "fixed-exit", ProxyName: "Fixed exit", ProxyConfig: "http://exit.example.com:8080", LastTestedAt: time.Now().Format(time.RFC3339), LastTestOk: false},
 	}
 	selection, err := bridge.selectChainedRoute(route, proxies)
 	if err != nil {
@@ -351,8 +352,25 @@ func TestReadProxyRouteTLSRecordKeepsTLSAndNonTLSPayloadsDistinct(t *testing.T) 
 	}
 
 	nonTLSPayload := []byte("GET / HTTP/1.1\r\n\r\n")
-	got, looksLikeTLS, err = readProxyRouteTLSRecord(conn, bytes.NewReader(nonTLSPayload))
+	reader := bytes.NewReader(nonTLSPayload)
+	got, looksLikeTLS, err = readProxyRouteTLSRecord(conn, reader)
+	remainder := make([]byte, reader.Len())
+	_, _ = reader.Read(remainder)
+	got = append(got, remainder...)
 	if err != nil || looksLikeTLS || !bytes.Equal(got, nonTLSPayload) {
 		t.Fatalf("non-TLS payload = %#v, looksLikeTLS=%v, err=%v", got, looksLikeTLS, err)
+	}
+}
+
+func TestReadProxyRouteTLSRecordLeavesEarlyApplicationDataUnread(t *testing.T) {
+	conn, peer := net.Pipe()
+	defer conn.Close()
+	defer peer.Close()
+	hello := []byte{0x16, 0x03, 0x03, 0x00, 0x03, 0x01, 0x02, 0x03}
+	early := []byte{0x17, 0x03, 0x03, 0x00, 0x01, 0x42}
+	reader := bytes.NewReader(append(append([]byte{}, hello...), early...))
+	got, tls, err := readProxyRouteTLSRecord(conn, reader)
+	if err != nil || !tls || !bytes.Equal(got, hello) || reader.Len() != len(early) {
+		t.Fatalf("early application data consumed by replayable handshake: %x %d %v", got, reader.Len(), err)
 	}
 }

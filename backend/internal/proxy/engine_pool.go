@@ -89,6 +89,13 @@ func (p *EnginePool) SetOnDied(fn func(key string, err error)) {
 // partial instances. Config-generation errors returned by the factory abort
 // immediately (no retry), matching the legacy behavior.
 func (p *EnginePool) acquire(spec *EngineSpec, pin bool, factory func(spec *EngineSpec, reservation *portReservation) (ProxyEngine, error)) (string, error) {
+	return p.acquireContext(context.Background(), spec, pin, factory)
+}
+func (p *EnginePool) acquireContext(ctx context.Context, spec *EngineSpec, pin bool, factory func(spec *EngineSpec, reservation *portReservation) (ProxyEngine, error)) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+
 	log := logger.New(p.logName)
 	key := strings.TrimSpace(spec.NodeKey)
 	if key == "" {
@@ -101,24 +108,33 @@ func (p *EnginePool) acquire(spec *EngineSpec, pin bool, factory func(spec *Engi
 		spec.ListenHost = "127.0.0.1"
 	}
 
-	if socksURL, reused := p.tryReuse(key, pin); reused {
+	if socksURL, reused := p.tryReuseContext(ctx, key, pin); reused {
 		log.Info("复用桥接引擎", logger.F("key", shortNodeKey(key)), logger.F("socks_url", socksURL))
 		return socksURL, nil
 	}
 
 	launchLock := p.launchLockFor(key)
-	launchLock.Lock()
+	for !launchLock.TryLock() {
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
 	defer launchLock.Unlock()
 	if p.isStopping() {
 		return "", fmt.Errorf("%s 管理器正在关闭", p.logName)
 	}
-	if socksURL, reused := p.tryReuse(key, pin); reused {
+	if socksURL, reused := p.tryReuseContext(ctx, key, pin); reused {
 		log.Info("复用桥接引擎", logger.F("key", shortNodeKey(key)), logger.F("socks_url", socksURL))
 		return socksURL, nil
 	}
 
 	var lastErr error
 	for attempt := 1; attempt <= engineLaunchMaxRetries; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		reservation, err := reserveAvailablePort()
 		if err != nil {
 			log.Error("端口分配失败", logger.F("error", err.Error()), logger.F("attempt", attempt))
@@ -133,17 +149,29 @@ func (p *EnginePool) acquire(spec *EngineSpec, pin bool, factory func(spec *Engi
 			log.Error("引擎构造失败", logger.F("error", err.Error()))
 			return "", err
 		}
-		if err := engine.Start(context.Background()); err != nil {
+		if err := engine.Start(ctx); err != nil {
 			// Best-effort cleanup of a partial engine; the port may already be
 			// free or held by a half-dead listener.
-			_ = engine.Stop(context.Background())
+			stopCtx, stopCancel := context.WithTimeout(context.Background(), engineStopTimeout)
+			_ = engine.Stop(stopCtx)
+			stopCancel()
 			reservation.Close()
 			lastErr = err
 			log.Error("引擎启动失败，重试", logger.F("key", shortNodeKey(key)), logger.F("error", err.Error()), logger.F("port", spec.ListenPort), logger.F("attempt", attempt))
-			time.Sleep(engineRetryBackoff)
+			select {
+			case <-ctx.Done():
+				return "", ctx.Err()
+			case <-time.After(engineRetryBackoff):
+			}
 			continue
 		}
 
+		if err := ctx.Err(); err != nil {
+			stopCtx, cancel := context.WithTimeout(context.Background(), engineStopTimeout)
+			defer cancel()
+			_ = engine.Stop(stopCtx)
+			return "", err
+		}
 		inst := &EngineInstance{
 			ID:         nextEngineInstanceID(),
 			NodeKey:    key,
@@ -175,29 +203,43 @@ func (p *EnginePool) acquire(spec *EngineSpec, pin bool, factory func(spec *Engi
 // tryReuse returns the URL of a healthy running instance for key, or removes
 // and stops a stale one. Mirrors the legacy tryReuseBridge behavior.
 func (p *EnginePool) tryReuse(key string, pin bool) (string, bool) {
-	var stale *EngineInstance
-
+	return p.tryReuseContext(context.Background(), key, pin)
+}
+func (p *EnginePool) tryReuseContext(ctx context.Context, key string, pin bool) (string, bool) {
 	p.mu.Lock()
-	if inst, ok := p.instances[key]; ok && inst != nil {
-		if instHealthy(inst) && waitPortReady(instanceHost(inst), instancePort(inst), enginePortReuseProbeTimeout) == nil {
-			if pin {
-				inst.RefCount++
-			}
-			inst.LastUsedAt = time.Now()
-			socksURL := socksURLForInstance(inst)
-			p.mu.Unlock()
-			return socksURL, true
-		}
-
-		inst.Stopping = true
-		stale = inst
-		delete(p.instances, key)
-	}
+	inst := p.instances[key]
 	p.mu.Unlock()
-
-	if stale != nil {
-		p.stopInstance(stale)
+	if inst == nil {
+		return "", false
 	}
+	// Never hold the pool mutex during a network operation.
+	checkCtx, cancel := context.WithTimeout(ctx, enginePortReuseProbeTimeout)
+	conn, err := (&net.Dialer{}).DialContext(checkCtx, "tcp", inst.ListenAddr)
+	cancel()
+	if conn != nil {
+		_ = conn.Close()
+	}
+	if ctx.Err() != nil {
+		return "", false
+	}
+	p.mu.Lock()
+	if p.instances[key] != inst {
+		p.mu.Unlock()
+		return "", false
+	}
+	if err == nil && instHealthy(inst) && !p.stopping {
+		if pin {
+			inst.RefCount++
+		}
+		inst.LastUsedAt = time.Now()
+		result := socksURLForInstance(inst)
+		p.mu.Unlock()
+		return result, true
+	}
+	inst.Stopping = true
+	delete(p.instances, key)
+	p.mu.Unlock()
+	p.stopInstance(inst)
 	return "", false
 }
 

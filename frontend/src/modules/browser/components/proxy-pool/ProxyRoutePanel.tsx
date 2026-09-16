@@ -1,3 +1,4 @@
+import { useProxyDeletionImpact } from '../../hooks/useProxyDeletionImpact'
 import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, ArrowRight, Check, CheckCircle, ChevronDown, Download, HelpCircle, Link2, Pencil, Plus, Route, Trash2, Upload, X } from 'lucide-react'
 import { Alert, Badge, Button, ConfirmModal, FormItem, Input, Modal, Switch, Table, toast } from '../../../../shared/components'
@@ -726,6 +727,7 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {}, visibleColumnKe
   const [editing, setEditing] = useState<BrowserProxyRoute | null>(null)
   const [saving, setSaving] = useState(false)
   const [deleting, setDeleting] = useState<BrowserProxyRoute | null>(null)
+ const deletionImpact = useProxyDeletionImpact('', deleting?.routeId || '')
   const [transferAction, setTransferAction] = useState<'import' | 'export' | null>(null)
   const [pendingImport, setPendingImport] = useState<PendingRouteImport | null>(null)
   const importInputRef = useRef<HTMLInputElement>(null)
@@ -906,7 +908,7 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {}, visibleColumnKe
     try {
       await deleteBrowserProxyRoute(deleting.routeId)
       setRoutes(current => current.filter(route => route.routeId !== deleting.routeId))
-      toast.success('代理路由已删除，绑定实例已解除')
+      toast.success('代理路由已删除，关联实例保留缺失绑定提示')
     } catch (error: unknown) {
       toast.error(resolveActionErrorMessage(error, '代理路由删除失败'))
     } finally {
@@ -1386,7 +1388,7 @@ export function ProxyRoutePanel({ proxies, ipHealthResults = {}, visibleColumnKe
         onClose={() => setDeleting(null)}
         onConfirm={() => void handleDelete()}
         title="删除代理路由"
-        content={`确定删除「${deleting?.routeName || ''}」吗？已绑定该路由的实例会解除路由绑定。`}
+        content={`确定删除「${deleting?.routeName || ''}」吗？${deletionImpact} 已绑定的实例会保留路由配置，并在启动时提示路由缺失，请重新选择可用路由。`}
         confirmText="删除"
         danger
       />

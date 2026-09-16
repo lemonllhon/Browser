@@ -56,6 +56,8 @@ type App struct {
 	proxyMaintenanceConfigDAO   browser.ProxyMaintenanceConfigDAO
 	proxyChainService           *ProxyChainService
 	proxyProbeService           *ProxyProbeService
+	proxyAvailabilityMu         sync.Mutex
+	proxyAvailability           *proxyAvailabilityService
 	proxyMaintenanceCoordinator *ProxyMaintenanceCoordinator
 	proxySourceMutationMu       sync.Mutex
 	proxySnapshotMu             sync.Mutex
@@ -1690,11 +1692,11 @@ func (a *App) BrowserProxyList() []BrowserProxy {
 		if list, err := a.browserMgr.ProxyDAO.List(); err == nil {
 			list = normalizeBuiltinProxyNames(list)
 			a.config.Browser.Proxies = append([]BrowserProxy{}, list...)
-			return list
+			return a.projectProxyAvailability(list)
 		}
 	}
 	_ = a.refreshConfigCacheFromDiskIfPresent()
-	return append([]BrowserProxy{}, a.config.Browser.Proxies...)
+	return a.projectProxyAvailability(a.config.Browser.Proxies)
 }
 
 // BrowserProxyListGroups 获取所有代理分组名称
@@ -1711,7 +1713,7 @@ func (a *App) BrowserProxyListGroups() []string {
 func (a *App) BrowserProxyListByGroup(groupName string) []BrowserProxy {
 	if a.browserMgr.ProxyDAO != nil {
 		if list, err := a.browserMgr.ProxyDAO.ListByGroup(groupName); err == nil {
-			return normalizeBuiltinProxyNames(list)
+			return a.projectProxyAvailability(normalizeBuiltinProxyNames(list))
 		}
 	}
 	_ = a.refreshConfigCacheFromDiskIfPresent()
@@ -1722,7 +1724,7 @@ func (a *App) BrowserProxyListByGroup(groupName string) []BrowserProxy {
 			result = append(result, p)
 		}
 	}
-	return result
+	return a.projectProxyAvailability(result)
 }
 
 // ValidateProxyConfig 验证代理配置是否支持
@@ -2551,6 +2553,8 @@ func (a *App) getLatestProxies() []BrowserProxy {
 }
 
 func (a *App) SaveBrowserProxies(proxies []BrowserProxy) error {
+	a.proxySourceMutationMu.Lock()
+	defer a.proxySourceMutationMu.Unlock()
 	log := logger.New("Browser")
 	normalized := make([]BrowserProxy, 0, len(proxies))
 	usedProxyIDs := make(map[string]struct{}, len(proxies))
@@ -2688,6 +2692,10 @@ func (a *App) SaveBrowserProxies(proxies []BrowserProxy) error {
 			removedIDs = append(removedIDs, proxyId)
 		}
 		for _, p := range normalized {
+			if prior, ok := existingByID[strings.ToLower(strings.TrimSpace(p.ProxyId))]; ok && proxyRuntimeIdentity(prior) == proxyRuntimeIdentity(p) && prior.ProbePolicyJSON == p.ProbePolicyJSON && prior.SourceID == p.SourceID {
+				p.LastLatencyMs, p.LastTestOk, p.LastTestedAt = prior.LastLatencyMs, prior.LastTestOk, prior.LastTestedAt
+				p.LastIPHealthJSON, p.LastProbeMetaJSON = prior.LastIPHealthJSON, prior.LastProbeMetaJSON
+			}
 			if err := a.browserMgr.ProxyDAO.Upsert(p); err != nil {
 				log.Error("代理保存失败", logger.F("proxy_id", p.ProxyId), logger.F("error", err))
 				return err

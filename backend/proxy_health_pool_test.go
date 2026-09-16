@@ -108,8 +108,8 @@ func TestRemoveConfirmedFailedProxiesWorksWhenMaintenanceIsDisabled(t *testing.T
 		t.Fatalf("non-target failure was deleted: %#v", proxyDAO.proxies)
 	}
 	updated := app.browserMgr.Profiles[profile.ProfileId]
-	if updated == nil || updated.ProxyId != "" || updated.ProxyConfig != "" {
-		t.Fatalf("deleted fixed binding remained on profile: %#v", updated)
+	if updated == nil || updated.ProxyId != "failed" || updated.ProxyConfig != "http://127.0.0.1:18080" {
+		t.Fatalf("deleted fixed binding was cleared, risking a direct launch: %#v", updated)
 	}
 }
 

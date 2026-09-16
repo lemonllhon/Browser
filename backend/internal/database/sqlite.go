@@ -654,6 +654,14 @@ var migrations = []migration{
 			`ALTER TABLE rpa_tasks ADD COLUMN config_json TEXT NOT NULL DEFAULT '{}'`,
 		},
 	},
+	{
+		version: 35,
+		desc:    "独立保存实际代理链路可用性",
+		stmts: []string{
+			`CREATE TABLE proxy_path_availability (path_key TEXT PRIMARY KEY, ok INTEGER NOT NULL, checked_at INTEGER NOT NULL)`,
+			`CREATE TABLE proxy_path_preferences (scope_key TEXT PRIMARY KEY, path_key TEXT NOT NULL, checked_at INTEGER NOT NULL)`,
+		},
+	},
 	// ── 新版本在此追加，格式：
 	// {
 	//     version: 4,

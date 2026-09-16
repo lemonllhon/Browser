@@ -117,24 +117,24 @@ type BrowserDefaultContentRule struct {
 }
 
 type BrowserConfig struct {
-	UserDataRoot                 string                      `yaml:"user_data_root"`
-	DefaultFingerprintArgs       []string                    `yaml:"default_fingerprint_args"`
-	DefaultFingerprintIntentJSON string                      `yaml:"default_fingerprint_intent_json"`
-	DefaultLaunchArgs            []string                    `yaml:"default_launch_args"`
-	DefaultProxy                 string                      `yaml:"default_proxy"`
-	StartReadyTimeoutMs          int                         `yaml:"start_ready_timeout_ms,omitempty"`
-	StartStableWindowMs          int                         `yaml:"start_stable_window_ms,omitempty"`
+	UserDataRoot                 string   `yaml:"user_data_root"`
+	DefaultFingerprintArgs       []string `yaml:"default_fingerprint_args"`
+	DefaultFingerprintIntentJSON string   `yaml:"default_fingerprint_intent_json"`
+	DefaultLaunchArgs            []string `yaml:"default_launch_args"`
+	DefaultProxy                 string   `yaml:"default_proxy"`
+	StartReadyTimeoutMs          int      `yaml:"start_ready_timeout_ms,omitempty"`
+	StartStableWindowMs          int      `yaml:"start_stable_window_ms,omitempty"`
 	// SkipProfileProxyLaunchHealthCheck 为 true 时，跳过固定节点启动健康检查（仅用于代理服务不可探测的临时场景）。
-	SkipProfileProxyLaunchHealthCheck bool `yaml:"skip_profile_proxy_launch_health_check,omitempty" json:"skipProfileProxyLaunchHealthCheck,omitempty"`
-	DefaultStartURLs             []BrowserStartURL           `yaml:"default_start_urls,omitempty"`
-	DefaultStartURLsSet          bool                        `yaml:"default_start_urls_set,omitempty"`
-	DefaultBookmarks             []BrowserBookmark           `yaml:"default_bookmarks,omitempty"`
-	DefaultBookmarksSet          bool                        `yaml:"default_bookmarks_set,omitempty"`
-	DefaultContentRules          []BrowserDefaultContentRule `yaml:"default_content_rules,omitempty"`
-	Cores                        []BrowserCore               `yaml:"cores,omitempty"`
-	Proxies                      []BrowserProxy              `yaml:"proxies,omitempty"`
-	ProxyRoutes                  []BrowserProxyRoute         `yaml:"proxy_routes,omitempty"`
-	Profiles                     []BrowserProfileConfig      `yaml:"profiles,omitempty"`
+	SkipProfileProxyLaunchHealthCheck bool                        `yaml:"skip_profile_proxy_launch_health_check,omitempty" json:"skipProfileProxyLaunchHealthCheck,omitempty"`
+	DefaultStartURLs                  []BrowserStartURL           `yaml:"default_start_urls,omitempty"`
+	DefaultStartURLsSet               bool                        `yaml:"default_start_urls_set,omitempty"`
+	DefaultBookmarks                  []BrowserBookmark           `yaml:"default_bookmarks,omitempty"`
+	DefaultBookmarksSet               bool                        `yaml:"default_bookmarks_set,omitempty"`
+	DefaultContentRules               []BrowserDefaultContentRule `yaml:"default_content_rules,omitempty"`
+	Cores                             []BrowserCore               `yaml:"cores,omitempty"`
+	Proxies                           []BrowserProxy              `yaml:"proxies,omitempty"`
+	ProxyRoutes                       []BrowserProxyRoute         `yaml:"proxy_routes,omitempty"`
+	Profiles                          []BrowserProfileConfig      `yaml:"profiles,omitempty"`
 	// 废弃字段，保留用于迁移
 	ChromeBinaryPath     string               `yaml:"chrome_binary_path,omitempty"`
 	CoreRoot             string               `yaml:"core_root,omitempty"`
@@ -151,14 +151,17 @@ type BrowserCore struct {
 }
 
 type BrowserProxy struct {
-	ProxyId     string `yaml:"proxy_id" json:"proxyId"`
-	ProxyName   string `yaml:"proxy_name" json:"proxyName"`
-	ProxyConfig string `yaml:"proxy_config" json:"proxyConfig"`
-	DnsServers  string `yaml:"dns_servers,omitempty" json:"dnsServers,omitempty"`
-	GroupName   string `yaml:"group_name,omitempty" json:"groupName,omitempty"`
-	SortOrder   int    `yaml:"sort_order,omitempty" json:"sortOrder,omitempty"`
-	SourceID    string `yaml:"source_id,omitempty" json:"sourceId,omitempty"`
-	SourceURL   string `yaml:"source_url,omitempty" json:"sourceUrl,omitempty"`
+	// LaunchStatus is a read-only projection of runtime-path availability.
+	LaunchCheckedAt string `yaml:"-" json:"launchCheckedAt,omitempty"`
+	LaunchStatus    string `yaml:"-" json:"launchStatus,omitempty"`
+	ProxyId         string `yaml:"proxy_id" json:"proxyId"`
+	ProxyName       string `yaml:"proxy_name" json:"proxyName"`
+	ProxyConfig     string `yaml:"proxy_config" json:"proxyConfig"`
+	DnsServers      string `yaml:"dns_servers,omitempty" json:"dnsServers,omitempty"`
+	GroupName       string `yaml:"group_name,omitempty" json:"groupName,omitempty"`
+	SortOrder       int    `yaml:"sort_order,omitempty" json:"sortOrder,omitempty"`
+	SourceID        string `yaml:"source_id,omitempty" json:"sourceId,omitempty"`
+	SourceURL       string `yaml:"source_url,omitempty" json:"sourceUrl,omitempty"`
 	// 资源显示名称，用于区分同一订阅 URL 的多个筛选/归类记录
 	SourceDisplayName string `yaml:"source_display_name,omitempty" json:"sourceDisplayName,omitempty"`
 	// URL 导入时的名称前缀，用于后续自动刷新时重建同名策略

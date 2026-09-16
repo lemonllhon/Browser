@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -155,6 +156,24 @@ func (m *ClashBridgeManager) StopAll() {
 }
 
 func (m *ClashBridgeManager) ensureBridge(proxyConfig string, proxies []config.BrowserProxy, proxyId string, frontUpstream string, pin bool) (string, string, error) {
+	return m.ensureBridgeContext(context.Background(), proxyConfig, proxies, proxyId, frontUpstream, pin)
+}
+
+func (m *ClashBridgeManager) AcquireBridgeContext(ctx context.Context, proxyConfig string, proxies []config.BrowserProxy, proxyId string) (string, string, error) {
+	return m.ensureBridgeContext(ctx, proxyConfig, proxies, proxyId, "", true)
+}
+
+func (m *ClashBridgeManager) AcquireChainedBridgeContext(ctx context.Context, proxyConfig string, proxies []config.BrowserProxy, proxyId string, frontUpstream string) (string, string, error) {
+	if strings.TrimSpace(frontUpstream) == "" {
+		return "", "", fmt.Errorf("前置代理地址不能为空")
+	}
+	return m.ensureBridgeContext(ctx, proxyConfig, proxies, proxyId, frontUpstream, true)
+}
+
+func (m *ClashBridgeManager) ensureBridgeContext(ctx context.Context, proxyConfig string, proxies []config.BrowserProxy, proxyId string, frontUpstream string, pin bool) (string, string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", "", err
+	}
 	log := logger.New("Mihomo")
 	if m.pool.isStopping() {
 		return "", "", fmt.Errorf("mihomo 管理器正在关闭")
@@ -189,7 +208,7 @@ func (m *ClashBridgeManager) ensureBridge(proxyConfig string, proxies []config.B
 		ListenHost:    "127.0.0.1",
 	}
 
-	socksURL, err := m.pool.acquire(spec, pin, func(spec *EngineSpec, reservation *portReservation) (ProxyEngine, error) {
+	socksURL, err := m.pool.acquireContext(ctx, spec, pin, func(spec *EngineSpec, reservation *portReservation) (ProxyEngine, error) {
 		return m.buildEngine(key, src, frontUpstream, dnsServers, spec, reservation)
 	})
 	if err != nil {

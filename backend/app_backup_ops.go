@@ -507,6 +507,12 @@ func (a *App) backupReloadAfterMutation() error {
 
 	// 代理池探测由后端统一维护协调器调度；恢复数据时先前的协调器已停止，
 	// 此处只启动一个新实例并读取后端持久化开关。
+	a.proxyAvailabilityMu.Lock()
+	if a.proxyAvailability != nil {
+		a.proxyAvailability.cancel()
+	}
+	a.proxyAvailability = nil
+	a.proxyAvailabilityMu.Unlock()
 	a.proxyChainService = NewProxyChainService(a)
 	a.proxyProbeService = NewProxyProbeService(a)
 	a.proxyMaintenanceCoordinator = NewProxyMaintenanceCoordinator(a)

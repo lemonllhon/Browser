@@ -39,6 +39,7 @@ type ProxyProbeExecutionResult struct {
 }
 
 type proxyProbeOptions struct {
+	DefinitionKey string
 	RunID         string
 	Persist       bool
 	CountFailure  bool
@@ -46,7 +47,7 @@ type proxyProbeOptions struct {
 	Proxies       []config.BrowserProxy
 	ShouldPersist func() bool
 	Progress      func(stage string)
-	// ProbeCtx 可选：由调用方提供的探测上下文（如实例启动 60s 总超时）。
+	// ProbeCtx 可选：由调用方提供的探测上下文及总预算。
 	// 非 nil 时 probe 用它派生实际探测 ctx，优先于 service 级 ctx。
 	ProbeCtx context.Context
 }
@@ -322,6 +323,7 @@ func (s *ProxyProbeService) probe(targetProxyID string, kind ProxyProbeKind, ove
 		return result
 	}
 	policy := s.effectivePolicy(target, override)
+	options.DefinitionKey = proxyRuntimeIdentity(target) + "\x00" + target.ProbePolicyJSON + "\x00" + mustJSON(s.effectivePolicy(target, nil))
 	log := logger.New("ProxyProbe")
 	log.Info("统一代理检测开始",
 		logger.F("run_id", runID), logger.F("trigger", options.Trigger),
@@ -504,6 +506,9 @@ func (s *ProxyProbeService) probeChain(ctx context.Context, target config.Browse
 	endpointFailures := 0
 	lastError := ""
 	for index, candidate := range candidates {
+		if index >= proxyLaunchMaxCandidates {
+			break
+		}
 		if ctx.Err() != nil {
 			return s.stoppedResult(target.ProxyId, kind)
 		}
@@ -578,13 +583,20 @@ func (s *ProxyProbeService) probeChain(ctx context.Context, target config.Browse
 
 func (s *ProxyProbeService) executeChainAttempt(ctx context.Context, target, front config.BrowserProxy, kind ProxyProbeKind, proxies []config.BrowserProxy, progress func(stage string)) (ProxyProbeExecutionResult, string, error) {
 	reportProxyProbeProgress(progress, "prepare_chain")
+	if _, err := s.app.availabilityService().verify(ctx, proxyRouteCandidate{exit: front}, proxies); err != nil {
+		return ProxyProbeExecutionResult{}, "prepare_front", err
+	}
+	if !acquireBridgeProbe(ctx, false) {
+		return ProxyProbeExecutionResult{}, "prepare_chain", ctx.Err()
+	}
+	defer releaseBridgeProbe()
 	select {
 	case s.chainSlots <- struct{}{}:
 	case <-ctx.Done():
 		return ProxyProbeExecutionResult{}, "shutdown", ctx.Err()
 	}
 	s.markActive(front.ProxyId, 1)
-	upstream, release, err := s.app.proxyChainService.ResolveChainedProxyUpstreamWithProxies(target, front, proxies)
+	upstream, release, err := NewProxyChainService(s.app).ResolveChainedProxyUpstreamWithProxiesContext(ctx, target, front, proxies)
 	s.markActive(front.ProxyId, -1)
 	<-s.chainSlots
 	if err != nil {
@@ -671,20 +683,15 @@ func (s *ProxyProbeService) selectFrontCandidatesContext(ctx context.Context, ta
 			incompatible = true
 			continue
 		}
-		healthy := proxyFrontRecentlyHealthy(item)
-		if !healthy {
-			// Untested candidates get one lightweight direct confirmation. Known
-			// failures are excluded until a later explicit/direct check recovers them.
-			if strings.TrimSpace(item.LastTestedAt) != "" {
-				continue
-			}
-			trace := proxyProbeTrace{RunID: newProxyProbeRunID("front-preflight"), Trigger: "front-selection", Mode: "direct-preflight", Index: 1, Total: 1}
-			checked := runProxySpeedProbeWithRetryTraceContext(ctx, item.ProxyId, proxies, s.app.xrayMgr, s.app.singboxMgr, s.app.clashBridgeMgr, trace)
-			if !checked.Ok {
-				continue
-			}
-			item.LastTestOk, item.LastLatencyMs, item.LastTestedAt = true, checked.LatencyMs, time.Now().Format(time.RFC3339)
+		// Rank configured candidates first; verify only a front actually used by
+		// a chain. Expired observations are eligible again without a pool-wide scan.
+		if isLocalBrowserProxy(item) {
+			continue
 		}
+		if s.app.availabilityService().state(proxyRouteCandidate{exit: item}) == "cooldown" {
+			continue
+		}
+
 		selection := "auto"
 		preferencePenalty := int64(4000000)
 		explicit := 1 << 20
@@ -695,7 +702,14 @@ func (s *ProxyProbeService) selectFrontCandidatesContext(ctx context.Context, ta
 		} else if len(policy.FrontProxyIds) > 0 || len(countries) > 0 {
 			selection = "auto_fallback"
 		}
-		score := preferencePenalty + maxInt64(item.LastLatencyMs, 0) + int64(s.activeCount(id))*250 + s.frontFailurePenalty(id)
+		availabilityPenalty := int64(20000)
+		switch s.app.availabilityService().state(proxyRouteCandidate{exit: item}) {
+		case "ready":
+			availabilityPenalty = 0
+		case "history":
+			availabilityPenalty = 10000
+		}
+		score := preferencePenalty + availabilityPenalty + maxInt64(item.LastLatencyMs, 0) + int64(s.activeCount(id))*250 + s.frontFailurePenalty(id)
 		candidates = append(candidates, proxyFrontCandidate{Proxy: item, Selection: selection, Score: score, Explicit: explicit})
 	}
 	sort.SliceStable(candidates, func(i, j int) bool {
@@ -824,8 +838,49 @@ func (s *ProxyProbeService) persistResult(target config.BrowserProxy, kind Proxy
 	if options.ShouldPersist != nil && !options.ShouldPersist() {
 		return
 	}
+	s.app.proxySourceMutationMu.Lock()
+	defer s.app.proxySourceMutationMu.Unlock()
+	current, found := findBrowserProxyByID(s.app.getLatestProxies(), target.ProxyId)
+	if !found || proxyRuntimeIdentity(current) != proxyRuntimeIdentity(target) || current.ProbePolicyJSON != target.ProbePolicyJSON {
+		return
+	}
+	if options.DefinitionKey != "" && options.DefinitionKey != proxyRuntimeIdentity(current)+"\x00"+current.ProbePolicyJSON+"\x00"+mustJSON(s.effectivePolicy(current, nil)) {
+		return
+	}
+	if result.Meta.ActualFrontProxyId != "" {
+		before, existed := findBrowserProxyByID(options.Proxies, result.Meta.ActualFrontProxyId)
+		after, exists := findBrowserProxyByID(s.app.getLatestProxies(), result.Meta.ActualFrontProxyId)
+		if !existed || !exists || proxyRuntimeIdentity(before) != proxyRuntimeIdentity(after) {
+			return
+		}
+	}
+	target = current
 	previous := config.BrowserProxyProbeMeta{}
 	_ = json.Unmarshal([]byte(target.LastProbeMetaJSON), &previous)
+	previousHealth, _ := parseProxyIPHealth(target.LastIPHealthJSON)
+	if incomingAt, err := time.Parse(time.RFC3339Nano, result.Meta.UpdatedAt); err == nil {
+		for _, raw := range []string{previous.UpdatedAt, target.LastTestedAt, previousHealth.UpdatedAt} {
+			if existingAt, err := time.Parse(time.RFC3339Nano, raw); err == nil && incomingAt.Before(existingAt) {
+				return
+			}
+		}
+	}
+	if result.OK && result.Meta.Status == ProxyProbePassed {
+		checkedAt, err := time.Parse(time.RFC3339Nano, result.Meta.UpdatedAt)
+		if err != nil {
+			checkedAt = time.Now()
+		}
+		path := proxyRouteCandidate{exit: target}
+		if result.Meta.ProbeMode == "chain" {
+			front, found := findBrowserProxyByID(options.Proxies, result.Meta.ActualFrontProxyId)
+			if found {
+				path.front, path.chained = front, true
+				s.app.availabilityService().recordAt(path, true, checkedAt)
+			}
+		} else if result.Meta.ProbeMode == "direct" {
+			s.app.availabilityService().recordAt(path, true, checkedAt)
+		}
+	}
 	if result.Meta.Status == ProxyProbePassed {
 		result.Meta.ConsecutiveTargetFailures = 0
 	} else if result.Meta.Status == ProxyProbeTargetFailed {
@@ -848,6 +903,9 @@ func (s *ProxyProbeService) persistResult(target config.BrowserProxy, kind Proxy
 		return
 	}
 	health := buildProxyIPHealthResult(target.ProxyId, result.Data, errorFromString(result.Error))
+	if _, err := time.Parse(time.RFC3339Nano, result.Meta.UpdatedAt); err == nil {
+		health.UpdatedAt = result.Meta.UpdatedAt
+	}
 	preserveProxyHealthLocation(&health, options.Proxies)
 	preserveProxyRiskSupplement(&health, options.Proxies)
 	s.app.persistEquivalentProxyHealthResult(target, health, options.Proxies, false)

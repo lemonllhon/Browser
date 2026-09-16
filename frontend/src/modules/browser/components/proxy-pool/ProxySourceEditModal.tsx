@@ -105,7 +105,7 @@ export function ProxySourceEditModal({
         <div className="space-y-2 rounded-lg border border-[var(--color-border-default)] p-3">
           <div>
             <p className="text-sm font-medium text-[var(--color-text-primary)]">失效节点隔离区（{quarantineItems.length}）</p>
-            <p className="mt-1 text-xs text-[var(--color-text-muted)]">订阅节点连续确认失效后先隔离，避免刷新后立即复活；可解除隔离或立即重试。</p>
+            <p className="mt-1 text-xs text-[var(--color-text-muted)]">订阅节点经维护检测确认为目标失效后先隔离，避免刷新后立即复活；可解除隔离或立即重试。</p>
           </div>
           {quarantineItems.length === 0 ? (
             <p className="rounded bg-[var(--color-bg-secondary)] px-3 py-2 text-xs text-[var(--color-text-muted)]">当前没有隔离节点</p>

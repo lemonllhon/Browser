@@ -16,7 +16,7 @@ import { BrowserSelect } from '../components/BrowserThemeControls'
 import { REGION_OPTIONS, findRegionPreset, findRegionPresetByLocale, pickRegionTimezone, regionTimezones } from '../config/regionPresets'
 import { defaultFingerprintIntent, validateFingerprintIntent } from '../utils/fingerprintSerializer'
 import { getFingerprintMigrationUiState } from '../utils/fingerprintMigrationUi'
-import { formatProxyNodeLabel, formatProxyNodeTooltip, hasSuccessfulProxyHealth } from '../utils/proxyDisplay'
+import { formatProxyLaunchLabel, formatProxyNodeTooltip, isProxyLaunchSelectable } from '../utils/proxyDisplay'
 import { useVisibleRefresh } from '../hooks/useVisibleRefresh'
 import { useSingleFlightCallback } from '../hooks/useSingleFlightCallback'
 import { getBrowserSharedDataSnapshot, refreshBrowserSharedData, setBrowserSharedProfile, useBrowserSharedData, type BrowserSharedDataState } from '../stores/browserSharedDataStore'
@@ -485,9 +485,9 @@ export function BrowserEditPage() {
   const defaultCore = cores.find(c => c.isDefault)
   const proxyGroupOptions = Array.from(new Set(proxies.map(p => (p.groupName || '').trim()).filter(Boolean))).sort()
 
-	const selectableProxies = proxies.filter(hasSuccessfulProxyHealth)
+	const selectableProxies = proxies.filter(isProxyLaunchSelectable)
   const selectedUnhealthyProxy = formData.proxyId && !selectableProxies.some(proxy => proxy.proxyId === formData.proxyId)
-    ? proxies.find(proxy => proxy.proxyId === formData.proxyId)
+    ? proxies.find(proxy => proxy.proxyId === formData.proxyId) || { proxyId: formData.proxyId, proxyName: '已缺失的代理节点', proxyConfig: formData.proxyConfig || '' }
     : undefined
   const autoProxySwitchEnabled = !!formData.autoProxySwitchEnabled
   const proxyRouteEnabled = !!formData.proxyRouteId
@@ -623,6 +623,7 @@ export function BrowserEditPage() {
               ariaLabel="选择代理路由"
               options={[
                 { value: '', label: '不启用代理路由模式' },
+ ...(formData.proxyRouteId && !selectedProxyRoute ? [{ value: formData.proxyRouteId, label: '已缺失的代理路由，请重新选择', disabled: true }] : []),
                 ...proxyRoutes.map(route => ({ value: route.routeId, label: `${route.mode === 'chain' ? '前置链式' : route.mode === 'hybrid' ? '混合模式' : '路由分流'} · ${route.routeName}${route.enabled ? '' : '（已停用）'}` })),
               ]}
             />
@@ -630,7 +631,7 @@ export function BrowserEditPage() {
           {proxyRouteEnabled && (
             <div className="flex items-end">
               <div className="w-full rounded-lg border border-[var(--color-accent)]/30 bg-[var(--color-accent)]/5 px-3 py-2 text-xs text-[var(--color-text-muted)]">
-                {selectedProxyRoute?.mode === 'chain'
+                {!selectedProxyRoute ? '绑定的代理路由已缺失，请重新选择后启动。' : selectedProxyRoute.mode === 'chain'
                   ? '已启用前置链式代理。全部流量先经过健康前置节点，再连接固定最终出口；失败时不会静默直连或替换最终出口。'
                   : selectedProxyRoute?.mode === 'hybrid'
                     ? '已启用混合模式。浏览器先按网站规则选择最终出口，再通过共享前置代理建立链路。'
@@ -649,8 +650,8 @@ export function BrowserEditPage() {
                 ariaLabel="选择代理池节点"
                 options={[
                   { value: '', label: '不使用代理池' },
-                  ...(selectedUnhealthyProxy ? [{ value: selectedUnhealthyProxy.proxyId, label: `${formatProxyNodeLabel(selectedUnhealthyProxy)}（待健康检测）`, title: formatProxyNodeTooltip(selectedUnhealthyProxy), disabled: true }] : []),
-                  ...selectableProxies.map(p => ({ value: p.proxyId, label: formatProxyNodeLabel(p), title: formatProxyNodeTooltip(p) })),
+                  ...(selectedUnhealthyProxy ? [{ value: selectedUnhealthyProxy.proxyId, label: `${formatProxyLaunchLabel(selectedUnhealthyProxy)}（配置缺失）`, title: formatProxyNodeTooltip(selectedUnhealthyProxy), disabled: true }] : []),
+                  ...selectableProxies.map(p => ({ value: p.proxyId, label: formatProxyLaunchLabel(p), title: formatProxyNodeTooltip(p) })),
                 ]}
                 className="flex-1"
               />

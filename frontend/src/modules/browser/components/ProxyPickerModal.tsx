@@ -6,7 +6,7 @@ import { browserProxyBatchCheckIPHealth, browserProxyBatchTestSpeed, browserProx
 import type { ProxyLatencyProbeResult } from '../api'
 import { refreshBrowserSharedData, useBrowserSharedData } from '../stores/browserSharedDataStore'
 import { createProbeEventQueue } from '../utils/probeEventQueue'
-import { BUILTIN_PROXY_IDS, formatProxyNodeLabel, formatProxyNodeTooltip, hasSuccessfulProxyHealth } from '../utils/proxyDisplay'
+import { BUILTIN_PROXY_IDS, formatProxyLaunchLabel, formatProxyNodeTooltip, isProxyLaunchSelectable } from '../utils/proxyDisplay'
 
 interface ProxyPickerModalProps {
   open: boolean
@@ -266,7 +266,7 @@ export function ProxyPickerModal({ open, currentProxyId, onSelect, onClose }: Pr
                     selected={proxy.proxyId === currentProxyId}
                     testing={testingIds.has(proxy.proxyId)}
                     speedResult={speedMap[proxy.proxyId]}
-					selectable={BUILTIN_PROXY_IDS.has(proxy.proxyId) || hasSuccessfulProxyHealth(proxy)}
+					selectable={BUILTIN_PROXY_IDS.has(proxy.proxyId) || isProxyLaunchSelectable(proxy)}
                     onSelect={() => { onSelect(proxy); onClose() }}
                     onTest={e => testOne(proxy.proxyId, e)}
                   />
@@ -278,7 +278,7 @@ export function ProxyPickerModal({ open, currentProxyId, onSelect, onClose }: Pr
 
         {/* Footer */}
         <div className="px-5 py-3 border-t border-[var(--color-border)] text-xs text-[var(--color-text-muted)]">
-			共 {displayProxies.length} 条；检测成功的节点可选，启动时会按维护周期校验新鲜度
+			共 {displayProxies.length} 条；配置完整的节点均可选择；启动优先复用可用结果，必要时快速验证，无需等待全池检测
         </div>
       </div>
     </div>,
@@ -330,7 +330,7 @@ function ProxyRow({ proxy, selected, testing, selectable, speedResult, onSelect,
     >
       <div className="flex-1 min-w-0 overflow-hidden">
         <div className="text-sm font-medium text-[var(--color-text-primary)] truncate" title={formatProxyNodeTooltip(proxy)}>
-          {formatProxyNodeLabel(proxy)}
+          {formatProxyLaunchLabel(proxy)}
           {proxy.groupName && <span className="ml-2 text-xs text-[var(--color-text-secondary)] font-normal">[{proxy.groupName}]</span>}
         </div>
         <div className="text-xs text-[var(--color-text-muted)] truncate mt-0.5 w-0 min-w-full">
@@ -338,7 +338,7 @@ function ProxyRow({ proxy, selected, testing, selectable, speedResult, onSelect,
         </div>
       </div>
       <SpeedBadge testing={testing} result={speedResult} />
-      {!selectable && !testing && <span className="text-xs text-[var(--color-warning)] shrink-0">待健康检测</span>}
+      {!selectable && !testing && <span className="text-xs text-[var(--color-warning)] shrink-0">配置缺失</span>}
       <button
         onClick={onTest}
         disabled={testing}

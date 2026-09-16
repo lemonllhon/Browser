@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -82,13 +83,15 @@ func (a *App) fetchProxySourceContent(sourceID, rawURL string, policy config.Bro
 	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
 		return "", "", fmt.Errorf("订阅 URL 无效")
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), clashSubscriptionTimeout)
+	defer cancel()
 	headers := map[string]string{
 		"User-Agent":    "clash-verge/2.0 trace-browser/1.0",
 		"Accept":        "application/yaml,text/yaml,text/plain,*/*",
 		"Cache-Control": "no-cache",
 	}
-	fetch := func(upstream string) (string, error) {
-		body, _, fetchErr := proxy.FetchBytesWithUpstream(parsed.String(), upstream, headers, clashSubscriptionTimeout, maxClashSubscriptionBytes)
+	fetch := func(fetchCtx context.Context, upstream string) (string, error) {
+		body, _, fetchErr := proxy.FetchBytesWithUpstreamContext(fetchCtx, parsed.String(), upstream, headers, clashSubscriptionTimeout, maxClashSubscriptionBytes)
 		if fetchErr != nil {
 			return "", fetchErr
 		}
@@ -96,24 +99,50 @@ func (a *App) fetchProxySourceContent(sourceID, rawURL string, policy config.Bro
 		return content, normalizeErr
 	}
 	if policy.Mode != "chain" {
-		content, fetchErr := fetch("")
+		content, fetchErr := fetch(ctx, "")
 		return content, "direct", fetchErr
 	}
 	fakeTarget := config.BrowserProxy{ProxyId: "source:" + sourceID, ProxyName: "source-fetch", ProxyConfig: "http://source.invalid:80", AllowAutoProbeFront: false}
-	candidates, _ := a.proxyProbeService.selectFrontCandidates(fakeTarget, policy, proxies)
+	for _, item := range proxies {
+		if item.SourceID == sourceID {
+			fakeTarget.GroupName = item.GroupName
+			break
+		}
+	}
+	candidates, _ := (&ProxyProbeService{app: a}).selectFrontCandidatesContext(context.Background(), fakeTarget, policy, proxies)
 	if len(candidates) == 0 {
 		return "", "", fmt.Errorf("没有健康且兼容的订阅拉取前置")
 	}
+	service := a.availabilityService()
+	fetchKey := proxySourceFetchKey(sourceID, rawURL, fakeTarget.GroupName, policy)
+	previousFront := service.sourceFront(fetchKey)
+	sort.SliceStable(candidates, func(i, j int) bool {
+		return proxyPathKey(proxyRouteCandidate{exit: candidates[i].Proxy}) == previousFront && proxyPathKey(proxyRouteCandidate{exit: candidates[j].Proxy}) != previousFront
+	})
 	var lastErr error
-	for _, candidate := range candidates {
-		upstream, release, resolveErr := a.proxyChainService.ResolveProxyUpstreamWithProxies(candidate.Proxy, proxies)
+	for index, candidate := range candidates {
+		if index >= proxyLaunchMaxCandidates || ctx.Err() != nil {
+			break
+		}
+		attemptCtx, attemptCancel := context.WithTimeout(ctx, 8*time.Second)
+		if !acquireBridgeProbe(attemptCtx, false) {
+			attemptCancel()
+			lastErr = attemptCtx.Err()
+			break
+		}
+		upstream, release, resolveErr := NewProxyChainService(a).ResolveProxyUpstreamWithProxiesContext(attemptCtx, candidate.Proxy, proxies)
 		if resolveErr != nil {
 			lastErr = resolveErr
+			releaseBridgeProbe()
+			attemptCancel()
 			continue
 		}
-		content, fetchErr := fetch(upstream)
+		content, fetchErr := fetch(attemptCtx, upstream)
 		release()
+		releaseBridgeProbe()
+		attemptCancel()
 		if fetchErr == nil {
+			service.rememberSourceFront(fetchKey, candidate.Proxy)
 			return content, candidate.Proxy.ProxyId, nil
 		}
 		lastErr = fetchErr
@@ -306,7 +335,7 @@ func (a *App) filterRefreshedSourceProxies(items []config.BrowserProxy, snapshot
 		needsLatency := filter.RequiresLatency || (filter.LatencyFilter != "all" && filter.LatencyFilter != "untested")
 		needsHealth := filter.RequiresHealth || filter.CountryFilter != "all" || (filter.HealthFilter != "all" && filter.HealthFilter != "untested")
 		if (needsLatency || needsHealth) && a.proxyProbeService == nil {
-			continue
+			return nil
 		}
 		var latencyResult, healthResult *ProxyProbeExecutionResult
 		if needsLatency {
@@ -316,6 +345,11 @@ func (a *App) filterRefreshedSourceProxies(items []config.BrowserProxy, snapshot
 		if needsHealth {
 			result := a.proxyProbeService.ProbePreview(item.ProxyId, ProxyProbeIPHealth, &effectivePolicy, combined)
 			healthResult = &result
+		}
+		for _, observed := range []*ProxyProbeExecutionResult{latencyResult, healthResult} {
+			if observed != nil && (observed.Meta.Status == ProxyProbeUntested || observed.Meta.Status == ProxyProbeFrontUnavailable) {
+				return nil
+			}
 		}
 		if !sourceLatencyMatches(filter.LatencyFilter, latencyResult, item) || !sourceHealthMatches(filter.HealthFilter, healthResult, item) {
 			continue
@@ -459,7 +493,7 @@ func (a *App) refreshProxySourceWithGuard(sourceID string, snapshot []config.Bro
 			_ = a.proxyQuarantineDAO.Delete(sourceID, nodeKey)
 		}
 		old, reused := pick(name, proxyConfig)
-		changed := !reused || strings.TrimSpace(old.ProxyConfig) != strings.TrimSpace(proxyConfig)
+		changed := !reused || strings.TrimSpace(old.ProxyConfig) != strings.TrimSpace(proxyConfig) || strings.TrimSpace(old.DnsServers) != strings.TrimSpace(meta.DnsServers)
 		if !reused {
 			old.ProxyId = "proxy-" + uuid.NewString()
 			old.ProbePolicyJSON = `{"mode":"inherit"}`
@@ -483,7 +517,7 @@ func (a *App) refreshProxySourceWithGuard(sourceID string, snapshot []config.Bro
 	}
 	refreshed = a.filterRefreshedSourceProxies(refreshed, snapshot, probePolicy, meta.SourceFilterJSON)
 	if len(refreshed) == 0 {
-		result.Error = "刷新结果全部处于隔离期，已保留当前活动节点"
+		result.Error = "刷新没有得到完整且符合筛选的节点，已保留当前活动节点"
 		return result
 	}
 
@@ -498,9 +532,21 @@ func (a *App) refreshProxySourceWithGuard(sourceID string, snapshot []config.Bro
 		}
 	}()
 	if storedPolicyExists && a.proxySourcePolicyDAO != nil {
-		if _, err := a.proxySourcePolicyDAO.Get(sourceID); err != nil {
-			result.Error = "订阅已删除，已丢弃本次刷新结果"
+		if currentPolicy, err := a.proxySourcePolicyDAO.Get(sourceID); err != nil || currentPolicy != storedPolicy {
+			result.Error = "订阅已删除或配置已更改，已丢弃本次刷新结果"
 			return result
+		}
+	}
+	latestBeforeCommit := a.getLatestProxies()
+	if proxySourceDefinition(sourceID, latestBeforeCommit) != proxySourceDefinition(sourceID, snapshot) {
+		result.Error = "订阅节点或配置已更改，已丢弃过期刷新结果"
+		return result
+	}
+	// Keep observations completed while the URL was being fetched.
+	for i, item := range refreshed {
+		if current, ok := findBrowserProxyByID(latestBeforeCommit, item.ProxyId); ok && proxyRuntimeIdentity(current) == proxyRuntimeIdentity(item) {
+			refreshed[i].LastLatencyMs, refreshed[i].LastTestOk, refreshed[i].LastTestedAt = current.LastLatencyMs, current.LastTestOk, current.LastTestedAt
+			refreshed[i].LastIPHealthJSON, refreshed[i].LastProbeMetaJSON = current.LastIPHealthJSON, current.LastProbeMetaJSON
 		}
 	}
 	seenIDs := make(map[string]struct{}, len(refreshed))
@@ -518,31 +564,49 @@ func (a *App) refreshProxySourceWithGuard(sourceID string, snapshot []config.Bro
 		result.Error = "全局自动刷新已关闭，未写入本次订阅刷新"
 		return result
 	}
-	for _, item := range refreshed {
-		if err := a.browserMgr.ProxyDAO.Upsert(item); err != nil {
+	nextPolicy := browser.ProxySourceProbePolicy{SourceID: sourceID, ProbePolicyJSON: mustJSON(probePolicy), FetchPolicyJSON: mustJSON(fetchPolicy), SourceMetaJSON: proxySourceMetaJSON(refreshed[0])}
+	if transactional, ok := a.browserMgr.ProxyDAO.(interface {
+		ReplaceSource(string, []config.BrowserProxy, browser.ProxySourceProbePolicy) error
+	}); ok {
+		if err := transactional.ReplaceSource(sourceID, refreshed, nextPolicy); err != nil {
 			result.Error = err.Error()
 			return result
 		}
-	}
-	for _, item := range existing {
-		if _, ok := seenIDs[item.ProxyId]; !ok {
-			if a.browserMgr.ProxyDAO.Delete(item.ProxyId) == nil {
-				result.RemovedIDs = append(result.RemovedIDs, item.ProxyId)
+	} else {
+		// Compatibility for non-SQLite stores used by embedded clients and tests.
+		for _, item := range refreshed {
+			if err := a.browserMgr.ProxyDAO.Upsert(item); err != nil {
+				result.Error = err.Error()
+				return result
+			}
+		}
+		for _, item := range existing {
+			if _, kept := seenIDs[item.ProxyId]; !kept {
+				if err := a.browserMgr.ProxyDAO.Delete(item.ProxyId); err != nil {
+					result.Error = err.Error()
+					return result
+				}
+			}
+		}
+		if a.proxySourcePolicyDAO != nil {
+			if err := a.proxySourcePolicyDAO.Upsert(nextPolicy); err != nil {
+				result.Error = err.Error()
+				return result
 			}
 		}
 	}
+	for _, item := range existing {
+		if _, kept := seenIDs[item.ProxyId]; !kept {
+			result.RemovedIDs = append(result.RemovedIDs, item.ProxyId)
+		}
+	}
+
 	latest := a.reconcileEquivalentProxyHealth(a.getLatestProxies())
 	if err := a.persistBrowserProxySnapshot(latest); err != nil {
 		result.Error = fmt.Sprintf("订阅已刷新，但持久快照同步失败: %v", err)
 		return result
 	}
-	policyJSON, _ := json.Marshal(probePolicy)
-	if a.proxySourcePolicyDAO != nil {
-		_ = a.proxySourcePolicyDAO.Upsert(browser.ProxySourceProbePolicy{
-			SourceID: sourceID, ProbePolicyJSON: string(policyJSON), FetchPolicyJSON: mustJSON(fetchPolicy),
-			SourceMetaJSON: proxySourceMetaJSON(refreshed[0]),
-		})
-	}
+
 	result.Success = true
 	logger.New("ProxyMaintenance").Info("订阅刷新成功",
 		logger.F("source_id", sourceID), logger.F("count", len(refreshed)),
@@ -563,10 +627,7 @@ func dueProxySourceIDs(proxies []config.BrowserProxy, intervalM int, now time.Ti
 		if sourceID == "" || strings.TrimSpace(item.SourceURL) == "" || strings.HasPrefix(strings.ToLower(item.SourceURL), "manual-") {
 			continue
 		}
-		minutes := item.SourceRefreshIntervalM
-		if minutes <= 0 {
-			minutes = intervalM
-		}
+		minutes := intervalM
 		if minutes < browser.MinProxyMaintenanceIntervalM {
 			minutes = browser.MinProxyMaintenanceIntervalM
 		}
@@ -614,4 +675,19 @@ func (a *App) dueProxySourceIDs(proxies []config.BrowserProxy, intervalM int, no
 	}
 	sort.Strings(ids)
 	return ids
+}
+
+func proxySourceDefinition(sourceID string, catalog []config.BrowserProxy) string {
+	items := []config.BrowserProxy{}
+	for _, item := range catalog {
+		if !strings.EqualFold(item.SourceID, sourceID) {
+			continue
+		}
+		item.LastIPHealthJSON, item.LastProbeMetaJSON, item.LastTestedAt = "", "", ""
+		item.LastTestOk, item.LastLatencyMs = false, 0
+		item.LaunchStatus, item.LaunchCheckedAt = "", ""
+		items = append(items, item)
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].ProxyId < items[j].ProxyId })
+	return mustJSON(items)
 }

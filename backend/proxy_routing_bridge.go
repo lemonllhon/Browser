@@ -1,10 +1,12 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/config"
-	"trace-browser/backend/internal/logger"
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -14,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"trace-browser/backend/internal/config"
+	"trace-browser/backend/internal/logger"
 )
 
 // proxyRoutingBridge exposes one local HTTP proxy per browser instance. The
@@ -25,9 +29,11 @@ type proxyRoutingBridge struct {
 	routeID   string
 	route     BrowserProxyRoute
 
-	server   *http.Server
-	listener net.Listener
-	stopOnce sync.Once
+	server    *http.Server
+	listener  net.Listener
+	stopOnce  sync.Once
+	outcomeMu sync.Mutex
+	failures  map[string]time.Time
 }
 
 type proxyRouteSelection struct {
@@ -118,6 +124,8 @@ func (b *proxyRoutingBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (b *proxyRoutingBridge) handleConnect(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), proxyLaunchProbeTimeout)
+	defer cancel()
 	target := proxyRouteConnectTarget(r)
 	selection, err := b.selectRoute(proxyRouteHost(target))
 	if err != nil {
@@ -125,11 +133,12 @@ func (b *proxyRoutingBridge) handleConnect(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	selection.candidates = b.requestCandidates(target, selection.candidates)
 	var dst net.Conn
 	var lastErr error
 	firstCandidateIndex := -1
 	for index, candidate := range selection.candidates {
-		dst, err = b.dialTarget(r.Context(), target, candidate)
+		dst, err = b.dialTarget(ctx, target, candidate)
 		if err == nil {
 			firstCandidateIndex = index
 			break
@@ -162,7 +171,7 @@ func (b *proxyRoutingBridge) handleConnect(w http.ResponseWriter, r *http.Reques
 	if buffered != nil && buffered.Reader != nil {
 		clientReader = buffered.Reader
 	}
-	preface, looksLikeTLS, prefaceErr := readProxyRouteTLSRecord(client, clientReader)
+	preface, looksLikeTLS, prefaceErr := readProxyRouteTLSRecordContext(ctx, client, clientReader)
 	if !looksLikeTLS {
 		_ = client.SetDeadline(time.Time{})
 		_ = dst.SetDeadline(time.Time{})
@@ -188,16 +197,17 @@ func (b *proxyRoutingBridge) handleConnect(w http.ResponseWriter, r *http.Reques
 		candidate := selection.candidates[index]
 		candidateConn := dst
 		if index != firstCandidateIndex {
-			candidateConn, err = b.dialTarget(r.Context(), target, candidate)
+			candidateConn, err = b.dialTarget(ctx, target, candidate)
 			if err != nil {
 				lastErr = err
 				b.markCandidateFailed(candidate, target, err)
 				continue
 			}
 		}
-		serverPreface, err = proxyRouteTLSProbe(candidateConn, preface)
+		serverPreface, err = proxyRouteTLSProbeContext(ctx, candidateConn, preface)
 		if err == nil {
 			dst = candidateConn
+			b.markCandidateSucceeded(candidate, target)
 			break
 		}
 		lastErr = err
@@ -244,11 +254,34 @@ func (b *proxyRoutingBridge) handleHTTP(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	selection.candidates = b.requestCandidates(requestTarget, selection.candidates)
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	setupTimer := time.AfterFunc(proxyLaunchProbeTimeout, cancel)
+	defer setupTimer.Stop()
+	r = r.Clone(ctx)
 	var resp *http.Response
 	var lastErr error
-	for _, candidate := range selection.candidates {
+	for index, candidate := range selection.candidates {
+		if ctx.Err() != nil {
+			lastErr = ctx.Err()
+			break
+		}
+		if index > 0 {
+			if !shouldRetryProxyRequest(r) {
+				break
+			}
+			if r.Body != nil && r.Body != http.NoBody {
+				r.Body, err = r.GetBody()
+				if err != nil {
+					lastErr = err
+					break
+				}
+			}
+		}
 		resp, err = b.roundTripHTTP(r, candidate)
 		if err == nil {
+			b.markCandidateSucceeded(candidate, requestTarget)
 			break
 		}
 		lastErr = err
@@ -261,6 +294,7 @@ func (b *proxyRoutingBridge) handleHTTP(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, lastErr.Error(), http.StatusBadGateway)
 		return
 	}
+	setupTimer.Stop()
 	defer resp.Body.Close()
 	copyHeader(w.Header(), resp.Header)
 	w.WriteHeader(resp.StatusCode)
@@ -346,7 +380,7 @@ func (b *proxyRoutingBridge) selectSplitRoute(route BrowserProxyRoute, host stri
 			}
 			selected = append(selected, item)
 		}
-		if len(selected) == 0 {
+		if len(selected) == 0 && len(normalizeProxyRouteCountryValues(fallbackCountry)) == 0 {
 			return proxyRouteSelection{}, fmt.Errorf("路由绑定的代理节点不存在: %s", strings.Join(missingIDs, ", "))
 		}
 		if len(normalizeProxyRouteCountryValues(fallbackCountry)) == 0 {
@@ -360,7 +394,7 @@ func (b *proxyRoutingBridge) selectSplitRoute(route BrowserProxyRoute, host stri
 		}
 		candidates := make([]BrowserProxy, 0, len(selected)+4)
 		for _, item := range selected {
-			if !isBrowserProxyKnownFailed(item) {
+			if b.app.availabilityService().state(proxyRouteCandidate{exit: item}) != "cooldown" || normalizeProxyRouteMode(route.Mode) == proxyRouteModeHybrid {
 				candidates = append(candidates, item)
 			}
 		}
@@ -368,7 +402,7 @@ func (b *proxyRoutingBridge) selectSplitRoute(route BrowserProxyRoute, host stri
 		if len(candidates) == 0 {
 			return proxyRouteSelection{}, fmt.Errorf("路由节点已失效，且没有可替换的相同国家/地区节点")
 		}
-		return proxyRouteSelection{targetType: targetType, primary: selected[0], candidates: proxyRouteExitCandidates(candidates)}, nil
+		return proxyRouteSelection{targetType: targetType, primary: candidates[0], candidates: proxyRouteExitCandidates(candidates)}, nil
 	}
 
 	if len(normalizeProxyRouteCountryValues(country)) == 0 {
@@ -435,7 +469,7 @@ func (b *proxyRoutingBridge) selectFrontCandidates(chain config.BrowserProxyRout
 				missing = append(missing, frontID)
 				continue
 			}
-			if !isBrowserProxyKnownFailed(front) {
+			if b.app.availabilityService().state(proxyRouteCandidate{exit: front}) != "cooldown" {
 				fronts = append(fronts, front)
 			}
 		}
@@ -475,7 +509,7 @@ func (b *proxyRoutingBridge) sameCountryCandidates(proxies []BrowserProxy, count
 		if _, ok := excluded[strings.ToLower(strings.TrimSpace(item.ProxyId))]; ok {
 			continue
 		}
-		if !proxyHealthLocationMatches(item, countries) || isBrowserProxyKnownFailed(item) {
+		if !proxyHealthLocationMatches(item, countries) {
 			continue
 		}
 		items = append(items, item)
@@ -698,7 +732,9 @@ func proxyRouteConnectTarget(r *http.Request) string {
 }
 
 func (b *proxyRoutingBridge) dialTarget(ctx context.Context, target string, candidate proxyRouteCandidate) (net.Conn, error) {
-	upstream, release, err := b.resolveSelectionUpstream(candidate)
+	ctx, cancel := context.WithTimeout(ctx, proxyQuickProbeTimeout)
+	defer cancel()
+	upstream, release, err := b.resolveSelectionUpstreamContext(ctx, candidate)
 	if err != nil {
 		return nil, err
 	}
@@ -733,7 +769,16 @@ func (b *proxyRoutingBridge) dialTarget(ctx context.Context, target string, cand
 }
 
 func (b *proxyRoutingBridge) roundTripHTTP(r *http.Request, candidate proxyRouteCandidate) (*http.Response, error) {
-	upstream, release, err := b.resolveSelectionUpstream(candidate)
+	ctx, cancel := context.WithCancel(r.Context())
+	timer := time.AfterFunc(proxyQuickProbeTimeout, cancel)
+	keep := false
+	defer func() {
+		timer.Stop()
+		if !keep {
+			cancel()
+		}
+	}()
+	upstream, release, err := b.resolveSelectionUpstreamContext(ctx, candidate)
 	if err != nil {
 		return nil, err
 	}
@@ -754,7 +799,7 @@ func (b *proxyRoutingBridge) roundTripHTTP(r *http.Request, candidate proxyRoute
 			return nil, fmt.Errorf("不支持的路由上游协议: %s", u.Scheme)
 		}
 	}
-	req := r.Clone(r.Context())
+	req := r.Clone(ctx)
 	req.RequestURI = ""
 	removeHopHeaders(req.Header)
 	resp, err := transport.RoundTrip(req)
@@ -765,15 +810,25 @@ func (b *proxyRoutingBridge) roundTripHTTP(r *http.Request, candidate proxyRoute
 	// Keep bridge references alive until the response body is closed. This is
 	// important for Clash/Xray bridges which may be stopped as soon as the
 	// reference count reaches zero.
-	resp.Body = &releaseReadCloser{ReadCloser: resp.Body, release: release}
+	if !timer.Stop() || ctx.Err() != nil {
+		_ = resp.Body.Close()
+		release()
+		return nil, context.DeadlineExceeded
+	}
+	keep = true
+	resp.Body = &releaseReadCloser{ReadCloser: resp.Body, release: func() { cancel(); transport.CloseIdleConnections(); release() }}
 	return resp, nil
 }
 
 func (b *proxyRoutingBridge) resolveSelectionUpstream(candidate proxyRouteCandidate) (string, func(), error) {
+	return b.resolveSelectionUpstreamContext(context.Background(), candidate)
+}
+
+func (b *proxyRoutingBridge) resolveSelectionUpstreamContext(ctx context.Context, candidate proxyRouteCandidate) (string, func(), error) {
 	if candidate.chained {
-		return b.app.resolveChainedProxyUpstream(candidate.exit, candidate.front)
+		return NewProxyChainService(b.app).ResolveChainedProxyUpstreamWithProxiesContext(ctx, candidate.exit, candidate.front, b.app.getLatestProxies())
 	}
-	return b.app.resolveProxyUpstream(candidate.exit)
+	return NewProxyChainService(b.app).ResolveProxyUpstreamWithProxiesContext(ctx, candidate.exit, b.app.getLatestProxies())
 }
 
 const (
@@ -795,50 +850,64 @@ func (c *proxyRouteBufferedReadConn) Read(p []byte) (int, error) {
 // that were read together with it. It is used only for HTTPS CONNECT streams;
 // non-TLS CONNECT traffic is passed through untouched.
 func readProxyRouteTLSRecord(conn net.Conn, reader io.Reader) ([]byte, bool, error) {
+	return readProxyRouteTLSRecordContext(context.Background(), conn, reader)
+}
+
+func readProxyRouteTLSRecordContext(ctx context.Context, conn net.Conn, reader io.Reader) ([]byte, bool, error) {
 	if conn == nil || reader == nil {
 		return nil, false, fmt.Errorf("TLS 探测连接无效")
 	}
-	_ = conn.SetReadDeadline(time.Now().Add(proxyRouteTLSProbeTimeout))
+	deadline := time.Now().Add(proxyRouteTLSProbeTimeout)
+	if limit, ok := ctx.Deadline(); ok && limit.Before(deadline) {
+		deadline = limit
+	}
+	_ = conn.SetReadDeadline(deadline)
 	defer conn.SetReadDeadline(time.Time{})
 
-	data := make([]byte, 0, proxyRouteTLSRecordHeader+4096)
-	chunk := make([]byte, 16*1024)
-	for {
-		n, err := reader.Read(chunk)
-		if n > 0 {
-			data = append(data, chunk[:n]...)
-			if len(data) >= 1 && data[0] != 0x16 {
-				return data, false, err
-			}
-			if len(data) >= 2 && data[1] != 0x03 {
-				return data, false, err
-			}
-			if len(data) >= proxyRouteTLSRecordHeader {
-				recordLength := int(binary.BigEndian.Uint16(data[3:5]))
-				totalLength := proxyRouteTLSRecordHeader + recordLength
-				if recordLength <= 0 || totalLength > proxyRouteTLSRecordMax {
-					return data, false, fmt.Errorf("TLS 记录长度无效: %d", recordLength)
-				}
-				if len(data) >= totalLength {
-					return data, true, nil
-				}
-			}
-		}
-		if err != nil {
-			return data, false, err
-		}
+	// Read exactly one record. Keeping subsequent bytes in the client reader
+	// prevents replay of TLS early application data when trying another path.
+	first := make([]byte, 1)
+	if _, err := io.ReadFull(reader, first); err != nil {
+		return first[:0], false, err
 	}
+	if first[0] != 0x16 {
+		return first, false, nil
+	}
+	header := make([]byte, proxyRouteTLSRecordHeader)
+	header[0] = first[0]
+	n, err := io.ReadFull(reader, header[1:])
+	if err != nil {
+		return header[:1+n], false, err
+	}
+	if header[1] != 0x03 {
+		return header, false, nil
+	}
+	length := int(binary.BigEndian.Uint16(header[3:5]))
+	if length <= 0 || length+proxyRouteTLSRecordHeader > proxyRouteTLSRecordMax {
+		return header, false, fmt.Errorf("TLS 记录长度无效: %d", length)
+	}
+	record := make([]byte, proxyRouteTLSRecordHeader+length)
+	copy(record, header)
+	n, err = io.ReadFull(reader, record[proxyRouteTLSRecordHeader:])
+	return record[:proxyRouteTLSRecordHeader+n], err == nil, err
 }
 
 func proxyRouteTLSProbe(conn net.Conn, clientPreface []byte) ([]byte, error) {
+	return proxyRouteTLSProbeContext(context.Background(), conn, clientPreface)
+}
+
+func proxyRouteTLSProbeContext(ctx context.Context, conn net.Conn, clientPreface []byte) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, proxyQuickProbeTimeout)
+	defer cancel()
 	if conn == nil {
 		return nil, fmt.Errorf("TLS 探测连接无效")
 	}
-	_ = conn.SetWriteDeadline(time.Now().Add(proxyRouteTLSProbeTimeout))
+	deadline, _ := ctx.Deadline()
+	_ = conn.SetWriteDeadline(deadline)
 	if _, err := conn.Write(clientPreface); err != nil {
 		return nil, fmt.Errorf("转发 TLS 握手失败: %w", err)
 	}
-	serverPreface, looksLikeTLS, err := readProxyRouteTLSRecord(conn, conn)
+	serverPreface, looksLikeTLS, err := readProxyRouteTLSRecordContext(ctx, conn, conn)
 	if err != nil {
 		return nil, fmt.Errorf("读取上游 TLS 响应失败: %w", err)
 	}
@@ -864,6 +933,19 @@ func (b *proxyRoutingBridge) markCandidateFailed(candidate proxyRouteCandidate, 
 	if b == nil || strings.TrimSpace(candidate.exit.ProxyId) == "" || isDirectBrowserProxy(candidate.exit) {
 		return
 	}
+	if !errors.Is(routeErr, context.Canceled) {
+		b.outcomeMu.Lock()
+		if b.failures == nil {
+			b.failures = map[string]time.Time{}
+		}
+		for key, until := range b.failures {
+			if time.Now().After(until) {
+				delete(b.failures, key)
+			}
+		}
+		b.failures[b.failureScope(target)+proxyPathKey(candidate)] = time.Now().Add(proxyAvailabilityCooldown)
+		b.outcomeMu.Unlock()
+	}
 	errorText := ""
 	if routeErr != nil {
 		errorText = routeErr.Error()
@@ -882,4 +964,62 @@ func (b *proxyRoutingBridge) markCandidateFailed(candidate proxyRouteCandidate, 
 		logger.F("front_proxy_name", candidate.front.ProxyName),
 		logger.F("error", errorText),
 	)
+}
+
+// Scope failures to the current route definition and matched rule. A blocked
+// website cannot poison another rule, full-health results or quarantine.
+func (b *proxyRoutingBridge) failureScope(target string) string {
+	route, _ := b.currentRoute()
+	raw, _ := json.Marshal(route)
+	rule := selectProxyRouteRule(route.Rules, target)
+	scope := "default"
+	if rule != nil {
+		scope = rule.RuleId + ":" + rule.Pattern
+	}
+	hash := sha256.Sum256([]byte(string(raw) + "\x00" + scope))
+	return "route:" + hex.EncodeToString(hash[:])
+}
+func (b *proxyRoutingBridge) requestCandidates(target string, candidates []proxyRouteCandidate) []proxyRouteCandidate {
+	scope := b.failureScope(target)
+	preferred := b.app.availabilityService().sourceFront(scope)
+	b.outcomeMu.Lock()
+	defer b.outcomeMu.Unlock()
+	available := make([]proxyRouteCandidate, 0, len(candidates))
+	for _, candidate := range candidates {
+		if time.Now().Before(b.failures[scope+proxyPathKey(candidate)]) {
+			continue
+		}
+		available = append(available, candidate)
+	}
+	for index, candidate := range available {
+		if proxyPathKey(candidate) != preferred {
+			continue
+		}
+		first := 0
+		if candidate.chained {
+			// A reused front must not move a fallback exit ahead of the preferred
+			// exit in hybrid mode. Exit priority remains the outer ordering.
+			first = index
+			for first > 0 && available[first-1].exit.ProxyId == candidate.exit.ProxyId {
+				first--
+			}
+		}
+		copy(available[first+1:index+1], available[first:index])
+		available[first] = candidate
+		break
+	}
+	if len(available) > proxyLaunchMaxCandidates {
+		available = available[:proxyLaunchMaxCandidates]
+	}
+	return available
+}
+func (b *proxyRoutingBridge) markCandidateSucceeded(candidate proxyRouteCandidate, target string) {
+	if isDirectBrowserProxy(candidate.exit) {
+		return
+	}
+	service := b.app.availabilityService()
+	if service.state(candidate) != "ready" {
+		service.record(candidate, true)
+	}
+	service.rememberPath(b.failureScope(target), proxyPathKey(candidate))
 }

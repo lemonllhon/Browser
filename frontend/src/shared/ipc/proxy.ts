@@ -45,6 +45,8 @@ import { decodeBrowserActionResponse } from './browser'
 const proxyProtoClient = new ProtoIpcClient()
 
 export type ProtoBrowserProxy = {
+  launchStatus?: string
+  launchCheckedAt?: string
   proxyId: string
   proxyName: string
   proxyConfig: string
@@ -861,6 +863,12 @@ export function decodeBrowserProxy(payload: Uint8Array): ProtoBrowserProxy {
           break
         case 21:
           proxy.sourceDisplayName = text
+          break
+        case 22:
+          proxy.launchStatus = text
+          break
+        case 23:
+          proxy.launchCheckedAt = text
           break
       }
       continue

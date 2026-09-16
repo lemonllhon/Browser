@@ -48,8 +48,6 @@ type switchingProxyBridge struct {
 	rng          *rand.Rand
 	activeMu     sync.Mutex
 	activeConns  map[net.Conn]uint64
-	// degradedStartup 标记本次启动因健康补测超时而降级使用「最近一次健康通过节点」。
-	degradedStartup bool
 }
 
 func newSwitchingProxyBridge(app *App, profile *BrowserProfile) *switchingProxyBridge {
@@ -127,42 +125,62 @@ func (b *switchingProxyBridge) rotationLoop() {
 }
 
 func (b *switchingProxyBridge) switchNow() error {
-	b.switchMu.Lock()
+	ctx, cancel := context.WithTimeout(context.Background(), proxyLaunchProbeTimeout)
+	defer cancel()
+	return b.switchWithContext(ctx)
+}
+func (b *switchingProxyBridge) switchWithContext(ctx context.Context) error {
+	for !b.switchMu.TryLock() {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-b.stopped:
+			return fmt.Errorf("代理中转已停止")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
 	defer b.switchMu.Unlock()
 
 	switchStarted := time.Now()
 	defer func() {
-		logger.New("ProxyLaunch").Info("代理池切换启动健康准备结束",
+		logger.New("ProxyLaunch").Info("代理池快速连接准备结束",
 			logger.F("profile_id", b.profileID), logger.F("group", b.groupName),
-			logger.F("duration_ms", time.Since(switchStarted).Milliseconds()),
-			logger.F("degraded", b.degradedStartup))
+			logger.F("duration_ms", time.Since(switchStarted).Milliseconds()))
 	}()
 
 	pool := b.poolProxies()
-	probeCtx, probeCancel := context.WithTimeout(context.Background(), proxyLaunchProbeTimeout)
-	b.app.probeProxyPoolCandidatesWithContext(probeCtx, pool, pool)
-	probeCancel()
-	pool = b.poolProxies()
-	maxAge := b.app.proxyPoolHealthMaxAge()
-	candidates := freshHealthyProxyCandidates(pool, time.Now(), maxAge)
-	if len(candidates) == 0 && probeCtx.Err() != nil {
-		logger.New("ProxyLaunch").Warn("代理池切换启动健康补测超时，降级使用最近一次健康通过节点",
-			logger.F("profile_id", b.profileID), logger.F("group", b.groupName))
-		candidates = lastHealthyProxyCandidates(pool, time.Now())
-		b.degradedStartup = true
+	candidates := pool
+	rejected := map[string]bool{}
+	var next config.BrowserProxy
+	var currentID, currentConfig string
+	var cycleUsedProxyIDs []string
+	var lastErr error
+	ready := false
+	for attempt := 0; attempt < proxyLaunchMaxCandidates && ctx.Err() == nil; attempt++ {
+		var ok bool
+		next, currentID, currentConfig, cycleUsedProxyIDs, ok = b.pickSwitchProxyCandidateExcept(candidates, pool, b.app.proxyPoolHealthMaxAge(), rejected)
+		if !ok {
+			break
+		}
+		_, lastErr = b.app.availabilityService().verify(ctx, proxyRouteCandidate{exit: next}, pool)
+		if lastErr == nil {
+			ready = true
+			break
+		}
+		rejected[strings.ToLower(strings.TrimSpace(next.ProxyId))] = true
 	}
-	if len(candidates) == 0 {
-		return fmt.Errorf("代理池分组 %q 没有在当前维护周期内健康检测成功的代理", b.groupName)
-	}
-
-	next, currentID, currentConfig, cycleUsedProxyIDs, ok := b.pickSwitchProxyCandidate(candidates, pool, maxAge)
-	if !ok {
-		if strings.TrimSpace(currentID) != "" {
+	if !ready {
+		if ctx.Err() != nil {
+			lastErr = ctx.Err()
+		}
+		if lastErr != nil {
+			return fmt.Errorf("代理池快速连接准备失败（最多尝试 %d 个节点）: %w", proxyLaunchMaxCandidates, lastErr)
+		}
+		if currentID != "" {
 			return fmt.Errorf("代理池没有可切换到的其他节点：每次启动或切换都必须与上次节点不同")
 		}
-		return fmt.Errorf("代理池分组 %q 没有在当前维护周期内健康检测成功的代理", b.groupName)
+		return fmt.Errorf("代理池分组 %q 没有可用候选，请检查配置或稍后重试", b.groupName)
 	}
-	next = b.ensureSwitchProxyReady(next, candidates, currentID, cycleUsedProxyIDs)
 
 	b.mu.Lock()
 	if !b.hasCurrent && b.lastProxyID != "" && currentID == "" {
@@ -219,6 +237,9 @@ func (b *switchingProxyBridge) switchNow() error {
 }
 
 func (b *switchingProxyBridge) pickSwitchProxyCandidate(candidates []config.BrowserProxy, catalog []config.BrowserProxy, maxAge time.Duration) (config.BrowserProxy, string, string, []string, bool) {
+	return b.pickSwitchProxyCandidateExcept(candidates, catalog, maxAge, nil)
+}
+func (b *switchingProxyBridge) pickSwitchProxyCandidateExcept(candidates []config.BrowserProxy, catalog []config.BrowserProxy, maxAge time.Duration, rejected map[string]bool) (config.BrowserProxy, string, string, []string, bool) {
 	if b == nil || len(candidates) == 0 {
 		return config.BrowserProxy{}, "", "", nil, false
 	}
@@ -247,19 +268,46 @@ func (b *switchingProxyBridge) pickSwitchProxyCandidate(candidates []config.Brow
 				currentConfig = item.ProxyConfig
 				currentForSelection = item
 				hasCurrentForSelection = true
-				if b.mode == proxySwitchModeManual && b.fixed && browserProxyHasFreshSuccessfulHealth(BrowserProxy(item), time.Now(), maxAge) {
+				if b.mode == proxySwitchModeManual && b.fixed && !rejected[strings.ToLower(strings.TrimSpace(item.ProxyId))] && b.app.availabilityService().state(proxyRouteCandidate{exit: item}) != "cooldown" {
 					return item, currentID, currentConfig, usedProxyIDs, true
 				}
-				if b.mode != proxySwitchModeManual && !b.rotateByGroup && browserProxyHasFreshSuccessfulHealth(BrowserProxy(item), time.Now(), maxAge) {
+				if b.mode != proxySwitchModeManual && !b.rotateByGroup && !rejected[strings.ToLower(strings.TrimSpace(item.ProxyId))] && b.app.availabilityService().state(proxyRouteCandidate{exit: item}) != "cooldown" {
 					return item, currentID, currentConfig, usedProxyIDs, true
 				}
 				break
 			}
 		}
 	}
+	// Keep cycle history against the catalog, but let an unavailable unused
+	// node stop blocking a new cycle through the remaining usable nodes.
+	remembered := []string{}
+	usedSet := proxyRotationIDSet(usedProxyIDs)
+	for _, item := range candidates {
+		_, wasUsed := usedSet[strings.ToLower(strings.TrimSpace(item.ProxyId))]
+		if wasUsed || strings.EqualFold(item.ProxyId, currentID) {
+			remembered = appendProxyRotationID(remembered, item.ProxyId)
+		}
+	}
+	rememberedSet := proxyRotationIDSet(remembered)
+	usable := make([]config.BrowserProxy, 0, len(candidates))
+	hasUnused := false
+	for _, item := range candidates {
+		key := strings.ToLower(strings.TrimSpace(item.ProxyId))
+		if rejected[key] || b.app.availabilityService().state(proxyRouteCandidate{exit: item}) == "cooldown" {
+			continue
+		}
+		usable = append(usable, item)
+		if _, used := rememberedSet[key]; !used {
+			hasUnused = true
+		}
+	}
+	candidates = usable
 	if b.mode == proxySwitchModeManual {
 		var ok bool
 		candidates, usedProxyIDs, ok = unusedManualCycleCandidates(candidates, usedProxyIDs, currentID)
+		if hasUnused {
+			usedProxyIDs = remembered
+		}
 		if !ok {
 			return config.BrowserProxy{}, currentID, currentConfig, usedProxyIDs, false
 		}
@@ -284,7 +332,45 @@ func (b *switchingProxyBridge) pickSwitchProxyCandidate(candidates []config.Brow
 			candidates = alternatives
 		}
 	}
-	candidates = chooseSwitchProxyCandidates(candidates, currentForSelection, hasCurrentForSelection, maxAge)
+	// Rotation history is calculated against the complete configured pool,
+	// before transient failures or this attempt's exclusions are applied.
+	eligible := make([]config.BrowserProxy, 0, len(candidates))
+	bestRank := 4
+	for _, item := range candidates {
+		if rejected[strings.ToLower(strings.TrimSpace(item.ProxyId))] {
+			continue
+		}
+		state := b.app.availabilityService().state(proxyRouteCandidate{exit: item})
+		if state == "cooldown" {
+			continue
+		}
+		rank := 2
+		if state == "ready" {
+			rank = 0
+		} else if state == "history" {
+			rank = 1
+		}
+		if rank < bestRank {
+			bestRank = rank
+			eligible = nil
+		}
+		if rank == bestRank {
+			eligible = append(eligible, item)
+		}
+	}
+	candidates = eligible
+	if hasCurrentForSelection && isBrowserProxyKnownFailed(currentForSelection) {
+		country := proxyLastKnownCountryCode(currentForSelection)
+		sameCountry := make([]config.BrowserProxy, 0)
+		for _, item := range candidates {
+			if country != "" && proxyLastKnownCountryCode(item) == country {
+				sameCountry = append(sameCountry, item)
+			}
+		}
+		if len(sameCountry) > 0 {
+			candidates = sameCountry
+		}
+	}
 	if len(candidates) == 0 {
 		return config.BrowserProxy{}, currentID, currentConfig, usedProxyIDs, false
 	}
@@ -317,72 +403,9 @@ func (b *switchingProxyBridge) pickSwitchProxyCandidate(candidates []config.Brow
 	return filtered[b.rng.Intn(len(filtered))], currentID, currentConfig, usedProxyIDs, true
 }
 
-func (b *switchingProxyBridge) ensureSwitchProxyReady(next config.BrowserProxy, candidates []config.BrowserProxy, avoidProxyID string, usedProxyIDs []string) config.BrowserProxy {
-	if b == nil || b.app == nil || strings.TrimSpace(next.ProxyId) == "" || isDirectBrowserProxy(BrowserProxy(next)) {
-		return next
-	}
-	if !isBrowserProxyKnownFailed(BrowserProxy(next)) {
-		return next
-	}
-
-	attempted := map[string]struct{}{strings.TrimSpace(next.ProxyId): {}}
-	used := proxyRotationIDSet(usedProxyIDs)
-	current := next
-	for len(attempted) < len(candidates) {
-		remaining := make([]config.BrowserProxy, 0, len(candidates)-len(attempted))
-		for _, item := range candidates {
-			proxyID := strings.TrimSpace(item.ProxyId)
-			if proxyID == "" {
-				continue
-			}
-			if strings.EqualFold(proxyID, strings.TrimSpace(avoidProxyID)) {
-				continue
-			}
-			if _, alreadyUsed := used[strings.ToLower(proxyID)]; alreadyUsed {
-				continue
-			}
-			if _, ok := attempted[proxyID]; ok {
-				continue
-			}
-			if isBrowserProxyKnownFailed(BrowserProxy(item)) {
-				continue
-			}
-			remaining = append(remaining, item)
-		}
-		if len(remaining) == 0 {
-			break
-		}
-		ordered := chooseSwitchProxyCandidates(remaining, current, true, b.app.proxyPoolHealthMaxAge())
-		candidate := ordered[b.rng.Intn(len(ordered))]
-		attempted[strings.TrimSpace(candidate.ProxyId)] = struct{}{}
-		current = candidate
-		if !isBrowserProxyKnownFailed(BrowserProxy(current)) {
-			logger.New("ProxySwitch").Warn("代理池节点缓存标记失败，已降级切换候选",
-				logger.F("profile_id", b.profileID),
-				logger.F("failed_proxy_id", next.ProxyId),
-				logger.F("fallback_proxy_id", current.ProxyId),
-			)
-			return current
-		}
-	}
-	return next
-}
-
 func unusedManualCycleCandidates(candidates []config.BrowserProxy, usedProxyIDs []string, currentProxyID string) ([]config.BrowserProxy, []string, bool) {
 	if len(candidates) == 0 {
 		return nil, nil, false
-	}
-
-	// 已明确失败的节点不参与本轮；如果所有节点都被标记失败，则保留原
-	// 候选交给现有连接逻辑处理，避免旧缓存状态把整个代理池永久锁死。
-	usable := make([]config.BrowserProxy, 0, len(candidates))
-	for _, item := range candidates {
-		if !isBrowserProxyKnownFailed(BrowserProxy(item)) {
-			usable = append(usable, item)
-		}
-	}
-	if len(usable) > 0 {
-		candidates = usable
 	}
 
 	candidateIDs := make(map[string]struct{}, len(candidates))
@@ -515,10 +538,6 @@ func (b *switchingProxyBridge) pickNextGroupCandidates(candidates []config.Brows
 	return grouped[nextGroup]
 }
 
-func (b *switchingProxyBridge) candidateProxies() []config.BrowserProxy {
-	return freshHealthyProxyCandidates(b.poolProxies(), time.Now(), b.app.proxyPoolHealthMaxAge())
-}
-
 func (b *switchingProxyBridge) poolProxies() []config.BrowserProxy {
 	proxies := b.app.getLatestProxies()
 	items := make([]config.BrowserProxy, 0, len(proxies))
@@ -526,7 +545,7 @@ func (b *switchingProxyBridge) poolProxies() []config.BrowserProxy {
 		if strings.TrimSpace(item.ProxyId) == "" || strings.TrimSpace(item.ProxyConfig) == "" {
 			continue
 		}
-		if strings.EqualFold(item.ProxyId, "__direct__") || strings.EqualFold(strings.TrimSpace(item.ProxyConfig), "direct://") {
+		if isLocalBrowserProxy(item) || isDirectBrowserProxy(item) {
 			continue
 		}
 		if b.groupName != "" && item.GroupName != b.groupName {
@@ -628,10 +647,22 @@ func (b *switchingProxyBridge) handleConnect(w http.ResponseWriter, r *http.Requ
 }
 
 func (b *switchingProxyBridge) handleHTTP(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	setupTimer := time.AfterFunc(proxyLaunchProbeTimeout, cancel)
+	defer setupTimer.Stop()
+	r = r.Clone(ctx)
 	resp, release, err := b.roundTripHTTP(r)
 	if err != nil && b.canFailoverOnRequestError() && shouldRetryProxyRequest(r) {
 		firstErr := err
-		if switchErr := b.switchNow(); switchErr == nil {
+		if switchErr := b.switchWithContext(ctx); switchErr == nil {
+			if r.Body != nil && r.Body != http.NoBody {
+				r.Body, err = r.GetBody()
+				if err != nil {
+					http.Error(w, err.Error(), http.StatusBadGateway)
+					return
+				}
+			}
 			resp, release, err = b.roundTripHTTP(r)
 			if err != nil {
 				err = fmt.Errorf("%v; 切换后仍失败: %w", firstErr, err)
@@ -642,6 +673,7 @@ func (b *switchingProxyBridge) handleHTTP(w http.ResponseWriter, r *http.Request
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
+	setupTimer.Stop()
 	defer release()
 	defer resp.Body.Close()
 	copyHeader(w.Header(), resp.Header)
@@ -650,6 +682,8 @@ func (b *switchingProxyBridge) handleHTTP(w http.ResponseWriter, r *http.Request
 }
 
 func (b *switchingProxyBridge) dialTarget(ctx context.Context, target string) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, proxyLaunchProbeTimeout)
+	defer cancel()
 	conn, err := b.dialTargetOnce(ctx, target)
 	if err == nil {
 		return conn, nil
@@ -659,7 +693,7 @@ func (b *switchingProxyBridge) dialTarget(ctx context.Context, target string) (n
 	if !b.canFailoverOnRequestError() {
 		return nil, firstErr
 	}
-	if switchErr := b.switchNow(); switchErr != nil {
+	if switchErr := b.switchWithContext(ctx); switchErr != nil {
 		return nil, firstErr
 	}
 	conn, err = b.dialTargetOnce(ctx, target)
@@ -670,7 +704,9 @@ func (b *switchingProxyBridge) dialTarget(ctx context.Context, target string) (n
 }
 
 func (b *switchingProxyBridge) dialTargetOnce(ctx context.Context, target string) (net.Conn, error) {
-	upstream, generation, release, err := b.effectiveProxyURL()
+	ctx, cancel := context.WithTimeout(ctx, proxyQuickProbeTimeout)
+	defer cancel()
+	upstream, generation, release, err := b.effectiveProxyURLContext(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -706,7 +742,16 @@ func (b *switchingProxyBridge) dialTargetOnce(ctx context.Context, target string
 }
 
 func (b *switchingProxyBridge) roundTripHTTP(r *http.Request) (*http.Response, func(), error) {
-	upstream, _, release, err := b.effectiveProxyURL()
+	ctx, cancel := context.WithCancel(r.Context())
+	timer := time.AfterFunc(proxyQuickProbeTimeout, cancel)
+	keep := false
+	defer func() {
+		timer.Stop()
+		if !keep {
+			cancel()
+		}
+	}()
+	upstream, _, release, err := b.effectiveProxyURLContext(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -727,7 +772,7 @@ func (b *switchingProxyBridge) roundTripHTTP(r *http.Request) (*http.Response, f
 			transport.DialContext = socksDialContext(u)
 		}
 	}
-	req := r.Clone(r.Context())
+	req := r.Clone(ctx)
 	req.RequestURI = ""
 	removeHopHeaders(req.Header)
 	resp, err := transport.RoundTrip(req)
@@ -735,17 +780,26 @@ func (b *switchingProxyBridge) roundTripHTTP(r *http.Request) (*http.Response, f
 		release()
 		return nil, nil, err
 	}
-	return resp, release, nil
+	if !timer.Stop() || ctx.Err() != nil {
+		resp.Body.Close()
+		release()
+		return nil, nil, context.DeadlineExceeded
+	}
+	keep = true
+	return resp, func() { cancel(); transport.CloseIdleConnections(); release() }, nil
 }
 
 func (b *switchingProxyBridge) effectiveProxyURL() (string, uint64, func(), error) {
+	return b.effectiveProxyURLContext(context.Background())
+}
+func (b *switchingProxyBridge) effectiveProxyURLContext(ctx context.Context) (string, uint64, func(), error) {
 	b.mu.RLock()
 	current := b.current
 	hasCurrent := b.hasCurrent
 	generation := b.generation
 	b.mu.RUnlock()
 	if !hasCurrent {
-		if err := b.switchNow(); err != nil {
+		if err := b.switchWithContext(ctx); err != nil {
 			return "", 0, nil, err
 		}
 		b.mu.RLock()
@@ -754,7 +808,7 @@ func (b *switchingProxyBridge) effectiveProxyURL() (string, uint64, func(), erro
 		b.mu.RUnlock()
 	}
 	proxies := b.app.getLatestProxies()
-	upstream, release, err := b.app.resolveProxyUpstreamWithProxies(current, proxies)
+	upstream, release, err := NewProxyChainService(b.app).ResolveProxyUpstreamWithProxiesContext(ctx, current, proxies)
 	if err != nil {
 		return "", generation, nil, err
 	}
@@ -888,19 +942,7 @@ func socksDialContext(u *url.URL) func(context.Context, string, string) (net.Con
 		if cd, ok := dialer.(contextDialer); ok {
 			return cd.DialContext(ctx, network, address)
 		}
-		done := make(chan struct{})
-		var conn net.Conn
-		var dialErr error
-		go func() {
-			conn, dialErr = dialer.Dial(network, address)
-			close(done)
-		}()
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-done:
-			return conn, dialErr
-		}
+		return nil, fmt.Errorf("SOCKS5 拨号器不支持取消")
 	}
 }
 
@@ -909,6 +951,15 @@ func dialHTTPProxyConnect(ctx context.Context, u *url.URL, target string) (net.C
 	conn, err := d.DialContext(ctx, "tcp", u.Host)
 	if err != nil {
 		return nil, err
+	}
+	// The HTTP CONNECT handshake (including HTTPS proxy TLS) must honor the
+	// caller's deadline; DialContext only bounds TCP establishment.
+	rawConn := conn
+	stopCancel := context.AfterFunc(ctx, func() { _ = rawConn.Close() })
+	defer stopCancel()
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+		defer conn.SetDeadline(time.Time{})
 	}
 	if strings.EqualFold(u.Scheme, "https") {
 		conn = tls.Client(conn, &tls.Config{ServerName: u.Hostname()})
@@ -965,7 +1016,7 @@ func copyHeader(dst, src http.Header) {
 }
 
 func shouldRetryProxyRequest(r *http.Request) bool {
-	if r == nil {
+	if r == nil || (r.Body != nil && r.Body != http.NoBody && r.GetBody == nil) {
 		return false
 	}
 	switch r.Method {

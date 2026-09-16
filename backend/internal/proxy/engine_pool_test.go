@@ -572,3 +572,19 @@ func TestEnginePoolRegisterStopsDuplicateOnRace(t *testing.T) {
 	}
 	pool.StopAll()
 }
+
+func TestEnginePoolAcquireContextCancelsWhileWaitingForSameNode(t *testing.T) {
+	pool := newEnginePool("test", enginePoolConfig{}, "test")
+	lock := pool.launchLockFor("busy")
+	lock.Lock()
+	defer lock.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	_, err := pool.acquireContext(ctx, &EngineSpec{NodeKey: "busy"}, true, func(*EngineSpec, *portReservation) (ProxyEngine, error) {
+		t.Fatal("factory called after deadline")
+		return nil, nil
+	})
+	if err != context.DeadlineExceeded {
+		t.Fatalf("waiting for launch lock ignored deadline: %v", err)
+	}
+}

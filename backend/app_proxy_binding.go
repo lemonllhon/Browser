@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	"time"
-	"trace-browser/backend/internal/browser"
 	"trace-browser/backend/internal/logger"
 )
 
@@ -75,7 +74,6 @@ func (a *App) reconcileProfileProxyBindingsAfterRemoval(removedIDs []string) {
 		removed[strings.ToLower(strings.TrimSpace(id))] = struct{}{}
 	}
 	a.refreshBrowserProfileConfigCacheFromStore()
-	latest := a.getLatestProxies()
 	changed := make([]*BrowserProfile, 0)
 	beforeByID := make(map[string]BrowserProfile)
 	a.browserMgr.Mutex.Lock()
@@ -92,11 +90,8 @@ func (a *App) reconcileProfileProxyBindingsAfterRemoval(removedIDs []string) {
 		before.AutoProxySwitchUsedProxyIds = append([]string{}, profile.AutoProxySwitchUsedProxyIds...)
 		beforeByID[profile.ProfileId] = before
 		if fixedRemoved {
-			_, boundInPool, _ := a.browserMgr.ResolveProfileProxyBinding(profile)
-			_, found := findBrowserProxyByID(latest, profile.ProxyId)
-			if !boundInPool || !found {
-				browser.ClearFixedProfileProxy(profile)
-			}
+			// Preserve unresolved fixed bindings: clearing them could launch directly.
+			a.browserMgr.ResolveProfileProxyBinding(profile)
 		}
 		if profile.AutoProxySwitchEnabled && lastRemoved {
 			profile.AutoProxySwitchLastProxyId = ""

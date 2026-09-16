@@ -25,6 +25,8 @@ func TestBrowserProxyRoundTrip(t *testing.T) {
 		ProbePolicyJSON:        `{"mode":"chain","frontProxyIds":["front-1"]}`,
 		LastProbeMetaJSON:      `{"status":"passed","probeMode":"chain"}`,
 		AllowAutoProbeFront:    true,
+		LaunchStatus:           "history",
+		LaunchCheckedAt:        "2026-09-16T00:00:00Z",
 	}
 
 	decodedProxy, err := DecodeBrowserProxy(EncodeBrowserProxy(proxyItem))
@@ -42,6 +44,9 @@ func TestBrowserProxyRoundTrip(t *testing.T) {
 	}
 	if !decodedProxy.LastTestOK || decodedProxy.LastLatencyMS != 123 {
 		t.Fatalf("proxy runtime fields were not preserved: %#v", decodedProxy)
+	}
+	if decodedProxy.LaunchStatus != proxyItem.LaunchStatus || decodedProxy.LaunchCheckedAt != proxyItem.LaunchCheckedAt {
+		t.Fatalf("launch status lost: %q", decodedProxy.LaunchStatus)
 	}
 	if decodedProxy.ProbePolicyJSON != proxyItem.ProbePolicyJSON || decodedProxy.LastProbeMetaJSON != proxyItem.LastProbeMetaJSON || !decodedProxy.AllowAutoProbeFront {
 		t.Fatalf("proxy chain probe fields were not preserved: %#v", decodedProxy)

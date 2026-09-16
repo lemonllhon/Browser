@@ -94,6 +94,14 @@ func (d *SQLiteProxyDAO) ListGroups() ([]string, error) {
 
 // Upsert 新增或更新代理
 func (d *SQLiteProxyDAO) Upsert(proxy Proxy) error {
+	return upsertProxy(d.db, proxy)
+}
+
+type proxySQLExecutor interface {
+	Exec(string, ...any) (sql.Result, error)
+}
+
+func upsertProxy(executor proxySQLExecutor, proxy Proxy) error {
 	now := time.Now().Format(time.RFC3339)
 	autoRefreshInt := 0
 	if proxy.SourceAutoRefresh {
@@ -120,7 +128,7 @@ func (d *SQLiteProxyDAO) Upsert(proxy Proxy) error {
 	if probePolicyJSON == "" {
 		probePolicyJSON = `{"mode":"inherit"}`
 	}
-	_, err := d.db.Exec(`
+	_, err := executor.Exec(`
 		INSERT INTO browser_proxies (
 		  proxy_id, proxy_name, proxy_config, dns_servers, group_name,
 		  source_id, source_url, source_display_name, source_name_prefix, source_filter_json,
@@ -148,11 +156,11 @@ func (d *SQLiteProxyDAO) Upsert(proxy Proxy) error {
 		    ELSE excluded.probe_policy_json
 		  END,
 		  allow_auto_probe_front = excluded.allow_auto_probe_front,
-		  last_latency_ms = CASE WHEN browser_proxies.proxy_config != excluded.proxy_config OR excluded.last_tested_at != '' THEN excluded.last_latency_ms ELSE browser_proxies.last_latency_ms END,
-		  last_test_ok = CASE WHEN browser_proxies.proxy_config != excluded.proxy_config OR excluded.last_tested_at != '' THEN excluded.last_test_ok ELSE browser_proxies.last_test_ok END,
-		  last_tested_at = CASE WHEN browser_proxies.proxy_config != excluded.proxy_config OR excluded.last_tested_at != '' THEN excluded.last_tested_at ELSE browser_proxies.last_tested_at END,
-		  last_ip_health_json = CASE WHEN browser_proxies.proxy_config != excluded.proxy_config OR excluded.last_ip_health_json != '' THEN excluded.last_ip_health_json ELSE browser_proxies.last_ip_health_json END,
-		  last_probe_meta_json = CASE WHEN browser_proxies.proxy_config != excluded.proxy_config OR excluded.last_probe_meta_json != '' THEN excluded.last_probe_meta_json ELSE browser_proxies.last_probe_meta_json END,
+		  last_latency_ms = CASE WHEN browser_proxies.proxy_config != excluded.proxy_config OR browser_proxies.dns_servers != excluded.dns_servers OR browser_proxies.probe_policy_json != excluded.probe_policy_json OR browser_proxies.source_id != excluded.source_id THEN -1 WHEN excluded.last_tested_at != '' THEN excluded.last_latency_ms ELSE browser_proxies.last_latency_ms END,
+		  last_test_ok = CASE WHEN browser_proxies.proxy_config != excluded.proxy_config OR browser_proxies.dns_servers != excluded.dns_servers OR browser_proxies.probe_policy_json != excluded.probe_policy_json OR browser_proxies.source_id != excluded.source_id THEN 0 WHEN excluded.last_tested_at != '' THEN excluded.last_test_ok ELSE browser_proxies.last_test_ok END,
+		  last_tested_at = CASE WHEN browser_proxies.proxy_config != excluded.proxy_config OR browser_proxies.dns_servers != excluded.dns_servers OR browser_proxies.probe_policy_json != excluded.probe_policy_json OR browser_proxies.source_id != excluded.source_id THEN '' WHEN excluded.last_tested_at != '' THEN excluded.last_tested_at ELSE browser_proxies.last_tested_at END,
+		  last_ip_health_json = CASE WHEN browser_proxies.proxy_config != excluded.proxy_config OR browser_proxies.dns_servers != excluded.dns_servers OR browser_proxies.probe_policy_json != excluded.probe_policy_json OR browser_proxies.source_id != excluded.source_id THEN '' WHEN excluded.last_ip_health_json != '' THEN excluded.last_ip_health_json ELSE browser_proxies.last_ip_health_json END,
+		  last_probe_meta_json = CASE WHEN browser_proxies.proxy_config != excluded.proxy_config OR browser_proxies.dns_servers != excluded.dns_servers OR browser_proxies.probe_policy_json != excluded.probe_policy_json OR browser_proxies.source_id != excluded.source_id THEN '' WHEN excluded.last_probe_meta_json != '' THEN excluded.last_probe_meta_json ELSE browser_proxies.last_probe_meta_json END,
 		  sort_order   = excluded.sort_order`,
 		proxy.ProxyId, proxy.ProxyName, proxy.ProxyConfig, proxy.DnsServers, proxy.GroupName,
 		proxy.SourceID, proxy.SourceURL, proxy.SourceDisplayName, proxy.SourceNamePrefix, proxy.SourceFilterJSON,
@@ -233,4 +241,66 @@ func scanProxies(rows *sql.Rows) ([]Proxy, error) {
 		list = append(list, p)
 	}
 	return list, rows.Err()
+}
+
+// ReplaceSource commits a complete validated directory and its metadata in one
+// transaction. Readers see the previous directory until commit succeeds.
+func (d *SQLiteProxyDAO) ReplaceSource(sourceID string, items []Proxy, policy ProxySourceProbePolicy) error {
+	tx, err := d.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, item := range items {
+		if item.SourceID != sourceID {
+			return fmt.Errorf("资源节点归属不一致")
+		}
+		if err := upsertProxy(tx, item); err != nil {
+			return err
+		}
+	}
+	rows, err := tx.Query(`SELECT proxy_id FROM browser_proxies WHERE source_id=?`, sourceID)
+	if err != nil {
+		return err
+	}
+	keep := map[string]bool{}
+	for _, item := range items {
+		keep[item.ProxyId] = true
+	}
+	removed := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		if !keep[id] {
+			removed = append(removed, id)
+		}
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, id := range removed {
+		if _, err := tx.Exec(`DELETE FROM browser_proxies WHERE proxy_id=?`, id); err != nil {
+			return err
+		}
+	}
+	if err := upsertProxySourcePolicy(tx, policy); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// UpdateIPHealthResultIfCurrent rejects a result prepared for an older node
+// definition or an IP observation already superseded by another probe.
+func (d *SQLiteProxyDAO) UpdateIPHealthResultIfCurrent(expected Proxy, payload string) (bool, error) {
+	result, err := d.db.Exec(`UPDATE browser_proxies SET last_ip_health_json=? WHERE proxy_id=? AND proxy_config=? AND dns_servers=? AND source_id=? AND probe_policy_json=? AND last_ip_health_json=?`, payload, expected.ProxyId, expected.ProxyConfig, expected.DnsServers, expected.SourceID, expected.ProbePolicyJSON, expected.LastIPHealthJSON)
+	if err != nil {
+		return false, err
+	}
+	rows, err := result.RowsAffected()
+	return rows > 0, err
 }

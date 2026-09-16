@@ -2,6 +2,7 @@ package browser
 
 import (
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"sync"
@@ -199,24 +200,34 @@ func (d *CachedProxyDAO) InvalidateCache() {
 }
 
 func (d *CachedProxyDAO) List() ([]Proxy, error) {
-	d.mu.RLock()
+	// Serialize cache fill with invalidation. An old read must never republish a
+	// directory after a refresh transaction has invalidated it.
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	if d.ok {
-		out := cloneProxyList(d.list)
-		d.mu.RUnlock()
-		return out, nil
+		return cloneProxyList(d.list), nil
 	}
-	d.mu.RUnlock()
-
 	list, err := d.inner.List()
 	if err != nil {
 		return nil, err
 	}
-	d.mu.Lock()
 	d.list = cloneProxyList(list)
-	out := cloneProxyList(d.list)
 	d.ok = true
-	d.mu.Unlock()
-	return out, nil
+	return cloneProxyList(list), nil
+}
+
+func (d *CachedProxyDAO) ReplaceSource(sourceID string, items []Proxy, policy ProxySourceProbePolicy) error {
+	inner, ok := d.inner.(interface {
+		ReplaceSource(string, []Proxy, ProxySourceProbePolicy) error
+	})
+	if !ok {
+		return fmt.Errorf("代理存储不支持订阅事务")
+	}
+	if err := inner.ReplaceSource(sourceID, items, policy); err != nil {
+		return err
+	}
+	d.InvalidateCache()
+	return nil
 }
 
 func (d *CachedProxyDAO) ListByGroup(groupName string) ([]Proxy, error) {
@@ -671,4 +682,18 @@ func cloneGroupList(items []*Group) []*Group {
 		out = append(out, &cloned)
 	}
 	return out
+}
+
+func (d *CachedProxyDAO) UpdateIPHealthResultIfCurrent(expected Proxy, payload string) (bool, error) {
+	if inner, ok := d.inner.(interface {
+		UpdateIPHealthResultIfCurrent(Proxy, string) (bool, error)
+	}); ok {
+		updated, err := inner.UpdateIPHealthResultIfCurrent(expected, payload)
+		if updated {
+			d.InvalidateCache()
+		}
+		return updated, err
+	}
+	err := d.UpdateIPHealthResult(expected.ProxyId, payload)
+	return err == nil, err
 }

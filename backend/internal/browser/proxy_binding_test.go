@@ -1,8 +1,8 @@
 package browser
 
 import (
-	"trace-browser/backend/internal/config"
 	"testing"
+	"trace-browser/backend/internal/config"
 )
 
 func TestResolveProfileProxyBindingBySourceAndName(t *testing.T) {
@@ -77,5 +77,24 @@ func TestResolveProfileProxyBindingAmbiguousNameNoRebind(t *testing.T) {
 	}
 	if profile.ProxyId != "old-missing-id" {
 		t.Fatalf("proxy id should remain unchanged, got=%s", profile.ProxyId)
+	}
+}
+
+func TestResolveProfileProxyBindingDoesNotCrossSourceIdentity(t *testing.T) {
+	for _, sourceID := range []string{"source-other", ""} {
+		t.Run("replacement-source="+sourceID, func(t *testing.T) {
+			mgr := NewManager(config.DefaultConfig(), "")
+			mgr.ProxyDAO = &proxyDAOStub{list: []Proxy{{
+				ProxyId: "replacement", ProxyName: "same-name", ProxyConfig: "http://user:Secret@127.0.0.1:8080",
+				SourceID: sourceID, SourceURL: "https://example.com/sub",
+			}}}
+			profile := &Profile{ProxyId: "missing", ProxyConfig: "http://user:Secret@127.0.0.1:8080",
+				ProxyBindSourceID: "source-original", ProxyBindSourceURL: "https://example.com/sub", ProxyBindName: "same-name"}
+			before := *profile
+			changed, bound, _ := mgr.ResolveProfileProxyBinding(profile)
+			if changed || bound || profile.ProxyId != before.ProxyId || profile.ProxyBindSourceID != before.ProxyBindSourceID {
+				t.Fatalf("missing fixed binding was replaced by a different source: %#v", profile)
+			}
+		})
 	}
 }

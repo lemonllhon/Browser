@@ -1,13 +1,14 @@
 package proxy
 
 import (
-	"trace-browser/backend/internal/config"
-	"trace-browser/backend/internal/logger"
+	"context"
 	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
+	"trace-browser/backend/internal/config"
+	"trace-browser/backend/internal/logger"
 )
 
 const (
@@ -105,6 +106,24 @@ func (m *SingBoxManager) BeginShutdown() {
 }
 
 func (m *SingBoxManager) ensureBridge(proxyConfig string, proxies []config.BrowserProxy, proxyId string, frontUpstream string, pin bool) (string, string, error) {
+	return m.ensureBridgeContext(context.Background(), proxyConfig, proxies, proxyId, frontUpstream, pin)
+}
+
+func (m *SingBoxManager) AcquireBridgeContext(ctx context.Context, proxyConfig string, proxies []config.BrowserProxy, proxyId string) (string, string, error) {
+	return m.ensureBridgeContext(ctx, proxyConfig, proxies, proxyId, "", true)
+}
+
+func (m *SingBoxManager) AcquireChainedBridgeContext(ctx context.Context, proxyConfig string, proxies []config.BrowserProxy, proxyId string, frontUpstream string) (string, string, error) {
+	if strings.TrimSpace(frontUpstream) == "" {
+		return "", "", fmt.Errorf("前置代理地址不能为空")
+	}
+	return m.ensureBridgeContext(ctx, proxyConfig, proxies, proxyId, frontUpstream, true)
+}
+
+func (m *SingBoxManager) ensureBridgeContext(ctx context.Context, proxyConfig string, proxies []config.BrowserProxy, proxyId string, frontUpstream string, pin bool) (string, string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", "", err
+	}
 	log := logger.New("SingBox")
 	if m.pool.isStopping() {
 		return "", "", fmt.Errorf("sing-box 管理器正在关闭")
@@ -151,7 +170,7 @@ func (m *SingBoxManager) ensureBridge(proxyConfig string, proxies []config.Brows
 		ListenHost:    "127.0.0.1",
 	}
 
-	socksURL, err := m.pool.acquire(spec, pin, func(spec *EngineSpec, reservation *portReservation) (ProxyEngine, error) {
+	socksURL, err := m.pool.acquireContext(ctx, spec, pin, func(spec *EngineSpec, reservation *portReservation) (ProxyEngine, error) {
 		return m.buildEngine(key, outbound, frontOutbound, spec, reservation)
 	})
 	if err != nil {

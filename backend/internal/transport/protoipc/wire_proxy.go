@@ -37,6 +37,8 @@ const (
 )
 
 type BrowserProxy struct {
+	LaunchCheckedAt        string
+	LaunchStatus           string
 	ProxyID                string
 	ProxyName              string
 	ProxyConfig            string
@@ -1046,6 +1048,8 @@ func EncodeBrowserProxy(message BrowserProxy) []byte {
 	out = appendStringField(out, 19, message.LastProbeMetaJSON)
 	out = appendBoolField(out, 20, message.AllowAutoProbeFront)
 	out = appendStringField(out, 21, message.SourceDisplayName)
+	out = appendStringField(out, 22, message.LaunchStatus)
+	out = appendStringField(out, 23, message.LaunchCheckedAt)
 	return out
 }
 
@@ -1136,6 +1140,14 @@ func DecodeBrowserProxy(payload []byte) (BrowserProxy, error) {
 		case 21:
 			text, err := consumeStringValue(wireType, value)
 			result.SourceDisplayName = text
+			return err
+		case 22:
+			text, err := consumeStringValue(wireType, value)
+			result.LaunchStatus = text
+			return err
+		case 23:
+			text, err := consumeStringValue(wireType, value)
+			result.LaunchCheckedAt = text
 			return err
 		default:
 			return nil

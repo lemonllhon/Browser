@@ -95,7 +95,7 @@ func TestPrepareProfileProxyForLaunchKeepsFreshHealthySpecifiedProxy(t *testing.
 
 func TestPrepareProfileProxyForLaunchTimesOutWithExplicitHint(t *testing.T) {
 	app := newRuntimeStateTestApp(t.TempDir())
-	// 让 probe 立即返回（nil service），但调用侧 ctx 已取消，应命中超时分支。
+	// 已到期的启动预算必须在创建快速验证任务之前返回。
 	profileID := "profile-timeout-proxy"
 	cached := &BrowserProfile{
 		ProfileId:   profileID,
@@ -110,14 +110,13 @@ func TestPrepareProfileProxyForLaunchTimesOutWithExplicitHint(t *testing.T) {
 		{ProxyId: "stale", ProxyName: "Stale", ProxyConfig: "http://127.0.0.1:18080"},
 	}
 
-	// 覆盖 probeProxyPoolCandidatesWithContext 内部 ctx：先取消再调用，
-	// worker 分发/读取会立即看到 DeadlineExceeded。
+	// 负预算让调用侧立即得到 DeadlineExceeded。
 	startSnapshot := *cached
 	err := app.prepareProfileProxyForLaunchWithTimeout(&startSnapshot, proxies, -1*time.Millisecond)
 	if err == nil {
 		t.Fatal("expected timeout error for stale proxy with already-expired timeout")
 	}
-	if !strings.Contains(err.Error(), "健康检测超时") {
+	if !strings.Contains(err.Error(), "快速连接验证超时") {
 		t.Fatalf("expected explicit timeout hint, got %v", err)
 	}
 	if startSnapshot.ProxyId != "stale" {
@@ -150,11 +149,21 @@ func TestPrepareProfileProxyForLaunchStaleHealthStillFails(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected failure for confirmed-failed proxy")
 	}
-	if !strings.Contains(err.Error(), "未通过最新 IP 健康检测") {
+	if !strings.Contains(err.Error(), "快速连接验证未通过") {
 		t.Fatalf("expected stale-health failure hint, got %v", err)
 	}
 	if startSnapshot.ProxyId != "dead" {
 		t.Fatalf("failed startup must keep specified proxy, got %q", startSnapshot.ProxyId)
+	}
+}
+
+func TestPrepareProfileProxyForLaunchKeepsMissingBindingWhenChecksSkipped(t *testing.T) {
+	app := newRuntimeStateTestApp(t.TempDir())
+	app.config.Browser.SkipProfileProxyLaunchHealthCheck = true
+	profile := &BrowserProfile{ProxyId: "deleted", ProxyConfig: "http://localhost:8080"}
+	err := app.prepareProfileProxyForLaunch(profile, nil)
+	if err == nil || !strings.Contains(err.Error(), "节点已不存在") || profile.ProxyId != "deleted" {
+		t.Fatalf("skipping health checks must not bypass missing dependency: %#v, %v", profile, err)
 	}
 }
 

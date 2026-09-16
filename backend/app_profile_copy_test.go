@@ -49,12 +49,13 @@ func TestBrowserProfileCopyExtensions(t *testing.T) {
 				t.Fatal(err)
 			}
 			sourceDir := app.browserMgr.ResolveUserDataDir(source)
-			manualID := strings.Repeat("a", 32)
+			manualKey := []byte("manual-extension-test-key")
+			manualID := chromeExtensionIDFromBytes(manualKey)
 			files := map[string]string{
 				"Default/Local Extension Settings/" + chromeID + "/state":                      "userscript",
 				"Default/IndexedDB/chrome-extension_" + chromeID + "_0.indexeddb.leveldb/data": "script database",
 				"Default/IndexedDB/chrome-extension_" + chromeID + "_0.indexeddb.blob/1/blob":  "script blob",
-				"Default/Extensions/" + manualID + "/1/manifest.json":                          `{"name":"manual"}`,
+				"Default/Extensions/" + manualID + "/1/manifest.json":                          `{"manifest_version":3,"name":"manual","version":"1.0","key":"` + base64ForTest(manualKey) + `"}`,
 				"Default/Local Extension Settings/" + manualID + "/state":                      "manual settings",
 				"Default/Extension State/state":                                                "extension registrations",
 				"Default/Cookies":                                                              "secret cookie",
@@ -97,10 +98,27 @@ func TestBrowserProfileCopyExtensions(t *testing.T) {
 				t.Fatal("configuration or stopped state was not preserved")
 			}
 			clonedBindings, _ := dao.ListBindingsByProfile(cloned.ProfileId)
-			if len(clonedBindings) != 1 || clonedBindings[0].Mode != mode || clonedBindings[0].Enabled {
-				t.Fatalf("binding mode/enabled state not preserved: %#v", clonedBindings)
+			if len(clonedBindings) != 2 {
+				t.Fatalf("expected managed and manually installed extensions: %#v", clonedBindings)
 			}
-			targetChromeID, targetExtensionDir, _, err := app.chromeExtensionIDForProfileBinding(cloned, clonedBindings[0], &extension)
+			var managedBinding browser.ExtensionBinding
+			for _, binding := range clonedBindings {
+				if binding.Mode != "independent" {
+					t.Fatalf("copied extension must have independent data: %#v", binding)
+				}
+				if binding.ExtensionId == extension.ExtensionId {
+					managedBinding = binding
+					if binding.Enabled {
+						t.Fatal("disabled source extension became enabled")
+					}
+				} else {
+					manifest, err := readExtensionManifest(binding.ExclusiveDir)
+					if err != nil || manifest.Name != "manual" {
+						t.Fatalf("manual extension code was not collected: %#v, %v", manifest, err)
+					}
+				}
+			}
+			targetChromeID, targetExtensionDir, _, err := app.chromeExtensionIDForProfileBinding(cloned, managedBinding, &extension)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -113,9 +131,12 @@ func TestBrowserProfileCopyExtensions(t *testing.T) {
 				t.Fatalf("shared data must be materialized as a copy: %v", err)
 			}
 			for rel, value := range files {
+				if strings.HasSuffix(rel, "/manifest.json") {
+					continue // Collected code is installed in the independent binding directory.
+				}
 				targetRel := strings.ReplaceAll(rel, chromeID, targetChromeID)
 				data, err := os.ReadFile(filepath.Join(targetDir, filepath.FromSlash(targetRel)))
-				isExtension := strings.Contains(rel, chromeID) || strings.Contains(rel, manualID) || strings.Contains(rel, "Extension State")
+				isExtension := strings.Contains(rel, chromeID) || strings.Contains(rel, manualID)
 				if isExtension {
 					if err != nil || string(data) != value {
 						t.Fatalf("missing extension data %s: %q, %v", targetRel, data, err)

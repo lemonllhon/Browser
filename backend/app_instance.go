@@ -440,6 +440,8 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 		"--disable-session-crashed-bubble",
 	}
 
+	// Selection may have changed the active proxy and background observations.
+	proxies = a.getLatestProxies()
 	effectiveIntent := profile.FingerprintIntent.FingerprintIntent
 	if effectiveIntent.LocaleIntent.Region == "" {
 		if effectiveIntent.LocaleIntent.Lang == "" {

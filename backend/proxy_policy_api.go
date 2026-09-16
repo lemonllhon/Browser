@@ -52,6 +52,8 @@ func (a *App) BrowserProxySourcePolicyList() []BrowserProxySourcePolicy {
 }
 
 func (a *App) BrowserProxySourcePolicySave(policy BrowserProxySourcePolicy) (BrowserProxySourcePolicy, error) {
+	a.proxySourceMutationMu.Lock()
+	defer a.proxySourceMutationMu.Unlock()
 	if strings.TrimSpace(policy.SourceID) == "" {
 		return policy, fmt.Errorf("资源 ID 不能为空")
 	}
@@ -67,7 +69,7 @@ func (a *App) BrowserProxySourcePolicySave(policy BrowserProxySourcePolicy) (Bro
 	if strings.TrimSpace(policy.SourceMetaJSON) == "" {
 		policy.SourceMetaJSON = proxySourceMetaJSONForSource(policy.SourceID, a.getLatestProxies())
 	}
-	policy.UpdatedAt = time.Now().Format(time.RFC3339)
+	policy.UpdatedAt = time.Now().Format(time.RFC3339Nano)
 	if err := a.proxySourcePolicyDAO.Upsert(policy); err != nil {
 		return policy, err
 	}

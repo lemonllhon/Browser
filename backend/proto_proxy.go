@@ -1,12 +1,12 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/transport/protoipc"
 	"context"
 	"encoding/hex"
 	"encoding/json"
 	"log"
 	"strings"
+	"trace-browser/backend/internal/transport/protoipc"
 )
 
 func registerProtoProxyHandlers(app *App, dispatcher *protoipc.Dispatcher) {
@@ -611,6 +611,8 @@ func browserProxyToProto(item BrowserProxy) protoipc.BrowserProxy {
 		LastIPHealthJSON:       item.LastIPHealthJSON,
 		ProbePolicyJSON:        item.ProbePolicyJSON,
 		LastProbeMetaJSON:      item.LastProbeMetaJSON,
+		LaunchStatus:           item.LaunchStatus,
+		LaunchCheckedAt:        item.LaunchCheckedAt,
 		AllowAutoProbeFront:    item.AllowAutoProbeFront,
 	}
 }

@@ -19,7 +19,7 @@ type BrowserExtensionSyncDataInput struct {
 	TargetProfileIds []string `json:"targetProfileIds"`
 }
 
-// BrowserExtensionSyncProfileData 将主实例中的扩展数据直接同步到副实例用户数据目录。
+// BrowserExtensionSyncProfileData 保留旧 API 的明确停用提示；新流程使用分组来源和一次性初始化。
 func (a *App) BrowserExtensionSyncProfileData(input BrowserExtensionSyncDataInput) ([]BrowserExtensionBinding, error) {
 	return nil, fmt.Errorf("旧共享同步已停用，请在插件分组中采集来源，再对所选实例执行一次性初始化")
 }

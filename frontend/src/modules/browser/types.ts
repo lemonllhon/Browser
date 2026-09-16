@@ -106,6 +106,8 @@ export interface BrowserCoreValidateResult {
 }
 
 export interface BrowserProxy {
+  launchStatus?: string
+  launchCheckedAt?: string
   proxyId: string
   proxyName: string
   proxyConfig: string

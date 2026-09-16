@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -12,9 +13,8 @@ import (
 
 const proxyIPHealthFreshFor = 30 * time.Minute
 
-// proxyLaunchProbeTimeout 是实例启动健康检查的同步补测总超时。
-// 超时后固定节点启动失败并给出明确提示；自动切换降级到最近一次健康通过节点。
-const proxyLaunchProbeTimeout = 60 * time.Second
+// Startup is bounded independently from the background maintenance cycle.
+const proxyLaunchProbeTimeout = 5 * time.Second
 
 func (a *App) prepareProfileProxyForLaunch(profile *BrowserProfile, proxies []BrowserProxy) error {
 	return a.prepareProfileProxyForLaunchWithTimeout(profile, proxies, proxyLaunchProbeTimeout)
@@ -42,33 +42,30 @@ func (a *App) prepareProfileProxyForLaunchWithTimeout(profile *BrowserProfile, p
 	if a == nil || profile == nil || profile.AutoProxySwitchEnabled || strings.TrimSpace(profile.ProxyRouteID) != "" || strings.TrimSpace(profile.ProxyId) == "" {
 		return nil
 	}
+	item, found := findBrowserProxyByID(proxies, profile.ProxyId)
+	if !found {
+		return fmt.Errorf("代理池节点已不存在: %s", profile.ProxyId)
+	}
 	// 运维级开关：代理服务不可探测的临时场景可整体跳过固定节点健康检查。
 	if a.config != nil && a.config.Browser.SkipProfileProxyLaunchHealthCheck {
 		launchLog.Info("实例启动健康检查被配置跳过",
 			logger.F("profile_id", profileID), logger.F("proxy_id", profile.ProxyId))
 		return nil
 	}
-	item, found := findBrowserProxyByID(proxies, profile.ProxyId)
-	if !found {
-		return fmt.Errorf("代理池节点已不存在: %s", profile.ProxyId)
-	}
-	if browserProxyHasFreshSuccessfulHealth(item, time.Now()) {
+	if isDirectBrowserProxy(item) {
 		return nil
 	}
-	launchLog.Info("实例启动健康检查同步补测",
-		logger.F("profile_id", profileID), logger.F("proxy_id", profile.ProxyId))
 	probeCtx, probeCancel := context.WithTimeout(context.Background(), timeout)
 	defer probeCancel()
-	executions := a.probeProxyPoolCandidatesWithContext(probeCtx, []config.BrowserProxy{item}, proxies)
-	if probeCtx.Err() != nil {
-		return fmt.Errorf("代理池节点 %q 健康检测超时（%ds），可在实例列表确认后重试或改用其他节点", profile.ProxyId, int(timeout/time.Second))
+	reused, probeErr := a.availabilityService().verify(probeCtx, proxyRouteCandidate{exit: item}, proxies)
+	launchLog.Info("实例代理快速准备", logger.F("proxy_id", item.ProxyId), logger.F("reused", reused))
+	if errors.Is(probeErr, context.DeadlineExceeded) {
+		return fmt.Errorf("代理池节点 %q 快速连接验证超时，请重试或选择其他节点: %w", profile.ProxyId, probeErr)
 	}
-	item, found = findBrowserProxyByID(a.getLatestProxies(), profile.ProxyId)
-	if found && browserProxyHasFreshSuccessfulHealth(item, time.Now()) {
-		return nil
+	if probeErr != nil {
+		return fmt.Errorf("代理池节点 %q 快速连接验证未通过，请重试或选择其他节点: %w", profile.ProxyId, probeErr)
 	}
-	a.removeConfirmedFailedProxies(confirmedFailedProxyIDs(executions), "profile-launch")
-	return fmt.Errorf("代理池节点 %q 未通过最新 IP 健康检测", profile.ProxyId)
+	return nil
 }
 
 func (a *App) profileLaunchProxyCountry(profile *BrowserProfile, proxies []BrowserProxy) string {
@@ -93,6 +90,9 @@ func (a *App) profileLaunchProxy(profile *BrowserProfile, proxies []BrowserProxy
 	}
 	if strings.TrimSpace(profile.ProxyRouteID) != "" {
 		if route, ok := a.BrowserProxyRouteGet(profile.ProxyRouteID); ok && route.Enabled {
+			if normalizeProxyRouteMode(route.Mode) == proxyRouteModeChain {
+				return findBrowserProxyByID(proxies, route.Chain.FinalProxyId)
+			}
 			switch normalizeProxyRouteTargetType(route.DefaultTargetType) {
 			case proxyRouteTargetProxyID:
 				return findBrowserProxyByID(proxies, route.DefaultProxyId)

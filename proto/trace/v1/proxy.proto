@@ -5,6 +5,8 @@ package trace.v1;
 option go_package = "trace-browser/proto/trace/v1;tracev1";
 
 message BrowserProxy {
+  string launch_checked_at = 23; // Observation time for the direct runtime path.
+  string launch_status = 22; // Read-only runtime-path availability, independent of IP health.
   string proxy_id = 1;
   string proxy_name = 2;
   string proxy_config = 3;

@@ -127,7 +127,7 @@ export function formatProxyNodeTooltip(proxy: BrowserProxy, health?: ProxyIPHeal
   const result = parseProxyIPHealth(proxy, health)
   const location = proxyHealthLocationLabel(result) || '地区未检测'
   const ip = result?.ip?.trim() || 'IP 未检测'
-  return `${name} · ${location} · ${ip}`
+  return `${name} · ${location} · ${ip}\n${formatProxyAvailabilityTooltip(proxy)}`
 }
 
 export interface ProxyDisplayInfo {
@@ -235,4 +235,27 @@ export function buildImportPreview(candidates: ImportCandidate[], groupName: str
       port: info.port || 0,
     }
   })
+}
+
+// Configured nodes remain selectable before periodic maintenance finishes.
+export function isProxyLaunchSelectable(proxy: Pick<BrowserProxy, 'proxyId' | 'proxyConfig'>): boolean {
+  return !!proxy.proxyId?.trim() && !!proxy.proxyConfig?.trim()
+}
+export function formatProxyAvailabilityLabel(proxy: Pick<BrowserProxy, 'launchStatus'>): string {
+  switch (proxy.launchStatus) {
+    case 'ready': return '近期可用'
+    case 'history': return '历史可用，启动时复验'
+    case 'cooldown': return '近期连接失败，稍后可重试'
+    default: return '启动时快速验证'
+  }
+}
+export function formatProxyLaunchLabel(proxy: BrowserProxy): string {
+  if (BUILTIN_PROXY_IDS.has(proxy.proxyId)) return formatProxyNodeLabel(proxy)
+  return `${formatProxyNodeLabel(proxy)} · ${formatProxyAvailabilityLabel(proxy)}`
+}
+
+export function formatProxyAvailabilityTooltip(proxy: Pick<BrowserProxy, 'launchStatus' | 'launchCheckedAt'>): string {
+  const time = proxy.launchCheckedAt ? new Date(proxy.launchCheckedAt) : null
+  const checked = time && Number.isFinite(time.getTime()) ? `；最近确认：${time.toLocaleString('zh-CN')}` : ''
+  return `直接使用节点：${formatProxyAvailabilityLabel(proxy)}${checked}。IP 与地区信息由健康检测更新。`
 }

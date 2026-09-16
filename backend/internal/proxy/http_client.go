@@ -19,6 +19,10 @@ import (
 // upstream. The caller supplies limits and headers; credentials are never
 // logged by this layer.
 func FetchBytesWithUpstream(rawURL, upstream string, headers map[string]string, timeout time.Duration, maxBytes int64) ([]byte, int, error) {
+	return FetchBytesWithUpstreamContext(context.Background(), rawURL, upstream, headers, timeout, maxBytes)
+}
+
+func FetchBytesWithUpstreamContext(parent context.Context, rawURL, upstream string, headers map[string]string, timeout time.Duration, maxBytes int64) ([]byte, int, error) {
 	if timeout <= 0 {
 		timeout = 25 * time.Second
 	}
@@ -27,7 +31,7 @@ func FetchBytesWithUpstream(rawURL, upstream string, headers map[string]string, 
 		return nil, 0, err
 	}
 	defer client.CloseIdleConnections()
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {

@@ -2,14 +2,17 @@ package backend
 
 import (
 	"encoding/json"
+	"fmt"
 
-	"trace-browser/backend/internal/config"
-	"trace-browser/backend/internal/database"
+	"github.com/syndtr/goleveldb/leveldb"
+
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"trace-browser/backend/internal/config"
+	"trace-browser/backend/internal/database"
 
 	"trace-browser/backend/internal/browser"
 )
@@ -289,339 +292,220 @@ func TestBrowserExtensionDeleteRemovesSharedDataDir(t *testing.T) {
 	}
 }
 
-func TestBrowserExtensionSyncProfileDataCopiesMasterDataToTargets(t *testing.T) {
-	app, dao := newExtensionSyncTestApp(t)
-	extension := seedExtensionSyncData(t, app, dao)
-	sourceProfile := &browser.Profile{ProfileId: "source", ProfileName: "主实例", UserDataDir: "source"}
-	targetProfile := &browser.Profile{ProfileId: "target", ProfileName: "副实例", UserDataDir: "target"}
-	app.browserMgr.Profiles[sourceProfile.ProfileId] = sourceProfile
-	app.browserMgr.Profiles[targetProfile.ProfileId] = targetProfile
-	for _, profile := range []*browser.Profile{sourceProfile, targetProfile} {
-		if err := dao.UpsertBinding(browser.ExtensionBinding{
-			ProfileId:   profile.ProfileId,
-			ExtensionId: extension.ExtensionId,
-			Mode:        "shared",
-			Enabled:     true,
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	chromeID, err := chromeExtensionIDForDirectory(app.resolveAppPath(extension.InstallDir))
-	if err != nil {
-		t.Fatal(err)
-	}
-	sourceUserDataDir := app.browserMgr.ResolveUserDataDir(sourceProfile)
-	targetUserDataDir := app.browserMgr.ResolveUserDataDir(targetProfile)
-	sourceStateDir := filepath.Join(sourceUserDataDir, "Default", "Local Extension Settings", chromeID)
-	targetStateDir := filepath.Join(targetUserDataDir, "Default", "Local Extension Settings", chromeID)
-	targetSharedStateDir := filepath.Join(app.extensionSharedDataDir(extension.ExtensionId), chromeID, "local-extension-settings")
-	if err := os.MkdirAll(sourceStateDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(sourceStateDir, "state.json"), []byte(`{"master":true}`), 0644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(targetSharedStateDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(targetSharedStateDir, "state.json"), []byte(`{"old":true}`), 0644); err != nil {
-		t.Fatal(err)
-	}
-	linkDirForTest(t, targetStateDir, targetSharedStateDir)
-	sourceLocalStorage := filepath.Join(sourceUserDataDir, "Default", "Local Storage", "chrome-extension_"+chromeID+"_0.localstorage")
-	targetLocalStorage := filepath.Join(targetUserDataDir, "Default", "Local Storage", "chrome-extension_"+chromeID+"_0.localstorage")
-	if err := os.MkdirAll(filepath.Dir(sourceLocalStorage), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(sourceLocalStorage, []byte("master-local-storage"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	sourceLocalStorageLevelDB := filepath.Join(sourceUserDataDir, "Default", "Local Storage", "leveldb")
-	targetLocalStorageLevelDB := filepath.Join(targetUserDataDir, "Default", "Local Storage", "leveldb")
-	if err := os.MkdirAll(sourceLocalStorageLevelDB, 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(sourceLocalStorageLevelDB, "000003.log"), []byte("master-leveldb"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(targetLocalStorageLevelDB, 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(targetLocalStorageLevelDB, "000003.log"), []byte("old-leveldb"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	sourceStorageExt := filepath.Join(sourceUserDataDir, "Default", "Storage", "ext", chromeID, "def")
-	targetStorageExt := filepath.Join(targetUserDataDir, "Default", "Storage", "ext", chromeID, "def")
-	if err := os.MkdirAll(sourceStorageExt, 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(sourceStorageExt, "bucket.json"), []byte(`{"source":"master"}`), 0644); err != nil {
-		t.Fatal(err)
-	}
-	sourceDiscoveredStore := filepath.Join(sourceUserDataDir, "Default", "Discovered Store", chromeID, "state")
-	targetDiscoveredStore := filepath.Join(targetUserDataDir, "Default", "Discovered Store", chromeID, "state")
-	if err := os.MkdirAll(sourceDiscoveredStore, 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(sourceDiscoveredStore, "value.json"), []byte(`{"dynamic":true}`), 0644); err != nil {
-		t.Fatal(err)
-	}
-	targetSessionStorage := filepath.Join(targetUserDataDir, "Default", "Session Storage")
-	if err := os.MkdirAll(targetSessionStorage, 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(targetSessionStorage, "old.log"), []byte("keep-when-source-missing"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	staleTargetIndexedDB := filepath.Join(targetUserDataDir, "Default", "IndexedDB", "chrome-extension_"+chromeID+"_0.indexeddb.leveldb")
-	if err := os.MkdirAll(staleTargetIndexedDB, 0755); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := app.BrowserExtensionSyncProfileData(BrowserExtensionSyncDataInput{
-		ExtensionId:      extension.ExtensionId,
-		SourceProfileId:  sourceProfile.ProfileId,
-		TargetProfileIds: []string{targetProfile.ProfileId},
-	}); err != nil {
-		t.Fatalf("BrowserExtensionSyncProfileData failed: %v", err)
-	}
-
-	state, err := os.ReadFile(filepath.Join(targetStateDir, "state.json"))
-	if err != nil {
-		t.Fatalf("expected target state to be copied: %v", err)
-	}
-	if string(state) != `{"master":true}` {
-		t.Fatalf("unexpected target state: %s", state)
-	}
-	if !linkedToTarget(targetStateDir, targetSharedStateDir) {
-		t.Fatalf("expected target shared data link to be preserved")
-	}
-	sharedState, err := os.ReadFile(filepath.Join(targetSharedStateDir, "state.json"))
-	if err != nil {
-		t.Fatalf("expected target shared backing data to be copied: %v", err)
-	}
-	if string(sharedState) != `{"master":true}` {
-		t.Fatalf("unexpected target shared backing state: %s", sharedState)
-	}
-	localStorage, err := os.ReadFile(targetLocalStorage)
-	if err != nil {
-		t.Fatalf("expected target local storage to be copied: %v", err)
-	}
-	if string(localStorage) != "master-local-storage" {
-		t.Fatalf("unexpected target local storage: %s", localStorage)
-	}
-	levelDBData, err := os.ReadFile(filepath.Join(targetLocalStorageLevelDB, "000003.log"))
-	if err != nil {
-		t.Fatalf("expected target Local Storage leveldb to be copied: %v", err)
-	}
-	if string(levelDBData) != "master-leveldb" {
-		t.Fatalf("unexpected target Local Storage leveldb: %s", levelDBData)
-	}
-	storageExtData, err := os.ReadFile(filepath.Join(targetStorageExt, "bucket.json"))
-	if err != nil {
-		t.Fatalf("expected target Storage/ext data to be copied: %v", err)
-	}
-	if string(storageExtData) != `{"source":"master"}` {
-		t.Fatalf("unexpected target Storage/ext data: %s", storageExtData)
-	}
-	discoveredData, err := os.ReadFile(filepath.Join(targetDiscoveredStore, "value.json"))
-	if err != nil {
-		t.Fatalf("expected discovered extension data to be copied: %v", err)
-	}
-	if string(discoveredData) != `{"dynamic":true}` {
-		t.Fatalf("unexpected discovered extension data: %s", discoveredData)
-	}
-	sessionData, err := os.ReadFile(filepath.Join(targetSessionStorage, "old.log"))
-	if err != nil {
-		t.Fatalf("expected target Session Storage to remain when source is missing: %v", err)
-	}
-	if string(sessionData) != "keep-when-source-missing" {
-		t.Fatalf("unexpected target Session Storage data: %s", sessionData)
-	}
-	if _, err := os.Stat(staleTargetIndexedDB); !os.IsNotExist(err) {
-		t.Fatalf("expected stale target IndexedDB to be removed, stat err=%v", err)
+// The legacy cross-instance sync API remains retired. Existing callers must get
+// a clear migration message without touching either running or stopped targets.
+func TestBrowserExtensionSyncProfileDataIsRetiredWithoutMutation(t *testing.T) {
+	for _, running := range []bool{false, true} {
+		t.Run(fmt.Sprint("running=", running), func(t *testing.T) {
+			app, dao := newExtensionSyncTestApp(t)
+			extension := seedExtensionSyncData(t, app, dao)
+			source := &browser.Profile{ProfileId: "source", UserDataDir: "source"}
+			target := &browser.Profile{ProfileId: "target", UserDataDir: "target", Running: running}
+			app.browserMgr.Profiles[source.ProfileId] = source
+			app.browserMgr.Profiles[target.ProfileId] = target
+			path := filepath.Join(app.browserMgr.ResolveUserDataDir(target), "Default", "state")
+			writeTestFile(t, path, "target-private-data")
+			_, err := app.BrowserExtensionSyncProfileData(BrowserExtensionSyncDataInput{
+				ExtensionId: extension.ExtensionId, SourceProfileId: source.ProfileId, TargetProfileIds: []string{target.ProfileId},
+			})
+			if err == nil || !strings.Contains(err.Error(), "旧共享同步已停用") {
+				t.Fatalf("expected retired API guidance: %v", err)
+			}
+			assertExtensionTestFile(t, path, "target-private-data")
+			bindings, err := dao.ListBindingsByProfile(target.ProfileId)
+			if err != nil || len(bindings) != 0 {
+				t.Fatalf("retired API changed bindings: %#v, %v", bindings, err)
+			}
+		})
 	}
 }
 
-func TestBrowserExtensionSyncProfileDataUsesChromeIDFromPreferences(t *testing.T) {
+func TestChromeExtensionIDForProfileBindingUsesPreferences(t *testing.T) {
 	app, dao := newExtensionSyncTestApp(t)
 	extension := seedExtensionSyncData(t, app, dao)
-	sourceProfile := &browser.Profile{ProfileId: "source", ProfileName: "主实例", UserDataDir: "source"}
-	targetProfile := &browser.Profile{ProfileId: "target", ProfileName: "副实例", UserDataDir: "target"}
-	app.browserMgr.Profiles[sourceProfile.ProfileId] = sourceProfile
-	app.browserMgr.Profiles[targetProfile.ProfileId] = targetProfile
-	for _, profile := range []*browser.Profile{sourceProfile, targetProfile} {
-		if err := dao.UpsertBinding(browser.ExtensionBinding{
-			ProfileId:   profile.ProfileId,
-			ExtensionId: extension.ExtensionId,
-			Mode:        "shared",
-			Enabled:     true,
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
-
+	profile := &browser.Profile{ProfileId: "source", UserDataDir: "source"}
 	extensionDir := app.resolveAppPath(extension.InstallDir)
-	actualChromeID := strings.Repeat("b", 32)
-	if computedChromeID, err := chromeExtensionIDForDirectory(extensionDir); err != nil {
-		t.Fatal(err)
-	} else if computedChromeID == actualChromeID {
-		t.Fatalf("test setup expected actual chrome ID to differ from computed ID")
-	}
-	writeProfileExtensionPreference(t, app, sourceProfile, actualChromeID, extensionDir)
-
-	sourceUserDataDir := app.browserMgr.ResolveUserDataDir(sourceProfile)
-	targetUserDataDir := app.browserMgr.ResolveUserDataDir(targetProfile)
-	sourceStateDir := filepath.Join(sourceUserDataDir, "Default", "Local Extension Settings", actualChromeID)
-	targetStateDir := filepath.Join(targetUserDataDir, "Default", "Local Extension Settings", actualChromeID)
-	if err := os.MkdirAll(sourceStateDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(sourceStateDir, "state.json"), []byte(`{"actualChromeId":true}`), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := app.BrowserExtensionSyncProfileData(BrowserExtensionSyncDataInput{
-		ExtensionId:      extension.ExtensionId,
-		SourceProfileId:  sourceProfile.ProfileId,
-		TargetProfileIds: []string{targetProfile.ProfileId},
-	}); err != nil {
-		t.Fatalf("BrowserExtensionSyncProfileData failed: %v", err)
-	}
-
-	state, err := os.ReadFile(filepath.Join(targetStateDir, "state.json"))
-	if err != nil {
-		t.Fatalf("expected target data under actual chrome ID to be copied: %v", err)
-	}
-	if string(state) != `{"actualChromeId":true}` {
-		t.Fatalf("unexpected target state: %s", state)
+	actualID := strings.Repeat("b", 32)
+	writeProfileExtensionPreference(t, app, profile, actualID, extensionDir)
+	id, _, fromPreferences, err := app.chromeExtensionIDForProfileBinding(profile,
+		browser.ExtensionBinding{ProfileId: profile.ProfileId, ExtensionId: extension.ExtensionId, Mode: "shared"}, &extension)
+	if err != nil || !fromPreferences || id != actualID {
+		t.Fatalf("existing Chromium registration was ignored: %s, %v, %v", id, fromPreferences, err)
 	}
 }
 
-func TestBrowserExtensionSyncProfileDataRejectsRunningTarget(t *testing.T) {
+func newExtensionGroupTestApp(t *testing.T) (*App, browser.Extension, *browser.Profile, *browser.Profile, string) {
+	t.Helper()
 	app, dao := newExtensionSyncTestApp(t)
 	extension := seedExtensionSyncData(t, app, dao)
-	sourceProfile := &browser.Profile{ProfileId: "source", ProfileName: "主实例", UserDataDir: "source"}
-	targetProfile := &browser.Profile{ProfileId: "target", ProfileName: "副实例", UserDataDir: "target", Running: true}
-	app.browserMgr.Profiles[sourceProfile.ProfileId] = sourceProfile
-	app.browserMgr.Profiles[targetProfile.ProfileId] = targetProfile
-	for _, profile := range []*browser.Profile{sourceProfile, targetProfile} {
-		if err := dao.UpsertBinding(browser.ExtensionBinding{
-			ProfileId:   profile.ProfileId,
-			ExtensionId: extension.ExtensionId,
-			Mode:        "shared",
-			Enabled:     true,
-		}); err != nil {
-			t.Fatal(err)
-		}
+	source := &browser.Profile{ProfileId: "source", ProfileName: "来源", GroupId: "group", UserDataDir: "source"}
+	target := &browser.Profile{ProfileId: "target", ProfileName: "目标", GroupId: "group", UserDataDir: "target"}
+	app.browserMgr.Profiles[source.ProfileId] = source
+	app.browserMgr.Profiles[target.ProfileId] = target
+	if err := dao.UpsertBinding(browser.ExtensionBinding{ProfileId: source.ProfileId, ExtensionId: extension.ExtensionId, Mode: "shared", Enabled: true}); err != nil {
+		t.Fatal(err)
 	}
+	if err := app.BrowserExtensionSetGroups(extension.ExtensionId, []string{source.GroupId}); err != nil {
+		t.Fatal(err)
+	}
+	id, err := chromeExtensionIDForDirectory(app.resolveAppPath(extension.InstallDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return app, extension, source, target, id
+}
 
-	_, err := app.BrowserExtensionSyncProfileData(BrowserExtensionSyncDataInput{
-		ExtensionId:      extension.ExtensionId,
-		SourceProfileId:  sourceProfile.ProfileId,
-		TargetProfileIds: []string{targetProfile.ProfileId},
-	})
-	if err == nil || !strings.Contains(err.Error(), "正在运行") {
-		t.Fatalf("expected running target to be rejected, got %v", err)
+func assertExtensionTestFile(t *testing.T, path, expected string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != expected {
+		t.Fatalf("unexpected extension data at %s: %q, %v", path, data, err)
 	}
 }
 
-func TestAutoSyncSharedExtensionDataAfterProfileStoppedCopiesToStoppedSharedTargets(t *testing.T) {
-	app, dao := newExtensionSyncTestApp(t)
-	extension := seedExtensionSyncData(t, app, dao)
-	sourceProfile := &browser.Profile{ProfileId: "source", ProfileName: "主实例", UserDataDir: "source"}
-	targetProfile := &browser.Profile{ProfileId: "target", ProfileName: "副实例", UserDataDir: "target"}
-	app.browserMgr.Profiles[sourceProfile.ProfileId] = sourceProfile
-	app.browserMgr.Profiles[targetProfile.ProfileId] = targetProfile
-	for _, profile := range []*browser.Profile{sourceProfile, targetProfile} {
-		if err := dao.UpsertBinding(browser.ExtensionBinding{
-			ProfileId:   profile.ProfileId,
-			ExtensionId: extension.ExtensionId,
-			Mode:        "shared",
-			Enabled:     true,
-		}); err != nil {
+func writeExtensionTestKV(t *testing.T, path string, values map[string]string) {
+	t.Helper()
+	db, err := leveldb.OpenFile(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for key, value := range values {
+		if err := db.Put([]byte(key), []byte(value), nil); err != nil {
 			t.Fatal(err)
 		}
-	}
-
-	chromeID, err := chromeExtensionIDForDirectory(app.resolveAppPath(extension.InstallDir))
-	if err != nil {
-		t.Fatal(err)
-	}
-	sourceStateDir := filepath.Join(app.browserMgr.ResolveUserDataDir(sourceProfile), "Default", "Local Extension Settings", chromeID)
-	targetStateDir := filepath.Join(app.browserMgr.ResolveUserDataDir(targetProfile), "Default", "Local Extension Settings", chromeID)
-	if err := os.MkdirAll(sourceStateDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(sourceStateDir, "state.json"), []byte(`{"auto":true}`), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	app.autoSyncSharedExtensionDataAfterProfileStopped(sourceProfile.ProfileId)
-
-	state, err := os.ReadFile(filepath.Join(targetStateDir, "state.json"))
-	if err != nil {
-		t.Fatalf("expected auto sync to copy target state: %v", err)
-	}
-	if string(state) != `{"auto":true}` {
-		t.Fatalf("unexpected target state: %s", state)
 	}
 }
 
-func TestAutoSyncSharedExtensionDataAfterProfileStoppedSkipsWhenAnotherSharedProfileRuns(t *testing.T) {
-	app, dao := newExtensionSyncTestApp(t)
-	extension := seedExtensionSyncData(t, app, dao)
-	sourceProfile := &browser.Profile{ProfileId: "source", ProfileName: "主实例", UserDataDir: "source"}
-	targetProfile := &browser.Profile{ProfileId: "target", ProfileName: "副实例", UserDataDir: "target"}
-	runningProfile := &browser.Profile{ProfileId: "running", ProfileName: "运行实例", UserDataDir: "running", Running: true}
-	app.browserMgr.Profiles[sourceProfile.ProfileId] = sourceProfile
-	app.browserMgr.Profiles[targetProfile.ProfileId] = targetProfile
-	app.browserMgr.Profiles[runningProfile.ProfileId] = runningProfile
-	for _, profile := range []*browser.Profile{sourceProfile, targetProfile, runningProfile} {
-		if err := dao.UpsertBinding(browser.ExtensionBinding{
-			ProfileId:   profile.ProfileId,
-			ExtensionId: extension.ExtensionId,
-			Mode:        "shared",
-			Enabled:     true,
-		}); err != nil {
-			t.Fatal(err)
-		}
+func TestExtensionGroupInitializationCopiesOnlyExtensionDataOnce(t *testing.T) {
+	app, extension, source, target, id := newExtensionGroupTestApp(t)
+	sourceDir := app.browserMgr.ResolveUserDataDir(source)
+	targetDir := app.browserMgr.ResolveUserDataDir(target)
+	files := map[string]string{
+		"Local Extension Settings/" + id + "/state":                      "source-settings",
+		"IndexedDB/chrome-extension_" + id + "_0.indexeddb.leveldb/data": "source-indexeddb",
+		"IndexedDB/chrome-extension_" + id + "_0.indexeddb.blob/1/blob":  "source-blob",
+		"Storage/ext/" + id + "/bucket":                                  "source-bucket",
+		"Local Storage/chrome-extension_" + id + "_0.localstorage":       "legacy-storage",
 	}
-
-	chromeID, err := chromeExtensionIDForDirectory(app.resolveAppPath(extension.InstallDir))
+	for rel, value := range files {
+		writeTestFile(t, filepath.Join(sourceDir, "Default", filepath.FromSlash(rel)), value)
+	}
+	sharedDir := filepath.Join(app.extensionSharedDataDir(extension.ExtensionId), id, "sync-extension-settings")
+	writeTestFile(t, filepath.Join(sharedDir, "state"), "shared-settings")
+	linkDirForTest(t, filepath.Join(sourceDir, "Default", "Sync Extension Settings", id), sharedDir)
+	files["Sync Extension Settings/"+id+"/state"] = "shared-settings"
+	writeTestFile(t, filepath.Join(targetDir, "Default", "Cookies"), "target-cookie")
+	writeTestFile(t, filepath.Join(sourceDir, "Default", "Cookies"), "source-cookie")
+	extensionKey := "_chrome-extension://" + id + "\x00\x01script"
+	websiteKey := "_https://example.com\x00\x01login"
+	writeExtensionTestKV(t, filepath.Join(sourceDir, "Default", "Local Storage", "leveldb"), map[string]string{extensionKey: "script", websiteKey: "source-login"})
+	writeExtensionTestKV(t, filepath.Join(targetDir, "Default", "Local Storage", "leveldb"), map[string]string{websiteKey: "target-login"})
+	if err := app.BrowserExtensionCaptureGroupSource(source.ProfileId, extension.ExtensionId, source.GroupId); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.BrowserExtensionScheduleProfiles([]string{target.ProfileId}, target.GroupId, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.BrowserExtensionApplyPending(target.ProfileId); err != nil {
+		t.Fatal(err)
+	}
+	for rel, value := range files {
+		assertExtensionTestFile(t, filepath.Join(targetDir, "Default", filepath.FromSlash(rel)), value)
+	}
+	assertExtensionTestFile(t, filepath.Join(targetDir, "Default", "Cookies"), "target-cookie")
+	db, err := leveldb.OpenFile(filepath.Join(targetDir, "Default", "Local Storage", "leveldb"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sourceStateDir := filepath.Join(app.browserMgr.ResolveUserDataDir(sourceProfile), "Default", "Local Extension Settings", chromeID)
-	targetStatePath := filepath.Join(app.browserMgr.ResolveUserDataDir(targetProfile), "Default", "Local Extension Settings", chromeID, "state.json")
-	if err := os.MkdirAll(sourceStateDir, 0755); err != nil {
+	for key, expected := range map[string]string{extensionKey: "script", websiteKey: "target-login"} {
+		value, err := db.Get([]byte(key), nil)
+		if err != nil || string(value) != expected {
+			db.Close()
+			t.Fatalf("mixed-origin data was not isolated: %q, %v", value, err)
+		}
+	}
+	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(sourceStateDir, "state.json"), []byte(`{"auto":true}`), 0644); err != nil {
+	targetState := filepath.Join(targetDir, "Default", "Local Extension Settings", id, "state")
+	writeTestFile(t, targetState, "target-changed")
+	if err := app.BrowserExtensionApplyPending(target.ProfileId); err != nil {
 		t.Fatal(err)
 	}
+	assertExtensionTestFile(t, targetState, "target-changed")
+	assertExtensionTestFile(t, filepath.Join(sourceDir, "Default", "Local Extension Settings", id, "state"), "source-settings")
+	writeTestFile(t, filepath.Join(targetDir, "Default", "Sync Extension Settings", id, "state"), "target-private-sync")
+	assertExtensionTestFile(t, filepath.Join(sharedDir, "state"), "shared-settings")
+}
 
-	app.autoSyncSharedExtensionDataAfterProfileStopped(sourceProfile.ProfileId)
+func TestExtensionGroupInitializationWaitsForRunningTarget(t *testing.T) {
+	app, extension, source, target, id := newExtensionGroupTestApp(t)
+	sourceState := filepath.Join(app.browserMgr.ResolveUserDataDir(source), "Default", "Local Extension Settings", id, "state")
+	targetState := filepath.Join(app.browserMgr.ResolveUserDataDir(target), "Default", "Local Extension Settings", id, "state")
+	writeTestFile(t, sourceState, "source-data")
+	if err := app.BrowserExtensionCaptureGroupSource(source.ProfileId, extension.ExtensionId, source.GroupId); err != nil {
+		t.Fatal(err)
+	}
+	target.Running = true
+	if err := app.BrowserExtensionScheduleProfiles([]string{target.ProfileId}, target.GroupId, true); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := app.BrowserExtensionPendingPlan(target.ProfileId)
+	if err != nil || plan.Status != "waiting-stop" {
+		t.Fatalf("expected deferred initialization: %#v, %v", plan, err)
+	}
+	if err := app.BrowserExtensionApplyPending(target.ProfileId); err == nil || !strings.Contains(err.Error(), "正在运行") {
+		t.Fatalf("running target was not protected: %v", err)
+	}
+	if _, err := os.Stat(targetState); !os.IsNotExist(err) {
+		t.Fatalf("running target was modified: %v", err)
+	}
+	target.Running = false
+	if err := app.BrowserExtensionApplyPending(target.ProfileId); err != nil {
+		t.Fatal(err)
+	}
+	assertExtensionTestFile(t, targetState, "source-data")
+}
 
-	if _, err := os.Stat(targetStatePath); !os.IsNotExist(err) {
-		t.Fatalf("expected auto sync to skip stopped target while another shared profile is running, stat err=%v", err)
-	}
-	runningProfile.Running = false
-	app.autoSyncSharedExtensionDataAfterProfileStopped(runningProfile.ProfileId)
-	if _, err := os.Stat(targetStatePath); !os.IsNotExist(err) {
-		t.Fatalf("expected auto sync to stay blocked until manual sync, stat err=%v", err)
-	}
-
-	if _, err := app.BrowserExtensionSyncProfileData(BrowserExtensionSyncDataInput{
-		ExtensionId:      extension.ExtensionId,
-		SourceProfileId:  sourceProfile.ProfileId,
-		TargetProfileIds: []string{targetProfile.ProfileId},
-	}); err != nil {
-		t.Fatalf("manual BrowserExtensionSyncProfileData failed: %v", err)
-	}
-	if app.isExtensionAutoSyncBlocked(extension.ExtensionId) {
-		t.Fatalf("expected manual data sync to clear auto sync block")
+func TestPublishStoppedExtensionSessionDoesNotOverwriteOtherProfiles(t *testing.T) {
+	for _, running := range []bool{false, true} {
+		t.Run(fmt.Sprint("target-running=", running), func(t *testing.T) {
+			app, extension, source, target, id := newExtensionGroupTestApp(t)
+			sourceState := filepath.Join(app.browserMgr.ResolveUserDataDir(source), "Default", "Local Extension Settings", id, "state")
+			targetState := filepath.Join(app.browserMgr.ResolveUserDataDir(target), "Default", "Local Extension Settings", id, "state")
+			writeTestFile(t, sourceState, "before-session")
+			if err := app.BrowserExtensionCaptureGroupSource(source.ProfileId, extension.ExtensionId, source.GroupId); err != nil {
+				t.Fatal(err)
+			}
+			if err := app.prepareExtensionSession(source); err != nil {
+				t.Fatal(err)
+			}
+			// A nonzero, nonexistent process represents a browser that has exited.
+			source.Pid = 2147483647
+			app.recordExtensionSessionStarted(source)
+			writeTestFile(t, sourceState, "after-session")
+			writeTestFile(t, targetState, "target-private")
+			target.Running = running
+			app.recordExtensionSessionStopped(source)
+			if err := app.publishStoppedExtensionSession(source); err != nil {
+				t.Fatal(err)
+			}
+			group, _, err := readExtensionRecord[ExtensionGroupState](app, "group", source.GroupId)
+			if err != nil {
+				t.Fatal(err)
+			}
+			snapshot, err := app.loadExtensionSnapshot(group.Heads[extension.ExtensionId])
+			if err != nil {
+				t.Fatal(err)
+			}
+			root, err := app.extensionSnapshotDir(snapshot.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertExtensionTestFile(t, filepath.Join(root, "profile", "Default", "Local Extension Settings", id, "state"), "after-session")
+			assertExtensionTestFile(t, targetState, "target-private")
+		})
 	}
 }
 

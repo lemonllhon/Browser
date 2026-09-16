@@ -11,7 +11,7 @@ func normalizeProxyBindValue(v string) string {
 
 func (m *Manager) listProxyCatalog() []Proxy {
 	if m.ProxyDAO != nil {
-		if list, err := m.ProxyDAO.List(); err == nil && len(list) > 0 {
+		if list, err := m.ProxyDAO.List(); err == nil {
 			return append([]Proxy{}, list...)
 		}
 	}
@@ -185,7 +185,7 @@ func matchProxyBySnapshot(profile *Profile, proxies []Proxy, allowConfigFallback
 	nameKey := normalizeProxyBindValue(profile.ProxyBindName)
 	sourceIDKey := normalizeProxyBindValue(profile.ProxyBindSourceID)
 	sourceURLKey := normalizeProxyBindValue(profile.ProxyBindSourceURL)
-	cfgKey := normalizeProxyBindValue(profile.ProxyConfig)
+	cfgKey := strings.TrimSpace(profile.ProxyConfig)
 
 	if sourceIDKey != "" && nameKey != "" {
 		if hit, ok := uniqueProxyMatch(proxies, func(item Proxy) bool {
@@ -196,7 +196,7 @@ func matchProxyBySnapshot(profile *Profile, proxies []Proxy, allowConfigFallback
 		}
 	}
 
-	if sourceURLKey != "" && nameKey != "" {
+	if sourceIDKey == "" && sourceURLKey != "" && nameKey != "" {
 		if hit, ok := uniqueProxyMatch(proxies, func(item Proxy) bool {
 			return normalizeProxyBindValue(item.SourceURL) == sourceURLKey &&
 				normalizeProxyBindValue(item.ProxyName) == nameKey
@@ -205,35 +205,27 @@ func matchProxyBySnapshot(profile *Profile, proxies []Proxy, allowConfigFallback
 		}
 	}
 
-	if nameKey != "" {
-		if hit, ok := uniqueProxyMatch(proxies, func(item Proxy) bool {
-			return normalizeProxyBindValue(item.ProxyName) == nameKey
-		}); ok {
-			return hit, true, "name"
-		}
-	}
-
 	if sourceIDKey != "" && cfgKey != "" {
 		if hit, ok := uniqueProxyMatch(proxies, func(item Proxy) bool {
 			return normalizeProxyBindValue(item.SourceID) == sourceIDKey &&
-				normalizeProxyBindValue(item.ProxyConfig) == cfgKey
+				strings.TrimSpace(item.ProxyConfig) == cfgKey
 		}); ok {
 			return hit, true, "source_id+config"
 		}
 	}
 
-	if sourceURLKey != "" && cfgKey != "" {
+	if sourceIDKey == "" && sourceURLKey != "" && cfgKey != "" {
 		if hit, ok := uniqueProxyMatch(proxies, func(item Proxy) bool {
 			return normalizeProxyBindValue(item.SourceURL) == sourceURLKey &&
-				normalizeProxyBindValue(item.ProxyConfig) == cfgKey
+				strings.TrimSpace(item.ProxyConfig) == cfgKey
 		}); ok {
 			return hit, true, "source_url+config"
 		}
 	}
 
-	if allowConfigFallback && cfgKey != "" {
+	if allowConfigFallback && sourceIDKey == "" && sourceURLKey == "" && cfgKey != "" {
 		if hit, ok := uniqueProxyMatch(proxies, func(item Proxy) bool {
-			return normalizeProxyBindValue(item.ProxyConfig) == cfgKey
+			return strings.TrimSpace(item.ProxyConfig) == cfgKey
 		}); ok {
 			return hit, true, "config"
 		}

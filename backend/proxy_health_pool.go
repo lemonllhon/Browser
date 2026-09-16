@@ -175,7 +175,7 @@ func (a *App) reconcileRunningSwitchBridges(removedIDs []string) {
 		bridge.mu.RUnlock()
 		_, wasRemoved := removed[strings.ToLower(strings.TrimSpace(current.ProxyId))]
 		if !wasRemoved && hasCurrent {
-			if refreshed, found := findBrowserProxyByID(a.getLatestProxies(), current.ProxyId); found && browserProxyHasFreshSuccessfulHealth(refreshed, time.Now(), a.proxyPoolHealthMaxAge()) {
+			if refreshed, found := findBrowserProxyByID(a.getLatestProxies(), current.ProxyId); found && proxyRuntimeIdentity(current) == proxyRuntimeIdentity(refreshed) && a.availabilityService().state(proxyRouteCandidate{exit: refreshed}) != "cooldown" {
 				bridge.mu.Lock()
 				bridge.current = config.BrowserProxy(refreshed)
 				bridge.mu.Unlock()

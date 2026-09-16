@@ -1,10 +1,11 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/proxy"
+	"context"
 	"fmt"
 	"strings"
 	"sync"
+	"trace-browser/backend/internal/proxy"
 )
 
 // ProxyChainService is the single chain construction implementation shared by
@@ -26,6 +27,13 @@ func (s *ProxyChainService) ResolveProxyUpstream(item BrowserProxy) (string, fun
 // immutable snapshot. Import previews use this path because their temporary
 // nodes do not exist in the database yet.
 func (s *ProxyChainService) ResolveProxyUpstreamWithProxies(item BrowserProxy, proxies []BrowserProxy) (string, func(), error) {
+	return s.ResolveProxyUpstreamWithProxiesContext(context.Background(), item, proxies)
+}
+
+func (s *ProxyChainService) ResolveProxyUpstreamWithProxiesContext(ctx context.Context, item BrowserProxy, proxies []BrowserProxy) (string, func(), error) {
+	if err := ctx.Err(); err != nil {
+		return "", func() {}, err
+	}
 	noopRelease := func() {}
 	if s == nil || s.app == nil {
 		return "", noopRelease, fmt.Errorf("代理链路服务未初始化")
@@ -41,7 +49,7 @@ func (s *ProxyChainService) ResolveProxyUpstreamWithProxies(item BrowserProxy, p
 		if s.app.clashBridgeMgr == nil {
 			return "", noopRelease, fmt.Errorf("mihomo 管理器未初始化")
 		}
-		socksURL, bridgeKey, err := s.app.clashBridgeMgr.AcquireBridge(src, proxies, item.ProxyId)
+		socksURL, bridgeKey, err := s.app.clashBridgeMgr.AcquireBridgeContext(ctx, src, proxies, item.ProxyId)
 		if err != nil {
 			return "", noopRelease, err
 		}
@@ -55,7 +63,7 @@ func (s *ProxyChainService) ResolveProxyUpstreamWithProxies(item BrowserProxy, p
 		if s.app.singboxMgr == nil {
 			return "", noopRelease, fmt.Errorf("sing-box 管理器未初始化")
 		}
-		socksURL, bridgeKey, err := s.app.singboxMgr.AcquireBridge(src, proxies, item.ProxyId)
+		socksURL, bridgeKey, err := s.app.singboxMgr.AcquireBridgeContext(ctx, src, proxies, item.ProxyId)
 		if err != nil {
 			return "", noopRelease, err
 		}
@@ -69,7 +77,7 @@ func (s *ProxyChainService) ResolveProxyUpstreamWithProxies(item BrowserProxy, p
 		if s.app.xrayMgr == nil {
 			return "", noopRelease, fmt.Errorf("xray 管理器未初始化")
 		}
-		socksURL, bridgeKey, err := s.app.xrayMgr.AcquireBridge(src, proxies, item.ProxyId)
+		socksURL, bridgeKey, err := s.app.xrayMgr.AcquireBridgeContext(ctx, src, proxies, item.ProxyId)
 		if err != nil {
 			return "", noopRelease, err
 		}
@@ -100,6 +108,13 @@ func (s *ProxyChainService) ResolveChainedProxyUpstream(final BrowserProxy, fron
 // front -> target chain from one stable snapshot so preview, manual, batch and
 // maintenance probes all validate and prepare the same node definitions.
 func (s *ProxyChainService) ResolveChainedProxyUpstreamWithProxies(final BrowserProxy, front BrowserProxy, proxies []BrowserProxy) (string, func(), error) {
+	return s.ResolveChainedProxyUpstreamWithProxiesContext(context.Background(), final, front, proxies)
+}
+
+func (s *ProxyChainService) ResolveChainedProxyUpstreamWithProxiesContext(ctx context.Context, final BrowserProxy, front BrowserProxy, proxies []BrowserProxy) (string, func(), error) {
+	if err := ctx.Err(); err != nil {
+		return "", func() {}, err
+	}
 	noopRelease := func() {}
 	if s == nil || s.app == nil {
 		return "", noopRelease, fmt.Errorf("代理链路服务未初始化")
@@ -114,7 +129,7 @@ func (s *ProxyChainService) ResolveChainedProxyUpstreamWithProxies(final Browser
 		return "", noopRelease, fmt.Errorf("前置节点不能与最终出口节点相同")
 	}
 
-	frontUpstream, releaseFront, err := s.ResolveProxyUpstreamWithProxies(front, proxies)
+	frontUpstream, releaseFront, err := s.ResolveProxyUpstreamWithProxiesContext(ctx, front, proxies)
 	if err != nil {
 		return "", noopRelease, fmt.Errorf("前置节点「%s」连接准备失败: %w", front.ProxyName, err)
 	}
@@ -132,7 +147,7 @@ func (s *ProxyChainService) ResolveChainedProxyUpstreamWithProxies(final Browser
 			return "", noopRelease, fmt.Errorf("mihomo 管理器未初始化")
 		}
 		var bridgeKey string
-		upstream, bridgeKey, err = s.app.clashBridgeMgr.AcquireChainedBridge(finalConfig, proxies, final.ProxyId, frontUpstream)
+		upstream, bridgeKey, err = s.app.clashBridgeMgr.AcquireChainedBridgeContext(ctx, finalConfig, proxies, final.ProxyId, frontUpstream)
 		if bridgeKey != "" {
 			releaseFinal = func() { s.app.clashBridgeMgr.ReleaseBridge(bridgeKey) }
 		}
@@ -142,7 +157,7 @@ func (s *ProxyChainService) ResolveChainedProxyUpstreamWithProxies(final Browser
 			return "", noopRelease, fmt.Errorf("sing-box 管理器未初始化")
 		}
 		var bridgeKey string
-		upstream, bridgeKey, err = s.app.singboxMgr.AcquireChainedBridge(finalConfig, proxies, final.ProxyId, frontUpstream)
+		upstream, bridgeKey, err = s.app.singboxMgr.AcquireChainedBridgeContext(ctx, finalConfig, proxies, final.ProxyId, frontUpstream)
 		if bridgeKey != "" {
 			releaseFinal = func() { s.app.singboxMgr.ReleaseBridge(bridgeKey) }
 		}
@@ -152,7 +167,7 @@ func (s *ProxyChainService) ResolveChainedProxyUpstreamWithProxies(final Browser
 			return "", noopRelease, fmt.Errorf("xray 管理器未初始化")
 		}
 		var bridgeKey string
-		upstream, bridgeKey, err = s.app.xrayMgr.AcquireChainedBridge(finalConfig, proxies, final.ProxyId, frontUpstream)
+		upstream, bridgeKey, err = s.app.xrayMgr.AcquireChainedBridgeContext(ctx, finalConfig, proxies, final.ProxyId, frontUpstream)
 		if bridgeKey != "" {
 			releaseFinal = func() { s.app.xrayMgr.ReleaseBridge(bridgeKey) }
 		}
@@ -171,25 +186,13 @@ func (s *ProxyChainService) ResolveChainedProxyUpstreamWithProxies(final Browser
 	}, nil
 }
 
-// Compatibility wrappers keep existing routing call sites small while making
-// the shared service the only implementation.
+// Compatibility wrappers use a stateless resolver.
 func (a *App) resolveProxyUpstream(item BrowserProxy) (string, func(), error) {
-	if a.proxyChainService == nil {
-		a.proxyChainService = NewProxyChainService(a)
-	}
-	return a.proxyChainService.ResolveProxyUpstream(item)
+	return NewProxyChainService(a).ResolveProxyUpstream(item)
 }
-
 func (a *App) resolveProxyUpstreamWithProxies(item BrowserProxy, proxies []BrowserProxy) (string, func(), error) {
-	if a.proxyChainService == nil {
-		a.proxyChainService = NewProxyChainService(a)
-	}
-	return a.proxyChainService.ResolveProxyUpstreamWithProxies(item, proxies)
+	return NewProxyChainService(a).ResolveProxyUpstreamWithProxies(item, proxies)
 }
-
 func (a *App) resolveChainedProxyUpstream(final BrowserProxy, front BrowserProxy) (string, func(), error) {
-	if a.proxyChainService == nil {
-		a.proxyChainService = NewProxyChainService(a)
-	}
-	return a.proxyChainService.ResolveChainedProxyUpstream(final, front)
+	return NewProxyChainService(a).ResolveChainedProxyUpstream(final, front)
 }

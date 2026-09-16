@@ -512,7 +512,7 @@ func TestBrowserProfileUpdateSavesOnlyTargetProfile(t *testing.T) {
 func TestReconcileProfileProxyBindingsRefreshesProfilesBeforeWriting(t *testing.T) {
 	app := newRuntimeStateTestApp(t.TempDir())
 	app.config.Browser.Proxies = []BrowserProxy{
-		{ProxyId: "proxy-fresh", ProxyName: "Fresh Proxy", ProxyConfig: "http://127.0.0.1:18081"},
+		{ProxyId: "proxy-fresh", ProxyName: "Fresh Proxy", ProxyConfig: "http://127.0.0.1:18081", SourceID: "source-a"},
 	}
 	app.browserMgr.ProxyDAO = &proxyDAOListStub{proxies: app.config.Browser.Proxies}
 	app.browserMgr.Profiles["deleted-profile"] = &BrowserProfile{
@@ -537,6 +537,7 @@ func TestReconcileProfileProxyBindingsRefreshesProfilesBeforeWriting(t *testing.
 			ProxyConfig:        "http://127.0.0.1:18081",
 			ProxyBindName:      "Fresh Proxy",
 			ProxyBindUpdatedAt: "2026-06-07T00:00:00Z",
+			ProxyBindSourceID:  "source-a",
 		},
 	}}
 	app.browserMgr.ProfileDAO = dao

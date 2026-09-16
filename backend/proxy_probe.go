@@ -19,7 +19,7 @@ import (
 // remain independently concurrent.
 const maxConcurrentBridgeProbes = 5
 
-var bridgeProbeMu = priorityProbeGate{limit: maxConcurrentBridgeProbes}
+var bridgeProbeMu = priorityProbeGate{limit: maxConcurrentBridgeProbes, reserved: 1}
 
 type priorityProbeWaiter struct {
 	ready     chan struct{}
@@ -34,6 +34,7 @@ type priorityProbeGate struct {
 	mu       sync.Mutex
 	active   int
 	limit    int
+	reserved int
 	priority []*priorityProbeWaiter
 	normal   []*priorityProbeWaiter
 }
@@ -54,7 +55,7 @@ func (g *priorityProbeGate) acquire(ctx context.Context, priority bool) bool {
 	}
 	waiter := &priorityProbeWaiter{ready: make(chan struct{})}
 	g.mu.Lock()
-	if g.active < g.concurrencyLimit() {
+	if g.active < g.concurrencyLimit() && (priority || g.active < g.concurrencyLimit()-g.reserved) {
 		g.active++
 		g.mu.Unlock()
 		return true
@@ -89,20 +90,24 @@ func (g *priorityProbeGate) acquire(ctx context.Context, priority bool) bool {
 func (g *priorityProbeGate) release() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	for _, queue := range []*[]*priorityProbeWaiter{&g.priority, &g.normal} {
-		for len(*queue) > 0 {
+	if g.active > 0 {
+		g.active--
+	}
+	for i, queue := range []*[]*priorityProbeWaiter{&g.priority, &g.normal} {
+		limit := g.concurrencyLimit()
+		if i == 1 {
+			limit -= g.reserved
+		}
+		for len(*queue) > 0 && g.active < limit {
 			waiter := (*queue)[0]
 			*queue = (*queue)[1:]
 			if waiter.cancelled {
 				continue
 			}
+			g.active++
 			waiter.granted = true
 			close(waiter.ready)
-			return
 		}
-	}
-	if g.active > 0 {
-		g.active--
 	}
 }
 
