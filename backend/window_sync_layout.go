@@ -3,6 +3,8 @@ package backend
 import (
 	"fmt"
 	"math"
+	"os"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -35,6 +37,9 @@ func (a *App) applyWindowSyncLayoutToState(settings WindowSyncLayoutSettings, st
 	}
 	windows := orderedWindowSyncWindows(state)
 	rects := a.calculateWindowSyncLayoutRectsForSettings(settings, windows)
+	if len(rects) != len(windows) {
+		return fmt.Errorf("无法读取显示器工作区，请等待桌面就绪后重试排布")
+	}
 	targets := make([]windowSyncProfileBoundsTarget, 0, len(state.Windows))
 	failures := make([]string, 0)
 	for _, item := range windows {
@@ -70,9 +75,17 @@ func (a *App) applyWindowSyncLayoutToState(settings WindowSyncLayoutSettings, st
 func (a *App) calculateWindowSyncLayoutRectsForSettings(settings WindowSyncLayoutSettings, windows []WindowSyncCandidate) map[string]workAreaRect {
 	settings = normalizeWindowSyncLayoutSettings(settings)
 	if normalizeWindowSyncLayoutScope(settings.Scope) == windowSyncLayoutScopeAllScreens {
-		return calculateWindowSyncLayoutRectsAcrossAreas(settings, windows, a.windowSyncAllWorkAreas())
+		areas := a.windowSyncAllWorkAreas()
+		if len(areas) == 0 {
+			return nil
+		}
+		return calculateWindowSyncLayoutRectsAcrossAreas(settings, windows, areas)
 	}
-	return calculateWindowSyncLayoutRects(settings, windows, a.windowSyncLayoutWorkArea(settings))
+	area := a.windowSyncLayoutWorkArea(settings)
+	if area.Width <= 0 || area.Height <= 0 {
+		return nil
+	}
+	return calculateWindowSyncLayoutRects(settings, windows, area)
 }
 
 func windowSyncProfileBoundsTargetFromCandidate(item WindowSyncCandidate, rect workAreaRect) (windowSyncProfileBoundsTarget, error) {
@@ -109,7 +122,10 @@ func (a *App) windowSyncLayoutWorkArea(settings WindowSyncLayoutSettings) workAr
 	switch scope {
 	case windowSyncLayoutScopeAllScreens:
 		// Actual all-screen placement is calculated independently per display.
-		return a.windowSyncAllWorkAreas()[0]
+		if areas := a.windowSyncAllWorkAreas(); len(areas) > 0 {
+			return areas[0]
+		}
+		return workAreaRect{}
 	case windowSyncLayoutScopeToolbarScreen:
 		if area, ok := a.windowSyncToolbarScreenWorkArea(); ok {
 			return area
@@ -132,7 +148,10 @@ func (a *App) windowSyncLayoutWorkArea(settings WindowSyncLayoutSettings) workAr
 	if x, y, ok := appWindowCenterPoint(); ok {
 		return a.windowSyncLogicalRect(workAreaForPoint(x, y))
 	}
-	return a.windowSyncLogicalRect(primaryWorkArea())
+	if areas := a.windowSyncAllWorkAreas(); len(areas) > 0 {
+		return areas[0]
+	}
+	return workAreaRect{}
 }
 
 func (a *App) windowSyncToolbarScreenWorkArea() (workAreaRect, bool) {
@@ -234,7 +253,11 @@ func (a *App) applyWindowSyncProfileBoundsBatch(targets []windowSyncProfileBound
 func (a *App) applyWindowSyncProfileBounds(target windowSyncProfileBoundsTarget) error {
 	// Wails lays out in DIPs. On Windows apply and verify in physical pixels,
 	// avoiding Chromium's independently configured device scale factor.
-	if physical, ok := a.windowSyncPhysicalRect(target.Rect); ok && nativeWindowSyncBoundsAvailable(target.Pid) {
+	if nativeWindowSyncBoundsAvailable(target.Pid) {
+		physical, ok := a.windowSyncPhysicalRect(target.Rect)
+		if !ok {
+			return fmt.Errorf("无法读取窗口所在显示器的缩放信息")
+		}
 		set, read, err := windowSyncNativeBoundsOperations(target.Pid, physical)
 		if err != nil {
 			return err
@@ -245,9 +268,13 @@ func (a *App) applyWindowSyncProfileBounds(target windowSyncProfileBoundsTarget)
 	if err != nil {
 		return err
 	}
-	return applyAndVerifyWindowSyncBounds(target.Rect,
+	err = applyAndVerifyWindowSyncBounds(target.Rect,
 		func() error { return a.setWindowSyncProfileBoundsByCDP(target.DebugPort, windowID, target.Rect) },
 		func() (workAreaRect, error) { return a.windowSyncProfileCurrentBounds(target.DebugPort, windowID) }, windowSyncBoundsSettleDelay)
+	if err != nil && runtime.GOOS == "linux" && (os.Getenv("WAYLAND_DISPLAY") != "" || strings.EqualFold(os.Getenv("XDG_SESSION_TYPE"), "wayland")) {
+		return fmt.Errorf("%w；Wayland 窗口管理器可能限制自动定位，可在 X11/XWayland 下重试", err)
+	}
+	return err
 }
 
 // A cross-DPI move can trigger an asynchronous resize. Correct it once after
@@ -259,15 +286,25 @@ func applyAndVerifyWindowSyncBounds(expected workAreaRect, set func() error, rea
 			lastErr = err
 			continue
 		}
-		time.Sleep(settle)
-		current, err := read()
-		if err != nil {
-			lastErr = err
-		} else if windowSyncBoundsWithinTolerance(current, expected) {
-			return nil
-		} else {
-			lastErr = fmt.Errorf("窗口位置或尺寸未生效（实际 %d,%d %dx%d，预期 %d,%d %dx%d）", current.Left, current.Top, current.Width, current.Height, expected.Left, expected.Top, expected.Width, expected.Height)
+		stable := 0
+		for poll := 0; poll < 6; poll++ {
+			time.Sleep(settle)
+			current, err := read()
+			if err != nil {
+				lastErr, stable = err, 0
+			} else if windowSyncBoundsWithinTolerance(current, expected) {
+				stable++
+				if stable >= 2 {
+					return nil
+				}
+			} else {
+				stable = 0
+				lastErr = fmt.Errorf("窗口位置或尺寸未生效（实际 %d,%d %dx%d，预期 %d,%d %dx%d）", current.Left, current.Top, current.Width, current.Height, expected.Left, expected.Top, expected.Width, expected.Height)
+			}
 		}
+	}
+	if lastErr == nil {
+		return fmt.Errorf("窗口位置或尺寸尚未稳定")
 	}
 	return lastErr
 }
@@ -289,16 +326,9 @@ func (a *App) windowSyncProfileWindowID(debugPort int) (int, error) {
 }
 
 func (a *App) setWindowSyncProfileBoundsByCDP(debugPort int, windowID int, rect workAreaRect) error {
-	// Restore first: maximised/minimised windows may ignore bounds until normal.
-	if _, err := cdpBrowserCallResult(debugPort, "Browser.setWindowBounds", map[string]any{
-		"windowId": windowID, "bounds": map[string]any{"windowState": "normal"},
-	}); err != nil {
-		return err
-	}
-	_, err := cdpBrowserCallResult(debugPort, "Browser.setWindowBounds", map[string]any{
-		"windowId": windowID, "bounds": windowSyncBoundsPayload(rect),
-	})
-	return err
+	return restoreAndSetWindowSyncCDPBounds(func(method string, params map[string]any) (map[string]any, error) {
+		return cdpBrowserCallResult(debugPort, method, params)
+	}, windowID, rect, func() { time.Sleep(75 * time.Millisecond) })
 }
 
 func (a *App) windowSyncProfileCurrentBounds(debugPort int, windowID int) (workAreaRect, error) {
@@ -307,6 +337,9 @@ func (a *App) windowSyncProfileCurrentBounds(debugPort int, windowID int) (workA
 		return workAreaRect{}, err
 	}
 	bounds, _ := windowInfo["bounds"].(map[string]any)
+	if state, _ := bounds["windowState"].(string); state != "normal" {
+		return workAreaRect{}, fmt.Errorf("窗口尚未恢复普通状态：%s", state)
+	}
 	left, leftOK := numericResult(bounds["left"])
 	top, topOK := numericResult(bounds["top"])
 	width, widthOK := numericResult(bounds["width"])
@@ -319,11 +352,10 @@ func (a *App) windowSyncProfileCurrentBounds(debugPort int, windowID int) (workA
 
 func windowSyncBoundsPayload(rect workAreaRect) map[string]any {
 	return map[string]any{
-		"windowState": "normal",
-		"left":        rect.Left,
-		"top":         rect.Top,
-		"width":       rect.Width,
-		"height":      rect.Height,
+		"left":   rect.Left,
+		"top":    rect.Top,
+		"width":  rect.Width,
+		"height": rect.Height,
 	}
 }
 

@@ -26,6 +26,21 @@ afterEach(() => {
 })
 
 describe('desktop window startup', () => {
+  it.each(['windows', 'macos', 'linux'] as const)('initializes the %s native bridge', async platform => {
+    const nativeWindow = currentWindow()
+    if (platform === 'windows') {
+      vi.stubGlobal('chrome', { webview: { postMessage: vi.fn() } })
+    } else {
+      // WKWebView and WebKitGTK expose the WebKit message handler.
+      vi.stubGlobal('webkit', { messageHandlers: { external: { postMessage: vi.fn() } } })
+    }
+    loadRuntime.mockResolvedValue({ Window: nativeWindow })
+    const { initializeDesktopRuntime, getDesktopWindow } = await import('./desktopWindow')
+    await initializeDesktopRuntime()
+    expect(getDesktopWindow()).toBe(nativeWindow)
+    expect(loadRuntime).toHaveBeenCalledOnce()
+  })
+
   it('keeps ordinary browser previews independent of the native runtime', async () => {
     const { initializeDesktopRuntime, getDesktopWindow } = await import('./desktopWindow')
     await initializeDesktopRuntime()

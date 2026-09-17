@@ -479,9 +479,8 @@ func (a *wails3WindowSyncToolbarAdapter) SetSize(width int, height int) error {
 		// Keep the top-left anchor stable. Use Wails screen coordinates for
 		// sizing and position so display scaling does not mix coordinate systems.
 		nextX, nextY := x, y
-		if screen, err := window.GetScreen(); err == nil && screen != nil {
-			area := screen.WorkArea
-			nextX, nextY, width, height = windowSyncToolbarBounds(x, y, width, height, area.X, area.Y, area.Width, area.Height)
+		if left, top, aw, ah, ok := backend.WailsWindowWorkArea(a.wailsApp, window); ok {
+			nextX, nextY, width, height = windowSyncToolbarBounds(x, y, width, height, left, top, aw, ah)
 		}
 		window.SetSize(width, height)
 		window.SetPosition(nextX, nextY)
@@ -513,7 +512,10 @@ func (a *wails3WindowSyncToolbarAdapter) MoveBy(deltaX int, deltaY int) error {
 	}
 	x, y := window.Position()
 	width, height := window.Size()
-	nextX, nextY := backend.WindowSyncToolbarConstrainedPosition(x+deltaX, y+deltaY, width, height)
+	nextX, nextY := x+deltaX, y+deltaY
+	if left, top, aw, ah, ok := backend.WailsWorkAreaForRect(a.wailsApp, nextX, nextY, width, height); ok {
+		nextX, nextY, _, _ = windowSyncToolbarBounds(nextX, nextY, width, height, left, top, aw, ah)
+	}
 	window.SetPosition(nextX, nextY)
 	window.SetAlwaysOnTop(true)
 	return nil
@@ -529,12 +531,7 @@ func (a *wails3WindowSyncToolbarAdapter) WorkArea() (int, int, int, int, bool) {
 	if window == nil {
 		return 0, 0, 0, 0, false
 	}
-	screen, err := window.GetScreen()
-	if err != nil || screen == nil || screen.WorkArea.Width <= 0 || screen.WorkArea.Height <= 0 {
-		return 0, 0, 0, 0, false
-	}
-	area := screen.WorkArea
-	return area.X, area.Y, area.Width, area.Height, true
+	return backend.WailsWindowWorkArea(a.wailsApp, window)
 }
 
 func (a *wails3WindowSyncToolbarAdapter) CenterPoint() (int, int, bool) {

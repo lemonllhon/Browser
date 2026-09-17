@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"runtime"
 	"sync"
 	"time"
 
@@ -179,12 +180,11 @@ func (r *Wails3Runtime) GetWindowWorkArea(ctx context.Context) (int, int, int, i
 	if window == nil {
 		return 0, 0, 0, 0, false
 	}
-	screen, err := window.GetScreen()
-	if err != nil || screen == nil || screen.WorkArea.Width <= 0 || screen.WorkArea.Height <= 0 {
+	area, ok := WailsWindowWorkArea(r.app, window)
+	if !ok {
 		return 0, 0, 0, 0, false
 	}
-	area := screen.WorkArea
-	return area.X, area.Y, area.Width, area.Height, true
+	return area.Left, area.Top, area.Width, area.Height, true
 }
 
 func (r *Wails3Runtime) GetScreenWorkAreas() []WindowRect {
@@ -193,16 +193,16 @@ func (r *Wails3Runtime) GetScreenWorkAreas() []WindowRect {
 	}
 	areas := make([]WindowRect, 0)
 	for _, screen := range r.app.Screen.GetAll() {
-		if screen != nil && screen.WorkArea.Width > 0 && screen.WorkArea.Height > 0 {
-			area := screen.WorkArea
-			areas = append(areas, WindowRect{area.X, area.Y, area.Width, area.Height})
+		_, area := wailsDesktopRects(screen, runtime.GOOS)
+		if area.Width > 0 && area.Height > 0 {
+			areas = append(areas, area)
 		}
 	}
 	return areas
 }
 
 func (r *Wails3Runtime) WindowRectToPhysical(rect WindowRect) (WindowRect, bool) {
-	if r == nil || r.app == nil || r.app.Screen == nil || len(r.app.Screen.GetAll()) == 0 {
+	if runtime.GOOS != "windows" || r == nil || r.app == nil || r.app.Screen == nil || len(r.app.Screen.GetAll()) == 0 {
 		return WindowRect{}, false
 	}
 	area := r.app.Screen.DipToPhysicalRect(application.Rect{X: rect.Left, Y: rect.Top, Width: rect.Width, Height: rect.Height})
@@ -210,7 +210,7 @@ func (r *Wails3Runtime) WindowRectToPhysical(rect WindowRect) (WindowRect, bool)
 }
 
 func (r *Wails3Runtime) WindowRectToLogical(rect WindowRect) (WindowRect, bool) {
-	if r == nil || r.app == nil || r.app.Screen == nil || len(r.app.Screen.GetAll()) == 0 {
+	if runtime.GOOS != "windows" || r == nil || r.app == nil || r.app.Screen == nil || len(r.app.Screen.GetAll()) == 0 {
 		return WindowRect{}, false
 	}
 	area := r.app.Screen.PhysicalToDipRect(application.Rect{X: rect.Left, Y: rect.Top, Width: rect.Width, Height: rect.Height})

@@ -3,6 +3,7 @@ package backend
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"testing"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -11,6 +12,9 @@ import (
 
 func mixedDPISyncRuntime(t *testing.T) (*platform.Wails3Runtime, []*application.Screen) {
 	t.Helper()
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows physical-pixel conversion; Cocoa/GDK covered by platform screen tests")
+	}
 	screens := make([]*application.Screen, 0)
 	for index, monitor := range []struct {
 		bounds application.Rect
@@ -109,22 +113,6 @@ func TestWindowSyncBoundsVerificationCorrectsDPIMoveAndRejectsFailure(t *testing
 				t.Fatalf("sets=%d, err=%v", sets, err)
 			}
 		})
-	}
-}
-
-func TestWindowSyncCDPRestoresBeforeSettingBounds(t *testing.T) {
-	port, _, commands := syncRegressionCDP(t, nil)
-	app := &App{}
-	if err := app.setWindowSyncProfileBoundsByCDP(port, 7, workAreaRect{Width: 800, Height: 600}); err != nil {
-		t.Fatal(err)
-	}
-	first := syncRegressionCommand(t, commands)["params"].(map[string]any)["bounds"].(map[string]any)
-	if len(first) != 1 || first["windowState"] != "normal" {
-		t.Fatalf("restore must precede resize: %v", first)
-	}
-	second := syncRegressionCommand(t, commands)["params"].(map[string]any)["bounds"].(map[string]any)
-	if second["width"] != float64(800) {
-		t.Fatalf("missing resize: %v", second)
 	}
 }
 

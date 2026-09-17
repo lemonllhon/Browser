@@ -2,28 +2,35 @@ package backend
 
 import "testing"
 
-func TestWindowSyncVisibleWindowBoundsCopiesNumericBounds(t *testing.T) {
-	bounds := windowSyncVisibleWindowBounds(map[string]any{
-		"left":   float64(10),
-		"top":    int32(20),
-		"width":  int64(800),
-		"height": "ignored",
-	})
-
-	if bounds["windowState"] != "normal" {
-		t.Fatalf("expected normal window state, got %#v", bounds)
-	}
-	if bounds["left"] != 10 || bounds["top"] != 20 || bounds["width"] != 800 {
-		t.Fatalf("expected numeric bounds to be copied, got %#v", bounds)
-	}
-	if _, ok := bounds["height"]; ok {
-		t.Fatalf("expected non-numeric height to be ignored, got %#v", bounds)
-	}
-}
-
-func TestWindowSyncVisibleWindowBoundsDefaultsForInvalidInput(t *testing.T) {
-	bounds := windowSyncVisibleWindowBounds(nil)
-	if len(bounds) != 1 || bounds["windowState"] != "normal" {
-		t.Fatalf("expected default normal bounds, got %#v", bounds)
+func TestWindowSyncShowRestoresWithoutOverwritingNormalBounds(t *testing.T) {
+	for _, initial := range []string{"normal", "minimized", "maximized", "fullscreen"} {
+		t.Run(initial, func(t *testing.T) {
+			state, restores, waits := initial, 0, 0
+			err := restoreWindowSyncCDPWindow(func(method string, params map[string]any) (map[string]any, error) {
+				if method == "Browser.getWindowBounds" {
+					return map[string]any{"bounds": map[string]any{"windowState": state, "width": 1920, "height": 1080}}, nil
+				}
+				bounds := params["bounds"].(map[string]any)
+				if len(bounds) != 1 || bounds["windowState"] != "normal" {
+					t.Fatalf("show must preserve desktop's saved normal bounds: %v", bounds)
+				}
+				restores++
+				return nil, nil
+			}, 7, func() {
+				waits++
+				if waits == 3 {
+					state = "normal"
+				}
+			})
+			if err != nil || state != "normal" {
+				t.Fatalf("restore unfinished: state=%s err=%v", state, err)
+			}
+			if initial == "normal" && (restores != 0 || waits != 0) {
+				t.Fatal("already visible window should remain unchanged")
+			}
+			if initial != "normal" && (restores != 1 || waits != 3) {
+				t.Fatalf("restore=%d waits=%d", restores, waits)
+			}
+		})
 	}
 }

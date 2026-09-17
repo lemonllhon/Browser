@@ -122,11 +122,10 @@ func TestWindowSyncBoundsWithinTolerance(t *testing.T) {
 func TestWindowSyncBoundsPayload(t *testing.T) {
 	got := windowSyncBoundsPayload(workAreaRect{Left: 12, Top: 34, Width: 800, Height: 600})
 	want := map[string]any{
-		"windowState": "normal",
-		"left":        12,
-		"top":         34,
-		"width":       800,
-		"height":      600,
+		"left":   12,
+		"top":    34,
+		"width":  800,
+		"height": 600,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("expected bounds payload %#v, got %#v", want, got)

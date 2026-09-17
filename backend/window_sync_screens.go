@@ -8,9 +8,8 @@ func (a *App) windowSyncAllWorkAreas() []workAreaRect {
 		for _, area := range geometry.GetScreenWorkAreas() {
 			areas = append(areas, workAreaRect(area))
 		}
-		if areas = normalizedWindowSyncWorkAreas(areas); len(areas) > 0 {
-			return areas
-		}
+		// An empty Wails screen list is unavailable, not a fictitious 1280x800 monitor.
+		return normalizedWindowSyncWorkAreas(areas)
 	}
 	return allWorkAreas()
 }
@@ -48,5 +47,5 @@ func (a *App) windowSyncWorkAreaForLogicalPoint(x, y int) workAreaRect {
 	if distance >= 0 {
 		return best
 	}
-	return a.windowSyncLogicalRect(primaryWorkArea())
+	return workAreaRect{}
 }
