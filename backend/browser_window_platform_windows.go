@@ -4,6 +4,10 @@
 package backend
 
 import (
+	"fmt"
+	"runtime"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"unsafe"
 )
@@ -21,6 +25,11 @@ var (
 	procGetMonitorInfoW          = user32.NewProc("GetMonitorInfoW")
 	procSetWindowPos             = user32.NewProc("SetWindowPos")
 	procShowWindow               = user32.NewProc("ShowWindow")
+	procGetClassNameW            = user32.NewProc("GetClassNameW")
+	procGetWindow                = user32.NewProc("GetWindow")
+	procIsIconic                 = user32.NewProc("IsIconic")
+	procIsZoomed                 = user32.NewProc("IsZoomed")
+	procSetThreadDPIAwareness    = user32.NewProc("SetThreadDpiAwarenessContext")
 	procSystemParametersInfoW    = user32.NewProc("SystemParametersInfoW")
 )
 
@@ -288,31 +297,114 @@ func setBrowserWindowsTopmostByPID(pid int, left int, top int, width int, height
 	return nil
 }
 
-func setBrowserWindowsBoundsByPID(pid int, left int, top int, width int, height int) error {
-	if pid <= 0 {
-		return nil
+func windowSyncNativeBoundsOperations(pid int, expected workAreaRect) (func() error, func() (workAreaRect, error), error) {
+	defer physicalDesktopCoordinates()()
+	hwnd, err := browserWindowHandleByPID(pid)
+	if err != nil {
+		return nil, nil, err
 	}
-	cb := syscall.NewCallback(func(hwnd uintptr, lparam uintptr) uintptr {
-		visible, _, _ := procIsWindowVisible.Call(hwnd)
-		if visible == 0 {
-			return 1
-		}
-		var windowPID uint32
-		procGetWindowThreadProcessId.Call(hwnd, uintptr(unsafe.Pointer(&windowPID)))
-		if int(windowPID) == pid {
-			procShowWindow.Call(hwnd, uintptr(swRestore))
-			procSetWindowPos.Call(
-				hwnd,
-				0,
-				uintptr(left),
-				uintptr(top),
-				uintptr(width),
-				uintptr(height),
-				uintptr(swpShowWindow|swpNoZOrder),
-			)
-		}
-		return 1
-	})
-	procEnumWindows.Call(cb, 0)
+	// Keep one handle through movement and verification, even if another
+	// window of the same browser becomes larger after this one is resized.
+	return func() error {
+			return setBrowserWindowBounds(hwnd, expected)
+		}, func() (workAreaRect, error) {
+			return browserWindowBounds(hwnd)
+		}, nil
+}
+
+func setBrowserWindowBounds(hwnd uintptr, expected workAreaRect) error {
+	defer physicalDesktopCoordinates()()
+	minimised, _, _ := procIsIconic.Call(hwnd)
+	maximised, _, _ := procIsZoomed.Call(hwnd)
+	if minimised != 0 || maximised != 0 {
+		procShowWindow.Call(hwnd, uintptr(swRestore))
+	}
+	ret, _, callErr := procSetWindowPos.Call(hwnd, 0, uintptr(expected.Left), uintptr(expected.Top), uintptr(expected.Width), uintptr(expected.Height), uintptr(swpShowWindow|swpNoZOrder|0x0010))
+	if ret == 0 {
+		return fmt.Errorf("设置浏览器窗口位置失败: %v", callErr)
+	}
 	return nil
+}
+
+func nativeWindowSyncBoundsAvailable(pid int) bool { return pid > 0 }
+
+func browserWindowBounds(hwnd uintptr) (workAreaRect, error) {
+	defer physicalDesktopCoordinates()()
+	var rect winRect
+	ret, _, callErr := procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&rect)))
+	if ret == 0 {
+		return workAreaRect{}, fmt.Errorf("读取浏览器窗口位置失败: %v", callErr)
+	}
+	return workAreaRect{int(rect.Left), int(rect.Top), int(rect.Right - rect.Left), int(rect.Bottom - rect.Top)}, nil
+}
+
+type browserWindowSearch struct {
+	pid      int
+	best     uintptr
+	bestArea int64
+}
+
+var browserWindowSearches sync.Map
+var browserWindowSearchSequence atomic.Uintptr
+
+// Allocate the callback once: Go's Windows callback slots cannot be reclaimed.
+var browserWindowSearchCallback = syscall.NewCallback(func(hwnd uintptr, lparam uintptr) uintptr {
+	value, ok := browserWindowSearches.Load(lparam)
+	if !ok {
+		return 0
+	}
+	search := value.(*browserWindowSearch)
+	visible, _, _ := procIsWindowVisible.Call(hwnd)
+	if visible == 0 {
+		return 1
+	}
+	var windowPID uint32
+	procGetWindowThreadProcessId.Call(hwnd, uintptr(unsafe.Pointer(&windowPID)))
+	if int(windowPID) != search.pid {
+		return 1
+	}
+	owner, _, _ := procGetWindow.Call(hwnd, 4) // GW_OWNER
+	var class [256]uint16
+	procGetClassNameW.Call(hwnd, uintptr(unsafe.Pointer(&class[0])), uintptr(len(class)))
+	if owner != 0 || syscall.UTF16ToString(class[:]) != "Chrome_WidgetWin_1" {
+		return 1
+	}
+	var rect winRect
+	ret, _, _ := procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&rect)))
+	area := int64(rect.Right-rect.Left) * int64(rect.Bottom-rect.Top)
+	if ret != 0 && area > search.bestArea {
+		search.best, search.bestArea = hwnd, area
+	}
+	return 1
+})
+
+// Only the browser's main top-level window is eligible, not tooltips, owned
+// dialogs or other windows hosted by the same browser process.
+func browserWindowHandleByPID(pid int) (uintptr, error) {
+	if pid <= 0 {
+		return 0, fmt.Errorf("浏览器进程 ID 不可用")
+	}
+	search := browserWindowSearch{pid: pid, bestArea: -1}
+	key := browserWindowSearchSequence.Add(1)
+	browserWindowSearches.Store(key, &search)
+	defer browserWindowSearches.Delete(key)
+	procEnumWindows.Call(browserWindowSearchCallback, key)
+	if search.best == 0 {
+		return 0, fmt.Errorf("未找到进程 %d 的浏览器主窗口", pid)
+	}
+	return search.best, nil
+}
+
+func physicalDesktopCoordinates() func() {
+	runtime.LockOSThread()
+	var previous uintptr
+	if procSetThreadDPIAwareness.Find() == nil {
+		previous, _, _ = procSetThreadDPIAwareness.Call(^uintptr(3)) // PER_MONITOR_AWARE_V2
+	}
+	return func() {
+		if previous != 0 {
+			procSetThreadDPIAwareness.Call(previous)
+		}
+		runtime.UnlockOSThread()
+	}
 }

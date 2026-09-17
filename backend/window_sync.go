@@ -87,17 +87,24 @@ func (a *App) WindowSyncApplyLayout(input WindowSyncLayoutSettings) (*WindowSync
 		a.windowSyncMu.Unlock()
 		return nil, fmt.Errorf("窗口同步未启动")
 	}
-	now := time.Now().Format(time.RFC3339)
-	settings.UpdatedAt = now
-	a.windowSyncLayout = settings
-	a.windowSyncState.Layout = settings
-	a.windowSyncState.UpdatedAt = now
 	state := cloneWindowSyncState(a.windowSyncState)
 	a.windowSyncMu.Unlock()
 
 	if err := a.applyWindowSyncLayoutToState(settings, state); err != nil {
 		return state, err
 	}
+	a.windowSyncMu.Lock()
+	if a.windowSyncState == nil || !a.windowSyncState.Active || a.windowSyncState.SessionId != state.SessionId {
+		a.windowSyncMu.Unlock()
+		return nil, fmt.Errorf("同步会话已变更")
+	}
+	now := time.Now().Format(time.RFC3339)
+	settings.UpdatedAt = now
+	a.windowSyncLayout = settings
+	a.windowSyncState.Layout = settings
+	a.windowSyncState.UpdatedAt = now
+	state = cloneWindowSyncState(a.windowSyncState)
+	a.windowSyncMu.Unlock()
 	a.emitWindowSyncStateChanged(state)
 	a.updateWindowSyncToolbar(state)
 	return state, nil

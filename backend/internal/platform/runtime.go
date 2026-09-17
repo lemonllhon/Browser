@@ -2,6 +2,18 @@ package platform
 
 import "context"
 
+// WindowRect uses desktop coordinates. ScreenGeometry keeps Wails logical
+// coordinates separate from the physical pixels required by native Windows APIs.
+type WindowRect struct {
+	Left, Top, Width, Height int
+}
+
+type ScreenGeometry interface {
+	GetScreenWorkAreas() []WindowRect
+	WindowRectToPhysical(WindowRect) (WindowRect, bool)
+	WindowRectToLogical(WindowRect) (WindowRect, bool)
+}
+
 // FileFilter defines a selectable file type in open/save dialogs.
 type FileFilter struct {
 	DisplayName string

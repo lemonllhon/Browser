@@ -187,6 +187,36 @@ func (r *Wails3Runtime) GetWindowWorkArea(ctx context.Context) (int, int, int, i
 	return area.X, area.Y, area.Width, area.Height, true
 }
 
+func (r *Wails3Runtime) GetScreenWorkAreas() []WindowRect {
+	if r == nil || r.app == nil || r.app.Screen == nil {
+		return nil
+	}
+	areas := make([]WindowRect, 0)
+	for _, screen := range r.app.Screen.GetAll() {
+		if screen != nil && screen.WorkArea.Width > 0 && screen.WorkArea.Height > 0 {
+			area := screen.WorkArea
+			areas = append(areas, WindowRect{area.X, area.Y, area.Width, area.Height})
+		}
+	}
+	return areas
+}
+
+func (r *Wails3Runtime) WindowRectToPhysical(rect WindowRect) (WindowRect, bool) {
+	if r == nil || r.app == nil || r.app.Screen == nil || len(r.app.Screen.GetAll()) == 0 {
+		return WindowRect{}, false
+	}
+	area := r.app.Screen.DipToPhysicalRect(application.Rect{X: rect.Left, Y: rect.Top, Width: rect.Width, Height: rect.Height})
+	return WindowRect{area.X, area.Y, area.Width, area.Height}, true
+}
+
+func (r *Wails3Runtime) WindowRectToLogical(rect WindowRect) (WindowRect, bool) {
+	if r == nil || r.app == nil || r.app.Screen == nil || len(r.app.Screen.GetAll()) == 0 {
+		return WindowRect{}, false
+	}
+	area := r.app.Screen.PhysicalToDipRect(application.Rect{X: rect.Left, Y: rect.Top, Width: rect.Width, Height: rect.Height})
+	return WindowRect{area.X, area.Y, area.Width, area.Height}, true
+}
+
 func (r *Wails3Runtime) HideWindow(ctx context.Context) {
 	window := r.currentWindow()
 	if window != nil {
