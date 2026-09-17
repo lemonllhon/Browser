@@ -37,6 +37,8 @@ const windowSyncProtoClient = new ProtoIpcClient()
 const EVENT_WINDOW_SYNC_STATE_CHANGED = 'window-sync:state-changed'
 
 export type ProtoWindowSyncCandidate = {
+  syncError?: string
+  lastSyncedAt?: string
   profileId: string
   profileName: string
   debugPort: number
@@ -138,7 +140,9 @@ export async function listWindowSyncCandidates(): Promise<ProtoWindowSyncCandida
 }
 
 export async function startWindowSync(input: ProtoWindowSyncStartInput): Promise<ProtoWindowSyncState | null> {
-  const payload = await windowSyncProtoClient.request(METHOD_WINDOW_SYNC_START, encodeWindowSyncStartRequest(input), 30000)
+  // Each selected profile may need launching plus a 30-second readiness wait.
+  const count = new Set(input.profileIds.map(id => id.trim()).filter(Boolean)).size
+  const payload = await windowSyncProtoClient.request(METHOD_WINDOW_SYNC_START, encodeWindowSyncStartRequest(input), 30000 + count * 60000)
   return decodeWindowSyncStateResponse(payload).state
 }
 
@@ -436,6 +440,12 @@ function decodeWindowSyncCandidate(payload: Uint8Array): ProtoWindowSyncCandidat
           break
         case 11:
           candidate.unavailable = text
+          break
+        case 12:
+          candidate.syncError = text
+          break
+        case 13:
+          candidate.lastSyncedAt = text
           break
       }
       continue

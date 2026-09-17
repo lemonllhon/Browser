@@ -1,0 +1,20 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { concatBytes, encodeBoolField, encodeBytesField, encodeStringField } from './protobuf'
+import { decodeWindowSyncStateResponse, startWindowSync } from './windowSync'
+
+const request = vi.hoisted(() => vi.fn())
+vi.mock('./transport', () => ({ ProtoIpcClient: class { request = request } }))
+beforeEach(() => request.mockReset().mockResolvedValue(new Uint8Array()))
+
+describe('window synchronization IPC', () => {
+  it('budgets startup time for each distinct profile', async () => {
+    await startWindowSync({ profileIds: ['a', 'b', 'b', 'c'], masterProfileId: 'a' })
+    expect(request).toHaveBeenCalledWith('trace.windowSync.Start', expect.any(Uint8Array), 210000)
+  })
+
+  it('decodes delivery errors and timestamps from the protobuf state event', () => {
+    const candidate = concatBytes([encodeStringField(1, 'worker'), encodeStringField(12, '找不到标签页'), encodeStringField(13, '2026-09-17T00:00:00Z')])
+    const payload = concatBytes([encodeBoolField(1, true), encodeBytesField(2, concatBytes([encodeBoolField(2, true), encodeBytesField(6, candidate)]))])
+    expect(decodeWindowSyncStateResponse(payload).state?.windows[0]).toMatchObject({ profileId: 'worker', syncError: '找不到标签页', lastSyncedAt: '2026-09-17T00:00:00Z' })
+  })
+})

@@ -43,6 +43,8 @@ type WindowSyncCandidate struct {
 	CanSync      bool
 	CanAutoStart bool
 	Unavailable  string
+	SyncError    string
+	LastSyncedAt string
 }
 
 type WindowSyncCandidateListResponse struct {
@@ -626,6 +628,8 @@ func EncodeWindowSyncCandidate(message WindowSyncCandidate) []byte {
 	out = appendBoolField(out, 9, message.CanSync)
 	out = appendBoolField(out, 10, message.CanAutoStart)
 	out = appendStringField(out, 11, message.Unavailable)
+	out = appendStringField(out, 12, message.SyncError)
+	out = appendStringField(out, 13, message.LastSyncedAt)
 	return out
 }
 
@@ -676,6 +680,14 @@ func DecodeWindowSyncCandidate(payload []byte) (WindowSyncCandidate, error) {
 		case 11:
 			text, err := consumeStringValue(wireType, value)
 			result.Unavailable = text
+			return err
+		case 12:
+			text, err := consumeStringValue(wireType, value)
+			result.SyncError = text
+			return err
+		case 13:
+			text, err := consumeStringValue(wireType, value)
+			result.LastSyncedAt = text
 			return err
 		default:
 			return nil

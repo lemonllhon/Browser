@@ -35,6 +35,21 @@ func cdpCallWebSocket(wsURL string, method string, params map[string]any) (map[s
 	return cdpCallWebSocketWithTimeout(wsURL, method, params, cdpPooledCommandTimeout)
 }
 
+// Input commands are not idempotent. A lost response must not replay a click,
+// key press, or input event that the page may already have handled.
+func cdpCallWebSocketOnce(wsURL string, method string, params map[string]any) (map[string]any, error) {
+	wsURL = strings.TrimSpace(wsURL)
+	if wsURL == "" {
+		return nil, fmt.Errorf("WebSocket 调试地址为空")
+	}
+	client := cdpPooledWebSocketClient(wsURL)
+	result, err := client.callWithTimeout(method, params, cdpPooledCommandTimeout)
+	if err != nil {
+		cdpDropPooledWebSocketClient(wsURL, client)
+	}
+	return result, err
+}
+
 func cdpCallWebSocketWithTimeout(wsURL string, method string, params map[string]any, timeout time.Duration) (map[string]any, error) {
 	wsURL = strings.TrimSpace(wsURL)
 	if wsURL == "" {
@@ -92,13 +107,17 @@ func cdpPruneIdleWebSocketClientsLocked(now time.Time) {
 			delete(cdpWebSocketClients.clients, wsURL)
 			continue
 		}
-		client.mu.Lock()
+		// Busy clients cannot be idle. Never wait for their network I/O while
+		// holding the pool lock: it would block every other browser window.
+		if !client.mu.TryLock() {
+			continue
+		}
 		idle := !client.lastUsed.IsZero() && now.Sub(client.lastUsed) > cdpPooledIdleTTL
-		client.mu.Unlock()
 		if idle {
-			client.close()
+			client.closeLocked()
 			delete(cdpWebSocketClients.clients, wsURL)
 		}
+		client.mu.Unlock()
 	}
 }
 

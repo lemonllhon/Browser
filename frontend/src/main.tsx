@@ -3,6 +3,7 @@ import App from './App'
 import { ThemeProvider } from './shared/theme'
 import { WindowSyncFloatingToolbar } from './modules/browser/components/WindowSyncFloatingToolbar'
 import { WindowSyncMasterClosedPrompt } from './modules/browser/components/WindowSyncMasterClosedPrompt'
+import { initializeDesktopRuntime } from './shared/backend/desktopWindow'
 import './index.css'
 
 type WailsRuntimeWindow = Window & {
@@ -55,6 +56,9 @@ function applyRpaDesignerBootstrapRoute(searchParams: URLSearchParams) {
 }
 
 async function bootstrap() {
+  await initializeDesktopRuntime().catch(error => {
+    console.error('初始化桌面窗口运行时失败:', error)
+  })
   notifyWailsRuntimeReady()
   ;(window as Window & { __ANT_APP_BOOTED__?: boolean }).__ANT_APP_BOOTED__ = true
 

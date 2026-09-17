@@ -3,6 +3,7 @@ package backend
 import (
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 	"time"
 )
@@ -14,9 +15,10 @@ const (
 )
 
 type windowSyncPendingEvent struct {
-	Seq   int
-	Event windowSyncEvent
-	Timer *time.Timer
+	Seq      int
+	Event    windowSyncEvent
+	Timer    *time.Timer
+	QueuedAt time.Time
 }
 
 func (a *App) resetWindowSyncThrottle() {
@@ -36,6 +38,22 @@ func (a *App) resetWindowSyncThrottle() {
 }
 
 func (a *App) dispatchOrThrottleWindowSyncEvent(seq int, event windowSyncEvent) {
+	a.windowSyncDispatchMu.Lock()
+	defer a.windowSyncDispatchMu.Unlock()
+	a.windowSyncMu.Lock()
+	current := a.windowSyncState
+	allowed := a.windowSyncSeq == seq && current != nil && current.Active && !current.Paused
+	if allowed {
+		if event.Type == "keyDown" || event.Type == "keyUp" || event.Type == "input" {
+			allowed = current.SyncKeyboard
+		} else {
+			allowed = current.SyncMouse
+		}
+	}
+	a.windowSyncMu.Unlock()
+	if !allowed {
+		return
+	}
 	switch event.Type {
 	case "mouseMove":
 		if a.enqueueWindowSyncMouseMove(seq, event) {
@@ -45,6 +63,8 @@ func (a *App) dispatchOrThrottleWindowSyncEvent(seq int, event windowSyncEvent) 
 		a.enqueueWindowSyncWheel(seq, event)
 		return
 	}
+	// Finish coalesced motion/scroll before button and key boundaries.
+	a.flushWindowSyncPendingEvents()
 	a.dispatchWindowSyncEventWithCurrentState(seq, event)
 }
 
@@ -70,9 +90,9 @@ func (a *App) enqueueWindowSyncMouseMove(seq int, event windowSyncEvent) bool {
 		pending.Event = event
 		return true
 	}
-	pending := &windowSyncPendingEvent{Seq: seq, Event: event}
+	pending := &windowSyncPendingEvent{Seq: seq, Event: event, QueuedAt: time.Now()}
 	pending.Timer = time.AfterFunc(windowSyncMouseMoveDelay, func() {
-		a.flushWindowSyncThrottledEvent(key)
+		a.flushWindowSyncThrottledEvent(key, pending)
 	})
 	a.windowSyncThrottleTimers[key] = pending
 	return true
@@ -93,27 +113,44 @@ func (a *App) enqueueWindowSyncWheel(seq int, event windowSyncEvent) {
 		pending.Event = mergeWindowSyncWheelEvent(pending.Event, event)
 		return
 	}
-	pending := &windowSyncPendingEvent{Seq: seq, Event: event}
+	pending := &windowSyncPendingEvent{Seq: seq, Event: event, QueuedAt: time.Now()}
 	pending.Timer = time.AfterFunc(windowSyncWheelCoalesceDelay, func() {
-		a.flushWindowSyncThrottledEvent(key)
+		a.flushWindowSyncThrottledEvent(key, pending)
 	})
 	a.windowSyncThrottleTimers[key] = pending
 }
 
-func (a *App) flushWindowSyncThrottledEvent(key string) {
+func (a *App) flushWindowSyncThrottledEvent(key string, expected *windowSyncPendingEvent) {
 	if a == nil {
 		return
 	}
+	a.windowSyncDispatchMu.Lock()
+	defer a.windowSyncDispatchMu.Unlock()
 	a.windowSyncThrottleMu.Lock()
-	pending := a.windowSyncThrottleTimers[key]
-	if pending != nil {
-		delete(a.windowSyncThrottleTimers, key)
-	}
+	current := a.windowSyncThrottleTimers[key]
 	a.windowSyncThrottleMu.Unlock()
-	if pending == nil {
+	if current != expected {
 		return
 	}
-	a.dispatchWindowSyncEventWithCurrentState(pending.Seq, pending.Event)
+	a.flushWindowSyncPendingEvents()
+}
+
+// Caller holds windowSyncDispatchMu. Never hold the throttle lock during CDP I/O.
+func (a *App) flushWindowSyncPendingEvents() {
+	a.windowSyncThrottleMu.Lock()
+	pending := make([]*windowSyncPendingEvent, 0, len(a.windowSyncThrottleTimers))
+	for _, event := range a.windowSyncThrottleTimers {
+		if event.Timer != nil {
+			event.Timer.Stop()
+		}
+		pending = append(pending, event)
+	}
+	a.windowSyncThrottleTimers = nil
+	a.windowSyncThrottleMu.Unlock()
+	sort.Slice(pending, func(i, j int) bool { return pending[i].QueuedAt.Before(pending[j].QueuedAt) })
+	for _, event := range pending {
+		a.dispatchWindowSyncEventWithCurrentState(event.Seq, event.Event)
+	}
 }
 
 func (a *App) windowSyncDispatchInCooldown(debugPort int) bool {

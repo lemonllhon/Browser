@@ -44,6 +44,8 @@ type WindowSyncCandidate struct {
 	CanSync      bool   `json:"canSync"`
 	CanAutoStart bool   `json:"canAutoStart"`
 	Unavailable  string `json:"unavailable"`
+	SyncError    string `json:"syncError"`
+	LastSyncedAt string `json:"lastSyncedAt"`
 }
 
 type WindowSyncStartInput struct {

@@ -127,6 +127,7 @@ type App struct {
 	windowSyncPendingState   *WindowSyncState
 	windowSyncPendingToolbar *WindowSyncState
 	windowSyncThrottleMu     sync.Mutex
+	windowSyncDispatchMu     sync.Mutex
 	windowSyncThrottleTimers map[string]*windowSyncPendingEvent
 	windowSyncLastMouseMoves map[string]windowSyncEvent
 	windowSyncDispatchFails  map[int]time.Time

@@ -31,6 +31,8 @@ func TestWindowSyncStateRoundTrip(t *testing.T) {
 				Role:         "controlled",
 				CanSync:      true,
 				CanAutoStart: true,
+				SyncError:    "missing tab",
+				LastSyncedAt: "2026-09-17T00:00:00Z",
 			},
 		},
 		MasterColor:  "#2563eb",
@@ -64,6 +66,9 @@ func TestWindowSyncStateRoundTrip(t *testing.T) {
 	}
 	if decoded.State.Layout.Mode != "custom" || decoded.State.Layout.GapY != 16 {
 		t.Fatalf("state layout was not preserved: %#v", decoded.State.Layout)
+	}
+	if decoded.State.Windows[1].SyncError != "missing tab" || decoded.State.Windows[1].LastSyncedAt != "2026-09-17T00:00:00Z" {
+		t.Fatal("window synchronization health was not preserved")
 	}
 	if !decoded.State.SyncKeyboard || decoded.State.SyncMouse {
 		t.Fatalf("state settings were not preserved: %#v", decoded.State)

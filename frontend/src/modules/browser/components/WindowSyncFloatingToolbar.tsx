@@ -1,14 +1,12 @@
-import { useEffect, useRef, useState, type ClipboardEvent, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
-import { Eye, GripHorizontal, Keyboard, Link, List, Pause, Play, Power, RefreshCw, Settings, SquareStack, X } from 'lucide-react'
+import { useEffect, useRef, useState, type ClipboardEvent, type CSSProperties, type KeyboardEvent } from 'react'
+import { ChevronDown, ChevronUp, Eye, GripHorizontal, Keyboard, Link, List, Pause, Play, Power, RefreshCw, Settings, SquareStack, X } from 'lucide-react'
 import { Button, ToastContainer, toast } from '../../../shared/components'
+import { useWindowSyncToolbarState } from '../hooks/useWindowSyncToolbarState'
 import { ThemeProvider } from '../../../shared/theme'
 import type { WindowSyncActionResult, WindowSyncBatchInputDifferentItem, WindowSyncBatchInputResult, WindowSyncSettings, WindowSyncState } from '../types'
 import {
   applyWindowSyncLayout,
   defaultWindowSyncLayoutSettings,
-  getWindowSyncState,
-  moveWindowSyncToolbar,
-  onWindowSyncStateChanged,
   pauseWindowSync,
   resizeWindowSyncToolbar,
   resumeWindowSync,
@@ -23,34 +21,14 @@ import {
   windowSyncOpenUrls,
 } from '../api'
 
-const collapsedToolbarWidth = 360
+const collapsedToolbarWidth = 520
 const collapsedToolbarHeight = 76
 const expandedToolbarWidth = 900
-const panelToolbarHeight = 430
+const expandedToolbarHeight = 128
+const panelToolbarHeight = 480
 const defaultWindowSyncMasterColor = '#2563eb'
 const themedMasterColor = 'var(--color-accent)'
 type ToolbarMasterColorStyle = CSSProperties & { '--window-sync-master-color': string }
-
-type WailsDragWindow = Window & {
-  _wails?: { invoke?: (message: string) => void }
-  chrome?: { webview?: { postMessage?: (message: string) => void } }
-  webkit?: { messageHandlers?: { external?: { postMessage?: (message: string) => void } } }
-  wails?: { invoke?: (message: string) => void }
-}
-
-type ToolbarDragFallbackState = {
-  pointerId: number
-  captureElement: HTMLElement | null
-  startScreenX: number
-  startScreenY: number
-  lastScreenX: number
-  lastScreenY: number
-  nativeDragRequested: boolean
-  pendingDeltaX: number
-  pendingDeltaY: number
-  moveScheduled: boolean
-  moveInFlight: boolean
-}
 
 function profileCount(state: WindowSyncState | null) {
   return state?.windows?.length || state?.profileIds?.length || 0
@@ -94,15 +72,6 @@ function toolbarMasterColor(value?: string) {
   return color.toLowerCase() === defaultWindowSyncMasterColor ? themedMasterColor : color
 }
 
-function invokeNativeWindowDrag() {
-  const runtimeWindow = window as WailsDragWindow
-  const invoke = runtimeWindow._wails?.invoke
-    ?? runtimeWindow.chrome?.webview?.postMessage?.bind(runtimeWindow.chrome.webview)
-    ?? runtimeWindow.webkit?.messageHandlers?.external?.postMessage?.bind(runtimeWindow.webkit.messageHandlers.external)
-    ?? runtimeWindow.wails?.invoke
-  invoke?.('wails:drag')
-}
-
 function layoutForMode(state: WindowSyncState | null, mode: 'grid' | 'stack', scope?: 'app-screen' | 'toolbar-screen' | 'all-screens') {
   const fallback = defaultWindowSyncLayoutSettings()
   const layout = state?.layout
@@ -120,8 +89,8 @@ function layoutForMode(state: WindowSyncState | null, mode: 'grid' | 'stack', sc
 }
 
 export function WindowSyncFloatingToolbar() {
-  const [state, setState] = useState<WindowSyncState | null>(null)
-  const [loadingCommand, setLoadingCommand] = useState<string>('')
+  const { state, connection, loadingCommand, loadState, acceptState, beginCommand, finishCommand } = useWindowSyncToolbarState()
+  const commandsDisabled = !!loadingCommand || !state?.active || connection !== 'connected'
   const [expanded, setExpanded] = useState(false)
   const [batchOpen, setBatchOpen] = useState(false)
   const [batchMode, setBatchMode] = useState<'same' | 'different'>('same')
@@ -135,26 +104,11 @@ export function WindowSyncFloatingToolbar() {
   const [settingsPanelOpen, setSettingsPanelOpen] = useState(false)
   const [settingsDraft, setSettingsDraft] = useState<WindowSyncSettings>(() => stateToSettings(null))
   const differentInputRefs = useRef<Record<string, HTMLInputElement | null>>({})
-  const loadStateInFlightRef = useRef(false)
-  const toolbarDragFallbackRef = useRef<ToolbarDragFallbackState | null>(null)
-
-  const loadState = async () => {
-    if (loadStateInFlightRef.current) {
-      return
-    }
-    loadStateInFlightRef.current = true
-    try {
-      const next = await getWindowSyncState()
-      setState(next?.active ? next : null)
-    } catch {
-      setState(null)
-    } finally {
-      loadStateInFlightRef.current = false
-    }
-  }
+  const resizeQueue = useRef<Promise<unknown>>(Promise.resolve())
 
   const runCommand = async (command: string) => {
-    setLoadingCommand(command)
+    const ticket = beginCommand(command)
+    if (ticket === null) return
     try {
       let next: WindowSyncState | null = null
       if (command === 'show-all') {
@@ -166,15 +120,16 @@ export function WindowSyncFloatingToolbar() {
       } else if (command === 'stop') {
         next = await stopWindowSync()
       }
-      setState(next?.active ? next : null)
+      acceptState(next, ticket)
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '工具栏操作失败')
     } finally {
-      setLoadingCommand('')
+      finishCommand()
     }
   }
 
   const runBatchInput = async () => {
+    if (commandsDisabled) return
     const windows = orderedWindows(state)
     if (windows.length === 0) {
       toast.error('当前没有可批量输入的同步窗口')
@@ -193,7 +148,8 @@ export function WindowSyncFloatingToolbar() {
         return
       }
     }
-    setLoadingCommand(`batch-input:${batchMode}`)
+    const ticket = beginCommand(`batch-input:${batchMode}`)
+    if (ticket === null) return
     try {
       const result =
         batchMode === 'same'
@@ -210,136 +166,32 @@ export function WindowSyncFloatingToolbar() {
       } else {
         toast.success(resultMessage(result))
       }
-      await loadState()
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '批量输入失败')
     } finally {
-      setLoadingCommand('')
+      finishCommand()
     }
   }
 
   const applyLayout = async (mode: 'grid' | 'stack', scope?: 'app-screen' | 'toolbar-screen' | 'all-screens') => {
+    if (commandsDisabled) return
     const command = `layout:${mode}:${scope || 'keep'}`
-    setLoadingCommand(command)
+    const ticket = beginCommand(command)
+    if (ticket === null) return
     try {
       const next = await applyWindowSyncLayout(layoutForMode(state, mode, scope))
-      setState(next?.active ? next : null)
+      acceptState(next, ticket)
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '布局切换失败')
     } finally {
-      setLoadingCommand('')
+      finishCommand()
     }
-  }
-
-  const flushToolbarDragFallbackMove = () => {
-    const drag = toolbarDragFallbackRef.current
-    if (!drag) return
-    drag.moveScheduled = false
-    if (drag.moveInFlight) return
-
-    const deltaX = Math.round(drag.pendingDeltaX)
-    const deltaY = Math.round(drag.pendingDeltaY)
-    if (deltaX === 0 && deltaY === 0) return
-
-    drag.pendingDeltaX -= deltaX
-    drag.pendingDeltaY -= deltaY
-    drag.moveInFlight = true
-    void moveWindowSyncToolbar(deltaX, deltaY)
-      .catch(() => {
-        // Native draggable regions remain the primary path; this fallback should fail quietly.
-      })
-      .finally(() => {
-        const current = toolbarDragFallbackRef.current
-        if (!current) return
-        current.moveInFlight = false
-        if ((Math.abs(current.pendingDeltaX) >= 1 || Math.abs(current.pendingDeltaY) >= 1) && !current.moveScheduled) {
-          current.moveScheduled = true
-          window.requestAnimationFrame(flushToolbarDragFallbackMove)
-        }
-      })
-  }
-
-  const scheduleToolbarDragFallbackMove = (deltaX: number, deltaY: number) => {
-    const drag = toolbarDragFallbackRef.current
-    if (!drag || (deltaX === 0 && deltaY === 0)) return
-    drag.pendingDeltaX += deltaX
-    drag.pendingDeltaY += deltaY
-    if (drag.moveScheduled || drag.moveInFlight) return
-    drag.moveScheduled = true
-    window.requestAnimationFrame(flushToolbarDragFallbackMove)
-  }
-
-  const resetToolbarDragFallback = () => {
-    const drag = toolbarDragFallbackRef.current
-    if (drag?.captureElement?.hasPointerCapture?.(drag.pointerId)) {
-      try {
-        drag.captureElement.releasePointerCapture(drag.pointerId)
-      } catch {
-        // Pointer capture may already be released by the browser.
-      }
-    }
-    toolbarDragFallbackRef.current = null
-  }
-
-  const handleToolbarDragPointerDown = (event: PointerEvent<HTMLElement>) => {
-    if (event.button !== 0 || event.isPrimary === false) {
-      return
-    }
-    try {
-      event.currentTarget.setPointerCapture(event.pointerId)
-    } catch {
-      // Native drag remains available even if pointer capture is unavailable.
-    }
-    toolbarDragFallbackRef.current = {
-      pointerId: event.pointerId,
-      captureElement: event.currentTarget,
-      startScreenX: event.screenX,
-      startScreenY: event.screenY,
-      lastScreenX: event.screenX,
-      lastScreenY: event.screenY,
-      nativeDragRequested: false,
-      pendingDeltaX: 0,
-      pendingDeltaY: 0,
-      moveScheduled: false,
-      moveInFlight: false,
-    }
-  }
-
-  const handleToolbarDragPointerMove = (event: PointerEvent<HTMLElement>) => {
-    const drag = toolbarDragFallbackRef.current
-    if (!drag || drag.pointerId !== event.pointerId) return
-    if ((event.buttons & 1) === 0) {
-      resetToolbarDragFallback()
-      return
-    }
-
-    const deltaX = event.screenX - drag.lastScreenX
-    const deltaY = event.screenY - drag.lastScreenY
-    if (deltaX === 0 && deltaY === 0) return
-    drag.lastScreenX = event.screenX
-    drag.lastScreenY = event.screenY
-
-    const distance = Math.abs(event.screenX - drag.startScreenX) + Math.abs(event.screenY - drag.startScreenY)
-    if (distance < 3) return
-
-    let fallbackDeltaX = deltaX
-    let fallbackDeltaY = deltaY
-    if (!drag.nativeDragRequested) {
-      drag.nativeDragRequested = true
-      fallbackDeltaX = event.screenX - drag.startScreenX
-      fallbackDeltaY = event.screenY - drag.startScreenY
-      try {
-        invokeNativeWindowDrag()
-      } catch {
-        // The backend move fallback below keeps the toolbar movable.
-      }
-    }
-
-    scheduleToolbarDragFallbackMove(fallbackDeltaX, fallbackDeltaY)
   }
 
   const runTabCommand = async (command: string, label: string, urls?: string[]) => {
-    setLoadingCommand(command)
+    if (commandsDisabled) return
+    const ticket = beginCommand(command)
+    if (ticket === null) return
     try {
       let result: WindowSyncActionResult
       if (command === 'close-other-tabs') {
@@ -357,11 +209,10 @@ export function WindowSyncFloatingToolbar() {
       } else {
         toast.success(actionResultMessage(label, result))
       }
-      await loadState()
     } catch (error) {
       toast.error(error instanceof Error ? error.message : `${label}失败`)
     } finally {
-      setLoadingCommand('')
+      finishCommand()
     }
   }
 
@@ -399,19 +250,21 @@ export function WindowSyncFloatingToolbar() {
   }
 
   const saveSettings = async () => {
-    setLoadingCommand('save-settings')
+    if (commandsDisabled) return
+    const ticket = beginCommand('save-settings')
+    if (ticket === null) return
     try {
       const next = await saveWindowSyncSettings({
         ...settingsDraft,
         masterColor: normalizeColor(settingsDraft.masterColor),
       })
-      setState(next?.active ? next : null)
+      acceptState(next, ticket)
       setSettingsDraft(stateToSettings(next))
       toast.success('同步设置已保存')
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '保存同步设置失败')
     } finally {
-      setLoadingCommand('')
+      finishCommand()
     }
   }
 
@@ -499,207 +352,96 @@ export function WindowSyncFloatingToolbar() {
 
   useEffect(() => {
     document.body.classList.add('window-sync-toolbar-body')
-    void loadState()
-    const offStateChanged = onWindowSyncStateChanged(next => {
-      setState(next?.active ? next : null)
-    })
-    const timer = window.setInterval(() => void loadState(), 2500)
-    return () => {
-      document.body.classList.remove('window-sync-toolbar-body')
-      offStateChanged()
-      window.clearInterval(timer)
-    }
+    return () => document.body.classList.remove('window-sync-toolbar-body')
   }, [])
 
   useEffect(() => {
+    let current = true
     const width = panelOpen || expanded ? expandedToolbarWidth : collapsedToolbarWidth
-    const height = panelOpen ? panelToolbarHeight : collapsedToolbarHeight
-    void resizeWindowSyncToolbar(width, height).catch(() => {
-      // The toolbar remains usable even if the host window is already shutting down.
+    const height = panelOpen ? panelToolbarHeight : expanded ? expandedToolbarHeight : collapsedToolbarHeight
+    // Keep Wails resize requests ordered during rapid expand/collapse clicks.
+    resizeQueue.current = resizeQueue.current.catch(() => {}).then(() => {
+      if (current) return resizeWindowSyncToolbar(width, height)
+    }).catch(error => {
+      if (current) console.error('调整同步工具窗大小失败:', error)
     })
+    return () => { current = false }
   }, [expanded, panelOpen])
 
   useEffect(() => {
-    const windows = orderedWindows(state)
-    const activeProfileIds = new Set(windows.map(window => window.profileId))
-    for (const profileId of Object.keys(differentInputRefs.current)) {
-      if (!activeProfileIds.has(profileId)) {
-        delete differentInputRefs.current[profileId]
-      }
-    }
-    setDifferentTexts(prev => {
-      const next: Record<string, string> = {}
-      for (const window of windows) {
-        next[window.profileId] = prev[window.profileId] || ''
-      }
-      return next
-    })
-  }, [state?.sessionId, state?.windows])
+    // Clear drafts only when the backend confirms a different/ended session.
+    setDifferentTexts({})
+    setSameText('')
+    setOpenUrlsText('')
+    setBatchResult(null)
+    setTabResult(null)
+  }, [state?.sessionId])
 
   useEffect(() => {
-    if (settingsPanelOpen) {
-      setSettingsDraft(stateToSettings(state))
-    }
-  }, [settingsPanelOpen, state?.masterColor, state?.syncKeyboard, state?.syncMouse])
+    if (!settingsPanelOpen) setSettingsDraft(stateToSettings(state))
+  }, [settingsPanelOpen, state?.sessionId, state?.masterColor, state?.syncKeyboard, state?.syncMouse])
 
   const paused = !!state?.paused
   const count = profileCount(state)
   const windows = orderedWindows(state)
   const batchLoading = loadingCommand === 'batch-input:same' || loadingCommand === 'batch-input:different'
   const masterColor = toolbarMasterColor(state?.masterColor)
+  const master = windows.find(item => item.profileId === state?.masterProfileId)
+  const failedCount = windows.filter(item => item.syncError || !item.running || !item.debugReady).length
+  const status = connection === 'disconnected' ? '连接中断，正在重试'
+    : connection === 'connecting' ? '正在连接同步会话'
+    : !state?.active ? '同步已停止'
+    : paused ? '窗口同步已暂停'
+    : failedCount ? `${failedCount} 个窗口同步异常`
+    : !state.syncKeyboard && !state.syncMouse ? '键鼠同步已关闭' : '窗口同步中'
+  const toolsVisible = expanded || panelOpen
 
   return (
     <ThemeProvider>
       <main
         className={`window-sync-floating-toolbar ${panelOpen ? 'is-panel-open' : ''}`}
-        onPointerMove={handleToolbarDragPointerMove}
-        onPointerUp={resetToolbarDragFallback}
-        onPointerCancel={resetToolbarDragFallback}
-        onMouseEnter={() => setExpanded(true)}
-        onMouseLeave={() => {
-          setExpanded(false)
-          closePanelsForCollapse()
-        }}
       >
         <div className="window-sync-toolbar-row">
-          <div className="window-sync-toolbar-drag" title="拖动工具栏" onPointerDown={handleToolbarDragPointerDown} onDragStart={event => event.preventDefault()}>
+          <div className="window-sync-toolbar-drag" title="拖动工具栏">
             <GripHorizontal className="h-4 w-4" />
           </div>
-          <div className="window-sync-toolbar-grip-area flex min-w-0 flex-1 items-center gap-3" onPointerDown={handleToolbarDragPointerDown} onDragStart={event => event.preventDefault()}>
-            <div
-              className="h-2.5 w-2.5 rounded-full"
-              style={{ backgroundColor: paused ? 'var(--color-warning)' : masterColor }}
-            />
-            <div className="min-w-0">
-              <div className="truncate text-sm font-semibold text-[var(--color-text-primary)]">
-                {paused ? '窗口同步已暂停' : state?.active ? '窗口同步中' : '等待同步状态'}
-              </div>
-              <div className="truncate text-[11px] text-[var(--color-text-muted)]">
-                {count > 0 ? `${count} 个窗口 · 主控固定` : '连接主程序中'}
+          <div className="window-sync-toolbar-grip-area flex min-w-0 flex-1 items-center gap-2">
+            <div className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: paused || failedCount || connection !== 'connected' ? 'var(--color-warning)' : masterColor }} />
+            <div className="min-w-0" role="status" aria-live="polite">
+              <div className="truncate text-sm font-semibold text-[var(--color-text-primary)]">{status}</div>
+              <div className="truncate text-[11px] text-[var(--color-text-muted)]" title={master?.profileName || master?.profileId}>
+                {master ? `主控：${master.profileName || master.profileId} · ${count} 个窗口` : '等待主程序状态'}
               </div>
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <Button
-              size="sm"
-              variant="secondary"
-              title="展示窗口"
-              onClick={() => void runCommand('show-all')}
-              loading={loadingCommand === 'show-all'}
-              className="h-9 w-9 px-0"
-            >
-              <Eye className="h-4 w-4" />
-            </Button>
-            <Button
-              size="sm"
-              variant="danger"
-              title="停止同步"
-              onClick={() => void runCommand('stop')}
-              loading={loadingCommand === 'stop'}
-              className="h-9 w-9 px-0"
-            >
-              <Power className="h-4 w-4" />
-            </Button>
-          </div>
-          <div className={`window-sync-toolbar-expanded ${expanded || panelOpen ? 'is-expanded' : ''}`}>
-            <Button
-              size="sm"
-              variant="secondary"
-              title={paused ? '恢复同步' : '暂停同步'}
-              onClick={() => void runCommand(paused ? 'resume' : 'pause')}
-              loading={loadingCommand === 'pause' || loadingCommand === 'resume'}
-              className="h-9 px-3"
-            >
-              {paused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
-              {paused ? '恢复' : '暂停'}
-            </Button>
-            <Button
-              size="sm"
-              variant={batchOpen ? 'secondary' : 'ghost'}
-              title="批量输入"
-              onClick={() => openSinglePanel('batch')}
-              className="window-sync-toolbar-command"
-            >
-              <Keyboard className="h-4 w-4" />
-              输入
-            </Button>
-            <Button
-              size="sm"
-              variant={tabPanelOpen ? 'secondary' : 'ghost'}
-              title="标签控制"
-              onClick={() => openSinglePanel('tab')}
-              className="window-sync-toolbar-command"
-            >
-              <Link className="h-4 w-4" />
-              标签
-            </Button>
-            <Button
-              size="sm"
-              variant={listPanelOpen ? 'secondary' : 'ghost'}
-              title="同步窗口列表"
-              onClick={() => openSinglePanel('list')}
-              className="window-sync-toolbar-command"
-            >
-              <List className="h-4 w-4" />
-              列表
-            </Button>
-            <Button
-              size="sm"
-              variant={settingsPanelOpen ? 'secondary' : 'ghost'}
-              title="同步设置"
-              onClick={() => openSinglePanel('settings')}
-              className="window-sync-toolbar-command"
-            >
-              <Settings className="h-4 w-4" />
-              设置
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              title="宫格布局"
-              onClick={() => void applyLayout('grid')}
-              loading={loadingCommand === 'layout:grid:keep'}
-              className="window-sync-toolbar-command"
-            >
-              <SquareStack className="h-4 w-4" />
-              宫格
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              title="堆叠布局"
-              onClick={() => void applyLayout('stack')}
-              loading={loadingCommand === 'layout:stack:keep'}
-              className="window-sync-toolbar-command"
-            >
-              <SquareStack className="h-4 w-4" />
-              堆叠
-            </Button>
-            <Button
-              size="sm"
-              variant={state?.layout?.scope === 'toolbar-screen' ? 'secondary' : 'ghost'}
-              title="按工具栏所在屏幕重新宫格排列"
-              onClick={() => void applyLayout('grid', 'toolbar-screen')}
-              loading={loadingCommand === 'layout:grid:toolbar-screen'}
-              className="window-sync-toolbar-command"
-            >
-              当前屏
-            </Button>
-            <Button
-              size="sm"
-              variant={state?.layout?.scope === 'all-screens' ? 'secondary' : 'ghost'}
-              title="按所有屏幕区域重新宫格排列"
-              onClick={() => void applyLayout('grid', 'all-screens')}
-              loading={loadingCommand === 'layout:grid:all-screens'}
-              className="window-sync-toolbar-command"
-            >
-              全部屏
-            </Button>
-            <Button size="sm" variant="ghost" title="刷新状态" onClick={() => void loadState()} className="h-9 w-9 px-0">
-              <RefreshCw className="h-4 w-4" />
-            </Button>
-          </div>
+          <Button size="sm" variant="secondary" title={paused ? '恢复同步' : '暂停同步'} aria-label={paused ? '恢复同步' : '暂停同步'}
+            onClick={() => void runCommand(paused ? 'resume' : 'pause')} disabled={commandsDisabled}
+            loading={loadingCommand === 'pause' || loadingCommand === 'resume'}>
+            {paused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}{paused ? '继续' : '暂停'}
+          </Button>
+          <Button size="sm" variant="danger" title="停止同步（保留浏览器窗口）" aria-label="停止同步"
+            onClick={() => void runCommand('stop')} disabled={!!loadingCommand || !state?.active} loading={loadingCommand === 'stop'}>
+            <Power className="h-4 w-4" />停止
+          </Button>
+          <Button size="sm" variant="ghost" title={toolsVisible ? '收起工具' : '展开工具'} aria-label={toolsVisible ? '收起工具' : '展开工具'}
+            aria-expanded={toolsVisible} aria-controls="window-sync-tools" className="h-9 w-9 px-0"
+            onClick={() => { if (toolsVisible) { closePanelsForCollapse(); setExpanded(false) } else setExpanded(true) }}>
+            {toolsVisible ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+          </Button>
         </div>
+        {toolsVisible && <div id="window-sync-tools" className="window-sync-toolbar-expanded">
+          <Button size="sm" variant={batchOpen ? 'secondary' : 'ghost'} title="批量输入" onClick={() => openSinglePanel('batch')} className="window-sync-toolbar-command"><Keyboard className="h-4 w-4" />输入</Button>
+          <Button size="sm" variant={tabPanelOpen ? 'secondary' : 'ghost'} title="标签控制" onClick={() => openSinglePanel('tab')} className="window-sync-toolbar-command"><Link className="h-4 w-4" />标签</Button>
+          <Button size="sm" variant={listPanelOpen ? 'secondary' : 'ghost'} title="同步窗口列表" onClick={() => openSinglePanel('list')} className="window-sync-toolbar-command"><List className="h-4 w-4" />列表</Button>
+          <Button size="sm" variant={settingsPanelOpen ? 'secondary' : 'ghost'} title="同步设置" onClick={() => openSinglePanel('settings')} className="window-sync-toolbar-command"><Settings className="h-4 w-4" />设置</Button>
+          <Button size="sm" variant="ghost" title="展示所有窗口" onClick={() => void runCommand('show-all')} disabled={commandsDisabled} loading={loadingCommand === 'show-all'} className="window-sync-toolbar-command"><Eye className="h-4 w-4" />展示</Button>
+          <Button size="sm" variant="ghost" title="宫格布局" disabled={commandsDisabled} onClick={() => void applyLayout('grid')} loading={loadingCommand === 'layout:grid:keep'} className="window-sync-toolbar-command"><SquareStack className="h-4 w-4" />宫格</Button>
+          <Button size="sm" variant="ghost" title="堆叠布局" disabled={commandsDisabled} onClick={() => void applyLayout('stack')} loading={loadingCommand === 'layout:stack:keep'} className="window-sync-toolbar-command">堆叠</Button>
+          <Button size="sm" variant="ghost" title="按工具栏所在屏幕排列" disabled={commandsDisabled} onClick={() => void applyLayout('grid', 'toolbar-screen')} loading={loadingCommand === 'layout:grid:toolbar-screen'} className="window-sync-toolbar-command">当前屏</Button>
+          <Button size="sm" variant="ghost" title="按所有屏幕排列" disabled={commandsDisabled} onClick={() => void applyLayout('grid', 'all-screens')} loading={loadingCommand === 'layout:grid:all-screens'} className="window-sync-toolbar-command">全部屏</Button>
+          <Button size="sm" variant="ghost" title="刷新状态" aria-label="刷新状态" disabled={!!loadingCommand} onClick={() => void loadState()} className="h-9 w-9 px-0"><RefreshCw className="h-4 w-4" /></Button>
+          <span className="ml-auto text-[11px] text-[var(--color-text-muted)]">键盘{state?.syncKeyboard ? '开' : '关'} · 鼠标{state?.syncMouse ? '开' : '关'}</span>
+        </div>}
         {batchOpen && (
           <section className="window-sync-batch-panel">
             <div className="flex items-center justify-between gap-3">
@@ -763,7 +505,7 @@ export function WindowSyncFloatingToolbar() {
             )}
             <div className="flex items-center justify-end gap-2">
               <Button size="sm" variant="secondary" onClick={() => setBatchResult(null)}>清除结果</Button>
-              <Button size="sm" onClick={() => void runBatchInput()} loading={batchLoading}>输入</Button>
+              <Button size="sm" onClick={() => void runBatchInput()} disabled={commandsDisabled} loading={batchLoading}>输入</Button>
             </div>
           </section>
         )}
@@ -783,7 +525,7 @@ export function WindowSyncFloatingToolbar() {
                 size="sm"
                 variant="secondary"
                 onClick={() => void runTabCommand('close-other-tabs', '关闭其他标签页')}
-                loading={loadingCommand === 'close-other-tabs'}
+                disabled={commandsDisabled} loading={loadingCommand === 'close-other-tabs'}
               >
                 关闭其他标签页
               </Button>
@@ -791,7 +533,7 @@ export function WindowSyncFloatingToolbar() {
                 size="sm"
                 variant="secondary"
                 onClick={() => void runTabCommand('close-current-tab', '关闭当前标签页')}
-                loading={loadingCommand === 'close-current-tab'}
+                disabled={commandsDisabled} loading={loadingCommand === 'close-current-tab'}
               >
                 关闭当前标签页
               </Button>
@@ -799,7 +541,7 @@ export function WindowSyncFloatingToolbar() {
                 size="sm"
                 variant="secondary"
                 onClick={() => void runTabCommand('close-blank-tabs', '关闭空白标签页')}
-                loading={loadingCommand === 'close-blank-tabs'}
+                disabled={commandsDisabled} loading={loadingCommand === 'close-blank-tabs'}
               >
                 关闭空白标签页
               </Button>
@@ -821,7 +563,7 @@ export function WindowSyncFloatingToolbar() {
             )}
             <div className="flex items-center justify-end gap-2">
               <Button size="sm" variant="secondary" onClick={() => setTabResult(null)}>清除结果</Button>
-              <Button size="sm" onClick={() => void runOpenUrls()} loading={loadingCommand === 'open-urls'}>打开网站</Button>
+              <Button size="sm" onClick={() => void runOpenUrls()} disabled={commandsDisabled} loading={loadingCommand === 'open-urls'}>打开网站</Button>
             </div>
           </section>
         )}
@@ -851,15 +593,15 @@ export function WindowSyncFloatingToolbar() {
                       <span className="truncate text-sm font-medium text-[var(--color-text-primary)]">{window.profileName || window.profileId}</span>
                     </div>
                     <div className="mt-1 truncate text-xs text-[var(--color-text-muted)]">
-                      PID {window.pid || '-'} · 调试端口 {window.debugPort || '-'}
+                      {window.syncError || (window.lastSyncedAt ? `最近成功：${new Date(window.lastSyncedAt).toLocaleTimeString()}` : '等待同步操作')}
                     </div>
                   </div>
                   <div className="shrink-0 text-right">
                     <div className={window.running ? 'text-xs text-[var(--color-success)]' : 'text-xs text-[var(--color-error)]'}>
                       {window.running ? '运行中' : '未运行'}
                     </div>
-                    <div className={window.debugReady ? 'mt-1 text-xs text-[var(--color-success)]' : 'mt-1 text-xs text-[var(--color-text-muted)]'}>
-                      {window.debugReady ? '调试就绪' : '调试未就绪'}
+                    <div className={window.syncError ? 'mt-1 text-xs text-[var(--color-error)]' : 'mt-1 text-xs text-[var(--color-text-muted)]'}>
+                      {window.syncError ? '同步异常' : window.master ? '主控窗口' : window.lastSyncedAt ? '最近同步成功' : '等待首次同步'}
                     </div>
                   </div>
                 </div>
@@ -867,7 +609,7 @@ export function WindowSyncFloatingToolbar() {
             </div>
             <div className="flex items-center justify-end gap-2">
               <Button size="sm" variant="secondary" onClick={() => void loadState()}>刷新</Button>
-              <Button size="sm" variant="secondary" onClick={() => void runCommand('show-all')} loading={loadingCommand === 'show-all'}>展示窗口</Button>
+              <Button size="sm" variant="secondary" onClick={() => void runCommand('show-all')} disabled={commandsDisabled} loading={loadingCommand === 'show-all'}>展示窗口</Button>
             </div>
           </section>
         )}
@@ -930,7 +672,7 @@ export function WindowSyncFloatingToolbar() {
             </div>
             <div className="flex items-center justify-end gap-2">
               <Button size="sm" variant="secondary" onClick={() => setSettingsDraft(stateToSettings(state))}>重置</Button>
-              <Button size="sm" onClick={() => void saveSettings()} loading={loadingCommand === 'save-settings'}>保存</Button>
+              <Button size="sm" onClick={() => void saveSettings()} disabled={commandsDisabled} loading={loadingCommand === 'save-settings'}>保存</Button>
             </div>
           </section>
         )}

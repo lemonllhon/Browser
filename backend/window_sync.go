@@ -1,13 +1,13 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/logger"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"trace-browser/backend/internal/logger"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
@@ -199,7 +199,7 @@ func (a *App) stopWindowSyncListenerLocked() {
 }
 
 func (a *App) runWindowSyncListener(seq int, cancel <-chan struct{}) {
-	lastActiveTab := ""
+	lastActiveTabs := make(map[string]string)
 	lastMasterMarkerKey := ""
 	for {
 		select {
@@ -218,7 +218,7 @@ func (a *App) runWindowSyncListener(seq int, cancel <-chan struct{}) {
 			return
 		}
 
-		if err := a.listenWindowSyncMaster(seq, cancel, state, master.DebugPort, &lastActiveTab, &lastMasterMarkerKey); err != nil {
+		if err := a.listenWindowSyncMaster(seq, cancel, state, master.DebugPort, lastActiveTabs, &lastMasterMarkerKey); err != nil {
 			select {
 			case <-cancel:
 				return
@@ -228,7 +228,7 @@ func (a *App) runWindowSyncListener(seq int, cancel <-chan struct{}) {
 	}
 }
 
-func (a *App) listenWindowSyncMaster(seq int, cancel <-chan struct{}, state *WindowSyncState, debugPort int, lastActiveTab *string, lastMasterMarkerKey *string) error {
+func (a *App) listenWindowSyncMaster(seq int, cancel <-chan struct{}, state *WindowSyncState, debugPort int, lastActiveTabs map[string]string, lastMasterMarkerKey *string) error {
 	targets, err := pageWebSocketTargets(debugPort)
 	if err != nil {
 		return err
@@ -280,7 +280,7 @@ func (a *App) listenWindowSyncMaster(seq int, cancel <-chan struct{}, state *Win
 			return err
 		case <-ticker.C:
 			refreshAfter++
-			a.syncWindowSyncTabs(seq, debugPort, lastActiveTab)
+			a.syncWindowSyncTabs(seq, debugPort, lastActiveTabs)
 			if refreshAfter >= 10 {
 				return nil
 			}
@@ -423,7 +423,9 @@ func (a *App) dispatchWindowSyncEventToState(state *WindowSyncState, event windo
 			a.handleWindowSyncControlledUnavailable(item, "controlled-unavailable")
 			continue
 		}
-		if a.windowSyncDispatchInCooldown(item.DebugPort) {
+		// Releases must still be attempted after a failure to avoid stuck keys
+		// or a pressed mouse button in the controlled window.
+		if a.windowSyncDispatchInCooldown(item.DebugPort) && event.Type != "mouseUp" && event.Type != "keyUp" {
 			continue
 		}
 		item := item
@@ -431,6 +433,7 @@ func (a *App) dispatchWindowSyncEventToState(state *WindowSyncState, event windo
 		go func() {
 			defer wg.Done()
 			if err := dispatchWindowSyncEvent(item.DebugPort, event); err != nil {
+				a.recordWindowSyncDispatchResult(state.SessionId, item.ProfileId, err)
 				if a.markWindowSyncDispatchFailure(item.DebugPort) {
 					logger.New("WindowSync").Warn("同步事件派发失败",
 						logger.F("profile_id", item.ProfileId),
@@ -442,6 +445,7 @@ func (a *App) dispatchWindowSyncEventToState(state *WindowSyncState, event windo
 				return
 			}
 			a.clearWindowSyncDispatchFailure(item.DebugPort)
+			a.recordWindowSyncDispatchResult(state.SessionId, item.ProfileId, nil)
 			dispatched.Add(1)
 		}()
 	}
@@ -451,7 +455,7 @@ func (a *App) dispatchWindowSyncEventToState(state *WindowSyncState, event windo
 	}
 }
 
-func (a *App) syncWindowSyncTabs(seq int, masterDebugPort int, lastActiveTab *string) {
+func (a *App) syncWindowSyncTabs(seq int, masterDebugPort int, lastActiveTabs map[string]string) {
 	state := a.windowSyncGetState(false)
 	if state == nil || !state.Active || state.Paused || !state.SyncMouse {
 		return
@@ -476,18 +480,29 @@ func (a *App) syncWindowSyncTabs(seq int, masterDebugPort int, lastActiveTab *st
 	}
 	topologyKey := windowSyncTabSetTopologyKey(masterTargets)
 	activeKey := windowSyncTabSetStateKey(topologyKey, activeIndex)
-	previousTopologyKey := ""
-	if lastActiveTab != nil {
-		previousTopologyKey = windowSyncTabSetStateTopologyKey(*lastActiveTab)
+	needsSync := false
+	for _, item := range state.Windows {
+		if item.ProfileId != state.MasterProfileId && lastActiveTabs[item.ProfileId] != activeKey {
+			needsSync = true
+			break
+		}
 	}
-	if lastActiveTab != nil && *lastActiveTab == activeKey {
+	if !needsSync {
 		return
 	}
-	activateOnly := previousTopologyKey == topologyKey
-	if lastActiveTab != nil {
-		*lastActiveTab = activeKey
+	// Read-only master polling must not stall input. Serialize only mutations,
+	// and recheck the session after the network calls above.
+	a.windowSyncDispatchMu.Lock()
+	defer a.windowSyncDispatchMu.Unlock()
+	state = a.windowSyncGetState(false)
+	a.windowSyncMu.Lock()
+	currentSeq = a.windowSyncSeq
+	a.windowSyncMu.Unlock()
+	if currentSeq != seq || state == nil || !state.Active || state.Paused || !state.SyncMouse {
+		return
 	}
-
+	// Tab activation/navigation must not overtake pending mouse or key input.
+	a.flushWindowSyncPendingEvents()
 	for _, item := range state.Windows {
 		if item.ProfileId == state.MasterProfileId {
 			continue
@@ -496,6 +511,11 @@ func (a *App) syncWindowSyncTabs(seq int, masterDebugPort int, lastActiveTab *st
 			a.handleWindowSyncControlledUnavailable(item, "controlled-unavailable")
 			continue
 		}
+		previous := lastActiveTabs[item.ProfileId]
+		if previous == activeKey {
+			continue
+		}
+		activateOnly := windowSyncTabSetStateTopologyKey(previous) == topologyKey
 		var err error
 		if activateOnly {
 			err = syncWindowSyncActiveTabToControlled(item.DebugPort, activeIndex)
@@ -511,7 +531,11 @@ func (a *App) syncWindowSyncTabs(seq int, masterDebugPort int, lastActiveTab *st
 				logger.F("error", err.Error()),
 			)
 			a.handleWindowSyncControlledUnavailable(item, "tabs-unavailable")
+		} else {
+			// Commit per follower only after success, so failed followers retry.
+			lastActiveTabs[item.ProfileId] = activeKey
 		}
+		a.recordWindowSyncDispatchResult(state.SessionId, item.ProfileId, err)
 	}
 }
 
@@ -534,6 +558,7 @@ type windowSyncEvent struct {
 	Y           float64 `json:"y"`
 	Button      string  `json:"button"`
 	Buttons     int     `json:"buttons"`
+	ClickCount  int     `json:"clickCount"`
 	DeltaX      float64 `json:"deltaX"`
 	DeltaY      float64 `json:"deltaY"`
 	Key         string  `json:"key"`

@@ -217,15 +217,21 @@ func dispatchWindowSyncEvent(debugPort int, event windowSyncEvent) error {
 	if err != nil {
 		return err
 	}
-	if err := dispatchWindowSyncEventWithTargets(debugPort, targets, event); err != nil {
+	// Refresh stale topology before dispatch. Never replay an input after an
+	// ambiguous CDP failure: the first click/key may already have taken effect.
+	if event.Type != "tabActivated" && findWindowSyncTargetForEvent(targets, event).WebSocketURL == "" {
 		invalidatePageWebSocketTargets(debugPort)
 		freshTargets, refreshErr := pageWebSocketTargets(debugPort)
 		if refreshErr != nil {
-			return err
+			return refreshErr
 		}
-		return dispatchWindowSyncEventWithTargets(debugPort, freshTargets, event)
+		targets = freshTargets
 	}
-	return nil
+	err = dispatchWindowSyncEventWithTargets(debugPort, targets, event)
+	if err != nil {
+		invalidatePageWebSocketTargets(debugPort)
+	}
+	return err
 }
 
 func dispatchWindowSyncEventWithTargets(debugPort int, targets []windowSyncTarget, event windowSyncEvent) error {
@@ -240,22 +246,7 @@ func dispatchWindowSyncEventWithTargets(debugPort int, targets []windowSyncTarge
 	if strings.TrimSpace(target.WebSocketURL) != "" {
 		return dispatchWindowSyncEventToTarget(target.WebSocketURL, event)
 	}
-	var lastErr error
-	dispatched := 0
-	for _, target := range targets {
-		if err := dispatchWindowSyncEventToTarget(target.WebSocketURL, event); err != nil {
-			lastErr = err
-			continue
-		}
-		dispatched++
-	}
-	if dispatched == 0 && lastErr != nil {
-		return lastErr
-	}
-	if dispatched == 0 {
-		return fmt.Errorf("未找到可派发的页面")
-	}
-	return nil
+	return fmt.Errorf("未找到对应标签页，已跳过该次输入")
 }
 
 func dispatchWindowSyncEventToTarget(wsURL string, event windowSyncEvent) error {
@@ -280,14 +271,14 @@ func dispatchWindowSyncEventToTarget(wsURL string, event windowSyncEvent) error 
 			params["buttons"] = event.Buttons
 		}
 		if event.Type == "mouseDown" || event.Type == "mouseUp" {
-			params["clickCount"] = 1
+			params["clickCount"] = maxInt(1, event.ClickCount)
 		}
-		if _, err := cdpCallWebSocket(wsURL, "Input.dispatchMouseEvent", params); err != nil {
+		if _, err := cdpCallWebSocketOnce(wsURL, "Input.dispatchMouseEvent", params); err != nil {
 			return err
 		}
 		return nil
 	case "wheel":
-		_, err := cdpCallWebSocket(wsURL, "Input.dispatchMouseEvent", map[string]any{
+		_, err := cdpCallWebSocketOnce(wsURL, "Input.dispatchMouseEvent", map[string]any{
 			"type":      "mouseWheel",
 			"x":         event.X,
 			"y":         event.Y,
@@ -313,24 +304,10 @@ func dispatchWindowSyncEventToTarget(wsURL string, event windowSyncEvent) error 
 			params["text"] = event.Text
 			params["unmodifiedText"] = event.Text
 		}
-		_, err := cdpCallWebSocket(wsURL, "Input.dispatchKeyEvent", params)
+		_, err := cdpCallWebSocketOnce(wsURL, "Input.dispatchKeyEvent", params)
 		return err
 	case "input":
-		expression := fmt.Sprintf(`(() => {
-  const el = document.activeElement;
-  if (!el || !("value" in el)) return false;
-  const value = %q;
-  el.focus();
-  el.value = value;
-  el.dispatchEvent(new Event("input", { bubbles: true }));
-  el.dispatchEvent(new Event("change", { bubbles: true }));
-  try {
-    if (typeof el.setSelectionRange === "function") el.setSelectionRange(value.length, value.length);
-  } catch (_) {}
-  return true;
-})()`, event.Value)
-		_, err := cdpCallWebSocket(wsURL, "Runtime.evaluate", map[string]any{"expression": expression, "awaitPromise": false})
-		return err
+		return inputWindowSyncTextToTarget(wsURL, event.Value)
 	default:
 		return nil
 	}
@@ -345,7 +322,11 @@ func batchInputWindowSyncText(debugPort int, text string) error {
 	if strings.TrimSpace(target.WebSocketURL) == "" {
 		return fmt.Errorf("未找到当前激活标签页")
 	}
-	result, err := cdpCallWebSocket(target.WebSocketURL, "Runtime.evaluate", map[string]any{
+	return inputWindowSyncTextToTarget(target.WebSocketURL, text)
+}
+
+func inputWindowSyncTextToTarget(wsURL string, text string) error {
+	result, err := cdpCallWebSocketOnce(wsURL, "Runtime.evaluate", map[string]any{
 		"expression":    batchInputWindowSyncExpression(text),
 		"awaitPromise":  false,
 		"returnByValue": true,
@@ -386,6 +367,9 @@ func batchInputWindowSyncExpression(text string) string {
   if (!canSetValue && !editable) {
     return { ok: false, error: "当前焦点不是输入框" };
   }
+  if (el.disabled || el.readOnly) {
+    return { ok: false, error: "当前输入框不可编辑" };
+  }
   try { el.focus(); } catch (_) {}
   if (editable) {
     el.textContent = value;
@@ -400,7 +384,13 @@ func batchInputWindowSyncExpression(text string) string {
       }
     } catch (_) {}
   } else {
-    el.value = value;
+    // Bypass framework-owned value trackers so React/Vue receive the change.
+    const view = el.ownerDocument.defaultView;
+    const prototype = tag === "textarea" ? view.HTMLTextAreaElement.prototype
+      : tag === "select" ? view.HTMLSelectElement.prototype : view.HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
+    if (setter) setter.call(el, value);
+    else el.value = value;
     try {
       if (typeof el.setSelectionRange === "function") {
         el.setSelectionRange(value.length, value.length);
@@ -1110,6 +1100,7 @@ func windowSyncInjectionScript(target windowSyncTarget) string {
     y: event.clientY,
     button: event.button === 2 ? "right" : event.button === 1 ? "middle" : "left",
     buttons: event.buttons || 0,
+    clickCount: Math.max(1, event.detail || 1),
     modifiers: modifiers(event)
   });
   window.addEventListener("mousedown", (event) => send({
@@ -1137,6 +1128,9 @@ func windowSyncInjectionScript(target windowSyncTarget) string {
     modifiers: modifiers(event)
   }), { capture: true, passive: true });
   window.addEventListener("input", (event) => {
+    // Batch edits on the master emit synthetic input events. Do not echo its
+    // text over the different values being sent to the controlled windows.
+    if (!event.isTrusted) return;
     const target = event.target;
     if (!target || !("value" in target)) return;
     send({

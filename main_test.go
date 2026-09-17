@@ -7,6 +7,25 @@ import (
 	"testing"
 )
 
+func TestWindowSyncToolbarBounds(t *testing.T) {
+	for _, tc := range []struct {
+		name                          string
+		x, y, w, h, left, top, aw, ah int
+		want                          [4]int
+	}{
+		{"stable anchor", 100, 100, 900, 480, 0, 0, 1920, 1080, [4]int{100, 100, 900, 480}},
+		{"negative monitor", -500, 700, 900, 480, -1920, 0, 1920, 1080, [4]int{-900, 600, 900, 480}},
+		{"small work area", 100, 100, 900, 480, 0, 0, 800, 400, [4]int{0, 0, 800, 400}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			x, y, w, h := windowSyncToolbarBounds(tc.x, tc.y, tc.w, tc.h, tc.left, tc.top, tc.aw, tc.ah)
+			if got := [4]int{x, y, w, h}; got != tc.want {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestSinglePageAssetHandlerFallsBackForClientRoutes(t *testing.T) {
 	handler := newSinglePageAssetHandler(assets)
 

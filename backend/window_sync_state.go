@@ -10,6 +10,40 @@ func (a *App) WindowSyncGetState() *WindowSyncState {
 	return a.windowSyncGetState(true)
 }
 
+// Old in-flight CDP calls must never publish results into a newer session.
+func (a *App) recordWindowSyncDispatchResult(sessionID, profileID string, dispatchErr error) {
+	message := ""
+	if dispatchErr != nil {
+		message = dispatchErr.Error()
+	}
+	a.windowSyncMu.Lock()
+	if a.windowSyncState == nil || !a.windowSyncState.Active || a.windowSyncState.SessionId != sessionID {
+		a.windowSyncMu.Unlock()
+		return
+	}
+	var changed *WindowSyncState
+	for index := range a.windowSyncState.Windows {
+		item := &a.windowSyncState.Windows[index]
+		if item.ProfileId != profileID {
+			continue
+		}
+		publish := item.SyncError != message || (dispatchErr == nil && item.LastSyncedAt == "")
+		item.SyncError = message
+		if dispatchErr == nil {
+			item.LastSyncedAt = time.Now().Format(time.RFC3339Nano)
+		}
+		if publish {
+			a.windowSyncState.UpdatedAt = time.Now().Format(time.RFC3339Nano)
+			changed = cloneWindowSyncState(a.windowSyncState)
+		}
+		break
+	}
+	a.windowSyncMu.Unlock()
+	if changed != nil {
+		a.emitWindowSyncStateChanged(changed)
+	}
+}
+
 func (a *App) windowSyncGetState(refreshRuntime bool) *WindowSyncState {
 	if a == nil {
 		return nil
@@ -103,6 +137,9 @@ func (a *App) updateWindowSyncPaused(paused bool) (*WindowSyncState, error) {
 		return nil, fmt.Errorf("窗口同步未启动")
 	}
 	a.windowSyncState.Paused = paused
+	if paused {
+		a.resetWindowSyncThrottle()
+	}
 	a.windowSyncState.UpdatedAt = time.Now().Format(time.RFC3339)
 	state := cloneWindowSyncState(a.windowSyncState)
 	a.windowSyncMu.Unlock()

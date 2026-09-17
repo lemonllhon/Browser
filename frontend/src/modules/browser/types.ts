@@ -465,6 +465,8 @@ export interface BrowserGroupWithCount extends BrowserGroup {
 }
 
 export interface WindowSyncCandidate {
+  syncError?: string
+  lastSyncedAt?: string
   profileId: string
   profileName: string
   debugPort: number

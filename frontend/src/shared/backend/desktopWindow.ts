@@ -7,10 +7,45 @@ type DesktopWindow = {
   Close(): Promise<void>
 }
 
-// Wails injects this API before the app boots. It targets the current webview,
-// so controls in the independent designer window never affect the main window.
+type DesktopRuntimeWindow = Window & {
+  _wails?: { invoke?: (message: string) => void }
+  chrome?: { webview?: { postMessage?: (message: string) => void } }
+  webkit?: { messageHandlers?: { external?: { postMessage?: (message: string) => void } } }
+  wails?: { Window?: DesktopWindow; invoke?: (message: string) => void }
+}
+
+let runtimeReady: Promise<void> | undefined
+
+// Wails injects only its native bridge. Load its bundled runtime before React
+// mounts so window controls and the Proto IPC event hook see the complete API.
+export function initializeDesktopRuntime(): Promise<void> {
+  const appWindow = window as DesktopRuntimeWindow
+  if (getDesktopWindow() || !(
+    appWindow._wails?.invoke || appWindow.chrome?.webview?.postMessage ||
+    appWindow.webkit?.messageHandlers?.external?.postMessage || appWindow.wails?.invoke
+  )) {
+    return Promise.resolve()
+  }
+
+  if (!runtimeReady) {
+    // The native host serves an ES module; leave its URL out of Vite's bundle.
+    const runtimeURL = '/wails/runtime.js'
+    runtimeReady = import(/* @vite-ignore */ runtimeURL).then(runtime => {
+      if (!runtime.Window) throw new Error('桌面窗口接口未就绪')
+      if (!getDesktopWindow()) {
+        appWindow.wails = { ...appWindow.wails, Window: runtime.Window as DesktopWindow }
+      }
+    }).catch(error => {
+      runtimeReady = undefined
+      throw error
+    })
+  }
+  return runtimeReady
+}
+
+// This API targets the current webview, including the independent designer.
 export function getDesktopWindow(): DesktopWindow | undefined {
-  return (window as Window & { wails?: { Window?: DesktopWindow } }).wails?.Window
+  return (window as DesktopRuntimeWindow).wails?.Window
 }
 
 export function handleTitlebarDoubleClick(event: MouseEvent<HTMLElement>) {

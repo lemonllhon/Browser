@@ -221,7 +221,7 @@ func registerProtoConfigInjection(window application.Window, protoIPC *backend.W
 const (
 	wails3WindowSyncToolbarName           = "window-sync-toolbar"
 	wails3WindowSyncToolbarExpandedWidth  = 900
-	wails3WindowSyncToolbarExpandedHeight = 430
+	wails3WindowSyncToolbarExpandedHeight = 480
 	wails3WindowSyncPromptName            = "window-sync-master-closed-prompt"
 	wails3WindowSyncPromptWidth           = 480
 	wails3WindowSyncPromptHeight          = 330
@@ -476,15 +476,29 @@ func (a *wails3WindowSyncToolbarAdapter) SetSize(width int, height int) error {
 
 	if window != nil {
 		x, y := window.Position()
-		currentWidth, currentHeight := window.Size()
-		nextX := x + (currentWidth-width)/2
-		nextY := y + (currentHeight-height)/2
-		nextX, nextY = backend.WindowSyncToolbarConstrainedPosition(nextX, nextY, width, height)
+		// Keep the top-left anchor stable. Use Wails screen coordinates for
+		// sizing and position so display scaling does not mix coordinate systems.
+		nextX, nextY := x, y
+		if screen, err := window.GetScreen(); err == nil && screen != nil {
+			area := screen.WorkArea
+			nextX, nextY, width, height = windowSyncToolbarBounds(x, y, width, height, area.X, area.Y, area.Width, area.Height)
+		}
 		window.SetSize(width, height)
 		window.SetPosition(nextX, nextY)
 		window.SetAlwaysOnTop(true)
 	}
 	return nil
+}
+
+func windowSyncToolbarBounds(x, y, width, height, left, top, areaWidth, areaHeight int) (int, int, int, int) {
+	if areaWidth <= 0 || areaHeight <= 0 {
+		return x, y, width, height
+	}
+	width = min(width, areaWidth)
+	height = min(height, areaHeight)
+	x = clampInt(x, left, left+areaWidth-width)
+	y = clampInt(y, top, top+areaHeight-height)
+	return x, y, width, height
 }
 
 func (a *wails3WindowSyncToolbarAdapter) MoveBy(deltaX int, deltaY int) error {
@@ -586,7 +600,7 @@ func (a *wails3WindowSyncToolbarAdapter) ensureWindow(cfg backend.WindowSyncTool
 		Title:            "窗口同步",
 		Width:            a.width,
 		Height:           a.height,
-		MinWidth:         cfg.Width,
+		MinWidth:         320,
 		MinHeight:        cfg.Height,
 		MaxWidth:         wails3WindowSyncToolbarExpandedWidth,
 		MaxHeight:        wails3WindowSyncToolbarExpandedHeight,

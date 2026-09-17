@@ -1,8 +1,8 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/transport/protoipc"
 	"context"
+	"trace-browser/backend/internal/transport/protoipc"
 )
 
 func registerProtoWindowSyncHandlers(app *App, dispatcher *protoipc.Dispatcher) {
@@ -330,6 +330,8 @@ func windowSyncCandidateToProto(item WindowSyncCandidate) protoipc.WindowSyncCan
 		CanSync:      item.CanSync,
 		CanAutoStart: item.CanAutoStart,
 		Unavailable:  item.Unavailable,
+		SyncError:    item.SyncError,
+		LastSyncedAt: item.LastSyncedAt,
 	}
 }
 
@@ -346,6 +348,8 @@ func windowSyncCandidateFromProto(item protoipc.WindowSyncCandidate) WindowSyncC
 		CanSync:      item.CanSync,
 		CanAutoStart: item.CanAutoStart,
 		Unavailable:  item.Unavailable,
+		SyncError:    item.SyncError,
+		LastSyncedAt: item.LastSyncedAt,
 	}
 }
 

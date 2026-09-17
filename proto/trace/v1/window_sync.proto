@@ -16,6 +16,8 @@ message WindowSyncCandidate {
   bool can_sync = 9;
   bool can_auto_start = 10;
   string unavailable = 11;
+  string sync_error = 12;
+  string last_synced_at = 13;
 }
 
 message WindowSyncCandidateListResponse {
