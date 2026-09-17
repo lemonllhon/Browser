@@ -114,7 +114,7 @@ func (m *Manager) DownloadAndExtractCore(ctx context.Context, coreName string, t
 	if proxyConfig == "__system__" {
 		// http.ProxyFromEnvironment 只读环境变量，而 Clash 的全局代理写在 Windows 注册表里
 		// 必须直接读取注册表才能拿到正确的代理地址
-		if sysProxy, rErr := readSystemProxy(); rErr == nil && sysProxy != "" {
+		if sysProxy, rErr := ReadSystemProxy(); rErr == nil && sysProxy != "" {
 			if proxyURL, pErr := url.Parse(sysProxy); pErr == nil {
 				transport.Proxy = http.ProxyURL(proxyURL)
 				sendEvent("downloading", 0, "已从系统注册表读取代理: "+sysProxy)

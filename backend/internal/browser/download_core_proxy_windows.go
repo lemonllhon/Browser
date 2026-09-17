@@ -9,9 +9,9 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-// readSystemProxy 从 Windows 注册表读取当前系统代理（WinINet，Clash 会写这里）。
+// ReadSystemProxy 从 Windows 注册表读取当前系统代理（WinINet，Clash 会写这里）。
 // 返回格式如 "http://127.0.0.1:7890" 或 "socks5://127.0.0.1:7891"。
-func readSystemProxy() (string, error) {
+func ReadSystemProxy() (string, error) {
 	k, err := registry.OpenKey(registry.CURRENT_USER,
 		`Software\Microsoft\Windows\CurrentVersion\Internet Settings`,
 		registry.QUERY_VALUE)

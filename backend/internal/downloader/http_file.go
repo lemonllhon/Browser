@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -18,6 +19,11 @@ const (
 	defaultMinPartSize = int64(4 * 1024 * 1024)
 	defaultMaxRetries  = 3
 	defaultBufferSize  = 256 * 1024
+	// 动态 chunk 队列的单块最小字节数，避免块太碎导致请求开销占比过高
+	minDynamicChunkSize = int64(1024 * 1024)
+	// 停滞看门狗：每 5 秒检查一次聚合进度，超过 stallTimeout 无任何字节进展即判定停滞
+	stallCheckInterval = 5 * time.Second
+	stallTimeout       = 60 * time.Second
 )
 
 type Progress struct {
@@ -193,12 +199,22 @@ func downloadParallel(ctx context.Context, client *http.Client, targetURL string
 	defer cancel()
 
 	progressByPart := make([]int64, workers)
-	chunkSize := int64(math.Ceil(float64(total) / float64(workers)))
+	// 动态 chunk 队列：块数约为 worker 数的 4 倍、单块至少 1MB，
+	// worker 取完一块再取下一块，慢连接不会拖住其他 worker 的收尾。
+	chunkSize := (total + int64(workers*4) - 1) / int64(workers*4)
+	if chunkSize < minDynamicChunkSize {
+		chunkSize = minDynamicChunkSize
+	}
+	if chunkSize > total {
+		chunkSize = total
+	}
+	var nextOffset int64
 	var progressMu sync.Mutex
 	var errOnce sync.Once
 	var downloadErr error
 	var wg sync.WaitGroup
 	lastEmit := time.Time{}
+	lastProgressAt := time.Now() // 最近一次任意 worker 的字节进展时间，供停滞看门狗判断
 
 	setErr := func(err error) {
 		if err == nil {
@@ -228,59 +244,96 @@ func downloadParallel(ctx context.Context, client *http.Client, targetURL string
 	setPartProgress := func(part int, written int64) {
 		progressMu.Lock()
 		progressByPart[part] = written
+		lastProgressAt = time.Now()
 		progressMu.Unlock()
 		emitAggregate(false)
 	}
 
-	for part := 0; part < workers; part++ {
-		start := int64(part) * chunkSize
-		end := start + chunkSize - 1
-		if end >= total {
-			end = total - 1
-		}
-		if start > end {
-			continue
-		}
-
-		wg.Add(1)
-		go func(part int, start int64, end int64) {
-			defer wg.Done()
-			partSize := end - start + 1
-			var written int64
-			var lastErr error
-
-			for attempt := 0; attempt <= options.MaxRetries && written < partSize; attempt++ {
-				if err := downloadCtx.Err(); err != nil {
+	// 停滞看门狗：仅并行路径启用，聚合进度超过 stallTimeout 无任何字节进展即取消全部下载
+	workersDone := make(chan struct{})
+	watchdogDone := make(chan struct{})
+	go func() {
+		defer close(watchdogDone)
+		ticker := time.NewTicker(stallCheckInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-workersDone:
+				return
+			case <-downloadCtx.Done():
+				return
+			case <-ticker.C:
+				progressMu.Lock()
+				idle := time.Since(lastProgressAt)
+				progressMu.Unlock()
+				if idle >= stallTimeout {
+					setErr(fmt.Errorf("下载停滞：%d 秒无数据进展", int(stallTimeout.Seconds())))
 					return
 				}
-				if attempt > 0 {
-					if err := sleepWithContext(downloadCtx, retryDelay(attempt)); err != nil {
+			}
+		}
+	}()
+
+	for part := 0; part < workers; part++ {
+		wg.Add(1)
+		go func(part int) {
+			defer wg.Done()
+			var base int64 // 该 worker 已完成 chunk 的字节基数，用于聚合进度
+			for {
+				if downloadCtx.Err() != nil {
+					return
+				}
+				// 原子领取下一个 chunk 区间，队列取完即退出，不一次性物化全部分片
+				start := atomic.AddInt64(&nextOffset, chunkSize) - chunkSize
+				if start >= total {
+					return
+				}
+				end := start + chunkSize - 1
+				if end >= total {
+					end = total - 1
+				}
+
+				chunkLen := end - start + 1
+				var written int64
+				var lastErr error
+				for attempt := 0; attempt <= options.MaxRetries && written < chunkLen; attempt++ {
+					if err := downloadCtx.Err(); err != nil {
 						return
 					}
-				}
-				n, err := downloadPart(downloadCtx, client, targetURL, file, start+written, end, options, func(delta int64) {
-					written += delta
-					setPartProgress(part, written)
-				})
-				if err == nil {
-					if n == 0 && written < partSize {
-						lastErr = fmt.Errorf("part %d made no progress", part)
+					if attempt > 0 {
+						if err := sleepWithContext(downloadCtx, retryDelay(attempt)); err != nil {
+							return
+						}
+					}
+					n, err := downloadPart(downloadCtx, client, targetURL, file, start+written, end, options, func(delta int64) {
+						written += delta
+						setPartProgress(part, base+written)
+					})
+					if err == nil {
+						if n == 0 && written < chunkLen {
+							lastErr = fmt.Errorf("chunk %d-%d made no progress", start, end)
+							continue
+						}
 						continue
 					}
-					continue
+					lastErr = err
 				}
-				lastErr = err
-			}
-			if written != partSize {
-				if lastErr == nil {
-					lastErr = fmt.Errorf("part %d incomplete: got %d bytes, want %d", part, written, partSize)
+				if written != chunkLen {
+					if lastErr == nil {
+						lastErr = fmt.Errorf("chunk %d-%d incomplete: got %d bytes, want %d", start, end, written, chunkLen)
+					}
+					setErr(lastErr)
+					return
 				}
-				setErr(lastErr)
+				base += chunkLen
+				setPartProgress(part, base)
 			}
-		}(part, start, end)
+		}(part)
 	}
 
 	wg.Wait()
+	close(workersDone)
+	<-watchdogDone
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}

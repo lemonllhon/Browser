@@ -4,14 +4,20 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
+	"trace-browser/backend/internal/browser"
 	"trace-browser/backend/internal/downloader"
+	"trace-browser/backend/internal/logger"
 
 	"github.com/wailsapp/wails/v3/pkg/updater"
+	"golang.org/x/net/http/httpproxy"
 )
 
 type concurrentOfficialUpdateProvider struct {
@@ -76,11 +82,53 @@ func (p *concurrentOfficialUpdateProvider) Download(ctx context.Context, rel *up
 	return nil
 }
 
+// officialUpdateProxyFunc 构造更新下载的代理解析函数：
+// 环境变量代理优先（用户显式设置），其次 Windows 注册表系统代理（Clash 等工具写入），最后直连。
+// 环境变量与注册表都在构造时读取一次，避免每个请求重复解析。
+func officialUpdateProxyFunc() func(*http.Request) (*url.URL, error) {
+	// 与 http.ProxyFromEnvironment 相同的环境变量解析规则（含大小写变体与 NO_PROXY）。
+	// 不直接用 http.ProxyFromEnvironment 是因为它在进程内首次调用后缓存环境变量，
+	// 这里构造时读取一次即可拿到当前配置。
+	envProxy := httpproxy.FromEnvironment().ProxyFunc()
+	systemProxy := resolveSystemProxyURL()
+	if systemProxy == nil {
+		return func(req *http.Request) (*url.URL, error) {
+			return envProxy(req.URL)
+		}
+	}
+	// 只记录 scheme+host，避免把查询串等敏感信息写进日志
+	logger.New("App").Info("更新下载使用系统代理: " + systemProxy.Scheme + "://" + systemProxy.Host)
+	return func(req *http.Request) (*url.URL, error) {
+		if proxy, err := envProxy(req.URL); err == nil && proxy != nil {
+			return proxy, nil
+		}
+		return systemProxy, nil
+	}
+}
+
+// resolveSystemProxyURL 读取并解析系统代理；未启用或解析失败时返回 nil（后续直连）。
+func resolveSystemProxyURL() *url.URL {
+	raw, err := browser.ReadSystemProxy()
+	if err != nil || raw == "" {
+		return nil
+	}
+	proxyURL, err := url.Parse(raw)
+	if err != nil || proxyURL.Host == "" {
+		return nil
+	}
+	return proxyURL
+}
+
 func officialUpdateHTTPClient() *http.Client {
 	client := &http.Client{
-		Timeout: 0,
+		Timeout: 0, // 大文件流式下载不能整体超时，由 Transport 级超时兜底
 		Transport: &http.Transport{
-			Proxy: http.ProxyFromEnvironment,
+			Proxy:                 officialUpdateProxyFunc(),
+			DialContext:           (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+			TLSHandshakeTimeout:   15 * time.Second,
+			ResponseHeaderTimeout: 30 * time.Second,
+			MaxIdleConnsPerHost:   32,
+			IdleConnTimeout:       90 * time.Second,
 		},
 	}
 	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
