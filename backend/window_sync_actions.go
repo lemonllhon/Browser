@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -292,15 +293,9 @@ func dispatchWindowSyncEventToTarget(wsURL string, event windowSyncEvent) error 
 		if event.Type == "keyUp" {
 			cdpType = "keyUp"
 		}
-		params := map[string]any{
-			"type":                  cdpType,
-			"key":                   event.Key,
-			"code":                  event.Code,
-			"windowsVirtualKeyCode": windowSyncVirtualKeyCode(event),
-			"nativeVirtualKeyCode":  windowSyncVirtualKeyCode(event),
-			"modifiers":             event.Modifiers,
-		}
-		if event.Type == "keyDown" && strings.TrimSpace(event.Text) != "" {
+		params := windowSyncKeyParams(event, runtime.GOOS)
+		params["type"] = cdpType
+		if event.Type == "keyDown" && event.Text != "" {
 			params["text"] = event.Text
 			params["unmodifiedText"] = event.Text
 		}
@@ -1199,7 +1194,7 @@ func normalizeWindowSyncMouseButton(button string) string {
 }
 
 func windowSyncVirtualKeyCode(event windowSyncEvent) int {
-	key := strings.TrimSpace(event.Key)
+	key := event.Key
 	if len([]rune(key)) == 1 {
 		r := []rune(strings.ToUpper(key))[0]
 		if r >= 'A' && r <= 'Z' {
@@ -1222,6 +1217,19 @@ func windowSyncVirtualKeyCode(event windowSyncEvent) int {
 		return 17
 	case "Alt":
 		return 18
+	case "Meta":
+		if event.Code == "MetaRight" {
+			return 92
+		}
+		return 91
+	case "Home":
+		return 36
+	case "End":
+		return 35
+	case "PageUp":
+		return 33
+	case "PageDown":
+		return 34
 	case "Escape":
 		return 27
 	case " ":
@@ -1239,4 +1247,17 @@ func windowSyncVirtualKeyCode(event windowSyncEvent) int {
 	default:
 		return 0
 	}
+}
+
+func windowSyncKeyParams(event windowSyncEvent, goos string) map[string]any {
+	params := map[string]any{
+		"key": event.Key, "code": event.Code, "modifiers": event.Modifiers,
+		"windowsVirtualKeyCode": windowSyncVirtualKeyCode(event),
+	}
+	// CDP's Windows key code is portable, but native scan/key codes are not.
+	// Let Chromium derive native semantics from DOM key/code on Cocoa and GTK.
+	if goos == "windows" {
+		params["nativeVirtualKeyCode"] = windowSyncVirtualKeyCode(event)
+	}
+	return params
 }

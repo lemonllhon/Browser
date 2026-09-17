@@ -12,12 +12,16 @@ func (a *App) WindowSyncGetState() *WindowSyncState {
 
 // Old in-flight CDP calls must never publish results into a newer session.
 func (a *App) recordWindowSyncDispatchResult(sessionID, profileID string, dispatchErr error) {
+	a.recordWindowSyncDispatchResultForEpoch(sessionID, profileID, dispatchErr, nil)
+}
+
+func (a *App) recordWindowSyncDispatchResultForEpoch(sessionID, profileID string, dispatchErr error, epoch *uint64) {
 	message := ""
 	if dispatchErr != nil {
 		message = dispatchErr.Error()
 	}
 	a.windowSyncMu.Lock()
-	if a.windowSyncState == nil || !a.windowSyncState.Active || a.windowSyncState.SessionId != sessionID {
+	if a.windowSyncState == nil || !a.windowSyncState.Active || a.windowSyncState.SessionId != sessionID || (epoch != nil && *epoch != a.windowSyncInputEpoch) {
 		a.windowSyncMu.Unlock()
 		return
 	}
@@ -98,6 +102,9 @@ func (a *App) WindowSyncSaveSettings(input WindowSyncSettings) (*WindowSyncState
 		a.windowSyncMu.Unlock()
 		return nil, fmt.Errorf("窗口同步未启动")
 	}
+	if a.windowSyncState.SyncKeyboard != settings.SyncKeyboard || a.windowSyncState.SyncMouse != settings.SyncMouse {
+		a.resetWindowSyncFollowersLocked()
+	}
 	a.windowSyncState.MasterColor = settings.MasterColor
 	a.windowSyncState.SyncKeyboard = settings.SyncKeyboard
 	a.windowSyncState.SyncMouse = settings.SyncMouse
@@ -139,6 +146,7 @@ func (a *App) updateWindowSyncPaused(paused bool) (*WindowSyncState, error) {
 	a.windowSyncState.Paused = paused
 	if paused {
 		a.resetWindowSyncThrottle()
+		a.resetWindowSyncFollowersLocked()
 	}
 	a.windowSyncState.UpdatedAt = time.Now().Format(time.RFC3339)
 	state := cloneWindowSyncState(a.windowSyncState)

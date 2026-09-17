@@ -78,7 +78,11 @@ func syncRegressionApp(t *testing.T, ports ...int) *App {
 	}
 	app := &App{windowSyncState: state, windowSyncSeq: 1, windowSyncToolbarAdapter: &countingWindowSyncToolbarAdapter{}}
 	t.Cleanup(func() {
-		app.resetWindowSyncThrottle()
+		app.windowSyncMu.Lock()
+		app.windowSyncState = nil
+		app.stopWindowSyncListenerLocked()
+		app.windowSyncMu.Unlock()
+		waitWindowSyncFollowers(t, app)
 		app.cancelDebouncedWindowSyncStateEmit()
 		app.cancelDebouncedWindowSyncToolbar()
 	})
@@ -179,7 +183,7 @@ func TestWindowSyncMasterPollingDoesNotBlockInput(t *testing.T) {
 	app := syncRegressionApp(t, port)
 	finished := make(chan struct{})
 	go func() {
-		app.syncWindowSyncTabs(1, masterPort, make(map[string]string))
+		app.syncWindowSyncTabs(1, masterPort)
 		close(finished)
 	}()
 	defer func() {
@@ -219,15 +223,34 @@ func TestWindowSyncRetriesOnlyFailedFollowerTabs(t *testing.T) {
 		return false
 	})
 	app := syncRegressionApp(t, badPort, goodPort)
-	last := make(map[string]string)
-	app.syncWindowSyncTabs(1, masterPort, last)
-	if last["follower-0"] != "" || last["follower-1"] == "" {
-		t.Fatalf("success recorded incorrectly: %#v", last)
+	app.syncWindowSyncTabs(1, masterPort)
+	waitWindowSyncFollowers(t, app)
+	if failedActivations.Load() != 1 || goodActivations.Load() != 1 {
+		t.Fatal("initial tab synchronization did not finish")
 	}
-	app.syncWindowSyncTabs(1, masterPort, last)
-	if last["follower-0"] == "" || failedActivations.Load() != 2 || goodActivations.Load() != 1 {
-		t.Fatalf("bad retry counts: failed=%d healthy=%d states=%v", failedActivations.Load(), goodActivations.Load(), last)
+	app.syncWindowSyncTabs(1, masterPort)
+	waitWindowSyncFollowers(t, app)
+	if failedActivations.Load() != 2 || goodActivations.Load() != 1 {
+		t.Fatalf("bad retry counts: failed=%d healthy=%d", failedActivations.Load(), goodActivations.Load())
 	}
+}
+
+func waitWindowSyncFollowers(t *testing.T, app *App) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		app.windowSyncFollowerMu.Lock()
+		busy := false
+		for _, follower := range app.windowSyncFollowers {
+			busy = busy || follower.running || len(follower.pending) > 0
+		}
+		app.windowSyncFollowerMu.Unlock()
+		if !busy {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("follower work did not finish")
 }
 
 func TestWindowSyncDeliveryStatusIsSessionScoped(t *testing.T) {
@@ -244,5 +267,12 @@ func TestWindowSyncDeliveryStatusIsSessionScoped(t *testing.T) {
 	item := app.windowSyncState.Windows[1]
 	if item.SyncError != "" || item.LastSyncedAt == "" {
 		t.Fatalf("recovery not recorded: %#v", item)
+	}
+	oldEpoch := app.windowSyncInputEpoch
+	app.windowSyncInputEpoch++
+	app.recordWindowSyncDispatchResult("test-session", "follower-0", fmt.Errorf("paused due to backlog"))
+	app.recordWindowSyncDispatchResultForEpoch("test-session", "follower-0", nil, &oldEpoch)
+	if app.windowSyncState.Windows[1].SyncError != "paused due to backlog" {
+		t.Fatal("in-flight success erased the newer pause error")
 	}
 }

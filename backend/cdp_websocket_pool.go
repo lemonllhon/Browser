@@ -181,7 +181,9 @@ func (c *cdpWebSocketClient) ensureConnLocked() (*websocket.Conn, error) {
 	if c.conn != nil {
 		return c.conn, nil
 	}
-	conn, _, err := websocket.DefaultDialer.Dial(c.wsURL, nil)
+	dialer := *websocket.DefaultDialer
+	dialer.HandshakeTimeout = cdpPooledCommandTimeout
+	conn, _, err := dialer.Dial(c.wsURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("WebSocket 连接失败: %w", err)
 	}

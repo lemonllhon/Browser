@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 	"trace-browser/backend/internal/logger"
 
@@ -198,6 +196,7 @@ func (a *App) startWindowSyncListener() {
 }
 
 func (a *App) stopWindowSyncListenerLocked() {
+	a.resetWindowSyncFollowersLocked()
 	if a.windowSyncCancel != nil {
 		close(a.windowSyncCancel)
 		a.windowSyncCancel = nil
@@ -206,7 +205,7 @@ func (a *App) stopWindowSyncListenerLocked() {
 }
 
 func (a *App) runWindowSyncListener(seq int, cancel <-chan struct{}) {
-	lastActiveTabs := make(map[string]string)
+
 	lastMasterMarkerKey := ""
 	for {
 		select {
@@ -225,7 +224,7 @@ func (a *App) runWindowSyncListener(seq int, cancel <-chan struct{}) {
 			return
 		}
 
-		if err := a.listenWindowSyncMaster(seq, cancel, state, master.DebugPort, lastActiveTabs, &lastMasterMarkerKey); err != nil {
+		if err := a.listenWindowSyncMaster(seq, cancel, state, master.DebugPort, &lastMasterMarkerKey); err != nil {
 			select {
 			case <-cancel:
 				return
@@ -235,7 +234,7 @@ func (a *App) runWindowSyncListener(seq int, cancel <-chan struct{}) {
 	}
 }
 
-func (a *App) listenWindowSyncMaster(seq int, cancel <-chan struct{}, state *WindowSyncState, debugPort int, lastActiveTabs map[string]string, lastMasterMarkerKey *string) error {
+func (a *App) listenWindowSyncMaster(seq int, cancel <-chan struct{}, state *WindowSyncState, debugPort int, lastMasterMarkerKey *string) error {
 	targets, err := pageWebSocketTargets(debugPort)
 	if err != nil {
 		return err
@@ -287,7 +286,7 @@ func (a *App) listenWindowSyncMaster(seq int, cancel <-chan struct{}, state *Win
 			return err
 		case <-ticker.C:
 			refreshAfter++
-			a.syncWindowSyncTabs(seq, debugPort, lastActiveTabs)
+			a.syncWindowSyncTabs(seq, debugPort)
 			if refreshAfter >= 10 {
 				return nil
 			}
@@ -420,60 +419,22 @@ func (a *App) dispatchWindowSyncEventToState(state *WindowSyncState, event windo
 	if state == nil || !state.Active {
 		return
 	}
-	var dispatched atomic.Int64
-	var wg sync.WaitGroup
 	for _, item := range state.Windows {
 		if item.ProfileId == state.MasterProfileId {
 			continue
 		}
-		if !windowSyncCandidateControllable(item) {
-			a.handleWindowSyncControlledUnavailable(item, "controlled-unavailable")
-			continue
-		}
-		// Releases must still be attempted after a failure to avoid stuck keys
-		// or a pressed mouse button in the controlled window.
-		if a.windowSyncDispatchInCooldown(item.DebugPort) && event.Type != "mouseUp" && event.Type != "keyUp" {
-			continue
-		}
-		item := item
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := dispatchWindowSyncEvent(item.DebugPort, event); err != nil {
-				a.recordWindowSyncDispatchResult(state.SessionId, item.ProfileId, err)
-				if a.markWindowSyncDispatchFailure(item.DebugPort) {
-					logger.New("WindowSync").Warn("同步事件派发失败",
-						logger.F("profile_id", item.ProfileId),
-						logger.F("event_type", event.Type),
-						logger.F("error", err.Error()),
-					)
-				}
-				a.handleWindowSyncControlledUnavailable(item, "dispatch-unavailable")
-				return
-			}
-			a.clearWindowSyncDispatchFailure(item.DebugPort)
-			a.recordWindowSyncDispatchResult(state.SessionId, item.ProfileId, nil)
-			dispatched.Add(1)
-		}()
-	}
-	wg.Wait()
-	if count := dispatched.Load(); count > 0 {
-		a.windowSyncDispatchTotal.Add(count)
+		a.enqueueWindowSyncFollower(windowSyncFollowerTask{sessionID: state.SessionId, item: item, event: &event})
 	}
 }
 
-func (a *App) syncWindowSyncTabs(seq int, masterDebugPort int, lastActiveTabs map[string]string) {
-	state := a.windowSyncGetState(false)
+func (a *App) syncWindowSyncTabs(seq int, masterDebugPort int) {
+	a.windowSyncMu.Lock()
+	state := cloneWindowSyncState(a.windowSyncState)
+	epoch := a.windowSyncInputEpoch
+	a.windowSyncMu.Unlock()
 	if state == nil || !state.Active || state.Paused || !state.SyncMouse {
 		return
 	}
-	a.windowSyncMu.Lock()
-	currentSeq := a.windowSyncSeq
-	a.windowSyncMu.Unlock()
-	if currentSeq != seq {
-		return
-	}
-
 	masterTargets, err := pageWebSocketTargets(masterDebugPort)
 	if err != nil || len(masterTargets) == 0 {
 		return
@@ -485,64 +446,28 @@ func (a *App) syncWindowSyncTabs(seq int, masterDebugPort int, lastActiveTabs ma
 	if strings.TrimSpace(activeTarget.Id) == "" {
 		return
 	}
-	topologyKey := windowSyncTabSetTopologyKey(masterTargets)
-	activeKey := windowSyncTabSetStateKey(topologyKey, activeIndex)
-	needsSync := false
-	for _, item := range state.Windows {
-		if item.ProfileId != state.MasterProfileId && lastActiveTabs[item.ProfileId] != activeKey {
-			needsSync = true
-			break
-		}
-	}
-	if !needsSync {
-		return
-	}
-	// Read-only master polling must not stall input. Serialize only mutations,
-	// and recheck the session after the network calls above.
+	activeKey := windowSyncTabSetStateKey(windowSyncTabSetTopologyKey(masterTargets), activeIndex)
+	// Serialize enqueueing only. Each follower orders its own input and tabs;
+	// polling or a tab failure must never hold a global lock during CDP I/O.
 	a.windowSyncDispatchMu.Lock()
 	defer a.windowSyncDispatchMu.Unlock()
-	state = a.windowSyncGetState(false)
 	a.windowSyncMu.Lock()
-	currentSeq = a.windowSyncSeq
+	currentSeq := a.windowSyncSeq
+	currentEpoch := a.windowSyncInputEpoch
+	state = cloneWindowSyncState(a.windowSyncState)
 	a.windowSyncMu.Unlock()
-	if currentSeq != seq || state == nil || !state.Active || state.Paused || !state.SyncMouse {
+	if currentSeq != seq || currentEpoch != epoch || state == nil || !state.Active || state.Paused || !state.SyncMouse {
 		return
 	}
-	// Tab activation/navigation must not overtake pending mouse or key input.
 	a.flushWindowSyncPendingEvents()
 	for _, item := range state.Windows {
 		if item.ProfileId == state.MasterProfileId {
 			continue
 		}
-		if !windowSyncCandidateControllable(item) {
-			a.handleWindowSyncControlledUnavailable(item, "controlled-unavailable")
-			continue
-		}
-		previous := lastActiveTabs[item.ProfileId]
-		if previous == activeKey {
-			continue
-		}
-		activateOnly := windowSyncTabSetStateTopologyKey(previous) == topologyKey
-		var err error
-		if activateOnly {
-			err = syncWindowSyncActiveTabToControlled(item.DebugPort, activeIndex)
-			if err != nil {
-				err = syncWindowSyncTabSetToControlled(item.DebugPort, masterTargets, activeIndex)
-			}
-		} else {
-			err = syncWindowSyncTabSetToControlled(item.DebugPort, masterTargets, activeIndex)
-		}
-		if err != nil {
-			logger.New("WindowSync").Warn("同步标签页失败",
-				logger.F("profile_id", item.ProfileId),
-				logger.F("error", err.Error()),
-			)
-			a.handleWindowSyncControlledUnavailable(item, "tabs-unavailable")
-		} else {
-			// Commit per follower only after success, so failed followers retry.
-			lastActiveTabs[item.ProfileId] = activeKey
-		}
-		a.recordWindowSyncDispatchResult(state.SessionId, item.ProfileId, err)
+		a.enqueueWindowSyncFollower(windowSyncFollowerTask{
+			sessionID: state.SessionId, item: item, tabs: masterTargets,
+			activeIndex: activeIndex, tabKey: activeKey,
+		})
 	}
 }
 

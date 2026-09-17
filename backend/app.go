@@ -114,6 +114,9 @@ type App struct {
 	windowSyncLayout         WindowSyncLayoutSettings
 	windowSyncCancel         chan struct{}
 	windowSyncSeq            int
+	windowSyncInputEpoch     uint64
+	windowSyncFollowerMu     sync.Mutex
+	windowSyncFollowers      map[string]*windowSyncFollower
 	windowSyncToolbar        windowSyncToolbarController
 	windowSyncToolbarMu      sync.RWMutex
 	windowSyncToolbarAdapter WindowSyncToolbarAdapter
