@@ -364,6 +364,53 @@ input[type='radio'] {
   animation: slideInBottom 0.3s ease-out;
 }
 
+.window-titlebar {
+  --wails-draggable: drag;
+  user-select: none;
+}
+
+.window-no-drag,
+.window-titlebar :is(button, a, input, select, textarea, [role="button"]) {
+  --wails-draggable: no-drag;
+}
+
+.window-controls {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+}
+
+.window-control {
+  display: inline-flex;
+  width: 36px;
+  height: 30px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  color: var(--color-text-secondary);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.window-control:hover:not(:disabled) {
+  background: var(--color-bg-muted);
+  color: var(--color-text-primary);
+}
+
+.window-control-close:hover:not(:disabled) {
+  background: #e81123;
+  color: #fff;
+}
+
+.window-control:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+.window-control:disabled {
+  opacity: 0.45;
+}
+
 .window-sync-toolbar-body {
   background: transparent;
   overflow: hidden;

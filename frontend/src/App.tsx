@@ -3,6 +3,8 @@ import type { ComponentType, ReactNode } from 'react'
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { ThemeProvider } from './shared/theme'
 import { Layout } from './shared/layout'
+import { WindowControls } from './shared/layout/WindowControls'
+import { handleTitlebarDoubleClick } from './shared/backend/desktopWindow'
 import { ToastContainer, Modal, Button, ConfirmModal, Loading, Progress, toast } from './shared/components'
 import { AlertCircle } from 'lucide-react'
 import { useNotificationStore } from './store/notificationStore'
@@ -954,13 +956,22 @@ function AppRoutes({ fallback }: { fallback: ReactNode }) {
 
   if (isRpaDesigner) {
     return (
-      <div className="h-screen overflow-auto bg-[var(--color-bg-base)] p-5">
-        <Suspense fallback={fallback}>
-          <Routes>
-            <Route path="/browser/rpa/designer" element={<RpaDesignerPage />} />
-            <Route path="/browser/rpa/designer/:workflowId" element={<RpaDesignerPage />} />
-          </Routes>
-        </Suspense>
+      <div className="flex h-full min-h-0 flex-col overflow-hidden bg-[var(--color-bg-base)]">
+        <header
+          className="window-titlebar flex h-10 shrink-0 items-center justify-between border-b border-[var(--color-border-default)] bg-[var(--color-bg-surface)] pl-4 pr-2"
+          onDoubleClick={handleTitlebarDoubleClick}
+        >
+          <span className="text-sm font-medium text-[var(--color-text-secondary)]">Lemon-like Designer</span>
+          <WindowControls />
+        </header>
+        <div className="min-h-0 flex-1 overflow-auto p-5">
+          <Suspense fallback={fallback}>
+            <Routes>
+              <Route path="/browser/rpa/designer" element={<RpaDesignerPage />} />
+              <Route path="/browser/rpa/designer/:workflowId" element={<RpaDesignerPage />} />
+            </Routes>
+          </Suspense>
+        </div>
       </div>
     )
   }

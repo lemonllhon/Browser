@@ -4,6 +4,8 @@ import { Link, useNavigate } from 'react-router-dom'
 import clsx from 'clsx'
 import { useNotificationStore, type Notification } from '../../store/notificationStore'
 import { APP_UPDATE_OPEN_PENDING_EVENT } from '../appUpdateUi'
+import { handleTitlebarDoubleClick } from '../backend/desktopWindow'
+import { WindowControls } from './WindowControls'
 import {
   SYNC_AUTH_CHANGED_EVENT,
   fetchSyncAuthSession,
@@ -192,9 +194,12 @@ export function Topbar() {
   const syncUserDisplayName = formatSyncUserDisplayName(syncSession, 'Admin')
 
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-4">
-      {/* 搜索框 - 固定宽度，不随容器拉伸 */}
-      <div className="w-64">
+    <header
+      className="window-titlebar flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[var(--color-border-default)] bg-[var(--color-bg-surface)] pl-4 pr-2"
+      onDoubleClick={handleTitlebarDoubleClick}
+    >
+      {/* 搜索框在窄窗口下收缩，为窗口控制按钮保留空间 */}
+      <div className="window-no-drag w-64 min-w-[6rem] shrink">
         <div className="relative">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--color-text-muted)]" />
           <input
@@ -206,10 +211,10 @@ export function Topbar() {
       </div>
 
       {/* 中间留白 */}
-      <div className="flex-1" />
+      <div className="min-w-[2rem] self-stretch flex-1" />
 
       {/* 右侧操作 */}
-      <div className="flex items-center gap-1">
+      <div className="window-no-drag flex shrink-0 items-center gap-1">
         {/* 通知按钮 */}
         <div className="relative" ref={dropdownRef}>
           <button
@@ -271,6 +276,8 @@ export function Topbar() {
             title={syncOnline ? '同步服务在线' : syncConfigured ? '同步服务离线' : '未授权同步服务'}
           />
         </Link>
+        <div className="mx-1.5 h-5 w-px bg-[var(--color-border-default)]" />
+        <WindowControls />
       </div>
     </header>
   )

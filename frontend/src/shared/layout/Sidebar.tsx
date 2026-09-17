@@ -25,6 +25,7 @@ import {
 import clsx from 'clsx'
 import { useLayoutStore } from '../../store/layoutStore'
 import { projectConfig, navigationConfig } from '../../config'
+import { handleTitlebarDoubleClick } from '../backend/desktopWindow'
 
 // 导入应用logo
 import logoImage from '../../resources/images/logo.png'
@@ -65,9 +66,9 @@ export function Sidebar() {
     )}>
       {/* Logo */}
       <div className={clsx(
-        'h-14 flex items-center border-b border-[var(--color-border-muted)]',
+        'window-titlebar h-14 shrink-0 flex items-center border-b border-[var(--color-border-muted)]',
         sidebarCollapsed ? 'justify-center px-2' : 'px-5'
-      )}>
+      )} onDoubleClick={handleTitlebarDoubleClick}>
         {!sidebarCollapsed ? (
           <div className="flex items-center gap-2">
             <div className="trace-sidebar-logo w-6 h-6 flex-shrink-0 flex items-center justify-center">
