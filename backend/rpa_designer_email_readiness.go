@@ -88,7 +88,7 @@ func rpaDesignerEmailReadinessFromSettings(config map[string]any, settings map[s
 			}
 		}
 	}
-	// Lemon Mail 配置只来自当前 Email 节点；收码节点由运行期前一个生成会话继承。
+	// Lemon Mail 配置属于生成节点；收码时继承私有缓存，续跑时从来源生成节点恢复。
 	if provider == "lemon-mail" || provider == "cloud-mail" {
 		// receive-code 不在这里检查节点配置：它必须使用前一个生成节点的
 		// 私有服务配置与 accountId，具体缺失错误由运行时给出。

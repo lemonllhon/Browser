@@ -33,7 +33,7 @@ func registerRpaDesignerGeneralHandlers(registry *rpaDesignerRunnerRegistry) {
 			return app.rpaDesignerRunClipboard(ctx, session, node.Config, runCtx)
 		}},
 		rpaDesignerRunnerRegistration{NodeType: "email", HandlerID: "email", Handler: func(app *App, ctx context.Context, _ *rpaDesignerTargetSession, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
-			return app.rpaDesignerRunEmail(ctx, node.Config, runCtx)
+			return app.rpaDesignerRunEmailNode(ctx, node, runCtx)
 		}},
 		rpaDesignerRunnerRegistration{NodeType: "random-generator", HandlerID: "randomGenerator", Handler: func(app *App, ctx context.Context, _ *rpaDesignerTargetSession, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
 			return app.rpaDesignerRunRandomGenerator(ctx, node.Config, runCtx)

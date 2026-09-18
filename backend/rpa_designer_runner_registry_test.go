@@ -119,7 +119,7 @@ func TestRpaDesignerRunnerCatalogConformance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(defaultRpaDesignerRunnerRegistry().entries) != 60 || len(catalog.Nodes) != 60 {
+	if len(defaultRpaDesignerRunnerRegistry().entries) != 61 || len(catalog.Nodes) != 61 {
 		t.Fatalf("registry/catalog size mismatch: %d/%d", len(defaultRpaDesignerRunnerRegistry().entries), len(catalog.Nodes))
 	}
 	for _, node := range catalog.Nodes {

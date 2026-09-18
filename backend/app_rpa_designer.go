@@ -484,6 +484,9 @@ type rpaDesignerRunContext struct {
 	// EmailServiceSessions 保存邮箱服务的运行期私有配置，不进入 workflow variables、
 	// 运行结果或 AI 上下文；收码节点通过前一个生成会话自动继承。
 	EmailServiceSessions map[string]map[string]interface{}
+	// EmailWorkflowDefinition 是当前执行作用域的冻结定义，仅用于恢复邮箱服务配置。
+	// 不写入运行变量或日志，避免将节点里的服务凭据带入邮箱会话。
+	EmailWorkflowDefinition *rpaDesignerWorkflowDefinition
 }
 
 type rpaDesignerTargetSession struct {
@@ -3715,6 +3718,11 @@ func (a *App) rpaDesignerRunParallelBranches(ctx context.Context, session *rpaDe
 }
 
 func (a *App) rpaDesignerRunInlineDefinition(ctx context.Context, session *rpaDesignerTargetSession, definition rpaDesignerWorkflowDefinition, runCtx *rpaDesignerRunContext, startNodeID string, maxSteps int) ([]RpaDesignerStepLog, error) {
+	if runCtx != nil {
+		previousDefinition := runCtx.EmailWorkflowDefinition
+		runCtx.EmailWorkflowDefinition = &definition
+		defer func() { runCtx.EmailWorkflowDefinition = previousDefinition }()
+	}
 	if maxSteps <= 0 {
 		maxSteps = 100
 	}
@@ -6059,6 +6067,7 @@ func (a *App) rpaDesignerRunEmailGenerate(ctx context.Context, config map[string
 			// 只保存本轮收码所需的服务配置和 accountId；仍属于内存私有状态。
 			privateService := cloneInterfaceMap(service)
 			privateService["accountId"] = accountID
+			privateService["address"] = address
 			runCtx.EmailServiceSessions[sessionKey] = privateService
 		}
 		if rpaDesignerEmailAddressGenerated(runCtx, address) {
@@ -6164,8 +6173,8 @@ func (a *App) rpaDesignerRunEmailReceiveCode(ctx context.Context, config map[str
 		session["lastMessage"] = rpaDesignerEmailMessageSummary(message)
 		return rpaDesignerEmailCodeSessionOutput(config, runCtx, sessionKey, session, code), nil
 	}
-	// Lemon Mail 配置从当前节点读取，生成节点将其放入本次运行的私有 EmailServiceSessions；
-	// 收码节点优先按 sessionKey 继承，不再依赖 Designer 全局 lemonMailJson。
+	// 生成节点将 Lemon Mail 配置放入私有 EmailServiceSessions；从当前节点重跑时，
+	// email handler 从冻结定义中的来源生成节点恢复，仍不使用 Designer 全局配置。
 	if provider == "lemon-mail" || provider == "cloud-mail" {
 		lemonService := map[string]any{}
 		if runCtx != nil && runCtx.EmailServiceSessions != nil {

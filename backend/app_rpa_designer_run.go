@@ -234,8 +234,9 @@ func (a *App) rpaDesignerRun(ctx context.Context, input RpaDesignerRunInput, ori
 	runCtx := &rpaDesignerRunContext{
 		Variables: cloneInterfaceMap(snapshot.InitialVariables), LastOutput: map[string]interface{}{}, LastOK: true,
 		RunID: runID, WorkflowID: workflowID, Settings: settings, CallStack: rpaDesignerInitialCallStack(workflowID),
-		FrozenDependencies:   rpaDesignerRunDependencies(origin, snapshot.Dependencies),
-		PreflightResetNodeID: preflightResetNodeID, PreflightResetNodeOutput: preflightResetOutput,
+		FrozenDependencies:      rpaDesignerRunDependencies(origin, snapshot.Dependencies),
+		EmailWorkflowDefinition: &definition,
+		PreflightResetNodeID:    preflightResetNodeID, PreflightResetNodeOutput: preflightResetOutput,
 	}
 	if resumeContext != nil {
 		runCtx.Variables = cloneInterfaceMap(resumeContext.Variables)
