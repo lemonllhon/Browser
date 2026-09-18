@@ -814,6 +814,12 @@ func rpaDesignerSelectorInjectTarget(session *rpaDesignerTargetSession, target w
 		current.TargetType = target.Type
 		if current.SelectorSignature == selectorSignature {
 			session.SelectorTargets[key] = current
+			// A reused script can outlive an SPA navigation. Keep the root page
+			// metadata in sync even when reinjection is unnecessary.
+			if target.Id == session.Target.Id {
+				session.Target = target
+				session.TargetURL = target.Url
+			}
 			return nil
 		}
 	}

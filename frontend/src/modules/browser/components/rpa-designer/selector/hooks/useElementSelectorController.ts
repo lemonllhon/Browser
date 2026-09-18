@@ -468,7 +468,10 @@ const resolveUserPickPatch = async ({ result: pickResult, configPath, kind, sele
       if (patch.nodeId !== selectedNode.id || patch.configPath !== configPath) throw new Error('拾取令牌与当前 selector 字段不匹配')
       return patch
     } catch (error) {
-      toast.error(errorToMessage(error, '后端无法解析当前拾取结果，请重新拾取'))
+      const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : ''
+      toast.error(code === 'navigation_changed'
+        ? '拾取后页面地址已改变，请在当前页面重新拾取后回填'
+        : errorToMessage(error, '后端无法解析当前拾取结果，请重新拾取'))
       return null
     }
   }

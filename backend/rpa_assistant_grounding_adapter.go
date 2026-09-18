@@ -498,6 +498,10 @@ func (a *App) registerRpaAssistantUserPick(ctx context.Context, session rpaDesig
 	if rpaDesignerSelectorUsesCoordinateStrategy(result) && hostCoordinate == nil {
 		return
 	}
+	root, pageURL, ok := rpaAssistantUserPickPage(session, result)
+	if !ok {
+		return
+	}
 	func() {
 		rpaDesignerSessions.mu.Lock()
 		defer rpaDesignerSessions.mu.Unlock()
@@ -505,8 +509,8 @@ func (a *App) registerRpaAssistantUserPick(ctx context.Context, session rpaDesig
 			return
 		}
 		token, err := service.RegisterUserPick(ctx, grounding.UserPickObservation{
-			ProfileID: session.ProfileID, TargetID: session.Target.Id, DocumentTargetID: result.TargetID,
-			TargetGeneration: groundingTargetGeneration(session, session.Target), PageURL: session.Target.Url,
+			ProfileID: session.ProfileID, TargetID: root.Id, DocumentTargetID: result.TargetID,
+			TargetGeneration: groundingTargetGeneration(session, root), PageURL: pageURL,
 			Target: grounding.AssignmentTarget{
 				OperationID: scope.OperationID, NodeID: scope.NodeID, ClientRef: scope.ClientRef,
 				NodeType: scope.NodeType, Config: scope.Config,
@@ -515,7 +519,7 @@ func (a *App) registerRpaAssistantUserPick(ctx context.Context, session rpaDesig
 				OperationID: scope.OperationID, NodeID: scope.NodeID, ClientRef: scope.ClientRef,
 				ConfigPath: scope.ConfigPath, BindingRole: scope.BindingRole, Required: scope.Required,
 			},
-			Element: groundingCollectedElementFromPick(result, session.Target.Id), HostCoordinate: hostCoordinate,
+			Element: groundingCollectedElementFromPick(result, root.Id), HostCoordinate: hostCoordinate,
 		})
 		if err != nil {
 			return
@@ -524,6 +528,34 @@ func (a *App) registerRpaAssistantUserPick(ctx context.Context, session rpaDesig
 		result.UserPickExpiresAt = token.ExpiresAt.UTC().Format(time.RFC3339Nano)
 		result.SafeCandidateIDs = token.CandidateIDs
 	}()
+}
+
+// Page picks report the document URL at the moment of the click. Session/CDP
+// metadata may still name the previous SPA route; using it would make a fresh
+// pick fail the navigation check. An iframe's URL must not replace its root URL.
+func rpaAssistantUserPickPage(session rpaDesignerTargetSession, result *RpaElementSelectorResult) (windowSyncTarget, string, bool) {
+	root := session.Target
+	if result.TargetID != "" && result.TargetID != root.Id && strings.EqualFold(result.TargetType, "page") {
+		found := false
+		for _, target := range session.SelectorTargets {
+			if target.TargetID == result.TargetID && strings.EqualFold(target.TargetType, "page") {
+				root = windowSyncTarget{
+					Id: target.TargetID, Type: target.TargetType, Url: target.URL, Title: target.Title,
+					WebSocketURL: target.WebSocketURL, BrowserSession: target.BrowserSession,
+				}
+				found = true
+				break
+			}
+		}
+		if !found {
+			return windowSyncTarget{}, "", false
+		}
+	}
+	pageURL := root.Url
+	if result.TargetID == root.Id {
+		pageURL = firstNonEmptyString(result.PageURL, result.TargetURL, root.Url)
+	}
+	return root, pageURL, true
 }
 
 func appendRpaAssistantPickCandidates(result *RpaElementSelectorResult) {

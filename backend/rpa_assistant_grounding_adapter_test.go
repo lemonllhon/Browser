@@ -194,6 +194,127 @@ func TestRpaAssistantAccessibleNamePickMatchesSemanticCollector(t *testing.T) {
 	}
 }
 
+type formPickNavigationCollector struct {
+	page             grounding.CollectedPage
+	resolvedRequests []grounding.ResolveUserPickRequest
+}
+
+func (collector *formPickNavigationCollector) Collect(context.Context, grounding.CaptureRequest) (grounding.CollectedPage, error) {
+	return collector.page, nil
+}
+
+func (collector *formPickNavigationCollector) ResolveUserPick(_ context.Context, request grounding.ResolveUserPickRequest) (grounding.CollectedElement, error) {
+	collector.resolvedRequests = append(collector.resolvedRequests, request)
+	return grounding.CollectedElement{
+		Tag: "fieldset", Attributes: map[string]string{"id": "verification-code"}, State: map[string]any{},
+	}, nil
+}
+
+func TestRpaAssistantFormListPickUsesPickedPageNavigationBaseline(t *testing.T) {
+	const rootTargetID = "form-page"
+	const pickedURL = "https://example.test/account_verifications"
+	for _, test := range []struct {
+		name             string
+		cachedURL        string
+		pickedURL        string
+		currentURL       string
+		documentTargetID string
+		documentType     string
+		wantNavigation   bool
+		otherKnownPage   bool
+		wantUnregistered bool
+	}{
+		{
+			name: "same page after navigation before pick", cachedURL: "https://example.test/signup",
+			pickedURL: pickedURL, currentURL: pickedURL, documentTargetID: rootTargetID, documentType: "page",
+		},
+		{
+			name: "actual navigation after pick is rejected", cachedURL: pickedURL,
+			pickedURL: pickedURL, currentURL: "https://example.test/settings", documentTargetID: rootTargetID, documentType: "page", wantNavigation: true,
+		},
+		{
+			name: "iframe document URL does not replace parent baseline", cachedURL: pickedURL,
+			pickedURL: "https://frame.example.test/verification", currentURL: pickedURL, documentTargetID: "form-frame", documentType: "iframe",
+		},
+		{
+			name: "known other page stays pinned to picked page", cachedURL: "https://example.test/signup",
+			pickedURL: pickedURL, currentURL: pickedURL, documentTargetID: "other-page", documentType: "page", otherKnownPage: true,
+		},
+		{
+			name: "unknown page cannot register against session root", cachedURL: "https://example.test/signup",
+			pickedURL: pickedURL, currentURL: pickedURL, documentTargetID: "unknown-page", documentType: "page", wantUnregistered: true,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			profileID := "form-pick-navigation-" + test.name
+			t.Cleanup(func() {
+				rpaDesignerSessions.mu.Lock()
+				delete(rpaDesignerSessions.sessions, profileID)
+				rpaDesignerSessions.mu.Unlock()
+			})
+			session := rpaDesignerTargetSession{
+				ProfileID: profileID, DebugPort: 9001, LifecycleGeneration: 1,
+				Target:          windowSyncTarget{Id: rootTargetID, Type: "page", Url: test.cachedURL, WebSocketURL: "ws://fixture/form-page"},
+				SelectorMode:    "list-root",
+				SelectorContext: `{"purpose":"form-controls","grounding":{"operationId":"form-pick","nodeId":"forms","nodeType":"forms","configPath":"/config/formPickerRoot/selector","bindingRole":"form-root","required":false,"config":{"formFields":[],"formPickerRoot":{"selector":"","findBy":"cssSelector"}}}}`,
+			}
+			collectedRoot := session.Target
+			if test.otherKnownPage {
+				collectedRoot = windowSyncTarget{Id: test.documentTargetID, Type: "page", Url: "https://example.test/signup", WebSocketURL: "ws://fixture/other-page"}
+				session.SelectorTargets = map[string]rpaDesignerSelectorTargetScript{
+					collectedRoot.Id: {TargetID: collectedRoot.Id, TargetType: "page", URL: collectedRoot.Url, WebSocketURL: collectedRoot.WebSocketURL},
+				}
+			}
+			if !storeRpaDesignerSession(session) {
+				t.Fatal("could not store picker session")
+			}
+			collector := &formPickNavigationCollector{page: grounding.CollectedPage{
+				ProfileID: profileID, TargetID: collectedRoot.Id, URL: test.currentURL,
+				TargetGeneration: groundingTargetGeneration(session, collectedRoot),
+			}}
+			service := grounding.NewService(collector)
+			app := &App{rpaAssistant: &rpaAssistantRuntime{grounding: service}}
+			result := &RpaElementSelectorResult{
+				Picked: true, TagName: "fieldset", CSSSelector: "#verification-code",
+				Attributes: map[string]string{"id": "verification-code"},
+				PageURL:    test.pickedURL, TargetID: test.documentTargetID, TargetType: test.documentType,
+				ListData: map[string]any{"mode": "form-controls", "rootSelector": "#verification-code", "controlCount": 8},
+			}
+			app.registerRpaAssistantUserPick(context.Background(), session, result)
+			if test.wantUnregistered {
+				if result.UserPickToken != "" {
+					t.Fatal("unknown page registered against another page's session")
+				}
+				return
+			}
+			if result.UserPickToken == "" || len(result.SafeCandidateIDs) == 0 {
+				t.Fatal("form list pick did not register its root candidate")
+			}
+			resolved, err := service.ConsumeUserPick(context.Background(), grounding.ConsumeUserPickRequest{
+				Token: result.UserPickToken, CandidateID: result.SafeCandidateIDs[0],
+			})
+			if test.wantNavigation {
+				if !grounding.IsErrorCode(err, grounding.CodeNavigationChanged) {
+					t.Fatalf("expected real navigation to be rejected, got %v", err)
+				}
+				if len(collector.resolvedRequests) != 0 {
+					t.Fatal("stale pick reached selector resolution")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("form list root backfill failed without navigation after pick: %v", err)
+			}
+			if len(resolved.Bindings) != 1 || resolved.Bindings[0].ConfigPath != "/config/formPickerRoot/selector" || resolved.Bindings[0].NativeSelector != "#verification-code" {
+				t.Fatalf("form root assignment missing: %#v", resolved.Bindings)
+			}
+			if len(collector.resolvedRequests) != 1 || collector.resolvedRequests[0].TargetID != collectedRoot.Id || collector.resolvedRequests[0].DocumentTargetID != test.documentTargetID {
+				t.Fatalf("root/document target scope changed: %#v", collector.resolvedRequests)
+			}
+		})
+	}
+}
+
 func TestRpaAssistantPickCandidatesIncludeListAndDerivedTargets(t *testing.T) {
 	result := &RpaElementSelectorResult{
 		CSSSelector:        ".card",
