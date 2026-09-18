@@ -9,6 +9,7 @@ import {
 import type { WorkflowNode, WorkflowNodeConfig } from '../model/types'
 import {
   selectorFormControlType,
+  selectorFormControls,
   selectorFormIsControl,
   selectorFormMetadata,
   selectorFormStatusText,
@@ -145,6 +146,17 @@ function selectorAdapterInsightForNode(
   if (node.type === 'forms') {
     const meta = selectorFormMetadata(result)
     const isControl = selectorFormIsControl(meta, result)
+    const controlCount = selectorFormControls(result).length
+    if (listMode === 'form-controls' || controlCount > 0) {
+      return makeInsight({
+        recommendedTargetKey: '',
+        primary: controlCount > 0 ? `已识别 ${controlCount} 个表单控件，当前元素是它们的表单范围。` : '已拾取表单范围，但没有识别到可回填的表单控件。',
+        detail: '请在“已识别表单控件”列表中选择控件，再点击“回填选中控件”。',
+        actions: ['选择表单控件', '批量回填', '逐项设置输入值'],
+        warnings: controlCount > 0 ? [] : ['请重新拾取包含输入框的表单容器，或使用“开始拾取”选择单个控件。'],
+        confidence: controlCount > 0 ? 'high' : 'low',
+      })
+    }
     return makeInsight({
       recommendedTargetKey: targetByKey('selector'),
       primary: selectorFormStatusText(meta, result),
@@ -350,7 +362,7 @@ function selectorWriteTargetsForNode(node: WorkflowNode | null): SelectorWriteTa
       label: '单个表单控件选择器',
       findByKey: 'findBy',
       patch: { waitForSelector: true },
-      hint: '单个拾取会追加一个表单控件；列表拾取请在下方候选列表中选择后回填。',
+      hint: '单个拾取会追加一个表单控件；列表拾取请在“已识别表单控件”中选择后回填。',
     })
     return targets
   }

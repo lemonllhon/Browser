@@ -229,6 +229,19 @@ function ElementSelectorPanel({
           />
         </div>
 
+        {selectedNode?.type === 'forms' ? (
+          <SelectorFormsPanel
+            selectedNode={selectedNode}
+            result={selectorResult}
+            formControls={formControls}
+            busy={busyAction !== null}
+            onPickElement={() => void handleStartSelector('single')}
+            onPickList={() => void handleStartSelector('list-root')}
+            onApplyControlList={controls => (selectorResult || result) ? applyFormsControlListToNode(controls, (selectorResult || result) as ProtoRpaElementSelectorResult) : undefined}
+            onApplyToNode={applyFormsToNode}
+          />
+        ) : null}
+
         <SelectorResultPanel
           result={selectorResult}
           selectedNode={selectedNode}
@@ -264,17 +277,6 @@ function ElementSelectorPanel({
             busy={busyAction !== null}
             onPickElement={() => void handleStartSelector('single')}
             onApplyToNode={applyAttributeValueToNode}
-          />
-        ) : selectedNode?.type === 'forms' ? (
-          <SelectorFormsPanel
-            selectedNode={selectedNode}
-            result={selectorResult}
-            formControls={formControls}
-            busy={busyAction !== null}
-            onPickElement={() => void handleStartSelector('single')}
-            onPickList={() => void handleStartSelector('list-root')}
-            onApplyControlList={controls => (selectorResult || result) ? applyFormsControlListToNode(controls, (selectorResult || result) as ProtoRpaElementSelectorResult) : undefined}
-            onApplyToNode={applyFormsToNode}
           />
         ) : selectedNode?.type === 'element-scroll' ? (
           <SelectorElementScrollPanel

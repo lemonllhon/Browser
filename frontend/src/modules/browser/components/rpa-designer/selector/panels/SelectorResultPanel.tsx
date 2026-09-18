@@ -4,6 +4,7 @@ import { RpaSelect as Select } from '../../ui/RpaSelect'
 import type { ProtoRpaElementSelectorResult } from '../../../../../../shared/backend/client'
 import type { WorkflowNode } from '../../model/types'
 import { selectorAdapterConfidenceText } from '../adapterRegistry'
+import { selectorFormControls } from '../elementModel'
 import type {
   SelectorAdapterInsight,
   SelectorRepairCandidate,
@@ -140,6 +141,7 @@ function SelectorWriteBackPanel({
   const selectedTarget = targets.find(target => target.key === selectedTargetKey) || targets[0] || null
   const targetOptions = targets.map(target => ({ value: target.key, label: target.label }))
   const recommendedTarget = insight?.recommendedTargetKey ? targets.find(target => target.key === insight.recommendedTargetKey) : null
+  const isFormList = selectedNode?.type === 'forms' && (result.listData?.mode === 'form-controls' || selectorFormControls(result).length > 0)
 
   return (
     <div className="rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3">
@@ -150,7 +152,7 @@ function SelectorWriteBackPanel({
             {selectedNode ? `${selectedNodeLabel || selectedNode.label || selectedNode.type} / ${selectedNode.type}` : '未选择节点'}
           </div>
         </div>
-        {selectedNode && selectedTarget ? <Badge variant="info">{selectedTarget.label}</Badge> : <Badge variant="warning">待选择</Badge>}
+        {selectedNode && selectedTarget ? <Badge variant="info">{isFormList ? '表单控件列表' : selectedTarget.label}</Badge> : <Badge variant="warning">待选择</Badge>}
       </div>
 
       {selectedNode && selectedTarget ? (

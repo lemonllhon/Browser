@@ -130,6 +130,56 @@ beforeEach(() => {
 })
 
 describe('ElementSelectorPanel', () => {
+  it('starts a forms list pick and shows all eight fieldset inputs before generic selector details', async () => {
+    const formControls = Array.from({ length: 8 }, (_, index) => ({
+      selector: `#launch-code-${index}`, labelText: `验证码第 ${index + 1} 位`,
+      tagName: 'input', inputType: 'number', suggestedType: 'text-field', name: 'launch_code[]', currentValue: '',
+    }))
+    vi.mocked(getRpaElementSelectorResult).mockResolvedValue({
+      ...pickedResult, tagName: 'fieldset', cssSelector: 'fieldset', xpath: '//fieldset',
+      listData: {
+        mode: 'form-controls', rootSelector: 'fieldset', controlCount: 8, formControls,
+        form: { tagName: 'fieldset', isFormControl: false },
+      },
+    })
+    render(<Harness
+      initialState={state({ session })}
+      node={{ ...node, type: 'forms', label: '表单', config: { formFields: [] } }}
+      onDefinitionChange={vi.fn()}
+    />)
+    fireEvent.click(screen.getByRole('button', { name: '列表拾取' }))
+    await waitFor(() => expect(startRpaElementSelector).toHaveBeenCalledTimes(1))
+    const [profileId, mode, context] = vi.mocked(startRpaElementSelector).mock.calls[0]
+    expect(profileId).toBe('profile-1')
+    expect(mode).toBe('list-root')
+    expect(JSON.parse(String(context))).toMatchObject({
+      purpose: 'form-controls', grounding: { nodeType: 'forms', configPath: '/config/formPickerRoot/selector' },
+    })
+    await waitFor(() => expect(screen.getByRole('button', { name: '读取结果' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: '读取结果' }))
+    const controlsHeading = await screen.findByText('已识别表单控件')
+    expect(screen.getByText('已选 8 / 8')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: /验证码第 \d 位/ })).toHaveLength(8)
+    expect(screen.getByRole('button', { name: '回填选中控件' })).toBeEnabled()
+    expect(screen.getByText('表单控件列表')).toBeInTheDocument()
+    expect(screen.queryByText('可能不是表单控件')).not.toBeInTheDocument()
+    expect(screen.queryByText(/当前元素不像原生表单控件/)).not.toBeInTheDocument()
+    expect(controlsHeading.compareDocumentPosition(screen.getByText('回填到当前节点')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('explains an empty form list instead of silently hiding the detection result', () => {
+    render(<Harness
+      initialState={state({ result: {
+        ...pickedResult, tagName: 'fieldset', listData: { mode: 'form-controls', formControls: [] },
+      } })}
+      node={{ ...node, type: 'forms', config: { formFields: [] } }}
+      onDefinitionChange={vi.fn()}
+    />)
+    expect(screen.getByRole('status')).toHaveTextContent('当前表单范围内没有识别到可回填的控件')
+    expect(screen.queryByText(/当前元素不像原生表单控件/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '回填选中控件' })).not.toBeInTheDocument()
+  })
+
   it('auto-starts a wizard request with the exact selector IPC sequence', async () => {
     render(<Harness
       initialState={state({ autoStartRequest: { id: 'wizard-1', mode: 'single', source: 'ecommerce-wizard', label: 'Title' } })}

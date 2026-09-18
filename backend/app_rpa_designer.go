@@ -26058,6 +26058,16 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
       return;
     }
     if (selectorMode === 'list-root') {
+      if (String(selectorContext.purpose || '').trim() === 'form-controls') {
+        const root = formRootFor(target) || target;
+        const controls = formControlsFor(root);
+        drawListBoxes([root], 'root');
+        drawListBoxes(controls.map(item => item.element), 'candidate', true);
+        box.style.display = 'none';
+        tip.style.display = 'block';
+        tip.textContent = '表单控件候选：' + controls.length + ' 个 · 点击确认';
+        return;
+      }
       const detected = detectList(target);
       drawListBoxes(detected.items, 'candidate');
       box.style.display = 'none';
@@ -26186,7 +26196,9 @@ func rpaElementSelectorInjectionScript(selectorMode string, selectorContext stri
     if (selectorMode === 'list-root' || selectorMode === 'list-field') {
       selectorPaused = true;
       tip.style.display = 'block';
-      tip.textContent = selectorMode === 'list-root' ? '列表范围已选择，请返回 Designer 填写列表 ID' : '字段已选择，请返回 Designer 确认字段';
+      tip.textContent = listData.mode === 'form-controls'
+        ? (listData.controlCount > 0 ? '已识别 ' + listData.controlCount + ' 个表单控件，请返回 Designer 选择后回填' : '未识别到可回填的表单控件，请返回 Designer 重新开始列表拾取并点击表单容器或控件')
+        : (selectorMode === 'list-root' ? '列表范围已选择，请返回 Designer 填写列表 ID' : '字段已选择，请返回 Designer 确认字段');
     } else {
       window.__lemonRpaSelectorStop();
     }

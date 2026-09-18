@@ -81,6 +81,12 @@ function SelectorFormsPanel({
     label: `${option.index}. ${option.text || option.value || '空选项'}${option.selected ? '（当前）' : ''}`,
   }))
   const detectedControls = selectorFormControls(result).length > 0 ? selectorFormControls(result) : formControls
+  const isFormList = stringFromUnknown(result?.listData?.mode) === 'form-controls' || detectedControls.length > 0
+  const formStatusText = isFormList
+    ? detectedControls.length > 0
+      ? `已识别 ${detectedControls.length} 个表单控件，选择需要的控件后点击“回填选中控件”。`
+      : '当前表单范围内没有识别到可回填的控件，请重新拾取包含输入框的表单容器。'
+    : selectorFormStatusText(formMeta, result)
   const [selectedControlKeys, setSelectedControlKeys] = useState<string[]>([])
   const detectedControlKeys = detectedControls.map((control, index) => selectorFormControlKey(control, index)).join('|')
 
@@ -126,7 +132,7 @@ function SelectorFormsPanel({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant={selector ? 'success' : 'warning'}>{selector ? selectorKindText(findBy) : '未配置'}</Badge>
-          <Badge variant={isFormControl ? 'success' : 'warning'}>{isFormControl ? '表单控件' : '可能不是表单控件'}</Badge>
+          <Badge variant={isFormList || isFormControl ? 'success' : 'warning'}>{isFormList ? `表单范围 · ${detectedControls.length} 个控件` : isFormControl ? '表单控件' : '可能不是表单控件'}</Badge>
         </div>
       </div>
 
@@ -177,6 +183,10 @@ function SelectorFormsPanel({
             })}
           </div>
         </div>
+      ) : isFormList ? (
+        <div role="status" className="mt-4 rounded-lg border border-[var(--color-warning)]/30 bg-[var(--color-warning)]/10 p-3 text-sm text-[var(--color-text-secondary)]">
+          {formStatusText}
+        </div>
       ) : null}
 
       <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
@@ -200,7 +210,7 @@ function SelectorFormsPanel({
             </Button>
           </div>
           <div className="rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs leading-5 text-[var(--color-text-muted)]">
-            {selectorFormStatusText(formMeta, result)}
+            {formStatusText}
           </div>
           <div className="grid gap-2 text-xs sm:grid-cols-2">
             <SelectorInfoTile label="标签" value={selectorFormMetaText(formMeta, 'tagName') || stringFromUnknown(result?.tagName) || '-'} />
