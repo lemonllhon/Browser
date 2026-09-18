@@ -18,6 +18,16 @@ function definition(nodes: WorkflowNode[], edges: WorkflowDefinition['edges'] = 
 }
 
 describe('config fields model', () => {
+  it('suggests split arrays, indexes and length in downstream runtime templates', () => {
+    const active = node('forms')
+    const workflow = definition([node('text-split', { variableName: 'codeDigits' }), active])
+    const context = createConfigEditorContext(workflow, active, undefined, undefined, type => ({ label: type }))
+    const tokens = runtimeTemplateTokenOptions(context.variableNames)
+    expect(tokens.map(token => token.value)).toEqual(expect.arrayContaining([
+      '{{variables.codeDigits}}', '{{variables.codeDigits.0}}', '{{variables.codeDigits.1}}', '{{variables.codeDigits.length}}',
+    ]))
+  })
+
   it('recognizes and normalizes reset-browser-data entry nodes', () => {
     const trigger = node('trigger')
     const reset = node('reset-browser-data')

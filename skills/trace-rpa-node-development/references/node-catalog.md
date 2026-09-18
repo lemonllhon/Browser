@@ -22,6 +22,8 @@
 
 ## 数据
 
-`insert-data`、`delete-data`、`log-data`、`slice-variable`、`increase-variable`、`regex-variable`、`data-mapping`、`sort-data`。
+`insert-data`、`delete-data`、`log-data`、`text-split`、`slice-variable`、`increase-variable`、`regex-variable`、`data-mapping`、`sort-data`。
+
+`text-split` 将文本按字符、固定长度、分隔符、行、空白或正则拆成独立字符串数组。编辑器提供同规则预览和数组/索引引用；`forms` 接收数组时逐项填写一组输入框。用法与边界见 `docs/rpa-text-split-node.md`。
 
 新增节点前先确认现有节点模式或组合模板是否已能表达需求，避免为单一场景制造重复节点。

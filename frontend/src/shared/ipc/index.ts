@@ -65,3 +65,4 @@ export { BinaryWebSocketProtoIpcClient, ProtoIpcClient, ProtoIpcError, RawProtoI
 export type { TraceProtoIpcConfig } from './transport'
 
 export type { ProtoJSONArray, ProtoJSONObject, ProtoJSONPrimitive, ProtoJSONValue } from './json'
+export { previewRpaDesignerTextSplit, type RpaTextSplitPreview } from './rpaDesigner'

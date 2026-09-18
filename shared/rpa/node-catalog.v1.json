@@ -20548,6 +20548,466 @@
       }
     },
     {
+      "type": "text-split",
+      "label": "文本拆分",
+      "group": "数据",
+      "description": "按字符、分隔符、行、固定长度或正则拆分文本，输出可用于表单和循环的数组",
+      "aliases": [],
+      "automaCategory": "data",
+      "automaId": "",
+      "docsUrl": "",
+      "runnerHandler": "textSplit",
+      "registryStatus": "trace-native",
+      "defaultConfig": {
+        "disableBlock": false,
+        "description": "",
+        "inputSource": "text",
+        "text": "",
+        "inputVariableName": "emailCode",
+        "mode": "characters",
+        "separator": ",",
+        "pattern": "[,;\\s]+",
+        "regexFlags": "",
+        "captureGroup": 0,
+        "chunkSize": 1,
+        "trimItems": false,
+        "omitEmpty": true,
+        "maxItems": 10000,
+        "variableName": "splitResult"
+      },
+      "legacyDefaultConfig": {
+        "disableBlock": false,
+        "description": "",
+        "inputSource": "text",
+        "text": "",
+        "inputVariableName": "emailCode",
+        "mode": "characters",
+        "separator": ",",
+        "pattern": "[,;\\s]+",
+        "regexFlags": "",
+        "captureGroup": 0,
+        "chunkSize": 1,
+        "trimItems": false,
+        "omitEmpty": true,
+        "maxItems": 10000,
+        "variableName": "splitResult"
+      },
+      "sections": [
+        {
+          "title": "拆分输入",
+          "description": "输出为字符串数组，保留验证码开头的 0。",
+          "fields": [
+            {
+              "key": "inputSource",
+              "label": "输入来源",
+              "kind": "select",
+              "required": false,
+              "defaultValue": "text",
+              "placeholder": "",
+              "hint": "",
+              "rows": 0,
+              "span": "",
+              "addLabel": "",
+              "language": "",
+              "conditionScope": "",
+              "visibleCondition": null,
+              "options": [
+                {
+                  "value": "text",
+                  "label": "文本 / 运行模板"
+                },
+                {
+                  "value": "variable",
+                  "label": "变量"
+                }
+              ],
+              "objectFields": [],
+              "aiWritable": true
+            },
+            {
+              "key": "text",
+              "label": "待拆分文本",
+              "kind": "textarea",
+              "required": false,
+              "defaultValue": "",
+              "placeholder": "",
+              "hint": "可以输入文本，或使用 {{variables.emailCode}} 引用前面节点的结果。",
+              "rows": 3,
+              "span": "full",
+              "addLabel": "",
+              "language": "",
+              "conditionScope": "",
+              "visibleCondition": {
+                "op": "equals",
+                "key": "inputSource",
+                "value": "text"
+              },
+              "options": [],
+              "objectFields": [],
+              "aiWritable": true
+            },
+            {
+              "key": "inputVariableName",
+              "label": "输入变量",
+              "kind": "variable-ref",
+              "required": true,
+              "defaultValue": "emailCode",
+              "placeholder": "",
+              "hint": "",
+              "rows": 0,
+              "span": "",
+              "addLabel": "",
+              "language": "",
+              "conditionScope": "",
+              "visibleCondition": {
+                "op": "equals",
+                "key": "inputSource",
+                "value": "variable"
+              },
+              "options": [],
+              "objectFields": [],
+              "aiWritable": true
+            }
+          ]
+        },
+        {
+          "title": "拆分规则",
+          "description": "预览与运行使用相同规则。",
+          "fields": [
+            {
+              "key": "mode",
+              "label": "拆分方式",
+              "kind": "select",
+              "required": false,
+              "defaultValue": "characters",
+              "placeholder": "",
+              "hint": "",
+              "rows": 0,
+              "span": "",
+              "addLabel": "",
+              "language": "",
+              "conditionScope": "",
+              "visibleCondition": null,
+              "options": [
+                {
+                  "value": "characters",
+                  "label": "逐字符（验证码）"
+                },
+                {
+                  "value": "fixed-length",
+                  "label": "固定长度分组"
+                },
+                {
+                  "value": "delimiter",
+                  "label": "指定分隔符"
+                },
+                {
+                  "value": "lines",
+                  "label": "按行"
+                },
+                {
+                  "value": "whitespace",
+                  "label": "连续空白"
+                },
+                {
+                  "value": "regex-split",
+                  "label": "正则分隔"
+                },
+                {
+                  "value": "regex-match",
+                  "label": "正则提取"
+                }
+              ],
+              "objectFields": [],
+              "aiWritable": true
+            },
+            {
+              "key": "separator",
+              "label": "分隔符",
+              "kind": "text",
+              "required": false,
+              "defaultValue": ",",
+              "placeholder": "",
+              "hint": "按完整文本分隔；分隔符本身不进入结果。",
+              "rows": 0,
+              "span": "",
+              "addLabel": "",
+              "language": "",
+              "conditionScope": "",
+              "visibleCondition": {
+                "op": "equals",
+                "key": "mode",
+                "value": "delimiter"
+              },
+              "options": [],
+              "objectFields": [],
+              "aiWritable": true
+            },
+            {
+              "key": "chunkSize",
+              "label": "每组字符数",
+              "kind": "number",
+              "required": false,
+              "defaultValue": 1,
+              "placeholder": "",
+              "hint": "",
+              "rows": 0,
+              "span": "",
+              "addLabel": "",
+              "language": "",
+              "conditionScope": "",
+              "visibleCondition": {
+                "op": "equals",
+                "key": "mode",
+                "value": "fixed-length"
+              },
+              "options": [],
+              "objectFields": [],
+              "aiWritable": true,
+              "min": 1,
+              "max": 10000
+            },
+            {
+              "key": "pattern",
+              "label": "正则表达式",
+              "kind": "text",
+              "required": false,
+              "defaultValue": "[,;\\s]+",
+              "placeholder": "",
+              "hint": "RE2 语法，不支持前后查找和反向引用。分隔模式不保留捕获组；提取模式可选择捕获组。",
+              "rows": 0,
+              "span": "full",
+              "addLabel": "",
+              "language": "",
+              "conditionScope": "",
+              "visibleCondition": {
+                "op": "in",
+                "key": "mode",
+                "values": [
+                  "regex-split",
+                  "regex-match"
+                ]
+              },
+              "options": [],
+              "objectFields": [],
+              "aiWritable": true
+            },
+            {
+              "key": "regexFlags",
+              "label": "正则标记",
+              "kind": "text",
+              "required": false,
+              "defaultValue": "",
+              "placeholder": "",
+              "hint": "i 忽略大小写，m 多行，s 点号匹配换行；默认处理全部匹配。",
+              "rows": 0,
+              "span": "",
+              "addLabel": "",
+              "language": "",
+              "conditionScope": "",
+              "visibleCondition": {
+                "op": "in",
+                "key": "mode",
+                "values": [
+                  "regex-split",
+                  "regex-match"
+                ]
+              },
+              "options": [],
+              "objectFields": [],
+              "aiWritable": true
+            },
+            {
+              "key": "captureGroup",
+              "label": "提取捕获组",
+              "kind": "number",
+              "required": false,
+              "defaultValue": 0,
+              "placeholder": "",
+              "hint": "0 为完整匹配，1 为第一个括号捕获组，以此类推。",
+              "rows": 0,
+              "span": "",
+              "addLabel": "",
+              "language": "",
+              "conditionScope": "",
+              "visibleCondition": {
+                "op": "equals",
+                "key": "mode",
+                "value": "regex-match"
+              },
+              "options": [],
+              "objectFields": [],
+              "aiWritable": true,
+              "min": 0
+            },
+            {
+              "key": "trimItems",
+              "label": "去除每项首尾空白",
+              "kind": "boolean",
+              "required": false,
+              "defaultValue": false,
+              "placeholder": "",
+              "hint": "",
+              "rows": 0,
+              "span": "",
+              "addLabel": "",
+              "language": "",
+              "conditionScope": "",
+              "visibleCondition": null,
+              "options": [],
+              "objectFields": [],
+              "aiWritable": true
+            },
+            {
+              "key": "omitEmpty",
+              "label": "忽略空结果",
+              "kind": "boolean",
+              "required": false,
+              "defaultValue": true,
+              "placeholder": "",
+              "hint": "",
+              "rows": 0,
+              "span": "",
+              "addLabel": "",
+              "language": "",
+              "conditionScope": "",
+              "visibleCondition": null,
+              "options": [],
+              "objectFields": [],
+              "aiWritable": true
+            },
+            {
+              "key": "maxItems",
+              "label": "最大结果数量",
+              "kind": "number",
+              "required": false,
+              "defaultValue": 10000,
+              "placeholder": "",
+              "hint": "1–10000；超出时停止并提示，不会静默截断。",
+              "rows": 0,
+              "span": "",
+              "addLabel": "",
+              "language": "",
+              "conditionScope": "",
+              "visibleCondition": null,
+              "options": [],
+              "objectFields": [],
+              "aiWritable": true,
+              "min": 1,
+              "max": 10000
+            }
+          ]
+        },
+        {
+          "title": "输出",
+          "description": "后续节点可引用完整数组、单项或数量。",
+          "fields": [
+            {
+              "key": "variableName",
+              "label": "结果变量名",
+              "kind": "text",
+              "required": true,
+              "defaultValue": "splitResult",
+              "placeholder": "",
+              "hint": "例如 codeDigits；完整数组 {{variables.codeDigits}}，第一项 {{variables.codeDigits.0}}，数量 {{variables.codeDigits.length}}。",
+              "rows": 0,
+              "span": "",
+              "addLabel": "",
+              "language": "",
+              "conditionScope": "",
+              "visibleCondition": null,
+              "options": [],
+              "objectFields": [],
+              "aiWritable": true
+            }
+          ]
+        },
+        {
+          "title": "默认配置补充",
+          "description": "由节点默认配置自动补齐，确保 schema 覆盖 Runner 可读取的配置键。",
+          "fields": [
+            {
+              "key": "disableBlock",
+              "label": "禁用节点",
+              "kind": "boolean",
+              "required": false,
+              "defaultValue": false,
+              "placeholder": "",
+              "hint": "默认配置补充字段，当前编辑器没有单独表单项。",
+              "rows": 0,
+              "span": "",
+              "addLabel": "",
+              "language": "",
+              "conditionScope": "",
+              "visibleCondition": null,
+              "options": [],
+              "objectFields": [],
+              "aiWritable": true
+            },
+            {
+              "key": "description",
+              "label": "description",
+              "kind": "text",
+              "required": false,
+              "defaultValue": "",
+              "placeholder": "",
+              "hint": "默认配置补充字段，当前编辑器没有单独表单项。",
+              "rows": 0,
+              "span": "",
+              "addLabel": "",
+              "language": "",
+              "conditionScope": "",
+              "visibleCondition": null,
+              "options": [],
+              "objectFields": [],
+              "aiWritable": true
+            }
+          ]
+        }
+      ],
+      "ports": [
+        {
+          "edgeType": "normal",
+          "label": "继续",
+          "condition": "节点执行完成后继续执行",
+          "minEdges": 0,
+          "maxEdges": 1
+        }
+      ],
+      "controlFlow": false,
+      "runtimeStateKeys": [],
+      "selectorAssignments": [],
+      "entry": false,
+      "loopController": false,
+      "ai": {
+        "eligible": true,
+        "minimumRisk": "low",
+        "riskRules": []
+      },
+      "repairPolicy": {
+        "eligible": false,
+        "writablePaths": [],
+        "resumeSafePaths": []
+      },
+      "aiDefaultConfig": {
+        "disableBlock": false,
+        "description": "",
+        "inputSource": "text",
+        "text": "",
+        "inputVariableName": "emailCode",
+        "mode": "characters",
+        "separator": ",",
+        "pattern": "[,;\\s]+",
+        "regexFlags": "",
+        "captureGroup": 0,
+        "chunkSize": 1,
+        "trimItems": false,
+        "omitEmpty": true,
+        "maxItems": 10000,
+        "variableName": "splitResult"
+      }
+    },
+    {
       "type": "slice-variable",
       "label": "切片变量",
       "group": "数据",

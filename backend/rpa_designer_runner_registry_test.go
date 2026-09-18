@@ -53,10 +53,10 @@ func TestRunnerRegistryWeb14(t *testing.T) {
 	assertRegistryMatchesCatalogGroup(t, registry, "Web 点击互动", 14)
 }
 
-func TestRunnerRegistryControlAndData15(t *testing.T) {
+func TestRunnerRegistryControlAndData16(t *testing.T) {
 	registry := newRpaDesignerRunnerRegistry()
 	registerRpaDesignerControlAndDataHandlers(registry)
-	assertRegistryMatchesCatalogGroups(t, registry, []string{"控制流", "数据"}, 15)
+	assertRegistryMatchesCatalogGroups(t, registry, []string{"控制流", "数据"}, 16)
 }
 
 func TestRunnerSharedHandlerAliases(t *testing.T) {

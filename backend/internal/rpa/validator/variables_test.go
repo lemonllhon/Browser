@@ -62,6 +62,21 @@ func TestValidateVariablesAndEligibility(t *testing.T) {
 	assertVariableFinding(t, insertReserved, "reserved_variable_output")
 }
 
+func TestValidateTextSplitArrayReferences(t *testing.T) {
+	definition := graphDefinition(
+		[]sharedrpa.WorkflowNode{
+			graphNode("trigger", "trigger", nil),
+			graphNode("split", "text-split", map[string]any{"text": "01234567", "variableName": "codeDigits"}),
+			graphNode("delay", "text-split", map[string]any{"text": "{{variables.codeDigits.0}} / {{variables.codeDigits.length}}", "variableName": "again"}),
+		},
+		[]sharedrpa.WorkflowEdge{graphEdge("a", "trigger", "split", "normal"), graphEdge("b", "split", "delay", "normal")},
+	)
+	report, err := ValidateDefinition(ValidationContext{}, definition)
+	if err != nil || !report.ApplyEnabled {
+		t.Fatalf("split workflow failed validation: %v, %+v", err, report)
+	}
+}
+
 func assertNoVariableFinding(t *testing.T, definition sharedrpa.WorkflowDefinition) {
 	t.Helper()
 	report, err := ValidateDefinition(ValidationContext{}, definition)

@@ -258,7 +258,7 @@ func catalogNodeForTest(catalog NodeCatalog, nodeType string) (CatalogNode, bool
 }
 
 func TestCatalog(t *testing.T) {
-	if len(mustCatalog(t).Nodes) != 60 {
+	if len(mustCatalog(t).Nodes) != 61 {
 		t.Fatal("canonical catalog is incomplete")
 	}
 }
@@ -274,10 +274,10 @@ func TestCatalogGroupBrowser15(t *testing.T) { assertCatalogGroupCount(t, "Brows
 func TestCatalogGroupWeb14(t *testing.T)     { assertCatalogGroupCount(t, "Web", 14) }
 func TestCatalogGroupControl7(t *testing.T)  { assertCatalogGroupCount(t, "Control", 7) }
 
-func TestCatalogGroupData8AndTotal60(t *testing.T) {
-	assertCatalogGroupCount(t, "Data", 8)
-	if count := len(mustCatalog(t).Nodes); count != 60 {
-		t.Fatalf("catalog has %d nodes; want 60", count)
+func TestCatalogGroupData9AndTotal61(t *testing.T) {
+	assertCatalogGroupCount(t, "Data", 9)
+	if count := len(mustCatalog(t).Nodes); count != 61 {
+		t.Fatalf("catalog has %d nodes; want 61", count)
 	}
 }
 

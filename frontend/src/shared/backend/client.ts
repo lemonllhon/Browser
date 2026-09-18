@@ -35,3 +35,4 @@ export type { RpaAssistantClarification, RpaAssistantClarificationAnswer, RpaAss
 export type { RpaAssistantClearResult, RpaAssistantDowngradeResult, RpaAssistantFailureCategory, RpaAssistantRepairCheckpoint, RpaAssistantRepairEvent, RpaAssistantRepairPreview, RpaAssistantRepairScope, RpaAssistantSessionEvent, RpaAssistantSessionPage, RpaAssistantSessionSummary } from '../ipc'
 export type { RpaAssistantAttachment, RpaAssistantAuthorizedImage, RpaAssistantConversationMessage, RpaAssistantImageAuthorization } from '../ipc'
 export type { RpaDesignerRiskFinding, RpaDesignerRiskLevel, RpaDesignerRunPreflight, RpaDesignerTrialPermit } from '../ipc'
+export { previewRpaDesignerTextSplit, type RpaTextSplitPreview } from '../ipc'

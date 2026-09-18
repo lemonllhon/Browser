@@ -19,13 +19,26 @@ function canonicalConfig(nodeType: string, config: Record<string, unknown>): Rec
 }
 
 describe('shared RPA contracts alias', () => {
+  it('restores split node defaults while preserving saved rules and form references', () => {
+    const initial = JSON.stringify({ schemaVersion: 1, nodes: [
+      { id: 'split', type: 'text-split', config: { text: '{{variables.emailCode}}', mode: 'regex-match', pattern: '(\\d)', captureGroup: 1, variableName: 'codeDigits' } },
+      { id: 'form', type: 'forms', config: { formFields: [{ selector: 'input[name="launch_code[]"]', value: '{{variables.codeDigits}}' }] } },
+    ], edges: [{ source: 'split', target: 'form' }], variables: { emailCode: '01234567' } })
+    const normalized = parseWorkflowDefinition(initial)
+    expect(normalized.nodes[0].type).toBe('text-split')
+    expect(normalized.nodes[0].config).toMatchObject({ inputSource: 'text', mode: 'regex-match', pattern: '(\\d)', captureGroup: 1, maxItems: 10000, variableName: 'codeDigits' })
+    const reopened = parseWorkflowDefinition(stringifyWorkflowDefinition(normalized))
+    expect(reopened).toEqual(normalized)
+    expect(reopened.nodes[1].config.formFields).toEqual([{ selector: 'input[name="launch_code[]"]', value: '{{variables.codeDigits}}' }])
+  })
+
   it('loads the complete catalog and template blueprints through the shared alias', () => {
     expect(rpaNodeCatalog).toMatchObject({
       schemaVersion: 1,
       kind: 'trace-rpa-node-catalog',
     })
-    expect(rpaNodeCatalog.nodes).toHaveLength(60)
-    expect(new Set(rpaNodeCatalog.nodes.map(node => node.type))).toHaveProperty('size', 60)
+    expect(rpaNodeCatalog.nodes).toHaveLength(61)
+    expect(new Set(rpaNodeCatalog.nodes.map(node => node.type))).toHaveProperty('size', 61)
     expect(rpaAICatalogNodes().every(node => node.ai.eligible)).toBe(true)
     expect(rpaCatalogNodeFor('delay')?.runnerHandler).toBe('delay')
     expect(normalizeRpaCatalogNodeType('go-forward')).toBe('forward-page')

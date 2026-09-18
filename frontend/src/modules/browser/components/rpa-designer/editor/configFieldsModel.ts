@@ -186,6 +186,10 @@ export function createConfigEditorContext(
   nodes.forEach(node => {
     const config = node.config || {}
     addSetValue(variableNames, config.variableName)
+    if (node.type === 'text-split' && configToText(config.variableName).trim()) {
+      const name = configToText(config.variableName).trim()
+      for (const suffix of ['0', '1', 'length']) variableNames.add(`${name}.${suffix}`)
+    }
     addSetValue(variableNames, config.varSourceName)
     addSetValue(variableNames, config.emailVariableName)
     addSetValue(variableNames, config.codeVariableName)

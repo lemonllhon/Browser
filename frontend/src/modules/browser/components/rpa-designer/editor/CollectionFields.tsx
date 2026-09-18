@@ -161,7 +161,7 @@ export function FormControlListField({
               </FormItem>
             </div>
             <div className="mt-3 grid items-end gap-3 md:grid-cols-2">
-              <FormItem label="输入值来源">
+              <FormItem label="输入值来源" hint="拆分节点的数组可作为输入值：每项按页面顺序填入一个匹配输入框。单项可用 {{variables.codeDigits.0}}。">
                 <Select value={source} onChange={event => updateRow(index, 'valueSource', event.target.value)} options={formValueSourceOptions} />
               </FormItem>
               <FormItem label="输出变量名（读取动作可用）">

@@ -160,6 +160,57 @@ describe('ElementSelectorPanel', () => {
     vi.useRealTimers()
   })
 
+  it('retains the form root and token across empty polls before applying selected controls', async () => {
+    const formControls = [
+      { selector: '#email', labelText: 'Email', suggestedType: 'text-field' },
+      { selector: '#password', labelText: 'Password', suggestedType: 'text-field' },
+      { selector: '#login', labelText: 'Username', suggestedType: 'text-field' },
+      { selector: '#copilot', labelText: 'Copilot', suggestedType: 'checkbox' },
+      { selector: '#marketing', labelText: 'Marketing', suggestedType: 'checkbox' },
+    ]
+    const formResult = {
+      ...pickedResult, tagName: 'form', cssSelector: '#signup', xpath: '//form',
+      listData: { mode: 'form-controls', rootSelector: '#signup', formControls },
+      selectorCandidates: [{ candidateId: 'form-candidate', kind: 'cssSelector', selector: '#signup', label: 'Form', score: 100, stability: 'high', count: 1, rects: [], framePath: [], shadowPath: [], selectorAction: {} }],
+    }
+    vi.mocked(getRpaElementSelectorResult).mockResolvedValue({
+      ...pickedResult, picked: false, cssSelector: '', xpath: '', listData: {}, userPickToken: '',
+    }).mockResolvedValueOnce(formResult)
+    vi.mocked(consumeRpaAssistantUserPick).mockResolvedValue({
+      operationId: 'form-pick', nodeId: 'node-1', clientRef: '', nodeType: 'forms', configPath: '/config/formPickerRoot/selector',
+      nativeConfig: {
+        formPickerRoot: { selector: '#signup', findBy: 'cssSelector' },
+        selectorBindings: { '/config/formPickerRoot/selector': { source: 'user-pick', selected: { selector: '#signup', kind: 'cssSelector' } } },
+      },
+    })
+    const onResolvedSelectorAssignment = vi.fn()
+    const onDefinitionChange = vi.fn()
+    vi.useFakeTimers()
+    try {
+      render(<Harness
+        initialState={state({ session: { ...session, selectorActive: true } })}
+        node={{ ...node, type: 'forms', label: 'Form', config: { formFields: [] } }}
+        onDefinitionChange={onDefinitionChange}
+        onResolvedSelectorAssignment={onResolvedSelectorAssignment}
+      />)
+      for (let poll = 0; poll < 3; poll += 1) {
+        await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+      }
+      expect(getRpaElementSelectorResult).toHaveBeenCalledTimes(3)
+      expect(screen.queryByText('等待拾取结果')).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: /Copilot/ }))
+      fireEvent.click(screen.getByRole('button', { name: /Marketing/ }))
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: '回填选中控件' })) })
+      expect(consumeRpaAssistantUserPick).toHaveBeenCalledWith('pick_opaque', 'form-candidate')
+      expect(onResolvedSelectorAssignment).toHaveBeenCalledTimes(1)
+      expect(onResolvedSelectorAssignment.mock.calls[0][0]).toMatchObject({ configPath: '/config/formPickerRoot/selector' })
+      expect(onResolvedSelectorAssignment.mock.calls[0][1].formFields.map((field: { selector: string }) => field.selector)).toEqual(['#email', '#password', '#login'])
+      expect(onDefinitionChange).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('consumes the one-use backend token before applying a selector patch', async () => {
     const onDefinitionChange = vi.fn<Parameters<DefinitionChangeHandler>, ReturnType<DefinitionChangeHandler>>()
     const onResolvedSelectorAssignment = vi.fn()

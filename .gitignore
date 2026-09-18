@@ -83,6 +83,7 @@ docs/*
 !docs/cpu-gpu-multiwindow-optimization-plan.md
 !docs/macos-release-process.md
 !docs/rpa-element-selector-node-adaptation-plan.md
+!docs/rpa-text-split-node.md
 !docs/fingerprint-browser-instance-parameters.md
 !docs/proxy-chain-probe-plan.md
 !docs/proxy-fast-launch-plan.md

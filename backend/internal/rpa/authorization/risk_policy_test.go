@@ -25,7 +25,7 @@ func TestRiskPolicyAllCatalogNodes(t *testing.T) {
 			t.Fatalf("catalog node %s: %v", catalogNode.Type, err)
 		}
 	}
-	if len(catalog.Nodes) != 60 {
+	if len(catalog.Nodes) != 61 {
 		t.Fatalf("catalog node count = %d", len(catalog.Nodes))
 	}
 }

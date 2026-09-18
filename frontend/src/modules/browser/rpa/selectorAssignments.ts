@@ -114,6 +114,58 @@ export function nextFormFieldSelectorConfigPath(config: WorkflowNodeConfig): str
   return `/config/formFields/${materializedCount}/selector`
 }
 
+export function updateConfigWithManualSelectorEdit(
+  nodeType: string,
+  config: WorkflowNodeConfig,
+  key: string,
+  value: unknown,
+): WorkflowNodeConfig {
+  const updated = { ...config, [key]: value }
+  const contracts = rpaCatalogNodeFor(normalizeRpaCatalogNodeType(nodeType))?.selectorAssignments || []
+  let result = updated
+  for (const contract of contracts as readonly SelectorAssignmentContract[]) {
+    const pattern = selectorPath(contract)
+    const paths = new Set([...concretePaths(config, pattern), ...concretePaths(updated, pattern)])
+    // Removed collection rows can still have bindings indexed by their old paths.
+    const bindings = valueAtPath(config, contract.bindingPath)
+    if (isRecord(bindings)) {
+      Object.keys(bindings).forEach(path => {
+        if (pathCaptures(pattern, path) !== null) paths.add(path)
+      })
+    }
+    for (const path of paths) {
+      const captures = pathCaptures(pattern, path) || []
+      const findByPath = companionPath(contract.findByPath, contract.findByPathPattern, captures)
+      if (pointerParts(path)?.[0] !== key && pointerParts(findByPath)?.[0] !== key) continue
+      const selector = selectorText(valueAtPath(updated, path))
+      const findBy = selectorText(valueAtPath(updated, findByPath))
+      const binding = isRecord(bindings) ? bindings[path] : undefined
+      const staleBinding = isRecord(binding) && (!isRecord(binding.selected)
+        || binding.selected.selector !== selector
+        || (findByPath !== '' && binding.selected.kind !== findBy))
+      if (!staleBinding && selectorText(valueAtPath(config, path)) === selector
+        && selectorText(valueAtPath(config, findByPath)) === findBy) continue
+
+      if (result === updated) result = structuredClone(updated)
+      const currentBindings = valueAtPath(result, contract.bindingPath)
+      if (isRecord(currentBindings)) {
+        delete currentBindings[path]
+        if (Object.keys(currentBindings).length === 0) deletePath(result, contract.bindingPath)
+      }
+      const actionPath = companionPath(contract.selectorActionPath, contract.selectorActionPath, captures)
+      if (actionPath) {
+        deletePath(result, actionPath)
+        // Old candidates and coordinates could otherwise click the previously picked element.
+        // Keep frame/shadow scope so editing a selector inside an iframe still works.
+        for (const field of ['selectorCandidates', 'lastSelectorPick', 'lastSelectorRepair', 'selectorRepairHistory', 'recordingProvenance', 'recordedEvent']) {
+          deletePath(result, siblingPath(actionPath, field))
+        }
+      }
+    }
+  }
+  return result
+}
+
 export function stripPickerSelectorProvenance(
   patch: Record<string, unknown>,
   existing: Record<string, unknown>,
@@ -174,7 +226,35 @@ function pathCaptures(pattern: string, concrete: string): string[] | null {
   return captures
 }
 
+function selectorText(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+function concretePaths(config: WorkflowNodeConfig, pattern: string): string[] {
+  const parts = pointerParts(pattern)
+  if (!parts) return []
+  const expand = (current: unknown, index: number, path: string): string[] => {
+    if (index === parts.length) return [path]
+    const part = parts[index]
+    if (part === '*') {
+      if (!Array.isArray(current) && !isRecord(current)) return []
+      return Object.keys(current).flatMap(key => expand((current as Record<string, unknown>)[key], index + 1, `${path}/${escapePointer(key)}`))
+    }
+    const child = Array.isArray(current) ? current[Number(part)] : isRecord(current) ? current[part] : undefined
+    return expand(child, index + 1, `${path}/${escapePointer(part)}`)
+  }
+  return expand(config, 0, '/config')
+}
+
+function deletePath(config: WorkflowNodeConfig, path: string) {
+  const parent = valueAtPath(config, path.slice(0, path.lastIndexOf('/')))
+  const parts = pointerParts(path)
+  const key = parts?.[parts.length - 1]
+  if (key !== undefined && isRecord(parent)) delete parent[key]
+}
+
 function valueAtPath(config: WorkflowNodeConfig, path: string): unknown {
+  if (path === '/config') return config
   const parts = pointerParts(path)
   if (!parts) return undefined
   let current: unknown = config

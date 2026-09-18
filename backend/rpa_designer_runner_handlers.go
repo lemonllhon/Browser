@@ -192,6 +192,9 @@ func registerRpaDesignerControlAndDataHandlers(registry *rpaDesignerRunnerRegist
 		rpaDesignerRunnerRegistration{NodeType: "slice-variable", HandlerID: "sliceVariable", Handler: func(_ *App, _ context.Context, _ *rpaDesignerTargetSession, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
 			return rpaDesignerRunSliceVariable(node.Config, runCtx)
 		}},
+		rpaDesignerRunnerRegistration{NodeType: "text-split", HandlerID: "textSplit", Handler: func(_ *App, ctx context.Context, _ *rpaDesignerTargetSession, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
+			return rpaDesignerRunTextSplit(ctx, node.Config, runCtx)
+		}},
 		rpaDesignerRunnerRegistration{NodeType: "increase-variable", HandlerID: "increaseVariable", Handler: func(_ *App, _ context.Context, _ *rpaDesignerTargetSession, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
 			return rpaDesignerRunIncreaseVariable(node.Config, runCtx)
 		}},

@@ -150,7 +150,7 @@ const readLatestSelectorResult = async (emptyMessage: string) => {
       const nextResult = await getRpaElementSelectorResult(activeProfileId)
       const usableResult = selectorResultIsUsable(nextResult)
       onSelectorStateChange(current => ({
-        result: nextResult,
+        result: usableResult ? nextResult : current.result,
         history: usableResult ? appendSelectorHistory(current.history, nextResult) : current.history,
         ...(usableResult && current.session ? { session: { ...current.session, selectorActive: false } } : {}),
       }))
@@ -372,7 +372,7 @@ const handleStopSelector = async () => {
     try {
       setBusyAction('stop')
       const info = await stopRpaElementSelector(activeProfileId)
-      onSelectorStateChange({ session: info, result: null })
+      onSelectorStateChange({ session: info, result: null, formControls: [] })
       toast.success('元素拾取已停止')
     } catch (error) {
       toast.error(errorToMessage(error, '停止元素拾取失败'))
@@ -390,7 +390,9 @@ const refreshSelectorResult = async (activeProfileId = session?.profileId || pro
       const listMode = stringFromUnknown(nextResult.listData?.mode)
       const detectedFormControls = listMode === 'form-controls' ? arrayFromUnknown(nextResult.listData?.formControls) : []
       onSelectorStateChange(current => ({
-        result: nextResult,
+        // List results are consumed by the backend; later empty polls are not a new pick.
+        // Retain the root selector and its token together with the detected controls.
+        result: usableResult ? nextResult : current.result,
         formControls: listMode === 'form-controls' ? detectedFormControls : current.formControls,
         history: usableResult ? appendSelectorHistory(current.history, nextResult) : current.history,
       }))

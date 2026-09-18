@@ -103,7 +103,7 @@ func collectProducedVariableNames(node sharedrpa.WorkflowNode, names, reserved m
 		}
 	case "export-data":
 		add(node.Config["assignVariableName"])
-	case "tab-url", "handle-download", "get-text", "attribute-value", "webhook", "save-assets", "take-screenshot", "log-data", "data-mapping", "sort-data":
+	case "text-split", "tab-url", "handle-download", "get-text", "attribute-value", "webhook", "save-assets", "take-screenshot", "log-data", "data-mapping", "sort-data":
 		add(node.Config["variableName"])
 	case "forms":
 		add(node.Config["variableName"])

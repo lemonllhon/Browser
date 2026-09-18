@@ -1,4 +1,5 @@
 import { configArray, configToBool, configToText, isPlainObject, recordFromUnknown } from '../model/configValue'
+import { updateConfigWithManualSelectorEdit } from '../../../rpa/selectorAssignments'
 import type {
   BlockGroupKey,
   WorkflowDefinition,
@@ -126,9 +127,10 @@ function runtimeVariableRenamesForConfigChange(node: WorkflowNode, key: string, 
     const to = effectiveRuntimeOutputVariableName(value, fallback)
     return from && to && from !== to ? [{ from, to }] : []
   }
-  if (node.type === 'random-generator' && key === 'variableName') {
-    const from = effectiveRuntimeOutputVariableName(node.config[key], 'generatedValue')
-    const to = effectiveRuntimeOutputVariableName(value, 'generatedValue')
+  if (['random-generator', 'text-split'].includes(node.type) && key === 'variableName') {
+    const fallback = node.type === 'text-split' ? 'splitResult' : 'generatedValue'
+    const from = effectiveRuntimeOutputVariableName(node.config[key], fallback)
+    const to = effectiveRuntimeOutputVariableName(value, fallback)
     return from && to && from !== to ? [{ from, to }] : []
   }
   if (node.type === 'random-generator' && key === 'outputs') {
@@ -151,7 +153,9 @@ function runtimeVariableRenamesForConfigChange(node: WorkflowNode, key: string, 
 function replaceRuntimeVariableTemplate(value: string, renames: RuntimeVariableRename[]): string {
   return renames.reduce((result, rename) => result
     .split(`{{variables.${rename.from}}}`)
-    .join(`{{variables.${rename.to}}}`), value)
+    .join(`{{variables.${rename.to}}}`)
+    .split(`{{variables.${rename.from}.`)
+    .join(`{{variables.${rename.to}.`), value)
 }
 
 function renameRuntimeVariableReferences(
@@ -162,10 +166,18 @@ function renameRuntimeVariableReferences(
 ): unknown {
   if (typeof value === 'string') {
     const templateValue = replaceRuntimeVariableTemplate(value, renames)
-    const directVariableReference = ['valueVariableName', 'varSourceName', 'sourceEmailVariableName', 'receiveEmailVariableName'].includes(contextKey)
+    const directVariableReference = ['valueVariableName', 'inputVariableName', 'varSourceName', 'sourceEmailVariableName', 'receiveEmailVariableName'].includes(contextKey)
     if (!variableObject && !directVariableReference) return templateValue
-    const matchingRename = renames.find(rename => rename.from === value.trim())
-    return matchingRename ? value.replace(value.trim(), matchingRename.to) : templateValue
+    const path = value.trim()
+    for (const rename of renames) {
+      for (const prefix of ['', 'variables.']) {
+        const from = `${prefix}${rename.from}`
+        if (path === from || path.startsWith(`${from}.`)) {
+          return value.replace(path, `${prefix}${rename.to}${path.slice(from.length)}`)
+        }
+      }
+    }
+    return templateValue
   }
   if (Array.isArray(value)) return value.map(item => renameRuntimeVariableReferences(item, renames, contextKey, variableObject))
   if (!isPlainObject(value)) return value
@@ -211,7 +223,7 @@ export function updateWorkflowNodeConfigWithRuntimeRenames(
   return {
     ...definition,
     nodes: definition.nodes.map(node => {
-      if (node.id === nodeId) return { ...node, config: { ...node.config, [key]: value } }
+      if (node.id === nodeId) return { ...node, config: updateConfigWithManualSelectorEdit(node.type, node.config, key, value) }
       if (!downstreamIds.has(node.id)) return node
       return {
         ...node,

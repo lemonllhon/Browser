@@ -4702,6 +4702,8 @@ func rpaDesignerCompactLogValue(value interface{}, depth int) interface{} {
 			out = append(out, rpaDesignerCompactLogValue(item, depth+1))
 		}
 		return out
+	case []string:
+		return rpaDesignerCompactLogValue(rpaDesignerDataItemsFromValue(typed), depth)
 	case string:
 		if len(typed) > 2000 {
 			return map[string]interface{}{
@@ -4725,6 +4727,8 @@ func rpaDesignerLogValueSummary(value interface{}) map[string]interface{} {
 		return rpaDesignerArrayLogSummary(items, 0)
 	}
 	switch typed := value.(type) {
+	case []string:
+		return rpaDesignerArrayLogSummary(rpaDesignerDataItemsFromValue(typed), 0)
 	case []interface{}:
 		return rpaDesignerArrayLogSummary(typed, 0)
 	case map[string]interface{}:
@@ -6265,7 +6269,12 @@ func rpaDesignerResolveFormInputValue(config map[string]any, runCtx *rpaDesigner
 		name := strings.TrimSpace(firstNonEmptyString(out["valueVariableName"], out["sourceVariableName"], out["variableName"]))
 		if name != "" {
 			if value, ok := rpaDesignerLookupRunValue(name, runCtx); ok {
-				out["value"] = rpaDesignerConditionComparableString(value)
+				switch value.(type) {
+				case []string, []any:
+					out["value"] = value
+				default:
+					out["value"] = rpaDesignerConditionComparableString(value)
+				}
 			}
 		}
 	case "email-address", "email":
@@ -18595,8 +18604,38 @@ func rpaDesignerLookupRunValue(path string, runCtx *rpaDesignerRunContext) (any,
 		path = strings.TrimPrefix(path, "variables.")
 	} else {
 		current = runCtx.LastOutput
+		root := strings.SplitN(path, ".", 2)[0]
+		if _, exists := runCtx.LastOutput[root]; !exists {
+			if _, exists := runCtx.Variables[root]; exists {
+				current = runCtx.Variables
+			}
+		}
 	}
 	for _, part := range strings.Split(path, ".") {
+		switch values := current.(type) {
+		case []string:
+			if part == "length" {
+				current = len(values)
+				continue
+			}
+			index, err := strconv.Atoi(part)
+			if err != nil || index < 0 || index >= len(values) {
+				return nil, false
+			}
+			current = values[index]
+			continue
+		case []any:
+			if part == "length" {
+				current = len(values)
+				continue
+			}
+			index, err := strconv.Atoi(part)
+			if err != nil || index < 0 || index >= len(values) {
+				return nil, false
+			}
+			current = values[index]
+			continue
+		}
 		raw, ok := current.(map[string]interface{})
 		if !ok {
 			if alt, ok := current.(map[string]any); ok {
@@ -20062,6 +20101,29 @@ func rpaDesignerFormsExpression(config map[string]any) string {
   }
   const selectedItems = findAll(cfg);
   const elementsForSplit = collectFormFillTargets(selectedItems);
+  if (Array.isArray(cfg.value) && !cfg.getValue) {
+    const elements = elementsForSplit.filter(item => !isCheckable(item) && !["hidden", "button", "submit", "reset", "image", "file"].includes(String(item.type || "").toLowerCase()));
+    if (!elements.length || elements.length !== cfg.value.length) {
+      return { ok: false, error: "数组项数（" + cfg.value.length + "）与表单输入框数（" + elements.length + "）不一致，请检查选择器或拆分规则", selector: cfg.selector || "" };
+    }
+    if (cfg.value.some(value => value !== null && !["string", "number", "boolean"].includes(typeof value))) {
+      return { ok: false, error: "表单数组只能包含文本、数字或布尔值", selector: cfg.selector || "" };
+    }
+    const values = cfg.value.map((value, index) => {
+      const text = value == null ? "" : String(value);
+      return cfg.clearValue === false || cfg.clearValue === "false" ? String(elements[index].value || elements[index].textContent || "") + text : text;
+    });
+    for (let index = 0; index < elements.length; index++) {
+      const maxLength = Number(elements[index].getAttribute && elements[index].getAttribute("maxlength"));
+      if (maxLength > 0 && values[index].length > maxLength) {
+        return { ok: false, error: "数组第 " + (index + 1) + " 项超过输入框长度限制", selector: cfg.selector || "" };
+      }
+    }
+    elements.forEach((item, index) => setFormValue(item, values[index]));
+    const failedIndex = elements.findIndex((item, index) => String("value" in item ? item.value : item.textContent || "") !== values[index]);
+    if (failedIndex >= 0) return { ok: false, error: "数组第 " + (failedIndex + 1) + " 项未成功写入输入框，请检查控件类型或页面校验", selector: cfg.selector || "" };
+    return { ok: true, selector: cfg.selector || "", value: values, count: elements.length, filledCount: elements.length, arrayValuesAcrossElements: true };
+  }
   const valueSource = String(cfg.valueSource || cfg.inputSource || "").toLowerCase();
   const autoSplitEmailCode = ["email-code", "verification-code", "code"].includes(valueSource) && elementsForSplit.length > 1;
   const splitAcrossElements = Boolean(cfg.splitValueAcrossElements || cfg.fillMultipleInputs || cfg.otpSplit || autoSplitEmailCode);
@@ -20138,6 +20200,9 @@ func rpaDesignerFormsExpression(config map[string]any) string {
 
 func rpaDesignerFormsNeedCDPFallback(config map[string]any, output map[string]interface{}) (string, bool) {
 	if config == nil || output == nil || rpaDesignerConfigBool(config, "getValue", false) {
+		return "", false
+	}
+	if rpaDesignerConfigBool(output, "arrayValuesAcrossElements", false) {
 		return "", false
 	}
 	typeName := strings.ToLower(strings.TrimSpace(rpaDesignerConfigString(config, "type", "text-field")))

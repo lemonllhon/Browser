@@ -1,4 +1,5 @@
 import {
+  METHOD_RPA_DESIGNER_TEXT_SPLIT_PREVIEW,
   METHOD_RPA_DESIGNER_RUN,
   METHOD_RPA_DESIGNER_PARAMETER_PROMPT_RESOLVE,
   METHOD_RPA_DESIGNER_RUN_CANCEL,
@@ -491,6 +492,17 @@ export async function previewRpaDesignerDynamicCapture(profileId: string, dynami
     30000,
   )
   return parseDesignerJsonResponse<ProtoRpaDesignerDynamicCapturePreview>(payload, { ok: false, error: '动态采集预览结果为空' })
+}
+
+export type RpaTextSplitPreview = { items: string[]; count: number; truncated: boolean }
+
+export async function previewRpaDesignerTextSplit(config: Record<string, unknown>): Promise<RpaTextSplitPreview> {
+  const payload = await rpaDesignerProtoClient.request(
+    METHOD_RPA_DESIGNER_TEXT_SPLIT_PREVIEW,
+    encodeStringField(1, JSON.stringify(config)),
+    10000,
+  )
+  return parseDesignerJsonResponse<RpaTextSplitPreview>(payload, { items: [], count: 0, truncated: false })
 }
 
 export async function runRpaDesignerWorkflow(input: ProtoRpaDesignerRunInput): Promise<ProtoRpaDesignerRunResult> {

@@ -15,6 +15,7 @@ import { designerPackageTypeText } from '../packages/packageModel'
 import { EmailNodeAccountPoolSettings, EmailNodeLemonMailSettings, EmailNodeServiceSettings } from '../settings/SettingsPanel'
 import { resolveDesignerStorage } from '../storage/storageModel'
 import { ConfigFields } from './ConfigFields'
+import { TextSplitPreview } from './TextSplitPreview'
 import type { ExportPreviewRuntimeContext } from './exportModel'
 import { TriggerBlockEditor } from './TriggerEditor'
 import { triggerConfigKeys } from './triggerModel'
@@ -171,6 +172,7 @@ export function NodeEditModal({
             onChange={(key, value) => onUpdateConfig(node.id, key, value)}
           />
         </div>
+        {node.type === 'text-split' ? <TextSplitPreview key={node.id} config={node.config} onChange={(key, value) => onUpdateConfig(node.id, key, value)} /> : null}
         {node.type === 'email' && (() => {
           const provider = configToText(node.config.provider || template.defaultConfig.provider)
           const mode = configToText(node.config.mode || template.defaultConfig.mode)

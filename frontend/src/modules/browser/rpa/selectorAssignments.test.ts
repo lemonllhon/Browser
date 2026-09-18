@@ -11,8 +11,9 @@ import {
   selectorCandidateID,
   selectorConfigPath,
   stripPickerSelectorProvenance,
+  updateConfigWithManualSelectorEdit,
 } from './selectorAssignments'
-import type { WorkflowDefinition, WorkflowNode } from './types'
+import type { WorkflowDefinition, WorkflowNode, WorkflowNodeConfig } from './types'
 
 const node: WorkflowNode = {
   id: 'click-1', type: 'event-click', label: 'Click', x: 0, y: 0,
@@ -121,7 +122,90 @@ describe('selector assignments', () => {
       selectorBindings: existing.selectorBindings,
     })
   })
+
+  it('clears the old binding, coordinates and fallback targets when a picked selector is edited', () => {
+    const config = pickedConfig('form.position-relative.js-octocaptcha-parent')
+    const original = structuredClone(config)
+    const updated = updateConfigWithManualSelectorEdit('event-click', config, 'selector', 'button[type="submit"]')
+    expect(updated).toEqual({
+      selector: 'button[type="submit"]', findBy: 'cssSelector',
+      framePath: [{ selector: '#frame' }], shadowPath: ['#shadow'],
+      __framePathOverride: true, __shadowPathOverride: true, waitSelectorTimeout: 5000,
+    })
+    expect(config).toEqual(original)
+  })
+
+  it('clears a binding when only its selector kind changes', () => {
+    const updated = updateConfigWithManualSelectorEdit('event-click', pickedConfig('button'), 'findBy', 'xpath')
+    expect(updated.findBy).toBe('xpath')
+    expect(updated.selectorBindings).toBeUndefined()
+    expect(updated.selectorAction).toBeUndefined()
+  })
+
+  it('preserves valid bindings for unchanged selectors and unrelated edits', () => {
+    const config = pickedConfig('button')
+    expect(updateConfigWithManualSelectorEdit('event-click', config, 'selector', 'button')).toEqual(config)
+    expect(updateConfigWithManualSelectorEdit('event-click', config, 'selector', ' button ').selectorBindings).toBe(config.selectorBindings)
+    expect(updateConfigWithManualSelectorEdit('event-click', config, 'waitSelectorTimeout', 10000)).toEqual({ ...config, waitSelectorTimeout: 10000 })
+    const stale = { ...config, selector: '.new' }
+    expect(updateConfigWithManualSelectorEdit('event-click', stale, 'waitSelectorTimeout', 10000).selectorBindings).toBe(config.selectorBindings)
+  })
+
+  it('repairs a previously saved mismatch when the current selector is explicitly entered again', () => {
+    const config = { ...pickedConfig('form'), selector: 'button' }
+    const updated = updateConfigWithManualSelectorEdit('event-click', config, 'selector', 'button')
+    expect(updated.selector).toBe('button')
+    expect(updated.selectorBindings).toBeUndefined()
+    expect(updated.selectorCandidates).toBeUndefined()
+  })
+
+  it('invalidates only edited form fields and prunes bindings for removed collection rows', () => {
+    const first = pickedConfig('#email')
+    const second = pickedConfig('#password')
+    delete first.selectorBindings
+    delete second.selectorBindings
+    const config = {
+      formFields: [first, second],
+      selectorBindings: {
+        '/config/formFields/0/selector': { source: 'user-pick', selected: { selector: '#email', kind: 'cssSelector' } },
+        '/config/formFields/1/selector': { source: 'user-pick', selected: { selector: '#password', kind: 'cssSelector' } },
+      },
+    }
+    const updated = updateConfigWithManualSelectorEdit('forms', config, 'formFields', [{ ...first, selector: '#new-email' }, second])
+    expect(updated.selectorBindings).toEqual({ '/config/formFields/1/selector': config.selectorBindings['/config/formFields/1/selector'] })
+    const fields = updated.formFields as WorkflowNodeConfig[]
+    expect(fields[0].selectorAction).toBeUndefined()
+    expect(fields[0].selectorCandidates).toBeUndefined()
+    expect(fields[1]).toEqual(second)
+    expect(config.formFields[0]).toEqual(first)
+
+    const shortened = updateConfigWithManualSelectorEdit('forms', config, 'formFields', [first])
+    expect(shortened.selectorBindings).toEqual({ '/config/formFields/0/selector': config.selectorBindings['/config/formFields/0/selector'] })
+    expect(shortened.formFields).toEqual([first])
+  })
+
+  it('clears legacy picker fallback metadata even when no binding was saved', () => {
+    const config = pickedConfig('.old')
+    delete config.selectorBindings
+    const updated = updateConfigWithManualSelectorEdit('event-click', config, 'selector', '.new')
+    expect(updated.selectorCandidates).toBeUndefined()
+    expect(updated.lastSelectorPick).toBeUndefined()
+    expect(updated.recordingProvenance).toBeUndefined()
+  })
 })
+
+function pickedConfig(selector: string): WorkflowNodeConfig {
+  return {
+    selector, findBy: 'cssSelector', waitSelectorTimeout: 5000,
+    selectorBindings: { '/config/selector': { source: 'user-pick', selected: { selector, kind: 'cssSelector' } } },
+    selectorAction: { clickPoint: { x: 100, y: 200 }, requiresCoordinateClick: true, selectorCandidates: [{ selector }] },
+    selectorCandidates: [{ selector }], lastSelectorPick: { selector },
+    lastSelectorRepair: { selector }, selectorRepairHistory: [{ selector }],
+    recordingProvenance: { selector }, recordedEvent: { selector },
+    framePath: [{ selector: '#frame' }], shadowPath: ['#shadow'],
+    __framePathOverride: true, __shadowPathOverride: true,
+  }
+}
 
 function workflow(workflowNode: WorkflowNode): WorkflowDefinition {
   return { schemaVersion: 1, nodes: [workflowNode], edges: [], variables: {}, settings: {} }
