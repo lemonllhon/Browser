@@ -393,6 +393,21 @@ func TestRpaDesignerExtractEmailCodeUsesConfiguredBodySource(t *testing.T) {
 	}
 }
 
+func TestRpaDesignerExtractGitHubLaunchCodeFromBody(t *testing.T) {
+	// The signup email contains "code below" before the actual eight-digit code.
+	// Use a synthetic value, preserving the template shape without account data.
+	code, _ := rpaDesignerExtractEmailCode(map[string]any{"messages": []any{map[string]any{
+		"from": "GitHub <noreply@github.com>", "subject": "Your GitHub launch code",
+		"body": "Here's your GitHub launch code!\nContinue signing up for GitHub by entering the code below:\n01234567\nOpen GitHub",
+	}}}, map[string]any{
+		"sender": "noreply@github.com", "codeExtractionSource": "body",
+		"codeRegex": `(?i)(?:code|验证码|安全代码|verification|security|otp|pin|passcode)[^A-Za-z0-9]{0,40}([A-Za-z0-9]{2,12}(?:-[A-Za-z0-9]{2,12})?)|\b([0-9]{4,8})\b`,
+	}, nil)
+	if code != "01234567" {
+		t.Fatalf("expected full eight-digit launch code, got %q", code)
+	}
+}
+
 func TestRpaDesignerExtractEmailCodeSupportsSubjectSource(t *testing.T) {
 	response := map[string]interface{}{
 		"messages": []interface{}{

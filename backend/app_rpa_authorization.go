@@ -171,6 +171,21 @@ func (a *App) prepareRpaDesignerAuthorization(ctx context.Context, input RpaDesi
 		}
 	}
 	bindings := grounding.BindingVerification{Fresh: true, Results: []grounding.BindingResult{}}
+	request := authorization.InteractiveRunRequest{
+		RunID: strings.TrimSpace(input.RunID), WorkflowID: workflowID, Definition: canonical,
+		ProfileID: profileID, TargetID: targetID, TargetURL: targetURL,
+		Mode: mode, StartNodeID: startNodeID, Resume: repairResumeState, Origin: origin,
+		RepairCheckpointID: repairCheckpointID, RepairCheckpointDigest: repairCheckpointDigest, RepairStateDigest: repairStateDigest,
+	}
+	reader := authorization.RunSnapshotReaderFunc(func(context.Context, string) (authorization.RunSnapshotData, error) { return data, nil })
+	// Freeze the full workflow and resolve the same execution scope used by the
+	// runner/risk policy before checking DOM bindings. A from-node or single-node
+	// email run must not validate controls on an earlier signup page.
+	// This provisional snapshot is never authorized or returned before verification.
+	snapshot, err := authorization.BuildRunStartSnapshot(ctx, reader, request, bindings)
+	if err != nil {
+		return rpaPreparedAuthorization{}, err
+	}
 	var groundingService *grounding.Service
 	// 冷启动（未连接页面）没有在线目标可验证：绑定保持默认 Fresh 空结果，
 	// 与 plan/task 调度的语义一致；选择器绑定由运行时执行节点时重新解析。
@@ -179,7 +194,10 @@ func (a *App) prepareRpaDesignerAuthorization(ctx context.Context, input RpaDesi
 		if serviceErr != nil {
 			return rpaPreparedAuthorization{}, serviceErr
 		}
-		bindings, err = service.VerifyBindings(ctx, grounding.VerifyBindingsRequest{ProfileID: profileID, TargetID: targetID, Definition: canonical})
+		bindings, err = service.VerifyBindings(ctx, grounding.VerifyBindingsRequest{
+			ProfileID: profileID, TargetID: targetID,
+			Definition: rpaDesignerBindingVerificationScope(snapshot.Definition, snapshot.Reachable),
+		})
 		if err != nil {
 			return rpaPreparedAuthorization{}, err
 		}
@@ -192,17 +210,10 @@ func (a *App) prepareRpaDesignerAuthorization(ctx context.Context, input RpaDesi
 		if !rpaDesignerTargetIdentityMatches(targetID, targetURL, currentSession) {
 			return rpaPreparedAuthorization{}, &authorization.Error{Code: authorization.CodeBindingStale, Message: "page target changed during authorization preflight", Retriable: true}
 		}
-	}
-	request := authorization.InteractiveRunRequest{
-		RunID: strings.TrimSpace(input.RunID), WorkflowID: workflowID, Definition: canonical,
-		ProfileID: profileID, TargetID: targetID, TargetURL: targetURL,
-		Mode: mode, StartNodeID: startNodeID, Resume: repairResumeState, Origin: origin,
-		RepairCheckpointID: repairCheckpointID, RepairCheckpointDigest: repairCheckpointDigest, RepairStateDigest: repairStateDigest,
-	}
-	reader := authorization.RunSnapshotReaderFunc(func(context.Context, string) (authorization.RunSnapshotData, error) { return data, nil })
-	snapshot, err := authorization.BuildRunStartSnapshot(ctx, reader, request, bindings)
-	if err != nil {
-		return rpaPreparedAuthorization{}, err
+		snapshot, err = authorization.BuildRunStartSnapshot(ctx, reader, request, bindings)
+		if err != nil {
+			return rpaPreparedAuthorization{}, err
+		}
 	}
 	if origin == authorization.RunOriginInteractive && !coldStart && len(snapshot.Dependencies) > 0 {
 		bindings, err = verifyDependencyBindings(ctx, groundingService, snapshot, bindings)
@@ -311,6 +322,31 @@ func namespaceBindingVerification(verification grounding.BindingVerification, ow
 	return verification
 }
 
+// Only the verification view is filtered. Execution hashes, frozen definitions,
+// dependency resolution, and persisted selector provenance retain the full graph.
+func rpaDesignerBindingVerificationScope(definition sharedrpa.WorkflowDefinition, reachable authorization.ReachableRiskProjection) sharedrpa.WorkflowDefinition {
+	included := make(map[string]bool, len(reachable.NodeIDs))
+	for _, id := range reachable.NodeIDs {
+		included[id] = true
+	}
+	scoped := definition
+	scoped.Nodes = make([]sharedrpa.WorkflowNode, 0, len(reachable.NodeIDs))
+	for _, node := range definition.Nodes {
+		if included[node.ID] && !rpaDesignerConfigBool(node.Config, "disableBlock", false) {
+			scoped.Nodes = append(scoped.Nodes, node)
+		} else {
+			delete(included, node.ID)
+		}
+	}
+	scoped.Edges = make([]sharedrpa.WorkflowEdge, 0, len(definition.Edges))
+	for _, edge := range definition.Edges {
+		if included[edge.Source] && included[edge.Target] {
+			scoped.Edges = append(scoped.Edges, edge)
+		}
+	}
+	return scoped
+}
+
 func verifyDependencyBindings(ctx context.Context, service *grounding.Service, snapshot authorization.RunStartSnapshot, combined grounding.BindingVerification) (grounding.BindingVerification, error) {
 	if service == nil {
 		return grounding.BindingVerification{}, fmt.Errorf("RPA assistant grounding is unavailable")
@@ -323,7 +359,8 @@ func verifyDependencyBindings(ctx context.Context, service *grounding.Service, s
 	for _, key := range keys {
 		dependency := snapshot.Dependencies[key]
 		verification, err := service.VerifyBindings(ctx, grounding.VerifyBindingsRequest{
-			ProfileID: snapshot.ProfileID, TargetID: snapshot.TargetID, Definition: dependency.Definition,
+			ProfileID: snapshot.ProfileID, TargetID: snapshot.TargetID,
+			Definition: rpaDesignerBindingVerificationScope(dependency.Definition, dependency.Reachable),
 		})
 		if err != nil {
 			return grounding.BindingVerification{}, err
