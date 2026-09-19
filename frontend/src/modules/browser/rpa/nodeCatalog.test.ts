@@ -19,6 +19,15 @@ function canonicalConfig(nodeType: string, config: Record<string, unknown>): Rec
 }
 
 describe('shared RPA contracts alias', () => {
+  it.each(['increment', 'append'])('preserves the %s export policy when saved and reopened', onConflict => {
+    const normalized = parseWorkflowDefinition(JSON.stringify({ schemaVersion: 1, nodes: [
+      { id: 'export', type: 'export-data', config: { dataToExport: 'variable', variableName: '', type: 'json', onConflict, name: 'github-账号-01' } },
+    ], edges: [] }))
+    const reopened = parseWorkflowDefinition(stringifyWorkflowDefinition(normalized))
+    expect(reopened.nodes[0].config).toMatchObject({ dataToExport: 'variable', variableName: '', type: 'json', onConflict, name: 'github-账号-01' })
+    expect(rpaCatalogNodeFor('export-data')?.defaultConfig.onConflict).toBe('uniquify')
+  })
+
   it('restores split node defaults while preserving saved rules and form references', () => {
     const initial = JSON.stringify({ schemaVersion: 1, nodes: [
       { id: 'split', type: 'text-split', config: { text: '{{variables.emailCode}}', mode: 'regex-match', pattern: '(\\d)', captureGroup: 1, variableName: 'codeDigits' } },

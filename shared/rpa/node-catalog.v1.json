@@ -920,7 +920,7 @@
           "fields": [
             {
               "key": "dataToExport",
-              "label": "Data to export",
+              "label": "导出数据来源",
               "kind": "select",
               "required": false,
               "defaultValue": "data-columns",
@@ -979,10 +979,10 @@
               "key": "variableName",
               "label": "变量名",
               "kind": "variable-ref",
-              "required": true,
+              "required": false,
               "defaultValue": "",
-              "placeholder": "",
-              "hint": "",
+              "placeholder": "留空导出所有变量",
+              "hint": "留空导出当前运行的所有用户变量；填写后导出该变量的完整内容，保留对象、数组和原始值类型。",
               "rows": 0,
               "span": "",
               "addLabel": "",
@@ -1022,7 +1022,7 @@
               "required": false,
               "defaultValue": "",
               "placeholder": "不选择时使用默认 RPA 下载目录",
-              "hint": "",
+              "hint": "递增编号和持续追加使用本地文件夹：优先使用此处目录，其次使用 Designer 设置的用户目录；浏览器默认模式下使用 RPA 下载目录。",
               "rows": 0,
               "span": "full",
               "addLabel": "",
@@ -1040,7 +1040,7 @@
               "required": false,
               "defaultValue": "uniquify",
               "placeholder": "",
-              "hint": "",
+              "hint": "递增编号依次生成 github-账号-01.json、github-账号-02.json；持续追加首次保留 JSON 原结构，再次导出时合并成数组。CSV 合并数据行且只保留一个表头；纯文本按文本行分隔符追加。",
               "rows": 0,
               "span": "",
               "addLabel": "",
@@ -1051,6 +1051,14 @@
                 {
                   "value": "uniquify",
                   "label": "自动重命名"
+                },
+                {
+                  "value": "increment",
+                  "label": "递增编号（文件名 + 数字）"
+                },
+                {
+                  "value": "append",
+                  "label": "持续追加到同一文件"
                 },
                 {
                   "value": "overwrite",
@@ -1066,7 +1074,7 @@
             },
             {
               "key": "type",
-              "label": "Export as",
+              "label": "导出格式",
               "kind": "select",
               "required": false,
               "defaultValue": "json",
@@ -1168,7 +1176,7 @@
               "required": false,
               "defaultValue": "\\n",
               "placeholder": "\\n---\\n",
-              "hint": "",
+              "hint": "支持 \\n、\\r、\\t；同时用于纯文本模板各行之间，以及持续追加时两次导出内容之间。",
               "rows": 0,
               "span": "",
               "addLabel": "",

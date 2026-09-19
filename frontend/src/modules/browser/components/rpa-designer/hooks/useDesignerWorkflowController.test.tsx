@@ -14,6 +14,7 @@ import {
   type ProtoRpaWorkflow,
 } from '../../../../../shared/backend/client'
 import type { WorkflowDefinition } from '../model/types'
+import { toast } from '../../../../../shared/components'
 import { useDesignerWorkflowController } from './useDesignerWorkflowController'
 
 vi.mock('../../../../../shared/backend/client', () => ({
@@ -53,7 +54,7 @@ function workflow(overrides: Partial<ProtoRpaWorkflow> = {}): ProtoRpaWorkflow {
     definitionJson: JSON.stringify(definition),
     createdAt: '2026-08-30T00:00:00.000Z',
     updatedAt: '2026-08-30T00:00:00.000Z',
-    revision: 0,
+    revision: 3,
     ...overrides,
   }
 }
@@ -95,6 +96,7 @@ function renderController() {
 
 describe('useDesignerWorkflowController', () => {
   beforeEach(() => {
+    vi.clearAllMocks()
     vi.mocked(listRpaWorkflows).mockReset().mockResolvedValue([workflow()])
     vi.mocked(getRpaDesignerSettings).mockReset().mockResolvedValue({
       workflowId: 'workflow-1',
@@ -135,6 +137,44 @@ describe('useDesignerWorkflowController', () => {
     expect(saveRpaDesignerWorkflowVersion).toHaveBeenCalledWith(expect.objectContaining({ workflowId: 'workflow-1', status: 'published' }))
     expect(setSaveStatus).toHaveBeenCalledWith('saved')
     expect(setActionBusy).toHaveBeenLastCalledWith('')
+  })
+
+  it('uses the loaded revision and the returned revision for successive saves', async () => {
+    vi.mocked(updateRpaWorkflow)
+      .mockResolvedValueOnce(workflow({ revision: 4 }))
+      .mockResolvedValueOnce(workflow({ revision: 5 }))
+    const { result, setSaveStatus } = renderController()
+    await waitFor(() => expect(result.current.activeWorkflow?.revision).toBe(3))
+
+    await act(async () => result.current.saveWorkflow())
+    expect(updateRpaWorkflow).toHaveBeenNthCalledWith(1, 'workflow-1', expect.objectContaining({
+      expectedRevision: 3,
+      definitionJson: JSON.stringify(definition),
+    }))
+    expect(result.current.activeWorkflow?.revision).toBe(4)
+
+    await act(async () => result.current.saveWorkflow())
+    expect(updateRpaWorkflow).toHaveBeenNthCalledWith(2, 'workflow-1', expect.objectContaining({ expectedRevision: 4 }))
+    expect(result.current.activeWorkflow?.revision).toBe(5)
+    expect(setSaveStatus).toHaveBeenLastCalledWith('saved')
+  })
+
+  it('keeps unsaved edits after a real conflict without reloading or retrying over another session', async () => {
+    const conflict = '保存冲突：工作流已被其他会话修改（当前版本4，本地版本3），请刷新后重试'
+    vi.mocked(updateRpaWorkflow).mockRejectedValueOnce(new Error(conflict))
+    const { result, setSaveStatus, setActionBusy, onDefinitionRestored } = renderController()
+    await waitFor(() => expect(result.current.activeWorkflow?.revision).toBe(3))
+    const originalWorkflow = result.current.activeWorkflow
+
+    await act(async () => result.current.saveWorkflow())
+
+    expect(updateRpaWorkflow).toHaveBeenCalledTimes(1)
+    expect(listRpaWorkflows).toHaveBeenCalledTimes(1)
+    expect(result.current.activeWorkflow).toBe(originalWorkflow)
+    expect(onDefinitionRestored).not.toHaveBeenCalled()
+    expect(setSaveStatus).toHaveBeenLastCalledWith('dirty')
+    expect(setActionBusy).toHaveBeenLastCalledWith('')
+    expect(toast.error).toHaveBeenCalledWith(conflict)
   })
 
   it('restores definitions and deletes the active workflow through page callbacks', async () => {

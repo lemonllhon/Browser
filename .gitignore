@@ -85,6 +85,7 @@ docs/*
 !docs/rpa-element-selector-node-adaptation-plan.md
 !docs/rpa-text-split-node.md
 !docs/rpa-email-session-recovery.md
+!docs/rpa-export-data.md
 !docs/fingerprint-browser-instance-parameters.md
 !docs/proxy-chain-probe-plan.md
 !docs/proxy-fast-launch-plan.md

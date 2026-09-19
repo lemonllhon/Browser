@@ -5141,11 +5141,18 @@ func (a *App) rpaDesignerRunExportData(ctx context.Context, session *rpaDesigner
 		rpaDesignerConfigString(config, "exportDir", ""),
 		rpaDesignerConfigString(config, "exportDirectory", ""),
 	))
+	onConflict := strings.TrimSpace(rpaDesignerConfigString(config, "onConflict", "uniquify"))
 	saveMode := rpaDesignerSettingString(runCtx, "downloadSaveMode", "browser-default")
+	if exportDir == "" && saveMode == "browser-default" && (onConflict == "increment" || onConflict == "append") {
+		// Browser blob downloads cannot inspect or merge an existing export file.
+		// These policies need a directory managed by the runner.
+		saveMode = "workflow-downloads"
+		output["requestedSaveMode"] = "browser-default"
+	}
 	output["saveMode"] = saveMode
 	if exportDir != "" {
 		output["saveMode"] = "node-export-dir"
-		if err := rpaDesignerPersistExportDataFile(output, filename, contentType, rpaDesignerConfigString(config, "onConflict", "uniquify"), exportDir); err != nil {
+		if err := rpaDesignerPersistExportDataFile(output, filename, contentType, onConflict, exportDir, config); err != nil {
 			output["message"] = "Designer 已生成导出内容，但写入节点导出文件夹失败"
 			return output, err
 		}
@@ -5156,7 +5163,7 @@ func (a *App) rpaDesignerRunExportData(ctx context.Context, session *rpaDesigner
 			if err := rpaDesignerTriggerBrowserDownload(ctx, session, filename, contentType, stringFromAny(output["dataBase64"])); err != nil {
 				output["browserDownloadError"] = err.Error()
 				output["fallbackFromSaveMode"] = "browser-default"
-				if fallbackErr := rpaDesignerPersistExportDataFile(output, filename, contentType, rpaDesignerConfigString(config, "onConflict", "uniquify"), ""); fallbackErr != nil {
+				if fallbackErr := rpaDesignerPersistExportDataFile(output, filename, contentType, onConflict, "", config); fallbackErr != nil {
 					output["message"] = "Designer 已生成导出内容，但触发实例浏览器下载失败，且写入工作流下载目录失败"
 					return output, err
 				}
@@ -5176,13 +5183,13 @@ func (a *App) rpaDesignerRunExportData(ctx context.Context, session *rpaDesigner
 				output["message"] = "Designer 已生成导出内容，但未配置有效的用户选择下载保存目录"
 				return output, err
 			}
-			if err := rpaDesignerPersistExportDataFile(output, filename, contentType, rpaDesignerConfigString(config, "onConflict", "uniquify"), targetDir); err != nil {
+			if err := rpaDesignerPersistExportDataFile(output, filename, contentType, onConflict, targetDir, config); err != nil {
 				output["message"] = "Designer 已生成导出内容，但写入用户选择目录失败"
 				return output, err
 			}
 			output["message"] = "Designer 导出数据已写入用户选择目录"
 		default:
-			if err := rpaDesignerPersistExportDataFile(output, filename, contentType, rpaDesignerConfigString(config, "onConflict", "uniquify"), ""); err != nil {
+			if err := rpaDesignerPersistExportDataFile(output, filename, contentType, onConflict, "", config); err != nil {
 				output["message"] = "Designer 已生成导出内容，但写入工作流下载目录失败"
 				return output, err
 			}
@@ -5191,13 +5198,21 @@ func (a *App) rpaDesignerRunExportData(ctx context.Context, session *rpaDesigner
 		}
 	}
 	if variableName := strings.TrimSpace(rpaDesignerConfigString(config, "assignVariableName", "")); variableName != "" {
-		output["variable:"+variableName] = text
+		output["variable:"+variableName] = output["data"]
 	}
 	return output, nil
 }
 
-func rpaDesignerPersistExportDataFile(output map[string]interface{}, filename string, contentType string, onConflict string, targetDir string) error {
-	savedPath, saveErr := rpaDesignerWriteBase64DownloadFileToDir(stringFromAny(output["dataBase64"]), filename, contentType, onConflict, targetDir)
+func rpaDesignerPersistExportDataFile(output map[string]interface{}, filename string, contentType string, onConflict string, targetDir string, configs ...map[string]any) error {
+	var config map[string]any
+	if len(configs) > 0 {
+		config = configs[0]
+	}
+	body, err := base64.StdEncoding.DecodeString(stringFromAny(output["dataBase64"]))
+	if err != nil {
+		return fmt.Errorf("解码导出文件内容失败: %w", err)
+	}
+	savedPath, savedData, saveErr := rpaDesignerWriteExportDataFile(body, filename, contentType, onConflict, targetDir, config)
 	if saveErr != nil {
 		return saveErr
 	}
@@ -5206,6 +5221,9 @@ func rpaDesignerPersistExportDataFile(output map[string]interface{}, filename st
 	output["filePath"] = savedPath
 	output["filename"] = filepath.Base(savedPath)
 	output["downloadDir"] = filepath.Dir(savedPath)
+	output["data"] = string(savedData)
+	output["dataBase64"] = base64.StdEncoding.EncodeToString(savedData)
+	output["bytes"] = len(savedData)
 	return nil
 }
 
@@ -17042,7 +17060,15 @@ func rpaDesignerExportPayload(config map[string]any, runCtx *rpaDesignerRunConte
 	case "variable":
 		name := strings.TrimSpace(rpaDesignerConfigString(config, "variableName", ""))
 		if name == "" {
-			return nil, source, fmt.Errorf("导出变量时变量名不能为空")
+			variables := map[string]interface{}{}
+			if runCtx != nil {
+				for key, value := range runCtx.Variables {
+					if !strings.HasPrefix(key, "__") {
+						variables[key] = value
+					}
+				}
+			}
+			return variables, source, nil
 		}
 		if runCtx == nil || runCtx.Variables == nil {
 			return nil, source, nil
@@ -17397,7 +17423,20 @@ func rpaDesignerExportPreview(payload interface{}, exportType string, config map
 		}
 		return preview
 	}
-	items := rpaDesignerDataItemsFromValue(payload)
+	// JSON exports preserve a single object or scalar as one record. In
+	// particular, do not turn objects into key/value rows or parse strings.
+	items := []interface{}{payload}
+	switch typed := payload.(type) {
+	case []interface{}:
+		items = typed
+	case []map[string]interface{}:
+		items = rpaDesignerInterfaceSliceFromMaps(typed)
+	case []string:
+		items = make([]interface{}, len(typed))
+		for index, item := range typed {
+			items[index] = item
+		}
+	}
 	preview["rowCount"] = len(items)
 	if len(items) > 0 {
 		end := rpaDesignerMinInt(len(items), limit)
@@ -17569,10 +17608,19 @@ func rpaDesignerCSVText(payload interface{}, delimiter string, addBOM bool, conf
 
 func rpaDesignerCSVRows(payload interface{}, config map[string]any) [][]string {
 	items := rpaDesignerDataItemsFromValue(payload)
-	if flatDetailRows := rpaDesignerFlattenDetailResultsForCSV(items); len(flatDetailRows) > 0 {
-		items = make([]interface{}, 0, len(flatDetailRows))
-		for _, row := range flatDetailRows {
-			items = append(items, row)
+	variableRecord := false
+	if strings.TrimSpace(rpaDesignerConfigString(config, "dataToExport", "")) == "variable" {
+		if record, ok := rpaDesignerPlainMapFromAnyOK(payload); ok {
+			items = []interface{}{record}
+			variableRecord = true
+		}
+	}
+	if !variableRecord {
+		if flatDetailRows := rpaDesignerFlattenDetailResultsForCSV(items); len(flatDetailRows) > 0 {
+			items = make([]interface{}, 0, len(flatDetailRows))
+			for _, row := range flatDetailRows {
+				items = append(items, row)
+			}
 		}
 	}
 	if len(items) == 0 {

@@ -129,7 +129,10 @@ export function buildDesignerExportPreview(config: WorkflowNodeConfig, previewCo
     }
   }
 
-  const items = designerExportDataItemsFromValue(payload)
+  // JSON exports keep their top-level shape; objects are records, not key/value rows.
+  const items = type === 'json'
+    ? payload === undefined ? [] : Array.isArray(payload) ? payload : [payload]
+    : designerExportDataItemsFromValue(payload)
   return {
     type,
     source,
@@ -139,7 +142,7 @@ export function buildDesignerExportPreview(config: WorkflowNodeConfig, previewCo
     rows: [],
     items: items.slice(0, previewRows),
     payload,
-    empty: designerExportPayloadEmpty(payload) || items.length === 0,
+    empty: (payload !== null && designerExportPayloadEmpty(payload)) || items.length === 0,
   }
 }
 
@@ -166,9 +169,12 @@ function designerExportPayload(config: WorkflowNodeConfig, storage: Record<strin
     return items.map(item => normalizeDesignerExportDetailResult(item)).filter(item => Object.keys(item).length > 0)
   }
   if (source === 'variable') {
-    const variableName = configToText(config.variableName)
-    if (!variableName) return undefined
-    return allVariables[variableName] ?? variables[variableName]
+    const variableName = configToText(config.variableName).trim()
+    if (!variableName) {
+      return Object.fromEntries(Object.entries({ ...allVariables, ...variables }).filter(([key]) => !key.startsWith('__')))
+    }
+    if (Object.prototype.hasOwnProperty.call(allVariables, variableName)) return allVariables[variableName]
+    return variables[variableName]
   }
   if (source === 'workflow') {
     const workflows = recordFromUnknown(storage.workflows)
@@ -265,9 +271,12 @@ function designerExportDataItemsFromValue(value: unknown): unknown[] {
 }
 
 export function designerExportCsvRows(payload: unknown, config: WorkflowNodeConfig): string[][] {
-  let items = designerExportDataItemsFromValue(payload)
-  const flatDetailRows = flattenDesignerDetailResultsForCsv(items)
-  if (flatDetailRows.length > 0) items = flatDetailRows
+  const variableRecord = configToText(config.dataToExport).trim() === 'variable' && isPlainObject(payload)
+  let items = variableRecord ? [payload] : designerExportDataItemsFromValue(payload)
+  if (!variableRecord) {
+    const flatDetailRows = flattenDesignerDetailResultsForCsv(items)
+    if (flatDetailRows.length > 0) items = flatDetailRows
+  }
   if (items.length === 0) return [['value']]
   const mapRows = items.map(item => recordFromUnknown(item))
   const hasMap = mapRows.some(row => Object.keys(row).length > 0)

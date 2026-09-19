@@ -334,6 +334,7 @@ func rpaWorkflowToProto(workflow rpa.Workflow) protoipc.RpaWorkflow {
 		DefinitionJSON: workflow.DefinitionJSON,
 		CreatedAt:      workflow.CreatedAt,
 		UpdatedAt:      workflow.UpdatedAt,
+		Revision:       workflow.Revision,
 	}
 }
 

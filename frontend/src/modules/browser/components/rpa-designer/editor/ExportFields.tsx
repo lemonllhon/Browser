@@ -5,7 +5,6 @@ import { RpaSelect as Select } from '../ui/RpaSelect'
 import { configArray } from '../model/configValue'
 import { makeShortID } from '../model/ids'
 import type { WorkflowNodeConfig } from '../model/types'
-import { formatStorageEditableJson } from '../storage/storageModel'
 import { displayText } from './display'
 import {
   buildDesignerExportPreview,
@@ -205,7 +204,7 @@ export function ExportPreviewField({
   const [open, setOpen] = useState(false)
   const preview = useMemo(() => buildDesignerExportPreview(config, previewContext), [config, previewContext])
   const csvLike = preview.type === 'csv'
-  const jsonText = useMemo(() => formatStorageEditableJson(preview.items), [preview.items])
+  const jsonText = useMemo(() => JSON.stringify(Array.isArray(preview.payload) ? preview.items : preview.payload, null, 2), [preview.items, preview.payload])
   const plainText = useMemo(() => designerExportPlainText(preview.payload, config), [preview.payload, config])
 
   return (
@@ -216,6 +215,7 @@ export function ExportPreviewField({
           <div className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">
             数据源：{designerExportSourceText(preview.source)} / 格式：{designerExportTypeText(preview.type)} / {preview.rowCount} 行
           </div>
+          <div className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">预览仅显示本次导出的数据；实际运行时才会递增文件编号或合并已有文件。</div>
         </div>
         <Button size="sm" variant="secondary" onClick={() => setOpen(true)}>
           <Eye className="h-3.5 w-3.5" />
@@ -274,7 +274,7 @@ export function ExportPreviewField({
           ) : preview.type === 'plain-text' ? (
             <pre className="max-h-[420px] overflow-auto rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3 text-xs leading-5 text-[var(--color-text-primary)]">{plainText || '暂无文本预览'}</pre>
           ) : (
-            <pre className="max-h-[420px] overflow-auto rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3 text-xs leading-5 text-[var(--color-text-primary)]">{jsonText}</pre>
+            <pre aria-label="JSON 导出预览" className="max-h-[420px] overflow-auto rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-secondary)] p-3 text-xs leading-5 text-[var(--color-text-primary)]">{jsonText}</pre>
           )}
         </div>
       </Modal>
