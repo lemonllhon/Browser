@@ -88,6 +88,7 @@ export type ProtoRpaTaskInput = {
 }
 
 export type ProtoRpaRunInstance = {
+  instanceTemplateId?: string
   runInstanceId: string
   runId: string
   profileId: string
@@ -579,6 +580,7 @@ export function decodeRpaRun(payload: Uint8Array): ProtoRpaRun {
 
 export function decodeRpaRunInstance(payload: Uint8Array): ProtoRpaRunInstance {
   const instance: ProtoRpaRunInstance = {
+    instanceTemplateId: '',
     runInstanceId: '',
     runId: '',
     profileId: '',
@@ -628,6 +630,9 @@ export function decodeRpaRunInstance(payload: Uint8Array): ProtoRpaRunInstance {
           break
         case 12:
           instance.designerStatus = text
+          break
+        case 15:
+          instance.instanceTemplateId = text
           break
       }
       continue

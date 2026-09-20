@@ -88,6 +88,7 @@ docs/*
 !docs/rpa-text-split-node.md
 !docs/rpa-email-session-recovery.md
 !docs/rpa-sms-verification-node-plan.md
+!docs/rpa-instance-templates.md
 !docs/rpa-workflow-optimization-review.md
 !docs/rpa-export-data.md
 !docs/fingerprint-browser-instance-parameters.md

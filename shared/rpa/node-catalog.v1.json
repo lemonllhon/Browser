@@ -4461,7 +4461,9 @@
         "allowResend": true,
         "finishMode": "auto",
         "phoneVariableName": "phoneNumber",
-        "codeVariableName": "smsCode"
+        "codeVariableName": "smsCode",
+        "pool": "",
+        "resultVariableName": "smsResult"
       },
       "legacyDefaultConfig": {
         "disableBlock": false,
@@ -4487,7 +4489,9 @@
         "allowResend": true,
         "finishMode": "auto",
         "phoneVariableName": "phoneNumber",
-        "codeVariableName": "smsCode"
+        "codeVariableName": "smsCode",
+        "pool": "",
+        "resultVariableName": "smsResult"
       },
       "sections": [
         {
@@ -4501,7 +4505,7 @@
               "required": false,
               "defaultValue": "hero-sms",
               "placeholder": "",
-              "hint": "支持 Hero SMS、SMSOTPs A/B/D 和 Grizzly；国家及服务代码以所选服务商为准。",
+              "hint": "支持 Hero SMS、SMSOTPs A/B/D、Grizzly 和 SMSPool；国家和服务代码可通过查询动作获取。",
               "rows": 0,
               "span": "",
               "addLabel": "",
@@ -4509,11 +4513,30 @@
               "conditionScope": "",
               "visibleCondition": null,
               "options": [
-                { "value": "hero-sms", "label": "Hero SMS" },
-                { "value": "smsotps-a", "label": "SMSOTPs Provider A" },
-                { "value": "smsotps-b", "label": "SMSOTPs Provider B" },
-                { "value": "smsotps-d", "label": "SMSOTPs Provider D" },
-                { "value": "grizzly", "label": "Grizzly SMS（兼容协议）" }
+                {
+                  "value": "hero-sms",
+                  "label": "Hero SMS"
+                },
+                {
+                  "value": "smsotps-a",
+                  "label": "SMSOTPs Provider A"
+                },
+                {
+                  "value": "smsotps-b",
+                  "label": "SMSOTPs Provider B"
+                },
+                {
+                  "value": "smsotps-d",
+                  "label": "SMSOTPs Provider D"
+                },
+                {
+                  "value": "grizzly",
+                  "label": "Grizzly SMS（兼容协议）"
+                },
+                {
+                  "value": "smspool",
+                  "label": "SMSPool"
+                }
               ],
               "objectFields": [],
               "aiWritable": true
@@ -4533,13 +4556,42 @@
               "conditionScope": "",
               "visibleCondition": null,
               "options": [
-                { "value": "acquire-number", "label": "获取手机号" },
-                { "value": "receive-code", "label": "接收验证码" },
-                { "value": "resend-code", "label": "请求重发验证码" },
-                { "value": "finish", "label": "完成激活" },
-                { "value": "cancel", "label": "取消激活" },
-                { "value": "get-offers", "label": "查询报价" },
-                { "value": "get-balance", "label": "查询余额" }
+                {
+                  "value": "acquire-number",
+                  "label": "获取手机号"
+                },
+                {
+                  "value": "receive-code",
+                  "label": "接收验证码"
+                },
+                {
+                  "value": "resend-code",
+                  "label": "请求重发验证码"
+                },
+                {
+                  "value": "finish",
+                  "label": "完成激活"
+                },
+                {
+                  "value": "cancel",
+                  "label": "取消激活"
+                },
+                {
+                  "value": "get-offers",
+                  "label": "查询报价"
+                },
+                {
+                  "value": "get-balance",
+                  "label": "查询余额"
+                },
+                {
+                  "value": "get-countries",
+                  "label": "查询国家列表"
+                },
+                {
+                  "value": "get-services",
+                  "label": "查询服务列表"
+                }
               ],
               "objectFields": [],
               "aiWritable": true
@@ -4577,9 +4629,18 @@
               "conditionScope": "",
               "visibleCondition": null,
               "options": [
-                { "value": "auto-upstream", "label": "自动继承上游手机号" },
-                { "value": "session-key", "label": "按会话 Key" },
-                { "value": "activation-id", "label": "按激活 ID" }
+                {
+                  "value": "auto-upstream",
+                  "label": "自动继承上游手机号"
+                },
+                {
+                  "value": "session-key",
+                  "label": "按会话 Key"
+                },
+                {
+                  "value": "activation-id",
+                  "label": "按激活 ID"
+                }
               ],
               "objectFields": [],
               "aiWritable": true
@@ -4633,7 +4694,7 @@
               "required": false,
               "defaultValue": "",
               "placeholder": "留空使用任意运营商",
-              "hint": "不同服务商的运营商代码不同。",
+              "hint": "不同服务商的运营商代码不同；SMSPool 对应 carrier，支持 1 或 2，任意运营商请留空。",
               "rows": 0,
               "span": "",
               "addLabel": "",
@@ -4735,6 +4796,24 @@
               "options": [],
               "objectFields": [],
               "aiWritable": false
+            },
+            {
+              "key": "pool",
+              "label": "号码池（SMSPool）",
+              "kind": "text",
+              "required": false,
+              "defaultValue": "",
+              "placeholder": "留空由服务商选择",
+              "hint": "SMSPool pool ID，可从查询报价结果读取；申请始终为单个号码。",
+              "rows": 0,
+              "span": "",
+              "addLabel": "",
+              "language": "",
+              "conditionScope": "",
+              "visibleCondition": null,
+              "options": [],
+              "objectFields": [],
+              "aiWritable": true
             }
           ]
         },
@@ -4859,7 +4938,7 @@
               "required": false,
               "defaultValue": true,
               "placeholder": "",
-              "hint": "只有服务商支持时才会实际调用。",
+              "hint": "只有服务商支持时才会调用；SMSPool 重发可能按号码池计费。",
               "rows": 0,
               "span": "",
               "addLabel": "",
@@ -4877,7 +4956,7 @@
               "required": false,
               "defaultValue": "auto",
               "placeholder": "",
-              "hint": "不支持远端完成的服务商只做本地会话完成，并返回能力状态。",
+              "hint": "auto 在缺少完成接口时仅本地完成；provider 模式可查询并确认服务商已完成的订单，未完成则报错。不会调用激活或重发接口代替完成。",
               "rows": 0,
               "span": "",
               "addLabel": "",
@@ -4885,9 +4964,18 @@
               "conditionScope": "",
               "visibleCondition": null,
               "options": [
-                { "value": "auto", "label": "自动" },
-                { "value": "provider", "label": "调用服务商完成" },
-                { "value": "local", "label": "仅本地完成会话" }
+                {
+                  "value": "auto",
+                  "label": "自动"
+                },
+                {
+                  "value": "provider",
+                  "label": "远端完成或确认已完成"
+                },
+                {
+                  "value": "local",
+                  "label": "仅本地完成会话"
+                }
               ],
               "objectFields": [],
               "aiWritable": true
@@ -4924,6 +5012,24 @@
               "defaultValue": "smsCode",
               "placeholder": "smsCode",
               "hint": "接收验证码后写入。",
+              "rows": 0,
+              "span": "",
+              "addLabel": "",
+              "language": "",
+              "conditionScope": "",
+              "visibleCondition": null,
+              "options": [],
+              "objectFields": [],
+              "aiWritable": true
+            },
+            {
+              "key": "resultVariableName",
+              "label": "查询结果变量",
+              "kind": "variable-ref",
+              "required": false,
+              "defaultValue": "smsResult",
+              "placeholder": "smsResult",
+              "hint": "余额、报价、国家列表和服务列表查询的结构化结果，可供后续变量或循环节点使用。",
               "rows": 0,
               "span": "",
               "addLabel": "",
@@ -5002,15 +5108,29 @@
         "minimumRisk": "high",
         "riskRules": [
           {
-            "when": { "path": "/config/mode", "in": ["acquire-number", "resend-code", "cancel", "finish"] },
+            "when": {
+              "path": "/config/mode",
+              "in": [
+                "acquire-number",
+                "resend-code",
+                "cancel",
+                "finish"
+              ]
+            },
             "risk": "high"
           }
         ]
       },
       "repairPolicy": {
         "eligible": true,
-        "writablePaths": ["/config/timeoutMs", "/config/pollIntervalMs"],
-        "resumeSafePaths": ["/config/timeoutMs", "/config/pollIntervalMs"]
+        "writablePaths": [
+          "/config/timeoutMs",
+          "/config/pollIntervalMs"
+        ],
+        "resumeSafePaths": [
+          "/config/timeoutMs",
+          "/config/pollIntervalMs"
+        ]
       },
       "aiDefaultConfig": {
         "disableBlock": false,
@@ -5036,7 +5156,9 @@
         "allowResend": true,
         "finishMode": "auto",
         "phoneVariableName": "phoneNumber",
-        "codeVariableName": "smsCode"
+        "codeVariableName": "smsCode",
+        "pool": "",
+        "resultVariableName": "smsResult"
       }
     },
     {

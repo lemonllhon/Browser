@@ -458,7 +458,11 @@ func TestRpaDesignerSMSFinishAndResendCapabilities(t *testing.T) {
 				if provider == "hero-sms" && r.URL.Path != "/api/v1/activations/123/finish" {
 					t.Error(r.URL.Path)
 				}
-				io.WriteString(w, `{"success":true}`)
+				if provider == "hero-sms" {
+					io.WriteString(w, `{"success":true}`)
+				} else {
+					io.WriteString(w, `{"status":"active"}`)
+				}
 			})
 			run := smsContext()
 			session := smsSeed(run, "selected", "acquire", "123")
@@ -476,8 +480,8 @@ func TestRpaDesignerSMSFinishAndResendCapabilities(t *testing.T) {
 			if out["status"] != "finished" || out["providerFinished"] != (provider == "hero-sms") {
 				t.Fatal(out)
 			}
-			if provider != "hero-sms" && calls != 0 {
-				t.Fatal("unsupported finish called remote")
+			if provider != "hero-sms" && calls != 1 {
+				t.Fatal("provider finish should only query terminal status once")
 			}
 		})
 	}
@@ -486,8 +490,8 @@ func TestRpaDesignerSMSFinishAndResendCapabilities(t *testing.T) {
 	if _, err := newRpaDesignerSMSProvider("smsotps-c", "secret-canary-key", nil); err == nil {
 		t.Fatal("Provider C accepted")
 	}
-	if _, err := newRpaDesignerSMSProvider("smspool", "secret-canary-key", nil); err == nil {
-		t.Fatal("unverified provider accepted")
+	if _, err := newRpaDesignerSMSProvider("smspool", "secret-canary-key", nil); err != nil {
+		t.Fatal("documented SMSPool provider rejected", err)
 	}
 }
 

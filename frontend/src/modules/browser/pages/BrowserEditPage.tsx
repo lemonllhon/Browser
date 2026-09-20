@@ -1,3 +1,4 @@
+import { getRpaInstanceTemplate, saveRpaInstanceTemplate } from '../../../shared/ipc/rpaInstanceTemplates'
 import { createExtensionRequestId } from '../../../shared/ipc/extensionLifecycle'
 import { GroupExtensionInitOption } from '../components/ExtensionInitialization'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -147,10 +148,20 @@ function mergeCleanProfileFields(
   return merged
 }
 
-export function BrowserEditPage() {
+export function InstanceTemplateEditPage() {
+  const { id } = useParams()
+  return <BrowserEditPage key={id} templateMode />
+}
+
+export function BrowserEditPage({ templateMode = false }: { templateMode?: boolean }) {
   const { id } = useParams()
   const navigate = useNavigate()
-  const isCreate = id === 'new'
+  const isCreate = templateMode || id === 'new'
+  const returnPath = templateMode ? '/browser/rpa/instance-templates' : '/browser/list'
+  const [templateName, setTemplateName] = useState('')
+  const [templateRemark, setTemplateRemark] = useState('')
+  const [templateLoading, setTemplateLoading] = useState(templateMode && id !== 'new')
+  const [templateLoadFailed, setTemplateLoadFailed] = useState(false)
   const [formData, setFormData] = useState<BrowserProfileInput>({
     profileName: '',
     userDataDir: '',
@@ -238,6 +249,7 @@ export function BrowserEditPage() {
     setProxies(proxyList)
     setAllTags(tagList)
     setGroups(groupList)
+    if (templateMode && id !== 'new') return
     if (isCreate) {
       applyCreateDefaults(settings, groupList, preserveDirty)
       return
@@ -246,7 +258,7 @@ export function BrowserEditPage() {
     const current = snapshot.profiles.find(item => item.profileId === id)
     if (!current) return
     applyProfileSnapshot(current, preserveDirty)
-  }, [applyCreateDefaults, applyProfileSnapshot, id, isCreate])
+  }, [applyCreateDefaults, applyProfileSnapshot, id, isCreate, templateMode])
 
   const loadData = useCallback(async (preserveDirty = false) => {
     await refreshBrowserSharedData(['profiles', 'cores', 'proxies', 'groups', 'tags', 'settings'], { silent: true })
@@ -269,6 +281,24 @@ export function BrowserEditPage() {
   useEffect(() => {
     void loadData(false)
   }, [loadData])
+
+  useEffect(() => {
+    if (!templateMode || !id || id === 'new') return
+    let cancelled = false
+    setTemplateLoading(true)
+    setTemplateLoadFailed(false)
+    void getRpaInstanceTemplate(id).then(template => {
+      if (cancelled) return
+      setTemplateName(template.name)
+      setTemplateRemark(template.remark)
+      setFormData(template.profile)
+      setLaunchArgsText(template.profile.launchArgs.join('\n'))
+      setSyncGroupExtensions(template.profile.syncGroupExtensions === true)
+    }).catch(error => {
+      if (!cancelled) { setTemplateLoadFailed(true); setSaveError(resolveActionErrorMessage(error, '加载模板失败')) }
+    }).finally(() => { if (!cancelled) setTemplateLoading(false) })
+    return () => { cancelled = true }
+  }, [templateMode, id])
 
   useEffect(() => {
     void fetchBrowserProxyRoutes().then(setProxyRoutes).catch(() => setProxyRoutes([]))
@@ -361,7 +391,8 @@ export function BrowserEditPage() {
     markDirty('launchArgs')
   }
 
-  const handleSave = async () => {
+  const handleSave = async (asTemplate = templateMode) => {
+    if (templateLoading || templateLoadFailed) return
     setSaving(true)
     const payload: BrowserProfileInput = {
       ...formData,
@@ -407,7 +438,15 @@ export function BrowserEditPage() {
       return
     }
     try {
-      if (isCreate) {
+      if (asTemplate) {
+        const name = templateMode ? templateName.trim() : payload.profileName
+        if (!name) throw new Error('模板名称不能为空')
+        await saveRpaInstanceTemplate(templateMode && id !== 'new' ? id || '' : '', {
+          name, remark: templateMode ? templateRemark.trim() : '',
+          profile: { ...payload, userDataDir: '', extensionPlanId: '', extensionRequestId: '' },
+        })
+        toast.success('实例模板已保存')
+      } else if (isCreate) {
         await createBrowserProfile(payload)
         toast.success('配置已创建')
       } else if (id) {
@@ -416,7 +455,7 @@ export function BrowserEditPage() {
       }
       dirtyFieldsRef.current.clear()
       setIsDirty(false)
-      navigate('/browser/list')
+      navigate(asTemplate ? '/browser/rpa/instance-templates' : returnPath)
     } catch (error: unknown) {
       setSaveError(resolveActionErrorMessage(error, '保存失败'))
     } finally {
@@ -479,7 +518,7 @@ export function BrowserEditPage() {
   }
 
   const handleBack = () => {
-    if (isDirty) { setLeaveConfirm(true) } else { navigate('/browser/list') }
+    if (isDirty) { setLeaveConfirm(true) } else { navigate(returnPath) }
   }
 
   const defaultCore = cores.find(c => c.isDefault)
@@ -546,22 +585,35 @@ export function BrowserEditPage() {
     <div className="space-y-5 animate-fade-in">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-xl font-semibold text-[var(--color-text-primary)]">{isCreate ? '新建配置' : '编辑配置'}</h1>
-          <p className="text-sm text-[var(--color-text-muted)] mt-1">完善指纹与启动参数</p>
+          <h1 className="text-xl font-semibold text-[var(--color-text-primary)]">{templateMode ? (id === 'new' ? '新建实例模板' : '编辑实例模板') : isCreate ? '新建配置' : '编辑配置'}</h1>
+          <p className="text-sm text-[var(--color-text-muted)] mt-1">{templateMode ? '使用与实例新建相同的配置，供 RPA 任务自动创建实例' : '完善指纹与启动参数'}</p>
         </div>
         <div className="flex gap-2">
           {migrationRequired && <Button variant="secondary" size="sm" onClick={() => void openFingerprintMigration()}>迁移旧指纹</Button>}
           <Button variant="secondary" size="sm" onClick={handleBack}>返回列表</Button>
-          <Button size="sm" onClick={handleSave} loading={saving}>保存配置</Button>
+          {isCreate && !templateMode && <Button variant="secondary" size="sm" onClick={() => void handleSave(true)} disabled={saving}>保存为实例模板</Button>}
+          <Button size="sm" onClick={() => void handleSave()} loading={saving || templateLoading} disabled={templateLoadFailed}>{templateMode ? '保存模板' : '保存配置'}</Button>
         </div>
       </div>
 
+      {templateMode && <Card title="模板信息">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <FormItem label="模板名称" required><Input value={templateName} onChange={event => {
+            const name = event.target.value
+            if (!formData.profileName || formData.profileName === templateName) handleChange('profileName', name)
+            setTemplateName(name); setIsDirty(true)
+          }} placeholder="例如：美国电商环境" /></FormItem>
+          <FormItem label="模板备注"><Input value={templateRemark} onChange={event => { setTemplateRemark(event.target.value); setIsDirty(true) }} placeholder="用途或使用说明" /></FormItem>
+        </div>
+        <p className="mt-3 text-xs text-[var(--color-text-muted)]">每次创建时自动生成独立数据目录与指纹种子，并在实例名称后添加时间和唯一后缀。保存模板后，可在新建 RPA 任务的“实例模板”中选择。</p>
+      </Card>}
+
       <Card title="基础信息" subtitle="实例与配置名称" overflow="visible">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <FormItem label="配置名称" required>
+          <FormItem label={templateMode ? "实例名称前缀" : "配置名称"} required>
             <Input value={formData.profileName} onChange={e => handleChange('profileName', e.target.value)} placeholder="请输入配置名称" />
           </FormItem>
-          <FormItem label="用户数据目录（留空自动生成）">
+          {!templateMode && <FormItem label="用户数据目录（留空自动生成）">
             <div className="flex gap-2">
               <Input
                 value={formData.userDataDir}
@@ -573,7 +625,7 @@ export function BrowserEditPage() {
                 <FolderOpen className="w-4 h-4" />
               </Button>
             </div>
-          </FormItem>
+          </FormItem>}
           <FormItem label="内核">
             <BrowserSelect
               value={formData.coreId}
@@ -608,7 +660,9 @@ export function BrowserEditPage() {
               className="w-full"
             />
           </FormItem>
-          <GroupExtensionInitOption groupId={formData.groupId || ''} value={syncGroupExtensions} onChange={value => { setSyncGroupExtensions(value); setIsDirty(true) }} onPlanChange={setExtensionPlanId} disabled={saving} />
+          {templateMode ? <FormItem label="分组插件初始化" hint="每次创建实例时使用分组最新插件及数据，之后由各实例独立保存。">
+            <Switch checked={syncGroupExtensions} disabled={saving || !formData.groupId} onChange={() => { setSyncGroupExtensions(value => !value); setIsDirty(true) }} ariaLabel="创建时同步分组插件" />
+          </FormItem> : <GroupExtensionInitOption groupId={formData.groupId || ''} value={syncGroupExtensions} onChange={value => { setSyncGroupExtensions(value); setIsDirty(true) }} onPlanChange={setExtensionPlanId} disabled={saving} />}
         </div>
       </Card>
 
@@ -851,7 +905,7 @@ export function BrowserEditPage() {
       <ConfirmModal
         open={leaveConfirm}
         onClose={() => setLeaveConfirm(false)}
-        onConfirm={() => navigate('/browser/list')}
+        onConfirm={() => navigate(returnPath)}
         title="放弃未保存的更改？"
         content="当前页面有未保存的修改，离开后将丢失这些更改。"
         confirmText="放弃并离开"

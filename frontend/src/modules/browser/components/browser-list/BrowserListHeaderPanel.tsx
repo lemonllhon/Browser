@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { Activity, ChevronRight, ChevronUp, Download, FileText, LayoutGrid, List, MonitorUp, Play, Plus, RefreshCw, Share2, Sliders, Square, Wand2 } from 'lucide-react'
+import { Activity, ChevronRight, ChevronUp, Download, FileText, Layers, LayoutGrid, List, MonitorUp, Play, Plus, RefreshCw, Share2, Sliders, Square, Wand2 } from 'lucide-react'
 import { Button, StatCard } from '../../../../shared/components'
 import type { BrowserCore, BrowserGroupWithCount, BrowserProfile, BrowserProxy } from '../../types'
 import { EMPTY_FILTERS, InstanceFilterBar } from '../InstanceFilterBar'
@@ -71,7 +71,10 @@ export function BrowserListHeaderPanel({
               {filteredCount !== profilesCount && <span className="ml-1 text-[var(--color-accent)]">（已筛选 {filteredCount}）</span>}
             </p>
           </div>
-          <Link to="/browser/edit/new" className="shrink-0"><Button size="sm" className="shrink-0 whitespace-nowrap"><Play className="w-4 h-4" />新建配置</Button></Link>
+          <div className="flex shrink-0 gap-2">
+            <Link to="/browser/rpa/instance-templates"><Button size="sm" variant="secondary"><Layers className="w-4 h-4" />实例模板</Button></Link>
+            <Link to="/browser/edit/new"><Button size="sm" className="whitespace-nowrap"><Play className="w-4 h-4" />新建配置</Button></Link>
+          </div>
         </div>
         <div className="flex flex-wrap items-center justify-start gap-2 min-w-0">
           <Button variant="secondary" size="sm" className="shrink-0 whitespace-nowrap" onClick={onToggleHeaderCollapsed}>{headerCollapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}{headerCollapsed ? '展开面板' : '收起面板'}</Button>

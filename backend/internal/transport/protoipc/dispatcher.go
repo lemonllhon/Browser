@@ -57,7 +57,7 @@ func (d *Dispatcher) Dispatch(ctx context.Context, payload []byte) []byte {
 			Details: err.Error(),
 		}})
 	}
-	if request.Method == MethodRpaAssistantProviderKeyReplace {
+	if request.Method == MethodRpaAssistantProviderKeyReplace || request.Method == MethodRpaDesignerSMSCredentialSave {
 		defer request.Zero()
 	}
 

@@ -248,6 +248,9 @@ func (d *SQLiteDAO) CreateTask(input TaskInput) (*Task, error) {
 	if err != nil {
 		return nil, fmt.Errorf("创建 RPA 任务失败: %w", err)
 	}
+	if err := validateTaskTemplateReference(tx, normalized.ConfigJSON); err != nil {
+		return nil, err
+	}
 	if err := replaceTaskInstances(tx, taskID, normalized.ProfileIDs, now); err != nil {
 		return nil, err
 	}
@@ -308,6 +311,9 @@ func (d *SQLiteDAO) UpdateTask(taskID string, input TaskInput) (*Task, error) {
 	affected, _ := result.RowsAffected()
 	if affected == 0 {
 		return nil, fmt.Errorf("RPA 任务不存在: %s", taskID)
+	}
+	if err := validateTaskTemplateReference(tx, normalized.ConfigJSON); err != nil {
+		return nil, err
 	}
 	if err := replaceTaskInstances(tx, taskID, normalized.ProfileIDs, now); err != nil {
 		return nil, err
@@ -1409,7 +1415,7 @@ func (d *SQLiteDAO) ListRunsByTask(taskID string, limit int) ([]Run, error) {
 	}
 	rows, err := d.db.Query(`
 		SELECT run_id, task_id, task_name, workflow_id, trigger_type, instance_run_mode,
-		       status, started_at, ended_at, duration_ms, error, created_at
+		       status, started_at, ended_at, duration_ms, error, created_at, instance_template_id
 		FROM rpa_runs
 		WHERE task_id = ?
 		ORDER BY created_at DESC, started_at DESC
@@ -1443,7 +1449,7 @@ func (d *SQLiteDAO) GetRun(runID string) (*Run, error) {
 	}
 	row := d.db.QueryRow(`
 		SELECT run_id, task_id, task_name, workflow_id, trigger_type, instance_run_mode,
-		       status, started_at, ended_at, duration_ms, error, created_at
+		       status, started_at, ended_at, duration_ms, error, created_at, instance_template_id
 		FROM rpa_runs
 		WHERE run_id = ?`, runID)
 	run, err := scanRun(row)
@@ -1468,13 +1474,28 @@ func (d *SQLiteDAO) CreateTaskRun(task Task, triggerType string) (*Run, error) {
 	if !task.Enabled {
 		return nil, fmt.Errorf("RPA 任务已禁用，请启用后再运行")
 	}
-	if len(task.ProfileIDs) == 0 {
+	templateIDs, err := TaskInstanceTemplateIDs(task.ConfigJSON)
+	if err != nil {
+		return nil, err
+	}
+	legacyTemplateID := ""
+	if len(templateIDs) > 0 {
+		if len(task.ProfileIDs) == 0 {
+			task.ProfileIDs = make([]string, len(templateIDs))
+		}
+		if len(task.ProfileIDs) != len(templateIDs) {
+			return nil, fmt.Errorf("实例模板与运行实例数量不一致")
+		}
+		if len(templateIDs) == 1 {
+			legacyTemplateID = templateIDs[0]
+		}
+	} else if len(task.ProfileIDs) == 0 {
 		return nil, fmt.Errorf("RPA 任务未绑定实例，无法运行")
 	}
 	triggerType = normalizeRunTrigger(triggerType)
 
 	now := time.Now()
-	startedAt := now.Format(time.RFC3339)
+	startedAt := now.Format(time.RFC3339Nano)
 	runID := "rpa-run-" + uuid.NewString()
 
 	tx, err := d.db.Begin()
@@ -1486,8 +1507,8 @@ func (d *SQLiteDAO) CreateTaskRun(task Task, triggerType string) (*Run, error) {
 	_, err = tx.Exec(`
 		INSERT INTO rpa_runs
 			(run_id, task_id, task_name, workflow_id, trigger_type, instance_run_mode,
-			 status, started_at, ended_at, duration_ms, error, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			 status, started_at, ended_at, duration_ms, error, created_at, instance_template_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		runID,
 		task.TaskID,
 		task.TaskName,
@@ -1500,17 +1521,22 @@ func (d *SQLiteDAO) CreateTaskRun(task Task, triggerType string) (*Run, error) {
 		0,
 		"",
 		startedAt,
+		legacyTemplateID,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("创建 RPA 运行记录失败: %w", err)
 	}
 
 	for index, profileID := range task.ProfileIDs {
+		templateID := ""
+		if len(templateIDs) > 0 {
+			templateID = templateIDs[index]
+		}
 		if _, err := tx.Exec(`
 			INSERT INTO rpa_run_instances
 				(run_instance_id, run_id, profile_id, sort_order, status, started_at, ended_at,
-				 duration_ms, error, created_at, designer_run_id, designer_status, designer_step_count, retry_count)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				 duration_ms, error, created_at, designer_run_id, designer_status, designer_step_count, retry_count, instance_template_id)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			"rpa-run-instance-"+uuid.NewString(),
 			runID,
 			profileID,
@@ -1525,6 +1551,7 @@ func (d *SQLiteDAO) CreateTaskRun(task Task, triggerType string) (*Run, error) {
 			"",
 			0,
 			0,
+			templateID,
 		); err != nil {
 			return nil, fmt.Errorf("创建 RPA 实例运行记录失败: %w", err)
 		}
@@ -1864,8 +1891,21 @@ func (d *SQLiteDAO) normalizeTaskInput(input TaskInput) (TaskInput, error) {
 	}
 
 	profileIDs := normalizeProfileIDs(input.ProfileIDs)
-	if len(profileIDs) == 0 {
-		return TaskInput{}, fmt.Errorf("RPA 任务至少需要绑定一个实例")
+	templateIDs, err := TaskInstanceTemplateIDs(input.ConfigJSON)
+	if err != nil {
+		return TaskInput{}, err
+	}
+	if len(templateIDs) > 0 {
+		if len(profileIDs) > 0 {
+			return TaskInput{}, fmt.Errorf("已有实例和实例模板不能同时绑定")
+		}
+		for _, templateID := range templateIDs {
+			if _, err := d.GetInstanceTemplate(templateID); err != nil {
+				return TaskInput{}, err
+			}
+		}
+	} else if len(profileIDs) == 0 {
+		return TaskInput{}, fmt.Errorf("RPA 任务至少需要绑定一个实例或实例模板")
 	}
 
 	intervalValue := input.IntervalValue
@@ -1878,7 +1918,7 @@ func (d *SQLiteDAO) normalizeTaskInput(input TaskInput) (TaskInput, error) {
 	intervalUnit := normalizeIntervalUnit(input.IntervalUnit)
 
 	runMode := normalizeInstanceRunMode(input.InstanceRunMode)
-	if len(profileIDs) <= 1 {
+	if len(profileIDs)+len(templateIDs) <= 1 {
 		runMode = InstanceRunModeSequential
 	}
 	configJSON := strings.TrimSpace(input.ConfigJSON)
@@ -2510,7 +2550,7 @@ func (d *SQLiteDAO) loadRunInstancesByTask(taskID string, runs []Run) error {
 	rows, err := d.db.Query(`
 		SELECT i.run_instance_id, i.run_id, i.profile_id, i.sort_order,
 		       i.status, i.started_at, i.ended_at, i.duration_ms, i.error, i.created_at,
-		       i.designer_run_id, i.designer_status, i.designer_step_count, i.retry_count
+		       i.designer_run_id, i.designer_status, i.designer_step_count, i.retry_count, i.instance_template_id
 		FROM rpa_run_instances i
 		INNER JOIN rpa_runs r ON r.run_id = i.run_id
 		WHERE r.task_id = ?
@@ -2536,7 +2576,7 @@ func (d *SQLiteDAO) listRunInstances(runID string) ([]RunInstance, error) {
 	rows, err := d.db.Query(`
 		SELECT run_instance_id, run_id, profile_id, sort_order,
 		       status, started_at, ended_at, duration_ms, error, created_at,
-		       designer_run_id, designer_status, designer_step_count, retry_count
+		       designer_run_id, designer_status, designer_step_count, retry_count, instance_template_id
 		FROM rpa_run_instances
 		WHERE run_id = ?
 		ORDER BY sort_order ASC`, runID)
@@ -2630,6 +2670,7 @@ func scanRun(s scanner) (*Run, error) {
 		&run.DurationMs,
 		&run.Error,
 		&run.CreatedAt,
+		&run.InstanceTemplateID,
 	)
 	if err != nil {
 		return nil, err
@@ -2757,6 +2798,7 @@ func scanRunInstance(s scanner) (*RunInstance, error) {
 		&instance.DesignerStatus,
 		&instance.DesignerStepCount,
 		&instance.RetryCount,
+		&instance.InstanceTemplateID,
 	)
 	if err != nil {
 		return nil, err

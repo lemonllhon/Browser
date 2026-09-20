@@ -324,6 +324,10 @@ jobs:
           }
           Write-Host "Installer package: $installer"
 
+      - name: Generate checksums for this Windows architecture
+        run: |
+          & ./scripts/write-windows-update-checksums.ps1 -OutputDirectory publish/output -Version '${{ steps.version.outputs.version }}' -Architecture '${{ matrix.arch }}'
+
       - name: Upload Windows packages
         uses: actions/upload-artifact@v4
         with:
@@ -334,130 +338,7 @@ jobs:
             publish/output/TraceBrowser-Setup-*-${{ matrix.portable_suffix }}.exe
             publish/output/TraceBrowser-Portable-*-${{ matrix.portable_suffix }}.zip
             publish/output/TraceBrowser-SelfUpdate-*-${{ matrix.runtime_target }}.zip
-
-  publish:
-    name: Publish Windows packages
-    needs: build
-    runs-on: windows-2022
-    environment: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'production' }}
-    env:
-      PUBLIC_RELEASE_REPOSITORY: ${{ vars.PUBLIC_RELEASE_REPOSITORY }}
-      PUBLIC_RELEASE_TOKEN_AVAILABLE: ${{ secrets.PUBLIC_RELEASE_TOKEN != '' }}
-
-    defaults:
-      run:
-        shell: pwsh
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Download Windows packages
-        uses: actions/download-artifact@v4
-        with:
-          pattern: trace-browser-windows-*
-          path: publish/output
-          merge-multiple: true
-
-      - name: Resolve version
-        id: version
-        run: |
-          $inputVersion = "${{ inputs.version }}".Trim()
-          $inputReleaseTag = "${{ inputs.release_tag }}".Trim()
-          $releaseEventTag = "${{ github.event.release.tag_name }}".Trim()
-          $refType = "${{ github.ref_type }}".Trim()
-          $refName = "${{ github.ref_name }}".Trim()
-
-          $tag = ""
-          if ($releaseEventTag) {
-            $tag = $releaseEventTag
-          } elseif ($refType -eq "tag") {
-            $tag = $refName
-          } elseif ($inputReleaseTag) {
-            $tag = $inputReleaseTag
-          }
-
-          if ($inputVersion) {
-            $version = $inputVersion
-          } elseif ($tag) {
-            $version = $tag -replace '^[vV][\.\-_]*', ''
-          } else {
-            $buildConfigText = Get-Content -LiteralPath "build/config.yml" -Raw
-            $match = [regex]::Match($buildConfigText, '(?m)^\s{2}version:\s*["'']?([^"''\r\n]+)')
-            if (-not $match.Success) {
-              throw "Cannot resolve info.version from build/config.yml"
-            }
-            $version = [string]$match.Groups[1].Value
-          }
-
-          $version = $version.Trim()
-          if ($version -match '^0\.0\.0\.(\d+)$') {
-            $version = "0.0.$([int]$Matches[1])"
-          } elseif ($version -match '^0\.(\d)(\d)$') {
-            $version = "0.$($Matches[1]).$([int]$Matches[2])"
-          } elseif ($version -match '^\d+\.\d+$') {
-            $version = "$version.0"
-          }
-
-          if ($version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z\.-]+)?(?:\+[0-9A-Za-z\.-]+)?$') {
-            throw "Invalid version: $version"
-          }
-
-          if (-not $tag) {
-            $tag = "v$version"
-          }
-
-          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          Write-Host "Version: $version"
-          Write-Host "Release tag: $tag"
-
-      - name: Resolve release notes from commit message
-        id: release_notes
-        run: |
-          $notesPath = Join-Path $env:RUNNER_TEMP "release-notes.md"
-          git log -1 --pretty=%B | Out-File -FilePath $notesPath -Encoding utf8
-          $notes = Get-Content -LiteralPath $notesPath -Raw
-          if ([string]::IsNullOrWhiteSpace($notes)) {
-            "Trace Browser ${{ steps.version.outputs.version }}" | Out-File -FilePath $notesPath -Encoding utf8
-          }
-          "path=$notesPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          Write-Host "Release notes:"
-          Get-Content -LiteralPath $notesPath
-
-      - name: Generate combined Wails updater checksums
-        run: |
-          $assets = @()
-          foreach ($pattern in @("TraceBrowser-Setup-*.exe", "TraceBrowser-Portable-*.zip", "TraceBrowser-SelfUpdate-*.zip")) {
-            $assets += @(Get-ChildItem -LiteralPath "publish/output" -Filter $pattern -File)
-          }
-          $setupAssets = @($assets | Where-Object { $_.Name -like "TraceBrowser-Setup-*.exe" })
-          $portableAssets = @($assets | Where-Object { $_.Name -like "TraceBrowser-Portable-*.zip" })
-          $selfUpdateAssets = @($assets | Where-Object { $_.Name -like "TraceBrowser-SelfUpdate-*.zip" })
-          if ($setupAssets.Count -lt 2) {
-            throw "Expected amd64 and arm64 installer packages"
-          }
-          if ($portableAssets.Count -lt 2) {
-            throw "Expected amd64 and arm64 portable packages"
-          }
-          if ($selfUpdateAssets.Count -lt 2) {
-            throw "Expected amd64 and arm64 self-update packages"
-          }
-
-          $lines = @()
-          foreach ($asset in ($assets | Sort-Object Name)) {
-            $checksum = (Get-FileHash -Algorithm SHA256 -LiteralPath $asset.FullName).Hash.ToLowerInvariant()
-            $lines += "$checksum  $($asset.Name)"
-          }
-          $checksumPath = "publish/output/SHA256SUMS"
-          $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-          [System.IO.File]::WriteAllText(
-            (Join-Path $PWD.Path $checksumPath),
-            ($lines -join "`n") + "`n",
-            $utf8NoBom
-          )
-          Write-Host "Updater checksums: $checksumPath"
-          Get-Content -LiteralPath $checksumPath
+            publish/output/TraceBrowser-*-windows-${{ matrix.arch }}.sha256.txt
 
       - name: Checkout public release repository
         if: ${{ env.PUBLIC_RELEASE_REPOSITORY != '' && env.PUBLIC_RELEASE_TOKEN_AVAILABLE == 'true' }}
@@ -503,10 +384,10 @@ jobs:
           body_path: ${{ steps.release_notes.outputs.path }}
           fail_on_unmatched_files: true
           files: |
-            publish/output/TraceBrowser-Setup-*.exe
-            publish/output/TraceBrowser-Portable-*.zip
-            publish/output/TraceBrowser-SelfUpdate-*.zip
-            publish/output/SHA256SUMS
+            publish/output/TraceBrowser-Setup-*-${{ matrix.portable_suffix }}.exe
+            publish/output/TraceBrowser-Portable-*-${{ matrix.portable_suffix }}.zip
+            publish/output/TraceBrowser-SelfUpdate-*-${{ matrix.runtime_target }}.zip
+            publish/output/TraceBrowser-*-windows-${{ matrix.arch }}.sha256.txt
 
       - name: Upload packages to public release repository
         if: ${{ env.PUBLIC_RELEASE_REPOSITORY != '' && env.PUBLIC_RELEASE_TOKEN_AVAILABLE == 'true' }}
@@ -520,7 +401,7 @@ jobs:
           body_path: ${{ steps.release_notes.outputs.path }}
           fail_on_unmatched_files: true
           files: |
-            publish/output/TraceBrowser-Setup-*.exe
-            publish/output/TraceBrowser-Portable-*.zip
-            publish/output/TraceBrowser-SelfUpdate-*.zip
-            publish/output/SHA256SUMS
+            publish/output/TraceBrowser-Setup-*-${{ matrix.portable_suffix }}.exe
+            publish/output/TraceBrowser-Portable-*-${{ matrix.portable_suffix }}.zip
+            publish/output/TraceBrowser-SelfUpdate-*-${{ matrix.runtime_target }}.zip
+            publish/output/TraceBrowser-*-windows-${{ matrix.arch }}.sha256.txt

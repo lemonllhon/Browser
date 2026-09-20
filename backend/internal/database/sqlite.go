@@ -662,6 +662,33 @@ var migrations = []migration{
 			`CREATE TABLE proxy_path_preferences (scope_key TEXT PRIMARY KEY, path_key TEXT NOT NULL, checked_at INTEGER NOT NULL)`,
 		},
 	},
+	{
+		version: 36,
+		desc:    "RPA 实例模板",
+		stmts: []string{
+			`ALTER TABLE rpa_runs ADD COLUMN instance_template_id TEXT NOT NULL DEFAULT ''`,
+			`CREATE TABLE IF NOT EXISTS rpa_instance_templates (
+				template_id TEXT PRIMARY KEY,
+				name TEXT NOT NULL,
+				remark TEXT NOT NULL DEFAULT '',
+				profile_json TEXT NOT NULL,
+				created_at TEXT NOT NULL,
+				updated_at TEXT NOT NULL
+			)`,
+		},
+	},
+	{
+		version: 37,
+		desc:    "RPA 多选实例模板及逐实例来源",
+		stmts: []string{
+			`ALTER TABLE rpa_run_instances ADD COLUMN instance_template_id TEXT NOT NULL DEFAULT ''`,
+			`UPDATE rpa_run_instances SET instance_template_id = (
+                SELECT instance_template_id FROM rpa_runs WHERE rpa_runs.run_id = rpa_run_instances.run_id
+            ) WHERE instance_template_id = '' AND EXISTS (
+                SELECT 1 FROM rpa_runs WHERE rpa_runs.run_id = rpa_run_instances.run_id AND rpa_runs.instance_template_id <> ''
+            )`,
+		},
+	},
 	// ── 新版本在此追加，格式：
 	// {
 	//     version: 4,

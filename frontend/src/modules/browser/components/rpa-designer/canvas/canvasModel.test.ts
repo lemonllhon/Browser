@@ -28,7 +28,7 @@ function block(type: string, label: string, group: BlockTemplate['group']): Bloc
 
 describe('canvas model', () => {
   it.each([
-    ['phoneVariableName', 'phoneNumber'], ['codeVariableName', 'smsCode'], ['activationIdVariableName', 'activationId'],
+    ['phoneVariableName', 'phoneNumber'], ['codeVariableName', 'smsCode'], ['activationIdVariableName', 'activationId'], ['resultVariableName', 'smsResult'],
   ])('migrates downstream SMS %s references', (key, name) => {
     const definition: WorkflowDefinition = {
       schemaVersion: 1, variables: {}, settings: {},

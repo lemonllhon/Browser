@@ -1,6 +1,6 @@
 # RPA 手机验证码节点研究与落地方案
 
-> 状态（2026-09-20）：第一版核心代码已实现，包括五种供应商配置、会话继承、Forms 联动、分支合并、凭据保护和失败接管限制。已进行本地 Mock 验证和前端构建；供应商能力边界、使用方式和最终回归记录见第 20 节。本次未使用真实 API Key，也未进行真实付费申请。
+> 最新进展（本地时间 2026-09-21，Asia/Shanghai）：已实现短信专用配置面板、受保护凭据保存、国家/服务搜索选择、连接测试和报价回填。Hero 的公开目录现已接通；10 个真实目录查询经正式二进制 IPC 联调通过。当前实现与实测边界见第 22 节；第 20、21 节为历史记录。真实付费申请/收码仍需有效 API Key 与选定服务，尚未执行。
 
 ## 1. 目标
 
@@ -902,3 +902,109 @@ Grizzly：
 - `go test ./backend/... ./shared/rpa`：全部通过，包含完整后端、共享契约、风险策略和现有邮箱节点回归。
 
 所有 SMS 测试使用本地 `httptest.Server` / 注入 Transport，不连接真实供应商，不产生号码购买费用；真实供应商的连通性和账户权限尚未实测。
+
+
+## 21. API 补充实现与剩余阻塞（2026-09-21，本地时间）
+
+### 21.1 本轮核对的一手资料
+
+- SMSOTPs：`https://smsotps.com/apidocs`。官方页面中的国家/服务映射是站点根路径 `/provider_a_countries.json`、`/provider_a_services.json`，B/D 同理，不是 `/assets/data/`。A/B/D 的目录文件均已取得实际 JSON。
+- Grizzly：`https://grizzlysms.com/docs`。已读到 `getCountries` 和 `getServicesList` 的官方契约。
+- SMSPool：官网 API 页面链接的官方 Postman 集合 `https://api.smspool.net/resources/postman.json`。已取得集合，并验证无凭据 GET 服务目录可以返回实际服务列表。
+- Hero：`https://hero-sms.com/api` 可返回页面外壳，但文档停在 `Loading documentation...`；其必需 JS 在直接请求和常规 Chrome 加载中均持续返回 403。没有获得可核对的新接口规范。没有使用验证码绕过、伪造认证或尝试付费请求。
+
+### 21.2 已新增的能力
+
+| 供应商 | 国家/服务目录 | 报价 | 新增的生命周期能力 |
+| --- | --- | --- | --- |
+| SMSOTPs A/B | 根路径静态 JSON，公开查询不发送 API Key | 保持已有实现 | 显式 provider 完成模式可以查询并确认 `status=completed` |
+| SMSOTPs D | 根路径静态 JSON | `GET /api/p_d/offers/{service}/{country}`，保留运营商、价格与库存 | 查询完成状态；`STATUS_OK:<code>` 仅表示收到代码，不能证明完成 |
+| Grizzly | `action=getCountries` / `action=getServicesList` | 保持已有实现 | 保持已有重发、取消、远端完成 |
+| SMSPool | `GET /country/retrieve_all` / `GET /service/retrieve_all` | `POST /request/pricing`，支持 country/service/pool/max_price 条件 | 单次申请、轮询、取消、重发和显式终态确认 |
+
+统一查询动作已加入节点菜单：`get-countries`、`get-services`，并保留 `get-offers`、`get-balance`。查询结果写入 `resultVariableName`（默认 `smsResult`）：目录为 `smsResult.countries` / `smsResult.services`，每项含 `id`、`name`，按供应商能力保留 `code` 和 `operators`。目录不会沿用旧报价摘要的 100 项截断；仍受 1 MiB 响应体和 10000 项上限约束。
+
+查询结果变量支持模板提示和下游引用改名迁移。SMSPool 新增 `pool` 字段；运营商字段对应其可用的 carrier 参数。没有新增 IPC、数据表或批量购买入口。
+
+### 21.3 按文档修正的请求与状态细节
+
+- SMSOTPs 国家 ID 使用 JSON 整数；A/B 的限价参数为 `max_price`，D 为 `maxPrice`。模板生成的价格也按数值发送。非法价格或不支持的运营商条件会在下单前拒绝。
+- SMSPool POST 使用表单编码，按官方集合发送 Bearer 认证及表单 key；公开目录 GET 不携带凭据。密钥不会出现在请求 URL。
+- SMSPool 购买使用 `/purchase/sms`，硬编码 `quantity=1`、`activation_type=SMS`、`create_token=0`，解析 `order_id`、完整号码和价格。
+- SMSPool `/sms/check`：状态 1 等待、3 收到短信、6 已退款/取消。完整短信字段 `full_sms` 不进入输出或会话。
+- SMSPool `/sms/resend` 可能返回新订单 ID。Runner 保存 `previousActivationId` 并更新会话与激活 ID 输出变量，后续收码/取消使用新 ID。旧码关联原激活 ID；新订单收到相同码值也不会被误判为旧订单的重复响应。
+- SMSPool `/sms/activate` 会改变激活/退款语义，不是完成接口，因此没有用它替代 finish。
+- `finishMode=auto` 对没有主动完成接口的供应商继续只做本地完成，输出 `providerFinished=false`。
+- `finishMode=provider` 对 SMSOTPs/SMSPool执行只读终态确认：SMSOTPs 的 `completed` 或 SMSPool 的状态 3 可确认远端已完成，输出 `providerFinished=true`、`providerFinishMethod=status-confirmation`；其他状态返回明确错误，且不会改写为 `finished` 或调用重发/激活来代替完成。
+
+### 21.4 明确仍未完成的部分
+
+1. **Hero 余额、重发、国家/服务目录**：目前未取得可访问的官方接口契约，适配器仍返回不支持；未写入推测的 URL 或参数。需要 Hero 官方 OpenAPI/Swagger 文件或这些接口的完整文档正文。
+2. **SMSOTPs 强制改变远端状态的 finish**：取得的官方文档列出了查询、下单、状态、取消与重发，没有独立 finish 请求。当前只实现已完成状态核验；若供应商另有主动完成接口，需要其正式说明才能继续接入。
+
+上述两项不能用“等待实测”概括；其中仍缺少可实现的正式接口契约。动态下拉选择与独立连接测试 UI 仍属原方案的可选增强，不影响已新增的节点查询动作。
+
+### 21.5 本轮验证
+
+- 新增 `backend/rpa_designer_sms_api_extensions_test.go`，使用本地 HTTP Mock 覆盖目录路径/认证隔离、完整目录、D 限价参数、SMSPool 单次订单/重发新 ID/错误/查询、远端状态确认和不合法下单条件。
+- `go test ./backend -run TestRpaDesignerSMS -count=1`：通过。
+- 前端相关 13 个文件、61 项测试：通过，含新增配置、结果变量迁移和 Catalog parity。
+- `go test ./backend/... ./shared/rpa`：全部通过。
+- `npm --prefix frontend run build`：TypeScript 和 Vite 生产构建通过。
+- 所有付费或需凭据的业务接口只做 Mock 测试；实际网络访问仅用于读取官方文档和公开目录。
+
+
+## 22. 无需手填代码的配置面板与真实联调
+
+### 22.1 使用方式
+
+短信节点现有专用配置面板：
+
+1. 选择动作和服务商。
+2. 在“添加 / 更新凭据”中填入 API Key，点击“保存并使用”。密钥由后端加密保存到当前工作流，节点只保留引用名。
+3. 使用可搜索的国家、服务、运营商选择器；Hero 国家支持中英文搜索。无需手查国家或服务代码。
+4. 点击“测试连接与余额”（Hero 为“测试连接”）。选择国家和服务后，面板自动查询报价；点击“使用此报价”可以填入对应运营商、号码池和价格上限。
+5. 保存节点配置，通过正常工作流执行申请号码、填写手机号、接收验证码和填写验证码。
+
+接收、取消、完成仍支持上游会话继承；它们不要求重复选择国家和服务。目录查询、连接测试和报价按钮本身不会购买、取消、重发或完成远端订单。
+
+### 22.2 Hero 目录的真实来源
+
+已实测以下官方公开接口不需要密钥：
+
+- `https://hero-sms.com/stubs/handler_api.php?action=getCountries`
+- `https://hero-sms.com/stubs/handler_api.php?action=getServicesList`
+
+仅公开目录使用这两个接口，不向它们传递 `api_key` 或认证头；已有申请、收码、取消、完成继续使用 REST v1。Hero 的余额/重发仍未接入，界面禁用对应不支持的动作。连接测试使用已记录的只读激活列表接口验证认证，并丢弃全部激活内容，不把手机号或验证码返回编辑器。
+
+### 22.3 后端与凭据边界
+
+- 新增 `DesignerSMSQuery` 与 `DesignerSMSCredentialSave` 两个 ProtoIPC 方法。查询入口严格限制为元数据、目录、报价、余额和连接测试，不能通过更改 config.mode 触发付费动作。
+- API Key 仅通过独立保存请求传入，保存响应只有引用名和保护状态；密钥不进入节点配置。保存过程在单个 SQLite 事务内读取并更新当前快照，保留其他运行变量和凭据，失败时回滚。
+- 解密失败的旧凭据不会被新保存请求覆盖；同一 SMSOTPs 账号可在 A/B/D 间使用，已标明归属的凭据不能被误发到其他供应商。
+- 目录在后端短期缓存，重新加载按钮可以强制刷新；报价与认证检查不使用该缓存。请求超时为 20 秒，前端查询 IPC 等待上限为 30 秒。
+- 切换服务商、国家或凭据时，编辑器忽略过期响应；更新同名凭据后不会沿用旧连接测试结果。
+
+### 22.4 真实联调结果
+
+通过生产 ProtoIPC Dispatcher、实际编解码和生产 HTTP Transport 发起以下请求，强制绕过目录缓存，没有注入 Mock 数据：
+
+| 服务商 | 国家数量 | 服务数量 |
+| --- | ---: | ---: |
+| Hero SMS | 195 | 811 |
+| SMSOTPs A | 195 | 808 |
+| SMSOTPs B | 205 | 1134 |
+| SMSOTPs D | 198 | 1081 |
+| SMSPool | 151 | 1386 |
+
+这是本次联调时的结果，后续数量随供应商目录变化。10 个公开查询全部通过，耗时约 15 秒。对应测试为 `TestRpaDesignerSMSLivePublicEditor`，需显式设置 `TRACE_SMS_LIVE_PUBLIC=1` 才会访问真实网络；正常回归保持离线。
+
+本地运行中应用的工作流存储没有发现已配置的短信凭据。因此 Grizzly 的认证目录、各供应商的真实认证/余额/报价，以及付费申请、页面触发短信、收到真实验证码，还没有完成真实账号联调。它们已有后端实现、专用 UI 与 Mock 覆盖，不能将公开目录通过说成付费收码已经通过。
+
+### 22.5 验证与测试程序
+
+- 后端全量 `go test ./backend/... ./shared/rpa` 通过；随后增加的跨服务商凭据约束已通过全部 SMS 定向回归。
+- 前端相关 28 个文件、113 项测试通过，覆盖搜索选择、报价回填、凭据保存、过期响应隔离和 IPC 编码。
+- TypeScript、Vite 生产构建及 Windows 原生程序编译通过。
+- 测试程序：`D:\TraceBrowser\trace-browser-sms-preview.exe`。已放在当前安装目录旁，以沿用该目录的数据；退出旧程序后运行测试版即可使用新面板。
+- 源构建产物：`build/bin/trace-browser-sms-preview.exe`。

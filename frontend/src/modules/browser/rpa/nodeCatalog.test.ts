@@ -19,6 +19,19 @@ function canonicalConfig(nodeType: string, config: Record<string, unknown>): Rec
 }
 
 describe('shared RPA contracts alias', () => {
+  it('exposes SMSPool and directory queries with a structured output variable', () => {
+    const sms = rpaCatalogNodeFor('sms-verification')!
+    const fields = sms.sections.flatMap(section => section.fields.map(field => ({
+      key: field.key,
+      values: field.options.map(option => option.value),
+    })))
+    expect(fields.find(field => field.key === 'provider')?.values).toContain('smspool')
+    expect(fields.find(field => field.key === 'mode')?.values).toEqual(expect.arrayContaining(['get-countries', 'get-services']))
+    expect(sms.defaultConfig).toMatchObject({ pool: '', resultVariableName: 'smsResult' })
+    expect(fields.map(field => field.key)).not.toContain('quantity')
+    expect(fields.map(field => field.key)).not.toContain('apiKey')
+  })
+
   it.each(['increment', 'append'])('preserves the %s export policy when saved and reopened', onConflict => {
     const normalized = parseWorkflowDefinition(JSON.stringify({ schemaVersion: 1, nodes: [
       { id: 'export', type: 'export-data', config: { dataToExport: 'variable', variableName: '', type: 'json', onConflict, name: 'github-账号-01' } },

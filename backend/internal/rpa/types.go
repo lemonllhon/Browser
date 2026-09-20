@@ -85,36 +85,38 @@ type TaskInput struct {
 }
 
 type Run struct {
-	RunID           string
-	TaskID          string
-	TaskName        string
-	WorkflowID      string
-	TriggerType     string
-	InstanceRunMode string
-	Status          string
-	StartedAt       string
-	EndedAt         string
-	DurationMs      int64
-	Error           string
-	CreatedAt       string
-	Instances       []RunInstance
+	InstanceTemplateID string
+	RunID              string
+	TaskID             string
+	TaskName           string
+	WorkflowID         string
+	TriggerType        string
+	InstanceRunMode    string
+	Status             string
+	StartedAt          string
+	EndedAt            string
+	DurationMs         int64
+	Error              string
+	CreatedAt          string
+	Instances          []RunInstance
 }
 
 type RunInstance struct {
-	RunInstanceID     string
-	RunID             string
-	ProfileID         string
-	SortOrder         int
-	Status            string
-	StartedAt         string
-	EndedAt           string
-	DurationMs        int64
-	Error             string
-	CreatedAt         string
-	DesignerRunID     string
-	DesignerStatus    string
-	DesignerStepCount int
-	RetryCount        int
+	InstanceTemplateID string
+	RunInstanceID      string
+	RunID              string
+	ProfileID          string
+	SortOrder          int
+	Status             string
+	StartedAt          string
+	EndedAt            string
+	DurationMs         int64
+	Error              string
+	CreatedAt          string
+	DesignerRunID      string
+	DesignerStatus     string
+	DesignerStepCount  int
+	RetryCount         int
 }
 
 type RunTaskResult struct {

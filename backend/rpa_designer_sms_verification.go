@@ -29,6 +29,21 @@ func rpaDesignerSMSCredential(runCtx *rpaDesignerRunContext, ref string) (string
 	return key, nil
 }
 
+func rpaDesignerSMSCredentialForProvider(runCtx *rpaDesignerRunContext, ref, provider string) (string, error) {
+	key, err := rpaDesignerSMSCredential(runCtx, ref)
+	if err != nil {
+		return "", err
+	}
+	tag := smsCredentialFamily(smsScalarString(anyMapFromAny(anyMapFromAny(runCtx.Variables["__credentials"])[ref])["provider"]))
+	switch tag {
+	case "hero-sms", "smsotps", "smspool", "grizzly":
+		if tag != smsCredentialFamily(provider) {
+			return "", smsError("sms_invalid_credentials", "此凭据属于其他服务商，请重新选择或添加凭据")
+		}
+	}
+	return key, nil
+}
+
 func (a *App) rpaDesignerRunSMSVerification(ctx context.Context, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]any, error) {
 	return rpaDesignerRunSMSVerificationWithClient(ctx, node, runCtx, nil)
 }
@@ -52,11 +67,11 @@ func rpaDesignerRunSMSVerificationWithClient(ctx context.Context, node rpaDesign
 	config := rpaDesignerRenderConfigMapTemplates(node.Config, runCtx)
 	mode := rpaDesignerConfigString(config, "mode", "acquire-number")
 	switch mode {
-	case "acquire-number", "receive-code", "resend-code", "finish", "cancel", "get-offers", "get-balance":
+	case "acquire-number", "receive-code", "resend-code", "finish", "cancel", "get-offers", "get-balance", "get-countries", "get-services":
 	default:
 		return nil, smsError("config", "未知的短信节点动作")
 	}
-	for key, fallback := range map[string]string{"phoneVariableName": "phoneNumber", "codeVariableName": "smsCode", "activationIdVariableName": "activationId"} {
+	for key, fallback := range map[string]string{"phoneVariableName": "phoneNumber", "codeVariableName": "smsCode", "activationIdVariableName": "activationId", "resultVariableName": "smsResult"} {
 		name := strings.TrimSpace(rpaDesignerConfigString(config, key, fallback))
 		if name == "" {
 			name = fallback
@@ -72,7 +87,8 @@ func rpaDesignerRunSMSVerificationWithClient(ctx context.Context, node rpaDesign
 	provider := rpaDesignerConfigString(config, "provider", "hero-sms")
 	ref := strings.TrimSpace(stringFromAny(config["credentialRef"]))
 	var session map[string]any
-	if mode != "acquire-number" && mode != "get-offers" && mode != "get-balance" {
+	diagnostic := mode == "get-offers" || mode == "get-balance" || mode == "get-countries" || mode == "get-services"
+	if mode != "acquire-number" && !diagnostic {
 		var err error
 		session, err = rpaDesignerSMSSessionForNode(runCtx, node.ID, config, mode)
 		if err != nil {
@@ -83,12 +99,16 @@ func rpaDesignerRunSMSVerificationWithClient(ctx context.Context, node rpaDesign
 		provider = stringFromAny(session["provider"])
 		ref = firstNonEmptyString(session["credentialRef"], ref)
 	}
-	key, err := rpaDesignerSMSCredential(runCtx, ref)
-	if err != nil {
-		return nil, err
+	var key string
+	var err error
+	if !smsPublicDirectory(provider, mode) {
+		key, err = rpaDesignerSMSCredentialForProvider(runCtx, ref, provider)
+		if err != nil {
+			return nil, err
+		}
 	}
 	for _, value := range config {
-		if text := smsScalarString(value); text != "" && strings.Contains(text, key) {
+		if text := smsScalarString(value); key != "" && text != "" && strings.Contains(text, key) {
 			return nil, smsError("sms_invalid_credentials", "凭据不能出现在普通节点字段或变量模板中")
 		}
 	}
@@ -96,8 +116,13 @@ func rpaDesignerRunSMSVerificationWithClient(ctx context.Context, node rpaDesign
 	if err != nil {
 		return nil, err
 	}
-	if mode == "get-offers" || mode == "get-balance" {
-		return client.diagnostic(ctx, mode, config)
+	if diagnostic {
+		output, queryErr := client.diagnostic(ctx, mode, config)
+		if queryErr != nil {
+			return nil, queryErr
+		}
+		output["variable:"+stringFromAny(config["resultVariableName"])] = output["result"]
+		return output, nil
 	}
 	if mode == "acquire-number" {
 		sessionKey := strings.TrimSpace(stringFromAny(config["sessionKey"]))
@@ -128,6 +153,9 @@ func rpaDesignerRunSMSVerificationWithClient(ctx context.Context, node rpaDesign
 		session["activationId"] = activation.ID
 		session["phoneNumber"] = activation.Phone
 		session["price"] = activation.Price
+		if provider == "smspool" {
+			session["pool"] = firstNonEmptyString(activation.Pool, config["pool"])
+		}
 		session["status"] = "active"
 		session["phoneVariableName"] = config["phoneVariableName"]
 		session["codeVariableName"] = config["codeVariableName"]
@@ -145,8 +173,14 @@ func rpaDesignerRunSMSVerificationWithClient(ctx context.Context, node rpaDesign
 		if !client.capabilities().Resend {
 			return nil, client.failure(mode, "sms_capability_not_supported", "服务商不支持请求重发", 0)
 		}
-		err = client.mutate(ctx, mode, stringFromAny(session["activationId"]))
+		var nextActivationID string
+		nextActivationID, err = client.resend(ctx, stringFromAny(session["activationId"]))
 		if err == nil {
+			session["previousCodeActivationId"] = session["activationId"]
+			if nextActivationID != "" && nextActivationID != stringFromAny(session["activationId"]) {
+				session["previousActivationId"] = session["activationId"]
+				session["activationId"] = nextActivationID
+			}
 			session["previousCode"] = session["code"]
 			delete(session, "code")
 			delete(session, "codeReceivedAt")
@@ -169,7 +203,21 @@ func rpaDesignerRunSMSVerificationWithClient(ctx context.Context, node rpaDesign
 		}
 		remote := finishMode != "local" && client.capabilities().Finish
 		if finishMode == "provider" && !remote {
-			return nil, client.failure(mode, "sms_capability_not_supported", "服务商不支持远端完成，可显式选择本地完成", 0)
+			if !client.capabilities().FinishConfirmation {
+				return nil, client.failure(mode, "sms_capability_not_supported", "服务商不支持远端完成，可显式选择本地完成", 0)
+			}
+			complete, checkErr := client.confirmFinished(ctx, stringFromAny(session["activationId"]))
+			if checkErr != nil {
+				return nil, checkErr
+			}
+			if !complete {
+				return nil, client.failure(mode, "sms_capability_not_supported", "服务商未提供强制完成接口，且当前订单尚未在远端完成；可选择本地完成", 0)
+			}
+			session["status"] = "finished"
+			session["completedAt"] = time.Now().UTC().Format(time.RFC3339Nano)
+			session["providerFinished"] = true
+			session["providerFinishMethod"] = "status-confirmation"
+			return rpaDesignerSMSSessionOutput(config, runCtx, session, true), nil
 		}
 		if remote {
 			err = client.mutate(ctx, mode, stringFromAny(session["activationId"]))
@@ -208,7 +256,8 @@ func rpaDesignerSMSPoll(ctx context.Context, client *rpaDesignerSMSProvider, con
 				session["cancelledAt"] = time.Now().UTC().Format(time.RFC3339Nano)
 				return smsError("sms_activation_not_found", "此激活已被服务商取消")
 			}
-			if verification.Code != "" && verification.Code != stringFromAny(session["previousCode"]) {
+			previousCodeBelongsToCurrent := firstNonEmptyString(session["previousCodeActivationId"], session["activationId"]) == stringFromAny(session["activationId"])
+			if verification.Code != "" && (!previousCodeBelongsToCurrent || verification.Code != stringFromAny(session["previousCode"])) {
 				now := time.Now().UTC().Format(time.RFC3339Nano)
 				session["code"] = verification.Code
 				session["status"] = "code_received"
@@ -406,6 +455,9 @@ func rpaDesignerSMSSessionOutput(config map[string]any, runCtx *rpaDesignerRunCo
 	}
 	if finished, exists := session["providerFinished"]; exists {
 		output["providerFinished"] = finished
+		if method, exists := session["providerFinishMethod"]; exists {
+			output["providerFinishMethod"] = method
+		}
 	}
 	return output
 }

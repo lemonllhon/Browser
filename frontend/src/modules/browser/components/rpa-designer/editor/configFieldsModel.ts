@@ -196,6 +196,7 @@ export function createConfigEditorContext(
     addSetValue(variableNames, config.codeVariableName)
     addSetValue(variableNames, config.phoneVariableName)
     addSetValue(variableNames, config.activationIdVariableName)
+    addSetValue(variableNames, config.resultVariableName)
     addSetValue(variableNames, config.loopId)
     configArray<unknown>(config.outputs).forEach(item => {
       const row = recordFromUnknown(item)
@@ -243,6 +244,9 @@ export function runtimeTemplateTokenOptions(variableNames: string[] = []): Confi
     { value: '{{variables.phoneNumber}}', label: '手机验证码节点获取的手机号' },
     { value: '{{variables.smsCode}}', label: '短信验证码' },
     { value: '{{variables.activationId}}', label: '短信激活 ID' },
+    { value: '{{variables.smsResult}}', label: '短信服务查询结果' },
+    { value: '{{variables.smsResult.countries}}', label: '短信服务国家列表' },
+    { value: '{{variables.smsResult.services}}', label: '短信服务列表' },
     { value: '{{variables.__lastSmsSession.phoneNumber}}', label: '最近短信会话手机号' },
     { value: '{{variables.__lastSmsSession.code}}', label: '最近短信会话验证码' },
     { value: '{{variables.__lastSmsSessionKey}}', label: '最近短信会话 Key' },
@@ -286,6 +290,7 @@ function rpaRuntimeVariableNameOptions(): string[] {
     'phoneNumber',
     'smsCode',
     'activationId',
+    'smsResult',
     '__smsSessions',
     '__lastSmsSession',
     '__lastSmsSessionKey',

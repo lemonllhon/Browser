@@ -16,6 +16,7 @@ import { EmailNodeAccountPoolSettings, EmailNodeLemonMailSettings, EmailNodeServ
 import { resolveDesignerStorage } from '../storage/storageModel'
 import { ConfigFields } from './ConfigFields'
 import { TextSplitPreview } from './TextSplitPreview'
+import { SmsProviderConfig, smsProviderConfigKeys } from './SmsProviderConfig'
 import type { ExportPreviewRuntimeContext } from './exportModel'
 import { TriggerBlockEditor } from './TriggerEditor'
 import { triggerConfigKeys } from './triggerModel'
@@ -98,8 +99,8 @@ export function NodeEditModal({
   const breakpoint = configToBool(node.config.debugBreakpoint)
   const template = nodeTemplateFor(node.type)
   const noteKey = node.type === 'note' ? 'note' : 'description'
-  const modalWidth = node.type === 'email' ? '1040px' : node.type === 'trigger' ? '860px' : '680px'
-  const skippedConfigKeys = node.type === 'trigger' ? ['disableBlock', 'debugBreakpoint', noteKey, ...triggerConfigKeys] : ['disableBlock', 'debugBreakpoint', noteKey]
+  const modalWidth = node.type === 'email' || node.type === 'sms-verification' ? '1040px' : node.type === 'trigger' ? '860px' : '680px'
+  const skippedConfigKeys = node.type === 'trigger' ? ['disableBlock', 'debugBreakpoint', noteKey, ...triggerConfigKeys] : ['disableBlock', 'debugBreakpoint', noteKey, ...(node.type === 'sms-verification' ? smsProviderConfigKeys : [])]
 
   return (
     <Modal
@@ -157,6 +158,7 @@ export function NodeEditModal({
         {node.type === 'trigger' ? (
           <TriggerBlockEditor node={node} onUpdateConfig={(key, value) => onUpdateConfig(node.id, key, value)} />
         ) : null}
+        {node.type === 'sms-verification' ? <SmsProviderConfig key={node.id} workflowId={workflowId} config={{ ...template.defaultConfig, ...node.config }} onChange={(key, value) => onUpdateConfig(node.id, key, value)} /> : null}
         <div className="grid items-end gap-3 md:grid-cols-2">
           <ConfigFields
             node={node}

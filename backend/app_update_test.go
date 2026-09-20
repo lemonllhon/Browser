@@ -229,3 +229,25 @@ func TestLooksLikeOfficialDarwinInstallerAsset(t *testing.T) {
 		}
 	}
 }
+
+func TestMatchOfficialPlatformAssetRejectsOtherArchitecture(t *testing.T) {
+	for _, tc := range []struct{ platform, arch, distribution, name string }{
+		{"windows", "amd64", "installer", "TraceBrowser-Setup-2.1.60-win-arm64.exe"},
+		{"windows", "arm64", "installer", "TraceBrowser-Setup-2.1.60-win-x64.exe"},
+		{"windows", "arm64", "installer", "TraceBrowser-Setup-2.1.60.exe"},
+		{"windows", "amd64", "portable", "TraceBrowser-SelfUpdate-2.1.60-windows-arm64.zip"},
+		{"windows", "arm64", "portable", "TraceBrowser-Portable-2.1.60-win-x64.zip"},
+		{"windows", "arm64", "portable", "TraceBrowser-Portable-2.1.60-macos-arm64.zip"},
+		{"darwin", "amd64", "installer", "TraceBrowser-2.1.60-macos-arm64.dmg"},
+		{"darwin", "arm64", "installer", "TraceBrowser-2.1.60-macos-amd64.dmg"},
+		{"linux", "amd64", "installer", "TraceBrowser-2.1.60-linux-arm64.tar.gz"},
+		{"linux", "arm64", "installer", "TraceBrowser-2.1.60-linux-amd64.tar.gz"},
+	} {
+		t.Run(tc.platform+"/"+tc.arch+"/"+tc.name, func(t *testing.T) {
+			got := matchOfficialPlatformAssetForDistribution(updater.CheckRequest{Platform: tc.platform, Arch: tc.arch}, []updatergithub.ReleaseAsset{{Name: tc.name}}, tc.distribution)
+			if got != -1 {
+				t.Fatalf("selected incompatible update package: %s", tc.name)
+			}
+		})
+	}
+}

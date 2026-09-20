@@ -13,6 +13,7 @@ func registerProtoRpaHandlers(app *App, dispatcher *protoipc.Dispatcher) {
 	if app == nil || dispatcher == nil {
 		return
 	}
+	registerProtoRpaInstanceTemplateHandlers(app, dispatcher)
 	dispatcher.Register(protoipc.MethodRpaWorkflowList, app.handleProtoRpaWorkflowList)
 	dispatcher.Register(protoipc.MethodRpaWorkflowCreate, app.handleProtoRpaWorkflowCreate)
 	dispatcher.Register(protoipc.MethodRpaWorkflowUpdate, app.handleProtoRpaWorkflowUpdate)
@@ -382,20 +383,21 @@ func rpaRunInstancesToProto(instances []rpa.RunInstance) []protoipc.RpaRunInstan
 	out := make([]protoipc.RpaRunInstance, 0, len(instances))
 	for _, instance := range instances {
 		out = append(out, protoipc.RpaRunInstance{
-			RunInstanceID:     instance.RunInstanceID,
-			RunID:             instance.RunID,
-			ProfileID:         instance.ProfileID,
-			SortOrder:         int32(instance.SortOrder),
-			Status:            instance.Status,
-			StartedAt:         instance.StartedAt,
-			EndedAt:           instance.EndedAt,
-			DurationMs:        instance.DurationMs,
-			Error:             instance.Error,
-			CreatedAt:         instance.CreatedAt,
-			DesignerRunID:     instance.DesignerRunID,
-			DesignerStatus:    instance.DesignerStatus,
-			DesignerStepCount: int32(instance.DesignerStepCount),
-			RetryCount:        int32(instance.RetryCount),
+			InstanceTemplateID: instance.InstanceTemplateID,
+			RunInstanceID:      instance.RunInstanceID,
+			RunID:              instance.RunID,
+			ProfileID:          instance.ProfileID,
+			SortOrder:          int32(instance.SortOrder),
+			Status:             instance.Status,
+			StartedAt:          instance.StartedAt,
+			EndedAt:            instance.EndedAt,
+			DurationMs:         instance.DurationMs,
+			Error:              instance.Error,
+			CreatedAt:          instance.CreatedAt,
+			DesignerRunID:      instance.DesignerRunID,
+			DesignerStatus:     instance.DesignerStatus,
+			DesignerStepCount:  int32(instance.DesignerStepCount),
+			RetryCount:         int32(instance.RetryCount),
 		})
 	}
 	return out

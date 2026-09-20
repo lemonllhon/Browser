@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -31,20 +32,20 @@ func smsError(code, message string) *rpaDesignerSMSError {
 	return &rpaDesignerSMSError{Code: code, Message: message}
 }
 
-type rpaDesignerSMSCapabilities struct{ Finish, Resend, Balance, Offers bool }
+type rpaDesignerSMSCapabilities struct{ Finish, FinishConfirmation, Resend, Balance, Offers, Countries, Services bool }
 type rpaDesignerSMSProvider struct {
 	name, key string
 	client    *http.Client
 }
 type rpaDesignerSMSActivation struct {
-	ID, Phone, Status string
-	Price             any
+	ID, Phone, Status, Pool string
+	Price                   any
 }
 type rpaDesignerSMSVerification struct{ Code, Status, ReceivedAt string }
 
 func newRpaDesignerSMSProvider(name, key string, client *http.Client) (*rpaDesignerSMSProvider, error) {
 	switch name {
-	case "hero-sms", "smsotps-a", "smsotps-b", "smsotps-d", "grizzly":
+	case "hero-sms", "smsotps-a", "smsotps-b", "smsotps-d", "grizzly", "smspool":
 	default:
 		return nil, smsError("sms_capability_not_supported", "不支持的短信服务商")
 	}
@@ -63,11 +64,11 @@ func newRpaDesignerSMSProvider(name, key string, client *http.Client) (*rpaDesig
 func (p *rpaDesignerSMSProvider) capabilities() rpaDesignerSMSCapabilities {
 	switch p.name {
 	case "hero-sms":
-		return rpaDesignerSMSCapabilities{Finish: true, Offers: true}
+		return rpaDesignerSMSCapabilities{Finish: true, Offers: true, Countries: true, Services: true}
 	case "grizzly":
-		return rpaDesignerSMSCapabilities{Finish: true, Resend: true, Balance: true, Offers: true}
+		return rpaDesignerSMSCapabilities{Finish: true, Resend: true, Balance: true, Offers: true, Countries: true, Services: true}
 	default:
-		return rpaDesignerSMSCapabilities{Resend: true, Balance: true, Offers: p.name != "smsotps-d"}
+		return rpaDesignerSMSCapabilities{FinishConfirmation: true, Resend: true, Balance: true, Offers: true, Countries: true, Services: true}
 	}
 }
 func (p *rpaDesignerSMSProvider) failure(action, code, message string, status int) *rpaDesignerSMSError {
@@ -81,8 +82,19 @@ func (p *rpaDesignerSMSProvider) request(ctx context.Context, action, method, pa
 		return nil, err
 	}
 	base := "https://hero-sms.com/api/v1"
+	publicDirectory := smsPublicDirectory(p.name, action)
+	if p.name == "hero-sms" && publicDirectory {
+		base = "https://hero-sms.com/stubs/handler_api.php"
+		path = ""
+	}
 	if strings.HasPrefix(p.name, "smsotps-") {
 		base = "https://api.smsotps.com/api"
+		if publicDirectory {
+			base = "https://smsotps.com"
+		}
+	}
+	if p.name == "smspool" {
+		base = "https://api.smspool.net"
 	}
 	if p.name == "grizzly" {
 		base = "https://api.grizzlysms.com/stubs/handler_api.php"
@@ -99,7 +111,15 @@ func (p *rpaDesignerSMSProvider) request(ctx context.Context, action, method, pa
 		address += "?" + query.Encode()
 	}
 	var reader io.Reader
-	if body != nil {
+	contentType := "application/json"
+	if p.name == "smspool" && method == http.MethodPost {
+		form := url.Values{"key": {p.key}}
+		for key, value := range anyMapFromAny(body) {
+			form.Set(key, smsScalarString(value))
+		}
+		reader = strings.NewReader(form.Encode())
+		contentType = "application/x-www-form-urlencoded"
+	} else if body != nil {
 		data, err := json.Marshal(body)
 		if err != nil {
 			return nil, p.failure(action, "sms_provider_error", "请求参数无效", 0)
@@ -113,12 +133,15 @@ func (p *rpaDesignerSMSProvider) request(ctx context.Context, action, method, pa
 	// Disable automatic replay of POST bodies, including future transport changes.
 	req.GetBody = nil
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Content-Type", "application/json")
-	if p.name == "hero-sms" {
+	req.Header.Set("Content-Type", contentType)
+	if p.name == "hero-sms" && !publicDirectory {
 		req.Header.Set("Authorization", "ApiKey "+p.key)
 	}
-	if strings.HasPrefix(p.name, "smsotps-") {
+	if strings.HasPrefix(p.name, "smsotps-") && !publicDirectory {
 		req.Header.Set("X-API-KEY", p.key)
+	}
+	if p.name == "smspool" && !publicDirectory {
+		req.Header.Set("Authorization", "Bearer "+p.key)
 	}
 	response, err := p.client.Do(req)
 	if err != nil {
@@ -153,6 +176,9 @@ func (p *rpaDesignerSMSProvider) request(ctx context.Context, action, method, pa
 		case 429:
 			code = "sms_rate_limited"
 		}
+		if businessCode := smsProviderBusinessError(data); businessCode != "" && businessCode != "sms_provider_error" {
+			code = businessCode
+		}
 		if action == "acquire-number" && (response.StatusCode >= 500 || response.StatusCode == 408) {
 			code = "sms_order_outcome_unknown"
 		}
@@ -168,7 +194,7 @@ func smsProviderBusinessError(data []byte) string {
 	text := strings.TrimSpace(string(data))
 	var root map[string]any
 	if json.Unmarshal(data, &root) == nil {
-		text = smsFirstScalar(root["error_code"], root["error"], root["message"])
+		text = smsFirstScalar(root["error_code"], root["type"], root["error"], root["message"])
 		if success, ok := root["success"].(bool); ok && !success && text == "" {
 			return "sms_provider_error"
 		}
@@ -179,9 +205,9 @@ func smsProviderBusinessError(data []byte) string {
 	switch strings.ToUpper(strings.TrimSpace(text)) {
 	case "BAD_KEY", "NO_KEY", "INVALID_API_KEY", "UNAUTHORIZED", "INVALID API KEY":
 		return "sms_invalid_credentials"
-	case "NO_BALANCE", "INSUFFICIENT_BALANCE", "INSUFFICIENT BALANCE":
+	case "NO_BALANCE", "INSUFFICIENT_BALANCE", "INSUFFICIENT BALANCE", "BALANCE_ERROR":
 		return "sms_insufficient_balance"
-	case "NO_NUMBERS", "NO NUMBERS AVAILABLE":
+	case "NO_NUMBERS", "NO NUMBERS AVAILABLE", "OUT_OF_STOCK", "PRICE_NOT_FOUND":
 		return "sms_no_numbers"
 	case "NO_ACTIVATION", "ORDER_NOT_FOUND":
 		return "sms_activation_not_found"
@@ -191,6 +217,9 @@ func smsProviderBusinessError(data []byte) string {
 		return "sms_provider_error"
 	}
 	if root != nil {
+		if success, exists := root["success"]; exists && smsScalarString(success) == "0" {
+			return "sms_provider_error"
+		}
 		if success, ok := root["success"].(bool); ok && !success {
 			return "sms_provider_error"
 		}
@@ -240,9 +269,23 @@ var smsPhonePattern = regexp.MustCompile(`^\+?[0-9]{6,20}$`)
 var smsCodePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 -]{0,31}$`)
 
 func (p *rpaDesignerSMSProvider) acquire(ctx context.Context, config map[string]any) (rpaDesignerSMSActivation, error) {
+	if err := smsValidatePrice(config, "maxPrice"); err != nil {
+		return rpaDesignerSMSActivation{}, err
+	}
+	if p.name == "grizzly" {
+		if err := smsValidatePrice(config, "minPrice"); err != nil {
+			return rpaDesignerSMSActivation{}, err
+		}
+	}
+	if operator := strings.TrimSpace(smsScalarString(config["operator"])); (p.name == "smsotps-d" || p.name == "grizzly") && operator != "" && operator != "any" {
+		return rpaDesignerSMSActivation{}, smsError("sms_capability_not_supported", "此服务商的申请接口不支持指定运营商，请留空或使用其供应商筛选字段")
+	}
 	service, country := smsScalarString(config["service"]), smsScalarString(config["country"])
 	if strings.TrimSpace(service) == "" || (p.name != "grizzly" && strings.TrimSpace(country) == "") {
 		return rpaDesignerSMSActivation{}, smsError("config", "获取手机号需要服务代码和国家代码")
+	}
+	if p.name == "smspool" {
+		return p.smsPoolAcquire(ctx, config)
 	}
 	var data []byte
 	var err error
@@ -261,9 +304,18 @@ func (p *rpaDesignerSMSProvider) acquire(ctx context.Context, config map[string]
 		}
 		data, err = p.request(ctx, "acquire-number", http.MethodGet, "", q, nil)
 	default:
-		body := map[string]any{"provider": "provider_" + strings.TrimPrefix(p.name, "smsotps-"), "service": service, "country": country}
-		smsCopyCondition(body, config, "operator", "operator", false)
-		smsCopyCondition(body, config, "maxPrice", "max_price", true)
+		countryID, parseErr := strconv.Atoi(country)
+		if parseErr != nil || countryID < 0 {
+			return rpaDesignerSMSActivation{}, smsError("config", "SMSOTPs 国家代码必须为非负整数")
+		}
+		body := map[string]any{"provider": "provider_" + strings.TrimPrefix(p.name, "smsotps-"), "service": service, "country": countryID}
+		priceField := "max_price"
+		if p.name == "smsotps-d" {
+			priceField = "maxPrice"
+		} else {
+			smsCopyCondition(body, config, "operator", "operator", false)
+		}
+		smsCopyCondition(body, config, "maxPrice", priceField, true)
 		data, err = p.request(ctx, "acquire-number", http.MethodPost, "/order-number", nil, body)
 	}
 	if err != nil {
@@ -299,10 +351,17 @@ func smsCopyCondition(dst, src map[string]any, source, target string, numeric bo
 	if value == "" || (numeric && value == "0") {
 		return
 	}
-	dst[target] = src[source]
+	if numeric {
+		dst[target] = json.Number(value)
+	} else {
+		dst[target] = src[source]
+	}
 }
 
 func (p *rpaDesignerSMSProvider) poll(ctx context.Context, id string) (rpaDesignerSMSVerification, error) {
+	if p.name == "smspool" {
+		return p.smsPoolPoll(ctx, id)
+	}
 	var data []byte
 	var err error
 	switch p.name {
@@ -358,6 +417,16 @@ func (p *rpaDesignerSMSProvider) mutate(ctx context.Context, action, id string) 
 	if (action == "finish" && !caps.Finish) || (action == "resend-code" && !caps.Resend) {
 		return p.failure(action, "sms_capability_not_supported", "服务商不支持此远端动作", 0)
 	}
+	if p.name == "smspool" {
+		if action != "cancel" {
+			return p.failure(action, "sms_capability_not_supported", "此服务商没有对应的远端状态接口", 0)
+		}
+		data, err := p.request(ctx, action, http.MethodPost, "/sms/cancel", nil, map[string]any{"orderid": id})
+		if err != nil {
+			return err
+		}
+		return p.smsPoolSuccess(action, data)
+	}
 	var data []byte
 	var err error
 	switch p.name {
@@ -393,12 +462,26 @@ func (p *rpaDesignerSMSProvider) mutate(ctx context.Context, action, id string) 
 
 // Diagnostics return a narrow projection; full provider payloads may contain keys or SMS text.
 func (p *rpaDesignerSMSProvider) diagnostic(ctx context.Context, action string, config map[string]any) (map[string]any, error) {
+	if action == "get-offers" {
+		if err := smsValidatePrice(config, "maxPrice"); err != nil {
+			return nil, err
+		}
+	}
+	if action == "get-countries" {
+		return p.ListCountries(ctx)
+	}
+	if action == "get-services" {
+		return p.ListServices(ctx, smsScalarString(config["country"]))
+	}
 	caps := p.capabilities()
 	if (action == "get-balance" && !caps.Balance) || (action == "get-offers" && !caps.Offers) {
 		return nil, p.failure(action, "sms_capability_not_supported", "当前适配器尚无已核验的此查询接口", 0)
 	}
 	var data []byte
 	var err error
+	if p.name == "smspool" {
+		return p.smsPoolDiagnostic(ctx, action, config)
+	}
 	if p.name == "grizzly" {
 		query := url.Values{"action": {"getBalance"}}
 		if action == "get-offers" {
@@ -431,7 +514,7 @@ func (p *rpaDesignerSMSProvider) diagnostic(ctx context.Context, action string, 
 	} else if decoder.Decode(&raw) != nil {
 		return nil, p.failure(action, "sms_provider_error", "无法识别查询响应", 0)
 	}
-	return map[string]any{"ok": true, "provider": p.name, "mode": action, "result": smsDiagnosticProjection(raw, 0)}, nil
+	return map[string]any{"ok": true, "provider": p.name, "mode": action, "result": smsDiagnosticProjection(rpaDesignerSMSRedactValue(raw, []string{p.key}), 0)}, nil
 }
 func smsDiagnosticProjection(value any, depth int) any {
 	if depth > 6 {
@@ -442,10 +525,12 @@ func smsDiagnosticProjection(value any, depth int) any {
 		out := map[string]any{}
 		for key, v := range item {
 			switch key {
+			case "operator", "name", "localName", "currency", "service", "service_name", "country", "country_name", "short_name", "pool":
+				out[key] = smsDiagnosticLabel(v)
 			case "data", "offers", "balance", "price", "cost", "count", "quantity", "available", "stock":
 				out[key] = smsDiagnosticProjection(v, depth+1)
 			default:
-				if regexp.MustCompile(`^[0-9]{1,6}$|^[a-z]{2,3}$`).MatchString(key) {
+				if smsDiagnosticMapKeyPattern.MatchString(key) {
 					out[key] = smsDiagnosticProjection(v, depth+1)
 				}
 			}
@@ -454,7 +539,7 @@ func smsDiagnosticProjection(value any, depth int) any {
 	case []any:
 		out := []any{}
 		for i, v := range item {
-			if i >= 100 {
+			if i >= smsDirectoryLimit {
 				break
 			}
 			out = append(out, smsDiagnosticProjection(v, depth+1))
@@ -494,4 +579,26 @@ func smsFirstScalar(values ...any) string {
 		}
 	}
 	return ""
+}
+
+var smsDiagnosticMapKeyPattern = regexp.MustCompile(`^[0-9]{1,6}$|^[a-z]{2,3}$`)
+
+func smsDiagnosticLabel(value any) string {
+	text := strings.TrimSpace(smsScalarString(value))
+	if len(text) > 256 {
+		text = text[:256]
+	}
+	return text
+}
+
+func smsValidatePrice(config map[string]any, key string) error {
+	text := strings.TrimSpace(smsScalarString(config[key]))
+	if text == "" {
+		return nil
+	}
+	number, err := strconv.ParseFloat(text, 64)
+	if err != nil || math.IsInf(number, 0) || math.IsNaN(number) || number < 0 || !json.Valid([]byte(text)) {
+		return smsError("config", "短信价格条件必须是有限的非负数")
+	}
+	return nil
 }

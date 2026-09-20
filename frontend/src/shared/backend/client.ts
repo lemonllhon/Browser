@@ -36,3 +36,5 @@ export type { RpaAssistantClearResult, RpaAssistantDowngradeResult, RpaAssistant
 export type { RpaAssistantAttachment, RpaAssistantAuthorizedImage, RpaAssistantConversationMessage, RpaAssistantImageAuthorization } from '../ipc'
 export type { RpaDesignerRiskFinding, RpaDesignerRiskLevel, RpaDesignerRunPreflight, RpaDesignerTrialPermit } from '../ipc'
 export { previewRpaDesignerTextSplit, type RpaTextSplitPreview } from '../ipc'
+
+export { queryRpaDesignerSMS, saveRpaDesignerSMSCredential, type RpaSMSQueryResult, type RpaSMSQueryAction } from '../ipc'

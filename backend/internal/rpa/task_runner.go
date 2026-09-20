@@ -30,6 +30,12 @@ type WorkflowExecutor interface {
 	ExecuteInstance(ctx context.Context, input WorkflowExecutionInput) WorkflowExecutionResult
 }
 
+// TemplateInstancePreparer creates a real browser profile before workflow execution.
+// A nonempty ID returned alongside an error is still saved for diagnosis and retry.
+type TemplateInstancePreparer interface {
+	PrepareTemplateInstance(context.Context, WorkflowExecutionInput) (string, error)
+}
+
 type UnsupportedWorkflowExecutor struct{}
 
 func (UnsupportedWorkflowExecutor) ExecuteInstance(ctx context.Context, input WorkflowExecutionInput) WorkflowExecutionResult {
@@ -84,8 +90,23 @@ func (r *TaskRunner) RunTask(ctx context.Context, taskID string, triggerType str
 	if !task.Enabled {
 		return nil, fmt.Errorf("RPA 任务已禁用，请启用后再运行")
 	}
-	if len(task.ProfileIDs) == 0 {
+	templateIDs, err := TaskInstanceTemplateIDs(task.ConfigJSON)
+	if err != nil {
+		return nil, err
+	}
+	if len(task.ProfileIDs) == 0 && len(templateIDs) == 0 {
 		return nil, fmt.Errorf("RPA 任务未绑定实例，无法运行")
+	}
+	// Scheduler retries reuse the previously created instance; manual and loop
+	// executions each create a fresh profile.
+	if len(templateIDs) > 0 && triggerType == RunTriggerRetry {
+		previous, err := r.dao.ListRunsByTask(task.TaskID, 1)
+		if err != nil {
+			return nil, err
+		}
+		if len(previous) == 1 {
+			task.ProfileIDs = templateRetryProfileIDs(*task, templateIDs, previous[0])
+		}
 	}
 	workflow, err := r.dao.GetWorkflow(task.WorkflowID)
 	if err != nil {
@@ -108,6 +129,32 @@ func (r *TaskRunner) RunTask(ctx context.Context, taskID string, triggerType str
 		return nil, err
 	}
 	return &RunTaskResult{Task: *updatedTask, Run: *completedRun}, nil
+}
+
+// Reuse by template identity, never by array position: order may change between attempts.
+func templateRetryProfileIDs(task Task, templateIDs []string, previous Run) []string {
+	if previous.Status == RunStatusSuccess || previous.WorkflowID != task.WorkflowID || len(previous.Instances) != len(templateIDs) {
+		return nil
+	}
+	profilesByTemplate := make(map[string]string, len(templateIDs))
+	for _, instance := range previous.Instances {
+		if instance.InstanceTemplateID == "" {
+			return nil
+		}
+		profilesByTemplate[instance.InstanceTemplateID] = instance.ProfileID
+	}
+	if len(profilesByTemplate) != len(templateIDs) {
+		return nil
+	}
+	profiles := make([]string, len(templateIDs))
+	for index, id := range templateIDs {
+		profileID, ok := profilesByTemplate[id]
+		if !ok {
+			return nil
+		}
+		profiles[index] = profileID
+	}
+	return profiles
 }
 
 func (r *TaskRunner) executeRunInstances(ctx context.Context, task Task, workflow Workflow, run Run) []instanceRunOutcome {
@@ -181,12 +228,44 @@ func (r *TaskRunner) executeRunInstance(ctx context.Context, task Task, workflow
 	if err := ctx.Err(); err != nil {
 		result = WorkflowExecutionResult{Status: RunStatusCancelled, Error: err.Error()}
 	} else {
-		result = r.executor.ExecuteInstance(ctx, WorkflowExecutionInput{
-			Task:     task,
-			Workflow: workflow,
-			Run:      run,
-			Instance: instance,
-		})
+		input := WorkflowExecutionInput{Task: task, Workflow: workflow, Run: run, Instance: instance}
+		if instance.ProfileID == "" {
+			preparer, ok := r.executor.(TemplateInstancePreparer)
+			var prepareErr error
+			if !ok {
+				prepareErr = fmt.Errorf("实例模板创建器尚未接入")
+			} else {
+				profileID, err := preparer.PrepareTemplateInstance(ctx, input)
+				prepareErr = err
+				if profileID != "" {
+					instance.ProfileID = profileID
+					if err := r.dao.BindRunInstanceProfile(instance.RunInstanceID, profileID); err != nil {
+						prepareErr = err
+					}
+				} else if prepareErr == nil {
+					prepareErr = fmt.Errorf("模板创建未返回实例 ID")
+				}
+			}
+			if prepareErr != nil {
+				result = WorkflowExecutionResult{Status: RunStatusFailed, Error: fmt.Sprintf("按模板创建实例失败: %v", prepareErr)}
+				if ctx.Err() != nil {
+					result.Status = RunStatusCancelled
+				}
+			}
+		}
+		if result.Status == "" {
+			input.Instance = instance
+			if instance.InstanceTemplateID != "" {
+				input.Task.ProfileIDs = []string{instance.ProfileID}
+				input.Run.Instances = append([]RunInstance{}, run.Instances...)
+				for index := range input.Run.Instances {
+					if input.Run.Instances[index].RunInstanceID == instance.RunInstanceID {
+						input.Run.Instances[index] = instance
+					}
+				}
+			}
+			result = r.executor.ExecuteInstance(ctx, input)
+		}
 	}
 	endedAt := time.Now()
 	status := normalizeInstanceExecutionStatus(result.Status)

@@ -1,8 +1,6 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/logger"
-	"trace-browser/backend/internal/platform"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -14,6 +12,8 @@ import (
 	goruntime "runtime"
 	"strings"
 	"time"
+	"trace-browser/backend/internal/logger"
+	"trace-browser/backend/internal/platform"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/updater"
@@ -612,7 +612,7 @@ func matchOfficialPlatformAssetForDistribution(req updater.CheckRequest, assets 
 	bestScore := 0
 	for i, asset := range assets {
 		name := strings.ToLower(strings.TrimSpace(asset.Name))
-		if shouldSkipOfficialUpdateAsset(name) {
+		if shouldSkipOfficialUpdateAsset(name) || !officialUpdateAssetMatchesTarget(name, platform, arch) {
 			continue
 		}
 		score := platformUpdateAssetScoreForDistribution(name, platform, platformAliases, archAliases, distributionKind)
@@ -625,6 +625,44 @@ func matchOfficialPlatformAssetForDistribution(req updater.CheckRequest, assets 
 		return -1
 	}
 	return bestIndex
+}
+
+// Scoring chooses a package format only after platform/architecture eligibility.
+// An ARM64 package must never become the fallback for an unfinished amd64 build.
+func officialUpdateAssetMatchesTarget(name, platform, arch string) bool {
+	switch platform {
+	case "windows":
+		if !strings.HasSuffix(name, ".exe") && !strings.Contains(name, "windows") && !strings.Contains(name, "win-") {
+			return false
+		}
+	case "darwin":
+		if !strings.HasSuffix(name, ".dmg") {
+			return false
+		}
+	case "linux":
+		if !strings.Contains(name, "linux") && !strings.HasSuffix(name, ".deb") && !strings.HasSuffix(name, ".rpm") && !strings.HasSuffix(name, ".appimage") {
+			return false
+		}
+	default:
+		return false
+	}
+	for _, candidate := range []string{"amd64", "arm64"} {
+		if candidate == arch {
+			continue
+		}
+		for _, alias := range updateArchAliases(candidate) {
+			if strings.Contains(name, alias) {
+				return false
+			}
+		}
+	}
+	for _, alias := range updateArchAliases(arch) {
+		if alias != "" && strings.Contains(name, alias) {
+			return true
+		}
+	}
+	// Historical Windows installers without an architecture suffix were x64.
+	return platform == "windows" && arch == "amd64" && looksLikeOfficialInstallerAsset(name)
 }
 
 func shouldSkipOfficialUpdateAsset(name string) bool {

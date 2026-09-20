@@ -121,8 +121,8 @@ function effectiveRuntimeOutputVariableName(value: unknown, fallback: string): s
 }
 
 function runtimeVariableRenamesForConfigChange(node: WorkflowNode, key: string, value: unknown): RuntimeVariableRename[] {
-  if (node.type === 'sms-verification' && ['phoneVariableName', 'codeVariableName', 'activationIdVariableName'].includes(key)) {
-    const fallback = { phoneVariableName: 'phoneNumber', codeVariableName: 'smsCode', activationIdVariableName: 'activationId' }[key] || ''
+  if (node.type === 'sms-verification' && ['phoneVariableName', 'codeVariableName', 'activationIdVariableName', 'resultVariableName'].includes(key)) {
+    const fallback = { phoneVariableName: 'phoneNumber', codeVariableName: 'smsCode', activationIdVariableName: 'activationId', resultVariableName: 'smsResult' }[key] || ''
     const from = effectiveRuntimeOutputVariableName(node.config[key], fallback)
     const to = effectiveRuntimeOutputVariableName(value, fallback)
     return from && to && from !== to ? [{ from, to }] : []

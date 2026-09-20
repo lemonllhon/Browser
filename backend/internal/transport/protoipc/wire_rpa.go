@@ -121,20 +121,21 @@ type RpaTaskResponse struct {
 }
 
 type RpaRunInstance struct {
-	RunInstanceID     string
-	RunID             string
-	ProfileID         string
-	SortOrder         int32
-	Status            string
-	StartedAt         string
-	EndedAt           string
-	DurationMs        int64
-	Error             string
-	CreatedAt         string
-	DesignerRunID     string
-	DesignerStatus    string
-	DesignerStepCount int32
-	RetryCount        int32
+	InstanceTemplateID string
+	RunInstanceID      string
+	RunID              string
+	ProfileID          string
+	SortOrder          int32
+	Status             string
+	StartedAt          string
+	EndedAt            string
+	DurationMs         int64
+	Error              string
+	CreatedAt          string
+	DesignerRunID      string
+	DesignerStatus     string
+	DesignerStepCount  int32
+	RetryCount         int32
 }
 
 type RpaRun struct {
@@ -971,6 +972,7 @@ func EncodeRpaRunInstance(message RpaRunInstance) []byte {
 	out = appendStringField(out, 12, message.DesignerStatus)
 	out = appendInt32Field(out, 13, message.DesignerStepCount)
 	out = appendInt32Field(out, 14, message.RetryCount)
+	out = appendStringField(out, 15, message.InstanceTemplateID)
 	return out
 }
 
@@ -1033,6 +1035,10 @@ func DecodeRpaRunInstance(payload []byte) (RpaRunInstance, error) {
 		case 14:
 			number, err := consumeVarintValue(wireType, value)
 			result.RetryCount = int32(number)
+			return err
+		case 15:
+			text, err := consumeStringValue(wireType, value)
+			result.InstanceTemplateID = text
 			return err
 		default:
 			return nil

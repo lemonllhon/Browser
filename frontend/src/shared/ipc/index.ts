@@ -66,3 +66,5 @@ export type { TraceProtoIpcConfig } from './transport'
 
 export type { ProtoJSONArray, ProtoJSONObject, ProtoJSONPrimitive, ProtoJSONValue } from './json'
 export { previewRpaDesignerTextSplit, type RpaTextSplitPreview } from './rpaDesigner'
+
+export { queryRpaDesignerSMS, saveRpaDesignerSMSCredential, type RpaSMSQueryResult, type RpaSMSQueryAction } from './rpaDesigner'

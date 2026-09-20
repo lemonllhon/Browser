@@ -83,6 +83,8 @@ const ProxyPoolPage = lazyNamed(() => import('./modules/browser/pages/ProxyPoolP
 const CoreManagementPage = lazyNamed(() => import('./modules/browser/pages/CoreManagementPage'), 'CoreManagementPage')
 const ExtensionManagementPage = lazyNamed(() => import('./modules/browser/pages/ExtensionManagementPage'), 'ExtensionManagementPage')
 const RpaManagementPage = lazyNamed(() => import('./modules/browser/pages/RpaManagementPage'), 'RpaManagementPage')
+const InstanceTemplateManagementPage = lazyNamed(() => import('./modules/browser/pages/InstanceTemplateManagementPage'), 'InstanceTemplateManagementPage')
+const InstanceTemplateEditPage = lazyNamed(() => import('./modules/browser/pages/BrowserEditPage'), 'InstanceTemplateEditPage')
 const RpaDesignerPage = lazyNamed(() => import('./modules/browser/pages/RpaDesignerPage'), 'RpaDesignerPage')
 const LaunchApiDocsPage = lazyNamed(() => import('./modules/browser/pages/LaunchApiDocsPage'), 'LaunchApiDocsPage')
 const OrganizationManagementPage = lazyNamed(() => import('./modules/browser/pages/OrganizationManagementPage'), 'OrganizationManagementPage')
@@ -995,6 +997,8 @@ function AppRoutes({ fallback }: { fallback: ReactNode }) {
           <Route path="/browser/cores" element={<CoreManagementPage />} />
           <Route path="/browser/extensions" element={<ExtensionManagementPage />} />
           <Route path="/browser/rpa" element={<RpaManagementPage />} />
+          <Route path="/browser/rpa/instance-templates" element={<InstanceTemplateManagementPage />} />
+          <Route path="/browser/rpa/instance-templates/:id" element={<InstanceTemplateEditPage />} />
           <Route path="/browser/bookmarks" element={<Navigate to="/browser/organization?tab=defaults" replace />} />
           <Route path="/browser/start-urls" element={<Navigate to="/browser/organization?tab=defaults" replace />} />
           <Route path="/browser/automation" element={<AutomationPage />} />

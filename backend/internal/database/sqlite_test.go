@@ -146,3 +146,54 @@ func testColumnExists(t *testing.T, db *DB, table string, column string) bool {
 	}
 	return false
 }
+
+func TestMigrateMultiTemplateRunProvenanceFromSingleTemplate(t *testing.T) {
+	db, err := NewDB(filepath.Join(t.TempDir(), "single-template.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.conn.Exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, desc TEXT NOT NULL DEFAULT '', applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, migration := range migrations {
+		if migration.version > 36 {
+			break
+		}
+		if err := db.applyMigration(migration); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, statement := range []string{
+		`INSERT INTO rpa_workflows (workflow_id,created_at,updated_at) VALUES ('w','now','now')`,
+		`INSERT INTO rpa_tasks (task_id,task_name,workflow_id,task_type,created_at,updated_at) VALUES ('t','task','w','immediate','now','now')`,
+		`INSERT INTO rpa_runs (run_id,task_id,instance_template_id,created_at) VALUES ('r','t','legacy-template','now')`,
+		`INSERT INTO rpa_run_instances (run_instance_id,run_id,profile_id,created_at) VALUES ('i','r','legacy-profile','now')`,
+	} {
+		if _, err := db.conn.Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	var templateID, profileID string
+	if err := db.conn.QueryRow(`SELECT instance_template_id,profile_id FROM rpa_run_instances WHERE run_instance_id='i'`).Scan(&templateID, &profileID); err != nil {
+		t.Fatal(err)
+	}
+	if templateID != "legacy-template" || profileID != "legacy-profile" {
+		t.Fatalf("legacy mapping lost: %s %s", templateID, profileID)
+	}
+	if _, err := db.conn.Exec(`UPDATE rpa_run_instances SET instance_template_id='per-instance-template' WHERE run_instance_id='i'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.conn.QueryRow(`SELECT instance_template_id FROM rpa_run_instances WHERE run_instance_id='i'`).Scan(&templateID); err != nil {
+		t.Fatal(err)
+	}
+	if templateID != "per-instance-template" {
+		t.Fatal("schema repair overwrote per-instance provenance")
+	}
+}

@@ -24,6 +24,7 @@ type officialWebsiteUpdateProvider struct {
 
 type officialWebsiteReleaseResponse struct {
 	OK          bool                          `json:"ok"`
+	Ready       *bool                         `json:"ready,omitempty"`
 	Repository  string                        `json:"repository"`
 	Version     string                        `json:"version"`
 	TagName     string                        `json:"tagName"`
@@ -60,9 +61,13 @@ func (p *officialWebsiteUpdateProvider) Name() string {
 }
 
 func (p *officialWebsiteUpdateProvider) Check(ctx context.Context, req updater.CheckRequest) (*updater.Release, error) {
-	payload, err := p.fetchRelease(ctx)
+	payload, err := p.fetchRelease(ctx, req)
 	if err != nil {
 		return nil, err
+	}
+
+	if payload.Ready != nil && !*payload.Ready {
+		return nil, nil
 	}
 
 	latestVersion := normalizeVersion(firstNonEmpty(payload.Version, payload.TagName, payload.Name))
@@ -76,7 +81,7 @@ func (p *officialWebsiteUpdateProvider) Check(ctx context.Context, req updater.C
 	assets := make([]updatergithub.ReleaseAsset, 0, len(payload.Assets))
 	for _, asset := range payload.Assets {
 		assetURL := resolveOfficialWebsiteAssetURL(p.endpoint, asset.DownloadURL)
-		if strings.TrimSpace(asset.Name) == "" || assetURL == "" {
+		if strings.TrimSpace(asset.Name) == "" || assetURL == "" || (asset.Size <= 0 && !shouldSkipOfficialUpdateAsset(strings.ToLower(asset.Name))) {
 			continue
 		}
 		assets = append(assets, updatergithub.ReleaseAsset{
@@ -88,7 +93,8 @@ func (p *officialWebsiteUpdateProvider) Check(ctx context.Context, req updater.C
 	}
 	idx := matchOfficialPlatformAssetForDistribution(req, assets, p.distributionKind)
 	if idx < 0 || idx >= len(assets) {
-		return nil, fmt.Errorf("官网版本 %s 没有找到适用于 %s/%s 的更新包", latestVersion, req.Platform, req.Arch)
+		// This target may still be building while another architecture is ready.
+		return nil, nil
 	}
 
 	picked := assets[idx]
@@ -116,9 +122,14 @@ func (p *officialWebsiteUpdateProvider) Check(ctx context.Context, req updater.C
 
 	if p.checksumAsset != "" {
 		checksumURL := ""
-		for _, asset := range assets {
-			if strings.EqualFold(strings.TrimSpace(asset.Name), p.checksumAsset) {
-				checksumURL = asset.URL
+		for _, checksumName := range p.checksumAssetNames(req, latestVersion) {
+			for _, asset := range assets {
+				if strings.EqualFold(strings.TrimSpace(asset.Name), checksumName) {
+					checksumURL = asset.URL
+					break
+				}
+			}
+			if checksumURL != "" {
 				break
 			}
 		}
@@ -127,11 +138,13 @@ func (p *officialWebsiteUpdateProvider) Check(ctx context.Context, req updater.C
 			if checksumErr != nil {
 				return nil, fmt.Errorf("官网更新校验文件读取失败: %w", checksumErr)
 			}
-			if len(digest) > 0 {
-				release.Verification = &updater.Verification{
-					DigestAlgo: "sha256",
-					Digest:     digest,
-				}
+			if len(digest) == 0 {
+				// A legacy shared checksum may not contain this architecture yet.
+				return nil, nil
+			}
+			release.Verification = &updater.Verification{
+				DigestAlgo: "sha256",
+				Digest:     digest,
 			}
 		}
 	}
@@ -192,8 +205,37 @@ func (p *officialWebsiteUpdateProvider) Download(ctx context.Context, release *u
 	}
 }
 
-func (p *officialWebsiteUpdateProvider) fetchRelease(ctx context.Context) (officialWebsiteReleaseResponse, error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, p.endpoint, nil)
+func (p *officialWebsiteUpdateProvider) checksumAssetNames(req updater.CheckRequest, version string) []string {
+	platform := normalizeUpdatePlatform(req.Platform)
+	if platform == "darwin" {
+		platform = "macos"
+	}
+	names := []string{}
+	if p.checksumAsset != "" && !strings.EqualFold(p.checksumAsset, defaultWailsChecksumAssetName) {
+		names = append(names, p.checksumAsset)
+	}
+	names = append(names, fmt.Sprintf("TraceBrowser-%s-%s-%s.sha256.txt", version, platform, normalizeUpdateArch(req.Arch)))
+	return append(names, defaultWailsChecksumAssetName)
+}
+
+func (p *officialWebsiteUpdateProvider) fetchRelease(ctx context.Context, req updater.CheckRequest) (officialWebsiteReleaseResponse, error) {
+	endpoint, err := url.Parse(p.endpoint)
+	if err != nil {
+		return officialWebsiteReleaseResponse{}, err
+	}
+	platform := normalizeUpdatePlatform(req.Platform)
+	packageKind := "installer"
+	if platform == "windows" && strings.EqualFold(p.distributionKind, "portable") {
+		packageKind = "selfupdate"
+	} else if platform == "linux" {
+		packageKind = "portable"
+	}
+	query := endpoint.Query()
+	query.Set("platform", platform)
+	query.Set("arch", normalizeUpdateArch(req.Arch))
+	query.Set("package", packageKind)
+	endpoint.RawQuery = query.Encode()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
 	if err != nil {
 		return officialWebsiteReleaseResponse{}, err
 	}

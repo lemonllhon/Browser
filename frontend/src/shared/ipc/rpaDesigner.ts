@@ -24,6 +24,8 @@ import {
   METHOD_RPA_DESIGNER_EMAIL_ACCOUNT_TEST,
   METHOD_RPA_DESIGNER_EMAIL_SERVICE_TEST,
   METHOD_RPA_DESIGNER_EMAIL_READINESS,
+  METHOD_RPA_DESIGNER_SMS_QUERY,
+  METHOD_RPA_DESIGNER_SMS_CREDENTIAL_SAVE,
   METHOD_RPA_DESIGNER_AI_AGENT_RUNS_LIST,
   METHOD_RPA_DESIGNER_AI_AGENT_RUN_DETAIL,
   METHOD_RPA_DESIGNER_AI_AGENT_SOLIDIFY_TRACE,
@@ -1975,4 +1977,43 @@ function parseSelectorCandidates(text: string): ProtoRpaElementSelectorCandidate
   } catch {
     return []
   }
+}
+
+
+export type RpaSMSQueryAction = 'metadata' | 'get-countries' | 'get-services' | 'get-offers' | 'get-balance' | 'test-connection'
+export type RpaSMSQueryResult = {
+  provider: string
+  action: string
+  credentialRefs: string[]
+  credentialConfigured: boolean
+  capabilities: Record<string, boolean>
+  result?: unknown
+  connected: boolean
+  summary?: string
+  checkedAt?: string
+  cached?: boolean
+}
+export function encodeRpaDesignerSMSQueryRequest(workflowId: string, config: Record<string, unknown>, action: RpaSMSQueryAction, refresh = false): Uint8Array {
+  return concatBytes([encodeStringField(1, workflowId), encodeStringField(2, JSON.stringify(config)), encodeStringField(3, action), encodeInt32Field(4, refresh ? 1 : 0)])
+}
+export function encodeRpaDesignerSMSCredentialRequest(workflowId: string, provider: string, ref: string, secret: string): Uint8Array {
+  return concatBytes([encodeStringField(1, workflowId), encodeStringField(2, provider), encodeStringField(3, ref), encodeStringField(4, secret)])
+}
+export async function queryRpaDesignerSMS(workflowId: string, config: Record<string, unknown>, action: RpaSMSQueryAction, refresh = false): Promise<RpaSMSQueryResult> {
+  const payload = await rpaDesignerProtoClient.request(METHOD_RPA_DESIGNER_SMS_QUERY, encodeRpaDesignerSMSQueryRequest(workflowId, config, action, refresh), 30000)
+  const parsed = parseDesignerJsonResponse<Partial<RpaSMSQueryResult>>(payload, {})
+  return {
+    provider: typeof parsed.provider === 'string' ? parsed.provider : '', action: typeof parsed.action === 'string' ? parsed.action : '',
+    credentialRefs: Array.isArray(parsed.credentialRefs) ? parsed.credentialRefs.filter((value): value is string => typeof value === 'string') : [],
+    credentialConfigured: parsed.credentialConfigured === true,
+    capabilities: parsed.capabilities && typeof parsed.capabilities === 'object' ? parsed.capabilities : {},
+    result: parsed.result, connected: parsed.connected === true,
+    summary: typeof parsed.summary === 'string' ? parsed.summary : '', checkedAt: typeof parsed.checkedAt === 'string' ? parsed.checkedAt : '', cached: parsed.cached === true,
+  }
+}
+export async function saveRpaDesignerSMSCredential(workflowId: string, provider: string, ref: string, secret: string): Promise<{ ref: string; configured: boolean; protected: boolean }> {
+  const payload = await rpaDesignerProtoClient.request(METHOD_RPA_DESIGNER_SMS_CREDENTIAL_SAVE, encodeRpaDesignerSMSCredentialRequest(workflowId, provider, ref, secret))
+  const parsed = parseDesignerJsonResponse<{ ref?: string; configured?: boolean; protected?: boolean }>(payload, {})
+  if (parsed.configured !== true || parsed.protected !== true || typeof parsed.ref !== 'string') throw new Error('短信凭据未能保存')
+  return { ref: parsed.ref, configured: true, protected: true }
 }

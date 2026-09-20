@@ -422,3 +422,6 @@ function decodeRpcError(bytes: Uint8Array): RpcError {
 
   return error
 }
+
+export const METHOD_RPA_DESIGNER_SMS_QUERY = 'trace.rpa.DesignerSMSQuery'
+export const METHOD_RPA_DESIGNER_SMS_CREDENTIAL_SAVE = 'trace.rpa.DesignerSMSCredentialSave'

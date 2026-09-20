@@ -5,6 +5,7 @@ import {
   Clock,
   ExternalLink,
   FileText,
+  Layers,
   Pencil,
   Play,
   Plus,
@@ -46,6 +47,8 @@ import {
   type ProtoRpaTaskType,
   type ProtoRpaWorkflow,
 } from '../../../shared/backend/client'
+import { listRpaInstanceTemplates, taskInstanceTemplateIds, withTaskInstanceTemplates, type RpaInstanceTemplate } from '../../../shared/ipc/rpaInstanceTemplates'
+import { InstanceTemplatePicker } from '../components/InstanceTemplatePicker'
 import type { BrowserProfile } from '../types'
 import { refreshBrowserSharedData, useBrowserSharedData } from '../stores/browserSharedDataStore'
 
@@ -61,6 +64,8 @@ type RpaTaskForm = {
   taskName: string
   workflowId: string
   profileIds: string[]
+  bindingSource: 'existing' | 'template'
+  instanceTemplateIds: string[]
   instanceRunMode: RpaInstanceRunMode
   remark: string
   taskType: RpaTaskType
@@ -133,6 +138,8 @@ function createEmptyForm(workflowId = ''): RpaTaskForm {
     taskName: '',
     workflowId,
     profileIds: [],
+    bindingSource: 'existing',
+    instanceTemplateIds: [],
     instanceRunMode: 'sequential',
     remark: '',
     taskType: 'immediate',
@@ -196,6 +203,8 @@ function formFromTask(task: RpaTask): RpaTaskForm {
     taskName: task.taskName,
     workflowId: task.workflowId,
     profileIds: task.profileIds,
+    bindingSource: taskInstanceTemplateIds(task.configJson).length ? 'template' : 'existing',
+    instanceTemplateIds: taskInstanceTemplateIds(task.configJson),
     instanceRunMode: task.instanceRunMode,
     remark: task.remark,
     taskType: task.taskType,
@@ -241,6 +250,7 @@ function taskMatchesSearch(
   search: string,
   profilesById: Map<string, BrowserProfile>,
   workflowsById: Map<string, RpaWorkflowOption>,
+  templates: RpaInstanceTemplate[],
 ) {
   const query = search.trim().toLocaleLowerCase()
   if (!query) return true
@@ -251,6 +261,7 @@ function taskMatchesSearch(
     getWorkflowName(task.workflowId, workflowsById),
     task.remark,
     profileLabels,
+    ...templates.filter(template => taskInstanceTemplateIds(task.configJson).includes(template.templateId)).map(template => template.name),
   ].join(' ').toLocaleLowerCase()
   return text.includes(query)
 }
@@ -260,6 +271,7 @@ export function RpaManagementPage() {
   const sharedData = useBrowserSharedData(['profiles'])
   const profiles = sharedData.profiles
   const profilesLoading = sharedData.loading.profiles && !sharedData.loaded.profiles
+  const [instanceTemplates, setInstanceTemplates] = useState<RpaInstanceTemplate[]>([])
   const [tasks, setTasksState] = useState<RpaTask[]>([])
   const [workflows, setWorkflows] = useState<RpaWorkflowOption[]>([])
   const [schedulerSnapshot, setSchedulerSnapshot] = useState<ProtoRpaSchedulerSnapshot>(emptySchedulerSnapshot)
@@ -283,6 +295,7 @@ export function RpaManagementPage() {
   const [submitting, setSubmitting] = useState(false)
   const [actionTaskId, setActionTaskId] = useState('')
   const [designerLaunching, setDesignerLaunching] = useState(false)
+  const selectedInstanceCount = form.bindingSource === 'template' ? form.instanceTemplateIds.length : form.profileIds.length
 
   const sortedProfiles = useMemo(() => {
     return [...profiles].sort((a, b) => {
@@ -312,9 +325,9 @@ export function RpaManagementPage() {
     return tasks.filter(task => {
       if (typeFilter !== 'all' && task.taskType !== typeFilter) return false
       if (statusFilter !== 'all' && getDisplayStatus(task) !== statusFilter) return false
-      return taskMatchesSearch(task, search, profilesById, workflowsById)
+      return taskMatchesSearch(task, search, profilesById, workflowsById, instanceTemplates)
     })
-  }, [profilesById, search, statusFilter, tasks, typeFilter, workflowsById])
+  }, [profilesById, search, statusFilter, tasks, typeFilter, workflowsById, instanceTemplates])
 
   const stats = useMemo(() => {
     const disabled = tasks.filter(task => !task.enabled).length
@@ -367,11 +380,13 @@ export function RpaManagementPage() {
   async function loadRpaData(showToast = false) {
     setRpaLoading(true)
     try {
-      const [nextWorkflows, nextTasks, nextScheduler] = await Promise.all([
+      const [nextWorkflows, nextTasks, nextScheduler, nextTemplates] = await Promise.all([
         listRpaWorkflows(),
         listRpaTasks(),
         getRpaSchedulerSnapshot(),
+        listRpaInstanceTemplates(),
       ])
+      setInstanceTemplates(nextTemplates)
       setWorkflows(nextWorkflows)
       setTasksState(nextTasks)
       setSchedulerSnapshot(nextScheduler)
@@ -503,6 +518,11 @@ export function RpaManagementPage() {
     setFormError('')
   }
 
+  function selectTemplates(instanceTemplateIds: string[]) {
+    setForm(prev => ({ ...prev, instanceTemplateIds, instanceRunMode: instanceTemplateIds.length > 1 ? prev.instanceRunMode : 'sequential' }))
+    setFormError('')
+  }
+
   function selectRunningProfiles() {
     const runningIds = sortedProfiles.filter(profile => profile.running).map(profile => profile.profileId)
     setForm(prev => ({
@@ -517,13 +537,15 @@ export function RpaManagementPage() {
     if (!form.taskName.trim()) return '请填写任务名称'
     if (workflows.length === 0) return '暂无可用工作流，请先点击“进入流程设计”创建工作流'
     if (!form.workflowId.trim()) return '请选择工作流 ID'
-    if (form.profileIds.length === 0) return '请至少绑定一个实例'
+    if (form.bindingSource === 'existing' && form.profileIds.length === 0) return '请至少绑定一个实例'
+    if (form.bindingSource === 'template' && !form.instanceTemplateIds.length) return '请至少选择一个实例模板'
+    if (form.bindingSource === 'template' && form.instanceTemplateIds.some(id => !instanceTemplates.some(item => item.templateId === id))) return '所选模板已缺失，请取消选择或重新选择'
     if ((form.taskType === 'scheduled' || form.taskType === 'loop') && !form.startTime) return '请选择开始时间'
     if (form.taskType === 'loop') {
       const intervalValue = Number(form.intervalValue)
       if (!Number.isFinite(intervalValue) || intervalValue <= 0) return '循环间隔必须大于 0'
     }
-    if (form.profileIds.length > 1 && !form.instanceRunMode) return '请选择多实例运行类型'
+    if (selectedInstanceCount > 1 && !form.instanceRunMode) return '请选择多实例运行类型'
     return ''
   }
 
@@ -537,7 +559,7 @@ export function RpaManagementPage() {
 
     const startTime = form.taskType === 'immediate' ? '' : fromLocalInputValue(form.startTime)
     const intervalValue = Math.max(1, Math.round(Number(form.intervalValue) || 10))
-    const profileIds = form.profileIds
+    const profileIds = form.bindingSource === 'template' ? [] : form.profileIds
     const input: ProtoRpaTaskInput = {
       taskName: form.taskName.trim(),
       workflowId: form.workflowId,
@@ -545,10 +567,10 @@ export function RpaManagementPage() {
       taskType: form.taskType,
       startTime,
       profileIds,
-      instanceRunMode: profileIds.length > 1 ? form.instanceRunMode : 'sequential',
+      instanceRunMode: selectedInstanceCount > 1 ? form.instanceRunMode : 'sequential',
       intervalValue,
       intervalUnit: form.intervalUnit,
-      configJson: taskConfigJsonFromMode(form.aiTakeoverOverride, taskModal.task?.configJson),
+      configJson: withTaskInstanceTemplates(taskConfigJsonFromMode(form.aiTakeoverOverride, taskModal.task?.configJson), form.bindingSource === 'template' ? form.instanceTemplateIds : []),
     }
 
     setSubmitting(true)
@@ -635,7 +657,7 @@ export function RpaManagementPage() {
       toast.warning('任务已禁用，请启用后再运行')
       return
     }
-    if (task.profileIds.length === 0) {
+    if (task.profileIds.length === 0 && !taskInstanceTemplateIds(task.configJson).length) {
       toast.error('任务未绑定实例，无法运行')
       return
     }
@@ -660,6 +682,7 @@ export function RpaManagementPage() {
       }
       const snapshot = await getRpaSchedulerSnapshot()
       setSchedulerSnapshot(snapshot)
+      await refreshBrowserSharedData(['profiles', 'groups', 'tags'], { silent: true })
     } catch (error) {
       toast.error(errorToMessage(error, '运行 RPA 任务失败'))
     } finally {
@@ -694,6 +717,16 @@ export function RpaManagementPage() {
   }
 
   function renderProfiles(task: RpaTask) {
+    const templateIds = taskInstanceTemplateIds(task.configJson)
+    if (templateIds.length) {
+      return <div className="space-y-1">
+        <div className="flex flex-wrap gap-1">{templateIds.map(id => {
+          const template = instanceTemplates.find(item => item.templateId === id)
+          return <Badge key={id} variant={template ? 'info' : 'warning'}>模板 · {template?.name || '模板已缺失'}</Badge>
+        })}</div>
+        <p className="text-xs text-[var(--color-text-muted)]">每轮新建 {templateIds.length} 个实例</p>
+      </div>
+    }
     if (task.profileIds.length === 0) return <span className="text-[var(--color-text-muted)]">-</span>
     const labels = task.profileIds.map(profileId => profileDisplayLabel(profilesById.get(profileId), profileId))
     const visible = labels.slice(0, 2)
@@ -879,6 +912,9 @@ export function RpaManagementPage() {
             <Plus className="h-4 w-4" />
             新建 RPA 任务
           </Button>
+          <Button size="sm" variant="secondary" onClick={() => navigate('/browser/rpa/instance-templates')}>
+            <Layers className="h-4 w-4" />实例模板
+          </Button>
         </div>
       </div>
 
@@ -1015,8 +1051,17 @@ export function RpaManagementPage() {
             </div>
           ) : null}
 
-          <FormItem label="绑定实例" required hint="选择一个或多个实例执行该任务">
-            <div className="rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-surface)]">
+          <FormItem label="绑定实例" required hint={form.bindingSource === 'template' ? '每个选中的模板各新建一个独立实例，支持顺序或并发运行；自动重试复用本轮已创建的实例。' : '选择一个或多个实例执行该任务'}>
+            <div className="mb-3 flex gap-2" role="group" aria-label="实例绑定来源">
+              <Button type="button" size="sm" variant={form.bindingSource === 'existing' ? 'primary' : 'secondary'} aria-pressed={form.bindingSource === 'existing'} onClick={() => updateForm('bindingSource', 'existing')}>已有实例</Button>
+              <Button type="button" size="sm" variant={form.bindingSource === 'template' ? 'primary' : 'secondary'} aria-pressed={form.bindingSource === 'template'} onClick={() => updateForm('bindingSource', 'template')}>实例模板</Button>
+            </div>
+            {form.bindingSource === 'template' ? <InstanceTemplatePicker
+              templates={instanceTemplates}
+              selectedIds={form.instanceTemplateIds}
+              onChange={selectTemplates}
+              onManage={() => navigate('/browser/rpa/instance-templates')}
+            /> : <div className="rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-surface)]">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border-muted)] px-3 py-2">
                 <span className="text-xs text-[var(--color-text-muted)]">已选 {form.profileIds.length} 个实例</span>
                 <div className="flex items-center gap-2">
@@ -1059,10 +1104,10 @@ export function RpaManagementPage() {
                   </div>
                 )}
               </div>
-            </div>
+            </div>}
           </FormItem>
 
-          {form.profileIds.length > 1 ? (
+          {selectedInstanceCount > 1 ? (
             <FormItem label="多实例运行类型" required>
               <div className="grid gap-2 sm:grid-cols-2">
                 <button
@@ -1204,7 +1249,7 @@ export function RpaManagementPage() {
                     ) : null}
                     <div className="mt-3 space-y-2">
                       {run.instances.map(instance => {
-                        const profileLabel = profileDisplayLabel(profilesById.get(instance.profileId), instance.profileId)
+                        const profileLabel = instance.profileId ? profileDisplayLabel(profilesById.get(instance.profileId), instance.profileId) : '实例尚未创建'
                         const designerRun = instance.designerRunId ? designerRunDetails[instance.designerRunId] : null
                         const visibleSteps = designerRun?.steps.slice(0, 6) || []
                         return (
@@ -1213,6 +1258,7 @@ export function RpaManagementPage() {
                               <div className="min-w-0">
                                 <div className="truncate text-xs font-medium text-[var(--color-text-primary)]" title={profileLabel}>{profileLabel}</div>
                                 <div className="mt-0.5 truncate text-xs text-[var(--color-text-muted)]" title={instance.profileId}>{instance.profileId}</div>
+                                {instance.instanceTemplateId && <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">来源模板：{instanceTemplates.find(template => template.templateId === instance.instanceTemplateId)?.name || instance.instanceTemplateId}</div>}
                               </div>
                               <div className="flex items-center gap-2">
                                 <Badge size="sm" variant={runStatusVariant(instance.status)}>{runStatusText[instance.status] || instance.status}</Badge>
