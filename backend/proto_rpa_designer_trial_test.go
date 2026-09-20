@@ -23,7 +23,7 @@ func TestRpaDesignerInternalModeRejected(t *testing.T) {
 	app := NewApp(t.TempDir())
 	payload := protoipc.EncodeRpaDesignerRunPreflightRequest(protoipc.RpaDesignerRunPreflightRequest{
 		ProfileID: "profile", WorkflowID: "workflow", RunID: "run", RunMode: "designer-plan",
-		DefinitionJSON: `{"schemaVersion":1,"nodes":[{"id":"node","type":"delay","config":{}}],"edges":[],"variables":{},"settings":{}}`,
+		DefinitionJSON: `{"schemaVersion":1,"nodes":[{"id":"node","type":"delay","label":"node","x":0,"y":0,"config":{}}],"edges":[],"variables":{},"settings":{}}`,
 	})
 	_, rpcErr := app.handleProtoRpaDesignerRunPreflight(context.Background(), protoipc.Envelope{Payload: payload})
 	if rpcErr == nil || rpcErr.Code != "invalid_run_request" {

@@ -88,7 +88,7 @@ export function AssistantTakeoverList({ workflowId, anchorNodeId, onSolidifyNode
     setExpandedRunId(run.runId)
     setStepsLoading(true)
     try {
-      const detail = await getRpaDesignerAIAgentRunDetail(run.runId)
+	  const detail = await getRpaDesignerAIAgentRunDetail(workflowId, run.runId)
       setSteps(detail.steps)
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : '读取运行明细失败')
@@ -100,7 +100,7 @@ export function AssistantTakeoverList({ workflowId, anchorNodeId, onSolidifyNode
 
   async function solidify(run: ProtoRpaDesignerAIAgentRun) {
     try {
-      const result = await solidifyRpaDesignerAIAgentTrace({ runId: run.runId, afterNodeId: anchorNodeId || '', x: 120, y: 120 })
+	  const result = await solidifyRpaDesignerAIAgentTrace({ runId: run.runId, workflowId, afterNodeId: anchorNodeId || '', x: 120, y: 120 })
       onSolidifyNodes?.(result.nodes, result.edges)
       toast.success(`已把 ${result.count} 个成功步骤固化为普通节点，请检查后保存`)
     } catch (caught) {

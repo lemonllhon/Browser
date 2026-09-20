@@ -1,9 +1,10 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/rpa"
+	"context"
 	"testing"
 	"time"
+	"trace-browser/backend/internal/rpa"
 )
 
 func TestNextRunForRpaTask(t *testing.T) {
@@ -154,5 +155,60 @@ func TestRpaSchedulerMissedWindowAndConcurrencyPolicy(t *testing.T) {
 	scheduler.markTaskDone("task-a")
 	if !scheduler.markTaskRunning("task-b", limit) {
 		t.Fatalf("slot should be reusable after task done")
+	}
+}
+
+func TestRpaSchedulerRejectsAdmissionAfterStop(t *testing.T) {
+	scheduler := newRpaScheduler(nil)
+	scheduler.Stop()
+	policy := defaultRpaSchedulerPolicy()
+	if scheduler.markTaskRunning("task", policy) {
+		t.Fatal("stopped scheduler admitted a task")
+	}
+	if scheduler.markPlanRunning("plan", policy) {
+		t.Fatal("stopped scheduler admitted a plan")
+	}
+}
+
+func TestRpaSchedulerStopCancelsAndWaitsForWorkers(t *testing.T) {
+	scheduler := newRpaScheduler(nil)
+	scheduler.Start()
+	started := make(chan struct{})
+	finished := make(chan struct{})
+	if !scheduler.launchWorker(func() {
+		close(started)
+		<-scheduler.ctx.Done()
+		close(finished)
+	}) {
+		t.Fatal("worker was not launched")
+	}
+	<-started
+	done := make(chan struct{})
+	go func() {
+		scheduler.Stop()
+		close(done)
+	}()
+	select {
+	case <-finished:
+	case <-time.After(time.Second):
+		t.Fatal("worker did not observe scheduler cancellation")
+	}
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("scheduler stop did not wait for worker completion")
+	}
+}
+
+func TestSchedulerTaskRetryAllowedRejectsCancelledInstances(t *testing.T) {
+	result := &rpa.RunTaskResult{Run: rpa.Run{Status: rpa.RunStatusPartialFailed, Instances: []rpa.RunInstance{
+		{Status: rpa.RunStatusSuccess},
+		{Status: rpa.RunStatusCancelled},
+	}}}
+	if schedulerTaskRetryAllowed(result, nil) {
+		t.Fatal("partial result containing cancellation must not be retried")
+	}
+	if schedulerTaskRetryAllowed(nil, context.Canceled) {
+		t.Fatal("context cancellation must not be retried")
 	}
 }

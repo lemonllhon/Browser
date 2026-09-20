@@ -45,11 +45,10 @@ func TestRpaDesignerWorkflowAdapter(t *testing.T) {
 func TestRpaDesignerDefinitionRoundTrip(t *testing.T) {
 	raw := `{
   "schemaVersion": 1,
-  "nodes": [{"id":" node-1 ","type":" delay ","label":" Delay ","x":123.5,"y":456.25,"config":{"time":1000}}],
+  "nodes": [{"id":" node-1 ","type":"delay","label":" Delay ","x":123.5,"y":456.25,"config":{"time":1000}}],
   "edges": [{"id":"edge-1","source":"node-1","target":"node-2","label":"Next","condition":"ok","edgeType":"normal","pathStrategy":"bezier","description":"Continue"}],
   "variables": {"input":"value"},
-  "settings": {"template":"test"},
-  "legacyUnknown": true
+  "settings": {"template":"test"}
 }`
 	runtime, err := parseRpaDesignerWorkflowDefinition(raw)
 	if err != nil {
@@ -74,5 +73,12 @@ func TestRpaDesignerDefinitionRoundTrip(t *testing.T) {
 	}
 	if _, err := parseRpaDesignerWorkflowDefinition("  "); err == nil {
 		t.Fatal("empty legacy definition was accepted")
+	}
+	legacy := `{"schemaVersion":1,"nodes":[{"id":"node","type":" delay ","config":{}}],"edges":[],"legacyUnknown":true}`
+	if _, err := parseRpaDesignerWorkflowDefinition(legacy); err == nil {
+		t.Fatal("legacy definition bypassed the explicit migration boundary")
+	}
+	if _, err := sharedrpa.ParseLegacyDefinitionJSON([]byte(legacy), sharedrpa.DefaultLimits()); err != nil {
+		t.Fatalf("explicit legacy reader rejected a migratable draft: %v", err)
 	}
 }

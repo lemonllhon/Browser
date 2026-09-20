@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 
 	"trace-browser/backend/internal/rpa/authorization"
@@ -19,7 +20,7 @@ func (c *rpaAuthorizationScopeCollector) Collect(_ context.Context, req groundin
 }
 
 func staleSignupClick(id string) sharedrpa.WorkflowNode {
-	return sharedrpa.WorkflowNode{ID: id, Type: "event-click", Config: map[string]any{
+	return sharedrpa.WorkflowNode{ID: id, Type: "event-click", Label: id, Config: map[string]any{
 		"selector": "#signup-submit", "findBy": "cssSelector",
 		"selectorBindings": map[string]any{"/config/selector": map[string]any{
 			"schemaVersion": grounding.SchemaVersion, "matchingVersion": grounding.MatchingVersion,
@@ -27,6 +28,23 @@ func staleSignupClick(id string) sharedrpa.WorkflowNode {
 			"selected": map[string]any{"kind": "cssSelector", "selector": "#signup-submit"},
 		}},
 	}}
+}
+
+func strictAuthorizationScopeDefinition(definition sharedrpa.WorkflowDefinition) sharedrpa.WorkflowDefinition {
+	for index := range definition.Nodes {
+		if definition.Nodes[index].Label == "" {
+			definition.Nodes[index].Label = definition.Nodes[index].ID
+		}
+		if definition.Nodes[index].Config == nil {
+			definition.Nodes[index].Config = map[string]any{}
+		}
+	}
+	for index := range definition.Edges {
+		definition.Edges[index].ID = fmt.Sprintf("edge-%d", index+1)
+		definition.Edges[index].EdgeType = "normal"
+		definition.Edges[index].PathStrategy = "bezier"
+	}
+	return definition
 }
 
 func TestRpaDesignerEmailRunIgnoresBindingsOutsideExecutionScope(t *testing.T) {
@@ -43,6 +61,7 @@ func TestRpaDesignerEmailRunIgnoresBindingsOutsideExecutionScope(t *testing.T) {
 				Edges:     []sharedrpa.WorkflowEdge{{Source: "trigger", Target: "signup"}, {Source: "signup", Target: "email"}, {Source: "email", Target: "disabled"}},
 				Variables: map[string]string{}, Settings: map[string]string{},
 			}
+			definition = strictAuthorizationScopeDefinition(definition)
 			encoded, _ := json.Marshal(definition)
 			app, _, workflowID := newRpaAuthorizationTestApp(t, string(encoded))
 			collector := &rpaAuthorizationScopeCollector{}
@@ -116,6 +135,7 @@ func TestRpaDesignerScopedRunsStillVerifyReachableBindings(t *testing.T) {
 		Nodes: []sharedrpa.WorkflowNode{{ID: "email", Type: "email", Config: map[string]any{"mode": "receive-code"}}, staleSignupClick("click")},
 		Edges: []sharedrpa.WorkflowEdge{{Source: "email", Target: "click"}}, Variables: map[string]string{}, Settings: map[string]string{},
 	}
+	definition = strictAuthorizationScopeDefinition(definition)
 	encoded, _ := json.Marshal(definition)
 	for _, tc := range []struct {
 		mode, start string

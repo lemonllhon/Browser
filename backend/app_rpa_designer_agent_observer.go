@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"fmt"
 
 	"trace-browser/backend/internal/rpaassistant/agent"
 	"trace-browser/backend/internal/rpaassistant/grounding"
@@ -15,6 +16,7 @@ type aiAgentPageObserver struct {
 	app         *App
 	session     *rpaDesignerTargetSession
 	contextMode string
+	grounding   *aiAgentGroundingState
 }
 
 func (o *aiAgentPageObserver) Observe(ctx context.Context) (map[string]any, error) {
@@ -28,16 +30,23 @@ func (o *aiAgentPageObserver) Observe(ctx context.Context) (map[string]any, erro
 		"contextMode": o.contextMode,
 	}
 	service, err := o.app.rpaAssistantGroundingService()
-	if err != nil || service == nil {
-		return observation, nil
+	if err != nil {
+		return nil, fmt.Errorf("grounding_unavailable: %w", err)
 	}
-	summary, _, err := service.CaptureContext(ctx,
+	if service == nil {
+		return nil, fmt.Errorf("grounding_unavailable: grounding service is nil")
+	}
+	summary, page, err := service.CaptureContext(ctx,
 		grounding.CaptureRequest{ProfileID: o.session.ProfileID, TargetID: o.session.Target.Id},
 		grounding.ContextRequest{},
 	)
 	if err != nil {
-		return observation, nil
+		return nil, fmt.Errorf("grounding_capture_failed: %w", err)
 	}
+	if o.grounding == nil {
+		return nil, fmt.Errorf("grounding_unavailable: agent grounding state is nil")
+	}
+	o.grounding.update(summary, page)
 	observation["domSignature"] = summary.DOMSignature
 	observation["url"] = summary.URL
 	observation["title"] = summary.Title
@@ -45,6 +54,7 @@ func (o *aiAgentPageObserver) Observe(ctx context.Context) (map[string]any, erro
 	observation["classification"] = summary.Classification
 	observation["redactedCount"] = summary.Redaction.RedactedCount
 	observation["truncatedCount"] = summary.Redaction.TruncatedCount
+	observation["elements"] = o.grounding.safeElements(page)
 	return observation, nil
 }
 

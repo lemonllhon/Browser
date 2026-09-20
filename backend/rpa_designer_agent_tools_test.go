@@ -1,8 +1,12 @@
 package backend
 
 import (
+	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 
+	"trace-browser/backend/internal/rpaassistant/grounding"
 	sharedrpa "trace-browser/shared/rpa"
 )
 
@@ -74,5 +78,83 @@ func TestRpaDesignerAgentToolNodeTypeAdaptsParams(t *testing.T) {
 	_, scrollConfig := rpaDesignerAgentToolNodeType("scroll", map[string]any{"selector": ".list"})
 	if scrollConfig["scrollTarget"] != "element" || scrollConfig["selector"] != ".list" {
 		t.Fatalf("scroll config = %+v", scrollConfig)
+	}
+}
+
+func TestAIAgentGroundingAdmitsOnlyLatestElementReferences(t *testing.T) {
+	state := newAIAgentGroundingState()
+	page := grounding.UntrustedPageContext(grounding.PageContextSnapshot{Elements: []grounding.ElementRecord{{
+		ElementRef: "element-1", Tag: "button", Role: "button", Name: "Continue",
+		SelectorCandidates: []grounding.SelectorCandidate{{Kind: "cssSelector", Selector: "#continue", Score: 1}},
+	}}})
+	state.update(grounding.SnapshotSummary{URL: "https://example.test/path"}, page)
+	params, err := state.groundedToolParams("click", map[string]any{"elementRef": "element-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if params["selector"] != "#continue" || params["findBy"] != "cssSelector" || params["elementRef"] != nil {
+		t.Fatalf("grounded params = %#v", params)
+	}
+	if _, err := state.groundedToolParams("click", map[string]any{"selector": "#unseen", "findBy": "cssSelector"}); err == nil {
+		t.Fatal("selector absent from the latest grounding snapshot was admitted")
+	}
+	if !state.admitsNavigation("https://example.test/next") || state.admitsNavigation("https://other.test/") {
+		t.Fatal("navigation origin boundary was not enforced")
+	}
+	safe, err := json.Marshal(state.safeElements(page))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(safe), "#continue") || !strings.Contains(string(safe), "element-1") {
+		t.Fatalf("provider element projection leaked selectors or lost refs: %s", safe)
+	}
+}
+
+func TestAIAgentToolRiskGateRejectsHighRiskFormsAction(t *testing.T) {
+	state := newAIAgentGroundingState()
+	state.update(grounding.SnapshotSummary{URL: "https://example.test/"}, grounding.UntrustedPageContext(grounding.PageContextSnapshot{}))
+	runner := &aiAgentToolRunner{
+		runCtx:    &rpaDesignerRunContext{WorkflowID: "workflow", Variables: map[string]any{}, Settings: map[string]any{}},
+		grounding: state,
+	}
+	err := runner.authorizeToolNode(context.Background(), rpaDesignerWorkflowNode{
+		ID: "agent-tool", Type: "forms", Label: "Submit",
+		Config: map[string]any{"formFields": []any{map[string]any{"selector": "#submit", "type": "submit"}}},
+	})
+	if err == nil || !strings.Contains(err.Error(), "high-risk") {
+		t.Fatalf("high-risk Agent tool action was not rejected: %v", err)
+	}
+}
+
+func TestAIAgentFailureRoutesAndControlAreScoped(t *testing.T) {
+	edges := []rpaDesignerWorkflowEdge{
+		{Target: "normal", EdgeType: "normal"},
+		{Target: "failed", EdgeType: "failure"},
+		{Target: "human", EdgeType: "needs-user"},
+		{Target: "fallback", EdgeType: "fallback"},
+	}
+	if edge, ok := rpaDesignerFailureRouteEdge(edges, map[string]any{"agentRoute": "failure"}); !ok || edge.Target != "failed" {
+		t.Fatalf("failure route = %#v, %v", edge, ok)
+	}
+	if edge, ok := rpaDesignerFailureRouteEdge(edges, map[string]any{"agentRoute": "needs-user"}); !ok || edge.Target != "human" {
+		t.Fatalf("needs-user route = %#v, %v", edge, ok)
+	}
+	if edge, ok := rpaDesignerFailureRouteEdge(edges, map[string]any{}); !ok || edge.Target != "fallback" {
+		t.Fatalf("fallback route = %#v, %v", edge, ok)
+	}
+
+	control := &rpaDesignerAgentControl{workflowID: "workflow-a"}
+	rpaDesignerRegisterAgentControl("run", "node", control)
+	t.Cleanup(func() { rpaDesignerUnregisterAgentControl("run", "node") })
+	app := &App{}
+	if _, err := app.RpaDesignerAIAgentControl(RpaDesignerAIAgentControlInput{
+		RunID: "run", WorkflowID: "workflow-b", NodeID: "node", Action: "pause",
+	}); err == nil || control.isPaused() {
+		t.Fatalf("cross-workflow control was accepted: %v", err)
+	}
+	if _, err := app.RpaDesignerAIAgentControl(RpaDesignerAIAgentControlInput{
+		RunID: "run", WorkflowID: "workflow-a", NodeID: "node", Action: "pause",
+	}); err != nil || !control.isPaused() {
+		t.Fatalf("scoped control failed: %v", err)
 	}
 }

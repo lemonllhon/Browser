@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -69,6 +70,13 @@ func ParseDefinitionJSON(raw []byte, limits Limits) (WorkflowDefinition, error) 
 	if err := validateStringLimit(value, limits.MaxStringBytes); err != nil {
 		return WorkflowDefinition{}, err
 	}
+	schema, err := CompileSchema("workflow-definition.v1.schema.json")
+	if err != nil {
+		return WorkflowDefinition{}, fmt.Errorf("load workflow definition schema: %w", err)
+	}
+	if err := schema.Validate(value); err != nil {
+		return WorkflowDefinition{}, fmt.Errorf("validate workflow definition schema: %w", err)
+	}
 	var definition WorkflowDefinition
 	data, err := json.Marshal(value)
 	if err != nil {
@@ -80,6 +88,17 @@ func ParseDefinitionJSON(raw []byte, limits Limits) (WorkflowDefinition, error) 
 	if err := decoder.Decode(&definition); err != nil {
 		return WorkflowDefinition{}, fmt.Errorf("decode workflow definition: %w", err)
 	}
+	for _, node := range definition.Nodes {
+		if node.Type != "sms-verification" {
+			continue
+		}
+		for key := range node.Config {
+			switch strings.ToLower(strings.ReplaceAll(key, "_", "")) {
+			case "apikey", "token", "key", "authorization":
+				return WorkflowDefinition{}, fmt.Errorf("sms-verification requires credentialRef; plaintext credentials are not allowed")
+			}
+		}
+	}
 	if definition.SchemaVersion != SchemaVersion {
 		return WorkflowDefinition{}, fmt.Errorf("unsupported workflow schema version %d", definition.SchemaVersion)
 	}
@@ -88,6 +107,84 @@ func ParseDefinitionJSON(raw []byte, limits Limits) (WorkflowDefinition, error) 
 	}
 	if len(definition.Edges) > limits.MaxEdges {
 		return WorkflowDefinition{}, fmt.Errorf("workflow has %d edges; limit is %d", len(definition.Edges), limits.MaxEdges)
+	}
+	return definition, nil
+}
+
+// ParseDefinitionJSONWithPackageMetadata validates a Designer package envelope
+// whose workflow definition carries the explicit packageMeta extension. The
+// extension is removed before strict v1 parsing because it is package metadata,
+// not an executable workflow field.
+func ParseDefinitionJSONWithPackageMetadata(raw []byte, limits Limits) (WorkflowDefinition, error) {
+	limits = normalizedLimits(limits)
+	if len(raw) == 0 {
+		return WorkflowDefinition{}, fmt.Errorf("package workflow definition is empty")
+	}
+	if len(raw) > limits.MaxBytes {
+		return WorkflowDefinition{}, fmt.Errorf("package workflow definition exceeds %d bytes", limits.MaxBytes)
+	}
+	value, err := decodeUniqueJSON(raw, limits.MaxDepth)
+	if err != nil {
+		return WorkflowDefinition{}, fmt.Errorf("parse package workflow definition: %w", err)
+	}
+	object, ok := value.(map[string]any)
+	if !ok {
+		return WorkflowDefinition{}, fmt.Errorf("package workflow definition must be an object")
+	}
+	metadata, ok := object["packageMeta"]
+	if !ok {
+		return WorkflowDefinition{}, fmt.Errorf("package workflow definition has no packageMeta extension")
+	}
+	if _, ok := metadata.(map[string]any); !ok {
+		return WorkflowDefinition{}, fmt.Errorf("packageMeta must be an object")
+	}
+	delete(object, "packageMeta")
+	base, err := json.Marshal(object)
+	if err != nil {
+		return WorkflowDefinition{}, fmt.Errorf("normalize package workflow definition: %w", err)
+	}
+	return ParseDefinitionJSON(base, limits)
+}
+
+// ParseLegacyDefinitionJSON is an explicit compatibility reader for workflow
+// rows written before the v1 envelope was enforced. It deliberately does not
+// claim that the returned value is a valid v1 definition and must not be used
+// by new write or execution paths. Callers should surface the legacy state or
+// migrate it through ParseDefinitionJSON before saving or running it.
+func ParseLegacyDefinitionJSON(raw []byte, limits Limits) (WorkflowDefinition, error) {
+	limits = normalizedLimits(limits)
+	if len(raw) == 0 {
+		return WorkflowDefinition{}, fmt.Errorf("legacy workflow definition is empty")
+	}
+	if len(raw) > limits.MaxBytes {
+		return WorkflowDefinition{}, fmt.Errorf("legacy workflow definition exceeds %d bytes", limits.MaxBytes)
+	}
+	value, err := decodeUniqueJSON(raw, limits.MaxDepth)
+	if err != nil {
+		return WorkflowDefinition{}, fmt.Errorf("parse legacy workflow definition: %w", err)
+	}
+	if err := validateStringLimit(value, limits.MaxStringBytes); err != nil {
+		return WorkflowDefinition{}, err
+	}
+	data, err := json.Marshal(value)
+	if err != nil {
+		return WorkflowDefinition{}, fmt.Errorf("normalize legacy workflow definition: %w", err)
+	}
+	var definition WorkflowDefinition
+	if err := json.Unmarshal(data, &definition); err != nil {
+		return WorkflowDefinition{}, fmt.Errorf("decode legacy workflow definition: %w", err)
+	}
+	if definition.Nodes == nil {
+		definition.Nodes = []WorkflowNode{}
+	}
+	if definition.Edges == nil {
+		definition.Edges = []WorkflowEdge{}
+	}
+	if definition.Variables == nil {
+		definition.Variables = map[string]string{}
+	}
+	if definition.Settings == nil {
+		definition.Settings = map[string]string{}
 	}
 	return definition, nil
 }

@@ -50,9 +50,12 @@ func parseRpaDesignerCanonicalWorkflowDefinition(raw string) (sharedrpa.Workflow
 	if raw == "" {
 		return sharedrpa.WorkflowDefinition{}, fmt.Errorf("工作流 definition_json 为空")
 	}
-	var definition sharedrpa.WorkflowDefinition
-	if err := json.Unmarshal([]byte(raw), &definition); err != nil {
-		return sharedrpa.WorkflowDefinition{}, fmt.Errorf("工作流 definition_json 解析失败: %w", err)
+	definition, err := sharedrpa.ParseDefinitionJSON([]byte(raw), sharedrpa.DefaultLimits())
+	if err != nil {
+		if _, legacyErr := sharedrpa.ParseLegacyDefinitionJSON([]byte(raw), sharedrpa.DefaultLimits()); legacyErr == nil {
+			return sharedrpa.WorkflowDefinition{}, fmt.Errorf("工作流 definition_json 是 legacy 草稿，必须先迁移到严格 v1: %w", err)
+		}
+		return sharedrpa.WorkflowDefinition{}, fmt.Errorf("工作流 definition_json 严格解析失败: %w", err)
 	}
 	if definition.Variables == nil {
 		definition.Variables = map[string]string{}

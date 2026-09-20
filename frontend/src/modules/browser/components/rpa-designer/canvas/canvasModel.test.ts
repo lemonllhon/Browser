@@ -27,6 +27,22 @@ function block(type: string, label: string, group: BlockTemplate['group']): Bloc
 }
 
 describe('canvas model', () => {
+  it.each([
+    ['phoneVariableName', 'phoneNumber'], ['codeVariableName', 'smsCode'], ['activationIdVariableName', 'activationId'],
+  ])('migrates downstream SMS %s references', (key, name) => {
+    const definition: WorkflowDefinition = {
+      schemaVersion: 1, variables: {}, settings: {},
+      nodes: [
+        { id: 'sms', type: 'sms-verification', label: '', x: 0, y: 0, config: {} },
+        { id: 'form', type: 'forms', label: '', x: 1, y: 0, config: { formFields: [{ value: `{{variables.${name}}}`, valueVariableName: name, smsSessionKey: 'chosen' }] } },
+        { id: 'other', type: 'forms', label: '', x: 2, y: 0, config: { value: `{{variables.${name}}}` } },
+      ], edges: [{ id: 'edge', source: 'sms', target: 'form' }],
+    }
+    const updated = updateWorkflowNodeConfigWithRuntimeRenames(definition, 'sms', key, 'renamed')
+    expect(updated.nodes[1].config.formFields).toEqual([{ value: '{{variables.renamed}}', valueVariableName: 'renamed', smsSessionKey: 'chosen' }])
+    expect(updated.nodes[2]).toBe(definition.nodes[2])
+  })
+
   it('keeps split array references connected after renaming the output', () => {
     const definition: WorkflowDefinition = {
       schemaVersion: 1,

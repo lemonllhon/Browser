@@ -189,6 +189,10 @@ export function FormControlListField({
                   <FormItem label="来源变量名" required>
                     <Input value={configToText(row.valueVariableName)} placeholder="例如 generatedValue" onChange={event => updateRow(index, 'valueVariableName', event.target.value)} />
                   </FormItem>
+                ) : source === 'sms-number' || source === 'sms-code' ? (
+                  <FormItem label="手机验证码会话 Key">
+                    <Input value={configToText(row.smsSessionKey)} placeholder="留空继承最近上游手机验证码会话" onChange={event => updateRow(index, 'smsSessionKey', event.target.value)} />
+                  </FormItem>
                 ) : source === 'email-address' || source === 'email-code' ? (
                   <FormItem label="邮箱会话 Key">
                     <Input value={configToText(row.emailSessionKey)} placeholder="留空使用当前流程最近邮箱会话" onChange={event => updateRow(index, 'emailSessionKey', event.target.value)} />

@@ -45,14 +45,14 @@ type stringEncodedNumber struct {
 }
 
 func TestCanonicalJSONAndHashes(t *testing.T) {
-	const expectedCatalogHash = "2b97b810ba49db69fdd08c3a4e04515af89d6ec69c012f682c64bf366ee2474d"
+	const expectedCatalogHash = "d4db3ee4089177783b6b93c1895217c0a442d5696d0d99a70bcc3257cc48d982"
 	expectedSchemaHashes := map[string]string{
 		"assistant-error.v1.schema.json":     "9df91f6fdbdc7d620e2263e20153ef93bb6e144668015ecf7ae5ca8989640894",
 		"node-catalog.v1.schema.json":        "ef24032394fbc8a063be1f411d9d19c6162c502b0f1da4e38d6e17f034aac866",
 		"page-context.v1.schema.json":        "3caef3a7171bda3b1d85cfbab2b70a45dffa3d0792f116e0732e9a26b7db775f",
 		"selector-binding.v1.schema.json":    "9534f5658095c38eb2f284ba57f45fb0f5b3929e3e0d3281b79547800e36b24f",
 		"validation-report.v1.schema.json":   "33ec84e5d8ce8ff0c3fcf9a094904b812fccd3ff3ce3907f54ed1a4149ad27de",
-		"workflow-definition.v1.schema.json": "27489cd51ff9cf5618c250253ce97c109466331491e1378768b714d3952ac56f",
+		"workflow-definition.v1.schema.json": "1eb7a70656ea58406481f960381eddf0a0822a11950447a17ff9f06bee330e4f",
 		"workflow-patch.v1.schema.json":      "21e4e21c158118244e4f2afdd358c3bf947866c1824ea4979cb250948821f0ff",
 		"workflow-templates.v1.schema.json":  "89fb82b3768d24d57741e6c1421e40ecfee30a23e051770de52dc8a5980d7aca",
 	}

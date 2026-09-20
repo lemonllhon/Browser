@@ -18,7 +18,7 @@ func TestRunSnapshotReadsWorkflowSettingsStorageAndPackages(t *testing.T) {
 		t.Fatal(err)
 	}
 	dao := NewSQLiteDAO(db.GetConn())
-	workflow, err := dao.CreateWorkflow(WorkflowInput{Name: "root", DefinitionJSON: `{"schemaVersion":1,"nodes":[],"edges":[],"variables":{},"settings":{}}`})
+	workflow, err := dao.CreateWorkflow(WorkflowInput{Name: "root", DefinitionJSON: testWorkflowDefinitionJSON()})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -91,7 +91,7 @@ func TestRpaAssistantUserPickTokenSelectorBindingSaveExport(t *testing.T) {
 	if bytes.Contains(payload, []byte("private-input-canary")) {
 		t.Fatal("user pick response exposed backend assignment target config")
 	}
-	definitionJSON := `{"schemaVersion":1,"nodes":[{"id":"click-1","type":"event-click","label":"Click","config":` + patch.NativeConfigJSON + `}],"edges":[],"variables":{},"settings":{}}`
+	definitionJSON := `{"schemaVersion":1,"nodes":[{"id":"click-1","type":"event-click","label":"Click","x":0,"y":0,"config":` + patch.NativeConfigJSON + `}],"edges":[],"variables":{},"settings":{}}`
 	reopened, err := parseRpaDesignerWorkflowDefinition(definitionJSON)
 	if err != nil {
 		t.Fatal(err)
@@ -115,7 +115,7 @@ func TestRpaAssistantUserPickTokenSelectorBindingSaveExport(t *testing.T) {
 }
 
 func TestRpaDesignerLegacySelectorCompatibility(t *testing.T) {
-	raw := `{"schemaVersion":1,"nodes":[{"id":"legacy","type":"event-click","label":"Legacy","config":{"selector":"#legacy","findBy":"cssSelector","lastSelectorPick":{"text":"legacy-readable","pageUrl":"https://legacy.test/?q=1","boundingRect":{"x":1}}}}],"edges":[],"variables":{},"settings":{}}`
+	raw := `{"schemaVersion":1,"nodes":[{"id":"legacy","type":"event-click","label":"Legacy","x":0,"y":0,"config":{"selector":"#legacy","findBy":"cssSelector","lastSelectorPick":{"text":"legacy-readable","pageUrl":"https://legacy.test/?q=1","boundingRect":{"x":1}}}}],"edges":[],"variables":{},"settings":{}}`
 	definition, err := parseRpaDesignerWorkflowDefinition(raw)
 	if err != nil {
 		t.Fatal(err)

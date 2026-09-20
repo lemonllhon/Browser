@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	sharedrpa "trace-browser/shared/rpa"
 )
 
 type SQLiteDAO struct {
@@ -363,7 +364,12 @@ func (d *SQLiteDAO) SaveDesignerRun(input DesignerRunInput) (*DesignerRunRecord,
 	if err != nil {
 		return nil, err
 	}
-	if _, err := d.db.Exec(`
+	tx, err := d.db.Begin()
+	if err != nil {
+		return nil, fmt.Errorf("开启 Designer 运行记录事务失败: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`
 		INSERT INTO rpa_designer_runs
 			(run_id, workflow_id, run_mode, start_node_id, profile_id, target_url,
 			 status, started_at, ended_at, duration_ms, error, result_json, storage_json, created_at)
@@ -404,7 +410,7 @@ func (d *SQLiteDAO) SaveDesignerRun(input DesignerRunInput) (*DesignerRunRecord,
 		if strings.TrimSpace(updatedAt) == "" {
 			updatedAt = normalized.StartedAt
 		}
-		if _, err := d.db.Exec(`
+		if _, err := tx.Exec(`
 			INSERT INTO rpa_designer_storage
 				(workflow_id, storage_json, updated_run_id, updated_at)
 			VALUES (?, ?, ?, ?)
@@ -419,7 +425,7 @@ func (d *SQLiteDAO) SaveDesignerRun(input DesignerRunInput) (*DesignerRunRecord,
 		); err != nil {
 			return nil, fmt.Errorf("保存 Designer 存储快照失败: %w", err)
 		}
-		if err := d.saveDesignerStorageVersion(DesignerStorageInput{
+		if err := saveDesignerStorageVersionWithExecutor(tx, DesignerStorageInput{
 			WorkflowID:   normalized.WorkflowID,
 			StorageJSON:  normalized.StorageJSON,
 			UpdatedRunID: normalized.RunID,
@@ -428,6 +434,9 @@ func (d *SQLiteDAO) SaveDesignerRun(input DesignerRunInput) (*DesignerRunRecord,
 		}); err != nil {
 			return nil, err
 		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("提交 Designer 运行记录事务失败: %w", err)
 	}
 
 	return d.GetDesignerRun(normalized.RunID)
@@ -438,7 +447,12 @@ func (d *SQLiteDAO) SaveDesignerStorageSnapshot(input DesignerStorageInput) (*De
 	if err != nil {
 		return nil, err
 	}
-	if _, err := d.db.Exec(`
+	tx, err := d.db.Begin()
+	if err != nil {
+		return nil, fmt.Errorf("开启 Designer 存储快照事务失败: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`
 		INSERT INTO rpa_designer_storage
 			(workflow_id, storage_json, updated_run_id, updated_at)
 		VALUES (?, ?, ?, ?)
@@ -453,8 +467,11 @@ func (d *SQLiteDAO) SaveDesignerStorageSnapshot(input DesignerStorageInput) (*De
 	); err != nil {
 		return nil, fmt.Errorf("保存 Designer 存储快照失败: %w", err)
 	}
-	if err := d.saveDesignerStorageVersion(normalized); err != nil {
+	if err := saveDesignerStorageVersionWithExecutor(tx, normalized); err != nil {
 		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("提交 Designer 存储快照事务失败: %w", err)
 	}
 	return d.GetDesignerStorageSnapshot(normalized.WorkflowID)
 }
@@ -1317,7 +1334,7 @@ func (d *SQLiteDAO) RestoreDesignerWorkflowVersion(workflowID string, versionID 
 	if err != nil {
 		return nil, nil, err
 	}
-	workflow, err := d.UpdateWorkflow(workflowID, WorkflowInput{
+	normalizedWorkflow, err := normalizeWorkflowInput(WorkflowInput{
 		Name:           current.Name,
 		Remark:         current.Remark,
 		DefinitionJSON: version.DefinitionJSON,
@@ -1325,7 +1342,7 @@ func (d *SQLiteDAO) RestoreDesignerWorkflowVersion(workflowID string, versionID 
 	if err != nil {
 		return nil, nil, err
 	}
-	restored, err := d.SaveDesignerWorkflowVersion(DesignerWorkflowVersionInput{
+	normalizedVersion, err := normalizeDesignerWorkflowVersionInput(DesignerWorkflowVersionInput{
 		WorkflowID:      workflowID,
 		Name:            "回滚自 " + version.Name,
 		Remark:          current.Remark,
@@ -1333,6 +1350,49 @@ func (d *SQLiteDAO) RestoreDesignerWorkflowVersion(workflowID string, versionID 
 		DefinitionJSON:  version.DefinitionJSON,
 		SourceVersionID: version.VersionID,
 	})
+	if err != nil {
+		return nil, nil, err
+	}
+	tx, err := d.db.Begin()
+	if err != nil {
+		return nil, nil, fmt.Errorf("开启 Designer 工作流恢复事务失败: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	result, err := tx.Exec(`
+		UPDATE rpa_workflows
+		SET name = ?, remark = ?, definition_json = ?, updated_at = ?, revision = revision + 1
+		WHERE workflow_id = ? AND revision = ?`,
+		normalizedWorkflow.Name, normalizedWorkflow.Remark, normalizedWorkflow.DefinitionJSON,
+		time.Now().Format(time.RFC3339), workflowID, current.Revision)
+	if err != nil {
+		return nil, nil, fmt.Errorf("恢复 RPA 工作流失败: %w", err)
+	}
+	affected, _ := result.RowsAffected()
+	if affected != 1 {
+		return nil, nil, fmt.Errorf("恢复冲突：工作流已被其他会话修改")
+	}
+	versionNo := 1
+	if err := tx.QueryRow(`SELECT COALESCE(MAX(version_no), 0) + 1 FROM rpa_designer_workflow_versions WHERE workflow_id = ?`, workflowID).Scan(&versionNo); err != nil {
+		return nil, nil, fmt.Errorf("计算 Designer 恢复版本号失败: %w", err)
+	}
+	restoredID := "designer-workflow-version-" + uuid.NewString()
+	createdAt := time.Now().Format(time.RFC3339Nano)
+	if _, err := tx.Exec(`
+		INSERT INTO rpa_designer_workflow_versions
+			(version_id, workflow_id, version_no, name, remark, status, definition_json, source_version_id, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		restoredID, workflowID, versionNo, normalizedVersion.Name, normalizedVersion.Remark,
+		normalizedVersion.Status, normalizedVersion.DefinitionJSON, normalizedVersion.SourceVersionID, createdAt); err != nil {
+		return nil, nil, fmt.Errorf("保存 Designer 恢复版本失败: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, nil, fmt.Errorf("提交 Designer 工作流恢复事务失败: %w", err)
+	}
+	workflow, err := d.GetWorkflow(workflowID)
+	if err != nil {
+		return nil, nil, err
+	}
+	restored, err := d.GetDesignerWorkflowVersion(restoredID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1821,6 +1881,10 @@ func (d *SQLiteDAO) normalizeTaskInput(input TaskInput) (TaskInput, error) {
 	if len(profileIDs) <= 1 {
 		runMode = InstanceRunModeSequential
 	}
+	configJSON := strings.TrimSpace(input.ConfigJSON)
+	if configJSON != "" && !json.Valid([]byte(configJSON)) {
+		return TaskInput{}, fmt.Errorf("RPA 任务配置 JSON 无效")
+	}
 
 	return TaskInput{
 		TaskName:        taskName,
@@ -1832,6 +1896,7 @@ func (d *SQLiteDAO) normalizeTaskInput(input TaskInput) (TaskInput, error) {
 		InstanceRunMode: runMode,
 		IntervalValue:   intervalValue,
 		IntervalUnit:    intervalUnit,
+		ConfigJSON:      configJSON,
 	}, nil
 }
 
@@ -1842,15 +1907,20 @@ func normalizeWorkflowInput(input WorkflowInput) (WorkflowInput, error) {
 	}
 	definitionJSON := strings.TrimSpace(input.DefinitionJSON)
 	if definitionJSON == "" {
-		definitionJSON = "{}"
+		return WorkflowInput{}, fmt.Errorf("工作流定义不能为空")
 	}
-	if !json.Valid([]byte(definitionJSON)) {
-		return WorkflowInput{}, fmt.Errorf("工作流定义 JSON 无效")
+	definition, err := sharedrpa.ParseDefinitionJSON([]byte(definitionJSON), sharedrpa.DefaultLimits())
+	if err != nil {
+		return WorkflowInput{}, fmt.Errorf("工作流定义不符合严格 v1 契约: %w", err)
+	}
+	encoded, err := json.Marshal(definition)
+	if err != nil {
+		return WorkflowInput{}, fmt.Errorf("规范化工作流定义失败: %w", err)
 	}
 	return WorkflowInput{
 		Name:           name,
 		Remark:         strings.TrimSpace(input.Remark),
-		DefinitionJSON: definitionJSON,
+		DefinitionJSON: string(encoded),
 	}, nil
 }
 
@@ -1968,10 +2038,18 @@ func normalizeDesignerPackageInput(input DesignerPackageInput) (DesignerPackageI
 	}
 	definitionJSON := strings.TrimSpace(input.DefinitionJSON)
 	if definitionJSON == "" {
-		definitionJSON = "{}"
+		return DesignerPackageInput{}, fmt.Errorf("Designer 包 definition 不能为空")
 	}
-	if !json.Valid([]byte(definitionJSON)) {
-		return DesignerPackageInput{}, fmt.Errorf("Designer 包 definition JSON 无效")
+	definition, err := sharedrpa.ParseDefinitionJSON([]byte(definitionJSON), sharedrpa.DefaultLimits())
+	if err != nil {
+		definition, err = sharedrpa.ParseDefinitionJSONWithPackageMetadata([]byte(definitionJSON), sharedrpa.DefaultLimits())
+	}
+	if err != nil {
+		return DesignerPackageInput{}, fmt.Errorf("Designer 包 definition 不符合严格 v1 契约: %w", err)
+	}
+	encoded, err := json.Marshal(definition)
+	if err != nil {
+		return DesignerPackageInput{}, fmt.Errorf("规范化 Designer 包 definition 失败: %w", err)
 	}
 	packageType := strings.TrimSpace(input.PackageType)
 	switch packageType {
@@ -1985,7 +2063,7 @@ func normalizeDesignerPackageInput(input DesignerPackageInput) (DesignerPackageI
 		Name:           name,
 		Description:    strings.TrimSpace(input.Description),
 		PackageType:    packageType,
-		DefinitionJSON: definitionJSON,
+		DefinitionJSON: string(encoded),
 	}, nil
 }
 
@@ -2035,28 +2113,37 @@ func normalizeDesignerWorkflowVersionInput(input DesignerWorkflowVersionInput) (
 	}
 	definitionJSON := strings.TrimSpace(input.DefinitionJSON)
 	if definitionJSON == "" {
-		definitionJSON = "{}"
+		return DesignerWorkflowVersionInput{}, fmt.Errorf("Designer 工作流版本 definition 不能为空")
 	}
-	if !json.Valid([]byte(definitionJSON)) {
-		return DesignerWorkflowVersionInput{}, fmt.Errorf("Designer 工作流版本 definition JSON 无效")
+	definition, err := sharedrpa.ParseDefinitionJSON([]byte(definitionJSON), sharedrpa.DefaultLimits())
+	if err != nil {
+		return DesignerWorkflowVersionInput{}, fmt.Errorf("Designer 工作流版本 definition 不符合严格 v1 契约: %w", err)
+	}
+	encoded, err := json.Marshal(definition)
+	if err != nil {
+		return DesignerWorkflowVersionInput{}, fmt.Errorf("规范化 Designer 工作流版本 definition 失败: %w", err)
 	}
 	return DesignerWorkflowVersionInput{
 		WorkflowID:      workflowID,
 		Name:            strings.TrimSpace(input.Name),
 		Remark:          strings.TrimSpace(input.Remark),
 		Status:          normalizeDesignerWorkflowVersionStatus(input.Status),
-		DefinitionJSON:  definitionJSON,
+		DefinitionJSON:  string(encoded),
 		SourceVersionID: strings.TrimSpace(input.SourceVersionID),
 	}, nil
 }
 
-func (d *SQLiteDAO) saveDesignerStorageVersion(input DesignerStorageInput) error {
+type rpaSQLExecutor interface {
+	Exec(query string, args ...any) (sql.Result, error)
+}
+
+func saveDesignerStorageVersionWithExecutor(executor rpaSQLExecutor, input DesignerStorageInput) error {
 	normalized, err := normalizeDesignerStorageInput(input)
 	if err != nil {
 		return err
 	}
 	versionID := "storage-version-" + uuid.NewString()
-	if _, err := d.db.Exec(`
+	if _, err := executor.Exec(`
 		INSERT INTO rpa_designer_storage_versions
 			(version_id, workflow_id, source, source_id, storage_json, created_at)
 		VALUES (?, ?, ?, ?, ?, ?)`,

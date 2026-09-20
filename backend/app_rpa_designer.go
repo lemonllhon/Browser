@@ -487,6 +487,9 @@ type rpaDesignerRunContext struct {
 	// EmailWorkflowDefinition 是当前执行作用域的冻结定义，仅用于恢复邮箱服务配置。
 	// 不写入运行变量或日志，避免将节点里的服务凭据带入邮箱会话。
 	EmailWorkflowDefinition *rpaDesignerWorkflowDefinition
+	// SMSWorkflowDefinition is the frozen graph for upstream session selection.
+	SMSWorkflowDefinition *rpaDesignerWorkflowDefinition
+	CurrentNodeID         string
 }
 
 type rpaDesignerTargetSession struct {
@@ -3597,6 +3600,11 @@ func rpaDesignerCloneBranchContext(runCtx *rpaDesignerRunContext) *rpaDesignerRu
 			clone.EmailServiceSessions[key] = cloneInterfaceMap(service)
 		}
 	}
+	for _, key := range []string{"__smsSessions", "__lastSmsSession"} {
+		if value, exists := runCtx.Variables[key]; exists {
+			clone.Variables[key] = rpaDesignerDeepCloneMap(anyMapFromAny(value))
+		}
+	}
 	return &clone
 }
 
@@ -3604,6 +3612,9 @@ func rpaDesignerCloneBranchContext(runCtx *rpaDesignerRunContext) *rpaDesignerRu
 // 同名标量后到者覆盖；两侧均为 map 时按键合并，保留未冲突键。
 func rpaDesignerMergeBranchVariables(dst map[string]interface{}, src map[string]interface{}) {
 	for key, value := range src {
+		if key == "__smsSessions" || key == "__lastSmsSession" || key == "__lastSmsSessionKey" {
+			continue
+		}
 		if existing, ok := dst[key].(map[string]interface{}); ok {
 			if incoming, ok := value.(map[string]interface{}); ok {
 				for innerKey, innerValue := range incoming {
@@ -3674,12 +3685,15 @@ func (a *App) rpaDesignerRunParallelBranches(ctx context.Context, session *rpaDe
 			arrivedJoins = append(arrivedJoins, outcome.haltedJoin)
 		}
 	}
+	for _, outcome := range outcomes {
+		if err := rpaDesignerSMSMergeSessions(runCtx.Variables, outcome.vars); err != nil && firstErr == nil {
+			firstErr = err
+		}
+		rpaDesignerMergeBranchVariables(runCtx.Variables, outcome.vars)
+	}
+	rpaDesignerSMSRefreshMergedVariables(runCtx.Variables)
 	if firstErr != nil {
 		return merged, firstErr
-	}
-
-	for _, outcome := range outcomes {
-		rpaDesignerMergeBranchVariables(runCtx.Variables, outcome.vars)
 	}
 	if runCtx.StopRequested {
 		return merged, nil
@@ -3726,8 +3740,13 @@ func (a *App) rpaDesignerRunParallelBranches(ctx context.Context, session *rpaDe
 func (a *App) rpaDesignerRunInlineDefinition(ctx context.Context, session *rpaDesignerTargetSession, definition rpaDesignerWorkflowDefinition, runCtx *rpaDesignerRunContext, startNodeID string, maxSteps int) ([]RpaDesignerStepLog, error) {
 	if runCtx != nil {
 		previousDefinition := runCtx.EmailWorkflowDefinition
+		previousSMSDefinition := runCtx.SMSWorkflowDefinition
 		runCtx.EmailWorkflowDefinition = &definition
-		defer func() { runCtx.EmailWorkflowDefinition = previousDefinition }()
+		runCtx.SMSWorkflowDefinition = &definition
+		defer func() {
+			runCtx.EmailWorkflowDefinition = previousDefinition
+			runCtx.SMSWorkflowDefinition = previousSMSDefinition
+		}()
 	}
 	if maxSteps <= 0 {
 		maxSteps = 100
@@ -3803,7 +3822,7 @@ func (a *App) rpaDesignerRunInlineDefinition(ctx context.Context, session *rpaDe
 			return steps, fmt.Errorf("%s", rawStep.Error)
 		}
 		if rawStep.Status == "failed" {
-			if fallback, ok := rpaDesignerFallbackEdge(outgoing[current.ID]); ok {
+			if fallback, ok := rpaDesignerFailureRouteEdge(outgoing[current.ID], rawStep.Output); ok {
 				nextNode, exists := nodesByID[fallback.Target]
 				if !exists {
 					return steps, fmt.Errorf("连线目标节点不存在: %s", fallback.Target)
@@ -4585,6 +4604,10 @@ func anySliceFromAny(value any) []interface{} {
 }
 
 func rpaDesignerCompactStepLog(step RpaDesignerStepLog) RpaDesignerStepLog {
+	secrets := rpaDesignerSMSLogSecrets(anyMapFromAny(step.Input["variables"]))
+	step.Input = anyMapFromAny(rpaDesignerSMSRedactValue(step.Input, secrets))
+	step.Output = anyMapFromAny(rpaDesignerSMSRedactValue(step.Output, secrets))
+	step.Error = stringFromAny(rpaDesignerSMSRedactValue(step.Error, secrets))
 	step.Input = rpaDesignerCompactStepInput(step.Input)
 	step.Output = rpaDesignerCompactStepOutput(step.Output)
 	return step
@@ -4648,6 +4671,7 @@ func rpaDesignerVariableLogSummary(variables map[string]interface{}) map[string]
 		return map[string]interface{}{}
 	}
 	out := map[string]interface{}{}
+	variables = anyMapFromAny(rpaDesignerSMSRedactValue(variables, rpaDesignerSMSLogSecrets(variables)))
 	keys := make([]string, 0, len(variables))
 	for key := range variables {
 		keys = append(keys, key)
@@ -4859,6 +4883,9 @@ func (a *App) runRpaDesignerNode(ctx context.Context, session *rpaDesignerTarget
 	status := "success"
 	output := map[string]interface{}{}
 	var stepErr error
+	if runCtx != nil {
+		runCtx.CurrentNodeID = strings.TrimSpace(node.ID)
+	}
 
 	if runCtx != nil && runCtx.DOMFreshness != nil {
 		stepErr = runCtx.DOMFreshness.Before(ctx)
@@ -6303,6 +6330,9 @@ func rpaDesignerResolveFormInputValue(config map[string]any, runCtx *rpaDesigner
 		return out
 	}
 	switch source {
+	case "sms-number", "sms-code":
+		out["valueSource"] = source
+		return rpaDesignerSMSResolveForm(out, runCtx)
 	case "variable":
 		name := strings.TrimSpace(firstNonEmptyString(out["valueVariableName"], out["sourceVariableName"], out["variableName"]))
 		if name != "" {
@@ -12780,6 +12810,11 @@ func (a *App) rpaDesignerRunSingleForm(ctx context.Context, session *rpaDesigner
 			output[key] = item
 		}
 	}
+	if completion := rpaDesignerCompleteSMSCodeInput(runCtx, execConfig); completion != nil {
+		for key, item := range completion {
+			output[key] = item
+		}
+	}
 	variableName := strings.TrimSpace(rpaDesignerConfigString(config, "variableName", ""))
 	if variableName != "" && output["value"] != nil {
 		output["variable:"+variableName] = output["value"]
@@ -18559,6 +18594,18 @@ func rpaDesignerFallbackEdge(edges []rpaDesignerWorkflowEdge) (rpaDesignerWorkfl
 	return rpaDesignerWorkflowEdge{}, false
 }
 
+func rpaDesignerFailureRouteEdge(edges []rpaDesignerWorkflowEdge, output map[string]interface{}) (rpaDesignerWorkflowEdge, bool) {
+	route := strings.TrimSpace(stringFromAny(output["agentRoute"]))
+	if route == "failure" || route == "needs-user" {
+		for _, edge := range edges {
+			if strings.TrimSpace(edge.EdgeType) == route {
+				return edge, true
+			}
+		}
+	}
+	return rpaDesignerFallbackEdge(edges)
+}
+
 func (a *App) rpaDesignerNextEdge(ctx context.Context, session rpaDesignerTargetSession, edges []rpaDesignerWorkflowEdge, runCtx *rpaDesignerRunContext) (rpaDesignerWorkflowEdge, bool) {
 	if len(edges) == 0 {
 		return rpaDesignerWorkflowEdge{}, false
@@ -18596,7 +18643,7 @@ func (a *App) rpaDesignerNextEdge(ctx context.Context, session rpaDesignerTarget
 	}
 	for _, edge := range edges {
 		switch strings.TrimSpace(edge.EdgeType) {
-		case "condition-true", "condition-false", "fallback":
+		case "condition-true", "condition-false", "fallback", "failure", "needs-user":
 			continue
 		default:
 			return edge, true
@@ -20211,7 +20258,7 @@ func rpaDesignerFormsExpression(config map[string]any) string {
     return { ok: true, selector: cfg.selector || "", value: values, count: elements.length, filledCount: elements.length, arrayValuesAcrossElements: true };
   }
   const valueSource = String(cfg.valueSource || cfg.inputSource || "").toLowerCase();
-  const autoSplitEmailCode = ["email-code", "verification-code", "code"].includes(valueSource) && elementsForSplit.length > 1;
+  const autoSplitEmailCode = ["email-code", "sms-code", "verification-code", "code"].includes(valueSource) && elementsForSplit.length > 1;
   const splitAcrossElements = Boolean(cfg.splitValueAcrossElements || cfg.fillMultipleInputs || cfg.otpSplit || autoSplitEmailCode);
   if (splitAcrossElements) {
     const elements = elementsForSplit;

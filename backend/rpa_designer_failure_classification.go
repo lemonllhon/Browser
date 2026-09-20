@@ -57,7 +57,10 @@ func rpaDesignerFailureCode(err error) string {
 	}
 	code := strings.ToLower(strings.TrimSpace(coded.RPAErrorCode()))
 	switch code {
-	case "selector_missing", "selector_ambiguous", "selector_stale", "binding_stale", "context_stale",
+	case "sms_invalid_credentials", "sms_insufficient_balance", "sms_no_numbers", "sms_rate_limited",
+		"sms_activation_not_found", "sms_poll_timeout", "sms_cancel_failed", "sms_capability_not_supported",
+		"sms_order_outcome_unknown", "sms_provider_error", "sms_session_conflict", "sms_session_not_found", "sms_session_ambiguous",
+		"selector_missing", "selector_ambiguous", "selector_stale", "binding_stale", "context_stale",
 		"timeout", "navigation", "target_changed", "assertion", "condition", "input", "config",
 		"policy", "policy_prohibited", "cancelled", "unsupported", "provider_independent_runtime":
 		return code

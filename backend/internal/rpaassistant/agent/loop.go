@@ -255,7 +255,9 @@ func (l *Loop) Run(ctx context.Context) (Result, error) {
 			if execErr != nil {
 				toolResult.Error = execErr.Error()
 			}
-			toolResult.Params = call.Params
+			if toolResult.Params == nil {
+				toolResult.Params = map[string]any{}
+			}
 			toolResults = append(toolResults, toolResult)
 			l.emit(Event{Type: "agent_tool_result", Stage: "done", Data: map[string]any{
 				"step": step, "tool": call.Tool, "ok": toolResult.OK,

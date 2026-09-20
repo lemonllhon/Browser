@@ -1,9 +1,6 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/database"
-	"trace-browser/backend/internal/rpa"
-	"trace-browser/backend/internal/transport/protoipc"
 	"archive/zip"
 	"context"
 	"encoding/json"
@@ -16,6 +13,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"trace-browser/backend/internal/database"
+	"trace-browser/backend/internal/rpa"
+	"trace-browser/backend/internal/transport/protoipc"
 )
 
 func TestRpaDesignerEvaluateConditionGroupsValueComparison(t *testing.T) {
@@ -2721,7 +2721,7 @@ func TestRpaDesignerBlocksGroupRunsPackageDefinition(t *testing.T) {
 		WorkflowID:     workflow.WorkflowID,
 		Name:           "登录模块",
 		PackageType:    "blocks-group",
-		DefinitionJSON: `{"schemaVersion":1,"nodes":[{"id":"note-1","type":"note","label":"注释","config":{}},{"id":"delay-1","type":"delay","label":"延迟","config":{"time":1}}],"edges":[{"id":"edge-1","source":"note-1","target":"delay-1","edgeType":"normal"}],"variables":{},"settings":{}}`,
+		DefinitionJSON: `{"schemaVersion":1,"nodes":[{"id":"note-1","type":"note","label":"注释","x":0,"y":0,"config":{}},{"id":"delay-1","type":"delay","label":"延迟","x":180,"y":0,"config":{"time":1}}],"edges":[{"id":"edge-1","source":"note-1","target":"delay-1","label":"","condition":"","edgeType":"normal","pathStrategy":"bezier","description":""}],"variables":{},"settings":{}}`,
 	})
 	if err != nil {
 		t.Fatalf("save package: %v", err)

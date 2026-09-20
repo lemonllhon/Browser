@@ -261,7 +261,7 @@ func TestRpaDesignerPreflightRequiresConnectedTarget(t *testing.T) {
 }
 
 func TestRpaDesignerRiskUsesFrozenSnapshot(t *testing.T) {
-	definition, err := parseRpaDesignerWorkflowDefinition(`{"schemaVersion":1,"nodes":[{"id":"delay","type":"delay","config":{"time":1}}],"edges":[],"variables":{},"settings":{}}`)
+	definition, err := parseRpaDesignerWorkflowDefinition(`{"schemaVersion":1,"nodes":[{"id":"delay","type":"delay","label":"Delay","x":0,"y":0,"config":{"time":1}}],"edges":[],"variables":{},"settings":{}}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +278,7 @@ func TestRpaDesignerRiskUsesFrozenSnapshot(t *testing.T) {
 }
 
 func TestRpaDesignerPermitVerifyBindingsBeforeConsume(t *testing.T) {
-	definition := `{"schemaVersion":1,"nodes":[{"id":"click","type":"event-click","config":{"selector":"#buy","selectorBindings":{"/config/selector":{"schemaVersion":1}}}}],"edges":[],"variables":{},"settings":{}}`
+	definition := `{"schemaVersion":1,"nodes":[{"id":"click","type":"event-click","label":"Click","x":0,"y":0,"config":{"selector":"#buy","selectorBindings":{"/config/selector":{"schemaVersion":1}}}}],"edges":[],"variables":{},"settings":{}}`
 	app, _, workflowID := newRpaAuthorizationTestApp(t, definition)
 	_, err := app.RpaDesignerRunPreflight(context.Background(), RpaDesignerRunInput{
 		ProfileID: "profile", WorkflowID: workflowID, TargetURL: "https://example.com",
@@ -415,7 +415,7 @@ func (e *rpaAuthorizationEffects) assertNoSideEffects(t *testing.T, operation st
 func notificationWorkflowJSON() string {
 	definition := map[string]any{
 		"schemaVersion": 1,
-		"nodes":         []any{map[string]any{"id": "notify", "type": "notification", "label": "Notify", "config": map[string]any{"title": "Title", "message": "Message"}}},
+		"nodes":         []any{map[string]any{"id": "notify", "type": "notification", "label": "Notify", "x": 0, "y": 0, "config": map[string]any{"title": "Title", "message": "Message"}}},
 		"edges":         []any{}, "variables": map[string]string{}, "settings": map[string]string{},
 	}
 	data, _ := json.Marshal(definition)
@@ -454,7 +454,7 @@ func (g *appAuthorizationIDs) NewID(prefix string) (string, error) {
 func securityControlSelectorWorkflowJSON() string {
 	definition := map[string]any{
 		"schemaVersion": 1,
-		"nodes":         []any{map[string]any{"id": "captcha", "type": "event-click", "label": "Captcha", "config": map[string]any{"selector": "#captcha"}}},
+		"nodes":         []any{map[string]any{"id": "captcha", "type": "event-click", "label": "Captcha", "x": 0, "y": 0, "config": map[string]any{"selector": "#captcha"}}},
 		"edges":         []any{}, "variables": map[string]string{}, "settings": map[string]string{},
 	}
 	data, _ := json.Marshal(definition)

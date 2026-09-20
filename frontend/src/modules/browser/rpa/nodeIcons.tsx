@@ -1,7 +1,7 @@
 import {
   ArrowLeft, ArrowLeftRight, Bell, Blocks, Bot, Braces, Clipboard as ClipboardIcon,
   Code2, Cookie, Database, Download, Eraser, Eye, FileText, FileUp, GitBranch,
-  Globe2, History, Keyboard, Link2, Mail, MessageSquare, MousePointer2, Package,
+  Globe2, History, Keyboard, Link2, Mail, Smartphone, MessageSquare, MousePointer2, Package,
   Play, Power, Repeat2, RotateCw, ScrollText, SlidersHorizontal, Sparkles, Square,
   Table2, Timer, Trash2, UploadCloud, Variable, Workflow, X, Scissors, type LucideIcon,
 } from 'lucide-react'
@@ -11,7 +11,7 @@ const icons: Record<string, LucideIcon> = {
   'text-split': Scissors,
   trigger: Play, 'execute-workflow': Workflow, delay: Timer, 'export-data': Download,
   webhook: Link2, 'blocks-group': Blocks, 'block-package': Package, clipboard: ClipboardIcon,
-  email: Mail, 'random-generator': Sparkles, 'wait-connections': ArrowLeftRight,
+  email: Mail, 'sms-verification': Smartphone, 'random-generator': Sparkles, 'wait-connections': ArrowLeftRight,
   notification: Bell, note: MessageSquare, 'workflow-state': SlidersHorizontal,
   'parameter-prompt': Sparkles, 'active-tab': Square, 'new-tab': Globe2,
   'switch-tab': ArrowLeftRight, 'new-window': Square, 'go-back': ArrowLeft,

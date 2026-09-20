@@ -10,13 +10,16 @@ func (a *App) ensureRpaDAO() (*rpa.SQLiteDAO, error) {
 	if a == nil {
 		return nil, fmt.Errorf("应用尚未初始化")
 	}
-	if a.rpaDAO != nil {
-		return a.rpaDAO, nil
+	if a.rpaDAO == nil {
+		if a.db == nil {
+			return nil, fmt.Errorf("数据库尚未初始化")
+		}
+		a.rpaDAO = rpa.NewSQLiteDAO(a.db.GetConn())
 	}
-	if a.db == nil {
-		return nil, fmt.Errorf("数据库尚未初始化")
+	a.rpaAISanitizeOnce.Do(func() { a.rpaAISanitizeErr = a.rpaDAO.SanitizeStoredAIAuditData() })
+	if a.rpaAISanitizeErr != nil {
+		return nil, a.rpaAISanitizeErr
 	}
-	a.rpaDAO = rpa.NewSQLiteDAO(a.db.GetConn())
 	return a.rpaDAO, nil
 }
 
@@ -116,7 +119,14 @@ func (a *App) RpaTaskRunNow(taskID string) (*rpa.RunTaskResult, error) {
 }
 
 func (a *App) rpaTaskRunNowWithContext(ctx context.Context, taskID string) (*rpa.RunTaskResult, error) {
-	return a.rpaTaskRunWithTrigger(ctx, taskID, rpa.RunTriggerManual)
+	if a == nil {
+		return nil, fmt.Errorf("应用尚未初始化")
+	}
+	if a.rpaScheduler == nil {
+		a.rpaScheduler = newRpaScheduler(a)
+		a.rpaScheduler.Start()
+	}
+	return a.rpaScheduler.RunTaskNow(ctx, taskID)
 }
 
 func (a *App) rpaTaskRunWithTrigger(ctx context.Context, taskID string, triggerType string) (*rpa.RunTaskResult, error) {

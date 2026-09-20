@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -43,7 +45,6 @@ import {
   dataExportOptions,
 } from '../components/rpa-designer/model/options'
 import { downloadDesignerRunLog } from '../components/rpa-designer/logs/runExport'
-import { LogsPanel } from '../components/rpa-designer/logs/LogsPanel'
 import { ParameterPromptDialog } from '../components/rpa-designer/logs/ParameterPromptDialog'
 import { blockEditLayouts } from '../components/rpa-designer/editor/nodeLayouts'
 import { blockTemplateFor, blockTemplates, normalizeBlockType } from '../components/rpa-designer/model/nodeCatalog'
@@ -62,18 +63,6 @@ import { SearchableSelect } from '../components/rpa-designer/ui/SearchableSelect
 import {
   defaultRunProfileOptionValue,
 } from '../components/rpa-designer/settings/settingsModel'
-import { SettingsPanel } from '../components/rpa-designer/settings/SettingsPanel'
-import {
-  PackagesPanel,
-} from '../components/rpa-designer/packages/PackagesPanel'
-import {
-  PlansPanel,
-} from '../components/rpa-designer/plans/PlansPanel'
-import { StoragePanel } from '../components/rpa-designer/storage/StoragePanel'
-import { EcommerceCaptureWizardModal } from '../components/rpa-designer/workflow/EcommerceCaptureWizardModal'
-import { WorkflowsPanel } from '../components/rpa-designer/workflow/WorkflowsPanel'
-import { WorkflowTemplateLibraryModal } from '../components/rpa-designer/workflow/WorkflowTemplateLibraryModal'
-import { WorkflowCleanupModal, WorkflowCreateModal } from '../components/rpa-designer/workflow/WorkflowPageModals'
 import { createEcommerceWorkflowValidationReport } from '../components/rpa-designer/workflow/ecommerceValidation'
 import {
   createDefaultEcommerceCaptureWizardConfig,
@@ -92,7 +81,6 @@ import type {
   DesignerWorkflowTemplateItem,
 } from '../components/rpa-designer/workflow/types'
 import {
-  ElementSelectorPanel,
   appendSelectorHistory,
   createSelectorListCaptureDraft,
   selectorRepairCandidateFromStep,
@@ -100,8 +88,6 @@ import {
   type ElementSelectorState,
 } from '../components/rpa-designer/selector'
 import { applyResolvedSelectorAssignment, stripPickerSelectorProvenance } from '../rpa/selectorAssignments'
-import { RpaDesignerRiskApprovalModal } from '../rpa/RpaDesignerRiskApprovalModal'
-import { RpaAssistantDock } from '../rpa-assistant/RpaAssistantDock'
 import { generatedSegmentRunDefinition } from '../rpa-assistant/generatedSegment'
 import { useRpaAssistant } from '../rpa-assistant/useRpaAssistant'
 import { useRpaRepair } from '../rpa-assistant/useRpaRepair'
@@ -123,6 +109,25 @@ const designerTabs: DesignerTab[] = [
   { key: 'settings', label: '设置', description: '运行器和工作台配置', icon: Settings },
   { key: 'elementSelector', label: '元素选择器', description: '页面元素拾取和选择器', icon: MousePointer2 },
 ]
+
+const WorkflowsPanel = lazy(() => import('../components/rpa-designer/workflow/WorkflowsPanel').then(module => ({ default: module.WorkflowsPanel })))
+const PackagesPanel = lazy(() => import('../components/rpa-designer/packages/PackagesPanel').then(module => ({ default: module.PackagesPanel })))
+const PlansPanel = lazy(() => import('../components/rpa-designer/plans/PlansPanel').then(module => ({ default: module.PlansPanel })))
+const StoragePanel = lazy(() => import('../components/rpa-designer/storage/StoragePanel').then(module => ({ default: module.StoragePanel })))
+const LogsPanel = lazy(() => import('../components/rpa-designer/logs/LogsPanel').then(module => ({ default: module.LogsPanel })))
+const SettingsPanel = lazy(() => import('../components/rpa-designer/settings/SettingsPanel').then(module => ({ default: module.SettingsPanel })))
+const ElementSelectorPanel = lazy(() => import('../components/rpa-designer/selector/ElementSelectorPanel').then(module => ({ default: module.ElementSelectorPanel })))
+const RpaAssistantDock = lazy(() => import('../rpa-assistant/RpaAssistantDock').then(module => ({ default: module.RpaAssistantDock })))
+const WorkflowCreateModal = lazy(() => import('../components/rpa-designer/workflow/WorkflowPageModals').then(module => ({ default: module.WorkflowCreateModal })))
+const WorkflowCleanupModal = lazy(() => import('../components/rpa-designer/workflow/WorkflowPageModals').then(module => ({ default: module.WorkflowCleanupModal })))
+const WorkflowTemplateLibraryModal = lazy(() => import('../components/rpa-designer/workflow/WorkflowTemplateLibraryModal').then(module => ({ default: module.WorkflowTemplateLibraryModal })))
+const EcommerceCaptureWizardModal = lazy(() => import('../components/rpa-designer/workflow/EcommerceCaptureWizardModal').then(module => ({ default: module.EcommerceCaptureWizardModal })))
+const RpaDesignerRiskApprovalModal = lazy(() => import('../rpa/RpaDesignerRiskApprovalModal').then(module => ({ default: module.RpaDesignerRiskApprovalModal })))
+
+function DesignerPanelFallback() {
+  return <div className="min-h-[280px] animate-pulse rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)]" />
+}
+
 export function RpaDesignerPage() {
   const navigate = useNavigate()
   const { workflowId } = useParams()
@@ -726,6 +731,7 @@ export function RpaDesignerPage() {
             </div>
           </div>
 
+          <Suspense fallback={<DesignerPanelFallback />}>
           <div className="flex min-w-0 items-start p-4">
             <div className="min-w-0 flex-1">
             {activeTab === 'workflows' ? (
@@ -876,9 +882,11 @@ export function RpaDesignerPage() {
               />
             ) : null}
           </div>
+          </Suspense>
         </section>
       </div>
 
+      <Suspense fallback={null}>
       <WorkflowCreateModal
         open={workflowModalOpen}
         onClose={() => setWorkflowModalOpen(false)}
@@ -930,6 +938,7 @@ export function RpaDesignerPage() {
         onConfirm={() => void confirmDesignerTrial()}
         onClose={() => void cancelDesignerTrial()}
       />
+      </Suspense>
 
       <ParameterPromptDialog />
     </div>

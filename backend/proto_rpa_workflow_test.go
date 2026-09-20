@@ -22,7 +22,7 @@ func TestProtoRpaWorkflowRevisionSurvivesSaveAndReload(t *testing.T) {
 	}
 	app := &App{db: db}
 	ctx := context.Background()
-	input := protoipc.RpaWorkflowInput{Name: "revision", DefinitionJSON: "{}"}
+	input := protoipc.RpaWorkflowInput{Name: "revision", DefinitionJSON: `{"schemaVersion":1,"nodes":[],"edges":[],"variables":{},"settings":{}}`}
 	payload, rpcErr := app.handleProtoRpaWorkflowCreate(ctx, protoipc.Envelope{
 		Payload: protoipc.EncodeRpaWorkflowCreateRequest(protoipc.RpaWorkflowCreateRequest{Workflow: input}),
 	})

@@ -714,10 +714,10 @@ export async function listRpaDesignerAIAgentRuns(workflowId: string, limit = 50)
   return Array.isArray(parsed.runs) ? parsed.runs.map(normalizeDesignerAIAgentRun) : []
 }
 
-export async function getRpaDesignerAIAgentRunDetail(runId: string): Promise<{ run: ProtoRpaDesignerAIAgentRun; steps: ProtoRpaDesignerAIAgentStep[] }> {
+export async function getRpaDesignerAIAgentRunDetail(workflowId: string, runId: string): Promise<{ run: ProtoRpaDesignerAIAgentRun; steps: ProtoRpaDesignerAIAgentStep[] }> {
   const payload = await rpaDesignerProtoClient.request(
     METHOD_RPA_DESIGNER_AI_AGENT_RUN_DETAIL,
-    encodeRpaDesignerAIAgentRunDetailRequest({ runId }),
+	encodeRpaDesignerAIAgentRunDetailRequest({ runId, workflowId }),
   )
   const parsed = parseDesignerJsonResponse<{
     run?: Partial<ProtoRpaDesignerAIAgentRun>
@@ -761,11 +761,12 @@ export type ProtoRpaDesignerAIAgentSolidifyResult = {
   count: number
 }
 
-export async function solidifyRpaDesignerAIAgentTrace(input: { runId: string; afterNodeId?: string; x?: number; y?: number }): Promise<ProtoRpaDesignerAIAgentSolidifyResult> {
+export async function solidifyRpaDesignerAIAgentTrace(input: { runId: string; workflowId: string; afterNodeId?: string; x?: number; y?: number }): Promise<ProtoRpaDesignerAIAgentSolidifyResult> {
   const payload = await rpaDesignerProtoClient.request(
     METHOD_RPA_DESIGNER_AI_AGENT_SOLIDIFY_TRACE,
-    encodeRpaDesignerAIAgentSolidifyTraceRequest({
-      runId: input.runId,
+	  encodeRpaDesignerAIAgentSolidifyTraceRequest({
+	    runId: input.runId,
+	    workflowId: input.workflowId,
       afterNodeId: input.afterNodeId || '',
       x: input.x ?? 0,
       y: input.y ?? 0,
@@ -1171,8 +1172,8 @@ export function encodeRpaDesignerAIAgentRunsListRequest(message: { workflowId: s
   ])
 }
 
-export function encodeRpaDesignerAIAgentRunDetailRequest(message: { runId: string }): Uint8Array {
-  return encodeStringField(1, message.runId)
+export function encodeRpaDesignerAIAgentRunDetailRequest(message: { runId: string; workflowId: string }): Uint8Array {
+	return concatBytes([encodeStringField(1, message.runId), encodeStringField(2, message.workflowId)])
 }
 
 export type ProtoRpaDesignerAIFailureChain = {
@@ -1215,29 +1216,31 @@ export function encodeRpaDesignerAIFailureChainsListRequest(message: { workflowI
   ])
 }
 
-export async function controlRpaDesignerAIAgent(input: { runId: string; nodeId: string; action: 'pause' | 'resume' | 'cancel' }): Promise<{ ok: boolean; action: string }> {
+export async function controlRpaDesignerAIAgent(input: { runId: string; workflowId: string; nodeId: string; action: 'pause' | 'resume' | 'cancel' }): Promise<{ ok: boolean; action: string }> {
   const payload = await rpaDesignerProtoClient.request(
     METHOD_RPA_DESIGNER_AI_AGENT_CONTROL,
-    encodeRpaDesignerAIAgentControlRequest({ runId: input.runId, nodeId: input.nodeId, action: input.action }),
+	encodeRpaDesignerAIAgentControlRequest({ runId: input.runId, workflowId: input.workflowId, nodeId: input.nodeId, action: input.action }),
   )
   const parsed = parseDesignerJsonResponse<Partial<{ ok: boolean; action: string }>>(payload, {})
   return { ok: Boolean(parsed.ok), action: typeof parsed.action === 'string' ? parsed.action : input.action }
 }
 
-export function encodeRpaDesignerAIAgentControlRequest(message: { runId: string; nodeId: string; action: string }): Uint8Array {
+export function encodeRpaDesignerAIAgentControlRequest(message: { runId: string; workflowId: string; nodeId: string; action: string }): Uint8Array {
   return concatBytes([
     encodeStringField(1, message.runId),
     encodeStringField(2, message.nodeId),
-    encodeStringField(3, message.action),
+	  encodeStringField(3, message.action),
+	  encodeStringField(4, message.workflowId),
   ])
 }
 
-export function encodeRpaDesignerAIAgentSolidifyTraceRequest(message: { runId: string; afterNodeId: string; x: number; y: number }): Uint8Array {
+export function encodeRpaDesignerAIAgentSolidifyTraceRequest(message: { runId: string; workflowId: string; afterNodeId: string; x: number; y: number }): Uint8Array {
   return concatBytes([
     encodeStringField(1, message.runId),
     encodeStringField(2, message.afterNodeId),
     encodeStringField(3, String(message.x ?? 0)),
-    encodeStringField(4, String(message.y ?? 0)),
+	  encodeStringField(4, String(message.y ?? 0)),
+	  encodeStringField(5, message.workflowId),
   ])
 }
 

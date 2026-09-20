@@ -35,6 +35,9 @@ func registerRpaDesignerGeneralHandlers(registry *rpaDesignerRunnerRegistry) {
 		rpaDesignerRunnerRegistration{NodeType: "email", HandlerID: "email", Handler: func(app *App, ctx context.Context, _ *rpaDesignerTargetSession, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
 			return app.rpaDesignerRunEmailNode(ctx, node, runCtx)
 		}},
+		rpaDesignerRunnerRegistration{NodeType: "sms-verification", HandlerID: "smsVerification", Handler: func(app *App, ctx context.Context, _ *rpaDesignerTargetSession, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
+			return app.rpaDesignerRunSMSVerification(ctx, node, runCtx)
+		}},
 		rpaDesignerRunnerRegistration{NodeType: "random-generator", HandlerID: "randomGenerator", Handler: func(app *App, ctx context.Context, _ *rpaDesignerTargetSession, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
 			return app.rpaDesignerRunRandomGenerator(ctx, node.Config, runCtx)
 		}},

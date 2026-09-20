@@ -70,6 +70,8 @@ type rpaDesignerTakeoverOutcome struct {
 func rpaDesignerClassifyFailure(nodeType, message string) string {
 	text := strings.ToLower(message)
 	switch {
+	case nodeType == "sms-verification":
+		return "sms"
 	case strings.Contains(nodeType, "email"):
 		return "email"
 	case containsAny(text, "找不到元素", "元素未找到", "元素", "element not found", "no element", "selector", "选择器", "定位"):
@@ -96,7 +98,7 @@ func containsAny(text string, needles ...string) bool {
 
 // rpaDesignerHighRiskTakeoverTypes 高风险节点失败时只做分析，不自动执行页面动作。
 var rpaDesignerHighRiskTakeoverTypes = map[string]bool{
-	"email": true, "cookie": true, "reset-browser-data": true,
+	"sms-verification": true, "email": true, "cookie": true, "reset-browser-data": true,
 	"javascript-code": true, "create-element": true,
 	"blocks-group": true, "block-package": true, "ai-agent": true,
 }
@@ -224,10 +226,22 @@ func (a *App) rpaDesignerBuildFailureBundle(ctx context.Context, session *rpaDes
 		bundle.RunVariables = rpaDesignerVariableLogSummary(runCtx.Variables)
 	}
 	if session != nil {
-		observer := &aiAgentPageObserver{app: a, session: session, contextMode: "dom"}
+		observer := &aiAgentPageObserver{app: a, session: session, contextMode: "dom", grounding: newAIAgentGroundingState()}
 		if observation, err := observer.Observe(ctx); err == nil && observation != nil {
 			bundle.Page = observation
 		}
+	}
+	if runCtx != nil {
+		secrets := rpaDesignerSMSLogSecrets(runCtx.Variables)
+		bundle.Error = stringFromAny(rpaDesignerSMSRedactValue(bundle.Error, secrets))
+		bundle.FailedNode.Config = anyMapFromAny(rpaDesignerSMSRedactValue(bundle.FailedNode.Config, secrets))
+		for i := range bundle.Upstream {
+			bundle.Upstream[i].Config = anyMapFromAny(rpaDesignerSMSRedactValue(bundle.Upstream[i].Config, secrets))
+		}
+		for i := range bundle.Downstream {
+			bundle.Downstream[i].Config = anyMapFromAny(rpaDesignerSMSRedactValue(bundle.Downstream[i].Config, secrets))
+		}
+		bundle.Page = anyMapFromAny(rpaDesignerSMSRedactValue(bundle.Page, secrets))
 	}
 	return bundle
 }
@@ -244,7 +258,8 @@ func rpaDesignerTakeoverAnalysisPrompt(bundle *rpaDesignerFailureBundle) string 
 		"2. 根据上游节点的意图与下游节点的期望，推断该失败节点原本要完成什么；\n" +
 		"3. rootCauseHypothesis 说明最可能的失败原因；suggestedFix 给出针对失败节点的具体修复建议（选择器、等待、超时、配置字段等）；\n" +
 		"4. canAutoRecover 表示该失败是否可以通过重试/等待/重新定位在页面上自动恢复；\n" +
-		"5. 不得建议访问凭据、Cookie 值、绕过验证码或安全控件。\n" +
+		"5. 不得建议访问凭据、手机号、短信正文、验证码或 Cookie 值，也不得建议绕过 CAPTCHA 或安全控件。\n" +
+		"6. 短信节点失败时仅分析，禁止自动重新购买号码或修改服务商、国家、服务、运营商和价格后重试。\n" +
 		"失败上下文 JSON：\n" + string(payload)
 }
 
@@ -329,13 +344,17 @@ func confidenceText(value string) string {
 // rpaDesignerTakeoverAct 低/中风险节点：用受限工具在页面上尝试完成失败节点的意图。
 func (a *App) rpaDesignerTakeoverAct(ctx context.Context, session *rpaDesignerTargetSession, bundle *rpaDesignerFailureBundle, runCtx *rpaDesignerRunContext, tools []string, config rpaDesignerTakeoverSettings) rpaDesignerTakeoverOutcome {
 	inference := rpaAssistantRuntimeInference{runtime: a.rpaAssistant}
-	runner := &aiAgentToolRunner{app: a, session: session, runCtx: runCtx, allowedTools: toolSet(tools)}
-	observer := &aiAgentPageObserver{app: a, session: session, contextMode: "dom"}
+	groundingState := newAIAgentGroundingState()
+	runner := &aiAgentToolRunner{app: a, session: session, runCtx: runCtx, allowedTools: toolSet(tools), grounding: groundingState}
+	observer := &aiAgentPageObserver{app: a, session: session, contextMode: "dom", grounding: groundingState}
 	objective := rpaDesignerTakeoverObjective(bundle)
 
 	// 子级控制：cancel/pause/resume 只作用于接管自身，不影响整个工作流运行。
 	agentCtx, agentCancel := context.WithCancel(ctx)
-	control := &rpaDesignerAgentControl{cancel: agentCancel}
+	control := &rpaDesignerAgentControl{
+		cancel: agentCancel, workflowID: bundle.WorkflowID,
+		profileID: session.ProfileID, targetID: session.Target.Id,
+	}
 	rpaDesignerRegisterAgentControl(bundle.RunID, bundle.FailedNode.ID, control)
 	defer func() {
 		rpaDesignerUnregisterAgentControl(bundle.RunID, bundle.FailedNode.ID)

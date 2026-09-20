@@ -263,6 +263,7 @@ function formFieldListFromNode(node: WorkflowNode): WorkflowNodeConfig[] {
       value: stringFromUnknown(node.config.value),
       valueVariableName: stringFromUnknown(node.config.valueVariableName),
       emailSessionKey: stringFromUnknown(node.config.emailSessionKey),
+      smsSessionKey: stringFromUnknown(node.config.smsSessionKey),
       groupName: stringFromUnknown(node.config.groupName),
       selected: node.config.selected === undefined ? true : configToBool(node.config.selected),
       clearValue: node.config.clearValue === undefined ? true : configToBool(node.config.clearValue),

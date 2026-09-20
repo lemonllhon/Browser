@@ -7,7 +7,10 @@ import (
 	"time"
 
 	"trace-browser/backend/internal/rpa"
+	"trace-browser/backend/internal/rpa/authorization"
 	"trace-browser/backend/internal/rpaassistant/agent"
+	"trace-browser/backend/internal/rpaassistant/grounding"
+	sharedrpa "trace-browser/shared/rpa"
 )
 
 // aiAgentToolRunner 把模型决策映射到现有 RPA Runner Handler。
@@ -20,15 +23,16 @@ type aiAgentToolRunner struct {
 	session      *rpaDesignerTargetSession
 	runCtx       *rpaDesignerRunContext
 	allowedTools map[string]bool
+	grounding    *aiAgentGroundingState
 }
 
 var aiAgentToolRegistry = map[string]agent.ToolDescriptor{
 	"navigate": {Name: "navigate", Description: "在当前标签页打开指定 URL。参数：url（必填）", Risk: "medium"},
-	"click":    {Name: "click", Description: "按 CSS selector 点击页面元素。参数：selector（必填）、waitForSelector（可选，默认 true）", Risk: "medium"},
-	"forms":    {Name: "forms", Description: "填写表单。参数：formFields 数组，每项 {selector, value}；或单字段 {selector, value}", Risk: "medium"},
+	"click":    {Name: "click", Description: "点击页面元素。参数：elementRef（来自当前页面观察，必填）", Risk: "medium"},
+	"forms":    {Name: "forms", Description: "填写表单。参数：formFields 数组，每项 {elementRef, value}", Risk: "medium"},
 	"wait":     {Name: "wait", Description: "等待指定毫秒。参数：ms（数值）", Risk: "low"},
-	"get-text": {Name: "get-text", Description: "按 CSS selector 读取元素文本。参数：selector（必填）", Risk: "low"},
-	"scroll":   {Name: "scroll", Description: "滚动页面或元素。参数：direction（up/down，可选）、selector（可选，滚动到该元素）", Risk: "low"},
+	"get-text": {Name: "get-text", Description: "读取页面元素文本。参数：elementRef（来自当前页面观察，必填）", Risk: "low"},
+	"scroll":   {Name: "scroll", Description: "滚动页面或元素。参数：direction（up/down，可选）、elementRef（可选）", Risk: "low"},
 }
 
 // rpaDesignerAgentToolNodeType 把模型工具名与参数适配为真实 Runner 节点类型和配置。
@@ -161,15 +165,28 @@ func (r *aiAgentToolRunner) Execute(ctx context.Context, call agent.ToolCall, st
 	if _, known := aiAgentToolRegistry[tool]; !known {
 		return agent.ToolResultTurn{Tool: tool}, fmt.Errorf("未知工具 %q", tool)
 	}
+	if r.grounding == nil {
+		return agent.ToolResultTurn{Tool: tool}, fmt.Errorf("grounding is unavailable for AI tool execution")
+	}
+	params, err := r.grounding.groundedToolParams(tool, call.Params)
+	if err != nil {
+		return agent.ToolResultTurn{Tool: tool, Error: rpa.RedactAIAuditText(err.Error())}, err
+	}
+	if tool == "navigate" && !r.grounding.admitsNavigation(stringFromAny(params["url"])) {
+		return agent.ToolResultTurn{Tool: tool}, fmt.Errorf("navigate target must remain on the grounded page origin")
+	}
 
-	node := r.buildToolNode(tool, call.Params, step)
+	node := r.buildToolNode(tool, params, step)
+	if err := r.authorizeToolNode(ctx, node); err != nil {
+		r.auditToolCall(tool, node, params, err)
+		return agent.ToolResultTurn{Tool: tool, Error: rpa.RedactAIAuditText(err.Error()), Params: rpa.RedactAIAuditMap(params)}, err
+	}
 	start := time.Now()
-	output, err := r.executeToolNode(ctx, tool, node)
+	output, err := r.executeToolNode(ctx, node)
 	duration := int(time.Since(start).Milliseconds())
-	// 审计留痕（运行畅通原则：不拦截、只记录），失败静默不影响工具执行。
-	r.auditToolCall(tool, node, call.Params, err)
+	r.auditToolCall(tool, node, params, err)
 
-	summary := toolResultSummary(tool, output, err)
+	summary := rpa.RedactAIAuditText(toolResultSummary(tool, output, err))
 	data := map[string]any{}
 	for key, value := range output {
 		if key == "ok" || key == "message" {
@@ -177,22 +194,57 @@ func (r *aiAgentToolRunner) Execute(ctx context.Context, call agent.ToolCall, st
 		}
 		data[key] = value
 	}
+	data = rpa.RedactAIAuditMap(data)
 	result := agent.ToolResultTurn{
 		Step: step, Tool: tool, OK: err == nil, Summary: summary,
-		Data: data, Duration: duration,
+		Data: data, Duration: duration, Params: rpa.RedactAIAuditMap(params),
 	}
 	if err != nil {
-		result.Error = err.Error()
+		result.Error = rpa.RedactAIAuditText(err.Error())
 	}
 	return result, err
 }
 
-func (r *aiAgentToolRunner) executeToolNode(ctx context.Context, tool string, node rpaDesignerWorkflowNode) (map[string]interface{}, error) {
-	registration, found := defaultRpaDesignerRunnerRegistry().lookup(tool)
+func (r *aiAgentToolRunner) executeToolNode(ctx context.Context, node rpaDesignerWorkflowNode) (map[string]interface{}, error) {
+	registration, found := defaultRpaDesignerRunnerRegistry().lookup(node.Type)
 	if !found {
-		return nil, fmt.Errorf("工具 %q 没有注册的 Runner", tool)
+		return nil, fmt.Errorf("节点类型 %q 没有注册的 Runner", node.Type)
 	}
 	return registration.Handler(r.app, ctx, r.session, node, r.runCtx)
+}
+
+func (r *aiAgentToolRunner) authorizeToolNode(ctx context.Context, node rpaDesignerWorkflowNode) error {
+	policy, err := authorization.DefaultRiskPolicy()
+	if err != nil {
+		return fmt.Errorf("load AI tool risk policy: %w", err)
+	}
+	definition := sharedrpa.WorkflowDefinition{
+		SchemaVersion: sharedrpa.SchemaVersion,
+		Nodes: []sharedrpa.WorkflowNode{{
+			ID: node.ID, Type: node.Type, Label: node.Label, X: node.X, Y: node.Y, Config: cloneAnyMap(node.Config),
+		}},
+		Edges: []sharedrpa.WorkflowEdge{}, Variables: map[string]string{}, Settings: map[string]string{},
+	}
+	assessment, err := policy.Assess(ctx, authorization.RiskInput{
+		Definition: definition, CatalogHash: sharedrpa.CatalogHash(),
+		RootReachable: authorization.ReachableRiskProjection{
+			OwnerID: r.runCtx.WorkflowID, CallPath: "ai-agent", StartNodeID: node.ID,
+			NodeIDs: []string{node.ID}, ExecutionMode: "single-node",
+		},
+		BindingVerification: grounding.BindingVerification{Fresh: true},
+		TargetOrigin:        r.grounding.targetOrigin(), InitialValues: r.runCtx.Variables, Settings: r.runCtx.Settings,
+	})
+	if err != nil {
+		return fmt.Errorf("assess AI tool risk: %w", err)
+	}
+	switch assessment.Level {
+	case authorization.RiskLow, authorization.RiskMedium:
+		return nil
+	case authorization.RiskHigh:
+		return fmt.Errorf("high-risk AI tool action requires an explicit static workflow node and authorization")
+	default:
+		return fmt.Errorf("AI tool action is prohibited by risk policy")
+	}
 }
 
 // auditToolCall 把一次工具调用写入审计表（auto_granted），运行畅通原则下仅留痕不拦截。
@@ -213,7 +265,7 @@ func (r *aiAgentToolRunner) auditToolCall(tool string, node rpaDesignerWorkflowN
 		RunID:      r.runCtx.RunID,
 		NodeID:     node.ID,
 		Tool:       tool,
-		Params:     params,
+		Params:     rpa.RedactAIAuditMap(params),
 		State:      state,
 	})
 }

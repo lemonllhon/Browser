@@ -52,12 +52,8 @@ func TestRecordAndListAIAgentRuns(t *testing.T) {
 	if len(runs) != 1 || runs[0].Summary != "更新后的摘要" || runs[0].Kind != "node" {
 		t.Fatalf("unexpected runs: %+v", runs)
 	}
-	all, err := dao.ListAIAgentRuns("", 10)
-	if err != nil {
-		t.Fatalf("list all runs: %v", err)
-	}
-	if len(all) != 2 {
-		t.Fatalf("expected 2 runs across workflows, got %d", len(all))
+	if _, err := dao.ListAIAgentRuns("", 10); err == nil {
+		t.Fatal("cross-workflow AI run listing must require workflowId")
 	}
 }
 
@@ -122,7 +118,7 @@ func TestRecordAndListAIFailureChains(t *testing.T) {
 
 func TestUpdateWorkflowCASConflictDetection(t *testing.T) {
 	dao := newAIDAOForTest(t)
-	workflow, err := dao.CreateWorkflow(WorkflowInput{Name: "wf", DefinitionJSON: "{}"})
+	workflow, err := dao.CreateWorkflow(WorkflowInput{Name: "wf", DefinitionJSON: testWorkflowDefinitionJSON()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +128,7 @@ func TestUpdateWorkflowCASConflictDetection(t *testing.T) {
 
 	// 会话 A 基于版本 0 保存 → 成功，版本递增。
 	expected := workflow.Revision
-	updated, err := dao.UpdateWorkflowCAS(workflow.WorkflowID, WorkflowInput{Name: "a", DefinitionJSON: "{}"}, &expected)
+	updated, err := dao.UpdateWorkflowCAS(workflow.WorkflowID, WorkflowInput{Name: "a", DefinitionJSON: testWorkflowDefinitionJSON()}, &expected)
 	if err != nil {
 		t.Fatalf("CAS save from session A failed: %v", err)
 	}
@@ -142,14 +138,14 @@ func TestUpdateWorkflowCASConflictDetection(t *testing.T) {
 
 	// 会话 B 仍持有旧版本 0 → 冲突。
 	stale := workflow.Revision
-	if _, err := dao.UpdateWorkflowCAS(workflow.WorkflowID, WorkflowInput{Name: "b", DefinitionJSON: "{}"}, &stale); err == nil {
+	if _, err := dao.UpdateWorkflowCAS(workflow.WorkflowID, WorkflowInput{Name: "b", DefinitionJSON: testWorkflowDefinitionJSON()}, &stale); err == nil {
 		t.Fatal("stale revision save must be rejected")
 	} else if !strings.Contains(err.Error(), "保存冲突") {
 		t.Fatalf("conflict error = %v; want 保存冲突", err)
 	}
 
 	// 不带版本 → 后写覆盖仍可用。
-	if _, err := dao.UpdateWorkflow(workflow.WorkflowID, WorkflowInput{Name: "c", DefinitionJSON: "{}"}); err != nil {
+	if _, err := dao.UpdateWorkflow(workflow.WorkflowID, WorkflowInput{Name: "c", DefinitionJSON: testWorkflowDefinitionJSON()}); err != nil {
 		t.Fatalf("last-write-wins save failed: %v", err)
 	}
 	final, err := dao.GetWorkflow(workflow.WorkflowID)

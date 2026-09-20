@@ -753,7 +753,7 @@ func (a *App) handleProtoRpaDesignerAIAgentRunDetail(ctx context.Context, reques
 	if err != nil {
 		return nil, protoRpaDesignerInvalidPayload("RpaDesignerAIAgentRunDetailRequest 解码失败", err)
 	}
-	detail, err := a.RpaDesignerAIAgentRunDetail(RpaDesignerAIAgentRunDetailInput{RunID: input.RunID})
+	detail, err := a.RpaDesignerAIAgentRunDetail(RpaDesignerAIAgentRunDetailInput{RunID: input.RunID, WorkflowID: input.WorkflowID})
 	if err != nil {
 		return nil, protoRpaDesignerOperationError("查询 AI Agent 运行明细失败", err)
 	}
@@ -766,9 +766,10 @@ func (a *App) handleProtoRpaDesignerAIAgentControl(ctx context.Context, request 
 		return nil, protoRpaDesignerInvalidPayload("RpaDesignerAIAgentControlRequest 解码失败", err)
 	}
 	result, err := a.RpaDesignerAIAgentControl(RpaDesignerAIAgentControlInput{
-		RunID:  input.RunID,
-		NodeID: input.NodeID,
-		Action: input.Action,
+		RunID:      input.RunID,
+		WorkflowID: input.WorkflowID,
+		NodeID:     input.NodeID,
+		Action:     input.Action,
 	})
 	if err != nil {
 		return nil, protoRpaDesignerOperationError("AI 接管控制失败", err)
@@ -798,6 +799,7 @@ func (a *App) handleProtoRpaDesignerAIAgentSolidifyTrace(ctx context.Context, re
 	}
 	result, err := a.RpaDesignerAIAgentSolidifyTrace(RpaDesignerAIAgentSolidifyInput{
 		RunID:       input.RunID,
+		WorkflowID:  input.WorkflowID,
 		AfterNodeID: input.AfterNodeID,
 		X:           input.X,
 		Y:           input.Y,

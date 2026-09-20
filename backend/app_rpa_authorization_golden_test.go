@@ -315,5 +315,5 @@ func normalizedTaskInstanceErrorCode(instance rpa.RunInstance) string {
 }
 
 func goldenWorkflowJSON() string {
-	return `{"schemaVersion":1,"nodes":[{"id":"node","type":"note","config":{}}],"edges":[],"variables":{},"settings":{"targetUrl":"https://example.com/page"}}`
+	return `{"schemaVersion":1,"nodes":[{"id":"node","type":"note","label":"Note","x":0,"y":0,"config":{}}],"edges":[],"variables":{},"settings":{"targetUrl":"https://example.com/page"}}`
 }

@@ -67,6 +67,8 @@ export const formValueSourceOptions = [
   { value: 'text', label: '手动输入文本' },
   { value: 'email-address', label: '邮箱节点生成的邮箱' },
   { value: 'email-code', label: '邮箱节点接收的验证码' },
+  { value: 'sms-number', label: '手机验证码节点获取的手机号' },
+  { value: 'sms-code', label: '手机验证码节点接收的验证码' },
   { value: 'variable', label: '指定变量' },
 ]
 
@@ -87,6 +89,7 @@ export const defaultFormField: WorkflowNodeConfig = {
   value: '',
   valueVariableName: '',
   emailSessionKey: '',
+  smsSessionKey: '',
   selected: true,
   groupName: '',
   clearValue: true,

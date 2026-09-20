@@ -18,6 +18,18 @@ function definition(nodes: WorkflowNode[], edges: WorkflowDefinition['edges'] = 
 }
 
 describe('config fields model', () => {
+  it('preserves SMS form sessions and suggests custom output tokens', () => {
+    const form = node('forms', { valueSource: 'sms-code', smsSessionKey: 'chosen' })
+    const sms = node('sms-verification', { phoneVariableName: 'signupPhone', codeVariableName: 'signupCode', activationIdVariableName: 'signupActivation' })
+    const workflow = definition([sms, form])
+    const config = editorConfigForNode(form, workflow, {})
+    expect(config.formFields).toEqual([expect.objectContaining({ valueSource: 'sms-code', smsSessionKey: 'chosen' })])
+    expect(config).not.toHaveProperty('smsSessionKey')
+    const context = createConfigEditorContext(workflow, form, undefined, undefined, type => ({ label: type }))
+    expect(context.variableNames).toEqual(expect.arrayContaining(['phoneNumber', 'smsCode', 'activationId', 'signupPhone', 'signupCode', 'signupActivation']))
+    expect(runtimeTemplateTokenOptions(context.variableNames).map(token => token.value)).toEqual(expect.arrayContaining(['{{variables.signupPhone}}', '{{variables.signupCode}}', '{{variables.signupActivation}}', '{{variables.__lastSmsSession.code}}']))
+  })
+
   it('suggests split arrays, indexes and length in downstream runtime templates', () => {
     const active = node('forms')
     const workflow = definition([node('text-split', { variableName: 'codeDigits' }), active])

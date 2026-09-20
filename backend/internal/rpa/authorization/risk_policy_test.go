@@ -25,7 +25,7 @@ func TestRiskPolicyAllCatalogNodes(t *testing.T) {
 			t.Fatalf("catalog node %s: %v", catalogNode.Type, err)
 		}
 	}
-	if len(catalog.Nodes) != 61 {
+	if len(catalog.Nodes) != 62 {
 		t.Fatalf("catalog node count = %d", len(catalog.Nodes))
 	}
 }
@@ -172,4 +172,19 @@ func assessRiskTestWithValues(t *testing.T, policy RiskPolicy, node sharedrpa.Wo
 
 func riskTestDefinition(node sharedrpa.WorkflowNode) sharedrpa.WorkflowDefinition {
 	return sharedrpa.WorkflowDefinition{SchemaVersion: 1, Nodes: []sharedrpa.WorkflowNode{node}, Edges: []sharedrpa.WorkflowEdge{}, Variables: map[string]string{}, Settings: map[string]string{}}
+}
+
+func TestRiskPolicySMSMutationsAreHigh(t *testing.T) {
+	policy, err := DefaultRiskPolicy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"acquire-number", "resend-code", "finish", "cancel"} {
+		t.Run(mode, func(t *testing.T) {
+			assessment := assessRiskTest(t, policy, sharedrpa.WorkflowNode{ID: "sms", Type: "sms-verification", Config: map[string]any{"mode": mode}}, nil)
+			if assessment.Level != RiskHigh {
+				t.Fatalf("SMS mutation risk = %s", assessment.Level)
+			}
+		})
+	}
 }

@@ -50,6 +50,9 @@ func (app *App) rpaDesignerRunAIAgent(ctx context.Context, session *rpaDesignerT
 	if fallbackMode == "" {
 		fallbackMode = "fail"
 	}
+	if fallbackMode != "fail" && fallbackMode != "pause" {
+		return nil, fmt.Errorf("AI 接管 fallbackMode 无效: %s", fallbackMode)
+	}
 	outputVariable := strings.TrimSpace(stringFromAny(config["outputVariableName"]))
 	if outputVariable == "" {
 		outputVariable = "aiAgentResult"
@@ -59,12 +62,16 @@ func (app *App) rpaDesignerRunAIAgent(ctx context.Context, session *rpaDesignerT
 		return nil, fmt.Errorf("AI 接管需要先配置 AI 服务")
 	}
 	inference := rpaAssistantRuntimeInference{runtime: app.rpaAssistant}
-	runner := &aiAgentToolRunner{app: app, session: session, runCtx: runCtx, allowedTools: toolSet(allowedTools)}
-	pageObserver := &aiAgentPageObserver{app: app, session: session, contextMode: contextMode}
+	groundingState := newAIAgentGroundingState()
+	runner := &aiAgentToolRunner{app: app, session: session, runCtx: runCtx, allowedTools: toolSet(allowedTools), grounding: groundingState}
+	pageObserver := &aiAgentPageObserver{app: app, session: session, contextMode: contextMode, grounding: groundingState}
 
 	// 子级控制：cancel/pause/resume 只作用于 Agent 自身，不影响整个工作流运行。
 	agentCtx, agentCancel := context.WithCancel(ctx)
-	control := &rpaDesignerAgentControl{cancel: agentCancel}
+	control := &rpaDesignerAgentControl{
+		cancel: agentCancel, workflowID: runCtx.WorkflowID,
+		profileID: session.ProfileID, targetID: session.Target.Id,
+	}
 	rpaDesignerRegisterAgentControl(runCtx.RunID, node.ID, control)
 	defer func() {
 		rpaDesignerUnregisterAgentControl(runCtx.RunID, node.ID)
@@ -107,10 +114,24 @@ func (app *App) rpaDesignerRunAIAgent(ctx context.Context, session *rpaDesignerT
 		output["agentResult"] = result.Data
 	}
 	runCtx.Variables[outputVariable] = output
-	if result.Status != agent.StatusSuccess && fallbackMode == "fail" {
+	switch result.Status {
+	case agent.StatusSuccess:
+		return output, nil
+	case agent.StatusNeedsUser, agent.StatusPaused:
+		if fallbackMode == "pause" {
+			output["agentRoute"] = "needs-user"
+			output["agentPauseRequested"] = true
+			return output, fmt.Errorf("AI 接管需要人工处理：%s", result.StopReason)
+		}
+		output["agentRoute"] = "failure"
 		return output, fmt.Errorf("AI 接管未完成目标：%s", result.StopReason)
+	case agent.StatusFailed, agent.StatusCancelled, agent.StatusBudgetExceeded:
+		output["agentRoute"] = "failure"
+		return output, fmt.Errorf("AI 接管未完成目标：%s", result.StopReason)
+	default:
+		output["agentRoute"] = "failure"
+		return output, fmt.Errorf("AI 接管返回未知终止状态 %q", result.Status)
 	}
-	return output, nil
 }
 
 const timeoutMSLimit = agent.TimeoutMSLimit

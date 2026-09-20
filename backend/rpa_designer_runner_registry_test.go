@@ -29,10 +29,10 @@ func TestRpaDesignerRunnerRegistry(t *testing.T) {
 	}
 }
 
-func TestRunnerRegistryGeneral15(t *testing.T) {
+func TestRunnerRegistryGeneral16(t *testing.T) {
 	registry := newRpaDesignerRunnerRegistry()
 	registerRpaDesignerGeneralHandlers(registry)
-	assertRegistryMatchesCatalogGroup(t, registry, "通用", 15)
+	assertRegistryMatchesCatalogGroup(t, registry, "通用", 16)
 }
 
 func TestRunnerRegistryAI1(t *testing.T) {
@@ -119,7 +119,7 @@ func TestRpaDesignerRunnerCatalogConformance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(defaultRpaDesignerRunnerRegistry().entries) != 61 || len(catalog.Nodes) != 61 {
+	if len(defaultRpaDesignerRunnerRegistry().entries) != 62 || len(catalog.Nodes) != 62 {
 		t.Fatalf("registry/catalog size mismatch: %d/%d", len(defaultRpaDesignerRunnerRegistry().entries), len(catalog.Nodes))
 	}
 	for _, node := range catalog.Nodes {

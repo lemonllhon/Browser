@@ -60,6 +60,10 @@ const disableHmr = resolveBoolean(process.env.FRONTEND_DISABLE_HMR, false)
 const buildVersion = resolveBuildVersion()
 
 function resolveManualChunk(id: string) {
+  if (/[\\/]shared[\\/]rpa[\\/](node-catalog\.v1\.json|workflow-templates\.v1\.json)$/.test(id)) {
+    return 'rpa-contracts'
+  }
+
   if (!id.includes('node_modules')) {
     return undefined
   }

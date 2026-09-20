@@ -65,6 +65,7 @@ function SelectorFormsPanel({
   const [valueSource, setValueSource] = useState(stringFromUnknown(selectedNode.config.valueSource) || 'text')
   const [value, setValue] = useState(stringFromUnknown(selectedNode.config.value))
   const [valueVariableName, setValueVariableName] = useState(stringFromUnknown(selectedNode.config.valueVariableName))
+  const [smsSessionKey, setSmsSessionKey] = useState(stringFromUnknown(selectedNode.config.smsSessionKey))
   const [emailSessionKey, setEmailSessionKey] = useState(stringFromUnknown(selectedNode.config.emailSessionKey))
   const [selected, setSelected] = useState(configToBool(selectedNode.config.selected))
   const [clearValue, setClearValue] = useState(selectedNode.config.clearValue === undefined ? true : configToBool(selectedNode.config.clearValue))
@@ -101,6 +102,7 @@ function SelectorFormsPanel({
     setValueSource(stringFromUnknown(selectedNode.config.valueSource) || 'text')
     setValue(stringFromUnknown(selectedNode.config.value) || selectorFormSuggestedValue(formMeta))
     setValueVariableName(stringFromUnknown(selectedNode.config.valueVariableName))
+    setSmsSessionKey(stringFromUnknown(selectedNode.config.smsSessionKey))
     setEmailSessionKey(stringFromUnknown(selectedNode.config.emailSessionKey))
     setSelected(selectedNode.config.selected === undefined ? selectorFormChecked(formMeta) : configToBool(selectedNode.config.selected))
     setClearValue(selectedNode.config.clearValue === undefined ? true : configToBool(selectedNode.config.clearValue))
@@ -116,6 +118,7 @@ function SelectorFormsPanel({
     value,
     valueVariableName,
     emailSessionKey,
+    smsSessionKey,
     selected,
     clearValue,
     splitValueAcrossElements,
@@ -304,6 +307,10 @@ function SelectorFormsPanel({
                 <FormItem label="来源变量名">
                   <Input value={valueVariableName} onChange={event => setValueVariableName(event.target.value)} placeholder="变量名" />
                 </FormItem>
+              ) : valueSource === 'sms-number' || valueSource === 'sms-code' ? (
+                <FormItem label="手机验证码会话 Key">
+                  <Input value={smsSessionKey} onChange={event => setSmsSessionKey(event.target.value)} placeholder="留空继承最近上游手机验证码会话" />
+                </FormItem>
               ) : valueSource === 'email-address' || valueSource === 'email-code' ? (
                 <FormItem label="邮箱会话 Key">
                   <Input value={emailSessionKey} onChange={event => setEmailSessionKey(event.target.value)} placeholder="默认留空使用最近邮箱节点" />
@@ -333,6 +340,10 @@ function SelectorFormsPanel({
               {valueSource === 'variable' ? (
                 <FormItem label="来源变量名">
                   <Input value={valueVariableName} onChange={event => setValueVariableName(event.target.value)} placeholder="变量名" />
+                </FormItem>
+              ) : valueSource === 'sms-number' || valueSource === 'sms-code' ? (
+                <FormItem label="手机验证码会话 Key">
+                  <Input value={smsSessionKey} onChange={event => setSmsSessionKey(event.target.value)} placeholder="留空继承最近上游手机验证码会话" />
                 </FormItem>
               ) : valueSource === 'email-address' || valueSource === 'email-code' ? (
                 <FormItem label="邮箱会话 Key">

@@ -236,6 +236,7 @@ func (a *App) rpaDesignerRun(ctx context.Context, input RpaDesignerRunInput, ori
 		RunID: runID, WorkflowID: workflowID, Settings: settings, CallStack: rpaDesignerInitialCallStack(workflowID),
 		FrozenDependencies:      rpaDesignerRunDependencies(origin, snapshot.Dependencies),
 		EmailWorkflowDefinition: &definition,
+		SMSWorkflowDefinition:   &definition,
 		PreflightResetNodeID:    preflightResetNodeID, PreflightResetNodeOutput: preflightResetOutput,
 	}
 	if resumeContext != nil {
@@ -364,11 +365,19 @@ func (a *App) rpaDesignerRun(ctx context.Context, input RpaDesignerRunInput, ori
 		}
 		if rawStep.Status == "failed" {
 			if snapshot.Mode != authorization.InteractiveRunSingleNode {
-				if fallback, ok := rpaDesignerFallbackEdge(outgoing[current.ID]); ok {
+				if fallback, ok := rpaDesignerFailureRouteEdge(outgoing[current.ID], rawStep.Output); ok {
 					a.revokeRpaDesignerRepairCheckpoint(checkpointID)
 					current = nodesByID[fallback.Target]
 					continue
 				}
+			}
+			if boolFromAny(rawStep.Output["agentPauseRequested"]) {
+				a.revokeRpaDesignerRepairCheckpoint(checkpointID)
+				pauseReason := firstNonEmptyString(rawStep.Error, "AI 接管需要人工处理")
+				result.PauseContext = rpaDesignerBuildResumeContext(current, runCtx, stepIndex, pauseReason)
+				status = "paused"
+				runError = pauseReason
+				break
 			}
 			takeoverConfig := rpaDesignerResolveTakeoverSettings(settings)
 			if takeoverConfig.Enabled {

@@ -100,7 +100,7 @@ func (registry *rpaDesignerRunnerRegistry) execute(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(node.Type) == "email" {
+	if strings.TrimSpace(node.Type) == "email" || strings.TrimSpace(node.Type) == "sms-verification" {
 		node.Config = cloneAnyMap(node.Config)
 	} else {
 		node.Config = rpaDesignerRenderConfigMapTemplates(node.Config, runCtx)
@@ -108,6 +108,11 @@ func (registry *rpaDesignerRunnerRegistry) execute(
 	registration, ok := registry.lookup(node.Type)
 	if !ok {
 		return nil, fmt.Errorf("Designer Runner 暂未实现节点类型: %s", node.Type)
+	}
+	if runCtx != nil {
+		previous := runCtx.CurrentNodeID
+		runCtx.CurrentNodeID = node.ID
+		defer func() { runCtx.CurrentNodeID = previous }()
 	}
 	output, err := registration.Handler(app, ctx, session, node, runCtx)
 	return output, rpaDesignerTypedHandlerError(node.Type, err)

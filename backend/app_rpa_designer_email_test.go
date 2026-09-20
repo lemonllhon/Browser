@@ -1296,7 +1296,7 @@ func TestRpaDesignerFormsExpressionAutoSplitsEmailCodeAcrossMultipleInputs(t *te
 
 	for _, fragment := range []string{
 		"autoSplitEmailCode",
-		`["email-code", "verification-code", "code"].includes(valueSource)`,
+		`["email-code", "sms-code", "verification-code", "code"].includes(valueSource)`,
 		"elementsForSplit.length > 1",
 		"splitValueAcrossElements: true",
 	} {

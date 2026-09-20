@@ -40,7 +40,7 @@ func TestSQLiteDAOTaskCRUD(t *testing.T) {
 	workflow, err := dao.CreateWorkflow(WorkflowInput{
 		Name:           "订单状态检查",
 		Remark:         "真实持久化工作流目录项",
-		DefinitionJSON: `{"schemaVersion":1,"nodes":[],"edges":[]}`,
+		DefinitionJSON: testWorkflowDefinitionJSON(),
 	})
 	if err != nil {
 		t.Fatalf("create workflow: %v", err)
@@ -153,7 +153,7 @@ func TestSQLiteDAOWorkflowUpdateDelete(t *testing.T) {
 	workflow, err := dao.CreateWorkflow(WorkflowInput{
 		Name:           "商品价格采集",
 		Remark:         "初始备注",
-		DefinitionJSON: `{"schemaVersion":1,"nodes":[],"edges":[]}`,
+		DefinitionJSON: testWorkflowDefinitionJSON(),
 	})
 	if err != nil {
 		t.Fatalf("create workflow: %v", err)
@@ -162,7 +162,7 @@ func TestSQLiteDAOWorkflowUpdateDelete(t *testing.T) {
 	updated, err := dao.UpdateWorkflow(workflow.WorkflowID, WorkflowInput{
 		Name:           "商品价格采集 V2",
 		Remark:         "更新画布定义",
-		DefinitionJSON: `{"schemaVersion":1,"nodes":[{"id":"start"}],"edges":[]}`,
+		DefinitionJSON: testWorkflowDefinitionJSON("start"),
 	})
 	if err != nil {
 		t.Fatalf("update workflow: %v", err)
@@ -206,7 +206,7 @@ func TestSQLiteDAODesignerWorkflowVersions(t *testing.T) {
 	workflow, err := dao.CreateWorkflow(WorkflowInput{
 		Name:           "版本工作流",
 		Remark:         "初始版本",
-		DefinitionJSON: `{"schemaVersion":1,"nodes":[{"id":"start"}],"edges":[]}`,
+		DefinitionJSON: testWorkflowDefinitionJSON("start"),
 	})
 	if err != nil {
 		t.Fatalf("create workflow: %v", err)
@@ -231,7 +231,7 @@ func TestSQLiteDAODesignerWorkflowVersions(t *testing.T) {
 		Name:           "发布 A",
 		Remark:         "发布备注",
 		Status:         DesignerWorkflowVersionStatusPublished,
-		DefinitionJSON: `{"schemaVersion":1,"nodes":[{"id":"published"}],"edges":[]}`,
+		DefinitionJSON: testWorkflowDefinitionJSON("published"),
 	})
 	if err != nil {
 		t.Fatalf("save published version: %v", err)
@@ -275,7 +275,7 @@ func TestSQLiteDAODesignerRunStoragePersistence(t *testing.T) {
 	dao := newTestRpaDAO(t)
 	workflow, err := dao.CreateWorkflow(WorkflowInput{
 		Name:           "Designer 持久化测试",
-		DefinitionJSON: `{"schemaVersion":1,"nodes":[{"id":"node-a","type":"delay"}],"edges":[]}`,
+		DefinitionJSON: testWorkflowDefinitionJSON("node-a"),
 	})
 	if err != nil {
 		t.Fatalf("create workflow: %v", err)
@@ -367,7 +367,7 @@ func TestSQLiteDAODesignerRunStoragePersistence(t *testing.T) {
 
 	largeWorkflow, err := dao.CreateWorkflow(WorkflowInput{
 		Name:           "Designer 大日志测试",
-		DefinitionJSON: `{"schemaVersion":1,"nodes":[{"id":"node-large","type":"delay"}],"edges":[]}`,
+		DefinitionJSON: testWorkflowDefinitionJSON("node-large"),
 	})
 	if err != nil {
 		t.Fatalf("create oversized workflow: %v", err)
@@ -510,7 +510,7 @@ func TestSQLiteDAODesignerRunStoragePersistence(t *testing.T) {
 		Name:           "登录模块",
 		Description:    "复用登录步骤",
 		PackageType:    "blocks-group",
-		DefinitionJSON: `{"schemaVersion":1,"nodes":[{"id":"node-a"}],"edges":[]}`,
+		DefinitionJSON: testWorkflowDefinitionJSON("node-a"),
 	})
 	if err != nil {
 		t.Fatalf("save designer package: %v", err)
@@ -524,7 +524,7 @@ func TestSQLiteDAODesignerRunStoragePersistence(t *testing.T) {
 		Name:           "登录模块 V2",
 		Description:    "更新复用登录步骤",
 		PackageType:    "workflow-fragment",
-		DefinitionJSON: `{"schemaVersion":1,"nodes":[{"id":"node-b"}],"edges":[]}`,
+		DefinitionJSON: testWorkflowDefinitionJSON("node-b"),
 	})
 	if err != nil {
 		t.Fatalf("update designer package: %v", err)
@@ -651,7 +651,7 @@ func TestSQLiteDAODesignerFilteredPrune(t *testing.T) {
 	dao := newTestRpaDAO(t)
 	workflow, err := dao.CreateWorkflow(WorkflowInput{
 		Name:           "Designer 条件清理测试",
-		DefinitionJSON: `{"schemaVersion":1,"nodes":[],"edges":[]}`,
+		DefinitionJSON: testWorkflowDefinitionJSON(),
 	})
 	if err != nil {
 		t.Fatalf("create workflow: %v", err)
@@ -748,7 +748,7 @@ func TestSQLiteDAODesignerFilteredPrune(t *testing.T) {
 
 	storageWorkflow, err := dao.CreateWorkflow(WorkflowInput{
 		Name:           "Designer 存储条件清理测试",
-		DefinitionJSON: `{"schemaVersion":1,"nodes":[],"edges":[]}`,
+		DefinitionJSON: testWorkflowDefinitionJSON(),
 	})
 	if err != nil {
 		t.Fatalf("create storage workflow: %v", err)
@@ -814,7 +814,7 @@ func TestTaskRunnerSequentialAggregatesInstanceResults(t *testing.T) {
 	dao := newTestRpaDAO(t)
 	workflow, err := dao.CreateWorkflow(WorkflowInput{
 		Name:           "顺序执行测试",
-		DefinitionJSON: `{"schemaVersion":1,"nodes":[],"edges":[]}`,
+		DefinitionJSON: testWorkflowDefinitionJSON(),
 	})
 	if err != nil {
 		t.Fatalf("create workflow: %v", err)
@@ -858,7 +858,7 @@ func TestTaskRunnerSequentialAggregatesInstanceResults(t *testing.T) {
 
 func TestTaskRunnerSequentialStopsAfterFirstFailure(t *testing.T) {
 	dao := newTestRpaDAO(t)
-	workflow, err := dao.CreateWorkflow(WorkflowInput{Name: "sequential stop", DefinitionJSON: `{"schemaVersion":1,"nodes":[],"edges":[]}`})
+	workflow, err := dao.CreateWorkflow(WorkflowInput{Name: "sequential stop", DefinitionJSON: testWorkflowDefinitionJSON()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -889,7 +889,7 @@ func TestTaskRunnerParallelRunsInstancesConcurrently(t *testing.T) {
 	dao := newTestRpaDAO(t)
 	workflow, err := dao.CreateWorkflow(WorkflowInput{
 		Name:           "并发执行测试",
-		DefinitionJSON: `{"schemaVersion":1,"nodes":[],"edges":[]}`,
+		DefinitionJSON: testWorkflowDefinitionJSON(),
 	})
 	if err != nil {
 		t.Fatalf("create workflow: %v", err)

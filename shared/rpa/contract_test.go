@@ -258,7 +258,7 @@ func catalogNodeForTest(catalog NodeCatalog, nodeType string) (CatalogNode, bool
 }
 
 func TestCatalog(t *testing.T) {
-	if len(mustCatalog(t).Nodes) != 61 {
+	if len(mustCatalog(t).Nodes) != 62 {
 		t.Fatal("canonical catalog is incomplete")
 	}
 }
@@ -269,15 +269,15 @@ func TestSchemas(t *testing.T) {
 	}
 }
 
-func TestCatalogGroupGeneral15(t *testing.T) { assertCatalogGroupCount(t, "General", 15) }
+func TestCatalogGroupGeneral16(t *testing.T) { assertCatalogGroupCount(t, "General", 16) }
 func TestCatalogGroupBrowser15(t *testing.T) { assertCatalogGroupCount(t, "Browser", 15) }
 func TestCatalogGroupWeb14(t *testing.T)     { assertCatalogGroupCount(t, "Web", 14) }
 func TestCatalogGroupControl7(t *testing.T)  { assertCatalogGroupCount(t, "Control", 7) }
 
-func TestCatalogGroupData9AndTotal61(t *testing.T) {
+func TestCatalogGroupData9AndTotal62(t *testing.T) {
 	assertCatalogGroupCount(t, "Data", 9)
-	if count := len(mustCatalog(t).Nodes); count != 61 {
-		t.Fatalf("catalog has %d nodes; want 61", count)
+	if count := len(mustCatalog(t).Nodes); count != 62 {
+		t.Fatalf("catalog has %d nodes; want 62", count)
 	}
 }
 
@@ -670,4 +670,35 @@ func mustCompileSchema(t *testing.T, name string) interface{ Validate(any) error
 		t.Fatal(err)
 	}
 	return schema
+}
+
+func TestSMSCatalogContractAndCredentialBoundary(t *testing.T) {
+	catalog := mustCatalog(t)
+	var found bool
+	for _, node := range catalog.Nodes {
+		if node.Type != "sms-verification" {
+			continue
+		}
+		found = true
+		if node.RunnerHandler != "smsVerification" || node.DefaultConfig["autoCancelOnTimeout"] != false {
+			t.Fatal("invalid SMS defaults")
+		}
+		for _, field := range []string{"apiKey", "token", "key", "amount", "quantity"} {
+			if _, exists := node.DefaultConfig[field]; exists {
+				t.Fatalf("unsafe SMS field %s", field)
+			}
+		}
+		if !reflect.DeepEqual(node.RepairPolicy.WritablePaths, []string{"/config/timeoutMs", "/config/pollIntervalMs"}) {
+			t.Fatal("SMS repair can change purchase conditions")
+		}
+	}
+	if !found {
+		t.Fatal("SMS catalog node missing")
+	}
+	for _, field := range []string{"apiKey", "api_key", "token", "key", "authorization"} {
+		raw := fmt.Sprintf(`{"schemaVersion":1,"nodes":[{"id":"sms","type":"sms-verification","label":"SMS","x":0,"y":0,"config":{"%s":"secret-canary"}}],"edges":[],"variables":{},"settings":{}}`, field)
+		if _, err := ParseDefinitionJSON([]byte(raw), DefaultLimits()); err == nil || !strings.Contains(err.Error(), "requires credentialRef") || strings.Contains(err.Error(), "secret-canary") {
+			t.Fatalf("plaintext credential was accepted or disclosed: %v", err)
+		}
+	}
 }

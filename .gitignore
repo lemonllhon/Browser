@@ -85,6 +85,8 @@ docs/*
 !docs/rpa-element-selector-node-adaptation-plan.md
 !docs/rpa-text-split-node.md
 !docs/rpa-email-session-recovery.md
+!docs/rpa-sms-verification-node-plan.md
+!docs/rpa-workflow-optimization-review.md
 !docs/rpa-export-data.md
 !docs/fingerprint-browser-instance-parameters.md
 !docs/proxy-chain-probe-plan.md

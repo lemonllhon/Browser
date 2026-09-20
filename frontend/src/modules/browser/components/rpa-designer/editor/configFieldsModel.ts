@@ -105,6 +105,7 @@ export function editorConfigForNode(
         value: stringFromUnknown(node.config.value),
         valueVariableName: stringFromUnknown(node.config.valueVariableName),
         emailSessionKey: stringFromUnknown(node.config.emailSessionKey),
+        smsSessionKey: stringFromUnknown(node.config.smsSessionKey),
         selected: node.config.selected === undefined ? true : configToBool(node.config.selected),
         clearValue: node.config.clearValue === undefined ? true : configToBool(node.config.clearValue),
         splitValueAcrossElements: configToBool(node.config.splitValueAcrossElements),
@@ -113,7 +114,7 @@ export function editorConfigForNode(
         variableName: stringFromUnknown(node.config.variableName),
       }]
     }
-    for (const key of ['selector', 'findBy', 'type', 'getValue', 'valueSource', 'value', 'valueVariableName', 'emailSessionKey', 'selected', 'clearValue', 'splitValueAcrossElements', 'selectOptionBy', 'optionPosition', 'variableName', 'saveData', 'assignVariable', 'dataColumn']) {
+    for (const key of ['selector', 'findBy', 'type', 'getValue', 'valueSource', 'value', 'valueVariableName', 'emailSessionKey', 'smsSessionKey', 'selected', 'clearValue', 'splitValueAcrossElements', 'selectOptionBy', 'optionPosition', 'variableName', 'saveData', 'assignVariable', 'dataColumn']) {
       delete config[key]
     }
   }
@@ -193,6 +194,8 @@ export function createConfigEditorContext(
     addSetValue(variableNames, config.varSourceName)
     addSetValue(variableNames, config.emailVariableName)
     addSetValue(variableNames, config.codeVariableName)
+    addSetValue(variableNames, config.phoneVariableName)
+    addSetValue(variableNames, config.activationIdVariableName)
     addSetValue(variableNames, config.loopId)
     configArray<unknown>(config.outputs).forEach(item => {
       const row = recordFromUnknown(item)
@@ -237,6 +240,12 @@ export function runtimeTemplateTokenOptions(variableNames: string[] = []): Confi
     { value: '{{variables.generatedPassword}}', label: '随机生成器密码' },
     { value: '{{variables.emailAddress}}', label: '邮箱节点生成的邮箱' },
     { value: '{{variables.emailCode}}', label: '邮箱节点接收的验证码' },
+    { value: '{{variables.phoneNumber}}', label: '手机验证码节点获取的手机号' },
+    { value: '{{variables.smsCode}}', label: '短信验证码' },
+    { value: '{{variables.activationId}}', label: '短信激活 ID' },
+    { value: '{{variables.__lastSmsSession.phoneNumber}}', label: '最近短信会话手机号' },
+    { value: '{{variables.__lastSmsSession.code}}', label: '最近短信会话验证码' },
+    { value: '{{variables.__lastSmsSessionKey}}', label: '最近短信会话 Key' },
     { value: '{{variables.__lastEmailSession.address}}', label: '最近邮箱会话地址' },
     { value: '{{variables.__lastEmailSession.code}}', label: '最近邮箱会话验证码' },
     { value: '{{variables.__lastEmailSession.accountEmail}}', label: '最近 Hotmail / Outlook 原始账号' },
@@ -274,6 +283,12 @@ function rpaRuntimeVariableNameOptions(): string[] {
     'generatedPassword',
     'emailAddress',
     'emailCode',
+    'phoneNumber',
+    'smsCode',
+    'activationId',
+    '__smsSessions',
+    '__lastSmsSession',
+    '__lastSmsSessionKey',
     '__lastEmailSession',
     '__lastEmailSessionKey',
     '__emailSessions',

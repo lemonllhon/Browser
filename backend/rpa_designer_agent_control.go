@@ -10,9 +10,12 @@ import (
 // Agent 运行时子级控制注册表：按 "runId:nodeId" 寻址一次进行中的接管/Agent 执行。
 // 支持 pause / resume / cancel（仅终止 Agent，不终止整个工作流运行）。
 type rpaDesignerAgentControl struct {
-	mu     sync.Mutex
-	paused bool
-	cancel context.CancelFunc
+	mu         sync.Mutex
+	paused     bool
+	cancel     context.CancelFunc
+	workflowID string
+	profileID  string
+	targetID   string
 }
 
 func (c *rpaDesignerAgentControl) isPaused() bool {
@@ -69,25 +72,30 @@ func rpaDesignerUnregisterAgentControl(runID, nodeID string) {
 
 // RpaDesignerAIAgentControlInput Agent 子级控制输入。action: pause | resume | cancel。
 type RpaDesignerAIAgentControlInput struct {
-	RunID  string `json:"runId"`
-	NodeID string `json:"nodeId"`
-	Action string `json:"action"`
+	RunID      string `json:"runId"`
+	WorkflowID string `json:"workflowId"`
+	NodeID     string `json:"nodeId"`
+	Action     string `json:"action"`
 }
 
 // RpaDesignerAIAgentControl 对进行中的 AI 接管/Agent 节点执行子级控制。
 // cancel 只终止 Agent 自身：运行按失败节点的既有语义收尾，不取消整个运行。
 func (a *App) RpaDesignerAIAgentControl(input RpaDesignerAIAgentControlInput) (map[string]interface{}, error) {
 	runID := strings.TrimSpace(input.RunID)
+	workflowID := strings.TrimSpace(input.WorkflowID)
 	nodeID := strings.TrimSpace(input.NodeID)
 	action := strings.ToLower(strings.TrimSpace(input.Action))
-	if runID == "" || nodeID == "" {
-		return nil, fmt.Errorf("运行 ID 与节点 ID 不能为空")
+	if runID == "" || workflowID == "" || nodeID == "" {
+		return nil, fmt.Errorf("运行 ID、工作流 ID 与节点 ID 不能为空")
 	}
 	rpaDesignerAgentControls.Lock()
 	control := rpaDesignerAgentControls.controls[rpaDesignerAgentControlKey(runID, nodeID)]
 	rpaDesignerAgentControls.Unlock()
 	if control == nil {
 		return nil, fmt.Errorf("AI 接管不在运行中或已结束")
+	}
+	if strings.TrimSpace(control.workflowID) != workflowID {
+		return nil, fmt.Errorf("AI 接管不属于当前工作流")
 	}
 	switch action {
 	case "pause":

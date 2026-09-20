@@ -7,7 +7,7 @@ describe('RPA Designer node manifest', () => {
     expect(manifest).toMatchObject({
       schemaVersion: 1,
       kind: 'trace-rpa-designer-node-schema',
-      nodeCount: 61,
+      nodeCount: 62,
       templateCount: 4,
     })
     expect(manifest.nodes.find(node => node.type === 'conditions')?.runnerSemantics.outputPorts.map(port => port.edgeType)).toEqual(['condition-true', 'condition-false'])

@@ -47,6 +47,8 @@ type App struct {
 	interceptor                 *logger.MethodInterceptor
 	browserMgr                  *browser.Manager
 	rpaDAO                      *rpa.SQLiteDAO
+	rpaAISanitizeOnce           sync.Once
+	rpaAISanitizeErr            error
 	xrayMgr                     *proxy.XrayManager
 	clashBridgeMgr              *proxy.ClashBridgeManager
 	singboxMgr                  *proxy.SingBoxManager
@@ -365,6 +367,10 @@ func (a *App) startupOnce(ctx context.Context) {
 	a.browserMgr.GroupDAO = browser.NewCachedGroupDAO(browser.NewSQLiteGroupDAO(conn))
 	a.browserMgr.ExtensionDAO = browser.NewCachedExtensionDAO(browser.NewSQLiteExtensionDAO(conn))
 	a.rpaDAO = rpa.NewSQLiteDAO(conn)
+	a.rpaAISanitizeOnce.Do(func() { a.rpaAISanitizeErr = a.rpaDAO.SanitizeStoredAIAuditData() })
+	if a.rpaAISanitizeErr != nil {
+		log.Error("清理历史 RPA AI 审计数据失败", logger.F("error", a.rpaAISanitizeErr))
+	}
 
 	// 一次性迁移：若 SQLite 表为空则从旧文件导入
 	a.migrateToSQLite()

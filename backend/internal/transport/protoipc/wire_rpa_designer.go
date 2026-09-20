@@ -216,20 +216,23 @@ type RpaDesignerAIAgentRunsListRequest struct {
 }
 
 type RpaDesignerAIAgentRunDetailRequest struct {
-	RunID string
+	RunID      string
+	WorkflowID string
 }
 
 type RpaDesignerAIAgentSolidifyTraceRequest struct {
 	RunID       string
+	WorkflowID  string
 	AfterNodeID string
 	X           float64
 	Y           float64
 }
 
 type RpaDesignerAIAgentControlRequest struct {
-	RunID  string
-	NodeID string
-	Action string
+	RunID      string
+	WorkflowID string
+	NodeID     string
+	Action     string
 }
 
 type RpaDesignerAIFailureChainsListRequest struct {
@@ -1207,6 +1210,7 @@ func DecodeRpaDesignerAIAgentRunsListRequest(payload []byte) (RpaDesignerAIAgent
 func EncodeRpaDesignerAIAgentRunDetailRequest(message RpaDesignerAIAgentRunDetailRequest) []byte {
 	var out []byte
 	out = appendStringField(out, 1, message.RunID)
+	out = appendStringField(out, 2, message.WorkflowID)
 	return out
 }
 
@@ -1217,6 +1221,10 @@ func DecodeRpaDesignerAIAgentRunDetailRequest(payload []byte) (RpaDesignerAIAgen
 		case 1:
 			text, err := consumeStringValue(wireType, value)
 			result.RunID = text
+			return err
+		case 2:
+			text, err := consumeStringValue(wireType, value)
+			result.WorkflowID = text
 			return err
 		default:
 			return nil
@@ -1234,6 +1242,7 @@ func EncodeRpaDesignerAIAgentSolidifyTraceRequest(message RpaDesignerAIAgentSoli
 	out = appendStringField(out, 2, message.AfterNodeID)
 	out = appendStringField(out, 3, strconv.FormatFloat(message.X, 'f', -1, 64))
 	out = appendStringField(out, 4, strconv.FormatFloat(message.Y, 'f', -1, 64))
+	out = appendStringField(out, 5, message.WorkflowID)
 	return out
 }
 
@@ -1242,6 +1251,7 @@ func EncodeRpaDesignerAIAgentControlRequest(message RpaDesignerAIAgentControlReq
 	out = appendStringField(out, 1, message.RunID)
 	out = appendStringField(out, 2, message.NodeID)
 	out = appendStringField(out, 3, message.Action)
+	out = appendStringField(out, 4, message.WorkflowID)
 	return out
 }
 
@@ -1290,6 +1300,10 @@ func DecodeRpaDesignerAIAgentControlRequest(payload []byte) (RpaDesignerAIAgentC
 			text, err := consumeStringValue(wireType, value)
 			result.Action = text
 			return err
+		case 4:
+			text, err := consumeStringValue(wireType, value)
+			result.WorkflowID = text
+			return err
 		default:
 			return nil
 		}
@@ -1323,6 +1337,10 @@ func DecodeRpaDesignerAIAgentSolidifyTraceRequest(payload []byte) (RpaDesignerAI
 			if err == nil && text != "" {
 				result.Y, err = strconv.ParseFloat(text, 64)
 			}
+			return err
+		case 5:
+			text, err := consumeStringValue(wireType, value)
+			result.WorkflowID = text
 			return err
 		default:
 			return nil

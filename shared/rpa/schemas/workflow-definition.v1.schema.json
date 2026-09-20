@@ -35,7 +35,7 @@
         "target": { "type": "string", "minLength": 1, "maxLength": 128 },
         "label": { "type": "string", "maxLength": 128 },
         "condition": { "type": "string", "maxLength": 1024 },
-        "edgeType": { "enum": ["normal", "success", "fallback", "condition-true", "condition-false"] },
+        "edgeType": { "enum": ["normal", "success", "fallback", "failure", "needs-user", "condition-true", "condition-false"] },
         "pathStrategy": { "enum": ["bezier", "straight", "step"] },
         "description": { "type": "string", "maxLength": 1024 }
       },

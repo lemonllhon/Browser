@@ -3,7 +3,9 @@ package rpa
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -65,6 +67,9 @@ func (d *SQLiteDAO) RecordAIAgentRun(run AIAgentRun) error {
 	if run.CreatedAt == "" {
 		run.CreatedAt = time.Now().Format(time.RFC3339)
 	}
+	run.Objective = RedactAIAuditText(run.Objective)
+	run.StopReason = RedactAIAuditText(run.StopReason)
+	run.Summary = RedactAIAuditText(run.Summary)
 	_, err := d.db.Exec(`
 		INSERT INTO rpa_ai_agent_runs
 			(run_id, workflow_id, node_id, kind, objective, status, stop_reason, summary, step_count, max_steps, duration_ms, started_at, ended_at, created_at)
@@ -97,6 +102,10 @@ func (d *SQLiteDAO) RecordAIAgentSteps(runID string, steps []AIAgentStep) error 
 		return fmt.Errorf("清理 AI Agent 步骤记录失败: %w", err)
 	}
 	for _, step := range steps {
+		step.Summary = RedactAIAuditText(step.Summary)
+		step.Error = RedactAIAuditText(step.Error)
+		step.Result = RedactAIAuditMap(step.Result)
+		step.Params = RedactAIAuditMap(step.Params)
 		resultJSON := "{}"
 		if len(step.Result) > 0 {
 			if encoded, err := json.Marshal(step.Result); err == nil {
@@ -138,6 +147,8 @@ func (d *SQLiteDAO) RecordAIFailureChain(chain AIFailureChain) error {
 	if chain.CreatedAt == "" {
 		chain.CreatedAt = time.Now().Format(time.RFC3339)
 	}
+	chain.Bundle = RedactAIAuditMap(chain.Bundle)
+	chain.Summary = RedactAIAuditText(chain.Summary)
 	bundleJSON := "{}"
 	if len(chain.Bundle) > 0 {
 		if encoded, err := json.Marshal(chain.Bundle); err == nil {
@@ -161,15 +172,19 @@ func (d *SQLiteDAO) RecordAIFailureChain(chain AIFailureChain) error {
 
 // ListAIAgentRuns 按工作流列出最近的 Agent 运行记录。
 func (d *SQLiteDAO) ListAIAgentRuns(workflowID string, limit int) ([]AIAgentRun, error) {
+	workflowID = strings.TrimSpace(workflowID)
+	if workflowID == "" {
+		return nil, fmt.Errorf("AI Agent 运行记录查询必须指定 workflowId")
+	}
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
 	rows, err := d.db.Query(`
 		SELECT run_id, workflow_id, node_id, kind, objective, status, stop_reason, summary, step_count, max_steps, duration_ms, started_at, ended_at, created_at
 		FROM rpa_ai_agent_runs
-		WHERE (? = '' OR workflow_id = ?)
+		WHERE workflow_id = ?
 		ORDER BY created_at DESC, run_id DESC
-		LIMIT ?`, workflowID, workflowID, limit)
+		LIMIT ?`, workflowID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("查询 AI Agent 运行记录失败: %w", err)
 	}
@@ -183,6 +198,26 @@ func (d *SQLiteDAO) ListAIAgentRuns(workflowID string, limit int) ([]AIAgentRun,
 		runs = append(runs, *run)
 	}
 	return runs, rows.Err()
+}
+
+func (d *SQLiteDAO) GetAIAgentRun(runID string, workflowID string) (*AIAgentRun, error) {
+	runID = strings.TrimSpace(runID)
+	workflowID = strings.TrimSpace(workflowID)
+	if runID == "" || workflowID == "" {
+		return nil, fmt.Errorf("AI Agent 运行记录查询必须指定 runId 和 workflowId")
+	}
+	row := d.db.QueryRow(`
+		SELECT run_id, workflow_id, node_id, kind, objective, status, stop_reason, summary, step_count, max_steps, duration_ms, started_at, ended_at, created_at
+		FROM rpa_ai_agent_runs
+		WHERE run_id = ? AND workflow_id = ?`, runID, workflowID)
+	run, err := scanAIAgentRun(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("AI Agent 运行记录不存在或不属于当前工作流")
+	}
+	if err != nil {
+		return nil, fmt.Errorf("查询 AI Agent 运行记录失败: %w", err)
+	}
+	return run, nil
 }
 
 // GetAIAgentRunSteps 读取一次运行的步骤明细。
@@ -205,30 +240,45 @@ func (d *SQLiteDAO) GetAIAgentRunSteps(runID string) ([]AIAgentStep, error) {
 			return nil, fmt.Errorf("读取 AI Agent 步骤记录失败: %w", err)
 		}
 		step.OK = ok != 0
+		step.Summary = RedactAIAuditText(step.Summary)
+		step.Error = RedactAIAuditText(step.Error)
 		step.Result = map[string]any{}
 		if resultJSON != "" {
 			_ = json.Unmarshal([]byte(resultJSON), &step.Result)
 		}
+		step.Result = RedactAIAuditMap(step.Result)
 		step.Params = map[string]any{}
 		if paramsJSON != "" {
 			_ = json.Unmarshal([]byte(paramsJSON), &step.Params)
 		}
+		step.Params = RedactAIAuditMap(step.Params)
 		steps = append(steps, step)
 	}
 	return steps, rows.Err()
 }
 
+func (d *SQLiteDAO) GetAIAgentRunStepsForWorkflow(runID string, workflowID string) ([]AIAgentStep, error) {
+	if _, err := d.GetAIAgentRun(runID, workflowID); err != nil {
+		return nil, err
+	}
+	return d.GetAIAgentRunSteps(runID)
+}
+
 // ListAIFailureChains 按工作流列出最近的失败接管记录。
 func (d *SQLiteDAO) ListAIFailureChains(workflowID string, limit int) ([]AIFailureChain, error) {
+	workflowID = strings.TrimSpace(workflowID)
+	if workflowID == "" {
+		return nil, fmt.Errorf("AI 失败链查询必须指定 workflowId")
+	}
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
 	rows, err := d.db.Query(`
 		SELECT run_id, workflow_id, node_id, node_type, classification, bundle_json, outcome, summary, created_at
 		FROM rpa_ai_failure_chains
-		WHERE (? = '' OR workflow_id = ?)
+		WHERE workflow_id = ?
 		ORDER BY created_at DESC, id DESC
-		LIMIT ?`, workflowID, workflowID, limit)
+		LIMIT ?`, workflowID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("查询 AI 失败链记录失败: %w", err)
 	}
@@ -244,17 +294,26 @@ func (d *SQLiteDAO) ListAIFailureChains(workflowID string, limit int) ([]AIFailu
 		if bundleJSON != "" {
 			_ = json.Unmarshal([]byte(bundleJSON), &chain.Bundle)
 		}
+		chain.Bundle = RedactAIAuditMap(chain.Bundle)
+		chain.Summary = RedactAIAuditText(chain.Summary)
 		chains = append(chains, chain)
 	}
 	return chains, rows.Err()
 }
 
-func scanAIAgentRun(rows *sql.Rows) (*AIAgentRun, error) {
+type aiAgentRunScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanAIAgentRun(rows aiAgentRunScanner) (*AIAgentRun, error) {
 	var run AIAgentRun
 	if err := rows.Scan(&run.RunID, &run.WorkflowID, &run.NodeID, &run.Kind, &run.Objective, &run.Status,
 		&run.StopReason, &run.Summary, &run.StepCount, &run.MaxSteps, &run.DurationMs, &run.StartedAt, &run.EndedAt, &run.CreatedAt); err != nil {
 		return nil, fmt.Errorf("读取 AI Agent 运行记录失败: %w", err)
 	}
+	run.Objective = RedactAIAuditText(run.Objective)
+	run.StopReason = RedactAIAuditText(run.StopReason)
+	run.Summary = RedactAIAuditText(run.Summary)
 	return &run, nil
 }
 
@@ -286,6 +345,7 @@ func (d *SQLiteDAO) RecordAIToolApproval(approval AIToolApproval) error {
 	if approval.DecidedAt == "" {
 		approval.DecidedAt = approval.CreatedAt
 	}
+	approval.Params = RedactAIAuditMap(approval.Params)
 	paramsJSON := "{}"
 	if len(approval.Params) > 0 {
 		if encoded, err := json.Marshal(approval.Params); err == nil {
@@ -312,17 +372,17 @@ func (d *SQLiteDAO) RecordAIToolApproval(approval AIToolApproval) error {
 
 // ListAIToolApprovals 按运行列出工具调用审计记录。
 func (d *SQLiteDAO) ListAIToolApprovals(runID string, limit int) ([]AIToolApproval, error) {
+	runID = strings.TrimSpace(runID)
+	if runID == "" {
+		return nil, fmt.Errorf("AI 工具审计查询必须指定 runId")
+	}
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
 	query := `
 		SELECT approval_id, run_id, node_id, tool, params_json, state, decided_at, created_at
-		FROM rpa_ai_tool_approvals`
-	args := []any{}
-	if runID != "" {
-		query += ` WHERE run_id = ?`
-		args = append(args, runID)
-	}
+		FROM rpa_ai_tool_approvals WHERE run_id = ?`
+	args := []any{runID}
 	query += ` ORDER BY created_at DESC LIMIT ?`
 	args = append(args, limit)
 	rows, err := d.db.Query(query, args...)
@@ -341,6 +401,7 @@ func (d *SQLiteDAO) ListAIToolApprovals(runID string, limit int) ([]AIToolApprov
 		if paramsJSON != "" {
 			_ = json.Unmarshal([]byte(paramsJSON), &approval.Params)
 		}
+		approval.Params = RedactAIAuditMap(approval.Params)
 		approvals = append(approvals, approval)
 	}
 	return approvals, rows.Err()

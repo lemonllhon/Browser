@@ -2,6 +2,7 @@ package validator
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"reflect"
@@ -9,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/santhosh-tekuri/jsonschema/v6"
 	sharedrpa "trace-browser/shared/rpa"
 )
 
@@ -44,7 +46,12 @@ func ValidateDefinition(ctx ValidationContext, definition sharedrpa.WorkflowDefi
 	if raw, marshalErr := json.Marshal(definition); marshalErr != nil {
 		return reportFromFindings([]sharedrpa.ValidationFinding{finding("definition_limits_exceeded", "error", marshalErr.Error())}), nil
 	} else if _, parseErr := sharedrpa.ParseDefinitionJSON(raw, definitionLimits); parseErr != nil {
-		return reportFromFindings([]sharedrpa.ValidationFinding{finding("definition_limits_exceeded", "error", parseErr.Error())}), nil
+		code := "definition_limits_exceeded"
+		var schemaErr *jsonschema.ValidationError
+		if errors.As(parseErr, &schemaErr) {
+			code = "workflow_schema_invalid"
+		}
+		return reportFromFindings([]sharedrpa.ValidationFinding{finding(code, "error", parseErr.Error())}), nil
 	}
 	if err := validateContractSchema("workflow-definition.v1.schema.json", definition); err != nil {
 		findings = append(findings, finding("workflow_schema_invalid", "error", err.Error()))

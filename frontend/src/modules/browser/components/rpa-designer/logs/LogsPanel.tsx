@@ -174,7 +174,7 @@ export function LogsPanel({
               <LogJsonBlock title="输出" value={step.output || {}} />
               <div className="min-w-0 space-y-2">
                 {step.status === 'running' && (step.nodeType === 'ai-agent-takeover' || step.nodeType === 'ai-agent-progress') && run.status === 'running' ? (
-                  <AgentControlButtons runId={run.runId} nodeId={step.nodeId} />
+				  <AgentControlButtons runId={run.runId} workflowId={run.workflowId || ''} nodeId={step.nodeId} />
                 ) : null}
                 {step.error ? <div className="rounded-md border border-[var(--color-error)]/30 bg-[var(--color-error)]/10 px-3 py-2 text-xs text-[var(--color-error)]">{step.error}</div> : null}
                 <AiRepairSuggestion step={step} onRepair={() => void repair.previewFailure(run, step)} canRepair={isAIRepairEligibleStep(step)} />
@@ -198,10 +198,10 @@ export function isAIRepairEligibleStep(step: ProtoRpaDesignerStepLog): boolean {
 
 // 运行中 AI 接管/Agent 节点的子级控制：终止只结束 Agent 自身，
 // 运行按失败节点语义收尾；暂停/继续在步与步之间挂起。
-function AgentControlButtons({ runId, nodeId }: { runId: string; nodeId: string }) {
+function AgentControlButtons({ runId, workflowId, nodeId }: { runId: string; workflowId: string; nodeId: string }) {
   async function act(action: 'pause' | 'resume' | 'cancel') {
     try {
-      await controlRpaDesignerAIAgent({ runId, nodeId, action })
+	  await controlRpaDesignerAIAgent({ runId, workflowId, nodeId, action })
       toast.success(action === 'cancel' ? '已终止 AI 接管，运行按失败节点语义收尾' : action === 'pause' ? 'AI 接管已暂停' : 'AI 接管已继续')
     } catch (error) {
       toast.error(errorToMessage(error, 'AI 接管控制失败'))

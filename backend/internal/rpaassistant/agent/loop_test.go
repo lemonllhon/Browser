@@ -11,9 +11,11 @@ import (
 type fakeInference struct {
 	turns []ModelTurn
 	err   error
+	calls int
 }
 
 func (f *fakeInference) Invoke(_ context.Context, _ InferenceRequest, _ func(Event) error) (ModelTurn, error) {
+	f.calls++
 	if len(f.turns) == 0 {
 		return ModelTurn{}, f.err
 	}
@@ -21,6 +23,10 @@ func (f *fakeInference) Invoke(_ context.Context, _ InferenceRequest, _ func(Eve
 	f.turns = f.turns[1:]
 	return turn, nil
 }
+
+type failingObserver struct{ err error }
+
+func (f failingObserver) Observe(context.Context) (map[string]any, error) { return nil, f.err }
 
 type fakeTools struct {
 	results []ToolResultTurn
@@ -150,6 +156,24 @@ func TestLoopUnknownActionFailsClosed(t *testing.T) {
 	}
 	if result.Status != StatusFailed || !strings.Contains(result.StopReason, "jump") {
 		t.Fatalf("result = %+v", result)
+	}
+}
+
+func TestLoopGroundingFailureStopsBeforeInference(t *testing.T) {
+	inference := &fakeInference{turns: []ModelTurn{{Action: "finish", Summary: "must not run"}}}
+	loop := NewLoop(LoopOptions{
+		Inference: inference, Tools: &fakeTools{}, Observer: failingObserver{err: errors.New("grounding capture failed")},
+		Objective: "test", MaxSteps: 3, Timeout: time.Second,
+	})
+	result, err := loop.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != StatusFailed || !strings.Contains(result.StopReason, "grounding capture failed") {
+		t.Fatalf("result = %+v", result)
+	}
+	if inference.calls != 0 {
+		t.Fatalf("inference called %d times after grounding failure", inference.calls)
 	}
 }
 
