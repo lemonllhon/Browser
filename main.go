@@ -148,6 +148,19 @@ func newSinglePageAssetHandler(assets embed.FS) http.Handler {
 	})
 }
 
+func nativeOptionalScriptMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Wails probes this optional server-mode script with HEAD. Intercept before
+		// its native 404 route; no JavaScript content type means no script is loaded.
+		if r.URL.Path == "/wails/custom.js" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func shouldServeSinglePageFallback(r *http.Request) bool {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return false
@@ -807,7 +820,8 @@ func main() {
 		Description: "Trace Browser",
 		Icon:        appIcon,
 		Assets: application.AssetOptions{
-			Handler: newSinglePageAssetHandler(assets),
+			Handler:    newSinglePageAssetHandler(assets),
+			Middleware: nativeOptionalScriptMiddleware,
 		},
 		OnShutdown: func() {
 			if startupDebugEnabled {

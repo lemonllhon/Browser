@@ -6080,7 +6080,7 @@ func (a *App) rpaDesignerRunEmailGenerate(ctx context.Context, config map[string
 		return rpaDesignerEmailSessionOutput(config, runCtx, sessionKey, session, "", true), nil
 	case "lemon-mail", "cloud-mail":
 		service := rpaDesignerMergedLemonMailConfig(runCtx, config)
-		address, accountID, err := a.rpaDesignerLemonMailCreateMailbox(ctx, service, config)
+		address, accountID, serverTime, err := a.rpaDesignerLemonMailCreateMailboxWithTime(ctx, service, config)
 		if err != nil {
 			return nil, err
 		}
@@ -6108,6 +6108,11 @@ func (a *App) rpaDesignerRunEmailGenerate(ctx context.Context, config map[string
 			"lifecycleStatus":    "active",
 			"codeReceived":       false,
 			"codeInputCompleted": false,
+		}
+		if !serverTime.IsZero() {
+			// Store separately so local lifecycle timestamps remain useful for logs.
+			// This public timestamp also survives storage round-trips and resumes.
+			session["serverGeneratedAt"] = serverTime.UTC().Format(time.RFC3339Nano)
 		}
 		rpaDesignerUpdateEmailAddressLifecycle(runCtx, session, "active")
 		return rpaDesignerEmailSessionOutput(config, runCtx, sessionKey, session, "", true), nil
@@ -7219,7 +7224,7 @@ func rpaDesignerEmailSessionBaselineTime(session map[string]interface{}) (time.T
 	if len(session) == 0 {
 		return time.Time{}, false
 	}
-	for _, key := range []string{"verificationRequestedAt", "codeRequestedAt", "createdAt", "generatedAt", "updatedAt"} {
+	for _, key := range []string{"verificationRequestedAt", "codeRequestedAt", "serverGeneratedAt", "createdAt", "generatedAt", "updatedAt"} {
 		if value, ok := session[key]; ok {
 			if parsed, parsedOK := rpaDesignerEmailTimeFromAny(value); parsedOK {
 				return parsed, true
@@ -8417,11 +8422,22 @@ func rpaDesignerEmailCodeExtractionSource(config map[string]any, service map[str
 }
 
 func rpaDesignerExtractEmailCode(response any, config map[string]any, service map[string]any) (string, any) {
+	code, message, _ := rpaDesignerExtractEmailCodeWithDiagnostics(response, config, service)
+	return code, message
+}
+
+// Counts only; never retain message bodies, codes, or service credentials in errors.
+type rpaDesignerEmailCodeDiagnostics struct {
+	Messages, BeforeBaseline, RecipientMismatch, SenderMismatch, SubjectMismatch, NoCode int
+}
+
+func rpaDesignerExtractEmailCodeWithDiagnostics(response any, config map[string]any, service map[string]any) (string, any, rpaDesignerEmailCodeDiagnostics) {
+	diagnostics := rpaDesignerEmailCodeDiagnostics{}
 	codePattern := firstNonEmptyString(config["codeRegex"], service["codeRegex"])
 	codePath := strings.TrimSpace(firstNonEmptyString(config["codePath"], service["codePath"]))
 	if codePath != "" {
 		if code := rpaDesignerEmailCodeFromAny(rpaDesignerJSONPathLookupAny(response, codePath), codePattern); code != "" {
-			return code, response
+			return code, response, diagnostics
 		}
 	}
 	messagesPath := strings.TrimSpace(firstNonEmptyString(config["messagesPath"], service["messagesPath"], "messages"))
@@ -8443,39 +8459,46 @@ func rpaDesignerExtractEmailCode(response any, config map[string]any, service ma
 	senderTerms := rpaDesignerEmailFilterTerms(config, service, "sender", "from", "senderFilter", "senderFilters")
 	subjectTerms := rpaDesignerEmailFilterTerms(config, service, "subjectKeyword", "subjectKeywords", "subjectFilter", "subjectFilters", "requiredKeyword", "requiredKeywords", "keyword", "keywords")
 	for _, message := range candidates {
+		diagnostics.Messages++
 		if hasFilterAfter {
 			receivedAt, ok := rpaDesignerEmailMessageTime(message)
 			if !ok && requireMessageTime {
+				diagnostics.BeforeBaseline++
 				continue
 			}
 			if ok && receivedAt.Before(filterAfter) {
+				diagnostics.BeforeBaseline++
 				continue
 			}
 		}
 		if len(targetEmails) > 0 && !rpaDesignerEmailMessageMatchesTargetsWithPolicy(message, targetEmails, strictRecipientMatch) {
+			diagnostics.RecipientMismatch++
 			continue
 		}
 		text := rpaDesignerEmailMessageText(message)
 		mapped := anyMapFromAny(message)
 		if len(senderTerms) > 0 {
 			if !rpaDesignerEmailTextMatchesAnyFilter(rpaDesignerEmailMessageSenderFilterText(message), senderTerms) {
+				diagnostics.SenderMismatch++
 				continue
 			}
 		}
 		if len(subjectTerms) > 0 {
 			subject := strings.ToLower(rpaDesignerDecodeMIMEHeader(rpaDesignerEmailMessageString(mapped, "subject", "title")))
 			if !rpaDesignerEmailTextMatchesAnyFilter(subject+"\n"+strings.ToLower(text), subjectTerms) {
+				diagnostics.SubjectMismatch++
 				continue
 			}
 		}
 		if code := rpaDesignerEmailDirectCodeCandidate(message, codePattern); code != "" {
-			return code, message
+			return code, message, diagnostics
 		}
 		if code := rpaDesignerExtractVerificationCodeWithFallback(rpaDesignerEmailMessageCodeText(message, codeSource), codePattern); code != "" {
-			return code, message
+			return code, message, diagnostics
 		}
+		diagnostics.NoCode++
 	}
-	return "", nil
+	return "", nil, diagnostics
 }
 
 func rpaDesignerEmailDirectCodeCandidate(value any, pattern string) string {

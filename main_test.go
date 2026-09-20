@@ -49,21 +49,56 @@ func TestSinglePageAssetHandlerFallsBackForClientRoutes(t *testing.T) {
 	}
 }
 
-func TestSinglePageAssetHandlerLeavesWailsCustomScriptToBundledRuntime(t *testing.T) {
-	handler := newSinglePageAssetHandler(assets)
-	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "http://wails.localhost/wails/custom.js", nil)
-
-	handler.ServeHTTP(recorder, request)
-
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d", recorder.Code)
+func TestNativeOptionalScriptMiddlewareSkipsCustomScriptProbe(t *testing.T) {
+	// The framework's native custom.js route returns 404 before Assets.Handler.
+	// Testing the bundled file handler alone misses this startup request.
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("optional script reached the framework's native 404 handler")
+		http.NotFound(w, r)
+	})
+	handler := nativeOptionalScriptMiddleware(next)
+	for _, method := range []string{http.MethodHead, http.MethodGet} {
+		t.Run(method, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(method, "http://wails.localhost/wails/custom.js", nil)
+			handler.ServeHTTP(recorder, request)
+			if recorder.Code != http.StatusNoContent {
+				t.Fatalf("expected 204, got %d", recorder.Code)
+			}
+			if strings.Contains(recorder.Header().Get("Content-Type"), "javascript") {
+				t.Fatal("optional-script probe must not cause a JavaScript load")
+			}
+			if recorder.Body.Len() != 0 {
+				t.Fatal("optional-script probe must return no content")
+			}
+		})
 	}
-	if contentType := recorder.Header().Get("Content-Type"); strings.Contains(contentType, "javascript") {
-		t.Fatalf("expected optional custom script to stay absent, got content type %q", contentType)
-	}
-	if body := recorder.Body.String(); body != "" {
-		t.Fatalf("expected bundled runtime to leave custom script absent, got %q", body)
+}
+
+func TestNativeOptionalScriptMiddlewarePreservesOtherRoutes(t *testing.T) {
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodGet, "/wails/runtime.js"},
+		{http.MethodGet, "/wails/transport.js"},
+		{http.MethodGet, "/wails/missing.js"},
+		{http.MethodGet, "/assets/missing.js"},
+		{http.MethodGet, "/browser/rpa/designer/demo"},
+		{http.MethodPost, "/wails/custom.js"},
+	} {
+		t.Run(tc.method+tc.path, func(t *testing.T) {
+			called := false
+			handler := nativeOptionalScriptMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				called = true
+				if r.Method != tc.method || r.URL.Path != tc.path {
+					t.Fatalf("request changed: %s %s", r.Method, r.URL.Path)
+				}
+				http.NotFound(w, r)
+			}))
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, httptest.NewRequest(tc.method, "http://wails.localhost"+tc.path, nil))
+			if !called || recorder.Code != http.StatusNotFound {
+				t.Fatalf("other routes must retain their original response, called=%v status=%d", called, recorder.Code)
+			}
+		})
 	}
 }
 

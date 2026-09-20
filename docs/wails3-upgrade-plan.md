@@ -22,6 +22,13 @@
 - 窗口同步工具栏已从独立子进程 + HTTP JSON 控制面改为 Wails3 同进程多窗口 + Protobuf command/event。
 - 软件更新已接入 Wails3 官方 `app.Updater` / GitHub provider：检查走官方 provider，安装版下载 `TraceBrowser-Setup-<version>.exe` 后启动官方安装器，便携版下载 self-update/Portable ZIP 后由更新助手替换主程序；前端仍只走项目 Protobuf 通道，不暴露 Wails binding 业务方法。
 
+## 2026-09-19 可选启动脚本探测
+
+- 当前固定的 Wails `v3.0.0-alpha.96` runtime 启动时会发送 `HEAD /wails/custom.js`，用于探测 server 模式的可选事件脚本。桌面模式由框架内部路由返回 404，控制台因此报资源加载失败；此请求不影响桌面桥接或业务通信。
+- 在 `Assets.Middleware` 中仅为该路径的 GET/HEAD 返回 `204 No Content`，不声明 JavaScript 内容类型，runtime 会跳过脚本加载。中间件必须放在框架内部路由之前，单独修改 `Assets.Handler` 无法拦截该 404。
+- 其余资源、未知路径和请求方法继续交给原处理器。Wails server 模式的真实脚本由外层 mux 提供，不经过此中间件。
+- 回归覆盖可选脚本探测、runtime/transport 路由透传、真实 404 保留，以及已有 SPA 页面和静态资源处理。更新并重启应用后可打开控制台确认该探测不再产生 404。
+
 ## 参考资料
 
 - 官方迁移指南：[Wails2 到 Wails3 迁移指南](https://v3.wails.io/migration/v2-to-v3/)

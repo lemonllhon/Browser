@@ -3,13 +3,17 @@ package backend
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/net/http/httpproxy"
 )
 
 // Lemon Mail / Cloud Mail 服务来源。
@@ -100,8 +104,63 @@ func rpaDesignerLemonMailValidate(service map[string]any) error {
 	return nil
 }
 
+type rpaDesignerLemonMailAPIError struct {
+	Status, Code          int
+	Method, Path, Message string
+}
+
+func (err *rpaDesignerLemonMailAPIError) Error() string {
+	return fmt.Sprintf("Lemon Mail %s %s 失败（HTTP %d，code %d）: %s", err.Method, err.Path, err.Status, err.Code, err.Message)
+}
+
+func rpaDesignerLemonMailErrorHasStatus(err error, status int) bool {
+	var apiErr *rpaDesignerLemonMailAPIError
+	return errors.As(err, &apiErr) && (apiErr.Status == status || apiErr.Code == status)
+}
+
 // rpaDesignerLemonMailRequest 执行一次 Lemon-mail API 调用并解包 result 信封（{code, message, data}）。
 func rpaDesignerLemonMailRequest(ctx context.Context, service map[string]any, method, path string, payload any, query url.Values, token string) (map[string]any, error) {
+	response, err := rpaDesignerLemonMailRequestWithMetadata(ctx, service, method, path, payload, query, token)
+	if err != nil {
+		return nil, err
+	}
+	return response.Data, nil
+}
+
+type rpaDesignerLemonMailResponse struct {
+	Data       map[string]any
+	ServerTime time.Time
+}
+
+// Browser-instance proxies do not apply to backend mail API calls. Honor the
+// desktop's system proxy as well as explicit environment settings and NO_PROXY.
+func rpaDesignerLemonMailProxyFunc(systemProxy *url.URL) func(*http.Request) (*url.URL, error) {
+	proxyConfig := httpproxy.FromEnvironment()
+	if systemProxy != nil {
+		if proxyConfig.HTTPProxy == "" {
+			proxyConfig.HTTPProxy = systemProxy.String()
+		}
+		if proxyConfig.HTTPSProxy == "" {
+			proxyConfig.HTTPSProxy = systemProxy.String()
+		}
+	}
+	proxyForURL := proxyConfig.ProxyFunc()
+	return func(req *http.Request) (*url.URL, error) { return proxyForURL(req.URL) }
+}
+
+func rpaDesignerLemonMailConnectionError(err error) error {
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		if addr, ok := opErr.Addr.(*net.TCPAddr); ok {
+			if ip := addr.IP.To4(); ip != nil && ip[0] == 198 && (ip[1] == 18 || ip[1] == 19) {
+				return fmt.Errorf("Lemon Mail 连接到疑似代理 Fake-IP 地址失败，请检查系统代理或 TUN 路由是否生效，或排除邮箱域名的 Fake-IP 映射后清理 DNS 缓存: %w", err)
+			}
+		}
+	}
+	return err
+}
+
+func rpaDesignerLemonMailRequestWithMetadata(ctx context.Context, service map[string]any, method, path string, payload any, query url.Values, token string) (*rpaDesignerLemonMailResponse, error) {
 	baseURL := strings.TrimRight(strings.TrimSpace(firstNonEmptyString(service["baseUrl"], service["lemonMailBaseUrl"])), "/")
 	if baseURL == "" {
 		return nil, fmt.Errorf("Lemon Mail baseUrl 为空")
@@ -124,10 +183,13 @@ func rpaDesignerLemonMailRequest(ctx context.Context, service map[string]any, me
 	if strings.TrimSpace(token) != "" {
 		req.Header.Set("Authorization", token)
 	}
-	client := &http.Client{Timeout: time.Duration(rpaDesignerConfigInt(service, "httpTimeoutMs", 30000)) * time.Millisecond}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = rpaDesignerLemonMailProxyFunc(resolveSystemProxyURL())
+	client := &http.Client{Transport: transport, Timeout: time.Duration(rpaDesignerConfigInt(service, "httpTimeoutMs", 30000)) * time.Millisecond}
+	defer client.CloseIdleConnections()
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, rpaDesignerLemonMailConnectionError(err)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
@@ -135,21 +197,32 @@ func rpaDesignerLemonMailRequest(ctx context.Context, service map[string]any, me
 		return nil, err
 	}
 	var envelope struct {
-		Code    int             `json:"code"`
+		Code    *int            `json:"code"`
 		Message string          `json:"message"`
 		Data    json.RawMessage `json:"data"`
 	}
-	if err := json.Unmarshal(data, &envelope); err != nil {
-		return nil, fmt.Errorf("Lemon Mail 响应解析失败（HTTP %d）: %w", resp.StatusCode, err)
+	decodeErr := json.Unmarshal(data, &envelope)
+	code := 0
+	if envelope.Code != nil {
+		code = *envelope.Code
 	}
-	if envelope.Code != 0 && envelope.Code != 200 {
-		return nil, fmt.Errorf("Lemon Mail %s %s 失败: %s", method, path, envelope.Message)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 || (envelope.Code != nil && code != 0 && code != 200) {
+		return nil, &rpaDesignerLemonMailAPIError{Status: resp.StatusCode, Code: code, Method: method, Path: path, Message: envelope.Message}
+	}
+	if decodeErr != nil {
+		return nil, fmt.Errorf("Lemon Mail 响应解析失败（HTTP %d）: %w", resp.StatusCode, decodeErr)
+	}
+	if envelope.Code == nil {
+		return nil, fmt.Errorf("Lemon Mail %s 响应缺少 code 状态字段", path)
 	}
 	decoded := map[string]any{}
 	if len(envelope.Data) > 0 {
-		_ = json.Unmarshal(envelope.Data, &decoded)
+		if err := json.Unmarshal(envelope.Data, &decoded); err != nil {
+			return nil, fmt.Errorf("Lemon Mail %s data 格式无效: %w", path, err)
+		}
 	}
-	return decoded, nil
+	serverTime, _ := http.ParseTime(resp.Header.Get("Date"))
+	return &rpaDesignerLemonMailResponse{Data: decoded, ServerTime: serverTime}, nil
 }
 
 // rpaDesignerLemonMailLogin 登录换取 JWT token。
@@ -395,22 +468,31 @@ func parseRpaDesignerJSONWithHashComments(raw string) (map[string]any, error) {
 
 // rpaDesignerLemonMailCreateMailbox 在当前登录用户下创建 mailbox，不创建独立 user。
 func (a *App) rpaDesignerLemonMailCreateMailbox(ctx context.Context, service, config map[string]any) (string, string, error) {
+	address, accountID, _, err := a.rpaDesignerLemonMailCreateMailboxWithTime(ctx, service, config)
+	return address, accountID, err
+}
+
+func (a *App) rpaDesignerLemonMailCreateMailboxWithTime(ctx context.Context, service, config map[string]any) (string, string, time.Time, error) {
 	if err := rpaDesignerLemonMailValidate(service); err != nil {
-		return "", "", err
+		return "", "", time.Time{}, err
 	}
 	domain := rpaDesignerLemonMailSelectDomain(service, config)
 	if domain == "" {
-		return "", "", fmt.Errorf("Lemon Mail 缺少可用域名，请先登录读取并选择域名")
+		return "", "", time.Time{}, fmt.Errorf("Lemon Mail 缺少可用域名，请先登录读取并选择域名")
 	}
 	address := rpaDesignerLemonMailLocalPart(service, config) + "@" + domain
 	token, err := rpaDesignerLemonMailLogin(ctx, service)
 	if err != nil {
-		return "", "", err
+		return "", "", time.Time{}, err
 	}
-	decoded, err := rpaDesignerLemonMailRequest(ctx, service, http.MethodPost, "/api/account/add", map[string]any{"email": address}, nil, token)
+	response, err := rpaDesignerLemonMailRequestWithMetadata(ctx, service, http.MethodPost, "/api/account/add", map[string]any{"email": address}, nil, token)
 	if err != nil {
-		return "", "", err
+		return "", "", time.Time{}, err
 	}
+	decoded := response.Data
+	// Use the server's current response time, not the workstation clock or an old
+	// account createTime (account/add may restore a previously deleted mailbox).
+	serverTime := response.ServerTime
 	accountID := rpaDesignerLemonMailString(decoded["accountId"])
 	if accountID == "" {
 		accountID = rpaDesignerLemonMailString(decoded["id"])
@@ -439,9 +521,9 @@ func (a *App) rpaDesignerLemonMailCreateMailbox(ctx context.Context, service, co
 		}
 	}
 	if accountID == "" {
-		return "", "", fmt.Errorf("Lemon Mail 创建邮箱成功但未返回当前用户 accountId")
+		return "", "", time.Time{}, fmt.Errorf("Lemon Mail 创建邮箱成功但未返回当前用户 accountId")
 	}
-	return address, accountID, nil
+	return address, accountID, serverTime, nil
 }
 
 func rpaDesignerLemonMailAccountList(decoded map[string]any) []map[string]any {
@@ -479,9 +561,14 @@ func rpaDesignerLemonMailListMessages(ctx context.Context, service map[string]an
 	query.Set("accountId", accountID)
 	query.Set("size", fmt.Sprintf("%d", rpaDesignerConfigInt(config, "mailLimit", rpaDesignerConfigInt(service, "mailLimit", 20))))
 	query.Set("type", "0")
+	// A shared login may have an aggregate inbox enabled; read this mailbox only.
+	query.Set("allReceive", "0")
 	decoded, err := rpaDesignerLemonMailRequest(ctx, service, http.MethodGet, "/api/email/list", nil, query, token)
 	if err != nil {
 		return nil, err
+	}
+	if _, ok := decoded["list"].([]any); !ok {
+		return nil, fmt.Errorf("Lemon Mail 收件响应缺少 list 邮件数组")
 	}
 	return rpaDesignerLemonMailMessagesFromResponse(decoded), nil
 }
@@ -492,14 +579,80 @@ func rpaDesignerLemonMailMessagesFromResponse(decoded map[string]any) []interfac
 	for _, item := range rawList {
 		mapped := anyMapFromAny(item)
 		messages = append(messages, map[string]any{
+			"emailId": mapped["emailId"],
 			"sender":  firstNonEmptyString(mapped["sendEmail"], mapped["name"]),
 			"subject": mapped["subject"],
-			"text":    firstNonEmptyString(mapped["text"], mapped["content"]),
+			"text":    mapped["text"],
+			"html":    mapped["content"],
+			"to":      firstNonEmptyString(mapped["toEmail"], mapped["recipient"]),
 			"code":    mapped["code"],
 			"time":    mapped["createTime"],
 		})
 	}
 	return messages
+}
+
+// The list endpoint may return only the first 300 characters. Fetch full bodies
+// for eligible messages when the preview has no code, preserving list metadata.
+func rpaDesignerLemonMailPollCode(ctx context.Context, service, config map[string]any, token, targetEmail string, details map[string]map[string]any) (string, any, rpaDesignerEmailCodeDiagnostics, error) {
+	messages, err := rpaDesignerLemonMailListMessages(ctx, service, token, targetEmail, config)
+	if err != nil || len(messages) == 0 {
+		return "", nil, rpaDesignerEmailCodeDiagnostics{}, err
+	}
+	response := map[string]any{"messages": messages}
+	code, message, diagnostics := rpaDesignerExtractEmailCodeWithDiagnostics(response, config, service)
+	if code != "" || !rpaDesignerConfigBool(config, "fetchDetails", rpaDesignerConfigBool(service, "fetchDetails", true)) {
+		return code, message, diagnostics, nil
+	}
+	limit := rpaDesignerConfigInt(config, "detailLimit", rpaDesignerConfigInt(service, "detailLimit", 5))
+	if limit < 1 {
+		limit = 5
+	}
+	var lastErr error
+	for _, candidate := range rpaDesignerEmailCandidatesLatestFirst(messages) {
+		if limit == 0 {
+			break
+		}
+		mapped := anyMapFromAny(candidate)
+		id := rpaDesignerLemonMailString(mapped["emailId"])
+		if id == "" {
+			continue
+		}
+		_, _, filtered := rpaDesignerExtractEmailCodeWithDiagnostics(map[string]any{"messages": []any{candidate}}, config, service)
+		if filtered.BeforeBaseline+filtered.RecipientMismatch+filtered.SenderMismatch > 0 {
+			continue
+		}
+		limit--
+		detail, exists := details[id]
+		if !exists {
+			detail, err = rpaDesignerLemonMailRequest(ctx, service, http.MethodGet, "/api/email/content", nil, url.Values{"emailId": {id}}, token)
+			if err != nil {
+				if rpaDesignerLemonMailErrorHasStatus(err, http.StatusUnauthorized) || rpaDesignerLemonMailErrorHasStatus(err, http.StatusForbidden) {
+					return "", nil, diagnostics, err
+				}
+				lastErr = err
+				continue
+			}
+			details[id] = detail
+		}
+		mapped["text"] = detail["text"]
+		mapped["html"] = detail["content"]
+	}
+	code, message, diagnostics = rpaDesignerExtractEmailCodeWithDiagnostics(response, config, service)
+	return code, message, diagnostics, lastErr
+}
+
+func rpaDesignerLemonMailTimeoutError(targetEmail string, diagnostics rpaDesignerEmailCodeDiagnostics, config, service map[string]any, lastErr error) error {
+	detail := fmt.Sprintf("Lemon Mail 等待验证码超时，邮箱 %s；最近一次查询：邮件 %d 封，时间过滤 %d 封，收件人不符 %d 封，发件人不符 %d 封，关键词不符 %d 封，未提取到验证码 %d 封", targetEmail, diagnostics.Messages, diagnostics.BeforeBaseline, diagnostics.RecipientMismatch, diagnostics.SenderMismatch, diagnostics.SubjectMismatch, diagnostics.NoCode)
+	if diagnostics.BeforeBaseline > 0 {
+		if cutoff, ok := rpaDesignerEmailFilterAfterTime(config, service); ok {
+			detail += fmt.Sprintf("；时间下限 %s，请检查运行电脑的系统时间，或临时开启“允许旧邮件验证码”验证是否为时间过滤", cutoff.Format(time.RFC3339))
+		}
+	}
+	if lastErr != nil {
+		return fmt.Errorf("%s；最近请求错误: %w", detail, lastErr)
+	}
+	return errors.New(detail)
 }
 
 // rpaDesignerLemonMailWaitForCode 轮询 /api/email/list 直到提取验证码或超时。
@@ -515,10 +668,6 @@ func (a *App) rpaDesignerLemonMailWaitForCode(ctx context.Context, service map[s
 	if targetEmail == "" {
 		return "", nil, fmt.Errorf("Lemon Mail 查信需要目标邮箱地址")
 	}
-	token, err := rpaDesignerLemonMailLogin(ctx, service)
-	if err != nil {
-		return "", nil, err
-	}
 	timeoutMS := rpaDesignerConfigInt(config, "timeoutMs", rpaDesignerConfigInt(service, "timeoutMs", 120000))
 	if timeoutMS <= 0 {
 		timeoutMS = 120000
@@ -527,28 +676,59 @@ func (a *App) rpaDesignerLemonMailWaitForCode(ctx context.Context, service map[s
 	if intervalMS < 500 {
 		intervalMS = 500
 	}
-	deadline := time.Now().Add(time.Duration(timeoutMS) * time.Millisecond)
+	pollCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMS)*time.Millisecond)
+	defer cancel()
 	var lastErr error
-	for {
+	diagnostics := rpaDesignerEmailCodeDiagnostics{}
+	timeoutError := func() error {
 		if err := ctx.Err(); err != nil {
-			return "", nil, err
+			return err
 		}
-		messages, err := rpaDesignerLemonMailListMessages(ctx, service, token, targetEmail, config)
-		if err == nil {
-			if code, message := rpaDesignerExtractEmailCode(map[string]any{"messages": messages}, config, service); code != "" {
-				return code, message, nil
-			}
-		} else {
+		return rpaDesignerLemonMailTimeoutError(targetEmail, diagnostics, config, service, lastErr)
+	}
+	token, err := rpaDesignerLemonMailLogin(pollCtx, service)
+	if err != nil {
+		if pollCtx.Err() != nil {
 			lastErr = err
+			return "", nil, timeoutError()
 		}
-		if time.Now().After(deadline) {
-			if lastErr != nil {
-				return "", nil, fmt.Errorf("Lemon Mail 等待验证码超时: %w", lastErr)
+		return "", nil, err
+	}
+	details := map[string]map[string]any{}
+	refreshed := false
+	for {
+		if pollCtx.Err() != nil {
+			return "", nil, timeoutError()
+		}
+		code, message, currentDiagnostics, err := rpaDesignerLemonMailPollCode(pollCtx, service, config, token, targetEmail, details)
+		diagnostics = currentDiagnostics
+		if code != "" {
+			return code, message, nil
+		}
+		lastErr = err // A successful poll clears a previous transient request error.
+		if pollCtx.Err() != nil {
+			return "", nil, timeoutError()
+		}
+		if rpaDesignerLemonMailErrorHasStatus(err, http.StatusUnauthorized) {
+			if refreshed {
+				return "", nil, fmt.Errorf("Lemon Mail 收码登录会话再次失效（401），已自动重新登录一次；请检查同账号多人或多任务登录造成的会话覆盖/数量限制: %w", err)
 			}
-			return "", nil, fmt.Errorf("Lemon Mail 等待验证码超时，未从邮箱 %s 中提取到验证码", targetEmail)
+			token, err = rpaDesignerLemonMailLogin(pollCtx, service)
+			if err != nil {
+				lastErr = err
+				if pollCtx.Err() != nil {
+					return "", nil, timeoutError()
+				}
+				return "", nil, fmt.Errorf("Lemon Mail 收码会话失效后重新登录失败: %w", err)
+			}
+			refreshed = true
+			continue
 		}
-		if err := rpaDesignerSleep(ctx, intervalMS); err != nil {
-			return "", nil, err
+		if rpaDesignerLemonMailErrorHasStatus(err, http.StatusForbidden) {
+			return "", nil, fmt.Errorf("Lemon Mail 当前账号没有读取此邮箱或邮件正文的权限（403）: %w", err)
+		}
+		if err := rpaDesignerSleep(pollCtx, intervalMS); err != nil {
+			return "", nil, timeoutError()
 		}
 	}
 }
