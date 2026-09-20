@@ -429,7 +429,7 @@ export function EmailNodeLemonMailSettings({ config, onUpdateConfig }: {
         const currentSelected = selectedDomains.filter(domain => available.includes(domain))
         const nextSelected = currentSelected.length > 0 ? currentSelected : available
         updateConfigFields({ availableDomains: available, domains: nextSelected, defaultDomain: nextSelected[0] })
-        setMessage(`测试通过，已读取 ${available.length} 个域名；当前已选择 ${nextSelected.length} 个。`)
+        setMessage(`测试通过，当前账号可用 ${available.length} 个域名；已选择 ${nextSelected.length} 个。`)
       } else {
         setMessage('测试通过，但服务端未返回域名列表。')
       }
@@ -474,7 +474,7 @@ export function EmailNodeLemonMailSettings({ config, onUpdateConfig }: {
       </div>
       {availableDomains.length > 0 ? (
         <div className="mt-2 rounded-md border border-[var(--color-border-muted)] p-2">
-          <div className="mb-1 text-xs font-medium text-[var(--color-text-primary)]">已读取的可用域名（关闭并重新打开节点仍会保留）</div>
+          <div className="mb-1 text-xs font-medium text-[var(--color-text-primary)]">当前账号可用域名（关闭并重新打开节点仍会保留）</div>
           <div className="flex flex-wrap gap-2">
             {availableDomains.map(domain => (
               <label key={domain} className="flex cursor-pointer items-center gap-1.5 text-xs text-[var(--color-text-secondary)]">
@@ -484,7 +484,7 @@ export function EmailNodeLemonMailSettings({ config, onUpdateConfig }: {
               </label>
             ))}
           </div>
-          <div className="mt-1 text-[10px] text-[var(--color-text-muted)]">domains 中的选中项用于生成；availableDomains 保存服务端完整列表。</div>
+          <div className="mt-1 text-[10px] text-[var(--color-text-muted)]">选中的域名用于创建邮箱；更换账号后请重新测试，更新该账号的可用域名。</div>
         </div>
       ) : (
         <div className="mt-2 rounded-md border border-dashed border-[var(--color-border-muted)] px-2 py-2 text-xs text-[var(--color-text-muted)]">尚未读取域名，请点击“测试联通并读取域名”。</div>

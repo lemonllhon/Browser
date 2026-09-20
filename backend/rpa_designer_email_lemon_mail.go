@@ -20,7 +20,7 @@ import (
 //
 // 管理员和普通用户共用同一条逻辑，只操作当前登录账号的 mailbox：
 //   1. 登录     POST /api/login
-//   2. 读取域名 GET  /api/setting/query
+//   2. 读取域名 GET  /api/setting/websiteConfig + /api/my/loginUserInfo
 //   3. 建邮箱   POST /api/account/add（不创建独立 user）
 //   4. 收件     GET  /api/email/list?accountId=...&type=0
 //
@@ -378,7 +378,9 @@ func rpaDesignerLemonMailLocalPart(service, config map[string]any) string {
 	}
 }
 
-// rpaDesignerLemonMailFetchDomains 登录后读取服务端 domainList，返回去重后的域名。
+// rpaDesignerLemonMailFetchDomains uses the same public configuration and current
+// account endpoints as the website. /setting/query requires management rights
+// unrelated to creating or receiving mail and must not gate ordinary users.
 func rpaDesignerLemonMailFetchDomains(ctx context.Context, service map[string]any) ([]string, error) {
 	if err := rpaDesignerLemonMailValidate(service); err != nil {
 		return nil, err
@@ -387,37 +389,77 @@ func rpaDesignerLemonMailFetchDomains(ctx context.Context, service map[string]an
 	if err != nil {
 		return nil, err
 	}
-	decoded, err := rpaDesignerLemonMailRequest(ctx, service, http.MethodGet, "/api/setting/query", nil, nil, token)
+	website, err := rpaDesignerLemonMailRequest(ctx, service, http.MethodGet, "/api/setting/websiteConfig", nil, nil, "")
 	if err != nil {
 		return nil, err
 	}
+	user, err := rpaDesignerLemonMailRequest(ctx, service, http.MethodGet, "/api/my/loginUserInfo", nil, nil, token)
+	if err != nil {
+		return nil, err
+	}
+	domains := rpaDesignerLemonMailDomainList(website["domainList"])
+	if len(domains) == 0 {
+		return nil, fmt.Errorf("Lemon Mail 登录成功，但网站配置未返回可用域名")
+	}
+	isAdmin := rpaDesignerLemonMailString(user["type"]) == "0"
+	for _, permission := range anySliceFromAny(user["permKeys"]) {
+		if permission == "*" {
+			isAdmin = true
+		}
+	}
+	if isAdmin {
+		return domains, nil
+	}
+	// An empty role allowlist means all site domains, matching account/add.
+	allowed := rpaDesignerLemonMailDomainList(anyMapFromAny(user["role"])["availDomain"])
+	loginEmail := firstNonEmptyString(user["email"], rpaDesignerLemonMailLoginEmail(service))
+	_, ownDomain, _ := strings.Cut(strings.ToLower(loginEmail), "@")
+	excludeOwn := rpaDesignerConfigInt(website, "excludeOwnDomain", 0) == 1
+	result := make([]string, 0, len(domains))
+	for _, domain := range domains {
+		if len(allowed) > 0 && !containsDomain(allowed, domain) {
+			continue
+		}
+		if excludeOwn && domain == ownDomain {
+			continue
+		}
+		result = append(result, domain)
+	}
+	if len(result) == 0 {
+		return nil, fmt.Errorf("Lemon Mail 登录成功，但当前账号没有可用于创建邮箱的域名，请检查账号域名权限及排除自身域名设置")
+	}
+	return result, nil
+}
+
+func rpaDesignerLemonMailDomainList(value any) []string {
 	result := []string{}
-	appendDomain := func(value any) {
-		text := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(stringFromAny(value)), "@"), ".")
+	appendDomain := func(value string) {
+		text := strings.ToLower(strings.TrimLeft(strings.TrimSpace(value), "@."))
 		if text == "" {
 			return
 		}
-		for _, existing := range result {
-			if strings.EqualFold(existing, text) {
-				return
-			}
+		if containsDomain(result, text) {
+			return
 		}
 		result = append(result, text)
 	}
-	if values, ok := decoded["domainList"].([]any); ok {
-		for _, value := range values {
-			appendDomain(value)
+	switch values := value.(type) {
+	case []any:
+		for _, item := range values {
+			if text, ok := item.(string); ok {
+				appendDomain(text)
+			}
+		}
+	case []string:
+		for _, text := range values {
+			appendDomain(text)
+		}
+	case string:
+		for _, text := range strings.Split(values, ",") {
+			appendDomain(text)
 		}
 	}
-	if text := strings.TrimSpace(stringFromAny(decoded["domainList"])); text != "" {
-		for _, value := range strings.Split(text, ",") {
-			appendDomain(value)
-		}
-	}
-	if len(result) == 0 {
-		return nil, fmt.Errorf("Lemon Mail 登录成功但未返回可用域名")
-	}
-	return result, nil
+	return result
 }
 
 // parseRpaDesignerJSONWithHashComments 支持字符串外的 # 整行/行尾注释。

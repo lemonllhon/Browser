@@ -18,7 +18,7 @@ export const lemonMailConfigTemplate = `{
   "loginEmail": "",
   # 当前登录账号密码
   "loginPassword": "",
-  # 登录后从服务端返回的全部可用域名（不要手动删除）
+  # 登录后读取的当前账号可用域名（已按账号权限筛选）
   "availableDomains": [],
   # 实际用于生成的域名，可从 availableDomains 多选
   "domains": [],

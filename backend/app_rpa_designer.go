@@ -2850,7 +2850,7 @@ func (a *App) RpaDesignerEmailServiceTest(ctx context.Context, input RpaDesigner
 		if err != nil {
 			return &RpaDesignerEmailServiceTestResult{OK: false, Method: "lemon-mail-login", Message: err.Error(), CheckedAt: checkedAt}, nil
 		}
-		return &RpaDesignerEmailServiceTestResult{OK: true, Method: "lemon-mail-login", Message: "Lemon Mail 登录成功，域名读取成功", Domains: domains, CheckedAt: checkedAt}, nil
+		return &RpaDesignerEmailServiceTestResult{OK: true, Method: "lemon-mail-login", Message: "Lemon Mail 登录成功，已读取当前账号可用域名", Domains: domains, CheckedAt: checkedAt}, nil
 	}
 	email := ""
 	sessionID := ""
