@@ -101,38 +101,49 @@ func TestRpaDesignerEmailRunIgnoresBindingsOutsideExecutionScope(t *testing.T) {
 }
 
 func TestRpaDesignerDependencyBindingVerificationUsesReachableScope(t *testing.T) {
-	for _, activeClick := range []bool{false, true} {
-		collector := &rpaAuthorizationScopeCollector{}
-		service := grounding.NewService(collector)
-		t.Cleanup(service.Shutdown)
-		nodes := []string{"email"}
-		if activeClick {
-			nodes = append(nodes, "click")
-		}
-		snapshot := authorization.RunStartSnapshot{ProfileID: "profile", TargetID: "live-target",
-			Dependencies: map[string]authorization.DependencySnapshot{"workflow:child": {
-				Definition: sharedrpa.WorkflowDefinition{SchemaVersion: 1, Nodes: []sharedrpa.WorkflowNode{
-					{ID: "email", Type: "email", Config: map[string]any{"mode": "receive-code"}}, staleSignupClick("click"),
-				}},
-				Reachable: authorization.ReachableRiskProjection{OwnerID: "child", StartNodeID: "email", NodeIDs: nodes},
-				CallPaths: []string{"root/call"},
-			}},
-		}
-		verification, err := verifyDependencyBindings(context.Background(), service, snapshot, grounding.BindingVerification{Fresh: true})
-		if activeClick {
-			var authErr *authorization.Error
-			if !errors.As(err, &authErr) || authErr.Code != authorization.CodeBindingStale {
-				t.Fatalf("reachable child binding was not checked: %v", err)
-			}
-		} else if err != nil || !verification.Fresh || collector.calls != 0 {
-			t.Fatalf("unreachable child binding blocked the run: %v, %+v", err, verification)
+	for _, repair := range []bool{false, true} {
+		for _, activeClick := range []bool{false, true} {
+			t.Run(fmt.Sprintf("repair=%t/active=%t", repair, activeClick), func(t *testing.T) {
+				collector := &rpaAuthorizationScopeCollector{}
+				service := grounding.NewService(collector)
+				t.Cleanup(service.Shutdown)
+				nodes := []string{"email"}
+				if activeClick {
+					nodes = append(nodes, "click")
+				}
+				snapshot := authorization.RunStartSnapshot{ProfileID: "profile", TargetID: "live-target",
+					Dependencies: map[string]authorization.DependencySnapshot{"workflow:child": {
+						Definition: sharedrpa.WorkflowDefinition{SchemaVersion: 1, Nodes: []sharedrpa.WorkflowNode{
+							{ID: "email", Type: "email", Config: map[string]any{"mode": "receive-code"}}, staleSignupClick("click"),
+						}},
+						Reachable: authorization.ReachableRiskProjection{OwnerID: "child", StartNodeID: "email", NodeIDs: nodes},
+						CallPaths: []string{"root/call"},
+					}},
+				}
+				if repair {
+					snapshot.RepairCheckpointID = "repair-checkpoint"
+				}
+				verification, err := verifyDependencyBindings(context.Background(), service, snapshot, grounding.BindingVerification{Fresh: true})
+				if repair && activeClick {
+					var authErr *authorization.Error
+					if !errors.As(err, &authErr) || authErr.Code != authorization.CodeBindingStale || collector.calls != 1 {
+						t.Fatalf("repair resume did not check reachable child binding: %v", err)
+					}
+				} else if err != nil || !verification.Fresh || collector.calls != 0 {
+					t.Fatalf("child DOM binding blocked the run: %v, %+v", err, verification)
+				} else if activeClick && (verification.CheckedBindingCount != 1 || len(verification.Results) != 1 || verification.Results[0].Status != "deferred") {
+					t.Fatalf("child binding contract was not checked: %+v", verification)
+				}
+			})
 		}
 	}
 }
 
-func TestRpaDesignerScopedRunsStillVerifyReachableBindings(t *testing.T) {
+func TestRpaDesignerScopedRunsStillVerifyReachableBindingContracts(t *testing.T) {
+	invalid := staleSignupClick("click")
+	invalid.Config["selector"] = "#changed-without-updating-binding"
 	definition := sharedrpa.WorkflowDefinition{SchemaVersion: 1,
-		Nodes: []sharedrpa.WorkflowNode{{ID: "email", Type: "email", Config: map[string]any{"mode": "receive-code"}}, staleSignupClick("click")},
+		Nodes: []sharedrpa.WorkflowNode{{ID: "email", Type: "email", Config: map[string]any{"mode": "receive-code"}}, invalid},
 		Edges: []sharedrpa.WorkflowEdge{{Source: "email", Target: "click"}}, Variables: map[string]string{}, Settings: map[string]string{},
 	}
 	definition = strictAuthorizationScopeDefinition(definition)
@@ -152,8 +163,8 @@ func TestRpaDesignerScopedRunsStillVerifyReachableBindings(t *testing.T) {
 			_, err := app.RpaDesignerRunPreflight(context.Background(), RpaDesignerRunInput{ProfileID: "profile", WorkflowID: workflowID, DefinitionJSON: string(encoded), RunMode: tc.mode, StartNodeID: tc.start, RunID: "scoped-binding"})
 			var authErr *authorization.Error
 			if tc.stale {
-				if !errors.As(err, &authErr) || authErr.Code != authorization.CodeBindingStale || collector.calls != 1 {
-					t.Fatalf("reachable stale binding was not checked: calls=%d, error=%v", collector.calls, err)
+				if !errors.As(err, &authErr) || authErr.Code != authorization.CodeBindingStale || collector.calls != 0 {
+					t.Fatalf("reachable invalid binding contract was not checked: calls=%d, error=%v", collector.calls, err)
 				}
 			} else if err != nil || collector.calls != 0 {
 				t.Fatalf("single email checked a downstream binding: calls=%d, error=%v", collector.calls, err)

@@ -178,10 +178,12 @@ func (a *App) prepareRpaDesignerAuthorization(ctx context.Context, input RpaDesi
 		RepairCheckpointID: repairCheckpointID, RepairCheckpointDigest: repairCheckpointDigest, RepairStateDigest: repairStateDigest,
 	}
 	reader := authorization.RunSnapshotReaderFunc(func(context.Context, string) (authorization.RunSnapshotData, error) { return data, nil })
-	// Freeze the full workflow and resolve the same execution scope used by the
-	// runner/risk policy before checking DOM bindings. A from-node or single-node
-	// email run must not validate controls on an earlier signup page.
-	// This provisional snapshot is never authorized or returned before verification.
+	// Freeze the full workflow and resolve the runner/risk scope before checking
+	// binding contracts. Ordinary runs resolve DOM selectors when each node executes:
+	// the current page cannot contain every downstream page, dialog or conditional
+	// element, especially after a failed/cancelled run. AI repair resumes retain
+	// live verification against their checkpoint. This provisional snapshot is
+	// never authorized or returned before verification.
 	snapshot, err := authorization.BuildRunStartSnapshot(ctx, reader, request, bindings)
 	if err != nil {
 		return rpaPreparedAuthorization{}, err
@@ -196,7 +198,8 @@ func (a *App) prepareRpaDesignerAuthorization(ctx context.Context, input RpaDesi
 		}
 		bindings, err = service.VerifyBindings(ctx, grounding.VerifyBindingsRequest{
 			ProfileID: profileID, TargetID: targetID,
-			Definition: rpaDesignerBindingVerificationScope(snapshot.Definition, snapshot.Reachable),
+			Definition:         rpaDesignerBindingVerificationScope(snapshot.Definition, snapshot.Reachable),
+			DeferDOMValidation: !rpaDesignerRunUsesAssistantDOMFreshness(origin, repairCheckpointID),
 		})
 		if err != nil {
 			return rpaPreparedAuthorization{}, err
@@ -360,7 +363,8 @@ func verifyDependencyBindings(ctx context.Context, service *grounding.Service, s
 		dependency := snapshot.Dependencies[key]
 		verification, err := service.VerifyBindings(ctx, grounding.VerifyBindingsRequest{
 			ProfileID: snapshot.ProfileID, TargetID: snapshot.TargetID,
-			Definition: rpaDesignerBindingVerificationScope(dependency.Definition, dependency.Reachable),
+			Definition:         rpaDesignerBindingVerificationScope(dependency.Definition, dependency.Reachable),
+			DeferDOMValidation: snapshot.RepairCheckpointID == "",
 		})
 		if err != nil {
 			return grounding.BindingVerification{}, err

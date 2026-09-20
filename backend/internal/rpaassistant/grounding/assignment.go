@@ -163,6 +163,9 @@ func (s *Service) consumeUserPickObservation(ctx context.Context, req ConsumeUse
 }
 
 func (s *Service) VerifyBindings(ctx context.Context, req VerifyBindingsRequest) (BindingVerification, error) {
+	if err := ctx.Err(); err != nil {
+		return BindingVerification{}, err
+	}
 	if err := s.requireCatalog(); err != nil {
 		return BindingVerification{}, err
 	}
@@ -172,12 +175,16 @@ func (s *Service) VerifyBindings(ctx context.Context, req VerifyBindingsRequest)
 	if !definitionHasSelectorBindings(req.Definition, s.catalog) {
 		return legacyBindingVerification(req.Definition, s.catalog), nil
 	}
-	if err := s.requireCollector(); err != nil {
-		return BindingVerification{}, err
-	}
-	current, err := s.collectCurrent(ctx, req.ProfileID, req.TargetID)
-	if err != nil {
-		return BindingVerification{}, err
+	var current PageContextSnapshot
+	if !req.DeferDOMValidation {
+		if err := s.requireCollector(); err != nil {
+			return BindingVerification{}, err
+		}
+		var err error
+		current, err = s.collectCurrent(ctx, req.ProfileID, req.TargetID)
+		if err != nil {
+			return BindingVerification{}, err
+		}
 	}
 	verification := BindingVerification{Fresh: true, DOMSignature: current.DOMSignature, Results: []BindingResult{}}
 	for _, node := range req.Definition.Nodes {
@@ -209,6 +216,11 @@ func (s *Service) VerifyBindings(ctx context.Context, req VerifyBindingsRequest)
 				if strings.TrimSpace(stringValue(nativeSelector)) != binding.Selected.Selector || (findByPath != "" && strings.TrimSpace(stringValue(findByValue)) != binding.Selected.Kind) {
 					result.Status, result.Reason = "invalid", "native_selector_mismatch"
 					verification.markBindingFailure(result)
+					continue
+				}
+				if req.DeferDOMValidation {
+					result.Status, result.Reason = "deferred", "runtime_resolution"
+					verification.Results = append(verification.Results, result)
 					continue
 				}
 				if !pagePatternMatches(binding.PagePattern, current.CanonicalURL) {

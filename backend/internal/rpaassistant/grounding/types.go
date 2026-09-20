@@ -411,6 +411,10 @@ type VerifyBindingsRequest struct {
 	ProfileID  string
 	TargetID   string
 	Definition sharedrpa.WorkflowDefinition
+	// Ordinary workflow runs resolve elements as each node executes. Keep checking
+	// binding contracts, but do not require future elements on the current page.
+	// The default remains live verification for Assistant and repair operations.
+	DeferDOMValidation bool
 }
 
 type BindingVerification struct {
