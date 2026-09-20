@@ -1,6 +1,8 @@
 ﻿# OS
 .DS_Store
 Thumbs.db
+# Windows reserved-name files accidentally created by shell redirection
+/[Nn][Uu][Ll]
 
 # IDE / Editor
 .vscode/

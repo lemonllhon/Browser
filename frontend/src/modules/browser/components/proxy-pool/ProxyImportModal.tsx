@@ -149,9 +149,9 @@ export function ProxyImportModal({
                 value={directText}
                 onChange={e => onDirectTextChange(e.target.value)}
                 rows={8}
-                placeholder={`124.155.254.202:8938:T2n4c7u6Q5B3:H4H6j9q5h5v8\n124.155.246.100:9752:a2G8i8f2u2N6:A9q1Q9A4h5D7\nsocks5://127.0.0.1:1080 本地SOCKS5`}
+                placeholder={`192.0.2.1:8080:username:password\nusername:password@192.0.2.1:8080\n192.0.2.1:8080@username:password\nusername:password:192.0.2.1:8080\nsocks5://username:password@127.0.0.1:1080 本地SOCKS5`}
               />
-              <p className="text-xs text-[var(--color-text-muted)] mt-1">每行一个代理，支持 host:port、host:port:账号:密码、标准 URL；未写协议时使用下方选择的协议</p>
+              <p className="text-xs text-[var(--color-text-muted)] mt-1">每行一个代理，自动识别地址:端口前后或两侧的账号、密码，支持冒号、@、空格或制表符分隔；账号在前、密码在后，行尾可加名称。未写协议时使用下方选择的协议；无法判断时请用单条表单</p>
             </FormItem>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <FormItem label="单条协议">

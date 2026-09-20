@@ -1,3 +1,10 @@
+# Use LF for text files on every platform.
+* text=auto eol=lf
+
+# Windows batch scripts use CRLF in the working tree.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
 /.gitattributes text eol=lf
 /.gitignore text eol=lf
 *.sh text eol=lf

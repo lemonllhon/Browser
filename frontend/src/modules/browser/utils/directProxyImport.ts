@@ -113,7 +113,7 @@ export function parseDirectProxyConfig(raw: string): Omit<DirectImportForm, 'pro
     return {
       protocol: protocol as DirectProxyProtocol,
       server: parsed.hostname.replace(/^\[(.*)\]$/, '$1'),
-      port: parsed.port,
+      port: parsed.port || (protocol === 'http' ? '80' : protocol === 'https' ? '443' : ''),
       username: parsed.username ? decodeProxyCredential(parsed.username) : '',
       password: parsed.password ? decodeProxyCredential(parsed.password) : '',
     }
@@ -122,68 +122,173 @@ export function parseDirectProxyConfig(raw: string): Omit<DirectImportForm, 'pro
   }
 }
 
-function parseDirectProxyLine(line: string, index: number, defaultProtocol: DirectProxyProtocol): DirectImportLineResult {
-  const raw = line.trim()
-  if (!raw) {
-    throw new Error('代理内容为空')
-  }
+interface DirectProxyEndpoint {
+  host: string
+  port: string
+  suffix: string
+}
 
-  const parts = raw.split(/\s+/)
-  const first = normalizeDirectProxyConfig(parts[0] || '')
-  const explicitName = parts.slice(1).join(' ').trim()
-  let candidate = first
-  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(candidate)) {
-    const colonParts = first.split(':')
-    if (colonParts.length >= 2 && colonParts.length <= 4) {
-      const [host, port, username = '', password = ''] = colonParts
-      try {
-        candidate = buildDirectProxyConfigFromParts(defaultProtocol, host, port, username, password)
-      } catch (error: unknown) {
-        const message = error instanceof Error ? error.message : ''
-        throw new Error(`第 ${index + 1} 行${message ? `：${message}` : '格式无效'}`)
-      }
-    } else {
-      candidate = `${defaultProtocol}://${first}`
+interface DirectProxyFields extends DirectProxyEndpoint {
+  username: string
+  password: string
+}
+
+function parseDirectProxyEndpoint(value: string, allowSuffix = false): DirectProxyEndpoint | null {
+  const match = /^(\[[^\]]+\]|[^:\s@/\\?#,|]+):(\d+)([/?#].*)?$/.exec(value)
+  if (!match || (!allowSuffix && match[3])) return null
+  return { host: match[1], port: match[2], suffix: match[3] || '' }
+}
+
+function splitDirectProxyCredentials(value: string): Pick<DirectProxyFields, 'username' | 'password'> {
+  const separator = value.indexOf(':')
+  return separator < 0
+    ? { username: value, password: '' }
+    : { username: value.slice(0, separator), password: value.slice(separator + 1) }
+}
+
+function directProxyHostScore(host: string): number {
+  // An IP, domain or localhost is stronger evidence than an account-like single label.
+  if (host.startsWith('[') || host.includes('.') || host.toLowerCase() === 'localhost') return 2
+  return /^\d+$/.test(host) ? 0 : 1
+}
+
+function selectDirectProxyFields(candidates: DirectProxyFields[]): DirectProxyFields {
+  if (!candidates.length) {
+    throw new Error('缺少有效主机或端口，请检查代理格式')
+  }
+  const bestScore = Math.max(...candidates.map(candidate => directProxyHostScore(candidate.host)))
+  const best = candidates.filter(candidate => directProxyHostScore(candidate.host) === bestScore)
+  const unique = best.filter((candidate, index) => best.findIndex(other => (
+    other.host === candidate.host && other.port === candidate.port && other.suffix === candidate.suffix
+      && other.username === candidate.username && other.password === candidate.password
+  )) === index)
+  if (unique.length !== 1) {
+    throw new Error('无法确定地址、端口与账号密码的位置，请使用单条表单填写')
+  }
+  return unique[0]
+}
+
+function splitDirectProxyParts(value: string): string[] {
+  const parts: string[] = []
+  let start = 0
+  for (let index = 0; index < value.length; index += 1) {
+    if (value[index] === '[') {
+      const closingBracket = value.indexOf(']', index + 1)
+      if (closingBracket >= 0) index = closingBracket
+    } else if (value[index] === ':') {
+      parts.push(value.slice(start, index))
+      start = index + 1
     }
   }
-  let parsedURL: URL
+  parts.push(value.slice(start))
+  return parts
+}
+
+function parseDirectProxyFields(value: string, explicitScheme: boolean): DirectProxyFields {
+  const endpoint = parseDirectProxyEndpoint(value, true)
+  if (endpoint) return { ...endpoint, username: '', password: '' }
+
+  const candidates: DirectProxyFields[] = []
+  for (let at = value.indexOf('@'); at >= 0; at = value.indexOf('@', at + 1)) {
+    const afterAuth = parseDirectProxyEndpoint(value.slice(at + 1), true)
+    if (!afterAuth) continue
+    const credentials = splitDirectProxyCredentials(value.slice(0, at))
+    const candidate = {
+      ...afterAuth,
+      username: decodeProxyCredential(credentials.username),
+      password: decodeProxyCredential(credentials.password),
+    }
+    // A valid explicit URL already defines where its credentials belong.
+    if (explicitScheme) return candidate
+    candidates.push(candidate)
+  }
+  const firstAt = value.indexOf('@')
+  if (firstAt >= 0) {
+    const beforeAuth = parseDirectProxyEndpoint(value.slice(0, firstAt))
+    if (beforeAuth) {
+      candidates.push({ ...beforeAuth, ...splitDirectProxyCredentials(value.slice(firstAt + 1)) })
+    }
+  }
+
+  // Keep bracketed IPv6 addresses intact and preserve colons inside passwords.
+  const parts = splitDirectProxyParts(value)
+  for (let index = 0; index < parts.length - 1; index += 1) {
+    const address = parseDirectProxyEndpoint(`${parts[index]}:${parts[index + 1]}`)
+    if (!address) continue
+    const credentials = [...parts.slice(0, index), ...parts.slice(index + 2)]
+    candidates.push({
+      ...address,
+      username: credentials[0] || '',
+      password: credentials.slice(1).join(':'),
+    })
+  }
+  return selectDirectProxyFields(candidates)
+}
+
+function normalizeDirectProxyFields(protocol: DirectProxyProtocol, fields: DirectProxyFields): string {
+  const config = buildDirectProxyConfigFromParts(protocol, fields.host, fields.port)
+  if (fields.password && !fields.username) throw new Error('填写密码时请同时填写用户名')
+  let parsed: URL
   try {
-    parsedURL = new URL(candidate)
+    parsed = new URL(config + fields.suffix)
+    parsed.username = encodeURIComponent(fields.username)
+    parsed.password = encodeURIComponent(fields.password)
   } catch {
-    throw new Error(`第 ${index + 1} 行不是有效代理地址`)
+    throw new Error('不是有效代理地址')
   }
+  if (!parsed.hostname) throw new Error('缺少有效主机或端口')
+  // URL removes HTTP :80 and HTTPS :443; proxy configurations need their explicit port.
+  const auth = parsed.username ? `${parsed.username}${parsed.password ? `:${parsed.password}` : ''}@` : ''
+  const suffix = `${parsed.pathname}${parsed.search}${parsed.hash}`.replace(/\/$/, '')
+  return `${protocol}://${auth}${parsed.hostname}:${Number(fields.port)}${suffix}`
+}
 
-  const scheme = parsedURL.protocol.replace(':', '').toLowerCase()
-  if (!['http', 'https', 'socks5'].includes(scheme)) {
-    throw new Error(`第 ${index + 1} 行协议不支持，仅支持 HTTP / HTTPS / SOCKS5`)
-  }
-  const port = Number(parsedURL.port || 0)
-  if (!parsedURL.hostname || !port || port < 1 || port > 65535) {
-    throw new Error(`第 ${index + 1} 行缺少有效主机或端口`)
-  }
-
-  const normalizedConfig = parsedURL.toString().replace(/\/$/, '')
-  const host = parsedURL.hostname.replace(/^\[(.*)\]$/, '$1')
-  return {
-    name: explicitName || resolveDirectProxyName('', scheme, host, port, index, ''),
-    config: normalizedConfig,
+function parseDirectProxyLine(line: string, index: number, defaultProtocol: DirectProxyProtocol): DirectImportLineResult {
+  try {
+    const raw = normalizeDirectProxyConfig(line)
+    const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//.exec(raw)
+    const scheme = schemeMatch ? schemeMatch[1].toLowerCase() : defaultProtocol
+    if (!DIRECT_PROXY_PROTOCOL_OPTIONS.some(option => option.value === scheme)) {
+      throw new Error('协议不支持，仅支持 HTTP / HTTPS / SOCKS5')
+    }
+    const protocol = scheme as DirectProxyProtocol
+    const content = schemeMatch ? raw.slice(schemeMatch[0].length) : raw
+    const parts = content.split(/\s+/)
+    let fields: DirectProxyFields
+    let explicitName: string
+    // Spreadsheet rows use four columns; URL / colon formats retain a free-form trailing name.
+    if (parts.length >= 4 && parts.slice(0, 4).every(part => !part.includes(':') || /^\[[^\]]+\]$/.test(part))) {
+      const candidates: DirectProxyFields[] = []
+      for (let position = 0; position < 3; position += 1) {
+        const endpoint = parseDirectProxyEndpoint(`${parts[position]}:${parts[position + 1]}`)
+        if (!endpoint) continue
+        const credentials = parts.slice(0, 4).filter((_, fieldIndex) => fieldIndex !== position && fieldIndex !== position + 1)
+        candidates.push({ ...endpoint, username: credentials[0], password: credentials[1] })
+      }
+      fields = selectDirectProxyFields(candidates)
+      explicitName = parts.slice(4).join(' ')
+    } else {
+      fields = parseDirectProxyFields(parts[0], Boolean(schemeMatch))
+      explicitName = parts.slice(1).join(' ')
+    }
+    const config = normalizeDirectProxyFields(protocol, fields)
+    const host = new URL(config).hostname.replace(/^\[(.*)\]$/, '$1')
+    return {
+      name: explicitName || resolveDirectProxyName('', protocol, host, Number(fields.port), index, ''),
+      config,
+    }
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : '格式无效'
+    throw new Error(`第 ${index + 1} 行：${message}`)
   }
 }
 
 export function parseDirectProxyBatchText(raw: string, defaultProtocol: DirectProxyProtocol): ImportCandidate[] {
-  const lines = raw
-    .split(/\r?\n/)
-    .map(line => line.trim())
-    .filter(line => line && !line.startsWith('#'))
-
-  if (lines.length === 0) return []
-
-  return lines.map((line, index) => {
-    const result = parseDirectProxyLine(line, index, defaultProtocol)
-    return {
-      proxyName: result.name,
-      proxyConfig: result.config,
-    }
+  return raw.split(/\r?\n/).flatMap((line, index) => {
+    const trimmed = line.trim()
+    if (!trimmed || trimmed.startsWith('#')) return []
+    const result = parseDirectProxyLine(trimmed, index, defaultProtocol)
+    return [{ proxyName: result.name, proxyConfig: result.config }]
   })
 }
 
@@ -231,8 +336,10 @@ export function buildDirectImportCandidate(form: DirectImportForm): ImportCandid
     throw new Error('请输入有效的代理地址')
   }
 
-  const normalizedConfig = normalizeDirectProxyConfig(parsedURL.toString()).replace(/\/$/, '')
   const normalizedServer = parsedURL.hostname.replace(/^\[(.*)\]$/, '$1')
+  const normalizedConfig = normalizeDirectProxyFields(form.protocol, {
+    host: normalizedServer, port: portInput, username, password, suffix: '',
+  })
 
   return {
     proxyName: resolveDirectProxyName(form.proxyName, form.protocol, normalizedServer, port, 0, ''),
