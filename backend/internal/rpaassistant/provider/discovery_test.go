@@ -180,6 +180,7 @@ func TestDiscoverOpenAPIOverridesAndAuthorization(t *testing.T) {
 		ModelsURL:          server.URL + "/special/models",
 		ResponsesURL:       server.URL + "/special/responses",
 		ChatCompletionsURL: server.URL + "/special/chat/completions",
+		MessagesURL:        server.URL + "/special/v1/messages",
 	}
 	if result.Endpoints != wantEndpoints {
 		t.Fatalf("endpoints = %#v, want %#v", result.Endpoints, wantEndpoints)
@@ -257,6 +258,7 @@ func TestInferenceEndpointDerivation(t *testing.T) {
 		ModelsURL:          "https://example.com/custom/v1/models",
 		ResponsesURL:       "https://example.com/custom/v1/responses",
 		ChatCompletionsURL: "https://example.com/manual/chat/completions",
+		MessagesURL:        "https://example.com/custom/v1/messages",
 	}
 	if endpoints != want {
 		t.Fatalf("endpoints = %#v, want %#v", endpoints, want)
@@ -266,8 +268,16 @@ func TestInferenceEndpointDerivation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("manual derivation: %v", err)
 	}
-	if manual.ResponsesURL != "https://example.com/nonstandard/responses" || manual.ChatCompletionsURL != "https://example.com/nonstandard/chat/completions" {
+	if manual.ResponsesURL != "https://example.com/nonstandard/responses" || manual.ChatCompletionsURL != "https://example.com/nonstandard/chat/completions" || manual.MessagesURL != "https://example.com/nonstandard/v1/messages" {
 		t.Fatalf("manual endpoints = %#v", manual)
+	}
+
+	deepSeekAnthropic, err := DeriveInferenceEndpoints(EndpointDerivation{ServiceURL: "https://api.deepseek.com/anthropic"})
+	if err != nil {
+		t.Fatalf("DeepSeek Anthropic derivation: %v", err)
+	}
+	if deepSeekAnthropic.MessagesURL != "https://api.deepseek.com/anthropic/v1/messages" {
+		t.Fatalf("DeepSeek Anthropic messages endpoint = %q", deepSeekAnthropic.MessagesURL)
 	}
 
 	_, err = DeriveInferenceEndpoints(EndpointDerivation{

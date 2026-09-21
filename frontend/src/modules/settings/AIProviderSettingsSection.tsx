@@ -39,6 +39,7 @@ const EMPTY_ENDPOINTS: RpaAssistantEndpointSet = {
   modelsUrl: '',
   responsesUrl: '',
   chatCompletionsUrl: '',
+  messagesUrl: '',
 }
 
 const EMPTY_DRAFT: ProviderDraft = {
@@ -55,6 +56,7 @@ const PROTOCOL_OPTIONS: Array<{ value: RpaAssistantProtocol; label: string }> = 
   { value: 'automatic', label: '自动' },
   { value: 'responses', label: 'Responses' },
   { value: 'chat_completions', label: 'Chat Completions' },
+  { value: 'anthropic_messages', label: 'Anthropic Messages' },
 ]
 
 const SECRET_STATE_COPY: Record<RpaAssistantKeyState, { label: string; detail: string; variant: 'default' | 'success' | 'warning' | 'error' }> = {
@@ -441,7 +443,7 @@ export function AIProviderSettingsSection({
             </FormItem>
 
             <FormItem label="协议">
-              <div role="radiogroup" aria-label="协议" className="grid h-9 grid-cols-3 overflow-hidden rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-0.5">
+              <div role="radiogroup" aria-label="协议" className="grid min-h-9 grid-cols-2 overflow-hidden rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-0.5 sm:grid-cols-4">
                 {PROTOCOL_OPTIONS.map(option => (
                   <button
                     key={option.value}
@@ -449,10 +451,10 @@ export function AIProviderSettingsSection({
                     role="radio"
                     aria-checked={draft.protocol === option.value}
                     disabled={busy}
-                    className={`min-w-0 rounded-md px-2 text-xs font-medium transition-colors ${draft.protocol === option.value ? 'bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] shadow-sm' : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)]'}`}
+                    className={`min-w-0 rounded-md px-2 py-1 text-xs font-medium leading-4 transition-colors ${draft.protocol === option.value ? 'bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] shadow-sm' : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)]'}`}
                     onClick={() => updateDraft('protocol', option.value)}
                   >
-                    <span className="block truncate">{option.label}</span>
+                    <span className="block whitespace-normal">{option.label}</span>
                   </button>
                 ))}
               </div>
@@ -502,10 +504,11 @@ export function AIProviderSettingsSection({
                 <Switch ariaLabel="手动覆盖端点" checked={manualEndpoints} disabled={busy} onChange={setManualEndpoints} />
               </div>
             </div>
-            <div className="grid grid-cols-1 gap-3 xl:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 xl:grid-cols-4">
               <EndpointInput label="Models" value={draft.endpoints.modelsUrl} disabled={!manualEndpoints || busy} onChange={value => updateEndpoint('modelsUrl', value)} />
               <EndpointInput label="Responses" value={draft.endpoints.responsesUrl} disabled={!manualEndpoints || busy} onChange={value => updateEndpoint('responsesUrl', value)} />
               <EndpointInput label="Chat Completions" value={draft.endpoints.chatCompletionsUrl} disabled={!manualEndpoints || busy} onChange={value => updateEndpoint('chatCompletionsUrl', value)} />
+              <EndpointInput label="Anthropic Messages" value={draft.endpoints.messagesUrl} disabled={!manualEndpoints || busy} onChange={value => updateEndpoint('messagesUrl', value)} />
             </div>
           </div>
 
@@ -780,6 +783,7 @@ function normalizeEndpoints(endpoints: RpaAssistantEndpointSet): RpaAssistantEnd
     modelsUrl: endpoints.modelsUrl.trim(),
     responsesUrl: endpoints.responsesUrl.trim(),
     chatCompletionsUrl: endpoints.chatCompletionsUrl.trim(),
+    messagesUrl: endpoints.messagesUrl.trim(),
   }
 }
 

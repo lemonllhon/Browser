@@ -28,7 +28,7 @@ func TestProviderSettingsRevision(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if saved.Revision != 1 || saved.Model != "model-a" {
+	if saved.Revision != 1 || saved.Model != "model-a" || saved.Endpoints.MessagesURL != metadata.Endpoints.MessagesURL {
 		t.Fatalf("saved settings = %#v", saved)
 	}
 	if _, err := privateStore.SaveMetadata(ctx, 0, metadata); !errors.Is(err, ErrRevisionConflict) {
@@ -85,6 +85,7 @@ func testProviderMetadata(model, fingerprint string) ProviderMetadata {
 			ModelsURL:          "https://example.com/v1/models",
 			ResponsesURL:       "https://example.com/v1/responses",
 			ChatCompletionsURL: "https://example.com/v1/chat/completions",
+			MessagesURL:        "https://example.com/v1/messages",
 		},
 		ScreenshotPolicy:             "ask",
 		ConversationRetentionEnabled: true,

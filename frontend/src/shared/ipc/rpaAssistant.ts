@@ -32,7 +32,7 @@ export const RPA_ASSISTANT_PROVIDER_SCHEMA_VERSION = 1
 const rpaAssistantProtoClient = new ProtoIpcClient()
 const textEncoder = new TextEncoder()
 
-export type RpaAssistantProtocol = 'automatic' | 'responses' | 'chat_completions'
+export type RpaAssistantProtocol = 'automatic' | 'responses' | 'chat_completions' | 'anthropic_messages'
 export type RpaAssistantStructuredMode = 'text' | 'json_schema' | 'function_tool'
 export type RpaAssistantKeyMode = 'persistent' | 'memory_only'
 export type RpaAssistantKeyState = 'unconfigured' | 'available' | 'locked' | 'denied' | 'unavailable' | 'memory_only' | 'key_missing_after_restart'
@@ -41,6 +41,7 @@ export type RpaAssistantEndpointSet = {
   modelsUrl: string
   responsesUrl: string
   chatCompletionsUrl: string
+  messagesUrl: string
 }
 
 export type RpaAssistantCapabilityAttempt = {
@@ -520,6 +521,7 @@ function encodeEndpointSet(input: RpaAssistantEndpointSet): Uint8Array {
     encodeStringField(1, input.modelsUrl),
     encodeStringField(2, input.responsesUrl),
     encodeStringField(3, input.chatCompletionsUrl),
+    encodeStringField(4, input.messagesUrl),
   ])
 }
 
@@ -531,6 +533,7 @@ function decodeEndpointSet(payload: Uint8Array): RpaAssistantEndpointSet {
     if (field.fieldNumber === 1) result.modelsUrl = text
     if (field.fieldNumber === 2) result.responsesUrl = text
     if (field.fieldNumber === 3) result.chatCompletionsUrl = text
+    if (field.fieldNumber === 4) result.messagesUrl = text
   }
   return result
 }
@@ -717,7 +720,7 @@ function emptyOperationEvent(): RpaAssistantProviderOperationEvent {
 }
 
 function normalizeEndpointSet(input?: Partial<RpaAssistantEndpointSet>): RpaAssistantEndpointSet {
-  return { modelsUrl: input?.modelsUrl || '', responsesUrl: input?.responsesUrl || '', chatCompletionsUrl: input?.chatCompletionsUrl || '' }
+  return { modelsUrl: input?.modelsUrl || '', responsesUrl: input?.responsesUrl || '', chatCompletionsUrl: input?.chatCompletionsUrl || '', messagesUrl: input?.messagesUrl || '' }
 }
 
 function emptyEndpointSet(): RpaAssistantEndpointSet {
@@ -725,7 +728,7 @@ function emptyEndpointSet(): RpaAssistantEndpointSet {
 }
 
 function normalizeProtocol(value: string): RpaAssistantProtocol {
-  if (value === 'responses' || value === 'chat_completions') return value
+  if (value === 'responses' || value === 'chat_completions' || value === 'anthropic_messages') return value
   return 'automatic'
 }
 

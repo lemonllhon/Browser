@@ -188,6 +188,8 @@ func invocationTarget(settings store.ProviderSettings) (provider.Protocol, strin
 		endpoint = settings.Endpoints.ResponsesURL
 	case provider.ProtocolChatCompletions:
 		endpoint = settings.Endpoints.ChatCompletionsURL
+	case provider.ProtocolAnthropicMessages:
+		endpoint = settings.Endpoints.MessagesURL
 	default:
 		return "", "", ErrCapabilityUnavailable
 	}

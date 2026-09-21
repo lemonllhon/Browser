@@ -13,7 +13,7 @@ func TestRpaAssistantProviderCodec(t *testing.T) {
 			ServiceURL:                   "https://provider.example/v1",
 			Protocol:                     "responses",
 			Model:                        "model-a",
-			Endpoints:                    RpaAssistantEndpointSet{ModelsURL: "https://provider.example/v1/models", ResponsesURL: "https://provider.example/v1/responses", ChatCompletionsURL: "https://provider.example/v1/chat/completions"},
+			Endpoints:                    RpaAssistantEndpointSet{ModelsURL: "https://provider.example/v1/models", ResponsesURL: "https://provider.example/v1/responses", ChatCompletionsURL: "https://provider.example/v1/chat/completions", MessagesURL: "https://provider.example/v1/messages"},
 			ScreenshotPolicy:             "always",
 			ConversationRetentionEnabled: true,
 			ConversationRetentionDays:    30,

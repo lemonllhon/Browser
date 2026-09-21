@@ -113,7 +113,7 @@ func (c *HTTPClient) fetch(ctx context.Context, target, serviceOrigin *url.URL, 
 	return fetchResult{statusCode: resp.StatusCode, header: resp.Header.Clone(), body: body}, nil
 }
 
-func (c *HTTPClient) postSSE(ctx context.Context, endpoint string, apiKey, payload []byte, policy TimeoutPolicy, handle func(sseEvent) error) error {
+func (c *HTTPClient) postSSE(ctx context.Context, endpoint string, protocol Protocol, apiKey, payload []byte, policy TimeoutPolicy, handle func(sseEvent) error) error {
 	target, err := parseProviderURL(endpoint)
 	if err != nil {
 		return err
@@ -137,7 +137,7 @@ func (c *HTTPClient) postSSE(ctx context.Context, endpoint string, apiKey, paylo
 	req.GetBody = nil
 	req.Header.Set("Accept", "text/event-stream")
 	req.Header.Set("Content-Type", "application/json")
-	if err := applyInferenceAuthorization(req, apiKey); err != nil {
+	if err := applyInferenceAuthorization(req, protocol, apiKey); err != nil {
 		return err
 	}
 
@@ -219,16 +219,26 @@ func effectiveTimeoutPolicy(policy TimeoutPolicy) (time.Duration, time.Duration)
 	return idle, total
 }
 
-func applyInferenceAuthorization(req *http.Request, apiKey []byte) error {
+func applyInferenceAuthorization(req *http.Request, protocol Protocol, apiKey []byte) error {
 	req.Header.Del("Authorization")
+	req.Header.Del("x-api-key")
+	req.Header.Del("anthropic-version")
 	if len(apiKey) == 0 {
+		if protocol == ProtocolAnthropicMessages {
+			req.Header.Set("anthropic-version", "2023-06-01")
+		}
 		return nil
 	}
 	key := string(apiKey)
 	if strings.ContainsAny(key, "\r\n") {
 		return newError(ErrorAuthenticationRejected, "Provider API key is invalid.", nil)
 	}
-	req.Header.Set("Authorization", "Bearer "+key)
+	if protocol == ProtocolAnthropicMessages {
+		req.Header.Set("x-api-key", key)
+		req.Header.Set("anthropic-version", "2023-06-01")
+	} else {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
 	return nil
 }
 
@@ -408,6 +418,8 @@ func isPrivateOrLoopback(address netip.Addr) bool {
 
 func applyAuthorization(req *http.Request, serviceOrigin *url.URL, kind ProbeKind, apiKey []byte) error {
 	req.Header.Del("Authorization")
+	req.Header.Del("x-api-key")
+	req.Header.Del("anthropic-version")
 	if (kind != ProbeModels && kind != ProbeInference) || len(apiKey) == 0 || !SameOrigin(req.URL, serviceOrigin) {
 		return nil
 	}
@@ -416,6 +428,8 @@ func applyAuthorization(req *http.Request, serviceOrigin *url.URL, kind ProbeKin
 		return newError(ErrorAuthenticationRejected, "Provider API key is invalid.", nil)
 	}
 	req.Header.Set("Authorization", "Bearer "+key)
+	req.Header.Set("x-api-key", key)
+	req.Header.Set("anthropic-version", "2023-06-01")
 	return nil
 }
 

@@ -18,16 +18,18 @@ import (
 func TestAuthorizationPolicy(t *testing.T) {
 	origin := mustProviderURL(t, "https://example.com:443")
 	tests := []struct {
-		name    string
-		target  string
-		kind    ProbeKind
-		want    string
-		wantErr ErrorCode
+		name        string
+		target      string
+		kind        ProbeKind
+		wantAuth    string
+		wantAPIKey  string
+		wantVersion string
+		wantErr     ErrorCode
 	}{
-		{"same-origin models", "https://EXAMPLE.com/models", ProbeModels, "Bearer key-value", ""},
-		{"same-origin inference", "https://example.com/v1/responses", ProbeInference, "Bearer key-value", ""},
-		{"OpenAPI never receives bearer", "https://example.com/openapi.json", ProbeOpenAPI, "", ""},
-		{"cross-origin models", "https://other.example.com/models", ProbeModels, "", ""},
+		{"same-origin models", "https://EXAMPLE.com/models", ProbeModels, "Bearer key-value", "key-value", "2023-06-01", ""},
+		{"same-origin inference", "https://example.com/v1/responses", ProbeInference, "Bearer key-value", "key-value", "2023-06-01", ""},
+		{"OpenAPI never receives credentials", "https://example.com/openapi.json", ProbeOpenAPI, "", "", "", ""},
+		{"cross-origin models", "https://other.example.com/models", ProbeModels, "", "", "", ""},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -39,8 +41,14 @@ func TestAuthorizationPolicy(t *testing.T) {
 			if CodeOf(err) != test.wantErr {
 				t.Fatalf("code = %q, want %q", CodeOf(err), test.wantErr)
 			}
-			if got := req.Header.Get("Authorization"); got != test.want {
-				t.Fatalf("Authorization = %q, want %q", got, test.want)
+			if got := req.Header.Get("Authorization"); got != test.wantAuth {
+				t.Fatalf("Authorization = %q, want %q", got, test.wantAuth)
+			}
+			if got := req.Header.Get("x-api-key"); got != test.wantAPIKey {
+				t.Fatalf("x-api-key = %q, want %q", got, test.wantAPIKey)
+			}
+			if got := req.Header.Get("anthropic-version"); got != test.wantVersion {
+				t.Fatalf("anthropic-version = %q, want %q", got, test.wantVersion)
 			}
 		})
 	}
@@ -49,6 +57,24 @@ func TestAuthorizationPolicy(t *testing.T) {
 	if err := applyAuthorization(req, origin, ProbeModels, []byte("bad\r\nkey")); CodeOf(err) != ErrorAuthenticationRejected {
 		t.Fatalf("header injection code = %q, want %q", CodeOf(err), ErrorAuthenticationRejected)
 	}
+
+	t.Run("inference authorization follows protocol", func(t *testing.T) {
+		openAI, _ := http.NewRequest(http.MethodPost, "https://example.com/v1/chat/completions", nil)
+		if err := applyInferenceAuthorization(openAI, ProtocolChatCompletions, []byte("key-value")); err != nil {
+			t.Fatal(err)
+		}
+		if openAI.Header.Get("Authorization") != "Bearer key-value" || openAI.Header.Get("x-api-key") != "" || openAI.Header.Get("anthropic-version") != "" {
+			t.Fatalf("OpenAI headers = %#v", openAI.Header)
+		}
+
+		anthropic, _ := http.NewRequest(http.MethodPost, "https://example.com/v1/messages", nil)
+		if err := applyInferenceAuthorization(anthropic, ProtocolAnthropicMessages, []byte("key-value")); err != nil {
+			t.Fatal(err)
+		}
+		if anthropic.Header.Get("Authorization") != "" || anthropic.Header.Get("x-api-key") != "key-value" || anthropic.Header.Get("anthropic-version") != "2023-06-01" {
+			t.Fatalf("Anthropic headers = %#v", anthropic.Header)
+		}
+	})
 }
 
 func TestRedirectPolicy(t *testing.T) {

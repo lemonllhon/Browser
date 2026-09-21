@@ -38,6 +38,16 @@ func TestNormalizeURL(t *testing.T) {
 			host:       "127.0.0.1",
 		},
 		{
+			name:       "recognizes Anthropic Messages endpoint",
+			input:      "https://api.example.com/anthropic/v1/messages/",
+			serviceURL: "https://api.example.com/anthropic/v1/messages",
+			origin:     "https://api.example.com",
+			apiRoot:    "https://api.example.com/anthropic/v1",
+			kind:       EndpointAnthropicMessages,
+			port:       "443",
+			host:       "api.example.com",
+		},
+		{
 			name:       "normalizes IPv4 mapped IPv6",
 			input:      "http://[::ffff:127.0.0.1]:80/v1",
 			serviceURL: "http://127.0.0.1/v1",

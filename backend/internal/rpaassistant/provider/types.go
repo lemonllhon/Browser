@@ -39,9 +39,10 @@ type Provider interface {
 type Protocol string
 
 const (
-	ProtocolAutomatic       Protocol = "automatic"
-	ProtocolResponses       Protocol = "responses"
-	ProtocolChatCompletions Protocol = "chat_completions"
+	ProtocolAutomatic         Protocol = "automatic"
+	ProtocolResponses         Protocol = "responses"
+	ProtocolChatCompletions   Protocol = "chat_completions"
+	ProtocolAnthropicMessages Protocol = "anthropic_messages"
 )
 
 type StructuredMode string
@@ -225,10 +226,11 @@ type CapabilityResult struct {
 type EndpointKind string
 
 const (
-	EndpointRoot            EndpointKind = "root"
-	EndpointModels          EndpointKind = "models"
-	EndpointResponses       EndpointKind = "responses"
-	EndpointChatCompletions EndpointKind = "chat_completions"
+	EndpointRoot              EndpointKind = "root"
+	EndpointModels            EndpointKind = "models"
+	EndpointResponses         EndpointKind = "responses"
+	EndpointChatCompletions   EndpointKind = "chat_completions"
+	EndpointAnthropicMessages EndpointKind = "anthropic_messages"
 )
 
 type ProbeKind string
@@ -254,6 +256,7 @@ type EndpointSet struct {
 	ModelsURL          string `json:"modelsUrl,omitempty"`
 	ResponsesURL       string `json:"responsesUrl,omitempty"`
 	ChatCompletionsURL string `json:"chatCompletionsUrl,omitempty"`
+	MessagesURL        string `json:"messagesUrl,omitempty"`
 }
 
 type Model struct {

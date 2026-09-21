@@ -327,7 +327,7 @@ func capabilityRequest(input protoipc.RpaAssistantCapabilityTestStartRequest) pr
 		ExpectedRevision: input.ExpectedRevision,
 		OperationID:      input.RequestID,
 		StructuredMode:   mode,
-		Messages:         []provider.Message{{Role: provider.RoleUser, Content: "Return a capability check result."}},
+		Messages:         []provider.Message{{Role: provider.RoleUser, Content: "Return one JSON capability check result."}},
 		MaxOutputTokens:  64,
 	}
 	switch mode {
@@ -598,11 +598,11 @@ func isProviderTerminalEvent(eventType provider.EventType) bool {
 }
 
 func endpointSetFromProto(input protoipc.RpaAssistantEndpointSet) provider.EndpointSet {
-	return provider.EndpointSet{ModelsURL: input.ModelsURL, ResponsesURL: input.ResponsesURL, ChatCompletionsURL: input.ChatCompletionsURL}
+	return provider.EndpointSet{ModelsURL: input.ModelsURL, ResponsesURL: input.ResponsesURL, ChatCompletionsURL: input.ChatCompletionsURL, MessagesURL: input.MessagesURL}
 }
 
 func endpointSetToProto(input provider.EndpointSet) protoipc.RpaAssistantEndpointSet {
-	return protoipc.RpaAssistantEndpointSet{ModelsURL: input.ModelsURL, ResponsesURL: input.ResponsesURL, ChatCompletionsURL: input.ChatCompletionsURL}
+	return protoipc.RpaAssistantEndpointSet{ModelsURL: input.ModelsURL, ResponsesURL: input.ResponsesURL, ChatCompletionsURL: input.ChatCompletionsURL, MessagesURL: input.MessagesURL}
 }
 
 func providerSnapshotToProto(input providersettings.ProviderSnapshot) protoipc.RpaAssistantProviderSnapshot {

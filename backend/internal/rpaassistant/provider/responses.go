@@ -14,7 +14,7 @@ func (a *Adapter) invokeResponses(ctx context.Context, req Request, emitter *ope
 	}
 	defer zeroProviderBytes(payload)
 	state := responsesStreamState{mode: req.StructuredMode, tool: req.Tool}
-	err = a.http.postSSE(ctx, req.Endpoint, req.APIKey, payload, req.Timeout, func(event sseEvent) error {
+	err = a.http.postSSE(ctx, req.Endpoint, req.Protocol, req.APIKey, payload, req.Timeout, func(event sseEvent) error {
 		return state.handle(event, emitter)
 	})
 	if err != nil {
@@ -426,6 +426,8 @@ func providerFailureError(rawCode string) *Error {
 		providerErr = newError(ErrorAuthenticationRejected, "Provider authentication was rejected.", nil)
 	case providerCode == "rate_limit_exceeded" || providerCode == "rate_limit_error":
 		providerErr = newError(ErrorRateLimited, "Provider rate limit was reached.", nil)
+	case providerCode == "overloaded_error":
+		providerErr = newError(ErrorServerFailure, "Provider server rejected the request.", nil)
 	default:
 		providerErr = newError(ErrorRequestRejected, "Provider reported an inference failure.", nil)
 	}

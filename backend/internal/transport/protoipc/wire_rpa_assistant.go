@@ -26,6 +26,7 @@ type RpaAssistantEndpointSet struct {
 	ModelsURL          string
 	ResponsesURL       string
 	ChatCompletionsURL string
+	MessagesURL        string
 }
 
 type RpaAssistantCapabilityAttempt struct {
@@ -899,13 +900,14 @@ func encodeRpaAssistantEndpointSet(message RpaAssistantEndpointSet) []byte {
 	out = appendStringField(out, 1, message.ModelsURL)
 	out = appendStringField(out, 2, message.ResponsesURL)
 	out = appendStringField(out, 3, message.ChatCompletionsURL)
+	out = appendStringField(out, 4, message.MessagesURL)
 	return out
 }
 
 func decodeRpaAssistantEndpointSet(payload []byte) (RpaAssistantEndpointSet, error) {
 	var result RpaAssistantEndpointSet
 	err := consumeFields(payload, func(field protowire.Number, wireType protowire.Type, value []byte) error {
-		if field < 1 || field > 3 {
+		if field < 1 || field > 4 {
 			return nil
 		}
 		text, err := consumeStringValue(wireType, value)
@@ -916,6 +918,8 @@ func decodeRpaAssistantEndpointSet(payload []byte) (RpaAssistantEndpointSet, err
 			result.ResponsesURL = text
 		case 3:
 			result.ChatCompletionsURL = text
+		case 4:
+			result.MessagesURL = text
 		default:
 			return nil
 		}

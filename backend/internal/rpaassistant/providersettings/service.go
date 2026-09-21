@@ -121,6 +121,9 @@ func (s *Service) SaveCapability(ctx context.Context, expectedRevision int64, re
 		if result.Protocol == provider.ProtocolChatCompletions && current.Endpoints.ChatCompletionsURL == "" {
 			return ProviderSnapshot{}, ErrCapabilityUnavailable
 		}
+		if result.Protocol == provider.ProtocolAnthropicMessages && current.Endpoints.MessagesURL == "" {
+			return ProviderSnapshot{}, ErrCapabilityUnavailable
+		}
 	}
 	fingerprint, err := settingsFingerprint(current)
 	if err != nil {
@@ -214,7 +217,7 @@ func normalizeMetadata(input MetadataInput) (MetadataInput, string, error) {
 }
 
 func normalizeEndpoints(serviceURL string, endpoints provider.EndpointSet) (provider.EndpointSet, error) {
-	values := []*string{&endpoints.ModelsURL, &endpoints.ResponsesURL, &endpoints.ChatCompletionsURL}
+	values := []*string{&endpoints.ModelsURL, &endpoints.ResponsesURL, &endpoints.ChatCompletionsURL, &endpoints.MessagesURL}
 	for _, value := range values {
 		if strings.TrimSpace(*value) == "" {
 			*value = ""
@@ -235,7 +238,7 @@ func normalizeEndpoints(serviceURL string, endpoints provider.EndpointSet) (prov
 
 func validProtocol(protocol provider.Protocol) bool {
 	switch protocol {
-	case provider.ProtocolAutomatic, provider.ProtocolResponses, provider.ProtocolChatCompletions:
+	case provider.ProtocolAutomatic, provider.ProtocolResponses, provider.ProtocolChatCompletions, provider.ProtocolAnthropicMessages:
 		return true
 	default:
 		return false
@@ -279,7 +282,7 @@ func validateCapability(result provider.CapabilityResult) error {
 	if result.SchemaVersion != provider.EventSchemaVersion || result.OperationID == "" || result.StructuredMode == "" {
 		return ErrCapabilityUnavailable
 	}
-	if result.Supported && result.Protocol != provider.ProtocolResponses && result.Protocol != provider.ProtocolChatCompletions {
+	if result.Supported && result.Protocol != provider.ProtocolResponses && result.Protocol != provider.ProtocolChatCompletions && result.Protocol != provider.ProtocolAnthropicMessages {
 		return ErrCapabilityUnavailable
 	}
 	return nil

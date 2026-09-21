@@ -87,6 +87,7 @@ describe('AIProviderSettingsSection', () => {
     expect(screen.getByLabelText('服务地址')).toHaveValue('https://provider.example/openai/v1')
     expect(screen.getByLabelText('Models 端点')).toHaveValue('https://provider.example/openai/v1/models')
     expect(screen.getByLabelText('Responses 端点')).toHaveValue('https://provider.example/openai/v1/responses')
+    expect(screen.getByLabelText('Anthropic Messages 端点')).toHaveValue('https://provider.example/openai/v1/messages')
     expect(screen.getByText('API Root: https://provider.example/openai/v1')).toBeInTheDocument()
     expect(screen.getByText('HTTPS is recommended.')).toBeInTheDocument()
     expect(screen.getByText('发现请求序列')).toBeInTheDocument()
@@ -125,6 +126,17 @@ describe('AIProviderSettingsSection', () => {
     expect(api.saveMetadata).toHaveBeenCalledWith(expect.objectContaining({ model: 'private-model-preview' }))
     expect(api.replaceKey).not.toHaveBeenCalled()
     expect(api.deleteKey).not.toHaveBeenCalled()
+  })
+
+  it('saves the Anthropic Messages protocol', async () => {
+    const user = userEvent.setup()
+    const api = createFakeApi()
+    render(<AIProviderSettingsSection api={api} />)
+
+    await user.click(await screen.findByRole('radio', { name: 'Anthropic Messages' }))
+    await user.click(screen.getByRole('button', { name: '保存 AI 设置' }))
+
+    expect(api.saveMetadata).toHaveBeenCalledWith(expect.objectContaining({ protocol: 'anthropic_messages' }))
   })
 
   it('renders and saves the always-allow screenshot policy', async () => {
@@ -332,6 +344,7 @@ function providerSnapshot(overrides: Partial<RpaAssistantProviderSnapshot> = {})
       modelsUrl: 'https://provider.example/v1/models',
       responsesUrl: 'https://provider.example/v1/responses',
       chatCompletionsUrl: 'https://provider.example/v1/chat/completions',
+      messagesUrl: 'https://provider.example/v1/messages',
     },
     screenshotPolicy: 'ask',
     conversationRetentionEnabled: false,
@@ -352,6 +365,7 @@ function discoveryResult(): RpaAssistantDiscoveryResult {
       modelsUrl: 'https://provider.example/openai/v1/models',
       responsesUrl: 'https://provider.example/openai/v1/responses',
       chatCompletionsUrl: 'https://provider.example/openai/v1/chat/completions',
+      messagesUrl: 'https://provider.example/openai/v1/messages',
     },
     models: [
       { id: 'model-a', ownedBy: 'provider', available: true, manual: false },

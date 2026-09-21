@@ -191,6 +191,7 @@ func endpointRoot(path string) (EndpointKind, string) {
 	}{
 		{suffix: "/chat/completions", kind: EndpointChatCompletions},
 		{suffix: "/responses", kind: EndpointResponses},
+		{suffix: "/messages", kind: EndpointAnthropicMessages},
 		{suffix: "/models", kind: EndpointModels},
 	} {
 		if path == endpoint.suffix || strings.HasSuffix(path, endpoint.suffix) {

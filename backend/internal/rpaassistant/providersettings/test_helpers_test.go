@@ -154,6 +154,7 @@ func configuredMetadata(protocol provider.Protocol, model string) MetadataInput 
 			ModelsURL:          "https://example.com/v1/models",
 			ResponsesURL:       "https://example.com/v1/responses",
 			ChatCompletionsURL: "https://example.com/v1/chat/completions",
+			MessagesURL:        "https://example.com/v1/messages",
 		},
 		ScreenshotPolicy:             ScreenshotPolicyAsk,
 		ConversationRetentionEnabled: true,

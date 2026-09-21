@@ -4,17 +4,33 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"strings"
 )
 
+type chatJSONFormat string
+
+const (
+	chatJSONSchema chatJSONFormat = "json_schema"
+	chatJSONObject chatJSONFormat = "json_object"
+)
+
 func (a *Adapter) invokeChatCompletions(ctx context.Context, req Request, emitter *operationEmitter) (Result, error) {
-	payload, err := chatCompletionsPayload(req)
+	result, err := a.invokeChatCompletionsFormat(ctx, req, emitter, chatJSONSchema)
+	if err == nil || req.StructuredMode != StructuredJSONSchema || !canFallbackChatJSON(err) {
+		return result, err
+	}
+	return a.invokeChatCompletionsFormat(ctx, req, emitter, chatJSONObject)
+}
+
+func (a *Adapter) invokeChatCompletionsFormat(ctx context.Context, req Request, emitter *operationEmitter, format chatJSONFormat) (Result, error) {
+	payload, err := chatCompletionsPayload(req, format)
 	if err != nil {
 		return Result{}, err
 	}
 	defer zeroProviderBytes(payload)
 	state := chatCompletionsStreamState{mode: req.StructuredMode, tool: req.Tool}
-	err = a.http.postSSE(ctx, req.Endpoint, req.APIKey, payload, req.Timeout, func(event sseEvent) error {
+	err = a.http.postSSE(ctx, req.Endpoint, req.Protocol, req.APIKey, payload, req.Timeout, func(event sseEvent) error {
 		return state.handle(event, emitter)
 	})
 	if err != nil {
@@ -38,10 +54,28 @@ func (a *Adapter) invokeChatCompletions(ctx context.Context, req Request, emitte
 	}, nil
 }
 
-func chatCompletionsPayload(req Request) ([]byte, error) {
+func canFallbackChatJSON(err error) bool {
+	var providerErr *Error
+	if !errors.As(err, &providerErr) || providerErr.streamBytes {
+		return false
+	}
+	return providerErr.Code == ErrorRequestRejected ||
+		(providerErr.Code == ErrorProtocolUnsupported && providerErr.StatusCode == 400)
+}
+
+func chatCompletionsPayload(req Request, format chatJSONFormat) ([]byte, error) {
 	messages := make([]map[string]any, 0, len(req.Messages)+1)
-	if req.Instructions != "" {
-		messages = append(messages, map[string]any{"role": RoleSystem, "content": req.Instructions})
+	instructions := req.Instructions
+	if req.StructuredMode == StructuredJSONSchema && format == chatJSONObject {
+		jsonInstruction := "Return only one valid JSON object. The JSON object must match this JSON Schema: " + string(req.JSONSchema.Schema)
+		if strings.TrimSpace(instructions) == "" {
+			instructions = jsonInstruction
+		} else {
+			instructions = strings.TrimSpace(instructions) + "\n\n" + jsonInstruction
+		}
+	}
+	if instructions != "" {
+		messages = append(messages, map[string]any{"role": RoleSystem, "content": instructions})
 	}
 	imageMessageIndex := lastUserMessageIndex(req.Messages)
 	for index, message := range req.Messages {
@@ -67,15 +101,19 @@ func chatCompletionsPayload(req Request) ([]byte, error) {
 	}
 	switch req.StructuredMode {
 	case StructuredJSONSchema:
-		definition := map[string]any{
-			"name":   req.JSONSchema.Name,
-			"schema": req.JSONSchema.Schema,
-			"strict": jsonSchemaStrict(req.JSONSchema),
+		if format == chatJSONObject {
+			body["response_format"] = map[string]any{"type": "json_object"}
+		} else {
+			definition := map[string]any{
+				"name":   req.JSONSchema.Name,
+				"schema": req.JSONSchema.Schema,
+				"strict": jsonSchemaStrict(req.JSONSchema),
+			}
+			if req.JSONSchema.Description != "" {
+				definition["description"] = req.JSONSchema.Description
+			}
+			body["response_format"] = map[string]any{"type": "json_schema", "json_schema": definition}
 		}
-		if req.JSONSchema.Description != "" {
-			definition["description"] = req.JSONSchema.Description
-		}
-		body["response_format"] = map[string]any{"type": "json_schema", "json_schema": definition}
 	case StructuredFunctionTool:
 		function := map[string]any{
 			"name":       req.Tool.Name,

@@ -41,7 +41,7 @@ type ProviderSettings struct {
 
 const selectProviderSettingsSQL = `SELECT
 	revision, service_url, protocol, model, models_url, responses_url,
-	chat_completions_url, screenshot_policy, conversation_retention_enabled,
+	chat_completions_url, messages_url, screenshot_policy, conversation_retention_enabled,
 	conversation_retention_days, key_state, key_mode, credential_reference,
 	capability_json, capability_fingerprint
 	FROM provider_settings WHERE id = 1`
@@ -79,6 +79,7 @@ func scanProviderSettings(row rowScanner) (ProviderSettings, error) {
 		&settings.Endpoints.ModelsURL,
 		&settings.Endpoints.ResponsesURL,
 		&settings.Endpoints.ChatCompletionsURL,
+		&settings.Endpoints.MessagesURL,
 		&settings.ScreenshotPolicy,
 		&retentionEnabled,
 		&settings.ConversationRetentionDays,
@@ -124,7 +125,7 @@ func (s *Store) SaveMetadata(ctx context.Context, expectedRevision int64, metada
 	result, err := tx.ExecContext(ctx, `UPDATE provider_settings SET
 		revision = revision + 1,
 		service_url = ?, protocol = ?, model = ?, models_url = ?, responses_url = ?,
-		chat_completions_url = ?, screenshot_policy = ?, conversation_retention_enabled = ?,
+		chat_completions_url = ?, messages_url = ?, screenshot_policy = ?, conversation_retention_enabled = ?,
 		conversation_retention_days = ?, capability_json = ?, capability_fingerprint = ?,
 		updated_at = CURRENT_TIMESTAMP
 		WHERE id = 1 AND revision = ?`,
@@ -134,6 +135,7 @@ func (s *Store) SaveMetadata(ctx context.Context, expectedRevision int64, metada
 		metadata.Endpoints.ModelsURL,
 		metadata.Endpoints.ResponsesURL,
 		metadata.Endpoints.ChatCompletionsURL,
+		metadata.Endpoints.MessagesURL,
 		metadata.ScreenshotPolicy,
 		boolInt(metadata.ConversationRetentionEnabled),
 		metadata.ConversationRetentionDays,

@@ -23,6 +23,7 @@ describe('RPA Assistant provider protobuf IPC', () => {
         modelsUrl: 'https://provider.example/v1/models',
         responsesUrl: 'https://provider.example/v1/responses',
         chatCompletionsUrl: 'https://provider.example/v1/chat/completions',
+        messagesUrl: 'https://provider.example/v1/messages',
       },
       screenshotPolicy: 'always',
       conversationRetentionEnabled: true,
@@ -43,6 +44,7 @@ describe('RPA Assistant provider protobuf IPC', () => {
       encodeStringField(1, 'https://provider.example/v1/models'),
       encodeStringField(2, 'https://provider.example/v1/responses'),
       encodeStringField(3, 'https://provider.example/v1/chat/completions'),
+      encodeStringField(4, 'https://provider.example/v1/messages'),
     ])
     const payload = concatBytes([
       encodeInt64Field(1, 5),
@@ -62,6 +64,7 @@ describe('RPA Assistant provider protobuf IPC', () => {
     expect(decodeRpaAssistantProviderSnapshot(payload)).toMatchObject({
       revision: 5,
       protocol: 'responses',
+      endpoints: { messagesUrl: 'https://provider.example/v1/messages' },
       screenshotPolicy: 'always',
       keyState: 'available',
       keyMask: '********',

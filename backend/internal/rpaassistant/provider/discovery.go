@@ -280,6 +280,7 @@ func DeriveInferenceEndpoints(input EndpointDerivation) (EndpointSet, error) {
 		ModelsURL:          appendURLPath(root, "models").String(),
 		ResponsesURL:       appendURLPath(root, "responses").String(),
 		ChatCompletionsURL: appendURLPath(root, "chat/completions").String(),
+		MessagesURL:        appendAnthropicMessagesPath(root).String(),
 	}
 	endpoints = mergeEndpointSets(endpoints, input.OpenAPI)
 	switch normalized.ExplicitKind {
@@ -289,6 +290,8 @@ func DeriveInferenceEndpoints(input EndpointDerivation) (EndpointSet, error) {
 		endpoints.ResponsesURL = normalized.ExplicitURL
 	case EndpointChatCompletions:
 		endpoints.ChatCompletionsURL = normalized.ExplicitURL
+	case EndpointAnthropicMessages:
+		endpoints.MessagesURL = normalized.ExplicitURL
 	}
 	if input.SuccessfulModelsURL != "" {
 		endpoints.ModelsURL = input.SuccessfulModelsURL
@@ -360,6 +363,10 @@ func parseOpenAPIEndpoints(body []byte, origin, documentURL *url.URL) (EndpointS
 				if endpoints.ChatCompletionsURL == "" {
 					endpoints.ChatCompletionsURL = resolved.String()
 				}
+			case EndpointAnthropicMessages:
+				if endpoints.MessagesURL == "" {
+					endpoints.MessagesURL = resolved.String()
+				}
 			}
 		}
 	}
@@ -386,7 +393,7 @@ func resolveOpenAPIPath(base *url.URL, pathName string) (*url.URL, error) {
 }
 
 func normalizeEndpointSet(endpoints EndpointSet, origin *url.URL) (EndpointSet, error) {
-	values := []*string{&endpoints.ModelsURL, &endpoints.ResponsesURL, &endpoints.ChatCompletionsURL}
+	values := []*string{&endpoints.ModelsURL, &endpoints.ResponsesURL, &endpoints.ChatCompletionsURL, &endpoints.MessagesURL}
 	for _, value := range values {
 		if *value == "" {
 			continue
@@ -412,6 +419,9 @@ func mergeEndpointSets(base, override EndpointSet) EndpointSet {
 	}
 	if override.ChatCompletionsURL != "" {
 		base.ChatCompletionsURL = override.ChatCompletionsURL
+	}
+	if override.MessagesURL != "" {
+		base.MessagesURL = override.MessagesURL
 	}
 	return base
 }
@@ -448,6 +458,13 @@ func appendURLPath(root *url.URL, suffix string) *url.URL {
 	result.Path = base + "/" + strings.TrimPrefix(suffix, "/")
 	result.RawPath = ""
 	return result
+}
+
+func appendAnthropicMessagesPath(root *url.URL) *url.URL {
+	if endsInV1(root.Path) {
+		return appendURLPath(root, "messages")
+	}
+	return appendURLPath(root, "v1/messages")
 }
 
 func parentURL(root *url.URL) *url.URL {

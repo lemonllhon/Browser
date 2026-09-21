@@ -68,11 +68,7 @@ func (a *Adapter) TestCapability(ctx context.Context, req CapabilityRequest, emi
 		OperationID:    req.OperationID,
 		StructuredMode: req.StructuredMode,
 	}
-	firstProtocol, firstEndpoint, err := capabilityTarget(req)
-	if err != nil {
-		return result, err
-	}
-	firstRequest, err := prepareRequest(capabilityProviderRequest(req, firstProtocol, firstEndpoint))
+	targets, err := capabilityTargets(req)
 	if err != nil {
 		return result, err
 	}
@@ -80,39 +76,56 @@ func (a *Adapter) TestCapability(ctx context.Context, req CapabilityRequest, emi
 	if err := emitter.started(req.Model, req.Protocol); err != nil {
 		return result, err
 	}
-
-	providerResult, invokeErr := a.invokeProtocol(ctx, firstRequest, emitter)
-	result.Attempts = append(result.Attempts, capabilityAttempt(firstRequest, invokeErr))
-	if invokeErr == nil {
-		return completeCapability(result, providerResult, emitter)
+	var invokeErr error
+	for index, target := range targets {
+		prepared, prepareErr := prepareRequest(capabilityProviderRequest(req, target.protocol, target.endpoint))
+		if prepareErr != nil {
+			return failCapability(result, prepareErr, emitter)
+		}
+		providerResult, attemptErr := a.invokeProtocol(ctx, prepared, emitter)
+		result.Attempts = append(result.Attempts, capabilityAttempt(prepared, attemptErr))
+		if attemptErr == nil {
+			return completeCapability(result, providerResult, emitter)
+		}
+		invokeErr = attemptErr
+		if req.Protocol != ProtocolAutomatic || index == len(targets)-1 || !isCapabilityFallbackError(attemptErr) {
+			return failCapability(result, attemptErr, emitter)
+		}
 	}
-	if req.Protocol != ProtocolAutomatic || !isCapabilityFallbackError(invokeErr) {
-		return failCapability(result, invokeErr, emitter)
-	}
-	if strings.TrimSpace(req.Endpoints.ChatCompletionsURL) == "" {
-		return failCapability(result, invokeErr, emitter)
-	}
-
-	chatRequest, err := prepareRequest(capabilityProviderRequest(req, ProtocolChatCompletions, req.Endpoints.ChatCompletionsURL))
-	if err != nil {
-		return failCapability(result, err, emitter)
-	}
-	providerResult, invokeErr = a.invokeProtocol(ctx, chatRequest, emitter)
-	result.Attempts = append(result.Attempts, capabilityAttempt(chatRequest, invokeErr))
-	if invokeErr != nil {
-		return failCapability(result, invokeErr, emitter)
-	}
-	return completeCapability(result, providerResult, emitter)
+	return failCapability(result, invokeErr, emitter)
 }
 
-func capabilityTarget(req CapabilityRequest) (Protocol, string, error) {
+type capabilityTarget struct {
+	protocol Protocol
+	endpoint string
+}
+
+func capabilityTargets(req CapabilityRequest) ([]capabilityTarget, error) {
 	switch req.Protocol {
-	case ProtocolAutomatic, ProtocolResponses:
-		return ProtocolResponses, req.Endpoints.ResponsesURL, nil
+	case ProtocolAutomatic:
+		candidates := []capabilityTarget{
+			{protocol: ProtocolResponses, endpoint: req.Endpoints.ResponsesURL},
+			{protocol: ProtocolChatCompletions, endpoint: req.Endpoints.ChatCompletionsURL},
+			{protocol: ProtocolAnthropicMessages, endpoint: req.Endpoints.MessagesURL},
+		}
+		targets := candidates[:0]
+		for _, candidate := range candidates {
+			if strings.TrimSpace(candidate.endpoint) != "" {
+				targets = append(targets, candidate)
+			}
+		}
+		if len(targets) == 0 {
+			return nil, newError(ErrorInvalidRequest, "Provider endpoint is required.", nil)
+		}
+		return targets, nil
+	case ProtocolResponses:
+		return []capabilityTarget{{protocol: ProtocolResponses, endpoint: req.Endpoints.ResponsesURL}}, nil
 	case ProtocolChatCompletions:
-		return ProtocolChatCompletions, req.Endpoints.ChatCompletionsURL, nil
+		return []capabilityTarget{{protocol: ProtocolChatCompletions, endpoint: req.Endpoints.ChatCompletionsURL}}, nil
+	case ProtocolAnthropicMessages:
+		return []capabilityTarget{{protocol: ProtocolAnthropicMessages, endpoint: req.Endpoints.MessagesURL}}, nil
 	default:
-		return "", "", newError(ErrorInvalidRequest, "Provider protocol is invalid.", nil)
+		return nil, newError(ErrorInvalidRequest, "Provider protocol is invalid.", nil)
 	}
 }
 
@@ -122,6 +135,8 @@ func (a *Adapter) invokeProtocol(ctx context.Context, req Request, emitter *oper
 		return a.invokeResponses(ctx, req, emitter)
 	case ProtocolChatCompletions:
 		return a.invokeChatCompletions(ctx, req, emitter)
+	case ProtocolAnthropicMessages:
+		return a.invokeAnthropicMessages(ctx, req, emitter)
 	default:
 		return Result{}, newError(ErrorInvalidRequest, "Provider protocol is invalid.", nil)
 	}
@@ -178,7 +193,9 @@ func failCapability(result CapabilityResult, err error, emitter *operationEmitte
 
 func isCapabilityFallbackError(err error) bool {
 	var providerErr *Error
-	return errors.As(err, &providerErr) && providerErr.Code == ErrorProtocolUnsupported && !providerErr.streamBytes
+	return errors.As(err, &providerErr) &&
+		(providerErr.Code == ErrorProtocolUnsupported || providerErr.Code == ErrorRequestRejected) &&
+		!providerErr.streamBytes
 }
 
 func prepareRequest(req Request) (Request, error) {
@@ -192,7 +209,7 @@ func prepareRequest(req Request) (Request, error) {
 	if normalizedEndpoint.String() != strings.TrimSpace(req.Endpoint) {
 		return Request{}, newError(ErrorInvalidRequest, "Provider endpoint must be normalized before invocation.", nil)
 	}
-	if req.Protocol != ProtocolResponses && req.Protocol != ProtocolChatCompletions {
+	if req.Protocol != ProtocolResponses && req.Protocol != ProtocolChatCompletions && req.Protocol != ProtocolAnthropicMessages {
 		return Request{}, newError(ErrorInvalidRequest, "Provider protocol is invalid.", nil)
 	}
 	req.Model = strings.TrimSpace(req.Model)
@@ -319,7 +336,11 @@ func newOperationEmitter(operationID string, emit func(Event) error) *operationE
 }
 
 func (e *operationEmitter) started(model string, protocol Protocol) error {
-	return e.send(Event{Type: EventStarted, Started: &StartedEvent{Provider: "openai_compatible", Model: model, Protocol: protocol}})
+	providerName := "openai_compatible"
+	if protocol == ProtocolAnthropicMessages {
+		providerName = "anthropic_compatible"
+	}
+	return e.send(Event{Type: EventStarted, Started: &StartedEvent{Provider: providerName, Model: model, Protocol: protocol}})
 }
 
 func (e *operationEmitter) textDelta(delta string) error {
