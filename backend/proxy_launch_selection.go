@@ -89,36 +89,55 @@ func (a *App) profileLaunchProxy(profile *BrowserProfile, proxies []BrowserProxy
 		return BrowserProxy{}, false
 	}
 	if strings.TrimSpace(profile.ProxyRouteID) != "" {
-		if route, ok := a.BrowserProxyRouteGet(profile.ProxyRouteID); ok && route.Enabled {
-			if normalizeProxyRouteMode(route.Mode) == proxyRouteModeChain {
-				return findBrowserProxyByID(proxies, route.Chain.FinalProxyId)
-			}
-			switch normalizeProxyRouteTargetType(route.DefaultTargetType) {
-			case proxyRouteTargetProxyID:
-				return findBrowserProxyByID(proxies, route.DefaultProxyId)
-			case proxyRouteTargetCountry:
-				countries := normalizeProxyRouteCountryValues(route.DefaultCountry)
-				candidates := make([]BrowserProxy, 0)
-				for _, item := range proxies {
-					if isDirectBrowserProxy(item) || isBrowserProxyKnownFailed(item) {
-						continue
-					}
-					if proxyHealthLocationMatches(item, countries) {
-						candidates = append(candidates, item)
-					}
-				}
-				if len(candidates) > 0 {
-					return bestProxyCandidate(candidates), true
-				}
-			}
+		route, ok := a.BrowserProxyRouteGet(profile.ProxyRouteID)
+		if !ok || !route.Enabled {
+			return BrowserProxy{}, false
 		}
-		return BrowserProxy{}, false
+		a.bridgeMu.Lock()
+		bridge := a.proxyRouteBridgeRefs[profile.ProfileId]
+		a.bridgeMu.Unlock()
+		if bridge == nil {
+			bridge = newProxyRoutingBridge(a, profile, route)
+		}
+		// Share the route's exit selection, including fallback and remembered
+		// paths; locale must not come from a separate ranking or the chain front.
+		selection, err := bridge.selectRouteWithProxies(route, "", proxies)
+		if err != nil {
+			return BrowserProxy{}, false
+		}
+		candidates := bridge.requestCandidates("", selection.candidates)
+		if len(candidates) == 0 {
+			return BrowserProxy{}, false
+		}
+		return candidates[0].exit, true
 	}
 	proxyID := strings.TrimSpace(profile.ProxyId)
-	if profile.AutoProxySwitchEnabled && strings.TrimSpace(profile.AutoProxySwitchLastProxyId) != "" {
+	if profile.AutoProxySwitchEnabled {
 		proxyID = strings.TrimSpace(profile.AutoProxySwitchLastProxyId)
+		if a != nil {
+			a.bridgeMu.Lock()
+			bridge := a.switchBridgeRefs[profile.ProfileId]
+			a.bridgeMu.Unlock()
+			if bridge != nil {
+				bridge.mu.RLock()
+				if bridge.hasCurrent {
+					proxyID = bridge.current.ProxyId
+				}
+				bridge.mu.RUnlock()
+			}
+		}
 	}
-	return findBrowserProxyByID(proxies, proxyID)
+	if proxyID != "" {
+		return findBrowserProxyByID(proxies, proxyID)
+	}
+	if !profile.AutoProxySwitchEnabled && strings.TrimSpace(profile.ProxyConfig) != "" {
+		for _, item := range proxies {
+			if strings.TrimSpace(item.ProxyConfig) == strings.TrimSpace(profile.ProxyConfig) {
+				return item, true
+			}
+		}
+	}
+	return BrowserProxy{}, false
 }
 
 func (a *App) refreshProxyIPHealthIfStale(item BrowserProxy, proxies []BrowserProxy) (BrowserProxy, bool) {

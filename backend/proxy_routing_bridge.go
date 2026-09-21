@@ -306,7 +306,10 @@ func (b *proxyRoutingBridge) selectRoute(host string) (proxyRouteSelection, erro
 	if err != nil {
 		return proxyRouteSelection{}, err
 	}
-	proxies := b.app.getLatestProxies()
+	return b.selectRouteWithProxies(route, host, b.app.getLatestProxies())
+}
+
+func (b *proxyRoutingBridge) selectRouteWithProxies(route BrowserProxyRoute, host string, proxies []BrowserProxy) (proxyRouteSelection, error) {
 	mode := normalizeProxyRouteMode(route.Mode)
 	if mode == proxyRouteModeChain {
 		return b.selectChainedRoute(route, proxies)

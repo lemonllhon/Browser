@@ -442,15 +442,7 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 
 	// Selection may have changed the active proxy and background observations.
 	proxies = a.getLatestProxies()
-	effectiveIntent := profile.FingerprintIntent.FingerprintIntent
-	if effectiveIntent.LocaleIntent.Region == "" {
-		if effectiveIntent.LocaleIntent.Lang == "" {
-			effectiveIntent.LocaleIntent.Lang = a.profileLaunchProxyCountry(profile, proxies)
-		}
-		if effectiveIntent.LocaleIntent.Timezone == "" {
-			effectiveIntent.LocaleIntent.Timezone = a.profileLaunchProxyTimezone(profile, proxies)
-		}
-	}
+	effectiveIntent := a.profileLaunchFingerprintIntent(profile, proxies)
 	effectiveFingerprintArgs, err := browser.FinalizeFingerprintCLI(effectiveIntent, profile.FingerprintRootSeed)
 	if err != nil {
 		startErr := fmt.Errorf("实例启动失败：%w", err)

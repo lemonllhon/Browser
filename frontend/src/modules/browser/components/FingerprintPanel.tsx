@@ -25,6 +25,7 @@ const numericConstraintKeys: ReadonlyArray<keyof FingerprintManualConstraints> =
 
 export function FingerprintPanel({ value, runtime, onChange }: FingerprintPanelProps) {
   const intent = normalizeFingerprintIntent(value)
+  const automaticLocale = !intent.localeIntent.region?.trim()
   const platformMode = !!intent.requestedPlatform
   const platform = intent.requestedPlatform || 'windows'
   const update = (patch: Partial<FingerprintIntent>) => onChange(normalizeFingerprintIntent({ ...intent, ...patch }))
@@ -119,9 +120,18 @@ export function FingerprintPanel({ value, runtime, onChange }: FingerprintPanelP
         </>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <FormItem label="语言"><Input value={intent.localeIntent.lang || ''} onChange={event => update({ localeIntent: { ...intent.localeIntent, lang: event.target.value.trim() } })} placeholder="zh-CN" /></FormItem>
-        <FormItem label="时区"><Input value={intent.localeIntent.timezone || ''} onChange={event => update({ localeIntent: { ...intent.localeIntent, timezone: event.target.value.trim() } })} placeholder="Asia/Shanghai" /></FormItem>
+      {automaticLocale && (
+        <p className="text-xs text-[var(--color-text-muted)]">
+          语言和时区由启动时实际使用的节点统一配置，以 IP 健康信息中的国家/地区为准；优先使用检测到的时区，缺失时使用该国家的默认时区。节点暂无定位信息时使用浏览器默认值。
+        </p>
+      )}
+      <div className={`grid grid-cols-1 ${automaticLocale ? '' : 'md:grid-cols-3'} gap-4`}>
+        {!automaticLocale && (
+          <>
+            <FormItem label="语言"><Input value={intent.localeIntent.lang || ''} onChange={event => update({ localeIntent: { ...intent.localeIntent, lang: event.target.value.trim() } })} placeholder="zh-CN" /></FormItem>
+            <FormItem label="时区"><Input value={intent.localeIntent.timezone || ''} onChange={event => update({ localeIntent: { ...intent.localeIntent, timezone: event.target.value.trim() } })} placeholder="Asia/Shanghai" /></FormItem>
+          </>
+        )}
         <FormItem label="窗口尺寸"><Input value={intent.windowIntent.width ? `${intent.windowIntent.width},${intent.windowIntent.height}` : ''} onChange={event => {
           const [width, height] = event.target.value.split(',').map(Number)
           update({ windowIntent: Number.isFinite(width) && Number.isFinite(height) ? { width, height } : {} })

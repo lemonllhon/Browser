@@ -9,7 +9,7 @@ import { FingerprintPanel } from './FingerprintPanel'
 import { ExtensionStartupSettings } from './ExtensionStartupSettings'
 import { GroupSelector } from './GroupSelector'
 import { TagInput } from './TagInput'
-import { REGION_OPTIONS, findRegionPreset, findRegionPresetByLocale, pickRegionTimezone, regionTimezones } from '../config/regionPresets'
+import { REGION_OPTIONS, findRegionPreset, pickRegionTimezone, regionTimezones } from '../config/regionPresets'
 import { defaultFingerprintIntent, validateFingerprintIntent } from '../utils/fingerprintSerializer'
 import type { FingerprintIntent } from '../types'
 import { resolveActionErrorMessage } from '../utils/actionErrors'
@@ -188,7 +188,7 @@ export function BatchRandomFingerprintModal({
   const currentFingerprint = fingerprintIntent
   const selectedRegionCode = currentFingerprint.localeIntent.region && findRegionPreset(currentFingerprint.localeIntent.region)
     ? currentFingerprint.localeIntent.region
-    : findRegionPresetByLocale(currentFingerprint.localeIntent.lang, currentFingerprint.localeIntent.timezone)?.code || ''
+    : ''
   const selectedRegion = selectedRegionCode ? findRegionPreset(selectedRegionCode) : undefined
   const selectedRegionTimezones = selectedRegion ? regionTimezones(selectedRegion) : []
   const startIndex = useMemo(() => detectNextStartIndex(profiles, namePrefix), [profiles, namePrefix])
@@ -471,7 +471,7 @@ export function BatchRandomFingerprintModal({
 
         <div className="rounded-md border border-[var(--color-border-default)] p-3 space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_240px] gap-4">
-            <FormItem label="地区国家" hint="选择后自动写入语言和时区，多时区国家会随机选择候选时区；留空为自动">
+            <FormItem label="地区国家" hint="自动时按启动节点的 IP 健康国家配置语言和时区；手动选择国家后可自行调整">
               <BrowserSelect value={selectedRegionCode} onChange={handleRegionChange} options={REGION_OPTIONS} searchable searchPlaceholder="搜索国家或地区" ariaLabel="选择地区国家" />
             </FormItem>
           </div>

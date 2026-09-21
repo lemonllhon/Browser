@@ -14,7 +14,7 @@ import { GroupSelector } from '../components/GroupSelector'
 import { ProxyPickerModal } from '../components/ProxyPickerModal'
 import { ExtensionStartupSettings } from '../components/ExtensionStartupSettings'
 import { BrowserSelect } from '../components/BrowserThemeControls'
-import { REGION_OPTIONS, findRegionPreset, findRegionPresetByLocale, pickRegionTimezone, regionTimezones } from '../config/regionPresets'
+import { REGION_OPTIONS, findRegionPreset, pickRegionTimezone, regionTimezones } from '../config/regionPresets'
 import { defaultFingerprintIntent, validateFingerprintIntent } from '../utils/fingerprintSerializer'
 import { getFingerprintMigrationUiState } from '../utils/fingerprintMigrationUi'
 import { formatProxyLaunchLabel, formatProxyNodeTooltip, isProxyLaunchSelectable } from '../utils/proxyDisplay'
@@ -62,6 +62,9 @@ function normalizeLaunchArgs(args: string[]): string[] {
     { prefix: '--remote-debugging-pipe', takesValue: false },
     { prefix: '--proxy-server', takesValue: true },
     { prefix: '--load-extension', takesValue: true },
+    { prefix: '--lang', takesValue: true },
+    { prefix: '--accept-lang', takesValue: true },
+    { prefix: '--timezone', takesValue: true },
   ]
   const normalized: string[] = []
   const source = args || []
@@ -537,7 +540,7 @@ export function BrowserEditPage({ templateMode = false }: { templateMode?: boole
   const currentFingerprint = formData.fingerprintIntent
   const selectedRegionCode = currentFingerprint.localeIntent.region && findRegionPreset(currentFingerprint.localeIntent.region)
     ? currentFingerprint.localeIntent.region
-    : findRegionPresetByLocale(currentFingerprint.localeIntent.lang, currentFingerprint.localeIntent.timezone)?.code || ''
+    : ''
   const selectedRegion = selectedRegionCode ? findRegionPreset(selectedRegionCode) : undefined
   const selectedRegionTimezones = selectedRegion ? regionTimezones(selectedRegion) : []
 
@@ -831,7 +834,7 @@ export function BrowserEditPage({ templateMode = false }: { templateMode?: boole
           <>
         <div className="mb-4 rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-4">
           <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_auto] gap-3 items-end">
-            <FormItem label="地区国家" hint="选择后自动写入语言和时区，多时区国家会随机选择候选时区；留空为自动">
+            <FormItem label="地区国家" hint="自动时按启动节点的 IP 健康国家配置语言和时区；手动选择国家后可自行调整">
               <BrowserSelect
                 value={selectedRegionCode}
                 onChange={handleRegionChange}

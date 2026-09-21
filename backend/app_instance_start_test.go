@@ -638,12 +638,13 @@ func TestSanitizeManagedLaunchArgsRemovesSystemManagedFlags(t *testing.T) {
 		"https://example.com",
 	})
 
-	wantArgs := []string{"--lang=en-US", "https://example.com"}
+	wantArgs := []string{"https://example.com"}
 	if !reflect.DeepEqual(got, wantArgs) {
 		t.Fatalf("sanitizeManagedLaunchArgs args mismatch: got=%v want=%v", got, wantArgs)
 	}
 
 	wantRemoved := []string{
+		"--lang",
 		"--remote-debugging-port",
 		"--user-data-dir",
 		"--trace-instance-index",
@@ -660,7 +661,7 @@ func TestSanitizeManagedLaunchArgsRemovesSystemManagedFlags(t *testing.T) {
 func TestSanitizeManagedLaunchArgsKeepsUnmanagedFlags(t *testing.T) {
 	t.Parallel()
 
-	input := []string{"--lang=en-US", "--disable-sync", "https://example.com"}
+	input := []string{"--no-first-run", "--disable-sync", "https://example.com"}
 	got, removed := sanitizeManagedLaunchArgs(input)
 	if !reflect.DeepEqual(got, input) {
 		t.Fatalf("sanitizeManagedLaunchArgs should preserve unmanaged args: got=%v want=%v", got, input)

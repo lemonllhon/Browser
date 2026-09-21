@@ -16,3 +16,25 @@ describe('FingerprintPanel manual mode', () => {
     expect(screen.queryByPlaceholderText('x64 / arm64')).not.toBeInTheDocument()
   })
 })
+
+describe('FingerprintPanel automatic locale', () => {
+  it('hides language and timezone for automatic region, including stale manual values', () => {
+    const intent = defaultFingerprintIntent()
+    intent.localeIntent = { lang: 'zh-CN', timezone: 'Asia/Shanghai' }
+    render(<FingerprintPanel value={intent} onChange={vi.fn()} />)
+    expect(screen.queryByPlaceholderText('zh-CN')).not.toBeInTheDocument()
+    expect(screen.queryByPlaceholderText('Asia/Shanghai')).not.toBeInTheDocument()
+    expect(screen.getByText(/语言和时区由启动时实际使用的节点统一配置/)).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('1280,800')).toBeInTheDocument()
+  })
+
+  it('shows manual locale inputs again when an explicit region is selected', () => {
+    const intent = defaultFingerprintIntent()
+    const { rerender } = render(<FingerprintPanel value={intent} onChange={vi.fn()} />)
+    intent.localeIntent = { region: 'JP', lang: 'ja-JP', timezone: 'Asia/Tokyo' }
+    rerender(<FingerprintPanel value={intent} onChange={vi.fn()} />)
+    expect(screen.getByPlaceholderText('zh-CN')).toHaveValue('ja-JP')
+    expect(screen.getByPlaceholderText('Asia/Shanghai')).toHaveValue('Asia/Tokyo')
+    expect(screen.queryByText(/语言和时区由启动时实际使用的节点统一配置/)).not.toBeInTheDocument()
+  })
+})

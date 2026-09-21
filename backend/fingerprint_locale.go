@@ -2,6 +2,8 @@ package backend
 
 import (
 	"strings"
+
+	"trace-browser/backend/internal/browser"
 )
 
 type fingerprintArg struct {
@@ -360,4 +362,35 @@ func normalizeCountryCode(value string) string {
 		return alias
 	}
 	return ""
+}
+
+// Resolve only the launch copy: persisted auto intent must follow a new exit on
+// the next launch instead of becoming pinned to today's detected country.
+func (a *App) profileLaunchFingerprintIntent(profile *BrowserProfile, proxies []BrowserProxy) browser.FingerprintIntent {
+	intent := profile.FingerprintIntent.FingerprintIntent
+	if strings.TrimSpace(intent.LocaleIntent.Region) != "" {
+		return intent
+	}
+	// Old profiles may retain manual values even though the region is automatic.
+	intent.LocaleIntent = browser.FingerprintLocaleIntent{}
+	item, ok := a.profileLaunchProxy(profile, proxies)
+	if !ok {
+		return intent
+	}
+	health, ok := parseProxyIPHealth(item.LastIPHealthJSON)
+	if !ok {
+		return intent
+	}
+	// A failed probe can still carry the retained country of this same node.
+	if preset, ok := localePresets[proxyHealthResultCountryCode(health)]; ok {
+		intent.LocaleIntent.Region = preset.code
+		intent.LocaleIntent.Lang = preset.lang
+		if len(preset.timezones) > 0 {
+			intent.LocaleIntent.Timezone = preset.timezones[0]
+		}
+	}
+	if timezone := proxyHealthResultTimezone(health); timezone != "" {
+		intent.LocaleIntent.Timezone = timezone
+	}
+	return intent
 }
