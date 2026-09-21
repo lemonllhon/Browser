@@ -239,7 +239,12 @@ func (a *App) handleProtoWindowSyncToolbarResize(ctx context.Context, request pr
 	if err != nil {
 		return nil, protoWindowSyncInvalidPayload("WindowSyncToolbarResizeRequest 解码失败", err)
 	}
-	if err := a.WindowSyncToolbarSetSize(int(input.Width), int(input.Height)); err != nil {
+	if input.ClipWidth != 0 || input.ClipHeight != 0 {
+		err = a.WindowSyncToolbarSetClip(int(input.ClipWidth), int(input.ClipHeight))
+	} else {
+		err = a.WindowSyncToolbarSetSize(int(input.Width), int(input.Height))
+	}
+	if err != nil {
 		return nil, protoWindowSyncOperationError("调整窗口同步工具栏尺寸失败", err)
 	}
 	return protoipc.EncodeWindowSyncToolbarResizeResponse(protoipc.WindowSyncToolbarResizeResponse{OK: true}), nil

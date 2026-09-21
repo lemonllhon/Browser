@@ -1,12 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { concatBytes, encodeBoolField, encodeBytesField, encodeStringField } from './protobuf'
-import { decodeWindowSyncStateResponse, startWindowSync } from './windowSync'
+import { concatBytes, readFields, decodeVarintField, encodeBoolField, encodeBytesField, encodeStringField } from './protobuf'
+import { clipWindowSyncToolbar, decodeWindowSyncStateResponse, startWindowSync } from './windowSync'
 
 const request = vi.hoisted(() => vi.fn())
 vi.mock('./transport', () => ({ ProtoIpcClient: class { request = request } }))
 beforeEach(() => request.mockReset().mockResolvedValue(new Uint8Array()))
 
 describe('window synchronization IPC', () => {
+  it('sends animated clipping bounds without resizing the host', async () => {
+    await clipWindowSyncToolbar(533, 217)
+    expect(request.mock.calls[0][0]).toBe('trace.windowSync.ToolbarResize')
+    expect(readFields(request.mock.calls[0][1]).map(field => [field.fieldNumber, Number(decodeVarintField(field.value))])).toEqual([[3, 533], [4, 217]])
+  })
+
   it('budgets startup time for each distinct profile', async () => {
     await startWindowSync({ profileIds: ['a', 'b', 'b', 'c'], masterProfileId: 'a' })
     expect(request).toHaveBeenCalledWith('trace.windowSync.Start', expect.any(Uint8Array), 210000)

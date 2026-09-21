@@ -5,7 +5,15 @@
     <link rel="icon" type="image/png" href="/favicon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Trace Browser</title>
+    <style>
+      html.window-sync-toolbar-root,
+      html.window-sync-toolbar-root body,
+      html.window-sync-toolbar-root #root { background: transparent; }
+    </style>
     <script>
+      if (new URLSearchParams(location.search).get('toolbar') === '1') {
+        document.documentElement.classList.add('window-sync-toolbar-root')
+      }
       // 首帧前预置主题，避免暗色主题下浅色闪帧（FOUC）
       ;(function () {
         var themes = ['dark', 'light', 'cream', 'mint', 'ocean', 'cinnabar', 'inkpurple']

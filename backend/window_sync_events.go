@@ -1,11 +1,11 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/logger"
-	"trace-browser/backend/internal/transport/protoipc"
 	"fmt"
 	"strings"
 	"time"
+	"trace-browser/backend/internal/logger"
+	"trace-browser/backend/internal/transport/protoipc"
 )
 
 const windowSyncStateUpdateDebounce = 100 * time.Millisecond
@@ -402,6 +402,21 @@ func (a *App) WindowSyncToolbarSetSize(width int, height int) error {
 		return nil
 	}
 	return toolbar.SetSize(width, height)
+}
+
+// Clipping is optional for hosts whose compositor already provides per-pixel
+// transparency. It must never resize or move the window during a CSS transition.
+func (a *App) WindowSyncToolbarSetClip(width int, height int) error {
+	if a == nil {
+		return fmt.Errorf("窗口同步工具栏尚未初始化")
+	}
+	if width <= 0 || height <= 0 || width > 900 || height > 560 {
+		return fmt.Errorf("窗口同步工具栏裁剪尺寸无效")
+	}
+	if clipper, ok := a.currentWindowSyncToolbarAdapter().(interface{ SetClip(int, int) error }); ok {
+		return clipper.SetClip(width, height)
+	}
+	return nil
 }
 
 func (a *App) WindowSyncToolbarMoveBy(deltaX int, deltaY int) error {

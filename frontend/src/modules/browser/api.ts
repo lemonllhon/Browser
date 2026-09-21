@@ -92,6 +92,7 @@ import {
   resetBrowserBookmarks as resetBrowserBookmarksProto,
   resetBrowserDefaultStartURLs as resetBrowserDefaultStartURLsProto,
   resumeWindowSync as resumeWindowSyncProto,
+  clipWindowSyncToolbar as clipWindowSyncToolbarProto,
   resizeWindowSyncToolbar as resizeWindowSyncToolbarProto,
   restartBrowserInstance as restartBrowserInstanceProto,
   retryBrowserProxySourceQuarantine as retryBrowserProxySourceQuarantineProto,
@@ -402,6 +403,10 @@ export async function windowSyncCloseBlankTabs(): Promise<WindowSyncActionResult
 
 export async function windowSyncOpenUrls(urls: string[]): Promise<WindowSyncActionResult> {
   return await windowSyncOpenUrlsProto(urls)
+}
+
+export async function clipWindowSyncToolbar(width: number, height: number): Promise<boolean> {
+  return await clipWindowSyncToolbarProto(width, height)
 }
 
 export async function resizeWindowSyncToolbar(width: number, height: number): Promise<boolean> {

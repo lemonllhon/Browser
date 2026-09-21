@@ -411,8 +411,12 @@ input[type='radio'] {
   opacity: 0.45;
 }
 
+.window-sync-toolbar-root,
+.window-sync-toolbar-root body,
+.window-sync-toolbar-root #root,
 .window-sync-toolbar-body {
   background: transparent;
+  transition: none;
   overflow: hidden;
 }
 

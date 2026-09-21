@@ -127,6 +127,8 @@ export type ProtoWindowSyncActionResult = {
 export type ProtoWindowSyncToolbarResizeRequest = {
   width: number
   height: number
+  clipWidth?: number
+  clipHeight?: number
 }
 
 export type ProtoWindowSyncToolbarMoveRequest = {
@@ -231,6 +233,11 @@ export async function resizeWindowSyncToolbar(width: number, height: number): Pr
   return decodeWindowSyncToolbarResizeResponse(payload).ok
 }
 
+export async function clipWindowSyncToolbar(width: number, height: number): Promise<boolean> {
+  const payload = await windowSyncProtoClient.request(METHOD_WINDOW_SYNC_TOOLBAR_RESIZE, encodeWindowSyncToolbarResizeRequest({ width: 0, height: 0, clipWidth: width, clipHeight: height }))
+  return decodeWindowSyncToolbarResizeResponse(payload).ok
+}
+
 export async function moveWindowSyncToolbar(deltaX: number, deltaY: number): Promise<boolean> {
   const payload = await windowSyncProtoClient.request(METHOD_WINDOW_SYNC_TOOLBAR_MOVE, encodeWindowSyncToolbarMoveRequest({ deltaX, deltaY }))
   return decodeWindowSyncToolbarMoveResponse(payload).ok
@@ -278,6 +285,8 @@ export function encodeWindowSyncToolbarResizeRequest(message: ProtoWindowSyncToo
   return concatBytes([
     encodeInt32Field(1, message.width),
     encodeInt32Field(2, message.height),
+    encodeInt32Field(3, message.clipWidth || 0),
+    encodeInt32Field(4, message.clipHeight || 0),
   ])
 }
 

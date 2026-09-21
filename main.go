@@ -246,6 +246,8 @@ const (
 )
 
 type wails3WindowSyncToolbarAdapter struct {
+	clipWidth           int
+	clipHeight          int
 	mu                  sync.Mutex
 	wailsApp            *application.App
 	protoIPC            *backend.Wails3ProtoIPC
@@ -502,6 +504,28 @@ func (a *wails3WindowSyncToolbarAdapter) SetSize(width int, height int) error {
 	return nil
 }
 
+func (a *wails3WindowSyncToolbarAdapter) SetClip(width int, height int) error {
+	a.mu.Lock()
+	a.clipWidth, a.clipHeight = width, height
+	window := a.window
+	a.mu.Unlock()
+	return a.updateClip(window)
+}
+
+func (a *wails3WindowSyncToolbarAdapter) updateClip(window application.Window) error {
+	if window == nil {
+		return nil
+	}
+	return updateWindowSyncToolbarClip(window, func() (int, int) {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.window != window {
+			return 0, 0
+		}
+		return a.clipWidth, a.clipHeight
+	})
+}
+
 func windowSyncToolbarBounds(x, y, width, height, left, top, areaWidth, areaHeight int) (int, int, int, int) {
 	if areaWidth <= 0 || areaHeight <= 0 {
 		return x, y, width, height
@@ -569,6 +593,7 @@ func (a *wails3WindowSyncToolbarAdapter) resetSize(width int, height int) {
 	a.mu.Lock()
 	a.width = width
 	a.height = height
+	a.clipWidth, a.clipHeight = width, height
 	a.mu.Unlock()
 }
 
@@ -587,6 +612,9 @@ func (a *wails3WindowSyncToolbarAdapter) showWithConfig(cfg backend.WindowSyncTo
 	window.SetSize(width, height)
 	window.SetAlwaysOnTop(true)
 	window.Show()
+	if err := a.updateClip(window); err != nil {
+		log.Printf("窗口同步工具栏裁剪失败: %v", err)
+	}
 	a.injectProtoConfig(window)
 	return nil
 }
@@ -607,6 +635,7 @@ func (a *wails3WindowSyncToolbarAdapter) ensureWindow(cfg backend.WindowSyncTool
 
 	toolbarWindow := a.wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:             wails3WindowSyncToolbarName,
+		Zoom:             1,
 		Title:            "窗口同步",
 		Width:            a.width,
 		Height:           a.height,
@@ -640,6 +669,13 @@ func (a *wails3WindowSyncToolbarAdapter) ensureWindow(cfg backend.WindowSyncTool
 		}
 		a.mu.Unlock()
 	})
+	for _, event := range []events.WindowEventType{events.Common.WindowShow, events.Common.WindowDidResize, events.Common.WindowDPIChanged} {
+		toolbarWindow.OnWindowEvent(event, func(*application.WindowEvent) {
+			if err := a.updateClip(toolbarWindow); err != nil {
+				log.Printf("窗口同步工具栏裁剪失败: %v", err)
+			}
+		})
+	}
 	registerProtoConfigInjection(toolbarWindow, a.protoIPC, wails3WindowSyncToolbarName, a.startupDebugEnabled)
 	a.window = toolbarWindow
 	if a.startupDebugEnabled {

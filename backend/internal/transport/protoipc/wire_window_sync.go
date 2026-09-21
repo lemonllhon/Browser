@@ -148,8 +148,10 @@ type WindowSyncActionResult struct {
 }
 
 type WindowSyncToolbarResizeRequest struct {
-	Width  int32
-	Height int32
+	Width      int32
+	Height     int32
+	ClipWidth  int32
+	ClipHeight int32
 }
 
 type WindowSyncToolbarResizeResponse struct {
@@ -513,6 +515,8 @@ func EncodeWindowSyncToolbarResizeRequest(message WindowSyncToolbarResizeRequest
 	var out []byte
 	out = appendInt32Field(out, 1, message.Width)
 	out = appendInt32Field(out, 2, message.Height)
+	out = appendInt32Field(out, 3, message.ClipWidth)
+	out = appendInt32Field(out, 4, message.ClipHeight)
 	return out
 }
 
@@ -527,6 +531,14 @@ func DecodeWindowSyncToolbarResizeRequest(payload []byte) (WindowSyncToolbarResi
 		case 2:
 			number, err := consumeVarintValue(wireType, value)
 			result.Height = int32(number)
+			return err
+		case 3:
+			number, err := consumeVarintValue(wireType, value)
+			result.ClipWidth = int32(number)
+			return err
+		case 4:
+			number, err := consumeVarintValue(wireType, value)
+			result.ClipHeight = int32(number)
 			return err
 		default:
 			return nil

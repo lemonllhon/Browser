@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type ClipboardEvent, type CSSProperties, type KeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type CSSProperties, type KeyboardEvent } from 'react'
 import { ChevronRight, Eye, GripHorizontal, Keyboard, Link, List, Pause, Play, Power, RefreshCw, Settings, SquareStack, X } from 'lucide-react'
 import { Button, ToastContainer, toast } from '../../../shared/components'
+import { useWindowSyncToolbarClip } from '../hooks/useWindowSyncToolbarClip'
 import { useWindowSyncToolbarState } from '../hooks/useWindowSyncToolbarState'
 import { collapsedToolbarSize, expandedToolbarWidth, panelToolbarHeight, toolbarAnimationMs, useWindowSyncToolbarSize } from '../hooks/useWindowSyncToolbarSize'
 import { ThemeProvider } from '../../../shared/theme'
@@ -84,6 +85,8 @@ function layoutForMode(state: WindowSyncState | null, mode: 'grid' | 'stack', sc
 }
 
 export function WindowSyncFloatingToolbar() {
+  const toolbarRef = useRef<HTMLElement>(null)
+  useWindowSyncToolbarClip(toolbarRef)
   const { state, connection, loadingCommand, loadState, acceptState, beginCommand, finishCommand } = useWindowSyncToolbarState()
   const commandsDisabled = !!loadingCommand || !state?.active || connection !== 'connected'
   const [expanded, setExpanded] = useState(false)
@@ -344,9 +347,13 @@ export function WindowSyncFloatingToolbar() {
 
   const panelOpen = batchOpen || tabPanelOpen || listPanelOpen || settingsPanelOpen
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    document.documentElement.classList.add('window-sync-toolbar-root')
     document.body.classList.add('window-sync-toolbar-body')
-    return () => document.body.classList.remove('window-sync-toolbar-body')
+    return () => {
+      document.documentElement.classList.remove('window-sync-toolbar-root')
+      document.body.classList.remove('window-sync-toolbar-body')
+    }
   }, [])
 
   const toolsVisible = expanded || panelOpen
@@ -385,6 +392,7 @@ export function WindowSyncFloatingToolbar() {
   return (
     <ThemeProvider>
       <main
+        ref={toolbarRef}
         className={`window-sync-floating-toolbar ${toolsVisible ? 'is-expanded' : ''} ${panelOpen ? 'is-panel-open' : ''}`}
         style={{
           '--window-sync-width': `${visibleSize.width}px`,
