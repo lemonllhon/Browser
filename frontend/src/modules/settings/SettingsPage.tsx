@@ -25,7 +25,7 @@ import {
 import type { AppSettings } from './types'
 import { defaultSettings } from './types'
 import { useBackupStore } from '../../store/backupStore'
-import { appUpdateReleaseKey, hasDeferredAppUpdate, rememberDeferredAppUpdate } from '../../shared/appUpdateUi'
+import { appUpdateInstallLabel, appUpdateReleaseKey, hasDeferredAppUpdate, rememberDeferredAppUpdate } from '../../shared/appUpdateUi'
 import { AIProviderSettingsSection } from './AIProviderSettingsSection'
 
 interface BackupExportLogItem {
@@ -314,12 +314,15 @@ export function SettingsPage() {
       await openAppReleasePage(updateInfo.releaseUrl || appConfig.projectGithubUrl)
       return
     }
-    setUpdateProgress({ phase: 'starting', progress: 0, message: '准备下载当前平台安装包...' })
+    setUpdateProgress({ phase: 'starting', progress: 0, message: '正在核对最新版本和本地更新包...' })
     setUpdateAction('download-now')
     try {
       const res = await downloadAppUpdate(updateInfo, installOnRestart)
+      if (res.cancelled) return
+      setUpdateInfo(current => current ? { ...current, latestVersion: res.version || current.latestVersion, downloaded: true } : current)
       toast.success(res.message || '当前平台安装包已下载')
       await installDownloadedAppUpdate(res.installerPath || res.extractedPath || res.packagePath || '')
+      setUpdateModalOpen(false)
     } catch (error: any) {
       toast.error(error?.message || '更新失败')
     } finally {
@@ -766,7 +769,7 @@ export function SettingsPage() {
       <Modal
         open={updateModalOpen}
         onClose={handleDeferUpdate}
-        title="发现新版本"
+        title={updateInfo?.downloaded ? '更新已准备好' : '发现新版本'}
         width="560px"
         closable={canDeferUpdate}
         footer={
@@ -782,7 +785,7 @@ export function SettingsPage() {
             </Button>
             {!isManualUpdate && (
               <Button variant="danger" onClick={() => handleDownloadUpdate(false)} loading={updateAction === 'download-now'} disabled={!canApplyOfficialUpdate || (updateAction !== 'none' && updateAction !== 'download-now')}>
-                {isPortableUpdate ? '下载并自动更新' : '下载并安装官方更新'}
+                {appUpdateInstallLabel(updateInfo)}
               </Button>
             )}
           </>
@@ -825,6 +828,7 @@ export function SettingsPage() {
               未找到匹配当前系统的安装包，可打开下载页手动选择。
             </p>
           )}
+          {updateInfo?.downloaded && <p className="text-xs text-[var(--color-success)]">本地已有最新版本更新包，将核对后直接安装，无需重复下载。</p>}
           {updateProgress && (
             <div className="rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-3 py-2 space-y-2">
               <div className="flex items-center justify-between text-xs">

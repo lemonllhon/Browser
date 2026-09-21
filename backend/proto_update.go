@@ -1,8 +1,8 @@
 package backend
 
 import (
-	"trace-browser/backend/internal/transport/protoipc"
 	"context"
+	"trace-browser/backend/internal/transport/protoipc"
 )
 
 func registerProtoUpdateHandlers(app *App, dispatcher *protoipc.Dispatcher) {
@@ -82,6 +82,7 @@ func appUpdateInfoToProto(info *AppUpdateInfo) protoipc.AppUpdateInfo {
 		PublishedAt:            info.PublishedAt,
 		Body:                   info.Body,
 		HasUpdate:              info.HasUpdate,
+		Downloaded:             info.Downloaded,
 		Asset:                  appUpdateAssetToProto(info.Asset),
 		InstallerAsset:         appUpdateAssetToProto(info.InstallerAsset),
 		PortableAsset:          appUpdateAssetToProto(info.PortableAsset),
@@ -113,6 +114,7 @@ func appUpdateInfoFromProto(info protoipc.AppUpdateInfo) AppUpdateInfo {
 		PublishedAt:            info.PublishedAt,
 		Body:                   info.Body,
 		HasUpdate:              info.HasUpdate,
+		Downloaded:             info.Downloaded,
 		Asset:                  appUpdateAssetFromProto(info.Asset),
 		InstallerAsset:         appUpdateAssetFromProto(info.InstallerAsset),
 		PortableAsset:          appUpdateAssetFromProto(info.PortableAsset),

@@ -865,7 +865,7 @@ export function CoreManagementPage() {
 
   // 开始下载
   const handleStartDownloadCore = async () => {
-    if (isCoreDownloadActive(downloadProgress) || downloadStarting) {
+    if (isCoreDownloadActive(downloadProgress) || downloadStarting || downloadProgress?.phase === 'done') {
       return
     }
     if (!downloadForm.name.trim() || !downloadForm.url.trim()) {
@@ -1026,8 +1026,9 @@ export function CoreManagementPage() {
   }
 
   const downloadActive = isCoreDownloadActive(downloadProgress)
-  const downloadFormLocked = downloadStarting || downloadActive || downloadCancelling
   const downloadDone = downloadProgress?.phase === 'done'
+  const selectedCoreInstalled = displayList.some(core => core.pathValid && core.coreName.toLowerCase() === downloadForm.name.trim().toLowerCase())
+  const downloadFormLocked = downloadStarting || downloadActive || downloadCancelling || downloadDone
   const progressBarClass = downloadProgress?.phase === 'error'
     ? 'bg-[var(--color-error)]'
     : downloadProgress?.phase === 'cancelled'
@@ -1253,12 +1254,13 @@ export function CoreManagementPage() {
                 中断下载
               </Button>
             ) : (
-              <Button variant="secondary" onClick={handleCloseDownloadModal}>关闭</Button>
+              <Button variant="secondary" onClick={handleCloseDownloadModal} disabled={downloadRenaming}>关闭</Button>
             )}
-            <Button onClick={handleStartDownloadCore} loading={downloadStarting} disabled={downloadFormLocked || downloadRenaming}>开始下载</Button>
+            {!downloadDone && !selectedCoreInstalled && <Button onClick={handleStartDownloadCore} loading={downloadStarting} disabled={downloadFormLocked || downloadRenaming}>{downloadProgress?.phase === 'error' || downloadProgress?.phase === 'cancelled' ? '重新下载' : '开始下载'}</Button>}
           </>
         }>
         <div className="space-y-4">
+          {selectedCoreInstalled && !downloadDone && <p className="text-sm text-[var(--color-success)]">本地已安装该内核，可直接使用。</p>}
           <Card padding="sm">
             <div className="flex items-center justify-between gap-3 mb-3">
               <div>

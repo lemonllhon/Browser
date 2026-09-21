@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Cloud, Download, FileArchive, RefreshCw, Upload } from 'lucide-react'
 import { Button, Modal, Progress, toast } from '../../../shared/components'
 import {
@@ -67,6 +67,9 @@ export function InstanceBackupRestoreModal({
   const [includePlainCookies, setIncludePlainCookies] = useState(false)
   const [restoreCookies, setRestoreCookies] = useState(true)
   const [busy, setBusy] = useState(false)
+  const busyRef = useRef(false)
+  const [preparedCloudBackupId, setPreparedCloudBackupId] = useState('')
+  const [preparingCloudBackupId, setPreparingCloudBackupId] = useState('')
   const [progress, setProgress] = useState<BrowserProfileBackupProgress | null>(null)
   const [logs, setLogs] = useState<ProgressLog[]>([])
   const [preview, setPreview] = useState<BrowserProfileBackupActionResult | null>(null)
@@ -95,7 +98,11 @@ export function InstanceBackupRestoreModal({
     setRestoreProfileIds(new Set())
     setExportCompleted(false)
     setRestoreCompleted(false)
-  }, [demoTab, open, selectedCount, selectedProfileIds])
+    setPreparedCloudBackupId('')
+    setPreparingCloudBackupId('')
+    // Selection/list refreshes must not reset an in-flight or completed task.
+    // Take the initial selection only when a new modal session opens.
+  }, [open])
 
   useEffect(() => {
     if (!open || !demoTab) return
@@ -106,6 +113,7 @@ export function InstanceBackupRestoreModal({
   useEffect(() => {
     if (!open) return
     const applyProgress = (item: BrowserProfileBackupProgress) => {
+      if (!busyRef.current) return
       setProgress(item)
       setLogs(prev => [
         ...prev.slice(-39),
@@ -171,10 +179,12 @@ export function InstanceBackupRestoreModal({
   }
 
   const handleExport = async () => {
+    if (busyRef.current || exportCompleted) return
     if (exportCount <= 0) {
       toast.warning('没有可导出的实例')
       return
     }
+    busyRef.current = true
     setBusy(true)
     setProgress(null)
     setLogs([])
@@ -191,25 +201,30 @@ export function InstanceBackupRestoreModal({
         : await exportProfileBackup(input)
       setLastResult(result)
       if (result.cancelled) {
+        setProgress(null)
         toast.info(result.message || '已取消导出')
       } else {
         setExportCompleted(true)
+        setProgress({ phase: 'done', progress: 100, message: result.message || '实例备份完成' })
         toast.success(exportTarget === 'cloud'
           ? `实例云端备份已上传：${result.profileCount || result.exported} 个实例`
           : `实例备份已导出：${result.profileCount || result.exported} 个实例`)
         if (exportTarget === 'cloud') {
-          await handleCloudBackupRefresh(false)
+          void handleCloudBackupRefresh(false)
         }
       }
     } catch (error: unknown) {
       toast.error(resolveActionErrorMessage(error, '实例备份导出失败'))
     } finally {
+      busyRef.current = false
       setBusy(false)
     }
   }
 
   const handleChoosePackage = async () => {
+    if (busyRef.current || restoreCompleted) return
     setRestoreSource('local')
+    busyRef.current = true
     setBusy(true)
     setProgress(null)
     setLogs([])
@@ -227,6 +242,7 @@ export function InstanceBackupRestoreModal({
     } catch (error: unknown) {
       toast.error(resolveActionErrorMessage(error, '实例备份包校验失败'))
     } finally {
+      busyRef.current = false
       setBusy(false)
     }
   }
@@ -245,30 +261,46 @@ export function InstanceBackupRestoreModal({
   }
 
   const handlePrepareCloudRestore = async (backup: CloudSyncBackupItem) => {
+    if (busyRef.current || restoreCompleted || (preparedCloudBackupId === backup.id && preview)) return
+    setPreparingCloudBackupId(backup.id)
+    setPreparedCloudBackupId('')
+    setPreview(null)
     setRestoreSource('cloud')
+    busyRef.current = true
     setBusy(true)
     setProgress({ phase: 'starting', progress: 0, message: '准备下载实例云端备份...' })
     setLogs([])
     setLastResult(null)
     try {
       const result = await prepareCloudProfileBackupRestore(backup.id)
+      if (result.cancelled) {
+        setProgress(null)
+        toast.info(result.message || '已取消下载')
+        return
+      }
       setPreview(result)
+      setPreparedCloudBackupId(backup.id)
       setRestoreProfileIds(new Set((result.profiles || []).map(item => item.profileId).filter(Boolean)))
       setRestoreCompleted(false)
+      setProgress({ phase: 'done', progress: 100, message: '实例云端备份已下载并校验通过' })
       toast.success('实例云端备份已下载并校验通过')
     } catch (error: unknown) {
       toast.error(resolveActionErrorMessage(error, '实例云端备份校验失败'))
     } finally {
+      setPreparingCloudBackupId('')
+      busyRef.current = false
       setBusy(false)
     }
   }
 
   const handleRestore = async () => {
+    if (busyRef.current || !canRestore) return
     const zipPath = preview?.zipPath || preview?.summary?.zipPath || ''
     if (!zipPath) {
       toast.warning('请先选择实例备份包')
       return
     }
+    busyRef.current = true
     setBusy(true)
     setProgress(null)
     setLogs([])
@@ -280,15 +312,27 @@ export function InstanceBackupRestoreModal({
         profileIds: restoreProfiles.length > 0 ? Array.from(restoreProfileIds) : undefined,
       })
       setLastResult(result)
-      setRestoreCompleted(true)
-      toast.success(`实例恢复完成：成功 ${result.imported}${result.failed ? `，失败 ${result.failed}` : ''}`)
-      onRestored()
+      if (result.cancelled) {
+        setProgress(null)
+        toast.info(result.message || '已取消恢复')
+        return
+      }
+      const completed = result.imported > 0 || !result.failed
+      setRestoreCompleted(completed)
+      const message = `实例恢复完成：成功 ${result.imported}${result.failed ? `，失败 ${result.failed}` : ''}`
+      setProgress({ phase: result.failed ? 'error' : 'done', progress: 100, message })
+      if (result.failed) toast.warning(message)
+      else toast.success(message)
+      if (completed) onRestored()
     } catch (error: unknown) {
       toast.error(resolveActionErrorMessage(error, '实例恢复失败'))
     } finally {
+      busyRef.current = false
       setBusy(false)
     }
   }
+
+  const completed = tab === 'export' ? exportCompleted : restoreCompleted
 
   const progressStatus = progress?.phase === 'error'
     ? 'error'
@@ -300,7 +344,7 @@ export function InstanceBackupRestoreModal({
     <Modal
       open={open}
       onClose={() => {
-        if (!busy) onClose()
+        if (!busyRef.current) onClose()
       }}
       title="实例备份与恢复"
       width="760px"
@@ -308,7 +352,7 @@ export function InstanceBackupRestoreModal({
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={busy}>关闭</Button>
-          {tab === 'export' ? (
+          {!completed && (tab === 'export' ? (
             <Button onClick={handleExport} loading={busy} disabled={exportCount <= 0 || exportCompleted}>
               {exportTarget === 'cloud' ? <Cloud className="w-4 h-4" /> : <Download className="w-4 h-4" />}
               {exportCompleted ? (exportTarget === 'cloud' ? '已上传' : '已导出') : (exportTarget === 'cloud' ? '上传云端' : '开始导出')}
@@ -318,7 +362,7 @@ export function InstanceBackupRestoreModal({
               <Upload className="w-4 h-4" />
               {restoreCompleted ? '已恢复' : '开始恢复'}
             </Button>
-          )}
+          ))}
         </>
       }
     >
@@ -326,6 +370,7 @@ export function InstanceBackupRestoreModal({
         <div className="inline-flex rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] p-1 shadow-inner">
           <button
             type="button"
+            disabled={busy || completed}
             aria-pressed={tab === 'export'}
             className={`h-8 px-4 rounded-md text-sm font-medium transition-all duration-200 ${tab === 'export' ? 'bg-[var(--color-accent)] text-[var(--color-accent-foreground)] shadow-md ring-1 ring-[var(--color-accent)]/40' : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)] hover:text-[var(--color-text-primary)]'}`}
             onClick={() => setTab('export')}
@@ -334,6 +379,7 @@ export function InstanceBackupRestoreModal({
           </button>
           <button
             type="button"
+            disabled={busy || completed}
             aria-pressed={tab === 'restore'}
             className={`h-8 px-4 rounded-md text-sm font-medium transition-all duration-200 ${tab === 'restore' ? 'bg-[var(--color-accent)] text-[var(--color-accent-foreground)] shadow-md ring-1 ring-[var(--color-accent)]/40' : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-muted)] hover:text-[var(--color-text-primary)]'}`}
             onClick={() => setTab('restore')}
@@ -346,6 +392,7 @@ export function InstanceBackupRestoreModal({
           {cookieNotice}
         </div>
 
+        <fieldset disabled={busy || completed} className="min-w-0 disabled:opacity-60">
         {tab === 'export' ? (
           <div className="space-y-4">
             <div>
@@ -493,11 +540,11 @@ export function InstanceBackupRestoreModal({
                           size="sm"
                           variant="secondary"
                           onClick={() => handlePrepareCloudRestore(backup)}
-                          loading={busy && progress?.phase === 'downloading'}
-                          disabled={busy}
+                          loading={preparingCloudBackupId === backup.id}
+                          disabled={busy || (preparedCloudBackupId === backup.id && !!preview)}
                         >
                           <Cloud className="w-3.5 h-3.5" />
-                          下载预览
+                          {preparedCloudBackupId === backup.id && preview ? '已下载并校验' : '下载预览'}
                         </Button>
                       </div>
                     ))}
@@ -569,6 +616,8 @@ export function InstanceBackupRestoreModal({
             )}
           </div>
         )}
+
+        </fieldset>
 
         {progress && (
           <div className="rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-3 py-2 space-y-2">

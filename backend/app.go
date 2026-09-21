@@ -85,6 +85,7 @@ type App struct {
 	startupReadyOnce            sync.Once
 	updateRuntimeMu             sync.Mutex
 	updateCheckMu               sync.Mutex
+	updateDownloadMu            sync.Mutex
 	updateRuntime               *wailsUpdateRuntime
 	portableUpdateMu            sync.Mutex
 	portableUpdatePayload       string

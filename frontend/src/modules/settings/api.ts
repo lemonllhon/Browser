@@ -70,6 +70,7 @@ export interface AppUpdateInfo {
   publishedAt: string
   body: string
   hasUpdate: boolean
+  downloaded?: boolean
   asset?: AppUpdateAsset
   installerAsset?: AppUpdateAsset
   portableAsset?: AppUpdateAsset
@@ -230,6 +231,7 @@ function normalizeAppUpdateInfo(info: AppUpdateInfo | Record<string, any>): Prot
     publishedAt: String(data.publishedAt || ''),
     body: String(data.body || ''),
     hasUpdate: !!data.hasUpdate,
+    downloaded: !!data.downloaded,
     asset: normalizeAppUpdateAsset(data.asset),
     installerAsset: normalizeAppUpdateAsset(data.installerAsset),
     portableAsset: normalizeAppUpdateAsset(data.portableAsset),

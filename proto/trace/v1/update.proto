@@ -26,6 +26,7 @@ message AppUpdateInfo {
   string recommended_package_kind = 12;
   bool can_self_update_portable = 13;
   string message = 14;
+  bool downloaded = 15;
 }
 
 message AppUpdateDownloadRequest {

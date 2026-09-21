@@ -103,12 +103,38 @@ describe('Wails synchronization toolbar', () => {
     let finishResize!: (value: boolean) => void
     api.resizeWindowSyncToolbar.mockReturnValueOnce(new Promise(resolve => { finishResize = resolve }))
     render(<WindowSyncFloatingToolbar />)
-    await waitFor(() => expect(api.resizeWindowSyncToolbar).toHaveBeenCalledWith(520, 76))
+    await waitFor(() => expect(api.resizeWindowSyncToolbar).toHaveBeenCalledWith(300, 44))
     await openInputPanel()
     expect(api.resizeWindowSyncToolbar).toHaveBeenCalledTimes(1)
     await act(async () => finishResize(true))
-    await waitFor(() => expect(api.resizeWindowSyncToolbar).toHaveBeenLastCalledWith(900, 480))
+    await waitFor(() => expect(api.resizeWindowSyncToolbar).toHaveBeenLastCalledWith(880, 440))
     expect(api.resizeWindowSyncToolbar).toHaveBeenCalledTimes(2)
+  })
+
+  it('finishes the collapse animation before releasing the extra native window area', async () => {
+    render(<WindowSyncFloatingToolbar />)
+    await screen.findByText('窗口同步中')
+    fireEvent.click(screen.getByRole('button', { name: '展开工具' }))
+    await waitFor(() => expect(api.resizeWindowSyncToolbar).toHaveBeenLastCalledWith(880, 44))
+    fireEvent.click(screen.getByRole('button', { name: '收起工具' }))
+    expect(document.getElementById('window-sync-tools')).toHaveAttribute('inert')
+    expect(screen.queryByRole('button', { name: '输入' })).toBeNull()
+    expect(api.resizeWindowSyncToolbar).toHaveBeenLastCalledWith(880, 44)
+    await waitFor(() => expect(api.resizeWindowSyncToolbar).toHaveBeenLastCalledWith(300, 44))
+  })
+
+  it('cancels a pending native shrink when tools are reopened during the animation', async () => {
+    render(<WindowSyncFloatingToolbar />)
+    await screen.findByText('窗口同步中')
+    fireEvent.click(screen.getByRole('button', { name: '展开工具' }))
+    await waitFor(() => expect(api.resizeWindowSyncToolbar).toHaveBeenLastCalledWith(880, 44))
+    fireEvent.click(screen.getByRole('button', { name: '收起工具' }))
+    await waitFor(() => expect(screen.getByRole('main').style.getPropertyValue('--window-sync-width')).toBe('300px'))
+    fireEvent.click(screen.getByRole('button', { name: '展开工具' }))
+    await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 350)) })
+    expect(api.resizeWindowSyncToolbar).toHaveBeenLastCalledWith(880, 44)
+    expect(screen.getByRole('main').style.getPropertyValue('--window-sync-width')).toBe('880px')
+    expect(document.getElementById('window-sync-tools')).not.toHaveAttribute('inert')
   })
 
   it('surfaces follower failures and live keyboard/mouse settings', async () => {

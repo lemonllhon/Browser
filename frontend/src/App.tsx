@@ -11,7 +11,7 @@ import { useNotificationStore } from './store/notificationStore'
 import { useBackupStore } from './store/backupStore'
 import {
   APP_UPDATE_OPEN_PENDING_EVENT,
-  appUpdateReleaseKey,
+  appUpdateInstallLabel, appUpdateReleaseKey,
   hasDeferredAppUpdate,
   rememberDeferredAppUpdate,
 } from './shared/appUpdateUi'
@@ -474,11 +474,13 @@ function useAutoUpdateCheck() {
     setUpdateProgress({
       phase: 'starting',
       progress: 0,
-      message: '准备下载当前平台安装包...',
+      message: '正在核对最新版本和本地更新包...',
     })
     setAction('download-now')
     try {
       const res = await downloadAppUpdate(updateInfo, installOnRestart)
+      if (res.cancelled) return
+      setUpdateInfo(current => current ? { ...current, latestVersion: res.version || current.latestVersion, downloaded: true } : current)
       addNotification({
         type: 'success',
         title: updateInfo.distributionKind === 'portable' ? '便携版更新包已下载' : '当前平台安装包已下载',
@@ -487,6 +489,7 @@ function useAutoUpdateCheck() {
           : '安装程序即将打开，应用会自动退出',
       })
       await installDownloadedAppUpdate(res?.installerPath || res?.extractedPath || res?.packagePath || '')
+      setOpen(false)
     } catch (error) {
       addNotification({
         type: 'error',
@@ -535,7 +538,7 @@ function useAutoUpdateCheck() {
     <Modal
       open={open}
       onClose={handleDeferUpdate}
-      title={pendingUpdate ? '更新已准备好' : '发现新版本'}
+      title={pendingUpdate || updateInfo?.downloaded ? '更新已准备好' : '发现新版本'}
       width="540px"
       closable={canDeferUpdate}
       footer={
@@ -556,7 +559,7 @@ function useAutoUpdateCheck() {
             <>
               {!isManualUpdate && (
               <Button variant="danger" onClick={() => handleDownload(false)} loading={action === 'download-now'} disabled={!canApplyOfficialUpdate || (action !== 'none' && action !== 'download-now')}>
-                  {isPortableUpdate ? '下载并自动更新' : '下载并安装官方更新'}
+                  {appUpdateInstallLabel(updateInfo)}
                 </Button>
               )}
             </>
@@ -597,6 +600,7 @@ function useAutoUpdateCheck() {
             该版本已经使用过一次“稍后”，本次提示需要选择下载或安装操作，不能再次关闭。
           </p>
         )}
+          {updateInfo?.downloaded && <p className="text-xs text-[var(--color-success)]">本地已有最新版本更新包，将核对后直接安装，无需重复下载。</p>}
         {updateProgress && (
           <div className="rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] px-3 py-2 space-y-2">
             <div className="flex items-center justify-between text-xs">

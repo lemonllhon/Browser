@@ -35,6 +35,7 @@ export type ProtoAppUpdateInfo = {
   publishedAt: string
   body: string
   hasUpdate: boolean
+  downloaded?: boolean
   asset?: ProtoAppUpdateAsset
   installerAsset?: ProtoAppUpdateAsset
   portableAsset?: ProtoAppUpdateAsset
@@ -153,6 +154,7 @@ export function encodeAppUpdateInfo(info: ProtoAppUpdateInfo): Uint8Array {
     encodeStringField(12, info.recommendedPackageKind),
     encodeBoolField(13, info.canSelfUpdatePortable),
     encodeStringField(14, info.message),
+    encodeBoolField(15, !!info.downloaded),
   ])
 }
 
@@ -205,6 +207,7 @@ export function decodeAppUpdateInfo(payload: Uint8Array): ProtoAppUpdateInfo {
     publishedAt: '',
     body: '',
     hasUpdate: false,
+    downloaded: false,
     distributionKind: '',
     recommendedPackageKind: '',
     canSelfUpdatePortable: false,
@@ -260,6 +263,8 @@ export function decodeAppUpdateInfo(payload: Uint8Array): ProtoAppUpdateInfo {
       info.hasUpdate = number !== 0
     } else if (field.fieldNumber === 13) {
       info.canSelfUpdatePortable = number !== 0
+    } else if (field.fieldNumber === 15) {
+      info.downloaded = number !== 0
     }
   }
   return info

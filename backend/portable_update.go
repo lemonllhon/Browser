@@ -17,7 +17,6 @@ import (
 	"strings"
 	"time"
 
-	"trace-browser/backend/internal/downloader"
 	"trace-browser/backend/internal/logger"
 )
 
@@ -63,28 +62,18 @@ func (a *App) downloadWindowsPortableUpdate(info AppUpdateInfo) (*AppUpdateDownl
 	if err != nil {
 		return nil, fmt.Errorf("创建便携版更新包失败: %w", err)
 	}
-	headers := http.Header{}
-	headers.Set("Accept", "application/octet-stream")
-	headers.Set("X-GitHub-Api-Version", "2022-11-28")
+	a.emitAppUpdateDownloadProgress("starting", 0, "正在核对本地更新包...")
+	headers := http.Header{"X-GitHub-Api-Version": []string{"2022-11-28"}}
 	if token := strings.TrimSpace(os.Getenv("TRACE_BROWSER_UPDATE_TOKEN")); token != "" {
 		headers.Set("Authorization", "Bearer "+token)
 	}
-	a.emitAppUpdateDownloadProgress("starting", 0, "准备下载便携版更新包...")
-	_, downloadErr := downloader.DownloadToFile(context.Background(), officialUpdateHTTPClient(), targetURL, file, downloader.Options{
-		MaxWorkers: 16,
-		Headers:    headers,
-		Progress: func(progress downloader.Progress) {
-			percent := 0
-			if progress.Total > 0 {
-				percent = int(float64(progress.Written) * 100 / float64(progress.Total))
-			}
-			message := fmt.Sprintf("正在下载便携版更新包 %.1f MB", float64(progress.Written)/1024/1024)
-			if progress.Total > 0 {
-				message = fmt.Sprintf("正在下载便携版更新包 %.1f/%.1f MB", float64(progress.Written)/1024/1024, float64(progress.Total)/1024/1024)
-			}
-			a.emitAppUpdateDownloadProgress("downloading", percent, message)
-		},
-	})
+	provider := &concurrentOfficialUpdateProvider{
+		delegate: newOfficialWebsiteUpdateProvider("", "", "portable"),
+		cacheDir: a.appUpdateCacheDir(), emit: a.emitAppUpdateDownloadProgress, headers: headers,
+	}
+	releaseInfo := info
+	releaseInfo.Asset = asset
+	downloadErr := provider.Download(context.Background(), appUpdateReleaseForInfo(&releaseInfo), file, nil)
 	closeErr := file.Close()
 	if downloadErr != nil {
 		a.emitAppUpdateDownloadProgress("error", 0, downloadErr.Error())

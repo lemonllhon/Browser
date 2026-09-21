@@ -482,22 +482,27 @@ func (a *App) handleWindowSyncControlledUnavailable(item WindowSyncCandidate, re
 }
 
 type windowSyncEvent struct {
-	Type        string  `json:"type"`
-	TargetId    string  `json:"targetId"`
-	TargetIndex int     `json:"targetIndex"`
-	TargetUrl   string  `json:"targetUrl"`
-	X           float64 `json:"x"`
-	Y           float64 `json:"y"`
-	Button      string  `json:"button"`
-	Buttons     int     `json:"buttons"`
-	ClickCount  int     `json:"clickCount"`
-	DeltaX      float64 `json:"deltaX"`
-	DeltaY      float64 `json:"deltaY"`
-	Key         string  `json:"key"`
-	Code        string  `json:"code"`
-	Text        string  `json:"text"`
-	Value       string  `json:"value"`
-	Modifiers   int     `json:"modifiers"`
+	InputTarget        *windowSyncInputTarget `json:"inputTarget,omitempty"`
+	SelectionStart     *int                   `json:"selectionStart,omitempty"`
+	SelectionEnd       *int                   `json:"selectionEnd,omitempty"`
+	SelectionDirection string                 `json:"selectionDirection,omitempty"`
+	InputType          string                 `json:"inputType,omitempty"`
+	Type               string                 `json:"type"`
+	TargetId           string                 `json:"targetId"`
+	TargetIndex        int                    `json:"targetIndex"`
+	TargetUrl          string                 `json:"targetUrl"`
+	X                  float64                `json:"x"`
+	Y                  float64                `json:"y"`
+	Button             string                 `json:"button"`
+	Buttons            int                    `json:"buttons"`
+	ClickCount         int                    `json:"clickCount"`
+	DeltaX             float64                `json:"deltaX"`
+	DeltaY             float64                `json:"deltaY"`
+	Key                string                 `json:"key"`
+	Code               string                 `json:"code"`
+	Text               string                 `json:"text"`
+	Value              string                 `json:"value"`
+	Modifiers          int                    `json:"modifiers"`
 }
 
 func findWindowSyncWindow(windows []WindowSyncCandidate, profileId string) *WindowSyncCandidate {

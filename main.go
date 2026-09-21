@@ -478,8 +478,8 @@ func (a *wails3WindowSyncToolbarAdapter) SetSize(width int, height int) error {
 	if width <= 0 || height <= 0 {
 		return fmt.Errorf("invalid toolbar size")
 	}
-	width = clampInt(width, 320, 900)
-	height = clampInt(height, 64, 560)
+	width = clampInt(width, 300, 900)
+	height = clampInt(height, 44, 560)
 
 	a.mu.Lock()
 	a.width = width
@@ -610,7 +610,7 @@ func (a *wails3WindowSyncToolbarAdapter) ensureWindow(cfg backend.WindowSyncTool
 		Title:            "窗口同步",
 		Width:            a.width,
 		Height:           a.height,
-		MinWidth:         320,
+		MinWidth:         300,
 		MinHeight:        cfg.Height,
 		MaxWidth:         wails3WindowSyncToolbarExpandedWidth,
 		MaxHeight:        wails3WindowSyncToolbarExpandedHeight,

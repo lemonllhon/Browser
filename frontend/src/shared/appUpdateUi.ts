@@ -37,3 +37,8 @@ export function rememberDeferredAppUpdate(releaseKey: string) {
     // localStorage 不可用时仍允许本次关闭，不阻断更新流程。
   }
 }
+
+export function appUpdateInstallLabel(info?: { downloaded?: boolean; distributionKind?: string } | null) {
+  if (info?.downloaded) return info.distributionKind === 'portable' ? '使用本地包更新' : '安装已下载更新'
+  return info?.distributionKind === 'portable' ? '下载并自动更新' : '下载并安装官方更新'
+}

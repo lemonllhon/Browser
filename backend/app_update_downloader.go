@@ -23,6 +23,9 @@ import (
 type concurrentOfficialUpdateProvider struct {
 	delegate updater.Provider
 	emit     func(phase string, progress int, message string)
+	cacheDir string
+	client   *http.Client
+	headers  http.Header
 }
 
 func (p *concurrentOfficialUpdateProvider) Name() string {
@@ -34,6 +37,19 @@ func (p *concurrentOfficialUpdateProvider) Check(ctx context.Context, req update
 }
 
 func (p *concurrentOfficialUpdateProvider) Download(ctx context.Context, rel *updater.Release, dst io.Writer, onProgress func(written, total int64)) error {
+	if cached := findCachedAppUpdate(ctx, p.cacheDir, rel); cached != "" {
+		file, err := os.Open(cached)
+		if err != nil {
+			return err
+		}
+		defer file.Close()
+		p.emitProgress("verifying", 100, "本地更新包校验通过，正在准备安装...")
+		written, err := copyWithContext(ctx, dst, file)
+		if err == nil && onProgress != nil {
+			onProgress(written, written)
+		}
+		return err
+	}
 	target := officialReleaseDownloadURL(rel)
 	if target == "" {
 		return p.delegate.Download(ctx, rel, dst, onProgress)
@@ -47,11 +63,18 @@ func (p *concurrentOfficialUpdateProvider) Download(ctx context.Context, rel *up
 	defer os.Remove(tempPath)
 	defer tempFile.Close()
 
-	headers := http.Header{}
+	headers := p.headers.Clone()
+	if headers == nil {
+		headers = http.Header{}
+	}
 	headers.Set("Accept", "application/octet-stream")
 
 	p.emitProgress("downloading", 0, "正在检测服务器分片下载能力...")
-	result, err := downloader.DownloadToFile(ctx, officialUpdateHTTPClient(), target, tempFile, downloader.Options{
+	client := p.client
+	if client == nil {
+		client = officialUpdateHTTPClient()
+	}
+	result, err := downloader.DownloadToFile(ctx, client, target, tempFile, downloader.Options{
 		MaxWorkers: 16,
 		Headers:    headers,
 		Progress: func(progress downloader.Progress) {
@@ -63,9 +86,25 @@ func (p *concurrentOfficialUpdateProvider) Download(ctx context.Context, rel *up
 			return err
 		}
 		p.emitProgress("downloading", 0, "分片下载失败，回退官方单流下载: "+err.Error())
-		return p.delegate.Download(ctx, rel, dst, onProgress)
+		if err := tempFile.Truncate(0); err != nil {
+			return err
+		}
+		if _, err := tempFile.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+		if err := p.delegate.Download(ctx, rel, tempFile, onProgress); err != nil {
+			return err
+		}
 	}
 
+	if rel.Verification != nil && strings.EqualFold(rel.Verification.DigestAlgo, "sha256") {
+		if err := verifyAppUpdateFile(ctx, tempPath, rel); err != nil {
+			return err
+		}
+	}
+	if err := cacheAppUpdateFile(ctx, p.cacheDir, rel, tempPath); err != nil {
+		logger.New("App").Warn("保存更新包缓存失败", logger.F("error", err.Error()))
+	}
 	if _, err := tempFile.Seek(0, io.SeekStart); err != nil {
 		return err
 	}

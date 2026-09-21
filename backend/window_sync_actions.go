@@ -289,6 +289,11 @@ func dispatchWindowSyncEventToTarget(wsURL string, event windowSyncEvent) error 
 		})
 		return err
 	case "keyDown", "keyUp":
+		if event.Type == "keyDown" && event.InputTarget != nil {
+			if err := applyWindowSyncInputEvent(wsURL, event); err != nil {
+				return err
+			}
+		}
 		cdpType := "keyDown"
 		if event.Type == "keyUp" {
 			cdpType = "keyUp"
@@ -302,7 +307,7 @@ func dispatchWindowSyncEventToTarget(wsURL string, event windowSyncEvent) error 
 		_, err := cdpCallWebSocketOnce(wsURL, "Input.dispatchKeyEvent", params)
 		return err
 	case "input":
-		return inputWindowSyncTextToTarget(wsURL, event.Value)
+		return applyWindowSyncInputEvent(wsURL, event)
 	default:
 		return nil
 	}
@@ -321,81 +326,7 @@ func batchInputWindowSyncText(debugPort int, text string) error {
 }
 
 func inputWindowSyncTextToTarget(wsURL string, text string) error {
-	result, err := cdpCallWebSocketOnce(wsURL, "Runtime.evaluate", map[string]any{
-		"expression":    batchInputWindowSyncExpression(text),
-		"awaitPromise":  false,
-		"returnByValue": true,
-	})
-	if err != nil {
-		return err
-	}
-	remote, _ := result["result"].(map[string]any)
-	value, _ := remote["value"].(map[string]any)
-	ok, _ := value["ok"].(bool)
-	if ok {
-		return nil
-	}
-	reason, _ := value["error"].(string)
-	if strings.TrimSpace(reason) == "" {
-		reason = "当前标签页没有可填充的焦点输入框"
-	}
-	return fmt.Errorf("%s", reason)
-}
-
-func batchInputWindowSyncExpression(text string) string {
-	payload, _ := json.Marshal(text)
-	return fmt.Sprintf(`(() => {
-  const value = %s;
-  const el = document.activeElement;
-  if (!el || el === document.body || el === document.documentElement) {
-    return { ok: false, error: "当前标签页没有聚焦输入框" };
-  }
-  const tag = String(el.tagName || "").toLowerCase();
-  const editable = !!el.isContentEditable;
-  const canSetValue = "value" in el && (
-    tag === "input" ||
-    tag === "textarea" ||
-    tag === "select" ||
-    el instanceof HTMLInputElement ||
-    el instanceof HTMLTextAreaElement
-  );
-  if (!canSetValue && !editable) {
-    return { ok: false, error: "当前焦点不是输入框" };
-  }
-  if (el.disabled || el.readOnly) {
-    return { ok: false, error: "当前输入框不可编辑" };
-  }
-  try { el.focus(); } catch (_) {}
-  if (editable) {
-    el.textContent = value;
-    try {
-      const range = document.createRange();
-      range.selectNodeContents(el);
-      range.collapse(false);
-      const selection = window.getSelection();
-      if (selection) {
-        selection.removeAllRanges();
-        selection.addRange(range);
-      }
-    } catch (_) {}
-  } else {
-    // Bypass framework-owned value trackers so React/Vue receive the change.
-    const view = el.ownerDocument.defaultView;
-    const prototype = tag === "textarea" ? view.HTMLTextAreaElement.prototype
-      : tag === "select" ? view.HTMLSelectElement.prototype : view.HTMLInputElement.prototype;
-    const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
-    if (setter) setter.call(el, value);
-    else el.value = value;
-    try {
-      if (typeof el.setSelectionRange === "function") {
-        el.setSelectionRange(value.length, value.length);
-      }
-    } catch (_) {}
-  }
-  el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: value }));
-  el.dispatchEvent(new Event("change", { bubbles: true }));
-  return { ok: true };
-})()`, string(payload))
+	return applyWindowSyncInputEvent(wsURL, windowSyncEvent{Type: "input", Value: text})
 }
 
 func activateWindowSyncTarget(debugPort int, target windowSyncTarget) error {
@@ -1089,6 +1020,42 @@ func windowSyncInjectionScript(target windowSyncTarget) string {
       targetUrl: window.location.href
     };
   };
+  const inputMeta = (event) => {
+    const el = event.composedPath()[0] || event.target;
+    if (!el || !["input", "textarea", "select"].includes(el.localName)) return {};
+    const selectorFor = (node, root) => {
+      if (node.id) {
+        const selector = "#" + CSS.escape(node.id);
+        if (root.querySelectorAll(selector).length === 1) return selector;
+      }
+      if (node.getAttribute("name")) {
+        const selector = node.localName + "[name=" + CSS.escape(node.getAttribute("name")) + "]";
+        if (root.querySelectorAll(selector).length === 1) return selector;
+      }
+      const parts = [];
+      for (let current = node; current && current.nodeType === 1; current = current.parentElement) {
+        let index = 1;
+        for (let sibling = current.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
+          if (sibling.localName === current.localName) index++;
+        }
+        parts.unshift(current.localName + ":nth-of-type(" + index + ")");
+      }
+      return parts.join(" > ");
+    };
+    const path = [];
+    for (let node = el; node;) {
+      const root = node.getRootNode();
+      path.unshift(selectorFor(node, root));
+      node = root.host;
+    }
+    return {
+      inputTarget: { path, tag: el.localName, type: el.type || "" },
+      selectionStart: el.selectionStart,
+      selectionEnd: el.selectionEnd,
+      selectionDirection: el.selectionDirection
+    };
+  };
+  const composing = (event) => event.isComposing || event.key === "Process" || event.keyCode === 229;
   const mouseBase = (event) => ({
     ...eventBase(),
     x: event.clientX,
@@ -1122,33 +1089,51 @@ func windowSyncInjectionScript(target windowSyncTarget) string {
     deltaY: event.deltaY,
     modifiers: modifiers(event)
   }), { capture: true, passive: true });
-  window.addEventListener("input", (event) => {
-    // Batch edits on the master emit synthetic input events. Do not echo its
-    // text over the different values being sent to the controlled windows.
-    if (!event.isTrusted) return;
-    const target = event.target;
+  const pendingComposition = new WeakSet();
+  const sendInput = (event) => {
+    const target = event.composedPath()[0] || event.target;
     if (!target || !("value" in target)) return;
+    // Batch edits must not echo. Chromium can finish a trusted IME edit with
+    // an untrusted compositionend, so only accept it after native input.
+    const compositionCommit = event.type === "compositionend" && pendingComposition.has(target);
+    if (!event.isTrusted && !compositionCommit) return;
+    if (event.isComposing) {
+      pendingComposition.add(target);
+      return;
+    }
+    pendingComposition.delete(target);
     send({
       type: "input",
       ...eventBase(),
+      ...inputMeta(event),
+      inputType: event.inputType || "insertText",
       value: String(target.value ?? "")
     });
+  };
+  window.addEventListener("input", sendInput, true);
+  window.addEventListener("compositionend", sendInput, true);
+  window.addEventListener("keydown", (event) => {
+    if (composing(event)) return;
+    send({
+      type: "keyDown",
+      ...eventBase(),
+      ...inputMeta(event),
+      key: event.key,
+      code: event.code,
+      text: textFor(event),
+      modifiers: modifiers(event)
+    });
   }, true);
-  window.addEventListener("keydown", (event) => send({
-    type: "keyDown",
-    ...eventBase(),
-    key: event.key,
-    code: event.code,
-    text: textFor(event),
-    modifiers: modifiers(event)
-  }), true);
-  window.addEventListener("keyup", (event) => send({
-    type: "keyUp",
-    ...eventBase(),
-    key: event.key,
-    code: event.code,
-    modifiers: modifiers(event)
-  }), true);
+  window.addEventListener("keyup", (event) => {
+    if (composing(event)) return;
+    send({
+      type: "keyUp",
+      ...eventBase(),
+      key: event.key,
+      code: event.code,
+      modifiers: modifiers(event)
+    });
+  }, true);
 })();`, target.Id, target.Index, target.Url, windowSyncBindingName)
 }
 

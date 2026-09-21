@@ -23,8 +23,8 @@ const (
 	windowSyncToolbarArg       = "--window-sync-toolbar"
 	windowSyncToolbarPortArg   = "--window-sync-toolbar-port"
 	windowSyncToolbarTokenArg  = "--window-sync-toolbar-token"
-	windowSyncToolbarWidth     = 520
-	windowSyncToolbarHeight    = 76
+	windowSyncToolbarWidth     = 300
+	windowSyncToolbarHeight    = 44
 	windowSyncToolbarTopOffset = 18
 )
 

@@ -11,6 +11,7 @@ func TestAppUpdateInfoRoundTrip(t *testing.T) {
 		PublishedAt:            "2026-05-24T00:00:00Z",
 		Body:                   "release notes",
 		HasUpdate:              true,
+		Downloaded:             true,
 		Asset:                  &AppUpdateAsset{Name: "setup.exe", Size: 123, DownloadURL: "https://example.test/setup.exe", Checksum: "abc123"},
 		InstallerAsset:         &AppUpdateAsset{Name: "installer.exe", Size: 456, DownloadURL: "https://example.test/installer.exe", Checksum: "def456"},
 		PortableAsset:          &AppUpdateAsset{Name: "portable.zip", Size: 789, DownloadURL: "https://example.test/portable.zip"},
@@ -23,7 +24,7 @@ func TestAppUpdateInfoRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DecodeAppUpdateInfo failed: %v", err)
 	}
-	if decoded.LatestVersion != original.LatestVersion || !decoded.HasUpdate {
+	if decoded.LatestVersion != original.LatestVersion || !decoded.HasUpdate || !decoded.Downloaded {
 		t.Fatalf("update info was not preserved: %#v", decoded)
 	}
 	if decoded.InstallerAsset == nil || decoded.InstallerAsset.Size != 456 || decoded.InstallerAsset.Checksum != "def456" {

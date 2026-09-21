@@ -24,6 +24,7 @@ type AppUpdateInfo struct {
 	PublishedAt            string
 	Body                   string
 	HasUpdate              bool
+	Downloaded             bool
 	Asset                  *AppUpdateAsset
 	InstallerAsset         *AppUpdateAsset
 	PortableAsset          *AppUpdateAsset
@@ -143,6 +144,7 @@ func EncodeAppUpdateInfo(message AppUpdateInfo) []byte {
 	out = appendStringField(out, 12, message.RecommendedPackageKind)
 	out = appendBoolField(out, 13, message.CanSelfUpdatePortable)
 	out = appendStringField(out, 14, message.Message)
+	out = appendBoolField(out, 15, message.Downloaded)
 	return out
 }
 
@@ -210,6 +212,10 @@ func DecodeAppUpdateInfo(payload []byte) (AppUpdateInfo, error) {
 		case 14:
 			text, err := consumeStringValue(wireType, value)
 			result.Message = text
+			return err
+		case 15:
+			number, err := consumeVarintValue(wireType, value)
+			result.Downloaded = number != 0
 			return err
 		default:
 			return nil

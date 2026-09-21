@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type CSSProperties, type KeyboardEvent } from 'react'
-import { ChevronDown, ChevronUp, Eye, GripHorizontal, Keyboard, Link, List, Pause, Play, Power, RefreshCw, Settings, SquareStack, X } from 'lucide-react'
+import { ChevronRight, Eye, GripHorizontal, Keyboard, Link, List, Pause, Play, Power, RefreshCw, Settings, SquareStack, X } from 'lucide-react'
 import { Button, ToastContainer, toast } from '../../../shared/components'
 import { useWindowSyncToolbarState } from '../hooks/useWindowSyncToolbarState'
+import { collapsedToolbarSize, expandedToolbarWidth, panelToolbarHeight, toolbarAnimationMs, useWindowSyncToolbarSize } from '../hooks/useWindowSyncToolbarSize'
 import { ThemeProvider } from '../../../shared/theme'
 import type { WindowSyncActionResult, WindowSyncBatchInputDifferentItem, WindowSyncBatchInputResult, WindowSyncSettings, WindowSyncState } from '../types'
 import {
   applyWindowSyncLayout,
   defaultWindowSyncLayoutSettings,
   pauseWindowSync,
-  resizeWindowSyncToolbar,
   resumeWindowSync,
   saveWindowSyncSettings,
   showAllWindowSyncWindows,
@@ -21,11 +21,6 @@ import {
   windowSyncOpenUrls,
 } from '../api'
 
-const collapsedToolbarWidth = 520
-const collapsedToolbarHeight = 76
-const expandedToolbarWidth = 900
-const expandedToolbarHeight = 128
-const panelToolbarHeight = 480
 const defaultWindowSyncMasterColor = '#2563eb'
 const themedMasterColor = 'var(--color-accent)'
 type ToolbarMasterColorStyle = CSSProperties & { '--window-sync-master-color': string }
@@ -104,7 +99,6 @@ export function WindowSyncFloatingToolbar() {
   const [settingsPanelOpen, setSettingsPanelOpen] = useState(false)
   const [settingsDraft, setSettingsDraft] = useState<WindowSyncSettings>(() => stateToSettings(null))
   const differentInputRefs = useRef<Record<string, HTMLInputElement | null>>({})
-  const resizeQueue = useRef<Promise<unknown>>(Promise.resolve())
 
   const runCommand = async (command: string) => {
     const ticket = beginCommand(command)
@@ -355,18 +349,11 @@ export function WindowSyncFloatingToolbar() {
     return () => document.body.classList.remove('window-sync-toolbar-body')
   }, [])
 
-  useEffect(() => {
-    let current = true
-    const width = panelOpen || expanded ? expandedToolbarWidth : collapsedToolbarWidth
-    const height = panelOpen ? panelToolbarHeight : expanded ? expandedToolbarHeight : collapsedToolbarHeight
-    // Keep Wails resize requests ordered during rapid expand/collapse clicks.
-    resizeQueue.current = resizeQueue.current.catch(() => {}).then(() => {
-      if (current) return resizeWindowSyncToolbar(width, height)
-    }).catch(error => {
-      if (current) console.error('调整同步工具窗大小失败:', error)
-    })
-    return () => { current = false }
-  }, [expanded, panelOpen])
+  const toolsVisible = expanded || panelOpen
+  const visibleSize = useWindowSyncToolbarSize(
+    toolsVisible ? expandedToolbarWidth : collapsedToolbarSize.width,
+    panelOpen ? panelToolbarHeight : collapsedToolbarSize.height,
+  )
 
   useEffect(() => {
     // Clear drafts only when the backend confirms a different/ended session.
@@ -394,54 +381,56 @@ export function WindowSyncFloatingToolbar() {
     : paused ? '窗口同步已暂停'
     : failedCount ? `${failedCount} 个窗口同步异常`
     : !state.syncKeyboard && !state.syncMouse ? '键鼠同步已关闭' : '窗口同步中'
-  const toolsVisible = expanded || panelOpen
 
   return (
     <ThemeProvider>
       <main
-        className={`window-sync-floating-toolbar ${panelOpen ? 'is-panel-open' : ''}`}
+        className={`window-sync-floating-toolbar ${toolsVisible ? 'is-expanded' : ''} ${panelOpen ? 'is-panel-open' : ''}`}
+        style={{
+          '--window-sync-width': `${visibleSize.width}px`,
+          '--window-sync-height': `${visibleSize.height}px`,
+          '--window-sync-duration': `${toolbarAnimationMs}ms`,
+        } as CSSProperties}
       >
-        <div className="window-sync-toolbar-row">
-          <div className="window-sync-toolbar-drag" title="拖动工具栏">
-            <GripHorizontal className="h-4 w-4" />
-          </div>
-          <div className="window-sync-toolbar-grip-area flex min-w-0 flex-1 items-center gap-2">
-            <div className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: paused || failedCount || connection !== 'connected' ? 'var(--color-warning)' : masterColor }} />
-            <div className="min-w-0" role="status" aria-live="polite">
-              <div className="truncate text-sm font-semibold text-[var(--color-text-primary)]">{status}</div>
-              <div className="truncate text-[11px] text-[var(--color-text-muted)]" title={master?.profileName || master?.profileId}>
-                {master ? `主控：${master.profileName || master.profileId} · ${count} 个窗口` : '等待主程序状态'}
-              </div>
+        <div className="window-sync-toolbar-header">
+          <div className="window-sync-toolbar-row">
+            <div className="window-sync-toolbar-drag" title="拖动工具栏">
+              <GripHorizontal className="h-3.5 w-3.5" />
             </div>
+            <div className="window-sync-toolbar-grip-area" title={`${status} · ${master ? '主控：' + (master.profileName || master.profileId) : '等待主程序状态'} · ${count} 个窗口`}>
+              <span className="window-sync-toolbar-status-dot" style={{ backgroundColor: paused || failedCount || connection !== 'connected' ? 'var(--color-warning)' : masterColor }} />
+              <span className="window-sync-toolbar-status" role="status" aria-live="polite">{status}</span>
+              <span className="window-sync-toolbar-count" aria-label={`${count} 个窗口`}>{count}<span>窗</span></span>
+            </div>
+            <Button size="sm" variant="ghost" className="window-sync-toolbar-icon" title={paused ? '恢复同步' : '暂停同步'} aria-label={paused ? '恢复同步' : '暂停同步'}
+              onClick={() => void runCommand(paused ? 'resume' : 'pause')} disabled={commandsDisabled}
+              loading={loadingCommand === 'pause' || loadingCommand === 'resume'}>
+              {loadingCommand !== 'pause' && loadingCommand !== 'resume' && (paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />)}
+            </Button>
+            <Button size="sm" variant="ghost" className="window-sync-toolbar-icon window-sync-toolbar-stop" title="停止同步（保留浏览器窗口）" aria-label="停止同步"
+              onClick={() => void runCommand('stop')} disabled={!!loadingCommand || !state?.active} loading={loadingCommand === 'stop'}>
+              {loadingCommand !== 'stop' && <Power className="h-3.5 w-3.5" />}
+            </Button>
+            <Button size="sm" variant="ghost" title={toolsVisible ? '收起工具' : '展开工具'} aria-label={toolsVisible ? '收起工具' : '展开工具'}
+              aria-expanded={toolsVisible} aria-controls="window-sync-tools" className="window-sync-toolbar-icon window-sync-toolbar-expand"
+              onClick={() => { if (toolsVisible) { closePanelsForCollapse(); setExpanded(false) } else setExpanded(true) }}>
+              <ChevronRight className="h-3.5 w-3.5" />
+            </Button>
           </div>
-          <Button size="sm" variant="secondary" title={paused ? '恢复同步' : '暂停同步'} aria-label={paused ? '恢复同步' : '暂停同步'}
-            onClick={() => void runCommand(paused ? 'resume' : 'pause')} disabled={commandsDisabled}
-            loading={loadingCommand === 'pause' || loadingCommand === 'resume'}>
-            {paused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}{paused ? '继续' : '暂停'}
-          </Button>
-          <Button size="sm" variant="danger" title="停止同步（保留浏览器窗口）" aria-label="停止同步"
-            onClick={() => void runCommand('stop')} disabled={!!loadingCommand || !state?.active} loading={loadingCommand === 'stop'}>
-            <Power className="h-4 w-4" />停止
-          </Button>
-          <Button size="sm" variant="ghost" title={toolsVisible ? '收起工具' : '展开工具'} aria-label={toolsVisible ? '收起工具' : '展开工具'}
-            aria-expanded={toolsVisible} aria-controls="window-sync-tools" className="h-9 w-9 px-0"
-            onClick={() => { if (toolsVisible) { closePanelsForCollapse(); setExpanded(false) } else setExpanded(true) }}>
-            {toolsVisible ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-          </Button>
+          <div id="window-sync-tools" className="window-sync-toolbar-expanded" aria-hidden={!toolsVisible} {...(!toolsVisible ? { inert: '' } : {})}>
+            <Button size="sm" variant={batchOpen ? 'secondary' : 'ghost'} title="批量输入" onClick={() => openSinglePanel('batch')} className="window-sync-toolbar-command"><Keyboard className="h-4 w-4" />输入</Button>
+            <Button size="sm" variant={tabPanelOpen ? 'secondary' : 'ghost'} title="标签控制" onClick={() => openSinglePanel('tab')} className="window-sync-toolbar-command"><Link className="h-4 w-4" />标签</Button>
+            <Button size="sm" variant={listPanelOpen ? 'secondary' : 'ghost'} title="同步窗口列表" onClick={() => openSinglePanel('list')} className="window-sync-toolbar-command"><List className="h-4 w-4" />列表</Button>
+            <Button size="sm" variant={settingsPanelOpen ? 'secondary' : 'ghost'} title="同步设置" onClick={() => openSinglePanel('settings')} className="window-sync-toolbar-command"><Settings className="h-4 w-4" />设置</Button>
+            <Button size="sm" variant="ghost" title="展示所有窗口" onClick={() => void runCommand('show-all')} disabled={commandsDisabled} loading={loadingCommand === 'show-all'} className="window-sync-toolbar-command"><Eye className="h-4 w-4" />展示</Button>
+            <Button size="sm" variant="ghost" title="宫格布局" disabled={commandsDisabled} onClick={() => void applyLayout('grid')} loading={loadingCommand === 'layout:grid:keep'} className="window-sync-toolbar-command"><SquareStack className="h-4 w-4" />宫格</Button>
+            <Button size="sm" variant="ghost" title="堆叠布局" disabled={commandsDisabled} onClick={() => void applyLayout('stack')} loading={loadingCommand === 'layout:stack:keep'} className="window-sync-toolbar-command">堆叠</Button>
+            <Button size="sm" variant="ghost" title="按工具栏所在屏幕排列" disabled={commandsDisabled} onClick={() => void applyLayout('grid', 'toolbar-screen')} loading={loadingCommand === 'layout:grid:toolbar-screen'} className="window-sync-toolbar-command">当前屏</Button>
+            <Button size="sm" variant="ghost" title="按所有屏幕排列" disabled={commandsDisabled} onClick={() => void applyLayout('grid', 'all-screens')} loading={loadingCommand === 'layout:grid:all-screens'} className="window-sync-toolbar-command">全部屏</Button>
+            <Button size="sm" variant="ghost" title="刷新状态" aria-label="刷新状态" disabled={!!loadingCommand} onClick={() => void loadState()} className="window-sync-toolbar-refresh"><RefreshCw className="h-4 w-4" /></Button>
+            <span className="window-sync-toolbar-input-status">键盘{state?.syncKeyboard ? '开' : '关'} · 鼠标{state?.syncMouse ? '开' : '关'}</span>
+          </div>
         </div>
-        {toolsVisible && <div id="window-sync-tools" className="window-sync-toolbar-expanded">
-          <Button size="sm" variant={batchOpen ? 'secondary' : 'ghost'} title="批量输入" onClick={() => openSinglePanel('batch')} className="window-sync-toolbar-command"><Keyboard className="h-4 w-4" />输入</Button>
-          <Button size="sm" variant={tabPanelOpen ? 'secondary' : 'ghost'} title="标签控制" onClick={() => openSinglePanel('tab')} className="window-sync-toolbar-command"><Link className="h-4 w-4" />标签</Button>
-          <Button size="sm" variant={listPanelOpen ? 'secondary' : 'ghost'} title="同步窗口列表" onClick={() => openSinglePanel('list')} className="window-sync-toolbar-command"><List className="h-4 w-4" />列表</Button>
-          <Button size="sm" variant={settingsPanelOpen ? 'secondary' : 'ghost'} title="同步设置" onClick={() => openSinglePanel('settings')} className="window-sync-toolbar-command"><Settings className="h-4 w-4" />设置</Button>
-          <Button size="sm" variant="ghost" title="展示所有窗口" onClick={() => void runCommand('show-all')} disabled={commandsDisabled} loading={loadingCommand === 'show-all'} className="window-sync-toolbar-command"><Eye className="h-4 w-4" />展示</Button>
-          <Button size="sm" variant="ghost" title="宫格布局" disabled={commandsDisabled} onClick={() => void applyLayout('grid')} loading={loadingCommand === 'layout:grid:keep'} className="window-sync-toolbar-command"><SquareStack className="h-4 w-4" />宫格</Button>
-          <Button size="sm" variant="ghost" title="堆叠布局" disabled={commandsDisabled} onClick={() => void applyLayout('stack')} loading={loadingCommand === 'layout:stack:keep'} className="window-sync-toolbar-command">堆叠</Button>
-          <Button size="sm" variant="ghost" title="按工具栏所在屏幕排列" disabled={commandsDisabled} onClick={() => void applyLayout('grid', 'toolbar-screen')} loading={loadingCommand === 'layout:grid:toolbar-screen'} className="window-sync-toolbar-command">当前屏</Button>
-          <Button size="sm" variant="ghost" title="按所有屏幕排列" disabled={commandsDisabled} onClick={() => void applyLayout('grid', 'all-screens')} loading={loadingCommand === 'layout:grid:all-screens'} className="window-sync-toolbar-command">全部屏</Button>
-          <Button size="sm" variant="ghost" title="刷新状态" aria-label="刷新状态" disabled={!!loadingCommand} onClick={() => void loadState()} className="h-9 w-9 px-0"><RefreshCw className="h-4 w-4" /></Button>
-          <span className="ml-auto text-[11px] text-[var(--color-text-muted)]">键盘{state?.syncKeyboard ? '开' : '关'} · 鼠标{state?.syncMouse ? '开' : '关'}</span>
-        </div>}
         {batchOpen && (
           <section className="window-sync-batch-panel">
             <div className="flex items-center justify-between gap-3">

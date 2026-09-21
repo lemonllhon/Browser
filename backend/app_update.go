@@ -49,6 +49,7 @@ type AppUpdateInfo struct {
 	PublishedAt            string          `json:"publishedAt"`
 	Body                   string          `json:"body"`
 	HasUpdate              bool            `json:"hasUpdate"`
+	Downloaded             bool            `json:"downloaded"`
 	Asset                  *AppUpdateAsset `json:"asset,omitempty"`
 	InstallerAsset         *AppUpdateAsset `json:"installerAsset,omitempty"`
 	PortableAsset          *AppUpdateAsset `json:"portableAsset,omitempty"`
@@ -122,11 +123,11 @@ func (a *App) CheckAppUpdate() (*AppUpdateInfo, error) {
 		logger.New("App").Warn("官网 updater 检查失败，尝试备用官网 API 检查", logger.F("error", err.Error()))
 		fallback, fallbackErr := a.checkAppUpdateFromWebsite(context.Background(), currentVersion)
 		if fallbackErr == nil {
-			return fallback, nil
+			return a.markDownloadedAppUpdate(ctx, fallback), nil
 		}
 		return nil, fmt.Errorf("%w；备用检查失败: %v", err, fallbackErr)
 	}
-	return info, nil
+	return a.markDownloadedAppUpdate(ctx, info), nil
 }
 
 func (a *App) checkAppUpdateFromOfficialWailsRuntime(ctx context.Context, currentVersion string) (*AppUpdateInfo, error) {
@@ -280,6 +281,7 @@ func (a *App) officialWailsUpdateRuntime(ctx context.Context) (*wailsUpdateRunti
 	provider := newOfficialWebsiteUpdateProvider(sourceURL, checksumAsset, distributionKind)
 	wrappedProvider := &concurrentOfficialUpdateProvider{
 		delegate: provider,
+		cacheDir: a.appUpdateCacheDir(),
 		emit:     a.emitAppUpdateDownloadProgress,
 	}
 	if err := a.updateRuntime.app.Updater.Init(updater.Config{
@@ -317,6 +319,21 @@ func (a *App) OpenAppReleasePage(url string) error {
 }
 
 func (a *App) DownloadAppUpdate(info AppUpdateInfo, installOnRestart bool) (*AppUpdateDownloadResult, error) {
+	a.updateDownloadMu.Lock()
+	defer a.updateDownloadMu.Unlock()
+	if installOnRestart {
+		return nil, fmt.Errorf("请选择立即安装更新")
+	}
+	// Recheck online metadata before reusing any local package; the dialog may
+	// refer to an older release, and client-supplied paths/digests are not authority.
+	latest, err := a.CheckAppUpdate()
+	if err != nil {
+		return nil, err
+	}
+	if latest == nil || !latest.HasUpdate {
+		return nil, fmt.Errorf("当前已是最新版本，请重新检查更新")
+	}
+	info = *latest
 	kind := strings.ToLower(strings.TrimSpace(info.RecommendedPackageKind))
 	if !isOfficialInstallablePackageKind(kind) {
 		return nil, fmt.Errorf("当前版本不走应用内更新，请打开官方下载页手动下载并解压/安装")
@@ -343,9 +360,15 @@ func (a *App) downloadOfficialInstallerUpdate(info AppUpdateInfo, installOnResta
 		return nil, err
 	}
 	if normalizeVersion(info.LatestVersion) != "" {
-		if _, err := runtime.app.Updater.Check(context.Background()); err != nil {
+		release, err := runtime.app.Updater.Check(context.Background())
+		if err != nil {
 			return nil, fmt.Errorf("官方 updater 刷新版本信息失败: %w", err)
 		}
+		if release == nil {
+			return nil, fmt.Errorf("当前已是最新版本，请重新检查更新")
+		}
+		info = *appUpdateInfoFromWebsiteRelease(a.appVersion(), a.currentUpdateDistributionKind(), release)
+		a.markDownloadedAppUpdate(context.Background(), &info)
 	}
 	a.emitAppUpdateDownloadProgress("starting", 0, "准备下载当前平台安装包...")
 	if err := runtime.app.Updater.DownloadAndInstall(context.Background()); err != nil {
@@ -378,9 +401,15 @@ func (a *App) downloadOfficialSelfUpdate(info AppUpdateInfo, installOnRestart bo
 		return nil, err
 	}
 	if normalizeVersion(info.LatestVersion) != "" {
-		if _, err := runtime.app.Updater.Check(context.Background()); err != nil {
+		release, err := runtime.app.Updater.Check(context.Background())
+		if err != nil {
 			return nil, fmt.Errorf("官方 updater 刷新版本信息失败: %w", err)
 		}
+		if release == nil {
+			return nil, fmt.Errorf("当前已是最新版本，请重新检查更新")
+		}
+		info = *appUpdateInfoFromWebsiteRelease(a.appVersion(), a.currentUpdateDistributionKind(), release)
+		a.markDownloadedAppUpdate(context.Background(), &info)
 	}
 	a.emitAppUpdateDownloadProgress("starting", 0, "准备下载当前平台更新包...")
 	if err := runtime.app.Updater.DownloadAndInstall(context.Background()); err != nil {
