@@ -147,7 +147,9 @@ static void trace_sync_toolbar_clip(GtkWindow *window, int width, int height) {
     if (surface) {
         // GTK3/X11 needs a native visual shape too; Wayland renders the clipped
         // alpha surface and uses the same input region through GDK.
-        gdk_window_shape_combine_region(surface, region, 0, 0);
+        // Cairo draws the antialiased edge; this region only controls input.
+        // A visual GDK region would quantize the edge back into whole pixels.
+        gdk_window_shape_combine_region(surface, NULL, 0, 0);
         gdk_window_input_shape_combine_region(surface, region, 0, 0);
     }
 #endif

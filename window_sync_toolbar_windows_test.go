@@ -22,11 +22,22 @@ func TestWindowSyncToolbarNativeRegion(t *testing.T) {
 	pointInRegion := toolbarGDI32.NewProc("PtInRegion")
 	getRegionBox := toolbarGDI32.NewProc("GetRgnBox")
 	const wsPopup = 0x80000000
-	hwnd, _, err := createWindow.Call(0, uintptr(unsafe.Pointer(class)), 0, wsPopup, 0, 0, 1760, 880, 0, 0, 0, 0)
+	hwnd, _, err := createWindow.Call(0x00200000, uintptr(unsafe.Pointer(class)), 0, wsPopup, 0, 0, 1760, 880, 0, 0, 0, 0)
 	if hwnd == 0 {
 		t.Fatalf("create hidden native toolbar: %v", err)
 	}
 	defer destroyWindow.Call(hwnd)
+	if err := prepareWindowSyncToolbarComposition(hwnd); err != nil {
+		t.Fatal(err)
+	}
+	style, _, _ := toolbarGetWindowLong.Call(hwnd, ^uintptr(15))
+	ex, _, _ := toolbarGetWindowLong.Call(hwnd, ^uintptr(19))
+	if uint32(style)&0x10000000 != 0 {
+		t.Fatal("native preparation made hidden toolbar visible")
+	}
+	if uint32(style)&0x00C00000 != 0 || uint32(ex)&0x00080000 != 0 || uint32(ex)&0x00200000 == 0 {
+		t.Fatalf("wrong native styles: %x / %x", style, ex)
+	}
 	for _, tc := range []struct {
 		name                    string
 		width, height, diameter int

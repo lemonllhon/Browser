@@ -4,7 +4,7 @@ import type { WindowSyncState } from '../types'
 import { WindowSyncFloatingToolbar } from './WindowSyncFloatingToolbar'
 
 const api = vi.hoisted(() => ({
-  getWindowSyncState: vi.fn(), onWindowSyncStateChanged: vi.fn(), resizeWindowSyncToolbar: vi.fn(),
+  getWindowSyncState: vi.fn(), onWindowSyncStateChanged: vi.fn(), resizeWindowSyncToolbar: vi.fn(), clipWindowSyncToolbar: vi.fn(),
   pauseWindowSync: vi.fn(), resumeWindowSync: vi.fn(), stopWindowSync: vi.fn(), showAllWindowSyncWindows: vi.fn(),
   applyWindowSyncLayout: vi.fn(), defaultWindowSyncLayoutSettings: vi.fn(), saveWindowSyncSettings: vi.fn(),
   windowSyncBatchInputDifferent: vi.fn(), windowSyncBatchInputSame: vi.fn(), windowSyncCloseBlankTabs: vi.fn(),

@@ -13,6 +13,11 @@ describe('window synchronization IPC', () => {
     expect(readFields(request.mock.calls[0][1]).map(field => [field.fieldNumber, Number(decodeVarintField(field.value))])).toEqual([[3, 533], [4, 217]])
   })
 
+  it('marks the first painted frame separately from size-only updates', async () => {
+    await clipWindowSyncToolbar(300, 44, true)
+    expect(readFields(request.mock.calls[0][1]).map(field => [field.fieldNumber, Number(decodeVarintField(field.value))])).toEqual([[3, 300], [4, 44], [5, 1]])
+  })
+
   it('budgets startup time for each distinct profile', async () => {
     await startWindowSync({ profileIds: ['a', 'b', 'b', 'c'], masterProfileId: 'a' })
     expect(request).toHaveBeenCalledWith('trace.windowSync.Start', expect.any(Uint8Array), 210000)

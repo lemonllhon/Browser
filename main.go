@@ -246,6 +246,7 @@ const (
 )
 
 type wails3WindowSyncToolbarAdapter struct {
+	ready               bool
 	clipWidth           int
 	clipHeight          int
 	mu                  sync.Mutex
@@ -455,7 +456,9 @@ func (a *wails3WindowSyncToolbarAdapter) Update(state *backend.WindowSyncState) 
 	if window == nil {
 		return a.showWithConfig(backend.DefaultWindowSyncToolbarConfigForApp(app))
 	}
-	return a.showWithConfig(backend.DefaultWindowSyncToolbarConfig())
+	// State delivery updates the existing webview; it must not show an unpainted
+	// window or reapply native bounds in the middle of its CSS animation.
+	return nil
 }
 
 func (a *wails3WindowSyncToolbarAdapter) Hide() error {
@@ -465,6 +468,7 @@ func (a *wails3WindowSyncToolbarAdapter) Hide() error {
 	a.mu.Lock()
 	window := a.window
 	a.window = nil
+	a.ready = false
 	a.app = nil
 	a.mu.Unlock()
 	if window != nil {
@@ -510,6 +514,33 @@ func (a *wails3WindowSyncToolbarAdapter) SetClip(width int, height int) error {
 	window := a.window
 	a.mu.Unlock()
 	return a.updateClip(window)
+}
+
+// Frontend readiness is separate from navigation/runtime readiness: only a
+// mounted, laid-out capsule may reveal the native host.
+func (a *wails3WindowSyncToolbarAdapter) Ready() error {
+	a.mu.Lock()
+	window := a.window
+	alreadyReady := a.ready
+	a.mu.Unlock()
+	if window == nil || alreadyReady {
+		return nil
+	}
+	if err := a.updateClip(window); err != nil {
+		return err
+	}
+	application.InvokeSync(func() {
+		a.mu.Lock()
+		current := a.window == window && !a.ready
+		if current {
+			a.ready = true
+		}
+		a.mu.Unlock()
+		if current {
+			window.Show()
+		}
+	})
+	return nil
 }
 
 func (a *wails3WindowSyncToolbarAdapter) updateClip(window application.Window) error {
@@ -611,7 +642,7 @@ func (a *wails3WindowSyncToolbarAdapter) showWithConfig(cfg backend.WindowSyncTo
 	a.mu.Unlock()
 	window.SetSize(width, height)
 	window.SetAlwaysOnTop(true)
-	window.Show()
+	// New windows remain hidden until the frontend acknowledges its first frame.
 	if err := a.updateClip(window); err != nil {
 		log.Printf("窗口同步工具栏裁剪失败: %v", err)
 	}
@@ -633,43 +664,13 @@ func (a *wails3WindowSyncToolbarAdapter) ensureWindow(cfg backend.WindowSyncTool
 		return a.window
 	}
 
-	toolbarWindow := a.wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
-		Name:             wails3WindowSyncToolbarName,
-		Zoom:             1,
-		Title:            "窗口同步",
-		Width:            a.width,
-		Height:           a.height,
-		MinWidth:         300,
-		MinHeight:        cfg.Height,
-		MaxWidth:         wails3WindowSyncToolbarExpandedWidth,
-		MaxHeight:        wails3WindowSyncToolbarExpandedHeight,
-		DisableResize:    true,
-		Frameless:        true,
-		AlwaysOnTop:      true,
-		BackgroundType:   application.BackgroundTypeTransparent,
-		BackgroundColour: application.NewRGBA(245, 247, 250, 0),
-		InitialPosition:  application.WindowXY,
-		X:                cfg.X,
-		Y:                cfg.Y,
-		URL:              "/?toolbar=1",
-		JS:               a.protoIPC.ConfigScript(),
-		Mac: application.MacWindow{
-			Backdrop:      application.MacBackdropTransparent,
-			DisableShadow: true,
-		},
-		Windows: application.WindowsWindow{
-			DisableFramelessWindowDecorations: true,
-			HiddenOnTaskbar:                   true,
-		},
-		MinimiseButtonState:   application.ButtonHidden,
-		MaximiseButtonState:   application.ButtonHidden,
-		CloseButtonState:      application.ButtonHidden,
-		FullscreenButtonState: application.ButtonHidden,
-	})
+	a.ready = false
+	toolbarWindow := a.wailsApp.Window.NewWithOptions(windowSyncToolbarWindowOptions(cfg, a.width, a.height, a.protoIPC.ConfigScript()))
 	toolbarWindow.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
 		a.mu.Lock()
 		if a.window == toolbarWindow {
 			a.window = nil
+			a.ready = false
 		}
 		a.mu.Unlock()
 	})

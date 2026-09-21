@@ -241,6 +241,11 @@ func (a *App) handleProtoWindowSyncToolbarResize(ctx context.Context, request pr
 	}
 	if input.ClipWidth != 0 || input.ClipHeight != 0 {
 		err = a.WindowSyncToolbarSetClip(int(input.ClipWidth), int(input.ClipHeight))
+		if err == nil && input.Ready {
+			if presenter, ok := a.currentWindowSyncToolbarAdapter().(interface{ Ready() error }); ok {
+				err = presenter.Ready()
+			}
+		}
 	} else {
 		err = a.WindowSyncToolbarSetSize(int(input.Width), int(input.Height))
 	}

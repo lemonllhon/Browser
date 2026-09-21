@@ -127,6 +127,7 @@ message WindowSyncToolbarResizeRequest {
   // Clip-only updates follow the animated CSS bounds without resizing the host.
   int32 clip_width = 3;
   int32 clip_height = 4;
+  bool ready = 5;
 }
 
 message WindowSyncToolbarResizeResponse {

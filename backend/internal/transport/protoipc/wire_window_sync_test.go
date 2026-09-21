@@ -210,6 +210,7 @@ func TestWindowSyncToolbarClipRequestRoundTrip(t *testing.T) {
 		{Width: 300, Height: 44},
 		{ClipWidth: 300, ClipHeight: 44},
 		{ClipWidth: 523, ClipHeight: 196},
+		{ClipWidth: 300, ClipHeight: 44, Ready: true},
 	} {
 		got, err := DecodeWindowSyncToolbarResizeRequest(EncodeWindowSyncToolbarResizeRequest(want))
 		if err != nil || got != want {

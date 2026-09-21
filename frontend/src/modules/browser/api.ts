@@ -405,8 +405,8 @@ export async function windowSyncOpenUrls(urls: string[]): Promise<WindowSyncActi
   return await windowSyncOpenUrlsProto(urls)
 }
 
-export async function clipWindowSyncToolbar(width: number, height: number): Promise<boolean> {
-  return await clipWindowSyncToolbarProto(width, height)
+export async function clipWindowSyncToolbar(width: number, height: number, ready = false): Promise<boolean> {
+  return await clipWindowSyncToolbarProto(width, height, ready)
 }
 
 export async function resizeWindowSyncToolbar(width: number, height: number): Promise<boolean> {
