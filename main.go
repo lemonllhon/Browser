@@ -653,6 +653,10 @@ func (a *wails3WindowSyncToolbarAdapter) ensureWindow(cfg backend.WindowSyncTool
 		Y:                cfg.Y,
 		URL:              "/?toolbar=1",
 		JS:               a.protoIPC.ConfigScript(),
+		Mac: application.MacWindow{
+			Backdrop:      application.MacBackdropTransparent,
+			DisableShadow: true,
+		},
 		Windows: application.WindowsWindow{
 			DisableFramelessWindowDecorations: true,
 			HiddenOnTaskbar:                   true,

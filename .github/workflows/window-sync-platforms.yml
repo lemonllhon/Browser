@@ -6,6 +6,8 @@ on:
     paths:
       - 'backend/**'
       - 'main*.go'
+      - 'window_sync_toolbar*.go'
+      - 'window_sync_toolbar*.h'
       - 'frontend/**'
       - 'go.mod'
       - 'go.sum'
@@ -62,11 +64,11 @@ jobs:
           npm run build
       - name: Test Wails window controls and synchronization toolbar
         working-directory: frontend
-        run: npm test -- src/shared/backend/desktopWindow.test.tsx src/shared/ipc/windowSync.test.ts src/modules/browser/components/WindowSyncFloatingToolbar.test.tsx src/modules/browser/components/windowSyncInput.test.tsx
+        run: npm test -- src/shared/backend/desktopWindow.test.tsx src/shared/ipc/windowSync.test.ts src/modules/browser/components/WindowSyncFloatingToolbar.test.tsx src/modules/browser/hooks/useWindowSyncToolbarClip.test.ts src/modules/browser/components/windowSyncInput.test.tsx
       - name: Test platform screens and synchronization
         env:
           CGO_ENABLED: '1'
-        run: go test -race -tags '${{ matrix.tags }}' ./backend ./backend/internal/platform ./backend/internal/transport/protoipc . -run '(WindowSync|WailsScreen|WailsCurrentScreen|CalculateWindowSync|NormalizeWindowSync|OrderedWindowSync)' -count=1 -timeout 180s
+        run: go test -race -tags '${{ matrix.tags }},window_sync_native_test' ./backend ./backend/internal/platform ./backend/internal/transport/protoipc . -run '(WindowSync|WailsScreen|WailsCurrentScreen|CalculateWindowSync|NormalizeWindowSync|OrderedWindowSync)' -count=1 -timeout 180s
       - name: Compile native desktop application
         env:
           CGO_ENABLED: '1'

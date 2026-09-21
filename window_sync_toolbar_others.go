@@ -1,8 +1,8 @@
-//go:build !windows
+//go:build !windows && !darwin && !linux
 
 package main
 
 import "github.com/wailsapp/wails/v3/pkg/application"
 
-// macOS/Linux use their transparent compositor; no HWND region is needed.
+// Reserved for targets outside the supported desktop platforms.
 func updateWindowSyncToolbarClip(_ application.Window, _ func() (int, int)) error { return nil }
