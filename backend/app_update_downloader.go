@@ -132,17 +132,37 @@ func officialUpdateProxyFunc() func(*http.Request) (*url.URL, error) {
 	systemProxy := resolveSystemProxyURL()
 	if systemProxy == nil {
 		return func(req *http.Request) (*url.URL, error) {
+			if officialUpdateRequestSkipsProxy(req) {
+				return nil, nil
+			}
 			return envProxy(req.URL)
 		}
 	}
 	// 只记录 scheme+host，避免把查询串等敏感信息写进日志
 	logger.New("App").Info("更新下载使用系统代理: " + systemProxy.Scheme + "://" + systemProxy.Host)
 	return func(req *http.Request) (*url.URL, error) {
+		if officialUpdateRequestSkipsProxy(req) {
+			return nil, nil
+		}
 		if proxy, err := envProxy(req.URL); err == nil && proxy != nil {
 			return proxy, nil
 		}
 		return systemProxy, nil
 	}
+}
+
+func officialUpdateRequestSkipsProxy(req *http.Request) bool {
+	if req == nil || req.URL == nil {
+		return false
+	}
+	host := req.URL.Hostname()
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
+}
+
+func officialUpdateCheckHTTPClient() *http.Client {
+	client := officialUpdateHTTPClient()
+	client.Timeout = 20 * time.Second
+	return client
 }
 
 // resolveSystemProxyURL 读取并解析系统代理；未启用或解析失败时返回 nil（后续直连）。

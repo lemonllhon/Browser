@@ -10,10 +10,18 @@ import (
 	"trace-browser/backend/internal/logger"
 )
 
+const (
+	extensionSessionExitWait         = 5 * time.Second
+	extensionSessionExitPollInterval = 100 * time.Millisecond
+)
+
 // Called with the profile operation/file locks held, before starting Chromium.
 func (a *App) prepareExtensionSession(profile *browser.Profile) error {
 	if a.browserMgr.ExtensionDAO == nil {
 		return nil
+	}
+	if err := a.waitForStoppedExtensionSessionProcess(profile); err != nil {
+		return err
 	}
 	if err := a.publishStoppedExtensionSession(profile); err != nil {
 		return err
@@ -75,6 +83,65 @@ func (a *App) prepareExtensionSession(profile *browser.Profile) error {
 		current.Session = &ExtensionSession{ID: uuid.NewString(), GroupID: profile.GroupId, StartedAt: extensionNow(), Origins: origins}
 		return nil
 	})
+}
+
+// waitForStoppedExtensionSessionProcess absorbs the short shutdown race between
+// Chromium closing its debug port and the process releasing its profile files.
+// The caller still gets the existing safety error when the process remains alive:
+// plugin data must never be read while Chromium may still be writing it.
+func (a *App) waitForStoppedExtensionSessionProcess(profile *browser.Profile) error {
+	state, _, err := readExtensionRecord[ExtensionProfileState](a, "profile", profile.ProfileId)
+	if err != nil {
+		return err
+	}
+	session := state.Session
+	if session == nil || session.Published || session.PID <= 0 || !isProcessAlive(session.PID) {
+		return nil
+	}
+
+	log := logger.New("Extension")
+	log.Info("浏览器进程仍在退出，等待后自动继续插件数据处理",
+		logger.F("profile_id", profile.ProfileId),
+		logger.F("pid", session.PID),
+		logger.F("timeout_ms", extensionSessionExitWait.Milliseconds()),
+	)
+	if waitForExtensionSessionProcessExit(session.PID, extensionSessionExitWait, extensionSessionExitPollInterval, isProcessAlive) {
+		log.Info("浏览器进程已完全退出，继续插件数据处理",
+			logger.F("profile_id", profile.ProfileId),
+			logger.F("pid", session.PID),
+		)
+		return nil
+	}
+
+	log.Warn("等待浏览器进程退出超时，停止插件数据处理",
+		logger.F("profile_id", profile.ProfileId),
+		logger.F("pid", session.PID),
+		logger.F("timeout_ms", extensionSessionExitWait.Milliseconds()),
+	)
+	return fmt.Errorf("浏览器进程尚未完全退出，请稍后重试插件数据处理")
+}
+
+func waitForExtensionSessionProcessExit(pid int, timeout time.Duration, pollInterval time.Duration, processAlive func(int) bool) bool {
+	if pid <= 0 || processAlive == nil {
+		return true
+	}
+	if pollInterval <= 0 {
+		pollInterval = extensionSessionExitPollInterval
+	}
+
+	deadline := time.Now().Add(timeout)
+	for processAlive(pid) {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return false
+		}
+		if remaining < pollInterval {
+			time.Sleep(remaining)
+		} else {
+			time.Sleep(pollInterval)
+		}
+	}
+	return true
 }
 
 // These two hooks must not acquire Manager.Mutex: the caller already holds it.

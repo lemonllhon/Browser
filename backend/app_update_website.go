@@ -48,12 +48,12 @@ func newOfficialWebsiteUpdateProvider(endpoint, checksumAsset, distributionKind 
 	if endpoint == "" {
 		endpoint = OFFICIAL_UPDATE_API_URL
 	}
-	return &officialWebsiteUpdateProvider{
-		endpoint:         endpoint,
-		checksumAsset:    strings.TrimSpace(checksumAsset),
-		distributionKind: strings.TrimSpace(distributionKind),
-		client:           &http.Client{Timeout: 30 * time.Second},
-	}
+		return &officialWebsiteUpdateProvider{
+			endpoint:         endpoint,
+			checksumAsset:    strings.TrimSpace(checksumAsset),
+			distributionKind: strings.TrimSpace(distributionKind),
+			client:           officialUpdateCheckHTTPClient(),
+		}
 }
 
 func (p *officialWebsiteUpdateProvider) Name() string {

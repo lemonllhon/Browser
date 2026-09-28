@@ -51,7 +51,30 @@ func TestOfficialUpdateProxyAllowsDirectWithoutEnvironment(t *testing.T) {
 	if got == nil {
 		return // 直连
 	}
-	if got.Scheme == "" || got.Host == "" {
-		t.Fatalf("expected direct connection or a valid system proxy URL, got %#v", got)
+		if got.Scheme == "" || got.Host == "" {
+			t.Fatalf("expected direct connection or a valid system proxy URL, got %#v", got)
+		}
 	}
-}
+
+	func TestOfficialUpdateProxySkipsLocalCheckServer(t *testing.T) {
+		const proxyAddr = "http://127.0.0.1:17890"
+		t.Setenv("HTTP_PROXY", proxyAddr)
+		t.Setenv("http_proxy", proxyAddr)
+		t.Setenv("HTTPS_PROXY", proxyAddr)
+		t.Setenv("https_proxy", proxyAddr)
+		t.Setenv("NO_PROXY", "")
+		t.Setenv("no_proxy", "")
+
+		proxyFunc := officialUpdateProxyFunc()
+		req, err := http.NewRequest(http.MethodGet, "http://127.0.0.1:9/api/latest", nil)
+		if err != nil {
+			t.Fatalf("create request: %v", err)
+		}
+		got, err := proxyFunc(req)
+		if err != nil {
+			t.Fatalf("proxyFunc returned error: %v", err)
+		}
+		if got != nil {
+			t.Fatalf("local update check must bypass proxy, got %s", got)
+		}
+	}

@@ -382,7 +382,8 @@ function useAutoUpdateCheck() {
 
           writeAutoUpdateCheckState(state)
         } catch (error) {
-          console.warn(`Auto update check failed (${reason})`, error)
+          const detail = error instanceof Error ? error.message : String(error)
+          console.info(`Auto update check skipped (${reason}): ${detail}`)
         }
       })()
 
