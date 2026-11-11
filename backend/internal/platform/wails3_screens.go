@@ -7,25 +7,14 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-// In alpha.96, Windows uses ScreenManager's virtual DIP desktop. Cocoa/GDK
-// window positions use their native point/logical desktop instead. Their
-// Physical* fields preserve that geometry multiplied by each display's scale;
-// undo that multiplication rather than reusing Windows' monitor rearrangement.
-func wailsDesktopRects(screen *application.Screen, goos string) (WindowRect, WindowRect) {
+// Wails 3.1 reports Bounds and WorkArea in desktop DIP coordinates on every
+// platform, including native Cocoa/GDK monitor origins on mixed-DPI desktops.
+// Physical* rectangles are device pixels and must not be rescaled here.
+func wailsDesktopRects(screen *application.Screen) (WindowRect, WindowRect) {
 	if screen == nil {
 		return WindowRect{}, WindowRect{}
 	}
 	convert := func(rect application.Rect) WindowRect { return WindowRect{rect.X, rect.Y, rect.Width, rect.Height} }
-	if goos == "windows" {
-		return convert(screen.Bounds), convert(screen.WorkArea)
-	}
-	if screen.ScaleFactor > 0 && screen.PhysicalBounds.Width > 0 && screen.PhysicalWorkArea.Width > 0 {
-		scale := float64(screen.ScaleFactor)
-		unscale := func(rect application.Rect) WindowRect {
-			return WindowRect{int(math.Round(float64(rect.X) / scale)), int(math.Round(float64(rect.Y) / scale)), int(math.Round(float64(rect.Width) / scale)), int(math.Round(float64(rect.Height) / scale))}
-		}
-		return unscale(screen.PhysicalBounds), unscale(screen.PhysicalWorkArea)
-	}
 	return convert(screen.Bounds), convert(screen.WorkArea)
 }
 
@@ -48,7 +37,7 @@ func wailsWindowWorkArea(screens []*application.Screen, current *application.Scr
 		if screen == nil || current == nil {
 			continue
 		}
-		bounds, area := wailsDesktopRects(screen, goos)
+		bounds, area := wailsDesktopRects(screen)
 		// Linux GetScreen uses the window ID as screen ID and returns monitor
 		// geometry, not the panel-excluding work area. Match native geometry.
 		match := goos != "linux" && current.ID != "" && current.ID == screen.ID
@@ -61,14 +50,14 @@ func wailsWindowWorkArea(screens []*application.Screen, current *application.Scr
 		}
 	}
 	if len(screens) > 0 {
-		return wailsWorkAreaForRect(screens, window, goos)
+		return wailsWorkAreaForRect(screens, window)
 	}
 	// GTK's per-window screen has neither reliable Physical* scaling nor a
 	// panel-excluding work area. Wait for the cached monitor list instead.
 	if goos == "linux" {
 		return WindowRect{}, false
 	}
-	_, area := wailsDesktopRects(current, goos)
+	_, area := wailsDesktopRects(current)
 	return area, area.Width > 0 && area.Height > 0
 }
 
@@ -76,14 +65,14 @@ func WailsWorkAreaForRect(app *application.App, rect WindowRect) (WindowRect, bo
 	if app == nil || app.Screen == nil {
 		return WindowRect{}, false
 	}
-	return wailsWorkAreaForRect(app.Screen.GetAll(), rect, runtime.GOOS)
+	return wailsWorkAreaForRect(app.Screen.GetAll(), rect)
 }
 
-func wailsWorkAreaForRect(screens []*application.Screen, rect WindowRect, goos string) (WindowRect, bool) {
+func wailsWorkAreaForRect(screens []*application.Screen, rect WindowRect) (WindowRect, bool) {
 	var best WindowRect
 	bestOverlap, bestDistance := -1, math.Inf(1)
 	for _, screen := range screens {
-		bounds, area := wailsDesktopRects(screen, goos)
+		bounds, area := wailsDesktopRects(screen)
 		if area.Width <= 0 || area.Height <= 0 {
 			continue
 		}

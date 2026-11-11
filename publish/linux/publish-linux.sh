@@ -99,6 +99,7 @@ require_cmd() {
 }
 
 require_cmd python3
+require_cmd go
 require_cmd tar
 require_cmd dpkg-deb
 require_cmd wails3
@@ -198,6 +199,12 @@ if [[ ! -f "$APP_BIN" ]]; then
   exit 1
 fi
 
+# Inspect the embedded dependency version even with --skip-build, so an old
+# alpha.96 ELF cannot be repackaged under a new release version.
+BUILD_INFO="$(python3 "$ROOT_DIR/publish/linux/verify_linux_binary.py" "$APP_BIN" "$ARCH")"
+echo "Verified Linux binary:"
+echo "$BUILD_INFO"
+
 echo "[5/6] Assembling staging files..."
 APP_STAGE="$STAGING_ROOT/$TARGET/app"
 DEB_STAGE="$STAGING_ROOT/$TARGET/deb"
@@ -205,6 +212,7 @@ rm -rf "$APP_STAGE" "$DEB_STAGE"
 mkdir -p "$APP_STAGE/data" "$DEB_STAGE"
 
 cp "$APP_BIN" "$APP_STAGE/trace-browser"
+printf '%s\n' "$BUILD_INFO" > "$APP_STAGE/build-info.json"
 cp "$ROOT_DIR/publish/config.init.linux.yaml" "$APP_STAGE/config.yaml"
 chmod +x "$APP_STAGE/trace-browser"
 
@@ -230,6 +238,7 @@ for size in "${ICON_SIZES[@]}"; do
 done
 
 cp "$APP_STAGE/trace-browser" "$INSTALL_ROOT/trace-browser"
+cp "$APP_STAGE/build-info.json" "$INSTALL_ROOT/build-info.json"
 cp "$APP_STAGE/config.yaml" "$INSTALL_ROOT/config.yaml"
 if [[ -f "$APP_STAGE/chrome/README.md" ]]; then
   mkdir -p "$INSTALL_ROOT/chrome"

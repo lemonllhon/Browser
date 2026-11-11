@@ -193,7 +193,7 @@ func (r *Wails3Runtime) GetScreenWorkAreas() []WindowRect {
 	}
 	areas := make([]WindowRect, 0)
 	for _, screen := range r.app.Screen.GetAll() {
-		_, area := wailsDesktopRects(screen, runtime.GOOS)
+		_, area := wailsDesktopRects(screen)
 		if area.Width > 0 && area.Height > 0 {
 			areas = append(areas, area)
 		}

@@ -22,7 +22,7 @@ bash publish/mac/publish-mac.sh --arch amd64
 ```
 
 Both Apple Silicon (`arm64`) and Intel (`amd64` / `x86_64`) are supported. The current
-Go 1.25 and Wails3 alpha.96 toolchain requires macOS 12 Monterey or newer.
+Go 1.26 and Wails 3.1.0 toolchain requires macOS 12 Monterey or newer.
 
 ## GitHub Actions Build
 

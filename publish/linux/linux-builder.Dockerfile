@@ -1,4 +1,4 @@
-ARG BUILDER_BASE_IMAGE=swr.cn-north-4.myhuaweicloud.com/ddn-k8s/docker.io/library/golang:1.25-bookworm
+ARG BUILDER_BASE_IMAGE=swr.cn-north-4.myhuaweicloud.com/ddn-k8s/docker.io/library/golang:1.26-trixie
 FROM ${BUILDER_BASE_IMAGE}
 
 RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources \
@@ -36,6 +36,6 @@ ENV GOPROXY="https://goproxy.cn,direct" \
     GOSUMDB="sum.golang.google.cn" \
     PATH="/root/go/bin:${PATH}"
 
-RUN go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-alpha.95 \
+RUN go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0 \
   && ln -sf /root/go/bin/wails3 /usr/local/bin/wails3
 WORKDIR /workspace

@@ -150,7 +150,7 @@ workflow 支持两种 release 上传方式：
 在真实 macOS 机器上安装依赖：
 
 ```bash
-go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-alpha.96
+go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
 ```
 
 Apple Silicon：

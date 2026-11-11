@@ -94,7 +94,7 @@ fi
 case "$MACOSX_DEPLOYMENT_TARGET" in
   10.*|11.*)
     echo "[ERROR] macOS deployment target $MACOSX_DEPLOYMENT_TARGET is below the supported minimum 12.0." >&2
-    echo "        Go 1.25 and Wails3 alpha.96 require macOS 12 Monterey or newer." >&2
+    echo "        Go 1.26 and Wails 3.1.0 require macOS 12 Monterey or newer." >&2
     exit 1
     ;;
 esac

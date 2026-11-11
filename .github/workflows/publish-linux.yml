@@ -90,7 +90,7 @@ jobs:
             fakeroot
 
       - name: Install Wails CLI
-        run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-alpha.96
+        run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
 
       - name: Add Go bin to PATH
         run: echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
@@ -184,6 +184,9 @@ jobs:
         env:
           GOPROXY: https://proxy.golang.org,direct
         run: go mod download
+
+      - name: Test Linux binary validation
+        run: python3 -m unittest discover -s publish/linux -p 'test_*.py'
 
       - name: Build Linux packages
         env:

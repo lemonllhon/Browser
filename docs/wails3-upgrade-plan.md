@@ -22,6 +22,14 @@
 - 窗口同步工具栏已从独立子进程 + HTTP JSON 控制面改为 Wails3 同进程多窗口 + Protobuf command/event。
 - 软件更新已接入 Wails3 官方 `app.Updater` / GitHub provider：检查走官方 provider，安装版下载 `TraceBrowser-Setup-<version>.exe` 后启动官方安装器，便携版下载 self-update/Portable ZIP 后由更新助手替换主程序；前端仍只走项目 Protobuf 通道，不暴露 Wails binding 业务方法。
 
+## 2026-11-11 升级到 Wails v3.1.0
+
+- 将 Go runtime 依赖、Windows/macOS/Linux 发布工作流及 Linux Docker CLI 统一固定到最新正式版 `v3.1.0`；同时更新所需的间接依赖。官方另有 `v3.2.0-nightly.20261103` 预览版，当前使用 Go `@latest` 对应的正式版。
+- 此版本包含 [Issue #5522](https://github.com/wailsapp/wails/issues/5522) / [PR #5521](https://github.com/wailsapp/wails/pull/5521) 的 `SoupMessageHeaders` 所有权修复，避免 Ubuntu 24.04 / WebKitGTK 2.52+ 在 `soup_message_headers_iter_next` 中访问已释放内存。
+- 新版 Cocoa/GDK 已直接返回逻辑桌面坐标，移除 alpha.96 的 Physical* 反缩放补偿，并覆盖高 DPI、分数缩放、负坐标和多屏工作区。
+- Linux 打包读取 ELF 的 Go build info，确认 Wails 与 `go.mod` 一致、目标平台/架构正确且启用 CGO；`--skip-build` 同样校验，拒绝旧 ELF。包内 `build-info.json` 记录 Go/Wails 版本及 ELF SHA256，供发布和下载验收核对。
+- 已发布的 2.9.7 文件需要重新构建并替换下载资产，源码升级不会改变现有下载文件。Ubuntu 原生启动与页面渲染需要在对应 Linux 桌面环境验收。
+
 ## 2026-09-19 可选启动脚本探测
 
 - 当前固定的 Wails `v3.0.0-alpha.96` runtime 启动时会发送 `HEAD /wails/custom.js`，用于探测 server 模式的可选事件脚本。桌面模式由框架内部路由返回 404，控制台因此报资源加载失败；此请求不影响桌面桥接或业务通信。

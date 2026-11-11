@@ -278,7 +278,7 @@ try {
         $resolvedBuilderBaseImage = $env:TRACE_BROWSER_LINUX_BUILDER_BASE_IMAGE
     }
     if (-not $resolvedBuilderBaseImage -or $resolvedBuilderBaseImage.Trim() -eq "") {
-        $resolvedBuilderBaseImage = "swr.cn-north-4.myhuaweicloud.com/ddn-k8s/docker.io/library/golang:1.25-bookworm"
+        $resolvedBuilderBaseImage = "swr.cn-north-4.myhuaweicloud.com/ddn-k8s/docker.io/library/golang:1.26-trixie"
     }
     $resolvedBuilderBaseImage = $resolvedBuilderBaseImage.Trim()
 
