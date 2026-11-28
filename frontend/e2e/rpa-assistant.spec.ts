@@ -13,13 +13,14 @@ for (const viewport of viewports) {
     await page.goto('/?rpaAssistantFixture=1&assistantState=patch')
 	await generate(page)
     await expect(page.locator('[data-rpa-assistant-dock="true"]')).toBeVisible()
-    await expect(page.locator('[data-rpa-assistant-ghost-id="node-fixed-1"]')).toBeVisible()
+    await expect(page.getByTestId('fixture-canvas').getByText('Extract title', { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: '让 AI 调试' })).toBeVisible()
     const dock = await page.locator('[data-rpa-assistant-dock="true"]').boundingBox()
     expect(dock).not.toBeNull()
     if (viewport.width >= 1280) expect(dock!.width).toBeGreaterThanOrEqual(380)
     if (viewport.width >= 1280) expect(dock!.width).toBeLessThanOrEqual(420)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
-    expect(await page.locator('[data-rpa-assistant-ghost-layer="true"]').evaluate(element => getComputedStyle(element).pointerEvents)).toBe('none')
+    await expect(page.locator('[data-rpa-assistant-ghost-layer="true"]')).toHaveCount(0)
     const screenshot = await page.screenshot({ path: testInfo.outputPath(`assistant-${viewport.width}x${viewport.height}.png`) })
     expect(new Set(screenshot).size).toBeGreaterThan(16)
   })
@@ -30,9 +31,13 @@ for (const state of states) {
     await page.setViewportSize({ width: 1360, height: 900 })
     await page.goto(`/?rpaAssistantFixture=1&assistantState=${state}`)
 	if (state !== 'unconfigured') await generate(page)
-    if (state === 'applying' || state === 'applied') {
-      await expect(page.getByRole('button', { name: 'Apply draft' })).toBeEnabled()
-      await page.getByRole('button', { name: 'Apply draft' }).click()
+    if (state === 'applying') {
+      await expect(page.locator('[data-rpa-assistant-ghost-layer="true"]')).toBeVisible()
+      expect(await page.locator('[data-rpa-assistant-ghost-layer="true"]').evaluate(element => getComputedStyle(element).pointerEvents)).toBe('none')
+    }
+    if (state === 'applied' || state === 'patch') {
+      await expect(page.getByRole('button', { name: '让 AI 调试' })).toBeVisible()
+      await expect(page.getByTestId('fixture-canvas').getByText('Extract title', { exact: true })).toHaveCount(1)
     }
     if (state === 'cancelled') {
       await expect(page.getByRole('button', { name: 'Cancel' })).toBeVisible()

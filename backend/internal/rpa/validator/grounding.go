@@ -52,7 +52,7 @@ func validateElementAssignments(patch sharedrpa.WorkflowPatch, definition shared
 		counts[key]++
 	}
 	for key, requirement := range requirementByKey {
-		if counts[key] != 1 {
+		if counts[key] > 1 || (requirement.required && counts[key] == 0) {
 			findings = append(findings, operationFinding("missing_element_assignment", requirement.opID, fmt.Sprintf("selector path %q requires exactly one compatible element assignment", requirement.path)))
 		}
 	}
@@ -101,9 +101,7 @@ func addNodeGroundingRequirements(opID, clientRef string, node sharedrpa.Workflo
 			if contract.AIWritable != nil && !*contract.AIWritable {
 				continue
 			}
-			if contract.Required || hasSelector {
-				requirements = append(requirements, groundingRequirement{opID: opID, clientRef: clientRef, path: path, role: contract.Role, required: contract.Required})
-			}
+			requirements = append(requirements, groundingRequirement{opID: opID, clientRef: clientRef, path: path, role: contract.Role, required: contract.Required})
 		}
 	}
 	return requirements
@@ -158,9 +156,7 @@ func updateNodeGroundingRequirements(opID, nodeID string, node sharedrpa.Workflo
 					*findings = append(*findings, operationFinding("required_selector_unset", opID, fmt.Sprintf("required selector path %q cannot be unset", selectorPath)))
 				}
 			}
-			if contract.Required || hasSelector {
-				requirements = append(requirements, groundingRequirement{opID: opID, nodeID: nodeID, path: selectorPath, role: contract.Role, required: contract.Required})
-			}
+			requirements = append(requirements, groundingRequirement{opID: opID, nodeID: nodeID, path: selectorPath, role: contract.Role, required: contract.Required})
 		}
 	}
 	return requirements

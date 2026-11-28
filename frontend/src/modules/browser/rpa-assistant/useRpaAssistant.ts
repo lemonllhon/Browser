@@ -129,6 +129,7 @@ export function useRpaAssistant({
   const pendingSessionRef = useRef('')
   const pendingRequestRef = useRef('')
   const applyLockRef = useRef('')
+  const autoAppliedAdmissionRef = useRef('')
   const pendingCommitSessionRef = useRef('')
   const detachedSessionRef = useRef('')
   const recoveryAdmissionRef = useRef<RpaAssistantPatchAdmission | null>(null)
@@ -282,7 +283,7 @@ export function useRpaAssistant({
     const previous = previousProfileScopeRef.current
     previousProfileScopeRef.current = scope
     if (previous === scope) return
-    if (stateRef.current.sessionId) void close()
+    if (stateRef.current.sessionId && stateRef.current.status !== 'applied') void close()
     else dispatch({ type: 'context-clear' })
   }, [close, profileId, targetId])
 
@@ -322,7 +323,6 @@ export function useRpaAssistant({
       if (!current.configured) throw new Error('Configure and test an AI model first.')
       if (!workflowId) throw new Error('Open a workflow first.')
 	  if (mode === 'repair') throw new Error('Repair mode is available in Plan 6.')
-	  if (mode !== 'chat' && !profileId) throw new Error('Select a running browser profile first.')
 	  if (!prompt) throw new Error('Describe the workflow outcome first.')
       const [configured, policy] = await Promise.all([transport.providerConfigured(), transport.imagePolicy()])
       if (!scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)) throw staleOperationError()
@@ -334,11 +334,13 @@ export function useRpaAssistant({
 	  let context: RpaAssistantPageContextSummary | null = null
 	  const screenshotRequired = policy === 'ask' && screenshotEnabled
 	  const pageContextRequired = options?.requirePageContext === true || screenshotRequired
+	  if (pageContextRequired && !expectedProfileId) throw new Error('请先连接要截图或调试的浏览器页面。')
 	  if (expectedProfileId && (mode !== 'chat' || pageContextRequired || policy === 'always')) {
 		try {
 		  context = await captureContext(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)
 		  } catch (error) {
-			if (pageContextRequired || errorCode(error) === 'collector_unavailable' || !scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)) throw error
+			if (pageContextRequired || !scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)) throw error
+			dispatch({ type: 'context-clear' })
 		  }
 	  }
 	  if (!scopeCurrent(epoch, expectedWorkflowId, expectedProfileId, expectedTargetId)) throw staleOperationError()
@@ -489,17 +491,22 @@ export function useRpaAssistant({
   const applyResult = useCallback(async (recover = false) => {
     const current = stateRef.current
     const admission = recover ? recoveryAdmissionRef.current || current.admission : current.admission
-    if (!admission || !admission.preview.applyEnabled) return false
+    if (!admission?.preview.applyEnabled || applyLockRef.current) return false
     const expectedWorkflowId = workflowIdRef.current
     if (admission.workflowId !== expectedWorkflowId) return false
     const before = structuredClone(definitionRef.current)
+    const applyEpoch = operationEpochRef.current
     const expectedHash = await workflowDefinitionHash(before)
+    if (operationEpochRef.current !== applyEpoch || !dockOpenRef.current || stateRef.current.admission?.admissionId !== admission.admissionId || applyLockRef.current) return false
     if (expectedHash !== admission.baseDefinitionHash) {
       dispatch({ type: 'apply-failed', stale: true, error: staleError('Workflow changed after preview.') })
       return false
     }
     const lockToken = acquireMutationLock()
-    if (!lockToken) return false
+    if (!lockToken) {
+      dispatch({ type: 'apply-failed', error: { code: 'workflow_busy', message: '画布正在更新，请稍后重新应用。', retriable: true } })
+      return false
+    }
     applyLockRef.current = lockToken
     pendingCommitSessionRef.current = current.sessionId
     recoveryAdmissionRef.current = admission
@@ -508,7 +515,6 @@ export function useRpaAssistant({
       definitionHash: admission.definitionHash, baseDefinitionHash: admission.baseDefinitionHash,
     }
     dispatch({ type: 'applying', recovery })
-    const applyEpoch = operationEpochRef.current
     try {
       const result = recover
         ? await transport.recover(admission.admissionId)
@@ -531,7 +537,7 @@ export function useRpaAssistant({
 		let segment = generatedSegment(admission.admissionId, before, result.definition, admission.continuationRequired === true, admission.preview.nodes.filter(change => change.after).map(change => change.id))
 		const continuation = continuationTaskRef.current
 		if (segment && continuation?.nodeIds.length) segment = extendGeneratedSegment(segment, continuation.nodeIds, result.definition)
-		if (segment) setLastGeneratedSegment(segment)
+		setLastGeneratedSegment(segment)
 		if (segment && continuation) continuation.nodeIds = segment.nodeIds
       onSelectNode?.(admission.preview.nodes.find(change => change.after)?.after?.id || '')
       recoveryAdmissionRef.current = null
@@ -553,6 +559,14 @@ export function useRpaAssistant({
       }
     }
   }, [acquireMutationLock, definitionRef, onSelectNode, releaseMutationLock, transport, updateDefinition])
+
+  useEffect(() => {
+    const admission = state.admission
+    if (!state.open || state.mode === 'repair' || state.status !== 'patch' || !admission?.preview.applyEnabled) return
+    if (!state.terminalRequests.has(state.requestId) || autoAppliedAdmissionRef.current === admission.admissionId) return
+    autoAppliedAdmissionRef.current = admission.admissionId
+    void applyResult()
+  }, [state.open, state.mode, state.status, state.admission, state.requestId, state.terminalRequests, applyResult])
 
   const discard = useCallback(async () => {
     const admission = stateRef.current.admission
@@ -623,11 +637,6 @@ function staleOperationError(): Error {
   return new Error('Assistant operation scope changed before request submission.')
 }
 
-function errorCode(error: unknown): string {
-  const candidate = error as { code?: unknown }
-  return typeof candidate?.code === 'string' ? candidate.code : ''
-}
-
 function errorFromUnknown(error: unknown): AssistantError {
   const candidate = error as { code?: unknown; message?: unknown }
   const code = typeof candidate?.code === 'string' ? candidate.code : 'assistant_failed'
@@ -662,5 +671,10 @@ function terminalReply(event: RpaAssistantGenerationEvent): string {
   if (event.type !== 'completed') return ''
 	if (event.payload.result === 'chat_response' && typeof event.payload.text === 'string') return event.payload.text
   if (event.stage === 'clarification_required') return 'More information is required before the workflow can be generated.'
-  return event.payload.result === 'patch_ready' ? 'A workflow draft is ready. Review the changes before applying it.' : 'The Assistant request completed.'
+  if (event.payload.result === 'patch_ready') {
+    const admission = event.payload.admission as RpaAssistantPatchAdmission | undefined
+    const requirements = admission?.preview.unresolvedRequirements || []
+    return ['工作流修改已生成。', ...requirements.map(item => `待配置：${item}`)].join('\n')
+  }
+  return 'The Assistant request completed.'
 }

@@ -16404,7 +16404,7 @@
           "selectorPath": "/config/selector",
           "findByPath": "/config/findBy",
           "role": "frame-target",
-          "required": true,
+          "required": false,
           "bindingPath": "/config/selectorBindings",
           "selectorActionPath": "/config/selectorAction"
         }
@@ -18008,7 +18008,7 @@
           "selectorPath": "/config/selector",
           "findByPath": "/config/findBy",
           "role": "key-target",
-          "required": true,
+          "required": false,
           "bindingPath": "/config/selectorBindings",
           "selectorActionPath": "/config/selectorAction"
         }

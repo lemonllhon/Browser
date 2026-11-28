@@ -73,14 +73,31 @@ func TestCapabilityRetrievalUnderstandsChineseBrowserFlow(t *testing.T) {
 	}
 }
 
-func TestCapabilityRetrievalBudget(t *testing.T) {
+func TestOptionalTemplateCannotBlockRequestedNodes(t *testing.T) {
 	template := sharedrpa.WorkflowTemplate{Key: "too-large"}
 	for index := 0; index < maxRetrievedNodes+1; index++ {
 		template.Nodes = append(template.Nodes, sharedrpa.WorkflowTemplateNode{Type: string(rune('a' + index))})
 	}
 	catalog := &retrievalCatalogStub{templates: TemplateSelection{Templates: []sharedrpa.WorkflowTemplate{template}}}
-	if _, err := RetrieveCapabilities(catalog, CapabilityQuery{Terms: []string{"large"}}); !IsErrorCode(err, CodeRetrievalBudget) {
-		t.Fatalf("budget error=%v", err)
+	result, err := RetrieveCapabilities(catalog, CapabilityQuery{Terms: []string{"delay"}})
+	if err != nil || len(result.Templates.Templates) != 0 || !containsString(result.Capabilities.NodeTypes, "delay") {
+		t.Fatalf("retrieval=%+v err=%v", result, err)
+	}
+}
+
+func TestAllExplicitlyPlannedNodeTypesReachGenerator(t *testing.T) {
+	catalog, err := NewStaticCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	labels := catalog.NodeLabels()
+	operations := []string{}
+	for nodeType := range labels {
+		operations = append(operations, nodeType+": configured step")
+	}
+	result, err := RetrieveCapabilities(catalog, CapabilityQuery{Terms: operations})
+	if err != nil || len(result.Capabilities.NodeTypes) != len(labels) {
+		t.Fatalf("retrieved %d of %d planned types: %v", len(result.Capabilities.NodeTypes), len(labels), err)
 	}
 }
 
@@ -122,8 +139,11 @@ type retrievalCatalogStub struct {
 }
 
 func (s *retrievalCatalogStub) Hash() string { return "catalog" }
+func (s *retrievalCatalogStub) NodeLabels() map[string]string {
+	return map[string]string{"delay": "Wait"}
+}
 func (s *retrievalCatalogStub) Select(CapabilityQuery) (CapabilitySelection, error) {
-	return CapabilitySelection{}, nil
+	return CapabilitySelection{NodeTypes: []string{"delay"}}, nil
 }
 func (s *retrievalCatalogStub) Templates(TemplateQuery) (TemplateSelection, error) {
 	return s.templates, nil

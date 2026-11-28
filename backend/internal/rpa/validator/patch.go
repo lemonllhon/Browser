@@ -54,7 +54,11 @@ func ValidatePatch(ctx ValidationContext, base sharedrpa.WorkflowDefinition, pat
 	if err != nil {
 		return sharedrpa.PatchEvaluation{}, err
 	}
-	findings = append(findings, validatePatchPlacement(baseClone, patch, ctx.PatchPlacement, ctx.SelectedAnchorNodeIDs)...)
+	placement := ctx.PatchPlacement
+	if placement == "auto" {
+		placement = inferPatchPlacement(patch, nodeRefs)
+	}
+	findings = append(findings, validatePatchPlacement(baseClone, patch, placement, ctx.SelectedAnchorNodeIDs)...)
 	findings = append(admissionFindings, findings...)
 	for ref, id := range nodeRefs {
 		evaluation.IDMap[ref] = id
@@ -109,7 +113,7 @@ func ValidatePatch(ctx ValidationContext, base sharedrpa.WorkflowDefinition, pat
 		return sharedrpa.PatchEvaluation{}, err
 	}
 	definitionFindings := findingsBeyondBaseline(baseReport.Findings, definitionReport.Findings)
-	if ctx.PatchPlacement == "detached" {
+	if placement == "detached" {
 		definitionFindings = omitDetachedReachabilityFindings(definitionFindings, nodeRefs)
 	}
 	findings = append(findings, definitionFindings...)

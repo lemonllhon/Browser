@@ -40,7 +40,7 @@ export function AssistantWorkspace({
         </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-          <ModeSelector mode={state.mode} selectedNodeCount={selectedNodeCount} onChange={assistant.setMode} disabled={busy} />
+          <ModeSelector mode={state.mode} onChange={assistant.setMode} disabled={busy || Boolean(state.admission)} />
           <div className="mt-3 border-y border-[var(--color-border-muted)] py-2">
             <ContextRow icon={Globe2} label={state.context?.title || 'Current page'} value={state.context ? `${state.context.elementCount} elements / ${state.context.redactedCount} redacted` : 'Capture on request'} />
             <ContextRow icon={FileJson} label="Selected graph" value={`${selectedNodeCount} nodes`} />
@@ -70,7 +70,7 @@ export function AssistantWorkspace({
             onChange={event => assistant.setPrompt(event.target.value)}
             onPaste={event => pasteImages(event, imagesDisabled, (files, source) => assistant.attachments.addFiles(files, source, selectedImageLimit))}
             className="mt-1 min-h-[92px] w-full resize-y rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-primary)] px-3 py-2 text-sm text-[var(--color-text-primary)] outline-none focus:border-[var(--color-accent)]"
-			placeholder={state.mode === 'chat' ? 'Ask about the page or workflow; images can be pasted here' : 'Describe desired page outcome; images can be pasted here'}
+			placeholder={state.mode === 'chat' ? '可以提问，也可以直接说“添加一个等待 2 秒的节点”' : '描述想创建或修改的节点，生成后会自动写入画布'}
           />
           <AssistantImagePicker attachments={assistant.attachments} disabled={imagesDisabled} maximum={selectedImageLimit} />
 
@@ -80,14 +80,16 @@ export function AssistantWorkspace({
             <DraftPreview
               assistant={assistant}
               applying={state.status === 'applying'}
-              onTrialRun={onTrialRun}
             />
 			) : state.preview && state.status !== 'generation' ? <BlockedPreview preview={state.preview} focusedChangeId={assistant.focusedChangeId} onFocusChange={assistant.focusChange} /> : null}
           {state.error ? <ErrorState code={state.error.code} message={state.error.message} /> : null}
           {state.status === 'applied' ? (
-            <div className="mt-4 flex items-center justify-between border-y border-[var(--color-border-muted)] py-3">
-              <span className="inline-flex items-center gap-2 text-sm text-[var(--color-success)]"><Check className="h-4 w-4" />Draft applied</span>
-              <Button size="sm" variant="secondary" onClick={onTrialRun}><Play className="h-3.5 w-3.5" />Trial run</Button>
+            <div className="mt-4 flex items-center justify-between gap-2 border-y border-[var(--color-border-muted)] py-3">
+              <div>
+                <span className="inline-flex items-center gap-2 text-sm text-[var(--color-success)]"><Check className="h-4 w-4" />已更新画布</span>
+                <p className="mt-1 text-xs text-[var(--color-text-muted)]">可在设计器中编辑、撤销或手动试运行。</p>
+              </div>
+              {assistant.lastGeneratedSegment && state.mode !== 'repair' ? <Button size="sm" variant="secondary" onClick={onTrialRun}><Play className="h-3.5 w-3.5" />让 AI 调试</Button> : null}
             </div>
           ) : null}
         </div>
@@ -101,7 +103,7 @@ export function AssistantWorkspace({
               {state.status === 'cancelling' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Square className="h-3.5 w-3.5" />}
               Cancel
             </Button>
-          ) : !state.admission && state.status !== 'applied' ? (
+          ) : !state.admission ? (
             <Button size="sm" onClick={() => void assistant.start()} disabled={!state.prompt.trim() || state.mode === 'repair' || assistant.attachments.busy}>
 			  <Send className="h-3.5 w-3.5" />{state.mode === 'chat' ? 'Send' : 'Generate'}
             </Button>
@@ -171,16 +173,15 @@ function BlockedPreview({ preview, focusedChangeId, onFocusChange }: {
   )
 }
 
-function ModeSelector({ mode, selectedNodeCount, onChange, disabled }: {
+function ModeSelector({ mode, onChange, disabled }: {
   mode: Controller['state']['mode']
-  selectedNodeCount: number
   onChange: Controller['setMode']
   disabled: boolean
 }) {
   const modes = [
-	{ value: 'chat' as const, label: 'Chat', icon: MessageCircle, disabled: false },
-    { value: 'create' as const, label: 'Create', icon: Sparkles, disabled: false },
-    { value: 'modify' as const, label: 'Modify', icon: MousePointer2, disabled: selectedNodeCount === 0 },
+    { value: 'chat' as const, label: 'Chat', icon: MessageCircle },
+    { value: 'create' as const, label: 'Create', icon: Sparkles },
+    { value: 'modify' as const, label: 'Modify', icon: MousePointer2 },
   ]
   return (
     <div className="grid grid-cols-3 overflow-hidden rounded-md border border-[var(--color-border-default)]">
@@ -190,7 +191,7 @@ function ModeSelector({ mode, selectedNodeCount, onChange, disabled }: {
           <button
             key={item.value}
             type="button"
-            disabled={disabled || item.disabled}
+            disabled={disabled}
             onClick={() => onChange(item.value)}
             className={[
               'flex h-9 items-center justify-center gap-1 border-r border-[var(--color-border-default)] px-2 text-xs last:border-r-0 disabled:cursor-not-allowed disabled:opacity-45',
@@ -278,7 +279,7 @@ function QuestionField({ question, values, onChange }: { question: RpaAssistantC
   )
 }
 
-function DraftPreview({ assistant, applying, onTrialRun }: { assistant: Controller; applying: boolean; onTrialRun: () => void }) {
+function DraftPreview({ assistant, applying }: { assistant: Controller; applying: boolean }) {
   const admission = assistant.state.admission
   if (!admission) return null
   const preview = admission.preview
@@ -311,16 +312,15 @@ function DraftPreview({ assistant, applying, onTrialRun }: { assistant: Controll
       {preview.blockingReasons.length > 0 ? (
         <ul className="mt-3 space-y-1 text-xs text-[var(--color-error)]">{preview.blockingReasons.map(reason => <li key={reason}>{reason}</li>)}</ul>
       ) : null}
-      <div className="mt-3 grid grid-cols-2 gap-2">
+      {(assistant.state.mode === 'repair' || assistant.state.status === 'failure' || assistant.state.status === 'stale' || !preview.applyEnabled) && <div className="mt-3 grid grid-cols-2 gap-2">
         <Button size="sm" variant="secondary" disabled={applying} onClick={() => void assistant.discard()}>Discard</Button>
         <Button size="sm" disabled={!preview.applyEnabled || applying} onClick={() => void assistant.apply()}>
           {applying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}Apply draft
         </Button>
-      </div>
+      </div>}
       {assistant.state.status === 'stale' ? (
         <Button className="mt-2 w-full" size="sm" variant="secondary" onClick={() => void assistant.recover()}><RotateCcw className="h-3.5 w-3.5" />Recover committed result</Button>
       ) : null}
-      {assistant.state.status === 'applied' ? <Button className="mt-2 w-full" size="sm" variant="secondary" onClick={onTrialRun}><Play className="h-3.5 w-3.5" />Trial run</Button> : null}
     </div>
   )
 }

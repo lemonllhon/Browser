@@ -273,6 +273,7 @@ export function useDesignerRunController({
       else toast.error(result.error || failedStep?.error || 'Designer 试运行失败')
       void loadHistory(workflowId)
       void loadStorage(workflowId)
+      return result
     } catch (error) {
       activeRunIdRef.current = ''
       setRun(current => current?.runId === runId ? {

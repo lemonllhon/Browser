@@ -169,7 +169,7 @@ func (s *Service) VerifyBindings(ctx context.Context, req VerifyBindingsRequest)
 	if err := s.requireCatalog(); err != nil {
 		return BindingVerification{}, err
 	}
-	if strings.TrimSpace(req.ProfileID) == "" {
+	if !req.DeferDOMValidation && strings.TrimSpace(req.ProfileID) == "" {
 		return BindingVerification{}, invalidRequest("profile ID is required")
 	}
 	if !definitionHasSelectorBindings(req.Definition, s.catalog) {

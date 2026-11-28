@@ -78,7 +78,7 @@ func StampWorkflowPatchMetadata(raw []byte, patchProvider sharedrpa.PatchProvide
 
 const (
 	SchemaVersion       = 1
-	PromptVersion       = "workflow-generation.v4"
+	PromptVersion       = "workflow-generation.v5"
 	RepairPromptVersion = "workflow-repair.v3"
 )
 
@@ -212,6 +212,7 @@ type GenerationRequest struct {
 
 type CapabilityQuery struct {
 	Terms             []string `json:"terms"`
+	TemplateNodeTypes []string `json:"templateNodeTypes,omitempty"`
 	SelectedNodeTypes []string `json:"selectedNodeTypes"`
 	CurrentGraphTypes []string `json:"currentGraphTypes"`
 	PageRoles         []string `json:"pageRoles"`
@@ -423,6 +424,7 @@ type EvaluationContext struct {
 
 type Catalog interface {
 	Hash() string
+	NodeLabels() map[string]string
 	Select(CapabilityQuery) (CapabilitySelection, error)
 	Templates(TemplateQuery) (TemplateSelection, error)
 }

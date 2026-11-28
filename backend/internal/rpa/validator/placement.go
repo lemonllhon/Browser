@@ -2,6 +2,21 @@ package validator
 
 import sharedrpa "trace-browser/shared/rpa"
 
+// With no selected anchor the request can describe either a connected edit
+// or a standalone segment. Connected edits use normal graph reachability.
+func inferPatchPlacement(patch sharedrpa.WorkflowPatch, added map[string]string) string {
+	for _, operation := range patch.Operations {
+		if edge, ok := operation.(*sharedrpa.AddEdgeOperation); ok {
+			_, sourceAdded := added[edge.SourceRef]
+			_, targetAdded := added[edge.TargetRef]
+			if sourceAdded != targetAdded {
+				return "connected"
+			}
+		}
+	}
+	return "detached"
+}
+
 func validatePatchPlacement(base sharedrpa.WorkflowDefinition, patch sharedrpa.WorkflowPatch, mode string, selectedNodeIDs []string) []sharedrpa.ValidationFinding {
 	if mode != "after-selected" && mode != "detached" {
 		return nil

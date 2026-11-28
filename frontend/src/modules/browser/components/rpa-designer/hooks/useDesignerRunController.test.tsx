@@ -159,7 +159,11 @@ describe('useDesignerRunController', () => {
     await act(async () => { await result.current.connect() })
     expect(startRpaDesignerSession).toHaveBeenCalledWith({ profileId: 'profile-1', targetUrl: 'https://example.com' })
     vi.mocked(startRpaDesignerSession).mockClear()
-    await act(async () => result.current.runWorkflow('from-node', 'node-1'))
+    const trialResult = runResult({ runId: 'assistant-trial', runMode: 'from-node', startNodeId: 'node-1' })
+    vi.mocked(runRpaDesignerWorkflow).mockResolvedValueOnce(trialResult)
+    await act(async () => {
+      expect(await result.current.runWorkflow('from-node', 'node-1')).toEqual(trialResult)
+    })
 
     expect(runRpaDesignerWorkflow).toHaveBeenCalledWith(expect.objectContaining({
       workflowId: 'workflow-1',

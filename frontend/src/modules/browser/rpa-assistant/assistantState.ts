@@ -175,6 +175,7 @@ export function assistantReducer(state: AssistantState, action: AssistantAction)
 function reduceAssistantEvent(state: AssistantState, event: RpaAssistantGenerationEvent): AssistantState {
   if (event.sessionId !== state.sessionId || event.sequence <= state.globalSequence || state.terminalRequests.has(event.requestId)) return state
   if (event.requestId !== state.requestId) return state
+  if ((state.status === 'cancelling' || state.status === 'cancelled') && event.type !== 'cancelled') return state
   const terminalRequests = new Set(state.terminalRequests)
   if (event.terminal) terminalRequests.add(event.requestId)
   while (terminalRequests.size > 128) terminalRequests.delete(terminalRequests.values().next().value as string)

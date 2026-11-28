@@ -142,8 +142,7 @@ export function RpaDesignerPage() {
   const [selectedNodeId, setSelectedNodeId] = useState('')
   const [selectedCanvasNodeIds, setSelectedCanvasNodeIds] = useState<string[]>([])
   const [connectSourceId, setConnectSourceId] = useState('')
-	const continuedSegmentRef = useRef('')
-	const verifiedSegmentRef = useRef('')
+  const assistantTrialEpoch = useRef(0)
   const clearConnectSource = useCallback(() => setConnectSourceId(''), [])
   const {
     definition,
@@ -326,20 +325,32 @@ export function RpaDesignerPage() {
     onResumeFromNode: (nodeId, checkpoint) => { void runDesignerWorkflow('from-node', nodeId, { repairCheckpoint: checkpoint }) },
   })
 
-	useEffect(() => {
-		const segment = assistant.lastGeneratedSegment
-		if (!segment?.continuationRequired || designerRun?.status !== 'success' || designerRun.startNodeId !== segment.firstNodeId || continuedSegmentRef.current === segment.admissionId) return
-		continuedSegmentRef.current = segment.admissionId
-		setSelectedNodeId(segment.lastNodeIds[0] || segment.firstNodeId)
-		void assistant.continueAfterNavigation(segment.lastNodeIds.length > 0 ? segment.lastNodeIds : [segment.firstNodeId])
-	}, [assistant.continueAfterNavigation, assistant.lastGeneratedSegment, designerRun])
+  useEffect(() => () => { assistantTrialEpoch.current++ }, [
+    workflowId, resolvedRunProfileId, runTargetUrl, definition, assistant.state.open,
+    assistant.state.requestId, assistant.lastGeneratedSegment,
+  ])
 
-	useEffect(() => {
-		const segment = assistant.lastGeneratedSegment
-		if (!segment || segment.continuationRequired || designerRun?.status !== 'success' || designerRun.startNodeId !== segment.firstNodeId || verifiedSegmentRef.current === segment.admissionId) return
-		verifiedSegmentRef.current = segment.admissionId
-		void assistant.verifyAfterRun(segment.nodeIds)
-	}, [assistant.lastGeneratedSegment, assistant.verifyAfterRun, designerRun])
+  async function runAssistantTrial() {
+    const epoch = assistantTrialEpoch.current
+    const segment = assistant.lastGeneratedSegment
+    if (segment) setSelectedNodeId(segment.firstNodeId)
+    const result = segment
+      ? await runDesignerWorkflow('from-node', segment.firstNodeId, { definitionOverride: generatedSegmentRunDefinition(segment, definition) })
+      : await runDesignerWorkflow()
+    if (!result || epoch !== assistantTrialEpoch.current) return
+    if (result.status === 'failed') {
+      openLogsTab()
+      return
+    }
+    if (result.status !== 'success' || !segment) return
+    if (segment.continuationRequired) {
+      const nextNodeIds = segment.lastNodeIds.length ? segment.lastNodeIds : [segment.firstNodeId]
+      setSelectedNodeId(nextNodeIds[0])
+      await assistant.continueAfterNavigation(nextNodeIds)
+    } else {
+      await assistant.verifyAfterRun(segment.nodeIds)
+    }
+  }
 
 	// 未保存更改的离开保护：关闭/刷新页面前提示，避免误丢编辑内容。
 	useEffect(() => {
@@ -862,15 +873,7 @@ export function RpaDesignerPage() {
                 screenshotMetadata={assistant.state.context?.screenshot || null}
                 recentFailure={designerRun?.status === 'failed' ? designerRun.error || 'Run failed' : undefined}
                 onOpenSettings={() => navigate(`/settings?section=ai-model&returnTo=${encodeURIComponent(window.location.pathname)}`)}
-                onTrialRun={() => {
-                  const segment = assistant.lastGeneratedSegment
-                  if (segment) {
-                    setSelectedNodeId(segment.firstNodeId)
-                    void runDesignerWorkflow('from-node', segment.firstNodeId, { definitionOverride: generatedSegmentRunDefinition(segment, definition) })
-                    return
-                  }
-                  void runDesignerWorkflow()
-                }}
+                onTrialRun={() => void runAssistantTrial()}
                 onOpenRun={runId => { setActiveTab('logs'); void openDesignerHistoryRun(runId) }}
                 onSolidifyNodes={(nodes, edges) => {
                   updateDefinition(current => ({

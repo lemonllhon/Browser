@@ -162,7 +162,7 @@ func deterministicNodeAssignment(nodeType, operationID, clientRef string, elemen
 	if !ok || len(elementRefs) == 0 {
 		return nil, false
 	}
-	return map[string]any{"operationId": operationID, "clientRef": clientRef, "configPath": target.path, "elementRef": elementRefs[index%len(elementRefs)], "role": target.role, "required": true}, true
+	return map[string]any{"operationId": operationID, "clientRef": clientRef, "configPath": target.path, "elementRef": elementRefs[index%len(elementRefs)], "role": target.role, "required": nodeType != "switch-to"}, true
 }
 
 func cloneFixtureMap(input map[string]any) map[string]any {

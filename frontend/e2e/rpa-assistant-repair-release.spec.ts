@@ -3,8 +3,8 @@ import { expect, test } from '@playwright/test'
 const cases = [
   { state: 'repair', width: 1360, height: 900, selector: '[data-rpa-repair-view="true"]' },
   { state: 'sessions', width: 1100, height: 720, selector: '[data-rpa-assistant-sessions="true"]' },
-  { state: 'patch', width: 1280, height: 720, selector: '[data-rpa-assistant-dock="true"]' },
-  { state: 'patch', width: 1600, height: 1000, selector: '[data-rpa-assistant-ghost-layer="true"]' },
+  { state: 'applying', width: 1280, height: 720, selector: '[data-rpa-assistant-dock="true"]' },
+  { state: 'applying', width: 1600, height: 1000, selector: '[data-rpa-assistant-ghost-layer="true"]' },
   { state: 'settings', width: 900, height: 560, selector: '[aria-labelledby="ai-provider-policy"]' },
 ] as const
 
@@ -12,7 +12,7 @@ for (const item of cases) {
   test(`repair release ${item.state} ${item.width}x${item.height}`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width: item.width, height: item.height })
     await page.goto(`/?rpaAssistantFixture=1&assistantState=${item.state}`)
-	if (item.state === 'patch') {
+	if (item.state === 'applying') {
 	  await page.getByRole('button', { name: 'Create' }).click()
 	  await page.getByRole('button', { name: 'Generate' }).click()
 	}
@@ -29,7 +29,7 @@ for (const item of cases) {
 	await expect(page.locator('body')).not.toContainText(/fixture-secret-canary|authorization:\s*bearer|api_key/i)
     const screenshot = await page.screenshot({ path: testInfo.outputPath(`${item.state}-${item.width}x${item.height}.png`), fullPage: false })
     expect(new Set(screenshot).size).toBeGreaterThan(16)
-    if (item.state === 'patch') {
+    if (item.state === 'applying') {
       await expect(page.locator('[data-testid="fixture-canvas"]')).toBeVisible()
       const ghost = page.locator('[data-rpa-assistant-ghost-layer="true"]')
       await expect(ghost).toBeVisible()
@@ -44,7 +44,7 @@ for (const item of cases) {
     }
     if (item.state === 'repair') {
       await expect(page.getByRole('button', { name: '完整重跑' })).toBeVisible()
-      await expect(page.getByRole('button', { name: '从失败节点继续' })).toBeVisible()
+      await expect(page.getByRole('button', { name: '从安全 checkpoint 继续' })).toBeVisible()
     }
     if (item.state === 'sessions') await expect(page.getByText('Repair controlled fixture')).toBeVisible()
     if (item.state === 'settings') await expect(page.getByRole('button', { name: '清除助手历史' })).toBeVisible()

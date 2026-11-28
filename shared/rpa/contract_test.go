@@ -150,8 +150,8 @@ func TestNodeCatalogSchema(t *testing.T) {
 		case "loop-breakpoint":
 			assertContains(t, node.Aliases, "BlockLoopBreakpoint", "loop-breakpoint alias")
 		case "press-key":
-			if node.AI.MinimumRisk != "medium" || len(node.SelectorAssignments) != 1 || !node.SelectorAssignments[0].Required {
-				t.Fatalf("press-key grounding/risk contract is incomplete")
+			if node.AI.MinimumRisk != "medium" || len(node.SelectorAssignments) != 1 || node.SelectorAssignments[0].Required {
+				t.Fatalf("press-key must support an optional target at medium risk")
 			}
 		case "trigger-event":
 			if node.AI.MinimumRisk != "medium" || len(node.AI.RiskRules) == 0 {

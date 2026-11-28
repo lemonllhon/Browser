@@ -16,11 +16,18 @@ describe('RpaAssistantDock', () => {
     expect(openSettings).toHaveBeenCalled()
   })
 
-  it('supports mode, keyboard focus, patch navigation, and backend apply eligibility', () => {
-    const assistant = controller({ ...initialAssistantState(), open: true, configured: true, status: 'patch', prompt: 'Collect', admission: admission() })
-    render(<RpaAssistantDock assistant={assistant} selectedNodeCount={1} screenshotMetadata={null} onOpenSettings={vi.fn()} onTrialRun={vi.fn()} onOpenRun={vi.fn()} />)
+  it('accepts a follow-up after applying and allows Modify with no selection', () => {
+    const assistant = controller({ ...initialAssistantState(), open: true, configured: true, status: 'applied', prompt: 'Edit the delay node' })
+    render(<RpaAssistantDock assistant={assistant} selectedNodeCount={0} screenshotMetadata={null} onOpenSettings={vi.fn()} onTrialRun={vi.fn()} onOpenRun={vi.fn()} />)
 	fireEvent.click(screen.getByRole('button', { name: 'Modify' }))
 	expect(assistant.setMode).toHaveBeenCalledWith('modify')
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(assistant.start).toHaveBeenCalledOnce()
+  })
+
+  it('keeps change navigation and manual apply for repair drafts', () => {
+    const assistant = controller({ ...initialAssistantState(), open: true, configured: true, mode: 'repair', status: 'patch', admission: admission() })
+    render(<RpaAssistantDock assistant={assistant} selectedNodeCount={1} screenshotMetadata={null} onOpenSettings={vi.fn()} onTrialRun={vi.fn()} onOpenRun={vi.fn()} />)
     expect(screen.getByRole('checkbox')).toBeDisabled()
     fireEvent.click(screen.getByTitle('Focus node change'))
     expect(assistant.focusChange).toHaveBeenCalledWith('node-new')
@@ -28,7 +35,7 @@ describe('RpaAssistantDock', () => {
     expect(assistant.apply).toHaveBeenCalled()
   })
 
-  it('shows high-risk summaries and pending user configuration without applying automatically', () => {
+  it('shows summaries and pending configuration while a workflow draft is being applied', () => {
     const highRisk = admission()
     highRisk.preview.risk = { level: 'high', findings: [{ actionId: 'submit-order', nodeId: 'node-new', nodeType: 'submit-form', risk: 'high', effect: 'Submits an order', targetSummary: 'Checkout form' }], actionIds: ['submit-order'] }
     highRisk.preview.unresolvedRequirements = ['Configure the payment credential']
@@ -40,7 +47,7 @@ describe('RpaAssistantDock', () => {
     expect(screen.getByText(/Submits an order/)).toBeInTheDocument()
     expect(screen.getByText('待用户配置')).toBeInTheDocument()
     expect(screen.getByText('Configure the payment credential')).toBeInTheDocument()
-    expect(assistant.apply).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'Apply draft' })).toBeNull()
   })
 
   it('disables Apply when backend preview blocks admission', () => {

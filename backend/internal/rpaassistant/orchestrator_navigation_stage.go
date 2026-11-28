@@ -11,40 +11,30 @@ import (
 // never a hidden Assistant side effect. Page-bound work is generated again
 // after this independently valid navigation patch has run.
 func navigationStagePatch(base sharedrpa.WorkflowDefinition, patch sharedrpa.WorkflowPatch, currentURL string) (sharedrpa.WorkflowPatch, bool) {
+	if !workflowPatchRequiresPageContext(patch) && len(patch.UnresolvedRequirements) == 0 {
+		return patch, false
+	}
 	destination := workflowPatchDestinationURL(base, patch)
 	if destination == "" || destinationMatches(currentURL, destination) {
 		return patch, false
 	}
 	nodeTypes, baseNodes := baseNodeMaps(base)
 	navigationRefs := map[string]bool{}
-	hasPageWork := len(patch.UnresolvedRequirements) > 0 || len(patch.ElementAssignments) > 0 || len(patch.ReferencedElementRefs) > 0
 	for _, operation := range patch.Operations {
 		switch typed := operation.(type) {
 		case *sharedrpa.AddNodeOperation:
 			if isNavigationNodeType(typed.NodeType) {
 				navigationRefs[typed.ClientRef] = true
-			} else {
-				hasPageWork = true
 			}
 		case *sharedrpa.UpdateNodeOperation:
 			if isNavigationNodeType(nodeTypes[typed.NodeID]) {
 				navigationRefs[typed.NodeID] = true
-			} else {
-				hasPageWork = true
 			}
 		case *sharedrpa.MoveNodeOperation:
 			if isNavigationNodeType(nodeTypes[typed.NodeID]) {
 				navigationRefs[typed.NodeID] = true
-			} else {
-				hasPageWork = true
 			}
-		case *sharedrpa.AddEdgeOperation, *sharedrpa.UpdateEdgeOperation, *sharedrpa.RemoveEdgeOperation:
-		default:
-			hasPageWork = true
 		}
-	}
-	if !hasPageWork || len(navigationRefs) == 0 {
-		return patch, false
 	}
 
 	stage := patch

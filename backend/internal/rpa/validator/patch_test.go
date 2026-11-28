@@ -91,6 +91,50 @@ func TestValidatePatchHashes(t *testing.T) {
 	}
 }
 
+func TestOptionalElementTargetsMatchDesignerModes(t *testing.T) {
+	base := patchBaseDefinition()
+	baseHash, _ := sharedrpa.DefinitionHash(base)
+	for _, tc := range []struct {
+		name, nodeType, boundRole, wantError string
+		config                               map[string]any
+	}{
+		{"key in focused element", "press-key", "", "", map[string]any{"keys": "Enter"}},
+		{"key on observed element", "press-key", "key-target", "", map[string]any{"keys": "Enter"}},
+		{"main frame", "switch-to", "", "", map[string]any{"windowType": "main-window"}},
+		{"observed iframe", "switch-to", "frame-target", "", map[string]any{"windowType": "iframe"}},
+		{"iframe needs selector", "switch-to", "", "required_config_field", map[string]any{"windowType": "iframe"}},
+		{"raw optional target", "press-key", "", "raw_selector_not_allowed", map[string]any{"keys": "Enter", "selector": "#guessed"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			patch := validPatch(baseHash, []sharedrpa.PatchOperation{
+				sharedrpa.AddNodeOperation{OperationBase: opBase("add", "addNode"), ClientRef: "new", NodeType: tc.nodeType, Label: "Action", Config: tc.config},
+				sharedrpa.AddEdgeOperation{OperationBase: opBase("edge", "addEdge"), ClientRef: "to-new", SourceRef: "delay", TargetRef: "new", EdgeType: "normal", PathStrategy: "bezier"},
+			})
+			ctx := ValidationContext{}
+			if tc.boundRole != "" {
+				patch.ElementAssignments = []sharedrpa.ElementAssignment{{OperationID: "add", ClientRef: "new", ConfigPath: "/config/selector", Role: tc.boundRole, ElementRef: "observed"}}
+				patch.ReferencedElementRefs = []string{"observed"}
+				ctx.AssignmentResolver = func(candidate sharedrpa.WorkflowDefinition, _ sharedrpa.WorkflowPatch, refs map[string]string) ([]AssignmentResolution, error) {
+					config := deepCloneMap(candidate.Nodes[2].Config)
+					config["selector"] = "#from-observation"
+					return []AssignmentResolution{{NodeID: refs["new"], Config: config}}, nil
+				}
+			}
+			result, err := ValidatePatch(ctx, base, patch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantError != "" {
+				if result.Report.ApplyEnabled || !hasFindingCode(result.Report, tc.wantError) {
+					t.Fatalf("wanted %s, got %+v", tc.wantError, result.Report)
+				}
+			} else if !result.Report.ApplyEnabled || (tc.boundRole != "" && result.Definition.Nodes[2].Config["selector"] != "#from-observation") {
+				t.Fatalf("unexpected evaluation: %+v", result)
+			}
+		})
+	}
+}
+
 func TestSevenPowerfulNodesAllowAIOperationMatrix(t *testing.T) {
 	catalog, err := sharedrpa.LoadCatalog()
 	if err != nil {
@@ -216,6 +260,12 @@ func TestValidatePatchPlacementFollowsCanvasSelection(t *testing.T) {
 	blocked, err := ValidatePatch(ValidationContext{PatchPlacement: "detached"}, base, anchored)
 	if err != nil || !hasFindingCode(blocked.Report, "detached_segment_connected") {
 		t.Fatalf("detached segment attached to existing graph: %+v %v", blocked.Report.Findings, err)
+	}
+	for _, requested := range []sharedrpa.WorkflowPatch{anchored, detached} {
+		result, err := ValidatePatch(ValidationContext{PatchPlacement: "auto"}, base, requested)
+		if err != nil || !result.Report.ApplyEnabled {
+			t.Fatalf("requested placement rejected: %+v %v", result.Report.Findings, err)
+		}
 	}
 
 	split := validPatch(baseHash, []sharedrpa.PatchOperation{

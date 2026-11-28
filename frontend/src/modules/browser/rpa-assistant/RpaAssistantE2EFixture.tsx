@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { WorkflowDefinition } from '../components/rpa-designer/model/types'
 import type { RpaAssistantCommitResult, RpaAssistantGenerationEvent, RpaAssistantPatchAdmission } from '../../../shared/backend/client'
 import { ThemeProvider } from '../../../shared/theme'
@@ -24,6 +24,9 @@ export function RpaAssistantE2EFixture() {
   const [fixtureCancelled, setFixtureCancelled] = useState(false)
   const definitionRef = useRef(definition)
   const lockRef = useRef('')
+  const releaseMutationLock = useCallback((token: string) => {
+    if (lockRef.current === token) lockRef.current = ''
+  }, [])
   const transportRef = useRef(createFixtureTransport(scenario, () => setFixtureCancelled(true)))
   useEffect(() => { definitionRef.current = definition }, [definition])
   const assistant = useRpaAssistant({
@@ -40,7 +43,7 @@ export function RpaAssistantE2EFixture() {
       lockRef.current = 'fixture-lock'
       return lockRef.current
     },
-    releaseMutationLock: token => { if (lockRef.current === token) lockRef.current = '' },
+    releaseMutationLock,
     transport: transportRef.current,
     attachmentAPI: {},
   })

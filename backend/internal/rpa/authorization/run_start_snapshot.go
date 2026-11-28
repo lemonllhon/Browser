@@ -157,6 +157,15 @@ type RunStartSnapshot struct {
 }
 
 func BuildRunStartSnapshot(ctx context.Context, reader RunSnapshotReader, req InteractiveRunRequest, bindings grounding.BindingVerification) (RunStartSnapshot, error) {
+	if strings.TrimSpace(req.ProfileID) == "" {
+		return RunStartSnapshot{}, invalidRun("profile ID is required")
+	}
+	return BuildWorkflowPreviewSnapshot(ctx, reader, req, bindings)
+}
+
+// BuildWorkflowPreviewSnapshot projects the graph for risk assessment while editing,
+// before a browser profile is selected for a run.
+func BuildWorkflowPreviewSnapshot(ctx context.Context, reader RunSnapshotReader, req InteractiveRunRequest, bindings grounding.BindingVerification) (RunStartSnapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return RunStartSnapshot{}, err
 	}
@@ -165,8 +174,8 @@ func BuildRunStartSnapshot(ctx context.Context, reader RunSnapshotReader, req In
 	}
 	req.WorkflowID = strings.TrimSpace(req.WorkflowID)
 	req.ProfileID = strings.TrimSpace(req.ProfileID)
-	if req.WorkflowID == "" || req.ProfileID == "" {
-		return RunStartSnapshot{}, invalidRun("workflow ID and profile ID are required")
+	if req.WorkflowID == "" {
+		return RunStartSnapshot{}, invalidRun("workflow ID is required")
 	}
 	if req.Origin == 0 {
 		req.Origin = RunOriginInteractive

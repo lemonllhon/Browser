@@ -493,9 +493,9 @@ func validateAdmissionDraft(draft AdmissionDraft) error {
 	if draft.Revalidate == nil || strings.TrimSpace(draft.SessionID) == "" || strings.TrimSpace(draft.RequestID) == "" || strings.TrimSpace(draft.WorkflowID) == "" {
 		return NewError(CodeInvalidRequest, "Patch admission scope and revalidator are required", false, nil)
 	}
-	contextScoped := strings.TrimSpace(draft.SnapshotID) != "" && strings.TrimSpace(draft.TargetID) != ""
-	contextFreePatch := strings.TrimSpace(draft.SnapshotID) == "" && !workflowPatchRequiresPageContext(draft.Patch)
-	if strings.TrimSpace(draft.BaseDefinitionHash) == "" || strings.TrimSpace(draft.DefinitionHash) == "" || strings.TrimSpace(draft.ExecutionHash) == "" || strings.TrimSpace(draft.ProfileID) == "" || (!contextScoped && !contextFreePatch) {
+	contextScoped := strings.TrimSpace(draft.SnapshotID) != "" && strings.TrimSpace(draft.TargetID) != "" && strings.TrimSpace(draft.ProfileID) != ""
+	contextFreePatch := strings.TrimSpace(draft.SnapshotID) == "" && strings.TrimSpace(draft.TargetID) == "" && !workflowPatchRequiresPageContext(draft.Patch)
+	if strings.TrimSpace(draft.BaseDefinitionHash) == "" || strings.TrimSpace(draft.DefinitionHash) == "" || strings.TrimSpace(draft.ExecutionHash) == "" || (!contextScoped && !contextFreePatch) {
 		return NewError(CodeInvalidRequest, "Patch admission hashes and required page context are missing", false, nil)
 	}
 	if !draft.Preview.ApplyEnabled || !draft.Preview.Validation.ApplyEnabled {

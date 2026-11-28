@@ -62,14 +62,22 @@ describe('useRpaAssistant', () => {
 		expect(harness.result.current.state.error).toBeNull()
 	})
 
-  it('keeps every admitted AI patch in preview until the user explicitly applies it', async () => {
-    const harness = renderAssistant()
+  it.each(['create', 'modify'] as const)('starts %s with no browser connected', async mode => {
+    const harness = renderAssistant({}, {}, '')
+    act(() => harness.result.current.setMode(mode))
     await harness.start()
-    harness.transport.emitAdmission()
-    await waitFor(() => expect(harness.result.current.state.status).toBe('patch'))
+    expect(harness.transport.start).toHaveBeenCalledWith(expect.objectContaining({
+      mode, profileId: '', contextPolicy: { includePage: false, includeScreenshot: false, includeSelectedGraph: true },
+    }))
+    expect(harness.transport.captureContext).not.toHaveBeenCalled()
+  })
 
+  it('keeps repair changes in preview for manual review', async () => {
+    const harness = renderAssistant()
+    const repair = admission('')
+    act(() => harness.result.current.acceptRepairAdmission('repair-session', 'repair-request', repair))
+    expect(harness.result.current.state.status).toBe('patch')
     expect(harness.transport.commit).not.toHaveBeenCalled()
-    expect(harness.updateDefinition).not.toHaveBeenCalled()
   })
 
   it('shows clarification submission failures instead of leaving interpretation pending', async () => {
@@ -84,6 +92,22 @@ describe('useRpaAssistant', () => {
     expect(harness.result.current.state.error?.message).toBe('clarification unavailable')
   })
 
+  it('retains the generated segment and its task when a browser is selected after offline authoring', async () => {
+    const harness = renderAssistant({}, {}, '')
+    await harness.start()
+    harness.transport.emitAdmission()
+    harness.transport.emit({ type: 'completed', stage: 'patch_ready', terminal: true, payload: { result: 'patch_ready' } })
+    await waitFor(() => expect(harness.result.current.state.status).toBe('applied'))
+    harness.rerender({ workflowId: 'workflow', selectedProfileId: 'live-profile' })
+    expect(harness.result.current.state.open).toBe(true)
+    expect(harness.result.current.lastGeneratedSegment?.nodeIds).toContain('node-fixed')
+    await act(async () => { await harness.result.current.verifyAfterRun(['node-fixed']) })
+    expect(harness.transport.start).toHaveBeenLastCalledWith(expect.objectContaining({
+      profileId: 'live-profile', prompt: expect.stringContaining('Move start'), selectedNodeIds: ['node-fixed'],
+      contextPolicy: expect.objectContaining({ includePage: true }),
+    }))
+  })
+
   it('rejects repair conversations from normal Assistant recovery', async () => {
     const harness = renderAssistant()
     await waitFor(() => expect(harness.result.current.state.configured).toBe(true))
@@ -92,12 +116,15 @@ describe('useRpaAssistant', () => {
     expect(harness.result.current.attachments.sessionId).toBe('')
   })
 
-  it('applies one matching commit through one locked history update with fixed IDs', async () => {
+  it('writes a completed chat authoring request to the canvas once with an undo snapshot', async () => {
     const harness = renderAssistant()
     await harness.start()
     harness.transport.emitAdmission()
     await waitFor(() => expect(harness.result.current.state.status).toBe('patch'))
-    await act(async () => { await harness.result.current.apply() })
+    expect(harness.transport.commit).not.toHaveBeenCalled()
+    harness.transport.emit({ type: 'completed', stage: 'patch_ready', terminal: true, payload: { result: 'patch_ready' } })
+    await waitFor(() => expect(harness.result.current.state.status).toBe('applied'))
+    harness.transport.emit({ type: 'completed', stage: 'patch_ready', terminal: true, payload: { result: 'patch_ready' } })
     expect(harness.acquireMutationLock).toHaveBeenCalledTimes(1)
     expect(harness.releaseMutationLock).toHaveBeenCalledWith('lock-token')
     expect(harness.updateDefinition).toHaveBeenCalledTimes(1)
@@ -112,13 +139,11 @@ describe('useRpaAssistant', () => {
     const harness = renderAssistant({ commit: vi.fn(() => new Promise(resolve => { resolveCommit = resolve })) })
     await harness.start()
     harness.transport.emitAdmission()
-    await waitFor(() => expect(harness.result.current.state.status).toBe('patch'))
-    let applying!: Promise<boolean>
-    act(() => { applying = harness.result.current.apply() })
+    harness.transport.emit({ type: 'completed', stage: 'patch_ready', terminal: true, payload: { result: 'patch_ready' } })
     await waitFor(() => expect(typeof resolveCommit).toBe('function'))
     harness.definitionRef.current = { ...harness.definition, nodes: [{ ...harness.definition.nodes[0], x: 99 }] }
     resolveCommit(harness.transport.commitResult())
-    await act(async () => { await applying })
+    await waitFor(() => expect(harness.result.current.state.status).toBe('stale'))
     expect(harness.updateDefinition).not.toHaveBeenCalled()
     expect(harness.result.current.state.status).toBe('stale')
     expect(harness.releaseMutationLock).toHaveBeenCalledWith('lock-token')
@@ -145,7 +170,10 @@ describe('useRpaAssistant', () => {
     harness.transport.emit({ type: 'generation', stage: 'requesting_patch' })
     await waitFor(() => expect(harness.result.current.state.status).toBe('generation'))
     await act(async () => { await harness.result.current.cancel() })
+    harness.transport.emitAdmission()
+    harness.transport.emit({ type: 'completed', stage: 'patch_ready', terminal: true, payload: { result: 'patch_ready' } })
     expect(harness.result.current.state.status).toBe('cancelled')
+    expect(harness.transport.commit).not.toHaveBeenCalled()
   })
 
   it('accepts restarted event sequences for a follow-up in the same conversation', async () => {
@@ -239,8 +267,7 @@ describe('useRpaAssistant', () => {
     const harness = renderAssistant({ commit: vi.fn(() => new Promise(resolve => { resolveCommit = resolve })) })
     await harness.start()
     harness.transport.emitAdmission()
-    await waitFor(() => expect(harness.result.current.state.status).toBe('patch'))
-    act(() => { void harness.result.current.apply() })
+    harness.transport.emit({ type: 'completed', stage: 'patch_ready', terminal: true, payload: { result: 'patch_ready' } })
     await waitFor(() => expect(harness.result.current.state.status).toBe('applying'))
     harness.rerender({ workflowId: 'workflow-2' })
     await waitFor(() => expect(harness.result.current.state.open).toBe(false))
@@ -298,7 +325,20 @@ describe('useRpaAssistant', () => {
 		expect(harness.result.current.attachments.messages).toEqual([])
 	})
 
-  it('shows page-context capture failures instead of rejecting silently', async () => {
+  it.each(['ask', 'always'] as const)('continues without an optional screenshot when capture is unavailable under %s policy', async policy => {
+    const harness = renderAssistant({
+      captureContext: vi.fn(async () => { throw Object.assign(new Error('page offline'), { code: 'collector_unavailable' }) }),
+      imagePolicy: vi.fn(async () => policy),
+    })
+    act(() => harness.result.current.setMode('create'))
+    await harness.start()
+    expect(harness.transport.start).toHaveBeenCalledWith(expect.objectContaining({
+      snapshotId: undefined, contextPolicy: expect.objectContaining({ includePage: false, includeScreenshot: false }),
+    }))
+    expect(harness.transport.issueImages).not.toHaveBeenCalled()
+  })
+
+  it('shows the capture error when a screenshot is explicitly requested', async () => {
     const harness = renderAssistant({
       captureContext: vi.fn(async () => { throw Object.assign(new Error('semantic page context could not be collected'), { code: 'collector_unavailable' }) }),
     })
@@ -309,6 +349,7 @@ describe('useRpaAssistant', () => {
 	  harness.result.current.setMode('create')
     })
 
+    await act(async () => { await harness.result.current.setScreenshotEnabled(true) })
     await act(async () => { await harness.result.current.start() })
 
     expect(harness.result.current.state.status).toBe('failure')
@@ -358,17 +399,18 @@ function renderAssistant(overrides: Partial<RpaAssistantTransport> = {}, attachm
   const updateDefinition = vi.fn()
   const acquireMutationLock = vi.fn(() => 'lock-token')
   const releaseMutationLock = vi.fn()
-  const hook = renderHook(({ workflowId }) => useRpaAssistant({
+  const initialProps: { workflowId: string; selectedProfileId?: string } = { workflowId: 'workflow' }
+  const hook = renderHook(({ workflowId, selectedProfileId }) => useRpaAssistant({
     workflowId,
     definitionRef,
-	profileId,
+	profileId: selectedProfileId ?? profileId,
     selectedNodeIds: ['trigger'],
     updateDefinition,
     acquireMutationLock,
     releaseMutationLock,
     transport,
     attachmentAPI,
-  }), { initialProps: { workflowId: 'workflow' } })
+  }), { initialProps })
   const start = async () => {
     await waitFor(() => expect(hook.result.current.state.configured).toBe(true))
     act(() => {
@@ -402,7 +444,7 @@ function createTransport(overrides: Partial<RpaAssistantTransport>) {
     closeSession: vi.fn(async () => {}),
     issueImages: vi.fn(async input => ({ authorizationId: 'screenshot-grant', sessionId: input.sessionId, requestId: input.requestId, snapshotId: input.snapshotId, images: [{ sourceKind: 'page_screenshot', referenceId: input.snapshotId || '', imageSha256: 'a'.repeat(64), mime: 'image/png' as const, width: 800, height: 600, sizeBytes: 1024 }], expiresAt: '2026-08-31T00:10:00Z' })),
     revokeImages: vi.fn(async () => true),
-    emit: event => listener?.({ schemaVersion: 1, sessionId: input?.sessionId || '', requestId: input?.requestId || '', sequence: ++sequence, terminal: false, payload: {}, ...event }),
+    emit: event => act(() => listener?.({ schemaVersion: 1, sessionId: input?.sessionId || '', requestId: input?.requestId || '', sequence: ++sequence, terminal: false, payload: {}, ...event })),
     emitAdmission: () => transport.emit({ type: 'admission', stage: 'ready', payload: { admission: admission(input?.baseDefinitionHash || '') } }),
     commitResult: () => ({ schemaVersion: 1, admissionId: 'admission-opaque-0001', workflowId: 'workflow', definition: { ...definitionForResult(), nodes: [...definitionForResult().nodes, { id: 'node-fixed', type: 'delay', label: 'Wait', x: 40, y: 0, config: {} }] }, definitionHash: 'b'.repeat(64), executionHash: 'c'.repeat(64), idMap: { new: 'node-fixed' }, validation: admission('').preview.validation, risk: admission('').preview.risk, committedAt: '2026-08-31T00:01:00Z' }),
     ...overrides,

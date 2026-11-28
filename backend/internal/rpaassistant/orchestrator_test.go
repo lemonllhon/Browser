@@ -137,6 +137,38 @@ func TestGeneratePatchValid(t *testing.T) {
 	}
 }
 
+func TestCreateAndCommitNodeWithoutBrowserProfile(t *testing.T) {
+	catalog, err := NewStaticCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	patch := destinationPatchResult(false)
+	patch.Text = strings.Replace(patch.Text, strings.Repeat("d", 64), catalog.Hash(), 1)
+	harness := newOrchestratorHarness(t, taskResult(), patch)
+	harness.orchestrator.catalog = catalog
+	harness.orchestrator.validator = StrictValidator{}
+	grounder := grounding.NewService(nil)
+	t.Cleanup(grounder.Shutdown)
+	harness.orchestrator.context = grounder
+	req := harness.request
+	req.Prompt = "创建一个新建标签页节点，打开百度"
+	req.ProfileID, req.TargetID = "", ""
+	req.ContextPolicy = ContextPolicy{IncludeSelectedGraph: true}
+	if err := harness.orchestrator.Start(context.Background(), req); err != nil {
+		t.Fatalf("offline generation: %v; events: %+v", err, harness.events())
+	}
+	result, err := harness.orchestrator.Commit(context.Background(), CommitRequest{
+		AdmissionID: "admission-orchestrator-fixed", WorkflowID: req.WorkflowID, CurrentDefinition: req.BaseDefinition,
+	})
+	if err != nil || len(result.Definition.Nodes) != 2 || result.Definition.Nodes[1].Config["url"] != "https://www.baidu.com/" {
+		t.Fatalf("offline commit: %+v, %v", result.Definition, err)
+	}
+	req.ContextPolicy.IncludePage = true
+	if err := validateGenerationRequest(req); !IsErrorCode(err, CodeInvalidRequest) {
+		t.Fatalf("page context without a browser profile: %v", err)
+	}
+}
+
 func TestChatReturnsTextWithoutAdmissionAndReusesConversationSession(t *testing.T) {
 	harness := newOrchestratorHarness(t, chatResult("first answer"), chatResult("second answer"))
 	harness.request.Mode = "chat"
@@ -327,6 +359,18 @@ func TestNavigationStagePatchKeepsOnlyExecutableNavigation(t *testing.T) {
 	stage, continuation := navigationStagePatch(base, patch, "about:blank")
 	if !continuation || len(stage.Operations) != 2 || !workflowPatchIsNavigationOnly(base, stage) || len(stage.UnresolvedRequirements) != 0 {
 		t.Fatalf("continuation=%v operations=%#v unresolved=%#v", continuation, stage.Operations, stage.UnresolvedRequirements)
+	}
+}
+
+func TestNavigationStagePatchKeepsOfflineStepsAndEdges(t *testing.T) {
+	open := &sharedrpa.AddNodeOperation{ClientRef: "open", NodeType: "new-tab", Config: map[string]any{"url": "https://example.org/"}}
+	wait := &sharedrpa.AddNodeOperation{ClientRef: "wait", NodeType: "delay"}
+	connect := &sharedrpa.AddEdgeOperation{SourceRef: "open", TargetRef: "wait"}
+	patch := sharedrpa.WorkflowPatch{PatchID: "requested", Operations: []sharedrpa.PatchOperation{open, wait, connect}}
+
+	got, continuation := navigationStagePatch(sharedrpa.WorkflowDefinition{}, patch, "about:blank")
+	if continuation || got.PatchID != patch.PatchID || len(got.Operations) != 3 || got.Operations[1] != wait || got.Operations[2] != connect {
+		t.Fatalf("unexpectedly split offline workflow: continuation=%v patch=%+v", continuation, got)
 	}
 }
 
@@ -848,7 +892,8 @@ func (s *contextStub) VerifyBindings(context.Context, grounding.VerifyBindingsRe
 
 type catalogStub struct{ hash string }
 
-func (s *catalogStub) Hash() string { return s.hash }
+func (s *catalogStub) Hash() string                  { return s.hash }
+func (s *catalogStub) NodeLabels() map[string]string { return map[string]string{"trigger": "Start"} }
 func (s *catalogStub) Select(CapabilityQuery) (CapabilitySelection, error) {
 	return CapabilitySelection{NodeTypes: []string{"trigger"}, Nodes: []sharedrpa.CatalogNode{{Type: "trigger"}}, Explanation: []string{"trigger: task"}}, nil
 }

@@ -6,7 +6,7 @@
   "model": "fixture-v1",
   "protocol": "responses",
   "promptHash": "c7af65f490a90ae9b957a2f6a0dc30d3522cd31c7b2015a92244b4b2db849cbf",
-  "catalogHash": "a0179ecb8bbd5a0b140b01a20414d1f6536b4289ae128ef81f5aab9a92eb9b49",
+  "catalogHash": "9cf076f5e6ed669bc58c15c5cedb0324c83623dacdbe24bcc311e275d933fad7",
   "temperature": 0,
   "seedSupported": true,
   "seed": 20260829,
