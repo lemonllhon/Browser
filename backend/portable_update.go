@@ -71,6 +71,9 @@ func (a *App) downloadWindowsPortableUpdate(info AppUpdateInfo) (*AppUpdateDownl
 		delegate: newOfficialWebsiteUpdateProvider("", "", "portable"),
 		cacheDir: a.appUpdateCacheDir(), emit: a.emitAppUpdateDownloadProgress, headers: headers,
 	}
+	if RuntimeUsesPortableLayout(a.appRoot) {
+		provider.tempDir = sessionDir
+	}
 	releaseInfo := info
 	releaseInfo.Asset = asset
 	downloadErr := provider.Download(context.Background(), appUpdateReleaseForInfo(&releaseInfo), file, nil)

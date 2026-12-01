@@ -284,6 +284,9 @@ func (a *App) officialWailsUpdateRuntime(ctx context.Context) (*wailsUpdateRunti
 		cacheDir: a.appUpdateCacheDir(),
 		emit:     a.emitAppUpdateDownloadProgress,
 	}
+	if RuntimeUsesPortableLayout(a.appRoot) {
+		wrappedProvider.tempDir = a.appUpdateWorkDir()
+	}
 	if err := a.updateRuntime.app.Updater.Init(updater.Config{
 		Providers:      []updater.Provider{wrappedProvider},
 		CurrentVersion: normalizeVersion(a.appVersion()),
@@ -1060,16 +1063,23 @@ func (a *App) pendingAppUpdatePath() string {
 }
 
 func (a *App) legacyPendingAppUpdatePath() string {
-	return a.resolveAppPath(filepath.Join("data", "updates", "pending-update.json"))
+	return filepath.Join(a.localAppUpdateWorkDir(), "pending-update.json")
 }
 
 func (a *App) appUpdateWorkDir() string {
+	if RuntimeUsesPortableLayout(a.appRoot) {
+		return a.localAppUpdateWorkDir()
+	}
 	if base, err := os.UserCacheDir(); err == nil && strings.TrimSpace(base) != "" {
 		return filepath.Join(base, "Trace Browser", "updates")
 	}
 	if tmp := strings.TrimSpace(os.TempDir()); tmp != "" {
 		return filepath.Join(tmp, "trace-browser-updates")
 	}
+	return a.localAppUpdateWorkDir()
+}
+
+func (a *App) localAppUpdateWorkDir() string {
 	return a.resolveAppPath(filepath.Join("data", "updates"))
 }
 

@@ -24,6 +24,7 @@ func registerProtoHandlers(app *App, dispatcher *protoipc.Dispatcher) {
 	dispatcher.Register(protoipc.MethodBrowserProfileBackupExport, app.handleProtoBrowserProfileBackupExport)
 	dispatcher.Register(protoipc.MethodBrowserProfileBackupChooseImport, app.handleProtoBrowserProfileBackupChooseImport)
 	dispatcher.Register(protoipc.MethodBrowserProfileBackupImport, app.handleProtoBrowserProfileBackupImport)
+	registerProtoProfileDragHandlers(app, dispatcher)
 	dispatcher.Register(protoipc.MethodBrowserInstanceStart, app.handleProtoBrowserInstanceStart)
 	dispatcher.Register(protoipc.MethodBrowserInstanceStop, app.handleProtoBrowserInstanceStop)
 	dispatcher.Register(protoipc.MethodBrowserInstanceRestart, app.handleProtoBrowserInstanceRestart)

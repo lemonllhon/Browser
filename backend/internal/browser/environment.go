@@ -1,9 +1,10 @@
 package browser
 
 import (
-	"trace-browser/backend/internal/logger"
 	"path/filepath"
 	"strings"
+	"trace-browser/backend/internal/apppath"
+	"trace-browser/backend/internal/logger"
 )
 
 // GetProxyConfigById 根据代理 ID 获取代理配置
@@ -23,12 +24,46 @@ func (m *Manager) ResolveUserDataDir(profile *Profile) string {
 	if filepath.IsAbs(userDataDir) {
 		return userDataDir
 	}
+	return filepath.Join(m.resolveUserDataRoot(), userDataDir)
+}
+
+// ResolveManagedUserDataDir 解析实例资料目录并检查便携副本的目录边界。
+func (m *Manager) ResolveManagedUserDataDir(profile *Profile) (string, error) {
+	path := m.ResolveUserDataDir(profile)
+	if !apppath.IsPortable(m.AppRoot) {
+		return path, nil
+	}
+	return apppath.ResolveManagedPath(m.AppRoot, path)
+}
+
+func (m *Manager) resolveUserDataRoot() string {
 	root := strings.TrimSpace(m.Config.Browser.UserDataRoot)
 	if root == "" {
 		root = "data"
 	}
-	root = m.ResolveRelativePath(root)
-	return filepath.Join(root, userDataDir)
+	if filepath.Clean(root) == "." && apppath.IsPortable(m.AppRoot) {
+		return apppath.StateRoot(m.AppRoot)
+	}
+	return m.ResolveRelativePath(root)
+}
+
+func (m *Manager) portableUserDataDirInput(userDataDir string) (string, error) {
+	if !apppath.IsPortable(m.AppRoot) {
+		return userDataDir, nil
+	}
+	path, err := m.ResolveManagedUserDataDir(&Profile{UserDataDir: userDataDir})
+	if err != nil {
+		return "", err
+	}
+	root, err := apppath.ResolveManagedPath(m.AppRoot, m.resolveUserDataRoot())
+	if err != nil {
+		return "", err
+	}
+	relative, err := filepath.Rel(root, path)
+	if err != nil {
+		return "", err
+	}
+	return filepath.ToSlash(relative), nil
 }
 
 // MigrateConfig 迁移旧配置到新格式

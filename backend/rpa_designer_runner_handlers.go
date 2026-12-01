@@ -90,8 +90,8 @@ func registerRpaDesignerBrowserHandlers(registry *rpaDesignerRunnerRegistry) {
 		rpaDesignerRunnerRegistration{NodeType: "close-tab", HandlerID: "closeTab", Handler: func(app *App, ctx context.Context, session *rpaDesignerTargetSession, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
 			return app.rpaDesignerRunCloseTab(ctx, session, node.Config, runCtx)
 		}},
-		rpaDesignerRunnerRegistration{NodeType: "take-screenshot", HandlerID: "takeScreenshot", Handler: func(_ *App, _ context.Context, session *rpaDesignerTargetSession, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
-			return rpaDesignerRunScreenshot(session, node.Config, runCtx)
+		rpaDesignerRunnerRegistration{NodeType: "take-screenshot", HandlerID: "takeScreenshot", Handler: func(app *App, _ context.Context, session *rpaDesignerTargetSession, node rpaDesignerWorkflowNode, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
+			return app.rpaDesignerRunScreenshot(session, node.Config, runCtx)
 		}},
 		rpaDesignerRunnerRegistration{NodeType: "browser-event", HandlerID: "browserEvent", Handler: func(app *App, ctx context.Context, session *rpaDesignerTargetSession, node rpaDesignerWorkflowNode, _ *rpaDesignerRunContext) (map[string]interface{}, error) {
 			return app.rpaDesignerRunBrowserEvent(ctx, session, node.Config)

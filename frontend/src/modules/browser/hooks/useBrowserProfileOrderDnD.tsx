@@ -3,6 +3,7 @@ import type { DragEvent } from 'react'
 import { GripVertical } from 'lucide-react'
 import type { BrowserProfile } from '../types'
 import { naturalCompareText } from '../utils/browserListFormat'
+import { PROFILE_DRAG_COPY_MIME } from './useBrowserProfileDragCopy'
 import {
   PROFILE_ORDER_CHANNEL_NAME,
   PROFILE_ORDER_STORAGE_KEY,
@@ -29,9 +30,11 @@ const getProfileDragPlacement = (event: DragEvent<HTMLElement>, layout: ProfileD
 
 type UseBrowserProfileOrderDnDInput = {
   profiles: BrowserProfile[]
+  prepareCopy: (profile: BrowserProfile) => string | undefined
+  finishCopy: (dropEffect: DataTransfer['dropEffect']) => void
 }
 
-export function useBrowserProfileOrderDnD({ profiles }: UseBrowserProfileOrderDnDInput) {
+export function useBrowserProfileOrderDnD({ profiles, prepareCopy, finishCopy }: UseBrowserProfileOrderDnDInput) {
   const [profileOrder, setProfileOrder] = useState<string[]>(readStoredProfileOrder)
   const [draggingProfileId, setDraggingProfileId] = useState<string | null>(null)
   const [dragOverProfileId, setDragOverProfileId] = useState<string | null>(null)
@@ -129,14 +132,18 @@ export function useBrowserProfileOrderDnD({ profiles }: UseBrowserProfileOrderDn
     })
   }, [profiles])
 
-  const handleProfileDragStart = useCallback((event: DragEvent<HTMLElement>, profileId: string) => {
+  const handleProfileDragStart = useCallback((event: DragEvent<HTMLElement>, profile: BrowserProfile) => {
     event.stopPropagation()
-    event.dataTransfer.effectAllowed = 'move'
-    event.dataTransfer.setData('application/x-trace-profile-id', profileId)
-    event.dataTransfer.setData('text/plain', profileId)
-    setDraggingProfileId(profileId)
+    const copyToken = prepareCopy(profile)
+    event.dataTransfer.effectAllowed = copyToken ? 'copyMove' : 'move'
+    event.dataTransfer.setData('application/x-trace-profile-id', profile.profileId)
+    if (copyToken) {
+      event.dataTransfer.setData(PROFILE_DRAG_COPY_MIME, copyToken)
+      event.dataTransfer.setData('text/plain', copyToken)
+    }
+    setDraggingProfileId(profile.profileId)
     setDragOverProfileId(null)
-  }, [])
+  }, [prepareCopy])
 
   const handleProfileDragOver = useCallback((event: DragEvent<HTMLElement>, targetId: string, layout: ProfileDragLayout) => {
     if (!draggingProfileId || draggingProfileId === targetId) return
@@ -159,11 +166,9 @@ export function useBrowserProfileOrderDnD({ profiles }: UseBrowserProfileOrderDn
   }, [])
 
   const handleProfileDrop = useCallback((event: DragEvent<HTMLElement>, targetId: string, layout: ProfileDragLayout, visibleProfiles: BrowserProfile[]) => {
+    if (!draggingProfileId) return
     event.preventDefault()
-    const sourceId = event.dataTransfer.getData('application/x-trace-profile-id') || event.dataTransfer.getData('text/plain') || draggingProfileId
-    if (sourceId) {
-      reorderProfileOrder(sourceId, targetId, getProfileDragPlacement(event, layout), visibleProfiles)
-    }
+    reorderProfileOrder(draggingProfileId, targetId, getProfileDragPlacement(event, layout), visibleProfiles)
     handleProfileDragEnd()
   }, [draggingProfileId, handleProfileDragEnd, reorderProfileOrder])
 
@@ -184,14 +189,17 @@ export function useBrowserProfileOrderDnD({ profiles }: UseBrowserProfileOrderDn
       type="button"
       draggable
       className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--color-text-muted)] hover:bg-[var(--color-bg-secondary)] hover:text-[var(--color-text-primary)] cursor-grab active:cursor-grabbing"
-      title="拖动排序"
-      aria-label={`拖动排序 ${record.profileName}`}
-      onDragStart={(event) => handleProfileDragStart(event, record.profileId)}
-      onDragEnd={handleProfileDragEnd}
+      title="在当前窗口拖动排序，拖到另一个 Trace Browser 窗口可复制已停止的实例"
+      aria-label={`拖动排序或跨窗口复制 ${record.profileName}`}
+      onDragStart={(event) => handleProfileDragStart(event, record)}
+      onDragEnd={(event) => {
+        finishCopy(event.dataTransfer.dropEffect)
+        handleProfileDragEnd()
+      }}
     >
       <GripVertical className="h-4 w-4" />
     </button>
-  ), [handleProfileDragEnd, handleProfileDragStart])
+  ), [finishCopy, handleProfileDragEnd, handleProfileDragStart])
 
   return {
     profileOrder,

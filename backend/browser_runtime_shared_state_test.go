@@ -4,12 +4,46 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"trace-browser/backend/internal/browser"
 	"trace-browser/backend/internal/config"
 	"trace-browser/backend/internal/database"
 )
+
+func TestPortableRuntimeStateDoesNotFollowCopiedFolder(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("portable layout is available on Windows")
+	}
+	sourceRoot, targetRoot := t.TempDir(), t.TempDir()
+	writeTestFile(t, filepath.Join(sourceRoot, "portable.flag"), "")
+	writeTestFile(t, filepath.Join(targetRoot, "portable.flag"), "")
+	source, target := NewApp(sourceRoot), NewApp(targetRoot)
+	const profileID = "copied"
+	source.persistBrowserProfileRuntimeState(&BrowserProfile{
+		ProfileId: profileID,
+		Running:   true,
+		Pid:       os.Getpid(),
+	})
+	sourcePath := source.browserProfileRuntimeStatePath(profileID)
+	data, err := os.ReadFile(sourcePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relative, err := filepath.Rel(sourceRoot, sourcePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(targetRoot, relative), string(data))
+
+	if state, err := source.loadBrowserProfileRuntimeState(profileID); err != nil || state.PID != os.Getpid() {
+		t.Fatalf("source runtime state: %+v, %v", state, err)
+	}
+	if state, err := target.loadBrowserProfileRuntimeState(profileID); !os.IsNotExist(err) || state != nil {
+		t.Fatalf("copied folder adopted the source runtime: %+v, %v", state, err)
+	}
+}
 
 func TestMigrateToSQLiteDoesNotRestoreLegacyConfigAfterProxyStoreInitialized(t *testing.T) {
 	root := t.TempDir()

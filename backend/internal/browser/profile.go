@@ -302,6 +302,10 @@ func (m *Manager) Create(input ProfileInput) (*Profile, error) {
 	if userDataDir == "" {
 		userDataDir = profileId
 	}
+	userDataDir, err = m.portableUserDataDirInput(userDataDir)
+	if err != nil {
+		return nil, err
+	}
 	proxyConfig := strings.TrimSpace(input.ProxyConfig)
 	proxyId := strings.TrimSpace(input.ProxyId)
 	proxyRouteID := strings.TrimSpace(input.ProxyRouteID)
@@ -406,14 +410,19 @@ func (m *Manager) Update(profileId string, input ProfileInput) (*Profile, error)
 	if profile.FingerprintRootSeed == "" {
 		return nil, fmt.Errorf("fingerprint-migration-confirmation-required")
 	}
-	before := *profile
-	profile.ProfileName = profileName
-	profile.UserDataDir = strings.TrimSpace(input.UserDataDir)
-	if profile.UserDataDir == "" {
+	userDataDir := strings.TrimSpace(input.UserDataDir)
+	if userDataDir == "" {
 		// “留空自动生成”必须落成稳定的实例目录，不能每次启动
 		// 都依赖运行时回退，否则跨版本或跨平台后容易产生第二套资料。
-		profile.UserDataDir = profile.ProfileId
+		userDataDir = profile.ProfileId
 	}
+	userDataDir, err := m.portableUserDataDirInput(userDataDir)
+	if err != nil {
+		return nil, err
+	}
+	before := *profile
+	profile.ProfileName = profileName
+	profile.UserDataDir = userDataDir
 	profile.CoreId = normalizeProfileCoreID(input.CoreId)
 	profile.FingerprintArgs = []string{}
 	profile.FingerprintIntent = fingerprintIntent.Projection(profile.FingerprintRootSeed)

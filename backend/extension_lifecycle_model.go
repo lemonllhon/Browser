@@ -192,7 +192,11 @@ func (a *App) lockExtensionProfile(profile *browser.Profile) (func(), error) {
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return nil, err
 	}
-	path, err := filepath.Abs(a.browserMgr.ResolveUserDataDir(profile))
+	userDataDir, err := a.browserMgr.ResolveManagedUserDataDir(profile)
+	if err != nil {
+		return nil, err
+	}
+	path, err := filepath.Abs(userDataDir)
 	if err != nil {
 		return nil, err
 	}

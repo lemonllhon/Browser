@@ -171,7 +171,8 @@ func (a *App) existingAppUpdatePackages(release *updater.Release) []string {
 		}
 	}
 	filename := filepath.Base(release.Artifact.Filename)
-	if root, err := os.UserHomeDir(); err == nil && filename != "." && filename != "" {
+	portableLayout := RuntimeUsesPortableLayout(a.appRoot)
+	if root, err := os.UserHomeDir(); !portableLayout && err == nil && filename != "." && filename != "" {
 		candidates = append(candidates, filepath.Join(root, "Downloads", filename))
 	}
 	type stagedFile struct {
@@ -179,10 +180,12 @@ func (a *App) existingAppUpdatePackages(release *updater.Release) []string {
 		modified time.Time
 	}
 	staged := []stagedFile{}
-	for _, location := range []struct{ root, prefix, filename string }{
-		{a.appUpdateWorkDir(), "portable-update-", "package.zip"},
-		{os.TempDir(), "wails-update-", filename},
-	} {
+	type stagedLocation struct{ root, prefix, filename string }
+	locations := []stagedLocation{{a.appUpdateWorkDir(), "portable-update-", "package.zip"}}
+	if !portableLayout {
+		locations = append(locations, stagedLocation{os.TempDir(), "wails-update-", filename})
+	}
+	for _, location := range locations {
 		entries, _ := os.ReadDir(location.root)
 		for _, entry := range entries {
 			if !entry.IsDir() || !strings.HasPrefix(entry.Name(), location.prefix) {

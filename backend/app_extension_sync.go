@@ -83,7 +83,10 @@ func (a *App) chromeExtensionIDForProfileBinding(profile *browser.Profile, bindi
 		return "", "", false, err
 	}
 	if a != nil && a.browserMgr != nil && profile != nil {
-		userDataDir := a.browserMgr.ResolveUserDataDir(profile)
+		userDataDir, err := a.browserMgr.ResolveManagedUserDataDir(profile)
+		if err != nil {
+			return "", "", false, err
+		}
 		if id, ok, err := chromeExtensionIDFromProfilePreferences(userDataDir, extensionDir); err != nil {
 			return "", "", false, err
 		} else if ok {

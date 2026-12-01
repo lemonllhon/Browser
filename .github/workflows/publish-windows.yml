@@ -284,7 +284,13 @@ jobs:
         run: |
           $portable = "publish/output/TraceBrowser-Portable-$env:VERSION-${{ matrix.portable_suffix }}.zip"
           Remove-Item -LiteralPath $portable -Force -ErrorAction SilentlyContinue
-          Compress-Archive -Path "publish/staging/*" -DestinationPath $portable -CompressionLevel Optimal
+          $portableMarker = "publish/staging/portable.flag"
+          New-Item -ItemType File -Path $portableMarker -Force | Out-Null
+          try {
+            Compress-Archive -Path "publish/staging/*" -DestinationPath $portable -CompressionLevel Optimal
+          } finally {
+            Remove-Item -LiteralPath $portableMarker -Force
+          }
           if (-not (Test-Path -LiteralPath $portable -PathType Leaf)) {
             throw "Portable package was not created: $portable"
           }

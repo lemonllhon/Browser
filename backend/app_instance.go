@@ -59,13 +59,12 @@ func (a *App) adoptLegacyDefaultUserDataDirLocked(profile *browser.Profile) bool
 		}
 	}
 
-	root := strings.TrimSpace(a.browserMgr.Config.Browser.UserDataRoot)
-	if root == "" {
-		root = "data"
+	legacyDir, err := a.browserMgr.ResolveManagedUserDataDir(&browser.Profile{UserDataDir: "default"})
+	if err != nil {
+		return false
 	}
-	root = a.browserMgr.ResolveRelativePath(root)
-	legacyDir := filepath.Join(root, "default")
-	if filepath.Clean(legacyDir) == filepath.Clean(a.browserMgr.ResolveUserDataDir(profile)) {
+	currentDir, err := a.browserMgr.ResolveManagedUserDataDir(profile)
+	if err != nil || filepath.Clean(legacyDir) == filepath.Clean(currentDir) {
 		return false
 	}
 	if !hasChromiumUserDataFiles(legacyDir) {
@@ -196,7 +195,10 @@ func (a *App) browserInstanceStartInternal(profileId string, extraLaunchArgs []s
 		return a.setProfileLastError(profileId, profile, startErr.Error()), startErr
 	}
 
-	userDataDir := a.browserMgr.ResolveUserDataDir(profile)
+	userDataDir, err := a.browserMgr.ResolveManagedUserDataDir(profile)
+	if err != nil {
+		return a.setProfileLastError(profileId, profile, err.Error()), err
+	}
 	log.Info("实例用户数据目录已解析",
 		logger.F("profile_id", profileId),
 		logger.F("user_data_dir", userDataDir),
@@ -1194,7 +1196,10 @@ func (a *App) openBrowserWindowForRunningProfile(profile *BrowserProfile, extraL
 		return err
 	}
 
-	userDataDir := a.browserMgr.ResolveUserDataDir(profile)
+	userDataDir, err := a.browserMgr.ResolveManagedUserDataDir(profile)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(userDataDir, 0755); err != nil {
 		return fmt.Errorf("无法创建用户数据目录 %s：%w", userDataDir, err)
 	}

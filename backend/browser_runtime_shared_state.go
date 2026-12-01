@@ -401,7 +401,18 @@ func (a *App) browserProfileRuntimeStatePath(profileID string) string {
 	if profileID == "" || strings.TrimSpace(a.appRoot) == "" {
 		return ""
 	}
-	return filepath.Join(a.appStateRootAbs(), "runtime", "browser-instances", safeBrowserRuntimeStateName(profileID)+".json")
+	filename := safeBrowserRuntimeStateName(profileID) + ".json"
+	dir := filepath.Join("runtime", "browser-instances")
+	if RuntimeUsesPortableLayout(a.appRoot) {
+		// A folder copied while a browser is running must never adopt the original PID or port.
+		dir = filepath.Join(dir, PortableDirectoryID(a.appStateRootAbs()))
+		path, err := ResolveManagedRuntimePath(a.appRoot, filepath.Join(dir, filename))
+		if err != nil {
+			return ""
+		}
+		return path
+	}
+	return filepath.Join(a.appStateRootAbs(), dir, filename)
 }
 
 func safeBrowserRuntimeStateName(value string) string {

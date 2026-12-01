@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { Edit2, Star, Trash2 } from 'lucide-react'
-import { Badge, Button, Card, Table, toast } from '../../../shared/components'
+import { Alert, Badge, Button, Card, Modal, Table, toast } from '../../../shared/components'
 import type { SortOrder, TableColumn } from '../../../shared/components/Table'
 import type { BrowserCore, BrowserProfile, BrowserProxyRoute } from '../types'
 import { fetchBrowserProxyRoutes, setBrowserProfileLocked } from '../api'
@@ -17,6 +17,7 @@ import { BrowserListPagination, normalizeBrowserListPageSize } from '../componen
 import { BrowserBatchToolbar } from '../components/browser-list/BrowserBatchToolbar'
 import { BrowserProfileActions, getBrowserProfileTableActionColumnWidth } from '../components/browser-list/BrowserProfileActions'
 import { useBrowserProfileOrderDnD } from '../hooks/useBrowserProfileOrderDnD'
+import { useBrowserProfileDragCopy } from '../hooks/useBrowserProfileDragCopy'
 import { useBrowserListViewState } from '../hooks/useBrowserListViewState'
 import { useBrowserListData } from '../hooks/useBrowserListData'
 import { useBrowserListRuntimeSync } from '../hooks/useBrowserListRuntimeSync'
@@ -114,6 +115,7 @@ const readStoredBrowserListPageSize = () => {
 }
 
 export function BrowserListPage() {
+  const navigate = useNavigate()
   const {
     viewMode,
     setViewMode,
@@ -447,6 +449,28 @@ export function BrowserListPage() {
     resolveProfileStatus(profile.running, profile.debugReady, isProfileStarting(profile.profileId), isProfileStopping(profile.profileId))
   )
 
+  const dragCopyTarget = {
+    groupId: filters.groupId || undefined,
+    proxyId: filters.proxyId || undefined,
+    coreId: filters.coreId || undefined,
+  }
+  const dragCopyDestination = [
+    filters.groupId && `分组 ${filters.groupId === '__ungrouped__' ? '未分组' : groups.find(group => group.groupId === filters.groupId)?.groupName || filters.groupId}`,
+    filters.proxyId && `代理 ${filters.proxyId === '__none__' ? '无代理' : proxies.find(proxy => proxy.proxyId === filters.proxyId)?.proxyName || filters.proxyId}`,
+    filters.coreId && `内核 ${cores.find(core => core.coreId === filters.coreId)?.coreName || filters.coreId}`,
+  ].filter(Boolean).join(' · ') || '沿用来源配置'
+  const dragCopy = useBrowserProfileDragCopy({
+    target: dragCopyTarget,
+    destination: dragCopyDestination,
+    onCopied: () => {
+      void Promise.allSettled([
+        loadProfiles({ silent: true, syncRuntimeState: true }),
+        loadGroups(),
+      ])
+    },
+  })
+  const dragCopyResult = dragCopy.activity?.phase === 'done' ? dragCopy.activity.result : null
+
   const {
     profileOrder,
     handleProfileDragOver,
@@ -454,7 +478,11 @@ export function BrowserListPage() {
     handleProfileDrop,
     getProfileDragClassName,
     renderProfileDragHandle,
-  } = useBrowserProfileOrderDnD({ profiles })
+  } = useBrowserProfileOrderDnD({
+    profiles,
+    prepareCopy: dragCopy.prepareCopy,
+    finishCopy: dragCopy.finishCopy,
+  })
 
   const filteredProfiles = useMemo(() => filterAndSortBrowserProfiles({
     profiles,
@@ -842,8 +870,30 @@ export function BrowserListPage() {
       </div>
 
       <Card padding="none" className="min-h-0 flex-1" contentClassName="flex h-full min-h-0 flex-col">
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          {/* Replace table with Flex column of Cards */}
+        {dragCopy.activity && dragCopy.activity.phase !== 'done' && (
+          <div className="m-3 mb-0 shrink-0" role="status">
+            {dragCopy.activity.phase === 'copying' && (
+              <Alert type="info" title="正在复制实例" message={dragCopy.activity.destination} />
+            )}
+            {dragCopy.activity.phase === 'error' && (
+              <Alert type="error" title="实例复制失败" message={dragCopy.activity.message} closable onClose={dragCopy.clearActivity} />
+            )}
+          </div>
+        )}
+        <div
+          className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
+          onDragOverCapture={dragCopy.handleCopyDragOver}
+          onDragLeaveCapture={dragCopy.handleCopyDragLeave}
+          onDropCapture={dragCopy.handleCopyDrop}
+        >
+          {dragCopy.copyHover && (
+            <div className="pointer-events-none absolute inset-1 z-10 flex items-center justify-center rounded-lg border-2 border-dashed border-[var(--color-accent)] bg-[var(--color-bg-surface)]/90">
+              <div className="px-4 text-center">
+                <div className="font-semibold text-[var(--color-accent)]">松开鼠标，复制到当前窗口</div>
+                <div className="mt-1 text-sm text-[var(--color-text-secondary)]">{dragCopyDestination}</div>
+              </div>
+            </div>
+          )}
           {loading ? (
             <div className="flex min-h-0 flex-1 items-center justify-center py-16 text-sm text-[var(--color-text-muted)]">加载中...</div>
           ) : filteredProfiles.length === 0 ? (
@@ -1012,6 +1062,40 @@ export function BrowserListPage() {
           }}
         />
       </Card>
+
+      {dragCopyResult && (
+        <Modal
+          open
+          title="实例复制成功"
+          width="460px"
+          onClose={dragCopy.clearActivity}
+          closeOnOverlayClick={false}
+          footer={
+            <>
+              <Button variant="secondary" onClick={() => {
+                dragCopy.clearActivity()
+                navigate(`/browser/detail/${dragCopyResult.profileId}`)
+              }}>
+                查看实例
+              </Button>
+              <Button onClick={dragCopy.clearActivity}>确定</Button>
+            </>
+          }
+        >
+          <p className="break-words text-[var(--color-text-secondary)]">
+            已将「{dragCopyResult.profileName}」复制到当前窗口。
+          </p>
+          {!!dragCopyResult.warnings?.length && (
+            <div className="mt-3">
+              <Alert type="warning" message={
+                <ul className="list-disc pl-5">
+                  {dragCopyResult.warnings.map((warning, index) => <li key={index}>{warning}</li>)}
+                </ul>
+              } />
+            </div>
+          )}
+        </Modal>
+      )}
 
       <InstanceBackupRestoreModal
         open={backupModalOpen}

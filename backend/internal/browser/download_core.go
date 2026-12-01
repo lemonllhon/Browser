@@ -13,10 +13,11 @@ import (
 	"runtime"
 	"strings"
 	"time"
+	"trace-browser/backend/internal/apppath"
 
+	"github.com/google/uuid"
 	"trace-browser/backend/internal/downloader"
 	"trace-browser/backend/internal/logger"
-	"github.com/google/uuid"
 )
 
 // DownloadProgress 进度信息载体
@@ -86,6 +87,12 @@ func (m *Manager) DownloadAndExtractCore(ctx context.Context, coreName string, t
 		sendEvent("error", 0, "内核名称不能为空")
 		return
 	}
+	if apppath.IsPortable(m.AppRoot) {
+		if _, err := normalizeCoreFolderName(coreName); err != nil {
+			sendEvent("error", 0, err.Error())
+			return
+		}
+	}
 	if targetUrl == "" {
 		sendEvent("error", 0, "下载地址不能为空")
 		return
@@ -98,7 +105,11 @@ func (m *Manager) DownloadAndExtractCore(ctx context.Context, coreName string, t
 	}
 
 	// 确保外层 chrome/ 目录存在
-	chromeDir := m.ResolveRelativePath("chrome")
+	chromeDir, err := apppath.ResolveManagedPath(m.AppRoot, "chrome")
+	if err != nil {
+		sendEvent("error", 0, err.Error())
+		return
+	}
 	if err := os.MkdirAll(chromeDir, 0755); err != nil {
 		sendEvent("error", 0, "创建 chrome 目录失败")
 		return

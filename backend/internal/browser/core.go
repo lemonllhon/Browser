@@ -1,13 +1,14 @@
 package browser
 
 import (
-	"trace-browser/backend/internal/fsutil"
-	"trace-browser/backend/internal/logger"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"trace-browser/backend/internal/apppath"
+	"trace-browser/backend/internal/fsutil"
+	"trace-browser/backend/internal/logger"
 
 	"github.com/google/uuid"
 )
@@ -55,10 +56,16 @@ func (m *Manager) ResolveCoreExecutable(core Core) (string, error) {
 		return "", fmt.Errorf("浏览器内核路径为空，请在“内核管理”中补充内核目录")
 	}
 
-	baseDir := m.ResolveRelativePath(corePath)
+	baseDir, err := apppath.ResolveManagedPath(m.AppRoot, corePath)
+	if err != nil {
+		return "", err
+	}
 	exePath, _, ok := FindCoreExecutable(baseDir)
 	if !ok {
 		return "", fmt.Errorf("浏览器内核目录无效：未找到可执行文件（候选：%s）。请检查内核目录是否完整或重新下载内核", strings.Join(CoreExecutableCandidates(), ", "))
+	}
+	if _, err := apppath.ResolveManagedPath(m.AppRoot, exePath); err != nil {
+		return "", err
 	}
 	if err := fsutil.EnsureExecutable(exePath); err != nil {
 		return "", fmt.Errorf("浏览器内核文件不可执行：%s。原因：%w。请检查文件权限或重新解压内核", exePath, err)
@@ -74,7 +81,10 @@ func (m *Manager) ValidateCorePath(corePath string) CoreValidateResult {
 		return CoreValidateResult{Valid: false, Message: "路径不能为空"}
 	}
 
-	baseDir := m.ResolveRelativePath(corePath)
+	baseDir, err := apppath.ResolveManagedPath(m.AppRoot, corePath)
+	if err != nil {
+		return CoreValidateResult{Valid: false, Message: err.Error()}
+	}
 
 	if _, err := os.Stat(baseDir); os.IsNotExist(err) {
 		return CoreValidateResult{Valid: false, Message: fmt.Sprintf("目录不存在: %s", baseDir)}
@@ -82,6 +92,9 @@ func (m *Manager) ValidateCorePath(corePath string) CoreValidateResult {
 	exePath, _, ok := FindCoreExecutable(baseDir)
 	if !ok {
 		return CoreValidateResult{Valid: false, Message: fmt.Sprintf("未找到浏览器可执行文件（候选：%s）", strings.Join(CoreExecutableCandidates(), ", "))}
+	}
+	if _, err := apppath.ResolveManagedPath(m.AppRoot, exePath); err != nil {
+		return CoreValidateResult{Valid: false, Message: err.Error()}
 	}
 	if err := fsutil.ValidateExecutable(exePath); err != nil {
 		return CoreValidateResult{Valid: false, Message: fmt.Sprintf("浏览器可执行文件不可用：%v", err)}
@@ -115,6 +128,17 @@ func (m *Manager) SaveCore(input CoreInput) error {
 	}
 	if corePath == "" {
 		return fmt.Errorf("内核路径不能为空")
+	}
+	if apppath.IsPortable(m.AppRoot) {
+		absolute, err := apppath.ResolveManagedPath(m.AppRoot, corePath)
+		if err != nil {
+			return err
+		}
+		relative, err := filepath.Rel(apppath.InstallRoot(m.AppRoot), absolute)
+		if err != nil {
+			return err
+		}
+		corePath = filepath.ToSlash(relative)
 	}
 
 	// 内核路径按解析后的绝对路径判重，覆盖相对路径、绝对路径、不同分隔符、
@@ -184,7 +208,7 @@ func (m *Manager) RenameCorePath(corePath string, newFolderName string) error {
 		return fmt.Errorf("原内核路径不能为空")
 	}
 
-	sourceAbs, err := filepath.Abs(m.ResolveRelativePath(corePath))
+	sourceAbs, err := apppath.ResolveManagedPath(m.AppRoot, corePath)
 	if err != nil {
 		return fmt.Errorf("解析原内核路径失败: %w", err)
 	}
@@ -298,7 +322,10 @@ func (m *Manager) canonicalCorePath(corePath string) string {
 		return ""
 	}
 
-	resolved := m.ResolveRelativePath(corePath)
+	resolved, err := apppath.ResolveManagedPath(m.AppRoot, corePath)
+	if err != nil {
+		return ""
+	}
 	if absolute, err := filepath.Abs(resolved); err == nil {
 		resolved = absolute
 	}
@@ -399,7 +426,7 @@ func (m *Manager) removeCoreDirectory(corePath string) error {
 		return nil
 	}
 
-	coreDir, err := filepath.Abs(m.ResolveRelativePath(corePath))
+	coreDir, err := apppath.ResolveManagedPath(m.AppRoot, corePath)
 	if err != nil {
 		return fmt.Errorf("解析内核目录失败: %w", err)
 	}
@@ -517,10 +544,16 @@ func (m *Manager) GetChromeVersion(corePath string) string {
 		return ""
 	}
 
-	baseDir := m.ResolveRelativePath(corePath)
+	baseDir, err := apppath.ResolveManagedPath(m.AppRoot, corePath)
+	if err != nil {
+		return ""
+	}
 
 	// 尝试读取 manifest.json 或 *.manifest 文件
 	manifestPath := filepath.Join(baseDir, "manifest.json")
+	if _, err := apppath.ResolveManagedPath(m.AppRoot, manifestPath); err != nil {
+		return ""
+	}
 	data, err := os.ReadFile(manifestPath)
 	if err != nil {
 		// 尝试查找 *.manifest 文件

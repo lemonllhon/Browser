@@ -368,7 +368,10 @@ func (a *App) exportExtensionSnapshotFromDirectory(profile *browser.Profile, ext
 	if err != nil {
 		return snapshot, err
 	}
-	userDir := a.browserMgr.ResolveUserDataDir(profile)
+	userDir, err := a.browserMgr.ResolveManagedUserDataDir(profile)
+	if err != nil {
+		return snapshot, err
+	}
 	dataDir := filepath.Join(dir, "profile", "Default")
 	if err = os.MkdirAll(dataDir, 0700); err != nil {
 		return snapshot, err

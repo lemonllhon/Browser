@@ -69,6 +69,7 @@ type App struct {
 	manualIPHealthCache         map[string]manualIPHealthCacheEntry
 	launchCodeSvc               *launchcode.LaunchCodeService
 	launchServer                *launchcode.LaunchServer
+	profileDragTransport        profileDragTransport
 	rpaScheduler                *rpaScheduler
 	rpaAssistant                *rpaAssistantRuntime
 	rpaTrialPermits             *authorization.TrialPermitService
@@ -330,7 +331,15 @@ func (a *App) startupOnce(ctx context.Context) {
 		a.interceptor = logger.NewMethodInterceptor(log, interceptorConfig)
 	}
 
-	db, err := database.NewDB(a.resolveAppPath(cfg.Database.SQLite.Path))
+	dbPath, err := ResolveManagedRuntimePath(a.appRoot, cfg.Database.SQLite.Path)
+	if err != nil {
+		log.Error("数据库目录无效", logger.F("error", err))
+		a.appRuntime().LogFatal(ctx, fmt.Sprintf("数据库目录无效: %v", err))
+		a.markLocalDataReady()
+		a.markStartupReady()
+		return
+	}
+	db, err := database.NewDB(dbPath)
 	if err != nil {
 		log.Error("初始化数据库失败", logger.F("error", err))
 		a.appRuntime().LogFatal(ctx, fmt.Sprintf("初始化数据库失败: %v", err))
@@ -443,16 +452,31 @@ func (a *App) startLaunchServer(log *logger.Logger) {
 		return
 	}
 	port := a.config.LaunchServer.Port
-	a.launchServer = launchcode.NewLaunchServer(a.launchCodeSvc, a, a.browserMgr, port)
-	a.launchServer.SetAPIAuthConfig(launchcode.APIAuthConfig{
+	portable := RuntimeUsesPortableLayout(a.appRoot)
+	bindPort := port
+	if portable && bindPort == config.DefaultLaunchServerPort {
+		bindPort = 0
+	}
+	auth := launchcode.APIAuthConfig{
 		Enabled: a.config.LaunchServer.Auth.Enabled,
 		APIKey:  a.config.LaunchServer.Auth.APIKey,
 		Header:  a.config.LaunchServer.Auth.Header,
-	})
-	if err := a.launchServer.Start(); err != nil {
+	}
+	start := func(port int) (*launchcode.LaunchServer, error) {
+		server := launchcode.NewLaunchServer(a.launchCodeSvc, a, a.browserMgr, port)
+		server.SetAPIAuthConfig(auth)
+		return server, server.Start()
+	}
+	server, err := start(bindPort)
+	if err != nil && portable && bindPort > 0 {
+		log.Warn("便携模式首选启动端口不可用，将使用动态端口", logger.F("port", bindPort))
+		server, err = start(0)
+	}
+	if err != nil {
 		log.Error("LaunchServer 启动失败", logger.F("error", err))
 		return
 	}
+	a.launchServer = server
 	log.Info("LaunchServer 监听地址",
 		logger.F("url", fmt.Sprintf("http://127.0.0.1:%d", a.launchServer.Port())),
 		logger.F("preferred_port", port),
@@ -645,6 +669,7 @@ func (a *App) applyRuntimeConfig(cfg config.RuntimeConfig) {
 
 func (a *App) shutdown(ctx context.Context) {
 	log := logger.New("App")
+	a.profileDragTransport.close()
 	a.hideWindowSyncToolbar()
 	if a.cloudSync != nil {
 		a.cloudSync.Stop()
@@ -1542,7 +1567,19 @@ func (a *App) SaveBrowserSettings(settings BrowserSettings) error {
 			a.browserMgr.Config = a.config
 		}
 	}
-	a.config.Browser.UserDataRoot = strings.TrimSpace(settings.UserDataRoot)
+	userDataRoot := strings.TrimSpace(settings.UserDataRoot)
+	if RuntimeUsesPortableLayout(a.appRoot) && userDataRoot != "" {
+		path, err := ResolveManagedRuntimePath(a.appRoot, userDataRoot)
+		if err != nil {
+			return err
+		}
+		relative, err := filepath.Rel(a.appRootAbs(), path)
+		if err != nil {
+			return err
+		}
+		userDataRoot = filepath.ToSlash(relative)
+	}
+	a.config.Browser.UserDataRoot = userDataRoot
 	a.config.Browser.DefaultFingerprintArgs = []string{}
 	a.config.Browser.DefaultLaunchArgs = append([]string{}, settings.DefaultLaunchArgs...)
 	a.config.Browser.DefaultProxy = strings.TrimSpace(settings.DefaultProxy)
@@ -2788,6 +2825,13 @@ func (a *App) OpenUserDataDir(userDataDir string) error {
 		root = a.resolveAppPath(root)
 		fullPath = filepath.Join(root, userDataDir)
 	}
+	if RuntimeUsesPortableLayout(a.appRoot) {
+		var err error
+		fullPath, err = ResolveManagedRuntimePath(a.appRoot, fullPath)
+		if err != nil {
+			return err
+		}
+	}
 
 	// 检查目录是否存在
 	if _, err := os.Stat(fullPath); os.IsNotExist(err) {
@@ -2823,11 +2867,9 @@ func (a *App) OpenCorePath(corePath string) error {
 		return fmt.Errorf("内核路径不能为空")
 	}
 
-	var fullPath string
-	if filepath.IsAbs(corePath) {
-		fullPath = corePath
-	} else {
-		fullPath = a.resolveAppPath(corePath)
+	fullPath, err := ResolveManagedRuntimePath(a.appRoot, corePath)
+	if err != nil {
+		return err
 	}
 
 	// 检查目录是否存在

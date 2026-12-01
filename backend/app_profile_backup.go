@@ -610,7 +610,10 @@ func (a *App) writeProfileBackupZip(zipPath string, profiles []BrowserProfile, i
 
 func (a *App) writeProfileCookiesToBackup(w *zip.Writer, profile BrowserProfile, includePlain bool, plainCookies string) (bool, []string, error) {
 	cookieRoot := profileBackupCookieArchiveRoot(profile.ProfileId)
-	userDataDir := a.browserMgr.ResolveUserDataDir(&profile)
+	userDataDir, err := a.browserMgr.ResolveManagedUserDataDir(&profile)
+	if err != nil {
+		return false, nil, err
+	}
 	meta := profileBackupCookieMeta{
 		ProfileID:   profile.ProfileId,
 		ProfileName: profile.ProfileName,
@@ -679,7 +682,10 @@ func (a *App) restoreProfileBackupCookies(reader *zip.Reader, source profileBack
 		return false, meta.Warnings
 	}
 
-	userDataDir := a.browserMgr.ResolveUserDataDir(target)
+	userDataDir, err := a.browserMgr.ResolveManagedUserDataDir(target)
+	if err != nil {
+		return false, []string{err.Error()}
+	}
 	if err := os.MkdirAll(userDataDir, 0755); err != nil {
 		return false, []string{fmt.Sprintf("创建用户数据目录失败: %v", err)}
 	}

@@ -1,13 +1,13 @@
 package apppath
 
 import (
-	"trace-browser/backend/internal/fsutil"
 	"io"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
 	"strings"
 	"sync"
+	"trace-browser/backend/internal/fsutil"
 )
 
 const (
@@ -19,6 +19,7 @@ type roots struct {
 	installRoot string
 	stateRoot   string
 	detached    bool
+	portable    bool
 }
 
 var rootsCache sync.Map
@@ -36,6 +37,11 @@ func StateRoot(appRoot string) string {
 // IsDetached 返回当前是否启用了“安装目录只读、状态目录独立”的模式。
 func IsDetached(appRoot string) bool {
 	return detect(appRoot).detached
+}
+
+// IsPortable 返回当前 Windows 副本是否启用便携存储。
+func IsPortable(appRoot string) bool {
+	return detect(appRoot).portable
 }
 
 // Resolve 将相对路径解析到安装目录或用户状态目录。
@@ -69,6 +75,9 @@ func EnsureWritableLayout(appRoot string) error {
 
 func ensureWritableLayoutForOS(appRoot, goos string) error {
 	root := detectForOS(appRoot, goos)
+	if root.portable {
+		return ensurePortableLayout(root.installRoot)
+	}
 	if !root.detached {
 		return nil
 	}
@@ -117,7 +126,8 @@ func detectForOS(appRoot, goos string) roots {
 		installRoot: normalized,
 		stateRoot:   normalized,
 	}
-	if shouldDetachStateRoot(goos, normalized) {
+	root.portable = hasPortableMarker(goos, normalized)
+	if !root.portable && shouldDetachStateRoot(goos, normalized) {
 		root.stateRoot = userStateRootForOS(goos, normalized)
 		root.detached = root.stateRoot != "" && root.stateRoot != normalized
 	}

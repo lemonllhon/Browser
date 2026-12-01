@@ -720,7 +720,7 @@ func resolveAppRoot() {
 		exeDirLower := strings.ToLower(exeDir)
 		inTemp := strings.HasPrefix(exeDirLower, strings.ToLower(tempDir))
 		inBuildBin := strings.HasSuffix(filepath.ToSlash(exeDirLower), "/build/bin")
-		if inTemp || inBuildBin {
+		if (inTemp || inBuildBin) && !backend.RuntimeUsesPortableLayout(exeDir) {
 			isDevMode = true
 			if cwd, err := os.Getwd(); err == nil {
 				appRoot = cwd
@@ -743,6 +743,14 @@ func resolveAppRoot() {
 	}
 }
 
+func appSingleInstanceID(root string, portable bool) string {
+	const appID = "com.tracebrowser.app"
+	if !portable {
+		return appID
+	}
+	return appID + ".portable.p" + backend.PortableDirectoryID(root)
+}
+
 func main() {
 	if handled, err := backend.HandleRpaAssistantSmoke(os.Args, os.Stdout); handled {
 		if err != nil {
@@ -759,6 +767,14 @@ func main() {
 		return
 	}
 	resolveAppRoot()
+	portable := backend.RuntimeUsesPortableLayout(appRoot)
+	if err := backend.EnsureRuntimeLayout(appRoot); err != nil {
+		if portable {
+			reportPortableStartupError(appRoot, err)
+			os.Exit(1)
+		}
+		log.Printf("准备用户数据目录失败: %v", err)
+	}
 	bootstrapLogFile := initBootstrapLogFile(appRoot)
 	if bootstrapLogFile != nil {
 		defer bootstrapLogFile.Close()
@@ -767,9 +783,6 @@ func main() {
 	startupDebugEnabled := envFlagEnabled("TRACE_BROWSER_DEBUG_STARTUP")
 	if startupDebugEnabled {
 		log.Printf("应用根目录: %s (dev=%v, wails3=true)", appRoot, isDevMode)
-	}
-	if err := backend.EnsureRuntimeLayout(appRoot); err != nil {
-		log.Printf("准备用户数据目录失败: %v", err)
 	}
 	if startupDebugEnabled && backend.RuntimeUsesDetachedState(appRoot) {
 		log.Printf("检测到安装目录需要只读运行，状态目录切换到: %s", backend.RuntimeStateRoot(appRoot))
@@ -791,8 +804,13 @@ func main() {
 	if startupDebugEnabled && goruntime.GOOS == "linux" && strings.TrimSpace(os.Getenv("DISPLAY")) == "" && strings.TrimSpace(os.Getenv("WAYLAND_DISPLAY")) == "" {
 		log.Printf("检测到 Linux 图形环境变量为空：DISPLAY / WAYLAND_DISPLAY 都未设置，GUI 窗口大概率无法创建")
 	}
-	if err := ensureURLProtocolRegistration("trace-browser", "Trace Browser Profile Transfer Link", startupDebugEnabled); err != nil {
-		log.Printf("注册 trace-browser URL 协议失败: %v", err)
+	webviewDataPath := ""
+	if portable {
+		webviewDataPath = filepath.Join(appRoot, "data", "webview")
+	} else {
+		if err := ensureURLProtocolRegistration("trace-browser", "Trace Browser Profile Transfer Link", startupDebugEnabled); err != nil {
+			log.Printf("注册 trace-browser URL 协议失败: %v", err)
+		}
 	}
 
 	cfg, err := backend.LoadConfig(backend.ResolveRuntimePath(appRoot, "config.yaml"))
@@ -881,8 +899,11 @@ func main() {
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},
+		Windows: application.WindowsOptions{
+			WebviewUserDataPath: webviewDataPath,
+		},
 		SingleInstance: &application.SingleInstanceOptions{
-			UniqueID: "com.tracebrowser.app",
+			UniqueID: appSingleInstanceID(appRoot, portable),
 			OnSecondInstanceLaunch: func(data application.SecondInstanceData) {
 				if startupDebugEnabled {
 					log.Printf("收到第二实例启动参数: %v", data.Args)

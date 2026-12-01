@@ -3,9 +3,28 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestPortableSingleInstanceIDUsesDirectory(t *testing.T) {
+	root := t.TempDir()
+	a := filepath.Join(root, "A")
+	b := filepath.Join(root, "B")
+	if appSingleInstanceID(a, false) != appSingleInstanceID(b, false) {
+		t.Fatal("regular starts should share the original application ID")
+	}
+	if appSingleInstanceID(a, true) == appSingleInstanceID(b, true) {
+		t.Fatal("separate portable directories should have separate IDs")
+	}
+	if appSingleInstanceID(a, true) != appSingleInstanceID(a+string(filepath.Separator), true) {
+		t.Fatal("the same directory should have a stable ID")
+	}
+	if appSingleInstanceID(a, true) == appSingleInstanceID(a, false) {
+		t.Fatal("portable starts must not wake the regular application")
+	}
+}
 
 func TestWindowSyncToolbarBounds(t *testing.T) {
 	for _, tc := range []struct {

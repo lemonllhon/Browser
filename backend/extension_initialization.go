@@ -48,6 +48,10 @@ func (a *App) installExtensionSnapshot(profile *browser.Profile, snapshot Extens
 }
 
 func (a *App) installExtensionSnapshotAt(profile *browser.Profile, snapshot ExtensionSnapshot, enabled bool, dir string) (string, error) {
+	userDataDir, err := a.browserMgr.ResolveManagedUserDataDir(profile)
+	if err != nil {
+		return "", err
+	}
 	snapshot.Enabled = enabled
 	root, err := a.extensionSnapshotDir(snapshot.ID)
 	if err != nil {
@@ -60,7 +64,7 @@ func (a *App) installExtensionSnapshotAt(profile *browser.Profile, snapshot Exte
 	if err := copyExtensionSnapshotPath(filepath.Join(root, "code"), dir, []string{root}); err != nil {
 		return "", err
 	}
-	if err := a.restoreExtensionSnapshotData(snapshot, a.browserMgr.ResolveUserDataDir(profile), dir); err != nil {
+	if err := a.restoreExtensionSnapshotData(snapshot, userDataDir, dir); err != nil {
 		return dir, err
 	}
 	dao, err := a.extensionDAO()
@@ -82,6 +86,10 @@ func (a *App) recoverExtensionInitialization(profile *browser.Profile) error {
 	}
 	if journal.ID == "" {
 		return fmt.Errorf("插件恢复日志丢失，请保留实例数据并联系维护者")
+	}
+	userDataDir, err := a.browserMgr.ResolveManagedUserDataDir(profile)
+	if err != nil {
+		return err
 	}
 	dao, err := a.extensionDAO()
 	if err != nil {
@@ -110,7 +118,7 @@ func (a *App) recoverExtensionInitialization(profile *browser.Profile) error {
 					break
 				}
 			}
-			if err := a.restoreExtensionSnapshotData(snapshot, a.browserMgr.ResolveUserDataDir(profile), codeDir); err != nil {
+			if err := a.restoreExtensionSnapshotData(snapshot, userDataDir, codeDir); err != nil {
 				return err
 			}
 		}
@@ -128,13 +136,13 @@ func (a *App) recoverExtensionInitialization(profile *browser.Profile) error {
 		if err != nil {
 			return err
 		}
-		if err := a.restoreExtensionSnapshotData(snapshot, a.browserMgr.ResolveUserDataDir(profile), ""); err != nil {
+		if err := a.restoreExtensionSnapshotData(snapshot, userDataDir, ""); err != nil {
 			return err
 		}
 	}
 	for chromeID, entries := range journal.PreferenceEntries {
 		for name, entry := range entries {
-			if err := replaceExtensionPreferenceEntry(a.browserMgr.ResolveUserDataDir(profile), name, chromeID, entry); err != nil {
+			if err := replaceExtensionPreferenceEntry(userDataDir, name, chromeID, entry); err != nil {
 				return err
 			}
 		}
@@ -170,6 +178,10 @@ func (a *App) applyPendingExtensionInitialization(profile *browser.Profile) (err
 	// Metadata is authoritative even after an interrupted move in another window.
 	if state.GroupID != profile.GroupId {
 		return fmt.Errorf("分组正在更新，请稍后重试")
+	}
+	userDataDir, err := a.browserMgr.ResolveManagedUserDataDir(profile)
+	if err != nil {
+		return err
 	}
 	plan, err := a.buildProfileExtensionPlan(profile, state)
 	if err != nil {
@@ -277,7 +289,7 @@ func (a *App) applyPendingExtensionInitialization(profile *browser.Profile) (err
 			journal.AdditionalBefore[snapshot.ChromeID] = targetBefore.ID
 		}
 		for _, id := range []string{before.ChromeID, snapshot.ChromeID} {
-			if err := journal.backupPreferences(a.browserMgr.ResolveUserDataDir(profile), id); err != nil {
+			if err := journal.backupPreferences(userDataDir, id); err != nil {
 				return err
 			}
 		}
@@ -362,7 +374,7 @@ func (a *App) applyPendingExtensionInitialization(profile *browser.Profile) (err
 			// Keep the previous origin's data and package for history/rollback,
 			// but remove its registration so Chromium runs only the chosen copy.
 			for _, name := range []string{"Preferences", "Secure Preferences"} {
-				if err = replaceExtensionPreferenceEntry(a.browserMgr.ResolveUserDataDir(profile), name, beforeChromeID, nil); err != nil {
+				if err = replaceExtensionPreferenceEntry(userDataDir, name, beforeChromeID, nil); err != nil {
 					return err
 				}
 			}
@@ -403,6 +415,10 @@ func (a *App) applyPendingExtensionInitialization(profile *browser.Profile) (err
 // Legacy shared links are detached once, preserving the instance's selected
 // enabled state and real Chrome ID. New launches never create writable links.
 func (a *App) migrateIndependentExtensionBindings(profile *browser.Profile) error {
+	userDataDir, err := a.browserMgr.ResolveManagedUserDataDir(profile)
+	if err != nil {
+		return err
+	}
 	dao, err := a.extensionDAO()
 	if err != nil {
 		return err
@@ -434,7 +450,7 @@ func (a *App) migrateIndependentExtensionBindings(profile *browser.Profile) erro
 		if err != nil {
 			return err
 		}
-		if err := a.materializeSharedExtensionDataBinding(a.browserMgr.ResolveUserDataDir(profile), binding, extension); err != nil {
+		if err := a.materializeSharedExtensionDataBinding(userDataDir, binding, extension); err != nil {
 			return err
 		}
 		dir := filepath.Join(a.extensionExclusiveRoot(), profile.ProfileId, binding.ExtensionId+"-local")

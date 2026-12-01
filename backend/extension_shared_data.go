@@ -46,7 +46,10 @@ func (a *App) prepareSharedExtensionDataForProfile(profile *BrowserProfile) erro
 		return nil
 	}
 
-	userDataDir := a.browserMgr.ResolveUserDataDir(profile)
+	userDataDir, err := a.browserMgr.ResolveManagedUserDataDir(profile)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Join(userDataDir, "Default"), 0755); err != nil {
 		return fmt.Errorf("创建浏览器默认配置目录失败: %w", err)
 	}

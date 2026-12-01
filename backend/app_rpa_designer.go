@@ -5190,7 +5190,11 @@ func (a *App) rpaDesignerRunExportData(ctx context.Context, session *rpaDesigner
 			if err := rpaDesignerTriggerBrowserDownload(ctx, session, filename, contentType, stringFromAny(output["dataBase64"])); err != nil {
 				output["browserDownloadError"] = err.Error()
 				output["fallbackFromSaveMode"] = "browser-default"
-				if fallbackErr := rpaDesignerPersistExportDataFile(output, filename, contentType, onConflict, "", config); fallbackErr != nil {
+				fallbackDir, fallbackErr := a.rpaDesignerDownloadDir()
+				if fallbackErr == nil {
+					fallbackErr = rpaDesignerPersistExportDataFile(output, filename, contentType, onConflict, fallbackDir, config)
+				}
+				if fallbackErr != nil {
 					output["message"] = "Designer 已生成导出内容，但触发实例浏览器下载失败，且写入工作流下载目录失败"
 					return output, err
 				}
@@ -5205,7 +5209,7 @@ func (a *App) rpaDesignerRunExportData(ctx context.Context, session *rpaDesigner
 			output["browserDownload"] = true
 			output["message"] = "Designer 导出数据已交由实例浏览器下载"
 		case "user-directory":
-			targetDir, err := rpaDesignerDownloadDirForMode(runCtx, saveMode)
+			targetDir, err := a.rpaDesignerDownloadDirForMode(runCtx, saveMode)
 			if err != nil {
 				output["message"] = "Designer 已生成导出内容，但未配置有效的用户选择下载保存目录"
 				return output, err
@@ -5216,7 +5220,11 @@ func (a *App) rpaDesignerRunExportData(ctx context.Context, session *rpaDesigner
 			}
 			output["message"] = "Designer 导出数据已写入用户选择目录"
 		default:
-			if err := rpaDesignerPersistExportDataFile(output, filename, contentType, onConflict, "", config); err != nil {
+			targetDir, err := a.rpaDesignerDownloadDir()
+			if err == nil {
+				err = rpaDesignerPersistExportDataFile(output, filename, contentType, onConflict, targetDir, config)
+			}
+			if err != nil {
 				output["message"] = "Designer 已生成导出内容，但写入工作流下载目录失败"
 				return output, err
 			}
@@ -11349,7 +11357,7 @@ func (a *App) rpaDesignerRunHandleDownload(ctx context.Context, session *rpaDesi
 			"browserMode": "default",
 		}, nil
 	}
-	downloadDir, err := rpaDesignerDownloadDirForMode(runCtx, saveMode)
+	downloadDir, err := a.rpaDesignerDownloadDirForMode(runCtx, saveMode)
 	if err != nil {
 		return nil, err
 	}
@@ -14470,7 +14478,7 @@ func (a *App) rpaDesignerRunSaveAssets(ctx context.Context, session *rpaDesigner
 	}
 	output["saveMode"] = rpaDesignerSettingString(runCtx, "downloadSaveMode", "browser-default")
 	if output["saveMode"] == "workflow-downloads" || output["saveMode"] == "user-directory" {
-		downloadDir, dirErr := rpaDesignerDownloadDirForMode(runCtx, stringFromAny(output["saveMode"]))
+		downloadDir, dirErr := a.rpaDesignerDownloadDirForMode(runCtx, stringFromAny(output["saveMode"]))
 		if dirErr != nil {
 			return output, dirErr
 		}
@@ -15115,7 +15123,7 @@ func rpaDesignerAppendUniqueValues(base []interface{}, seen map[string]bool, val
 	return base, added
 }
 
-func rpaDesignerRunScreenshot(session *rpaDesignerTargetSession, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
+func (a *App) rpaDesignerRunScreenshot(session *rpaDesignerTargetSession, config map[string]any, runCtx *rpaDesignerRunContext) (map[string]interface{}, error) {
 	format := strings.ToLower(strings.TrimSpace(rpaDesignerConfigString(config, "ext", "png")))
 	if format == "jpg" {
 		format = "jpeg"
@@ -15151,7 +15159,11 @@ func rpaDesignerRunScreenshot(session *rpaDesignerTargetSession, config map[stri
 		if !strings.HasSuffix(strings.ToLower(name), ext) {
 			name += ext
 		}
-		savedPath, saveErr := rpaDesignerWriteBase64DownloadFile(data, name, "image/"+format, rpaDesignerConfigString(config, "onConflict", "uniquify"))
+		downloadDir, err := a.rpaDesignerDownloadDir()
+		if err != nil {
+			return output, err
+		}
+		savedPath, saveErr := rpaDesignerWriteBase64DownloadFileToDir(data, name, "image/"+format, rpaDesignerConfigString(config, "onConflict", "uniquify"), downloadDir)
 		if saveErr != nil {
 			return output, saveErr
 		}
@@ -23485,16 +23497,31 @@ type rpaDesignerDownloadFileInfo struct {
 
 func rpaDesignerDownloadDir() (string, error) {
 	dir := filepath.Join(os.TempDir(), "Trace-Browser", "RPA-Downloads")
+	return ensureRpaDesignerDownloadDir(dir)
+}
+
+func (a *App) rpaDesignerDownloadDir() (string, error) {
+	if !RuntimeUsesPortableLayout(a.appRoot) {
+		return rpaDesignerDownloadDir()
+	}
+	dir, err := ResolveManagedRuntimePath(a.appRoot, filepath.Join("data", "rpa-downloads"))
+	if err != nil {
+		return "", err
+	}
+	return ensureRpaDesignerDownloadDir(dir)
+}
+
+func ensureRpaDesignerDownloadDir(dir string) (string, error) {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return "", fmt.Errorf("创建 RPA 下载目录失败: %w", err)
 	}
 	return dir, nil
 }
 
-func rpaDesignerDownloadDirForMode(runCtx *rpaDesignerRunContext, saveMode string) (string, error) {
+func (a *App) rpaDesignerDownloadDirForMode(runCtx *rpaDesignerRunContext, saveMode string) (string, error) {
 	switch strings.TrimSpace(saveMode) {
 	case "workflow-downloads", "":
-		return rpaDesignerDownloadDir()
+		return a.rpaDesignerDownloadDir()
 	case "user-directory":
 		dir := strings.TrimSpace(firstNonEmptyString(
 			rpaDesignerSettingString(runCtx, "downloadDirectory", ""),
@@ -23521,10 +23548,6 @@ func rpaDesignerDownloadDirForMode(runCtx *rpaDesignerRunContext, saveMode strin
 	default:
 		return "", fmt.Errorf("不支持的下载保存策略: %s", saveMode)
 	}
-}
-
-func rpaDesignerWriteBase64DownloadFile(dataBase64 string, filename string, contentType string, onConflict string) (string, error) {
-	return rpaDesignerWriteBase64DownloadFileToDir(dataBase64, filename, contentType, onConflict, "")
 }
 
 func rpaDesignerWriteBase64DownloadFileToDir(dataBase64 string, filename string, contentType string, onConflict string, targetDir string) (string, error) {

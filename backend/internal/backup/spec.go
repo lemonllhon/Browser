@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"trace-browser/backend/internal/apppath"
 	"trace-browser/backend/internal/config"
 )
 
@@ -273,6 +274,16 @@ func BuildScope(opts BuildOptions) (Scope, error) {
 		ManifestVersion: ManifestVersion,
 		AppRoot:         appRootAbs,
 		Entries:         builder.entries,
+	}
+	if apppath.IsPortable(appRootAbs) {
+		for _, entry := range scope.Entries {
+			if _, err := apppath.ResolveManagedPath(appRootAbs, entry.SourcePath); err != nil {
+				return Scope{}, err
+			}
+			if entry.EntryType == EntryTypeDir && normalizeForCompare(entry.SourcePath) == normalizeForCompare(appRootAbs) {
+				return Scope{}, fmt.Errorf("便携模式的备份数据目录须位于程序目录的子目录: %s", entry.SourcePath)
+			}
+		}
 	}
 	return scope, nil
 }

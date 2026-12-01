@@ -10,7 +10,8 @@ export const getBrowserProfileEffectiveProxyId = (profile: BrowserProfile) => {
 export const browserProfileHasProxyAssignment = (profile: BrowserProfile) => {
   if (profile.proxyRouteId) return true
   if (profile.autoProxySwitchEnabled) return true
-  return Boolean(profile.proxyId || profile.proxyConfig)
+  const config = profile.proxyConfig?.trim().toLowerCase()
+  return Boolean(profile.proxyId || (config && config !== 'direct://'))
 }
 
 export const getBrowserProfileProxyDisplayName = (
@@ -32,5 +33,7 @@ export const getBrowserProfileProxyDisplayName = (
 
   const proxyId = getBrowserProfileEffectiveProxyId(profile)
   const proxy = proxies.find(item => item.proxyId === proxyId)
-  return proxy ? proxy.proxyName : proxyId || profile.proxyConfig || '-'
+  if (proxy) return proxy.proxyName
+  if (proxyId) return proxyId
+  return browserProfileHasProxyAssignment(profile) ? profile.proxyConfig : '-'
 }

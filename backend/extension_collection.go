@@ -17,7 +17,10 @@ type collectedProfileExtension struct {
 }
 
 func (a *App) discoverProfileExtensions(profile *browser.Profile) ([]collectedProfileExtension, error) {
-	userDir := a.browserMgr.ResolveUserDataDir(profile)
+	userDir, err := a.browserMgr.ResolveManagedUserDataDir(profile)
+	if err != nil {
+		return nil, err
+	}
 	state, _, err := readExtensionRecord[ExtensionProfileState](a, "profile", profile.ProfileId)
 	if err != nil {
 		return nil, err

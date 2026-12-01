@@ -96,7 +96,10 @@ func (a *App) OpenProfileUserDataDir(profileId string) error {
 	snapshot := *profile
 	a.browserMgr.Mutex.Unlock()
 
-	fullPath := a.browserMgr.ResolveUserDataDir(&snapshot)
+	fullPath, err := a.browserMgr.ResolveManagedUserDataDir(&snapshot)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(fullPath, 0755); err != nil {
 		return fmt.Errorf("创建目录失败: %w", err)
 	}
@@ -118,7 +121,10 @@ func (a *App) safeProfileUserDataDir(profile *browser.Profile) (string, error) {
 	if err := a.refreshConfigCacheFromDiskIfPresent(); err != nil {
 		return "", fmt.Errorf("重载浏览器配置失败: %w", err)
 	}
-	resolved := a.browserMgr.ResolveUserDataDir(profile)
+	resolved, err := a.browserMgr.ResolveManagedUserDataDir(profile)
+	if err != nil {
+		return "", err
+	}
 	absDir, err := filepath.Abs(resolved)
 	if err != nil {
 		return "", fmt.Errorf("解析用户数据目录失败: %w", err)
@@ -128,7 +134,11 @@ func (a *App) safeProfileUserDataDir(profile *browser.Profile) (string, error) {
 	if userDataRoot == "" {
 		userDataRoot = "data"
 	}
-	rootAbs, err := filepath.Abs(a.resolveAppPath(userDataRoot))
+	rootPath, err := ResolveManagedRuntimePath(a.appRoot, userDataRoot)
+	if err != nil {
+		return "", fmt.Errorf("解析用户数据根目录失败: %w", err)
+	}
+	rootAbs, err := filepath.Abs(rootPath)
 	if err != nil {
 		return "", fmt.Errorf("解析用户数据根目录失败: %w", err)
 	}

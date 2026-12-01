@@ -24,6 +24,7 @@ type concurrentOfficialUpdateProvider struct {
 	delegate updater.Provider
 	emit     func(phase string, progress int, message string)
 	cacheDir string
+	tempDir  string
 	client   *http.Client
 	headers  http.Header
 }
@@ -55,7 +56,12 @@ func (p *concurrentOfficialUpdateProvider) Download(ctx context.Context, rel *up
 		return p.delegate.Download(ctx, rel, dst, onProgress)
 	}
 
-	tempFile, err := os.CreateTemp("", "trace-update-download-*"+officialUpdateTempSuffix(rel))
+	if p.tempDir != "" {
+		if err := os.MkdirAll(p.tempDir, 0700); err != nil {
+			return err
+		}
+	}
+	tempFile, err := os.CreateTemp(p.tempDir, "trace-update-download-*"+officialUpdateTempSuffix(rel))
 	if err != nil {
 		return err
 	}
