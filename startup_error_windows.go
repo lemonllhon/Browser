@@ -11,7 +11,10 @@ import (
 )
 
 func reportPortableStartupError(root string, err error) {
-	message := fmt.Sprintf("无法在便携目录启动 Trace Browser。请检查目录权限或把整个文件夹移到可写位置。\n\n%s\n%v", root, err)
+	reportStartupError(fmt.Sprintf("无法在便携目录启动 Trace Browser。请检查目录权限或把整个文件夹移到可写位置。\n\n%s\n%v", root, err))
+}
+
+func reportStartupError(message string) {
 	fmt.Fprintln(os.Stderr, message)
 	body, bodyErr := windows.UTF16PtrFromString(message)
 	title, titleErr := windows.UTF16PtrFromString("Trace Browser")

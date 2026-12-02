@@ -39,6 +39,11 @@ func RuntimeUsesPortableLayout(appRoot string) bool {
 	return apppath.IsPortable(appRoot)
 }
 
+// UseLegacyWindowsInstallData 为当前进程显式打开安装目录中的旧数据。
+func UseLegacyWindowsInstallData(appRoot string) error {
+	return apppath.UseLegacyWindowsInstallData(appRoot)
+}
+
 // PortableDirectoryID 为同一程序目录生成稳定的单实例和运行态标识。
 func PortableDirectoryID(root string) string {
 	if absolute, err := filepath.Abs(root); err == nil {

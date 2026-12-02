@@ -46,6 +46,13 @@ cleanup_abort:
   Abort "操作已取消：安装目录中的旧进程仍未退出。"
 !macroend
 
+!macro RemoveProductShortcuts
+  Delete /REBOOTOK "$SMPROGRAMS\${PRODUCT_NAME}\${PRODUCT_NAME}.lnk"
+  Delete /REBOOTOK "$SMPROGRAMS\${PRODUCT_NAME}\Uninstall.lnk"
+  RMDir /REBOOTOK "$SMPROGRAMS\${PRODUCT_NAME}"
+  Delete /REBOOTOK "$DESKTOP\${PRODUCT_NAME}.lnk"
+!macroend
+
 Function CloseInstalledProcesses
   IfFileExists "$INSTDIR" 0 done
   InitPluginsDir
@@ -53,7 +60,8 @@ Function CloseInstalledProcesses
   File /oname=$PLUGINSDIR\trace-installer-cleanup.exe "${CLEANUPHELPER}"
 
 retry_cleanup:
-  !insertmacro RunCleanupHelper "$PLUGINSDIR\trace-installer-cleanup.exe" "" retry_cleanup
+  ; The updater can stage this installer under $INSTDIR.
+  !insertmacro RunCleanupHelper "$PLUGINSDIR\trace-installer-cleanup.exe" "$EXEPATH" retry_cleanup
 
 done:
   Delete "$PLUGINSDIR\trace-installer-cleanup.exe"
@@ -83,8 +91,7 @@ RequestExecutionLevel admin
 !define MUI_COMPONENTSPAGE_SMALLDESC
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_INSTFILES
-!define MUI_FINISHPAGE_RUN "$INSTDIR\${PRODUCT_EXE}"
-!define MUI_FINISHPAGE_RUN_TEXT "Launch Trace Browser"
+!define MUI_FINISHPAGE_TEXT "安装已完成。请从开始菜单打开 ${PRODUCT_NAME}。"
 !insertmacro MUI_PAGE_FINISH
 
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -124,6 +131,7 @@ Section "Trace Browser (required)" SecMain
   WriteRegStr HKLM "Software\Classes\${PROTOCOL_SCHEME}\DefaultIcon" "" "$INSTDIR\${PRODUCT_EXE},0"
   WriteRegStr HKLM "Software\Classes\${PROTOCOL_SCHEME}\shell\open\command" "" '"$INSTDIR\${PRODUCT_EXE}" "%1"'
   WriteUninstaller "$INSTDIR\Uninstall.exe"
+  SetShellVarContext all
   CreateDirectory "$SMPROGRAMS\${PRODUCT_NAME}"
   CreateShortcut "$SMPROGRAMS\${PRODUCT_NAME}\${PRODUCT_NAME}.lnk" "$INSTDIR\${PRODUCT_EXE}"
   CreateShortcut "$SMPROGRAMS\${PRODUCT_NAME}\Uninstall.lnk" "$INSTDIR\Uninstall.exe"
@@ -148,10 +156,10 @@ Section "Uninstall"
   Delete /REBOOTOK "$INSTDIR\Uninstall.exe"
   RMDir /r /REBOOTOK "$INSTDIR\bin"
   RMDir /r /REBOOTOK "$INSTDIR\chrome"
-  Delete /REBOOTOK "$SMPROGRAMS\${PRODUCT_NAME}\${PRODUCT_NAME}.lnk"
-  Delete /REBOOTOK "$SMPROGRAMS\${PRODUCT_NAME}\Uninstall.lnk"
-  RMDir /REBOOTOK "$SMPROGRAMS\${PRODUCT_NAME}"
-  Delete /REBOOTOK "$DESKTOP\${PRODUCT_NAME}.lnk"
+  SetShellVarContext all
+  !insertmacro RemoveProductShortcuts
+  SetShellVarContext current
+  !insertmacro RemoveProductShortcuts
   DeleteRegKey HKCU "Software\Classes\${PROTOCOL_SCHEME}"
   DeleteRegKey HKLM "Software\Classes\${PROTOCOL_SCHEME}"
   DeleteRegKey HKLM "${UNINSTALL_KEY}"

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	goruntime "runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -767,6 +768,13 @@ func main() {
 		return
 	}
 	resolveAppRoot()
+	legacyInstallData := slices.Contains(os.Args[1:], "--trace-legacy-install-data")
+	if legacyInstallData {
+		if err := backend.UseLegacyWindowsInstallData(appRoot); err != nil {
+			reportStartupError(fmt.Sprintf("无法打开旧安装目录数据。请先退出正在运行的 Trace Browser，然后用原 Windows 账号打开。\n\n%v", err))
+			os.Exit(1)
+		}
+	}
 	portable := backend.RuntimeUsesPortableLayout(appRoot)
 	if err := backend.EnsureRuntimeLayout(appRoot); err != nil {
 		if portable {
@@ -779,13 +787,16 @@ func main() {
 	if bootstrapLogFile != nil {
 		defer bootstrapLogFile.Close()
 	}
+	if legacyInstallData {
+		log.Printf("正在使用旧安装目录数据进行恢复: %s", appRoot)
+	}
 
 	startupDebugEnabled := envFlagEnabled("TRACE_BROWSER_DEBUG_STARTUP")
 	if startupDebugEnabled {
 		log.Printf("应用根目录: %s (dev=%v, wails3=true)", appRoot, isDevMode)
 	}
 	if startupDebugEnabled && backend.RuntimeUsesDetachedState(appRoot) {
-		log.Printf("检测到安装目录需要只读运行，状态目录切换到: %s", backend.RuntimeStateRoot(appRoot))
+		log.Printf("使用当前账号的数据目录: %s", backend.RuntimeStateRoot(appRoot))
 	}
 
 	buildVersion := resolveBuildVersion()
@@ -932,9 +943,13 @@ func main() {
 		startupDebugEnabled: startupDebugEnabled,
 	})
 
+	windowTitle := cfg.App.Name
+	if legacyInstallData {
+		windowTitle += "（旧数据恢复）"
+	}
 	mainWindow = wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:               "main",
-		Title:              cfg.App.Name,
+		Title:              windowTitle,
 		Width:              windowWidth,
 		Height:             windowHeight,
 		MinWidth:           cfg.App.Window.MinWidth,

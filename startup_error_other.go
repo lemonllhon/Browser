@@ -8,5 +8,9 @@ import (
 )
 
 func reportPortableStartupError(root string, err error) {
-	fmt.Fprintf(os.Stderr, "无法在便携目录 %s 启动 Trace Browser：%v\n", root, err)
+	reportStartupError(fmt.Sprintf("无法在便携目录 %s 启动 Trace Browser：%v", root, err))
+}
+
+func reportStartupError(message string) {
+	fmt.Fprintln(os.Stderr, message)
 }

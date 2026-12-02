@@ -309,7 +309,7 @@ func (a *App) startupOnce(ctx context.Context) {
 		logger.F("gc_percent", cfg.Runtime.GCPercent),
 	)
 	if apppath.IsDetached(a.appRoot) {
-		log.Info("检测到安装目录需要只读运行，已切换到用户数据目录",
+		log.Info("使用当前账号的数据目录",
 			logger.F("install_root", apppath.InstallRoot(a.appRoot)),
 			logger.F("state_root", apppath.StateRoot(a.appRoot)),
 		)

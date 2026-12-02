@@ -147,10 +147,8 @@ func normalizeGOOS(goos string) string {
 func shouldDetachStateRoot(goos, installRoot string) bool {
 	switch normalizeGOOS(goos) {
 	case "windows":
-		// Windows 安装器通常把应用放在 Program Files 下，普通用户对该目录
-		// 没有写权限。与 Linux 的只读安装目录保持一致，把运行时状态放到
-		// 当前用户的 LocalAppData，避免 SQLite、配置和实例用户数据初始化失败。
-		return !dirWritable(installRoot)
+		// 以当前账号的标准权限决定目录，升级或手动提权时沿用同一份数据。
+		return !windowsStandardDirWritable(installRoot)
 	case "linux":
 		return !dirWritable(installRoot)
 	case "darwin":

@@ -358,6 +358,9 @@ func (a *App) downloadOfficialInstallerUpdate(info AppUpdateInfo, installOnResta
 	if installOnRestart {
 		return nil, fmt.Errorf("当前平台安装包更新不支持保留下次启动安装，请选择立即下载并应用更新")
 	}
+	if goruntime.GOOS == "windows" {
+		return a.downloadWindowsInstallerUpdate(info)
+	}
 	runtime, err := a.officialWailsUpdateRuntime(context.Background())
 	if err != nil {
 		return nil, err
@@ -476,11 +479,9 @@ func (a *App) installOfficialDownloadedInstallerUpdate(installerPath string) err
 }
 
 func (a *App) launchOfficialDownloadedInstallerUpdate(installerPath string) error {
-	target, err := a.officialDownloadedUpdatePath(installerPath, appUpdatePackageInstaller)
-	if err != nil {
-		return err
-	}
-	if err := launchOfficialUpdateInstaller(target); err != nil {
+	a.updateDownloadMu.Lock()
+	defer a.updateDownloadMu.Unlock()
+	if err := a.openOfficialDownloadedInstaller(installerPath); err != nil {
 		a.emitAppUpdatePendingEvent("app:update:pending:install-failed", map[string]interface{}{
 			"version": "",
 			"error":   err.Error(),
@@ -501,6 +502,17 @@ func (a *App) launchOfficialDownloadedInstallerUpdate(installerPath string) erro
 		}
 	}(a.ctx)
 	return nil
+}
+
+func (a *App) openOfficialDownloadedInstaller(installerPath string) error {
+	if goruntime.GOOS == "windows" {
+		return a.openVerifiedWindowsInstaller(installerPath)
+	}
+	target, err := a.officialDownloadedUpdatePath(installerPath, appUpdatePackageInstaller)
+	if err != nil {
+		return err
+	}
+	return launchOfficialUpdateInstaller(target, nil)
 }
 
 func (a *App) restartIntoOfficialDownloadedSelfUpdate(packagePath string) error {

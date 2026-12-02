@@ -38,13 +38,31 @@ func (p *concurrentOfficialUpdateProvider) Check(ctx context.Context, req update
 }
 
 func (p *concurrentOfficialUpdateProvider) Download(ctx context.Context, rel *updater.Release, dst io.Writer, onProgress func(written, total int64)) error {
+	return p.download(ctx, rel, dst, onProgress)
+}
+
+func (p *concurrentOfficialUpdateProvider) downloadToCache(ctx context.Context, rel *updater.Release) (string, error) {
+	path := appUpdateCachePath(p.cacheDir, rel)
+	if path == "" {
+		return "", fmt.Errorf("缺少用于保存官方更新包的 SHA-256 校验信息")
+	}
+	if err := p.download(ctx, rel, nil, nil); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+func (p *concurrentOfficialUpdateProvider) download(ctx context.Context, rel *updater.Release, dst io.Writer, onProgress func(written, total int64)) error {
 	if cached := findCachedAppUpdate(ctx, p.cacheDir, rel); cached != "" {
+		p.emitProgress("verifying", 100, "本地更新包校验通过，正在准备安装...")
+		if dst == nil {
+			return nil
+		}
 		file, err := os.Open(cached)
 		if err != nil {
 			return err
 		}
 		defer file.Close()
-		p.emitProgress("verifying", 100, "本地更新包校验通过，正在准备安装...")
 		written, err := copyWithContext(ctx, dst, file)
 		if err == nil && onProgress != nil {
 			onProgress(written, written)
@@ -53,6 +71,9 @@ func (p *concurrentOfficialUpdateProvider) Download(ctx context.Context, rel *up
 	}
 	target := officialReleaseDownloadURL(rel)
 	if target == "" {
+		if dst == nil {
+			return fmt.Errorf("官网更新版本缺少下载地址")
+		}
 		return p.delegate.Download(ctx, rel, dst, onProgress)
 	}
 
@@ -109,7 +130,13 @@ func (p *concurrentOfficialUpdateProvider) Download(ctx context.Context, rel *up
 		}
 	}
 	if err := cacheAppUpdateFile(ctx, p.cacheDir, rel, tempPath); err != nil {
+		if dst == nil {
+			return fmt.Errorf("保存已校验的更新包失败: %w", err)
+		}
 		logger.New("App").Warn("保存更新包缓存失败", logger.F("error", err.Error()))
+	}
+	if dst == nil {
+		return nil
 	}
 	if _, err := tempFile.Seek(0, io.SeekStart); err != nil {
 		return err

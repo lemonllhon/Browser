@@ -7,7 +7,7 @@ import (
 	"runtime"
 )
 
-func launchOfficialUpdateInstaller(installerPath string) error {
+func launchOfficialUpdateInstaller(installerPath string, _ func() error) error {
 	if runtime.GOOS == "darwin" {
 		return exec.Command("open", installerPath).Start()
 	}
